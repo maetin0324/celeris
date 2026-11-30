@@ -399,6 +399,28 @@ pub(crate) fn put_cluster_settings_op(
     Ok(Applied::Audited(Box::new(operation)))
 }
 
+/// `/api/v1/clusters` の route（ADR-0018・ADR-0032 D5・ADR 2026-11-30 D4）。
+pub(crate) fn routes() -> axum::Router<ApiState> {
+    use axum::routing::{get, post, put};
+    axum::Router::new()
+        .route("/api/v1/clusters", get(clusters))
+        // ADR 2026-10-14-local-machine-settings D4: 静的な route が `{id}` より優先される。
+        .route("/api/v1/clusters/local/settings", put(put_local_settings))
+        .route("/api/v1/clusters/{id}/settings", put(put_cluster_settings))
+        .route(
+            "/api/v1/clusters/{id}/connect",
+            post(start_cluster_connect).delete(cancel_cluster_connect),
+        )
+        .route(
+            "/api/v1/clusters/{id}/connect/code",
+            post(submit_cluster_connect_code),
+        )
+        .route(
+            "/api/v1/clusters/{id}/connect/host-key",
+            post(accept_cluster_host_key),
+        )
+}
+
 // ---- ADR-0032 D5: クラスタへの接続を GUI から張る（すべて管理系: `token_file` 未設定でも 401） ----
 
 /// 指定した id が `[[clusters]]` にあるか（無ければ 404。admin_tx へ渡す前にここで弾く）。

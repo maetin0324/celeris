@@ -32,10 +32,6 @@ use accounts::{
     accounts, cancel_account_login, check_account, create_account, delete_account,
     patch_account_limit, start_account_login, submit_account_login_code,
 };
-use clusters::{
-    accept_cluster_host_key, cancel_cluster_connect, clusters, put_cluster_settings,
-    put_local_settings, start_cluster_connect, submit_cluster_connect_code,
-};
 use config_fields::{
     get_events as config_events, get_fields as config_fields_get,
     patch_fields as config_fields_patch,
@@ -121,22 +117,7 @@ pub(crate) fn router(state: ApiState) -> Router {
             "/api/v1/llm/sources/{source_id}/accounts/{account_id}/login/code",
             post(submit_account_login_code),
         )
-        .route("/api/v1/clusters", get(clusters))
-        // ADR 2026-10-14-local-machine-settings D4: 静的な route が `{id}` より優先される。
-        .route("/api/v1/clusters/local/settings", put(put_local_settings))
-        .route("/api/v1/clusters/{id}/settings", put(put_cluster_settings))
-        .route(
-            "/api/v1/clusters/{id}/connect",
-            post(start_cluster_connect).delete(cancel_cluster_connect),
-        )
-        .route(
-            "/api/v1/clusters/{id}/connect/code",
-            post(submit_cluster_connect_code),
-        )
-        .route(
-            "/api/v1/clusters/{id}/connect/host-key",
-            post(accept_cluster_host_key),
-        )
+        .merge(clusters::routes())
         // ADR 2026-10-27-web-terminal D3・D4: 主体 human:web だけ（web gateway の端末）。
         .route("/api/v1/terminals", post(terminals::open_terminal))
         .route(

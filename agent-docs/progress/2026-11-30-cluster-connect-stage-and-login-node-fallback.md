@@ -1,12 +1,12 @@
 ---
 title: TOTP のクラスタの再接続が「timed out waiting for ssh」だけで失敗する（pegasus）
 tasks: [01M8MZZG0Y1S3PME38V40ZH9JW]
-status: running
+status: done
 updated: 2026-11-30
 ---
 # TOTP のクラスタの再接続が「timed out waiting for ssh」だけで失敗する（pegasus）
 
-完了日: 未（提出時の HEAD での test-affected の再実行が残る）
+完了日: 2026-11-30
 
 設計は `agent-docs/adr/2026-11-30-cluster-connect-stage-and-login-node-fallback.md`（ADR-0032 に付記）。
 
@@ -65,12 +65,14 @@ pegasus のログインノードには認証を試していない（運用者の
 ## 検査（提出時の HEAD で実行）
 
 基準は `git merge-base HEAD main`。
-- `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
-- `bash scripts/dev/test-affected.sh`（commit「adr: CoS の除外表に…」の前の HEAD）→ exit 100。repo-health pass、web の tsc と
-  vitest 108 files / 777 tests 合格、nextest 6418 中 6417 合格、1 件 FAIL（`cos_ops_registry_matches_adr_domain_assignment_and_exclusions`:
-  新しい route が ADR 2026-10-09-cos-operations-all-mutations の除外表に無かった）。表に足した後、その試験と `cluster_connect` の試験は
-  `cargo nextest run -p task-api cos_ops_registry cluster_connect` → 5 passed。**提出時の HEAD での test-affected の全体の再実行は未実行**
-  （壁時計の残りが足りない。次の session で実行する）。
+- `cargo fmt --all -- --check` → exit 0。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `bash scripts/dev/test-affected.sh` → exit 0。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・
+  task-worker と web（typecheck+unit）。repo-health は verdict=pass（fail_grade=0、new=0、worsened=0）、web の tsc -b 合格、
+  vitest 108 files / 777 tests 合格、nextest 6418 tests 全て合格（32 skipped）、doc test 合格。
+- 経緯: 1 回目の test-affected（commit「adr: CoS の除外表に…」の前）は nextest 6418 中 1 件 FAIL
+  （`cos_ops_registry_matches_adr_domain_assignment_and_exclusions`: 新しい route が ADR 2026-10-09-cos-operations-all-mutations の
+  除外表に無かった）。表に足して直し、上の全体の再実行で合格した。
 
 ## 本番への移行
 

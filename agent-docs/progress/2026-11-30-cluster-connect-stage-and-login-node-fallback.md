@@ -65,7 +65,16 @@ pegasus のログインノードには認証を試していない（運用者の
 
 ## 検査（提出時の HEAD で実行）
 
-基準は `git merge-base HEAD main`。
+差し戻しの対応の後（commit「progress: release 準備の web e2e の時間切れの対応を書く」の HEAD）に再実行した結果。
+基準は `git merge-base HEAD main`（差し戻し時の main で、クラスタの接続の変更を含む）。この基準からの差分は web の e2e の
+1 file と進捗だけなので、test-affected の対象は web だけになる。
+- `bash scripts/dev/test-affected.sh` → exit 0。対象は web（typecheck+unit）。repo-health は verdict=pass（fail_grade=0、new=0、
+  worsened=0）、tsc -b 合格、vitest 108 files / 777 tests 合格、node --test 110 合格。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（ok）。
+
+差し戻しの前（クラスタの接続の変更の提出時）の結果。基準は当時の `git merge-base HEAD main`。Rust のコードはその後変えていない。
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `bash scripts/dev/test-affected.sh` → exit 0。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・

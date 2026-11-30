@@ -276,13 +276,21 @@ test.describe("成果物のブラウザ内表示", () => {
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
       ).toBe(0);
+      // 行ごとに 1 回の往復で寸法を集める。5000 行の log が DOM にあると locator の 1 往復が約 140 ms かかり、
+      // 操作 1 つずつ count・boundingBox・getAttribute を引くと 4 幅で 40 秒を超え、60 秒の時間切れに近づく。
       for (const idx of [0, 1, 2, 5, 7]) {
-        const targets = row(page, idx).locator("button:visible, a:visible");
-        for (let i = 0; i < (await targets.count()); i += 1) {
-          const box = await targets.nth(i).boundingBox();
-          if (await targets.nth(i).getAttribute("data-testid")) continue;
-          expect(box?.height, `${width} ${idx} ${i}`).toBeGreaterThanOrEqual(44);
-          expect(box?.width, `${width} ${idx} ${i}`).toBeGreaterThanOrEqual(44);
+        const boxes = await row(page, idx)
+          .locator("button:visible, a:visible")
+          .evaluateAll((elements) =>
+            elements.map((element, i) => {
+              const rect = element.getBoundingClientRect();
+              return { i, testid: element.getAttribute("data-testid"), width: rect.width, height: rect.height };
+            }),
+          );
+        for (const box of boxes) {
+          if (box.testid) continue;
+          expect(box.height, `${width} ${idx} ${box.i}`).toBeGreaterThanOrEqual(44);
+          expect(box.width, `${width} ${idx} ${box.i}`).toBeGreaterThanOrEqual(44);
         }
       }
       if (directory) {

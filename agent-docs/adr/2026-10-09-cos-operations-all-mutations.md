@@ -55,6 +55,7 @@ Live View の grant/check/read は owner attestation を入力するため除外
 | DELETE | `/clusters/{id}/connect` | `secret_operations` | 人の決定 secrets=exclude。秘密値を扱う系列を全て除外（取消・削除も含む）。 |
 | POST | `/clusters/{id}/connect` | `secret_operations` | 人の決定 secrets=exclude。秘密値を扱う系列を全て除外（取消・削除も含む）。 |
 | POST | `/clusters/{id}/connect/code` | `secret_operations` | 人の決定 secrets=exclude。秘密値を扱う系列を全て除外（取消・削除も含む）。 |
+| POST | `/clusters/{id}/connect/host-key` | `secret_operations` | 人の決定 secrets=exclude。秘密値を扱う系列を全て除外（取消・削除も含む）。 |
 | DELETE | `/secrets/{id}` | `secret_operations` | 人の決定 secrets=exclude。秘密値を扱う系列を全て除外（取消・削除も含む）。 |
 | PUT | `/secrets/{id}` | `secret_operations` | 人の決定 secrets=exclude。秘密値を扱う系列を全て除外（取消・削除も含む）。 |
 | PATCH | `/milestones/{id}` | `removed_by_adr_0079` | ADR-0079 D13/R5a で撤去済み。人にも変更できない 410 の互換入口を復活させない。 |
@@ -248,6 +249,7 @@ R の操作では領域 write は不要だが operation・event・card は同一
 | DELETE | `/clusters/{id}/connect` | X: `secret_operations` | `handlers.rs` | 共通 |
 | POST | `/clusters/{id}/connect` | X: `secret_operations` | `handlers.rs` | 共通 |
 | POST | `/clusters/{id}/connect/code` | X: `secret_operations` | `handlers.rs` | 共通 |
+| POST | `/clusters/{id}/connect/host-key` | X: `secret_operations` | `handlers/clusters.rs` | 共通 |
 | PUT | `/clusters/local/settings` | A | `handlers.rs` | 共通 |
 | PUT | `/clusters/{id}/settings` | A | `handlers.rs` | 共通 |
 | POST | `/cron-jobs` | A | `cron_jobs.rs` | router のみ |

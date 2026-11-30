@@ -195,3 +195,12 @@ master の keepalive（`[[clusters]] keepalive_secs`）と、master 越しの実
 （`liveness_probe_secs`）、celeris が保持する master の終了検出（`Event::ClusterMasterExited`）は
 ADR-0062 を見よ。D2 で `-O check` は unix socket しか見ないと書いたことの帰結（NAT の idle timeout
 では気づけない）を埋める。
+
+## 付記（2026-11-30）: 失敗の段階・`ConnectTimeout`・ログインノードの代わり・host key の確認
+
+pegasus03 が banner を返さなくなったとき、GUI の「接続」は `timed out waiting for ssh` だけを返した（task
+01M8MZZG0Y1S3PME38V40ZH9JW）。D4 の手順 3（プロンプトが来なければ `-O check` を 1 回見る）の時間切れの経路が stderr を
+捨てていたこと、master の argv に `ConnectTimeout` が無かったこと、最初のプロンプトを常に検証コードのプロンプトとして
+扱っていたこと（host key の確認と区別しない）を直す。D5 の `POST /clusters/{id}/connect` の失敗は `stage`・`stderr_tail` を
+持ち、`kind = "needs_host_key"` と `POST /clusters/{id}/connect/host-key` が増える。`[[clusters]] fallback_hostnames` で
+ログインノードの代わりを順に試す。詳細は `agent-docs/adr/2026-11-30-cluster-connect-stage-and-login-node-fallback.md`。

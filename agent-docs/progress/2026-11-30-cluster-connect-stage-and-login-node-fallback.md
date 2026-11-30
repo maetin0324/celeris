@@ -33,6 +33,7 @@ pegasus のログインノードには認証を試していない（運用者の
 - celerisctl: 試験の ClusterConfig に fallback_hostnames を足す
 - adr: CoS の除外表に /clusters/{id}/connect/host-key を足す
 - progress: クラスタ接続の段階とログインノードの代わりの進捗
+- web e2e: 成果物の 44px の検査を行ごとに 1 往復で測り、release gate の時間切れを直す（差し戻しの対応。下の節）
 
 消したもの: `ClusterConnectError::Timeout`、`ClusterConnectError::Failed(String)`（`Failed(ClusterConnectFailure)` に置き換え）、
 `ClusterAdminError::Failed(String)`（`Failed { detail, stage, stderr_tail }`）、`ClusterConnectSession::stderr_detail`、
@@ -73,6 +74,27 @@ pegasus のログインノードには認証を試していない（運用者の
 - 経緯: 1 回目の test-affected（commit「adr: CoS の除外表に…」の前）は nextest 6418 中 1 件 FAIL
   （`cos_ops_registry_matches_adr_domain_assignment_and_exclusions`: 新しい route が ADR 2026-10-09-cos-operations-all-mutations の
   除外表に無かった）。表に足して直し、上の全体の再実行で合格した。
+
+## 差し戻しの対応（release 準備の web e2e の時間切れ、2026-11-30）
+
+- 事象: release 準備（ref は差し戻し時の main = この task の branch）の step `web-pnpm-e2e` で
+  `e2e/work/artifact-viewer.spec.ts:267`「4 幅で横に溢れず、操作は 44px 以上（screenshot）」が 60 秒の時間切れで落ちた
+  （308 passed・1 failed・8 skipped）。この task の変更（クラスタの接続）は成果物の画面に触れていない。
+- 原因: この試験は前から時間切れに近かった。過去の release gate の所要は cb5da040629b 43.0 秒、8c44c114c155 56.2 秒、
+  4446c97339c5 48.0 秒、e6cfba0d0d89 43.0 秒。単体（1 worker）でも 42.0 秒かかった。計測（一時的な console.log、commit していない）で、
+  5000 行の log が DOM にある画面では locator の 1 往復が約 140 ms かかり、操作 1 つごとに `count`・`boundingBox`・`getAttribute` の
+  3 往復を引く形では 1 幅あたり約 11 秒、4 幅で約 44 秒になると分かった。gate の 8 worker の負荷で 60 秒を超えた。
+- 直し方: 行ごとに `locator("button:visible, a:visible").evaluateAll(...)` で寸法と `data-testid` を 1 往復で集める。
+  対象の選び方（同じ selector・同じ 5 行）と閾値（高さ・幅とも 44px 以上、`data-testid` 付きは除く）は変えない。
+- 守る不変条件と同等性: 4 幅すべてで、行 0・1・2・5・7 の見える button と link が 44px 以上。新しい形でも行ごとの対象の数は
+  3・5・7・3・1 個で、元の形と同じ（一時的な console.log で確かめた）。
+- 結果: 単体で 42.0〜44.6 秒 → 9.2〜9.3 秒。`e2e/work/artifact-viewer.spec.ts` の 5 本が通った（21.3 秒）。biome check は exit 0。
+- 失敗注入: 行 1 の button を `height: 30px` にする style を一時的に足すと、新しい形の試験が「360 1 0 / Expected: >= 44 /
+  Received: 30」で FAIL した。style を外して元に戻した。
+- 実行したコマンド（diagnosis と確認。web の e2e 全体は release gate だけで走らせる規則のとおり、この spec だけを流した）:
+  `WEB_E2E_SCOPE=functional WEB_E2E_WORKERS=1 pnpm exec playwright test e2e/work/artifact-viewer.spec.ts -g "4 幅" --reporter=list`、
+  `WEB_E2E_SCOPE=functional pnpm exec playwright test e2e/work/artifact-viewer.spec.ts --reporter=list`、
+  `pnpm exec biome check e2e/work/artifact-viewer.spec.ts`。
 
 ## 本番への移行
 

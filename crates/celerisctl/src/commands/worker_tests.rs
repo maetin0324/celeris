@@ -183,6 +183,7 @@ fn cluster(id: &str, host: &str) -> celeris::config::ClusterConfig {
         keepalive_secs: 0,
         liveness_probe_secs: 0,
         job_wait: Default::default(),
+        fallback_hostnames: Vec::new(),
         control_persist: "yes".into(),
     }
 }

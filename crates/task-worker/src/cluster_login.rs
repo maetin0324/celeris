@@ -31,6 +31,8 @@ use crate::subprocess::send_signal_to_group;
 
 /// `-O check` をポーリングする間隔（ADR-0032 §1「実機で確かめた事実」: `-O check` は即座に返る）。
 const CHECK_POLL_INTERVAL: Duration = Duration::from_millis(200);
+/// プロンプトを待つ間に ssh の終了を見る間隔（ADR 2026-11-30 D1）。
+const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// celeris が保持する ssh master。
 ///
@@ -79,22 +81,29 @@ impl ClusterMaster {
     /// stderr の末尾 `max_bytes` バイト（UTF-8 の文字境界を壊さない）。ADR-0032 D4 のとおり、
     /// 検証コードは ssh の stderr にはそもそも入らない。
     pub fn stderr_tail(&self, max_bytes: usize) -> String {
-        let buf = self
-            .stderr_buf
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let text = String::from_utf8_lossy(&buf);
-        if text.len() <= max_bytes {
-            return text.into_owned();
-        }
-        let mut start = text.len() - max_bytes;
-        while start < text.len() && !text.is_char_boundary(start) {
-            start += 1;
-        }
-        text[start..].to_string()
+        buffer_tail(&self.stderr_buf, max_bytes)
     }
 }
+
+/// 蓄積した stderr の末尾 `max_bytes` バイト（UTF-8 の文字境界を壊さない）。
+fn buffer_tail(buf: &Mutex<Vec<u8>>, max_bytes: usize) -> String {
+    let buf = buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let text = String::from_utf8_lossy(&buf);
+    if text.len() <= max_bytes {
+        return text.into_owned();
+    }
+    let mut start = text.len() - max_bytes;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text[start..].to_string()
+}
+
+/// ADR 2026-11-30 D1: 失敗の応答に載せる ssh の stderr の末尾の上限（バイト）。
+pub const FAILURE_STDERR_TAIL_BYTES: usize = 600;
+
+/// ADR 2026-11-30 D2: master の argv に足す `-o ConnectTimeout=<秒>`。TCP の接続と banner の交換の両方に効く。
+pub const SSH_CONNECT_TIMEOUT_SECS: u64 = 10;
 
 /// `start_connect` の結果。
 #[derive(Debug)]
@@ -106,6 +115,21 @@ pub enum ClusterConnectStart {
         prompt: String,
         session: ClusterConnectSession,
     },
+    /// ADR 2026-11-30 D4: ssh が host key の確認を求めた。`prompt`（fingerprint を含む全文）を検証コードの
+    /// 入力と区別して人に見せ、人が信頼したときだけ [`ClusterConnectSession::accept_host_key`] で `yes` を渡す。
+    NeedsHostKey {
+        prompt: String,
+        session: ClusterConnectSession,
+    },
+}
+
+/// ADR 2026-11-30 D4: 進行中のセッションが人に何を求めているか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptKind {
+    /// 検証コード（`/connect/code`）。
+    Code,
+    /// host key の確認（`/connect/host-key`）。
+    HostKey,
 }
 
 /// 進行中の TOTP 接続セッション（ADR-0032 D4）。一時ディレクトリ・FIFO・askpass の子プロセスを保持する。
@@ -119,6 +143,8 @@ pub struct ClusterConnectSession {
     started_at: Instant,
     stderr_buf: Arc<Mutex<Vec<u8>>>,
     err_task: Option<JoinHandle<()>>,
+    prompt_fifo: PathBuf,
+    awaiting: PromptKind,
 }
 
 impl std::fmt::Debug for ClusterConnectSession {
@@ -147,6 +173,130 @@ impl ClusterConnectSession {
         self.started_at
     }
 
+    /// ADR 2026-11-30 D4: 人に求めている答えの種類。
+    pub fn awaiting(&self) -> PromptKind {
+        self.awaiting
+    }
+
+    /// ADR 2026-11-30 D4: 人が host key を信頼した。ssh に `yes` を渡し、次のプロンプト（検証コード）か
+    /// 接続の成立か失敗を `prompt_timeout` 以内に返す。host key の確認中のセッションでだけ呼ぶ。
+    pub async fn accept_host_key(
+        self,
+        prompt_timeout: Duration,
+    ) -> Result<ClusterConnectStart, ClusterConnectError> {
+        if self.awaiting != PromptKind::HostKey {
+            self.cancel().await;
+            return Err(ClusterConnectError::Spawn(
+                "the session is not waiting for a host key confirmation".to_string(),
+            ));
+        }
+        // `yes` は秘密ではないので FIFO を残す（次のプロンプトの askpass がもう一度 `cat` する）。
+        let code_fifo = self.code_fifo.clone();
+        let write_ok = matches!(
+            tokio::task::spawn_blocking(move || write_fifo(&code_fifo, "yes")).await,
+            Ok(Ok(()))
+        );
+        if !write_ok {
+            let failure = self.fail(ConnectStage::HostKey, false).await;
+            return Err(ClusterConnectError::Failed(failure));
+        }
+        self.await_prompt(prompt_timeout).await
+    }
+
+    /// プロンプトを `prompt_timeout` まで待つ（ADR-0032 D4 手順 3、ADR 2026-11-30 D1/D4）。ssh がプロンプトを出す前に
+    /// 終わったら（`ConnectTimeout` で諦めた等）、時間切れを待たずに ssh の理由で返す。
+    async fn await_prompt(
+        mut self,
+        prompt_timeout: Duration,
+    ) -> Result<ClusterConnectStart, ClusterConnectError> {
+        // N: `read_prompt_blocking` は自前の `deadline` でポーリングして戻ってくる（`prompt_timeout` を
+        // 超えて OS スレッドがブロックされたまま残ることがない）。`tokio::select!` で外側から競わせて
+        // 見捨てる方式は、tokio のブロッキングスレッドが（呼び手が待つのをやめても）決して終わらないままに
+        // なりうる（`ssh` が二度と askpass を呼ばない場合。実際にテストで確認した）ので採らない。
+        // ssh の終了は `stop` で読み手に知らせ、読み手は次のポーリングで戻る。
+        let deadline = Instant::now() + prompt_timeout;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let read_path = self.prompt_fifo.clone();
+        let read_stop = stop.clone();
+        let mut read = tokio::task::spawn_blocking(move || {
+            read_prompt_blocking(&read_path, deadline, &read_stop)
+        });
+        let mut exited = false;
+        let read_result = loop {
+            tokio::select! {
+                r = &mut read => break r,
+                _ = tokio::time::sleep(CHILD_EXIT_POLL_INTERVAL), if !exited => {
+                    if let Some(child) = self.child.as_mut()
+                        && matches!(child.try_wait(), Ok(Some(_)))
+                    {
+                        exited = true;
+                        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+            }
+        };
+
+        match read_result {
+            Ok(Ok(Some(prompt))) => {
+                if is_host_key_prompt(&prompt) {
+                    self.awaiting = PromptKind::HostKey;
+                    Ok(ClusterConnectStart::NeedsHostKey {
+                        prompt,
+                        session: self,
+                    })
+                } else {
+                    self.awaiting = PromptKind::Code;
+                    Ok(ClusterConnectStart::NeedsCode {
+                        prompt,
+                        session: self,
+                    })
+                }
+            }
+            Ok(Ok(None)) => {
+                // プロンプトが来なかった: 鍵だけで入れたかもしれないので `-O check` で判定する
+                // （ADR-0032 D4 手順 3。ssh が `ControlPersist` で自分を切り離した場合もここに来る）。
+                if check_master(&self.ssh_command, &self.host).await {
+                    return match self.into_master() {
+                        Some(master) => Ok(ClusterConnectStart::Connected(Some(master))),
+                        None => Ok(ClusterConnectStart::Connected(None)),
+                    };
+                }
+                let failure = self.fail(ConnectStage::PromptWait, !exited).await;
+                Err(ClusterConnectError::Failed(failure))
+            }
+            _ => {
+                // FIFO を開けなかった／読めなかった: 接続の試み自体を失敗として扱う。
+                let failure = self.fail(ConnectStage::PromptWait, false).await;
+                Err(ClusterConnectError::Failed(failure))
+            }
+        }
+    }
+
+    /// 失敗として終える: ssh を落とし、stderr を読み切ってから段階を決める（ADR 2026-11-30 D1）。
+    /// `default_stage` は stderr が接続・host key の失敗を示さないときの段階。
+    async fn fail(mut self, default_stage: ConnectStage, timed_out: bool) -> ClusterConnectFailure {
+        if let Some(mut child) = self.child.take() {
+            send_signal_to_group(&child, Signal::SIGKILL);
+            let _ = child.wait().await;
+        }
+        if let Some(t) = self.err_task.take() {
+            join_with_timeout(t, READER_JOIN_TIMEOUT).await;
+        }
+        let stderr_tail = buffer_tail(&self.stderr_buf, FAILURE_STDERR_TAIL_BYTES);
+        let stage = if default_stage == ConnectStage::CodeVerify {
+            ConnectStage::CodeVerify
+        } else {
+            classify_ssh_stderr(&stderr_tail).unwrap_or(default_stage)
+        };
+        let dir = self.dir.clone();
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&dir)).await;
+        ClusterConnectFailure {
+            stage,
+            timed_out,
+            stderr_tail: stderr_tail.trim().to_string(),
+        }
+    }
+
     /// コードを FIFO へ渡し、`wait` 以内の `-O check` の成功を待つ（ADR-0032 D4）。
     ///
     /// N6 相当: `trim` して空、または制御文字を含むコードは ssh に渡さずに `InvalidCode` を返す
@@ -171,25 +321,26 @@ impl ClusterConnectSession {
             Ok(Ok(()))
         );
         if !write_ok {
-            let detail = self.stderr_detail();
-            self.cancel().await;
-            return Err(ClusterConnectError::Failed(detail));
+            let failure = self.fail(ConnectStage::CodeVerify, false).await;
+            return Err(ClusterConnectError::Failed(failure));
         }
 
         let ssh_command = self.ssh_command.clone();
         let host = self.host.clone();
         let Some(child) = self.child.as_mut() else {
-            let detail = self.stderr_detail();
-            self.cancel().await;
-            return Err(ClusterConnectError::Failed(detail));
+            let failure = self.fail(ConnectStage::CodeVerify, false).await;
+            return Err(ClusterConnectError::Failed(failure));
         };
         let outcome = poll_until_connected_or_timeout(&ssh_command, &host, child, wait).await;
         match outcome {
             PollOutcome::Connected => Ok(self.into_master()),
-            PollOutcome::TimedOut | PollOutcome::ChildExited => {
-                let detail = self.stderr_detail();
-                self.cancel().await;
-                Err(ClusterConnectError::Failed(detail))
+            PollOutcome::TimedOut => {
+                let failure = self.fail(ConnectStage::CodeVerify, true).await;
+                Err(ClusterConnectError::Failed(failure))
+            }
+            PollOutcome::ChildExited => {
+                let failure = self.fail(ConnectStage::CodeVerify, false).await;
+                Err(ClusterConnectError::Failed(failure))
             }
         }
     }
@@ -218,23 +369,86 @@ impl ClusterConnectSession {
             .take()
             .and_then(|child| master_if_alive(child, stderr_buf))
     }
+}
 
-    fn stderr_detail(&self) -> String {
-        let buf = self
-            .stderr_buf
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        truncate_detail(&String::from_utf8_lossy(&buf))
+/// ADR 2026-11-30 D1: 接続が止まった段階。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectStage {
+    /// TCP の接続と banner の交換。
+    TcpConnect,
+    /// host key の確認。
+    HostKey,
+    /// 認証のプロンプト待ち（publickey では鍵の認証）。
+    PromptWait,
+    /// 検証コードの検証。
+    CodeVerify,
+}
+
+impl ConnectStage {
+    /// API の `stage` 欄の値。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TcpConnect => "tcp_connect",
+            Self::HostKey => "host_key",
+            Self::PromptWait => "prompt_wait",
+            Self::CodeVerify => "code_verify",
+        }
     }
+}
+
+/// ADR 2026-11-30 D1: 接続の失敗。`stderr_tail` は ssh の stderr の末尾だけ（検証コードは入らない。ADR-0032 D4）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClusterConnectFailure {
+    pub stage: ConnectStage,
+    /// celeris の待ちの上限が尽きた（ssh はまだ生きていた）。
+    pub timed_out: bool,
+    pub stderr_tail: String,
+}
+
+/// ADR 2026-11-30 D1: プロンプトの前に ssh が終わったときの stderr から段階を決める。どちらにも当たらなければ `None`。
+pub fn classify_ssh_stderr(stderr: &str) -> Option<ConnectStage> {
+    const HOST_KEY: &[&str] = &[
+        "Host key verification failed",
+        "REMOTE HOST IDENTIFICATION HAS CHANGED",
+    ];
+    const TCP: &[&str] = &[
+        "connect to host",
+        "Connection timed out",
+        "banner exchange",
+        "Connection refused",
+        "No route to host",
+        "Could not resolve hostname",
+        "Network is unreachable",
+        "kex_exchange_identification",
+        "Connection closed by",
+        "Connection reset by",
+    ];
+    if HOST_KEY.iter().any(|m| stderr.contains(m)) {
+        return Some(ConnectStage::HostKey);
+    }
+    if TCP.iter().any(|m| stderr.contains(m)) {
+        return Some(ConnectStage::TcpConnect);
+    }
+    None
+}
+
+/// ADR 2026-11-30 D4: askpass に来たプロンプトが host key の確認か。
+pub fn is_host_key_prompt(prompt: &str) -> bool {
+    [
+        "authenticity of host",
+        "continue connecting",
+        "key fingerprint",
+    ]
+    .iter()
+    .any(|m| prompt.contains(m))
 }
 
 /// `start_connect` の失敗。
 #[derive(Debug)]
 pub enum ClusterConnectError {
     Spawn(String),
-    Timeout,
-    Failed(String),
+    /// ADR 2026-11-30 D1: 段階と ssh の stderr の末尾を持つ。
+    Failed(ClusterConnectFailure),
     InvalidCode,
 }
 
@@ -244,8 +458,23 @@ impl std::fmt::Display for ClusterConnectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Spawn(detail) => write!(f, "could not start ssh: {detail}"),
-            Self::Timeout => write!(f, "timed out waiting for ssh"),
-            Self::Failed(detail) => write!(f, "ssh did not connect: {detail}"),
+            Self::Failed(failure) => {
+                let waited = if failure.timed_out {
+                    " (timed out waiting for ssh)"
+                } else {
+                    ""
+                };
+                let tail = if failure.stderr_tail.is_empty() {
+                    "ssh printed nothing".to_string()
+                } else {
+                    truncate_detail(&failure.stderr_tail)
+                };
+                write!(
+                    f,
+                    "ssh stopped at {}{waited}: {tail}",
+                    failure.stage.as_str()
+                )
+            }
             Self::InvalidCode => write!(
                 f,
                 "the verification code was empty or contained control characters"
@@ -322,6 +551,10 @@ fn launch_master_command(
 ///
 /// ADR-0078 D1: `control_persist` は master の argv に足す `-o ControlPersist=<v>`（既定 `"yes"`、
 /// 空文字なら足さない。publickey / totp 両経路）。
+///
+/// ADR 2026-11-30 D2/D3: master の argv には `-o ConnectTimeout=10` を足す。`host` の試みが `tcp_connect` で落ちたら、
+/// `fallback` の候補を `-o HostName=<候補>`・`host` の `ControlPath`・celeris の known_hosts 付きで順に試す。
+/// `prompt_timeout`（totp）・`connect_timeout`（publickey）は全ての試みを合わせた上限。
 #[allow(clippy::too_many_arguments)]
 pub async fn start_connect(
     ssh_command: &[String],
@@ -333,33 +566,188 @@ pub async fn start_connect(
     connect_timeout: Duration,
     keepalive_secs: u64,
     control_persist: &str,
+    fallback: &LoginNodeFallback,
 ) -> Result<ClusterConnectStart, ClusterConnectError> {
     if check_master(ssh_command, host).await {
         return Ok(ClusterConnectStart::Connected(None));
     }
-    if interactive {
-        start_totp(
-            ssh_command,
-            host,
-            cluster_id,
-            launcher,
-            prompt_timeout,
+    let deadline = Instant::now()
+        + if interactive {
+            prompt_timeout
+        } else {
+            connect_timeout
+        };
+    let mut extra: Vec<String> = Vec::new();
+    let mut failures: Vec<(String, ClusterConnectFailure)> = Vec::new();
+    let mut candidates = fallback.hostnames.iter();
+    let mut label = host.to_string();
+    loop {
+        let base = MasterArgs {
             keepalive_secs,
             control_persist,
-        )
-        .await
-    } else {
-        start_publickey(
-            ssh_command,
-            host,
-            cluster_id,
-            launcher,
-            connect_timeout,
-            keepalive_secs,
-            control_persist,
-        )
-        .await
+            extra: &extra,
+        };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let attempt = if interactive {
+            start_totp(ssh_command, host, cluster_id, launcher, remaining, &base).await
+        } else {
+            start_publickey(ssh_command, host, cluster_id, launcher, remaining, &base).await
+        };
+        let failure = match attempt {
+            Err(ClusterConnectError::Failed(f)) if f.stage == ConnectStage::TcpConnect => f,
+            other if failures.is_empty() => return other,
+            Err(ClusterConnectError::Failed(f)) => {
+                failures.push((label, f));
+                return Err(ClusterConnectError::Failed(combine_failures(failures)));
+            }
+            other => return other,
+        };
+        failures.push((label, failure));
+        // 次の候補へ（ADR 2026-11-30 D3: `tcp_connect` の失敗のときだけ）。
+        let Some(next) = candidates.next() else {
+            return Err(ClusterConnectError::Failed(combine_failures(failures)));
+        };
+        if Instant::now() >= deadline {
+            return Err(ClusterConnectError::Failed(combine_failures(failures)));
+        }
+        let resolved = match resolve_ssh_config(ssh_command, host).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(cluster = %cluster_id, error = %e, "cluster: could not read ssh -G; fallback hostnames skipped");
+                return Err(ClusterConnectError::Failed(combine_failures(failures)));
+            }
+        };
+        let Some(args) = fallback_args(next, &resolved, &fallback.known_hosts_file) else {
+            tracing::warn!(cluster = %cluster_id, "cluster: ssh has no ControlPath for the host; fallback hostnames skipped");
+            return Err(ClusterConnectError::Failed(combine_failures(failures)));
+        };
+        if let Some(parent) = fallback.known_hosts_file.parent() {
+            let _ = std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent);
+        }
+        tracing::info!(cluster = %cluster_id, hostname = %next, "cluster: trying a fallback hostname");
+        extra = args;
+        label = next.clone();
     }
+}
+
+/// ADR 2026-11-30 D3: ログインノードの代わり（`[[clusters]] fallback_hostnames`）と、候補の host key を書く celeris の
+/// known_hosts。`hostnames` が空なら代わりは試さない。
+#[derive(Debug, Clone, Default)]
+pub struct LoginNodeFallback {
+    pub hostnames: Vec<String>,
+    pub known_hosts_file: PathBuf,
+}
+
+/// master の argv の共通の `-o`（keepalive・ControlPersist・ConnectTimeout）と、候補のときの `-o`。
+struct MasterArgs<'a> {
+    keepalive_secs: u64,
+    control_persist: &'a str,
+    extra: &'a [String],
+}
+
+impl MasterArgs<'_> {
+    fn options(&self) -> Vec<String> {
+        let mut args = keepalive_args(self.keepalive_secs);
+        args.extend(persist_args(self.control_persist));
+        args.push("-o".into());
+        args.push(format!("ConnectTimeout={SSH_CONNECT_TIMEOUT_SECS}"));
+        args.extend(self.extra.iter().cloned());
+        args
+    }
+}
+
+/// 複数の接続先の失敗を 1 つにまとめる（段階は最後の試みのもの。stderr は接続先ごとに `[<名前>]` を付けて並べる）。
+fn combine_failures(mut failures: Vec<(String, ClusterConnectFailure)>) -> ClusterConnectFailure {
+    if failures.len() == 1 {
+        return failures.remove(0).1;
+    }
+    let last = failures.last().map(|(_, f)| (f.stage, f.timed_out));
+    let (stage, timed_out) = last.unwrap_or((ConnectStage::TcpConnect, false));
+    let stderr_tail = failures
+        .iter()
+        .map(|(label, f)| format!("[{label}] {}", f.stderr_tail))
+        .collect::<Vec<_>>()
+        .join("\n");
+    ClusterConnectFailure {
+        stage,
+        timed_out,
+        stderr_tail,
+    }
+}
+
+/// `ssh -G <host>` から読む値（ADR 2026-11-30 D3）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolvedSshConfig {
+    /// 展開済みの `controlpath`（`none` なら `None`）。
+    pub control_path: Option<String>,
+    pub user_known_hosts_files: Vec<String>,
+}
+
+/// `ssh -G` の出力を読む（純関数）。
+pub fn parse_ssh_g(output: &str) -> ResolvedSshConfig {
+    let mut resolved = ResolvedSshConfig::default();
+    for line in output.lines() {
+        let Some((key, value)) = line.split_once(' ') else {
+            continue;
+        };
+        match key.to_ascii_lowercase().as_str() {
+            "controlpath" if value.trim() != "none" && !value.trim().is_empty() => {
+                resolved.control_path = Some(value.trim().to_string());
+            }
+            "userknownhostsfile" => {
+                resolved.user_known_hosts_files =
+                    value.split_whitespace().map(str::to_string).collect();
+            }
+            _ => {}
+        }
+    }
+    resolved
+}
+
+/// `ssh -G <host>` を呼ぶ（設定を読むだけでネットワークに出ない）。
+async fn resolve_ssh_config(
+    ssh_command: &[String],
+    host: &str,
+) -> Result<ResolvedSshConfig, String> {
+    let (program, rest) = ssh_command
+        .split_first()
+        .ok_or_else(|| "empty ssh_command".to_string())?;
+    let output = Command::new(program)
+        .args(rest)
+        .arg("-G")
+        .arg(host)
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(truncate_detail(&String::from_utf8_lossy(&output.stderr)));
+    }
+    Ok(parse_ssh_g(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// 候補の master に足す `-o`（ADR 2026-11-30 D3）。`ControlPath` が無ければ `None`（候補は試さない）。
+pub fn fallback_args(
+    hostname: &str,
+    resolved: &ResolvedSshConfig,
+    known_hosts_file: &Path,
+) -> Option<Vec<String>> {
+    let control_path = resolved.control_path.as_ref()?;
+    let mut known = vec![known_hosts_file.to_string_lossy().into_owned()];
+    known.extend(resolved.user_known_hosts_files.iter().cloned());
+    Some(vec![
+        "-o".to_string(),
+        format!("HostName={hostname}"),
+        "-o".to_string(),
+        format!("ControlPath={control_path}"),
+        "-o".to_string(),
+        format!("UserKnownHostsFile={}", known.join(" ")),
+    ])
 }
 
 /// ADR-0062 A: master の argv に足す keepalive の `-o` オプション（`keepalive_secs == 0` なら空）。
@@ -392,10 +780,10 @@ pub fn persist_args(control_persist: &str) -> Vec<String> {
 }
 
 /// 接続を切る。`ssh -O exit <host>` を `BatchMode=yes` で呼ぶ（ADR-0032 D5: `DELETE /clusters/{id}/connect`）。
-pub async fn disconnect(ssh_command: &[String], host: &str) -> Result<(), ClusterConnectError> {
+pub async fn disconnect(ssh_command: &[String], host: &str) -> Result<(), String> {
     let (program, rest) = ssh_command
         .split_first()
-        .ok_or_else(|| ClusterConnectError::Spawn("empty ssh_command".to_string()))?;
+        .ok_or_else(|| "empty ssh_command".to_string())?;
     let mut args: Vec<String> = rest.to_vec();
     args.push("-o".into());
     args.push("BatchMode=yes".into());
@@ -409,13 +797,11 @@ pub async fn disconnect(ssh_command: &[String], host: &str) -> Result<(), Cluste
         .stderr(Stdio::piped())
         .output()
         .await
-        .map_err(|e| ClusterConnectError::Spawn(e.to_string()))?;
+        .map_err(|e| format!("could not start ssh: {e}"))?;
     if output.status.success() {
         Ok(())
     } else {
-        Err(ClusterConnectError::Failed(truncate_detail(
-            &String::from_utf8_lossy(&output.stderr),
-        )))
+        Err(truncate_detail(&String::from_utf8_lossy(&output.stderr)))
     }
 }
 
@@ -427,8 +813,7 @@ async fn start_publickey(
     cluster_id: &str,
     launcher: &MasterLauncher,
     connect_timeout: Duration,
-    keepalive_secs: u64,
-    control_persist: &str,
+    master_args: &MasterArgs<'_>,
 ) -> Result<ClusterConnectStart, ClusterConnectError> {
     let (program, rest) = ssh_command
         .split_first()
@@ -436,8 +821,7 @@ async fn start_publickey(
     let mut args: Vec<String> = rest.to_vec();
     args.push("-o".into());
     args.push("BatchMode=yes".into());
-    args.extend(keepalive_args(keepalive_secs));
-    args.extend(persist_args(control_persist));
+    args.extend(master_args.options());
     args.push("-M".into());
     args.push("-N".into());
     args.push(host.to_string());
@@ -456,9 +840,14 @@ async fn start_publickey(
                 child, stderr_buf,
             )))
         }
-        PollOutcome::TimedOut | PollOutcome::ChildExited => {
-            let detail = finish_stderr(&mut child, stderr_buf, err_task).await;
-            Err(ClusterConnectError::Failed(detail))
+        outcome @ (PollOutcome::TimedOut | PollOutcome::ChildExited) => {
+            let stderr_tail = finish_stderr(&mut child, stderr_buf, err_task).await;
+            let stage = classify_ssh_stderr(&stderr_tail).unwrap_or(ConnectStage::PromptWait);
+            Err(ClusterConnectError::Failed(ClusterConnectFailure {
+                stage,
+                timed_out: matches!(outcome, PollOutcome::TimedOut),
+                stderr_tail,
+            }))
         }
     }
 }
@@ -471,8 +860,7 @@ async fn start_totp(
     cluster_id: &str,
     launcher: &MasterLauncher,
     prompt_timeout: Duration,
-    keepalive_secs: u64,
-    control_persist: &str,
+    master_args: &MasterArgs<'_>,
 ) -> Result<ClusterConnectStart, ClusterConnectError> {
     let dir =
         make_secure_tempdir().map_err(|e| ClusterConnectError::Spawn(format!("tempdir: {e}")))?;
@@ -498,8 +886,7 @@ async fn start_totp(
         }
     };
     let mut args: Vec<String> = rest.to_vec();
-    args.extend(keepalive_args(keepalive_secs));
-    args.extend(persist_args(control_persist));
+    args.extend(master_args.options());
     args.push("-M".into());
     args.push("-N".into());
     args.push(host.to_string());
@@ -539,42 +926,10 @@ async fn start_totp(
         started_at: Instant::now(),
         stderr_buf,
         err_task: Some(err_task),
+        prompt_fifo,
+        awaiting: PromptKind::Code,
     };
-
-    // N: `read_prompt_blocking` は自前の `deadline` でポーリングして戻ってくる（`prompt_timeout` を
-    // 超えて OS スレッドがブロックされたまま残ることがない）。`tokio::select!` で外側から競わせて
-    // 見捨てる方式は、tokio のブロッキングスレッドが（呼び手が待つのをやめても）決して終わらないままに
-    // なりうる（`ssh` が二度と askpass を呼ばない場合。実際にテストで確認した）ので採らない。
-    let deadline = Instant::now() + prompt_timeout;
-    let read_prompt_path = prompt_fifo;
-    let read_result =
-        tokio::task::spawn_blocking(move || read_prompt_blocking(&read_prompt_path, deadline))
-            .await;
-
-    match read_result {
-        Ok(Ok(Some(prompt))) => Ok(ClusterConnectStart::NeedsCode { prompt, session }),
-        Ok(Ok(None)) => {
-            // プロンプトが所定の時間来なかった: 鍵だけで入れたかもしれないので `-O check` で判定する
-            // （ADR-0032 D4 手順 3）。ここでは 1 回だけ見る（ポーリングはしない）。
-            if check_master(&session.ssh_command, &session.host).await {
-                match session.into_master() {
-                    Some(master) => Ok(ClusterConnectStart::Connected(Some(master))),
-                    None => Err(ClusterConnectError::Failed(
-                        "cluster connect session lost its child process".to_string(),
-                    )),
-                }
-            } else {
-                session.cancel().await;
-                Err(ClusterConnectError::Timeout)
-            }
-        }
-        _ => {
-            // FIFO を開けなかった／読めなかった: 接続の試み自体を失敗として扱う。
-            let detail = session.stderr_detail();
-            session.cancel().await;
-            Err(ClusterConnectError::Failed(detail))
-        }
-    }
+    session.await_prompt(prompt_timeout).await
 }
 
 /// `spawn_master` の戻り値: 子プロセス・stderr の蓄積バッファ・それを汲み出すタスクのハンドル。
@@ -626,8 +981,9 @@ async fn finish_stderr(
     send_signal_to_group(child, Signal::SIGKILL);
     let _ = child.wait().await;
     join_with_timeout(err_task, READER_JOIN_TIMEOUT).await;
-    let buf = stderr_buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    truncate_detail(&String::from_utf8_lossy(&buf))
+    buffer_tail(&stderr_buf, FAILURE_STDERR_TAIL_BYTES)
+        .trim()
+        .to_string()
 }
 
 enum PollOutcome {
@@ -729,7 +1085,11 @@ fn write_askpass_script(dir: &Path) -> Result<PathBuf, ClusterConnectError> {
 /// `read` は `EAGAIN`）。`deadline` まで `EAGAIN` をポーリングし、来なければ `Ok(None)` で戻る
 /// （呼び出し側は `-O check` で判定する）。プロンプトは askpass の 1 回の `printf` で書かれる想定
 /// （ADR-0032 §1）なので、最初に読めたところで確定する。
-fn read_prompt_blocking(path: &Path, deadline: Instant) -> std::io::Result<Option<String>> {
+fn read_prompt_blocking(
+    path: &Path,
+    deadline: Instant,
+    stop: &std::sync::atomic::AtomicBool,
+) -> std::io::Result<Option<String>> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -741,7 +1101,8 @@ fn read_prompt_blocking(path: &Path, deadline: Instant) -> std::io::Result<Optio
         match file.read(&mut chunk) {
             Ok(n) => return Ok(Some(String::from_utf8_lossy(&chunk[..n]).into_owned())),
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
+                // ADR 2026-11-30 D1: ssh が終わったら時間切れを待たない。
+                if Instant::now() >= deadline || stop.load(std::sync::atomic::Ordering::SeqCst) {
                     return Ok(None);
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -753,13 +1114,16 @@ fn read_prompt_blocking(path: &Path, deadline: Instant) -> std::io::Result<Optio
 
 /// コード FIFO に書いて、即座に unlink する（ADR-0032 D4: コードをディスクに残さない）。
 fn write_code_fifo(path: &Path, code: &str) -> std::io::Result<()> {
-    {
-        let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
-        file.write_all(code.as_bytes())?;
-        file.flush()?;
-    }
+    write_fifo(path, code)?;
     let _ = std::fs::remove_file(path);
     Ok(())
+}
+
+/// FIFO に書く（読み手の askpass が開くまで待つ）。
+fn write_fifo(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+    file.write_all(text.as_bytes())?;
+    file.flush()
 }
 
 #[cfg(test)]

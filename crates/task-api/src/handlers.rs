@@ -33,8 +33,8 @@ use accounts::{
     patch_account_limit, start_account_login, submit_account_login_code,
 };
 use clusters::{
-    cancel_cluster_connect, clusters, put_cluster_settings, put_local_settings,
-    start_cluster_connect, submit_cluster_connect_code,
+    accept_cluster_host_key, cancel_cluster_connect, clusters, put_cluster_settings,
+    put_local_settings, start_cluster_connect, submit_cluster_connect_code,
 };
 use config_fields::{
     get_events as config_events, get_fields as config_fields_get,
@@ -132,6 +132,10 @@ pub(crate) fn router(state: ApiState) -> Router {
         .route(
             "/api/v1/clusters/{id}/connect/code",
             post(submit_cluster_connect_code),
+        )
+        .route(
+            "/api/v1/clusters/{id}/connect/host-key",
+            post(accept_cluster_host_key),
         )
         // ADR 2026-10-27-web-terminal D3・D4: 主体 human:web だけ（web gateway の端末）。
         .route("/api/v1/terminals", post(terminals::open_terminal))

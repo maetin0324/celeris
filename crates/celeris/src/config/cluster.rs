@@ -89,6 +89,28 @@ pub struct ClusterConfig {
     /// **本番の設定に足すのは、この欄を知る release の昇格の後**（旧い版は未知のキーで起動に失敗する）。
     #[serde(default)]
     pub job_wait: ClusterJobWaitConfig,
+    /// ADR 2026-11-30 D3: `host` の試みが TCP の接続で落ちたときに順に試す `HostName` の候補（既定は空）。
+    /// GUI の接続（`POST /clusters/{id}/connect`）だけが使う。
+    #[serde(default)]
+    pub fallback_hostnames: Vec<String>,
+}
+
+impl ClusterConfig {
+    /// ADR 2026-11-30 D3: GUI の接続が使うログインノードの代わり。候補の host key は celeris の known_hosts
+    /// （`$XDG_STATE_HOME/celeris/ssh_known_hosts`、無ければ `~/.local/state/celeris/ssh_known_hosts`）に書く。
+    pub fn login_node_fallback(&self) -> task_worker::cluster_login::LoginNodeFallback {
+        let state_home = std::env::var_os("XDG_STATE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("state"))
+            })
+            .unwrap_or_else(|| PathBuf::from(".local/state"));
+        task_worker::cluster_login::LoginNodeFallback {
+            hostnames: self.fallback_hostnames.clone(),
+            known_hosts_file: state_home.join("celeris").join("ssh_known_hosts"),
+        }
+    }
 }
 
 /// `[[clusters]] scheduler`（ADR 2026-11-25-cluster-scheduler-from-config D1）。

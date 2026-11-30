@@ -61,8 +61,9 @@ publickey・totp の両経路の master の argv に `-o ConnectTimeout=10` を�
 値の理由:
 - 生きているログインノードは banner を即座に返す（pegasus01・pegasus02 の実測。キャンパス網の RTT は数 ms）。
   10 秒あれば、生きているノードを切ることは無い。
-- `PROMPT_TIMEOUT`（30 秒）・`CONNECT_TIMEOUT`（30 秒）・ディスパッチャの `AUTO_CONNECT_TIMEOUT` より十分短く、
-  ssh 自身の理由（`Connection timed out during banner exchange` 等）が時間切れより先に返る。
+- GUI の接続の `PROMPT_TIMEOUT`（30 秒）・`CONNECT_TIMEOUT`（30 秒）より十分短く、ssh 自身の理由
+  （`Connection timed out during banner exchange` 等）が時間切れより先に返る。ディスパッチャの publickey の自動接続の
+  `AUTO_CONNECT_TIMEOUT`（8 秒）は tick を止めないための上限で、そちらが先に尽きる（従来どおり cooldown に落ちる）。
 - D3 で接続先の候補を順に試すとき、主の接続先と候補 2 台が全て `tcp_connect` で落ちても 30 秒の待ちに収まる。
 - OpenSSH の `ConnectTimeout` は TCP の接続と SSH の banner の交換の両方に効く（ssh_config(5)。home-dev の
   OpenSSH_9.9p1）。pegasus03 のように TCP だけ開いて banner が返らない相手でも 10 秒で返る。
@@ -86,11 +87,15 @@ publickey・totp の両経路の master の argv に `-o ConnectTimeout=10` を�
   `~/.local/state/celeris/ssh_known_hosts`）を先頭に、`ssh -G <host>` の `userknownhostsfile` を後ろに並べた
   `-o UserKnownHostsFile=...` を渡す。ssh は新しい host key を先頭の file に書くので、人が D4 で信頼した host key は
   celeris の file に入り、人の `~/.ssh/known_hosts` は変わらない。既に人の known_hosts にある key はそのまま使う。
-- 成功した接続先は journal の `cluster: connected`（`hostname` 欄）に出す。応答には出さない（変わらない）。
+- 候補を試したことは journal の `cluster: trying a fallback hostname`（`hostname` 欄）に出す。
+- 候補を試すのは GUI の接続（`cluster_admin`）だけ。ディスパッチャの publickey の自動接続は 8 秒の上限に候補を試す
+  余裕が無いので、候補を使わない（落ちたら従来どおり cooldown。人が GUI から接続すれば候補が使われる）。
+- 試みの間の上限は共有する: `PROMPT_TIMEOUT`（publickey は `CONNECT_TIMEOUT`）は全ての試みを合わせた上限。
+  全て `tcp_connect` で落ちたら、段階は `tcp_connect`、`stderr_tail` は接続先ごとに `[<名前>]` を付けて並べる。
 
 採らなかった案:
-- **画面で人に別の接続先を選ばせる**: 候補の一覧はどのみち設定に要る。人がノードの生死を見て選ぶ手間が増えるだけで、
-  ディスパッチャの publickey の自動接続（人がいない）には効かない。
+- **画面で人に別の接続先を選ばせる**: 候補の一覧はどのみち設定に要る。人がノードの生死を見て選び直す手間が
+  増えるだけで、選んだノードが落ちていれば同じ失敗をもう一度待つ。
 - **人に `~/.ssh/config` の変更を案内するだけにする**: 今回の事象そのもの（人が画面から直せない）が残る。
 - **celeris が `~/.ssh/config`・`~/.ssh/known_hosts` を書き換える**: 人の設定の正本を 2 つにし、他の道具の挙動まで
   変える。依頼で禁じられている。

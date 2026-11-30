@@ -102,6 +102,12 @@ pub enum AdminRequest {
         code: String,
         reply: oneshot::Sender<Result<ClusterConnectCodeOutcome, ClusterAdminError>>,
     },
+    /// ADR 2026-11-30 D4: `POST /clusters/{id}/connect/host-key`。人が host key を信頼した。ssh に `yes` を渡し、
+    /// 次のプロンプトか接続の成立を `ClusterConnectStart` と同じ形で返す。
+    ClusterConnectHostKey {
+        id: String,
+        reply: oneshot::Sender<Result<ClusterConnectStartOutcome, ClusterAdminError>>,
+    },
     /// ADR-0032 D5: `DELETE /clusters/{id}/connect`。進行中の接続セッションを取り消す、または張った接続を切る。
     ClusterConnectCancel {
         id: String,
@@ -180,9 +186,9 @@ pub enum AccountAdminError {
 /// ADR-0032 D5: `POST /clusters/{id}/connect` の結果。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClusterConnectStartOutcome {
-    /// `"connected"` | `"needs_code"`。
+    /// `"connected"` | `"needs_code"` | `"needs_host_key"`（ADR 2026-11-30 D4）。
     pub kind: String,
-    /// `kind = "needs_code"` のときだけ。ssh が出したプロンプト文字列（ログには出さない）。
+    /// `kind = "needs_code"`・`"needs_host_key"` のときだけ。ssh が出したプロンプト文字列（ログには出さない）。
     pub prompt: Option<String>,
     /// `kind = "needs_code"` のときだけ（Unix 秒）。
     pub expires_at_unix: Option<i64>,
@@ -207,8 +213,13 @@ pub enum ClusterAdminError {
     NotStarted,
     /// コードが空・制御文字を含む（ssh には渡していない）。
     InvalidCode,
-    /// 接続そのものの失敗（ssh の失敗、タイムアウト等）。
-    Failed(String),
+    /// 接続そのものの失敗（ssh の失敗、タイムアウト等）。ADR 2026-11-30 D1: `stage` は止まった段階
+    /// （`tcp_connect` | `host_key` | `prompt_wait` | `code_verify`）、`stderr_tail` は ssh の stderr の末尾。
+    Failed {
+        detail: String,
+        stage: Option<String>,
+        stderr_tail: Option<String>,
+    },
 }
 
 /// `ConfigUpdate` / `ConfigFields` の失敗（ADR 2026-10-22-dynamic-config）。

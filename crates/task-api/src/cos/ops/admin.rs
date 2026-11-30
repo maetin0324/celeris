@@ -187,6 +187,11 @@ pub(crate) const EXCLUDED: &[(&str, &str, &str)] = &[
         "secret_operations: 人の決定 secrets=exclude。秘密値を扱う系列を全て除外（取消・削除も含む）。",
     ),
     (
+        "POST",
+        "/api/v1/clusters/{id}/connect/host-key",
+        "secret_operations: 人の決定 secrets=exclude。秘密値を扱う系列を全て除外（取消・削除も含む）。",
+    ),
+    (
         "DELETE",
         "/api/v1/secrets/{id}",
         "secret_operations: 人の決定 secrets=exclude。秘密値を扱う系列を全て除外（取消・削除も含む）。",

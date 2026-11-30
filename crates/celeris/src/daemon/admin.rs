@@ -79,6 +79,16 @@ pub(crate) async fn handle_admin_request(
                 reply,
             );
         }
+        task_api::AdminRequest::ClusterConnectHostKey { id, reply } => {
+            cluster_admin::spawn_connect_host_key(
+                config,
+                cluster_sessions,
+                cluster_masters,
+                id,
+                cluster_tx,
+                reply,
+            );
+        }
         task_api::AdminRequest::ClusterConnectCancel { id, reply } => {
             cluster_admin::spawn_connect_cancel(
                 config,

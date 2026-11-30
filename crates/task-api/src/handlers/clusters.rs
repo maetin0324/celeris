@@ -416,7 +416,71 @@ fn cluster_admin_error(id: &str, err: ClusterAdminError) -> ApiProblem {
         ClusterAdminError::NotSupported => ApiProblem::cluster_connect_not_supported(),
         ClusterAdminError::NotStarted => ApiProblem::cluster_connect_not_started(),
         ClusterAdminError::InvalidCode => ApiProblem::cluster_connect_code_invalid(),
-        ClusterAdminError::Failed(detail) => ApiProblem::cluster_connect_failed(detail),
+        ClusterAdminError::Failed {
+            detail,
+            stage,
+            stderr_tail,
+        } => {
+            // ADR 2026-11-30 D1: 止まった段階と ssh の stderr の末尾を拡張欄で返す。
+            let mut problem = ApiProblem::cluster_connect_failed(detail);
+            if let Some(stage) = stage {
+                problem = problem.with_extra("stage", stage);
+            }
+            if let Some(tail) = stderr_tail {
+                problem = problem.with_extra("stderr_tail", tail);
+            }
+            problem
+        }
+    }
+}
+
+/// `ClusterConnectStartOutcome` を `ClusterConnectStart` の応答にする（`/connect` と `/connect/host-key` で共通）。
+fn cluster_connect_start_response(
+    started: crate::admin::ClusterConnectStartOutcome,
+) -> axum::response::Response {
+    json_response(
+        StatusCode::OK,
+        &ClusterConnectStart {
+            kind: started.kind,
+            prompt: started.prompt,
+            expires_at: started.expires_at_unix.map(crate::accounts::rfc3339_unix),
+        },
+    )
+}
+
+/// `POST /clusters/{id}/connect/host-key`（ADR 2026-11-30 D4）: 人が host key を信頼した。本文は取らない。
+pub(super) async fn accept_cluster_host_key(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Params(id): Params<String>,
+    RawQuery(raw): RawQuery,
+) -> ApiResult {
+    no_query(&raw)?;
+    require_admin(&state, &headers)?;
+    require_active(&state)?;
+    require_known_cluster(&state, &id)?;
+    let Some(admin_tx) = state.inner.admin_tx.clone() else {
+        return Err(ApiProblem::internal(
+            "celeris is not accepting admin requests",
+        ));
+    };
+    let outcome = crate::admin::call(
+        &admin_tx,
+        |reply| AdminRequest::ClusterConnectHostKey {
+            id: id.clone(),
+            reply,
+        },
+        40,
+        "celeris dropped the cluster host key request",
+        "cluster host key confirmation timed out",
+    )
+    .await??;
+    match outcome {
+        Ok(started) => {
+            tracing::info!(who = "admin", op = "cluster_connect_host_key", cluster = %id, "admin: cluster host key accepted");
+            Ok(cluster_connect_start_response(started))
+        }
+        Err(e) => Err(cluster_admin_error(&id, e)),
     }
 }
 
@@ -452,14 +516,7 @@ pub(super) async fn start_cluster_connect(
         Ok(started) => {
             // D4/D5: プロンプト文字列はログに出さない（ユーザ名・ホスト名が入るため）。
             tracing::info!(who = "admin", op = "cluster_connect", cluster = %id, "admin: cluster connect started");
-            Ok(json_response(
-                StatusCode::OK,
-                &ClusterConnectStart {
-                    kind: started.kind,
-                    prompt: started.prompt,
-                    expires_at: started.expires_at_unix.map(crate::accounts::rfc3339_unix),
-                },
-            ))
+            Ok(cluster_connect_start_response(started))
         }
         Err(e) => Err(cluster_admin_error(&id, e)),
     }

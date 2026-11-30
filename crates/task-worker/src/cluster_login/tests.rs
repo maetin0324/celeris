@@ -115,6 +115,7 @@ async fn connected_without_spawning_when_master_already_alive() {
         Duration::from_secs(2),
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await;
     match result {
@@ -146,6 +147,7 @@ async fn publickey_connects_after_a_delay() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await;
     match result {
@@ -187,6 +189,7 @@ async fn publickey_times_out_and_leaves_no_child() {
         Duration::from_secs(5),
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await;
     match result {
@@ -225,6 +228,7 @@ async fn totp_needs_code_reports_the_exact_prompt() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -289,6 +293,7 @@ async fn totp_succeeds_when_ssh_backgrounds_itself_after_authenticating() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -326,6 +331,7 @@ async fn totp_still_fails_when_the_code_is_wrong_and_ssh_exits() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -360,6 +366,7 @@ async fn totp_submit_code_connects_with_the_right_code() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -397,6 +404,7 @@ async fn totp_rejects_invalid_codes_without_delivering_them() {
             LOAD_TOLERANT_WAIT,
             0,
             "yes",
+            &LoginNodeFallback::default(),
         )
         .await
         .unwrap();
@@ -435,6 +443,7 @@ async fn cancel_kills_the_child_and_removes_the_tempdir() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -468,12 +477,17 @@ async fn totp_times_out_when_no_prompt_arrives() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await;
-    assert!(
-        matches!(result, Err(ClusterConnectError::Timeout)),
-        "{result:?}"
-    );
+    // ADR 2026-11-30 D1: 時間切れは「プロンプト待ち」の段階として返り、ssh はまだ生きていた。
+    match &result {
+        Err(ClusterConnectError::Failed(f)) => {
+            assert_eq!(f.stage, ConnectStage::PromptWait, "{f:?}");
+            assert!(f.timed_out, "{f:?}");
+        }
+        other => panic!("expected Failed(prompt_wait), got {other:?}"),
+    }
     let pid_file = state.path().join("pid");
     assert!(pid_file.is_file(), "master は一度は起動した");
     let pid: u32 = std::fs::read_to_string(&pid_file)
@@ -513,12 +527,7 @@ async fn disconnect_surfaces_stderr_without_a_code() {
     let err = disconnect(&ssh, "cluster-host")
         .await
         .expect_err("disconnect fails");
-    match err {
-        ClusterConnectError::Failed(detail) => {
-            assert!(detail.contains("control socket"), "{detail}")
-        }
-        other => panic!("expected Failed, got {other:?}"),
-    }
+    assert!(err.contains("control socket"), "{err}");
 }
 
 // ---- ADR-0060: master_launcher ----
@@ -654,6 +663,7 @@ async fn fake_systemd_run_execs_ssh_and_preserves_the_askpass_env() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -690,6 +700,7 @@ async fn cluster_master_kill_terminates_the_child_explicitly() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -733,6 +744,7 @@ async fn keepalive_args_are_added_to_the_master_argv_when_nonzero() {
         Duration::from_secs(2),
         15,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -763,6 +775,7 @@ async fn keepalive_secs_zero_omits_the_option() {
         Duration::from_secs(2),
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -807,6 +820,7 @@ async fn keepalive_args_are_added_on_the_totp_path_too() {
         LOAD_TOLERANT_WAIT,
         20,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -908,6 +922,7 @@ async fn a_control_persist_yes_master_survives_a_daemon_restart_gap() {
         LOAD_TOLERANT_WAIT,
         30,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await;
     assert!(
@@ -928,6 +943,7 @@ async fn a_control_persist_yes_master_survives_a_daemon_restart_gap() {
         LOAD_TOLERANT_WAIT,
         30,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await;
     let master_calls = std::fs::read_to_string(state.path().join("master_calls"))
@@ -961,6 +977,7 @@ async fn without_control_persist_yes_the_master_dies_in_the_restart_gap() {
         LOAD_TOLERANT_WAIT,
         30,
         "",
+        &LoginNodeFallback::default(),
     )
     .await;
     assert!(
@@ -993,6 +1010,7 @@ async fn control_persist_yes_is_added_before_m_on_the_publickey_path() {
         Duration::from_secs(2),
         15,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -1035,6 +1053,7 @@ async fn control_persist_yes_is_added_before_m_on_the_totp_path_too() {
         LOAD_TOLERANT_WAIT,
         0,
         "yes",
+        &LoginNodeFallback::default(),
     )
     .await
     .unwrap();
@@ -1068,6 +1087,7 @@ async fn control_persist_uses_the_configured_seconds_and_empty_omits_it() {
             Duration::from_secs(2),
             0,
             value,
+            &LoginNodeFallback::default(),
         )
         .await
         .unwrap();
@@ -1112,4 +1132,372 @@ async fn try_wait_exit_and_stderr_tail_report_the_masters_own_death() {
     assert!(tail.contains("Broken pipe"), "{tail}");
     let short = master.stderr_tail(5);
     assert!(short.len() <= 5, "{short:?}");
+}
+
+// ---- ADR 2026-11-30: 段階・ConnectTimeout・ログインノードの代わり・host key ----
+
+/// 引数を見て、master なら `$STATE/argv.<n>` に argv を 1 行ずつ残す偽 ssh の骨組み。`-G` には
+/// `controlpath`・`userknownhostsfile` を返す。`HostName=` の上書きがあれば `$hn` に入る。
+fn fallback_preamble(state: &Path) -> String {
+    format!(
+        "#!/bin/sh\nSTATE={state:?}\n{preamble}hn=\nis_g=0\n\
+         for a in \"$@\"; do\n  case \"$a\" in\n    HostName=*) hn=\"${{a#HostName=}}\" ;;\n    -G) is_g=1 ;;\n  esac\ndone\n\
+         if [ \"$is_g\" = 1 ]; then\n  echo 'controlpath /fake/run/ssh-mux-u@primary.example:22'\n  \
+           echo 'userknownhostsfile /fake/home/.ssh/known_hosts /fake/home/.ssh/known_hosts2'\n  exit 0\nfi\n\
+         if [ \"$is_master\" -ge 2 ]; then\n  n=$(ls \"$STATE\" | grep -c '^argv\\.' )\n  \
+           for a in \"$@\"; do echo \"$a\"; done > \"$STATE/argv.$n\"\nfi\n",
+        preamble = preamble(),
+    )
+}
+
+/// TCP がつながらない ssh: master は ssh と同じ文言を stderr に書いてすぐ終わる（`ConnectTimeout` の秒数は
+/// 待たない。遅延は 0 に差し替えてある）。`-O check` は常に失敗する。
+fn tcp_unreachable_script(state: &Path) -> String {
+    format!(
+        "{}if [ \"$is_master\" -ge 2 ]; then\n  \
+           echo 'Connection timed out during banner exchange' >&2\n  \
+           echo 'Connection to 192.0.2.3 port 22 timed out' >&2\n  exit 255\nfi\n\
+         exit 1\n",
+        fallback_preamble(state)
+    )
+}
+
+fn read_argv(state: &Path, n: usize) -> Vec<String> {
+    std::fs::read_to_string(state.join(format!("argv.{n}")))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn master_attempts(state: &Path) -> usize {
+    std::fs::read_dir(state)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .map(|e| e.file_name().to_string_lossy().starts_with("argv."))
+                .unwrap_or(false)
+        })
+        .count()
+}
+
+/// 不変条件: TCP がつながらないとき、`prompt_timeout` を待たずに ssh 自身の理由で `tcp_connect` として返る。
+/// master の argv には `ConnectTimeout=10` がある。従来は stderr を捨てて `Timeout` だけを返し、
+/// ssh が先に終わっても `prompt_timeout` まで待っていた（既存の試験は時間切れの種類しか見ていなかった）。
+#[tokio::test]
+async fn totp_tcp_unreachable_returns_the_ssh_reason_before_the_prompt_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let ssh = fake_ssh(dir.path(), "ssh", &tcp_unreachable_script(state.path()));
+    // 待ちの上限は 600 秒。修正が無ければ、この試験は下の 60 秒の上限で落ちる。
+    let started = std::time::Instant::now();
+    let result = tokio::time::timeout(
+        Duration::from_secs(60),
+        start_connect(
+            &ssh,
+            "cluster-host",
+            "c1",
+            &MasterLauncher::Inline,
+            true,
+            Duration::from_secs(600),
+            LOAD_TOLERANT_WAIT,
+            0,
+            "yes",
+            &LoginNodeFallback::default(),
+        ),
+    )
+    .await
+    .expect("start_connect must return on the ssh exit, not on the prompt timeout");
+    assert!(started.elapsed() < Duration::from_secs(60));
+    match &result {
+        Err(ClusterConnectError::Failed(f)) => {
+            assert_eq!(f.stage, ConnectStage::TcpConnect, "{f:?}");
+            assert!(!f.timed_out, "{f:?}");
+            assert!(f.stderr_tail.contains("banner exchange"), "{f:?}");
+        }
+        other => panic!("expected Failed(tcp_connect), got {other:?}"),
+    }
+    let text = format!("{}", result.unwrap_err());
+    assert!(
+        text.contains("tcp_connect") && text.contains("banner exchange"),
+        "{text}"
+    );
+    let argv = read_argv(state.path(), 0);
+    assert!(
+        argv.iter().any(|a| a == "ConnectTimeout=10"),
+        "ConnectTimeout がない: {argv:?}"
+    );
+}
+
+/// 不変条件: プロンプトが来ないまま時間切れになったとき、`prompt_wait` と ssh の stderr の末尾を返す
+/// （従来は時間切れの経路で stderr を捨てていた）。
+#[tokio::test]
+async fn totp_prompt_timeout_returns_prompt_wait_with_the_ssh_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let script = format!(
+        "{}if [ \"$is_master\" -ge 2 ]; then\n  \
+           echo 'debug1: Authenticating to cluster-host:22 as u' >&2\n  \
+           while kill -0 \"$PPID\" 2>/dev/null; do sleep 0.2; done\nfi\n\
+         exit 1\n",
+        fallback_preamble(state.path())
+    );
+    let ssh = fake_ssh(dir.path(), "ssh", &script);
+    let result = start_connect(
+        &ssh,
+        "cluster-host",
+        "c1",
+        &MasterLauncher::Inline,
+        true,
+        Duration::from_millis(500),
+        LOAD_TOLERANT_WAIT,
+        0,
+        "yes",
+        &LoginNodeFallback::default(),
+    )
+    .await;
+    match &result {
+        Err(ClusterConnectError::Failed(f)) => {
+            assert_eq!(f.stage, ConnectStage::PromptWait, "{f:?}");
+            assert!(f.timed_out, "{f:?}");
+            assert!(f.stderr_tail.contains("Authenticating to"), "{f:?}");
+        }
+        other => panic!("expected Failed(prompt_wait), got {other:?}"),
+    }
+}
+
+fn fallback_for(state: &Path, hostnames: &[&str]) -> LoginNodeFallback {
+    LoginNodeFallback {
+        hostnames: hostnames.iter().map(|h| h.to_string()).collect(),
+        known_hosts_file: state.join("celeris-state").join("ssh_known_hosts"),
+    }
+}
+
+/// 不変条件（ADR 2026-11-30 D3）: 主の接続先が `tcp_connect` で落ちたら、次の候補を `HostName`・主の
+/// `ControlPath`・celeris の known_hosts を先頭にした `UserKnownHostsFile` で試す。生きている候補の
+/// プロンプトがそのまま人に返る。
+#[tokio::test]
+async fn totp_falls_back_to_the_next_hostname_with_the_same_control_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let script = format!(
+        "{}if [ \"$is_master\" -ge 2 ]; then\n  \
+           if [ \"$hn\" = good.example ]; then\n    \
+             code=$(sh \"$SSH_ASKPASS\" '(u@good.example) Verification code: ')\n    \
+             while kill -0 \"$PPID\" 2>/dev/null; do sleep 0.2; done\n  \
+           fi\n  \
+           echo \"ssh: connect to host ${{hn:-primary.example}} port 22: Connection timed out\" >&2\n  exit 255\nfi\n\
+         exit 1\n",
+        fallback_preamble(state.path())
+    );
+    let ssh = fake_ssh(dir.path(), "ssh", &script);
+    let fallback = fallback_for(state.path(), &["dead.example", "good.example"]);
+    let result = start_connect(
+        &ssh,
+        "cluster-host",
+        "c1",
+        &MasterLauncher::Inline,
+        true,
+        LOAD_TOLERANT_WAIT,
+        LOAD_TOLERANT_WAIT,
+        0,
+        "yes",
+        &fallback,
+    )
+    .await;
+    let session = match result {
+        Ok(ClusterConnectStart::NeedsCode { prompt, session }) => {
+            assert!(prompt.contains("good.example"), "{prompt}");
+            session
+        }
+        other => panic!("expected NeedsCode from the fallback, got {other:?}"),
+    };
+    assert_eq!(master_attempts(state.path()), 3);
+    assert!(
+        !read_argv(state.path(), 0)
+            .iter()
+            .any(|a| a.starts_with("HostName="))
+    );
+    let third = read_argv(state.path(), 2);
+    assert!(
+        third.iter().any(|a| a == "HostName=good.example"),
+        "{third:?}"
+    );
+    assert!(
+        third
+            .iter()
+            .any(|a| a == "ControlPath=/fake/run/ssh-mux-u@primary.example:22"),
+        "{third:?}"
+    );
+    let known = format!(
+        "UserKnownHostsFile={} /fake/home/.ssh/known_hosts /fake/home/.ssh/known_hosts2",
+        fallback.known_hosts_file.display()
+    );
+    assert!(third.iter().any(|a| *a == known), "{third:?}");
+    assert_eq!(third.last().map(String::as_str), Some("cluster-host"));
+    assert!(!third.iter().any(|a| a.contains("StrictHostKeyChecking")));
+    session.cancel().await;
+}
+
+/// 不変条件（ADR 2026-11-30 D3）: 全ての接続先が落ちたら `tcp_connect` で、接続先ごとの stderr を並べて返す。
+/// `tcp_connect` 以外（ここでは `prompt_wait`）で落ちたら次の候補へ進まない（認証のやり直しを別のノードでしない）。
+#[tokio::test]
+async fn fallback_reports_every_hostname_and_stops_on_other_stages() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let ssh = fake_ssh(dir.path(), "ssh", &tcp_unreachable_script(state.path()));
+    let fallback = fallback_for(state.path(), &["b.example"]);
+    let result = start_connect(
+        &ssh,
+        "cluster-host",
+        "c1",
+        &MasterLauncher::Inline,
+        true,
+        LOAD_TOLERANT_WAIT,
+        LOAD_TOLERANT_WAIT,
+        0,
+        "yes",
+        &fallback,
+    )
+    .await;
+    match &result {
+        Err(ClusterConnectError::Failed(f)) => {
+            assert_eq!(f.stage, ConnectStage::TcpConnect);
+            assert!(f.stderr_tail.contains("[cluster-host]"), "{f:?}");
+            assert!(f.stderr_tail.contains("[b.example]"), "{f:?}");
+        }
+        other => panic!("expected Failed, got {other:?}"),
+    }
+    assert_eq!(master_attempts(state.path()), 2);
+
+    let state2 = tempfile::tempdir().unwrap();
+    let script = format!(
+        "{}if [ \"$is_master\" -ge 2 ]; then\n  echo 'Permission denied (keyboard-interactive).' >&2\n  exit 255\nfi\nexit 1\n",
+        fallback_preamble(state2.path())
+    );
+    let ssh2 = fake_ssh(dir.path(), "ssh2", &script);
+    let result = start_connect(
+        &ssh2,
+        "cluster-host",
+        "c1",
+        &MasterLauncher::Inline,
+        true,
+        LOAD_TOLERANT_WAIT,
+        LOAD_TOLERANT_WAIT,
+        0,
+        "yes",
+        &fallback_for(state2.path(), &["b.example"]),
+    )
+    .await;
+    match &result {
+        Err(ClusterConnectError::Failed(f)) => {
+            assert_eq!(f.stage, ConnectStage::PromptWait, "{f:?}");
+            assert!(f.stderr_tail.contains("Permission denied"), "{f:?}");
+        }
+        other => panic!("expected Failed(prompt_wait), got {other:?}"),
+    }
+    assert_eq!(master_attempts(state2.path()), 1, "候補へ進まない");
+}
+
+/// 不変条件（ADR 2026-11-30 D4）: 未知の host key の確認は検証コードと別のプロンプト（`NeedsHostKey`）として
+/// 返り、`yes` は `accept_host_key` だけが渡す。その後の検証コードは従来どおり `NeedsCode` になる。
+/// 従来は最初のプロンプトを常に検証コードとして扱っていた（既存の試験はプロンプトが 1 つの ssh しか模さない）。
+#[tokio::test]
+async fn unknown_host_key_is_a_separate_prompt_before_the_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let script = format!(
+        "{}if [ \"$is_master\" -ge 2 ]; then\n  \
+           ans=$(sh \"$SSH_ASKPASS\" \"The authenticity of host 'pegasus01 (192.0.2.1)' can't be established.\nED25519 key fingerprint is SHA256:abc.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? \")\n  \
+           echo \"$ans\" > \"$STATE/hostkey_answer\"\n  \
+           if [ \"$ans\" != yes ]; then echo 'Host key verification failed.' >&2; exit 255; fi\n  \
+           code=$(sh \"$SSH_ASKPASS\" '(u@pegasus01) Verification code: ')\n  \
+           if [ \"$code\" = 424242 ]; then echo ok > \"$STATE/authed\"; fi\n  \
+           while kill -0 \"$PPID\" 2>/dev/null; do sleep 0.2; done\nfi\n\
+         if [ \"$is_check\" = 1 ] && [ -f \"$STATE/authed\" ]; then exit 0; fi\nexit 1\n",
+        fallback_preamble(state.path())
+    );
+    let ssh = fake_ssh(dir.path(), "ssh", &script);
+    let result = start_connect(
+        &ssh,
+        "cluster-host",
+        "c1",
+        &MasterLauncher::Inline,
+        true,
+        LOAD_TOLERANT_WAIT,
+        LOAD_TOLERANT_WAIT,
+        0,
+        "yes",
+        &LoginNodeFallback::default(),
+    )
+    .await;
+    let session = match result {
+        Ok(ClusterConnectStart::NeedsHostKey { prompt, session }) => {
+            assert!(prompt.contains("SHA256:abc"), "{prompt}");
+            assert_eq!(session.awaiting(), PromptKind::HostKey);
+            session
+        }
+        other => panic!("expected NeedsHostKey, got {other:?}"),
+    };
+    let next = session
+        .accept_host_key(LOAD_TOLERANT_WAIT)
+        .await
+        .expect("the next prompt");
+    let session = match next {
+        ClusterConnectStart::Connected(_) => panic!("connected before the code"),
+        ClusterConnectStart::NeedsHostKey { .. } => panic!("host key asked twice"),
+        ClusterConnectStart::NeedsCode { prompt, session } => {
+            assert!(prompt.contains("Verification code"), "{prompt}");
+            assert_eq!(session.awaiting(), PromptKind::Code);
+            session
+        }
+    };
+    assert_eq!(
+        std::fs::read_to_string(state.path().join("hostkey_answer"))
+            .unwrap()
+            .trim(),
+        "yes"
+    );
+    let master = session
+        .submit_code("424242", LOAD_TOLERANT_WAIT)
+        .await
+        .expect("connected");
+    if let Some(master) = master {
+        master.kill().await;
+    }
+}
+
+#[test]
+fn classify_ssh_stderr_maps_ssh_messages_to_stages() {
+    assert_eq!(
+        classify_ssh_stderr("Connection timed out during banner exchange"),
+        Some(ConnectStage::TcpConnect)
+    );
+    assert_eq!(
+        classify_ssh_stderr("ssh: connect to host x port 22: No route to host"),
+        Some(ConnectStage::TcpConnect)
+    );
+    assert_eq!(
+        classify_ssh_stderr("Host key verification failed."),
+        Some(ConnectStage::HostKey)
+    );
+    assert_eq!(classify_ssh_stderr("Permission denied (publickey)."), None);
+    assert!(is_host_key_prompt(
+        "Are you sure you want to continue connecting (yes/no/[fingerprint])? "
+    ));
+    assert!(!is_host_key_prompt("(u@h) Verification code: "));
+}
+
+#[test]
+fn parse_ssh_g_reads_the_control_path_and_known_hosts() {
+    let r = parse_ssh_g(
+        "user u\ncontrolpath /run/user/1/ssh-mux-u@h:22\nuserknownhostsfile ~/.ssh/known_hosts /x\n",
+    );
+    assert_eq!(
+        r.control_path.as_deref(),
+        Some("/run/user/1/ssh-mux-u@h:22")
+    );
+    assert_eq!(r.user_known_hosts_files, vec!["~/.ssh/known_hosts", "/x"]);
+    assert_eq!(parse_ssh_g("controlpath none\n").control_path, None);
+    assert!(fallback_args("h", &parse_ssh_g("controlpath none\n"), Path::new("/k")).is_none());
 }

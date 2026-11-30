@@ -124,6 +124,9 @@ pub(crate) fn cluster_connector(
             AUTO_CONNECT_TIMEOUT,
             keepalive_secs,
             &control_persist,
+            // ADR 2026-11-30 D3: tick を止めない 8 秒の上限には候補を順に試す余裕が無いので、
+            // ログインノードの代わりは GUI の接続（`cluster_admin`）だけが試す。
+            &task_worker::cluster_login::LoginNodeFallback::default(),
         ));
         match outcome {
             Ok(task_worker::cluster_login::ClusterConnectStart::Connected(master)) => {
@@ -147,6 +150,14 @@ pub(crate) fn cluster_connector(
                     "the host asked for a verification code; set auth = \"totp\" for this cluster"
                         .to_string(),
                 )
+            }
+            // publickey（`BatchMode=yes`）では askpass を呼ばないので起こらない。未知の host key は
+            // `Host key verification failed` の失敗になる（ADR 2026-11-30 D4）。
+            Ok(task_worker::cluster_login::ClusterConnectStart::NeedsHostKey {
+                session, ..
+            }) => {
+                runtime.block_on(session.cancel());
+                Err("the host asked for a host key confirmation; connect from the GUI".to_string())
             }
             Err(e) => Err(format!("{e}")),
         }

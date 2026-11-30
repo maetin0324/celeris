@@ -238,11 +238,15 @@ async fn connect_code_maps_admin_invalid_code_to_422() {
 }
 
 /// `ClusterAdminError::Failed`（接続そのものの失敗）は 502 `cluster_connect_failed`（`login_failed` と同じ扱い）。
+/// ADR 2026-11-30 D1: 止まった段階（`stage`）と ssh の stderr の末尾（`stderr_tail`）が本文の拡張欄に載る
+/// （従来の試験は status と code しか見ておらず、段階と理由を捨てても通っていた）。
 #[tokio::test]
-async fn connect_maps_failed_to_502() {
-    let admin_tx = spawn_start_double(Err(ClusterAdminError::Failed(
-        "ssh: connection refused".into(),
-    )));
+async fn connect_maps_failed_to_502_with_the_stage_and_the_ssh_stderr() {
+    let admin_tx = spawn_start_double(Err(ClusterAdminError::Failed {
+        detail: "ssh stopped at tcp_connect: Connection timed out during banner exchange".into(),
+        stage: Some("tcp_connect".into()),
+        stderr_tail: Some("Connection timed out during banner exchange".into()),
+    }));
     let env = env_with_admin(admin_tx);
     let app = env.router();
 
@@ -255,7 +259,51 @@ async fn connect_maps_failed_to_502() {
         ),
     )
     .await;
-    assert_problem(&resp, 502, "cluster_connect_failed");
+    let body = assert_problem(&resp, 502, "cluster_connect_failed");
+    assert_eq!(body["stage"], "tcp_connect", "{body}");
+    assert_eq!(
+        body["stderr_tail"], "Connection timed out during banner exchange",
+        "{body}"
+    );
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("tcp_connect"),
+        "{body}"
+    );
+}
+
+/// ADR 2026-11-30 D4: `POST /clusters/{id}/connect/host-key` は `ClusterConnectHostKey` を送り、
+/// 次のプロンプトを `ClusterConnectStart` と同じ形で返す。トークン無しは 401。
+#[tokio::test]
+async fn host_key_accept_returns_the_next_prompt_and_needs_a_token() {
+    let (tx, mut rx) = mpsc::channel::<AdminRequest>(4);
+    tokio::spawn(async move {
+        if let Some(AdminRequest::ClusterConnectHostKey { reply, .. }) = rx.recv().await {
+            let _ = reply.send(Ok(ClusterConnectStartOutcome {
+                kind: "needs_code".to_string(),
+                prompt: Some("(rmaeda@pegasus01) Verification code: ".to_string()),
+                expires_at_unix: Some(1_800_000_000),
+            }));
+        }
+    });
+    let env = env_with_admin(tx);
+    let app = env.router();
+    let path = format!("/api/v1/clusters/{CLUSTER}/connect/host-key");
+
+    let unauth = send(&app, post_json_with(&path, &json!({}), &[])).await;
+    assert_eq!(unauth.status.as_u16(), 401, "{}", unauth.text());
+
+    let resp = send(
+        &app,
+        post_json_with(&path, &json!({}), &[("authorization", &auth())]),
+    )
+    .await;
+    assert_eq!(resp.status.as_u16(), 200, "{}", resp.text());
+    let body: serde_json::Value = serde_json::from_str(&resp.text()).unwrap();
+    assert_eq!(body["kind"], "needs_code");
+    assert_eq!(body["prompt"], "(rmaeda@pegasus01) Verification code: ");
 }
 
 /// `connect` が成功すると `kind`/`prompt`/`expires_at` がそのまま応答になる（`connected` はコード不要）。
@@ -427,9 +475,11 @@ async fn disconnect_success_returns_empty_object() {
 /// `DELETE` も `ClusterAdminError` を同じ規則で写す（ここでは `Failed` → 502）。
 #[tokio::test]
 async fn disconnect_maps_failed_to_502() {
-    let admin_tx = spawn_cancel_double(Err(ClusterAdminError::Failed(
-        "no such control socket".into(),
-    )));
+    let admin_tx = spawn_cancel_double(Err(ClusterAdminError::Failed {
+        detail: "no such control socket".into(),
+        stage: None,
+        stderr_tail: None,
+    }));
     let env = env_with_admin(admin_tx);
     let app = env.router();
 

@@ -9,10 +9,12 @@ export type ActionResult = {
   status?: number;
   uncertain?: boolean;
   response?: unknown;
+  /** 失敗の応答本文（problem の拡張欄を画面が読む）。 */
+  problem?: Record<string, unknown>;
 };
 export type ActionTarget = { id: string; path: string; body?: unknown; method?: Exclude<ApiMethod, "GET"> };
 
-function errorMessage(error: unknown): Pick<ActionResult, "message" | "status" | "uncertain"> {
+function errorMessage(error: unknown): Pick<ActionResult, "message" | "status" | "uncertain" | "problem"> {
   if (!(error instanceof ApiError)) return { message: "操作に失敗しました" };
   if (error.kind === "timeout" || error.kind === "network" || error.kind === "aborted")
     return { message: "結果を確認できません。再取得して状態を確認してください。", uncertain: true };
@@ -26,7 +28,8 @@ function errorMessage(error: unknown): Pick<ActionResult, "message" | "status" |
           (body as Record<string, unknown>).message ??
           (body as Record<string, unknown>).error)
         : null;
-  return { message: typeof detail === "string" ? detail : "操作に失敗しました", status: error.status };
+  const problem = body && typeof body === "object" ? (body as Record<string, unknown>) : undefined;
+  return { message: typeof detail === "string" ? detail : "操作に失敗しました", status: error.status, problem };
 }
 
 /** 後続画面は useActionResult(key).run(targets) を呼ぶ。targets は直列、結果は項目別に保持。

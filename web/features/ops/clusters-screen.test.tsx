@@ -2,7 +2,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { LocalMachineView } from "../../api/generated/types";
 import type { ActionResult, ActionTarget } from "../../components/actions/use-action-result";
+import type { ClusterView } from "../../api/generated/types";
 import {
+  ClusterCard,
+  connectFailure,
   LOCAL_SETTINGS_PATH,
   LocalMachineCard,
   localApplyState,
@@ -132,5 +135,65 @@ describe("保存", () => {
     expect(html).toContain("CLI の上書きを外して daemon");
     // CLI の値は store の上書きではないので入力の初期値にしない。
     expect(html).not.toContain('value="/scratch/staging"');
+  });
+});
+
+// ADR 2026-11-30 D1・D4: 接続の失敗の段階と ssh の理由、host key の確認。
+const cluster = { id: "pegasus", host: "pegasus", auth: "totp", concurrency: 2, connected: false } as unknown as ClusterView;
+const renderCluster = (results: Record<string, ActionResult>, start?: { kind: string; prompt?: string }) =>
+  renderToStaticMarkup(
+    <ul>
+      <ClusterCard item={cluster} sender={sender(results)} start={start} setStart={() => {}} denied={false} />
+    </ul>,
+  );
+
+describe("クラスタの接続の失敗", () => {
+  it("502 の stage と stderr_tail を、段階の名前と ssh の出力として出す", () => {
+    const failed: ActionResult = {
+      id: "connect:pegasus",
+      ok: false,
+      status: 502,
+      message: "ssh stopped at tcp_connect: Connection timed out during banner exchange",
+      problem: {
+        code: "cluster_connect_failed",
+        stage: "tcp_connect",
+        stderr_tail: "Connection timed out during banner exchange",
+      },
+    };
+    expect(connectFailure(failed)).toEqual({
+      stage: "TCP の接続",
+      stderrTail: "Connection timed out during banner exchange",
+    });
+    const html = renderCluster({ "connect:pegasus": failed });
+    expect(html).toContain("止まった段階: TCP の接続");
+    expect(html).toContain("Connection timed out during banner exchange");
+    expect(html).toContain('role="alert"');
+  });
+
+  it("プロンプト待ちの時間切れも段階の名前で出す。stage の無い失敗は段階を出さない", () => {
+    const timedOut: ActionResult = {
+      id: "connect:pegasus",
+      ok: false,
+      status: 502,
+      message: "ssh stopped at prompt_wait (timed out waiting for ssh): ssh printed nothing",
+      problem: { stage: "prompt_wait", stderr_tail: "" },
+    };
+    expect(renderCluster({ "connect:pegasus": timedOut })).toContain("止まった段階: 認証のプロンプト待ち");
+    expect(connectFailure({ id: "x", ok: false, message: "m", problem: { detail: "m" } })).toBeNull();
+    expect(connectFailure({ id: "x", ok: true, message: "m" })).toBeNull();
+  });
+
+  it("host key の確認は fingerprint の全文と信頼のボタンを出し、検証コードの入力欄は出さない", () => {
+    const prompt =
+      "The authenticity of host 'pegasus01 (130.158.240.1)' can't be established.\nED25519 key fingerprint is SHA256:abc.";
+    const html = renderCluster({}, { kind: "needs_host_key", prompt });
+    expect(html).toContain("SHA256:abc");
+    expect(html).toContain("この host key を信頼して続ける");
+    expect(html).toContain("検証コードではありません");
+    expect(html).not.toContain("接続コード");
+    expect(html).not.toContain('type="password"');
+    const code = renderCluster({}, { kind: "needs_code", prompt: "(u@pegasus01) Verification code: " });
+    expect(code).toContain("接続コード");
+    expect(code).not.toContain("この host key を信頼して続ける");
   });
 });

@@ -448,7 +448,39 @@ function MobileStatusList({
   );
 }
 
-function ClusterCard({
+/** ADR 2026-11-30 D1: `cluster_connect_failed` の `stage` の画面の名前。 */
+const CONNECT_STAGE_LABELS: Record<string, string> = {
+  tcp_connect: "TCP の接続",
+  host_key: "host key の確認",
+  prompt_wait: "認証のプロンプト待ち",
+  code_verify: "コードの検証",
+};
+
+/** 接続の失敗の応答から、止まった段階（画面の名前）と ssh の stderr の末尾を取り出す。 */
+export function connectFailure(result: ActionResult | undefined): { stage: string; stderrTail: string } | null {
+  if (!result || result.ok || !result.problem) return null;
+  const stage = result.problem.stage;
+  const tail = result.problem.stderr_tail;
+  if (typeof stage !== "string") return null;
+  return {
+    stage: CONNECT_STAGE_LABELS[stage] ?? stage,
+    stderrTail: typeof tail === "string" ? tail : "",
+  };
+}
+
+function ConnectFailureView({ result }: { result: ActionResult | undefined }) {
+  const failure = connectFailure(result);
+  if (!failure) return null;
+  return (
+    <div className="space-y-1 rounded border border-border p-3" aria-label="接続の失敗">
+      <p className="text-danger-foreground">止まった段階: {failure.stage}</p>
+      <p className="text-label text-muted-foreground">ssh の出力の末尾:</p>
+      <pre className="whitespace-pre-wrap break-all text-label">{failure.stderrTail || "（ssh は何も出力していません）"}</pre>
+    </div>
+  );
+}
+
+export function ClusterCard({
   item,
   sender,
   start,
@@ -467,7 +499,9 @@ function ClusterCard({
   const [workDir, setWorkDir] = useState(item.work_dir ?? "");
   const base = `/api/clusters/${encodeURIComponent(item.id)}`;
   // サーバの connect_pending か、手元の needs_code があれば、取り直しを跨いでコード入力欄を残す。
-  const awaiting = Boolean(item.connect_pending) || start?.kind === "needs_code";
+  // ADR 2026-11-30 D4: host key の確認は検証コードの入力欄と別に出す。
+  const hostKey = start?.kind === "needs_host_key";
+  const awaiting = Boolean(item.connect_pending) || start?.kind === "needs_code" || hostKey;
   const state = clusterConnection(item, awaiting);
   const locked = sender.pending || denied;
   return (
@@ -501,7 +535,8 @@ function ClusterCard({
           onClick={() =>
             void sender.run([{ id: `connect:${item.id}`, path: `${base}/connect`, body: {} }]).then((out) => {
               const res = out[0]?.response as ClusterConnectStart | undefined;
-              if (out[0]?.ok && res) setStart(item.id, res.kind === "needs_code" ? res : null);
+              if (out[0]?.ok && res)
+                setStart(item.id, res.kind === "needs_code" || res.kind === "needs_host_key" ? res : null);
             })
           }
         >
@@ -526,7 +561,48 @@ function ClusterCard({
         <p className="text-label text-muted-foreground">端末を開くには作業ディレクトリを設定してください。</p>
       )}
       <ActionResultView result={sender.results[`connect:${item.id}`]} />
-      {awaiting && (
+      <ConnectFailureView result={sender.results[`connect:${item.id}`]} />
+      {hostKey && (
+        <section className="space-y-2 rounded border border-border p-3" aria-label={`host key の確認 ${item.id}`}>
+          <p role="status">接続先の host key の確認（検証コードではありません）</p>
+          <pre className="whitespace-pre-wrap break-all text-label">{start?.prompt ?? ""}</pre>
+          <p className="text-label text-muted-foreground">
+            fingerprint をクラスタの管理者が公開している値と照らしてから、信頼するか決めてください。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              disabled={locked}
+              onClick={() =>
+                void sender
+                  .run([{ id: `hostkey:${item.id}`, path: `${base}/connect/host-key`, body: {} }])
+                  .then((out) => {
+                    const res = out[0]?.response as ClusterConnectStart | undefined;
+                    if (!out[0]?.ok || !res) setStart(item.id, null);
+                    else setStart(item.id, res.kind === "needs_code" || res.kind === "needs_host_key" ? res : null);
+                  })
+              }
+            >
+              この host key を信頼して続ける
+            </Button>
+            <Button
+              disabled={locked}
+              onClick={() =>
+                void sender
+                  .run([{ id: `cancel:${item.id}`, path: `${base}/connect`, method: "DELETE" }])
+                  .then((out) => {
+                    if (out[0]?.ok) setStart(item.id, null);
+                  })
+              }
+            >
+              接続を取り消す
+            </Button>
+          </div>
+          <ActionResultView result={sender.results[`hostkey:${item.id}`]} />
+          <ConnectFailureView result={sender.results[`hostkey:${item.id}`]} />
+        </section>
+      )}
+      {awaiting && !hostKey && (
         <section className="space-y-2 rounded border border-border p-3" aria-label={`接続コード ${item.id}`}>
           <p role="status">コード待ち{start?.prompt ? `: ${start.prompt}` : ""}</p>
           <label className="block">
@@ -570,6 +646,7 @@ function ClusterCard({
             </Button>
           </div>
           <ActionResultView result={sender.results[`code:${item.id}`]} />
+          <ConnectFailureView result={sender.results[`code:${item.id}`]} />
           <ActionResultView result={sender.results[`cancel:${item.id}`]} />
         </section>
       )}
@@ -636,7 +713,9 @@ export function ClustersScreen() {
   const denied = deniedReason(sender.results);
   const items = query.data?.items ?? [];
   const awaiting = new Set(
-    items.filter((c) => c.connect_pending || starts[c.id]?.kind === "needs_code").map((c) => c.id),
+    items
+      .filter((c) => c.connect_pending || starts[c.id]?.kind === "needs_code" || starts[c.id]?.kind === "needs_host_key")
+      .map((c) => c.id),
   );
   return (
     <ScreenFrame title="クラスタ" route="/clusters">

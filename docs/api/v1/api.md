@@ -409,6 +409,7 @@ token_file = "api.token"
 | 36 | DELETE | `/secrets/{id}` | 秘密の削除（**管理系**） | 200 `{}` | celeris（ファイル削除のみ） |
 | 37 | POST | `/clusters/{id}/connect` | 接続を開始する（コード不要で張れれば即完了。ADR-0032、Phase 22。**管理系**） | 200 `ClusterConnectStart` | celeris（`ssh -M -N` の起動・借用） |
 | 38 | POST | `/clusters/{id}/connect/code` | 進行中の接続に検証コード（TOTP 等）を渡す（**管理系**） | 200 `ClusterConnectResult` | celeris（`SSH_ASKPASS` 経由の中継） |
+| 38b | POST | `/clusters/{id}/connect/host-key` | 進行中の接続で、人が host key を信頼したことを ssh に渡す（ADR 2026-11-30 D4。**管理系**） | 200 `ClusterConnectStart` | celeris（`SSH_ASKPASS` 経由の中継） |
 | 38a | POST | `/terminals` | web 端末を開く許可と対象（`local` / `cluster:<id>`）の解決、開始の記録（主体 `human:web` だけ。ADR 2026-10-27-web-terminal） | 201 `TerminalOpened` | `terminal_session_events` |
 | 38b | POST | `/terminals/{id}/close` | web 端末の終了の記録（主体 `human:web` だけ） | 204 | `terminal_session_events` |
 | 39 | DELETE | `/clusters/{id}/connect` | 進行中の接続を取り消す、または張った接続を切る（**管理系**） | 200 `{}` | celeris（子プロセスの終了） |
@@ -1469,7 +1470,13 @@ celeris への管理要求の経路が無い・応答が時間内に返らない
   `expires_at`（300 秒後）を過ぎたセッションは celeris が自動で片付ける。進行中のセッションがあれば古い方を畳んでやり直す。
 - `auth = "manual"` のクラスタへの `connect` は 409 `cluster_connect_not_supported`
   （人が `scripts/cluster-login.sh` で張る運用のまま。ADR-0032 D7）。
-- 接続そのものの失敗（ssh の失敗、タイムアウト）は 502 `cluster_connect_failed`（`detail` に一行の手がかり）。
+- `kind = "needs_host_key"`（ADR 2026-11-30 D4）: ssh が初めての接続先の host key の確認を求めた。`prompt` は
+  fingerprint を含む ssh のプロンプトの全文。人が信頼するなら 3.40b、しないなら 3.41 の取り消し。検証コードの
+  `/connect/code` はこのセッションに 409 `cluster_connect_not_started` を返す。
+- 接続そのものの失敗（ssh の失敗、タイムアウト）は 502 `cluster_connect_failed`。`detail` に一行の手がかり、拡張欄
+  `stage`（止まった段階: `tcp_connect` | `host_key` | `prompt_wait` | `code_verify`）と `stderr_tail`（ssh の stderr の
+  末尾。検証コードは入らない）を持つ（ADR 2026-11-30 D1）。`[[clusters]] fallback_hostnames` があれば、`tcp_connect` で
+  落ちたときに次の候補を試し、全て落ちたら接続先ごとの stderr を `[<名前>]` 付きで並べる（D3）。
 - **プロンプト文字列はログに出さない**（ユーザ名・ホスト名が入るため。ADR-0032 D4）。`GET /clusters` にも出さない
   （3.23）。
 
@@ -1486,6 +1493,14 @@ celeris への管理要求の経路が無い・応答が時間内に返らない
   （ADR-0032 D5。GUI は `ok: false` を握りつぶさずに画面へ出す）。`detail` に**コードは含まれない**。
 - **コードは受け取ってもログにも応答にも出さない**（`who = "admin"`, `op = "cluster_connect_code"`, `cluster`
   だけ記録する。ADR-0032 D4）。
+
+#### 3.40b `POST /clusters/{id}/connect/host-key` → 200 `ClusterConnectStart`
+
+本文は取らない（`{}`）。進行中のセッションが host key の確認を待っていれば ssh に `yes` を渡し、次のプロンプト
+（`needs_code`）か接続の成立（`connected`）を 3.39 と同じ形で返す。失敗は 3.39 と同じ 502 `cluster_connect_failed`
+（`stage`・`stderr_tail` 付き）。host key の確認を待つセッションが無ければ 409 `cluster_connect_not_started`。
+ADR 2026-11-30 D3 の候補の接続先では、信頼した host key は celeris の known_hosts
+（`$XDG_STATE_HOME/celeris/ssh_known_hosts`）に入り、人の `~/.ssh/known_hosts` は変わらない。
 
 #### 3.40a `POST /terminals` → 201 `TerminalOpened`、`POST /terminals/{id}/close` → 204
 

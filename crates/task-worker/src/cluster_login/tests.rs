@@ -1189,26 +1189,26 @@ async fn totp_tcp_unreachable_returns_the_ssh_reason_before_the_prompt_timeout()
     let dir = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     let ssh = fake_ssh(dir.path(), "ssh", &tcp_unreachable_script(state.path()));
-    // 待ちの上限は 600 秒。修正が無ければ、この試験は下の 60 秒の上限で落ちる。
+    // 待ちの上限は 20 秒。修正が無ければ（ssh の終了を見ずにプロンプトを待つと）20 秒で返り、下の 10 秒の検査で落ちる。
     let started = std::time::Instant::now();
-    let result = tokio::time::timeout(
-        Duration::from_secs(60),
-        start_connect(
-            &ssh,
-            "cluster-host",
-            "c1",
-            &MasterLauncher::Inline,
-            true,
-            Duration::from_secs(600),
-            LOAD_TOLERANT_WAIT,
-            0,
-            "yes",
-            &LoginNodeFallback::default(),
-        ),
+    let result = start_connect(
+        &ssh,
+        "cluster-host",
+        "c1",
+        &MasterLauncher::Inline,
+        true,
+        Duration::from_secs(20),
+        LOAD_TOLERANT_WAIT,
+        0,
+        "yes",
+        &LoginNodeFallback::default(),
     )
-    .await
-    .expect("start_connect must return on the ssh exit, not on the prompt timeout");
-    assert!(started.elapsed() < Duration::from_secs(60));
+    .await;
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "start_connect must return on the ssh exit, not on the prompt timeout: {:?}",
+        started.elapsed()
+    );
     match &result {
         Err(ClusterConnectError::Failed(f)) => {
             assert_eq!(f.stage, ConnectStage::TcpConnect, "{f:?}");

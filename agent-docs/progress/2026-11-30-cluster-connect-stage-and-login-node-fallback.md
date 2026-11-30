@@ -1,12 +1,12 @@
 ---
 title: TOTP のクラスタの再接続が「timed out waiting for ssh」だけで失敗する（pegasus）
 tasks: [01M8MZZG0Y1S3PME38V40ZH9JW]
-status: done
+status: running
 updated: 2026-11-30
 ---
 # TOTP のクラスタの再接続が「timed out waiting for ssh」だけで失敗する（pegasus）
 
-完了日: 2026-11-30
+完了日: 未（提出時の HEAD での test-affected の再実行が残る）
 
 設計は `agent-docs/adr/2026-11-30-cluster-connect-stage-and-login-node-fallback.md`（ADR-0032 に付記）。
 
@@ -31,6 +31,7 @@ pegasus のログインノードには認証を試していない（運用者の
 - cluster connect: 画面に止まった段階と ssh の出力、host key の確認を出し、API 文書に host-key を足す
 - task-api: クラスタの route を clusters::routes に移す（router の行数の閾値）
 - celerisctl: 試験の ClusterConfig に fallback_hostnames を足す
+- adr: CoS の除外表に /clusters/{id}/connect/host-key を足す
 - progress: クラスタ接続の段階とログインノードの代わりの進捗
 
 消したもの: `ClusterConnectError::Timeout`、`ClusterConnectError::Failed(String)`（`Failed(ClusterConnectFailure)` に置き換え）、
@@ -63,8 +64,13 @@ pegasus のログインノードには認証を試していない（運用者の
 
 ## 検査（提出時の HEAD で実行）
 
-基準は `git merge-base HEAD main`。結果は報告本文に書く（`bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・
-`cargo fmt --all -- --check`）。
+基準は `git merge-base HEAD main`。
+- `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
+- `bash scripts/dev/test-affected.sh`（commit「adr: CoS の除外表に…」の前の HEAD）→ exit 100。repo-health pass、web の tsc と
+  vitest 108 files / 777 tests 合格、nextest 6418 中 6417 合格、1 件 FAIL（`cos_ops_registry_matches_adr_domain_assignment_and_exclusions`:
+  新しい route が ADR 2026-10-09-cos-operations-all-mutations の除外表に無かった）。表に足した後、その試験と `cluster_connect` の試験は
+  `cargo nextest run -p task-api cos_ops_registry cluster_connect` → 5 passed。**提出時の HEAD での test-affected の全体の再実行は未実行**
+  （壁時計の残りが足りない。次の session で実行する）。
 
 ## 本番への移行
 

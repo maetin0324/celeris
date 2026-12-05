@@ -242,10 +242,12 @@ impl Dispatcher {
     /// それらの task の `question` への回答を集める。決定は `answered_at` の昇順、回答は root 側から順に並べる。
     /// 兄弟の決定は混ぜない。`withdrawn` と未回答は含めない。ADR 2026-11-21-ancestor-objective-in-prompts D3: 同じ列の
     /// 祖先の objective と受入条件の全文も返す（reviewer の prompt の祖先の節）。ADR 2026-11-21-strategy-evidence-contract
-    /// D5.2: 同じ列の案件の `Project.request` も返す（読めなければ `?` で返り、reviewer run を起こさない）。
+    /// D5.2: 同じ列の案件の `Project.request` は `lineage`（`spawn_review` が reviewer を選ぶ前に
+    /// `prompt_ancestors::task_lineage` で組んだ値。ここは読み直さない）。
     pub(super) fn review_human_inputs(
         &self,
         task: &Task,
+        lineage: task_worker::protocol::TaskLineageContext,
     ) -> Result<crate::review::ReviewHumanInputs, DispatchError> {
         let chain = crate::prompt_ancestors::chain_to_root(self.store.as_ref(), task)?;
         let mut rows: Vec<task_core::decision::DecisionRow> = self
@@ -293,7 +295,7 @@ impl Dispatcher {
         Ok(crate::review::ReviewHumanInputs {
             decisions,
             answers,
-            lineage: crate::prompt_ancestors::review_lineage(self.store.as_ref(), &chain)?,
+            lineage,
         })
     }
 
@@ -412,7 +414,16 @@ impl Dispatcher {
 
         let critic_subjects = critic_subjects(&self.store.events_for(task_id)?);
         let delivers = task_ops::delivery::auto_integrates(&self.store, &task).unwrap_or(false);
+        // ADR 2026-11-21-strategy-evidence-contract D5.3 と付記 2026-12-05: reviewer run の prompt の祖先と案件の依頼。
+        // 案件の行が無ければ reviewer を選ぶ前・target の同期（rebase・progress の追記）の前に見送る（`task_lineage` が
+        // warn する。reviewing のまま、次の tick の `recover_reviews` が再び試す）。reviewer の合格を再利用する回（同期の
+        // 後に決まる）も同じくここで見送る。reviewer run を要しない review は今どおり lineage を読まない。
+        let mut lineage = None;
         let reviewer = if reviewer_run_required(&task, delivers, &critic_subjects) {
+            lineage = crate::prompt_ancestors::task_lineage(&self.store, &task)?;
+            if lineage.is_none() {
+                return Ok(false);
+            }
             match self.pick_reviewer(&task, &run_id, run_watch(&self.store, &task, None)) {
                 Some(r) => Some(r),
                 None => {
@@ -693,8 +704,8 @@ impl Dispatcher {
         }
         let health = self.health_job(&task, &synced, &run_id, reviewer_run.as_ref());
         // ADR-0117 D1: reviewer run には対象 task と祖先の人の決定・回答（と祖先の目的と受入条件の全文）を渡す。
-        let human_inputs = if reviewer_run.is_some() {
-            self.review_human_inputs(&task)?
+        let human_inputs = if let (Some(_), Some(lineage)) = (&reviewer_run, lineage) {
+            self.review_human_inputs(&task, lineage)?
         } else {
             crate::review::ReviewHumanInputs::default()
         };

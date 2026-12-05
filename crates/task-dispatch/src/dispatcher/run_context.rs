@@ -24,7 +24,7 @@ impl Dispatcher {
     /// 分野の一覧、集約 run なら子の要約。
     ///
     /// ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05: `lineage` は祖先と案件の依頼（子の要約は空）。dispatch_one が
-    /// admit の `AdmissionFact::ProjectRow` で `prompt_ancestors::lineage_fact` から集めた値で、ここは読み直さずに子の要約だけを
+    /// admit の `AdmissionFact::ProjectRow` で `prompt_ancestors::task_lineage` から集めた値で、ここは読み直さずに子の要約だけを
     /// 足す。
     pub(super) fn run_extras(
         &self,

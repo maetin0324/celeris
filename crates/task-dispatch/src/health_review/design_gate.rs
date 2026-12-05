@@ -24,7 +24,7 @@
 //!    `PlanGate`。D3.5 3〜5）。task の final review の判定（`on_review_finished`・`review_verdict`）には流さない。
 
 use super::*;
-use crate::prompt_ancestors::{chain_to_root, review_lineage};
+use crate::prompt_ancestors::task_lineage;
 
 /// 設計 review の結果の扱い（採用・replan・人に回す）。この module の子として読む。
 #[path = "design_verdict.rs"]
@@ -289,7 +289,8 @@ impl Dispatcher {
     /// 組んだ `ReviewRequest` の節。設計 review は `design` だけ）で、task の review の文脈（summary・evidence・criteria）は
     /// 渡さない。run は `running` に task の run として入る（並列度・cancel・同じ task の二重 dispatch の抑止）。終わりは
     /// `kind` を持つ `Completion::SideReview` で [`Self::on_side_review_finished`] に届く。起こした run の id を返し、task の
-    /// dir が無い・reviewer を選べない（routing・admission・quota・予算）ときは `None`（何も書かない）。
+    /// dir が無い・案件の行が無い（ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05）・reviewer を選べない（routing・
+    /// admission・quota・予算）ときは `None`（何も書かない）。
     pub(crate) fn start_side_review(
         &mut self,
         task: &Task,
@@ -301,16 +302,19 @@ impl Dispatcher {
             tracing::warn!(task_id = %task.id, kind = label, "side review deferred: the task directory is unknown");
             return Ok(None);
         };
+        // ADR 2026-11-21-ancestor-objective-in-prompts D3: 対象 task の祖先の目的と受入条件の全文（final review と同じ列）。
+        // ADR 2026-11-21-strategy-evidence-contract D5.3 と付記 2026-12-05: 案件の行が無ければ events・予算の watch・
+        // `pick_reviewer` より前に `None` で返る（`task_lineage` が warn する。何も書かない）。設計 review は待ちのまま次の
+        // dispatch で、親の途中評価は試行を数えずに次の tick で再び試される。案件の行を読む store の失敗は `Err`。
+        let Some(lineage) = task_lineage(&self.store, task)? else {
+            return Ok(None);
+        };
         // `pick_reviewer` の対象の run（progress の宛先と reviewer の sink）は task の最後の planner run。
         let events = self.store.events_for(task.id)?;
         let subject = planner_run_before(&events, u64::MAX).unwrap_or_default();
         // 付記 C2: final review と同じ task 木の token 予算の watch（`run_watch`）を run と sink に付ける。読めなければ
         // run を起こさず次の tick でやり直す（`?`。C1 の判定と同じ扱い）。
         let watch = token_budget::run_watch(self.store.as_ref(), task, None)?;
-        // ADR 2026-11-21-ancestor-objective-in-prompts D3: 対象 task の祖先の目的と受入条件の全文（final review と同じ列）。
-        // 読めなければ WorkerStarted・runs の行・quota_begin の前に返り、run を起こさない（`?`。予算の watch と同じ扱い）。
-        // 案件の行が無いときも今までと同じ `Err`（ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05）。
-        let lineage = review_lineage(&self.store, &chain_to_root(&self.store, task)?)?;
         let Some(reviewer) = self.pick_reviewer(task, subject, Ok(watch)) else {
             tracing::debug!(task_id = %task.id, kind = label, "side review deferred (no admissible reviewer route)");
             return Ok(None);

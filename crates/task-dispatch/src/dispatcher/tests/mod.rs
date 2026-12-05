@@ -38,7 +38,7 @@ impl WorkerAdapter for InstantAdapter {
 
 impl Dispatcher {
     /// 試験から `run_extras` を呼ぶ口。dispatch_one が admit の `AdmissionFact::ProjectRow` で集めるのと同じく
-    /// `prompt_ancestors::lineage_fact` で祖先と案件の依頼を組んで渡す（案件の行が無い task は試験の誤り）。
+    /// `prompt_ancestors::task_lineage` で祖先と案件の依頼を組んで渡す（案件の行が無い task は試験の誤り）。
     pub(super) fn run_extras_reading_lineage(
         &self,
         task: &Task,
@@ -46,13 +46,8 @@ impl Dispatcher {
         account: Option<&str>,
         adapter_id: &str,
     ) -> Result<RunExtras, DispatchError> {
-        let mut lineage = None;
-        assert!(crate::prompt_ancestors::lineage_fact(
-            &self.store,
-            task,
-            &mut lineage
-        )?);
-        let lineage = lineage.expect("lineage_fact returned true");
+        let lineage = crate::prompt_ancestors::task_lineage(&self.store, task)?
+            .expect("the task's project row is in the store");
         self.run_extras(task, worktree, account, adapter_id, lineage)
     }
 }

@@ -226,6 +226,7 @@ report の `dup.*` の finding を比べた（両方 exit 0、verdict pass、new
 
 段 close:
 - `goal-loop closeout: task の進捗に (a)〜(e) の前後の証拠・LoC・重複の差分・統合の失敗・未解決をまとめる`
+- `goal-loop closeout: 進捗に提出時の HEAD の検査の結果を書く`
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
@@ -237,7 +238,12 @@ closeout は code を変えていない（変えた path はこの進捗 1 file�
 - `python3 -I -W ignore::ResourceWarning scripts/dev/long-horizon-pilot/test_pilot_daemon.py`・`… test_driver_usage.py`・
   `python3 -I scripts/dev/parent-eval-blind/test_driver.py` → 3 本とも OK
 - LoC・dup の測定は上の節（両方 exit 0）
-- test-affected・clippy・fmt・progress-index・範囲の check の結果は下の「最終の検査」に書く
+- `bash scripts/dev/test-affected.sh` → exit 0（`test-affected: 試験対象の変更なし（docs のみ等）`。repo health の検査器の試験 126 件 OK、
+  `repo_health_gate: all checks passed`、`repo-health: verdict=pass exit=0 … fail_grade=0 new=0 worsened=0`。基準は git merge-base HEAD main）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/progress-index.sh --check` → exit 0（ok）、`sh scripts/dev/check-doc-links.sh` → exit 0（ok）
+- 範囲の check `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0、出力はこの進捗の path 1 件だけ
 
 ## 本番への移行
 

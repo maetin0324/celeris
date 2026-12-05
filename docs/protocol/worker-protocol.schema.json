@@ -4977,7 +4977,7 @@
           "description": "ADR 2026-10-06 cos-chat-run-dispatch: CoS chat run（`chat_runs` の 1 行を worker として\n起こした run）だけ `Some`。`RunRequest.task` はディスパッチャが保存しない一時の Task で、\nCoS chat run かどうかはこの欄の有無だけで決める（`is_cos_chat_run`）。`None` の run の\n`request.json` とプロンプトは 1 バイトも変わらない。"
         },
         "decision_requests": {
-          "description": "ADR-0079 D7（Phase R3a）: 木の節点（`[execution.tree] enabled` の子 task・/3 の root）の worker の run だけ\n`true`。前置きに「`result.json` の `decisions` で人への決定の要求を出せる」節が出る。`false` なら\nプロンプトは変わらない。",
+          "description": "ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける worker の run（木の節点と、計画の無い Execute の\n非対話の task の run。dispatcher の `accepts_worker_decisions` が決める）で `true`。前置きに\n「`result.json` の `decisions` で人への決定の要求を出せる」節が出る。`false` ならプロンプトは変わらない。",
           "type": "boolean"
         },
         "direct_route": {

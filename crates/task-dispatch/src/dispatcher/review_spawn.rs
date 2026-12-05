@@ -242,10 +242,12 @@ impl Dispatcher {
     /// それらの task の `question` への回答を集める。決定は `answered_at` の昇順、回答は root 側から順に並べる。
     /// 兄弟の決定は混ぜない。`withdrawn` と未回答は含めない。ADR 2026-11-21-ancestor-objective-in-prompts D3: 同じ列の
     /// 祖先の objective と受入条件の全文も返す（reviewer の prompt の祖先の節）。ADR 2026-11-21-strategy-evidence-contract
-    /// D5.2: 同じ列の案件の `Project.request` も返す（読めなければ `?` で返り、reviewer run を起こさない）。
+    /// D5.2: 同じ列の案件の `Project.request` は `lineage`（`spawn_review` が reviewer を選ぶ前に
+    /// `prompt_ancestors::task_lineage` で組んだ値。ここは読み直さない）。
     pub(super) fn review_human_inputs(
         &self,
         task: &Task,
+        lineage: task_worker::protocol::TaskLineageContext,
     ) -> Result<crate::review::ReviewHumanInputs, DispatchError> {
         let chain = crate::prompt_ancestors::chain_to_root(self.store.as_ref(), task)?;
         let mut rows: Vec<task_core::decision::DecisionRow> = self
@@ -293,7 +295,7 @@ impl Dispatcher {
         Ok(crate::review::ReviewHumanInputs {
             decisions,
             answers,
-            lineage: crate::prompt_ancestors::chain_lineage(self.store.as_ref(), &chain)?,
+            lineage,
         })
     }
 
@@ -331,6 +333,12 @@ impl Dispatcher {
 
     /// レビューを開始する。`Reviewer` 条件があるのにプロバイダ／並列度の枠が無いときは `Ok(false)`
     /// （タスクは `reviewing` のまま。次 tick の `recover_reviews` が再試行する。ADR-0007 D5 1.）。
+    ///
+    /// ADR 2026-11-21-strategy-evidence-contract D5.3 と付記 2026-12-05: reviewer run を要する review は、reviewer を選ぶ前
+    /// （`pick_reviewer`）・target の同期（rebase・progress の追記）の前に `prompt_ancestors::task_lineage` で reviewer の
+    /// prompt の祖先と案件の依頼を組み、案件の行が無ければ（`task_lineage` が warn する）同じく `Ok(false)` で見送る。
+    /// reviewer の合格を再利用する回（同期の後に決まる）も、ここで先に見送る。reviewer run を要しない review は今どおり
+    /// lineage を読まない。組んだ値は `review_human_inputs` に渡す。
     pub(super) fn spawn_review(
         &mut self,
         task_id: TaskId,
@@ -412,16 +420,18 @@ impl Dispatcher {
 
         let critic_subjects = critic_subjects(&self.store.events_for(task_id)?);
         let delivers = task_ops::delivery::auto_integrates(&self.store, &task).unwrap_or(false);
-        let reviewer = if reviewer_run_required(&task, delivers, &critic_subjects) {
-            match self.pick_reviewer(&task, &run_id, run_watch(&self.store, &task, None)) {
-                Some(r) => Some(r),
-                None => {
-                    tracing::debug!(%task_id, "reviewer run deferred (no admissible route)");
+        let (lineage, reviewer) = if reviewer_run_required(&task, delivers, &critic_subjects) {
+            let lineage = crate::prompt_ancestors::task_lineage(&self.store, &task)?;
+            let pick = || self.pick_reviewer(&task, &run_id, run_watch(&self.store, &task, None));
+            match lineage.is_some().then(pick) {
+                Some(Some(r)) => (lineage, Some(r)),
+                _ => {
+                    tracing::debug!(%task_id, "reviewer run deferred (no lineage or route)");
                     return Ok(false);
                 }
             }
         } else {
-            None
+            (None, None)
         };
         // ADR 2026-10-11 llm-source-harness-selection: reviewer run が保持する `(source, account)`
         // （admission の同時実行数に数える）。Reviewer run を起動しない場合は `None`。
@@ -693,16 +703,13 @@ impl Dispatcher {
         }
         let health = self.health_job(&task, &synced, &run_id, reviewer_run.as_ref());
         // ADR-0117 D1: reviewer run には対象 task と祖先の人の決定・回答（と祖先の目的と受入条件の全文）を渡す。
-        let human_inputs = if reviewer_run.is_some() {
-            self.review_human_inputs(&task)?
-        } else {
-            crate::review::ReviewHumanInputs::default()
-        };
         // ADR 2026-10-07-worker-no-subagents-no-llm-cli D6: 対象 run の検出（subagent・別 LLM の起動）を reviewer に渡す。
-        let policy_violations = if reviewer_run.is_some() {
-            self.review_policy_violations(task_id, &run_id)?
-        } else {
-            Vec::new()
+        let (human_inputs, policy_violations) = match (&reviewer_run, lineage) {
+            (Some(_), Some(lineage)) => (
+                self.review_human_inputs(&task, lineage)?,
+                self.review_policy_violations(task_id, &run_id)?,
+            ),
+            _ => Default::default(),
         };
         // Delivery is part of every successful root-task review, independently of
         // whether the task requested an LLM reviewer. The worker run is a stable

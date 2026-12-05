@@ -2248,7 +2248,10 @@ fn review_human_inputs_collect_answered_decisions_and_answers_of_the_task_and_it
         .unwrap();
 
     let d = dispatcher(store.clone(), done_adapter(), 1);
-    let inputs = d.review_human_inputs(&child).unwrap();
+    let lineage = crate::prompt_ancestors::task_lineage(&store, &child)
+        .unwrap()
+        .unwrap();
+    let inputs = d.review_human_inputs(&child, lineage).unwrap();
     let (decisions, answers) = (inputs.decisions, inputs.answers);
     assert_eq!(
         decisions

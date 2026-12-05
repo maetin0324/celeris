@@ -7,6 +7,7 @@ use crate::dispatch_admission::{
     planner_lane,
 };
 use crate::execution_coordination::WriteSetAdmission;
+use crate::prompt_ancestors::lineage_fact;
 
 /// 付記 S2: `lane_rules` の compare の結線（`decide_lane` から呼ぶ）。`dispatcher.rs` を大きくしないよう、ここで宣言する。
 #[path = "script_compare.rs"]
@@ -32,15 +33,16 @@ impl Dispatcher {
 
     /// `dispatch_ready` の 1 件分（ADR-0074 D1.3（Phase F2b）で切り出した。並列 WU の 2 本目以降も
     /// ここを通る）。run を起こしたら `Ok(true)`。
+    ///
+    /// ADR 2026-11-14 dispatch-admission-order: 起こすかの順序と組み合わせ（どの gate をどの順で見るか、並列 WU の 2 本目
+    /// 以降が飛ばす gate、planner run か、予算の上書き）は `dispatch_admission::admit` が決める。ここは admit が求めた fact を
+    /// 既存の関数で集め、止めるなら止め方を適用して見送り、進むなら lease 以降を今のとおり行う。
     pub(super) fn dispatch_one(
         &mut self,
         task: Task,
         forced_wu: Option<task_core::WorkUnitRow>,
         now: Instant,
     ) -> Result<bool, DispatchError> {
-        // ADR 2026-11-14 dispatch-admission-order: 起こすかの順序と組み合わせ（どの gate をどの順で見るか、並列 WU の
-        // 2 本目以降が飛ばす gate、planner run か、予算の上書き）は `dispatch_admission::admit` が決める。ここは admit が
-        // 求めた fact を既存の関数で集め、止めるなら止め方を適用して見送り、進むなら lease 以降を今のとおり行う。
         // ADR-0074 D1.3（Phase F2b）: 並列 WU の 2 本目以降は `forced_wu` で WU を受ける（Task は既に Running）。
         let second_pass = forced_wu.is_some();
         let mut gate = forced_wu.map(|wu| WuDispatchGate::RunWorkUnit(Box::new(wu)));
@@ -51,9 +53,8 @@ impl Dispatcher {
         let mut task = task;
         // admit が求めた置き場所の fact を集めたときに決まる値（起動で使う）。
         let mut original_task_budget = task.budget;
-        let mut dir = None;
+        let (mut dir, mut worktree, mut lineage) = (None, None, None);
         let mut cluster: Option<(Box<ClusterSpec>, PathBuf, WorkspaceMode)> = None;
-        let mut worktree = None;
         let mut wu_workspace: Option<WorkUnitWorkspace> = None;
         let (mut wu_scope_env, mut prepare_error) = (Vec::new(), None);
         // admit が求めた lane・route・variant の pin の fact を集めたときに決まる値（止め方と起動で使う）。
@@ -66,7 +67,7 @@ impl Dispatcher {
                 AdmissionProposal::Launch(admitted) => break admitted,
                 AdmissionProposal::Stop(how) => {
                     match how {
-                        AdmissionStop::Quiet => {}
+                        AdmissionStop::Quiet | AdmissionStop::ProjectRowMissing => {}
                         AdmissionStop::Wait(wait) => self.note_dispatch_wait(task.id, wait),
                         AdmissionStop::Backoff { until, cause } => {
                             tracing::debug!(task_id = %task.id, %until, ?cause, "backoff; not dispatching yet");
@@ -152,6 +153,9 @@ impl Dispatcher {
                     input.just_aborted = Some(self.supervisor.was_just_aborted(task.id))
                 }
                 AdmissionFact::Eligible => input.eligible = Some(self.is_eligible(&task)),
+                AdmissionFact::ProjectRow => {
+                    input.project_row = Some(lineage_fact(&self.store, &task, &mut lineage)?)
+                }
                 AdmissionFact::DiskCritical => {
                     input.disk_critical = Some(self.maint.held_by_disk_critical(&task))
                 }
@@ -554,9 +558,9 @@ impl Dispatcher {
                 }
             }
         };
-        // admit は作業場所の dir を起動の前に求め、解決できなければ止める。
-        let Some(dir) = dir else {
-            return admission_contract_broken(task.id, "launch: task dir");
+        // admit は作業場所の dir と案件の行（lineage）を起動の前に求め、無ければ止める。
+        let (Some(dir), Some(lineage)) = (dir, lineage) else {
+            return admission_contract_broken(task.id, "launch: task dir or lineage");
         };
         let current_wu = match gate {
             Some(WuDispatchGate::RunWorkUnit(wu)) => Some(*wu),
@@ -724,8 +728,9 @@ impl Dispatcher {
             }
             ContainerDecision::Host | ContainerDecision::Unavailable { .. } => None,
         };
+        let workspaces = worktree.as_ref();
         let mut extras =
-            self.run_extras(&task, worktree.as_ref(), account.as_deref(), &adapter_id)?;
+            self.run_extras(&task, workspaces, account.as_deref(), &adapter_id, lineage)?;
         // ADR 2026-10-20-mlsys-main2-fixes D1-3: task 木に token 予算があれば、この run 以外の消費を前置きに
         // 途中の累積 usage を監視する（既に上限なら run は adapter を起こさずに `BudgetExhausted{Tokens}`）。
         extras.token_budget = token_budget::run_watch(self.store.as_ref(), &task, Some(&run_id))?;

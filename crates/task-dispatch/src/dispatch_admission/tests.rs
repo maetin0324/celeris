@@ -39,6 +39,7 @@ fn open_world() -> AdmissionInput {
         capacity_admits: Some(true),
         just_aborted: Some(false),
         eligible: Some(true),
+        project_row: Some(true),
         disk_critical: Some(false),
         disk_watch_paths: Some("/local".to_string()),
         assigned: Some(true),
@@ -178,6 +179,7 @@ fn drive(world: &AdmissionInput) -> (Vec<AdmissionFact>, AdmissionProposal) {
             AdmissionFact::Capacity { .. } => input.capacity_admits = world.capacity_admits,
             AdmissionFact::JustAborted => input.just_aborted = world.just_aborted,
             AdmissionFact::Eligible => input.eligible = world.eligible,
+            AdmissionFact::ProjectRow => input.project_row = world.project_row,
             AdmissionFact::DiskCritical => input.disk_critical = world.disk_critical,
             AdmissionFact::DiskWatchPaths => {
                 input.disk_watch_paths = world.disk_watch_paths.clone()
@@ -272,6 +274,7 @@ fn admit_first_pass_asks_facts_in_the_dispatch_order() {
             AdmissionFact::Capacity { cos: false },
             AdmissionFact::JustAborted,
             AdmissionFact::Eligible,
+            AdmissionFact::ProjectRow,
             AdmissionFact::DiskCritical,
             AdmissionFact::Assignee,
             AdmissionFact::ExecutionGate,
@@ -345,6 +348,71 @@ fn admit_adjacent_capacity_and_host_gates_keep_the_first_stop() {
         }))
     );
     assert!(!asked.contains(&AdmissionFact::Assignee));
+}
+
+/// 不変条件（ADR 2026-11-21-strategy-evidence-contract D5.3 と付記 2026-12-05、ADR 2026-11-14 の付記 2026-12-05）: 案件の行の
+/// gate は eligible の後にある。eligible が止める task では案件の行を求めない（verify モードの対象外の task の祖先を読まない）。
+/// 既存の試験は案件の行の fact を止める値にしないので、eligible と案件の行の入れ替えを検出できない。
+#[test]
+fn dispatch_project_row_missing_admit_eligible_wins() {
+    let mut world = open_world();
+    world.eligible = Some(false);
+    world.project_row = Some(false);
+    let (asked, done) = drive(&world);
+    assert_eq!(done, AdmissionProposal::Stop(AdmissionStop::Quiet));
+    assert_eq!(asked.last(), Some(&AdmissionFact::Eligible));
+    assert!(!asked.contains(&AdmissionFact::ProjectRow));
+}
+
+/// 不変条件（同上）: 案件の行の gate は disk の critical より前にあり、案件の行が無ければ `ProjectRowMissing` で止め、disk の
+/// critical から後の fact（disk の critical・担当の書き戻し・execution gate・lease より前の置き場所と route）を求めない。
+/// 止めても状態を進める owner の処理（担当・execution gate）を呼ばない。
+/// 既存の試験は案件の行の fact を止める値にしないので、gate を disk の critical の後ろ（担当や置き場所の副作用の後）へ
+/// 動かしても検出できない。
+#[test]
+fn dispatch_project_row_missing_admit_stops_before_disk_critical() {
+    let mut world = open_world();
+    world.project_row = Some(false);
+    world.disk_critical = Some(true);
+    world.assigned = Some(false);
+    let (asked, done) = drive(&world);
+    assert_eq!(
+        done,
+        AdmissionProposal::Stop(AdmissionStop::ProjectRowMissing)
+    );
+    assert_eq!(asked.last(), Some(&AdmissionFact::ProjectRow));
+    for later in [
+        AdmissionFact::DiskCritical,
+        AdmissionFact::Assignee,
+        AdmissionFact::ExecutionGate,
+    ] {
+        assert!(!asked.contains(&later), "{later:?} を求めた: {asked:?}");
+    }
+}
+
+/// 不変条件（同上）: 並列 WU の 2 本目以降も案件の行を求め、無ければ止める（1 本目の後に案件の行が消えた task でも run を
+/// 起こさない）。
+/// 既存の試験の 2 本目以降の順の試験は案件の行の fact を止める値にしないので、2 本目以降で gate を飛ばしても検出できない。
+#[test]
+fn dispatch_project_row_missing_admit_second_unit_also_asks() {
+    let mut world = open_world();
+    world.forced_unit = Some(work_unit(true));
+    world.project_row = Some(false);
+    let (asked, done) = drive(&world);
+    assert_eq!(
+        done,
+        AdmissionProposal::Stop(AdmissionStop::ProjectRowMissing)
+    );
+    assert_eq!(
+        asked,
+        vec![
+            AdmissionFact::KnowledgeInputs,
+            AdmissionFact::Capacity { cos: false },
+            AdmissionFact::JustAborted,
+            AdmissionFact::Eligible,
+            AdmissionFact::ProjectRow,
+        ]
+    );
 }
 
 /// 不変条件: CoS の対話 run は CoS の枠で数え、止めたら scope が CoS の待ちを記録する（ADR-0089）。
@@ -479,7 +547,8 @@ fn admit_retry_backoff_wins_over_infra_backoff_and_both_precede_browser() {
 
 /// 不変条件: 並列 WU の 2 本目以降は、同じ task の run・CoS の対話 run か・担当・execution gate・WU の gate の選択・
 /// 決定と設計 review の待ち・再試行と infra の backoff・browser の前提を求めず、それらが止める値でも起動へ進む。
-/// 知識整理の入力・並列度の枠（CoS でないとして数える）・打ち切ったばかりの run・eligible・disk の critical・木の上限は求める。
+/// 知識整理の入力・並列度の枠（CoS でないとして数える）・打ち切ったばかりの run・eligible・案件の行・disk の critical・木の上限
+/// は求める。
 /// 既存の試験は 2 本目以降で 1 本目だけの gate が止める値を立てないので、飛ばす gate の集合の変化を検出できない。
 #[test]
 fn admit_second_parallel_unit_skips_only_the_first_pass_gates() {
@@ -521,6 +590,7 @@ fn admit_second_parallel_unit_skips_only_the_first_pass_gates() {
             AdmissionFact::Capacity { cos: false },
             AdmissionFact::JustAborted,
             AdmissionFact::Eligible,
+            AdmissionFact::ProjectRow,
             AdmissionFact::DiskCritical,
             AdmissionFact::TreeLimit,
             AdmissionFact::TaskValues,

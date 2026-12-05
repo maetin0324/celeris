@@ -19,7 +19,7 @@ use std::path::{Component, Path};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use task_core::decision::{DecisionRecord, DecisionRow, DecisionStatus};
+use task_core::decision::{DecisionRecord, DecisionRow};
 use task_core::model::{ArtifactRef, Status, Task, TaskId};
 use task_core::project_proposal::sha256_hex;
 use task_core::store::SqliteStore;
@@ -391,24 +391,20 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
-    /// 作る task の案件の、同じ `strategy_id` の決定のうち、D2.2 の 3〜5 を満たす人の承認（問いの文書）。
+    /// 作る task の案件の、同じ `strategy_id` の決定のうち、D2.2 の 2〜5（[`strategy::human_approval`]）を満たす人の承認（問いの文書）。
     fn human_approvals(
         &mut self,
         rows: &[DecisionRow],
         strategy_id: &str,
     ) -> Result<Vec<strategy::ApprovalSubject>, ApiProblem> {
         let mut out = Vec::new();
-        for row in rows.iter().filter(|r| r.status == DecisionStatus::Answered) {
-            let Some(subject) = strategy::approval_subject(&row.request.question) else {
+        for row in rows {
+            let Ok((subject, _)) = strategy::human_approval(&DecisionRecord::from_row(row)) else {
                 continue;
             };
-            if subject.strategy_id != strategy_id
-                || row.key != strategy::approval_decision_key(subject.version)
-                || self.task_project(row.task_id)?.flatten().as_deref() != Some(&self.target)
+            if subject.strategy_id == strategy_id
+                && self.task_project(row.task_id)?.flatten().as_deref() == Some(&self.target)
             {
-                continue;
-            }
-            if strategy::approving_human(row.last_answer().as_ref()).is_some() {
                 out.push(subject);
             }
         }

@@ -649,14 +649,6 @@ fn violation(rule: Rule, path: impl Into<String>, detail: impl Into<String>) -> 
     }
 }
 
-/// 支持の根拠になれる参照（外部の文・knowledge・chat は untrusted で数えない。子 2 D2.3 と同じ考え）。
-fn is_internal(r: &Reference) -> bool {
-    matches!(
-        r,
-        Reference::Task { .. } | Reference::Artifact { .. } | Reference::Commit { .. }
-    )
-}
-
 /// D4 R5: 終端の子の事実から execution を決める。
 fn execution_of(c: &ChildOutcomes) -> ExecutionAxis {
     let terminal = c.done_passed + c.done_unpassed + c.failed + c.cancelled;
@@ -791,7 +783,7 @@ pub fn references_to_resolve(raw: &Value) -> Vec<Reference> {
     };
     let mut out: Vec<Reference> = Vec::new();
     for (_, rs) in e.claims() {
-        for r in rs.iter().filter(|r| is_internal(r)) {
+        for r in rs.iter().filter(|r| r.is_internal()) {
             if !out.contains(r) {
                 out.push(r.clone());
             }
@@ -844,7 +836,7 @@ pub fn check_evaluation(raw: Option<&Value>, facts: &EvaluationFacts) -> Checked
     // R2
     let supported = |rs: &[Reference]| {
         rs.iter()
-            .any(|r| is_internal(r) && facts.resolved.contains(r))
+            .any(|r| r.is_internal() && facts.resolved.contains(r))
     };
     let mut unsupported = 0u32;
     for (path, rs) in e.claims() {

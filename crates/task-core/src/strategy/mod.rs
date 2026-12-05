@@ -312,8 +312,9 @@ pub enum Reference {
 }
 
 impl Reference {
-    /// 外部でない参照（`confirmed` の仮説の根拠になれる。D2.3）。
-    fn is_internal(&self) -> bool {
+    /// 外部でない参照（`confirmed` の仮説の根拠になれる。D2.3）。外部の文・knowledge・chat は untrusted で数えない。
+    /// 親の評価の支持（`parent_checkpoint`）と案件の概要の確かさ（`task_ops::project_overview`）も同じ関数で判定する。
+    pub fn is_internal(&self) -> bool {
         matches!(
             self,
             Self::Commit { .. } | Self::Artifact { .. } | Self::Task { .. }
@@ -488,15 +489,29 @@ static SECRET: LazyLock<Option<Regex>> = LazyLock::new(|| {
     .ok()
 });
 
-/// D2.2 の 5: 最後の回答（[`DecisionRecord::last_answer`]）が人（`human:<名前>`）の [`APPROVE_OPTION`] なら、
-/// その主体。`mcp:`・`cos:`・`operator:` の回答と却下は `None`。承認の照合（文書の検査・外へ出す許可・
-/// 案件の概要の承認済みの版）が option と主体をこの関数だけで照らす。
-pub fn approving_human(last_answer: Option<&(String, String)>) -> Option<&str> {
-    match last_answer {
+/// D2.2 の 2〜5: 人の承認の照合の唯一の実装（文書の検査・envelope の R10・R13・取り込みの状態・CoS の strategy の門・
+/// 案件の概要の承認済みの版が呼ぶ）。決定 `a` の問いが文書の name と sha256 をちょうど 1 回ずつ書き、key がその版の
+/// `strategy-approve-v<n>` で、answered で、最後の回答（[`DecisionRecord::last_answer`]）が人（`human:<名前>`）の
+/// [`APPROVE_OPTION`] なら、問いの文書と承認した人を返す。`mcp:`・`cos:`・`operator:` の回答と却下は承認にならない。
+/// 問いの文書が照らす相手（文書の name・版・sha256、envelope の `content_hash`）と同じかは呼び出し側が比べる。
+pub fn human_approval(a: &DecisionRecord) -> Result<(ApprovalSubject, &str), String> {
+    let Some(subject) = approval_subject(&a.question) else {
+        return Err("決定の問いが文書の name と sha256 を 1 回ずつ書いていない".into());
+    };
+    let key = approval_decision_key(subject.version);
+    if a.key != key {
+        return Err(format!("決定の key {} が {key} でない", a.key));
+    }
+    if a.status != DecisionStatus::Answered {
+        return Err(format!("決定が answered でない（{}）", a.status.as_str()));
+    }
+    match &a.last_answer {
         Some((option, by)) if option == APPROVE_OPTION && crate::is_human_principal(by) => {
-            Some(by.as_str())
+            Ok((subject, by.as_str()))
         }
-        _ => None,
+        Some((option, _)) if option != APPROVE_OPTION => Err(format!("最後の回答が {option}")),
+        Some((_, by)) => Err(format!("承認した主体 {by} が人（human:<名前>）でない")),
+        None => Err("回答が無い".into()),
     }
 }
 
@@ -722,38 +737,21 @@ impl<'a> Input<'a> {
         citation_state(c, now)
     }
 
-    /// D2.2 の 1〜5。満たさなければ理由。
+    /// D2.2 の 1〜5: 人の承認（[`human_approval`]）があり、問いの文書がこの文書（name・版・sha256）であること。
+    /// 満たさなければ理由。
     fn human_approval(&self) -> Result<(), String> {
-        let Some(a) = &self.ctx.approval else {
-            return Err("承認の決定が無い".into());
-        };
+        let a = self.ctx.approval.as_ref().ok_or("承認の決定が無い")?;
+        let (subject, _) = self::human_approval(a)?;
         let doc = self.doc;
-        if a.key != approval_decision_key(doc.version) {
-            return Err(format!(
-                "決定の key {} が {} でない",
-                a.key,
-                approval_decision_key(doc.version)
-            ));
-        }
         let want = ApprovalSubject {
             strategy_id: doc.strategy_id.clone(),
             version: doc.version,
             sha256: bare_sha(&self.ctx.artifact.sha256).to_string(),
         };
-        if approval_subject(&a.question).as_ref() != Some(&want) {
+        if subject != want {
             return Err("決定の問いの name・sha256 が文書と違う".into());
         }
-        if a.status != DecisionStatus::Answered {
-            return Err(format!("決定が answered でない（{}）", a.status.as_str()));
-        }
-        if approving_human(a.last_answer.as_ref()).is_some() {
-            return Ok(());
-        }
-        match &a.last_answer {
-            Some((option, _)) if option != APPROVE_OPTION => Err(format!("最後の回答が {option}")),
-            Some((_, by)) => Err(format!("承認した主体 {by} が人（human:<名前>）でない")),
-            None => Err("回答が無い".into()),
-        }
+        Ok(())
     }
 }
 

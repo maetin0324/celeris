@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use task_core::ProjectId;
 use task_core::chat::{ChatMessageQuery, ChatThreadQuery};
 use task_core::chat_citation::ChatCitationState;
-use task_core::decision::{DecisionRow, DecisionStatus};
+use task_core::decision::{DecisionRecord, DecisionRow, DecisionStatus};
 use task_core::local_machine::WorkspaceRoots;
 use task_core::model::{ArtifactRef, Event, Status, Task, TaskId};
 use task_core::parent_checkpoint::{
@@ -350,13 +350,6 @@ fn task_link(id: &str) -> Link {
     Link::Task {
         task_id: id.to_string(),
     }
-}
-
-fn is_internal(r: &Reference) -> bool {
-    matches!(
-        r,
-        Reference::Commit { .. } | Reference::Artifact { .. } | Reference::Task { .. }
-    )
 }
 
 fn entry(id: impl Into<String>, mark: Mark, detail: Value, links: Vec<Link>) -> Entry {
@@ -718,9 +711,9 @@ fn strategy_series(
         match d.status {
             DecisionStatus::Open => s.pending.push((subject.version, d.id.clone())),
             DecisionStatus::Answered => {
-                // 子 2 D2.2 の承認の照合（option と人の主体）をそのまま使う（規約 2）。
-                let answer = d.last_answer();
-                if let Some(by) = strategy::approving_human(answer.as_ref())
+                // 子 2 D2.2 の承認の照合（key・answered・人の approve）をそのまま使う（規約 2）。
+                let record = DecisionRecord::from_row(d);
+                if let Ok((_, by)) = strategy::human_approval(&record)
                     && s.approved.as_ref().is_none_or(|a| a.0 < subject.version)
                 {
                     s.approved = Some((
@@ -975,7 +968,7 @@ fn o3_to_o6(
         let mark = if unapplied(&hyp) {
             out.warn(5, "refute_unapplied", true, Some(&id), &links);
             Mark::Contradicted
-        } else if refs.iter().any(is_internal) {
+        } else if refs.iter().any(Reference::is_internal) {
             Mark::Confirmed
         } else {
             Mark::Estimated
@@ -1225,7 +1218,7 @@ fn o7_findings(out: &mut Out, scope: &Scope<'_>, ev: &Evaluation) {
                     .map(|l| ("learned", l.statement.clone(), &l.references)),
             );
         for (i, (kind, statement, refs)) in claims.enumerate() {
-            let supported = refs.iter().any(is_internal);
+            let supported = refs.iter().any(Reference::is_internal);
             let id = base(&format!("{kind}[{i}]"));
             let links = scope.links(refs);
             let mark = if supported {

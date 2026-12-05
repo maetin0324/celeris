@@ -16,10 +16,10 @@ use serde_json::Value;
 
 pub use super::contains_secret;
 use super::{
-    ActorKind, Confidence, Consent, DecisionState, SECRET, SourceKind, actor_allowed,
-    approval_decision_key, approval_subject, approving_human, bare_sha, consent_granted,
+    ActorKind, Confidence, Consent, DecisionState, SECRET, SourceKind, actor_allowed, bare_sha,
+    consent_granted, human_approval,
 };
-use crate::decision::{DecisionRecord, DecisionStatus};
+use crate::decision::DecisionRecord;
 use crate::is_human_principal;
 use crate::project_proposal::sha256_hex;
 
@@ -112,20 +112,12 @@ pub fn state_allowed(source: SourceKind, body: &str, state: DecisionState) -> bo
         || !(source.is_external() || contains_injection(body))
 }
 
-/// R10: `content_hash`（`sha256:<hex>`）を、人（`human:<名前>`）が承認の決定で承認したか。決定は D2.2 の
-/// `strategy-approve-v<n>` で、問いの sha256 が `content_hash` と一致し、answered で、最後の回答が `approve` であること。
-/// `mcp:`・`cos:`・`operator:` の回答は承認にならない。
+/// R10: `content_hash`（`sha256:<hex>`）を、人（`human:<名前>`）が承認の決定で承認したか。照合は文書の検査と同じ
+/// [`human_approval`]（D2.2 の 2〜5）で、ここでは問いの sha256 が `content_hash` と一致することだけを比べる。
 pub fn human_approved(approval: Option<&DecisionRecord>, content_hash: &str) -> bool {
-    let Some(a) = approval else {
-        return false;
-    };
-    let Some(subject) = approval_subject(&a.question) else {
-        return false;
-    };
-    a.key == approval_decision_key(subject.version)
-        && a.status == DecisionStatus::Answered
-        && content_hash.strip_prefix("sha256:") == Some(subject.sha256.as_str())
-        && approving_human(a.last_answer.as_ref()).is_some()
+    approval
+        .and_then(|a| human_approval(a).ok())
+        .is_some_and(|(subject, _)| content_hash.strip_prefix("sha256:") == Some(&subject.sha256))
 }
 
 /// R13: confidential の内容（`content_hash`）を外へ出してよいか。人が `include_confidential` でその内容を共有したか、

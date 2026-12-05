@@ -661,10 +661,9 @@ pub struct RunContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_planner: Option<ExecutionPlannerContext>,
     // ---- ADR-0072 D13/D14（Phase E3）: ここまで ----
-    /// ADR-0079 D7（Phase R3a）・付記（2026-12-05）: `[execution.tree] enabled` で、決定を受け付ける worker の run
-    /// （木の節点〈子 task・/3 の root〉と、計画の無い Execute の非対話の task。dispatcher の
-    /// `accepts_worker_decisions`）だけ `true`。前置きに「`result.json` の `decisions` で人への決定の要求を出せる」節が
-    /// 出る。`false` ならプロンプトは変わらない。
+    /// ADR-0079 D7（Phase R3a）: 木の節点（`[execution.tree] enabled` の子 task・/3 の root）の worker の run だけ
+    /// `true`。前置きに「`result.json` の `decisions` で人への決定の要求を出せる」節が出る。`false` なら
+    /// プロンプトは変わらない。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub decision_requests: bool,
     /// ADR-0124 D4: planner を挟まない直行経路（`route = direct`・shadow でない）の implementation run

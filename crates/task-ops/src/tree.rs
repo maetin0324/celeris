@@ -8,7 +8,7 @@
 //! - [`answered_decisions`] / [`child_objective`]: 子の `objective` の末尾に足す固定の書式（D4 (4)・D7）。
 //!
 //! - Phase R2a: [`tree_counters`]（木の上限に照らす数を store から集める。D3）、[`decision_path`]
-//!   （決定の要求の path。D7）、[`open_decision`]（同じ key の未回答の決定が木にあるか）、[`is_tree_node`]（木の節点か）。
+//!   （決定の要求の path。D7）、[`open_decision`]（同じ key の未回答の決定が木にあるか）。
 //!
 //! I/O は `SqliteStore` の読み取りだけ。
 
@@ -99,16 +99,6 @@ pub fn answered_decisions(
         }
     }
     Ok(Some(out))
-}
-
-/// ADR-0079 D3（Phase R2a）: 木の節点か（木の子 task、または /3 の計画を持つ root）。
-pub fn is_tree_node(store: &SqliteStore, task: &Task) -> Result<bool, task_core::StoreError> {
-    if task.tree.is_some() {
-        return Ok(true);
-    }
-    Ok(store
-        .execution_plan_active(task.id)?
-        .is_some_and(|p| p.spec.schema == task_core::EXECUTION_PLAN_SCHEMA_V3))
 }
 
 /// 親から root までを辿った祖先（root が先頭、`parent` が末尾）。`Task.tree.parent_unit` を辿る

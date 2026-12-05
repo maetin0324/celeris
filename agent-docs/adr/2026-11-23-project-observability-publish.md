@@ -452,3 +452,14 @@ link は `{kind, …}` の 7 種だけである。Web は kind ごとに既存�
 - 修正後の HEAD で `cargo nextest run -p task-core -p task-ops -p task-api -p celeris-mcp -E 'test(/publish_manifest_|publish_signoff_|proposal_review_|project_overview_|cos_ops_registry_/)' --no-tests=fail`
   → exit 0、83 passed。LoC と結果は task の進捗 [2026-11-23-strategy-v1-7](../progress/2026-11-23-strategy-v1-7.md) と WU の進捗
   [reclose-audit](../progress/2026-11-23-strategy-v1-7/reclose-audit.md) に書いた。
+
+## 付記（goal-loop 子 2 strategy-dedupe、2026-12-05）
+
+- 446 行目（付記 reclose-audit の WU dedup-api の読み替え）の「O2 の承認の照合は `task_core::strategy::approving_human` を呼ぶ」の
+  `approving_human` は消えた。今は `task_core::strategy::human_approval(&DecisionRecord)` が同じ照合（option が `approve` で主体が人）を
+  D2.2 の 2〜5（問いが name と sha256 を 1 回ずつ書く、key が問いの版の `strategy-approve-v<n>`、answered、最後の回答が `human:<名前>` の
+  `approve`）とまとめて行い、問いの文書と承認した人を返す。O2（`task_ops::project_overview` の `strategy_series`）は `human_approval` を呼び、
+  task と `strategy_id` の系列ごとに承認済みの最新の版を選ぶ。照合の条件は変わっていない（弱めていない）。
+- 446 行目の本文は 2026-11-24 時点の記録として書き換えない。照合を 1 つに寄せた経緯は
+  [ADR 2026-11-22-external-llm-discussion-exchange](2026-11-22-external-llm-discussion-exchange.md) の D5.4 付記と、task の進捗
+  [strategy-dedupe](../progress/2026-12-05-goal-loop-repair/strategy-dedupe.md) にある。

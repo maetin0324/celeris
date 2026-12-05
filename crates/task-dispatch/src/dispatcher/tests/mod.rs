@@ -3314,6 +3314,10 @@ mod health_review_policy;
 /// `--print-review-policy` の読み込みを含む。`src/health_review/scenario_tests.rs`）。
 #[path = "../../health_review/scenario_tests.rs"]
 mod health_review_scenario;
+/// ADR-0079 付記（2026-12-05）1.・2.: worker の決定を受け付ける run の範囲の境界（対話・v1/v2 の WU・planner・
+/// Plan/Review/Approval の task は受け付けず、非木の atomic な Execute と木の節点の run は受け付ける。
+/// `src/dispatcher/tests/nontree_decision_scope.rs`）。
+mod nontree_decision_scope;
 mod orphan_work_units;
 /// ADR 2026-11-16-reduction-goal-delivery: 削減の目的と差分が planner・WU・reviewer に届き、純増・移動だけ・測定の欠損は
 /// 合格にならず、通常の機能追加には純減を求めない（`src/health_review/reduction_flow_tests.rs`）。

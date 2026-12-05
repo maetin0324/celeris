@@ -418,7 +418,9 @@ pub struct SnapshotWake {
 #[serde(deny_unknown_fields)]
 pub struct SnapshotDecision {
     pub id: String,
-    /// `ProjectAction` の `kind`。
+    /// `ProjectAction` の `kind`。人の答えで問いの止まりを解いた行は `resume` で載る: task-dispatch の
+    /// `project_decider_ts::decision_history` が再開の記録（validation `pc/resume/question`）から作り、`root_key` は
+    /// 答えた問いの key（判断の履歴の窓より古い答えも末尾に載る）。
     pub kind: String,
     pub rule_id: String,
     /// `none`・`pending`・`applied`・`suppressed`・`failed`。

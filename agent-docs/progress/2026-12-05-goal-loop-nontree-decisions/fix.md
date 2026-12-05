@@ -124,11 +124,30 @@ exit 0
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 
-（EVIDENCE）
+再試行の run の提出時の HEAD（件名「progress: WU fix の再試行（範囲の check の不合格の原因と直し方）を書く」の commit）で実行した。
+
+- `cargo nextest run -p task-dispatch nontree_decisions --status-level pass` → exit 0、2 passed（上の「直した後」）。
+- `cargo nextest run -p task-dispatch -E 'test(nontree_decisions) | test(tree_decisions) | test(tree_disabled_ignores_worker_decisions)'`
+  → 22 passed。
+- `bash scripts/dev/test-affected.sh`（対象: celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker）
+  → exit 0（808 秒）。repo-health verdict=pass（new=0・worsened=0）、`repo_health_gate: all checks passed`、
+  nextest 6420 passed・32 skipped・0 failed。web の型検査と unit 試験は対象に入らなかった（web/・docs/api/・task-api を変えていない）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- WU の範囲の check（計画の cmd をそのまま実行）→ 範囲の外の path なし、exit 0。変更の path は `crates/task-dispatch/` の 7 file・
+  `crates/task-worker/src/preamble.rs`・この `fix.md` だけ。
+- attempt 1 の 1 回目の run の test-affected で落ちた `committed_schema_matches_generated` は、`protocol.rs` を戻したので起きない。
+  `dagbench_process recovery_notice_continuation_celeris_after_wait` の時間切れは今回の全体の実行では起きなかった。
 
 ## LoC の差分（基準は `$CELERIS_WU_BASE`、`git diff --numstat`）
 
-（LOC）
+- production（Rust）: `tree_units.rs` +29/−20、`dispatch_run.rs` +4/−4、`dispatcher.rs` +2/−2、`run_context.rs` +1/−1、
+  `preamble.rs` +2/−1。計 +38/−28（純増 10 行。多くは doc とコメント）。増えた理由: 判定の関数 `accepts_worker_decisions`
+  （本体 5 行）とその doc、`worker_decisions` の doc の範囲の説明。`is_tree_node` は method から private な関数にして 3 行に縮めた。
+  repo-health の数え方で dispatcher module の本体の行は base 以下、`Dispatcher` の method の数は base と同じ 374。
+- 試験: `nontree_decisions.rs` +240（新規）、`tests/mod.rs` +4、`tree_decisions.rs` +4/−2（doc だけ）。計 +248/−2。
+- 文書: この `fix.md` +149。
 
 ## 範囲
 

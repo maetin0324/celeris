@@ -64,8 +64,6 @@ updated: 2026-12-05
     `urllib.error`・`urllib.request` の import を消した。
   - `scripts/dev/long-horizon-pilot/test_pilot_daemon.py`（新規）: 下の「試験」。
   - `scripts/dev/long-horizon-pilot/test_driver_usage.py`・`scripts/dev/parent-eval-blind/test_driver.py`: `DaemonDelegation` を足した。
-  - `scripts/dev/test-affected.sh`: long-horizon-pilot の変更で `test_pilot_daemon.py` と `parent-eval-blind/test_driver.py` も走らせる
-    （対照 pilot の driver が helper を使うので、helper の変更でその試験も要る）。
 
 挙動の扱いの細部:
 - `deploy_ts` の UPDATE は `updated_by` を literal から bind 引数（`updated_by=?`）にした。更新する列・値・WHERE は同じ。
@@ -96,7 +94,6 @@ updated: 2026-12-05
 | production（Python の script） | `long-horizon-pilot/driver.py` | 10 | 69 |
 | production（Python の script） | `parent-eval-blind/driver.py` | 16 | 61 |
 | production（Python の script） | `long-horizon-pilot/pilot_daemon.py` | 110 | 0 |
-| production（shell） | `scripts/dev/test-affected.sh` | 3 | 1 |
 | 試験 | `long-horizon-pilot/test_pilot_daemon.py` | 296 | 0 |
 | 試験 | `long-horizon-pilot/test_driver_usage.py` | 52 | 0 |
 | 試験 | `parent-eval-blind/test_driver.py` | 41 | 0 |
@@ -127,4 +124,8 @@ updated: 2026-12-05
   test-affected の対象でもない。直していない。
 
 ## 提案
-- 無し。
+- `scripts/dev/test-affected.sh` の long-horizon-pilot の一覧に `test_pilot_daemon.py` を足し、同じ節で
+  `python3 -I scripts/dev/parent-eval-blind/test_driver.py` も走らせる（対照 pilot の driver が helper を使うため）。
+  この WorkUnit では足さなかった。`test-affected.sh` を変えると test-affected 自身が ts-verify と celeris-script とその逆依存
+  （celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）の nextest を走らせ、1 行の一覧の変更に対して重すぎるため。
+  足すまでは、この 2 つの試験は手で走らせる（上の「証拠」のコマンド）。

@@ -22,6 +22,10 @@ pub(super) struct TrialScope {
 impl Dispatcher {
     /// ADR-0016 D1 / D3, ADR-0027 D1: run 開始時にワーカーへ渡す役割の指示文、委譲できる run なら使える
     /// 分野の一覧、集約 run なら子の要約。
+    ///
+    /// ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05: `lineage` は祖先と案件の依頼（子の要約は空）。dispatch_one が
+    /// admit の `AdmissionFact::ProjectRow` で `prompt_ancestors::lineage_fact` から集めた値で、ここは読み直さずに子の要約だけを
+    /// 足す。
     pub(super) fn run_extras(
         &self,
         task: &Task,
@@ -30,6 +34,7 @@ impl Dispatcher {
         // 継続セッション（`session` / `session_diff`）を決めるのに要る。他の全ての値の計算には使わない。
         account: Option<&str>,
         adapter_id: &str,
+        mut lineage: task_worker::protocol::TaskLineageContext,
     ) -> Result<RunExtras, DispatchError> {
         let role = task.role.as_deref().map(|id| RoleContext {
             id: id.to_string(),
@@ -257,12 +262,11 @@ impl Dispatcher {
         }
         let events = self.store.events_for(task.id)?;
         // 集約 run（ADR-0016 D3）と、子の失敗によるやり直し run（ADR-0021 D1）は、子の結果を見て判断する。
-        let children = if (task.aggregate && has_aggregate_transition(&events))
+        if (task.aggregate && has_aggregate_transition(&events))
             || has_child_failed_transition(&events)
             // ADR 2026-10-18: 子を起票できる run には既存の子（done・running・ready…）を示し、重複起票を避けさせる。
             || !available_genres.is_empty()
         {
-            let mut out = Vec::new();
             for child in self.store.children(task.id)? {
                 if child.kind == TaskKind::Approval {
                     continue;
@@ -286,7 +290,7 @@ impl Dispatcher {
                 // ADR-0041 D1: 子は親の作業場所を継ぐので、子ごとに別の worktree になる。親が成果を
                 // 統合するときは子のブランチを merge する（統合は LLM の仕事）。
                 let child_worktree = self.task_workspaces_for(&child);
-                out.push(ChildSummary {
+                lineage.children.push(ChildSummary {
                     id: child.id,
                     title: child.title.clone(),
                     role: child.role.clone(),
@@ -304,10 +308,7 @@ impl Dispatcher {
                     }),
                 });
             }
-            out
-        } else {
-            Vec::new()
-        };
+        }
         // ADR-0044 D2（Phase 53）: コメントの糸（最新 20 件、古い順）と、直前の run を止めた人のコメント。
         // どちらも決定的に引くだけ（LLM は関与しない）。
         let all_comments = self.store.comments_for(task.id)?;
@@ -378,7 +379,7 @@ impl Dispatcher {
             auto_leaf: None,
             token_budget: None,
             role,
-            lineage: crate::prompt_ancestors::lineage(self.store.as_ref(), task, children)?,
+            lineage,
             available_genres,
             node,
             memory,

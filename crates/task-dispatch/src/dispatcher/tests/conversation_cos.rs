@@ -236,7 +236,7 @@ async fn the_recent_turns_keep_the_past_but_drop_this_very_message() {
     }));
     let d = person_dispatcher(store.clone(), adapter, workspace_root, None);
     let extras = d
-        .run_extras(&second.task, None, None, "claude-code")
+        .run_extras_reading_lineage(&second.task, None, None, "claude-code")
         .unwrap();
     let texts: Vec<&str> = extras
         .conversation
@@ -585,7 +585,7 @@ fn conversation_runs_get_no_delegation_tools_but_get_the_addressee() {
     let d = person_dispatcher(store.clone(), adapter, workspace_root.clone(), None);
 
     let extras = d
-        .run_extras(&to_secretary, None, None, "claude-code")
+        .run_extras_reading_lineage(&to_secretary, None, None, "claude-code")
         .unwrap();
     assert!(
         extras.available_genres.is_empty(),
@@ -607,7 +607,9 @@ fn conversation_runs_get_no_delegation_tools_but_get_the_addressee() {
         Some(ConversationAddressee::Secretary)
     );
 
-    let extras = d.run_extras(&to_survey, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&to_survey, None, None, "claude-code")
+        .unwrap();
     assert_eq!(
         extras.conversation_addressee,
         Some(ConversationAddressee::Other)
@@ -620,7 +622,9 @@ fn conversation_runs_get_no_delegation_tools_but_get_the_addressee() {
 
     // 通常タスク（対話由来でない）には付かない。
     let ordinary = assigned_task(&workspace_root, "ordinary", "research-survey");
-    let extras = d.run_extras(&ordinary, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&ordinary, None, None, "claude-code")
+        .unwrap();
     assert_eq!(extras.conversation_addressee, None);
 }
 
@@ -687,7 +691,7 @@ fn cos_conversations_carry_active_projects_but_not_frozen_milestones() {
     let d = person_dispatcher(store.clone(), adapter, workspace_root.clone(), None);
 
     let extras = d
-        .run_extras(&to_secretary, None, None, "claude-code")
+        .run_extras_reading_lineage(&to_secretary, None, None, "claude-code")
         .unwrap();
     assert_eq!(
         extras.active_projects.len(),
@@ -705,12 +709,16 @@ fn cos_conversations_carry_active_projects_but_not_frozen_milestones() {
     let _ = &milestone;
 
     // CoS 以外の対話には渡さない。
-    let extras = d.run_extras(&to_survey, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&to_survey, None, None, "claude-code")
+        .unwrap();
     assert!(extras.active_projects.is_empty());
 
     // 通常タスクにも渡さない。
     let ordinary = assigned_task(&workspace_root, "ordinary", "research-survey");
-    let extras = d.run_extras(&ordinary, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&ordinary, None, None, "claude-code")
+        .unwrap();
     assert!(extras.active_projects.is_empty());
 }
 
@@ -751,7 +759,7 @@ fn a_continuing_cos_session_drops_the_full_preamble_and_a_fresh_one_keeps_it() {
 
     // 1 本目: 現役セッションが無いので新規（全量。Phase 66 までと同じ振る舞い）。
     let first = d
-        .run_extras(&to_secretary, None, None, "claude-code")
+        .run_extras_reading_lineage(&to_secretary, None, None, "claude-code")
         .unwrap();
     let session = first
         .session
@@ -774,7 +782,7 @@ fn a_continuing_cos_session_drops_the_full_preamble_and_a_fresh_one_keeps_it() {
 
     // 2 本目（同じノード）: 続く（resume）。前置きは差分だけになる。
     let second = d
-        .run_extras(&to_secretary, None, None, "claude-code")
+        .run_extras_reading_lineage(&to_secretary, None, None, "claude-code")
         .unwrap();
     let session2 = second.session.as_ref().expect("still claude-code");
     assert!(session2.resume, "the second run resumes the same session");
@@ -809,7 +817,9 @@ fn a_continuing_cos_session_drops_the_full_preamble_and_a_fresh_one_keeps_it() {
     )
     .unwrap()
     .task;
-    let other = d.run_extras(&to_survey, None, None, "claude-code").unwrap();
+    let other = d
+        .run_extras_reading_lineage(&to_survey, None, None, "claude-code")
+        .unwrap();
     assert!(other.session.is_none());
     assert!(
         other.node.is_some(),
@@ -847,7 +857,9 @@ fn run_extras_carry_the_projects_workspace_note() {
 
     let mut task = assigned_task(&workspace_root, "poc", "research-survey");
     task.project_id = Some(with_workspace.id);
-    let extras = d.run_extras(&task, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&task, None, None, "claude-code")
+        .unwrap();
     assert_eq!(
         extras.workspace.note.as_deref(),
         Some(
@@ -858,7 +870,7 @@ fn run_extras_carry_the_projects_workspace_note() {
 
     task.project_id = Some(plain.id);
     assert_eq!(
-        d.run_extras(&task, None, None, "claude-code")
+        d.run_extras_reading_lineage(&task, None, None, "claude-code")
             .unwrap()
             .workspace
             .note,
@@ -866,7 +878,7 @@ fn run_extras_carry_the_projects_workspace_note() {
     );
     task.project_id = None;
     assert_eq!(
-        d.run_extras(&task, None, None, "claude-code")
+        d.run_extras_reading_lineage(&task, None, None, "claude-code")
             .unwrap()
             .workspace
             .note,
@@ -887,7 +899,7 @@ fn run_extras_carry_the_projects_workspace_note() {
     .unwrap()
     .task;
     assert_eq!(
-        d.run_extras(&conversation, None, None, "claude-code")
+        d.run_extras_reading_lineage(&conversation, None, None, "claude-code")
             .unwrap()
             .workspace
             .note,
@@ -964,7 +976,9 @@ fn conversation_runs_get_the_nodes_own_work_genre_when_it_has_one() {
         ..GenreSpec::default()
     });
 
-    let extras = d.run_extras(&to_survey, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&to_survey, None, None, "claude-code")
+        .unwrap();
     let work_genre = extras
         .work_genre
         .expect("research-survey has its own genre");
@@ -976,13 +990,17 @@ fn conversation_runs_get_the_nodes_own_work_genre_when_it_has_one() {
     );
 
     // 分野を持たないノードには `work_genre` が乗らない。
-    let extras = d.run_extras(&to_data, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&to_data, None, None, "claude-code")
+        .unwrap();
     assert!(extras.work_genre.is_none());
 
     // 通常タスク（対話由来でない）には、担当が genre を持っていても乗らない
     // （`work_genre` は対話専用。仕事の run は `task.genre` 自体がその分野になる）。
     let ordinary = assigned_task(&workspace_root, "ordinary", "research-survey");
-    let extras = d.run_extras(&ordinary, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&ordinary, None, None, "claude-code")
+        .unwrap();
     assert!(extras.work_genre.is_none());
 }
 
@@ -1185,7 +1203,9 @@ fn run_extras_recent_work_orders_by_project_then_recency_excludes_support_and_ca
     conv.conversation = Some(task_core::MessageId::new());
     store.insert(&conv).unwrap();
 
-    let extras = d.run_extras(&conv, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&conv, None, None, "claude-code")
+        .unwrap();
     assert_eq!(
         extras.recent_work.len(),
         10,
@@ -1458,7 +1478,9 @@ fn run_extras_recent_work_is_empty_for_ordinary_runs() {
         base + time::Duration::seconds(1),
     );
     store.insert(&ordinary).unwrap();
-    let extras = d.run_extras(&ordinary, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&ordinary, None, None, "claude-code")
+        .unwrap();
     assert!(extras.recent_work.is_empty(), "{:?}", extras.recent_work);
 }
 
@@ -1665,7 +1687,9 @@ fn run_extras_recent_work_carries_project_title_and_artifacts() {
     conv.conversation = Some(task_core::MessageId::new());
     store.insert(&conv).unwrap();
 
-    let extras = d.run_extras(&conv, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&conv, None, None, "claude-code")
+        .unwrap();
     assert_eq!(extras.recent_work.len(), 1);
     let w = &extras.recent_work[0];
     assert_eq!(w.task_id, done.id);

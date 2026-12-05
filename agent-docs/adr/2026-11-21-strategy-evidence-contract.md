@@ -287,3 +287,31 @@ gate は次のすべてを満たすときだけ承認とみなす。
 - `commit` の参照の存在（gate は形だけを見る）。reviewer が確かめる手順は子 5・6 の Critic と Evaluator で決める。
 - operator が人の代わりに答える運用（この task の計画の承認・prod-release の答え）は、戦略の承認（D2.2 の 4）には使えない。人が Web で答える
   必要がある。この運用の影響は子 3・5 で確かめる。
+
+## 付記（2026-12-05、D5.3 の task 単位の扱い）
+
+task 01M929K5321Z84YKKXJH3Y7JYR（goal-loop の親 01M9297Q5X48W0KRTP7Q02MFMS の子 2 の対象 (c)）。
+
+- 背景: D5.3 の実装は、案件の行が無いことも `prompt_ancestors::project_request` の `Err` にしていた。この `Err` は `run_extras`（`dispatcher/run_context.rs`）
+  から `dispatch_one`（`dispatcher/dispatch_run.rs`）を通って tick 全体の `Err` になり、同じ tick の他の task も dispatch されなかった。`run_extras` は
+  lease と `WorkerStarted` の後に呼ばれるので、行の無い task は Running・lease・`WorkerStarted` を持ったまま tick が落ちた（試験
+  `dispatch_project_row_missing_*` の直す前の出力。進捗 `agent-docs/progress/2026-12-05-goal-loop-repair/dispatch-skip.md`）。
+- 境界は変えない: 案件を持つのに案件の行が無い task は、今までどおり run を起こさない（人の元の目的の無い prompt で走らせない）。変えるのは、
+  tick 全体を `Err` にする代わりに、その task だけを ready のまま見送ることである。見送った task の状態は進めない（遷移・lease・`WorkerStarted`・
+  runs の行を作らない）。次の tick でも同じく見送る。
+- 行が無いことと store の失敗を分ける: `prompt_ancestors::chain_lineage` は `Result<Option<TaskLineageContext>, StoreError>` を返す。案件の行が無ければ
+  `Ok(None)`、案件の行を読む store の失敗（SQL・I/O）は `Err` で、今までどおり tick の `Err` にする。案件を持つ task は
+  `prompt_ancestors::chain_project`（列で最初に `project_id` を持つ task）で決める（D5.2 と同じ）。
+- dispatch の位置: worker・planner・WU の run は、admit の gate「案件の行」で見る（ADR 2026-11-14-dispatch-admission-order の付記 2026-12-05。
+  eligible の後・disk の critical の前で、並列 WU の 2 本目以降も見る）。dispatch_one はその fact を集めるときに組んだ lineage を値として持ち、
+  起動の `run_extras` に渡す。`run_extras` は子の要約だけを足し、祖先と案件を読み直さない。`prompt_ancestors::lineage` は消した（D5.2 の
+  「`run_extras` → `prompt_ancestors::lineage`」は、この形に替わる）。
+- 記録: 見送りは `tracing::warn!`（task id・案件 id・案件を持つ task の id）で記録する（fact を集める `prompt_ancestors::lineage_fact` が出す）。作業場所の dir を解決できないときの見送り
+  （`AdmissionStop::NoTaskDir`）と同じ扱いで、新しい event の種類・`TaskWait`・`TickReport` の欄・表・config の欄は足さない。足したのは
+  `AdmissionFact::ProjectRow`・`AdmissionStop::ProjectRowMissing`（既存の enum の variant）と `AdmissionInput.project_row`（欄 1 つ）だけである。
+- final review と設計 review の起動口: `review_spawn.rs`（`review_human_inputs`）と `health_review/design_gate.rs` は、`None` を
+  `prompt_ancestors::review_lineage` で今までと同じ `Err` に写す（この付記の 1 本目の変更では挙動を変えない）。この 2 つの起動口でも行の無い
+  task だけを見送る変更は、同じ task の後続の WorkUnit で行う。
+- 試験: `crates/task-dispatch/src/dispatcher/tests/dispatch_project_row_missing.rs`（行の無い task だけを見送り、同じ tick の他の task は dispatch する・
+  案件の行を読む store の失敗は lease の前に tick の `Err` になる）と、`crates/task-dispatch/src/dispatch_admission/tests.rs` の
+  `dispatch_project_row_missing_admit_*`（gate の順）。

@@ -8,7 +8,9 @@
 //! 守る順序（ADR 2026-11-14 D5。「1 本目だけ」は並列 WU の 2 本目以降で fact を求めずに通す gate）:
 //!
 //! - 知識整理 run の入力 → 同じ task の run（1 本目だけ）→ 並列度の枠（CoS の対話 run かは 1 本目だけ調べる）→
-//!   打ち切ったばかりの run → この instance が触ってよい task か → disk の critical
+//!   打ち切ったばかりの run → この instance が触ってよい task か → 案件の行（案件を持つ task で案件の行が store にあるか。
+//!   無ければその task だけを ready のまま見送る。ADR 2026-11-21-strategy-evidence-contract D5.3 と付記 2026-12-05）→
+//!   disk の critical
 //! - 担当（1 本目だけ）→ execution gate と `plan_invalid` の atomic（1 本目だけ）→ WU の gate（2 本目以降は受けた WU）
 //! - 決定の待ち → 設計 review の待ち（どちらも 1 本目だけ。前が止めたら後ろを求めない）→ 木の上限 →
 //!   WU の gate の種類（段の統合・最終 review・何もしない）
@@ -26,7 +28,7 @@
 //!
 //! 並列 WU の 2 本目以降が飛ばす gate: 同じ task の run・CoS の対話 run か・担当・execution gate・WU の gate の選択・
 //! 決定と設計 review の待ち・再試行と infra の backoff・browser の前提。飛ばさない gate: 知識整理の入力・並列度の枠・
-//! 打ち切ったばかりの run・eligible・disk の critical・木の上限・WU の gate の種類・予算の上書き・write-set から scope env
+//! 打ち切ったばかりの run・eligible・案件の行・disk の critical・木の上限・WU の gate の種類・予算の上書き・write-set から scope env
 //! までの置き場所の gate（WU の用意に失敗したときの止め方だけが 2 本目以降かを持つ）・lane から variant の pin までの
 //! route の gate。
 //!
@@ -74,6 +76,9 @@ pub(crate) struct AdmissionInput {
     pub(crate) just_aborted: Option<bool>,
     /// この instance が触ってよい task か（`is_eligible`）。
     pub(crate) eligible: Option<bool>,
+    /// 案件を持たないか、案件の行が store にあるか（`prompt_ancestors::chain_lineage` が `Some` を返したか。ADR
+    /// 2026-11-21-strategy-evidence-contract D5.3 と付記 2026-12-05）。
+    pub(crate) project_row: Option<bool>,
     /// disk の critical で止める run か（`held_by_disk_critical`）。
     pub(crate) disk_critical: Option<bool>,
     /// 監視している path の一覧（`disk_watch_paths`。`TaskWait::DiskCritical` の本文）。
@@ -348,6 +353,9 @@ pub(crate) enum AdmissionFact {
     JustAborted,
     /// `is_eligible`。
     Eligible,
+    /// `prompt_ancestors::lineage_fact`（`chain_to_root` の後に `chain_lineage`。run の `RunContext.lineage` の祖先と案件の
+    /// 依頼で、dispatch_one は値を起動の `run_extras` に渡す。行が無ければ warn する）。
+    ProjectRow,
     /// `held_by_disk_critical`。
     DiskCritical,
     /// `disk_watch_paths`。
@@ -467,6 +475,9 @@ pub(crate) enum AdmissionStop {
     },
     /// 作業場所の dir を解決できない（warn だけ）。
     NoTaskDir,
+    /// 案件を持つのに案件の行が store に無い（ready のまま見送り、状態を進めない。task id と案件 id の warn は fact を集めた
+    /// `prompt_ancestors::lineage_fact` が出してある）。
+    ProjectRowMissing,
     /// WU の worktree の用意の backoff の中（debug log だけ）。
     WuPrepareBackoff {
         failures: u32,
@@ -527,7 +538,7 @@ fn decide(input: &AdmissionInput) -> Result<AdmissionLaunch, AdmissionProposal> 
     Ok(launch)
 }
 
-/// D5 の 1〜6: 知識整理の入力・同じ task の run・並列度の枠・打ち切ったばかりの run・eligible・disk の critical。
+/// D5 の 1〜6: 知識整理の入力・同じ task の run・並列度の枠・打ち切ったばかりの run・eligible・案件の行・disk の critical。
 /// 通れば CoS の対話 run かを返す。
 fn capacity_and_host(input: &AdmissionInput) -> Result<bool, AdmissionProposal> {
     let first = input.forced_unit.is_none();
@@ -561,6 +572,11 @@ fn capacity_and_host(input: &AdmissionInput) -> Result<bool, AdmissionProposal> 
     // ADR-0041 D5: verify モードは煙試験だけを起こす。
     if !fact(&input.eligible, AdmissionFact::Eligible)? {
         return Err(stop(AdmissionStop::Quiet));
+    }
+    // ADR 2026-11-21-strategy-evidence-contract D5.3 と付記 2026-12-05: 案件を持つのに案件の行が無い task は run を起こさない
+    // （人の元の目的の無い prompt で走らせない。2 本目以降も同じ）。その task だけを見送り、tick は続ける。
+    if !fact(&input.project_row, AdmissionFact::ProjectRow)? {
+        return Err(stop(AdmissionStop::ProjectRowMissing));
     }
     // ADR 2026-10-07-build-tmp-hygiene 付記 A4: critical のあいだは新しい coding run を起こさない（2 本目以降も同じ）。
     if fact(&input.disk_critical, AdmissionFact::DiskCritical)? {

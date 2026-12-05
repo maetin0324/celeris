@@ -819,11 +819,15 @@ async fn tree_runs_cannot_delegate() {
         description: "write and fix code".into(),
         ..task_core::GenreSpec::default()
     }];
-    let extras = d.run_extras(&child, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&child, None, None, "claude-code")
+        .unwrap();
     assert!(extras.available_genres.is_empty());
     let mut plain = child.clone();
     plain.tree = None;
-    let extras = d.run_extras(&plain, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&plain, None, None, "claude-code")
+        .unwrap();
     assert_eq!(
         extras.available_genres.len(),
         1,

@@ -293,7 +293,7 @@ impl Dispatcher {
         Ok(crate::review::ReviewHumanInputs {
             decisions,
             answers,
-            lineage: crate::prompt_ancestors::chain_lineage(self.store.as_ref(), &chain)?,
+            lineage: crate::prompt_ancestors::review_lineage(self.store.as_ref(), &chain)?,
         })
     }
 

@@ -185,8 +185,10 @@ fn a_parallel_work_unit_prompt_names_its_branch_and_forbids_touching_siblings() 
     ));
 }
 
-/// ADR-0079 D7（Phase R3a）: leaf の前置きの「人の決定」節（回答があるときだけ、固定の書式の行）と、木の節点の
-/// worker の run の「人への決定の要求」節（`decision_requests` のときだけ）。どちらも無ければプロンプトは変わらない。
+/// ADR-0079 D7（Phase R3a）・付記（2026-12-05）: leaf の前置きの「人の決定」節（回答があるときだけ、固定の書式の行）と、
+/// 決定を受け付ける run（木の節点と、計画の無い Execute の非対話の task の run。dispatcher の
+/// `accepts_worker_decisions` が決める）の「人への決定の要求」節（`decision_requests` のときだけ）。どちらも無ければ
+/// プロンプトは変わらない。
 #[test]
 fn leaf_prompt_carries_human_decisions_and_the_decision_request_contract() {
     let task = crate::protocol::tests::sample_task();

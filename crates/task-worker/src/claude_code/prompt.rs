@@ -219,7 +219,8 @@ fn prompt_header(task: &Task, context: &RunContext, run_id: &str, artifacts: &st
             out.push_str(&lineage_section(context));
         }
     }
-    // ADR-0079 D7（Phase R3a）: 木の節点の worker の run だけ（`false` ならプロンプトは変わらない）。
+    // ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける run（木の節点と、計画の無い Execute の非対話の
+    // task の run。dispatcher の `accepts_worker_decisions` が決める）で出す（`false` ならプロンプトは変わらない）。
     if context.decision_requests {
         out.push_str(&crate::preamble::decision_requests_section(artifacts));
     }

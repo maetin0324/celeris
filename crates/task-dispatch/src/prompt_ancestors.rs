@@ -49,9 +49,7 @@ pub(crate) fn chain_project(chain: &[Task]) -> Option<(TaskId, ProjectId)> {
 /// `chain_to_root` の列の `RunContext.lineage`（祖先と、[`chain_project`] の案件の `Project.request` の全文と sha256。子の
 /// 要約は空）。案件に属さない列では `project` が `None`。ADR 2026-11-21-strategy-evidence-contract D5.3 と付記
 /// 2026-12-05: 案件を持つのに案件の行が store に無いときは `Ok(None)` で、呼び出し側はその task の run を起こさない（人の
-/// 元の目的の無い prompt で走らせない）。dispatch の admit は `AdmissionFact::ProjectRow` でこれを集め、その task だけを
-/// ready のまま見送る。案件の行を読む store の失敗は `Err`。worker・planner・WU の run（`Dispatcher::run_extras`）は子の
-/// 要約を足し、final review の reviewer の run（`Dispatcher::review_human_inputs`）と設計 review の run はそのまま使う。
+/// 元の目的の無い prompt で走らせない）。案件の行を読む store の失敗は `Err`。呼び出し側は [`task_lineage`] を使う。
 pub(crate) fn chain_lineage(
     store: &SqliteStore,
     chain: &[Task],
@@ -70,38 +68,34 @@ pub(crate) fn chain_lineage(
     }))
 }
 
-/// dispatch の admit の `AdmissionFact::ProjectRow` の fact（ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05）。
-/// `task` の列の [`chain_lineage`] を `lineage` に入れ、案件を持たないか案件の行があるかを返す。行が無ければ task id と
-/// 案件 id を warn する（admit はそのとき `AdmissionStop::ProjectRowMissing` で止め、dispatch_one はその task を ready の
-/// まま見送る）。案件の行を読む store の失敗は `Err`。
+/// run を起こす前の `task` の lineage（[`chain_to_root`] の列の [`chain_lineage`]。ADR 2026-11-21-strategy-evidence-contract
+/// 付記 2026-12-05）。案件の行が無ければ task id と案件 id を warn して `Ok(None)` を返し、呼び出し側はその task の run を
+/// 起こさずに見送る（状態を変えず、後の tick で再び試す）。dispatch の admit（`AdmissionFact::ProjectRow`。ready のまま）、
+/// final review の `spawn_review`（reviewer run を要するとき。reviewing のまま）、side review の共通の起動口
+/// `start_side_review`（設計 review は待ちのまま、親の途中評価は試行を数えない）が使う。案件の行を読む store の失敗は
+/// `Err`（tick の `Err`）。
+pub(crate) fn task_lineage(
+    store: &SqliteStore,
+    task: &Task,
+) -> Result<Option<TaskLineageContext>, StoreError> {
+    let chain = chain_to_root(store, task)?;
+    let lineage = chain_lineage(store, &chain)?;
+    if lineage.is_none()
+        && let Some((owner, project_id)) = chain_project(&chain)
+    {
+        tracing::warn!(task_id = %task.id, %project_id, project_task_id = %owner, "the task's project row is not in the store; no run without the Project.request, the task is left as it is and tried again on a later tick");
+    }
+    Ok(lineage)
+}
+
+/// dispatch の admit の `AdmissionFact::ProjectRow` の fact。[`task_lineage`] を `lineage` に入れ、案件を持たないか案件の行が
+/// あるかを返す（admit は false のとき `AdmissionStop::ProjectRowMissing` で止め、dispatch_one はその task を ready のまま
+/// 見送る）。
 pub(crate) fn lineage_fact(
     store: &SqliteStore,
     task: &Task,
     lineage: &mut Option<TaskLineageContext>,
 ) -> Result<bool, StoreError> {
-    let chain = chain_to_root(store, task)?;
-    *lineage = chain_lineage(store, &chain)?;
-    if lineage.is_none()
-        && let Some((owner, project_id)) = chain_project(&chain)
-    {
-        tracing::warn!(task_id = %task.id, %project_id, project_task_id = %owner, "the task's project row is not in the store; no run without the Project.request, task left ready");
-    }
+    *lineage = task_lineage(store, task)?;
     Ok(lineage.is_some())
-}
-
-/// final review と設計 review の起動口の lineage。[`chain_lineage`] の `None`（案件の行が無い）を今までと同じ `Err` に写す
-/// （ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05。この 2 つの起動口を見送りに替えるまで使う）。
-pub(crate) fn review_lineage(
-    store: &SqliteStore,
-    chain: &[Task],
-) -> Result<TaskLineageContext, StoreError> {
-    chain_lineage(store, chain)?.ok_or_else(|| {
-        let detail = match chain_project(chain) {
-            Some((task, project_id)) => format!("project {project_id} of task {task}"),
-            None => "the task's project".to_string(),
-        };
-        StoreError::Invalid(format!(
-            "{detail} is not in the store; the run's Project.request cannot be read"
-        ))
-    })
 }

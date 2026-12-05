@@ -1,12 +1,12 @@
 ---
-title: 行の無い案件を指す task 1 件で dispatcher の tick 全体を Err にしない（D5.3 の task 単位の扱い・1 本目 dispatch-skip-core）
+title: 行の無い案件を指す task 1 件で dispatcher の tick 全体を Err にしない（D5.3 の task 単位の扱い・dispatch-skip-core と gate-paths）
 tasks: [01M929K5321Z84YKKXJH3Y7JYR]
 status: running
 updated: 2026-12-05
 ---
 # 行の無い案件を指す task 1 件で dispatcher の tick 全体を Err にしない
 
-WorkUnit dispatch-skip-core（1 本目）の記録。final review・設計 review の起動口の見送り（gate-paths）と統合後の仕上げは後続の WorkUnit。
+WorkUnit dispatch-skip-core（1 本目）と gate-paths（final review・設計 review・親の途中評価の起動口）の記録。統合後の仕上げは後続の WorkUnit。
 
 ## 直す前の失敗
 
@@ -66,7 +66,82 @@ assertion `left == right` failed
 - `cargo fmt --all -- --check` → exit 0
 - `sh scripts/dev/check-adr-numbers.sh` → ok、`sh scripts/dev/check-doc-links.sh` → ok
 
+## final review と設計 review の経路（WorkUnit gate-paths）
+
+試験 3 件を `dispatcher/tests/dispatch_project_row_missing.rs` に足し、直す前の code（試験以外を `git checkout HEAD --` で戻した状態）で流した
+（`cargo nextest run -p task-dispatch --lib -E 'test(dispatch_project_row_missing_)' --no-fail-fast` → 8 tests run: 5 passed, 3 failed）。
+
+```
+dispatch_project_row_missing_final_review_skips_before_target_sync panicked at dispatch_project_row_missing.rs:163:25:
+a reviewing task with a missing project row must not fail the tick: Store(Invalid("project 01M92GQY0BMHQR0V9MP72PDBVM of task 01M92GQY0ARZM9MHABNE5KYJ19 is not in the store; the run's Project.request cannot be read"))
+
+dispatch_project_row_missing_design_gate_waits_and_retries panicked at dispatch_project_row_missing.rs:230:27:
+a missing project row must not fail the side review launcher: Store(Invalid("project 01M92GQY0CHTGM1PKFB8QC0NN5 of task 01M92GQY0CNZWYASAY2AGJ282M is not in the store; the run's Project.request cannot be read"))
+
+dispatch_project_row_missing_parent_evaluation_counts_no_attempt panicked at dispatch_project_row_missing.rs:279:27:
+a missing project row must not fail the side review launcher: Store(Invalid("project 01M92GQXZ869KFRCMPQBGR8TB8 of task 01M92GQXZ8MB8WE690GRQ5Z953 is not in the store; the run's Project.request cannot be read"))
+```
+
+- final review: reviewing の task は admit を通らず `recover_reviews` → `spawn_review` → `review_human_inputs` に来て、tick 全体が `Err` になる
+  （同じ tick の普通の task も dispatch されない）。`Err` は target の同期（rebase）の後なので、直す前は worktree の rebase も済んでいた。
+- 設計 review: tick は直す前から `Ok`（試験の `d.tick().expect(...)` は通り、230 行目の起動口の直接の呼び出しで落ちた）。ready の task は admit の
+  案件の行の gate（1 本目）が `design_review_hold` より前で止めるため。共通の起動口 `start_side_review` だけが `Err` を返していた。
+- 親の途中評価: tick は `Err` にならない（`review/parent_evaluation.rs` の `launch` が `launch_all` の `Err` を warn して次の tick に回す）。ただし
+  `launch_all` は最初の `Err` で抜けるので、行の無い root の判断 1 件で、その tick の残りの判断・root・案件の評価の run が起きなかった。起動口の
+  直接の呼び出しが `Err` になることを試験で示した。
+
+### 直した後（gate-paths の変更）
+- `dispatch_project_row_missing_final_review_skips_before_target_sync`: tick は `Ok`、dispatched 1（普通の task）、行の無い task は reviewing のまま、
+  events の数が変わらない（target の同期の progress・`ReviewTargetSynced`・`WorkerStarted` が増えない）、worktree の HEAD が変わらない（rebase しない）、
+  reviewer run と runs の行が無い。
+- `dispatch_project_row_missing_design_gate_waits_and_retries`: 起動口は `Ok(None)`、events・runs の行が増えず、`DesignReviewRequested` は待ちのまま、
+  task は ready のまま。案件の行を戻すと次の tick で設計 review の run（`WorkerStarted` role reviewer）が 1 件起きる。
+- `dispatch_project_row_missing_parent_evaluation_counts_no_attempt`: 起動口は `Ok(None)`、events（試行の `ArtifactProduced` を含む）・runs の行・手元の
+  run が無い。`launch_all` は `None` で `continue` し、試行の記録（`attempt-N`）は `Some(run_id)` の後でしか書かないので試行を数えない。
+- reviewer の合格の再利用（`reviewer_reuse`）は target の同期の後に決まるので、行の無い task はその前の lineage の見送りで止まり、再利用の回も
+  起きない（reviewer run を要する task は再利用の有無によらず先に見送る）。reviewer run を要しない review（`Check::Reviewer` も critic の主題も無く、
+  配送の review run も要しない task）は今どおり lineage を読まない。
+- `Ok(false)` の後の `recover_reviews` の `defer_review`・`note_review_sync_offer(false)` は、`pick_reviewer` が route を返さないときの見送りと
+  同じメモリ上の記録で、event は書かない。
+
+### 変更
+- `gate-paths: final review・設計 review・親の途中評価の起動口でも行の無い案件の task だけを見送り、review_lineage を消す`
+- `gate-paths: dispatch_one・spawn_review・dispatcher module の行を base 以下に戻す（admit の fact は lineage_fact のまま、reviewer の選択と lineage を 1 つの分岐に、side review は dir と lineage を 1 つの let-else に）`
+  - `prompt_ancestors.rs`: `task_lineage`（`chain_to_root` → `chain_lineage`、行が無ければ warn して `Ok(None)`）を置き、admit の `lineage_fact` は
+    これを呼ぶだけにした。`review_lineage`（`None` を `Err` に写す 1 本目の暫定の code）を消した。
+  - `review_spawn.rs`（`spawn_review`）: `reviewer_run_required` が真のときだけ、`pick_reviewer` の前に `task_lineage` を組み、`None` なら `Ok(false)`。
+    組んだ値を `review_human_inputs(task, lineage)` に渡し、中の lineage の読み直しを消した。同じ条件（reviewer run がある）の `review_human_inputs` と
+    `review_policy_violations` の 2 つの分岐を 1 つの `match` にした。
+  - `health_review/design_gate.rs`（`start_side_review`）: task の dir の確認と同じ let-else で `task_lineage` を組み、`None` なら warn して `Ok(None)`。
+    events・予算の watch・`pick_reviewer` より前。
+  - repo health の `size.responsibility-growth` を増やさないため（最初の commit で `dispatch_one` 1012・`spawn_review` 734・dispatcher module 32200 が
+    worsened）、admit の fact は `lineage_fact` のままにして `dispatch_run.rs` を変えず、reviewer の選択と lineage を 1 つの分岐にし、side review は
+    dir と lineage を 1 つの let-else にした。
+
+### 検査（gate-paths の提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`、repo health の基準は main の merge-base）
+- `cargo nextest run -p task-dispatch --lib -E 'test(dispatch_project_row_missing_)'` → exit 0、8 tests run: 8 passed
+- `bash scripts/dev/test-affected.sh` → exit 0（repo-health verdict=pass new=0 worsened=0、4046 tests run: 4046 passed, 11 skipped）
+- `cargo clippy --workspace -- -D warnings` → exit 0、`cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/check-adr-numbers.sh` → ok、`sh scripts/dev/check-doc-links.sh` → ok
+- `grep -rn 'review_lineage' crates/` → 出力なし（1 本目の「None を Err に写す」暫定の code は残っていない）
+
+## 設計の判断（design_gate.rs）
+- 変えた条件は `start_side_review` の先頭の 1 つだけ: 「task の dir が無い」の let-else に「案件の行が無い（`task_lineage` が `None`）」を足した。
+  どちらも run を起こさず何も書かずに `Ok(None)` を返す既存の扱いで、新しい型・状態・event の種類・分岐の種類は足していない。直す前も行の無い
+  task の run は起きなかった（`Err` で返っていた）ので、run を起こさない境界は変わらない。変わったのは `Err` が `Ok(None)` になったことだけ。
+- 設計 review の判定と gate の通過条件は変えていない: `design_gate`（採用か `DesignReviewRequested` か）、`design_review_hold`（待ちの判定・再試行の
+  上限・木の上限）、`design_verdict::settle_design_review`（`DesignReviewed` → 採用 / replan / `PlanGate`）には触れていない。`Ok(None)` の後の
+  `design_review_hold` は今までどおり `true`（待つ）を返し、計画は採用されない。判定が無いまま採用に進む経路は無い。
+- 親の途中評価の試行の数え方は変わらない: 試行は root の `ArtifactProduced`（`attempt-N`）の name から数え、`launch_all` はそれを
+  `start_side_review` が `Some(run_id)` を返した後にだけ書く。`None` は route が無いときと同じ `continue` で、試行を数えず次の tick で再び試す。
+  上限（`max_evaluation_attempts`）の判定と `invalid` の最終の記録も変えていない。
+- completion-not-self-reported: 設計 review の合否は reviewer run の `review.json` の `design` と決定的な検査で決まり、この変更はその判定に
+  入らない（run を起こさない側にだけ倒す）。no-llm-in-dispatcher: 足したのは store を読む `task_lineage` だけで、LLM を呼ばない。
+- store の I/O の失敗（案件の行を読む SQL の失敗）は `task_lineage` の `?` で今までどおり `Err`（`dispatch_project_row_missing_store_failure_fails_the_tick`
+  が admit の経路で確かめる。final review・side review も同じ関数の同じ `?`）。
+
 ## 未解決
-- final review（`review_human_inputs`）・設計 review（`design_gate.rs`）・親の途中評価の起動口は、行の無い task で今までどおり `Err` を返す（後続の WorkUnit gate-paths）。
+- 親の途中評価の tick の段の試験は起動口の直接の呼び出しまで。案件の行の無い root を `project_controller_active` の案件に置いて `launch_all` を
+  回す試験は置いていない（controller の snapshot は案件の行を読むので、行の無い root を判断に載せる fixture が要る）。
 
 ## 提案

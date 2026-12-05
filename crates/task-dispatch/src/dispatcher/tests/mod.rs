@@ -3169,6 +3169,10 @@ mod tree_replan;
 /// plan_invalid の replan / atomic / cancel・取り下げ・worker の決定）（`src/dispatcher/tests/tree_decisions.rs`）。
 mod tree_decisions;
 
+/// ADR-0079 付記（2026-12-05）: 木の節点でない atomic な task（親あり・なし）の worker の決定の記録・止め・答えの
+/// 注入（`src/dispatcher/tests/nontree_decisions.rs`）。
+mod nontree_decisions;
+
 /// ADR-0079 §7 R3b: root の計画の承認（決定・`review: human`・上限に近い）・承認不要の報告・生存確認
 /// （`StallDetected`）・人の replan の 2 回目の試行（`src/dispatcher/tests/tree_approval.rs`）。
 mod tree_approval;

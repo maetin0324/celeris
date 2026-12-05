@@ -1029,8 +1029,8 @@ struct RunExtras {
     /// ADR 2026-10-17-mlsys-trial-context-isolation D4: campaign 試行の task の run だけ `Some`
     /// （`CELERIS_KNOWLEDGE_ROOT=<試行の作業場所>/kb`）。`dispatch_ready` が `work_unit_env` に重ねる。
     trial_env: Option<Vec<(String, String)>>,
-    /// ADR-0079 D7（Phase R3a）: 木の節点の worker の run（planner でない）だけ `true`（`result.json` の
-    /// `decisions` で人への決定の要求を出せることを前置きで伝える）。
+    /// ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける worker の run（`accepts_worker_decisions`。planner
+    /// でない）だけ `true`（`result.json` の `decisions` で人への決定の要求を出せることを前置きで伝える）。
     decision_requests: bool,
     /// ADR-0124 D3/D4: 直行経路（`route = direct`・shadow でない）の implementation run だけ `Some`。
     direct_route: Option<task_worker::protocol::DirectRouteContext>,

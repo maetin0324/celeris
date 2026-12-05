@@ -1147,8 +1147,10 @@ async fn decision_fail_closed_non_array_decisions_hold_the_atomic_node() {
     assert_replay_is_clean(&store);
 }
 
-/// ADR-0079 D15: `[execution.tree] enabled = false`（既定）では何も変わらない: 木でない task の worker が
-/// `result.json` に `decisions` を書いても記録されず止まらず、前置きに決定の要求の節も出ない。
+/// ADR-0079 D15・付記（2026-12-05）4.: `[execution.tree] enabled = false`（既定）では何も変わらない: 木でない task
+/// （木が有効なら付記の範囲 (ii) で決定を受け付ける、計画の無い Execute の非対話の task）の worker が `result.json` に
+/// `decisions` を書いても記録されず止まらず、前置きに決定の要求の節も出ない（止め・前置きの節・答えの注入が同じ flag で
+/// 切り替わるので、記録も flag に縛る）。
 #[tokio::test]
 async fn tree_disabled_ignores_worker_decisions() {
     let dir = tempfile::tempdir().unwrap();

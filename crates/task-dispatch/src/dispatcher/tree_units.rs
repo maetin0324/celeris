@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
+use task_ops::tree::is_tree_node;
 
 impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用する /3 の計画に unit の gate をかけ（上げる・下げるを spec に
@@ -86,7 +87,7 @@ impl Dispatcher {
         let mut nodes: Vec<Task> = Vec::new();
         let mut tree_nodes: std::collections::HashSet<TaskId> = std::collections::HashSet::new();
         for t in self.store.list(Some(Status::Ready))? {
-            if tree.enabled && self.is_tree_node(&t)? {
+            if tree.enabled && is_tree_node(self.store.as_ref(), &t)? {
                 tree_nodes.insert(t.id);
                 nodes.push(t);
             } else if self.store.execution_plan_active(t.id)?.is_some() {
@@ -356,11 +357,26 @@ impl Dispatcher {
             }))
     }
 
-    /// ADR-0079 D7（Phase R3a）: 木の節点の worker の run の `result.json` の `decisions` を読み、検証して
+    /// ADR-0079 D7・付記（2026-12-05）: この task の worker の run が `result.json` の `decisions` で決定の要求を出せるか。
+    /// 真になるのは木が有効（`[execution.tree] enabled`）で、木の節点（`task_ops::tree::is_tree_node`）か、有効な計画が無い
+    /// `TaskKind::Execute` の対話でない task のときだけ。対話の task・`Plan`・`Review`・`Approval` の task・v1/v2 の
+    /// 計画を持つ task は偽（付記 2.）。[`Self::worker_decisions`]（読む側）と前置きの節（`RunContext.decision_requests`）
+    /// はこの 1 つの判定を使う（書き方を教えずに読む run・教えたのに読まない run を作らない）。
+    pub(super) fn accepts_worker_decisions(&self, task: &Task) -> Result<bool, DispatchError> {
+        Ok(self.config.execution.limits.tree.enabled
+            && (is_tree_node(self.store.as_ref(), task)?
+                || (task.kind == TaskKind::Execute
+                    && !task_core::is_conversation(task)
+                    && self.store.execution_plan_active(task.id)?.is_none())))
+    }
+
+    /// ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける run（[`Self::accepts_worker_decisions`]。木の節点と、
+    /// 計画の無い Execute の非対話の task）の `result.json` の `decisions` を読み、検証して
     /// （`task_core::decision::prepare_worker_decisions`: 形・指す先・key の重複・`max_open_decisions` の残りを超えた分の
     /// 束ね・受け付けなかった要求のまとめ〈ADR 2026-11-18-rejected-worker-decisions-reach-human〉）、記録する event と
-    /// 止める unit を組み立てる。書き込みはしない。木が無効・木の節点でない・ファイルが
-    /// 無い・`decisions` が無い（`null`・空の配列を含む）なら `None`（従来と 1 バイトも変わらない）。配列でない
+    /// 止める unit を組み立てる。書き込みはしない。決定を受け付けない run（木が無効・範囲の外の task）・ファイルが
+    /// 無い・`decisions` が無い（`null`・空の配列を含む）なら `None`（従来と 1 バイトも変わらない）。木の節点でない task は
+    /// atomic の run と同じ規則（`needed_before` は `self` だけ。`root_id` はその task 自身）。配列でない
     /// `decisions` は受け付けなかった要求 1 件として同じまとめに入れ、要求を出した仕事を止める
     /// （ADR 2026-11-21-worker-decisions-fail-closed D2）。`result.json` は WU の run なら WU の作業場所、atomic の run なら
     /// task の artifacts から読む。クラスタ job の wait を開く run も読む（ADR 2026-11-21-cluster-job-wait-worker-decisions
@@ -371,10 +387,10 @@ impl Dispatcher {
         wu: Option<&task_core::WorkUnitRow>,
         run_id: &str,
     ) -> Result<Option<WorkerDecisions>, DispatchError> {
-        let limits = self.config.execution.limits.tree;
-        if !limits.enabled || !self.is_tree_node(task)? {
+        if !self.accepts_worker_decisions(task)? {
             return Ok(None);
         }
+        let limits = self.config.execution.limits.tree;
         let Some(dir) = self.work_unit_checkpoint_site(task, wu).0 else {
             return Ok(None);
         };
@@ -704,7 +720,7 @@ impl Dispatcher {
         let Some(task) = self.store.get(task_id)? else {
             return Ok(());
         };
-        if !self.is_tree_node(&task)? {
+        if !is_tree_node(self.store.as_ref(), &task)? {
             return Ok(());
         }
         let key = task_core::TreeLimitKind::NodeReplans.decision_key(None);
@@ -760,7 +776,7 @@ impl Dispatcher {
         used: u32,
     ) -> Result<(Trigger, String), DispatchError> {
         let max = self.effective_max_replans(task.id)?;
-        if self.config.execution.limits.tree.enabled && self.is_tree_node(task)? {
+        if self.config.execution.limits.tree.enabled && is_tree_node(self.store.as_ref(), task)? {
             self.raise_node_replan_limit(task.id, used)?;
             return Ok((
                 Trigger::Continue {
@@ -779,17 +795,6 @@ impl Dispatcher {
         Ok((Trigger::WorkerQuestion, format!("question: {text}")))
     }
 
-    /// ADR-0079 D3（Phase R2a）: 木の節点か（木の子 task、または /3 の計画を持つ root）。
-    pub(super) fn is_tree_node(&self, task: &Task) -> Result<bool, DispatchError> {
-        if task.tree.is_some() {
-            return Ok(true);
-        }
-        Ok(self
-            .store
-            .execution_plan_active(task.id)?
-            .is_some_and(|p| p.spec.schema == task_core::EXECUTION_PLAN_SCHEMA_V3))
-    }
-
     /// ADR-0079 D3（Phase R2a）: 次に起こす run（`next`。`dispatch_one` は [`next_run`] で gate から決める）が木の
     /// 上限（`max_tree_runs` / `max_tree_usd` / replan なら `max_tree_replans`）を超えるなら `true`（呼び出し側は
     /// run を起こさない。Task は今の状態のまま待つ。兄弟の走っている run は続く）。超えたときは `kind: limit` の
@@ -803,7 +808,7 @@ impl Dispatcher {
         task: &Task,
         next: task_core::NextRun,
     ) -> Result<bool, DispatchError> {
-        if !self.config.execution.limits.tree.enabled || !self.is_tree_node(task)? {
+        if !self.config.execution.limits.tree.enabled || !is_tree_node(self.store.as_ref(), task)? {
             return Ok(false);
         }
         let root_id = task_core::tree::root_id_of(task);

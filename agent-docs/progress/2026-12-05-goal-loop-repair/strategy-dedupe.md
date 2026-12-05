@@ -100,7 +100,9 @@ $ git grep -c ParentCheckpointCriterion -- crates web scripts docs   → 出力�
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 - `bash scripts/dev/test-affected.sh` → exit 0（Rust: 8964 tests run, 8964 passed, 35 skipped。web: 108 files, 777 tests passed。
-  test-ts-verify: 20 passed。repo_health_gate: all checks passed）
+  test-ts-verify: 20 passed。repo-health: verdict=pass new=0 worsened=0。attempt 2 の ADR の取り消しの commit の後に再実行した）
+- `cargo nextest run -p task-core strategy_r10_ external_exchange_import_injection_stays_discussion external_exchange_propose_is_mcp_draft external_exchange_envelope_`
+  → 14 tests run: 14 passed
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
 - 範囲の check（計画の check と同じ command）→ exit 0。`sh "$CELERIS_WU_SCOPE_PATHS"` は上の 7 path（code 6・進捗 1）だけ

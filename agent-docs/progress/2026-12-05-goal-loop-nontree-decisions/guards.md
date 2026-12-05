@@ -11,7 +11,23 @@ updated: 2026-12-05
 結論: WU fix の後の code で、非木の atomic な task（`TaskKind::Execute`・対話でない・計画なし、`limits.tree.enabled = true`）に
 (a)〜(e) の 8 試験を `crates/task-dispatch/src/dispatcher/tests/nontree_decisions.rs` に足した。8 試験とも通り、
 プロダクションの code は変えていない（fix の不足は見つからなかった）。`tree_decisions.rs` は変えていない。
-`cluster_job_wait.rs` は道具 9 個の可視性（`fn` → `pub(super) fn`）だけを変え、試験の主張の行は変えていない。
+`cluster_job_wait.rs` は道具 7 個の可視性（`fn` → `pub(super) fn`）だけを変え、`assert` を含む行の差分は 0。
+
+## 再試行（attempt 2）: plan の check の不合格の原因と直し方
+
+- 不合格の check: `! git diff -U0 $(git merge-base HEAD main) -- …/tree_decisions.rs …/cluster_job_wait.rs | grep -E '^[-+][^-+].*assert'`
+  が exit 1。前回は `cluster_job_wait.rs` の helper `assert_open_worker_decision`・`assert_ticks_dispatch_nothing` の宣言の行を
+  `pub(super)` にした。主張は変えていないが、関数名に `assert` を含むので、宣言の行の差分が check に当たった。
+- 直し方: この 2 個の可視性の変更を戻した（`cluster_job_wait.rs` の宣言は base と同じ `fn`・`async fn`）。代わりに
+  `nontree_decisions.rs` に非木の task 用の helper を 2 個置いた。
+  - `assert_open_self_decision(store, id, key)`: 決定の行が task `id`・`key` の 1 件だけで、open・`needed_before: [self]`・
+    origin worker・task の最初の run が出したもの、受信箱の未回答もその 1 件だけ。(a)・(c)・(d) が使う。(c) の試験で
+    同じ主張を書き並べていた行もこれにまとめた。
+  - `assert_held_for_ticks(d, store, id, n)`: `n` 回の tick のどれも run を起こさず、task `id` の run の数も増えない。
+    (a)〜(d) が使う。`cluster_job_wait.rs` の `assert_ticks_dispatch_nothing` に task の run の数の主張を足した形。
+    `cluster_job_wait.rs` の helper を共有にすると、check が禁じる宣言の行の差分が出るので、別に置いた。
+- 他の道具（`WaitDecisionAdapter`・`cluster`・`notice`・`tick_until`・`answer_vault`）は前回どおり `cluster_job_wait.rs` のものを
+  `pub(super)` にして使う（宣言の行に `assert` を含まない）。
 
 ## 実装前 brief
 
@@ -23,7 +39,7 @@ updated: 2026-12-05
    この WU は試験だけを足す。
 3. 既存の再利用先: `nontree_decisions.rs` の `NontreeDecisionAdapter`・`strategy_approve`・`run_until_quiet`、`tree.rs` の
    `tree_dispatcher`・`tree_limits`・`assert_replay_is_clean`、`cluster_job_wait.rs` の `WaitDecisionAdapter`・`cluster`・`notice`・
-   `tick_until`・`assert_open_worker_decision`・`assert_ticks_dispatch_nothing`・`answer_vault`。
+   `tick_until`・`answer_vault`（`assert_open_worker_decision`・`assert_ticks_dispatch_nothing` は再試行で再利用をやめた。上の節）。
 4. 選択肢: (i) cluster job の道具を `nontree_decisions.rs` に写す → 同じ道具の二重実装になるので採らない。
    (ii) `cluster_job_wait.rs` の道具を `pub(super)` にして使う → 採用（objective の「cluster_job_wait.rs の道具を再利用」）。
 5. 新しい状態・分岐・fallback・port: 無し（試験だけ）。
@@ -53,7 +69,7 @@ updated: 2026-12-05
 `crates/task-core/src/strategy/envelope.rs` を変えた commit は無い（`git log main -- crates/task-core/src/strategy/envelope.rs` の最新は
 件名「strategy-v1 7 dedup-api: …」）。子 2 の照合は main に入っていないので、今の `human_approved` で確かめた。
 
-### 修正を外したときに落ちること（突然変異の確認）
+### 修正を外したときに落ちること（突然変異の確認。attempt 1 で実行。再試行では helper の置き場所だけを変え、主張は減らしていない）
 
 `accepts_worker_decisions` の非木の枝を一時的に偽にした（`false && execute && …`。木の節点だけ受け付ける修正前の範囲）作業ツリーで
 `cargo nextest run -p task-dispatch nontree_decisions --no-fail-fast` → 10 tests run: 0 passed, 10 failed（WU fix の 2 試験と
@@ -63,12 +79,13 @@ updated: 2026-12-05
 ## 変更
 
 - `crates/task-dispatch/src/dispatcher/tests/nontree_decisions.rs`: (a)〜(e) の 8 試験と helper（`nontree_task`・`assert_nontree`・
-  `self_decision`・`decision_rows`・`answer_as`・`has_answer`・`nontree_malformed_decisions_hold_the_task`・
+  `self_decision`・`decision_rows`・`assert_open_self_decision`・`assert_held_for_ticks`・`answer_as`・`has_answer`・
+  `nontree_malformed_decisions_hold_the_task`・
   `nontree_waits_for_job_and_answer`・`strategy_approve_for`・`recorded_strategy_approval_is_human_approved`）。
   `NontreeDecisionAdapter` は run ごとの台本（`per_run`）にした。
 - `crates/task-dispatch/src/dispatcher/tests/cluster_job_wait.rs`: `cluster`・`tick_until`・`notice`・`WaitDecisionAdapter`（struct・
-  `new`・`runs_of`）・`assert_open_worker_decision`・`assert_ticks_dispatch_nothing`・`answer_vault` を `pub(super)` にした
-  （`answer_vault` は rustfmt が引数を折り返した）。主張の行は変えていない。
+  `new`・`runs_of`）・`answer_vault` を `pub(super)` にした（`answer_vault` は rustfmt が引数を折り返した）。`assert` を含む行の
+  差分は 0。
 - `crates/task-dispatch/src/dispatcher/tests/tree_decisions.rs`: 変更なし。
 - プロダクションの code: 変更なし。
 
@@ -76,21 +93,22 @@ updated: 2026-12-05
 
 - `cargo nextest run -p task-dispatch nontree_decisions tree_decisions cluster_job_wait --status-level pass` → exit 0、
   52 tests run: 52 passed（nontree_decisions 10・tree_decisions 20・cluster_job_wait 22）。全文は run の成果物 `nextest-guards.log`。
+- plan の check `! git diff -U0 $(git merge-base HEAD main) -- crates/task-dispatch/src/dispatcher/tests/tree_decisions.rs crates/task-dispatch/src/dispatcher/tests/cluster_job_wait.rs | grep -E '^[-+][^-+].*assert'`
+  → exit 0（`assert` を含む差分の行 0）。
 - `git diff $CELERIS_WU_BASE -- crates/task-dispatch/src/dispatcher/tests/tree_decisions.rs` → 空。
-  `cluster_job_wait.rs` の差分は可視性の 9 行（と rustfmt の折り返し）だけで、`assert!`・`assert_eq!`・`assert_ne!`・`panic!`・
-  `expect(` の行の差分は 0（`grep -cE` で 0 件。名前に assert を含む helper 2 個は宣言の行の可視性だけを変えた）。
+  `cluster_job_wait.rs` の差分は可視性の 7 行と rustfmt の折り返しだけ。
 - `bash scripts/dev/test-affected.sh` → 下の「検査の結果」。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 
 ## 検査の結果
 
-件名「guards: 非木の atomic な task で key の重複・上限の束ね・拒否の配送・クラスタ job の待ち・承認の照合を確かめる 8 試験を足す」の
-commit（提出時の HEAD の code と同じ。後の commit はこの進捗ファイルだけ）で実行した。
+件名「guards: cluster_job_wait.rs の assert の名を持つ helper 2 個の可視性の変更を戻し、nontree_decisions.rs に非木の task の
+helper を置く」の commit（提出時の HEAD の code と同じ。後の commit はこの進捗ファイルだけ）で実行した。
 
 - `bash scripts/dev/test-affected.sh`（基準は `git merge-base HEAD main`。対象は celeris・celeris-campaign・celerisctl・llm-proxy・
-  task-dispatch など）→ exit 0（1017 秒）。repo-health verdict=pass（new=0・worsened=0）、`repo_health_gate: all checks passed`、
-  nextest 4048 passed（23 slow）・11 skipped・0 failed。全文は run の成果物 `test-affected.log`。
+  task-dispatch）→ exit 0（703 秒）。repo-health verdict=pass（new=0・worsened=0）、`repo_health_gate: all checks passed`、
+  nextest 4048 passed（9 slow）・11 skipped・0 failed。全文は run の成果物 `test-affected.log`。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 - `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
@@ -99,8 +117,10 @@ commit（提出時の HEAD の code と同じ。後の commit はこの進捗フ
 ## LoC の差分（基準は `$CELERIS_WU_BASE`、`git diff --numstat`）
 
 - production: 0。
-- 試験: `nontree_decisions.rs` +523/−5、`cluster_job_wait.rs` +12/−9（可視性と折り返し）。計 +535/−14。増えた理由: 非木の task で
+- 試験: `nontree_decisions.rs` +535/−5、`cluster_job_wait.rs` +10/−7（可視性と折り返し）。計 +545/−12。増えた理由: 非木の task で
   (a)〜(e) の 5 つの規則を daemon の経路（偽のアダプタ・一時ディレクトリ・偽の job の通知）で確かめる 8 試験と helper。
+  再試行で helper 2 個（`assert_open_self_decision`・`assert_held_for_ticks`）を足し、(c) の重複した主張をまとめたので、
+  前回（+535/−14）より 10 行増えた。
 - 文書: この `guards.md`。
 
 ## 未解決事項

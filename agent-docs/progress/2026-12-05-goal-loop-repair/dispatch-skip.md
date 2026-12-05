@@ -118,6 +118,13 @@ a missing project row must not fail the side review launcher: Store(Invalid("pro
     worsened）、admit の fact は `lineage_fact` のままにして `dispatch_run.rs` を変えず、reviewer の選択と lineage を 1 つの分岐にし、side review は
     dir と lineage を 1 つの let-else にした。
 
+### 検査（gate-paths の提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`、repo health の基準は main の merge-base）
+- `cargo nextest run -p task-dispatch --lib -E 'test(dispatch_project_row_missing_)'` → exit 0、8 tests run: 8 passed
+- `bash scripts/dev/test-affected.sh` → exit 0（repo-health verdict=pass new=0 worsened=0、4046 tests run: 4046 passed, 11 skipped）
+- `cargo clippy --workspace -- -D warnings` → exit 0、`cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/check-adr-numbers.sh` → ok、`sh scripts/dev/check-doc-links.sh` → ok
+- `grep -rn 'review_lineage' crates/` → 出力なし（1 本目の「None を Err に写す」暫定の code は残っていない）
+
 ## 設計の判断（design_gate.rs）
 - 変えた条件は `start_side_review` の先頭の 1 つだけ: 「task の dir が無い」の let-else に「案件の行が無い（`task_lineage` が `None`）」を足した。
   どちらも run を起こさず何も書かずに `Ok(None)` を返す既存の扱いで、新しい型・状態・event の種類・分岐の種類は足していない。直す前も行の無い

@@ -14,7 +14,6 @@ import pathlib
 import re
 import secrets
 import shutil
-import signal
 import socket
 import sqlite3
 import subprocess
@@ -22,10 +21,10 @@ import sys
 import tempfile
 import time
 import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import pilot_daemon  # noqa: E402
 import pilot_drain  # noqa: E402
 import pilot_effect  # noqa: E402  （同じ dir。python3 -I では script の dir が sys.path に無い）
 
@@ -400,48 +399,21 @@ max_usd_per_day = {a.max_usd_per_day}
 {harness}
 """)
 
-    def put_secret(self, path, value):
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(value + "\n")
-
     def drop_secrets(self):
         for f in (self.human_token_file, self.operator_token_file):
             f.unlink(missing_ok=True)
 
     def start(self):
-        # token の file は daemon の起動の間だけ置く（daemon は起動時に読む。worker の run が始まる前に消す）。
-        self.put_secret(self.human_token_file, self.human_token)
-        self.put_secret(self.operator_token_file, self.operator_token)
-        try:
-            self._start()
-        finally:
-            self.drop_secrets()
-
-    def _start(self):
-        log = open(self.home / "daemon.log", "ab")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("CELERIS_") and k not in
-               ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID")}
-        self.proc = subprocess.Popen(
-            [self.a.celeris, "--config", str(self.home / "config.toml"), "--log-format", "text", "--release", "pilot"],
-            stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, cwd=self.home)
-        for _ in range(600):
-            if self.proc.poll() is not None:
-                print((self.home / "daemon.log").read_text()[-3000:], file=sys.stderr)
-                die("the daemon exited")
-            try:
-                self.api("GET", "/api/v1/script/domains")
-                return
-            except (urllib.error.URLError, ConnectionError):
-                time.sleep(0.2)
-        die("the daemon API did not answer in 120 s")
+        self.proc = pilot_daemon.start(self.a.celeris, self.home, "pilot",
+                                       [(self.human_token_file, self.human_token),
+                                        (self.operator_token_file, self.operator_token)], self.api, die)
 
     def start_broker(self):
         """公開の broker を worker の外で起こす（鍵は stdin で渡し、disk に書かない）。"""
         if not self.effect_kinds:
             return
         pilot_effect.write_wrapper(self.effect_cmd, self.effect_socket)
-        self.put_secret(self.operator_token_file, self.operator_token)
+        pilot_daemon.put_secret(self.operator_token_file, self.operator_token)
         self.broker = subprocess.Popen(
             [sys.executable, "-I", str(pathlib.Path(pilot_effect.__file__).resolve()), "serve",
              "--dir", str(self.effect_dir), "--socket", self.effect_socket, "--api", self.base,
@@ -465,27 +437,11 @@ max_usd_per_day = {a.max_usd_per_day}
         self.broker = None
 
     def stop(self):
-        if self.proc is not None and self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGTERM)
-            try:
-                self.proc.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait()
+        pilot_daemon.stop(self.proc)
         self.proc = None
 
     def api(self, method, path, body=None, token=None):
-        token = token or self.human_token
-        req = urllib.request.Request(self.base + path, method=method,
-                                     data=None if body is None else json.dumps(body).encode(),
-                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = r.read()
-        except urllib.error.HTTPError as e:
-            print(f"pilot: HTTP {e.code} {method} {path}: {e.read().decode(errors='replace')[:600]}", file=sys.stderr, flush=True)
-            raise
-        return json.loads(data) if data else None
+        return pilot_daemon.api(self.base, token or self.human_token, method, path, body, log="pilot")
 
     def api_status(self, method, path, body=None, token=None):
         try:
@@ -509,24 +465,9 @@ max_usd_per_day = {a.max_usd_per_day}
         make_git_seed(seed, self.repo)
 
     def deploy_ts(self):
-        """本物の bundle を配備し、一時 DB の領域 project_controller を ts にする。
-
-        compare→canary の昇格の計数は本番の compare が持つので、一時 DB では行を直接置く（synthetic として記録する）。"""
-        state_dir = self.home / "state"
-        sha = subprocess.run([self.a.script_deploy, "--dist", self.a.bundle, "--state-dir", str(state_dir)],
-                             check=True, capture_output=True, text=True).stdout.strip()
-        self.api("POST", "/api/v1/script/generations", {"bundle_sha256": sha})
-        self.stop()
-        conn = sqlite3.connect(self.db)
-        gen = conn.execute("SELECT id FROM script_generations WHERE bundle_sha256 = ?", (sha,)).fetchone()[0]
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        conn.execute("UPDATE script_domain_modes SET mode='ts', generation_id=?, version=version+1, updated_at=?, "
-                     "updated_by='human:pilot' WHERE domain='project_controller'", (gen, now))
-        if conn.total_changes != 1:
-            die("script_domain_modes has no project_controller row")
-        conn.execute("UPDATE script_generations SET state='active' WHERE id=?", (gen,))
-        conn.commit()
-        conn.close()
+        """本物の bundle を配備し、一時 DB の領域 project_controller を ts にする（pilot_daemon.deploy_ts）。"""
+        sha = pilot_daemon.deploy_ts(self.a.script_deploy, self.a.bundle, self.home / "state", self.db, "human:pilot",
+                                     self.api, self.stop, die)
         self.op("deploy_ts", bundle_sha256=sha, mode_seed="synthetic: temp DB only")
 
     def tree_digest(self):

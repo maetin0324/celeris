@@ -1490,7 +1490,7 @@ fn wait_decision_setup(
 }
 
 /// 決定 `vault` の行（open・origin worker・`needed_before`）と、それが受信箱の未回答の決定に出ること。
-pub(super) fn assert_open_worker_decision(
+fn assert_open_worker_decision(
     store: &Arc<SqliteStore>,
     root_id: TaskId,
     raised_on: TaskId,
@@ -1520,7 +1520,7 @@ pub(super) fn assert_open_worker_decision(
 
 /// 決定を待つ task は `ready` のまま残るので `run_until_idle` は idle にならない。`n` 回の tick のどれも run を起こさない
 /// こと（出来事待ち。止めが外れていれば最初の tick が run を起こし `dispatched` が 1 になる）。
-pub(super) async fn assert_ticks_dispatch_nothing(d: &mut Dispatcher, n: usize) {
+async fn assert_ticks_dispatch_nothing(d: &mut Dispatcher, n: usize) {
     for _ in 0..n {
         let report = d.tick().unwrap();
         assert_eq!((report.dispatched, report.in_flight), (0, 0), "{report:?}");

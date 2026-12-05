@@ -14,10 +14,7 @@ use task_core::cluster_job::{ClusterJobState, ClusterJobWaitLimits, ClusterJobWa
 use task_core::decision::{BUNDLE_KEY, BUNDLE_OPTION_RECOMMENDED, DecisionRecord, REJECTED_KEY};
 use task_ops::decision::ANSWERED_QUESTION_PREFIX;
 
-use super::cluster_job_wait::{
-    WaitDecisionAdapter, answer_vault, assert_open_worker_decision, assert_ticks_dispatch_nothing,
-    cluster, notice, tick_until,
-};
+use super::cluster_job_wait::{WaitDecisionAdapter, answer_vault, cluster, notice, tick_until};
 use super::tree::{assert_replay_is_clean, tree_dispatcher, tree_limits};
 use super::*;
 use crate::dispatcher::ClusterJobNoticeOutcome as Notice;
@@ -309,6 +306,49 @@ fn decision_rows(store: &Arc<SqliteStore>) -> Vec<(TaskId, String, task_core::De
         .collect()
 }
 
+/// 非木の task `id` の決定が `key` の 1 行だけで（root は task 自身なので `decisions_list(None)` も同じ）、open・
+/// `needed_before: [self]`・origin worker・task の最初の run が出したもので、受信箱の未回答の決定もその 1 件だけ。
+fn assert_open_self_decision(
+    store: &Arc<SqliteStore>,
+    id: TaskId,
+    key: &str,
+) -> task_core::DecisionRow {
+    let rows = store.decisions_list(None).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.task_id, r.key.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(id, key)]
+    );
+    let row = rows[0].clone();
+    assert_eq!(row.status, task_core::DecisionStatus::Open);
+    assert_eq!(row.needed_before, vec!["self".to_string()]);
+    assert_eq!(
+        row.request.raised_by.origin,
+        task_core::DecisionOrigin::Worker
+    );
+    let first_run = store.runs_for_task(id).unwrap()[0].run_id.clone();
+    assert_eq!(row.request.raised_by.run_id, Some(first_run));
+    let inbox = task_ops::decision::open_rows(store.as_ref()).unwrap();
+    assert_eq!(
+        inbox.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec![row.id.as_str()]
+    );
+    row
+}
+
+/// 決定を待つ非木の task `id` は `ready`（wait の中なら `blocked`）のまま残る。`n` 回の tick のどれも run を起こさず、
+/// task の run の数も増えない（出来事待ち。止めが外れていれば最初の tick が run を起こす）。
+async fn assert_held_for_ticks(d: &mut Dispatcher, store: &Arc<SqliteStore>, id: TaskId, n: usize) {
+    let runs = store.runs_for_task(id).unwrap().len();
+    for _ in 0..n {
+        let report = d.tick().unwrap();
+        assert_eq!((report.dispatched, report.in_flight), (0, 0), "{report:?}");
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(store.runs_for_task(id).unwrap().len(), runs, "no new run");
+}
+
 fn answer_as(store: &Arc<SqliteStore>, id: &str, option: &str, by: &str) {
     task_ops::decision::answer(
         store.as_ref(),
@@ -350,17 +390,13 @@ async fn nontree_resubmitted_same_key_and_question_adds_no_row() {
     let mut d = tree_dispatcher(&store, adapter.clone());
     run_until_quiet(&mut d, &store).await;
     assert_nontree(&store, id);
-    let rows = store.decisions_list(Some(id)).unwrap();
-    assert_eq!(
-        rows.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
-        vec!["strategy-approve-v1"]
-    );
-    let first_run = rows[0].request.raised_by.run_id.clone().unwrap();
+    let row = assert_open_self_decision(&store, id, "strategy-approve-v1");
+    let first_run = row.request.raised_by.run_id.clone().unwrap();
     assert_eq!(store.get(id).unwrap().unwrap().status, Status::Ready);
-    assert_ticks_dispatch_nothing(&mut d, 10).await;
+    assert_held_for_ticks(&mut d, &store, id, 10).await;
 
     // 答える → 2 本目の run も同じ key・同じ問いの要求を書く。行は答えた 1 件のまま、拒否のまとめも未回答の決定も無い。
-    answer_as(&store, &rows[0].id, "approve", "human:test");
+    answer_as(&store, &row.id, "approve", "human:test");
     run_until_task_terminal(&mut d, &store, id).await;
     assert_eq!(adapter.contexts().len(), 2);
     assert!(
@@ -458,7 +494,7 @@ async fn nontree_decisions_over_the_open_limit_are_bundled() {
     for row in rows.iter().filter(|r| r.key != BUNDLE_KEY) {
         answer_as(&store, &row.id, "go", "human:test");
     }
-    assert_ticks_dispatch_nothing(&mut d, 10).await;
+    assert_held_for_ticks(&mut d, &store, id, 10).await;
     assert_eq!(store.runs_for_task(id).unwrap().len(), 1);
     answer_as(&store, &bundle.id, BUNDLE_OPTION_RECOMMENDED, "human:test");
     run_until_task_terminal(&mut d, &store, id).await;
@@ -492,35 +528,12 @@ async fn nontree_malformed_decisions_hold_the_task(decisions: serde_json::Value,
     run_until_quiet(&mut d, &store).await;
     assert_nontree(&store, id);
 
-    let rows = store.decisions_list(None).unwrap();
-    assert_eq!(
-        rows.iter()
-            .map(|r| (r.task_id, r.key.as_str()))
-            .collect::<Vec<_>>(),
-        vec![(id, REJECTED_KEY)]
-    );
-    let row = &rows[0];
-    assert_eq!(row.status, task_core::DecisionStatus::Open);
-    assert_eq!(row.needed_before, vec!["self".to_string()]);
-    assert_eq!(
-        row.request.raised_by.origin,
-        task_core::DecisionOrigin::Worker
-    );
-    let runs = store.runs_for_task(id).unwrap();
-    assert_eq!(runs.len(), 1);
-    assert_eq!(
-        row.request.raised_by.run_id.as_deref(),
-        Some(runs[0].run_id.as_str())
-    );
+    let row = assert_open_self_decision(&store, id, REJECTED_KEY);
+    assert_eq!(store.runs_for_task(id).unwrap().len(), 1);
     assert!(
         row.request.question.contains(reason),
         "{reason:?} in {}",
         row.request.question
-    );
-    let inbox = task_ops::decision::open_rows(store.as_ref()).unwrap();
-    assert_eq!(
-        inbox.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-        vec![row.id.as_str()]
     );
     assert!(store.events_for(id).unwrap().iter().any(|(_, e)| matches!(
         e,
@@ -528,8 +541,7 @@ async fn nontree_malformed_decisions_hold_the_task(decisions: serde_json::Value,
             if msg.contains("worker の決定の要求を記録できませんでした") && msg.contains(reason)
     )));
     assert_eq!(store.get(id).unwrap().unwrap().status, Status::Ready);
-    assert_ticks_dispatch_nothing(&mut d, 10).await;
-    assert_eq!(store.runs_for_task(id).unwrap().len(), 1);
+    assert_held_for_ticks(&mut d, &store, id, 10).await;
 
     answer_as(&store, &row.id, BUNDLE_OPTION_RECOMMENDED, "human:test");
     run_until_task_terminal(&mut d, &store, id).await;
@@ -608,7 +620,7 @@ async fn nontree_waits_for_job_and_answer(job_first: bool) {
     })
     .await;
     assert_nontree(&store, id);
-    let row = assert_open_worker_decision(&store, id, id, "self");
+    let row = assert_open_self_decision(&store, id, "vault");
     let waits = store.cluster_job_waits_for_task(id).unwrap();
     assert_eq!(waits.len(), 1, "{waits:?}");
     assert_eq!(waits[0].state, ClusterJobWaitState::Waiting);
@@ -622,7 +634,7 @@ async fn nontree_waits_for_job_and_answer(job_first: bool) {
     if job_first {
         assert_eq!(d.apply_cluster_job_notice(&done).unwrap(), Notice::Finished);
         assert_eq!(store.get(id).unwrap().unwrap().status, Status::Ready);
-        assert_ticks_dispatch_nothing(&mut d, 30).await;
+        assert_held_for_ticks(&mut d, &store, id, 30).await;
         assert_eq!(
             adapter.runs_of("atomic").len(),
             1,
@@ -632,7 +644,7 @@ async fn nontree_waits_for_job_and_answer(job_first: bool) {
         answer_vault(&store, &row.id);
     } else {
         answer_vault(&store, &row.id);
-        assert_ticks_dispatch_nothing(&mut d, 30).await;
+        assert_held_for_ticks(&mut d, &store, id, 30).await;
         assert_eq!(
             adapter.runs_of("atomic").len(),
             1,

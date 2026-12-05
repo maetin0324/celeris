@@ -298,15 +298,12 @@ impl Dispatcher {
         kind: SideReviewKind,
     ) -> Result<Option<String>, DispatchError> {
         let label = kind.label();
-        let Some(dir) = self.task_dir(task) else {
-            tracing::warn!(task_id = %task.id, kind = label, "side review deferred: the task directory is unknown");
-            return Ok(None);
-        };
         // ADR 2026-11-21-ancestor-objective-in-prompts D3: 対象 task の祖先の目的と受入条件の全文（final review と同じ列）。
         // ADR 2026-11-21-strategy-evidence-contract D5.3 と付記 2026-12-05: 案件の行が無ければ events・予算の watch・
         // `pick_reviewer` より前に `None` で返る（`task_lineage` が warn する。何も書かない）。設計 review は待ちのまま次の
         // dispatch で、親の途中評価は試行を数えずに次の tick で再び試される。案件の行を読む store の失敗は `Err`。
-        let Some(lineage) = task_lineage(&self.store, task)? else {
+        let Some((dir, lineage)) = self.task_dir(task).zip(task_lineage(&self.store, task)?) else {
+            tracing::warn!(task_id = %task.id, kind = label, "side review deferred: the task directory is unknown or the task's project row is missing");
             return Ok(None);
         };
         // `pick_reviewer` の対象の run（progress の宛先と reviewer の sink）は task の最後の planner run。

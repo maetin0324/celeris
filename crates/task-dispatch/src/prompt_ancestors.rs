@@ -87,3 +87,15 @@ pub(crate) fn task_lineage(
     }
     Ok(lineage)
 }
+
+/// dispatch の admit の `AdmissionFact::ProjectRow` の fact。[`task_lineage`] を `lineage` に入れ、案件を持たないか案件の行が
+/// あるかを返す（admit は false のとき `AdmissionStop::ProjectRowMissing` で止め、dispatch_one はその task を ready のまま
+/// 見送る）。
+pub(crate) fn lineage_fact(
+    store: &SqliteStore,
+    task: &Task,
+    lineage: &mut Option<TaskLineageContext>,
+) -> Result<bool, StoreError> {
+    *lineage = task_lineage(store, task)?;
+    Ok(lineage.is_some())
+}

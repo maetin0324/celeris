@@ -353,7 +353,7 @@ pub(crate) enum AdmissionFact {
     JustAborted,
     /// `is_eligible`。
     Eligible,
-    /// `prompt_ancestors::task_lineage`（`chain_to_root` の後に `chain_lineage`。run の `RunContext.lineage` の祖先と案件の
+    /// `prompt_ancestors::lineage_fact`（`chain_to_root` の後に `chain_lineage`。run の `RunContext.lineage` の祖先と案件の
     /// 依頼で、dispatch_one は値を起動の `run_extras` に渡す。行が無ければ warn する）。
     ProjectRow,
     /// `held_by_disk_critical`。
@@ -476,7 +476,7 @@ pub(crate) enum AdmissionStop {
     /// 作業場所の dir を解決できない（warn だけ）。
     NoTaskDir,
     /// 案件を持つのに案件の行が store に無い（ready のまま見送り、状態を進めない。task id と案件 id の warn は fact を集めた
-    /// `prompt_ancestors::task_lineage` が出してある）。
+    /// `prompt_ancestors::lineage_fact` が出してある）。
     ProjectRowMissing,
     /// WU の worktree の用意の backoff の中（debug log だけ）。
     WuPrepareBackoff {

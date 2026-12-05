@@ -7,7 +7,7 @@ use crate::dispatch_admission::{
     planner_lane,
 };
 use crate::execution_coordination::WriteSetAdmission;
-use crate::prompt_ancestors::task_lineage;
+use crate::prompt_ancestors::lineage_fact;
 
 /// 付記 S2: `lane_rules` の compare の結線（`decide_lane` から呼ぶ）。`dispatcher.rs` を大きくしないよう、ここで宣言する。
 #[path = "script_compare.rs"]
@@ -154,8 +154,7 @@ impl Dispatcher {
                 }
                 AdmissionFact::Eligible => input.eligible = Some(self.is_eligible(&task)),
                 AdmissionFact::ProjectRow => {
-                    lineage = task_lineage(&self.store, &task)?;
-                    input.project_row = Some(lineage.is_some());
+                    input.project_row = Some(lineage_fact(&self.store, &task, &mut lineage)?)
                 }
                 AdmissionFact::DiskCritical => {
                     input.disk_critical = Some(self.maint.held_by_disk_critical(&task))

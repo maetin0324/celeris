@@ -424,7 +424,7 @@ impl Dispatcher {
             trial_env: trial
                 .and_then(|t| t.kb)
                 .map(|kb| vec![(TRIAL_KB_ENV.to_string(), kb.display().to_string())]),
-            // ADR-0079 D7（Phase R3a）: 木の節点の worker の run だけ `dispatch_ready` が上書きする。
+            // ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける worker の run だけ `dispatch_ready` が上書きする。
             decision_requests: false,
             direct_route: None,
             // ADR-0074「R7-11」: 呼び出し元（`dispatch_ready_task`）が spawn の直前に実効の予算を入れる。

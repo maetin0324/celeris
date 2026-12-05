@@ -865,7 +865,6 @@ impl Dispatcher {
             // 使えない（部をまたぐ委譲は Task 単位。D21）。
             extras.available_genres = Vec::new();
         }
-        // ADR-0079 D7（Phase R3a）: 木の節点の worker の run は `result.json` の `decisions` で決定の要求を出せる。
         // ADR-0124 D4: 直行経路の implementation run にだけ worker への節を渡す。
         if current_wu.is_none() && !is_planner_dispatch {
             let route = task.routing.as_ref().and_then(|r| r.route.as_ref());
@@ -873,9 +872,10 @@ impl Dispatcher {
                 .filter(|_| admitted.direct_route)
                 .map(direct_route_context);
         }
-        extras.decision_requests = !is_planner_dispatch
-            && self.config.execution.limits.tree.enabled
-            && self.is_tree_node(&task).unwrap_or(false);
+        // ADR-0079 D7・付記（2026-12-05）: 決定を受け付ける run（木の節点と、計画の無い Execute の非対話の task の
+        // worker の run）は `result.json` の `decisions` で決定の要求を出せる。読む側（`worker_decisions`）と同じ判定。
+        extras.decision_requests =
+            !is_planner_dispatch && self.accepts_worker_decisions(&task).unwrap_or(false);
         // ADR-0072 D14/D9（Phase E3）: planner run は、Task の担当が属する部署の**lead ノード**
         // （`department_of` が返す department ノードそのもの。ADR-0033 D1 の組織の木では
         // department ノード自身が「その部署の実効 profile」を持つ）の実効 profile で走る。

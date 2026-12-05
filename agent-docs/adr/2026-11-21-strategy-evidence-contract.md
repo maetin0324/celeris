@@ -306,12 +306,17 @@ task 01M929K5321Z84YKKXJH3Y7JYR（goal-loop の親 01M9297Q5X48W0KRTP7Q02MFMS �
   eligible の後・disk の critical の前で、並列 WU の 2 本目以降も見る）。dispatch_one はその fact を集めるときに組んだ lineage を値として持ち、
   起動の `run_extras` に渡す。`run_extras` は子の要約だけを足し、祖先と案件を読み直さない。`prompt_ancestors::lineage` は消した（D5.2 の
   「`run_extras` → `prompt_ancestors::lineage`」は、この形に替わる）。
-- 記録: 見送りは `tracing::warn!`（task id・案件 id・案件を持つ task の id）で記録する（fact を集める `prompt_ancestors::lineage_fact` が出す）。作業場所の dir を解決できないときの見送り
+- 記録: 見送りは `tracing::warn!`（task id・案件 id・案件を持つ task の id）で記録する（`prompt_ancestors::task_lineage` が出す。admit の fact を集める `lineage_fact` もこれを呼ぶ）。作業場所の dir を解決できないときの見送り
   （`AdmissionStop::NoTaskDir`）と同じ扱いで、新しい event の種類・`TaskWait`・`TickReport` の欄・表・config の欄は足さない。足したのは
   `AdmissionFact::ProjectRow`・`AdmissionStop::ProjectRowMissing`（既存の enum の variant）と `AdmissionInput.project_row`（欄 1 つ）だけである。
-- final review と設計 review の起動口: `review_spawn.rs`（`review_human_inputs`）と `health_review/design_gate.rs` は、`None` を
-  `prompt_ancestors::review_lineage` で今までと同じ `Err` に写す（この付記の 1 本目の変更では挙動を変えない）。この 2 つの起動口でも行の無い
-  task だけを見送る変更は、同じ task の後続の WorkUnit で行う。
+- final review・設計 review・親の途中評価の起動口（WorkUnit gate-paths）: 3 つとも `prompt_ancestors::task_lineage`（`chain_to_root` の後に
+  `chain_lineage`。行が無ければ task id・案件 id を `tracing::warn!`）で lineage を組み、行が無ければその task だけを見送る。直す前は
+  final review が tick の `Err`（target の同期の後）、side review の共通の起動口 `start_side_review` が `Err`（設計 review の tick は admit の
+  案件の行の gate が先に止めるので `Ok`、親の途中評価は `launch` が warn してその tick の残りの評価を起こさなかった）だった。
+  `spawn_review` は reviewer run を要するときだけ、`pick_reviewer` と target の同期の前に組んで `Ok(false)`（reviewing のまま）、組んだ値を
+  `review_human_inputs` に渡す。`start_side_review` は先頭（task の dir の確認と同じ let-else）で `None`（設計 review は待ちのまま、親の途中評価は
+  試行を数えない）。`None` を `Err` に写す `prompt_ancestors::review_lineage` は消した。
 - 試験: `crates/task-dispatch/src/dispatcher/tests/dispatch_project_row_missing.rs`（行の無い task だけを見送り、同じ tick の他の task は dispatch する・
-  案件の行を読む store の失敗は lease の前に tick の `Err` になる）と、`crates/task-dispatch/src/dispatch_admission/tests.rs` の
+  案件の行を読む store の失敗は lease の前に tick の `Err` になる・final review は同期の前に見送る・設計 review は待ちのまま次の tick で起きる・
+  親の途中評価の起動口は `None`）と、`crates/task-dispatch/src/dispatch_admission/tests.rs` の
   `dispatch_project_row_missing_admit_*`（gate の順）。

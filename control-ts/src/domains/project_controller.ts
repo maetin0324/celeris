@@ -44,6 +44,10 @@ export interface SnapshotRoot {
 
 export interface SnapshotDecision {
   id: string;
+  /**
+   * `ProjectAction` の kind。人の答え（問いの key の許可・提案の却下など）で問いの止まりを解いた再開の行（Rust の
+   * `pc/resume/question`）は `resume` で、root_key が答えた問いの key（判断の履歴の窓より古い答えも末尾に載る）。
+   */
   kind: string;
   rule_id: string;
   effect_state: string;
@@ -487,14 +491,19 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
   //     評価（1d）より先に置く（Rust は escalate を写しの不一致にしない）。到達を記録していない Outcome がある間（4）と、
   //     gap に未到達が無いとき（5）は出さない: Rust は到達を記録から数えるので、記録の前に聞くと待ちが記録を塞ぐ。
   //     mode は見ない（shadow で効果を抑えるのは Rust の門）。
+  //     人が答えた key（kind `resume` の判断）の root は聞き直さず、待ちもしない（次の stall の root か、下の規則に進む）。
   const checkpoints = s.checkpoints ?? [];
-  const stalled = checkpoints.find((c) => c.stall?.escalate === true);
+  const stallKey = (c: SnapshotCheckpoint, st: SnapshotStall) => `r1_stall:${c.root_id}:${st.terminal_children}`;
+  const answered = (key: string) => s.decisions.some((d) => d.kind === "resume" && d.root_key === key);
+  const stalled = checkpoints.find(
+    (c) => c.stall?.escalate === true && !answered(stallKey(c, c.stall)),
+  );
   const st = stalled?.stall;
   if (stalled !== undefined && st != null && unrecorded.length === 0 && open.length > 0) {
     const n = POLICY.stallOutcomesListed;
     const listed = open.slice(0, n).join(", ") + (open.length > n ? ` ほか ${open.length - n} 件` : "");
     return escalateOnce(
-      `r1_stall:${stalled.root_id}:${st.terminal_children}`,
+      stallKey(stalled, st),
       "explicit_human",
       `strategy root ${stalled.root_id} の直下の子が ${st.terminal_children} 件終端になり、最後の Outcome の到達より後の終端（no-progress の連続）が ${st.no_progress_streak} 件で K = ${st.k} に達したが、Outcome ${listed} が未到達のまま。続けるか・戦略を変えるか・止めるかを人が決める必要がある`,
       "pc/r1-stall",

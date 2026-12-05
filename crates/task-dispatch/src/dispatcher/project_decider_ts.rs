@@ -38,7 +38,8 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::project_controller::{
-    ProjectControllerSettings, ProjectDecider, ProjectDecision, ProjectEffect, TreeTokens,
+    ProjectControllerSettings, ProjectDecider, ProjectDecision, ProjectEffect,
+    QUESTION_RESUME_RULE, RESUME_RECORD_SCHEMA, TreeTokens,
 };
 use crate::script_policy::{PolicyScript, PolicyScriptError};
 
@@ -46,8 +47,11 @@ use crate::script_policy::{PolicyScript, PolicyScriptError};
 pub const DECISION_RECORD_SCHEMA: &str = "celeris.project-decision/1";
 /// TS の 1 回の待ちの上限（1 tick の評価は `max_evaluations_per_tick` 件まで）。
 pub const PROJECT_CONTROLLER_DEADLINE: Duration = Duration::from_secs(2);
-/// 判断の履歴を snapshot に入れる件数（新しい順）。
+/// 判断の履歴を snapshot に入れる件数（新しい順）。これより古い問いの答え（[`QUESTION_RESUME_RULE`] の行）も末尾に載せる
+/// （[`decision_history`]）。
 const DECISION_HISTORY: usize = 64;
+/// snapshot の decisions で、人の答えで問いの止まりを解いた再開の行の kind（`ProjectAction` の kind ではない）。
+const ANSWER_DECISION_KIND: &str = "resume";
 /// CoS 入力の本文の上限（文字）。
 const COS_INPUT_MAX: usize = 4000;
 /// A7・P1-G: 答えのある問いを聞き直さず待つときの次の評価までの秒。人の操作は wake で来るので、timer は照合だけ
@@ -572,10 +576,7 @@ pub fn build_snapshot(
     let state = store
         .project_controller_state(&input.project_id)
         .map_err(|e| e.to_string())?;
-    let rows = store
-        .project_controller_decisions(&input.project_id, None, DECISION_HISTORY)
-        .map_err(|e| e.to_string())?;
-    let decisions: Vec<SnapshotDecision> = rows.iter().filter_map(snapshot_decision).collect();
+    let decisions = decision_history(store, &input.project_id)?;
     let today = now.format(&Rfc3339).unwrap_or_default();
     let today = day_of(&today);
     let used = |kind: &str| {
@@ -680,8 +681,48 @@ pub(crate) fn decision_proposal(row: &ProjectControllerDecision) -> Option<Proje
     serde_json::from_value(rec.get("proposal")?.clone()).ok()
 }
 
-/// 判断の行を snapshot の履歴の 1 件にする（A3 の記録だけ。A1 の既定の判定の行は読まない）。
+/// snapshot の判断の履歴（新しい順）: 新しい [`DECISION_HISTORY`] 件と、それより古い問いの答え（[`QUESTION_RESUME_RULE`]
+/// の行。保持の掃除は `pc/resume/%` を消さない）。答えた問いは escalate の行が窓の外に出ても答えのまま残る（R1 の
+/// 同じ問いを聞き直さない）。答えの行は進捗を変えないので、1 つ古い判断の progress_epoch を写す（TS と
+/// [`runaway_guard`] の no-progress の連続を切らない）。
+fn decision_history(
+    store: &SqliteStore,
+    project_id: &str,
+) -> Result<Vec<SnapshotDecision>, String> {
+    let rows = store
+        .project_controller_decisions(project_id, None, DECISION_HISTORY)
+        .map_err(|e| e.to_string())?;
+    let mut decisions: Vec<SnapshotDecision> = rows.iter().filter_map(snapshot_decision).collect();
+    let mut older_epoch = None;
+    for d in decisions.iter_mut().rev() {
+        if d.kind != ANSWER_DECISION_KIND {
+            older_epoch = Some(d.progress_epoch);
+        } else if let Some(epoch) = older_epoch {
+            d.progress_epoch = epoch;
+        }
+    }
+    if rows.len() == DECISION_HISTORY
+        && let Some(last) = rows.last()
+    {
+        let older = store
+            .project_controller_decisions(project_id, Some(&last.id), usize::MAX)
+            .map_err(|e| e.to_string())?;
+        decisions.extend(
+            older
+                .iter()
+                .filter(|r| r.validation == QUESTION_RESUME_RULE)
+                .filter_map(snapshot_decision),
+        );
+    }
+    Ok(decisions)
+}
+
+/// 判断の行を snapshot の履歴の 1 件にする（A3 の記録と、人の答えで問いの止まりを解いた再開の行。A1 の既定の判定の行・
+/// ほかの再開の行は読まない）。
 pub fn snapshot_decision(row: &ProjectControllerDecision) -> Option<SnapshotDecision> {
+    if row.validation == QUESTION_RESUME_RULE {
+        return answer_decision(row);
+    }
     let rec: Value = serde_json::from_str(&row.proposal_json).ok()?;
     let proposal = decision_proposal(row)?;
     let (root_key, reason_code, outcome_id) = match &proposal.action {
@@ -708,6 +749,28 @@ pub fn snapshot_decision(row: &ProjectControllerDecision) -> Option<SnapshotDeci
         outcome_id,
         request_sha256: row.request_sha256.clone(),
         progress_epoch: proposal.gap.progress_epoch,
+        at: row.created_at.clone(),
+    })
+}
+
+/// 人の答え（P1-G の再開の記録 `basis.question_key`）を kind [`ANSWER_DECISION_KIND`]・root_key = 答えた問いの key に
+/// する。progress_epoch は行の値（[`decision_history`] が 1 つ古い判断の値に直す）。読めない行は `None`。
+fn answer_decision(row: &ProjectControllerDecision) -> Option<SnapshotDecision> {
+    let rec: Value = serde_json::from_str(&row.proposal_json).ok()?;
+    if rec.get("schema")?.as_str()? != RESUME_RECORD_SCHEMA {
+        return None;
+    }
+    let key = rec.get("basis")?.get("question_key")?.as_str()?;
+    Some(SnapshotDecision {
+        id: row.id.clone(),
+        kind: ANSWER_DECISION_KIND.to_owned(),
+        rule_id: row.validation.clone(),
+        effect_state: row.effect_state.as_str().to_owned(),
+        root_key: Some(key.to_owned()),
+        reason_code: None,
+        outcome_id: None,
+        request_sha256: row.request_sha256.clone(),
+        progress_epoch: u64::try_from(row.progress_epoch).unwrap_or(0),
         at: row.created_at.clone(),
     })
 }

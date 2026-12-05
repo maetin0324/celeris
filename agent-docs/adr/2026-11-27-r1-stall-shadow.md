@@ -80,3 +80,58 @@ tasks: [01M7XQ9PS0AFKKMRJ7P5ZMKQQE]
 ## 撤去
 
 - 無し。R1 の Python（`r1_rule.py`・`r1_bench.py`）は識別実験の記録として残し、controller の経路では使わない。
+
+## 付記（2026-12-05、R1 の答えの扱いと r1-ts の条件）
+
+- 関係: 戦略実行基盤の実用化（task 01M9297Q5X48W0KRTP7Q02MFMS）の子 2「既知の不具合の修復」の unit r1-answer（task 01M929K53MDY503P2V924EMPS1）。
+  進捗は `agent-docs/progress/2026-12-05-goal-loop-repair/r1-answer.md`。
+
+### r1-ts が足した条件（D5 の規則 `pc/r1-stall` の中身）
+
+TS の規則 `pc/r1-stall`（`control-ts/src/domains/project_controller.ts` の `decide` の 1c）は、Rust の `stall.escalate` が真の strategy root について
+key `r1_stall:<root id>:<terminal_children>` で 1 回だけ聞き、同じ key の 2 回目からは待つ（`pc/r1-stall/waiting`）。子がさらに終端になれば
+key が変わり、もう一度聞く。WU r1-ts は objective に無い条件を足した（`agent-docs/progress/2026-11-27-strategy-v1/r1-ts.md` の実装前 brief 4）。
+
+- 到達を記録していない Outcome がある間は出さない（規則 4 `pc/milestone-reached` が先）。Rust は到達を記録（Roadmap の `reached`・
+  `mark_milestone` の判断）から数えるので、記録の前に聞くと、2 回目からの待ちが記録を塞ぎ、連続が戻らない。
+- TS の gap に未到達の Outcome が無いときは出さない（規則 5 `pc/achieved` が先）。問いに書く未到達の Outcome が空にならない。
+- mode を TS で見ない。shadow で効果を抑えるのは Rust の門（D5）。
+- 順: `pc/project-not-active` と `pc/no-progress` の後、写していない評価の写し（`pc/checkpoint/act`）の前。escalate は CoS 入力を
+  使わないので、CoS 入力の日の上限に掛からない。
+
+### 人の答えの扱い
+
+- 不具合（2026-12-05 に試験で再現）: controller が `enabled` の案件で R1 が聞いた後に人が答える（問いの key の許可・提案の却下）と、
+  P1-G の再開（[ADR 2026-11-05-phase3-p1g](2026-11-05-phase3-p1g.md) の `pc/resume/question`）で phase は `active` に戻る。しかし再開の行は
+  snapshot の decisions に載らず（`snapshot_decision` は A3 の記録だけを読んでいた）、TS の `escalateOnce` は同じ key の escalate の行を見て
+  `pc/r1-stall/waiting` を返し続けた。終端の子の数が変わらない限り key も変わらないので、待ちが解けなかった。
+- 決定:
+  - 答えの記録の正本は既存の再開の行（`project_controller_decisions` の validation `pc/resume/question`、schema `celeris.project-resume/1`、
+    `basis.question_key`・`basis.reason`・`grant_id` か `proposal_id`）にする。保持の掃除は `pc/resume/%` を消さない
+    （[ADR 2026-11-05-phase4-p4d-retention](2026-11-05-phase4-p4d-retention.md)）。
+  - `task_dispatch::project_decider_ts::snapshot_decision` は、その行を snapshot の decisions に kind `resume`・rule_id `pc/resume/question`・
+    root_key = 答えた問いの key・effect_state `none` で載せる。ほかの再開の行（budget・ttl・same_failure）は載せない。
+    新しい表・列・event の種類・状態・config の欄・snapshot の欄は足さない。規則名と schema の定数は書く側（`dispatcher/project_resume.rs`）と
+    読む側が同じ `task_dispatch::project_controller` の定数を使う。
+  - 判断の履歴の窓（新しい 64 件）より古い答えも、窓の後ろ（新しい順）に載せる。escalate の行が窓の外に出ても、答えた問いを聞き直さない。
+  - 答えの行の progress_epoch は 1 つ古い判断の値を写す。答えは進捗ではないので、TS と Rust の `runaway_guard` の no-progress の連続の
+    数え方を変えない。
+  - TS の R1 は、答えた key の strategy root を飛ばす（聞かず、待たない）。次に stall の root があればその root を聞き、無ければ下の規則
+    （写し・記録・見守り・評価・起票）に進む。子がさらに終端になれば新しい key で 1 回聞く。
+  - 許可と却下を区別しない。どちらも「この停滞を人が見た」という記録として扱う。止めるなら人は案件を pause し、戦略を変えるなら CoS と
+    戦略の新しい版（人の承認）で変える。
+  - ほかの問いの key（`no_progress:`・`root_failed:`・`attempts_exhausted:` など）の答えの扱いは変えない。
+  - 本番の controller の mode は変えない（shadow 以下。人の決定 2026-11-27 after-r1 b）。shadow では escalate の効果が抑えられ、人に問いが
+    届かないので、答えの行も生まれない。
+- 試験: control-ts の `project_controller_r1_stall_answer_*`（3 件）、Rust の `project_recovery_r1_stall_answer_reaches_the_snapshot_decisions`。
+
+### R1 の Python の扱い（「撤去」の確認）
+
+- 2026-12-05 に確かめた: `r1_rule.py`・`r1_bench.py` を import・実行するのは、同じ dir の識別実験の道具（`r1_bench.py` が `r1_rule.py` を、
+  `shadow_bench.py` が `r1_bench.py` を importlib で読む。`test_r1_rule.py`・`test_r1_bench.py`）と、進捗に書いた手で流す command
+  （`python3 -I … verify`）だけだった。`crates/`・`control-ts/`・`scripts/`・`web/`・`config/` には import・実行の経路が無い
+  （`git grep -nE 'r1_rule|r1_bench'` で dir の外に出るのは、この ADR と Rust の doc comment の出典の記述だけ）。Rust の試験
+  `parent_checkpoint_stall_r1_result_points_match`・`parent_checkpoint_stall_r1_bench_trials_match` は r1-result.json・r1-bench.json の値を
+  試験の中に定数で持ち、Python も JSON も実行時に読まない。
+- 決定は変えない: Python は凍結の実験記録として残し、controller の経路では使わない。R1 の規則の正本は Rust の `parent_checkpoint::stall`
+  （値）と TS の `pc/r1-stall`（判断）で、Python を直しても controller は変わらない。

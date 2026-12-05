@@ -677,6 +677,103 @@ async fn project_recovery_k35_deny_has_no_effect_and_is_not_asked_again() {
     );
 }
 
+// ---- R1 の問いへの答え（goal-loop 2 の (a)）----
+
+/// 守る不変条件: 人が問いに答えた再開の行（`pc/resume/question`）は、次の評価の snapshot の decisions に kind `resume`・
+/// root_key = 答えた問いの key で載る。判断の履歴の窓（新しい 64 件）から外れても載り、no-progress の連続の数え方
+/// （progress_epoch）を変えない。直す前の Rust は再開の行を snapshot に載せず（A3 の記録だけを読む）、TS の R1 は答えを
+/// 知る手段が無く、escalate の行を見て待ちを返し続けた。K34・K35 の試験は判断の行と問いの数だけを見て、snapshot の
+/// 中身を見ないので、これを検出できない。fake の script は本物の TS の R1 と同じく、答えのある key では聞かずに見守る
+/// （本物の規則は control-ts の `project_controller_r1_stall_answer_*`）。
+#[tokio::test]
+async fn project_recovery_r1_stall_answer_reaches_the_snapshot_decisions() {
+    const KEY: &str = "r1_stall:R:3";
+    fn answered(s: &ProjectSnapshot) -> bool {
+        s.decisions
+            .iter()
+            .any(|d| d.kind == "resume" && d.root_key.as_deref() == Some(KEY))
+    }
+    let mut c = case(Some(ControllerMode::Enabled), |s: &ProjectSnapshot| {
+        if answered(s) {
+            proposal(
+                s,
+                json!({"kind": "continue", "watch_root_ids": [], "next_wake_after_secs": 3600}),
+                "pc/root-in-flight",
+                &[],
+            )
+        } else {
+            proposal(
+                s,
+                json!({"kind": "escalate", "category": "explicit_human", "question_key": KEY,
+                       "summary": "R1: 続け方を人が決める", "options": [], "evidence_refs": []}),
+                "pc/r1-stall",
+                &[("key", KEY)],
+            )
+        }
+    });
+    c.wake();
+    assert_eq!(phase(&c), ControllerPhase::Blocked);
+    assert_eq!(c.escalations(), 1);
+    grant(&c, Some(KEY), a::ActionClass::LaunchRoot);
+    spin(&mut c, 3);
+    // 答えは既存の判断の記録（再開の行）に残る。
+    let r = resumes(&c, "pc/resume/question");
+    assert_eq!(r.len(), 1);
+    let rec: Value = serde_json::from_str(&r[0].proposal_json).unwrap();
+    assert_eq!(rec["basis"]["reason"], "authority_answered");
+    assert_eq!(rec["basis"]["question_key"], KEY);
+    // 次の評価の snapshot に答えが載り、待ちが解ける（問いは 1 回だけ）。
+    let snap = c.seen.lock().unwrap().last().unwrap().clone();
+    let pos = snap
+        .decisions
+        .iter()
+        .position(|d| d.kind == "resume")
+        .expect("the answer is in the snapshot decisions");
+    let ans = &snap.decisions[pos];
+    assert_eq!(ans.id, r[0].id);
+    assert_eq!(ans.rule_id, "pc/resume/question");
+    assert_eq!(ans.root_key.as_deref(), Some(KEY));
+    assert_eq!(ans.effect_state, "none");
+    // 再開は進捗を変えない: 1 つ古い判断（止めた escalate）の progress_epoch を写す。
+    let older = &snap.decisions[pos + 1];
+    assert_eq!(older.kind, "escalate");
+    assert_eq!(ans.progress_epoch, older.progress_epoch);
+    assert_eq!(c.decisions()[0].validation, "pc/root-in-flight");
+    assert_ne!(phase(&c), ControllerPhase::Blocked);
+    assert_ne!(phase(&c), ControllerPhase::Waiting);
+    assert_eq!(c.escalations(), 1);
+    // 判断が履歴の窓（64 件）を超えて積もっても、答えは snapshot に残り、同じ問いは出ない。
+    for _ in 0..70 {
+        c.wake();
+    }
+    let rows = c
+        .store
+        .project_controller_decisions(&c.p.id.to_string(), Some(&r[0].id), usize::MAX)
+        .unwrap()
+        .len();
+    let total = c
+        .store
+        .project_controller_decisions(&c.p.id.to_string(), None, usize::MAX)
+        .unwrap()
+        .len();
+    assert!(
+        total - rows - 1 > 64,
+        "{total} rows, {rows} before the answer"
+    );
+    let snap = c.seen.lock().unwrap().last().unwrap().clone();
+    assert!(answered(&snap), "the answer outlives the history window");
+    assert_eq!(
+        snap.decisions
+            .iter()
+            .filter(|d| d.kind == "escalate" && d.root_key.as_deref() == Some(KEY))
+            .count(),
+        0,
+        "the escalate row itself left the window"
+    );
+    assert_eq!(c.escalations(), 1, "not asked again");
+    assert_eq!(c.decisions()[0].validation, "pc/root-in-flight");
+}
+
 // ---- K37: 自動で解かないもの ----
 
 #[tokio::test]

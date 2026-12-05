@@ -12,8 +12,9 @@ mod support;
 use std::sync::Arc;
 
 use support::script_compare::{
-    Env, LONG_DEADLINE, build_bundle_cached, check_bundle, control_ts_inputs_sha256, dist_bundle,
-    repo_root, require_bundle, start_code, start_policy, take_bundle, take_bundle_logged,
+    Env, LONG_DEADLINE, assert_isolate_epoch, build_bundle_cached, check_bundle,
+    control_ts_inputs_sha256, dist_bundle, repo_root, require_bundle, start_code, start_policy,
+    take_bundle, take_bundle_logged,
 };
 use task_core::llm_route::{
     CandidateKey, ExecutionClass, HarnessId, ModelId, Registry, SourceId, route_priority_decide,
@@ -263,7 +264,7 @@ async fn script_compare_route_priority_dispatch_match_rollback_and_replay() {
     assert_route_record(&record);
     assert_eq!(record.generation, generation.id);
     assert_eq!(record.bundle_sha256, sha256);
-    assert_eq!(record.isolate_epoch, 1);
+    assert_isolate_epoch(&handle, record.isolate_epoch);
     assert_eq!(record.ts.as_ref(), Some(&record.rust));
     assert!(record.safety_violations.is_empty() && record.error.is_none());
     assert_eq!(route_bytes(&env, &task), base);

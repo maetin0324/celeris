@@ -77,14 +77,24 @@ updated: 2026-12-05
 - `cargo nextest run -p task-dispatch nontree_decisions tree_decisions cluster_job_wait --status-level pass` → exit 0、
   52 tests run: 52 passed（nontree_decisions 10・tree_decisions 20・cluster_job_wait 22）。全文は run の成果物 `nextest-guards.log`。
 - `git diff $CELERIS_WU_BASE -- crates/task-dispatch/src/dispatcher/tests/tree_decisions.rs` → 空。
-  `cluster_job_wait.rs` の差分は可視性の 9 行（と rustfmt の折り返し）だけで、`assert` の行の差分は 0。
+  `cluster_job_wait.rs` の差分は可視性の 9 行（と rustfmt の折り返し）だけで、`assert!`・`assert_eq!`・`assert_ne!`・`panic!`・
+  `expect(` の行の差分は 0（`grep -cE` で 0 件。名前に assert を含む helper 2 個は宣言の行の可視性だけを変えた）。
 - `bash scripts/dev/test-affected.sh` → 下の「検査の結果」。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 
 ## 検査の結果
 
-（test-affected の結果を下に書く）
+件名「guards: 非木の atomic な task で key の重複・上限の束ね・拒否の配送・クラスタ job の待ち・承認の照合を確かめる 8 試験を足す」の
+commit（提出時の HEAD の code と同じ。後の commit はこの進捗ファイルだけ）で実行した。
+
+- `bash scripts/dev/test-affected.sh`（基準は `git merge-base HEAD main`。対象は celeris・celeris-campaign・celerisctl・llm-proxy・
+  task-dispatch など）→ exit 0（1017 秒）。repo-health verdict=pass（new=0・worsened=0）、`repo_health_gate: all checks passed`、
+  nextest 4048 passed（23 slow）・11 skipped・0 failed。全文は run の成果物 `test-affected.log`。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"`（WU の開始時からの変更 path）→ `guards.md`・`cluster_job_wait.rs`・`nontree_decisions.rs` の 3 つだけ。
 
 ## LoC の差分（基準は `$CELERIS_WU_BASE`、`git diff --numstat`）
 

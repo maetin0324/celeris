@@ -22,8 +22,8 @@ use celeris::Exit;
 use celeris_script::ScriptRuntimeHandle;
 use celeris_script::manifest::{deploy_bundle, deployed_dir};
 use support::script_compare::{
-    Env, LONG_DEADLINE, TIMEOUT_RETRIES, dist_bundle, dist_dir, is_cos_digest_timeout, load_config,
-    repo_root, run_daemon, start_code, start_policy,
+    Env, LONG_DEADLINE, TIMEOUT_RETRIES, assert_isolate_epoch, dist_bundle, dist_dir,
+    is_cos_digest_timeout, load_config, repo_root, run_daemon, start_code, start_policy,
 };
 use task_core::SqliteStore;
 use task_core::chat::digest::{CosDigestCommand, CosDigestInput, cos_digest_decide};
@@ -435,7 +435,7 @@ async fn script_compare_cos_digest_dispatch_match_replay_and_rollback() {
         assert!(record.safety_violations.is_empty() && record.error.is_none());
         assert_eq!(record.ts.as_ref(), Some(&record.rust));
         assert_eq!(record.ts_commands_head, None);
-        assert_eq!(record.isolate_epoch, 1);
+        assert_isolate_epoch(&handle, record.isolate_epoch);
     }
 
     // (5) replay。requeue した run は item が run から外れたので、入力の digest が変わる（drifted）。

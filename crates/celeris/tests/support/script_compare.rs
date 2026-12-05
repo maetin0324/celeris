@@ -3,7 +3,8 @@
 //!
 //! 待ちの方針: dispatcher の deadline は 50 ms の固定で、host が忙しいと正しい bundle でも `timeout` になりうる。
 //! `timeout` は環境の遅さであって比較の結果ではないので、`timeout` のときだけ新しい task で比較をやり直す。
-//! 他の outcome はやり直さない。
+//! 他の outcome はやり直さない。JS の実行中に deadline を過ぎると watchdog が isolate を作り直すので、やり直した
+//! compare の記録の `isolate_epoch` は 1 より大きくなりうる（期待は [`assert_isolate_epoch`]）。
 
 // 試験 file ごとに使う helper が違う。
 #![allow(dead_code)]
@@ -749,6 +750,28 @@ impl Env {
 pub fn is_timeout(record: &ScriptCompareRecord) -> bool {
     record.outcome == CompareOutcome::TsError
         && record.error.as_ref().is_some_and(|e| e.kind == "timeout")
+}
+
+/// 記録の `isolate_epoch`（S2-4。答えた actor の generation + 1）が、`handle` の actor の作り直しの回数 + 1 と一致し、
+/// 作り直しが `timeout` の watchdog だけであることを確かめる。
+///
+/// 待ちの方針（file 先頭）で `timeout` をやり直すとき、JS の実行中に deadline を過ぎた要求は watchdog が V8 を止め、
+/// actor が isolate を作り直す（`script-runtime` の actor の recycle。`restarts` と `watchdog_terminations` が増える）。
+/// やり直した compare に答えた isolate の epoch はその回数だけ進むので、epoch を 1 に固定した期待は負荷のある host で
+/// 落ちた（2026-12-05 の release の準備の script-bundle-tests、left 2 right 1）。`timeout` が無ければ作り直しは 0 で、
+/// 期待は 1 のまま。heap 上限・明示の restart による作り直しは `restarts != watchdog_terminations` で落とす。
+/// compare の記録を受け取った直後（他の要求を送る前）に呼ぶ。
+pub fn assert_isolate_epoch(handle: &ScriptRuntimeHandle, isolate_epoch: u64) {
+    let stats = handle.stats();
+    assert_eq!(
+        stats.restarts, stats.watchdog_terminations,
+        "only the timeout watchdog recycles the isolate: {stats:?}"
+    );
+    assert_eq!(
+        isolate_epoch,
+        stats.restarts + 1,
+        "isolate_epoch is the recycle count + 1: {stats:?}"
+    );
 }
 
 /// [`is_timeout`] の `cos_digest` 版。記録の型（`CosDigestCompareRecord`）が違うので別の関数にする。

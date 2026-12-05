@@ -197,6 +197,31 @@ report の `dup.*` の finding を比べた（両方 exit 0、verdict pass、new
 - (a) は controller が enabled の案件だけに効く。本番の controller の mode（shadow 以下、人の決定 2026-11-27 after-r1 b）は変えていない。
   shadow では escalate の効果が抑えられ、答えの行も生まれない。
 
+## 配送の修復（release の準備の script-bundle-tests）
+
+2026-12-05 の delivery-repair のコメントで差し戻された。WorkUnit epoch-retry が直した（詳細は
+`agent-docs/progress/2026-12-05-goal-loop-repair/epoch-retry.md`）。
+
+- 失敗: release の準備の段 script-bundle-tests が `72 tests run: 71 passed, 1 failed`。
+  `crates/celeris/tests/script_compare_lane_rules.rs:172` の `assert_eq!(record.isolate_epoch, 1);` が `left: 2 right: 1` で落ちた
+  （試験 `script_compare_dispatch_match_rollback_and_replay`）。
+- 原因: 試験の support は dispatcher の 50 ms の deadline の `timeout` を環境の遅さとしてやり直す。JS の実行中に deadline を過ぎると
+  `script-runtime` の watchdog が isolate を作り直すので、やり直した compare に答えた isolate の epoch は 2 になる。epoch を 1 に固定した
+  試験の期待の誤りで、production の不具合ではない。
+- この task の差分が原因でない: task の差分（`git diff e756fba6...d6497253`）は script-runtime・daemon の script 層・`script_policy.rs`・
+  script_compare の試験と support・`lane_rules` 等の TS の判定に触れていない（該当 path の `--name-only` が 0 行）。main 側の release
+  e756fba6c812 の gate では同じ段が `72 passed` だった。
+- 直し方: `support/script_compare.rs` に `assert_isolate_epoch` を 1 つ置き（`restarts == watchdog_terminations` と
+  `isolate_epoch == restarts + 1`）、3 file（lane_rules・route_priority・cos_digest）の固定の期待を置き換えた。timeout が無ければ期待は 1 のまま。
+  production code・dispatcher の deadline・script-runtime・scripts/selfdeploy は変えていない。
+- 再現（負荷なし、一時の試験。commit していない）: compare の前に `handle.restart()` で作り直すと、直す前の期待が `left: 2 right: 1` で落ちる。
+  `Atomics.wait` で止まる領域を bundle に足して deadline 50 ms で呼び、watchdog に作り直させても同じく `left: 2 right: 1`。新しい期待は
+  watchdog の後（epoch 2）と作り直しなし（epoch 1）で通り、watchdog でない restart は落とす。`5 tests run: 2 passed, 3 failed`（3 件の失敗は意図どおり）。
+- 試験 LoC（base の source-size-report を base と HEAD に当てた）: external_test +24（Rust）、production 0、own_total_with_tests +24。
+- 検査（提出時の HEAD）: `bash scripts/dev/test-affected.sh` → exit 0、`979 tests run: 979 passed`、`script bundle SKIP: 0 件`。
+  script_compare の 3 file → `25 tests run: 25 passed`。`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check` → exit 0。
+- 本番への反映は人の手順: `scripts/selfdeploy/release.sh` → `scripts/selfdeploy/verify.sh` → GUI の「リリース」画面から昇格。この修復は実行していない。
+
 ## 変更（commit の件名）
 
 段 fix:
@@ -227,6 +252,10 @@ report の `dup.*` の finding を比べた（両方 exit 0、verdict pass、new
 段 close:
 - `goal-loop closeout: task の進捗に (a)〜(e) の前後の証拠・LoC・重複の差分・統合の失敗・未解決をまとめる`
 - `goal-loop closeout: 進捗に提出時の HEAD の検査の結果を書く`
+
+配送の修復（段 gatefix）:
+- `goal-loop 2 epoch-retry: script_compare の isolate_epoch の期待を、timeout のやり直しでの watchdog の作り直しの回数 + 1 にする`
+- `goal-loop 2 epoch-retry: 進捗に配送の修復の原因・再現・検査の結果を書く`
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 

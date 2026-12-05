@@ -12,14 +12,14 @@ updated: 2026-12-05
 config は読むだけ）。
 
 ## 変更
-- `adr: 木の節点でない task の worker の決定の範囲を ADR-0079 と 11-21 の 2 つの ADR に付記する` — 次の 3 つの ADR を変えた。
+- `adr: 木の節点でない task の worker の決定の範囲を ADR-0079 と 11-21 の 2 つの ADR に付記し、本番の値と過去の件数を進捗に書く` — 次の 3 つの ADR とこのファイルを変えた。
   - `agent-docs/adr/0079-recursive-task-decomposition.md`: 末尾に「付記（2026-12-05）: 木の節点でない task の worker の決定」
     （受け付ける run・受け付けない run と理由・規則・`[execution.tree] enabled = false` の扱いと理由・代償・置き換える記述・契機）。
     R3a 付記 11. の「木が有効で木の節点の worker の run だけ（…）。」の直後に「（範囲は付記（2026-12-05）で広げた）」。
   - `agent-docs/adr/2026-11-21-worker-decisions-fail-closed.md`・`agent-docs/adr/2026-11-21-cluster-job-wait-worker-decisions.md`:
     末尾に「付記（2026-12-05）: 決定を受け付ける run の範囲」（D1・I1 の読み替え、fail-closed の ADR の D4 の「読まない run」は対話の run 等だけ、
     ADR-0079 の付記への link）。
-- `progress: goal-loop 子 4 の WU adr の進捗を書く` — このファイル。
+- `progress: WU adr の進捗の commit の件名と検査の結果を直す` — このファイルの変更の節と証拠の節。
 
 ## 本番 config の値
 
@@ -77,7 +77,8 @@ script の書き込みで D7 の形の決定を書いたかもしれない候補
 - `git diff --name-only "$CELERIS_WU_BASE"..HEAD -- crates/ web/` → 出力なし（crates/ と web/ に差分なし）
 - `bash scripts/dev/check-doc-links.sh` → exit 0
 - `bash scripts/dev/check-adr-numbers.sh` → exit 0
-- `sh scripts/dev/progress-index.sh --check` → 結果は WU の result.json に書く
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は ADR 3 つとこのファイルの 4 path だけ
 
 ## 未解決
 - 数え方 2 の拾い方 B の 3 task（01M7RFVV60RQTDKYEWAEH4YYGT、01M7X6ZVVC1ETP9AJZPRC6WD8P、01M7YWAC1JMG1Y87EA9XM1QSJ8）が自分の

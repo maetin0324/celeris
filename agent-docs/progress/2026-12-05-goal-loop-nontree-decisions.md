@@ -10,10 +10,12 @@ updated: 2026-12-05
 
 結論: 木の節点でない atomic な task（`task.tree` が無く、有効な計画も無い `Execute` の対話でない task）の worker が
 `result.json` に書いた `decisions` を、木の節点の atomic の run と同じ規則で記録するようにした。直す前は再現の 2 試験が落ち
-（決定の表 0 行、task は 1 run で done）、直した後は通る。production の Rust は純増 10 行、試験は純増 1,259 行。
-新しい状態・型・レイヤーは足していない。子 2 の範囲・子 1 の認可と決定・本番の config・release・controller の mode には触れていない。
+（決定の表 0 行、task は 1 run で done）、直した後は通る。前回の final review の不合格（criterion 5: 決定を受け付ける run を
+「木の節点の run だけ」と書いた旧い説明の残り）は、段 docfix で説明 5 か所を新しい範囲に直して解いた（挙動は変えていない）。
+production の Rust は純増 11 行、試験は純増 1,261 行。新しい状態・型・レイヤーは足していない。子 2 の範囲・子 1 の認可と決定・
+本番の config・release・controller の mode には触れていない。
 
-WU ごとの詳細は同じ名前の dir の `adr.md`・`fix.md`・`guards.md`・`scope.md`。
+WU ごとの詳細は同じ名前の dir の `adr.md`・`fix.md`・`guards.md`・`scope.md`・`docfix.md`。
 
 ## 変更（commit の件名）
 
@@ -35,18 +37,26 @@ WU ごとの詳細は同じ名前の dir の `adr.md`・`fix.md`・`guards.md`�
   - `integrate wu/scope (phase fix)`
 - 段 close
   - `progress: goal-loop 子 4 の task の進捗に受け入れ条件ごとの証拠と LoC の差分を書き、status を done にする`（このファイル）
+  - `integrate wu/closeout (phase close)`
+- 段 docfix（前回の final review の差し戻しの対応）
+  - `docfix: 決定を受け付ける run の範囲の説明 5 か所を accepts_worker_decisions の範囲（木の節点と、計画の無い Execute の非対話の task）に直す`
+  - `progress: goal-loop 子 4 の WU docfix に直した説明 5 か所と提出時の HEAD の検査の結果を書く`
+  - `integrate wu/docfix (phase docfix)`
+- 段 close2
+  - `progress: goal-loop 子 4 の task の進捗に段 docfix と提出時の HEAD の検査の結果を書き足す`（このファイル）
 
 ## 証拠（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
 
-段 fix の統合の後の HEAD（件名「integrate wu/scope (phase fix)」の commit。この後の commit はこのファイルだけ）で実行した。
-WU closeout の `$CELERIS_WU_BASE` はこの HEAD と同じ tree で、`test-affected.sh` の対象が空になる。そのため
-`CELERIS_WU_BASE` を外し、task 全体の変更（基準 `git merge-base HEAD main`）で走らせた。
+段 docfix の統合の後の HEAD に、このファイルの書き換えの commit（件名「progress: goal-loop 子 4 の task の進捗に段 docfix と
+提出時の HEAD の検査の結果を書き足す」）を足した HEAD で実行した。WU closeout-2 の `$CELERIS_WU_BASE` は段 docfix の統合の後と
+同じ tree で、code の変更が無いので `test-affected.sh` の対象が空になる。そのため `CELERIS_WU_BASE` を外し、task 全体の変更
+（基準 `git merge-base HEAD main`）で走らせた。
 
-- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 0（896 秒）。
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 0（815 秒）。
   - 対象 crate: celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker（`--list` で確認）。
     web の型検査と unit 試験は対象に入らなかった（web/・docs/api/ と task-api 本体を変えていない）。
-  - repo-health: verdict=pass、new=0・worsened=0（`size.responsibility-growth`・`deps.cycle` を含む全規則 pass）、
-    `repo_health_gate: all checks passed`。
+  - repo-health: mode=full、verdict=pass、fail_grade=0・new=0・worsened=0（`size.responsibility-growth`・`deps.cycle`・`human-text`・
+    `progress.index`・`doc.links`・`adr.numbers` を含む全規則 pass）、`repo_health_gate: all checks passed`。
   - nextest: 6433 tests run: 6433 passed（9 slow）、32 skipped、0 failed。doc test: 失敗 0。`script bundle SKIP: 0 件`。
   - 後片付けの `rm: cannot remove …/own-eval: Permission denied` が 3 行出たが、exit code には影響しない。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
@@ -54,11 +64,13 @@ WU closeout の `$CELERIS_WU_BASE` はこの HEAD と同じ tree で、`test-aff
 - `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）。
 - `sh scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (488 files)`）。
 - `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- `grep -rn "の worker の run だけ\|木の節点の atomic の run の" crates docs` → 0 件（旧い範囲の句の残り無し）。
 
-提出前の再実行（このファイルを足した後。code は上と同じ）:
+提出前の再実行（この節を書いた後。code は上と同じ）:
 
 - `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
-- `sh scripts/dev/check-doc-links.sh` → exit 0。
+- `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）。
+- `sh scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (488 files)`）。
 - `env -u CELERIS_WU_BASE bash scripts/dev/check-health.sh` → exit 0。repo-health verdict=pass、new=0・worsened=0
   （`human-text`・`progress.index`・`doc.links` pass）、`repo_health_gate: all checks passed`。
 
@@ -136,15 +148,37 @@ WU closeout の `$CELERIS_WU_BASE` はこの HEAD と同じ tree で、`test-aff
 ### 4. 範囲を守ったこと
 
 - 子 2 01M9297Q6DFJ8AMHNJ404ZJTH4 の範囲: 変えていない。`git diff --name-only $(git merge-base HEAD main) HEAD` に
-  envelope・project controller・R1・cron tick・`prompt_ancestors`・`worker_finish.rs`・task-core・control-ts・config の path は無い。
+  envelope・project controller・R1・cron tick・`prompt_ancestors`・task-core・control-ts・config の path は無い。
   変えた code の path は `crates/task-dispatch/src/dispatcher/`（`tree_units.rs`・`dispatch_run.rs`・`dispatcher.rs`・`run_context.rs`
-  と試験）と `crates/task-worker/src/preamble.rs`（doc comment）だけ。
+  と試験）、`crates/task-worker/src/preamble.rs`（doc comment）、段 docfix のコメント・doc だけの直し
+  （`worker_finish.rs` 3 行・`protocol.rs` 3 行・`claude_code/prompt.rs`・`claude_code/tests.rs` の試験の doc・
+  `docs/protocol/worker-protocol.schema.json` の description 1 行）。子 2 の task の branch（`celeris/01M9297Q6DFJ8AMHNJ404ZJTH4`）の
+  merge-base からの差分はこの 5 file のどれも変えていない（`git diff --name-only` で確認、2026-12-05）。
 - 子 1 の認可の件と決定: 答えていない。子 1 を reopen していない。worker の run は DB を読み取りだけで開き、決定・認可の API を呼んでいない。
   本番 DB を読み取り専用で引いた結果（2026-12-05 提出前）: 子 1 の status は `blocked`、受信箱の件
   `authorization-01M92C5FFG4XNXS1H0HVV4EWGG` の state は `escalated`（未回答）、`decisions` 表に key が `strategy-approve%` の行は 0 件。
 - 本番の config・release・controller の mode: 変えていない。config.toml の mtime は 2026-11-26 のまま。release の作成・昇格、
   daemon の再起動、controller の mode の変更はしていない。LLM の評価 run を起動していない。承認ゲートと安全の境界は弱めていない
   （新しい範囲の決定も `human:` の答えまで task を止める）。
+
+### 前回の final review の不合格と直し方（`docfix.md`）
+
+- 不合格の内容: 前回の final review は criterion 0〜4 と決定的な検査（test-affected・clippy・fmt・repo health）を合格とし、
+  criterion 5 だけを不合格にした（技術的な不備）。理由は、決定を受け付ける run の範囲を広げたのに、旧い範囲（木の節点の run だけ）を
+  書いた説明が同じ変更で直されていないこと（CLAUDE.md の破壊的変更の方針と変更の規約 6、`removal_missing`）。挙がったのは
+  `crates/task-worker/src/protocol.rs` の `RunContext.decision_requests` の doc とその写しの
+  `docs/protocol/worker-protocol.schema.json` の description、`crates/task-worker/src/claude_code/prompt.rs` のコメント、
+  `crates/task-dispatch/src/dispatcher/worker_finish.rs` のコメント。前回のこのファイルは同じ 4 か所を『未解決』に挙げていた。
+- 直し方: 段 docfix で、挙がった 4 か所に `crates/task-worker/src/claude_code/tests.rs` の試験
+  `leaf_prompt_carries_human_decisions_and_the_decision_request_contract` の doc を加えた 5 か所を、
+  `accepts_worker_decisions` の範囲（木の節点と、計画の無い Execute の非対話の task の worker の run）に直した。どれも
+  「ADR-0079 D7（Phase R3a）・付記（2026-12-05）」を引き、範囲は `accepts_worker_decisions` が決めると書いた。schema の description は
+  手で書かず `UPDATE_SCHEMA=1 cargo nextest run -p task-worker committed_schema_matches_generated` で作り直した。
+  `worker_finish.rs` のコメントは 3 行のまま書き換えた（5 行に広げた版は repo health の `size.responsibility-growth` が
+  `Dispatcher::finish_worker_result_with` の行の増加で落ちたため）。コード・試験の主張・欄の型と名前は変えていない。
+- 確認: `grep -rn "の worker の run だけ\|木の節点の atomic の run の" crates docs` → 0 件（提出時の HEAD で再実行）。
+  `cargo nextest run -p task-worker committed_schema_matches_generated leaf_prompt_carries_human_decisions_and_the_decision_request_contract`
+  → 2 passed（`docfix.md`）。下の test-affected でも通った。
 
 ## 決定を受け付ける run の範囲
 
@@ -166,19 +200,24 @@ WU closeout の `$CELERIS_WU_BASE` はこの HEAD と同じ tree で、`test-aff
 
 ## LoC の差分（基準は `git merge-base HEAD main`）
 
-数え方: `git diff --numstat $(git merge-base HEAD main) HEAD` の行を、`.rs` のうち `tests/` の下・`*_tests.rs`・`tests.rs` 以外を
-production、それらを試験に分けて足した（追加・削除の行数。空行・コメントを含む）。
+数え方: 段 docfix の統合の後に測り直した。`git diff --numstat $(git merge-base HEAD main) HEAD` の行を、`.rs` のうち `tests/` の下・
+`*_tests.rs`・`tests.rs` 以外を production、それらを試験に分けて足した（追加・削除の行数。空行・コメントを含む）。
 
 | 区分 | 追加 | 削除 | 純増 | file |
 |---|---|---|---|---|
-| production（Rust） | 38 | 28 | +10 | `tree_units.rs` +29/−20、`dispatch_run.rs` +4/−4、`dispatcher.rs` +2/−2、`run_context.rs` +1/−1、`preamble.rs` +2/−1 |
-| 試験（Rust） | 1,268 | 9 | +1,259 | `nontree_decisions.rs` +770（新規）、`nontree_decision_scope.rs` +476（新規）、`cluster_job_wait.rs` +10/−7、`tests/mod.rs` +8、`tree_decisions.rs` +4/−2 |
+| production（Rust） | 46 | 35 | +11 | `tree_units.rs` +29/−20、`dispatch_run.rs` +4/−4、`worker_finish.rs` +3/−3、`protocol.rs` +3/−3、`dispatcher.rs` +2/−2、`prompt.rs` +2/−1、`preamble.rs` +2/−1、`run_context.rs` +1/−1 |
+| 試験（Rust） | 1,272 | 11 | +1,261 | `nontree_decisions.rs` +770（新規）、`nontree_decision_scope.rs` +476（新規）、`cluster_job_wait.rs` +10/−7、`tests/mod.rs` +8、`tree_decisions.rs` +4/−2、`claude_code/tests.rs` +4/−2 |
+| 生成した schema | 1 | 1 | 0 | `docs/protocol/worker-protocol.schema.json`（description 1 行） |
 | ADR | 77 | 1 | +76 | ADR-0079 +55/−1、11-21 の 2 件 +12・+10 |
-| 進捗 | 471 | 0 | +471 | WU の 4 file（このファイルは含まない） |
+| 進捗 | 542 | 0 | +542 | WU の 5 file（`docfix.md` +71 を含む。このファイルは含まない） |
+
+前回の closeout の値（production +38/−28 で純増 10、試験 +1,268/−9 で純増 1,259）からの変化は段 docfix の分だけ:
+production +8/−7（純増 1。`prompt.rs` のコメントが 1 行から 2 行になった。`worker_finish.rs`・`protocol.rs` は行数を変えずに書き換え）、
+試験 +4/−2（純増 2。`claude_code/tests.rs` の試験の doc が 2 行から 4 行になった）。どれもコメント・doc の行で、コードの行は変わっていない。
 
 - production が増えた理由: 判定の関数 `accepts_worker_decisions`（本体 5 行）とその doc、`worker_decisions` などの doc・コメントの範囲の
-  説明。前置きの判定の写し（`dispatch_run.rs`）は消して同じ関数を呼ぶようにし、`is_tree_node` は method から 3 行の private な関数にした。
-  repo-health の数え方で dispatcher module の本体の行は基準以下。
+  説明（段 docfix で直した 5 か所を含む）。前置きの判定の写し（`dispatch_run.rs`）は消して同じ関数を呼ぶようにし、`is_tree_node` は
+  method から 3 行の private な関数にした。repo-health の数え方で dispatcher module の本体の行は基準以下。
 - 試験が増えた理由: daemon の経路（偽のアダプタ・一時ディレクトリ・偽の job の通知・本物の prompt）で、再現の 2 試験、既存の制限と経路の
   8 試験（key の重複・上限の束ね・拒否 3 種・job の待ち 2 種・承認の照合）、範囲の境界の 5 試験を 1 本ずつ通すため。
 
@@ -194,11 +233,6 @@ production、それらを試験に分けて足した（追加・削除の行数�
 
 ## 未解決
 
-- 旧い範囲（木の節点の run だけ）を書いた doc・コメントが、どの WU の範囲にも入らず 4 か所残る（挙動には影響しない）:
-  `crates/task-worker/src/protocol.rs:664` の `RunContext.decision_requests` の doc、その写しの
-  `docs/protocol/worker-protocol.schema.json:4980` の description（`UPDATE_SCHEMA=1` で作り直す。試験 `committed_schema_matches_generated`
-  が一致を見る）、`crates/task-worker/src/claude_code/prompt.rs:222` のコメント、`crates/task-dispatch/src/dispatcher/worker_finish.rs:678`
-  のコメント（「木の節点の atomic の run」。高 risk の path class `worker-finish`）。この WU はコードを変えない。
 - 過去の件数の候補 3 task（01M7RFVV60RQTDKYEWAEH4YYGT、01M7X6ZVVC1ETP9AJZPRC6WD8P、01M7YWAC1JMG1Y87EA9XM1QSJ8）が自分の
   `result.json` に D7 の決定を書いたかは未確認。
 - 走っている daemon が読み込んだ `[execution.tree] enabled` の値は未確認（file の値だけ読んだ）。
@@ -208,8 +242,5 @@ production、それらを試験に分けて足した（追加・削除の行数�
 
 ## 提案
 
-- 上の 4 か所の doc・コメントを、`crates/task-worker/` と `docs/protocol/`・`worker_finish.rs` を範囲に含む小さな task で直す。文面の例は
-  「`[execution.tree] enabled` で、決定を受け付ける worker の run（木の節点と、計画の無い Execute の非対話の task。dispatcher の
-  `accepts_worker_decisions`）だけ `true`」。
 - D7 の形でない `{"what", "why"}` の `decisions` を書く worker が 4 週間で 6 task あった。昇格の後に拒否のまとめが受信箱に出続けるなら、
   前置きの checkpoint の説明（`decisions` の欄の名前が D7 と同じ）を見直す。

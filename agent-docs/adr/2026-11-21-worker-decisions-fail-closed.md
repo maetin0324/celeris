@@ -184,3 +184,15 @@ unit settle-atomic が上の「atomic の規則」を入れた。owner は `run_
   で読まないことの確かめは、trigger を見ない新しい規則で廃止した）。経路全体の試験として
   `decision_fail_closed_yielded_atomic_node_records_decisions`・`decision_fail_closed_failed_atomic_node_records_decisions`
   （`dispatcher/tests/tree_decisions.rs`）を足した。
+
+## 付記（2026-12-05）: 決定を受け付ける run の範囲
+
+- [ADR-0079 の付記（2026-12-05）: 木の節点でない task の worker の決定](0079-recursive-task-decomposition.md)
+  で、決定を受け付ける run を広げた。木の節点の worker の run に加え、木の節点でない task のうち有効な計画が無く、`TaskKind::Execute` で、
+  対話でない task の worker の run も受け付ける（D7 の atomic の run と同じ規則。判定は `Dispatcher::accepts_worker_decisions` の 1 か所）。
+- D1・I1 の「木の節点の worker の run」は、この範囲の run に読み替える。D2（配列でない `decisions` の拒否）・付記の読む規則
+  （終わり方によらず読む）・止め方は、範囲に入った木の節点でない task の run にもそのまま当たる。
+- D4 の「木の節点でない run・木が無効な run・planner の run は … 読まない」は、対話の run・`Plan`・`Review`・`Approval` の task の run・
+  v1/v2 の計画の WU の run・木が無効な run（`[execution.tree] enabled = false`）・planner の run だけに当たる。理由は ADR-0079 の付記の 2.・4.。
+- 契機: 2026-12-05 の goal-loop 子 1（task 01M9297Q66MS329DFNS1R0QBN4）の決定 `strategy-approve-v1` が、木の節点でない task の run だったため
+  記録されなかった。

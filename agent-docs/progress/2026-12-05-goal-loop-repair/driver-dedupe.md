@@ -114,9 +114,9 @@ updated: 2026-12-05
     test_pilot_score 26・test_pilot_compare 20（すべて OK）、`sh scripts/dev/long-horizon-pilot/test-stub-reviewer.sh` → exit 0、
     両 driver の `python3 -I driver.py --help` → exit 0
 - 受け入れ 2: `git diff --quiet $CELERIS_WU_BASE -- crates/` → exit 0（差分なし）
-- `bash scripts/dev/test-affected.sh` → CHECKS_TA
-- `cargo clippy --workspace -- -D warnings` → CHECKS_CLIPPY
-- `cargo fmt --all -- --check` → CHECKS_FMT
+- `bash scripts/dev/test-affected.sh` → exit 0（crate は対象外。repo health の試験 126 件 OK、long-horizon-pilot の test_driver_usage 18・test_pilot_gate 33・test_pilot_effect 21 件 OK）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
 
 ## 未解決
 - `sh scripts/dev/long-horizon-pilot/test-git-seed.sh` は `FAIL: out/o1.txt is not on main` で exit 1。`$CELERIS_WU_BASE` の版でも

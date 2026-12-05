@@ -76,8 +76,9 @@ async fn prompt_project_request_worker_and_reviewer_runs_carry_the_request() {
 /// 不変条件（ADR 2026-11-21-strategy-evidence-contract D5.2）: 案件は対象 task の `project_id`、無ければ祖先の列で最初に
 /// `project_id` を持つ祖先のもの。`project_id` を持つ親の下の子（自身は `project_id` を持たない）が木の planner で計画される
 /// とき、planner の run と WU の run の prompt に、親の案件の `Project.request` の全文と sha256 が 1 回ずつ載る。
-/// 既存の試験で検出できない理由: 上の試験は task 自身の `project_id` しか通らない。木の planner・WU の run（`run_extras` →
-/// `prompt_ancestors::lineage`）で祖先の案件を辿る経路は、ほかに案件を置く試験が無い。
+/// 既存の試験で検出できない理由: 上の試験は task 自身の `project_id` しか通らない。木の planner・WU の run（dispatch_one が admit
+/// の案件の行の gate で `prompt_ancestors::chain_lineage` を集めて `run_extras` に渡す）で祖先の案件を辿る経路は、ほかに案件を
+/// 置く試験が無い。
 #[tokio::test]
 async fn prompt_project_request_planner_and_work_unit_runs_carry_the_ancestor_project() {
     let dir = tempfile::tempdir().unwrap();

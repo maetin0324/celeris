@@ -311,7 +311,7 @@ async fn the_preamble_note_names_the_worktree_the_branch_and_the_base() {
     );
     let worktree = d.task_workspaces_for(&task).expect("worktree plan");
     let extras = d
-        .run_extras(&task, Some(&worktree), None, "claude-code")
+        .run_extras_reading_lineage(&task, Some(&worktree), None, "claude-code")
         .unwrap();
     let note = extras.workspace.note.expect("workspace.note");
     let tree = root.path().join(task.id.to_string()).join("tree");
@@ -772,7 +772,7 @@ async fn a_task_with_several_repos_gets_one_worktree_per_git_repo_and_a_link_for
     let workspaces = d.task_workspaces_for(&task).expect("workspaces");
     assert_eq!(workspaces.repos.len(), 3);
     let note = d
-        .run_extras(&task, Some(&workspaces), None, "claude-code")
+        .run_extras_reading_lineage(&task, Some(&workspaces), None, "claude-code")
         .unwrap()
         .workspace
         .note
@@ -1330,7 +1330,9 @@ async fn each_delegated_child_gets_its_own_worktree_and_the_parent_sees_the_bran
         root.path(),
         None,
     );
-    let extras = d.run_extras(&parent, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&parent, None, None, "claude-code")
+        .unwrap();
     let mut branches: Vec<String> = extras
         .lineage
         .children

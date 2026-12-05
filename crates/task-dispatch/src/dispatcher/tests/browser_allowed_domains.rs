@@ -71,7 +71,9 @@ async fn browser_allowed_domains_grant_shrink_reaches_next_run_context() {
     });
     let d = dispatcher(store.clone(), adapter, 1);
     let effective = |d: &Dispatcher| {
-        let extras = d.run_extras(&task, None, None, "claude-code").unwrap();
+        let extras = d
+            .run_extras_reading_lineage(&task, None, None, "claude-code")
+            .unwrap();
         let grant = extras.profile.unwrap().browser.unwrap();
         let policy = browser_run_policy(store.as_ref(), &task).unwrap();
         assert_eq!(

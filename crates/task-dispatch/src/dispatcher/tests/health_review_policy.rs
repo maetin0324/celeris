@@ -192,7 +192,9 @@ async fn health_review_worker_profile_unreadable_policy_stays_out_of_the_run() {
         path: "/work/x".into(),
         mode: None,
     };
-    let extras = d.run_extras(&remote, None, None, "claude-code").unwrap();
+    let extras = d
+        .run_extras_reading_lineage(&remote, None, None, "claude-code")
+        .unwrap();
     assert_eq!(
         extras.workspace.policy_target,
         Err("remote workspace".to_string())

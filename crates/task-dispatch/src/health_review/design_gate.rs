@@ -24,6 +24,7 @@
 //!    `PlanGate`。D3.5 3〜5）。task の final review の判定（`on_review_finished`・`review_verdict`）には流さない。
 
 use super::*;
+use crate::prompt_ancestors::{chain_to_root, review_lineage};
 
 /// 設計 review の結果の扱い（採用・replan・人に回す）。この module の子として読む。
 #[path = "design_verdict.rs"]
@@ -308,7 +309,8 @@ impl Dispatcher {
         let watch = token_budget::run_watch(self.store.as_ref(), task, None)?;
         // ADR 2026-11-21-ancestor-objective-in-prompts D3: 対象 task の祖先の目的と受入条件の全文（final review と同じ列）。
         // 読めなければ WorkerStarted・runs の行・quota_begin の前に返り、run を起こさない（`?`。予算の watch と同じ扱い）。
-        let lineage = crate::prompt_ancestors::lineage(self.store.as_ref(), task, Vec::new())?;
+        // 案件の行が無いときも今までと同じ `Err`（ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05）。
+        let lineage = review_lineage(&self.store, &chain_to_root(&self.store, task)?)?;
         let Some(reviewer) = self.pick_reviewer(task, subject, Ok(watch)) else {
             tracing::debug!(task_id = %task.id, kind = label, "side review deferred (no admissible reviewer route)");
             return Ok(None);

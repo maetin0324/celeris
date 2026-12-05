@@ -1808,7 +1808,7 @@ fn cluster_context_is_carried_into_continuing_cos_sessions() {
 
     // 1 本目（新規セッション）: 従来どおりクラスタ一覧を渡す。
     let first = d
-        .run_extras(&to_secretary, None, None, "claude-code")
+        .run_extras_reading_lineage(&to_secretary, None, None, "claude-code")
         .unwrap();
     assert!(!first.session.as_ref().unwrap().resume);
     assert_eq!(first.clusters.len(), 1, "fresh session: クラスタ一覧を渡す");
@@ -1816,7 +1816,7 @@ fn cluster_context_is_carried_into_continuing_cos_sessions() {
 
     // 2 本目（継続 = resume）: brief などの全量前置きは空になるが、クラスタ一覧は毎回渡す。
     let second = d
-        .run_extras(&to_secretary, None, None, "claude-code")
+        .run_extras_reading_lineage(&to_secretary, None, None, "claude-code")
         .unwrap();
     assert!(second.session.as_ref().unwrap().resume);
     assert!(
@@ -1843,6 +1843,8 @@ fn cluster_context_is_carried_into_continuing_cos_sessions() {
     )
     .unwrap()
     .task;
-    let other = d.run_extras(&to_survey, None, None, "claude-code").unwrap();
+    let other = d
+        .run_extras_reading_lineage(&to_survey, None, None, "claude-code")
+        .unwrap();
     assert!(other.clusters.is_empty(), "CoS 以外の run では常に空");
 }

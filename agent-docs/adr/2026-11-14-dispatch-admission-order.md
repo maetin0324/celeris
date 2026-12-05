@@ -174,3 +174,22 @@ route の gate（admit-launch。どれも並列 WU の 2 本目以降も見る�
 ## 戻し方
 
 unit ごとの commit を `git revert` で戻す。新旧を切り替える flag・互換の分岐は置かない（ADR 2026-10-11 破壊的変更）。
+
+## 付記（2026-12-05、案件の行の gate）
+
+task 01M929K5321Z84YKKXJH3Y7JYR。ADR 2026-11-21-strategy-evidence-contract の付記（2026-12-05、D5.3 の task 単位の扱い）を admit の gate として置く。
+
+- 位置: D5 の 5（eligible）と 6（disk の critical）の間に「案件の行」を置く。admit は `AdmissionFact::ProjectRow` を求め、dispatch_one は
+  `prompt_ancestors::chain_to_root` の後に `chain_lineage` を呼んで `AdmissionInput.project_row` に「案件を持たないか、案件の行が store にあるか」を
+  入れる。false なら `AdmissionStop::ProjectRowMissing` で止め、dispatch_one は `tracing::warn!`（task id・案件 id）だけを出して ready のまま
+  見送る。案件の行を読む store の失敗は fact を集める所の `?` で tick の `Err` になる（今までと同じ）。
+- 並列 WU の 2 本目以降も飛ばさない（1 本目の後に案件の行が消えた task でも run を起こさない）。
+- eligible の後に置く理由: verify モードで触らない task の祖先と案件を読まない。disk の critical の前に置く理由: 7 以降の担当の書き戻し・
+  execution gate・置き場所の gate の副作用（待ちの記録・blocked・WU の用意）を、run を起こさない task に起こさない。lease・`WorkerStarted` の前に
+  なるので、行の無い task の状態は進まない。
+- dispatch_one は fact を集めるときに組んだ lineage（祖先と案件の依頼）を値として持ち、起動の `run_extras` に渡す（D3 の作業場所の dir と同じ形）。
+- D6 の試験: `dispatch_admission/tests.rs` に `dispatch_project_row_missing_admit_eligible_wins`（eligible が止めれば案件の行を求めない）・
+  `dispatch_project_row_missing_admit_stops_before_disk_critical`（案件の行が止めれば disk の critical・担当・execution gate を求めない）・
+  `dispatch_project_row_missing_admit_second_unit_also_asks`（2 本目以降も求めて止める）を足した。D6 の「既存の試験は変えない」の例外として、
+  順の一覧を確かめる既存の 2 つの試験（`admit_first_pass_asks_facts_in_the_dispatch_order`・`admit_second_parallel_unit_skips_only_the_first_pass_gates`）
+  の一覧に `ProjectRow` を足した（gate を足したので、一覧は変えないと合わない）。

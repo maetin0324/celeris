@@ -36,6 +36,27 @@ impl WorkerAdapter for InstantAdapter {
     }
 }
 
+impl Dispatcher {
+    /// 試験から `run_extras` を呼ぶ口。dispatch_one が admit の `AdmissionFact::ProjectRow` で集めるのと同じく
+    /// `prompt_ancestors::lineage_fact` で祖先と案件の依頼を組んで渡す（案件の行が無い task は試験の誤り）。
+    pub(super) fn run_extras_reading_lineage(
+        &self,
+        task: &Task,
+        worktree: Option<&task_worker::TaskWorkspaces>,
+        account: Option<&str>,
+        adapter_id: &str,
+    ) -> Result<RunExtras, DispatchError> {
+        let mut lineage = None;
+        assert!(crate::prompt_ancestors::lineage_fact(
+            &self.store,
+            task,
+            &mut lineage
+        )?);
+        let lineage = lineage.expect("lineage_fact returned true");
+        self.run_extras(task, worktree, account, adapter_id, lineage)
+    }
+}
+
 pub(super) fn new_task(dir: &std::path::Path, check: Check, max_retries: u32) -> Task {
     let now = OffsetDateTime::now_utc();
     Task {
@@ -3202,6 +3223,9 @@ mod cos_route_failover;
 mod cos_slot_wait;
 /// ADR 2026-10-11-task-wait-reasons: 見送りの理由（snapshot の task_waits と共有の待ち判定）。
 mod dep_integration;
+/// ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05（D5.3 の task 単位の扱い）: 案件の行の無い task だけを見送る
+/// （`src/dispatcher/tests/dispatch_project_row_missing.rs`）。
+mod dispatch_project_row_missing;
 mod human_gates;
 mod task_waits;
 mod unit_task_deps;

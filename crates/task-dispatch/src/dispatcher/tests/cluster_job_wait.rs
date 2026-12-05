@@ -119,7 +119,7 @@ fn fake_poller(
     })
 }
 
-fn cluster(job_wait: task_core::cluster_job::ClusterJobWaitLimits) -> ClusterSpec {
+pub(super) fn cluster(job_wait: task_core::cluster_job::ClusterJobWaitLimits) -> ClusterSpec {
     ClusterSpec {
         id: "sirius".into(),
         host: "sirius".into(),
@@ -189,7 +189,7 @@ fn advance(d: &Dispatcher, secs: i64) {
 /// ADR-0125 (a)+(b): `pred`（store の状態・event・poll の控え）が真になるまで tick を駆動する。poll のスレッドと
 /// worker は実 scheduler で進むので、tick の回数は失敗条件にせず、壁時計の保険（[`STATE_WAIT_GUARD`]）だけで止める。
 /// poll の間隔・上限の判定は注入時計（[`advance`]）で進める。
-async fn tick_until(d: &mut Dispatcher, mut pred: impl FnMut(&Dispatcher) -> bool) {
+pub(super) async fn tick_until(d: &mut Dispatcher, mut pred: impl FnMut(&Dispatcher) -> bool) {
     let started = Instant::now();
     let mut ticks = 0usize;
     loop {
@@ -892,7 +892,7 @@ async fn a_leaf_unit_blocked_on_cluster_jobs_always_has_its_wait_row_after_a_hal
 
 use crate::dispatcher::{ClusterJobNotice, ClusterJobNoticeOutcome as Notice};
 
-fn notice(
+pub(super) fn notice(
     wait_id: &str,
     job: &str,
     id: &str,
@@ -1371,7 +1371,7 @@ async fn partial_failure_resumes_v2_and_v3_work_units() {
 
 /// planner run には計画を書く。worker の run は key（WU の key、子 task なら題名の `Child ` の後）が `waiter` の最初の
 /// run だけ、`result.json` に `decisions` を書いてクラスタ job の wait（job 42634）で終わる。他の run は `Done`。
-struct WaitDecisionAdapter {
+pub(super) struct WaitDecisionAdapter {
     waiter: String,
     decisions: serde_json::Value,
     plan: StdMutex<Option<String>>,
@@ -1380,7 +1380,7 @@ struct WaitDecisionAdapter {
 }
 
 impl WaitDecisionAdapter {
-    fn new(plan: String, waiter: &str, needed_before: &str) -> Self {
+    pub(super) fn new(plan: String, waiter: &str, needed_before: &str) -> Self {
         WaitDecisionAdapter {
             waiter: waiter.to_string(),
             decisions: serde_json::json!([{
@@ -1398,7 +1398,7 @@ impl WaitDecisionAdapter {
     }
 
     /// `key` の run の文脈（古い順）。
-    fn runs_of(&self, key: &str) -> Vec<task_worker::RunContext> {
+    pub(super) fn runs_of(&self, key: &str) -> Vec<task_worker::RunContext> {
         self.seen
             .lock()
             .unwrap()
@@ -1490,7 +1490,7 @@ fn wait_decision_setup(
 }
 
 /// 決定 `vault` の行（open・origin worker・`needed_before`）と、それが受信箱の未回答の決定に出ること。
-fn assert_open_worker_decision(
+pub(super) fn assert_open_worker_decision(
     store: &Arc<SqliteStore>,
     root_id: TaskId,
     raised_on: TaskId,
@@ -1520,7 +1520,7 @@ fn assert_open_worker_decision(
 
 /// 決定を待つ task は `ready` のまま残るので `run_until_idle` は idle にならない。`n` 回の tick のどれも run を起こさない
 /// こと（出来事待ち。止めが外れていれば最初の tick が run を起こし `dispatched` が 1 になる）。
-async fn assert_ticks_dispatch_nothing(d: &mut Dispatcher, n: usize) {
+pub(super) async fn assert_ticks_dispatch_nothing(d: &mut Dispatcher, n: usize) {
     for _ in 0..n {
         let report = d.tick().unwrap();
         assert_eq!((report.dispatched, report.in_flight), (0, 0), "{report:?}");
@@ -1528,7 +1528,10 @@ async fn assert_ticks_dispatch_nothing(d: &mut Dispatcher, n: usize) {
     }
 }
 
-fn answer_vault(store: &Arc<SqliteStore>, id: &str) -> task_ops::decision::DecisionOutcome {
+pub(super) fn answer_vault(
+    store: &Arc<SqliteStore>,
+    id: &str,
+) -> task_ops::decision::DecisionOutcome {
     task_ops::decision::answer(
         store.as_ref(),
         id,

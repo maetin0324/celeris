@@ -1,12 +1,14 @@
 ---
 title: 行の無い案件を指す task 1 件で dispatcher の tick 全体を Err にしない（D5.3 の task 単位の扱い・dispatch-skip-core と gate-paths）
 tasks: [01M929K5321Z84YKKXJH3Y7JYR]
-status: running
+status: done
 updated: 2026-12-05
 ---
 # 行の無い案件を指す task 1 件で dispatcher の tick 全体を Err にしない
 
-WorkUnit dispatch-skip-core（1 本目）と gate-paths（final review・設計 review・親の途中評価の起動口）の記録。統合後の仕上げは後続の WorkUnit。
+完了日: 2026-12-05
+
+WorkUnit dispatch-skip-core（1 本目）・gate-paths（final review・設計 review・親の途中評価の起動口）・close-dispatch-skip（2 段の統合の後の検査と仕上げ）の記録。
 
 ## 直す前の失敗
 
@@ -54,7 +56,7 @@ assertion `left == right` failed
 - repo health の `size.responsibility-growth`（`dispatch_one` 1011 行・`run_extras` 415 行・dispatcher module の 32191 行が base の値）を増やさないため、
   warn を `lineage_fact` に置き、`run_extras` は子の要約を受けた lineage に直接 push する形にし、`dispatch_one` の冒頭の注釈を doc に移した。
 
-## 直した後（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+## 直した後（dispatch-skip-core の提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 - `cargo nextest run -p task-dispatch --lib -E 'test(dispatch_project_row_missing_)'` → exit 0、5 tests run: 5 passed
   （`dispatch_project_row_missing_skips_only_that_task`・`dispatch_project_row_missing_store_failure_fails_the_tick`・
   `dispatch_project_row_missing_admit_eligible_wins`・`dispatch_project_row_missing_admit_stops_before_disk_critical`・
@@ -125,7 +127,7 @@ a missing project row must not fail the side review launcher: Store(Invalid("pro
 - `sh scripts/dev/check-adr-numbers.sh` → ok、`sh scripts/dev/check-doc-links.sh` → ok
 - `grep -rn 'review_lineage' crates/` → 出力なし（1 本目の「None を Err に写す」暫定の code は残っていない）
 
-## 設計の判断（design_gate.rs）
+## 設計の判断（design_gate.rs、gate-paths）
 - 変えた条件は `start_side_review` の先頭の 1 つだけ: 「task の dir が無い」の let-else に「案件の行が無い（`task_lineage` が `None`）」を足した。
   どちらも run を起こさず何も書かずに `Ok(None)` を返す既存の扱いで、新しい型・状態・event の種類・分岐の種類は足していない。直す前も行の無い
   task の run は起きなかった（`Err` で返っていた）ので、run を起こさない境界は変わらない。変わったのは `Err` が `Ok(None)` になったことだけ。
@@ -140,8 +142,82 @@ a missing project row must not fail the side review launcher: Store(Invalid("pro
 - store の I/O の失敗（案件の行を読む SQL の失敗）は `task_lineage` の `?` で今までどおり `Err`（`dispatch_project_row_missing_store_failure_fails_the_tick`
   が admit の経路で確かめる。final review・side review も同じ関数の同じ `?`）。
 
+## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
+
+2 段（dispatch・gates）の統合の後の HEAD で、WorkUnit close-dispatch-skip が流した。code は変えていない。
+
+- 受け入れ条件 0: `grep -rq 'fn dispatch_project_row_missing_' crates/task-dispatch/src && cargo nextest run -p task-dispatch --lib -E 'test(dispatch_project_row_missing_)'`
+  → exit 0、8 tests run: 8 passed, 2001 skipped。通った 8 件:
+  - `dispatcher::tests::dispatch_project_row_missing::` の 5 件: `dispatch_project_row_missing_skips_only_that_task`（行の無い案件の task は ready のまま
+    run なし、同じ tick の普通の task は dispatch）・`dispatch_project_row_missing_store_failure_fails_the_tick`（store の失敗は tick の `Err`）・
+    `dispatch_project_row_missing_final_review_skips_before_target_sync`・`dispatch_project_row_missing_design_gate_waits_and_retries`・
+    `dispatch_project_row_missing_parent_evaluation_counts_no_attempt`
+  - `dispatch_admission::tests::` の 3 件: `dispatch_project_row_missing_admit_eligible_wins`・`dispatch_project_row_missing_admit_stops_before_disk_critical`・
+    `dispatch_project_row_missing_admit_second_unit_also_asks`
+- 受け入れ条件 1: `grep -qE '^## 付記.*2026-12-05' agent-docs/adr/2026-11-21-strategy-evidence-contract.md && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/check-doc-links.sh`
+  → exit 0（付記は 291 行目の「## 付記（2026-12-05、D5.3 の task 単位の扱い）」、`check-adr-numbers: ok (488 files)`、`check-doc-links: ok`）
+- 受け入れ条件 2:
+  - `cargo fmt --all -- --check` → exit 0
+  - `cargo clippy --workspace -- -D warnings` → exit 0
+  - `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（基準を `git merge-base HEAD main` にするため `CELERIS_WU_BASE` を外した。対象は
+    celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）→ exit 0、`repo-health: verdict=pass exit=0 ... fail_grade=0 new=0 worsened=0`、
+    `4046 tests run: 4046 passed (9 slow), 11 skipped`、壁時計 12 分 53 秒
+
+## 行数の差分
+
+`git diff --numstat $(git merge-base HEAD main) -- crates/` を、試験の file（`dispatcher/tests/` と `tests.rs`）とそれ以外に分けた。
+
+| 区分 | 追加 | 削除 | 純増 |
+|---|---:|---:|---:|
+| production（試験の file 以外。6 file） | 127 | 79 | +48 |
+| 試験（`dispatcher/tests/` 10 file と `dispatch_admission/tests.rs`） | 457 | 34 | +423 |
+
+production の +48 のうち、注釈（`//`・`///` の行）が +51 −17 = +34、code が +76 −62 = +14。file ごとの増えた理由:
+- `dispatch_admission.rs` +19 −3: admit の案件の行の gate（`AdmissionInput.project_row` の欄、`AdmissionFact::ProjectRow`・`AdmissionStop::ProjectRowMissing`
+  の variant、`capacity_and_host` の判定 3 行）と、module の doc の順の一覧・飛ばさない gate の一覧。
+- `prompt_ancestors.rs` +51 −35: `Err` を返す `project_request` と `lineage` を消し、`chain_project`・`task_lineage`（行が無ければ warn して `Ok(None)`）・
+  `lineage_fact`（admit の fact）を置いた。`chain_lineage` は `Option` を返す。
+- `review_spawn.rs` +24 −17: `spawn_review` が reviewer を選ぶ前に `task_lineage` を組み、`None` なら見送る。`review_human_inputs` は組んだ値を受けて読み直さない。
+  doc 6 行。`review_human_inputs` と `review_policy_violations` の 2 つの分岐を 1 つの `match` にした。
+- `dispatch_run.rs` +15 −10: fact の集め方、止め方の arm、起動の前の let-else に lineage、`run_extras` に lineage を渡す。冒頭の注釈を doc に移した。
+- `design_gate.rs` +9 −6: `start_side_review` の let-else に lineage を足し、後ろの読み出しを消した。doc に「案件の行が無い」を足した。
+- `run_context.rs` +9 −8: `run_extras` は lineage を受けて子の要約を直接 push し、祖先と案件を読み直さない。doc 4 行。
+
+試験の +423 の内訳: 新しい `dispatch_project_row_missing.rs` が +289（tick・final review・設計 review・親の途中評価・store の失敗の 5 件）、
+`dispatch_admission/tests.rs` が +71 −1（admit の 3 件と既存の順の試験 2 件の一覧に `ProjectRow`）、`tests/mod.rs` が +24（`run_extras_reading_lineage`
+と module の宣言）。残りの 8 file の +73 −33 は `run_extras`・`review_human_inputs` の引数の変更に合わせた呼び出しの置き換え（rustfmt の折り返しで
+行が増えた）と、`prompt_project_request.rs` の注釈の経路名。
+
+重複は足していない:
+- 案件の行の読み取り（`Project.request` の lineage）は `prompt_ancestors.rs` の `chain_lineage` の 1 か所。`run_extras` と `review_human_inputs` の
+  読み直しは消した。`task-dispatch` の他の `project_get`（`project_wake.rs`・`cos_context/discussion_files.rs`・`run_context.rs` の 2 か所）は案件の
+  題名などを読む既存の code で、この変更では触れていない。
+- worker・planner・WU の run を起こすかの判断は admit（`dispatch_admission.rs` の `AdmissionStop::ProjectRowMissing`）の 1 か所。admit を通らない
+  review の起動口（`spawn_review`・`start_side_review`）は同じ `task_lineage` の `None` を見て見送るだけで、「案件を持つのに行が無い」の規則は
+  `chain_lineage` の 1 か所にある。1 本目の暫定の `review_lineage` は消した（`grep -rn 'review_lineage' crates/` は出力なし）。
+- 新しい型・状態・event の種類・表・config の欄は足していない（足したのは既存の enum の variant 2 つと `AdmissionInput` の欄 1 つ）。
+
+## commit（件名）
+- `dispatch-skip-core: 行の無い案件を指す task だけを admit の案件の行の gate で見送り、tick 全体を Err にしない`
+- `dispatch-skip-core: 進捗に直す前の失敗と直した後の検査の結果を書く`
+- `dispatch-skip-core: ADR の付記の関数名と warn の位置を実装に合わせる`
+- `integrate wu/dispatch-skip-core (phase dispatch)`
+- `gate-paths: final review・設計 review・親の途中評価の起動口でも行の無い案件の task だけを見送り、review_lineage を消す`
+- `gate-paths: dispatch_one・spawn_review・dispatcher module の行を base 以下に戻す（admit の fact は lineage_fact のまま、reviewer の選択と lineage を 1 つの分岐に、side review は dir と lineage を 1 つの let-else に）`
+- `gate-paths: 進捗に final review・設計 review・親の途中評価の経路の直す前と直した後、design_gate.rs の設計の判断を書き、ADR の付記を足す`
+- `gate-paths: 進捗に提出時の HEAD の検査の結果を書く`
+- `integrate wu/gate-paths (phase gates)`
+- `close-dispatch-skip: 統合後の HEAD の検査の結果と行数の差分を進捗に書き、status を done にする`
+
+## 本番への移行
+- 本番の config の変更は無い（config の欄を足していない・消していない）。controller の mode も変えない。
+- release は人が `scripts/selfdeploy/` の手順（`release.sh`・`verify.sh` で検証し、GUI の「リリース」画面から昇格）で行う。この task は release を作らない。
+
 ## 未解決
 - 親の途中評価の tick の段の試験は起動口の直接の呼び出しまで。案件の行の無い root を `project_controller_active` の案件に置いて `launch_all` を
   回す試験は置いていない（controller の snapshot は案件の行を読むので、行の無い root を判断に載せる fixture が要る）。
+- 見送りの記録は `tracing::warn!` だけで、TickReport の欄・event には出ない（新しい欄・event の種類を足さない方針のため）。行の無い task が残ると
+  毎 tick warn が出る。
 
 ## 提案
+無し。

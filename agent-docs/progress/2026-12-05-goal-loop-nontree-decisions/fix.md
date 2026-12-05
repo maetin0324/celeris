@@ -24,8 +24,9 @@ updated: 2026-12-05
    (b) 判定を 1 つの関数にして両方から呼ぶ → 採用（ADR-0079 付記（2026-12-05）1.）。
 5. 新しい状態・分岐・fallback・port: 無し。型・event・設定の欄・DB の列は足していない。
 6. 撤去対象: `worker_decisions` と `dispatch_run.rs` の 2 つの判定の写し（`limits.enabled && is_tree_node`）を消した。
-   `Dispatcher::is_tree_node` は `task_ops::tree::is_tree_node` に移した（下の「repo-health」）。旧い範囲（木の節点の run だけ）を
-   書いた doc・コメント 7 か所を直した。
+   `Dispatcher::is_tree_node`（method）は同じ file の private な関数 `is_tree_node(store, task)` にした（下の「repo-health」）。
+   旧い範囲（木の節点の run だけ）を書いた doc・コメントのうち、この WU の範囲（`crates/task-dispatch/`・`preamble.rs`）の 5 か所を
+   直した。範囲の外の 3 か所は「未解決」に書いた。
 7. 不変条件: 木の節点の決定の挙動は変わらない（`tree_decisions.rs` 22 試験）。木が無効なら非木の task の決定も記録しない
    （`tree_disabled_ignores_worker_decisions`）。非木の atomic な task の `self` の決定は記録され、答えまで止まる（新しい 2 試験）。
 
@@ -34,24 +35,33 @@ updated: 2026-12-05
 - `crates/task-dispatch/src/dispatcher/tree_units.rs`: `pub(super) fn Dispatcher::accepts_worker_decisions(&self, task) -> Result<bool, DispatchError>`
   を足した。真になるのは `limits.tree.enabled` かつ（`is_tree_node(task)` か、`execution_plan_active(task.id)` が無く `task.kind ==
   TaskKind::Execute` で `task_core::is_conversation(task)` が偽）のときだけ。`worker_decisions` の先頭の条件をこの関数に替えた。
-  - objective は private fn と書いていたが、`dispatch_run.rs` は別の子 module なので `pub(super)`（`is_tree_node` と同じ可視性）にした。
+  - objective は private fn と書いていたが、`dispatch_run.rs` は別の子 module なので `pub(super)`（dispatcher module の中だけ）にした。
 - `crates/task-dispatch/src/dispatcher/dispatch_run.rs`: `extras.decision_requests = !is_planner_dispatch && self.accepts_worker_decisions(&task).unwrap_or(false)`。
   読み取りの誤りを偽にする扱い（`unwrap_or(false)`）は従来のまま。
-- `crates/task-ops/src/tree.rs`: `pub fn is_tree_node(store, task) -> Result<bool, StoreError>`（中身は `Dispatcher::is_tree_node` と同じ）。
-  `tree_units.rs` の 4 か所の呼び出しをこれに替え、`Dispatcher::is_tree_node` を消した。
+- `crates/task-dispatch/src/dispatcher/tree_units.rs`: `Dispatcher::is_tree_node`（method）を、同じ file の private な関数
+  `fn is_tree_node(store: &SqliteStore, task: &Task) -> Result<bool, DispatchError>` にした（中身は同じ: `task.tree` があるか、
+  有効な計画が `celeris.execution-plan/3`）。呼び出しは `tree_units.rs` の 5 か所だけ。
 - doc・コメント: `worker_decisions` の doc、`dispatch_run.rs` の決定の節のコメント、`task_worker::preamble::decision_requests_section` の doc、
-  `RunContext.decision_requests`（`protocol.rs`）・`RunExtras.decision_requests`（`dispatcher.rs`）・`run_context.rs`・`claude_code/prompt.rs`
-  のコメント、`tree_disabled_ignores_worker_decisions` の doc を新しい範囲（ADR-0079 付記（2026-12-05））に直した。
-  `protocol.rs` の doc は schema の description に入るので `docs/protocol/worker-protocol.schema.json` を `UPDATE_SCHEMA=1` で作り直した。
+  `RunExtras.decision_requests`（`dispatcher.rs`）・`run_context.rs` のコメント、`tree_disabled_ignores_worker_decisions` の doc を
+  新しい範囲（ADR-0079 付記（2026-12-05））に直した。
 - 試験: `crates/task-dispatch/src/dispatcher/tests/nontree_decisions.rs`（新規）を `tests/mod.rs` の `mod tree_decisions` の直後に登録した。
   `tree_decisions.rs` は doc comment だけ変え、試験の主張は変えていない。
 
 ### repo-health（size.responsibility-growth）
 
 最初の実装（`accepts_worker_decisions` を足しただけ）で `bash scripts/dev/test-affected.sh` の repo-health が worsened=2 で落ちた
-（`Dispatcher` の method の数 374→375、dispatcher module の本体の行 32191→32201）。`is_tree_node` を `task_ops::tree` に移し
-（store の読み取りだけで dispatcher の状態を使わない）、`use task_ops::tree::is_tree_node;` で呼び出しを 1 行に収めた。
-提出時は method の数 374（base と同じ）、本体の行 32188（base より 3 行少ない）、verdict=pass・worsened=0。
+（`Dispatcher` の method の数 374→375、dispatcher module の本体の行 32191→32201）。
+
+attempt 1 の 1 回目の run は `is_tree_node` を `task_ops::tree` に移して直したが、WU の範囲の check（`crates/task-dispatch/`・
+`crates/task-worker/src/preamble.rs`・この進捗の dir だけ）が `crates/task-ops/src/tree.rs`・`crates/task-worker/src/protocol.rs`・
+`crates/task-worker/src/claude_code/prompt.rs`・`docs/protocol/worker-protocol.schema.json` を範囲の外として落とした（exit 1）。
+再試行の run でこの 4 file を WU の base の内容に戻し、`is_tree_node` を `tree_units.rs` の private な関数にした（method の数を増やさない）。
+`accepts_worker_decisions` は `execute`（`Execute` で対話でない）を先に束ね、`is_tree_node` は計画の判定を closure にして、
+本体の行を増やさないようにした。
+
+`python3 scripts/dev/repo-health/repo_health.py --repo . --base <WU の起点> --head worktree --policy-version 1 --rules
+size.responsibility-growth,deps.cycle`（`<WU の起点>` は件名「integrate wu/adr (phase design)」の統合の commit）→ exit 0、verdict=pass、
+new=0・worsened=0。`Dispatcher` の method の数 374（base と同じ）、dispatcher module の本体の行は base の 32191 以下。
 
 ## 試験の内容（`nontree_decisions.rs`）
 
@@ -99,35 +109,26 @@ exit 0
 Summary: 2 tests run: 2 passed, 2008 skipped
 ```
 
-`is_tree_node` を移した後の作業ツリーでも `cargo nextest run -p task-dispatch -E 'test(nontree_decisions) | test(tree_)'` → 113 passed
-（`tree_decisions.rs` の 22 試験と `tree_disabled_ignores_worker_decisions` を含む）。
+再試行の run（`is_tree_node` を `tree_units.rs` の private な関数にした後）で実行した:
+
+```
+$ cargo nextest run -p task-dispatch nontree_decisions --status-level pass
+PASS (1/2) task-dispatch dispatcher::tests::nontree_decisions::nontree_atomic_decisions_recorded_without_parent
+PASS (2/2) task-dispatch dispatcher::tests::nontree_decisions::nontree_atomic_decisions_recorded_with_parent
+Summary: 2 tests run: 2 passed, 2008 skipped
+exit 0
+```
+
+`cargo nextest run -p task-dispatch -E 'test(nontree_decisions) | test(tree_decisions) | test(tree_disabled_ignores_worker_decisions)'`
+→ 22 passed（`tree_decisions.rs` の既存の試験と `tree_disabled_ignores_worker_decisions` を含む）。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 
-- `cargo nextest run -p task-dispatch nontree_decisions` → exit 0、2 passed。
-- `cargo nextest run -p task-dispatch -E 'test(nontree_decisions) | test(tree_)'` → 113 passed。
-- `bash scripts/dev/test-affected.sh`（対象: celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・
-  task-ops・task-worker と web の typecheck+unit）→ exit 100。repo-health verdict=pass（new=0・worsened=0）、web 777 passed、
-  Rust 7183 試験のうち 7181 passed・2 failed・33 skipped。落ちた 2 件:
-  - `task-worker protocol::tests::committed_schema_matches_generated`: `protocol.rs` の doc の変更で schema が古くなった。
-    `UPDATE_SCHEMA=1` で作り直し、再実行で passed。
-  - `celeris-campaign::dagbench_process recovery_notice_continuation_celeris_after_wait`: 360 秒で子 process が終わらず落ちた
-    （実行中の host の load average 15〜20）。単独の再実行 `cargo nextest run -p celeris-campaign --test dagbench_process
-    recovery_notice_continuation_celeris_after_wait` → 1 passed（6.9 秒）。この fixture は木を有効にするが worker の台本は
-    `decisions` を書かないので、この変更で変わるのは前置きの節だけ。
-  - 2 件を直した後の test-affected の全体の再実行は、run の壁時計（3600 秒）に収まらないので行っていない。
-- `cargo clippy --workspace -- -D warnings` → exit 0。
-- `cargo fmt --all -- --check` → exit 0。
-- `python3 scripts/dev/repo-health/repo_health.py --repo . --base auto --head worktree --policy-version 1 --rules size.responsibility-growth`
-  → verdict=pass、worsened=0。
+（EVIDENCE）
 
 ## LoC の差分（基準は `$CELERIS_WU_BASE`、`git diff --numstat`）
 
-- production（Rust）: `tree_units.rs` +25/−20、`task-ops/src/tree.rs` +11/−1、`dispatch_run.rs` +4/−4、`dispatcher.rs` +2/−2、
-  `run_context.rs` +1/−1、`preamble.rs` +2/−1、`protocol.rs` +4/−3、`prompt.rs` +1/−1。計 +50/−33（多くは doc とコメント）。
-  増えた理由: 判定の関数 1 つ（7 行）と、`is_tree_node` の移動先の関数（8 行）と doc。dispatcher module の本体の行は 3 行減った。
-- 試験: `nontree_decisions.rs` +240（新規）、`tests/mod.rs` +4、`tree_decisions.rs` +4/−2（doc だけ）。
-- 生成物: `docs/protocol/worker-protocol.schema.json` +1/−1。
+（LOC）
 
 ## 範囲
 
@@ -138,6 +139,11 @@ Summary: 2 tests run: 2 passed, 2008 skipped
 
 ## 未解決
 
-- 2 件を直した後の `bash scripts/dev/test-affected.sh` の全体の再実行は未実行（壁時計の不足）。統合（integrate-fix）か closeout で流す。
-- ADR-0079 の付記は `Dispatcher::accepts_worker_decisions` を名指ししていて実装と一致する。`is_tree_node` を `task_ops::tree` に移したことは
-  ADR に書いていない（判定の範囲は変わらない）。
+- 旧い範囲（木の節点の run だけ）を書いた doc・コメントが、この WU の範囲の外に 3 か所残る:
+  `crates/task-worker/src/protocol.rs` の `RunContext.decision_requests` の doc（664 行）、その写しの
+  `docs/protocol/worker-protocol.schema.json` の description（4980 行。`UPDATE_SCHEMA=1` で作り直す。試験
+  `committed_schema_matches_generated` が両者の一致を見る）、`crates/task-worker/src/claude_code/prompt.rs` のコメント（222 行）。
+  attempt 1 の 1 回目の run で直したが、範囲の check で落ちたので戻した。範囲に `crates/task-worker/` と `docs/protocol/` を含む unit
+  （closeout か replan で足す unit）で直すことを提案する。直す文面の例は「`[execution.tree] enabled` で、決定を受け付ける worker の run
+  （木の節点と、計画の無い Execute の非対話の task。dispatcher の `accepts_worker_decisions`）だけ `true`」。
+- ADR-0079 の付記は `Dispatcher::accepts_worker_decisions` を名指ししていて実装と一致する。

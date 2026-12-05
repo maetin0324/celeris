@@ -1,12 +1,15 @@
 ---
 title: "goal-loop 2 r1-answer: R1 の問いに人が答えたら待ちを解き、同じ問いを繰り返さない。R1 の条件を ADR に付記する"
 tasks: [01M929K53MDY503P2V924EMPS1]
-status: running
+status: done
 updated: 2026-12-05
+completed: 2026-12-05
 ---
 # goal-loop 2 r1-answer: R1 の問いに人が答えたら待ちを解き、同じ問いを繰り返さない。R1 の条件を ADR に付記する
 
 親 01M9297Q5X48W0KRTP7Q02MFMS の子 2「既知の不具合の修復」の対象 (a)・(d) と (e) の R1 の Python の扱い。
+
+完了日: 2026-12-05
 
 ## 結論
 
@@ -102,11 +105,39 @@ commit（件名）:
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（検査の後に書く）
+- 受け入れ 0: `corepack pnpm@12.6.0 -C control-ts typecheck && corepack pnpm@12.6.0 -C control-ts test` → exit 0
+  （vitest `Test Files 6 passed (6)`・`Tests 154 passed (154)`、scripts の node --test も通過）
+- 受け入れ 1: `corepack pnpm@12.6.0 -C control-ts compare project_controller` → exit 0（`project_controller: 15/15 matched`）。golden は変えていない
+- 受け入れ 2: `grep -q 'project_controller_r1_stall_answer_' control-ts/src/domains/project_controller.test.ts` → exit 0
+- 受け入れ 3: `grep -qE '^## 付記.*2026-12-05' agent-docs/adr/2026-11-27-r1-stall-shadow.md && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/check-doc-links.sh`
+  → exit 0（`check-adr-numbers: ok (488 files)`・`check-doc-links: ok`）
+- 受け入れ 4:
+  - `cargo fmt --all -- --check` → exit 0
+  - `cargo clippy --workspace -- -D warnings` → exit 0
+  - `bash scripts/dev/test-affected.sh` → exit 0（対象 celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch と
+    control-ts。nextest `4119 tests run: 4119 passed (9 slow), 11 skipped`、bundle を読む試験の SKIP 0 件、repo-health
+    `verdict=pass new=0 worsened=0`、control-ts の typecheck・test・ts-verify --grade 通過）
+- `sh scripts/dev/progress-index.sh --check` → exit 0
+- `bash scripts/dev/check-health.sh` → exit 0（`verdict pass`、findings の new 0・worsened 0。deps.cycle の新しい組なし）
 
 ## LoC と重複（基準は git merge-base HEAD main。起票時の main の head と同じ）
 
-（検査の後に書く）
+測定: base の commit から `git show <base>:scripts/dev/source-size-report.py`・`…/source-size-report.toml` を取り出し、
+`--exclusive-classes --rev <base|HEAD> --format json` で両方を数えた。
+
+| 区分 | base → HEAD の差 |
+|---|---|
+| production（全言語） | +75 |
+| production Rust | +66 |
+| production TypeScript | +9 |
+| 試験（external_test） | +183（Rust +97・TypeScript +86） |
+| own_total_with_tests | +258 |
+| docs（ADR の付記・この進捗） | +178 |
+
+- 増えた理由（production）: Rust の `decision_history`（窓＋窓より古い答え、progress_epoch の写し）と `answer_decision`（再開の行の読み方）、
+  定数 2 個の移動（`project_resume.rs` −3 行・`project_controller.rs` +6 行）。TS は規則 1c の答えの判定と型の説明。
+- 重複: 増やしていない。再開の規則名と schema は書く側と読む側で 1 つの定数を使う（移す前は書く側だけにあった）。答えの判定の正本は
+  既存の再開の行で、TS は snapshot だけを読み、数え直さない。repo health の重複の規則も new 0。
 
 ## 未解決
 
@@ -114,8 +145,8 @@ commit（件名）:
   `resume` の行を書いていない（task-core を変えると test-affected の範囲が workspace のほぼ全部に広がるので、この task では触らなかった）。
   説明は TS の `SnapshotDecision.kind` と Rust の `ANSWER_DECISION_KIND`・`decision_history` の doc にある。次に task-core のその file を
   変える task で 1 行足す。
-- ほかの問いの key（`no_progress:`・`root_failed:`・`attempts_exhausted:` など）も、人が答えた後に TS の `escalateOnce` が同じ key の
-  escalate の行を見て待ちを返す。R1 と同じ形の待ちが残るかは、この task の範囲外で確かめていない（未確認）。
+- ほかの問いの key（`no_progress:`・`root_failed:`・`attempts_exhausted:` など）も、コードを読んだ範囲では、人が答えた後に TS の
+  `escalateOnce` が同じ key の escalate の行を見て待ちを返す。R1 と同じ形の待ちが実際に残るかは、この task の範囲外で試験していない（未確認）。
 
 ## 提案
 

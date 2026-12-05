@@ -2,12 +2,19 @@
 """driver.collect_usage の単体試験（ADR 2026-11-05-phase3-p0f-usage-counting）。一時 SQLite だけを使う。
 
     python3 -I scripts/dev/long-horizon-pilot/test_driver_usage.py -v
+
+DaemonDelegation: Trial の start・stop・api・deploy_ts は pilot_daemon.py（parent-eval-blind の driver と共有）を呼ぶだけで、
+この driver の値（--release pilot・人と operator の token の file・既定の token は人・log の接頭辞 pilot・updated_by
+human:pilot・操作の記録 deploy_ts）を渡す。手順そのものは test_pilot_daemon.py が見る。既存の試験は start 等を呼ばないので、
+helper に移したときに driver の値が入れ替わっても検出できなかった。
 """
 import json
 import pathlib
 import sqlite3
 import sys
+import types
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -197,6 +204,51 @@ class CosSkills(unittest.TestCase):
         c.execute("INSERT INTO chat_runs (thread_id, started_at, usage_json, state, reason) VALUES "
                   "('H2','2026-01-01T00:00:05Z',NULL,'failed','x')")
         self.assertEqual(driver.cos_run_failures(c, PID), {"CoS skills unavailable: cos-operator": 1})
+
+
+
+class DaemonDelegation(unittest.TestCase):
+    def trial(self):
+        t = driver.Trial.__new__(driver.Trial)
+        t.a = types.SimpleNamespace(celeris="/x/celeris", script_deploy="/x/script-deploy", bundle="/x/dist")
+        t.home = pathlib.Path("/x/home")
+        t.db = t.home / "celeris.sqlite3"
+        t.base = "http://127.0.0.1:1"
+        t.human_token, t.operator_token = "human-tok", "op-tok"
+        t.human_token_file, t.operator_token_file = pathlib.Path("/s/human.token"), pathlib.Path("/s/operator.token")
+        t.proc, t.ops, t.t0 = None, [], None
+        return t
+
+    def test_start_and_stop_pass_the_pilot_release_and_both_tokens(self):
+        t = self.trial()
+        with mock.patch.object(driver.pilot_daemon, "start", return_value="PROC") as start, \
+                mock.patch.object(driver.pilot_daemon, "stop") as stop:
+            t.start()
+            self.assertEqual(t.proc, "PROC")
+            start.assert_called_once_with("/x/celeris", t.home, "pilot",
+                                          [(t.human_token_file, "human-tok"), (t.operator_token_file, "op-tok")],
+                                          t.api, driver.die)
+            t.stop()
+            stop.assert_called_once_with("PROC")
+            self.assertIsNone(t.proc)
+
+    def test_api_uses_the_human_token_unless_given_and_the_pilot_prefix(self):
+        t = self.trial()
+        with mock.patch.object(driver.pilot_daemon, "api", return_value={"ok": 1}) as api:
+            self.assertEqual(t.api("GET", "/p"), {"ok": 1})
+            t.api("POST", "/q", {"b": 1}, token="op-tok")
+        self.assertEqual(api.call_args_list, [
+            mock.call("http://127.0.0.1:1", "human-tok", "GET", "/p", None, log="pilot"),
+            mock.call("http://127.0.0.1:1", "op-tok", "POST", "/q", {"b": 1}, log="pilot")])
+
+    def test_deploy_ts_passes_human_pilot_and_records_the_op(self):
+        t = self.trial()
+        with mock.patch.object(driver.pilot_daemon, "deploy_ts", return_value="SHA") as deploy:
+            t.deploy_ts()
+        deploy.assert_called_once_with("/x/script-deploy", "/x/dist", t.home / "state", t.db, "human:pilot",
+                                       t.api, t.stop, driver.die)
+        self.assertEqual([(o["step"], o["bundle_sha256"], o["mode_seed"]) for o in t.ops],
+                         [("deploy_ts", "SHA", "synthetic: temp DB only")])
 
 
 if __name__ == "__main__":

@@ -383,9 +383,11 @@ fi
 # daemon も cargo も使わない（実 daemon の経路は scripts/dev/test-long-horizon-pilot.sh）。
 if grep -q -E '^scripts/dev/long-horizon-pilot/' "$changed"; then
   echo "test-affected: long-horizon-pilot の単体試験を走らせる（理由: pilot の driver・判定の変更）" >&2
-  for t in test_driver_usage.py test_pilot_gate.py test_pilot_effect.py; do
+  for t in test_driver_usage.py test_pilot_gate.py test_pilot_effect.py test_pilot_daemon.py; do
     python3 -I -W ignore::ResourceWarning "scripts/dev/long-horizon-pilot/$t"
   done
+  # 対照 pilot の driver も一時 daemon の helper（long-horizon-pilot/pilot_daemon.py）を使う。
+  python3 -I scripts/dev/parent-eval-blind/test_driver.py
   ran=1
 fi
 

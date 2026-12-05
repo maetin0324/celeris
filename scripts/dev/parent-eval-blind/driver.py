@@ -22,26 +22,31 @@ LLM を呼ぶかは harness の設定だけで決まる。
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import secrets
 import shutil
-import signal
 import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import pilot_runs  # noqa: E402
 import research  # noqa: E402
+
+# 一時 daemon の起動・停止・API・deploy_ts は long-horizon-pilot の driver と共有の helper。path で import して使い、写さない
+# （両方の dir に driver.py があるので、long-horizon-pilot の dir を sys.path に足さない）。
+_spec = importlib.util.spec_from_file_location(
+    "pilot_daemon", pathlib.Path(__file__).resolve().parent.parent / "long-horizon-pilot" / "pilot_daemon.py")
+pilot_daemon = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pilot_daemon)
 
 SLICE_FILES = ("goal.md", "reports.json", "slice.json")
 ARMS = ("a", "b", "c")
@@ -280,16 +285,12 @@ class Point:
             body["research"] = self.research_slice()[1]
         spec.write_text(json.dumps(body, ensure_ascii=False))
         r = subprocess.run([self.a.seed_bin, "--ignored", "--exact", "parent_checkpoint_blind_seed", "--nocapture"],
-                           env={**self.clean_env(), "PARENT_EVAL_BLIND_SEED": str(spec)}, capture_output=True, text=True)
+                           env={**pilot_daemon.clean_env(), "PARENT_EVAL_BLIND_SEED": str(spec)}, capture_output=True, text=True)
         if r.returncode != 0:
             die(f"seed failed: {r.stdout[-2000:]} {r.stderr[-2000:]}")
         self.seeded = json.loads(out.read_text())
 
     # ---- daemon ----
-    def clean_env(self):
-        return {k: v for k, v in os.environ.items() if not k.startswith("CELERIS_") and k not in
-                ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID")}
-
     def write_config(self):
         if self.a.harness == "stub":
             harness = STUB_HARNESS.format(cmd=json.dumps(["python3", "-I", str(pathlib.Path(self.a.stub).resolve())]))
@@ -347,65 +348,19 @@ max_evaluation_attempts = 1
         return f"children_per_checkpoint = {n}"
 
     def start(self):
-        fd = os.open(self.token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(self.token + "\n")
-        try:
-            log = open(self.home / "daemon.log", "ab")
-            self.proc = subprocess.Popen(
-                [self.a.celeris, "--config", str(self.home / "config.toml"), "--log-format", "text", "--release", "blind"],
-                stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=self.clean_env(), cwd=self.home)
-            for _ in range(600):
-                if self.proc.poll() is not None:
-                    print((self.home / "daemon.log").read_text()[-3000:], file=sys.stderr)
-                    die("the daemon exited")
-                try:
-                    self.api("GET", "/api/v1/script/domains")
-                    return
-                except (urllib.error.URLError, ConnectionError):
-                    time.sleep(0.2)
-            die("the daemon API did not answer in 120 s")
-        finally:
-            self.token_file.unlink(missing_ok=True)
+        self.proc = pilot_daemon.start(self.a.celeris, self.home, "blind", [(self.token_file, self.token)], self.api, die)
 
     def stop(self):
-        if self.proc is not None and self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGTERM)
-            try:
-                self.proc.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait()
+        pilot_daemon.stop(self.proc)
         self.proc = None
 
     def api(self, method, path, body=None):
-        req = urllib.request.Request(self.base + path, method=method,
-                                     data=None if body is None else json.dumps(body).encode(),
-                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = r.read()
-        except urllib.error.HTTPError as e:
-            print(f"blind: HTTP {e.code} {method} {path}: {e.read().decode(errors='replace')[:600]}", file=sys.stderr)
-            raise
-        return json.loads(data) if data else None
+        return pilot_daemon.api(self.base, self.token, method, path, body, log="blind")
 
     def deploy_ts(self):
-        """本物の bundle を配備し、一時 DB の領域 project_controller を ts にする（long-horizon-pilot の driver と同じ手順。一時 DB だけ）。"""
-        sha = subprocess.run([self.a.script_deploy, "--dist", self.a.bundle, "--state-dir", str(self.home / "state")],
-                             check=True, capture_output=True, text=True).stdout.strip()
-        self.api("POST", "/api/v1/script/generations", {"bundle_sha256": sha})
-        self.stop()
-        conn = sqlite3.connect(self.db)
-        gen = conn.execute("SELECT id FROM script_generations WHERE bundle_sha256 = ?", (sha,)).fetchone()[0]
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        conn.execute("UPDATE script_domain_modes SET mode='ts', generation_id=?, version=version+1, updated_at=?, "
-                     "updated_by='human:blind' WHERE domain='project_controller'", (gen, now))
-        if conn.total_changes != 1:
-            die("script_domain_modes has no project_controller row")
-        conn.execute("UPDATE script_generations SET state='active' WHERE id=?", (gen,))
-        conn.commit()
-        conn.close()
+        """本物の bundle を配備し、一時 DB の領域 project_controller を ts にする（pilot_daemon.deploy_ts。一時 DB だけ）。"""
+        pilot_daemon.deploy_ts(self.a.script_deploy, self.a.bundle, self.home / "state", self.db, "human:blind",
+                               self.api, self.stop, die)
 
     def root_events(self):
         conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
@@ -532,7 +487,7 @@ max_evaluation_attempts = 1
         spec = self.home / "render-spec.json"
         spec.write_text(json.dumps({"request": str(run_dir / "request.json"), "out": str(inp / "prompt.md")}))
         r = subprocess.run([self.a.seed_bin, "--ignored", "--exact", "parent_checkpoint_blind_render", "--nocapture"],
-                           env={**self.clean_env(), "PARENT_EVAL_BLIND_RENDER": str(spec)}, capture_output=True, text=True)
+                           env={**pilot_daemon.clean_env(), "PARENT_EVAL_BLIND_RENDER": str(spec)}, capture_output=True, text=True)
         if r.returncode != 0:
             die(f"render failed: {r.stdout[-2000:]} {r.stderr[-2000:]}")
         return "rendered"

@@ -16,6 +16,10 @@ daemon も cargo も LLM も使わない。引数と承認の検査は cargo の
   ごとに判定を書く。
 - 既にある <out>/<case>/<point>/<arm>/ と段の終わっていない <out>/<case>/strategy-v1/ を sh も driver も消さず上書きしない
   （exit 1）。段の終わった strategy-v1/ は同じ <out> の方式 c が流し直さずに使う。
+- Point の start・stop・api・deploy_ts は long-horizon-pilot/pilot_daemon.py（長時間 pilot の driver と共有）を呼ぶだけで、
+  この driver の値（--release blind・人の token の file 1 つ・log の接頭辞 blind・updated_by human:blind）を渡す。手順そのものは
+  long-horizon-pilot/test_pilot_daemon.py が見る。既存の試験は start 等を呼ばないので、helper に移したときに driver の値が
+  入れ替わっても検出できなかった。
 既存の試験で検出できない理由: driver と sh には試験が無く、子 6 の形（時点 E-mid・D-done、方式の名 parent-eval-blind 固定、
 出力 <out>/<point>/evaluation.json）のままでは、方式 a・b・c の引数・承認の arms・出力の形を誰も確かめなかった。stub の申告は、
 申告の行を出す stub の試験（前の test_worker_writes_and_declares_...）がむしろ要求していた。sh は同じ方式の dir を rm -rf して
@@ -27,7 +31,9 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 SH = HERE.parent / "parent-eval-blind.sh"
@@ -273,6 +279,41 @@ class Stub(unittest.TestCase):
             self.run_stub(work, "", {"criteria": [], "parent_checkpoint": {"x": 1}})
             out = json.loads((work / "artifacts/review.json").read_text())
             self.assertEqual(out["parent_evaluation"]["schema"], "celeris.parent-evaluation/1")
+
+
+
+class DaemonDelegation(unittest.TestCase):
+    def point(self):
+        pt = driver.Point.__new__(driver.Point)
+        pt.a = types.SimpleNamespace(celeris="/x/celeris", script_deploy="/x/script-deploy", bundle="/x/dist")
+        pt.home = pathlib.Path("/x/home")
+        pt.db = pt.home / "celeris.sqlite3"
+        pt.base = "http://127.0.0.1:1"
+        pt.token, pt.token_file = "tok", pathlib.Path("/s/human.token")
+        pt.proc = None
+        return pt
+
+    def test_helper_is_the_long_horizon_pilot_file(self):
+        self.assertEqual(pathlib.Path(driver.pilot_daemon.__file__).resolve(),
+                         HERE.parent / "long-horizon-pilot" / "pilot_daemon.py")
+
+    def test_start_stop_api_and_deploy_ts_pass_the_blind_values(self):
+        pt = self.point()
+        with mock.patch.object(driver.pilot_daemon, "start", return_value="PROC") as start, \
+                mock.patch.object(driver.pilot_daemon, "stop") as stop, \
+                mock.patch.object(driver.pilot_daemon, "api", return_value={"ok": 1}) as api, \
+                mock.patch.object(driver.pilot_daemon, "deploy_ts", return_value="SHA") as deploy:
+            pt.start()
+            self.assertEqual(pt.proc, "PROC")
+            self.assertEqual(pt.api("PUT", "/p", {"b": 1}), {"ok": 1})
+            pt.deploy_ts()
+            pt.stop()
+        start.assert_called_once_with("/x/celeris", pt.home, "blind", [(pt.token_file, "tok")], pt.api, driver.die)
+        api.assert_called_once_with("http://127.0.0.1:1", "tok", "PUT", "/p", {"b": 1}, log="blind")
+        deploy.assert_called_once_with("/x/script-deploy", "/x/dist", pt.home / "state", pt.db, "human:blind",
+                                       pt.api, pt.stop, driver.die)
+        stop.assert_called_once_with("PROC")
+        self.assertIsNone(pt.proc)
 
 
 if __name__ == "__main__":

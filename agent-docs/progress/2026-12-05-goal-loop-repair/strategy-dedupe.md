@@ -48,7 +48,6 @@ updated: 2026-12-05
   - `crates/task-core/src/parent_checkpoint.rs`: `is_internal` の写しを消し `Reference::is_internal` を呼ぶ。
   - `crates/task-core/src/strategy/envelope/tests.rs`: `strategy_r10_approval_field_only_is_not_approval` と
     `strategy_r10_human_decision_record_approves` を足した（守る不変条件と既存の試験で足りない理由は試験の doc に書いた）。
-  - `agent-docs/adr/2026-11-22-external-llm-discussion-exchange.md`: D5.3 付記「人の承認の照合を 1 つに寄せる」を足した。
 
 ## 直す前と後の試験の出力
 直す前（試験だけを足し、production の code は base のまま）:
@@ -95,7 +94,7 @@ $ git grep -c ParentCheckpointCriterion -- crates web scripts docs   → 出力�
 - production（Rust）: +52 −81（純減 29 行）。`strategy/mod.rs` +30 −32、`envelope.rs` +8 −16、`strategy_gate.rs` +6 −10、
   `project_overview.rs` +6 −13、`parent_checkpoint.rs` +2 −10。
 - 試験: +60 −0（`strategy/envelope/tests.rs` の `strategy_r10_` 2 件。増えた理由: task が `strategy_r10_` の試験を求めたため）。
-- 文書: ADR の付記 +14。
+- 文書: ADR は変えていない（この WorkUnit の範囲の外。付記の文面は「提案」に書いた）。
 - 重複: `is_internal` の実装 3 → 1。人の承認の照合の実装 2（envelope・文書の検査）＋ 手書きの照合 2（strategy の門・案件の概要）→ 1。
   `ParentCheckpointCriterion` 0 → 0。
 
@@ -104,10 +103,32 @@ $ git grep -c ParentCheckpointCriterion -- crates web scripts docs   → 出力�
   test-ts-verify: 20 passed。repo_health_gate: all checks passed）
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
-- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` は上の 7 path だけ（他の WorkUnit の path は無い）
+- 範囲の check（計画の check と同じ command）→ exit 0。`sh "$CELERIS_WU_SCOPE_PATHS"` は上の 7 path（code 6・進捗 1）だけ
+
+## 差し戻しの対応（attempt 2）
+- 前回の run の後の範囲の check が `agent-docs/adr/2026-11-22-external-llm-discussion-exchange.md` を範囲外として落とした
+  （この WorkUnit の範囲は strategy・parent_checkpoint・discussion_exchange・project_overview・strategy_gate・task-api の試験・進捗）。
+- ADR の付記を取り消し（base と同じ内容に戻した）、同じ文面を下の「提案」に移した。code と試験は前回の commit から変えていない。
 
 ## 未解決
 - 無し。publish の署名の照合（`task_core::publish::signoff_state`）は key・問いの形・意味が違う（manifest の署名）ので寄せていない（規約 8）。
 
 ## 提案
-- 無し。
+- ADR 2026-11-22-external-llm-discussion-exchange の D5.3 の後に、次の付記を足す（この WorkUnit は ADR を変える範囲を持たないので、
+  統合か closeout で足す）。D5.3 の「子 5 の統合の後に、文書の検査が `human_approved` を呼ぶ形にそろえる」を実施した記録になる。
+
+  > #### D5.3 付記: 人の承認の照合を 1 つに寄せる（2026-12-05、goal-loop 子 2 の strategy-dedupe）
+  >
+  > - 上の提案は、`human_approved` を文書の検査から呼ぶ形ではなく、照合の本体を `task_core::strategy::human_approval(&DecisionRecord)` 1 つに
+  >   置く形で実施した。文書の検査は違反の理由を要り、`human_approved` は真偽しか返さないため。`human_approval` は D2.2 の 2〜5（問いが name と
+  >   sha256 を 1 回ずつ書く、key が問いの版の `strategy-approve-v<n>`、answered、最後の回答が `human:<名前>` の `approve`）を照らし、
+  >   問いの文書と承認した人を返す。満たさなければ理由を返す。
+  > - 呼ぶ側は、問いの文書が照らす相手と同じかだけを比べる: 文書の検査（`Input::human_approval`）は name・版・sha256、envelope の R10・R13
+  >   （`envelope::human_approved`）は `content_hash`、CoS の strategy の門（`task-api` の `human_approvals`）と案件の概要の承認済みの版
+  >   （`task-ops` の `strategy_series`）は `strategy_id`。照合の条件は変えていない（弱めていない）。
+  > - 最後の回答だけを見る `strategy::approving_human` は消した（`human_approval` の中に入れた）。ADR 2026-11-23-project-observability-publish の
+  >   O2 が呼ぶと書いた `approving_human` は、今は `human_approval` を指す。
+  > - envelope の `approval` の欄（自己申告）は今も R10 で拒否し、取り込み（`discussion_exchange::check_import`）は欄の名前で拒否する。試験は
+  >   `strategy_r10_approval_field_only_is_not_approval` と `strategy_r10_human_decision_record_approves`。
+- ADR 2026-11-23-project-observability-publish の 446 行目（O2 の照合は `task_core::strategy::approving_human` を呼ぶ）は、上の付記で
+  `human_approval` を指すと読み替える。同じ統合か closeout で ADR 側に付記を足すのがよい。

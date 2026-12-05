@@ -393,20 +393,6 @@ ChatGPT との議論で人が選んだ要約 …
 - 文書の検査（`strategy/mod.rs` の `Input::human_approval`）にも「最後の回答が `approve` で `human:` の主体」の照合がある。子 5 と並行するため
   `mod.rs` は変えず、envelope 側に `human_approved` を置いた。子 5 の統合の後に、文書の検査が `human_approved` を呼ぶ形にそろえる（envelope-fix の進捗の提案）。
 
-#### D5.3 付記: 人の承認の照合を 1 つに寄せる（2026-12-05、goal-loop 子 2 の strategy-dedupe）
-
-- 上の提案は、`human_approved` を文書の検査から呼ぶ形ではなく、照合の本体を `task_core::strategy::human_approval(&DecisionRecord)` 1 つに
-  置く形で実施した。文書の検査は違反の理由を要り、`human_approved` は真偽しか返さないため。`human_approval` は D2.2 の 2〜5（問いが name と
-  sha256 を 1 回ずつ書く、key が問いの版の `strategy-approve-v<n>`、answered、最後の回答が `human:<名前>` の `approve`）を照らし、
-  問いの文書と承認した人を返す。満たさなければ理由を返す。
-- 呼ぶ側は、問いの文書が照らす相手と同じかだけを比べる: 文書の検査（`Input::human_approval`）は name・版・sha256、envelope の R10・R13
-  （`envelope::human_approved`）は `content_hash`、CoS の strategy の門（`task-api` の `human_approvals`）と案件の概要の承認済みの版
-  （`task-ops` の `strategy_series`）は `strategy_id`。照合の条件は変えていない（弱めていない）。
-- 最後の回答だけを見る `strategy::approving_human` は消した（`human_approval` の中に入れた）。ADR 2026-11-23-project-observability-publish の
-  O2 が呼ぶと書いた `approving_human` は、今は `human_approval` を指す。
-- envelope の `approval` の欄（自己申告）は今も R10 で拒否し、取り込み（`discussion_exchange::check_import`）は欄の名前で拒否する。試験は
-  `strategy_r10_approval_field_only_is_not_approval` と `strategy_r10_human_decision_record_approves`。
-
 ### D6: RDC home-dev → celeris-chat → MCP で thread_id・project_id・出典で続ける
 
 既存の経路は ChatGPT → RDC の device agent（専用ユーザー `chatgpt-rdc`）→ `scripts/rdc/celeris-chat` → `celerisctl mcp call` →

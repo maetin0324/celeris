@@ -1049,7 +1049,7 @@ Event の形も変えていない（`DecisionRequested` / `DecisionAnswered` / `
     `needs_decisions` と、その leaf を名指しした決定〈worker の `self` を含む〉の回答）。
 11. **worker の決定**（D7 (b)）: 読むのは `result.json` の `decisions` だけ（**`checkpoint.json` は読まない**。yield の続きの checkpoint に決定を
     書く経路は使われていないため。必要になれば同じ関数を足す）。木が有効で木の節点の worker の run だけ（`RunContext.decision_requests = true`
-    のとき前置きに書き方の節が出る。無効なら 1 バイトも変わらない）。検証（`prepare_worker_decisions`）: D7 の形、`needed_before` は `self`・
+    のとき前置きに書き方の節が出る。無効なら 1 バイトも変わらない）。（範囲は付記（2026-12-05）で広げた）検証（`prepare_worker_decisions`）: D7 の形、`needed_before` は `self`・
     計画の unit の key・`stage:<key>` だけ（atomic の run は `self` だけ）、この節点で使われている key は捨てる（同じ `result.json` を読み直しても
     二重に出ない）。捨てた要素は進行の 1 行に理由を残し、run は失敗させない。
     - leaf の run: `self` はその leaf の key に書き換える。`self` の決定があれば leaf を done にせず `blocked(decision)`（reason `decision`。
@@ -2071,3 +2071,57 @@ CPU 焼き負荷を使わずに、即時の stream 通知・終端・未完了 f
 - unit が枠を待つことは `TaskWait::ChildSlot`（`child_slot`: 待つ unit の key・枠を占める子の id・上限）として `waits` に出す（D3）。
 - D10 の生存確認の ready の kind task の unit は、同じ規則で「枠を待つ（`Waiting`・`child_slot`）」と「次の tick で子を作る（`Runnable`）」に
   分ける。待ち合いを受信箱に知らせる経路は足さない（D4）。
+
+## 付記（2026-12-05）: 木の節点でない task の worker の決定
+
+task 01M92GVGVFVPG1SH43Y73MEJ1Q（goal-loop 子 4）。関係: D7、R3a 付記 11.、
+[ADR 2026-11-21-worker-decisions-fail-closed](2026-11-21-worker-decisions-fail-closed.md)（以下「fail-closed の ADR」）、
+[ADR 2026-11-21-cluster-job-wait-worker-decisions](2026-11-21-cluster-job-wait-worker-decisions.md)（以下「job の wait の ADR」）、
+[ADR 2026-11-18-rejected-worker-decisions-reach-human](2026-11-18-rejected-worker-decisions-reach-human.md)（以下「11-18 の ADR」）。
+
+### 契機
+
+2026-12-05 05:33Z、goal-loop 子 1（task 01M9297Q66MS329DFNS1R0QBN4）の worker が `result.json` に決定 `strategy-approve-v1`
+（`needed_before: ["self"]`。skill strategy-review の手順 1 の、戦略の文書の人の承認）を書いた。子 1 は CoS が親の子として直接起票した
+atomic な task で、`task.tree` も v3 の計画も無い。`Dispatcher::worker_decisions`（`crates/task-dispatch/src/dispatcher/tree_units.rs`）は
+木の節点でない task では `None` を返すので、決定は `decisions` 表にも受信箱にも出なかった。task は止まらずに review へ進み、review は
+不合格になった。本番の `strategy-approve` の決定は 0 件で、通常の起票の task が出す戦略の承認は人に届く経路が無かった。
+
+### 決定
+
+1. **決定を受け付ける run**: 次の 2 つ。
+   - (i) 木の節点（`task.tree` がある task、または有効な v3 の計画を持つ task）の worker の run。今のまま。leaf の run と atomic の
+     run の規則は R3a 付記 11.・fail-closed の ADR・job の wait の ADR のとおり。
+   - (ii) 木の節点でない task のうち、有効な計画（`execution_plan_active`）が無く、`TaskKind::Execute` で、対話でない
+     （`task_core::is_conversation` が偽の）task の worker の run。
+   - 判定は `Dispatcher::accepts_worker_decisions` の 1 か所に置く。`worker_decisions`（`result.json` を読む側）と、前置きの節
+     （`RunContext.decision_requests`。`task_worker::preamble::decision_requests_section` が書き方を出す）は同じ判定を使う。
+     書き方を教えずに読む run と、教えたのに読まない run を作らない。
+2. **受け付けない run と理由**:
+   - 対話の run（`is_conversation` が真）: 返事そのものが成果で、人への問いは対話の返事で返す。`self` の決定で対話の task を止めると、
+     人が話しかけた相手が受信箱の答えを待って返事をしなくなる。
+   - `Plan`・`Review`・`Approval` の task の run: 計画・判定・承認そのものが人や reviewer との受け渡しの形を持っており、D7 の
+     「仕事を答えまで止めて次の run に答えを渡す」の対象ではない。
+   - v1/v2 の計画の WU の run（有効な v1/v2 の計画を持つ task の run を含む）: D7 の無い計画で、`needed_before` が指す unit・段の止め・
+     答えによる解放（`task_ops::decision::release_rows`）は v3 の WU の行にしか無い。読んでも止めと解放が効かない。
+   - planner の run: 計画の `decisions`（D2）が正本の経路で、`result.json` の `decisions` は読まない（今のまま）。
+3. **規則**: (ii) の run は D7 の atomic の run と同じ規則で扱う。`needed_before` は `self` だけを受け付け、それ以外は 11-18 の ADR の
+   拒否のまとめ（key `rejected`、`needed_before: [self]`）にする。`self` は節点の止め（`hold_task_for_worker_decisions`、答えるまでは
+   `decision_self_hold` で run を起こさない）。答えは次の run の前置きの `answers` に入る（`Event::Answered`、問いの接頭辞
+   「人の決定（ADR-0079 D7）: 」）。未回答の上限（`max_open_decisions`）・同じ key の再提出を捨てること・配列でない `decisions` の
+   拒否（fail-closed の ADR D2）・終わり方によらず読むこと（fail-closed の ADR の付記）・クラスタ job の wait を開く run の記録
+   （job の wait の ADR D1・D5）は、木の節点の atomic の run と同じ経路で効く。木の節点でない task は `task_core::tree::root_id_of`
+   が自分の id を返すので、決定の行の `root_id` はその task 自身になる。新しい状態・型・レイヤー・設定の欄・DB の列・event の種類・
+   決定の kind は足さない。
+4. **`[execution.tree] enabled = false` のとき**: 木の節点でない task の決定も記録しない（前置きの節も出さない）。理由: 止め
+   （`decision_self_hold` は flag が偽なら常に `false`）・前置きの書き方の節・答えの注入は同じ flag で切り替わる。記録だけを
+   flag の外に出すと、記録されても task を止めない決定ができ、worker は答えを待たずに進む。試験 `tree_disabled_ignores_worker_decisions`
+   は残し、flag が偽なら範囲を広げた後も 1 バイトも変わらないことを確かめる。本番の値は `enabled = true`（2026-12-05 に読み取り専用で
+   確認。進捗 `agent-docs/progress/2026-12-05-goal-loop-nontree-decisions/adr.md`）。
+5. **代償**: 今まで捨てられていた atomic な task の決定が受信箱に届き、受信箱の件が増えうる。`self` の決定を書いた task は、答えが出るまで
+   review にも done にも進まない。D7 の形でない `decisions`（checkpoint の形の `{"what", "why"}` など）を書いた run も、11-18 の ADR の
+   拒否のまとめ 1 件になり、task は答えまで止まる。過去の件数の見積もり（2026-12-05 に読めた範囲）は同じ進捗に書いた。
+6. **置き換える記述**: fail-closed の ADR の D1・I1 の「木の節点の worker の run」は本付記 1. の run に読み替える。同じ ADR の D4 の
+   「木の節点でない run・木が無効な run・planner の run は書き方の節を前置きに出さないので読まない」は、本付記 2. の run・木が無効な
+   run・planner の run だけに当たる。job の wait の ADR の D1・I1 の「木の節点の run」も本付記 1. の run に読み替える。本 ADR の
+   R3a 付記 11. の「木が有効で木の節点の worker の run だけ」は本付記 1. の範囲に広げる。各 ADR の該当の箇所に同じ日の付記・注記を置いた。

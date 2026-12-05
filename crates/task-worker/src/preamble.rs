@@ -38,7 +38,8 @@ use crate::protocol::{ConversationAddressee, MilestoneReviewContext, RunContext}
 /// ADR-0079 D7（Phase R3a）: leaf の前置きの「人の決定」節の見出し（子 task の objective の末尾と同じ）。
 pub const HUMAN_DECISIONS_HEADING: &str = task_core::decision::DECISIONS_HEADING;
 
-/// ADR-0079 D7（Phase R3a）: 木の節点の worker の run（`context.decision_requests`）にだけ出す、
+/// ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける worker の run（`context.decision_requests`。木の
+/// 節点と、計画の無い Execute の非対話の task の run。dispatcher の `accepts_worker_decisions` が決める）にだけ出す、
 /// `result.json` の `decisions` で人への決定の要求を出す方法。
 pub fn decision_requests_section(artifacts: &str) -> String {
     format!(

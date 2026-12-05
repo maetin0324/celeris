@@ -119,3 +119,13 @@ wait の行だけが残る（正本が 2 つ）。job が終わっても `cluste
 既存の試験で検出できない理由: `tests/cluster_job_wait.rs` の試験は `result.json` に `decisions` を書かず、`tree_decisions.rs` の
 adapter は wait で終わらない。fail-closed の ADR の 2 つの表の試験は settlement の読む規則を見るだけで、wait の経路の記録と
 再開の条件を見ない。
+
+## 付記（2026-12-05）: 決定を受け付ける run の範囲
+
+- [ADR-0079 の付記（2026-12-05）: 木の節点でない task の worker の決定](0079-recursive-task-decomposition.md)
+  で、決定を受け付ける run を広げた。木の節点の worker の run に加え、木の節点でない task のうち有効な計画が無く、`TaskKind::Execute` で、
+  対話でない task の worker の run も受け付ける（D7 の atomic の run と同じ規則。判定は `Dispatcher::accepts_worker_decisions` の 1 か所）。
+- D1・I1 の「クラスタ job の wait で終わった木の節点の run」は、この範囲の run のうち wait を開く run に読み替える。木の節点でない task の
+  run は WU を持たないので、当たるのは atomic の規則（D5。trigger `ClusterJobWait`、止めの正本は決定の行 1 つ）と I2〜I4 の atomic の記述。
+- [fail-closed の ADR の同じ日の付記](2026-11-21-worker-decisions-fail-closed.md) と同じく、D1 の範囲から外れるのは対話の run・`Plan`・
+  `Review`・`Approval` の task の run・v1/v2 の計画の WU の run・木が無効な run・planner の run だけ。

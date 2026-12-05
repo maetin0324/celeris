@@ -1,8 +1,9 @@
 ---
 title: goal-loop 子 2 doc-sync — 承認の照合の一本化と R1 の答えの kind resume を、2 つの ADR の付記と SnapshotDecision の説明に書く
 tasks: [01M9297Q6DFJ8AMHNJ404ZJTH4]
-status: running
+status: done
 updated: 2026-12-05
+completed: 2026-12-05
 ---
 # goal-loop 子 2 doc-sync — 承認の照合の一本化と R1 の答えの kind resume を、2 つの ADR の付記と SnapshotDecision の説明に書く
 
@@ -139,6 +140,7 @@ $ grep -n "resume" crates/task-core/src/project_proposal.rs
 
 ## 変更（commit の件名）
 - `goal-loop doc-sync: 承認の照合の一本化と R1 の答えの kind resume を ADR 2 件の付記と SnapshotDecision の doc に書く`
+- `goal-loop doc-sync: 進捗に提出時の HEAD の test-affected の結果を書き、status を done にする`
 
 ## LoC の差分（基準は `$CELERIS_WU_BASE`、`git diff --numstat`）
 - production の code: 0 行（`project_proposal.rs` は doc comment の +3 −1 だけ）。試験: 0 行。文書: ADR +25（D5.4 の 14 行、付記の 11 行）。
@@ -148,7 +150,7 @@ $ grep -n "resume" crates/task-core/src/project_proposal.rs
 - `git diff -U0 -- crates | grep '^[+-]' | grep -v '^[+-][+-]' | grep -v '^[+-] *///'` → 出力なし、exit 1（doc comment 以外の差分 0 件）
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
-- `bash scripts/dev/test-affected.sh` → （実行中。結果は下に書く）
+- `bash scripts/dev/test-affected.sh` → exit 0（Rust: 8973 tests run, 8973 passed, 35 skipped。web: Test Files 108 passed (108)  Tests 777 passed (777)。test-ts-verify: 20 passed。repo-health: 出力なし）。対象は task-core の逆依存の crate 13 個と web・ts-verify
 - 範囲の check: `sh "$CELERIS_WU_SCOPE_PATHS"` → 上の 3 path と、この進捗 1 path だけ
 
 ## 本番への移行

@@ -180,9 +180,9 @@ unit ごとの commit を `git revert` で戻す。新旧を切り替える flag
 task 01M929K5321Z84YKKXJH3Y7JYR。ADR 2026-11-21-strategy-evidence-contract の付記（2026-12-05、D5.3 の task 単位の扱い）を admit の gate として置く。
 
 - 位置: D5 の 5（eligible）と 6（disk の critical）の間に「案件の行」を置く。admit は `AdmissionFact::ProjectRow` を求め、dispatch_one は
-  `prompt_ancestors::chain_to_root` の後に `chain_lineage` を呼んで `AdmissionInput.project_row` に「案件を持たないか、案件の行が store にあるか」を
-  入れる。false なら `AdmissionStop::ProjectRowMissing` で止め、dispatch_one は `tracing::warn!`（task id・案件 id）だけを出して ready のまま
-  見送る。案件の行を読む store の失敗は fact を集める所の `?` で tick の `Err` になる（今までと同じ）。
+  `prompt_ancestors::lineage_fact`（`chain_to_root` の後に `chain_lineage`）で `AdmissionInput.project_row` に「案件を持たないか、案件の行が store に
+  あるか」を入れる（行が無ければ `lineage_fact` が task id・案件 id を `tracing::warn!` で出す）。false なら `AdmissionStop::ProjectRowMissing` で
+  止め、dispatch_one は何もせずに ready のまま見送る。案件の行を読む store の失敗は fact を集める所の `?` で tick の `Err` になる（今までと同じ）。
 - 並列 WU の 2 本目以降も飛ばさない（1 本目の後に案件の行が消えた task でも run を起こさない）。
 - eligible の後に置く理由: verify モードで触らない task の祖先と案件を読まない。disk の critical の前に置く理由: 7 以降の担当の書き戻し・
   execution gate・置き場所の gate の副作用（待ちの記録・blocked・WU の用意）を、run を起こさない task に起こさない。lease・`WorkerStarted` の前に

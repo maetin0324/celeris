@@ -932,3 +932,89 @@ describe("project_controller r1 stall", () => {
     expect(decide(s).explanation.rule_id).toBe("pc/achieved");
   });
 });
+
+// R1 の問いへの人の答え（goal-loop 2 の (a)）。enabled の案件で R1 が聞いた後、人が答える（許可・却下）と Rust の再開
+// （ADR 2026-11-05-phase3-p1g の `pc/resume/question`。basis に問いの key）が判断の行に残る。Rust はその行を snapshot の
+// decisions に kind `resume`・root_key = 答えた問いの key で載せる（新しい表・event・状態は無い）。
+// 守る不変条件: (1) 答えた key の R1 は待ちを返さず、次の規則（root の見守り・起票など）に進む、(2) 同じ key を聞き直さない
+// （escalate の行が履歴から外れても）、(3) 子がさらに終端になれば新しい key で聞く、別の stall の root も聞く、
+// (4) 答えの行は no-progress の連続に数えない。直す前の TS は escalate の行だけを見て `pc/r1-stall/waiting` を返し続け、
+// 既存の試験（second_time_waits）は答えの無い 2 回目しか置かないので、これを検出できなかった。
+function answer(key: string, over: Partial<SnapshotDecision> = {}): SnapshotDecision {
+  return decision("resume", {
+    id: `d-answer-${key}`,
+    rule_id: "pc/resume/question",
+    effect_state: "none",
+    root_key: key,
+    ...over,
+  });
+}
+
+describe("project_controller r1 stall answer", () => {
+  it("project_controller_r1_stall_answer_clears_the_wait_and_does_not_ask_again", () => {
+    const s = strategySnapshot();
+    s.controller.mode = "enabled";
+    s.checkpoints = [cp("R", { stall: stall() })];
+    // 1 回目は聞く。
+    const asked = decide(s);
+    expect(asked.explanation.rule_id).toBe("pc/r1-stall");
+    // 人が答えた後（新しい順: 再開の行、R1 の escalate）: 待たずに root の見守りに進む。
+    s.decisions = [answer("r1_stall:R:3"), decision("escalate", { root_key: "r1_stall:R:3" })];
+    const after = decide(s);
+    expect(after.explanation.rule_id).toBe("pc/root-in-flight");
+    expect(after.action).toEqual({ kind: "continue", watch_root_ids: ["R"], next_wake_after_secs: 3600 });
+    // Rust の JSON を入口で受け付ける（kind `resume` の行）。
+    expect(projectController(JSON.parse(JSON.stringify(s)))).toEqual(after);
+    // escalate の行が履歴の窓から外れても、答えがあれば聞き直さない。
+    s.decisions = [answer("r1_stall:R:3")];
+    expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
+    // 答えた後に root が終わり Outcome が未到達なら、R1 の待ちでなく通常の続き（次の root の起票）に進む。
+    s.roots = [root("R", "outcome:o1:1", { status: "failed", reviewer_passed: false, integrated: false, failure_class: "cancelled" })];
+    const next = decide(s);
+    expect(next.explanation.rule_id).not.toMatch(/^pc\/r1-stall/);
+    expect(next.action.kind).not.toBe("wait");
+  });
+
+  it("project_controller_r1_stall_answer_is_per_key_and_a_new_terminal_child_asks_again", () => {
+    const s = strategySnapshot();
+    s.controller.mode = "enabled";
+    // 前の key（終端 2 件）の答えは今の key を黙らせない。
+    s.checkpoints = [cp("R", { stall: stall() })];
+    s.decisions = [answer("r1_stall:R:2")];
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/r1-stall");
+    expect(p.action.kind === "escalate" && p.action.question_key).toBe("r1_stall:R:3");
+    // 答えた後に子がさらに終端になれば、新しい key で 1 回聞く。
+    s.decisions = [answer("r1_stall:R:3"), decision("escalate", { root_key: "r1_stall:R:3" })];
+    s.checkpoints = [cp("R", { stall: stall({ terminal_children: 4, no_progress_streak: 4 }) })];
+    const again = decide(s);
+    expect(again.explanation.rule_id).toBe("pc/r1-stall");
+    expect(again.action.kind === "escalate" && again.action.question_key).toBe("r1_stall:R:4");
+    // 答えた root の次に stall の root があれば、その root を聞く。
+    s.checkpoints = [
+      cp("A", { stall: stall() }),
+      cp("B", { stall: stall({ terminal_children: 4, no_progress_streak: 4 }) }),
+    ];
+    s.decisions = [answer("r1_stall:A:3"), decision("escalate", { root_key: "r1_stall:A:3" })];
+    const b = decide(s);
+    expect(b.action.kind === "escalate" && b.action.question_key).toBe("r1_stall:B:4");
+  });
+
+  it("project_controller_r1_stall_answer_is_not_counted_as_a_no_progress_decision", () => {
+    const s = strategySnapshot();
+    s.controller.mode = "enabled";
+    s.checkpoints = [cp("R", { stall: stall() })];
+    // 効果つきの判断 4 件（上限 5 の手前）と答えの行: 答えは連続に数えず、連続も切らない。
+    s.decisions = [
+      decision("evaluate", { id: "d0", root_key: "R" }),
+      answer("r1_stall:R:3"),
+      ...Array.from({ length: 3 }, (_, i) => decision("evaluate", { id: `d${i + 1}`, root_key: "R" })),
+      decision("escalate", { root_key: "r1_stall:R:3" }),
+    ];
+    expect(decide(s).explanation.rule_id).not.toBe("pc/no-progress");
+    s.decisions.unshift(decision("replan", { id: "d5" }));
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/no-progress");
+    expect(p.action.kind === "escalate" && p.action.summary).toContain("5 回");
+  });
+});

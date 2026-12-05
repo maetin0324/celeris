@@ -12,6 +12,12 @@ use task_ops::add::NewTaskSpec;
 /// controller の root に付ける label。
 pub const CONTROLLER_LABEL: &str = "project-controller";
 
+/// P1-G の再開の判断の行の schema（`proposal_json`。書くのは `dispatcher/project_resume.rs`）。
+pub const RESUME_RECORD_SCHEMA: &str = "celeris.project-resume/1";
+/// 人の答え（問いの key の許可・提案の却下など）で問いの止まりを解いた再開の行の規則。`basis.question_key` が答えた問い。
+/// snapshot の decisions に kind `resume` で載る（`project_decider_ts::snapshot_decision`）。
+pub const QUESTION_RESUME_RULE: &str = "pc/resume/question";
+
 /// `[project_controller]` の実効値（D12 の既定）。`enabled = false`（既定）なら tick の段は何もしない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectControllerSettings {

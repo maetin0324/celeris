@@ -26,14 +26,11 @@ use task_ops::project_budget::{self as budget, BudgetLimits, BudgetSeverity};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::project_controller::ProjectEffect;
+use crate::project_controller::{ProjectEffect, QUESTION_RESUME_RULE, RESUME_RECORD_SCHEMA};
 
-/// 再開の判断の行の schema（`proposal_json`）。
-pub(crate) const RESUME_RECORD_SCHEMA: &str = "celeris.project-resume/1";
 pub(crate) const SAME_FAILURE_RESUME_RULE: &str = "pc/resume/same_failure";
 const BUDGET_RESUME_RULE: &str = "pc/resume/budget";
 const TTL_RESUME_RULE: &str = "pc/resume/ttl";
-const QUESTION_RESUME_RULE: &str = "pc/resume/question";
 /// 自動再開の回数を数える期間（日）。
 const AUTO_RESUME_WINDOW_DAYS: i64 = 7;
 

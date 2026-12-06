@@ -1340,6 +1340,10 @@ describe("project_controller goal loop", () => {
       expect(p.gap.open).toEqual(["o1", "o2"]);
       expect(p.action.kind === "escalate" && p.action.question_key).toBe("root_failed:S");
       expect(p.action.kind === "escalate" && p.action.summary).toContain("Outcome o1 は未達のまま");
+      // 再開の条件に root の reopen を書かない。cancelled の root は reopen できず（Reopen は done・failed だけ）、failed の
+      // root の reopen も Rust の再開（project_resume.rs）では root_failed の問いを解かない（付記 R1）。
+      expect(p.action.kind === "escalate" && p.action.summary).toContain("再開の条件: 人がこの問いに答える（許可・却下。");
+      expect(p.action.kind === "escalate" && p.action.summary).not.toContain("reopen");
     }
   });
 
@@ -1399,13 +1403,14 @@ describe("project_controller goal loop", () => {
       const summary = p.action.kind === "escalate" ? p.action.summary : "";
       expect(summary).toContain(`root ${R} が failed で終わった（分類 ${cls}、試行 1/2）`);
       expect(summary).toContain("Outcome o1 は未達のまま");
-      expect(summary).toContain(`再開の条件: 人がこの問いに答える`);
-      expect(summary).toContain(`人が root ${R} を reopen する`);
+      expect(summary).toContain(`再開の条件: 人がこの問いに答える（許可・却下。答えの後、試行が残れば次の試行の root を起票`);
+      // root の reopen は再開の条件にならない（Rust の再開は root_failed の問いを reopen では解かない。付記 R1）。
+      expect(summary).not.toContain("reopen");
       push(s, asDecision(p, "e1"));
       // 24 時間の tick を 3 回重ねても、同じ問いを重ねず待つ（起票もしない）。
       expect(ticks(s, 3)).toEqual(Array(3).fill("pc/root-ended/waiting"));
       const w = decide(s);
-      expect(w.action.kind === "wait" && w.action.waiting_on[0]!.note).toContain(`人が root ${R} を reopen する`);
+      expect(w.action.kind === "wait" && w.action.waiting_on[0]!.note).toContain("再開の条件: 人がこの問いに答える（許可・却下。");
       expect(s.decisions.filter((d) => d.kind === "escalate")).toHaveLength(1);
       expect(s.decisions.some((d) => d.kind === "launch_root")).toBe(false);
       // 答えの後: 試行が残れば次の試行の root。

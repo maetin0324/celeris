@@ -283,9 +283,17 @@ tasks: [01M94RJWH9PB5WQJCKZ2NXWCDQ]
   規則 `pc/root-ended`）に進む。答えの後は D4 の表のとおり、試行が残れば次の試行の root（規則 `pc/root-ended/answered`、`outcome:<o>:<n+1>`）、
   残らなければ `attempts_exhausted:<o>` の問い。同じ key は 1 回だけ聞く（聞いた後の tick は `pc/root-ended/waiting`）。
 - 受信箱の行に理由と再開条件を載せる: `root_failed` の escalate の summary に、root id・状態（`failed`・`cancelled`）・分類（signal
-  `classification`）・試行の数（`<n>/<max_root_attempts_per_outcome>`）と、再開条件「人がこの問いに答える（試行が残れば次の試行の root、
-  残らなければ試行の上限の問い）か、人が root を reopen する」を書く。聞いた後の wait の `waiting_on.note` は summary の先頭 256 字なので、
-  理由と再開条件を先に書く。
+  `classification`）・試行の数（`<n>/<max_root_attempts_per_outcome>`）と、再開条件「人がこの問いに答える（許可・却下。答えの後、試行が
+  残れば次の試行の root を起票、残らなければ試行の上限の問いに進む）」を書く。聞いた後の wait の `waiting_on.note` は summary の先頭
+  256 字なので、理由と再開条件を先に書く。
+- 再開条件に root の reopen を書かない。(a) `cancelled` の root は reopen できない（上の根拠のとおり `Reopen` は `done | failed → ready`
+  だけを受け、`task_ops::comment::plan_reopen` は done・failed 以外を拒む）。(b) `failed` の root を reopen しても、enabled の controller の
+  止まり（`blocked`）は解けない。`crates/task-dispatch/src/dispatcher/project_resume.rs` が Question の原因を解くのは、問いの許可・却下
+  （`authority_answered`・`question_dismissed`）、Outcome の解決（`attempts_exhausted`・`reach_record`・`no_grader` の key だけ）、依頼文の
+  変更で、`root_failed` の key は root の reopen では解けない。TS の文は Rust の受信箱の文（`resume_note` の「人が問いに答える（許可・却下）か
+  controller の mode を置き直すまで判断しません」）と矛盾しない。TS の試験 `goal_loop_failed_root_asks_root_failed_once` と
+  `goal_loop_cancelled_or_failed_strategy_root_leaves_a_question_instead_of_closing` が、failed と cancelled の root の summary に reopen が
+  無いことを確かめる。
 - Rust の `failure_class` の導出（`crates/task-ops/src/project_snapshot.rs:266-275`。最後の失敗の理由が `review_fail` なら `review_failed`、
   ほかの `Failed` は `infra`、`Cancelled` は `cancelled`）は変えない。`infra`・`flaky`（TS の `classifyFailure`、ADR 2026-11-04 A3 の
   Classification）は問いの signal と文の分類として残り、行動の分岐には使わない。

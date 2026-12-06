@@ -120,3 +120,9 @@ updated: 2026-12-06
 
 ## 提案
 - 上の未確認の経路（mode の置き直し → 答え）を本物の TS bundle の E2E で確かめる task を、親の取りまとめ（CoS）が起票するか判断する。
+
+## 後の訂正（unit repair-2）
+- 上の e2e.jsonl の要約の再開の条件の後半「か、人が root <id> を reopen する」は repair-2 で消した。今の文は「人がこの問いに答える
+  （許可・却下。答えの後、試行が残れば次の試行の root を起票、残らなければ試行の上限の問いに進む）」。理由は [repair-2.md](repair-2.md)。
+  上の行は effects-e2e の unit の時点の記録のまま残した。
+- この WU の raw（`raw/effects-e2e/`）の受信箱の文は直す前の文のまま。直した後の raw は `raw/repair-2/`。

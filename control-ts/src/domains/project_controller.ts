@@ -1056,9 +1056,11 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
       // 受信箱に問いを残す）。failed は retry を使い切った後か自動 retry の無い終端で、dispatcher は再試行しないので待たずに
       // 聞く（ADR 2026-12-06-goal-loop-controller-holder の付記 R1）。分類は問いの signal と文にだけ使う。答えの後は試行が
       // 残れば次の試行、残らなければ下の attempts_exhausted（D4）。
+      // 再開の条件は人の答え（許可・却下）だけ。root の reopen は書かない: cancelled の root は reopen できず（Reopen は
+      // done・failed だけ）、failed の root を reopen しても Rust の再開（project_resume.rs）は root_failed の問いを解かない（付記 R1）。
       const key = `root_failed:${r.id}`;
       if (!answered(key)) {
-        const resume = `人がこの問いに答える（試行が残れば次の試行の root を起票、残らなければ試行の上限の問いに進む）か、人が root ${r.id} を reopen する`;
+        const resume = "人がこの問いに答える（許可・却下。答えの後、試行が残れば次の試行の root を起票、残らなければ試行の上限の問いに進む）";
         // 聞いた後の待ちの note は summary の先頭 256 字なので、理由と再開の条件を先に書く。
         return escalateOnce(
           key,

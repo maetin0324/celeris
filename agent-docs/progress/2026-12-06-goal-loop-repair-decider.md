@@ -29,6 +29,9 @@ updated: 2026-12-06
   [raw/effects-e2e/](2026-12-06-goal-loop-repair-decider/raw/effects-e2e/e2e.jsonl)。
 - [repair-1.md](2026-12-06-goal-loop-repair-decider/repair-1.md): final review の不合格（付記の試験の名前・置き場所・経緯・構築の数が
   実装と食い違う）を受けて、ADR の付記を実装に合わせて直した。
+- [repair-2.md](2026-12-06-goal-loop-repair-decider/repair-2.md): final review の不合格（`root_failed` の問いの再開の条件に、効かない
+  「root の reopen」が入っていた）を受けて、TS の文・TS の試験・ADR の付記 R1 から reopen を消した。raw は
+  [raw/repair-2/](2026-12-06-goal-loop-repair-decider/raw/repair-2/e2e.jsonl)。
 
 ## commit（件名。基準は `git merge-base HEAD main`）
 - goal-loop repair-decider adr: ADR の付記で failed の root を root_failed の問いへ、規則 7 と 9a の順、SnapshotDecision.outcome_id の撤去を決める
@@ -44,6 +47,8 @@ updated: 2026-12-06
 - integrate wu/effects-e2e (phase core)
 - この file の commit（goal-loop repair-decider closeout: …）
 - goal-loop repair-decider repair-1: ADR の付記の試験の名前・置き場所・s7 の置き換えの経緯・構築の数を実装に合わせる
+- goal-loop repair-decider repair-1: WU の記録に提出時の HEAD の検査の結果を書く
+- goal-loop repair-decider repair-2: root_failed の問いの再開の条件から root の reopen を消す
 - `git merge-base HEAD main` からの log には、親の branch から来た「goal-loop 親 sync-main: …」2 件と「integrate wu/sync-main (phase sync)」も
   入る。これらは親の unit sync-main の commit で、この task の変更ではない。
 
@@ -97,7 +102,10 @@ updated: 2026-12-06
   - `worker_runs` 3、`root_attempts` 3、`root_end_reason` `worker_error`、`failure_class` `infra`。
   - 答える前の規則は `pc/outcome-open`・`pc/root-ended` の 2 件（`pc/infra-wait` 0 件）。`escalate_keys` は `root_failed:<root>` の 1 件。
   - `inbox` 1 件・`inbox_all` 1 件。要約は「途中目標 c08 の root <id> が failed で終わった（分類 infra、試行 1/2）。Outcome c08 は未達のまま。
-    再開の条件: 人がこの問いに答える（…）か、人が root <id> を reopen する。…」。
+    再開の条件: 人がこの問いに答える（許可・却下。答えの後、…）。…」（effects-e2e の raw の文には「か、人が root <id> を reopen する」が
+    続いていた。repair-2 で消し、`run-e2e.sh agent-docs/progress/2026-12-06-goal-loop-repair-decider/raw/repair-2 'goal_loop_impl_e2e_a_|goal_loop_impl_e2e_b_'`
+    を再実行した: exit 0、14 passed、7 traces checked。[raw/repair-2/e2e.jsonl](2026-12-06-goal-loop-repair-decider/raw/repair-2/e2e.jsonl) の
+    この試験と `goal_loop_impl_e2e_b_root_cancelled_keeps_outcome_open` の受信箱の行は各 1 件、文に reopen 無し、dup_* は全部 0）。
   - `duplicates`: dup_root_keys・dup_escalate_keys・dup_inbox・dup_cos_inputs・controller_roadmap_reached が全部 0。`roadmap_reached_human` 0。
   - 答えの後の規則: `pc/resume/question` → `pc/root-ended/answered` → `pc/root-in-flight`（48 時間）。root 2 本。`llm_calls` 0。
 - 元の不具合の再現（mutation）: `project_controller.ts` を ts-decider の前の版に一時的に戻すと、この試験は

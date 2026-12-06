@@ -71,7 +71,16 @@ updated: 2026-12-06
 - `python3 -I -m unittest discover -s scripts/dev/daemon-soak -p 'test_*.py'`: exit 0（27 tests、0.6 秒）。
 - `sh scripts/dev/check-no-pattern-kill.sh`: exit 0（`check-no-pattern-kill: ok`）。dash と bash の両方で同じ。
 - `sh scripts/dev/test-check-no-pattern-kill.sh`: exit 0（`test-check-no-pattern-kill: OK`）。
-- `sh scripts/dev/check-doc-links.sh <変えた file>`: exit 0。
+- `sh scripts/dev/check-doc-links.sh`: exit 0（`check-doc-links: ok`）。初回の test-affected は check-health の doc.links で落ちた
+  （自己試験の範囲外の fixture の path `docs/outside.sh` を repo の参照と読んだ）。fixture を `tools/` に移して直した。
+- `bash scripts/dev/test-affected.sh`: exit 0（954 秒）。check-health 合格、daemon-soak の 27 tests OK、
+  `check-no-pattern-kill: ok`、`test-check-no-pattern-kill: OK`、`runner-tmp-lifecycle: ok（199 checks）`・`runner-tmp-repro: ok`、
+  `test-ts-verify: 20 passed, 0 failed`、crate（celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch）の
+  nextest `4170 tests run: 4170 passed (11 slow), 11 skipped`、bundle の SKIP 0 件。
+  crate が選ばれるのは `scripts/dev/test-affected.sh` の変更が `celeris-script` とその逆依存を足すため（Rust の差分は 0 件）。
+- `cargo fmt --all -- --check`: exit 0。
+- `cargo clippy --workspace -- -D warnings`: exit 0（`Finished`、60 秒）。
+- `sh scripts/dev/progress-index.sh --check`: exit 0（`progress-index --check: ok`）。
 
 ## 未解決
 - worker が run の中で打つ pattern kill の禁止と検出は WU soak-guard の範囲（この WU の差分に無い）。

@@ -75,8 +75,20 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
 
 ## 検査（提出時の HEAD で実行）
 
-結果は WU の報告（result.json）に書く: `bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check`・
-WU の範囲 check。repo-health（全 rule）は作業ツリーで verdict=pass・fail_grade 0。
+基準は `$CELERIS_WU_BASE`（health の基準は `git merge-base HEAD main`）。
+
+| 検査 | 結果 |
+|---|---|
+| `bash scripts/dev/test-affected.sh` | exit 0。repo-health verdict=pass（fail_grade 0・new 0・worsened 0）、crate celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch、4073 passed・11 skipped、script bundle の SKIP 0 件 |
+| `cargo clippy --workspace -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 |
+| `cargo nextest run -p task-dispatch -p celeris goal_grader` | 11 passed |
+| WU の範囲 check（計画の cmd） | exit 0（範囲外の path なし） |
+| `git diff --stat $CELERIS_WU_BASE -- crates/task-dispatch/src/health_review crates/task-dispatch/src/dispatcher/worker_finish.rs scripts/dev/goal-loop-eval crates/task-core/migrations` | 差分 0 |
+| `grep -rn 'CELERIS_PROTO_GOAL_GRADER\|stop_on_grader' crates/` | 0 件 |
+
+前の run の不合格（範囲 check で task-core・task-ops・campaign が範囲外、repo-health の size で dispatcher module・dispatcher.rs・
+Dispatcher の method 数・campaign/dagbench の増加）は、上の「変えた file」と「設定の欄の置き場」の形にして直した。
 
 ## 未解決・申し送り
 

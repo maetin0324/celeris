@@ -241,7 +241,11 @@ fn rows() -> Vec<Row> {
             Some(GRADER_REJECTED),
             &["escalate", "replan", "wait"][..],
         ),
-        ("no_grader_never_relaunches", None, &["escalate", "wait"][..]),
+        (
+            "no_grader_never_relaunches",
+            None,
+            &["escalate", "wait"][..],
+        ),
     ] {
         let mut s = base();
         s.roots = vec![with_grader(

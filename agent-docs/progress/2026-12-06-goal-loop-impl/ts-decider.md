@@ -186,9 +186,12 @@ grader-review・pilot-fixes はこの unit の 6 file に触れていない（`g
 - `bash scripts/dev/test-ts-verify.sh` → exit 0、20 passed・0 failed（A・J を含む）。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - 範囲（`sh "$CELERIS_WU_SCOPE_PATHS"`）→ 上の「変えた file」の 6 path だけ。v3 の範囲に収まる。
-- `bash scripts/dev/test-affected.sh` は objective がこの unit の check にしない（旧い契約の前提の Rust の試験 32 件は unit effects・
-  pilot-align が直す）。結果は下の「結果」の attempt 2 の記録（exit 100、32 failed）と同じ見込みで、v3 の再実行の結果は
-  下の行に書く。
+- `bash scripts/dev/test-affected.sh` → exit 100（753 秒）。objective はこの unit の check にしない（旧い契約の前提の Rust の試験は
+  unit effects・pilot-align が直す）。web の typecheck・unit（vitest 777 passed、node --test 110 passed）、control-ts の typecheck・
+  test（vitest 166、node --test 47）、`ts-verify.sh --grade`（rust の変更として従来の経路へ）、`test-ts-verify.sh` は合格。cargo の
+  nextest は 8995 件中 8963 passed・32 failed・35 skipped。落ちた 32 件は下の「結果」の attempt 2 の 32 件と同じ集合
+  （project_achievement 23・long_horizon_pilot 5・long_horizon_shadow 2・celeris の project_controller_e2e 2。
+  `script_host_runner` は通る）。
 
 ## effects への引き継ぎ（Rust 側。この unit の範囲外）
 

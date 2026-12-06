@@ -1,0 +1,49 @@
+{
+  "schema": "celeris.goal-loop-negative-snapshot/1",
+  "case_id": "neg-ts-decide-all-done",
+  "note": "子 1 の再現 close_unmet_achieved.ts と同じ形。Outcome ごとの root（R1 → o1、R2 → o2）が done・reviewer 合格・取り込み済みで、Outcome は open（Roadmap に到達の記録が無い）。独立の採点の判定は無い。negative.py が decide を繰り返し呼び、mark_milestone を Roadmap の到達として足す（enabled の mode の Rust の記録と同じ形）。",
+  "max_steps": 8,
+  "snapshot": {
+    "now": "2026-11-04T00:00:00Z",
+    "truncated": false,
+    "project": {
+      "id": "P1",
+      "title": "案件",
+      "status": "active",
+      "request": "依頼",
+      "request_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "brief": null,
+    "outcomes": [
+      {"id": "o1", "title": "中間", "acceptance": ["A1"], "depends_on": [], "priority": 0, "source": "request_block"},
+      {"id": "o2", "title": "最終", "acceptance": ["B1", "B2"], "depends_on": ["o1"], "priority": 0, "source": "request_block"}
+    ],
+    "outcomes_invalid": false,
+    "roots": [
+      {
+        "id": "R1", "status": "done", "title": "R1", "controller_key": "outcome:o1:1", "outcome_ids": ["o1"],
+        "stale_outcome_ids": [], "acceptance": [], "reviewer_passed": true, "integrated": true, "failure_class": null,
+        "attempts": 0, "open_waits": [], "leaf_done": 1, "leaf_total": 1, "continues_root_ids": []
+      },
+      {
+        "id": "R2", "status": "done", "title": "R2", "controller_key": "outcome:o2:1", "outcome_ids": ["o2"],
+        "stale_outcome_ids": [], "acceptance": [], "reviewer_passed": true, "integrated": true, "failure_class": null,
+        "attempts": 0, "open_waits": [], "leaf_done": 1, "leaf_total": 1, "continues_root_ids": []
+      }
+    ],
+    "waits": [],
+    "stagnation": [],
+    "wakes": [],
+    "decisions": [],
+    "controller": {"mode": "enabled", "phase": "active", "revision": 2, "human_epoch": 1, "retry_count": 0, "progress_epoch": 0},
+    "limits": {
+      "max_open_roots": 2,
+      "max_root_attempts_per_outcome": 2,
+      "max_no_progress_decisions": 5,
+      "cos_inputs_remaining_today": 10,
+      "roots_remaining_today": 5
+    },
+    "roadmap": null,
+    "authority": null
+  }
+}

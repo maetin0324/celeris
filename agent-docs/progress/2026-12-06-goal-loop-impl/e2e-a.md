@@ -74,7 +74,11 @@ key の `<sha16>` は判定の file の sha256 の先頭 16 桁（値は raw の
 - `bash scripts/dev/goal-loop-impl/run-e2e.sh "$TMPDIR/e2e-a-raw" goal_loop_impl_e2e_a_` → exit 0、7 passed。
 - `bash scripts/dev/goal-loop-impl/run-e2e.sh "$TMPDIR/e2e-a" 'goal_loop_impl_e2e_a_|long_horizon_pilot_'` → exit 0、14 passed（harness の変更で既存の Pilot の試験が落ちないこと）。
 - `git diff --stat $CELERIS_WU_BASE -- crates/task-core/migrations/` → 0 行。
-- test-affected・clippy・fmt・`sh scripts/dev/progress-index.sh --check` の結果は報告（result.json）に書く。
+- `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`。対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）→ exit 0、
+  nextest 4084 passed・11 skipped、repo-health verdict pass（new 0・worsened 0）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（前回の run の check の不合格 `progress.index` は、この記録の表の key に
+  書いた判定の sha256 の先頭 16 桁を commit hash と読んだもの。key を `<sha16>` と書き直して解消）。`sh scripts/dev/progress-index.sh --check` → exit 0。
 
 ## 未解決
 - no_progress の答えの後に同じ epoch で再び上限に達したときの `no_progress:<epoch>:1` は、この E2E では出していない（Rust の単体

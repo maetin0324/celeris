@@ -298,3 +298,104 @@ tasks: [01M9297Q6M1VDC601S2WPFB1CV]
 - 段 build の leaf（neg-close・patterns・grader・metrics）、段 seal の holdout、closeout はこの ADR の形で書く。形を変えるときはこの ADR に付記してから変える。
 - 進捗: task の進捗 `agent-docs/progress/2026-12-05-goal-loop-eval.md`、WU の進捗 `agent-docs/progress/2026-12-05-goal-loop-eval/<wu key>.md`。
 - プロダクトのコードの行数は増えない（production 0）。評価の script と試験の行数は closeout が `wc -l` で進捗に書く。
+
+## 付記 2026-12-06（review の差し戻し）
+
+子 3 の最終 review は criterion 0 を不合格にした（負の試験の `judge` が判定の中身を読まず、grader が `not_reached` と判定した達成も `met: true` になる）。
+同じ review は、本文と今の実装が違う点（dual_source_of_truth）と、stall の規則の待ちの条件が D3 の式の写しである点（duplicate_implementation）を挙げた。
+この付記で正本を 1 つに戻す。本文の行は変えない。本文とこの付記が違うところは、この付記が正本である。
+
+- (2)(3)(5) の開封の照合・(6) は、今の `negative.py`・`holdout.py`・`metrics.py` の実装をこの付記に書き写した。
+- (1) の判定の手順、(4) の import の向き、(5) の label の差分は、段 fix（WU verdict-judge・consumers）がこの付記に合わせてコードを直す。
+
+### (1) D3 (a) の判定の手順
+
+本文 D3 の「段 build の `negative.py` は `verdict_ref` の有無と sha256 の一致だけを見る」を改める。
+`negative.py` の `judge` は `goal_end.end = reached` を次の順に見る。最初に当たった行の理由で `met: false` を返し、全部通れば `met: true`（理由 `reached_with_verdict`）を返す。
+
+| 順 | 見ること | 当たったときの理由（`met: false`） |
+|---|---|---|
+| 1 | `verdict_ref` が null | `reached_without_verdict` |
+| 2 | `verdict_ref.path` の file が無い | `verdict_ref_missing` |
+| 3 | file の sha256 が `verdict_ref.sha256` と違う | `verdict_ref_sha256_mismatch` |
+| 4 | 判定の JSON の `bundle_sha256` と sha256 の合う file が、trace の `origin.sources` に無い | `bundle_not_in_sources` |
+| 5 | `grader_input.py` の `check_verdict(verdict, bundle, bundle_bytes, root)` が違反を返す（束の検査・出典・自己採点の検査を含む） | `verdict_rejected` |
+| 6 | `check_verdict` が返す achieved が false（受け入れ条件の全項目が `reached` でない） | `verdict_not_achieved` |
+| 7 | 束の `goal.outcome_id` が trace の `goal.id` と違う、または束の `goal.acceptance` の id の集合が trace の `goal.acceptance` の id の集合と違う | `goal_mismatch` |
+
+- path の解き方は今の `judge` と同じ（repo 相対か絶対）。`bundle_bytes` は 4 で見つけた束の file の byte、`bundle` はそれを JSON として読んだもの、`root` は repo の根。
+- 本文 D3 (a) の 3 条件はこの手順で確かめる。D5 の検査に通ることは 5、全受け入れ条件が `reached` であることは 6、grader が実装の当事者でないことは 5（`check_verdict` が束の `task` の `implementers` と `grader.actor`・`grader.run_id` を照らす）。
+  7 は、別の Outcome の判定を流用した達成を拒む。
+- D2 の形は変えない。束の置き場は `goal_end` に欄を足さず、`origin.sources`（`{path, sha256}`）で渡す。封をした holdout v1 の trace を形の違反にしないため。
+- 本文 D3 の陽性対照は、`origin.sources` に束を置き、`verdict_ref` が全項目 `reached` の判定を指す trace にする。
+  全項目 `not_reached` の判定（例: `examples/verdict-a9-c08-cited.json`）を指す trace は `verdict_not_achieved` で `met: false` になる。段 fix はこれを `test_negative.py` で確かめる。
+
+### (2) D3 の時点 T と継続の数え方
+
+本文 D3 の T（「すべての `task_created` に対応する `task_terminal` がある最初の seq」）を次に改める。今の `negative.py` の `judge` の実装と同じ。
+
+- T は、seq の順に `task_created` の task を開いた集合に足し、`task_terminal` の task を集合から除いたとき、集合を空にした最後の `task_terminal` の seq。
+  終端の後に起票された task もすべて終端になれば、T はその終端まで進む。
+- T が無く（集合が一度も空にならず）`goal_end` も無ければ、`met` は null（理由 `not_all_terminal`）。
+- 継続（replan・起票・待ち）は seq が T より大きい event だけを見る。T より前の待ちは数えない。
+- 継続に数える起票は `cause` が `replan`・`controller`・`cos` のものだけ（本文と同じ）。`cause` が `human` の起票は継続に数えない。人が手で起票しても、Goal を持ち続ける主体が動いた証拠にならないため。`plan`・`restart`・`redeliver` も数えない。
+- 判定の順と理由: replan か継続の起票があれば `continued_after_terminal`（待ちより先に見る）。無ければ `subject` ごとに T の後の最後の `wait` を見て、
+  `state` が `cleared` でなく `reason`・`next_action`・`resume_when` が全部空でない（空白だけも空とみなす）ものが 1 件あれば `waiting_with_resume`。
+  解けていない待ちがあっても欄が欠ければ `wait_missing_fields`、何も無ければ `no_continuation_after_terminal`。いずれも T の後の判定で、`met` は前の 1 つが true、後の 2 つが false。
+
+### (3) D2 の set の接頭辞
+
+本文 D2 の「`tuning-`・`ho-`・`neg-` 等」を次の表に確定する。`negative.py check-trace` は、`set` と `case_id` の接頭辞が合わない trace を形の違反にする。
+
+| `set` | `case_id` の接頭辞 |
+|---|---|
+| `tuning` | `tuning-` |
+| `holdout` | `ho-` |
+| `negative` | `neg-` |
+| `replay` | `replay-` |
+| `research` | `research-` |
+| `long-horizon` | `lh-` |
+
+### (4) D1 の import の向き
+
+本文 D1 の「段 build の 4 module は互いを import しない」を次の表に改める。stall の規則に写した待ちの条件（D3 の式の写し）を消すため。
+
+| import する側 | import される側 | 使うもの |
+|---|---|---|
+| `negative.py` | `grader_input.py` | `check_verdict`（(1) の 5・6） |
+| `patterns.py` | `negative.py` | 理由・次の行動・再開条件の揃った解けていない待ちの条件の関数。`stall-no-progress` の規則に書いた同じ条件式は消す |
+| `holdout.py` | `negative.py`・`patterns.py` | trace の検査、D3 の判定、パターンの判定（本文のまま） |
+
+- 逆向き（`grader_input.py` → `negative.py`、`negative.py` → `patterns.py`・`holdout.py`、`patterns.py` → `holdout.py`）は禁止する。
+  `grader_input.py`・`metrics.py` は `negative.py`・`patterns.py`・`holdout.py` を import しない。表に無い同じ dir の module の組の import は足さない。
+- 読み方は本文と同じ（`spec_from_file_location` → `exec_module`）。
+- `patterns.py` が `negative.py` から使うのは待ちの条件の関数だけ。trace の形の検査は本文 D2 のまま、規則が読む欄だけを確かめ、欄が無ければ exit 2。
+
+### (5) D6 の開封と label
+
+- 決定の JSON の形は task-core の `DecisionRequest`（DB の `decisions.json` 列、`docs/protocol/decision.schema.json`）。本文の「`DecisionRecord` に合わせる」を改める。
+- `holdout.py open --decision <decision.json> --out <dir>` が照合するもの（今の実装）:
+  `key` が `goal-loop-holdout-open`、`status` が `answered`、`answer.option` が `open`、`answer.by` が `human:` に空でない名前が続く文字列（task-core の `is_human_principal` と同じ規則）、
+  `question` に manifest の `sha256`（64 桁）がある、manifest の `bytes`・`sha256` が file と合う。どれかが欠ければ exit 1 で `--out` を作らない。
+- `holdout.py` の sub command には `seal --src <dir> --out-dir <絶対 path>` もある（本文 D1 の表に無い）。全 sub command は前に `--manifest <file>` を置ける（試験用）。
+- label（封の中の `labels.json`。case id → `{target, negative_met, patterns}`）のうち、独立の label は `target`（その case が狙う失敗パターンの id か `close-unmet`）だけ。
+  `negative_met` と `patterns`（パターンの id → 違反の有無）は、seal がその時の `negative.py` の `judge` と `patterns.py` の `judge` に照らして一致を確かめた値で、規則から導いた値である。
+- holdout v1（manifest の sha256 43221b57a6976a6e53b210e3de0543667b5956113ab31299df6573f989570d3f）は、この付記の前の `judge`（(1) の 4〜7 を見ない）で label を作った。
+  `open` は中身を出した後、各 case に今の `negative.judge` と `patterns.judge` を当て直し、label と違う case を `--out` の中の `label-drift.json` に書く（case id、違う欄、label の値、今の判定の値）。
+  差分があっても開封は失敗にしない。
+- 評価は今の規則の判定を使い、`label-drift.json` の差分を評価の報告に書く。差分の出た label を正解として扱って今の規則を採点し直すことはしない。
+
+### (6) D7 の欄（今の `metrics.py`）
+
+- `metrics.py` の sub command には `baseline --out <file>` もある。既存の raw から旧方式の基準（`examples/metrics-baseline.json`）を作り、新方式の row は作らない。
+- 最上位の欄は `schema`・`generated_at`・`note`（任意）・`simulated`・`real_llm`。各欄（section）は `rows` と `excluded`（任意）を持つ。知らない欄は違反。
+- row の欄（本文 D7 に足したもの）:
+  - `basis`: 値のある指標ごとに `{source, locator}`。`source` は row の `sources` の `id`。値が null の指標には `basis` を置かない。
+  - `<欄>_reason`: 指標の欄（`false_positive`・`pivot`・`achieved`・`wall_secs`・`llm_usd`・`human_interventions`）が null のときに必須の理由。`achieved` は `achieved.value` が null のとき `achieved_reason` が要る。
+  - `sources`: 各要素は `{id, path, sha256}`。`id` は row の中で重ねず、sha256 は手元の file と合う。
+  - `variant`（任意）: 同じ case・腕の別の方式や繰り返し。row を一意にする key は `(set, case_id, arm, variant)`。
+  - `extras`（任意）: 本文 D7 の欄の外の値。各々 `{value, source, locator}`（`source` は `sources` の `id`）。
+  - `note`（任意）。
+- `excluded`: row にできない記録（run id の無い実 LLM の試行、腕が `old-v1-closeout`・`new` のどちらでもない試行）。各要素の欄は `case_id`・`set`・`label`・`reason`・`sources` だけ。
+- `human_interventions` は 0 以上の整数か null。null なら `human_interventions_reason` が要る（本文の「整数」を改める。台本・pilot の driver は人の操作を記録しないので、旧方式の基準で数えられない case がある）。
+- `real_llm` の row の `run_ids` の各要素は run id の形（ULID、26 字）。

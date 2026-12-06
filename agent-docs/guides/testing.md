@@ -8,7 +8,8 @@ tasks: [01M3Y4AV7801NSXB6FD698QZHW]
 
 試験・検査・検証（WU の check・受け入れ条件を含む）で CPU を焼く負荷をかけない。busy loop
 （`while :; do :; done`）、`stress-ng`、cargo を並走させる負荷台本はどれも使わない。時間依存の不具合
-（競合・飢餓・timeout）は、下の 4 つの方法のどれかで決定的に再現する。
+（競合・飢餓・timeout）は、下の 4 つの方法のどれかで決定的に再現する。後片付けで process を止めるときは、
+自分が起動した PID だけを止める（下の「後片付けと長時間の計測」）。
 
 ## 禁止の理由
 
@@ -104,6 +105,25 @@ done
 - e2e の偽 daemon（`web/e2e/support/fake-daemon.mjs`）の `/api/v1/tasks` は、本物の daemon と同じく `status`（繰り返しと
   comma 区切り）・`order`・`limit`・`cursor` で絞る（`taskListPage`）。静的な一覧の fixture には自動で効く。要求を自分で読む
   関数の fixture で daemon の意味が要るなら、関数の中で `taskListPage` を呼ぶ。
+
+## 後片付けと長時間の計測: 自分が起動した PID だけを止める
+
+試験の後片付け・長時間の計測（soak・pilot）・調査で process を止めるときは、自分が起動した PID だけに signal を送る。
+名前・pattern で process を探して止める `pkill`（`-f`、名前、signal と名前）と `killall` は使わない。共用 host では、
+同じ名前の process が別 task の試験・計測や本番 daemon であることがある。
+
+- 起動したときに `$!`（Python なら `Popen.pid`）を保存し、`kill "$pid"` で止める。process group を作ったなら
+  `kill -TERM -- "-$pgid"`、自分の子だけなら `pkill -P "$自分の起動した親の PID"`（`scripts/dev/test-affected.sh` の `js_step`）。
+- 時間をまたいで止める process は、PID と /proc の開始時刻（`/proc/<pid>/stat` の 22 番目の欄）を pid file に書き、止めるときに
+  照合する（PID の再利用で別の process に送らない）。例: soak は `bash scripts/dev/daemon-soak.sh stop <out>` で止める。
+  driver が `<out>/<label>-<cond>/driver.pid` に PID・開始時刻・boot id を書き、stop は一致する driver にだけ pidfd で SIGTERM を送る。
+- 理由: 2026-11-06 の 24 時間 soak（P4-F）は、別 task の worker が後片付けに打った `pkill -f daemon_soak` で 9.6 時間で切れ、
+  daemon.log と DB を失った（`agent-docs/progress/2026-11-06-phase5/n2.md`）。
+- repo の script: `sh scripts/dev/check-no-pattern-kill.sh` が、scripts/・crates/・web/ の `*.sh`・`*.py` のコメントでない行の
+  `killall` と、`pkill` の `-P` 以外の形を見つけて exit 1 にする。`scripts/dev/test-affected.sh` は、これらの file が変わったときに走らせる
+  （自己試験は `sh scripts/dev/test-check-no-pattern-kill.sh`）。
+- worker が run の中で打つ command: worker の道具の方針が同じ形を禁じて検出する
+  （ADR `agent-docs/adr/2026-12-06-worker-no-pattern-kill.md`、`crates/task-worker/src/tool_policy.rs`）。
 
 ## loopback の fake server は期待する要求だけを数える
 

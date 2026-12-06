@@ -379,6 +379,17 @@ if grep -q -E '^scripts/dev/daemon-soak/' "$changed"; then
   ran=1
 fi
 
+# 試験の後片付けと長時間の計測の pattern kill（pkill の -P 以外・killall）の lint（agent-docs/guides/testing.md）。
+# git と awk だけ。lint とその自己試験が変われば自己試験（$TMPDIR の一時 repo）も走らせる。
+if grep -q -E '^(scripts|crates|web)/.*\.(sh|py)$' "$changed"; then
+  echo "test-affected: sh scripts/dev/check-no-pattern-kill.sh を走らせる（理由: scripts/・crates/・web/ の *.sh・*.py の変更）" >&2
+  sh scripts/dev/check-no-pattern-kill.sh
+  if grep -q -E '^scripts/dev/(test-)?check-no-pattern-kill\.sh$' "$changed"; then
+    sh scripts/dev/test-check-no-pattern-kill.sh
+  fi
+  ran=1
+fi
+
 # 長時間 pilot の driver・測定の契約の判定（N1。ADR 2026-11-06-phase5-n1-pilot-measurement-contract）の単体試験。
 # daemon も cargo も使わない（実 daemon の経路は scripts/dev/test-long-horizon-pilot.sh。実 daemon と cargo の build が要る
 # long-horizon-pilot/test-pilot-drain.sh もそこで走る）。

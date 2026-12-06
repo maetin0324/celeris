@@ -42,7 +42,7 @@ updated: 2026-12-06
   既存の `Terminate` は SIGTERM を受けた driver が記録を残すことだけを見ていて、誰に signal を送るかの手順を試していなかった。
 - repo の `*.sh`・`*.py` に名前・pattern で止める形（`pkill -f`・`pkill <名前>`・`killall`）を置かない。自己試験
   `scripts/dev/test-check-no-pattern-kill.sh` は `$TMPDIR` の一時 repo に禁止の形 6 つ（未追跡の file を含む）と許す形
-  （`pkill -P`・`pkill --parent`・`kill <pid>`・`kill -- -<pgid>`・コメント・範囲外の path）を置き、禁止の 6 行だけが出て exit 1、
+  （`pkill -P`・`pkill --parent`・`kill <pid>`・`kill -- -<pgid>`・コメント・範囲外の path `tools/`・`*.txt`）を置き、禁止の 6 行だけが出て exit 1、
   消すと exit 0 になることを確かめる。今の tree には禁止の形が無いので、tree に lint を当てるだけでは検出の側を確かめられない。
   lint から killall を外した変異では自己試験が落ちることを確かめた。
 

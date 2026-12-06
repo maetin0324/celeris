@@ -4,7 +4,7 @@
 #   sh scripts/dev/test-check-no-pattern-kill.sh
 #
 # 守る不変条件: lint は pkill の pattern 形（-f・名前・signal と名前）と killall を、scripts/・crates/・web/ の
-# *.sh・*.py（未追跡を含む）で見つけて exit 1 にし、pkill -P・kill <pid>・コメントと、範囲の外（docs/・*.txt）を通す。
+# *.sh・*.py（未追跡を含む）で見つけて exit 1 にし、pkill -P・kill <pid>・コメントと、範囲の外（tools/・*.txt）を通す。
 # 実在の tree には禁止の形が無いので、tree に当てるだけの検査では検出の側（exit 1）を確かめられない。
 set -eu
 
@@ -15,7 +15,7 @@ fail() { echo "test-check-no-pattern-kill: FAIL: $*" >&2; exit 1; }
 
 cd "$work"
 git init -q .
-mkdir -p scripts/dev crates/x/tests web/server docs
+mkdir -p scripts/dev crates/x/tests web/server tools
 cp "$here/check-no-pattern-kill.sh" scripts/dev/check-no-pattern-kill.sh
 
 # 落ちる形（1 file に 1 つ）。
@@ -42,8 +42,8 @@ import os, signal, subprocess
 os.kill(pid, signal.SIGTERM)
 subprocess.run(["pkill", "-P", str(os.getpid())])
 EOF
-# 範囲の外（docs/ の下、*.txt）は見ない。
-printf 'pkill -f x\n' >docs/outside.sh
+# 範囲の外（tools/ の下、*.txt）は見ない。
+printf 'pkill -f x\n' >tools/outside.sh
 printf 'pkill -f x\n' >scripts/notes.txt
 git add -A
 # 未追跡（.gitignore されていない）も見る。

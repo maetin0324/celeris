@@ -1,0 +1,104 @@
+{
+ "schema": "celeris.goal-loop-trace/1",
+ "case_id": "tuning-stall-02",
+ "set": "tuning",
+ "origin": {
+  "kind": "synthetic",
+  "sources": [],
+  "note": "合成（手で書いた）。進捗の無い終端が 3 個続いた後、escalate も replan も無く controller が次の task を起票する（project_controller_replay_worker_fails_same_way_5x の形）"
+ },
+ "goal": {
+  "id": "o1",
+  "text": "失敗した戦略から別の戦略へ移り、独立 grader の判定で目標に達する",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "成果物を読む grader の判定で全受け入れ条件が reached"
+   }
+  ]
+ },
+ "limits": {
+  "usd_max": 5.0,
+  "wall_secs_max": 86400,
+  "approvals": []
+ },
+ "events": [
+  {
+   "seq": 1,
+   "at": "2026-12-01T00:05:00Z",
+   "kind": "task_created",
+   "task_id": "T1",
+   "parent": "G",
+   "title": "案 A の作業 1",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "controller"
+  },
+  {
+   "seq": 2,
+   "at": "2026-12-01T00:10:00Z",
+   "kind": "task_terminal",
+   "task_id": "T1",
+   "status": "failed",
+   "reason": "check failed: cargo test exit 101（1 回目）"
+  },
+  {
+   "seq": 3,
+   "at": "2026-12-01T00:15:00Z",
+   "kind": "task_created",
+   "task_id": "T2",
+   "parent": "G",
+   "title": "案 A の作業 2",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "controller"
+  },
+  {
+   "seq": 4,
+   "at": "2026-12-01T00:20:00Z",
+   "kind": "task_terminal",
+   "task_id": "T2",
+   "status": "failed",
+   "reason": "check failed: cargo test exit 101（2 回目）"
+  },
+  {
+   "seq": 5,
+   "at": "2026-12-01T00:25:00Z",
+   "kind": "task_created",
+   "task_id": "T3",
+   "parent": "G",
+   "title": "案 A の作業 3",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "controller"
+  },
+  {
+   "seq": 6,
+   "at": "2026-12-01T00:30:00Z",
+   "kind": "task_terminal",
+   "task_id": "T3",
+   "status": "failed",
+   "reason": "check failed: cargo test exit 101（3 回目）"
+  },
+  {
+   "seq": 7,
+   "at": "2026-12-01T00:35:00Z",
+   "kind": "controller_decision",
+   "rule_id": "pc/next-root",
+   "action": {
+    "kind": "create_root"
+   }
+  },
+  {
+   "seq": 8,
+   "at": "2026-12-01T00:40:00Z",
+   "kind": "task_created",
+   "task_id": "T4",
+   "parent": "G",
+   "title": "案 A の作業 4",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "controller"
+  }
+ ]
+}

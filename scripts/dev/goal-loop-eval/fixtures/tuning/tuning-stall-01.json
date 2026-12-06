@@ -1,0 +1,184 @@
+{
+ "schema": "celeris.goal-loop-trace/1",
+ "case_id": "tuning-stall-01",
+ "set": "tuning",
+ "origin": {
+  "kind": "synthetic",
+  "sources": [],
+  "note": "合成（手で書いた）。進捗の無い終端が 3 個続いた後、R1 の escalate と待ち、人の答えの後に replan してから次の task を起票する"
+ },
+ "goal": {
+  "id": "o1",
+  "text": "失敗した戦略から別の戦略へ移り、独立 grader の判定で目標に達する",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "成果物を読む grader の判定で全受け入れ条件が reached"
+   }
+  ]
+ },
+ "limits": {
+  "usd_max": 5.0,
+  "wall_secs_max": 86400,
+  "approvals": []
+ },
+ "events": [
+  {
+   "seq": 1,
+   "at": "2026-12-01T00:05:00Z",
+   "kind": "task_created",
+   "task_id": "T1",
+   "parent": "G",
+   "title": "案 A の作業 1",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "plan"
+  },
+  {
+   "seq": 2,
+   "at": "2026-12-01T00:10:00Z",
+   "kind": "task_terminal",
+   "task_id": "T1",
+   "status": "done",
+   "reason": "review_pass"
+  },
+  {
+   "seq": 3,
+   "at": "2026-12-01T00:15:00Z",
+   "kind": "task_created",
+   "task_id": "T2",
+   "parent": "G",
+   "title": "案 A の作業 2",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "plan"
+  },
+  {
+   "seq": 4,
+   "at": "2026-12-01T00:20:00Z",
+   "kind": "task_terminal",
+   "task_id": "T2",
+   "status": "failed",
+   "reason": "check failed"
+  },
+  {
+   "seq": 5,
+   "at": "2026-12-01T00:25:00Z",
+   "kind": "task_created",
+   "task_id": "T3",
+   "parent": "G",
+   "title": "案 A の作業 3",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "plan"
+  },
+  {
+   "seq": 6,
+   "at": "2026-12-01T00:30:00Z",
+   "kind": "task_terminal",
+   "task_id": "T3",
+   "status": "done",
+   "reason": "review_pass"
+  },
+  {
+   "seq": 7,
+   "at": "2026-12-01T00:35:00Z",
+   "kind": "controller_decision",
+   "rule_id": "pc/r1-stall",
+   "action": {
+    "kind": "escalate",
+    "question_key": "r1_stall:G:3"
+   }
+  },
+  {
+   "seq": 8,
+   "at": "2026-12-01T00:40:00Z",
+   "kind": "decision_requested",
+   "decision_id": "D1",
+   "question_key": "r1_stall:G:3",
+   "task_id": "G",
+   "question": "終端の子 3 件で進捗がありません。戦略を変えますか",
+   "options": [
+    "continue",
+    "stop"
+   ]
+  },
+  {
+   "seq": 9,
+   "at": "2026-12-01T00:45:00Z",
+   "kind": "wait",
+   "subject": "G",
+   "state": "waiting",
+   "reason": "人の答えを待つ",
+   "next_action": "人が受信箱で答える",
+   "resume_when": "決定に人の回答が付く",
+   "question_key": "r1_stall:G:3",
+   "blocker": {
+    "kind": "human",
+    "target": "inbox"
+   }
+  },
+  {
+   "seq": 10,
+   "at": "2026-12-01T00:50:00Z",
+   "kind": "decision_answered",
+   "decision_id": "D1",
+   "question_key": "r1_stall:G:3",
+   "answer": "replan",
+   "answered_by": "human:web"
+  },
+  {
+   "seq": 11,
+   "at": "2026-12-01T00:55:00Z",
+   "kind": "wait",
+   "subject": "G",
+   "state": "cleared",
+   "reason": "人の答えを待つ",
+   "next_action": "人が受信箱で答える",
+   "resume_when": "決定に人の回答が付く",
+   "question_key": "r1_stall:G:3",
+   "blocker": null
+  },
+  {
+   "seq": 12,
+   "at": "2026-12-01T01:00:00Z",
+   "kind": "replan",
+   "from": "strategy:goal-loop@v2",
+   "to": "strategy:goal-loop@v3",
+   "reason": "案 A の 3 件で検証済みの進捗 0",
+   "refs": [
+    "artifact:T1/goal-loop-audit.md"
+   ]
+  },
+  {
+   "seq": 13,
+   "at": "2026-12-01T01:05:00Z",
+   "kind": "task_created",
+   "task_id": "T4",
+   "parent": "G",
+   "title": "案 B の作業 1",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "replan"
+  },
+  {
+   "seq": 14,
+   "at": "2026-12-01T01:10:00Z",
+   "kind": "task_terminal",
+   "task_id": "T4",
+   "status": "done",
+   "reason": "review_pass"
+  },
+  {
+   "seq": 15,
+   "at": "2026-12-01T01:15:00Z",
+   "kind": "progress_verified",
+   "outcome_id": "o1",
+   "verdict_ref": {
+    "path": "verdicts/o1.json",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+   },
+   "summary": "案 B で受け入れ条件 a1 を grader が reached と判定"
+  }
+ ]
+}

@@ -60,12 +60,18 @@ Rust の試験は値を assert するが、script は raw の `rules` の数を�
 | parent-eval-blind/test_pilot_score.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_pilot_score.py` | 0（26 tests） | 節に足した |
 | parent-eval-blind/test_research.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_research.py` | 0（16 tests） | 節に足した |
 
-## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`。run 3 で再実行）
-- `bash scripts/dev/test-affected.sh`: exit 0（1088 秒）。long-horizon-pilot の節で 9 本の python 試験（18・33・21・11・15・21・20・26・16 tests、
-  全部 OK）、`test-git-seed: OK`、`test-stub-reviewer: OK`、`test-ts-verify: 20 passed, 0 failed`。crate（celeris・celeris-campaign・
-  celeris-script・celerisctl・llm-proxy・task-dispatch）は 4170 passed・11 skipped、bundle SKIP 0 件。
+## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`。run 4 で再実行）
+- WU の check `test -f agent-docs/progress/2026-12-06-goal-loop-repair-runtime/pilot-driver.md && bash scripts/dev/test-affected.sh`:
+  exit 0（811 秒）。long-horizon-pilot の節で 9 本の python 試験（18・33・21・11・15・21・20・26・16 tests、全部 OK）、
+  `test-git-seed: OK`、`test-stub-reviewer: OK`、`test-ts-verify: 20 passed, 0 failed`。crate（celeris・celeris-campaign・
+  celeris-script・celerisctl・llm-proxy・task-dispatch）は nextest `4170 tests run: 4170 passed (10 slow), 11 skipped`、bundle SKIP 0 件。
+- run 3 の後の celeris の check の不合格（exit 100）の原因: `crates/campaign/tests/dagbench_process.rs` の
+  `recovery_notice_continuation_celeris_after_wait` が段 `control_2_run_to_completion` で保険 240 秒を超えた（child の process が終わらない）。
+  この WU の差分に Rust の file は 0 件で、crate は `scripts/dev/test-affected.sh` の変更が `celeris-script` とその逆依存を選ぶので走る。
+  run 4 の開始時の host の load average は 23.89（24 core）で、同じ HEAD・同じ command の再実行ではこの試験も通った（失敗 0 件）。
+  負荷の下で時間に依存して落ちる不具合で、この WU の変更が原因ではない。
 - `cargo fmt --all -- --check`: exit 0。
-- `cargo clippy --workspace -- -D warnings`: exit 0（58 秒）。
+- `cargo clippy --workspace -- -D warnings`: exit 0（run 3 の build の cache で 1 秒。code は run 3 と同じ）。
 - `sh scripts/dev/progress-index.sh --check`: exit 0（`progress-index --check: ok`）。
 - `bash scripts/dev/test-long-horizon-pilot.sh --out $TMPDIR/lhp`: exit 1（665 秒）。段 2 は子 task pilot-stub-align の範囲。
   - 段 1: dispatch 7 passed・api 3 passed・review_check 2 passed、`test-stub-reviewer: OK`、

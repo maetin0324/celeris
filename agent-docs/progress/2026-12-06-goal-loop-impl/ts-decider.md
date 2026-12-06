@@ -1,7 +1,7 @@
 ---
 task: 01M94RJWH9PB5WQJCKZ2NXWCDQ
 unit: ts-decider
-status: blocked
+status: done
 completed: 2026-12-06
 ---
 # WU ts-decider: TS の決定器が導出の欄を読み、未達で試行を重ねず、答えの後に進み、到達を人に求める
@@ -150,7 +150,10 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
   `crates/script-runtime/tests/script_host_runner.rs`・この記録。計画の範囲の check は `crates/script-runtime/` を許さないので exit 1
   （attempt 2 の提出後の不合格。下の「計画の問題」）。
 
-## 計画の問題（attempt 3 で確かめた。plan_issue で replan を求めた）
+## 計画の問題（attempt 3 で確かめた。plan_issue で replan を求め、計画 v3 で解けた）
+
+計画 v3 がこの unit の範囲に `crates/script-runtime/tests/script_host_runner.rs` を足した（下の案 (1)）。v3 の再実行で code は変えず、
+下の「計画 v3 の再実行」の check を流し直した。
 
 この unit の 2 つの check は両立しない。
 
@@ -168,6 +171,24 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
   recorded_outcome_ids を任意の欄として読む」をそのまま使える）。(2) この unit の check から `script_host_runner` を外し、
   `crates/script-runtime/` を範囲に持つ unit（effects。runner の `PROJECT_CONTROLLER_KINDS` の `mark_milestone` も撤去する）に
   stub の直しを移す。
+
+## 計画 v3 の再実行（提出時の HEAD で実行）
+
+code の commit は attempt 1〜2 のまま（変えていない）。WU の branch の基点は snapshot-reach の commit で、統合先の branch に入った
+grader-review・pilot-fixes はこの unit の 6 file に触れていない（`git diff --stat` で確かめた）。
+
+- `pnpm run typecheck`（control-ts）→ exit 0。`pnpm test`（control-ts）→ exit 0、vitest 166 passed（6 file）、node --test 47 passed。
+  `npx vitest run src/domains/project_controller.test.ts -t goal_loop` → 13 passed。
+- `node scripts/compare.mjs project_controller` → 19/19 matched。
+- `cargo run -q -p task-core --example dump-project-controller-fixtures` の出力と committed の `invariants.jsonl` → 一致（`cmp` で差分 0、19 行）。
+- WU の check `cargo nextest run -p task-core --test script_fixtures && cargo nextest run -p celeris-script --test script_host_runner && cargo fmt --all -- --check`
+  → exit 0（script_fixtures 15 passed、script_host_runner 13 passed）。
+- `bash scripts/dev/test-ts-verify.sh` → exit 0、20 passed・0 failed（A・J を含む）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- 範囲（`sh "$CELERIS_WU_SCOPE_PATHS"`）→ 上の「変えた file」の 6 path だけ。v3 の範囲に収まる。
+- `bash scripts/dev/test-affected.sh` は objective がこの unit の check にしない（旧い契約の前提の Rust の試験 32 件は unit effects・
+  pilot-align が直す）。結果は下の「結果」の attempt 2 の記録（exit 100、32 failed）と同じ見込みで、v3 の再実行の結果は
+  下の行に書く。
 
 ## effects への引き継ぎ（Rust 側。この unit の範囲外）
 

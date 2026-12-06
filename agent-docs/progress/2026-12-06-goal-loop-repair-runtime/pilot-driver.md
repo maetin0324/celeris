@@ -68,7 +68,7 @@ Rust の試験は値を assert するが、script は raw の `rules` の数を�
   `test-git-seed: OK`、`test-stub-reviewer: OK`。crate（celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch）は
   4170 passed・11 skipped、bundle SKIP 0 件。test-ts-verify と runner の一時領域の試験も通った。
 - `cargo fmt --all -- --check`: exit 0。
-- `cargo clippy --workspace -- -D warnings`: 結果は報告本文に書く。
+- `cargo clippy --workspace -- -D warnings`: exit 0（57 秒）。
 
 ## 未解決
 - `test-long-horizon-pilot.sh` の段 2（stub の LLM pilot、C08 の new）が controller-holder の契約（ADR 2026-12-06-goal-loop-controller-holder）

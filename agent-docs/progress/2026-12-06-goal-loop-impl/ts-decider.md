@@ -120,7 +120,26 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
   base の `met=false reason=reached_without_verdict` から `met=true reason=waiting_with_resume`（新しい TS は `pc/no-grader` で問いと
   待ちを出す）。(b) の 2 件は a9 の実 LLM の記録（旧方式）で、この変更の対象外（`met=false` のまま）。fixture は変えていない。
 - `cargo fmt --all -- --check` → exit 0。
-- test-affected・clippy・task-dispatch の試験は下の「検査（提出時）」に書く。
+- `cargo clippy --workspace -- -D warnings` → exit 0（51 秒）。
+- `bash scripts/dev/test-affected.sh` → exit 100（914 秒）。web の typecheck・unit、control-ts の typecheck・test、`ts-verify.sh --grade`、
+  `test-ts-verify.sh` は合格。cargo の nextest（14 crate）は 8995 件中 8962 passed・33 failed・35 skipped。落ちた 33 件は全て、
+  旧い契約（grader の無い done の root を到達に数える・`mark_milestone` で記録する・TS の入力の欄の一覧が base のまま）を前提にする試験で、
+  この unit の範囲外（Rust の試験と効果）:
+  - task-dispatch `project_wake::project_cos::project_achievement`（`project_revocation`・`project_evidence_integrity` を含む）23 件:
+    snapshot-reach の提出時にも同じ 23 件が落ちていた（`mark_milestone` → `RecordOutcome` の前提）。unit effects が D6 の撤去と一緒に直す。
+  - task-dispatch `long_horizon_pilot` 5 件（`three_days_progress_launches_next_roots`・`restart_and_clock_jump_keep_one_root`・
+    `cost_cap_stops_until_human_resets`・`cancel_and_rewind`・`review_check::pilot_review_check_failed_check_blocks_root_and_achievement`）:
+    stub の root は grader の判定を持たないので、新しい TS は次の Outcome の root を起票せず `pc/no-grader` で人に聞く（「exactly one new
+    root after progress」が 1 本で止まる）。D5 のとおりの挙動で、Pilot に goal_grader の判定を置く変更は e2e-a・e2e-b（D7）の土台と同じ。
+  - task-dispatch `long_horizon_bench::long_horizon_shadow` 2 件（c01_stale_event・c06_auth_wait）: shadow の腕で抑えた効果が 0 件
+    （`suppressed 0`・`decisions_with_effect 0`）。旧い TS が出した起票・`mark_milestone`（shadow で抑えられる）の代わりに、新しい TS は
+    問い・待ちを出す。問いが shadow で `none` と記録される理由は未確認。
+  - celeris `project_controller_e2e` 2 件（core_s2_s3・core_s5）: `mark_milestone` を期待し、新しい TS は `escalate`（`pc/no-grader`）を出す。
+  - script-runtime `script_host_runner_match_passes_all_suites_and_activates` 1 件: 試験の stub の bundle（`crates/script-runtime/tests/script_host_runner.rs`
+    の `PC_KEYS`）が base の欄の一覧のままで、fixture の `recorded_outcome_ids`（snapshot-reach が足した）を未知の欄として落とす。
+    base の fixture にも同じ欄があるので base でも落ちる（snapshot-reach の test-affected は ts-verify で止まり、ここまで走っていない）。
+- 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"`）→ 変えた path は `control-ts/src/domains/project_controller.ts`・`.test.ts`・
+  `control-ts/fixtures/project_controller/invariants.jsonl`・`crates/task-core/src/project_proposal_fixture.rs`・この記録だけ。
 
 ## effects への引き継ぎ（Rust 側。この unit の範囲外）
 
@@ -132,8 +151,9 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
   答えを見ない（D4 の表は両方を直す）。
 - `mark_milestone` の撤去: TS はもう出さない。Rust の `ProjectAction::MarkMilestone`・効果・schema、runner
   （`crates/script-runtime/src/bin/script-host-runner.rs` の `PROJECT_CONTROLLER_KINDS`）の `mark_milestone` は残っている。
-- task-dispatch の project controller の試験のうち、TS の旧い規則（`mark_milestone`・grader の無い root の到達・答えの後の待ち）を
-  前提にするものは落ちる（下の検査の一覧）。
+- 上の「結果」の 33 件の試験（旧い契約の前提）を新しい契約に合わせる: project_achievement 23 件・celeris の e2e 2 件・runner の stub の
+  `PC_KEYS`（`recorded_outcome_ids` を任意の欄にする）は effects、long_horizon_pilot 5 件・long_horizon_shadow 2 件は Pilot と bench の root に
+  goal_grader の判定を置く形（e2e-a・e2e-b の土台）か、`pc/no-grader` を期待する形に直す。直すまで integrate-core の test-affected は落ちる。
 
 ## 未解決
 

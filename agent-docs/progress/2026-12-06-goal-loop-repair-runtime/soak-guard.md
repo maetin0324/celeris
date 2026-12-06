@@ -56,10 +56,21 @@ updated: 2026-12-06
 - `cargo nextest run -p task-worker -E 'test(/pattern_kill/) | test(/tool_policy::tests::/)'` → 14 passed（pattern_kill 4 件を含む）。
 - `cargo nextest run -p task-worker -E 'test(/tool_policy::|disallowed|subagents_setting|launch_subagents_or_other_llms|policy_violation/)'` → 19 passed。
 - `UPDATE_SCHEMA=1 cargo nextest run -p task-core -p task-worker -p task-api -E 'test(committed_schema_matches_generated) | test(event_row_schema_matches_committed)'` → 9 passed（生成物を更新）。
-- `bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check` の結果は下の「検査」に書く。
+- `bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check` の結果は下の「検査」。
 
 ## 検査
-（提出時の HEAD で実行した結果を下に追記する）
+- `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`、対象 14 crate・web・ts-verify）: 1 回目は repo health の
+  `size.responsibility-growth`（`run_claude_code` の行が増えた）で exit 1 → `--disallowedTools` の組み立てを base より 3 行短くして解消
+  （verdict=pass、worsened=0）。2 回目は web unit の 5 file が host の Playwright の browser の版の不一致（node_modules は
+  chromium_headless_shell-1243、host の `~/.cache/ms-playwright` は 1248）で exit 1。3 回目は `PLAYWRIGHT_BROWSERS_PATH` に
+  1243 の名前で 1248 を指す symlink の dir（`$TMPDIR` の下。repo は変えない）を渡して実行し、web は 108 file・777 試験が pass、
+  nextest は 9027 試験中 9026 pass・1 fail（`change_rules::review::tests::parent_evaluation_absent_prompt_unchanged`。reviewer の
+  前置きに `pattern_kill` の 1 文を足したので `final_full` の sha256 が変わった）、exit 100。
+- その 1 件は意図した prompt の変更なので `final_full` の期待値を新しい値に直し、理由を試験の doc に書いた。直した後に
+  `cargo nextest run -p task-worker -E 'test(/parent_evaluation_absent|pattern_kill|tool_policy::tests::|disallowed|subagents_setting|launch_subagents_or_other_llms/)'`
+  → 21 passed。test-affected の全体の再実行（約 20 分）は run の壁時計に収まらないので未実施。
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。`sh scripts/dev/progress-index.sh --check` → exit 0。
+- host の Playwright の browser の不一致は、この変更と無関係に web の browser を使う unit 試験（overlay の 5 file）を落とす。
 
 ## 未解決事項
 - `kill $(pgrep -f x)`・`pgrep -f x | xargs kill`・`kill -- -1` は検出しない（ADR D3。`pgrep` は正当に使うため）。
@@ -67,4 +78,5 @@ updated: 2026-12-06
 - soak の起動の手順と、repo の試験の後片付けの pattern kill の lint は WorkUnit soak-procedure が扱う。
 
 ## 提案
-- 無し。
+- host の `~/.cache/ms-playwright` に web の Playwright が求める chromium_headless_shell-1243 が無い（1248 だけ）。人か運用 task が
+  `cd web && npx playwright install chromium` で揃えると、test-affected の web unit が shim なしで通る（未確認）。

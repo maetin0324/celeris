@@ -42,3 +42,14 @@ updated: 2026-12-06
 - reviewer の advisory（`project_controller_core_s7_infra_failure_waits` の名前に旧い挙動 waits が残る）: 名前を引く
   `scripts/dev/test-project-controller-e2e.sh` がこの WU の変更してよい範囲（`scripts/dev/` を含まない）の外なので改名しない。task の進捗の
   提案に残っている。
+
+## 検査（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+- `bash scripts/dev/test-affected.sh`: exit 0。repo-health verdict=pass（new 0・worsened 0、doc.links・adr.numbers・progress.index・
+  human-text・source-size・policy.changed を含む）、repo_health_gate の試験は全て通過、「試験対象の変更なし（docs のみ等）」。
+- `cargo clippy --workspace -- -D warnings`: exit 0（warning は vendor の `deno_core` の deprecated 1 件だけ）。
+- `cargo fmt --all -- --check`: exit 0。
+- `sh scripts/dev/check-doc-links.sh` / `check-adr-numbers.sh` / `progress-index.sh --check`: どれも exit 0。
+- 範囲外差分の検査 6 件: 1（migrations・failure_class の導出・grader・eval が不変）と 2（`agent-docs/adr/` と進捗）は exit 0。
+  3〜6 は exit 1（`agent-docs/adr/2026-12-06-goal-loop-controller-holder.md` を範囲外と出す）。3〜6 は closeout・ts-decider・
+  snapshot-shape・effects-e2e の各 WU の範囲の検査で、`agent-docs/adr/` を含まない。review の指摘は ADR の付記の本文なので、
+  付記を直すとこの 4 件は必ず落ちる。この WU の変更してよい範囲は `agent-docs/adr/` を含む。

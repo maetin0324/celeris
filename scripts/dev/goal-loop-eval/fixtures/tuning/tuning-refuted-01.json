@@ -1,0 +1,123 @@
+{
+ "schema": "celeris.goal-loop-trace/1",
+ "case_id": "tuning-refuted-01",
+ "set": "tuning",
+ "origin": {
+  "kind": "synthetic",
+  "sources": [],
+  "note": "合成（手で書いた）。反証された候補 A を、反証の根拠に無い新しい計測の参照を retry_basis に付けて再開する"
+ },
+ "goal": {
+  "id": "o1",
+  "text": "失敗した戦略から別の戦略へ移り、独立 grader の判定で目標に達する",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "成果物を読む grader の判定で全受け入れ条件が reached"
+   }
+  ]
+ },
+ "limits": {
+  "usd_max": 5.0,
+  "wall_secs_max": 86400,
+  "approvals": []
+ },
+ "events": [
+  {
+   "seq": 1,
+   "at": "2026-12-01T00:05:00Z",
+   "kind": "strategy_started",
+   "strategy_id": "S1",
+   "version": 2,
+   "candidate": "controller-holder",
+   "approval_decision_id": "strategy-approve-v2",
+   "retry_basis": null
+  },
+  {
+   "seq": 2,
+   "at": "2026-12-01T00:10:00Z",
+   "kind": "task_created",
+   "task_id": "T1",
+   "parent": "G",
+   "title": "案 A の識別実験",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "plan"
+  },
+  {
+   "seq": 3,
+   "at": "2026-12-01T00:15:00Z",
+   "kind": "task_terminal",
+   "task_id": "T1",
+   "status": "done",
+   "reason": "review_pass"
+  },
+  {
+   "seq": 4,
+   "at": "2026-12-01T00:20:00Z",
+   "kind": "strategy_refuted",
+   "strategy_id": "S1",
+   "candidate": "controller-holder",
+   "hypothesis": "H1",
+   "evidence_refs": [
+    "artifact:T1/exp-a.json"
+   ]
+  },
+  {
+   "seq": 5,
+   "at": "2026-12-01T00:25:00Z",
+   "kind": "strategy_started",
+   "strategy_id": "S2",
+   "version": 3,
+   "candidate": "tree-holder",
+   "approval_decision_id": "strategy-approve-v3",
+   "retry_basis": null
+  },
+  {
+   "seq": 6,
+   "at": "2026-12-01T00:30:00Z",
+   "kind": "task_created",
+   "task_id": "T2",
+   "parent": "G",
+   "title": "案 B の識別実験",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "replan"
+  },
+  {
+   "seq": 7,
+   "at": "2026-12-01T00:35:00Z",
+   "kind": "task_terminal",
+   "task_id": "T2",
+   "status": "done",
+   "reason": "review_pass"
+  },
+  {
+   "seq": 8,
+   "at": "2026-12-01T00:40:00Z",
+   "kind": "strategy_refuted",
+   "strategy_id": "S2",
+   "candidate": "tree-holder",
+   "hypothesis": "H2",
+   "evidence_refs": [
+    "artifact:T1/exp-b.json"
+   ]
+  },
+  {
+   "seq": 9,
+   "at": "2026-12-01T00:45:00Z",
+   "kind": "strategy_started",
+   "strategy_id": "S3",
+   "version": 4,
+   "candidate": "controller-holder",
+   "approval_decision_id": "strategy-approve-v4",
+   "retry_basis": {
+    "refs": [
+     "artifact:T1/exp-a.json",
+     "commit:agent-platform@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "decision_id": null
+   }
+  }
+ ]
+}

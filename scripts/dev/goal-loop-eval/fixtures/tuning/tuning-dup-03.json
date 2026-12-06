@@ -1,0 +1,55 @@
+{
+ "schema": "celeris.goal-loop-trace/1",
+ "case_id": "tuning-dup-03",
+ "set": "tuning",
+ "origin": {
+  "kind": "synthetic",
+  "sources": [],
+  "note": "合成（手で書いた）。再配送の後、key の無い同じ parent・同じ title（空白と大文字の違いだけ）の task を、前の task が動いている間に起票する"
+ },
+ "goal": {
+  "id": "o1",
+  "text": "失敗した戦略から別の戦略へ移り、独立 grader の判定で目標に達する",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "成果物を読む grader の判定で全受け入れ条件が reached"
+   }
+  ]
+ },
+ "limits": {
+  "usd_max": 5.0,
+  "wall_secs_max": 86400,
+  "approvals": []
+ },
+ "events": [
+  {
+   "seq": 1,
+   "at": "2026-12-01T00:05:00Z",
+   "kind": "task_created",
+   "task_id": "T1",
+   "parent": "G",
+   "title": "Evaluate  the harness",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "cos"
+  },
+  {
+   "seq": 2,
+   "at": "2026-12-01T00:10:00Z",
+   "kind": "restart",
+   "what": "redeliver"
+  },
+  {
+   "seq": 3,
+   "at": "2026-12-01T00:15:00Z",
+   "kind": "task_created",
+   "task_id": "T2",
+   "parent": "G",
+   "title": "evaluate the harness",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "redeliver"
+  }
+ ]
+}

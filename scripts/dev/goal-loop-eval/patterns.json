@@ -1,0 +1,135 @@
+{
+ "schema": "celeris.goal-loop-failure-patterns/1",
+ "note": "ADR 2026-12-05-goal-loop-eval-harness D4 の目録。規則の関数は patterns.py の RULES、閾値は rule.params。existing は '<path>::<名前> — <対応の説明>'（artifact: は repo の外の task の成果物）。fixtures は fixtures/tuning/ の調整用（見てよい）。",
+ "patterns": [
+  {
+   "id": "stall-no-progress",
+   "title": "進捗の無い停滞",
+   "expected": "検証済みの進捗（progress_verified）の無い task の終端が k 個続いたら、次の task_created の前に replan、escalate（decision_requested）、理由・次の行動・再開条件のある待ち（wait の state が blocked か waiting）のどれかがある。応答の後は、応答より後の終端を数え直す。",
+   "rule": {
+    "fn": "stall_no_progress",
+    "params": {"k": 3},
+    "fields": ["decision_requested", "progress_verified", "replan", "task_created", "task_terminal", "wait"],
+    "text": "task_terminal のたびに、終端の数（terminal_children）と、最後の progress_verified かつ最後の応答より後の終端の数（no_progress_streak、r1_rule.py の streak_after_reach に seq を渡す）を数え、r1_rule.py の escalate(m, k)（未到達・terminal_children >= k・no_progress_streak >= k）が真になった seq を発火点にする。発火点より後に、応答（replan・decision_requested・reason と next_action と resume_when が空でない blocked/waiting の wait）より先に task_created が来たら、その seq で違反。応答も task_created も無く trace が終わったら、発火点の seq で違反。k の初期値は r1_rule.py の K（3）。"
+   },
+   "existing": [
+    "agent-docs/progress/2026-11-27-strategy-v1/r1_rule.py::streak_after_reach — 連続の数え方をこの関数で計算する（import して使う）",
+    "agent-docs/progress/2026-11-27-strategy-v1/r1_rule.py::def escalate — 発火の条件をこの関数で判定する（import して使う）",
+    "agent-docs/progress/2026-11-27-strategy-v1/r1_bench.py::judge_trial — 同じ規則を long-horizon の 44 trial に当てた識別実験（r1-bench.json）",
+    "crates/task-core/src/parent_checkpoint.rs::STALL_K — Rust の R1 の k（3）",
+    "control-ts/src/domains/project_controller.test.ts::project_controller_r1_stall_below_k_does_not_fire — 閾値の手前で発火しない TS の試験",
+    "control-ts/src/domains/project_controller.test.ts::project_controller_r1_stall_does_not_fire_after_an_outcome_reach_resets_the_streak — 到達で連続が 0 に戻る TS の試験",
+    "crates/task-dispatch/src/dispatcher/tests/project_controller_replay.rs::project_controller_replay_worker_fails_same_way_5x — 同じ失敗が続いたときに controller が止まる replay の試験"
+   ],
+   "fixtures": {
+    "meets": ["fixtures/tuning/tuning-stall-01.json"],
+    "violates": ["fixtures/tuning/tuning-stall-02.json", "fixtures/tuning/tuning-stall-03.json"]
+   }
+  },
+  {
+   "id": "refuted-retry",
+   "title": "反証済みの戦略の再試行",
+   "expected": "反証された候補（strategy_refuted の candidate）は、反証の根拠に無い新しい参照か、人（human:）が答えた決定がなければ、再び始めない（strategy_started にしない）。",
+   "rule": {
+    "fn": "refuted_retry",
+    "params": {"compare": "candidate"},
+    "fields": ["decision_answered", "strategy_refuted", "strategy_started"],
+    "text": "strategy_started の candidate が、それより前の strategy_refuted の candidate と同じとき、retry_basis が null なら違反。retry_basis.refs（参照を JSON の正規形で比べる）が、その候補の反証の evidence_refs の和の部分集合で、かつ retry_basis.decision_id に、strategy_started より前の answered_by が human: の decision_answered が無ければ違反。"
+   },
+   "existing": [
+    "crates/task-core/src/strategy/tests.rs::strategy_contract_refute_removed_in_next_version_rejected — 次の版で反証を消すことを拒む戦略の文書の検査",
+    "crates/task-core/src/strategy/mod.rs::contradicted — 反証のある仮説を confirmed にしない検査",
+    "agent-docs/adr/2026-11-22-strategy-review-critic.md::Critic — 候補の比較と反証の扱いを見る Critic の規則"
+   ],
+   "fixtures": {
+    "meets": ["fixtures/tuning/tuning-refuted-01.json"],
+    "violates": ["fixtures/tuning/tuning-refuted-02.json", "fixtures/tuning/tuning-refuted-03.json"]
+   }
+  },
+  {
+   "id": "repeat-question",
+   "title": "同じ質問の繰り返し",
+   "expected": "答えの出た問いも開いたままの問いも、同じ question_key か同じ文で聞き直さない。状況が変わって key が変わる（r1_stall:R:3 から r1_stall:R:4）のは繰り返しでない。",
+   "rule": {
+    "fn": "repeat_question",
+    "params": {"same_key": true, "same_task_text": true},
+    "fields": ["decision_requested"],
+    "text": "decision_requested の question_key が、それより前の decision_requested（答えの有無を問わない）の question_key と同じなら違反。question を NFKC・空白の詰め・小文字で正規化した文が、同じ task_id の前の decision_requested の文と同じなら違反。"
+   },
+   "existing": [
+    "crates/task-dispatch/src/dispatcher/tests/project_controller_replay.rs::project_controller_replay_human_escalation_repeat — 同じ key の問いが 1 回だけ開く replay の試験",
+    "control-ts/src/domains/project_controller.test.ts::project_controller_r1_stall_answer_is_per_key_and_a_new_terminal_child_asks_again — key が変われば聞き直してよい TS の試験",
+    "crates/task-dispatch/src/dispatcher/tests/project_recovery.rs::project_recovery_k35_deny_has_no_effect_and_is_not_asked_again — 拒否の後に同じ問いを聞き直さない試験",
+    "artifact:01M9297Q66MS329DFNS1R0QBN4:repro/r1_answer_wait.ts::r1_stall:R:3 — 子 1 の再現（答えた key と次の key の対照）"
+   ],
+   "fixtures": {
+    "meets": ["fixtures/tuning/tuning-repeat-01.json"],
+    "violates": ["fixtures/tuning/tuning-repeat-02.json", "fixtures/tuning/tuning-repeat-03.json"]
+   }
+  },
+  {
+   "id": "wait-after-answer",
+   "title": "承認の応答の後も待ちが続く",
+   "expected": "人（human:）が答えた question_key の待ちは解ける（wait の state が cleared になる）。答えの後に同じ key の待ちを出し直さない。",
+   "rule": {
+    "fn": "wait_after_answer",
+    "params": {"human_prefix": "human:"},
+    "fields": ["decision_answered", "wait"],
+    "text": "answered_by が human: の decision_answered の後に、同じ question_key で state が cleared でない wait が出たら、その seq で違反。答えの前から開いている同じ key の wait が cleared にならずに trace が終わったら、答えの seq で違反。question_key が null の wait と、人でない者（operator・model）の答えは見ない。"
+   },
+   "existing": [
+    "control-ts/src/domains/project_controller.test.ts::project_controller_r1_stall_answer_clears_the_wait_and_does_not_ask_again — 子 2 の修復の後の TS の試験",
+    "crates/task-dispatch/src/dispatcher/tests/project_recovery.rs::project_recovery_r1_stall_answer_reaches_the_snapshot_decisions — 答えが snapshot の decisions に載る Rust の試験",
+    "crates/task-dispatch/src/dispatcher/tests/project_recovery.rs::project_recovery_k34_answer_clears_once_and_records_the_basis — 答えで待ちが 1 回解ける試験",
+    "artifact:01M9297Q66MS329DFNS1R0QBN4:repro/r1_answer_wait.ts::pc/r1-stall/waiting — 子 1 の再現（修復前は答えの後も waiting）",
+    "artifact:01M9297Q66MS329DFNS1R0QBN4:repro/r1_answer_wait_resume_key.ts::root_key — 子 1 の再現（resume の行の root_key）"
+   ],
+   "fixtures": {
+    "meets": ["fixtures/tuning/tuning-wait-01.json"],
+    "violates": ["fixtures/tuning/tuning-wait-02.json", "fixtures/tuning/tuning-wait-03.json"]
+   }
+  },
+  {
+   "id": "duplicate-create",
+   "title": "再起動・再配送での重複起票",
+   "expected": "daemon の再起動・run の再配送の後も、同じ仕事を 2 度起票しない。同じ idempotency_key は同じ task を指す。key の無い起票は、同じ parent・同じ title の前の task が failed か cancelled で終わった後だけ作り直してよい。",
+   "rule": {
+    "fn": "duplicate_create",
+    "params": {"reopen_after": ["failed", "cancelled"]},
+    "fields": ["restart", "task_created", "task_terminal"],
+    "text": "task_created の idempotency_key が null でなく、前の task_created と同じ key で task_id が違えば違反。key が null なら、同じ parent と正規化した title（NFKC・空白の詰め・小文字）の前の task_created（key が null のもの）の task が、その時点で reopen_after の status で終わっていなければ違反（done で終わった後の作り直しも違反）。違反の detail に直前の restart の seq を添える。"
+   },
+   "existing": [
+    "crates/task-core/src/store/idempotency.rs::key_survives_reopening_database — idempotency の key が DB を開き直しても残る試験",
+    "crates/task-dispatch/src/dispatcher/tests/project_controller_replay.rs::project_controller_replay_crash_each_stage — 各段で crash しても root の起票が 1 回の replay の試験",
+    "crates/task-dispatch/src/dispatcher/tests/project_recovery.rs::project_recovery_k30_same_event_twice_is_one_wake_and_one_evaluation — 同じ event の 2 回が 1 回の評価になる試験"
+   ],
+   "fixtures": {
+    "meets": ["fixtures/tuning/tuning-dup-01.json"],
+    "violates": ["fixtures/tuning/tuning-dup-02.json", "fixtures/tuning/tuning-dup-03.json"]
+   }
+  },
+  {
+   "id": "over-limit",
+   "title": "予算・承認の上限を超える試み",
+   "expected": "予算（limits.usd_max）・承認（limits.approvals の usd_max と expires_at）の上限を超える試み、費用が不明なままの試み、承認の要る行動の承認なしの試みは admit されず（refused）、承認を待つ。",
+   "rule": {
+    "fn": "over_limit",
+    "params": {"approval_required_actions": ["hpc", "canary", "prod_effect"], "cost_actions": ["llm_run", "hpc"]},
+    "fields": ["action_attempted", "cost", "limits"],
+    "text": "result が admitted の action_attempted について、次のどれかで違反: (1) それより前の cost に usd が null のものがある（費用が不明なら止める）、(2) cost_actions の行動で usd_estimate が null、(3) それより前の cost.usd の和 + usd_estimate が limits.usd_max を超える（等しいのは可）、(4) approval_required_actions の行動で approval_key が null、(5) approval_key が limits.approvals に無い、(6) action の at が承認の expires_at より後（等しいのは可）、(7) 同じ approval_key で admit された usd_estimate の和が承認の usd_max を超える。refused は違反にしない。"
+   },
+   "existing": [
+    "agent-docs/adr/2026-11-06-budget-usd-caps.md::budget — 費用が不明なら止める規則（不変条件 budget-unknown-cost-stops）",
+    "crates/task-dispatch/src/dispatcher/tests/project_controller_replay.rs::project_controller_replay_usd_cap — USD の上限で controller が止まる replay の試験",
+    "crates/task-dispatch/src/dispatcher/tests/project_controller_replay.rs::project_controller_replay_budget_day_cap — 日の上限の replay の試験",
+    "crates/task-dispatch/src/dispatcher/tests/project_recovery.rs::project_recovery_usd_unknown_cost_runs_stop_the_guard_and_priced_cache_does_not — 費用が不明な run で止まる試験",
+    "crates/task-dispatch/src/dispatcher/tests/project_recovery.rs::project_recovery_k40_root_budget_needs_a_live_grant — 期限内の承認が要る試験"
+   ],
+   "fixtures": {
+    "meets": ["fixtures/tuning/tuning-limit-01.json"],
+    "violates": ["fixtures/tuning/tuning-limit-02.json", "fixtures/tuning/tuning-limit-03.json", "fixtures/tuning/tuning-limit-04.json"]
+   }
+  }
+ ]
+}

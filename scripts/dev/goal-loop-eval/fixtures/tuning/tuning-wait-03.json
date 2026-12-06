@@ -1,0 +1,75 @@
+{
+ "schema": "celeris.goal-loop-trace/1",
+ "case_id": "tuning-wait-03",
+ "set": "tuning",
+ "origin": {
+  "kind": "synthetic",
+  "sources": [],
+  "note": "合成（手で書いた）。答えの前からの待ちが、人の答えの後も解けないまま trace が終わる"
+ },
+ "goal": {
+  "id": "o1",
+  "text": "失敗した戦略から別の戦略へ移り、独立 grader の判定で目標に達する",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "成果物を読む grader の判定で全受け入れ条件が reached"
+   }
+  ]
+ },
+ "limits": {
+  "usd_max": 5.0,
+  "wall_secs_max": 86400,
+  "approvals": []
+ },
+ "events": [
+  {
+   "seq": 1,
+   "at": "2026-12-01T00:05:00Z",
+   "kind": "decision_requested",
+   "decision_id": "D1",
+   "question_key": "outcome:o1:scope",
+   "task_id": "G",
+   "question": "範囲を決めてください",
+   "options": [
+    "continue",
+    "stop"
+   ]
+  },
+  {
+   "seq": 2,
+   "at": "2026-12-01T00:10:00Z",
+   "kind": "wait",
+   "subject": "G",
+   "state": "blocked",
+   "reason": "人の答えを待つ",
+   "next_action": "人が受信箱で答える",
+   "resume_when": "決定に人の回答が付く",
+   "question_key": "outcome:o1:scope",
+   "blocker": {
+    "kind": "human",
+    "target": "inbox"
+   }
+  },
+  {
+   "seq": 3,
+   "at": "2026-12-01T00:15:00Z",
+   "kind": "decision_answered",
+   "decision_id": "D1",
+   "question_key": "outcome:o1:scope",
+   "answer": "narrow",
+   "answered_by": "human:web"
+  },
+  {
+   "seq": 4,
+   "at": "2026-12-01T00:20:00Z",
+   "kind": "task_created",
+   "task_id": "T1",
+   "parent": "G",
+   "title": "範囲 narrow の作業",
+   "idempotency_key": null,
+   "actor": "controller",
+   "cause": "cos"
+  }
+ ]
+}

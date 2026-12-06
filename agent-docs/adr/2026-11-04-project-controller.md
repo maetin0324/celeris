@@ -857,3 +857,6 @@ Outcome の状態・root との対応の履歴が無く、CoS は request を書
   grader の検証済みの判定（D2 の `goal_grader`）を根拠に、人に既存の API `POST /api/v1/projects/{id}/roadmap/outcomes/{oid}/status` での記録を求める（D6 の規則 `pc/reach-record`）。
 - 付記 A5 の「Outcome の状態は人と controller の mark_milestone の適用だけが記録する」は「人だけが記録する」に変わる。
 - 新しい表・列・phase の値・event の種類は足さない。
+
+## 付記（2026-12-06、task 01M96295SEVE35Z63P2KTP70HS）: failed の root の基盤の失敗の待ちを撤去
+- A2 の E2E の表の `s7_infra`（基盤の失敗 → `wait`、規則 `pc/infra-wait`）は、[ADR 2026-12-06-goal-loop-controller-holder の付記「決定器の契約の修復」](2026-12-06-goal-loop-controller-holder.md) の R1 で置き換えた（failed は終端で dispatcher は再試行しないので、取消と同じ `root_failed:<root>` の問いに進める）。

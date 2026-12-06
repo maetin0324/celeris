@@ -1071,6 +1071,65 @@ fn check_plan_file(
     }
 }
 
+/// Plan kind の `plan.json` の検証のパラメータ（review の暗黙の条件と、子待ちを抜ける Plan の親の読み直しが使う。
+/// ADR 2026-12-06-review-children-wait-from-events D4）。Plan kind でなければ `None`。
+/// ADR-0074 D3.3（Phase F4a (b)）: 案件計画（マイルストーン DAG）の run は `plan.json` ではなく
+/// `project-plan.json` を書くので、`plan.json` の解析・検証（`PlanCheck`）はしない
+/// （`finish_project_plan_proposal` が別に読む）。
+pub(crate) fn plan_check(
+    store: &task_core::SqliteStore,
+    task: &Task,
+    genres: &[GenreSpec],
+) -> Result<Option<PlanCheck>, task_ops::OpsError> {
+    if task.kind != TaskKind::Plan || task_core::is_milestones_plan_task(task) {
+        return Ok(None);
+    }
+    Ok(Some(PlanCheck {
+        depth: plan_depth(store, task)?,
+        limits: PlanLimits::default(),
+        genres: genres.to_vec(),
+        // ADR-0043 D2: 計画が子に書ける `repos` の名前（案件に登録されているものだけ）。
+        repos: task_ops::delegate::project_repos(store, task)?
+            .into_iter()
+            .map(|r| r.name)
+            .collect(),
+    }))
+}
+
+/// ADR-0007 D2: その Plan 自身を含む祖先 Plan の数。
+fn plan_depth(store: &task_core::SqliteStore, task: &Task) -> Result<u32, task_ops::OpsError> {
+    let mut depth = 0;
+    let mut current = Some(task.clone());
+    let mut hops = 0;
+    while let Some(t) = current {
+        if t.kind == TaskKind::Plan {
+            depth += 1;
+        }
+        hops += 1;
+        if hops > 64 {
+            break;
+        }
+        current = match t.parent_id {
+            Some(p) => store.get(p)?,
+            None => None,
+        };
+    }
+    Ok(depth)
+}
+
+/// D4: 子待ちを抜ける Plan kind の親の `<artifacts_dir>/plan.json` を、review の暗黙の条件と同じ検証（[`read_plan`]）で
+/// 読み直す。`workspace_dir` はその task の作業場所（無ければ `Err`）。
+pub(crate) fn reread_plan(
+    task: &Task,
+    workspace_dir: Option<std::path::PathBuf>,
+    check: &PlanCheck,
+) -> Result<PlanOutput, String> {
+    let dir = workspace_dir.ok_or_else(|| "the task has no workspace directory".to_string())?;
+    let artifacts_dir = task_core::artifacts::artifacts_dir_for(task, &dir);
+    let rel = task_core::artifacts::rel_from(&dir, &artifacts_dir);
+    read_plan(&artifacts_dir, &rel, check)
+}
+
 /// `<artifacts_dir>/plan.json` を読み、`PlanOutput` として検証する（Plan kind の暗黙の条件。子待ちを抜ける Plan の親が
 /// 読み直すのも同じ関数。ADR 2026-12-06-review-children-wait-from-events D4）。`Err` は判定の理由の文。
 pub fn read_plan(

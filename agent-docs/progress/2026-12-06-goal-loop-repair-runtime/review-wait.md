@@ -18,13 +18,15 @@ updated: 2026-12-06
 ## 変更（設計は ADR 2026-12-06-review-children-wait-from-events）
 - `task_ops::derive::review_passed_pending_completion`: events を後ろから見て、遷移か `WorkerStarted` までの判定が全 pass なら
   review した run の id を返す（子待ちの正本）。
-- dispatcher（`child_tasks.rs`）: `children_wait`（reviewing の task に上を当てる）と `is_awaiting_children`（それ + `pending_children > 0`）。
-  `settle_awaiting_children`・`recover_reviews`・`is_idle`・snapshot の `task_waits`（M7）がこれを読む。
+- `task_ops::delegate`: `review_children_wait`（reviewing の task に上を当てる）と `awaits_children_after_review`（それ + `pending_children > 0`）。
+  dispatcher の `settle_awaiting_children`・`recover_reviews`・`is_idle`・snapshot の `task_waits`（M7）がこれを読む。
 - `ExecutionCoordination` の `awaiting_children`・`AwaitingChildren`・`await_children` ほか 3 method を消した。`holds_task` と
   `crate::orphan` の定義 1. から子待ちを外した（子待ちの親は reviewing で lease も run も持たず、`holds_task_in_hand` の呼び元は
   reviewing の task を見ないので、回収の判定は変わらない）。
-- Plan kind: 子待ちを抜けるときに `<artifacts_dir>/plan.json` を review と同じ検証で読み直す（`review::read_plan`、
-  `Dispatcher::plan_check` を `spawn_review` と共有）。読めなければ review 直後の `(true, Plan, None)` と同じ `ReviewFail`。
+- Plan kind: 子待ちを抜けるときに `<artifacts_dir>/plan.json` を review と同じ検証で読み直す（`review::reread_plan` → `read_plan`、
+  `review::plan_check` を `spawn_review` と共有。`plan_depth` は `Dispatcher` の method から `review.rs` の関数に移した）。
+- repo health の `size.responsibility-growth`（単位 `Dispatcher` の method の数と dispatcher module の本体の行）を base より増やさない:
+  新しい読み口を `Dispatcher` の外に置き、dispatcher module の本体の行は base より 20 行少ない（注釈・空行を除く差分の数え）。読めなければ review 直後の `(true, Plan, None)` と同じ `ReviewFail`。
 - 新しい event kind・列・設定は足していない。ADR-0016 M5・2026-10-11-task-wait-reasons・2026-11-09-unscheduled-restart-hold・
   2026-11-11-dispatcher-state-ownership に、この ADR を指す付記を足した（消した行 0）。
 

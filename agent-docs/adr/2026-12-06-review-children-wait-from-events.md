@@ -30,7 +30,9 @@ tasks: [01M96297AKJ4B744X1PW46R2Y0]
   その判定の `run_id`（review した worker run）を返す。後ろに新しい run（reviewer run を含む）か遷移があれば `None`。
   全 pass の後に遷移を書かない経路は M5 の子待ちだけなので（`ReviewVerdict` を書くのは `review_verdict.rs` だけで、
   子待ち以外の全 pass は同じ tx か直後に遷移を書く）、この関数が子待ちの正本になる。
-- D2（dispatcher の読み口）: `Dispatcher::children_wait(&Task)` が `reviewing` の task にだけ D1 を当てる。
+- D2（読み口）: `task_ops::delegate::review_children_wait(store, &Task)` が `reviewing` の task にだけ D1 を当て、
+  `task_ops::delegate::awaits_children_after_review` が「子待ち」（下の定義）を返す。dispatcher はこの 2 つを読む
+  （`Dispatcher` に method を足さない。repo health の `size.responsibility-growth` の単位 `Dispatcher` を増やさない）。
   - `settle_awaiting_children`: `reviewing` の task のうち D1 が `Some` で `pending_children == 0` のものを、
     今までどおり M4（集約）か `ReviewPass` に進める。子の失敗（ADR-0021）と policy の再 review（health D6.4）の扱いも同じ。
   - `recover_reviews`・`is_idle`・snapshot の `task_waits`（M7 `DelegatedChildren`）: 「子待ち」は D1 が `Some` かつ
@@ -39,8 +41,9 @@ tasks: [01M96297AKJ4B744X1PW46R2Y0]
 - D3（メモリの写しを消す）: `ExecutionCoordination` の `awaiting_children`・`AwaitingChildren`・`await_children`・
   `is_awaiting_children`・`awaiting_children_tasks`・`take_awaiting_children` を消す。DB から作り直す写しも置かない
   （毎回 events を読む。`reviewing` の task は数件で、tick ごとの読み取りは既存の `recover_reviews` の `events_for` と同じ規模）。
-- D4（Plan の復元）: Plan kind の親が子待ちを抜けるときは、review と同じ `PlanCheck`（`Dispatcher::plan_check` に切り出して
-  `spawn_review` と共有）で `<artifacts_dir>/plan.json` を読み直して検証する（`review::read_plan`。review の暗黙の条件と同じ関数）。
+- D4（Plan の復元）: Plan kind の親が子待ちを抜けるときは、review と同じ `PlanCheck`（`review::plan_check` に切り出して
+  `spawn_review` と共有。祖先の Plan の数を数える `plan_depth` も `Dispatcher` の method から `review.rs` の関数に移した）で
+  `<artifacts_dir>/plan.json` を読み直して検証する（`review::reread_plan` → `review::read_plan`。review の暗黙の条件と同じ関数）。
   読めない・検証に落ちたときは、review 直後の `(true, Plan, None)` と同じく `ReviewFail`（計画をやり直す）にし、理由を
   `WorkerProgress` に残す。子の終端までの間に設定（`genres`・案件の repo）が変わっていれば、今の設定で検証する。
 - D5（orphan の定義）: `ExecutionCoordination::holds_task` から子待ちを外し、`crate::orphan` の定義 1. の列挙からも消す。
@@ -53,9 +56,10 @@ tasks: [01M96297AKJ4B744X1PW46R2Y0]
 
 1. 根本原因: 子待ちの正本がメモリの map で、再起動で消えると `recover_reviews` が reviewer run を起こし直す。
 2. 責務 owner: 子待ちの判定は M5 の owner（`dispatcher/child_tasks.rs` の `settle_awaiting_children` と、その読み口）。
-   events の解釈は `task_ops::derive`（`last_run_id` 等と同じ純粋関数の置き場）。
+   events の解釈は `task_ops::derive`（`last_run_id` 等と同じ純粋関数の置き場）、store を引く読み口は `task_ops::delegate`
+   （`pending_children` の隣）。
 3. 既存の再利用先: `task_ops::delegate::pending_children`、`review.rs` の plan の検証（`check_plan_file` を `read_plan` として公開）、
-   `spawn_review` の `PlanCheck` の組み立て（`plan_check` に切り出し）。
+   `spawn_review` の `PlanCheck` の組み立て（`review::plan_check` に切り出し）。
 4. 選択肢: (a) メモリの map を起動時に DB から作り直す — 正本が 2 つ残り、作り直しの漏れ（Plan の plan）が同じ不具合を生む。
    (b) 新しい event kind か列で子待ちを記録する — 既存の events で足り、objective が禁じる。(c) 毎回 events から導く — 採用。
 5. 新しい状態・分岐・fallback・port: 無し。Plan の読み直しの失敗は既存の `(true, Plan, None)` と同じ `ReviewFail`。

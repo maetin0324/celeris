@@ -1640,7 +1640,10 @@ async fn non_aggregate_parent_stays_reviewing_until_children_finish_then_complet
             .unwrap()
             .iter()
             .any(|c| c.status == Status::Running);
-        if p.status == Status::Reviewing && child_running && d.is_awaiting_children(&p).unwrap() {
+        if p.status == Status::Reviewing
+            && child_running
+            && task_ops::delegate::awaits_children_after_review(&store, &p).unwrap()
+        {
             observed_waiting = true;
             break;
         }

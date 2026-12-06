@@ -93,8 +93,11 @@ async fn first_daemon_reaches_children_wait(
     );
     assert_eq!(reviewer_runs(&store, parent), 1);
     assert!(
-        d.is_awaiting_children(&store.get(parent).unwrap().unwrap())
-            .unwrap()
+        task_ops::delegate::awaits_children_after_review(
+            &store,
+            &store.get(parent).unwrap().unwrap()
+        )
+        .unwrap()
     );
     // 子待ちの親と blocked の子だけなら idle（子待ちは idle の待ち対象から外す。ADR-0016 M5）。
     assert!(run_until_idle(&mut d, 50).await.idle);

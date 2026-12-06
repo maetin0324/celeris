@@ -76,10 +76,15 @@ launches = [a for a in acts if "launched" in a[1]]
 need(len(launches) == 2 and all(a[1]["created"] for a in launches), f"flow launches: {launches}")
 order = [r["action"] for r in flow]
 try:
-    i_mark1 = next(i for i, r in enumerate(flow) if r["action"] == "mark_milestone" and r["gap"]["reached"] == ["o1"])
+    # o1 の到達は grader の判定と人の記録の後だけ（controller は記録しない。ADR 2026-12-06-goal-loop-controller-holder D6）。
+    need(all(r["action"] != "mark_milestone" for r in flow), "the controller must not record a milestone")
+    i_ask1 = next(i for i, r in enumerate(flow) if r["action"] == "escalate" and r["rule_id"] == "pc/reach-record")
+    i_mark1 = next(i for i, r in enumerate(flow) if r["gap"]["reached"] == ["o1"])
     i_root2 = [i for i, r in enumerate(flow) if "launched" in r["applied"]][1]
-    need(i_mark1 < i_root2, "root2 must follow the o1 milestone")
-    need(flow[i_mark1]["gap"]["open"] == ["o2"], "o2 must be open at the o1 milestone (intermediate reached, final not)")
+    need(i_ask1 < i_mark1, "o1 must be reached only after the request to record it (grader verdict, then human record)")
+    need(all(r["gap"]["reached"] == [] for r in flow[:i_mark1]), "o1 must not be reached before the human record")
+    need(i_mark1 <= i_root2, "root2 must follow the o1 record")
+    need(flow[i_mark1]["gap"]["open"] == ["o2"], "o2 must be open when o1 is recorded (intermediate reached, final not)")
     root1 = flow[0]["applied"]["launched"]
     after = flow[i_root2]["roots"]
     need({"id": root1, "status": "done"} in after, f"root1 must stay done when root2 is created: {after}")

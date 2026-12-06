@@ -49,6 +49,9 @@ struct Harness {
     step: u32,
     cos_inputs: u32,
     escalations: u32,
+    /// 検証済みの grader の判定（root id → 行）。D2 の review の記録の代わりに snapshot の導出の欄へ写す
+    /// （ADR 2026-12-06-goal-loop-controller-holder D1）。
+    graders: Vec<(TaskId, pp::SnapshotGrader)>,
 }
 
 /// 適用の結果。
@@ -102,7 +105,81 @@ impl Harness {
             step: 0,
             cos_inputs: 0,
             escalations: 0,
+            graders: Vec::new(),
         }
+    }
+
+    /// root の Outcome に、check-verdict を通った grader の判定（`reached`）を置く。
+    fn grade(&mut self, root: TaskId, outcome: &str) {
+        self.graders.push((
+            root,
+            pp::SnapshotGrader {
+                outcome_id: outcome.into(),
+                result: pp::GRADER_REACHED.into(),
+                reason_code: None,
+                verdict_sha256: pp::sha256_hex(&format!("{root}:{outcome}")),
+                verdict_ref: format!("artifact:{root}/goal-grader/{outcome}/verdict.json"),
+                not_reached: Vec::new(),
+            },
+        ));
+    }
+
+    /// 人が依頼文の block と同じ Outcome の Roadmap を承認する（人の到達の記録は Roadmap の Outcome にだけ書ける）。
+    fn approve_roadmap(&self) {
+        let pid = self.project.to_string();
+        let now = OffsetDateTime::now_utc();
+        let spec = |id: &str, acceptance: &[&str], depends_on: &[&str]| {
+            task_core::roadmap::RoadmapOutcomeSpec {
+                id: id.into(),
+                title: id.into(),
+                acceptance: acceptance.iter().map(|a| (*a).to_owned()).collect(),
+                priority: 0,
+                depends_on: depends_on.iter().map(|d| (*d).to_owned()).collect(),
+                dropped: false,
+                checks: Vec::new(),
+            }
+        };
+        let input = task_core::roadmap::RoadmapProposalInput {
+            base_version: None,
+            change_reason: "e2e".into(),
+            outcomes: vec![
+                spec("o1", &["計測 script が 3 回の反復で同じ値を出す"], &[]),
+                spec(
+                    "o2",
+                    &[
+                        "報告に p50 と p95 の表がある",
+                        "表の値は raw から再生成できる",
+                    ],
+                    &["o1"],
+                ),
+            ],
+        };
+        self.store
+            .write_tx::<_, task_core::store::RoadmapWriteError, _>(|tx| {
+                let v = SqliteStore::roadmap_propose_tx(tx, &pid, &input, "sha", "human:e2e", now)?;
+                SqliteStore::roadmap_decide_tx(tx, &pid, v.version, true, None, "human:e2e", now)?;
+                Ok(())
+            })
+            .expect("roadmap");
+    }
+
+    /// 人の到達の記録（`POST …/roadmap/outcomes/{oid}/status` と同じ `check_status` → `record_status_tx`）。
+    fn human_record(&self, outcome: &str, root: TaskId) {
+        let now = OffsetDateTime::now_utc();
+        let input = task_ops::roadmap::OutcomeStatusInput {
+            status: task_core::roadmap::OutcomeStatus::Reached,
+            evidence_refs: vec![format!("task:{root}")],
+            reason: "人が到達を確かめた".into(),
+        };
+        let checked =
+            task_ops::roadmap::check_status(&self.store, self.project, outcome, &input, now)
+                .expect("check_status");
+        let pid = self.project.to_string();
+        self.store
+            .write_tx(|tx| {
+                task_ops::roadmap::record_status_tx(tx, &pid, outcome, &checked, "human:e2e", now)
+            })
+            .expect("record");
     }
 
     fn snapshot(&self) -> ProjectSnapshot {
@@ -117,6 +194,18 @@ impl Harness {
                 now: OffsetDateTime::now_utc(),
             },
         )
+        .map(|mut snap| {
+            for root in &mut snap.roots {
+                root.graders = self
+                    .graders
+                    .iter()
+                    .filter(|(id, _)| id.to_string() == root.id)
+                    .map(|(_, g)| g.clone())
+                    .collect();
+                root.satisfied_outcome_ids = pp::satisfied_outcome_ids(root, &snap.outcomes);
+            }
+            snap
+        })
         .expect("snapshot")
     }
 
@@ -185,16 +274,10 @@ impl Harness {
                 context_refs,
                 ..
             } => {
+                let _ = (snapshot, context_refs);
                 decision.reason_code = Some(reason_code.clone());
-                decision.root_key = context_refs.first().and_then(|r| {
-                    let id = r.strip_prefix("task:")?;
-                    snapshot
-                        .roots
-                        .iter()
-                        .find(|x| x.id == id)?
-                        .controller_key
-                        .clone()
-                });
+                // dispatcher の `project_decider_ts::replan_key` と同じ（TS の signal `key`）。
+                decision.root_key = task_dispatch::project_decider_ts::replan_key(&proposal);
                 self.cos_inputs += 1;
                 Applied::Recorded("replan".into())
             }
@@ -202,10 +285,6 @@ impl Harness {
                 decision.root_key = Some(question_key.clone());
                 self.escalations += 1;
                 Applied::Recorded("escalate".into())
-            }
-            ProjectAction::MarkMilestone { outcome_id, .. } => {
-                decision.outcome_id = Some(outcome_id.clone());
-                Applied::Recorded("mark_milestone".into())
             }
             // この e2e の案件に strategy root は無く、snapshot の checkpoints が空なので検証が evaluate を通さない。
             ProjectAction::Evaluate { root_id, .. } => {
@@ -416,8 +495,10 @@ async fn project_controller_core_s1_first_launches_root1() {
     handle.shutdown();
 }
 
-/// s2・s3 の全体: root1 完了 → o1 到達・o2 未達 → mark o1 → root2 を続きとして起票（root1 の done と events は不変）
-/// → root2 完了 → mark o2 → `wait(achieved)` → その後の評価を何回しても起票 0。
+/// s2・s3 の全体: root1 完了 → grader の判定が無いので人に聞く（`pc/no-grader`）→ 検証済みの判定 → 人に到達の記録を
+/// 求める（`pc/reach-record`。controller は記録しない）→ 人の記録で o1 到達・o2 未達 → root2 を続きとして起票（root1 の
+/// done と events は不変）→ root2 完了・判定 → 人の記録 → `wait(achieved)` → その後の評価を何回しても起票 0
+/// （ADR 2026-12-06-goal-loop-controller-holder D5・D6）。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn project_controller_core_s2_s3_root1_to_root2_to_achieved() {
     let test = "project_controller_core_s2_s3_root1_to_root2_to_achieved";
@@ -425,6 +506,7 @@ async fn project_controller_core_s2_s3_root1_to_root2_to_achieved() {
         return;
     };
     let mut h = Harness::new(test, REQUEST);
+    h.approve_roadmap();
     let root1 = launched(&h.step(policy.as_ref()).await.2);
     // root1 が走っている間は見守るだけ（重複起票しない）。
     h.store.apply_transition(root1, Trigger::Accept, None).ok();
@@ -432,13 +514,30 @@ async fn project_controller_core_s2_s3_root1_to_root2_to_achieved() {
     assert_eq!(kind(&raw), "continue", "{raw}");
     h.complete(root1, true, true);
     let root1_events = h.store.events_for(root1).expect("events");
-    // s2: 中間目標 o1 は到達、最終 o2 は未達。
-    let (_, raw, _) = h.step(policy.as_ref()).await;
-    assert_eq!(kind(&raw), "mark_milestone", "{raw}");
-    assert_eq!(raw["action"]["outcome_id"], "o1");
-    assert_eq!(raw["gap"]["reached"], json!(["o1"]));
-    assert_eq!(raw["gap"]["open"], json!(["o2"]));
+    // s2: grader の判定の無い done の root は到達にならず、人に到達の記録を求める（D5。次の試行は起票しない）。
     let (_, raw, applied) = h.step(policy.as_ref()).await;
+    assert_eq!(kind(&raw), "escalate", "{raw}");
+    assert_eq!(raw["explanation"]["rule_id"], "pc/no-grader", "{raw}");
+    assert_eq!(raw["gap"]["reached"], json!([]));
+    assert!(!matches!(applied, Applied::Launched { .. }));
+    // 検証済みの grader の判定（reached）が来ると、controller は記録せず人に到達の記録を求める（D6）。
+    h.grade(root1, "o1");
+    let (_, raw, applied) = h.step(policy.as_ref()).await;
+    assert_eq!(kind(&raw), "escalate", "{raw}");
+    assert_eq!(raw["explanation"]["rule_id"], "pc/reach-record", "{raw}");
+    assert!(
+        raw["action"]["question_key"]
+            .as_str()
+            .is_some_and(|k| k.starts_with("reach_record:o1:")),
+        "{raw}"
+    );
+    assert_eq!(raw["gap"]["reached"], json!([]));
+    assert!(!matches!(applied, Applied::Launched { .. }));
+    // 中間目標 o1 は人の記録の後に到達、最終 o2 は未達。
+    h.human_record("o1", root1);
+    let (_, raw, applied) = h.step(policy.as_ref()).await;
+    assert_eq!(raw["gap"]["reached"], json!(["o1"]), "{raw}");
+    assert_eq!(raw["gap"]["open"], json!(["o2"]));
     assert_eq!(kind(&raw), "launch_root", "{raw}");
     assert_eq!(raw["action"]["root"]["key"], "outcome:o2:1");
     let root2 = launched(&applied);
@@ -458,11 +557,13 @@ async fn project_controller_core_s2_s3_root1_to_root2_to_achieved() {
         .expect("root2 row");
     assert_eq!(row2.continues_root_ids, vec![root1.to_string()]);
     assert_eq!(row2.outcome_ids, vec!["o2".to_owned()]);
-    // s3: root2 も完了 → mark o2 → achieved。
+    // s3: root2 も完了 → grader の判定 → 人に記録を求める → 人の記録 → achieved。
     h.complete(root2, true, true);
+    h.grade(root2, "o2");
     let (_, raw, _) = h.step(policy.as_ref()).await;
-    assert_eq!(kind(&raw), "mark_milestone", "{raw}");
-    assert_eq!(raw["action"]["outcome_id"], "o2");
+    assert_eq!(kind(&raw), "escalate", "{raw}");
+    assert_eq!(raw["explanation"]["rule_id"], "pc/reach-record", "{raw}");
+    h.human_record("o2", root2);
     let before = h.roots().len();
     for _ in 0..5 {
         let (_, raw, applied) = h.step(policy.as_ref()).await;
@@ -477,6 +578,10 @@ async fn project_controller_core_s2_s3_root1_to_root2_to_achieved() {
     );
     assert_eq!(before, 2);
     assert_eq!(h.cos_inputs, 0);
+    assert_eq!(
+        h.escalations, 3,
+        "no_grader o1, reach_record o1, reach_record o2"
+    );
     handle.shutdown();
 }
 
@@ -555,6 +660,8 @@ async fn project_controller_core_s5_not_integrated_continues() {
     h.with_repo = Some(RepoId::new());
     let root1 = launched(&h.step(policy.as_ref()).await.2);
     h.complete(root1, true, false);
+    // grader の判定があっても、取り込み前の root は条件を満たさない（root_delivers が偽）。
+    h.grade(root1, "o1");
     let (_, raw, applied) = h.step(policy.as_ref()).await;
     assert_eq!(kind(&raw), "continue", "{raw}");
     assert_eq!(raw["gap"]["reached"], json!([]));
@@ -571,8 +678,12 @@ async fn project_controller_core_s5_not_integrated_continues() {
             },
         )
         .expect("merged");
+    // 取り込み後は続きへ進む: 到達は記録せず、人に到達の記録を求める（D6。Roadmap の無い案件では記録できないと書く）。
     let (_, raw, _) = h.step(policy.as_ref()).await;
-    assert_eq!(kind(&raw), "mark_milestone", "{raw}");
+    assert_eq!(kind(&raw), "escalate", "{raw}");
+    assert_eq!(raw["explanation"]["rule_id"], "pc/reach-record", "{raw}");
+    assert_eq!(raw["gap"]["reached"], json!([]));
+    assert_eq!(h.roots().len(), 1);
     handle.shutdown();
 }
 
@@ -819,10 +930,8 @@ async fn project_controller_core_s11_other_project_root_is_denied() {
     );
     let (handle2, policy2, _) = start_code(&forged);
     let (_, _, applied) = h.step(policy2.as_ref()).await;
-    assert_eq!(
-        applied,
-        Applied::Rejected(vec!["milestone_evidence_unknown".into()])
-    );
+    // 撤去した `mark_milestone`（D6）は未知の kind として読み込みで落ちる。
+    assert_eq!(applied, Applied::Rejected(vec!["invalid_output".into()]));
     let watch = pp::ProjectProposal {
         action: ProjectAction::Continue {
             watch_root_ids: vec![other_root.to_string()],

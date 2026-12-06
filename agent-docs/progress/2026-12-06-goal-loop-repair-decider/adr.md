@@ -32,6 +32,12 @@ updated: 2026-12-06
   基盤の失敗の待ちを書くのは ADR 2026-11-04-project-controller の 352 行（`s7_infra` → `wait`）だけだった。同 ADR の末尾に付記を 1 行足した。
   ADR-0079 D9 の基盤の失敗は木の子の作り直しで root に働かないため変えていない。`docs/ops/project-controller.md` に infra の待ちの記述は無い。
 
+## 後の訂正（unit repair-1）
+- 上の「構築 10 か所（7 file）」・Rust の効果の単体の名前 `goal_loop_effects_failed_root_question_once`・E2E の置き場所 `goal_loop_impl_e2e.rs`・
+  「s7 の試験は ts-decider が直す」は、実装の後に final review が付記と実装の食い違いとして挙げた。unit repair-1 が付記を実装に合わせて
+  直した（構築 8 か所（7 file）、効果の単体 2 件、E2E は `goal_loop_impl_e2e_worker_fail.rs`、s7 の置き換えは snapshot-shape）。
+  記録は [repair-1.md](repair-1.md)。この節より上は adr の unit の時点の記録のまま残す。
+
 ## 後続の unit への申し送り
 - ts-decider: TS の試験 `waits with backoff after an infrastructure failure`（`control-ts/src/domains/project_controller.test.ts`）と、
   Rust の `crates/celeris/tests/project_controller_e2e.rs` の `project_controller_core_s7_infra_failure_waits`（`wait`・1800 秒を確かめる）は

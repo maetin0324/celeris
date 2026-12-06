@@ -253,7 +253,7 @@ tasks: [01M94RJWH9PB5WQJCKZ2NXWCDQ]
 
 - 関係: goal-loop 親 01M9297Q5X48W0KRTP7Q02MFMS の子 repair-decider。子 8 の進捗 [2026-12-06-goal-loop-impl](../progress/2026-12-06-goal-loop-impl.md) の
   『未解決』のうち決定器の契約の 3 件（infra に分類された failed の root の `pc/infra-wait`、規則 7 と 9a の順、`SnapshotDecision.outcome_id`）を直す。
-  実装は unit ts-decider（R1・R2 の TS）・snapshot-shape（R3）・effects-e2e（R1 の Rust の効果の単体と E2E）。WU の記録は
+  実装は unit ts-decider（R1・R2 の TS）・snapshot-shape（R3 と、R1 の celeris の試験 s7 の置き換え）・effects-e2e（R1 の Rust の効果の単体と E2E）。WU の記録は
   [adr.md](../progress/2026-12-06-goal-loop-repair-decider/adr.md)。
 - 新しい状態・phase の値・event の種類・表・列・migration・config の欄・flag・互換分岐を足さない。評価器の prompt と rubric の合格線、本番 config は変えない。
 - 行番号は付記を書いた時点の branch（`git merge-base HEAD main` と同じ内容の `crates/task-core/src/transition.rs`）のもの。
@@ -302,8 +302,11 @@ tasks: [01M94RJWH9PB5WQJCKZ2NXWCDQ]
   `waits with backoff after an infrastructure failure`（`control-ts/src/domains/project_controller.test.ts`。下の
   `goal_loop_failed_root_asks_root_failed_once` に置き換える）。
 - Rust の試験: `crates/celeris/tests/project_controller_e2e.rs` の `project_controller_core_s7_infra_failure_waits`（`wait`・1800 秒を確かめる）を、
-  failed の root で `root_failed` の escalate になる期待値に置き換える。TS の規則を変える unit（ts-decider）が同じ変更で直す（TS だけを変えると
-  test-affected の celeris の試験が落ちる）。
+  failed の root で `root_failed` の escalate になる期待値に置き換える。置き換えたのは unit snapshot-shape の変更（`SnapshotDecision.outcome_id` の
+  撤去と同じ commit）。unit ts-decider の変更は `control-ts/` の 2 file だけで、ts-decider の範囲は `crates/celeris/tests/` を含まないため、
+  ts-decider は同じ段の鎖の次の snapshot-shape に申し送った（ts-decider の時点でこの試験だけが `escalate` ≠ `wait` で落ちることを確かめた。
+  段の鎖の統合の前に両方が入るので、統合後の branch で落ちる時点は無い）。試験の名前は旧い挙動（waits）のまま。名前を引く
+  `scripts/dev/test-project-controller-e2e.sh` がこの task の範囲の外なので、改名は進捗の提案に残した。
 - 文書: ADR 2026-11-04-project-controller の A2 の E2E の表の `s7_infra`（基盤の失敗 → `wait`）は、同 ADR の末尾の付記でこの付記に置き換える（本文の行は消さない）。
   `docs/ops/project-controller.md` に infra の待ちの記述は無い。
 
@@ -312,11 +315,18 @@ tasks: [01M94RJWH9PB5WQJCKZ2NXWCDQ]
   controller の root で escalate（key `root_failed:<root>`、規則 `pc/root-ended`、summary に分類と再開条件）。同じ escalate の判断の行がある
   次の snapshot は `pc/root-ended/waiting` の wait（escalate 0）。答えの後は試行が残れば `launch_root`（`pc/root-ended/answered`）、残らなければ
   `pc/attempts-exhausted`。どの段でも `pc/infra-wait` を出さない。今の試験は infra の failed で `wait` を期待しており、この契約を検出できない。
-- Rust の効果の単体（`crates/task-dispatch/src/dispatcher/tests/goal_loop_effects.rs`、接頭辞 `goal_loop_effects_`、名前
-  `goal_loop_effects_failed_root_question_once`）: `failure_class` `infra` の failed の root の判断（`root_failed` の escalate）を適用すると、
-  受信箱の行が 1 件（question_key `root_failed:<root>`、evidence `task:<root>`）、同じ判断を 2 回適用しても 2 件目が無い。
-- E2E `goal_loop_impl_e2e_b_root_run_failed_keeps_outcome_open`（`crates/task-dispatch/src/dispatcher/tests/goal_loop_impl_e2e.rs`、
-  `scripts/dev/goal-loop-impl/run-e2e.sh <raw_dir> goal_loop_impl_e2e_b_`）: worker の run の失敗（retryable でない失敗、または retry を
+- Rust の効果の単体（`crates/task-dispatch/src/dispatcher/tests/goal_loop_effects.rs`、接頭辞 `goal_loop_effects_`、2 件。本物の TS bundle を
+  使わず、`root_failed` の escalate を返す決定器を差し込む。root は本物の遷移（`Dispatch` と `WorkerError { retryable: false }`）で failed にし、
+  snapshot の `failure_class` が `infra` であることを確かめる）:
+  - `goal_loop_effects_root_failed_question_opens_one_row_then_next_attempt`: 受信箱の行が 1 件（行の key
+    `project_controller:escalate:<project>:root_failed:<root>`、本文に root id・`failed`・`infra`・問いの key・再開条件）で phase が blocked。
+    答える前の wake では決定器を呼ばず 2 件目を作らない。人が答えると答えが kind `resume` で判断の履歴に載り、次の試行の root が 1 本だけ
+    起票される（規則 `pc/root-in-flight` → `pc/root-ended/answered`）。答えの後も受信箱の行は 1 件のまま。
+  - `goal_loop_effects_root_failed_same_key_again_adds_no_row`: 人が答えずに mode を置き直し、決定器が同じ `root_failed:<root>` をもう一度
+    出しても、効果は記録済みの問いを見て `applied` にし、受信箱の 2 件目も root も作らない。
+- E2E `goal_loop_impl_e2e_b_root_run_failed_keeps_outcome_open`（`crates/task-dispatch/src/dispatcher/tests/goal_loop_impl_e2e_worker_fail.rs`。
+  `goal_loop_impl_e2e.rs` が `#[path = "goal_loop_impl_e2e_worker_fail.rs"] mod worker_fail;` で読む。`goal_loop_impl_e2e.rs` が file の
+  行数の上限 2000 行に近いため別 file にした。`scripts/dev/goal-loop-impl/run-e2e.sh <raw_dir> goal_loop_impl_e2e_b_`）: worker の run の失敗（retryable でない失敗、または retry を
   使い切った失敗）で root が failed になる形を本物の tick で通す。Outcome は open のまま、受信箱に理由と再開条件の行が 1 件、`pc/infra-wait` の
   判断 0 件、再起動の後も重複 0。
 
@@ -347,8 +357,9 @@ tasks: [01M94RJWH9PB5WQJCKZ2NXWCDQ]
 - 事実: `crates/task-core/src/project_proposal.rs:534-536` の欄は常に `None`。D6 で `mark_milestone` を撤去し、値を出す action が無い。TS の決定器は
   読まない（`control-ts/src/domains/project_controller.ts:76` の型だけ）。`project_controller_decisions` に `outcome_id` の列は無い
   （`crates/task-core/migrations/` の `outcome_id` の列は 0113 の `project_roadmap_outcome_events` だけ）。
-- 決定: 欄を task-core の型 `SnapshotDecision`、構築 10 か所（7 file: `crates/task-dispatch/src/dispatcher/project_decider_ts.rs` の snapshot の
-  判断の行の組み立て 2 か所、`crates/task-core/src/project_proposal_fixture.rs` の 2 か所、`crates/task-dispatch/src/dispatcher/tests/goal_loop_effects.rs` の 2 か所、
+- 決定: 欄を task-core の型 `SnapshotDecision`、構築 8 か所（7 file: `crates/task-dispatch/src/dispatcher/project_decider_ts.rs` の snapshot の
+  判断の行の組み立て 2 か所、`crates/task-core/src/project_proposal_fixture.rs` の helper `decision` の 1 か所（引数 `outcome` も消す）、
+  `crates/task-dispatch/src/dispatcher/tests/goal_loop_effects.rs` の helper の 1 か所、
   `crates/task-api/tests/parent_checkpoint_{shadow,pivot_chain,regression}.rs`・`crates/celeris/tests/project_controller_e2e.rs` の各 1 か所）、TS の型
   （`control-ts/src/domains/project_controller.ts` の `SnapshotDecision`）、fixture（`control-ts/fixtures/project_controller/` の再生成）から撤去する。
   DB の列・migration は変えない。`deny_unknown_fields` は残すので、欄を持つ旧い入力は読み込みで落ちる（互換の読み分けを置かない）。unit snapshot-shape。

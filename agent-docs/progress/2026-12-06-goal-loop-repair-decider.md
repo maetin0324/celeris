@@ -27,6 +27,8 @@ updated: 2026-12-06
 - [snapshot-shape.md](2026-12-06-goal-loop-repair-decider/snapshot-shape.md): R3 の撤去と、Rust の s7 の試験の期待値の置き換え。
 - [effects-e2e.md](2026-12-06-goal-loop-repair-decider/effects-e2e.md): Rust の効果の単体 2 件と E2E 1 件。raw は
   [raw/effects-e2e/](2026-12-06-goal-loop-repair-decider/raw/effects-e2e/e2e.jsonl)。
+- [repair-1.md](2026-12-06-goal-loop-repair-decider/repair-1.md): final review の不合格（付記の試験の名前・置き場所・経緯・構築の数が
+  実装と食い違う）を受けて、ADR の付記を実装に合わせて直した。
 
 ## commit（件名。基準は `git merge-base HEAD main`）
 - goal-loop repair-decider adr: ADR の付記で failed の root を root_failed の問いへ、規則 7 と 9a の順、SnapshotDecision.outcome_id の撤去を決める
@@ -41,6 +43,7 @@ updated: 2026-12-06
 - goal-loop repair-decider effects-e2e: WU の記録に提出時の HEAD の check の再実行を書く
 - integrate wu/effects-e2e (phase core)
 - この file の commit（goal-loop repair-decider closeout: …）
+- goal-loop repair-decider repair-1: ADR の付記の試験の名前・置き場所・s7 の置き換えの経緯・構築の数を実装に合わせる
 - `git merge-base HEAD main` からの log には、親の branch から来た「goal-loop 親 sync-main: …」2 件と「integrate wu/sync-main (phase sync)」も
   入る。これらは親の unit sync-main の commit で、この task の変更ではない。
 
@@ -142,14 +145,6 @@ HEAD で 2026-12-06 20:15〜20:34 UTC に実行した。その後の commit は�
   この task の差分ではない。
 
 ## 未解決
-- ADR の付記の名前・数と実装のずれ（この closeout の範囲は `agent-docs/progress/2026-12-06-goal-loop-repair-decider*` だけで、ADR を直せない）:
-  - R1 の「試験」は Rust の効果の単体の名前を `goal_loop_effects_failed_root_question_once`（1 件）と書く。実装は
-    `goal_loop_effects_root_failed_question_opens_one_row_then_next_attempt` と `goal_loop_effects_root_failed_same_key_again_adds_no_row` の 2 件。
-    接頭辞 `goal_loop_effects_` と確かめる内容（受信箱の行 1 件、同じ判断の 2 回目で 2 件目が無い）は一致する。
-  - R1 の「試験」は E2E の置き場所を `goal_loop_impl_e2e.rs` と書く。実装は `goal_loop_impl_e2e_worker_fail.rs`（`goal_loop_impl_e2e.rs` の
-    `#[path]` の `mod worker_fail;`。size の上限 2000 行に近いため分けた）。試験名と `run-e2e.sh` の呼び方は一致する。
-  - R3 は構築を「10 か所（7 file）」と書く。実際に欄を書いていたのは 8 か所（7 file）。`cargo check --workspace --tests` が通るので残りは無い。
-  - 担当: 親の取りまとめ（CoS）。直すなら ADR の付記に名前と数を合わせる 1 行の訂正を足す（本文の決定は変わらない）。
 - 未確認（effects-e2e の未解決）: 人が答えずに controller の mode を置き直した後に `root_failed:<root>` に答えたとき、答えが TS に届くか。
   `reblock_guard` は `guard_` の問いだけを blocked に戻し、再開の段（`project_resume::resume_one`）は blocked の案件だけを見る。本物の TS は
   置き直しの後に同じ問いを出さずに待つ（`escalateOnce`）ので、答えの行（kind `resume`）が書かれない可能性がある。担当: 親の取りまとめ（CoS）が

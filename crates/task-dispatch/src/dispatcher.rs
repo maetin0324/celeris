@@ -58,7 +58,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use task_core::plan::{PlanLimits, PlanOutput, materialize_logging};
+use task_core::plan::{PlanOutput, materialize_logging};
 use task_core::report::{HEADLINE_MAX_CHARS, first_line, truncate_chars};
 use task_core::{
     AccountAdapter, ArtifactRef, Check, DelegateTask, DelegationLimits, Event, GenreSpec,
@@ -95,9 +95,7 @@ use crate::accounts::{
     AccountBook, AccountCandidate, AccountCheckRecord, AccountCooldownReason, ExcludedReason,
     ObservationSource, account_cooldown_for_failure, cooldown_for_failure, evaluate,
 };
-use crate::execution_coordination::{
-    AwaitingChildren, CheckingEntry, ExecutionCoordination, IntegrationEntry,
-};
+use crate::execution_coordination::{CheckingEntry, ExecutionCoordination, IntegrationEntry};
 use crate::policy::{ProviderId, ProviderOutcome};
 use crate::routing_runtime::RoutingRuntime;
 use crate::run_supervisor::{
@@ -382,8 +380,8 @@ fn parse_rfc3339(s: &str) -> Option<OffsetDateTime> {
 }
 
 use crate::review::{
-    HumanVerdicts, PLAN_FILE_NAME, PlanCheck, ReviewExtras, ReviewOutcome, ReviewSubject,
-    ReviewerRun, Verdict, review_task,
+    HumanVerdicts, PLAN_FILE_NAME, ReviewExtras, ReviewOutcome, ReviewSubject, ReviewerRun,
+    Verdict, review_task,
 };
 
 /// `task_ops::derive::ReviewNote` をワーカープロトコルの `task_worker::PriorReview` に写す
@@ -1965,13 +1963,14 @@ impl Dispatcher {
             return Ok(false);
         }
         // ADR-0010 D8: 人間の承認待ちで延期中の reviewing は、人間が操作しない限り進まないので idle とみなす。
-        if self
-            .store
-            .list(Some(Status::Reviewing))?
-            .iter()
-            .any(|t| !self.coord.is_awaiting_human(t.id) && !self.coord.is_awaiting_children(t.id))
-        {
-            return Ok(false);
+        // ADR-0016 M5: 子待ちの親も（events から導く。ADR 2026-12-06-review-children-wait-from-events D2）。
+        for t in self.store.list(Some(Status::Reviewing))? {
+            if !self.coord.is_awaiting_human(t.id)
+                && !crate::children_wait::awaits_children_after_review(self.store.as_ref(), &t)
+                    .map_err(ops_to_store)?
+            {
+                return Ok(false);
+            }
         }
         // ADR-0012 D2（P-33）: 設定に合うプロバイダが無い ready タスクは、設定を直さない限り進まないので待ち対象から外す。
         // 窓いっぱいに返ってきた場合は窓の外に実行可能なタスクが残りうるので idle にしない（次 tick で窓が広がる）。

@@ -3153,6 +3153,9 @@ mod orphan_takeover;
 /// 持ち主の居ない `running` の `runs` 行（lease を持たない reviewer run 等）の取り残しと照合
 /// （`src/dispatcher/tests/ownerless_runs.rs`）。
 mod ownerless_runs;
+/// ADR 2026-12-06-review-children-wait-from-events: 子待ちの親は再起動で reviewer run を増やさない
+/// （`src/dispatcher/tests/parent_review_wait.rs`）。
+mod parent_review_wait;
 /// ADR 2026-11-05-a9-llm-pilot-findings D4: 決定的な検査の fail は reviewer の合格に勝つ。
 mod review_check_wins;
 

@@ -1,5 +1,6 @@
 //! ADR-0079 §7 R1b: plan/3 の kind task の unit から子 task を作り、子の状態を unit に写し、段階の完了に
-//! 子を含め、子だけを待つ親は lease を持たずに `awaiting_children` で待ち、親の中止は subtree に連鎖する。
+//! 子を含め、子だけを待つ親は lease を持たずに子待ち（events から導く。ADR 2026-12-06-review-children-wait-from-events）で待ち、
+//! 親の中止は subtree に連鎖する。
 //! `review: human` の段階は ADR-0074 D2 の途中確認で止まる。すべて偽のアダプタと一時ディレクトリだけで、
 //! 外部ネットワークに出ない。
 

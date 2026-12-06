@@ -182,11 +182,19 @@ impl Dispatcher {
             .iter()
             .map(|(id, w)| (*id, w.clone()))
             .collect();
-        for parent in &self.coord.awaiting_children_tasks() {
-            // 未完の子（読めなければ空。snapshot は観測値で、tick を止めない）。
+        // 子待ちの親は events から導く（ADR 2026-12-06-review-children-wait-from-events D2。読めなければ載せない。
+        // snapshot は観測値で、tick を止めない）。
+        let reviewing = self.store.list(Some(Status::Reviewing)).unwrap_or_default();
+        for parent in reviewing {
+            if !crate::children_wait::awaits_children_after_review(self.store.as_ref(), &parent)
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            // 未完の子（読めなければ空）。
             let mut task_ids: Vec<TaskId> = self
                 .store
-                .children(*parent)
+                .children(parent.id)
                 .map(|cs| {
                     cs.into_iter()
                         .filter(|c| !c.status.is_terminal())
@@ -196,7 +204,7 @@ impl Dispatcher {
                 .unwrap_or_default();
             task_ids.sort();
             waits
-                .entry(*parent)
+                .entry(parent.id)
                 .or_insert(task_core::TaskWait::DelegatedChildren { task_ids });
         }
         for id in self.coord.awaiting_human() {

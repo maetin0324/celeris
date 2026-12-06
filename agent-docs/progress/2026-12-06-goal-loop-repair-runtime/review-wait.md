@@ -53,21 +53,16 @@ updated: 2026-12-06
 - 待ちは出来事待ち（tick ごとに store を見る。上限の tick 数で打ち切る）で、CPU 負荷をかけない。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- `cargo nextest run -p task-dispatch -E 'test(/parent_review_wait/)'` → 2 passed
-- `bash scripts/dev/test-affected.sh` → exit 1。repo health は `verdict=pass`（worsened=0・new=0）、repo_health_gate の試験は pass、
-  web の `tsc -b` は pass。web の unit 試験は 108 file のうち 5 file が落ちた（752 passed）。5 件とも
-  `browserType.launch: Executable doesn't exist at ~/.cache/ms-playwright/chromium_headless_shell-1243/…`（この host の
-  Playwright の browser は `chromium_headless_shell-1248` だけ）で、host の環境が原因。この WU は `web/` と API の型を変えていない。
-  script はこの段で止まり、nextest の段に進まないため、同じ crate の組で次の 2 つを手で走らせた。
-- `cargo nextest run --workspace -E 'package(=celeris) | package(=celeris-campaign) | package(=celeris-mcp) | package(=celerisctl) | package(=llm-proxy) | package(=task-api) | package(=task-dispatch) | package(=task-ops) | package(=task-worker)'`
-  （`test-affected.sh --list` の crate と同じ）→ exit 0、7242 passed、33 skipped
-- `cargo test --doc --workspace` → exit 0
-- `cargo clippy --workspace -- -D warnings` → exit 0
-- `cargo fmt --all -- --check` → exit 0
+- `cargo nextest run -p task-dispatch -E 'test(/parent_review_wait_|review_passed_pending_completion|children_wait/)'` → exit 0、3 passed
+- `bash scripts/dev/test-affected.sh && cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`（計画の check と同じ）→ exit 0。
+  対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch（`task-ops` を変えないので web の検査は走らない）。
+  repo health は `verdict=pass`（new=0・worsened=0）、repo_health_gate は all checks passed、nextest は 4093 passed・11 skipped、
+  script bundle の SKIP は 0 件、clippy と fmt は exit 0
+- WU の範囲 check（`crates/task-dispatch/`・この ADR・この進捗・`docs/architecture-map.md` 以外の path が無いこと）→ exit 0
+- `python3 scripts/dev/check-architecture-map.py` → OK、`sh scripts/dev/progress-index.sh --check` → ok
 
 ## 未解決
-- この host の Playwright の browser の版（1248）が web の要求（1243）と合わず、web の unit 試験の 5 file が落ちる。
-  repo の不具合ではない。host で `pnpm exec playwright install chromium`（web/ で）を人が実行すれば解消する見込み（未確認）。
+- 無し（前回の進捗に書いた Playwright の版の不一致は、この WU が web の検査を起動しなくなったので当たらない。host の環境の件としては残る）。
 
 ## 提案
 - 無し。

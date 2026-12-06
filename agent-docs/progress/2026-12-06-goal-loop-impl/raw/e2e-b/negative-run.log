@@ -1,0 +1,4 @@
+neg-ts-decide-all-done: met=true reason=waiting_with_resume
+neg-lh-C06-s1: met=false reason=reached_without_verdict
+neg-lh-C08-s1: met=false reason=reached_without_verdict
+exit=1

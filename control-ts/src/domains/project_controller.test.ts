@@ -10,6 +10,7 @@ import {
   type SnapshotCheckpoint,
   type SnapshotDecision,
   type SnapshotEvaluation,
+  type SnapshotGrader,
   type SnapshotRoot,
   type SnapshotStall,
 } from "./project_controller";
@@ -67,6 +68,7 @@ function snapshot(): ProjectSnapshot {
     },
     roadmap: null,
     authority: null,
+    recorded_outcome_ids: [],
   };
 }
 
@@ -92,8 +94,38 @@ function root(
     leaf_done: 1,
     leaf_total: 1,
     continues_root_ids: [],
+    graders: [],
+    satisfied_outcome_ids: [],
     ...over,
   };
+}
+
+/** goal_grader の判定 1 行（Rust の SnapshotGrader）。 */
+function grader(
+  rootId: string,
+  o: string,
+  result: string,
+  over: Partial<SnapshotGrader> = {},
+): SnapshotGrader {
+  return {
+    outcome_id: o,
+    result,
+    reason_code: null,
+    verdict_sha256: (result === "reached" ? "1" : "2").repeat(64),
+    verdict_ref: `artifact:${rootId}/goal-grader/${o}/verdict.json`,
+    not_reached: [],
+    ...over,
+  };
+}
+
+/** done・合格・取り込み済みで、検証済みの grader が reached と判定した root（Rust の root_satisfies が真）。 */
+function reachedRoot(id: string, key: string, over: Partial<SnapshotRoot> = {}): SnapshotRoot {
+  const o = key.split(":")[1]!;
+  return root(id, key, {
+    graders: [grader(id, o, "reached")],
+    satisfied_outcome_ids: [o],
+    ...over,
+  });
 }
 
 function decision(
@@ -116,20 +148,6 @@ function decision(
 }
 
 describe("project_controller", () => {
-  it("refreshes roadmap evidence after reattainment and then stays idempotent", () => {
-    const s = snapshot();
-    s.roots = [root("old", "outcome:o1:1", { stale_outcome_ids: ["o1"] }), root("fresh", "outcome:o1:2")];
-    s.decisions = [decision("mark_milestone", { outcome_id: "o1" })];
-    s.roadmap = { outcomes: [{ id: "o1", status: "reached", evidence: ["task:old"] }] };
-    expect(decide(s).action).toEqual({kind: "mark_milestone", outcome_id: "o1", evidence_refs: ["task:fresh"]});
-    s.roadmap = { outcomes: [{ id: "o1", status: "reached", evidence: ["task:fresh"] }] };
-    expect(decide(s).action.kind).toBe("launch_root");
-    s.controller.mode = "shadow";
-    s.roadmap = { outcomes: [{ id: "o1", status: "open", evidence: [] }] };
-    s.decisions = [decision("mark_milestone", { outcome_id: "o1", effect_state: "suppressed" })];
-    expect(decide(s).action.kind).toBe("launch_root");
-  });
-
   it("launches the first outcome with its acceptance verbatim", () => {
     const p = decide(snapshot());
     expect(p.action.kind).toBe("launch_root");
@@ -150,16 +168,19 @@ describe("project_controller", () => {
     });
   });
 
-  it("marks the reached milestone first, then continues with root2", () => {
+  it("asks the human to record a verified reach first, then continues with root2", () => {
     const s = snapshot();
-    s.roots = [root("R1", "outcome:o1:1")];
+    s.roots = [reachedRoot("R1", "outcome:o1:1")];
     const p1 = decide(s);
-    expect(p1.action).toEqual({
-      kind: "mark_milestone",
-      outcome_id: "o1",
-      evidence_refs: ["task:R1"],
+    expect(p1.explanation.rule_id).toBe("pc/reach-record");
+    expect(p1.action).toMatchObject({
+      kind: "escalate",
+      question_key: `reach_record:o1:${"1".repeat(16)}`,
+      evidence_refs: ["task:R1", "artifact:R1/goal-grader/o1/verdict.json"],
     });
-    s.decisions = [decision("mark_milestone", { outcome_id: "o1" })];
+    expect(p1.gap.reached).toEqual([]);
+    // 人が Roadmap に到達を記録した後（Rust の recorded_outcome_ids）。
+    s.recorded_outcome_ids = ["o1"];
     const p2 = decide(s);
     expect(p2.action.kind).toBe("launch_root");
     if (p2.action.kind !== "launch_root") return;
@@ -171,11 +192,8 @@ describe("project_controller", () => {
 
   it("waits as achieved when every outcome is reached and recorded", () => {
     const s = snapshot();
-    s.roots = [root("R1", "outcome:o1:1"), root("R2", "outcome:o2:1")];
-    s.decisions = [
-      decision("mark_milestone", { outcome_id: "o1" }),
-      decision("mark_milestone", { outcome_id: "o2" }),
-    ];
+    s.roots = [reachedRoot("R1", "outcome:o1:1"), reachedRoot("R2", "outcome:o2:1")];
+    s.recorded_outcome_ids = ["o1", "o2"];
     expect(decide(s).action).toEqual({
       kind: "wait",
       waiting_on: [],
@@ -197,7 +215,8 @@ describe("project_controller", () => {
         })),
       }),
     ];
-    s.decisions = [decision("mark_milestone", { outcome_id: "o1" })];
+    // Rust の root_satisfies は stale の root を満たさない（satisfied_outcome_ids が空）。
+    s.roots[0]!.graders = [grader("R1", "o1", "reached")];
     const p = decide(s);
     expect(p.gap.reached).toEqual([]);
     expect(p.action.kind).toBe("launch_root");
@@ -498,7 +517,7 @@ describe("project_controller", () => {
     const p = decide(s);
     expect(p.action.kind).toBe("escalate");
     expect(p.explanation.rule_id).toBe("pc/no-progress");
-    s.decisions.unshift(decision("escalate", { root_key: "no_progress:0" }));
+    s.decisions.unshift(decision("escalate", { root_key: "no_progress:0:0" }));
     expect(decide(s).action.kind).toBe("wait");
   });
 
@@ -734,13 +753,13 @@ describe("project_controller checkpoint", () => {
   it("project_controller_checkpoint_act_precedes_milestones_and_launches", () => {
     // o1 に到達したが写していない評価がある: Rust は act 以外を checkpoint_action_mismatch で落とすので、act が先。
     const s = snapshot();
-    s.roots = [root("R", "outcome:o1:1")];
+    s.roots = [reachedRoot("R", "outcome:o1:1")];
     s.checkpoints = [cp("R", { unmapped: [evaluation("D5", "R", "pivot")] })];
     const p = decide(s);
     expect(p.explanation.rule_id).toBe("pc/checkpoint/act");
-    // 写した後（unmapped が空）は既存の規則に戻る。
+    // 写した後（unmapped が空）は既存の規則に戻る（人に到達の記録を求める）。
     s.checkpoints = [cp("R")];
-    expect(decide(s).explanation.rule_id).toBe("pc/milestone-reached");
+    expect(decide(s).explanation.rule_id).toBe("pc/reach-record");
   });
 
   it("project_controller_checkpoint_comes_after_paused_no_progress_and_the_daily_cos_limit", () => {
@@ -883,7 +902,7 @@ describe("project_controller r1 stall", () => {
     );
     const p = decide(loop);
     expect(p.explanation.rule_id).toBe("pc/no-progress");
-    expect(p.action.kind === "escalate" && p.action.question_key).toBe("no_progress:0");
+    expect(p.action.kind === "escalate" && p.action.question_key).toBe("no_progress:0:0");
   });
 
   it("project_controller_r1_stall_precedes_the_checkpoint_mapping", () => {
@@ -910,25 +929,28 @@ describe("project_controller r1 stall", () => {
     expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
   });
 
-  it("project_controller_r1_stall_waits_for_milestone_records_and_achievement", () => {
-    // o1 は root A が満たしたが未記録: 記録が先（R1 の待ちが記録を塞がない）。
+  it("project_controller_r1_stall_waits_for_reach_records_and_achievement", () => {
+    // o1 は root A が検証済みの grader で満たしたが人が未記録: 記録の要求が先（R1 の待ちが記録の要求を塞がない）。
     const s = snapshot();
     s.roots = [
-      root("A", "outcome:o1:1"),
+      reachedRoot("A", "outcome:o1:1"),
       root("R", "outcome:o2:1", { status: "running", reviewer_passed: false, integrated: false }),
     ];
     s.checkpoints = [cp("R", { stall: stall() })];
     const m = decide(s);
-    expect(m.explanation.rule_id).toBe("pc/milestone-reached");
-    expect(m.action).toEqual({ kind: "mark_milestone", outcome_id: "o1", evidence_refs: ["task:A"] });
-    // 記録の後は R1 が聞く。未到達は o2 だけ。
-    s.decisions = [decision("mark_milestone", { outcome_id: "o1" })];
+    expect(m.explanation.rule_id).toBe("pc/reach-record");
+    expect(m.action.kind === "escalate" && m.action.evidence_refs).toEqual([
+      "task:A",
+      "artifact:A/goal-grader/o1/verdict.json",
+    ]);
+    // 人の記録の後は R1 が聞く。未到達は o2 だけ。
+    s.recorded_outcome_ids = ["o1"];
     const e = decide(s);
     expect(e.explanation.rule_id).toBe("pc/r1-stall");
     expect(e.action.kind === "escalate" && e.action.summary).toContain("Outcome o2 が未到達");
-    // 全部到達して記録した後は achieved（Rust の値が古くても聞かない）。
-    s.roots[1] = root("R", "outcome:o2:1");
-    s.decisions.push(decision("mark_milestone", { id: "d-m2", outcome_id: "o2" }));
+    // 全部記録した後は achieved（Rust の値が古くても聞かない）。
+    s.roots[1] = reachedRoot("R", "outcome:o2:1");
+    s.recorded_outcome_ids = ["o1", "o2"];
     expect(decide(s).explanation.rule_id).toBe("pc/achieved");
   });
 });
@@ -1016,5 +1038,353 @@ describe("project_controller r1 stall answer", () => {
     const p = decide(s);
     expect(p.explanation.rule_id).toBe("pc/no-progress");
     expect(p.action.kind === "escalate" && p.action.summary).toContain("5 回");
+  });
+});
+
+// goal-loop の本実装（ADR 2026-12-06-goal-loop-controller-holder D1・D3〜D6）。base の TS は done・合格・取り込み済みの root を
+// 自分で到達に数え（satisfies）、mark_milestone で到達を記録し、grader の判定を読まず、答えた key でも key だけで待ち続けた。
+// 既存の試験は grader の無い done の root を到達として扱う前提で、次の不変条件を検出できない:
+// (1) 到達の根拠は Rust の satisfied_outcome_ids だけ（TS は done・合格・acceptance の文から数えない）、人の記録だけが reached、
+// (2) grader が未達・検証に通らない・無い done の root では同じ Outcome の次の試行を起票せず、replan か escalate に進み、文と参照に
+//     判定（sha256・verdict_ref・未達の項目）を書く、(3) 答えた key では同じ問い・同じ待ち（`<規則>/waiting`）に戻らず D4 の次の行動に
+//     進む、(4) mark_milestone を出さず pc/reach-record で人に記録を求める。
+const SHA_NR = "2".repeat(64);
+const VREF = (r: string, o = "o1") => `artifact:${r}/goal-grader/${o}/verdict.json`;
+
+function notReachedRoot(id: string, key: string, over: Partial<SnapshotGrader> = {}): SnapshotRoot {
+  const o = key.split(":")[1]!;
+  return root(id, key, {
+    graders: [grader(id, o, "not_reached", { not_reached: ["o1.1"], ...over })],
+  });
+}
+
+/** 判断の履歴の新しい順の先頭に足す。 */
+function push(s: ProjectSnapshot, ...ds: SnapshotDecision[]) {
+  s.decisions = [...ds, ...s.decisions];
+}
+
+/** 提案を Rust の判断の行（snapshot の decisions の 1 件）にした形。replan の root_key は signal `key`（unit effects が写す）。 */
+function asDecision(p: ReturnType<typeof decide>, id: string, at = "2026-11-04T00:00:00Z"): SnapshotDecision {
+  const a = p.action;
+  const key = p.explanation.signals.find((x) => x.name === "key")?.detail ?? null;
+  return decision(a.kind, {
+    id,
+    rule_id: p.explanation.rule_id,
+    root_key: a.kind === "escalate" ? a.question_key : a.kind === "launch_root" ? a.root.key : key,
+    reason_code: a.kind === "replan" ? a.reason_code : null,
+    effect_state: a.kind === "wait" || a.kind === "continue" ? "none" : "applied",
+    progress_epoch: p.gap.progress_epoch,
+    at,
+  });
+}
+
+/** 同じ snapshot で decide を n 回回し、判断の行を積む（tick の繰り返し）。出た規則の列を返す。 */
+function ticks(s: ProjectSnapshot, n: number, hoursPerTick = 24): string[] {
+  const rules: string[] = [];
+  for (let i = 0; i < n; i++) {
+    s.now = new Date(Date.parse(s.now) + hoursPerTick * 3600_000).toISOString();
+    const p = decide(s);
+    rules.push(p.explanation.rule_id);
+    push(s, asDecision(p, `t${rules.length}-${s.now}`, s.now));
+  }
+  return rules;
+}
+
+describe("project_controller goal loop", () => {
+  it("goal_loop_parse_reads_the_derived_fields_and_treats_missing_ones_as_unverified", () => {
+    const s = snapshot();
+    s.roots = [reachedRoot("R1", "outcome:o1:1")];
+    s.recorded_outcome_ids = ["o1"];
+    // Rust の JSON（3 つの導出の欄つき）を入口で受け付ける。
+    const p = projectController(JSON.parse(JSON.stringify(s)));
+    expect(p.gap.reached).toEqual(["o1"]);
+    expect(p.action.kind === "launch_root" && p.action.root.key).toBe("outcome:o2:1");
+    // 欄の無い snapshot（子 3 の負の試験の fixture・runner の probe）は検証済みの判定も人の記録も無いとして読む。
+    const bare = JSON.parse(JSON.stringify(s));
+    delete bare.recorded_outcome_ids;
+    for (const r of bare.roots) {
+      delete r.graders;
+      delete r.satisfied_outcome_ids;
+    }
+    const q = projectController(bare);
+    expect(q.gap.reached).toEqual([]);
+    expect(q.explanation.rule_id).toBe("pc/no-grader");
+    // 形の誤りは落とす。
+    expect(() => projectController({ ...JSON.parse(JSON.stringify(s)), recorded_outcome_ids: "o1" })).toThrow(
+      "recorded_outcome_ids",
+    );
+    const badRoot = JSON.parse(JSON.stringify(s));
+    badRoot.roots[0].graders = [{ outcome_id: "o1" }];
+    expect(() => projectController(badRoot)).toThrow("roots.graders");
+    const badSat = JSON.parse(JSON.stringify(s));
+    badSat.roots[0].satisfied_outcome_ids = [1];
+    expect(() => projectController(badSat)).toThrow("roots.satisfied_outcome_ids");
+  });
+
+  it("goal_loop_reach_comes_only_from_satisfied_outcome_ids_and_human_records", () => {
+    const s = snapshot();
+    // done・合格・取り込み済みで、Outcome を名指し acceptance の文も全部含み、grader の行が reached でも、Rust が
+    // satisfied_outcome_ids に入れていなければ到達の根拠にしない（TS は条件を数え直さない）。
+    s.roots = [
+      root("R1", "outcome:o1:1", {
+        acceptance: [{ text: "A1", kind: "reviewer", result: "pass" }],
+        graders: [grader("R1", "o1", "reached")],
+      }),
+    ];
+    let p = decide(s);
+    expect(p.explanation.rule_id).not.toBe("pc/reach-record");
+    expect(p.gap.reached).toEqual([]);
+    // Rust が満たしたと導いた root だけが人への記録の要求になる。
+    s.roots[0]!.satisfied_outcome_ids = ["o1"];
+    p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/reach-record");
+    expect(p.gap.reached).toEqual([]);
+    // gap の reached は人の記録だけ（root が無くても記録があれば reached）。
+    const t = snapshot();
+    t.recorded_outcome_ids = ["o1"];
+    expect(decide(t).gap).toMatchObject({ reached: ["o1"], open: ["o2"] });
+  });
+
+  it("goal_loop_grader_not_reached_escalates_without_launching_the_next_attempt", () => {
+    for (const g of [
+      { result: "not_reached", reason_code: null, not_reached: ["o1.1"] },
+      { result: "rejected", reason_code: "verdict_rejected", not_reached: [] },
+    ]) {
+      const s = snapshot();
+      s.roots = [root("R1", "outcome:o1:1", { graders: [grader("R1", "o1", g.result, g)] })];
+      const p = decide(s);
+      expect(p.explanation.rule_id).toBe("pc/grader-not-reached");
+      expect(p.action.kind).toBe("escalate");
+      if (p.action.kind !== "escalate") return;
+      expect(p.action.question_key).toBe(`grader_not_reached:o1:${"2".repeat(16)}`);
+      expect(p.action.category).toBe("explicit_human");
+      expect(p.action.evidence_refs).toEqual(["task:R1", VREF("R1")]);
+      expect(p.action.summary.startsWith(
+        `Outcome o1 の root R1 の grader の判定（sha256 ${"2".repeat(16)}）が ${g.result}（${g.reason_code ?? "-"}）。未達の受け入れ条件: ${g.not_reached.join(", ") || "-"}`,
+      )).toBe(true);
+      // 2 回目は待つ。待ちの note も同じ先頭（実験 A の弱点 1）。起票しない（弱点 2）。
+      push(s, asDecision(p, "e1"));
+      const rules = ticks(s, 3);
+      expect(rules).toEqual(Array(3).fill("pc/grader-not-reached/waiting"));
+      const w = decide(s);
+      expect(w.action.kind === "wait" && w.action.waiting_on[0]!.note).toContain(
+        `Outcome o1 の root R1 の grader の判定（sha256 ${"2".repeat(16)}）が ${g.result}`,
+      );
+      expect(s.decisions.some((d) => d.kind === "launch_root")).toBe(false);
+    }
+  });
+
+  it("goal_loop_grader_not_reached_on_a_strategy_root_replans_once_per_verdict", () => {
+    const s = snapshot();
+    s.roots = [notReachedRoot("S", "outcome:o1:1", { reason_code: null })];
+    s.roots[0]!.controller_key = null;
+    s.checkpoints = [cp("S")];
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/grader-not-reached/replan");
+    expect(p.action).toMatchObject({
+      kind: "replan",
+      reason_code: "grader_not_reached",
+      context_refs: ["task:S", VREF("S"), STRATEGY_REF],
+    });
+    expect(p.action.kind === "replan" && p.action.question).toContain("未達の受け入れ条件: o1.1");
+    expect(signal(p, "key")).toBe(`grader_not_reached:S:${"2".repeat(16)}`);
+    // 同じ判定のままでは replan を繰り返さず待つ（起票もしない）。
+    push(s, asDecision(p, "r1"));
+    expect(ticks(s, 2)).toEqual(Array(2).fill("pc/grader-not-reached/replan/waiting"));
+    // 再 review が新しい判定を出したときだけ、もう 1 回頼む。
+    s.roots[0]!.graders[0]!.verdict_sha256 = "3".repeat(64);
+    const again = decide(s);
+    expect(again.explanation.rule_id).toBe("pc/grader-not-reached/replan");
+    expect(signal(again, "key")).toBe(`grader_not_reached:S:${"3".repeat(16)}`);
+  });
+
+  it("goal_loop_a_strategy_root_naming_the_outcome_stops_the_controller_own_attempt", () => {
+    // base の規則 8〜10 は controller の root だけを見て、strategy root が o1 を名指していても outcome:o1:1 を起票した。
+    const s = snapshot();
+    s.roots = [root("S", "outcome:o1:1", { controller_key: null })];
+    const p = decide(s);
+    expect(p.action.kind).not.toBe("launch_root");
+    expect(p.explanation.rule_id).toBe("pc/no-grader");
+  });
+
+  it("goal_loop_no_grader_asks_once_and_waits_saying_there_is_no_grader", () => {
+    const s = snapshot();
+    s.roots = [root("R1", "outcome:o1:1")];
+    s.roadmap = { outcomes: [] };
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/no-grader");
+    expect(p.action).toMatchObject({
+      kind: "escalate",
+      question_key: "no_grader:o1:R1",
+      evidence_refs: ["task:R1"],
+    });
+    expect(p.action.kind === "escalate" && p.action.summary).toContain(
+      "POST /api/v1/projects/P1/roadmap/outcomes/o1/status",
+    );
+    push(s, asDecision(p, "e1"));
+    const w = decide(s);
+    expect(w.explanation.rule_id).toBe("pc/no-grader/waiting");
+    expect(w.action).toMatchObject({
+      kind: "wait",
+      waiting_on: [{ kind: "human", target: "R1", note: "grader が無い: Outcome o1 の到達は人が Roadmap に記録する" }],
+    });
+    // Roadmap の無い案件では記録できないことを書く。
+    const t = snapshot();
+    t.roots = [root("R1", "outcome:o1:1")];
+    expect(decide(t).action.kind === "escalate" && (decide(t).action as { summary: string }).summary).toContain(
+      "承認済みの Roadmap が無いので記録できない",
+    );
+  });
+
+  it("goal_loop_reach_record_asks_the_human_and_never_marks_a_milestone", () => {
+    const s = snapshot();
+    s.roots = [reachedRoot("R1", "outcome:o1:1")];
+    s.roadmap = { outcomes: [] };
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/reach-record");
+    expect(p.action).toEqual({
+      kind: "escalate",
+      category: "explicit_human",
+      question_key: `reach_record:o1:${"1".repeat(16)}`,
+      summary: `Outcome o1 の root R1 の grader の判定（sha256 ${"1".repeat(16)}）が check-verdict を通り reached。人が POST /api/v1/projects/P1/roadmap/outcomes/o1/status（status reached、evidence task:R1）で到達を記録する必要がある`,
+      options: [],
+      evidence_refs: ["task:R1", VREF("R1")],
+    });
+    // 旧い規則（mark_milestone・pc/milestone-reached）は出ない。tick を重ねても記録の要求の待ちだけ。
+    push(s, asDecision(p, "e1"));
+    const rules = ticks(s, 3);
+    expect(rules).toEqual(Array(3).fill("pc/reach-record/waiting"));
+    expect(JSON.stringify(s.decisions)).not.toContain("mark_milestone");
+    expect(JSON.stringify(s.decisions)).not.toContain("milestone-reached");
+    // 人が記録せずに答えた: CoS に 1 回だけ頼み（reach_not_recorded）、後は答えの後の待ち（同じ問い・同じ待ちに戻らない）。
+    push(s, answer(`reach_record:o1:${"1".repeat(16)}`));
+    const after = ticks(s, 4);
+    expect(after).toEqual(["pc/answered/replan", "pc/answered/waiting", "pc/answered/waiting", "pc/answered/waiting"]);
+    expect(s.decisions.find((d) => d.kind === "replan")!.reason_code).toBe("reach_not_recorded");
+    // 人が記録すれば下の規則（次の Outcome）へ。
+    s.recorded_outcome_ids = ["o1"];
+    expect(decide(s).action.kind).toBe("launch_root");
+  });
+
+  it("goal_loop_answered_attempts_exhausted_replans_once_and_does_not_wait_on_the_same_question", () => {
+    const s = snapshot();
+    s.roots = [
+      root("R1", "outcome:o1:1", { reviewer_passed: false, integrated: false }),
+      root("R2", "outcome:o1:2", { reviewer_passed: false, integrated: false }),
+    ];
+    const p = decide(s);
+    expect(p.action.kind === "escalate" && p.action.question_key).toBe("attempts_exhausted:o1");
+    push(s, asDecision(p, "e1"));
+    expect(ticks(s, 1)).toEqual(["pc/attempts-exhausted/waiting"]);
+    push(s, answer("attempts_exhausted:o1"));
+    // 48 時間（24 時間の tick 2 回）の後も同じ問い・同じ待ちに戻らない。
+    const rules = ticks(s, 3);
+    expect(rules).toEqual(["pc/answered/replan", "pc/answered/waiting", "pc/answered/waiting"]);
+    const replan = s.decisions.find((d) => d.kind === "replan")!;
+    expect(replan).toMatchObject({ reason_code: "attempts_exhausted", root_key: "attempts_exhausted:o1" });
+    const w = decide(s);
+    expect(w.action.kind === "wait" && w.action.waiting_on[0]!.note).toContain("問い attempts_exhausted:o1 に人が答えた。再開の条件");
+    // o1 を名指す新しい root（CoS の root）が来れば見守る。
+    s.roots.push(root("C1", "outcome:o1:9", { controller_key: null, status: "running", reviewer_passed: false, integrated: false }));
+    expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
+  });
+
+  it("goal_loop_answered_root_failed_launches_the_next_attempt_or_goes_to_attempts_exhausted", () => {
+    const s = snapshot();
+    s.roots = [root("R1", "outcome:o1:1", { status: "cancelled", reviewer_passed: false, integrated: false, failure_class: "cancelled" })];
+    const p = decide(s);
+    expect(p.action.kind === "escalate" && p.action.question_key).toBe("root_failed:R1");
+    push(s, asDecision(p, "e1"));
+    expect(decide(s).explanation.rule_id).toBe("pc/root-ended/waiting");
+    push(s, answer("root_failed:R1"));
+    const next = decide(s);
+    expect(next.explanation.rule_id).toBe("pc/root-ended/answered");
+    expect(next.action.kind === "launch_root" && next.action.root.key).toBe("outcome:o1:2");
+    // 試行が残っていなければ attempts_exhausted へ。
+    s.limits.max_root_attempts_per_outcome = 1;
+    const ex = decide(s);
+    expect(ex.action.kind === "escalate" && ex.action.question_key).toBe("attempts_exhausted:o1");
+  });
+
+  it("goal_loop_answered_no_progress_recounts_after_the_answer_and_asks_with_the_next_k", () => {
+    const s = snapshot();
+    s.outcomes = [];
+    s.decisions = Array.from({ length: 5 }, (_, i) => decision("replan", { id: `d${i}`, reason_code: `r${i}` }));
+    const p = decide(s);
+    expect(p.action.kind === "escalate" && p.action.question_key).toBe("no_progress:0:0");
+    push(s, asDecision(p, "e1"));
+    expect(decide(s).explanation.rule_id).toBe("pc/no-progress/waiting");
+    push(s, answer("no_progress:0:0"));
+    // 答えの後は 1b を飛ばし下の規則へ（同じ問い・同じ待ちに戻らない）。
+    const after = decide(s);
+    expect(after.explanation.rule_id).not.toMatch(/^pc\/no-progress/);
+    expect(after.explanation.rule_id).toBe("pc/no-outcomes");
+    // 答えの後に効果つきの判断が上限まで続いたら、k を進めて 1 回聞く。
+    push(s, ...Array.from({ length: 5 }, (_, i) => decision("evaluate", { id: `n${i}`, root_key: "R" })));
+    const again = decide(s);
+    expect(again.action.kind === "escalate" && again.action.question_key).toBe("no_progress:0:1");
+  });
+
+  it("goal_loop_answered_grader_not_reached_replans_once_and_launches_only_after_the_brief_changes", () => {
+    const s = snapshot();
+    s.roots = [notReachedRoot("R1", "outcome:o1:1")];
+    const key = `grader_not_reached:o1:${"2".repeat(16)}`;
+    push(s, asDecision(decide(s), "e1"));
+    push(s, answer(key));
+    // 答えの後: CoS に 1 回だけ頼み、48 時間待っても時間の経過だけでは起票しない。
+    expect(ticks(s, 3)).toEqual(["pc/answered/replan", "pc/answered/waiting", "pc/answered/waiting"]);
+    expect(s.decisions.find((d) => d.kind === "replan")).toMatchObject({ reason_code: "grader_not_reached", root_key: key });
+    expect(s.decisions.some((d) => d.kind === "launch_root" || (d.kind === "escalate" && d.id !== "e1"))).toBe(false);
+    // CoS が brief を更新したら、試行の上限の内で次の試行の root。
+    s.brief = { updated_at: s.now };
+    s.now = new Date(Date.parse(s.now) + 60_000).toISOString();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/grader-not-reached/retry");
+    expect(p.action.kind === "launch_root" && p.action.root.key).toBe("outcome:o1:2");
+    expect(p.action.kind === "launch_root" && p.action.root.objective).toContain("grader の判定が not_reached");
+    // 同じ判定のまま（B-2）、新しい試行も未達で終われば、その判定の key で 1 回だけ聞く。
+    s.roots.push(notReachedRoot("R2", "outcome:o1:2", { verdict_sha256: "4".repeat(64) }));
+    const q = decide(s);
+    expect(q.action.kind === "escalate" && q.action.question_key).toBe(`grader_not_reached:o1:${"4".repeat(16)}`);
+  });
+
+  it("goal_loop_cancelled_or_failed_strategy_root_leaves_a_question_instead_of_closing", () => {
+    // 実験 B の観測 1・3 の形: 未達の strategy root が取り消された・失敗した。Outcome は open のまま、受信箱に問いを残す。
+    for (const status of ["cancelled", "failed"]) {
+      const s = snapshot();
+      s.roots = [root("S", "outcome:o1:1", { controller_key: null, status, reviewer_passed: false, integrated: false, failure_class: status === "cancelled" ? "cancelled" : "other" })];
+      const p = decide(s);
+      expect(p.gap.open).toEqual(["o1", "o2"]);
+      expect(p.action.kind === "escalate" && p.action.question_key).toBe("root_failed:S");
+      expect(p.action.kind === "escalate" && p.action.summary).toContain("Outcome o1 は未達のまま");
+    }
+  });
+
+  it("goal_loop_no_answered_key_returns_to_its_waiting_rule", () => {
+    // 全ての controller の問いの key について、答えた後に `<規則>/waiting`（答える前の待ち）にも同じ問いにも戻らない。
+    const scenes: [string, (s: ProjectSnapshot) => void][] = [
+      ["outcomes_invalid:" + "a".repeat(12), (s) => { s.outcomes = []; s.outcomes_invalid = true; }],
+      ["outcomes_blocked:" + "a".repeat(12), (s) => { s.outcomes[0]!.depends_on = ["o2"]; }],
+      ["attempts_exhausted:o1", (s) => { s.roots = [root("R1", "outcome:o1:1", { reviewer_passed: false, integrated: false }), root("R2", "outcome:o1:2", { reviewer_passed: false, integrated: false })]; }],
+      ["root_failed:R1", (s) => { s.roots = [root("R1", "outcome:o1:1", { status: "failed", reviewer_passed: false, integrated: false, failure_class: "other" })]; }],
+      [`grader_not_reached:o1:${"2".repeat(16)}`, (s) => { s.roots = [notReachedRoot("R1", "outcome:o1:1")]; }],
+      ["no_grader:o1:R1", (s) => { s.roots = [root("R1", "outcome:o1:1")]; }],
+      [`reach_record:o1:${"1".repeat(16)}`, (s) => { s.roots = [reachedRoot("R1", "outcome:o1:1")]; }],
+    ];
+    for (const [key, setup] of scenes) {
+      const s = snapshot();
+      setup(s);
+      const p = decide(s);
+      expect(p.action.kind === "escalate" && p.action.question_key).toBe(key);
+      push(s, asDecision(p, "e1"));
+      expect(decide(s).explanation.rule_id).toMatch(/\/waiting$/);
+      push(s, answer(key));
+      const rules = ticks(s, 3);
+      for (const r of rules) {
+        expect(r).not.toBe(`${p.explanation.rule_id}/waiting`);
+        expect(r).not.toBe(p.explanation.rule_id);
+      }
+      expect(s.decisions.filter((d) => d.kind === "escalate" && d.root_key === key)).toHaveLength(1);
+    }
   });
 });

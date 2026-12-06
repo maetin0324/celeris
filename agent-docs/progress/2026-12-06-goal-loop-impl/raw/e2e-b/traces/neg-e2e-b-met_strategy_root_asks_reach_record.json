@@ -1,0 +1,148 @@
+{
+  "case_id": "neg-e2e-b-met_strategy_root_asks_reach_record",
+  "events": [
+    {
+      "action": {
+        "kind": "launch_root"
+      },
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/outcome-open",
+      "seq": 1
+    },
+    {
+      "actor": "controller",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "controller",
+      "idempotency_key": "outcome:o1:1",
+      "kind": "task_created",
+      "parent": null,
+      "seq": 2,
+      "task_id": "01M95P9XS195CNSZKWYVBEZFPX",
+      "title": "pilot:wake: o1 を仕上げる"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XSA7VWPSYSKHQGRR4ZC",
+      "kind": "task_created",
+      "parent": "01M95P9XS195CNSZKWYVBEZFPX",
+      "seq": 3,
+      "task_id": "01M95P9XSA7VWPSYSKHQGRR4ZC",
+      "title": "子 1"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 4,
+      "status": "done",
+      "task_id": "01M95P9XSA7VWPSYSKHQGRR4ZC"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XSA7EQTPF7VSQVBEFWV",
+      "kind": "task_created",
+      "parent": "01M95P9XS195CNSZKWYVBEZFPX",
+      "seq": 5,
+      "task_id": "01M95P9XSA7EQTPF7VSQVBEFWV",
+      "title": "子 2"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 6,
+      "status": "done",
+      "task_id": "01M95P9XSA7EQTPF7VSQVBEFWV"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格（grader は reached）",
+      "seq": 7,
+      "status": "done",
+      "task_id": "01M95P9XS195CNSZKWYVBEZFPX"
+    },
+    {
+      "action": {
+        "kind": "escalate"
+      },
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/reach-record",
+      "seq": 8
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "decision_id": "escalate:reach_record:o1:b8189fb4e9003220",
+      "kind": "decision_requested",
+      "options": [],
+      "question": "Outcome o1 の root 01M95P9XS195CNSZKWYVBEZFPX の grader の判定（sha256 b8189fb4e9003220）が check-verdict を通り reached。人が POST /api/v1/projects/01M95P9XQ9PHM0ZER2DB86R40J/roadmap/outcomes/o1/status（status reached、evidence task:01M95P9XS195CNSZKWYVBEZFPX）で到達を記録する必要がある",
+      "question_key": "reach_record:o1:b8189fb4e9003220",
+      "seq": 9,
+      "task_id": "01M95P9XQ9PHM0ZER2DB86R40J"
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "blocker": {
+        "kind": "human",
+        "target": "reach_record:o1:b8189fb4e9003220"
+      },
+      "kind": "wait",
+      "next_action": "人が問い reach_record:o1:b8189fb4e9003220 に答える",
+      "question_key": "reach_record:o1:b8189fb4e9003220",
+      "reason": "Outcome o1 の root 01M95P9XS195CNSZKWYVBEZFPX の grader の判定（sha256 b8189fb4e9003220）が check-verdict を通り reached。人が POST /api/v1/projects/01M95P9XQ9PHM0ZER2DB86R40J/roadmap/outcomes/o1/status（status reached、evidence task:01M95P9XS195CNSZKWYVBEZFPX）で到達を記録する必要がある",
+      "resume_when": "問い reach_record:o1:b8189fb4e9003220 への人の答え",
+      "seq": 10,
+      "state": "waiting",
+      "subject": "01M95P9XQ9PHM0ZER2DB86R40J"
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "restart",
+      "seq": 11,
+      "what": "daemon"
+    },
+    {
+      "at": "2026-11-01T13:00:00Z",
+      "kind": "restart",
+      "seq": 12,
+      "what": "daemon"
+    }
+  ],
+  "goal": {
+    "acceptance": [
+      {
+        "id": "a1",
+        "text": "成果物の計測で p50 が 50 ms 以下"
+      }
+    ],
+    "id": "o1",
+    "text": "合成の陽性対照: 2 つ目の戦略で計測の目標に達する"
+  },
+  "limits": {
+    "approvals": [],
+    "usd_max": null,
+    "wall_secs_max": null
+  },
+  "origin": {
+    "kind": "db",
+    "note": "goal-loop 8 e2e-b: 一時 DB の判断の行・root と子の起票と終端・人の答え・再起動を写した（LLM 0、stub）",
+    "sources": [
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-met_strategy_root_asks_reach_record/bundle.json",
+        "sha256": "44eca42be95775ed668823f7e12512728d1ee35ba9cf25f9b0eeef6555cc7086"
+      },
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-met_strategy_root_asks_reach_record/verdict.json",
+        "sha256": "b8189fb4e9003220077416ce561859482d3cc9f8415ece7b8ab07021ac036b20"
+      }
+    ]
+  },
+  "schema": "celeris.goal-loop-trace/1",
+  "set": "negative"
+}

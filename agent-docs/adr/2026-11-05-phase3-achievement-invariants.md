@@ -109,3 +109,11 @@ P1-G の受入の「clear と deny」は、記録に定義が無い。この ADR
 ## 未確認
 - I3(b) の reopen の前の合格の持ち越し: `root_row` は `ReviewerPassed` で立てた `reviewer_passed` を戻さない。status が done でなければ `satisfies` は偽なので実害は status が `review_pass` 以外の理由で done になる経路に限るが、その経路が今あるかは確かめていない（K9 で P0-B が確かめる）。
 - 実 LLM の reviewer が command check の結果を受けて振る舞いを変えるかは、P0-F の再試験まで分からない。
+
+## 付記（2026-12-06、task 01M94RJWH9PB5WQJCKZ2NXWCDQ）: I1・I2・I3 と到達の記録の主体
+
+- [ADR 2026-12-06-goal-loop-controller-holder](2026-12-06-goal-loop-controller-holder.md) の D1・D6 で決めた。
+- I2 の `mark_milestone` の到達の記録は撤去する。到達の記録は人の API だけが書く（controller は人に記録を求める）。K6 の「mark_milestone ごとに reached が記録」は、
+  人の記録ごとに reached が 1 件ずつ増える形に読み替える。
+- I1 の数え直し（`unverified_outcomes`）の根拠の root の条件は `root_delivers`（今までの `root_satisfies` の中身）にする。`root_satisfies` は `root_delivers` かつ
+  grader の検証済みの判定が reached で、controller が人に記録を求める根拠だけに使う。人は grader の無い Outcome も `root_delivers` の root を根拠に記録できる。

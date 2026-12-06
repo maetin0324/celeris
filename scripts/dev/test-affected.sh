@@ -381,11 +381,15 @@ fi
 
 # 長時間 pilot の driver・測定の契約の判定（N1。ADR 2026-11-06-phase5-n1-pilot-measurement-contract）の単体試験。
 # daemon も cargo も使わない（実 daemon の経路は scripts/dev/test-long-horizon-pilot.sh）。
-if grep -q -E '^scripts/dev/long-horizon-pilot/' "$changed"; then
+# 一時 daemon の手順（pilot_daemon.py）は 2 つの driver（long-horizon-pilot と parent-eval-blind の対照 pilot）が
+# 共有するので、どちらの driver の変更でも helper と両 driver の試験を走らせる。
+if grep -q -E '^scripts/dev/(long-horizon-pilot|parent-eval-blind)/' "$changed"; then
   echo "test-affected: long-horizon-pilot の単体試験を走らせる（理由: pilot の driver・判定の変更）" >&2
-  for t in test_driver_usage.py test_pilot_gate.py test_pilot_effect.py; do
+  for t in test_driver_usage.py test_pilot_gate.py test_pilot_effect.py test_pilot_daemon.py; do
     python3 -I -W ignore::ResourceWarning "scripts/dev/long-horizon-pilot/$t"
   done
+  python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_driver.py
+  sh scripts/dev/long-horizon-pilot/test-git-seed.sh
   ran=1
 fi
 

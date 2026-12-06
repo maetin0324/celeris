@@ -6,7 +6,7 @@
 //!
 //! | 原因 | 解消 |
 //! |---|---|
-//! | 人への問い（TS の `escalate`。`human_required` の分類） | 人の回答: 問いの key の許可・提案の却下。`objective_change` は依頼文の変更も。`attempts_exhausted:<o>` は Outcome を I3 で満たす root が現れたときも（P4-B） |
+//! | 人への問い（TS の `escalate`。`human_required` の分類） | 人の回答: 問いの key の許可・提案の却下。`objective_change` は依頼文の変更も。`attempts_exhausted:<o>` は Outcome を I3 で満たす root が現れたときも（P4-B）。到達の記録を求めた `reach_record:<o>:…`・`no_grader:<o>:…` は人が `o` の到達を Roadmap に記録したときも（ADR 2026-12-06-goal-loop-controller-holder D4・D6） |
 //! | 同じ失敗（`guard_same-failure`） | 人の操作（`human_changed`）か、失敗した root 自身の完了 |
 //! | TTL（`guard_ttl`） | 外からの入力の wake |
 //! | 日次予算（`guard_budget`） | 期限（次の UTC 00:00）を過ぎ、その日の使用量が危険でなく、自動再開の回数が残り、起票の予算は有効な許可がある |
@@ -248,48 +248,53 @@ fn decide_budget(
     })
 }
 
-/// TS の `escalate`（試行の上限）の問いの key の接頭辞（`attempts_exhausted:<outcome id>`）。
-const ATTEMPTS_EXHAUSTED_PREFIX: &str = "attempts_exhausted:";
+/// Outcome を名指す問いの key（TS の `escalate`）の Outcome の id と、解ける条件が人の到達の記録か。
+/// `attempts_exhausted:<o>` は `o` を I3 で満たす root が現れたとき（P4-B）、`reach_record:<o>:<sha16>`・
+/// `no_grader:<o>:<root id>` は人が `o` の到達を Roadmap に記録したとき（ADR 2026-12-06-goal-loop-controller-holder D4〜D6）。
+fn question_outcome(key: &str) -> Option<(&str, bool)> {
+    match key.split_once(':')? {
+        ("attempts_exhausted", o) => Some((o, false)),
+        ("reach_record" | "no_grader", rest) => rest.split(':').next().map(|o| (o, true)),
+        _ => None,
+    }
+    .filter(|(o, _)| !o.is_empty())
+}
 
-/// 案件の root のうち、`outcome` を I3 で満たすもの（`task:<id>`）。snapshot は今の store から作る（TS は呼ばない）。
-fn outcome_evidence(
+/// 問いの名指す Outcome の原因が解けた根拠（[`question_outcome`]）。snapshot と到達の記録は到達の読み口
+/// （`task_ops::project_controller_view::reach`）から今の store で作る（TS は呼ばない）。
+fn outcome_resolved(
     store: &SqliteStore,
-    project: &str,
-    outcome: &str,
+    state: &ProjectControllerState,
+    key: &str,
     now: OffsetDateTime,
-) -> Result<Vec<String>, StoreError> {
-    use task_core::project_proposal::{SnapshotController, SnapshotLimits, root_satisfies};
-    let project_id: task_core::ProjectId = project
-        .parse()
-        .map_err(|e| StoreError::Invalid(format!("project id {project}: {e}")))?;
-    let snapshot = task_ops::project_snapshot::build(
-        store,
-        project_id,
-        task_ops::project_snapshot::SnapshotContext {
-            controller: SnapshotController {
-                mode: "off".into(),
-                phase: "blocked".into(),
-                revision: 0,
-                human_epoch: 0,
-                retry_count: 0,
-                progress_epoch: 0,
-            },
-            decisions: Vec::new(),
-            wakes: Vec::new(),
-            limits: SnapshotLimits::default(),
-            now,
-        },
-    )
-    .map_err(|e| StoreError::Invalid(e.to_string()))?;
-    let Some(o) = snapshot.outcomes.iter().find(|o| o.id == outcome) else {
-        return Ok(Vec::new());
+) -> Result<Option<Value>, StoreError> {
+    let Some((outcome, by_record)) = question_outcome(key) else {
+        return Ok(None);
     };
-    Ok(snapshot
+    let project_id = state
+        .project_id
+        .parse()
+        .map_err(|e| StoreError::Invalid(format!("project id {}: {e}", state.project_id)))?;
+    let (snapshot, recorded) =
+        task_ops::project_controller_view::reach(store, project_id, state, now)
+            .map_err(|e| StoreError::Invalid(e.to_string()))?;
+    if by_record {
+        return Ok(recorded.contains(outcome).then(
+            || json!({"reason": "outcome_recorded", "question_key": key, "outcome": outcome}),
+        ));
+    }
+    let Some(o) = snapshot.outcomes.iter().find(|o| o.id == outcome) else {
+        return Ok(None);
+    };
+    let roots: Vec<String> = snapshot
         .roots
         .iter()
-        .filter(|r| root_satisfies(r, o))
+        .filter(|r| task_core::project_proposal::root_satisfies(r, o))
         .map(|r| format!("task:{}", r.id))
-        .collect())
+        .collect();
+    Ok((!roots.is_empty()).then(|| {
+        json!({"reason": "outcome_evidence", "question_key": key, "outcome": outcome, "roots": roots})
+    }))
 }
 
 fn decide(
@@ -359,16 +364,11 @@ fn decide(
                 ));
             }
             // 第 4 フェーズ P4-B（G3・C10）: 試行の上限で止まった Outcome に、止まった後で Rust の検証（I3）を通る root
-            // が現れた（人が CoS に指示して作った root など）。問いの原因（その Outcome の根拠が無い）が解けたので再開し、
-            // 次の評価が到達の記録と達成を決める（起票は通常の許可・予算の門を通る）。
-            if let Some(outcome) = key.strip_prefix(ATTEMPTS_EXHAUSTED_PREFIX) {
-                let roots = outcome_evidence(store, project, outcome, now)?;
-                if !roots.is_empty() {
-                    return Ok(resume(
-                        json!({"reason": "outcome_evidence", "question_key": key,
-                        "outcome": outcome, "roots": roots}),
-                    ));
-                }
+            // が現れた（人が CoS に指示して作った root など）。ADR 2026-12-06-goal-loop-controller-holder D4・D6: 到達の記録を
+            // 求めた問いは、人が承認済みの Roadmap にその Outcome の到達を記録した（記録が答え）。どちらも問いの原因が解けたので
+            // 再開し、次の評価が続き（依存の Outcome の起票・達成）を決める（起票は通常の許可・予算の門を通る）。
+            if let Some(basis) = outcome_resolved(store, state, &key, now)? {
+                return Ok(resume(basis));
             }
             // 依頼文を変えられるのは人だけ（CoS は `project_request_human_only`）。
             if category == "objective_change"
@@ -538,6 +538,28 @@ pub(crate) fn reconcile_not_needed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Outcome を名指す問いの key だけから Outcome の id と解ける条件を引く。ほかの key と Outcome の id の無い key は
+    /// 対象にしない（再開の根拠を取り違えない）。
+    #[test]
+    fn goal_loop_reach_question_outcome_reads_only_outcome_keys() {
+        assert_eq!(
+            question_outcome("reach_record:o1:0123456789abcdef"),
+            Some(("o1", true))
+        );
+        assert_eq!(
+            question_outcome("no_grader:o2:01M9ROOT"),
+            Some(("o2", true))
+        );
+        assert_eq!(
+            question_outcome("attempts_exhausted:o1"),
+            Some(("o1", false))
+        );
+        assert_eq!(question_outcome("no_grader::01M9ROOT"), None);
+        assert_eq!(question_outcome("attempts_exhausted:"), None);
+        assert_eq!(question_outcome("grader_not_reached:o1:0123"), None);
+        assert_eq!(question_outcome("r1_stall:01M9ROOT:2"), None);
+    }
 
     fn state() -> ProjectControllerState {
         task_core::store::project_controller_default_state("p", "2026-11-05T00:00:00Z")

@@ -56,6 +56,7 @@ async fn pilot_review_check_failed_check_blocks_root_and_achievement() {
     let Some(mut p) = Pilot::new(test, &request(), |_| {}) else {
         return;
     };
+    p.approve_roadmap(&[]);
     let dir = tempfile::tempdir().unwrap();
     p.run_until(HOUR);
     let first = p.roots().remove(0);
@@ -145,6 +146,17 @@ async fn pilot_review_check_failed_check_blocks_root_and_achievement() {
         .unwrap();
     p.review_root(&retry, dir.path(), "run-ok").await;
     assert_eq!(p.store.get(retry.id).unwrap().unwrap().status, Status::Done);
+    // 同じ review の run の goal_grader の判定 reached（D2）。controller は到達を記録せず人に求め、人の記録の後に達成する。
+    p.grade(
+        &retry,
+        "run-ok",
+        "o1",
+        task_core::project_proposal::GRADER_REACHED,
+    );
+    p.run_until(p.secs() + HOUR);
+    p.assert_not_achieved("before the human record");
+    assert_eq!(p.reach_record_asks(), 1, "{:?}", p.rules());
+    p.record_reach("o1", &retry);
     p.run_until(p.secs() + HOUR);
     assert_eq!(p.phase(), ControllerPhase::Achieved);
 }

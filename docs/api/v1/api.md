@@ -1734,8 +1734,8 @@ mode は `off`（既定）・`dry_run`・`shadow`・`enabled`。`off` の案件�
   違えば 409 `project_controller_revision_conflict`。
 - `GET` の `ProjectControllerView` は `{state, pending_wakes, last_decision, budget_today, summary}`。`budget_today` は `{day, cos_inputs, roots, tokens, usd, usd_unknown_runs, not_launched_runs, price_table_version, chat_starts}`（`usd` は案件の task run と案件 CoS chat run の換算費用の和＝`max_usd_per_day` の判定に使う量、`usd_unknown_runs` は費用不明の run の数、`not_launched_runs` は起動前に確かに終わった案件 CoS chat run の数〈`finished_at` あり・`launched_at` なし・`prelaunch_reason` が閉じた列挙内の run だけ。費用不明にも `usd` にも入れない。UTC 日付は `usd_unknown_runs` と同じ〉、`price_table_version` は換算に使った単価表の版、`tokens` は表示用の input + output）。`summary.budget_limits` は `max_usd_per_day`（USD 相当。token 数の上限欄は無い）を返す。`summary`（第 3 フェーズ P2-J、
   [ADR](../../../agent-docs/adr/2026-11-05-phase3-p2j.md)）は画面の写しで、判定の根拠ではない:
-  - `outcomes[]`: `{id, title, source, recorded, evidence_root_ids[], reached}`。`reached` は到達の記録（Roadmap の `reached` か
-    適用済みの `mark_milestone`。`shadow`・`dry_run` では `suppressed` も数える）と条件を満たす root（done・合格・取り込み済み）の
+  - `outcomes[]`: `{id, title, source, recorded, evidence_root_ids[], reached}`。`reached` は人の到達の記録（承認済みの Roadmap の
+    `reached`。`POST …/roadmap/outcomes/{oid}/status` だけが書く。controller は記録しない）と条件を満たす root（done・合格・取り込み済み）の
     両方があるときだけ真（判定の I1 と同じ規則）。`outcomes_invalid` は依頼文の block の誤り。
   - `waiting`: phase が `waiting`・`blocked`・`paused`・`cancelled` のときだけ `{phase, kind, rule_id, details[], decision_id, decided_at}`。
     `kind` は `guard`・`authority`・`achievement_unverified`・`script_unavailable`・`invalid_proposal`・`escalation`・`wait`・`paused`・

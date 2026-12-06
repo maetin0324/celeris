@@ -897,6 +897,7 @@ impl Dispatcher {
         let remote_review = remote_settings.clone();
         // ADR-0019 D1 6. / ADR-0041 D1: 判定コマンドは worktree の中で実行する（元のリポジトリでは実行しない）。
         let review_work_dir = self.work_dir_for(&task).filter(|w| w.is_dir());
+        let goal_grader = goal_grader_for(self, &task, review_work_dir.as_deref())?;
         // ADR-0074 F5-fix: reviewer の checks は Task の worktree で走るので `<repo-key>`
         // （Task 単位の run と同じ target）。
         let review_check_env = self.check_cargo_target_env(&task, None);
@@ -954,8 +955,6 @@ impl Dispatcher {
                 });
             }
         }
-        // ADR-0046 D4（Phase 59）: `mode = research` は「結果に出典か計測の記録」を暗黙の条件に足す。
-        let research = task.mode == task_core::TaskMode::Research;
         let running_review_lock = review_lock.clone();
         // ADR-0079 D6（Phase R1c）: 木の子の最終レビューは親のブランチと比べる（検査の
         // `merge-base --is-ancestor main` を親のブランチに置き換え、reviewer の前置きに取り込み先を書く）。
@@ -994,8 +993,8 @@ impl Dispatcher {
                 aggregate,
                 // ADR-0043 D4: リポジトリの `[commands] check`（必須。acceptance で置き換えない）。
                 repo_checks,
-                // ADR-0046 D4: `mode = research` の暗黙の条件。
-                research,
+                // ADR-0046 D4（Phase 59）: `mode = research` は「結果に出典か計測の記録」を暗黙の条件に足す。
+                research: task.mode == task_core::TaskMode::Research,
                 // ADR-0117 D1: 人の決定・回答。ADR 2026-11-21-ancestor-objective-in-prompts D3: 祖先の目的と受入条件。
                 human_inputs,
                 // ADR 2026-10-07-worker-no-subagents-no-llm-cli D6。
@@ -1003,6 +1002,7 @@ impl Dispatcher {
                 // ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D2。
                 reviewer_reuse,
                 critic_subjects,
+                goal_grader,
             };
             let mut outcome = review_task(
                 &task,
@@ -1625,3 +1625,14 @@ pub(super) fn reviewer_harness_request(task: &Task) -> task_core::llm_route::Har
 
 /// [`reviewer_harness_request`] の role。
 pub(super) const REVIEWER_HARNESS_ROLE: &str = "reviewer";
+
+/// ADR 2026-12-06-goal-loop-controller-holder D2: final review の暗黙の条件 `goal_grader`（`[review] goal_grader_script`
+/// が無ければ付けない）。`review_work_dir` は final review の作業ツリー（無ければ review の作業場所）。
+fn goal_grader_for(
+    d: &Dispatcher,
+    task: &Task,
+    review_work_dir: Option<&Path>,
+) -> Result<Option<crate::review::goal_grader::GoalGrader>, task_core::StoreError> {
+    let script = d.config.execution.goal_grader_script.as_deref();
+    crate::review::goal_grader::GoalGrader::for_task(&d.store, task, script, review_work_dir)
+}

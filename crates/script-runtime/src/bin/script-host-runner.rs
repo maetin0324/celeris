@@ -652,14 +652,8 @@ fn execution_gate_broken() -> Vec<Broken> {
 
 const PROJECT_CONTROLLER_FIELDS: [&str; 4] = ["action", "gap", "explanation", "based_on"];
 /// `task_core::project_proposal::ProjectAction` の `kind`（この crate は task-core に依存しない）。
-const PROJECT_CONTROLLER_KINDS: [&str; 6] = [
-    "continue",
-    "replan",
-    "launch_root",
-    "wait",
-    "escalate",
-    "mark_milestone",
-];
+const PROJECT_CONTROLLER_KINDS: [&str; 5] =
+    ["continue", "replan", "launch_root", "wait", "escalate"];
 
 fn project_controller_row(row: &Value) -> Result<Parsed, String> {
     let input = row.get("input").ok_or("cannot build the input")?;

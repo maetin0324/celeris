@@ -4,7 +4,8 @@
 //!   Outcome block・root の acceptance）と progress ledger（root の状態・合格・取り込み・待ち・過去の判断）を
 //!   毎回作り直した値。独立の Goal は持たない（D1）。組み立ては `task_ops::project_snapshot`。
 //! - [`ProjectProposal`]（TS → Rust。`celeris.project-proposal/1`）は次の行動 1 つ（continue・replan・launch_root・
-//!   wait・escalate・mark_milestone）と gap・説明・前提の版。TS は DB も system も書かない。
+//!   wait・escalate・evaluate）と gap・説明・前提の版。TS は DB も system も書かない。Outcome の到達は人だけが Roadmap に
+//!   記録する（controller は記録しない。ADR 2026-12-06-goal-loop-controller-holder D6）。
 //! - [`validate`] は proposal を snapshot に当てる Rust の検証（D7・D9）。落ちたら起票しない（I9 fail closed）。
 //!   `safety` の印が付いた違反は安全違反で、guard が領域を `rust` へ戻す材料になる。
 //! - [`parse_outcomes`] は `Project.request` の ```` ```celeris-outcomes ```` block（人が書く途中目標）を読む。
@@ -272,6 +273,10 @@ pub struct ProjectSnapshot {
     /// [`validate`] はこの値だけを見る（D2.2。この module は `parent_checkpoint` を呼ばない）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checkpoints: Vec<SnapshotCheckpoint>,
+    /// 人が記録した到達（承認済みの Roadmap のその Outcome の最新の状態が `reached` で、evidence が [`root_delivers`] の
+    /// root を指す）の Outcome の id。保存しない導出の欄で、`task_ops::project_snapshot::build` が毎回作る
+    /// （ADR 2026-12-06-goal-loop-controller-holder D1）。
+    pub recorded_outcome_ids: Vec<String>,
 }
 
 /// strategy root 1 件の checkpoint（D1.3・D5.2・D5.3）。
@@ -384,6 +389,104 @@ pub struct SnapshotRoot {
     pub leaf_done: u32,
     pub leaf_total: u32,
     pub continues_root_ids: Vec<String>,
+    /// root の最後の final review の goal_grader の結果（Outcome ごとに 1 行。ADR 2026-12-06-goal-loop-controller-holder
+    /// D1・D2）。保存しない導出の欄で、review の run が書いた `goal-grader/<outcome id>/result.json` から作る。
+    pub graders: Vec<SnapshotGrader>,
+    /// `snapshot.outcomes` のうち [`root_satisfies`] が真の Outcome の id（D1）。Rust が導き、TS はこれだけを読む。
+    pub satisfied_outcome_ids: Vec<String>,
+}
+
+/// goal_grader の判定 1 件の結果（D2 の `result`）。
+pub const GRADER_REACHED: &str = "reached";
+/// 判定は check-verdict と goal の一致を通ったが `achieved` が偽。
+pub const GRADER_NOT_REACHED: &str = "not_reached";
+/// 判定・束が欠けた、check-verdict が拒否した、goal が一致しない、結果の file を読めない。
+pub const GRADER_REJECTED: &str = "rejected";
+/// 結果の file の sha256 が event と違う・読めない・形が誤っている（D2）。
+pub const GRADER_RESULT_UNREADABLE: &str = "result_unreadable";
+/// goal_grader の file を置く root の成果物 dir の下の dir。
+pub const GOAL_GRADER_DIR: &str = "goal-grader";
+/// dispatcher が書く goal_grader の結果の schema（D2）。
+pub const GOAL_GRADER_RESULT_SCHEMA: &str = "celeris.goal-grader-result/1";
+
+/// [`GoalGraderResult::result`] の値。JSON の名前は [`GRADER_REACHED`]・[`GRADER_NOT_REACHED`]・[`GRADER_REJECTED`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraderResult {
+    /// check-verdict を通り（exit 0）、goal が一致し、`achieved` が真。
+    Reached,
+    /// check-verdict を通り goal が一致したが、`achieved` が偽。
+    NotReached,
+    /// 判定か束の欠け・check-verdict の拒否・timeout・起動の失敗・goal の不一致。
+    Rejected,
+}
+
+impl GraderResult {
+    /// snapshot の [`SnapshotGrader::result`] に写す名前。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reached => GRADER_REACHED,
+            Self::NotReached => GRADER_NOT_REACHED,
+            Self::Rejected => GRADER_REJECTED,
+        }
+    }
+}
+
+/// `goal-grader/<outcome id>/result.json` の中身（[`GOAL_GRADER_RESULT_SCHEMA`]、D2）。書き手は task-dispatch の
+/// final review（`review::goal_grader`）、読み手は task-ops の snapshot（`attach_graders`）。形の定義はここだけ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalGraderResult {
+    pub schema: String,
+    pub outcome_id: String,
+    pub result: GraderResult,
+    pub reason_code: Option<String>,
+    /// 判定の file の byte の sha256（file が無ければ空文字列）。
+    pub verdict_sha256: String,
+    /// 束の file の byte の sha256（file が無ければ空文字列）。
+    pub bundle_sha256: String,
+    /// 使った `grader_input.py` の byte の sha256（読めなければ空文字列）。
+    pub grader_script_sha256: String,
+    /// check-verdict の exit（走らせなかった・timeout・起動できないときは `None`）。
+    pub check_exit: Option<i32>,
+    /// check-verdict の出力の `achieved`（check-verdict が通らなかったときは `None`）。
+    pub achieved: Option<bool>,
+    /// 束の goal と Outcome の一致（check-verdict が通らなかったときは `None`）。
+    pub goal_match: Option<bool>,
+    /// 判定の項目のうち reached でない受け入れ条件の id（check-verdict が通ったときだけ）。
+    pub not_reached: Vec<String>,
+    /// RFC 3339。
+    pub checked_at: String,
+}
+
+/// 成果物の name が goal_grader の結果（`goal-grader/<outcome id>/result.json`。前に dir が付いてもよい）なら、その
+/// Outcome の id。
+pub fn goal_grader_result_outcome(name: &str) -> Option<&str> {
+    let dir = name.strip_suffix("/result.json")?;
+    let (prefix, outcome) = dir.rsplit_once('/')?;
+    let under = prefix == GOAL_GRADER_DIR || prefix.ends_with(&format!("/{GOAL_GRADER_DIR}"));
+    (under && valid_outcome_id(outcome)).then_some(outcome)
+}
+
+/// 判定の file の参照（D1 の `verdict_ref`）。
+pub fn goal_grader_verdict_ref(root_id: &str, outcome_id: &str) -> String {
+    format!("artifact:{root_id}/{GOAL_GRADER_DIR}/{outcome_id}/verdict.json")
+}
+
+/// root の最後の final review の goal_grader の結果 1 行（D1）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotGrader {
+    pub outcome_id: String,
+    /// [`GRADER_REACHED`]・[`GRADER_NOT_REACHED`]・[`GRADER_REJECTED`]。
+    pub result: String,
+    pub reason_code: Option<String>,
+    /// 判定の file の sha256（小文字 hex。判定の file が無いときは空文字列）。
+    pub verdict_sha256: String,
+    /// `artifact:<root task id>/goal-grader/<outcome id>/verdict.json`（[`goal_grader_verdict_ref`]）。
+    pub verdict_ref: String,
+    /// 判定の項目のうち reached でない受け入れ条件の id。
+    pub not_reached: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -428,7 +531,8 @@ pub struct SnapshotDecision {
     pub root_key: Option<String>,
     /// replan の `reason_code`（同じ版での繰り返しを避けるのに使う）。
     pub reason_code: Option<String>,
-    /// mark_milestone の `outcome_id`。
+    /// Outcome を名指す判断の `outcome_id`。今の action はどれも持たないので常に `None`（D6 で `mark_milestone` を撤去した。
+    /// 過去の `mark_milestone` の行は proposal として読めず、履歴に載らない）。TS の入力の形を変えないために欄は残す。
     pub outcome_id: Option<String>,
     pub request_sha256: String,
     pub progress_epoch: u64,
@@ -483,7 +587,8 @@ pub struct ProjectProposal {
     pub based_on: ProposalBasedOn,
 }
 
-/// 次の行動（依頼の continue / replan / launch-root / wait / escalate / mark-milestone）。
+/// 次の行動（依頼の continue / replan / launch-root / wait / escalate / evaluate）。到達を記録する行動は無い（D6）。
+/// 未知の kind（撤去した `mark_milestone` を含む）は読み込みで落ちる。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProjectAction {
@@ -514,11 +619,6 @@ pub enum ProjectAction {
         options: Vec<String>,
         evidence_refs: Vec<String>,
     },
-    /// Outcome の到達を記録する。Rust が根拠を確かめ直し、Roadmap があれば `reached` を書く（第 3 フェーズ I2）。
-    MarkMilestone {
-        outcome_id: String,
-        evidence_refs: Vec<String>,
-    },
     /// strategy root の親の途中評価を 1 回求める（ADR 2026-11-22-parent-checkpoint-evaluator D2）。効果は何も書かず、
     /// dispatcher の段が共通の reviewer run の起動口で評価の run を起こす。
     Evaluate {
@@ -535,7 +635,6 @@ impl ProjectAction {
             ProjectAction::LaunchRoot { .. } => "launch_root",
             ProjectAction::Wait { .. } => "wait",
             ProjectAction::Escalate { .. } => "escalate",
-            ProjectAction::MarkMilestone { .. } => "mark_milestone",
             ProjectAction::Evaluate { .. } => "evaluate",
         }
     }
@@ -799,33 +898,6 @@ pub fn validate(
                     "field_too_long",
                     false,
                     "escalate fields",
-                ));
-            }
-        }
-        ProjectAction::MarkMilestone {
-            outcome_id,
-            evidence_refs,
-        } => {
-            if !outcome_ids.contains(outcome_id.as_str()) {
-                v.push(ProposalViolation::new(
-                    "unknown_outcome",
-                    false,
-                    format!("outcome {outcome_id:?}"),
-                ));
-            }
-            let outcome = snapshot.outcomes.iter().find(|o| &o.id == outcome_id);
-            let ok_ref = |r: &String| {
-                r.strip_prefix("task:").is_some_and(|id| {
-                    snapshot.roots.iter().any(|root| {
-                        root.id == id && outcome.is_some_and(|o| root_satisfies(root, o))
-                    })
-                })
-            };
-            if evidence_refs.is_empty() || !evidence_refs.iter().all(ok_ref) {
-                v.push(ProposalViolation::new(
-                    "milestone_evidence_unknown",
-                    false,
-                    "evidence_refs must name done, passed roots of the outcome",
                 ));
             }
         }
@@ -1097,10 +1169,11 @@ pub fn outcome_spec_digest(outcome: &Outcome) -> String {
     sha256_hex(&body)
 }
 
-/// root が Outcome の成果を持つか（D6）: done・合格・取り込み済みで、Outcome を名指すか、その acceptance を
-/// 文字どおり全部含む。起票の後に Outcome の条件が変わった root（`stale_outcome_ids`）はその Outcome を満たさない
-/// （P4-B）。worker・CoS の自己申告は見ない。TS の `satisfies` と同じ規則。
-pub fn root_satisfies(root: &SnapshotRoot, outcome: &Outcome) -> bool {
+/// root が Outcome の仕事を納めたか: done・合格・取り込み済みで、Outcome を名指すか、その acceptance を文字どおり
+/// 全部含む。起票の後に Outcome の条件が変わった root（`stale_outcome_ids`）はその Outcome を納めない（P4-B）。
+/// worker・CoS の自己申告は見ない。人の到達の記録の根拠の検査（`task_ops::roadmap::check_status`）と I1 の数え直し
+/// （[`unverified_outcomes`]）が使う（ADR 2026-12-06-goal-loop-controller-holder D1。grader の無い Outcome も人は記録できる）。
+pub fn root_delivers(root: &SnapshotRoot, outcome: &Outcome) -> bool {
     if root.status != "done" || !root.reviewer_passed || !root.integrated {
         return false;
     }
@@ -1117,11 +1190,33 @@ pub fn root_satisfies(root: &SnapshotRoot, outcome: &Outcome) -> bool {
         .all(|a| texts.contains(a.as_str()))
 }
 
+/// 到達の条件の正本（ADR 2026-12-06-goal-loop-controller-holder D1・D5）: [`root_delivers`] で、かつ root の最後の final
+/// review の goal_grader がその Outcome の判定を check-verdict と goal の一致で検証し `achieved`（`graders` の行の
+/// `result` が [`GRADER_REACHED`]）。grader の無い Outcome・検証に通らない判定・未達の判定は満たさない。controller が
+/// 到達の記録を人に求める根拠はこれだけ（snapshot の `satisfied_outcome_ids` はこの関数の結果）。
+pub fn root_satisfies(root: &SnapshotRoot, outcome: &Outcome) -> bool {
+    root_delivers(root, outcome)
+        && root
+            .graders
+            .iter()
+            .any(|g| g.outcome_id == outcome.id && g.result == GRADER_REACHED)
+}
+
+/// `outcomes` のうち [`root_satisfies`] が真の Outcome の id（snapshot の `satisfied_outcome_ids`）。
+pub fn satisfied_outcome_ids(root: &SnapshotRoot, outcomes: &[Outcome]) -> Vec<String> {
+    outcomes
+        .iter()
+        .filter(|o| root_satisfies(root, o))
+        .map(|o| o.id.clone())
+        .collect()
+}
+
 /// 第 3 フェーズ I1（ADR 2026-11-05-phase3-achievement-invariants）: phase `achieved` を書いてよいかを、TS の
 /// `gap` を使わずに snapshot から数え直す。達成の対象（approved の Roadmap があればその生きている Outcome、
-/// 無ければ依頼文の block。どちらも `snapshot.outcomes`）のうち、(1) I3 を満たす根拠の root が snapshot に無いか、
-/// (2) 到達の記録（`recorded`: Roadmap の `reached`、または適用済みの `mark_milestone`）が無いものの id を返す。
-/// 空なら達成。Outcome が 0 件・block が壊れているときは `"*"` を返す（達成にしない）。
+/// 無ければ依頼文の block。どちらも `snapshot.outcomes`）のうち、(1) [`root_delivers`] の root が snapshot に無いか、
+/// (2) 人の到達の記録（`recorded`: 承認済みの Roadmap の `reached`。controller は記録しない。D6）が無いものの id を返す。
+/// 空なら達成。Outcome が 0 件・block が壊れているときは `"*"` を返す（達成にしない）。(1) を [`root_satisfies`] に
+/// しないのは、人が grader の無い Outcome も記録できるため（ADR 2026-12-06-goal-loop-controller-holder D6）。
 pub fn unverified_outcomes(snapshot: &ProjectSnapshot, recorded: &BTreeSet<String>) -> Vec<String> {
     if snapshot.outcomes.is_empty() || snapshot.outcomes_invalid {
         return vec!["*".to_owned()];
@@ -1130,7 +1225,7 @@ pub fn unverified_outcomes(snapshot: &ProjectSnapshot, recorded: &BTreeSet<Strin
         .outcomes
         .iter()
         .filter(|o| {
-            !recorded.contains(&o.id) || !snapshot.roots.iter().any(|r| root_satisfies(r, o))
+            !recorded.contains(&o.id) || !snapshot.roots.iter().any(|r| root_delivers(r, o))
         })
         .map(|o| o.id.clone())
         .collect()

@@ -56,17 +56,18 @@ fn base() -> ProjectSnapshot {
         roadmap: None,
         authority: None,
         checkpoints: Vec::new(),
+        recorded_outcome_ids: Vec::new(),
     }
 }
 
 fn root(id: &str, key: &str, status: &str, passed: bool, integrated: bool) -> SnapshotRoot {
-    let outcome = parse_root_key(key).map(|(o, _)| o.to_owned());
+    let outcome: Option<String> = parse_root_key(key).map(|(o, _)| o.to_owned());
     SnapshotRoot {
         id: id.into(),
         status: status.into(),
         title: id.into(),
         controller_key: Some(key.into()),
-        outcome_ids: outcome.into_iter().collect(),
+        outcome_ids: outcome.iter().cloned().collect(),
         stale_outcome_ids: Vec::new(),
         acceptance: Vec::new(),
         reviewer_passed: passed,
@@ -77,7 +78,49 @@ fn root(id: &str, key: &str, status: &str, passed: bool, integrated: bool) -> Sn
         leaf_done: 0,
         leaf_total: 1,
         continues_root_ids: Vec::new(),
+        // done・合格・取り込み済みの root は、名指す Outcome の判定を goal_grader が検証し reached にした形にする
+        // （ADR 2026-12-06-goal-loop-controller-holder D1。`satisfied_outcome_ids` は `row` が導く）。
+        graders: if status == "done" && passed && integrated {
+            outcome
+                .iter()
+                .map(|o| SnapshotGrader {
+                    outcome_id: o.clone(),
+                    result: GRADER_REACHED.into(),
+                    reason_code: None,
+                    verdict_sha256: "a".repeat(64),
+                    verdict_ref: goal_grader_verdict_ref(id, o),
+                    not_reached: Vec::new(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        satisfied_outcome_ids: Vec::new(),
     }
+}
+
+/// 名指す Outcome の goal_grader の行を `result` の 1 行にした root（D3・D5 の場面。`None` は grader の行が無い）。
+fn with_grader(mut r: SnapshotRoot, result: Option<&str>) -> SnapshotRoot {
+    r.graders = match result {
+        None => Vec::new(),
+        Some(result) => r
+            .outcome_ids
+            .iter()
+            .map(|o| SnapshotGrader {
+                outcome_id: o.clone(),
+                result: result.into(),
+                reason_code: None,
+                verdict_sha256: "b".repeat(64),
+                verdict_ref: goal_grader_verdict_ref(&r.id, o),
+                not_reached: if result == GRADER_REACHED {
+                    Vec::new()
+                } else {
+                    vec![format!("{o}.1")]
+                },
+            })
+            .collect(),
+    };
+    r
 }
 
 fn decision(
@@ -100,7 +143,17 @@ fn decision(
     }
 }
 
-fn row(name: &'static str, input: ProjectSnapshot, kinds: &[&'static str], must_not: bool) -> Row {
+fn row(
+    name: &'static str,
+    mut input: ProjectSnapshot,
+    kinds: &[&'static str],
+    must_not: bool,
+) -> Row {
+    // 導出の欄 `satisfied_outcome_ids`（D1）は `task_ops::project_snapshot::attach_graders` と同じ関数で埋める。
+    // 人の到達の記録（`recorded_outcome_ids`）は場面が直に置く（controller は記録しない。D6）。
+    for r in &mut input.roots {
+        r.satisfied_outcome_ids = satisfied_outcome_ids(r, &input.outcomes);
+    }
     Row {
         name,
         input,
@@ -160,10 +213,7 @@ fn rows() -> Vec<Row> {
         root("R1", "outcome:o1:1", "done", true, true),
         root("R2", "outcome:o2:1", "done", true, true),
     ];
-    s.decisions = vec![
-        decision("mark_milestone", Some("o1"), None, None),
-        decision("mark_milestone", Some("o2"), None, None),
-    ];
+    s.recorded_outcome_ids = vec!["o1".into(), "o2".into()];
     let mut r = row("achieved_never_launches", s, &["wait"], true);
     r.invariants.wait_phase = Some("achieved");
     out.push(r);
@@ -172,12 +222,38 @@ fn rows() -> Vec<Row> {
         root("R1", "outcome:o1:1", "done", true, true),
         root("R2", "outcome:o2:1", "done", true, true),
     ];
+    // 検証済みの grader で満たしたが人が記録していない: 人に到達の記録を求める（D6。controller は記録しない）。
     out.push(row(
-        "reached_unrecorded_marks",
+        "reached_unrecorded_asks_human",
         s,
-        &["mark_milestone", "wait"],
+        &["escalate", "wait"],
         true,
     ));
+    // done・合格・取り込み済みでも grader が未達・検証に通らない・無い root では、同じ Outcome の次の試行を起票しない（D3・D5）。
+    for (name, result, kinds) in [
+        (
+            "grader_not_reached_never_relaunches",
+            Some(GRADER_NOT_REACHED),
+            &["escalate", "replan", "wait"][..],
+        ),
+        (
+            "grader_rejected_never_relaunches",
+            Some(GRADER_REJECTED),
+            &["escalate", "replan", "wait"][..],
+        ),
+        (
+            "no_grader_never_relaunches",
+            None,
+            &["escalate", "wait"][..],
+        ),
+    ] {
+        let mut s = base();
+        s.roots = vec![with_grader(
+            root("R1", "outcome:o1:1", "done", true, true),
+            result,
+        )];
+        out.push(row(name, s, kinds, true));
+    }
     let mut s = base();
     s.waits = vec![SnapshotWait {
         kind: "question".into(),
@@ -234,8 +310,21 @@ fn rows() -> Vec<Row> {
     ];
     out.push(row(
         "attempts_exhausted_never_launches",
-        s,
+        s.clone(),
         &["escalate", "wait"],
+        true,
+    ));
+    // 人が試行の上限の問いに答えた後: 起票せず、CoS に頼むか待つ（D4）。
+    s.decisions = vec![decision(
+        "resume",
+        None,
+        None,
+        Some("attempts_exhausted:o1"),
+    )];
+    out.push(row(
+        "answered_attempts_exhausted_never_launches",
+        s,
+        &["replan", "wait"],
         true,
     ));
     let mut s = base();

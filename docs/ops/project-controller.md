@@ -18,7 +18,7 @@ tasks: [01M6JW1EFPBCJX8J7D2ZACHS3D, 01M6JW1EFT0NX6HP89S55ECNXE, 01M6JW1EFW86JH3V
   同じ問いは 2 回目を出さない。止まった理由が解ける（問いの回答など）と自動で 1 回だけ再評価する（下の「長時間の運用」、P1-G）。
   解けない理由のときは人が mode を置き直すまで判断しない。
 - 達成（phase `achieved`）は TS の申告（`gap`）では決まらない。Rust が Outcome ごとに、条件を満たす root（done・review 合格・
-  取り込み済み）と到達の記録（Roadmap の `reached` か適用済みの `mark_milestone`）の両方を数え直し、欠けていれば
+  取り込み済み）と人の到達の記録（承認済みの Roadmap の `reached`）の両方を数え直し、欠けていれば
   `pc/achieved-unverified:<id>` の `wait` に置き換える（[ADR 2026-11-05-phase3-achievement-invariants](../../agent-docs/adr/2026-11-05-phase3-achievement-invariants.md)）。
 - 案件 CoS は `/cos/operations` で次を独断でできない（422）: 依頼文の変更（`project_request_human_only`）、
   draft でない task の objective・acceptance の変更（`task_goal_human_only`）、`enabled` の案件の root の起票
@@ -172,7 +172,7 @@ mode `shadow` の案件では `evaluate` の判断は `suppressed` で記録さ�
 
 | 知りたいこと | `summary` の欄 | 画面（`data-testid`） | 読み方 |
 |---|---|---|---|
-| 未達・達成 | `outcomes[]`（`reached`・`recorded`・`evidence_root_ids`）、`outcomes_invalid` | 途中目標の到達（`controller-outcomes`） | `reached` は根拠の root と到達の記録の両方があるときだけ真。判定の I1 と同じ規則。`shadow`・`dry_run` では `suppressed` の `mark_milestone` も記録に数える（enabled なら何が起きるかの写し） |
+| 未達・達成 | `outcomes[]`（`reached`・`recorded`・`evidence_root_ids`）、`outcomes_invalid` | 途中目標の到達（`controller-outcomes`） | `reached` は根拠の root と到達の記録の両方があるときだけ真。判定の I1 と同じ規則。到達の記録は人の `POST …/roadmap/outcomes/{oid}/status` だけ（controller は記録しない） |
 | 待機の理由 | `waiting`（`kind`・`rule_id`・`details`） | 待機の理由（`controller-wait-reason`） | phase が `waiting`・`blocked`・`paused`・`cancelled` のときだけ出る。`kind` は `guard`・`authority`・`achievement_unverified`・`script_unavailable`・`invalid_proposal`・`escalation`・`wait`・`paused`・`cancelled`・`other` |
 | 承認の範囲 | `authority`（`launch_root_allowed`・`launch_root_reason`・`grants[]`） | 承認の範囲（`controller-authority-scope`） | 生きている許可だけ（期限内・回数が残る・取り消されていない）。回数は `budget_remaining` |
 | 次の wake | `next_wake`（`at`・`backoff_until`・`pending_kinds`） | 次の再評価（`controller-next-wake`） | `at` が無ければ event が来るまで評価しない |

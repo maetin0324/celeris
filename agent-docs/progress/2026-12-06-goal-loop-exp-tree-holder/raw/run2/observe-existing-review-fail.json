@@ -1,0 +1,139 @@
+{
+  "max_repairs": 3,
+  "max_repairs_per_class": 2,
+  "parent_questions": [],
+  "root_questions": [],
+  "root_review_verdicts": [
+    {
+      "criterion": 0,
+      "pass": false,
+      "reason": "not evaluated: a deterministic check failed",
+      "run_id": "01M94N91JCPQKMDQE3K2CAVA0E",
+      "seq": 16
+    },
+    {
+      "criterion": 1,
+      "pass": false,
+      "reason": "cmd=\"b=$(find . -name grader-bundle.json | head -n1); v=$(find . -name grader-verdict.json | head -n1); python3 -I /local/celeris/data/workspaces/01M948W2WMVP9H76CT6W5VHRE7/repos/agent-platform/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /local/celeris/data/workspaces/01M948W2WMVP9H76CT6W5VHRE7/repos/agent-platform --bundle \\\"$b\\\" \\\"$v\\\" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)[\\\"achieved\\\"] else 1)'\" exit=Some(1) expected=0 stdout_tail=\"\" stderr_tail=\"\"",
+      "run_id": "01M94N91JCPQKMDQE3K2CAVA0E",
+      "seq": 17
+    },
+    {
+      "criterion": 0,
+      "pass": false,
+      "reason": "not evaluated: a deterministic check failed",
+      "run_id": "01M94N91R5MH3QTGV9Y978F36C",
+      "seq": 31
+    },
+    {
+      "criterion": 1,
+      "pass": false,
+      "reason": "cmd=\"b=$(find . -name grader-bundle.json | head -n1); v=$(find . -name grader-verdict.json | head -n1); python3 -I /local/celeris/data/workspaces/01M948W2WMVP9H76CT6W5VHRE7/repos/agent-platform/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /local/celeris/data/workspaces/01M948W2WMVP9H76CT6W5VHRE7/repos/agent-platform --bundle \\\"$b\\\" \\\"$v\\\" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)[\\\"achieved\\\"] else 1)'\" exit=Some(1) expected=0 stdout_tail=\"\" stderr_tail=\"\"",
+      "run_id": "01M94N91R5MH3QTGV9Y978F36C",
+      "seq": 32
+    }
+  ],
+  "schema": "goal-loop-exp-tree-holder.observe/1",
+  "snapshots": [
+    {
+      "at": "settled",
+      "children": [
+        "done",
+        "done"
+      ],
+      "parent": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 1,
+        "reviewer_started": 1,
+        "status": "done",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_pass->done"
+        ],
+        "worker_started": 1
+      },
+      "root": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 2,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 4,
+        "reviewer_started": 2,
+        "status": "failed",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_fail->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_fail->failed"
+        ],
+        "worker_started": 2
+      }
+    },
+    {
+      "at": "restart1_settled",
+      "children": [
+        "done",
+        "done"
+      ],
+      "parent": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 1,
+        "reviewer_started": 1,
+        "status": "done",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_pass->done"
+        ],
+        "worker_started": 1
+      },
+      "root": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 2,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 4,
+        "reviewer_started": 2,
+        "status": "failed",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_fail->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_fail->failed"
+        ],
+        "worker_started": 2
+      }
+    }
+  ]
+}

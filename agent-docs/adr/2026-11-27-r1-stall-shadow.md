@@ -135,3 +135,10 @@ key が変わり、もう一度聞く。WU r1-ts は objective に無い条件�
   試験の中に定数で持ち、Python も JSON も実行時に読まない。
 - 決定は変えない: Python は凍結の実験記録として残し、controller の経路では使わない。R1 の規則の正本は Rust の `parent_checkpoint::stall`
   （値）と TS の `pc/r1-stall`（判断）で、Python を直しても controller は変わらない。
+
+## 付記（2026-12-06、task 01M94RJWH9PB5WQJCKZ2NXWCDQ）: R1 以外の問いの key の答え
+
+- [ADR 2026-12-06-goal-loop-controller-holder](2026-12-06-goal-loop-controller-holder.md) の D4 で決めた。付記 2026-12-05 の「ほかの問いの key（`no_progress:`・`root_failed:`・`attempts_exhausted:` など）の
+  答えの扱いは変えない」を置き換える。答えの正本（再開の行 `pc/resume/question`、snapshot の decisions の kind `resume`）はそのまま使い、全ての controller の問いの key で
+  答えた key を待たず、key ごとに決めた次の行動に進む。R1 の key（`r1_stall:<root>:<n>`）の扱いは変えない。
+- `no_progress` の key は `no_progress:<epoch>:<k>` に変わる（同じ epoch で答えた回数 `k`）。

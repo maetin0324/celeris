@@ -1695,6 +1695,7 @@ async fn command_checks_are_recorded_with_exit_codes() {
         exit: Some(exit),
         timed_out: false,
         pass,
+        goal_grader: None,
     };
     assert_eq!(
         out.command_checks,

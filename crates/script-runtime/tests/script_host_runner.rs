@@ -115,9 +115,11 @@ async function digest(ctx) {
   return { runs };
 }
 const PC_KEYS = ["now","truncated","project","brief","outcomes","outcomes_invalid","roots","waits","stagnation","wakes","decisions","controller","limits","roadmap","authority"];
+// 人の到達の記録。業務 TS の parseInput と同じく任意の欄（fixture の行は持ち、runner の probe は持たない）。
+const PC_OPTIONAL_KEYS = ["recorded_outcome_ids"];
 function pc(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("not object");
-  exact(input, PC_KEYS, "snapshot");
+  exact(input, [...PC_KEYS, ...PC_OPTIONAL_KEYS.filter((k) => Object.hasOwn(input, k))], "snapshot");
   if (typeof input.controller !== "object" || input.controller === null) throw new Error("controller");
   if (!Array.isArray(input.roots)) throw new Error("roots");
   return {

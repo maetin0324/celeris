@@ -1,0 +1,292 @@
+{
+  "parent_questions": [],
+  "root_questions": [
+    "goal_grader: grader 未達（achieved=false、件数 {\"insufficient\":0,\"not_reached\":4,\"reached\":0}、未達の項目 [o1,o2,o3,o4]、判定 sha256 586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d）。反証: 戦略 strategy/goal-loop/v2.json の候補 tree-holder（記録の sha256 sha256:044dd292711899ed703285de1e576ac38153bd6a3086d52193d1fceb731ee96c）。次の版: CoS が strategy-review 手順 4 で strategy/goal-loop/v3.json を起票する。再開条件: 次の版の root の grader-verdict.json が check-verdict に通り achieved=true になった後、この問いに答えて再 review する",
+    "goal_grader: grader 未達（achieved=false、件数 {\"insufficient\":0,\"not_reached\":4,\"reached\":0}、未達の項目 [o1,o2,o3,o4]、判定 sha256 586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d）。反証: 戦略 strategy/goal-loop/v2.json の候補 tree-holder（記録の sha256 sha256:044dd292711899ed703285de1e576ac38153bd6a3086d52193d1fceb731ee96c）。次の版: CoS が strategy-review 手順 4 で strategy/goal-loop/v3.json を起票する。再開条件: 次の版の root の grader-verdict.json が check-verdict に通り achieved=true になった後、この問いに答えて再 review する",
+    "goal_grader: grader 未達（achieved=false、件数 {\"insufficient\":0,\"not_reached\":4,\"reached\":0}、未達の項目 [o1,o2,o3,o4]、判定 sha256 586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d）。反証: 戦略 strategy/goal-loop/v2.json の候補 tree-holder（記録の sha256 sha256:044dd292711899ed703285de1e576ac38153bd6a3086d52193d1fceb731ee96c）。次の版: CoS が strategy-review 手順 4 で strategy/goal-loop/v3.json を起票する。再開条件: 次の版の root の grader-verdict.json が check-verdict に通り achieved=true になった後、この問いに答えて再 review する",
+    "goal_grader: grader 未達（achieved=false、件数 {\"insufficient\":0,\"not_reached\":4,\"reached\":0}、未達の項目 [o1,o2,o3,o4]、判定 sha256 586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d）。反証: 戦略 strategy/goal-loop/v2.json の候補 tree-holder（記録の sha256 sha256:044dd292711899ed703285de1e576ac38153bd6a3086d52193d1fceb731ee96c）。次の版: CoS が strategy-review 手順 4 で strategy/goal-loop/v3.json を起票する。再開条件: 次の版の root の grader-verdict.json が check-verdict に通り achieved=true になった後、この問いに答えて再 review する"
+  ],
+  "schema": "goal-loop-exp-tree-holder.observe/1",
+  "steps": [
+    {
+      "at": "blocked",
+      "children": [
+        "done",
+        "done"
+      ],
+      "parent": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 2,
+        "reviewer_started": 3,
+        "status": "reviewing",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing"
+        ],
+        "worker_started": 1
+      },
+      "root": {
+        "approvals": 1,
+        "approvals_pending": 1,
+        "attempts": 0,
+        "inbox_items": 1,
+        "inbox_kinds": [
+          "authorization"
+        ],
+        "question_distinct": 1,
+        "question_raised": 1,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 2,
+        "reviewer_started": 2,
+        "status": "blocked",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked"
+        ],
+        "worker_started": 1
+      }
+    },
+    {
+      "answer_transition": "blocked->ready",
+      "at": "after_answer_1",
+      "children": [
+        "done",
+        "done"
+      ],
+      "parent": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 3,
+        "reviewer_started": 4,
+        "status": "reviewing",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing"
+        ],
+        "worker_started": 1
+      },
+      "root": {
+        "approvals": 2,
+        "approvals_pending": 1,
+        "attempts": 0,
+        "inbox_items": 1,
+        "inbox_kinds": [
+          "authorization"
+        ],
+        "question_distinct": 1,
+        "question_raised": 2,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 4,
+        "reviewer_started": 3,
+        "status": "blocked",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "answer->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked"
+        ],
+        "worker_started": 2
+      }
+    },
+    {
+      "answer_transition": "blocked->ready",
+      "at": "after_answer_2",
+      "children": [
+        "done",
+        "done"
+      ],
+      "parent": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 3,
+        "reviewer_started": 4,
+        "status": "reviewing",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing"
+        ],
+        "worker_started": 1
+      },
+      "root": {
+        "approvals": 3,
+        "approvals_pending": 1,
+        "attempts": 0,
+        "inbox_items": 1,
+        "inbox_kinds": [
+          "authorization"
+        ],
+        "question_distinct": 1,
+        "question_raised": 3,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 6,
+        "reviewer_started": 4,
+        "status": "blocked",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "answer->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "answer->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked"
+        ],
+        "worker_started": 3
+      }
+    },
+    {
+      "answer_transition": "blocked->ready",
+      "at": "after_answer_3",
+      "children": [
+        "done",
+        "done"
+      ],
+      "parent": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 3,
+        "reviewer_started": 4,
+        "status": "reviewing",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing"
+        ],
+        "worker_started": 1
+      },
+      "root": {
+        "approvals": 4,
+        "approvals_pending": 1,
+        "attempts": 0,
+        "inbox_items": 1,
+        "inbox_kinds": [
+          "authorization"
+        ],
+        "question_distinct": 1,
+        "question_raised": 4,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 8,
+        "reviewer_started": 5,
+        "status": "blocked",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "answer->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "answer->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "answer->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked"
+        ],
+        "worker_started": 4
+      }
+    },
+    {
+      "at": "after_cancel_root",
+      "cancel_result": "Ok(())",
+      "children": [
+        "done",
+        "done"
+      ],
+      "parent": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 3,
+        "reviewer_started": 4,
+        "status": "done",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_pass->done"
+        ],
+        "worker_started": 1
+      },
+      "root": {
+        "approvals": 4,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 1,
+        "question_raised": 4,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 8,
+        "reviewer_started": 5,
+        "status": "cancelled",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "answer->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "answer->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "answer->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_blocked->blocked",
+          "cancel->cancelled"
+        ],
+        "worker_started": 4
+      }
+    }
+  ]
+}

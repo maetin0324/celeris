@@ -70,7 +70,7 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
 - `git diff --stat $CELERIS_WU_BASE -- crates/task-core/migrations/ scripts/dev/goal-loop-eval/` → 0 行。
 - `bash scripts/dev/test-affected.sh` → exit 1。web の typecheck・unit（777 件）、control-ts の typecheck・unit（154 件）、repo-health は合格。
   `test-ts-verify.sh` が 18 passed・2 failed（A・J）で止まり、その後の cargo の試験は走っていない。原因は TS の入力検査
-  （`control-ts/src/domains/project_controller.ts` の `validateInput` の既知の欄の一覧）が snapshot の新しい欄を未知の欄として拒むこと
+  （`control-ts/src/domains/project_controller.ts` の `parseInput` の既知の欄の一覧）が snapshot の新しい欄を未知の欄として拒むこと
   （golden の project_controller 0/15、`unknown field recorded_outcome_ids`）。`control-ts/src` はこの WU の範囲外で、TS が新しい欄を
   読む変更は次の段の ts-decider の担当（objective「TS の決定器はこの段で変えない」）。
 - `cargo nextest run -p task-dispatch --no-fail-fast` → 2032 件中 2009 passed・23 failed。落ちたのは全て

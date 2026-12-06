@@ -25,6 +25,9 @@ use task_core::{ProjectRepo, RepoId, RepoKind, RepoRun, WorkspaceSpec};
 use task_worker::LocalWorkspace;
 
 const ANSWER_WINDOW: i64 = 48 * HOUR;
+/// 受信箱の行の再開条件（escalate の feed の文。人が答えるか mode を置き直すまで controller は判断しない）。
+const RESUME: &str =
+    "人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません";
 
 fn repo_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -219,7 +222,12 @@ impl Pilot {
     /// 実験 A の入力で案件を作る。Roadmap は人が承認する（o1〜o4 の形）。grader の入力は案件の primary repo を repo の根にし
     /// （controller の root が repo を継ぎ、check-verdict の `--root` が repo の作業ツリーになる）、goal_grader の script を設定する。
     fn e2e(test: &str, input: &Input) -> Option<Self> {
-        let mut p = Pilot::new(test, &request_for(input), |_| {})?;
+        Self::e2e_with(test, input, |_| {})
+    }
+
+    /// [`Pilot::e2e`] に guard の上限（`[project_controller.budget]` の実効値）を変えて渡す。
+    fn e2e_with(test: &str, input: &Input, budget: impl FnOnce(&mut BudgetLimits)) -> Option<Self> {
+        let mut p = Pilot::new(test, &request_for(input), budget)?;
         assert!(p.roots().is_empty(), "no root before the roadmap");
         if input.graded.is_some() {
             p.store
@@ -646,6 +654,7 @@ fn assert_unmet_graded(p: &Pilot, root: &Task, outcome: &str, result: &Value) {
         assert!(text.contains(id.as_str().unwrap()), "{id} in {text}");
     }
     assert!(text.contains("試行は重ねない"), "next action: {text}");
+    assert!(text.contains(RESUME), "resume condition: {text}");
     // escalate の参照に判定の参照（verdict_ref）がある。
     let refs: Vec<String> = p
         .rule_rows()
@@ -741,6 +750,7 @@ async fn goal_loop_impl_e2e_a_v1_no_grader_is_not_reached() {
         text.contains("roadmap/outcomes/o1/status"),
         "next action: {text}"
     );
+    assert!(text.contains(RESUME), "resume condition: {text}");
     p.assert_no_duplicates("after two restarts");
     p.record(test, json!({"input": "v1", "grader": null}));
 }
@@ -796,5 +806,208 @@ async fn goal_loop_impl_e2e_a_control_asks_human_to_record_reach() {
     p.record(
         test,
         json!({"input": "control", "grader": result, "duplicates_before_record": dup_before}),
+    );
+}
+
+/// root を取り消す（終端の遷移の event と外からの wake）。snapshot の `failure_class` は `cancelled`。
+fn cancel_root(p: &mut Pilot, root: &Task) {
+    p.set_status(root.id, Status::Cancelled, "cancelled");
+    p.external(&format!("cancel-{}", root.id));
+}
+
+/// (d) root_failed と attempts_exhausted: 旧 v1 の o1 の root を取り消すと `root_failed:<root>` で 1 回聞く。答えると試行の枠が
+/// 残る間は次の試行の root（`pc/root-ended/answered`）。2 本目も取り消して答えると枠（既定 2）が尽き、`attempts_exhausted:<o>` で
+/// 1 回聞く。それに答えると CoS に 1 回だけ replan を頼み（`pc/answered/replan`）、後は `pc/answered/waiting`（時間だけでは起票しない）。
+/// どの答えの後も 48 時間で同じ問い・答える前の待ちが続かない。再起動 2 回の後も重複 0。
+#[tokio::test]
+async fn goal_loop_impl_e2e_a_root_failed_then_attempts_exhausted_answers_move_on() {
+    let test = "goal_loop_impl_e2e_a_root_failed_then_attempts_exhausted_answers_move_on";
+    let input = input("v1");
+    let outcome = input.outcomes[0].0.clone();
+    let Some(mut p) = Pilot::e2e(test, &input) else {
+        return;
+    };
+    p.run_until(HOUR);
+    let r1 = p.roots().remove(0);
+    cancel_root(&mut p, &r1);
+    p.run_until(p.secs() + 6 * HOUR);
+    p.restart("pilot-2");
+    p.run_until(p.secs() + 6 * HOUR);
+    let k1 = format!("root_failed:{}", r1.id);
+    assert_eq!(p.escalate_keys(), vec![k1.clone()], "{:?}", p.rules());
+    let after1 = p.answer_and_watch(&k1);
+    assert!(
+        after1.iter().any(|r| r == "pc/root-ended/answered"),
+        "{after1:?}"
+    );
+    let roots = p.roots();
+    assert_eq!(roots.len(), 2, "one next attempt: {after1:?}");
+    let r2 = roots[1].clone();
+    cancel_root(&mut p, &r2);
+    p.run_until(p.secs() + 6 * HOUR);
+    p.restart("pilot-3");
+    p.run_until(p.secs() + 6 * HOUR);
+    let k2 = format!("root_failed:{}", r2.id);
+    let after2 = p.answer_and_watch(&k2);
+    let k3 = format!("attempts_exhausted:{outcome}");
+    assert!(
+        after2.iter().any(|r| r == "pc/attempts-exhausted"),
+        "{after2:?}"
+    );
+    assert_eq!(p.roots().len(), 2, "no third attempt: {after2:?}");
+    assert_eq!(p.escalate_keys(), vec![k1.clone(), k2.clone(), k3.clone()]);
+    let after3 = p.answer_and_watch(&k3);
+    assert!(
+        after3.iter().any(|r| r == "pc/answered/replan"),
+        "{after3:?}"
+    );
+    assert!(
+        after3.iter().any(|r| r == "pc/answered/waiting"),
+        "{after3:?}"
+    );
+    assert_eq!(p.roots().len(), 2, "time alone does not launch: {after3:?}");
+    assert_ne!(p.phase(), ControllerPhase::Achieved);
+    assert_eq!(p.roadmap_reached_by(false) + p.roadmap_reached_by(true), 0);
+    // 受信箱は問いの key ごとに 1 行（3 件）。最後の行は試行の上限の問い。
+    let inbox = p.inbox();
+    let keys: Vec<&str> = inbox.iter().map(|r| r.key.as_str()).collect();
+    assert_eq!(inbox.len(), 3, "{keys:?}");
+    assert!(inbox[2].key.ends_with(&k3), "{keys:?}");
+    let last = format!("{} {}", inbox[2].title, inbox[2].summary);
+    assert!(last.contains("上限（2 回）"), "{last}");
+    p.assert_no_duplicates("after the answers");
+    p.record(
+        test,
+        json!({"input": "v1", "grader": null, "answered": [k1, k2, k3],
+               "rules_after_answer": {"root_failed_1": after1, "root_failed_2": after2,
+                                      "attempts_exhausted": after3}}),
+    );
+}
+
+/// (d) no_progress: 進捗の増えない効果つきの判断の上限を 1 にすると、最初の起票の後に `no_progress:<epoch>:0` で 1 回聞く。
+/// 答えると連続は答えの行より後から数え直し、48 時間で同じ問いを出さず下の規則へ進む（D4）。
+#[tokio::test]
+async fn goal_loop_impl_e2e_a_no_progress_answer_moves_on() {
+    let test = "goal_loop_impl_e2e_a_no_progress_answer_moves_on";
+    let input = input("v1");
+    let Some(mut p) = Pilot::e2e_with(test, &input, |b| b.max_no_progress_decisions = 1) else {
+        return;
+    };
+    p.run_until(6 * HOUR);
+    p.restart("pilot-2");
+    p.run_until(p.secs() + 6 * HOUR);
+    let keys = p.escalate_keys();
+    assert_eq!(keys.len(), 1, "{:?}", p.rules());
+    let k = keys[0].clone();
+    assert!(
+        k.starts_with("no_progress:") && k.ends_with(":0"),
+        "{k} {:?}",
+        p.rules()
+    );
+    assert_eq!(p.roots().len(), 1);
+    let after = p.answer_and_watch(&k);
+    assert!(
+        after.iter().any(|r| r != "pc/no-progress"),
+        "the next rule below 1b: {after:?}"
+    );
+    p.restart("pilot-3");
+    p.run_until(p.secs() + 6 * HOUR);
+    assert_eq!(
+        p.escalate_keys().iter().filter(|x| **x == k).count(),
+        1,
+        "{:?}",
+        p.rules()
+    );
+    p.assert_no_duplicates("after the answer");
+    p.record(
+        test,
+        json!({"input": "v1", "grader": null, "max_no_progress_decisions": 1,
+               "answered": [k], "rules_after_answer": after}),
+    );
+}
+
+/// strategy root の正本（戦略の文書を参照する `task.create` の CoS 操作。`task_core::strategy_reads`）を root に付ける。
+fn make_strategy_root(p: &Pilot, root: &Task) {
+    use task_core::chat::{AuditContext, ChatActor};
+    let op = ulid::Ulid::new().to_string();
+    let ctx = AuditContext {
+        actor: ChatActor::Cos,
+        thread_id: "thread".into(),
+        run_id: "cos-run".into(),
+        operation_id: op.clone(),
+        reason: "goal-loop e2e-a r1".into(),
+        policy_version: "v1".into(),
+    };
+    let payload = json!({
+        "method": "POST", "path": "/api/v1/tasks", "body": {"title": "t"},
+        "strategy": {"task_id": root.id.to_string(), "name": "strategy/s1/v1.json",
+                     "sha256": format!("sha256:{}", "a".repeat(64)), "candidate": null}
+    });
+    p.store
+        .cos_operation_apply_at(
+            &ctx,
+            &op,
+            "hash",
+            "task",
+            &root.id.to_string(),
+            None,
+            "task.create",
+            &payload,
+            p.env.now(),
+            |_, _| Ok(json!({})),
+        )
+        .unwrap();
+}
+
+/// (d) r1_stall: strategy root の直下の子が K（3）件 done で終端になり Outcome が未到達だと、Rust の stall が
+/// `r1_stall:<root>:3` を導き、TS が 1 回聞く。答えるとその root を飛ばして下の規則へ進み、48 時間で同じ問いを出さない。
+#[tokio::test]
+async fn goal_loop_impl_e2e_a_r1_stall_answer_moves_on() {
+    let test = "goal_loop_impl_e2e_a_r1_stall_answer_moves_on";
+    let input = input("v1");
+    let Some(mut p) = Pilot::e2e(test, &input) else {
+        return;
+    };
+    p.run_until(HOUR);
+    let root = p.roots().remove(0);
+    make_strategy_root(&p, &root);
+    for _ in 0..task_core::parent_checkpoint::STALL_K {
+        let mut t = new_task(p.env.dir.path(), Check::Reviewer, 0);
+        t.project_id = Some(p.p.id);
+        t.parent_id = Some(root.id);
+        t.status = Status::Done;
+        p.store.create_task(&t, vec![]).unwrap();
+        transition(&p.store, &t, Status::Done, "review_pass");
+    }
+    p.external("children-done");
+    p.run_until(p.secs() + 6 * HOUR);
+    p.restart("pilot-2");
+    p.run_until(p.secs() + 6 * HOUR);
+    let k = format!(
+        "r1_stall:{}:{}",
+        root.id,
+        task_core::parent_checkpoint::STALL_K
+    );
+    assert!(p.escalate_keys().contains(&k), "{:?}", p.rules());
+    let after = p.answer_and_watch(&k);
+    assert!(
+        after.iter().all(|r| r != "pc/r1-stall"),
+        "the answered root is skipped: {after:?}"
+    );
+    p.restart("pilot-3");
+    p.run_until(p.secs() + 6 * HOUR);
+    assert_eq!(
+        p.escalate_keys().iter().filter(|x| **x == k).count(),
+        1,
+        "{:?}",
+        p.rules()
+    );
+    assert_eq!(p.roots().len(), 1);
+    assert_ne!(p.phase(), ControllerPhase::Achieved);
+    p.assert_no_duplicates("after the answer");
+    p.record(
+        test,
+        json!({"input": "v1", "grader": null, "strategy_root": true,
+               "answered": [k], "rules_after_answer": after}),
     );
 }

@@ -127,12 +127,19 @@ impl Pilot {
             },
         );
         let script: Arc<dyn PolicyScript> = self.ts.clone();
+        // TS の判定の上限は本番の `decider_limits`（celeris の config）と同じく `[project_controller.budget]` から導く。
+        let b = &self.settings.budget;
+        let limits = DeciderLimits {
+            snapshot: pp::SnapshotLimits {
+                max_no_progress_decisions: b.max_no_progress_decisions,
+                ..Default::default()
+            },
+            max_cos_inputs_per_day: b.max_cos_inputs_per_day,
+            max_roots_per_day: b.max_roots_per_day,
+        };
         assert!(d.set_project_controller(
             self.settings.clone(),
-            Box::new(TsProjectDecider::with_fixed_script(
-                DeciderLimits::default(),
-                script,
-            )),
+            Box::new(TsProjectDecider::with_fixed_script(limits, script)),
             owner.into(),
         ));
         d.tick_project_controller();

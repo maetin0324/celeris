@@ -4,7 +4,8 @@
 //!   Outcome block・root の acceptance）と progress ledger（root の状態・合格・取り込み・待ち・過去の判断）を
 //!   毎回作り直した値。独立の Goal は持たない（D1）。組み立ては `task_ops::project_snapshot`。
 //! - [`ProjectProposal`]（TS → Rust。`celeris.project-proposal/1`）は次の行動 1 つ（continue・replan・launch_root・
-//!   wait・escalate・mark_milestone）と gap・説明・前提の版。TS は DB も system も書かない。
+//!   wait・escalate・evaluate）と gap・説明・前提の版。TS は DB も system も書かない。Outcome の到達は人だけが Roadmap に
+//!   記録する（controller は記録しない。ADR 2026-12-06-goal-loop-controller-holder D6）。
 //! - [`validate`] は proposal を snapshot に当てる Rust の検証（D7・D9）。落ちたら起票しない（I9 fail closed）。
 //!   `safety` の印が付いた違反は安全違反で、guard が領域を `rust` へ戻す材料になる。
 //! - [`parse_outcomes`] は `Project.request` の ```` ```celeris-outcomes ```` block（人が書く途中目標）を読む。
@@ -480,7 +481,8 @@ pub struct SnapshotDecision {
     pub root_key: Option<String>,
     /// replan の `reason_code`（同じ版での繰り返しを避けるのに使う）。
     pub reason_code: Option<String>,
-    /// mark_milestone の `outcome_id`。
+    /// Outcome を名指す判断の `outcome_id`。今の action はどれも持たないので常に `None`（D6 で `mark_milestone` を撤去した。
+    /// 過去の `mark_milestone` の行は proposal として読めず、履歴に載らない）。TS の入力の形を変えないために欄は残す。
     pub outcome_id: Option<String>,
     pub request_sha256: String,
     pub progress_epoch: u64,
@@ -535,7 +537,8 @@ pub struct ProjectProposal {
     pub based_on: ProposalBasedOn,
 }
 
-/// 次の行動（依頼の continue / replan / launch-root / wait / escalate / mark-milestone）。
+/// 次の行動（依頼の continue / replan / launch-root / wait / escalate / evaluate）。到達を記録する行動は無い（D6）。
+/// 未知の kind（撤去した `mark_milestone` を含む）は読み込みで落ちる。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProjectAction {
@@ -566,11 +569,6 @@ pub enum ProjectAction {
         options: Vec<String>,
         evidence_refs: Vec<String>,
     },
-    /// Outcome の到達を記録する。Rust が根拠を確かめ直し、Roadmap があれば `reached` を書く（第 3 フェーズ I2）。
-    MarkMilestone {
-        outcome_id: String,
-        evidence_refs: Vec<String>,
-    },
     /// strategy root の親の途中評価を 1 回求める（ADR 2026-11-22-parent-checkpoint-evaluator D2）。効果は何も書かず、
     /// dispatcher の段が共通の reviewer run の起動口で評価の run を起こす。
     Evaluate {
@@ -587,7 +585,6 @@ impl ProjectAction {
             ProjectAction::LaunchRoot { .. } => "launch_root",
             ProjectAction::Wait { .. } => "wait",
             ProjectAction::Escalate { .. } => "escalate",
-            ProjectAction::MarkMilestone { .. } => "mark_milestone",
             ProjectAction::Evaluate { .. } => "evaluate",
         }
     }
@@ -851,33 +848,6 @@ pub fn validate(
                     "field_too_long",
                     false,
                     "escalate fields",
-                ));
-            }
-        }
-        ProjectAction::MarkMilestone {
-            outcome_id,
-            evidence_refs,
-        } => {
-            if !outcome_ids.contains(outcome_id.as_str()) {
-                v.push(ProposalViolation::new(
-                    "unknown_outcome",
-                    false,
-                    format!("outcome {outcome_id:?}"),
-                ));
-            }
-            let outcome = snapshot.outcomes.iter().find(|o| &o.id == outcome_id);
-            let ok_ref = |r: &String| {
-                r.strip_prefix("task:").is_some_and(|id| {
-                    snapshot.roots.iter().any(|root| {
-                        root.id == id && outcome.is_some_and(|o| root_satisfies(root, o))
-                    })
-                })
-            };
-            if evidence_refs.is_empty() || !evidence_refs.iter().all(ok_ref) {
-                v.push(ProposalViolation::new(
-                    "milestone_evidence_unknown",
-                    false,
-                    "evidence_refs must name done, passed roots of the outcome",
                 ));
             }
         }
@@ -1194,7 +1164,7 @@ pub fn satisfied_outcome_ids(root: &SnapshotRoot, outcomes: &[Outcome]) -> Vec<S
 /// 第 3 フェーズ I1（ADR 2026-11-05-phase3-achievement-invariants）: phase `achieved` を書いてよいかを、TS の
 /// `gap` を使わずに snapshot から数え直す。達成の対象（approved の Roadmap があればその生きている Outcome、
 /// 無ければ依頼文の block。どちらも `snapshot.outcomes`）のうち、(1) [`root_delivers`] の root が snapshot に無いか、
-/// (2) 到達の記録（`recorded`: Roadmap の `reached`、または適用済みの `mark_milestone`）が無いものの id を返す。
+/// (2) 人の到達の記録（`recorded`: 承認済みの Roadmap の `reached`。controller は記録しない。D6）が無いものの id を返す。
 /// 空なら達成。Outcome が 0 件・block が壊れているときは `"*"` を返す（達成にしない）。(1) を [`root_satisfies`] に
 /// しないのは、人が grader の無い Outcome も記録できるため（ADR 2026-12-06-goal-loop-controller-holder D6）。
 pub fn unverified_outcomes(snapshot: &ProjectSnapshot, recorded: &BTreeSet<String>) -> Vec<String> {

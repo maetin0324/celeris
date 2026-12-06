@@ -871,7 +871,7 @@ fn parent_checkpoint_contract_allowed_actions_table() {
         &effective(Verdict::AtRisk, Next::Continue),
     );
     assert!(action_allowed(&cont, "D9", "wait", None, None));
-    assert!(!action_allowed(&cont, "D9", "mark_milestone", None, None));
+    assert!(!action_allowed(&cont, "D9", "launch_root", None, None));
 }
 
 /// 不変条件: 表の行動の kind は `ProjectAction::kind()` と同じ文字列（controller の検証が同じ名前で照合できる）。

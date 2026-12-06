@@ -61,16 +61,8 @@ const ANSWERED_RECHECK_SECS: u64 = 24 * 3600;
 /// 第 3 フェーズ I1: TS が `wait(achieved)` を返したが Rust の数え直しで未達の Outcome があるときの規則。
 /// 判断の行の `validation` は `pc/achieved-unverified:<未達の id,…>`。
 pub const ACHIEVED_UNVERIFIED_RULE: &str = "pc/achieved-unverified";
-/// 既に到達を記録した Outcome への `mark_milestone`（効果なし）。
-pub const MILESTONE_RECORDED_RULE: &str = "pc/milestone-already-recorded";
-/// 達成を拒否した後に評価し直すまでの秒（記録の効果が pending なら次の tick で効く）。
+/// 達成を拒否した後に評価し直すまでの秒。
 const ACHIEVED_RECHECK_SECS: u64 = 60;
-/// controller が Roadmap に書く状態の記録の `actor`。
-pub const CONTROLLER_ACTOR: &str = "project_controller";
-/// 到達の記録の `reason`（判断の id で冪等。daemon の再起動の後に効果が既に効いたかを読む）。
-pub fn outcome_record_reason(decision_id: &str) -> String {
-    format!("pc-decision:{decision_id}")
-}
 
 /// 失敗の分類（ADR §A3 の `Classification`）。TS の `classifyFailure` が案を出し、判断の記録に残る。
 pub const CLASSIFICATIONS: [&str; 7] = [
@@ -275,36 +267,32 @@ impl ProjectDecider for TsProjectDecider {
         rec["authority"] = authority;
         rec["classification"] = json!(classification_of(&proposal));
         rec["proposal"] = serde_json::to_value(&proposal).unwrap_or(Value::Null);
-        // replan の対象の root の controller key（同じ root の replan を繰り返さないために TS が読む）。
-        if let ProjectAction::Replan { context_refs, .. } = &proposal.action {
-            rec["replan_root_key"] = json!(context_refs.first().and_then(|r| {
-                let id = r.strip_prefix("task:")?;
-                snapshot
-                    .roots
-                    .iter()
-                    .find(|x| x.id == id)?
-                    .controller_key
-                    .clone()
-            }));
+        if let ProjectAction::Replan { .. } = &proposal.action {
+            rec["replan_root_key"] = json!(replan_key(&proposal));
         }
-        // 第 3 フェーズ I1・I2（付記 P0-B）: TS の提案と別に、Rust が到達の記録と根拠を数え直す。
+        // 第 3 フェーズ I1: TS の提案と別に、Rust が人の到達の記録と根拠を数え直す。
         let recorded = task_ops::project_controller_view::recorded_outcomes(&snapshot);
         let (proposal, verify) = verify_achievement(&snapshot, &recorded, proposal);
         rec["achievement"] = verify;
         let mut decision = to_decision(&snapshot, &proposal)?;
-        if let ProjectAction::MarkMilestone { outcome_id, .. } = &proposal.action
-            && recorded.contains(outcome_id)
-        {
-            // 同じ Outcome の到達は 1 回だけ記録する（重複の event・TS の繰り返しで二重に書かない。I11）。
-            decision.effect = ProjectEffect::None;
-            decision.rule_id = MILESTONE_RECORDED_RULE.into();
-        }
         if let ProjectEffect::CreateRoot { authority, .. } = &mut decision.effect {
             *authority = launch_scope;
         }
         self.record = Some(rec.to_string());
         Ok(decision)
     }
+}
+
+/// replan の key（TS が key ごとに 1 回だけの replan に付ける signal `key`。ADR 2026-12-06-goal-loop-controller-holder D3・D4）。
+/// 判断の記録の `replan_root_key` に写し、snapshot の decisions の `root_key` になる（TS の `replanOf(key)` が数える）。
+/// signal の無い replan（途中評価の act・途中目標の無い案件）は `None`。
+pub fn replan_key(proposal: &ProjectProposal) -> Option<String> {
+    proposal
+        .explanation
+        .signals
+        .iter()
+        .find(|s| s.name == "key")
+        .map(|s| s.detail.clone())
 }
 
 /// 第 3 フェーズ I1: `wait(achieved)` を Rust が数え直す。未達があれば phase `waiting` の `wait` に置き換え、
@@ -371,141 +359,6 @@ pub struct AchievementRecheck {
     pub recorded: Vec<String>,
     /// snapshot が上限で切られた（root が欠けうる）。
     pub truncated: bool,
-}
-
-/// `RecordOutcome` の効果の結果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OutcomeRecord {
-    /// 記録した（または既に `reached`）。参照を `effect_ref` に残す。
-    Recorded(String),
-    /// 根拠の検査に落ちた。状態は書かない（fail closed）。`effect_ref` は `refused:<code>`。
-    Refused(String),
-    /// 効果の門が閉じていた（人の操作が先）。呼び出し側は門に判断の記録を任せる。
-    GateClosed,
-}
-
-/// 第 3 フェーズ I2・I3・I11: `mark_milestone` の効果。根拠の root を今の store から確かめ直す（人の
-/// `POST …/roadmap/outcomes/{oid}/status` と同じ `check_status`）。approved の Roadmap があれば、書き込みの tx で
-/// 効果の門を読み、`record_status_tx` で新しい根拠を追記する。同じ版・同じ根拠は重複させない
-/// （`reason` は判断の id で、再起動の後に [`outcome_in_place`] が読む）。
-pub fn record_outcome(
-    store: &SqliteStore,
-    d: &ProjectControllerDecision,
-    outcome_id: &str,
-    evidence_refs: &[String],
-    now: OffsetDateTime,
-) -> Result<OutcomeRecord, String> {
-    let project_id: task_core::ProjectId = d
-        .project_id
-        .parse()
-        .map_err(|e| format!("project id {}: {e}", d.project_id))?;
-    let approved = store
-        .roadmap_approved(&d.project_id)
-        .map_err(|e| e.to_string())?;
-    if approved.is_none() {
-        return record_without_roadmap(store, d, project_id, outcome_id, evidence_refs, now);
-    }
-    let input = task_ops::roadmap::OutcomeStatusInput {
-        status: task_core::roadmap::OutcomeStatus::Reached,
-        evidence_refs: evidence_refs.to_vec(),
-        reason: outcome_record_reason(&d.id),
-    };
-    let checked = match task_ops::roadmap::check_status(store, project_id, outcome_id, &input, now)
-    {
-        Ok(c) => c,
-        Err(task_core::store::RoadmapWriteError::Invalid(inv)) => {
-            return Ok(OutcomeRecord::Refused(format!("refused:{}", inv.code)));
-        }
-        Err(e) => return Err(e.to_string()),
-    };
-    match store.write_tx::<_, task_core::store::RoadmapWriteError, _>(|tx| {
-        if !SqliteStore::roadmap_effect_gate_open_tx(tx, &d.project_id, d.human_epoch)? {
-            return Ok(OutcomeRecord::GateClosed);
-        }
-        // 検査に落ちれば Err で tx ごと戻す（root の対応だけが残ることもない）。
-        let id = task_ops::roadmap::record_status_tx(
-            tx,
-            &d.project_id,
-            outcome_id,
-            &checked,
-            CONTROLLER_ACTOR,
-            now,
-        )?;
-        Ok(OutcomeRecord::Recorded(format!("roadmap_event:{id}")))
-    }) {
-        Ok(r) => Ok(r),
-        Err(task_core::store::RoadmapWriteError::Invalid(inv)) => {
-            Ok(OutcomeRecord::Refused(format!("refused:{}", inv.code)))
-        }
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-/// Roadmap の無い案件: 依頼文の block の Outcome と根拠の root を今の store から確かめ直す。判断の行が正本なので
-/// 書く表は無い（`effect_ref` に根拠の root を残す）。
-fn record_without_roadmap(
-    store: &SqliteStore,
-    d: &ProjectControllerDecision,
-    project_id: task_core::ProjectId,
-    outcome_id: &str,
-    evidence_refs: &[String],
-    now: OffsetDateTime,
-) -> Result<OutcomeRecord, String> {
-    let snapshot = ps::build(
-        store,
-        project_id,
-        SnapshotContext {
-            controller: SnapshotController {
-                mode: "off".into(),
-                phase: "active".into(),
-                revision: 0,
-                human_epoch: 0,
-                retry_count: 0,
-                progress_epoch: 0,
-            },
-            decisions: Vec::new(),
-            wakes: Vec::new(),
-            limits: SnapshotLimits::default(),
-            now,
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    if snapshot.project.request_sha256 != d.request_sha256 {
-        return Ok(OutcomeRecord::Refused("refused:request_changed".into()));
-    }
-    let Some(outcome) = snapshot.outcomes.iter().find(|o| o.id == outcome_id) else {
-        return Ok(OutcomeRecord::Refused("refused:outcome_unknown".into()));
-    };
-    if evidence_refs.is_empty() {
-        return Ok(OutcomeRecord::Refused("refused:evidence_required".into()));
-    }
-    for r in evidence_refs {
-        let ok = r.strip_prefix("task:").is_some_and(|id| {
-            snapshot
-                .roots
-                .iter()
-                .any(|root| root.id == id && pp::root_satisfies(root, outcome))
-        });
-        if !ok {
-            return Ok(OutcomeRecord::Refused("refused:evidence_unverified".into()));
-        }
-    }
-    Ok(OutcomeRecord::Recorded(evidence_refs.join(",")))
-}
-
-/// 再起動の後: この判断の到達の記録が Roadmap に既にあれば、その参照（Roadmap の無い案件は書く表が無いので `None`）。
-pub fn outcome_in_place(
-    store: &SqliteStore,
-    project: &str,
-    decision_id: &str,
-) -> Result<Option<String>, String> {
-    let reason = outcome_record_reason(decision_id);
-    Ok(store
-        .roadmap_outcome_events(project)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|e| e.kind == "status" && e.reason == reason)
-        .map(|e| format!("roadmap_event:{}", e.id)))
 }
 
 /// 同期の tick から TS を呼ぶ（別の current-thread runtime で待つ）。
@@ -659,8 +512,7 @@ fn checkpoint_section(
             proposal: p,
         })
         .collect();
-    let reach =
-        task_ops::project_controller_view::outcome_reach_times(store, input.mode, snapshot)?;
+    let reach = task_ops::project_controller_view::outcome_reach_times(store, snapshot)?;
     ps::checkpoints(
         store,
         workspace_roots,
@@ -726,19 +578,17 @@ pub fn snapshot_decision(row: &ProjectControllerDecision) -> Option<SnapshotDeci
     }
     let rec: Value = serde_json::from_str(&row.proposal_json).ok()?;
     let proposal = decision_proposal(row)?;
-    let (root_key, reason_code, outcome_id) = match &proposal.action {
-        ProjectAction::LaunchRoot { root } => (Some(root.key.clone()), None, None),
-        ProjectAction::Escalate { question_key, .. } => (Some(question_key.clone()), None, None),
+    let (root_key, reason_code) = match &proposal.action {
+        ProjectAction::LaunchRoot { root } => (Some(root.key.clone()), None),
+        ProjectAction::Escalate { question_key, .. } => (Some(question_key.clone()), None),
         ProjectAction::Replan { reason_code, .. } => (
             rec.get("replan_root_key")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             Some(reason_code.clone()),
-            None,
         ),
-        ProjectAction::MarkMilestone { outcome_id, .. } => (None, None, Some(outcome_id.clone())),
-        ProjectAction::Evaluate { root_id, .. } => (Some(root_id.clone()), None, None),
-        _ => (None, None, None),
+        ProjectAction::Evaluate { root_id, .. } => (Some(root_id.clone()), None),
+        _ => (None, None),
     };
     Some(SnapshotDecision {
         id: row.id.clone(),
@@ -747,7 +597,7 @@ pub fn snapshot_decision(row: &ProjectControllerDecision) -> Option<SnapshotDeci
         effect_state: row.effect_state.as_str().to_owned(),
         root_key,
         reason_code,
-        outcome_id,
+        outcome_id: None,
         request_sha256: row.request_sha256.clone(),
         progress_epoch: proposal.gap.progress_epoch,
         at: row.created_at.clone(),
@@ -789,7 +639,8 @@ pub fn classification_of(p: &ProjectProposal) -> Option<String> {
 /// Rust の安全の上限（I12）: 進捗の増えない効果つきの判断（`replan`・`launch_root`・`evaluate`。evaluate は
 /// ADR 2026-11-22-parent-checkpoint-evaluator D6）が
 /// `max_no_progress_decisions` 件続いたら、TS が何を返しても `escalate`（1 回）に置き換える。
-/// 置き換えたら guard の名を返す。
+/// 置き換えたら guard の名を返す。問いの key は `no_progress:<epoch>:<k>`（k は同じ epoch で人が答えた no_progress の
+/// 問いの数）で、連続は最後の答えの行より後から数える（TS の規則 1b と同じ。ADR 2026-12-06-goal-loop-controller-holder D4）。
 pub fn runaway_guard(
     snapshot: &ProjectSnapshot,
     proposal: ProjectProposal,
@@ -803,10 +654,17 @@ pub fn runaway_guard(
         return (proposal, None);
     }
     let epoch = proposal.gap.progress_epoch;
+    let prefix = format!("no_progress:{epoch}:");
+    let is_answer = |d: &SnapshotDecision| {
+        d.kind == ANSWER_DECISION_KIND
+            && d.root_key
+                .as_deref()
+                .is_some_and(|k| k.starts_with(&prefix))
+    };
     let streak = snapshot
         .decisions
         .iter()
-        .take_while(|d| d.progress_epoch == epoch)
+        .take_while(|d| d.progress_epoch == epoch && !is_answer(d))
         .filter(|d| {
             matches!(d.kind.as_str(), "replan" | "launch_root" | "evaluate")
                 && matches!(
@@ -819,7 +677,13 @@ pub fn runaway_guard(
     if limit == 0 || streak < limit {
         return (proposal, None);
     }
-    let key = format!("no_progress:{epoch}");
+    let answered: std::collections::BTreeSet<&str> = snapshot
+        .decisions
+        .iter()
+        .filter(|d| is_answer(d))
+        .filter_map(|d| d.root_key.as_deref())
+        .collect();
+    let key = format!("{prefix}{}", answered.len());
     let mut p = proposal;
     p.explanation.rule_id = "pc/guard/no-progress".into();
     p.explanation.signals.truncate(14);
@@ -1026,17 +890,6 @@ pub fn to_decision(
                 WaitPhase::Achieved => ControllerPhase::Achieved,
             };
             d.next_wake_after_secs = (*next_wake_after_secs > 0).then_some(*next_wake_after_secs);
-        }
-        ProjectAction::MarkMilestone {
-            outcome_id,
-            evidence_refs,
-        } => {
-            // 第 3 フェーズ I2: 効果の時に根拠を確かめ直して記録する。続きはすぐ評価し直す。
-            d.effect = ProjectEffect::RecordOutcome {
-                outcome_id: outcome_id.clone(),
-                evidence_refs: evidence_refs.clone(),
-            };
-            d.next_wake_after_secs = Some(1);
         }
         ProjectAction::Replan {
             reason_code,

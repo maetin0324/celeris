@@ -451,7 +451,7 @@ fn project_controller_checkpoint_snapshot_without_strategy_roots_unchanged() {
 }
 
 /// 不変条件（D5.2）: 写していない評価がある間も、計画を進めない guard の行動（act でない rule の `wait(waiting)` と
-/// `escalate`）は通る。起票・CoS 入力（replan）・milestone・到達の記録（`wait(achieved)`）・continue は今までどおり
+/// `escalate`）は通る。起票・CoS 入力（replan）・達成（`wait(achieved)`）・continue は今までどおり
 /// `checkpoint_action_mismatch` で落ちる（off_track・unknown の評価から計画は進まない）。
 /// 既存の `..._act_must_map_unmapped` は act の rule の行動だけを見るので、guard の wait・escalate が落ちることを検出しない。
 #[test]
@@ -515,15 +515,6 @@ fn project_controller_checkpoint_guard_while_unmapped_holds_pass_and_progress_fa
     let progress = [
         launch(&s, &["A"]),
         act(&s, replan, "pc/root-failed", None),
-        act(
-            &s,
-            ProjectAction::MarkMilestone {
-                outcome_id: "o1".into(),
-                evidence_refs: vec!["task:R".into()],
-            },
-            "pc/milestone",
-            None,
-        ),
         act(&s, wait(WaitPhase::Achieved), "pc/achieved", None),
         act(
             &s,

@@ -20,7 +20,6 @@ use task_core::project_proposal::{
     RootSpec, SnapshotController, SnapshotCriterion, SnapshotDecision, SnapshotLimits,
     SnapshotProject, SnapshotRoot, SnapshotWait, SnapshotWake, parse_outcomes,
 };
-use task_core::project_wake::ControllerMode;
 use task_core::store::{IdempotencyClaim, SqliteStore};
 use task_core::{Check, Event, ProjectId, Status, Task, TaskId};
 use time::OffsetDateTime;
@@ -557,7 +556,6 @@ pub fn build(
                 .collect();
         }
     }
-    let mode = ControllerMode::parse(&ctx.controller.mode).unwrap_or(ControllerMode::Enabled);
     let mut snapshot = ProjectSnapshot {
         now: ctx.now.format(&Rfc3339).unwrap_or_default(),
         truncated: false,
@@ -593,23 +591,11 @@ pub fn build(
         snapshot.roots.remove(i);
         snapshot.truncated = true;
     }
-    snapshot.recorded_outcome_ids = recorded_outcome_times(store, mode, &snapshot)
+    snapshot.recorded_outcome_ids = recorded_outcome_times(store, &snapshot)
         .map_err(OpsError::Validation)?
         .into_keys()
         .collect();
     Ok(snapshot)
-}
-
-/// 到達の記録を探す判断の件数の上限（`mark_milestone` は Outcome ごとに 1 回なので十分に大きい）。
-const RECORDED_SCAN: usize = 100_000;
-
-/// 効果 `{"kind":"record_outcome","outcome_id":…}`（`task_dispatch::ProjectEffect::RecordOutcome`）の id。
-fn record_outcome_id(effect_json: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(effect_json).ok()?;
-    if v.get("kind")?.as_str()? != "record_outcome" {
-        return None;
-    }
-    Some(v.get("outcome_id")?.as_str()?.to_owned())
 }
 
 /// 第 3 フェーズ I1・I2: 到達を記録済みの Outcome ごとの到達の時刻（RFC 3339。R1 の入力。ADR 2026-11-27-r1-stall-shadow）。
@@ -618,15 +604,12 @@ fn record_outcome_id(effect_json: &str) -> Option<String> {
 /// - approved の Roadmap がある案件: 最後の状態が `reached` で、その evidence 自体が今の条件を満たす root
 ///   （[`pp::root_delivers`]。人の記録の根拠の検査 `crate::roadmap::check_status` と同じ）を指す。時刻はその Outcome の
 ///   最後の状態の記録（`project_roadmap_outcome_events` の `kind = 'status'`）の `created_at`。
-/// - Roadmap の無い案件: 今の依頼文の版（`request_sha256`）での `mark_milestone` の判断で、効果が `applied`。時刻は判断の
-///   `created_at`。
-/// - `shadow`・`dry_run` は効果を書かない（`suppressed`）ので、その mode では `suppressed` の `mark_milestone` も
-///   記録に数える（enabled なら何が起きるかの写し。enabled の判定には効かない）。
+/// - Roadmap の無い案件: 人が到達を記録する API が無いので、記録は無い（controller は到達を記録しない。
+///   ADR 2026-12-06-goal-loop-controller-holder D6）。過去の `mark_milestone` の判断の行は数えない（行は消さない）。
 ///
 /// 同じ Outcome に複数あれば早い方。時刻の無い記録は空文字列（読み手は時刻を読めないとして扱う）。
 pub fn recorded_outcome_times(
     store: &SqliteStore,
-    mode: ControllerMode,
     snapshot: &ProjectSnapshot,
 ) -> Result<BTreeMap<String, String>, String> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();
@@ -673,22 +656,6 @@ pub fn recorded_outcome_times(
                     .unwrap_or_default();
                 put(id, at);
             }
-        }
-    }
-    let rows = store
-        .project_controller_decisions(&snapshot.project.id, None, RECORDED_SCAN)
-        .map_err(|e| e.to_string())?;
-    for row in &rows {
-        let counted = match row.effect_state.as_str() {
-            "applied" => snapshot.roadmap.is_none(),
-            "suppressed" => mode != ControllerMode::Enabled,
-            _ => false,
-        };
-        if !counted || row.request_sha256 != snapshot.project.request_sha256 {
-            continue;
-        }
-        if let Some(id) = record_outcome_id(&row.effect_json) {
-            put(id, row.created_at.clone());
         }
     }
     Ok(out)
@@ -1577,18 +1544,18 @@ mod checkpoint_tests {
                 &[("D2", "none", mapping), ("D1", "applied", &evaluate)],
             );
             assert!(after[0].unmapped.is_empty(), "{:?}", mapping.action);
-            // 既存の規則に戻る: milestone の提案は checkpoint_action_mismatch で落ちない。
+            // 既存の規則に戻る: 計画を進める提案（continue。写していない間は落ちる）は checkpoint_action_mismatch で落ちない。
             let mut snapshot = snapshot_with(after);
             snapshot.roots = vec![root.clone()];
-            let milestone = proposal(
-                ProjectAction::MarkMilestone {
-                    outcome_id: "o1".into(),
-                    evidence_refs: vec![format!("task:{}", root.id)],
+            let progress = proposal(
+                ProjectAction::Continue {
+                    watch_root_ids: vec![root.id.clone()],
+                    next_wake_after_secs: 60,
                 },
-                "pc/milestone",
+                "pc/root-in-flight",
                 None,
             );
-            let codes: Vec<String> = pp::validate(&snapshot, &milestone)
+            let codes: Vec<String> = pp::validate(&snapshot, &progress)
                 .err()
                 .unwrap_or_default()
                 .into_iter()

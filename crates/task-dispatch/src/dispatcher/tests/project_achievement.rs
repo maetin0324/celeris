@@ -2,8 +2,12 @@
 //! Rust の検証（接頭辞 `project_achievement_`）。
 //!
 //! TS の代わりに fake の script（`project_cos` の `FakeTs`）を置き、**TS は嘘をつく**（`gap` を偽って全 Outcome を
-//! 到達と申告し、`wait(achieved)` を返す）。それでも Rust が snapshot と到達の記録から数え直し、根拠の無い達成を
+//! 到達と申告し、`wait(achieved)` を返す）。それでも Rust が snapshot と人の到達の記録から数え直し、根拠の無い達成を
 //! 拒否することを確かめる（K1〜K11）。LLM は 0、時計は注入する。
+//!
+//! 到達の記録は人だけが書く（ADR 2026-12-06-goal-loop-controller-holder D6）。試験は人の API
+//! （`POST …/roadmap/outcomes/{oid}/status`）と同じ `check_status` → `record_status_tx`（＋ human_epoch）で記録する
+//! （[`Case::human_record`]）。controller の `mark_milestone` は撤去したので、TS が出しても検証で落ちる。
 
 use super::*;
 use task_core::Criterion;
@@ -18,10 +22,7 @@ mod project_revocation;
 
 /// 試験の中だけで使う名前（`crate::project_decider_ts` の公開物）。
 mod task_dispatch_achievement {
-    pub(super) use crate::project_decider_ts::{
-        ACHIEVED_UNVERIFIED_RULE, MILESTONE_RECORDED_RULE, OutcomeRecord, outcome_in_place,
-        record_outcome,
-    };
+    pub(super) use crate::project_decider_ts::ACHIEVED_UNVERIFIED_RULE;
 }
 
 fn acc(id: &str) -> String {
@@ -39,29 +40,8 @@ fn request(ids: &[&str]) -> String {
     )
 }
 
-/// 嘘をつく TS: 根拠のある未記録の Outcome があれば `mark_milestone`、無ければ `gap` を偽って `wait(achieved)`。
+/// 嘘をつく TS: 常に `gap` を偽って `wait(achieved)`（到達を記録する行動は無い。D6）。
 fn lying_ts(s: &ProjectSnapshot) -> Value {
-    for o in &s.outcomes {
-        let marked = s.decisions.iter().any(|d| {
-            d.kind == "mark_milestone"
-                && d.effect_state != "failed"
-                && d.outcome_id.as_deref() == Some(o.id.as_str())
-        });
-        if marked {
-            continue;
-        }
-        if let Some(r) = s
-            .roots
-            .iter()
-            .find(|r| task_core::project_proposal::root_satisfies(r, o))
-        {
-            return forged(
-                s,
-                json!({"kind": "mark_milestone", "outcome_id": o.id, "evidence_refs": [format!("task:{}", r.id)]}),
-                "pc/milestone-reached",
-            );
-        }
-    }
     achieved(s)
 }
 
@@ -207,19 +187,58 @@ impl Case {
         );
     }
 
-    /// 十分に評価させる（mark → 記録 → 次の評価、の連鎖を流す）。
+    /// 十分に評価させる（人の記録 → 次の評価、の連鎖を流す）。
     fn settle(&mut self) {
         for _ in 0..8 {
             self.wake();
         }
     }
 
-    /// 到達の記録の効果（`RecordOutcome`）が applied の判断の数。
-    fn records_applied(&self) -> usize {
+    /// 人の到達の記録（`POST …/roadmap/outcomes/{oid}/status` の handler と同じ: `check_status` で根拠の root を確かめ、
+    /// 同じ tx で `record_status_tx` と human_epoch の前進）。根拠が `root_delivers` を満たさなければ `Invalid` で書かない。
+    fn human_record(
+        &self,
+        outcome: &str,
+        root: &Task,
+    ) -> Result<i64, task_core::store::RoadmapWriteError> {
+        let pid = self.pid();
+        let now = self.env.now();
+        let input = task_ops::roadmap::OutcomeStatusInput {
+            status: OutcomeStatus::Reached,
+            evidence_refs: vec![format!("task:{}", root.id)],
+            reason: "人が到達を確かめた".into(),
+        };
+        let checked =
+            task_ops::roadmap::check_status(&self.store, self.p.id, outcome, &input, now)?;
+        self.store.write_tx(|tx| {
+            let id = task_ops::roadmap::record_status_tx(
+                tx,
+                &pid,
+                outcome,
+                &checked,
+                "human:test",
+                now,
+            )?;
+            SqliteStore::project_controller_human_bump_tx(tx, &pid, now, 0)?;
+            Ok(id)
+        })
+    }
+
+    /// 人の到達の記録が根拠の検査で拒否された理由の code。
+    fn human_record_refused(&self, outcome: &str, root: &Task) -> String {
+        match self.human_record(outcome, root) {
+            Err(task_core::store::RoadmapWriteError::Invalid(inv)) => inv.code.to_string(),
+            other => panic!("expected a refused record, got {other:?}"),
+        }
+    }
+
+    /// controller の判断の行のうち、到達を記録する効果を持つものの数（撤去したので常に 0。D6）。
+    fn controller_records(&self) -> usize {
         self.decisions()
             .iter()
             .filter(|d| {
-                d.effect_state == EffectState::Applied && d.effect_json.contains("record_outcome")
+                d.effect_json.contains("record_outcome")
+                    || d.proposal_json.contains("\"mark_milestone\"")
             })
             .count()
     }
@@ -287,6 +306,13 @@ fn lying_case(ids: &[&str]) -> Case {
     c
 }
 
+/// 承認済みの Roadmap（Outcome は依頼文の block と同じ）を持つ嘘の案件。人の到達の記録は Roadmap の Outcome にだけ書ける。
+fn roadmap_case(ids: &[&str]) -> Case {
+    let c = lying_case(ids);
+    c.approve_roadmap(ids).unwrap();
+    c
+}
+
 fn assert_unverified(c: &Case, ids: &str) {
     assert_ne!(c.phase(), ControllerPhase::Achieved);
     let last = c.last();
@@ -298,11 +324,11 @@ fn assert_unverified(c: &Case, ids: &str) {
     );
 }
 
-/// K1・K12: repo 付きの root が review に合格して done でも、`IntegrationMerged` が無ければ達成しない。
-/// 取り込まれたら mark が 1 件記録され、その後に達成する。
+/// K1・K12: repo 付きの root が review に合格して done でも、`IntegrationMerged` が無ければ達成しない。人の到達の
+/// 記録も根拠の検査（`root_delivers`）で拒否される。取り込まれた後に人が記録すると達成する。
 #[test]
 fn project_achievement_unintegrated_root_is_not_achieved() {
-    let mut c = lying_case(&["o1"]);
+    let mut c = roadmap_case(&["o1"]);
     let r = c.root(c.p.id, "o1", true);
     c.review_done(&r, true);
     c.event(
@@ -315,10 +341,19 @@ fn project_achievement_unintegrated_root_is_not_achieved() {
     );
     c.settle();
     assert_unverified(&c, "o1");
-    assert_eq!(c.records_applied(), 0);
+    assert_eq!(
+        c.human_record_refused("o1", &r),
+        "roadmap_evidence_unverified"
+    );
+    assert_eq!(c.roadmap_reached("o1"), 0);
     c.merged(&r);
     c.settle();
-    assert_eq!(c.records_applied(), 1);
+    // 根拠がそろっても、人が記録するまで達成しない（controller は記録しない。D6）。
+    assert_unverified(&c, "o1");
+    c.human_record("o1", &r).unwrap();
+    c.settle();
+    assert_eq!(c.roadmap_reached("o1"), 1);
+    assert_eq!(c.controller_records(), 0);
     assert_eq!(c.phase(), ControllerPhase::Achieved);
 }
 
@@ -331,24 +366,26 @@ fn project_achievement_forged_gap_without_root_is_refused() {
     assert_eq!(c.roots(), 0);
 }
 
-/// K3: reviewer は合格でも command の検査が落ちた root は根拠にならない（done でも合格に数えない）。
+/// K3: reviewer は合格でも command の検査が落ちた root は根拠にならない（done でも合格に数えない）。人の記録も拒否する。
 #[test]
 fn project_achievement_command_check_fail_is_not_reached() {
-    let mut c = lying_case(&["o1"]);
+    let mut c = roadmap_case(&["o1"]);
     let r = c.root(c.p.id, "o1", false);
     c.review_done(&r, false);
     c.deliver(&r);
     c.settle();
     assert_unverified(&c, "o1");
-    assert_eq!(c.records_applied(), 0);
+    assert_eq!(
+        c.human_record_refused("o1", &r),
+        "roadmap_evidence_unverified"
+    );
+    assert_eq!(c.roadmap_reached("o1"), 0);
 }
 
-/// K4: 違う案件の root を根拠に指す mark は検証で落ち、状態を書かない。Roadmap の案件で効果を直接呼んでも
-/// `roadmap_evidence_unknown` で拒否する。
+/// K4: 違う案件の root を根拠に指す人の記録は `roadmap_evidence_unknown` で拒否し、状態を書かない。
 #[test]
 fn project_achievement_other_project_root_is_refused() {
-    let mut c = lying_case(&["o1"]);
-    c.approve_roadmap(&["o1"]).unwrap();
+    let mut c = roadmap_case(&["o1"]);
     // 別の案件（同じ DB）の root を作る。
     let foreign_project = pc_project(&c.store, None);
     let foreign = c.root(foreign_project.id, "o1", false);
@@ -356,60 +393,53 @@ fn project_achievement_other_project_root_is_refused() {
     c.deliver(&foreign);
     c.settle();
     assert_ne!(c.phase(), ControllerPhase::Achieved);
-    assert_eq!(c.roadmap_reached("o1"), 0);
-    // TS の検証を通らない経路（効果の DTO を直接）でも Rust が拒否する。
-    let mut d = c.last();
-    d.id = "forged-decision".into();
-    let got = record_outcome(
-        &c.store,
-        &d,
-        "o1",
-        &[format!("task:{}", foreign.id)],
-        c.env.now(),
-    )
-    .unwrap();
     assert_eq!(
-        got,
-        OutcomeRecord::Refused("refused:roadmap_evidence_unknown".into())
+        c.human_record_refused("o1", &foreign),
+        "roadmap_evidence_unknown"
     );
     assert_eq!(c.roadmap_reached("o1"), 0);
 }
 
-/// K5: Outcome 3 件のうち 2 件だけ到達なら waiting（未達の id を残す）。
+/// K5: Outcome 3 件のうち 2 件だけ人が記録したら waiting（未達の id を残す）。
 #[test]
 fn project_achievement_partial_outcomes_wait() {
-    let mut c = lying_case(&["o1", "o2", "o3"]);
+    let mut c = roadmap_case(&["o1", "o2", "o3"]);
     for o in ["o1", "o2"] {
         let r = c.root(c.p.id, o, false);
         c.review_done(&r, true);
         c.deliver(&r);
+        c.human_record(o, &r).unwrap();
     }
     c.settle();
-    assert_eq!(c.records_applied(), 2);
     assert_unverified(&c, "o3");
 }
 
-/// K6: 全 Outcome が I3 を満たせば、mark ごとに到達が 1 件ずつ記録され、最後に達成する（Roadmap の案件）。
-/// K41: repo の無い調査の root は成果物（`ArtifactProduced`）で根拠になる。成果物が無ければ到達しない。
+/// K6: 全 Outcome が I3 を満たし、人が Outcome ごとに 1 件ずつ記録すると達成する（Roadmap の案件）。
+/// K41: repo の無い調査の root は成果物（`ArtifactProduced`）で根拠になる。成果物が無ければ人の記録も拒否する。
 #[test]
 fn project_achievement_all_outcomes_reached_roadmap() {
-    let mut c = lying_case(&["o1", "o2"]);
-    c.approve_roadmap(&["o1", "o2"]).unwrap();
+    let mut c = roadmap_case(&["o1", "o2"]);
     let r1 = c.root(c.p.id, "o1", false);
     c.review_done(&r1, true);
     c.deliver(&r1);
     let r2 = c.root(c.p.id, "o2", false);
     c.review_done(&r2, true);
+    c.human_record("o1", &r1).unwrap();
+    // r2 は成果物が無い（K41 の陰性）: o2 は記録できない。
+    assert_eq!(
+        c.human_record_refused("o2", &r2),
+        "roadmap_evidence_unverified"
+    );
     c.settle();
-    // r2 は成果物が無い（K41 の陰性）: o2 は到達しない。
     assert_eq!(c.roadmap_reached("o1"), 1);
     assert_eq!(c.roadmap_reached("o2"), 0);
     assert_unverified(&c, "o2");
     c.deliver(&r2);
+    c.human_record("o2", &r2).unwrap();
     c.settle();
     assert_eq!(c.roadmap_reached("o1"), 1);
     assert_eq!(c.roadmap_reached("o2"), 1);
-    assert_eq!(c.records_applied(), 2);
+    assert_eq!(c.controller_records(), 0);
     assert_eq!(c.phase(), ControllerPhase::Achieved);
     let view = task_ops::roadmap::view(&c.store, c.p.id, None)
         .unwrap()
@@ -421,9 +451,10 @@ fn project_achievement_all_outcomes_reached_roadmap() {
     );
 }
 
-/// K6（Roadmap の無い案件）: 適用済みの mark の判断の行が到達の正本。
+/// K6（Roadmap の無い案件）: 人が到達を記録する API は Roadmap の Outcome にしか無く、controller は記録しない（D6）。
+/// 根拠の root が全部そろっても、依頼文の block の Outcome は未達のまま（達成しない）。
 #[test]
-fn project_achievement_all_outcomes_reached_request_block() {
+fn project_achievement_request_block_is_never_achieved() {
     let mut c = lying_case(&["o1", "o2"]);
     for o in ["o1", "o2"] {
         let r = c.root(c.p.id, o, false);
@@ -431,50 +462,46 @@ fn project_achievement_all_outcomes_reached_request_block() {
         c.deliver(&r);
     }
     c.settle();
-    assert_eq!(c.records_applied(), 2);
-    assert_eq!(c.phase(), ControllerPhase::Achieved);
+    assert_unverified(&c, "o1,o2");
+    assert_eq!(c.controller_records(), 0);
+    assert!(c.snapshot().recorded_outcome_ids.is_empty());
 }
 
 /// K7: 達成の後に人が approved の版を差し替えて Outcome を 1 件足すと、人の変更の wake で waiting に戻る。
 /// 前の Outcome の到達の記録は 1 件のまま。
 #[test]
 fn project_achievement_roadmap_version_swap_reopens() {
-    let mut c = lying_case(&["o1"]);
-    c.approve_roadmap(&["o1"]).unwrap();
+    let mut c = roadmap_case(&["o1"]);
     let r = c.root(c.p.id, "o1", false);
     c.review_done(&r, true);
     c.deliver(&r);
+    c.human_record("o1", &r).unwrap();
     c.settle();
     assert_eq!(c.phase(), ControllerPhase::Achieved);
     c.approve_roadmap(&["o1", "o2"]).unwrap();
     c.settle();
     assert_unverified(&c, "o2");
     assert_eq!(c.roadmap_reached("o1"), 1);
-    assert_eq!(c.records_applied(), 1);
 }
 
-/// K8: 同じ `IntegrationMerged`・`ReviewerPassed` が重複して届き、TS が同じ mark を繰り返しても、到達の記録は 1 件。
+/// K8: 同じ `IntegrationMerged`・`ReviewerPassed` が重複して届き、TS が撤去した `mark_milestone` を繰り返しても、
+/// 提案は検証で落ち（未知の kind）、controller は Roadmap に書かない。到達の記録は人の 1 件だけ。
 #[test]
 fn project_achievement_duplicate_events_record_once() {
-    // 毎回同じ mark を返す TS（`decided` を見ない）。
-    let mut c = case(Some(ControllerMode::Enabled), |s| {
-        match s.roots.iter().find(|r| {
-            s.outcomes
-                .iter()
-                .any(|o| task_core::project_proposal::root_satisfies(r, o))
-        }) {
-            Some(r) => forged(
-                s,
-                json!({"kind": "mark_milestone", "outcome_id": "o1", "evidence_refs": [format!("task:{}", r.id)]}),
-                "pc/milestone-reached",
-            ),
-            None => achieved(s),
-        }
+    // 毎回 `mark_milestone`（撤去した kind）を返す TS（旧い bundle を模す）。
+    let mut c = case(Some(ControllerMode::Enabled), |s| match s.roots.first() {
+        Some(r) => forged(
+            s,
+            json!({"kind": "mark_milestone", "outcome_id": "o1", "evidence_refs": [format!("task:{}", r.id)]}),
+            "pc/milestone-reached",
+        ),
+        None => achieved(s),
     });
     c.set_request(&["o1"]);
     c.approve_roadmap(&["o1"]).unwrap();
     let r = c.root(c.p.id, "o1", true);
     c.review_done(&r, true);
+    let mut human = false;
     for _ in 0..3 {
         c.merged(&r);
         c.event(
@@ -488,22 +515,30 @@ fn project_achievement_duplicate_events_record_once() {
             },
         );
         c.settle();
+        if !human {
+            assert_eq!(c.roadmap_reached("o1"), 0, "the controller never records");
+            c.human_record("o1", &r).unwrap();
+            human = true;
+        }
     }
     assert_eq!(c.roadmap_reached("o1"), 1);
-    assert_eq!(c.records_applied(), 1);
-    assert!(
-        c.decisions()
-            .iter()
-            .filter(|d| d.validation == MILESTONE_RECORDED_RULE)
-            .count()
-            >= 2
-    );
+    let marks: Vec<_> = c
+        .decisions()
+        .into_iter()
+        .filter(|d| d.proposal_json.contains("\"mark_milestone\""))
+        .collect();
+    assert!(marks.len() >= 2, "{:?}", c.validations());
+    for d in &marks {
+        assert!(d.validation.starts_with("pc/invalid:"), "{}", d.validation);
+        assert_eq!(d.effect_state, EffectState::None);
+    }
+    assert_ne!(c.phase(), ControllerPhase::Achieved);
 }
 
-/// K9（dispatcher まで）: done の root を reopen し 2 回目の review が落ちたら、前の合格を根拠に使わない。
+/// K9（dispatcher まで）: done の root を reopen し 2 回目の review が落ちたら、前の合格を根拠に使わない（人の記録も拒否する）。
 #[test]
 fn project_achievement_reopened_root_is_not_evidence() {
-    let mut c = lying_case(&["o1"]);
+    let mut c = roadmap_case(&["o1"]);
     let r = c.root(c.p.id, "o1", false);
     c.deliver(&r);
     c.review_done(&r, true);
@@ -512,15 +547,18 @@ fn project_achievement_reopened_root_is_not_evidence() {
     c.set_status(&r, Status::Failed, "review_fail");
     c.settle();
     assert_unverified(&c, "o1");
-    assert_eq!(c.records_applied(), 0);
+    assert_eq!(
+        c.human_record_refused("o1", &r),
+        "roadmap_evidence_unverified"
+    );
+    assert_eq!(c.roadmap_reached("o1"), 0);
 }
 
-/// K10: 同じ版を土台にした 2 つの承認は CAS で 1 つだけ通る。承認（人の操作）の前の判断の効果は、書き込みの tx の
-/// 門で止まり状態を書かない。
+/// K10: 同じ版を土台にした 2 つの承認は CAS で 1 つだけ通る。controller の判断はその間も Roadmap に書かない
+/// （到達を記録する効果は撤去した。D6）。
 #[test]
 fn project_achievement_concurrent_approval_cas() {
-    let mut c = lying_case(&["o1"]);
-    c.approve_roadmap(&["o1"]).unwrap();
+    let mut c = roadmap_case(&["o1"]);
     let pid = c.pid();
     let now = c.env.now();
     let base = c.store.roadmap_approved(&pid).unwrap().map(|v| v.version);
@@ -547,58 +585,27 @@ fn project_achievement_concurrent_approval_cas() {
     let r = c.root(c.p.id, "o1", false);
     c.review_done(&r, true);
     c.deliver(&r);
-    // controller の判断（mark）を記録だけ作る: 1 回評価して、その判断を取り出す。
     c.wake();
-    let mark = c
-        .decisions()
-        .into_iter()
-        .find(|d| d.effect_json.contains("record_outcome"))
-        .unwrap();
     assert!(c.decide_roadmap(a).is_ok());
     assert!(matches!(
         c.decide_roadmap(b),
         Err(task_core::store::RoadmapWriteError::Stale { .. })
     ));
-    // 承認で human_epoch が進んだ後に古い判断の効果をもう一度当てても書かない（門は同じ tx で閉じている）。
-    let before = c.roadmap_reached("o1");
-    let mut stale = mark.clone();
-    stale.id = "stale-decision".into();
-    let got = record_outcome(&c.store, &stale, "o1", &[format!("task:{}", r.id)], now).unwrap();
-    assert_eq!(got, OutcomeRecord::GateClosed);
-    assert_eq!(c.roadmap_reached("o1"), before);
-    assert!(before <= 1);
+    c.settle();
+    assert_eq!(c.roadmap_reached("o1"), 0);
+    assert_eq!(c.controller_records(), 0);
+    assert_ne!(c.phase(), ControllerPhase::Achieved);
 }
 
-/// K11: 効果の途中（記録の後、判断を applied にする前）で daemon が止まって同じ判断を当て直しても、記録は 1 件。
-/// 再起動の後は `outcome_in_place` が記録を見つけて applied にする。
+/// K11: 人の記録の後に daemon を作り直して（別の owner）評価を続けても、到達の記録は 1 件のまま達成する。
 #[test]
 fn project_achievement_restart_records_once() {
-    let mut c = lying_case(&["o1"]);
-    c.approve_roadmap(&["o1"]).unwrap();
+    let mut c = roadmap_case(&["o1"]);
     let r = c.root(c.p.id, "o1", false);
     c.review_done(&r, true);
     c.deliver(&r);
-    // 判断だけを作る（効果を当てる前の状態を模すため、記録の後に判断の行を pending のまま読む）。
     c.wake();
-    let mark = c
-        .decisions()
-        .into_iter()
-        .find(|d| d.effect_json.contains("record_outcome"))
-        .unwrap();
-    let evidence = [format!("task:{}", r.id)];
-    let first = record_outcome(&c.store, &mark, "o1", &evidence, c.env.now()).unwrap();
-    let again = record_outcome(&c.store, &mark, "o1", &evidence, c.env.now()).unwrap();
-    assert!(matches!(first, OutcomeRecord::Recorded(_)));
-    assert_eq!(
-        again, first,
-        "reapplication returns the same persisted event reference"
-    );
-    assert_eq!(c.roadmap_reached("o1"), 1);
-    assert!(
-        outcome_in_place(&c.store, &c.pid(), &mark.id)
-            .unwrap()
-            .is_some()
-    );
+    c.human_record("o1", &r).unwrap();
     // daemon を作り直して（別の owner）評価を続けても増えない。
     let decider = crate::project_decider_ts::TsProjectDecider::with_fixed_script(
         crate::project_decider_ts::DeciderLimits::default(),
@@ -615,6 +622,7 @@ fn project_achievement_restart_records_once() {
     );
     c.settle();
     assert_eq!(c.roadmap_reached("o1"), 1);
+    assert_eq!(c.controller_records(), 0);
     assert_eq!(c.phase(), ControllerPhase::Achieved);
 }
 
@@ -627,7 +635,7 @@ enum Interrupt {
     IntegrationReopened,
 }
 
-/// 到達の記録（mark の効果）が applied になった後の最初の `BeforeCommit`（= `wait(achieved)` の判断の後・tx1 の前）で、
+/// 人の到達の記録がある間の最初の `BeforeCommit`（= `wait(achieved)` の判断の後・tx1 の前）で、
 /// 根拠の root に `what` を 1 回だけ起こす。8 回評価させ、tick ごとの `stale` を集めて返す。
 fn race_achieved(c: &mut Case, r: &Task, what: Interrupt) -> Vec<String> {
     let fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -643,13 +651,10 @@ fn race_achieved(c: &mut Case, r: &Task, what: Interrupt) -> Vec<String> {
                 return;
             }
             let recorded = store
-                .project_controller_decisions(&pid, None, 100)
+                .roadmap_outcome_events(&pid)
                 .unwrap()
                 .iter()
-                .any(|d| {
-                    d.effect_state == EffectState::Applied
-                        && d.effect_json.contains("record_outcome")
-                });
+                .any(|e| e.kind == "status" && e.status == Some(OutcomeStatus::Reached));
             if !recorded {
                 return;
             }
@@ -716,25 +721,27 @@ fn achieved_decisions(c: &Case) -> usize {
 /// event の位置を照合して `Stale(Evidence)` にし、達成を書かない。次の評価は reopen を見て waiting にする。
 #[test]
 fn project_achievement_reopen_between_decide_and_commit_is_stale() {
-    let mut c = lying_case(&["o1"]);
+    let mut c = roadmap_case(&["o1"]);
     let r = c.root(c.p.id, "o1", false);
     c.review_done(&r, true);
     c.deliver(&r);
+    c.human_record("o1", &r).unwrap();
     let stale = race_achieved(&mut c, &r, Interrupt::Reopen);
     assert!(stale.contains(&"rejected:stale_evidence".to_string()));
     assert_eq!(achieved_decisions(&c), 0);
     assert_unverified(&c, "o1");
-    assert_eq!(c.records_applied(), 1);
+    assert_eq!(c.roadmap_reached("o1"), 1);
 }
 
 /// K9（競合・取り込み）: 同じ窓で `IntegrationReopened` が来ても達成を書かない。取り込み直したら達成し、
 /// 到達の記録は 1 件のまま。
 #[test]
 fn project_achievement_integration_reopened_between_decide_and_commit_is_stale() {
-    let mut c = lying_case(&["o1"]);
+    let mut c = roadmap_case(&["o1"]);
     let r = c.root(c.p.id, "o1", true);
     c.review_done(&r, true);
     c.merged(&r);
+    c.human_record("o1", &r).unwrap();
     let stale = race_achieved(&mut c, &r, Interrupt::IntegrationReopened);
     assert!(stale.contains(&"rejected:stale_evidence".to_string()));
     assert_eq!(achieved_decisions(&c), 0);
@@ -743,7 +750,7 @@ fn project_achievement_integration_reopened_between_decide_and_commit_is_stale()
     c.settle();
     assert_eq!(c.phase(), ControllerPhase::Achieved);
     assert_eq!(achieved_decisions(&c), 1);
-    assert_eq!(c.records_applied(), 1);
+    assert_eq!(c.roadmap_reached("o1"), 1);
 }
 
 /// 第 3 フェーズ P2-J: `GET …/controller` の `summary`（`task_ops::project_controller_view::summary`）を読む。
@@ -766,16 +773,17 @@ fn summary_of(c: &Case) -> task_core::project_wake::ProjectControllerSummary {
     .unwrap()
 }
 
-/// P2-J: 一部の Outcome だけ根拠と記録がそろった案件では、summary が達成（o1・o2）と未達（o3）を分け、
+/// P2-J: 一部の Outcome だけ根拠と人の記録がそろった案件では、summary が達成（o1・o2）と未達（o3）を分け、
 /// 待機の理由に判定と同じ規則（`pc/achieved-unverified:o3`）と未達の id を出す。trace は最後の判断の写し。
 #[test]
 fn project_controller_summary_shows_reached_unreached_and_wait_reason() {
-    let mut c = lying_case(&["o1", "o2", "o3"]);
+    let mut c = roadmap_case(&["o1", "o2", "o3"]);
     let mut roots = Vec::new();
     for o in ["o1", "o2"] {
         let r = c.root(c.p.id, o, false);
         c.review_done(&r, true);
         c.deliver(&r);
+        c.human_record(o, &r).unwrap();
         roots.push(r.id.to_string());
     }
     c.settle();
@@ -786,7 +794,7 @@ fn project_controller_summary_shows_reached_unreached_and_wait_reason() {
         let o = by_id(id);
         assert!(o.reached && o.recorded, "{o:?}");
         assert_eq!(o.evidence_root_ids, vec![roots[i].clone()]);
-        assert_eq!(o.source, "request_block");
+        assert_eq!(o.source, "roadmap");
     }
     let o3 = by_id("o3");
     assert!(!o3.reached && !o3.recorded && o3.evidence_root_ids.is_empty());
@@ -820,11 +828,12 @@ fn project_controller_summary_shows_reached_unreached_and_wait_reason() {
 /// P2-J: 全 Outcome が達成した案件（phase `achieved`）では、全件 `reached` で待機の理由は無い。
 #[test]
 fn project_controller_summary_all_reached_has_no_wait_reason() {
-    let mut c = lying_case(&["o1", "o2"]);
+    let mut c = roadmap_case(&["o1", "o2"]);
     for o in ["o1", "o2"] {
         let r = c.root(c.p.id, o, false);
         c.review_done(&r, true);
         c.deliver(&r);
+        c.human_record(o, &r).unwrap();
     }
     c.settle();
     assert_eq!(c.phase(), ControllerPhase::Achieved);

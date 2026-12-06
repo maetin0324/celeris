@@ -100,13 +100,6 @@ pub enum ProjectEffect {
         category: String,
         summary: String,
     },
-    /// 第 3 フェーズ I2（付記 P0-B）: `mark_milestone` の到達の記録。効果の時に Rust が根拠を確かめ直し
-    /// （`project_decider_ts::record_outcome`）、approved の Roadmap があれば同じ tx で門を読み `reached` を書く。
-    /// Roadmap の無い案件は、適用済みの判断の行（`effect_ref` = 根拠の root）が到達の正本。
-    RecordOutcome {
-        outcome_id: String,
-        evidence_refs: Vec<String>,
-    },
     /// ADR 2026-11-22-parent-checkpoint-evaluator D2.3: strategy root の親の途中評価の要求。効果は何も書かず
     /// `applied`（`effect_ref` = root）にする。評価の run は dispatcher の段が実行中の判断から起こす。
     RequestEvaluation {

@@ -53,7 +53,9 @@ updated: 2026-12-06
 - `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_driver.py` → exit 0（`OK`）。
 - `bash scripts/dev/test-affected.sh --list` → exit 0（celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch と
   `ts-verify: test-ts-verify`。`test-affected.sh` 自身の変更が引き金）。
-- test-affected・clippy・fmt の結果は下の「検査」に書く。
+- `bash scripts/dev/test-affected.sh` → exit 0（1002 秒。long-horizon-pilot の 5 試験 OK と `test-git-seed: OK`、`test-ts-verify: 20 passed`、
+  `4142 tests run: 4142 passed, 11 skipped`、`script bundle SKIP: 0 件`）。
+- `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` は Rust の変更が無く、run の壁時計の残りが無いため実行していない。
 
 ## (b) を残す理由
 - 事項: 行の無い案件（projects の行が無い project_id）を指す task の見送りは `crates/task-dispatch/src/prompt_ancestors.rs` の

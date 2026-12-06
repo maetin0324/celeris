@@ -531,9 +531,6 @@ pub struct SnapshotDecision {
     pub root_key: Option<String>,
     /// replan の `reason_code`（同じ版での繰り返しを避けるのに使う）。
     pub reason_code: Option<String>,
-    /// Outcome を名指す判断の `outcome_id`。今の action はどれも持たないので常に `None`（D6 で `mark_milestone` を撤去した。
-    /// 過去の `mark_milestone` の行は proposal として読めず、履歴に載らない）。TS の入力の形を変えないために欄は残す。
-    pub outcome_id: Option<String>,
     pub request_sha256: String,
     pub progress_epoch: u64,
     pub at: String,

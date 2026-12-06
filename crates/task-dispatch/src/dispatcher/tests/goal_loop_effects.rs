@@ -19,7 +19,6 @@ fn row(kind: &str, root_key: Option<&str>, epoch: u64) -> SnapshotDecision {
         effect_state: "applied".into(),
         root_key: root_key.map(str::to_owned),
         reason_code: None,
-        outcome_id: None,
         request_sha256: String::new(),
         progress_epoch: epoch,
         at: "2026-12-06T00:00:00Z".into(),

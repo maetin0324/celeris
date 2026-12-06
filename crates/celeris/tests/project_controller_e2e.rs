@@ -251,7 +251,6 @@ impl Harness {
             effect_state: "applied".into(),
             root_key: None,
             reason_code: None,
-            outcome_id: None,
             request_sha256: snapshot.project.request_sha256.clone(),
             progress_epoch: proposal.gap.progress_epoch,
             at: snapshot.now.clone(),
@@ -751,7 +750,11 @@ async fn project_controller_core_s6_review_failed_replans_once() {
     handle.shutdown();
 }
 
-/// s7: 基盤の失敗（worker の再試行不可の失敗）→ `wait`（backoff）、起票 0。
+/// s7: 基盤の失敗（worker の再試行不可の失敗。snapshot の `failure_class` は `infra`）で failed の root → 取消と同じ
+/// `root_failed:<root>` の問いを 1 回（規則 `pc/root-ended`）、聞いた後は人の答えを待つ（`pc/root-ended/waiting`）。
+/// 起票 0、CoS 入力 0。failed は終端で dispatcher は再試行しないので、来ない retry を待たない
+/// （ADR 2026-12-06-goal-loop-controller-holder の付記 R1。旧い期待値の `wait`・1800 秒の backoff を置き換えた）。
+/// 名前は raw を読む `scripts/dev/test-project-controller-e2e.sh` が引くので変えない。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn project_controller_core_s7_infra_failure_waits() {
     let test = "project_controller_core_s7_infra_failure_waits";
@@ -775,8 +778,22 @@ async fn project_controller_core_s7_infra_failure_waits() {
     );
     let (snap, raw, _) = h.step(policy.as_ref()).await;
     assert_eq!(snap.roots[0].failure_class.as_deref(), Some("infra"));
-    assert_eq!(kind(&raw), "wait", "{raw}");
-    assert_eq!(raw["action"]["next_wake_after_secs"], 1800);
+    assert_eq!(kind(&raw), "escalate", "{raw}");
+    assert_eq!(raw["explanation"]["rule_id"], "pc/root-ended", "{raw}");
+    assert_eq!(
+        raw["action"]["question_key"],
+        format!("root_failed:{root1}"),
+        "{raw}"
+    );
+    for _ in 0..2 {
+        let (_, raw, _) = h.step(policy.as_ref()).await;
+        assert_eq!(kind(&raw), "wait", "{raw}");
+        assert_eq!(
+            raw["explanation"]["rule_id"], "pc/root-ended/waiting",
+            "{raw}"
+        );
+    }
+    assert_eq!(h.escalations, 1);
     assert_eq!(h.roots().len(), 1);
     assert_eq!(h.cos_inputs, 0);
     handle.shutdown();

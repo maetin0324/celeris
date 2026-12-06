@@ -139,7 +139,6 @@ function decision(
     effect_state: "applied",
     root_key: null,
     reason_code: null,
-    outcome_id: null,
     request_sha256: "a".repeat(64),
     progress_epoch: 0,
     at: "2026-11-04T00:00:00Z",

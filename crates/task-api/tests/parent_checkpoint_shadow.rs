@@ -300,7 +300,6 @@ impl Shadow {
             effect_state: effect.into(),
             root_key: None,
             reason_code: None,
-            outcome_id: None,
             request_sha256: s.project.request_sha256.clone(),
             progress_epoch: p.gap.progress_epoch,
             at: s.now.clone(),

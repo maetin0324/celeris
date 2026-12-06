@@ -73,7 +73,6 @@ export interface SnapshotDecision {
   effect_state: string;
   root_key: string | null;
   reason_code: string | null;
-  outcome_id: string | null;
   request_sha256: string;
   progress_epoch: number;
   at: string;

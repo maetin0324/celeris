@@ -1,0 +1,89 @@
+---
+title: goal-loop repair-runtime pilot-driver（pilot の driver の auto_integrate を repo の API に替え、pilot の試験の一覧を整える）
+tasks: [01M96297AKJ4B744X1PW46R2Y0]
+status: partial
+updated: 2026-12-06
+---
+# goal-loop repair-runtime pilot-driver（WorkUnit pilot-driver）
+
+完了日: 2026-12-06（受け入れ条件 1 の「test-long-horizon-pilot.sh が通る」は未達。下の「未解決」）
+
+## 結論
+- `scripts/dev/long-horizon-pilot/driver.py` は撤去済みの `PATCH /api/v1/projects/{id}` `{"auto_integrate": true}` を送らなくなった。
+  同じ関数で引いている自動登録の repo の id に、既存の `PATCH /api/v1/repos/{id}` の 1 行で `default_branch`・`kind` と一緒に
+  `"auto_integrate": true` を送る（ADR 2026-11-14-repo-auto-integrate D1・D8。repo の PATCH の `auto_integrate` は
+  `crates/task-api/src/repos.rs` の `plan_patch` が受け、local の git だけの条件は store が検証する）。
+- `scripts/dev/test-long-horizon-pilot.sh` の仮想時刻の段の raw 検査（`pilot.jsonl`）に、到達の記録の要求（`pc/reach-record`）の数の
+  検査を足した。HTTP 422 は出なくなり、stub の段の pilot（`long-horizon-pilot-llm.sh --harness stub`）は最後まで走って facts を書く。
+  ただし stub の段の raw 検査は controller-holder（ADR 2026-12-06-goal-loop-controller-holder D6）の契約との食い違いで落ちる（未解決）。
+- 6 つの試験のうち 5 つ（`test_pilot_drain.py`・`test-stub-reviewer.sh`・`test_pilot_compare.py`・`test_pilot_score.py`・
+  `test_research.py`）を `scripts/dev/test-affected.sh` の long-horizon-pilot の節に足した。`test-pilot-drain.sh` は実 daemon と
+  cargo の build が要るので節に入れない（`test-long-horizon-pilot.sh` の段 4 で走る）。
+
+## 変えた file
+- `scripts/dev/long-horizon-pilot/driver.py`: project の PATCH を削除し、repo の PATCH に `auto_integrate` を足した（path と欄は同じ行）。
+- `scripts/dev/test-long-horizon-pilot.sh`: 仮想時刻の段の raw 検査に `pc/reach-record` の数の検査。
+- `scripts/dev/test-affected.sh`: long-horizon-pilot の節に 5 試験を足し、`test-pilot-drain.sh` を入れない理由を注記に書いた。
+
+## reach_record_asks の期待値の根拠
+raw を作る code は `crates/task-dispatch/src/dispatcher/tests/long_horizon_pilot.rs`。`rules` は判断の行の `rule_id` の列
+（`Pilot::rules`）、`reach_record_asks` は `rules` の中の `pc/reach-record` の数（`Pilot::reach_record_asks`）で、
+`long_horizon_pilot_three_days_progress_launches_next_roots` と `long_horizon_pilot_cost_cap_stops_until_human_resets` だけが
+raw の欄に書く。TS の規則 4（`control-ts/src/domains/project_controller.ts` の `pc/reach-record`）は、grader の判定が reached の
+root ごとに key（`reach_record:<o>:<判定の sha256>`）1 つにつき 1 回だけ聞く。grader の判定を置くのは `Pilot::deliver` だけ。
+
+| 試験 | 期待 | 根拠 |
+|---|---|---|
+| three_days_progress | 3 | o1〜o3 を deliver し、試験が `reach_record_asks() == 3` を assert して raw に書く |
+| same_failure | 0 | deliver が無い（root は全部 failed） |
+| cost_cap | 2 | o1・o2 を deliver。試験が `== 2` を assert して raw に書く（予算の止まりの間は 0 も assert） |
+| cancel_and_rewind | 1 | deliver は o1 の 1 回。o2 は人の root（grader の判定なし）で人が記録する |
+| off_rolls_back | 0 | deliver が無い（off の後に root を done にするが grader の判定は置かない） |
+| human_check | 0 | deliver が無い（root は reviewing のまま） |
+| restart_and_clock_jump | 2 | o1・o2 を deliver。試験が finish の直前に `== 2` を assert（rules は finish の時点の値） |
+
+script は各行の `rules` の `pc/reach-record` の数を上の表と比べ、raw の `reach_record_asks` がある行ではその値と `rules` の数の一致、
+three_days と cost_cap では欄があることを確かめる。実行で通った（下の結果の `virtual raw ok`）。
+
+守る不変条件と既存の検査で見つからなかった理由: 到達の記録の要求は Outcome ごとに 1 回（再起動・予算の止まりをまたいでも増えない）。
+Rust の試験は値を assert するが、script は raw の `rules` の数を見ていなかったので、試験の assert を弱めても raw の検査は通った。
+
+## 6 つの試験の結果と扱い（提出前に 1 つずつ単独で実行）
+| 試験 | コマンド | exit | 扱い |
+|---|---|---|---|
+| long-horizon-pilot/test_pilot_drain.py | `python3 -I -W ignore::ResourceWarning scripts/dev/long-horizon-pilot/test_pilot_drain.py` | 0（15 tests） | 節に足した（注入した時計だけ。daemon・cargo なし） |
+| long-horizon-pilot/test-stub-reviewer.sh | `sh scripts/dev/long-horizon-pilot/test-stub-reviewer.sh` | 0（`test-stub-reviewer: OK`） | 節に足した（stub_harness.py と一時の git repo だけ） |
+| long-horizon-pilot/test-pilot-drain.sh | 単独では実行していない | — | 節に入れない。`long-horizon-pilot-llm.sh` が `cargo build -p celeris …` で celeris を作り、実 daemon（一時 DB）と config-stub で流すので、節の方針（daemon も cargo も使わない）に合わない。`test-long-horizon-pilot.sh` の段 4 が走らせる（今回は段 2 で落ちたので段 4 まで届いていない） |
+| parent-eval-blind/test_pilot_compare.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_pilot_compare.py` | 0（20 tests） | 節に足した（合成の testdata だけ） |
+| parent-eval-blind/test_pilot_score.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_pilot_score.py` | 0（26 tests） | 節に足した |
+| parent-eval-blind/test_research.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_research.py` | 0（16 tests） | 節に足した |
+
+## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+- `bash scripts/dev/test-long-horizon-pilot.sh --out $TMPDIR/lhp`: exit 1（578 秒）。
+  - 段 1: dispatch 7 passed・api 3 passed・review_check 2 passed、`test-stub-reviewer: OK`、
+    `test-long-horizon-pilot: virtual raw ok (7 scenarios, 7 gate rows)`（reach_record_asks の検査を含む）。
+  - 段 2: stub の pilot は exit 0 で facts を書いた（`stub.log` に HTTP 422 は 0 件）。raw 検査が `new verdict … fail`・
+    `new roots are not all done`・`new rules ['pc/outcome-open']`・`new achieved_at None` で落ちた。
+- `bash scripts/dev/test-affected.sh`: exit 0（898 秒）。long-horizon-pilot の節で 9 本の python 試験（18・33・21・11・15・21・20・26・16 tests）、
+  `test-git-seed: OK`、`test-stub-reviewer: OK`。crate（celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch）は
+  4170 passed・11 skipped、bundle SKIP 0 件。test-ts-verify と runner の一時領域の試験も通った。
+- `cargo fmt --all -- --check`: exit 0。
+- `cargo clippy --workspace -- -D warnings`: 結果は報告本文に書く。
+
+## 未解決
+- `test-long-horizon-pilot.sh` の段 2（stub の LLM pilot、C08 の new）が controller-holder の契約（ADR 2026-12-06-goal-loop-controller-holder）
+  と食い違って落ちる。422 を直した後に初めて見えた。原因は 3 つで、どれもこの unit の目的（driver の API と試験の一覧）より大きい:
+  1. root の暗黙の条件 2（goal_grader）が `not evaluated: a deterministic check failed`、条件 3 が `health_check_error: checker_missing`。
+     stub harness の reviewer は `artifacts/goal-grader/<o>/result.json` を書かず、一時 daemon の config に health の checker が無い。
+     root は reviewing → blocked で止まる。採点も `outcome_reached(o1..o4)` が `grader: missing_file`。
+  2. D6 で controller は到達を記録せず人に求める（`pc/reach-record`）。driver は Roadmap の版の承認も人の到達の記録もしないので、
+     controller は `pc/achieved` を出さない。script の期待（`pc/achieved`・`achieved_at` が int・daemon の root 4 件）は旧い契約のまま。
+  3. 段 2 の raw（driver の ops の `rules`）で到達の記録の要求の数を確かめる検査は、1・2 を直して root が grader の判定まで届いた後でないと
+     意味を持たない（今は 0 件）。今回は raw の欄 `reach_record_asks` を持つ仮想時刻の段に置いた。
+  - 担当の案: 親の取りまとめ（CoS）が「stub の段を controller-holder の契約に合わせる」を起票する（範囲: `long-horizon-pilot/stub_harness.py`
+    の goal-grader の結果、`driver.py` の config の health checker・Roadmap の承認・人の到達の記録、`test-long-horizon-pilot.sh` の段 2・2b・2c の
+    期待、段 2 の ops の `pc/reach-record` の数）。follow-up として `followups.json` に書いた。
+- `test-pilot-drain.sh` は段 2 で script が止まるため今回は走っていない（結果は未確認）。
+
+## 提案
+- 無し（上の未解決の起票だけ）。

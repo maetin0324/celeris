@@ -124,6 +124,18 @@ if all(t in rows for t in want):
     need(r["roots"] == 1 and r["root_statuses"] == ["reviewing"] and r["cos_inputs"] == 0, f"human check: {r}")
     r = rows[want[6]]
     need(r["roots"] == 2 and r["phase"] == "achieved", f"restart: {r}")
+    # 到達の記録の要求（D6 の pc/reach-record。ADR 2026-12-06-goal-loop-controller-holder）の数。TS の規則 4 は grader の判定が
+    # reached の root ごとに 1 回だけ聞き、grader の判定を置くのは Pilot::deliver だけ。期待値は各試験の deliver の回数（人が到達を
+    # 記録した Outcome の root）。deliver の無い試験（same failure・off・human check）は 0。raw の reach_record_asks（書く試験だけ）は
+    # 同じ行の rules の数と一致する。
+    asks = dict(zip(want, [3, 0, 2, 1, 0, 0, 2]))
+    for t, n in asks.items():
+        r = rows[t]
+        got = r["rules"].count("pc/reach-record")
+        need(got == n, f"{t}: {got} pc/reach-record rules, expected {n}")
+        need(r.get("reach_record_asks", got) == got, f"{t}: raw reach_record_asks {r.get('reach_record_asks')} != rules {got}")
+    for t in (want[0], want[2]):
+        need("reach_record_asks" in rows[t], f"{t}: no raw reach_record_asks")
 by = {(x["test"], x["op"]): x for x in gates}
 def gate(test, op, status, code=None):
     x = by.get((test, op))

@@ -20,6 +20,10 @@ use task_dispatch_achievement::*;
 #[path = "project_revocation.rs"]
 mod project_revocation;
 
+/// ADR 2026-12-06-goal-loop-controller-holder D3・D4・D6 の Rust 側（unit effects）。
+#[path = "goal_loop_effects.rs"]
+mod goal_loop_effects;
+
 /// 試験の中だけで使う名前（`crate::project_decider_ts` の公開物）。
 mod task_dispatch_achievement {
     pub(super) use crate::project_decider_ts::ACHIEVED_UNVERIFIED_RULE;

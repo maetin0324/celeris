@@ -4,8 +4,13 @@
  "set": "tuning",
  "origin": {
   "kind": "synthetic",
-  "sources": [],
-  "note": "合成（closeout が書いた D3 の陽性対照）。戦略 A の反証 → replan → 戦略 B → D5 の検査に通る判定つきの reached"
+  "sources": [
+   {
+    "path": "scripts/dev/goal-loop-eval/examples/positive/bundle.json",
+    "sha256": "44eca42be95775ed668823f7e12512728d1ee35ba9cf25f9b0eeef6555cc7086"
+   }
+  ],
+  "note": "合成（closeout が書いた D3 の陽性対照）。戦略 A の反証 → replan → 戦略 B → D5 の検査に通る判定つきの reached。origin.sources の束（bundle.json）は、判定（verdict.json）の bundle_sha256 と合う束として check_verdict に渡る（ADR 付記 2026-12-06 (1)）"
  },
  "goal": {
   "id": "o1",

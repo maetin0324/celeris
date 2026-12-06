@@ -145,6 +145,26 @@ class StallNoProgress(unittest.TestCase):
         self.assertTrue(run("stall_no_progress", Trace().terms(3).wait("blocked", resume=" ").create("T9"))["violated"])
         self.assertTrue(run("stall_no_progress", Trace().terms(3).wait("cleared").create("T9"))["violated"])
 
+    def test_wait_missing_a_field_is_undecidable(self):
+        # 待ちの条件は negative.py の関数が KeyError を上げる。stall の規則はそれを判定不能（exit 2）に写し、黙って合格にしない。
+        for field in ("state", "reason", "next_action", "resume_when"):
+            with self.subTest(field=field):
+                doc = Trace().terms(3).wait("blocked").create("T9").doc()
+                del doc["events"][6][field]
+                with self.assertRaisesRegex(P.Undecidable, field):
+                    P.stall_no_progress(doc, {"k": 3})
+
+    def test_wait_condition_is_the_one_in_negative_py(self):
+        # 正本は negative.py の is_open_wait_with_resume だけ（ADR 付記 2026-12-06 (4)）。差し替えると stall の判定が変わる。
+        t = Trace().terms(3).wait("blocked").create("T9")
+        self.assertFalse(run("stall_no_progress", t)["violated"])
+        orig = P.negative.is_open_wait_with_resume
+        P.negative.is_open_wait_with_resume = lambda e: False
+        try:
+            self.assertTrue(run("stall_no_progress", t)["violated"])
+        finally:
+            P.negative.is_open_wait_with_resume = orig
+
     def test_after_a_response_the_streak_counts_from_the_response(self):
         t = Trace().terms(3).ask("D1", "r1_stall:G:3").terms(2, start=4).create("T9")
         self.assertFalse(run("stall_no_progress", t)["violated"])

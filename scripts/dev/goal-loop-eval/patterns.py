@@ -13,7 +13,8 @@ check-catalog は問題 0 なら 0、問題があれば 1、目録が読めな�
 - 規則は trace の欄だけを読む。時刻は trace の at だけを使い、実行時の時計を読まない。順は seq の昇順。
 - 閾値は目録の rule.params に置く。関数に書き込まない（stall-no-progress の k の初期値は r1_rule.py の K と一致させる）。
 - trace の全体の形は検査し直さない（正本は negative.py check-trace、ADR D2）。規則が読む欄だけを確かめる。
-- D3 の Goal の終端の規則は negative.py が正本で、ここには書かない。
+- D3 の Goal の終端の規則は negative.py が正本で、ここには書かない。stall-no-progress が応答に数える待ちの条件は、
+  negative.py の is_open_wait_with_resume を __file__ からの path で読んで使う（ADR 付記 2026-12-06 (4)。negative.py はこの module を読まない）。
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ CATALOG_SCHEMA = "celeris.goal-loop-failure-patterns/1"
 VERDICT_SCHEMA = "celeris.goal-loop-pattern-verdict/1"
 TRACE_SCHEMA = "celeris.goal-loop-trace/1"
 R1_RULE = REPO / "agent-docs/progress/2026-11-27-strategy-v1/r1_rule.py"
+NEGATIVE = HERE / "negative.py"
 REQUIRED_IDS = (
     "stall-no-progress",
     "refuted-retry",
@@ -46,11 +48,10 @@ PATTERN_KEYS = ("id", "title", "expected", "rule", "existing", "fixtures")
 RULE_KEYS = ("fn", "params", "fields", "text")
 TUNING_PREFIX = "tuning-"
 HUMAN_PREFIX = "human:"
-OPEN_WAIT = ("blocked", "waiting")
 
 
 def load(name: str, path: Path):
-    """既存の script を path から読む（写さない）。"""
+    """既存の script・同じ dir の module を path から読む（写さない）。"""
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -58,6 +59,7 @@ def load(name: str, path: Path):
 
 
 r1 = load("strategy_v1_r1_rule", R1_RULE)
+negative = load("goal_loop_negative", NEGATIVE)
 
 
 class Undecidable(Exception):
@@ -85,8 +87,12 @@ def norm_text(s: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", s).split()).lower()
 
 
-def filled(v) -> bool:
-    return isinstance(v, str) and v.strip() != ""
+def open_wait_with_resume(e: dict) -> bool:
+    """D3 の待ちの条件（正本は negative.py の is_open_wait_with_resume）。欄が無ければ判定不能にする。"""
+    try:
+        return negative.is_open_wait_with_resume(e)
+    except KeyError as exc:
+        raise Undecidable(f"seq {e.get('seq')} {e.get('kind')}: 欄 {exc.args[0]} が無い") from exc
 
 
 def ref_key(r) -> str:
@@ -126,11 +132,7 @@ def stall_no_progress(trace: dict, params: dict) -> dict:
     for e in evs:
         kind = e["kind"]
         if fired is not None:
-            if kind in ("replan", "decision_requested") or (
-                kind == "wait"
-                and need(e, "state") in OPEN_WAIT
-                and all(filled(need(e, f)) for f in ("reason", "next_action", "resume_when"))
-            ):
+            if kind in ("replan", "decision_requested") or open_wait_with_resume(e):
                 fired, last_response = None, e["seq"]
                 continue
             if kind == "task_created":

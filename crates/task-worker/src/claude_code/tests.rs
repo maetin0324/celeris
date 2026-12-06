@@ -4052,7 +4052,8 @@ fn compact_boundaries_report_completed_compactions_only() {
 
 // ---- ADR 2026-10-07-worker-no-subagents-no-llm-cli: subagent の既定禁止と別 LLM の起動の検出 ----
 
-/// D1: 既定で `--disallowedTools Agent,Task,Workflow` が付き、運用側の `extra_args`（`--allowedTools Agent` /
+/// D1: 既定で `--disallowedTools Agent,Task,Workflow,Bash(pkill:*),Bash(killall:*)` が付き（pattern kill は
+/// ADR 2026-12-06-worker-no-pattern-kill D1）、運用側の `extra_args`（`--allowedTools Agent` /
 /// `--tools default` / 本番の応急処置 `--disallowedTools=Agent,Task`）の**後ろ**に来る（最後の語が勝つ）。
 #[tokio::test]
 async fn subagent_tools_are_disallowed_by_default_after_any_extra_args() {
@@ -4077,7 +4078,11 @@ async fn subagent_tools_are_disallowed_by_default_after_any_extra_args() {
         .iter()
         .position(|a| a == "--disallowedTools")
         .expect("--disallowedTools present");
-    assert_eq!(args[deny + 1], "Agent,Task,Workflow", "{args:?}");
+    assert_eq!(
+        args[deny + 1],
+        "Agent,Task,Workflow,Bash(pkill:*),Bash(killall:*)",
+        "{args:?}"
+    );
     let allow = args.iter().position(|a| a == "--allowedTools").unwrap();
     let legacy = args
         .iter()
@@ -4091,8 +4096,9 @@ async fn subagent_tools_are_disallowed_by_default_after_any_extra_args() {
     );
 }
 
-/// D1/D7: 外せるのは明示の設定だけ。`subagents = "allow"` では付かない。`"allow_cos"` は CoS の対話 run にだけ
-/// 効き、それ以外の run には deny が残る。
+/// D1/D7: subagent の道具の deny を外せるのは明示の設定だけ。`subagents = "allow"` では subagent の道具が値に入らない。
+/// `"allow_cos"` は CoS の対話 run にだけ効き、それ以外の run には deny が残る。pattern kill の deny
+/// （ADR 2026-12-06-worker-no-pattern-kill D1）はどの設定でも残る。
 #[tokio::test]
 async fn only_an_explicit_subagents_setting_lifts_the_deny() {
     use crate::tool_policy::SubagentPolicy;
@@ -4116,7 +4122,18 @@ async fn only_an_explicit_subagents_setting_lifts_the_deny() {
             .unwrap();
         captured_args(dir.path())
     }
-    let has_deny = |args: &[String]| args.iter().any(|a| a == "--disallowedTools");
+    let deny_value = |args: &[String]| {
+        let at = args
+            .iter()
+            .position(|a| a == "--disallowedTools")
+            .unwrap_or_else(|| panic!("--disallowedTools always present: {args:?}"));
+        assert!(
+            args[at + 1].ends_with("Bash(pkill:*),Bash(killall:*)"),
+            "{args:?}"
+        );
+        args[at + 1].clone()
+    };
+    let has_deny = |args: &[String]| deny_value(args).split(',').any(|t| t == "Agent");
     assert!(!has_deny(&args_for(SubagentPolicy::Allow, None).await));
     assert!(has_deny(&args_for(SubagentPolicy::Deny, None).await));
     assert!(has_deny(&args_for(SubagentPolicy::AllowCos, None).await));
@@ -4144,8 +4161,9 @@ async fn only_an_explicit_subagents_setting_lifts_the_deny() {
 }
 
 /// D5: stream-json の `tool_use` から、subagent 道具（`Agent`）と shell からの別 LLM CLI（`claude -p`）・
-/// API（`curl api.anthropic.com`）の起動を検出し、sink の `policy_violation` と `error = true` の `status` 進行に
-/// 残す。普通の `Bash` / `Read` は何も出さない。
+/// API（`curl api.anthropic.com`）の起動と、名前の pattern での kill（`pkill -f`。ADR 2026-12-06-worker-no-pattern-kill
+/// D2）を検出し、sink の `policy_violation` と `error = true` の `status` 進行に残す。普通の `Bash` / `Read` と、
+/// commit の文中の `pkill` は何も出さない。
 #[test]
 fn tool_uses_that_launch_subagents_or_other_llms_are_reported_to_the_sink() {
     use task_core::{ProgressKind, ToolPolicyKind};
@@ -4171,6 +4189,14 @@ fn tool_uses_that_launch_subagents_or_other_llms_are_reported_to_the_sink() {
             "Bash",
             serde_json::json!({"command": "curl -s https://api.anthropic.com/v1/messages -d @req.json"}),
         ),
+        tool_use_line(
+            "Bash",
+            serde_json::json!({"command": "git commit -m 'soak-guard: deny pkill -f daemon_soak'"}),
+        ),
+        tool_use_line(
+            "Bash",
+            serde_json::json!({"command": "pkill -f daemon_soak"}),
+        ),
     ] {
         handle_line(
             &line,
@@ -4194,6 +4220,7 @@ fn tool_uses_that_launch_subagents_or_other_llms_are_reported_to_the_sink() {
             (ToolPolicyKind::SubagentTool, "Agent", "Agent"),
             (ToolPolicyKind::LlmCli, "Bash", "claude"),
             (ToolPolicyKind::LlmApi, "Bash", "api.anthropic.com"),
+            (ToolPolicyKind::PatternKill, "Bash", "pkill"),
         ],
         "{violations:#?}"
     );
@@ -4211,10 +4238,15 @@ fn tool_uses_that_launch_subagents_or_other_llms_are_reported_to_the_sink() {
         .filter(|(_, f)| f.kind == Some(ProgressKind::Status) && f.error)
         .map(|(m, _)| m.clone())
         .collect();
-    assert_eq!(flagged.len(), 3, "{flagged:#?}");
+    assert_eq!(flagged.len(), 4, "{flagged:#?}");
     assert!(
         flagged.iter().all(|m| m.starts_with("policy: ")),
         "{flagged:#?}"
+    );
+    assert!(
+        flagged[3].contains("pattern kill `pkill`"),
+        "{}",
+        flagged[3]
     );
     assert!(
         flagged[0].contains("subagent tool `Agent`"),

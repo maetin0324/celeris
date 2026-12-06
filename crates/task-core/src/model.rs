@@ -898,6 +898,8 @@ pub enum ToolPolicyKind {
     LlmCli,
     /// shell から LLM の API（`api.anthropic.com` …）を直接呼んだ。
     LlmApi,
+    /// ADR 2026-12-06-worker-no-pattern-kill D2: shell から名前の pattern で process を止めた（`killall`、`-P` の無い `pkill`）。
+    PatternKill,
 }
 
 impl ToolPolicyKind {
@@ -906,6 +908,7 @@ impl ToolPolicyKind {
             ToolPolicyKind::SubagentTool => "subagent_tool",
             ToolPolicyKind::LlmCli => "llm_cli",
             ToolPolicyKind::LlmApi => "llm_api",
+            ToolPolicyKind::PatternKill => "pattern_kill",
         }
     }
 }

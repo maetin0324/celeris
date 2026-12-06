@@ -1839,6 +1839,7 @@ fn build_review_prompt(task: &Task, context: &RunContext, run_id: &str, artifact
                 out.push('\n');
             }
             // ADR 2026-10-07-worker-no-subagents-no-llm-cli D6: worker が subagent・別の LLM を起動した記録。
+            // ADR 2026-12-06-worker-no-pattern-kill D2: 名前の pattern で process を止めた記録（`pattern_kill`）も同じ節に載る。
             if !review.policy_violations.is_empty() {
                 out.push_str("## Tool policy violations recorded by celeris (authoritative)\n\
                     celeris detected that the worker tried to launch a subagent, another LLM CLI, or an LLM API \
@@ -1847,7 +1848,10 @@ fn build_review_prompt(task: &Task, context: &RunContext, run_id: &str, artifact
                     If such a launch substituted for a step a criterion requires to be done by a human, by an \
                     independent review, or by a deterministic check (for example, the worker had its plan \
                     reviewed by its own subagent instead of a human), fail that criterion. Otherwise, state \
-                    the violation in the verdict reason of every criterion you judge.\n");
+                    the violation in the verdict reason of every criterion you judge. \
+                    A `pattern_kill` entry means the worker stopped processes by name (`killall`, or `pkill` \
+                    without `-P`), which can stop other tasks' processes on the shared host \
+                    (ADR 2026-12-06-worker-no-pattern-kill); state it in the verdict reason as well.\n");
                 for v in &review.policy_violations {
                     out.push_str(&format!(
                         "- {} via `{}` (matched `{}`): {}\n",

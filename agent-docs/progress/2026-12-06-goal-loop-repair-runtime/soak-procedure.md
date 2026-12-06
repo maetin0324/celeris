@@ -67,19 +67,20 @@ updated: 2026-12-06
 - `scripts/dev/test-affected.sh`: lint の節。
 - `agent-docs/guides/testing.md`: 規則の節。
 
-## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- `python3 -I -m unittest discover -s scripts/dev/daemon-soak -p 'test_*.py'`: exit 0（27 tests、0.6 秒）。
-- `sh scripts/dev/check-no-pattern-kill.sh`: exit 0（`check-no-pattern-kill: ok`）。dash と bash の両方で同じ。
-- `sh scripts/dev/test-check-no-pattern-kill.sh`: exit 0（`test-check-no-pattern-kill: OK`）。
-- `sh scripts/dev/check-doc-links.sh`: exit 0（`check-doc-links: ok`）。初回の test-affected は check-health の doc.links で落ちた
+## 証拠（提出時の HEAD で実行。run 2 で再実行。基準は `$CELERIS_WU_BASE`）
+- 計画の check 0 `sh scripts/dev/check-no-pattern-kill.sh && sh scripts/dev/test-check-no-pattern-kill.sh`: exit 0
+  （`check-no-pattern-kill: ok`・`test-check-no-pattern-kill: OK`）。run 1 で dash と bash の両方で同じことを確かめた。
+- 計画の check 1 `python3 -I -m unittest discover -s scripts/dev/daemon-soak -p 'test_*.py'`: exit 0（`Ran 27 tests`、`OK`）。
+- 計画の check 2（grep 3 つ ＋ `bash scripts/dev/test-affected.sh`）: exit 0（776 秒）。repo-health `verdict=pass`（new 0・worsened 0）、
+  daemon-soak の 27 tests OK、`check-no-pattern-kill: ok`、`test-check-no-pattern-kill: OK`、`runner-tmp-lifecycle: ok（199 checks）`・
+  `runner-tmp-repro: ok`、`test-ts-verify: 20 passed, 0 failed`、crate の nextest `4170 tests run: 4170 passed (10 slow), 11 skipped`、
+  bundle の SKIP 0 件。crate が選ばれるのは `scripts/dev/test-affected.sh` の変更が `celeris-script` とその逆依存を足すため
+  （Rust の差分は 0 件）。
+- 計画の check 3（範囲 check）: exit 0（範囲外の path なし）。この記録を commit した後に再実行した。
+- `sh scripts/dev/check-doc-links.sh`: exit 0（`check-doc-links: ok`）。run 1 の初回の test-affected は check-health の doc.links で落ちた
   （自己試験の範囲外の fixture の path `docs/outside.sh` を repo の参照と読んだ）。fixture を `tools/` に移して直した。
-- `bash scripts/dev/test-affected.sh`: exit 0（954 秒）。check-health 合格、daemon-soak の 27 tests OK、
-  `check-no-pattern-kill: ok`、`test-check-no-pattern-kill: OK`、`runner-tmp-lifecycle: ok（199 checks）`・`runner-tmp-repro: ok`、
-  `test-ts-verify: 20 passed, 0 failed`、crate（celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch）の
-  nextest `4170 tests run: 4170 passed (11 slow), 11 skipped`、bundle の SKIP 0 件。
-  crate が選ばれるのは `scripts/dev/test-affected.sh` の変更が `celeris-script` とその逆依存を足すため（Rust の差分は 0 件）。
 - `cargo fmt --all -- --check`: exit 0。
-- `cargo clippy --workspace -- -D warnings`: exit 0（`Finished`、60 秒）。
+- `cargo clippy --workspace -- -D warnings`: exit 0（`Finished`）。
 - `sh scripts/dev/progress-index.sh --check`: exit 0（`progress-index --check: ok`）。
 
 ## 前回の run の後の check の不合格（run 1 の後）

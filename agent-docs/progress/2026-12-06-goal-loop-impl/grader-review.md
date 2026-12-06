@@ -53,12 +53,13 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
 
 ## 未解決（次の run）
 
-- `bash scripts/dev/test-affected.sh` が exit 1: repo-health の size.responsibility-growth（fail_grade 7、new 1・worsened 6）。閾値を超えた単位に行を足した:
-  `dispatcher.rs`（file 2017 > 2000、comparison 2012）、`review::review_task`（253）、`Dispatcher::spawn_review`（738）、
-  `Dispatcher::on_review_finished`（525）、`dispatcher` module 合計、`campaign/dagbench` module 合計。health で止まったので crate の試験は走っていない。
-  直し方の案: (1) `on_review_finished` の `ReviewCommandChecked` の map を review の関数（`command_checks` → events、goal_grader の
-  `ArtifactProduced` を含む）に移す、(2) `review_task` の集約 run の `summary.md` の判定を関数に切り出す、(3) `spawn_review` の組み立てを
-  Dispatcher の別の method にして 1 行で呼ぶ、(4) `DispatchConfig` と campaign の行の増え方を避ける置き方を考える（増やせないなら理由を記録）。
+- `bash scripts/dev/test-affected.sh` が exit 1（2 回目、run の成果物 logs/test-affected-2.log）: repo-health の size.responsibility-growth が
+  fail_grade 5（new 1・worsened 4）。1 回目の 7 件のうち `review_task`・`spawn_review`・`on_review_finished` の増加は直した
+  （`ReviewCommandChecked` の map を `review::command_check_events` に、集約 run の `summary.md` の判定を `review::aggregate_summary` に、
+  goal_grader の組み立てを `goal_grader_for` に移し、`research` を struct の欄に寄せた）。残り: (a) `Dispatcher` の method 数 375（`goal_grader_for` を
+  method にしたため。review_spawn.rs の free fn にする）、(b) `dispatcher.rs` の file 2017（comparison 2012）と `dispatcher` module の合計、
+  (c) `campaign/dagbench` module の合計（`DispatchConfig` の欄 `goal_grader_script` を足した行）。(b)(c) は欄の置き方を決め直す
+  （増やせないなら理由と人の判断の要否を記録）。health で止まったので crate の試験・web の検査は走っていない。
 - snapshot-reach への申し送り: 結果は `ReviewCommandChecked`（`criterion_idx` は goal_grader の番号、`cmd` の path に Outcome の id）と
   同じ `run_id` の `ArtifactProduced`（name `goal-grader/<o>/result.json`）。読む側は `task_core::goal_grader` の名前と型を使う。
   root の Outcome の候補の式（名指す・acceptance を全部含む）は `root_delivers` と同じなので、integrate-core で 1 つにまとめる。

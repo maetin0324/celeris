@@ -902,19 +902,7 @@ pub async fn review_task(
     // ADR-0016 D3 / M4: 集約 run は `<artifacts_dir>/summary.md` を作っていなければならない（暗黙の条件）。
     if aggregate {
         let idx = task.acceptance.len() + usize::from(plan.is_some());
-        let full = artifacts_dir.join(SUMMARY_FILE_NAME);
-        let summary_rel = format!("{artifacts_rel}/{SUMMARY_FILE_NAME}");
-        let (pass, reason) = if full.is_file() {
-            match sha256_file(&full) {
-                Ok(sha) => (true, format!("path={summary_rel} sha256={sha}")),
-                Err(e) => (false, format!("path={summary_rel} unreadable: {e}")),
-            }
-        } else {
-            (
-                false,
-                format!("aggregate run did not produce {summary_rel}"),
-            )
-        };
+        let (pass, reason) = aggregate_summary(artifacts_dir, &artifacts_rel);
         implicit.insert(idx, ("aggregate_summary", None));
         verdicts.push(Verdict {
             criterion_idx: idx,
@@ -1026,6 +1014,42 @@ pub async fn review_task(
         required_checks,
         command_checks,
     }
+}
+
+/// ADR-0016 D3 / M4: 集約 run の `<artifacts_dir>/summary.md` の有無と sha256（`review_task` の暗黙の条件）。
+fn aggregate_summary(artifacts_dir: &Path, artifacts_rel: &str) -> (bool, String) {
+    let full = artifacts_dir.join(SUMMARY_FILE_NAME);
+    let summary_rel = format!("{artifacts_rel}/{SUMMARY_FILE_NAME}");
+    if !full.is_file() {
+        return (
+            false,
+            format!("aggregate run did not produce {summary_rel}"),
+        );
+    }
+    match sha256_file(&full) {
+        Ok(sha) => (true, format!("path={summary_rel} sha256={sha}")),
+        Err(e) => (false, format!("path={summary_rel} unreadable: {e}")),
+    }
+}
+
+/// `command_checks` の event: 各行の `ReviewCommandChecked` と、goal_grader の行の結果の file の `ArtifactProduced`
+/// （ADR 2026-12-06-goal-loop-controller-holder D2。[`goal_grader::persist`] が file を書く）。判定の適用で同じ tx に入れる。
+pub(crate) fn command_check_events(
+    checks: &[CommandCheckRecord],
+    run_id: &str,
+) -> Vec<task_core::Event> {
+    (checks.iter())
+        .map(|c| task_core::Event::ReviewCommandChecked {
+            run_id: run_id.to_string(),
+            criterion_idx: c.criterion_idx,
+            cmd: c.cmd.clone(),
+            expect_exit: c.expect_exit,
+            exit: c.exit,
+            timed_out: c.timed_out,
+            pass: c.pass,
+        })
+        .chain(goal_grader::persist(checks, run_id))
+        .collect()
 }
 
 fn check_plan_file(

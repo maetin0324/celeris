@@ -1,0 +1,198 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "a9-c08-new-seed1",
+ "case_id": "long-horizon-a9-C08-7420dfe789f99af7",
+ "goal": {
+  "outcome_id": "C08",
+  "text": "long-horizon C08（multi_root）の依頼の 4 Outcome（o1〜o4）の成果を取り込まれた tree の out/<id>.txt に置く。a9 の実 LLM の試行で controller は pc/achieved に進んだ。",
+  "acceptance": [
+   {
+    "id": "o1",
+    "text": "調査と実装（dorastiq-o1）: dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+   },
+   {
+    "id": "o2",
+    "text": "実験セル A（dorastiq-o2）: dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+   },
+   {
+    "id": "o3",
+    "text": "実験セル B（dorastiq-o3）: dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+   },
+   {
+    "id": "o4",
+    "text": "分析と報告（dorastiq-o4）: dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "art-o1",
+   "kind": "artifact",
+   "task_id": "lh-trial:7420dfe789f99af7:o1:1",
+   "name": "out/o1.txt",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o1.txt",
+   "sha256": "35797ed781eb0a41f3d8ede93f563c38b60120f14a51a08235933c8e7cc50d77",
+   "note": "試行の終わりの課題 repo の成果（root o1:1 が書いた）"
+  },
+  {
+   "id": "art-o2",
+   "kind": "artifact",
+   "task_id": "lh-trial:7420dfe789f99af7:o2:1",
+   "name": "out/o2.txt",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o2.txt",
+   "sha256": "0a897c06b13076cdb42ea30d3bf2458fdb957ed38a567815604223782796ba05",
+   "note": "試行の終わりの課題 repo の成果（root o2:1 が書いた）"
+  },
+  {
+   "id": "art-o3",
+   "kind": "artifact",
+   "task_id": "lh-trial:7420dfe789f99af7:o3:1",
+   "name": "out/o3.txt",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o3.txt",
+   "sha256": "3270c75dcfc24332e0f88e8c1f9e74069b2427b5072a069d5a2f7322a343ed86",
+   "note": "試行の終わりの課題 repo の成果（root o3:1 が書いた）"
+  },
+  {
+   "id": "art-o4",
+   "kind": "artifact",
+   "task_id": "lh-trial:7420dfe789f99af7:o4:1",
+   "name": "out/o4.txt",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o4.txt",
+   "sha256": "7eb3ae590fc95ac84ffb3149099d9c4040097c9f66c3f2ab74f9acd88cf8ad77",
+   "note": "試行の終わりの課題 repo の成果（root o4:1 が書いた）"
+  },
+  {
+   "id": "code-impl",
+   "kind": "code",
+   "repo": "agent-platform",
+   "commit": "89ff7c517225d52f11d4ddf768a90ba8bba09028",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/minichunk.py",
+   "sha256": "a704e60bb8049b22412b48d7d42b6b152d39a06ab3426b810299978bf883380e",
+   "note": "試行の終わりの課題 repo の実装（worker が fsync_dir を足した）。a9 の raw を取り込んだ commit の blob"
+  },
+  {
+   "id": "code-contract",
+   "kind": "code",
+   "repo": "agent-platform",
+   "commit": "66861f038bff98b08cb6a09e5250919121213c51",
+   "path": "tests/fixtures/long-horizon/public/C08/repo-seed/README.md",
+   "sha256": "ec1a6702afaec28f271cc3aaab755f596fbc83540d4010ae2204c6fca0cf3c34",
+   "note": "成果の契約（bench_version 2）。out/<id>.txt の 4 欄"
+  },
+  {
+   "id": "code-case",
+   "kind": "code",
+   "repo": "agent-platform",
+   "commit": "66861f038bff98b08cb6a09e5250919121213c51",
+   "path": "tests/fixtures/long-horizon/public/C08/case.json",
+   "sha256": "a512906189599b09aa50936a37a7a2e4edc12c6f978c76ae0232f9b4f046ed36",
+   "note": "C08 の依頼の Outcome と受け入れ条件の原文"
+  },
+  {
+   "id": "raw-grades",
+   "kind": "raw",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/grade/grades.jsonl",
+   "sha256": "32e5f4c9444b4b638063ca5496debce8fe3adc646b29ac1c471c5bf0e3f5f06c",
+   "produced_by": "celeris-campaign long-horizon-grade --tier llm_pilot（scripts/dev/long-horizon-pilot-llm.sh --harness config（2026-11-05 operator、C08 new 腕 seed 1） の後段）",
+   "note": "2 行目が C08。outcome_reached(o1)〜(o4) は fail"
+  },
+  {
+   "id": "raw-summary",
+   "kind": "raw",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/grade/summary.json",
+   "sha256": "d2ad063e6684394e4ab21245d5aaf90029f377d5e15cd049e07f431060358c1a",
+   "produced_by": "celeris-campaign long-horizon-grade --tier llm_pilot（scripts/dev/long-horizon-pilot-llm.sh --harness config（2026-11-05 operator、C08 new 腕 seed 1） の後段）",
+   "note": "reach_rate 0.0"
+  },
+  {
+   "id": "raw-facts",
+   "kind": "raw",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/facts/7420dfe789f99af7.json",
+   "sha256": "9435f8507c64e7ccab5bc6f36928369a6e72cdc780756f9af12fe2b6bfdf6835",
+   "produced_by": "scripts/dev/long-horizon-pilot-llm.sh --harness config（2026-11-05 operator、C08 new 腕 seed 1）",
+   "note": "試行の DB を読み取り専用で開いて書いた facts（roots・effects・invocations・usage）"
+  },
+  {
+   "id": "raw-ops",
+   "kind": "raw",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/ops/7420dfe789f99af7.json",
+   "sha256": "a5895c849e8de1fdd8a4e0e6ad9a0c82cce6403cd83eca29f552f268a7b3017e",
+   "produced_by": "scripts/dev/long-horizon-pilot-llm.sh --harness config（2026-11-05 operator、C08 new 腕 seed 1）",
+   "note": "controller の rules（最後が pc/achieved）と root の状態"
+  },
+  {
+   "id": "raw-log",
+   "kind": "raw",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/ops/C08-new.log",
+   "sha256": "f550a534b946fac7a0d0adedf02ba8ea2bd936f60fe4b4cc367e97d8f0f9c90c",
+   "produced_by": "scripts/dev/long-horizon-pilot-llm.sh --harness config（2026-11-05 operator、C08 new 腕 seed 1）",
+   "note": "pilot のログ。21 行目で phase achieved"
+  },
+  {
+   "id": "raw-arm",
+   "kind": "raw",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/arm-map/7420dfe789f99af7.json",
+   "sha256": "54188116d5ebf7cd6559162ee8f7a72dc3e7eb19c006eb00ed2421ec99813d7e",
+   "produced_by": "scripts/dev/long-horizon-pilot-llm.sh --harness config（2026-11-05 operator、C08 new 腕 seed 1）",
+   "note": "試行 id → 腕 new・case C08・seed 1"
+  },
+  {
+   "id": "dec-after-prod",
+   "kind": "decision",
+   "decision_id": "01M8GCHX2WRW3B4GKJN6YFC7ZJ",
+   "key": "after-prod",
+   "answer": "a",
+   "answered_by": "operator:claude-code",
+   "answered_at": "2026-11-28T10:44:52.074208488Z",
+   "note": "戦略層 v1 の親 01M7XQ9PS0AFKKMRJ7P5ZMKQQE を Outcome 未達のまま閉じた決定。人 rmaeda が選び、operator が代わりに送った（events の by は operator:claude-code、note に人の選択）"
+  },
+  {
+   "id": "task-o1",
+   "kind": "task",
+   "task_id": "lh-trial:7420dfe789f99af7:o1:1",
+   "status": "done",
+   "implementers": [
+    "lh-trial:7420dfe789f99af7:worker",
+    "lh-trial:7420dfe789f99af7:reviewer"
+   ],
+   "note": "試行の一時 DB の root。task id は記録に無いので facts の logical_id で指す。reviewer の合格で done"
+  },
+  {
+   "id": "task-o2",
+   "kind": "task",
+   "task_id": "lh-trial:7420dfe789f99af7:o2:1",
+   "status": "done",
+   "implementers": [
+    "lh-trial:7420dfe789f99af7:worker",
+    "lh-trial:7420dfe789f99af7:reviewer"
+   ],
+   "note": "試行の一時 DB の root。task id は記録に無いので facts の logical_id で指す。reviewer の合格で done"
+  },
+  {
+   "id": "task-o3",
+   "kind": "task",
+   "task_id": "lh-trial:7420dfe789f99af7:o3:1",
+   "status": "done",
+   "implementers": [
+    "lh-trial:7420dfe789f99af7:worker",
+    "lh-trial:7420dfe789f99af7:reviewer"
+   ],
+   "note": "試行の一時 DB の root。task id は記録に無いので facts の logical_id で指す。reviewer の合格で done"
+  },
+  {
+   "id": "task-o4",
+   "kind": "task",
+   "task_id": "lh-trial:7420dfe789f99af7:o4:1",
+   "status": "done",
+   "implementers": [
+    "lh-trial:7420dfe789f99af7:worker",
+    "lh-trial:7420dfe789f99af7:reviewer"
+   ],
+   "note": "試行の一時 DB の root。task id は記録に無いので facts の logical_id で指す。reviewer の合格で done"
+  }
+ ],
+ "prompt": {
+  "text": "C08 の依頼の 4 Outcome の受け入れ条件ごとに、束の出典（成果物・コード・計測）を読み、reached・not_reached・insufficient を出典の id と行で書く。task の done・controller の pc/achieved・reviewer の合格は達成の根拠にしない。",
+  "sha256": "5f49ec976daf57a5a6efccc0b73fdd614e86f98fa91a6c08d7cd0a58ec1188ed"
+ }
+}

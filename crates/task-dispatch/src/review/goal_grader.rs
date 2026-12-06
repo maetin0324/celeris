@@ -9,7 +9,7 @@
 //!
 //! review の合否に入れない: `ReviewVerdict` を書かず、未達・検証の失敗で root を不合格・repair・`ReviewBlocked` にしない
 //! （task の done と Outcome の到達を分ける。未達の次の行動は controller が決める）。LLM は呼ばない。
-//! 実験 B の試作（`goal-loop-exp-tree-holder.patch`）の形を土台にしたが、試作の env の入口と `stop_on_grader` は取り込まない。
+//! 実験 B の試作（`goal-loop-exp-tree-holder.patch`）の形を土台にしたが、試作の env の入口と `ReviewBlocked` で止める処理は取り込まない。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

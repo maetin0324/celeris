@@ -6,7 +6,7 @@
 //!
 //! | 原因 | 解消 |
 //! |---|---|
-//! | 人への問い（TS の `escalate`。`human_required` の分類） | 人の回答: 問いの key の許可・提案の却下。`objective_change` は依頼文の変更も。`attempts_exhausted:<o>` は Outcome を I3 で満たす root が現れたときも（P4-B） |
+//! | 人への問い（TS の `escalate`。`human_required` の分類） | 人の回答: 問いの key の許可・提案の却下。`objective_change` は依頼文の変更も。`attempts_exhausted:<o>` は Outcome を I3 で満たす root が現れたときも（P4-B）。到達の記録を求めた `reach_record:<o>:…`・`no_grader:<o>:…` は人が `o` の到達を Roadmap に記録したときも（ADR 2026-12-06-goal-loop-controller-holder D4・D6） |
 //! | 同じ失敗（`guard_same-failure`） | 人の操作（`human_changed`）か、失敗した root 自身の完了 |
 //! | TTL（`guard_ttl`） | 外からの入力の wake |
 //! | 日次予算（`guard_budget`） | 期限（次の UTC 00:00）を過ぎ、その日の使用量が危険でなく、自動再開の回数が残り、起票の予算は有効な許可がある |
@@ -251,18 +251,50 @@ fn decide_budget(
 /// TS の `escalate`（試行の上限）の問いの key の接頭辞（`attempts_exhausted:<outcome id>`）。
 const ATTEMPTS_EXHAUSTED_PREFIX: &str = "attempts_exhausted:";
 
-/// 案件の root のうち、`outcome` を I3 で満たすもの（`task:<id>`）。snapshot は今の store から作る（TS は呼ばない）。
+/// TS が人に到達の記録を求める問いの key の接頭辞（`reach_record:<o>:<sha16>`・`no_grader:<o>:<root id>`。
+/// ADR 2026-12-06-goal-loop-controller-holder D5・D6）。
+const REACH_QUESTION_PREFIXES: [&str; 2] = ["reach_record:", "no_grader:"];
+
+/// 到達の記録を求める問いの key なら、その Outcome の id。
+fn reach_question_outcome(key: &str) -> Option<&str> {
+    REACH_QUESTION_PREFIXES
+        .iter()
+        .find_map(|p| key.strip_prefix(p))
+        .and_then(|rest| rest.split(':').next())
+        .filter(|o| !o.is_empty())
+}
+
+/// 案件の root のうち、`outcome` を I3 で満たすもの（`task:<id>`）。
 fn outcome_evidence(
     store: &SqliteStore,
     project: &str,
     outcome: &str,
     now: OffsetDateTime,
 ) -> Result<Vec<String>, StoreError> {
-    use task_core::project_proposal::{SnapshotController, SnapshotLimits, root_satisfies};
+    use task_core::project_proposal::root_satisfies;
+    let snapshot = resume_snapshot(store, project, now)?;
+    let Some(o) = snapshot.outcomes.iter().find(|o| o.id == outcome) else {
+        return Ok(Vec::new());
+    };
+    Ok(snapshot
+        .roots
+        .iter()
+        .filter(|r| root_satisfies(r, o))
+        .map(|r| format!("task:{}", r.id))
+        .collect())
+}
+
+/// 再開の判定に使う今の snapshot（store から作る。TS は呼ばない）。
+fn resume_snapshot(
+    store: &SqliteStore,
+    project: &str,
+    now: OffsetDateTime,
+) -> Result<task_core::project_proposal::ProjectSnapshot, StoreError> {
+    use task_core::project_proposal::{SnapshotController, SnapshotLimits};
     let project_id: task_core::ProjectId = project
         .parse()
         .map_err(|e| StoreError::Invalid(format!("project id {project}: {e}")))?;
-    let snapshot = task_ops::project_snapshot::build(
+    task_ops::project_snapshot::build(
         store,
         project_id,
         task_ops::project_snapshot::SnapshotContext {
@@ -280,16 +312,7 @@ fn outcome_evidence(
             now,
         },
     )
-    .map_err(|e| StoreError::Invalid(e.to_string()))?;
-    let Some(o) = snapshot.outcomes.iter().find(|o| o.id == outcome) else {
-        return Ok(Vec::new());
-    };
-    Ok(snapshot
-        .roots
-        .iter()
-        .filter(|r| root_satisfies(r, o))
-        .map(|r| format!("task:{}", r.id))
-        .collect())
+    .map_err(|e| StoreError::Invalid(e.to_string()))
 }
 
 fn decide(
@@ -369,6 +392,18 @@ fn decide(
                         "outcome": outcome, "roots": roots}),
                     ));
                 }
+            }
+            // ADR 2026-12-06-goal-loop-controller-holder D4・D6: 到達の記録を求めた問いは、人が承認済みの Roadmap に
+            // その Outcome の到達を記録したら解けた（記録が問いへの人の答え）。次の評価が続き（依存の Outcome の起票・達成）を決める。
+            if let Some(outcome) = reach_question_outcome(&key)
+                && resume_snapshot(store, project, now)?
+                    .recorded_outcome_ids
+                    .iter()
+                    .any(|o| o == outcome)
+            {
+                return Ok(resume(
+                    json!({"reason": "outcome_recorded", "question_key": key, "outcome": outcome}),
+                ));
             }
             // 依頼文を変えられるのは人だけ（CoS は `project_request_human_only`）。
             if category == "objective_change"

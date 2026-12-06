@@ -298,3 +298,19 @@ tasks: [01M9297Q6M1VDC601S2WPFB1CV]
 - 段 build の leaf（neg-close・patterns・grader・metrics）、段 seal の holdout、closeout はこの ADR の形で書く。形を変えるときはこの ADR に付記してから変える。
 - 進捗: task の進捗 `agent-docs/progress/2026-12-05-goal-loop-eval.md`、WU の進捗 `agent-docs/progress/2026-12-05-goal-loop-eval/<wu key>.md`。
 - プロダクトのコードの行数は増えない（production 0）。評価の script と試験の行数は closeout が `wc -l` で進捗に書く。
+
+## 付記（2026-12-06、段 seal の holdout）
+
+D6 の封と開封を `holdout.py` に実装するときに、次の 4 点を決めた。
+
+- 生成器の置き場: 合成の台本と seed、本番 DB（`mode=ro`）から写す query は、repo に置かず封の中（tar の `seed/`）に置く。
+  台本が repo にあると、実装側の task が holdout の場面を推測できるため。repo の `holdout.py` は、封の前の検査・封・verify・leak-check・open だけを持つ。
+  DB から写した case の `origin.sources` は、封の中の `raw/<case_id>.json`（実行した query と行）を tar 内の相対 path と sha256 で指す。
+- 封の前の検査（`holdout.py seal`）: 全 trace を `negative.py` の `check_trace` に通す。作者が書いた label（`labels.json` の `target`・`negative_met`・パターンごとの違反の有無）を
+  `negative.py` の `judge` と `patterns.py` の `judge` に照らし、1 件でも食い違えば封をしない。target ごとに 2 件以上、Outcome 未達の close（target `close-unmet`、`negative_met` false）1 件以上を求める。
+  調整用（`fixtures/tuning/`）と case id・events の sha256 が重なれば封をしない。同じ版の tar がすでにあれば封をし直さない（版を上げる）。
+- canary は `seal` が作り、各 trace の最上位の `canary` と tar の `index.json` に入れ、repo には manifest にだけ書く。
+- 開封の決定の形: `open --decision` は task-core の `DecisionRequest` の JSON（DB の `decisions.json` 列、`docs/protocol/decision.schema.json`）を読む。
+  `DecisionRecord::from_row` と同じく `answer.option`・`answer.by` を最後の回答とし、回答者の判定は `task_core::is_human_principal`（`human:` + 空でない名前）と同じ規則にする。
+  加えて、決定の問い（`question`）に manifest の sha256（64 桁）を書くことを求める。戦略の承認（`strategy::human_approval` が問いの name と sha256 を照合する）と同じく、
+  別の版の封に対する開封の決定を流用させないため。holdout を使う評価の task は、決定 `goal-loop-holdout-open` の問いにこの sha256 を書く。

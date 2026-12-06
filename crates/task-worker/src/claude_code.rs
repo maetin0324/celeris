@@ -586,15 +586,11 @@ async fn run_claude_code(
         command.arg("--allowedTools").arg(allowed);
     }
     command.args(&config.extra_args);
-    // ADR 2026-10-07-worker-no-subagents-no-llm-cli D1: subagent の道具を既定で禁止する。`extra_args` の**後ろ**に
-    // 置く（最後の語が勝つ。運用側の `--allowedTools Agent` / `--tools default` でも外れない）。subagent の道具を
-    // 外せるのは `[adapters.claude_code] subagents = "allow" | "allow_cos"` だけ（D7）。pattern kill（`pkill`・
-    // `killall`）は ADR 2026-12-06-worker-no-pattern-kill D1 で常に禁止する（共有 host の他人の process を止めない）。
-    command
-        .arg("--disallowedTools")
-        .arg(crate::tool_policy::claude_code_disallowed_tools_value(
-            !config.subagents.allows(req),
-        ));
+    // ADR 2026-10-07 D1/D7・ADR 2026-12-06-worker-no-pattern-kill D1: `extra_args` の**後ろ**に置く（最後の語が勝つ）。
+    // subagent の道具だけ `subagents = "allow" | "allow_cos"` で外れ、pattern kill（pkill・killall）は常に残る。
+    let deny_subagents = !config.subagents.allows(req);
+    let disallowed = crate::tool_policy::claude_code_disallowed_tools_value(deny_subagents);
+    command.args(["--disallowedTools", disallowed.as_str()]);
     // F5-fix5: headless の run では background task を無効にする（Claude Code CLI 2.1.283 は
     // `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` が立っていると Bash / Agent の `run_in_background` を道具の
     // schema から外す）。background が無いぶん、foreground の Bash が run の壁時計まで待てるよう

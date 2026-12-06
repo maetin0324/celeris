@@ -251,11 +251,13 @@ D3 の判定は、終端でない task が残る 12 件が `null`（`not_all_ter
 - D2 の調整用 fixture の形: `negative.py check-trace fixtures/tuning/*.json` → exit 0（19 件とも違反なし）。
 - grader の例: `check-bundle examples/bundle-a9-c08.json` → exit 0（出典 18 件）、出典つきの判定 → exit 0（achieved false）、出典なしの判定 → exit 1。
 - 指標: `metrics.py check examples/metrics-baseline.json` → exit 0（simulated 13 rows・除外 31、real_llm 8 rows・除外 4）。`compare --section simulated` → exit 0（全 case 未比較、新方式の row なし）。
-- `sh scripts/dev/check-doc-links.sh` → @DOCLINKS@、`sh scripts/dev/check-adr-numbers.sh` → @ADRNUM@、`sh scripts/dev/progress-index.sh --check` → @PINDEX@。
+- `sh scripts/dev/check-doc-links.sh` → exit 0（ok）、`sh scripts/dev/check-adr-numbers.sh` → exit 0（ok、489 files）、`sh scripts/dev/progress-index.sh --check` → exit 0（ok）。
 - プロダクトのコード: `git diff --quiet $(git merge-base HEAD main) -- crates/ control-ts/ web/ docs/protocol/ docs/api/` → exit 0。
 - 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の path は `scripts/dev/goal-loop-eval/README.md` と `agent-docs/progress/2026-12-05-goal-loop-eval*` だけ。
-- `bash scripts/dev/test-affected.sh` → @TA@
-- `cargo clippy --workspace -- -D warnings` → @CLIPPY@、`cargo fmt --all -- --check` → @FMT@（Rust の変更なし）。
+- `bash scripts/dev/test-affected.sh` → exit 0（156 秒、`試験対象の変更なし（docs のみ等）`。repo health の gate の試験 126 件 OK）。
+  repo-health は verdict=pass・fail_grade 0、new 1・worsened 3 はすべて warning の候補で、最初の提出と同じ 4 件: `dup.public-surface` が sub command 名 `check`（metrics.py）・`verify`（holdout.py）・`run`（negative.py）を他の script と同名と指摘、
+  `dup.contract` が `negative.py` の `InputError` を他の 3 script と同名と指摘。sub command 名は ADR D1 が決めたもので、意味も違うので変えていない。
+- `cargo clippy --workspace -- -D warnings` → exit 0（52 秒）、`cargo fmt --all -- --check` → exit 0（Rust の変更なし）。
 - LLM の run・API の起動: 0 回（0 USD）。holdout は開封していない。
 
 ## 未解決

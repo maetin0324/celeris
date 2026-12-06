@@ -87,7 +87,7 @@ updated: 2026-12-06
 
 ## 検査（提出時の HEAD で実行。全差分は `CELERIS_WU_BASE=`、基準は `git merge-base HEAD main`）
 - check の 1 行 `CELERIS_WU_BASE= bash scripts/dev/test-affected.sh && cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`:
-  exit 0（attempt 2、18:44〜18:59 UTC）。要点:
+  exit 0。attempt 2 で 2 回実行した（18:44〜18:59 UTC と、この記録の commit の後の 19:00〜19:13 UTC）。2 回とも下の数で同じ。要点:
   - repo-health: verdict=pass、new 0・worsened 0。
   - web: typecheck 通過、unit 108 file・777 件 pass。
   - control-ts: typecheck 通過、test 6 file・167 件 pass。`test-ts-verify.sh` 20 passed, 0 failed。

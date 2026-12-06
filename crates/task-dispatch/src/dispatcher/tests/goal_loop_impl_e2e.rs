@@ -1029,6 +1029,10 @@ async fn goal_loop_impl_e2e_a_r1_stall_answer_moves_on() {
 
 const EXP_B_RAW: &str = "agent-docs/progress/2026-12-06-goal-loop-exp-tree-holder/raw/run2";
 
+/// 付記「決定器の契約の修復」R1 の E2E: worker の run の失敗で failed の root（unit effects-e2e）。
+#[path = "goal_loop_impl_e2e_worker_fail.rs"]
+mod worker_fail;
+
 /// 実験 B の組（`raw/run2/<group>.json` の `grader_input` の束と判定）。
 fn exp_b_group(group: &'static str) -> Input {
     let v: Value = serde_json::from_slice(&read(

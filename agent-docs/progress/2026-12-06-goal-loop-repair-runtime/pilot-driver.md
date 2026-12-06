@@ -60,17 +60,19 @@ Rust の試験は値を assert するが、script は raw の `rules` の数を�
 | parent-eval-blind/test_pilot_score.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_pilot_score.py` | 0（26 tests） | 節に足した |
 | parent-eval-blind/test_research.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_research.py` | 0（16 tests） | 節に足した |
 
-## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- `bash scripts/dev/test-long-horizon-pilot.sh --out $TMPDIR/lhp`: exit 1（578 秒）。
+## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`。run 3 で再実行）
+- `bash scripts/dev/test-affected.sh`: exit 0（1088 秒）。long-horizon-pilot の節で 9 本の python 試験（18・33・21・11・15・21・20・26・16 tests、
+  全部 OK）、`test-git-seed: OK`、`test-stub-reviewer: OK`、`test-ts-verify: 20 passed, 0 failed`。crate（celeris・celeris-campaign・
+  celeris-script・celerisctl・llm-proxy・task-dispatch）は 4170 passed・11 skipped、bundle SKIP 0 件。
+- `cargo fmt --all -- --check`: exit 0。
+- `cargo clippy --workspace -- -D warnings`: exit 0（58 秒）。
+- `sh scripts/dev/progress-index.sh --check`: exit 0（`progress-index --check: ok`）。
+- `bash scripts/dev/test-long-horizon-pilot.sh --out $TMPDIR/lhp`: exit 1（665 秒）。段 2 は子 task pilot-stub-align の範囲。
   - 段 1: dispatch 7 passed・api 3 passed・review_check 2 passed、`test-stub-reviewer: OK`、
     `test-long-horizon-pilot: virtual raw ok (7 scenarios, 7 gate rows)`（reach_record_asks の検査を含む）。
-  - 段 2: stub の pilot は exit 0 で facts を書いた（`stub.log` に HTTP 422 は 0 件）。raw 検査が `new verdict … fail`・
-    `new roots are not all done`・`new rules ['pc/outcome-open']`・`new achieved_at None` で落ちた。
-- `bash scripts/dev/test-affected.sh`: exit 0（898 秒）。long-horizon-pilot の節で 9 本の python 試験（18・33・21・11・15・21・20・26・16 tests）、
-  `test-git-seed: OK`、`test-stub-reviewer: OK`。crate（celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch）は
-  4170 passed・11 skipped、bundle SKIP 0 件。test-ts-verify と runner の一時領域の試験も通った。
-- `cargo fmt --all -- --check`: exit 0。
-- `cargo clippy --workspace -- -D warnings`: exit 0（57 秒）。
+  - 段 2: stub の pilot は facts を書いた（stub の log に HTTP 422 は 0 件）。raw 検査が `new verdict … fail`（`outcome_reached(o1..o4)` が
+    `grader: missing_file`）・`new roots are not all done`（o1:1 が reviewing → blocked、暗黙の条件 3 が `health_check_error: checker_missing`）・
+    `new rules ['pc/outcome-open']`・`new achieved_at None` で落ちた。run 1 と同じ。
 
 ## 未解決
 担当: `test-long-horizon-pilot.sh` の段 2・2b・2c（stub の LLM pilot、C08 の `new`・`old.passive`）と `test-pilot-drain.sh` の整合は、

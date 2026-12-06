@@ -50,12 +50,20 @@ updated: 2026-12-06
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 - `cargo nextest run -p task-dispatch -E 'test(/parent_review_wait/)'` → 2 passed
+- `bash scripts/dev/test-affected.sh` → exit 1。repo health は `verdict=pass`（worsened=0・new=0）、repo_health_gate の試験は pass、
+  web の `tsc -b` は pass。web の unit 試験は 108 file のうち 5 file が落ちた（752 passed）。5 件とも
+  `browserType.launch: Executable doesn't exist at ~/.cache/ms-playwright/chromium_headless_shell-1243/…`（この host の
+  Playwright の browser は `chromium_headless_shell-1248` だけ）で、host の環境が原因。この WU は `web/` と API の型を変えていない。
+  script はこの段で止まり、nextest の段に進まないため、同じ crate の組で次の 2 つを手で走らせた。
+- `cargo nextest run --workspace -E 'package(=celeris) | package(=celeris-campaign) | package(=celeris-mcp) | package(=celerisctl) | package(=llm-proxy) | package(=task-api) | package(=task-dispatch) | package(=task-ops) | package(=task-worker)'`
+  （`test-affected.sh --list` の crate と同じ）→ exit 0、7242 passed、33 skipped
+- `cargo test --doc --workspace` → exit 0
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
-- `bash scripts/dev/test-affected.sh` → 下の「test-affected の結果」
 
 ## 未解決
-- 無し（この WU の範囲）。
+- この host の Playwright の browser の版（1248）が web の要求（1243）と合わず、web の unit 試験の 5 file が落ちる。
+  repo の不具合ではない。host で `pnpm exec playwright install chromium`（web/ で）を人が実行すれば解消する見込み（未確認）。
 
 ## 提案
 - 無し。

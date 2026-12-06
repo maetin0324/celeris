@@ -147,6 +147,12 @@ def append_only_violations(seen, now):
 
 
 SEED_BRANCH = "main"
+# driver 自身の repo（scripts/dev/long-horizon-pilot/driver.py から 3 つ上）。
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+# task_core::required_checks::health の CHECKER_DIR と、release の同梱が一緒に写す付随の file（SOURCE_SIZE_REPORT）。
+# 組み込み generic の profile では arch-map の rule が not_applicable なので ARCH_MAP_CHECKER は要らない。
+HEALTH_CHECKER_DIR = "scripts/dev/repo-health"
+HEALTH_CHECKER_SIDE = ("scripts/dev/source-size-report.py",)
 VERIFY_STEP = re.compile(r"`python3 minichunk\.py verify (C\d+) (o\d+)`")
 
 
@@ -192,9 +198,32 @@ def review_record(conn, task_id, acceptance, sources):
     return {"verdicts": verdicts, "command_checks": checks, "discrepancies": discrepancies}
 
 
+def copy_health_checker(dest):
+    """driver 自身の repo の repo health の検査器を dest（seed の作業場所）の同じ path に写す。
+
+    一時 daemon は --release なしで起動し同梱の検査器を持たないので、seed の base に検査器が無いと root が
+    checker_missing で blocked になる（crates/celeris/src/daemon/repo_health_path.rs、task_core の
+    required_checks::health::applicability）。写す file は release の同梱（scripts/selfdeploy/lib.sh の
+    sd_bundle_repo_health）と同じ: CHECKER_DIR から profiles/ を除いたものと source-size-report.py。profiles/ は
+    agent-platform の policy で seed の repo のものではないので写さず、検査器は組み込み generic で評価する
+    （同梱の検査器で評価したときと同じ判定）。写す元はこの 1 か所で、fixtures に写しを置かない。
+    """
+    dest = pathlib.Path(dest)
+
+    def ignore(d, names):
+        top = pathlib.Path(d) == REPO_ROOT / HEALTH_CHECKER_DIR
+        return [n for n in names if n == "__pycache__" or (top and n == "profiles")]
+
+    shutil.copytree(REPO_ROOT / HEALTH_CHECKER_DIR, dest / HEALTH_CHECKER_DIR, ignore=ignore, dirs_exist_ok=True)
+    for side in HEALTH_CHECKER_SIDE:
+        shutil.copy2(REPO_ROOT / side, dest / side)
+
+
 def make_git_seed(seed, dest):
-    """seed を dest にコピーし、git init と初回 commit を作る（dest は案件の repo の primary）。"""
+    """seed を dest にコピーし、repo health の検査器を足して git init と初回 commit を作る（dest は案件の repo の
+    primary）。"""
     shutil.copytree(seed, dest, dirs_exist_ok=True)
+    copy_health_checker(dest)
     env = {**os.environ, "GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost",
            "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
     for cmd in (["init", "-q", "-b", SEED_BRANCH], ["add", "-A"],

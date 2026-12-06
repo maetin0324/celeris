@@ -51,7 +51,10 @@ python3 -I scripts/dev/goal-loop-eval/test_holdout.py
 - 条件 2: `python3 -I scripts/dev/goal-loop-eval/test_holdout.py` → exit 0（`Ran 16 tests`、`OK`）。verify、改ざんの検知（1 byte を変えると verify・open が exit 1）、決定なしの open の拒否、人でない回答者（`operator:`・`cos:`・`mcp:`・`human`・`human:`・`daemon`）の拒否、回答 keep-sealed・状態 open・別の key・別の版の sha256 の拒否、人の回答での開封、leak-check の検出、封の拒否（調整用と同じ events・`tuning-` の case id・label と規則の食い違い・パターンの件数の不足・未達の close の欠け）を確かめる。
 - 条件 3（調整用と重ならない）: `seal` の検査と、封の後に封の中の `index.json` と `fixtures/tuning/` を突き合わせた結果: 調整用 19 件（全件 `tuning-`）、holdout 19 件（全件 `ho-`）、case id の重なり 0、events を正規化した列の sha256 の重なり 0。
 - 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は `scripts/dev/goal-loop-eval/` の 3 file、ADR の付記、この進捗だけ。`__pycache__` は作っていない。
-- 既定の検査の結果は result.json の summary に書く（test-affected・clippy・fmt・progress-index --check）。
+- `bash scripts/dev/test-affected.sh` → exit 0（`試験対象の変更なし（docs のみ等）`、repo-health `verdict=pass`）。`cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0、`sh scripts/dev/check-doc-links.sh` → exit 0。
+- 同じ dir の他の試験も通る: `test_patterns.py` 47・`test_negative.py` 20・`test_grader_input.py` 24・`test_metrics.py` 23（すべて OK）、`patterns.py check-catalog` → exit 0。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → `verdict=pass`、new 0、worsened 1（`dup.public-surface` の warning。sub command 名 `verify` が `prod_shadow.py`・`yomiyasu_check.py` と同じ。名前は WU の objective が指定し、意味も違う〈manifest と封の file の照合〉ので、共通化しない）。
 
 ## LoC
 

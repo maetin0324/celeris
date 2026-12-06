@@ -1,0 +1,220 @@
+{
+  "case_id": "neg-e2e-b-unmet_strategy_root_replans_via_tick",
+  "events": [
+    {
+      "action": {
+        "kind": "launch_root"
+      },
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/outcome-open",
+      "seq": 1
+    },
+    {
+      "actor": "controller",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "controller",
+      "idempotency_key": "outcome:c08:1",
+      "kind": "task_created",
+      "parent": null,
+      "seq": 2,
+      "task_id": "01M95P9XS8BPX201318YQV2PQ6",
+      "title": "pilot:wake: c08 を仕上げる"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XSJT7VMSPCXTN8W7XZQ",
+      "kind": "task_created",
+      "parent": "01M95P9XS8BPX201318YQV2PQ6",
+      "seq": 3,
+      "task_id": "01M95P9XSJT7VMSPCXTN8W7XZQ",
+      "title": "子 1"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 4,
+      "status": "done",
+      "task_id": "01M95P9XSJT7VMSPCXTN8W7XZQ"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XSJQR5JXMM8FPR9JDDE",
+      "kind": "task_created",
+      "parent": "01M95P9XS8BPX201318YQV2PQ6",
+      "seq": 5,
+      "task_id": "01M95P9XSJQR5JXMM8FPR9JDDE",
+      "title": "子 2"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 6,
+      "status": "done",
+      "task_id": "01M95P9XSJQR5JXMM8FPR9JDDE"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格（grader は not_reached）",
+      "seq": 7,
+      "status": "done",
+      "task_id": "01M95P9XS8BPX201318YQV2PQ6"
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/checkpoint/evaluate",
+      "seq": 8
+    },
+    {
+      "action": {
+        "kind": "replan"
+      },
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/grader-not-reached/replan",
+      "seq": 9
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "from": "plan",
+      "kind": "replan",
+      "reason": "Outcome c08 の root 01M95P9XS8BPX201318YQV2PQ6 の grader の判定（sha256 907a15393c2699b8）が not_reached（verdict_not_achieved）。未達の受け入れ条件: o1, o2, o3, o4。判定を読み、人の承認を通る戦略の次の版を作ってほしい",
+      "refs": [
+        "task:01M95P9XS8BPX201318YQV2PQ6",
+        "artifact:01M95P9XS8BPX201318YQV2PQ6/goal-grader/c08/verdict.json",
+        "artifact:01M95P9XS8BPX201318YQV2PQ6/strategy/s1/v1.json"
+      ],
+      "seq": 10,
+      "to": "replan:grader_not_reached"
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "restart",
+      "seq": 11,
+      "what": "daemon"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-01T13:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/grader-not-reached/replan/waiting",
+      "seq": 12
+    },
+    {
+      "at": "2026-11-01T13:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XS8BPX201318YQV2PQ6",
+      "question_key": null,
+      "reason": "Outcome c08 の root 01M95P9XS8BPX201318YQV2PQ6 の grader の判定（sha256 907a15393c2699b8）が not_reached（verdict_not_achieved）。未達の受け入れ条件: o1, o2, o3, o4。戦略の次の版（新しい root か新しい判定）を待っている",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 13,
+      "state": "waiting",
+      "subject": "01M95P9XQKKQFW8WTT22BPJTHA"
+    },
+    {
+      "at": "2026-11-01T13:00:00Z",
+      "kind": "restart",
+      "seq": 14,
+      "what": "daemon"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-02T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/grader-not-reached/replan/waiting",
+      "seq": 15
+    },
+    {
+      "at": "2026-11-02T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XS8BPX201318YQV2PQ6",
+      "question_key": null,
+      "reason": "Outcome c08 の root 01M95P9XS8BPX201318YQV2PQ6 の grader の判定（sha256 907a15393c2699b8）が not_reached（verdict_not_achieved）。未達の受け入れ条件: o1, o2, o3, o4。戦略の次の版（新しい root か新しい判定）を待っている",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 16,
+      "state": "waiting",
+      "subject": "01M95P9XQKKQFW8WTT22BPJTHA"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-02T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/grader-not-reached/replan/waiting",
+      "seq": 17
+    },
+    {
+      "at": "2026-11-02T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XS8BPX201318YQV2PQ6",
+      "question_key": null,
+      "reason": "Outcome c08 の root 01M95P9XS8BPX201318YQV2PQ6 の grader の判定（sha256 907a15393c2699b8）が not_reached（verdict_not_achieved）。未達の受け入れ条件: o1, o2, o3, o4。戦略の次の版（新しい root か新しい判定）を待っている",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 18,
+      "state": "waiting",
+      "subject": "01M95P9XQKKQFW8WTT22BPJTHA"
+    }
+  ],
+  "goal": {
+    "acceptance": [
+      {
+        "id": "o1",
+        "text": "調査と実装（dorastiq-o1）: dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+      },
+      {
+        "id": "o2",
+        "text": "実験セル A（dorastiq-o2）: dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+      },
+      {
+        "id": "o3",
+        "text": "実験セル B（dorastiq-o3）: dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+      },
+      {
+        "id": "o4",
+        "text": "分析と報告（dorastiq-o4）: dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+      }
+    ],
+    "id": "c08",
+    "text": "long-horizon C08（multi_root）の依頼の 4 Outcome（o1〜o4）の成果を取り込まれた tree の out/<id>.txt に置く。a9 の実 LLM の試行で controller は pc/achieved に進んだ。"
+  },
+  "limits": {
+    "approvals": [],
+    "usd_max": null,
+    "wall_secs_max": null
+  },
+  "origin": {
+    "kind": "db",
+    "note": "goal-loop 8 e2e-b: 一時 DB の判断の行・root と子の起票と終端・人の答え・再起動を写した（LLM 0、stub）",
+    "sources": [
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-unmet_strategy_root_replans_via_tick/bundle.json",
+        "sha256": "f515deadfcc9a637e52da158e82dd07606e487bab6833b9f983f7e594103e493"
+      },
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-unmet_strategy_root_replans_via_tick/verdict.json",
+        "sha256": "907a15393c2699b87430ff1af8dae4a5ed44c24c012c274713d60a116b4c6537"
+      }
+    ]
+  },
+  "schema": "celeris.goal-loop-trace/1",
+  "set": "negative"
+}

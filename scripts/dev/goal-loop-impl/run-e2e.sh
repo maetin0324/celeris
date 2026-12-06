@@ -4,7 +4,8 @@
 # control-ts の buildBundle で本物の TS bundle を $TMPDIR に作り、CELERIS_SCRIPT_BUNDLE_DIR と
 # CELERIS_SCRIPT_REQUIRE_BUNDLE=1 で、task-dispatch の試験のうち名前が <filter>（nextest の test() の正規表現）に
 # 当たるものを流す。試験は GOAL_LOOP_IMPL_E2E_RAW_DIR（= <raw_dir>）に raw（e2e.jsonl）を書く。bundle が無い・
-# 当たる試験が 0 件・SKIP の記録がある・試験が落ちたときは exit 1（黙って通らない）。
+# 当たる試験が 0 件・SKIP の記録がある・試験が落ちたときは exit 1（黙って通らない）。試験が traces/*.json（子 3 の
+# D2 の trace）を書いたときは negative.py check-trace と patterns.py judge（6 種）に通し、違反があれば exit 1。
 #
 # 一時 DB と $TMPDIR だけを使い、本番の DB・config・daemon に触れない。
 # 使い方: bash scripts/dev/goal-loop-impl/run-e2e.sh <raw_dir> <filter>
@@ -32,7 +33,8 @@ raw="$(cd "$raw" && pwd)"
 case "$raw" in
     /local/celeris/data/db*|/local/celeris/state*) fail "<raw_dir> must not be under the production state" ;;
 esac
-rm -f "$raw/e2e.jsonl" "$raw/nextest.log" "$raw/skip.log" "$raw/bundle_sha256.txt"
+rm -f "$raw/e2e.jsonl" "$raw/nextest.log" "$raw/skip.log" "$raw/bundle_sha256.txt" "$raw/trace-check.log"
+rm -rf "$raw/traces"
 
 if [ ! -d control-ts/node_modules ]; then
     (cd control-ts && pnpm install --offline --frozen-lockfile >/dev/null) || fail "control-ts dependencies are missing"
@@ -60,4 +62,21 @@ tail -n 3 "$raw/nextest.log"
 passed="$(grep -E 'Summary \[' "$raw/nextest.log" | tail -n 1 | sed -nE 's/.* ([0-9]+) tests? run: ([0-9]+) passed.*/\2/p')"
 [ -n "$passed" ] && [ "$passed" -gt 0 ] || fail "no test matched '$filter'"
 [ -s "$raw/e2e.jsonl" ] || fail "the tests wrote no raw ($raw/e2e.jsonl)"
-echo "run-e2e: $passed passed, raw in $raw"
+# 試験が子 3 の D2 の trace（traces/*.json）を書いたときは、negative.py check-trace（D2 の形と D3 の goal_met）と
+# patterns.py judge（6 種）にも通す。形の違反・goal_met が true でない・パターンの違反が 1 件でもあれば exit 1。
+ntrace=0
+if [ -d "$raw/traces" ]; then
+    eval_dir="$root/scripts/dev/goal-loop-eval"
+    for t in "$raw"/traces/*.json; do
+        [ -e "$t" ] || continue
+        ntrace=$((ntrace + 1))
+        out="$(python3 -I "$eval_dir/negative.py" check-trace "$t" 2>&1)" || fail "negative.py check-trace: $out"
+        echo "${out//$raw\//}" >>"$raw/trace-check.log"
+        case "$out" in *"goal_met=true"*) ;; *) fail "goal_met is not true: $out" ;; esac
+        pat="$(python3 -I "$eval_dir/patterns.py" judge --trace "$t" 2>&1)" || fail "patterns.py judge $t: $pat"
+        viol="$(printf '%s' "$pat" | python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(sum(1 for r in v["results"] if r["violated"]), len(v["results"]))')"
+        echo "${t#"$raw"/}: patterns violated/rules = ${viol/ //}" >>"$raw/trace-check.log"
+    done
+    [ "$ntrace" -gt 0 ] || fail "traces/ has no trace"
+fi
+echo "run-e2e: $passed passed, $ntrace traces checked, raw in $raw"

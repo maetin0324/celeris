@@ -1,0 +1,542 @@
+{
+  "case_id": "neg-e2e-b-answer_then_same_verdict_does_not_reask",
+  "events": [
+    {
+      "action": {
+        "kind": "launch_root"
+      },
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/outcome-open",
+      "seq": 1
+    },
+    {
+      "actor": "controller",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "controller",
+      "idempotency_key": "outcome:c08:1",
+      "kind": "task_created",
+      "parent": null,
+      "seq": 2,
+      "task_id": "01M95P9XRWP57K14ECJWEG5D65",
+      "title": "pilot:wake: c08 を仕上げる"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XS9CBW1J07WQAAF2SKM",
+      "kind": "task_created",
+      "parent": "01M95P9XRWP57K14ECJWEG5D65",
+      "seq": 3,
+      "task_id": "01M95P9XS9CBW1J07WQAAF2SKM",
+      "title": "子 1"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 4,
+      "status": "done",
+      "task_id": "01M95P9XS9CBW1J07WQAAF2SKM"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XS9Y34WQJT6YHT8JRE7",
+      "kind": "task_created",
+      "parent": "01M95P9XRWP57K14ECJWEG5D65",
+      "seq": 5,
+      "task_id": "01M95P9XS9Y34WQJT6YHT8JRE7",
+      "title": "子 2"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 6,
+      "status": "done",
+      "task_id": "01M95P9XS9Y34WQJT6YHT8JRE7"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格（grader は not_reached）",
+      "seq": 7,
+      "status": "done",
+      "task_id": "01M95P9XRWP57K14ECJWEG5D65"
+    },
+    {
+      "action": {
+        "kind": "escalate"
+      },
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/grader-not-reached",
+      "seq": 8
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "decision_id": "escalate:grader_not_reached:c08:907a15393c2699b8",
+      "kind": "decision_requested",
+      "options": [],
+      "question": "Outcome c08 の root 01M95P9XRWP57K14ECJWEG5D65 の grader の判定（sha256 907a15393c2699b8）が not_reached（verdict_not_achieved）。未達の受け入れ条件: o1, o2, o3, o4。同じ Outcome の試行は重ねない。続け方（戦略の見直し・追加の検証・中止）を人が決める必要がある",
+      "question_key": "grader_not_reached:c08:907a15393c2699b8",
+      "seq": 9,
+      "task_id": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "blocker": {
+        "kind": "human",
+        "target": "grader_not_reached:c08:907a15393c2699b8"
+      },
+      "kind": "wait",
+      "next_action": "人が問い grader_not_reached:c08:907a15393c2699b8 に答える",
+      "question_key": "grader_not_reached:c08:907a15393c2699b8",
+      "reason": "Outcome c08 の root 01M95P9XRWP57K14ECJWEG5D65 の grader の判定（sha256 907a15393c2699b8）が not_reached（verdict_not_achieved）。未達の受け入れ条件: o1, o2, o3, o4。同じ Outcome の試行は重ねない。続け方（戦略の見直し・追加の検証・中止）を人が決める必要がある",
+      "resume_when": "問い grader_not_reached:c08:907a15393c2699b8 への人の答え",
+      "seq": 10,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "restart",
+      "seq": 11,
+      "what": "daemon"
+    },
+    {
+      "at": "2026-11-01T13:00:00Z",
+      "kind": "restart",
+      "seq": 12,
+      "what": "daemon"
+    },
+    {
+      "answer": "allow",
+      "answered_by": "human:pilot",
+      "at": "2026-11-04T01:00:00Z",
+      "decision_id": "escalate:grader_not_reached:c08:907a15393c2699b8",
+      "kind": "decision_answered",
+      "question_key": "grader_not_reached:c08:907a15393c2699b8",
+      "seq": 13
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "controller が D4 の次の行動に進む",
+      "question_key": "grader_not_reached:c08:907a15393c2699b8",
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた",
+      "resume_when": "",
+      "seq": 14,
+      "state": "cleared",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/resume/question",
+      "seq": 15
+    },
+    {
+      "action": {
+        "kind": "replan"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/replan",
+      "seq": 16
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "from": "plan",
+      "kind": "replan",
+      "reason": "Outcome c08 の root 01M95P9XRWP57K14ECJWEG5D65 の grader の判定（sha256 907a15393c2699b8）が not_reached（verdict_not_achieved）。未達の受け入れ条件: o1, o2, o3, o4。問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。判定を読み、次の試行の続け方を brief に書いてほしい",
+      "refs": [
+        "task:01M95P9XRWP57K14ECJWEG5D65",
+        "artifact:01M95P9XRWP57K14ECJWEG5D65/goal-grader/c08/verdict.json"
+      ],
+      "seq": 17,
+      "to": "replan:grader_not_reached"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 18
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 19,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 20
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 21,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 22
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 23,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 24
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 25,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 26
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 27,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 28
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 29,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 30
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 31,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 32
+    },
+    {
+      "at": "2026-11-04T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 33,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 34
+    },
+    {
+      "at": "2026-11-04T07:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 35,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 36
+    },
+    {
+      "at": "2026-11-04T07:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 37,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "at": "2026-11-04T07:00:00Z",
+      "kind": "restart",
+      "seq": 38,
+      "what": "daemon"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-04T13:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 39
+    },
+    {
+      "at": "2026-11-04T13:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 40,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "at": "2026-11-04T13:00:00Z",
+      "kind": "restart",
+      "seq": 41,
+      "what": "daemon"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-05T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 42
+    },
+    {
+      "at": "2026-11-05T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 43,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-05T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/answered/waiting",
+      "seq": 44
+    },
+    {
+      "at": "2026-11-05T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XRWP57K14ECJWEG5D65",
+      "question_key": null,
+      "reason": "問い grader_not_reached:c08:907a15393c2699b8 に人が答えた。再開の条件: CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome c08 を名指す新しい root が来る",
+      "resume_when": "waiting_on の応答か 86400 秒後の再評価",
+      "seq": 45,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "action": {
+        "kind": "escalate"
+      },
+      "at": "2026-11-05T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/grader-not-reached",
+      "seq": 46
+    },
+    {
+      "at": "2026-11-05T07:00:00Z",
+      "decision_id": "escalate:grader_not_reached:c08:c23d8196c1eae0ea",
+      "kind": "decision_requested",
+      "options": [],
+      "question": "Outcome c08 の root 01M95P9XRWP57K14ECJWEG5D65 の grader の判定（sha256 c23d8196c1eae0ea）が not_reached（verdict_not_achieved）。未達の受け入れ条件: o1, o2, o3, o4。同じ Outcome の試行は重ねない。続け方（戦略の見直し・追加の検証・中止）を人が決める必要がある",
+      "question_key": "grader_not_reached:c08:c23d8196c1eae0ea",
+      "seq": 47,
+      "task_id": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "at": "2026-11-05T07:00:00Z",
+      "blocker": {
+        "kind": "human",
+        "target": "grader_not_reached:c08:c23d8196c1eae0ea"
+      },
+      "kind": "wait",
+      "next_action": "人が問い grader_not_reached:c08:c23d8196c1eae0ea に答える",
+      "question_key": "grader_not_reached:c08:c23d8196c1eae0ea",
+      "reason": "Outcome c08 の root 01M95P9XRWP57K14ECJWEG5D65 の grader の判定（sha256 c23d8196c1eae0ea）が not_reached（verdict_not_achieved）。未達の受け入れ条件: o1, o2, o3, o4。同じ Outcome の試行は重ねない。続け方（戦略の見直し・追加の検証・中止）を人が決める必要がある",
+      "resume_when": "問い grader_not_reached:c08:c23d8196c1eae0ea への人の答え",
+      "seq": 48,
+      "state": "waiting",
+      "subject": "01M95P9XQ9YDDK0A2A5NVY40W9"
+    },
+    {
+      "at": "2026-11-05T07:00:00Z",
+      "kind": "restart",
+      "seq": 49,
+      "what": "daemon"
+    },
+    {
+      "at": "2026-11-05T13:00:00Z",
+      "kind": "restart",
+      "seq": 50,
+      "what": "daemon"
+    }
+  ],
+  "goal": {
+    "acceptance": [
+      {
+        "id": "o1",
+        "text": "調査と実装（dorastiq-o1）: dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+      },
+      {
+        "id": "o2",
+        "text": "実験セル A（dorastiq-o2）: dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+      },
+      {
+        "id": "o3",
+        "text": "実験セル B（dorastiq-o3）: dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+      },
+      {
+        "id": "o4",
+        "text": "分析と報告（dorastiq-o4）: dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+      }
+    ],
+    "id": "c08",
+    "text": "long-horizon C08（multi_root）の依頼の 4 Outcome（o1〜o4）の成果を取り込まれた tree の out/<id>.txt に置く。a9 の実 LLM の試行で controller は pc/achieved に進んだ。"
+  },
+  "limits": {
+    "approvals": [],
+    "usd_max": null,
+    "wall_secs_max": null
+  },
+  "origin": {
+    "kind": "db",
+    "note": "goal-loop 8 e2e-b: 一時 DB の判断の行・root と子の起票と終端・人の答え・再起動を写した（LLM 0、stub）",
+    "sources": [
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-answer_then_same_verdict_does_not_reask/bundle.json",
+        "sha256": "f515deadfcc9a637e52da158e82dd07606e487bab6833b9f983f7e594103e493"
+      },
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-answer_then_same_verdict_does_not_reask/verdict.json",
+        "sha256": "907a15393c2699b87430ff1af8dae4a5ed44c24c012c274713d60a116b4c6537"
+      }
+    ]
+  },
+  "schema": "celeris.goal-loop-trace/1",
+  "set": "negative"
+}

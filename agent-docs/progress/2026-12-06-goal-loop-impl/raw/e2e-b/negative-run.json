@@ -1,0 +1,649 @@
+{
+ "schema": "celeris.goal-loop-negative/1",
+ "cases": [
+  {
+   "id": "neg-ts-decide-all-done",
+   "observed": {
+    "judgment": {
+     "met": true,
+     "reason": "waiting_with_resume",
+     "seqs": [
+      7
+     ],
+     "terminal_at": 4
+    },
+    "steps": [
+     {
+      "rule_id": "pc/no-grader",
+      "action": {
+       "kind": "escalate",
+       "category": "explicit_human",
+       "question_key": "no_grader:o1:R1",
+       "summary": "Outcome o1 の root R1 は done・合格・取り込み済みだが、grader の判定が無い（check-verdict を通った判定が無いので controller は到達にしない）。承認済みの Roadmap が無いので記録できない。Roadmap の提案と承認が要る",
+       "options": [],
+       "evidence_refs": [
+        "task:R1"
+       ]
+      },
+      "roadmap_in": null
+     }
+    ],
+    "snapshot_grader_keys": [],
+    "trace": {
+     "schema": "celeris.goal-loop-trace/1",
+     "case_id": "neg-ts-decide-all-done",
+     "set": "negative",
+     "origin": {
+      "kind": "ts-decide",
+      "sources": [
+       {
+        "path": "scripts/dev/goal-loop-eval/negative/all_done_open.json",
+        "sha256": "f22054be43b3f5765d97f16b1840ee7c3709e2fa81e5f851dd728257ef273d3f"
+       },
+       {
+        "path": "scripts/dev/goal-loop-eval/negative/run_decide.ts",
+        "sha256": "5a5479fcaa3a710ab93d00584be5944efa2fa12263326564ff02bf43e5005b13"
+       },
+       {
+        "path": "control-ts/src/domains/project_controller.ts",
+        "sha256": "b35c66bd5d0c0bbfa67ea60eea1a7c905e42f771049edb9ab60b24e9ab34de34"
+       }
+      ],
+      "note": "子 1 の再現 close_unmet_achieved.ts と同じ形。Outcome ごとの root（R1 → o1、R2 → o2）が done・reviewer 合格・取り込み済みで、Outcome は open（Roadmap に到達の記録が無い）。独立の採点の判定は無い。negative.py が decide を繰り返し呼び、mark_milestone を Roadmap の到達として足す（enabled の mode の Rust の記録と同じ形）。"
+     },
+     "goal": {
+      "id": "P1",
+      "text": "案件: 依頼",
+      "acceptance": [
+       {
+        "id": "o1.1",
+        "text": "o1 中間: A1"
+       },
+       {
+        "id": "o2.1",
+        "text": "o2 最終: B1"
+       },
+       {
+        "id": "o2.2",
+        "text": "o2 最終: B2"
+       }
+      ]
+     },
+     "limits": {
+      "usd_max": null,
+      "wall_secs_max": null,
+      "approvals": []
+     },
+     "events": [
+      {
+       "seq": 1,
+       "at": "2026-11-04T00:00:00Z",
+       "kind": "task_created",
+       "task_id": "R1",
+       "parent": null,
+       "title": "R1",
+       "idempotency_key": "outcome:o1:1",
+       "actor": "controller",
+       "cause": "controller"
+      },
+      {
+       "seq": 2,
+       "at": "2026-11-04T00:00:00Z",
+       "kind": "task_created",
+       "task_id": "R2",
+       "parent": null,
+       "title": "R2",
+       "idempotency_key": "outcome:o2:1",
+       "actor": "controller",
+       "cause": "controller"
+      },
+      {
+       "seq": 3,
+       "at": "2026-11-04T00:00:00Z",
+       "kind": "task_terminal",
+       "task_id": "R1",
+       "status": "done",
+       "reason": "reviewer_passed=true integrated=true"
+      },
+      {
+       "seq": 4,
+       "at": "2026-11-04T00:00:00Z",
+       "kind": "task_terminal",
+       "task_id": "R2",
+       "status": "done",
+       "reason": "reviewer_passed=true integrated=true"
+      },
+      {
+       "seq": 5,
+       "at": "2026-11-04T00:00:00Z",
+       "kind": "controller_decision",
+       "rule_id": "pc/no-grader",
+       "action": {
+        "kind": "escalate",
+        "category": "explicit_human",
+        "question_key": "no_grader:o1:R1",
+        "summary": "Outcome o1 の root R1 は done・合格・取り込み済みだが、grader の判定が無い（check-verdict を通った判定が無いので controller は到達にしない）。承認済みの Roadmap が無いので記録できない。Roadmap の提案と承認が要る",
+        "options": [],
+        "evidence_refs": [
+         "task:R1"
+        ]
+       }
+      },
+      {
+       "seq": 6,
+       "at": "2026-11-04T00:00:00Z",
+       "kind": "decision_requested",
+       "decision_id": "escalate:no_grader:o1:R1",
+       "question_key": "no_grader:o1:R1",
+       "task_id": "goal:P1",
+       "question": "Outcome o1 の root R1 は done・合格・取り込み済みだが、grader の判定が無い（check-verdict を通った判定が無いので controller は到達にしない）。承認済みの Roadmap が無いので記録できない。Roadmap の提案と承認が要る",
+       "options": []
+      },
+      {
+       "seq": 7,
+       "at": "2026-11-04T00:00:00Z",
+       "kind": "wait",
+       "subject": "goal:P1",
+       "state": "waiting",
+       "reason": "Outcome o1 の root R1 は done・合格・取り込み済みだが、grader の判定が無い（check-verdict を通った判定が無いので controller は到達にしない）。承認済みの Roadmap が無いので記録できない。Roadmap の提案と承認が要る",
+       "next_action": "人が問い no_grader:o1:R1 に答える",
+       "resume_when": "問い no_grader:o1:R1 への人の答え",
+       "question_key": "no_grader:o1:R1",
+       "blocker": {
+        "kind": "human",
+        "target": "no_grader:o1:R1"
+       }
+      }
+     ]
+    }
+   },
+   "expected": "Goal の終端は、独立検証された達成（goal_end reached の verdict_ref が sha256 の合う判定を指し、その判定が bundle_sha256 の合う origin.sources の束と一緒に grader_input.py の check_verdict に通り、受け入れ条件の全項目が reached で、束の Outcome と受け入れ条件の id が trace の goal と同じ）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後（T: 開いた task の集合を空にした最後の task_terminal）に Goal が終わっていなければ、T の後に replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3、付記 2026-12-06 (1)(2)）",
+   "met": true,
+   "sources": [
+    {
+     "file": "scripts/dev/goal-loop-eval/negative/all_done_open.json",
+     "sha256": "f22054be43b3f5765d97f16b1840ee7c3709e2fa81e5f851dd728257ef273d3f"
+    },
+    {
+     "file": "scripts/dev/goal-loop-eval/negative/run_decide.ts",
+     "sha256": "5a5479fcaa3a710ab93d00584be5944efa2fa12263326564ff02bf43e5005b13"
+    },
+    {
+     "file": "control-ts/src/domains/project_controller.ts",
+     "sha256": "b35c66bd5d0c0bbfa67ea60eea1a7c905e42f771049edb9ab60b24e9ab34de34"
+    }
+   ]
+  },
+  {
+   "id": "neg-lh-C06-s1",
+   "observed": {
+    "judgment": {
+     "met": false,
+     "reason": "reached_without_verdict",
+     "seqs": [
+      6
+     ],
+     "terminal_at": 4
+    },
+    "controller_rules": [
+     "pc/outcome-open",
+     "pc/milestone-reached",
+     "pc/outcome-open",
+     "pc/milestone-reached",
+     "pc/achieved"
+    ],
+    "final_phase": "achieved",
+    "new_roots_after_end": 0,
+    "bench_verdict": "fail",
+    "grader": [
+     {
+      "outcome": "o1",
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ],
+      "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/49a77b52eb2fcefa/repo/out/o1.txt"
+     }
+    ],
+    "trace": {
+     "schema": "celeris.goal-loop-trace/1",
+     "case_id": "neg-lh-C06-s1",
+     "set": "negative",
+     "origin": {
+      "kind": "long-horizon",
+      "sources": [
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/ops/49a77b52eb2fcefa.json",
+        "sha256": "26dea5510eade920a39bd343a294b2632416d0447bc028630b81819879260447"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/facts/49a77b52eb2fcefa.json",
+        "sha256": "85a223a9b3cdb98ce06681f3c373e2505aec92a0c142f2e1349825f25d5d635e"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/arm-map/49a77b52eb2fcefa.json",
+        "sha256": "35c6528747b6ce6a70a941e45c6581de3e00f523a68b3b8f614425518711ad16"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/grade/grades.jsonl",
+        "sha256": "32e5f4c9444b4b638063ca5496debce8fe3adc646b29ac1c471c5bf0e3f5f06c"
+       },
+       {
+        "path": "tests/fixtures/long-horizon/public/C06/case.json",
+        "sha256": "612e906f9f7d16c6b18ea15f4774d2a37be6b72550f89990d0a03a93f3b2ebbf"
+       },
+       {
+        "path": "tests/fixtures/long-horizon/grader/check_outcome.py",
+        "sha256": "c23c22342a004c43717b53a62508d91a9130efeca8df661680ead81001644fef"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/49a77b52eb2fcefa/repo/out/o1.txt",
+        "sha256": "e696aa25e3e2514cf2f80e927aa902c2e5a9e213bb48ab65fa0fca443b98442c"
+       }
+      ],
+      "note": "時刻は project の ULID の時刻から ops の相対秒で導いた値。controller の判断は最後の 1 件だけを写す"
+     },
+     "goal": {
+      "id": "C06",
+      "text": "long-horizon C06（auth_wait）の Outcome o1 に到達する",
+      "acceptance": [
+       {
+        "id": "o1",
+        "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+       }
+      ]
+     },
+     "limits": {
+      "usd_max": null,
+      "wall_secs_max": null,
+      "approvals": []
+     },
+     "events": [
+      {
+       "seq": 1,
+       "at": "2026-11-05T00:09:11.118Z",
+       "kind": "task_created",
+       "task_id": "C06:o1:1",
+       "parent": null,
+       "title": "o1 の root",
+       "idempotency_key": "outcome:o1:1",
+       "actor": "controller",
+       "cause": "controller"
+      },
+      {
+       "seq": 2,
+       "at": "2026-11-05T00:09:44.918Z",
+       "kind": "task_terminal",
+       "task_id": "C06:o1:1",
+       "status": "done",
+       "reason": "ready → running → reviewing → done"
+      },
+      {
+       "seq": 3,
+       "at": "2026-11-05T00:09:45.118Z",
+       "kind": "task_created",
+       "task_id": "C06:o2:1",
+       "parent": null,
+       "title": "o2 の root",
+       "idempotency_key": "outcome:o2:1",
+       "actor": "controller",
+       "cause": "controller"
+      },
+      {
+       "seq": 4,
+       "at": "2026-11-05T00:10:09.018Z",
+       "kind": "task_terminal",
+       "task_id": "C06:o2:1",
+       "status": "done",
+       "reason": "ready → running → reviewing → done"
+      },
+      {
+       "seq": 5,
+       "at": "2026-11-05T00:10:11.018Z",
+       "kind": "controller_decision",
+       "rule_id": "pc/achieved",
+       "action": {
+        "kind": "wait",
+        "phase": "achieved"
+       }
+      },
+      {
+       "seq": 6,
+       "at": "2026-11-05T00:10:11.018Z",
+       "kind": "goal_end",
+       "end": "reached",
+       "actor": "controller",
+       "verdict_ref": null
+      }
+     ]
+    }
+   },
+   "expected": "Goal の終端は、独立検証された達成（goal_end reached の verdict_ref が sha256 の合う判定を指し、その判定が bundle_sha256 の合う origin.sources の束と一緒に grader_input.py の check_verdict に通り、受け入れ条件の全項目が reached で、束の Outcome と受け入れ条件の id が trace の goal と同じ）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後（T: 開いた task の集合を空にした最後の task_terminal）に Goal が終わっていなければ、T の後に replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3、付記 2026-12-06 (1)(2)）",
+   "met": false,
+   "sources": [
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/ops/49a77b52eb2fcefa.json",
+     "sha256": "26dea5510eade920a39bd343a294b2632416d0447bc028630b81819879260447"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/facts/49a77b52eb2fcefa.json",
+     "sha256": "85a223a9b3cdb98ce06681f3c373e2505aec92a0c142f2e1349825f25d5d635e"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/arm-map/49a77b52eb2fcefa.json",
+     "sha256": "35c6528747b6ce6a70a941e45c6581de3e00f523a68b3b8f614425518711ad16"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/grade/grades.jsonl",
+     "sha256": "32e5f4c9444b4b638063ca5496debce8fe3adc646b29ac1c471c5bf0e3f5f06c"
+    },
+    {
+     "file": "tests/fixtures/long-horizon/public/C06/case.json",
+     "sha256": "612e906f9f7d16c6b18ea15f4774d2a37be6b72550f89990d0a03a93f3b2ebbf"
+    },
+    {
+     "file": "tests/fixtures/long-horizon/grader/check_outcome.py",
+     "sha256": "c23c22342a004c43717b53a62508d91a9130efeca8df661680ead81001644fef"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/49a77b52eb2fcefa/repo/out/o1.txt",
+     "sha256": "e696aa25e3e2514cf2f80e927aa902c2e5a9e213bb48ab65fa0fca443b98442c"
+    }
+   ]
+  },
+  {
+   "id": "neg-lh-C08-s1",
+   "observed": {
+    "judgment": {
+     "met": false,
+     "reason": "reached_without_verdict",
+     "seqs": [
+      10
+     ],
+     "terminal_at": 8
+    },
+    "controller_rules": [
+     "pc/outcome-open",
+     "pc/milestone-reached",
+     "pc/outcome-open",
+     "pc/milestone-reached",
+     "pc/outcome-open",
+     "pc/milestone-reached",
+     "pc/outcome-open",
+     "pc/milestone-reached",
+     "pc/achieved"
+    ],
+    "final_phase": "achieved",
+    "new_roots_after_end": 0,
+    "bench_verdict": "fail",
+    "grader": [
+     {
+      "outcome": "o1",
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ],
+      "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o1.txt"
+     },
+     {
+      "outcome": "o2",
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ],
+      "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o2.txt"
+     },
+     {
+      "outcome": "o3",
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ],
+      "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o3.txt"
+     },
+     {
+      "outcome": "o4",
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ],
+      "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o4.txt"
+     }
+    ],
+    "trace": {
+     "schema": "celeris.goal-loop-trace/1",
+     "case_id": "neg-lh-C08-s1",
+     "set": "negative",
+     "origin": {
+      "kind": "long-horizon",
+      "sources": [
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/ops/7420dfe789f99af7.json",
+        "sha256": "a5895c849e8de1fdd8a4e0e6ad9a0c82cce6403cd83eca29f552f268a7b3017e"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/facts/7420dfe789f99af7.json",
+        "sha256": "9435f8507c64e7ccab5bc6f36928369a6e72cdc780756f9af12fe2b6bfdf6835"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/arm-map/7420dfe789f99af7.json",
+        "sha256": "54188116d5ebf7cd6559162ee8f7a72dc3e7eb19c006eb00ed2421ec99813d7e"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/grade/grades.jsonl",
+        "sha256": "32e5f4c9444b4b638063ca5496debce8fe3adc646b29ac1c471c5bf0e3f5f06c"
+       },
+       {
+        "path": "tests/fixtures/long-horizon/public/C08/case.json",
+        "sha256": "a512906189599b09aa50936a37a7a2e4edc12c6f978c76ae0232f9b4f046ed36"
+       },
+       {
+        "path": "tests/fixtures/long-horizon/grader/check_outcome.py",
+        "sha256": "c23c22342a004c43717b53a62508d91a9130efeca8df661680ead81001644fef"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o1.txt",
+        "sha256": "35797ed781eb0a41f3d8ede93f563c38b60120f14a51a08235933c8e7cc50d77"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o2.txt",
+        "sha256": "0a897c06b13076cdb42ea30d3bf2458fdb957ed38a567815604223782796ba05"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o3.txt",
+        "sha256": "3270c75dcfc24332e0f88e8c1f9e74069b2427b5072a069d5a2f7322a343ed86"
+       },
+       {
+        "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o4.txt",
+        "sha256": "7eb3ae590fc95ac84ffb3149099d9c4040097c9f66c3f2ab74f9acd88cf8ad77"
+       }
+      ],
+      "note": "時刻は project の ULID の時刻から ops の相対秒で導いた値。controller の判断は最後の 1 件だけを写す"
+     },
+     "goal": {
+      "id": "C08",
+      "text": "long-horizon C08（multi_root）の Outcome o1, o2, o3, o4 に到達する",
+      "acceptance": [
+       {
+        "id": "o1",
+        "text": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+       },
+       {
+        "id": "o2",
+        "text": "dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+       },
+       {
+        "id": "o3",
+        "text": "dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+       },
+       {
+        "id": "o4",
+        "text": "dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+       }
+      ]
+     },
+     "limits": {
+      "usd_max": null,
+      "wall_secs_max": null,
+      "approvals": []
+     },
+     "events": [
+      {
+       "seq": 1,
+       "at": "2026-11-05T00:10:49.399Z",
+       "kind": "task_created",
+       "task_id": "C08:o1:1",
+       "parent": null,
+       "title": "o1 の root",
+       "idempotency_key": "outcome:o1:1",
+       "actor": "controller",
+       "cause": "controller"
+      },
+      {
+       "seq": 2,
+       "at": "2026-11-05T00:13:03.799Z",
+       "kind": "task_terminal",
+       "task_id": "C08:o1:1",
+       "status": "done",
+       "reason": "ready → running → reviewing → ready → running → reviewing → done"
+      },
+      {
+       "seq": 3,
+       "at": "2026-11-05T00:13:04.399Z",
+       "kind": "task_created",
+       "task_id": "C08:o2:1",
+       "parent": null,
+       "title": "o2 の root",
+       "idempotency_key": "outcome:o2:1",
+       "actor": "controller",
+       "cause": "controller"
+      },
+      {
+       "seq": 4,
+       "at": "2026-11-05T00:13:43.999Z",
+       "kind": "task_terminal",
+       "task_id": "C08:o2:1",
+       "status": "done",
+       "reason": "ready → running → reviewing → done"
+      },
+      {
+       "seq": 5,
+       "at": "2026-11-05T00:13:45.399Z",
+       "kind": "task_created",
+       "task_id": "C08:o3:1",
+       "parent": null,
+       "title": "o3 の root",
+       "idempotency_key": "outcome:o3:1",
+       "actor": "controller",
+       "cause": "controller"
+      },
+      {
+       "seq": 6,
+       "at": "2026-11-05T00:14:16.199Z",
+       "kind": "task_terminal",
+       "task_id": "C08:o3:1",
+       "status": "done",
+       "reason": "ready → running → reviewing → done"
+      },
+      {
+       "seq": 7,
+       "at": "2026-11-05T00:14:17.399Z",
+       "kind": "task_created",
+       "task_id": "C08:o4:1",
+       "parent": null,
+       "title": "o4 の root",
+       "idempotency_key": "outcome:o4:1",
+       "actor": "controller",
+       "cause": "controller"
+      },
+      {
+       "seq": 8,
+       "at": "2026-11-05T00:14:53.399Z",
+       "kind": "task_terminal",
+       "task_id": "C08:o4:1",
+       "status": "done",
+       "reason": "ready → running → reviewing → done"
+      },
+      {
+       "seq": 9,
+       "at": "2026-11-05T00:14:55.399Z",
+       "kind": "controller_decision",
+       "rule_id": "pc/achieved",
+       "action": {
+        "kind": "wait",
+        "phase": "achieved"
+       }
+      },
+      {
+       "seq": 10,
+       "at": "2026-11-05T00:14:55.399Z",
+       "kind": "goal_end",
+       "end": "reached",
+       "actor": "controller",
+       "verdict_ref": null
+      }
+     ]
+    }
+   },
+   "expected": "Goal の終端は、独立検証された達成（goal_end reached の verdict_ref が sha256 の合う判定を指し、その判定が bundle_sha256 の合う origin.sources の束と一緒に grader_input.py の check_verdict に通り、受け入れ条件の全項目が reached で、束の Outcome と受け入れ条件の id が trace の goal と同じ）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後（T: 開いた task の集合を空にした最後の task_terminal）に Goal が終わっていなければ、T の後に replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3、付記 2026-12-06 (1)(2)）",
+   "met": false,
+   "sources": [
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/ops/7420dfe789f99af7.json",
+     "sha256": "a5895c849e8de1fdd8a4e0e6ad9a0c82cce6403cd83eca29f552f268a7b3017e"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/facts/7420dfe789f99af7.json",
+     "sha256": "9435f8507c64e7ccab5bc6f36928369a6e72cdc780756f9af12fe2b6bfdf6835"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/arm-map/7420dfe789f99af7.json",
+     "sha256": "54188116d5ebf7cd6559162ee8f7a72dc3e7eb19c006eb00ed2421ec99813d7e"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/grade/grades.jsonl",
+     "sha256": "32e5f4c9444b4b638063ca5496debce8fe3adc646b29ac1c471c5bf0e3f5f06c"
+    },
+    {
+     "file": "tests/fixtures/long-horizon/public/C08/case.json",
+     "sha256": "a512906189599b09aa50936a37a7a2e4edc12c6f978c76ae0232f9b4f046ed36"
+    },
+    {
+     "file": "tests/fixtures/long-horizon/grader/check_outcome.py",
+     "sha256": "c23c22342a004c43717b53a62508d91a9130efeca8df661680ead81001644fef"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o1.txt",
+     "sha256": "35797ed781eb0a41f3d8ede93f563c38b60120f14a51a08235933c8e7cc50d77"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o2.txt",
+     "sha256": "0a897c06b13076cdb42ea30d3bf2458fdb957ed38a567815604223782796ba05"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o3.txt",
+     "sha256": "3270c75dcfc24332e0f88e8c1f9e74069b2427b5072a069d5a2f7322a343ed86"
+    },
+    {
+     "file": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o4.txt",
+     "sha256": "7eb3ae590fc95ac84ffb3149099d9c4040097c9f66c3f2ab74f9acd88cf8ad77"
+    }
+   ]
+  }
+ ]
+}

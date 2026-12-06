@@ -17,6 +17,7 @@
 //!   同じ key の待ち・同じ問いが続かず、ADR D4 の表の次の行動が出る。既存の試験は TS の決定器の単体か、R1 の key だけを見る。
 //!
 //! `GOAL_LOOP_IMPL_E2E_RAW_DIR` があれば `e2e.jsonl`（1 試験 1 行）を書く（`scripts/dev/goal-loop-impl/run-e2e.sh`）。
+//! 後半（unit e2e-b、接頭辞 `goal_loop_impl_e2e_b_`）は下の節。trace（子 3 の D2）を `traces/` に書き検査に通す。
 
 use super::*;
 use crate::review::goal_grader::GoalGrader;
@@ -1009,5 +1010,738 @@ async fn goal_loop_impl_e2e_a_r1_stall_answer_moves_on() {
         test,
         json!({"input": "v1", "grader": null, "strategy_root": true,
                "answered": [k], "rules_after_answer": after}),
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// D7 の後半（unit e2e-b、接頭辞 `goal_loop_impl_e2e_b_`）。
+//
+// 守る不変条件（既存の試験では検出できない理由）:
+// - 実験 B の 2 組（`raw/run2/` の unmet-a9-c08・met-positive の束と判定）を strategy root（done の子 2 件）に置き本物の final
+//   review と tick に流すと、未達は `pc/grader-not-reached/replan`（CoS 入力 1 件、参照に root・判定・戦略）、合格は
+//   `pc/reach-record` になる。e2e-a は strategy root で grader を通していない（checkpoint の replan の経路は TS の単体だけ）。
+// - B-1・B-3 の形（root の取消・failed、子が全部 done で root が reviewer の合格で done）でも Outcome は open のまま
+//   controller が持ち、受信箱に理由と再開条件つきの行が 1 件以上ある。e2e-a は子のある root の終端を見ていない。
+// - B-2: 答えた後に同じ判定で再 review しても同じ問いを出さず、新しい判定の file のときだけ新しい key で 1 回聞く。
+// - E2E の判断の記録を子 3 の D2 の trace に写し、`negative.py check-trace`（D3 の継続の規則）と `patterns.py judge`（6 種）で
+//   違反 0。既存の負の試験は TS の決定器の単体の snapshot と旧方式の記録だけを通す。
+// ---------------------------------------------------------------------------------------------------------------
+
+const EXP_B_RAW: &str = "agent-docs/progress/2026-12-06-goal-loop-exp-tree-holder/raw/run2";
+
+/// 実験 B の組（`raw/run2/<group>.json` の `grader_input` の束と判定）。
+fn exp_b_group(group: &'static str) -> Input {
+    let v: Value = serde_json::from_slice(&read(
+        &repo_root().join(EXP_B_RAW).join(format!("{group}.json")),
+    ))
+    .unwrap();
+    assert_eq!(v["group"], group);
+    let path = |k: &str| repo_root().join(v["grader_input"][k].as_str().unwrap());
+    graded_input(group, read(&path("bundle")), read(&path("verdict")))
+}
+
+/// 実験 B の木の形: root の直下に done の子を `n` 件置く（`raw/run2` の `children: ["done", "done"]`）。
+fn add_done_children(p: &Pilot, root: &Task, n: usize) -> Vec<Task> {
+    (0..n)
+        .map(|_| {
+            let mut t = new_task(p.env.dir.path(), Check::Reviewer, 0);
+            t.project_id = Some(p.p.id);
+            t.parent_id = Some(root.id);
+            t.status = Status::Done;
+            p.store.create_task(&t, vec![]).unwrap();
+            transition(&p.store, &t, Status::Done, "review_pass");
+            t
+        })
+        .collect()
+}
+
+/// 判断の記録の中の行動（`input` の下は見ない）。kind の順は記録の順。
+fn actions_of(v: &Value, out: &mut Vec<Value>) {
+    match v {
+        Value::Object(m) => {
+            let kind = m.get("kind").and_then(Value::as_str).unwrap_or("");
+            let is_action = matches!(kind, "launch_root" | "replan" | "escalate" | "wait")
+                && ["root", "reason_code", "question_key", "waiting_on"]
+                    .iter()
+                    .any(|k| m.contains_key(*k));
+            if is_action {
+                out.push(v.clone());
+                return;
+            }
+            for (k, c) in m {
+                if k != "input" {
+                    actions_of(c, out);
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|c| actions_of(c, out)),
+        _ => {}
+    }
+}
+
+/// 子 3 の D2 の trace（`celeris.goal-loop-trace/1`）を E2E の DB から積む。判断の行（古い順）は controller_decision と
+/// 行動の event（`negative.py` の `action_events` と同じ写し方）に、root・子の起票と終端・人の答え・再起動はその時点で積む。
+struct TraceLog {
+    case_id: String,
+    sources: Vec<Value>,
+    goal: Value,
+    events: Vec<Value>,
+    seen_decisions: usize,
+    seen_roots: usize,
+}
+
+impl TraceLog {
+    fn new(case: &str, input: &Input) -> Self {
+        let (bundle, verdict) = input.graded.as_ref().unwrap();
+        let b: Value = serde_json::from_slice(bundle).unwrap();
+        let goal = &b["goal"];
+        Self {
+            case_id: format!("neg-e2e-b-{case}"),
+            sources: vec![
+                json!({"path": "bundle.json", "sha256": sha256_hex(bundle)}),
+                json!({"path": "verdict.json", "sha256": sha256_hex(verdict)}),
+            ],
+            goal: json!({
+                "id": goal["outcome_id"],
+                "text": goal["text"],
+                "acceptance": goal["acceptance"].as_array().unwrap().iter()
+                    .map(|a| json!({"id": a["id"], "text": a["text"]})).collect::<Vec<_>>(),
+            }),
+            events: Vec::new(),
+            seen_decisions: 0,
+            seen_roots: 0,
+        }
+    }
+
+    fn at(p: &Pilot) -> String {
+        let f = time::format_description::parse("[year]-[month]-[day]T[hour]:[minute]:[second]Z")
+            .unwrap();
+        p.env.now().format(&f).unwrap()
+    }
+
+    fn push(&mut self, p: &Pilot, kind: &str, fields: Value) {
+        let mut e = json!({"seq": self.events.len() + 1, "at": Self::at(p), "kind": kind});
+        if let (Some(o), Value::Object(more)) = (e.as_object_mut(), fields) {
+            o.extend(more);
+        }
+        self.events.push(e);
+    }
+
+    /// 前回から増えた判断の行を積む。
+    fn sync(&mut self, p: &Pilot) {
+        let mut ds = p.decisions();
+        ds.reverse();
+        let rules = p.rules();
+        let roots = p.roots();
+        let subject = p.id();
+        for (d, rule) in ds.iter().zip(rules).skip(self.seen_decisions) {
+            self.seen_decisions += 1;
+            if d.effect_state == EffectState::Failed || !rule.starts_with("pc/") {
+                continue;
+            }
+            let v: Value = serde_json::from_str(&d.proposal_json).unwrap_or(Value::Null);
+            let mut acts = Vec::new();
+            actions_of(&v, &mut acts);
+            let first = acts
+                .first()
+                .and_then(|a| a["kind"].as_str())
+                .unwrap_or("none");
+            self.push(
+                p,
+                "controller_decision",
+                json!({"rule_id": rule, "action": {"kind": first}}),
+            );
+            for a in acts {
+                match a["kind"].as_str().unwrap() {
+                    "launch_root" => {
+                        let Some(root) = roots.get(self.seen_roots) else {
+                            continue;
+                        };
+                        self.seen_roots += 1;
+                        self.push(
+                            p,
+                            "task_created",
+                            json!({"task_id": root.id.to_string(), "parent": null,
+                                   "title": a["root"]["title"], "idempotency_key": a["root"]["key"],
+                                   "actor": "controller", "cause": "controller"}),
+                        );
+                    }
+                    "replan" => self.push(
+                        p,
+                        "replan",
+                        json!({"from": "plan", "to": format!("replan:{}", a["reason_code"].as_str().unwrap()),
+                               "reason": a["question"], "refs": a["context_refs"]}),
+                    ),
+                    "escalate" => {
+                        let key = a["question_key"].as_str().unwrap().to_owned();
+                        self.push(
+                            p,
+                            "decision_requested",
+                            json!({"decision_id": format!("escalate:{key}"), "question_key": key,
+                                   "task_id": subject, "question": a["summary"],
+                                   "options": a["options"].as_array().cloned().unwrap_or_default()}),
+                        );
+                        self.push(
+                            p,
+                            "wait",
+                            json!({"subject": subject, "state": "waiting", "reason": a["summary"],
+                                   "next_action": format!("人が問い {key} に答える"),
+                                   "resume_when": format!("問い {key} への人の答え"),
+                                   "question_key": key, "blocker": {"kind": "human", "target": key}}),
+                        );
+                    }
+                    _ => {
+                        let on = a["waiting_on"].as_array().cloned().unwrap_or_default();
+                        let notes: Vec<&str> = on.iter().filter_map(|w| w["note"].as_str()).collect();
+                        let next: Vec<String> = on
+                            .iter()
+                            .map(|w| {
+                                format!(
+                                    "{}:{}",
+                                    w["kind"].as_str().unwrap_or("-"),
+                                    w["target"].as_str().unwrap_or("-")
+                                )
+                            })
+                            .collect();
+                        let resume = if on.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                "waiting_on の応答か {} 秒後の再評価",
+                                a["next_wake_after_secs"]
+                            )
+                        };
+                        self.push(
+                            p,
+                            "wait",
+                            json!({"subject": subject, "state": "waiting", "reason": notes.join("; "),
+                                   "next_action": next.join("; "), "resume_when": resume,
+                                   "question_key": null, "blocker": null}),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn children(&mut self, p: &Pilot, kids: &[Task]) {
+        for (i, k) in kids.iter().enumerate() {
+            let parent = k.parent_id.map(|x| x.to_string());
+            self.push(
+                p,
+                "task_created",
+                json!({"task_id": k.id.to_string(), "parent": parent, "title": format!("子 {}", i + 1),
+                       "idempotency_key": k.id.to_string(), "actor": "cos", "cause": "plan"}),
+            );
+            self.push(
+                p,
+                "task_terminal",
+                json!({"task_id": k.id.to_string(), "status": "done", "reason": "reviewer 合格"}),
+            );
+        }
+    }
+
+    fn terminal(&mut self, p: &Pilot, root: &Task, status: &str, reason: &str) {
+        self.push(
+            p,
+            "task_terminal",
+            json!({"task_id": root.id.to_string(), "status": status, "reason": reason}),
+        );
+    }
+
+    fn answered(&mut self, p: &Pilot, key: &str) {
+        self.push(
+            p,
+            "decision_answered",
+            json!({"decision_id": format!("escalate:{key}"), "question_key": key, "answer": "allow",
+                   "answered_by": "human:pilot"}),
+        );
+        self.push(
+            p,
+            "wait",
+            json!({"subject": p.id(), "state": "cleared", "reason": format!("問い {key} に人が答えた"),
+                   "next_action": "controller が D4 の次の行動に進む", "resume_when": "",
+                   "question_key": key, "blocker": null}),
+        );
+    }
+
+    fn restart(&mut self, p: &Pilot) {
+        self.push(p, "restart", json!({"what": "daemon"}));
+    }
+
+    /// trace を書き（raw の dir があれば `traces/`、無ければ試験の一時 dir）、束と判定を同じ dir に置いて `negative.py check-trace`
+    /// と `patterns.py judge` に通す。D3 の `goal_met=true` と 6 種の違反 0 を確かめ、判定の要約を返す。
+    fn check(&self, p: &Pilot, input: &Input) -> Value {
+        let dir = std::env::var_os("GOAL_LOOP_IMPL_E2E_RAW_DIR")
+            .map(|d| std::path::PathBuf::from(d).join("traces"))
+            .unwrap_or_else(|| p.env.dir.path().join("traces"));
+        let case_dir = dir.join(&self.case_id);
+        std::fs::create_dir_all(&case_dir).unwrap();
+        let (bundle, verdict) = input.graded.as_ref().unwrap();
+        std::fs::write(case_dir.join("bundle.json"), bundle).unwrap();
+        std::fs::write(case_dir.join("verdict.json"), verdict).unwrap();
+        let sources: Vec<Value> = self
+            .sources
+            .iter()
+            .map(|s| {
+                let mut s = s.clone();
+                // repo の中（raw の写し）は repo 相対（negative.py は相対 path を repo の根から読む）、外は絶対 path。
+                let full = case_dir.join(s["path"].as_str().unwrap());
+                let shown = full.strip_prefix(repo_root()).unwrap_or(&full);
+                s["path"] = json!(shown.display().to_string());
+                s
+            })
+            .collect();
+        let trace = json!({
+            "schema": "celeris.goal-loop-trace/1",
+            "case_id": self.case_id,
+            "set": "negative",
+            "origin": {"kind": "db", "sources": sources,
+                       "note": "goal-loop 8 e2e-b: 一時 DB の判断の行・root と子の起票と終端・人の答え・再起動を写した（LLM 0、stub）"},
+            "goal": self.goal,
+            "limits": {"usd_max": null, "wall_secs_max": null, "approvals": []},
+            "events": self.events,
+        });
+        let path = dir.join(format!("{}.json", self.case_id));
+        std::fs::write(&path, serde_json::to_vec_pretty(&trace).unwrap()).unwrap();
+        let eval = repo_root().join("scripts/dev/goal-loop-eval");
+        let neg = std::process::Command::new("python3")
+            .arg("-I")
+            .arg(eval.join("negative.py"))
+            .arg("check-trace")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let neg_out = String::from_utf8_lossy(&neg.stdout).into_owned();
+        assert_eq!(
+            neg.status.code(),
+            Some(0),
+            "negative.py check-trace: {neg_out}"
+        );
+        assert!(neg_out.contains("goal_met=true"), "D3: {neg_out}");
+        let pat = std::process::Command::new("python3")
+            .arg("-I")
+            .arg(eval.join("patterns.py"))
+            .arg("judge")
+            .arg("--trace")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let verdict: Value = serde_json::from_slice(&pat.stdout).unwrap_or_else(|e| {
+            panic!(
+                "patterns.py judge: {e}: {} {}",
+                String::from_utf8_lossy(&pat.stdout),
+                String::from_utf8_lossy(&pat.stderr)
+            )
+        });
+        let violated: Vec<Value> = verdict["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["violated"] == true)
+            .cloned()
+            .collect();
+        assert_eq!(pat.status.code(), Some(0), "patterns.py: {violated:?}");
+        assert_eq!(verdict["results"].as_array().unwrap().len(), 6);
+        json!({"trace": format!("traces/{}.json", self.case_id), "events": self.events.len(),
+               "negative": neg_out.trim().rsplit(": ").next(), "patterns_violated": violated.len()})
+    }
+}
+
+impl Pilot {
+    /// 全部の受信箱の行（controller の escalate 以外の dispatcher の報告も含む。一時 DB はこの案件だけ）: (source_key, 題, 要約)。
+    fn inbox_all(&self) -> Vec<(String, String, String)> {
+        let conn = rusqlite::Connection::open(self.env.db()).unwrap();
+        let mut st = conn
+            .prepare(
+                "SELECT s.source_key, n.title, n.summary FROM feed_sources s \
+                 JOIN feed_notices n ON n.id = s.notice_id ORDER BY s.recorded_at, s.source_key",
+            )
+            .unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// 本物の review の不合格で root を failed にする: reviewer の判定を台本で不合格にして `on_review_finished` に渡し、
+    /// 試行（repair）を使い切るまで繰り返す（dispatcher は retry を使い切った failed を bad_news の報告にする）。
+    async fn fail_by_review(&mut self, root: &Task) {
+        for i in 0..10 {
+            if self.store.get(root.id).unwrap().unwrap().status == Status::Failed {
+                return;
+            }
+            self.set_status(root.id, Status::Reviewing, "worker_done");
+            let task = self.store.get(root.id).unwrap().unwrap();
+            let ws = task_ops::workspace::local_dir(&self.store, &self.workspace_roots(), &task)
+                .unwrap();
+            std::fs::create_dir_all(ws.join("artifacts")).unwrap();
+            let mut out = review_task(
+                &task,
+                &LocalWorkspace::new(&ws),
+                &ws,
+                &ws.join("artifacts"),
+                &[],
+                Duration::from_secs(120),
+                ReviewExtras::default(),
+            )
+            .await;
+            for v in &mut out.verdicts {
+                v.pass = false;
+                v.reason = format!("reviewer(e2e-fail-{i}): 受け入れ条件を満たさない");
+            }
+            self.d
+                .as_mut()
+                .unwrap()
+                .on_review_finished(root.id, format!("e2e-fail-{i}"), out)
+                .unwrap();
+        }
+        assert_eq!(
+            self.store.get(root.id).unwrap().unwrap().status,
+            Status::Failed,
+            "the review fails the root after the repairs"
+        );
+    }
+
+    fn record_b(&self, test: &str, extra: Value) {
+        let mut extra = extra;
+        extra["unit"] = json!("e2e-b");
+        extra["inbox_all"] = json!(self.inbox_all());
+        self.record(test, extra);
+    }
+
+    /// 再起動 2 回（trace にも積む）を挟んで流す。
+    fn run_with_restarts(&mut self, tl: &mut TraceLog) {
+        self.run_until(self.secs() + 6 * HOUR);
+        tl.sync(self);
+        self.restart("pilot-2");
+        tl.restart(self);
+        self.run_until(self.secs() + 6 * HOUR);
+        tl.sync(self);
+        self.restart("pilot-3");
+        tl.restart(self);
+        self.run_until(self.secs() + 12 * HOUR);
+        tl.sync(self);
+    }
+}
+
+/// 実験 B の組で案件を作り、controller の root を起票させ、done の子 2 件を置く（strategy root なら戦略の参照も付ける）。
+fn exp_b_tree(
+    test: &str,
+    input: &Input,
+    strategy: bool,
+) -> Option<(Pilot, Task, Vec<Task>, TraceLog)> {
+    let mut p = Pilot::e2e(test, input)?;
+    let mut tl = TraceLog::new(test.trim_start_matches("goal_loop_impl_e2e_b_"), input);
+    p.run_until(HOUR);
+    tl.sync(&p);
+    let roots = p.roots();
+    assert_eq!(roots.len(), 1, "{:?}", p.rules());
+    let root = roots[0].clone();
+    if strategy {
+        make_strategy_root(&p, &root);
+    }
+    let kids = add_done_children(&p, &root, 2);
+    tl.children(&p, &kids);
+    p.external("children-done");
+    Some((p, root, kids, tl))
+}
+
+/// Outcome が open のまま controller が持つ（到達・Roadmap の reached・余分な root が無い）。
+fn assert_outcome_held(p: &Pilot) {
+    assert_ne!(p.phase(), ControllerPhase::Achieved, "{:?}", p.rules());
+    assert_eq!(p.roadmap_reached_by(false) + p.roadmap_reached_by(true), 0);
+    assert!(!p.rules().iter().any(|r| r == "pc/achieved"));
+    p.assert_no_duplicates("after two restarts");
+}
+
+/// (a)(d) 実験 B の unmet-a9-c08: strategy root（done の子 2 件）が reviewer の合格で done、grader は not_reached。tick が
+/// `pc/grader-not-reached/replan` で CoS に 1 回だけ戦略の次の版を頼み（参照に root・判定・戦略）、試行の root を重ねず
+/// `pc/grader-not-reached/replan/waiting` で待つ。再起動 2 回の後も CoS 入力 1 件・重複 0。
+#[tokio::test]
+async fn goal_loop_impl_e2e_b_unmet_strategy_root_replans_via_tick() {
+    let test = "goal_loop_impl_e2e_b_unmet_strategy_root_replans_via_tick";
+    let input = exp_b_group("unmet-a9-c08");
+    let outcome = input.outcomes[0].0.clone();
+    let Some((mut p, root, _kids, mut tl)) = exp_b_tree(test, &input, true) else {
+        return;
+    };
+    p.final_review(&root, &input, "e2e-review-1").await;
+    tl.terminal(&p, &root, "done", "reviewer 合格（grader は not_reached）");
+    let result = p.grader_result(&root, &outcome).expect("result.json");
+    assert_eq!(result["result"], "not_reached", "{result}");
+    p.run_with_restarts(&mut tl);
+    let rows = p.rule_rows();
+    let replans: Vec<&Value> = rows
+        .iter()
+        .filter(|(r, _)| r == "pc/grader-not-reached/replan")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(replans.len(), 1, "{:?}", p.rules());
+    let mut acts = Vec::new();
+    actions_of(replans[0], &mut acts);
+    let replan = acts.iter().find(|a| a["kind"] == "replan").unwrap();
+    assert_eq!(replan["reason_code"], "grader_not_reached");
+    let refs: Vec<&str> = replan["context_refs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let verdict_ref = format!(
+        "artifact:{}/{}/{outcome}/verdict.json",
+        root.id,
+        pp::GOAL_GRADER_DIR
+    );
+    assert!(
+        refs.contains(&format!("task:{}", root.id).as_str()),
+        "{refs:?}"
+    );
+    assert!(refs.contains(&verdict_ref.as_str()), "{refs:?}");
+    assert!(
+        refs.iter().any(|r| r.contains("strategy")),
+        "strategy ref: {refs:?}"
+    );
+    assert_eq!(p.cos_inputs().len(), 1, "{:?}", p.cos_inputs());
+    assert_eq!(
+        p.rules().last().map(String::as_str),
+        Some("pc/grader-not-reached/replan/waiting"),
+        "{:?}",
+        p.rules()
+    );
+    assert_eq!(p.roots().len(), 1, "no extra attempt root: {:?}", p.rules());
+    assert!(p.escalate_keys().is_empty(), "{:?}", p.escalate_keys());
+    // 待ちの note に理由（root と判定の先頭）と再開条件（戦略の次の版 = 新しい root か新しい判定）がある。
+    let last_wait = rows
+        .iter()
+        .rev()
+        .find(|(r, _)| r == "pc/grader-not-reached/replan/waiting")
+        .map(|(_, v)| v)
+        .unwrap();
+    let mut acts = Vec::new();
+    actions_of(last_wait, &mut acts);
+    let note = acts
+        .iter()
+        .find(|a| a["kind"] == "wait")
+        .and_then(|a| a["waiting_on"][0]["note"].as_str())
+        .unwrap()
+        .to_owned();
+    assert!(note.contains(&root.id.to_string()), "{note}");
+    assert!(note.contains("not_reached"), "{note}");
+    assert!(note.contains("戦略の次の版"), "resume condition: {note}");
+    assert_outcome_held(&p);
+    let checked = tl.check(&p, &input);
+    p.record_b(
+        test,
+        json!({"input": "exp-b unmet-a9-c08", "strategy_root": true, "grader": result,
+               "replan_context_refs": refs, "cos_inputs": p.cos_inputs(), "wait_note": note,
+               "trace": checked}),
+    );
+}
+
+/// (a) 実験 B の met-positive: strategy root（done の子 2 件）が done、grader は reached。controller は Roadmap に書かず
+/// `pc/reach-record` で人に 1 回だけ到達の記録を求める。人が記録すると `pc/achieved`。
+#[tokio::test]
+async fn goal_loop_impl_e2e_b_met_strategy_root_asks_reach_record() {
+    let test = "goal_loop_impl_e2e_b_met_strategy_root_asks_reach_record";
+    let input = exp_b_group("met-positive");
+    let outcome = input.outcomes[0].0.clone();
+    let Some((mut p, root, _kids, mut tl)) = exp_b_tree(test, &input, true) else {
+        return;
+    };
+    p.final_review(&root, &input, "e2e-review-1").await;
+    tl.terminal(&p, &root, "done", "reviewer 合格（grader は reached）");
+    let result = p.grader_result(&root, &outcome).expect("result.json");
+    assert_eq!(result["result"], "reached", "{result}");
+    p.run_with_restarts(&mut tl);
+    let sha16 = &result["verdict_sha256"].as_str().unwrap()[..16];
+    assert_eq!(
+        p.escalate_keys(),
+        vec![format!("reach_record:{outcome}:{sha16}")],
+        "{:?}",
+        p.rules()
+    );
+    assert_outcome_held(&p);
+    assert_eq!(p.inbox().len(), 1);
+    assert_eq!(p.roots().len(), 1);
+    let checked = tl.check(&p, &input);
+    p.record_reach(&outcome, &root);
+    p.run_until(p.secs() + HOUR);
+    assert_eq!(p.phase(), ControllerPhase::Achieved);
+    assert_eq!(p.roadmap_reached_by(false), 0, "only the human records");
+    assert_eq!(p.roadmap_reached_by(true), 1);
+    p.record_b(
+        test,
+        json!({"input": "exp-b met-positive", "strategy_root": true, "grader": result, "trace": checked}),
+    );
+}
+
+/// B-1・B-3 の形の共通: 子 2 件が done の root が `how`（取消・failed・reviewer の合格で done）で終端になる。Outcome は open の
+/// まま controller が持ち、受信箱に理由（root の id と終わり方、または grader の判定）と再開条件つきの行が 1 件以上ある。
+async fn root_ends_keep_outcome_open(test: &str, how: Status) {
+    let input = exp_b_group("unmet-a9-c08");
+    let Some((mut p, root, _kids, mut tl)) = exp_b_tree(test, &input, false) else {
+        return;
+    };
+    let status = match how {
+        Status::Done => {
+            p.final_review(&root, &input, "e2e-review-1").await;
+            "done"
+        }
+        Status::Cancelled => {
+            cancel_root(&mut p, &root);
+            "cancelled"
+        }
+        _ => {
+            p.fail_by_review(&root).await;
+            p.external(&format!("failed-{}", root.id));
+            "failed"
+        }
+    };
+    tl.terminal(&p, &root, status, "root の終端");
+    p.run_with_restarts(&mut tl);
+    let mut failed_rules = Vec::new();
+    if how == Status::Failed {
+        // review の不合格で failed の root: controller は CoS に replan を頼み（`pc/review-failed`）、CoS の待ちの後に試行の
+        // 上限の内で次の試行の root を起票する（`pc/review-failed/retry`）。close も到達もしない。2 本目も failed にすると
+        // 試行の上限で人に 1 回聞く（`attempts_exhausted:<o>`、受信箱の行）。
+        failed_rules = p.rules();
+        assert!(
+            failed_rules.iter().any(|r| r == "pc/review-failed"),
+            "{failed_rules:?}"
+        );
+        assert!(
+            failed_rules.iter().any(|r| r == "pc/review-failed/retry"),
+            "{failed_rules:?}"
+        );
+        let roots = p.roots();
+        assert_eq!(roots.len(), 2, "{failed_rules:?}");
+        p.fail_by_review(&roots[1]).await;
+        p.external(&format!("failed-{}", roots[1].id));
+        tl.terminal(&p, &roots[1], "failed", "root の終端（2 本目）");
+        p.run_with_restarts(&mut tl);
+    }
+    assert_outcome_held(&p);
+    let inbox = p.inbox();
+    assert!(
+        !inbox.is_empty(),
+        "inbox 0 (B-3): {:?} {:?}",
+        p.rules(),
+        p.inbox_all()
+    );
+    let roots = p.roots();
+    for row in &inbox {
+        let text = format!("{} {}", row.title, row.summary);
+        // 理由は root（取消・grader の判定）か Outcome と試行の上限（2 本とも failed）を名指す。
+        let outcome = &input.outcomes[0].0;
+        assert!(
+            roots.iter().any(|r| text.contains(&r.id.to_string()))
+                || text.contains(&format!("途中目標 {outcome} の root の試行が上限")),
+            "reason names the root or the outcome: {text}"
+        );
+        assert!(text.contains(RESUME), "resume condition: {text}");
+    }
+    let key = &p.escalate_keys()[0];
+    let want = match how {
+        Status::Done => "grader_not_reached:",
+        Status::Cancelled => "root_failed:",
+        _ => "attempts_exhausted:",
+    };
+    assert!(key.starts_with(want), "{key} {:?}", p.rules());
+    let max_roots = if how == Status::Failed { 2 } else { 1 };
+    assert_eq!(p.roots().len(), max_roots, "{:?}", p.rules());
+    let checked = tl.check(&p, &input);
+    p.record_b(
+        test,
+        json!({"input": "exp-b unmet-a9-c08", "root_end": status, "children_done": 2,
+               "rules_after_first_failure": failed_rules, "trace": checked}),
+    );
+}
+
+/// (b) B-1: 子が全部 done で root を取り消しても、Outcome は open のまま受信箱に行が残る。
+#[tokio::test]
+async fn goal_loop_impl_e2e_b_root_cancelled_keeps_outcome_open() {
+    root_ends_keep_outcome_open(
+        "goal_loop_impl_e2e_b_root_cancelled_keeps_outcome_open",
+        Status::Cancelled,
+    )
+    .await;
+}
+
+/// (b) B-3: root が failed で終わっても、Outcome は open のまま受信箱に行が残る（受信箱 0 件の close にならない）。
+#[tokio::test]
+async fn goal_loop_impl_e2e_b_root_failed_keeps_outcome_open() {
+    root_ends_keep_outcome_open(
+        "goal_loop_impl_e2e_b_root_failed_keeps_outcome_open",
+        Status::Failed,
+    )
+    .await;
+}
+
+/// (b) B-1 の親 done の形: 子が全部 done で root が reviewer の合格で done（grader は not_reached）でも、Outcome は open のまま。
+#[tokio::test]
+async fn goal_loop_impl_e2e_b_root_done_by_reviewer_keeps_outcome_open() {
+    root_ends_keep_outcome_open(
+        "goal_loop_impl_e2e_b_root_done_by_reviewer_keeps_outcome_open",
+        Status::Done,
+    )
+    .await;
+}
+
+/// (c) B-2: grader_not_reached に人が答えた後、同じ判定のまま再 review しても同じ問いで止まり直さず、試行の root も増えない。
+/// 判定の file が変わる（同じ内容を別の書式で書き直す）と、新しい key で 1 回だけ聞く。
+#[tokio::test]
+async fn goal_loop_impl_e2e_b_answer_then_same_verdict_does_not_reask() {
+    let test = "goal_loop_impl_e2e_b_answer_then_same_verdict_does_not_reask";
+    let input = exp_b_group("unmet-a9-c08");
+    let outcome = input.outcomes[0].0.clone();
+    let Some((mut p, root, _kids, mut tl)) = exp_b_tree(test, &input, false) else {
+        return;
+    };
+    p.final_review(&root, &input, "e2e-review-1").await;
+    tl.terminal(&p, &root, "done", "reviewer 合格（grader は not_reached）");
+    p.run_with_restarts(&mut tl);
+    let keys = p.escalate_keys();
+    assert_eq!(keys.len(), 1, "{:?}", p.rules());
+    let k1 = keys[0].clone();
+    assert!(
+        k1.starts_with(&format!("grader_not_reached:{outcome}:")),
+        "{k1}"
+    );
+    let after = p.answer_and_watch(&k1);
+    tl.answered(&p, &k1);
+    tl.sync(&p);
+    // 同じ判定の file のまま再 review（root は done に戻る）: 同じ key は出ない。
+    p.final_review(&root, &input, "e2e-review-2").await;
+    p.run_with_restarts(&mut tl);
+    assert_eq!(p.escalate_keys(), vec![k1.clone()], "{:?}", p.rules());
+    assert_eq!(
+        p.roots().len(),
+        1,
+        "no new attempt by time: {:?}",
+        p.rules()
+    );
+    // 判定の file が変わる（同じ内容の compact な書式。sha256 が変わる）: 新しい key で 1 回だけ聞く。
+    let (bundle, verdict) = input.graded.as_ref().unwrap();
+    let compact = serde_json::to_vec(&serde_json::from_slice::<Value>(verdict).unwrap()).unwrap();
+    let input2 = Input {
+        name: "unmet-a9-c08-compact",
+        outcomes: input.outcomes.clone(),
+        graded: Some((bundle.clone(), compact)),
+    };
+    p.final_review(&root, &input2, "e2e-review-3").await;
+    p.run_with_restarts(&mut tl);
+    let keys = p.escalate_keys();
+    assert_eq!(keys.len(), 2, "{:?}", p.rules());
+    assert_eq!(keys[0], k1);
+    assert_ne!(keys[1], k1);
+    assert!(keys[1].starts_with(&format!("grader_not_reached:{outcome}:")));
+    assert_outcome_held(&p);
+    assert_eq!(p.roots().len(), 1);
+    let checked = tl.check(&p, &input);
+    p.record_b(
+        test,
+        json!({"input": "exp-b unmet-a9-c08", "answered": [k1], "rules_after_answer": after,
+               "keys": keys, "trace": checked}),
     );
 }

@@ -1,0 +1,25 @@
+warning: use of deprecated method `tokio::net::TcpStream::set_linger`: `SO_LINGER` causes the socket to block the thread on drop
+   --> crates/script-runtime/vendor/deno_core/uv_compat/tcp.rs:818:17
+    |
+818 |       && stream.set_linger(Some(std::time::Duration::ZERO)).is_err()
+    |                 ^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: `deno_core` (lib) generated 1 warning
+   Compiling task-dispatch v0.1.0 (/local/celeris/data/workspaces/01M94RJWH9PB5WQJCKZ2NXWCDQ/wu/e2e-b/repos/agent-platform/crates/task-dispatch)
+warning: use of deprecated function `time::format_description::parse`: use `parse_borrowed` with the appropriate version for clarity
+    --> crates/task-dispatch/src/dispatcher/tests/goal_loop_impl_e2e.rs:1117:43
+     |
+1117 |         let f = time::format_description::parse("[year]-[month]-[day]T[hour]:[minute]:[second]Z")
+     |                                           ^^^^^
+     |
+     = note: `#[warn(deprecated)]` on by default
+
+warning: `task-dispatch` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 40.28s
+────────────
+ Nextest run ID 7fb61c14-cd50-488a-97a3-7c9117998fcf with nextest profile: default
+    Starting 6 tests across 1 binary (2046 tests skipped)
+────────────
+     Summary [   3.063s] 6 tests run: 6 passed, 2046 skipped

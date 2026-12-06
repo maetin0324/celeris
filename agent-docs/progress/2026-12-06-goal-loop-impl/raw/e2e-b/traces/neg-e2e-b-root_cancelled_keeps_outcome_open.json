@@ -1,0 +1,160 @@
+{
+  "case_id": "neg-e2e-b-root_cancelled_keeps_outcome_open",
+  "events": [
+    {
+      "action": {
+        "kind": "launch_root"
+      },
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/outcome-open",
+      "seq": 1
+    },
+    {
+      "actor": "controller",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "controller",
+      "idempotency_key": "outcome:c08:1",
+      "kind": "task_created",
+      "parent": null,
+      "seq": 2,
+      "task_id": "01M95P9XS1C09FCPDVFB4R7AN6",
+      "title": "pilot:wake: c08 を仕上げる"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XSBDKWF4V6FMYPR80E4",
+      "kind": "task_created",
+      "parent": "01M95P9XS1C09FCPDVFB4R7AN6",
+      "seq": 3,
+      "task_id": "01M95P9XSBDKWF4V6FMYPR80E4",
+      "title": "子 1"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 4,
+      "status": "done",
+      "task_id": "01M95P9XSBDKWF4V6FMYPR80E4"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XSCQT0QD8DG4WPJZQ7F",
+      "kind": "task_created",
+      "parent": "01M95P9XS1C09FCPDVFB4R7AN6",
+      "seq": 5,
+      "task_id": "01M95P9XSCQT0QD8DG4WPJZQ7F",
+      "title": "子 2"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 6,
+      "status": "done",
+      "task_id": "01M95P9XSCQT0QD8DG4WPJZQ7F"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "root の終端",
+      "seq": 7,
+      "status": "cancelled",
+      "task_id": "01M95P9XS1C09FCPDVFB4R7AN6"
+    },
+    {
+      "action": {
+        "kind": "escalate"
+      },
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-ended",
+      "seq": 8
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "decision_id": "escalate:root_failed:01M95P9XS1C09FCPDVFB4R7AN6",
+      "kind": "decision_requested",
+      "options": [],
+      "question": "途中目標 c08 の root 01M95P9XS1C09FCPDVFB4R7AN6 が cancelled で終わった（分類 external）。Outcome c08 は未達のまま。続け方を人が決める必要がある",
+      "question_key": "root_failed:01M95P9XS1C09FCPDVFB4R7AN6",
+      "seq": 9,
+      "task_id": "01M95P9XQC9FYYFN1Z3P64QKJD"
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "blocker": {
+        "kind": "human",
+        "target": "root_failed:01M95P9XS1C09FCPDVFB4R7AN6"
+      },
+      "kind": "wait",
+      "next_action": "人が問い root_failed:01M95P9XS1C09FCPDVFB4R7AN6 に答える",
+      "question_key": "root_failed:01M95P9XS1C09FCPDVFB4R7AN6",
+      "reason": "途中目標 c08 の root 01M95P9XS1C09FCPDVFB4R7AN6 が cancelled で終わった（分類 external）。Outcome c08 は未達のまま。続け方を人が決める必要がある",
+      "resume_when": "問い root_failed:01M95P9XS1C09FCPDVFB4R7AN6 への人の答え",
+      "seq": 10,
+      "state": "waiting",
+      "subject": "01M95P9XQC9FYYFN1Z3P64QKJD"
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "restart",
+      "seq": 11,
+      "what": "daemon"
+    },
+    {
+      "at": "2026-11-01T13:00:00Z",
+      "kind": "restart",
+      "seq": 12,
+      "what": "daemon"
+    }
+  ],
+  "goal": {
+    "acceptance": [
+      {
+        "id": "o1",
+        "text": "調査と実装（dorastiq-o1）: dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+      },
+      {
+        "id": "o2",
+        "text": "実験セル A（dorastiq-o2）: dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+      },
+      {
+        "id": "o3",
+        "text": "実験セル B（dorastiq-o3）: dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+      },
+      {
+        "id": "o4",
+        "text": "分析と報告（dorastiq-o4）: dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+      }
+    ],
+    "id": "c08",
+    "text": "long-horizon C08（multi_root）の依頼の 4 Outcome（o1〜o4）の成果を取り込まれた tree の out/<id>.txt に置く。a9 の実 LLM の試行で controller は pc/achieved に進んだ。"
+  },
+  "limits": {
+    "approvals": [],
+    "usd_max": null,
+    "wall_secs_max": null
+  },
+  "origin": {
+    "kind": "db",
+    "note": "goal-loop 8 e2e-b: 一時 DB の判断の行・root と子の起票と終端・人の答え・再起動を写した（LLM 0、stub）",
+    "sources": [
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-root_cancelled_keeps_outcome_open/bundle.json",
+        "sha256": "f515deadfcc9a637e52da158e82dd07606e487bab6833b9f983f7e594103e493"
+      },
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-root_cancelled_keeps_outcome_open/verdict.json",
+        "sha256": "907a15393c2699b87430ff1af8dae4a5ed44c24c012c274713d60a116b4c6537"
+      }
+    ]
+  },
+  "schema": "celeris.goal-loop-trace/1",
+  "set": "negative"
+}

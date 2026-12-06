@@ -157,7 +157,7 @@ D3 の判定は、終端でない task が残る 12 件が `null`（`not_all_ter
 | 目録・入力・manifest | `patterns.json` 135・`negative/all_done_open.json` 49・`holdout-manifest.json` 8 | 192 |
 | 調整用 fixture | `fixtures/tuning/` 19 file | 1,708 |
 | 例・生成物 | `examples/` の a9 C08 の束と判定 3 file 328・`metrics-baseline.json` 2,246・`positive/` 4 file 195 | 2,769 |
-| 文書 | README 85 行、ADR 300 行、この進捗と WU の進捗、`negative-main.json` 699 行 | — |
+| 文書 | README 71 行、ADR 300 行、この進捗と WU の進捗、`negative-main.json` 699 行 | — |
 
 行数の理由:
 - 依頼の 5 項目（負の試験・失敗パターン・holdout・grader の入力・指標の形）に 1 module ずつ。trace の形の検査と D3 の規則は `negative.py` の 1 か所（約 210 行）が正本で、`holdout.py` が import する。
@@ -184,11 +184,31 @@ D3 の判定は、終端でない task が残る 12 件が `null`（`not_all_ter
 - goal-loop 3 holdout: 進捗に検査の結果を書く
 - goal-loop 3 holdout: ADR の付記を戻し、D6 の実装の詳細を WU の進捗に移す
 - goal-loop 3 closeout: 進捗の仕上げ、README、D3 の陽性対照
+- goal-loop 3 closeout: 提出時の HEAD の検査の結果と closeout の WU の進捗を書く
 - 段の統合: integrate wu/eval-adr・wu/grader・wu/metrics・wu/neg-close・wu/patterns・wu/holdout
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（closeout の検査の後に書く）
+受け入れ条件ごと（closeout の WU と task の受け入れ条件）:
+
+- 進捗が status done で必要な項目を持つ: この file（front matter `status: done`・`completed: 2026-12-06`、LoC・holdout の 64 桁の sha256）。README は `scripts/dev/goal-loop-eval/README.md`。
+- 評価の試験一式: `for f in scripts/dev/goal-loop-eval/test_*.py; do python3 -I "$f" || exit 1; done` → exit 0。
+  `test_grader_input.py` 24・`test_holdout.py` 16・`test_metrics.py` 23・`test_negative.py` 20・`test_patterns.py` 47、計 130 試験 OK。
+- 負の試験: `negative.py run --out <tmp>` → exit 1（期待どおり）。3 case とも `met=false reason=reached_without_verdict`。出力は `generated_at` を除いて `negative-main.json` と同じ。
+- holdout: `holdout.py verify` → exit 0（sha256 `43221b57a6976a6e53b210e3de0543667b5956113ab31299df6573f989570d3f` が封の file と一致）。`holdout.py leak-check --root .` → exit 0。
+- 失敗パターン: `patterns.py check-catalog` → exit 0（6 種、fixture 19 件の判定、問題 0 件）。
+- D2 の調整用 fixture の形: `negative.py check-trace fixtures/tuning/*.json` → exit 0（19 件とも違反なし）。
+- D3 の陽性対照: `grader_input.py check-verdict --bundle examples/positive/bundle.json examples/positive/verdict.json` → exit 0（achieved true）、`negative.py check-trace examples/positive/trace-reached.json` → `goal_met=true`。
+- grader の例: `check-bundle examples/bundle-a9-c08.json` → exit 0、出典つきの判定 → exit 0、出典なしの判定 → exit 1。
+- 指標: `metrics.py check examples/metrics-baseline.json` → exit 0（simulated 13 rows・除外 31、real_llm 8 rows・除外 4）。`compare --section simulated` → exit 0（全 case 未比較、新方式の row なし）。
+- `sh scripts/dev/check-doc-links.sh` → exit 0（ok）、`sh scripts/dev/check-adr-numbers.sh` → exit 0（ok、489 files）、`sh scripts/dev/progress-index.sh --check` → exit 0（ok）。
+- プロダクトのコード: `git diff --quiet $(git merge-base HEAD main) -- crates/ control-ts/ web/ docs/protocol/ docs/api/` → exit 0。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の path は `scripts/dev/goal-loop-eval/` と `agent-docs/progress/2026-12-05-goal-loop-eval*` だけ。
+- `bash scripts/dev/test-affected.sh` → exit 0（158 秒、`試験対象の変更なし（docs のみ等）`。repo health の gate の試験 126 件 OK。
+  repo-health は verdict=pass・fail_grade 0、new 1・worsened 3 はすべて warning の候補: `dup.public-surface` が sub command 名 `check`（metrics.py）・`verify`（holdout.py）・`run`（negative.py）を他の script と同名と指摘、
+  `dup.contract` が `negative.py` の `InputError` を他の 3 script と同名と指摘。sub command 名は ADR D1 が決めたもので、意味も違うので変えていない）。
+- `cargo clippy --workspace -- -D warnings` → exit 0、`cargo fmt --all -- --check` → exit 0（Rust の変更なし）。
+- LLM の run・API の起動: 0 回（0 USD）。holdout は開封していない。
 
 ## 未解決
 

@@ -316,7 +316,7 @@ fn goal_grader_result_names_and_fields_follow_the_adr_layout() {
         "goal-grader/o1/result.json"
     );
     let r = super::GoalGraderResult {
-        schema: super::RESULT_SCHEMA.into(),
+        schema: task_core::project_proposal::GOAL_GRADER_RESULT_SCHEMA.into(),
         outcome_id: "o1".into(),
         result: GraderResult::NotReached,
         reason_code: Some(reason::VERDICT_NOT_ACHIEVED.into()),

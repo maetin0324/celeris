@@ -43,7 +43,11 @@ completed: 2026-12-06
 
 ## 検査（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-- 下の commit の後に記入する。
+- `bash scripts/dev/test-affected.sh` → exit 0（試験対象の変更なし。docs のみ。repo-health verdict=pass、new 0・worsened 0）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）
+- 取り込まれる差分は `agent-docs/progress/` の下だけ（`git diff --stat $(git merge-base HEAD main)` で `crates/` の変更 0）
 
 ## 未解決
 

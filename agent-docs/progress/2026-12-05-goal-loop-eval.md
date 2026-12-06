@@ -235,6 +235,8 @@ D3 の判定は、終端でない task が残る 12 件が `null`（`not_all_ter
 - goal-loop 3 verdict-judge: negative.py の judge が判定の JSON を check_verdict に通す
 - goal-loop 3 consumers: patterns.py の待ちの条件を negative.py に寄せ、holdout open が label-drift.json を書く
 - goal-loop 3 reclose: 進捗と README を差し戻しの修正に合わせて直す
+- goal-loop 3 reclose: 提出時の HEAD の検査の結果を進捗に書く
+- goal-loop 3 reclose: 進捗の commit の件名を足す
 - 段の統合: integrate wu/eval-adr・wu/grader・wu/metrics・wu/neg-close・wu/patterns・wu/holdout・wu/closeout・wu/adr-amend・wu/verdict-judge・wu/consumers
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）

@@ -66,7 +66,7 @@ Live View の grant/check/read は owner attestation を入力するため除外
 | PATCH | `/config/fields` | `human_only` | ADR 2026-10-22-dynamic-config D5。config.toml の欄の変更（書き戻しと稼働中の差し替え）は人が設定画面で行う。 |
 | POST | `/routing/stages` | `human_only` | ADR 2026-10-11-llm-source-model-routing-evaluation D3。enforce へ進めるのは人の承認だけ（戻すのは daemon）。 |
 | POST | `/projects/{id}/roadmap/proposals/{version}/decide` | `human_only` | ADR 2026-11-04-project-controller D8・付記 A5。Roadmap の版を進める（承認・却下）のは人の API token の主体だけ。CoS は提案まで。 |
-| POST | `/projects/{id}/roadmap/outcomes/{oid}/status` | `human_only` | ADR 2026-11-04-project-controller 付記 A5。Outcome の状態は人と controller の mark_milestone の適用（Rust が evidence を確かめる）だけが記録する。CoS の自己申告では進めない。 |
+| POST | `/projects/{id}/roadmap/outcomes/{oid}/status` | `human_only` | ADR 2026-11-04-project-controller 付記 A5・ADR 2026-12-06-goal-loop-controller-holder D6。Outcome の状態は人だけが記録する（Rust が evidence を確かめる。controller は記録を人に求めるだけ）。CoS の自己申告では進めない。 |
 | POST | `/projects/{id}/authority/grants` | `human_only` | ADR 2026-11-04-project-controller D8。許可を作るのは人だけ。CoS は人の発言を引いた提案（authority.grant_propose）まで。 |
 | POST | `/projects/{id}/authority/proposals/{p}/dismiss` | `human_only` | ADR 2026-11-04-project-controller A7。提案を断るのは人だけ。 |
 | POST | `/projects/{id}/authority/audit/{a}/outcome` | `human_only` | ADR 2026-11-04-project-controller A7。状態不明の結果を確かめて閉じるのは人だけ。 |

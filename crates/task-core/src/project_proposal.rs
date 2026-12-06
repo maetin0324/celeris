@@ -409,6 +409,56 @@ pub const GOAL_GRADER_DIR: &str = "goal-grader";
 /// dispatcher が書く goal_grader の結果の schema（D2）。
 pub const GOAL_GRADER_RESULT_SCHEMA: &str = "celeris.goal-grader-result/1";
 
+/// [`GoalGraderResult::result`] の値。JSON の名前は [`GRADER_REACHED`]・[`GRADER_NOT_REACHED`]・[`GRADER_REJECTED`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraderResult {
+    /// check-verdict を通り（exit 0）、goal が一致し、`achieved` が真。
+    Reached,
+    /// check-verdict を通り goal が一致したが、`achieved` が偽。
+    NotReached,
+    /// 判定か束の欠け・check-verdict の拒否・timeout・起動の失敗・goal の不一致。
+    Rejected,
+}
+
+impl GraderResult {
+    /// snapshot の [`SnapshotGrader::result`] に写す名前。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reached => GRADER_REACHED,
+            Self::NotReached => GRADER_NOT_REACHED,
+            Self::Rejected => GRADER_REJECTED,
+        }
+    }
+}
+
+/// `goal-grader/<outcome id>/result.json` の中身（[`GOAL_GRADER_RESULT_SCHEMA`]、D2）。書き手は task-dispatch の
+/// final review（`review::goal_grader`）、読み手は task-ops の snapshot（`attach_graders`）。形の定義はここだけ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoalGraderResult {
+    pub schema: String,
+    pub outcome_id: String,
+    pub result: GraderResult,
+    pub reason_code: Option<String>,
+    /// 判定の file の byte の sha256（file が無ければ空文字列）。
+    pub verdict_sha256: String,
+    /// 束の file の byte の sha256（file が無ければ空文字列）。
+    pub bundle_sha256: String,
+    /// 使った `grader_input.py` の byte の sha256（読めなければ空文字列）。
+    pub grader_script_sha256: String,
+    /// check-verdict の exit（走らせなかった・timeout・起動できないときは `None`）。
+    pub check_exit: Option<i32>,
+    /// check-verdict の出力の `achieved`（check-verdict が通らなかったときは `None`）。
+    pub achieved: Option<bool>,
+    /// 束の goal と Outcome の一致（check-verdict が通らなかったときは `None`）。
+    pub goal_match: Option<bool>,
+    /// 判定の項目のうち reached でない受け入れ条件の id（check-verdict が通ったときだけ）。
+    pub not_reached: Vec<String>,
+    /// RFC 3339。
+    pub checked_at: String,
+}
+
 /// 成果物の name が goal_grader の結果（`goal-grader/<outcome id>/result.json`。前に dir が付いてもよい）なら、その
 /// Outcome の id。
 pub fn goal_grader_result_outcome(name: &str) -> Option<&str> {

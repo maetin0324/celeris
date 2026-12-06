@@ -358,21 +358,6 @@ pub fn attach_graders(
     Ok(())
 }
 
-/// dispatcher が root の成果物 dir に書く goal_grader の結果（schema [`pp::GOAL_GRADER_RESULT_SCHEMA`]）のうち snapshot が
-/// 読む欄（ADR 2026-12-06-goal-loop-controller-holder D2）。ほかの欄（`bundle_sha256`・`grader_script_sha256`・
-/// `check_exit` など）は辿るための記録で、到達の入力にしない。
-#[derive(Debug, Deserialize)]
-struct GoalGraderResult {
-    schema: String,
-    outcome_id: String,
-    result: String,
-    #[serde(default)]
-    reason_code: Option<String>,
-    verdict_sha256: String,
-    #[serde(default)]
-    not_reached: Vec<String>,
-}
-
 /// root の最後の final review の goal_grader の結果（D1 の `graders`。Outcome ごとに 1 行、id の順）。
 ///
 /// - 最後の review の run は最後の `ReviewVerdict` の run（reopen・retry で捨てる。[`review_verdicts`] と同じ）。
@@ -433,22 +418,13 @@ fn goal_grader_row(
     let recorded = hex(&artifact.sha256);
     let parsed = read(artifact)
         .filter(|bytes| hex(&task_core::script_compare::sha256_digest(bytes)) == recorded)
-        .and_then(|bytes| serde_json::from_slice::<GoalGraderResult>(&bytes).ok())
-        .filter(|r| {
-            r.schema == pp::GOAL_GRADER_RESULT_SCHEMA
-                && r.outcome_id == outcome
-                && [
-                    pp::GRADER_REACHED,
-                    pp::GRADER_NOT_REACHED,
-                    pp::GRADER_REJECTED,
-                ]
-                .contains(&r.result.as_str())
-        });
+        .and_then(|bytes| serde_json::from_slice::<pp::GoalGraderResult>(&bytes).ok())
+        .filter(|r| r.schema == pp::GOAL_GRADER_RESULT_SCHEMA && r.outcome_id == outcome);
     let verdict_ref = pp::goal_grader_verdict_ref(root_id, outcome);
     match parsed {
         Some(r) => pp::SnapshotGrader {
             outcome_id: outcome.to_owned(),
-            result: r.result,
+            result: r.result.as_str().to_owned(),
             reason_code: r.reason_code,
             verdict_sha256: r.verdict_sha256,
             verdict_ref,

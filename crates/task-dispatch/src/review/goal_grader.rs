@@ -5,7 +5,7 @@
 //! 束（`bundle.json`）と判定（`verdict.json`）を、dispatch の設定 `[review] goal_grader_script`（`ExecutionConfig.goal_grader_script`）の
 //! `grader_input.py check-verdict`（子 3 の版を変えずに呼ぶ）と goal の一致（`negative.py` の `goal_mismatch` と同じ条件を
 //! 受け入れ条件の文の集合で比べる）に通す。結果は `ReviewCommandChecked` と、dispatcher が書く
-//! `goal-grader/<outcome id>/result.json`（[`GoalGraderResult`]、`celeris.goal-grader-result/1`）の `ArtifactProduced` に残す。
+//! `goal-grader/<outcome id>/result.json`（[`GoalGraderResult`]。形の定義は task-core の `project_proposal`）の `ArtifactProduced` に残す。
 //!
 //! review の合否に入れない: `ReviewVerdict` を書かず、未達・検証の失敗で root を不合格・repair・`ReviewBlocked` にしない
 //! （task の done と Outcome の到達を分ける。未達の次の行動は controller が決める）。LLM は呼ばない。
@@ -14,40 +14,27 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use task_core::project_proposal::{Outcome, SnapshotController, SnapshotLimits};
+use task_core::project_proposal::{
+    GOAL_GRADER_DIR, GOAL_GRADER_RESULT_SCHEMA, GoalGraderResult, GraderResult, Outcome,
+    SnapshotController, SnapshotLimits,
+};
 use task_core::{ArtifactRef, Event, StoreError, Task};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::CommandCheckRecord;
 
-/// root の成果物 dir の下の置き場（`goal-grader/<outcome id>/…`）。
-pub const DIR: &str = "goal-grader";
 /// grader の入力の束（`celeris.goal-loop-grader-input/1`）。worker（または外の grader）が置く。
 pub const BUNDLE_FILE: &str = "bundle.json";
 /// grader の判定（`celeris.goal-loop-grader-verdict/1`）。worker（または外の grader）が置く。
 pub const VERDICT_FILE: &str = "verdict.json";
-/// dispatcher が書く結果（[`RESULT_SCHEMA`]）。`ArtifactProduced` の `run_id` は review の run id。
+/// dispatcher が書く結果（[`GoalGraderResult`]、[`GOAL_GRADER_RESULT_SCHEMA`]）。`ArtifactProduced` の `run_id` は review の run id。
 pub const RESULT_FILE: &str = "result.json";
-pub const RESULT_SCHEMA: &str = "celeris.goal-grader-result/1";
 
 /// 成果物 dir からの相対の name（`goal-grader/<outcome id>/<file>`）。`ArtifactProduced.artifact.name` にもこれを使う。
 pub fn grader_artifact_name(outcome_id: &str, file: &str) -> String {
-    format!("{DIR}/{outcome_id}/{file}")
-}
-
-/// Outcome ごとの結果。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GraderResult {
-    /// check-verdict を通り（exit 0）、goal が一致し、`achieved` が真。
-    Reached,
-    /// check-verdict を通り goal が一致したが、`achieved` が偽。
-    NotReached,
-    /// 判定か束の欠け・check-verdict の拒否・timeout・起動の失敗・goal の不一致。
-    Rejected,
+    format!("{GOAL_GRADER_DIR}/{outcome_id}/{file}")
 }
 
 /// `reason_code` の値（D2 の判定の順）。
@@ -60,32 +47,6 @@ pub mod reason {
     pub const GOAL_MISMATCH: &str = "goal_mismatch";
     /// check-verdict を通ったが全項目が reached でない（`negative.py` の `verdict_not_achieved` と同じ名前）。
     pub const VERDICT_NOT_ACHIEVED: &str = "verdict_not_achieved";
-}
-
-/// `goal-grader/<outcome id>/result.json` の中身（`celeris.goal-grader-result/1`）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GoalGraderResult {
-    pub schema: String,
-    pub outcome_id: String,
-    pub result: GraderResult,
-    pub reason_code: Option<String>,
-    /// 判定の file の byte の sha256（file が無ければ空文字列）。
-    pub verdict_sha256: String,
-    /// 束の file の byte の sha256（file が無ければ空文字列）。
-    pub bundle_sha256: String,
-    /// 使った `grader_input.py` の byte の sha256（読めなければ空文字列）。
-    pub grader_script_sha256: String,
-    /// check-verdict の exit（走らせなかった・timeout・起動できないときは `None`）。
-    pub check_exit: Option<i32>,
-    /// check-verdict の出力の `achieved`（check-verdict が通らなかったときは `None`）。
-    pub achieved: Option<bool>,
-    /// 束の goal と Outcome の一致（check-verdict が通らなかったときは `None`）。
-    pub goal_match: Option<bool>,
-    /// 判定の項目のうち reached でない受け入れ条件の id（check-verdict が通ったときだけ）。
-    pub not_reached: Vec<String>,
-    /// RFC 3339。
-    pub checked_at: String,
 }
 
 /// check-verdict 1 回の上限（D2）。
@@ -201,7 +162,7 @@ impl GoalGrader {
         };
         let mut out = Vec::new();
         for outcome in &self.outcomes {
-            let dir = artifacts_dir.join(DIR).join(&outcome.id);
+            let dir = artifacts_dir.join(GOAL_GRADER_DIR).join(&outcome.id);
             let (bundle, verdict) = (dir.join(BUNDLE_FILE), dir.join(VERDICT_FILE));
             let (bundle_bytes, verdict_bytes) =
                 (std::fs::read(&bundle).ok(), std::fs::read(&verdict).ok());
@@ -210,7 +171,7 @@ impl GoalGrader {
             }
             let cmd = self.command_line(base, &bundle, &verdict);
             let mut result = GoalGraderResult {
-                schema: RESULT_SCHEMA.to_string(),
+                schema: GOAL_GRADER_RESULT_SCHEMA.to_string(),
                 outcome_id: outcome.id.clone(),
                 result: GraderResult::Rejected,
                 reason_code: None,

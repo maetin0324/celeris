@@ -3,14 +3,15 @@
 //! - 画面の [`Roadmap`] は版の行（`project_roadmap_versions`）＋ Outcome の記録（`project_roadmap_outcome_events`）
 //!   ＋ controller の起票の記録（`pc:` の冪等キーの `outcome_ids`）から毎回作る。task の状態は写さない（I1）。
 //! - `reached` の evidence は [`project_snapshot::build`](crate::project_snapshot::build) の root の行で
-//!   [`root_satisfies`] を Rust が確かめる。worker・CoS の自己申告だけでは reached にしない（D6）。
+//!   [`root_delivers`] を Rust が確かめる（grader の無い Outcome も人は記録できる。ADR 2026-12-06-goal-loop-controller-holder D1）。
+//!   worker・CoS の自己申告だけでは reached にしない（D6）。
 //! - 旧 milestones（`Task.milestone_id`）と ExecutionPlan の stage・WorkUnit の phase は読まない。
 
 use std::collections::BTreeMap;
 
 use task_core::Task;
 use task_core::org::ProjectId;
-use task_core::project_proposal::{self as pp, root_satisfies};
+use task_core::project_proposal::{self as pp, root_delivers};
 use task_core::roadmap::{
     OutcomeStatus, Roadmap, RoadmapHistory, RoadmapInvalid, RoadmapVersion, build_view,
     snapshot_outcomes,
@@ -126,7 +127,7 @@ fn invalid(code: &'static str, detail: impl Into<String>) -> RoadmapWriteError {
 }
 
 /// 状態の記録の前の検査（読み取りだけ）。`reached` の evidence は、案件の root で、approved の版の Outcome に
-/// [`root_satisfies`]（done・合格・取り込み済みで、Outcome を名指すか acceptance を全部含む）なものだけ。
+/// [`root_delivers`]（done・合格・取り込み済みで、Outcome を名指すか acceptance を全部含む）なものだけ。
 pub fn check_status(
     store: &SqliteStore,
     project_id: ProjectId,
@@ -193,7 +194,7 @@ pub fn check_status(
                 format!("{r:?} is not a root task of this project"),
             ));
         };
-        if input.status == OutcomeStatus::Reached && !root_satisfies(root, &outcome) {
+        if input.status == OutcomeStatus::Reached && !root_delivers(root, &outcome) {
             return Err(invalid(
                 "roadmap_evidence_unverified",
                 format!(

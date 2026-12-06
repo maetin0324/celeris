@@ -34,6 +34,7 @@ fn snapshot() -> ProjectSnapshot {
         roadmap: None,
         authority: None,
         checkpoints: Vec::new(),
+        recorded_outcome_ids: Vec::new(),
     }
 }
 
@@ -541,4 +542,72 @@ fn project_controller_checkpoint_guard_while_unmapped_holds_pass_and_progress_fa
             p.action
         );
     }
+}
+
+/// ADR 2026-12-06-goal-loop-controller-holder D1・D6: 到達の条件の正本は `root_satisfies`（検証済みの判定が reached）で、
+/// I1 の数え直し（`unverified_outcomes`）は人の記録と `root_delivers` を数える（人は grader の無い Outcome も記録できる）。
+/// base の `unverified_outcomes` は `root_satisfies` を使っていたので、grader の判定を条件に足すと人の記録が数えられなくなる。
+/// その食い違いをこの試験が検出する。
+#[test]
+fn goal_loop_reach_unverified_counts_human_record_by_root_delivers() {
+    let mut s = snapshot();
+    let mut root = SnapshotRoot {
+        id: "R".into(),
+        status: "done".into(),
+        title: "r".into(),
+        controller_key: Some("outcome:o1:1".into()),
+        outcome_ids: vec!["o1".into()],
+        stale_outcome_ids: vec![],
+        acceptance: vec![],
+        reviewer_passed: true,
+        integrated: true,
+        failure_class: None,
+        attempts: 0,
+        open_waits: vec![],
+        leaf_done: 1,
+        leaf_total: 1,
+        continues_root_ids: vec![],
+        graders: vec![],
+        satisfied_outcome_ids: vec![],
+    };
+    let o1 = s.outcomes[0].clone();
+    assert!(root_delivers(&root, &o1));
+    assert!(
+        !root_satisfies(&root, &o1),
+        "grader 無しは到達の条件を満たさない"
+    );
+    s.roots = vec![root.clone()];
+    let recorded: BTreeSet<String> = ["o1".to_owned()].into();
+    assert_eq!(unverified_outcomes(&s, &recorded), vec!["o2".to_owned()]);
+    assert_eq!(
+        unverified_outcomes(&s, &BTreeSet::new()),
+        vec!["o1".to_owned(), "o2".to_owned()],
+        "記録の無い Outcome は root が満たしても未達"
+    );
+    root.graders = vec![SnapshotGrader {
+        outcome_id: "o1".into(),
+        result: GRADER_REACHED.into(),
+        reason_code: None,
+        verdict_sha256: "a".repeat(64),
+        verdict_ref: goal_grader_verdict_ref("R", "o1"),
+        not_reached: vec![],
+    }];
+    assert!(root_satisfies(&root, &o1));
+    assert_eq!(
+        satisfied_outcome_ids(&root, &s.outcomes),
+        vec!["o1".to_owned()]
+    );
+    assert_eq!(
+        goal_grader_result_outcome("goal-grader/o1/result.json"),
+        Some("o1")
+    );
+    assert_eq!(
+        goal_grader_result_outcome("x/goal-grader/o1/result.json"),
+        Some("o1")
+    );
+    assert_eq!(
+        goal_grader_result_outcome("goal-grader/o1/verdict.json"),
+        None
+    );
+    assert_eq!(goal_grader_result_outcome("other/o1/result.json"), None);
 }

@@ -1,13 +1,13 @@
 //! 第 3 フェーズ P2-J: `GET /projects/{id}/controller` の `summary`（未達・達成・待機の理由・許可の範囲・次の wake・
 //! guard の上限・最後の判断の追跡）を store から組み立てる。
 //!
-//! - 到達は判定と同じ規則で数える（[`recorded_outcomes`] と `project_proposal::root_satisfies`。I1）。snapshot は
+//! - 到達は判定と同じ規則で数える（[`recorded_outcomes`] と `project_proposal::unverified_outcomes`。I1）。snapshot は
 //!   [`crate::project_snapshot::build`] で作る（dispatcher の判定が読むのと同じ root・Outcome・Roadmap）。
 //! - 待機の理由は最後の判断の規則（判断の行の `validation`）と、記録の中の TS の `wait`・`escalate`・guard から読む。
 //!   判定の根拠には使わない（画面の写し）。
 //! - 許可の範囲は `authority_section` と同じ生きている許可（`grant_denial` が `None`）。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 use task_core::ProjectId;
@@ -28,106 +28,20 @@ use crate::OpsError;
 use crate::project_budget::BudgetLimits;
 use crate::project_snapshot::{self as ps, SnapshotContext};
 
-/// 到達の記録を探す判断の件数の上限（`mark_milestone` は Outcome ごとに 1 回なので十分に大きい）。
-const RECORDED_SCAN: usize = 100_000;
-
-/// 第 3 フェーズ I1・I2: 到達を記録済みの Outcome の id。
-/// - approved の Roadmap がある案件: 最後の状態が `reached` で、その evidence 自体が今の条件を満たす root を指す。
-/// - Roadmap の無い案件: 今の依頼文の版（`request_sha256`）での `mark_milestone` の判断で、効果が `applied`。
-/// - `shadow`・`dry_run` は効果を書かない（`suppressed`）ので、その mode では `suppressed` の `mark_milestone` も
-///   記録に数える（enabled なら何が起きるかの写し。enabled の判定には効かない）。
-pub fn recorded_outcomes(
-    store: &SqliteStore,
-    mode: ControllerMode,
-    snapshot: &ProjectSnapshot,
-) -> Result<BTreeSet<String>, String> {
-    Ok(recorded_outcome_times(store, mode, snapshot)?
-        .into_keys()
-        .collect())
-}
-
-/// [`recorded_outcomes`] の Outcome ごとの到達の時刻（RFC 3339。R1 の入力。ADR 2026-11-27-r1-stall-shadow）。
-/// Roadmap の到達はその Outcome の最後の状態の記録（`project_roadmap_outcome_events` の `kind = 'status'`）の
-/// `created_at`、判断の到達は数えた `mark_milestone` の判断の `created_at`。同じ Outcome に複数あれば早い方。
-/// 時刻の無い記録は空文字列（読み手は時刻を読めないとして扱う）。
-pub fn recorded_outcome_times(
-    store: &SqliteStore,
-    mode: ControllerMode,
-    snapshot: &ProjectSnapshot,
-) -> Result<BTreeMap<String, String>, String> {
-    let mut out: BTreeMap<String, String> = BTreeMap::new();
-    let mut put = |id: String, at: String| {
-        out.entry(id)
-            .and_modify(|t| {
-                if at < *t {
-                    t.clone_from(&at);
-                }
-            })
-            .or_insert(at);
-    };
-    if let Some(view) = &snapshot.roadmap {
-        let view: task_core::roadmap::Roadmap =
-            serde_json::from_value(view.clone()).map_err(|e| format!("roadmap view: {e}"))?;
-        let mut reached = Vec::new();
-        for o in view.outcomes {
-            if o.status == task_core::roadmap::OutcomeStatus::Reached
-                && snapshot
-                    .outcomes
-                    .iter()
-                    .find(|spec| spec.id == o.id)
-                    .is_some_and(|spec| {
-                        o.evidence.iter().any(|e| {
-                            snapshot.roots.iter().any(|r| {
-                                e == &format!("task:{}", r.id) && pp::root_satisfies(r, spec)
-                            })
-                        })
-                    })
-            {
-                reached.push(o.id);
-            }
-        }
-        if !reached.is_empty() {
-            let events = store
-                .roadmap_outcome_events(&snapshot.project.id)
-                .map_err(|e| e.to_string())?;
-            for id in reached {
-                let at = events
-                    .iter()
-                    .rev()
-                    .find(|e| e.outcome_id == id && e.kind == "status")
-                    .map(|e| e.created_at.clone())
-                    .unwrap_or_default();
-                put(id, at);
-            }
-        }
-    }
-    let rows = store
-        .project_controller_decisions(&snapshot.project.id, None, RECORDED_SCAN)
-        .map_err(|e| e.to_string())?;
-    for row in &rows {
-        let counted = match row.effect_state.as_str() {
-            "applied" => snapshot.roadmap.is_none(),
-            "suppressed" => mode != ControllerMode::Enabled,
-            _ => false,
-        };
-        if !counted || row.request_sha256 != snapshot.project.request_sha256 {
-            continue;
-        }
-        if let Some(id) = record_outcome_id(&row.effect_json) {
-            put(id, row.created_at.clone());
-        }
-    }
-    Ok(out)
+/// 到達を記録済みの Outcome の id（snapshot の `recorded_outcome_ids`。読むのは
+/// [`ps::recorded_outcome_times`] の 1 か所で、[`ps::build`] が写す。ADR 2026-12-06-goal-loop-controller-holder D1）。
+pub fn recorded_outcomes(snapshot: &ProjectSnapshot) -> BTreeSet<String> {
+    snapshot.recorded_outcome_ids.iter().cloned().collect()
 }
 
 /// R1 の入力（[`ps::OutcomeReachTimes`]）: 今の Outcome の数と、D6 で到達した Outcome（記録があり
-/// `pp::unverified_outcomes` に入らない）ごとの到達の時刻（[`recorded_outcome_times`]）。
+/// `pp::unverified_outcomes` に入らない）ごとの到達の時刻（[`ps::recorded_outcome_times`]）。
 pub fn outcome_reach_times(
     store: &SqliteStore,
     mode: ControllerMode,
     snapshot: &ProjectSnapshot,
 ) -> Result<ps::OutcomeReachTimes, String> {
-    let times = recorded_outcome_times(store, mode, snapshot)?;
+    let times = ps::recorded_outcome_times(store, mode, snapshot)?;
     let recorded: BTreeSet<String> = times.keys().cloned().collect();
     let unverified: BTreeSet<String> = pp::unverified_outcomes(snapshot, &recorded)
         .into_iter()
@@ -144,7 +58,7 @@ pub fn outcome_reach_times(
 }
 
 /// D6 の到達の読み口: 今の store の snapshot（判断・wake は空。Outcome・root・Roadmap は判定と同じ）と、到達を記録済みの
-/// Outcome の id（[`recorded_outcomes`]）。Outcome ごとの到達は、記録があり `root_satisfies` を満たす root があること
+/// Outcome の id（[`recorded_outcomes`]）。Outcome ごとの到達は、記録があり `root_delivers` を満たす root があること
 /// （`pp::unverified_outcomes` に入らないこと）。[`summary`] と親の途中評価の入力（`task_dispatch::review::parent_evaluation`
 /// の `request`・`facts`）が同じ値を読む。
 pub fn reach(
@@ -171,17 +85,8 @@ pub fn reach(
             now,
         },
     )?;
-    let recorded = recorded_outcomes(store, state.mode, &snapshot).map_err(OpsError::Validation)?;
+    let recorded = recorded_outcomes(&snapshot);
     Ok((snapshot, recorded))
-}
-
-/// 効果 `{"kind":"record_outcome","outcome_id":…}`（`task_dispatch::ProjectEffect::RecordOutcome`）の id。
-fn record_outcome_id(effect_json: &str) -> Option<String> {
-    let v: Value = serde_json::from_str(effect_json).ok()?;
-    if v.get("kind")?.as_str()? != "record_outcome" {
-        return None;
-    }
-    Some(v.get("outcome_id")?.as_str()?.to_owned())
 }
 
 impl From<&BudgetLimits> for ControllerBudgetLimits {
@@ -339,6 +244,10 @@ pub fn summary(
     now: OffsetDateTime,
 ) -> Result<ProjectControllerSummary, OpsError> {
     let (snapshot, recorded) = reach(store, project_id, state, now)?;
+    // 到達は I1 の数え直しと同じ関数（`pp::unverified_outcomes`。根拠は `pp::root_delivers`）で数える。
+    let unverified: BTreeSet<String> = pp::unverified_outcomes(&snapshot, &recorded)
+        .into_iter()
+        .collect();
     let outcomes = snapshot
         .outcomes
         .iter()
@@ -346,16 +255,15 @@ pub fn summary(
             let evidence_root_ids: Vec<String> = snapshot
                 .roots
                 .iter()
-                .filter(|r| pp::root_satisfies(r, o))
+                .filter(|r| pp::root_delivers(r, o))
                 .map(|r| r.id.clone())
                 .collect();
-            let is_recorded = recorded.contains(&o.id);
             ControllerOutcomeStatus {
                 id: o.id.clone(),
                 title: o.title.clone(),
                 source: o.source.clone(),
-                recorded: is_recorded,
-                reached: is_recorded && !evidence_root_ids.is_empty(),
+                recorded: recorded.contains(&o.id),
+                reached: !unverified.contains(&o.id),
                 evidence_root_ids,
             }
         })

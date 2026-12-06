@@ -20,6 +20,7 @@ use task_core::project_proposal::{
     RootSpec, SnapshotController, SnapshotCriterion, SnapshotDecision, SnapshotLimits,
     SnapshotProject, SnapshotRoot, SnapshotWait, SnapshotWake, parse_outcomes,
 };
+use task_core::project_wake::ControllerMode;
 use task_core::store::{IdempotencyClaim, SqliteStore};
 use task_core::{Check, Event, ProjectId, Status, Task, TaskId};
 use time::OffsetDateTime;
@@ -325,7 +326,144 @@ fn root_row(
         continues_root_ids: meta
             .map(|m| m.continues_root_ids.clone())
             .unwrap_or_default(),
+        // goal_grader の結果は成果物の file を読む足回りの基準が要るので [`attach_graders`] が埋める。
+        graders: Vec::new(),
+        satisfied_outcome_ids: Vec::new(),
     })
+}
+
+/// ADR 2026-12-06-goal-loop-controller-holder D1・D2: snapshot の各 root に goal_grader の結果（`graders`。[`goal_graders`]）を読み、
+/// `satisfied_outcome_ids` を [`pp::satisfied_outcome_ids`]（[`pp::root_satisfies`]）で導く。結果の file は root の足回り
+/// （`workspace_roots` で解く [`crate::workspace::local_dir`]）からの相対で読む（[`checkpoints`] と同じ基準）。
+/// これを呼ばない読み口（人の到達の記録の検査・I1 の数え直し・画面の到達。[`pp::root_delivers`] だけを使う）の snapshot は
+/// `graders` が空で、どの Outcome も満たさない（到達にしない側。D5）。
+pub fn attach_graders(
+    store: &SqliteStore,
+    workspace_roots: &WorkspaceRoots,
+    snapshot: &mut ProjectSnapshot,
+) -> Result<(), OpsError> {
+    for root in &mut snapshot.roots {
+        let Some(task) = parse_task_id(&root.id)
+            .map(|id| store.get(id))
+            .transpose()?
+            .flatten()
+        else {
+            continue;
+        };
+        let events = store.events_for(task.id)?;
+        root.graders = goal_graders(events.iter().map(|(_, e)| e), &root.id, &|a| {
+            artifact_bytes(store, workspace_roots, &task, a)
+        });
+        root.satisfied_outcome_ids = pp::satisfied_outcome_ids(root, &snapshot.outcomes);
+    }
+    Ok(())
+}
+
+/// dispatcher が root の成果物 dir に書く goal_grader の結果（schema [`pp::GOAL_GRADER_RESULT_SCHEMA`]）のうち snapshot が
+/// 読む欄（ADR 2026-12-06-goal-loop-controller-holder D2）。ほかの欄（`bundle_sha256`・`grader_script_sha256`・
+/// `check_exit` など）は辿るための記録で、到達の入力にしない。
+#[derive(Debug, Deserialize)]
+struct GoalGraderResult {
+    schema: String,
+    outcome_id: String,
+    result: String,
+    #[serde(default)]
+    reason_code: Option<String>,
+    verdict_sha256: String,
+    #[serde(default)]
+    not_reached: Vec<String>,
+}
+
+/// root の最後の final review の goal_grader の結果（D1 の `graders`。Outcome ごとに 1 行、id の順）。
+///
+/// - 最後の review の run は最後の `ReviewVerdict` の run（reopen・retry で捨てる。[`review_verdicts`] と同じ）。
+/// - その run が `ReviewCommandChecked` を書き、同じ run の `ArtifactProduced` が `goal-grader/<outcome id>/result.json`
+///   の結果だけを読む（worker の run は `ReviewCommandChecked` を書けないので、worker が同じ name の file を置いても数えない）。
+/// - file を読めない・sha256 が event と違う・形が誤っている・Outcome の id が name と違う結果は `rejected`・
+///   `result_unreadable`。
+fn goal_graders<'a>(
+    events: impl IntoIterator<Item = &'a Event>,
+    root_id: &str,
+    read: &dyn Fn(&task_core::ArtifactRef) -> Option<Vec<u8>>,
+) -> Vec<pp::SnapshotGrader> {
+    let mut last_review: Option<&str> = None;
+    let mut checked_runs: BTreeSet<&str> = BTreeSet::new();
+    let mut results: Vec<(&str, &task_core::ArtifactRef)> = Vec::new();
+    for e in events {
+        match e {
+            Event::ReviewVerdict { run_id, .. } => last_review = Some(run_id),
+            Event::ReviewCommandChecked { run_id, .. } => {
+                checked_runs.insert(run_id);
+            }
+            Event::ArtifactProduced { run_id, artifact }
+                if pp::goal_grader_result_outcome(&artifact.name).is_some() =>
+            {
+                results.push((run_id, artifact));
+            }
+            Event::Transitioned { to, .. } if !to.is_terminal() && *to != Status::Reviewing => {
+                last_review = None;
+            }
+            _ => {}
+        }
+    }
+    let Some(run) = last_review.filter(|r| checked_runs.contains(r)) else {
+        return Vec::new();
+    };
+    // 同じ Outcome の結果が同じ run に複数あれば最後のもの。
+    let mut latest: BTreeMap<&str, &task_core::ArtifactRef> = BTreeMap::new();
+    for (run_id, artifact) in results {
+        if run_id == run
+            && let Some(outcome) = pp::goal_grader_result_outcome(&artifact.name)
+        {
+            latest.insert(outcome, artifact);
+        }
+    }
+    latest
+        .into_iter()
+        .map(|(outcome, artifact)| goal_grader_row(root_id, outcome, artifact, read))
+        .collect()
+}
+
+fn goal_grader_row(
+    root_id: &str,
+    outcome: &str,
+    artifact: &task_core::ArtifactRef,
+    read: &dyn Fn(&task_core::ArtifactRef) -> Option<Vec<u8>>,
+) -> pp::SnapshotGrader {
+    let hex = |d: &str| d.strip_prefix("sha256:").unwrap_or(d).to_ascii_lowercase();
+    let recorded = hex(&artifact.sha256);
+    let parsed = read(artifact)
+        .filter(|bytes| hex(&task_core::script_compare::sha256_digest(bytes)) == recorded)
+        .and_then(|bytes| serde_json::from_slice::<GoalGraderResult>(&bytes).ok())
+        .filter(|r| {
+            r.schema == pp::GOAL_GRADER_RESULT_SCHEMA
+                && r.outcome_id == outcome
+                && [
+                    pp::GRADER_REACHED,
+                    pp::GRADER_NOT_REACHED,
+                    pp::GRADER_REJECTED,
+                ]
+                .contains(&r.result.as_str())
+        });
+    let verdict_ref = pp::goal_grader_verdict_ref(root_id, outcome);
+    match parsed {
+        Some(r) => pp::SnapshotGrader {
+            outcome_id: outcome.to_owned(),
+            result: r.result,
+            reason_code: r.reason_code,
+            verdict_sha256: r.verdict_sha256,
+            verdict_ref,
+            not_reached: r.not_reached,
+        },
+        None => pp::SnapshotGrader {
+            outcome_id: outcome.to_owned(),
+            result: pp::GRADER_REJECTED.to_owned(),
+            reason_code: Some(pp::GRADER_RESULT_UNREADABLE.to_owned()),
+            verdict_sha256: String::new(),
+            verdict_ref,
+            not_reached: Vec::new(),
+        },
+    }
 }
 
 /// 案件 `project_id` の snapshot を作る。上限（1 MiB）を超える分は古い done の root から落とし `truncated` を真にする。
@@ -419,6 +557,7 @@ pub fn build(
                 .collect();
         }
     }
+    let mode = ControllerMode::parse(&ctx.controller.mode).unwrap_or(ControllerMode::Enabled);
     let mut snapshot = ProjectSnapshot {
         now: ctx.now.format(&Rfc3339).unwrap_or_default(),
         truncated: false,
@@ -445,6 +584,7 @@ pub fn build(
         roadmap,
         authority: Some(authority),
         checkpoints: Vec::new(),
+        recorded_outcome_ids: Vec::new(),
     };
     while serde_json::to_vec(&snapshot).map_or(0, |v| v.len()) > pp::SNAPSHOT_MAX_BYTES {
         let Some(i) = snapshot.roots.iter().position(|r| r.status == "done") else {
@@ -453,7 +593,105 @@ pub fn build(
         snapshot.roots.remove(i);
         snapshot.truncated = true;
     }
+    snapshot.recorded_outcome_ids = recorded_outcome_times(store, mode, &snapshot)
+        .map_err(OpsError::Validation)?
+        .into_keys()
+        .collect();
     Ok(snapshot)
+}
+
+/// 到達の記録を探す判断の件数の上限（`mark_milestone` は Outcome ごとに 1 回なので十分に大きい）。
+const RECORDED_SCAN: usize = 100_000;
+
+/// 効果 `{"kind":"record_outcome","outcome_id":…}`（`task_dispatch::ProjectEffect::RecordOutcome`）の id。
+fn record_outcome_id(effect_json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(effect_json).ok()?;
+    if v.get("kind")?.as_str()? != "record_outcome" {
+        return None;
+    }
+    Some(v.get("outcome_id")?.as_str()?.to_owned())
+}
+
+/// 第 3 フェーズ I1・I2: 到達を記録済みの Outcome ごとの到達の時刻（RFC 3339。R1 の入力。ADR 2026-11-27-r1-stall-shadow）。
+/// 到達の記録を読むのはこの 1 か所で、[`build`] が snapshot の `recorded_outcome_ids` に写す
+/// （ADR 2026-12-06-goal-loop-controller-holder D1）。
+/// - approved の Roadmap がある案件: 最後の状態が `reached` で、その evidence 自体が今の条件を満たす root
+///   （[`pp::root_delivers`]。人の記録の根拠の検査 `crate::roadmap::check_status` と同じ）を指す。時刻はその Outcome の
+///   最後の状態の記録（`project_roadmap_outcome_events` の `kind = 'status'`）の `created_at`。
+/// - Roadmap の無い案件: 今の依頼文の版（`request_sha256`）での `mark_milestone` の判断で、効果が `applied`。時刻は判断の
+///   `created_at`。
+/// - `shadow`・`dry_run` は効果を書かない（`suppressed`）ので、その mode では `suppressed` の `mark_milestone` も
+///   記録に数える（enabled なら何が起きるかの写し。enabled の判定には効かない）。
+///
+/// 同じ Outcome に複数あれば早い方。時刻の無い記録は空文字列（読み手は時刻を読めないとして扱う）。
+pub fn recorded_outcome_times(
+    store: &SqliteStore,
+    mode: ControllerMode,
+    snapshot: &ProjectSnapshot,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    let mut put = |id: String, at: String| {
+        out.entry(id)
+            .and_modify(|t| {
+                if at < *t {
+                    t.clone_from(&at);
+                }
+            })
+            .or_insert(at);
+    };
+    if let Some(view) = &snapshot.roadmap {
+        let view: task_core::roadmap::Roadmap =
+            serde_json::from_value(view.clone()).map_err(|e| format!("roadmap view: {e}"))?;
+        let mut reached = Vec::new();
+        for o in view.outcomes {
+            if o.status == task_core::roadmap::OutcomeStatus::Reached
+                && snapshot
+                    .outcomes
+                    .iter()
+                    .find(|spec| spec.id == o.id)
+                    .is_some_and(|spec| {
+                        o.evidence.iter().any(|e| {
+                            snapshot.roots.iter().any(|r| {
+                                e == &format!("task:{}", r.id) && pp::root_delivers(r, spec)
+                            })
+                        })
+                    })
+            {
+                reached.push(o.id);
+            }
+        }
+        if !reached.is_empty() {
+            let events = store
+                .roadmap_outcome_events(&snapshot.project.id)
+                .map_err(|e| e.to_string())?;
+            for id in reached {
+                let at = events
+                    .iter()
+                    .rev()
+                    .find(|e| e.outcome_id == id && e.kind == "status")
+                    .map(|e| e.created_at.clone())
+                    .unwrap_or_default();
+                put(id, at);
+            }
+        }
+    }
+    let rows = store
+        .project_controller_decisions(&snapshot.project.id, None, RECORDED_SCAN)
+        .map_err(|e| e.to_string())?;
+    for row in &rows {
+        let counted = match row.effect_state.as_str() {
+            "applied" => snapshot.roadmap.is_none(),
+            "suppressed" => mode != ControllerMode::Enabled,
+            _ => false,
+        };
+        if !counted || row.request_sha256 != snapshot.project.request_sha256 {
+            continue;
+        }
+        if let Some(id) = record_outcome_id(&row.effect_json) {
+            put(id, row.created_at.clone());
+        }
+    }
+    Ok(out)
 }
 
 /// 案件の判断 1 件（[`checkpoints`] の入力。判断の行の `id`・`effect_state` と記録の proposal）。
@@ -1139,6 +1377,9 @@ mod root_row_tests {
 mod stall_tests;
 
 #[cfg(test)]
+mod reach_tests;
+
+#[cfg(test)]
 mod checkpoint_tests {
     //! ADR 2026-11-22-parent-checkpoint-evaluator D5.3 の「写し済み」の試験（prefix `project_controller_checkpoint_`）。
     //! 守る不変条件: continue の行の評価を continue・wait（効果 `none`）で写した判断の後は、その評価は写し済みになり、
@@ -1368,7 +1609,7 @@ mod checkpoint_tests {
         assert_eq!(failed[0].unmapped.len(), 1);
     }
 
-    fn snapshot_with(checkpoints: Vec<pp::SnapshotCheckpoint>) -> ProjectSnapshot {
+    pub(super) fn snapshot_with(checkpoints: Vec<pp::SnapshotCheckpoint>) -> ProjectSnapshot {
         const REQUEST: &str = "依頼\n```celeris-outcomes\n[{\"id\":\"o1\",\"title\":\"t\",\"acceptance\":[\"A\"]}]\n```\n";
         ProjectSnapshot {
             now: "2026-11-23T00:00:00Z".into(),
@@ -1400,6 +1641,7 @@ mod checkpoint_tests {
             roadmap: None,
             authority: None,
             checkpoints,
+            recorded_outcome_ids: Vec::new(),
         }
     }
 }

@@ -123,7 +123,8 @@ pub struct TsProjectDecider {
     record: Option<String>,
     /// ADR 2026-11-22-parent-checkpoint-evaluator D1: `[project_controller.checkpoint]` と木の使った token の読み口と
     /// 成果物の path を解く足回りの root（[`ProjectDecider::configure`] で入る）。入っていない判定（controller の runtime を
-    /// 通らない試験・pilot）は snapshot に `checkpoints` を入れない。
+    /// 通らない試験・pilot）は snapshot に `checkpoints` と goal_grader の結果（`ps::attach_graders`。ADR
+    /// 2026-12-06-goal-loop-controller-holder D1）を入れない（grader の無い側。到達にしない）。
     checkpoint: Option<(CheckpointSettings, TreeTokens, WorkspaceRoots)>,
 }
 
@@ -221,6 +222,8 @@ impl ProjectDecider for TsProjectDecider {
         let now = OffsetDateTime::parse(&input.now, &Rfc3339).map_err(|e| e.to_string())?;
         let mut snapshot = build_snapshot(&store, input, &self.limits, now)?;
         if let Some((settings, tree_tokens, workspace_roots)) = &self.checkpoint {
+            ps::attach_graders(&store, workspace_roots, &mut snapshot)
+                .map_err(|e| e.to_string())?;
             snapshot.checkpoints = checkpoint_section(
                 &store,
                 input,
@@ -285,8 +288,7 @@ impl ProjectDecider for TsProjectDecider {
             }));
         }
         // 第 3 フェーズ I1・I2（付記 P0-B）: TS の提案と別に、Rust が到達の記録と根拠を数え直す。
-        let recorded =
-            task_ops::project_controller_view::recorded_outcomes(&store, input.mode, &snapshot)?;
+        let recorded = task_ops::project_controller_view::recorded_outcomes(&snapshot);
         let (proposal, verify) = verify_achievement(&snapshot, &recorded, proposal);
         rec["achievement"] = verify;
         let mut decision = to_decision(&snapshot, &proposal)?;
@@ -354,8 +356,7 @@ pub fn recheck_achievement(
     now: OffsetDateTime,
 ) -> Result<AchievementRecheck, String> {
     let snapshot = build_snapshot(store, input, &DeciderLimits::default(), now)?;
-    let recorded =
-        task_ops::project_controller_view::recorded_outcomes(store, input.mode, &snapshot)?;
+    let recorded = task_ops::project_controller_view::recorded_outcomes(&snapshot);
     Ok(AchievementRecheck {
         unverified: pp::unverified_outcomes(&snapshot, &recorded),
         recorded: recorded.into_iter().collect(),

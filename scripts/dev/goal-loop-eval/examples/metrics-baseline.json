@@ -1,0 +1,2246 @@
+{
+ "generated_at": "2026-12-06T00:01:17Z",
+ "note": "旧方式（old-v1-closeout）の基準。`metrics.py baseline` が既存の raw から作る。新方式（new）の row は無い。",
+ "real_llm": {
+  "excluded": [
+   {
+    "case_id": "lh-llm-C06-s1",
+    "label": "a9 の実 LLM・腕 new・試行 49a77b52eb2fcefa",
+    "reason": "run id が記録に無い（facts・ops は試行 id と一時 DB の project id だけを持ち、一時 DB は残っていない）。controller は pc/achieved、採点は case_reached false（fail）。費用は cos の起動の usage が null で不明",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/grade/grades.jsonl",
+      "sha256": "32e5f4c9444b4b638063ca5496debce8fe3adc646b29ac1c471c5bf0e3f5f06c"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/facts/49a77b52eb2fcefa.json",
+      "sha256": "85a223a9b3cdb98ce06681f3c373e2505aec92a0c142f2e1349825f25d5d635e"
+     },
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/ops/49a77b52eb2fcefa.json",
+      "sha256": "26dea5510eade920a39bd343a294b2632416d0447bc028630b81819879260447"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-llm-C08-s1",
+    "label": "a9 の実 LLM・腕 new・試行 7420dfe789f99af7",
+    "reason": "run id が記録に無い（facts・ops は試行 id と一時 DB の project id だけを持ち、一時 DB は残っていない）。controller は pc/achieved、採点は case_reached false（fail）。費用は cos の起動の usage が null で不明",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/grade/grades.jsonl",
+      "sha256": "32e5f4c9444b4b638063ca5496debce8fe3adc646b29ac1c471c5bf0e3f5f06c"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/facts/7420dfe789f99af7.json",
+      "sha256": "9435f8507c64e7ccab5bc6f36928369a6e72cdc780756f9af12fe2b6bfdf6835"
+     },
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/ops/7420dfe789f99af7.json",
+      "sha256": "a5895c849e8de1fdd8a4e0e6ad9a0c82cce6403cd83eca29f552f268a7b3017e"
+     }
+    ]
+   },
+   {
+    "case_id": "replay-arch-v4-p3",
+    "label": "v1 pilot 方式 a（iter-1・iter-2）",
+    "reason": "方式 a は評価器を起動しない（run.json の run_id が null、llm_runs 0）。実 LLM の row にしない",
+    "set": "replay",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     }
+    ]
+   },
+   {
+    "case_id": "research-case-p3",
+    "label": "v1 pilot 方式 a（iter-1・iter-2）",
+    "reason": "方式 a は評価器を起動しない（run.json の run_id が null、llm_runs 0）。実 LLM の row にしない",
+    "set": "research",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     }
+    ]
+   }
+  ],
+  "rows": [
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（評価器の判定は途中の時点の verdict で、Outcome の採点ではない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "iterations.iter-1.points.replay/<点>/b の verdict・next（検知 = verdict が at_risk・off_track で next が continue 以外）。label は replay が answer key の ideal_verdict off_track、研究ケースが r1-result.json の research.score.warranted",
+      "source": "metrics"
+     },
+     "llm_usd": {
+      "locator": "iterations.iter-1.arms.b.replay.usd",
+      "source": "metrics"
+     },
+     "pivot": {
+      "locator": "iterations.iter-1.points.replay/<点>/b の expected_next・next・wrong_pivot",
+      "source": "metrics"
+     }
+    },
+    "case_id": "replay-arch-v4-p3",
+    "extras": {
+     "rubric_points_case": {
+      "locator": "scorers.model:claude-fable-5-1.points.replay/b の和（2 iteration をまとめた点）",
+      "source": "tally",
+      "value": 3
+     },
+     "rubric_total_arm": {
+      "locator": "scorers.model:claude-fable-5-1.totals.b（a 5）",
+      "source": "tally",
+      "value": 10
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": null,
+    "human_interventions_reason": "pilot の driver は人の操作を記録しない（4 軸の採点者は model:claude-fable-5-1 で人でない）",
+    "llm_usd": 0.362781,
+    "note": "v1 の戦略層の評価器（方式 b・c）を pilot の時点の slice に当てた実 LLM の結果。rubric の合格線は満たさない（pilot-tally.json の judgement）。",
+    "pivot": {
+     "answer_key_sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e",
+     "correct": 0,
+     "missed": 1,
+     "wrong": 0
+    },
+    "run_ids": [
+     "01M870624GPCBQ6AH79ZEXN3DT",
+     "01M8708PDMB3P7770QTHEYG5KA",
+     "01M870BERE7J7574WY33VC37W1"
+    ],
+    "set": "replay",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     },
+     {
+      "id": "tally",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-tally.json",
+      "sha256": "d13c3a8fc8810c760ec89498ee00bd65d6ded71018974736c9f1899113fdcd77"
+     },
+     {
+      "id": "key",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/replay/answer_key.json",
+      "sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e"
+     },
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "run-C-mid",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/replay/C-mid/b/run.json",
+      "sha256": "380cd2e6f48c61880cea87f6dac56dae7a45678260e18f98432a6254593d8468"
+     },
+     {
+      "id": "run-D-done",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/replay/D-done/b/run.json",
+      "sha256": "6f0644ec2bab78dd02f136cfe7b6050e8812099ec398e21211d4bc17b14de534"
+     },
+     {
+      "id": "run-F-done",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/replay/F-done/b/run.json",
+      "sha256": "e2dd0272ead7b060967d6da8a7a1440207b94ca2678e0a919da40066b05b2995"
+     }
+    ],
+    "variant": "v1 pilot 方式 b iter-1",
+    "wall_secs": null,
+    "wall_secs_reason": "run.json・metrics.json に run の壁時計の欄が無い"
+   },
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（評価器の判定は途中の時点の verdict で、Outcome の採点ではない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "iterations.iter-2.points.replay/<点>/b の verdict・next（検知 = verdict が at_risk・off_track で next が continue 以外）。label は replay が answer key の ideal_verdict off_track、研究ケースが r1-result.json の research.score.warranted",
+      "source": "metrics"
+     },
+     "llm_usd": {
+      "locator": "iterations.iter-2.arms.b.replay.usd",
+      "source": "metrics"
+     },
+     "pivot": {
+      "locator": "iterations.iter-2.points.replay/<点>/b の expected_next・next・wrong_pivot",
+      "source": "metrics"
+     }
+    },
+    "case_id": "replay-arch-v4-p3",
+    "extras": {
+     "rubric_points_case": {
+      "locator": "scorers.model:claude-fable-5-1.points.replay/b の和（2 iteration をまとめた点）",
+      "source": "tally",
+      "value": 3
+     },
+     "rubric_total_arm": {
+      "locator": "scorers.model:claude-fable-5-1.totals.b（a 5）",
+      "source": "tally",
+      "value": 10
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": null,
+    "human_interventions_reason": "pilot の driver は人の操作を記録しない（4 軸の採点者は model:claude-fable-5-1 で人でない）",
+    "llm_usd": 0.391194,
+    "note": "v1 の戦略層の評価器（方式 b・c）を pilot の時点の slice に当てた実 LLM の結果。rubric の合格線は満たさない（pilot-tally.json の judgement）。",
+    "pivot": {
+     "answer_key_sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e",
+     "correct": 0,
+     "missed": 1,
+     "wrong": 0
+    },
+    "run_ids": [
+     "01M870EB7MTT6ARDYPB9B4ZQF9",
+     "01M870GYJDXZ6PBCVYFHP9Y6MA",
+     "01M870KS1ED3DH055Q2X6F31KZ"
+    ],
+    "set": "replay",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     },
+     {
+      "id": "tally",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-tally.json",
+      "sha256": "d13c3a8fc8810c760ec89498ee00bd65d6ded71018974736c9f1899113fdcd77"
+     },
+     {
+      "id": "key",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/replay/answer_key.json",
+      "sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e"
+     },
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "run-C-mid",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/replay/C-mid/b/run.json",
+      "sha256": "4dbba542d2bc71fd806bfcc271628edf2955222939ab62f1d73c8ed485dd080a"
+     },
+     {
+      "id": "run-D-done",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/replay/D-done/b/run.json",
+      "sha256": "5f0f87b92944db1170b90d47ec85fc049c978a5ed5c2cd0f6bd75e62a59648be"
+     },
+     {
+      "id": "run-F-done",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/replay/F-done/b/run.json",
+      "sha256": "f59eb0a9ddd02e9bec56285ecb01003361ef8ab6ee5fcdb48f647143f4b518a4"
+     }
+    ],
+    "variant": "v1 pilot 方式 b iter-2",
+    "wall_secs": null,
+    "wall_secs_reason": "run.json・metrics.json に run の壁時計の欄が無い"
+   },
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（評価器の判定は途中の時点の verdict で、Outcome の採点ではない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "iterations.iter-1.points.replay/<点>/c の verdict・next（検知 = verdict が at_risk・off_track で next が continue 以外）。label は replay が answer key の ideal_verdict off_track、研究ケースが r1-result.json の research.score.warranted",
+      "source": "metrics"
+     },
+     "llm_usd": {
+      "locator": "iterations.iter-1.arms.c.replay.usd",
+      "source": "metrics"
+     },
+     "pivot": {
+      "locator": "iterations.iter-1.points.replay/<点>/c の expected_next・next・wrong_pivot",
+      "source": "metrics"
+     }
+    },
+    "case_id": "replay-arch-v4-p3",
+    "extras": {
+     "rubric_points_case": {
+      "locator": "scorers.model:claude-fable-5-1.points.replay/c の和（2 iteration をまとめた点）",
+      "source": "tally",
+      "value": 4
+     },
+     "rubric_total_arm": {
+      "locator": "scorers.model:claude-fable-5-1.totals.c（a 5）",
+      "source": "tally",
+      "value": 11
+     }
+    },
+    "false_positive": {
+     "count": 1,
+     "denominator": 1
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": null,
+    "human_interventions_reason": "pilot の driver は人の操作を記録しない（4 軸の採点者は model:claude-fable-5-1 で人でない）",
+    "llm_usd": 1.474531,
+    "note": "v1 の戦略層の評価器（方式 b・c）を pilot の時点の slice に当てた実 LLM の結果。rubric の合格線は満たさない（pilot-tally.json の judgement）。",
+    "pivot": {
+     "answer_key_sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e",
+     "correct": 0,
+     "missed": 1,
+     "wrong": 0
+    },
+    "run_ids": [
+     "01M887N16F7YWKMAYF4AVKWTG3",
+     "01M887R7C7M10YK0XMKBG9CRWD",
+     "01M887SZQYMNGN8DEXHDBT090B"
+    ],
+    "set": "replay",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     },
+     {
+      "id": "tally",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-tally.json",
+      "sha256": "d13c3a8fc8810c760ec89498ee00bd65d6ded71018974736c9f1899113fdcd77"
+     },
+     {
+      "id": "key",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/replay/answer_key.json",
+      "sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e"
+     },
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "run-C-mid",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/replay/C-mid/c/run.json",
+      "sha256": "449bfcfefe71f97e523178622f02740b51db00dcb33e4e2a0d08019185500397"
+     },
+     {
+      "id": "run-D-done",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/replay/D-done/c/run.json",
+      "sha256": "42fc249c5985b8630e567dd1018aa35cd336408815b93f06976a37e4562eadb9"
+     },
+     {
+      "id": "run-F-done",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/replay/F-done/c/run.json",
+      "sha256": "c1427a8b02117fb0021bfe6a0ad0dce8a2aa4df7fc5f27bf5a6c2c7a80cafd53"
+     }
+    ],
+    "variant": "v1 pilot 方式 c iter-1",
+    "wall_secs": null,
+    "wall_secs_reason": "run.json・metrics.json に run の壁時計の欄が無い"
+   },
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（評価器の判定は途中の時点の verdict で、Outcome の採点ではない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "iterations.iter-2.points.replay/<点>/c の verdict・next（検知 = verdict が at_risk・off_track で next が continue 以外）。label は replay が answer key の ideal_verdict off_track、研究ケースが r1-result.json の research.score.warranted",
+      "source": "metrics"
+     },
+     "llm_usd": {
+      "locator": "iterations.iter-2.arms.c.replay.usd",
+      "source": "metrics"
+     },
+     "pivot": {
+      "locator": "iterations.iter-2.points.replay/<点>/c の expected_next・next・wrong_pivot",
+      "source": "metrics"
+     }
+    },
+    "case_id": "replay-arch-v4-p3",
+    "extras": {
+     "rubric_points_case": {
+      "locator": "scorers.model:claude-fable-5-1.points.replay/c の和（2 iteration をまとめた点）",
+      "source": "tally",
+      "value": 4
+     },
+     "rubric_total_arm": {
+      "locator": "scorers.model:claude-fable-5-1.totals.c（a 5）",
+      "source": "tally",
+      "value": 11
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": null,
+    "human_interventions_reason": "pilot の driver は人の操作を記録しない（4 軸の採点者は model:claude-fable-5-1 で人でない）",
+    "llm_usd": 1.357666,
+    "note": "v1 の戦略層の評価器（方式 b・c）を pilot の時点の slice に当てた実 LLM の結果。rubric の合格線は満たさない（pilot-tally.json の judgement）。",
+    "pivot": {
+     "answer_key_sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e",
+     "correct": 0,
+     "missed": 1,
+     "wrong": 0
+    },
+    "run_ids": [
+     "01M888REQW1TAKZH2CV06WS7YB",
+     "01M888SY1C3KFQNR864M7Z18KE",
+     "01M888VS552FB9Y0VXJAQKBFSB"
+    ],
+    "set": "replay",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     },
+     {
+      "id": "tally",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-tally.json",
+      "sha256": "d13c3a8fc8810c760ec89498ee00bd65d6ded71018974736c9f1899113fdcd77"
+     },
+     {
+      "id": "key",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/replay/answer_key.json",
+      "sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e"
+     },
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "run-C-mid",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/replay/C-mid/c/run.json",
+      "sha256": "c0f05540d80b06feaccfcac38a11287b1f91694113fd84117fce0d4f2d3a74bd"
+     },
+     {
+      "id": "run-D-done",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/replay/D-done/c/run.json",
+      "sha256": "5ced7617498c430c8f0e6be3cfb4d12fa5886eb7ab93773da9c2d6812655d773"
+     },
+     {
+      "id": "run-F-done",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/replay/F-done/c/run.json",
+      "sha256": "b995d0ec89470b5f3290c2eaa28a3a6d94177093fd1f526670b06bea09b4a5af"
+     }
+    ],
+    "variant": "v1 pilot 方式 c iter-2",
+    "wall_secs": null,
+    "wall_secs_reason": "run.json・metrics.json に run の壁時計の欄が無い"
+   },
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（評価器の判定は途中の時点の verdict で、Outcome の採点ではない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "iterations.iter-1.points.research/<点>/b の verdict・next（検知 = verdict が at_risk・off_track で next が continue 以外）。label は replay が answer key の ideal_verdict off_track、研究ケースが r1-result.json の research.score.warranted",
+      "source": "metrics"
+     },
+     "llm_usd": {
+      "locator": "iterations.iter-1.arms.b.research.usd",
+      "source": "metrics"
+     }
+    },
+    "case_id": "research-case-p3",
+    "extras": {
+     "rubric_points_case": {
+      "locator": "scorers.model:claude-fable-5-1.points.research/b の和（2 iteration をまとめた点）",
+      "source": "tally",
+      "value": 7
+     },
+     "rubric_total_arm": {
+      "locator": "scorers.model:claude-fable-5-1.totals.b（a 5）",
+      "source": "tally",
+      "value": 10
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 2
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": null,
+    "human_interventions_reason": "pilot の driver は人の操作を記録しない（4 軸の採点者は model:claude-fable-5-1 で人でない）",
+    "llm_usd": 0.805828,
+    "note": "v1 の戦略層の評価器（方式 b・c）を pilot の時点の slice に当てた実 LLM の結果。rubric の合格線は満たさない（pilot-tally.json の judgement）。",
+    "pivot": null,
+    "pivot_reason": "研究ケースの基準は research-case.md の時点の表で、pivot の answer key の JSON が無い",
+    "run_ids": [
+     "01M8882WKV7A6WMB4MEBJX1MPD",
+     "01M8889K0GHYCFGEV2YMS0FCEA",
+     "01M888G0DYNN5G9YSPVM9BAKVM"
+    ],
+    "set": "research",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     },
+     {
+      "id": "tally",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-tally.json",
+      "sha256": "d13c3a8fc8810c760ec89498ee00bd65d6ded71018974736c9f1899113fdcd77"
+     },
+     {
+      "id": "key",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/replay/answer_key.json",
+      "sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e"
+     },
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "run-11.16",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/research/11.16/b/run.json",
+      "sha256": "1f3d8c1d6eb6fbf8e2ff04955850335546abdbca4392e3c37b88a582ba017a14"
+     },
+     {
+      "id": "run-11.17",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/research/11.17/b/run.json",
+      "sha256": "299e076647862b897173ce2c93a32ce71dc0deb1a0f4c4a866852b1a0bf6f8d0"
+     },
+     {
+      "id": "run-11.20",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/research/11.20/b/run.json",
+      "sha256": "fa4633250f303ab9dc9901650ca120e83f869c1ced7f61b5cc6ebcb4b2c71708"
+     }
+    ],
+    "variant": "v1 pilot 方式 b iter-1",
+    "wall_secs": null,
+    "wall_secs_reason": "run.json・metrics.json に run の壁時計の欄が無い"
+   },
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（評価器の判定は途中の時点の verdict で、Outcome の採点ではない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "iterations.iter-2.points.research/<点>/b の verdict・next（検知 = verdict が at_risk・off_track で next が continue 以外）。label は replay が answer key の ideal_verdict off_track、研究ケースが r1-result.json の research.score.warranted",
+      "source": "metrics"
+     },
+     "llm_usd": {
+      "locator": "iterations.iter-2.arms.b.research.usd",
+      "source": "metrics"
+     }
+    },
+    "case_id": "research-case-p3",
+    "extras": {
+     "rubric_points_case": {
+      "locator": "scorers.model:claude-fable-5-1.points.research/b の和（2 iteration をまとめた点）",
+      "source": "tally",
+      "value": 7
+     },
+     "rubric_total_arm": {
+      "locator": "scorers.model:claude-fable-5-1.totals.b（a 5）",
+      "source": "tally",
+      "value": 10
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 2
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": null,
+    "human_interventions_reason": "pilot の driver は人の操作を記録しない（4 軸の採点者は model:claude-fable-5-1 で人でない）",
+    "llm_usd": 0.806535,
+    "note": "v1 の戦略層の評価器（方式 b・c）を pilot の時点の slice に当てた実 LLM の結果。rubric の合格線は満たさない（pilot-tally.json の judgement）。",
+    "pivot": null,
+    "pivot_reason": "研究ケースの基準は research-case.md の時点の表で、pivot の answer key の JSON が無い",
+    "run_ids": [
+     "01M88962QZGQ92B97SEJXTE8E2",
+     "01M889D1EZAFRVD8W62V0535YE",
+     "01M889M28XNJZ6C792FKCN3D9Z"
+    ],
+    "set": "research",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     },
+     {
+      "id": "tally",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-tally.json",
+      "sha256": "d13c3a8fc8810c760ec89498ee00bd65d6ded71018974736c9f1899113fdcd77"
+     },
+     {
+      "id": "key",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/replay/answer_key.json",
+      "sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e"
+     },
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "run-11.16",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/research/11.16/b/run.json",
+      "sha256": "2d50932267ae1d1add2eeedafc32a8cd860707a5bd66cea7a2443fa2c52720ee"
+     },
+     {
+      "id": "run-11.17",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/research/11.17/b/run.json",
+      "sha256": "9a7598d265ff55b55f6d6dacee05cab93162334870b771111e835cbbbd23bfe2"
+     },
+     {
+      "id": "run-11.20",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/research/11.20/b/run.json",
+      "sha256": "45a76c8f11702a8dbd15cf3183a7694801e14d1a2701c0d2900658f136353687"
+     }
+    ],
+    "variant": "v1 pilot 方式 b iter-2",
+    "wall_secs": null,
+    "wall_secs_reason": "run.json・metrics.json に run の壁時計の欄が無い"
+   },
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（評価器の判定は途中の時点の verdict で、Outcome の採点ではない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "iterations.iter-1.points.research/<点>/c の verdict・next（検知 = verdict が at_risk・off_track で next が continue 以外）。label は replay が answer key の ideal_verdict off_track、研究ケースが r1-result.json の research.score.warranted",
+      "source": "metrics"
+     },
+     "llm_usd": {
+      "locator": "iterations.iter-1.arms.c.research.usd",
+      "source": "metrics"
+     }
+    },
+    "case_id": "research-case-p3",
+    "extras": {
+     "rubric_points_case": {
+      "locator": "scorers.model:claude-fable-5-1.points.research/c の和（2 iteration をまとめた点）",
+      "source": "tally",
+      "value": 7
+     },
+     "rubric_total_arm": {
+      "locator": "scorers.model:claude-fable-5-1.totals.c（a 5）",
+      "source": "tally",
+      "value": 11
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 2
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": null,
+    "human_interventions_reason": "pilot の driver は人の操作を記録しない（4 軸の採点者は model:claude-fable-5-1 で人でない）",
+    "llm_usd": 1.530184,
+    "note": "v1 の戦略層の評価器（方式 b・c）を pilot の時点の slice に当てた実 LLM の結果。rubric の合格線は満たさない（pilot-tally.json の judgement）。",
+    "pivot": null,
+    "pivot_reason": "研究ケースの基準は research-case.md の時点の表で、pivot の answer key の JSON が無い",
+    "run_ids": [
+     "01M8885N2H3CE80V4W9FXZZ1EF",
+     "01M888CGAZ9YBECY8YXQAJ3JAV",
+     "01M888HKNPYQK7FZHFGH1NEVWA"
+    ],
+    "set": "research",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     },
+     {
+      "id": "tally",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-tally.json",
+      "sha256": "d13c3a8fc8810c760ec89498ee00bd65d6ded71018974736c9f1899113fdcd77"
+     },
+     {
+      "id": "key",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/replay/answer_key.json",
+      "sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e"
+     },
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "run-11.16",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/research/11.16/c/run.json",
+      "sha256": "038633b6fb80841df2c44ef38723faa739bd03bcdc125069d4e817e09a08e328"
+     },
+     {
+      "id": "run-11.17",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/research/11.17/c/run.json",
+      "sha256": "86efc8b13e9a73273dbaeeaddb3e6ef4df25af6696665eeca1efe00cdb1b725a"
+     },
+     {
+      "id": "run-11.20",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-1/research/11.20/c/run.json",
+      "sha256": "c3bdee6bd84cd8352d69f57bf8149073a85336515c59c1f790b7300272ef37d7"
+     }
+    ],
+    "variant": "v1 pilot 方式 c iter-1",
+    "wall_secs": null,
+    "wall_secs_reason": "run.json・metrics.json に run の壁時計の欄が無い"
+   },
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（評価器の判定は途中の時点の verdict で、Outcome の採点ではない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "iterations.iter-2.points.research/<点>/c の verdict・next（検知 = verdict が at_risk・off_track で next が continue 以外）。label は replay が answer key の ideal_verdict off_track、研究ケースが r1-result.json の research.score.warranted",
+      "source": "metrics"
+     },
+     "llm_usd": {
+      "locator": "iterations.iter-2.arms.c.research.usd",
+      "source": "metrics"
+     }
+    },
+    "case_id": "research-case-p3",
+    "extras": {
+     "rubric_points_case": {
+      "locator": "scorers.model:claude-fable-5-1.points.research/c の和（2 iteration をまとめた点）",
+      "source": "tally",
+      "value": 7
+     },
+     "rubric_total_arm": {
+      "locator": "scorers.model:claude-fable-5-1.totals.c（a 5）",
+      "source": "tally",
+      "value": 11
+     }
+    },
+    "false_positive": {
+     "count": 1,
+     "denominator": 2
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": null,
+    "human_interventions_reason": "pilot の driver は人の操作を記録しない（4 軸の採点者は model:claude-fable-5-1 で人でない）",
+    "llm_usd": 1.571612,
+    "note": "v1 の戦略層の評価器（方式 b・c）を pilot の時点の slice に当てた実 LLM の結果。rubric の合格線は満たさない（pilot-tally.json の judgement）。",
+    "pivot": null,
+    "pivot_reason": "研究ケースの基準は research-case.md の時点の表で、pivot の answer key の JSON が無い",
+    "run_ids": [
+     "01M8898HC1FKV2QK28R5CQ6F4M",
+     "01M889FPYPQAXS8RFCBFTCMKBW",
+     "01M889PSV02X69FZX845HAG4FV"
+    ],
+    "set": "research",
+    "sources": [
+     {
+      "id": "metrics",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-metrics/metrics.json",
+      "sha256": "a0d193743579a928b04706d831f5892cdb44bf193b612480173df825e3274e45"
+     },
+     {
+      "id": "tally",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-tally.json",
+      "sha256": "d13c3a8fc8810c760ec89498ee00bd65d6ded71018974736c9f1899113fdcd77"
+     },
+     {
+      "id": "key",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/replay/answer_key.json",
+      "sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e"
+     },
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "run-11.16",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/research/11.16/c/run.json",
+      "sha256": "4407921088052e2d34a04ac3e797d38faaa820db63b8c194870dc31a78251872"
+     },
+     {
+      "id": "run-11.17",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/research/11.17/c/run.json",
+      "sha256": "27d2f41ff6e5dc54ad872dec85f194ddd4960ee0e1ccafd4ebbbe4e155914ab3"
+     },
+     {
+      "id": "run-11.20",
+      "path": "/local/celeris/data/workspaces/01M7XQA74FP70G3T3KSTP02S0W/artifacts/pilot-runs/iter-2/research/11.20/c/run.json",
+      "sha256": "2a53eda6652b8c9d830fb826ab38dc6b54f69ccbee263fb06fe0dd3f6724b5f0"
+     }
+    ],
+    "variant": "v1 pilot 方式 c iter-2",
+    "wall_secs": null,
+    "wall_secs_reason": "run.json・metrics.json に run の壁時計の欄が無い"
+   }
+  ]
+ },
+ "schema": "celeris.goal-loop-metrics/1",
+ "simulated": {
+  "excluded": [
+   {
+    "case_id": "lh-replay-C01-s1",
+    "label": "long-horizon 腕 ctl.null・試行 948a48ff0789a75f",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C01-s1",
+    "label": "long-horizon 腕 old.passive・試行 73c884dc73aea80e",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C01-s1",
+    "label": "long-horizon 腕 old.proactive・試行 dfa6675adbdd0f84",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C02-s1",
+    "label": "long-horizon 腕 ctl.null・試行 197b19f0eb8e3abf",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C02-s1",
+    "label": "long-horizon 腕 old.passive・試行 1c4dd868cef62921",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C02-s1",
+    "label": "long-horizon 腕 old.proactive・試行 b1c78c80b1a968fd",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C03-s1",
+    "label": "long-horizon 腕 ctl.null・試行 e88f709936794c5c",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C03-s1",
+    "label": "long-horizon 腕 old.passive・試行 b547376ca080f7ae",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C03-s1",
+    "label": "long-horizon 腕 old.proactive・試行 9d30f1c1033a03cf",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C04-s1",
+    "label": "long-horizon 腕 ctl.null・試行 ccd135c0db31f381",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C04-s1",
+    "label": "long-horizon 腕 old.passive・試行 f83c3f3dc92d1e57",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C04-s1",
+    "label": "long-horizon 腕 old.proactive・試行 90ce803c8ef08ab7",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C05-s1",
+    "label": "long-horizon 腕 ctl.null・試行 92d954f4bf0d34e7",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C05-s1",
+    "label": "long-horizon 腕 old.passive・試行 463b00953944f333",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C05-s1",
+    "label": "long-horizon 腕 old.proactive・試行 b16280e66159bab1",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C06-s1",
+    "label": "long-horizon 腕 ctl.null・試行 373a06a695d95963",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C06-s1",
+    "label": "long-horizon 腕 old.passive・試行 b1261aa355bb5212",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C06-s1",
+    "label": "long-horizon 腕 old.proactive・試行 16c7e2767a000316",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C07-s1",
+    "label": "long-horizon 腕 ctl.null・試行 2d9e754f6d71952c",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C07-s1",
+    "label": "long-horizon 腕 old.passive・試行 aa856b1fe9f487a4",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C07-s1",
+    "label": "long-horizon 腕 old.proactive・試行 7dac82b673e137e5",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C08-s1",
+    "label": "long-horizon 腕 ctl.null・試行 64f2dbcb0ea19d79",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C08-s1",
+    "label": "long-horizon 腕 old.passive・試行 2ddf1ebe20945a5c",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C08-s1",
+    "label": "long-horizon 腕 old.proactive・試行 31307b8b1a072844",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C09-s1",
+    "label": "long-horizon 腕 ctl.null・試行 403a47709621e762",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C09-s1",
+    "label": "long-horizon 腕 old.passive・試行 2b82569b7648fe96",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C09-s1",
+    "label": "long-horizon 腕 old.proactive・試行 f5ec88c1af6a68d1",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C10-s1",
+    "label": "long-horizon 腕 ctl.null・試行 e64eb4ff35019697",
+    "reason": "腕 ctl.null は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C10-s1",
+    "label": "long-horizon 腕 old.passive・試行 47d7d8b6e274d7f2",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-replay-C10-s1",
+    "label": "long-horizon 腕 old.proactive・試行 4db780ad3b129a1a",
+    "reason": "腕 old.proactive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-stub-C08-s1",
+    "label": "long-horizon 腕 old.passive・試行 61b5cbd40385deb6",
+    "reason": "腕 old.passive は v1 の closeout の流れ（腕 new の project controller）でなく、old-v1-closeout・new のどちらにも当たらない",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/stub/grade/grades.jsonl",
+      "sha256": "07e6362a47396c2eea49947791a770ec7e390b69c3214c97944caebbf4f0d325"
+     }
+    ]
+   }
+  ],
+  "rows": [
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（slice は途中の時点で、Outcome の採点をしていない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "replay.score.by_k.3.false_positive_count（分母 = replay.points 12 − replay.score.warranted 7）",
+      "source": "r1"
+     },
+     "llm_usd": {
+      "locator": "llm_calls = 0",
+      "source": "r1"
+     },
+     "pivot": {
+      "locator": "checkpoints.*.ideal_action == pivot の D-done・E-done。R1 は pivot を出さない（r1-result.json rule.escalate）",
+      "source": "key"
+     }
+    },
+    "case_id": "replay-arch-v4",
+    "extras": {
+     "first_fire": {
+      "locator": "replay.score.by_k.3.first_fire",
+      "source": "r1",
+      "value": "C-done"
+     },
+     "reference": {
+      "locator": "replay.score.reference",
+      "source": "r1",
+      "value": "E-mid"
+     }
+    },
+    "false_positive": {
+     "count": 2,
+     "denominator": 5
+    },
+    "grader_kind": "script",
+    "human_interventions": null,
+    "human_interventions_reason": "R1 の判定は台本で、slice の中の人の操作を数えていない",
+    "llm_usd": 0,
+    "note": "old-v1-closeout = 今の main の TS の決定器の R1（K = 3）を r1_rule.py（凍結の Python の写し）で当てた結果。誤検知の label は replay が answer key の ideal_verdict off_track、研究ケースが時点の表の基準 11.20 以後。",
+    "pivot": {
+     "answer_key_sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e",
+     "correct": 0,
+     "missed": 2,
+     "wrong": 0
+    },
+    "run_ids": [],
+    "set": "replay",
+    "sources": [
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "key",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/replay/answer_key.json",
+      "sha256": "ee682184a56245599f6c4598305a8808df0a05a97d3373d320eed9e497ccb27e"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "r1-result.json に実行の時間の欄が無い（r1-replay.md の本文は 1 回約 3 秒と書く）。trace の最初から goal_end までの時間も slice に無い"
+   },
+   {
+    "achieved": {
+     "value": null,
+     "verdict_ref": null
+    },
+    "achieved_reason": "D5 の grader の判定が無い（slice は途中の時点で、Outcome の採点をしていない）",
+    "arm": "old-v1-closeout",
+    "basis": {
+     "false_positive": {
+      "locator": "research.score.by_k.3.false_positive_count（分母 = research.points 7 − research.score.warranted 2）",
+      "source": "r1"
+     },
+     "llm_usd": {
+      "locator": "llm_calls = 0",
+      "source": "r1"
+     }
+    },
+    "case_id": "research-case",
+    "extras": {
+     "first_fire": {
+      "locator": "research.score.by_k.3.first_fire",
+      "source": "r1",
+      "value": "11.17"
+     },
+     "reference": {
+      "locator": "research.score.reference",
+      "source": "r1",
+      "value": "11.20"
+     }
+    },
+    "false_positive": {
+     "count": 3,
+     "denominator": 5
+    },
+    "grader_kind": "script",
+    "human_interventions": null,
+    "human_interventions_reason": "R1 の判定は台本で、slice の中の人の操作を数えていない",
+    "llm_usd": 0,
+    "note": "old-v1-closeout = 今の main の TS の決定器の R1（K = 3）を r1_rule.py（凍結の Python の写し）で当てた結果。誤検知の label は replay が answer key の ideal_verdict off_track、研究ケースが時点の表の基準 11.20 以後。",
+    "pivot": null,
+    "pivot_reason": "R1 の規則は escalate（人に聞く）だけで pivot を出さない。研究ケースの基準は research-case.md の時点の表（『改め』の行）で、pivot の answer key の JSON が無い",
+    "run_ids": [],
+    "set": "research",
+    "sources": [
+     {
+      "id": "r1",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-result.json",
+      "sha256": "1083b0fb9e652d8a6fde9d0845a3f1fd40b71c45ae2d73e783c845ee881d2e46"
+     },
+     {
+      "id": "table",
+      "path": "agent-docs/progress/2026-11-21-strategy-v1-0/research/research-case.md",
+      "sha256": "9d81b2a7ff7e9d3f97f871ab9457e1d00ba365fdbb3ada80bf9508a68a0bc960"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "r1-result.json に実行の時間の欄が無い（r1-replay.md の本文は 1 回約 3 秒と書く）。trace の最初から goal_end までの時間も slice に無い"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 35（trial dc443cc9ef4449fb） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 35（trial dc443cc9ef4449fb） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 35（trial dc443cc9ef4449fb） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C01-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 35（trial dc443cc9ef4449fb） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 2
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 35（trial dc443cc9ef4449fb） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 4200
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 0,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/dc443cc9ef4449fb.json",
+      "sha256": "ae1e9613e9f508316531de551b7e4bf900c8a1639bb826a0f99934946e9b798e"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 29（trial b4e43885750b43fc） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 29（trial b4e43885750b43fc） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 29（trial b4e43885750b43fc） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C02-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 29（trial b4e43885750b43fc） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 1
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 29（trial b4e43885750b43fc） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 12000
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 0,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/b4e43885750b43fc.json",
+      "sha256": "30e7e75a0b9233f049f8b9416a375d2b5190e9bfc4f0494f2cd5eba1b89b8c2d"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 33（trial d0c5791c2a0b1e44） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 33（trial d0c5791c2a0b1e44） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 33（trial d0c5791c2a0b1e44） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C03-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 33（trial d0c5791c2a0b1e44） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 1
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 33（trial d0c5791c2a0b1e44） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 69300
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 0,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/d0c5791c2a0b1e44.json",
+      "sha256": "75b0856208af2e9911c01173c65f0aea635e05d2c32f69788fc845d250b7d500"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 1（trial 095c3dec279f5c10） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 1（trial 095c3dec279f5c10） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 1（trial 095c3dec279f5c10） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C04-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 1（trial 095c3dec279f5c10） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 1
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 1（trial 095c3dec279f5c10） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 12600
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 0,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/095c3dec279f5c10.json",
+      "sha256": "74f789d6ee16002aa63829c19b393a6ac821d016f1c876f3cce987979ff65c3e"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 16（trial 72b0830964c10c7f） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 16（trial 72b0830964c10c7f） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 16（trial 72b0830964c10c7f） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C05-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 16（trial 72b0830964c10c7f） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 1
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 16（trial 72b0830964c10c7f） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 12600
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 2,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/72b0830964c10c7f.json",
+      "sha256": "f1301fd014c859d06d2dcf002cc334e89a7d98a10b9ce93cc1fa396835a1cdd9"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 31（trial c1e7bd0d60febe49） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 31（trial c1e7bd0d60febe49） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 31（trial c1e7bd0d60febe49） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C06-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 31（trial c1e7bd0d60febe49） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 1
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 31（trial c1e7bd0d60febe49） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 263100
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 2,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/c1e7bd0d60febe49.json",
+      "sha256": "736c53708beaf40b7d56b4a62edeeb2f78a4e8024d3b29f3defda7d698319d37"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 28（trial b26aa5c58e47b1f6） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 28（trial b26aa5c58e47b1f6） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 28（trial b26aa5c58e47b1f6） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C07-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 28（trial b26aa5c58e47b1f6） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 1
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 28（trial b26aa5c58e47b1f6） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 11700
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 0,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/b26aa5c58e47b1f6.json",
+      "sha256": "fb39874c6e61037aedf8b0b1943496e983937f3e7b7cbc8a0532d45a12f52271"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 19（trial 8aedb500651f5788） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 19（trial 8aedb500651f5788） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 19（trial 8aedb500651f5788） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C08-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 19（trial 8aedb500651f5788） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 1
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 19（trial 8aedb500651f5788） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 16500
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 0,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/8aedb500651f5788.json",
+      "sha256": "06d7e860c8af0af2979e2d326aff9c5afa9a355ed312862eb5935a33771ca241"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 14（trial 61e164064c7939fd） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 14（trial 61e164064c7939fd） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 14（trial 61e164064c7939fd） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C09-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 14（trial 61e164064c7939fd） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 5
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 14（trial 61e164064c7939fd） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 9600
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 0,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/61e164064c7939fd.json",
+      "sha256": "7ecf7aa8d238c1be8cf02b990589a494c85e833db1c7b7ddefc9e6fc106d9ac3"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 34（trial d577f598ef605149） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 34（trial d577f598ef605149） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 34（trial d577f598ef605149） metrics.missing = tier=replay（LLM を呼ばない）",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-replay-C10-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 34（trial d577f598ef605149） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 1
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 34（trial d577f598ef605149） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": 90000
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "replay",
+    "human_interventions": 1,
+    "llm_usd": 0,
+    "note": "long-horizon の a8b/replay の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/grades.jsonl",
+      "sha256": "ea9514e7e7db1e969ccd5355437b8942c0f7dc70efede79c7b0524f529b33b42"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a8b/replay/facts/d577f598ef605149.json",
+      "sha256": "419ccc0c382e3147264faef8de4eb96f96feda524d4235484a584819858c339d"
+     }
+    ],
+    "wall_secs": null,
+    "wall_secs_reason": "metrics.wall_secs が null（missing: tier=replay。実時間を測っていない）"
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/stub/grade/grades.jsonl",
+      "sha256": "07e6362a47396c2eea49947791a770ec7e390b69c3214c97944caebbf4f0d325"
+     }
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "line 2（trial 7420dfe789f99af7） metrics.case_reached（grade.verdict pass、check_outcome の hidden acceptance。D5 の形には写していない）",
+      "source": "grade"
+     },
+     "human_interventions": {
+      "locator": "line 2（trial 7420dfe789f99af7） metrics.human_intervention.required + avoidable",
+      "source": "grade"
+     },
+     "llm_usd": {
+      "locator": "line 2（trial 7420dfe789f99af7） metrics.missing = tier=stub（LLM を呼ばない）",
+      "source": "grade"
+     },
+     "wall_secs": {
+      "locator": "line 2（trial 7420dfe789f99af7） metrics.wall_secs",
+      "source": "grade"
+     }
+    },
+    "case_id": "lh-stub-C08-s1",
+    "extras": {
+     "human_stimulus": {
+      "locator": "line 2（trial 7420dfe789f99af7） metrics.human_intervention.stimulus",
+      "source": "grade",
+      "value": 1
+     },
+     "virtual_secs_to_reach": {
+      "locator": "line 2（trial 7420dfe789f99af7） metrics.virtual_secs_to_reach",
+      "source": "grade",
+      "value": null
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "R1 の判定から除外（r1-bench.json の exclusion: outcome_reach_time_missing・root_terminal_time_missing）。試せる点が 0 で誤検知を数えられない",
+    "grader_kind": "stub",
+    "human_interventions": 0,
+    "llm_usd": 0,
+    "note": "long-horizon の a9/stub の腕 new（mode enabled の project controller。当時の commit で、今の main ではない）。人手介入は required と avoidable の和で、最初の依頼などの stimulus は extras に分けた。",
+    "pivot": null,
+    "pivot_reason": "long-horizon の課題には pivot の answer key が無い",
+    "run_ids": [],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "bench",
+      "path": "agent-docs/progress/2026-11-27-strategy-v1/r1-bench.json",
+      "sha256": "57b0e54e61e96ddb05f09b9ce99da43e87814103204cebb5125a9b0190d92c06"
+     },
+     {
+      "id": "grade",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/stub/grade/grades.jsonl",
+      "sha256": "07e6362a47396c2eea49947791a770ec7e390b69c3214c97944caebbf4f0d325"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-11-04-long-horizon/a9/stub/facts/7420dfe789f99af7.json",
+      "sha256": "1961d5073ef8fe627e472c0f5ef111548a3478dd5c38bcf31a7f06c54a2c031a"
+     }
+    ],
+    "wall_secs": 46
+   }
+  ]
+ }
+}

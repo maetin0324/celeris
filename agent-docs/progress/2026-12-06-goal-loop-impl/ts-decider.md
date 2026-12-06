@@ -125,9 +125,12 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
   base の `met=false reason=reached_without_verdict` から `met=true reason=waiting_with_resume`（新しい TS は `pc/no-grader` で問いと
   待ちを出す）。(b) の 2 件は a9 の実 LLM の記録（旧方式）で、この変更の対象外（`met=false` のまま）。fixture は変えていない。
 - `cargo fmt --all -- --check` → exit 0。
-- `cargo clippy --workspace -- -D warnings` → exit 0（51 秒）。
-- `bash scripts/dev/test-affected.sh` → exit 100（914 秒）。web の typecheck・unit、control-ts の typecheck・test、`ts-verify.sh --grade`、
-  `test-ts-verify.sh` は合格。cargo の nextest（14 crate）は 8995 件中 8962 passed・33 failed・35 skipped。落ちた 33 件のうち 32 件は、
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- WU の check `cargo nextest run -p task-core --test script_fixtures && cargo nextest run -p celeris-script --test script_host_runner && cargo fmt --all -- --check`
+  → exit 0（script_fixtures 15 passed、script_host_runner 13 passed）。attempt 1 の提出時はこの check が exit 100 だった
+  （`script_host_runner_match_passes_all_suites_and_activates` が stub の `PC_KEYS` で落ちた。attempt 2 で直した）。
+- `bash scripts/dev/test-affected.sh` → exit 100（740 秒）。web の typecheck・unit、control-ts の typecheck・test、`ts-verify.sh --grade`、
+  `test-ts-verify.sh` は合格。cargo の nextest（14 crate）は 8995 件中 8963 passed・32 failed・35 skipped。落ちた 32 件は全て、
   旧い契約（grader の無い done の root を到達に数える・`mark_milestone` で記録する・TS の入力の欄の一覧が base のまま）を前提にする試験で、
   この unit の範囲外（Rust の試験と効果）:
   - task-dispatch `project_wake::project_cos::project_achievement`（`project_revocation`・`project_evidence_integrity` を含む）23 件:
@@ -140,10 +143,11 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
     （`suppressed 0`・`decisions_with_effect 0`、判断は 49 件）。旧い TS の起票・`mark_milestone`（shadow で抑えられる）が出なくなったと
     推定するが、新しい TS がこの bench でどの規則を出したかは未確認（effects・e2e で bench の期待を直すときに確かめる）。
   - celeris `project_controller_e2e` 2 件（core_s2_s3・core_s5）: `mark_milestone` を期待し、新しい TS は `escalate`（`pc/no-grader`）を出す。
-  - script-runtime `script_host_runner_match_passes_all_suites_and_activates` 1 件: 試験の stub の `PC_KEYS` が base の欄の一覧のままで、
-    fixture の `recorded_outcome_ids` を未知の欄として落とした。attempt 2 で stub を直した（上の「変えた file」）。
+  - attempt 1 の提出時は script-runtime `script_host_runner_match_passes_all_suites_and_activates` も落ちていた（33 件）。attempt 2 で
+    stub を直し、この試験は通る（上の「変えた file」）。
 - 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"`）→ 変えた path は `control-ts/src/domains/project_controller.ts`・`.test.ts`・
-  `control-ts/fixtures/project_controller/invariants.jsonl`・`crates/task-core/src/project_proposal_fixture.rs`・この記録だけ。
+  `control-ts/fixtures/project_controller/invariants.jsonl`・`crates/task-core/src/project_proposal_fixture.rs`・
+  `crates/script-runtime/tests/script_host_runner.rs`・この記録だけ。
 
 ## effects への引き継ぎ（Rust 側。この unit の範囲外）
 

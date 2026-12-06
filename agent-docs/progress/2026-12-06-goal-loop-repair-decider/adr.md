@@ -39,7 +39,13 @@ updated: 2026-12-06
 - snapshot-shape: TS の `parseInput` は `decisions` の要素の欄を検査しないので、TS の型に `outcome_id` が残っても試験は落ちない。check に grep を置く。
 
 ## 検査（提出時の HEAD で実行）
-- 変更は文書だけ（`agent-docs/adr/` の 2 file と、この記録）。結果は報告本文と result.json に書く。
+- 変更は文書だけ（`agent-docs/adr/` の 2 file と、この記録）。基準は `$CELERIS_WU_BASE`。
+- `bash scripts/dev/test-affected.sh`: exit 0。repo-health verdict=pass（new 0・worsened 0、doc.links・adr.numbers・progress.index・human-text が pass）。
+  「試験対象の変更なし（docs のみ等）」。
+- `cargo fmt --all -- --check`: exit 0。
+- `cargo clippy --workspace -- -D warnings`: exit 0。
+- `sh scripts/dev/progress-index.sh --check`: ok（exit 0）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"`: 変更 path は上の 3 file だけ。
 
 ## 未解決
 - なし（実装は後続の unit）。

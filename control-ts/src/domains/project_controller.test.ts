@@ -365,22 +365,6 @@ describe("project_controller", () => {
     });
   });
 
-  it("waits with backoff after an infrastructure failure", () => {
-    const s = snapshot();
-    s.roots = [
-      root("R1", "outcome:o1:1", {
-        status: "failed",
-        reviewer_passed: false,
-        failure_class: "infra",
-      }),
-    ];
-    expect(decide(s).action).toMatchObject({
-      kind: "wait",
-      next_wake_after_secs: 1800,
-      phase: "waiting",
-    });
-  });
-
   it("asks for outcomes once per request version", () => {
     const s = snapshot();
     s.outcomes = [];
@@ -1386,5 +1370,78 @@ describe("project_controller goal loop", () => {
       }
       expect(s.decisions.filter((d) => d.kind === "escalate" && d.root_key === key)).toHaveLength(1);
     }
+  });
+
+  it("goal_loop_failed_root_asks_root_failed_once", () => {
+    // 不変条件（ADR 2026-12-06-goal-loop-controller-holder の付記 R1）: failed は retry を使い切った後か自動 retry の無い終端で、
+    // dispatcher は再試行しない。failure_class が infra の failed の root（分類 infra と flaky）も、取消と同じ root_failed:<root>
+    // の問いを 1 回だけ出し、聞いた後の tick は待ち、答えの後は試行が残れば次の試行の root、残らなければ attempts_exhausted に
+    // 進む。受信箱の文と待ちの note に理由と再開の条件が載る。既存の root_failed の試験は cancelled と failure_class other の
+    // failed しか使わず、infra の failed が問いを出さずに待ち続ける経路（子 8 の e2e-b で受信箱が 0 件のままだった形）を検出
+    // できない。消した infra の試験はその待ちを期待していた。
+    const R = "01M6K01T6FFTR0BS4VR02ZF9S6"; // ULID の長さで、待ちの note（summary の先頭 256 字）に再開の条件が残ることを確かめる。
+    for (const [attempts, cls] of [
+      [1, "infra"],
+      [2, "flaky"],
+    ] as const) {
+      const s = snapshot();
+      s.roots = [
+        root(R, "outcome:o1:1", { status: "failed", reviewer_passed: false, integrated: false, failure_class: "infra", attempts }),
+      ];
+      const p = decide(s);
+      expect(p.explanation.rule_id).toBe("pc/root-ended");
+      expect(p.action).toMatchObject({
+        kind: "escalate",
+        category: "explicit_human",
+        question_key: `root_failed:${R}`,
+        evidence_refs: [`task:${R}`],
+      });
+      expect(signal(p, "classification")).toBe(cls);
+      const summary = p.action.kind === "escalate" ? p.action.summary : "";
+      expect(summary).toContain(`root ${R} が failed で終わった（分類 ${cls}、試行 1/2）`);
+      expect(summary).toContain("Outcome o1 は未達のまま");
+      expect(summary).toContain(`再開の条件: 人がこの問いに答える`);
+      expect(summary).toContain(`人が root ${R} を reopen する`);
+      push(s, asDecision(p, "e1"));
+      // 24 時間の tick を 3 回重ねても、同じ問いを重ねず待つ（起票もしない）。
+      expect(ticks(s, 3)).toEqual(Array(3).fill("pc/root-ended/waiting"));
+      const w = decide(s);
+      expect(w.action.kind === "wait" && w.action.waiting_on[0]!.note).toContain(`人が root ${R} を reopen する`);
+      expect(s.decisions.filter((d) => d.kind === "escalate")).toHaveLength(1);
+      expect(s.decisions.some((d) => d.kind === "launch_root")).toBe(false);
+      // 答えの後: 試行が残れば次の試行の root。
+      push(s, answer(`root_failed:${R}`));
+      const next = decide(s);
+      expect(next.explanation.rule_id).toBe("pc/root-ended/answered");
+      expect(next.action.kind === "launch_root" && next.action.root.key).toBe("outcome:o1:2");
+      // 残らなければ試行の上限の問い。
+      s.limits.max_root_attempts_per_outcome = 1;
+      const ex = decide(s);
+      expect(ex.explanation.rule_id).toBe("pc/attempts-exhausted");
+      expect(ex.action.kind === "escalate" && ex.action.question_key).toBe("attempts_exhausted:o1");
+    }
+  });
+
+  it("goal_loop_root_in_flight_precedes_no_grader", () => {
+    // 不変条件（ADR 2026-12-06-goal-loop-controller-holder の付記 R2）: 規則 7（進行中の root の見守り）は、進行中の root が別の
+    // Outcome のものでも規則 9a（grader の無い done の root の問い）より先に当たり、進行中の root が無くなった tick で 9a が
+    // 聞く。既存の試験は 9a を進行中の root の無い snapshot でしか、規則 7 を grader の無い done の root の無い snapshot でしか
+    // 確かめておらず、2 つの規則の順を入れ替えても落ちない。
+    const s = snapshot();
+    s.roots = [
+      root("R1", "outcome:o1:1"),
+      root("R2", "outcome:o2:1", { status: "running", reviewer_passed: false, integrated: false }),
+    ];
+    const watch = decide(s);
+    expect(watch.explanation.rule_id).toBe("pc/root-in-flight");
+    expect(watch.action).toMatchObject({ kind: "continue", watch_root_ids: ["R2"] });
+    // 合格したが取り込み待ちの root も進行中として先に当たる。
+    s.roots[1] = root("R2", "outcome:o2:1", { integrated: false });
+    expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
+    // 進行中の root が終端（done・合格・取り込み済み）になると、9a が o1 の root について聞く。
+    s.roots[1] = root("R2", "outcome:o2:1");
+    const ask = decide(s);
+    expect(ask.explanation.rule_id).toBe("pc/no-grader");
+    expect(ask.action).toMatchObject({ kind: "escalate", question_key: "no_grader:o1:R1", evidence_refs: ["task:R1"] });
   });
 });

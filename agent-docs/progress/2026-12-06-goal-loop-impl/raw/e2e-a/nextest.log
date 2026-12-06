@@ -1,0 +1,16 @@
+warning: use of deprecated method `tokio::net::TcpStream::set_linger`: `SO_LINGER` causes the socket to block the thread on drop
+   --> crates/script-runtime/vendor/deno_core/uv_compat/tcp.rs:818:17
+    |
+818 |       && stream.set_linger(Some(std::time::Duration::ZERO)).is_err()
+    |                 ^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: `deno_core` (lib) generated 1 warning
+   Compiling task-dispatch v0.1.0 (/local/celeris/data/workspaces/01M94RJWH9PB5WQJCKZ2NXWCDQ/wu/e2e-a/repos/agent-platform/crates/task-dispatch)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 39.50s
+────────────
+ Nextest run ID cff6f758-5af6-4978-a777-b2ca1913853e with nextest profile: default
+    Starting 7 tests across 1 binary (2039 tests skipped)
+────────────
+     Summary [   7.542s] 7 tests run: 7 passed, 2039 skipped

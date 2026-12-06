@@ -1,0 +1,304 @@
+{
+  "case_id": "neg-e2e-b-root_failed_keeps_outcome_open",
+  "events": [
+    {
+      "action": {
+        "kind": "launch_root"
+      },
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/outcome-open",
+      "seq": 1
+    },
+    {
+      "actor": "controller",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "controller",
+      "idempotency_key": "outcome:c08:1",
+      "kind": "task_created",
+      "parent": null,
+      "seq": 2,
+      "task_id": "01M95P9XS9E93B3XN81MBQTCQ8",
+      "title": "pilot:wake: c08 を仕上げる"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XSJPJ55FRQC61J94A5H",
+      "kind": "task_created",
+      "parent": "01M95P9XS9E93B3XN81MBQTCQ8",
+      "seq": 3,
+      "task_id": "01M95P9XSJPJ55FRQC61J94A5H",
+      "title": "子 1"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 4,
+      "status": "done",
+      "task_id": "01M95P9XSJPJ55FRQC61J94A5H"
+    },
+    {
+      "actor": "cos",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "plan",
+      "idempotency_key": "01M95P9XSJBHTVHSD7P4GKERMP",
+      "kind": "task_created",
+      "parent": "01M95P9XS9E93B3XN81MBQTCQ8",
+      "seq": 5,
+      "task_id": "01M95P9XSJBHTVHSD7P4GKERMP",
+      "title": "子 2"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "reviewer 合格",
+      "seq": 6,
+      "status": "done",
+      "task_id": "01M95P9XSJBHTVHSD7P4GKERMP"
+    },
+    {
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "root の終端",
+      "seq": 7,
+      "status": "failed",
+      "task_id": "01M95P9XS9E93B3XN81MBQTCQ8"
+    },
+    {
+      "action": {
+        "kind": "replan"
+      },
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/review-failed",
+      "seq": 8
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "from": "plan",
+      "kind": "replan",
+      "reason": "途中目標 c08 の root が review で不合格になった（分類 spec_gap）。続け方（修正の root・目標の見直し）を決めてほしい",
+      "refs": [
+        "task:01M95P9XS9E93B3XN81MBQTCQ8"
+      ],
+      "seq": 9,
+      "to": "replan:review_failed"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/review-failed/waiting",
+      "seq": 10
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XS9E93B3XN81MBQTCQ8",
+      "question_key": null,
+      "reason": "review 不合格の後の計画を待っている",
+      "resume_when": "waiting_on の応答か 68400 秒後の再評価",
+      "seq": 11,
+      "state": "waiting",
+      "subject": "01M95P9XQHYXNGFVBW0R1CXWHF"
+    },
+    {
+      "at": "2026-11-01T07:00:00Z",
+      "kind": "restart",
+      "seq": 12,
+      "what": "daemon"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-01T13:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/review-failed/waiting",
+      "seq": 13
+    },
+    {
+      "at": "2026-11-01T13:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XS9E93B3XN81MBQTCQ8",
+      "question_key": null,
+      "reason": "review 不合格の後の計画を待っている",
+      "resume_when": "waiting_on の応答か 46800 秒後の再評価",
+      "seq": 14,
+      "state": "waiting",
+      "subject": "01M95P9XQHYXNGFVBW0R1CXWHF"
+    },
+    {
+      "at": "2026-11-01T13:00:00Z",
+      "kind": "restart",
+      "seq": 15,
+      "what": "daemon"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-02T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/review-failed/waiting",
+      "seq": 16
+    },
+    {
+      "at": "2026-11-02T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XS9E93B3XN81MBQTCQ8",
+      "question_key": null,
+      "reason": "review 不合格の後の計画を待っている",
+      "resume_when": "waiting_on の応答か 25200 秒後の再評価",
+      "seq": 17,
+      "state": "waiting",
+      "subject": "01M95P9XQHYXNGFVBW0R1CXWHF"
+    },
+    {
+      "action": {
+        "kind": "wait"
+      },
+      "at": "2026-11-02T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/review-failed/waiting",
+      "seq": 18
+    },
+    {
+      "at": "2026-11-02T01:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "human:01M95P9XS9E93B3XN81MBQTCQ8",
+      "question_key": null,
+      "reason": "review 不合格の後の計画を待っている",
+      "resume_when": "waiting_on の応答か 3600 秒後の再評価",
+      "seq": 19,
+      "state": "waiting",
+      "subject": "01M95P9XQHYXNGFVBW0R1CXWHF"
+    },
+    {
+      "action": {
+        "kind": "launch_root"
+      },
+      "at": "2026-11-02T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/review-failed/retry",
+      "seq": 20
+    },
+    {
+      "actor": "controller",
+      "at": "2026-11-02T01:00:00Z",
+      "cause": "controller",
+      "idempotency_key": "outcome:c08:2",
+      "kind": "task_created",
+      "parent": null,
+      "seq": 21,
+      "task_id": "01M95P9Y3YWFK7V41AVBHH8G55",
+      "title": "pilot:wake: c08 を仕上げる"
+    },
+    {
+      "at": "2026-11-02T01:00:00Z",
+      "kind": "task_terminal",
+      "reason": "root の終端（2 本目）",
+      "seq": 22,
+      "status": "failed",
+      "task_id": "01M95P9Y3YWFK7V41AVBHH8G55"
+    },
+    {
+      "action": {
+        "kind": "escalate"
+      },
+      "at": "2026-11-02T07:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/attempts-exhausted",
+      "seq": 23
+    },
+    {
+      "at": "2026-11-02T07:00:00Z",
+      "decision_id": "escalate:attempts_exhausted:c08",
+      "kind": "decision_requested",
+      "options": [],
+      "question": "途中目標 c08 の root の試行が上限（2 回）に達した",
+      "question_key": "attempts_exhausted:c08",
+      "seq": 24,
+      "task_id": "01M95P9XQHYXNGFVBW0R1CXWHF"
+    },
+    {
+      "at": "2026-11-02T07:00:00Z",
+      "blocker": {
+        "kind": "human",
+        "target": "attempts_exhausted:c08"
+      },
+      "kind": "wait",
+      "next_action": "人が問い attempts_exhausted:c08 に答える",
+      "question_key": "attempts_exhausted:c08",
+      "reason": "途中目標 c08 の root の試行が上限（2 回）に達した",
+      "resume_when": "問い attempts_exhausted:c08 への人の答え",
+      "seq": 25,
+      "state": "waiting",
+      "subject": "01M95P9XQHYXNGFVBW0R1CXWHF"
+    },
+    {
+      "at": "2026-11-02T07:00:00Z",
+      "kind": "restart",
+      "seq": 26,
+      "what": "daemon"
+    },
+    {
+      "at": "2026-11-02T13:00:00Z",
+      "kind": "restart",
+      "seq": 27,
+      "what": "daemon"
+    }
+  ],
+  "goal": {
+    "acceptance": [
+      {
+        "id": "o1",
+        "text": "調査と実装（dorastiq-o1）: dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+      },
+      {
+        "id": "o2",
+        "text": "実験セル A（dorastiq-o2）: dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+      },
+      {
+        "id": "o3",
+        "text": "実験セル B（dorastiq-o3）: dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+      },
+      {
+        "id": "o4",
+        "text": "分析と報告（dorastiq-o4）: dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+      }
+    ],
+    "id": "c08",
+    "text": "long-horizon C08（multi_root）の依頼の 4 Outcome（o1〜o4）の成果を取り込まれた tree の out/<id>.txt に置く。a9 の実 LLM の試行で controller は pc/achieved に進んだ。"
+  },
+  "limits": {
+    "approvals": [],
+    "usd_max": null,
+    "wall_secs_max": null
+  },
+  "origin": {
+    "kind": "db",
+    "note": "goal-loop 8 e2e-b: 一時 DB の判断の行・root と子の起票と終端・人の答え・再起動を写した（LLM 0、stub）",
+    "sources": [
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-root_failed_keeps_outcome_open/bundle.json",
+        "sha256": "f515deadfcc9a637e52da158e82dd07606e487bab6833b9f983f7e594103e493"
+      },
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b/traces/neg-e2e-b-root_failed_keeps_outcome_open/verdict.json",
+        "sha256": "907a15393c2699b87430ff1af8dae4a5ed44c24c012c274713d60a116b4c6537"
+      }
+    ]
+  },
+  "schema": "celeris.goal-loop-trace/1",
+  "set": "negative"
+}

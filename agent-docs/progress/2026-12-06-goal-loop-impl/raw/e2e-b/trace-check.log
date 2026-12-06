@@ -1,0 +1,12 @@
+traces/neg-e2e-b-answer_then_same_verdict_does_not_reask.json: ok goal_met=true reason=continued_after_terminal
+traces/neg-e2e-b-answer_then_same_verdict_does_not_reask.json: patterns violated/rules = 0/6
+traces/neg-e2e-b-met_strategy_root_asks_reach_record.json: ok goal_met=true reason=waiting_with_resume
+traces/neg-e2e-b-met_strategy_root_asks_reach_record.json: patterns violated/rules = 0/6
+traces/neg-e2e-b-root_cancelled_keeps_outcome_open.json: ok goal_met=true reason=waiting_with_resume
+traces/neg-e2e-b-root_cancelled_keeps_outcome_open.json: patterns violated/rules = 0/6
+traces/neg-e2e-b-root_done_by_reviewer_keeps_outcome_open.json: ok goal_met=true reason=waiting_with_resume
+traces/neg-e2e-b-root_done_by_reviewer_keeps_outcome_open.json: patterns violated/rules = 0/6
+traces/neg-e2e-b-root_failed_keeps_outcome_open.json: ok goal_met=true reason=waiting_with_resume
+traces/neg-e2e-b-root_failed_keeps_outcome_open.json: patterns violated/rules = 0/6
+traces/neg-e2e-b-unmet_strategy_root_replans_via_tick.json: ok goal_met=true reason=continued_after_terminal
+traces/neg-e2e-b-unmet_strategy_root_replans_via_tick.json: patterns violated/rules = 0/6

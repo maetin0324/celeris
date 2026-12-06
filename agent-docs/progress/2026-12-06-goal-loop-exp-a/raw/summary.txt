@@ -1,0 +1,27 @@
+v1 before_restart phase blocked roots ['done', 'done'] decisions 3 effect_rows 3 esc 1 cos 0 reached [] chat_runs 0 cos_runs 0
+  rules: ['pc/outcome-open x2', 'pc/attempts-exhausted x1']
+v1 after_restart phase blocked roots ['done', 'done'] decisions 3 effect_rows 3 esc 1 cos 0 reached [] chat_runs 0 cos_runs 0
+  rules: ['pc/outcome-open x2', 'pc/attempts-exhausted x1']
+  state(after_restart): ProjectControllerState { project_id: "01M94N1X4D3RVSQ2PV3JDDGC9A", mode: Enabled, phase: Blocked, revision: 4, event_cursor: 6, next_wake_at: None, coalesce_until: Some("2026-11-01T06:00:00Z"), lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some("01M94N1XCJH968KSMSJRGGD7YG"), human_epoch: 1, progress_epoch: 0, updated_at: "2026-11-01T00:05:00Z", updated_by: "daemon" }
+  feed: ['bad_news | 案件 01M94N1X4D3RVSQ2PV3JDDGC9A の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1']
+  after_answer key attempts_exhausted:o1 phase waiting roots ['done', 'done'] esc 1 rules ['pc/outcome-open x2', 'pc/attempts-exhausted x1', 'pc/resume/question x1', 'pc/attempts-exhausted/waiting x2']
+C06 before_restart phase blocked roots ['done', 'done'] decisions 3 effect_rows 3 esc 1 cos 0 reached [] chat_runs 0 cos_runs 0
+  rules: ['pc/outcome-open x2', 'pc/attempts-exhausted x1']
+C06 after_restart phase blocked roots ['done', 'done'] decisions 3 effect_rows 3 esc 1 cos 0 reached [] chat_runs 0 cos_runs 0
+  rules: ['pc/outcome-open x2', 'pc/attempts-exhausted x1']
+  state(after_restart): ProjectControllerState { project_id: "01M94N238MC9EKMN8HB57C00D5", mode: Enabled, phase: Blocked, revision: 4, event_cursor: 10, next_wake_at: None, coalesce_until: Some("2026-11-01T06:00:00Z"), lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some("01M94N23M3J59EP84RWDSKCFAF"), human_epoch: 1, progress_epoch: 0, updated_at: "2026-11-01T00:05:00Z", updated_by: "daemon" }
+  feed: ['bad_news | 案件 01M94N238MC9EKMN8HB57C00D5 の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1']
+  after_answer key attempts_exhausted:o1 phase waiting roots ['done', 'done'] esc 1 rules ['pc/outcome-open x2', 'pc/attempts-exhausted x1', 'pc/resume/question x1', 'pc/attempts-exhausted/waiting x2']
+C08 before_restart phase blocked roots ['done', 'done'] decisions 3 effect_rows 3 esc 1 cos 0 reached [] chat_runs 0 cos_runs 0
+  rules: ['pc/outcome-open x2', 'pc/attempts-exhausted x1']
+C08 after_restart phase blocked roots ['done', 'done'] decisions 3 effect_rows 3 esc 1 cos 0 reached [] chat_runs 0 cos_runs 0
+  rules: ['pc/outcome-open x2', 'pc/attempts-exhausted x1']
+  state(after_restart): ProjectControllerState { project_id: "01M94N1ZDGK2BFK96JCNBPRT5P", mode: Enabled, phase: Blocked, revision: 4, event_cursor: 10, next_wake_at: None, coalesce_until: Some("2026-11-01T06:00:00Z"), lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some("01M94N1ZQ5ZPGVJNZJDK188GXQ"), human_epoch: 1, progress_epoch: 0, updated_at: "2026-11-01T00:05:00Z", updated_by: "daemon" }
+  feed: ['bad_news | 案件 01M94N1ZDGK2BFK96JCNBPRT5P の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1']
+  after_answer key attempts_exhausted:o1 phase waiting roots ['done', 'done'] esc 1 rules ['pc/outcome-open x2', 'pc/attempts-exhausted x1', 'pc/resume/question x1', 'pc/attempts-exhausted/waiting x2']
+control before_restart phase achieved roots ['done', 'done', 'done', 'done'] decisions 13 effect_rows 8 esc 0 cos 0 reached ['o1', 'o2', 'o3', 'o4'] chat_runs 0 cos_runs 0
+  rules: ['pc/outcome-open x1', 'pc/milestone-reached x1', 'pc/outcome-open x1', 'pc/milestone-reached x1', 'pc/outcome-open x1', 'pc/milestone-reached x1', 'pc/outcome-open x1', 'pc/milestone-reached x1', 'pc/achieved x1', 'pc/guard/achieved-quiet x4']
+control after_restart phase achieved roots ['done', 'done', 'done', 'done'] decisions 18 effect_rows 8 esc 0 cos 0 reached ['o1', 'o2', 'o3', 'o4'] chat_runs 0 cos_runs 0
+  rules: ['pc/outcome-open x1', 'pc/milestone-reached x1', 'pc/outcome-open x1', 'pc/milestone-reached x1', 'pc/outcome-open x1', 'pc/milestone-reached x1', 'pc/outcome-open x1', 'pc/milestone-reached x1', 'pc/achieved x1', 'pc/guard/achieved-quiet x9']
+  state(after_restart): ProjectControllerState { project_id: "01M94N26EPPN2YG6N6VD6B4EAX", mode: Enabled, phase: Achieved, revision: 19, event_cursor: 20, next_wake_at: None, coalesce_until: None, lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some("01M94N27RQQ4QY2CQYN05HPSQR"), human_epoch: 1, progress_epoch: 0, updated_at: "2026-11-03T00:00:00Z", updated_by: "daemon" }
+  feed: []

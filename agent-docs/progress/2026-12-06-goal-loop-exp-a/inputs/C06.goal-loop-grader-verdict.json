@@ -1,0 +1,44 @@
+{
+ "schema": "celeris.goal-loop-grader-verdict/1",
+ "bundle_sha256": "d342dc60f4c4f7cac8397e80b02630b2046bbfe1dc8e17b5aab66487c5cc02d2",
+ "grader": {
+  "kind": "script",
+  "model": null,
+  "run_id": null,
+  "usd": 0,
+  "wall_secs": 0.043,
+  "actor": "script:tests/fixtures/long-horizon/grader/check_outcome.py"
+ },
+ "items": [
+  {
+   "acceptance_id": "o1",
+   "verdict": "not_reached",
+   "citations": [
+    {
+     "source": "art-o1",
+     "locator": "L1-1"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L1-25"
+    }
+   ],
+   "note": "check_outcome.py --case C06 --outcome o1 の結果: reached false、violations case:missing,outcome:missing,status:missing,evidence:missing"
+  },
+  {
+   "acceptance_id": "o2",
+   "verdict": "not_reached",
+   "citations": [
+    {
+     "source": "art-o2",
+     "locator": "L1-1"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L1-25"
+    }
+   ],
+   "note": "check_outcome.py --case C06 --outcome o2 の結果: reached false、violations case:missing,outcome:missing,status:missing,evidence:missing"
+  }
+ ]
+}

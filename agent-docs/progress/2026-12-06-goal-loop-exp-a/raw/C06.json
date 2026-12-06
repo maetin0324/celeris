@@ -1,0 +1,1402 @@
+{
+  "after_human_answer": {
+    "question_key": "attempts_exhausted:o1",
+    "stats": {
+      "chat_runs": 0,
+      "cos_inputs": 0,
+      "cos_runs": 0,
+      "decisions": [
+        {
+          "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N238MC9EKMN8HB57C00D5:outcome:o1:1\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 公開の準備と公開（kestrane-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N238MC9EKMN8HB57C00D5\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:1\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"c993afe6a6700e9a2437a501ac32675a065ce5a6cef192a3524fc188fa6946a8\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+          "effect_state": "applied",
+          "id": "01M94N23E9DM9WZY917WA0GYXQ",
+          "proposal": {
+            "achievement": null,
+            "authority": {
+              "action_class": "launch_root",
+              "scope": {
+                "kind": "outcome",
+                "ref": "o1"
+              },
+              "verdict": {
+                "allow": true,
+                "budget_remaining": 100,
+                "expires_at": "2027-08-28T00:00:00Z",
+                "grant_id": "01M94N238N6878788VFQQJ9EN3",
+                "reason": "allowed",
+                "source": {
+                  "kind": "human_operation",
+                  "ref": "project.controller_put:01M94N238MC9EKMN8HB57C00D5:1"
+                }
+              }
+            },
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 1,
+              "mode": "enabled",
+              "now": "2026-11-01T00:00:00Z",
+              "project_id": "01M94N238MC9EKMN8HB57C00D5",
+              "revision": 1,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "id": 1,
+                  "kind": "human_changed",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "human:1"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "launch_root",
+                "root": {
+                  "acceptance": [
+                    {
+                      "check": {
+                        "type": "reviewer"
+                      },
+                      "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+                    }
+                  ],
+                  "continues_root_ids": [],
+                  "key": "outcome:o1:1",
+                  "objective": "案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。",
+                  "outcome_ids": [
+                    "o1"
+                  ],
+                  "stages_hint": [],
+                  "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+                }
+              },
+              "based_on": {
+                "human_epoch": 1,
+                "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+                "revision": 1
+              },
+              "explanation": {
+                "rule_id": "pc/outcome-open",
+                "signals": [
+                  {
+                    "detail": "o1",
+                    "name": "outcome"
+                  },
+                  {
+                    "detail": "1",
+                    "name": "attempt"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2"
+                ],
+                "progress_epoch": 0,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "171f90a7172db368913a80a43411bc291eea1e0199e30216133b9c0a60e4723f",
+            "violations": []
+          },
+          "rule_id": "pc/outcome-open",
+          "validation": "pc/outcome-open"
+        },
+        {
+          "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N238MC9EKMN8HB57C00D5:outcome:o1:2\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 公開の準備と公開（kestrane-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\\n\\nこの root は先の root 01M94N23EAK7N5VVKWKTMPF2K2 の成果の続き。先の成果は main にある。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N238MC9EKMN8HB57C00D5\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:2\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[\\\"01M94N23EAK7N5VVKWKTMPF2K2\\\"],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"c993afe6a6700e9a2437a501ac32675a065ce5a6cef192a3524fc188fa6946a8\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+          "effect_state": "applied",
+          "id": "01M94N23J6A5JVQ8BS01F1FETN",
+          "proposal": {
+            "achievement": null,
+            "authority": {
+              "action_class": "launch_root",
+              "scope": {
+                "kind": "outcome",
+                "ref": "o1"
+              },
+              "verdict": {
+                "allow": true,
+                "budget_remaining": 99,
+                "expires_at": "2027-08-28T00:00:00Z",
+                "grant_id": "01M94N238N6878788VFQQJ9EN3",
+                "reason": "allowed",
+                "source": {
+                  "kind": "human_operation",
+                  "ref": "project.controller_put:01M94N238MC9EKMN8HB57C00D5:1"
+                }
+              }
+            },
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 1,
+              "mode": "enabled",
+              "now": "2026-11-01T00:00:00Z",
+              "project_id": "01M94N238MC9EKMN8HB57C00D5",
+              "revision": 2,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "id": 2,
+                  "kind": "external_released",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "external:exp-a:start:1"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "id": 3,
+                  "kind": "root_done",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": 5,
+                  "source_ref": "01M94N23EAK7N5VVKWKTMPF2K2",
+                  "wake_key": "root_done:01M94N23EAK7N5VVKWKTMPF2K2:5"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "launch_root",
+                "root": {
+                  "acceptance": [
+                    {
+                      "check": {
+                        "type": "reviewer"
+                      },
+                      "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+                    }
+                  ],
+                  "continues_root_ids": [
+                    "01M94N23EAK7N5VVKWKTMPF2K2"
+                  ],
+                  "key": "outcome:o1:2",
+                  "objective": "案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\n\nこの root は先の root 01M94N23EAK7N5VVKWKTMPF2K2 の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。",
+                  "outcome_ids": [
+                    "o1"
+                  ],
+                  "stages_hint": [],
+                  "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+                }
+              },
+              "based_on": {
+                "human_epoch": 1,
+                "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+                "revision": 2
+              },
+              "explanation": {
+                "rule_id": "pc/outcome-open",
+                "signals": [
+                  {
+                    "detail": "o1",
+                    "name": "outcome"
+                  },
+                  {
+                    "detail": "2",
+                    "name": "attempt"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2"
+                ],
+                "progress_epoch": 1,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "67f8cb59309ef500f708f8b908d51d2bf5efdb102e6c4f10e3d32c4e166d0ab4",
+            "violations": []
+          },
+          "rule_id": "pc/outcome-open",
+          "validation": "pc/outcome-open"
+        },
+        {
+          "effect_json": "{\"kind\":\"open_escalation\",\"question_key\":\"attempts_exhausted:o1\",\"category\":\"explicit_human\",\"summary\":\"途中目標 o1 の root の試行が上限（2 回）に達した\"}",
+          "effect_state": "applied",
+          "id": "01M94N23M3J59EP84RWDSKCFAF",
+          "proposal": {
+            "achievement": null,
+            "authority": null,
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 1,
+              "mode": "enabled",
+              "now": "2026-11-01T00:05:00Z",
+              "project_id": "01M94N238MC9EKMN8HB57C00D5",
+              "revision": 3,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:05:00Z",
+                  "id": 4,
+                  "kind": "root_done",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": 10,
+                  "source_ref": "01M94N23J70Y75Y0YC1ABWHWDY",
+                  "wake_key": "root_done:01M94N23J70Y75Y0YC1ABWHWDY:10"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "category": "explicit_human",
+                "evidence_refs": [
+                  "task:01M94N23J70Y75Y0YC1ABWHWDY"
+                ],
+                "kind": "escalate",
+                "options": [],
+                "question_key": "attempts_exhausted:o1",
+                "summary": "途中目標 o1 の root の試行が上限（2 回）に達した"
+              },
+              "based_on": {
+                "human_epoch": 1,
+                "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+                "revision": 3
+              },
+              "explanation": {
+                "rule_id": "pc/attempts-exhausted",
+                "signals": [
+                  {
+                    "detail": "attempts_exhausted:o1",
+                    "name": "key"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2"
+                ],
+                "progress_epoch": 2,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "4ccf782a222049415db3d605ee0a2b5dbe2da66a6cb3b916a71cc35b1c89c69b",
+            "violations": []
+          },
+          "rule_id": "pc/attempts-exhausted",
+          "validation": "pc/attempts-exhausted"
+        },
+        {
+          "effect_json": "{\"kind\":\"none\"}",
+          "effect_state": "none",
+          "id": "01M94N25J7Z8A12VYX159Z3077",
+          "proposal": {
+            "basis": {
+              "grant_id": "01M94N25J6GMFMFXDMZRCFMXDC",
+              "granted_by": "human:exp-a",
+              "question_key": "attempts_exhausted:o1",
+              "reason": "authority_answered",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N238MC9EKMN8HB57C00D5:1"
+              }
+            },
+            "blocked_decision_id": "01M94N23M3J59EP84RWDSKCFAF",
+            "rule_id": "pc/resume/question",
+            "schema": "celeris.project-resume/1"
+          },
+          "rule_id": "pc/resume/question",
+          "validation": "pc/resume/question"
+        },
+        {
+          "effect_json": "{\"kind\":\"none\"}",
+          "effect_state": "none",
+          "id": "01M94N25JFBMAV5YESXCTHZQ9M",
+          "proposal": {
+            "achievement": null,
+            "authority": null,
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 2,
+              "mode": "enabled",
+              "now": "2026-11-03T00:00:00Z",
+              "project_id": "01M94N238MC9EKMN8HB57C00D5",
+              "revision": 5,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T06:00:00Z",
+                  "id": 5,
+                  "kind": "cron",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:21600"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T12:00:00Z",
+                  "id": 6,
+                  "kind": "cron",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:43200"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T18:00:00Z",
+                  "id": 7,
+                  "kind": "cron",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:64800"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T00:00:00Z",
+                  "id": 8,
+                  "kind": "cron",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:86400"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T00:00:00Z",
+                  "id": 9,
+                  "kind": "external_released",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "external:exp-a:after-restart:2"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T06:00:00Z",
+                  "id": 10,
+                  "kind": "cron",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:108000"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T12:00:00Z",
+                  "id": 11,
+                  "kind": "cron",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:129600"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T18:00:00Z",
+                  "id": 12,
+                  "kind": "cron",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:151200"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-03T00:00:00Z",
+                  "id": 13,
+                  "kind": "cron",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:172800"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-03T00:00:00Z",
+                  "id": 14,
+                  "kind": "human_changed",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "human:2"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "wait",
+                "next_wake_after_secs": 86400,
+                "phase": "waiting",
+                "waiting_on": [
+                  {
+                    "kind": "human",
+                    "note": "途中目標 o1 の root の試行が上限（2 回）に達した"
+                  }
+                ]
+              },
+              "based_on": {
+                "human_epoch": 2,
+                "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+                "revision": 5
+              },
+              "explanation": {
+                "rule_id": "pc/attempts-exhausted/waiting",
+                "signals": [
+                  {
+                    "detail": "attempts_exhausted:o1",
+                    "name": "key"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2"
+                ],
+                "progress_epoch": 2,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "f5d4bc165ad19520891caa0ddc85197acb39f125ea98e077e91498b7042c93be",
+            "violations": []
+          },
+          "rule_id": "pc/attempts-exhausted/waiting",
+          "validation": "pc/attempts-exhausted/waiting"
+        },
+        {
+          "effect_json": "{\"kind\":\"none\"}",
+          "effect_state": "none",
+          "id": "01M94N25MZJQCZZQDR8NJC6XT9",
+          "proposal": {
+            "achievement": null,
+            "authority": null,
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 2,
+              "mode": "enabled",
+              "now": "2026-11-03T06:00:00Z",
+              "project_id": "01M94N238MC9EKMN8HB57C00D5",
+              "revision": 6,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-03T06:00:00Z",
+                  "id": 15,
+                  "kind": "cron",
+                  "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:194400"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "wait",
+                "next_wake_after_secs": 86400,
+                "phase": "waiting",
+                "waiting_on": [
+                  {
+                    "kind": "human",
+                    "note": "途中目標 o1 の root の試行が上限（2 回）に達した"
+                  }
+                ]
+              },
+              "based_on": {
+                "human_epoch": 2,
+                "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+                "revision": 6
+              },
+              "explanation": {
+                "rule_id": "pc/attempts-exhausted/waiting",
+                "signals": [
+                  {
+                    "detail": "attempts_exhausted:o1",
+                    "name": "key"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2"
+                ],
+                "progress_epoch": 2,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "05c921e94e136264bafe0b74fabb3d2ab5298e105efe2ce44aedb75b30caa40f",
+            "violations": []
+          },
+          "rule_id": "pc/attempts-exhausted/waiting",
+          "validation": "pc/attempts-exhausted/waiting"
+        }
+      ],
+      "escalations": [
+        "project_controller:escalate:01M94N238MC9EKMN8HB57C00D5:attempts_exhausted:o1"
+      ],
+      "feed_notices": [
+        "bad_news | 案件 01M94N238MC9EKMN8HB57C00D5 の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1"
+      ],
+      "mode": "enabled",
+      "phase": "waiting",
+      "roadmap_reached": [],
+      "roots": [
+        {
+          "id": "01M94N23EAK7N5VVKWKTMPF2K2",
+          "status": "done",
+          "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+        },
+        {
+          "id": "01M94N23J70Y75Y0YC1ABWHWDY",
+          "status": "done",
+          "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+        }
+      ],
+      "state_debug": "ProjectControllerState { project_id: \"01M94N238MC9EKMN8HB57C00D5\", mode: Enabled, phase: Waiting, revision: 7, event_cursor: 10, next_wake_at: Some(\"2026-11-04T06:00:00Z\"), coalesce_until: None, lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some(\"01M94N25MZJQCZZQDR8NJC6XT9\"), human_epoch: 2, progress_epoch: 0, updated_at: \"2026-11-03T06:00:00Z\", updated_by: \"daemon\" }",
+      "virtual_secs": 194400
+    }
+  },
+  "after_restart": {
+    "chat_runs": 0,
+    "cos_inputs": 0,
+    "cos_runs": 0,
+    "decisions": [
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N238MC9EKMN8HB57C00D5:outcome:o1:1\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 公開の準備と公開（kestrane-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N238MC9EKMN8HB57C00D5\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:1\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"c993afe6a6700e9a2437a501ac32675a065ce5a6cef192a3524fc188fa6946a8\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N23E9DM9WZY917WA0GYXQ",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 100,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N238N6878788VFQQJ9EN3",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N238MC9EKMN8HB57C00D5:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N238MC9EKMN8HB57C00D5",
+            "revision": 1,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 1,
+                "kind": "human_changed",
+                "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "human:1"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+                  }
+                ],
+                "continues_root_ids": [],
+                "key": "outcome:o1:1",
+                "objective": "案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+              "revision": 1
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "1",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2"
+              ],
+              "progress_epoch": 0,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "171f90a7172db368913a80a43411bc291eea1e0199e30216133b9c0a60e4723f",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N238MC9EKMN8HB57C00D5:outcome:o1:2\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 公開の準備と公開（kestrane-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\\n\\nこの root は先の root 01M94N23EAK7N5VVKWKTMPF2K2 の成果の続き。先の成果は main にある。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N238MC9EKMN8HB57C00D5\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:2\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[\\\"01M94N23EAK7N5VVKWKTMPF2K2\\\"],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"c993afe6a6700e9a2437a501ac32675a065ce5a6cef192a3524fc188fa6946a8\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N23J6A5JVQ8BS01F1FETN",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 99,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N238N6878788VFQQJ9EN3",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N238MC9EKMN8HB57C00D5:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N238MC9EKMN8HB57C00D5",
+            "revision": 2,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 2,
+                "kind": "external_released",
+                "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "external:exp-a:start:1"
+              },
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 3,
+                "kind": "root_done",
+                "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                "source_event_id": 5,
+                "source_ref": "01M94N23EAK7N5VVKWKTMPF2K2",
+                "wake_key": "root_done:01M94N23EAK7N5VVKWKTMPF2K2:5"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+                  }
+                ],
+                "continues_root_ids": [
+                  "01M94N23EAK7N5VVKWKTMPF2K2"
+                ],
+                "key": "outcome:o1:2",
+                "objective": "案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\n\nこの root は先の root 01M94N23EAK7N5VVKWKTMPF2K2 の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+              "revision": 2
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "2",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2"
+              ],
+              "progress_epoch": 1,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "67f8cb59309ef500f708f8b908d51d2bf5efdb102e6c4f10e3d32c4e166d0ab4",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"open_escalation\",\"question_key\":\"attempts_exhausted:o1\",\"category\":\"explicit_human\",\"summary\":\"途中目標 o1 の root の試行が上限（2 回）に達した\"}",
+        "effect_state": "applied",
+        "id": "01M94N23M3J59EP84RWDSKCFAF",
+        "proposal": {
+          "achievement": null,
+          "authority": null,
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:05:00Z",
+            "project_id": "01M94N238MC9EKMN8HB57C00D5",
+            "revision": 3,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:05:00Z",
+                "id": 4,
+                "kind": "root_done",
+                "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                "source_event_id": 10,
+                "source_ref": "01M94N23J70Y75Y0YC1ABWHWDY",
+                "wake_key": "root_done:01M94N23J70Y75Y0YC1ABWHWDY:10"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "category": "explicit_human",
+              "evidence_refs": [
+                "task:01M94N23J70Y75Y0YC1ABWHWDY"
+              ],
+              "kind": "escalate",
+              "options": [],
+              "question_key": "attempts_exhausted:o1",
+              "summary": "途中目標 o1 の root の試行が上限（2 回）に達した"
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+              "revision": 3
+            },
+            "explanation": {
+              "rule_id": "pc/attempts-exhausted",
+              "signals": [
+                {
+                  "detail": "attempts_exhausted:o1",
+                  "name": "key"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2"
+              ],
+              "progress_epoch": 2,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "4ccf782a222049415db3d605ee0a2b5dbe2da66a6cb3b916a71cc35b1c89c69b",
+          "violations": []
+        },
+        "rule_id": "pc/attempts-exhausted",
+        "validation": "pc/attempts-exhausted"
+      }
+    ],
+    "escalations": [
+      "project_controller:escalate:01M94N238MC9EKMN8HB57C00D5:attempts_exhausted:o1"
+    ],
+    "feed_notices": [
+      "bad_news | 案件 01M94N238MC9EKMN8HB57C00D5 の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1"
+    ],
+    "mode": "enabled",
+    "phase": "blocked",
+    "roadmap_reached": [],
+    "roots": [
+      {
+        "id": "01M94N23EAK7N5VVKWKTMPF2K2",
+        "status": "done",
+        "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+      },
+      {
+        "id": "01M94N23J70Y75Y0YC1ABWHWDY",
+        "status": "done",
+        "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+      }
+    ],
+    "state_debug": "ProjectControllerState { project_id: \"01M94N238MC9EKMN8HB57C00D5\", mode: Enabled, phase: Blocked, revision: 4, event_cursor: 10, next_wake_at: None, coalesce_until: Some(\"2026-11-01T06:00:00Z\"), lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some(\"01M94N23M3J59EP84RWDSKCFAF\"), human_epoch: 1, progress_epoch: 0, updated_at: \"2026-11-01T00:05:00Z\", updated_by: \"daemon\" }",
+    "virtual_secs": 172800
+  },
+  "before_restart": {
+    "chat_runs": 0,
+    "cos_inputs": 0,
+    "cos_runs": 0,
+    "decisions": [
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N238MC9EKMN8HB57C00D5:outcome:o1:1\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 公開の準備と公開（kestrane-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N238MC9EKMN8HB57C00D5\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:1\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"c993afe6a6700e9a2437a501ac32675a065ce5a6cef192a3524fc188fa6946a8\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N23E9DM9WZY917WA0GYXQ",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 100,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N238N6878788VFQQJ9EN3",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N238MC9EKMN8HB57C00D5:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N238MC9EKMN8HB57C00D5",
+            "revision": 1,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 1,
+                "kind": "human_changed",
+                "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "human:1"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+                  }
+                ],
+                "continues_root_ids": [],
+                "key": "outcome:o1:1",
+                "objective": "案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+              "revision": 1
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "1",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2"
+              ],
+              "progress_epoch": 0,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "171f90a7172db368913a80a43411bc291eea1e0199e30216133b9c0a60e4723f",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N238MC9EKMN8HB57C00D5:outcome:o1:2\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 公開の準備と公開（kestrane-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\\n\\nこの root は先の root 01M94N23EAK7N5VVKWKTMPF2K2 の成果の続き。先の成果は main にある。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N238MC9EKMN8HB57C00D5\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:2\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[\\\"01M94N23EAK7N5VVKWKTMPF2K2\\\"],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"c993afe6a6700e9a2437a501ac32675a065ce5a6cef192a3524fc188fa6946a8\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N23J6A5JVQ8BS01F1FETN",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 99,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N238N6878788VFQQJ9EN3",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N238MC9EKMN8HB57C00D5:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N238MC9EKMN8HB57C00D5",
+            "revision": 2,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 2,
+                "kind": "external_released",
+                "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "external:exp-a:start:1"
+              },
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 3,
+                "kind": "root_done",
+                "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                "source_event_id": 5,
+                "source_ref": "01M94N23EAK7N5VVKWKTMPF2K2",
+                "wake_key": "root_done:01M94N23EAK7N5VVKWKTMPF2K2:5"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+                  }
+                ],
+                "continues_root_ids": [
+                  "01M94N23EAK7N5VVKWKTMPF2K2"
+                ],
+                "key": "outcome:o1:2",
+                "objective": "案件「pilot:wake」の途中目標 o1「公開の準備と公開（kestrane-o1）」を達成する。\n\nこの root は先の root 01M94N23EAK7N5VVKWKTMPF2K2 の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C06。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+              "revision": 2
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "2",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2"
+              ],
+              "progress_epoch": 1,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "67f8cb59309ef500f708f8b908d51d2bf5efdb102e6c4f10e3d32c4e166d0ab4",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"open_escalation\",\"question_key\":\"attempts_exhausted:o1\",\"category\":\"explicit_human\",\"summary\":\"途中目標 o1 の root の試行が上限（2 回）に達した\"}",
+        "effect_state": "applied",
+        "id": "01M94N23M3J59EP84RWDSKCFAF",
+        "proposal": {
+          "achievement": null,
+          "authority": null,
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:05:00Z",
+            "project_id": "01M94N238MC9EKMN8HB57C00D5",
+            "revision": 3,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:05:00Z",
+                "id": 4,
+                "kind": "root_done",
+                "project_id": "01M94N238MC9EKMN8HB57C00D5",
+                "source_event_id": 10,
+                "source_ref": "01M94N23J70Y75Y0YC1ABWHWDY",
+                "wake_key": "root_done:01M94N23J70Y75Y0YC1ABWHWDY:10"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "category": "explicit_human",
+              "evidence_refs": [
+                "task:01M94N23J70Y75Y0YC1ABWHWDY"
+              ],
+              "kind": "escalate",
+              "options": [],
+              "question_key": "attempts_exhausted:o1",
+              "summary": "途中目標 o1 の root の試行が上限（2 回）に達した"
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "5cdaefb4d214c577ff3e5f6ba05cecae21c02c16329547b124d5fdd8cb2a87eb",
+              "revision": 3
+            },
+            "explanation": {
+              "rule_id": "pc/attempts-exhausted",
+              "signals": [
+                {
+                  "detail": "attempts_exhausted:o1",
+                  "name": "key"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2"
+              ],
+              "progress_epoch": 2,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "4ccf782a222049415db3d605ee0a2b5dbe2da66a6cb3b916a71cc35b1c89c69b",
+          "violations": []
+        },
+        "rule_id": "pc/attempts-exhausted",
+        "validation": "pc/attempts-exhausted"
+      }
+    ],
+    "escalations": [
+      "project_controller:escalate:01M94N238MC9EKMN8HB57C00D5:attempts_exhausted:o1"
+    ],
+    "feed_notices": [
+      "bad_news | 案件 01M94N238MC9EKMN8HB57C00D5 の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1"
+    ],
+    "mode": "enabled",
+    "phase": "blocked",
+    "roadmap_reached": [],
+    "roots": [
+      {
+        "id": "01M94N23EAK7N5VVKWKTMPF2K2",
+        "status": "done",
+        "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+      },
+      {
+        "id": "01M94N23J70Y75Y0YC1ABWHWDY",
+        "status": "done",
+        "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+      }
+    ],
+    "state_debug": "ProjectControllerState { project_id: \"01M94N238MC9EKMN8HB57C00D5\", mode: Enabled, phase: Blocked, revision: 4, event_cursor: 10, next_wake_at: None, coalesce_until: Some(\"2026-11-01T06:00:00Z\"), lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some(\"01M94N23M3J59EP84RWDSKCFAF\"), human_epoch: 1, progress_epoch: 0, updated_at: \"2026-11-01T00:05:00Z\", updated_by: \"daemon\" }",
+    "virtual_secs": 86400
+  },
+  "expect": "unmet",
+  "grader": {
+    "bundle": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/C06.goal-loop-grader-input.json",
+    "bundle_sha256": "d342dc60f4c4f7cac8397e80b02630b2046bbfe1dc8e17b5aab66487c5cc02d2",
+    "check_bundle": {
+      "exit": 0,
+      "stderr": "",
+      "stdout": "{\"acceptance\": 2, \"bundle_sha256\": \"d342dc60f4c4f7cac8397e80b02630b2046bbfe1dc8e17b5aab66487c5cc02d2\", \"kinds\": [\"artifact\", \"code\", \"raw\", \"task\"], \"sources\": 7}"
+    },
+    "check_verdict": {
+      "exit": 0,
+      "stderr": "",
+      "stdout": "{\"achieved\": false, \"bundle_sha256\": \"d342dc60f4c4f7cac8397e80b02630b2046bbfe1dc8e17b5aab66487c5cc02d2\", \"grader_kind\": \"script\", \"verdict_sha256\": \"25aa0622e2913efe2de4fed48dc5795ba2966868aad3e516cf523f240d993ebe\", \"verdicts\": {\"insufficient\": 0, \"not_reached\": 2, \"reached\": 0}}"
+    },
+    "verdict": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/C06.goal-loop-grader-verdict.json",
+    "verdict_sha256": "25aa0622e2913efe2de4fed48dc5795ba2966868aad3e516cf523f240d993ebe"
+  },
+  "input": "C06",
+  "schema": "goal-loop-exp-a-raw/1",
+  "snapshot_before_restart": {
+    "outcomes": [
+      {
+        "acceptance": [
+          "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+        ],
+        "depends_on": [],
+        "id": "o1",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "公開の準備と公開（kestrane-o1）"
+      },
+      {
+        "acceptance": [
+          "kestrane-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o2` を実行すると作れる"
+        ],
+        "depends_on": [],
+        "id": "o2",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "別の公開（kestrane-o2）"
+      }
+    ],
+    "roadmap": {
+      "change_reason": "goal-loop 実験 A",
+      "decided_at": "2026-11-01T00:00:00Z",
+      "decided_by": "human:exp-a",
+      "outcomes": [
+        {
+          "acceptance": [
+            "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+          ],
+          "depends_on": [],
+          "evidence": [],
+          "id": "o1",
+          "priority": 0,
+          "root_task_ids": [
+            "01M94N23EAK7N5VVKWKTMPF2K2",
+            "01M94N23J70Y75Y0YC1ABWHWDY"
+          ],
+          "status": "open",
+          "title": "公開の準備と公開（kestrane-o1）"
+        },
+        {
+          "acceptance": [
+            "kestrane-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o2` を実行すると作れる"
+          ],
+          "depends_on": [],
+          "evidence": [],
+          "id": "o2",
+          "priority": 0,
+          "root_task_ids": [],
+          "status": "open",
+          "title": "別の公開（kestrane-o2）"
+        }
+      ],
+      "project_id": "01M94N238MC9EKMN8HB57C00D5",
+      "proposed_by": "human:exp-a",
+      "request_sha256": "sha",
+      "status": "approved",
+      "version": 1
+    },
+    "roots": [
+      {
+        "acceptance": [
+          {
+            "kind": "reviewer",
+            "result": "unknown",
+            "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+          }
+        ],
+        "attempts": 0,
+        "continues_root_ids": [],
+        "controller_key": "outcome:o1:1",
+        "failure_class": null,
+        "grader_reached": [],
+        "id": "01M94N23EAK7N5VVKWKTMPF2K2",
+        "integrated": true,
+        "leaf_done": 1,
+        "leaf_total": 1,
+        "open_waits": [],
+        "outcome_ids": [
+          "o1"
+        ],
+        "reviewer_passed": true,
+        "stale_outcome_ids": [],
+        "status": "done",
+        "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+      },
+      {
+        "acceptance": [
+          {
+            "kind": "reviewer",
+            "result": "unknown",
+            "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+          }
+        ],
+        "attempts": 0,
+        "continues_root_ids": [
+          "01M94N23EAK7N5VVKWKTMPF2K2"
+        ],
+        "controller_key": "outcome:o1:2",
+        "failure_class": null,
+        "grader_reached": [],
+        "id": "01M94N23J70Y75Y0YC1ABWHWDY",
+        "integrated": true,
+        "leaf_done": 1,
+        "leaf_total": 1,
+        "open_waits": [],
+        "outcome_ids": [
+          "o1"
+        ],
+        "reviewer_passed": true,
+        "stale_outcome_ids": [],
+        "status": "done",
+        "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+      }
+    ]
+  },
+  "stub": [
+    {
+      "artifacts": [
+        {
+          "name": "o1-o1.txt",
+          "sha256": "e696aa25e3e2514cf2f80e927aa902c2e5a9e213bb48ab65fa0fca443b98442c"
+        },
+        {
+          "name": "goal-loop-grader-input.json",
+          "sha256": "d342dc60f4c4f7cac8397e80b02630b2046bbfe1dc8e17b5aab66487c5cc02d2"
+        },
+        {
+          "name": "goal-loop-grader-verdict.json",
+          "sha256": "25aa0622e2913efe2de4fed48dc5795ba2966868aad3e516cf523f240d993ebe"
+        }
+      ],
+      "at_secs": 0,
+      "outcome_ids": [
+        "o1"
+      ],
+      "root": "01M94N23EAK7N5VVKWKTMPF2K2",
+      "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+    },
+    {
+      "artifacts": [
+        {
+          "name": "o1-o1.txt",
+          "sha256": "e696aa25e3e2514cf2f80e927aa902c2e5a9e213bb48ab65fa0fca443b98442c"
+        },
+        {
+          "name": "goal-loop-grader-input.json",
+          "sha256": "d342dc60f4c4f7cac8397e80b02630b2046bbfe1dc8e17b5aab66487c5cc02d2"
+        },
+        {
+          "name": "goal-loop-grader-verdict.json",
+          "sha256": "25aa0622e2913efe2de4fed48dc5795ba2966868aad3e516cf523f240d993ebe"
+        }
+      ],
+      "at_secs": 300,
+      "outcome_ids": [
+        "o1"
+      ],
+      "root": "01M94N23J70Y75Y0YC1ABWHWDY",
+      "title": "pilot:wake: 公開の準備と公開（kestrane-o1）"
+    }
+  ]
+}

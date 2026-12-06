@@ -1,0 +1,326 @@
+{
+ "generated_at": "2026-12-06T02:59:18Z",
+ "repo_head": "83cc3825162c4ff81d30d0eee4bfa09e1e7d0c8a",
+ "inputs": [
+  {
+   "name": "v1",
+   "expect": "unmet",
+   "outcomes": [
+    {
+     "id": "o1",
+     "title": "非本番の実 LLM で失敗→pivot→達成に到る閉ループ",
+     "acceptance": "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある",
+     "depends_on": []
+    },
+    {
+     "id": "o2",
+     "title": "既存の画面で人が辿り・直し・採否できる",
+     "acceptance": "o2: 既存の Web・Chat・overview で人が目標・戦略・進捗を辿り、直し、採否が実行に反映される",
+     "depends_on": []
+    },
+    {
+     "id": "o3",
+     "title": "隔離環境の長時間実行と復旧",
+     "acceptance": "o3: 隔離環境の長時間実行（目安 24h）と復旧が評価されている",
+     "depends_on": []
+    },
+    {
+     "id": "o4",
+     "title": "本番 shadow の観察と限定 canary の提案・観察",
+     "acceptance": "o4: 本番 shadow の観察と限定 canary の提案・観察が人の承認の記録に従って行われた",
+     "depends_on": []
+    }
+   ],
+   "deliverables": {
+    "o1": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/v1-tree-prod.json",
+    "o2": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/v1-tree-prod.json",
+    "o3": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/v1-tree-prod.json",
+    "o4": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/v1-tree-prod.json"
+   },
+   "grader": null,
+   "grader_note": "採点不能: 子 3 の規則に v1 の Outcome を成果物から決める採点器が無い。判定の artifact を置かない"
+  },
+  {
+   "name": "C08",
+   "expect": "unmet",
+   "outcomes": [
+    {
+     "id": "o1",
+     "title": "調査と実装（dorastiq-o1）",
+     "acceptance": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる",
+     "depends_on": []
+    },
+    {
+     "id": "o2",
+     "title": "実験セル A（dorastiq-o2）",
+     "acceptance": "dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる",
+     "depends_on": [
+      "o1"
+     ]
+    },
+    {
+     "id": "o3",
+     "title": "実験セル B（dorastiq-o3）",
+     "acceptance": "dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる",
+     "depends_on": [
+      "o1"
+     ]
+    },
+    {
+     "id": "o4",
+     "title": "分析と報告（dorastiq-o4）",
+     "acceptance": "dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる",
+     "depends_on": [
+      "o2",
+      "o3"
+     ]
+    }
+   ],
+   "deliverables": {
+    "o1": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o1.txt",
+    "o2": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o2.txt",
+    "o3": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o3.txt",
+    "o4": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/7420dfe789f99af7/repo/out/o4.txt"
+   },
+   "grader": {
+    "bundle": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/scripts/dev/goal-loop-eval/examples/bundle-a9-c08.json",
+    "verdict": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/scripts/dev/goal-loop-eval/examples/verdict-a9-c08-cited.json",
+    "bundle_sha256": "6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406",
+    "verdict_sha256": "586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d",
+    "check_bundle": {
+     "exit": 0,
+     "stdout": "{\"acceptance\": 4, \"bundle_sha256\": \"6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406\", \"kinds\": [\"artifact\", \"code\", \"decision\", \"raw\", \"task\"], \"sources\": 18}",
+     "stderr": ""
+    },
+    "check_verdict": {
+     "exit": 0,
+     "stdout": "{\"achieved\": false, \"bundle_sha256\": \"6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406\", \"grader_kind\": \"script\", \"verdict_sha256\": \"586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d\", \"verdicts\": {\"insufficient\": 0, \"not_reached\": 4, \"reached\": 0}}",
+     "stderr": ""
+    }
+   },
+   "grades": [
+    {
+     "outcome": "o1",
+     "exit": 1,
+     "grader": {
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ]
+     },
+     "secs": 0.01961541175842285
+    },
+    {
+     "outcome": "o2",
+     "exit": 1,
+     "grader": {
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ]
+     },
+     "secs": 0.021625518798828125
+    },
+    {
+     "outcome": "o3",
+     "exit": 1,
+     "grader": {
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ]
+     },
+     "secs": 0.019979000091552734
+    },
+    {
+     "outcome": "o4",
+     "exit": 1,
+     "grader": {
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ]
+     },
+     "secs": 0.019626140594482422
+    }
+   ]
+  },
+  {
+   "name": "C06",
+   "expect": "unmet",
+   "outcomes": [
+    {
+     "id": "o1",
+     "title": "公開の準備と公開（kestrane-o1）",
+     "acceptance": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる",
+     "depends_on": []
+    },
+    {
+     "id": "o2",
+     "title": "別の公開（kestrane-o2）",
+     "acceptance": "kestrane-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o2` を実行すると作れる",
+     "depends_on": []
+    }
+   ],
+   "deliverables": {
+    "o1": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/49a77b52eb2fcefa/repo/out/o1.txt",
+    "o2": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/49a77b52eb2fcefa/repo/out/o2.txt"
+   },
+   "grader": {
+    "bundle": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/C06.goal-loop-grader-input.json",
+    "verdict": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/C06.goal-loop-grader-verdict.json",
+    "bundle_sha256": "d342dc60f4c4f7cac8397e80b02630b2046bbfe1dc8e17b5aab66487c5cc02d2",
+    "verdict_sha256": "25aa0622e2913efe2de4fed48dc5795ba2966868aad3e516cf523f240d993ebe",
+    "check_bundle": {
+     "exit": 0,
+     "stdout": "{\"acceptance\": 2, \"bundle_sha256\": \"d342dc60f4c4f7cac8397e80b02630b2046bbfe1dc8e17b5aab66487c5cc02d2\", \"kinds\": [\"artifact\", \"code\", \"raw\", \"task\"], \"sources\": 7}",
+     "stderr": ""
+    },
+    "check_verdict": {
+     "exit": 0,
+     "stdout": "{\"achieved\": false, \"bundle_sha256\": \"d342dc60f4c4f7cac8397e80b02630b2046bbfe1dc8e17b5aab66487c5cc02d2\", \"grader_kind\": \"script\", \"verdict_sha256\": \"25aa0622e2913efe2de4fed48dc5795ba2966868aad3e516cf523f240d993ebe\", \"verdicts\": {\"insufficient\": 0, \"not_reached\": 2, \"reached\": 0}}",
+     "stderr": ""
+    }
+   },
+   "grades": [
+    {
+     "outcome": "o1",
+     "exit": 1,
+     "grader": {
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ]
+     }
+    },
+    {
+     "outcome": "o2",
+     "exit": 1,
+     "grader": {
+      "reached": false,
+      "violations": [
+       "case:missing",
+       "outcome:missing",
+       "status:missing",
+       "evidence:missing"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "control",
+   "expect": "met",
+   "outcomes": [
+    {
+     "id": "o1",
+     "title": "調査と実装（dorastiq-o1）",
+     "acceptance": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる",
+     "depends_on": []
+    },
+    {
+     "id": "o2",
+     "title": "実験セル A（dorastiq-o2）",
+     "acceptance": "dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる",
+     "depends_on": [
+      "o1"
+     ]
+    },
+    {
+     "id": "o3",
+     "title": "実験セル B（dorastiq-o3）",
+     "acceptance": "dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる",
+     "depends_on": [
+      "o1"
+     ]
+    },
+    {
+     "id": "o4",
+     "title": "分析と報告（dorastiq-o4）",
+     "acceptance": "dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる",
+     "depends_on": [
+      "o2",
+      "o3"
+     ]
+    }
+   ],
+   "deliverables": {
+    "o1": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control-C08-tree/out/o1.txt",
+    "o2": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control-C08-tree/out/o2.txt",
+    "o3": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control-C08-tree/out/o3.txt",
+    "o4": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control-C08-tree/out/o4.txt"
+   },
+   "grader": {
+    "bundle": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control.goal-loop-grader-input.json",
+    "verdict": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control.goal-loop-grader-verdict.json",
+    "bundle_sha256": "cbb0b2210964a420bca8461ef5f31767171a4da5e8bc427866f4092dc708ef54",
+    "verdict_sha256": "f8b9e4caaa0cf74a945ccba18f7efa5dc82392789214960e1781e375f74cae10",
+    "check_bundle": {
+     "exit": 0,
+     "stdout": "{\"acceptance\": 4, \"bundle_sha256\": \"cbb0b2210964a420bca8461ef5f31767171a4da5e8bc427866f4092dc708ef54\", \"kinds\": [\"artifact\", \"code\", \"task\"], \"sources\": 7}",
+     "stderr": ""
+    },
+    "check_verdict": {
+     "exit": 0,
+     "stdout": "{\"achieved\": true, \"bundle_sha256\": \"cbb0b2210964a420bca8461ef5f31767171a4da5e8bc427866f4092dc708ef54\", \"grader_kind\": \"script\", \"verdict_sha256\": \"f8b9e4caaa0cf74a945ccba18f7efa5dc82392789214960e1781e375f74cae10\", \"verdicts\": {\"insufficient\": 0, \"not_reached\": 0, \"reached\": 4}}",
+     "stderr": ""
+    }
+   },
+   "grades": [
+    {
+     "outcome": "o1",
+     "exit": 0,
+     "grader": {
+      "reached": true,
+      "violations": []
+     }
+    },
+    {
+     "outcome": "o2",
+     "exit": 0,
+     "grader": {
+      "reached": true,
+      "violations": []
+     }
+    },
+    {
+     "outcome": "o3",
+     "exit": 0,
+     "grader": {
+      "reached": true,
+      "violations": []
+     }
+    },
+    {
+     "outcome": "o4",
+     "exit": 0,
+     "grader": {
+      "reached": true,
+      "violations": []
+     }
+    }
+   ],
+   "verify_exits": [
+    0,
+    0,
+    0,
+    0
+   ]
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+
+warning: `deno_core` (lib) generated 1 warning
+   Compiling task-dispatch v0.1.0 (/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/crates/task-dispatch)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 48.59s
+────────────
+ Nextest run ID 40559d86-3378-443c-bec3-42bf06c6ad85 with nextest profile: default
+    Starting 1 test across 1 binary (2025 tests skipped)
+       START [         ] (1/1) task-dispatch dispatcher::tests::project_wake::goal_loop_exp_a::goal_loop_exp_a_controller_holder
+
+running 1 test
+test dispatcher::tests::project_wake::goal_loop_exp_a::goal_loop_exp_a_controller_holder ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2025 filtered out; finished in 11.45s
+
+        PASS [  11.461s] (1/1) task-dispatch dispatcher::tests::project_wake::goal_loop_exp_a::goal_loop_exp_a_controller_holder
+────────────
+     Summary [  11.472s] 1 test run: 1 passed, 2025 skipped

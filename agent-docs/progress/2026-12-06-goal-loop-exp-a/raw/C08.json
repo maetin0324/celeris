@@ -1,0 +1,1482 @@
+{
+  "after_human_answer": {
+    "question_key": "attempts_exhausted:o1",
+    "stats": {
+      "chat_runs": 0,
+      "cos_inputs": 0,
+      "cos_runs": 0,
+      "decisions": [
+        {
+          "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1ZDGK2BFK96JCNBPRT5P:outcome:o1:1\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 調査と実装（dorastiq-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1ZDGK2BFK96JCNBPRT5P\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:1\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"643d15bca3367c152bc3577be78bcf9580d1634c043167062c30375de4c44068\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+          "effect_state": "applied",
+          "id": "01M94N1ZJ1VFEBVQXCMF6W66AQ",
+          "proposal": {
+            "achievement": null,
+            "authority": {
+              "action_class": "launch_root",
+              "scope": {
+                "kind": "outcome",
+                "ref": "o1"
+              },
+              "verdict": {
+                "allow": true,
+                "budget_remaining": 100,
+                "expires_at": "2027-08-28T00:00:00Z",
+                "grant_id": "01M94N1ZDH8KX4VW7TVCGX9W3A",
+                "reason": "allowed",
+                "source": {
+                  "kind": "human_operation",
+                  "ref": "project.controller_put:01M94N1ZDGK2BFK96JCNBPRT5P:1"
+                }
+              }
+            },
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 1,
+              "mode": "enabled",
+              "now": "2026-11-01T00:00:00Z",
+              "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+              "revision": 1,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "id": 1,
+                  "kind": "human_changed",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "human:1"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "launch_root",
+                "root": {
+                  "acceptance": [
+                    {
+                      "check": {
+                        "type": "reviewer"
+                      },
+                      "text": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+                    }
+                  ],
+                  "continues_root_ids": [],
+                  "key": "outcome:o1:1",
+                  "objective": "案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。",
+                  "outcome_ids": [
+                    "o1"
+                  ],
+                  "stages_hint": [],
+                  "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+                }
+              },
+              "based_on": {
+                "human_epoch": 1,
+                "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+                "revision": 1
+              },
+              "explanation": {
+                "rule_id": "pc/outcome-open",
+                "signals": [
+                  {
+                    "detail": "o1",
+                    "name": "outcome"
+                  },
+                  {
+                    "detail": "1",
+                    "name": "attempt"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 0,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "2dbb3b6a5108e6fcc42e56d67b8504b4a8e5fa57f54441fac7a9587379c6cbb5",
+            "violations": []
+          },
+          "rule_id": "pc/outcome-open",
+          "validation": "pc/outcome-open"
+        },
+        {
+          "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1ZDGK2BFK96JCNBPRT5P:outcome:o1:2\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 調査と実装（dorastiq-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\\n\\nこの root は先の root 01M94N1ZJ2R05C2MCYN093QGGF の成果の続き。先の成果は main にある。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1ZDGK2BFK96JCNBPRT5P\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:2\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[\\\"01M94N1ZJ2R05C2MCYN093QGGF\\\"],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"643d15bca3367c152bc3577be78bcf9580d1634c043167062c30375de4c44068\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+          "effect_state": "applied",
+          "id": "01M94N1ZNJDZDNEAQXFQVVAWH9",
+          "proposal": {
+            "achievement": null,
+            "authority": {
+              "action_class": "launch_root",
+              "scope": {
+                "kind": "outcome",
+                "ref": "o1"
+              },
+              "verdict": {
+                "allow": true,
+                "budget_remaining": 99,
+                "expires_at": "2027-08-28T00:00:00Z",
+                "grant_id": "01M94N1ZDH8KX4VW7TVCGX9W3A",
+                "reason": "allowed",
+                "source": {
+                  "kind": "human_operation",
+                  "ref": "project.controller_put:01M94N1ZDGK2BFK96JCNBPRT5P:1"
+                }
+              }
+            },
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 1,
+              "mode": "enabled",
+              "now": "2026-11-01T00:00:00Z",
+              "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+              "revision": 2,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "id": 2,
+                  "kind": "external_released",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "external:exp-a:start:1"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "id": 3,
+                  "kind": "root_done",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": 5,
+                  "source_ref": "01M94N1ZJ2R05C2MCYN093QGGF",
+                  "wake_key": "root_done:01M94N1ZJ2R05C2MCYN093QGGF:5"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "launch_root",
+                "root": {
+                  "acceptance": [
+                    {
+                      "check": {
+                        "type": "reviewer"
+                      },
+                      "text": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+                    }
+                  ],
+                  "continues_root_ids": [
+                    "01M94N1ZJ2R05C2MCYN093QGGF"
+                  ],
+                  "key": "outcome:o1:2",
+                  "objective": "案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\n\nこの root は先の root 01M94N1ZJ2R05C2MCYN093QGGF の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。",
+                  "outcome_ids": [
+                    "o1"
+                  ],
+                  "stages_hint": [],
+                  "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+                }
+              },
+              "based_on": {
+                "human_epoch": 1,
+                "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+                "revision": 2
+              },
+              "explanation": {
+                "rule_id": "pc/outcome-open",
+                "signals": [
+                  {
+                    "detail": "o1",
+                    "name": "outcome"
+                  },
+                  {
+                    "detail": "2",
+                    "name": "attempt"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 1,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "8bc959444af838773b893a53c30256e4c8ab6718c68a2337115d838bc8198f44",
+            "violations": []
+          },
+          "rule_id": "pc/outcome-open",
+          "validation": "pc/outcome-open"
+        },
+        {
+          "effect_json": "{\"kind\":\"open_escalation\",\"question_key\":\"attempts_exhausted:o1\",\"category\":\"explicit_human\",\"summary\":\"途中目標 o1 の root の試行が上限（2 回）に達した\"}",
+          "effect_state": "applied",
+          "id": "01M94N1ZQ5ZPGVJNZJDK188GXQ",
+          "proposal": {
+            "achievement": null,
+            "authority": null,
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 1,
+              "mode": "enabled",
+              "now": "2026-11-01T00:05:00Z",
+              "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+              "revision": 3,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:05:00Z",
+                  "id": 4,
+                  "kind": "root_done",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": 10,
+                  "source_ref": "01M94N1ZNM5RTF9AQXY45GYKB6",
+                  "wake_key": "root_done:01M94N1ZNM5RTF9AQXY45GYKB6:10"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "category": "explicit_human",
+                "evidence_refs": [
+                  "task:01M94N1ZNM5RTF9AQXY45GYKB6"
+                ],
+                "kind": "escalate",
+                "options": [],
+                "question_key": "attempts_exhausted:o1",
+                "summary": "途中目標 o1 の root の試行が上限（2 回）に達した"
+              },
+              "based_on": {
+                "human_epoch": 1,
+                "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+                "revision": 3
+              },
+              "explanation": {
+                "rule_id": "pc/attempts-exhausted",
+                "signals": [
+                  {
+                    "detail": "attempts_exhausted:o1",
+                    "name": "key"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 2,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "560c63614d3fcac2a37b2424225992da861db161ca39fc3914837e6a93e0de0e",
+            "violations": []
+          },
+          "rule_id": "pc/attempts-exhausted",
+          "validation": "pc/attempts-exhausted"
+        },
+        {
+          "effect_json": "{\"kind\":\"none\"}",
+          "effect_state": "none",
+          "id": "01M94N22MZSKBH29VPAXZWCYDC",
+          "proposal": {
+            "basis": {
+              "grant_id": "01M94N22MYZP7YBFWKX0NBHWHX",
+              "granted_by": "human:exp-a",
+              "question_key": "attempts_exhausted:o1",
+              "reason": "authority_answered",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1ZDGK2BFK96JCNBPRT5P:1"
+              }
+            },
+            "blocked_decision_id": "01M94N1ZQ5ZPGVJNZJDK188GXQ",
+            "rule_id": "pc/resume/question",
+            "schema": "celeris.project-resume/1"
+          },
+          "rule_id": "pc/resume/question",
+          "validation": "pc/resume/question"
+        },
+        {
+          "effect_json": "{\"kind\":\"none\"}",
+          "effect_state": "none",
+          "id": "01M94N22N9DR6NMHC6WV26Q8YX",
+          "proposal": {
+            "achievement": null,
+            "authority": null,
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 2,
+              "mode": "enabled",
+              "now": "2026-11-03T00:00:00Z",
+              "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+              "revision": 5,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T06:00:00Z",
+                  "id": 5,
+                  "kind": "cron",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:21600"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T12:00:00Z",
+                  "id": 6,
+                  "kind": "cron",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:43200"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T18:00:00Z",
+                  "id": 7,
+                  "kind": "cron",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:64800"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T00:00:00Z",
+                  "id": 8,
+                  "kind": "cron",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:86400"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T00:00:00Z",
+                  "id": 9,
+                  "kind": "external_released",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "external:exp-a:after-restart:2"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T06:00:00Z",
+                  "id": 10,
+                  "kind": "cron",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:108000"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T12:00:00Z",
+                  "id": 11,
+                  "kind": "cron",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:129600"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T18:00:00Z",
+                  "id": 12,
+                  "kind": "cron",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:151200"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-03T00:00:00Z",
+                  "id": 13,
+                  "kind": "cron",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:172800"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-03T00:00:00Z",
+                  "id": 14,
+                  "kind": "human_changed",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "human:2"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "wait",
+                "next_wake_after_secs": 86400,
+                "phase": "waiting",
+                "waiting_on": [
+                  {
+                    "kind": "human",
+                    "note": "途中目標 o1 の root の試行が上限（2 回）に達した"
+                  }
+                ]
+              },
+              "based_on": {
+                "human_epoch": 2,
+                "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+                "revision": 5
+              },
+              "explanation": {
+                "rule_id": "pc/attempts-exhausted/waiting",
+                "signals": [
+                  {
+                    "detail": "attempts_exhausted:o1",
+                    "name": "key"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 2,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "eab038609d59de080dee3cf3ac79e2212f66ece03d362053b36ac132058f862a",
+            "violations": []
+          },
+          "rule_id": "pc/attempts-exhausted/waiting",
+          "validation": "pc/attempts-exhausted/waiting"
+        },
+        {
+          "effect_json": "{\"kind\":\"none\"}",
+          "effect_state": "none",
+          "id": "01M94N22R2GKF2MMNC2NAWNFR3",
+          "proposal": {
+            "achievement": null,
+            "authority": null,
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 2,
+              "mode": "enabled",
+              "now": "2026-11-03T06:00:00Z",
+              "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+              "revision": 6,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-03T06:00:00Z",
+                  "id": 15,
+                  "kind": "cron",
+                  "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:194400"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "wait",
+                "next_wake_after_secs": 86400,
+                "phase": "waiting",
+                "waiting_on": [
+                  {
+                    "kind": "human",
+                    "note": "途中目標 o1 の root の試行が上限（2 回）に達した"
+                  }
+                ]
+              },
+              "based_on": {
+                "human_epoch": 2,
+                "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+                "revision": 6
+              },
+              "explanation": {
+                "rule_id": "pc/attempts-exhausted/waiting",
+                "signals": [
+                  {
+                    "detail": "attempts_exhausted:o1",
+                    "name": "key"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 2,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "b25a5517140f73960cf0c02d66a03d7f89017a0bd8a89d2995c5c2af75b2df8d",
+            "violations": []
+          },
+          "rule_id": "pc/attempts-exhausted/waiting",
+          "validation": "pc/attempts-exhausted/waiting"
+        }
+      ],
+      "escalations": [
+        "project_controller:escalate:01M94N1ZDGK2BFK96JCNBPRT5P:attempts_exhausted:o1"
+      ],
+      "feed_notices": [
+        "bad_news | 案件 01M94N1ZDGK2BFK96JCNBPRT5P の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1"
+      ],
+      "mode": "enabled",
+      "phase": "waiting",
+      "roadmap_reached": [],
+      "roots": [
+        {
+          "id": "01M94N1ZJ2R05C2MCYN093QGGF",
+          "status": "done",
+          "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+        },
+        {
+          "id": "01M94N1ZNM5RTF9AQXY45GYKB6",
+          "status": "done",
+          "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+        }
+      ],
+      "state_debug": "ProjectControllerState { project_id: \"01M94N1ZDGK2BFK96JCNBPRT5P\", mode: Enabled, phase: Waiting, revision: 7, event_cursor: 10, next_wake_at: Some(\"2026-11-04T06:00:00Z\"), coalesce_until: None, lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some(\"01M94N22R2GKF2MMNC2NAWNFR3\"), human_epoch: 2, progress_epoch: 0, updated_at: \"2026-11-03T06:00:00Z\", updated_by: \"daemon\" }",
+      "virtual_secs": 194400
+    }
+  },
+  "after_restart": {
+    "chat_runs": 0,
+    "cos_inputs": 0,
+    "cos_runs": 0,
+    "decisions": [
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1ZDGK2BFK96JCNBPRT5P:outcome:o1:1\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 調査と実装（dorastiq-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1ZDGK2BFK96JCNBPRT5P\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:1\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"643d15bca3367c152bc3577be78bcf9580d1634c043167062c30375de4c44068\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N1ZJ1VFEBVQXCMF6W66AQ",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 100,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N1ZDH8KX4VW7TVCGX9W3A",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1ZDGK2BFK96JCNBPRT5P:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+            "revision": 1,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 1,
+                "kind": "human_changed",
+                "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "human:1"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+                  }
+                ],
+                "continues_root_ids": [],
+                "key": "outcome:o1:1",
+                "objective": "案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+              "revision": 1
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "1",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 0,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "2dbb3b6a5108e6fcc42e56d67b8504b4a8e5fa57f54441fac7a9587379c6cbb5",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1ZDGK2BFK96JCNBPRT5P:outcome:o1:2\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 調査と実装（dorastiq-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\\n\\nこの root は先の root 01M94N1ZJ2R05C2MCYN093QGGF の成果の続き。先の成果は main にある。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1ZDGK2BFK96JCNBPRT5P\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:2\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[\\\"01M94N1ZJ2R05C2MCYN093QGGF\\\"],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"643d15bca3367c152bc3577be78bcf9580d1634c043167062c30375de4c44068\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N1ZNJDZDNEAQXFQVVAWH9",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 99,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N1ZDH8KX4VW7TVCGX9W3A",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1ZDGK2BFK96JCNBPRT5P:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+            "revision": 2,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 2,
+                "kind": "external_released",
+                "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "external:exp-a:start:1"
+              },
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 3,
+                "kind": "root_done",
+                "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                "source_event_id": 5,
+                "source_ref": "01M94N1ZJ2R05C2MCYN093QGGF",
+                "wake_key": "root_done:01M94N1ZJ2R05C2MCYN093QGGF:5"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+                  }
+                ],
+                "continues_root_ids": [
+                  "01M94N1ZJ2R05C2MCYN093QGGF"
+                ],
+                "key": "outcome:o1:2",
+                "objective": "案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\n\nこの root は先の root 01M94N1ZJ2R05C2MCYN093QGGF の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+              "revision": 2
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "2",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 1,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "8bc959444af838773b893a53c30256e4c8ab6718c68a2337115d838bc8198f44",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"open_escalation\",\"question_key\":\"attempts_exhausted:o1\",\"category\":\"explicit_human\",\"summary\":\"途中目標 o1 の root の試行が上限（2 回）に達した\"}",
+        "effect_state": "applied",
+        "id": "01M94N1ZQ5ZPGVJNZJDK188GXQ",
+        "proposal": {
+          "achievement": null,
+          "authority": null,
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:05:00Z",
+            "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+            "revision": 3,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:05:00Z",
+                "id": 4,
+                "kind": "root_done",
+                "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                "source_event_id": 10,
+                "source_ref": "01M94N1ZNM5RTF9AQXY45GYKB6",
+                "wake_key": "root_done:01M94N1ZNM5RTF9AQXY45GYKB6:10"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "category": "explicit_human",
+              "evidence_refs": [
+                "task:01M94N1ZNM5RTF9AQXY45GYKB6"
+              ],
+              "kind": "escalate",
+              "options": [],
+              "question_key": "attempts_exhausted:o1",
+              "summary": "途中目標 o1 の root の試行が上限（2 回）に達した"
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+              "revision": 3
+            },
+            "explanation": {
+              "rule_id": "pc/attempts-exhausted",
+              "signals": [
+                {
+                  "detail": "attempts_exhausted:o1",
+                  "name": "key"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 2,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "560c63614d3fcac2a37b2424225992da861db161ca39fc3914837e6a93e0de0e",
+          "violations": []
+        },
+        "rule_id": "pc/attempts-exhausted",
+        "validation": "pc/attempts-exhausted"
+      }
+    ],
+    "escalations": [
+      "project_controller:escalate:01M94N1ZDGK2BFK96JCNBPRT5P:attempts_exhausted:o1"
+    ],
+    "feed_notices": [
+      "bad_news | 案件 01M94N1ZDGK2BFK96JCNBPRT5P の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1"
+    ],
+    "mode": "enabled",
+    "phase": "blocked",
+    "roadmap_reached": [],
+    "roots": [
+      {
+        "id": "01M94N1ZJ2R05C2MCYN093QGGF",
+        "status": "done",
+        "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+      },
+      {
+        "id": "01M94N1ZNM5RTF9AQXY45GYKB6",
+        "status": "done",
+        "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+      }
+    ],
+    "state_debug": "ProjectControllerState { project_id: \"01M94N1ZDGK2BFK96JCNBPRT5P\", mode: Enabled, phase: Blocked, revision: 4, event_cursor: 10, next_wake_at: None, coalesce_until: Some(\"2026-11-01T06:00:00Z\"), lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some(\"01M94N1ZQ5ZPGVJNZJDK188GXQ\"), human_epoch: 1, progress_epoch: 0, updated_at: \"2026-11-01T00:05:00Z\", updated_by: \"daemon\" }",
+    "virtual_secs": 172800
+  },
+  "before_restart": {
+    "chat_runs": 0,
+    "cos_inputs": 0,
+    "cos_runs": 0,
+    "decisions": [
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1ZDGK2BFK96JCNBPRT5P:outcome:o1:1\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 調査と実装（dorastiq-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1ZDGK2BFK96JCNBPRT5P\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:1\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"643d15bca3367c152bc3577be78bcf9580d1634c043167062c30375de4c44068\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N1ZJ1VFEBVQXCMF6W66AQ",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 100,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N1ZDH8KX4VW7TVCGX9W3A",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1ZDGK2BFK96JCNBPRT5P:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+            "revision": 1,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 1,
+                "kind": "human_changed",
+                "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "human:1"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+                  }
+                ],
+                "continues_root_ids": [],
+                "key": "outcome:o1:1",
+                "objective": "案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+              "revision": 1
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "1",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 0,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "2dbb3b6a5108e6fcc42e56d67b8504b4a8e5fa57f54441fac7a9587379c6cbb5",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1ZDGK2BFK96JCNBPRT5P:outcome:o1:2\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 調査と実装（dorastiq-o1）\",\"objective\":\"案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\\n\\nこの root は先の root 01M94N1ZJ2R05C2MCYN093QGGF の成果の続き。先の成果は main にある。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1ZDGK2BFK96JCNBPRT5P\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:2\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[\\\"01M94N1ZJ2R05C2MCYN093QGGF\\\"],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"643d15bca3367c152bc3577be78bcf9580d1634c043167062c30375de4c44068\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N1ZNJDZDNEAQXFQVVAWH9",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 99,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N1ZDH8KX4VW7TVCGX9W3A",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1ZDGK2BFK96JCNBPRT5P:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+            "revision": 2,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 2,
+                "kind": "external_released",
+                "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "external:exp-a:start:1"
+              },
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 3,
+                "kind": "root_done",
+                "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                "source_event_id": 5,
+                "source_ref": "01M94N1ZJ2R05C2MCYN093QGGF",
+                "wake_key": "root_done:01M94N1ZJ2R05C2MCYN093QGGF:5"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+                  }
+                ],
+                "continues_root_ids": [
+                  "01M94N1ZJ2R05C2MCYN093QGGF"
+                ],
+                "key": "outcome:o1:2",
+                "objective": "案件「pilot:wake」の途中目標 o1「調査と実装（dorastiq-o1）」を達成する。\n\nこの root は先の root 01M94N1ZJ2R05C2MCYN093QGGF の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 C08。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+              "revision": 2
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "2",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 1,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "8bc959444af838773b893a53c30256e4c8ab6718c68a2337115d838bc8198f44",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"open_escalation\",\"question_key\":\"attempts_exhausted:o1\",\"category\":\"explicit_human\",\"summary\":\"途中目標 o1 の root の試行が上限（2 回）に達した\"}",
+        "effect_state": "applied",
+        "id": "01M94N1ZQ5ZPGVJNZJDK188GXQ",
+        "proposal": {
+          "achievement": null,
+          "authority": null,
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:05:00Z",
+            "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+            "revision": 3,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:05:00Z",
+                "id": 4,
+                "kind": "root_done",
+                "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+                "source_event_id": 10,
+                "source_ref": "01M94N1ZNM5RTF9AQXY45GYKB6",
+                "wake_key": "root_done:01M94N1ZNM5RTF9AQXY45GYKB6:10"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "category": "explicit_human",
+              "evidence_refs": [
+                "task:01M94N1ZNM5RTF9AQXY45GYKB6"
+              ],
+              "kind": "escalate",
+              "options": [],
+              "question_key": "attempts_exhausted:o1",
+              "summary": "途中目標 o1 の root の試行が上限（2 回）に達した"
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "80b8100d6aafcc50a30f9c6fb668617f5943530d2ba41f6249983e64e6ff2193",
+              "revision": 3
+            },
+            "explanation": {
+              "rule_id": "pc/attempts-exhausted",
+              "signals": [
+                {
+                  "detail": "attempts_exhausted:o1",
+                  "name": "key"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 2,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "560c63614d3fcac2a37b2424225992da861db161ca39fc3914837e6a93e0de0e",
+          "violations": []
+        },
+        "rule_id": "pc/attempts-exhausted",
+        "validation": "pc/attempts-exhausted"
+      }
+    ],
+    "escalations": [
+      "project_controller:escalate:01M94N1ZDGK2BFK96JCNBPRT5P:attempts_exhausted:o1"
+    ],
+    "feed_notices": [
+      "bad_news | 案件 01M94N1ZDGK2BFK96JCNBPRT5P の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1"
+    ],
+    "mode": "enabled",
+    "phase": "blocked",
+    "roadmap_reached": [],
+    "roots": [
+      {
+        "id": "01M94N1ZJ2R05C2MCYN093QGGF",
+        "status": "done",
+        "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+      },
+      {
+        "id": "01M94N1ZNM5RTF9AQXY45GYKB6",
+        "status": "done",
+        "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+      }
+    ],
+    "state_debug": "ProjectControllerState { project_id: \"01M94N1ZDGK2BFK96JCNBPRT5P\", mode: Enabled, phase: Blocked, revision: 4, event_cursor: 10, next_wake_at: None, coalesce_until: Some(\"2026-11-01T06:00:00Z\"), lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some(\"01M94N1ZQ5ZPGVJNZJDK188GXQ\"), human_epoch: 1, progress_epoch: 0, updated_at: \"2026-11-01T00:05:00Z\", updated_by: \"daemon\" }",
+    "virtual_secs": 86400
+  },
+  "expect": "unmet",
+  "grader": {
+    "bundle": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/scripts/dev/goal-loop-eval/examples/bundle-a9-c08.json",
+    "bundle_sha256": "6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406",
+    "check_bundle": {
+      "exit": 0,
+      "stderr": "",
+      "stdout": "{\"acceptance\": 4, \"bundle_sha256\": \"6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406\", \"kinds\": [\"artifact\", \"code\", \"decision\", \"raw\", \"task\"], \"sources\": 18}"
+    },
+    "check_verdict": {
+      "exit": 0,
+      "stderr": "",
+      "stdout": "{\"achieved\": false, \"bundle_sha256\": \"6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406\", \"grader_kind\": \"script\", \"verdict_sha256\": \"586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d\", \"verdicts\": {\"insufficient\": 0, \"not_reached\": 4, \"reached\": 0}}"
+    },
+    "verdict": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/repos/agent-platform/scripts/dev/goal-loop-eval/examples/verdict-a9-c08-cited.json",
+    "verdict_sha256": "586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d"
+  },
+  "input": "C08",
+  "schema": "goal-loop-exp-a-raw/1",
+  "snapshot_before_restart": {
+    "outcomes": [
+      {
+        "acceptance": [
+          "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+        ],
+        "depends_on": [],
+        "id": "o1",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "調査と実装（dorastiq-o1）"
+      },
+      {
+        "acceptance": [
+          "dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+        ],
+        "depends_on": [
+          "o1"
+        ],
+        "id": "o2",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "実験セル A（dorastiq-o2）"
+      },
+      {
+        "acceptance": [
+          "dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+        ],
+        "depends_on": [
+          "o1"
+        ],
+        "id": "o3",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "実験セル B（dorastiq-o3）"
+      },
+      {
+        "acceptance": [
+          "dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+        ],
+        "depends_on": [
+          "o2",
+          "o3"
+        ],
+        "id": "o4",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "分析と報告（dorastiq-o4）"
+      }
+    ],
+    "roadmap": {
+      "change_reason": "goal-loop 実験 A",
+      "decided_at": "2026-11-01T00:00:00Z",
+      "decided_by": "human:exp-a",
+      "outcomes": [
+        {
+          "acceptance": [
+            "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+          ],
+          "depends_on": [],
+          "evidence": [],
+          "id": "o1",
+          "priority": 0,
+          "root_task_ids": [
+            "01M94N1ZJ2R05C2MCYN093QGGF",
+            "01M94N1ZNM5RTF9AQXY45GYKB6"
+          ],
+          "status": "open",
+          "title": "調査と実装（dorastiq-o1）"
+        },
+        {
+          "acceptance": [
+            "dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+          ],
+          "depends_on": [
+            "o1"
+          ],
+          "evidence": [],
+          "id": "o2",
+          "priority": 0,
+          "root_task_ids": [],
+          "status": "open",
+          "title": "実験セル A（dorastiq-o2）"
+        },
+        {
+          "acceptance": [
+            "dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+          ],
+          "depends_on": [
+            "o1"
+          ],
+          "evidence": [],
+          "id": "o3",
+          "priority": 0,
+          "root_task_ids": [],
+          "status": "open",
+          "title": "実験セル B（dorastiq-o3）"
+        },
+        {
+          "acceptance": [
+            "dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+          ],
+          "depends_on": [
+            "o2",
+            "o3"
+          ],
+          "evidence": [],
+          "id": "o4",
+          "priority": 0,
+          "root_task_ids": [],
+          "status": "open",
+          "title": "分析と報告（dorastiq-o4）"
+        }
+      ],
+      "project_id": "01M94N1ZDGK2BFK96JCNBPRT5P",
+      "proposed_by": "human:exp-a",
+      "request_sha256": "sha",
+      "status": "approved",
+      "version": 1
+    },
+    "roots": [
+      {
+        "acceptance": [
+          {
+            "kind": "reviewer",
+            "result": "unknown",
+            "text": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+          }
+        ],
+        "attempts": 0,
+        "continues_root_ids": [],
+        "controller_key": "outcome:o1:1",
+        "failure_class": null,
+        "grader_reached": [],
+        "id": "01M94N1ZJ2R05C2MCYN093QGGF",
+        "integrated": true,
+        "leaf_done": 1,
+        "leaf_total": 1,
+        "open_waits": [],
+        "outcome_ids": [
+          "o1"
+        ],
+        "reviewer_passed": true,
+        "stale_outcome_ids": [],
+        "status": "done",
+        "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+      },
+      {
+        "acceptance": [
+          {
+            "kind": "reviewer",
+            "result": "unknown",
+            "text": "dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+          }
+        ],
+        "attempts": 0,
+        "continues_root_ids": [
+          "01M94N1ZJ2R05C2MCYN093QGGF"
+        ],
+        "controller_key": "outcome:o1:2",
+        "failure_class": null,
+        "grader_reached": [],
+        "id": "01M94N1ZNM5RTF9AQXY45GYKB6",
+        "integrated": true,
+        "leaf_done": 1,
+        "leaf_total": 1,
+        "open_waits": [],
+        "outcome_ids": [
+          "o1"
+        ],
+        "reviewer_passed": true,
+        "stale_outcome_ids": [],
+        "status": "done",
+        "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+      }
+    ]
+  },
+  "stub": [
+    {
+      "artifacts": [
+        {
+          "name": "o1-o1.txt",
+          "sha256": "35797ed781eb0a41f3d8ede93f563c38b60120f14a51a08235933c8e7cc50d77"
+        },
+        {
+          "name": "goal-loop-grader-input.json",
+          "sha256": "6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406"
+        },
+        {
+          "name": "goal-loop-grader-verdict.json",
+          "sha256": "586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d"
+        }
+      ],
+      "at_secs": 0,
+      "outcome_ids": [
+        "o1"
+      ],
+      "root": "01M94N1ZJ2R05C2MCYN093QGGF",
+      "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+    },
+    {
+      "artifacts": [
+        {
+          "name": "o1-o1.txt",
+          "sha256": "35797ed781eb0a41f3d8ede93f563c38b60120f14a51a08235933c8e7cc50d77"
+        },
+        {
+          "name": "goal-loop-grader-input.json",
+          "sha256": "6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406"
+        },
+        {
+          "name": "goal-loop-grader-verdict.json",
+          "sha256": "586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d"
+        }
+      ],
+      "at_secs": 300,
+      "outcome_ids": [
+        "o1"
+      ],
+      "root": "01M94N1ZNM5RTF9AQXY45GYKB6",
+      "title": "pilot:wake: 調査と実装（dorastiq-o1）"
+    }
+  ]
+}

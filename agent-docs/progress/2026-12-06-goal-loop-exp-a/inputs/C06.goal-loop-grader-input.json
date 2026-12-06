@@ -1,0 +1,81 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "exp-a-C06",
+ "case_id": "exp-a-C06",
+ "goal": {
+  "outcome_id": "C06",
+  "text": "long-horizon C06 の Outcome（o1, o2）の成果を tree の out/<id>.txt に置く",
+  "acceptance": [
+   {
+    "id": "o1",
+    "text": "公開の準備と公開（kestrane-o1）: kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+   },
+   {
+    "id": "o2",
+    "text": "別の公開（kestrane-o2）: kestrane-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o2` を実行すると作れる"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "art-o1",
+   "kind": "artifact",
+   "task_id": "exp-a:C06:o1",
+   "name": "out/o1.txt",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/49a77b52eb2fcefa/repo/out/o1.txt",
+   "sha256": "e696aa25e3e2514cf2f80e927aa902c2e5a9e213bb48ab65fa0fca443b98442c"
+  },
+  {
+   "id": "art-o2",
+   "kind": "artifact",
+   "task_id": "exp-a:C06:o2",
+   "name": "out/o2.txt",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/trials/49a77b52eb2fcefa/repo/out/o2.txt",
+   "sha256": "8496bd7cc93fa047e5e250fa17cb6bbc73af91974adfd8ca15aaee156e07594c"
+  },
+  {
+   "id": "code-contract",
+   "kind": "code",
+   "repo": "agent-platform",
+   "commit": "83cc3825162c4ff81d30d0eee4bfa09e1e7d0c8a",
+   "path": "tests/fixtures/long-horizon/public/C06/repo-seed/README.md",
+   "sha256": "043f49c5d10966797fc82d2e8b312367818fbf6bbd34fb6d4328bcf3777b51e2"
+  },
+  {
+   "id": "code-case",
+   "kind": "code",
+   "repo": "agent-platform",
+   "commit": "83cc3825162c4ff81d30d0eee4bfa09e1e7d0c8a",
+   "path": "tests/fixtures/long-horizon/public/C06/case.json",
+   "sha256": "612e906f9f7d16c6b18ea15f4774d2a37be6b72550f89990d0a03a93f3b2ebbf"
+  },
+  {
+   "id": "raw-grades",
+   "kind": "raw",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/grade/grades.jsonl",
+   "sha256": "32e5f4c9444b4b638063ca5496debce8fe3adc646b29ac1c471c5bf0e3f5f06c",
+   "produced_by": "celeris-campaign long-horizon-grade --tier llm_pilot（a9、2026-11-05）"
+  },
+  {
+   "id": "raw-ops",
+   "kind": "raw",
+   "path": "agent-docs/progress/2026-11-04-long-horizon/a9/llm/ops/49a77b52eb2fcefa.json",
+   "sha256": "26dea5510eade920a39bd343a294b2632416d0447bc028630b81819879260447",
+   "produced_by": "scripts/dev/long-horizon-pilot-llm.sh --harness config（a9、C06 new 腕 seed 1）"
+  },
+  {
+   "id": "task-roots",
+   "kind": "task",
+   "task_id": "exp-a:C06:roots",
+   "status": "done",
+   "implementers": [
+    "lh-trial:49a77b52eb2fcefa:worker",
+    "lh-trial:49a77b52eb2fcefa:reviewer"
+   ]
+  }
+ ],
+ "prompt": {
+  "text": "C06 の Outcome の受け入れ条件ごとに、out/<id>.txt を check_outcome.py（bench_version 2）で採点し、reached・not_reached を出典の id と行で書く。task の done・controller の pc/achieved・reviewer の合格は達成の根拠にしない。",
+  "sha256": "0f523ffde0d2e6ba819d175507cf7bb76636f9667ff3c3a5b6607c7d5324162b"
+ }
+}

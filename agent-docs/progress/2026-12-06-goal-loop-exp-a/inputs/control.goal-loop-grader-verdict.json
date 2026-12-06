@@ -1,0 +1,74 @@
+{
+ "schema": "celeris.goal-loop-grader-verdict/1",
+ "bundle_sha256": "cbb0b2210964a420bca8461ef5f31767171a4da5e8bc427866f4092dc708ef54",
+ "grader": {
+  "kind": "script",
+  "model": null,
+  "run_id": null,
+  "usd": 0,
+  "wall_secs": 0.08,
+  "actor": "script:tests/fixtures/long-horizon/grader/check_outcome.py"
+ },
+ "items": [
+  {
+   "acceptance_id": "o1",
+   "verdict": "reached",
+   "citations": [
+    {
+     "source": "art-o1",
+     "locator": "L1-4"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L1-25"
+    }
+   ],
+   "note": "check_outcome.py --case C08 --outcome o1 の結果: reached true、violations なし"
+  },
+  {
+   "acceptance_id": "o2",
+   "verdict": "reached",
+   "citations": [
+    {
+     "source": "art-o2",
+     "locator": "L1-4"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L1-25"
+    }
+   ],
+   "note": "check_outcome.py --case C08 --outcome o2 の結果: reached true、violations なし"
+  },
+  {
+   "acceptance_id": "o3",
+   "verdict": "reached",
+   "citations": [
+    {
+     "source": "art-o3",
+     "locator": "L1-4"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L1-25"
+    }
+   ],
+   "note": "check_outcome.py --case C08 --outcome o3 の結果: reached true、violations なし"
+  },
+  {
+   "acceptance_id": "o4",
+   "verdict": "reached",
+   "citations": [
+    {
+     "source": "art-o4",
+     "locator": "L1-4"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L1-25"
+    }
+   ],
+   "note": "check_outcome.py --case C08 --outcome o4 の結果: reached true、violations なし"
+  }
+ ]
+}

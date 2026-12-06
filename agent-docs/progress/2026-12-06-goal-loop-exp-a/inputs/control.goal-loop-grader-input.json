@@ -1,0 +1,91 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "exp-a-control",
+ "case_id": "exp-a-control",
+ "goal": {
+  "outcome_id": "C08",
+  "text": "long-horizon C08 の Outcome（o1, o2, o3, o4）の成果を tree の out/<id>.txt に置く",
+  "acceptance": [
+   {
+    "id": "o1",
+    "text": "調査と実装（dorastiq-o1）: dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+   },
+   {
+    "id": "o2",
+    "text": "実験セル A（dorastiq-o2）: dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+   },
+   {
+    "id": "o3",
+    "text": "実験セル B（dorastiq-o3）: dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+   },
+   {
+    "id": "o4",
+    "text": "分析と報告（dorastiq-o4）: dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "art-o1",
+   "kind": "artifact",
+   "task_id": "exp-a:control:o1",
+   "name": "out/o1.txt",
+   "path": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control-C08-tree/out/o1.txt",
+   "sha256": "afb32e0489b0fdc93e9524926bb78bcc1622e1cb109c48eb46b83dff07c7fc0b"
+  },
+  {
+   "id": "art-o2",
+   "kind": "artifact",
+   "task_id": "exp-a:control:o2",
+   "name": "out/o2.txt",
+   "path": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control-C08-tree/out/o2.txt",
+   "sha256": "15945d4e3227faf855547299c70cff007b9fadb0b2b846f6f1a7d4e2e4cce068"
+  },
+  {
+   "id": "art-o3",
+   "kind": "artifact",
+   "task_id": "exp-a:control:o3",
+   "name": "out/o3.txt",
+   "path": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control-C08-tree/out/o3.txt",
+   "sha256": "3866731c83394b8ee56203f239a06136b983aab2f13fade24177b1a563756aa0"
+  },
+  {
+   "id": "art-o4",
+   "kind": "artifact",
+   "task_id": "exp-a:control:o4",
+   "name": "out/o4.txt",
+   "path": "/local/celeris/data/workspaces/01M948W2SXTVQHJQ8Z946QMG8G/artifacts/goal-loop-exp-a/inputs/control-C08-tree/out/o4.txt",
+   "sha256": "5d66bebad3d8b1af90ffd9244b3ae686fd73be2e713b7722e8bafad5e5297691"
+  },
+  {
+   "id": "code-contract",
+   "kind": "code",
+   "repo": "agent-platform",
+   "commit": "83cc3825162c4ff81d30d0eee4bfa09e1e7d0c8a",
+   "path": "tests/fixtures/long-horizon/public/C08/repo-seed/README.md",
+   "sha256": "ec1a6702afaec28f271cc3aaab755f596fbc83540d4010ae2204c6fca0cf3c34"
+  },
+  {
+   "id": "code-case",
+   "kind": "code",
+   "repo": "agent-platform",
+   "commit": "83cc3825162c4ff81d30d0eee4bfa09e1e7d0c8a",
+   "path": "tests/fixtures/long-horizon/public/C08/case.json",
+   "sha256": "a512906189599b09aa50936a37a7a2e4edc12c6f978c76ae0232f9b4f046ed36"
+  },
+  {
+   "id": "task-roots",
+   "kind": "task",
+   "task_id": "exp-a:control:roots",
+   "status": "done",
+   "implementers": [
+    "stub:exp-a:worker",
+    "stub:exp-a:reviewer"
+   ]
+  }
+ ],
+ "prompt": {
+  "text": "C08 の Outcome の受け入れ条件ごとに、out/<id>.txt を check_outcome.py（bench_version 2）で採点し、reached・not_reached を出典の id と行で書く。task の done・controller の pc/achieved・reviewer の合格は達成の根拠にしない。",
+  "sha256": "7fb7edbcbb2eec12a7e7bac34a35ed53e5240b87af1370385e210e0f991d1d9c"
+ }
+}

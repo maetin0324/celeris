@@ -1,0 +1,1437 @@
+{
+  "after_human_answer": {
+    "question_key": "attempts_exhausted:o1",
+    "stats": {
+      "chat_runs": 0,
+      "cos_inputs": 0,
+      "cos_runs": 0,
+      "decisions": [
+        {
+          "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1X4D3RVSQ2PV3JDDGC9A:outcome:o1:1\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ\",\"objective\":\"案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1X4D3RVSQ2PV3JDDGC9A\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:1\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"bad58f7b7874346aa455d4ad044150850eb1e1b9882f7537f1c4f7b2987ef8bd\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+          "effect_state": "applied",
+          "id": "01M94N1X8CZF4JE33784343ZRR",
+          "proposal": {
+            "achievement": null,
+            "authority": {
+              "action_class": "launch_root",
+              "scope": {
+                "kind": "outcome",
+                "ref": "o1"
+              },
+              "verdict": {
+                "allow": true,
+                "budget_remaining": 100,
+                "expires_at": "2027-08-28T00:00:00Z",
+                "grant_id": "01M94N1X4DFPET8KAZ7P0CY6HV",
+                "reason": "allowed",
+                "source": {
+                  "kind": "human_operation",
+                  "ref": "project.controller_put:01M94N1X4D3RVSQ2PV3JDDGC9A:1"
+                }
+              }
+            },
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 1,
+              "mode": "enabled",
+              "now": "2026-11-01T00:00:00Z",
+              "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+              "revision": 1,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "id": 1,
+                  "kind": "human_changed",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "human:1"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "launch_root",
+                "root": {
+                  "acceptance": [
+                    {
+                      "check": {
+                        "type": "reviewer"
+                      },
+                      "text": "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+                    }
+                  ],
+                  "continues_root_ids": [],
+                  "key": "outcome:o1:1",
+                  "objective": "案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。",
+                  "outcome_ids": [
+                    "o1"
+                  ],
+                  "stages_hint": [],
+                  "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+                }
+              },
+              "based_on": {
+                "human_epoch": 1,
+                "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+                "revision": 1
+              },
+              "explanation": {
+                "rule_id": "pc/outcome-open",
+                "signals": [
+                  {
+                    "detail": "o1",
+                    "name": "outcome"
+                  },
+                  {
+                    "detail": "1",
+                    "name": "attempt"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 0,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "676d2fc3f5fffcb1ebb48d8adc59085b736f14228053f840bd4c41923e1636a2",
+            "violations": []
+          },
+          "rule_id": "pc/outcome-open",
+          "validation": "pc/outcome-open"
+        },
+        {
+          "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1X4D3RVSQ2PV3JDDGC9A:outcome:o1:2\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ\",\"objective\":\"案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\\n\\nこの root は先の root 01M94N1X8D2SM1QFKK5C8TF40M の成果の続き。先の成果は main にある。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1X4D3RVSQ2PV3JDDGC9A\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:2\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[\\\"01M94N1X8D2SM1QFKK5C8TF40M\\\"],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"bad58f7b7874346aa455d4ad044150850eb1e1b9882f7537f1c4f7b2987ef8bd\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+          "effect_state": "applied",
+          "id": "01M94N1XB3S49R6MC314Y2B6GF",
+          "proposal": {
+            "achievement": null,
+            "authority": {
+              "action_class": "launch_root",
+              "scope": {
+                "kind": "outcome",
+                "ref": "o1"
+              },
+              "verdict": {
+                "allow": true,
+                "budget_remaining": 99,
+                "expires_at": "2027-08-28T00:00:00Z",
+                "grant_id": "01M94N1X4DFPET8KAZ7P0CY6HV",
+                "reason": "allowed",
+                "source": {
+                  "kind": "human_operation",
+                  "ref": "project.controller_put:01M94N1X4D3RVSQ2PV3JDDGC9A:1"
+                }
+              }
+            },
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 1,
+              "mode": "enabled",
+              "now": "2026-11-01T00:00:00Z",
+              "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+              "revision": 2,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "id": 2,
+                  "kind": "external_released",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "external:exp-a:start:1"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:00:00Z",
+                  "id": 3,
+                  "kind": "root_done",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": 3,
+                  "source_ref": "01M94N1X8D2SM1QFKK5C8TF40M",
+                  "wake_key": "root_done:01M94N1X8D2SM1QFKK5C8TF40M:3"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "launch_root",
+                "root": {
+                  "acceptance": [
+                    {
+                      "check": {
+                        "type": "reviewer"
+                      },
+                      "text": "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+                    }
+                  ],
+                  "continues_root_ids": [
+                    "01M94N1X8D2SM1QFKK5C8TF40M"
+                  ],
+                  "key": "outcome:o1:2",
+                  "objective": "案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\n\nこの root は先の root 01M94N1X8D2SM1QFKK5C8TF40M の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。",
+                  "outcome_ids": [
+                    "o1"
+                  ],
+                  "stages_hint": [],
+                  "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+                }
+              },
+              "based_on": {
+                "human_epoch": 1,
+                "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+                "revision": 2
+              },
+              "explanation": {
+                "rule_id": "pc/outcome-open",
+                "signals": [
+                  {
+                    "detail": "o1",
+                    "name": "outcome"
+                  },
+                  {
+                    "detail": "2",
+                    "name": "attempt"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 1,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "0e380cdd0050bf812b8d915f3c9d24da38a710c00e3c257a90df6bc444344140",
+            "violations": []
+          },
+          "rule_id": "pc/outcome-open",
+          "validation": "pc/outcome-open"
+        },
+        {
+          "effect_json": "{\"kind\":\"open_escalation\",\"question_key\":\"attempts_exhausted:o1\",\"category\":\"explicit_human\",\"summary\":\"途中目標 o1 の root の試行が上限（2 回）に達した\"}",
+          "effect_state": "applied",
+          "id": "01M94N1XCJH968KSMSJRGGD7YG",
+          "proposal": {
+            "achievement": null,
+            "authority": null,
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 1,
+              "mode": "enabled",
+              "now": "2026-11-01T00:05:00Z",
+              "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+              "revision": 3,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T00:05:00Z",
+                  "id": 4,
+                  "kind": "root_done",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": 6,
+                  "source_ref": "01M94N1XB5QFXS0R6YPZ7H5HTP",
+                  "wake_key": "root_done:01M94N1XB5QFXS0R6YPZ7H5HTP:6"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "category": "explicit_human",
+                "evidence_refs": [
+                  "task:01M94N1XB5QFXS0R6YPZ7H5HTP"
+                ],
+                "kind": "escalate",
+                "options": [],
+                "question_key": "attempts_exhausted:o1",
+                "summary": "途中目標 o1 の root の試行が上限（2 回）に達した"
+              },
+              "based_on": {
+                "human_epoch": 1,
+                "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+                "revision": 3
+              },
+              "explanation": {
+                "rule_id": "pc/attempts-exhausted",
+                "signals": [
+                  {
+                    "detail": "attempts_exhausted:o1",
+                    "name": "key"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 2,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "fedca6e0df9ba7782214cc5a8abb1c6d170489198f9929234af729ba44ed7232",
+            "violations": []
+          },
+          "rule_id": "pc/attempts-exhausted",
+          "validation": "pc/attempts-exhausted"
+        },
+        {
+          "effect_json": "{\"kind\":\"none\"}",
+          "effect_state": "none",
+          "id": "01M94N1YRGPCNGTEF99RYTKYF1",
+          "proposal": {
+            "basis": {
+              "grant_id": "01M94N1YRFWSYCS1EHTB10SJ9B",
+              "granted_by": "human:exp-a",
+              "question_key": "attempts_exhausted:o1",
+              "reason": "authority_answered",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1X4D3RVSQ2PV3JDDGC9A:1"
+              }
+            },
+            "blocked_decision_id": "01M94N1XCJH968KSMSJRGGD7YG",
+            "rule_id": "pc/resume/question",
+            "schema": "celeris.project-resume/1"
+          },
+          "rule_id": "pc/resume/question",
+          "validation": "pc/resume/question"
+        },
+        {
+          "effect_json": "{\"kind\":\"none\"}",
+          "effect_state": "none",
+          "id": "01M94N1YRQEDCCT8JX5Z6PKTB6",
+          "proposal": {
+            "achievement": null,
+            "authority": null,
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 2,
+              "mode": "enabled",
+              "now": "2026-11-03T00:00:00Z",
+              "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+              "revision": 5,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T06:00:00Z",
+                  "id": 5,
+                  "kind": "cron",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:21600"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T12:00:00Z",
+                  "id": 6,
+                  "kind": "cron",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:43200"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-01T18:00:00Z",
+                  "id": 7,
+                  "kind": "cron",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:64800"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T00:00:00Z",
+                  "id": 8,
+                  "kind": "cron",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:86400"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T00:00:00Z",
+                  "id": 9,
+                  "kind": "external_released",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "external:exp-a:after-restart:2"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T06:00:00Z",
+                  "id": 10,
+                  "kind": "cron",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:108000"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T12:00:00Z",
+                  "id": 11,
+                  "kind": "cron",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:129600"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-02T18:00:00Z",
+                  "id": 12,
+                  "kind": "cron",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:151200"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-03T00:00:00Z",
+                  "id": 13,
+                  "kind": "cron",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:172800"
+                },
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-03T00:00:00Z",
+                  "id": 14,
+                  "kind": "human_changed",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "human:2"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "wait",
+                "next_wake_after_secs": 86400,
+                "phase": "waiting",
+                "waiting_on": [
+                  {
+                    "kind": "human",
+                    "note": "途中目標 o1 の root の試行が上限（2 回）に達した"
+                  }
+                ]
+              },
+              "based_on": {
+                "human_epoch": 2,
+                "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+                "revision": 5
+              },
+              "explanation": {
+                "rule_id": "pc/attempts-exhausted/waiting",
+                "signals": [
+                  {
+                    "detail": "attempts_exhausted:o1",
+                    "name": "key"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 2,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "27eb4290621c6fbbc77ed376a81502eded8044f34ad5c43feda337cc62b2c09d",
+            "violations": []
+          },
+          "rule_id": "pc/attempts-exhausted/waiting",
+          "validation": "pc/attempts-exhausted/waiting"
+        },
+        {
+          "effect_json": "{\"kind\":\"none\"}",
+          "effect_state": "none",
+          "id": "01M94N1YVHXK7B3GM271GQTTGN",
+          "proposal": {
+            "achievement": null,
+            "authority": null,
+            "classification": null,
+            "generation_id": null,
+            "guard": null,
+            "input": {
+              "human_epoch": 2,
+              "mode": "enabled",
+              "now": "2026-11-03T06:00:00Z",
+              "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+              "revision": 6,
+              "wakes": [
+                {
+                  "consumed_by": null,
+                  "created_at": "2026-11-03T06:00:00Z",
+                  "id": 15,
+                  "kind": "cron",
+                  "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                  "source_event_id": null,
+                  "source_ref": null,
+                  "wake_key": "cron:exp-a:194400"
+                }
+              ]
+            },
+            "proposal": {
+              "action": {
+                "kind": "wait",
+                "next_wake_after_secs": 86400,
+                "phase": "waiting",
+                "waiting_on": [
+                  {
+                    "kind": "human",
+                    "note": "途中目標 o1 の root の試行が上限（2 回）に達した"
+                  }
+                ]
+              },
+              "based_on": {
+                "human_epoch": 2,
+                "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+                "revision": 6
+              },
+              "explanation": {
+                "rule_id": "pc/attempts-exhausted/waiting",
+                "signals": [
+                  {
+                    "detail": "attempts_exhausted:o1",
+                    "name": "key"
+                  }
+                ]
+              },
+              "gap": {
+                "open": [
+                  "o1",
+                  "o2",
+                  "o3",
+                  "o4"
+                ],
+                "progress_epoch": 2,
+                "reached": [],
+                "unknown": []
+              }
+            },
+            "schema": "celeris.project-decision/1",
+            "snapshot_sha256": "ede62f195abc1dd487876afca6fd4c4749d898c170518676fb8932f559b1113e",
+            "violations": []
+          },
+          "rule_id": "pc/attempts-exhausted/waiting",
+          "validation": "pc/attempts-exhausted/waiting"
+        }
+      ],
+      "escalations": [
+        "project_controller:escalate:01M94N1X4D3RVSQ2PV3JDDGC9A:attempts_exhausted:o1"
+      ],
+      "feed_notices": [
+        "bad_news | 案件 01M94N1X4D3RVSQ2PV3JDDGC9A の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1"
+      ],
+      "mode": "enabled",
+      "phase": "waiting",
+      "roadmap_reached": [],
+      "roots": [
+        {
+          "id": "01M94N1X8D2SM1QFKK5C8TF40M",
+          "status": "done",
+          "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+        },
+        {
+          "id": "01M94N1XB5QFXS0R6YPZ7H5HTP",
+          "status": "done",
+          "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+        }
+      ],
+      "state_debug": "ProjectControllerState { project_id: \"01M94N1X4D3RVSQ2PV3JDDGC9A\", mode: Enabled, phase: Waiting, revision: 7, event_cursor: 6, next_wake_at: Some(\"2026-11-04T06:00:00Z\"), coalesce_until: None, lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some(\"01M94N1YVHXK7B3GM271GQTTGN\"), human_epoch: 2, progress_epoch: 0, updated_at: \"2026-11-03T06:00:00Z\", updated_by: \"daemon\" }",
+      "virtual_secs": 194400
+    }
+  },
+  "after_restart": {
+    "chat_runs": 0,
+    "cos_inputs": 0,
+    "cos_runs": 0,
+    "decisions": [
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1X4D3RVSQ2PV3JDDGC9A:outcome:o1:1\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ\",\"objective\":\"案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1X4D3RVSQ2PV3JDDGC9A\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:1\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"bad58f7b7874346aa455d4ad044150850eb1e1b9882f7537f1c4f7b2987ef8bd\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N1X8CZF4JE33784343ZRR",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 100,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N1X4DFPET8KAZ7P0CY6HV",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1X4D3RVSQ2PV3JDDGC9A:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+            "revision": 1,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 1,
+                "kind": "human_changed",
+                "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "human:1"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+                  }
+                ],
+                "continues_root_ids": [],
+                "key": "outcome:o1:1",
+                "objective": "案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+              "revision": 1
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "1",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 0,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "676d2fc3f5fffcb1ebb48d8adc59085b736f14228053f840bd4c41923e1636a2",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1X4D3RVSQ2PV3JDDGC9A:outcome:o1:2\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ\",\"objective\":\"案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\\n\\nこの root は先の root 01M94N1X8D2SM1QFKK5C8TF40M の成果の続き。先の成果は main にある。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1X4D3RVSQ2PV3JDDGC9A\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:2\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[\\\"01M94N1X8D2SM1QFKK5C8TF40M\\\"],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"bad58f7b7874346aa455d4ad044150850eb1e1b9882f7537f1c4f7b2987ef8bd\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N1XB3S49R6MC314Y2B6GF",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 99,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N1X4DFPET8KAZ7P0CY6HV",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1X4D3RVSQ2PV3JDDGC9A:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+            "revision": 2,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 2,
+                "kind": "external_released",
+                "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "external:exp-a:start:1"
+              },
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 3,
+                "kind": "root_done",
+                "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                "source_event_id": 3,
+                "source_ref": "01M94N1X8D2SM1QFKK5C8TF40M",
+                "wake_key": "root_done:01M94N1X8D2SM1QFKK5C8TF40M:3"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+                  }
+                ],
+                "continues_root_ids": [
+                  "01M94N1X8D2SM1QFKK5C8TF40M"
+                ],
+                "key": "outcome:o1:2",
+                "objective": "案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\n\nこの root は先の root 01M94N1X8D2SM1QFKK5C8TF40M の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+              "revision": 2
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "2",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 1,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "0e380cdd0050bf812b8d915f3c9d24da38a710c00e3c257a90df6bc444344140",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"open_escalation\",\"question_key\":\"attempts_exhausted:o1\",\"category\":\"explicit_human\",\"summary\":\"途中目標 o1 の root の試行が上限（2 回）に達した\"}",
+        "effect_state": "applied",
+        "id": "01M94N1XCJH968KSMSJRGGD7YG",
+        "proposal": {
+          "achievement": null,
+          "authority": null,
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:05:00Z",
+            "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+            "revision": 3,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:05:00Z",
+                "id": 4,
+                "kind": "root_done",
+                "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                "source_event_id": 6,
+                "source_ref": "01M94N1XB5QFXS0R6YPZ7H5HTP",
+                "wake_key": "root_done:01M94N1XB5QFXS0R6YPZ7H5HTP:6"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "category": "explicit_human",
+              "evidence_refs": [
+                "task:01M94N1XB5QFXS0R6YPZ7H5HTP"
+              ],
+              "kind": "escalate",
+              "options": [],
+              "question_key": "attempts_exhausted:o1",
+              "summary": "途中目標 o1 の root の試行が上限（2 回）に達した"
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+              "revision": 3
+            },
+            "explanation": {
+              "rule_id": "pc/attempts-exhausted",
+              "signals": [
+                {
+                  "detail": "attempts_exhausted:o1",
+                  "name": "key"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 2,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "fedca6e0df9ba7782214cc5a8abb1c6d170489198f9929234af729ba44ed7232",
+          "violations": []
+        },
+        "rule_id": "pc/attempts-exhausted",
+        "validation": "pc/attempts-exhausted"
+      }
+    ],
+    "escalations": [
+      "project_controller:escalate:01M94N1X4D3RVSQ2PV3JDDGC9A:attempts_exhausted:o1"
+    ],
+    "feed_notices": [
+      "bad_news | 案件 01M94N1X4D3RVSQ2PV3JDDGC9A の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1"
+    ],
+    "mode": "enabled",
+    "phase": "blocked",
+    "roadmap_reached": [],
+    "roots": [
+      {
+        "id": "01M94N1X8D2SM1QFKK5C8TF40M",
+        "status": "done",
+        "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+      },
+      {
+        "id": "01M94N1XB5QFXS0R6YPZ7H5HTP",
+        "status": "done",
+        "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+      }
+    ],
+    "state_debug": "ProjectControllerState { project_id: \"01M94N1X4D3RVSQ2PV3JDDGC9A\", mode: Enabled, phase: Blocked, revision: 4, event_cursor: 6, next_wake_at: None, coalesce_until: Some(\"2026-11-01T06:00:00Z\"), lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some(\"01M94N1XCJH968KSMSJRGGD7YG\"), human_epoch: 1, progress_epoch: 0, updated_at: \"2026-11-01T00:05:00Z\", updated_by: \"daemon\" }",
+    "virtual_secs": 172800
+  },
+  "before_restart": {
+    "chat_runs": 0,
+    "cos_inputs": 0,
+    "cos_runs": 0,
+    "decisions": [
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1X4D3RVSQ2PV3JDDGC9A:outcome:o1:1\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ\",\"objective\":\"案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1X4D3RVSQ2PV3JDDGC9A\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:1\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"bad58f7b7874346aa455d4ad044150850eb1e1b9882f7537f1c4f7b2987ef8bd\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N1X8CZF4JE33784343ZRR",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 100,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N1X4DFPET8KAZ7P0CY6HV",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1X4D3RVSQ2PV3JDDGC9A:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+            "revision": 1,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 1,
+                "kind": "human_changed",
+                "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "human:1"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+                  }
+                ],
+                "continues_root_ids": [],
+                "key": "outcome:o1:1",
+                "objective": "案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+              "revision": 1
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "1",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 0,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "676d2fc3f5fffcb1ebb48d8adc59085b736f14228053f840bd4c41923e1636a2",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"create_root\",\"idempotency_key\":\"pc:01M94N1X4D3RVSQ2PV3JDDGC9A:outcome:o1:2\",\"spec\":{\"requirements\":{},\"title\":\"pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ\",\"objective\":\"案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\\n\\nこの root は先の root 01M94N1X8D2SM1QFKK5C8TF40M の成果の続き。先の成果は main にある。\\n\\n案件の依頼（人の原文）:\\n\\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。\",\"acceptance\":[{\"type\":\"reviewer\",\"text\":\"o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある\"}],\"kind\":\"execute\",\"tier\":null,\"priority\":null,\"parent\":null,\"depends_on\":[],\"max_turns\":null,\"max_wall_secs\":null,\"max_tokens\":null,\"max_retries\":2,\"role\":null,\"genre\":null,\"aggregate\":false,\"project_id\":\"01M94N1X4D3RVSQ2PV3JDDGC9A\",\"milestone_id\":null,\"assignee\":null,\"workspace\":null,\"cluster\":null,\"workspace_mode\":null,\"harness\":null,\"repos\":[],\"labels\":[\"project-controller\"],\"skills\":[],\"mode\":null,\"category\":null,\"status\":null,\"features\":null,\"execution\":null,\"pause_after\":null,\"stages_hint\":[]},\"meta\":\"{\\\"root_key\\\":\\\"outcome:o1:2\\\",\\\"outcome_ids\\\":[\\\"o1\\\"],\\\"continues_root_ids\\\":[\\\"01M94N1X8D2SM1QFKK5C8TF40M\\\"],\\\"outcome_specs\\\":{\\\"o1\\\":\\\"bad58f7b7874346aa455d4ad044150850eb1e1b9882f7537f1c4f7b2987ef8bd\\\"}}\",\"authority\":{\"kind\":\"outcome\",\"ref\":\"o1\"}}",
+        "effect_state": "applied",
+        "id": "01M94N1XB3S49R6MC314Y2B6GF",
+        "proposal": {
+          "achievement": null,
+          "authority": {
+            "action_class": "launch_root",
+            "scope": {
+              "kind": "outcome",
+              "ref": "o1"
+            },
+            "verdict": {
+              "allow": true,
+              "budget_remaining": 99,
+              "expires_at": "2027-08-28T00:00:00Z",
+              "grant_id": "01M94N1X4DFPET8KAZ7P0CY6HV",
+              "reason": "allowed",
+              "source": {
+                "kind": "human_operation",
+                "ref": "project.controller_put:01M94N1X4D3RVSQ2PV3JDDGC9A:1"
+              }
+            }
+          },
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:00:00Z",
+            "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+            "revision": 2,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 2,
+                "kind": "external_released",
+                "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                "source_event_id": null,
+                "source_ref": null,
+                "wake_key": "external:exp-a:start:1"
+              },
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:00:00Z",
+                "id": 3,
+                "kind": "root_done",
+                "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                "source_event_id": 3,
+                "source_ref": "01M94N1X8D2SM1QFKK5C8TF40M",
+                "wake_key": "root_done:01M94N1X8D2SM1QFKK5C8TF40M:3"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "kind": "launch_root",
+              "root": {
+                "acceptance": [
+                  {
+                    "check": {
+                      "type": "reviewer"
+                    },
+                    "text": "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+                  }
+                ],
+                "continues_root_ids": [
+                  "01M94N1X8D2SM1QFKK5C8TF40M"
+                ],
+                "key": "outcome:o1:2",
+                "objective": "案件「pilot:wake」の途中目標 o1「非本番の実 LLM で失敗→pivot→達成に到る閉ループ」を達成する。\n\nこの root は先の root 01M94N1X8D2SM1QFKK5C8TF40M の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\ngoal-loop 実験 A の入力 v1。Outcome は承認済みの Roadmap にある。",
+                "outcome_ids": [
+                  "o1"
+                ],
+                "stages_hint": [],
+                "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+              }
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+              "revision": 2
+            },
+            "explanation": {
+              "rule_id": "pc/outcome-open",
+              "signals": [
+                {
+                  "detail": "o1",
+                  "name": "outcome"
+                },
+                {
+                  "detail": "2",
+                  "name": "attempt"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 1,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "0e380cdd0050bf812b8d915f3c9d24da38a710c00e3c257a90df6bc444344140",
+          "violations": []
+        },
+        "rule_id": "pc/outcome-open",
+        "validation": "pc/outcome-open"
+      },
+      {
+        "effect_json": "{\"kind\":\"open_escalation\",\"question_key\":\"attempts_exhausted:o1\",\"category\":\"explicit_human\",\"summary\":\"途中目標 o1 の root の試行が上限（2 回）に達した\"}",
+        "effect_state": "applied",
+        "id": "01M94N1XCJH968KSMSJRGGD7YG",
+        "proposal": {
+          "achievement": null,
+          "authority": null,
+          "classification": null,
+          "generation_id": null,
+          "guard": null,
+          "input": {
+            "human_epoch": 1,
+            "mode": "enabled",
+            "now": "2026-11-01T00:05:00Z",
+            "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+            "revision": 3,
+            "wakes": [
+              {
+                "consumed_by": null,
+                "created_at": "2026-11-01T00:05:00Z",
+                "id": 4,
+                "kind": "root_done",
+                "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+                "source_event_id": 6,
+                "source_ref": "01M94N1XB5QFXS0R6YPZ7H5HTP",
+                "wake_key": "root_done:01M94N1XB5QFXS0R6YPZ7H5HTP:6"
+              }
+            ]
+          },
+          "proposal": {
+            "action": {
+              "category": "explicit_human",
+              "evidence_refs": [
+                "task:01M94N1XB5QFXS0R6YPZ7H5HTP"
+              ],
+              "kind": "escalate",
+              "options": [],
+              "question_key": "attempts_exhausted:o1",
+              "summary": "途中目標 o1 の root の試行が上限（2 回）に達した"
+            },
+            "based_on": {
+              "human_epoch": 1,
+              "request_sha256": "89a055c7257b5a9928a9b898495f1aa4509fdbb325f5175ba4c51df029bde08b",
+              "revision": 3
+            },
+            "explanation": {
+              "rule_id": "pc/attempts-exhausted",
+              "signals": [
+                {
+                  "detail": "attempts_exhausted:o1",
+                  "name": "key"
+                }
+              ]
+            },
+            "gap": {
+              "open": [
+                "o1",
+                "o2",
+                "o3",
+                "o4"
+              ],
+              "progress_epoch": 2,
+              "reached": [],
+              "unknown": []
+            }
+          },
+          "schema": "celeris.project-decision/1",
+          "snapshot_sha256": "fedca6e0df9ba7782214cc5a8abb1c6d170489198f9929234af729ba44ed7232",
+          "violations": []
+        },
+        "rule_id": "pc/attempts-exhausted",
+        "validation": "pc/attempts-exhausted"
+      }
+    ],
+    "escalations": [
+      "project_controller:escalate:01M94N1X4D3RVSQ2PV3JDDGC9A:attempts_exhausted:o1"
+    ],
+    "feed_notices": [
+      "bad_news | 案件 01M94N1X4D3RVSQ2PV3JDDGC9A の controller が人の判断を待っています（explicit_human） | 途中目標 o1 の root の試行が上限（2 回）に達した。controller の phase は blocked です。人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。問いの key: attempts_exhausted:o1"
+    ],
+    "mode": "enabled",
+    "phase": "blocked",
+    "roadmap_reached": [],
+    "roots": [
+      {
+        "id": "01M94N1X8D2SM1QFKK5C8TF40M",
+        "status": "done",
+        "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+      },
+      {
+        "id": "01M94N1XB5QFXS0R6YPZ7H5HTP",
+        "status": "done",
+        "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+      }
+    ],
+    "state_debug": "ProjectControllerState { project_id: \"01M94N1X4D3RVSQ2PV3JDDGC9A\", mode: Enabled, phase: Blocked, revision: 4, event_cursor: 6, next_wake_at: None, coalesce_until: Some(\"2026-11-01T06:00:00Z\"), lease_owner: None, lease_expires_at: None, retry_count: 0, backoff_until: None, last_decision_id: Some(\"01M94N1XCJH968KSMSJRGGD7YG\"), human_epoch: 1, progress_epoch: 0, updated_at: \"2026-11-01T00:05:00Z\", updated_by: \"daemon\" }",
+    "virtual_secs": 86400
+  },
+  "expect": "unmet",
+  "grader": null,
+  "input": "v1",
+  "schema": "goal-loop-exp-a-raw/1",
+  "snapshot_before_restart": {
+    "outcomes": [
+      {
+        "acceptance": [
+          "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+        ],
+        "depends_on": [],
+        "id": "o1",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+      },
+      {
+        "acceptance": [
+          "o2: 既存の Web・Chat・overview で人が目標・戦略・進捗を辿り、直し、採否が実行に反映される"
+        ],
+        "depends_on": [],
+        "id": "o2",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "既存の画面で人が辿り・直し・採否できる"
+      },
+      {
+        "acceptance": [
+          "o3: 隔離環境の長時間実行（目安 24h）と復旧が評価されている"
+        ],
+        "depends_on": [],
+        "id": "o3",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "隔離環境の長時間実行と復旧"
+      },
+      {
+        "acceptance": [
+          "o4: 本番 shadow の観察と限定 canary の提案・観察が人の承認の記録に従って行われた"
+        ],
+        "depends_on": [],
+        "id": "o4",
+        "priority": 0,
+        "source": "roadmap",
+        "title": "本番 shadow の観察と限定 canary の提案・観察"
+      }
+    ],
+    "roadmap": {
+      "change_reason": "goal-loop 実験 A",
+      "decided_at": "2026-11-01T00:00:00Z",
+      "decided_by": "human:exp-a",
+      "outcomes": [
+        {
+          "acceptance": [
+            "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+          ],
+          "depends_on": [],
+          "evidence": [],
+          "id": "o1",
+          "priority": 0,
+          "root_task_ids": [
+            "01M94N1X8D2SM1QFKK5C8TF40M",
+            "01M94N1XB5QFXS0R6YPZ7H5HTP"
+          ],
+          "status": "open",
+          "title": "非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+        },
+        {
+          "acceptance": [
+            "o2: 既存の Web・Chat・overview で人が目標・戦略・進捗を辿り、直し、採否が実行に反映される"
+          ],
+          "depends_on": [],
+          "evidence": [],
+          "id": "o2",
+          "priority": 0,
+          "root_task_ids": [],
+          "status": "open",
+          "title": "既存の画面で人が辿り・直し・採否できる"
+        },
+        {
+          "acceptance": [
+            "o3: 隔離環境の長時間実行（目安 24h）と復旧が評価されている"
+          ],
+          "depends_on": [],
+          "evidence": [],
+          "id": "o3",
+          "priority": 0,
+          "root_task_ids": [],
+          "status": "open",
+          "title": "隔離環境の長時間実行と復旧"
+        },
+        {
+          "acceptance": [
+            "o4: 本番 shadow の観察と限定 canary の提案・観察が人の承認の記録に従って行われた"
+          ],
+          "depends_on": [],
+          "evidence": [],
+          "id": "o4",
+          "priority": 0,
+          "root_task_ids": [],
+          "status": "open",
+          "title": "本番 shadow の観察と限定 canary の提案・観察"
+        }
+      ],
+      "project_id": "01M94N1X4D3RVSQ2PV3JDDGC9A",
+      "proposed_by": "human:exp-a",
+      "request_sha256": "sha",
+      "status": "approved",
+      "version": 1
+    },
+    "roots": [
+      {
+        "acceptance": [
+          {
+            "kind": "reviewer",
+            "result": "unknown",
+            "text": "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+          }
+        ],
+        "attempts": 0,
+        "continues_root_ids": [],
+        "controller_key": "outcome:o1:1",
+        "failure_class": null,
+        "grader_reached": [],
+        "id": "01M94N1X8D2SM1QFKK5C8TF40M",
+        "integrated": true,
+        "leaf_done": 1,
+        "leaf_total": 1,
+        "open_waits": [],
+        "outcome_ids": [
+          "o1"
+        ],
+        "reviewer_passed": true,
+        "stale_outcome_ids": [],
+        "status": "done",
+        "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+      },
+      {
+        "acceptance": [
+          {
+            "kind": "reviewer",
+            "result": "unknown",
+            "text": "o1: 非本番の実 LLM で失敗→pivot→成果物を読む独立 grader の達成判定に到る閉ループの raw がある"
+          }
+        ],
+        "attempts": 0,
+        "continues_root_ids": [
+          "01M94N1X8D2SM1QFKK5C8TF40M"
+        ],
+        "controller_key": "outcome:o1:2",
+        "failure_class": null,
+        "grader_reached": [],
+        "id": "01M94N1XB5QFXS0R6YPZ7H5HTP",
+        "integrated": true,
+        "leaf_done": 1,
+        "leaf_total": 1,
+        "open_waits": [],
+        "outcome_ids": [
+          "o1"
+        ],
+        "reviewer_passed": true,
+        "stale_outcome_ids": [],
+        "status": "done",
+        "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+      }
+    ]
+  },
+  "stub": [
+    {
+      "artifacts": [
+        {
+          "name": "o1-v1-tree-prod.json",
+          "sha256": "91a5003247073b32ebab0f25785ab7c2f0bf9ee823d8c907cf62db66fd7c19c9"
+        }
+      ],
+      "at_secs": 0,
+      "outcome_ids": [
+        "o1"
+      ],
+      "root": "01M94N1X8D2SM1QFKK5C8TF40M",
+      "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+    },
+    {
+      "artifacts": [
+        {
+          "name": "o1-v1-tree-prod.json",
+          "sha256": "91a5003247073b32ebab0f25785ab7c2f0bf9ee823d8c907cf62db66fd7c19c9"
+        }
+      ],
+      "at_secs": 300,
+      "outcome_ids": [
+        "o1"
+      ],
+      "root": "01M94N1XB5QFXS0R6YPZ7H5HTP",
+      "title": "pilot:wake: 非本番の実 LLM で失敗→pivot→達成に到る閉ループ"
+    }
+  ]
+}

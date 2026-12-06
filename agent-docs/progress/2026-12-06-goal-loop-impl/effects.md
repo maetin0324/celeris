@@ -149,6 +149,12 @@ guard の key と答えの数えを見ていなかった）:
   （108 files・777 tests）、test-ts-verify（20 passed）、repo-health（verdict pass）は通った。
 - 直した後: EXCLUDED の文を base に戻し、`cargo nextest run -p task-core -p task-ops -p task-dispatch -p celeris-script -p task-api
   --no-fail-fast -E '(test(/project_|goal_loop_|roadmap/) and not test(/long_horizon/)) or test(cos_ops_registry)'` → 459 passed・0 failed。
+- 提出時の HEAD（Run 2）: `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`、14 crate）→ exit 100。nextest 8998 件のうち
+  8991 passed・7 failed・35 skipped。落ちたのは上の long_horizon の 7 件だけ（pilot-align の担当）。web の tsc と unit（108 files・777 tests）、
+  test-ts-verify（20 passed）、repo-health（verdict pass、new 0・worsened 0）は通った。test-affected は nextest の失敗で止まるので、
+  その後の段は pilot-align の全差分の test-affected で確かめる。
+- 同じ HEAD で clippy・fmt・`cargo check --workspace --tests` → exit 0、`bash scripts/dev/test-project-controller-e2e.sh` → exit 0
+  （13 passed・skip 0）、範囲の検査 → 範囲外 0 件、migrations・`scripts/dev/goal-loop-eval/`・評価の ADR の差分 → 0。
 
 ## 未解決
 

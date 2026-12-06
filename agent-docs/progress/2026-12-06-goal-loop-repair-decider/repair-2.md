@@ -51,3 +51,14 @@ updated: 2026-12-06
   「…再開の条件: 人がこの問いに答える（許可・却下。答えの後、…）。controller の phase は blocked です。人が問いに答える（許可・却下）か
   controller の mode を置き直すまで判断しません。…」で reopen を含まない。`grep -c reopen raw/repair-2/traces/*.json` は 7 file とも 0。
 - `git grep -n 'を reopen する' -- control-ts`: 0 件（exit 1）。
+
+## 検査（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+- `bash scripts/dev/test-affected.sh`: exit 0。対象は control-ts の ts-verify だけ（TS だけの変更、cargo 0 回）。typecheck・bundle・unit
+  （import グラフで選んだ 5 file、155 件 pass）・golden・safety・integration が通った。`node --test` は 39 pass。
+- `cargo clippy --workspace -- -D warnings`: exit 0（warning は vendor の `deno_core` の deprecated 1 件だけ）。
+- `cargo fmt --all -- --check`: exit 0。
+- `sh scripts/dev/check-doc-links.sh` / `check-adr-numbers.sh` / `progress-index.sh --check`: どれも exit 0。
+- 範囲外差分の検査 6 件: 1（migrations・failure_class の導出・grader・eval が不変）は exit 0。2〜6 は exit 1。2〜6 は計画の各 WU
+  （adr・closeout・ts-decider・snapshot-shape・effects-e2e）の範囲の検査で、`agent-docs/adr/` と `control-ts/` の両方を許すものは無い。
+  review の指摘は付記 R1 の文と TS の文の両方なので、両方を直すと 2〜6 は必ず落ちる（2 と 6 は control-ts の 2 file、4 と 5 は ADR、
+  3 は 3 file を出す）。この WU の変更してよい範囲は `agent-docs/adr/` と `control-ts/src/domains/` を含む。

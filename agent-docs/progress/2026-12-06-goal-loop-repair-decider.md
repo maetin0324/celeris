@@ -49,6 +49,7 @@ updated: 2026-12-06
 - goal-loop repair-decider repair-1: ADR の付記の試験の名前・置き場所・s7 の置き換えの経緯・構築の数を実装に合わせる
 - goal-loop repair-decider repair-1: WU の記録に提出時の HEAD の検査の結果を書く
 - goal-loop repair-decider repair-2: root_failed の問いの再開の条件から root の reopen を消す
+- goal-loop repair-decider repair-2: WU の記録に提出時の HEAD の検査の結果を書く
 - `git merge-base HEAD main` からの log には、親の branch から来た「goal-loop 親 sync-main: …」2 件と「integrate wu/sync-main (phase sync)」も
   入る。これらは親の unit sync-main の commit で、この task の変更ではない。
 

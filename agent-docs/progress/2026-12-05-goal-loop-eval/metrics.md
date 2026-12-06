@@ -78,7 +78,10 @@ python3 -I scripts/dev/goal-loop-eval/test_metrics.py
 - 受け入れ条件 1: `python3 -I scripts/dev/goal-loop-eval/test_metrics.py` → exit 0（23 件 OK）
 - 受け入れ条件 2: check が全 row の値に `basis`（sources の id と locator）か `<欄>_reason` を要求し、sources の sha256 を file の中身と照合して exit 0（上の受け入れ条件 0 と同じ command）
 - 範囲 check（`sh "$CELERIS_WU_SCOPE_PATHS"`）→ `scripts/dev/goal-loop-eval/` の 3 file とこの進捗だけ
-- `bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check` の結果は報告（result.json の evidence）に書く。
+- `bash scripts/dev/test-affected.sh` → exit 0（「試験対象の変更なし」、repo-health verdict=pass・new=1・worsened=0。new の 1 件は optional の `dup.public-surface` の候補で、
+  sub command 名 `check` が `2026-11-21-strategy-v1-1/prompt-audit/prompt_audit.py` の `check` と同じという指摘。名前は ADR D1 が決めたので変えていない）
+- `cargo fmt --all -- --check` → exit 0、`cargo clippy --workspace -- -D warnings` → exit 0
+- `sh scripts/dev/progress-index.sh --check` → exit 0、`sh scripts/dev/check-doc-links.sh` → exit 0
 
 ## 未解決
 

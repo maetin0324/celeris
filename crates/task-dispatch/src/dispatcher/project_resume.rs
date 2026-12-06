@@ -574,6 +574,20 @@ pub(crate) fn reconcile_not_needed(
 mod tests {
     use super::*;
 
+    /// 到達の記録を求める問いの key（TS の `reach_record:<o>:<sha16>`・`no_grader:<o>:<root id>`）から Outcome の id を
+    /// 引く。ほかの key と、Outcome の id の無い key は対象にしない（再開の根拠を取り違えない）。
+    #[test]
+    fn goal_loop_reach_question_outcome_reads_only_reach_keys() {
+        assert_eq!(
+            reach_question_outcome("reach_record:o1:0123456789abcdef"),
+            Some("o1")
+        );
+        assert_eq!(reach_question_outcome("no_grader:o2:01M9ROOT"), Some("o2"));
+        assert_eq!(reach_question_outcome("no_grader::01M9ROOT"), None);
+        assert_eq!(reach_question_outcome("attempts_exhausted:o1"), None);
+        assert_eq!(reach_question_outcome("grader_not_reached:o1:0123"), None);
+    }
+
     fn state() -> ProjectControllerState {
         task_core::store::project_controller_default_state("p", "2026-11-05T00:00:00Z")
     }

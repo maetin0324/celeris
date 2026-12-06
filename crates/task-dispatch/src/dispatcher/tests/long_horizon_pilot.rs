@@ -908,5 +908,8 @@ async fn long_horizon_pilot_restart_and_clock_jump_keep_one_root() {
     p.finish(test, json!({"restarts": 1, "clock_jump_hours": 24}));
 }
 
+/// ADR 2026-12-06-goal-loop-controller-holder D7 の前半（接頭辞 `goal_loop_impl_e2e_a_`）。[`Pilot`] を使う。
+#[path = "goal_loop_impl_e2e.rs"]
+mod goal_loop_impl_e2e;
 #[path = "long_horizon_pilot_review.rs"]
 mod review_check;

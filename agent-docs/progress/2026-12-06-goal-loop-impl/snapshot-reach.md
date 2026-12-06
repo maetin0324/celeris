@@ -21,19 +21,23 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
     `SnapshotRoot.satisfied_outcome_ids`・`ProjectSnapshot.recorded_outcome_ids`。
   - `unverified_outcomes`（I1）の第 2 項を `root_delivers` にした（D6。人は grader の無い Outcome も記録できる）。
 - `crates/task-ops/src/project_snapshot.rs`
-  - `root_row` が `goal_graders` で root の最後の review の run（最後の `ReviewVerdict` の run。reopen・retry で捨てる）が
-    `ReviewCommandChecked` を書いたときだけ、同じ run の `ArtifactProduced`（`goal-grader/<o>/result.json`）を読む。file の sha256 が event と違う・
-    読めない・schema・Outcome の id・result の値が違う → `rejected`・`result_unreadable`。
-  - `build` が `satisfied_outcome_ids`（`pp::satisfied_outcome_ids`）と `recorded_outcome_ids` を埋める。
-  - `SnapshotContext.workspace_roots: Option<WorkspaceRoots>` を足した。`None` の呼び出し側は結果の file を読まず、結果のある Outcome は
-    `rejected`・`result_unreadable`（到達にしない側）。
-  - 到達の記録の読み（`recorded_outcome_times`）を `project_controller_view` からここへ移した。Roadmap の evidence の検査は `root_delivers`。
+  - `attach_graders(store, workspace_roots, &mut snapshot)` を足した。各 root について `goal_graders` が、root の最後の review の run
+    （最後の `ReviewVerdict` の run。reopen・retry で捨てる）が `ReviewCommandChecked` を書いたときだけ、同じ run の `ArtifactProduced`
+    （`goal-grader/<o>/result.json`）を root の足回りから読む。file の sha256 が event と違う・読めない・schema・Outcome の id・result の値が違う →
+    `rejected`・`result_unreadable`。続けて `satisfied_outcome_ids` を `pp::satisfied_outcome_ids` で導く。足回りの基準で成果物を読む形は
+    既存の `checkpoints` と同じ。
+  - `build`（`root_row`）は `graders`・`satisfied_outcome_ids` を空で作る。`attach_graders` を呼ばない読み口（人の到達の記録の検査・I1 の
+    数え直し・画面の到達。どれも `root_delivers` だけを使う）では、どの Outcome も満たさない（到達にしない側。D5）。
+  - `build` が `recorded_outcome_ids` を埋める。到達の記録の読み（`recorded_outcome_times`）を `project_controller_view` からここへ移した。
+    Roadmap の evidence の検査は `root_delivers`。
+  - `SnapshotContext` と dispatcher の `build_snapshot` の引数は base のまま（欄・引数を足さない）。
 - `crates/task-ops/src/project_controller_view.rs`: `recorded_outcomes(snapshot)` は snapshot の `recorded_outcome_ids` を返すだけ。
-  `summary` の到達は `pp::unverified_outcomes`（I1 と同じ関数）、`evidence_root_ids` は `root_delivers`。`reach` は `workspace_roots: None`。
+  `summary` の到達は `pp::unverified_outcomes`（I1 と同じ関数）、`evidence_root_ids` は `root_delivers`。`reach` は `attach_graders` を呼ばない。
 - `crates/task-ops/src/roadmap.rs`: 人の到達の記録の根拠の検査（`check_status`）を `root_delivers` にした。
-- `crates/task-dispatch/src/dispatcher/project_decider_ts.rs`: `build_snapshot` に `workspace_roots` を足し、`decide` は `configure` で受けた
-  足回りの基準を渡す。`recorded` は snapshot の欄を読む（2 つ目の読みを作らない）。`recheck_achievement` は `None`。
-- compile を通すための写し: `SnapshotContext` の literal に `workspace_roots: None`（task-dispatch の `project_resume.rs`・試験、task-api・celeris の試験）。
+- `crates/task-dispatch/src/dispatcher/project_decider_ts.rs`: `decide` は `configure` で受けた足回りの基準があるとき（daemon の
+  `project_wake` は毎回 `configure` を呼ぶ）、`checkpoint_section` の前に `ps::attach_graders` を呼ぶ。`recorded` は snapshot の欄を読む
+  （2 つ目の読みを作らない）。`recheck_achievement` は `attach_graders` を呼ばない（`root_delivers` だけを使う）。
+  dispatcher module の本体の行は base と同じ（+2・−2）。
 - `control-ts/fixtures/project_controller/invariants.jsonl` を `cargo run -q -p task-core --example dump-project-controller-fixtures` で生成し直した
   （fixture の done・合格・取り込み済みの root は reached の grader の行を持つ形。`satisfied_outcome_ids`・`recorded_outcome_ids` は同じ関数で導く）。
 
@@ -42,14 +46,14 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
 守る不変条件: done・合格・取り込み済み（`root_delivers`）の root でも、grader 無し・検証不合格・未達・goal 不一致は到達にならない。base の試験は
 `root_satisfies` を done・合格・取り込みだけで真にする形で grader の判定を入力に持たないため、この違いを検出できない。
 
-- `crates/task-ops/src/project_snapshot/reach_tests.rs`（store と本物の events・成果物の file を `root_row` で読む）
+- `crates/task-ops/src/project_snapshot/reach_tests.rs`（store と本物の events・成果物の file を `root_row` と `attach_graders` で読む）
   - `goal_loop_reach_no_grader_is_not_reached`（grader 無し）
   - `goal_loop_reach_rejected_verdict_is_not_reached`（検証不合格 `verdict_rejected`）
   - `goal_loop_reach_not_reached_verdict_is_not_reached`（未達。`not_reached`・`verdict_sha256` を写す）
   - `goal_loop_reach_goal_mismatch_is_not_reached`（goal 不一致 `goal_mismatch`）
   - `goal_loop_reach_verified_reached_satisfies`（合格。`verdict_ref` の形、`satisfied_outcome_ids`、取り込みが欠ける・stale なら満たさない）
-  - `goal_loop_reach_only_last_review_results_count`（worker の run の結果は数えない、reopen で前の review の結果を捨てる、sha256 の不一致と
-    足回りの基準なしは `result_unreadable`）
+  - `goal_loop_reach_only_last_review_results_count`（worker の run の結果は数えない、reopen で前の review の結果を捨てる、sha256 の不一致は
+    `result_unreadable`、`attach_graders` を通さない行は grader を持たず満たさない）
 - `crates/task-core/src/project_proposal_tests.rs`: `goal_loop_reach_unverified_counts_human_record_by_root_delivers`（I1 は人の記録と
   `root_delivers` を数える。grader が reached になると `root_satisfies`・`satisfied_outcome_ids` が真）
 
@@ -59,8 +63,12 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
 - `cargo nextest run -p task-core -p task-ops` → 2213 passed, 1 skipped（`script_fixtures` の fixture の一致を含む）。
 - `cargo check --workspace --tests` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- 計画の範囲の check（`$CELERIS_WU_SCOPE_PATHS` の path を許可の正規表現に当てる）→ exit 0（範囲外の path 0）。
+- `python3 scripts/dev/repo-health/repo_health.py --repo . --base "$CELERIS_WU_BASE" --head worktree --policy-version 1` →
+  verdict=pass、new 0・worsened 0。
 - `git diff --stat $CELERIS_WU_BASE -- crates/task-core/migrations/ scripts/dev/goal-loop-eval/` → 0 行。
-- clippy・test-affected の結果は run の報告（result.json）に書く。
+- test-affected の結果は下の「1 回目の check の不合格と直し」と run の報告（result.json）に書く。
 
 ## 直した既存の試験と理由
 
@@ -76,10 +84,23 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
 - goal_grader の結果の読み手の形（`GoalGraderResult`）は ADR D2 の欄の名で書いた。並行の WU grader-review が書き手の型を task-core に置いたら、
   integrate-core で読み手をその型に寄せる（同じ形を 2 つ持たない）。
 
+## 1 回目の check の不合格と直し
+
+1 回目の run の提出は計画の check 2 件で落ちた。
+
+- 範囲の check: `SnapshotContext` に欄 `workspace_roots`、`build_snapshot` に引数を足したため、compile を通す写しが範囲外の
+  `crates/celeris/tests/project_controller_e2e.rs`・`project_controller_replay.rs` に及んだ。
+- repo-health の `size.responsibility-growth`: 同じ写し（`project_resume.rs`・`record_without_roadmap` の literal、`build_snapshot` の引数）で
+  module `crates/task-dispatch/src/dispatcher` の本体の行が 32188 → 32189 に増えた（閾値 8000 を超えた既存の単位の悪化）。
+
+直し: 欄と引数を足すのをやめ、grader の結果の読みを `ps::attach_graders` に分けた（足回りの基準を持つ decider だけが呼ぶ）。
+`crates/celeris`・task-api の試験・`project_resume.rs`・`project_revocation.rs` は base のまま（差分 0）。
+
 ## ADR との違い
 
 - ADR D1 は到達の記録を読むのを `project_controller_view::recorded_outcomes` の 1 か所とした。`project_snapshot::build` がその欄を埋めると
   `project_snapshot → project_controller_view` の依存が足され module の循環になるので、読みの本体（`recorded_outcome_times`）を
   `project_snapshot` に移し、`project_controller_view::recorded_outcomes` は snapshot の欄を返すだけにした（読む場所は 1 か所のまま）。
-- `SnapshotContext.workspace_roots` は `Option`。dispatcher の決定器は `configure` で受けた足回りの基準を渡す。人の記録の検査・I1 の数え直し・
-  `project_resume` は `root_delivers` だけを使うので `None`。
+- ADR D1 は `graders`・`satisfied_outcome_ids` を `build` が毎回作ると書いた。結果の file を読むには足回りの基準が要り、`build` の入力
+  （`SnapshotContext`）に足すと範囲外の crate の試験と dispatcher の行に写しが及ぶので、`attach_graders` に分けた。dispatcher の決定器は
+  `configure` で受けた足回りの基準で毎回呼ぶ。保存しない導出の欄である点は変わらない。

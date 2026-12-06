@@ -35,7 +35,7 @@ pub fn recorded_outcomes(snapshot: &ProjectSnapshot) -> BTreeSet<String> {
 }
 
 /// R1 の入力（[`ps::OutcomeReachTimes`]）: 今の Outcome の数と、D6 で到達した Outcome（記録があり
-/// `pp::unverified_outcomes` に入らない）ごとの到達の時刻（[`recorded_outcome_times`]）。
+/// `pp::unverified_outcomes` に入らない）ごとの到達の時刻（[`ps::recorded_outcome_times`]）。
 pub fn outcome_reach_times(
     store: &SqliteStore,
     mode: ControllerMode,
@@ -83,8 +83,6 @@ pub fn reach(
             wakes: Vec::new(),
             limits: SnapshotLimits::default(),
             now,
-            // 到達の読み口は人の記録と `root_delivers` だけを使い、goal_grader の結果を読まない。
-            workspace_roots: None,
         },
     )?;
     let recorded = recorded_outcomes(&snapshot);

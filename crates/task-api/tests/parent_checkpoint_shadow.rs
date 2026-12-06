@@ -258,7 +258,6 @@ impl Shadow {
                 wakes: Vec::new(),
                 limits: SnapshotLimits::default(),
                 now: OffsetDateTime::now_utc(),
-                workspace_roots: None,
             },
         )
         .expect("snapshot");

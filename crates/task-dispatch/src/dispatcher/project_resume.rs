@@ -278,7 +278,6 @@ fn outcome_evidence(
             wakes: Vec::new(),
             limits: SnapshotLimits::default(),
             now,
-            workspace_roots: None,
         },
     )
     .map_err(|e| StoreError::Invalid(e.to_string()))?;

@@ -8,7 +8,7 @@
 
 use time::OffsetDateTime;
 
-use super::checkpoint_tests::roots;
+use super::checkpoint_tests::{roots, snapshot_with};
 use super::*;
 use crate::add::{NewTaskSpec, create_task};
 
@@ -113,12 +113,10 @@ fn review(store: &SqliteStore, task: &Task, run: &str) {
     }
 }
 
-/// 足回りの基準を渡した `root_row`。合格・取り込み済みの形にそろえてから返す（D1 の条件だけを比べる）。
-fn row(store: &SqliteStore, dir: &std::path::Path, task: &Task) -> pp::SnapshotRoot {
-    let roots = roots(dir);
+/// `root_row` の行（合格・取り込み済みの形にそろえる。D1 の条件だけを比べる）。
+fn delivered_row(store: &SqliteStore, task: &Task) -> pp::SnapshotRoot {
     let mut r = root_row(
         store,
-        Some(&roots),
         task,
         None,
         OffsetDateTime::now_utc(),
@@ -127,8 +125,15 @@ fn row(store: &SqliteStore, dir: &std::path::Path, task: &Task) -> pp::SnapshotR
     .expect("row");
     r.reviewer_passed = true;
     r.integrated = true;
-    r.satisfied_outcome_ids = pp::satisfied_outcome_ids(&r, &[outcome()]);
     r
+}
+
+/// Outcome `o1`（acceptance `A`）の snapshot に root 1 件を置き、足回りの基準を渡して [`attach_graders`] で読んだ行。
+fn row(store: &SqliteStore, dir: &std::path::Path, task: &Task) -> pp::SnapshotRoot {
+    let mut snapshot = snapshot_with(Vec::new());
+    snapshot.roots = vec![delivered_row(store, task)];
+    attach_graders(store, &roots(dir), &mut snapshot).expect("graders");
+    snapshot.roots.remove(0)
 }
 
 /// 1 通りの入力（結果の本文。`None` は grader 無し）の root の行。
@@ -218,8 +223,8 @@ fn goal_loop_reach_verified_reached_satisfies() {
 }
 
 /// worker の run（`ReviewCommandChecked` を書かない）が同じ name の結果を置いても数えない。最後の review の run の結果
-/// だけを読み、reopen の後は前の review の結果を捨てる。sha256 が event と違う・足回りを渡さない結果は
-/// `result_unreadable` で到達にしない。
+/// だけを読み、reopen の後は前の review の結果を捨てる。sha256 が event と違う結果は `result_unreadable` で到達にしない。
+/// [`attach_graders`] を通さない行（`build` だけの読み口）は grader を持たず、到達にしない。
 #[test]
 fn goal_loop_reach_only_last_review_results_count() {
     let reached = result_json(pp::GRADER_REACHED, None, &[]);
@@ -274,22 +279,10 @@ fn goal_loop_reach_only_last_review_results_count() {
     );
     assert!(!pp::root_satisfies(&r, &outcome()));
 
-    // 足回りの基準を渡さない読み口は file を読まない（到達にしない側）。
-    let mut r = root_row(
-        &store,
-        None,
-        &task,
-        None,
-        OffsetDateTime::now_utc(),
-        &mut Vec::new(),
-    )
-    .expect("row");
-    r.reviewer_passed = true;
-    r.integrated = true;
-    assert_eq!(
-        r.graders[0].reason_code.as_deref(),
-        Some(pp::GRADER_RESULT_UNREADABLE)
-    );
+    // `attach_graders` を通さない行は file を読まない（到達にしない側）。人の記録の根拠（`root_delivers`）は変わらない。
+    let r = delivered_row(&store, &task);
+    assert!(r.graders.is_empty());
+    assert!(r.satisfied_outcome_ids.is_empty());
     assert!(!pp::root_satisfies(&r, &outcome()));
     assert!(pp::root_delivers(&r, &outcome()));
 }

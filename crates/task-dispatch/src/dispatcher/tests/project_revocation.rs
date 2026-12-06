@@ -115,7 +115,6 @@ impl Case {
                 wakes: Vec::new(),
                 limits: SnapshotLimits::default(),
                 now: self.env.now(),
-                workspace_roots: None,
             },
         )
         .unwrap()

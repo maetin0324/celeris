@@ -122,7 +122,6 @@ impl Fx {
                 wakes: vec![],
                 limits: pp::SnapshotLimits::default(),
                 now: OffsetDateTime::now_utc(),
-                workspace_roots: None,
             },
         )
         .expect("snapshot")

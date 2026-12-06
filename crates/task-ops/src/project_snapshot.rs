@@ -77,10 +77,6 @@ pub struct SnapshotContext {
     pub wakes: Vec<SnapshotWake>,
     pub limits: SnapshotLimits,
     pub now: OffsetDateTime,
-    /// 成果物の file（goal_grader の結果）を読む足回りの基準（[`artifact_bytes`]）。`None` の呼び出し側（人の到達の記録の
-    /// 検査・I1 の数え直しのように [`pp::root_delivers`] だけを使う読み口）は結果の file を読まず、最後の review が結果を
-    /// 記録した Outcome の行は `rejected`・`result_unreadable` になる（到達にしない側に倒す。D5）。
-    pub workspace_roots: Option<WorkspaceRoots>,
 }
 
 /// 冪等キーの行の `result_json`（起票時の controller の値）。
@@ -201,7 +197,6 @@ pub fn acceptance_criteria<'a>(
 ///   `artifact_exists`・`knowledge_page` の条件）があること（I4）。
 fn root_row(
     store: &SqliteStore,
-    workspace_roots: Option<&WorkspaceRoots>,
     task: &Task,
     meta: Option<&LaunchRootMeta>,
     now: OffsetDateTime,
@@ -209,9 +204,6 @@ fn root_row(
 ) -> Result<SnapshotRoot, OpsError> {
     let events = store.events_for(task.id)?;
     let verdicts = review_verdicts(events.iter().map(|(_, e)| e));
-    let graders = goal_graders(events.iter().map(|(_, e)| e), &task.id.to_string(), &|a| {
-        artifact_bytes(store, workspace_roots?, task, a)
-    });
     let mut passed_by_review = false;
     let mut merged = false;
     let mut produced = false;
@@ -334,10 +326,37 @@ fn root_row(
         continues_root_ids: meta
             .map(|m| m.continues_root_ids.clone())
             .unwrap_or_default(),
-        graders,
-        // Outcome の版が決まった後に `build` が埋める。
+        // goal_grader の結果は成果物の file を読む足回りの基準が要るので [`attach_graders`] が埋める。
+        graders: Vec::new(),
         satisfied_outcome_ids: Vec::new(),
     })
+}
+
+/// ADR 2026-12-06-goal-loop-controller-holder D1・D2: snapshot の各 root に goal_grader の結果（`graders`。[`goal_graders`]）を読み、
+/// `satisfied_outcome_ids` を [`pp::satisfied_outcome_ids`]（[`pp::root_satisfies`]）で導く。結果の file は root の足回り
+/// （`workspace_roots` で解く [`crate::workspace::local_dir`]）からの相対で読む（[`checkpoints`] と同じ基準）。
+/// これを呼ばない読み口（人の到達の記録の検査・I1 の数え直し・画面の到達。[`pp::root_delivers`] だけを使う）の snapshot は
+/// `graders` が空で、どの Outcome も満たさない（到達にしない側。D5）。
+pub fn attach_graders(
+    store: &SqliteStore,
+    workspace_roots: &WorkspaceRoots,
+    snapshot: &mut ProjectSnapshot,
+) -> Result<(), OpsError> {
+    for root in &mut snapshot.roots {
+        let Some(task) = parse_task_id(&root.id)
+            .map(|id| store.get(id))
+            .transpose()?
+            .flatten()
+        else {
+            continue;
+        };
+        let events = store.events_for(task.id)?;
+        root.graders = goal_graders(events.iter().map(|(_, e)| e), &root.id, &|a| {
+            artifact_bytes(store, workspace_roots, &task, a)
+        });
+        root.satisfied_outcome_ids = pp::satisfied_outcome_ids(root, &snapshot.outcomes);
+    }
+    Ok(())
 }
 
 /// dispatcher が root の成果物 dir に書く goal_grader の結果（schema [`pp::GOAL_GRADER_RESULT_SCHEMA`]）のうち snapshot が
@@ -484,7 +503,6 @@ pub fn build(
     for t in &tasks {
         roots.push(root_row(
             store,
-            ctx.workspace_roots.as_ref(),
             t,
             metas.get(&t.id.to_string()),
             ctx.now,
@@ -538,9 +556,6 @@ pub fn build(
                 .map(|o| o.id.clone())
                 .collect();
         }
-    }
-    for r in &mut roots {
-        r.satisfied_outcome_ids = pp::satisfied_outcome_ids(r, &outcomes);
     }
     let mode = ControllerMode::parse(&ctx.controller.mode).unwrap_or(ControllerMode::Enabled);
     let mut snapshot = ProjectSnapshot {
@@ -1160,7 +1175,6 @@ mod root_row_tests {
         }
         root_row(
             &store,
-            None,
             &task,
             None,
             OffsetDateTime::now_utc(),
@@ -1273,7 +1287,6 @@ mod root_row_tests {
         task.status = Status::Done;
         root_row(
             &store,
-            None,
             &task,
             None,
             OffsetDateTime::now_utc(),
@@ -1477,7 +1490,7 @@ mod checkpoint_tests {
                 },
             )
             .expect("artifact");
-        let row = root_row(&store, None, &task, None, now, &mut Vec::new()).expect("row");
+        let row = root_row(&store, &task, None, now, &mut Vec::new()).expect("row");
         (store, row)
     }
 
@@ -1596,7 +1609,7 @@ mod checkpoint_tests {
         assert_eq!(failed[0].unmapped.len(), 1);
     }
 
-    fn snapshot_with(checkpoints: Vec<pp::SnapshotCheckpoint>) -> ProjectSnapshot {
+    pub(super) fn snapshot_with(checkpoints: Vec<pp::SnapshotCheckpoint>) -> ProjectSnapshot {
         const REQUEST: &str = "依頼\n```celeris-outcomes\n[{\"id\":\"o1\",\"title\":\"t\",\"acceptance\":[\"A\"]}]\n```\n";
         ProjectSnapshot {
             now: "2026-11-23T00:00:00Z".into(),

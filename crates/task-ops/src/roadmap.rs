@@ -171,7 +171,6 @@ pub fn check_status(
             wakes: Vec::new(),
             limits: pp::SnapshotLimits::default(),
             now,
-            workspace_roots: None,
         },
     )
     .map_err(|e| match e {

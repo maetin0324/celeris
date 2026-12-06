@@ -68,7 +68,15 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
 - `python3 scripts/dev/repo-health/repo_health.py --repo . --base "$CELERIS_WU_BASE" --head worktree --policy-version 1` →
   verdict=pass、new 0・worsened 0。
 - `git diff --stat $CELERIS_WU_BASE -- crates/task-core/migrations/ scripts/dev/goal-loop-eval/` → 0 行。
-- test-affected の結果は下の「1 回目の check の不合格と直し」と run の報告（result.json）に書く。
+- `bash scripts/dev/test-affected.sh` → exit 1。web の typecheck・unit（777 件）、control-ts の typecheck・unit（154 件）、repo-health は合格。
+  `test-ts-verify.sh` が 18 passed・2 failed（A・J）で止まり、その後の cargo の試験は走っていない。原因は TS の入力検査
+  （`control-ts/src/domains/project_controller.ts` の `validateInput` の既知の欄の一覧）が snapshot の新しい欄を未知の欄として拒むこと
+  （golden の project_controller 0/15、`unknown field recorded_outcome_ids`）。`control-ts/src` はこの WU の範囲外で、TS が新しい欄を
+  読む変更は次の段の ts-decider の担当（objective「TS の決定器はこの段で変えない」）。
+- `cargo nextest run -p task-dispatch --no-fail-fast` → 2032 件中 2009 passed・23 failed。落ちたのは全て
+  `dispatcher::tests::project_wake::project_cos::project_achievement`（`project_revocation` を含む）で、grader の無い root を controller が
+  到達として記録する（`mark_milestone` → `RecordOutcome`）前提の試験。新しい契約では `root_satisfies` が検証済みの grader の reached を要るので
+  記録されない。objective の指示どおり、D6 の撤去と同じ変更として次の段の effects が直す。log は run の成果物 `logs/` にある。
 
 ## 直した既存の試験と理由
 

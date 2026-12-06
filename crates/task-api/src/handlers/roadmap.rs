@@ -7,9 +7,9 @@
 //! - `POST …/roadmap/proposals/{version}/decide` `{decision: approve|reject, note}`: **人の token だけ**（403
 //!   `roadmap_decide_requires_human`）。approve で今の版が進み、前の版は `superseded`。CoS は registry の
 //!   EXCLUDED（human_only）。
-//! - `POST …/roadmap/outcomes/{oid}/status` `{status, evidence_refs, reason}`: 人の token だけ（controller の
-//!   `mark_milestone` の適用は `task_ops::roadmap::record_status_tx` を直接使う）。`reached` は evidence の
-//!   root を Rust が確かめる。
+//! - `POST …/roadmap/outcomes/{oid}/status` `{status, evidence_refs, reason}`: 人の token だけ。Outcome の到達を記録する
+//!   唯一の経路（controller は記録せず、`pc/reach-record` の問いで人に記録を求める。ADR 2026-12-06-goal-loop-controller-holder
+//!   D6）。`reached` は evidence の root を Rust が確かめる。
 //!
 //! `/milestones` は使わない（D2。旧 milestones の 410 はそのまま）。
 

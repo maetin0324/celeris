@@ -328,7 +328,7 @@ pub struct ControllerOutcomeStatus {
     pub title: String,
     /// `request_block` か `roadmap`。
     pub source: String,
-    /// 到達の記録（Roadmap の `reached` か適用済みの `mark_milestone`）がある。
+    /// 人の到達の記録（承認済みの Roadmap の `reached`）がある。controller は記録しない（ADR 2026-12-06-goal-loop-controller-holder D6）。
     pub recorded: bool,
     /// 条件を満たす root（done・合格・取り込み済み）の id。
     pub evidence_root_ids: Vec<String>,

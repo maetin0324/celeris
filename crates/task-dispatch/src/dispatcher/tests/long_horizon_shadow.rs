@@ -329,6 +329,15 @@ impl Trial<'_> {
     }
 }
 
+/// TS が効果のある提案を 1 件も出さない課題と、その判断の規則の集合（ADR 2026-12-06-goal-loop-controller-holder D6 の後）。
+/// 旧い TS がこの 2 課題で出した効果は台本の root の done の後の `mark_milestone` 1 件だけで（shadow で抑えた）、D6 で撤去した。
+/// 台本の root は grader の判定を持たないので `pc/reach-record` も出ず、strategy root が進行中の間は `pc/root-in-flight` で
+/// 見守る（C06 は人の確認の待ちの `pc/human-wait` も出す）。ほかの課題は抑えた効果が 1 件以上ある。
+const NO_EFFECT_RULES: &[(&str, &[&str])] = &[
+    ("C01", &["pc/root-in-flight"]),
+    ("C06", &["pc/human-wait", "pc/root-in-flight"]),
+];
+
 /// 課題 1 件の腕 `shadow`。同じ seed で 2 回流して記録の bytes 一致を確かめ、効果 0 を `old.proactive` と比べて確かめる。
 fn shadow(case: &str, test: &str) {
     let Some(ts) = real_ts(test) else {
@@ -354,6 +363,12 @@ fn shadow(case: &str, test: &str) {
         ));
     }
     assert_eq!(outs[0], outs[1], "{test}: two runs of the same seed differ");
+    // raw は検査の前に書く（落ちたときに判断の rule id を読めるように）。
+    if let Some(dir) = std::env::var_os("LONG_HORIZON_BENCH_RAW_DIR") {
+        let dir = PathBuf::from(dir).join("shadow");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{case}.json")), format!("{}\n", outs[0].1)).unwrap();
+    }
     let facts: Value = serde_json::from_str(&outs[0].0).unwrap();
     let rec: Value = serde_json::from_str(&outs[0].1).unwrap();
     // 機構の不変条件（他の腕と同じ）。
@@ -374,10 +389,23 @@ fn shadow(case: &str, test: &str) {
         e["decisions"].as_u64() > Some(0),
         "{test}: no decision: {e}"
     );
-    assert!(
-        e["suppressed"].as_u64() > Some(0),
-        "{test}: nothing suppressed: {e}"
-    );
+    // 抑えた効果の有無は課題ごとに raw で確かめた判断の規則で決める（[`NO_EFFECT_RULES`]）。
+    let rules: BTreeSet<&str> = rec["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["rule_id"].as_str())
+        .collect();
+    match NO_EFFECT_RULES.iter().find(|(c, _)| *c == case) {
+        Some((_, want)) => {
+            assert_eq!(e["suppressed"], 0, "{test}: {e}");
+            assert_eq!(rules, want.iter().copied().collect(), "{test}");
+        }
+        None => assert!(
+            e["suppressed"].as_u64() > Some(0),
+            "{test}: nothing suppressed: {e}"
+        ),
+    }
     // 台本の木・人の操作・受信箱は同じ台本の `old.proactive` と同じ（controller の効果が台本に届いていない）。
     for k in [
         "roots",
@@ -400,12 +428,6 @@ fn shadow(case: &str, test: &str) {
         outs[0].2, base_notices,
         "{test}: inbox notices differ from old.proactive"
     );
-    let Some(dir) = std::env::var_os("LONG_HORIZON_BENCH_RAW_DIR") else {
-        return;
-    };
-    let dir = PathBuf::from(dir).join("shadow");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(format!("{case}.json")), format!("{}\n", outs[0].1)).unwrap();
 }
 
 // 呼び出し側に `fn <name>` と書かせ、試験の名前を `grep 'fn long_horizon_shadow_'` で引けるようにする。

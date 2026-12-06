@@ -54,7 +54,7 @@ impl Case {
         );
     }
 
-    fn validations(&self) -> Vec<String> {
+    pub(super) fn validations(&self) -> Vec<String> {
         self.decisions()
             .into_iter()
             .rev()
@@ -97,7 +97,7 @@ impl Case {
     }
 
     /// 今の snapshot（root の行と Outcome だけを見る。controller の値は使わない）。
-    fn snapshot(&self) -> ProjectSnapshot {
+    pub(super) fn snapshot(&self) -> ProjectSnapshot {
         use task_core::project_proposal::{SnapshotController, SnapshotLimits};
         task_ops::project_snapshot::build(
             &self.store,
@@ -157,12 +157,10 @@ fn spec(id: &str, acceptance: &str, checks: &[&str]) -> RoadmapOutcomeSpec {
     }
 }
 
-/// 達成まで進めた案件（根拠の root を返す）。
-fn achieved_case(roadmap: bool, repo: bool) -> (Case, Task) {
-    let mut c = lying_case(&["o1"]);
-    if roadmap {
-        c.approve_roadmap(&["o1"]).unwrap();
-    }
+/// 達成まで進めた案件（根拠の root を返す）。到達は人が Roadmap に記録する（controller は記録しない。
+/// ADR 2026-12-06-goal-loop-controller-holder D6）ので、案件は承認済みの Roadmap を持つ。
+fn achieved_case(repo: bool) -> (Case, Task) {
+    let mut c = roadmap_case(&["o1"]);
     let r = c.root(c.p.id, "o1", repo);
     c.review_done(&r, true);
     if repo {
@@ -170,6 +168,7 @@ fn achieved_case(roadmap: bool, repo: bool) -> (Case, Task) {
     } else {
         c.deliver(&r);
     }
+    c.human_record("o1", &r).unwrap();
     c.settle();
     assert_eq!(c.phase(), ControllerPhase::Achieved);
     (c, r)
@@ -191,7 +190,7 @@ fn assert_revoked(c: &Case) {
 /// waiting に戻す。旧い達成の判断と Roadmap の `reached` の記録は残る。cron の wake は使わない。
 #[test]
 fn project_revocation_reopen_after_achieved_returns_to_waiting() {
-    let (mut c, r) = achieved_case(true, false);
+    let (mut c, r) = achieved_case(false);
     let reached_before = c.roadmap_reached("o1");
     c.reopen(&r);
     c.settle_events();
@@ -226,19 +225,19 @@ fn project_revocation_reopen_after_achieved_returns_to_waiting() {
 /// なっても、達成に戻らない。
 #[test]
 fn project_revocation_review_fail_after_achieved() {
-    let (mut c, r) = achieved_case(false, false);
+    let (mut c, r) = achieved_case(false);
     c.reopen(&r);
     c.review_done(&r, false);
     c.set_status(&r, Status::Failed, "review_fail");
     c.settle_events();
     assert_revoked(&c);
-    assert_eq!(c.records_applied(), 1);
+    assert_eq!(c.roadmap_reached("o1"), 1);
 }
 
 /// G1（取り込みの reopen）: repo 付きの root の取り込みが取り消されたら waiting に戻り、取り込み直すと再達成する。
 #[test]
 fn project_revocation_integration_reopened_after_achieved() {
-    let (mut c, r) = achieved_case(true, true);
+    let (mut c, r) = achieved_case(true);
     c.integration_reopened(&r);
     c.settle_events();
     assert_revoked(&c);
@@ -251,7 +250,7 @@ fn project_revocation_integration_reopened_after_achieved() {
 /// G1（陰性）: 根拠が残っていれば、cron の wake でも別の案件の root の reopen でも achieved のまま（静けさを保つ）。
 #[test]
 fn project_revocation_intact_evidence_and_other_project_stay_achieved() {
-    let (mut c, _r) = achieved_case(false, false);
+    let (mut c, _r) = achieved_case(false);
     let foreign_project = pc_project(&c.store, Some(ControllerMode::Enabled));
     let foreign = c.root(foreign_project.id, "o1", false);
     c.review_done(&foreign, true);
@@ -268,7 +267,7 @@ fn project_revocation_intact_evidence_and_other_project_stay_achieved() {
 /// 数え直し、旧い root は新しい条件の根拠にならないので waiting に戻る。旧い `reached` の記録は残る。
 #[test]
 fn project_revocation_human_roadmap_change_reopens() {
-    let (mut c, _r) = achieved_case(true, false);
+    let (mut c, _r) = achieved_case(false);
     c.approve_specs(vec![spec("o1", "o1 の新しい条件が通る", &[])]);
     c.settle();
     assert_ne!(c.phase(), ControllerPhase::Achieved);
@@ -286,7 +285,7 @@ fn project_revocation_human_roadmap_change_reopens() {
 /// 決める。どちらの順でも achieved を書き直さない。
 #[test]
 fn project_revocation_crash_and_human_race_never_rewrite_achieved() {
-    let (mut c, r) = achieved_case(false, false);
+    let (mut c, r) = achieved_case(false);
     let achieved_before = achieved_decisions(&c);
     // 1 回目: BeforeCommit で panic（crash）。
     c.d.set_project_controller_hook(Box::new(|b| {
@@ -365,31 +364,18 @@ fn planner_ts(s: &ProjectSnapshot) -> Value {
     if let Some(r) = s
         .roots
         .iter()
-        .find(|r| task_core::project_proposal::root_satisfies(r, o))
+        .find(|r| task_core::project_proposal::root_delivers(r, o))
     {
-        let marked = s
-            .roadmap
-            .as_ref()
-            .and_then(|v| v.get("outcomes"))
-            .and_then(Value::as_array)
-            .is_some_and(|rows| {
-                rows.iter().any(|v| {
-                    v["id"] == o.id
-                        && v["status"] == "reached"
-                        && v["evidence"]
-                            .as_array()
-                            .is_some_and(|es| es.contains(&json!(format!("task:{}", r.id))))
-                })
-            });
-        if !marked {
-            return proposal(
-                s,
-                json!({"kind": "mark_milestone", "outcome_id": o.id, "evidence_refs": [format!("task:{}", r.id)]}),
-                "pc/milestone-reached",
-                &[],
-            );
+        // 到達は人の記録（snapshot の `recorded_outcome_ids`）だけ。記録が無ければ人を待つ（D6）。
+        if s.recorded_outcome_ids.contains(&o.id) {
+            return achieved(s);
         }
-        return achieved(s);
+        return proposal(
+            s,
+            json!({"kind": "wait", "waiting_on": [{"kind": "human", "target": r.id, "note": "人の到達の記録を待つ"}], "next_wake_after_secs": 3600, "phase": "waiting"}),
+            "pc/test-reach-record",
+            &[],
+        );
     }
     let in_flight: Vec<&str> = s
         .roots
@@ -468,6 +454,15 @@ fn project_revocation_e2e_reach_invalidate_fix_reachieve() {
     run_root(&c, &r1, true);
     c.settle_events();
     c.settle();
+    assert_ne!(
+        c.phase(),
+        ControllerPhase::Achieved,
+        "no record before the human's"
+    );
+    assert_eq!(c.roadmap_reached("o1"), 0);
+    c.human_record("o1", &r1).unwrap();
+    c.settle_events();
+    c.settle();
     assert_eq!(c.phase(), ControllerPhase::Achieved);
     assert_eq!(c.roadmap_reached("o1"), 1);
     steps.push(snap(&c, "achieved"));
@@ -491,6 +486,7 @@ fn project_revocation_e2e_reach_invalidate_fix_reachieve() {
     );
     steps.push(snap(&c, "fix_launched"));
     run_root(&c, &r2, true);
+    c.human_record("o1", &r2).unwrap();
     c.settle_events();
     c.settle();
     assert_eq!(c.phase(), ControllerPhase::Achieved);
@@ -567,6 +563,7 @@ fn controller_achieved_case() -> (Case, Task) {
     assert_eq!(roots.len(), 1);
     let r1 = c.task(roots[0].id);
     run_root(&c, &r1, true);
+    c.human_record("o1", &r1).unwrap();
     c.settle_events();
     c.settle();
     assert_eq!(c.phase(), ControllerPhase::Achieved);
@@ -609,7 +606,7 @@ fn assert_human_change_reopens_and_reachieves(
     assert_eq!(old.status, "done");
     assert_eq!(old.stale_outcome_ids, vec!["o1".to_owned()]);
     let o1 = snap.outcomes.iter().find(|o| o.id == "o1").unwrap();
-    assert!(!task_core::project_proposal::root_satisfies(old, o1));
+    assert!(!task_core::project_proposal::root_delivers(old, o1));
     // TS が嘘をついて達成と申告しても、Rust の数え直し（到達の記録はあっても根拠の root が無い）は o1 を未達とする。
     let recorded: std::collections::BTreeSet<String> = ["o1".to_owned()].into();
     assert_eq!(
@@ -627,6 +624,7 @@ fn assert_human_change_reopens_and_reachieves(
             .any(|a| matches!(&a.check, Check::Command { cmd, .. } if cmd == expect_cmd))
     );
     run_root(&c, &r2, true);
+    c.human_record("o1", &r2).unwrap();
     c.settle_events();
     c.settle();
     assert_eq!(c.phase(), ControllerPhase::Achieved);

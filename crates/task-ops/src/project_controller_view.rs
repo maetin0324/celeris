@@ -16,10 +16,10 @@ use task_core::project_proposal::{
     self as pp, ProjectSnapshot, SnapshotController, SnapshotLimits,
 };
 use task_core::project_wake::{
-    ControllerAuthority, ControllerBudgetLimits, ControllerGrant, ControllerMode,
-    ControllerNextWake, ControllerOutcomeStatus, ControllerPhase, ControllerTrace,
-    ControllerWaitReason, ProjectControllerDecision, ProjectControllerState,
-    ProjectControllerSummary, ProjectWake, ProjectWakeKind,
+    ControllerAuthority, ControllerBudgetLimits, ControllerGrant, ControllerNextWake,
+    ControllerOutcomeStatus, ControllerPhase, ControllerTrace, ControllerWaitReason,
+    ProjectControllerDecision, ProjectControllerState, ProjectControllerSummary, ProjectWake,
+    ProjectWakeKind,
 };
 use task_core::store::SqliteStore;
 use time::OffsetDateTime;
@@ -38,10 +38,9 @@ pub fn recorded_outcomes(snapshot: &ProjectSnapshot) -> BTreeSet<String> {
 /// `pp::unverified_outcomes` に入らない）ごとの到達の時刻（[`ps::recorded_outcome_times`]）。
 pub fn outcome_reach_times(
     store: &SqliteStore,
-    mode: ControllerMode,
     snapshot: &ProjectSnapshot,
 ) -> Result<ps::OutcomeReachTimes, String> {
-    let times = ps::recorded_outcome_times(store, mode, snapshot)?;
+    let times = ps::recorded_outcome_times(store, snapshot)?;
     let recorded: BTreeSet<String> = times.keys().cloned().collect();
     let unverified: BTreeSet<String> = pp::unverified_outcomes(snapshot, &recorded)
         .into_iter()

@@ -101,25 +101,6 @@ pub fn pending_children(store: &SqliteStore, parent: TaskId) -> Result<usize, Op
         .count())
 }
 
-/// ADR-0016 M5・ADR 2026-12-06-review-children-wait-from-events D2: 全 pass の判定を記録したまま完了を保留している
-/// reviewing の task の、review した run の id（events から導く。[`crate::derive::review_passed_pending_completion`]）。
-/// reviewing でなければ `None`。dispatcher の `settle_awaiting_children` が読む。
-pub fn review_children_wait(store: &SqliteStore, task: &Task) -> Result<Option<String>, OpsError> {
-    if task.status != Status::Reviewing {
-        return Ok(None);
-    }
-    Ok(crate::derive::review_passed_pending_completion(
-        &store.events_for(task.id)?,
-    ))
-}
-
-/// 子待ちの親か（D2）: 判定が全 pass で記録済みで、委譲した子に終端でないものがある。dispatcher の `recover_reviews`・
-/// `is_idle`・snapshot の `task_waits`（M7）が読む。子が全て終端なら子待ちではない（`settle_awaiting_children` が進めるか、
-/// 進めなければ `recover_reviews` が review し直す）。
-pub fn awaits_children_after_review(store: &SqliteStore, task: &Task) -> Result<bool, OpsError> {
-    Ok(review_children_wait(store, task)?.is_some() && pending_children(store, task.id)? > 0)
-}
-
 /// `parent` の祖先の ID 列（親、その親、…）。
 pub fn ancestors(store: &SqliteStore, task: &Task) -> Result<Vec<TaskId>, OpsError> {
     let mut out = Vec::new();

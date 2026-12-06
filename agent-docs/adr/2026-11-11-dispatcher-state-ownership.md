@@ -524,7 +524,3 @@ D1 の表の `ProbePorts` の 3 行の field 列は、change-map の名 `now_uni
 - D1 の表の `TestHooks` の行と field の表の `test_disable_stale_priority`・`test_disable_write_set_gate`・`test_skip_pre_review_sync`・
   `test_sync_conflict_as_review_fail` の行、上の付記「own-hooks の実装」の `EffectAblation` の記述は当時の記録で、現行の実装ではない。
   D6 の規則（試験用の切替は `TestHooks` の 1 field に置く）は変えない。
-
-### 付記（2026-12-06、ADR 2026-12-06-review-children-wait-from-events）
-- 表の `awaiting_children` の行は当時の記録。field は消した（子待ちの正本は SQLite の events で、dispatcher の
-  `children_wait`・`is_awaiting_children` が毎回導く）。`holds_task` も子待ちを含めない。

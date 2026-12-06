@@ -262,8 +262,9 @@ impl Dispatcher {
     pub(super) fn settle_awaiting_children(&mut self) -> Result<(), DispatchError> {
         for task in self.store.list(Some(Status::Reviewing))? {
             let task_id = task.id;
-            let Some(run_id) = task_ops::delegate::review_children_wait(self.store.as_ref(), &task)
-                .map_err(ops_to_store)?
+            let Some(run_id) =
+                crate::children_wait::review_children_wait(self.store.as_ref(), &task)
+                    .map_err(ops_to_store)?
             else {
                 continue;
             };

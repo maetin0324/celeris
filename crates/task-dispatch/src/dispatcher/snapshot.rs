@@ -186,7 +186,7 @@ impl Dispatcher {
         // snapshot は観測値で、tick を止めない）。
         let reviewing = self.store.list(Some(Status::Reviewing)).unwrap_or_default();
         for parent in reviewing {
-            if !task_ops::delegate::awaits_children_after_review(self.store.as_ref(), &parent)
+            if !crate::children_wait::awaits_children_after_review(self.store.as_ref(), &parent)
                 .unwrap_or(false)
             {
                 continue;

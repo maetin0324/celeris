@@ -1966,7 +1966,7 @@ impl Dispatcher {
         // ADR-0016 M5: 子待ちの親も（events から導く。ADR 2026-12-06-review-children-wait-from-events D2）。
         for t in self.store.list(Some(Status::Reviewing))? {
             if !self.coord.is_awaiting_human(t.id)
-                && !task_ops::delegate::awaits_children_after_review(self.store.as_ref(), &t)
+                && !crate::children_wait::awaits_children_after_review(self.store.as_ref(), &t)
                     .map_err(ops_to_store)?
             {
                 return Ok(false);

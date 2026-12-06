@@ -622,7 +622,7 @@ impl Dispatcher {
         for task in reviewing_tasks {
             if !self.supervisor.is_reviewing(task.id)
                 && self.is_eligible(&task)
-                && !task_ops::delegate::awaits_children_after_review(self.store.as_ref(), &task)
+                && !crate::children_wait::awaits_children_after_review(self.store.as_ref(), &task)
                     .map_err(ops_to_store)?
             {
                 candidates.push(task);

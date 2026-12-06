@@ -81,7 +81,7 @@ async fn first_daemon_reaches_children_wait(
     let waiting = tick_until(&mut d, 500, || {
         let p = store.get(parent).unwrap().unwrap();
         p.status == Status::Reviewing
-            && task_ops::derive::review_passed_pending_completion(
+            && crate::children_wait::review_passed_pending_completion(
                 &store.events_for(parent).unwrap(),
             )
             .is_some()
@@ -93,7 +93,7 @@ async fn first_daemon_reaches_children_wait(
     );
     assert_eq!(reviewer_runs(&store, parent), 1);
     assert!(
-        task_ops::delegate::awaits_children_after_review(
+        crate::children_wait::awaits_children_after_review(
             &store,
             &store.get(parent).unwrap().unwrap()
         )

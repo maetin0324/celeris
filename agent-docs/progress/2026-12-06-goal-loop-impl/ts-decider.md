@@ -132,8 +132,8 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
     stub の root は grader の判定を持たないので、新しい TS は次の Outcome の root を起票せず `pc/no-grader` で人に聞く（「exactly one new
     root after progress」が 1 本で止まる）。D5 のとおりの挙動で、Pilot に goal_grader の判定を置く変更は e2e-a・e2e-b（D7）の土台と同じ。
   - task-dispatch `long_horizon_bench::long_horizon_shadow` 2 件（c01_stale_event・c06_auth_wait）: shadow の腕で抑えた効果が 0 件
-    （`suppressed 0`・`decisions_with_effect 0`）。旧い TS が出した起票・`mark_milestone`（shadow で抑えられる）の代わりに、新しい TS は
-    問い・待ちを出す。問いが shadow で `none` と記録される理由は未確認。
+    （`suppressed 0`・`decisions_with_effect 0`、判断は 49 件）。旧い TS の起票・`mark_milestone`（shadow で抑えられる）が出なくなったと
+    推定するが、新しい TS がこの bench でどの規則を出したかは未確認（effects・e2e で bench の期待を直すときに確かめる）。
   - celeris `project_controller_e2e` 2 件（core_s2_s3・core_s5）: `mark_milestone` を期待し、新しい TS は `escalate`（`pc/no-grader`）を出す。
   - script-runtime `script_host_runner_match_passes_all_suites_and_activates` 1 件: 試験の stub の bundle（`crates/script-runtime/tests/script_host_runner.rs`
     の `PC_KEYS`）が base の欄の一覧のままで、fixture の `recorded_outcome_ids`（snapshot-reach が足した）を未知の欄として落とす。

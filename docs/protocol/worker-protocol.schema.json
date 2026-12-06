@@ -4539,7 +4539,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "`subagent_tool` / `llm_cli` / `llm_api`。",
+          "description": "`subagent_tool` / `llm_cli` / `llm_api` / `pattern_kill`。",
           "type": "string"
         },
         "matched": {

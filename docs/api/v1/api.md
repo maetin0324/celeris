@@ -933,7 +933,8 @@ CoS の `/cos/operations` 経由では、coding または objective・acceptance
 `truncated` / `error` を**あれば**持つ（**追加のみ**。付けないワーカー・導入前のイベントには無い。ADR-0048 D2）。
 
 `worker_policy_violation` は `{run_id, kind, tool, matched, command}`（ADR 2026-10-07-worker-no-subagents-no-llm-cli D5）: worker が
-subagent の道具（`kind = subagent_tool`）・別の LLM CLI（`llm_cli`）・LLM API（`llm_api`）を起動しようとした決定的な検出。警告で
+subagent の道具（`kind = subagent_tool`）・別の LLM CLI（`llm_cli`）・LLM API（`llm_api`）を起動しようとした、または名前の pattern で
+process を止めた（`pattern_kill`。`killall`、`-P` の無い `pkill`。ADR 2026-12-06-worker-no-pattern-kill D2）決定的な検出。警告で
 run は止めない。同じ内容は `worker_progress`（`kind = status`・`error = true`・`msg` が `policy: ` で始まる）にも出る。reviewer には
 `ReviewRequest.policy_violations` として渡る（D6）。
 

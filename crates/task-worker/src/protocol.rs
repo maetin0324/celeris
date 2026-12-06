@@ -147,7 +147,7 @@ impl RubricItem {
 /// ADR 2026-10-07-worker-no-subagents-no-llm-cli D6: reviewer に見せる検出 1 件（`Event::WorkerPolicyViolation` の写し）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ReviewPolicyViolation {
-    /// `subagent_tool` / `llm_cli` / `llm_api`。
+    /// `subagent_tool` / `llm_cli` / `llm_api` / `pattern_kill`。
     pub kind: String,
     /// 道具名（`Bash` / `command_execution` / `Agent` …）。
     pub tool: String,

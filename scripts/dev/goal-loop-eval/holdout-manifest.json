@@ -1,0 +1,8 @@
+{
+ "path": "/local/celeris/data/workspaces/01M9297Q6M1VDC601S2WPFB1CV/wu/holdout/artifacts/goal-loop-holdout/goal-loop-holdout-v1.tar",
+ "bytes": 143360,
+ "sha256": "43221b57a6976a6e53b210e3de0543667b5956113ab31299df6573f989570d3f",
+ "cases": 19,
+ "canary": "glh-175c492d9085174f80d5e809a4fcb023",
+ "sealed_at": "2026-12-06T00:47:16Z"
+}

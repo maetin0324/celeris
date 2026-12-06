@@ -234,10 +234,8 @@ impl GoalGrader {
                         .check(
                             base,
                             outcome,
-                            &bundle,
-                            &verdict,
-                            bundle_bytes,
-                            verdict_bytes,
+                            (&bundle, bundle_bytes),
+                            (&verdict, verdict_bytes),
                             &mut result,
                         )
                         .await;
@@ -282,15 +280,13 @@ impl GoalGrader {
         )
     }
 
-    /// D2 の 2〜4: check-verdict・goal の一致・achieved。timeout したら `true`。
+    /// D2 の 2〜4: check-verdict・goal の一致・achieved。束と判定は（path、中身の byte）。timeout したら `true`。
     async fn check(
         &self,
         base: &Path,
         outcome: &Outcome,
-        bundle: &Path,
-        verdict: &Path,
-        bundle_bytes: &[u8],
-        verdict_bytes: &[u8],
+        (bundle, bundle_bytes): (&Path, &[u8]),
+        (verdict, verdict_bytes): (&Path, &[u8]),
         result: &mut GoalGraderResult,
     ) -> bool {
         let child = tokio::process::Command::new("python3")

@@ -60,7 +60,13 @@ minichunk.py だけ）の base に `scripts/dev/repo-health/repo_health.py` が�
   読む口）→ exit 0（`source: absent`）
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- seed-health の検査の結果は result.json の evidence に書く（closeout が提出時の HEAD で repo の検査を実行し直す）。
+seed-health の提出時の HEAD で実行（closeout が統合後の HEAD で実行し直す）。
+- `bash scripts/dev/test-affected.sh` → exit 0（long-horizon-pilot の単体試験 308 件 OK、test-git-seed: OK、
+  test-stub-reviewer: OK、check-health は verdict=pass、repo_health_gate: all checks passed）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/progress-index.sh --check` → exit 0
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は上の 3 file だけ
 
 ## 未解決
 - daemon を使う段（test-long-horizon-pilot.sh 段 2・2b・2c、test-pilot-drain.sh）は D6 の合わせ（WorkUnit d6-driver）の後に

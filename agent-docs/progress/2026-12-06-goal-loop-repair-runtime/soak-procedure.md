@@ -82,6 +82,25 @@ updated: 2026-12-06
 - `cargo clippy --workspace -- -D warnings`: exit 0（`Finished`、60 秒）。
 - `sh scripts/dev/progress-index.sh --check`: exit 0（`progress-index --check: ok`）。
 
+## 前回の run の後の check の不合格（run 1 の後）
+- 事実（本番 DB の events を読み取り専用で読んだ）: run 1 の後の 5 つの check のうち 0・1・2（test-affected、695 秒）・4（repo health）は
+  合格し、3 の範囲 check だけが 44 ms で `exec failed: io error: No such file or directory (os error 2)` になった。この check の
+  log file（`work-unit-checks/soak-procedure/<ms>-3.log`）は作られていない。log は spawn の後に開くので、`sh -c` の spawn そのものが
+  ENOENT で失敗した。同じ check を同じ cwd・同じ `CELERIS_WU_SCOPE_PATHS` で run 2 の冒頭に走らせると exit 0（範囲外の path なし）。
+- 推定の原因（未確認。経路は code で確かめた）: 本番 daemon の worker DB guard（`crates/task-worker/src/db_guard.rs`）は spawn の前に
+  `writable_children` で DB の dir の子を数え、fork 後の `pre_exec` でそれらを bind し直す。同じ dir には daemon が
+  `celeris.knowledge-curation.json.tmp`（約 18 MB）を書いて rename する（`crates/celeris/src/knowledge_curation.rs` の `save_state`）。
+  数えた後・bind の前にその一時 file が rename で消えると、bind が ENOENT になり spawn が失敗する。成果物の不備ではない。
+  本番の events に同じ文面の check の不合格は 2 件ある。
+- 扱い: 成果は変えず、同じ check を提出時の HEAD で再実行して exit 0 を確かめた（下の証拠）。db_guard は高 risk の sandbox の class で、
+  この WU の範囲外。提案 1 に書いた。
+
 ## 未解決
 - worker が run の中で打つ pattern kill の禁止と検出は WU soak-guard の範囲（この WU の差分に無い）。
 - 2026-11-06 の N2 の提案 2（driver が一時 home の DB を消す前に要約を `--out` に写す）は範囲外で未着手。
+- check の spawn が DB guard の競合で ENOENT になる件（上の節）。担当は未定（この WU の範囲外）。
+
+## 提案
+1. `crates/task-worker/src/db_guard.rs` の `writable_children` と `pre_exec` の bind の間に DB の dir の一時 file が消える競合を除く
+   （例: daemon の状態 file を DB の dir の外に置く、または bind の ENOENT を「もう無い子」として飛ばす）。sandbox の class なので設計 brief を伴う
+   task として起票するのがよい。

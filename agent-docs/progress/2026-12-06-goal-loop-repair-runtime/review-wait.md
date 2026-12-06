@@ -1,0 +1,59 @@
+---
+title: goal-loop repair-runtime WU review-wait — 子待ちの親の判定を events から導き、再起動で reviewer run を増やさない
+tasks: [01M96297AKJ4B744X1PW46R2Y0]
+status: done
+updated: 2026-12-06
+---
+# goal-loop repair-runtime WU review-wait
+
+完了日: 2026-12-06
+
+## 根本原因
+- review が全 pass で委譲した子が未終端のとき、`review_verdict.rs` は判定（`ReviewVerdict`）と「waiting for N delegated child task(s)」を
+  events に書き、子待ちを `ExecutionCoordination::await_children`（メモリの `HashMap`）にだけ入れていた。
+- daemon の再起動で map が空になり、`leases.rs` の `recover_reviews` が `!is_awaiting_children` の除外を外して、子待ちの親に
+  reviewer run を起こし直していた（識別実験 B の「親の reviewer run が再起動ごとに 1 件増える」）。Plan kind の検証済みの計画も
+  メモリにだけあった。
+
+## 変更（設計は ADR 2026-12-06-review-children-wait-from-events）
+- `task_ops::derive::review_passed_pending_completion`: events を後ろから見て、遷移か `WorkerStarted` までの判定が全 pass なら
+  review した run の id を返す（子待ちの正本）。
+- dispatcher（`child_tasks.rs`）: `children_wait`（reviewing の task に上を当てる）と `is_awaiting_children`（それ + `pending_children > 0`）。
+  `settle_awaiting_children`・`recover_reviews`・`is_idle`・snapshot の `task_waits`（M7）がこれを読む。
+- `ExecutionCoordination` の `awaiting_children`・`AwaitingChildren`・`await_children` ほか 3 method を消した。`holds_task` と
+  `crate::orphan` の定義 1. から子待ちを外した（子待ちの親は reviewing で lease も run も持たず、`holds_task_in_hand` の呼び元は
+  reviewing の task を見ないので、回収の判定は変わらない）。
+- Plan kind: 子待ちを抜けるときに `<artifacts_dir>/plan.json` を review と同じ検証で読み直す（`review::read_plan`、
+  `Dispatcher::plan_check` を `spawn_review` と共有）。読めなければ review 直後の `(true, Plan, None)` と同じ `ReviewFail`。
+- 新しい event kind・列・設定は足していない。ADR-0016 M5・2026-10-11-task-wait-reasons・2026-11-09-unscheduled-restart-hold・
+  2026-11-11-dispatcher-state-ownership に、この ADR を指す付記を足した（消した行 0）。
+
+## 守る不変条件と試験
+- 不変条件: daemon を作り直しても子待ちの親に reviewer run を起こし直さない。子が終端になったら reviewer run を足さずに親を進める
+  （`done`、Plan kind なら計画の子を作る）。子待ちの正本は SQLite の events（`task-state-in-sqlite`）。lease の回収の判定は変えない
+  （`lease-single-holder`）。
+- 試験 `crates/task-dispatch/src/dispatcher/tests/parent_review_wait.rs`:
+  - `parent_review_wait_survives_two_restarts_without_another_reviewer_run`: 親 P（`Check::Reviewer`）と未終端の子 C（blocked）、
+    stub の reviewer が全 pass。同じ DB の file で dispatcher を 2 回作り直し、P の reviewer の `WorkerStarted` が 1 件のまま・idle・
+    snapshot の M7 に C が出ることを確かめる。C に答えて done にすると、P は reviewer run を足さずに `done`
+    （遷移は dispatch・worker_done・review_pass）。
+  - `parent_review_wait_plan_reads_the_plan_again_after_a_restart`: Plan kind の P で再起動を挟み、C の done の後に計画の子 a・b・c が
+    作られ、reviewer run は 1 件、`review_fail` が無い。
+  - `task-ops` の `review_passed_pending_completion_is_the_last_all_pass_verdicts_without_a_later_run`: 導出の単体試験。
+- 既存の試験で検出できなかった理由: 子待ちの試験（`review.rs` の `non_aggregate_parent_stays_reviewing_until_children_finish_then_completes`
+  など）は dispatcher を作り直さず、メモリの map が残ったまま判定していた。
+- 検出の確認: `recover_reviews` の子待ちの除外を一時的に外すと、新しい 2 件の試験が落ちた（`parent_review_wait.rs` の
+  reviewer run の数の assert）。確認の後に元に戻した。
+- 待ちは出来事待ち（tick ごとに store を見る。上限の tick 数で打ち切る）で、CPU 負荷をかけない。
+
+## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+- `cargo nextest run -p task-dispatch -E 'test(/parent_review_wait/)'` → 2 passed
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `bash scripts/dev/test-affected.sh` → 下の「test-affected の結果」
+
+## 未解決
+- 無し（この WU の範囲）。
+
+## 提案
+- 無し。

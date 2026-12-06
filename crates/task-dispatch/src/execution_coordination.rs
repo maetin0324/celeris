@@ -9,7 +9,7 @@
 //! （ADR 2026-11-14-atomic-task-credential-verified D1 と付記 2026-11-14 cred-cache）。
 //!
 //! unit own-coord-b が移したもの（D1 の表で unit 列が own-coord-b の行）: task・WU の待ち（見送りの理由・人の承認待ち・
-//! 子待ち・review の持ち越し）、WU の check と段の統合の process、完了の channel、tick の数と間隔、新しい仕事を
+//! review の持ち越し）、WU の check と段の統合の process、完了の channel、tick の数と間隔、新しい仕事を
 //! 受けるか、全体の並列度、停滞の見張り（ADR-0079 D10・ADR 2026-10-23 D5）。review の持ち越しの値 `S` と完了の
 //! 値 `C` は dispatcher の型で、この module は型引数で受ける（review の module と `dispatcher` module を使わない）。
 //! lease の回収と abort で待ちを消すときは、`RunSupervisor` が手放した run の鍵（`TaskId`）を method の引数で受ける。
@@ -17,7 +17,9 @@
 //! WU の check と段の統合の process（`checking`・`integrating`）は下位 owner [`ProcessTable`]、停滞の見張り
 //! （`stall_watch`・`stalled_tasks`・`liveness_checked_at`）は下位 owner [`LivenessWatch`] に置く。どちらも
 //! `ExecutionCoordination` の private な field としてだけ作り、呼び元は `processes()`・`liveness()`（と `_mut`）から
-//! method を呼ぶ。子待ち・review の持ち越しと合わせて見る `holds_task`・`abort_in_hand` は `ExecutionCoordination` が持つ。
+//! method を呼ぶ。review の持ち越しと合わせて見る `holds_task`・`abort_in_hand` は `ExecutionCoordination` が持つ。
+//! 委譲した子を待つ親（ADR-0016 M5）はメモリに持たない。正本は SQLite の events で、dispatcher が毎回導く
+//! （ADR 2026-12-06-review-children-wait-from-events D3）。
 //! write set の blocker の判断は予約と待機の表を引数で受ける純粋関数 `write_set_blocker`、見送りの記録は owner の method。
 //!
 //! run の集合は持たない（D1「run の集合と lease の照合」。正本は `crate::run_supervisor::RunSupervisor`）。write set の
@@ -30,7 +32,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use task_core::plan::PlanOutput;
 use task_core::{AccountAdapter, SqliteStore, StoreError, Task, TaskId, TaskWait};
 use task_ops::daemon::{SnapshotReviewResyncHalted, SnapshotStalledTask};
 use task_worker::Terminal;
@@ -201,12 +202,6 @@ pub(crate) struct CheckingEntry {
     pub(crate) provider: ProviderId,
 }
 
-/// ADR-0016 M5: 子待ちの親について覚えておくもの。
-pub(crate) struct AwaitingChildren {
-    pub(crate) run_id: String,
-    pub(crate) plan: Option<PlanOutput>,
-}
-
 /// drain・持ち主の喪失で手放す、手元の WU の check と段の統合（[`ExecutionCoordination::abort_in_hand`]）。
 pub(crate) struct InHand {
     pub(crate) checking: Vec<(String, CheckingEntry)>,
@@ -256,8 +251,6 @@ pub(crate) struct ExecutionCoordination<S, C> {
     dispatch_waits: HashMap<TaskId, TaskWait>,
     /// 人間の承認待ちで延期中の reviewing タスク（`is_idle` 判定用。ADR-0010 D8）。
     awaiting_human: HashSet<TaskId>,
-    /// ADR-0016 D2 / M5: レビューは全 pass だが、委譲した子が終端になるのを待っている reviewing タスク。値はその run の id と、Plan kind なら検証済みの plan（子が終わってから `complete_plan` する）。
-    awaiting_children: HashMap<TaskId, AwaitingChildren>,
     /// 手元の WU の check と段の統合の process（下位 owner [`ProcessTable`]。`checking`・`integrating`）。
     processes: ProcessTable,
     /// worker・review・WU の check・統合・評価・設計 review の完了の channel（spawn した task が送り、`drain_completions` が受ける）。
@@ -295,7 +288,6 @@ impl<S, C> ExecutionCoordination<S, C> {
             liveness: LivenessWatch::default(),
             dispatch_waits: HashMap::new(),
             awaiting_human: HashSet::new(),
-            awaiting_children: HashMap::new(),
             processes: ProcessTable::default(),
             tx,
             rx,
@@ -742,22 +734,6 @@ impl<S, C> ExecutionCoordination<S, C> {
         self.awaiting_human.iter().copied()
     }
 
-    pub(crate) fn await_children(&mut self, task_id: TaskId, waiting: AwaitingChildren) {
-        self.awaiting_children.insert(task_id, waiting);
-    }
-
-    pub(crate) fn is_awaiting_children(&self, task_id: TaskId) -> bool {
-        self.awaiting_children.contains_key(&task_id)
-    }
-
-    pub(crate) fn awaiting_children_tasks(&self) -> Vec<TaskId> {
-        self.awaiting_children.keys().copied().collect()
-    }
-
-    pub(crate) fn take_awaiting_children(&mut self, task_id: TaskId) -> Option<AwaitingChildren> {
-        self.awaiting_children.remove(&task_id)
-    }
-
     // ---- WU の check と段の統合の process（下位 owner `ProcessTable`） ----
 
     /// 手元の WU の check と段の統合の process（読み取り）。
@@ -770,14 +746,14 @@ impl<S, C> ExecutionCoordination<S, C> {
         &mut self.processes
     }
 
-    /// その task の check・統合・子待ちを手元に持っているか（`crate::orphan` の定義の 1. のうちこの owner の分）。
+    /// その task の check・統合を手元に持っているか（`crate::orphan` の定義の 1. のうちこの owner の分）。子待ちの親は
+    /// lease も run も持たないので含めない（ADR 2026-12-06-review-children-wait-from-events D5）。
     pub(crate) fn holds_task(&self, task_id: TaskId) -> bool {
         self.processes
             .checking
             .values()
             .any(|e| e.task_id == task_id)
             || self.processes.integrating.contains_key(&task_id)
-            || self.awaiting_children.contains_key(&task_id)
     }
 
     /// drain・持ち主の喪失で、手元の check と統合を全部手放し、review の持ち越しを消す（止めるのは呼び元）。
@@ -804,7 +780,7 @@ impl<S, C> ExecutionCoordination<S, C> {
 
 /// [`ExecutionCoordination`] の下位 owner: 手元の WU の check と段の統合の process（ADR 2026-11-11 D1 の表の
 /// `checking`・`integrating`。owner は `ExecutionCoordination` で、この型はその field としてだけ作る）。
-/// field は private で、`holds_task`・`abort_in_hand` のように子待ち・review の持ち越しと合わせて見る処理は
+/// field は private で、`holds_task`・`abort_in_hand` のように review の持ち越しと合わせて見る処理は
 /// `ExecutionCoordination` の method が持つ。
 #[derive(Default)]
 pub(crate) struct ProcessTable {
@@ -1210,7 +1186,6 @@ mod tests {
             fields,
             [
                 "accepting_new_work",
-                "awaiting_children",
                 "awaiting_human",
                 "browser_ledger",
                 "browser_prereq_rescan",

@@ -92,3 +92,6 @@ tasks: [01M6ZS10R7YCVNNE2A9EHJ68N1]
   出ること）と、`task_ops::stagnation` の `scan_due` の単体試験。
 - promote の後に operator が見る値: promote の直後（最初の 1〜2 分）に `cos_inbox_items` の `source_kind =
   'task_unscheduled'` の行が新しく出ないこと。出たら `GET /tasks/{id}` の `waits` が空かを見る（空なら正しい検知）。
+
+### 付記（2026-12-06、ADR 2026-12-06-review-children-wait-from-events）
+- 上の「`awaiting_children` は再起動で空になる」は解消した。子待ちは events から導き、再起動の直後から M7 として出る。

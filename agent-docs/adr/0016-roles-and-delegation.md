@@ -93,6 +93,9 @@
   再起動でメモリが消えた場合は既存の復旧経路（`recover_reviews`）が再レビューする（判定が二重に記録されるだけで状態は変わらない）。
   `aggregate = false` の親は子の成否を問わず `done` になる（子の失敗は木の中で見える。親の受け入れ条件は既に pass している）。
   子待ちの親は `awaiting_human` と同じく idle 判定の待ち対象から外す（子が `ready`/`running` なら子の側で idle でなくなる）。
+  - 付記（2026-12-06）: 子待ちはメモリの `awaiting_children` に持たず、events（最後の全 pass の `ReviewVerdict` の後に遷移も新しい run も無い）と
+    `pending_children` から導く。再起動しても reviewer run を起こし直さない。上の「メモリ上の `awaiting_children` に入れ」「再起動で…再レビューする」は
+    [ADR 2026-12-06-review-children-wait-from-events](2026-12-06-review-children-wait-from-events.md) が置き換える。
 - **M6. 上限の数え方。** 木の深さは「祖先の数 + 1」（根 = 1）。提案された子の深さが `max_tree_depth` を超えたら拒否。
   木の run 数は、根から全ての子孫について `WorkerStarted{role: None}`（ワーカー run）を数えた合計が `max_tree_runs` に達していたら拒否。
   1 run あたりの件数は同じ run の複数の `delegate` メッセージをまたいで数える。拒否は提案 1 件ごとに `WorkerProgress{msg: "delegate rejected: tasks[i] <title>: <reason>"}`

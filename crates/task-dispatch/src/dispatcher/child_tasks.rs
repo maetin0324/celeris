@@ -257,41 +257,66 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// ADR-0016 M5: 子待ちの親を毎 tick 数え直し、全て終端になったら集約 run（M4）か `ReviewPass`（Plan なら `complete_plan`）。
+    /// ADR-0016 M5・ADR 2026-12-06-review-children-wait-from-events D2: 全 pass の判定を記録したまま完了を保留している
+    /// reviewing の task の、review した run の id（events から導く。`task_ops::derive::review_passed_pending_completion`）。
+    /// reviewing でなければ `None`。
+    pub(super) fn children_wait(&self, task: &Task) -> Result<Option<String>, DispatchError> {
+        if task.status != Status::Reviewing {
+            return Ok(None);
+        }
+        Ok(task_ops::derive::review_passed_pending_completion(
+            &self.store.events_for(task.id)?,
+        ))
+    }
+
+    /// 子待ちの親か（D2）: 判定が全 pass で記録済みで、委譲した子に終端でないものがある。`recover_reviews`・`is_idle`・
+    /// snapshot の `task_waits` が読む。子が全て終端なら子待ちではない（`settle_awaiting_children` が進めるか、進めなければ
+    /// `recover_reviews` が review し直す）。
+    pub(super) fn is_awaiting_children(&self, task: &Task) -> Result<bool, DispatchError> {
+        Ok(self.children_wait(task)?.is_some()
+            && pending_children(self.store.as_ref(), task.id).map_err(ops_to_store)? > 0)
+    }
+
+    /// ADR-0016 M5: 子待ちの親（events から導く。D2）を毎 tick 数え直し、全て終端になったら集約 run（M4）か `ReviewPass`
+    /// （Plan なら `plan.json` を読み直して `complete_plan`。D4）。
     pub(super) fn settle_awaiting_children(&mut self) -> Result<(), DispatchError> {
-        let ids: Vec<TaskId> = self.coord.awaiting_children_tasks();
-        for task_id in ids {
-            let Some(task) = self.store.get(task_id)? else {
-                self.coord.take_awaiting_children(task_id);
+        for task in self.store.list(Some(Status::Reviewing))? {
+            let task_id = task.id;
+            let Some(run_id) = self.children_wait(&task)? else {
                 continue;
             };
-            if task.status != Status::Reviewing {
-                self.coord.take_awaiting_children(task_id);
-                continue;
-            }
             let pending = pending_children(self.store.as_ref(), task_id).map_err(ops_to_store)?;
             if pending > 0 {
                 continue;
             }
-            let Some(waiting) = self.coord.take_awaiting_children(task_id) else {
-                continue;
-            };
             // ADR-0021 D1: 子が失敗していたら、集約・完了より先に「やり直す or 人に聞く」。health D6.4: policy の
-            // 変更の承認を待った task は review をやり直す（`policy_review`）。
+            // 変更の承認を待った task は review をやり直す（`policy_review`。子待ちでなくなるので `recover_reviews` が拾う）。
             if self.policy_rereview(&task)?
-                || self.escalate_failed_children(&task, &waiting.run_id, &mut Vec::new())?
+                || self.escalate_failed_children(&task, &run_id, &mut Vec::new())?
             {
                 continue;
             }
             if self.needs_aggregate_run(&task)? {
-                self.schedule_aggregate_run(task_id, &waiting.run_id, Vec::new())?;
+                self.schedule_aggregate_run(task_id, &run_id, Vec::new())?;
                 continue;
             }
-            let result = match (task.kind, waiting.plan) {
-                (TaskKind::Plan, Some(plan)) => {
-                    self.complete_plan_with_children(&task, plan, Vec::new())?
-                }
-                _ => self.store.apply_transition_with_events(
+            let result = match self.plan_check(&task)? {
+                Some(check) => match self.reread_plan(&task, &check) {
+                    Ok(plan) => self.complete_plan_with_children(&task, plan, Vec::new())?,
+                    // review 直後の `(true, Plan, None)` と同じく計画をやり直す（D4）。
+                    Err(why) => {
+                        tracing::error!(%task_id, %run_id, %why, "plan of a parent that waited for children is no longer valid; treating as failure");
+                        self.store.apply_transition_with_events(
+                            task_id,
+                            Trigger::ReviewFail,
+                            vec![Event::worker_progress(
+                                run_id.clone(),
+                                format!("plan re-check after delegated children finished: {why}"),
+                            )],
+                        )
+                    }
+                },
+                None => self.store.apply_transition_with_events(
                     task_id,
                     Trigger::ReviewPass,
                     Vec::new(),
@@ -299,7 +324,7 @@ impl Dispatcher {
             };
             match result {
                 Ok(outcome) => {
-                    tracing::info!(%task_id, run_id = %waiting.run_id, next = ?outcome.next, "delegated children finished; parent completed");
+                    tracing::info!(%task_id, %run_id, next = ?outcome.next, "delegated children finished; parent completed");
                 }
                 Err(StoreError::InvalidTransition(e)) => {
                     tracing::warn!(%task_id, error = %e, "parent completion could not be applied");
@@ -308,6 +333,21 @@ impl Dispatcher {
             }
         }
         Ok(())
+    }
+
+    /// D4: 子待ちを抜ける Plan kind の親の `<artifacts_dir>/plan.json` を、review の暗黙の条件と同じ検証
+    /// （`crate::review::read_plan`）で読み直す。
+    fn reread_plan(
+        &self,
+        task: &Task,
+        check: &crate::review::PlanCheck,
+    ) -> Result<PlanOutput, String> {
+        let dir = self
+            .task_dir(task)
+            .ok_or_else(|| "the task has no workspace directory".to_string())?;
+        let artifacts_dir = self.artifacts_dir(task, &dir);
+        let rel = task_core::artifacts::rel_from(&dir, &artifacts_dir);
+        crate::review::read_plan(&artifacts_dir, &rel, check)
     }
 
     /// `task.acceptance` の各 `Check::Human` について `Approval` 子タスクを解決する（ADR-0008 D2）。

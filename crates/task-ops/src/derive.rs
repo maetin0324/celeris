@@ -460,6 +460,25 @@ pub fn last_run_id(events: &[(u64, Event)]) -> Option<String> {
     })
 }
 
+/// ADR-0016 M5・ADR 2026-12-06-review-children-wait-from-events D1: 全 pass の判定を記録したまま完了を保留している review の
+/// `run_id`（review した worker run）。events を後ろから見て、`Transitioned` か `WorkerStarted`（役割を問わない）に当たるまでの
+/// `ReviewVerdict` を集め、1 件以上あって全て pass なら最後の判定の `run_id`。判定の後に遷移か新しい run（reviewer run を含む）が
+/// あれば `None`。全 pass の後に遷移を書かないのは委譲した子を待つ親だけなので、`reviewing` の task ではこれが子待ちの正本になる。
+pub fn review_passed_pending_completion(events: &[(u64, Event)]) -> Option<String> {
+    let mut latest: Option<&str> = None;
+    for (_, ev) in events.iter().rev() {
+        match ev {
+            Event::Transitioned { .. } | Event::WorkerStarted { .. } => break,
+            Event::ReviewVerdict { pass: false, .. } => return None,
+            Event::ReviewVerdict { run_id, .. } => {
+                latest.get_or_insert(run_id);
+            }
+            _ => {}
+        }
+    }
+    latest.map(str::to_string)
+}
+
 /// ADR-0072 D5（Phase E1）: 暗黙の WorkUnit での「このタスクの中の連番」（`WorkerStarted.run_seq`
 /// を DB の列としては持たず、events から数える。D5 は「WorkUnit の中の Run #n」と書いているが、
 /// 暗黙の WU では「タスク内の連番」と同義）。Reviewer run は数えない（ADR-0014 D1）。`events` に

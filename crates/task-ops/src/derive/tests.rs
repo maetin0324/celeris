@@ -642,3 +642,56 @@ fn current_run_seq_counts_worker_runs_only() {
     assert_eq!(current_run_seq(&events), 2);
     assert_eq!(current_run_seq(&[]), 0);
 }
+
+/// ADR 2026-12-06-review-children-wait-from-events D1: 子待ちは「最後の全 pass の判定の後に遷移も新しい run も無い」。
+/// 守る不変条件: 再起動でメモリが空でも子待ちを events だけから導け、遷移・新しい run・不合格の判定の後は子待ちにしない。
+/// 既存の試験で検出できない理由: 子待ちはメモリの map だけにあり、events から導く関数が無かった。
+#[test]
+fn review_passed_pending_completion_is_the_last_all_pass_verdicts_without_a_later_run() {
+    let started = |run_id: &str, role| Event::WorkerStarted {
+        run_id: run_id.into(),
+        adapter: "fake".into(),
+        model: "m".into(),
+        provider: None,
+        account: None,
+        role,
+        task_role: None,
+    };
+    let seq = |evs: Vec<Event>| -> Vec<(u64, Event)> {
+        evs.into_iter()
+            .enumerate()
+            .map(|(i, e)| (i as u64, e))
+            .collect()
+    };
+    let waiting = vec![
+        started("run-1", None),
+        transitioned("worker_done"),
+        started("rev-1", Some(RunRole::Reviewer)),
+        verdict("run-1", 0, true, "ok"),
+        verdict("run-1", 1, true, "ok"),
+        Event::worker_progress(
+            "run-1",
+            "waiting for 1 delegated child task(s) before completing",
+        ),
+    ];
+    assert_eq!(
+        review_passed_pending_completion(&seq(waiting.clone())).as_deref(),
+        Some("run-1")
+    );
+    // 判定の後に reviewer run が始まった（再 review）・遷移した・不合格が混ざる・判定が無いときは子待ちでない。
+    for tail in [
+        started("rev-2", Some(RunRole::Reviewer)),
+        transitioned("review_pass"),
+    ] {
+        let mut evs = waiting.clone();
+        evs.push(tail);
+        assert_eq!(review_passed_pending_completion(&seq(evs)), None);
+    }
+    let mut failed = waiting.clone();
+    failed.insert(4, verdict("run-1", 2, false, "missing"));
+    assert_eq!(review_passed_pending_completion(&seq(failed)), None);
+    assert_eq!(
+        review_passed_pending_completion(&seq(waiting[..3].to_vec())),
+        None
+    );
+}

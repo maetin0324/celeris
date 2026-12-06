@@ -1057,29 +1057,38 @@ fn check_plan_file(
     artifacts_rel: &str,
     check: &PlanCheck,
 ) -> (bool, String, Option<PlanOutput>) {
-    let path = artifacts_dir.join(PLAN_FILE_NAME);
-    let rel = format!("{artifacts_rel}/{PLAN_FILE_NAME}");
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) => return (false, format!("{rel} not found or unreadable: {e}"), None),
-    };
-    match parse_and_validate(
-        &text,
-        check.depth,
-        &check.limits,
-        &check.genres,
-        &check.repos,
-    ) {
+    match read_plan(artifacts_dir, artifacts_rel, check) {
         Ok(plan) => {
             let n = plan.tasks.len();
+            let rel = format!("{artifacts_rel}/{PLAN_FILE_NAME}");
             (
                 true,
                 format!("{rel} is a valid PlanOutput with {n} tasks"),
                 Some(plan),
             )
         }
-        Err(e) => (false, format!("{rel}: {e}"), None),
+        Err(why) => (false, why, None),
     }
+}
+
+/// `<artifacts_dir>/plan.json` を読み、`PlanOutput` として検証する（Plan kind の暗黙の条件。子待ちを抜ける Plan の親が
+/// 読み直すのも同じ関数。ADR 2026-12-06-review-children-wait-from-events D4）。`Err` は判定の理由の文。
+pub fn read_plan(
+    artifacts_dir: &Path,
+    artifacts_rel: &str,
+    check: &PlanCheck,
+) -> Result<PlanOutput, String> {
+    let rel = format!("{artifacts_rel}/{PLAN_FILE_NAME}");
+    let text = std::fs::read_to_string(artifacts_dir.join(PLAN_FILE_NAME))
+        .map_err(|e| format!("{rel} not found or unreadable: {e}"))?;
+    parse_and_validate(
+        &text,
+        check.depth,
+        &check.limits,
+        &check.genres,
+        &check.repos,
+    )
+    .map_err(|e| format!("{rel}: {e}"))
 }
 
 /// 依存・完了条件・検査・作業範囲・出力の無い WorkUnit の spec（repair と暗黙の `main`）。`budget` は

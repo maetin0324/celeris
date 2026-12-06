@@ -73,6 +73,11 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
   置き換え、`grader_not_reached_never_relaunches`・`grader_rejected_never_relaunches`・`no_grader_never_relaunches`・
   `answered_attempts_exhausted_never_launches` を足した（15 行 → 19 行。runner の `min_rows` 15 以上）。
 - `control-ts/fixtures/project_controller/invariants.jsonl`: `cargo run -q -p task-core --example dump-project-controller-fixtures` で生成し直した。
+- `crates/script-runtime/tests/script_host_runner.rs`: 試験の stub の bundle の snapshot の欄の一覧（`PC_KEYS`）に、業務 TS の
+  `parseInput` と同じく `recorded_outcome_ids` を任意の欄として足した（`PC_OPTIONAL_KEYS`）。生成し直した fixture の行はこの欄を持ち、
+  runner の probe（`project_controller_probe_input`）は持たないので、必須にも未知にもしない。未知の欄（probe の `write_db`）と欠けた欄
+  （probe の `limits`）で throw する検査はそのまま。attempt 1 の提出後に WU の check（`script_host_runner`）がこの stub で落ちた
+  （`unknown field in snapshot: recorded_outcome_ids`、19 行すべて exception）ので、この unit で直した。
 
 ## 試験
 
@@ -122,7 +127,7 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0（51 秒）。
 - `bash scripts/dev/test-affected.sh` → exit 100（914 秒）。web の typecheck・unit、control-ts の typecheck・test、`ts-verify.sh --grade`、
-  `test-ts-verify.sh` は合格。cargo の nextest（14 crate）は 8995 件中 8962 passed・33 failed・35 skipped。落ちた 33 件は全て、
+  `test-ts-verify.sh` は合格。cargo の nextest（14 crate）は 8995 件中 8962 passed・33 failed・35 skipped。落ちた 33 件のうち 32 件は、
   旧い契約（grader の無い done の root を到達に数える・`mark_milestone` で記録する・TS の入力の欄の一覧が base のまま）を前提にする試験で、
   この unit の範囲外（Rust の試験と効果）:
   - task-dispatch `project_wake::project_cos::project_achievement`（`project_revocation`・`project_evidence_integrity` を含む）23 件:
@@ -135,9 +140,8 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
     （`suppressed 0`・`decisions_with_effect 0`、判断は 49 件）。旧い TS の起票・`mark_milestone`（shadow で抑えられる）が出なくなったと
     推定するが、新しい TS がこの bench でどの規則を出したかは未確認（effects・e2e で bench の期待を直すときに確かめる）。
   - celeris `project_controller_e2e` 2 件（core_s2_s3・core_s5）: `mark_milestone` を期待し、新しい TS は `escalate`（`pc/no-grader`）を出す。
-  - script-runtime `script_host_runner_match_passes_all_suites_and_activates` 1 件: 試験の stub の bundle（`crates/script-runtime/tests/script_host_runner.rs`
-    の `PC_KEYS`）が base の欄の一覧のままで、fixture の `recorded_outcome_ids`（snapshot-reach が足した）を未知の欄として落とす。
-    base の fixture にも同じ欄があるので base でも落ちる（snapshot-reach の test-affected は ts-verify で止まり、ここまで走っていない）。
+  - script-runtime `script_host_runner_match_passes_all_suites_and_activates` 1 件: 試験の stub の `PC_KEYS` が base の欄の一覧のままで、
+    fixture の `recorded_outcome_ids` を未知の欄として落とした。attempt 2 で stub を直した（上の「変えた file」）。
 - 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"`）→ 変えた path は `control-ts/src/domains/project_controller.ts`・`.test.ts`・
   `control-ts/fixtures/project_controller/invariants.jsonl`・`crates/task-core/src/project_proposal_fixture.rs`・この記録だけ。
 
@@ -151,8 +155,7 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
   答えを見ない（D4 の表は両方を直す）。
 - `mark_milestone` の撤去: TS はもう出さない。Rust の `ProjectAction::MarkMilestone`・効果・schema、runner
   （`crates/script-runtime/src/bin/script-host-runner.rs` の `PROJECT_CONTROLLER_KINDS`）の `mark_milestone` は残っている。
-- 上の「結果」の 33 件の試験（旧い契約の前提）を新しい契約に合わせる: project_achievement 23 件・celeris の e2e 2 件・runner の stub の
-  `PC_KEYS`（`recorded_outcome_ids` を任意の欄にする）は effects、long_horizon_pilot 5 件・long_horizon_shadow 2 件は Pilot と bench の root に
+- 上の「結果」の 32 件の試験（旧い契約の前提）を新しい契約に合わせる: project_achievement 23 件・celeris の e2e 2 件は effects、long_horizon_pilot 5 件・long_horizon_shadow 2 件は Pilot と bench の root に
   goal_grader の判定を置く形（e2e-a・e2e-b の土台）か、`pc/no-grader` を期待する形に直す。直すまで integrate-core の test-affected は落ちる。
 
 ## 未解決

@@ -1,0 +1,135 @@
+{
+  "max_repairs": 3,
+  "max_repairs_per_class": 2,
+  "parent_questions": [],
+  "root_questions": [],
+  "root_review_verdicts": [
+    {
+      "criterion": 0,
+      "pass": false,
+      "reason": "not evaluated: a deterministic check failed",
+      "run_id": "01M94N1M5C6RXT5GMRCE418J9F",
+      "seq": 16
+    },
+    {
+      "criterion": 1,
+      "pass": false,
+      "reason": "cmd=\"python3 -I /local/celeris/data/workspaces/01M948W2WMVP9H76CT6W5VHRE7/repos/agent-platform/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /local/celeris/data/workspaces/01M948W2WMVP9H76CT6W5VHRE7/repos/agent-platform --bundle artifacts/grader-bundle.json artifacts/grader-verdict.json | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)[\\\"achieved\\\"] else 1)'\" exit=Some(1) expected=0 stdout_tail=\"\" stderr_tail=\"grader-bundle.json'\\nTraceback (most recent call last):\\n  File \\\"<string>\\\", line 1, in <module>\\n    import json,sys; sys.exit(0 if json.load(sys.stdin)[\\\"achieved\\\"] else 1)\\n                                   ~~~~~~~~~^^^^^^^^^^^\\n  File \\\"/usr/lib/python3.13/json/__init__.py\\\", line 293, in load\\n    return loads(fp.read(),\\n        cls=cls, object_hook=object_hook,\\n        parse_float=parse_float, parse_int=parse_int,\\n        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)\\n  File \\\"/usr/lib/python3.13/json/__init__.py\\\", line 346, in loads\\n    return _default_decoder.decode(s)\\n           ~~~~~~~~~~~~~~~~~~~~~~~^^^\\n  File \\\"/usr/lib/python3.13/json/decoder.py\\\", line 345, in decode\\n    obj, end = self.raw_decode(s, idx=_w(s, 0).end())\\n               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^\\n  File \\\"/usr/lib/python3.13/json/decoder.py\\\", line 363, in raw_decode\\n    raise JSONDecodeError(\\\"Expecting value\\\", s, err.value) from None\\njson.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)\\n\"",
+      "run_id": "01M94N1M5C6RXT5GMRCE418J9F",
+      "seq": 17
+    },
+    {
+      "criterion": 0,
+      "pass": false,
+      "reason": "not evaluated: a deterministic check failed",
+      "run_id": "01M94N1M9ZKSKDC6NAWBNK1KJ7",
+      "seq": 31
+    },
+    {
+      "criterion": 1,
+      "pass": false,
+      "reason": "cmd=\"python3 -I /local/celeris/data/workspaces/01M948W2WMVP9H76CT6W5VHRE7/repos/agent-platform/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /local/celeris/data/workspaces/01M948W2WMVP9H76CT6W5VHRE7/repos/agent-platform --bundle artifacts/grader-bundle.json artifacts/grader-verdict.json | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)[\\\"achieved\\\"] else 1)'\" exit=Some(1) expected=0 stdout_tail=\"\" stderr_tail=\"grader-bundle.json'\\nTraceback (most recent call last):\\n  File \\\"<string>\\\", line 1, in <module>\\n    import json,sys; sys.exit(0 if json.load(sys.stdin)[\\\"achieved\\\"] else 1)\\n                                   ~~~~~~~~~^^^^^^^^^^^\\n  File \\\"/usr/lib/python3.13/json/__init__.py\\\", line 293, in load\\n    return loads(fp.read(),\\n        cls=cls, object_hook=object_hook,\\n        parse_float=parse_float, parse_int=parse_int,\\n        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)\\n  File \\\"/usr/lib/python3.13/json/__init__.py\\\", line 346, in loads\\n    return _default_decoder.decode(s)\\n           ~~~~~~~~~~~~~~~~~~~~~~~^^^\\n  File \\\"/usr/lib/python3.13/json/decoder.py\\\", line 345, in decode\\n    obj, end = self.raw_decode(s, idx=_w(s, 0).end())\\n               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^\\n  File \\\"/usr/lib/python3.13/json/decoder.py\\\", line 363, in raw_decode\\n    raise JSONDecodeError(\\\"Expecting value\\\", s, err.value) from None\\njson.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)\\n\"",
+      "run_id": "01M94N1M9ZKSKDC6NAWBNK1KJ7",
+      "seq": 32
+    }
+  ],
+  "schema": "goal-loop-exp-tree-holder.observe/1",
+  "snapshots": [
+    {
+      "at": "settled",
+      "children": [
+        "done",
+        "done"
+      ],
+      "parent": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 1,
+        "status": "done",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_pass->done"
+        ],
+        "worker_started": 1
+      },
+      "root": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 2,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 4,
+        "status": "failed",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_fail->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_fail->failed"
+        ],
+        "worker_started": 2
+      }
+    },
+    {
+      "at": "restart1_settled",
+      "children": [
+        "done",
+        "done"
+      ],
+      "parent": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 0,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 1,
+        "status": "done",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_pass->done"
+        ],
+        "worker_started": 1
+      },
+      "root": {
+        "approvals": 0,
+        "approvals_pending": 0,
+        "attempts": 2,
+        "inbox_items": 0,
+        "inbox_kinds": [],
+        "question_distinct": 0,
+        "question_raised": 0,
+        "repair_scheduled": 0,
+        "repair_units": 0,
+        "review_verdicts": 4,
+        "status": "failed",
+        "transitions": [
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_fail->ready",
+          "dispatch->running",
+          "worker_done->reviewing",
+          "review_fail->failed"
+        ],
+        "worker_started": 2
+      }
+    }
+  ]
+}

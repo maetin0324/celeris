@@ -1,0 +1,2 @@
+repro (verdict_ref -> a9-c08 not_reached): 0 /local/celeris/data/workspaces/01M948W2WMVP9H76CT6W5VHRE7/runs/01M94M8QQYTS21Y9DA6RV2Q7XP/tmp/trace-c08.json: ok goal_met=false reason=bundle_not_in_sources 
+positive: 0 scripts/dev/goal-loop-eval/examples/positive/trace-reached.json: ok goal_met=true reason=reached_with_verdict

@@ -1,0 +1,21 @@
+{
+ "schema": "goal-loop-exp-tree-holder.grader-version/1",
+ "recorded_at": "2026-12-06T02:56:44Z",
+ "recorded_before_experiment": true,
+ "commit": "83cc3825162c4ff81d30d0eee4bfa09e1e7d0c8a",
+ "commit_subject": "integrate wu/reclose (phase reclose)",
+ "files": {
+  "scripts/dev/goal-loop-eval/grader_input.py": "e9688dee531188b271c7320f6ad2940d96f3d43318dd503b41ec267f5a969af1",
+  "scripts/dev/goal-loop-eval/negative.py": "997bc1e3cd91abe886777fb12f439aff2a315676377e389fcd49a1f377ddd26d",
+  "agent-docs/adr/2026-12-05-goal-loop-eval-harness.md": "38998212fa486d6a0424813e3d21daf6d86d72a813d197efedf1a1351a986e43",
+  "scripts/dev/goal-loop-eval/examples/bundle-a9-c08.json": "6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406",
+  "scripts/dev/goal-loop-eval/examples/verdict-a9-c08-cited.json": "586a36366496f6e2e0bfe04765da27144b2eb8f7d50a0e233fdb0f249a0f8d5d",
+  "scripts/dev/goal-loop-eval/examples/positive/bundle.json": "44eca42be95775ed668823f7e12512728d1ee35ba9cf25f9b0eeef6555cc7086",
+  "scripts/dev/goal-loop-eval/examples/positive/verdict.json": "b8189fb4e9003220077416ce561859482d3cc9f8415ece7b8ab07021ac036b20",
+  "scripts/dev/goal-loop-eval/examples/positive/artifact-report.txt": "c1296aca543731a05c290cb0d37eb4f09cb989f423421ec8f600696413ecca2a"
+ },
+ "rule": "grader_input.py check-verdict --root <repo> --bundle <bundle> <verdict> が exit 0 かつ出力の achieved が true のときだけ合格（子 3 の check_verdict が正本。束の検査・出典・自己採点・grader の種類）",
+ "child3_status": "01M9297Q6M1VDC601S2WPFB1CV は Done（celerisctl show、2026-12-06）",
+ "cos_note_1": "negative.py の judge は check_verdict を通す版（negative.py:302）。reviewer の再現（positive の trace の verdict_ref を a9-c08 の not_reached の判定に向ける）は goal_met=false reason=bundle_not_in_sources（raw/neg-repro.txt）",
+ "cos_note_2": "D3 の T・D7 の human_interventions はこの実験の閾値に使わない。人手介入を数える所（closeout の観測の台本の answer）は整数で書く。D3 の T は使わない（参考: ADR は最初の seq、negative.py は開いた task の集合を空にした最後の task_terminal）"
+}

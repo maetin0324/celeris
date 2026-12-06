@@ -75,6 +75,10 @@ pub struct ReviewConfig {
     /// 先頭 commit がこの秒数以上古ければ自動で再開する。
     #[serde(default = "default_resync_quiet_secs")]
     pub resync_quiet_secs: u64,
+    /// ADR 2026-12-06-goal-loop-controller-holder D2: strategy root・controller の root の final review で判定を検査する
+    /// `grader_input.py` の絶対 path。無ければ goal_grader を付けない（本番には書かない）。task の branch の script は読まない。
+    #[serde(default)]
+    pub goal_grader_script: Option<std::path::PathBuf>,
 }
 
 impl Default for ReviewConfig {
@@ -82,6 +86,7 @@ impl Default for ReviewConfig {
         Self {
             max_reviewer_retries: default_max_reviewer_retries(),
             resync_quiet_secs: default_resync_quiet_secs(),
+            goal_grader_script: None,
         }
     }
 }
@@ -157,6 +162,7 @@ impl Config {
             retry_backoff_max: Duration::from_secs(self.retry_backoff_max_secs),
             max_requeues: self.max_requeues,
             max_reviewer_retries: self.review.max_reviewer_retries,
+            goal_grader_script: self.review.goal_grader_script.clone(),
             max_infra_retries: self.dispatch.max_infra_retries,
             min_free_disk_pct: self.dispatch.min_free_disk_pct,
             reviewer_hint: WorkerHint {

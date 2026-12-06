@@ -423,6 +423,11 @@ impl Dispatcher {
                         pass: c.pass,
                     }),
             )
+            // ADR 2026-12-06-goal-loop-controller-holder D2: goal_grader の結果の file と `ArtifactProduced`（同じ tx）。
+            .chain(crate::review::goal_grader::persist(
+                &outcome.command_checks,
+                &run_id,
+            ))
             .chain(throttled_events)
             .chain(discrepancy_event)
             .collect();

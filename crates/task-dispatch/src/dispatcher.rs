@@ -483,6 +483,10 @@ pub struct DispatchConfig {
     /// を「reviewer infra failure ×N」として不合格にする（`fail_all` はしない。人の承認・command・
     /// artifact_exists の結果は保持する）。既定 3。
     pub max_reviewer_retries: u32,
+    /// ADR 2026-12-06-goal-loop-controller-holder D2: `[review] goal_grader_script`（`grader_input.py` の絶対 path）。
+    /// `Some` なら strategy root・controller の root の final review に暗黙の条件 `goal_grader` を足す。`None`（本番）は
+    /// 足さない（どの Outcome も grader の判定を持たない。D5 の fail-closed）。
+    pub goal_grader_script: Option<std::path::PathBuf>,
     /// ADR-0070 D3（Phase 116）: `[dispatch] max_infra_retries`。ワーカー run **自身のインフラ都合の
     /// 失敗**（lease 失効・切替による中断・result.json 不在・セッション再開拒否・レート制限・DB busy。
     /// `provider_failure_outcome` が分類できない `Err`）で `attempts` を消費せず再試行できる連続回数の
@@ -1309,6 +1313,7 @@ impl Dispatcher {
         c.cluster_cooldown = new.cluster_cooldown;
         c.max_requeues = new.max_requeues;
         c.max_reviewer_retries = new.max_reviewer_retries;
+        c.goal_grader_script = new.goal_grader_script;
         c.max_infra_retries = new.max_infra_retries;
         c.min_free_disk_pct = new.min_free_disk_pct;
         c.roles = new.roles;

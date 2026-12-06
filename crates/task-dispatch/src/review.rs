@@ -151,6 +151,10 @@ pub struct CommandCheckRecord {
     pub exit: Option<i32>,
     pub timed_out: bool,
     pub pass: bool,
+    /// ADR 2026-12-06-goal-loop-controller-holder D2: 暗黙の条件 `goal_grader` の行なら、その Outcome の結果と
+    /// dispatcher が書く `result.json` の場所（判定の適用で [`goal_grader::persist`] が書き `ArtifactProduced` にする）。
+    /// acceptance の `Check::Command` は `None`。
+    pub goal_grader: Option<Box<goal_grader::GoalGraderRecord>>,
 }
 
 /// ADR-0118 D4 付記: 検査後に review snapshot が変わったリポジトリ（`ReviewTargetAdvanced` に残す）。
@@ -300,6 +304,8 @@ pub fn reviewer_hint() -> WorkerHint {
 }
 
 mod critic;
+/// ADR 2026-12-06-goal-loop-controller-holder D2: strategy root の final review の暗黙の条件 `goal_grader`。
+pub mod goal_grader;
 /// ADR 2026-11-22-parent-checkpoint-evaluator D2.3・D3.4: 親の途中評価の run の起動の条件・試行の記録・決着。
 pub(crate) mod parent_evaluation;
 mod required;
@@ -347,6 +353,9 @@ pub struct ReviewExtras {
     /// ADR 2026-11-22-strategy-review-critic D3.1・D3.3: 対象 task の run が作った戦略の文書（dispatcher が events から
     /// `critic_subjects` で導く）。空でなければ暗黙の条件 `strategy_critic` を足し、reviewer の同じ run に Critic を求める。
     pub critic_subjects: Vec<task_core::strategy_critic::CriticSubject>,
+    /// ADR 2026-12-06-goal-loop-controller-holder D2: strategy root・controller の root で設定に script があれば `Some`。
+    /// 暗黙の条件 `goal_grader` を最後に足し、結果を `command_checks` に入れる（`ReviewVerdict` は書かない）。
+    pub goal_grader: Option<goal_grader::GoalGrader>,
 }
 
 /// `ReviewExtras.human_inputs`: 対象 task から root への列（`prompt_ancestors::chain_to_root`）から store で集めた、人の文脈。
@@ -787,6 +796,7 @@ pub async fn review_task(
         policy_violations,
         reviewer_reuse,
         critic_subjects,
+        goal_grader,
     } = extras;
     let mut implicit: HashMap<usize, (&'static str, Option<String>)> = HashMap::new();
     let subject = &subject;
@@ -812,6 +822,7 @@ pub async fn review_task(
                     exit: result.exit,
                     timed_out: result.timed_out,
                     pass: result.pass,
+                    goal_grader: None,
                 });
                 (result.pass, result.reason)
             }
@@ -997,6 +1008,12 @@ pub async fn review_task(
             }
         };
         verdicts.extend(reviewer_verdicts);
+    }
+    // ADR 2026-12-06-goal-loop-controller-holder D2: goal_grader は最後の暗黙の条件。判定（`verdicts`）に入れず、
+    // review の合否・reviewer run の要否を変えない。結果は `ReviewCommandChecked` と `result.json` に残す。
+    if let Some(grader) = &goal_grader {
+        let idx = critic_idx + usize::from(critic.is_some());
+        command_checks.extend(grader.judge(idx, workspace_dir, artifacts_dir).await);
     }
 
     verdicts.sort_by_key(|v| v.criterion_idx);

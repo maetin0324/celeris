@@ -1,0 +1,307 @@
+//! ADR 2026-12-06-goal-loop-controller-holder D2: strategy root（と controller の root）の final review の決定的な
+//! 暗黙の条件 `goal_grader`。
+//!
+//! root が名指す（または acceptance を全部含む）Outcome ごとに、root の成果物 dir の `goal-grader/<outcome id>/` の
+//! 束（`bundle.json`）と判定（`verdict.json`）を、dispatch の設定 `[review] goal_grader_script` の
+//! `grader_input.py check-verdict`（子 3 の版を変えずに呼ぶ）と goal の一致（`negative.py` の `goal_mismatch` と同じ条件を
+//! 受け入れ条件の文の集合で比べる）に通す。結果は `ReviewCommandChecked` と、dispatcher が書く
+//! `goal-grader/<outcome id>/result.json`（[`task_core::goal_grader::GoalGraderResult`]）の `ArtifactProduced` に残す。
+//!
+//! review の合否に入れない: `ReviewVerdict` を書かず、未達・検証の失敗で root を不合格・repair・`ReviewBlocked` にしない
+//! （task の done と Outcome の到達を分ける。未達の次の行動は controller が決める）。LLM は呼ばない。
+//! 実験 B の試作（`goal-loop-exp-tree-holder.patch`）の形を土台にしたが、試作の env の入口と `stop_on_grader` は取り込まない。
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+use task_core::goal_grader::{
+    self as gg, BUNDLE_FILE, GoalGraderResult, GraderResult, RESULT_FILE, RESULT_SCHEMA,
+    VERDICT_FILE, reason,
+};
+use task_core::project_proposal::Outcome;
+use task_core::{ArtifactRef, Event, Task};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+use super::CommandCheckRecord;
+
+/// check-verdict 1 回の上限（D2）。
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 1 つの root の goal_grader の条件（`ReviewExtras.goal_grader`）。
+#[derive(Debug, Clone)]
+pub struct GoalGrader {
+    /// `grader_input.py` の絶対 path（`[review] goal_grader_script`）。
+    pub script: PathBuf,
+    /// `check-verdict --root` に渡す dir（final review が読む作業ツリー。repo の無い task は root の成果物 dir）。
+    pub base: PathBuf,
+    /// grader の行を作る候補の Outcome（`task_ops::project_snapshot::grader_outcomes`）。
+    pub outcomes: Vec<Outcome>,
+    /// 1 回の check-verdict の上限（既定 [`CHECK_TIMEOUT`]）。
+    pub timeout: Duration,
+}
+
+/// Outcome 1 件の結果と、dispatcher が書く file の場所（`CommandCheckRecord.goal_grader`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalGraderRecord {
+    pub result: GoalGraderResult,
+    /// `result.json` の絶対 path。
+    pub path: PathBuf,
+    /// `ArtifactRef.path`（review の作業場所からの相対。worker の成果物と同じ基準）。
+    pub rel_path: String,
+}
+
+impl GoalGrader {
+    /// 付ける root なら `Some`。`script` が無ければ（設定の欄が無い daemon。本番）付けない（D5 の fail-closed）。
+    pub fn for_task(
+        store: &task_core::SqliteStore,
+        task: &Task,
+        script: Option<&Path>,
+        base: PathBuf,
+    ) -> Result<Option<Self>, task_ops::OpsError> {
+        let Some(script) = script else {
+            return Ok(None);
+        };
+        Ok(
+            task_ops::project_snapshot::grader_outcomes(store, task)?.map(|outcomes| Self {
+                script: script.to_path_buf(),
+                base,
+                outcomes,
+                timeout: CHECK_TIMEOUT,
+            }),
+        )
+    }
+
+    /// 候補の Outcome ごとに判定する。束も判定も無い Outcome は行を作らない。`idx` は暗黙の条件の番号。
+    pub(crate) async fn judge(
+        &self,
+        idx: usize,
+        workspace_dir: &Path,
+        artifacts_dir: &Path,
+    ) -> Vec<CommandCheckRecord> {
+        let script_sha = std::fs::read(&self.script)
+            .map(|b| sha256_hex(&b))
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        for outcome in &self.outcomes {
+            let dir = artifacts_dir.join(gg::DIR).join(&outcome.id);
+            let (bundle, verdict) = (dir.join(BUNDLE_FILE), dir.join(VERDICT_FILE));
+            let (bundle_bytes, verdict_bytes) =
+                (std::fs::read(&bundle).ok(), std::fs::read(&verdict).ok());
+            if bundle_bytes.is_none() && verdict_bytes.is_none() {
+                continue;
+            }
+            let cmd = self.command_line(&bundle, &verdict);
+            let mut result = GoalGraderResult {
+                schema: RESULT_SCHEMA.to_string(),
+                outcome_id: outcome.id.clone(),
+                result: GraderResult::Rejected,
+                reason_code: None,
+                verdict_sha256: verdict_bytes.as_deref().map(sha256_hex).unwrap_or_default(),
+                bundle_sha256: bundle_bytes.as_deref().map(sha256_hex).unwrap_or_default(),
+                grader_script_sha256: script_sha.clone(),
+                check_exit: None,
+                achieved: None,
+                goal_match: None,
+                not_reached: Vec::new(),
+                checked_at: OffsetDateTime::now_utc()
+                    .format(&Rfc3339)
+                    .unwrap_or_default(),
+            };
+            let mut timed_out = false;
+            match (&bundle_bytes, &verdict_bytes) {
+                (None, _) => result.reason_code = Some(reason::BUNDLE_MISSING.into()),
+                (_, None) => result.reason_code = Some(reason::VERDICT_MISSING.into()),
+                (Some(bundle_bytes), Some(verdict_bytes)) => {
+                    timed_out = self
+                        .check(
+                            outcome,
+                            &bundle,
+                            &verdict,
+                            bundle_bytes,
+                            verdict_bytes,
+                            &mut result,
+                        )
+                        .await;
+                }
+            }
+            let path = dir.join(RESULT_FILE);
+            let rel_path = path
+                .strip_prefix(workspace_dir)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| {
+                    format!(
+                        "{}/{}",
+                        task_core::artifacts::rel_from(workspace_dir, artifacts_dir),
+                        gg::artifact_name(&outcome.id, RESULT_FILE)
+                    )
+                });
+            out.push(CommandCheckRecord {
+                criterion_idx: idx,
+                cmd,
+                expect_exit: 0,
+                exit: result.check_exit,
+                timed_out,
+                pass: result.result == GraderResult::Reached,
+                goal_grader: Some(Box::new(GoalGraderRecord {
+                    result,
+                    path,
+                    rel_path,
+                })),
+            });
+        }
+        out
+    }
+
+    /// `ReviewCommandChecked.cmd` の 1 行（実行する command。path に Outcome の id が入る）。
+    fn command_line(&self, bundle: &Path, verdict: &Path) -> String {
+        format!(
+            "python3 -I {} check-verdict --root {} --bundle {} {}",
+            self.script.display(),
+            self.base.display(),
+            bundle.display(),
+            verdict.display()
+        )
+    }
+
+    /// D2 の 2〜4: check-verdict・goal の一致・achieved。timeout したら `true`。
+    async fn check(
+        &self,
+        outcome: &Outcome,
+        bundle: &Path,
+        verdict: &Path,
+        bundle_bytes: &[u8],
+        verdict_bytes: &[u8],
+        result: &mut GoalGraderResult,
+    ) -> bool {
+        let child = tokio::process::Command::new("python3")
+            .arg("-I")
+            .arg(&self.script)
+            .arg("check-verdict")
+            .arg("--root")
+            .arg(&self.base)
+            .arg("--bundle")
+            .arg(bundle)
+            .arg(verdict)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let out = match tokio::time::timeout(self.timeout, child).await {
+            Err(_) => {
+                result.reason_code = Some(reason::TIMEOUT.into());
+                return true;
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(script = %self.script.display(), error = %e, "goal_grader: check-verdict could not start");
+                result.reason_code = Some(reason::SPAWN_FAILED.into());
+                return false;
+            }
+            Ok(Ok(out)) => out,
+        };
+        result.check_exit = out.status.code();
+        let summary = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
+        let Some(achieved) = summary
+            .as_ref()
+            .filter(|_| out.status.success())
+            .and_then(|s| s.get("achieved"))
+            .and_then(serde_json::Value::as_bool)
+        else {
+            result.reason_code = Some(reason::VERDICT_REJECTED.into());
+            return false;
+        };
+        let goal_match = goal_matches(bundle_bytes, outcome);
+        result.goal_match = Some(goal_match);
+        result.achieved = Some(achieved);
+        result.not_reached = not_reached_items(verdict_bytes);
+        (result.result, result.reason_code) = match (goal_match, achieved) {
+            (false, _) => (GraderResult::Rejected, Some(reason::GOAL_MISMATCH.into())),
+            (true, true) => (GraderResult::Reached, None),
+            (true, false) => (
+                GraderResult::NotReached,
+                Some(reason::VERDICT_NOT_ACHIEVED.into()),
+            ),
+        };
+        false
+    }
+}
+
+/// `negative.py` の `goal_mismatch` と同じ条件: 束の `goal.outcome_id` が Outcome の id と同じで、束の受け入れ条件の集合が
+/// Outcome の受け入れ条件の集合と同じ。Celeris の Outcome の受け入れ条件は id を持たず文が同一性なので（I8）、文で比べる。
+fn goal_matches(bundle_bytes: &[u8], outcome: &Outcome) -> bool {
+    let Ok(bundle) = serde_json::from_slice::<serde_json::Value>(bundle_bytes) else {
+        return false;
+    };
+    let goal = &bundle["goal"];
+    let Some(items) = goal["acceptance"].as_array() else {
+        return false;
+    };
+    let texts: Option<std::collections::BTreeSet<&str>> =
+        items.iter().map(|a| a["text"].as_str()).collect();
+    let want: std::collections::BTreeSet<&str> =
+        outcome.acceptance.iter().map(String::as_str).collect();
+    goal["outcome_id"].as_str() == Some(outcome.id.as_str()) && texts == Some(want)
+}
+
+/// 判定の項目のうち reached でない受け入れ条件の id（check-verdict を通った判定だけに使う）。
+fn not_reached_items(verdict_bytes: &[u8]) -> Vec<String> {
+    let verdict = serde_json::from_slice::<serde_json::Value>(verdict_bytes).unwrap_or_default();
+    verdict["items"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|i| i["verdict"].as_str() != Some("reached"))
+                .filter_map(|i| i["acceptance_id"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// review の判定を適用するとき（`on_review_finished`）に、goal_grader の結果を root の成果物 dir に書き、
+/// `ArtifactProduced`（`run_id` は `ReviewCommandChecked` と同じ review の run id、`declared: false`）を返す。
+/// 書けなかった結果は warn にして event を作らない（snapshot は `ReviewCommandChecked` だけの行を数えない）。
+pub(crate) fn persist(checks: &[CommandCheckRecord], run_id: &str) -> Vec<Event> {
+    checks
+        .iter()
+        .filter_map(|c| c.goal_grader.as_deref())
+        .filter_map(|record| {
+            let text = match serde_json::to_string_pretty(&record.result) {
+                Ok(t) => t,
+                Err(e) => {
+                    tracing::warn!(error = %e, "goal_grader: result could not be serialized");
+                    return None;
+                }
+            };
+            let written = record
+                .path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&record.path, &text));
+            if let Err(e) = written {
+                tracing::warn!(path = %record.path.display(), error = %e, "goal_grader: result could not be written");
+                return None;
+            }
+            Some(Event::ArtifactProduced {
+                run_id: run_id.to_string(),
+                artifact: ArtifactRef {
+                    name: gg::artifact_name(&record.result.outcome_id, RESULT_FILE),
+                    path: record.rel_path.clone(),
+                    sha256: sha256_hex(text.as_bytes()),
+                    kind: "json".to_string(),
+                    declared: false,
+                },
+            })
+        })
+        .collect()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    format!("{:x}", h.finalize())
+}
+
+#[cfg(test)]
+#[path = "goal_grader_tests.rs"]
+mod tests;

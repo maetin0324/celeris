@@ -897,6 +897,19 @@ impl Dispatcher {
         let remote_review = remote_settings.clone();
         // ADR-0019 D1 6. / ADR-0041 D1: 判定コマンドは worktree の中で実行する（元のリポジトリでは実行しない）。
         let review_work_dir = self.work_dir_for(&task).filter(|w| w.is_dir());
+        // ADR 2026-12-06-goal-loop-controller-holder D2: strategy root・controller の root の暗黙の条件 `goal_grader`。
+        // `check-verdict --root` は final review が読む作業ツリー（repo の無い task は root の成果物 dir）。
+        let goal_grader = crate::review::goal_grader::GoalGrader::for_task(
+            &self.store,
+            &task,
+            self.config.goal_grader_script.as_deref(),
+            if task.repos.is_empty() {
+                artifacts_dir.clone()
+            } else {
+                review_work_dir.clone().unwrap_or_else(|| dir.clone())
+            },
+        )
+        .map_err(ops_to_store)?;
         // ADR-0074 F5-fix: reviewer の checks は Task の worktree で走るので `<repo-key>`
         // （Task 単位の run と同じ target）。
         let review_check_env = self.check_cargo_target_env(&task, None);
@@ -1003,6 +1016,7 @@ impl Dispatcher {
                 // ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D2。
                 reviewer_reuse,
                 critic_subjects,
+                goal_grader,
             };
             let mut outcome = review_task(
                 &task,

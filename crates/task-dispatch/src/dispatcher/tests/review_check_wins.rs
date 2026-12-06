@@ -145,6 +145,7 @@ async fn command_check_record_is_written_with_the_verdicts() {
         exit: Some(1),
         timed_out: false,
         pass: false,
+        goal_grader: None,
     }];
     d.on_review_finished(task.id, "run1".into(), review)
         .unwrap();

@@ -342,18 +342,9 @@ pub fn build(
         .project_brief_get(project_id)?
         .and_then(|b| serde_json::to_value(b).ok());
     let authority = authority_section(store, &pid, ctx.now);
-    let (mut outcomes, mut outcomes_invalid) = match parse_outcomes(&project.request) {
-        Ok(o) => (o, false),
-        Err(_) => (Vec::new(), true),
-    };
-    let metas: BTreeMap<String, LaunchRootMeta> = store
-        .idempotency_keys_with_prefix(&format!("{}{pid}:", pp::ROOT_KEY_PREFIX))?
-        .into_iter()
-        .filter_map(|(_, task_id, json)| {
-            let meta: LaunchRootMeta = serde_json::from_str(json.as_deref()?).ok()?;
-            Some((task_id, meta))
-        })
-        .collect();
+    let approved = store.roadmap_approved(&pid)?;
+    let (outcomes, outcomes_invalid) = current_outcomes(&project.request, approved.as_ref());
+    let metas = launch_root_metas(store, &pid)?;
     let mut tasks: Vec<Task> = store
         .list(None)?
         .into_iter()
@@ -371,12 +362,9 @@ pub fn build(
             &mut waits,
         )?);
     }
-    // 付記 A5: approved の Roadmap があれば request の block より優先する（block は読まない）。
-    let roadmap = match store.roadmap_approved(&pid)? {
+    let roadmap = match &approved {
         Some(version) => {
-            outcomes = task_core::roadmap::snapshot_outcomes(&version);
-            outcomes_invalid = false;
-            let view = crate::roadmap::view_of(store, &version, &tasks, &metas)?;
+            let view = crate::roadmap::view_of(store, version, &tasks, &metas)?;
             serde_json::to_value(view).ok()
         }
         None => None,
@@ -454,6 +442,71 @@ pub fn build(
         snapshot.truncated = true;
     }
     Ok(snapshot)
+}
+
+/// 案件の今の Outcome と、依頼文の block が読めなかったか（`outcomes_invalid`）。付記 A5: approved の Roadmap（`approved`）が
+/// あれば request の block より優先する（block は読まない）。[`build`] と D2 の goal_grader（[`grader_outcomes`]）が使う読み口。
+pub fn current_outcomes(
+    request: &str,
+    approved: Option<&task_core::roadmap::RoadmapVersion>,
+) -> (Vec<Outcome>, bool) {
+    match approved {
+        Some(version) => (task_core::roadmap::snapshot_outcomes(version), false),
+        None => match parse_outcomes(request) {
+            Ok(o) => (o, false),
+            Err(_) => (Vec::new(), true),
+        },
+    }
+}
+
+/// controller が起票した root の起票時の記録（task id → [`LaunchRootMeta`]。冪等キー `pc:<project>:<root.key>` の行）。
+pub fn launch_root_metas(
+    store: &SqliteStore,
+    project_id: &str,
+) -> Result<BTreeMap<String, LaunchRootMeta>, OpsError> {
+    Ok(store
+        .idempotency_keys_with_prefix(&format!("{}{project_id}:", pp::ROOT_KEY_PREFIX))?
+        .into_iter()
+        .filter_map(|(_, task_id, json)| {
+            let meta: LaunchRootMeta = serde_json::from_str(json.as_deref()?).ok()?;
+            Some((task_id, meta))
+        })
+        .collect())
+}
+
+/// ADR 2026-12-06-goal-loop-controller-holder D2: final review に goal_grader を付ける root の、grader の行を作る候補の
+/// Outcome（今の Outcome のうち、root が名指す（起票時の `outcome_ids`）か、acceptance の文を全部含むもの）。
+/// 付けるのは案件の root（[`task_core::is_root_task`]）で、strategy root（`strategy_task_creates` に戦略の参照がある）か
+/// controller の root（起票時の `root_key` が `outcome:` で始まる）だけ。それ以外の task は `None`（条件を付けない）。
+pub fn grader_outcomes(store: &SqliteStore, task: &Task) -> Result<Option<Vec<Outcome>>, OpsError> {
+    let Some(project_id) = task.project_id.filter(|_| task_core::is_root_task(task)) else {
+        return Ok(None);
+    };
+    let pid = project_id.to_string();
+    let meta = launch_root_metas(store, &pid)?.remove(&task.id.to_string());
+    let controller_root = meta
+        .as_ref()
+        .is_some_and(|m| m.root_key.starts_with("outcome:"));
+    let strategy_root =
+        !task_core::strategy_reads::strategy_task_creates(store, Some(task.id))?.is_empty();
+    if !controller_root && !strategy_root {
+        return Ok(None);
+    }
+    let Some(project) = store.project_get(project_id)? else {
+        return Ok(None);
+    };
+    let approved = store.roadmap_approved(&pid)?;
+    let (outcomes, _) = current_outcomes(&project.request, approved.as_ref());
+    let named = meta.map(|m| m.outcome_ids).unwrap_or_default();
+    let texts: BTreeSet<&str> = task.acceptance.iter().map(|c| c.text.as_str()).collect();
+    Ok(Some(
+        outcomes
+            .into_iter()
+            .filter(|o| {
+                named.contains(&o.id) || o.acceptance.iter().all(|a| texts.contains(a.as_str()))
+            })
+            .collect(),
+    ))
 }
 
 /// 案件の判断 1 件（[`checkpoints`] の入力。判断の行の `id`・`effect_state` と記録の proposal）。

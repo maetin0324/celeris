@@ -3729,3 +3729,21 @@ fn config_examples_load() {
     }
     assert!(checked >= 10, "example configs found: {checked}");
 }
+
+/// ADR 2026-12-06-goal-loop-controller-holder D2: `[review] goal_grader_script` は任意で、無ければ dispatcher に渡さない
+/// （本番は書かない）。相対 path は daemon の cwd で意味が変わるので拒否する。
+#[test]
+fn goal_grader_script_is_optional_and_must_be_absolute() {
+    let none: Config = toml::from_str("").unwrap();
+    assert_eq!(none.dispatch_config().goal_grader_script, None);
+    let cfg: Config =
+        toml::from_str("[review]\ngoal_grader_script = \"/opt/eval/grader_input.py\"\n").unwrap();
+    assert!(cfg.validate().is_ok());
+    assert_eq!(
+        cfg.dispatch_config().goal_grader_script.as_deref(),
+        Some(std::path::Path::new("/opt/eval/grader_input.py"))
+    );
+    let relative: Config =
+        toml::from_str("[review]\ngoal_grader_script = \"scripts/grader_input.py\"\n").unwrap();
+    assert!(relative.validate().is_err());
+}

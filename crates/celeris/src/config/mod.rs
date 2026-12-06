@@ -625,6 +625,14 @@ impl Config {
                 "[dispatch] min_free_disk_pct must be in [0, 100)".into(),
             ));
         }
+        // ADR 2026-12-06-goal-loop-controller-holder D2: daemon の cwd に依らないよう絶対 path だけを受ける。
+        if let Some(script) = &self.review.goal_grader_script
+            && !script.is_absolute()
+        {
+            return Err(ConfigError::Invalid(
+                "[review] goal_grader_script must be an absolute path".into(),
+            ));
+        }
         let ratio = self.scratch.forecast_disk_ratio;
         if !(ratio > 0.0 && ratio <= 1.0) {
             return Err(ConfigError::Invalid(

@@ -99,7 +99,12 @@ grader の版・規則・合格線、評価の script と fixture は変えて�
 - `bash scripts/dev/goal-loop-impl/run-e2e.sh agent-docs/progress/2026-12-06-goal-loop-impl/raw/e2e-b goal_loop_impl_e2e_b_` → exit 0、6 passed、6 traces checked。
 - `python3 -I scripts/dev/goal-loop-eval/negative.py run --out …/raw/e2e-b/negative-run.json` → exit 1（case (a) met=true、case (b) 2 件 met=false。上の節）。
 - `git diff --stat $(git merge-base HEAD main) -- crates/task-core/migrations/` → 0 行。
-- `CELERIS_WU_BASE= bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check` の結果は下の追記。
+- `CELERIS_WU_BASE= bash scripts/dev/test-affected.sh`（鎖の末尾なので基準は main。対象は celeris・celeris-mcp・celeris-script・celerisctl・e2e・
+  llm-proxy・routing-eval・task-api・task-core・task-dispatch・task-ops・task-worker と web・control-ts・ts-verify）→ exit 0、約 17 分。
+  nextest 9023 passed・35 skipped、web の vitest 777 passed、control-ts の vitest 166 passed、test-ts-verify 20 passed、test-git-seed OK、
+  script bundle の SKIP 0 件、repo-health verdict pass（new 0・worsened 0）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0。
 
 ## 未解決
 - infra 分類の failed の root で controller が来ない retry を待ち続ける件（上の節）。

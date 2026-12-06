@@ -492,18 +492,18 @@ max_usd_per_day = {a.max_usd_per_day}
         # 作業 tree は git。案件の repo に登録し、root の done を IntegrationMerged で取り込み済みにする。
         # 案件の作成が workspace から主 repo を自動登録する（名前は作業場所の basename = trial-repo）。
         # 同名の POST は 422（repo name is already used）になるので、登録済みの repo の既定 branch を直す。
+        # 自動取り込みは repo の欄（ADR 2026-11-14-repo-auto-integrate D1・D8。案件の auto_integrate は 422）。
         repos = self.api("GET", f"/api/v1/projects/{self.pid}/repos")["items"]
         mine = [r for r in repos if r["location"].get("path") == str(self.repo)]
         if len(mine) != 1:
             die(f"expected one auto-registered repo for {self.repo}: {repos}")
-        self.api("PATCH", f"/api/v1/repos/{mine[0]['id']}", {"default_branch": SEED_BRANCH, "kind": "git"})
+        self.api("PATCH", f"/api/v1/repos/{mine[0]['id']}", {"default_branch": SEED_BRANCH, "kind": "git", "auto_integrate": True})
         # root の done を案件の既定 branch へ取り込む delivery は、取り込みを判定する部署が決まらないと
         # delivery_skipped（department_unresolved）で見送られ、成果が tree に載らない。空の DB には組織が
         # 無いので、部署を 1 つ作り、この案件の既定部署として config（delivery_default_departments）に書く。
         self.api("POST", "/api/v1/org", {"id": "secretary", "name": "Secretary", "kind": "secretary"})
         self.api("POST", "/api/v1/org", {"id": "pilot-delivery", "name": "Pilot delivery", "kind": "department",
                                          "parent_id": "secretary"})
-        self.api("PATCH", f"/api/v1/projects/{self.pid}", {"auto_integrate": True})
         self.init_digest = hashlib.sha256((self.request + self.tree_digest()).encode()).hexdigest()
         self.start_broker()
         self.deploy_ts()

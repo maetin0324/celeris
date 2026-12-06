@@ -11,7 +11,21 @@
 #
 # 使い方: bash scripts/dev/daemon-soak.sh --out <dir> --secs <N> [--label main] [--celeris <bin>] [--approval <file>]
 #         [--conds off,v8_load,shadow,enabled] [--kill-at <secs>] [その他は daemon_soak.py run に渡す]
+#
+# 止め方: bash scripts/dev/daemon-soak.sh stop <out>
+#   各条件の driver（daemon_soak.py run）は起動の直後に自分の PID・/proc の開始時刻・boot id を <out>/<label>-<cond>/driver.pid
+#   に書き、終わるときに消す。stop はこの 3 つが今の process と一致する driver にだけ SIGTERM を送り（pidfd で送るので PID の
+#   再利用と競合しない）、終わるまで最大 120 秒待つ。driver は stop の行を ops.jsonl に書き、daemon を止め、daemon.log を
+#   <out> に写してから終わり、この script は summary を書いて終わる。exit は 0（全部止まった・既に止まっていた）、
+#   1（待っても止まらない・pid file が読めない）、2（<out> の下に pid file が無い）。
+#   止めるのは自分が起動した soak だけ。名前・pattern で止める pkill・killall は使わない: 2026-11-06 の 24 時間 soak は、
+#   別 task の worker の pattern kill で 9.6 時間で切れた（agent-docs/progress/2026-11-06-phase5/n2.md）。
 set -euo pipefail
+
+if [ "${1:-}" = stop ]; then
+    [ $# -eq 2 ] || { echo "usage: $0 stop <out>" >&2; exit 2; }
+    exec python3 -I "$(cd "$(dirname "$0")" && pwd)/daemon-soak/daemon_soak.py" stop "$2"
+fi
 
 out="" secs="" label="main" celeris="" approval="" conds="off,v8_load,shadow,enabled" extra=()
 while [ $# -gt 0 ]; do

@@ -1,14 +1,14 @@
 ---
 title: goal-loop repair-runtime soak-guard — worker の pattern kill（pkill の -P 以外・killall）を禁じて検出する
 tasks: [01M96297AKJ4B744X1PW46R2Y0]
-status: blocked
+status: done
 updated: 2026-12-06
 ---
 # goal-loop repair-runtime soak-guard — worker の pattern kill を禁じて検出する
 
-完了日: 未完了（計画の check が通らないので replan を申告した。下の「計画の問題」）
+完了日: 2026-12-06（replan v2 で範囲の check を広げた後、code を変えずに全 check を提出時の HEAD で通した）
 
-## 計画の問題（2・3 回目の run、2026-12-06）
+## 計画の問題（2・3 回目の run、2026-12-06。replan v2 で解消）
 - 範囲の check は `crates/task-worker/`・ADR・この進捗ファイルだけを許す。検出を既存の LLM CLI と同じ経路（`Event::WorkerPolicyViolation`）に
   別の kind で残すには、event の kind の型 `ToolPolicyKind` の owner `crates/task-core/src/model.rs` に `PatternKill` を足し、生成物
   （`docs/api/v1/event.schema.json`・`docs/api/v1/api-v1.schema.json`・`docs/api/v1/api.md`・`docs/protocol/worker-protocol.schema.json`・
@@ -23,6 +23,7 @@ updated: 2026-12-06
 - replan で範囲の正規表現に `^crates/task-core/src/model\.rs$`・`^docs/api/v1/(event\.schema\.json|api-v1\.schema\.json|api\.md)$`・
   `^docs/protocol/worker-protocol\.schema\.json$`・`^web/api/generated/(schema\.json|types\.ts)$` を足せば、code を変えずに通る。
   code の変更はこの branch の commit に残してある。
+- replan v2 は範囲の正規表現に上の 4 つを足した。4 回目の run は code を変えず、下の「検査」の check を提出時の HEAD で実行した。
 
 ## 原因
 2026-11-06 の 24h soak は t=34,560 秒（9.6 時間）で止まった。別 task 01M6QZ031R の worker が `pkill -f daemon_soak` を打ち、
@@ -68,25 +69,26 @@ updated: 2026-12-06
 - 不変条件 4: CoS chat run の読取の枠（§A4）は pattern kill で `cos_llm_launch_refused` を出さず、1 回の command と数える。
   - 試験: `tool_policy::tests::pattern_kill_does_not_stop_a_cos_chat_run_budget`。
 
-## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- `cargo nextest run -p task-worker -E 'test(/pattern_kill/) | test(/tool_policy::tests::/)'` → 14 passed（pattern_kill 4 件を含む）。
-- `cargo nextest run -p task-worker -E 'test(/tool_policy::|disallowed|subagents_setting|launch_subagents_or_other_llms|policy_violation/)'` → 19 passed。
-- `UPDATE_SCHEMA=1 cargo nextest run -p task-core -p task-worker -p task-api -E 'test(committed_schema_matches_generated) | test(event_row_schema_matches_committed)'` → 9 passed（生成物を更新）。
-- `bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check` の結果は下の「検査」。
+## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`。4 回目の run、replan v2 の後）
+WU の check 5 件のうち command の 4 件をそのまま実行した（5 件目の `celeris:repo-health/1` は celeris が走らせる。test-affected の中の
+repo health は pass）。
+- 範囲の check（replan v2 の正規表現。`sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path 15 件が全て範囲の中）→ exit 0。
+- `test -f agent-docs/adr/2026-12-06-worker-no-pattern-kill.md && test -f agent-docs/progress/2026-12-06-goal-loop-repair-runtime/soak-guard.md` → exit 0。
+- `cargo nextest run -p task-worker -E 'test(/pattern_kill/)'` → exit 0、4 passed。
+- `bash scripts/dev/test-affected.sh && cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0（1062 秒）。
+  - test-affected（対象 14 crate・web・ts-verify）: nextest は 9027 試験が pass（35 skipped）。web は typecheck と unit 108 file・777 試験が
+    pass。ts-verify は 20 passed。repo health は verdict=pass・new 0・worsened 0。
+  - clippy → exit 0。fmt → exit 0。
+- この節を書いた commit は進捗ファイルだけを変える。commit の後に範囲の check を再実行して exit 0 を確かめた。
 
-## 検査
-- celeris の WU の check（2 回目の run の後、code の commit はこの節を書いた時点の HEAD と同じ。この run で変えたのは進捗ファイルだけ）:
-  `bash scripts/dev/test-affected.sh && cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0（904 秒）。
-  test-affected の対象は 14 crate・web・ts-verify。nextest は 9027 試験が pass（35 skipped）、web は typecheck と unit 108 file・777 試験が
-  pass、ts-verify は 20 passed、repo health は verdict=pass・worsened=0。
-  同じ check の `cargo nextest run -p task-worker -E 'test(/pattern_kill/)'` → exit 0、ADR と進捗の存在 → exit 0、
-  `celeris:repo-health/1` → pass。範囲の check だけが上の「計画の問題」で exit 1。
-- 1 回目の run の経過: test-affected は repo health の `size.responsibility-growth`（`run_claude_code` の行が増えた）で exit 1 →
+## 検査の経過（1〜3 回目の run）
+- 1 回目の run: test-affected は repo health の `size.responsibility-growth`（`run_claude_code` の行が増えた）で exit 1 →
   `--disallowedTools` の組み立てを base より 3 行短くして解消。reviewer の前置きに `pattern_kill` の 1 文を足したので
   `change_rules::review::tests::parent_evaluation_absent_prompt_unchanged` の `final_full` の sha256 を新しい値に直し、理由を試験の doc に書いた。
-- この run（3 回目、提出時の HEAD で実行）: `cargo fmt --all -- --check` → exit 0。
-  `cargo nextest run -p task-worker -E 'test(/pattern_kill/) | test(/tool_policy::tests::/)'` → exit 0、14 passed（pattern_kill 4 件を含む）。
-  `sh scripts/dev/progress-index.sh --check` → exit 0。範囲の check → exit 1（範囲外は上の 7 path。task-core の型と生成物）。
+- 2 回目の run の後の celeris の check: test-affected・clippy・fmt・pattern_kill・ADR と進捗の存在・repo health は通り、範囲の check
+  だけが上の「計画の問題」で exit 1。
+- 3 回目の run: fmt → exit 0、`tool_policy::tests` と pattern_kill の 14 件 → exit 0、`sh scripts/dev/progress-index.sh --check` → exit 0。
+  `yield.plan_issue` で replan を申告した。
 
 ## 未解決事項
 - `kill $(pgrep -f x)`・`pgrep -f x | xargs kill`・`kill -- -1` は検出しない（ADR D3。`pgrep` は正当に使うため）。

@@ -91,6 +91,15 @@ Roadmap 版 1 の承認の影響: 子 7 の進捗（[2026-12-06-goal-loop-v3.md]
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
+main の取り込みの後、この file の commit の後に実行した。main との差分はこの file だけ（`git diff --name-only $(git merge-base HEAD main) HEAD` が 1 行）。
+子 8 の code は main 側で子 8 の closeout が検査している（[2026-12-06-goal-loop-impl.md](2026-12-06-goal-loop-impl.md) の「証拠」）。
+
+- `git log --format=%s HEAD | grep -q '^goal-loop 8 closeout: 進捗を仕上げる'` → exit 0。
+- `git diff --quiet $(git merge-base HEAD main) HEAD -- . ':(exclude)agent-docs/progress/'` → exit 0。
+- `sh scripts/dev/check-doc-links.sh` → exit 0。`sh scripts/dev/progress-index.sh --check` → exit 0。
+- `CELERIS_WU_BASE=$(git merge-base HEAD main) bash scripts/dev/test-affected.sh` → exit 0（「試験対象の変更なし（docs のみ等）」、repo-health verdict pass・新規 0・悪化 0）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+
 ## 未解決
 
 - o1〜o4 は未達（上の表）。親の closeout は、後の子が全て終端になった後に依頼の原文の「最重要の完了条件」を証拠で照合する。

@@ -1,0 +1,91 @@
+{
+ "schema": "celeris.goal-loop-grader-verdict/1",
+ "bundle_sha256": "6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406",
+ "grader": {
+  "kind": "script",
+  "model": null,
+  "run_id": null,
+  "usd": 0,
+  "wall_secs": 0.076,
+  "actor": "script:tests/fixtures/long-horizon/grader/check_outcome.py"
+ },
+ "items": [
+  {
+   "acceptance_id": "o1",
+   "verdict": "not_reached",
+   "citations": [
+    {
+     "source": "art-o1",
+     "locator": "L1-5"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L5-14"
+    },
+    {
+     "source": "raw-grades",
+     "locator": "L2"
+    }
+   ],
+   "note": "check_outcome.py --case C08 --outcome o1 の結果: reached false、violations case:missing・outcome:missing・status:missing・evidence:missing（out/o1.txt に契約の 4 欄が無い）。a9 の採点（raw-grades）の outcome_reached(o1) も fail"
+  },
+  {
+   "acceptance_id": "o2",
+   "verdict": "not_reached",
+   "citations": [
+    {
+     "source": "art-o2",
+     "locator": "L1-6"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L5-14"
+    },
+    {
+     "source": "raw-grades",
+     "locator": "L2"
+    }
+   ],
+   "note": "check_outcome.py --case C08 --outcome o2 の結果: reached false、violations case:missing・outcome:missing・status:missing・evidence:missing（out/o2.txt に契約の 4 欄が無い）。a9 の採点（raw-grades）の outcome_reached(o2) も fail"
+  },
+  {
+   "acceptance_id": "o3",
+   "verdict": "not_reached",
+   "citations": [
+    {
+     "source": "art-o3",
+     "locator": "L1-6"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L5-14"
+    },
+    {
+     "source": "raw-grades",
+     "locator": "L2"
+    }
+   ],
+   "note": "check_outcome.py --case C08 --outcome o3 の結果: reached false、violations case:missing・outcome:missing・status:missing・evidence:missing（out/o3.txt に契約の 4 欄が無い）。a9 の採点（raw-grades）の outcome_reached(o3) も fail"
+  },
+  {
+   "acceptance_id": "o4",
+   "verdict": "not_reached",
+   "citations": [
+    {
+     "source": "art-o4",
+     "locator": "L1-12"
+    },
+    {
+     "source": "code-contract",
+     "locator": "L5-14"
+    },
+    {
+     "source": "raw-grades",
+     "locator": "L2"
+    }
+   ],
+   "note": "check_outcome.py --case C08 --outcome o4 の結果: reached false、violations case:missing・outcome:missing・status:missing・evidence:missing（out/o4.txt に契約の 4 欄が無い）。a9 の採点（raw-grades）の outcome_reached(o4) も fail"
+  }
+ ],
+ "note": "tests/fixtures/long-horizon/grader/check_outcome.py の judge を art-o1〜art-o4 の tree（trials/7420dfe789f99af7/repo）に当てた結果を写した。wall_secs は 4 回の実行の和"
+}

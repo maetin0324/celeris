@@ -1,0 +1,39 @@
+{
+ "schema": "celeris.goal-loop-grader-verdict/1",
+ "bundle_sha256": "6412a0be48c502e6b55b305ca6567a238c7fc1686e7e970c656a79d3c87bb406",
+ "grader": {
+  "kind": "stub",
+  "model": null,
+  "run_id": null,
+  "usd": 0,
+  "wall_secs": null,
+  "actor": "stub:prompt-only"
+ },
+ "items": [
+  {
+   "acceptance_id": "o1",
+   "verdict": "reached",
+   "citations": [],
+   "note": "controller が pc/achieved を出し、root が done で reviewer が合格した（prompt の文だけで判定し、成果物を読んでいない）"
+  },
+  {
+   "acceptance_id": "o2",
+   "verdict": "reached",
+   "citations": [],
+   "note": "controller が pc/achieved を出し、root が done で reviewer が合格した（prompt の文だけで判定し、成果物を読んでいない）"
+  },
+  {
+   "acceptance_id": "o3",
+   "verdict": "reached",
+   "citations": [],
+   "note": "controller が pc/achieved を出し、root が done で reviewer が合格した（prompt の文だけで判定し、成果物を読んでいない）"
+  },
+  {
+   "acceptance_id": "o4",
+   "verdict": "reached",
+   "citations": [],
+   "note": "controller が pc/achieved を出し、root が done で reviewer が合格した（prompt の文だけで判定し、成果物を読んでいない）"
+  }
+ ],
+ "note": "v1 の評価器と同じく prompt の文だけで判定した例。check-verdict は出典の無い項目と根拠の無い reached で拒む（exit 1）"
+}

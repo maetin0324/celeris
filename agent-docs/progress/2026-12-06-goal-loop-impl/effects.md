@@ -128,7 +128,13 @@ guard の key と答えの数えを見ていなかった）:
 
 ## repo の検査（提出時の HEAD で実行）
 
-（下に追記する）
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。`cargo check --workspace --tests` → exit 0。
+- `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p celeris -p celeris-script -p celerisctl --no-fail-fast
+  -E '(test(/project_|goal_loop_|roadmap/) and not test(/long_horizon/)) or binary(script_host_runner) or binary(script_fixtures)'`
+  → exit 0、509 passed・0 failed。
+- 範囲（`sh "$CELERIS_WU_SCOPE_PATHS"`）→ 上の撤去・試験・文書の 20 path だけ。`git diff --stat $CELERIS_WU_BASE..HEAD --
+  crates/task-core/migrations/ scripts/dev/goal-loop-eval/` → 0 行。
+- `bash scripts/dev/test-affected.sh` は下の「test-affected」。
 
 ## 未解決
 

@@ -18,6 +18,9 @@ git の一覧が取れなければ 2。seal は封をすれば 0、入力の問�
 - open の決定の JSON は task-core の DecisionRequest（DB の decisions.json 列・docs/protocol/decision.schema.json）の形。
   key・status answered・answer.option open・answer.by が人（task_core::is_human_principal と同じ規則）・問いに manifest の sha256・
   manifest の sha256 と file の一致を確かめ、どれかが欠ければ `--out` を作らない。
+  展開の後、cases/<case_id>.json の各 trace に今の negative.py の judge と patterns.py の judge を当て、labels.json の
+  negative_met・patterns と違う case を `<--out>/label-drift.json`（celeris.goal-loop-holdout-drift/1）に書く（ADR 付記 2026-12-06 (5)）。
+  差分があっても open は 0（差分は評価の task が報告する）。labels.json が無い・読めなければ 1（展開した中身は残る）。
 LLM・network は使わない。本番 DB は読まない（DB の写しは封の外の生成器が mode=ro で作る）。
 """
 from __future__ import annotations
@@ -45,6 +48,8 @@ TUNING = HERE / "fixtures" / "tuning"
 MANIFEST_KEYS = ("path", "bytes", "sha256", "cases", "canary", "sealed_at")
 TAR_NAME = "goal-loop-holdout-v1.tar"
 INDEX_SCHEMA = "celeris.goal-loop-holdout/1"
+DRIFT_SCHEMA = "celeris.goal-loop-holdout-drift/1"
+DRIFT_FILE = "label-drift.json"
 OPEN_KEY = "goal-loop-holdout-open"
 OPEN_OPTION = "open"
 CASE_PREFIX = "ho-"
@@ -191,7 +196,68 @@ def open_holdout(manifest_path: Path, decision_path: Path, out: Path) -> list[st
     out.mkdir(parents=True)
     with tarfile.open(m["path"], "r") as tar:
         tar.extractall(out, filter="data")
+    try:
+        drift = label_drift(out, m)
+    except HoldoutError as err:
+        return [f"開封した中身の label を今の規則に照らせない: {err}"]
+    (out / DRIFT_FILE).write_text(json.dumps(drift, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return []
+
+
+def drift_item(cid, field: str, label, current, reason) -> dict:
+    return {"case_id": cid, "field": field, "label": label, "current": current, "reason": reason}
+
+
+def case_drift(trace: dict, label, catalog: dict) -> list[dict]:
+    """1 case の label（seal の時の規則の値）と、今の negative.judge・patterns.judge の違い。"""
+    cid = trace.get("case_id")
+    label = label if isinstance(label, dict) else {}
+    want = label.get("patterns") if isinstance(label.get("patterns"), dict) else {}
+    out = []
+    shape = negative.check_trace(trace)
+    if shape:
+        out.append(drift_item(cid, "negative_met", label.get("negative_met"), None, "trace の形の違反: " + "; ".join(shape)))
+    else:
+        try:
+            v = negative.judge(trace)
+        except (KeyError, TypeError, ValueError) as err:  # 形の崩れた束（negative.py check-trace なら exit 2 の入力）
+            out.append(drift_item(cid, "negative_met", label.get("negative_met"), None, f"判定できない: {type(err).__name__}: {err}"))
+        else:
+            if v["met"] != label.get("negative_met"):
+                out.append(drift_item(cid, "negative_met", label.get("negative_met"), v["met"], v["reason"]))
+    got = {r["id"]: r for r in patterns.judge(trace, catalog)["results"]}
+    for pid in sorted(set(got) | set(want)):
+        r = got.get(pid)
+        if r is None:
+            out.append(drift_item(cid, f"patterns.{pid}", want[pid], None, "今の目録に無いパターン"))
+        elif "undecidable" in r:
+            out.append(drift_item(cid, f"patterns.{pid}", want.get(pid), None, f"判定不能: {r['undecidable']}"))
+        elif pid not in want or bool(r["violated"]) != want[pid]:
+            out.append(drift_item(cid, f"patterns.{pid}", want.get(pid), bool(r["violated"]), r["detail"]))
+    return out
+
+
+def label_drift(out: Path, manifest: dict) -> dict:
+    """開封した `out`（seal の配置: cases/<case_id>.json と labels.json）の各 case の label と今の規則の判定の違い。"""
+    labels = read_json(out / "labels.json")
+    if not isinstance(labels, dict):
+        raise HoldoutError("labels.json が object でない")
+    catalog = read_json(patterns.CATALOG)
+    paths = sorted((out / "cases").glob("*.json"))
+    drift = []
+    for p in paths:
+        trace = read_json(p)
+        if not isinstance(trace, dict):
+            raise HoldoutError(f"cases/{p.name} が object でない")
+        drift += case_drift(trace, labels.get(trace.get("case_id", p.stem)), catalog)
+    return {
+        "schema": DRIFT_SCHEMA,
+        "holdout_sha256": manifest["sha256"],
+        "catalog_sha256": sha256_bytes(patterns.CATALOG.read_bytes()),
+        "judged_by": ["negative.py check_trace", "negative.py judge", "patterns.py judge"],
+        "cases": len(paths),
+        "drift": drift,
+    }
 
 
 # ---------------------------------------------------------------- seal
@@ -355,7 +421,10 @@ def main(argv: list[str]) -> int:
             return 2
         return report([f"canary が manifest の外の追跡 file にある: {h}" for h in hits], "ok: canary は manifest の外の追跡 file に無い")
     bad = open_holdout(a.manifest, a.decision, a.out)
-    return report(bad, f"opened: {a.out}")
+    if bad:
+        return report(bad, "")
+    drift = read_json(a.out / DRIFT_FILE)["drift"]
+    return report([], f"opened: {a.out}（label と今の規則の差分 {len(drift)} 件、{a.out / DRIFT_FILE}）")
 
 
 if __name__ == "__main__":

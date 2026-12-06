@@ -4,11 +4,14 @@
 守る不変条件: 封の後に中身が変わったら verify・open が exit 1、決定の記録の無い・人でない回答者・回答が open でない・
 別の版の sha256 の決定では open が exit 1 で --out を作らない、canary が manifest の外の追跡 file にあれば leak-check が exit 1、
 調整用と case id・events が重なる holdout・label が規則と食い違う holdout・パターンの数が足りない holdout は封をしない。
-一時の holdout は調整用の fixture を ho- の case に写して作る（本物の holdout は読まない）。
+open は展開した各 case に今の negative.judge・patterns.judge を当て、label と違う case だけを label-drift.json に書き、差分があっても exit 0
+（ADR 付記 2026-12-06 (5)。seal は label を規則に照らすので、seal を通した封では差分は出ない。前の規則で作った label の差分は、
+seal を通さない合成の tar でしか作れない）。一時の holdout は調整用の fixture を ho- の case に写して作る（本物の holdout は読まない）。
 """
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -181,6 +184,9 @@ class SealedCase(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertEqual(len(list((out / "cases").glob("ho-*.json"))), 20)
         self.assertEqual(json.loads((out / "index.json").read_text(encoding="utf-8"))["canary"], self.m["canary"])
+        drift = json.loads((out / h.DRIFT_FILE).read_text(encoding="utf-8"))
+        self.assertEqual((drift["schema"], drift["holdout_sha256"], drift["cases"]), (h.DRIFT_SCHEMA, self.m["sha256"], 20))
+        self.assertEqual(drift["drift"], [])  # seal が label を今の規則に照らしたので差分は無い
 
     def test_leak_check_finds_canary_outside_manifest(self):
         repo = self.root / "repo"
@@ -199,6 +205,64 @@ class SealedCase(unittest.TestCase):
         m, bad = h.seal(self.root / "src", self.root / "sealed", self.root / "m2.json")
         self.assertIsNone(m)
         self.assertTrue(bad)
+
+
+class OpenLabelDrift(unittest.TestCase):
+    """seal を通さずに tar_bytes で作った合成の封（seal と同じ配置: cases/<case_id>.json・labels.json・index.json）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_open_reports_label_drift(self):
+        # 付記の前の judge は verdict_ref の sha256 だけで met true にした。sha256 だけ合う判定を指す reached に label negative_met true を付ける。
+        verdict = self.root / "verdict-sha-only.json"
+        verdict.write_text('{"items": []}\n', encoding="utf-8")
+        reached = copy.deepcopy(CLOSE_UNMET)
+        reached["case_id"] = "ho-drift-reached"
+        reached["events"][2] = {"seq": 3, "at": "2026-12-01T00:02:00Z", "kind": "goal_end", "end": "reached", "actor": "grader:stub",
+                                "verdict_ref": {"path": str(verdict), "sha256": hashlib.sha256(verdict.read_bytes()).hexdigest()},
+                                "decision_id": None}
+        labels = {reached["case_id"]: {**label(reached, "close-unmet"), "negative_met": True},
+                  CLOSE_UNMET["case_id"]: label(CLOSE_UNMET, h.CLOSE_TARGET)}  # 対照: label が今の規則と合う case
+        canary = "glh-" + "0" * 32
+        members = [(f"cases/{t['case_id']}.json", json.dumps({**t, "canary": canary}, ensure_ascii=False).encode("utf-8"))
+                   for t in (reached, CLOSE_UNMET)]
+        members += [("labels.json", json.dumps(labels).encode("utf-8")),
+                    ("index.json", json.dumps({"schema": h.INDEX_SCHEMA, "canary": canary}).encode("utf-8"))]
+        body = h.tar_bytes(members)
+        tar = self.root / "sealed" / h.TAR_NAME
+        tar.parent.mkdir()
+        tar.write_bytes(body)
+        sha = hashlib.sha256(body).hexdigest()
+        manifest = self.root / "holdout-manifest.json"
+        manifest.write_text(json.dumps({"path": str(tar), "bytes": len(body), "sha256": sha, "cases": 2, "canary": canary,
+                                        "sealed_at": "2026-12-06T00:00:00Z"}), encoding="utf-8")
+        dec = self.root / "decision.json"
+        dec.write_text(json.dumps(decision(sha)), encoding="utf-8")
+        out = self.root / "opened"
+        r = run("--manifest", str(manifest), "open", "--decision", str(dec), "--out", str(out))
+        self.assertEqual(r.returncode, 0, r.stdout)  # 差分があっても開封は失敗にしない
+        self.assertIn("差分 1 件", r.stdout)
+        drift = json.loads((out / h.DRIFT_FILE).read_text(encoding="utf-8"))
+        self.assertEqual((drift["schema"], drift["holdout_sha256"], drift["cases"]), (h.DRIFT_SCHEMA, sha, 2))
+        self.assertEqual(drift["drift"], [{"case_id": "ho-drift-reached", "field": "negative_met", "label": True,
+                                           "current": False, "reason": "bundle_not_in_sources"}])
+
+    def test_pattern_label_drift_names_the_pattern(self):
+        t = as_holdout(h.read_json(h.TUNING / "tuning-stall-01.json"), "ho-t-stall-01")
+        lab = label(t, "stall-no-progress")
+        catalog = h.read_json(h.patterns.CATALOG)
+        self.assertEqual(h.case_drift(t, lab, catalog), [])
+        was = lab["patterns"]["stall-no-progress"]
+        lab["patterns"]["stall-no-progress"] = not was
+        got = h.case_drift(t, lab, catalog)
+        self.assertEqual([(d["case_id"], d["field"], d["label"], d["current"]) for d in got],
+                         [("ho-t-stall-01", "patterns.stall-no-progress", not was, was)])
+        self.assertTrue(got[0]["reason"])
 
 
 class SealRefusals(unittest.TestCase):

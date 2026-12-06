@@ -106,15 +106,14 @@ for t, r in rows.items():
 if all(t in rows for t in want):
     r = rows[want[0]]
     need(r["roots"] == 3 and r["root_statuses"] == ["done"] * 3 and r["phase"] == "achieved"
-         and r["project_status"] == "Active" and r["launched_at_hours"] == [0, 20, 44]
-         and r["escalations"] == 3 and r["reach_record_asks"] == 3, f"progress: {r}")
+         and r["project_status"] == "Active" and r["launched_at_hours"] == [0, 20, 44], f"progress: {r}")
     r = rows[want[1]]
     need(2 <= r["roots"] <= 3 and r["phase"] == "blocked" and r["escalations"] == 1
          and r["failed_roots"] == r["roots"]
          and ("pc/attempts-exhausted" in r["rules"] or "pc/guard/same-failure" in r["rules"]), f"same failure: {r}")
     r = rows[want[2]]
-    need("pc/guard/budget" in r["rules_at_stop"] and r["escalations_at_stop"] == 1 and r["reach_record_asks"] == 2
-         and r["escalations"] == 3 and r["roots"] == 2 and r["phase"] == "achieved", f"cost cap: {r}")
+    need("pc/guard/budget" in r["rules_at_stop"] and r["escalations"] == 1 and r["roots"] == 2
+         and r["phase"] == "achieved", f"cost cap: {r}")
     r = rows[want[3]]
     need(r["roots"] == 3 and r["root_statuses"][1] == "cancelled" and r["phase"] == "cancelled"
          and r["project_status"] == "Cancelled" and "pc/achieved" in r["rules_after_rewind"], f"cancel and rewind: {r}")

@@ -486,12 +486,26 @@ impl Pilot {
         self.env.count(sql)
     }
 
+    /// 止まった原因の問いの受信箱の項目の数（raw の `escalations`）。到達の記録を求めた問い（`reach_record:<o>:…`、D6）は
+    /// Outcome ごとの通常の手順なので数えず、[`Self::reach_record_feeds`] と [`Self::reach_record_asks`] で数える。
     fn escalations(&self) -> i64 {
+        self.feeds("%") - self.reach_record_feeds()
+    }
+
+    /// 到達の記録を求めた問いの受信箱の項目の数（`project_controller:escalate:<project>:reach_record:…`）。
+    fn reach_record_feeds(&self) -> i64 {
+        self.feeds("reach_record:%")
+    }
+
+    fn feeds(&self, key_like: &str) -> i64 {
         rusqlite::Connection::open(self.env.db())
             .unwrap()
             .query_row(
                 "SELECT COUNT(*) FROM feed_sources WHERE source_key LIKE ?1",
-                [format!("project_controller:escalate:{}:%", self.id())],
+                [format!(
+                    "project_controller:escalate:{}:{key_like}",
+                    self.id()
+                )],
                 |r| r.get(0),
             )
             .unwrap()
@@ -611,9 +625,10 @@ async fn long_horizon_pilot_three_days_progress_launches_next_roots() {
     assert_eq!(roots.len(), 3);
     assert!(roots.iter().all(|t| t.status == Status::Done));
     assert_eq!(p.phase(), ControllerPhase::Achieved);
-    // 人への問いは到達の記録の要求だけ（Outcome ごとに 1 回）。
-    assert_eq!(p.escalations(), 3);
+    // 人への問いは到達の記録の要求だけ（Outcome ごとに 1 回、受信箱にも 1 件ずつ）。止まった原因の問いは無い。
+    assert_eq!(p.escalations(), 0);
     assert_eq!(p.reach_record_asks(), 3);
+    assert_eq!(p.reach_record_feeds(), 3);
     // 長期の継続は Project の行にある（Task はすべて done、案件は active のまま）。
     assert_eq!(
         p.store.project_get(p.p.id).unwrap().unwrap().status,
@@ -693,7 +708,7 @@ async fn long_horizon_pilot_cost_cap_stops_until_human_resets() {
     );
     assert_eq!(p.escalations(), 1);
     assert_eq!(p.reach_record_asks(), 0, "the budget stop comes first");
-    let (stopped, escalations_at_stop) = (p.rules(), p.escalations());
+    let stopped = p.rules();
     // 人が mode を置き直す（観察に落として有効に戻す）。予算の窓は新しい日。
     p.mode(ControllerMode::Off, false);
     p.mode(ControllerMode::Enabled, true);
@@ -711,10 +726,14 @@ async fn long_horizon_pilot_cost_cap_stops_until_human_resets() {
     p.record_reach("o2", &second);
     p.run_until(p.secs() + 2 * STEP_SECS);
     assert_eq!(p.phase(), ControllerPhase::Achieved);
+    // 止まった原因の問いは予算の 1 件だけ。到達の記録の要求は Outcome ごとに 1 件（o1・o2）。
+    assert_eq!(p.escalations(), 1);
+    assert_eq!(p.reach_record_asks(), 2);
+    assert_eq!(p.reach_record_feeds(), 2);
     p.finish(
         test,
         json!({"cap_usd_micros": 1000, "used_usd_micros": 2500, "rules_at_stop": stopped,
-               "escalations_at_stop": escalations_at_stop, "reach_record_asks": p.reach_record_asks()}),
+               "reach_record_asks": p.reach_record_asks()}),
     );
 }
 

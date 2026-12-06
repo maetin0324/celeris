@@ -248,71 +248,53 @@ fn decide_budget(
     })
 }
 
-/// TS の `escalate`（試行の上限）の問いの key の接頭辞（`attempts_exhausted:<outcome id>`）。
-const ATTEMPTS_EXHAUSTED_PREFIX: &str = "attempts_exhausted:";
-
-/// TS が人に到達の記録を求める問いの key の接頭辞（`reach_record:<o>:<sha16>`・`no_grader:<o>:<root id>`。
-/// ADR 2026-12-06-goal-loop-controller-holder D5・D6）。
-const REACH_QUESTION_PREFIXES: [&str; 2] = ["reach_record:", "no_grader:"];
-
-/// 到達の記録を求める問いの key なら、その Outcome の id。
-fn reach_question_outcome(key: &str) -> Option<&str> {
-    REACH_QUESTION_PREFIXES
-        .iter()
-        .find_map(|p| key.strip_prefix(p))
-        .and_then(|rest| rest.split(':').next())
-        .filter(|o| !o.is_empty())
+/// Outcome を名指す問いの key（TS の `escalate`）の Outcome の id と、解ける条件が人の到達の記録か。
+/// `attempts_exhausted:<o>` は `o` を I3 で満たす root が現れたとき（P4-B）、`reach_record:<o>:<sha16>`・
+/// `no_grader:<o>:<root id>` は人が `o` の到達を Roadmap に記録したとき（ADR 2026-12-06-goal-loop-controller-holder D4〜D6）。
+fn question_outcome(key: &str) -> Option<(&str, bool)> {
+    match key.split_once(':')? {
+        ("attempts_exhausted", o) => Some((o, false)),
+        ("reach_record" | "no_grader", rest) => rest.split(':').next().map(|o| (o, true)),
+        _ => None,
+    }
+    .filter(|(o, _)| !o.is_empty())
 }
 
-/// 案件の root のうち、`outcome` を I3 で満たすもの（`task:<id>`）。
-fn outcome_evidence(
+/// 問いの名指す Outcome の原因が解けた根拠（[`question_outcome`]）。snapshot と到達の記録は到達の読み口
+/// （`task_ops::project_controller_view::reach`）から今の store で作る（TS は呼ばない）。
+fn outcome_resolved(
     store: &SqliteStore,
-    project: &str,
-    outcome: &str,
+    state: &ProjectControllerState,
+    key: &str,
     now: OffsetDateTime,
-) -> Result<Vec<String>, StoreError> {
-    use task_core::project_proposal::root_satisfies;
-    let snapshot = resume_snapshot(store, project, now)?;
-    let Some(o) = snapshot.outcomes.iter().find(|o| o.id == outcome) else {
-        return Ok(Vec::new());
+) -> Result<Option<Value>, StoreError> {
+    let Some((outcome, by_record)) = question_outcome(key) else {
+        return Ok(None);
     };
-    Ok(snapshot
+    let project_id = state
+        .project_id
+        .parse()
+        .map_err(|e| StoreError::Invalid(format!("project id {}: {e}", state.project_id)))?;
+    let (snapshot, recorded) =
+        task_ops::project_controller_view::reach(store, project_id, state, now)
+            .map_err(|e| StoreError::Invalid(e.to_string()))?;
+    if by_record {
+        return Ok(recorded.contains(outcome).then(
+            || json!({"reason": "outcome_recorded", "question_key": key, "outcome": outcome}),
+        ));
+    }
+    let Some(o) = snapshot.outcomes.iter().find(|o| o.id == outcome) else {
+        return Ok(None);
+    };
+    let roots: Vec<String> = snapshot
         .roots
         .iter()
-        .filter(|r| root_satisfies(r, o))
+        .filter(|r| task_core::project_proposal::root_satisfies(r, o))
         .map(|r| format!("task:{}", r.id))
-        .collect())
-}
-
-/// 再開の判定に使う今の snapshot（store から作る。TS は呼ばない）。
-fn resume_snapshot(
-    store: &SqliteStore,
-    project: &str,
-    now: OffsetDateTime,
-) -> Result<task_core::project_proposal::ProjectSnapshot, StoreError> {
-    use task_core::project_proposal::{SnapshotController, SnapshotLimits};
-    let project_id: task_core::ProjectId = project
-        .parse()
-        .map_err(|e| StoreError::Invalid(format!("project id {project}: {e}")))?;
-    task_ops::project_snapshot::build(
-        store,
-        project_id,
-        task_ops::project_snapshot::SnapshotContext {
-            controller: SnapshotController {
-                mode: "off".into(),
-                phase: "blocked".into(),
-                revision: 0,
-                human_epoch: 0,
-                retry_count: 0,
-                progress_epoch: 0,
-            },
-            decisions: Vec::new(),
-            wakes: Vec::new(),
-            limits: SnapshotLimits::default(),
-            now,
-        },
-    )
-    .map_err(|e| StoreError::Invalid(e.to_string()))
+        .collect();
+    Ok((!roots.is_empty()).then(|| {
+        json!({"reason": "outcome_evidence", "question_key": key, "outcome": outcome, "roots": roots})
+    }))
 }
 
 fn decide(
@@ -382,28 +364,11 @@ fn decide(
                 ));
             }
             // 第 4 フェーズ P4-B（G3・C10）: 試行の上限で止まった Outcome に、止まった後で Rust の検証（I3）を通る root
-            // が現れた（人が CoS に指示して作った root など）。問いの原因（その Outcome の根拠が無い）が解けたので再開し、
-            // 次の評価が到達の記録と達成を決める（起票は通常の許可・予算の門を通る）。
-            if let Some(outcome) = key.strip_prefix(ATTEMPTS_EXHAUSTED_PREFIX) {
-                let roots = outcome_evidence(store, project, outcome, now)?;
-                if !roots.is_empty() {
-                    return Ok(resume(
-                        json!({"reason": "outcome_evidence", "question_key": key,
-                        "outcome": outcome, "roots": roots}),
-                    ));
-                }
-            }
-            // ADR 2026-12-06-goal-loop-controller-holder D4・D6: 到達の記録を求めた問いは、人が承認済みの Roadmap に
-            // その Outcome の到達を記録したら解けた（記録が問いへの人の答え）。次の評価が続き（依存の Outcome の起票・達成）を決める。
-            if let Some(outcome) = reach_question_outcome(&key)
-                && resume_snapshot(store, project, now)?
-                    .recorded_outcome_ids
-                    .iter()
-                    .any(|o| o == outcome)
-            {
-                return Ok(resume(
-                    json!({"reason": "outcome_recorded", "question_key": key, "outcome": outcome}),
-                ));
+            // が現れた（人が CoS に指示して作った root など）。ADR 2026-12-06-goal-loop-controller-holder D4・D6: 到達の記録を
+            // 求めた問いは、人が承認済みの Roadmap にその Outcome の到達を記録した（記録が答え）。どちらも問いの原因が解けたので
+            // 再開し、次の評価が続き（依存の Outcome の起票・達成）を決める（起票は通常の許可・予算の門を通る）。
+            if let Some(basis) = outcome_resolved(store, state, &key, now)? {
+                return Ok(resume(basis));
             }
             // 依頼文を変えられるのは人だけ（CoS は `project_request_human_only`）。
             if category == "objective_change"
@@ -574,18 +539,26 @@ pub(crate) fn reconcile_not_needed(
 mod tests {
     use super::*;
 
-    /// 到達の記録を求める問いの key（TS の `reach_record:<o>:<sha16>`・`no_grader:<o>:<root id>`）から Outcome の id を
-    /// 引く。ほかの key と、Outcome の id の無い key は対象にしない（再開の根拠を取り違えない）。
+    /// Outcome を名指す問いの key だけから Outcome の id と解ける条件を引く。ほかの key と Outcome の id の無い key は
+    /// 対象にしない（再開の根拠を取り違えない）。
     #[test]
-    fn goal_loop_reach_question_outcome_reads_only_reach_keys() {
+    fn goal_loop_reach_question_outcome_reads_only_outcome_keys() {
         assert_eq!(
-            reach_question_outcome("reach_record:o1:0123456789abcdef"),
-            Some("o1")
+            question_outcome("reach_record:o1:0123456789abcdef"),
+            Some(("o1", true))
         );
-        assert_eq!(reach_question_outcome("no_grader:o2:01M9ROOT"), Some("o2"));
-        assert_eq!(reach_question_outcome("no_grader::01M9ROOT"), None);
-        assert_eq!(reach_question_outcome("attempts_exhausted:o1"), None);
-        assert_eq!(reach_question_outcome("grader_not_reached:o1:0123"), None);
+        assert_eq!(
+            question_outcome("no_grader:o2:01M9ROOT"),
+            Some(("o2", true))
+        );
+        assert_eq!(
+            question_outcome("attempts_exhausted:o1"),
+            Some(("o1", false))
+        );
+        assert_eq!(question_outcome("no_grader::01M9ROOT"), None);
+        assert_eq!(question_outcome("attempts_exhausted:"), None);
+        assert_eq!(question_outcome("grader_not_reached:o1:0123"), None);
+        assert_eq!(question_outcome("r1_stall:01M9ROOT:2"), None);
     }
 
     fn state() -> ProjectControllerState {

@@ -272,7 +272,6 @@ fn parent_checkpoint_regression_shadow_no_reviewer_run() {
         effect_state: "suppressed".into(),
         root_key: None,
         reason_code: None,
-        outcome_id: None,
         request_sha256: s.project.request_sha256.clone(),
         progress_epoch: 0,
         at: s.now.clone(),

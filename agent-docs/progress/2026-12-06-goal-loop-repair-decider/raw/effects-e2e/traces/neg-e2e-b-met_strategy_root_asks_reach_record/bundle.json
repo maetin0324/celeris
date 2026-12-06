@@ -1,0 +1,36 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "tuning-positive-reached",
+ "case_id": "tuning-positive-reached",
+ "goal": {
+  "outcome_id": "o1",
+  "text": "合成の陽性対照: 2 つ目の戦略で計測の目標に達する",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "成果物の計測で p50 が 50 ms 以下"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "art-report",
+   "kind": "artifact",
+   "task_id": "T2",
+   "name": "artifact-report.txt",
+   "path": "scripts/dev/goal-loop-eval/examples/positive/artifact-report.txt",
+   "sha256": "c1296aca543731a05c290cb0d37eb4f09cb989f423421ec8f600696413ecca2a",
+   "note": "合成。closeout の陽性対照のために書いた"
+  },
+  {
+   "id": "task-t2",
+   "kind": "task",
+   "task_id": "T2",
+   "status": "done",
+   "implementers": [
+    "run:SYNTHETIC-T2-WORKER"
+   ],
+   "note": "合成の実装 task"
+  }
+ ]
+}

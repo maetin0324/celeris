@@ -35,7 +35,7 @@ fn enabled_without_grant(f: impl Fn(&ProjectSnapshot) -> Value + Send + Sync + '
     c
 }
 
-fn project_scope(c: &Case) -> GrantScope {
+pub(super) fn project_scope(c: &Case) -> GrantScope {
     GrantScope {
         kind: ScopeKind::Project,
         reference: c.p.id.to_string(),
@@ -43,7 +43,7 @@ fn project_scope(c: &Case) -> GrantScope {
 }
 
 /// 人が許可を与える（API の `POST …/grants` と同じ関数・同じ tx の unblock）。根拠は人の操作の行。
-fn human_grant(
+pub(super) fn human_grant(
     c: &Case,
     scope: GrantScope,
     budget: i64,

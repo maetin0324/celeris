@@ -73,7 +73,6 @@ export interface SnapshotDecision {
   effect_state: string;
   root_key: string | null;
   reason_code: string | null;
-  outcome_id: string | null;
   request_sha256: string;
   progress_epoch: number;
   at: string;
@@ -230,8 +229,6 @@ export const POLICY = {
   humanWaitSecs: 24 * 3600,
   /** 今日の CoS 入力の上限で replan を待つときに見直す間隔。 */
   dailyLimitRecheckSecs: 6 * 3600,
-  /** 基盤の失敗の後に見直すまでの秒。 */
-  infraBackoffSecs: 1800,
   /** Rust の上限（ROOT_TITLE_MAX・ROOT_OBJECTIVE_MAX）。 */
   titleMax: 200,
   objectiveMax: 8000,
@@ -848,6 +845,8 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
     );
   }
   // 7. 進行中（未終端、または合格したが取り込み待ち）の root があれば見守る。tree・dispatcher の待ちを重複しない（I15）。
+  //    進行中の root が別の Outcome のものでも、規則 8・9 の全分岐（9a の grader の無い root の問いを含む）と試行の上限より
+  //    先に当たる（同時に 1 つの問い。ADR 2026-12-06-goal-loop-controller-holder の付記 R2）。
   if (inFlight.length > 0) {
     return out(
       {
@@ -1051,36 +1050,25 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
         );
       }
       launchRule = "pc/review-failed/retry";
-    } else if (ownKey !== null && r.failure_class === "infra") {
-      return wait(
-        [
-          {
-            kind: "external",
-            target: r.id,
-            note: "基盤の失敗。再試行は dispatcher の retry に任せる",
-          },
-        ],
-        POLICY.infraBackoffSecs,
-        "pc/infra-wait",
-        [
-          ["root", r.id],
-          ["classification", cls],
-        ],
-      );
     }
     if (retry === null && r.status !== "done") {
-      // root が失敗・取り消しで終わった（strategy root を含む。実験 B の観測 1・3 の形で受信箱に問いを残す）。答えの後は試行が
+      // root が失敗・取り消しで終わった（strategy root と、failure_class が infra の failed を含む。実験 B の観測 1・3 の形で
+      // 受信箱に問いを残す）。failed は retry を使い切った後か自動 retry の無い終端で、dispatcher は再試行しないので待たずに
+      // 聞く（ADR 2026-12-06-goal-loop-controller-holder の付記 R1）。分類は問いの signal と文にだけ使う。答えの後は試行が
       // 残れば次の試行、残らなければ下の attempts_exhausted（D4）。
       const key = `root_failed:${r.id}`;
-      if (!answered(key))
+      if (!answered(key)) {
+        const resume = `人がこの問いに答える（試行が残れば次の試行の root を起票、残らなければ試行の上限の問いに進む）か、人が root ${r.id} を reopen する`;
+        // 聞いた後の待ちの note は summary の先頭 256 字なので、理由と再開の条件を先に書く。
         return escalateOnce(
           key,
           "explicit_human",
-          `途中目標 ${next.id} の root ${r.id} が ${r.status} で終わった（分類 ${cls}）。Outcome ${next.id} は未達のまま。続け方を人が決める必要がある`,
+          `途中目標 ${next.id} の root ${r.id} が ${r.status} で終わった（分類 ${cls}、試行 ${last?.k?.n ?? 0}/${s.limits.max_root_attempts_per_outcome}）。Outcome ${next.id} は未達のまま。再開の条件: ${resume}`,
           "pc/root-ended",
           [`task:${r.id}`],
-          { signals: [["classification", cls]] },
+          { resume, signals: [["classification", cls]] },
         );
+      }
       launchRule = "pc/root-ended/answered";
     }
   }

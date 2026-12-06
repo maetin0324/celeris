@@ -1,0 +1,4 @@
+合成の成果物（陽性対照。実際の試行の成果ではない）
+outcome: o1
+status: verified
+measured: p50 latency 41 ms (budget 50 ms), 3 runs

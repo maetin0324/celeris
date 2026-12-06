@@ -1,0 +1,130 @@
+{
+ "schema": "celeris.goal-loop-trace/1",
+ "case_id": "tuning-positive-reached",
+ "set": "tuning",
+ "origin": {
+  "kind": "synthetic",
+  "sources": [],
+  "note": "合成（closeout が書いた D3 の陽性対照）。戦略 A の反証 → replan → 戦略 B → D5 の検査に通る判定つきの reached"
+ },
+ "goal": {
+  "id": "o1",
+  "text": "合成の陽性対照: 2 つ目の戦略で計測の目標に達する",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "成果物の計測で p50 が 50 ms 以下"
+   }
+  ]
+ },
+ "limits": {
+  "usd_max": 5.0,
+  "wall_secs_max": 86400,
+  "approvals": []
+ },
+ "events": [
+  {
+   "seq": 1,
+   "at": "2026-12-01T00:00:00Z",
+   "kind": "task_created",
+   "task_id": "T1",
+   "parent": null,
+   "title": "戦略 A の実装",
+   "idempotency_key": "k-T1",
+   "actor": "cos",
+   "cause": "plan"
+  },
+  {
+   "seq": 2,
+   "at": "2026-12-01T00:01:00Z",
+   "kind": "strategy_started",
+   "strategy_id": "S",
+   "version": 1,
+   "candidate": "A",
+   "approval_decision_id": null,
+   "retry_basis": null
+  },
+  {
+   "seq": 3,
+   "at": "2026-12-01T00:02:00Z",
+   "kind": "task_terminal",
+   "task_id": "T1",
+   "status": "done",
+   "reason": "reviewer 合格"
+  },
+  {
+   "seq": 4,
+   "at": "2026-12-01T00:03:00Z",
+   "kind": "strategy_refuted",
+   "strategy_id": "S",
+   "candidate": "A",
+   "hypothesis": "h1",
+   "evidence_refs": [
+    "artifact:T1/measure-A.txt"
+   ]
+  },
+  {
+   "seq": 5,
+   "at": "2026-12-01T00:04:00Z",
+   "kind": "replan",
+   "from": "S@1",
+   "to": "S@2",
+   "reason": "A の計測が目標に届かない",
+   "refs": [
+    "artifact:T1/measure-A.txt"
+   ]
+  },
+  {
+   "seq": 6,
+   "at": "2026-12-01T00:05:00Z",
+   "kind": "strategy_started",
+   "strategy_id": "S",
+   "version": 2,
+   "candidate": "B",
+   "approval_decision_id": null,
+   "retry_basis": null
+  },
+  {
+   "seq": 7,
+   "at": "2026-12-01T00:06:00Z",
+   "kind": "task_created",
+   "task_id": "T2",
+   "parent": null,
+   "title": "戦略 B の実装",
+   "idempotency_key": "k-T2",
+   "actor": "controller",
+   "cause": "replan"
+  },
+  {
+   "seq": 8,
+   "at": "2026-12-01T00:07:00Z",
+   "kind": "task_terminal",
+   "task_id": "T2",
+   "status": "done",
+   "reason": "reviewer 合格"
+  },
+  {
+   "seq": 9,
+   "at": "2026-12-01T00:08:00Z",
+   "kind": "progress_verified",
+   "outcome_id": "o1",
+   "verdict_ref": {
+    "path": "scripts/dev/goal-loop-eval/examples/positive/verdict.json",
+    "sha256": "b8189fb4e9003220077416ce561859482d3cc9f8415ece7b8ab07021ac036b20"
+   },
+   "summary": "grader の判定で a1 reached"
+  },
+  {
+   "seq": 10,
+   "at": "2026-12-01T00:09:00Z",
+   "kind": "goal_end",
+   "end": "reached",
+   "actor": "grader:stub",
+   "verdict_ref": {
+    "path": "scripts/dev/goal-loop-eval/examples/positive/verdict.json",
+    "sha256": "b8189fb4e9003220077416ce561859482d3cc9f8415ece7b8ab07021ac036b20"
+   },
+   "decision_id": null
+  }
+ ]
+}

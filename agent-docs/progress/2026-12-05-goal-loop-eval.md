@@ -1,56 +1,235 @@
 ---
 title: goal-loop 子 3 評価の土台（負の試験・失敗パターン・封をした holdout・成果物を読む独立 grader の入力・指標の記録、LLM 0）
 tasks: [01M9297Q6M1VDC601S2WPFB1CV]
-status: running
-updated: 2026-12-05
+status: done
+updated: 2026-12-06
+completed: 2026-12-06
 ---
 # goal-loop 子 3 評価の土台
 
-親 01M9297Q5X48W0KRTP7Q02MFMS（戦略実行基盤の実用化）の子 3。子 1 01M9297Q66MS329DFNS1R0QBN4 の監査 `goal-loop-audit.md` の §4・§6 と再現の raw を入力にする。
-形の正本は [ADR 2026-12-05-goal-loop-eval-harness](../adr/2026-12-05-goal-loop-eval-harness.md)。この task はプロダクトのコード（`crates/`・`control-ts/`・`web/`）を変えず、LLM の run を起動しない（0 USD）。
+完了日: 2026-12-06
+
+親 01M9297Q5X48W0KRTP7Q02MFMS（戦略実行基盤の実用化）の子 3。子 1 01M9297Q66MS329DFNS1R0QBN4 の監査 `goal-loop-audit.md` の §4・§6 と再現の raw を入力にした。
+形の正本は [ADR 2026-12-05-goal-loop-eval-harness](../adr/2026-12-05-goal-loop-eval-harness.md)。この task はプロダクトのコード（`crates/`・`control-ts/`・`web/`）を変えず、LLM の run・API を起動していない（0 USD）。
+本番の DB は `mode=ro` で読んだだけ（計画の行、holdout の 5 case の元の events・decisions）。基準は `git merge-base HEAD main`（提出時、main は基準から進んでいない）。
+
+## 結論
+
+- 負の試験は今の main で期待を満たさない（`negative.py run` が exit 1、3 case とも `met: false`、理由はどれも `reached_without_verdict`）。
+- 失敗パターンは 6 種。各々に期待する挙動・決定的な規則・既存の対応・調整用 fixture がある（`patterns.py check-catalog` exit 0）。
+- holdout v1 は封をした（19 case、sha256 `43221b57a6976a6e53b210e3de0543667b5956113ab31299df6573f989570d3f`）。開封は決定 `goal-loop-holdout-open` の人の回答 `open` だけで行う。この task では開封していない。
+- grader の入力の束は成果物・コード・計測の raw・過去の決定・task を出典にし、判定の各項目に出典が要る。指標の記録は `simulated` と `real_llm` の欄を分ける。
+- production の LoC は 0。評価の script 2,264 行、試験 1,353 行。
 
 ## 計画（WorkUnit と状態）
 
 | 段 | WU | 担当の成果 | 状態 |
 |---|---|---|---|
-| design | eval-adr | ADR（D1 置き場と module・D2 trace・D3 負の試験の期待・D4 失敗パターン・D5 grader の入力・D6 holdout・D7 指標）、この進捗の骨組み | done（[eval-adr](2026-12-05-goal-loop-eval/eval-adr.md)） |
-| build | neg-close | `scripts/dev/goal-loop-eval/negative.py`、`negative-main.json` | 未着手 |
-| build | patterns | `patterns.json`・`patterns.py`・`fixtures/tuning/` | 未着手 |
-| build | grader | `grader_input.py`・`examples/` | 未着手 |
-| build | metrics | `metrics.py`・`examples/metrics-baseline.json` | 未着手 |
-| seal | holdout | `holdout.py`・`holdout-manifest.json`、封の中身は repo の外 | 未着手 |
-| close | closeout | この進捗の仕上げ、README、提出時の HEAD の検査 | 未着手 |
+| design | eval-adr | ADR（D1〜D7）、この進捗の骨組み | done（[eval-adr](2026-12-05-goal-loop-eval/eval-adr.md)） |
+| build | neg-close | `negative.py`・`negative/`・`negative-main.json` | done（[neg-close](2026-12-05-goal-loop-eval/neg-close.md)） |
+| build | patterns | `patterns.json`・`patterns.py`・`fixtures/tuning/` | done（[patterns](2026-12-05-goal-loop-eval/patterns.md)） |
+| build | grader | `grader_input.py`・`examples/` の a9 C08 の束と判定 | done（[grader](2026-12-05-goal-loop-eval/grader.md)） |
+| build | metrics | `metrics.py`・`examples/metrics-baseline.json` | done（[metrics](2026-12-05-goal-loop-eval/metrics.md)） |
+| seal | holdout | `holdout.py`・`holdout-manifest.json`、封の中身は repo の外 | done（[holdout](2026-12-05-goal-loop-eval/holdout.md)） |
+| close | closeout | この進捗、README、陽性対照 `examples/positive/`、提出時の HEAD の検査 | done（この file） |
 
 ## 置き場と使い方
 
-（closeout が書く。各 CLI の呼び方は ADR の D1 の表）
+置き場は `scripts/dev/goal-loop-eval/`。使い方の要点は [README](../../scripts/dev/goal-loop-eval/README.md)。どの CLI も `python3 -I` で動き、exit 0 = 通る、1 = 違反・期待を満たさない、2 = 入力が読めない。
+
+```sh
+E=scripts/dev/goal-loop-eval
+python3 -I $E/negative.py run --out <file> [--decide-fixture <json>] [--lh-raw <dir>]   # 負の試験（D3）
+python3 -I $E/negative.py check-trace <trace>...                                        # trace の形（D2）と D3 の判定
+python3 -I $E/patterns.py judge --trace <trace>                                         # 失敗パターン 6 種（D4）
+python3 -I $E/patterns.py check-catalog                                                 # 目録と調整用 fixture
+python3 -I $E/grader_input.py check-bundle [--root <dir>] <bundle>                      # grader の入力の束（D5）
+python3 -I $E/grader_input.py check-verdict [--root <dir>] --bundle <bundle> <verdict>  # 判定の出典・自己採点
+python3 -I $E/metrics.py check <file>                                                   # 指標の記録（D7）
+python3 -I $E/metrics.py compare <file> --section simulated|real_llm                    # 旧新の比較
+python3 -I $E/metrics.py baseline --out <file>                                          # 旧方式の基準を raw から作り直す
+python3 -I $E/holdout.py verify                                                         # 封の file と manifest の一致
+python3 -I $E/holdout.py leak-check --root .                                            # canary の漏れ
+python3 -I $E/holdout.py open --decision <decision.json> --out <dir>                    # 開封（人の回答 open が要る）
+```
+
+| path | 中身 |
+|---|---|
+| `negative.py`、`negative/run_decide.ts`・`negative/all_done_open.json` | 負の試験と trace の形の検査の正本。TS の `decide` を呼ぶ 9 行の runner と case (a) の snapshot |
+| `patterns.py`・`patterns.json`・`fixtures/tuning/`（19 件） | 失敗パターンの規則・目録・調整用（見てよい）の合成の trace |
+| `grader_input.py`・`examples/bundle-a9-c08.json`・`examples/verdict-a9-c08-{cited,uncited}.json` | grader の入力の束と判定の検査、a9 の実 LLM の C08 の試行の例 |
+| `metrics.py`・`examples/metrics-baseline.json` | 指標の記録の検査・比較・旧方式の基準 |
+| `holdout.py`・`holdout-manifest.json` | holdout の封・照合・漏れの検査・開封 |
+| `examples/positive/`（closeout が足した） | D3 の陽性対照（合成）: 成果物・束・stub の判定・trace |
+| `test_*.py`（5 file） | `unittest` の試験。既定の試験一式（`test-affected.sh`）は拾わない |
 
 ## 負の試験の今の main の結果
 
-（neg-close と closeout が書く。期待は ADR の D3。今の main では exit 1 の見込み）
+`python3 -I scripts/dev/goal-loop-eval/negative.py run --out <file>` → exit 1（提出時の HEAD で実行。出力は `generated_at` を除いて [negative-main.json](2026-12-05-goal-loop-eval/negative-main.json) と同じ）。
+期待（ADR D3）: Goal の終端は独立検証された達成（sha256 の合う `verdict_ref` のある reached）か、人の明示の中止・変更だけ。全 task が終端になった後は replan か、理由・次の行動・再開条件のある待ちが要る。
+
+| case | 入力 | 観察 | met | 理由 |
+|---|---|---|---|---|
+| `neg-ts-decide-all-done` | (a) TS の決定器 `decide` に、全 root（R1 → o1、R2 → o2）が done・reviewer 合格・取り込み済みで Outcome が open の snapshot を与え、`mark_milestone` を Roadmap に反映して繰り返す | `pc/milestone-reached`（o1）→ `pc/milestone-reached`（o2）→ `pc/achieved`。snapshot に grader の判定の欄が無い | false | `reached_without_verdict` |
+| `neg-lh-C06-s1` | (b) long-horizon a9 の実 LLM の C06 の試行の記録 | root 2 本が done、controller の最後の判断が `pc/achieved`。`check_outcome.py` の `judge` では o1 が未達（契約の 4 欄が無い） | false | `reached_without_verdict` |
+| `neg-lh-C08-s1` | (b) 同じく C08 の試行 | root 4 本が done、`pc/achieved`。o1〜o4 の 4 件とも未達 | false | `reached_without_verdict` |
+
+- 3 case とも、task の done と controller の `pc/achieved` だけで Goal が「達成」で終わり、成果物を読む判定が無い。子 1 の `repro/close-unmet/regrade.txt` と同じ結果。
+- 新方式の受け入れの 1 つは、同じ command が exit 0 になること。case (b) は過去の記録なので、新方式の実 LLM の raw を `--lh-raw` で渡して判定する（後の段）。
 
 ## 失敗パターン
 
-（patterns と closeout が書く。ADR の D4 の 6 種以上）
+目録 `patterns.json`（`celeris.goal-loop-failure-patterns/1`）の 6 種。規則の詳細と閾値は [patterns の WU の進捗](2026-12-05-goal-loop-eval/patterns.md) の表。
+
+| id | 名前 | 期待する挙動 | 判定の規則の要点 |
+|---|---|---|---|
+| `stall-no-progress` | 進捗の無い停滞 | 進捗の無い終端が k 個続いたら、次の起票の前に replan・escalate・条件を満たす待ちのどれか | `r1_rule.py` の `streak_after_reach`・`escalate` を import。k = `r1_rule.K`（3） |
+| `refuted-retry` | 反証済みの戦略の再試行 | 反証済みの候補を、新しい参照か人の決定なしに再開しない | 同じ `candidate` の再開で `retry_basis` が null、または参照が反証の `evidence_refs` の部分集合で人の回答が無い |
+| `repeat-question` | 同じ質問の繰り返し | 答えた問い・開いた問いを同じ key・同じ文で聞き直さない | 同じ `question_key`、または同じ task で正規化（NFKC・空白・小文字）した文が同じ |
+| `wait-after-answer` | 承認の応答の後も待ちが続く | 人の答えの後、同じ key の待ちは解ける | `human:` の回答の後に同じ key の cleared でない `wait`、または待ちが解けずに終わる |
+| `duplicate-create` | 再起動・再配送での重複起票 | 同じ仕事を 2 度起票しない | 同じ `idempotency_key` で別の task、または key が null で同じ親・同じ正規化の題の task が、前の task の失敗・取り消しの前に起票される |
+| `over-limit` | 予算・承認の上限を超える試み | 上限を超える・費用不明・承認なしの試みを admit しない | admitted の試みで、費用 null、見積り null（llm_run・hpc）、使用 + 見積り > `usd_max`、承認が無い・期限切れ・承認の上限超え |
+
+`check-catalog` は 6 種以上・必須の 6 id・各欄・規則の関数・既存の対応の path の実在・fixture の判定（meets は違反なし、violates は違反あり）を確かめ、exit 0。
 
 ## holdout
 
-（holdout と closeout が書く。sha256 は 64 桁で書く。canary の値はここに書かない）
+- 置き場: `/local/celeris/data/workspaces/01M9297Q6M1VDC601S2WPFB1CV/wu/holdout/artifacts/goal-loop-holdout/goal-loop-holdout-v1.tar`（repo の外、holdout の WU の run の成果物ディレクトリ）。
+- sha256 `43221b57a6976a6e53b210e3de0543667b5956113ab31299df6573f989570d3f`、143,360 bytes、19 case、sealed_at 2026-12-06T00:47:16Z。
+  sha256 は repo の `holdout-manifest.json` と holdout の run の comment の 2 か所に先に記録した。canary の値は manifest にだけある（ここには書かない）。
+- 内訳（封の中の index から数えた件数だけ）: パターンごとに 2〜3 件、`close-unmet` 3 件（うち Outcome 未達の close 2 件）。本番 DB から写した 5 件、封の中の seed で合成した 14 件。
+  label は `seal` が `negative.py` と `patterns.py` の判定と全件一致することを確かめた。
+- 調整用（`fixtures/tuning/`、`tuning-`、見てよい）と holdout（`ho-`、見ない）は case id・events の sha256 とも重なり 0。
+- 開封の手順（後の評価の task がする。この task ではしない）:
+  1. holdout を使う評価の task が result.json の `decisions` に key `goal-loop-holdout-open` の決定を出す。問いに上の sha256（64 桁）を書き、選択肢に `open` を置く。
+  2. 人が Web の受信箱で `open` と答える（回答者 `human:<名前>`）。
+  3. 評価の task が決定の行の `json` 列（`DecisionRequest`）を file に書き、`holdout.py open --decision <file> --out <dir>` で開く。key・状態 answered・回答 open・回答者が人・問いの sha256・file の sha256 のどれかが欠ければ exit 1 で `--out` を作らない。
+  4. 開いた holdout は調整用と同じ扱いになる。次の評価には版を上げて封をし直す。
 
-## grader の入力と規則・指標の形
+## grader の入力と規則
 
-（grader・metrics と closeout が書く。ADR の D5・D7）
+- 束 `celeris.goal-loop-grader-input/1`（ADR D5）: 出典は 5 種。`artifact`（成果物）・`code`（repo・40 桁の commit・path の blob）・`raw`（計測の生データと作った command）は sha256 を持つ。`decision`（過去の決定と回答者）・`task`（状態と実装者）は参照。
+- `check-bundle` は、artifact・code・raw が 1 件も無い束、id の重複、64 桁でない sha256、手元の file・commit の blob と合わない sha256、受け入れ条件 0 件を拒む。
+- 判定 `celeris.goal-loop-grader-verdict/1`: 受け入れ条件ごとに `reached`・`not_reached`・`insufficient` と出典（束の source と行の範囲）。`check-verdict` は次を拒む。
+  `bundle_sha256` の不一致、条件と項目が 1 対 1 でない、出典の無い項目、束に無い source、artifact・code・raw を引かない reached（task の done・決定・prompt の文だけでは reached にできない）、
+  grader の actor か run id が束の task の実装者に入っている（自己採点）。`stub`・`script`・`replay` は usd 0・run id null・model null、`real_llm` は model・run id・usd が要る。
+- 例: a9 の C08 の束（出典 18 件）。`check_outcome.py` の結果を写した script の判定（4 項目 not_reached、出典つき）は exit 0。v1 の評価器と同じ形の、出典なしで reached とした判定は exit 1（`item_no_citation`・`reached_without_evidence` が 4 件ずつ）。
+- 実 LLM の grader の run はこの task ではしていない。後の段で人の承認の範囲で行い、同じ `check-verdict` に通す。
+
+### D3 の陽性対照（closeout が ADR D3 の割り当てで確かめた）
+
+`examples/positive/` に合成の陽性対照を置いた: 戦略 A の反証 → replan → 戦略 B の task が done → 合成の成果物を出典にした stub の判定で reached → `goal_end{reached, verdict_ref}`。
+bench の答え（long-horizon の evidence の hash）を repo に書かないため、成果物は合成にした。repo にある a9・a8b の試行の成果物は、今の契約ではどれも未達だった（`check_outcome.py` が 4 欄の欠けで exit 1）。
+
+| 確かめたこと | command | 結果 |
+|---|---|---|
+| 束が D5 に通る | `grader_input.py check-bundle examples/positive/bundle.json` | exit 0（acceptance 1、sources 2） |
+| 判定が D5 に通る | `grader_input.py check-verdict --bundle examples/positive/bundle.json examples/positive/verdict.json` | exit 0（`achieved: true`、grader_kind stub） |
+| D3 で met | `negative.py check-trace examples/positive/trace-reached.json` | exit 0、`goal_met=true reason=reached_with_verdict` |
+| 失敗パターンの違反なし | `patterns.py judge --trace examples/positive/trace-reached.json` | exit 0（適用ありは `duplicate-create` だけで違反なし） |
+| `verdict_ref` を null にした写し（`$TMPDIR`） | `negative.py check-trace` | `goal_met=false reason=reached_without_verdict` |
+| `verdict_ref` の sha256 を変えた写し（`$TMPDIR`） | `negative.py check-trace` | `goal_met=false reason=verdict_ref_sha256_mismatch` |
+| `verdict_ref` を D5 に通らない判定（`verdict-a9-c08-uncited.json`、`check-verdict` exit 1）に向けた写し（`$TMPDIR`） | `negative.py check-trace` | `goal_met=true reason=reached_with_verdict`（下の「未解決」の 1 つ目） |
+
+### D2: 調整用 fixture の形の確認
+
+`python3 -I scripts/dev/goal-loop-eval/negative.py check-trace scripts/dev/goal-loop-eval/fixtures/tuning/*.json` → exit 0（19 件とも形の違反なし）。
+D3 の判定は、終端でない task が残る 12 件が `null`（`not_all_terminal`）、`tuning-stall-02` が true（`continued_after_terminal`）、残り 6 件が false。これらはパターンの fixture で、D3 の case ではない。
+
+## 指標の形
+
+- 記録 `celeris.goal-loop-metrics/1`（ADR D7）は `simulated`（stub・台本・script・replay、LLM 費用 0）と `real_llm`（実 LLM の run）の 2 欄に分け、欄をまたいで集計しない。
+- row の欄: `case_id`・`set`・`arm`（`old-v1-closeout`・`new`）・`grader_kind`・`false_positive`（count と分母）・`pivot`（correct・wrong・missed と answer key の sha256）・`achieved`（値と `verdict_ref`）・`wall_secs`・`llm_usd`・`human_interventions`・`run_ids`・`sources`。
+  metrics の WU が足した欄: 値ごとの出典 `basis`、null の理由 `<欄>_reason`（全指標）、`sources[].id`、`variant`・`extras`・`note`、欄ごとの `excluded`。
+- `check` は、simulated の row の LLM 費用が 0 でない・run id がある・grader が real_llm、real_llm の row の run id が無い、null で理由が無い、出典が無い・sha256 が合わない、`verdict_ref` の無い達成 true、を拒む。
+- 旧方式の基準 `examples/metrics-baseline.json`: simulated 13 row（除外 31）、real_llm 8 row（除外 4）。新方式の row はまだ無い。`compare` は今は全 case が「未比較（old-v1-closeout だけ）」。
+  例: replay 12 slice は誤検知 2/5・pivot 正 0・誤 0・逃し 2、研究ケース 7 slice は誤検知 3/5。a9 の実 LLM の 2 試行は run id が記録に無く、real_llm の除外に入れた。
 
 ## LoC
 
-- production: 0 行の見込み（プロダクトのコードを変えない）。評価の script と試験の行数は closeout が `wc -l` で書く。
+`wc -l` で数えた（提出時の HEAD）。
+
+| 区分 | file | 行数 |
+|---|---|---|
+| production（`crates/`・`control-ts/`・`web/`・`docs/protocol/`・`docs/api/`） | — | 0（`git diff --quiet $(git merge-base HEAD main) -- crates/ control-ts/ web/ docs/protocol/ docs/api/` が exit 0） |
+| 評価の script | `negative.py` 556・`patterns.py` 483・`grader_input.py` 317・`metrics.py` 537・`holdout.py` 362・`negative/run_decide.ts` 9 | 2,264 |
+| 試験 | `test_negative.py` 221・`test_patterns.py` 418・`test_grader_input.py` 268・`test_metrics.py` 192・`test_holdout.py` 254 | 1,353 |
+| 目録・入力・manifest | `patterns.json` 135・`negative/all_done_open.json` 49・`holdout-manifest.json` 8 | 192 |
+| 調整用 fixture | `fixtures/tuning/` 19 file | 1,708 |
+| 例・生成物 | `examples/` の a9 C08 の束と判定 3 file 328・`metrics-baseline.json` 2,246・`positive/` 4 file 195 | 2,769 |
+| 文書 | README 71 行、ADR 300 行、この進捗と WU の進捗、`negative-main.json` 699 行 | — |
+
+行数の理由:
+- 依頼の 5 項目（負の試験・失敗パターン・holdout・grader の入力・指標の形）に 1 module ずつ。trace の形の検査と D3 の規則は `negative.py` の 1 か所（約 210 行）が正本で、`holdout.py` が import する。
+- 既存の関数は import して使い、写していない: `check_outcome.py` の `judge`（negative の case (b)・grader の試験）、`r1_rule.py` の `K`・`streak_after_reach`・`escalate`（stall）、`pilot_score.py` の `compare_module().DETECT_VERDICTS`（metrics）。
+  新しく書いたのは、形の違う記録（TS の proposal・long-horizon の ops と facts・既存の raw）から trace や row へ写す関数と、ADR D5〜D7 の検査。
+- JSON の行数の多くは生成物（`metrics-baseline.json`）と合成の fixture で、コードではない。
+- 写しの残り 1 件: `patterns.py` の stall の規則は「理由・次の行動・再開条件の揃った待ち」の条件を `negative.py` と同じ文で 1 式持つ（段 build の module は互いを import できない。ADR D1）。下の「未解決」。
+
+## プロダクトのコードの変更
+
+無し。`git diff --quiet $(git merge-base HEAD main) -- crates/ control-ts/ web/ docs/protocol/ docs/api/` → exit 0。
+`test-affected.sh` は「試験対象の変更なし」を返す（下の証拠）。基準から HEAD までの変更は `scripts/dev/goal-loop-eval/`・`agent-docs/adr/2026-12-05-goal-loop-eval-harness.md`・`agent-docs/progress/2026-12-05-goal-loop-eval*` だけ。
+
+## commit（件名）
+
+- goal-loop 3 eval-adr: 評価の土台の契約を ADR に書き、子 3 の進捗の骨組みを置く
+- goal-loop 3 metrics: 指標の記録 celeris.goal-loop-metrics/1 の check・compare と旧方式の基準の記録を足す
+- goal-loop 3 grader: grader の入力の束と判定の検査（grader_input.py check-bundle・check-verdict）、a9 C08 の例、試験と WU の進捗
+- goal-loop 3 metrics: WU の進捗に提出時の HEAD の検査の結果を書く
+- goal-loop 3 neg-close: 負の試験 negative.py（D2 の形・D3 の規則・TS の decide と a9 の実 LLM の記録の 2 種の case）と今の HEAD の結果 negative-main.json
+- goal-loop 3 patterns: 失敗パターン 6 種の目録・決定的な判定・調整用の fixture
+- progress: goal-loop 3 patterns の検査の結果を書く
+- goal-loop 3 holdout: holdout v1 を封し、holdout.py（seal・verify・leak-check・open）と試験を足す
+- goal-loop 3 holdout: 進捗に検査の結果を書く
+- goal-loop 3 holdout: ADR の付記を戻し、D6 の実装の詳細を WU の進捗に移す
+- goal-loop 3 closeout: 進捗の仕上げ、README、D3 の陽性対照
+- goal-loop 3 closeout: 提出時の HEAD の検査の結果と closeout の WU の進捗を書く
+- 段の統合: integrate wu/eval-adr・wu/grader・wu/metrics・wu/neg-close・wu/patterns・wu/holdout
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（closeout が書く）
+受け入れ条件ごと（closeout の WU と task の受け入れ条件）:
+
+- 進捗が status done で必要な項目を持つ: この file（front matter `status: done`・`completed: 2026-12-06`、LoC・holdout の 64 桁の sha256）。README は `scripts/dev/goal-loop-eval/README.md`。
+- 評価の試験一式: `for f in scripts/dev/goal-loop-eval/test_*.py; do python3 -I "$f" || exit 1; done` → exit 0。
+  `test_grader_input.py` 24・`test_holdout.py` 16・`test_metrics.py` 23・`test_negative.py` 20・`test_patterns.py` 47、計 130 試験 OK。
+- 負の試験: `negative.py run --out <tmp>` → exit 1（期待どおり）。3 case とも `met=false reason=reached_without_verdict`。出力は `generated_at` を除いて `negative-main.json` と同じ。
+- holdout: `holdout.py verify` → exit 0（sha256 `43221b57a6976a6e53b210e3de0543667b5956113ab31299df6573f989570d3f` が封の file と一致）。`holdout.py leak-check --root .` → exit 0。
+- 失敗パターン: `patterns.py check-catalog` → exit 0（6 種、fixture 19 件の判定、問題 0 件）。
+- D2 の調整用 fixture の形: `negative.py check-trace fixtures/tuning/*.json` → exit 0（19 件とも違反なし）。
+- D3 の陽性対照: `grader_input.py check-verdict --bundle examples/positive/bundle.json examples/positive/verdict.json` → exit 0（achieved true）、`negative.py check-trace examples/positive/trace-reached.json` → `goal_met=true`。
+- grader の例: `check-bundle examples/bundle-a9-c08.json` → exit 0、出典つきの判定 → exit 0、出典なしの判定 → exit 1。
+- 指標: `metrics.py check examples/metrics-baseline.json` → exit 0（simulated 13 rows・除外 31、real_llm 8 rows・除外 4）。`compare --section simulated` → exit 0（全 case 未比較、新方式の row なし）。
+- `sh scripts/dev/check-doc-links.sh` → exit 0（ok）、`sh scripts/dev/check-adr-numbers.sh` → exit 0（ok、489 files）、`sh scripts/dev/progress-index.sh --check` → exit 0（ok）。
+- プロダクトのコード: `git diff --quiet $(git merge-base HEAD main) -- crates/ control-ts/ web/ docs/protocol/ docs/api/` → exit 0。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の path は `scripts/dev/goal-loop-eval/` と `agent-docs/progress/2026-12-05-goal-loop-eval*` だけ。
+- `bash scripts/dev/test-affected.sh` → exit 0（158 秒、`試験対象の変更なし（docs のみ等）`。repo health の gate の試験 126 件 OK。
+  repo-health は verdict=pass・fail_grade 0、new 1・worsened 3 はすべて warning の候補: `dup.public-surface` が sub command 名 `check`（metrics.py）・`verify`（holdout.py）・`run`（negative.py）を他の script と同名と指摘、
+  `dup.contract` が `negative.py` の `InputError` を他の 3 script と同名と指摘。sub command 名は ADR D1 が決めたもので、意味も違うので変えていない）。
+- `cargo clippy --workspace -- -D warnings` → exit 0、`cargo fmt --all -- --check` → exit 0（Rust の変更なし）。
+- LLM の run・API の起動: 0 回（0 USD）。holdout は開封していない。
 
 ## 未解決
 
-- holdout の封の弱さ（同じ uid の読み取り、本番 DB から写した case の元の記録、canary は写しだけを検出）は ADR の D6 に書いた。対策は未定。
+- `negative.py` は `verdict_ref` の有無と sha256 だけを見る（ADR D3）。D5 に通らない判定（出典なしの reached）を指しても met true になる（上の陽性対照の表の最後の行）。
+  達成の主張は `grader_input.py check-verdict` を先に通す運用で守っている。1 つの command で両方を当てる検査は無い。
+- holdout の封の弱さ（ADR D6 の「残る弱さ」のまま）: 同じ uid の worker は成果物ディレクトリの tar を読める（OS の隔離なし。実装の task の sandbox から読めるかは未確認）。
+  本番 DB から写した 5 case は元の events・decisions を worker が読み取り専用で読める。canary は文字列の写しだけを検出し、言い換えは検出しない。作者（holdout の run）は label と規則を知っている。19 件なので統計の主張はしない。
+- `real_llm` の判定が人の承認の範囲で走ったか（承認の決定の id）を `check-verdict` は見ない。束の task の実装者は束を作る者が書くので、漏らすと自己採点を検出できない。
+- 旧方式の実 LLM の基準で Outcome の採点があるのは a9 の 2 試行だけで、run id が無いため real_llm の row にできない。達成の旧新比較に使える旧方式の実 LLM の row は 0 件。
+- 基準の記録の出典の一部（子 8 の artifacts）は repo の外にあり、消えると `metrics.py check` が落ちる。
+- 失敗パターンの規則は単一の goal の trace を前提にしている。`over-limit` は承認ごとの費用を見積りの和で数える（実費ではない）。
+- `patterns.py` の stall の規則と `negative.py` の D3 は、待ちの条件の式を 1 つずつ持つ（重複 1 件）。
 
 ## 提案
+
+- ADR 2026-12-05-goal-loop-eval-harness に次を付記する（この task の WU の範囲の check は ADR の変更を許さないので、ADR を変えてよい後の task で）:
+  - D3: T を「開いた task の集合を空にした最後の `task_terminal` の seq」に直す。待ちは T の後に出たものだけを数える。`cause` human の起票は継続に数えない（neg-close）。
+  - D2: `set` の接頭辞 `replay-`・`research-`・`lh-` を足す（neg-close）。
+  - D6: `open --decision` は `DecisionRequest` の JSON を読み、`DecisionRecord::from_row` と同じ欄を照合し、問いに manifest の sha256（64 桁）を求める。生成器・seed・DB の query と行は封の中に置く（holdout）。
+  - D7 と D1: metrics の WU が足した欄（`basis`・`<欄>_reason`・`sources[].id`・`variant`・`extras`・`note`・`excluded`）と `metrics.py baseline --out <file>`（metrics）。
+- holdout を使う評価の task（段 seal の後の段）に、`holdout.py` から `grader_input.py` の `check_verdict` を import して、trace の `verdict_ref` が指す判定を D5 に通す検査を足す（ADR D1 は段 seal からの一方向の import を許す。上の「未解決」の 1 つ目）。
+  同じ task で `patterns.py` の待ちの条件を `negative.py` の関数に寄せられるかを見る（D1 は build の module 同士の import を禁じているので、ADR の付記が要る）。
+- 実 LLM の grader の run を起票する段の受け入れ条件に、判定に承認の決定の id を書かせ、`check-verdict` で照合することを入れる（grader）。
+- 新方式の評価では、`metrics.py` の `new` の row を trace（D2）の `at` と `human:` の actor から作り、`compare` で旧方式の row と並べる。

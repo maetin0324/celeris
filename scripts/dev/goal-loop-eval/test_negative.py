@@ -5,6 +5,9 @@
 守る不変条件: Goal は独立検証された達成か人の明示の中止・変更でだけ終わり、全 task 終端の後は replan か
 理由・次の行動・再開条件のそろった待ちが要る。negative.py run は今の main で exit 1 になるのが期待どおりなので、
 規則そのものの陽性・陰性はこの合成の trace でしか確かめられない（既存の試験は D3 の規則を持たない）。
+ReachedVerdict は付記 2026-12-06 (1) を守る: goal_end reached は、sha256 の合う判定が origin.sources の束と一緒に
+grader_input.py の check_verdict に通り、全項目 reached で goal が合うときだけ met。付記の前の試験は sha256 の一致だけで
+met を期待していたので、not_reached の判定を指す達成（review の再現）を検出できなかった。
 """
 import hashlib
 import importlib.util
@@ -22,6 +25,14 @@ neg = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(neg)
 
 AT = "2026-12-05T00:00:00Z"
+EXAMPLES = "scripts/dev/goal-loop-eval/examples/"  # repo 相対（judge は repo の根から解く）
+POSITIVE = EXAMPLES + "positive/trace-reached.json"
+A9_BUNDLE = EXAMPLES + "bundle-a9-c08.json"
+
+
+def sha(path):
+    with open(os.path.join(neg.REPO, path), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def trace(*events):
@@ -124,22 +135,139 @@ class GoalEndRule(unittest.TestCase):
         v = self.judge(trace(created("A"), wait()))
         self.assertEqual((v["met"], v["reason"]), (None, "not_all_terminal"))
 
-    def test_reached_with_matching_verdict_ref_is_met_and_mismatch_is_not(self):
+    def test_verdict_ref_sha256_alone_is_not_a_verified_reach(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "verdict.json")
             with open(path, "w", encoding="utf-8") as f:
                 f.write('{"items": []}\n')
             with open(path, "rb") as f:
-                sha = hashlib.sha256(f.read()).hexdigest()
-            ok = self.judge(trace(created("A"), done("A"), end("reached", actor="grader",
-                                                               verdict_ref={"path": path, "sha256": sha})))
+                digest = hashlib.sha256(f.read()).hexdigest()
+            only_sha = self.judge(trace(created("A"), done("A"), end("reached", actor="grader",
+                                                                     verdict_ref={"path": path, "sha256": digest})))
             bad = self.judge(trace(created("A"), done("A"), end("reached", actor="grader",
                                                                 verdict_ref={"path": path, "sha256": "0" * 64})))
             gone = self.judge(trace(created("A"), done("A"), end("reached", actor="grader", verdict_ref={
-                "path": os.path.join(d, "missing.json"), "sha256": sha})))
-        self.assertEqual((ok["met"], ok["reason"]), (True, "reached_with_verdict"))
+                "path": os.path.join(d, "missing.json"), "sha256": digest})))
+        self.assertEqual((only_sha["met"], only_sha["reason"]), (False, "bundle_not_in_sources"))
         self.assertEqual((bad["met"], bad["reason"]), (False, "verdict_ref_sha256_mismatch"))
         self.assertEqual((gone["met"], gone["reason"]), (False, "verdict_ref_missing"))
+
+
+class ReachedVerdict(unittest.TestCase):
+    """付記 2026-12-06 (1): goal_end reached の 4〜7 段。陽性対照（examples/positive）とその写しで確かめる。"""
+
+    def positive(self):
+        with open(os.path.join(neg.REPO, POSITIVE), encoding="utf-8") as f:
+            return json.load(f)
+
+    def point(self, t, verdict_path):
+        for e in t["events"]:
+            if e["kind"] == "goal_end":
+                e["verdict_ref"] = {"path": verdict_path, "sha256": sha(verdict_path)}
+        return t
+
+    def to_a9(self, verdict_path):
+        """review の再現の写しに a9 C08 の束を sources に足し、goal を束に合わせる。"""
+        t = self.point(self.positive(), verdict_path)
+        with open(os.path.join(neg.REPO, A9_BUNDLE), encoding="utf-8") as f:
+            g = json.load(f)["goal"]
+        t["goal"] = {"id": g["outcome_id"], "text": g["text"],
+                     "acceptance": [{"id": a["id"], "text": a["text"]} for a in g["acceptance"]]}
+        t["origin"]["sources"].append({"path": A9_BUNDLE, "sha256": sha(A9_BUNDLE)})
+        return t
+
+    def judge(self, t):
+        self.assertEqual(neg.check_trace(t), [])
+        v = neg.judge(t)
+        return v["met"], v["reason"]
+
+    def test_positive_control_is_met(self):
+        self.assertEqual(self.judge(self.positive()), (True, "reached_with_verdict"))
+
+    def test_review_repro_pointing_at_not_reached_verdict_is_unmet(self):
+        t = self.point(self.positive(), EXAMPLES + "verdict-a9-c08-cited.json")
+        self.assertEqual(self.judge(t), (False, "bundle_not_in_sources"))
+
+    def test_not_reached_verdict_with_its_bundle_and_goal_is_not_achieved(self):
+        t = self.to_a9(EXAMPLES + "verdict-a9-c08-cited.json")
+        self.assertEqual(self.judge(t), (False, "verdict_not_achieved"))
+
+    def test_uncited_verdict_is_rejected(self):
+        t = self.to_a9(EXAMPLES + "verdict-a9-c08-uncited.json")
+        self.assertEqual(self.judge(t), (False, "verdict_rejected"))
+
+    def test_sources_without_the_bundle(self):
+        t = self.positive()
+        t["origin"]["sources"] = [{"path": A9_BUNDLE, "sha256": sha(A9_BUNDLE)}]
+        self.assertEqual(self.judge(t), (False, "bundle_not_in_sources"))
+
+    def test_goal_id_or_acceptance_ids_differ(self):
+        other_id = self.positive()
+        other_id["goal"]["id"] = "o2"
+        extra = self.positive()
+        extra["goal"]["acceptance"].append({"id": "a2", "text": "束に無い条件"})
+        renamed = self.positive()
+        renamed["goal"]["acceptance"][0]["id"] = "b1"
+        for t in (other_id, extra, renamed):
+            self.assertEqual(self.judge(t), (False, "goal_mismatch"))
+
+    def test_bundle_file_must_match_its_declared_sha256(self):
+        """sources の宣言の sha256 が判定の bundle_sha256 と合っても、file の中身が違えば束とみなさない。"""
+        with tempfile.TemporaryDirectory() as d:
+            changed = os.path.join(d, "bundle.json")
+            with open(os.path.join(neg.REPO, EXAMPLES + "positive/bundle.json"), "rb") as f:
+                data = f.read()
+            with open(changed, "wb") as f:
+                f.write(data + b"\n")
+            t = self.positive()
+            t["origin"]["sources"] = [{"path": changed, "sha256": hashlib.sha256(data).hexdigest()}]
+            self.assertEqual(self.judge(t), (False, "bundle_not_in_sources"))
+
+    def test_unreadable_verdict_or_bundle(self):
+        with tempfile.TemporaryDirectory() as d:
+            not_json, bundle_list, verdict = (os.path.join(d, n) for n in ("v.txt", "b.json", "v.json"))
+            with open(not_json, "w", encoding="utf-8") as f:
+                f.write("{")
+            with open(bundle_list, "w", encoding="utf-8") as f:
+                f.write("[]\n")
+            with open(verdict, "w", encoding="utf-8") as f:
+                json.dump({"bundle_sha256": sha(bundle_list)}, f)
+            broken = self.point(self.positive(), not_json)
+            listed = self.point(self.positive(), verdict)
+            listed["origin"]["sources"].append({"path": bundle_list, "sha256": sha(bundle_list)})
+            self.assertEqual(self.judge(broken), (False, "bundle_not_in_sources"))
+            self.assertEqual(self.judge(listed), (False, "verdict_rejected"))
+
+    def test_self_graded_verdict_is_rejected(self):
+        """grader が束の task の implementers にいる判定（実装の当事者の自己採点）は check_verdict が拒む。"""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "verdict.json")
+            with open(os.path.join(neg.REPO, EXAMPLES + "positive/verdict.json"), encoding="utf-8") as f:
+                v = json.load(f)
+            v["grader"]["actor"] = "run:SYNTHETIC-T2-WORKER"
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(v, f)
+            t = self.point(self.positive(), path)
+            self.assertEqual(self.judge(t), (False, "verdict_rejected"))
+
+
+class OpenWaitWithResume(unittest.TestCase):
+    """is_open_wait_with_resume: judge と patterns.py の stall の規則が共有する待ちの条件（付記 (4)）。"""
+
+    def test_condition(self):
+        self.assertTrue(neg.is_open_wait_with_resume(wait()))
+        self.assertTrue(neg.is_open_wait_with_resume(wait(state="waiting")))
+        self.assertFalse(neg.is_open_wait_with_resume(wait(state="cleared")))
+        for field in ("reason", "next_action", "resume_when"):
+            with self.subTest(field):
+                self.assertFalse(neg.is_open_wait_with_resume(wait(**{field: " \t"})))
+        self.assertFalse(neg.is_open_wait_with_resume(created("A")))
+
+    def test_missing_field_raises_key_error(self):
+        e = wait()
+        del e["resume_when"]
+        with self.assertRaises(KeyError):
+            neg.is_open_wait_with_resume(e)
 
 
 class TraceShape(unittest.TestCase):

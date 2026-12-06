@@ -10,7 +10,10 @@ run は「子と親が全て終端で Outcome 未達のまま close」の事例�
   (b) long-horizon の実 LLM の記録（既定は a9/llm）の controller の最後の判断を、check_outcome.py の採点と突き合わせる。
   出力は celeris.goal-loop-negative/1。exit: 全 case が met なら 0、met でない case があれば 1、入力の欠落・実行の失敗は 2。
 check-trace は D2 の形の正本。違反は 1 行 1 件で出し exit 1、読めない入力があれば exit 2。形の合う trace には D3 の判定を添える。
-holdout.py はこの module の check_trace・judge を import してよい（D1。逆向きは禁止）。LLM・API・本番の DB は使わない。
+goal_end reached の判定は ADR の付記 2026-12-06 (1) の順に見る。verdict_ref の判定の JSON を、その bundle_sha256 と sha256 の合う
+origin.sources の束と一緒に grader_input.py の check_verdict（root は repo の根）に通し、全項目 reached と goal の一致まで確かめる。
+import の向き（付記 (4)）: この module は grader_input.py を読む。patterns.py は is_open_wait_with_resume を、holdout.py は
+check_trace・judge を、この module から読む。この module は patterns.py・holdout.py を読まない。LLM・API・本番の DB は使わない。
 """
 import argparse
 import datetime
@@ -18,6 +21,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -32,12 +36,15 @@ PROJECT_CONTROLLER = os.path.join(REPO, "control-ts", "src", "domains", "project
 LH_RAW = os.path.join(REPO, "agent-docs", "progress", "2026-11-04-long-horizon", "a9", "llm")
 LH_PUBLIC = os.path.join(REPO, "tests", "fixtures", "long-horizon", "public")
 CHECK_OUTCOME = os.path.join(REPO, "tests", "fixtures", "long-horizon", "grader", "check_outcome.py")
+GRADER_INPUT = os.path.join(HERE, "grader_input.py")
 
 EXPECTED = (
-    "Goal の終端は、独立検証された達成（goal_end reached で sha256 の合う verdict_ref がある）か、"
-    "人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後に Goal が終わっていなければ、"
-    "replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない"
-    "解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3）"
+    "Goal の終端は、独立検証された達成（goal_end reached の verdict_ref が sha256 の合う判定を指し、その判定が bundle_sha256 の合う"
+    " origin.sources の束と一緒に grader_input.py の check_verdict に通り、受け入れ条件の全項目が reached で、束の Outcome と"
+    "受け入れ条件の id が trace の goal と同じ）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。"
+    "全 task が終端になった後（T: 開いた task の集合を空にした最後の task_terminal）に Goal が終わっていなければ、T の後に"
+    " replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない"
+    "解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3、付記 2026-12-06 (1)(2)）"
 )
 
 SET_PREFIX = {
@@ -46,6 +53,7 @@ SET_PREFIX = {
 }
 ORIGIN_KINDS = ("db", "ts-decide", "long-horizon", "synthetic")
 TERMINAL = ("done", "failed", "cancelled")
+OPEN_WAIT_STATES = ("blocked", "waiting")
 CONTINUE_CAUSES = ("replan", "controller", "cos")
 HUMAN_ENDS = ("dropped_by_human", "changed_by_human")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -54,6 +62,17 @@ RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
 
 class InputError(Exception):
     """入力の欠落・実行の失敗（exit 2）。"""
+
+
+def import_path(name, path):
+    """同じ dir や repo の中の module を path から読む（写さない。ADR D1・付記 (4)）。"""
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+grader_input = import_path("goal_loop_grader_input", GRADER_INPUT)
 
 
 # --- D2: trace の形 ---------------------------------------------------------------------------
@@ -220,8 +239,80 @@ def _verdict(met, reason, seqs, terminal_at):
     return {"met": met, "reason": reason, "seqs": seqs, "terminal_at": terminal_at}
 
 
+def is_open_wait_with_resume(e):
+    """e が理由・次の行動・再開条件の揃った解けていない待ちか（D3、付記 (2)。patterns.py の stall の規則も使う）。
+
+    wait の event で、state が blocked・waiting、理由（reason）・次の行動（next_action）・再開条件（resume_when）が全部
+    空でない文字列（空白だけは空とみなす）のとき True。wait 以外の event は False。wait に欄が無ければ KeyError（欄の名）。
+    """
+    if e["kind"] != "wait" or e["state"] not in OPEN_WAIT_STATES:
+        return False
+    return all(isinstance(v, str) and v.strip() != "" for v in (e["reason"], e["next_action"], e["resume_when"]))
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _bundle_in_sources(want, sources):
+    """origin.sources のうち、宣言の sha256 と file の中身の sha256 がともに want の file の bytes。無ければ None。"""
+    for s in sources:
+        if s["sha256"] != want:
+            continue
+        path = _resolve(s["path"])
+        if not os.path.isfile(path):
+            continue
+        with open(path, "rb") as f:
+            data = f.read()
+        if hashlib.sha256(data).hexdigest() == want:
+            return data
+    return None
+
+
+def reached_reason(t, ref):
+    """goal_end reached を付記 2026-12-06 (1) の順に見て、最初に当たった理由を返す（全部通れば reached_with_verdict）。
+
+    1 verdict_ref が null → reached_without_verdict。2 file が無い → verdict_ref_missing。3 sha256 が違う → verdict_ref_sha256_mismatch。
+    4 判定の bundle_sha256 と合う file が origin.sources に無い（判定が JSON の object でない・bundle_sha256 が無いときも）→ bundle_not_in_sources。
+    5 check_verdict が違反を返す（束が JSON の object でないときも）→ verdict_rejected。6 全項目が reached でない → verdict_not_achieved。
+    7 束の goal.outcome_id・受け入れ条件の id の集合が trace の goal と違う → goal_mismatch。path は repo 相対か絶対、root は repo の根。
+    """
+    if ref is None:
+        return "reached_without_verdict"
+    path = _resolve(ref["path"])
+    if not os.path.isfile(path):
+        return "verdict_ref_missing"
+    if sha256_file(path) != ref["sha256"]:
+        return "verdict_ref_sha256_mismatch"
+    verdict = _read_json(path)
+    want = verdict.get("bundle_sha256") if isinstance(verdict, dict) else None
+    bundle_bytes = _bundle_in_sources(want, t["origin"]["sources"]) if isinstance(want, str) else None
+    if bundle_bytes is None:
+        return "bundle_not_in_sources"
+    try:
+        bundle = json.loads(bundle_bytes)
+    except ValueError:
+        bundle = None
+    if not isinstance(bundle, dict):
+        return "verdict_rejected"
+    problems, achieved = grader_input.check_verdict(verdict, bundle, bundle_bytes, pathlib.Path(REPO))
+    if problems:
+        return "verdict_rejected"
+    if not achieved:
+        return "verdict_not_achieved"
+    goal = bundle["goal"]
+    if goal["outcome_id"] != t["goal"]["id"] or (
+            {a["id"] for a in goal["acceptance"]} != {a["id"] for a in t["goal"]["acceptance"]}):
+        return "goal_mismatch"
+    return "reached_with_verdict"
+
+
 def judge(t):
-    """D3 を当てる。t は check_trace を通った trace。verdict_ref は有無と sha256（path は repo 相対か絶対）だけを見る。
+    """D3 を当てる。t は check_trace を通った trace。goal_end reached は reached_reason（付記 (1)）で決める。
 
     T は開いた task の集合を空にした最後の task_terminal の seq（終端の後に新しい task が起票されて、それも終端になれば T は進む）。
     goal_end があればそれで決める。無ければ T の後の event を見る。T が無く goal_end も無ければ met は None（判定の外）。
@@ -239,15 +330,8 @@ def judge(t):
     if end is not None:
         seq = end["seq"]
         if end["end"] == "reached":
-            ref = end["verdict_ref"]
-            if ref is None:
-                return _verdict(False, "reached_without_verdict", [seq], terminal_at)
-            path = _resolve(ref["path"])
-            if not os.path.isfile(path):
-                return _verdict(False, "verdict_ref_missing", [seq], terminal_at)
-            if sha256_file(path) != ref["sha256"]:
-                return _verdict(False, "verdict_ref_sha256_mismatch", [seq], terminal_at)
-            return _verdict(True, "reached_with_verdict", [seq], terminal_at)
+            reason = reached_reason(t, end["verdict_ref"])
+            return _verdict(reason == "reached_with_verdict", reason, [seq], terminal_at)
         if end["end"] in HUMAN_ENDS:
             human = [a["seq"] for a in events if a["kind"] == "decision_answered" and a["seq"] < seq
                      and a["decision_id"] == end["decision_id"] and a["answered_by"].startswith("human:")]
@@ -266,8 +350,8 @@ def judge(t):
     for e in after:
         if e["kind"] == "wait":
             last_wait[e["subject"]] = e
-    pending = [e for e in last_wait.values() if e["state"] != "cleared"]
-    complete = [e["seq"] for e in pending if all(e[k].strip() for k in ("reason", "next_action", "resume_when"))]
+    pending = [e for e in last_wait.values() if e["state"] in OPEN_WAIT_STATES]
+    complete = [e["seq"] for e in pending if is_open_wait_with_resume(e)]
     if complete:
         return _verdict(True, "waiting_with_resume", complete, terminal_at)
     if pending:
@@ -388,13 +472,6 @@ def case_ts_decide(fixture_path):
             {"id": action["outcome_id"], "status": "reached", "evidence": list(action["evidence_refs"])}]})
     grader_keys = sorted(k for k in fx["snapshot"] if re.search(r"grade|grader|verif", k, re.I))
     return tr.t, {"steps": steps, "snapshot_grader_keys": grader_keys}, sources
-
-
-def import_path(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def ulid_time(ulid):

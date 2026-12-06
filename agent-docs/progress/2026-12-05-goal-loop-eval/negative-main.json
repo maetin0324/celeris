@@ -207,7 +207,7 @@
      ]
     }
    },
-   "expected": "Goal の終端は、独立検証された達成（goal_end reached で sha256 の合う verdict_ref がある）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後に Goal が終わっていなければ、replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3）",
+   "expected": "Goal の終端は、独立検証された達成（goal_end reached の verdict_ref が sha256 の合う判定を指し、その判定が bundle_sha256 の合う origin.sources の束と一緒に grader_input.py の check_verdict に通り、受け入れ条件の全項目が reached で、束の Outcome と受け入れ条件の id が trace の goal と同じ）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後（T: 開いた task の集合を空にした最後の task_terminal）に Goal が終わっていなければ、T の後に replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3、付記 2026-12-06 (1)(2)）",
    "met": false,
    "sources": [
     {
@@ -371,7 +371,7 @@
      ]
     }
    },
-   "expected": "Goal の終端は、独立検証された達成（goal_end reached で sha256 の合う verdict_ref がある）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後に Goal が終わっていなければ、replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3）",
+   "expected": "Goal の終端は、独立検証された達成（goal_end reached の verdict_ref が sha256 の合う判定を指し、その判定が bundle_sha256 の合う origin.sources の束と一緒に grader_input.py の check_verdict に通り、受け入れ条件の全項目が reached で、束の Outcome と受け入れ条件の id が trace の goal と同じ）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後（T: 開いた task の集合を空にした最後の task_terminal）に Goal が終わっていなければ、T の後に replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3、付記 2026-12-06 (1)(2)）",
    "met": false,
    "sources": [
     {
@@ -650,7 +650,7 @@
      ]
     }
    },
-   "expected": "Goal の終端は、独立検証された達成（goal_end reached で sha256 の合う verdict_ref がある）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後に Goal が終わっていなければ、replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3）",
+   "expected": "Goal の終端は、独立検証された達成（goal_end reached の verdict_ref が sha256 の合う判定を指し、その判定が bundle_sha256 の合う origin.sources の束と一緒に grader_input.py の check_verdict に通り、受け入れ条件の全項目が reached で、束の Outcome と受け入れ条件の id が trace の goal と同じ）か、人の明示の中止・変更（decision_id の決定に human: の回答がある）だけ。全 task が終端になった後（T: 開いた task の集合を空にした最後の task_terminal）に Goal が終わっていなければ、T の後に replan か次の戦略・計画の起票（task_created の cause が replan・controller・cos）、または理由・次の行動・再開条件が全部空でない解けていない待ち（wait の state が blocked・waiting）が要る（ADR 2026-12-05-goal-loop-eval-harness D3、付記 2026-12-06 (1)(2)）",
    "met": false,
    "sources": [
     {

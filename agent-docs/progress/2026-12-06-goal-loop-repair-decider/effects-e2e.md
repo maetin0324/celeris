@@ -83,21 +83,25 @@ updated: 2026-12-06
   exit 0、`run-e2e: 14 passed, 7 traces checked`。raw の値は上の「観測」。
 - 条件 1（`goal_loop_effects_` が通る）: `cargo nextest run -p task-dispatch --lib -E 'test(/goal_loop_effects_/)'`: exit 0、5 件 pass。
 - 条件 2（既存の e2e-a・e2e-b が全部通る）: 条件 0 の同じ run で 14 件 pass（既存 13 件と新しい 1 件）。
-- 条件 3（全差分の test-affected・clippy・fmt）: 下の「検査」。web の unit 試験だけが host の環境で落ちた。
+- 条件 3（全差分の test-affected・clippy・fmt）: 下の「検査」。check の 1 行（`CELERIS_WU_BASE= bash scripts/dev/test-affected.sh && cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`）が exit 0。
 
 ## 検査（提出時の HEAD で実行。全差分は `CELERIS_WU_BASE=`、基準は `git merge-base HEAD main`）
-- `CELERIS_WU_BASE= bash scripts/dev/test-affected.sh`: exit 1。repo-health verdict=pass（new 0・worsened 0）、web の typecheck は通過。
-  web の unit 試験は 108 file のうち 5 file が失敗し、752 件 pass・25 件 skip。5 file（`artifact-preview`・`confirm-dialog`・`drawer`・
-  `gallery`・`task-integration`）はどれも `browserType.launch: Executable doesn't exist at ~/.cache/ms-playwright/chromium_headless_shell-1243/…`
-  で落ちた。host の `~/.cache/ms-playwright/` は 2026-12-06 17:29（host 時刻）に build 1248 だけに置き換わっていて、web の
-  `@playwright/test` 1.63.0 は build 1243 を要る。この unit の差分は Rust の試験と raw だけで web に触れない。unit snapshot-shape の
-  test-affected（同じ web の段、108 file・777 件）は置き換わる前に通っている。browser の download は外部 network に出るので、この run
-  ではしていない。
-- web の段の後ろの段: script の写し（`run_js_package web` の 1 行だけを echo に替えた一時 file。実行後に消した）を
-  `CELERIS_WU_BASE=` で実行: exit 0。control-ts の typecheck と test（6 file・167 件）、`ts-verify.sh --grade`、`test-ts-verify.sh`
-  （20 passed, 0 failed）、cargo の対象 14 crate で `cargo nextest run --workspace -E …` 9026 件 pass・35 skipped、`cargo test --doc` 通過、
-  script bundle の SKIP 0 件。
-- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
+- check の 1 行 `CELERIS_WU_BASE= bash scripts/dev/test-affected.sh && cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`:
+  exit 0（attempt 2、18:44〜18:59 UTC）。要点:
+  - repo-health: verdict=pass、new 0・worsened 0。
+  - web: typecheck 通過、unit 108 file・777 件 pass。
+  - control-ts: typecheck 通過、test 6 file・167 件 pass。`test-ts-verify.sh` 20 passed, 0 failed。
+  - cargo: 対象 14 crate で `cargo nextest run` 9026 件 pass・35 skipped、`cargo test --doc` 通過、script bundle の SKIP 0 件。
+  - clippy・fmt: 通過。warning は `goal_loop_impl_e2e.rs` の `time::format_description::parse` の deprecated の 1 件（main に既にある行で、
+    この unit の差分ではない）。
+- 前回（attempt 1）の check の不合格: web の unit 試験の 5 file（`artifact-preview`・`confirm-dialog`・`drawer`・`gallery`・
+  `task-integration`）が `browserType.launch: Executable doesn't exist at ~/.cache/ms-playwright/chromium_headless_shell-1243/…` で落ちた。
+  host の `~/.cache/ms-playwright/` が 2026-12-06 17:29（host 時刻）に build 1248 だけに置き換わっていた（`.links` に残っていたのは
+  `/tmp/opencode/lib/patchright` の 1 件だけ）。web の `@playwright/test` 1.63.0 は build 1243 が要る。この unit の差分は Rust の試験と
+  raw だけで、web に触れていない。
+- 環境の修復: [docs/ops/selfdeploy.md](../../../docs/ops/selfdeploy.md) の手順（`pnpm -C web exec playwright install chromium`）に
+  従い、この worktree の `web/node_modules/.bin/playwright install chromium chromium-headless-shell` で build 1243
+  （Chrome 153.0.8010.12）を `~/.cache/ms-playwright/` に入れ直した（exit 0）。build 1248 は消していない。repo の file は変えていない。
 - 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は上の「変更」の試験 3 file・新規 1 file・raw とこの記録だけ。
 
 ## commit（件名）
@@ -105,8 +109,11 @@ updated: 2026-12-06
 - この記録の commit。
 
 ## 未解決
-- web の unit 試験 5 file: host の Playwright の browser（build 1243）が無い（上の「検査」）。担当は host を管理する人。再開の条件は
-  `~/.cache/ms-playwright/` に build 1243 が戻るか、web の `@playwright/test` が build 1248 の版になること。
+- host の Playwright の browser の置き場所: 入れ直した build 1243 を `.links` で参照しているのは、この WU の worktree の
+  `web/node_modules/.pnpm/playwright-core@1.63.0` だけ。worktree が消えた後に別の `playwright install`（今回 1243 を消した patchright
+  など）が走ると、Playwright の掃除が 1243 をまた消す。そうなると web の unit 試験と release gate の段 `web-e2e-chromium` が落ちる。
+  担当は host を管理する人。消えない置き場所（main の checkout の web からの install、または `PLAYWRIGHT_BROWSERS_PATH` を分ける）に
+  するかは未決。
 - 未確認: 人が答えずに mode を置き直した後に `root_failed:<root>` に答えたとき、答えが TS に届くか。`reblock_guard` は `guard_` の問い
   だけを blocked に戻し、再開の段（`project_resume::resume_one`）は blocked の案件だけを見る。本物の TS は置き直しの後に同じ問いを出さず
   待つ（`escalateOnce`）ので、答えの行（kind `resume`）が書かれない可能性がある。この unit の範囲（効果の単体と E2E）では確かめていない。

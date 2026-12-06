@@ -6,7 +6,7 @@ updated: 2026-12-06
 ---
 # goal-loop repair-runtime pilot-driver（WorkUnit pilot-driver）
 
-完了日: 2026-12-06（受け入れ条件 1 の「test-long-horizon-pilot.sh が通る」は未達。下の「未解決」）
+完了日: 2026-12-06（受け入れ条件 1 の「test-long-horizon-pilot.sh が通る」は未達。下の「未解決」。run 2 で plan_issue を申告）
 
 ## 結論
 - `scripts/dev/long-horizon-pilot/driver.py` は撤去済みの `PATCH /api/v1/projects/{id}` `{"auto_integrate": true}` を送らなくなった。
@@ -53,7 +53,7 @@ Rust の試験は値を assert するが、script は raw の `rules` の数を�
 |---|---|---|---|
 | long-horizon-pilot/test_pilot_drain.py | `python3 -I -W ignore::ResourceWarning scripts/dev/long-horizon-pilot/test_pilot_drain.py` | 0（15 tests） | 節に足した（注入した時計だけ。daemon・cargo なし） |
 | long-horizon-pilot/test-stub-reviewer.sh | `sh scripts/dev/long-horizon-pilot/test-stub-reviewer.sh` | 0（`test-stub-reviewer: OK`） | 節に足した（stub_harness.py と一時の git repo だけ） |
-| long-horizon-pilot/test-pilot-drain.sh | 単独では実行していない | — | 節に入れない。`long-horizon-pilot-llm.sh` が `cargo build -p celeris …` で celeris を作り、実 daemon（一時 DB）と config-stub で流すので、節の方針（daemon も cargo も使わない）に合わない。`test-long-horizon-pilot.sh` の段 4 が走らせる（今回は段 2 で落ちたので段 4 まで届いていない） |
+| long-horizon-pilot/test-pilot-drain.sh | `bash scripts/dev/long-horizon-pilot/test-pilot-drain.sh --out $TMPDIR/drain-out`（run 2 で実行、209 秒） | 1（場面 (1) slow CoS で `run_usage_null:1`） | 節に入れない。`long-horizon-pilot-llm.sh` が `cargo build -p celeris …` で celeris を作り、実 daemon（一時 DB）と config-stub で流すので、節の方針（daemon も cargo も使わない）に合わない。`test-long-horizon-pilot.sh` の段 4 が走らせる。落ちる原因は段 2 と同じ（下の「未解決」1）: root が health の `checker_missing` で reviewing → blocked になり、reviewer の usage が null、wall の上限（200 秒）に当たる |
 | parent-eval-blind/test_pilot_compare.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_pilot_compare.py` | 0（20 tests） | 節に足した（合成の testdata だけ） |
 | parent-eval-blind/test_pilot_score.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_pilot_score.py` | 0（26 tests） | 節に足した |
 | parent-eval-blind/test_research.py | `python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_research.py` | 0（16 tests） | 節に足した |
@@ -73,9 +73,11 @@ Rust の試験は値を assert するが、script は raw の `rules` の数を�
 ## 未解決
 - `test-long-horizon-pilot.sh` の段 2（stub の LLM pilot、C08 の new）が controller-holder の契約（ADR 2026-12-06-goal-loop-controller-holder）
   と食い違って落ちる。422 を直した後に初めて見えた。原因は 3 つで、どれもこの unit の目的（driver の API と試験の一覧）より大きい:
-  1. root の暗黙の条件 2（goal_grader）が `not evaluated: a deterministic check failed`、条件 3 が `health_check_error: checker_missing`。
-     stub harness の reviewer は `artifacts/goal-grader/<o>/result.json` を書かず、一時 daemon の config に health の checker が無い。
-     root は reviewing → blocked で止まる。採点も `outcome_reached(o1..o4)` が `grader: missing_file`。
+  1. root の暗黙の条件 3 が `health_check_error: checker_missing` で、これが決定的な検査の不合格になり、reviewer の条件 0 と暗黙の条件 2（goal_grader）は
+     `not evaluated: a deterministic check failed` になる。一時 daemon は `--release` なしで起動するので同梱の検査器が無く（`crates/celeris/src/daemon/repo_health_path.rs`）、
+     C08 の seed の repo にも base の検査器が無いので、`task_core::required_checks::health::applicability` が `Unavailable(CheckerMissing)` を返す。
+     root は reviewing → blocked で止まる。stub harness の reviewer は `artifacts/goal-grader/<o>/result.json` も書かない。採点も `outcome_reached(o1..o4)` が `grader: missing_file`。
+     `test-pilot-drain.sh` の場面 (1) も同じ原因で落ちる（run 2 で確認）。pilot の repo で health の検査器をどう満たすか（seed に入れる・一時 daemon に同梱を渡す・pilot の repo を対象外にする）は設計の判断が要る。
   2. D6 で controller は到達を記録せず人に求める（`pc/reach-record`）。driver は Roadmap の版の承認も人の到達の記録もしないので、
      controller は `pc/achieved` を出さない。script の期待（`pc/achieved`・`achieved_at` が int・daemon の root 4 件）は旧い契約のまま。
   3. 段 2 の raw（driver の ops の `rules`）で到達の記録の要求の数を確かめる検査は、1・2 を直して root が grader の判定まで届いた後でないと
@@ -83,7 +85,10 @@ Rust の試験は値を assert するが、script は raw の `rules` の数を�
   - 担当の案: 親の取りまとめ（CoS）が「stub の段を controller-holder の契約に合わせる」を起票する（範囲: `long-horizon-pilot/stub_harness.py`
     の goal-grader の結果、`driver.py` の config の health checker・Roadmap の承認・人の到達の記録、`test-long-horizon-pilot.sh` の段 2・2b・2c の
     期待、段 2 の ops の `pc/reach-record` の数）。follow-up として `followups.json` に書いた。
-- `test-pilot-drain.sh` は段 2 で script が止まるため今回は走っていない（結果は未確認）。
+- `test-pilot-drain.sh` は run 2 で単独に走らせ exit 1（上の表）。
+- この WU の check（`grep -q reach_record_asks scripts/dev/test-long-horizon-pilot.sh && bash scripts/dev/test-long-horizon-pilot.sh`）は run 1 の後に
+  exit 1（段 1 は通り `virtual raw ok`、段 2 で上の 1 の verdict）。この unit の範囲（driver の API・reach_record_asks の検査・試験の一覧）を直しても通らないので、
+  run 2 は計画の問題（plan_issue）を申告して replan を求めた。
 
 ## 提案
 - 無し（上の未解決の起票だけ）。

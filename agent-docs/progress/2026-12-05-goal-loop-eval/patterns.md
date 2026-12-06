@@ -61,7 +61,10 @@ judge の出力は `case_id`・`trace_sha256`・`catalog_sha256`・`results`（�
 - fixture 19 件それぞれに `judge --trace`: meets の 6 件は exit 0（違反 0）、violates の 13 件は exit 1 で、違反は各 fixture が対象とするパターンだけ。
 - 形の参考: 並行の neg-close の作業ツリーの `negative.py check-trace`（統合前の版、読むだけ）を 19 件に当て exit 0。統合の後の確認は closeout（ADR D2）。
 - 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は `scripts/dev/goal-loop-eval/` の下（`patterns.py`・`patterns.json`・`test_patterns.py`・`fixtures/tuning/` 19 件）とこの進捗だけ。`__pycache__` は作っていない。
-- `test-affected.sh`・`cargo clippy`・`cargo fmt` の結果は下の「検査」に書く。
+- `bash scripts/dev/test-affected.sh` → exit 0（`試験対象の変更なし（docs のみ等）`。repo-health は `verdict=pass`、`new=0`・`worsened=0`、`deps.cycle` pass）
+- `cargo fmt --all -- --check` → exit 0
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `sh scripts/dev/progress-index.sh --check` → exit 0、`sh scripts/dev/check-doc-links.sh` → exit 0
 
 ## LoC
 

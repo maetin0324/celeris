@@ -849,3 +849,11 @@ Outcome の状態・root との対応の履歴が無く、CoS は request を書
 4. **試験**: `project_wake_api_human_*`・`tx_boundary_contract`・`cos_ops_projects_cron_project_lifecycle_is_audited` は変えずに通る。task-dispatch の
    `project_wake_human_races_pause` は `plan_project_action` → `write_tx`（`apply_project_change_tx` の後に coalesce 0 の
    `SqliteStore::project_controller_human_bump_tx`）に呼び出しを移した。assert は変えていない。
+
+## 付記（2026-12-06、task 01M94RJWH9PB5WQJCKZ2NXWCDQ）: 到達の記録を人だけに移し、grader の検証済みの判定を到達の入力にする
+
+- [ADR 2026-12-06-goal-loop-controller-holder](2026-12-06-goal-loop-controller-holder.md) で決めた。正本は戦略の文書 `strategy/goal-loop/v3.json` の候補 controller-holder（人の決定 `strategy-approve-v3` approve）。
+- controller は Outcome の `reached` を書かない。action の kind `mark_milestone`・効果 `RecordOutcome`・Roadmap の無い案件の判断の行での記録を撤去し、
+  grader の検証済みの判定（D2 の `goal_grader`）を根拠に、人に既存の API `POST /api/v1/projects/{id}/roadmap/outcomes/{oid}/status` での記録を求める（D6 の規則 `pc/reach-record`）。
+- 付記 A5 の「Outcome の状態は人と controller の mark_milestone の適用だけが記録する」は「人だけが記録する」に変わる。
+- 新しい表・列・phase の値・event の種類は足さない。

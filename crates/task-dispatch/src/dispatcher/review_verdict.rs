@@ -1,6 +1,7 @@
 //! review の判定の適用（`on_review_finished`・`try_review_repair`）。Plan の子の挿入と `ReviewPass` は同じ transaction に入れる。ADR-0082 の L3。
 
 use super::*;
+use crate::review::command_check_events;
 use crate::review_decision;
 use crate::run_settlement::run_end_record;
 use task_core::NextStep;
@@ -410,10 +411,7 @@ impl Dispatcher {
                 reason: v.reason.clone(),
             }))
             // ADR 2026-12-06-goal-loop-controller-holder D2: goal_grader の結果の file の `ArtifactProduced` を含む（同じ tx）。
-            .chain(crate::review::command_check_events(
-                &outcome.command_checks,
-                &run_id,
-            ))
+            .chain(command_check_events(&outcome.command_checks, &run_id))
             .chain(throttled_events)
             .chain(discrepancy_event)
             .collect();

@@ -162,7 +162,6 @@ impl Config {
             retry_backoff_max: Duration::from_secs(self.retry_backoff_max_secs),
             max_requeues: self.max_requeues,
             max_reviewer_retries: self.review.max_reviewer_retries,
-            goal_grader_script: self.review.goal_grader_script.clone(),
             max_infra_retries: self.dispatch.max_infra_retries,
             min_free_disk_pct: self.dispatch.min_free_disk_pct,
             reviewer_hint: WorkerHint {
@@ -245,6 +244,7 @@ impl Config {
                 max_parallel_work_units: self.execution.max_parallel_work_units,
                 max_cos_runs: self.execution.max_cos_runs,
                 continuation_session_resume: self.sessions.continuation_resume,
+                goal_grader_script: self.review.goal_grader_script.clone(),
                 // Phase F5-fix3: config.toml に欄は無い（ADR-0072 D18 / ADR-0074 §4 の既定のまま）。
                 // ADR-0079 D3（Phase R1a）: `[execution.tree]` は plan/3 の検証だけに効く。
                 limits: task_core::ExecutionLimits {

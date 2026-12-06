@@ -3735,12 +3735,15 @@ fn config_examples_load() {
 #[test]
 fn goal_grader_script_is_optional_and_must_be_absolute() {
     let none: Config = toml::from_str("").unwrap();
-    assert_eq!(none.dispatch_config().goal_grader_script, None);
+    assert_eq!(none.dispatch_config().execution.goal_grader_script, None);
     let cfg: Config =
         toml::from_str("[review]\ngoal_grader_script = \"/opt/eval/grader_input.py\"\n").unwrap();
     assert!(cfg.validate().is_ok());
     assert_eq!(
-        cfg.dispatch_config().goal_grader_script.as_deref(),
+        cfg.dispatch_config()
+            .execution
+            .goal_grader_script
+            .as_deref(),
         Some(std::path::Path::new("/opt/eval/grader_input.py"))
     );
     let relative: Config =

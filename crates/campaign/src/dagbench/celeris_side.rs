@@ -1537,7 +1537,6 @@ fn build_dispatcher(shared: &Arc<Shared>, paths: &Paths, store: Arc<SqliteStore>
             cluster_cooldown: Duration::from_secs(1),
             max_requeues: 5,
             max_reviewer_retries: 3,
-            goal_grader_script: None,
             max_infra_retries: 5,
             min_free_disk_pct: 0.0,
             roles: Vec::new(),

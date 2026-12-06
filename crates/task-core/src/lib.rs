@@ -73,8 +73,6 @@ pub mod execution_metrics;
 pub mod execution_plan;
 /// ADR-0133 D3: 通知（アプリ内の知らせ。既読と束ね）。`notify`（外部への送り出し）とは別。
 pub mod feed;
-/// ADR 2026-12-06-goal-loop-controller-holder D2: strategy root の final review の goal_grader の結果の記録の形。
-pub mod goal_grader;
 /// ADR-0046 D3（Phase 59）: ハーネス = 実行契約（`[[harnesses]]`。旧 `[[genres]]` + `[[roles]]`）。
 pub mod harness;
 pub mod health_inventory;

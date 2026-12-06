@@ -897,7 +897,7 @@ impl Dispatcher {
         let remote_review = remote_settings.clone();
         // ADR-0019 D1 6. / ADR-0041 D1: 判定コマンドは worktree の中で実行する（元のリポジトリでは実行しない）。
         let review_work_dir = self.work_dir_for(&task).filter(|w| w.is_dir());
-        let goal_grader = self.goal_grader_for(&task, &artifacts_dir, &dir)?;
+        let goal_grader = goal_grader_for(self, &task, review_work_dir.as_deref())?;
         // ADR-0074 F5-fix: reviewer の checks は Task の worktree で走るので `<repo-key>`
         // （Task 単位の run と同じ target）。
         let review_check_env = self.check_cargo_target_env(&task, None);
@@ -1626,22 +1626,13 @@ pub(super) fn reviewer_harness_request(task: &Task) -> task_core::llm_route::Har
 /// [`reviewer_harness_request`] の role。
 pub(super) const REVIEWER_HARNESS_ROLE: &str = "reviewer";
 
-impl Dispatcher {
-    /// ADR 2026-12-06-goal-loop-controller-holder D2: strategy root・controller の root の暗黙の条件 `goal_grader`。
-    /// `check-verdict --root` は final review が読む作業ツリー（repo の無い task は root の成果物 dir）。
-    fn goal_grader_for(
-        &self,
-        task: &Task,
-        artifacts_dir: &Path,
-        dir: &Path,
-    ) -> Result<Option<crate::review::goal_grader::GoalGrader>, DispatchError> {
-        let base = match self.work_dir_for(task).filter(|w| w.is_dir()) {
-            _ if task.repos.is_empty() => artifacts_dir.to_path_buf(),
-            Some(work_dir) => work_dir,
-            None => dir.to_path_buf(),
-        };
-        let script = self.config.goal_grader_script.as_deref();
-        crate::review::goal_grader::GoalGrader::for_task(&self.store, task, script, base)
-            .map_err(ops_to_store)
-    }
+/// ADR 2026-12-06-goal-loop-controller-holder D2: final review の暗黙の条件 `goal_grader`（`[review] goal_grader_script`
+/// が無ければ付けない）。`review_work_dir` は final review の作業ツリー（無ければ review の作業場所）。
+fn goal_grader_for(
+    d: &Dispatcher,
+    task: &Task,
+    review_work_dir: Option<&Path>,
+) -> Result<Option<crate::review::goal_grader::GoalGrader>, task_core::StoreError> {
+    let script = d.config.execution.goal_grader_script.as_deref();
+    crate::review::goal_grader::GoalGrader::for_task(&d.store, task, script, review_work_dir)
 }

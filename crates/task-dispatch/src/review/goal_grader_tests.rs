@@ -9,11 +9,10 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use task_core::goal_grader::{GraderResult, RESULT_FILE, reason};
 use task_core::project_proposal::Outcome;
 use task_core::{Check, Criterion, Event};
 
-use super::GoalGrader;
+use super::{GoalGrader, GraderResult, RESULT_FILE, reason};
 use crate::review::{ReviewExtras, review_task};
 use task_worker::LocalWorkspace;
 
@@ -53,7 +52,8 @@ fn goal_texts(bundle: &[u8]) -> Vec<String> {
 fn grader(outcomes: Vec<Outcome>) -> GoalGrader {
     GoalGrader {
         script: eval_dir().join("grader_input.py"),
-        base: repo_root(),
+        work_dir: Some(repo_root()),
+        repo_less: false,
         outcomes,
         timeout: super::CHECK_TIMEOUT,
     }
@@ -308,6 +308,35 @@ async fn goal_grader_records_in_command_checks_without_changing_the_review_verdi
     assert_eq!(doc["not_reached"], json!(["o1", "o2", "o3", "o4"]));
 }
 
+/// 結果の file の名前と形（`celeris.goal-grader-result/1`）。D1 の snapshot はこの name・欄を読むので、置き場と欄名を固定する。
+#[test]
+fn goal_grader_result_names_and_fields_follow_the_adr_layout() {
+    assert_eq!(
+        super::grader_artifact_name("o1", RESULT_FILE),
+        "goal-grader/o1/result.json"
+    );
+    let r = super::GoalGraderResult {
+        schema: super::RESULT_SCHEMA.into(),
+        outcome_id: "o1".into(),
+        result: GraderResult::NotReached,
+        reason_code: Some(reason::VERDICT_NOT_ACHIEVED.into()),
+        verdict_sha256: "v".into(),
+        bundle_sha256: "b".into(),
+        grader_script_sha256: "s".into(),
+        check_exit: Some(0),
+        achieved: Some(false),
+        goal_match: Some(true),
+        not_reached: vec!["a1".into()],
+        checked_at: "2026-12-06T00:00:00Z".into(),
+    };
+    let json = serde_json::to_value(&r).unwrap_or_default();
+    assert_eq!(json["schema"], "celeris.goal-grader-result/1");
+    assert_eq!(json["result"], "not_reached");
+    let back: super::GoalGraderResult =
+        serde_json::from_value(json).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(back, r);
+}
+
 mod attach {
     use super::*;
     use task_core::chat::{AuditContext, ChatActor};
@@ -394,7 +423,7 @@ mod attach {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let store = SqliteStore::open_in_memory().unwrap_or_else(|e| panic!("{e}"));
         let task = root(&store, tmp.path(), &["A1"]);
-        let g = GoalGrader::for_task(&store, &task, Some(&script()), tmp.path().into());
+        let g = GoalGrader::for_task(&store, &task, Some(&script()), Some(tmp.path()));
         assert!(g.unwrap_or_else(|e| panic!("{e}")).is_none());
     }
 
@@ -405,9 +434,9 @@ mod attach {
         let task = root(&store, tmp.path(), &["A1"]);
         mark_strategy_root(&store, &task);
         // 設定の欄が無い daemon（本番）は付けない。
-        let none = GoalGrader::for_task(&store, &task, None, tmp.path().into());
+        let none = GoalGrader::for_task(&store, &task, None, Some(tmp.path()));
         assert!(none.unwrap_or_else(|e| panic!("{e}")).is_none());
-        let g = GoalGrader::for_task(&store, &task, Some(&script()), tmp.path().into())
+        let g = GoalGrader::for_task(&store, &task, Some(&script()), Some(tmp.path()))
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("a strategy root gets goal_grader"));
         // 候補は acceptance を全部含む Outcome（o1）だけ。
@@ -416,7 +445,7 @@ mod attach {
         // 親を持つ task（案件の root でない）には付けない。
         let mut child = task.clone();
         child.parent_id = Some(task_core::TaskId::new());
-        let g = GoalGrader::for_task(&store, &child, Some(&script()), tmp.path().into());
+        let g = GoalGrader::for_task(&store, &child, Some(&script()), Some(tmp.path()));
         assert!(g.unwrap_or_else(|e| panic!("{e}")).is_none());
     }
 }

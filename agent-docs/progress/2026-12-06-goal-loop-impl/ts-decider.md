@@ -1,7 +1,7 @@
 ---
 task: 01M94RJWH9PB5WQJCKZ2NXWCDQ
 unit: ts-decider
-status: done
+status: blocked
 completed: 2026-12-06
 ---
 # WU ts-decider: TS の決定器が導出の欄を読み、未達で試行を重ねず、答えの後に進み、到達を人に求める
@@ -147,7 +147,27 @@ R1 の key でしか置かず、`mark_milestone` を期待していた。次の 
     stub を直し、この試験は通る（上の「変えた file」）。
 - 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"`）→ 変えた path は `control-ts/src/domains/project_controller.ts`・`.test.ts`・
   `control-ts/fixtures/project_controller/invariants.jsonl`・`crates/task-core/src/project_proposal_fixture.rs`・
-  `crates/script-runtime/tests/script_host_runner.rs`・この記録だけ。
+  `crates/script-runtime/tests/script_host_runner.rs`・この記録。計画の範囲の check は `crates/script-runtime/` を許さないので exit 1
+  （attempt 2 の提出後の不合格。下の「計画の問題」）。
+
+## 計画の問題（attempt 3 で確かめた。plan_issue で replan を求めた）
+
+この unit の 2 つの check は両立しない。
+
+- check `cargo nextest run -p celeris-script --test script_host_runner` の `script_host_runner_match_passes_all_suites_and_activates` は、
+  committed の `control-ts/fixtures/project_controller/invariants.jsonl` を `include_str!` で読み、試験の stub の bundle
+  （`PC_KEYS` の `exact`）に通す。snapshot-reach が fixture を生成し直した時点（WU の base）で全行が `recorded_outcome_ids` を持つ。
+  - base の stub の `PC_KEYS` を base の fixture に当てると 15/15 行が `unknown field in snapshot: recorded_outcome_ids`（node で確かめた）。
+  - HEAD で stub だけを base に戻して実行 → exit 100（13 tests、12 passed・1 failed、project_controller 19 行すべて exception）。
+  - HEAD（stub を直した形）→ exit 0（13 passed）。
+- 範囲の check は `crates/script-runtime/` を許さない → stub を直すと exit 1。
+- 範囲の中の回避（fixture の行から `recorded_outcome_ids` を消す）は採らない。Rust の snapshot は常にこの欄を持ち、全 Outcome を
+  人が記録した場面（`["o1","o2"]`）は TS がこの欄だけで到達を読むので、欄を消すと場面の意味が変わる（不変条件を弱める）。原因の
+  owner は runner の試験の stub。
+- 直し方の案: (1) この unit の範囲に `crates/script-runtime/tests/script_host_runner.rs` を足す（commit「runner の試験の stub が
+  recorded_outcome_ids を任意の欄として読む」をそのまま使える）。(2) この unit の check から `script_host_runner` を外し、
+  `crates/script-runtime/` を範囲に持つ unit（effects。runner の `PROJECT_CONTROLLER_KINDS` の `mark_milestone` も撤去する）に
+  stub の直しを移す。
 
 ## effects への引き継ぎ（Rust 側。この unit の範囲外）
 

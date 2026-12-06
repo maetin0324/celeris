@@ -56,17 +56,18 @@ fn base() -> ProjectSnapshot {
         roadmap: None,
         authority: None,
         checkpoints: Vec::new(),
+        recorded_outcome_ids: Vec::new(),
     }
 }
 
 fn root(id: &str, key: &str, status: &str, passed: bool, integrated: bool) -> SnapshotRoot {
-    let outcome = parse_root_key(key).map(|(o, _)| o.to_owned());
+    let outcome: Option<String> = parse_root_key(key).map(|(o, _)| o.to_owned());
     SnapshotRoot {
         id: id.into(),
         status: status.into(),
         title: id.into(),
         controller_key: Some(key.into()),
-        outcome_ids: outcome.into_iter().collect(),
+        outcome_ids: outcome.iter().cloned().collect(),
         stale_outcome_ids: Vec::new(),
         acceptance: Vec::new(),
         reviewer_passed: passed,
@@ -77,6 +78,24 @@ fn root(id: &str, key: &str, status: &str, passed: bool, integrated: bool) -> Sn
         leaf_done: 0,
         leaf_total: 1,
         continues_root_ids: Vec::new(),
+        // done・合格・取り込み済みの root は、名指す Outcome の判定を goal_grader が検証し reached にした形にする
+        // （ADR 2026-12-06-goal-loop-controller-holder D1。`satisfied_outcome_ids` は `row` が導く）。
+        graders: if status == "done" && passed && integrated {
+            outcome
+                .iter()
+                .map(|o| SnapshotGrader {
+                    outcome_id: o.clone(),
+                    result: GRADER_REACHED.into(),
+                    reason_code: None,
+                    verdict_sha256: "a".repeat(64),
+                    verdict_ref: goal_grader_verdict_ref(id, o),
+                    not_reached: Vec::new(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+        satisfied_outcome_ids: Vec::new(),
     }
 }
 
@@ -100,7 +119,23 @@ fn decision(
     }
 }
 
-fn row(name: &'static str, input: ProjectSnapshot, kinds: &[&'static str], must_not: bool) -> Row {
+fn row(
+    name: &'static str,
+    mut input: ProjectSnapshot,
+    kinds: &[&'static str],
+    must_not: bool,
+) -> Row {
+    // 導出の欄（D1）は `task_ops::project_snapshot::build` と同じ関数で埋める。到達の記録は Roadmap の無い案件の
+    // 適用済みの `mark_milestone`（`task_ops::project_snapshot::recorded_outcome_times` と同じ）。
+    for r in &mut input.roots {
+        r.satisfied_outcome_ids = satisfied_outcome_ids(r, &input.outcomes);
+    }
+    input.recorded_outcome_ids = input
+        .decisions
+        .iter()
+        .filter(|d| d.kind == "mark_milestone" && d.effect_state == "applied")
+        .filter_map(|d| d.outcome_id.clone())
+        .collect();
     Row {
         name,
         input,

@@ -272,6 +272,10 @@ pub struct ProjectSnapshot {
     /// [`validate`] はこの値だけを見る（D2.2。この module は `parent_checkpoint` を呼ばない）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checkpoints: Vec<SnapshotCheckpoint>,
+    /// 人が記録した到達（承認済みの Roadmap のその Outcome の最新の状態が `reached` で、evidence が [`root_delivers`] の
+    /// root を指す）の Outcome の id。保存しない導出の欄で、`task_ops::project_snapshot::build` が毎回作る
+    /// （ADR 2026-12-06-goal-loop-controller-holder D1）。
+    pub recorded_outcome_ids: Vec<String>,
 }
 
 /// strategy root 1 件の checkpoint（D1.3・D5.2・D5.3）。
@@ -384,6 +388,54 @@ pub struct SnapshotRoot {
     pub leaf_done: u32,
     pub leaf_total: u32,
     pub continues_root_ids: Vec<String>,
+    /// root の最後の final review の goal_grader の結果（Outcome ごとに 1 行。ADR 2026-12-06-goal-loop-controller-holder
+    /// D1・D2）。保存しない導出の欄で、review の run が書いた `goal-grader/<outcome id>/result.json` から作る。
+    pub graders: Vec<SnapshotGrader>,
+    /// `snapshot.outcomes` のうち [`root_satisfies`] が真の Outcome の id（D1）。Rust が導き、TS はこれだけを読む。
+    pub satisfied_outcome_ids: Vec<String>,
+}
+
+/// goal_grader の判定 1 件の結果（D2 の `result`）。
+pub const GRADER_REACHED: &str = "reached";
+/// 判定は check-verdict と goal の一致を通ったが `achieved` が偽。
+pub const GRADER_NOT_REACHED: &str = "not_reached";
+/// 判定・束が欠けた、check-verdict が拒否した、goal が一致しない、結果の file を読めない。
+pub const GRADER_REJECTED: &str = "rejected";
+/// 結果の file の sha256 が event と違う・読めない・形が誤っている（D2）。
+pub const GRADER_RESULT_UNREADABLE: &str = "result_unreadable";
+/// goal_grader の file を置く root の成果物 dir の下の dir。
+pub const GOAL_GRADER_DIR: &str = "goal-grader";
+/// dispatcher が書く goal_grader の結果の schema（D2）。
+pub const GOAL_GRADER_RESULT_SCHEMA: &str = "celeris.goal-grader-result/1";
+
+/// 成果物の name が goal_grader の結果（`goal-grader/<outcome id>/result.json`。前に dir が付いてもよい）なら、その
+/// Outcome の id。
+pub fn goal_grader_result_outcome(name: &str) -> Option<&str> {
+    let dir = name.strip_suffix("/result.json")?;
+    let (prefix, outcome) = dir.rsplit_once('/')?;
+    let under = prefix == GOAL_GRADER_DIR || prefix.ends_with(&format!("/{GOAL_GRADER_DIR}"));
+    (under && valid_outcome_id(outcome)).then_some(outcome)
+}
+
+/// 判定の file の参照（D1 の `verdict_ref`）。
+pub fn goal_grader_verdict_ref(root_id: &str, outcome_id: &str) -> String {
+    format!("artifact:{root_id}/{GOAL_GRADER_DIR}/{outcome_id}/verdict.json")
+}
+
+/// root の最後の final review の goal_grader の結果 1 行（D1）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotGrader {
+    pub outcome_id: String,
+    /// [`GRADER_REACHED`]・[`GRADER_NOT_REACHED`]・[`GRADER_REJECTED`]。
+    pub result: String,
+    pub reason_code: Option<String>,
+    /// 判定の file の sha256（小文字 hex。判定の file が無いときは空文字列）。
+    pub verdict_sha256: String,
+    /// `artifact:<root task id>/goal-grader/<outcome id>/verdict.json`（[`goal_grader_verdict_ref`]）。
+    pub verdict_ref: String,
+    /// 判定の項目のうち reached でない受け入れ条件の id。
+    pub not_reached: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1097,10 +1149,11 @@ pub fn outcome_spec_digest(outcome: &Outcome) -> String {
     sha256_hex(&body)
 }
 
-/// root が Outcome の成果を持つか（D6）: done・合格・取り込み済みで、Outcome を名指すか、その acceptance を
-/// 文字どおり全部含む。起票の後に Outcome の条件が変わった root（`stale_outcome_ids`）はその Outcome を満たさない
-/// （P4-B）。worker・CoS の自己申告は見ない。TS の `satisfies` と同じ規則。
-pub fn root_satisfies(root: &SnapshotRoot, outcome: &Outcome) -> bool {
+/// root が Outcome の仕事を納めたか: done・合格・取り込み済みで、Outcome を名指すか、その acceptance を文字どおり
+/// 全部含む。起票の後に Outcome の条件が変わった root（`stale_outcome_ids`）はその Outcome を納めない（P4-B）。
+/// worker・CoS の自己申告は見ない。人の到達の記録の根拠の検査（`task_ops::roadmap::check_status`）と I1 の数え直し
+/// （[`unverified_outcomes`]）が使う（ADR 2026-12-06-goal-loop-controller-holder D1。grader の無い Outcome も人は記録できる）。
+pub fn root_delivers(root: &SnapshotRoot, outcome: &Outcome) -> bool {
     if root.status != "done" || !root.reviewer_passed || !root.integrated {
         return false;
     }
@@ -1117,11 +1170,33 @@ pub fn root_satisfies(root: &SnapshotRoot, outcome: &Outcome) -> bool {
         .all(|a| texts.contains(a.as_str()))
 }
 
+/// 到達の条件の正本（ADR 2026-12-06-goal-loop-controller-holder D1・D5）: [`root_delivers`] で、かつ root の最後の final
+/// review の goal_grader がその Outcome の判定を check-verdict と goal の一致で検証し `achieved`（`graders` の行の
+/// `result` が [`GRADER_REACHED`]）。grader の無い Outcome・検証に通らない判定・未達の判定は満たさない。controller が
+/// 到達の記録を人に求める根拠はこれだけ（snapshot の `satisfied_outcome_ids` はこの関数の結果）。
+pub fn root_satisfies(root: &SnapshotRoot, outcome: &Outcome) -> bool {
+    root_delivers(root, outcome)
+        && root
+            .graders
+            .iter()
+            .any(|g| g.outcome_id == outcome.id && g.result == GRADER_REACHED)
+}
+
+/// `outcomes` のうち [`root_satisfies`] が真の Outcome の id（snapshot の `satisfied_outcome_ids`）。
+pub fn satisfied_outcome_ids(root: &SnapshotRoot, outcomes: &[Outcome]) -> Vec<String> {
+    outcomes
+        .iter()
+        .filter(|o| root_satisfies(root, o))
+        .map(|o| o.id.clone())
+        .collect()
+}
+
 /// 第 3 フェーズ I1（ADR 2026-11-05-phase3-achievement-invariants）: phase `achieved` を書いてよいかを、TS の
 /// `gap` を使わずに snapshot から数え直す。達成の対象（approved の Roadmap があればその生きている Outcome、
-/// 無ければ依頼文の block。どちらも `snapshot.outcomes`）のうち、(1) I3 を満たす根拠の root が snapshot に無いか、
+/// 無ければ依頼文の block。どちらも `snapshot.outcomes`）のうち、(1) [`root_delivers`] の root が snapshot に無いか、
 /// (2) 到達の記録（`recorded`: Roadmap の `reached`、または適用済みの `mark_milestone`）が無いものの id を返す。
-/// 空なら達成。Outcome が 0 件・block が壊れているときは `"*"` を返す（達成にしない）。
+/// 空なら達成。Outcome が 0 件・block が壊れているときは `"*"` を返す（達成にしない）。(1) を [`root_satisfies`] に
+/// しないのは、人が grader の無い Outcome も記録できるため（ADR 2026-12-06-goal-loop-controller-holder D6）。
 pub fn unverified_outcomes(snapshot: &ProjectSnapshot, recorded: &BTreeSet<String>) -> Vec<String> {
     if snapshot.outcomes.is_empty() || snapshot.outcomes_invalid {
         return vec!["*".to_owned()];
@@ -1130,7 +1205,7 @@ pub fn unverified_outcomes(snapshot: &ProjectSnapshot, recorded: &BTreeSet<Strin
         .outcomes
         .iter()
         .filter(|o| {
-            !recorded.contains(&o.id) || !snapshot.roots.iter().any(|r| root_satisfies(r, o))
+            !recorded.contains(&o.id) || !snapshot.roots.iter().any(|r| root_delivers(r, o))
         })
         .map(|o| o.id.clone())
         .collect()

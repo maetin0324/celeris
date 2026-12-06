@@ -219,7 +219,8 @@ impl ProjectDecider for TsProjectDecider {
             .clone()
             .ok_or_else(|| "project controller decider has no store".to_string())?;
         let now = OffsetDateTime::parse(&input.now, &Rfc3339).map_err(|e| e.to_string())?;
-        let mut snapshot = build_snapshot(&store, input, &self.limits, now)?;
+        let workspace_roots = self.checkpoint.as_ref().map(|(_, _, roots)| roots.clone());
+        let mut snapshot = build_snapshot(&store, input, &self.limits, now, workspace_roots)?;
         if let Some((settings, tree_tokens, workspace_roots)) = &self.checkpoint {
             snapshot.checkpoints = checkpoint_section(
                 &store,
@@ -285,8 +286,7 @@ impl ProjectDecider for TsProjectDecider {
             }));
         }
         // 第 3 フェーズ I1・I2（付記 P0-B）: TS の提案と別に、Rust が到達の記録と根拠を数え直す。
-        let recorded =
-            task_ops::project_controller_view::recorded_outcomes(&store, input.mode, &snapshot)?;
+        let recorded = task_ops::project_controller_view::recorded_outcomes(&snapshot);
         let (proposal, verify) = verify_achievement(&snapshot, &recorded, proposal);
         rec["achievement"] = verify;
         let mut decision = to_decision(&snapshot, &proposal)?;
@@ -353,9 +353,8 @@ pub fn recheck_achievement(
     input: &ProjectDecideInput,
     now: OffsetDateTime,
 ) -> Result<AchievementRecheck, String> {
-    let snapshot = build_snapshot(store, input, &DeciderLimits::default(), now)?;
-    let recorded =
-        task_ops::project_controller_view::recorded_outcomes(store, input.mode, &snapshot)?;
+    let snapshot = build_snapshot(store, input, &DeciderLimits::default(), now, None)?;
+    let recorded = task_ops::project_controller_view::recorded_outcomes(&snapshot);
     Ok(AchievementRecheck {
         unverified: pp::unverified_outcomes(&snapshot, &recorded),
         recorded: recorded.into_iter().collect(),
@@ -466,6 +465,7 @@ fn record_without_roadmap(
             wakes: Vec::new(),
             limits: SnapshotLimits::default(),
             now,
+            workspace_roots: None,
         },
     )
     .map_err(|e| e.to_string())?;
@@ -563,11 +563,14 @@ fn day_of(at: &str) -> &str {
 }
 
 /// store から snapshot を作る。上限（今日の残り）は判断の履歴から数える。
+/// `workspace_roots` は goal_grader の結果の file を読む足回りの基準（`None` なら読まず、結果のある Outcome は
+/// `rejected`。`task_ops::project_snapshot::SnapshotContext`）。
 pub fn build_snapshot(
     store: &SqliteStore,
     input: &ProjectDecideInput,
     limits: &DeciderLimits,
     now: OffsetDateTime,
+    workspace_roots: Option<WorkspaceRoots>,
 ) -> Result<ProjectSnapshot, String> {
     let project_id: task_core::ProjectId = input
         .project_id
@@ -626,6 +629,7 @@ pub fn build_snapshot(
             wakes,
             limits: snap_limits,
             now,
+            workspace_roots,
         },
     )
     .map_err(|e| e.to_string())

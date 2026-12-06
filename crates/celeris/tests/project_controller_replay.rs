@@ -120,7 +120,7 @@ async fn project_controller_replay_resource_v8_100_projects() {
         for p in &projects {
             let i = input(p);
             let t = Instant::now();
-            build_snapshot(&store, &i, &limits, OffsetDateTime::now_utc()).expect("snapshot");
+            build_snapshot(&store, &i, &limits, OffsetDateTime::now_utc(), None).expect("snapshot");
             snapshot_us.push(t.elapsed().as_micros() as u64);
             let t = Instant::now();
             decider.decide(&i).expect("decide");

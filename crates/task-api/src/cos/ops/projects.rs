@@ -81,7 +81,7 @@ pub(crate) const EXCLUDED: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/api/v1/projects/{id}/roadmap/outcomes/{oid}/status",
-        "human_only: ADR 2026-11-04-project-controller 付記 A5。Outcome の状態は人だけが記録する（Rust が evidence を確かめる。controller は記録せず人に記録を求める。ADR 2026-12-06-goal-loop-controller-holder D6）。CoS の自己申告では進めない。",
+        "human_only: ADR 2026-11-04-project-controller 付記 A5。Outcome の状態は人と controller の mark_milestone の適用（Rust が evidence を確かめる）だけが記録する。CoS の自己申告では進めない。",
     ),
     (
         "POST",

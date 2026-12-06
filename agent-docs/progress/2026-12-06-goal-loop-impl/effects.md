@@ -45,8 +45,12 @@ ADR [2026-12-06-goal-loop-controller-holder](../../adr/2026-12-06-goal-loop-cont
 - task-ops `project_snapshot.rs`: `recorded_outcome_times` の判断の行の走査（`RECORDED_SCAN`・`record_outcome_id`・`applied`／
   `suppressed` の数え）と、それに要った `mode` の引数（`project_controller_view::outcome_reach_times` も同じ）。試験
   `project_snapshot` の checkpoint の写しの場面の milestone の提案は continue に置き換えた（下）。
-- task-api `cos/ops/projects.rs`（human_only の文）・`handlers/roadmap.rs`（module doc）、`docs/ops/project-controller.md`（2 か所）・
+- task-api `handlers/roadmap.rs`（module doc）、`docs/ops/project-controller.md`（2 か所）・
   `docs/api/v1/api.md`（`summary.outcomes[].reached`）の「controller の `mark_milestone`」の記述。
+- task-api `cos/ops/projects.rs` の EXCLUDED の理由の文（`…/roadmap/outcomes/{oid}/status` の「人と controller の `mark_milestone` の
+  適用だけが記録する」）は変えていない。試験 `cos_ops_registry_matches_adr_domain_assignment_and_exclusions` がこの文を
+  ADR 2026-10-09-cos-operations-all-mutations の表の行と一致させ、ADR はこの unit の範囲（`agent-docs/adr/` を含まない）の外にある。
+  Run 1 で文だけを変えた版は test-affected でこの試験を落とした（下の「test-affected」）ので、base の文に戻した（下の「未解決」）。
 - `task-ops/src/project_plan.rs` の `mark_milestone_dispatched` は ADR-0077 の旧 milestones の関数名で、既に撤去済みの記録（変えていない）。
 
 ## D3・D4 の Rust 側
@@ -136,7 +140,22 @@ guard の key と答えの数えを見ていなかった）:
   crates/task-core/migrations/ scripts/dev/goal-loop-eval/` → 0 行。
 - `bash scripts/dev/test-affected.sh` は下の「test-affected」。
 
+## test-affected
+
+- Run 1（task-api の文を変えた HEAD）: `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`、14 crate）→ nextest 8998 件のうち
+  8 failed。long_horizon の 7 件（`long_horizon_pilot` の 4 件・`review_check::pilot_review_check_failed_check_blocks_root_and_achievement`・
+  `long_horizon_shadow_c01_stale_event`・`long_horizon_shadow_c06_auth_wait`。次の unit pilot-align の担当）と、task-api の
+  `cos_ops_registry_matches_adr_domain_assignment_and_exclusions`（上の EXCLUDED の文と ADR の表の不一致）。web の tsc と unit
+  （108 files・777 tests）、test-ts-verify（20 passed）、repo-health（verdict pass）は通った。
+- 直した後: EXCLUDED の文を base に戻し、`cargo nextest run -p task-core -p task-ops -p task-dispatch -p celeris-script -p task-api
+  --no-fail-fast -E '(test(/project_|goal_loop_|roadmap/) and not test(/long_horizon/)) or test(cos_ops_registry)'` → 459 passed・0 failed。
+
 ## 未解決
+
+- task-api `cos/ops/projects.rs` の EXCLUDED の理由の文に「人と controller の `mark_milestone` の適用だけが記録する」が残る（規約 6 の
+  残り）。正本は ADR 2026-10-09-cos-operations-all-mutations の表の行で、試験が両者の一致を求める。ADR の行と code の文を同じ commit で
+  「人だけが記録する（ADR 2026-12-06-goal-loop-controller-holder D6）」に変える。この unit と pilot-align の範囲は `agent-docs/adr/` を
+  含まないので、closeout（SPEC と docs の controller が到達を記録する記述を直す unit）が扱う。
 
 - `SnapshotDecision.outcome_id` は常に `None` の欄として残る（TS の入力の形を変えないため）。撤去は control-ts の `parseInput` と
   fixture を同時に変える unit が要る（closeout で扱いを決める）。

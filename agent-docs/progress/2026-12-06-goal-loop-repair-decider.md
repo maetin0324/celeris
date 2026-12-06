@@ -125,7 +125,21 @@ updated: 2026-12-06
   - 確かめた grep: `rg -n 'outcome_id: None' crates` → 0 件。
 
 ## 検査（提出時の HEAD で実行。基準は `git merge-base HEAD main`、全差分は `CELERIS_WU_BASE=`）
-（closeout の run が結果を書く）
+closeout の run が、この file の最初の commit（「goal-loop repair-decider closeout: task の進捗に受け入れ条件ごとの証拠・撤去・未解決を書く」）の
+HEAD で 2026-12-06 20:15〜20:34 UTC に実行した。その後の commit はこの節の結果を書く文書の変更だけ。
+- `CELERIS_WU_BASE= bash scripts/dev/test-affected.sh`: exit 0（約 17 分）。要点:
+  - repo-health: `mode=full`、verdict=pass、new 0・worsened 0（doc.links・adr.numbers・progress.index・human-text・source-size・
+    policy.changed・deps.cycle を含む全項目が pass）。
+  - web: typecheck 通過、unit 108 file・777 件 pass。
+  - control-ts: typecheck 通過、test 6 file・167 件 pass。`test-ts-verify.sh` 20 passed, 0 failed。
+  - cargo: `cargo nextest run` 9026 件 pass・35 skipped（325 binary）。`cargo test --doc` 通過。script bundle の SKIP 0 件。
+  - 出力の末尾の `rm: cannot remove '/local/celeris/data/scratch/tr-1001/.trash-…/own-eval': Permission denied` は scratch の掃除の
+    警告で、exit code に影響しない。
+- `cargo clippy --workspace -- -D warnings`: exit 0。warning は vendor の `deno_core` の deprecated（`set_linger`）1 件だけ。
+- `cargo fmt --all -- --check`: exit 0。
+- `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check`: exit 0。
+- test-affected の build に出る warning `time::format_description::parse` の deprecated（`goal_loop_impl_e2e.rs:1121`）は main に既にある行で、
+  この task の差分ではない。
 
 ## 未解決
 - ADR の付記の名前・数と実装のずれ（この closeout の範囲は `agent-docs/progress/2026-12-06-goal-loop-repair-decider*` だけで、ADR を直せない）:

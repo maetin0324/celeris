@@ -1,9 +1,8 @@
 ---
 title: pilot-loop / driver-c11 — C11 の戦略 v1 の setup・stub の C11・goal-grader の写し・入口の確認 script
 tasks: [01M991CERW11MWV2QSNN4GF27X]
-status: done
+status: blocked
 updated: 2026-12-07
-completed: 2026-12-07
 ---
 # pilot-loop / driver-c11 — C11 の戦略 v1 の setup・stub の C11・goal-grader の写し・入口の確認 script
 
@@ -70,6 +69,14 @@ completed: 2026-12-07
   `crates/campaign/tests/long_horizon_public_contract.rs`・`oracle/MANIFEST.sha256`・`public/C11/strategy-v1.json`。
 
 ## 未解決
+- 計画の check 2 件が決定の前の形のままで、決定どおりの成果では通らない（run 2 で計画の問題として申告した。replan 待ち）。
+  - check `git diff --quiet "$(git merge-base HEAD main)" -- tests/fixtures/long-horizon/grader/ scripts/dev/goal-loop-eval/negative.py scripts/dev/goal-loop-eval/patterns.py scripts/dev/goal-loop-eval/grader_input.py` は exit 1。
+    人の決定 `old-arm-rules-for-negative`（fix-negative）が negative.py の変更を求め、この check から negative.py を外すと書いている。
+    negative.py を外した形（grader/・patterns.py・grader_input.py）は exit 0。
+  - 範囲の check は次の 4 件を範囲外とした: `crates/campaign/tests/long_horizon_public_contract.rs`・`scripts/dev/goal-loop-eval/negative.py`・
+    `tests/fixtures/long-horizon/oracle/MANIFEST.sha256`・`tests/fixtures/long-horizon/public/C11/strategy-v1.json`。
+    negative.py は上の人の決定、残り 3 件は CoS の判断 `c11-strategy-v1-setup`（v1 に B でない 2 件目の候補を足す）が求める。
+    v1 の定義の正本は public/C11 で、試験と MANIFEST はそれに従う。4 件を許可に足した形は exit 0（`sh "$CELERIS_WU_SCOPE_PATHS"` で確かめた）。
 - 人の承認 → Critic の順: ADR D2 は「critic が合格の版だけを approve」と書く。既存の仕組みの順は「人の承認 → Critic」（ADR 2026-11-22-strategy-review-critic D3.7）。
   setup の代役は承認の時点では Critic の結果を見られないので、版の照合で approve し、その後の Critic の合格を確かめる（不合格なら試行を失敗にする）。
 - 試行の daemon は `[execution.tree]` が無効（既定）。CoS が試行の中で版 v2 の文書 task を作っても、run の `decisions`（`strategy-approve-v2`）は受け付けられない。

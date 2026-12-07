@@ -6,9 +6,13 @@ updated: 2026-12-07
 ---
 # pilot の stub の段を health の検査器と D6 の契約に合わせる
 
-完了日: 2026-12-07（WorkUnit seed-health・d6-driver・stages-drain・guard-race・closeout。段 align の統合は 2 回目で合格）
+完了日: 2026-12-07（WorkUnit seed-health・d6-driver・stages-drain・guard-race・closeout・record-recheck。段 align の統合は 2 回目で
+合格。最終 review 1 回目の不合格 2 件は record-recheck で直した）
 
 ## 変更
+- `goal-loop pilot-stub-align record-recheck: 記録に checker_missing と最終 review の不合格を書く` と
+  `goal-loop pilot-stub-align record-recheck: 記録に merge-base main 基準の検査の結果を書く` — この記録だけ（節「health の検査器の
+  満たし方」の原因に `checker_missing`、節「最終 review 1 回目の不合格」、merge-base main 基準の検査の結果）。
 - `goal-loop pilot-stub-align closeout: 記録を完成させる` — この記録だけ（front matter、統合の 2 回の結果、受け入れ条件 4 の照合、
   本番への反映の手順、未解決・提案、提出時の HEAD の検査）。
 - `goal-loop pilot-stub-align stages-drain: 段 2b・2c の期待を D6 に合わせる` — `scripts/dev/test-long-horizon-pilot.sh` だけ。
@@ -148,7 +152,35 @@ oracle（`tests/fixtures/long-horizon/oracle/C08/oracle.json`、bench_version 2�
   束の goal が Outcome の id と acceptance の文、`--no-output` は置かない）。
 
 ## 試験の結果
-統合の結果を先に書き、その後に各 WorkUnit の run の結果を書く。
+最終 review の後のやり直しと統合の結果を先に書き、その後に各 WorkUnit の run の結果を書く。
+
+### 最終 review 1 回目の後のやり直し（record-recheck の run、merge-base main 基準）
+record-recheck の run が、commit `goal-loop pilot-stub-align record-recheck: 記録に checker_missing と最終 review の不合格を書く` の
+HEAD で、基準を `git merge-base HEAD main` にして実行した（`env -u CELERIS_WU_BASE`）。開始時の load average 1.7、
+test-affected の終わりで 9.0。
+
+| 検査 | exit | 所要 | 要点 |
+|---|---|---|---|
+| `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` | 0 | 1017 秒 | 下の箇条 |
+| `cargo clippy --workspace -- -D warnings` | 0 | 52 秒 | |
+| `cargo fmt --all -- --check` | 0 | 9 秒 | |
+| `sh scripts/dev/check-doc-links.sh` | 0 | 8 秒 | `check-doc-links: ok` |
+| `sh scripts/dev/check-adr-numbers.sh` | 0 | 1 秒 | `check-adr-numbers: ok (492 files)` |
+| `sh scripts/dev/progress-index.sh --check` | 0 | 1 秒 | `progress-index --check: ok` |
+
+test-affected の要点:
+- 対象: crate 14 個（celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・e2e・llm-proxy・
+  routing-eval・task-api・task-core・task-dispatch・task-ops・task-worker）、web typecheck+unit（理由「web/ の変更; docs/api/ の変更
+  （生成型の元の schema）; web の型の元になる crate の変更: task-core」）、test-ts-verify。
+- repo health: `verdict=pass exit=0 … fail_grade=0 new=0 worsened=0`、`repo_health_gate: all checks passed`。
+- web: `pnpm install --offline --frozen-lockfile` の後、tsc -b が通り、vitest は `Test Files 108 passed (108)`・
+  `Tests 777 passed (777)`・Duration 8.95 秒（Start at 07:18:16）。overlay の fixture を使う 4 file も合格し、最終 review 1 回目の
+  `beforeAll` の timeout は再現しなかった。`node --test server/*.test.mjs` は tests 110・pass 110・fail 0。
+- scripts/dev の単体試験 126 tests OK、long-horizon-pilot の単体試験（driver 24 tests など）・`test-git-seed: OK`・
+  `test-stub-reviewer: OK`、`test-check-no-pattern-kill: OK`、`test-ts-verify: 20 passed, 0 failed`。
+- nextest: `9031 tests run: 9031 passed (9 slow), 36 skipped`（555.6 秒）。doc test は全部 ok、`script bundle SKIP: 0 件`。
+- 末尾に scratch の `.trash-*/…/own-eval` の `rm: cannot remove … Permission denied` が 3 行出たが、exit は 0（最終 review 1 回目の
+  出力にも同じ 3 行がある）。
 
 ### 段 align の統合（integrate-align）
 出典は本番 DB の events（task 01M96TFPA9BPMKRCYQ1WSKG8N2 の `integration_check_started`・`integration_check_finished`・
@@ -350,23 +382,33 @@ fmt・repo health が合格し、条件 2 と条件 3 が不合格だった。Wo
 - 直し方: web/ は直さない（この task の範囲の外）。提出時の HEAD で `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`
   （基準を merge-base main にして web の型検査と unit 試験も走らせる）と clippy・fmt・doc links・ADR 番号・progress index をやり直し、
   結果を下の「証拠」に書いた。
+- 結果: test-affected は exit 0。web は `Test Files 108 passed (108)`・`Tests 777 passed (777)`（8.95 秒）で、overlay の 4 file も
+  合格し、hang は再現しなかった（節「未解決」）。web/ は変えていない。
 
-## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-closeout の run が、統合の HEAD（commit `integrate wu/guard-race (phase align)`）に記録の commit
-（`goal-loop pilot-stub-align closeout: 記録を完成させる` と、この証拠を書いた commit）を足した HEAD で実行した。この WU の差分は
-この記録だけ。
-- `bash scripts/dev/test-affected.sh` → exit 0（170 秒。`$CELERIS_WU_BASE` からの差分は docs だけなので「試験対象の変更なし」。
-  repo health は base を `git merge-base HEAD main` にして verdict=pass〈new=0 worsened=0〉、scripts/dev の単体試験 126 tests OK、
-  repo_health_gate: all checks passed）。crates/ の変更（db_guard）を含む nextest は段 align の 2 回目の統合で流れた（index 3:
-  9031 passed・36 skipped、index 10: db_guard 25 passed）。
+## 証拠（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
+record-recheck の run が実行した。test-affected は commit `goal-loop pilot-stub-align record-recheck: 記録に checker_missing と最終
+review の不合格を書く` の HEAD で流した。提出時の HEAD はこれに commit `goal-loop pilot-stub-align record-recheck: 記録に merge-base
+main 基準の検査の結果を書く`（この記録の文だけ）を足したもので、試験の対象は変わらない。clippy・fmt・doc links・ADR 番号・
+progress index・受け入れ条件 2 の検査・範囲の確認は、その提出時の HEAD でもう一度流した。
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 0（1017 秒。crate 14 個の nextest `9031 tests run: 9031 passed
+  (9 slow), 36 skipped`、web の tsc -b が通り vitest `Test Files 108 passed (108)`・`Tests 777 passed (777)`・8.95 秒、node --test
+  110 pass、repo health verdict=pass〈new=0 worsened=0〉、`repo_health_gate: all checks passed`、`test-ts-verify: 20 passed, 0 failed`、
+  `script bundle SKIP: 0 件`）。最終 review 1 回目で落ちた overlay の 4 file は合格した。
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
 - `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）
 - `sh scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (492 files)`）
 - `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）
-- `sh "$CELERIS_WU_SCOPE_PATHS"` → この記録の 1 file だけ
+- 受け入れ条件 2 の検査（`test -f $f && grep -q checker_missing $f && grep -q reach-record $f && sh scripts/dev/progress-index.sh --check`）
+  → exit 0
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → この記録の 1 file だけ（`git diff --name-only $CELERIS_WU_BASE HEAD` も同じ）
 
 ## 未解決
+- 最終 review 1 回目の web unit 試験の hang（overlay の fixture を使う 4 file の `beforeAll` が 120000 ms で timeout）は、
+  record-recheck の run（2026-12-07 07:15Z〜07:32Z、load average 1.7〜13）でも planner の run（06:25Z）でも再現しなかった。
+  再現しないので、止まった段（chromium.launch・page.goto・heading の待ち）は確かめていない（未確認）。この task は web/ を変えない
+  ので、原因は web の試験の側にあり、この task の範囲の外。再び落ちたら `vitest run components/ui/gallery.test.tsx` の単独実行などで
+  止まった段を確かめる。
 - 本番の daemon は guard-race の修正の前の release のまま。人が昇格する（節「本番への反映」）まで、worker の run と check の spawn は
   同じ競合で `exec failed: … (os error 2)` になり得る。担当は人（release.sh・verify.sh・GUI の昇格）。
 - 段 2c の root は failed の後、`root_failed:<root>` の問いではなく `pc/guard/budget`（問い `budget:usd_unknown:<日付>`）で止まる。

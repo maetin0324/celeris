@@ -48,9 +48,19 @@ updated: 2026-12-07
 
 ### 原因
 一時 daemon は `--release` なしで起動するので同梱の検査器を持たない（`crates/celeris/src/daemon/repo_health_path.rs`）。
+起動時に daemon の log へ `repo health: no bundled checker; repos without the checker at base are checker_missing` を出す。
 driver の `make_git_seed` が作る seed（`tests/fixtures/long-horizon/public/<case>/repo-seed` の写し。README.md と
 minichunk.py だけ）の base に `scripts/dev/repo-health/repo_health.py` が無いので、`task_core::required_checks::health::applicability`
-が `Unavailable(CheckerMissing)` を返し、root が blocked になる。
+が `Unavailable(CheckerMissing)` を返す。この理由の文字列は `checker_missing`（`UnavailableReason::CheckerMissing` の表示）で、
+root の暗黙の条件の repo health が `health_check_error: checker_missing` になる。Unavailable は合格にも repair にもならない
+（J4）ので、root は reviewing から blocked になり、`health_check_error: checker_missing` の問いで人を待つ
+（pilot-driver の記録の「未解決」1。C08 の root o1:1 で観測）。
+
+seed の base に検査器を置いた後（WorkUnit seed-health）は、`base_checker` が base の `repo_health.py` を見つけて適用判定が
+`Applies`（`CheckerSource::Base`）になるので、同梱が無いままでも `checker_missing` にならない。段 align の 2 回目の統合で
+流した `test-long-horizon-pilot.sh` 全段・`test-pilot-drain.sh` では root が `checker_missing` で blocked にならず、段 2 の new の root
+4 件は全部 done になった（節「試験の結果」）。`test-git-seed.sh` が、seed の base に検査器があり、daemon と同じ引数で
+exit 0・`summary.verdict = pass` になることを確かめる。
 
 ### 比べた案
 | 案 | 判定 | 理由 |
@@ -310,6 +320,36 @@ daemon のままでは同じ競合で spawn が落ち得る（競合の窓は数
 - 試験の裏付け: 段 2 の C08 で `pc/reach-record` 4 件の後に人の記録 4 件（status 200）、その後に `pc/achieved`。段 2b の C06 で 2 件・2 件。
   段 2c（成果なし）で要求 0・記録 0・achieved なし。`ReachRecord` の単体試験が、同じ key に 2 回送らないこと・公開の検査が落ちた Outcome を
   記録しないことを確かめる。
+
+## 最終 review 1 回目の不合格
+最終 review の 1 回目（2026-12-07）は task の受け入れ条件 0・1（`test-long-horizon-pilot.sh` 全段、`test-pilot-drain.sh`）と clippy・
+fmt・repo health が合格し、条件 2 と条件 3 が不合格だった。WorkUnit record-recheck（この記録だけを変える）で直した。
+
+### 条件 2: 記録に語 `checker_missing` が無かった
+- 事実: 検査は `f=agent-docs/progress/2026-12-06-goal-loop-pilot-stub-align.md; test -f $f && grep -q checker_missing $f &&
+  grep -q reach-record $f && sh scripts/dev/progress-index.sh --check`。記録は原因を `Unavailable(CheckerMissing)`（Rust の型名）と
+  だけ書いていて、`grep -q checker_missing` が exit 1 になった。`reach-record` は `pc/reach-record` として既にあった。
+- 直し方: 節「health の検査器の満たし方」の「原因」に、daemon の log の語 `checker_missing`（`crates/celeris/src/daemon/repo_health_path.rs`
+  の `repos without the checker at base are checker_missing`）、root の暗黙の条件の repo health が `health_check_error: checker_missing`
+  になり root が reviewing から blocked になったこと、seed の base に検査器を置いた後は適用判定が `Applies`（`CheckerSource::Base`）に
+  なり `checker_missing` にならないこと、を書いた。
+
+### 条件 3: test-affected の web unit 試験が timeout で落ちた
+- 事実: 検査は `bash scripts/dev/test-affected.sh && cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`。
+  web unit 試験で overlay の fixture（`openOverlayFixture`）を使う 4 file、`components/ui/gallery.test.tsx`・
+  `components/ui/drawer.test.tsx`・`components/ui/confirm-dialog.test.tsx`・`components/content/artifact-preview.test.tsx` の
+  `beforeAll` が `Hook timed out in 120000ms` で落ち、`Test Files 4 failed | 104 passed (108)`、`Tests 758 passed | 19 skipped (777)`、
+  Duration 121.19 秒、`test-affected: web unit 試験 が失敗した (exit 1)` だった（vitest の Start at 06:21:57）。
+- planner の run（2026-12-07 06:25Z、load 3〜5）では再現しなかった: 4 file だけで 20 tests pass（4.7 秒）、web 全体で 108 file・
+  777 tests pass（8.7 秒）。
+- この task は web/ を変えない: `git diff --name-only <seed-health の base> HEAD -- web/ docs/api/` は 0 件（seed-health の base は
+  commit `integrate wu/soak-procedure (phase fix)`）。web の試験が走るのは、test-affected の基準が `git merge-base HEAD main` のとき、
+  その差分に親 task（repair-runtime の段 fix）の `crates/task-core/src/model.rs`・`crates/task-worker/src/protocol.rs`・
+  `docs/api/v1/`・`web/api/generated/`（schema.json・types.ts）の変更が入るため（`test-affected.sh --list` の理由は
+  「web/ の変更; docs/api/ の変更（生成型の元の schema）; web の型の元になる crate の変更: task-core」）。
+- 直し方: web/ は直さない（この task の範囲の外）。提出時の HEAD で `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`
+  （基準を merge-base main にして web の型検査と unit 試験も走らせる）と clippy・fmt・doc links・ADR 番号・progress index をやり直し、
+  結果を下の「証拠」に書いた。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 closeout の run が、統合の HEAD（commit `integrate wu/guard-race (phase align)`）に記録の commit

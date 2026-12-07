@@ -380,3 +380,26 @@ tasks: [01M94RJWH9PB5WQJCKZ2NXWCDQ]
 ### この付記で変える他の文書
 - ADR 2026-11-04-project-controller の末尾に、この付記を指す付記を 1 行足した（A2 の E2E の表 `s7_infra` の `wait` を置き換える）。
 - ADR-0079 D9（木の子の基盤の失敗の作り直し）は root に働かないので変えない。
+
+## 付記（2026-12-07、task 01M9882EG63ENY6CNJKJ80D6CX）: 『未解決』の 1 行目の解消
+
+- 関係: goal-loop 親 01M9297Q5X48W0KRTP7Q02MFMS の子 real-llm-loop（task 01M985CY47M9DDTT43VJNZPJYG）の子 grader-run。
+  記録は進捗 [grader-run](../progress/2026-12-07-goal-loop-real-llm/grader-run.md)。
+- 『未解決』の 1 行目「本物の root で grader の判定を作る主体（独立した grader の run）は無い。E2E は判定を置く。」は、
+  [ADR 2026-12-07-goal-loop-real-llm-loop](2026-12-07-goal-loop-real-llm-loop.md) D1 で解消した。『未解決』の本文の行は消さない。この付記は 1 行目だけを扱う（2 行目・3 行目の扱いはこの付記では変えない）。
+- 主体: D2 の goal_grader が付く root（`GoalGrader::for_task` が `Some`。候補の Outcome が 1 件以上）の final review の既存の reviewer run。
+  reviewer run が `goal-grader/<outcome id>/` に `bundle.json` と `verdict.json` を書く。dispatcher は束を組まず、LLM を呼ばない。新しい run の種類・role は足していない。
+- 結び付け: 束の `bundle_id` は `review:<reviewer run id>:<outcome id>`、real_llm の判定は加えて `grader.run_id` が同じ reviewer run id。goal_grader の
+  `judge` は D2 の手順 1（片方だけの file）の後、手順 2（`check-verdict`）の前に照合し、外れは `grader_run_mismatch`、reviewer run の無い review の
+  file は `no_reviewer_run` で `rejected` にする。worker の run（実装の当事者）が置いた判定は到達の根拠に数えない。
+- D2 で変えない点: goal_grader は review の合否に入れない。dispatcher に LLM 呼び出しを入れない。本番 config に `goal_grader_script` を書かない。
+  `check-verdict` の規則と `result.json`（`celeris.goal-grader-result/1`）の欄は変えない。
+- D2 に足した点: goal_grader の root の final review は、reviewer の条件が 0 件でも reviewer run を起こし、`reviewer_reuse` で合格を持ち越さない
+  （`review::fresh_reviewer_run_required`。読む所は real-llm-loop の付記の 3 か所）。reviewer run の env に `CELERIS_RUN_ID`（reviewer run の id）を渡す。
+- D7 の E2E: 試験が `goal-grader/<o>/` に束と判定を置く形は撤去した。`goal_loop_impl_e2e_` は stub reviewer（試験の `WorkerAdapter`、LLM 0）が
+  env の `CELERIS_RUN_ID` で書く判定で通る。worker の run が置いた判定が `rejected`・`grader_run_mismatch` になり、controller が到達の記録を求めない
+  ことを `goal_loop_impl_e2e_a_worker_placed_verdict_is_rejected` が確かめる。pilot の stub（`scripts/dev/long-horizon-pilot/stub_harness.py`）も
+  reviewer の経路で書く。
+- 残る点: 実 LLM の reviewer が形どおりの束と判定を書けるかは未確認（stub でしか通していない）。人が real-llm-loop の D7 の手順で流す実 LLM の pilot で
+  確かめる。書けなければ goal_grader が `rejected` にし、到達にならない。担当と再開の条件は進捗
+  [2026-12-07-goal-loop-real-llm](../progress/2026-12-07-goal-loop-real-llm.md) の『未解決』に書いた。

@@ -312,7 +312,19 @@ daemon のままでは同じ競合で spawn が落ち得る（競合の窓は数
   記録しないことを確かめる。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-EVIDENCE_PLACEHOLDER
+closeout の run が、統合の HEAD（commit `integrate wu/guard-race (phase align)`）に記録の commit
+（`goal-loop pilot-stub-align closeout: 記録を完成させる` と、この証拠を書いた commit）を足した HEAD で実行した。この WU の差分は
+この記録だけ。
+- `bash scripts/dev/test-affected.sh` → exit 0（170 秒。`$CELERIS_WU_BASE` からの差分は docs だけなので「試験対象の変更なし」。
+  repo health は base を `git merge-base HEAD main` にして verdict=pass〈new=0 worsened=0〉、scripts/dev の単体試験 126 tests OK、
+  repo_health_gate: all checks passed）。crates/ の変更（db_guard）を含む nextest は段 align の 2 回目の統合で流れた（index 3:
+  9031 passed・36 skipped、index 10: db_guard 25 passed）。
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）
+- `sh scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (492 files)`）
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → この記録の 1 file だけ
 
 ## 未解決
 - 本番の daemon は guard-race の修正の前の release のまま。人が昇格する（節「本番への反映」）まで、worker の run と check の spawn は

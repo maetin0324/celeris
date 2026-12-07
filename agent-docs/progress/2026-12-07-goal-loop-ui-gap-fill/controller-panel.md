@@ -66,11 +66,11 @@ updated: 2026-12-07
   （3 failed | 10 passed）。戻した後は全部通る。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- `vitest run features/projects`（web/、node_modules/.bin を PATH に足して直に実行）→ 9 file・50 passed
+- `corepack pnpm@12.6.0 -C web exec vitest run features/projects/` → 9 file・50 passed
 - `tsc -b`（web/）→ exit 0
 - `biome check`（変えた 5 file）→ 0 error
 - `corepack pnpm@12.6.0 exec playwright test e2e/parity/projects.spec.ts e2e/parity/project-controller.spec.ts`（web/）→ 10 passed
-- `sh "$CELERIS_WU_SCOPE_PATHS"` → `web/` の 5 file と本記録だけ（`crates/` なし）
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → `web/features/projects/` の 4 file・`web/e2e/parity/projects.spec.ts`・本記録の 6 path だけ（`crates/` なし）
 - `cargo fmt --all -- --check`・`cargo clippy --workspace -- -D warnings`・`bash scripts/dev/test-affected.sh` は下の「repo の検査」。
 
 ## repo の検査（提出時の HEAD で実行）
@@ -79,15 +79,17 @@ updated: 2026-12-07
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
 
-## 範囲の検査の不合格（attempt 1 の後）と計画の問題の申告
-- 計画の範囲の検査（check の 3 番目）が `out of scope: web/e2e/parity/projects.spec.ts` で exit 1 になった。
+## 範囲の検査の不合格と replan（計画 v2）
+- 計画 v1 の範囲の検査（check の 3 番目）が `out of scope: web/e2e/parity/projects.spec.ts` で exit 1 になった。
 - 原因: base の `web/e2e/parity/projects.spec.ts` は `tree-task-pending` の href を文字列 `"/inbox"` と完全一致で確かめている。
-  この WU の受け入れ条件 2（判断待ちの link が `/inbox?project=<id>` へ移る）を満たすと、この期待は必ず外れる。範囲の正規表現は
-  `web/features/projects/…`・`web/api/queries/`・`agent-docs/progress/` だけを許し、この spec を許さない。
+  この WU の受け入れ条件（判断待ちの link が `/inbox?project=<id>` へ移る）を満たすと、この期待は必ず外れる。v1 の範囲の正規表現は
+  `web/features/projects/…`・`web/api/queries/`・`agent-docs/progress/` だけを許し、この spec を許さなかった。
 - spec を base に戻せば範囲の検査は通るが、release gate の e2e の全体で `parity/projects.spec.ts` が落ちる。壊れた試験を残すことに
-  なるので戻さず、run の結果で計画の問題（plan_issue）を申告した。直し方の案: この WU（と統合の integrate-ui に範囲の検査が
-  あればそれ）の正規表現に `web/e2e/parity/projects\.spec\.ts` を足す。
-- 範囲の検査以外の check（tsc -b と vitest、grep、repo-health）は前回の run の後の check で通っている。
+  なるので戻さず、run の結果で計画の問題（plan_issue）を申告した。
+- planner が計画 v2 を作り、`web/e2e/parity/projects.spec.ts` をこの WU の範囲に入れ、同じ WU でその spec を playwright で走らせる
+  形にした（段 e2e の対象の spec にも parity/projects が入った）。spec の期待は `/inbox?project=P1` で、試験は弱めていない
+  （案件の id まで完全一致で確かめる）。
+- 計画 v2 の下の run（この節を書いた run）で、tsc -b・vitest・対象の e2e・範囲・repo の検査を提出時の HEAD でやり直した（上の「証拠」と「repo の検査」）。
 
 ## 未解決
 - 行 7 (b)（受信箱の種類に controller の問いと許可の提案を足すか）はこの WU の範囲外（計画どおり提案に残る）。

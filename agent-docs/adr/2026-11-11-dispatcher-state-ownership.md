@@ -524,3 +524,10 @@ D1 の表の `ProbePorts` の 3 行の field 列は、change-map の名 `now_uni
 - D1 の表の `TestHooks` の行と field の表の `test_disable_stale_priority`・`test_disable_write_set_gate`・`test_skip_pre_review_sync`・
   `test_sync_conflict_as_review_fail` の行、上の付記「own-hooks の実装」の `EffectAblation` の記述は当時の記録で、現行の実装ではない。
   D6 の規則（試験用の切替は `TestHooks` の 1 field に置く）は変えない。
+
+## 付記 2026-12-07: `TestHooks` の置き場の移動（feature `test-clock`）
+
+- `TestHooks` を `dispatcher/tests/hooks.rs` から `dispatcher/test_hooks.rs` へ移し、`#[cfg(any(test, feature = "test-clock"))]` で
+  compile する（ADR 2026-12-07-goal-loop-human-ops-e2e-harness D1）。`Dispatcher` の試験用の field は `test_hooks` の 1 個のまま（D6）。
+- feature `test-clock` で有効になる field は壁時計の `now` だけで、他の field は `#[cfg(test)]` のまま。壁時計の読み手は
+  `dispatcher/clock.rs` の `wall_clock()` に 1 本化した（CoS chat の run の時計も同じ関数を使う）。

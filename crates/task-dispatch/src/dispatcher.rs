@@ -109,6 +109,12 @@ mod clock;
 mod cluster_job_wait;
 mod credential_gate;
 mod lane_assist;
+/// ADR 2026-12-07-goal-loop-human-ops-e2e-harness D2: feature `test-clock` の下だけの、crate の外の E2E への口。
+#[cfg(feature = "test-clock")]
+mod test_clock;
+/// ADR 2026-11-11 dispatcher-state-ownership D6: `Dispatcher` の唯一の試験用の field の型（feature `test-clock` では壁時計だけ）。
+#[cfg(any(test, feature = "test-clock"))]
+mod test_hooks;
 mod tick_steps;
 pub use crate::cluster_runtime::{ClusterJobPollRequest, ClusterJobPoller, ssh_cluster_job_poller};
 pub use cluster_job_wait::{ClusterJobNotice, ClusterJobNoticeOutcome};
@@ -1002,8 +1008,8 @@ pub struct Dispatcher {
     /// ADR 2026-11-11 dispatcher-state-ownership D1: disk・scratch・build cache・repo target の掃除と、中止された
     /// task の作業場所の片付けの状態の owner（`crate::host_maintenance`。入口は `housekeeping.rs`・`maintenance.rs`）。
     maint: Maintenance,
-    #[cfg(test)]
-    test_hooks: tests::hooks::TestHooks,
+    #[cfg(any(test, feature = "test-clock"))]
+    test_hooks: test_hooks::TestHooks,
     /// ADR 2026-11-11 dispatcher-state-ownership D1: 実行中の run の表（run の集合の正本）・review run の表・
     /// infra backoff・lease の照合の状態の owner（`crate::run_supervisor`。入口は `leases.rs`・`ownerless_runs.rs`）。
     pub(crate) supervisor: RunSupervisor<ReviewSubject>,
@@ -1093,7 +1099,7 @@ impl Dispatcher {
             store,
             config,
             maint: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-clock"))]
             test_hooks: Default::default(),
             supervisor: RunSupervisor::new(),
             coord: ExecutionCoordination::new(max_concurrency),

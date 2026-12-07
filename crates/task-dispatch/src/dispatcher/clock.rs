@@ -1,14 +1,26 @@
 //! dispatcher の時計（試験は `test_hooks.now` / `test_hooks.policy_clock` で差し替える）。
+//!
+//! 壁時計の差し替え（`test_hooks.now`）は `cfg(test)` と feature `test-clock`（crate の外の E2E。
+//! ADR 2026-12-07-goal-loop-human-ops-e2e-harness D1）で有効。単調時計の差し替えは `cfg(test)` だけ。
 
 use super::*;
 
 impl Dispatcher {
     pub(super) fn now_utc(&self) -> OffsetDateTime {
-        #[cfg(test)]
-        if let Some(clock) = &self.test_hooks.now {
-            return *clock.lock().expect("test clock mutex");
+        (self.wall_clock())()
+    }
+
+    /// `now_utc` と同じ壁時計を、`Dispatcher` を借りない形で返す（CoS chat の run の `ChatClock` に渡す）。
+    pub(super) fn wall_clock(&self) -> impl Fn() -> OffsetDateTime + Send + Sync + 'static {
+        #[cfg(any(test, feature = "test-clock"))]
+        let test_clock = self.test_hooks.now.clone();
+        move || {
+            #[cfg(any(test, feature = "test-clock"))]
+            if let Some(clock) = &test_clock {
+                return *clock.lock().unwrap_or_else(|e| e.into_inner());
+            }
+            OffsetDateTime::now_utc()
         }
-        OffsetDateTime::now_utc()
     }
 
     pub(super) fn monotonic_now(&self) -> Instant {

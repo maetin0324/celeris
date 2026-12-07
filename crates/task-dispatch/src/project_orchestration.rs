@@ -179,8 +179,9 @@ impl<L> ProjectOrchestration<L> {
         self.stagnation.generation += 1;
     }
 
-    /// 試験: 次の判定の時期を決める時刻を置く（遠い未来にして tick の判定を止める）。
-    #[cfg(test)]
+    /// 試験: 次の判定の時期を決める時刻を置く（遠い未来にして tick の判定を止める）。feature `test-clock` では
+    /// `Dispatcher::set_stagnation_checked_at_for_test`（crate の外の E2E）が呼ぶ。
+    #[cfg(any(test, feature = "test-clock"))]
     pub(crate) fn set_stagnation_checked_at_for_test(&mut self, at: OffsetDateTime) {
         self.stagnation.checked_at = Some(at);
     }

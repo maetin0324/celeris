@@ -70,7 +70,7 @@ fn structure_guard_dispatcher_has_one_test_field() {
     let count = cfg_test_attributes(src, "Dispatcher");
     assert!(
         count <= 1,
-        "Dispatcher has {count} #[cfg(test)] fields; put test switches in tests::hooks::TestHooks \
+        "Dispatcher has {count} #[cfg(test)] fields; put test switches in test_hooks::TestHooks \
          (ADR 2026-11-11 dispatcher-state-ownership D6)"
     );
 }

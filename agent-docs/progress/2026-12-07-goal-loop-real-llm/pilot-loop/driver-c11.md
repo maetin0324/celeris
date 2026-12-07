@@ -42,6 +42,8 @@ updated: 2026-12-07
 - `grep -rn "segment\|group commit" tests/fixtures/long-horizon/public/C11 scripts/dev/long-horizon-pilot/stub_harness.py`: 該当なし（B の手は public と stub に出ない）。
 - `sh "$CELERIS_WU_SCOPE_PATHS"`: driver.py・stub_harness.py・test-real-llm-entry.sh とこの進捗 file だけ。
 - `cargo fmt --all -- --check`: exit 0（Rust の変更なし）。
+- `bash scripts/dev/test-affected.sh`: exit 0（script の試験 16 件 OK、test-git-seed・test-stub-reviewer OK）。
+- `cargo clippy --workspace -- -D warnings`: exit 0。
 
 ## 未解決（人の決定待ち）
 ### c11-strategy-v1-setup（受け入れ条件 0）

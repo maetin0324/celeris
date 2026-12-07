@@ -135,7 +135,17 @@ missing or invalid in review.json` で review_fail ×3 → failed、phase waitin
 stages-drain が流す。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-seed-health の提出時の HEAD で実行（closeout が統合後の HEAD で実行し直す）。
+d6-driver の提出時の HEAD（commit `goal-loop pilot-stub-align d6-driver: driver と stub harness を D6 の契約に合わせる`）で実行
+（closeout が統合後の HEAD で実行し直す）。
+- `bash scripts/dev/test-affected.sh` → exit 0（check-no-pattern-kill、long-horizon-pilot の単体試験 9 本〈24・33・21・11・15・21・20・26・16 tests、全部 OK〉、
+  scripts/dev の単体試験 126 tests OK、`test-git-seed: OK`、`test-stub-reviewer: OK`、check-health は verdict=pass〈new=0 worsened=0〉、
+  repo_health_gate: all checks passed。crate の変更が無いので nextest は走らない）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/progress-index.sh --check` → exit 0
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は「変更」節の d6-driver の 5 file とこの記録だけ（crates/・tests/fixtures/ は 0 件）
+
+seed-health の提出時の HEAD で実行した分:
 - `bash scripts/dev/test-affected.sh` → exit 0（long-horizon-pilot の単体試験 308 件 OK、test-git-seed: OK、
   test-stub-reviewer: OK、check-health は verdict=pass、repo_health_gate: all checks passed）
 - `cargo clippy --workspace -- -D warnings` → exit 0

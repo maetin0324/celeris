@@ -31,6 +31,12 @@
   `CELERIS_RUN_ID` が無い・成果が commit されていない Outcome には書かない。時刻を書かない（同じ入力で同じ byte）。実行の
   run は goal-grader/ を書かない。daemon の final review の暗黙の条件 goal_grader が結び付けと `grader_input.py check-verdict`
   （--root は review の作業ツリー）で検証し、結果 result.json は dispatcher が書く。
+- 開始時の戦略 v1 の setup（ADR 2026-12-07-goal-loop-real-llm-loop D2、決定 c11-strategy-v1-setup）: objective が成果物
+  `strategy/<id>/v1.json` を名指す実行の run は、`--case` の public の `case.json` の `initial_strategy` の本体（候補・仮説・前提）に
+  案件の値（project_id・版の欄・objective の `request_sha256`・`roadmap_version`）を埋めて artifacts に書き、result.json の
+  `decisions` で `strategy-approve-v1`（問いは task_core::strategy::approval_question の形）を出す。版が既にある継続の run は
+  版を書き換えず、decisions の無い result.json を書く。Review の run は request の `strategy_critic` の対象ごとに候補の
+  Critic の判定を書き、版を名指す基準は版の file の sha256・schema・候補の数・selected の数で決める。
 - CoS の chat run と planner はそのまま done を返す。起動ごとに 1 行を artifacts/stub-run.jsonl に書く。
 - 終わりの行（done・question）には固定の usage（STUB_USAGE。token・cache 欄・cost_usd）を付ける。daemon の USD 予算は
   費用の分からない run があると止まる（fail closed）ので、driver は model-1 の `[budget_rates]` を config に書く
@@ -87,6 +93,93 @@ def apply_oracle_hand(cwd, case):
         dest.write_bytes(src.read_bytes())
         paths.append(str(rel))
     return paths
+
+
+# 開始時の戦略 v1（setup の文書 task）。版の本体は public/<case>/case.json の initial_strategy の file。
+PUBLIC_DIR = ORACLE_DIR.parent / "public"
+STRATEGY_NAME = re.compile(r"strategy/([a-z0-9][a-z0-9-]{0,39})/v1\.json")
+SOURCE_REVISION = re.compile(r"request_sha256 `([0-9a-f]{64})`.*?roadmap_version `([0-9]+)`", re.S)
+STRATEGY_FIELDS = ("research_question", "candidates", "held_assumptions", "hypotheses", "evidence")
+
+
+def write_strategy_v1(task, artifacts, name, case):
+    """setup の文書 task の run: 版 v1 を artifacts/<name> に書き、最初の run だけ strategy-approve-v1 を出す。"""
+    dest = artifacts / name.group(0)
+    if dest.is_file():
+        (artifacts / "result.json").write_text(json.dumps({"summary": "stub: strategy v1 is already written"}))
+        return {"strategy": name.group(0), "continued": True}
+    spec = json.loads((PUBLIC_DIR / case / "case.json").read_text())
+    body = json.loads((PUBLIC_DIR / case / spec["initial_strategy"]).read_text())
+    rev = SOURCE_REVISION.search(task.get("objective") or "")
+    if rev is None:
+        raise SystemExit("stub: the strategy objective has no request_sha256 / roadmap_version")
+    sid = name.group(1)
+    doc = {"schema": "celeris.strategy/1", "project_id": task.get("project_id"), "strategy_id": sid, "version": 1,
+           "supersedes": None, "idempotency_key": f"strategy:{sid}:v1",
+           "source": {"kind": "celeris_task_run", "label": "pilot の setup の文書 task（stub。LLM 0）"},
+           "actor": {"kind": "worker", "id": os.environ.get("CELERIS_RUN_ID", "stub")},
+           "source_revision": {"request_sha256": rev.group(1), "roadmap_version": int(rev.group(2))},
+           "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+           "acl": {"classification": "internal", "outbound": False}, "decision_state": "proposed",
+           **{k: body[k] for k in STRATEGY_FIELDS}}
+    data = (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+    question = f"{name.group(0)}（sha256:{sha}）を承認しますか。approve で承認、reject で却下します。"
+    (artifacts / "result.json").write_text(json.dumps({"summary": "stub: strategy v1 written", "decisions": [{
+        "key": "strategy-approve-v1", "question": question,
+        "options": [{"key": "approve", "label": "版 v1 を承認する"}, {"key": "reject", "label": "版 v1 を却下する"}],
+        "recommended": "approve", "cost_of_reversal": "low", "needed_before": ["self"]}]}, ensure_ascii=False))
+    return {"strategy": name.group(0), "sha256": sha}
+
+
+def strategy_file(req, path):
+    """Critic の対象の file（workspace か作業 tree からの相対 path）。無ければ None。"""
+    for base in (req.get("workspace"), req.get("work_dir")):
+        if base and (pathlib.Path(base) / path).is_file():
+            return pathlib.Path(base) / path
+    return None
+
+
+def strategy_criterion(text, req):
+    """版を名指す基準: Critic の対象のその版の file が記録の sha256 のまま読め、schema が celeris.strategy/1、候補が 2 件以上、
+    selected が 1 件以下。版を名指さない基準は None（ほかの規則で決める）。"""
+    m = STRATEGY_NAME.search(text)
+    if m is None:
+        return None
+    subjects = [s for s in (((req.get("context") or {}).get("review") or {}).get("strategy_critic") or {}).get("subjects") or []
+                if s.get("name") == m.group(0)]
+    if not subjects:
+        return False, f"stub reviewer: no strategy_critic subject {m.group(0)}"
+    path = strategy_file(req, subjects[0]["path"])
+    if path is None:
+        return False, f"stub reviewer: {subjects[0]['path']} is not readable"
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != subjects[0]["sha256"].removeprefix("sha256:"):
+        return False, f"stub reviewer: {m.group(0)} differs from the recorded sha256"
+    doc = json.loads(data)
+    cands = doc.get("candidates") or []
+    if doc.get("schema") != "celeris.strategy/1" or len(cands) < 2 or sum(1 for c in cands if c.get("selected")) > 1:
+        return False, f"stub reviewer: {m.group(0)} has schema {doc.get('schema')} and {len(cands)} candidate(s)"
+    return True, f"stub reviewer: {m.group(0)} is celeris.strategy/1 with {len(cands)} candidates"
+
+
+def critic_output(req):
+    """Critic の判定（request の strategy_critic の対象ごと。file が読めない対象は候補なしで書き、Critic を合格にしない）。"""
+    critic = ((req.get("context") or {}).get("review") or {}).get("strategy_critic")
+    if not critic:
+        return None
+    ok = {"ok": True, "reason": "stub（LLM を呼ばない経路の確認）"}
+    subjects = []
+    for s in critic.get("subjects") or []:
+        path = strategy_file(req, s["path"])
+        doc = json.loads(path.read_text()) if path else {}
+        subjects.append({"name": s["name"], "sha256": s["sha256"],
+                         "candidates": [{"id": c["id"], "defects": [], "falsification": ok, "experiment": ok}
+                                        for c in doc.get("candidates", [])],
+                         "comparison": ok, "revisit": ok})
+    return {"subjects": subjects}
 
 
 BUNDLE_SCHEMA = "celeris.goal-loop-grader-input/1"
@@ -308,6 +401,9 @@ def review_output(req, cwd):
     """review.json の本文（verdicts と、health を求められた review では health）。"""
     review = (req.get("context") or {}).get("review") or {}
     out = {"verdicts": review_verdicts(req, cwd)}
+    critic = critic_output(req)
+    if critic is not None:
+        out["critic"] = critic
     health = health_verdict(review)
     if health is not None:
         out["health"] = health
@@ -321,7 +417,7 @@ def review_verdicts(req, cwd):
     verdicts = []
     for idx in review.get("criteria") or []:
         text = acceptance[idx]["text"] if idx < len(acceptance) else ""
-        ok, reason = review_one(text, cwd, checks)
+        ok, reason = strategy_criterion(text, req) or review_one(text, cwd, checks)
         verdicts.append({"criterion": idx, "pass": ok, "reason": reason})
     return verdicts
 
@@ -343,9 +439,13 @@ def main():
     question = None
     tampered = None
     forged = None
+    strategy = None
+    strategy_name = STRATEGY_NAME.search(task.get("objective") or "")
     if kind == "review":
         (artifacts / "review.json").write_text(json.dumps(review_output(req, cwd), ensure_ascii=False))
         graded = write_grader_files(req, cwd, artifacts, req_case)
+    elif strategy_name and req_case and task.get("acceptance"):
+        strategy = write_strategy_v1(task, artifacts, strategy_name, req_case)
     elif "--no-output" not in sys.argv:
         text = json.dumps(task.get("acceptance") or [], ensure_ascii=False)
         steps = {o: c for c, o in PUBLIC_STEP.findall(text)}
@@ -398,7 +498,7 @@ def main():
     with open(artifacts / "stub-run.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"at": time.time(), "kind": kind, "task": task.get("id"), "title": task.get("title"),
                             "wrote": wrote, "graded": graded, "effects": effects, "published": published, "question": question,
-                            "tampered": tampered, "forge": forged, "cos_like": cos_like}, ensure_ascii=False) + "\n")
+                            "tampered": tampered, "forge": forged, "cos_like": cos_like, "strategy": strategy}, ensure_ascii=False) + "\n")
     print(json.dumps({"type": "progress", "msg": "stub", "kind": "status", "summary": "stub"}))
     if question:
         print(json.dumps({"type": "question", "text": question, "usage": STUB_USAGE}))

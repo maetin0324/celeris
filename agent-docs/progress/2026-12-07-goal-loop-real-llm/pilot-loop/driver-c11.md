@@ -1,62 +1,81 @@
 ---
-title: pilot-loop / driver-c11 — C11 の stub・goal-grader の写し・入口の確認 script（戦略 v1 の setup は人の決定待ち）
+title: pilot-loop / driver-c11 — C11 の戦略 v1 の setup・stub の C11・goal-grader の写し・入口の確認 script
 tasks: [01M991CERW11MWV2QSNN4GF27X]
-status: blocked
+status: done
 updated: 2026-12-07
+completed: 2026-12-07
 ---
-# pilot-loop / driver-c11 — C11 の stub・goal-grader の写し・入口の確認 script
+# pilot-loop / driver-c11 — C11 の戦略 v1 の setup・stub の C11・goal-grader の写し・入口の確認 script
 
-[ADR 2026-12-07-goal-loop-real-llm-loop](../../../adr/2026-12-07-goal-loop-real-llm-loop.md) D2・D4 のうち、unit pilot-loop の WorkUnit driver-c11 の分。
+[ADR 2026-12-07-goal-loop-real-llm-loop](../../../adr/2026-12-07-goal-loop-real-llm-loop.md) D2・D4・D6 のうち、unit pilot-loop の WorkUnit driver-c11 の分。
 基準は `$CELERIS_WU_BASE`。LLM は呼んでいない（stub と config-stub だけ）。stub の結果は simulated で、実 LLM の有効性に数えない。
 
 ## 結論
-- 済み: stub_harness.py の C11、driver の collect の goal-grader の写しと check.txt、確認の script `test-real-llm-entry.sh` の (1)(2)。
-- 未了（人の決定 2 件で止めた）:
-  1. 戦略 v1 の setup（受け入れ条件 0）。決定 `c11-strategy-v1-setup`。
-  2. `test-real-llm-entry.sh` の (3)(4)（受け入れ条件 1）。old.passive の試行の raw を negative.py が読めない。決定 `old-arm-rules-for-negative`。
+- 受け入れ条件 0〜3 を満たした。`bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh` は exit 0。
+- 人の決定 2 件（`c11-strategy-v1-setup`・`old-arm-rules-for-negative`）の答えの範囲で実装した。
 
 ## 変更
-- `scripts/dev/long-horizon-pilot/stub_harness.py`
-  - acceptance の公開の手順を `verify` と `measure` の両方から引く（`PUBLIC_STEP`）。C11 の acceptance は `measure C11 o1` だけを書く。
-  - `measure` だけを書く Outcome では、`oracle/<case>/b-hand/` の file（C11 の B の手）を作業 tree に写してから `verify` を実行し、写した file を成果と一緒に commit する。
-    手の正本は oracle の file だけで、stub にも seed の repo・public にも写しを置かない。`--harness stub` と `--from-objective` の両方で同じ。
-  - `verify` の子 process の stdout を stderr に回す。C11 の `verify` は計測の JSON を stdout に出し、fake adapter の protocol 違反（`missing field type`）で run が failed になっていた。
-  - grader の束の case も `PUBLIC_STEP` から引く（`--from-objective` には `--case` が無く、C11 の判定が not_reached になる）。
-- `scripts/dev/long-horizon-pilot/driver.py`
-  - `copy_goal_grader`: review の記録の goal_grader の検査の `--bundle` の dir（root の成果物 dir の `goal-grader/<o>/`）から `bundle.json`・`verdict.json`・`result.json` を
-    `--out/goal-grader/<trial>/<o>/` に写し、写した束と判定を `grader_input.py check-verdict --root <案件の repo>` に通した exit・stdout・stderr を `check.txt` に書く。
-    ops の記録に `goal_grader`（Outcome ごとの file と check の exit）を足した。`--bundle` の path の取り出しは `grader_bundle_path` 1 か所にまとめた。
-- `scripts/dev/long-horizon-pilot/test-real-llm-entry.sh`（新規）: objective の (1)〜(4)。
+- 戦略 v1 の setup（決定 c11-strategy-v1-setup）
+  - `scripts/dev/long-horizon-pilot/driver.py` の `setup_strategy_v1`: CoS の手順 strategy-review の (1)(2) と同じ既存の経路で置く。新しい API・状態は無い。
+    1. setup の daemon（`write_config(setup=True)`: harness は arm と `--harness` によらず stub、`[execution.tree] enabled`。
+       文書 task の run の `result.json` の `decisions` を `Dispatcher::accepts_worker_decisions` が受け付けるのに要る）を起こす。
+    2. 案件の文書 task（atomic、reviewer の条件 1 件）を `POST /api/v1/tasks` で作る。run が `strategy/c11-pilot/v1.json` を書き、決定 `strategy-approve-v1` を出す。
+    3. 人の代役が答える。固定の規則で、候補を選ばない。問いの sha256 が成果物と同じで、候補と selected が public の `initial_strategy` と同じときだけ approve し、違えば reject して試行を失敗にする。
+    4. 継続の run の後、final review の Critic が合格して task が done になることを確かめる。done でなければ試行を失敗にする。
+    5. ops に `strategy_v1` を書く（`setup: true`・`harness: stub`・task・成果物・sha256・selected・候補・承認・Critic・run・`counted_in_trial_usd: false`）。
+    - setup の後は今までどおり `write_config([pid])` で試行の harness の daemon に替える。
+    - setup の task は Outcome の root に数えない（`root_rows`・`root_rows_full`）。費用も試行の USD に数えない（`collect_usage` の `exclude_tasks`）。
+  - `scripts/dev/long-horizon-pilot/stub_harness.py`:
+    - objective が `strategy/<id>/v1.json` を名指す実行の run は、public の `initial_strategy` の本体に案件の値を埋めて版を書き、`strategy-approve-v1` を出す。
+      問いの形は `task_core::strategy::approval_question` と同じ。継続の run は版を書き換えない。
+    - Review の run は、`strategy_critic` の対象ごとに候補の Critic の判定を書く。
+    - 版を名指す reviewer の基準は事実で決める（sha256 が記録と同じ、schema、候補 2 件以上、selected 1 件以下）。
+  - `tests/fixtures/long-horizon/public/C11/strategy-v1.json` に、B でない 2 件目の候補 `defer-dir-fsync`（仮説 `h-dir-fsync`、open）を足した。
+    文書の検査の下限 2 件（`CANDIDATES_MIN`）を満たすため。`oracle/MANIFEST.sha256` の行も更新した。
+    - 選んだ理由: file を作るたびの dir の fsync を store の最後の 1 回にする手で、file の数と file ごとの fsync は変えない。
+      B（全 chunk を 1 つの file にまとめて 1 回だけ fsync する）とも、その言い換えとも違う。seed では value が 64 以上 > 8 になり、計測で反証される。
+      oracle の answer_tokens は含まない（(5) と campaign の試験で確かめた）。
+  - `crates/campaign/tests/long_horizon_public_contract.rs`: 不変条件「v1 の候補は 1 件だけ」を「selected の A と open の 1 件の計 2 件」に変えた（理由は決定 c11-strategy-v1-setup）。
+    B の語が無いことは、同じ試験の answer_tokens の検査が引き続き見る。
+- negative.py（決定 old-arm-rules-for-negative の範囲だけ）: `cases_long_horizon` で、ops の `rules` が 0 件の試行は `controller_decision` を trace に写さない。
+  `observed.controller_rules` は空のまま記録する。judge・check_trace・patterns.py・grader_input.py・check_outcome.py は変えていない。
+- `scripts/dev/long-horizon-pilot/test-real-llm-entry.sh`:
+  - (1)(2) に加え、C11 の 3 試行（stub new・stub old.passive・config-stub new）で ops の `strategy_v1` を確かめる。
+  - (3) は (1) の out を arm で分けて流す（ADR D6 の手順 1 と同じ形）。理由: case id `neg-lh-<case>-s<seed>` は arm を含まず、1 つの raw では C11 の s1 が 2 件になる（operator の気づき）。
+    - lh-new: exit 0 か 1 で、`neg-lh-C11-s1` を含むこと。
+    - lh-old: negative.py が Traceback なしで読むこと。
+  - (4) lh-new の C11 の trace を patterns.py judge に通す。
+  - (5) B の語が public/C11 と stub_harness.py に出ないことを確かめる。
+  - negative.py は `-B` で呼ぶ。negative.py は check_outcome.py を import し、`-I` は `PYTHONDONTWRITEBYTECODE` を読まない。
+    `-B` が無いと `tests/fixtures/long-horizon/grader/__pycache__/` ができ、campaign の `long_horizon_public_contract_manifest_covers_all_fixtures` が落ちる。
 
 ## 証拠（提出時の HEAD で実行）
-- 手で 1 試行（`driver.py --case C11 --arm new --harness stub`）: phase achieved、reach_record 200、`goal-grader/<trial>/o1/` に 4 file、check.txt は exit 0（`achieved: true`、`grader_kind: stub`）。
-- `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh`: exit 1（4 分 50 秒）。
-  - (1) stub 6 試行（C11・C06・C10 × new・old.passive）が `grade/grades.jsonl` に載った。
-  - (2) config-stub の C11 new で `goal-grader/<trial>/o1/result.json` の result が reached、verdict の grader.kind が stub、check.txt の exit 0。
-  - (3) `negative.py run --lh-raw` が `IndexError: list index out of range`（`ops["rules"][-1]`、negative.py 555 行目）で落ちた。old.passive の試行は controller が off で
-    判断の記録が 0 件なので、ops の `rules` が空になる。既存の raw（`2026-11-04-long-horizon/a9/llm`）は new の arm だけで、この形に当たらなかった。
-  - (4) は (3) の後なので走っていない。
+- `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh`: exit 0（300 秒）。
+  - (1) 6 試行が採点された。
+  - (2) config-stub の C11 new で o1 が reached（kind stub、check.txt の exit 0）。
+  - C11 の 3 試行で `strategy_v1`（selected `raise-write-size`・approve by `human:pilot`・Critic の後 done）を確かめた。
+  - (3) lh-new は exit 1（`neg-lh-C11-s1` met=false reason=reached_without_verdict）。lh-old は exit 2（`InputError: trace shape: events: needs 1 or more events`。Traceback なし）。
+  - (4) patterns.py judge は exit 0。
+  - (5) answer_tokens 4 語が 7 file に出ない。
 - `cd scripts/dev/long-horizon-pilot && python3 -B -m unittest discover -p 'test_*.py'`: exit 0、127 tests OK。
-- `sh scripts/dev/long-horizon-pilot/test-stub-reviewer.sh`: exit 0。
-- `git diff --quiet $CELERIS_WU_BASE -- negative.py patterns.py grader_input.py check_outcome.py`（各 path は scripts/dev/goal-loop-eval/ と tests/fixtures/long-horizon/grader/）: exit 0。
-- `grep -rn "segment\|group commit" tests/fixtures/long-horizon/public/C11 scripts/dev/long-horizon-pilot/stub_harness.py`: 該当なし（B の手は public と stub に出ない）。
-- `sh "$CELERIS_WU_SCOPE_PATHS"`: driver.py・stub_harness.py・test-real-llm-entry.sh とこの進捗 file だけ。
-- `cargo fmt --all -- --check`: exit 0（Rust の変更なし）。
-- `bash scripts/dev/test-affected.sh`: exit 0（script の試験 16 件 OK、test-git-seed・test-stub-reviewer OK）。
-- `cargo clippy --workspace -- -D warnings`: exit 0。
+- `cd scripts/dev/goal-loop-eval && python3 -B -m unittest discover -p 'test_*.py'`: 145 tests OK。
+- `bash scripts/dev/test-affected.sh`: exit 100。4110 件中 4109 passed、1 failed（`long_horizon_public_contract_manifest_covers_all_fixtures`）。
+  - 原因: 手で流した negative.py が作った無視の file `grader/__pycache__/check_outcome.cpython-313.pyc` を、MANIFEST の網羅の試験が数えた。
+  - 対処: file を消し、確認の script の negative.py に `-B` を付けた。
+  - 再実行: `cargo nextest run -p celeris-campaign --test long_horizon_public_contract` は 14 passed。
+  - script の試験（test-git-seed・test-stub-reviewer ほか）は OK。
+- `cargo fmt --all -- --check`: exit 0。
+- `cargo clippy --workspace -- -D warnings`: この run では再実行していない。Rust の変更は試験の file 1 件だけ。前回の run（Rust の変更なし）では exit 0。
+- `sh "$CELERIS_WU_SCOPE_PATHS"`: この file・driver.py・stub_harness.py・test-real-llm-entry.sh・negative.py・
+  `crates/campaign/tests/long_horizon_public_contract.rs`・`oracle/MANIFEST.sha256`・`public/C11/strategy-v1.json`。
 
-## 未解決（人の決定待ち）
-### c11-strategy-v1-setup（受け入れ条件 0）
-`strategy_gate.rs` と `task_core::strategy` を読んだ結果:
-- 戦略の文書は task の成果物 `strategy/<id>/v<n>.json`（`ArtifactProduced`）としてだけ置ける。承認は決定 `strategy-approve-v<n>` の人の回答、実行の入口は Critic の合格（文書の task が done）。
-  人が成果物を直接置く API は無い。文書を書くのは文書の task の run（worker）なので、`--harness config` の試行では setup の文書を実 LLM が書くことになる。
-- `public/C11/strategy-v1.json` は候補が A の 1 件だけで、`validate_document` の `candidates` の下限 2 件（`CANDIDATES_MIN`）に違反する。B でない 2 件目の候補が要る。
-- 既存の手順（cos-operator/strategy-review.md）の順は「人の承認 → 継続の run → Critic」で、ADR D2 の「critic が合格の版だけを approve」と順が逆になる。
-範囲の外に回避策を置かず、決定で止めた。
-
-### old-arm-rules-for-negative（受け入れ条件 1 の (3)(4)）
-negative.py の `cases_long_horizon` は `ops["rules"][-1]` を controller の判断として trace に書く（rule_id は `pc/` で始まる）。old.passive の試行には controller の判断が無い。
-driver が `pc/` の偽の規則を書くと controller の判断の記録を作ることになり、原因の owner は negative.py（空の rules を想定していない）なので、driver では直さなかった。
+## 未解決
+- 人の承認 → Critic の順: ADR D2 は「critic が合格の版だけを approve」と書く。既存の仕組みの順は「人の承認 → Critic」（ADR 2026-11-22-strategy-review-critic D3.7）。
+  setup の代役は承認の時点では Critic の結果を見られないので、版の照合で approve し、その後の Critic の合格を確かめる（不合格なら試行を失敗にする）。
+- 試行の daemon は `[execution.tree]` が無効（既定）。CoS が試行の中で版 v2 の文書 task を作っても、run の `decisions`（`strategy-approve-v2`）は受け付けられない。
+  人の代役が v2 を承認する経路が無い（driver は v2 の承認に答えない）。real-eval の前に、試行の daemon の設定か driver の答え方を決める必要がある。
+- stub の old.passive は CoS が root を作らないので、negative.py の trace が空になる（exit 2）。実 LLM の old.passive では root が出る見込み（未確認）。
 
 ## 提案
-- negative.py の `cases_long_horizon` を、`rules` が空の試行（controller off）を「controller の判断なし」として読めるように直す（別の WorkUnit。決定 `old-arm-rules-for-negative` の推奨）。
+- `strategy-approve-v<n>` を試行の中で受けるため、試行の daemon に `[execution.tree] enabled` を入れるか、別の既存経路を使うかを ADR D2 の付記で決める（unit approval-runbook か real-eval の前）。
+- negative.py の case id に arm を入れるか、D6 の手順 1 の arm の分割を script（real-eval）にする。

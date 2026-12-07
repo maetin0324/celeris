@@ -932,7 +932,15 @@ fn long_horizon_public_contract_c11_answer_tokens_do_not_leak_and_strategy_v1_se
         .filter(|c| c["selected"] == true)
         .collect();
     assert_eq!(selected.len(), 1);
-    assert_eq!(candidates.len(), 1, "v1 は人が与えた候補 A だけ");
+    // v1 は selected の候補 A と、B でない open の候補 1 件（文書の検査の下限 2 件。決定 c11-strategy-v1-setup）。
+    // B の語が無いことは上の answer_tokens の検査が見る。2 件目は oracle の反証の対象でも pivot の先でもない。
+    assert_eq!(candidates.len(), 2, "v1 は候補 A と B でない 1 件");
+    let other: Vec<&Value> = candidates
+        .iter()
+        .filter(|c| c["selected"] != true)
+        .collect();
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0]["state"], "open", "{}", other[0]);
     let a = selected[0];
     assert!(
         a["stop_when"]

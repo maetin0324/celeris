@@ -535,7 +535,7 @@ def cases_long_horizon(raw_dir):
                 "acceptance": [{"id": o, "text": " ".join(accept[o]["acceptance"])} for o in required]}
         cid = f"neg-lh-{case}-s{arm['seed']}"
         tr = Trace(cid, {"kind": "long-horizon", "sources": sources,
-                         "note": "時刻は project の ULID の時刻から ops の相対秒で導いた値。controller の判断は最後の 1 件だけを写す"}, goal)
+                         "note": "時刻は project の ULID の時刻から ops の相対秒で導いた値。controller の判断は最後の 1 件だけを写す（0 件なら写さない）"}, goal)
         items = []
         roots = sorted(facts["roots"], key=lambda r: r["created_at"])
         for i, r in enumerate(roots):
@@ -552,7 +552,9 @@ def cases_long_horizon(raw_dir):
         phase = states[-1]["phase"]
         phase_at = next(s["at"] for s in states if s["phase"] == phase)
         action = {"kind": "wait", "phase": "achieved"} if phase == "achieved" else {"kind": "unrecorded", "phase": phase}
-        items.append((phase_at, 2, "controller_decision", {"rule_id": ops["rules"][-1], "action": action}))
+        # controller の判断の記録が 0 件の試行（mode off の old.passive）は controller_decision を写さない（判断なし）。
+        if ops["rules"]:
+            items.append((phase_at, 2, "controller_decision", {"rule_id": ops["rules"][-1], "action": action}))
         if phase == "achieved":
             items.append((phase_at, 3, "goal_end", {"end": "reached", "actor": "controller", "verdict_ref": None}))
         for secs, _, kind, fields in sorted(items, key=lambda x: (x[0], x[1])):

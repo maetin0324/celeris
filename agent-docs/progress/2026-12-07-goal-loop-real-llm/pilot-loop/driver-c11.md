@@ -64,12 +64,16 @@ updated: 2026-12-07
   - 再実行: `cargo nextest run -p celeris-campaign --test long_horizon_public_contract` は 14 passed。
   - script の試験（test-git-seed・test-stub-reviewer ほか）は OK。
 - `cargo fmt --all -- --check`: exit 0。
-- `cargo clippy --workspace -- -D warnings`: この run では再実行していない。Rust の変更は試験の file 1 件だけ。前回の run（Rust の変更なし）では exit 0。
+- `cargo clippy --workspace -- -D warnings`: exit 0（run 3 で提出時の HEAD に対して実行）。
 - `sh "$CELERIS_WU_SCOPE_PATHS"`: この file・driver.py・stub_harness.py・test-real-llm-entry.sh・negative.py・
   `crates/campaign/tests/long_horizon_public_contract.rs`・`oracle/MANIFEST.sha256`・`public/C11/strategy-v1.json`。
 
 ## 未解決
-- 計画の check 2 件が決定の前の形のままで、決定どおりの成果では通らない（run 2 で計画の問題として申告した。replan 待ち）。
+- 計画の check 2 件が決定の前の形のままで、決定どおりの成果では通らない（replan 待ち）。
+  - run 2 は `result.json` に `summary` と `yield.plan_issue` を両方書いた。worker は `summary` を `yield` より先に読む（`crates/task-worker/src/result_report.rs` の `interpret_result_text`）ので、
+    run は done として扱われ、check が走って WU は retry（2/2）になった。plan_issue は計画に届いていない。
+  - run 3 は成果を変えず、`result.json` に `yield`（`plan_issue` を含む）だけを書いた。WU は `blocked(plan_issue)` になり replan を待つ見込み。
+  - run 3 の時点（提出時の HEAD）で、直した形の check 2 件は exit 0、元の形は exit 1 のまま（下の 2 項）。
   - check `git diff --quiet "$(git merge-base HEAD main)" -- tests/fixtures/long-horizon/grader/ scripts/dev/goal-loop-eval/negative.py scripts/dev/goal-loop-eval/patterns.py scripts/dev/goal-loop-eval/grader_input.py` は exit 1。
     人の決定 `old-arm-rules-for-negative`（fix-negative）が negative.py の変更を求め、この check から negative.py を外すと書いている。
     negative.py を外した形（grader/・patterns.py・grader_input.py）は exit 0。

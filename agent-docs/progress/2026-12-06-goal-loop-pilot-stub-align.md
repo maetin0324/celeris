@@ -240,6 +240,16 @@ bind の前にこの一時 file が消えると bind が ENOENT を返し、`Pla
   （log file なし）が新しく出ないこと。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+guard-race の HEAD（commit `goal-loop pilot-stub-align guard-race: 試験の書式を cargo fmt に合わせる`。この後の commit は
+この記録の文面だけ）で実行:
+- `bash scripts/dev/test-affected.sh` → exit 0（crates: celeris celeris-campaign celerisctl llm-proxy task-api task-dispatch task-worker、
+  nextest 6478 tests run: 6478 passed・33 skipped、doc test ok、check-health は verdict=pass〈new=0 worsened=0〉、
+  repo_health_gate: all checks passed）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0（初回は新しい試験の 1 行で exit 1。`cargo fmt --all` で直して commit した）
+- `sh scripts/dev/progress-index.sh --check` → exit 0
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は db_guard.rs・db_guard_tests.rs・ADR-0095・この記録の 4 file だけ
+
 d6-driver の提出時の HEAD（commit `goal-loop pilot-stub-align d6-driver: driver と stub harness を D6 の契約に合わせる`）で実行
 （closeout が統合後の HEAD で実行し直す）。
 - `bash scripts/dev/test-affected.sh` → exit 0（check-no-pattern-kill、long-horizon-pilot の単体試験 9 本〈24・33・21・11・15・21・20・26・16 tests、全部 OK〉、

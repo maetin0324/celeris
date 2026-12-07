@@ -103,7 +103,7 @@ celeris ◀─stdout── {"type":"progress", ...}\n
 | `context.interrupt` | string | –（省略可。Phase 53, ADR-0044 D2） | **直前の run を人のコメントで止めた**とき、そのコメントの本文。前置きのいちばん先に「**人からの割り込み**: …」として出る。割り込みの直後の run にだけ載る（その run が終わったら消える） |
 | `context.comments_enabled` | bool | –（省略可。既定 false。Phase 53, ADR-0044 D2） | この run は `comment` を書ける。true のときだけ前置きに「短い進捗や判断の記録はコメントに書け」が出る。**仕事の run は true、対話 run（Phase 28 の「返事だけをする」run）とレビュー run は false** |
 | `context.recent_work` | array | –（省略可。空なら省略。Phase 33, ADR-0033 D4 追記） | 対話 run にだけ、担当の直近の仕事（最大 10 件、更新の新しい順。案件を選んでいればその案件のものを先に。対話・まとめ・承認・レビューは除く）。`RecentWork`: `{task_id, title, project_title?, status, finished_at?, outcome?, artifacts: string[]}`。`outcome` は終端の要約（`done` なら summary の 1 行目、`failed` なら理由、`blocked` なら質問）で、ストアのタスクとイベントから決定的に組む（LLM は使わない） |
-| `context.review` | object | –（省略可） | Review run だけ。`ReviewRequest`: `{summary, evidence, criteria, decisions?, answers?, checks?, policy_violations?, health?, design?, diff_design?, strategy_critic?, parent_checkpoint?}`（§10.2） |
+| `context.review` | object | –（省略可） | Review run だけ。`ReviewRequest`: `{summary, evidence, criteria, decisions?, answers?, checks?, policy_violations?, health?, design?, diff_design?, strategy_critic?, parent_checkpoint?, goal_grader?}`（§10.2） |
 | `context.available_genres` | array | –（省略可。空なら省略。v3） | 分解・委譲できる run に渡す分野の一覧。`GenreContext`: `{id, description, capabilities?, input_artifacts?, output_artifacts?, roles?, harness?}` |
 | `context.subject_genre` | object | –（省略可） | レビュー対象の仕事の分野（`GenreContext`） |
 | `context.clusters` | array | –（省略可。空なら省略） | 使えるクラスタ。`{id, connected, work_dir?}` |
@@ -746,12 +746,13 @@ task.acceptance.len()`。受け入れ条件の無い Plan〈R6 で撤去した `
 `Check::Reviewer` 条件を判定する際、ディスパッチャは対象タスクとは別の run を起動する。
 `RunRequest.task` は永続化されない合成タスク（`kind = "review"`、`title = "Review: <対象 title>"`、
 `objective`/`acceptance`/`workspace`/`budget` は対象タスクと同じ）。`RunRequest.context.review` に
-`ReviewRequest{summary, evidence, criteria, decisions?, answers?, checks?, policy_violations?, health?, design?, diff_design?, strategy_critic?, parent_checkpoint?}` が入る（`criteria` は判定すべき `task.acceptance` の
+`ReviewRequest{summary, evidence, criteria, decisions?, answers?, checks?, policy_violations?, health?, design?, diff_design?, strategy_critic?, parent_checkpoint?, goal_grader?}` が入る（`criteria` は判定すべき `task.acceptance` の
 インデックス一覧、`summary`/`evidence` は対象 run の `done` の内容、`decisions` / `answers` は人の決定と回答、
 `checks` は daemon が走らせた決定的な検査の結果、`policy_violations` は検出した subagent・別 LLM の起動、
 `health` は final review にだけ渡す健全性の材料、`design` は採用前の設計 review の run にだけ渡す計画の材料、
 `diff_design` は final review にだけ渡す差分の設計の材料、`strategy_critic` は戦略の文書を作った task の final review にだけ渡す
-Critic の材料、`parent_checkpoint` は strategy root の checkpoint で起こす親の途中評価の run にだけ渡す入力。下の「親の途中評価」）。`context.inputs` には対象 run の
+Critic の材料、`parent_checkpoint` は strategy root の checkpoint で起こす親の途中評価の run にだけ渡す入力。下の「親の途中評価」、
+`goal_grader` は goal_grader の付く root の final review にだけ渡す独立 grader の入力。下の「独立 grader の判定」）。`context.inputs` には対象 run の
 `ArtifactProduced` が入る。run は対象タスクと同じ作業ディレクトリで実行される（成果物を直接読めるように
 するため。ワーカーには読み取り専用で振る舞うよう指示するが強制はしない。既知の制約）。
 
@@ -958,6 +959,32 @@ wire（`ReviewOutput.parent_evaluation`）は JSON の値のまま読むので�
 `parent-evaluation/<decision_id>.json`（`celeris.parent-evaluation-record/1`）に写すのは dispatcher（D3.4）。
 `parent_evaluation` は省略で読めるので、`parent_checkpoint` を渡さない review の `review.json` は従来のまま
 （試験 `parent_evaluation_absent_old_review_json_parses`）。
+
+#### 独立 grader の判定（ADR 2026-12-07-goal-loop-real-llm-loop D1）
+
+goal_grader（ADR 2026-12-06-goal-loop-controller-holder D2）の付く root（`GoalGrader::for_task` が `Some` で候補の Outcome が 1 件以上）の
+final review では、その review の reviewer run が独立 grader の run になる。reviewer は受け入れ条件の判定（`review.json` の `verdicts`）に加えて、
+候補の Outcome ごとに root の成果物 dir の `goal-grader/<outcome id>/` に束 `bundle.json`（`celeris.goal-loop-grader-input/1`）と
+判定 `verdict.json`（`celeris.goal-loop-grader-verdict/1`）を書く（形は ADR 2026-12-05-goal-loop-eval-harness D5）。束も判定も reviewer が組み、
+dispatcher は組まない。goal_grader の root でない review では `context.review.goal_grader` は `None` で省略され、`request.json` も reviewer の
+prompt も base と同じ（試験 `goal_grader_reviewer_section_absent_when_none`）。`PROTOCOL_VERSION` は上げない（欄を足すだけ）。
+
+入力 `context.review.goal_grader`（`GoalGraderReviewRequest`）は `{outcomes, implementers, instruction_sha256}`:
+
+- `outcomes[]`（`GoalGraderOutcomeInput`）: `{outcome_id, acceptance, dir}`。`acceptance` は Outcome の受け入れ条件の文の配列（Outcome の順）、
+  `dir` は書く先で root の成果物 dir からの相対 `goal-grader/<outcome id>/`。goal_grader は束の `goal.outcome_id` と受け入れ条件の文の集合を
+  これと比べる（`goal_mismatch`）。
+- `implementers[]`: 対象 task の worker の run の id。reviewer は束の `task` の出典の `implementers` に文字列を変えずに写す
+  （`check-verdict` の `grader_self` が実装の当事者の自己採点を拒む）。
+- `instruction_sha256`: reviewer prompt に出す固定の指示文（`task_worker::change_rules::review::GOAL_GRADER_INSTRUCTION`）の sha256
+  （`goal_grader_instruction_sha256()`）。raw の `summary.json` の `grader_instruction_sha256` に写す（D4）。
+
+reviewer prompt の節「Goal grader（独立 grader の判定を書く）」は、Outcome ごとの書く先・受け入れ条件の文・implementers と、固定の指示文を
+1 字も変えずに出す。固定の指示文は束と判定の schema、出典の 5 種（`artifact`・`code`・`raw`・`decision`・`task`）、結び付けの規則
+（束の `bundle_id` = `review:<CELERIS_RUN_ID>:<outcome id>`。実 LLM の reviewer は `grader.kind` `real_llm`・`grader.run_id` = `CELERIS_RUN_ID`・
+`grader.model` = reviewer の model・`grader.actor` `reviewer:<run id>`。stub の reviewer は `grader.kind` `stub`・`run_id` と `model` は null・`usd` 0）と、
+`usd` の扱い（real_llm の判定の `grader.usd` は `0` と書き、`note` に費用は reviewer run の `WorkerFinished.usage.cost_usd` と書く）を持つ。
+`CELERIS_RUN_ID` は reviewer run の env の run id（worker の run と同じ名前の env）。この束と判定は review の合否に入らず、`review.json` には書かない。
 
 ### 10.3 run 開始前のクリーンアップ
 

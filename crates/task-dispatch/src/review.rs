@@ -1329,6 +1329,7 @@ impl ReviewHumanContext {
             strategy_critic: self.critic,
             // ADR 2026-11-22-parent-checkpoint-evaluator D3.1: final review は親の途中評価の run ではないので常に `None`。
             parent_checkpoint: None,
+            goal_grader: None,
         }
     }
 }

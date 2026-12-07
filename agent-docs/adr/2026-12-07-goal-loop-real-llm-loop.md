@@ -259,3 +259,31 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
 - 本番: `goal_grader_script` を書かない本番では goal_grader が付かないので、reviewer run の省略の扱い・env は変わらない。
 - 試験: controller-holder D7 の E2E は stub reviewer が判定を書く形に変わる（D1 の撤去）。
 - 文書: `scripts/dev/goal-loop-eval/README.md` の goal_grader の説明と `docs/architecture-map.md` の goal_grader の行は unit grader-run が直す。
+
+## 付記 2026-12-07（unit grader-run の binding: 分岐の置き場と実装の細目）
+
+- 分岐の置き場: D1 は「分岐はこの 1 つだけで、置き場は `review_spawn.rs` の `goal_grader_for` の結果を見る所」とした。実装では判定を
+  1 つの関数 `review::fresh_reviewer_run_required(critic_subjects, goal_grader)`（Critic の review と goal_grader の review は、reviewer の
+  条件の有無によらず毎回新しい reviewer run を起こし、合格を持ち越さない）にまとめ、それを読む所が次の 3 つになった。
+  1. `review::reviewer_run_required`（dispatcher の `spawn_review` が reviewer run を用意するか）。
+  2. `spawn_review` の `reviewer_reuse` の条件（持ち越さない）。
+  3. `review::review_task` が reviewer run を起こす条件（`!reviewer_criteria.is_empty() || critic.is_some() || goal_grader.is_some()`）。
+  理由: `spawn_review` が reviewer run を用意しても、`review_task` は reviewer の条件も Critic も無い review では run を起こさない。
+  1 か所だけでは条件 0 件の root で grader の run が起きない。Critic（ADR 2026-11-22-strategy-review-critic D3.1・D3.2）が同じ 3 か所に
+  同じ形で入っており、goal_grader はそこに並べた。新しい置き場・flag は作っていない。
+- `goal_grader_for` は reviewer の要否の判定より前に求める。引数の作業ツリー（`work_dir_for(&task)` の dir）も同じ所に移した
+  （同期の前後で path は変わらない）。
+- `GoalGrader::for_task` は候補の Outcome が 0 件なら `None` を返す（前は `Some` で行を作らなかった。grader の行の有無は変わらない）。
+  これで `goal_grader.is_some()` が「候補の Outcome 1 件以上」と同じ意味になり、上の 3 か所は `is_some()` だけを見る。
+- implementers は runs の索引の `role = worker` の行の run id（開始順）。reviewer・planner・wrap-up の run は入れない。
+- env `CELERIS_RUN_ID` は `with_run_tmpdir`（run 専用の `TMPDIR`）の後に `task_worker::configure_env` で重ねる。`with_run_tmpdir` は
+  設計 review の run（`health_review/design_gate.rs`）と共用なので引数を変えない。adapter が env を受けなければ警告して元の adapter で
+  走らせる（reviewer は run id を知らないので、書いた判定は `grader_run_mismatch` になり到達の根拠に数えない）。
+- 照合の順（`goal_grader::judge`）: 片方だけの file（`bundle_missing`・`verdict_missing`）→ reviewer run が無い（`no_reviewer_run`）→
+  `bundle_id` が `review:<reviewer run id>:<outcome id>` でない・real_llm の `grader.run_id` が違う（`grader_run_mismatch`）→ check-verdict。
+  `review_task` は provider の失敗（`ReviewerProviderFailure`）の review では reviewer run id を `None` にする。question や retryable でない
+  error で終わった reviewer run は結果のある run として id を渡す（その run が自分の id で書いた file は結び付く）。
+- 撤去の分担: 試験が判定を置く形のうち `crates/task-dispatch/src/review/goal_grader_tests.rs` はこの unit で reviewer run の id に結び付ける
+  形に直した。`crates/task-dispatch/src/dispatcher/tests/`（`goal_loop_impl_e2e` 等）と `crates/celeris/tests/project_controller_e2e.rs` は
+  unit e2e、`scripts/dev/long-horizon-pilot/stub_harness.py` は unit stub-harness が直す。「影響」の `scripts/dev/goal-loop-eval/README.md` と
+  `docs/architecture-map.md` の goal_grader の説明は、この unit の範囲（`crates/task-dispatch/`・`agent-docs/`）の外なので後の unit に残す。

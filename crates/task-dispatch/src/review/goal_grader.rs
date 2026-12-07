@@ -10,6 +10,13 @@
 //! review の合否に入れない: `ReviewVerdict` を書かず、未達・検証の失敗で root を不合格・repair・`ReviewBlocked` にしない
 //! （task の done と Outcome の到達を分ける。未達の次の行動は controller が決める）。LLM は呼ばない。
 //! 実験 B の試作（`goal-loop-exp-tree-holder.patch`）の形を土台にしたが、試作の env の入口と `ReviewBlocked` で止める処理は取り込まない。
+//!
+//! ADR 2026-12-07-goal-loop-real-llm-loop D1: 束と判定は**この review の reviewer run**（独立 grader の run）が書く。
+//! goal_grader は D2 の手順 1（片方だけの file）の後・手順 2（check-verdict）の前に、束の `bundle_id` が
+//! `review:<reviewer run id>:<outcome id>`（[`reviewer_bundle_id`]）で、real_llm の判定の `grader.run_id` も reviewer run id
+//! であることを確かめる。外れた判定（worker の run や前の review が置いた file）は `grader_run_mismatch`、reviewer run の
+//! 無い review の file は `no_reviewer_run` で rejected にする。goal_grader の付く root の final review は reviewer run を
+//! 省かない（[`crate::review::fresh_reviewer_run_required`]）。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -25,9 +32,9 @@ use time::format_description::well_known::Rfc3339;
 
 use super::CommandCheckRecord;
 
-/// grader の入力の束（`celeris.goal-loop-grader-input/1`）。worker（または外の grader）が置く。
+/// grader の入力の束（`celeris.goal-loop-grader-input/1`）。この review の reviewer run が書く（ADR 2026-12-07 D1）。
 pub const BUNDLE_FILE: &str = "bundle.json";
-/// grader の判定（`celeris.goal-loop-grader-verdict/1`）。worker（または外の grader）が置く。
+/// grader の判定（`celeris.goal-loop-grader-verdict/1`）。この review の reviewer run が書く（ADR 2026-12-07 D1）。
 pub const VERDICT_FILE: &str = "verdict.json";
 /// dispatcher が書く結果（[`GoalGraderResult`]、[`GOAL_GRADER_RESULT_SCHEMA`]）。`ArtifactProduced` の `run_id` は review の run id。
 pub const RESULT_FILE: &str = "result.json";
@@ -47,7 +54,20 @@ pub mod reason {
     pub const GOAL_MISMATCH: &str = "goal_mismatch";
     /// check-verdict を通ったが全項目が reached でない（`negative.py` の `verdict_not_achieved` と同じ名前）。
     pub const VERDICT_NOT_ACHIEVED: &str = "verdict_not_achieved";
+    /// ADR 2026-12-07-goal-loop-real-llm-loop D1: 束の `bundle_id` か real_llm の `grader.run_id` がこの review の reviewer
+    /// run id と違う（worker の run や前の review が置いた file を含む）。
+    pub const GRADER_RUN_MISMATCH: &str = "grader_run_mismatch";
+    /// D1: file があるのに、この review に reviewer run が無い（provider の失敗で reviewer run の結果が無い場合を含む）。
+    pub const NO_REVIEWER_RUN: &str = "no_reviewer_run";
 }
+
+/// D1: reviewer run が書く束の `bundle_id`（`review:<reviewer run id>:<outcome id>`）。
+pub fn reviewer_bundle_id(reviewer_run_id: &str, outcome_id: &str) -> String {
+    format!("review:{reviewer_run_id}:{outcome_id}")
+}
+
+/// `grader.kind` のうち run と model を持つ実 LLM の判定（`grader_input.py` の `GRADER_KINDS`）。
+const REAL_LLM: &str = "real_llm";
 
 /// check-verdict 1 回の上限（D2）。
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
@@ -62,8 +82,11 @@ pub struct GoalGrader {
     pub work_dir: Option<PathBuf>,
     /// repo の無い task。`check-verdict --root` は root の成果物 dir にする。
     pub repo_less: bool,
-    /// grader の行を作る候補の Outcome（[`GoalGrader::for_task`]）。
+    /// grader の行を作る候補の Outcome（[`GoalGrader::for_task`]。1 件以上）。
     pub outcomes: Vec<Outcome>,
+    /// 対象 task の worker の run の id（runs の索引の `role = worker`、開始順）。reviewer run への入力
+    /// （`GoalGraderReviewRequest.implementers`）。
+    pub implementers: Vec<String>,
     /// 1 回の check-verdict の上限（既定 [`CHECK_TIMEOUT`]）。
     pub timeout: Duration,
 }
@@ -79,7 +102,8 @@ pub struct GoalGraderRecord {
 }
 
 impl GoalGrader {
-    /// 付ける root なら `Some`。`script`（`ExecutionConfig.goal_grader_script`）が無ければ（本番）付けない（D5 の fail-closed）。
+    /// 付ける root で候補の Outcome が 1 件以上なら `Some`（`Some` の root は reviewer run を省かない。ADR 2026-12-07 D1）。
+    /// `script`（`ExecutionConfig.goal_grader_script`）が無ければ（本番）付けない（D5 の fail-closed）。
     /// 付けるのは案件の root（親の無い task）で、strategy root（`strategy_task_creates` に戦略の参照がある）か controller の
     /// root（起票時の `RootSpec.key` が `outcome:` で始まる）。候補の Outcome は今の Outcome のうち、root が名指す（起票時の
     /// `outcome_ids`）か acceptance の文を全部含むもの。Outcome と root の記録は controller と同じ snapshot（
@@ -129,28 +153,56 @@ impl GoalGrader {
         let named = row.map(|r| r.outcome_ids.as_slice()).unwrap_or_default();
         let texts: std::collections::BTreeSet<&str> =
             task.acceptance.iter().map(|c| c.text.as_str()).collect();
-        let outcomes = snapshot
+        let outcomes: Vec<Outcome> = snapshot
             .outcomes
             .into_iter()
             .filter(|o| {
                 named.contains(&o.id) || o.acceptance.iter().all(|a| texts.contains(a.as_str()))
             })
             .collect();
+        if outcomes.is_empty() {
+            return Ok(None);
+        }
+        let implementers = store
+            .runs_for_task(task.id)?
+            .into_iter()
+            .filter(|r| r.role == task_core::RunIndexRole::Worker)
+            .map(|r| r.run_id)
+            .collect();
         Ok(Some(Self {
             script: script.to_path_buf(),
             work_dir: work_dir.map(Path::to_path_buf),
             repo_less: task.repos.is_empty(),
             outcomes,
+            implementers,
             timeout: CHECK_TIMEOUT,
         }))
     }
 
+    /// D1 の reviewer run への入力 2・3（`ReviewRequest.goal_grader`）。書く先は root の成果物 dir からの相対
+    /// `goal-grader/<outcome id>/`、指示文の sha256 は task-worker の固定の指示文から取る（本文はそちらだけ）。
+    pub(crate) fn request(&self) -> task_worker::protocol::GoalGraderReviewRequest {
+        task_worker::protocol::GoalGraderReviewRequest {
+            outcomes: (self.outcomes.iter())
+                .map(|o| task_worker::protocol::GoalGraderOutcomeInput {
+                    outcome_id: o.id.clone(),
+                    acceptance: o.acceptance.clone(),
+                    dir: format!("{GOAL_GRADER_DIR}/{}/", o.id),
+                })
+                .collect(),
+            implementers: self.implementers.clone(),
+            instruction_sha256: task_worker::change_rules::review::goal_grader_instruction_sha256(),
+        }
+    }
+
     /// 候補の Outcome ごとに判定する。束も判定も無い Outcome は行を作らない。`idx` は暗黙の条件の番号。
+    /// `reviewer_run_id` はこの review の reviewer run の id（reviewer run が無い・provider の失敗で結果が無いときは `None`）。
     pub(crate) async fn judge(
         &self,
         idx: usize,
         workspace_dir: &Path,
         artifacts_dir: &Path,
+        reviewer_run_id: Option<&str>,
     ) -> Vec<CommandCheckRecord> {
         let script_sha = std::fs::read(&self.script)
             .map(|b| sha256_hex(&b))
@@ -191,15 +243,25 @@ impl GoalGrader {
                 (None, _) => result.reason_code = Some(reason::BUNDLE_MISSING.into()),
                 (_, None) => result.reason_code = Some(reason::VERDICT_MISSING.into()),
                 (Some(bundle_bytes), Some(verdict_bytes)) => {
-                    timed_out = self
-                        .check(
-                            base,
-                            outcome,
-                            (&bundle, bundle_bytes),
-                            (&verdict, verdict_bytes),
-                            &mut result,
-                        )
-                        .await;
+                    match run_binding_mismatch(
+                        reviewer_run_id,
+                        &outcome.id,
+                        bundle_bytes,
+                        verdict_bytes,
+                    ) {
+                        Some(code) => result.reason_code = Some(code.into()),
+                        None => {
+                            timed_out = self
+                                .check(
+                                    base,
+                                    outcome,
+                                    (&bundle, bundle_bytes),
+                                    (&verdict, verdict_bytes),
+                                    &mut result,
+                                )
+                                .await;
+                        }
+                    }
                 }
             }
             let path = dir.join(RESULT_FILE);
@@ -299,6 +361,27 @@ impl GoalGrader {
         };
         false
     }
+}
+
+/// ADR 2026-12-07-goal-loop-real-llm-loop D1 の結び付け（D2 の手順 1 と 2 の間）。reviewer run が無ければ `no_reviewer_run`、
+/// 束の `bundle_id` が [`reviewer_bundle_id`] でない・real_llm の判定の `grader.run_id` が reviewer run id でなければ
+/// `grader_run_mismatch`。合えば `None`（stub・script・replay の `run_id` は check-verdict の規則どおり null なので見ない）。
+fn run_binding_mismatch(
+    reviewer_run_id: Option<&str>,
+    outcome_id: &str,
+    bundle_bytes: &[u8],
+    verdict_bytes: &[u8],
+) -> Option<&'static str> {
+    let Some(run_id) = reviewer_run_id else {
+        return Some(reason::NO_REVIEWER_RUN);
+    };
+    let bundle = serde_json::from_slice::<serde_json::Value>(bundle_bytes).unwrap_or_default();
+    let verdict = serde_json::from_slice::<serde_json::Value>(verdict_bytes).unwrap_or_default();
+    let bundle_bound =
+        bundle["bundle_id"].as_str() == Some(reviewer_bundle_id(run_id, outcome_id).as_str());
+    let grader = &verdict["grader"];
+    let run_bound = grader["kind"].as_str() != Some(REAL_LLM) || grader["run_id"] == run_id;
+    (!(bundle_bound && run_bound)).then_some(reason::GRADER_RUN_MISMATCH)
 }
 
 /// `negative.py` の `goal_mismatch` と同じ条件: 束の `goal.outcome_id` が Outcome の id と同じで、束の受け入れ条件の集合が

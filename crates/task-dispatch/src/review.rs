@@ -234,18 +234,32 @@ pub fn needs_reviewer_run(task: &Task) -> bool {
 }
 
 /// reviewer run を起こすか（ADR-0007 D5）。`Check::Reviewer` を持つ task、自動で届ける root task（`auto_integrates` は
-/// `task_ops::delivery::auto_integrates` の値。support・tree の子は除く）、ADR 2026-11-22-strategy-review-critic D3.1・D3.2
-/// の戦略の文書を作った task（`critic_subjects` が空でない。同じ run が Critic を判定する）。`critic_subjects` が空なら
-/// 従来と同じ条件で、reviewer run の数は変わらない。
+/// `task_ops::delivery::auto_integrates` の値。support・tree の子は除く）、毎回新しい reviewer run が要る review
+/// （[`fresh_reviewer_run_required`]）。`critic_subjects` が空で `goal_grader` が `None` なら従来と同じ条件で、reviewer run の
+/// 数は変わらない。
 pub fn reviewer_run_required(
     task: &Task,
     auto_integrates: bool,
     critic_subjects: &[task_core::strategy_critic::CriticSubject],
+    goal_grader: Option<&goal_grader::GoalGrader>,
 ) -> bool {
     let delivery_requires_reviewer_run = auto_integrates
         && task_core::support_kind(task).is_none()
         && !task_core::tree::is_tree_child(task);
-    needs_reviewer_run(task) || delivery_requires_reviewer_run || !critic_subjects.is_empty()
+    needs_reviewer_run(task)
+        || delivery_requires_reviewer_run
+        || fresh_reviewer_run_required(critic_subjects, goal_grader)
+}
+
+/// reviewer の条件の有無によらず reviewer run を起こし、合格の持ち越し（`reviewer_reuse`。ADR 2026-10-27 D2）で省かない
+/// review か。ADR 2026-11-22-strategy-review-critic D3.1・D3.2 の戦略の文書を作った task（同じ run が Critic を判定する）と、
+/// ADR 2026-12-07-goal-loop-real-llm-loop D1 の goal_grader の付く root（その reviewer run が独立 grader の run で、省くと
+/// grader の run が無くなる）。dispatcher の起こす・持ち越す判定はこれだけを見る。
+pub fn fresh_reviewer_run_required(
+    critic_subjects: &[task_core::strategy_critic::CriticSubject],
+    goal_grader: Option<&goal_grader::GoalGrader>,
+) -> bool {
+    !critic_subjects.is_empty() || goal_grader.is_some()
 }
 
 /// reviewer が判定しなかった条件（`criteria` と Critic）を `reason` で不合格にする（ADR-0007 D5・ADR
@@ -945,10 +959,11 @@ pub async fn review_task(
     let critic_idx = base + extra_check_count + usize::from(research);
     let critic = critic::Critic::new(critic_idx, critic_subjects, &mut implicit);
 
-    // ADR-0007 D5 2./3.: 決定的条件が全 pass のときだけ LLM レビュー run を起動する。
+    // ADR-0007 D5 2./3.: 決定的条件が全 pass のときだけ LLM レビュー run を起動する。ADR 2026-12-07-goal-loop-real-llm-loop
+    // D1: goal_grader の付く root は reviewer の条件が 0 件でも起こす（その run が独立 grader の run）。
     let mut provider_failure = None;
     let mut reviewer_run = None;
-    if !reviewer_criteria.is_empty() || critic.is_some() {
+    if !reviewer_criteria.is_empty() || critic.is_some() || goal_grader.is_some() {
         let deterministic_ok = verdicts.iter().all(|v| v.pass);
         let reviewer_verdicts = if !deterministic_ok {
             not_evaluated(
@@ -969,6 +984,7 @@ pub async fn review_task(
                         checks: deterministic_check_results(task, &verdicts, &implicit),
                         policy_violations,
                         critic: critic.as_ref().map(|c| Box::new(c.request())),
+                        goal_grader: goal_grader.as_ref().map(|g| Box::new(g.request())),
                     };
                     let (result, record) = run_reviewer(
                         task,
@@ -998,10 +1014,18 @@ pub async fn review_task(
         verdicts.extend(reviewer_verdicts);
     }
     // ADR 2026-12-06-goal-loop-controller-holder D2: goal_grader は最後の暗黙の条件。判定（`verdicts`）に入れず、
-    // review の合否・reviewer run の要否を変えない。結果は `ReviewCommandChecked` と `result.json` に残す。
+    // review の合否を変えない。結果は `ReviewCommandChecked` と `result.json` に残す。ADR 2026-12-07-goal-loop-real-llm-loop
+    // D1: 判定はこの review の reviewer run（provider の失敗で結果の無い run は数えない）に結び付いたものだけを数える。
     if let Some(grader) = &goal_grader {
         let idx = critic_idx + usize::from(critic.is_some());
-        command_checks.extend(grader.judge(idx, workspace_dir, artifacts_dir).await);
+        let grader_run = (reviewer_run.as_ref())
+            .filter(|_| provider_failure.is_none())
+            .map(|r: &ReviewerRunRecord| r.run_id.as_str());
+        command_checks.extend(
+            grader
+                .judge(idx, workspace_dir, artifacts_dir, grader_run)
+                .await,
+        );
     }
 
     verdicts.sort_by_key(|v| v.criterion_idx);
@@ -1299,6 +1323,8 @@ struct ReviewHumanContext {
     policy_violations: Vec<ReviewPolicyViolation>,
     /// ADR 2026-11-22-strategy-review-critic D3.4。
     critic: Option<Box<task_worker::protocol::StrategyCriticRequest>>,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop D1（reviewer run への入力 2・3）。goal_grader の付く root だけ `Some`。
+    goal_grader: Option<Box<task_worker::protocol::GoalGraderReviewRequest>>,
 }
 
 impl ReviewHumanContext {
@@ -1329,7 +1355,8 @@ impl ReviewHumanContext {
             strategy_critic: self.critic,
             // ADR 2026-11-22-parent-checkpoint-evaluator D3.1: final review は親の途中評価の run ではないので常に `None`。
             parent_checkpoint: None,
-            goal_grader: None,
+            // ADR 2026-12-07-goal-loop-real-llm-loop D1: goal_grader の付く root だけ `Some`。
+            goal_grader: self.goal_grader,
         }
     }
 }
@@ -1395,6 +1422,24 @@ pub(crate) fn with_run_tmpdir(
         Err(e) => {
             tracing::warn!(run_id, error = %e, "run tmpdir: could not create; TMPDIR is left unchanged");
             (Arc::clone(adapter), None)
+        }
+    }
+}
+
+/// ADR 2026-12-07-goal-loop-real-llm-loop D1（reviewer run への入力 1）: goal_grader の付く review の reviewer run の env に
+/// `CELERIS_RUN_ID`（worker の run と同じ名前 `task_ops::followup::ENV_RUN_ID`）= reviewer run id を足す。reviewer はこの値で
+/// 束の `bundle_id`・real_llm の `grader.run_id` を書く。adapter が env を受けなければ警告して元の adapter のまま（判定は
+/// 結び付けの照合で `grader_run_mismatch` になり、到達の根拠に数えない）。
+fn with_grader_run_id(adapter: Arc<dyn WorkerAdapter>, run_id: &str) -> Arc<dyn WorkerAdapter> {
+    let env = vec![(
+        task_ops::followup::ENV_RUN_ID.to_string(),
+        run_id.to_string(),
+    )];
+    match task_worker::configure_env(&adapter, env) {
+        Ok(wrapped) => wrapped,
+        Err(task_worker::EnvNotAccepted) => {
+            tracing::warn!(adapter = %adapter.id(), run_id, "adapter does not take env; the goal grader run id was not applied");
+            adapter
         }
     }
 }
@@ -1503,6 +1548,10 @@ async fn run_reviewer_inner(
     let run_started = std::time::SystemTime::now();
     // reviewer の process にも run 専用の `TMPDIR` を与える（この関数を抜けると消える）。
     let (adapter, _run_tmp) = with_run_tmpdir(&run.adapter, workspace_dir, &run.run_id);
+    let adapter = match review.as_ref().and_then(|r| r.goal_grader.as_ref()) {
+        Some(_) => with_grader_run_id(adapter, &run.run_id),
+        None => adapter,
+    };
     run.sink
         .progress(&format!("started (adapter={})", adapter.id()));
     // 予算切れは下の `BudgetExhausted` の経路（次の入口で failed）。

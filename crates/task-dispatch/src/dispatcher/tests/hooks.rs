@@ -18,7 +18,7 @@ use time::OffsetDateTime;
 
 #[derive(Default)]
 pub(in crate::dispatcher) struct TestHooks {
-    /// 注入した壁時計（`clock.rs` の `wall_clock`・`now_utc`）。`None` なら実時計。feature `test-clock` でも有効。
+    /// 注入した壁時計（`now_utc`・CoS chat の run の `ChatClock`）。`None` なら実時計。feature `test-clock` でも有効。
     pub(in crate::dispatcher) now: Option<Arc<Mutex<OffsetDateTime>>>,
     /// 注入した単調時計（`monotonic_now`・`monotonic_clock`）。`None` なら実時計。
     #[cfg(test)]

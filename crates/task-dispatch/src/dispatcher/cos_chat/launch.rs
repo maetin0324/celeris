@@ -860,7 +860,21 @@ impl CosChatLaunch {
         let wall = cfg.max_wall_secs;
         let idle = dispatcher.config.idle_timeout;
         let grace = dispatcher.config.kill_grace;
-        let clock: ChatClock = Arc::new(crate::dispatcher::clock::wall_clock(dispatcher));
+        let clock: ChatClock = {
+            #[cfg(any(test, feature = "test-clock"))]
+            {
+                if let Some(test_now) = &dispatcher.test_hooks.now {
+                    let test_now = Arc::clone(test_now);
+                    Arc::new(move || *test_now.lock().unwrap_or_else(|e| e.into_inner()))
+                } else {
+                    Arc::new(OffsetDateTime::now_utc)
+                }
+            }
+            #[cfg(not(any(test, feature = "test-clock")))]
+            {
+                Arc::new(OffsetDateTime::now_utc)
+            }
+        };
         self.store
             .chat_run_route(
                 run_id,

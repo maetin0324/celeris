@@ -19,14 +19,7 @@ import {
   revokeAction,
 } from "./project-authority-panel";
 import { inputClass } from "./project-list-screen";
-import {
-  ProjectRoadmapPanel,
-  ROADMAP_OUTCOME_STATUS_ACTION_ID,
-  type Roadmap,
-  type RoadmapHistory,
-  roadmapDecideAction,
-  roadmapOutcomeStatusAction,
-} from "./project-roadmap-panel";
+import { ProjectRoadmapPanel, type Roadmap, type RoadmapHistory, roadmapDecideAction } from "./project-roadmap-panel";
 
 // ADR 2026-11-04-project-controller A9: 案件の「自動運営」の画面。長期方針・途中目標・関連 root・今後の作業・
 // 待機と人の要件・過去の判断と根拠・mode の切り替えを 1 か所に出す。
@@ -632,10 +625,6 @@ export function ProjectControllerSection({ detail }: { detail: ProjectDetail }) 
         onDecide={(version, decision) => {
           void actions.run([roadmapDecideAction(projectId, version, decision)]);
         }}
-        onRecordStatus={(outcomeId, input) => {
-          void actions.run([roadmapOutcomeStatusAction(projectId, outcomeId, input)]);
-        }}
-        statusResult={actions.results[ROADMAP_OUTCOME_STATUS_ACTION_ID]}
       />
       <ActionResultView result={actions.results.project_roadmap_decide} />
       {authority.data ? (

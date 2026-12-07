@@ -1,5 +1,6 @@
 import type { FormEvent } from "react";
-import { type ActionResult, ActionResultView, type ActionTarget } from "../../components/actions/use-action-result";
+import { projectKeys } from "../../api/queries/keys";
+import { ActionResultView, type ActionTarget, useActionResult } from "../../components/actions/use-action-result";
 
 // ADR 2026-11-04-project-controller 付記 A5: 案件の Roadmap（人が認可した途中目標の版）。
 // 読むのは GET /api/v1/projects/{id}/roadmap と …/roadmap/history。版を進めるのは人の決定
@@ -7,7 +8,8 @@ import { type ActionResult, ActionResultView, type ActionTarget } from "../../co
 // Outcome の到達の記録は人の POST …/roadmap/outcomes/{oid}/status だけ（ADR 2026-12-06-goal-loop-controller-holder
 // D6）。画面は根拠の root を人に選ばせて送るだけで、到達を判定しない（確かめるのは Rust。D8）。
 // 旧 milestones（凍結）や task の phase は表示しない。brief（状態の要約）とは別の欄として出す。
-// 案件画面への結線は A9 が行う（この file は panel と単体試験まで）。
+// 案件画面への結線は A9 が行う（decide は呼び出し元の useActionResult が送る）。到達の記録はこの panel の
+// `RoadmapOutcomes` が同じ useActionResult の流れ・同じ key（案件の詳細）で送り、成功すると Roadmap と履歴を読み直す。
 
 export type OutcomeStatus = "open" | "in_progress" | "reached" | "dropped";
 export type RoadmapStatus = "proposed" | "approved" | "rejected" | "superseded";
@@ -232,76 +234,84 @@ function OutcomeStatusForm({
   );
 }
 
+/** 版の Outcome の表。承認済みの版なら、取り下げでない行に人の到達の記録の form を置き、送信と結果の表示を持つ
+ * （送信中は呼び出し元の操作の `pending` も含めて押せない）。 */
+function RoadmapOutcomes({ roadmap, pending }: { roadmap: Roadmap; pending: boolean }) {
+  const recorder = useActionResult(projectKeys.detail(roadmap.project_id));
+  const recordable = roadmap.status === "approved";
+  const busy = pending || recorder.pending;
+  const record = (outcomeId: string, input: OutcomeStatusInput) => {
+    void recorder.run([roadmapOutcomeStatusAction(roadmap.project_id, outcomeId, input)]);
+  };
+  return (
+    <div className="space-y-2">
+      <p className="text-label text-muted-foreground">
+        第 {roadmap.version} 版（{VERSION_LABEL[roadmap.status]}。承認: {roadmap.decided_by ?? "—"}）。理由:{" "}
+        {roadmap.change_reason}
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-label">
+          <thead>
+            <tr>
+              <th className="text-left">id</th>
+              <th className="text-left">達成したい状態</th>
+              <th className="text-left">状態</th>
+              <th className="text-left">担った root</th>
+              {recordable ? <th className="text-left">到達の記録</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {roadmap.outcomes.map((o) => (
+              <tr key={o.id} data-outcome={o.id} data-status={o.status}>
+                <td>{o.id}</td>
+                <td>
+                  {o.title}
+                  <ul className="list-disc pl-4 text-muted-foreground">
+                    {o.acceptance.map((a) => (
+                      <li key={a}>{a}</li>
+                    ))}
+                  </ul>
+                </td>
+                <td>{STATUS_LABEL[o.status]}</td>
+                <td>{o.root_task_ids.length === 0 ? "—" : o.root_task_ids.join(", ")}</td>
+                {recordable ? (
+                  <td>
+                    {o.status === "dropped" ? (
+                      "—"
+                    ) : (
+                      <OutcomeStatusForm outcome={o} pending={busy} onRecordStatus={record} />
+                    )}
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ActionResultView result={recorder.results[ROADMAP_OUTCOME_STATUS_ACTION_ID]} />
+    </div>
+  );
+}
+
 export function ProjectRoadmapPanel({
   roadmap,
   history,
   pending,
   onDecide,
-  onRecordStatus,
-  statusResult,
 }: {
   roadmap: Roadmap | null;
   history: RoadmapHistory | null;
   pending: boolean;
   onDecide: (version: number, decision: "approve" | "reject") => void;
-  onRecordStatus: (outcomeId: string, input: OutcomeStatusInput) => void;
-  /** 到達の記録の送信の結果（API の誤りの本文をそのまま出す）。 */
-  statusResult?: ActionResult;
 }) {
   const proposals = pendingProposals(history);
-  const recordable = roadmap?.status === "approved";
   return (
     <section className="space-y-3" data-testid="project-roadmap" aria-labelledby="project-roadmap-title">
       <h3 id="project-roadmap-title" className="text-label font-medium">
         Roadmap（人が承認した途中目標）
       </h3>
       {roadmap ? (
-        <div className="space-y-2">
-          <p className="text-label text-muted-foreground">
-            第 {roadmap.version} 版（{VERSION_LABEL[roadmap.status]}。承認: {roadmap.decided_by ?? "—"}）。理由:{" "}
-            {roadmap.change_reason}
-          </p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-label">
-              <thead>
-                <tr>
-                  <th className="text-left">id</th>
-                  <th className="text-left">達成したい状態</th>
-                  <th className="text-left">状態</th>
-                  <th className="text-left">担った root</th>
-                  {recordable ? <th className="text-left">到達の記録</th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {roadmap.outcomes.map((o) => (
-                  <tr key={o.id} data-outcome={o.id} data-status={o.status}>
-                    <td>{o.id}</td>
-                    <td>
-                      {o.title}
-                      <ul className="list-disc pl-4 text-muted-foreground">
-                        {o.acceptance.map((a) => (
-                          <li key={a}>{a}</li>
-                        ))}
-                      </ul>
-                    </td>
-                    <td>{STATUS_LABEL[o.status]}</td>
-                    <td>{o.root_task_ids.length === 0 ? "—" : o.root_task_ids.join(", ")}</td>
-                    {recordable ? (
-                      <td>
-                        {o.status === "dropped" ? (
-                          "—"
-                        ) : (
-                          <OutcomeStatusForm outcome={o} pending={pending} onRecordStatus={onRecordStatus} />
-                        )}
-                      </td>
-                    ) : null}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <ActionResultView result={statusResult} />
-        </div>
+        <RoadmapOutcomes roadmap={roadmap} pending={pending} />
       ) : (
         <p className="text-label text-muted-foreground">
           承認済みの Roadmap はありません。controller は依頼文の途中目標の block を読みます。

@@ -3,6 +3,7 @@
 use super::route_select::{RouteInput, RoutePick, RouteTrace};
 use super::token_budget::run_watch;
 use super::*;
+use crate::review::goal_grader::GoalGrader;
 use crate::review::{
     RepoHealth, artifact_candidates, fresh_reviewer_run_required, reviewer_run_required,
 };
@@ -421,27 +422,23 @@ impl Dispatcher {
         };
 
         let critic_subjects = critic_subjects(&self.store.events_for(task_id)?);
-        // ADR-0019 D1 6. / ADR-0041 D1: 判定コマンドは worktree の中で実行する（元のリポジトリでは実行しない）。
         let review_work_dir = self.work_dir_for(&task).filter(|w| w.is_dir());
-        // ADR 2026-12-07-goal-loop-real-llm-loop D1: goal_grader の付く root（候補の Outcome 1 件以上）は reviewer run が
-        // 独立 grader の run なので、reviewer の要否・持ち越しの判定より前に求める（`fresh_reviewer_run_required`）。
         let goal_grader = goal_grader_for(self, &task, review_work_dir.as_deref())?;
         let delivers = task_ops::delivery::auto_integrates(&self.store, &task).unwrap_or(false);
-        let (lineage, reviewer) =
-            if reviewer_run_required(&task, delivers, &critic_subjects, goal_grader.as_ref()) {
-                let lineage = crate::prompt_ancestors::task_lineage(&self.store, &task)?;
-                let pick =
-                    || self.pick_reviewer(&task, &run_id, run_watch(&self.store, &task, None));
-                match lineage.is_some().then(pick) {
-                    Some(Some(r)) => (lineage, Some(r)),
-                    _ => {
-                        tracing::debug!(%task_id, "reviewer run deferred (no lineage or route)");
-                        return Ok(false);
-                    }
+        let needs = reviewer_run_required(&task, delivers, &critic_subjects, goal_grader.as_ref());
+        let (lineage, reviewer) = if needs {
+            let lineage = crate::prompt_ancestors::task_lineage(&self.store, &task)?;
+            let pick = || self.pick_reviewer(&task, &run_id, run_watch(&self.store, &task, None));
+            match lineage.is_some().then(pick) {
+                Some(Some(r)) => (lineage, Some(r)),
+                _ => {
+                    tracing::debug!(%task_id, "reviewer run deferred (no lineage or route)");
+                    return Ok(false);
                 }
-            } else {
-                (None, None)
-            };
+            }
+        } else {
+            (None, None)
+        };
         // ADR 2026-10-11 llm-source-harness-selection: reviewer run が保持する `(source, account)`
         // （admission の同時実行数に数える）。Reviewer run を起動しない場合は `None`。
         let mut route = reviewer
@@ -696,7 +693,6 @@ impl Dispatcher {
         }
         // ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D2: 同期前の HEAD に束縛された reviewer の
         // 合格があり、target の進みが候補の差分と重ならなければ reviewer run を起こさず、決定的な check だけをやり直す。
-        // Critic・goal_grader の review は持ち越さない（`fresh_reviewer_run_required`）。
         let mut reviewer_reuse = None;
         if reviewer_run.is_some()
             && !fresh_reviewer_run_required(&critic_subjects, goal_grader.as_ref())
@@ -1618,13 +1614,19 @@ pub(super) fn reviewer_harness_request(task: &Task) -> task_core::llm_route::Har
 pub(super) const REVIEWER_HARNESS_ROLE: &str = "reviewer";
 
 /// ADR 2026-12-06-goal-loop-controller-holder D2: final review の暗黙の条件 `goal_grader`（`[review] goal_grader_script`
-/// が無ければ付けない）。`review_work_dir` は final review の作業ツリー（無ければ review の作業場所）。`Some` の root は
-/// reviewer run を省かない（ADR 2026-12-07-goal-loop-real-llm-loop D1、`fresh_reviewer_run_required`）。
+/// が無ければ付けない）。`work_dir` は final review の作業ツリー（無ければ review の作業場所。ADR-0019 D1 6. / ADR-0041 D1:
+/// 判定コマンドは元のリポジトリでなく worktree の中で実行する）。ADR 2026-12-07-goal-loop-real-llm-loop D1: `Some` の root
+/// （候補の Outcome 1 件以上）は reviewer run が独立 grader の run なので、`spawn_review` は reviewer の要否・持ち越しの判定
+/// より前にこれを求め、reviewer run を省かず持ち越さない（`fresh_reviewer_run_required`）。
 fn goal_grader_for(
     d: &Dispatcher,
     task: &Task,
-    review_work_dir: Option<&Path>,
-) -> Result<Option<crate::review::goal_grader::GoalGrader>, task_core::StoreError> {
-    let script = d.config.execution.goal_grader_script.as_deref();
-    crate::review::goal_grader::GoalGrader::for_task(&d.store, task, script, review_work_dir)
+    work_dir: Option<&Path>,
+) -> Result<Option<GoalGrader>, task_core::StoreError> {
+    GoalGrader::for_task(
+        &d.store,
+        task,
+        d.config.execution.goal_grader_script.as_deref(),
+        work_dir,
+    )
 }

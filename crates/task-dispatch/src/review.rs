@@ -959,8 +959,7 @@ pub async fn review_task(
     let critic_idx = base + extra_check_count + usize::from(research);
     let critic = critic::Critic::new(critic_idx, critic_subjects, &mut implicit);
 
-    // ADR-0007 D5 2./3.: 決定的条件が全 pass のときだけ LLM レビュー run を起動する。ADR 2026-12-07-goal-loop-real-llm-loop
-    // D1: goal_grader の付く root は reviewer の条件が 0 件でも起こす（その run が独立 grader の run）。
+    // ADR-0007 D5 2./3.: 決定的条件が全 pass のときだけ LLM レビュー run を起動する（[`fresh_reviewer_run_required`]）。
     let mut provider_failure = None;
     let mut reviewer_run = None;
     if !reviewer_criteria.is_empty() || critic.is_some() || goal_grader.is_some() {
@@ -1000,32 +999,22 @@ pub async fn review_task(
                     )
                     .await;
                     reviewer_run = Some(record);
-                    match result {
-                        Ok(v) => v,
-                        Err(pf) => {
-                            // ADR-0010 D5（P-29）: 判定そのものが無効。遷移はディスパッチャが適用しない。
-                            provider_failure = Some(pf);
-                            Vec::new()
-                        }
-                    }
+                    // ADR-0010 D5（P-29）: provider の失敗は判定そのものが無効。遷移はディスパッチャが適用しない。
+                    result.unwrap_or_else(|pf| {
+                        provider_failure = Some(pf);
+                        Vec::new()
+                    })
                 }
             }
         };
         verdicts.extend(reviewer_verdicts);
     }
-    // ADR 2026-12-06-goal-loop-controller-holder D2: goal_grader は最後の暗黙の条件。判定（`verdicts`）に入れず、
-    // review の合否を変えない。結果は `ReviewCommandChecked` と `result.json` に残す。ADR 2026-12-07-goal-loop-real-llm-loop
-    // D1: 判定はこの review の reviewer run（provider の失敗で結果の無い run は数えない）に結び付いたものだけを数える。
+    // goal_grader（ADR 2026-12-06 D2）は最後の暗黙の条件で合否に入れない。結び付く reviewer run は結果のある run（2026-12-07 D1）。
     if let Some(grader) = &goal_grader {
         let idx = critic_idx + usize::from(critic.is_some());
-        let grader_run = (reviewer_run.as_ref())
-            .filter(|_| provider_failure.is_none())
-            .map(|r: &ReviewerRunRecord| r.run_id.as_str());
-        command_checks.extend(
-            grader
-                .judge(idx, workspace_dir, artifacts_dir, grader_run)
-                .await,
-        );
+        let judged = reviewer_run.as_ref().filter(|_| provider_failure.is_none());
+        let rows = grader.judge(idx, workspace_dir, artifacts_dir, judged);
+        command_checks.extend(rows.await);
     }
 
     verdicts.sort_by_key(|v| v.criterion_idx);
@@ -1426,11 +1415,19 @@ pub(crate) fn with_run_tmpdir(
     }
 }
 
-/// ADR 2026-12-07-goal-loop-real-llm-loop D1（reviewer run への入力 1）: goal_grader の付く review の reviewer run の env に
-/// `CELERIS_RUN_ID`（worker の run と同じ名前 `task_ops::followup::ENV_RUN_ID`）= reviewer run id を足す。reviewer はこの値で
-/// 束の `bundle_id`・real_llm の `grader.run_id` を書く。adapter が env を受けなければ警告して元の adapter のまま（判定は
-/// 結び付けの照合で `grader_run_mismatch` になり、到達の根拠に数えない）。
-fn with_grader_run_id(adapter: Arc<dyn WorkerAdapter>, run_id: &str) -> Arc<dyn WorkerAdapter> {
+/// ADR 2026-12-07-goal-loop-real-llm-loop D1（reviewer run への入力 1）: goal_grader の付く review（`review.goal_grader` が
+/// `Some`）の reviewer run の env に `CELERIS_RUN_ID`（worker の run と同じ名前 `task_ops::followup::ENV_RUN_ID`）= reviewer run
+/// id を足す。reviewer はこの値で束の `bundle_id`・real_llm の `grader.run_id` を書く。goal_grader の無い review は元の adapter の
+/// まま。adapter が env を受けなければ警告して元の adapter のまま（判定は結び付けの照合で `grader_run_mismatch` になり、到達の
+/// 根拠に数えない）。
+fn with_grader_run_id(
+    adapter: Arc<dyn WorkerAdapter>,
+    review: Option<&ReviewRequest>,
+    run_id: &str,
+) -> Arc<dyn WorkerAdapter> {
+    if review.is_none_or(|r| r.goal_grader.is_none()) {
+        return adapter;
+    }
     let env = vec![(
         task_ops::followup::ENV_RUN_ID.to_string(),
         run_id.to_string(),
@@ -1548,10 +1545,7 @@ async fn run_reviewer_inner(
     let run_started = std::time::SystemTime::now();
     // reviewer の process にも run 専用の `TMPDIR` を与える（この関数を抜けると消える）。
     let (adapter, _run_tmp) = with_run_tmpdir(&run.adapter, workspace_dir, &run.run_id);
-    let adapter = match review.as_ref().and_then(|r| r.goal_grader.as_ref()) {
-        Some(_) => with_grader_run_id(adapter, &run.run_id),
-        None => adapter,
-    };
+    let adapter = with_grader_run_id(adapter, review.as_ref(), &run.run_id);
     run.sink
         .progress(&format!("started (adapter={})", adapter.id()));
     // 予算切れは下の `BudgetExhausted` の経路（次の入口で failed）。

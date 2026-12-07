@@ -30,7 +30,7 @@ use task_core::{ArtifactRef, Event, StoreError, Task};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::CommandCheckRecord;
+use super::{CommandCheckRecord, ReviewerRunRecord};
 
 /// grader の入力の束（`celeris.goal-loop-grader-input/1`）。この review の reviewer run が書く（ADR 2026-12-07 D1）。
 pub const BUNDLE_FILE: &str = "bundle.json";
@@ -196,14 +196,16 @@ impl GoalGrader {
     }
 
     /// 候補の Outcome ごとに判定する。束も判定も無い Outcome は行を作らない。`idx` は暗黙の条件の番号。
-    /// `reviewer_run_id` はこの review の reviewer run の id（reviewer run が無い・provider の失敗で結果が無いときは `None`）。
+    /// `reviewer_run` はこの review の reviewer run（reviewer run が無い・provider の失敗で結果が無いときは `None`）。判定は
+    /// その run id に結び付くものだけを check-verdict に通す（ADR 2026-12-07-goal-loop-real-llm-loop D1）。
     pub(crate) async fn judge(
         &self,
         idx: usize,
         workspace_dir: &Path,
         artifacts_dir: &Path,
-        reviewer_run_id: Option<&str>,
+        reviewer_run: Option<&ReviewerRunRecord>,
     ) -> Vec<CommandCheckRecord> {
+        let reviewer_run_id = reviewer_run.map(|r| r.run_id.as_str());
         let script_sha = std::fs::read(&self.script)
             .map(|b| sha256_hex(&b))
             .unwrap_or_default();

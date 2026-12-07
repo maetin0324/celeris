@@ -24,7 +24,7 @@ use task_worker::{
 };
 
 use super::{GoalGrader, GraderResult, RESULT_FILE, reason};
-use crate::review::{REVIEW_FILE_NAME, ReviewExtras, review_task};
+use crate::review::{REVIEW_FILE_NAME, ReviewExtras, ReviewerRunRecord, review_task};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -101,12 +101,22 @@ async fn judge_one(g: &GoalGrader, ws: &Path) -> super::GoalGraderRecord {
     judge_as(g, ws, Some(REVIEWER_RUN)).await
 }
 
+/// この review の reviewer run（結果のある run）の記録。
+fn ran(run_id: &str) -> ReviewerRunRecord {
+    ReviewerRunRecord {
+        run_id: run_id.into(),
+        outcome: "done: reviewed".into(),
+        usage: None,
+    }
+}
+
 async fn judge_as(
     g: &GoalGrader,
     ws: &Path,
     reviewer_run: Option<&str>,
 ) -> super::GoalGraderRecord {
-    let records = g.judge(7, ws, &ws.join("artifacts"), reviewer_run).await;
+    let run = reviewer_run.map(ran);
+    let records = g.judge(7, ws, &ws.join("artifacts"), run.as_ref()).await;
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0].criterion_idx, 7);
     assert!(
@@ -396,7 +406,7 @@ async fn goal_grader_missing_files_make_no_row_or_a_rejected_row() {
     let g = grader(vec![outcome("o1", &["成果物の計測で p50 が 50 ms 以下"])]);
     // 束も判定も無い Outcome は行を作らない（D5 の「grader が無い」）。reviewer run が無くても同じ。
     assert!(
-        g.judge(0, tmp.path(), &artifacts, Some(REVIEWER_RUN))
+        g.judge(0, tmp.path(), &artifacts, Some(&ran(REVIEWER_RUN)))
             .await
             .is_empty()
     );

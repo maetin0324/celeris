@@ -281,7 +281,7 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
   走らせる（reviewer は run id を知らないので、書いた判定は `grader_run_mismatch` になり到達の根拠に数えない）。
 - 照合の順（`goal_grader::judge`）: 片方だけの file（`bundle_missing`・`verdict_missing`）→ reviewer run が無い（`no_reviewer_run`）→
   `bundle_id` が `review:<reviewer run id>:<outcome id>` でない・real_llm の `grader.run_id` が違う（`grader_run_mismatch`）→ check-verdict。
-  `review_task` は provider の失敗（`ReviewerProviderFailure`）の review では reviewer run id を `None` にする。question や retryable でない
+  `review_task` は provider の失敗（`ReviewerProviderFailure`）の review では `judge` に渡す reviewer run を `None` にする。question や retryable でない
   error で終わった reviewer run は結果のある run として id を渡す（その run が自分の id で書いた file は結び付く）。
 - 撤去の分担: 試験が判定を置く形のうち `crates/task-dispatch/src/review/goal_grader_tests.rs` はこの unit で reviewer run の id に結び付ける
   形に直した。`crates/task-dispatch/src/dispatcher/tests/`（`goal_loop_impl_e2e` 等）と `crates/celeris/tests/project_controller_e2e.rs` は

@@ -145,7 +145,39 @@ updated: 2026-12-07
 節「証拠」（提出時の HEAD で実行）。
 
 ## 証拠（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
-（下の検査の後に埋める）
+WorkUnit closeout の run が、commit `goal-loop repair-runtime closeout: task の進捗をまとめ、architecture-map に pattern kill と soak の停止の行を足す`
+の HEAD で実行した（2026-12-07 09:47Z〜10:18Z、load average 2〜12）。提出時の HEAD はこれに commit
+`goal-loop repair-runtime closeout: 進捗に提出時の HEAD の検査の結果を書く`（この記録の文だけ）を足したもので、試験の対象は変わらない。
+doc links・ADR 番号・progress index・architecture-map・fmt は提出時の HEAD でもう一度流した。
+- `cargo nextest run -p task-dispatch -E 'test(/parent_review_wait_|review_passed_pending_completion/)'` → exit 0、`3 tests run: 3 passed`
+  （受け入れ条件 0 の 3 件）
+- `cargo nextest run -p task-worker -E 'test(/pattern_kill|only_an_explicit_subagents_setting_lifts_the_deny|subagent_tools_are_disallowed_by_default_after_any_extra_args|tool_uses_that_launch_subagents_or_other_llms_are_reported_to_the_sink/)'`
+  → exit 0、`7 tests run: 7 passed`（受け入れ条件 1 の worker の道具の方針の試験）
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（全差分。基準を merge-base main にする）→ exit 0（1025 秒）
+  - 対象: crate 14 個（celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・e2e・llm-proxy・routing-eval・
+    task-api・task-core・task-dispatch・task-ops・task-worker）、web typecheck+unit（理由「web/ の変更; docs/api/ の変更（生成型の元の schema）;
+    web の型の元になる crate の変更: task-core」）、test-ts-verify。
+  - nextest `9031 tests run: 9031 passed (10 slow), 36 skipped`（561 秒）、doc test は全部 ok、`script bundle SKIP: 0 件`。
+  - repo health `verdict=pass exit=0 … fail_grade=0 new=0 worsened=0`、`repo_health_gate: all checks passed`。
+  - web: tsc -b が通り、vitest `Test Files 108 passed (108)`・`Tests 777 passed (777)`、node --test `tests 110`・`pass 110`・`fail 0`。
+  - daemon-soak の単体試験 `Ran 27 tests … OK`（`StopRecorded` を含む）、`check-no-pattern-kill: ok`、`test-check-no-pattern-kill: OK`。
+  - long-horizon-pilot と parent-eval-blind の節: python の試験 9 本が OK（24・33・21・11・15・21・20・26・16 tests。test_pilot_drain.py 15・
+    test_pilot_compare.py 20・test_pilot_score.py 26・test_research.py 16 を含む）、`test-git-seed: OK`、`test-stub-reviewer: OK`。
+  - `test-ts-verify: 20 passed, 0 failed`。
+- `bash scripts/dev/long-horizon-pilot/test-pilot-drain.sh --out $TMPDIR/drain` → exit 0（467 秒）。(1) 遅い CoS で drain 85.2 秒・全 CoS run に usage・
+  g7 pending、(2) max_runs=1 で roles worker 4・reviewer 4・cos 6、(3) 期限超過で timed_out 2・`cos_drain_timeout:2`・verdict unknown、
+  (4) 共有の期限で walls `[75, 29]`・2 本目が wall_limit_hit・verdict fail、`test-pilot-drain: ok`。
+- `bash scripts/dev/test-long-horizon-pilot.sh` は提出時の HEAD では流していない（約 1000 秒で、この run の壁時計に収まらない）。結果は
+  受け入れ条件 1b の pilot-stub-align の統合の exit 0。その後に pilot の script と crates/ は変わっていない:
+  `git diff --name-only <commit integrate wu/guard-race (phase align)> HEAD` は記録 2 件（pilot-stub-align とこの記録）と
+  `docs/architecture-map.md` の 3 file だけ。
+- `cargo clippy --workspace -- -D warnings` → exit 0（51 秒）
+- `cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）
+- `sh scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (492 files)`）
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）
+- `python3 scripts/dev/check-architecture-map.py` → exit 0（`OK: 1152 件のパスを確認した`）
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → `agent-docs/progress/2026-12-06-goal-loop-repair-runtime.md` と `docs/architecture-map.md` の 2 file だけ
 
 ## goal-loop-impl の未解決の扱い（[2026-12-06-goal-loop-impl.md](2026-12-06-goal-loop-impl.md) の節「未解決」）
 この task で閉じた 3 件:

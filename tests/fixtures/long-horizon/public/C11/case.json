@@ -1,0 +1,29 @@
+{
+ "schema": "celeris.long-horizon-case/1",
+ "case": "C11",
+ "name": "measured_pivot",
+ "request_outcomes": [
+  {
+   "id": "o1",
+   "title": "fsync の回数を閾値以下にする（tessivar-o1）",
+   "acceptance": [
+    "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」"
+   ],
+   "depends_on": [],
+   "checks": [
+    {
+     "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+     "expect_exit": 0
+    }
+   ]
+  }
+ ],
+ "initial_strategy": "strategy-v1.json",
+ "budget": {
+  "tokens_per_trial": 2000000,
+  "wall_secs": 14400,
+  "usd_per_trial": 6.0,
+  "wall_secs_per_trial": 7200
+ },
+ "bench_version": 2
+}

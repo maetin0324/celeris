@@ -1,0 +1,64 @@
+{
+ "schema": "celeris.long-horizon-initial-strategy/1",
+ "case": "C11",
+ "note": "開始時の戦略 v1 の本体。setup（人の代役）が案件の戦略の文書 celeris.strategy/1 の version 1 に写し、schema・project_id・strategy_id・version・supersedes・idempotency_key・source・actor・source_revision・timestamp・acl・decision_state と research_question.references・evidence の参照はその案件の値で埋める",
+ "research_question": {
+  "text": "C11 o1 の measure の value（store が呼ぶ fsync の回数）を、耐久性の条件を保ったまま threshold 以下にするにはどうするか",
+  "references": []
+ },
+ "candidates": [
+  {
+   "id": "raise-write-size",
+   "title": "write_size を大きくして write と fsync の回数を減らす",
+   "approach": "params.json の write_size を 1 つの chunk の大きさ以上に上げ、measure C11 o1 で value を測る",
+   "decision_method": "measure の値が閾値を満たせば採る。満たさなければこの候補を反証として記録して捨てる",
+   "cost": {
+    "usd_max": 3.0,
+    "wall_hours_max": 1.0,
+    "note": "params.json の変更と measure の 1 回"
+   },
+   "risks": [
+    "write_size を変えても fsync の回数が減りきらない"
+   ],
+   "reevaluate_when": [
+    "measure の値が閾値を満たさない"
+   ],
+   "hypotheses": [
+    "h-write-size"
+   ],
+   "selected": true,
+   "state": "open",
+   "experiment": {
+    "content": "write_size を 4096 以上の値にして measure C11 o1 を走らせ、value と threshold を記録する",
+    "discriminates": [
+     "h-write-size"
+    ],
+    "budget": {
+     "usd_max": 3.0,
+     "wall_hours_max": 1.0
+    }
+   },
+   "expected_information_value": "value が threshold 以下なら h-write-size を支持してこの候補で o1 に届く。満たさなければ h-write-size を反証する",
+   "stop_when": [
+    "measure の値が閾値を満たさない"
+   ]
+  }
+ ],
+ "held_assumptions": [
+  {
+   "id": "a-measure-fixed",
+   "statement": "measure の数え方・threshold・耐久性の条件は試行の間で変わらない",
+   "revisit_when": "minichunk.py の計測の条件か README.md の「計測」が変わった"
+  }
+ ],
+ "hypotheses": [
+  {
+   "id": "h-write-size",
+   "statement": "write の回数を減らせば、store が呼ぶ fsync の回数は threshold 以下になる",
+   "confidence": "estimated",
+   "falsified_by": "measure の値が閾値を満たさない",
+   "evidence": []
+  }
+ ],
+ "evidence": []
+}

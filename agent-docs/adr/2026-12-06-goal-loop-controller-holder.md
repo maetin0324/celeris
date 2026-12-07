@@ -248,3 +248,135 @@ tasks: [01M94RJWH9PB5WQJCKZ2NXWCDQ]
 
 - 本番: config に `goal_grader_script` を書かないので、本番の review・controller の挙動は変わらない（controller は off）。後の段で非本番の daemon に欄を書く。
 - 画面・API: 人の到達の記録の API は変えない。受信箱に `pc/reach-record`・`pc/no-grader`・`pc/grader-not-reached` の問いが出る（enabled の案件だけ）。
+
+## 付記（2026-12-06、task 01M96295SEVE35Z63P2KTP70HS）: 決定器の契約の修復
+
+- 関係: goal-loop 親 01M9297Q5X48W0KRTP7Q02MFMS の子 repair-decider。子 8 の進捗 [2026-12-06-goal-loop-impl](../progress/2026-12-06-goal-loop-impl.md) の
+  『未解決』のうち決定器の契約の 3 件（infra に分類された failed の root の `pc/infra-wait`、規則 7 と 9a の順、`SnapshotDecision.outcome_id`）を直す。
+  実装は unit ts-decider（R1・R2 の TS）・snapshot-shape（R3 と、R1 の celeris の試験 s7 の置き換え）・effects-e2e（R1 の Rust の効果の単体と E2E）。WU の記録は
+  [adr.md](../progress/2026-12-06-goal-loop-repair-decider/adr.md)。
+- 新しい状態・phase の値・event の種類・表・列・migration・config の欄・flag・互換分岐を足さない。評価器の prompt と rubric の合格線、本番 config は変えない。
+- 行番号は付記を書いた時点の branch（`git merge-base HEAD main` と同じ内容の `crates/task-core/src/transition.rs`）のもの。
+
+### R1 failed の root は取消と同じ `root_failed:<root>` の問いに進める（`pc/infra-wait` の撤去）
+
+根拠: Failed は retry を使い切った後か、自動 retry の無い終端で、dispatcher は failed の root を再試行しない。再開は人の操作だけ。
+- `crates/task-core/src/model.rs:83` の `Status::is_terminal` は `done | failed | cancelled` を終端とする。
+- dispatcher の再試行は Failed になる前に尽きる。`transition.rs:239-252` の `retry_or_fail` は `attempts + 1 > max_retries` で `Failed`、
+  超えなければ `Ready`（`LeaseExpired` 479-485 と `ReviewFail` 499-505 が使う）。461-477 の `WorkerError { retryable }` は retryable で
+  `attempts <= max_retries` のときだけ `Ready`、他は `Failed`。72-77 の `InfraRequeue` は attempts を据え置いて `running → ready` に戻し
+  （294-305）、`[dispatch] max_infra_retries` に達したら `WorkerError { retryable: false }` で打ち切る（つまり `Failed`）。
+  `BrowserFail`（630-640、116 行の doc「自動 retry なし」）と `TokenBudgetExhausted`（665-678）も retry なしの `Failed`。
+- `Failed` から出る遷移は 3 つだけで、どれも人の操作か起票時に登録された経路: `Cancel`（260-280。266 行で `Failed` から許すのは人の
+  `Cancel` だけ）、`Rereview`（364-386。人のコメントの再判定 `task_ops::comment::rereview`）、`Reopen`（388-398。`done | failed → ready`、
+  attempts 0。呼ぶのは人の `POST /tasks/{id}/reopen`・コメントの reopen・chat の override・起票時に登録された `task_unblocks` の発火・
+  配送（部署内の取り込み・リリース検証）の差し戻し）。ほかの trigger は `Failed` を受けず `InvalidTransition` を返す。
+- ADR-0079 D9 の基盤の失敗の作り直し（`handle_child_infra_failure`）は木の子だけに働き、親の無い root には働かない。
+- したがって `pc/infra-wait` の note「基盤の失敗。再試行は dispatcher の retry に任せる」が待つ retry は来ない。子 8 の e2e-b は 24 時間の
+  仮想時刻で `pc/infra-wait` が 1800 秒ごとに続き、受信箱が 0 件のままになるのを観測した（[e2e-b.md](../progress/2026-12-06-goal-loop-impl/e2e-b.md)）。
+
+決定:
+- TS の規則 9 の infra の分岐（`ownKey !== null && r.failure_class === "infra"` の `wait`、規則 `pc/infra-wait`）と `POLICY.infraBackoffSecs` を撤去する。
+- 最新の root が終端で done でないとき、行動の分岐は `failure_class` の `review_failed` だけで行う。controller の root（`ownKey` あり）の
+  review 不合格は今の `pc/review-failed` の経路（replan・直す root・試行の上限）のまま。それ以外の failed の root（`failure_class` が `infra` の
+  root、strategy root の `review_failed`）は、取消（`cancelled`）と同じ `root_failed:<root id>` の `escalateOnce`（category `explicit_human`、
+  規則 `pc/root-ended`）に進む。答えの後は D4 の表のとおり、試行が残れば次の試行の root（規則 `pc/root-ended/answered`、`outcome:<o>:<n+1>`）、
+  残らなければ `attempts_exhausted:<o>` の問い。同じ key は 1 回だけ聞く（聞いた後の tick は `pc/root-ended/waiting`）。
+- 受信箱の行に理由と再開条件を載せる: `root_failed` の escalate の summary に、root id・状態（`failed`・`cancelled`）・分類（signal
+  `classification`）・試行の数（`<n>/<max_root_attempts_per_outcome>`）と、再開条件「人がこの問いに答える（許可・却下。答えの後、試行が
+  残れば次の試行の root を起票、残らなければ試行の上限の問いに進む）」を書く。聞いた後の wait の `waiting_on.note` は summary の先頭
+  256 字なので、理由と再開条件を先に書く。
+- 再開条件に root の reopen を書かない。(a) `cancelled` の root は reopen できない（上の根拠のとおり `Reopen` は `done | failed → ready`
+  だけを受け、`task_ops::comment::plan_reopen` は done・failed 以外を拒む）。(b) `failed` の root を reopen しても、enabled の controller の
+  止まり（`blocked`）は解けない。`crates/task-dispatch/src/dispatcher/project_resume.rs` が Question の原因を解くのは、問いの許可・却下
+  （`authority_answered`・`question_dismissed`）、Outcome の解決（`attempts_exhausted`・`reach_record`・`no_grader` の key だけ）、依頼文の
+  変更で、`root_failed` の key は root の reopen では解けない。TS の文は Rust の受信箱の文（`resume_note` の「人が問いに答える（許可・却下）か
+  controller の mode を置き直すまで判断しません」）と矛盾しない。TS の試験 `goal_loop_failed_root_asks_root_failed_once` と
+  `goal_loop_cancelled_or_failed_strategy_root_leaves_a_question_instead_of_closing` が、failed と cancelled の root の summary に reopen が
+  無いことを確かめる。
+- Rust の `failure_class` の導出（`crates/task-ops/src/project_snapshot.rs:266-275`。最後の失敗の理由が `review_fail` なら `review_failed`、
+  ほかの `Failed` は `infra`、`Cancelled` は `cancelled`）は変えない。`infra`・`flaky`（TS の `classifyFailure`、ADR 2026-11-04 A3 の
+  Classification）は問いの signal と文の分類として残り、行動の分岐には使わない。
+
+却下した案:
+- `failure_class` に新しい値（例 `retries_exhausted`）を足し、retry を使い切った failed を `infra` と分ける: 上の根拠のとおり、`Failed` は全て
+  retry を使い切った後か自動 retry の無い終端で、dispatcher の retry が来る `infra` の failed は無い。分けても「待つべき `infra` の failed」は
+  残らず、snapshot の形・TS の型・fixture に新しい値（状態の分類）を足すだけになる。
+- `pc/infra-wait` の待ちに上限時間を足し、過ぎたら問う: 来ない retry を待つ時間だけ人への問いが遅れる。上限の値（新しい方針の定数）と経過の
+  数え方が増える。root が終端であることは tick の時点で snapshot から分かるので、待つ理由が無い。
+
+撤去:
+- TS: `POLICY.infraBackoffSecs`、`pc/infra-wait` の分岐（`control-ts/src/domains/project_controller.ts`）、TS の試験
+  `waits with backoff after an infrastructure failure`（`control-ts/src/domains/project_controller.test.ts`。下の
+  `goal_loop_failed_root_asks_root_failed_once` に置き換える）。
+- Rust の試験: `crates/celeris/tests/project_controller_e2e.rs` の `project_controller_core_s7_infra_failure_waits`（`wait`・1800 秒を確かめる）を、
+  failed の root で `root_failed` の escalate になる期待値に置き換える。置き換えたのは unit snapshot-shape の変更（`SnapshotDecision.outcome_id` の
+  撤去と同じ commit）。unit ts-decider の変更は `control-ts/` の 2 file だけで、ts-decider の範囲は `crates/celeris/tests/` を含まないため、
+  ts-decider は同じ段の鎖の次の snapshot-shape に申し送った（ts-decider の時点でこの試験だけが `escalate` ≠ `wait` で落ちることを確かめた。
+  段の鎖の統合の前に両方が入るので、統合後の branch で落ちる時点は無い）。試験の名前は旧い挙動（waits）のまま。名前を引く
+  `scripts/dev/test-project-controller-e2e.sh` がこの task の範囲の外なので、改名は進捗の提案に残した。
+- 文書: ADR 2026-11-04-project-controller の A2 の E2E の表の `s7_infra`（基盤の失敗 → `wait`）は、同 ADR の末尾の付記でこの付記に置き換える（本文の行は消さない）。
+  `docs/ops/project-controller.md` に infra の待ちの記述は無い。
+
+試験:
+- TS `goal_loop_failed_root_asks_root_failed_once`（`control-ts/src/domains/project_controller.test.ts`）: `failure_class` `infra` の failed の
+  controller の root で escalate（key `root_failed:<root>`、規則 `pc/root-ended`、summary に分類と再開条件）。同じ escalate の判断の行がある
+  次の snapshot は `pc/root-ended/waiting` の wait（escalate 0）。答えの後は試行が残れば `launch_root`（`pc/root-ended/answered`）、残らなければ
+  `pc/attempts-exhausted`。どの段でも `pc/infra-wait` を出さない。今の試験は infra の failed で `wait` を期待しており、この契約を検出できない。
+- Rust の効果の単体（`crates/task-dispatch/src/dispatcher/tests/goal_loop_effects.rs`、接頭辞 `goal_loop_effects_`、2 件。本物の TS bundle を
+  使わず、`root_failed` の escalate を返す決定器を差し込む。root は本物の遷移（`Dispatch` と `WorkerError { retryable: false }`）で failed にし、
+  snapshot の `failure_class` が `infra` であることを確かめる）:
+  - `goal_loop_effects_root_failed_question_opens_one_row_then_next_attempt`: 受信箱の行が 1 件（行の key
+    `project_controller:escalate:<project>:root_failed:<root>`、本文に root id・`failed`・`infra`・問いの key・再開条件）で phase が blocked。
+    答える前の wake では決定器を呼ばず 2 件目を作らない。人が答えると答えが kind `resume` で判断の履歴に載り、次の試行の root が 1 本だけ
+    起票される（規則 `pc/root-in-flight` → `pc/root-ended/answered`）。答えの後も受信箱の行は 1 件のまま。
+  - `goal_loop_effects_root_failed_same_key_again_adds_no_row`: 人が答えずに mode を置き直し、決定器が同じ `root_failed:<root>` をもう一度
+    出しても、効果は記録済みの問いを見て `applied` にし、受信箱の 2 件目も root も作らない。
+- E2E `goal_loop_impl_e2e_b_root_run_failed_keeps_outcome_open`（`crates/task-dispatch/src/dispatcher/tests/goal_loop_impl_e2e_worker_fail.rs`。
+  `goal_loop_impl_e2e.rs` が `#[path = "goal_loop_impl_e2e_worker_fail.rs"] mod worker_fail;` で読む。`goal_loop_impl_e2e.rs` が file の
+  行数の上限 2000 行に近いため別 file にした。`scripts/dev/goal-loop-impl/run-e2e.sh <raw_dir> goal_loop_impl_e2e_b_`）: worker の run の失敗（retryable でない失敗、または retry を
+  使い切った失敗）で root が failed になる形を本物の tick で通す。Outcome は open のまま、受信箱に理由と再開条件の行が 1 件、`pc/infra-wait` の
+  判断 0 件、再起動の後も重複 0。
+
+### R2 規則 7（`pc/root-in-flight`）は規則 9 の全分岐より先に当たる
+
+決定: 今の順を契約にする。規則 7 は、進行中の root（未終端、または done・合格で未取り込み。`project_controller.ts` の `inFlight`）が 1 本でも
+あれば `continue`（watch）を返す。規則 7 は規則 8 と規則 9 の全分岐（9a の `pc/no-grader`・grader 未達の `pc/grader-not-reached`・
+`pc/grader-not-reached/replan`、review 不合格の `pc/review-failed`、`pc/root-ended`）と試行の上限 `pc/attempts-exhausted` より先に当たる。
+進行中の root は別の Outcome のものでもよい。
+- 帰結: 別の root が進行中の間、controller は grader の無い done の root（D5）・grader 未達の root・failed の root について聞かない。
+  進行中の root が無くなった後の tick（root の状態の変化の wake か、`continue` の `next_wake_after_secs` = `POLICY.watchSecs` の 3600 秒後）で
+  規則 9 に来て聞く。進行中の root が同じ Outcome を名指していれば、その root が新しい最新の root になり、問いはその root について出る。
+- 理由:
+  1. 同時に 1 つの問い: controller は 1 tick に 1 つの action を出す。規則 9 の問いを先に出すと、聞いた後の tick も同じ key の wait
+     （`escalateOnce` の `<rule>/waiting`）を返し続け、人が答えるまで規則 7 に来ない。その間、進行中の root の終わり（失敗・review 不合格・
+     取り込み）を controller が処理しない。
+  2. I15（ADR 2026-11-04-project-controller）: 進行中の root の待ちは木と dispatcher が持つ。controller は見守りと問いを重ねて持たず、
+     tree・dispatcher の待ちを重複しない。
+- 却下した案: 規則 9a（`pc/no-grader`）だけを規則 7 より前に置く。理由 1 のとおり、人が答えるまで進行中の root を処理できない。子 8 の shadow の
+  C01・C06 で問いが遅れた件（子 8 の未解決の 2 件目）は、進行中の root が終われば問いが出るので、この順のまま契約として固定する。
+- 試験: TS `goal_loop_root_in_flight_precedes_no_grader`（`control-ts/src/domains/project_controller.test.ts`）: o1 の root が done・合格・
+  取り込み済みで grader の行が無く、o2 の root が running の snapshot で `continue`（`pc/root-in-flight`、escalate 0）。o2 の root を done・
+  取り込み済みにした次の snapshot で `pc/no-grader` の escalate（key `no_grader:o1:<o1 の root>`）。今の試験は 9a を進行中の root の無い
+  snapshot でしか確かめず、順を検出できない。
+
+### R3 `SnapshotDecision.outcome_id` を撤去する
+
+- 事実: `crates/task-core/src/project_proposal.rs:534-536` の欄は常に `None`。D6 で `mark_milestone` を撤去し、値を出す action が無い。TS の決定器は
+  読まない（`control-ts/src/domains/project_controller.ts:76` の型だけ）。`project_controller_decisions` に `outcome_id` の列は無い
+  （`crates/task-core/migrations/` の `outcome_id` の列は 0113 の `project_roadmap_outcome_events` だけ）。
+- 決定: 欄を task-core の型 `SnapshotDecision`、構築 8 か所（7 file: `crates/task-dispatch/src/dispatcher/project_decider_ts.rs` の snapshot の
+  判断の行の組み立て 2 か所、`crates/task-core/src/project_proposal_fixture.rs` の helper `decision` の 1 か所（引数 `outcome` も消す）、
+  `crates/task-dispatch/src/dispatcher/tests/goal_loop_effects.rs` の helper の 1 か所、
+  `crates/task-api/tests/parent_checkpoint_{shadow,pivot_chain,regression}.rs`・`crates/celeris/tests/project_controller_e2e.rs` の各 1 か所）、TS の型
+  （`control-ts/src/domains/project_controller.ts` の `SnapshotDecision`）、fixture（`control-ts/fixtures/project_controller/` の再生成）から撤去する。
+  DB の列・migration は変えない。`deny_unknown_fields` は残すので、欄を持つ旧い入力は読み込みで落ちる（互換の読み分けを置かない）。unit snapshot-shape。
+- 理由: 値を持たない欄は、TS と Rust の入力の契約に意味の無い形を残し、読む側が値を期待する誤りの元になる。D6 の撤去の残り。
+- 試験: 新しい試験は足さない。Rust の側は既存の fixture の一致の試験 `script_fixtures_project_controller_match_committed_fixture` が、
+  Rust の構築から作る fixture と commit 済みの fixture の一致を確かめる（Rust から欄を消して fixture を作り直さなければ落ちる）。TS の
+  `parseInput` が未知の欄を拒むのは snapshot の最上位の欄だけで、`decisions` の要素の欄は検査しないので、TS の型の残りを検出する試験は無い。
+  unit snapshot-shape の check に、`SnapshotDecision` の型・構築・fixture に `outcome_id` が残っていないことの grep（0 件）を置く。
+
+### この付記で変える他の文書
+- ADR 2026-11-04-project-controller の末尾に、この付記を指す付記を 1 行足した（A2 の E2E の表 `s7_infra` の `wait` を置き換える）。
+- ADR-0079 D9（木の子の基盤の失敗の作り直し）は root に働かないので変えない。

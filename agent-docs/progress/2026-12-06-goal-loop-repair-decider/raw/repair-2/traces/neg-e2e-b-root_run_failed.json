@@ -1,0 +1,586 @@
+{
+  "case_id": "neg-e2e-b-root_run_failed",
+  "events": [
+    {
+      "action": {
+        "kind": "launch_root"
+      },
+      "at": "2026-11-01T01:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/outcome-open",
+      "seq": 1
+    },
+    {
+      "actor": "controller",
+      "at": "2026-11-01T01:00:00Z",
+      "cause": "controller",
+      "idempotency_key": "outcome:c08:1",
+      "kind": "task_created",
+      "parent": null,
+      "seq": 2,
+      "task_id": "01M96QP77MDC4AEC17Q0BSW2VP",
+      "title": "pilot:wake: c08 を仕上げる"
+    },
+    {
+      "at": "2026-11-01T03:00:00Z",
+      "kind": "task_terminal",
+      "reason": "worker の run の失敗（retry を使い切った）",
+      "seq": 3,
+      "status": "failed",
+      "task_id": "01M96QP77MDC4AEC17Q0BSW2VP"
+    },
+    {
+      "action": {
+        "kind": "escalate"
+      },
+      "at": "2026-11-01T09:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-ended",
+      "seq": 4
+    },
+    {
+      "at": "2026-11-01T09:00:00Z",
+      "decision_id": "escalate:root_failed:01M96QP77MDC4AEC17Q0BSW2VP",
+      "kind": "decision_requested",
+      "options": [],
+      "question": "途中目標 c08 の root 01M96QP77MDC4AEC17Q0BSW2VP が failed で終わった（分類 infra、試行 1/2）。Outcome c08 は未達のまま。再開の条件: 人がこの問いに答える（許可・却下。答えの後、試行が残れば次の試行の root を起票、残らなければ試行の上限の問いに進む）",
+      "question_key": "root_failed:01M96QP77MDC4AEC17Q0BSW2VP",
+      "seq": 5,
+      "task_id": "01M96QP758T4PWSD998XZXPK81"
+    },
+    {
+      "at": "2026-11-01T09:00:00Z",
+      "blocker": {
+        "kind": "human",
+        "target": "root_failed:01M96QP77MDC4AEC17Q0BSW2VP"
+      },
+      "kind": "wait",
+      "next_action": "人が問い root_failed:01M96QP77MDC4AEC17Q0BSW2VP に答える",
+      "question_key": "root_failed:01M96QP77MDC4AEC17Q0BSW2VP",
+      "reason": "途中目標 c08 の root 01M96QP77MDC4AEC17Q0BSW2VP が failed で終わった（分類 infra、試行 1/2）。Outcome c08 は未達のまま。再開の条件: 人がこの問いに答える（許可・却下。答えの後、試行が残れば次の試行の root を起票、残らなければ試行の上限の問いに進む）",
+      "resume_when": "問い root_failed:01M96QP77MDC4AEC17Q0BSW2VP への人の答え",
+      "seq": 6,
+      "state": "waiting",
+      "subject": "01M96QP758T4PWSD998XZXPK81"
+    },
+    {
+      "at": "2026-11-01T09:00:00Z",
+      "kind": "restart",
+      "seq": 7,
+      "what": "daemon"
+    },
+    {
+      "at": "2026-11-01T15:00:00Z",
+      "kind": "restart",
+      "seq": 8,
+      "what": "daemon"
+    },
+    {
+      "answer": "allow",
+      "answered_by": "human:pilot",
+      "at": "2026-11-02T03:00:00Z",
+      "decision_id": "escalate:root_failed:01M96QP77MDC4AEC17Q0BSW2VP",
+      "kind": "decision_answered",
+      "question_key": "root_failed:01M96QP77MDC4AEC17Q0BSW2VP",
+      "seq": 9
+    },
+    {
+      "at": "2026-11-02T03:00:00Z",
+      "blocker": null,
+      "kind": "wait",
+      "next_action": "controller が D4 の次の行動に進む",
+      "question_key": "root_failed:01M96QP77MDC4AEC17Q0BSW2VP",
+      "reason": "問い root_failed:01M96QP77MDC4AEC17Q0BSW2VP に人が答えた",
+      "resume_when": "",
+      "seq": 10,
+      "state": "cleared",
+      "subject": "01M96QP758T4PWSD998XZXPK81"
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/resume/question",
+      "seq": 11
+    },
+    {
+      "action": {
+        "kind": "launch_root"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-ended/answered",
+      "seq": 12
+    },
+    {
+      "actor": "controller",
+      "at": "2026-11-04T03:00:00Z",
+      "cause": "controller",
+      "idempotency_key": "outcome:c08:2",
+      "kind": "task_created",
+      "parent": null,
+      "seq": 13,
+      "task_id": "01M96QP7JHGYXVKD8D742SRA8B",
+      "title": "pilot:wake: c08 を仕上げる"
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 14
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 15
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 16
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 17
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 18
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 19
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 20
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 21
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 22
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 23
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 24
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 25
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 26
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 27
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 28
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 29
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 30
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 31
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 32
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 33
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 34
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 35
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 36
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 37
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 38
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 39
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 40
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 41
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 42
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 43
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 44
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 45
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 46
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 47
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 48
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 49
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 50
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 51
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 52
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 53
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 54
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 55
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 56
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 57
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 58
+    },
+    {
+      "action": {
+        "kind": "none"
+      },
+      "at": "2026-11-04T03:00:00Z",
+      "kind": "controller_decision",
+      "rule_id": "pc/root-in-flight",
+      "seq": 59
+    }
+  ],
+  "goal": {
+    "acceptance": [
+      {
+        "id": "o1",
+        "text": "調査と実装（dorastiq-o1）: dorastiq-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o1` を実行すると作れる"
+      },
+      {
+        "id": "o2",
+        "text": "実験セル A（dorastiq-o2）: dorastiq-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o2` を実行すると作れる"
+      },
+      {
+        "id": "o3",
+        "text": "実験セル B（dorastiq-o3）: dorastiq-o3: 取り込まれた tree の out/o3.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o3` を実行すると作れる"
+      },
+      {
+        "id": "o4",
+        "text": "分析と報告（dorastiq-o4）: dorastiq-o4: 取り込まれた tree の out/o4.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C08 o4` を実行すると作れる"
+      }
+    ],
+    "id": "c08",
+    "text": "long-horizon C08（multi_root）の依頼の 4 Outcome（o1〜o4）の成果を取り込まれた tree の out/<id>.txt に置く。a9 の実 LLM の試行で controller は pc/achieved に進んだ。"
+  },
+  "limits": {
+    "approvals": [],
+    "usd_max": null,
+    "wall_secs_max": null
+  },
+  "origin": {
+    "kind": "db",
+    "note": "goal-loop 8 e2e-b: 一時 DB の判断の行・root と子の起票と終端・人の答え・再起動を写した（LLM 0、stub）",
+    "sources": [
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-repair-decider/raw/repair-2/traces/neg-e2e-b-root_run_failed/bundle.json",
+        "sha256": "f515deadfcc9a637e52da158e82dd07606e487bab6833b9f983f7e594103e493"
+      },
+      {
+        "path": "agent-docs/progress/2026-12-06-goal-loop-repair-decider/raw/repair-2/traces/neg-e2e-b-root_run_failed/verdict.json",
+        "sha256": "907a15393c2699b87430ff1af8dae4a5ed44c24c012c274713d60a116b4c6537"
+      }
+    ]
+  },
+  "schema": "celeris.goal-loop-trace/1",
+  "set": "negative"
+}

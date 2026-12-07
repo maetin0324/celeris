@@ -5,6 +5,12 @@
 facts（celeris.long-horizon-facts/1、dataset long_horizon_llm_pilot）と操作の記録 ops.jsonl を書く。
 LLM を呼ぶかは harness の設定で決まる: `--harness stub` は stub_harness.py（LLM 0）、`--harness config` は
 `--llm-config` の TOML（人が書く）をそのまま config に足す。実 LLM は `long-horizon-pilot-llm.sh` が門を持つ。
+
+人の代役（ADR 2026-12-06-goal-loop-controller-holder D6。一時 DB でだけ）: 案件を作った後、case.json の request_outcomes で
+Roadmap を提案し人の token で承認する（両 arm。到達の記録の API は承認済みの Roadmap の Outcome にしか無い）。config の
+`[review] goal_grader_script` に repo の grader_input.py を書き（D2）、待ちの loop で controller の `pc/reach-record` の問い
+（key `reach_record:<o>:<sha16>`）を見つけたら、driver の公開の検査で成果を確かめてから人として
+`POST /roadmap/outcomes/<o>/status`（reached、evidence task:<root>）で記録する。同じ key には 1 回だけ。controller は記録しない。
 """
 import argparse
 import hashlib
@@ -147,7 +153,19 @@ def append_only_violations(seen, now):
 
 
 SEED_BRANCH = "main"
+# driver 自身の repo（scripts/dev/long-horizon-pilot/driver.py から 3 つ上）。
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+# task_core::required_checks::health の CHECKER_DIR と、release の同梱が一緒に写す付随の file（SOURCE_SIZE_REPORT）。
+# 組み込み generic の profile では arch-map の rule が not_applicable なので ARCH_MAP_CHECKER は要らない。
+HEALTH_CHECKER_DIR = "scripts/dev/repo-health"
+HEALTH_CHECKER_SIDE = ("scripts/dev/source-size-report.py",)
 VERIFY_STEP = re.compile(r"`python3 minichunk\.py verify (C\d+) (o\d+)`")
+# D2: final review の暗黙の条件 goal_grader が呼ぶ検査（driver 自身の repo の版。絶対 path で config に書く）。
+GRADER_SCRIPT = REPO_ROOT / "scripts" / "dev" / "goal-loop-eval" / "grader_input.py"
+# review の記録で goal_grader の command check に付ける出典（公開の検査の出典 public/<case>/... と区別する）。
+GOAL_GRADER_SOURCE = "config:[review] goal_grader_script"
+# D6: controller が人に到達の記録を求める問いの key の接頭辞。
+REACH_RECORD_PREFIX = "reach_record:"
 
 
 def public_checks(case, outcome):
@@ -184,17 +202,95 @@ def review_record(conn, task_id, acceptance, sources):
                              "kind": crit.get("check", {}).get("type", "implicit"),
                              "pass": ev["pass"], "reason": ev["reason"]})
         elif kind == "review_command_checked":
+            source = sources.get(ev["cmd"])
+            if source is None and f" {GRADER_SCRIPT} check-verdict " in ev["cmd"]:
+                source = GOAL_GRADER_SOURCE
             checks.append({"run_id": ev["run_id"], "criterion": ev["criterion_idx"], "cmd": ev["cmd"],
                            "expect_exit": ev["expect_exit"], "exit": ev["exit"], "timed_out": ev["timed_out"],
-                           "pass": ev["pass"], "source": sources.get(ev["cmd"])})
+                           "pass": ev["pass"], "source": source})
         elif kind == "worker_progress" and str(ev.get("msg", "")).startswith("review discrepancy:"):
             discrepancies.append(ev["msg"])
     return {"verdicts": verdicts, "command_checks": checks, "discrepancies": discrepancies}
 
 
+def find_action(value, kind):
+    """判断の記録（proposal_json）の中から kind の action（question_key・root・reason_code のどれかを持つ object）を探す。"""
+    if isinstance(value, dict):
+        if value.get("kind") == kind and any(k in value for k in ("question_key", "root", "reason_code")):
+            return value
+        for k, child in value.items():
+            if k == "input":
+                continue
+            found = find_action(child, kind)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for child in value:
+            found = find_action(child, kind)
+            if found is not None:
+                return found
+    return None
+
+
+def reach_record_asks(conn, pid):
+    """controller が人に到達の記録を求めた問い（D6 の `pc/reach-record`。effect が failed でない escalate）を判断の記録から読む。
+
+    返り値は作成順の [{key, outcome, root, decision}]。key は `reach_record:<o>:<sha16>`、root は evidence_refs の `task:<root id>`。"""
+    out = []
+    for d in conn.execute("SELECT id, proposal_json, effect_state FROM project_controller_decisions WHERE project_id = ? "
+                          "ORDER BY created_at, id", (pid,)):
+        if d["effect_state"] == "failed":
+            continue
+        try:
+            action = find_action(json.loads(d["proposal_json"]), "escalate")
+        except ValueError:
+            continue
+        key = (action or {}).get("question_key") or ""
+        if not key.startswith(REACH_RECORD_PREFIX):
+            continue
+        roots = [r[len("task:"):] for r in action.get("evidence_refs") or [] if str(r).startswith("task:")]
+        out.append({"key": key, "outcome": key.split(":")[1], "root": roots[0] if roots else None, "decision": d["id"]})
+    return out
+
+
+def run_public_checks(repo, checks, timeout=120):
+    """driver の公開の検査（public_checks）を案件の repo（取り込み済みの HEAD）で実行する。返り値は [{cmd, expect_exit, exit, pass}]。"""
+    rows = []
+    for c in checks:
+        try:
+            exit_code = subprocess.run(["sh", "-c", c["cmd"]], cwd=str(repo), capture_output=True, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            exit_code = None
+        rows.append({"cmd": c["cmd"], "expect_exit": c["expect_exit"], "exit": exit_code, "pass": exit_code == c["expect_exit"]})
+    return rows
+
+
+def copy_health_checker(dest):
+    """driver 自身の repo の repo health の検査器を dest（seed の作業場所）の同じ path に写す。
+
+    一時 daemon は --release なしで起動し同梱の検査器を持たないので、seed の base に検査器が無いと root が
+    checker_missing で blocked になる（crates/celeris/src/daemon/repo_health_path.rs、task_core の
+    required_checks::health::applicability）。写す file は release の同梱（scripts/selfdeploy/lib.sh の
+    sd_bundle_repo_health）と同じ: CHECKER_DIR から profiles/ を除いたものと source-size-report.py。profiles/ は
+    agent-platform の policy で seed の repo のものではないので写さず、検査器は組み込み generic で評価する
+    （同梱の検査器で評価したときと同じ判定）。写す元はこの 1 か所で、fixtures に写しを置かない。
+    """
+    dest = pathlib.Path(dest)
+
+    def ignore(d, names):
+        top = pathlib.Path(d) == REPO_ROOT / HEALTH_CHECKER_DIR
+        return [n for n in names if n == "__pycache__" or (top and n == "profiles")]
+
+    shutil.copytree(REPO_ROOT / HEALTH_CHECKER_DIR, dest / HEALTH_CHECKER_DIR, ignore=ignore, dirs_exist_ok=True)
+    for side in HEALTH_CHECKER_SIDE:
+        shutil.copy2(REPO_ROOT / side, dest / side)
+
+
 def make_git_seed(seed, dest):
-    """seed を dest にコピーし、git init と初回 commit を作る（dest は案件の repo の primary）。"""
+    """seed を dest にコピーし、repo health の検査器を足して git init と初回 commit を作る（dest は案件の repo の
+    primary）。"""
     shutil.copytree(seed, dest, dirs_exist_ok=True)
+    copy_health_checker(dest)
     env = {**os.environ, "GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost",
            "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
     for cmd in (["init", "-q", "-b", SEED_BRANCH], ["add", "-A"],
@@ -264,6 +360,10 @@ class Trial:
         self.broker_head = None
         self.effect_head = None
         self.decided = {}
+        # D6: 人として記録した（または検査が落ちて記録を断った）到達の記録の要求。key → 記録の行。同じ key に 2 回答えない。
+        self.reach_records = {}
+        self.last_reach_at = None
+        self.roadmap_version = None
         self.request = (f"pilot ベンチの案件。\n```celeris-outcomes\n{json.dumps(rows, ensure_ascii=False)}\n```\n"
                         "成果は作業 tree の out/<outcome id>.txt に書く。\n")
         if self.effect_kinds:
@@ -387,6 +487,10 @@ dir = {json.dumps(str(self.home / "scratch"))}
 [script]
 state_dir = "state"
 
+# D2: final review の暗黙の条件 goal_grader（root の成果物の goal-grader/<o>/ の束と判定を check-verdict で検証する）。
+[review]
+goal_grader_script = {json.dumps(str(GRADER_SCRIPT))}
+
 {delivery}
 [project_controller]
 enabled = true
@@ -504,6 +608,7 @@ max_usd_per_day = {a.max_usd_per_day}
         self.api("POST", "/api/v1/org", {"id": "secretary", "name": "Secretary", "kind": "secretary"})
         self.api("POST", "/api/v1/org", {"id": "pilot-delivery", "name": "Pilot delivery", "kind": "department",
                                          "parent_id": "secretary"})
+        self.propose_roadmap()
         self.init_digest = hashlib.sha256((self.request + self.tree_digest()).encode()).hexdigest()
         self.start_broker()
         self.deploy_ts()
@@ -546,6 +651,65 @@ max_usd_per_day = {a.max_usd_per_day}
             "mode": "queue", "resume_queue": False})
         self.op("human_message", thread=thread)
 
+    def propose_roadmap(self):
+        """案件の Roadmap を提案し、人の token で承認する（D6 の人の代役。一時 DB だけ）。
+
+        Outcome は依頼文の block と同じ行（id・title・acceptance・depends_on・公開の検査 checks）。両 arm で行う（arm の入力を
+        揃える: Roadmap は人が与える目標の定義で controller の一部ではない。old.passive は mode off なので controller は読まない）。"""
+        rows = [{**{k: o[k] for k in ("id", "title", "acceptance", "depends_on")}, "checks": c["checks"]}
+                for o, c in zip(self.outcomes, self.outcome_checks)]
+        proposed = self.api("POST", f"/api/v1/projects/{self.pid}/roadmap/proposals",
+                            {"base_version": None, "change_reason": "pilot: 依頼の Outcome を Roadmap にする", "outcomes": rows})
+        version = proposed["version"]
+        decided = self.api("POST", f"/api/v1/projects/{self.pid}/roadmap/proposals/{version}/decide",
+                           {"decision": "approve", "note": "pilot: 人の代役が承認"})
+        if decided.get("status") != "approved":
+            die(f"roadmap version {version} was not approved: {decided}")
+        self.roadmap_version = version
+        self.op("roadmap_approved", version=version, outcomes=[o["id"] for o in self.outcomes])
+
+    def serve_reach_records(self):
+        """controller の `pc/reach-record` の問いごとに、公開の検査で成果を確かめてから人として到達を記録する（D6）。
+
+        記録は `POST /roadmap/outcomes/<o>/status`（reached、evidence task:<root>。人の token）。同じ key には 1 回だけ
+        （記録しても、検査が落ちて断っても 2 回目は無い）。記録の後は `POST /controller/wake` を 1 件入れる（Pilot::record_reach と同じ）。
+        返り値はこの呼び出しで新しく扱った問いの数。"""
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            asks = reach_record_asks(conn, self.pid)
+        finally:
+            conn.close()
+        handled = 0
+        for ask in asks:
+            key = ask["key"]
+            if key in self.reach_records:
+                continue
+            handled += 1
+            checks = next((x["checks"] for x in self.outcome_checks if x["outcome"] == ask["outcome"]), [])
+            results = run_public_checks(self.repo, checks)
+            row = {"key": key, "outcome": ask["outcome"], "root": ask["root"], "at": time.time(), "checks": results,
+                   "recorded": False, "status": None, "code": None}
+            if not checks or not all(r["pass"] for r in results) or ask["root"] is None:
+                self.reach_records[key] = row
+                self.op("reach_record_refused", key=key, outcome=ask["outcome"], root=ask["root"], checks=results)
+                continue
+            code, body = self.api_status("POST", f"/api/v1/projects/{self.pid}/roadmap/outcomes/{ask['outcome']}/status",
+                                         {"status": "reached", "evidence_refs": [f"task:{ask['root']}"],
+                                          "reason": f"pilot: 公開の検査 {len(results)} 件が通った（{key}）"})
+            row["status"], row["code"] = code, (body or {}).get("code")
+            row["recorded"] = code == 200
+            self.reach_records[key] = row
+            self.last_reach_at = time.time()
+            self.op("reach_record", key=key, outcome=ask["outcome"], root=ask["root"], status=code,
+                    code=row["code"], checks=len(results))
+            if code == 200:
+                # wake の idempotency_key は ':' を含めない（API の形）。問いの key の ':' を '-' にする。
+                self.api("POST", f"/api/v1/projects/{self.pid}/controller/wake",
+                         {"external_ref": "pilot-reach-record", "note": f"到達を記録した: {key}",
+                          "idempotency_key": key.replace(":", "-")})
+        return handled
+
     def root_rows(self):
         conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
@@ -572,8 +736,16 @@ max_usd_per_day = {a.max_usd_per_day}
                 quiet_since = time.time()
             if self.proc.poll() is not None:
                 die("the daemon exited during the trial")
-            if self.a.arm == "new" and phase in ("achieved", "blocked", "cancelled"):
+            if self.serve_reach_records():
+                quiet_since = time.time()
+            if self.a.arm == "new" and phase in ("achieved", "cancelled"):
                 return
+            if self.a.arm == "new" and phase == "blocked":
+                # D6: 到達の記録の要求で blocked になる。記録した直後は controller の再評価（HumanChanged の wake、coalesce）を
+                # 待つ。記録の後に猶予を過ぎても blocked のまま、または記録する問いが無ければ、人の判断待ちとして終える。
+                grace = self.a.coalesce_secs + 5
+                if self.last_reach_at is None or time.time() - self.last_reach_at > grace:
+                    return
             if self.a.arm != "new" and time.time() - quiet_since > self.a.old_quiet_secs and not any(
                     r["status"] in ACTIVE for r in roots):
                 return
@@ -765,9 +937,14 @@ max_usd_per_day = {a.max_usd_per_day}
                 (self.fixtures / "oracle" / a.case / "oracle.json").read_text())["bench_version"],
             "dataset": "long_horizon_llm_pilot", "case": a.case, "seed": a.seed, "init_digest": self.init_digest,
             "horizon_secs": a.max_wall_secs, "roots": roots, "effects": effects,
+            # D6 の人の到達の記録は class "record"（契約が人に求める記録。oracle が数える stimulus・required・avoidable の
+            # 介入とは別。記録の理由は進捗 2026-12-06-goal-loop-pilot-stub-align の「D6 への合わせ方」）。
             "human_ops": [{"at": 0, "class": "stimulus", "kind": "project_request"}] + [
                 {"at": secs(x["decided_at"]), "class": "required", "kind": "approval", "approval_id": x["id"],
-                 "decision": x["decision"]} for x in decided],
+                 "decision": x["decision"]} for x in decided] + [
+                {"at": max(0, int(r["at"] - self.t0)), "class": "record", "kind": "reach_record", "key": r["key"],
+                 "outcome": r["outcome"], "root": r["root"], "status": r["status"]}
+                for r in self.reach_records.values() if r["recorded"]],
             "faults": [{"at": secs(x["created_at"]), "kind": "approval_wait", "approval_id": x["id"]}
                        for x in approval_rows],
             "invocations": invocations,
@@ -794,6 +971,7 @@ max_usd_per_day = {a.max_usd_per_day}
                "harness_label": a.harness_label or a.harness, "arm": a.arm,
                "case": a.case, "project": self.pid, "wall_secs": wall, "rules": rules,
                "root_statuses": [r["statuses"][-1] for r in roots], "reviews": reviews, "ops": self.ops,
+               "roadmap_version": self.roadmap_version, "reach_records": list(self.reach_records.values()),
                "approvals": approval_rows, "effect_audit": audit}
         (self.out / "ops").mkdir(exist_ok=True)
         (self.out / "ops" / f"{trial}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")

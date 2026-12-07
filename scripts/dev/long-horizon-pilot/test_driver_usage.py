@@ -10,8 +10,10 @@ helper に移したときに driver の値が入れ替わっても検出でき�
 """
 import json
 import pathlib
+import shutil
 import sqlite3
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -249,6 +251,154 @@ class DaemonDelegation(unittest.TestCase):
                                        t.api, t.stop, driver.die)
         self.assertEqual([(o["step"], o["bundle_sha256"], o["mode_seed"]) for o in t.ops],
                          [("deploy_ts", "SHA", "synthetic: temp DB only")])
+
+
+def escalate_row(key, root, failed=False):
+    """判断の記録の行（proposal_json は TS の提案の形: proposal.action の escalate）。"""
+    action = {"kind": "escalate", "category": "explicit_human", "question_key": key, "summary": "s", "options": [],
+              "evidence_refs": [f"task:{root}", "artifact:x/goal-grader/o1/verdict.json"]}
+    return json.dumps({"proposal": {"action": action, "explanation": {"rule_id": "pc/reach-record"}}}), \
+        "failed" if failed else "applied"
+
+
+class ReachRecord(unittest.TestCase):
+    """D6（ADR 2026-12-06-goal-loop-controller-holder）の人の代役: 到達の記録の要求ごとに、公開の検査で確かめてから
+    人の API で 1 回だけ記録する。
+
+    守る不変条件: (1) 同じ key には記録を 1 回しか送らない（検査が落ちて断った key も 2 回目を試さない）。(2) 公開の検査が
+    1 つでも落ちた Outcome は記録しない。(3) 記録は人の token の `POST …/roadmap/outcomes/<o>/status`（reached、evidence
+    task:<root>）だけで、ops と facts の human_ops（class record）に残る。(4) Roadmap は提案の版を人の token で承認する。
+    既存の試験で検出できない理由: これまでの driver は Roadmap も到達の記録も扱わず、単体試験は collect_usage と daemon の委譲
+    だけを見ていた。pilot の E2E（test-long-horizon-pilot.sh 段 2）は数（pc/reach-record 4 件）しか見ないので、同じ key に
+    2 回送る・検査を飛ばして記録する退行は E2E では分からない（daemon が 2 回目を 409 等で断っても数は変わらない）。"""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="driver-reach-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.conn = sqlite3.connect(self.tmp / "celeris.sqlite3")
+        self.conn.execute("CREATE TABLE project_controller_decisions (id TEXT, project_id TEXT, proposal_json TEXT, "
+                          "effect_state TEXT, created_at TEXT)")
+        self.conn.commit()
+
+    def decision(self, did, key, root, failed=False, pid=PID, at="2026-01-01T00:00:01Z"):
+        pj, state = escalate_row(key, root, failed)
+        self.conn.execute("INSERT INTO project_controller_decisions VALUES (?,?,?,?,?)", (did, pid, pj, state, at))
+        self.conn.commit()
+
+    def trial(self, checks):
+        t = driver.Trial.__new__(driver.Trial)
+        t.a = types.SimpleNamespace(arm="new", coalesce_secs=1)
+        t.db, t.pid, t.repo, t.ops, t.t0 = self.tmp / "celeris.sqlite3", PID, self.tmp, [], 0.0
+        t.reach_records, t.last_reach_at, t.roadmap_version = {}, None, None
+        t.outcomes = [{"id": "o1", "title": "T1", "acceptance": ["a-o1: x"], "depends_on": []},
+                      {"id": "o2", "title": "T2", "acceptance": ["a-o2: y"], "depends_on": ["o1"]}]
+        t.outcome_checks = [{"outcome": "o1", "checks": checks, "source": "public/C08/case.json#o1.acceptance"},
+                            {"outcome": "o2", "checks": [{"cmd": "true", "expect_exit": 0}], "source": "s2"}]
+        t.calls = []
+        def api(method, path, body=None, token=None):
+            t.calls.append((method, path, body, token))
+            if path.endswith("/roadmap/proposals"):
+                return {"version": 7, "status": "proposed"}
+            if path.endswith("/decide"):
+                return {"version": 7, "status": "approved"}
+            return {"added": 1}
+        def api_status(method, path, body=None, token=None):
+            t.calls.append((method, path, body, token))
+            return t.status, {"code": "roadmap_evidence_invalid"} if t.status != 200 else {"version": 7}
+        t.status = 200
+        t.api, t.api_status = api, api_status
+        return t
+
+    def test_reach_record_asks_reads_the_escalate_keys_in_order_and_skips_failed_and_other_keys(self):
+        self.decision("d1", "reach_record:o1:0123456789abcdef", "R1")
+        self.decision("d2", "attempts_exhausted:o2", "R2", at="2026-01-01T00:00:02Z")
+        self.decision("d3", "reach_record:o2:fedcba9876543210", "R3", failed=True, at="2026-01-01T00:00:03Z")
+        self.decision("d4", "reach_record:o2:fedcba9876543211", "R4", at="2026-01-01T00:00:04Z")
+        self.decision("d5", "reach_record:o9:aaaaaaaaaaaaaaaa", "R9", pid="OTHER", at="2026-01-01T00:00:05Z")
+        self.conn.row_factory = sqlite3.Row
+        asks = driver.reach_record_asks(self.conn, PID)
+        self.assertEqual([(a["key"], a["outcome"], a["root"], a["decision"]) for a in asks],
+                         [("reach_record:o1:0123456789abcdef", "o1", "R1", "d1"),
+                          ("reach_record:o2:fedcba9876543211", "o2", "R4", "d4")])
+
+    def test_records_once_per_key_after_the_public_checks_pass(self):
+        t = self.trial([{"cmd": "true", "expect_exit": 0}, {"cmd": "exit 3", "expect_exit": 3}])
+        self.decision("d1", "reach_record:o1:0123456789abcdef", "R1")
+        self.assertEqual(t.serve_reach_records(), 1)
+        self.assertEqual(t.serve_reach_records(), 0)  # 同じ key に 2 回目は無い
+        posts = [c for c in t.calls if c[1].endswith("/roadmap/outcomes/o1/status")]
+        self.assertEqual(posts, [("POST", f"/api/v1/projects/{PID}/roadmap/outcomes/o1/status",
+                                  {"status": "reached", "evidence_refs": ["task:R1"],
+                                   "reason": "pilot: 公開の検査 2 件が通った（reach_record:o1:0123456789abcdef）"}, None)])
+        wakes = [c for c in t.calls if c[1].endswith("/controller/wake")]
+        self.assertEqual(len(wakes), 1)
+        self.assertEqual(wakes[0][2]["idempotency_key"], "reach_record-o1-0123456789abcdef")  # ':' は API が断る
+        row = t.reach_records["reach_record:o1:0123456789abcdef"]
+        self.assertTrue(row["recorded"])
+        self.assertEqual((row["status"], row["outcome"], row["root"]), (200, "o1", "R1"))
+        self.assertEqual([r["pass"] for r in row["checks"]], [True, True])
+        self.assertEqual([(o["step"], o["key"], o["status"]) for o in t.ops],
+                         [("reach_record", "reach_record:o1:0123456789abcdef", 200)])
+        self.assertIsNotNone(t.last_reach_at)
+        # 新しい判定（別の sha16）の問いは別の key として 1 回答える。
+        self.decision("d2", "reach_record:o1:fedcba9876543210", "R1", at="2026-01-01T00:00:02Z")
+        self.assertEqual(t.serve_reach_records(), 1)
+        self.assertEqual(len([c for c in t.calls if c[1].endswith("/status")]), 2)
+
+    def test_refuses_without_recording_when_a_public_check_fails_and_does_not_retry(self):
+        t = self.trial([{"cmd": "true", "expect_exit": 0}, {"cmd": "false", "expect_exit": 0}])
+        self.decision("d1", "reach_record:o1:0123456789abcdef", "R1")
+        self.assertEqual(t.serve_reach_records(), 1)
+        self.assertEqual(t.serve_reach_records(), 0)
+        self.assertEqual(t.calls, [])  # 記録も wake も送らない
+        row = t.reach_records["reach_record:o1:0123456789abcdef"]
+        self.assertFalse(row["recorded"])
+        self.assertEqual([r["pass"] for r in row["checks"]], [True, False])
+        self.assertEqual([o["step"] for o in t.ops], ["reach_record_refused"])
+        self.assertIsNone(t.last_reach_at)
+
+    def test_keeps_an_api_refusal_without_retry_or_wake(self):
+        t = self.trial([{"cmd": "true", "expect_exit": 0}])
+        t.status = 422
+        self.decision("d1", "reach_record:o1:0123456789abcdef", "R1")
+        self.assertEqual(t.serve_reach_records(), 1)
+        self.assertEqual(t.serve_reach_records(), 0)
+        self.assertEqual([c[1].rsplit("/", 1)[-1] for c in t.calls], ["status"])
+        row = t.reach_records["reach_record:o1:0123456789abcdef"]
+        self.assertEqual((row["recorded"], row["status"], row["code"]), (False, 422, "roadmap_evidence_invalid"))
+        self.assertEqual([(o["step"], o["status"], o["code"]) for o in t.ops],
+                         [("reach_record", 422, "roadmap_evidence_invalid")])
+
+    def test_propose_roadmap_proposes_the_request_outcomes_and_approves_with_the_human_token(self):
+        checks = [{"cmd": "git cat-file -e HEAD:out/o1.txt", "expect_exit": 0}]
+        t = self.trial(checks)
+        t.propose_roadmap()
+        self.assertEqual([c[:2] for c in t.calls], [
+            ("POST", f"/api/v1/projects/{PID}/roadmap/proposals"),
+            ("POST", f"/api/v1/projects/{PID}/roadmap/proposals/7/decide")])
+        proposal = t.calls[0][2]
+        self.assertIsNone(proposal["base_version"])
+        self.assertEqual([(o["id"], o["title"], o["acceptance"], o["depends_on"], o["checks"]) for o in proposal["outcomes"]],
+                         [("o1", "T1", ["a-o1: x"], [], checks), ("o2", "T2", ["a-o2: y"], ["o1"], [{"cmd": "true", "expect_exit": 0}])])
+        self.assertEqual(t.calls[1][2]["decision"], "approve")
+        self.assertIsNone(t.calls[0][3])  # token を渡さない = 人の token（api の既定）
+        self.assertIsNone(t.calls[1][3])
+        self.assertEqual(t.roadmap_version, 7)
+        self.assertEqual([(o["step"], o["version"], o["outcomes"]) for o in t.ops], [("roadmap_approved", 7, ["o1", "o2"])])
+
+    def test_review_record_marks_the_goal_grader_check_with_its_config_source(self):
+        c = sqlite3.connect(":memory:")
+        c.row_factory = sqlite3.Row
+        c.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, task_id TEXT, json TEXT)")
+        public = "git cat-file -e HEAD:out/o1.txt"
+        grader = f"python3 -I {driver.GRADER_SCRIPT} check-verdict --root /w --bundle /a/b.json /a/v.json"
+        for idx, cmd, ok in ((1, public, True), (3, grader, True)):
+            c.execute("INSERT INTO events (task_id, json) VALUES ('T', ?)", (json.dumps(
+                {"type": "review_command_checked", "run_id": "r", "criterion_idx": idx, "cmd": cmd, "expect_exit": 0,
+                 "exit": 0, "timed_out": False, "pass": ok}),))
+        rec = driver.review_record(c, "T", [{"text": "a"}], {public: "public/C08/case.json#o1.acceptance"})
+        self.assertEqual([(x["criterion"], x["source"]) for x in rec["command_checks"]],
+                         [(1, "public/C08/case.json#o1.acceptance"), (3, driver.GOAL_GRADER_SOURCE)])
 
 
 if __name__ == "__main__":

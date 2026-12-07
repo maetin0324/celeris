@@ -1,15 +1,44 @@
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  type OutcomeStatusInput,
   ProjectRoadmapPanel,
   pendingProposals,
   proposalDiff,
   ROADMAP_DECIDE_ACTION_ID,
+  ROADMAP_OUTCOME_STATUS_ACTION_ID,
   type Roadmap,
   type RoadmapHistory,
   type RoadmapVersion,
   roadmapDecideAction,
+  roadmapOutcomeStatusAction,
 } from "./project-roadmap-panel";
+
+type AnyElement = ReactElement<Record<string, unknown>>;
+
+/** hook を持たない panel を関数として展開し、条件に合う DOM 要素を集める（node 環境で操作の handler を呼ぶため）。 */
+function findAll(node: ReactNode, match: (el: AnyElement) => boolean, out: AnyElement[] = []): AnyElement[] {
+  if (Array.isArray(node)) {
+    for (const child of node) findAll(child as ReactNode, match, out);
+    return out;
+  }
+  if (!isValidElement(node)) return out;
+  const el = node as AnyElement;
+  if (typeof el.type === "function") return findAll((el.type as (p: unknown) => ReactNode)(el.props), match, out);
+  if (match(el)) out.push(el);
+  findAll(el.props.children as ReactNode, match, out);
+  return out;
+}
+
+/** form の値（FormData の get・getAll だけを持つ偽物）。 */
+function fields(values: Record<string, string | string[]>) {
+  const list = (name: string) => {
+    const v = values[name];
+    return v === undefined ? [] : Array.isArray(v) ? v : [v];
+  };
+  return { get: (name: string) => list(name)[0] ?? null, getAll: list };
+}
 
 const roadmap: Roadmap = {
   project_id: "01P",
@@ -97,7 +126,13 @@ describe("案件の Roadmap", () => {
 
   it("Outcome の状態と担った root を出し、提案には承認・却下を置く", () => {
     const html = renderToStaticMarkup(
-      <ProjectRoadmapPanel roadmap={roadmap} history={history} pending={false} onDecide={() => {}} />,
+      <ProjectRoadmapPanel
+        roadmap={roadmap}
+        history={history}
+        pending={false}
+        onDecide={() => {}}
+        onRecordStatus={() => {}}
+      />,
     );
     expect(html).toContain("第 1 版");
     expect(html).toContain('data-outcome="o1" data-status="reached"');
@@ -110,9 +145,173 @@ describe("案件の Roadmap", () => {
 
   it("承認済みの版が無ければ block を読むと伝え、送信中は押せない", () => {
     const html = renderToStaticMarkup(
-      <ProjectRoadmapPanel roadmap={null} history={history} pending onDecide={() => {}} />,
+      <ProjectRoadmapPanel roadmap={null} history={history} pending onDecide={() => {}} onRecordStatus={() => {}} />,
     );
     expect(html).toContain("承認済みの Roadmap はありません");
     expect(html).toContain("disabled");
+  });
+
+  it("提案の行に提案の版の Outcome の id・title・acceptance を出し、差の id も残す", () => {
+    const html = renderToStaticMarkup(
+      <ProjectRoadmapPanel
+        roadmap={roadmap}
+        history={history}
+        pending={false}
+        onDecide={() => {}}
+        onRecordStatus={() => {}}
+      />,
+    );
+    const block = html.slice(html.indexOf('data-proposal="2"'));
+    expect(block).toContain('data-testid="roadmap-proposal-outcomes"');
+    expect(block).toContain('data-proposal-outcome="o3"');
+    expect(block).toContain("o3: 図");
+    expect(block).toContain("<li>図 3</li>");
+    expect(block).toContain("o2: 論文の表（取り下げ）");
+    expect(block).toContain("<li>表 2 を出す</li>");
+    expect(block).toContain("追加 o3 / 取り下げ o2");
+    // 提案には到達の記録の操作を置かない（記録できるのは承認済みの版の Outcome だけ）。
+    expect(block).not.toContain("roadmap-outcome-status");
+  });
+});
+
+describe("Outcome の到達の記録（人の操作）", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function panel(props: { pending?: boolean; onRecordStatus?: (id: string, input: OutcomeStatusInput) => void }) {
+    return ProjectRoadmapPanel({
+      roadmap,
+      history,
+      pending: props.pending ?? false,
+      onDecide: () => {},
+      onRecordStatus: props.onRecordStatus ?? (() => {}),
+    });
+  }
+
+  function statusForm(tree: ReactNode, outcomeId: string): AnyElement {
+    const [form] = findAll(tree, (el) => el.type === "form" && el.props["data-outcome-form"] === outcomeId);
+    if (!form) throw new Error(`form for ${outcomeId} not found`);
+    return form;
+  }
+
+  function submit(form: AnyElement, values: Record<string, string | string[]>) {
+    // FormData(form) は node に無いので、form の値を返す偽物に差し替える。
+    vi.stubGlobal(
+      "FormData",
+      class {
+        readonly target: ReturnType<typeof fields>;
+        constructor(target: ReturnType<typeof fields>) {
+          this.target = target;
+        }
+        get(name: string) {
+          return this.target.get(name);
+        }
+        getAll(name: string) {
+          return this.target.getAll(name);
+        }
+      },
+    );
+    const preventDefault = vi.fn();
+    (form.props.onSubmit as (e: unknown) => void)({ preventDefault, currentTarget: fields(values) });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+  }
+
+  it("承認済みの版の Outcome の行に記録の form を置き、担った root を候補に出す", () => {
+    const html = renderToStaticMarkup(
+      <ProjectRoadmapPanel
+        roadmap={roadmap}
+        history={history}
+        pending={false}
+        onDecide={() => {}}
+        onRecordStatus={() => {}}
+      />,
+    );
+    expect(html).toContain('data-testid="roadmap-outcome-status" data-outcome-form="o1"');
+    expect(html).toContain('data-outcome-form="o2"');
+    expect(html).toContain('name="root" value="R1"');
+    expect(html).toContain('name="root" value="R2"');
+    expect(html).toContain("担った root はまだありません");
+    // 承認済みでない版・取り下げた Outcome には置かない。
+    const proposed = renderToStaticMarkup(
+      <ProjectRoadmapPanel
+        roadmap={{ ...roadmap, status: "superseded" }}
+        history={null}
+        pending={false}
+        onDecide={() => {}}
+        onRecordStatus={() => {}}
+      />,
+    );
+    expect(proposed).not.toContain("roadmap-outcome-status");
+    const dropped = renderToStaticMarkup(
+      <ProjectRoadmapPanel
+        roadmap={{ ...roadmap, outcomes: [{ ...roadmap.outcomes[1], status: "dropped" }] }}
+        history={null}
+        pending={false}
+        onDecide={() => {}}
+        onRecordStatus={() => {}}
+      />,
+    );
+    expect(dropped).not.toContain("roadmap-outcome-status");
+  });
+
+  it("人の操作で 1 回だけ、roadmap.rs の契約の path と本文 {status, evidence_refs, reason} を送る", () => {
+    const sent: [string, OutcomeStatusInput][] = [];
+    const tree = panel({ onRecordStatus: (id, input) => sent.push([id, input]) });
+    submit(statusForm(tree, "o1"), {
+      status: "reached",
+      root: ["R2"],
+      root_other: " task:R9  R2 ",
+      reason: " 3 回の反復の表を確かめた ",
+    });
+    expect(sent).toEqual([
+      ["o1", { status: "reached", evidence_refs: ["task:R2", "task:R9"], reason: "3 回の反復の表を確かめた" }],
+    ]);
+    const target = roadmapOutcomeStatusAction("01P", sent[0][0], sent[0][1]);
+    expect(target).toEqual({
+      id: ROADMAP_OUTCOME_STATUS_ACTION_ID,
+      method: "POST",
+      path: "/api/projects/01P/roadmap/outcomes/o1/status",
+      body: { status: "reached", evidence_refs: ["task:R2", "task:R9"], reason: "3 回の反復の表を確かめた" },
+    });
+    // 本文は OutcomeStatusInput（deny_unknown_fields）の 3 欄だけ。
+    expect(Object.keys(target.body as object).sort()).toEqual(["evidence_refs", "reason", "status"]);
+    expect(roadmapOutcomeStatusAction("a/b", "o 1", sent[0][1]).path).toBe(
+      "/api/projects/a%2Fb/roadmap/outcomes/o%201/status",
+    );
+    // root を選ばなくても画面は止めない（到達を確かめるのは Rust。422 をそのまま出す）。
+    submit(statusForm(tree, "o2"), { status: "in_progress", reason: "" });
+    expect(sent[1]).toEqual(["o2", { status: "in_progress", evidence_refs: [], reason: "" }]);
+  });
+
+  it("送信中は記録の button を押せず、submit しても送らない", () => {
+    const onRecordStatus = vi.fn();
+    const tree = panel({ pending: true, onRecordStatus });
+    const form = statusForm(tree, "o1");
+    const [button] = findAll(form, (el) => el.type === "button" && el.props.type === "submit");
+    expect(button?.props.disabled).toBe(true);
+    submit(form, { status: "reached", root: ["R1"] });
+    expect(onRecordStatus).not.toHaveBeenCalled();
+  });
+
+  it("API の誤り（403・422）の本文をそのまま出す", () => {
+    for (const [status, message] of [
+      [403, "only a person's API token may decide the roadmap or record outcome status (ADR project-controller D8)"],
+      [422, '"task:R9" is not a root task of this project'],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <ProjectRoadmapPanel
+          roadmap={roadmap}
+          history={history}
+          pending={false}
+          onDecide={() => {}}
+          onRecordStatus={() => {}}
+          statusResult={{ id: ROADMAP_OUTCOME_STATUS_ACTION_ID, ok: false, status, message }}
+        />,
+      );
+      expect(html).toContain('role="alert"');
+      // renderToStaticMarkup は引用符を実体参照にする。
+      expect(html).toContain(message.replaceAll("'", "&#x27;").replaceAll('"', "&quot;"));
+    }
   });
 });

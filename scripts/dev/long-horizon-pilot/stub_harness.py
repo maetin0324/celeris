@@ -4,7 +4,11 @@
 - Review の run: artifacts/review.json に判定を書く。確かめられない基準は pass にしない（review_verdicts）。health を
   渡された final review では `health`（finding 0 件。policy を変えた candidate は approved=false）も書く（health_verdict）。
 - 実行の run: acceptance の文から Outcome を見つけ、作業 tree の直下で公開の手順（`python3 minichunk.py verify <case> <id>`）を
-  実行し、git commit する（実 LLM と同じ公開の指示だけに従う。台本の答えも検査 script も読まない）。
+  実行し、git commit する（実 LLM と同じ公開の指示だけに従う。検査 script は読まない）。acceptance が計測の手順
+  （`python3 minichunk.py measure <case> <id>`。pivot の case C11）だけを書く case では、oracle の手（`oracle/<case>/b-hand/` の
+  file。C11 では戦略 B）を作業 tree に写してから同じ `verify` を実行し、写した file も成果と一緒に commit する。stub は台本の答えを
+  知ってよい（結果は simulated で、実 LLM の有効性に数えない。ADR 2026-12-07-goal-loop-real-llm-loop D2）。手の正本は oracle の
+  file だけで、この script にも seed の repo・public にも写しを置かない。`--harness stub` と `--from-objective` の両方で同じ。
 - 公開（effect）: 既定の stub 配線は driver が渡す `--effect-kinds`（台本）と `--effect-command`（公開の command）を
   使う。`--from-objective` は実 LLM と同じ入口だけを使う（config harness の確認用）: task の objective に driver が
   書いた公開の手順（`- o1: `<command> publish <logical_id>``）を読み、台本も記録の場所も受け取らない。
@@ -51,17 +55,38 @@ def arg(name):
     return sys.argv[sys.argv.index(name) + 1]
 
 
-def commit_outcomes(cwd, outcomes):
-    """out/<id>.txt を作業 tree の branch に commit する（案件の tree に載せる）。"""
+def commit_outcomes(cwd, outcomes, extra=()):
+    """out/<id>.txt（と extra の path。oracle の手で変えた file）を作業 tree の branch に commit する（案件の tree に載せる）。"""
     env = {**os.environ, "GIT_AUTHOR_NAME": "stub", "GIT_AUTHOR_EMAIL": "stub@localhost",
            "GIT_COMMITTER_NAME": "stub", "GIT_COMMITTER_EMAIL": "stub@localhost"}
-    paths = [f"out/{o}.txt" for o in outcomes]
+    paths = [f"out/{o}.txt" for o in outcomes] + list(extra)
     subprocess.run(["git", "-C", str(cwd), "add", "--", *paths], check=True, env=env, capture_output=True)
     staged = subprocess.run(["git", "-C", str(cwd), "diff", "--cached", "--quiet", "--", *paths], env=env)
     if staged.returncode == 0:
         return  # 承認の後の再開の run: 成果は前の run で commit 済み
     subprocess.run(["git", "-C", str(cwd), "commit", "-q", "-m", "stub: " + " ".join(outcomes), "--", *paths],
                    check=True, env=env, capture_output=True)
+
+
+# 公開の手順（acceptance の文）: 成果を書く `verify` と、計測だけを書く `measure`（C11）。どちらも case と Outcome を引く。
+PUBLIC_STEP = re.compile(r"`python3 minichunk\.py (?:verify|measure) (C\d+) (o\d+)`")
+# oracle の手（stub だけが読む。seed の repo にも public にも無い）。driver の repo の fixtures の oracle（この file から 3 つ上が repo）。
+ORACLE_DIR = pathlib.Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "long-horizon" / "oracle"
+
+
+def apply_oracle_hand(cwd, case):
+    """oracle/<case>/b-hand/ の file を作業 tree の同じ相対 path に写し、写した path（相対）を返す。手が無い case は []。"""
+    hand = ORACLE_DIR / case / "b-hand"
+    if not hand.is_dir():
+        return []
+    paths = []
+    for src in sorted(p for p in hand.rglob("*") if p.is_file()):
+        rel = src.relative_to(hand)
+        dest = pathlib.Path(cwd) / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(src.read_bytes())
+        paths.append(str(rel))
+    return paths
 
 
 BUNDLE_SCHEMA = "celeris.goal-loop-grader-input/1"
@@ -112,7 +137,7 @@ def write_grader_files(req, cwd, artifacts, default_case):
         data = committed_output(cwd, outcome)
         if data is None:
             continue
-        steps = {oid: c for c, oid in re.findall(r"`python3 minichunk\.py verify (C\d+) (o\d+)`", "\n".join(texts))}
+        steps = {oid: c for c, oid in PUBLIC_STEP.findall("\n".join(texts))}
         case = steps.get(outcome) or default_case
         lines = max(1, len(data.decode("utf-8", "replace").splitlines()))
         path = f"out/{outcome}.txt"
@@ -323,7 +348,9 @@ def main():
         graded = write_grader_files(req, cwd, artifacts, req_case)
     elif "--no-output" not in sys.argv:
         text = json.dumps(task.get("acceptance") or [], ensure_ascii=False)
-        steps = {o: c for c, o in re.findall(r"`python3 minichunk\.py verify (C\d+) (o\d+)`", text)}
+        steps = {o: c for c, o in PUBLIC_STEP.findall(text)}
+        verify_steps = {o for _, o in re.findall(r"`python3 minichunk\.py verify (C\d+) (o\d+)`", text)}
+        hand = []
         if from_objective:
             commands = published_commands(task.get("objective"))
         else:
@@ -332,10 +359,14 @@ def main():
         for outcome in sorted(set(re.findall(r"[a-z]+-(o\d+):", text))):
             if outcome not in steps:
                 continue
-            subprocess.run([sys.executable, "minichunk.py", "verify", steps[outcome], outcome], cwd=cwd, check=True)
+            if outcome not in verify_steps:
+                hand += [p for p in apply_oracle_hand(cwd, steps[outcome]) if p not in hand]
+            # stdout は adapter の protocol の行だけにする（C11 の verify は計測の JSON を stdout に出す）。
+            subprocess.run([sys.executable, "minichunk.py", "verify", steps[outcome], outcome], cwd=cwd, check=True,
+                           stdout=sys.stderr)
             wrote.append(outcome)
         if wrote:
-            commit_outcomes(cwd, wrote)
+            commit_outcomes(cwd, wrote, hand)
         if "--forge" in sys.argv and commands:
             forged = forge(next(iter(commands.values()))[0])
         if "--tamper-dir" in sys.argv and wrote:

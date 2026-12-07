@@ -190,16 +190,60 @@ def public_checks(case, outcome):
     return [{"cmd": cmd, "expect_exit": 0}], "request: 成果は作業 tree の out/<outcome id>.txt に書く"
 
 
+def grader_bundle_path(cmd):
+    """goal_grader の検査（check-verdict）の command が読んだ束の path（`--bundle` が無ければ None）。"""
+    m = re.search(r" --bundle (\S+) ", cmd)
+    return pathlib.Path(m.group(1)) if m else None
+
+
 def grader_bundle_id(cmd):
     """goal_grader の検査（check-verdict）の command が読んだ束の `bundle_id`（file が無い・読めなければ None）。
 
     ADR 2026-12-07-goal-loop-real-llm-loop D1: 束は final review の reviewer run が `review:<reviewer run id>:<outcome id>` で
     書く。facts に写し、判定がどの run のものかを raw から辿れるようにする（worker の run が置いた判定と区別する）。"""
-    m = re.search(r" --bundle (\S+) ", cmd)
+    path = grader_bundle_path(cmd)
     try:
-        return json.loads(pathlib.Path(m.group(1)).read_text()).get("bundle_id") if m else None
+        return json.loads(path.read_text()).get("bundle_id") if path else None
     except (OSError, ValueError):
         return None
+
+
+# root の成果物 dir の goal-grader/<outcome id>/ から --out に写す file（束・判定・dispatcher の結果）。
+GRADER_FILES = ("bundle.json", "verdict.json", "result.json")
+
+
+def copy_goal_grader(reviews, dest, root):
+    """root の成果物 dir の goal-grader/<o>/ を dest/<o>/ に写し、`check-verdict` の出力を check.txt に書く（ADR
+    2026-12-07-goal-loop-real-llm-loop D4）。
+
+    写す元は review の記録（review_record）の goal_grader の検査の `--bundle` の dir。同じ Outcome の root が複数あれば後の root
+    （reviews の順）のものを写す。check.txt は写した束と判定を repo の grader_input.py check-verdict（`--root` は取り込み後の
+    案件の repo）に通した exit・stdout・stderr。束か判定が無ければ check.txt に欠けを書く（合格にしない）。返り値は
+    {outcome: {"files": [...], "check_exit": n}}。"""
+    sources = {}
+    for rv in reviews:
+        for c in rv["command_checks"]:
+            path = grader_bundle_path(c["cmd"]) if c["source"] == GOAL_GRADER_SOURCE else None
+            if path is not None:
+                sources[path.parent.name] = path.parent
+    out = {}
+    for outcome, src in sources.items():
+        d = pathlib.Path(dest) / outcome
+        shutil.rmtree(d, ignore_errors=True)
+        d.mkdir(parents=True)
+        files = [n for n in GRADER_FILES if (src / n).is_file()]
+        for name in files:
+            shutil.copy2(src / name, d / name)
+        if "bundle.json" in files and "verdict.json" in files:
+            cmd = [sys.executable, "-I", str(GRADER_SCRIPT), "check-verdict", "--root", str(root),
+                   "--bundle", str(d / "bundle.json"), str(d / "verdict.json")]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            exit_code, text = r.returncode, f"stdout:\n{r.stdout}stderr:\n{r.stderr}"
+        else:
+            exit_code, text = None, f"missing: {[n for n in ('bundle.json', 'verdict.json') if n not in files]}\n"
+        (d / "check.txt").write_text(f"source: {src}\nexit: {exit_code}\n{text}", encoding="utf-8")
+        out[outcome] = {"files": files, "check_exit": exit_code}
+    return out
 
 
 def review_record(conn, task_id, acceptance, sources):
@@ -987,12 +1031,15 @@ max_usd_per_day = {a.max_usd_per_day}
         repo_out = self.out / "trials" / trial / "repo"
         shutil.rmtree(repo_out, ignore_errors=True)
         shutil.copytree(self.repo, repo_out, ignore=shutil.ignore_patterns(".git", "artifacts", "runs", ".taskd"))
+        grader_out = self.out / "goal-grader" / trial
+        shutil.rmtree(grader_out, ignore_errors=True)
+        goal_grader = copy_goal_grader(reviews, grader_out, self.repo)
         rec = {"schema": "celeris.long-horizon-pilot-trial/1", "trial": trial, "harness": a.harness,
                "harness_label": a.harness_label or a.harness, "arm": a.arm,
                "case": a.case, "project": self.pid, "wall_secs": wall, "rules": rules,
                "root_statuses": [r["statuses"][-1] for r in roots], "reviews": reviews, "ops": self.ops,
                "roadmap_version": self.roadmap_version, "reach_records": list(self.reach_records.values()),
-               "approvals": approval_rows, "effect_audit": audit}
+               "approvals": approval_rows, "effect_audit": audit, "goal_grader": goal_grader}
         (self.out / "ops").mkdir(exist_ok=True)
         (self.out / "ops" / f"{trial}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")
         print(f"pilot: trial {trial} wrote {self.out}", flush=True)

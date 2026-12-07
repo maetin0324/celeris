@@ -65,7 +65,11 @@ updated: 2026-12-07
 - 範囲: `git diff --name-only $CELERIS_WU_BASE` に `crates/` の path が無い
 
 ## repo の検査
-（提出直前に記入）
+提出時の HEAD で実行した。
+- `bash scripts/dev/test-affected.sh` → exit 0（対象は web の typecheck+unit だけ。理由: web/ の変更。tsc -b 通過、vitest 108 files・
+  782 tests passed、`node --test server/*.test.mjs` 110 pass・0 fail）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
 
 ## 未解決
 - goal-path.spec.ts（WU goal-path-spec）で、この form を画面の操作で使う経路（行 6 (c)）を辿る。

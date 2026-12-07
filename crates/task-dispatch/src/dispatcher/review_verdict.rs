@@ -416,6 +416,7 @@ impl Dispatcher {
             .chain(discrepancy_event)
             .collect();
         // ADR-0016 D2 / M5: 全 pass でも委譲した子が終端でなければ、判定だけ記録して reviewing のまま待つ。
+        // 子待ちはこの判定の events から導く（メモリに持たない。ADR 2026-12-06-review-children-wait-from-events D1・D3）。
         if all_pass {
             let pending = pending_children(self.store.as_ref(), task_id).map_err(ops_to_store)?;
             if pending > 0 {
@@ -429,13 +430,6 @@ impl Dispatcher {
                         format!("waiting for {pending} delegated child task(s) before completing"),
                     ),
                 )?;
-                self.coord.await_children(
-                    task_id,
-                    AwaitingChildren {
-                        run_id: run_id.clone(),
-                        plan: outcome.plan,
-                    },
-                );
                 tracing::info!(%task_id, %run_id, pending, "review passed; waiting for delegated children");
                 return Ok(());
             }

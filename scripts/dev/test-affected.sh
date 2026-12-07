@@ -379,17 +379,32 @@ if grep -q -E '^scripts/dev/daemon-soak/' "$changed"; then
   ran=1
 fi
 
+# 試験の後片付けと長時間の計測の pattern kill（pkill の -P 以外・killall）の lint（agent-docs/guides/testing.md）。
+# git と awk だけ。lint とその自己試験が変われば自己試験（$TMPDIR の一時 repo）も走らせる。
+if grep -q -E '^(scripts|crates|web)/.*\.(sh|py)$' "$changed"; then
+  echo "test-affected: sh scripts/dev/check-no-pattern-kill.sh を走らせる（理由: scripts/・crates/・web/ の *.sh・*.py の変更）" >&2
+  sh scripts/dev/check-no-pattern-kill.sh
+  if grep -q -E '^scripts/dev/(test-)?check-no-pattern-kill\.sh$' "$changed"; then
+    sh scripts/dev/test-check-no-pattern-kill.sh
+  fi
+  ran=1
+fi
+
 # 長時間 pilot の driver・測定の契約の判定（N1。ADR 2026-11-06-phase5-n1-pilot-measurement-contract）の単体試験。
-# daemon も cargo も使わない（実 daemon の経路は scripts/dev/test-long-horizon-pilot.sh）。
+# daemon も cargo も使わない（実 daemon の経路は scripts/dev/test-long-horizon-pilot.sh。実 daemon と cargo の build が要る
+# long-horizon-pilot/test-pilot-drain.sh もそこで走る）。
 # 一時 daemon の手順（pilot_daemon.py）は 2 つの driver（long-horizon-pilot と parent-eval-blind の対照 pilot）が
 # 共有するので、どちらの driver の変更でも helper と両 driver の試験を走らせる。
 if grep -q -E '^scripts/dev/(long-horizon-pilot|parent-eval-blind)/' "$changed"; then
   echo "test-affected: long-horizon-pilot の単体試験を走らせる（理由: pilot の driver・判定の変更）" >&2
-  for t in test_driver_usage.py test_pilot_gate.py test_pilot_effect.py test_pilot_daemon.py; do
+  for t in test_driver_usage.py test_pilot_gate.py test_pilot_effect.py test_pilot_daemon.py test_pilot_drain.py; do
     python3 -I -W ignore::ResourceWarning "scripts/dev/long-horizon-pilot/$t"
   done
-  python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_driver.py
+  for t in test_driver.py test_pilot_compare.py test_pilot_score.py test_research.py; do
+    python3 -I -W ignore::ResourceWarning "scripts/dev/parent-eval-blind/$t"
+  done
   sh scripts/dev/long-horizon-pilot/test-git-seed.sh
+  sh scripts/dev/long-horizon-pilot/test-stub-reviewer.sh
   ran=1
 fi
 

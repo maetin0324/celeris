@@ -1254,7 +1254,8 @@ fn absent_sha256(bytes: &[u8]) -> String {
 /// 不変条件: `parent_checkpoint` の無い review の reviewer prompt は、base（節を足す前）と同じ byte 列である。
 /// 既存の `strategy_critic_absent_prompt_unchanged` は最小の final review の 1 形だけを見るので、health・差分の設計・Critic・
 /// 採用前の設計 review の prompt に節を足す変更（Result 節の例の JSON に欄が出るなど）を検出できない。sha256 は base の
-/// commit でこの関数が作った prompt のもの。
+/// commit でこの関数が作った prompt のもの。`final_full` だけは policy violations の節に `pattern_kill` の説明を 1 文足した
+/// 後の値（ADR 2026-12-06-worker-no-pattern-kill D2。parent_checkpoint とは無関係の意図した変更）。
 #[test]
 fn parent_evaluation_absent_prompt_unchanged() {
     let expected = [
@@ -1268,7 +1269,7 @@ fn parent_evaluation_absent_prompt_unchanged() {
         ),
         (
             "final_full",
-            "f248cc75462f06cc9f41989af4d24cbcfdd2cc947f64b3d447b14c44706ba004",
+            "8be0d5a60eaf5dec052f10a604b7a393825cb6c05667f51f0049182bb5f8e035",
         ),
         (
             "design",

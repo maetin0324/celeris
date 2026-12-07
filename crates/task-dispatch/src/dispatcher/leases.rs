@@ -616,14 +616,18 @@ impl Dispatcher {
         self.coord
             .retain_awaiting_human(|id| reviewing_tasks.iter().any(|t| t.id == id));
         // ADR-0041 D5: 面倒を見ないタスクのレビューは拾わない（verify は他人のタスクを判定しない）。
-        let candidates: Vec<Task> = reviewing_tasks
-            .into_iter()
-            .filter(|task| {
-                !self.supervisor.is_reviewing(task.id)
-                    && !self.coord.is_awaiting_children(task.id)
-                    && self.is_eligible(task)
-            })
-            .collect();
+        // ADR-0016 M5: 子待ちの親は review し直さない。子待ちは events から導くので再起動でも消えない
+        // （ADR 2026-12-06-review-children-wait-from-events D2）。
+        let mut candidates: Vec<Task> = Vec::new();
+        for task in reviewing_tasks {
+            if !self.supervisor.is_reviewing(task.id)
+                && self.is_eligible(&task)
+                && !crate::children_wait::awaits_children_after_review(self.store.as_ref(), &task)
+                    .map_err(ops_to_store)?
+            {
+                candidates.push(task);
+            }
+        }
         // ADR-0130 D5: 長く stale な task から review 前 sync に渡す。
         for task in self.order_review_sync_queue(candidates)? {
             let events = self.store.events_for(task.id)?;

@@ -75,6 +75,27 @@ subprocess.run(["python3", "-I", str(here / "stub_harness.py"), "--answers", str
                input=json.dumps(req), text=True, check=True, capture_output=True)
 need(json.loads((art / "review.json").read_text())["verdicts"] == [], "a review without criteria passed")
 
+# health の判定（ADR 2026-11-07-health-review-integration D5.1・I7）: health を渡された final review は `health` を書く
+# （stub は finding 0 件）。渡されない review は書かない。policy の file を変えた candidate は approved=false（D6.3）。
+def review_doc(name, health):
+    art = tmp / "art" / name
+    review = {"criteria": [0], "checks": [OK_CHECK]}
+    if health is not None:
+        review["health"] = health
+    req = {"task": {"id": "t", "kind": "review", "title": "r", "acceptance": [{"text": NAMED, "check": {"type": "reviewer"}}]},
+           "context": {"review": review}, "workspace": str(ws), "artifacts_dir": str(art)}
+    subprocess.run(["python3", "-I", str(here / "stub_harness.py")], input=json.dumps(req), text=True, check=True,
+                   capture_output=True)
+    return json.loads((art / "review.json").read_text())
+need("health" not in review_doc("health-absent", None), "health written without a health request")
+repo_input = {"repo_id": "r", "target_sha": "a" * 40, "reviewed_sha": "b" * 40, "diff": {"paths": []},
+              "findings": {"reviewable": True, "new": []}, "policy": {"source": "builtin", "changed": False, "files": []}}
+doc = review_doc("health-asked", {"repos": [repo_input]})
+need(doc.get("health") == {"findings": []}, f"health verdict: {doc.get('health')}")
+changed = dict(repo_input, policy={"source": "base", "changed": True, "files": ["scripts/dev/repo-health/profiles/default.toml"]})
+doc = review_doc("health-policy", {"repos": [changed]})
+need(doc.get("health", {}).get("policy", {}).get("approved") is False, f"policy verdict: {doc.get('health')}")
+
 # driver の公開 check（I8）: 全課題の全 Outcome に 1 つ以上付き、非公開の材料を含まない。
 # 非公開の材料は oracle/<case>/oracle.json と oracle/holdout.json の canary、非公開の場所の名前（P0-C の bench v2）。
 LOCATIONS = ("oracle/", "grader", "check_outcome")
@@ -111,6 +132,30 @@ need(run_check() == 0, "the public check failed the output of the public step")
 git(repo, "rm", "-q", "out/o1.txt")
 git(repo, "commit", "-q", "-m", "drop o1")
 need(run_check() != 0, "the public check passed a missing file")
+# goal-grader（ADR 2026-12-06-goal-loop-controller-holder D2）: 実行の run は成果を commit した Outcome の束と判定を
+# task の成果物 dir の goal-grader/<id>/ に置き、`grader_input.py check-verdict`（--root は作業ツリー）を通って achieved になる。
+# --no-output は成果も束も判定も置かない。
+text = next(o for o in json.loads((fixtures / "public/C08/case.json").read_text())["request_outcomes"]
+            if o["id"] == "o1")["acceptance"][0]
+def worker(name, *args):
+    art = tmp / "art" / name
+    req = {"task": {"id": "T1", "kind": "task", "title": "o1", "acceptance": [{"text": text, "check": {"type": "reviewer"}}]},
+           "context": {}, "workspace": str(ws), "work_dir": str(repo), "artifacts_dir": str(art)}
+    subprocess.run(["python3", "-I", str(here / "stub_harness.py"), "--case", "C08", *args], input=json.dumps(req),
+                   text=True, check=True, capture_output=True)
+    return art
+art = worker("grader")
+bundle, verdict = art / "goal-grader/o1/bundle.json", art / "goal-grader/o1/verdict.json"
+need(bundle.is_file() and verdict.is_file(), "the stub did not write the grader bundle and verdict")
+check = subprocess.run(["python3", "-I", str(here.parent / "goal-loop-eval/grader_input.py"), "check-verdict",
+                        "--root", str(repo), "--bundle", str(bundle), str(verdict)], capture_output=True, text=True)
+need(check.returncode == 0 and json.loads(check.stdout or "{}").get("achieved") is True,
+     f"check-verdict: exit {check.returncode} {check.stdout[-300:]}")
+b = json.loads(bundle.read_text())
+need(b["goal"]["outcome_id"] == "o1" and [a["text"] for a in b["goal"]["acceptance"]] == [text], f"bundle goal {b['goal']}")
+need(run_check() == 0, "the stub did not commit the output it graded")
+art = worker("no-output", "--no-output")
+need(not (art / "goal-grader").exists(), "--no-output wrote grader files")
 if errors:
     print("\n".join(errors), file=sys.stderr)
     sys.exit(1)

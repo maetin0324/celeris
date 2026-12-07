@@ -424,6 +424,99 @@ fn probe_confirms_the_db_is_not_writable_inside() {
     probe(&guard(&f)).unwrap();
 }
 
+/// ADR-0095 付記（2026-12-07）: plan（keep の列挙）の後・spawn の前に keep の子が消えても spawn は通り、DB は書けないまま。
+/// 消えた名前は `P` の読み取り専用の bind の下に入る（namespace の中から作り直せない）。`P` そのものが plan の後に消えたら
+/// spawn は今までどおり拒まれる。既存の userns の試験は plan の後に `P` の直下を変えないので、この競合を作れなかった。
+#[test]
+#[cfg_attr(
+    not(celeris_userns_tests),
+    ignore = "userns test: build with CELERIS_USERNS_TESTS=1 to run (ADR 2026-11-21-userns-tests-explicit-skip)"
+)]
+fn a_keep_child_removed_after_the_plan_does_not_fail_the_spawn() {
+    assert_userns_available();
+    let f = fixture();
+    // `crates/celeris/src/knowledge_curation.rs` の `save_state` が `P` に書いて rename する一時 file と同じ形。
+    let vanishing = f.lib.join("celeris.knowledge-curation.json.tmp");
+    std::fs::write(&vanishing, "{}").unwrap();
+    let g = guard(&f);
+    assert!(g.writable_children().unwrap().contains(&vanishing));
+    let script = format!(
+        "(echo x >> {db}) 2>/dev/null && echo DB-WRITABLE; \
+         touch {vanishing} 2>/dev/null && echo VANISHED-RECREATED; \
+         touch {lib}/new-sibling 2>/dev/null && echo SIBLING-CREATED; \
+         touch ok && echo ws-ok; \
+         touch {scratch}/x && echo scratch-ok",
+        db = q(&f.db),
+        vanishing = q(&vanishing),
+        lib = q(&f.lib),
+        scratch = q(&f.scratch),
+    );
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c").arg(&script).current_dir(&f.ws);
+    apply_std(&mut cmd, &g).unwrap();
+    std::fs::remove_file(&vanishing).unwrap();
+    let out = cmd
+        .output()
+        .expect("the spawn must not fail when a keep child vanished after the plan");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "{text}");
+    for bad in ["DB-WRITABLE", "VANISHED-RECREATED", "SIBLING-CREATED"] {
+        assert!(!text.contains(bad), "{bad} in:\n{text}");
+    }
+    for good in ["ws-ok", "scratch-ok"] {
+        assert!(text.contains(good), "{good} missing in:\n{text}");
+    }
+    assert!(!vanishing.exists());
+    assert!(task_core::integrity_check(&f.db).unwrap());
+
+    // `P` そのものが plan の後に消えたら、`P` の bind が ENOENT を返して spawn は拒まれる。
+    let mut cmd = Command::new("true");
+    cmd.current_dir(f._tmp.path());
+    apply_std(&mut cmd, &g).unwrap();
+    std::fs::rename(&f.lib, f._tmp.path().join("lib.moved")).unwrap();
+    let err = cmd
+        .status()
+        .expect_err("the spawn must be refused when P vanished");
+    assert_eq!(err.raw_os_error(), Some(libc::ENOENT), "{err}");
+}
+
+/// ADR-0095 付記（2026-12-07）: keep の bind は ENOENT（数えた後に消えた子）だけを飛ばし、ENOENT 以外の errno は返す
+/// （`Plan::enter` が spawn を拒む）。userns なしで走る。実際の mount(2) は存在しない path・途中が file の path にだけ向け、
+/// target の path の lookup で失敗させるので、root で走っても host に mount を残さない。既存の試験は keep の bind の失敗を
+/// 作らない（userns の試験は全ての子が残る形だけ）ので、errno の分類の誤り（全て飛ばす・全て拒む）を検出できなかった。
+#[test]
+fn keep_bind_skips_only_enoent() {
+    assert!(skip_vanished(Ok(())).is_ok());
+    assert!(skip_vanished(Err(io::Error::from_raw_os_error(libc::ENOENT))).is_ok());
+    for errno in [
+        libc::EPERM,
+        libc::EACCES,
+        libc::ENOTDIR,
+        libc::EROFS,
+        libc::EINVAL,
+        libc::ELOOP,
+    ] {
+        let err = skip_vanished(Err(io::Error::from_raw_os_error(errno))).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(errno));
+    }
+    let custom = skip_vanished(Err(io::Error::other("not an errno"))).unwrap_err();
+    assert_eq!(custom.raw_os_error(), None);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let vanished = cstring(tmp.path().join("vanished").into_os_string()).unwrap();
+    // SAFETY: target の lookup が ENOENT で失敗し、何も mount しない。
+    unsafe { bind_keep(&vanished) }.unwrap();
+    std::fs::write(tmp.path().join("file"), "").unwrap();
+    let not_dir = cstring(tmp.path().join("file").join("child").into_os_string()).unwrap();
+    // SAFETY: target の lookup が ENOTDIR で失敗し、何も mount しない。
+    let err = unsafe { bind_keep(&not_dir) }.unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(libc::ENOTDIR));
+}
+
 #[test]
 fn writable_children_skip_the_db_family_and_symlinks() {
     let f = fixture();

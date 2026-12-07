@@ -303,3 +303,51 @@ planner と worker の指示（`crates/task-worker/src/preamble.rs` の共通の
 ## 付記（2026-10-02）: 試験用一時 DB の daemon と userns 試験
 
 worker run の中で一時 DB・一時 config・本番 token 無しで起こす試験 daemon には userns を要求しない（本番 DB・本番 token なら従来どおり拒否）。userns の要る試験は `CELERIS_USERNS_TESTS=1` の opt-in。詳細は [ADR-0126](0126-test-daemons-without-userns.md)。
+
+## 付記（2026-12-07）: 数えた後に消えた子の bind
+
+task 01M96TFPA9BPMKRCYQ1WSKG8N2（WorkUnit `guard-race`）。高 risk の class `sandbox`（`crates/task-worker/src/db_guard`）の変更なので、
+この付記を設計 brief とする。記録は [pilot-stub-align](../progress/2026-12-06-goal-loop-pilot-stub-align.md) の節「統合の不合格と DB guard の競合」。
+
+### 事実
+- 段 align の統合（integrate-align）の 13 の検査のうち index 2（`grep -qF …`）だけが 32 ms で
+  `exec failed: io error: No such file or directory (os error 2)` で落ちた。log file は作られていない（`sh -c` の spawn そのものが ENOENT）。
+  同じ文面の不合格は WorkUnit soak-procedure の run 1 の後の check（44 ms）にもある。
+
+### 1. 根本原因
+D1 の 3 は spawn の前（親）に `DbGuard::writable_children` で `P` の直下を数え、fork 後の子の `Plan::enter` でそれぞれを
+自分自身へ bind する。daemon は同じ `P` に `celeris.knowledge-curation.json.tmp` を書いて rename する
+（`crates/celeris/src/knowledge_curation.rs` の `save_state`）。数えた後・bind の前にこの子が消えると、bind が ENOENT を返し、
+`Plan::enter` が `?` で返して spawn 全体が失敗する。症状は check と adapter の spawn の失敗に出て、原因は keep の bind の失敗の扱いにある。
+
+### 2. 責務 owner
+`crates/task-worker/src/db_guard.rs` の `Plan::enter`（keep の loop）。数える側（`writable_children`）では直せない
+（fork までの間の消滅は数える時点では分からない）。`knowledge_curation` の置き場は変えない（`P` に一時 file を置く daemon の機能は
+他にも増え得るので、guard の側が「数えた後に消えた子」に耐えるのが本筋）。
+
+### 3. 既存の再利用先
+`bind`・`check`（`io::Error::last_os_error` は errno を包むだけで割り当てをしない）。試験は `db_guard_tests.rs` の fixture・
+`apply_std`・`run_guarded`・userns の gate（ADR 2026-11-21-userns-tests-explicit-skip）。
+
+### 4. 選択肢
+1. **（採用）keep の bind が ENOENT を返した子だけを飛ばす**（`bind_keep`）。ENOENT 以外の errno は今までどおり spawn を拒む。
+2. 状態 file を `P` の外に置く: `knowledge_curation` の置き場の変更で、`P` に一時 file を作る他の daemon の機能では同じ競合が残る。却下。
+3. spawn を ENOENT のときに数え直して再試行する: fork をやり直す経路と回数の上限が要り、競合の窓は狭まるだけで無くならない。却下。
+4. keep の bind の失敗を全て飛ばす: EACCES・ENOTDIR・EPERM などの想定外の失敗まで黙って保護の形を変える。fail-closed（D5）に反する。却下。
+
+### 5. 新しい状態・分岐・fallback・port
+分岐 1 つ（keep の bind の ENOENT を成功と扱う）。fallback・flag・config・port は足さない。fork 後の子で割り当てをしない
+（errno の比較だけ。async-signal-safe のまま）。
+
+### 6. 撤去対象
+無し（旧い経路を置き換えない）。
+
+### 7. 不変条件と試験
+- 書ける範囲は広がらない: 飛ばした子の path は `P` の bind（4）の下に入るので読み取り専用のまま。namespace の中から作り直しても EROFS。
+- `P` の bind・remount、read-only の path（付記 D-a の 3）、bus の覆い、systemd の tmpfs、chdir の失敗は今までどおり spawn を拒む。
+  `P` そのものが消えたときも `P` の bind が ENOENT を返して拒む。
+- 試験（userns なし）: `keep_bind_skips_only_enoent`（errno の分類と、存在しない path・途中が file の path への実際の bind。
+  path の lookup で失敗するので root で走っても host に mount を残さない）。
+- 試験（userns の gate つき）: `a_keep_child_removed_after_the_plan_does_not_fail_the_spawn`（plan の後に keep の子を消しても spawn が通り、
+  DB は書けず、消えた名前は作り直せず、残った兄弟は書ける。plan の後に `P` を消すと spawn は ENOENT で拒まれる）。
+- 既存の試験で検出できなかった理由: 既存の userns の試験は plan を作った後に `P` の直下を変えない（列挙と bind の間の変化を作らない）。

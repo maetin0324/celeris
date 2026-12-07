@@ -439,27 +439,6 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// ADR-0007 D2: その Plan 自身を含む祖先 Plan の数。
-    pub(super) fn plan_depth(&self, task: &Task) -> Result<u32, DispatchError> {
-        let mut depth = 0;
-        let mut current = Some(task.clone());
-        let mut hops = 0;
-        while let Some(t) = current {
-            if t.kind == TaskKind::Plan {
-                depth += 1;
-            }
-            hops += 1;
-            if hops > 64 {
-                break;
-            }
-            current = match t.parent_id {
-                Some(p) => self.store.get(p)?,
-                None => None,
-            };
-        }
-        Ok(depth)
-    }
-
     /// D15/ADR-0074 D1.4: 最終レビューに渡す決定的な要約（WU ごとの最終 checkpoint の `completed` を
     /// 1 段落ずつ。統合 WU は除く）。
     pub(super) fn plan_summary(&self, units: &[task_core::WorkUnitRow]) -> String {

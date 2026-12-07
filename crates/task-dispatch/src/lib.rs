@@ -11,6 +11,8 @@ pub mod auto_resolve;
 pub mod capacity;
 /// ADR-0072 D8（Phase E1）: daemon が決定的に集める mechanical checkpoint（git の読み取りだけ）。
 pub mod checkpoint;
+/// ADR 2026-12-06-review-children-wait-from-events: 委譲した子を待つ親（全 pass の判定の後に遷移も新しい run も無い `reviewing` の task）を events から導く。
+pub mod children_wait;
 /// ADR 2026-11-11 dispatcher-state-ownership D1: クラスタの接続・tunnel・job の poll の状態の owner。
 pub mod cluster_runtime;
 pub mod cos_context;

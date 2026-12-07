@@ -792,24 +792,8 @@ impl Dispatcher {
             }
         }
 
-        // ADR-0074 D3.3（Phase F4a (b)）: 案件計画（マイルストーン DAG）の run は `plan.json` ではなく
-        // `project-plan.json` を書くので、`plan.json` の解析・検証（`PlanCheck`）はしない
-        // （`finish_project_plan_proposal` が別に読む）。
-        let plan = if task.kind == TaskKind::Plan && !task_core::is_milestones_plan_task(&task) {
-            Some(PlanCheck {
-                depth: self.plan_depth(&task)?,
-                limits: PlanLimits::default(),
-                genres: self.config.genres.clone(),
-                // ADR-0043 D2: 計画が子に書ける `repos` の名前（案件に登録されているものだけ）。
-                repos: task_ops::delegate::project_repos(self.store.as_ref(), &task)
-                    .map_err(ops_to_store)?
-                    .into_iter()
-                    .map(|r| r.name)
-                    .collect(),
-            })
-        } else {
-            None
-        };
+        let plan = crate::review::plan_check(self.store.as_ref(), &task, &self.config.genres)
+            .map_err(ops_to_store)?;
         // ADR-0016 M4: 集約 run のレビューには暗黙の条件「artifacts/summary.md がある」が加わる。
         let aggregate =
             task.aggregate && has_aggregate_transition(&self.store.events_for(task_id)?);

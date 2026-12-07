@@ -391,6 +391,8 @@ async fn project_wake_api_summary_shows_outcomes_wait_authority_and_next_wake() 
     assert_eq!(w["kind"], "guard");
     assert_eq!(w["rule_id"], "pc/guard/budget");
     assert_eq!(w["decision_id"], "pcd-summary-1");
+    // 日次予算の問いは再開の条件の文を持たない（期限は通知の要約が書く。ADR 2026-12-07-controller-wait-resume-note）。
+    assert_eq!(w["resume_note"], Value::Null, "{s}");
     let details: Vec<&str> = w["details"]
         .as_array()
         .unwrap()

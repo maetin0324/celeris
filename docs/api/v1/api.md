@@ -1738,9 +1738,12 @@ mode は `off`（既定）・`dry_run`・`shadow`・`enabled`。`off` の案件�
   - `outcomes[]`: `{id, title, source, recorded, evidence_root_ids[], reached}`。`reached` は人の到達の記録（承認済みの Roadmap の
     `reached`。`POST …/roadmap/outcomes/{oid}/status` だけが書く。controller は記録しない）と条件を満たす root（done・合格・取り込み済み）の
     両方があるときだけ真（判定の I1 と同じ規則）。`outcomes_invalid` は依頼文の block の誤り。
-  - `waiting`: phase が `waiting`・`blocked`・`paused`・`cancelled` のときだけ `{phase, kind, rule_id, details[], decision_id, decided_at}`。
+  - `waiting`: phase が `waiting`・`blocked`・`paused`・`cancelled` のときだけ `{phase, kind, rule_id, details[], decision_id, decided_at, resume_note}`。
     `kind` は `guard`・`authority`・`achievement_unverified`・`script_unavailable`・`invalid_proposal`・`escalation`・`wait`・`paused`・
-    `cancelled`・`other`（最後の判断の規則と効果から）。
+    `cancelled`・`other`（最後の判断の規則と効果から）。`resume_note` は再開の条件の文（問いの通知の本文の末尾と同じ文。正本は
+    `task_core::project_wake::resume_note`）で、最後の判断の効果が `open_escalation` のときだけその `category` から入る。`category` が空・
+    文が空（`guard_budget`。期限は通知の要約が書く）・他の効果（TS の `wait` など）は `null`
+    （[ADR](../../../agent-docs/adr/2026-12-07-controller-wait-resume-note.md)）。画面はこの文を出すだけで判定しない。
   - `authority`: `{launch_root_allowed, launch_root_reason, grants[{id, action_class, scope_kind, scope_ref, expires_at, budget_remaining}]}`
     （生きている許可だけ）。
   - `next_wake`: `{at, backoff_until, pending_kinds[]}`。`budget_limits`: `[project_controller.budget]` の起動時の値。

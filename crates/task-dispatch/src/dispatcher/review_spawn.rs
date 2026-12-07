@@ -3,6 +3,7 @@
 use super::route_select::{RouteInput, RoutePick, RouteTrace};
 use super::token_budget::run_watch;
 use super::*;
+use crate::review::fresh_reviewer_run_required;
 use crate::review::{RepoHealth, artifact_candidates, reviewer_run_required};
 use crate::review_decision;
 use task_core::strategy_critic::critic_subjects;
@@ -419,17 +420,19 @@ impl Dispatcher {
         };
 
         let critic_subjects = critic_subjects(&self.store.events_for(task_id)?);
+        // ADR-0019 D1 6. / ADR-0041 D1: 判定コマンドは worktree の中で実行する（元のリポジトリでは実行しない）。
+        let review_work_dir = self.work_dir_for(&task).filter(|w| w.is_dir());
+        let goal_grader = goal_grader_for(self, &task, review_work_dir.as_deref())?;
         let delivers = task_ops::delivery::auto_integrates(&self.store, &task).unwrap_or(false);
-        let (lineage, reviewer) = if reviewer_run_required(&task, delivers, &critic_subjects) {
+        let needs = reviewer_run_required(&task, delivers, &critic_subjects, goal_grader.as_ref());
+        let (lineage, reviewer) = if needs {
             let lineage = crate::prompt_ancestors::task_lineage(&self.store, &task)?;
             let pick = || self.pick_reviewer(&task, &run_id, run_watch(&self.store, &task, None));
-            match lineage.is_some().then(pick) {
-                Some(Some(r)) => (lineage, Some(r)),
-                _ => {
-                    tracing::debug!(%task_id, "reviewer run deferred (no lineage or route)");
-                    return Ok(false);
-                }
-            }
+            let Some(Some(r)) = lineage.is_some().then(pick) else {
+                tracing::debug!(%task_id, "reviewer run deferred (no lineage or route)");
+                return Ok(false);
+            };
+            (lineage, Some(r))
         } else {
             (None, None)
         };
@@ -689,7 +692,7 @@ impl Dispatcher {
         // 合格があり、target の進みが候補の差分と重ならなければ reviewer run を起こさず、決定的な check だけをやり直す。
         let mut reviewer_reuse = None;
         if reviewer_run.is_some()
-            && critic_subjects.is_empty()
+            && !fresh_reviewer_run_required(&critic_subjects, goal_grader.as_ref())
             && !synced.is_empty()
             && let Some(reason) = self.reviewer_reuse(&task, &run_id, &synced)?
         {
@@ -879,9 +882,6 @@ impl Dispatcher {
         let subject = subject.clone();
         let tx = self.coord.completion_sender();
         let remote_review = remote_settings.clone();
-        // ADR-0019 D1 6. / ADR-0041 D1: 判定コマンドは worktree の中で実行する（元のリポジトリでは実行しない）。
-        let review_work_dir = self.work_dir_for(&task).filter(|w| w.is_dir());
-        let goal_grader = goal_grader_for(self, &task, review_work_dir.as_deref())?;
         // ADR-0074 F5-fix: reviewer の checks は Task の worktree で走るので `<repo-key>`
         // （Task 単位の run と同じ target）。
         let review_check_env = self.check_cargo_target_env(&task, None);
@@ -1611,7 +1611,10 @@ pub(super) fn reviewer_harness_request(task: &Task) -> task_core::llm_route::Har
 pub(super) const REVIEWER_HARNESS_ROLE: &str = "reviewer";
 
 /// ADR 2026-12-06-goal-loop-controller-holder D2: final review の暗黙の条件 `goal_grader`（`[review] goal_grader_script`
-/// が無ければ付けない）。`review_work_dir` は final review の作業ツリー（無ければ review の作業場所）。
+/// が無ければ付けない）。`review_work_dir` は final review の作業ツリー（無ければ review の作業場所）。ADR
+/// 2026-12-07-goal-loop-real-llm-loop D1: `Some` の root（候補の Outcome 1 件以上）は reviewer run が独立 grader の run
+/// なので、`spawn_review` は reviewer の要否・持ち越しの判定より前にこれを求め、reviewer run を省かず持ち越さない
+/// （`fresh_reviewer_run_required`）。
 fn goal_grader_for(
     d: &Dispatcher,
     task: &Task,

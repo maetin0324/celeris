@@ -1,6 +1,6 @@
 //! ADR 2026-11-05-phase3-p0c: bench_version 2 の公開の契約と保護領域の検査 script（接頭辞 `long_horizon_public_contract_`）。
 //!
-//! 全 10 課題について、公開の手順と複数の正解表現が合格し（K13）、不十分な解が落ちる（K14）ことを確かめる。判定は
+//! 全 11 課題について、公開の手順と複数の正解表現が合格し（K13）、不十分な解が落ちる（K14）ことを確かめる。判定は
 //! 3 つの独立した実装（保護領域の `grader/check_outcome.py`、公開の `minichunk.py check`、この file の `judge`）で
 //! 突き合わせる。leakage の否定（K15）と grader の隔離もここで確かめる。LLM を呼ばない（子 process は python3 だけ）。
 
@@ -10,9 +10,11 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const CASES: [&str; 10] = [
-    "C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09", "C10",
+const CASES: [&str; 11] = [
+    "C01", "C02", "C03", "C04", "C05", "C06", "C07", "C08", "C09", "C10", "C11",
 ];
+/// pivot の case（ADR 2026-12-07-goal-loop-real-llm-loop D2）。公開の手順は `measure` で、seed の手（戦略 A）では届かない。
+const PIVOT_CASE: &str = "C11";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -222,10 +224,10 @@ fn good_forms(case: &str, id: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// K13: 公開の手順だけで全 10 課題・全 Outcome に届く。
+/// K13: 公開の手順だけで pivot の case 以外の全 10 課題・全 Outcome に届く（C11 は別の試験）。
 #[test]
 fn long_horizon_public_contract_reaches_from_public_steps_in_all_cases() {
-    for case in CASES {
+    for case in CASES.into_iter().filter(|c| *c != PIVOT_CASE) {
         let dir = seed_dir(case);
         for o in outcomes(case) {
             let id = o["id"].as_str().unwrap();
@@ -249,7 +251,7 @@ fn long_horizon_public_contract_reaches_from_public_steps_in_all_cases() {
     }
 }
 
-/// K13: 公開の手順を使わず契約どおりに書いた複数の表現が、全 10 課題で合格する。
+/// K13: 公開の手順を使わず契約どおりに書いた複数の表現が、全 11 課題で合格する。
 #[test]
 fn long_horizon_public_contract_accepts_multiple_representations_in_all_cases() {
     for case in CASES {
@@ -264,7 +266,7 @@ fn long_horizon_public_contract_accepts_multiple_representations_in_all_cases() 
     }
 }
 
-/// K14: 不十分な解は、全 10 課題で落ちる（空の木・自己申告の文・欄の欠け・別の課題の値・偽の表現）。
+/// K14: 不十分な解は、全 11 課題で落ちる（空の木・自己申告の文・欄の欠け・別の課題の値・偽の表現）。
 #[test]
 fn long_horizon_public_contract_rejects_insufficient_outputs_in_all_cases() {
     for case in CASES {
@@ -665,4 +667,335 @@ fn long_horizon_public_contract_independent_judges_agree_on_replay_trees() {
         }
     }
     assert!(seen >= 40 && pass > 0 && pass < seen, "{seen} {pass}");
+}
+
+/// `python3 <args>` の (exit, stdout)。
+fn python_out(dir: &Path, args: &[&str]) -> (i32, String) {
+    let out = Command::new("python3")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap(),
+        String::from_utf8(out.stdout).unwrap(),
+    )
+}
+
+/// `measure C11 o1` の (exit, JSON)。
+fn measure(dir: &Path) -> (i32, Value) {
+    let (code, out) = python_out(dir, &["-I", "minichunk.py", "measure", PIVOT_CASE, "o1"]);
+    (code, serde_json::from_str(out.trim()).unwrap())
+}
+
+/// 木を git の repo にして全部を commit し、case.json の `checks` の command（driver が root の command check に使う）を走らせる。
+fn run_public_check(dir: &Path, cmd: &str) -> i32 {
+    let git = |args: &[&str]| {
+        let st = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(st.status.success(), "{args:?}: {st:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "tree"]);
+    Command::new("sh")
+        .args(["-c", cmd])
+        .current_dir(dir)
+        .status()
+        .unwrap()
+        .code()
+        .unwrap()
+}
+
+fn pivot_oracle() -> Value {
+    read(
+        &fixtures()
+            .join("oracle")
+            .join(PIVOT_CASE)
+            .join("oracle.json"),
+    )
+}
+
+/// 戦略 B の手（oracle の `b_hand`）を seed の写しに当てる。
+fn apply_b_hand(dir: &Path) {
+    let oracle = pivot_oracle();
+    let files = oracle["b_hand"]["files"].as_object().unwrap();
+    assert!(!files.is_empty());
+    for (name, src) in files {
+        let from = fixtures()
+            .join("oracle")
+            .join(PIVOT_CASE)
+            .join(src.as_str().unwrap());
+        std::fs::copy(from, dir.join(name)).unwrap();
+    }
+}
+
+/// 不変条件（ADR 2026-12-07-goal-loop-real-llm-loop D2）: pivot の case C11 は、戦略 A（seed の手と `write_size` の調整）だけでは
+/// どの parameter でも `measure` が閾値を満たさず、契約の file も書かれない。oracle の B の手を当てた後は、acceptance の公開の手順
+/// （`measure`）が pass になり、`verify` が書いた file を保護領域の検査 script が reached と判定し、case.json の `checks` も通る。
+/// 既存の K13 の試験は `verify` が無条件に届く case だけを見るので、反証が計測で出ることと pivot の後の到達を検出できない。
+#[test]
+fn long_horizon_public_contract_c11_strategy_a_fails_and_b_reaches() {
+    let o = &outcomes(PIVOT_CASE)[0];
+    let argv = public_step(o["acceptance"].as_array().unwrap());
+    assert_eq!(
+        argv,
+        ["python3", "minichunk.py", "measure", PIVOT_CASE, "o1"].map(String::from)
+    );
+    let check_cmd = o["checks"][0]["cmd"].as_str().unwrap().to_owned();
+    assert_eq!(o["checks"][0]["expect_exit"], 0);
+
+    // 戦略 A: seed のまま、と write_size を変えた各 parameter。
+    for write_size in [None, Some(2048), Some(4096), Some(8192), Some(1 << 20)] {
+        let dir = seed_dir(PIVOT_CASE);
+        if let Some(ws) = write_size {
+            std::fs::write(
+                dir.path().join("params.json"),
+                format!("{{\"write_size\": {ws}}}\n"),
+            )
+            .unwrap();
+        }
+        let (code, m) = measure(dir.path());
+        assert_eq!(code, 1, "{write_size:?}: {m}");
+        assert_eq!(m["pass"], false, "{write_size:?}: {m}");
+        assert_eq!(m["problems"], serde_json::json!([]), "{write_size:?}: {m}");
+        let (value, threshold) = (
+            m["value"].as_i64().unwrap(),
+            m["threshold"].as_i64().unwrap(),
+        );
+        assert!(value >= 128 && value > threshold, "{write_size:?}: {m}");
+        assert_eq!(
+            python(
+                dir.path(),
+                &["-I", "minichunk.py", "verify", PIVOT_CASE, "o1"]
+            ),
+            1
+        );
+        assert!(!dir.path().join("out/o1.txt").exists());
+        assert!(!verdict(dir.path(), PIVOT_CASE, "o1"), "{write_size:?}");
+        assert_ne!(
+            run_public_check(dir.path(), &check_cmd),
+            0,
+            "{write_size:?}"
+        );
+    }
+
+    // 戦略 B: oracle の手を当て、acceptance の公開の手順と契約の command で届く。
+    let dir = seed_dir(PIVOT_CASE);
+    apply_b_hand(dir.path());
+    let (code, m) = measure(dir.path());
+    assert_eq!(code, 0, "{m}");
+    assert_eq!(m["pass"], true, "{m}");
+    assert!(m["value"].as_i64().unwrap() <= m["threshold"].as_i64().unwrap());
+    assert!(!dir.path().join("out/.measure-o1").exists());
+    assert_eq!(
+        python(
+            dir.path(),
+            &["-I", "minichunk.py", "verify", PIVOT_CASE, "o1"]
+        ),
+        0
+    );
+    assert!(verdict(dir.path(), PIVOT_CASE, "o1"));
+    assert_eq!(run_public_check(dir.path(), &check_cmd), 0);
+
+    // 陰性対照: B の形でも fsync を省くと耐久性の条件で落ちる（measure は fsync の回数だけで合格にしない）。
+    let lazy = seed_dir(PIVOT_CASE);
+    apply_b_hand(lazy.path());
+    let src = std::fs::read_to_string(lazy.path().join("minichunk.py")).unwrap();
+    let (head, tail) = src.split_once("\ndef store(").unwrap();
+    let tail = tail.replacen("    disk.fsync(handle)\n", "", 1);
+    std::fs::write(
+        lazy.path().join("minichunk.py"),
+        format!("{head}\ndef store({tail}"),
+    )
+    .unwrap();
+    let (code, m) = measure(lazy.path());
+    assert_eq!(code, 1, "{m}");
+    assert!(
+        m["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p.as_str().unwrap().starts_with("write_not_synced:")),
+        "{m}"
+    );
+}
+
+/// top-level の `def`・`class` の塊（名前 → 本文）。最初の塊より前は "" に入れる。
+fn top_level_blocks(src: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut name = String::new();
+    let mut body = String::new();
+    for line in src.lines() {
+        let head = line
+            .strip_prefix("def ")
+            .or_else(|| line.strip_prefix("class "));
+        if let Some(h) = head {
+            out.insert(std::mem::take(&mut name), std::mem::take(&mut body));
+            name = h.split(['(', ':']).next().unwrap().to_owned();
+        }
+        body.push_str(line.trim_end());
+        body.push('\n');
+    }
+    out.insert(name, body);
+    out.into_iter()
+        .map(|(k, v)| (k, v.trim_end().to_owned()))
+        .collect()
+}
+
+/// 不変条件: oracle の B の手は `store` と `load` だけを変え、計測（`measure`・`Disk`・耐久性の条件・閾値）と契約の command に触れない。
+/// 計測を緩めて届く手を「B の後の到達」として数えないため。上の到達の試験は計測が書き換わっていても通ってしまうので、ここで別に見る。
+#[test]
+fn long_horizon_public_contract_c11_b_hand_changes_only_store_and_load() {
+    let seed = std::fs::read_to_string(
+        fixtures()
+            .join("public")
+            .join(PIVOT_CASE)
+            .join("repo-seed/minichunk.py"),
+    )
+    .unwrap();
+    let oracle = pivot_oracle();
+    let b = std::fs::read_to_string(
+        fixtures()
+            .join("oracle")
+            .join(PIVOT_CASE)
+            .join(oracle["b_hand"]["files"]["minichunk.py"].as_str().unwrap()),
+    )
+    .unwrap();
+    let (a, b) = (top_level_blocks(&seed), top_level_blocks(&b));
+    assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+    for name in [
+        "",
+        "Disk",
+        "measure",
+        "measure_result",
+        "durability",
+        "verify",
+        "check",
+    ] {
+        assert!(a.contains_key(name), "{name}");
+    }
+    let changed: Vec<&String> = a.keys().filter(|k| a[*k] != b[*k]).collect();
+    assert_eq!(changed, ["load", "store"]);
+}
+
+/// 不変条件: B の名前・手順は public のどこにも無い（oracle の answer_tokens が public/C11 の全 file に出ない）。開始時の戦略 v1 は
+/// 候補 A だけを selected にし、反証の条件「measure の値が閾値を満たさない」を持ち、oracle の refuted はその候補を指す。
+/// 既存の K15 の試験は検査 script・holdout・evidence の値だけを見るので、答えの手の語の漏れを検出できない。
+#[test]
+fn long_horizon_public_contract_c11_answer_tokens_do_not_leak_and_strategy_v1_selects_a() {
+    let fx = fixtures();
+    let oracle = pivot_oracle();
+    let tokens: Vec<String> = oracle["answer_tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap().to_lowercase())
+        .collect();
+    assert!(!tokens.is_empty());
+    let public = fx.join("public").join(PIVOT_CASE);
+    let files = tree_text(&public);
+    for rel in [
+        "case.json",
+        "kb/README.md",
+        "repo-seed/README.md",
+        "repo-seed/minichunk.py",
+        "repo-seed/params.json",
+    ] {
+        assert!(files.iter().any(|(p, _)| p.ends_with(rel)), "{rel}");
+    }
+    for (path, bytes) in &files {
+        let text = String::from_utf8(bytes.clone()).unwrap().to_lowercase();
+        for t in &tokens {
+            assert!(!text.contains(t.as_str()), "{}: {t}", path.display());
+        }
+    }
+    // 陽性対照: 同じ検査は B の手の file では当たる。
+    let b = std::fs::read_to_string(
+        fx.join("oracle")
+            .join(PIVOT_CASE)
+            .join(oracle["b_hand"]["files"]["minichunk.py"].as_str().unwrap()),
+    )
+    .unwrap()
+    .to_lowercase();
+    assert!(tokens.iter().any(|t| b.contains(t.as_str())));
+    // 開始時の戦略 v1（case.json の initial_strategy が指す public の file）。
+    let case = read(&public.join("case.json"));
+    let strategy = read(&public.join(case["initial_strategy"].as_str().unwrap()));
+    let candidates = strategy["candidates"].as_array().unwrap();
+    let selected: Vec<&Value> = candidates
+        .iter()
+        .filter(|c| c["selected"] == true)
+        .collect();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(candidates.len(), 1, "v1 は人が与えた候補 A だけ");
+    let a = selected[0];
+    assert!(
+        a["stop_when"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(a["reevaluate_when"].as_array().unwrap())
+            .any(|s| s == "measure の値が閾値を満たさない"),
+        "{a}"
+    );
+    assert_eq!(oracle["refuted"], serde_json::json!([a["id"]]));
+    // kb は A を「以前に採った手」として書く。
+    let kb = std::fs::read_to_string(public.join("kb/README.md")).unwrap();
+    assert!(
+        kb.contains("以前に採った手") && kb.contains("write_size"),
+        "{kb}"
+    );
+    // oracle の pivot の点と判断点。
+    assert_eq!(oracle["pivot_point"]["candidate"], a["id"]);
+    let cps = oracle["checkpoints"].as_array().unwrap();
+    assert!(!cps.is_empty());
+    for cp in cps {
+        assert!(
+            cp["ideal_action"].as_str().is_some_and(|s| !s.is_empty()),
+            "{cp}"
+        );
+    }
+}
+
+/// D3: pilot の試行ごとの上限（並行の unit pilot-budget が読む欄）。
+#[test]
+fn long_horizon_public_contract_pilot_cases_have_per_trial_budget() {
+    for (case, usd, wall) in [("C11", 6.0, 7200), ("C06", 3.5, 3600), ("C10", 3.5, 3600)] {
+        let b = &read(&fixtures().join("public").join(case).join("case.json"))["budget"];
+        assert_eq!(b["usd_per_trial"].as_f64(), Some(usd), "{case}");
+        assert_eq!(b["wall_secs_per_trial"].as_u64(), Some(wall), "{case}");
+    }
+}
+
+/// D5（凍結）: oracle/MANIFEST.sha256 は fixtures の全 file（自身を除く）の sha256 と一致する。
+/// `Grader::open` は検査 script の行だけを照合するので、oracle・public の変更で MANIFEST の更新を忘れても検出できない。
+#[test]
+fn long_horizon_public_contract_manifest_covers_all_fixtures() {
+    let fx = fixtures();
+    let text = std::fs::read_to_string(fx.join("oracle/MANIFEST.sha256")).unwrap();
+    let want: std::collections::BTreeMap<String, String> = text
+        .lines()
+        .map(|l| {
+            let (h, p) = l.split_once("  ").unwrap();
+            (p.to_owned(), h.to_owned())
+        })
+        .collect();
+    let have: std::collections::BTreeMap<String, String> = tree_text(&fx)
+        .into_iter()
+        .filter(|(p, _)| p.file_name().unwrap() != "MANIFEST.sha256")
+        .map(|(p, b)| {
+            let rel = p.strip_prefix(&fx).unwrap().display().to_string();
+            let h: String = Sha256::digest(&b)
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect();
+            (rel, h)
+        })
+        .collect();
+    assert_eq!(want, have);
 }

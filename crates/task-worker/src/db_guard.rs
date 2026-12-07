@@ -12,7 +12,8 @@
 //! - 付記 D-a: user systemd bus を tmpfs / 空ファイルの bind で覆い、`$HOME` の `.config/systemd`・
 //!   `.local/celeris/releases`・`.config/celeris` と設定済み releases を読み取り専用にする
 //!   （[`DbGuard::host_config_read_only_paths`]）。
-//! - 準備に失敗したら、その spawn を失敗させる（黙って保護なしで起動しない）。
+//! - 準備に失敗したら、その spawn を失敗させる（黙って保護なしで起動しない）。例外は、数えた後に消えた直下の子の
+//!   bind の ENOENT だけ（付記 2026-12-07。[`bind_keep`]）。
 
 use std::ffi::{CString, OsString};
 use std::io;
@@ -301,7 +302,7 @@ impl Plan {
                 std::ptr::null(),
             ))?;
             for child in &self.keep {
-                bind(child, child, libc::MS_REC)?;
+                bind_keep(child)?;
             }
             if let Some((shadow, target)) = &self.ssh {
                 // D4 は best-effort（失敗しても DB の保護には関係しない）。
@@ -360,6 +361,22 @@ unsafe fn bind(src: &CString, dst: &CString, extra: libc::c_ulong) -> io::Result
             std::ptr::null(),
         )
     })
+}
+
+/// ADR-0095 付記（2026-12-07）: keep の子を自分自身へ bind する。数えた後（[`DbGuard::writable_children`]）に消えた子
+/// （ENOENT）は飛ばす。その path は `P` の読み取り専用の bind の下に入るので、書ける範囲は広がらない。
+unsafe fn bind_keep(child: &CString) -> io::Result<()> {
+    // SAFETY: 呼び出し側（`Plan::enter`）と同じ。
+    skip_vanished(unsafe { bind(child, child, libc::MS_REC) })
+}
+
+/// ENOENT だけを成功と扱う。ENOENT 以外は呼び出し側が spawn を拒む。errno を比べるだけで割り当てをしない
+/// （fork 後の子で呼ぶ）。
+fn skip_vanished(res: io::Result<()>) -> io::Result<()> {
+    match res {
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(()),
+        other => other,
+    }
 }
 
 unsafe fn write_proc(path: &std::ffi::CStr, data: &[u8]) -> io::Result<()> {

@@ -6,7 +6,7 @@ updated: 2026-12-07
 ---
 # pilot の stub の段を health の検査器と D6 の契約に合わせる
 
-完了日: 未完了（WorkUnit seed-health・d6-driver・stages-drain が完了。closeout は未着手）
+完了日: 未完了（WorkUnit seed-health・d6-driver・stages-drain・guard-race が完了。closeout は未着手）
 
 ## 変更
 - `goal-loop pilot-stub-align stages-drain: 段 2b・2c の期待を D6 に合わせる` — `scripts/dev/test-long-horizon-pilot.sh` だけ。
@@ -38,6 +38,9 @@ updated: 2026-12-07
   `source-size-report.py` があり `profiles/` が無いこと、(b) stub の commit の後に base の検査器を `git archive` で一時 dir に
   出し、daemon と同じ引数（`--repo --base <初回 commit> --head main --policy-version 1 --out`）で起こすと exit 0・
   `summary.verdict = pass`・`policy.source = builtin` になること、を確かめる。crates/ と tests/fixtures/ は変えていない。
+- `goal-loop pilot-stub-align guard-race: DB guard の keep の bind で数えた後に消えた子を飛ばす` — `crates/task-worker/src/db_guard.rs`
+  （`Plan::enter` の keep の loop を `bind_keep`・`skip_vanished` に替えた）、`crates/task-worker/src/db_guard_tests.rs`（2 件）、
+  ADR-0095 の付記（2026-12-07）。詳細は節「統合の不合格と DB guard の競合」。
 
 ## health の検査器の満たし方
 
@@ -182,7 +185,71 @@ missing or invalid in review.json` で review_fail ×3 → failed、phase waitin
 段 2 の全体（`bash scripts/dev/test-long-horizon-pilot.sh`。段 1 の nextest を含む）、段 2b・2c、`test-pilot-drain.sh` は WorkUnit
 stages-drain が流す。
 
+## 統合の不合格と DB guard の競合
+WorkUnit guard-race（commit `goal-loop pilot-stub-align guard-race: DB guard の keep の bind で数えた後に消えた子を飛ばす`）。
+設計 brief は [ADR-0095 の付記（2026-12-07）](../adr/0095-worker-runs-see-the-db-read-only.md)。
+
+### 事実
+- 段 align の統合（integrate-align）の 13 の検査のうち 12 件（test-affected、test-long-horizon-pilot.sh 全段、test-pilot-drain.sh、
+  C08 の new、clippy、fmt、repo health を含む）は合格し、index 2（`grep -qF '## health の検査器の満たし方' …`。WU の時は合格）だけが
+  32 ms で `exec failed: io error: No such file or directory (os error 2)` で落ちた。この検査の log file は作られていない
+  （log は spawn の後に開くので、`sh -c` の spawn そのものが ENOENT で失敗した）。出典は計画 v2 の replan の理由
+  （本番 DB の events の execution_planned、2026-12-07T02:21Z）。検査の結果の event そのものは、この run では読み直していない（未確認）。
+- 同じ文面の不合格は WorkUnit soak-procedure の run 1 の後の範囲 check（44 ms）にもある
+  （[soak-procedure の記録](2026-12-06-goal-loop-repair-runtime/soak-procedure.md) の節「前回の run の後の check の不合格」と提案 1）。
+
+### 原因
+本番 daemon の worker DB guard（`crates/task-worker/src/db_guard.rs`）は spawn の前（親）に `DbGuard::writable_children` で DB の dir
+（`/local/celeris/data/db`）の直下の子を数え、fork 後の子の `Plan::enter` で 1 つずつ自分自身へ bind し直す。daemon は同じ dir に
+`celeris.knowledge-curation.json.tmp` を書いて rename する（`crates/celeris/src/knowledge_curation.rs` の `save_state`）。数えた後・
+bind の前にこの一時 file が消えると bind が ENOENT を返し、`Plan::enter` が `?` で返して spawn 全体が `os error 2` で失敗する。
+成果物の不備ではない。修正前の code で下の userns の試験を走らせると、同じ `Os { code: 2, kind: NotFound }` で spawn が失敗した（再現）。
+
+### 直し方
+- owner の `Plan::enter` の keep の loop を `bind_keep` に替えた。`bind_keep` は bind の結果を `skip_vanished` に通し、ENOENT（数えた後に
+  消えた子）だけを成功と扱う。ENOENT 以外の errno と、DB の dir の bind・remount、read-only の path、bus の覆い、systemd の tmpfs、
+  chdir の失敗は今までどおり spawn を拒む。DB の dir そのものが消えたときも、dir の bind が ENOENT を返して拒む。
+- fork 後の子で割り当てをしない（`io::Error::last_os_error` と `raw_os_error` の比較だけ。async-signal-safe のまま）。
+- 飛ばした子の path は DB の dir の読み取り専用の bind の下に入るので、書ける範囲は広がらない（試験で、消えた名前を namespace の中から
+  作り直せないことを確かめた）。
+- pilot の script、crates/ の他の file、knowledge_curation の置き場は変えていない。pilot 専用の分岐・health を飛ばす config や flag は
+  足していない。
+
+### 試験（守る不変条件と、既存の試験で検出できなかった理由）
+- `keep_bind_skips_only_enoent`（userns なし）: errno の分類（ENOENT だけ飛ばし、EPERM・EACCES・ENOTDIR・EROFS・EINVAL・ELOOP と
+  errno でない error は返す）と、実際の mount(2)（存在しない path は飛ばし、途中が file の path は ENOTDIR を返す）。mount(2) は
+  target の path の lookup で失敗するので、root で走っても host に mount を残さない。
+- `a_keep_child_removed_after_the_plan_does_not_fail_the_spawn`（userns の gate つき。ADR 2026-11-21-userns-tests-explicit-skip）:
+  `apply_std` で plan を作った後に keep の子（`celeris.knowledge-curation.json.tmp`）を消しても spawn が通り、DB は書けず、消えた名前と
+  新しい兄弟は DB の dir に作れず、workspaces・scratch は書ける。plan の後に DB の dir を消すと spawn は ENOENT で拒まれる。
+- 既存の試験で検出できなかった理由: 既存の userns の試験は plan を作った後に DB の dir の直下を変えない（列挙と bind の間の変化を
+  作らない）。keep の bind の失敗を作る試験も無かった。
+
+| 試験 | コマンド | exit | 要点 |
+|---|---|---|---|
+| 修正前の再現 | `CELERIS_USERNS_TESTS=1 cargo test -p task-worker --lib db_guard::tests::a_keep_child_removed` | 101 | 1 failed。spawn が `Os { code: 2, kind: NotFound }` |
+| userns なし | `cargo test -p task-worker --lib db_guard` | 0 | 25 passed・8 ignored（userns の試験） |
+| userns あり | `CELERIS_USERNS_TESTS=1 cargo test -p task-worker --lib db_guard` | 0 | 33 passed・0 ignored（新しい 2 件を含む） |
+
+### 本番への反映（人の手順）
+- この修正は本番の daemon が昇格で入れ替わるまで統合の検査に効かない。統合の検査は本番 daemon が spawn するので、今の release の
+  daemon のままでは同じ競合で検査が落ち得る（再実行すれば通る見込み。競合の窓は数 ms）。
+- 人が `scripts/selfdeploy/release.sh` で release を作り、`scripts/selfdeploy/verify.sh` で本番のデータに対する検証を通し、GUI の
+  「リリース」画面から昇格する。config の変更は無い（新しい欄・flag は足していない）。
+- 確かめ方: 昇格の後、worker の run と check の spawn の失敗の文面 `exec failed: io error: No such file or directory (os error 2)`
+  （log file なし）が新しく出ないこと。
+
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+guard-race の HEAD（commit `goal-loop pilot-stub-align guard-race: 試験の書式を cargo fmt に合わせる`。この後の commit は
+この記録の文面だけ）で実行:
+- `bash scripts/dev/test-affected.sh` → exit 0（crates: celeris celeris-campaign celerisctl llm-proxy task-api task-dispatch task-worker、
+  nextest 6478 tests run: 6478 passed・33 skipped、doc test ok、check-health は verdict=pass〈new=0 worsened=0〉、
+  repo_health_gate: all checks passed）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0（初回は新しい試験の 1 行で exit 1。`cargo fmt --all` で直して commit した）
+- `sh scripts/dev/progress-index.sh --check` → exit 0
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は db_guard.rs・db_guard_tests.rs・ADR-0095・この記録の 4 file だけ
+
 d6-driver の提出時の HEAD（commit `goal-loop pilot-stub-align d6-driver: driver と stub harness を D6 の契約に合わせる`）で実行
 （closeout が統合後の HEAD で実行し直す）。
 - `bash scripts/dev/test-affected.sh` → exit 0（check-no-pattern-kill、long-horizon-pilot の単体試験 9 本〈24・33・21・11・15・21・20・26・16 tests、全部 OK〉、
@@ -210,6 +277,8 @@ seed-health の提出時の HEAD で実行した分:
 - 1 回目の pilot で、root が failed になった後の phase は `waiting` で、driver の `wait_end` は new の arm では achieved・cancelled・
   blocked でしか終えないので wall の上限（300 秒）まで待った。D6 の前からの挙動（failed の root は `root_failed:<root>` の問いになる
   のは repair-decider の範囲）で、この task では変えていない。
+- 統合の検査の spawn が worker DB guard の競合で ENOENT になる件は guard-race で owner を直した（節「統合の不合格と DB guard の競合」）。
+  本番の daemon が人の昇格で入れ替わるまで、統合の検査は同じ競合で落ち得る。
 - daemon の不具合は見つかっていない（goal_grader の検証、`pc/reach-record` の問い、人の記録の API、人の記録の後の再評価と
   `pc/achieved` は全部 daemon の既存の経路で動いた）。
 

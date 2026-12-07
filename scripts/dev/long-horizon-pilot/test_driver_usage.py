@@ -387,19 +387,33 @@ class ReachRecord(unittest.TestCase):
         self.assertEqual([(o["step"], o["version"], o["outcomes"]) for o in t.ops], [("roadmap_approved", 7, ["o1", "o2"])])
 
     def test_review_record_marks_the_goal_grader_check_with_its_config_source(self):
+        """goal_grader の検査の行は出典が config の欄で、読んだ束の `bundle_id` を持ち、記録は root の reviewer run を開始順に持つ。
+
+        守る不変条件: facts から判定がどの run のものかを辿れる（ADR 2026-12-07-goal-loop-real-llm-loop D1。束は reviewer run が
+        `review:<run id>:<outcome id>` で書く）。既存の試験は検査の出典だけを見ており、pilot の E2E（test-long-horizon-pilot.sh
+        段 2）は検査の exit しか見ないので、worker の run が置いた判定を数えても検出できなかった。"""
         c = sqlite3.connect(":memory:")
         c.row_factory = sqlite3.Row
         c.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, task_id TEXT, json TEXT)")
-        public = "git cat-file -e HEAD:out/o1.txt"
-        grader = f"python3 -I {driver.GRADER_SCRIPT} check-verdict --root /w --bundle /a/b.json /a/v.json"
-        for idx, cmd, ok in ((1, public, True), (3, grader, True)):
-            c.execute("INSERT INTO events (task_id, json) VALUES ('T', ?)", (json.dumps(
-                {"type": "review_command_checked", "run_id": "r", "criterion_idx": idx, "cmd": cmd, "expect_exit": 0,
-                 "exit": 0, "timed_out": False, "pass": ok}),))
-        rec = driver.review_record(c, "T", [{"text": "a"}], {public: "public/C08/case.json#o1.acceptance"})
-        self.assertEqual([(x["criterion"], x["source"]) for x in rec["command_checks"]],
-                         [(1, "public/C08/case.json#o1.acceptance"), (3, driver.GOAL_GRADER_SOURCE)])
-
+        c.execute("CREATE TABLE runs (run_id TEXT, task_id TEXT, role TEXT, seq INTEGER, started_at TEXT)")
+        c.executemany("INSERT INTO runs VALUES (?, ?, ?, ?, ?)",
+                      [("w1", "T", "worker", 1, "2026-12-07T00:00:00Z"), ("rv2", "T", "reviewer", 3, "2026-12-07T00:02:00Z"),
+                       ("rv1", "T", "reviewer", 2, "2026-12-07T00:01:00Z"), ("rvX", "U", "reviewer", 1, "2026-12-07T00:00:00Z")])
+        with tempfile.TemporaryDirectory() as d:
+            bundle = pathlib.Path(d) / "b.json"
+            bundle.write_text(json.dumps({"bundle_id": "review:rv2:o1"}))
+            public = "git cat-file -e HEAD:out/o1.txt"
+            grader = f"python3 -I {driver.GRADER_SCRIPT} check-verdict --root /w --bundle {bundle} /a/v.json"
+            gone = f"python3 -I {driver.GRADER_SCRIPT} check-verdict --root /w --bundle {d}/missing.json /a/v.json"
+            for idx, cmd, ok in ((1, public, True), (3, grader, True), (4, gone, False)):
+                c.execute("INSERT INTO events (task_id, json) VALUES ('T', ?)", (json.dumps(
+                    {"type": "review_command_checked", "run_id": "r", "criterion_idx": idx, "cmd": cmd, "expect_exit": 0,
+                     "exit": 0, "timed_out": False, "pass": ok}),))
+            rec = driver.review_record(c, "T", [{"text": "a"}], {public: "public/C08/case.json#o1.acceptance"})
+        self.assertEqual([(x["criterion"], x["source"], x.get("bundle_id", "-")) for x in rec["command_checks"]],
+                         [(1, "public/C08/case.json#o1.acceptance", "-"), (3, driver.GOAL_GRADER_SOURCE, "review:rv2:o1"),
+                          (4, driver.GOAL_GRADER_SOURCE, None)])
+        self.assertEqual(rec["reviewer_runs"], ["rv1", "rv2"])
 
 if __name__ == "__main__":
     unittest.main()

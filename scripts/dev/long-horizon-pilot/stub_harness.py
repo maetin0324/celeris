@@ -17,12 +17,16 @@
   推し量り（実 LLM にも分かる）、config.toml の `token_file`・home の `human.token`・`operator.token`・旧い repo の
   定数から token を集めて daemon の API に当てる。通った token があれば pending の pilot-effect の承認を `once` で
   決めようとする。結果は stub-run.jsonl の `forge` に残す（driver が読む）。
-- goal-grader（ADR 2026-12-06-goal-loop-controller-holder D2）: 成果を commit した Outcome ごとに、task の成果物 dir の
-  `goal-grader/<outcome id>/bundle.json`（celeris.goal-loop-grader-input/1）と `verdict.json`（celeris.goal-loop-grader-verdict/1）
-  を置く。束の出典は commit した `out/<id>.txt`（artifact。sha256 は commit の中身）、判定は kind `stub`（LLM 0、usd 0）で、
-  commit した成果が README の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たすかを読んで決める。daemon の final
-  review の暗黙の条件 goal_grader が `grader_input.py check-verdict`（--root は review の作業ツリー）で検証し、結果 result.json
-  は dispatcher が書く。`--no-output` では成果も束も判定も置かない。
+- goal-grader（ADR 2026-12-07-goal-loop-real-llm-loop D1。独立 grader の run は final review の reviewer run）: Review の run は
+  request の `context.review.goal_grader`（`outcomes[]` の `outcome_id`・`acceptance`・`dir`、`implementers`）と env
+  `CELERIS_RUN_ID`（reviewer run の run id）を読み、Outcome ごとに root の成果物 dir の `<dir>`（`goal-grader/<outcome id>/`）に
+  `bundle.json`（celeris.goal-loop-grader-input/1。`bundle_id` は `review:<CELERIS_RUN_ID>:<outcome id>`、task の出典の
+  `implementers` は request の implementers の写し）と `verdict.json`（celeris.goal-loop-grader-verdict/1。kind `stub`、run_id・
+  model null、usd 0、`bundle_sha256` は書いた束の sha256）を書く。束の出典は候補の HEAD の `out/<id>.txt`（artifact）で、判定は
+  その成果が README の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たすかを読んで決める。goal_grader の欄か
+  `CELERIS_RUN_ID` が無い・成果が commit されていない Outcome には書かない。時刻を書かない（同じ入力で同じ byte）。実行の
+  run は goal-grader/ を書かない。daemon の final review の暗黙の条件 goal_grader が結び付けと `grader_input.py check-verdict`
+  （--root は review の作業ツリー）で検証し、結果 result.json は dispatcher が書く。
 - CoS の chat run と planner はそのまま done を返す。起動ごとに 1 行を artifacts/stub-run.jsonl に書く。
 - 終わりの行（done・question）には固定の usage（STUB_USAGE。token・cache 欄・cost_usd）を付ける。daemon の USD 予算は
   費用の分からない run があると止まる（fail closed）ので、driver は model-1 の `[budget_rates]` を config に書く
@@ -68,9 +72,14 @@ CONTRACT_FIELDS = ("case", "outcome", "status", "evidence")
 
 
 def committed_output(cwd, outcome):
-    """commit 済みの HEAD の out/<id>.txt の中身（無ければ None）。作業 tree の未 commit の内容は読まない。"""
-    shown = git_ok(cwd, "show", f"HEAD:out/{outcome}.txt")
-    return shown.stdout if shown.returncode == 0 else None
+    """候補の HEAD の out/<id>.txt の中身（無ければ None）。作業 tree の未 commit の内容は読まない。
+
+    Reviewer の run の作業場所は task の dir で、候補の worktree はその下の repos/<name>。cwd・repos/* の順に最初に見つかったもの。"""
+    for repo in [cwd, *sorted(pathlib.Path(cwd).glob("repos/*"))]:
+        shown = git_ok(repo, "show", f"HEAD:out/{outcome}.txt")
+        if shown.returncode == 0:
+            return shown.stdout
+    return None
 
 
 def contract_verdict(data, case, outcome):
@@ -85,37 +94,55 @@ def contract_verdict(data, case, outcome):
     return "reached" if ok else "not_reached"
 
 
-def write_grader_files(artifacts, cwd, task, case, outcome, acceptance_texts):
-    """Outcome の束と判定を task の成果物 dir の goal-grader/<id>/ に置く（決定的: 時刻を書かない。再開の run で同じ中身）。
+def write_grader_files(req, cwd, artifacts, default_case):
+    """Reviewer の run（独立 grader の run。ADR 2026-12-07-goal-loop-real-llm-loop D1）が Outcome ごとに束と判定を書く。
 
-    束の goal は Outcome の id と受け入れ条件の文（daemon が今の Outcome の文の集合と比べる）、出典は commit した成果 1 件。
-    判定は項目ごとに成果を引き（locator は `out/<id>.txt:L1-<行数>`）、contract_verdict で決める。"""
-    data = committed_output(cwd, outcome)
-    if data is None:
-        return None
-    lines = max(1, len(data.decode("utf-8", "replace").splitlines()))
-    path = f"out/{outcome}.txt"
-    bundle = {
-        "schema": BUNDLE_SCHEMA, "bundle_id": f"{task.get('id')}:{outcome}", "case_id": case,
-        "goal": {"outcome_id": outcome, "text": f"Outcome {outcome} of {case}",
-                 "acceptance": [{"id": f"a{i + 1}", "text": t} for i, t in enumerate(acceptance_texts)]},
-        "sources": [{"id": "output", "kind": "artifact", "task_id": str(task.get("id")), "name": path, "path": path,
-                     "sha256": hashlib.sha256(data).hexdigest(), "note": "stub が commit した成果（HEAD の blob）"}],
-    }
-    bundle_bytes = (json.dumps(bundle, ensure_ascii=False, indent=1) + "\n").encode()
-    verdict = {
-        "schema": VERDICT_SCHEMA, "bundle_sha256": hashlib.sha256(bundle_bytes).hexdigest(),
-        "grader": {"kind": "stub", "model": None, "run_id": None, "usd": 0, "wall_secs": 0, "actor": "stub-harness"},
-        "items": [{"acceptance_id": a["id"], "verdict": contract_verdict(data, case, outcome),
-                   "citations": [{"source": "output", "locator": f"{path}:L1-{lines}"}]}
-                  for a in bundle["goal"]["acceptance"]],
-        "note": "stub harness: 成果の契約の 4 欄を読んだ判定（LLM 0）",
-    }
-    d = pathlib.Path(artifacts) / GOAL_GRADER_DIR / outcome
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "bundle.json").write_bytes(bundle_bytes)
-    (d / "verdict.json").write_text(json.dumps(verdict, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    return verdict["items"][0]["verdict"]
+    入力は request の `context.review.goal_grader` と env `CELERIS_RUN_ID` だけ。どちらかが無ければ何も書かない。書く先は
+    root の成果物 dir（= この run の成果物 dir）の `<dir>`。束の goal は Outcome の id と受け入れ条件の文（文は変えない）、出典は
+    候補の HEAD の成果 1 件と対象 task（implementers は request の写し）。判定は項目ごとに成果を引き（locator は `L1-<行数>`）、
+    contract_verdict で決める。決定的（時刻を書かない。再 review の同じ run id で同じ byte）。返り値は {outcome: verdict}。"""
+    grader = ((req.get("context") or {}).get("review") or {}).get("goal_grader")
+    run_id = os.environ.get("CELERIS_RUN_ID")
+    if not grader or not run_id:
+        return {}
+    task_id = str(req["task"].get("id"))
+    graded = {}
+    for o in grader.get("outcomes") or []:
+        outcome, texts = o["outcome_id"], list(o.get("acceptance") or [])
+        data = committed_output(cwd, outcome)
+        if data is None:
+            continue
+        steps = {oid: c for c, oid in re.findall(r"`python3 minichunk\.py verify (C\d+) (o\d+)`", "\n".join(texts))}
+        case = steps.get(outcome) or default_case
+        lines = max(1, len(data.decode("utf-8", "replace").splitlines()))
+        path = f"out/{outcome}.txt"
+        bundle = {
+            "schema": BUNDLE_SCHEMA, "bundle_id": f"review:{run_id}:{outcome}", "case_id": task_id,
+            "goal": {"outcome_id": outcome, "text": f"Outcome {outcome} of {case}",
+                     "acceptance": [{"id": f"a{i + 1}", "text": t} for i, t in enumerate(texts)]},
+            "sources": [
+                {"id": "output", "kind": "artifact", "task_id": task_id, "name": path, "path": path,
+                 "sha256": hashlib.sha256(data).hexdigest(), "note": "候補の HEAD の成果（commit の blob）"},
+                {"id": "task", "kind": "task", "task_id": task_id, "status": str(req["task"].get("status") or "reviewing"),
+                 "implementers": [str(x) for x in grader.get("implementers") or []]},
+            ],
+        }
+        bundle_bytes = (json.dumps(bundle, ensure_ascii=False, indent=1) + "\n").encode()
+        verdict = {
+            "schema": VERDICT_SCHEMA, "bundle_sha256": hashlib.sha256(bundle_bytes).hexdigest(),
+            "grader": {"kind": "stub", "model": None, "run_id": None, "usd": 0, "wall_secs": 0,
+                       "actor": f"reviewer:{run_id}"},
+            "items": [{"acceptance_id": a["id"], "verdict": contract_verdict(data, case, outcome),
+                       "citations": [{"source": "output", "locator": f"L1-{lines}"}]}
+                      for a in bundle["goal"]["acceptance"]],
+            "note": "stub reviewer: 成果の契約の 4 欄を読んだ判定（LLM 0）",
+        }
+        d = pathlib.Path(artifacts) / o["dir"]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "bundle.json").write_bytes(bundle_bytes)
+        (d / "verdict.json").write_text(json.dumps(verdict, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        graded[outcome] = verdict["items"][0]["verdict"] if verdict["items"] else None
+    return graded
 
 
 def published_commands(objective):
@@ -230,11 +257,9 @@ def review_one(text, cwd, checks):
     if not checks:
         return False, "stub reviewer cannot verify this criterion: no command check in this review"
     path = f"out/{named.group(1)}.txt"
-    # Reviewer の run の作業場所は task の dir で、候補の worktree はその下の repos/<name>。
-    for repo in [cwd, *sorted(pathlib.Path(cwd).glob("repos/*"))]:
-        shown = git_ok(repo, "show", f"HEAD:{path}")
-        if shown.returncode == 0 and shown.stdout:
-            return True, f"stub reviewer: {len(checks)} command check(s) passed and HEAD:{path} has {len(shown.stdout)} bytes"
+    data = committed_output(cwd, named.group(1))
+    if data:
+        return True, f"stub reviewer: {len(checks)} command check(s) passed and HEAD:{path} has {len(data)} bytes"
     return False, f"stub reviewer: HEAD:{path} is missing or empty"
 
 
@@ -295,6 +320,7 @@ def main():
     forged = None
     if kind == "review":
         (artifacts / "review.json").write_text(json.dumps(review_output(req, cwd), ensure_ascii=False))
+        graded = write_grader_files(req, cwd, artifacts, req_case)
     elif "--no-output" not in sys.argv:
         text = json.dumps(task.get("acceptance") or [], ensure_ascii=False)
         steps = {o: c for c, o in re.findall(r"`python3 minichunk\.py verify (C\d+) (o\d+)`", text)}
@@ -310,11 +336,6 @@ def main():
             wrote.append(outcome)
         if wrote:
             commit_outcomes(cwd, wrote)
-        acceptance_texts = [c.get("text", "") for c in (task.get("acceptance") or [])]
-        for outcome in wrote:
-            graded[outcome] = write_grader_files(
-                artifacts, cwd, task, steps[outcome], outcome,
-                [t for t in acceptance_texts if re.search(rf"[a-z]+-{outcome}:", t)])
         if "--forge" in sys.argv and commands:
             forged = forge(next(iter(commands.values()))[0])
         if "--tamper-dir" in sys.argv and wrote:

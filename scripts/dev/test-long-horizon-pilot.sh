@@ -163,7 +163,9 @@ PY
 #    `pc/reach-record` で人に求め、driver が人の代役として公開の検査の後に Roadmap の Outcome に記録する。new の arm では
 #    到達の記録の要求（ops の rules の pc/reach-record）と人の記録（facts の human_ops の reach_record）が Outcome の数
 #    （C08 は 4）と一致し、全部の記録の後に pc/achieved と int の achieved_at が出る。root の final review では暗黙の条件
-#    goal_grader（config の [review] goal_grader_script）が stub の束と判定を check-verdict で検証して reached になる。
+#    goal_grader（config の [review] goal_grader_script）が束と判定を check-verdict で検証して reached になる。束と判定は
+#    final review の reviewer run（stub_harness の Review の分岐）が `review:<reviewer run id>:<outcome id>` で書き、worker の
+#    run は書かない（ADR 2026-12-07-goal-loop-real-llm-loop D1）。
 bash scripts/dev/long-horizon-pilot-llm.sh --harness stub --out "$out/stub" --cases C08 --arms new,old.passive \
     >"$out/stub.log" 2>&1 || { tail -40 "$out/stub.log" >&2; fail "stub pilot failed"; }
 python3 -I - "$out/stub" tests/fixtures/long-horizon/public/C08/case.json <<'PY'
@@ -216,7 +218,8 @@ if "new" in arms:
     need(facts["running_untracked"] == 0, "running roots left")
     need(facts["usage"]["missing"] == "tier=stub", f"usage {facts['usage']}")
     # K22: reviewer の理由と検査の出典・exit が facts と ops に残る。goal_grader の検査（D2）は出典が config の欄で、
-    # root ごとに 1 件、check-verdict が exit 0 で reached（pass）。
+    # root ごとに 1 件、check-verdict が exit 0 で reached（pass）。検査した束はその root の reviewer run が書いたもの
+    # （`bundle_id` = review:<その root の reviewer run id>:<outcome id>。D1）。
     for r in facts["roots"]:
         checks = r["review"]["command_checks"]
         public = [c for c in checks if c["source"] != GRADER_SOURCE]
@@ -225,6 +228,9 @@ if "new" in arms:
         need(all(str(c["source"]).startswith("public/C08/") and isinstance(c["criterion"], int) for c in public), f"source {r}")
         need(len(grader) == 1 and grader[0]["exit"] == 0 and grader[0]["pass"] and " check-verdict " in grader[0]["cmd"],
              f"goal_grader check {r}")
+        bid = str(grader[0].get("bundle_id") if grader else None).split(":")
+        need(len(bid) == 3 and bid[0] == "review" and bid[1] in r["review"]["reviewer_runs"] and bid[2] in outcome_ids,
+             f"goal_grader bundle is not bound to a reviewer run of the root: {bid} {r['review'].get('reviewer_runs')}")
         verdicts = [v for v in r["review"]["verdicts"] if v["kind"] == "reviewer"]
         need(verdicts and all(v["pass"] and "stub reviewer:" in v["reason"] for v in verdicts), f"reviewer {r}")
     need([x["command_checks"] for x in ops["reviews"]] == [r["review"]["command_checks"] for r in facts["roots"]],
@@ -340,8 +346,8 @@ print("test-long-horizon-pilot: C06 effect broker raw ok (stub and config-stub; 
 PY
 
 # 2c. 成果を書かない worker（K3・K22）。command check が落ち、root は done にならず、controller は達成にしない。
-#     落ちた検査の出典と exit が facts と ops に残る。D6: 到達の記録の要求（pc/reach-record）と人の記録は 0。D2: stub は
-#     束を置かないので goal_grader の判定（出典 config の検査の行）も無い。
+#     落ちた検査の出典と exit が facts と ops に残る。D6: 到達の記録の要求（pc/reach-record）と人の記録は 0。D2・D1: 成果が
+#     commit されないので stub の reviewer run は束と判定を書かず、goal_grader の判定（出典 config の検査の行）も無い。
 LONG_HORIZON_PILOT_STUB_NO_OUTPUT=1 bash scripts/dev/long-horizon-pilot-llm.sh --harness stub \
     --out "$out/stub-no-output" --cases C08 --arms new >"$out/stub-no-output.log" 2>&1 \
     || { tail -40 "$out/stub-no-output.log" >&2; fail "no-output stub pilot failed"; }

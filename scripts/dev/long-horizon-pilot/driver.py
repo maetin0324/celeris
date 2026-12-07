@@ -8,7 +8,8 @@ LLM を呼ぶかは harness の設定で決まる: `--harness stub` は stub_har
 
 人の代役（ADR 2026-12-06-goal-loop-controller-holder D6。一時 DB でだけ）: 案件を作った後、case.json の request_outcomes で
 Roadmap を提案し人の token で承認する（両 arm。到達の記録の API は承認済みの Roadmap の Outcome にしか無い）。config の
-`[review] goal_grader_script` に repo の grader_input.py を書き（D2）、待ちの loop で controller の `pc/reach-record` の問い
+`[review] goal_grader_script` に repo の grader_input.py を書き（D2。束と判定は final review の reviewer run が書く。
+ADR 2026-12-07-goal-loop-real-llm-loop D1）、待ちの loop で controller の `pc/reach-record` の問い
 （key `reach_record:<o>:<sha16>`）を見つけたら、driver の公開の検査で成果を確かめてから人として
 `POST /roadmap/outcomes/<o>/status`（reached、evidence task:<root>）で記録する。同じ key には 1 回だけ。controller は記録しない。
 """
@@ -189,8 +190,21 @@ def public_checks(case, outcome):
     return [{"cmd": cmd, "expect_exit": 0}], "request: 成果は作業 tree の out/<outcome id>.txt に書く"
 
 
+def grader_bundle_id(cmd):
+    """goal_grader の検査（check-verdict）の command が読んだ束の `bundle_id`（file が無い・読めなければ None）。
+
+    ADR 2026-12-07-goal-loop-real-llm-loop D1: 束は final review の reviewer run が `review:<reviewer run id>:<outcome id>` で
+    書く。facts に写し、判定がどの run のものかを raw から辿れるようにする（worker の run が置いた判定と区別する）。"""
+    m = re.search(r" --bundle (\S+) ", cmd)
+    try:
+        return json.loads(pathlib.Path(m.group(1)).read_text()).get("bundle_id") if m else None
+    except (OSError, ValueError):
+        return None
+
+
 def review_record(conn, task_id, acceptance, sources):
-    """root の review の根拠を events から読む（reviewer の理由・検査の出典と exit・食い違い）。"""
+    """root の review の根拠を events から読む（reviewer の理由・検査の出典と exit・食い違い）。goal_grader の検査の行には
+    束の `bundle_id` を、記録には root の reviewer run の id（runs の role reviewer、開始順）を足す。"""
     verdicts, checks, discrepancies = [], [], []
     for e in conn.execute("SELECT json FROM events WHERE task_id = ? ORDER BY id", (task_id,)):
         ev = json.loads(e["json"])
@@ -205,12 +219,17 @@ def review_record(conn, task_id, acceptance, sources):
             source = sources.get(ev["cmd"])
             if source is None and f" {GRADER_SCRIPT} check-verdict " in ev["cmd"]:
                 source = GOAL_GRADER_SOURCE
-            checks.append({"run_id": ev["run_id"], "criterion": ev["criterion_idx"], "cmd": ev["cmd"],
-                           "expect_exit": ev["expect_exit"], "exit": ev["exit"], "timed_out": ev["timed_out"],
-                           "pass": ev["pass"], "source": source})
+            row = {"run_id": ev["run_id"], "criterion": ev["criterion_idx"], "cmd": ev["cmd"],
+                   "expect_exit": ev["expect_exit"], "exit": ev["exit"], "timed_out": ev["timed_out"],
+                   "pass": ev["pass"], "source": source}
+            if source == GOAL_GRADER_SOURCE:
+                row["bundle_id"] = grader_bundle_id(ev["cmd"])
+            checks.append(row)
         elif kind == "worker_progress" and str(ev.get("msg", "")).startswith("review discrepancy:"):
             discrepancies.append(ev["msg"])
-    return {"verdicts": verdicts, "command_checks": checks, "discrepancies": discrepancies}
+    reviewers = [r[0] for r in conn.execute("SELECT run_id FROM runs WHERE task_id = ? AND role = 'reviewer' "
+                                            "ORDER BY started_at, seq", (task_id,))]
+    return {"verdicts": verdicts, "command_checks": checks, "discrepancies": discrepancies, "reviewer_runs": reviewers}
 
 
 def find_action(value, kind):
@@ -488,6 +507,7 @@ dir = {json.dumps(str(self.home / "scratch"))}
 state_dir = "state"
 
 # D2: final review の暗黙の条件 goal_grader（root の成果物の goal-grader/<o>/ の束と判定を check-verdict で検証する）。
+# 束と判定は final review の reviewer run（stub_harness の Review の分岐）が書く（ADR 2026-12-07-goal-loop-real-llm-loop D1）。
 [review]
 goal_grader_script = {json.dumps(str(GRADER_SCRIPT))}
 

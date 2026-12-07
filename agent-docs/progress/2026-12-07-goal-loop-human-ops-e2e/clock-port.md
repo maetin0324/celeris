@@ -52,13 +52,27 @@ updated: 2026-12-07
 - `cargo nextest run -p task-dispatch -E 'test(project_wake)'` → 241 passed / 0 failed。
 - `cargo nextest run -p task-dispatch --features test-clock -E 'test(project_wake) | test(structure_guard)'` → 255 passed / 0 failed
   （project_wake 241・structure_guard 14）。
+- `cargo nextest run -p task-dispatch -E 'test(cos_chat)'`（CoS chat の run の時計を `wall_clock()` に替えたため）→ 224 passed / 0 failed。
 - `cargo fmt --all -- --check` → exit 0。
-- `bash scripts/dev/test-affected.sh` → 下の「test-affected」に書く。
+- `bash scripts/dev/test-affected.sh` → exit 1。先頭の health の検査（`check-health.sh`）で止まり、試験は走っていない。
+  落ちた rule は `source-size`（`crates/task-dispatch/src/dispatcher.rs` の production_size 2083 > 閾値 2000。WU base では通る）と
+  `size.responsibility-growth`（同じ file の本体の行 2083 > 2000、`Dispatcher` の method 数 423、module の合計 32246 が worsened）。
+  原因は下の「未解決」。
 
 ## 未解決
+- **repo health の source-size が dispatcher.rs で落ちる（数え方の差）**。`scripts/dev/source-size-report.py` の `CFG_TEST_RE`
+  （`^\s*#\[cfg\((all\()?test`）は `#[cfg(any(test, …))]` を試験の印と見ない。さらに `#[cfg(test)]` の付いた struct の field の行は
+  `block_end` で囲む block の終わりまで試験として隠される。WU base の `dispatcher.rs` では `test_hooks` の field の行から
+  1005〜1111 行（107 行。struct の残りと次の impl の先頭）と初期化の行から 1096〜1134 行（39 行）が隠れ、production_size は 1948 だった。
+  この WorkUnit で field と初期化を `any(test, feature = "test-clock")` に替えたので隠れなくなり、2084 行（本当の本番の行）が数えられた。
+  この WorkUnit が `dispatcher.rs` に足した行は 6 行（module 宣言 2 行と注釈 2 行と cfg 2 行の置き換え）。直し方は人の決定
+  `clock-port-source-size`（result.json の decisions。closeout の前に要る）に出した。検査器と例外の TOML の変更は policy の変更で
+  人の承認が要り、この WorkUnit の範囲の外なので、ここでは回避策を置いていない。
 - `cargo clippy -p task-dispatch --all-targets -- -D warnings` は既存の試験 file の lint 2 件（`dispatcher/tests/goal_loop_impl_e2e.rs:1121` の
   `time::format_description::parse` の deprecated、`dispatcher/tests/human_gates.rs:759` の collapsible_if）で落ちる。この WorkUnit は
   この 2 file を変えていない。repo の gate（`--all-targets` 無し）は通る。
 
 ## 提案
-- なし。
+- `source-size-report.py` の Rust の試験の判定を直す: `cfg(any(test, …))` も試験と見る。struct の field・struct literal の欄に付いた
+  `#[cfg(test)]` はその欄の行だけを隠す（今は囲む block の終わりまで隠し、本番の行を数えない）。直すと `dispatcher.rs` の本当の
+  production_size（約 2080）が出るので、同じ変更で閾値の扱い（分割か理由つきの例外）を決める。

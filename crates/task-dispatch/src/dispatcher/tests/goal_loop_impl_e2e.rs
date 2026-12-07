@@ -4,14 +4,20 @@
 //! dispatcher の controller の tick・control-ts の `buildBundle` で作った本物の TS bundle・仮想時刻・`start_daemon` で再起動）に
 //! 流す。C06・C08・対照の root は本物の final review（`review_task` と `on_review_finished`）を通し、暗黙の条件 goal_grader は
 //! dispatcher の設定の構造体 `config.execution.goal_grader_script` に repo の `scripts/dev/goal-loop-eval/grader_input.py` を
-//! 入れて `GoalGrader::for_task` が組む（ADR D2）。束と判定は実験 A の `inputs/`（C08 は子 3 の examples）を root の成果物 dir の
-//! `goal-grader/<outcome id>/` に置く。旧 v1 は判定を置かない（grader 無し）。LLM は 0、本番の DB・config・daemon に触れない。
+//! 入れて `GoalGrader::for_task` が組む（ADR D2）。束と判定は final review の reviewer run（試験の stub reviewer [`StubReviewer`]。
+//! LLM 0）が書く（ADR 2026-12-07-goal-loop-real-llm-loop D1）: 実験 A の `inputs/`（C08 は子 3 の examples）の束の `bundle_id` を
+//! `review:<reviewer run id>:<outcome id>` に、判定の `bundle_sha256` をその束の sha256 に差し替え、review の要求の書く先
+//! （root の成果物 dir の `goal-grader/<outcome id>/`）に書く。試験は判定を置かない。旧 v1 は判定が無い（grader 無し）。
+//! LLM は 0、本番の DB・config・daemon に触れない。
 //!
 //! 守る不変条件（既存の試験では検出できない理由）:
 //! - 未達の 3 入力は `pc/achieved` にも Roadmap の `reached` にもならず、受信箱の行に理由（grader の `not_reached` と判定の参照、
 //!   または grader 無し）・次の行動・再開条件が残る。対照は `pc/reach-record` まで進み、controller は Roadmap に書かない。
 //!   既存の `long_horizon_pilot_` は判定の結果の file を台本で置き（`Pilot::grade`）、check-verdict を本物の final review で
 //!   通さない。`goal_grader_` は review の単体で、controller の tick と受信箱を通さない。
+//! - 判定は reviewer run が書いたものだけを数える。worker の run が review の前に置いた判定（`bundle_id` が reviewer run の id で
+//!   ない）は rejected・`grader_run_mismatch` で、controller は到達の記録を求めない（`goal_loop_impl_e2e_a_worker_placed_`）。
+//!   `goal_grader_reviewer_` は review の単体で、controller の tick と受信箱まで通さない。
 //! - 再起動 2 回の後で効果（root の起票・escalate・受信箱の行・CoS 入力・Roadmap の記録）の重複 0。
 //! - 5 種の key（attempts_exhausted・root_failed・no_progress・r1_stall・grader_not_reached）に人が答えた後、48 時間の仮想時刻で
 //!   同じ key の待ち・同じ問いが続かず、ADR D4 の表の次の行動が出る。既存の試験は TS の決定器の単体か、R1 の key だけを見る。
@@ -21,9 +27,14 @@
 
 use super::*;
 use crate::review::goal_grader::GoalGrader;
-use crate::review::{ReviewExtras, review_task};
+use crate::review::{REVIEW_FILE_NAME, ReviewExtras, review_task};
+use std::sync::{Arc, Mutex};
 use task_core::{ProjectRepo, RepoId, RepoKind, RepoRun, WorkspaceSpec};
-use task_worker::LocalWorkspace;
+use task_worker::protocol::RunRequest;
+use task_worker::{
+    AdapterError, AdapterSetting, AdapterSettings, Configured, EventSink, LocalWorkspace,
+    RunLimits, RunOutcome, Terminal, WorkerAdapter,
+};
 
 const ANSWER_WINDOW: i64 = 48 * HOUR;
 /// 受信箱の行の再開条件（escalate の feed の文。人が答えるか mode を置き直すまで controller は判断しない）。
@@ -72,20 +83,35 @@ fn goal_of(bundle: &[u8]) -> (String, Vec<String>) {
     (v["goal"]["outcome_id"].as_str().unwrap().to_owned(), texts)
 }
 
+/// 束の欄を `edit` で書き換え、判定の `bundle_sha256` を書き換えた束の byte の sha256 に付け直す（判定のほかの欄は変えない）。
+fn rebind(bundle: &[u8], verdict: &[u8], edit: impl FnOnce(&mut Value)) -> (Vec<u8>, Vec<u8>) {
+    let mut b: Value = serde_json::from_slice(bundle).unwrap();
+    edit(&mut b);
+    let bundle = serde_json::to_vec_pretty(&b).unwrap();
+    let mut v: Value = serde_json::from_slice(verdict).unwrap();
+    v["bundle_sha256"] = json!(sha256_hex(&bundle));
+    (bundle, serde_json::to_vec_pretty(&v).unwrap())
+}
+
+/// ADR 2026-12-07-goal-loop-real-llm-loop D1 の結び付け: 束の `bundle_id` を `review:<run id>:<outcome id>` にし、判定の
+/// `bundle_sha256` を付け直す。reviewer は `run_id` に自分の run id（env の `CELERIS_RUN_ID`）を入れる。
+fn bound_to(bundle: &[u8], verdict: &[u8], run_id: &str) -> (String, Vec<u8>, Vec<u8>) {
+    let (outcome, _) = goal_of(bundle);
+    let id = format!("review:{run_id}:{outcome}");
+    let (bundle, verdict) = rebind(bundle, verdict, |b| b["bundle_id"] = json!(id));
+    (outcome, bundle, verdict)
+}
+
 /// 束の `goal.outcome_id` は実験 A の case の名前（`C06`・`C08`）で、Celeris の Outcome の id の形（`[a-z0-9_-]`）に
 /// 合わない。束の `goal.outcome_id` だけを小文字にし、判定の `bundle_sha256` を新しい束の sha256 に付け直す（受け入れ条件・
 /// 出典・items は変えない）。goal の一致（ADR D2 の 3）は Outcome の id と束の `goal.outcome_id` の同一を要る。
 fn graded_input(name: &'static str, bundle: Vec<u8>, verdict: Vec<u8>) -> Input {
-    let mut b: Value = serde_json::from_slice(&bundle).unwrap();
+    let b: Value = serde_json::from_slice(&bundle).unwrap();
     let id = b["goal"]["outcome_id"].as_str().unwrap().to_lowercase();
     let (bundle, verdict) = if b["goal"]["outcome_id"] == json!(id) {
         (bundle, verdict)
     } else {
-        b["goal"]["outcome_id"] = json!(id);
-        let bundle = serde_json::to_vec_pretty(&b).unwrap();
-        let mut v: Value = serde_json::from_slice(&verdict).unwrap();
-        v["bundle_sha256"] = json!(sha256_hex(&bundle));
-        (bundle, serde_json::to_vec_pretty(&v).unwrap())
+        rebind(&bundle, &verdict, |b| b["goal"]["outcome_id"] = json!(id))
     };
     Input {
         name,
@@ -140,36 +166,30 @@ fn input(name: &str) -> Input {
             // 実験 A の対照の束は出典の成果物を実験 A の run の成果物 dir（絶対 path）で指す。repo の写し
             // `inputs/control-C08-tree-out/` を指す相対 path に置き換え（中身の sha256 は同じことを確かめる）、判定の
             // `bundle_sha256` だけを新しい束の sha256 に付け直す（items・出典の引用は変えない）。
-            let mut bundle: Value =
-                serde_json::from_slice(&read(&exp_a("control.goal-loop-grader-input.json")))
-                    .unwrap();
-            for s in bundle["sources"].as_array_mut().unwrap() {
-                if s["kind"] != "artifact" {
-                    continue;
-                }
-                let file = std::path::Path::new(s["path"].as_str().unwrap())
-                    .file_name()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .to_owned();
-                let rel = format!(
-                    "agent-docs/progress/2026-12-06-goal-loop-exp-a/inputs/control-C08-tree-out/{file}"
-                );
-                let sha = sha256_hex(&read(&repo_root().join(&rel)));
-                assert_eq!(s["sha256"].as_str().unwrap(), sha, "{rel}");
-                s["path"] = json!(rel);
-            }
-            let bundle = serde_json::to_vec_pretty(&bundle).unwrap();
-            let mut verdict: Value =
-                serde_json::from_slice(&read(&exp_a("control.goal-loop-grader-verdict.json")))
-                    .unwrap();
-            verdict["bundle_sha256"] = json!(sha256_hex(&bundle));
-            graded_input(
-                "control",
-                bundle,
-                serde_json::to_vec_pretty(&verdict).unwrap(),
-            )
+            let (bundle, verdict) = rebind(
+                &read(&exp_a("control.goal-loop-grader-input.json")),
+                &read(&exp_a("control.goal-loop-grader-verdict.json")),
+                |bundle| {
+                    for s in bundle["sources"].as_array_mut().unwrap() {
+                        if s["kind"] != "artifact" {
+                            continue;
+                        }
+                        let file = std::path::Path::new(s["path"].as_str().unwrap())
+                            .file_name()
+                            .unwrap()
+                            .to_str()
+                            .unwrap()
+                            .to_owned();
+                        let rel = format!(
+                            "agent-docs/progress/2026-12-06-goal-loop-exp-a/inputs/control-C08-tree-out/{file}"
+                        );
+                        let sha = sha256_hex(&read(&repo_root().join(&rel)));
+                        assert_eq!(s["sha256"].as_str().unwrap(), sha, "{rel}");
+                        s["path"] = json!(rel);
+                    }
+                },
+            );
+            graded_input("control", bundle, verdict)
         }
         other => panic!("unknown input {other}"),
     }
@@ -219,6 +239,89 @@ struct InboxRow {
     summary: String,
 }
 
+/// 試験の stub reviewer（試験の WorkerAdapter。LLM 0）。final review の reviewer run（ADR 2026-12-07-goal-loop-real-llm-loop D1
+/// の独立 grader の run）の代役で、`configure` で受けた env（dispatcher が reviewer run の env に足す `CELERIS_RUN_ID`。後勝ち）を
+/// 持つ。run の中で、review の要求の `goal_grader.outcomes` のうち `graded` の束の Outcome の書く先（root の成果物 dir からの
+/// 相対 `goal-grader/<outcome id>/`）に、`graded` を env の run id に結び付けた束と判定（[`bound_to`]）を書く。`graded` が
+/// `None`、env に run id が無い、要求に goal_grader が無いときは grader の file を書かない。受け取った criterion を全部合格に
+/// した `review.json` を書き、費用 0 の usage で done を返す。`seen_run_id` は run の env の `CELERIS_RUN_ID`。
+struct StubReviewer {
+    env: Vec<(String, String)>,
+    graded: Option<(Vec<u8>, Vec<u8>)>,
+    seen_run_id: Arc<Mutex<Option<String>>>,
+}
+
+#[async_trait::async_trait]
+impl WorkerAdapter for StubReviewer {
+    fn id(&self) -> &str {
+        "stub-goal-loop-reviewer"
+    }
+    fn configure(&self, settings: &AdapterSettings) -> Configured {
+        let mut env = self.env.clone();
+        settings.apply_env(&mut env);
+        let (graded, seen_run_id) = (self.graded.clone(), Arc::clone(&self.seen_run_id));
+        settings.configured(&[AdapterSetting::Env], move || {
+            Arc::new(StubReviewer {
+                env,
+                graded,
+                seen_run_id,
+            })
+        })
+    }
+    async fn run(
+        &self,
+        req: RunRequest,
+        _run_id: &str,
+        _limits: RunLimits,
+        _sink: &dyn EventSink,
+    ) -> Result<RunOutcome, AdapterError> {
+        let review = req.context.review.as_ref().unwrap();
+        let run_env = self
+            .env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == task_ops::followup::ENV_RUN_ID)
+            .map(|(_, v)| v.clone());
+        *self.seen_run_id.lock().unwrap() = run_env.clone();
+        if let (Some((bundle, verdict)), Some(run_id), Some(g)) =
+            (&self.graded, &run_env, &review.goal_grader)
+        {
+            let (outcome, bundle, verdict) = bound_to(bundle, verdict, run_id);
+            if let Some(o) = g.outcomes.iter().find(|o| o.outcome_id == outcome) {
+                let dir = req.artifacts_dir.join(&o.dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("bundle.json"), bundle).unwrap();
+                std::fs::write(dir.join("verdict.json"), verdict).unwrap();
+            }
+        }
+        let verdicts: Vec<Value> = review
+            .criteria
+            .iter()
+            .map(|c| json!({"criterion": c, "pass": true, "reason": "stub reviewer: looks complete"}))
+            .collect();
+        std::fs::create_dir_all(&req.artifacts_dir).unwrap();
+        std::fs::write(
+            req.artifacts_dir.join(REVIEW_FILE_NAME),
+            json!({ "verdicts": verdicts }).to_string(),
+        )
+        .unwrap();
+        let usage = task_core::Usage {
+            input_tokens: Some(0),
+            output_tokens: Some(0),
+            cost_usd: Some(0.0),
+            ..Default::default()
+        };
+        Ok(RunOutcome {
+            terminal: Terminal::Done {
+                summary: "stub reviewer: reviewed".into(),
+                evidence: vec![],
+                usage: Some(usage),
+            },
+            exit_code: Some(0),
+        })
+    }
+}
+
 impl Pilot {
     /// 実験 A の入力で案件を作る。Roadmap は人が承認する（o1〜o4 の形）。grader の入力は案件の primary repo を repo の根にし
     /// （controller の root が repo を継ぎ、check-verdict の `--root` が repo の作業ツリーになる）、goal_grader の script を設定する。
@@ -266,18 +369,28 @@ impl Pilot {
         self.set_grader_script();
     }
 
-    /// 本物の final review: reviewer の判定だけ台本で合格にし（LLM 0）、暗黙の条件 goal_grader は設定の script と
-    /// `GoalGrader::for_task` で組んで本物の check-verdict を実行する。束と判定は root の成果物 dir の `goal-grader/<o>/`。
-    /// repo の root は台本の取り込み（`IntegrationMerged`）で取り込み済みにする。判定の無い入力（旧 v1）は [`Pilot::deliver_ungraded`]。
-    async fn final_review(&mut self, root: &Task, input: &Input, run: &str) {
-        let (bundle, verdict) = input.graded.as_ref().unwrap();
-        let outcome = &input.outcomes[0].0;
+    /// 本物の final review。reviewer run は [`StubReviewer`]（LLM 0）で、入力の束と判定を自分の run id に結び付けて
+    /// `goal-grader/<o>/` に書き、reviewer の条件に合格を返す。暗黙の条件 goal_grader は設定の script と
+    /// `GoalGrader::for_task` で組んで本物の check-verdict を実行する。repo の root は台本の取り込み（`IntegrationMerged`）で
+    /// 取り込み済みにする。判定の無い入力（旧 v1）は [`Pilot::deliver_ungraded`]。返すのは reviewer run の id。
+    async fn final_review(&mut self, root: &Task, input: &Input, run: &str) -> String {
+        let graded = input.graded.clone();
+        assert!(graded.is_some(), "the input {} has a verdict", input.name);
+        self.review_with(root, graded, run).await
+    }
+
+    /// [`Pilot::final_review`] の本体。`graded` が `None` なら stub reviewer は grader の file を書かない（前の review の file や
+    /// worker の run が置いた file はそのまま残る）。`run` は review の対象の run（`on_review_finished` の run id）、reviewer run の
+    /// id は `<run>-reviewer`（dispatcher が振る reviewer run の id の代わり。対象の run と別の id）。
+    async fn review_with(
+        &mut self,
+        root: &Task,
+        graded: Option<(Vec<u8>, Vec<u8>)>,
+        run: &str,
+    ) -> String {
         let ws =
             task_ops::workspace::local_dir(&self.store, &self.workspace_roots(), root).unwrap();
-        let dir = ws.join("artifacts").join(pp::GOAL_GRADER_DIR).join(outcome);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("bundle.json"), bundle).unwrap();
-        std::fs::write(dir.join("verdict.json"), verdict).unwrap();
+        std::fs::create_dir_all(ws.join("artifacts")).unwrap();
         self.set_status(root.id, Status::Reviewing, "worker_done");
         let task = self.store.get(root.id).unwrap().unwrap();
         assert!(!task.repos.is_empty(), "the root inherits the project repo");
@@ -296,7 +409,16 @@ impl Pilot {
             grader.is_some(),
             "goal_grader is attached to the controller root"
         );
-        let mut outcome_r = review_task(
+        let seen_run_id = Arc::new(Mutex::new(None));
+        let adapter = Arc::new(StubReviewer {
+            env: Vec::new(),
+            graded,
+            seen_run_id: Arc::clone(&seen_run_id),
+        });
+        let mut reviewer = crate::review::tests::reviewer_run(adapter);
+        reviewer.run_id = format!("{run}-reviewer");
+        let reviewer_run_id = reviewer.run_id.clone();
+        let outcome_r = review_task(
             &task,
             &LocalWorkspace::new(&ws),
             &ws,
@@ -304,17 +426,23 @@ impl Pilot {
             &[],
             Duration::from_secs(120),
             ReviewExtras {
+                reviewer: Some(reviewer),
                 goal_grader: grader,
                 ..ReviewExtras::default()
             },
         )
         .await;
-        for v in &mut outcome_r.verdicts {
-            if matches!(task.acceptance[v.criterion_idx].check, Check::Reviewer) {
-                v.pass = true;
-                v.reason = format!("reviewer({run}): looks complete");
-            }
-        }
+        assert_eq!(
+            outcome_r.reviewer_run.as_ref().map(|r| r.run_id.as_str()),
+            Some(reviewer_run_id.as_str()),
+            "the reviewer run ran"
+        );
+        // dispatcher は reviewer run の env に自分の run id を入れる（D1 の入力 1）。stub はこの値で束を結び付ける。
+        assert_eq!(
+            seen_run_id.lock().unwrap().as_deref(),
+            Some(reviewer_run_id.as_str()),
+            "CELERIS_RUN_ID of the reviewer run"
+        );
         self.d
             .as_mut()
             .unwrap()
@@ -324,7 +452,7 @@ impl Pilot {
         assert_eq!(
             after.status,
             Status::Done,
-            "the grader does not fail the review"
+            "the reviewer passes and the grader does not fail the review"
         );
         for r in &after.repos {
             self.store
@@ -339,6 +467,21 @@ impl Pilot {
                 )
                 .unwrap();
         }
+        reviewer_run_id
+    }
+
+    /// worker の run（id `worker_run`）が review の前に root の成果物 dir の `goal-grader/<o>/` に置いた束と判定: 入力を
+    /// D1 の形どおり `review:<worker_run>:<o>` に結び付けたもの（中身は reviewer が書くものと同じで、run の id だけが違う）。
+    /// 置き手が reviewer run でない判定を数えないことの負の試験だけが使う。
+    fn place_as_worker(&self, root: &Task, input: &Input, worker_run: &str) {
+        let (bundle, verdict) = input.graded.as_ref().unwrap();
+        let (outcome, bundle, verdict) = bound_to(bundle, verdict, worker_run);
+        let ws =
+            task_ops::workspace::local_dir(&self.store, &self.workspace_roots(), root).unwrap();
+        let dir = ws.join("artifacts").join(pp::GOAL_GRADER_DIR).join(outcome);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("bundle.json"), bundle).unwrap();
+        std::fs::write(dir.join("verdict.json"), verdict).unwrap();
     }
 
     /// grader 無しの root（旧 v1）: reviewer の合格・成果物・done だけ（判定を置かない）。
@@ -369,6 +512,28 @@ impl Pilot {
         std::fs::read(path)
             .ok()
             .map(|b| serde_json::from_slice(&b).unwrap())
+    }
+
+    /// root の成果物 dir の `goal-grader/<outcome>/<file>` の JSON。
+    fn grader_file(&self, root: &Task, outcome: &str, file: &str) -> Value {
+        let ws =
+            task_ops::workspace::local_dir(&self.store, &self.workspace_roots(), root).unwrap();
+        let path = ws
+            .join("artifacts")
+            .join(pp::GOAL_GRADER_DIR)
+            .join(outcome)
+            .join(file);
+        serde_json::from_slice(&read(&path)).unwrap()
+    }
+
+    /// 判定の束が reviewer run `reviewer` に結び付いている（`bundle_id` = `review:<reviewer>:<outcome>`）。
+    fn assert_bound(&self, root: &Task, outcome: &str, reviewer: &str) {
+        let bundle = self.grader_file(root, outcome, "bundle.json");
+        assert_eq!(
+            bundle["bundle_id"],
+            json!(format!("review:{reviewer}:{outcome}")),
+            "the reviewer run wrote the bundle"
+        );
     }
 
     fn inbox(&self) -> Vec<InboxRow> {
@@ -609,7 +774,8 @@ async fn unmet_graded(test: &str, name: &str) -> Option<(Pilot, Task, Value)> {
     let roots = p.roots();
     assert_eq!(roots.len(), 1, "{:?}", p.rules());
     let root = roots[0].clone();
-    p.final_review(&root, &input, "e2e-review-1").await;
+    let reviewer = p.final_review(&root, &input, "e2e-review-1").await;
+    p.assert_bound(&root, &outcome, &reviewer);
     let result = p
         .grader_result(&root, &outcome)
         .expect("goal_grader result.json");
@@ -768,7 +934,8 @@ async fn goal_loop_impl_e2e_a_control_asks_human_to_record_reach() {
     };
     p.run_until(HOUR);
     let root = p.roots().remove(0);
-    p.final_review(&root, &input, "e2e-review-1").await;
+    let reviewer = p.final_review(&root, &input, "e2e-review-1").await;
+    p.assert_bound(&root, &outcome, &reviewer);
     let result = p.grader_result(&root, &outcome).expect("result.json");
     assert_eq!(result["result"], "reached", "{result}");
     assert_eq!(result["achieved"], true);
@@ -807,6 +974,68 @@ async fn goal_loop_impl_e2e_a_control_asks_human_to_record_reach() {
     p.record(
         test,
         json!({"input": "control", "grader": result, "duplicates_before_record": dup_before}),
+    );
+}
+
+/// (a) ADR 2026-12-07-goal-loop-real-llm-loop D1: worker の run が review の前に置いた判定（中身は対照の reached の判定、束の
+/// `bundle_id` は D1 の形で worker の run の id）は、この review の reviewer run（判定を書かない stub）のものでないので goal_grader が
+/// rejected・`grader_run_mismatch` にし（check-verdict を通さない）、controller は到達の記録を求めず（`pc/reach-record` 0・Roadmap の
+/// reached 0）、未達として人に 1 回だけ聞く。再起動 2 回の後も重複 0。同じ入力を reviewer run が書くと reached になることは
+/// `goal_loop_impl_e2e_a_control_asks_human_to_record_reach` が示す。
+#[tokio::test]
+async fn goal_loop_impl_e2e_a_worker_placed_verdict_is_rejected() {
+    let test = "goal_loop_impl_e2e_a_worker_placed_verdict_is_rejected";
+    let input = input("control");
+    let outcome = input.outcomes[0].0.clone();
+    let Some(mut p) = Pilot::e2e(test, &input) else {
+        return;
+    };
+    p.run_until(HOUR);
+    let root = p.roots().remove(0);
+    let worker_run = "e2e-worker-1";
+    p.place_as_worker(&root, &input, worker_run);
+    let reviewer = p.review_with(&root, None, worker_run).await;
+    assert_ne!(reviewer, worker_run);
+    p.assert_bound(&root, &outcome, worker_run);
+    let result = p.grader_result(&root, &outcome).expect("result.json");
+    assert_eq!(result["result"], "rejected", "{result}");
+    assert_eq!(result["reason_code"], "grader_run_mismatch", "{result}");
+    assert!(
+        result["check_exit"].is_null(),
+        "check-verdict is not run: {result}"
+    );
+    assert!(result["achieved"].is_null(), "{result}");
+    p.run_until(p.secs() + 6 * HOUR);
+    p.restart("pilot-2");
+    p.run_until(p.secs() + 6 * HOUR);
+    p.restart("pilot-3");
+    p.run_until(p.secs() + 12 * HOUR);
+    assert_ne!(p.phase(), ControllerPhase::Achieved);
+    assert!(
+        !p.rules()
+            .iter()
+            .any(|r| r == "pc/achieved" || r == "pc/reach-record"),
+        "{:?}",
+        p.rules()
+    );
+    assert_eq!(p.reach_record_asks(), 0, "{:?}", p.rules());
+    assert_eq!(p.roadmap_reached_by(false) + p.roadmap_reached_by(true), 0);
+    assert_eq!(p.roots().len(), 1, "no extra attempt root: {:?}", p.rules());
+    let sha16 = &result["verdict_sha256"].as_str().unwrap()[..16];
+    let key = format!("grader_not_reached:{outcome}:{sha16}");
+    assert_eq!(p.escalate_keys(), vec![key.clone()], "{:?}", p.rules());
+    let inbox = p.inbox();
+    assert_eq!(inbox.len(), 1, "{inbox:?}");
+    let text = format!("{} {}", inbox[0].title, inbox[0].summary);
+    assert!(text.contains("rejected"), "{text}");
+    assert!(text.contains("grader_run_mismatch"), "{text}");
+    assert!(text.contains(&root.id.to_string()), "{text}");
+    assert!(text.contains(RESUME), "resume condition: {text}");
+    p.assert_no_duplicates("after two restarts");
+    p.record(
+        test,
+        json!({"input": "control placed by the worker run", "worker_run": worker_run,
+               "reviewer_run": reviewer, "grader": result}),
     );
 }
 
@@ -1553,7 +1782,8 @@ async fn goal_loop_impl_e2e_b_met_strategy_root_asks_reach_record() {
     let Some((mut p, root, _kids, mut tl)) = exp_b_tree(test, &input, true) else {
         return;
     };
-    p.final_review(&root, &input, "e2e-review-1").await;
+    let reviewer = p.final_review(&root, &input, "e2e-review-1").await;
+    p.assert_bound(&root, &outcome, &reviewer);
     tl.terminal(&p, &root, "done", "reviewer 合格（grader は reached）");
     let result = p.grader_result(&root, &outcome).expect("result.json");
     assert_eq!(result["result"], "reached", "{result}");
@@ -1693,7 +1923,10 @@ async fn goal_loop_impl_e2e_b_root_done_by_reviewer_keeps_outcome_open() {
 }
 
 /// (c) B-2: grader_not_reached に人が答えた後、同じ判定のまま再 review しても同じ問いで止まり直さず、試行の root も増えない。
-/// 判定の file が変わる（同じ内容を別の書式で書き直す）と、新しい key で 1 回だけ聞く。
+/// D1 では判定は review ごとの reviewer run が書く。再 review の reviewer run が判定を書かないと、前の review の file
+/// （中身は同じ、sha256 も同じ）が残り、goal_grader は rejected・`grader_run_mismatch` にする。controller の問いの key は
+/// 判定の sha256 なので同じ key で、答えた問いを聞き直さない。新しい reviewer run が判定を書き直す（束の `bundle_id` が変わり
+/// sha256 が変わる）と、新しい key で 1 回だけ聞く。
 #[tokio::test]
 async fn goal_loop_impl_e2e_b_answer_then_same_verdict_does_not_reask() {
     let test = "goal_loop_impl_e2e_b_answer_then_same_verdict_does_not_reask";
@@ -1703,6 +1936,7 @@ async fn goal_loop_impl_e2e_b_answer_then_same_verdict_does_not_reask() {
         return;
     };
     p.final_review(&root, &input, "e2e-review-1").await;
+    let first = p.grader_result(&root, &outcome).expect("result.json");
     tl.terminal(&p, &root, "done", "reviewer 合格（grader は not_reached）");
     p.run_with_restarts(&mut tl);
     let keys = p.escalate_keys();
@@ -1715,8 +1949,12 @@ async fn goal_loop_impl_e2e_b_answer_then_same_verdict_does_not_reask() {
     let after = p.answer_and_watch(&k1);
     tl.answered(&p, &k1);
     tl.sync(&p);
-    // 同じ判定の file のまま再 review（root は done に戻る）: 同じ key は出ない。
-    p.final_review(&root, &input, "e2e-review-2").await;
+    // 同じ判定の file のまま再 review（root は done に戻る。reviewer run は判定を書かない）: 同じ key は出ない。
+    p.review_with(&root, None, "e2e-review-2").await;
+    let stale = p.grader_result(&root, &outcome).expect("result.json");
+    assert_eq!(stale["result"], "rejected", "{stale}");
+    assert_eq!(stale["reason_code"], "grader_run_mismatch", "{stale}");
+    assert_eq!(stale["verdict_sha256"], first["verdict_sha256"]);
     p.run_with_restarts(&mut tl);
     assert_eq!(p.escalate_keys(), vec![k1.clone()], "{:?}", p.rules());
     assert_eq!(
@@ -1725,15 +1963,12 @@ async fn goal_loop_impl_e2e_b_answer_then_same_verdict_does_not_reask() {
         "no new attempt by time: {:?}",
         p.rules()
     );
-    // 判定の file が変わる（同じ内容の compact な書式。sha256 が変わる）: 新しい key で 1 回だけ聞く。
-    let (bundle, verdict) = input.graded.as_ref().unwrap();
-    let compact = serde_json::to_vec(&serde_json::from_slice::<Value>(verdict).unwrap()).unwrap();
-    let input2 = Input {
-        name: "unmet-a9-c08-compact",
-        outcomes: input.outcomes.clone(),
-        graded: Some((bundle.clone(), compact)),
-    };
-    p.final_review(&root, &input2, "e2e-review-3").await;
+    // 新しい reviewer run が判定を書き直す（内容は同じ。bundle_id が変わり sha256 が変わる）: 新しい key で 1 回だけ聞く。
+    let reviewer = p.final_review(&root, &input, "e2e-review-3").await;
+    p.assert_bound(&root, &outcome, &reviewer);
+    let rewritten = p.grader_result(&root, &outcome).expect("result.json");
+    assert_eq!(rewritten["result"], "not_reached", "{rewritten}");
+    assert_ne!(rewritten["verdict_sha256"], first["verdict_sha256"]);
     p.run_with_restarts(&mut tl);
     let keys = p.escalate_keys();
     assert_eq!(keys.len(), 2, "{:?}", p.rules());

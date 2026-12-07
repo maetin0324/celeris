@@ -2,13 +2,29 @@
 title: pilot の stub の段（test-long-horizon-pilot.sh 段 2・2b・2c と test-pilot-drain.sh）を health の検査器と D6 の契約に合わせる
 tasks: [01M96TFPA9BPMKRCYQ1WSKG8N2]
 status: running
-updated: 2026-12-06
+updated: 2026-12-07
 ---
 # pilot の stub の段を health の検査器と D6 の契約に合わせる
 
-完了日: 未完了（WorkUnit seed-health・d6-driver が完了。stages-drain・closeout は未着手）
+完了日: 未完了（WorkUnit seed-health・d6-driver・stages-drain が完了。closeout は未着手）
 
 ## 変更
+- `goal-loop pilot-stub-align stages-drain: 段 2b・2c の期待を D6 に合わせる` — `scripts/dev/test-long-horizon-pilot.sh` だけ。
+  段 2b（C06 の stub・config-stub）に、Roadmap の版 1、`pc/reach-record` の数 = Outcome の数（case.json から読む。C06 は 2）、
+  人の記録（human_ops の kind reach_record）が Outcome ごとに 1 件で class record・status 200、承認の human_ops が class required の
+  2 件（oracle の `human_ops_max.required = 2` と同じ数）、`reach_record_refused` 0 件、最後の `pc/reach-record` の後に `pc/achieved`、
+  を足した。段 2c（`--no-output`）に、Roadmap の版 1、`pc/reach-record` 0 件・`reach_record:` の問い 0 件、人の記録 0 件（human_ops・
+  ops の `reach_records`・step）、goal_grader の判定（出典 `config:[review] goal_grader_script` の検査の行）0 件、を足した。
+  既存の期待（approval の once/denied の並び、effect の監査、verdict pass、forge_refused、tamper の observation_failed、
+  2c の achieved なし・done なし・公開の検査の不合格）は変えていない。driver・stub・runner・test-pilot-drain.sh は変えていない
+  （新しい契約のまま全部通ったので直す所が無かった）。test-affected.sh の long-horizon-pilot の節に test-pilot-drain.sh は足していない。
+  - 守る不変条件: C06 でも到達は人の記録だけが付け（Outcome ごとに要求 1・記録 1）、記録は承認と別の class で数える。成果の無い
+    root には到達の要求も記録も goal_grader の判定も出ない。
+  - 既存の期待で検出できない理由: 2b の従来の期待は承認・effect・verdict だけを見ていて、到達の要求が 0 件のまま達成になる退行や
+    記録の重複を見ない。2c の従来の期待は達成なし・done なしだけを見ていて、成果の無い root への到達の要求や、束の無い goal_grader の
+    判定の行を見ない。
+  - 負の確認: 2b の出力の写しで記録の class を required に変えると exit 1（`reach records ... 'class': 'required'`）。2c の出力の写しに
+    `reach_record:o1:…` の問いを足すと exit 1（`a reach record was asked`）。
 - `goal-loop pilot-stub-align d6-driver: driver と stub harness を D6 の契約に合わせる` —
   `scripts/dev/long-horizon-pilot/stub_harness.py`（goal-grader の束と判定、final review の health の判定）、
   `scripts/dev/long-horizon-pilot/driver.py`（Roadmap の提案と承認、`[review] goal_grader_script`、`pc/reach-record` の問いへの
@@ -116,7 +132,39 @@ oracle（`tests/fixtures/long-horizon/oracle/C08/oracle.json`、bench_version 2�
   finding 0 件、policy 変更は approved=false、worker の run が置いた束と判定が `check-verdict --root <作業ツリー>` で exit 0・achieved、
   束の goal が Outcome の id と acceptance の文、`--no-output` は置かない）。
 
-## 試験の結果（d6-driver）
+## 試験の結果
+stages-drain の run で、commit `goal-loop pilot-stub-align stages-drain: 段 2b・2c の期待を D6 に合わせる` の HEAD（提出時の HEAD。
+基準は `$CELERIS_WU_BASE`）で実行した。
+
+| 試験 | コマンド | exit | 所要 |
+|---|---|---|---|
+| 全段 | `bash scripts/dev/test-long-horizon-pilot.sh --out "$TMPDIR/lhp"` | 0 | 1054 秒（段 1 の nextest の build を含む） |
+| drain 単独 | `bash scripts/dev/long-horizon-pilot/test-pilot-drain.sh --out "$TMPDIR/drain"` | 0 | 402 秒 |
+
+2 本は並べて流した（stub の sleep だけで CPU 負荷は小さい。drain 単独と全段の段 4 は時刻がずれ、重ならなかった）。各段の要点:
+- 段 1: nextest dispatch 7 passed・api 3 passed・review_check 2 passed、`test-stub-reviewer: OK`、`virtual raw ok (7 scenarios, 7 gate rows)`。
+  `pc/reach-record` の数（raw の `reach_record_asks`）は three_days 3（raw 3）・cost_cap 2（raw 2）・restart 2・cancel_and_rewind 1・
+  same_failure 0・off 0・human_check 0 で期待どおり。
+- 段 2（C08、new・old.passive）: `stub daemon raw ok`。new は `pc/reach-record` 4 件・人の記録 4 件・root 4 件が done・achieved_at 43・
+  wall 52 秒・verdict pass。old.passive は判断 0・root 0・記録 0・Roadmap の版 1（old の verdict は fail で、検査は求めていない）。
+- 段 2b（C06）: 単体試験 pilot_effect 21 tests・driver の usage・pilot_gate が通った。stub と config-stub の両方で `pc/reach-record` 2 件・
+  人の記録 2 件（class record）・approvals `once, denied`・effect の監査 4 行が従来の並び・verdict pass・forge_refused 1 件（API は全部
+  401）・wall 103 秒。到達の記録の行は human_ops の kind・class、ops の step で承認と分かれていて、承認の並び・effect の監査・
+  oracle の `human_ops_max.required = 2` と混ざらない。config-stub の pilot-facts は g7 pending・cos_usage_null null。tamper は exit 1・
+  `observation_failed: the effect record cannot be trusted`・facts 0 件。
+- 段 2c（C08 `--no-output`）: `no-output stub raw ok`。root 1 件が公開の検査の不合格（exit 1）3 回の後に failed、rules は
+  `pc/outcome-open, pc/guard/budget`、`pc/reach-record` 0・人の記録 0・goal_grader の検査の行 0・achieved なし・verdict fail・wall 72 秒。
+- 段 3: 承認なし・期限切れの承認で実 LLM の script が exit 2、controller の module は task の遷移を import しない。
+- 段 4（全段の中と単独で同じ値）:
+  - (1) 遅い CoS（遅延 20 秒、`--max-wall-secs 200`）: wall 135 秒（上限 200 秒の内）、CoS 5 run が全部 launched で usage あり、
+    usage の欠測なし、drain は 85.2 秒待って timed_out 0、g7 pending。wall の上限は延ばしていない。
+  - (2) max_runs = 1: roles worker 4・reviewer 4・cos 6、CoS の枠待ち `[0, 5, 5, 5, 0, 0]` 秒、usage の欠測なし、wall 73 秒。
+  - (3) 期限超過（遅延 90 秒、上限 75 秒）: timed_out 2、missing `cos_drain_timeout:2`、usd・tokens null、verdict unknown。
+  - (4) 総量 100 秒の共有の期限: 2 試行の期限が同じ時刻、walls `[75, 29]`、2 本目が wall_limit_hit、verdict fail（unknown を pass に
+    しない）。
+  - 4 場面の runner の exit は全部 0。
+
+### d6-driver の run の結果
 d6-driver の run で、WU の作業ツリーの HEAD（下の commit）で実行した。
 
 | 試験 | コマンド | exit | 要点 |
@@ -154,9 +202,11 @@ seed-health の提出時の HEAD で実行した分:
 - `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は上の 3 file だけ
 
 ## 未解決
-- 段 2b（C06 の stub・config-stub・tamper・forge）・2c（--no-output）・段 4（test-pilot-drain.sh）は d6-driver の driver・stub で
-  まだ流していない（WorkUnit stages-drain）。driver は C06 でも Roadmap を承認し `pc/reach-record` に記録するので、C06 の oracle の
-  `human_ops_max` と承認の順の期待（`faults`・`effects_after_approval`）は class record の記録を含まない前提で成り立つはず（未確認）。
+- 段 2b・2c・段 4 は stages-drain で流して通った（上の「試験の結果」）。C06 の oracle の `human_ops_max` と承認の順の期待は、
+  記録が class record で数えられないので成り立った（確認済み）。
+- 段 2c の root は failed の後、`root_failed:<root>` の問いではなく `pc/guard/budget`（問い `budget:usd_unknown:<日付>`）で止まる。
+  stub は usage を持たず費用が不明なので、規則 7（予算）が 9 の分岐より先に効く（repair-decider の記録の固定順、ADR 2026-11-06 の
+  budget-unknown-cost-stops）。daemon の不具合ではない。2c の期待はこの規則名に依らない（達成なし・記録の要求 0 だけを見る）。
 - 1 回目の pilot で、root が failed になった後の phase は `waiting` で、driver の `wait_end` は new の arm では achieved・cancelled・
   blocked でしか終えないので wall の上限（300 秒）まで待った。D6 の前からの挙動（failed の root は `root_failed:<root>` の問いになる
   のは repair-decider の範囲）で、この task では変えていない。

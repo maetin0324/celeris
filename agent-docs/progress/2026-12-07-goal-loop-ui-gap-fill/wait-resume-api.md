@@ -53,7 +53,7 @@ API 側だけを足した。画面の表示は WU controller-panel が持つ。�
 - `node web/scripts/gen-types.mjs` → `web/api/generated` の差 0
 - `cargo fmt --all -- --check` → exit 0
 - `cargo clippy --workspace -- -D warnings` → exit 0
-- `bash scripts/dev/test-affected.sh` → 結果は下の追記
+- `bash scripts/dev/test-affected.sh` → exit 0（対象 14 crate と web・ts-verify。nextest 9036 passed・36 skipped、doc test 0 failed、web の tsc -b は通り unit は 108 file・777 passed、test-ts-verify は ok、script bundle の SKIP 0 件。終わりに scratch の `.trash-*` の消し残しの `rm: Permission denied` が 3 行出たが exit は 0）
 
 ## 未解決
 - web の controller panel の手書きの型（`web/features/projects/project-controller-panel.tsx`）は `resume_note` をまだ持たない。表示は

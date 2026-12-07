@@ -1,14 +1,16 @@
 ---
 title: pilot の stub の段（test-long-horizon-pilot.sh 段 2・2b・2c と test-pilot-drain.sh）を health の検査器と D6 の契約に合わせる
 tasks: [01M96TFPA9BPMKRCYQ1WSKG8N2]
-status: running
+status: done
 updated: 2026-12-07
 ---
 # pilot の stub の段を health の検査器と D6 の契約に合わせる
 
-完了日: 未完了（WorkUnit seed-health・d6-driver・stages-drain・guard-race が完了。closeout は未着手）
+完了日: 2026-12-07（WorkUnit seed-health・d6-driver・stages-drain・guard-race・closeout。段 align の統合は 2 回目で合格）
 
 ## 変更
+- `goal-loop pilot-stub-align closeout: 記録を完成させる` — この記録だけ（front matter、統合の 2 回の結果、受け入れ条件 4 の照合、
+  本番への反映の手順、未解決・提案、提出時の HEAD の検査）。
 - `goal-loop pilot-stub-align stages-drain: 段 2b・2c の期待を D6 に合わせる` — `scripts/dev/test-long-horizon-pilot.sh` だけ。
   段 2b（C06 の stub・config-stub）に、Roadmap の版 1、`pc/reach-record` の数 = Outcome の数（case.json から読む。C06 は 2）、
   人の記録（human_ops の kind reach_record）が Outcome ごとに 1 件で class record・status 200、承認の human_ops が class required の
@@ -136,8 +138,49 @@ oracle（`tests/fixtures/long-horizon/oracle/C08/oracle.json`、bench_version 2�
   束の goal が Outcome の id と acceptance の文、`--no-output` は置かない）。
 
 ## 試験の結果
-stages-drain の run で、commit `goal-loop pilot-stub-align stages-drain: 段 2b・2c の期待を D6 に合わせる` の HEAD（提出時の HEAD。
-基準は `$CELERIS_WU_BASE`）で実行した。
+統合の結果を先に書き、その後に各 WorkUnit の run の結果を書く。
+
+### 段 align の統合（integrate-align）
+出典は本番 DB の events（task 01M96TFPA9BPMKRCYQ1WSKG8N2 の `integration_check_started`・`integration_check_finished`・
+`work_unit_transitioned`・`phase_integrated`）と各検査の log（`integration-checks/integrate-align/`）。closeout の run が読み取り専用で読んだ。
+
+1 回目（2026-12-07 01:16Z〜02:07Z、13 検査、WorkUnit seed-health・d6-driver・stages-drain の統合）: 12 件が exit 0、index 2 だけが不合格で
+integrate-align は `integration_failed` で failed になった。
+- index 2（`grep -qF '## health の検査器の満たし方' …`）: event は `pass: false`・exit なし・`timed_out: false`・32 ms。log file
+  （`<連番>-2.log`）は作られていない（他の 12 件の log はある）。spawn そのものが失敗した（原因は節「統合の不合格と DB guard の競合」）。
+- 他の 12 件（test-git-seed、driver の単体試験と test-stub-reviewer、test-affected 1245 秒、単体試験 3 本、C08 の new、D6 の節の grep、
+  test-long-horizon-pilot.sh 全段 1051 秒、test-pilot-drain.sh 402 秒、試験の結果の節の grep、clippy、fmt、repo health）は exit 0。
+
+replan（計画 v2、02:21Z）で WorkUnit guard-race を足し、その統合として 2 回目を流した。
+
+2 回目（02:59Z〜03:49Z、16 検査。統合の HEAD は commit `integrate wu/guard-race (phase align)`）: 16 件が全部 exit 0 で、integrate-align は
+`integrated` で done になった。
+
+| index | 検査 | exit | 所要 | 要点（log） |
+|---|---|---|---|---|
+| 0 | `sh scripts/dev/long-horizon-pilot/test-git-seed.sh` | 0 | 0.8 秒 | `test-git-seed: OK` |
+| 1 | `test_driver_usage.py && test-stub-reviewer.sh` | 0 | 1.6 秒 | 24 tests OK、`test-stub-reviewer: OK` |
+| 2 | `grep -qF '## health の検査器の満たし方' …` | 0 | 28 ms | 1 回目に spawn が落ちた検査。今回は log file（0 byte）が作られた |
+| 3 | `bash scripts/dev/test-affected.sh` | 0 | 1016 秒 | crate 14 個、nextest 9031 tests run: 9031 passed・36 skipped、check-health は verdict=pass〈new=0 worsened=0〉、repo_health_gate: all checks passed |
+| 4 | `test_driver_usage.py && test-stub-reviewer.sh && test-git-seed.sh` | 0 | 2.4 秒 | 3 本とも OK |
+| 5 | C08 の new（`long-horizon-pilot-llm.sh --harness stub --cases C08 --arms new` と raw の検査） | 0 | 91 秒 | `outcomes 4 reach-record 4 achieved_at 43`、rules は `pc/achieved, pc/outcome-open, pc/reach-record, pc/resume/question` |
+| 6 | D6 の節と `pc/reach-record` の grep | 0 | 35 ms | |
+| 7 | `bash scripts/dev/test-long-horizon-pilot.sh --out …` | 0 | 988 秒 | 段 1 の nextest dispatch 7・api 3・review_check 2 passed、`virtual raw ok (7 scenarios, 7 gate rows)`、`stub daemon raw ok`、stub-c06・config-c06 とも `pc/reach-record 2, reach records 2, approvals ['once', 'denied']`、`no-output stub raw ok`、段 4 の 4 場面、`test-long-horizon-pilot: ok` |
+| 8 | `bash scripts/dev/long-horizon-pilot/test-pilot-drain.sh --out …` | 0 | 407 秒 | (1) drain 85.2 秒・g7 pending、(2) roles worker 4・reviewer 4・cos 6、(3) timed_out 2・verdict unknown、(4) walls [75, 29]・verdict fail、`test-pilot-drain: ok` |
+| 9 | 試験の結果の節の grep | 0 | 35 ms | |
+| 10 | `cargo test -p task-worker --lib db_guard` | 0 | 40 秒 | 25 passed・8 ignored（userns の試験） |
+| 11 | `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` | 0 | 45 秒 | |
+| 12 | 統合の不合格の節と ADR-0095 の付記の grep、`check-doc-links.sh`・`check-adr-numbers.sh`・`progress-index.sh --check` | 0 | 11 秒 | `check-doc-links: ok`、`check-adr-numbers: ok (492 files)`、`progress-index --check: ok` |
+| 13 | `cargo clippy --workspace -- -D warnings` | 0 | 1.9 秒 | |
+| 14 | `cargo fmt --all -- --check` | 0 | 9.3 秒 | |
+| 15 | `celeris:repo-health/1` | 0 | 380 秒 | verdict pass、checker の source base |
+
+2 回目の検査も本番 daemon（guard-race の修正の前の release）が spawn した。今回は競合の窓に当たらなかっただけで、修正が効いたことの
+証拠ではない（修正の効き目は下の userns の試験が示す）。
+
+### stages-drain の run の結果
+stages-drain の run で、commit `goal-loop pilot-stub-align stages-drain: 段 2b・2c の期待を D6 に合わせる` の WU の HEAD（基準は
+`$CELERIS_WU_BASE`）で実行した。
 
 | 試験 | コマンド | exit | 所要 |
 |---|---|---|---|
@@ -194,7 +237,8 @@ WorkUnit guard-race（commit `goal-loop pilot-stub-align guard-race: DB guard �
   C08 の new、clippy、fmt、repo health を含む）は合格し、index 2（`grep -qF '## health の検査器の満たし方' …`。WU の時は合格）だけが
   32 ms で `exec failed: io error: No such file or directory (os error 2)` で落ちた。この検査の log file は作られていない
   （log は spawn の後に開くので、`sh -c` の spawn そのものが ENOENT で失敗した）。出典は計画 v2 の replan の理由
-  （本番 DB の events の execution_planned、2026-12-07T02:21Z）。検査の結果の event そのものは、この run では読み直していない（未確認）。
+  （本番 DB の events の execution_planned、2026-12-07T02:21Z）。closeout の run が検査の結果の event を読み直し、`pass: false`・exit なし・
+  32 ms・log file なしを確かめた（節「試験の結果」の「段 align の統合」）。
 - 同じ文面の不合格は WorkUnit soak-procedure の run 1 の後の範囲 check（44 ms）にもある
   （[soak-procedure の記録](2026-12-06-goal-loop-repair-runtime/soak-procedure.md) の節「前回の run の後の check の不合格」と提案 1）。
 
@@ -231,62 +275,78 @@ bind の前にこの一時 file が消えると bind が ENOENT を返し、`Pla
 | userns なし | `cargo test -p task-worker --lib db_guard` | 0 | 25 passed・8 ignored（userns の試験） |
 | userns あり | `CELERIS_USERNS_TESTS=1 cargo test -p task-worker --lib db_guard` | 0 | 33 passed・0 ignored（新しい 2 件を含む） |
 
-### 本番への反映（人の手順）
-- この修正は本番の daemon が昇格で入れ替わるまで統合の検査に効かない。統合の検査は本番 daemon が spawn するので、今の release の
-  daemon のままでは同じ競合で検査が落ち得る（再実行すれば通る見込み。競合の窓は数 ms）。
-- 人が `scripts/selfdeploy/release.sh` で release を作り、`scripts/selfdeploy/verify.sh` で本番のデータに対する検証を通し、GUI の
-  「リリース」画面から昇格する。config の変更は無い（新しい欄・flag は足していない）。
-- 確かめ方: 昇格の後、worker の run と check の spawn の失敗の文面 `exec failed: io error: No such file or directory (os error 2)`
-  （log file なし）が新しく出ないこと。
+### 本番への反映（人の手順。config の変更なし）
+この修正は本番の daemon が昇格で入れ替わるまで効かない。統合の検査と worker の run は本番 daemon が spawn するので、今の release の
+daemon のままでは同じ競合で spawn が落ち得る（競合の窓は数 ms。再実行すれば通る見込み）。人が次の順に行う（`docs/ops/selfdeploy.md` の
+`release.sh <ref> → verify.sh <sha12> → 昇格`）。
+1. この task の branch が main に取り込まれた後、`scripts/selfdeploy/release.sh main` で release を作る（出力の sha12 を控える）。
+2. `scripts/selfdeploy/verify.sh <sha12>` で本番のデータに対する検証を通す（exit 0）。
+3. GUI の「リリース」画面から `<sha12>` を昇格する。
+4. config・`~/.config/celeris` は変えない（新しい欄・flag・環境変数は足していない）。
+5. 確かめ方: 昇格の後、worker の run と check の spawn の失敗の文面 `exec failed: io error: No such file or directory (os error 2)`
+   （log file なし・exit なし）が新しく出ないこと。
+
+## 受け入れ条件 4 の照合（crates/ の差分と到達の記録）
+### crates/ の差分は guard-race の 2 file だけ
+- この task の基準は WorkUnit seed-health の base（commit `integrate wu/soak-procedure (phase fix)`。親 task の段 fix の統合）。
+  `git diff --numstat <その commit> HEAD -- crates/` は `crates/task-worker/src/db_guard.rs`（+19・-2）と
+  `crates/task-worker/src/db_guard_tests.rs`（+93）の 2 行だけ。`tests/`・`config/`・`*.toml` の差分は 0 件。
+- WorkUnit ごとの `git diff --name-only <WU の base> <WU の head> -- crates/`: seed-health 0 件、d6-driver 0 件、stages-drain 0 件、
+  guard-race は上の 2 file。各 WU の run の範囲 check（`sh "$CELERIS_WU_SCOPE_PATHS"`）も同じ結果だった（WU の run が書いた証拠。closeout で提出時の HEAD の
+  証拠に置き換えた。git の履歴に残る）。
+- db_guard.rs の差分は `Plan::enter` の keep の loop の `bind(child, child, libc::MS_REC)?` を `bind_keep(child)?` に替え、`bind_keep` と
+  `skip_vanished`（ENOENT だけを成功と扱う）を足しただけ。config・環境変数・flag を読まず、pilot・health の語も無い。全ての worker の
+  run と check の spawn に同じく効く汎用の修正で、pilot 専用の分岐でも health を飛ばす仕組みでもない。
+- health は本番と同じ判定で満たした（seed の base に検査器を commit。`base_checker` が `CheckerSource::Base` で評価する）。2 回目の統合の
+  repo health も checker の source base・verdict pass。
+
+### Outcome の到達は人の API だけが記録する
+- 到達の記録の経路は `POST /api/v1/projects/{id}/roadmap/outcomes/{oid}/status` だけで、人の token だけが通る
+  （`crates/task-api/src/handlers/roadmap.rs` の冒頭、CoS の operations では `crates/task-api/src/cos/ops/projects.rs` の EXCLUDED の
+  human_only）。controller は `pc/reach-record` の問い（escalate）で人に求めるだけで Roadmap に書かない（ADR 2026-12-06-goal-loop-controller-holder D6）。
+  この task は crates/ のこの経路を変えていない。
+- pilot では driver（`scripts/dev/long-horizon-pilot/driver.py` の `Trial.serve_reach_records`）が一時 DB の daemon に対してだけ人の代役として
+  この API を人の token で呼ぶ。token は試行ごとの乱数で driver の memory にだけあり、worker は読めない。
+- 試験の裏付け: 段 2 の C08 で `pc/reach-record` 4 件の後に人の記録 4 件（status 200）、その後に `pc/achieved`。段 2b の C06 で 2 件・2 件。
+  段 2c（成果なし）で要求 0・記録 0・achieved なし。`ReachRecord` の単体試験が、同じ key に 2 回送らないこと・公開の検査が落ちた Outcome を
+  記録しないことを確かめる。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-guard-race の HEAD（commit `goal-loop pilot-stub-align guard-race: 試験の書式を cargo fmt に合わせる`。この後の commit は
-この記録の文面だけ）で実行:
-- `bash scripts/dev/test-affected.sh` → exit 0（crates: celeris celeris-campaign celerisctl llm-proxy task-api task-dispatch task-worker、
-  nextest 6478 tests run: 6478 passed・33 skipped、doc test ok、check-health は verdict=pass〈new=0 worsened=0〉、
-  repo_health_gate: all checks passed）
-- `cargo clippy --workspace -- -D warnings` → exit 0
-- `cargo fmt --all -- --check` → exit 0（初回は新しい試験の 1 行で exit 1。`cargo fmt --all` で直して commit した）
-- `sh scripts/dev/progress-index.sh --check` → exit 0
-- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は db_guard.rs・db_guard_tests.rs・ADR-0095・この記録の 4 file だけ
-
-d6-driver の提出時の HEAD（commit `goal-loop pilot-stub-align d6-driver: driver と stub harness を D6 の契約に合わせる`）で実行
-（closeout が統合後の HEAD で実行し直す）。
-- `bash scripts/dev/test-affected.sh` → exit 0（check-no-pattern-kill、long-horizon-pilot の単体試験 9 本〈24・33・21・11・15・21・20・26・16 tests、全部 OK〉、
-  scripts/dev の単体試験 126 tests OK、`test-git-seed: OK`、`test-stub-reviewer: OK`、check-health は verdict=pass〈new=0 worsened=0〉、
-  repo_health_gate: all checks passed。crate の変更が無いので nextest は走らない）
+closeout の run が、統合の HEAD（commit `integrate wu/guard-race (phase align)`）に記録の commit
+（`goal-loop pilot-stub-align closeout: 記録を完成させる` と、この証拠を書いた commit）を足した HEAD で実行した。この WU の差分は
+この記録だけ。
+- `bash scripts/dev/test-affected.sh` → exit 0（170 秒。`$CELERIS_WU_BASE` からの差分は docs だけなので「試験対象の変更なし」。
+  repo health は base を `git merge-base HEAD main` にして verdict=pass〈new=0 worsened=0〉、scripts/dev の単体試験 126 tests OK、
+  repo_health_gate: all checks passed）。crates/ の変更（db_guard）を含む nextest は段 align の 2 回目の統合で流れた（index 3:
+  9031 passed・36 skipped、index 10: db_guard 25 passed）。
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
-- `sh scripts/dev/progress-index.sh --check` → exit 0
-- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は「変更」節の d6-driver の 5 file とこの記録だけ（crates/・tests/fixtures/ は 0 件）
-
-seed-health の提出時の HEAD で実行した分:
-- `bash scripts/dev/test-affected.sh` → exit 0（long-horizon-pilot の単体試験 308 件 OK、test-git-seed: OK、
-  test-stub-reviewer: OK、check-health は verdict=pass、repo_health_gate: all checks passed）
-- `cargo clippy --workspace -- -D warnings` → exit 0
-- `cargo fmt --all -- --check` → exit 0
-- `sh scripts/dev/progress-index.sh --check` → exit 0
-- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は上の 3 file だけ
+- `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）
+- `sh scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (492 files)`）
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → この記録の 1 file だけ
 
 ## 未解決
-- 段 2b・2c・段 4 は stages-drain で流して通った（上の「試験の結果」）。C06 の oracle の `human_ops_max` と承認の順の期待は、
-  記録が class record で数えられないので成り立った（確認済み）。
+- 本番の daemon は guard-race の修正の前の release のまま。人が昇格する（節「本番への反映」）まで、worker の run と check の spawn は
+  同じ競合で `exec failed: … (os error 2)` になり得る。担当は人（release.sh・verify.sh・GUI の昇格）。
 - 段 2c の root は failed の後、`root_failed:<root>` の問いではなく `pc/guard/budget`（問い `budget:usd_unknown:<日付>`）で止まる。
   stub は usage を持たず費用が不明なので、規則 7（予算）が 9 の分岐より先に効く（repair-decider の記録の固定順、ADR 2026-11-06 の
   budget-unknown-cost-stops）。daemon の不具合ではない。2c の期待はこの規則名に依らない（達成なし・記録の要求 0 だけを見る）。
-- 1 回目の pilot で、root が failed になった後の phase は `waiting` で、driver の `wait_end` は new の arm では achieved・cancelled・
-  blocked でしか終えないので wall の上限（300 秒）まで待った。D6 の前からの挙動（failed の root は `root_failed:<root>` の問いになる
-  のは repair-decider の範囲）で、この task では変えていない。
-- 統合の検査の spawn が worker DB guard の競合で ENOENT になる件は guard-race で owner を直した（節「統合の不合格と DB guard の競合」）。
-  本番の daemon が人の昇格で入れ替わるまで、統合の検査は同じ競合で落ち得る。
-- daemon の不具合は見つかっていない（goal_grader の検証、`pc/reach-record` の問い、人の記録の API、人の記録の後の再評価と
-  `pc/achieved` は全部 daemon の既存の経路で動いた）。
+- d6-driver の 1 回目の pilot で、root が failed になった後の phase は `waiting` で、driver の `wait_end` は new の arm では achieved・
+  cancelled・blocked でしか終えないので wall の上限（300 秒）まで待った。D6 の前からの挙動（failed の root を `root_failed:<root>` の問いに
+  するのは repair-decider の範囲）で、この task では変えていない。
+- long-horizon の oracle と `crates/campaign` は D6 の人の記録（class `record`）を数えない（提案 1）。範囲外で変えていない。
+- 見つかった daemon の不具合は worker DB guard の競合 1 件で、replan で WorkUnit guard-race を足して owner で直した。goal_grader の検証、
+  `pc/reach-record` の問い、人の記録の API、人の記録の後の再評価と `pc/achieved` は daemon の既存の経路で動いた。
 
 ## 提案
-- long-horizon の oracle（bench_version 2）の `human_ops_max` と `crates/campaign` の `metrics.human_intervention` は stimulus・required・
-  avoidable だけを数え、D6 の人の到達の記録（facts の class `record`）を数えない。次の bench_version で `human_ops_max.record`
-  （C08 なら 4 = Outcome の数）を oracle に足し、campaign が「記録が Outcome の数を超えない」を述語にすれば、記録の重複も採点で
-  落とせる。fixtures と crates/ はこの task の範囲外なので変えていない。
-- 検査器の file の組（`CHECKER_DIR` から profiles/ を除いたものと `source-size-report.py`）は、task-core の定数、
-  `scripts/selfdeploy/lib.sh`、driver.py の 3 か所に書かれている。言語が違うので 1 つにできていない。検査器自身が
-  `repo_health.py --print-files` のように組を出せば、selfdeploy と pilot はそれを読むだけで済む。
+1. long-horizon の oracle（bench_version 2）の `human_ops_max` と `crates/campaign` の `metrics.human_intervention` は stimulus・required・
+   avoidable だけを数え、D6 の人の到達の記録（facts の class `record`）を数えない。次の bench_version で `human_ops_max.record`
+   （C08 なら 4 = Outcome の数）を oracle に足し、campaign が「記録が Outcome の数を超えない」を述語にすれば、記録の重複も採点で
+   落とせる。fixtures と crates/ はこの task の範囲外なので変えていない。
+2. 検査器の file の組（`CHECKER_DIR` から profiles/ を除いたものと `source-size-report.py`）は、task-core の定数、
+   `scripts/selfdeploy/lib.sh`、driver.py の 3 か所に書かれている。言語が違うので 1 つにできていない。検査器自身が
+   `repo_health.py --print-files` のように組を出せば、selfdeploy と pilot はそれを読むだけで済む。
+3. 統合の検査の spawn が落ちたときの `integration_check_finished` は `pass: false` と所要だけで、exit も失敗の文面も持たない
+   （1 回目の index 2）。文面（`exec failed: …`）は replan の理由にしか残らなかった。event に spawn の失敗の文面を載せれば、
+   成果物の不合格と spawn の失敗を event だけで分けられる。

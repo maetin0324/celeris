@@ -860,7 +860,7 @@ impl CosChatLaunch {
         let wall = cfg.max_wall_secs;
         let idle = dispatcher.config.idle_timeout;
         let grace = dispatcher.config.kill_grace;
-        let clock: ChatClock = Arc::new(dispatcher.wall_clock());
+        let clock: ChatClock = Arc::new(crate::dispatcher::clock::wall_clock(dispatcher));
         self.store
             .chat_run_route(
                 run_id,

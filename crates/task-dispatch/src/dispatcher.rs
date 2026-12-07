@@ -109,11 +109,8 @@ mod clock;
 mod cluster_job_wait;
 mod credential_gate;
 mod lane_assist;
-/// ADR 2026-12-07-goal-loop-human-ops-e2e-harness D2: feature `test-clock` の下だけの、crate の外の E2E への口。
-#[cfg(feature = "test-clock")]
-mod test_clock;
-/// ADR 2026-11-11 dispatcher-state-ownership D6: `Dispatcher` の唯一の試験用の field の型（feature `test-clock` では壁時計だけ）。
 #[cfg(any(test, feature = "test-clock"))]
+#[path = "dispatcher/tests/hooks.rs"]
 mod test_hooks;
 mod tick_steps;
 pub use crate::cluster_runtime::{ClusterJobPollRequest, ClusterJobPoller, ssh_cluster_job_poller};

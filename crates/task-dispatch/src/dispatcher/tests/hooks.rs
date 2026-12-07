@@ -2,10 +2,10 @@
 //! `test_hooks: TestHooks` の 1 個だけで、時計・遅延・停止点・CoS 予約の再現はすべてここに置く。新しい試験用の
 //! 切替を `Dispatcher` や owner の struct に足さず、ここに足す（`structure_guard.rs` が struct の属性を数えて止める）。
 //!
-//! この module は `cfg(any(test, feature = "test-clock"))` で compile する。feature `test-clock` で有効になるのは壁時計の
-//! `now` だけで、他の field は `#[cfg(test)]` のまま（ADR 2026-12-07-goal-loop-human-ops-e2e-harness D1）。
+//! この file は `dispatcher.rs` が `#[cfg(any(test, feature = "test-clock"))]` と `#[path]` で module `test_hooks` として読む
+//! （ADR 2026-12-07-goal-loop-human-ops-e2e-harness D1）。feature `test-clock` で有効になるのは壁時計の `now` と、末尾の
+//! crate の外の E2E への口（D2）だけで、他の field は `#[cfg(test)]` のまま。
 
-#[cfg(test)]
 use crate::dispatcher::Dispatcher;
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
@@ -39,4 +39,25 @@ pub(in crate::dispatcher) struct TestHooks {
     /// に 1 回だけ呼ぶ一回フック（`take` する）。別の接続（保持者の instance の store）の `renew_lease` の割り込みを再現する。
     #[cfg(test)]
     pub(in crate::dispatcher) after_reclaim_decision: Option<Box<dyn FnOnce(TaskId) + Send>>,
+}
+
+/// crate の外の E2E（crates/celeris/tests の `goal_loop_human_ops_e2e_`）への口（ADR 2026-12-07-goal-loop-human-ops-e2e-harness
+/// D2）。中身は crate の中の試験（`Pilot::start_daemon`）が直に触る `test_hooks.now`・`tick_project_controller`・停滞の判定の時期と
+/// 同じ物で、別の経路を持たない。
+#[cfg(feature = "test-clock")]
+impl Dispatcher {
+    /// 壁時計（`now_utc`・CoS chat の run の時計）を `clock` に差し替える。試験が `clock` の値を進める。
+    pub fn set_wall_clock_for_test(&mut self, clock: Arc<Mutex<OffsetDateTime>>) {
+        self.test_hooks.now = Some(clock);
+    }
+
+    /// controller の tick の段（`tick_cron_jobs` が呼ぶ `tick_project_controller` と同じ関数）だけを回す。
+    pub fn tick_project_controller_for_test(&mut self) {
+        self.tick_project_controller();
+    }
+
+    /// 停滞の判定の次の時期を決める時刻を置く（遠い未来にすると tick の停滞の判定が止まる。`Pilot::start_daemon` と同じ使い方）。
+    pub fn set_stagnation_checked_at_for_test(&mut self, at: OffsetDateTime) {
+        self.orchestration.set_stagnation_checked_at_for_test(at);
+    }
 }

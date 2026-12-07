@@ -70,6 +70,7 @@ for pat in 'test_architecture_map.py' 'test_repo_health*.py'; do
   compgen -G "$tests/$pat" >/dev/null || continue
   python3 -I -m unittest discover -s "$tests" -p "$pat"
 done
+python3 -I -B -m unittest discover -s "$here/repo-health/tests" -p 'test_*.py'
 if [ -f "$here/tests/repo_health_gate.sh" ]; then
   sh "$here/tests/repo_health_gate.sh"
 fi

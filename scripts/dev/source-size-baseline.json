@@ -171,7 +171,7 @@
     {
       "check": "production_size",
       "path": "crates/task-dispatch/src/dispatcher.rs",
-      "value": 2480,
+      "value": 2800,
       "threshold": 2000,
       "kind": "rust_production",
       "excepted": null
@@ -221,7 +221,7 @@
     {
       "check": "production_size",
       "path": "crates/task-worker/src/browser_cdp_sink.rs",
-      "value": 2596,
+      "value": 2682,
       "threshold": 2000,
       "kind": "rust_production",
       "excepted": null

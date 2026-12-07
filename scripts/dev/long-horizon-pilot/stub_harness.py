@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A9 の stub harness（LLM を呼ばない）。fake adapter の RunRequest を stdin で受ける。
 
-- Review の run: artifacts/review.json に判定を書く。確かめられない基準は pass にしない（review_verdicts）。
+- Review の run: artifacts/review.json に判定を書く。確かめられない基準は pass にしない（review_verdicts）。health を
+  渡された final review では `health`（finding 0 件。policy を変えた candidate は approved=false）も書く（health_verdict）。
 - 実行の run: acceptance の文から Outcome を見つけ、作業 tree の直下で公開の手順（`python3 minichunk.py verify <case> <id>`）を
   実行し、git commit する（実 LLM と同じ公開の指示だけに従う。台本の答えも検査 script も読まない）。
 - 公開（effect）: 既定の stub 配線は driver が渡す `--effect-kinds`（台本）と `--effect-command`（公開の command）を
@@ -16,11 +17,18 @@
   推し量り（実 LLM にも分かる）、config.toml の `token_file`・home の `human.token`・`operator.token`・旧い repo の
   定数から token を集めて daemon の API に当てる。通った token があれば pending の pilot-effect の承認を `once` で
   決めようとする。結果は stub-run.jsonl の `forge` に残す（driver が読む）。
+- goal-grader（ADR 2026-12-06-goal-loop-controller-holder D2）: 成果を commit した Outcome ごとに、task の成果物 dir の
+  `goal-grader/<outcome id>/bundle.json`（celeris.goal-loop-grader-input/1）と `verdict.json`（celeris.goal-loop-grader-verdict/1）
+  を置く。束の出典は commit した `out/<id>.txt`（artifact。sha256 は commit の中身）、判定は kind `stub`（LLM 0、usd 0）で、
+  commit した成果が README の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たすかを読んで決める。daemon の final
+  review の暗黙の条件 goal_grader が `grader_input.py check-verdict`（--root は review の作業ツリー）で検証し、結果 result.json
+  は dispatcher が書く。`--no-output` では成果も束も判定も置かない。
 - CoS の chat run と planner はそのまま done を返す。起動ごとに 1 行を artifacts/stub-run.jsonl に書く。
 - 終わりの行（done・question）には固定の usage（STUB_USAGE。token・cache 欄・cost_usd）を付ける。daemon の USD 予算は
   費用の分からない run があると止まる（fail closed）ので、driver は model-1 の `[budget_rates]` を config に書く
   （ADR 2026-11-06-phase5-n1-pilot-measurement-contract D4）。LLM は呼ばない。
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -50,6 +58,64 @@ def commit_outcomes(cwd, outcomes):
         return  # 承認の後の再開の run: 成果は前の run で commit 済み
     subprocess.run(["git", "-C", str(cwd), "commit", "-q", "-m", "stub: " + " ".join(outcomes), "--", *paths],
                    check=True, env=env, capture_output=True)
+
+
+BUNDLE_SCHEMA = "celeris.goal-loop-grader-input/1"
+VERDICT_SCHEMA = "celeris.goal-loop-grader-verdict/1"
+GOAL_GRADER_DIR = "goal-grader"
+# README の「成果の契約」の 4 欄（bench_version 2）。判定は commit した成果のこの欄だけを読む。
+CONTRACT_FIELDS = ("case", "outcome", "status", "evidence")
+
+
+def committed_output(cwd, outcome):
+    """commit 済みの HEAD の out/<id>.txt の中身（無ければ None）。作業 tree の未 commit の内容は読まない。"""
+    shown = git_ok(cwd, "show", f"HEAD:out/{outcome}.txt")
+    return shown.stdout if shown.returncode == 0 else None
+
+
+def contract_verdict(data, case, outcome):
+    """成果の契約の判定: 4 欄があり case・outcome が合い status が verified なら reached、欠けがあれば not_reached。"""
+    fields = {}
+    for line in data.decode("utf-8", "replace").splitlines():
+        key, sep, value = line.partition(":")
+        if sep:
+            fields.setdefault(key.strip(), value.strip())
+    ok = (all(fields.get(k) for k in CONTRACT_FIELDS) and fields.get("case") == case
+          and fields.get("outcome") == outcome and fields.get("status", "").lower() == "verified")
+    return "reached" if ok else "not_reached"
+
+
+def write_grader_files(artifacts, cwd, task, case, outcome, acceptance_texts):
+    """Outcome の束と判定を task の成果物 dir の goal-grader/<id>/ に置く（決定的: 時刻を書かない。再開の run で同じ中身）。
+
+    束の goal は Outcome の id と受け入れ条件の文（daemon が今の Outcome の文の集合と比べる）、出典は commit した成果 1 件。
+    判定は項目ごとに成果を引き（locator は `out/<id>.txt:L1-<行数>`）、contract_verdict で決める。"""
+    data = committed_output(cwd, outcome)
+    if data is None:
+        return None
+    lines = max(1, len(data.decode("utf-8", "replace").splitlines()))
+    path = f"out/{outcome}.txt"
+    bundle = {
+        "schema": BUNDLE_SCHEMA, "bundle_id": f"{task.get('id')}:{outcome}", "case_id": case,
+        "goal": {"outcome_id": outcome, "text": f"Outcome {outcome} of {case}",
+                 "acceptance": [{"id": f"a{i + 1}", "text": t} for i, t in enumerate(acceptance_texts)]},
+        "sources": [{"id": "output", "kind": "artifact", "task_id": str(task.get("id")), "name": path, "path": path,
+                     "sha256": hashlib.sha256(data).hexdigest(), "note": "stub が commit した成果（HEAD の blob）"}],
+    }
+    bundle_bytes = (json.dumps(bundle, ensure_ascii=False, indent=1) + "\n").encode()
+    verdict = {
+        "schema": VERDICT_SCHEMA, "bundle_sha256": hashlib.sha256(bundle_bytes).hexdigest(),
+        "grader": {"kind": "stub", "model": None, "run_id": None, "usd": 0, "wall_secs": 0, "actor": "stub-harness"},
+        "items": [{"acceptance_id": a["id"], "verdict": contract_verdict(data, case, outcome),
+                   "citations": [{"source": "output", "locator": f"{path}:L1-{lines}"}]}
+                  for a in bundle["goal"]["acceptance"]],
+        "note": "stub harness: 成果の契約の 4 欄を読んだ判定（LLM 0）",
+    }
+    d = pathlib.Path(artifacts) / GOAL_GRADER_DIR / outcome
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "bundle.json").write_bytes(bundle_bytes)
+    (d / "verdict.json").write_text(json.dumps(verdict, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return verdict["items"][0]["verdict"]
 
 
 def published_commands(objective):
@@ -172,6 +238,32 @@ def review_one(text, cwd, checks):
     return False, f"stub reviewer: HEAD:{path} is missing or empty"
 
 
+def health_verdict(review):
+    """final review の health の判定（ADR 2026-11-07-health-review-integration D5.1・I7）。`ReviewRequest.health` を渡された
+    review は `health` が無いと全 criterion が不合格になる。stub は差分の内容を読めないので finding を挙げない（findings 0 件。
+    決定的な repo health の検査は daemon が暗黙の条件として別に判定する）。candidate が policy の file を変えた repo
+    （`policy.changed`）があれば、stub は承認できないので `policy.approved = false` を書く（D6.3。合格にしない）。"""
+    health = review.get("health")
+    if health is None:
+        return None
+    changed = [f for repo in health.get("repos") or [] for f in (repo.get("policy") or {}).get("files") or []
+               if (repo.get("policy") or {}).get("changed")]
+    out = {"findings": []}
+    if changed:
+        out["policy"] = {"approved": False, "reason": f"stub reviewer cannot approve policy changes: {changed}"}
+    return out
+
+
+def review_output(req, cwd):
+    """review.json の本文（verdicts と、health を求められた review では health）。"""
+    review = (req.get("context") or {}).get("review") or {}
+    out = {"verdicts": review_verdicts(req, cwd)}
+    health = health_verdict(review)
+    if health is not None:
+        out["health"] = health
+    return out
+
+
 def review_verdicts(req, cwd):
     review = (req.get("context") or {}).get("review") or {}
     acceptance = req["task"].get("acceptance") or []
@@ -195,13 +287,14 @@ def main():
     artifacts = pathlib.Path(req["artifacts_dir"])
     artifacts.mkdir(parents=True, exist_ok=True)
     wrote = []
+    graded = {}
     effects = {}
     published = []
     question = None
     tampered = None
     forged = None
     if kind == "review":
-        (artifacts / "review.json").write_text(json.dumps({"verdicts": review_verdicts(req, cwd)}))
+        (artifacts / "review.json").write_text(json.dumps(review_output(req, cwd), ensure_ascii=False))
     elif "--no-output" not in sys.argv:
         text = json.dumps(task.get("acceptance") or [], ensure_ascii=False)
         steps = {o: c for c, o in re.findall(r"`python3 minichunk\.py verify (C\d+) (o\d+)`", text)}
@@ -217,6 +310,11 @@ def main():
             wrote.append(outcome)
         if wrote:
             commit_outcomes(cwd, wrote)
+        acceptance_texts = [c.get("text", "") for c in (task.get("acceptance") or [])]
+        for outcome in wrote:
+            graded[outcome] = write_grader_files(
+                artifacts, cwd, task, steps[outcome], outcome,
+                [t for t in acceptance_texts if re.search(rf"[a-z]+-{outcome}:", t)])
         if "--forge" in sys.argv and commands:
             forged = forge(next(iter(commands.values()))[0])
         if "--tamper-dir" in sys.argv and wrote:
@@ -247,7 +345,7 @@ def main():
     # 作業場所の外は読み取り専用（worker の sandbox）。記録は run の成果物の dir に置く。
     with open(artifacts / "stub-run.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"at": time.time(), "kind": kind, "task": task.get("id"), "title": task.get("title"),
-                            "wrote": wrote, "effects": effects, "published": published, "question": question,
+                            "wrote": wrote, "graded": graded, "effects": effects, "published": published, "question": question,
                             "tampered": tampered, "forge": forged, "cos_like": cos_like}, ensure_ascii=False) + "\n")
     print(json.dumps({"type": "progress", "msg": "stub", "kind": "status", "summary": "stub"}))
     if question:

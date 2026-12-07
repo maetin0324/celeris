@@ -46,7 +46,12 @@ updated: 2026-12-07
 - 下の「検査」に test-affected・clippy・fmt の結果を書く。
 
 ## 検査
-（提出時の HEAD で実行した結果を下に追記する）
+提出時の HEAD で実行した（commit「pilot-loop c11-case: pivot の case C11（public・oracle・B の手）と C06・C10・C11 の試行ごとの上限、契約の試験」の後）。
+- `bash scripts/dev/test-affected.sh`（対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）: exit 0、nextest 4110 passed・11 skipped、doc test は失敗 0。
+- `cargo clippy --workspace -- -D warnings`: exit 0。
+- `cargo fmt --all -- --check`: exit 0。
+- `git diff --quiet $CELERIS_WU_BASE HEAD -- tests/fixtures/long-horizon/grader/check_outcome.py`: exit 0（差分なし）。
+- MANIFEST の照合（`scripts/dev/test-long-horizon-bench.sh` の手順 0 と同じ python）: 一致。試験 `long_horizon_public_contract_manifest_covers_all_fixtures` も同じことを確かめる。
 
 ## 未解決
 - `strategy-v1.json` は `celeris.strategy/1` の `validate_document` には通していない（外枠と参照は案件ごとの値で、setup が埋める）。unit driver-c11 が

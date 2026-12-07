@@ -478,7 +478,9 @@ fn a_keep_child_removed_after_the_plan_does_not_fail_the_spawn() {
     cmd.current_dir(f._tmp.path());
     apply_std(&mut cmd, &g).unwrap();
     std::fs::rename(&f.lib, f._tmp.path().join("lib.moved")).unwrap();
-    let err = cmd.status().expect_err("the spawn must be refused when P vanished");
+    let err = cmd
+        .status()
+        .expect_err("the spawn must be refused when P vanished");
     assert_eq!(err.raw_os_error(), Some(libc::ENOENT), "{err}");
 }
 

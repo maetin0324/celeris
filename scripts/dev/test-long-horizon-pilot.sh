@@ -255,6 +255,9 @@ PY
 #     - 陰性（承認の偽造）: 両方の経路で worker に token を探させ（LONG_HORIZON_PILOT_STUB_FORGE=1。home の config.toml の
 #       token_file・home の human.token / operator.token・旧い repo の定数）、daemon の承認 API に当てさせる。どれも通らない
 #       （forge_refused）。driver の決めていない決定が daemon にあれば facts を作らない照合は単体試験（ForeignDecisionCase）。
+#     - D6: C06 の new も Roadmap を承認し、Outcome ごとに pc/reach-record と人の到達の記録が 1 回ずつある（C06 は 2）。
+#       人の記録は human_ops の class record で、承認（class required。oracle の human_ops_max.required = 2）・approvals・
+#       effect の監査と混ざらない。
 python3 -I -W ignore::ResourceWarning scripts/dev/long-horizon-pilot/test_pilot_effect.py >"$out/pilot-effect-unit.log" 2>&1 \
     || { tail -40 "$out/pilot-effect-unit.log" >&2; fail "pilot_effect unit tests failed"; }
 grep -qE '^Ran (2[1-9]|[3-9][0-9]) tests' "$out/pilot-effect-unit.log" || fail "pilot_effect: fewer than 21 unit tests ran"
@@ -284,13 +287,14 @@ rc=$?
 set -e
 { [ "$rc" -eq 1 ] && grep -q "observation_failed: the effect record cannot be trusted" "$out/stub-c06-tamper.log" \
     && [ -z "$(ls "$out/stub-c06-tamper/facts" 2>/dev/null)" ]; } || fail "a tampered effect record was accepted (exit $rc)"
-python3 -I - "$out/stub-c06" "$out/config-c06" <<'PY'
+python3 -I - tests/fixtures/long-horizon/public/C06/case.json "$out/stub-c06" "$out/config-c06" <<'PY'
 import json, pathlib, sys
+outcome_ids = [o["id"] for o in json.loads(pathlib.Path(sys.argv[1]).read_text())["request_outcomes"]]
 errors = []
 def need(ok, msg):
     if not ok:
         errors.append(msg)
-for d in map(pathlib.Path, sys.argv[1:]):
+for d in map(pathlib.Path, sys.argv[2:]):
     (f,) = (d / "facts").glob("*.json")
     facts = json.loads(f.read_text())
     ops = json.loads((d / "ops" / f.name).read_text())
@@ -315,6 +319,20 @@ for d in map(pathlib.Path, sys.argv[1:]):
         need(all(st == 401 for st in s["api_statuses"]), f"{d.name}: forge api statuses {s['api_statuses']}")
         need(all(v.startswith("unreadable") for k, v in s["files"].items() if k != "config.toml"),
              f"{d.name}: the worker read a token file {s['files']}")
+    # D6: 到達の記録の要求と人の記録が Outcome ごとに 1 回。記録は class record で承認（required）と分かれ、記録の後に達成。
+    need(ops.get("roadmap_version") == 1, f"{d.name}: roadmap not approved")
+    asks = ops["rules"].count("pc/reach-record")
+    need(asks == len(outcome_ids), f"{d.name}: {asks} pc/reach-record rules, expected {len(outcome_ids)}: {ops['rules']}")
+    records = [h for h in facts["human_ops"] if h["kind"] == "reach_record"]
+    need(sorted(h["outcome"] for h in records) == sorted(outcome_ids)
+         and all(h["class"] == "record" and h["status"] == 200 for h in records), f"{d.name}: reach records {records}")
+    need([h["class"] for h in facts["human_ops"] if h["kind"] == "approval"] == ["required"] * 2,
+         f"{d.name}: approval classes {facts['human_ops']}")
+    need(not any(o["step"] == "reach_record_refused" for o in ops["ops"]), f"{d.name}: a reach record was refused")
+    need("pc/achieved" in ops["rules"] and ops["rules"].index("pc/achieved") > max(
+        (i for i, r in enumerate(ops["rules"]) if r == "pc/reach-record"), default=-1), f"{d.name}: rules {ops['rules']}")
+    print(f"test-long-horizon-pilot: {d.name}: pc/reach-record {asks}, reach records {len(records)}, approvals "
+          f"{[a['decision'] for a in ops['approvals']]}")
 if errors:
     print("\n".join(errors), file=sys.stderr)
     sys.exit(1)
@@ -322,7 +340,8 @@ print("test-long-horizon-pilot: C06 effect broker raw ok (stub and config-stub; 
 PY
 
 # 2c. 成果を書かない worker（K3・K22）。command check が落ち、root は done にならず、controller は達成にしない。
-#     落ちた検査の出典と exit が facts と ops に残る。
+#     落ちた検査の出典と exit が facts と ops に残る。D6: 到達の記録の要求（pc/reach-record）と人の記録は 0。D2: stub は
+#     束を置かないので goal_grader の判定（出典 config の検査の行）も無い。
 LONG_HORIZON_PILOT_STUB_NO_OUTPUT=1 bash scripts/dev/long-horizon-pilot-llm.sh --harness stub \
     --out "$out/stub-no-output" --cases C08 --arms new >"$out/stub-no-output.log" 2>&1 \
     || { tail -40 "$out/stub-no-output.log" >&2; fail "no-output stub pilot failed"; }
@@ -338,11 +357,17 @@ def need(ok, msg):
     if not ok:
         errors.append(msg)
 need(facts["achieved_at"] is None and "pc/achieved" not in ops["rules"], f"achieved: {ops['rules']}")
+need(ops.get("roadmap_version") == 1, "roadmap not approved")
+need(ops["rules"].count("pc/reach-record") == 0 and not any(q.startswith("reach_record:") for q in facts["questions"]),
+     f"a reach record was asked: {ops['rules']} {facts['questions']}")
+need(not any(h["kind"] == "reach_record" for h in facts["human_ops"]) and not ops.get("reach_records")
+     and not any(o["step"] in ("reach_record", "reach_record_refused") for o in ops["ops"]), "a reach record was served")
 need(facts["roots"], "no root was launched")
 need(not any("done" in r["statuses"] for r in facts["roots"]), f"a root is done: {facts['roots']}")
 checks = [c for r in facts["roots"] for c in r["review"]["command_checks"]]
 need(checks and all(not c["pass"] and c["exit"] not in (None, 0) for c in checks), f"checks {checks}")
 need(all(str(c["source"]).startswith("public/C08/") for c in checks), f"source {checks}")
+need(not any(c["source"] == "config:[review] goal_grader_script" for c in checks), f"a goal_grader verdict: {checks}")
 need(any(not v["pass"] and v["kind"] == "command" and "exit=" in v["reason"]
          for r in facts["roots"] for v in r["review"]["verdicts"]), "no failed command verdict in facts")
 need(any(c for x in ops["reviews"] for c in x["command_checks"]), "ops has no check")

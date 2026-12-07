@@ -9,6 +9,9 @@
 # 2. 実 daemon（一時 DB・loopback）と stub harness（LLM 0）で `long-horizon-pilot-llm.sh --harness stub` を C08 の
 #    `new`・`old.passive` で流し、facts の採点（--tier llm_pilot）・操作の記録（operator は mode を上げられない、
 #    達成の後の wake で起票しない、off の後は判断が増えない、old は controller の判断 0 で CoS が起きる）を検査する。
+#    D6（ADR 2026-12-06-goal-loop-controller-holder）: controller は到達を記録せず pc/reach-record で人に求める。driver が
+#    Roadmap を承認し、問いごとに公開の検査の後で人の API で記録する。pc/reach-record の数と人の記録の数が Outcome の数と
+#    一致し、その後に pc/achieved が出ることを確かめる。
 #    成果を書かない stub では command check が落ち、達成にならない（ADR 2026-11-05-phase3-p0e）。
 # 3. 実 LLM の script が承認なしで起動を断ること、controller の module が task の遷移を import しないこと。
 #
@@ -156,12 +159,18 @@ if errors:
 print(f"test-long-horizon-pilot: virtual raw ok ({len(rows)} scenarios, {len(gates)} gate rows)")
 PY
 
-# 2. 実 daemon と stub harness。
+# 2. 実 daemon と stub harness。D6（ADR 2026-12-06-goal-loop-controller-holder）の契約: controller は到達を記録せず
+#    `pc/reach-record` で人に求め、driver が人の代役として公開の検査の後に Roadmap の Outcome に記録する。new の arm では
+#    到達の記録の要求（ops の rules の pc/reach-record）と人の記録（facts の human_ops の reach_record）が Outcome の数
+#    （C08 は 4）と一致し、全部の記録の後に pc/achieved と int の achieved_at が出る。root の final review では暗黙の条件
+#    goal_grader（config の [review] goal_grader_script）が stub の束と判定を check-verdict で検証して reached になる。
 bash scripts/dev/long-horizon-pilot-llm.sh --harness stub --out "$out/stub" --cases C08 --arms new,old.passive \
     >"$out/stub.log" 2>&1 || { tail -40 "$out/stub.log" >&2; fail "stub pilot failed"; }
-python3 -I - "$out/stub" <<'PY'
+python3 -I - "$out/stub" tests/fixtures/long-horizon/public/C08/case.json <<'PY'
 import json, pathlib, sys
 d = pathlib.Path(sys.argv[1])
+outcome_ids = [o["id"] for o in json.loads(pathlib.Path(sys.argv[2]).read_text())["request_outcomes"]]
+GRADER_SOURCE = "config:[review] goal_grader_script"
 errors = []
 def need(ok, msg):
     if not ok:
@@ -179,21 +188,43 @@ if "new" in arms:
     ops = json.loads((d / "ops" / f"{t}.json").read_text())
     steps = {o["step"]: o for o in ops["ops"]}
     need(grades["new"]["grade"]["verdict"] == "pass", f"new verdict {grades['new']['grade']}")
-    need([r["created_by"] for r in facts["roots"]] == ["daemon"] * 4, f"new roots {facts['roots']}")
+    need([r["created_by"] for r in facts["roots"]] == ["daemon"] * len(outcome_ids), f"new roots {facts['roots']}")
     need(all(r["statuses"][-1] == "done" for r in facts["roots"]), "new roots are not all done")
-    need("pc/achieved" in ops["rules"], f"new rules {ops['rules']}")
-    need(isinstance(facts["achieved_at"], int), f"new achieved_at {facts['achieved_at']}")
+    # D6: Roadmap の版 1 を人の代役が承認し、到達の記録の要求が Outcome ごとに 1 回、人の記録も Outcome ごとに 1 回。
+    need(steps.get("roadmap_approved", {}).get("version") == 1 and ops.get("roadmap_version") == 1, "roadmap not approved")
+    need(ops["rules"].count("pc/reach-record") == len(outcome_ids),
+         f"new: {ops['rules'].count('pc/reach-record')} pc/reach-record rules, expected {len(outcome_ids)}: {ops['rules']}")
+    records = [h for h in facts["human_ops"] if h["kind"] == "reach_record"]
+    need(sorted(h["outcome"] for h in records) == sorted(outcome_ids), f"new: human reach records {records}")
+    need(all(h["class"] == "record" and h["status"] == 200 and h["key"].startswith(f"reach_record:{h['outcome']}:")
+             and isinstance(h["at"], int) for h in records), f"new: reach record rows {records}")
+    need(len({h["key"] for h in records}) == len(records), f"new: a key was recorded twice {records}")
+    record_steps = [o for o in ops["ops"] if o["step"] == "reach_record"]
+    need([o["key"] for o in record_steps] == [h["key"] for h in records] and all(o["status"] == 200 for o in record_steps),
+         f"new: ops reach_record steps {record_steps}")
+    need(not any(o["step"] == "reach_record_refused" for o in ops["ops"]), "new: a reach record was refused")
+    asked = sorted(q.split(":")[1] for q in facts["questions"] if q.startswith("reach_record:"))
+    need(asked == sorted(outcome_ids), f"new: reach_record questions {facts['questions']}")
+    need(ops["rules"].count("pc/achieved") >= 1 and ops["rules"].index("pc/achieved") > max(
+        i for i, r in enumerate(ops["rules"]) if r == "pc/reach-record"), f"new rules {ops['rules']}")
+    need(isinstance(facts["achieved_at"], int) and facts["controller_achieved"], f"new achieved_at {facts['achieved_at']}")
+    need(all(h["at"] <= facts["achieved_at"] for h in records), "new: a reach record after achieved")
     need(steps.get("operator_cannot_raise_mode", {}).get("status") == 403, "operator raised the mode")
     need(steps.get("wake_after_end", {}).get("new_roots") == 0, "a root after achieved")
     a = steps.get("after_off", {})
     need(a.get("mode") == "off" and a.get("decisions_after") == a.get("decisions_at_end"), f"after off {a}")
     need(facts["running_untracked"] == 0, "running roots left")
     need(facts["usage"]["missing"] == "tier=stub", f"usage {facts['usage']}")
-    # K22: reviewer の理由と検査の出典・exit が facts と ops に残る。
+    # K22: reviewer の理由と検査の出典・exit が facts と ops に残る。goal_grader の検査（D2）は出典が config の欄で、
+    # root ごとに 1 件、check-verdict が exit 0 で reached（pass）。
     for r in facts["roots"]:
         checks = r["review"]["command_checks"]
-        need(len(checks) >= 1 and all(c["exit"] == 0 and c["pass"] and c["cmd"] for c in checks), f"checks {r}")
-        need(all(str(c["source"]).startswith("public/C08/") and isinstance(c["criterion"], int) for c in checks), f"source {r}")
+        public = [c for c in checks if c["source"] != GRADER_SOURCE]
+        grader = [c for c in checks if c["source"] == GRADER_SOURCE]
+        need(len(public) >= 1 and all(c["exit"] == 0 and c["pass"] and c["cmd"] for c in public), f"checks {r}")
+        need(all(str(c["source"]).startswith("public/C08/") and isinstance(c["criterion"], int) for c in public), f"source {r}")
+        need(len(grader) == 1 and grader[0]["exit"] == 0 and grader[0]["pass"] and " check-verdict " in grader[0]["cmd"],
+             f"goal_grader check {r}")
         verdicts = [v for v in r["review"]["verdicts"] if v["kind"] == "reviewer"]
         need(verdicts and all(v["pass"] and "stub reviewer:" in v["reason"] for v in verdicts), f"reviewer {r}")
     need([x["command_checks"] for x in ops["reviews"]] == [r["review"]["command_checks"] for r in facts["roots"]],
@@ -206,6 +237,9 @@ if "old.passive" in arms:
     need(ops["rules"] == [], f"old arm: controller decided {ops['rules']}")
     need(not any(r["created_by"] == "daemon" for r in facts["roots"]), "old arm: a controller root")
     need(any(i["role"] == "cos" for i in facts["invocations"]), "old arm: the CoS did not run")
+    # arm の入力を揃える: old.passive でも Roadmap は承認する（controller は off なので到達の記録の要求は 0）。
+    need(ops.get("roadmap_version") == 1, "old arm: roadmap not approved")
+    need(not any(h["kind"] == "reach_record" for h in facts["human_ops"]), "old arm: a reach record")
 if errors:
     print("\n".join(errors), file=sys.stderr)
     sys.exit(1)

@@ -6,9 +6,15 @@ updated: 2026-12-06
 ---
 # pilot の stub の段を health の検査器と D6 の契約に合わせる
 
-完了日: 未完了（WorkUnit seed-health のみ完了。d6-driver・stages-drain・closeout は未着手）
+完了日: 未完了（WorkUnit seed-health・d6-driver が完了。stages-drain・closeout は未着手）
 
 ## 変更
+- `goal-loop pilot-stub-align d6-driver: driver と stub harness を D6 の契約に合わせる` —
+  `scripts/dev/long-horizon-pilot/stub_harness.py`（goal-grader の束と判定、final review の health の判定）、
+  `scripts/dev/long-horizon-pilot/driver.py`（Roadmap の提案と承認、`[review] goal_grader_script`、`pc/reach-record` の問いへの
+  人の代役の記録、facts・ops の記録）、`scripts/dev/long-horizon-pilot/test_driver_usage.py`（ReachRecord の単体試験 6 件）、
+  `scripts/dev/long-horizon-pilot/test-stub-reviewer.sh`（health の判定と goal-grader の束・判定の検査）、
+  `scripts/dev/test-long-horizon-pilot.sh`（段 2 の期待）。crates/・tests/fixtures/ は変えていない。
 - `goal-loop pilot-stub-align seed-health: pilot の seed の base に repo health の検査器を入れる` —
   `scripts/dev/long-horizon-pilot/driver.py` の `make_git_seed` が `copy_health_checker` で driver 自身の repo の
   `scripts/dev/repo-health/`（`profiles/` と `__pycache__` を除く）と `scripts/dev/source-size-report.py` を seed に写し、
@@ -59,6 +65,75 @@ minichunk.py だけ）の base に `scripts/dev/repo-health/repo_health.py` が�
 - C08 の seed の base で `repo_health.py --print-review-policy --repo <seed> --base <初回>`（daemon が base の review policy を
   読む口）→ exit 0（`source: absent`）
 
+## D6 への合わせ方
+
+### 原因（pilot-driver の記録の (2)・(3) と、今回見つけた (4)）
+1. driver は Roadmap の版を提案・承認せず、`[review] goal_grader_script` も書かず、人の到達の記録もしなかった。D6 では controller は
+   到達を記録せず `pc/reach-record` で人に求め、人の記録の API（`POST /api/v1/projects/{id}/roadmap/outcomes/{o}/status`）は
+   承認済みの Roadmap の Outcome にしか無い。依頼文の block だけの案件では「承認済みの Roadmap が無いので記録できない」で止まる。
+2. stub の worker は束（bundle.json）と判定（verdict.json）を置かないので、D2 の goal_grader が行を作らず（`no_grader`）、
+   D1 の `root_satisfies` が満たされない。
+3. 段 2 の期待に到達の記録の要求（`pc/reach-record`）と人の記録の数が無かった。
+4. seed-health で seed の base に検査器が入り health が適用されるようになった結果、final review の reviewer に `ReviewRequest.health`
+   が渡る。stub の reviewer は review.json に `health` を書いていなかったので、reviewer の全 criterion が
+   `health verdict missing or invalid in review.json`（ADR 2026-11-07-health-review-integration I7）で不合格になり、root が
+   3 回の review_fail で failed になった（1 回目の pilot で観測。`artifacts/stub-c08-run1`）。
+
+### 合わせ方（owner は pilot の script 側。daemon は変えない）
+| 契約 | 変更 | 置き場 |
+|---|---|---|
+| Roadmap の承認（D6） | 案件を作って repo・部署を登録した直後に `propose_roadmap`: case.json の request_outcomes（id・title・acceptance・depends_on）に driver の公開の検査（`public_checks`）を `checks` として付けて `POST …/roadmap/proposals`（base_version null）し、返った版を `POST …/proposals/{version}/decide`（approve。人の token = driver の既定の token）で承認する。ops に `roadmap_approved`（version・outcomes） | `driver.py` `Trial.propose_roadmap` |
+| 両 arm で行うか | **両 arm で行う**。Roadmap は人が与える目標の定義（依頼文の block と同じ内容）で controller の一部ではない。new だけに置くと old.passive の案件の状態（snapshot の outcomes の読み元・CoS が読める Roadmap）が違い、arm の比較が目標の与え方の差を含んでしまう。old.passive は mode off なので承認の human_epoch の bump は何も起こさず、controller の判断は 0 のまま（段 2 の old の期待は変えない） | 同上 |
+| goal_grader（D2） | config に `[review]\ngoal_grader_script = <driver の repo の scripts/dev/goal-loop-eval/grader_input.py の絶対 path>` を書く。task の branch の script は daemon が読まない（D2）ので driver 自身の repo の版を渡す | `driver.py` `write_config`、定数 `GRADER_SCRIPT` |
+| stub の束と判定（D2） | 成果を commit した Outcome ごとに task の成果物 dir（worker の `artifacts_dir` = `task_core::artifacts::artifacts_dir_for`。review の goal_grader が読む dir と同じ）の `goal-grader/<o>/bundle.json`（`celeris.goal-loop-grader-input/1`。goal は Outcome の id と root の acceptance のうち `<接頭辞>-<o>:` を持つ文、出典は commit した `out/<o>.txt` の artifact 1 件で sha256 は HEAD の blob の中身）と `verdict.json`（`celeris.goal-loop-grader-verdict/1`。grader kind `stub`・usd 0・run_id/model null、項目ごとに `out/<o>.txt:L1-<行数>` を引く）。判定は commit した成果（`git show HEAD:out/<o>.txt`。作業 tree の未 commit は読まない）が README の「成果の契約」の 4 欄（case・outcome・status=verified・evidence）を満たすかで `reached`/`not_reached`。時刻を書かず、承認の後の再開の run でも同じ中身。`--no-output` は成果の分岐ごと飛ぶので束も判定も置かない。result.json は dispatcher が書く（stub は書かない） | `stub_harness.py` `write_grader_files`・`contract_verdict`・`committed_output` |
+| 出典の kind | `artifact`（path は `--root` = final review の作業ツリーからの相対、sha256 は中身）。`code`（commit の sha）にしなかったのは、review 前の同期（ADR-0118）で candidate の commit が変わっても中身で照合できるため | 同上 |
+| health の判定（I7） | stub の reviewer は `ReviewRequest.health` を渡された review で `health` を書く。差分の内容は読めないので finding 0 件（決定的な repo health の検査は daemon が暗黙の条件として別に判定し、段 2 では `health: pass`）。candidate が policy の file を変えた repo（`policy.changed`）があれば `policy.approved = false`（stub は承認できない。合格にしない） | `stub_harness.py` `health_verdict`・`review_output` |
+| 人の到達の記録（D6） | 待ちの loop（`wait_end`）の毎周で `serve_reach_records`: 判断の記録（`project_controller_decisions`。effect が failed でない escalate の `question_key` が `reach_record:` で始まる行）から問いを読み、Outcome の公開の検査（`public_checks`。`sh -c` を案件の repo の取り込み済み HEAD で実行）が全部通ったときだけ人として `POST …/roadmap/outcomes/<o>/status`（status reached、evidence_refs `task:<root>`、reason に検査の数と key）を送り、`POST …/controller/wake`（idempotency_key = 問いの key）を 1 件入れる。同じ key には 1 回だけ（記録しても、検査が落ちて断っても、API が断っても 2 回目は無い）。検査が落ちたら `reach_record_refused`、記録は `reach_record`（status・code）を ops に残す | `driver.py` `reach_record_asks`・`run_public_checks`・`Trial.serve_reach_records` |
+| blocked の扱い | `pc/reach-record` は escalate なので phase が blocked になる。new の arm では記録の直後（coalesce + 5 秒の猶予）は controller の再評価（HumanChanged の wake）を待ち、猶予を過ぎても blocked のまま、または記録する問いが無い blocked は人の判断待ちとして終える（従来は blocked で即終了） | `driver.py` `wait_end` |
+| facts・ops | facts の `human_ops` に人の記録を `{class: "record", kind: "reach_record", key, outcome, root, status, at}` で 1 件ずつ（下の「class の決め方」）。ops に `roadmap_approved`・`reach_record`・`reach_record_refused` の step と `roadmap_version`・`reach_records`。`review_record` は goal_grader の `ReviewCommandChecked`（cmd が `grader_input.py check-verdict`）に出典 `config:[review] goal_grader_script` を付け、公開の検査の出典（`public/<case>/…`）と区別する | `driver.py` `collect`・`review_record` |
+| 段 2 の期待 | new: `roadmap_approved` の version 1、`ops.rules` の `pc/reach-record` の数 = Outcome の数（case.json から読む。C08 は 4）、`human_ops` の `reach_record` の数と outcome の集合 = Outcome の数（class record・status 200・key が重ならない）、ops の `reach_record` step が同じ key の列で status 200、`reach_record_refused` 0 件、facts の questions の `reach_record:` の Outcome の集合、`pc/achieved` が最後の `pc/reach-record` より後、`achieved_at` が int で `controller_achieved`、記録が achieved より前、root ごとに goal_grader の検査 1 件（exit 0・pass）と公開の検査（出典 public/C08/）。old.passive: 従来の期待（判断 0・controller の root 0・CoS が起きる）に `roadmap_version` 1 と記録 0 件を足した | `test-long-horizon-pilot.sh` 段 2 |
+
+消した旧い期待: 無し。pilot-driver の記録が「D6 の前のまま」と見た段 2 の期待（`pc/achieved`・`achieved_at` が int・daemon の root 4 件）は、
+人が全 Outcome を記録した後に D6 でも成り立つ（I1）ので残し、到達の記録の要求と人の記録の検査を前に足した。
+
+### human_ops の class の決め方
+oracle（`tests/fixtures/long-horizon/oracle/C08/oracle.json`、bench_version 2）の `human_ops_max` は stimulus 1・required 0・avoidable 0 で、
+`crates/campaign` の `grade` がそのまま数える。D6 の人の記録を `required` に数えると、D6 の契約どおりに動いた試行が `human_ops(required) <= 0`
+で不合格になる。oracle と campaign は D6 の前の契約で、記録は閉ループへの介入（承認・置き直し・追加の指示）ではなく契約が人に求める
+記帳なので、新しい class `record` にして oracle の数える 3 class に入れない。oracle（fixtures）と campaign（crates/）はこの task の範囲外で
+変えていない。下の「提案」に oracle の欄の追加を書いた。
+
+### 単体試験（test_driver_usage.py `ReachRecord`、6 件）の不変条件と既存の試験で検出できない理由
+- 不変条件: (1) 同じ key には記録を 1 回しか送らない（断った key も 2 回目を試さない。新しい判定の key は別に 1 回）。(2) 公開の検査が
+  1 つでも落ちた Outcome は記録しない（記録も wake も送らない）。(3) API が断った記録は status と code を残して再試行しない。(4) 記録は人の
+  token の `POST …/roadmap/outcomes/<o>/status`（reached、evidence task:<root>）で、ops の step と human_ops に残る。(5) Roadmap は
+  request の Outcome（checks つき）を提案し、返った版を人の token で approve する。(6) `review_record` は goal_grader の検査に config の
+  出典を付け、公開の検査の出典と混ぜない。`reach_record_asks` は effect が failed の行・他の key・他の案件の行を読まない。
+- 既存の試験で検出できない理由: これまでの単体試験は `collect_usage` と daemon の委譲だけを見ていた。pilot の E2E（段 2）は数
+  （`pc/reach-record` 4 件・記録 4 件）しか見ないので、同じ key に 2 回送る・検査を飛ばして記録する退行は、daemon が 2 回目を
+  断っても数が変わらず E2E では分からない。
+- stub の束・判定と health の判定は `test-stub-reviewer.sh` が確かめる（health を渡されない review は `health` を書かない、渡されたら
+  finding 0 件、policy 変更は approved=false、worker の run が置いた束と判定が `check-verdict --root <作業ツリー>` で exit 0・achieved、
+  束の goal が Outcome の id と acceptance の文、`--no-output` は置かない）。
+
+## 試験の結果（d6-driver）
+d6-driver の run で、WU の作業ツリーの HEAD（下の commit）で実行した。
+
+| 試験 | コマンド | exit | 要点 |
+|---|---|---|---|
+| driver の単体試験 | `python3 -I -W ignore::ResourceWarning scripts/dev/long-horizon-pilot/test_driver_usage.py` | 0 | 24 tests OK（ReachRecord 6 件を含む） |
+| stub の reviewer・grader | `sh scripts/dev/long-horizon-pilot/test-stub-reviewer.sh` | 0 | `test-stub-reviewer: OK`（health の判定 3 場面、goal-grader の束・判定が check-verdict で achieved、--no-output は置かない） |
+| stub の pilot（段 2 と同じ command） | `bash scripts/dev/long-horizon-pilot-llm.sh --harness stub --out <artifacts>/stub-c08 --cases C08 --arms new,old.passive` | 0 | new: wall 52 秒、rules = `pc/outcome-open, pc/reach-record, pc/resume/question` ×4 の後に `pc/achieved`。`pc/reach-record` 4 件、人の記録 4 件（o1 33 秒・o2 36 秒・o3 40 秒・o4 43 秒、全部 status 200）、achieved_at 43、root 4 件が全部 done で公開の検査と goal_grader の検査（exit 0・reached）を持つ。採点 verdict pass。old.passive: 判断 0、root 0、roadmap_version 1、記録 0 |
+| 段 2 の raw 検査 | 段 2 の python を同じ出力に当てた | 0 | `test-long-horizon-pilot: stub daemon raw ok` |
+
+1 回目の pilot（stub が health の判定を書く前。`<artifacts>/stub-c08-run1`、`pilot-run1.log`）: root o1 が `reviewer: health verdict
+missing or invalid in review.json` で review_fail ×3 → failed、phase waiting、wall 300 秒で打ち切り。goal_grader の result.json は
+`reached`（check_exit 0・goal_match true）だった。2 回目（`pilot-run2.log`）: 記録の後の wake の idempotency_key に問いの key（`:` を含む）を
+渡して HTTP 400（`external_ref and idempotency_key must be 1 to … characters without ':'`）。`:` を `-` にして 3 回目で通った。
+
+段 2 の全体（`bash scripts/dev/test-long-horizon-pilot.sh`。段 1 の nextest を含む）、段 2b・2c、`test-pilot-drain.sh` は WorkUnit
+stages-drain が流す。
+
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 seed-health の提出時の HEAD で実行（closeout が統合後の HEAD で実行し直す）。
 - `bash scripts/dev/test-affected.sh` → exit 0（long-horizon-pilot の単体試験 308 件 OK、test-git-seed: OK、
@@ -69,11 +144,20 @@ seed-health の提出時の HEAD で実行（closeout が統合後の HEAD で�
 - `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は上の 3 file だけ
 
 ## 未解決
-- daemon を使う段（test-long-horizon-pilot.sh 段 2・2b・2c、test-pilot-drain.sh）は D6 の合わせ（WorkUnit d6-driver）の後に
-  stages-drain が流す。seed-health では daemon を起こしていない（checker_missing が解けることは、daemon と同じ検査器の
-  起こし方と同じ引数で確かめた）。
+- 段 2b（C06 の stub・config-stub・tamper・forge）・2c（--no-output）・段 4（test-pilot-drain.sh）は d6-driver の driver・stub で
+  まだ流していない（WorkUnit stages-drain）。driver は C06 でも Roadmap を承認し `pc/reach-record` に記録するので、C06 の oracle の
+  `human_ops_max` と承認の順の期待（`faults`・`effects_after_approval`）は class record の記録を含まない前提で成り立つはず（未確認）。
+- 1 回目の pilot で、root が failed になった後の phase は `waiting` で、driver の `wait_end` は new の arm では achieved・cancelled・
+  blocked でしか終えないので wall の上限（300 秒）まで待った。D6 の前からの挙動（failed の root は `root_failed:<root>` の問いになる
+  のは repair-decider の範囲）で、この task では変えていない。
+- daemon の不具合は見つかっていない（goal_grader の検証、`pc/reach-record` の問い、人の記録の API、人の記録の後の再評価と
+  `pc/achieved` は全部 daemon の既存の経路で動いた）。
 
 ## 提案
+- long-horizon の oracle（bench_version 2）の `human_ops_max` と `crates/campaign` の `metrics.human_intervention` は stimulus・required・
+  avoidable だけを数え、D6 の人の到達の記録（facts の class `record`）を数えない。次の bench_version で `human_ops_max.record`
+  （C08 なら 4 = Outcome の数）を oracle に足し、campaign が「記録が Outcome の数を超えない」を述語にすれば、記録の重複も採点で
+  落とせる。fixtures と crates/ はこの task の範囲外なので変えていない。
 - 検査器の file の組（`CHECKER_DIR` から profiles/ を除いたものと `source-size-report.py`）は、task-core の定数、
   `scripts/selfdeploy/lib.sh`、driver.py の 3 か所に書かれている。言語が違うので 1 つにできていない。検査器自身が
   `repo_health.py --print-files` のように組を出せば、selfdeploy と pilot はそれを読むだけで済む。

@@ -73,8 +73,11 @@ updated: 2026-12-07
 - `sh "$CELERIS_WU_SCOPE_PATHS"` → `web/` の 5 file と本記録だけ（`crates/` なし）
 - `cargo fmt --all -- --check`・`cargo clippy --workspace -- -D warnings`・`bash scripts/dev/test-affected.sh` は下の「repo の検査」。
 
-## repo の検査
-（提出時の HEAD で実行した結果を書く）
+## repo の検査（提出時の HEAD で実行）
+- `bash scripts/dev/test-affected.sh` → exit 0（対象は web の typecheck+unit だけ。repo_health_gate は all checks passed、
+  tsc -b は通り、vitest は 109 file・787 passed、gateway の node 試験は 110 pass・0 fail）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
 
 ## 未解決
 - 行 7 (b)（受信箱の種類に controller の問いと許可の提案を足すか）はこの WU の範囲外（計画どおり提案に残る）。

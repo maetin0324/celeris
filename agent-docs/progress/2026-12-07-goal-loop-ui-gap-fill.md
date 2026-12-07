@@ -67,6 +67,7 @@ WorkUnit ごとの記録は同名 dir の `roadmap-panel.md`・`wait-resume-api.
 - `goal-loop gap-fill goal-path-spec: 記録に repo の検査の結果を書く`
 - `integrate wu/goal-path-spec (phase e2e)`
 - `goal-loop gap-fill closeout: 親の表の確かめた試験と欠け・対応を更新し、gap-fill の記録を書く`（この WU）
+- `goal-loop gap-fill closeout: check の spawn の失敗の原因の候補を記録に書き、提出時の HEAD で再検査する`（この WU の run 2）
 
 計画 v2 は v1 に、WU controller-panel の範囲へ `web/e2e/parity/projects.spec.ts` を足し、その spec と `parity/project-controller` を WU の
 check で走らせることを加えた（`controller-panel.md` の「範囲の検査の不合格と replan」）。
@@ -100,6 +101,13 @@ check で走らせることを加えた（`controller-panel.md` の「範囲の�
 - 親の表の「人の操作と反映先」の節は、この WU の objective に従って変えていない。そのため節の中の「到達の記録 `POST …/roadmap/outcomes/{oid}/status`
   は画面が無い」「Outcome の到達を記録する（画面無し）」の文が、G4 の後も残っている。親 task 01M985CY4Z8ZDXJVP7RJZXHNBE の取りまとめで直す必要がある。
 - controller panel の `ControllerSummary.waiting` は手書きの型のまま（`ProjectControllerView` が api-v1.schema.json に無い。`wait-resume-api.md` の提案）。
+- WU closeout の run 1 の後、celeris の check（`corepack pnpm@12.6.0 -C web install … && … playwright test e2e/work/goal-path.spec.ts`）が
+  exit を返さず `exec failed: io error: No such file or directory (os error 2)` で落ちた。command は起動していない（spawn の失敗）。
+  同じ cwd で同じ command を手で流すと exit 0（1 passed）。原因の候補（未確定）: 判定 command の spawn は worker db guard
+  （`crates/task-worker/src/db_guard.rs` の `apply`）を通り、`plan` が DB の dir（`/local/celeris/data/db`）の子を `writable_children` で
+  列挙し、fork 後の `pre_exec` でそれぞれを bind する。daemon の `crates/celeris/src/knowledge_curation.rs` は同じ dir に
+  `celeris.knowledge-curation.json.tmp`（約 18 MB）を書いて rename する。2026-12-07 18:00Z 前後の観察では約 10 秒ごとに書き直していた。
+  列挙と bind の間に `.tmp` が消えると bind が ENOENT になり、spawn が失敗する。この WU の範囲では code を変えていない。
 
 ## 提案
 
@@ -107,3 +115,6 @@ check で走らせることを加えた（`controller-panel.md` の「範囲の�
   二重になる。G3・G5 で、案件の画面から再開の条件と案件で絞った受信箱へ辿れる。
 - `ControllerWaitReason`（と `ProjectControllerView`）を api-v1.schema.json に入れ、panel の手書きの型を生成物に置き換える（`wait-resume-api.md` の提案の再掲）。
 - Roadmap の提案の却下を Web の操作で辿る e2e を、human-ops-e2e か goal-path の段 (7) に足す。
+- 上の「未解決」の spawn の ENOENT を直す task を起こす。案: db guard の `pre_exec` の bind で、列挙の後に消えた子（ENOENT）を
+  飛ばす。または knowledge-curation の状態 file と `.tmp` を DB の dir の外に置く。db guard は高 risk の path class `sandbox`
+  （不変条件 `worker-db-read-only`）に入るので、どちらにするかは設計 review で決める。

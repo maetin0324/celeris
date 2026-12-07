@@ -54,7 +54,27 @@ goal-loop 親 01M9297Q5X48W0KRTP7Q02MFMS の子 real-llm-loop（01M985CY47M9DDTT
 - 統合の commit（celeris が作った）: `integrate wu/e2e (phase core)`・`integrate wu/stub-harness (phase pilot)`。
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main、WU の範囲は `$CELERIS_WU_BASE`）
-（検査の後に書く）
+Rust・web・script の試験と clippy・fmt は、この節を書く前の closeout の commit で実行した（提出時の HEAD との差分はこの進捗 file だけ）。
+文書の検査 3 つと範囲の検査は、この節を書いた後の HEAD で再実行した。task の受け入れ条件ごとに書く。
+
+- 条件 0（`goal_grader_reviewer_`）: `cargo nextest run -p task-dispatch -E 'test(goal_grader_reviewer_)'` → exit 0、8 tests run: 8 passed（2066 skipped）。
+- 条件 1（本物の tick の E2E）: `bash scripts/dev/goal-loop-impl/run-e2e.sh <artifacts>/e2e-raw 'goal_loop_impl_e2e_'` → exit 0、15 tests run: 15 passed、
+  7 traces checked、`e2e.jsonl` 15 行、`skip.log` なし（SKIP 0）。
+- 条件 2（repo の検査）:
+  - `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`。この WU の差分は文書だけ）→ exit 0、「試験対象の変更なし（docs のみ等）」、
+    `repo_health_gate: all checks passed`。
+  - `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`、task の branch 全体）→ exit 0、18 分 27 秒。
+    対象 crate 14 個（celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・e2e・llm-proxy・routing-eval・task-api・
+    task-core・task-dispatch・task-ops・task-worker）、nextest 9046 tests run: 9046 passed・36 skipped、script bundle の SKIP 0 件。
+    repo-health は verdict=pass（new 0・worsened 0・existing 742）。web の `tsc -b` と unit 108 files・777 tests passed、control-ts の typecheck と
+    167 tests passed、`test-ts-verify` 20 passed・0 failed。
+  - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- 条件 3（文書の link・ADR 番号・進捗の索引）: `sh scripts/dev/check-doc-links.sh` → `check-doc-links: ok`、`sh scripts/dev/check-adr-numbers.sh` →
+  `check-adr-numbers: ok (493 files)`、`sh scripts/dev/progress-index.sh --check` → `progress-index --check: ok`（3 つとも exit 0）。
+- この unit の check:
+  - `test -f agent-docs/progress/2026-12-07-goal-loop-real-llm/grader-run.md && grep -q '01M9882EG63ENY6CNJKJ80D6CX' agent-docs/adr/2026-12-06-goal-loop-controller-holder.md` → exit 0。
+  - `git diff --quiet $(git merge-base HEAD main) -- scripts/dev/goal-loop-eval/ tests/fixtures/long-horizon/` → exit 0（差分 0）。
+  - 範囲 `sh "$CELERIS_WU_SCOPE_PATHS"` → ADR 2026-12-06-goal-loop-controller-holder とこの進捗の 2 file だけ（範囲外 0）。
 
 ## 未解決
 - 実 LLM の reviewer が形どおりの束と判定を書けるかは未確認（stub でしか通していない）。書けなければ goal_grader が `rejected` にし、到達に数えない。
@@ -67,6 +87,8 @@ goal-loop 親 01M9297Q5X48W0KRTP7Q02MFMS の子 real-llm-loop（01M985CY47M9DDTT
 - D1 では review ごとに判定の sha256 が変わる（`bundle_id` に reviewer run id が入る）。controller の key `grader_not_reached:<o>:<sha16>` は、新しい reviewer run が
   同じ内容の判定を書き直すたびに新しくなり、人に聞き直す（記録 e2e の『未解決』）。done の root の再 review は reopen の後だけなので今の経路では起きにくい。
 - `fail_by_review`（E2E の補助）は reviewer の判定を後から不合格に書き換える形のまま（goal_grader を付けない review なので D1 の撤去の対象外）。
+- 試験の build で `goal_loop_impl_e2e.rs` の `time::format_description::parse` が deprecated の warning を出す。main にも同じ行があり、この task の変更ではない。
+  `cargo clippy --workspace`（試験を build しない）は通る。直すなら別の task。
 
 ## 提案
 - controller の grader の key を、判定の file の sha256 でなく、結び付けの欄（`bundle_id`・`bundle_sha256`・`grader.run_id`）を除いた判定の内容

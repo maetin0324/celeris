@@ -51,6 +51,7 @@ goal-loop 親 01M9297Q5X48W0KRTP7Q02MFMS の子 real-llm-loop（01M985CY47M9DDTT
   - `grader-run closeout: controller-holder ADR に『未解決』の 1 行目の解消の付記、進捗 grader-run.md` — ADR 2026-12-06-goal-loop-controller-holder の末尾に
     付記（2026-12-07、task 01M9882EG63ENY6CNJKJ80D6CX）を足した。『未解決』の 1 行目（本物の root で grader の判定を作る主体が無い）を ADR real-llm-loop D1 で
     解消したと書いた。『未解決』の本文の行は消していない。
+  - `grader-run closeout: 進捗に提出時の HEAD の検査の結果を書く` — この file の「証拠」の節。
 - 統合の commit（celeris が作った）: `integrate wu/e2e (phase core)`・`integrate wu/stub-harness (phase pilot)`。
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main、WU の範囲は `$CELERIS_WU_BASE`）

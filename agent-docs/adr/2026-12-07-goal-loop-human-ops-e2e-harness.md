@@ -106,16 +106,16 @@ E2E で確かめることを求める。
 ## 5. 未解決: repo health の行数の数え方（2026-12-07）
 
 - `scripts/dev/source-size-report.py` の `analyze_rust_file` は `#[cfg(test)]` の付いた struct の field・struct literal の欄・式を、次に
-  同じ字下げの `}` が来る行まで試験として隠す。WU base（a619c807）の `dispatcher.rs` では `test_hooks` の field（1005 行）から
+  同じ字下げの `}` が来る行まで試験として隠す。WU baseの `dispatcher.rs` では `test_hooks` の field（1005 行）から
   `impl Dispatcher` の最初の関数（`new`）の終わりまでが隠れ、`impl Dispatcher {` の行も隠れるので、その block の method 46 個が
   `Dispatcher` の method に数えられていなかった。`clock.rs`（`now_utc` の `if let`）と `cos_chat/launch.rs`（`ChatClock` の block）も同じ。
 - `cfg(any(test, …))` は試験の印と見ない（`CFG_TEST_RE`）。D1 の属性の置き換えだけで、隠れていた既存の行が数えられる。
   base の `dispatcher.rs` に属性の置き換えだけを当てると、本体の行 1947 → 2077、module の論理行 1287 → 1373、method 0 → 46。
 - D1 の `setup.rs` への移動で `source-size`（`dispatcher.rs` の production_size）と `size.responsibility-growth` の file の行は消えた
   （`dispatcher.rs` の本体の行 1937）。残る fail 級は 2 件で、どちらも隠れていた既存の行が数えられた分（D2 の口は `tests/` の下で数えない）:
-  - `size.responsibility-growth:49dda14ab6e05ab2`（`Dispatcher` の method 373 → 419）: +46 は全て base の `dispatcher.rs` の
+  - `size.responsibility-growth` の `type_methods`（`Dispatcher` の method 373 → 419）: +46 は全て base の `dispatcher.rs` の
     `impl Dispatcher` の既存の method（移動後は `dispatcher.rs` 37 個・`setup.rs` 9 個）。
-  - `size.responsibility-growth:5ac03d663ce8b3be`（module `task-dispatch/src/dispatcher` の論理行 32138 → 32242）: +104 の内訳は
+  - `size.responsibility-growth` の `module_lines`（module `task-dispatch/src/dispatcher` の論理行 32138 → 32242）: +104 の内訳は
     `dispatcher.rs` の隠れていた行 86、`clock.rs` 4、`cos_chat/launch.rs` 9、新しい宣言 5（`setup.rs` の `impl` の 2 行、`mod test_hooks`
     の属性 2 行、`pub use … as test_clock` の属性 1 行）。
 - 移すだけでは消えない（size.responsibility-growth の鍵は module と型で、同じ module の file に分けても合計は変わらない）。

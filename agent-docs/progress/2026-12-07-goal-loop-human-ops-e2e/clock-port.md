@@ -13,8 +13,8 @@ updated: 2026-12-07
   `Dispatcher::new` と setter 8 個を `dispatcher/setup.rs` へ移した（中身は不変）。E2E の口を `impl Dispatcher` の method から
   自由関数 `task_dispatch::dispatcher::test_clock::{set_wall_clock, tick_project_controller, set_stagnation_checked_at}` に替えた。
   `scripts/dev/repo-health/` と ADR 2026-11-11 は変えていない。
-- repo health の fail 級は 4 件 → 2 件。`source-size:bbf931d224b0274c` と file の行の指摘は消えた。残る 2 件
-  （`size.responsibility-growth:49dda14ab6e05ab2`・`size.responsibility-growth:5ac03d663ce8b3be`）は、base の検査器が `#[cfg(test)]`
+- repo health の fail 級は 4 件 → 2 件。`source-size` と file の行の指摘は消えた。残る 2 件
+  （`size.responsibility-growth` の `Dispatcher` の method の数と、dispatcher の module の論理行）は、base の検査器が `#[cfg(test)]`
   の後ろに隠していた既存の行が数えられた分で、移すだけでは消えない。CoS の指示 4 のとおり、同じ修復を繰り返さず決定
   `clock-port-health-growth` を出して止めた。
 
@@ -53,9 +53,9 @@ updated: 2026-12-07
 - 同じ filter に `--features test-clock` → 270 passed / 0 failed。
 - 計画の範囲の check（`CELERIS_WU_SCOPE_PATHS` の path を許可の正規表現に当てる）→ exit 0。
 - `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 1。fail_grade 2（new 0・worsened 2・existing 740）:
-  - `size.responsibility-growth:49dda14ab6e05ab2`（`crates/task-dispatch/src/dispatcher.rs:1070`、`impl Dispatcher`）: `Dispatcher` の
+  - `size.responsibility-growth` の `type_methods`（`crates/task-dispatch/src/dispatcher.rs:1070`、`impl Dispatcher`）: `Dispatcher` の
     method 373 → 419。
-  - `size.responsibility-growth:5ac03d663ce8b3be`（module `crates/task-dispatch/src/dispatcher`）: 論理行 32138 → 32242。
+  - `size.responsibility-growth` の `module_lines`（module `crates/task-dispatch/src/dispatcher`）: 論理行 32138 → 32242。
   - `source-size` は pass（findings 0）。
 
 ## 残る 2 件の内訳（`rules/size_growth.py` の `_rust` を file ごとに当てて測った）

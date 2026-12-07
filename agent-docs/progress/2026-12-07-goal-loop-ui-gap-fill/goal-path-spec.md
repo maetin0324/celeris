@@ -73,7 +73,10 @@ updated: 2026-12-07
 - repo の検査は下の「repo の検査」。
 
 ## repo の検査（提出時の HEAD で実行）
-- 下に結果を書く（`bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check`）。
+- `bash scripts/dev/test-affected.sh` → exit 0（対象は `--list` で「web: typecheck+unit」だけ。repo_health_gate は all checks passed、
+  vitest は 109 file・787 passed、gateway の node 試験は 110 pass・0 fail）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
 
 ## 未解決事項
 - 無し。親の表の『確かめた試験』『欠け・対応』の更新は WU closeout が行う（この WU では親の表を変えない）。

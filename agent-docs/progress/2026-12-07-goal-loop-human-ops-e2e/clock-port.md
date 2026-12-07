@@ -17,6 +17,10 @@ updated: 2026-12-07
   （`size.responsibility-growth` の `Dispatcher` の method の数と、dispatcher の module の論理行）は、base の検査器が `#[cfg(test)]`
   の後ろに隠していた既存の行が数えられた分で、移すだけでは消えない。CoS の指示 4 のとおり、同じ修復を繰り返さず決定
   `clock-port-health-growth` を出して止めた。
+- 4 回目の run: 人は決定 `clock-port-health-growth` で fix-checker（検査器の数え方を直す task を先に起こす）を選んだ。
+  検査器を直す follow-up task を起票し（draft。policy の変更で人が差分を承認する）、直した数え方を repo の外の一時 copy で
+  この WorkUnit に当てて測った。method の数の指摘は消えるが、module の論理行の指摘は残る（下の節）。そのため決定
+  `clock-port-module-lines` を出して止めた。コードは 3 回目の run から変えていない。
 
 ## 実装前 brief
 1. 根本原因: 本物の tick を仮想時刻で回す口（`TestHooks.now`・`tick_project_controller`・停滞の判定の時期）が task-dispatch の
@@ -68,13 +72,36 @@ updated: 2026-12-07
 - size.responsibility-growth の鍵は module と型なので、同じ module の file に移しても合計は変わらない。`setup.rs` を dispatcher の
   module の外へ出すと private の field を `pub(crate)` にする必要があり、「移すだけ」ではなくなる。
 
+## 検査器の数え方を直したときの結果（4 回目の run。提出時の HEAD に当てた）
+- 原因: `source-size-report.py` の `analyze_rust_file` と `repo-health/health/source_size.py` の `rust_test_mask` は、
+  `#[cfg(test)]` の次の行が `,` で終わる 1 行の item（struct の field・struct literal の欄）でも block と見て、後ろの別の block の
+  `}` まで試験の範囲にする。
+- 試した直し方: その分岐で `;` に加えて `,` で終わる行は 1 行だけを隠す。検査器を `$TMPDIR` に写して直し、
+  `python3 <copy>/repo_health.py --repo . --base "$CELERIS_WU_BASE" --head worktree --policy-version 1` で測った
+  （copy には `check-architecture-map.py` が無いので arch-map の rule は unsupported。下の 2 件の数には関わらない）:
+  - `size.responsibility-growth` の `Dispatcher` の method の数: 373 → 419（worsened）が 430 → 430（existing）になる。
+  - `size.responsibility-growth` の dispatcher の module の論理行: 32226 → 32248（+22、worsened のまま）。内訳は `clock.rs` +4、
+    `cos_chat/launch.rs` +9、`dispatcher.rs` と `setup.rs` で +9。feature `test-clock` の cfg が付いた行は試験の行と数えられない。
+  - さらに `CFG_TEST_RE` が `cfg(any(test, …))` も試験と見ると +3（`setup.rs` の `impl Dispatcher {` と `}`、`pub use … as test_clock`
+    の `#[cfg]`）。それでも worsened のまま。
+- 材料: run の成果物 dir の `checker-probe/`（`field-fix.diff`・`any-test-extra.diff`・`measurements.json`）。
+- check の基点: WU の health の check は WU の base の commit の検査器を使う（`task_core::required_checks::health::applicability`
+  は base の検査器を release に同梱の物より優先する）。retry は同じ base を使う。検査器の修正が main に入っても、task の branch に
+  main を取り込み、この WorkUnit を新しい base で起こし直すまで、check は古い数え方のまま。
+
 ## 未解決
-- 上の 2 件（決定 `clock-port-health-growth` で人に聞いた）。
+- dispatcher の module の論理行の指摘（決定 `clock-port-module-lines` で人に聞いた）。検査器を直す follow-up task は draft で起票した。
 - `cargo clippy -p task-dispatch --all-targets -- -D warnings` は既存の試験 file の lint（`dispatcher/tests/goal_loop_impl_e2e.rs` の
   deprecated の `time::format_description::parse` など）で落ちる。この WorkUnit はその file を変えていない。repo の gate は通る。
 
 ## 提案
-- 決定 `clock-port-health-growth` の選択肢:
+- 決定 `clock-port-module-lines` の選択肢（推奨は 1）:
+  1. 検査器を直す task の同じ policy の差分に、module の論理行の指摘への理由・期限つきの例外（`profiles/celeris.toml`）を足す。
+     増えた行は feature `test-clock` の build にだけ入り、本番の build に入らない。clock-port のコードは変えない。
+  2. 検査器を直す task に「profile に挙げた試験専用の feature の `cfg(any(test, feature = …))` は試験と数える」規則を足し、
+     残る +3 は clock-port で消す（split を戻す・`mod test_hooks` を pub にする。split を戻した後に source-size が通るかは未確認）。
+  3. 方式 B へ replan（E2E を task-dispatch の `cfg(test)` の中に置く）。
+- （済）決定 `clock-port-health-growth` の選択肢:
   1. 検査器を先に直す task を起こす（policy の変更で人の承認が要る）: `source-size-report.py` で `cfg(any(test, …))` も試験の印と見る、
      または field・struct literal の欄・式に付いた cfg はその欄の終わりまでだけを隠す。base の値が正しく数えられ、この 2 件は existing になる見込み
      （未確認）。その後この WorkUnit の check を流し直す。

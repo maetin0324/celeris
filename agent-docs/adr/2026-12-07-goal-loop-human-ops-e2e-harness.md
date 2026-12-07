@@ -27,7 +27,7 @@ E2E で確かめることを求める。
 ## 2. 選択肢
 
 - A（採用）: task-dispatch に cargo feature `test-clock` を置く。既存の `TestHooks.now` を同じ field のまま feature でも有効にし、feature の
-  下だけに薄い `pub` の method を置く。feature は crates/celeris の `[dev-dependencies]` だけが有効にする。ADR-0125 が統合試験のフックに
+  下だけに薄い `pub` の自由関数を置く。feature は crates/celeris の `[dev-dependencies]` だけが有効にする。ADR-0125 が統合試験のフックに
   決めた方式（task-worker の `attack-test-hooks`、celeris-credentiald の `same-uid-harness`）と同じ。
 - B: E2E を task-dispatch の `cfg(test)` の中に置き、task-dispatch の dev-dependency に task-api を足す。不採用。task-dispatch の全ての
   単体試験の build に axum と API の全体が入り、`support::script_compare`（crates/celeris/tests）と同じ bundle の起動を task-dispatch 側にも
@@ -54,14 +54,22 @@ E2E で確かめることを求める。
   2 つを 1 つの関数にまとめると `Dispatcher` の method か dispatcher の module の行が増え、size.responsibility-growth が worsened に
   なるので、ここではまとめない。差し替えが無い（`now` が `None`）ときは `OffsetDateTime::now_utc` を返す。lock の poison は中の値を
   そのまま使う（`now_utc` の `expect` をやめた。feature の build は試験以外の code として compile されるため）。
+- `Dispatcher::new` と、daemon が起動時・設定の再読み込みで呼ぶ setter 8 個（`set_knowledge_probe`・`set_routing_context_registry`・
+  `detect_container_runtime`・`set_accepting_new_work`・`set_variant_observation`・`set_orphan_takeover`・`set_eligible_tasks`・
+  `apply_dispatch_config`）を `dispatcher.rs` から同じ module の `dispatcher/setup.rs` へ移す（中身は変えない）。上の属性の置き換えで
+  `dispatcher.rs` の本体の行が source-size の閾値 2000 を超えるため（§5。CoS の指示 2026-12-07）。
 
-### D2. 出す口（feature `test-clock` の下だけ。`dispatcher/tests/hooks.rs` の末尾の `#[cfg(feature = "test-clock")] impl Dispatcher`）
+### D2. 出す口（feature `test-clock` の下だけ。`task_dispatch::dispatcher::test_clock` の自由関数）
+
+- 置き場は `dispatcher/tests/hooks.rs` の末尾の `#[cfg(feature = "test-clock")] pub mod e2e`。`dispatcher.rs` が
+  `#[cfg(feature = "test-clock")] pub use test_hooks::e2e as test_clock;` で再公開する。`Dispatcher` の method にしない
+  （`impl Dispatcher` の method と行を増やさない。CoS の指示 2026-12-07）。
 
 | 口 | 中身 | 使う試験 |
 |---|---|---|
-| `Dispatcher::set_wall_clock_for_test(&mut self, clock: Arc<Mutex<OffsetDateTime>>)` | `test_hooks.now = Some(clock)` | crates/celeris/tests の人の操作の E2E（`goal_loop_human_ops_e2e_`） |
-| `Dispatcher::tick_project_controller_for_test(&mut self)` | `tick_project_controller()`（`tick_cron_jobs` が呼ぶ段と同じ関数） | 同上 |
-| `Dispatcher::set_stagnation_checked_at_for_test(&mut self, at: OffsetDateTime)` | `orchestration.set_stagnation_checked_at_for_test(at)`（`Pilot::start_daemon` と同じ使い方） | 同上 |
+| `test_clock::set_wall_clock(&mut Dispatcher, clock: Arc<Mutex<OffsetDateTime>>)` | `test_hooks.now = Some(clock)` | crates/celeris/tests の人の操作の E2E（`goal_loop_human_ops_e2e_`） |
+| `test_clock::tick_project_controller(&mut Dispatcher)` | `tick_project_controller()`（`tick_cron_jobs` が呼ぶ段と同じ関数） | 同上 |
+| `test_clock::set_stagnation_checked_at(&mut Dispatcher, at: OffsetDateTime)` | `orchestration.set_stagnation_checked_at_for_test(at)`（`Pilot::start_daemon` と同じ使い方） | 同上 |
 
 - `Orchestration::set_stagnation_checked_at_for_test` を `#[cfg(any(test, feature = "test-clock"))]` にする（中身は変えない）。
 - 次は出さない。crate の外の E2E は `Dispatcher::new`・`set_cos_chat_launch`・`set_project_controller`・`TsProjectDecider::with_fixed_script`・
@@ -76,12 +84,12 @@ E2E で確かめることを求める。
   （`--all-targets` 無し）には入らない。
 - feature 無しの build では、`clock.rs` の壁時計は `OffsetDateTime::now_utc` を直接返し、単調時計は `Instant::now` を返す（前と同じ）。
   `Dispatcher` の型にも分岐にも試験用の物は残らない。
-- `cargo test` が crates/celeris の試験のために build する `celeris` の binary は feature 付きになるが、daemon の code は `set_wall_clock_for_test`
+- `cargo test` が crates/celeris の試験のために build する `celeris` の binary は feature 付きになるが、daemon の code は `test_clock::set_wall_clock`
   を呼ばないので `now` は `None` のままで、実時計を使う。この binary は target dir の試験用の出力で、release の成果物ではない。
 
 ### D4. 撤去の条件と責任者
 
-- 次のどれかが起きたら、feature `test-clock`、`dispatcher/tests/hooks.rs` の D2 の `impl Dispatcher`、`TestHooks`・`now_utc`・
+- 次のどれかが起きたら、feature `test-clock`、`dispatcher/tests/hooks.rs` の D2 の `pub mod e2e` と `dispatcher.rs` の `pub use … as test_clock`、`TestHooks`・`now_utc`・
   `ChatClock`・`set_stagnation_checked_at_for_test` の `any(test, feature = "test-clock")` を消して `#[cfg(test)]` に戻し、`hooks` を
   `tests/mod.rs` の `pub(super) mod hooks` に戻す。
   1. crates/celeris/tests の `goal_loop_human_ops_e2e_` の試験が全て消える、または task-dispatch の中へ移る。
@@ -97,11 +105,19 @@ E2E で確かめることを求める。
 
 ## 5. 未解決: repo health の行数の数え方（2026-12-07）
 
-- `scripts/dev/source-size-report.py` の `analyze_rust_file` は `#[cfg(test)]` の付いた struct の field・struct literal の欄を、次に
-  同じ字下げの `}` が来る行まで試験として隠す。WU base の `dispatcher.rs` では `test_hooks` の field（1005 行）から `impl Dispatcher` の
-  最初の関数の終わりまで、初期化の欄（1096 行）から次の `}` まで、計 130 行の本体の行と 46 個の method が数えられていなかった。
-- `cfg(any(test, …))` は試験の印と見ない（`CFG_TEST_RE`）。D1 のとおり 2 行の属性を替えるだけで隠れていた行が数えられ、
-  `dispatcher.rs` の file の本体の行は 1947 → 2077（閾値 2000）、`Dispatcher` の method は 373 → 419 になる。repo health の
-  `size.responsibility-growth`（new 1・worsened 2）と `source-size` が落ちる。
-- 直し方（検査器の変更は policy の変更で、この WorkUnit の範囲の外）は進捗
-  `agent-docs/progress/2026-12-07-goal-loop-human-ops-e2e/clock-port.md` の「提案」に書いた。
+- `scripts/dev/source-size-report.py` の `analyze_rust_file` は `#[cfg(test)]` の付いた struct の field・struct literal の欄・式を、次に
+  同じ字下げの `}` が来る行まで試験として隠す。WU base（a619c807）の `dispatcher.rs` では `test_hooks` の field（1005 行）から
+  `impl Dispatcher` の最初の関数（`new`）の終わりまでが隠れ、`impl Dispatcher {` の行も隠れるので、その block の method 46 個が
+  `Dispatcher` の method に数えられていなかった。`clock.rs`（`now_utc` の `if let`）と `cos_chat/launch.rs`（`ChatClock` の block）も同じ。
+- `cfg(any(test, …))` は試験の印と見ない（`CFG_TEST_RE`）。D1 の属性の置き換えだけで、隠れていた既存の行が数えられる。
+  base の `dispatcher.rs` に属性の置き換えだけを当てると、本体の行 1947 → 2077、module の論理行 1287 → 1373、method 0 → 46。
+- D1 の `setup.rs` への移動で `source-size`（`dispatcher.rs` の production_size）と `size.responsibility-growth` の file の行は消えた
+  （`dispatcher.rs` の本体の行 1937）。残る fail 級は 2 件で、どちらも隠れていた既存の行が数えられた分（D2 の口は `tests/` の下で数えない）:
+  - `size.responsibility-growth:49dda14ab6e05ab2`（`Dispatcher` の method 373 → 419）: +46 は全て base の `dispatcher.rs` の
+    `impl Dispatcher` の既存の method（移動後は `dispatcher.rs` 37 個・`setup.rs` 9 個）。
+  - `size.responsibility-growth:5ac03d663ce8b3be`（module `task-dispatch/src/dispatcher` の論理行 32138 → 32242）: +104 の内訳は
+    `dispatcher.rs` の隠れていた行 86、`clock.rs` 4、`cos_chat/launch.rs` 9、新しい宣言 5（`setup.rs` の `impl` の 2 行、`mod test_hooks`
+    の属性 2 行、`pub use … as test_clock` の属性 1 行）。
+- 移すだけでは消えない（size.responsibility-growth の鍵は module と型で、同じ module の file に分けても合計は変わらない）。
+  直し方は検査器か policy の変更（この WorkUnit の範囲の外）か、計画の変更で、人の決定に回した（進捗
+  `agent-docs/progress/2026-12-07-goal-loop-human-ops-e2e/clock-port.md` の「提案」）。

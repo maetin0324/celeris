@@ -165,7 +165,7 @@ function PlanDag({ detail }: { detail: ProjectDetail }) {
   );
 }
 
-function WorkTree({ detail }: { detail: ProjectDetail }) {
+export function WorkTree({ detail }: { detail: ProjectDetail }) {
   const inbox = useQuery(inboxItemsQuery({ project: detail.project.id }));
   const pending = inbox.data ? pendingByTask(inbox.data.items) : new Map<string, number>();
   const groups = milestoneGroups(detail);
@@ -255,6 +255,7 @@ function WorkTree({ detail }: { detail: ProjectDetail }) {
                           <Link
                             className="inline-flex min-h-11 min-w-11 items-center font-medium text-primary underline"
                             to="/inbox"
+                            search={{ project: detail.project.id }}
                             data-testid="tree-task-pending"
                           >
                             判断待ち {waiting} 件

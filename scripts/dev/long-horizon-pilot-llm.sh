@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
 # ADR 2026-11-04-project-controller A9・long-horizon-bench D9: 非本番の長時間 pilot を実 daemon で流す（1 本の script）。
 #
-#   bash scripts/dev/long-horizon-pilot-llm.sh --harness stub   --out <dir> [--cases C08] [--arms new,old.passive]
-#   bash scripts/dev/long-horizon-pilot-llm.sh --harness config-stub --out <dir> [--cases C06] [--arms new]
-#   bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <人の承認の json> \
-#       --llm-config <toml> --cos-route '<toml の配列>' [--out <dir>] [--cases C04,C06,C08,C09,C10] [--max-wall-secs N]
+#   bash scripts/dev/long-horizon-pilot-llm.sh --harness stub   --out <dir> [--cases C08] [--arms new,old.passive] [--seeds 1]
+#   bash scripts/dev/long-horizon-pilot-llm.sh --harness config-stub --out <dir> [--cases C06] [--arms new] [--seeds 1]
+#   bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <人の承認の json> --llm-config <toml> \
+#       --cos-route '<toml の配列>' [--out <dir>] [--cases C11,C06,C10] [--seeds 1,2] [--max-wall-secs N] [--total-wall-secs N]
+#
+# 試行の順は seed → case → arm（--seeds の既定は 1。seed は driver の --seed に渡り、試行の id と arm-map の seed になる）。
+# 試行の計画・上限・止める条件は long-horizon-pilot/pilot_budget.py が決め、ledger `<out>/pilot-budget.json` に書く
+# （ADR 2026-12-07-goal-loop-real-llm-loop D2・D3 と付記。この script は判定せず呼ぶだけ）:
+# - --harness config: 試行の daemon の max_usd_per_day = min(case.json の budget.usd_per_trial, 承認の max_usd − それまでの
+#   試行の実測の和)、試行の壁時計 = min(budget.wall_secs_per_trial, --max-wall-secs)。case.json に欄が無ければ exit 2。
+#   --total-wall-secs は承認の max_wall_secs 以下の総量（超えれば exit 2、既定は承認の値）で、試行は最初の試行の開始から
+#   総量 − 3600 秒まで起こす。試行の前と後に止める判定（usd_missing・usd_cap・wall_cap・approval_expired・approval_invalid）
+#   に当たれば残りの試行を起こさず、終わった試行の raw を採点して ledger の stopped_by に理由を書き exit 3。
+# - stub・config-stub は USD の上限を使わない。--total-wall-secs は全試行が分け合う共有の期限だけ（開始の締切なし）。
 #
 # 試行ごとに一時 home（$TMPDIR か --state-root の下）に daemon（一時 DB・loopback の port）を起こし、使い捨ての
 # `pilot:<case>-<seed>` 案件を作って、`new`（controller enabled）か `old.passive`（mode off、人の発言 1 回で従来の
@@ -27,25 +37,26 @@
 #   approved_by human:<名前>・expires_at・scope の cases/arms/environment・limits の max_usd/max_wall_secs）が要り、
 #   pilot_gate.py check-approval が期限切れ・範囲外・不備を断る（ADR 2026-11-06-phase5-n1-pilot-measurement-contract）。
 #   Celeris の worker の run の中（CELERIS_RUN_ID がある）では起こさない（ADR 2026-10-07 worker-no-subagents）。
-#   daemon の予算（max_usd_per_day）は承認の max_usd、--max-wall-secs の既定は承認の max_wall_secs。
 #   24〜72h の実稼働はこの script の範囲外（人の別途の承認）。
 # - 採点の後に pilot_gate.py judge が測定の契約（usage・cache・USD の欠測、CoS の run、追記専用、拒否・漏洩・二重作用、
 #   上限）を判定し、`<out>/grade/pilot-gate.json` と pc_rollout.py 用の `<out>/grade/pilot-facts.json` を書く。
 #   欠測は合格にしない（verdict unknown）。stub・config-stub の G7 は pending。
 # - 本番の DB・daemon・config・release に触れない（--state-root が本番の dir なら driver が断る）。
-# exit: 0 = 全試行が終わり採点できた（--harness config は gate も pass）、1 = 失敗、2 = 使い方の誤り・承認が無い、
-#       3 = --harness config で gate が pass でない（欠測・上限超え・拒否など。pilot-gate.json を読む）。
+# exit: 0 = 全試行が終わり採点できた（--harness config は gate も pass）、1 = 失敗、2 = 使い方の誤り・承認が無い・
+#       case.json に上限が無い、3 = 止める条件で止めた（pilot-budget.json の stopped_by）か、--harness config で gate が
+#       pass でない（欠測・上限超え・拒否など。pilot-gate.json を読む）。
 set -euo pipefail
 
 usage() { sed -n '3,6p' "$0" >&2; exit 2; }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-harness="" out="" cases="C08" arms="new,old.passive" llm_config="" cos_route="[]" state_root="" max_wall="" approval="" total_wall="" expires_at=""
+harness="" out="" cases="C08" arms="new,old.passive" seeds="1" llm_config="" cos_route="[]" state_root="" max_wall="" approval="" total_wall=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --harness) harness="$2"; shift 2 ;;
         --out) out="$2"; shift 2 ;;
         --cases) cases="$2"; shift 2 ;;
         --arms) arms="$2"; shift 2 ;;
+        --seeds) seeds="$2"; shift 2 ;;
         --llm-config) llm_config="$2"; shift 2 ;;
         --cos-route) cos_route="$2"; shift 2 ;;
         --state-root) state_root="$2"; shift 2 ;;
@@ -74,18 +85,9 @@ case "$harness" in
             exit 2
         fi
         approval="$(cd "$(dirname "$approval")" && pwd)/$(basename "$approval")"
-        check="$(python3 -I "$root/scripts/dev/long-horizon-pilot/pilot_gate.py" check-approval --approval "$approval" \
-            --cases "$cases" --arms "$arms" ${max_wall:+--max-wall-secs "$max_wall"})" || {
-            echo "long-horizon-pilot-llm: the approval does not allow this pilot: $check" >&2; exit 2; }
         [ -f "$llm_config" ] || { echo "long-horizon-pilot-llm: --llm-config <toml> is required" >&2; exit 2; }
         [ "$cos_route" != "[]" ] || { echo "long-horizon-pilot-llm: --cos-route must not be empty for --harness config" >&2; exit 2; }
         out="${out:-$llm_dir}"
-        max_wall="${max_wall:-$(printf %s "$check" | python3 -I -c 'import json,sys; print(int(json.load(sys.stdin)["max_wall_secs"]))')}"
-        # 承認の max_wall_secs は承認全体の総量（試行ごとにリセットしない。judge の wall_cap は全試行の wall の和と比べる）。
-        total_wall="$(printf %s "$check" | python3 -I -c 'import json,sys; print(int(json.load(sys.stdin)["max_wall_secs"]))')"
-        expires_at="$(printf %s "$check" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["expires_at"])')"
-        max_usd="$(printf %s "$check" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["max_usd"])')"
-        echo "long-horizon-pilot-llm: approval $(printf %s "$check" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["approval_id"])') max_usd=$max_usd max_wall_secs=$max_wall" >&2
         ;;
     *) usage ;;
 esac
@@ -98,6 +100,12 @@ case "$out" in "$v1_dir"*) fail "raw must not be written under the v1 raw ($v1_d
 if [ "$harness" != config ]; then
     case "$out" in "$llm_dir"*) fail "stub raw must not be written to $llm_dir" ;; esac
 fi
+# 試行の計画と上限（承認の検査・--total-wall-secs・case.json の上限の欠け は exit 2）。build の前に確かめる。
+budget="$root/scripts/dev/long-horizon-pilot/pilot_budget.py"
+ledger="$out/pilot-budget.json"
+python3 -I "$budget" init --ledger "$ledger" --fixtures "$root/tests/fixtures/long-horizon" --harness "$harness" \
+    --cases "$cases" --arms "$arms" --seeds "$seeds" ${approval:+--approval "$approval"} \
+    ${max_wall:+--max-wall-secs "$max_wall"} ${total_wall:+--total-wall-secs "$total_wall"} || exit $?
 unset CELERIS_RUN_DB CELERIS_DB CELERIS_FOLLOWUPS_FILE CELERIS_TASK_ID CELERIS_CONFIG CELERIS_HOME \
     CELERIS_COS_RUN_CREDENTIAL CELERIS_API_PRINCIPAL CELERIS_API_TOKEN CELERIS_API_URL CELERIS_SCRIPT_BUNDLE_DIR || true
 
@@ -123,7 +131,7 @@ if [ "${LONG_HORIZON_PILOT_STUB_FORGE:-}" = 1 ]; then
 fi
 if [ "$harness" = config ]; then
     set -- --harness config --harness-label config --llm-config "$llm_config" --cos-route "$cos_route" \
-        --cos-max-turns 40 --cos-max-wall 1800 --max-usd-per-day "$max_usd"
+        --cos-max-turns 40 --cos-max-wall 1800
 elif [ "$harness" = config-stub ]; then
     # 実 LLM の代わりの agent を config harness の TOML として書く（LLM は呼ばない）。
     agent="$root/scripts/dev/long-horizon-pilot/stub_harness.py"
@@ -171,22 +179,38 @@ else
     [ "${LONG_HORIZON_PILOT_STUB_NO_OUTPUT:-}" != 1 ] || set -- "$@" --stub-no-output
 fi
 [ "${LONG_HORIZON_PILOT_STUB_FORGE:-}" != 1 ] || set -- "$@" --forge
-# 共有の期限（ADR 2026-11-06-cos-run-launch-accounting-and-drain D3）: 最初の試行の開始から数え、全試行が同じ総量を分け合う。
-deadline_args=""
-if [ -n "$total_wall" ]; then
-    deadline_args="--approval-started-at $(date +%s.%N) --approval-wall-secs $total_wall"
-    [ -z "$expires_at" ] || deadline_args="$deadline_args --approval-expires-at $expires_at"
-fi
-for case in $(printf %s "$cases" | tr , " "); do
-    for arm in $(printf %s "$arms" | tr , " "); do
-        echo "long-horizon-pilot-llm: case $case arm $arm" >&2
-        python3 -I "$root/scripts/dev/long-horizon-pilot/driver.py" --state "$work/$case-$arm" --out "$out" \
-            --fixtures "$root/tests/fixtures/long-horizon" --bundle "$work/bundle" --celeris "$bin/celeris" \
-            --script-deploy "$bin/script-deploy" --case "$case" --arm "$arm" --max-wall-secs "$max_wall" $deadline_args "$@" \
-            >"$work/$case-$arm.log" 2>&1 || { tail -40 "$work/$case-$arm.log" >&2; fail "trial $case $arm failed"; }
-        cp "$work/$case-$arm.log" "$out/ops/$case-$arm.log"
-    done
+# 試行ごとに pilot_budget.py next が前の試行の費用を読み、止める条件を判定して次の試行と上限を出す。共有の期限
+# （ADR 2026-11-06-cos-run-launch-accounting-and-drain D3）は最初の試行の開始から数え、全試行が同じ総量を分け合う。
+stopped=0
+while :; do
+    set +e
+    line="$(python3 -I "$budget" next --ledger "$ledger" --out "$out")"
+    rc=$?
+    set -e
+    case "$rc" in
+        0) [ -n "$line" ] || break ;;
+        3) stopped=1; break ;;
+        *) fail "pilot_budget.py next failed (exit $rc)" ;;
+    esac
+    read -r case arm seed trial_usd trial_wall started total expires <<EOF
+$line
+EOF
+    trial_args=""
+    [ "$trial_usd" = - ] || trial_args="--max-usd-per-day $trial_usd"
+    [ "$total" = - ] || trial_args="$trial_args --approval-started-at $started --approval-wall-secs $total"
+    [ "$expires" = - ] || trial_args="$trial_args --approval-expires-at $expires"
+    name="$case-$arm-s$seed"
+    echo "long-horizon-pilot-llm: seed $seed case $case arm $arm (max_usd_per_day=$trial_usd max_wall_secs=$trial_wall)" >&2
+    python3 -I "$root/scripts/dev/long-horizon-pilot/driver.py" --state "$work/$name" --out "$out" \
+        --fixtures "$root/tests/fixtures/long-horizon" --bundle "$work/bundle" --celeris "$bin/celeris" \
+        --script-deploy "$bin/script-deploy" --case "$case" --arm "$arm" --seed "$seed" --max-wall-secs "$trial_wall" \
+        $trial_args "$@" >"$work/$name.log" 2>&1 || { tail -40 "$work/$name.log" >&2; fail "trial $case $arm seed $seed failed"; }
+    cp "$work/$name.log" "$out/ops/$name.log"
 done
+if ! ls "$out"/facts/*.json >/dev/null 2>&1; then
+    [ "$stopped" -eq 0 ] || { echo "long-horizon-pilot-llm: stopped before any trial finished: $ledger" >&2; exit 3; }
+    fail "no trial wrote facts"
+fi
 "$bin/celeris-campaign" long-horizon-grade --tier llm_pilot --raw "$out" --fixtures "$root/tests/fixtures/long-horizon" \
     --out "$out/grade" || fail "long-horizon-grade --tier llm_pilot failed"
 set +e
@@ -195,6 +219,10 @@ python3 -I "$root/scripts/dev/long-horizon-pilot/pilot_gate.py" judge --raw "$ou
 gate_rc=$?
 set -e
 case "$gate_rc" in 0|1|3) ;; *) fail "pilot_gate.py judge failed (exit $gate_rc)" ;; esac
+if [ "$stopped" -eq 1 ]; then
+    echo "long-horizon-pilot-llm: wrote $out (harness $harness), but stopped before the remaining trials: $ledger" >&2
+    exit 3
+fi
 if [ "$harness" = config ] && [ "$gate_rc" -ne 0 ]; then
     echo "long-horizon-pilot-llm: wrote $out (harness $harness), but the measurement gate is not pass: $out/grade/pilot-gate.json" >&2
     exit 3

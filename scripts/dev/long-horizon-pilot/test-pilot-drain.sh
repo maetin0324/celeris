@@ -159,6 +159,8 @@ if [ -n "$before" ]; then
     done
     # runner は今の版を使う（試験用の遅延の環境変数を stub に渡すため。--total-wall-secs を渡さなければ旧い driver に新しい引数は渡らない）。
     cp "$root/scripts/dev/long-horizon-pilot-llm.sh" "$old/scripts/dev/long-horizon-pilot-llm.sh"
+    # runner の試行の計画（pilot_budget.py）も今の版。symlink なので今の pilot_gate.py の関数を使い、judge は旧い版のまま。
+    ln -s "$root/scripts/dev/long-horizon-pilot/pilot_budget.py" "$old/scripts/dev/long-horizon-pilot/pilot_budget.py"
     # 旧い stub は --cos-delay-secs を知らない。同じ遅延を旧い stub にも足す（遅延の注入だけ。driver・judge は旧いまま）。
     python3 -I - "$old/scripts/dev/long-horizon-pilot/stub_harness.py" <<'PY'
 import sys

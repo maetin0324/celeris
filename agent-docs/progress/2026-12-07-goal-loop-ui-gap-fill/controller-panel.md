@@ -79,6 +79,16 @@ updated: 2026-12-07
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
 
+## 範囲の検査の不合格（attempt 1 の後）と計画の問題の申告
+- 計画の範囲の検査（check の 3 番目）が `out of scope: web/e2e/parity/projects.spec.ts` で exit 1 になった。
+- 原因: base の `web/e2e/parity/projects.spec.ts` は `tree-task-pending` の href を文字列 `"/inbox"` と完全一致で確かめている。
+  この WU の受け入れ条件 2（判断待ちの link が `/inbox?project=<id>` へ移る）を満たすと、この期待は必ず外れる。範囲の正規表現は
+  `web/features/projects/…`・`web/api/queries/`・`agent-docs/progress/` だけを許し、この spec を許さない。
+- spec を base に戻せば範囲の検査は通るが、release gate の e2e の全体で `parity/projects.spec.ts` が落ちる。壊れた試験を残すことに
+  なるので戻さず、run の結果で計画の問題（plan_issue）を申告した。直し方の案: この WU（と統合の integrate-ui に範囲の検査が
+  あればそれ）の正規表現に `web/e2e/parity/projects\.spec\.ts` を足す。
+- 範囲の検査以外の check（tsc -b と vitest、grep、repo-health）は前回の run の後の check で通っている。
+
 ## 未解決
 - 行 7 (b)（受信箱の種類に controller の問いと許可の提案を足すか）はこの WU の範囲外（計画どおり提案に残る）。
 - 9 項目を画面の操作で辿る e2e（`web/e2e/work/goal-path.spec.ts`）は WU goal-path-spec が置く。Outcome の行の verdict の link

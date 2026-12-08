@@ -917,10 +917,30 @@ max_usd_per_day = {a.max_usd_per_day}
         self.end, self.end_phase = end, phase
         self.op("end", end=end, phase=phase, **detail)
 
+    def in_flight(self):
+        """案件の走っている run の数 (CoS chat run, runs の行)。chat run は起動済み（または起動前と言い切れない）で終わっていない行
+        （pilot_drain.in_flight）、runs は案件の task の finished_at の無い行。setup の task の run は数えない（root_rows・
+        collect_usage と同じ範囲）。"""
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            chats = sum(1 for r in pilot_drain.read_chat_runs(conn, self.pid) if pilot_drain.in_flight(r))
+            runs = sum(1 for r in conn.execute("SELECT r.task_id FROM runs r JOIN tasks t ON t.id = r.task_id "
+                                               "WHERE t.project_id = ? AND r.finished_at IS NULL", (self.pid,))
+                       if r["task_id"] not in self.setup_tasks)
+        finally:
+            conn.close()
+        return chats, runs
+
     def wait_end(self):
-        """到達・停止・上限のどれかまで待ち、終わり方を self.end に置く（出来事を DB と API で読む。負荷は掛けない）。"""
+        """到達・停止・上限のどれかまで待ち、終わり方を self.end に置く（出来事を DB と API で読む。負荷は掛けない）。
+
+        old arm の quiet は、状態が old_quiet_secs 変わらず、活動中の root が無く、走っている run（in_flight）も無いときだけ出す。
+        run が走っている間は quiet_since を今に戻す。CoS chat run の途中で quiet にすると、後始末の間に CoS が root を作り、
+        daemon の停止で worker run が切られて費用が欠ける（進捗 2026-12-07-goal-loop-real-llm/pilot-fix/quiet-inflight.md、facts a39e59dabc954363）。"""
         deadline = self.deadline
         last = None
+        last_flight = (0, 0)
         phase = None
         quiet_since = time.time()
         while time.time() < deadline:
@@ -946,9 +966,15 @@ max_usd_per_day = {a.max_usd_per_day}
                 grace = self.a.coalesce_secs + 5
                 if self.last_reach_at is None or time.time() - self.last_reach_at > grace:
                     return self.finish("blocked", phase)
-            if self.a.arm != "new" and time.time() - quiet_since > self.a.old_quiet_secs and not any(
-                    r["status"] in ACTIVE for r in roots):
-                return self.finish("quiet", phase)
+            if self.a.arm != "new":
+                flight = self.in_flight()
+                if flight != last_flight:
+                    self.op("in_flight", chat_runs=flight[0], runs=flight[1])
+                    last_flight = flight
+                if any(flight):
+                    quiet_since = time.time()
+                elif time.time() - quiet_since > self.a.old_quiet_secs and not any(r["status"] in ACTIVE for r in roots):
+                    return self.finish("quiet", phase)
             time.sleep(1)
         self.finish("wall_limit", phase, secs=self.a.max_wall_secs, deadline_in=round(deadline - time.time(), 1))
 

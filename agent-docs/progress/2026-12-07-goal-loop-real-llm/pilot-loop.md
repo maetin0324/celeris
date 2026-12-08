@@ -32,6 +32,7 @@ WorkUnit ごとの記録は同名 dir の [c11-case](pilot-loop/c11-case.md)・[
 - pilot-loop launcher-gate-order: 進捗に原因・直した順・試験を移した理由と check の結果を書く
 - pilot-loop stub-verify: launcher-gate-order の後の HEAD で LLM 0 の確認を流し直し、7 件の exit 0 と stub の試行・negative.py の結果を記録する
 - pilot-loop approval-runbook: 承認 item5 の記録・人の runbook・ADR D7 の付記・task の進捗を書く
+- pilot-loop approval-runbook: 進捗に提出時の HEAD の検査の結果を書く
 - 統合の commit（integrate wu/c11-case・wu/pilot-budget・wu/driver-c11）
 
 ## 受け入れ条件ごとの証拠
@@ -53,7 +54,20 @@ WorkUnit ごとの記録は同名 dir の [c11-case](pilot-loop/c11-case.md)・[
 4. repo の検査と文書の検査が通る（下の「検査」）。
 
 ## 検査（提出時の HEAD で実行）
-PENDING
+2026-12-08T04:14:28Z〜04:18:25Z に、WorkUnit approval-runbook の commit「pilot-loop approval-runbook: 承認 item5 の記録・人の runbook・ADR D7 の付記・task の進捗を書く」の後の HEAD で実行した。
+
+| command | exit | 秒 | 要点 |
+|---|---|---|---|
+| `sh scripts/dev/check-doc-links.sh` | 0 | 9 | `check-doc-links: ok` |
+| `sh scripts/dev/check-adr-numbers.sh` | 0 | 0 | `check-adr-numbers: ok (493 files)` |
+| `sh scripts/dev/progress-index.sh --check` | 0 | 1 | `progress-index --check: ok` |
+| `pilot_gate.py check-approval`（受け入れ条件 3 の command） | 0 | 0 | `"ok": true`、`problems` 空 |
+| `head -2 runbook.md` と `grep` | 0 | 0 | 1 行目 `PIVOT_CASE=C11`、2 行目 `PATTERN_CASES=C06,C10`、`--harness config --approval` の command 1 件 |
+| `cargo fmt --all -- --check` | 0 | 9 | 差分 0 |
+| `cargo clippy --workspace -- -D warnings` | 0 | 56 | warning 0 |
+| `bash scripts/dev/test-affected.sh` | 0 | 162 | `試験対象の変更なし（docs のみ等）`、`repo_health_gate: all checks passed` |
+
+範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は 4 件（ADR・approval-item5.json・pilot-loop.md・runbook.md）。
 
 ## 未解決
 - 実 LLM の pilot は未実施（人が runbook で流す）。費用・時間・pivot の妥当性・達成率は未計測。

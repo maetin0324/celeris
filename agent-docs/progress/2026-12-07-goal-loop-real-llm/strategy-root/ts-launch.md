@@ -1,7 +1,7 @@
 ---
 title: strategy-root / ts-launch — launch_root が承認済みの戦略の版・selected の候補・反証の条件を objective と refs に書く
 tasks: [01M9BP6YRRS6FHTWB8N9HSKEFA]
-status: done
+status: blocked
 updated: 2026-12-08
 ---
 # strategy-root / ts-launch（WU）
@@ -81,6 +81,12 @@ parity: fixture の行 `approved_strategy_may_launch` で、TS の `parseInput` 
 - `cargo fmt --all -- --check` → exit 0
 
 ## 未解決事項
+- 範囲 check の誤り（plan_issue で申告、2026-12-08 の 2 回目の run）: WU の範囲 check の除外の正規表現に
+  `crates/script-runtime/tests/script_host_runner.rs` が無い。付記 (6) の parity（fixture の行 `approved_strategy_may_launch`）は
+  この試験の手書き bundle の `PC_OPTIONAL_KEYS` に `strategy` を足さないと通らない（runner の変更だけを外すと
+  `cargo nextest run -p celeris-script --test script_host_runner` → 12 passed・1 failed、`unknown field in snapshot: strategy`、
+  exit 100。戻すと 13 passed、exit 0）。fixture の行をやめると付記 (6) を外すことになるので、行を残して範囲の直しを計画に求めた。
+  範囲が直るまで status は blocked。
 - stub の C11 new の root の objective に `raise-write-size` が入ることの確認は unit stub-c11 が行う（この WU は TS の決定器の試験まで）。
 - 付記 (5) の結論（承認済みの v2 の後に次の root を起こす規則が無い）はこの WU では変えていない。
 

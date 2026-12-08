@@ -26,6 +26,7 @@ plan v4 の final review の条件 1（config-stub の new の C11 で `goal-gra
 - pilot-loop trial-cut: 試行の終わり方 end を ops・facts に書き、launcher が試行ごとの end の行を出して切られた模擬の試行を exit 1 にする
 - pilot-loop trial-cut: ADR D4 の付記と進捗に原因・直した所・約 30 秒の空きの出所・check の結果を書く
 - pilot-loop trial-cut: 戦略 v1 の setup の daemon を止める前に案件の CoS chat run の drain を待つ（check 3 の stub C11 new の blocked の修正）
+- pilot-loop trial-cut: 進捗に check 3 の不合格の原因・SIGSTOP の再現・修正と提出時の HEAD の check 1〜6 の結果を書く
 
 ## 実装前 brief
 1. 根本原因: driver の `wait_end` は共有の期限に当たると `drain.wall_limit_hit` を立てるだけで、launcher は試行の終わり方を見ずに exit 0 を返した。
@@ -93,22 +94,28 @@ plan v4 の final review の条件 1（config-stub の new の C11 で `goal-gra
 - 試験: `test_driver_usage.py` の `SetupCosDrain` 2 件（終わった run だけなら通る、`interrupted`・usage なしの run が残れば試行を失敗にする）。
 
 ## check の結果（提出時の HEAD で実行）
-- check 2（`--max-wall-secs 1` の config-stub C11 new）: exit 1、`long-horizon-pilot-llm: trial C11 new s1 end=wall_limit phase=- roots=- wall=9 goal_grader=-`、
-  command 全体 13 秒。検査の式は exit 0。
-- check 1（受け入れ条件 1 と同じ config-stub の command）: exit 0、`trial C11 new s1 end=achieved phase=achieved roots=done wall=46 goal_grader=o1:reached`、
-  glob の検査も exit 0（command 全体 49 秒）。
-- 単体試験: `test_driver_usage.py` 29 件 OK（`TrialEnd` 5 件を足した）、`test_pilot_gate.py` OK、`scripts/dev/long-horizon-pilot/test_*.py` と
-  `scripts/dev/goal-loop-eval/test_*.py` は全て exit 0。その後の fixtures の `git status --porcelain --ignored` は空。
-- check 5: `bash scripts/dev/test-affected.sh` exit 0（248 秒。pilot の単体試験・test-git-seed・test-stub-reviewer・test-launcher-refusals）、
-  `cargo clippy --workspace -- -D warnings` exit 0、`cargo fmt --all -- --check` exit 0、grader・patterns.py・grader_input.py の `git diff --quiet` exit 0、
-  `check-doc-links.sh`・`check-adr-numbers.sh`（493 files）・`progress-index.sh --check` は ok。
+計画の check 1〜6 を、3 つ目の commit（setup の CoS chat run の drain）の後の HEAD で流した。全て期待どおりの exit。
+- check 1（受け入れ条件 1 と同じ config-stub の command）: exit 0。`trial C11 new s1 end=achieved phase=achieved roots=done wall=48 goal_grader=o1:reached`、
+  glob `goal-grader/*/result.json` に reached がある。
+- check 2（`--max-wall-secs 1` の config-stub C11 new）: launcher は exit 1、`trial C11 new s1 end=wall_limit phase=- roots=- wall=9 goal_grader=-`。
+  検査の式は exit 0。
+- check 3: exit 0（403 秒）。`test-real-llm-entry.sh` は (1)〜(6) が OK（(1) の 6 試行は new が achieved、old.passive が quiet。(6) は exit 1 と
+  `end=wall_limit`、ops と facts の end が wall_limit）。`scripts/dev/long-horizon-pilot/test_*.py`（`test_driver_usage.py` 31 件。`TrialEnd` 5 件と
+  `SetupCosDrain` 2 件を足した）と `scripts/dev/goal-loop-eval/test_*.py` は全て exit 0。その後の fixtures の `git status --porcelain --ignored` は空。
+  `long_horizon_public_contract` は 14 件 pass。
+- check 4（受け入れ条件 0 と同じ stub の command）: exit 0。6 試行の行は check 3 の (1) と同じ形（C11 new wall=48、C06 new wall=103、C10 new wall=43）。
+  pilot-gate は verdict=fail・g7=pending（stub の gate で、exit には効かない。前の review の条件 0 と同じ）。
+- check 5: `bash scripts/dev/test-affected.sh` exit 0（226 秒。pilot の単体試験・test-launcher-refusals など）、`cargo clippy --workspace -- -D warnings` exit 0、
+  `cargo fmt --all -- --check` exit 0、grader・patterns.py・grader_input.py の `git diff --quiet` exit 0、`check-doc-links.sh`・`check-adr-numbers.sh`（493 files）・
+  `progress-index.sh --check` は ok。
 - check 6（範囲）: 範囲外の path 0 件。
-- check 3 の一部: python の試験の後の fixtures の `git status --porcelain --ignored` は空、`cargo nextest run -p celeris-campaign --test long_horizon_public_contract` は
-  14 件 pass。`test-real-llm-entry.sh`（(6) を足した）と check 4（stub の 6 試行）は run の壁時計が足りず、この WU では流していない（統合の検査と final review が流す）。
+- 全ての試行と試験の後も、fixtures の `git status --porcelain --ignored -- tests/fixtures/long-horizon` は空。
 
 ## 未解決
 - 約 30 秒の空きの owner の修復（`crates/task-api` の API の wake の coalesce を daemon の `[project_controller] coalesce_secs` から渡す）はしていない（範囲外）。
 - 前の review の exit 100 の原因は未確認（再現しない）。
+- setup の CoS chat run の切断の修正は、SIGSTOP の再現（直す前後 1 回ずつ）と単体試験で確かめた。負荷の下の頻度（前は 10 回に 1 回）が 0 になったかは、
+  回数を流していないので未確認。
 - `test-pilot-drain.sh`（release gate の `test-long-horizon-pilot.sh` が流す。約数分）は rc の検査を `end=wall_limit` に合わせて直したが、この WU では流していない。
 
 ## 提案

@@ -40,6 +40,7 @@ plan v3 の final review の不合格 2 件（条件 1・4）を直した WorkUn
 - pilot-loop trial-cut: 試行の終わり方 end を ops・facts に書き、launcher が試行ごとの end の行を出して切られた模擬の試行を exit 1 にする
 - pilot-loop trial-cut: ADR D4 の付記と進捗に原因・直した所・約 30 秒の空きの出所・check の結果を書く
 - pilot-loop trial-cut: 戦略 v1 の setup の daemon を止める前に案件の CoS chat run の drain を待つ（check 3 の stub C11 new の blocked の修正）
+- pilot-loop trial-cut: 進捗に check 3 の不合格の原因・SIGSTOP の再現・修正と提出時の HEAD の check 1〜6 の結果を書く
 - 統合の commit（integrate wu/c11-case・wu/pilot-budget・wu/driver-c11）
 
 ## 受け入れ条件ごとの証拠

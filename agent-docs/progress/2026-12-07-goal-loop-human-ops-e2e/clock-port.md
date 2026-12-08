@@ -1,110 +1,92 @@
 ---
 title: goal-loop human-ops-e2e clock-port（task-dispatch の feature test-clock で壁時計と controller の tick を crate の外へ出す）
 tasks: [01M985PAAG1T5AJKKCJXK0KR4Y]
-status: blocked
-updated: 2026-12-07
+status: done
+updated: 2026-12-08
 ---
-# goal-loop human-ops-e2e clock-port（WorkUnit clock-port）
+# goal-loop human-ops-e2e clock-port（WorkUnit clock-port と作り直しの clock-port-r2）
+
+完了日: 2026-12-08
 
 ## 結論
-- 実装と ADR [2026-12-07-goal-loop-human-ops-e2e-harness](../../adr/2026-12-07-goal-loop-human-ops-e2e-harness.md) はある。
-  WorkUnit の受け入れ条件 0〜2（ADR、feature 付きの check と feature 無しの clippy、project_wake の試験の両方）は満たす。
-- 3 回目の run で CoS の指示（受信箱の件 01M98AFZHS78・01M98AFZHSDT への答え）の 1〜4 を行った:
-  `Dispatcher::new` と setter 8 個を `dispatcher/setup.rs` へ移した（中身は不変）。E2E の口を `impl Dispatcher` の method から
-  自由関数 `task_dispatch::dispatcher::test_clock::{set_wall_clock, tick_project_controller, set_stagnation_checked_at}` に替えた。
-  `scripts/dev/repo-health/` と ADR 2026-11-11 は変えていない。
-- repo health の fail 級は 4 件 → 2 件。`source-size` と file の行の指摘は消えた。残る 2 件
-  （`size.responsibility-growth` の `Dispatcher` の method の数と、dispatcher の module の論理行）は、base の検査器が `#[cfg(test)]`
-  の後ろに隠していた既存の行が数えられた分で、移すだけでは消えない。CoS の指示 4 のとおり、同じ修復を繰り返さず決定
-  `clock-port-health-growth` を出して止めた。
-- 4 回目の run: 人は決定 `clock-port-health-growth` で fix-checker（検査器の数え方を直す task を先に起こす）を選んだ。
-  検査器を直す follow-up task を起票し（draft。policy の変更で人が差分を承認する）、直した数え方を repo の外の一時 copy で
-  この WorkUnit に当てて測った。method の数の指摘は消えるが、module の論理行の指摘は残る（下の節）。そのため決定
-  `clock-port-module-lines` を出して止めた。コードは 3 回目の run から変えていない。
+- WorkUnit の受け入れ条件 0〜3 を満たす。ADR [2026-12-07-goal-loop-human-ops-e2e-harness](../../adr/2026-12-07-goal-loop-human-ops-e2e-harness.md)
+  があり、feature 付きの check と feature 無しの clippy が通り、`project_wake` の試験が feature の有無の両方で通り、repo health は
+  exit 0（fail 級 0）。
+- clock-port-r2 は、検査器の直し（task 01M98GVHATZ4）を取り込んだ基点で、旧 WorkUnit clock-port の branch を `--no-ff` で取り込み、
+  直した数え方で残った dispatcher の module の論理行 +3 を消した。人の決定 clock-port-module-lines（test-feature-rule）のとおり、
+  profile の例外・検査器・baseline は変えていない（`scripts/dev/` の差分 0）。
+- 消し方（旧進捗の提案 2 のとおり）: `dispatcher/setup.rs` を消して `Dispatcher::new` と setter 8 個を `dispatcher.rs` に戻し
+  （base の本文のまま）、`#[cfg(feature = "test-clock")] pub use test_hooks::e2e as test_clock;` をやめて
+  `#[cfg(any(test, feature = "test-clock"))] #[path = "dispatcher/tests/hooks.rs"] pub mod test_hooks;` にした。
+  crate の外の E2E の口は `task_dispatch::dispatcher::test_hooks::e2e::{set_wall_clock, tick_project_controller, set_stagnation_checked_at}`。
+  WorkUnit harness はこの path を使う。
 
-## 実装前 brief
-1. 根本原因: 本物の tick を仮想時刻で回す口（`TestHooks.now`・`tick_project_controller`・停滞の判定の時期）が task-dispatch の
-   `cfg(test)`・`pub(crate)` の内側にだけあり、task-api の router と dispatcher の両方を使える crates/celeris の統合試験から見えない。
-2. 責務 owner: 壁時計は `dispatcher/clock.rs`（と `cos_chat/launch.rs` の `ChatClock`）、試験の切替の置き場は `TestHooks`
-   （ADR 2026-11-11 D6）、停滞の判定の時期は `project_orchestration.rs`。
-3. 既存の再利用先: `TestHooks.now`（同じ field を feature でも有効にする）、`tick_project_controller`、
-   `ProjectOrchestration::set_stagnation_checked_at_for_test`、ADR-0125 の「統合試験のフックは明示の cargo feature」。
-4. 選択肢: A feature `test-clock`（採用）、B E2E を task-dispatch の中に置く、C 時計を本番の port にする、D 環境変数。理由は ADR §2。
-5. 新しい状態・分岐・fallback・port: 無し。分岐は compile 時の `cfg(any(test, feature = "test-clock"))` だけ（本番の build に入らない）。
-6. 撤去対象: `tests/mod.rs` の `pub(super) mod hooks`（`dispatcher.rs` の `#[path]` の宣言に替えた）。
-7. 不変条件: feature 無しの build は実時計だけを読む。`Dispatcher` の試験用の field は 1 個（`structure_guard_dispatcher_has_one_test_field`）。
-   controller の判定は feature の有無で変わらない（`project_wake` の試験が両方で通る）。
+## repo health の実測（基点 `$CELERIS_WU_BASE` → 提出時の作業ツリー。`bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"`）
+
+| 指標 | base | head | 判定 |
+|---|---|---|---|
+| `size.responsibility-growth` の `Dispatcher` の method の数（`type_methods`） | 430 | 430 | existing（worsened でない） |
+| `size.responsibility-growth` の dispatcher の module（`crates/task-dispatch/src/dispatcher`）の論理行（`module_lines`） | 32226 | 32226 | existing（worsened でない） |
+| `size.responsibility-growth` の `dispatcher.rs` の file の本体の行 | 2073 | 2073 | existing |
+| `source-size` の `dispatcher.rs` の production_size（上限は baseline 2800 と base の値の小さい方 = 2073） | 2073 | 2073 | rule は pass（findings 0） |
+
+- 全体: verdict=pass、exit 0、findings 744（fail 級 0・new 0・worsened 0・existing 744）。検査器の unit 試験 126 件 OK、
+  `repo_health_gate.sh` の 7 項目 OK。
+- 取り込みの直後（setup.rs を戻す前）の同じ検査は exit 1 で、fail 級は dispatcher の module の論理行 32226 → 32229（worsened）の 1 件だった。
+  method の数は 430 → 430 で、旧 WorkUnit の 373 → 419 の指摘は検査器の直しで消えていた。
+- +3 の内訳（`rules/size_growth.py` の `_logic_lines` を file ごとに当てた）: `setup.rs` の `impl Dispatcher {` と `}` の 2 行、
+  `pub use … as test_clock` の `#[cfg(feature = "test-clock")]` の 1 行。`dispatcher.rs` + `setup.rs` は 1369 → 1372。直した後は
+  `dispatcher.rs` 1369 → 1369、`clock.rs` 13 → 13、`cos_chat/launch.rs` 1029 → 1029。`mod test_hooks` の 3 行は `cfg(any(test, …))` の
+  範囲として試験の行に数えられる（`dispatcher.rs` の試験の行 18 → 21）。
+
+## 実装前 brief（clock-port-r2）
+1. 根本原因: 検査器の直しの後も、旧 WorkUnit の 2 つの宣言（`setup.rs` の新しい `impl Dispatcher` の block と、別名の `pub use` に付けた
+   feature だけの `#[cfg]`）が本体の論理行として数えられる。
+2. 責務 owner: `crates/task-dispatch/src/dispatcher.rs`（module の宣言と `impl Dispatcher`）。
+3. 既存の再利用先: base の `dispatcher.rs` の本文（`new` と setter をそのまま戻す）、`dispatcher/tests/hooks.rs` の `pub mod e2e`。
+4. 選択肢: (a) split を戻し module を `pub` にする（採用。base の本文に戻り、差分が小さい）。(b) split を残して別の既存の `impl` を
+   消す（無関係の変更になる）。(c) 例外・検査器の変更（人の決定で不可）。
+5. 新しい状態・分岐・fallback・port: 無し。
+6. 撤去対象: `dispatcher/setup.rs`、`pub use test_hooks::e2e as test_clock`。
+7. 不変条件: feature 無しの build は実時計だけを読む。`Dispatcher` の試験用の field は 1 個（`structure_guard`）。controller の判定は
+   feature の有無で変わらない（`project_wake` の試験が両方で通る）。
 
 ## 変えた file（`$CELERIS_WU_BASE` との差分）
-- `agent-docs/adr/2026-12-07-goal-loop-human-ops-e2e-harness.md`（新規）
+- `agent-docs/adr/2026-12-07-goal-loop-human-ops-e2e-harness.md`（新規。D1・D2・D4・§5 を r2 の形に合わせた）
 - `crates/task-dispatch/Cargo.toml`（`[features] test-clock = []`）
-- `crates/task-dispatch/src/dispatcher.rs`: `#[cfg(any(test, feature = "test-clock"))] #[path = "dispatcher/tests/hooks.rs"] mod test_hooks;`、
-  `#[cfg(feature = "test-clock")] pub use test_hooks::e2e as test_clock;`、`mod setup;`、field `test_hooks` の cfg。
-  `Dispatcher::new` と setter 8 個（`set_knowledge_probe`・`set_routing_context_registry`・`detect_container_runtime`・
-  `set_accepting_new_work`・`set_variant_observation`・`set_orphan_takeover`・`set_eligible_tasks`・`apply_dispatch_config`）を消した
-- `crates/task-dispatch/src/dispatcher/setup.rs`（新規。上の 9 個を移しただけ）
-- `crates/task-dispatch/src/dispatcher/tests/hooks.rs`: `now` 以外の field を `#[cfg(test)]` に、末尾に feature の下の
-  `pub mod e2e`（自由関数 3 つ）
+- `crates/task-dispatch/src/dispatcher.rs`: `#[cfg(any(test, feature = "test-clock"))] #[path = "dispatcher/tests/hooks.rs"] pub mod test_hooks;`、
+  field `test_hooks` と `new` の中の欄の cfg を `any(test, feature = "test-clock")` に。他は base のまま。
+- `crates/task-dispatch/src/dispatcher/tests/hooks.rs`: `now` 以外の field を `#[cfg(test)]` に、末尾に feature の下の `pub mod e2e`（自由関数 3 つ）
 - `crates/task-dispatch/src/dispatcher/tests/mod.rs`（`pub(super) mod hooks` を消す）
 - `crates/task-dispatch/src/dispatcher/clock.rs`（`now_utc` の cfg、lock の poison で panic しない）、`cos_chat/launch.rs`（`ChatClock` の cfg）
 - `crates/task-dispatch/src/project_orchestration.rs`（停滞の時期の setter の cfg）
+- この進捗
 
-## 試験の結果（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+## 変更（commit の件名）
+- `goal-loop human-ops-e2e clock-port-r2: 旧 WU clock-port の成果（ADR・feature test-clock・setup.rs・hooks.rs・進捗）を取り込む`（merge）
+- `goal-loop human-ops-e2e clock-port-r2: setup.rs の split を戻し test_hooks を pub mod にして dispatcher の module の論理行の +3 を消す`
+
+## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 - `cargo check -p task-dispatch --features test-clock` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo clippy -p task-dispatch --features test-clock -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo nextest run -p task-dispatch -E 'test(project_wake) | test(cos_chat_launch) | test(structure_guard)'` → 270 passed / 0 failed。
 - 同じ filter に `--features test-clock` → 270 passed / 0 failed。
-- 計画の範囲の check（`CELERIS_WU_SCOPE_PATHS` の path を許可の正規表現に当てる）→ exit 0。
-- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 1。fail_grade 2（new 0・worsened 2・existing 740）:
-  - `size.responsibility-growth` の `type_methods`（`crates/task-dispatch/src/dispatcher.rs:1070`、`impl Dispatcher`）: `Dispatcher` の
-    method 373 → 419。
-  - `size.responsibility-growth` の `module_lines`（module `crates/task-dispatch/src/dispatcher`）: 論理行 32138 → 32242。
-  - `source-size` は pass（findings 0）。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（上の表）。
+- `bash scripts/dev/test-affected.sh` と範囲の check の結果は報告（result.json）に書く。
 
-## 残る 2 件の内訳（`rules/size_growth.py` の `_rust` を file ごとに当てて測った）
-- base の `dispatcher.rs` に `test_hooks` の 2 行の属性の置き換え（`cfg(test)` → `cfg(any(test, feature = "test-clock"))`）だけを
-  当てると、本体の行 1947 → 2077、論理行 1287 → 1373（+86）、`Dispatcher` の method 0 → 46。base の検査器は field の `#[cfg(test)]`
-  から `new` の終わりまでを試験として隠し、`impl Dispatcher {` の行も隠すので、その block の method 46 個を数えていなかった。
-- HEAD の `dispatcher.rs` + `setup.rs` は論理行 1378（+91）、method 46（37 + 9）。method の +46 は全て既存の method。
-- 論理行の +104 の内訳: `dispatcher.rs` の隠れていた行 86、`clock.rs` 4（13 → 17）、`cos_chat/launch.rs` 9（1029 → 1038）、
-  新しい宣言 5（`setup.rs` の `impl Dispatcher {` と `}`、`mod test_hooks` の `#[cfg]`・`#[path]`、`pub use … as test_clock` の `#[cfg]`）。
-- size.responsibility-growth の鍵は module と型なので、同じ module の file に移しても合計は変わらない。`setup.rs` を dispatcher の
-  module の外へ出すと private の field を `pub(crate)` にする必要があり、「移すだけ」ではなくなる。
-
-## 検査器の数え方を直したときの結果（4 回目の run。提出時の HEAD に当てた）
-- 原因: `source-size-report.py` の `analyze_rust_file` と `repo-health/health/source_size.py` の `rust_test_mask` は、
-  `#[cfg(test)]` の次の行が `,` で終わる 1 行の item（struct の field・struct literal の欄）でも block と見て、後ろの別の block の
-  `}` まで試験の範囲にする。
-- 試した直し方: その分岐で `;` に加えて `,` で終わる行は 1 行だけを隠す。検査器を `$TMPDIR` に写して直し、
-  `python3 <copy>/repo_health.py --repo . --base "$CELERIS_WU_BASE" --head worktree --policy-version 1` で測った
-  （copy には `check-architecture-map.py` が無いので arch-map の rule は unsupported。下の 2 件の数には関わらない）:
-  - `size.responsibility-growth` の `Dispatcher` の method の数: 373 → 419（worsened）が 430 → 430（existing）になる。
-  - `size.responsibility-growth` の dispatcher の module の論理行: 32226 → 32248（+22、worsened のまま）。内訳は `clock.rs` +4、
-    `cos_chat/launch.rs` +9、`dispatcher.rs` と `setup.rs` で +9。feature `test-clock` の cfg が付いた行は試験の行と数えられない。
-  - さらに `CFG_TEST_RE` が `cfg(any(test, …))` も試験と見ると +3（`setup.rs` の `impl Dispatcher {` と `}`、`pub use … as test_clock`
-    の `#[cfg]`）。それでも worsened のまま。
-- 材料: run の成果物 dir の `checker-probe/`（`field-fix.diff`・`any-test-extra.diff`・`measurements.json`）。
-- check の基点: WU の health の check は WU の base の commit の検査器を使う（`task_core::required_checks::health::applicability`
-  は base の検査器を release に同梱の物より優先する）。retry は同じ base を使う。検査器の修正が main に入っても、task の branch に
-  main を取り込み、この WorkUnit を新しい base で起こし直すまで、check は古い数え方のまま。
+## 経緯（旧 WorkUnit clock-port）
+- run 1〜2: feature `test-clock` と ADR を足した。旧い検査器では `#[cfg(test)]` の field の後ろの行が隠れていたため、属性の置き換えだけで
+  隠れていた既存の行が数えられ、`source-size` と `size.responsibility-growth` の 3 件が fail になった。
+- run 3: CoS の指示で `Dispatcher::new` と setter を `setup.rs` へ移し、口を自由関数にした。`source-size` は消えたが 2 件が残り、決定
+  clock-port-health-growth を出した。人は fix-checker を選んだ。
+- run 4: 直した数え方を一時 copy で当て、method の数は消え module の論理行が残ると測った。決定 clock-port-module-lines を出し、人は
+  test-feature-rule（検査器に `cfg(any(test, …))` の規則を足し、残る行は clock-port で消す）を選んだ。検査器の直しは task 01M98GVHATZ4 が
+  main に入れ、task の branch に取り込まれた。clock-port は一時停止の後 clock-port-r2 として作り直した。
 
 ## 未解決
-- dispatcher の module の論理行の指摘（決定 `clock-port-module-lines` で人に聞いた）。検査器を直す follow-up task は draft で起票した。
 - `cargo clippy -p task-dispatch --all-targets -- -D warnings` は既存の試験 file の lint（`dispatcher/tests/goal_loop_impl_e2e.rs` の
   deprecated の `time::format_description::parse` など）で落ちる。この WorkUnit はその file を変えていない。repo の gate は通る。
 
 ## 提案
-- 決定 `clock-port-module-lines` の選択肢（推奨は 1）:
-  1. 検査器を直す task の同じ policy の差分に、module の論理行の指摘への理由・期限つきの例外（`profiles/celeris.toml`）を足す。
-     増えた行は feature `test-clock` の build にだけ入り、本番の build に入らない。clock-port のコードは変えない。
-  2. 検査器を直す task に「profile に挙げた試験専用の feature の `cfg(any(test, feature = …))` は試験と数える」規則を足し、
-     残る +3 は clock-port で消す（split を戻す・`mod test_hooks` を pub にする。split を戻した後に source-size が通るかは未確認）。
-  3. 方式 B へ replan（E2E を task-dispatch の `cfg(test)` の中に置く）。
-- （済）決定 `clock-port-health-growth` の選択肢:
-  1. 検査器を先に直す task を起こす（policy の変更で人の承認が要る）: `source-size-report.py` で `cfg(any(test, …))` も試験の印と見る、
-     または field・struct literal の欄・式に付いた cfg はその欄の終わりまでだけを隠す。base の値が正しく数えられ、この 2 件は existing になる見込み
-     （未確認）。その後この WorkUnit の check を流し直す。
-  2. この 2 件に理由つき・期限つきの例外を置く（`scripts/dev/repo-health/profiles/celeris.toml`。policy の変更で人の承認が要る）。
-  3. 方式 B に替える（E2E を task-dispatch の `cfg(test)` の中に置き、task-dispatch の dev-dependency に task-api を足す）。field の cfg を
-     替えないので 2 件は出ない。計画（E2E を crates/celeris/tests に置く）と ADR §2 の変更で、replan が要る。
+- 無し。

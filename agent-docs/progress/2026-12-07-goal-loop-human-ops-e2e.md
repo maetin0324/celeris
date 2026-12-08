@@ -132,9 +132,32 @@ updated: 2026-12-08
 - `goal-loop human-ops-e2e ops-wait: 進捗に test-affected の結果を書く`
 - `goal-loop human-ops-e2e dagbench-stall: 止まる順序の調べ（再現できず。試したこと・未確認の事項・提案）`
 - `goal-loop human-ops-e2e closeout: architecture-map の goal-loop の E2E の行に人の操作の E2E を足し、task の進捗をまとめる`
+- `goal-loop human-ops-e2e closeout: 進捗に提出時の HEAD の検査の結果を書く`
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
-（closeout の run で記入する）
+closeout の run で、この進捗と architecture-map の commit の後に実行した（この節の追記は文書だけで、試験の対象は変わらない）。
+- `CELERIS_WU_BASE= bash scripts/dev/test-affected.sh`（基準を `git merge-base HEAD main` にした。`Cargo.lock` の変更で全 crate が
+  対象。`timeout 2000` を付けた）→ exit 0、所要 約 22 分。nextest `9082 tests run: 9082 passed (22 slow), 36 skipped`、
+  script bundle の SKIP 0 件、repo-health は verdict=pass（fail 級 0・new 0・worsened 0）、`repo_health_gate: all checks passed`、
+  web の unit は vitest 777 passed・node --test 110 pass・0 fail、control-ts の unit は vitest 167 passed・node --test 47 pass・0 fail、
+  ts-verify 20 passed。`celeris-campaign::dagbench_process` の止まりは今回は起きなかった。
+- `bash scripts/dev/test-affected.sh`（WorkUnit の基準 `$CELERIS_WU_BASE`。差分は文書だけ）→ exit 0、
+  「試験対象の変更なし（docs のみ等）」、repo-health は verdict=pass。
+- `CELERIS_SCRIPT_REQUIRE_BUNDLE=1 cargo nextest run -p celeris --test goal_loop_human_ops_e2e --test project_controller_e2e --no-fail-fast`
+  → exit 0、`17 tests run: 17 passed, 0 skipped`（`goal_loop_human_ops_e2e_` の 4 本と `project_controller_e2e` の 13 本）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo clippy -p celeris --test goal_loop_human_ops_e2e --test project_controller_e2e -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- 文書の検査: `python3 scripts/dev/check-architecture-map.py` → exit 0（1158 件の path を確認）、
+  `sh scripts/dev/check-doc-links.sh docs/architecture-map.md agent-docs/progress/2026-12-07-goal-loop-human-ops-e2e.md agent-docs/progress/2026-12-07-goal-loop-human-ops-e2e`
+  → ok、`sh scripts/dev/progress-index.sh --check` → ok。
+- 未解決 1 の確認: `cargo clippy -p celeris --tests -- -D warnings` → exit 101（`model_discovery/tests.rs:67` と
+  `tests/ops_r1_measure.rs:38` の `empty line after doc comment`。cargo は失敗した unit で止まるので 3 つ目は出ない）、
+  `cargo clippy -p celeris --test cap_probe_real_daemon -- -D warnings` → exit 101（`tests/cap_probe_real_daemon.rs:72`）。
+- 段 e2e の統合の check の log（`<workspace>/integration-checks/integrate-e2e/`）: 1 回目の test-affected は
+  `9082 tests run: 9081 passed (20 slow), 1 failed, 36 skipped`（FAIL は dagbench_process の 1 件）、2 回目は
+  `9082 tests run: 9082 passed (10 slow), 36 skipped`・script bundle の SKIP 0 件。2 回とも `goal_loop_human_ops_e2e` と
+  `project_controller_e2e` の check は `17 tests run: 17 passed, 0 skipped`。
 
 ## 未解決
 1. `cargo clippy -p celeris --tests -- -D warnings` は、この task が触っていない既存の 3 file の

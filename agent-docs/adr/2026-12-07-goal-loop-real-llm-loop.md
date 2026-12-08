@@ -365,3 +365,26 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
   drain（`pilot_drain.drain`）で待つ。共有の期限までに終わらなければ試行を失敗にする。理由: setup の task の done・決定の問いと答えが起こす CoS chat run を
   途中で止めると、run は usage の無い `interrupted` で残り、試行の daemon の controller が予算の guard（`pc/guard/budget` の `usd_unknown`）で root を起こさずに
   `blocked` になる（SIGSTOP で再現。記録 `pilot-loop/trial-cut.md`）。
+
+## 付記 2026-12-08（段 pilot-fix: C11 の setup の料金と old arm の quiet の判定）
+
+- (1) setup の run の料金（unit setup-rates）: D2 の開始時の戦略 v1 の setup の daemon は harness が stub で、run の model は `model-1`。
+  試行の daemon も setup の run の費用を同じ料金で数える。daemon の予算（`task_ops::project_budget`）は案件の run を run の model ごとに
+  自分の config の `[budget_rates]` で数え直し、料金の無い run を `usd_unknown` として `pc/guard/budget` で止めるため、`--harness config` の
+  試行の daemon の config（人の書く `--llm-config` だけ）では setup の run が費用不明になり、C11 new が root 0 のまま `blocked` になった
+  （12-08 12:30Z の実 LLM の pilot。記録 `pilot-fix/setup-rates.md`）。
+  - 置き場: driver の `write_config` が、setup のある case（C11）の `--harness config` の試行の daemon の config で、`--llm-config` の後ろに
+    setup の daemon と同じ `[budget_rates."model-1"]` を足す。料金の値は driver の 1 か所（`STUB_RATES`）にあり、setup の daemon と
+    `--harness stub` の試行の config も同じ値から書く。`model-1` は route（`[llm_sources]`・`[route_defaults]`・`[cos].route_candidates`）に入れない。
+  - 二重定義: `--llm-config` に `[budget_rates."model-1"]` が同じ値であれば足さない（表は 1 つ）。値が違う、または足すと TOML が読めない
+    （`budget_rates` を root の inline の表で書いた等）ときは、driver が setup の daemon を起こす前に理由を出して exit 1 で止める。
+    launcher の config-stub の TOML は同じ値の表を持つので、足さずに 1 つのまま。
+  - 費用の欠測で止める規則（`pc/guard/budget`、`collect_usage` の missing、`pilot_budget.py`・`pilot_gate.py` の `usd_missing`）は変えない。
+    setup の run を試行の費用に数えない規則（`collect_usage` の `exclude_tasks`）も変えない。
+  - 試験: `scripts/dev/long-horizon-pilot/test_pilot_gate.py` の `test_setup_rates_`（`model-1` の料金を持たない `--llm-config` で
+    `--harness config` 相当の試行の config を書かせて読む。LLM・daemon なし）。修正前の driver で exit 1、修正後に exit 0。
+- (2) old arm の quiet の判定（unit quiet-inflight）: driver の `wait_end` は old.passive の arm の `quiet` を、案件の CoS chat run のうち
+  終わっていない行（起動済み、または起動前と言い切れない行）と、案件の task の worker・reviewer の run のうち終わっていない行（setup の task を除く）が
+  ある間は出さない。12-08 12:40Z の実 LLM の pilot の C11 old.passive s1 は、CoS chat run の実行中に `quiet` で終わり、切られた run の usage に
+  `cost_usd` が無く `usd_missing` で止まった。終わり方の値（`END_VALUES`）と new の arm の判定、費用の欠測で止める規則は変えない。
+  記録 `agent-docs/progress/2026-12-07-goal-loop-real-llm/pilot-fix/quiet-inflight.md`。

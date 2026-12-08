@@ -1,7 +1,7 @@
 ---
 title: strategy-root / ts-launch — launch_root が承認済みの戦略の版・selected の候補・反証の条件を objective と refs に書く
 tasks: [01M9BP6YRRS6FHTWB8N9HSKEFA]
-status: blocked
+status: done
 updated: 2026-12-08
 ---
 # strategy-root / ts-launch（WU）
@@ -65,28 +65,26 @@ parity: fixture の行 `approved_strategy_may_launch` で、TS の `parseInput` 
 `launch_root` を出すことを compare と runner が確かめる。refs と snapshot の一致は Rust の `validate_launch`
 （`root_strategy_mismatch`・`root_refs_invalid`。unit snapshot の試験）が守る。compare.mjs・ts-verify の golden の仕組みは変えていない。
 
-## 証拠（提出時の HEAD で実行）
+## 証拠（提出時の HEAD で実行。2026-12-08 の 3 回目の run。範囲に `script_host_runner.rs` を足した計画の後）
 - `cd control-ts && pnpm run typecheck` → exit 0
-- `cd control-ts && npx vitest run src/domains/project_controller.test.ts` → 61 passed（うち新規 7）
-- `cd control-ts && pnpm run test` → vitest 全件 pass、`node --test scripts/*.test.mjs` 47 pass、exit 0
+- `cd control-ts && npx vitest run src/domains/project_controller.test.ts` → 61 passed（うち新規 7）、exit 0
+- `cd control-ts && pnpm run test` → vitest 6 files・174 passed、`node --test scripts/*.test.mjs` 47 pass・0 fail、exit 0
 - `cd control-ts && node scripts/compare.mjs project_controller` → `project_controller: 20/20 matched`、exit 0
-- base と HEAD の TS の比較（使い捨ての script。base の `project_controller.ts` を `git show $CELERIS_WU_BASE:…` で取り出し、
-  fixture の戦略の無い 19 行に通して refs を除いた出力を比べる）→ `same=19 diff=0 launch_root=1`
-- `bash scripts/dev/test-affected.sh`（`script_host_runner.rs` を直す前の commit で実行）→ nextest 9056 件中 9055 passed・1 failed
-  （`celeris-script::script_host_runner script_host_runner_match_passes_all_suites_and_activates`。原因は上の手書き bundle）、
-  web typecheck+unit・control-ts typecheck+test は pass、`test-ts-verify` 20 passed。exit 100
-- 直した後: `cargo nextest run -p celeris-script --test script_host_runner` → 13 passed、exit 0。test-affected の全体は
-  時間の都合で再実行していない（直したのは試験の file 1 つで、落ちた 1 件を含む試験の binary を全部走らせた）
+- `cargo nextest run -p celeris-script --test script_host_runner` → 13 passed、exit 0
+- `bash scripts/dev/test-affected.sh` → exit 0。nextest 9056 件 passed・36 skipped（celeris・celeris-script・task-core・
+  task-dispatch ほか）、`test-ts-verify` 20 passed・0 failed
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
+- 範囲 check（計画の除外の正規表現に `crates/script-runtime/tests/script_host_runner\.rs` を足した形）→ 範囲外の path 無し
+- base と HEAD の TS の比較（1 回目の run で実行。以後 `project_controller.ts` は変えていない。使い捨ての script で base の
+  `project_controller.ts` を `git show $CELERIS_WU_BASE:…` で取り出し、fixture の戦略の無い 19 行に通して refs を除いた出力を比べる）
+  → `same=19 diff=0 launch_root=1`
+- runner の変更が要ることの確認（2 回目の run）: `script_host_runner.rs` だけを base に戻すと
+  `cargo nextest run -p celeris-script --test script_host_runner` → 12 passed・1 failed
+  （`script_host_runner_match_passes_all_suites_and_activates`、`unknown field in snapshot: strategy`、fixture の 20 行目）、exit 100
 
 ## 未解決事項
-- 範囲 check の誤り（plan_issue で申告、2026-12-08 の 2 回目の run）: WU の範囲 check の除外の正規表現に
-  `crates/script-runtime/tests/script_host_runner.rs` が無い。付記 (6) の parity（fixture の行 `approved_strategy_may_launch`）は
-  この試験の手書き bundle の `PC_OPTIONAL_KEYS` に `strategy` を足さないと通らない（runner の変更だけを外すと
-  `cargo nextest run -p celeris-script --test script_host_runner` → 12 passed・1 failed、`unknown field in snapshot: strategy`、
-  exit 100。戻すと 13 passed、exit 0）。fixture の行をやめると付記 (6) を外すことになるので、行を残して範囲の直しを計画に求めた。
-  範囲が直るまで status は blocked。
+- 解消済み: 2 回目の run が申告した範囲 check の誤りは、計画が範囲に `crates/script-runtime/tests/script_host_runner.rs` を足して解消した。
 - stub の C11 new の root の objective に `raise-write-size` が入ることの確認は unit stub-c11 が行う（この WU は TS の決定器の試験まで）。
 - 付記 (5) の結論（承認済みの v2 の後に次の root を起こす規則が無い）はこの WU では変えていない。
 

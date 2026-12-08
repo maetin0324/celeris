@@ -181,7 +181,7 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
 ## D5 holdout の旧新比較
 
 - 対象: holdout v1（19 case、`holdout-manifest.json` の sha256 `43221b57a6976a6e53b210e3de0543667b5956113ab31299df6573f989570d3f`、canary
-  `glh-175c492d9085174f80d5e809a4fcb023`）。LLM 0 で、結果は `metrics-simulated.json` にだけ書く（unit holdout-compare）。
+  は `holdout-manifest.json` の `canary` の値）。LLM 0 で、結果は `metrics-simulated.json` にだけ書く（unit holdout-compare）。
 - 開封: README の手順のまま。unit holdout-compare が result.json の `decisions` に key `goal-loop-holdout-open`（問いに sha256 の 64 桁、選択肢 `open`）を出し、
   人が `open` と答えた後に `python3 -I scripts/dev/goal-loop-eval/holdout.py open --decision <決定の行の json> --out <dir>` で開く。開いた holdout v1 は
   調整用と同じ扱いになり、次の評価には版を上げて封をし直す。

@@ -1,12 +1,12 @@
 ---
 title: 封をした holdout v1 の開封と旧方式・新方式の比較（simulated、LLM 0）
 tasks: [01M985CY47M9DDTT43VJNZPJYG]
-status: blocked
+status: done
 updated: 2026-12-08
 ---
 # 封をした holdout v1 の開封と旧方式・新方式の比較（simulated、LLM 0）
 
-完了日: 未完了（check 3 の leak-check が範囲の外の既存の記述で落ちる。下の「未解決」）
+完了日: 2026-12-08（計画 v2 で範囲に ADR を足し、D5 の canary の 1 行を書き換えて check 3 を通した。下の「ADR の 1 行の修正」）
 
 real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-llm](../../2026-12-07-goal-loop-real-llm.md)）の WU holdout-compare。
 方法は [ADR 2026-12-07-goal-loop-real-llm-loop](../../../adr/2026-12-07-goal-loop-real-llm-loop.md) D5。基準は `$CELERIS_WU_BASE`。
@@ -125,9 +125,18 @@ case ごと（goal_met と理由、新方式の規則と行動、誤検知、新
 |---|---|---|
 | 1 | `python3 -I scripts/dev/goal-loop-eval/metrics.py check …/holdout/metrics-holdout.json && … compare … --section simulated` | exit 0（`ok: simulated 38 rows（除外 0）、real_llm 0 rows`、比較 19・未比較 0） |
 | 2 | compare.json の 19 case に old・new があることの assert | exit 0 |
-| 3 | `python3 -I scripts/dev/goal-loop-eval/holdout.py verify && python3 -I scripts/dev/goal-loop-eval/holdout.py leak-check --root .` | **exit 1**。verify は ok、leak-check が `canary が manifest の外の追跡 file にある: agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` |
-| 4（範囲） | `sh "$CELERIS_WU_SCOPE_PATHS"` の path が `agent-docs/progress/2026-12-07-goal-loop-real-llm/holdout/` だけ | 変えた path はこの dir の 4 file だけ |
-| repo | `cargo fmt --all -- --check`・`bash scripts/dev/test-affected.sh --list`・`sh scripts/dev/progress-index.sh --check` | fmt exit 0、test-affected の対象 0 件（Rust・web の差分なし。本体は 2 分で打ち切られて結果は未確認）、progress-index ok。clippy は未実行 |
+| 3 | `python3 -I scripts/dev/goal-loop-eval/holdout.py verify && python3 -I scripts/dev/goal-loop-eval/holdout.py leak-check --root .` | exit 0（`ok: sha256 … と一致`、`ok: canary は manifest の外の追跡 file に無い`）。ADR の 1 行の修正の前は exit 1 |
+| 4（範囲） | `sh "$CELERIS_WU_SCOPE_PATHS"` の path が `agent-docs/progress/2026-12-07-goal-loop-real-llm/holdout/` と ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` だけ（計画 v2） | exit 0。変えた path はこの dir の 4 file と ADR の 1 file |
+| repo | `cargo fmt --all -- --check`・`bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`sh scripts/dev/progress-index.sh --check` | fmt exit 0。test-affected exit 0（`試験対象の変更なし（docs のみ等）`、repo-health verdict=pass・fail_grade 0、repo_health の python 試験 126 件 OK）。clippy exit 0。progress-index ok |
+
+## ADR の 1 行の修正（計画 v2）
+
+`agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の D5「対象」の 2 行目（184 行目）にあった canary の文字列を、
+「canary は `holdout-manifest.json` の `canary` の値」と読める形に書き換えた。`git diff "$CELERIS_WU_BASE" -- <ADR>` は 1 行の削除と 1 行の追加だけ
+（新しい行は ``  は `holdout-manifest.json` の `canary` の値）。LLM 0 で、…``）。ほかの行は変えていない。canary の値は manifest にだけある。
+修正の後、`holdout.py leak-check --root .` は exit 0（`ok: canary は manifest の外の追跡 file に無い`）。
+
+## 経緯（check 3 が落ちた 3 回の run）
 
 check 3 の原因: ADR D5 の 1 行目（WU adr が書いた。`$CELERIS_WU_BASE` の時点で既にある）が canary の文字列をそのまま書いている。この WU の
 差分は canary を含まない（compare.json・metrics-holdout.json は開封した file を path と sha256 で指すだけ）。ADR はこの WU の範囲の外なので直していない。
@@ -142,15 +151,14 @@ ADR を直すと check 4（範囲）が落ちる。この WU の中では両方�
 `work_unit_retry … （1/2）`・`（2/2）`、計画は v1 のまま）。この run は result.json に `yield` だけを書いて申告する。
 check 1・2・4 は exit 0、check 3 は同じ原因（ADR の 184 行目）で exit 1 を再確認した。
 
+3 回目の申告で計画 v2 が範囲に ADR を足し、4 回目の run（run 01M9AZ2MX5NQEZH2M1SYK4S9V5）が上の 1 行を書き換えた。
+
 ## 未解決
 
-- check 3（leak-check）が base の ADR D5 の canary で落ちる。直し方: ADR D5 の canary の文字列を「manifest の `canary`」に置き換える（1 行）。
-  この WU の範囲（この dir だけ）では直せないので、計画の問題として申告した（result.json の `yield.plan_issue`）。
 - 比較の script の置き場が ADR D5（`holdout.py` の比較の subcommand）と違う。範囲の check がこの dir だけを許すため、ここに置いた。
 
 ## 提案
 
-- ADR D5 から canary の文字列を消し、`leak-check` を通す（holdout-compare の範囲に ADR の 1 file を足すか、修復の leaf を置く）。
 - worker の result.json に `summary` と `yield` が両方あると `yield` が黙って捨てられる。`plan_issue` を持つ `yield` は `summary` より
   優先するか、両方あるときは誤りとして run を止める（`crates/task-worker/src/result_report.rs` の `interpret_result_text`）。
 - compare.py の snapshot の作り方と比較を `holdout.py compare` に移す（ADR D5 の置き場）。そのときに試験（形の違反 0・旧方式は T のある case で

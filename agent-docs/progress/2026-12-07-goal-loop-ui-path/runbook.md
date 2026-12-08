@@ -35,10 +35,14 @@ updated: 2026-12-08
 - repo の検査の結果は下の「検査」。
 
 ## 検査
-（提出時の HEAD で実行した結果を書く）
+提出時の HEAD で実行:
+- `bash scripts/dev/test-affected.sh --list` → exit 0、対象なし。`bash scripts/dev/test-affected.sh` → exit 0（「試験対象の変更なし（docs のみ等）」、repo_health_gate: all checks passed）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0、差分なし。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（ok）。
 
 ## 未解決
-- 「6.」の「上の 1〜5 の本番の操作: どれも未実施」の行は消していない。controller の code を含む release の昇格（1・2）は済んでいるが、
+- 「6.」の「上の 1〜5 の本番の操作: どれも未実施」の行は消していない。controller の code を含む release の昇格と migration（1・2）は済んでいる（`agent-docs/progress/2026-11-27-strategy-v1.md` の closeout-2 が本番 DB を `mode=ro` で読み、controller の表が 0 件であると記録した）が、
   3（CoS の KB skill の版）を本番で取り込んだかは未確認で、4・5 は未実施のため、行全体は済んでいない。
 - 「6.」の残りの行（24〜72 時間の非本番の実稼働、retention の本番での有効化、本番 1 案件の shadow）は 2026-12-08 時点でも済んだ記録が無い（未確認のまま残した）。
 

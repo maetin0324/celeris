@@ -7,7 +7,7 @@ updated: 2026-12-08
 ---
 # real-llm-loop / real-eval（WU）
 
-## 結論（2026-12-08、3 回目の run。提出時の HEAD で実行）
+## 結論（2026-12-08、3 回目と 4 回目の run。提出時の HEAD で実行）
 - 実 LLM の pilot（承認 item5-real-llm、12 試行、13:58:35Z〜16:38:01Z）の出力を `raw/` に取り込み、評価した。費用は 12.67999 USD（欠測 0、
   `raw/grade/pilot-gate.json` の `totals.usd`）、壁時計は 9549 秒、人手介入は 17 回（運用者の起動 1 + driver の人の token の操作 16）。
 - **親の受け入れ条件 1 は未達**。new の C11（pivot の case）の 2 試行は、戦略 v1（selected `raise-write-size`）の反証も戦略の版の変更も
@@ -15,6 +15,10 @@ updated: 2026-12-08
   数値は変えずに `summary.json`（`result: unmet`）に書いた。
 - independent grader（reviewer run の real_llm の判定）は new の 6 試行すべてで `reached`。old.passive の 6 試行は goal-grader の判定が無い。
 - 計画の check のうち 2 つは、成果をどう直しても通らない（下の「check の結果」）。この run は done を返さず、`plan_issue` で replan を求める。
+- 4 回目の run（2026-12-08 20:30Z〜）: 3 回目の run は `result.json` に `yield.plan_issue` と `summary` を一緒に書いたため、celeris は
+  done と読み（`crates/task-worker/src/result_report.rs` は `summary` があれば done にする）、同じ check で不合格にして unit を最初からやり直した。
+  計画の check は変わっていない。4 回目の run は raw・`summary.json`・`metrics-real-llm.json` を変えずに check 0〜3 を取り直し
+  （check 0 と check 2 は exit 1、check 1 と check 3 は exit 0）、`result.json` に `yield` だけを書いて `plan_issue` を返す。
 
 ## 取り込み（`raw/`）
 - 手順: `sh raw/import.sh <--out>`（repo の根で）。`--out` 全体の file ごとの sha256 は `raw/MANIFEST.sha256`（905 file）。作業 tree は
@@ -86,7 +90,7 @@ updated: 2026-12-08
   の version 1 の経路）だけで、人・CoS の `PUT` による replan（version 2 以降）の経路からは呼ばれていない。
 - 範囲外（この WU の範囲は `agent-docs/progress/2026-12-07-goal-loop-real-llm/` の 4 つだけ）なので直していない。提案に書く。
 
-## 前の 2 回の試み（summary.json の prior_attempts に写す値。pilot-budget.json と facts の invocations から読んだ）
+## 前の 2 回の試みの値の出典（pilot-budget.json と facts の invocations から読んだ）
 | 試み | 試行 | 状態 | 既知の USD | 欠測 | tokens（out / cache_read / cache_creation） |
 |---|---|---|---|---|---|
 | real-llm-aborted-20261208T1231Z | C11 new s1 | settled | 0.0003（invocations 0〜2、各 0.0001） | 無し | 15 / 300 / 60 |
@@ -104,7 +108,7 @@ updated: 2026-12-08
 - check 1（summary.json の assert）: exit 1。`refuted_strategies` が 0 件で `len(...)>=1` に当たる。実 LLM の結果に反証が無いので、数値を変えずに通す方法が無い。
 - check 3（`negative.py run --lh-raw raw/lh`）: exit 1。`cases_long_horizon` が goal-grader の判定を読まない。ADR D6 は「読めないときは real-eval が
   `cases_long_horizon` を直す」としているが、この unit の範囲 check は `scripts/dev/goal-loop-eval/negative.py` を許さない。
-- この 2 つは計画の問題として `plan_issue` で返した。
+- この 2 つは計画の問題として `plan_issue` で返す（3 回目の run は `summary` を併記して done と読まれたので、4 回目の run が `yield` だけで返し直す）。
 
 ## 未解決
 - 親の受け入れ条件 1（反証→別の戦略→grader の到達）は実 LLM で未達。C11 の設計（worker が戦略 A を試さずに到達できる）か、root に戦略を渡す経路の

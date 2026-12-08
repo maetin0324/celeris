@@ -36,6 +36,12 @@ def launch_state(row):
     return UNRECORDED
 
 
+def in_flight(row):
+    """起動済み（または起動前と言い切れない）で、まだ終わっていない run。old arm の quiet はこの run がある間は出ない
+    （driver.wait_end）。終わった行は usage が無くても in_flight ではない（欠測は collect_usage が数える）。"""
+    return launch_state(row) != NOT_LAUNCHED and not row.get("finished_at")
+
+
 def settled(row):
     """drain が待つ条件: 終わって usage がある、または起動前に終わった。"""
     if launch_state(row) == NOT_LAUNCHED:

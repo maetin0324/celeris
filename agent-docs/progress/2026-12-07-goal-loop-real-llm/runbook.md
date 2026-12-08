@@ -19,6 +19,40 @@ D7 の本文とこの file が食い違えば、この file に従う。上の 2
 - 評価器の prompt・rubric の合格線を途中で変えない。運用者が途中で reviewer の指示文・`tests/fixtures/long-horizon/grader/check_outcome.py`・`pilot_gate.py` を直したら、
   その後の試行は real_llm に数えない（ADR の決定（共通））。
 
+## 前の試み（2026-12-08）と再実行の前の確認
+運用者は 2026-12-08 に手順 5 を 2 回流した。どちらの出力も `--out`（`/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm`）から下の dir へ退避済みで、
+raw は消していない。費用は各 dir の `pilot-budget.json` の値。
+
+| 開始（UTC） | 退避先（`/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/` の下） | 終わり方 | `usd_spent` | 費用が未確認の試行 |
+|---|---|---|---|---|
+| 12:31Z | `real-llm-aborted-20261208T1231Z` | 中断（`stopped_by` は null。ledger の最後の試行 C11 old.passive s1 は `state` `running` のまま） | 0.0003 | C11 old.passive s1（facts が無く、費用の記録が無い） |
+| 12:40Z | `real-llm-stopped-20261208T1240Z` | exit 3、`stopped_by` `usd_missing`（C11 old.passive s1） | 0.440565 | C11 old.passive s1（worker run 1 件の usage に `cost_usd` が無い） |
+
+12:40Z の `usd_missing` の原因は driver の `wait_end` が old arm を CoS chat run の途中で quiet として終えたこと（[pilot-fix/quiet-inflight.md](pilot-fix/quiet-inflight.md)）。
+再実行はその直しが task の branch に入った後にする。
+
+再実行（手順 5）の前に、人が次の 3 つを確かめる。
+
+1. `--out` の dir が無いこと。あれば消さずに、前の 2 回と同じ形の名前で退避する:
+   ```
+   out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm
+   test ! -e "$out" && echo "ok: $out は無い"
+   # 有れば（上が何も出さなければ）、stopped_by を見て退避する。<state> は stopped（exit 3）か aborted（中断）:
+   python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["stopped_by"], d["usd_spent"])' "$out/pilot-budget.json"
+   mv "$out" "$out-<state>-$(date -u +%Y%m%dT%H%MZ)"
+   ```
+   script は起動のたびに `--out` の `facts/`・`arm-map/`・`trials/`・`ops/`・`grade/` を消すので、退避しないまま流すと前の raw が無くなる。
+2. 前の試みの既知の費用の累計を数える。`pilot_budget.py` は `--out` ごとに `usd_spent` を 0 から数え、前の試みの費用を知らない。承認の上限 60 USD は全ての試みの累計に掛かる:
+   ```
+   python3 -I -c 'import json,sys; v=[(p, json.load(open(p))["usd_spent"]) for p in sys.argv[1:]]; [print(p, u) for p, u in v]; print("known_total", round(sum(u for _, u in v), 6))' /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-*-2026*/pilot-budget.json
+   ```
+   2026-12-08 の 2 回では 0.0003 + 0.440565 = 0.440865 USD。上の 2 つの「費用が未確認の試行」の費用は 0 として足さず、未確認として数える。
+3. 残りが足りることを確かめる。60 − 既知の累計（0.440865）= 59.559135 USD が、12 試行の 1 試行の上限の和（C11 6.0 × 4 + C06 3.5 × 4 + C10 3.5 × 4 = 52 USD）以上であれば、
+   同じ承認の範囲で流す。下回るなら流さず、決定 `real-llm-pilot-run` の答えの note に累計を書いて人の判断を求める（上限を上げて流さない）。
+
+流し終えた後、累計（既知の累計 + 再実行の `usd_spent`）が 60 USD 以下であることを確かめ、引き渡し（手順 7）の答えの note に、前の試みごとの `usd_spent`・費用が未確認の試行・累計を書く。
+累計が 60 USD を超えていれば、超えた値と試行を note に書く。
+
 ## 手順
 1. 作業 tree（前提: unit integrate-build が done で、grader-run と pilot-loop が task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` に入っている）:
    ```
@@ -44,7 +78,7 @@ D7 の本文とこの file が食い違えば、この file に従う。上の 2
      pool には `claude_max_personal` の名の subdir を 1 つだけ置く。pool は `~/.local/celeris` の外に置き、`~/.local/celeris/claude-accounts/` の file を書き換えない
      （credential の用意の仕方は人が決める）。
    - harness は `claude_code`、worker・reviewer・Critic・CoS の route の model は全て `claude-sonnet-5-5`。承認に無い account・model を route に書かない。
-5. 実 LLM（12 試行、上限 60 USD・86400 秒）:
+5. 実 LLM（12 試行、上限 60 USD・86400 秒）。先に上の「前の試み（2026-12-08）と再実行の前の確認」の 1〜3 を済ませる:
    ```
    bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json --llm-config <toml> --cos-route '<toml の配列>' --out /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm --cases C11,C06,C10 --arms new,old.passive --seeds 1,2 --total-wall-secs 86400
    ```
@@ -64,7 +98,7 @@ D7 の本文とこの file が食い違えば、この file に従う。上の 2
    - `ran`: 流し終えた（exit 0）。`--out` に raw がある。
    - `stopped`: 止める条件（exit 3）か人の中断で止まった。raw は途中まで。答えの note に `stopped_by`（人の中断なら `operator`）を書く。
    - `not-run`: 流さない。unit real-eval は親の受け入れ条件 1 を未達として記録する。
-   答えの note には exit code、`--out`、`stopped_by`、`pilot-gate.json` の verdict、`usd_spent`、開始と終了の時刻を書く。答えは GUI の受信箱か
+   答えの note には exit code、`--out`、`stopped_by`、`pilot-gate.json` の verdict、`usd_spent`、前の試みを含めた費用の累計、開始と終了の時刻を書く。答えは GUI の受信箱か
    `POST /api/v1/decisions/{id}/answer` で出す。
 
 ## C11 の戦略 v1 の setup と実 LLM の分担（決定 c11-strategy-v1-setup の条件 3）

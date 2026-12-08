@@ -429,6 +429,7 @@ class TrialEnd(unittest.TestCase):
         t = driver.Trial.__new__(driver.Trial)
         t.a = types.SimpleNamespace(arm=arm, coalesce_secs=1, old_quiet_secs=0, max_wall_secs=300)
         t.ops, t.t0, t.last_reach_at, t.end, t.end_phase = [], 0.0, None, None, None
+        t.db, t.pid, t.setup_tasks = fake_trial_db(self), PID, set()  # 走っている run の無い偽の DB（old arm の quiet が読む）
         t.deadline = time_now() + deadline_in
         seq = list(phases)
         t.controller = lambda: {"state": {"phase": seq.pop(0) if len(seq) > 1 else seq[0]}}
@@ -480,6 +481,149 @@ class TrialEnd(unittest.TestCase):
                                             "cmd": f"python3 -I g.py check-verdict --root /w --bundle {src}/bundle.json v"}]}]
             got = driver.copy_goal_grader(reviews, pathlib.Path(d) / "out", pathlib.Path(d))
         self.assertEqual(got, {"o1": {"files": ["result.json"], "check_exit": None, "result": "reached"}})
+
+
+def fake_trial_db(case):
+    """wait_end が読む表（tasks・runs・chat_threads・chat_runs）だけの一時 SQLite。path を返す。"""
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="driver-quiet-"))
+    case.addCleanup(shutil.rmtree, tmp, True)
+    c = sqlite3.connect(tmp / "celeris.sqlite3")
+    c.executescript(
+        "CREATE TABLE tasks (id TEXT, project_id TEXT, status TEXT, json TEXT);"
+        "CREATE TABLE runs (run_id TEXT, task_id TEXT, role TEXT, started_at TEXT, finished_at TEXT, usage_json TEXT);"
+        "CREATE TABLE chat_threads (id TEXT, project_id TEXT);"
+        "CREATE TABLE chat_runs (run_id TEXT, thread_id TEXT, state TEXT, reason TEXT, started_at TEXT, finished_at TEXT, "
+        "usage_json TEXT, launched_at TEXT, prelaunch_reason TEXT, launch_tracked INTEGER);"
+        f"INSERT INTO chat_threads VALUES ('H1', '{PID}'), ('H2', 'OTHER');")
+    c.commit()
+    c.close()
+    return tmp / "celeris.sqlite3"
+
+
+class QuietInFlight(unittest.TestCase):
+    """old arm の quiet と実行中の run（進捗 2026-12-07-goal-loop-real-llm/pilot-fix/quiet-inflight.md）。
+
+    守る不変条件: old arm の wait_end は、案件の CoS chat run のうち起動済み（または起動前と言い切れない）で終わっていない行
+    （pilot_drain.read_chat_runs・launch_state）と、案件の task の runs のうち finished_at の無い行（setup の task を除く）が
+    1 件でもある間は quiet で終えない。その間は quiet_since を今に戻し、最後の run が終わってから old_quiet_secs 待つ。
+    終わった行（usage の無い interrupted も）・起動前に終わった行・他の案件の行は quiet を止めない。終わり方の値（END_VALUES）と
+    new arm の判定は変えない。
+
+    既存の試験で検出できない理由: TrialEnd の old arm の試験は controller と root_rows を lambda にし、DB を読まなかった。
+    run の実行中かどうかは wait_end の判定に入っておらず、試験も run の行を持たなかった。実 LLM の pilot
+    （2026-12-08 12:40Z、facts a39e59dabc954363）では、human_message（5.5 秒）の後の CoS chat run が走っている間に 15.7 秒で
+    quiet になり、drain の間に CoS が root を作って worker run（45 秒）を起こし、daemon の停止で worker が切られて usage の
+    cost_usd が欠け、試行は usd_missing で止まった。下の試験はこの順を注入した時計と偽の DB で再現する。"""
+
+    T0 = 1000.0
+
+    def setUp(self):
+        self.now = self.T0
+        self.timeline = []  # (仮想の秒, DB を書く関数)。時計が進むと順に当てる。
+
+    def write(self, sql, *args):
+        c = sqlite3.connect(self.t.db)
+        c.execute(sql, args)
+        c.commit()
+        c.close()
+
+    def at(self, secs, sql, *args):
+        self.timeline.append((secs, sql, args))
+
+    def trial(self, arm="old.passive", phase="active", old_quiet_secs=10, deadline_in=600.0):
+        t = driver.Trial.__new__(driver.Trial)
+        t.a = types.SimpleNamespace(arm=arm, coalesce_secs=1, old_quiet_secs=old_quiet_secs, max_wall_secs=deadline_in)
+        t.ops, t.t0, t.last_reach_at, t.end, t.end_phase = [], self.T0, None, None, None
+        t.db, t.pid, t.setup_tasks = fake_trial_db(self), PID, {"SETUP"}
+        t.deadline = self.T0 + deadline_in
+        t.controller = lambda: {"state": {"phase": phase}}
+        t.serve_approvals = t.watch_events = lambda: None
+        t.serve_reach_records = lambda: 0
+        t.proc = types.SimpleNamespace(poll=lambda: None)
+        self.t = t
+        return t
+
+    def sleep(self, secs):
+        self.now += secs
+        while self.timeline and self.timeline[0][0] <= self.now - self.T0:
+            _, sql, args = self.timeline.pop(0)
+            self.write(sql, *args)
+
+    def run_wait_end(self):
+        self.timeline.sort(key=lambda x: x[0])
+        clock = types.SimpleNamespace(time=lambda: self.now, sleep=self.sleep)
+        with mock.patch.object(driver, "time", clock), mock.patch("builtins.print"):
+            self.t.wait_end()
+        end = [o for o in self.t.ops if o["step"] == "end"]
+        self.assertEqual(len(end), 1)
+        return self.t.end, end[0]["at"]
+
+    def test_quiet_waits_for_the_cos_chat_run_and_the_worker_run_it_starts(self):
+        # pilot の順: CoS chat run（0〜63 秒）が 45 秒で root を作り worker run（45〜90 秒）を起こす。
+        self.trial()
+        self.write("INSERT INTO chat_runs VALUES ('c1','H1','running',NULL,'s','',NULL,'l',NULL,1)")
+        self.at(45, "INSERT INTO tasks VALUES ('R1', ?, 'running', '{}')", PID)
+        self.at(45, "INSERT INTO runs VALUES ('w1','R1','worker','s',NULL,NULL)")
+        self.at(63, "UPDATE chat_runs SET state='completed', finished_at='f', usage_json='{}' WHERE run_id='c1'")
+        self.at(90, "UPDATE runs SET finished_at='f', usage_json='{}' WHERE run_id='w1'")
+        self.at(90, "UPDATE tasks SET status='done' WHERE id='R1'")
+        end, at = self.run_wait_end()
+        self.assertEqual(end, "quiet")
+        self.assertGreaterEqual(at, 100)  # 最後の run が 90 秒で終わり、その後 old_quiet_secs（10 秒）
+
+    def test_quiet_since_restarts_when_an_in_flight_cos_chat_run_ends(self):
+        # root も状態の変化も無いまま CoS chat run（起動済み・まだ queued の行）だけが 30 秒まで走る。
+        self.trial()
+        self.write("INSERT INTO chat_runs VALUES ('c1','H1','running',NULL,'s','',NULL,'l',NULL,1)")
+        self.write("INSERT INTO chat_runs VALUES ('c2','H1','queued',NULL,NULL,NULL,NULL,NULL,NULL,1)")
+        self.at(20, "UPDATE chat_runs SET state='completed', finished_at='f', usage_json='{}' WHERE run_id='c2'")
+        self.at(30, "UPDATE chat_runs SET state='completed', finished_at='f', usage_json='{}' WHERE run_id='c1'")
+        end, at = self.run_wait_end()
+        self.assertEqual(end, "quiet")
+        self.assertGreaterEqual(at, 40)
+        self.assertEqual([(o["chat_runs"], o["runs"]) for o in self.t.ops if o["step"] == "in_flight"],
+                         [(2, 0), (1, 0), (0, 0)])
+
+    def test_quiet_waits_for_an_unfinished_run_while_no_root_is_active(self):
+        # root は done のまま、案件の task の run の行（finished_at が無い）が 25 秒まで残る。
+        self.trial()
+        self.write("INSERT INTO tasks VALUES ('R1', ?, 'done', '{}')", PID)
+        self.write("INSERT INTO runs VALUES ('v1','R1','reviewer','s',NULL,NULL)")
+        self.at(25, "UPDATE runs SET finished_at='f', usage_json='{}' WHERE run_id='v1'")
+        end, at = self.run_wait_end()
+        self.assertEqual(end, "quiet")
+        self.assertGreaterEqual(at, 35)
+
+    def test_quiet_is_not_held_by_finished_prelaunch_setup_or_other_project_rows(self):
+        # 終わった行（usage の無い interrupted も）・起動前に終わった行・setup の task・他の案件の行は quiet を止めない。
+        self.trial()
+        self.write("INSERT INTO tasks VALUES ('R1', ?, 'done', '{}'), ('SETUP', ?, 'done', '{}'), ('X', 'OTHER', 'running', "
+                   "'{}')", PID, PID)
+        self.write("INSERT INTO runs VALUES ('w1','R1','worker','s','f','{}'), ('s1','SETUP','worker','s',NULL,NULL), "
+                   "('x1','X','worker','s',NULL,NULL)")
+        self.write("INSERT INTO chat_runs VALUES ('c1','H1','interrupted','orphan takeover','s','f',NULL,'l',NULL,1), "
+                   "('c2','H1','failed',NULL,'s','f',NULL,NULL,'route_unavailable',1), "
+                   "('c3','H2','running',NULL,'s',NULL,NULL,'l',NULL,1)")
+        end, at = self.run_wait_end()
+        self.assertEqual((end, at), ("quiet", 11.0))
+
+    def test_quiet_never_comes_while_a_run_stays_in_flight_and_the_deadline_ends_it(self):
+        self.trial(deadline_in=120.0)
+        self.write("INSERT INTO chat_runs VALUES ('c1','H1','running',NULL,'s',NULL,NULL,'l',NULL,1)")
+        end, _ = self.run_wait_end()
+        self.assertEqual(end, "wall_limit")
+        self.assertIn(end, driver.END_VALUES)
+
+    def test_quiet_check_does_not_change_the_new_arm(self):
+        # new arm は controller の phase だけで終わる（実行中の run があっても blocked・achieved で終える）。
+        for phase in ("blocked", "achieved"):
+            with self.subTest(phase=phase):
+                self.trial(arm="new", phase=phase)
+                self.write("INSERT INTO chat_runs VALUES ('c1','H1','running',NULL,'s',NULL,NULL,'l',NULL,1)")
+                self.write("INSERT INTO runs VALUES ('w1','R1','worker','s',NULL,NULL)")
+                end, at = self.run_wait_end()
+                self.assertEqual((end, at), (phase, 0.0))
+                self.assertEqual([o for o in self.t.ops if o["step"] == "in_flight"], [])
 
 
 class SetupCosDrain(unittest.TestCase):

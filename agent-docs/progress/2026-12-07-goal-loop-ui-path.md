@@ -136,7 +136,26 @@ closeout の変更: この file（front matter・結論・9 行の表の行 1・
 
 ## 証拠（提出時の HEAD で実行）
 
-（closeout の run が下に書く）
+closeout の run で、commit「goal-loop ui-path closeout: 4 操作に E2E の試験名を付け、…」の後に実行した。この節を足した commit は
+この file だけの変更で、試験の対象は変わらない（下の 3 つの文書の検査はこの節の commit の後にも再実行した）。
+- 4 操作の E2E: `CELERIS_SCRIPT_REQUIRE_BUNDLE=1 cargo nextest run -p celeris --test goal_loop_human_ops_e2e --test project_controller_e2e --no-fail-fast`
+  → exit 0、`17 tests run: 17 passed, 0 skipped`。`goal_loop_human_ops_e2e_` の 4 本（`roadmap_revision_approve_and_reject`・
+  `strategy_approve_and_reject`・`decision_answer_releases_only_waiting_unit`・`wait_release_survives_restart`）は全て PASS、残る 13 本は
+  `project_controller_e2e`。1 回目は worktree に `control-ts/node_modules` が無く、bundle を作れずに 17 本とも FAIL した（SKIP でなく失敗に
+  なるのは `CELERIS_SCRIPT_REQUIRE_BUNDLE=1` の契約どおり）。`control-ts` と `web` で `pnpm install --offline --frozen-lockfile`（exit 0）を
+  実行した後の 2 回目が上の結果。
+- web の vitest（`web/node_modules/.bin` を PATH に足して実行）: `vitest run` に表の 7 file（`features/projects/project-{authority-panel,controller-panel,detail-view,overview-panel,roadmap-panel}.test.tsx`・
+  `features/decisions/decision-model.test.ts`・`features/chat/cards/chat-card.test.tsx`）→ exit 0、`Test Files 7 passed`・`Tests 64 passed`。
+- web の対象の e2e: `playwright test e2e/work/goal-path.spec.ts e2e/parity/project-controller.spec.ts e2e/parity/inbox.spec.ts e2e/work/decision-revise.spec.ts e2e/chat/cards.spec.ts --reporter=line`
+  → exit 0、20 tests: 18 passed・2 skipped・0 failed。goal-path の 1 本は passed。skip の 2 本は `WEB_SHOTS_OUT` が要る screenshot の試験
+  （`parity/inbox.spec.ts` の「/inbox fixture screenshots」「/approvals fixture screenshots」）。web の e2e の全体は走らせていない（release gate だけ）。
+- `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`。差分は文書だけ）→ exit 0、「試験対象の変更なし（docs のみ等）」、
+  repo-health は verdict=pass（fail_grade=0・new=0・worsened=0）、`repo_health_gate: all checks passed`。`--list` も exit 0。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0、差分なし。
+- 文書の検査: `sh scripts/dev/progress-index.sh --check` → exit 0（ok）、`python3 scripts/dev/check-architecture-map.py` → exit 0（1162 件の
+  path を確認）、`sh scripts/dev/check-doc-links.sh docs/architecture-map.md agent-docs/progress/2026-12-07-goal-loop-ui-path.md` → ok。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → `agent-docs/progress/2026-12-07-goal-loop-ui-path.md` と `docs/architecture-map.md` の 2 path だけ。
 
 ## 本番への移行
 

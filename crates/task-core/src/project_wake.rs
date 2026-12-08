@@ -349,6 +349,28 @@ pub struct ControllerWaitReason {
     pub details: Vec<String>,
     pub decision_id: Option<String>,
     pub decided_at: Option<String>,
+    /// 何で再開するか（[`resume_note`] の文）。最後の判断の効果が `open_escalation` で、その category の文が
+    /// 空でないときだけ。他は `None`（ADR 2026-12-07-controller-wait-resume-note）。
+    pub resume_note: Option<String>,
+}
+
+/// 止まった案件の再開の条件の文（問いの category から）。文の正本はここ 1 つで、dispatcher の問いの通知の本文と
+/// `GET …/controller` の `summary.waiting.resume_note` が同じ文を使う（ADR 2026-12-07-controller-wait-resume-note）。
+/// `guard_budget` は通知の要約が期限を書くので空。
+pub fn resume_note(category: &str) -> &'static str {
+    match category {
+        "guard_budget" => "",
+        "guard_ttl" => {
+            "外からの応答が来ると自動で再評価します。人が controller の mode を置き直しても再開します。"
+        }
+        "guard_same-failure" => {
+            "人が案件を操作するか、失敗した root が完了すると自動で再評価します。"
+        }
+        _ if category.starts_with("guard_") => {
+            "人が controller の mode を置き直すまで判断しません。"
+        }
+        _ => "人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。",
+    }
 }
 
 /// 許可の範囲。

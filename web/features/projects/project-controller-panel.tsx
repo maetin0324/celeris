@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { apiGet, isApiError } from "../../api/client";
@@ -11,6 +11,7 @@ import { Badge, type BadgeTone } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { ConfirmDialog } from "../../components/ui/confirm-dialog";
 import { StatusBadge } from "../../components/ui/status-badge";
+import { taskArtifactsQuery } from "../artifacts/task-artifacts-view";
 import {
   type AuthorityView,
   dismissAction,
@@ -90,6 +91,8 @@ export type ControllerSummary = {
     details: string[];
     decision_id?: string | null;
     decided_at?: string | null;
+    /** 再開の条件の文（正本は task-core の `project_wake::resume_note`）。最後の判断が人への問いのときだけ入る。 */
+    resume_note?: string | null;
   } | null;
   authority: {
     launch_root_allowed: boolean;
@@ -217,6 +220,28 @@ export function decisionRule(decision: ControllerDecision): string | null {
   return decision.validation || null;
 }
 
+/**
+ * goal-grader の判定の成果物の名前（`goal-grader/<outcome id>/verdict.json`）。正本は task-dispatch の
+ * `review::goal_grader::grader_artifact_name`（`ArtifactProduced.artifact.name` に同じ名前が入る）。
+ */
+export function goalGraderVerdictName(outcomeId: string): string {
+  return `goal-grader/${outcomeId}/verdict.json`;
+}
+
+/** 途中目標の根拠の root（重複なし、出てきた順）。成果物の一覧を root ごとに 1 回だけ取るために使う。 */
+export function outcomeEvidenceRoots(outcomes: ControllerSummary["outcomes"]): string[] {
+  return [...new Set(outcomes.flatMap((outcome) => outcome.evidence_root_ids))];
+}
+
+/** 根拠の root のうち、成果物の一覧にこの途中目標の判定（verdict.json）の名前があるもの。中身は読まない。 */
+export function verdictRoots(
+  outcome: ControllerSummary["outcomes"][number],
+  rootArtifactNames: Readonly<Record<string, readonly string[]>>,
+): string[] {
+  const name = goalGraderVerdictName(outcome.id);
+  return outcome.evidence_root_ids.filter((root) => rootArtifactNames[root]?.includes(name) ?? false);
+}
+
 /** 案件の root task（新しい順ではなく一覧の順。木の詳細は「途中目標と仕事」が持つ）。 */
 export function rootTasks(tasks: ProjectDetail["tasks"]): ProjectDetail["tasks"] {
   return tasks.filter((task) => task.is_root_task || !task.parent_id);
@@ -240,6 +265,7 @@ export function ProjectControllerPanel({
   brief,
   view,
   decisions,
+  rootArtifactNames,
   pendingHumanItems,
   openAuthorityProposals,
   actionPending,
@@ -249,6 +275,8 @@ export function ProjectControllerPanel({
   brief: ProjectBrief | null;
   view: ControllerView;
   decisions: readonly ControllerDecision[];
+  /** 根拠の root ごとの成果物の名前（`GET /tasks/{id}/artifacts`）。まだ読めていない root は無い。 */
+  rootArtifactNames: Readonly<Record<string, readonly string[]>>;
   pendingHumanItems: number;
   openAuthorityProposals: number;
   actionPending: boolean;
@@ -317,6 +345,19 @@ export function ProjectControllerPanel({
                     : "根拠の root なし"}
                   {outcome.recorded ? " / 到達の記録あり" : " / 到達の記録なし"}
                 </span>
+                {verdictRoots(outcome, rootArtifactNames).map((root) => (
+                  <Link
+                    key={root}
+                    className="inline-flex min-h-11 min-w-11 items-center break-words text-label text-primary underline"
+                    to="/tasks/$id"
+                    params={{ id: root }}
+                    search={{ tab: "artifacts" }}
+                    data-testid="controller-outcome-verdict"
+                    data-verdict-root={root}
+                  >
+                    判定の成果物 {goalGraderVerdictName(outcome.id)}（root {root}）
+                  </Link>
+                ))}
               </li>
             ))}
           </ul>
@@ -412,6 +453,11 @@ export function ProjectControllerPanel({
               待機の理由: {WAIT_KIND_LABEL[view.summary.waiting.kind] ?? view.summary.waiting.kind}
               {view.summary.waiting.rule_id ? `（規則 ${view.summary.waiting.rule_id}）` : ""}
             </p>
+            {view.summary.waiting.resume_note ? (
+              <p className="text-label break-words" data-testid="controller-wait-resume">
+                再開の条件: {view.summary.waiting.resume_note}
+              </p>
+            ) : null}
             {view.summary.waiting.details.length > 0 ? (
               <ul className="list-disc space-y-1 ps-5 text-label">
                 {view.summary.waiting.details.map((line) => (
@@ -456,7 +502,12 @@ export function ProjectControllerPanel({
           <Empty text="CoS の要約に待ちはありません。" />
         )}
         <p className="text-label">
-          <Link className="inline-flex min-h-11 min-w-11 items-center text-primary underline" to="/inbox">
+          <Link
+            className="inline-flex min-h-11 min-w-11 items-center text-primary underline"
+            to="/inbox"
+            search={{ project: detail.project.id }}
+            data-testid="controller-inbox-link"
+          >
             受信箱の判断待ち {pendingHumanItems} 件
           </Link>
           <span className="ms-3 text-muted-foreground">許可の提案 {openAuthorityProposals} 件（下の「許可」）</span>
@@ -594,6 +645,13 @@ export function ProjectControllerSection({ detail }: { detail: ProjectDetail }) 
     queryKey: [...key, "authority"],
     queryFn: ({ signal }) => apiGet<AuthorityView>(`${base}/authority`, signal),
   });
+  const evidenceRoots = controller.data ? outcomeEvidenceRoots(controller.data.summary.outcomes) : [];
+  const artifactLists = useQueries({ queries: evidenceRoots.map((root) => taskArtifactsQuery(root)) });
+  const rootArtifactNames: Record<string, readonly string[]> = {};
+  evidenceRoots.forEach((root, index) => {
+    const items = artifactLists[index]?.data?.items;
+    if (items) rootArtifactNames[root] = items.map((view) => view.artifact.name);
+  });
   const inbox = useQuery(inboxItemsQuery({ project: projectId }));
   const openProposals = authority.data?.proposals.filter((p) => p.state === "open").length ?? 0;
   return (
@@ -609,6 +667,7 @@ export function ProjectControllerSection({ detail }: { detail: ProjectDetail }) 
           brief={detail.brief ?? null}
           view={controller.data}
           decisions={decisions.data?.items ?? []}
+          rootArtifactNames={rootArtifactNames}
           pendingHumanItems={inbox.data?.items.length ?? 0}
           openAuthorityProposals={openProposals}
           actionPending={actions.pending}

@@ -408,6 +408,15 @@ if grep -q -E '^scripts/dev/(long-horizon-pilot|parent-eval-blind)/' "$changed";
   ran=1
 fi
 
+# 実 LLM の pilot の launcher の拒否の順（承認の門が --llm-config・--cos-route の検査と cargo build より先）。daemon も
+# cargo build も起こさず数秒で終わる。launcher の順の回帰は以前は test-long-horizon-pilot.sh（一時 daemon・約 1050 秒。
+# test-affected も release gate も走らせない）でしか見つからなかった。
+if grep -q -E '^scripts/dev/(long-horizon-pilot-llm\.sh|long-horizon-pilot/)' "$changed"; then
+  echo "test-affected: bash scripts/dev/long-horizon-pilot/test-launcher-refusals.sh を走らせる（理由: 実 LLM の pilot の launcher の変更）" >&2
+  bash scripts/dev/long-horizon-pilot/test-launcher-refusals.sh
+  ran=1
+fi
+
 # 試験 runner の一時領域の寿命管理（ADR 2026-11-06-test-runner-tmp-lifecycle）の回帰試験。偽 cargo と小さな git fixture だけを使い、
 # 実 cargo・全体試験は走らせない。試験は fixture の中でこの script の写しを動かすので、CELERIS_RUNNER_TMP_TEST を立てて
 # 再入（この検査の中でこの検査をもう一度走らせること）を防ぐ。

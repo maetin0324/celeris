@@ -35,7 +35,8 @@
 # - `--harness config` は実 LLM。人が書いた `--llm-config`（[llm_sources]・[harnesses]・[route_defaults]・
 #   [harness_selection]・[accounts] 等）をそのまま config に足す。人の承認の記録（--approval。approval_id・
 #   approved_by human:<名前>・expires_at・scope の cases/arms/environment・limits の max_usd/max_wall_secs）が要り、
-#   pilot_gate.py check-approval が期限切れ・範囲外・不備を断る（ADR 2026-11-06-phase5-n1-pilot-measurement-contract）。
+#   pilot_budget.py init（pilot_gate.check_approval）が期限切れ・範囲外・不備を --llm-config・--cos-route の検査と
+#   build より先に断る（ADR 2026-11-06-phase5-n1-pilot-measurement-contract）。
 #   Celeris の worker の run の中（CELERIS_RUN_ID がある）では起こさない（ADR 2026-10-07 worker-no-subagents）。
 #   24〜72h の実稼働はこの script の範囲外（人の別途の承認）。
 # - 採点の後に pilot_gate.py judge が測定の契約（usage・cache・USD の欠測、CoS の run、追記専用、拒否・漏洩・二重作用、
@@ -85,27 +86,32 @@ case "$harness" in
             exit 2
         fi
         approval="$(cd "$(dirname "$approval")" && pwd)/$(basename "$approval")"
-        [ -f "$llm_config" ] || { echo "long-horizon-pilot-llm: --llm-config <toml> is required" >&2; exit 2; }
-        [ "$cos_route" != "[]" ] || { echo "long-horizon-pilot-llm: --cos-route must not be empty for --harness config" >&2; exit 2; }
         out="${out:-$llm_dir}"
         ;;
     *) usage ;;
 esac
 command -v python3 >/dev/null || fail "python3 is missing"
-command -v node >/dev/null || fail "node is missing"
-: "${CARGO_TARGET_DIR:?CARGO_TARGET_DIR is required}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 case "$out" in "$v1_dir"*) fail "raw must not be written under the v1 raw ($v1_dir)" ;; esac
 if [ "$harness" != config ]; then
     case "$out" in "$llm_dir"*) fail "stub raw must not be written to $llm_dir" ;; esac
 fi
-# 試行の計画と上限（承認の検査・--total-wall-secs・case.json の上限の欠け は exit 2）。build の前に確かめる。
+# 承認の門と試行の計画・上限（承認の記録の不備・期限切れ・範囲外、--total-wall-secs、case.json の上限の欠けは exit 2）。
+# 判定は pilot_budget.py init（pilot_gate.check_approval）の 1 か所だけ。承認の拒否を他の設定の検査（--llm-config・
+# --cos-route・node・CARGO_TARGET_DIR）と cargo build より先に出す（scripts/dev/long-horizon-pilot/test-launcher-refusals.sh
+# が順を確かめる）。ledger は $out に置くので、$out の検査だけはこの前に要る。
 budget="$root/scripts/dev/long-horizon-pilot/pilot_budget.py"
 ledger="$out/pilot-budget.json"
 python3 -I "$budget" init --ledger "$ledger" --fixtures "$root/tests/fixtures/long-horizon" --harness "$harness" \
     --cases "$cases" --arms "$arms" --seeds "$seeds" ${approval:+--approval "$approval"} \
     ${max_wall:+--max-wall-secs "$max_wall"} ${total_wall:+--total-wall-secs "$total_wall"} || exit $?
+if [ "$harness" = config ]; then
+    [ -f "$llm_config" ] || { echo "long-horizon-pilot-llm: --llm-config <toml> is required" >&2; exit 2; }
+    [ "$cos_route" != "[]" ] || { echo "long-horizon-pilot-llm: --cos-route must not be empty for --harness config" >&2; exit 2; }
+fi
+command -v node >/dev/null || fail "node is missing"
+: "${CARGO_TARGET_DIR:?CARGO_TARGET_DIR is required}"
 unset CELERIS_RUN_DB CELERIS_DB CELERIS_FOLLOWUPS_FILE CELERIS_TASK_ID CELERIS_CONFIG CELERIS_HOME \
     CELERIS_COS_RUN_CREDENTIAL CELERIS_API_PRINCIPAL CELERIS_API_TOKEN CELERIS_API_URL CELERIS_SCRIPT_BUNDLE_DIR || true
 

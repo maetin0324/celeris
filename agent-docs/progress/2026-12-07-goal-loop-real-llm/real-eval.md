@@ -50,12 +50,12 @@ updated: 2026-12-08
 ## 反証された戦略・別の戦略の実行・grader の判定の出典
 - 反証された戦略: なし。C11 new s1・s2 の ops の step は `strategy_v1`（setup、stub、selected `raise-write-size`、候補 `raise-write-size`・`defer-dir-fsync`）の後、
   controller の規則は `pc/outcome-open`・`pc/reach-record`・`pc/resume/question`・`pc/achieved` だけで、`pc/grader-not-reached/replan`・`pc/r1-stall`・戦略 v2 が無い。
-- 別の戦略の実行: 記録上は無い。root の reviewer run の判定理由（`raw/lh/ops/eb0e3c7b6e54e246.json` の `reviews[0].verdicts[0].reason`）は
+- 別の戦略の実行: 記録上は無い。root の reviewer run の判定理由（C11 new s1 の `raw/lh/ops/<trial>.json` の `reviews[0].verdicts[0].reason`。trial id は `summary.json` の `grader.trial`）は
   「params.json は変わらず」「差分は minichunk.py と out/o1.txt だけ」で、measure は value 2・threshold 8。worker は selected の手（write_size を上げる）を
   試さずに別の手（store/load の書き方）で閾値を満たした。D4 の定義で pivot の `wrong`（反証の記録なしに移った）に数えた（C11 new で 2）。
   root の依頼に戦略 v1 の selected が渡っていたかは未確認。
-- grader の判定の出典（C11 new s1）: `raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json`（result `reached`、check_exit 0）、
-  `verdict.json`（grader.kind `real_llm`、model `claude-sonnet-5-5`、reviewer run `01M9AZ7T23C8K63SW24Q00HCVV`、sha256 `f734dc0b…`）、`bundle.json`、`check.txt`。
+- grader の判定の出典（C11 new s1）: `raw/lh/trials/<trial>/goal-grader/o1/result.json`（`summary.json` の `grader.result_json`）（result `reached`、check_exit 0）、
+  `verdict.json`（grader.kind `real_llm`、model `claude-sonnet-5-5`、reviewer run `01M9AZ7T23C8K63SW24Q00HCVV`、sha256 は `summary.json` の `grader.verdict_ref`）、`bundle.json`、`check.txt`。
 - C11 old.passive s2 は root が reviewer run 5 回の後に failed。old の arm には反証・戦略の記録の仕組みが無い（controller mode off）。
 
 ## 失敗パターンと case (b)

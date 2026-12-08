@@ -2125,3 +2125,50 @@ atomic な task で、`task.tree` も v3 の計画も無い。`Dispatcher::worke
    「木の節点でない run・木が無効な run・planner の run は書き方の節を前置きに出さないので読まない」は、本付記 2. の run・木が無効な
    run・planner の run だけに当たる。job の wait の ADR の D1・I1 の「木の節点の run」も本付記 1. の run に読み替える。本 ADR の
    R3a 付記 11. の「木が有効で木の節点の worker の run だけ」は本付記 1. の範囲に広げる。各 ADR の該当の箇所に同じ日の付記・注記を置いた。
+
+## 付記（2026-12-08）: open の決定の needed_before は origin を問わず unit を止める
+
+task 01M9BPT8T211KHY6G8SGVR54E5（調べた記録は `agent-docs/progress/2026-12-08-needed-before-hold.md`）。関係: D7、R5b-prep 付記、R6-1 付記、
+[ADR 2026-11-21-cluster-job-wait-worker-decisions](2026-11-21-cluster-job-wait-worker-decisions.md)。
+
+### 契機
+
+task 01M985CY47M9DDTT43VJNZPJYG で、worker が出した決定 `real-llm-pilot-run`（`needed_before: ["real-eval"]`、open）が残っているのに、unit
+`real-eval` が 2026-12-08 13:56:48Z に `dependency_ready` で `ready` になり（events seq 1130）、そのまま dispatch された（seq 1139、費用は約 1.88 USD）。
+経路は 2 段だった。(1) 12:51:37Z の CoS の PUT（replan v3、seq 787）で、`task_ops::execution::plan_replan` が持ち越した行を `blocked(decision)` から
+`pending` に戻し、人・CoS の replan の経路は `task_ops::tree_plan::plan_hold_writes` を呼ばないので止め直さなかった（planner の replan v2 は
+seq 728 で止め直していた）。(2) 段 `pilot-fix` の途中確認の continue の後、dispatch gate の `promote_newly_ready` → `task_core::newly_ready`
+（`wait::UnitWaitJudge`）が依存と段の障壁だけを見て、決定を見ずに `ready` にした。D7 の「`needed_before` が指す unit は待つ」は、
+決定を出した時点の `blocked(decision)` という 1 回の書き込みにしか表れておらず、unit の状態を書き直す経路がそれを落とせた。
+
+### 決定
+
+1. **待ちの規則**: 節点の unit U は、次のどちらかがある間「決定の待ちがある」。
+   - (i) その節点の決定の行のうち、まだ止めている行（open、または replan と答えて次の計画の採用がまだの行。`still_holds`）の `needed_before` に
+     U の key か `stage:<U の段階>` がある。決定の出どころ（planner・human・worker・daemon）を問わない。
+   - (ii) U の `needs_decisions` の key に、回答済みの行が無い。
+   - 判定は `task_ops::decision::held_by_decisions` の 1 か所に置く（回答による解放 `release_rows` とクラスタ job の終了 `holds_unit` が既に使う関数）。
+     同じ規則を別の関数で書き直さない。
+2. **待ちがある unit の扱い**: `ready`・`running`・`needs_continuation` にしない。kind task の unit は子 task を作らない。待ちは既存の
+   `blocked(decision)` で表し、解放は既存の `release_rows`（回答・`POST /decisions/{id}/withdraw` の取り下げ）に任せる。
+3. **規則を当てる所**:
+   - 計画の採用: planner の replan、人の `PUT`・CoS の `PUT`（`put_plan_audited`）・celerisctl の replan、初回の採用のすべてで、持ち越した行と
+     新しい行に、計画の採用と同じ transaction で規則を当てる。`plan_hold_writes` の止め直しの条件（今は `needs_decisions` の未回答だけ）を
+     規則 1. にそろえる。
+   - `pending` → `ready` の昇格: `newly_ready` を使って行を書くすべての経路（dispatch gate と子の状態の写しの後の `promote_newly_ready`、
+     `finish_phase_integration` の `ready_promotions`、worker の終わりの `dependency_ready`、`unit_task_deps::settle_external`、`tree_adopt` の昇格）で、
+     待ちがある unit は `ready` にせず `blocked(decision)` にする。
+   - kind task の unit の子の作成: 照合を `needs_decisions` だけでなく規則 1. にそろえる。
+   - どれも決定的な関数のまま（決定の表を読むだけ。dispatcher に LLM を入れない）。
+4. **足さないもの**: 新しい task・WU の状態、`blocked_reason`、DB の列、event の種類、設定の欄、新旧の切替は足さない。待ちの正本は決定の行と
+   計画の `needs_decisions` で、unit の `blocked(decision)` はそこから導く写しとする（写しが落ちても、上の 3. の各経路が正本から作り直す）。
+5. **代償**:
+   - 計画を書く者（planner・人・CoS）は、計画の `needs_decisions` から key を外しても open の決定の待ちを外せない。待ちを外すには決定に答えるか、
+     取り下げる。今まで replan で黙って解けていた worker の決定の待ちが、答えまで残る。
+   - worker の決定の `needed_before` が後の段の unit を指すと、その段は答えが出るまで進まない（D7 の意図どおりだが、人の答えを待つ時間は延びうる）。
+   - 計画の採用と昇格のたびに、節点の決定の行を 1 回読む（`decisions` の `root_id` の index）。
+6. **この付記の範囲外（既知の残り）**: 決定を出した時点で `running`・`needs_continuation`・`blocked(question|limit|continuation_cap|plan_issue)`
+   だった unit（`Dispatcher::worker_decisions` は `pending`・`ready` の unit だけを止める）と、人の質問への回答で `resume_after_answer` が戻す unit
+   には、この付記では規則を当てない。同じ記録の「提案」に書いた。
+7. **読み替え**: D7 の「待つもの・待たないもの」は本付記 1. の規則で読む。R5b-prep 付記の「人の計画も `plan_hold_writes` を通す」は初回の採用に
+   しか効いていなかったので、replan にも当てる（本付記 3.）。

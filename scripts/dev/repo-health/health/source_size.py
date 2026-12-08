@@ -71,7 +71,7 @@ def rust_test_mask(lines: list[str], str_mask: list[bool] | None = None) -> list
             end = j
         else:
             indent = len(lines[j]) - len(lines[j].lstrip())
-            end = j if lines[j].rstrip().endswith(";") else mod.block_end(lines, j + 1, indent, str_mask)
+            end = j if lines[j].rstrip().endswith((";", ",")) else mod.block_end(lines, j + 1, indent, str_mask)
         for k in range(i, end + 1):
             mask[k] = True
     if sum(mask) != mod.analyze_rust_file(lines).inline_test_lines:

@@ -123,7 +123,10 @@ def is_ts_test(path: str) -> bool:
 
 
 MOD_DECL_RE = re.compile(r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*(\{|;)")
-CFG_TEST_RE = re.compile(r"^\s*#\[cfg\((all\()?test")
+# `#[cfg(test)]`, `#[cfg(all(test, ...))]` and `#[cfg(any(test, ...))]` with `test` first. The other
+# arms of `any(test, feature = "...")` are taken to be test-only features (off in the production
+# build), so the gated item counts as test. `cfg(not(test))` and an `any(...)` without `test` do not.
+CFG_TEST_RE = re.compile(r"^\s*#\[cfg\(((all|any)\()?test")
 
 
 def rust_string_mask(lines: list[str]) -> list[bool]:
@@ -242,14 +245,14 @@ def analyze_rust_file(lines: list[str]) -> RustFileInfo:
         else:
             # Some other cfg(test)-gated item embedded in production code: a test-only
             # helper fn/const/struct/impl, not a whole `mod`. Mask its extent too, since
-            # it is still test-only content living inside the production file.
+            # it is still test-only content living inside the production file. A line ending
+            # in `;` (statement, `use`, unit struct) or `,` (struct field, struct-literal
+            # field, enum variant, match arm) is a one-line item; anything else opens a block.
             indent = len(lines[j]) - len(lines[j].lstrip())
-            if lines[j].rstrip().endswith(";"):
+            if lines[j].rstrip().endswith((";", ",")):
                 end = j
-            elif "{" in lines[j] or not lines[j].rstrip().endswith(";"):
-                end = block_end(lines, j + 1, indent, str_mask)
             else:
-                end = j
+                end = block_end(lines, j + 1, indent, str_mask)
             for k in range(i, end + 1):
                 test_mask[k] = True
 

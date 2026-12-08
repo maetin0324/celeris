@@ -43,7 +43,13 @@
 #   上限）を判定し、`<out>/grade/pilot-gate.json` と pc_rollout.py 用の `<out>/grade/pilot-facts.json` を書く。
 #   欠測は合格にしない（verdict unknown）。stub・config-stub の G7 は pending。
 # - 本番の DB・daemon・config・release に触れない（--state-root が本番の dir なら driver が断る）。
-# exit: 0 = 全試行が終わり採点できた（--harness config は gate も pass）、1 = 失敗、2 = 使い方の誤り・承認が無い・
+# - 試行ごとに stderr へ 1 行 `long-horizon-pilot-llm: trial <case> <arm> s<seed> end=<end> phase=<phase> roots=<statuses>
+#   wall=<秒> goal_grader=<o>:<result>,...` を出す（driver.py の end_line。end は achieved・cancelled・blocked・quiet・wall_limit）。
+#   stub・config-stub で end=wall_limit の試行があれば、全試行の raw を書いて採点した後に exit 1（切られた模擬の試行を確認の
+#   合格にしない。ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 trial-cut）。--harness config の壁時計の停止は
+#   承認の上限で止まることなので、この判定はしない（exit は下の 3 の意味のまま）。
+# exit: 0 = 全試行が終わり採点できた（--harness config は gate も pass）、1 = 失敗（stub・config-stub の試行が壁時計で
+#       切られたときを含む）、2 = 使い方の誤り・承認が無い・
 #       case.json に上限が無い、3 = 止める条件で止めた（pilot-budget.json の stopped_by）か、--harness config で gate が
 #       pass でない（欠測・上限超え・拒否など。pilot-gate.json を読む）。
 set -euo pipefail
@@ -188,6 +194,7 @@ fi
 # 試行ごとに pilot_budget.py next が前の試行の費用を読み、止める条件を判定して次の試行と上限を出す。共有の期限
 # （ADR 2026-11-06-cos-run-launch-accounting-and-drain D3）は最初の試行の開始から数え、全試行が同じ総量を分け合う。
 stopped=0
+cut=""
 while :; do
     set +e
     line="$(python3 -I "$budget" next --ledger "$ledger" --out "$out")"
@@ -212,6 +219,10 @@ EOF
         --script-deploy "$bin/script-deploy" --case "$case" --arm "$arm" --seed "$seed" --max-wall-secs "$trial_wall" \
         $trial_args "$@" >"$work/$name.log" 2>&1 || { tail -40 "$work/$name.log" >&2; fail "trial $case $arm seed $seed failed"; }
     cp "$work/$name.log" "$out/ops/$name.log"
+    summary="$(sed -n 's/^pilot: summary //p' "$work/$name.log")"
+    [ -n "$summary" ] || fail "trial $case $arm seed $seed wrote no summary line (see $out/ops/$name.log)"
+    echo "long-horizon-pilot-llm: $summary" >&2
+    case "$summary" in *" end=wall_limit "*) cut="$cut $name" ;; esac
 done
 if ! ls "$out"/facts/*.json >/dev/null 2>&1; then
     [ "$stopped" -eq 0 ] || { echo "long-horizon-pilot-llm: stopped before any trial finished: $ledger" >&2; exit 3; }
@@ -225,6 +236,9 @@ python3 -I "$root/scripts/dev/long-horizon-pilot/pilot_gate.py" judge --raw "$ou
 gate_rc=$?
 set -e
 case "$gate_rc" in 0|1|3) ;; *) fail "pilot_gate.py judge failed (exit $gate_rc)" ;; esac
+if [ "$harness" != config ] && [ -n "$cut" ]; then
+    fail "wrote $out (harness $harness), but trials were cut by the wall limit (end=wall_limit):$cut"
+fi
 if [ "$stopped" -eq 1 ]; then
     echo "long-horizon-pilot-llm: wrote $out (harness $harness), but stopped before the remaining trials: $ledger" >&2
     exit 3

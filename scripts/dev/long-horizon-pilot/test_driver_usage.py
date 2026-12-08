@@ -415,5 +415,113 @@ class ReachRecord(unittest.TestCase):
                           (4, driver.GOAL_GRADER_SOURCE, None)])
         self.assertEqual(rec["reviewer_runs"], ["rv1", "rv2"])
 
+class TrialEnd(unittest.TestCase):
+    """試行の終わり方 end（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 trial-cut）。
+
+    守る不変条件: (1) wait_end は終わり方を achieved・cancelled・blocked・quiet・wall_limit のどれかに決め、ops に step end の
+    1 行（end・phase）を書く。共有の期限に当たれば wall_limit。(2) ops/<trial>.json と facts の end は同じ値で、launcher が出す
+    行（end_line）は end・phase・root の状態・wall・Outcome ごとの goal_grader の result を持つ。(3) copy_goal_grader は
+    result.json の result を返す。既存の試験で検出できない理由: これまでの driver は期限に当たった試行を drain の
+    wall_limit_hit にだけ書き、launcher は試行の終わり方を見ずに exit 0 を返した。final review で config-stub の試行が
+    root の作成の前に切られても、試験はどれも落ちなかった（pilot_gate の判定は unknown、launcher は exit 0）。"""
+
+    def trial(self, arm, phases, roots=(), deadline_in=60.0):
+        t = driver.Trial.__new__(driver.Trial)
+        t.a = types.SimpleNamespace(arm=arm, coalesce_secs=1, old_quiet_secs=0, max_wall_secs=300)
+        t.ops, t.t0, t.last_reach_at, t.end, t.end_phase = [], 0.0, None, None, None
+        t.deadline = time_now() + deadline_in
+        seq = list(phases)
+        t.controller = lambda: {"state": {"phase": seq.pop(0) if len(seq) > 1 else seq[0]}}
+        t.root_rows = lambda: [{"status": s} for s in roots]
+        t.serve_approvals = t.watch_events = lambda: None
+        t.serve_reach_records = lambda: 0
+        t.proc = types.SimpleNamespace(poll=lambda: None)
+        return t
+
+    def ends(self, t):
+        with mock.patch.object(driver.time, "sleep", lambda _s: None):
+            t.wait_end()
+        return t.end, t.end_phase, [(o["step"], o.get("end"), o.get("phase")) for o in t.ops if o["step"] == "end"]
+
+    def test_new_arm_ends_with_the_controller_phase(self):
+        self.assertEqual(self.ends(self.trial("new", ["active", "achieved"], ["done"])),
+                         ("achieved", "achieved", [("end", "achieved", "achieved")]))
+        self.assertEqual(self.ends(self.trial("new", ["active", "cancelled"])),
+                         ("cancelled", "cancelled", [("end", "cancelled", "cancelled")]))
+        self.assertEqual(self.ends(self.trial("new", ["blocked"], ["done"])),
+                         ("blocked", "blocked", [("end", "blocked", "blocked")]))
+
+    def test_old_arm_ends_quiet_without_active_roots(self):
+        self.assertEqual(self.ends(self.trial("old.passive", ["active"], ["done"])),
+                         ("quiet", "active", [("end", "quiet", "active")]))
+
+    def test_deadline_ends_with_wall_limit_and_the_last_phase(self):
+        t = self.trial("new", ["active"], deadline_in=-1.0)
+        self.assertEqual(self.ends(t), ("wall_limit", None, [("end", "wall_limit", None)]))
+        self.assertEqual(t.ops[-1]["secs"], 300)
+        t = self.trial("old.passive", ["active"], ["running"], deadline_in=0.0)
+        self.assertEqual(self.ends(t)[0], "wall_limit")
+        self.assertIn(t.end, driver.END_VALUES)
+
+    def test_end_line_has_end_phase_roots_wall_and_grader_results(self):
+        rec = {"case": "C11", "arm": "new", "seed": 1, "end": "achieved", "phase": "achieved", "root_statuses": ["done"],
+               "wall_secs": 46, "goal_grader": {"o2": {"result": None}, "o1": {"result": "reached"}}}
+        self.assertEqual(driver.end_line(rec), "trial C11 new s1 end=achieved phase=achieved roots=done wall=46 "
+                                               "goal_grader=o1:reached,o2:-")
+        cut = {**rec, "end": "wall_limit", "phase": None, "root_statuses": [], "wall_secs": 1, "goal_grader": {}}
+        self.assertEqual(driver.end_line(cut), "trial C11 new s1 end=wall_limit phase=- roots=- wall=1 goal_grader=-")
+
+    def test_copy_goal_grader_returns_the_result(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = pathlib.Path(d) / "art" / "goal-grader" / "o1"
+            src.mkdir(parents=True)
+            (src / "result.json").write_text(json.dumps({"result": "reached"}))
+            reviews = [{"command_checks": [{"source": driver.GOAL_GRADER_SOURCE,
+                                            "cmd": f"python3 -I g.py check-verdict --root /w --bundle {src}/bundle.json v"}]}]
+            got = driver.copy_goal_grader(reviews, pathlib.Path(d) / "out", pathlib.Path(d))
+        self.assertEqual(got, {"o1": {"files": ["result.json"], "check_exit": None, "result": "reached"}})
+
+
+class SetupCosDrain(unittest.TestCase):
+    """setup の daemon を止める前の CoS chat run の drain（付記 2026-12-08 trial-cut）。
+
+    守る不変条件: 戦略 v1 の setup の間に起きた案件の CoS chat run が、終わって usage が書かれる前に setup の daemon を止めない。
+    期限までに終わらなければ試行を失敗にする（usage の無い interrupted の run を試行の daemon に持ち込まない）。既存の試験で
+    検出できない理由: drain は試行の終わりにだけあり、単体試験（test_pilot_drain.py）は drain の関数だけを見ていた。setup の
+    直後に daemon を止めると、run は usage の無い interrupted になり、試行の controller の予算の guard が usd_unknown で root を
+    起こさずに blocked にした（SIGSTOP の再現は進捗 pilot-loop/trial-cut.md）。"""
+
+    def trial(self, rows):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="driver-setup-drain-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        c = sqlite3.connect(tmp / "celeris.sqlite3")
+        c.execute("CREATE TABLE chat_threads (id TEXT, project_id TEXT)")
+        c.execute("CREATE TABLE chat_runs (run_id TEXT, thread_id TEXT, state TEXT, reason TEXT, started_at TEXT, "
+                  "finished_at TEXT, usage_json TEXT, launched_at TEXT, prelaunch_reason TEXT, launch_tracked INTEGER)")
+        c.execute("INSERT INTO chat_threads VALUES ('T1', ?)", (PID,))
+        c.executemany("INSERT INTO chat_runs VALUES (?, 'T1', ?, ?, 'x', ?, ?, 'x', NULL, 1)", rows)
+        c.commit()
+        c.close()
+        t = driver.Trial.__new__(driver.Trial)
+        t.a = types.SimpleNamespace(drain_settle_secs=0.0)
+        t.db, t.pid, t.deadline = tmp / "celeris.sqlite3", PID, time_now()
+        return t
+
+    def test_settled_runs_pass_and_return_the_drain_result(self):
+        t = self.trial([("r1", "completed", None, "y", '{"input_tokens": 1}')])
+        got = t.settle_setup_cos()
+        self.assertEqual(got["timed_out"], [])
+
+    def test_an_interrupted_run_without_usage_fails_the_trial(self):
+        t = self.trial([("r1", "completed", None, "y", '{"input_tokens": 1}'),
+                        ("r2", "interrupted", "orphan takeover; continuing in a new run", "y", None)])
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            t.settle_setup_cos()
+
+
+def time_now():
+    return driver.time.time()
+
+
 if __name__ == "__main__":
     unittest.main()

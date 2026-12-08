@@ -14,6 +14,9 @@
 #     root も判断も無く trace の events が空なので、exit 2（trace shape）でも合格にする。exit と理由は出力に書く。
 # (4) (3) の new の C11 の trace を patterns.py judge --trace <file> に通すと exit 0 か 1（判定不能の 2 でない）。
 # (5) oracle の answer_tokens（B の語）が public/C11 の file と stub_harness.py に出ない（B の手の正本は oracle/C11/b-hand だけ）。
+# (6) 壁時計で切られた模擬の試行: --harness config-stub --cases C11 --arms new --max-wall-secs 1 が exit 1 で、stderr に
+#     end=wall_limit の行があり、ops/<trial>.json と facts の end が wall_limit（ADR D4 の付記 2026-12-08 trial-cut）。
+#     (1)(2) の各試行の行は end=wall_limit でない（launcher が exit 0 を返したことと同じ）。
 # stub の結果は simulated で、実 LLM の有効性に数えない。
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -141,5 +144,23 @@ if hits or not tokens:
     print(f"hits: {hits}", file=sys.stderr)
     sys.exit(1)
 print(f"test-real-llm-entry: (5) {len(tokens)} answer tokens absent from {len(files)} files")
+PY
+echo "test-real-llm-entry: (6) config-stub C11 × new --max-wall-secs 1 は切られて exit 1" >&2
+set +e
+bash "$root/scripts/dev/long-horizon-pilot-llm.sh" --harness config-stub --out "$tmp/cut" \
+    --cases C11 --arms new --max-wall-secs 1 >"$tmp/cut.log" 2>&1
+rc=$?
+set -e
+grep 'end=' "$tmp/cut.log" >&2 || true
+[ "$rc" -eq 1 ] || { tail -20 "$tmp/cut.log" >&2; fail "(6) cut trial: launcher exited $rc, want 1"; }
+grep -q '^long-horizon-pilot-llm: trial C11 new s1 end=wall_limit ' "$tmp/cut.log" || fail "(6) no end=wall_limit line"
+python3 -I - "$tmp/cut" <<'PY' || fail "(6) end in ops/facts"
+import json, pathlib, sys
+raw = pathlib.Path(sys.argv[1])
+ops = [json.loads(f.read_text()) for f in (raw / "ops").glob("*.json")]
+facts = [json.loads(f.read_text()) for f in (raw / "facts").glob("*.json")]
+assert [o["end"] for o in ops] == ["wall_limit"] and [f["end"] for f in facts] == ["wall_limit"], (ops, facts)
+assert [o["step"] for o in ops[0]["ops"]].count("end") == 1, ops[0]["ops"]
+print("test-real-llm-entry: (6) end=wall_limit in ops and facts")
 PY
 echo "test-real-llm-entry: OK"

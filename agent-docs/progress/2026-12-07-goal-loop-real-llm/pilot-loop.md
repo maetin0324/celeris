@@ -37,6 +37,10 @@ plan v3 の final review の不合格 2 件（条件 1・4）を直した WorkUn
 - pilot-loop review-fix: fixtures に bytecode を書かない import と goal-grader の写し先 trials/<trial>/goal-grader/<o>/
 - pilot-loop review-fix: ADR D4 の付記と進捗に原因・直した所・check の結果を書く
 - pilot-loop review-fix: 進捗に文書の検査の結果を書き、試行の id を hash と読まれない形にする
+- pilot-loop trial-cut: 試行の終わり方 end を ops・facts に書き、launcher が試行ごとの end の行を出して切られた模擬の試行を exit 1 にする
+- pilot-loop trial-cut: ADR D4 の付記と進捗に原因・直した所・約 30 秒の空きの出所・check の結果を書く
+- pilot-loop trial-cut: 戦略 v1 の setup の daemon を止める前に案件の CoS chat run の drain を待つ（check 3 の stub C11 new の blocked の修正）
+- pilot-loop trial-cut: 進捗に check 3 の不合格の原因・SIGSTOP の再現・修正と提出時の HEAD の check 1〜6 の結果を書く
 - 統合の commit（integrate wu/c11-case・wu/pilot-budget・wu/driver-c11）
 
 ## 受け入れ条件ごとの証拠
@@ -85,6 +89,12 @@ review-fix の後の HEAD の検査（test-affected・clippy・fmt・文書の�
 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は 4 件（ADR・approval-item5.json・pilot-loop.md・runbook.md）。
 
 ## 未解決
+- （trial-cut、2026-12-08）plan v4 の final review の条件 1 の `fs=[]` は、config-stub の試行が壁時計で root の作成の前に切られ、launcher が exit 0 を
+  返した形と同じだった（review の raw は消えており、切られたことは未確認）。今は driver が試行の終わり方 `end` を記録し、launcher は試行ごとに
+  `end=` の行を出して stub・config-stub の `end=wall_limit` を exit 1 にする。root の作成までの約 30 秒は `crates/task-api` の API の wake の
+  coalesce（固定 30 秒）によるもので、範囲外のため直していない。前の review の test-affected の exit 100 は再現しなかった。
+  また、stub の C11 new の試行が約 10 回に 1 回 `blocked`（root なし）で終わっていた。setup の daemon を案件の CoS chat run の途中で止めていたためで、
+  driver が止める前に drain を待つように直した（SIGSTOP で再現と修正を確認）。詳細は [pilot-loop/trial-cut.md](pilot-loop/trial-cut.md)。
 - Task の受け入れ条件 4 の command（基準 `git merge-base HEAD main` の test-affected）を python の試験の後に流す確認は、review-fix の WU では
   していない（WU の test-affected は `$CELERIS_WU_BASE` が基準）。統合 integrate-repair と final review が流す。
 - 実 LLM の pilot は未実施（人が runbook で流す）。費用・時間・pivot の妥当性・達成率は未計測。

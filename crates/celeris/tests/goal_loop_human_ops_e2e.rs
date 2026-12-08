@@ -34,6 +34,16 @@
 //!   `publish::check_before_sign`・回答と同じ tx の human_epoch の前進）と本番の組み立て（`build_dispatcher`・config の
 //!   `[execution]`・fake の harness の subprocess）を通さない。task-api の `tests/decisions.rs`（`answering_an_open_decision_resumes_and_records_the_event` など）は HTTP を通すが、dispatcher の
 //!   tick と WU の run を通さない。
+//! - 待ちの解除（root が failed で終わり、controller が `root_failed:<root>` を 1 回聞いて `blocked` で待つ。CoS が人の
+//!   発言を引いて次の試行の起票の許可を `POST …/authority/proposals` で提案し、人が Web の受信箱・案件の画面の「許可」
+//!   「却下」と同じ POST で答える）: 許可（提案から `POST …/authority/grants`）なら次の tick で controller が再開し
+//!   （`pc/resume/question`、根拠 `authority_answered`）、次の試行の root を 1 本だけ起こす（`pc/root-ended/answered`）。
+//!   却下（`POST …/authority/proposals/{p}/dismiss`）なら再開（根拠 `question_dismissed`）の後も起票の許可が無いので
+//!   root を起こさない。どちらも同じ key の問いを再び出さず、再起動（`SqliteStore::open` と dispatcher の作り直し）の後に
+//!   仮想時刻を進めて tick を重ねても root・起票の判断・問いの数が増えない。既存の `goal_loop_impl_e2e_a_root_failed_*`・
+//!   `goal_loop_effects_root_failed_*`（task-dispatch）は答えを store に直接書き（`authority_grant_insert_tx` と
+//!   `authority_unblock_tx`）、人の token の検査・提案の受理（`proposal_id`）・却下の経路と本番の組み立て
+//!   （`build_dispatcher`）を通さない。task-api の `authority_ledger_*` は HTTP を通すが controller の tick を通さない。
 
 mod support;
 
@@ -967,4 +977,324 @@ async fn goal_loop_human_ops_e2e_decision_answer_releases_only_waiting_unit() {
         plan_decision_row(&w, root, "d2").status,
         DecisionStatus::Open
     );
+}
+
+// 試験 4（WU ops-wait）: controller の問いへの人の回答で待ちが解け、再起動の後も重複起票 0。
+
+const WAIT_TEST: &str = "goal_loop_human_ops_e2e_wait_release_survives_restart";
+
+/// 判断の記録の規則（`explanation.rule_id`。無ければ検証の結果）。
+fn rule_of(d: &ProjectControllerDecision) -> String {
+    let v: Value = serde_json::from_str(&d.proposal_json).unwrap_or(Value::Null);
+    [
+        &v["proposal"]["explanation"]["rule_id"],
+        &v["explanation"]["rule_id"],
+        &v["rule_id"],
+    ]
+    .into_iter()
+    .find_map(|r| r.as_str().map(str::to_owned))
+    .unwrap_or_else(|| d.validation.clone())
+}
+
+/// 効果が失敗していない `escalate` の問いの key（判断の古い順。同じ key が 2 回あれば聞き直し）。
+fn escalate_keys(w: &HumanOpsWorld) -> Vec<String> {
+    w.decisions()
+        .iter()
+        .filter(|d| d.effect_state != task_core::project_wake::EffectState::Failed)
+        .filter_map(|d| serde_json::from_str::<Value>(&d.proposal_json).ok())
+        .filter(|v| v["proposal"]["action"]["kind"] == "escalate")
+        .filter_map(|v| {
+            v["proposal"]["action"]["question_key"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// 案件の controller の phase（`GET …/controller`）。
+async fn phase(w: &HumanOpsWorld) -> String {
+    let r = w.get(&w.project_path("/controller")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    r.body["state"]["phase"].as_str().expect("phase").to_owned()
+}
+
+/// 人が controller の mode を置く（Web の mode の button と同じ `PUT …/controller`）。`extra` は本文に足す欄。
+async fn put_mode(w: &HumanOpsWorld, mode: &str, extra: Value) {
+    let r = w.get(&w.project_path("/controller")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let revision = r.body["state"]["revision"].as_i64().expect("revision");
+    let mut body = json!({"mode": mode, "expected_revision": revision,
+                          "reason": "次の試行の起票は人が受信箱で 1 回ずつ許す"});
+    if let (Value::Object(body), Value::Object(extra)) = (&mut body, extra) {
+        body.extend(extra);
+    }
+    let r = w.human("PUT", &w.project_path("/controller"), body).await;
+    assert_eq!(r.status, 200, "controller put {mode}: {}", r.body);
+}
+
+/// root を worker の再試行しない error で failed にする（worker の run の結果の代役。人の操作ではない。
+/// `project_controller_core_s7_infra_failure_waits` と同じ遷移）。
+fn fail_root(w: &HumanOpsWorld, root: TaskId) {
+    if w.store.get(root).expect("get").expect("root").status == Status::Draft {
+        w.store
+            .apply_transition(root, Trigger::Accept, None)
+            .expect("accept");
+    }
+    for (name, trigger) in [
+        ("dispatch", Trigger::Dispatch),
+        ("worker error", Trigger::WorkerError { retryable: false }),
+    ] {
+        w.store
+            .apply_transition(root, trigger, None)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    assert_eq!(
+        w.store.get(root).expect("get").expect("root").status,
+        Status::Failed
+    );
+}
+
+/// 今から `days` 日後（RFC3339）。
+fn later(days: i64) -> String {
+    (OffsetDateTime::now_utc() + time::Duration::days(days))
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("rfc3339")
+}
+
+/// 待ちの世界: 人が Roadmap v1（`o1`）を承認し、起票の許可を 1 回に絞って controller を上げ直した（`shadow` → `enabled`、
+/// `launch_grant_budget` 1）案件。人は案件の CoS thread に指示を書く（CoS の提案の根拠）。最初の tick が `o1` の root を
+/// 起こし（許可を使い切る）、その root が failed で終わると、controller は `root_failed:<root>` を 1 回聞いて `blocked` で
+/// 待つ。答える前は tick を重ねても聞き直さず、root を起こさない。返り値は世界・root・問いの key・人の発言の id。
+async fn with_root_failed_question() -> Option<(HumanOpsWorld, TaskId, String, String)> {
+    let mut w = HumanOpsWorld::start(WAIT_TEST, REQUEST, |store, project| {
+        approve_roadmap(
+            store,
+            project,
+            vec![outcome("o1", &[O1_ACCEPTANCE], &[])],
+            HUMAN_ACTOR,
+            OffsetDateTime::now_utc(),
+        );
+    })
+    .await?;
+    put_mode(&w, "shadow", json!({})).await;
+    put_mode(&w, "enabled", json!({"launch_grant_budget": 1})).await;
+    let r = w
+        .human(
+            "POST",
+            "/api/v1/chat/threads",
+            json!({"project_id": w.project.to_string()}),
+        )
+        .await;
+    assert!(r.status == 200 || r.status == 201, "thread: {}", r.body);
+    let thread = r.body["thread"]["id"].as_str().expect("thread").to_owned();
+    let r = w
+        .human(
+            "POST",
+            &format!("/api/v1/chat/threads/{thread}/messages"),
+            json!({"client_message_id": "human-ops-wait-1",
+                   "text": "root が失敗したら、次の試行を起こすかは私が受信箱で決める",
+                   "attachment_ids": [], "reply_to_id": null, "mode": "queue", "resume_queue": false}),
+        )
+        .await;
+    assert_eq!(r.status, 202, "message: {}", r.body);
+    let said = r.body["message"]["id"]
+        .as_str()
+        .expect("message id")
+        .to_owned();
+
+    w.tick();
+    let roots = w.roots();
+    assert_eq!(roots.len(), 1, "rules: {:?}", rules(&w));
+    let root = roots[0];
+    fail_root(&w, root);
+    w.tick();
+    let key = format!("root_failed:{root}");
+    assert_eq!(
+        escalate_keys(&w),
+        vec![key.clone()],
+        "rules: {:?}",
+        rules(&w)
+    );
+    assert!(
+        w.decisions().iter().any(|d| rule_of(d) == "pc/root-ended"),
+        "rules: {:?}",
+        rules(&w)
+    );
+    assert_eq!(phase(&w).await, "blocked");
+    assert!(
+        w.store
+            .project_controller_notice_recorded(&format!(
+                "project_controller:escalate:{}:{key}",
+                w.project
+            ))
+            .expect("notice"),
+        "the question reaches the human's inbox"
+    );
+    for _ in 0..3 {
+        w.tick();
+    }
+    assert_eq!(escalate_keys(&w), vec![key.clone()], "asked once");
+    assert_eq!(w.roots().len(), 1, "no root before the answer");
+    assert_eq!(phase(&w).await, "blocked");
+    Some((w, root, key, said))
+}
+
+fn rules(w: &HumanOpsWorld) -> Vec<String> {
+    w.decisions().iter().map(rule_of).collect()
+}
+
+/// CoS が人の発言を引いて、問い `key` に答える次の試行の起票の許可（`launch_root`、案件の範囲、1 回）を提案する
+/// （`authority.grant_propose`）。返り値は提案の行。
+async fn cos_proposes_next_attempt(w: &mut HumanOpsWorld, key: &str, said: &str) -> Value {
+    let body = json!({
+        "question_key": key,
+        "scope": {"kind": "project", "ref": w.project.to_string()},
+        "action_class": "launch_root",
+        "source": {"kind": "human_message", "ref": said},
+        "expires_at": later(7),
+        "budget": 1,
+        "note": "人の発言のとおり、失敗した root の次の試行の起票を 1 回許すかを人に聞く",
+    });
+    let path = w.project_path("/authority/proposals");
+    let r = w.cos("POST", &path, body).await;
+    assert_eq!(r.status, 200, "CoS proposal: {}", r.body);
+    let result = &r.body["operation"]["result"];
+    assert_eq!(result["already_asked"], false, "{}", r.body);
+    assert_eq!(result["proposal"]["question_key"], key, "{}", r.body);
+    result["proposal"].clone()
+}
+
+/// 判断の記録に、問い `key` を根拠 `reason` で解いた再開（`pc/resume/question`）があるか。
+fn resumed_by(w: &HumanOpsWorld, key: &str, reason: &str) -> bool {
+    w.decisions().iter().any(|d| {
+        rule_of(d) == "pc/resume/question"
+            && d.proposal_json
+                .contains(&format!("\"reason\":\"{reason}\""))
+            && d.proposal_json.contains(key)
+    })
+}
+
+/// 再起動の後に仮想時刻を進めて tick を重ねても、root・起票の判断・問いが増えないことを確かめる。
+async fn assert_restart_adds_nothing(w: &mut HumanOpsWorld, roots: usize, key: &str) {
+    let launched = w.launched_outcomes();
+    let keys = escalate_keys(w);
+    w.restart();
+    for _ in 0..12 {
+        w.advance(3600);
+        w.tick();
+    }
+    w.restart();
+    w.tick();
+    assert_eq!(w.roots().len(), roots, "no duplicate root after restarts");
+    assert_eq!(
+        w.launched_outcomes(),
+        launched,
+        "no new launch after restarts"
+    );
+    assert_eq!(escalate_keys(w), keys, "no new question after restarts");
+    assert_eq!(
+        escalate_keys(w).iter().filter(|k| *k == key).count(),
+        1,
+        "{key} is asked once"
+    );
+    // 起票の判断の root key に重複が無い（同じ root を 2 回起こさない）。
+    let mut root_keys: Vec<String> = w
+        .decisions()
+        .iter()
+        .filter_map(|d| serde_json::from_str::<Value>(&d.proposal_json).ok())
+        .filter(|v| v["proposal"]["action"]["kind"] == "launch_root")
+        .filter_map(|v| {
+            v["proposal"]["action"]["root"]["key"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    let n = root_keys.len();
+    root_keys.sort();
+    root_keys.dedup();
+    assert_eq!(root_keys.len(), n, "duplicate root keys: {root_keys:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goal_loop_human_ops_e2e_wait_release_survives_restart() {
+    // 許可: 人が CoS の提案を受けて許可する（Web の「許可」と同じ `POST …/authority/grants`、`proposal_id` つき）。
+    let Some((mut w, root1, key, said)) = with_root_failed_question().await else {
+        return;
+    };
+    let proposal = cos_proposes_next_attempt(&mut w, &key, &said).await;
+    let r = w
+        .human(
+            "POST",
+            &w.project_path("/authority/grants"),
+            json!({"scope": proposal["scope"], "action_class": proposal["action_class"],
+                   "source": proposal["source"], "expires_at": proposal["expires_at"],
+                   "budget": proposal["budget"], "note": proposal["note"],
+                   "proposal_id": proposal["id"]}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "grant: {}", r.body);
+    assert_eq!(r.body["question_key"], key.as_str(), "{}", r.body);
+    assert_eq!(r.body["granted_by"], HUMAN_ACTOR, "{}", r.body);
+    assert_eq!(w.roots().len(), 1, "the answer alone launches nothing");
+    w.tick();
+    assert!(
+        resumed_by(&w, &key, "authority_answered"),
+        "rules: {:?}",
+        rules(&w)
+    );
+    let roots = w.roots();
+    assert_eq!(roots.len(), 2, "one next attempt: {:?}", rules(&w));
+    assert_eq!(roots[0], root1);
+    assert!(
+        rules(&w).iter().any(|r| r == "pc/root-ended/answered"),
+        "rules: {:?}",
+        rules(&w)
+    );
+    assert_eq!(
+        w.launched_outcomes(),
+        vec![vec!["o1".to_owned()], vec!["o1".to_owned()]]
+    );
+    assert_ne!(phase(&w).await, "blocked");
+    assert_eq!(escalate_keys(&w), vec![key.clone()], "not asked again");
+    assert_restart_adds_nothing(&mut w, 2, &key).await;
+
+    // 却下: 人が CoS の提案を断る（Web の「却下」と同じ `POST …/authority/proposals/{p}/dismiss`）。controller は再開
+    // するが、起票の許可が無いので次の試行の root を起こさない。同じ問いは聞き直さない。
+    let Some((mut w, root1, key, said)) = with_root_failed_question().await else {
+        return;
+    };
+    let proposal = cos_proposes_next_attempt(&mut w, &key, &said).await;
+    let pid = proposal["id"].as_str().expect("proposal id").to_owned();
+    let before = human_epoch(&w).await;
+    let r = w
+        .human(
+            "POST",
+            &w.project_path(&format!("/authority/proposals/{pid}/dismiss")),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "dismiss: {}", r.body);
+    assert_eq!(
+        human_epoch(&w).await,
+        before + 1,
+        "a dismissal is a human change"
+    );
+    w.tick();
+    assert!(
+        resumed_by(&w, &key, "question_dismissed"),
+        "rules: {:?}",
+        rules(&w)
+    );
+    assert_eq!(
+        w.roots(),
+        vec![root1],
+        "no next attempt after the dismissal"
+    );
+    assert_eq!(
+        escalate_keys(&w).iter().filter(|k| **k == key).count(),
+        1,
+        "not asked again: {:?}",
+        escalate_keys(&w)
+    );
+    assert_restart_adds_nothing(&mut w, 1, &key).await;
 }

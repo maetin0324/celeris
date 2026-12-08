@@ -6,7 +6,9 @@
 //!   （`human:web`。Web の button と同じ）と CoS の run の bearer で in-process に呼び（`oneshot`）、本番の
 //!   `build_dispatcher` に control-ts の bundle の `TsProjectDecider` を入れて controller の tick を仮想時刻で回す。
 //!   再起動は dispatcher を捨て、`SqliteStore::open` と `build_dispatcher` で作り直す。LLM を呼ばない（CoS の run は
-//!   起こさず、bearer だけを発行する）。本番の DB・config・daemon に触れない。
+//!   起こさず、bearer だけを発行する。worker の run は [`WORKER_STUB`] の sh が受ける）。本番の DB・config・daemon に
+//!   触れない。計画の実行を見る試験は [`HumanOpsWorld::start_with`] で config に節を足し、[`HumanOpsWorld::dispatch`]
+//!   で本物の `Dispatcher::tick` を回す。
 //!
 //! 時刻（WU harness の記録 §時刻）: API の handler は実時計（`OffsetDateTime::now_utc`）で書き、dispatcher は仮想時刻
 //! （`test_hooks::e2e::set_wall_clock`）で読む。仮想時刻は実時計より 1 日前から始め、人・CoS の API を呼ぶたびに直後に
@@ -156,6 +158,16 @@ impl HumanOpsWorld {
         request: &str,
         before_enable: impl FnOnce(&SqliteStore, ProjectId),
     ) -> Option<Self> {
+        Self::start_with(test, request, "", before_enable).await
+    }
+
+    /// [`HumanOpsWorld::start`] に、config の末尾へ `extra_toml` の節（`[execution]` など）を足したもの。
+    pub async fn start_with(
+        test: &str,
+        request: &str,
+        extra_toml: &str,
+        before_enable: impl FnOnce(&SqliteStore, ProjectId),
+    ) -> Option<Self> {
         let bundle = dist_bundle(test, "project_controller")?;
         let sha = bundle.manifest.bundle_sha256.clone();
         let (runtime, policy) = start_policy(bundle.source(), sha);
@@ -167,7 +179,11 @@ impl HumanOpsWorld {
         let project = project_row(request, "pilot:human-ops");
         store.project_create(&project).expect("project");
         before_enable(&store, project.id);
-        std::fs::write(home.join("config.toml"), config_text(project.id)).expect("config");
+        std::fs::write(
+            home.join("config.toml"),
+            format!("{}{extra_toml}", config_text(project.id)),
+        )
+        .expect("config");
         let config = Config::load(&home.join("config.toml")).expect("config load");
         let settings = celeris::api_settings(
             &config,
@@ -271,6 +287,15 @@ impl HumanOpsWorld {
     pub fn tick(&mut self) {
         self.advance(TICK_STEP_SECS);
         e2e::tick_project_controller(self.d.as_mut().expect("dispatcher"));
+    }
+
+    /// 本物の `Dispatcher::tick` を 1 回回す（run の起動・照合・WU の進行・cron の段。仮想時刻は進めない）。
+    pub fn dispatch(&mut self) -> task_dispatch::TickReport {
+        self.d
+            .as_mut()
+            .expect("dispatcher")
+            .tick()
+            .expect("dispatcher tick")
     }
 
     /// 仮想時刻を `secs` 秒進める。
@@ -479,6 +504,12 @@ fn at(s: &str) -> OffsetDateTime {
     OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).expect("rfc3339")
 }
 
+/// worker の stub（fake の harness の command。LLM を呼ばない）: run の要求（stdin の JSON）を読み、`done` を返す。
+/// planner の run（要求に `execution_planner` がある）では、作業場所（cwd）に試験が置いた `plan.json` があれば
+/// `artifacts_dir` の `execution-plan.json` に写す（planner の出力の代役。計画の検証・採用は本物の dispatcher が行う）。
+/// それ以外の run は `artifacts_dir` に `result.json`（`summary` だけ）を書く。
+const WORKER_STUB: &str = r#"p=$(cat); a=$(printf '%s' "$p" | grep -o '"artifacts_dir":"[^"]*"' | head -n 1 | cut -d '"' -f 4); mkdir -p "$a"; case "$p" in *'"execution_planner":'*) if [ -f plan.json ]; then cp plan.json "$a/execution-plan.json"; fi ;; *) echo '{"summary":"ok","evidence":[]}' > "$a/result.json" ;; esac; echo '{"type":"done","summary":"ok","evidence":[]}'"#;
+
 /// 本番の config の最小形（fake の harness・controller enabled・この案件だけを許す）。
 fn config_text(project: ProjectId) -> String {
     format!(
@@ -496,7 +527,7 @@ principal = "{HUMAN_ACTOR}"
 token_file = "human.token"
 
 [adapters.fake]
-command = ["sh", "-c", "cat >/dev/null; echo '{{\"type\":\"done\",\"summary\":\"ok\",\"evidence\":[]}}'"]
+command = ["sh", "-c", '''{WORKER_STUB}''']
 
 [llm_sources.local]
 kind = "fake"

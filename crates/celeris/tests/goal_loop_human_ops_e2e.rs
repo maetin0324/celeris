@@ -24,6 +24,16 @@
 //!   token の回答の経路（`plan_answer` の live な節点の検査・回答と同じ tx の human_epoch の前進）、controller の
 //!   tick、overview を通さない。`project_overview_*`（task-api）は人の回答の HTTP を通すが、実行の入口と
 //!   controller の tick を通さない。
+//! - 決定の回答（planner の計画の決定 d1・d2 に、人が Web と同じ `POST /api/v1/decisions/{id}/answer` で答える）は、
+//!   その決定を `needs_decisions` に持つ unit だけを待ち（`blocked(decision)`）から戻す。計画は本物の dispatcher が
+//!   planner の run（worker の stub が計画を写す）から検証・採用し、人の `POST /tasks/{id}/execution/plan-gate` の
+//!   承認の後、本物の `Dispatcher::tick` で決定を待たない unit c が回答の前に done になり、d1 の回答の後に a だけが
+//!   走り、b は d2 を待ち続ける。再起動の後も b は止まり、a は走り直さない。既存の
+//!   `unanswered_decision_blocks_only_dependents_and_answers_flow_into_inputs`（task-dispatch）は回答を
+//!   `task_ops::decision::answer` の直呼びで入れ、計画の承認も store に直接書くので、人の token の経路（`require_admin`・
+//!   `publish::check_before_sign`・回答と同じ tx の human_epoch の前進）と本番の組み立て（`build_dispatcher`・config の
+//!   `[execution]`・fake の harness の subprocess）を通さない。task-api の `tests/decisions.rs`（`answering_an_open_decision_resumes_and_records_the_event` など）は HTTP を通すが、dispatcher の
+//!   tick と WU の run を通さない。
 
 mod support;
 
@@ -680,5 +690,281 @@ async fn goal_loop_human_ops_e2e_strategy_approve_and_reject() {
         s.experiments().len(),
         2,
         "no duplicate entry after a restart"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 試験 3: 決定の回答（計画の決定 d1・d2 と、それを `needs_decisions` に持つ unit）
+// ---------------------------------------------------------------------------
+
+const DECISION_TEST: &str = "goal_loop_human_ops_e2e_decision_answer_releases_only_waiting_unit";
+/// 依頼文に Outcome の block を置かない（controller は root を起こさない。計画の root は試験が置く）。
+const DECISION_REQUEST: &str = "計画の決定に人が答えた所だけを進める。";
+/// 木の分解を有効にする（dispatcher の tree の試験の `tree_dispatcher` と同じ: gate `on`・`[execution.tree]`）。
+const TREE_CONFIG: &str = "\n[execution]\ngate = \"on\"\n\n[execution.tree]\nenabled = true\n";
+/// 落ち着くまで回す tick の上限と、run・判定の無い tick がこの数だけ続いたら落ち着いたとみなす数（tree_decisions の
+/// `run_until_quiet` と同じ）。
+const SETTLE_MAX_TICKS: usize = 1500;
+const SETTLE_QUIET_TICKS: usize = 50;
+
+/// 計画の leaf の unit（段階 `s1`、check は `true`）。
+fn plan_leaf(key: &str) -> Value {
+    json!({
+        "key": key,
+        "stage": "s1",
+        "kind": "implement",
+        "title": format!("Leaf {key}"),
+        "objective": format!("Implement {key} thoroughly and completely"),
+        "depends_on": [],
+        "done_when": [format!("{key} is done")],
+        "checks": [{"cmd": "true", "expect_exit": 0}],
+    })
+}
+
+/// 計画の決定（`needed_before` は unit の key）。
+fn plan_decision(key: &str, unit: &str) -> Value {
+    json!({
+        "key": key,
+        "question": format!("{unit} の前に決める {key}"),
+        "options": [{"key": "org-vault", "label": "組織の金庫"}, {"key": "manual", "label": "手で入れる"}],
+        "recommended": "org-vault",
+        "cost_of_reversal": "medium",
+        "needed_before": [unit],
+    })
+}
+
+/// planner の計画（`celeris.execution-plan/3`）: 段階 s1 に leaf a・b・c。a は d1、b は d2 を待ち、c は決定を待たない。
+fn decision_plan() -> Value {
+    json!({
+        "schema": task_core::EXECUTION_PLAN_SCHEMA_V3,
+        "rationale": "a と b は人の決定を待ち、c は待たない",
+        "stages": [{"key": "s1", "kind": "implement", "title": "Stage s1"}],
+        "units": [plan_leaf("a"), plan_leaf("b"), plan_leaf("c")],
+        "decisions": [plan_decision("d1", "a"), plan_decision("d2", "b")],
+    })
+}
+
+/// 案件の compound の root（人の明示の compound。子が継ぐ予算は 30 turns）。作業場所に planner の stub が写す
+/// `plan.json` を置く。
+fn plan_root(w: &HumanOpsWorld) -> TaskId {
+    let mut root = project_task(w.project, "決定を持つ計画");
+    let ws = w.config.workspace_root.join(root.id.to_string());
+    std::fs::create_dir_all(&ws).expect("root workspace");
+    std::fs::write(ws.join("plan.json"), decision_plan().to_string()).expect("plan.json");
+    root.workspace = task_core::WorkspaceSpec::Local {
+        path: ws,
+        mode: None,
+    };
+    root.budget.max_turns = 30;
+    root.routing = Some(task_core::TaskRouting {
+        execution_hint: Some(task_core::ExecutionHintSpec {
+            mode: task_core::ExecutionMode::Compound,
+            explicit: true,
+        }),
+        ..Default::default()
+    });
+    w.store.create_task(&root, vec![]).expect("root");
+    root.id
+}
+
+/// 本物の `Dispatcher::tick` を落ち着くまで回す（決定を待つ unit が残る木は `idle` にならないので、run・判定・
+/// 実行中の task の無い tick が [`SETTLE_QUIET_TICKS`] 続いたら止める）。
+async fn settle(w: &mut HumanOpsWorld) {
+    let mut quiet = 0;
+    for _ in 0..SETTLE_MAX_TICKS {
+        let r = w.dispatch();
+        if r.idle {
+            return;
+        }
+        let in_db = |status| !w.store.list(Some(status)).expect("list").is_empty();
+        let busy = r.reclaimed + r.dispatched + r.finished + r.reviewed + r.in_flight > 0
+            || in_db(Status::Running)
+            || in_db(Status::Reviewing);
+        quiet = if busy { 0 } else { quiet + 1 };
+        if quiet >= SETTLE_QUIET_TICKS {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the dispatcher never settled");
+}
+
+fn plan_unit(w: &HumanOpsWorld, root: TaskId, key: &str) -> task_core::WorkUnitRow {
+    w.store
+        .work_units_for(root)
+        .expect("work units")
+        .into_iter()
+        .find(|u| u.key == key)
+        .unwrap_or_else(|| panic!("no unit {key}"))
+}
+
+fn plan_decision_row(w: &HumanOpsWorld, root: TaskId, key: &str) -> task_core::DecisionRow {
+    w.store
+        .decisions_list(Some(root))
+        .expect("decisions")
+        .into_iter()
+        .rfind(|r| r.key == key)
+        .unwrap_or_else(|| panic!("no decision {key}"))
+}
+
+/// unit `key` が決定を待って止まり（`blocked(decision)`）、一度も run していない。
+fn assert_waits(w: &HumanOpsWorld, root: TaskId, key: &str, decision: &str) {
+    let u = plan_unit(w, root, key);
+    assert_eq!(u.status, task_core::WorkUnitStatus::Blocked, "{key}: {u:?}");
+    assert_eq!(
+        u.blocked_reason,
+        Some(task_core::WorkUnitBlockedReason::Decision),
+        "{key}: {u:?}"
+    );
+    assert_eq!(u.runs, 0, "{key} has not run");
+    assert_eq!(u.needs_decisions, vec![decision.to_owned()], "{key}");
+}
+
+/// unit `key` が 1 回 run して done になった。
+fn assert_done_once(w: &HumanOpsWorld, root: TaskId, key: &str) {
+    let u = plan_unit(w, root, key);
+    assert_eq!(u.status, task_core::WorkUnitStatus::Done, "{key}: {u:?}");
+    assert_eq!(u.runs, 1, "{key} ran once");
+}
+
+/// root の event のうち、unit `key` の遷移（seq と遷移先）。
+fn unit_moves(events: &[(u64, Event)], key: &str) -> Vec<(u64, task_core::WorkUnitStatus)> {
+    events
+        .iter()
+        .filter_map(|(seq, e)| match e {
+            Event::WorkUnitTransitioned { key: k, to, .. } if k == key => Some((*seq, *to)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goal_loop_human_ops_e2e_decision_answer_releases_only_waiting_unit() {
+    let Some(mut w) =
+        HumanOpsWorld::start_with(DECISION_TEST, DECISION_REQUEST, TREE_CONFIG, |_, _| {}).await
+    else {
+        return;
+    };
+    let root = plan_root(&w);
+
+    // planner の run（stub が計画を写す）を本物の dispatcher が検証・採用する。決定を持つ root の計画は人の承認を待ち、
+    // 決定 d1・d2 は planner が出した path 付きの要求になり、a と b は `blocked(decision)` で止まる。
+    settle(&mut w).await;
+    for (key, unit) in [("d1", "a"), ("d2", "b")] {
+        let row = plan_decision_row(&w, root, key);
+        assert_eq!(row.status, DecisionStatus::Open, "{key}");
+        assert_eq!(
+            row.request.raised_by.origin,
+            DecisionOrigin::Planner,
+            "{key}"
+        );
+        assert_eq!(row.needed_before, vec![unit.to_owned()], "{key}");
+    }
+    assert_waits(&w, root, "a", "d1");
+    assert_waits(&w, root, "b", "d2");
+    assert_eq!(plan_unit(&w, root, "c").runs, 0, "the plan awaits approval");
+
+    // 人が Web と同じ `POST /tasks/{id}/execution/plan-gate` で計画を承認すると、決定を待たない c だけが走る。
+    let r = w
+        .human(
+            "POST",
+            &format!("/api/v1/tasks/{root}/execution/plan-gate"),
+            json!({"action": "approve", "note": "計画を読んだ"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "plan-gate: {}", r.body);
+    settle(&mut w).await;
+    assert_done_once(&w, root, "c");
+    assert_waits(&w, root, "a", "d1");
+    assert_waits(&w, root, "b", "d2");
+    assert_eq!(
+        w.store.get(root).expect("get").expect("root").status,
+        Status::Ready,
+        "the root waits for its units"
+    );
+
+    // 人が Web と同じ `POST /api/v1/decisions/{id}/answer` で d1 だけに答える。回答は a だけを待ちから戻す。
+    let d1 = plan_decision_row(&w, root, "d1");
+    let r = w
+        .human(
+            "POST",
+            &format!("/api/v1/decisions/{}/answer", d1.id),
+            json!({"option": "manual", "note": "まず手で試す"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "answer d1: {}", r.body);
+    assert_eq!(r.body["effect"], "resume", "{}", r.body);
+    assert_eq!(r.body["resumed"], json!(["a"]), "{}", r.body);
+    assert_eq!(
+        plan_unit(&w, root, "a").runs,
+        0,
+        "the answer itself runs nothing"
+    );
+
+    // 次の tick から a だけが走り、b は d2 を待ち続ける。
+    settle(&mut w).await;
+    assert_done_once(&w, root, "a");
+    assert_waits(&w, root, "b", "d2");
+    assert_done_once(&w, root, "c");
+    assert_eq!(
+        plan_decision_row(&w, root, "d1").status,
+        DecisionStatus::Answered
+    );
+    let d2 = plan_decision_row(&w, root, "d2");
+    assert_eq!(d2.status, DecisionStatus::Open);
+    assert_eq!(
+        w.store.get(root).expect("get").expect("root").status,
+        Status::Ready,
+        "b still holds the stage"
+    );
+
+    // events: 人の回答は d1 の 1 件だけ（主体は人の token の `human:web`）。c は回答の前に done、a は回答の後に初めて
+    // 走り、b は一度も走らない。
+    let events = w.store.events_for(root).expect("events");
+    let answers: Vec<(u64, &str, &str)> = events
+        .iter()
+        .filter_map(|(seq, e)| match e {
+            Event::DecisionAnswered { id, by, .. } => Some((*seq, id.as_str(), by.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    let (answered_at, id, by) = answers[0];
+    assert_eq!((id, by), (d1.id.as_str(), HUMAN_ACTOR));
+    let running = task_core::WorkUnitStatus::Running;
+    let done = task_core::WorkUnitStatus::Done;
+    assert!(
+        unit_moves(&events, "c")
+            .iter()
+            .any(|(seq, to)| *to == done && *seq < answered_at),
+        "c finished before the answer"
+    );
+    let a_moves = unit_moves(&events, "a");
+    assert!(
+        a_moves.iter().any(|(_, to)| *to == running),
+        "a ran: {a_moves:?}"
+    );
+    assert!(
+        a_moves
+            .iter()
+            .filter(|(_, to)| *to == running)
+            .all(|(seq, _)| *seq > answered_at),
+        "a ran only after the answer: {a_moves:?}"
+    );
+    assert!(
+        !unit_moves(&events, "b")
+            .iter()
+            .any(|(_, to)| *to == running),
+        "b never ran"
+    );
+
+    // 再起動（`SqliteStore::open` と dispatcher の作り直し）の後も、b は止まったまま、a は走り直さない。
+    w.restart();
+    settle(&mut w).await;
+    assert_done_once(&w, root, "a");
+    assert_waits(&w, root, "b", "d2");
+    assert_eq!(
+        plan_decision_row(&w, root, "d2").status,
+        DecisionStatus::Open
     );
 }

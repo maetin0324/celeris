@@ -71,7 +71,12 @@ plan v4 の final review の条件 1（config-stub の new の C11 で `goal-gra
   glob の検査も exit 0（command 全体 49 秒）。
 - 単体試験: `test_driver_usage.py` 29 件 OK（`TrialEnd` 5 件を足した）、`test_pilot_gate.py` OK、`scripts/dev/long-horizon-pilot/test_*.py` と
   `scripts/dev/goal-loop-eval/test_*.py` は全て exit 0。その後の fixtures の `git status --porcelain --ignored` は空。
-- repo の検査・check 3・check 4 の結果は [pilot-loop.md](../pilot-loop.md) の「検査」に書く。
+- check 5: `bash scripts/dev/test-affected.sh` exit 0（248 秒。pilot の単体試験・test-git-seed・test-stub-reviewer・test-launcher-refusals）、
+  `cargo clippy --workspace -- -D warnings` exit 0、`cargo fmt --all -- --check` exit 0、grader・patterns.py・grader_input.py の `git diff --quiet` exit 0、
+  `check-doc-links.sh`・`check-adr-numbers.sh`（493 files）・`progress-index.sh --check` は ok。
+- check 6（範囲）: 範囲外の path 0 件。
+- check 3 の一部: python の試験の後の fixtures の `git status --porcelain --ignored` は空、`cargo nextest run -p celeris-campaign --test long_horizon_public_contract` は
+  14 件 pass。`test-real-llm-entry.sh`（(6) を足した）と check 4（stub の 6 試行）は run の壁時計が足りず、この WU では流していない（統合の検査と final review が流す）。
 
 ## 未解決
 - 約 30 秒の空きの owner の修復（`crates/task-api` の API の wake の coalesce を daemon の `[project_controller] coalesce_secs` から渡す）はしていない（範囲外）。

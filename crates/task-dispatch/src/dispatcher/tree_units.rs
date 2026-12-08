@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
-use task_ops::decision_hold::is_held;
+use task_ops::decision::hold::is_held;
 
 impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用する /3 の計画に unit の gate をかけ（上げる・下げるを spec に

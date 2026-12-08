@@ -522,7 +522,15 @@ pub fn replan(
         now,
     )?;
     let new_plan = write.new_plan.clone();
-    store.write_tx(|tx| write_replan_tx(tx, write))?;
+    store.execution_plan_replan(
+        write.task_id,
+        write.old_plan_id,
+        write.new_plan,
+        write.updated_work_units,
+        write.new_work_units,
+        write.extra_events,
+        write.plan_event,
+    )?;
     Ok((new_plan, diff))
 }
 
@@ -1032,22 +1040,20 @@ pub fn plan_replan(
         }
     }
 
-    // ADR-0079 付記（2026-12-08）3.: 木の計画の replan は、どの経路でも決定の待ちを同じ transaction で当て直す。
-    let after_events = if v3 && limits.tree.enabled {
+    // ADR-0079 付記（2026-12-08）3.・8.: 木の計画の replan は、どの経路（planner・人の PUT・CoS の PUT・celerisctl）でも
+    // 計画の決定を出し、計画から消えた planner / human の決定を取り下げる（版の置き換えと同じ transaction）。unit の止めは
+    // 昇格と dispatch の前の止め直し（`decision::hold`）が当てる。
+    if v3 && limits.tree.enabled {
         let decision_run = (origin, planner_run_id.as_deref());
-        let rows = [&mut updated_work_units, &mut new_work_units];
-        crate::tree_plan::replan_decision_holds(
+        extra_events.extend(crate::tree_plan::replan_decision_events(
             store,
             &task,
             &validated.spec,
             new_version,
             decision_run,
-            rows,
             now,
-        )?
-    } else {
-        Vec::new()
-    };
+        )?);
+    }
 
     // ADR 2026-10-23-stage-order-and-plan-stall D3: 書く未完の行の依存は、採用後の有効な行（前の版で done の繰り越し行を
     // 含む）に解決できなければならない。解決できない依存は待っても満たされないので採用しない。
@@ -1104,7 +1110,6 @@ pub fn plan_replan(
             new_work_units,
             extra_events,
             plan_event,
-            after_events,
         },
         diff,
     ))
@@ -1144,8 +1149,8 @@ fn replan_reason(reason: &str, diff: &ReplanDiff) -> String {
     reason_with_diff
 }
 
-/// [`plan_replan`] が組み立てた書き込み。[`write_replan_tx`] が書く（CoS の監査経路〈ADR 2026-10-09 D5〉は監査と
-/// 同じ transaction で）。
+/// [`plan_replan`] が組み立てた書き込み（`execution_plan_replan` の引数そのもの）。CoS の監査経路
+/// （ADR 2026-10-09 D5）は同じ値を `SqliteStore::execution_plan_replan_tx` に渡す。
 #[derive(Debug, Clone)]
 pub struct ReplanWrite {
     pub task_id: TaskId,
@@ -1155,31 +1160,6 @@ pub struct ReplanWrite {
     pub new_work_units: Vec<WorkUnitRow>,
     pub extra_events: Vec<Event>,
     pub plan_event: Event,
-    /// `plan_event` の後に同じ transaction で積む event（計画の決定の要求・取り下げと、決定の待ちで止めた行の
-    /// `WorkUnitTransitioned{decision}`。ADR-0079 付記 2026-12-08 3.）。
-    pub after_events: Vec<Event>,
-}
-
-/// [`plan_replan`] の書き込みを呼び出し側の transaction で書く（版の置き換え → `after_events`）。[`replan`] と CoS の
-/// 監査経路（`put_plan_audited`）が使う。
-pub fn write_replan_tx(
-    tx: &rusqlite::Connection,
-    write: ReplanWrite,
-) -> Result<(), task_core::StoreError> {
-    SqliteStore::execution_plan_replan_tx(
-        tx,
-        write.task_id,
-        write.old_plan_id,
-        write.new_plan,
-        write.updated_work_units,
-        write.new_work_units,
-        write.extra_events,
-        write.plan_event,
-    )?;
-    for ev in &write.after_events {
-        SqliteStore::append_event_tx(tx, write.task_id, ev)?;
-    }
-    Ok(())
 }
 
 /// タスクの `active` な計画と WorkUnit（`GET`/`celerisctl execution plan show` が使う）。

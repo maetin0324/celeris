@@ -209,7 +209,7 @@ pub fn plan_hold_writes(
     };
     let stamp = crate::decision::rfc3339(now);
     let hold = |row: WorkUnitRow, rows: &mut Vec<WorkUnitRow>, events: &mut Vec<Event>| {
-        let (updated, event) = crate::decision_hold::hold_row(&row, &stamp);
+        let (updated, event) = crate::decision::hold::hold_row(&row, &stamp);
         events.push(event);
         rows.push(updated);
     };
@@ -275,11 +275,12 @@ pub fn plan_hold_writes(
 
 /// ADR-0079 D7・付記（2026-12-08）3.: 計画の採用の決定の部分。計画の決定（計画の `decisions` と unit の `decisions`。
 /// 同じ key の行がこの節点に既にあれば出さない = replan で持ち越した決定は開き直さない）を出し、replan で計画から
-/// 消えた planner / human の未回答の決定を取り下げ、決定の待ちがある（`decision_hold::held_at_plan_adoption`。open の決定の
+/// 消えた planner / human の未回答の決定を取り下げ、決定の待ちがある（`decision::hold::held_at_plan_adoption`。open の決定の
 /// `needed_before` が名指しする、または `needs_decisions` に回答済みでない key がある）unit を `blocked(decision)` に
 /// する。止めるのは `units` のうち `pending` / `ready` で kind が task・integrate でない行で、`skip` の key（同じ採用で
 /// 別の理由で止めた行）を除く。kind task の unit は `ready` のまま子を作らずに待つ（子の作成が同じ規則を見る）。
-/// 初回の採用（[`plan_hold_writes`]）と replan（`execution::plan_replan`。planner・人・CoS のすべての経路）が呼ぶ。
+/// 初回の採用と planner の replan の後の止め（[`plan_hold_writes`]）と、replan の決定の部分（[`replan_decision_events`]。
+/// `units` は空）が呼ぶ。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_decision_writes(
     store: &SqliteStore,
@@ -347,9 +348,9 @@ pub(crate) fn plan_decision_writes(
         !matches!(u.kind, WorkUnitKind::Task | WorkUnitKind::Integrate)
             && matches!(u.status, WorkUnitStatus::Pending | WorkUnitStatus::Ready)
             && !skip.contains(&u.key)
-            && crate::decision_hold::held_at_plan_adoption(u, &mine)
+            && crate::decision::hold::held_at_plan_adoption(u, &mine)
     }) {
-        let (row, event) = crate::decision_hold::hold_row(u, &now);
+        let (row, event) = crate::decision::hold::hold_row(u, &now);
         rows.push(row);
         events.push(event);
     }
@@ -360,23 +361,20 @@ pub(crate) fn plan_decision_writes(
     })
 }
 
-/// ADR-0079 付記（2026-12-08）3.: replan（`execution::plan_replan`。planner・人の `PUT`・CoS の `PUT` のすべての経路）で
-/// 書く行 `rows`（持ち越した行と新しい行）に [`plan_decision_writes`] を当て、決定の待ちがある行を `blocked(decision)` に
-/// 書き換える。返す event（計画の決定の要求・取り下げと止めの遷移）は版の `ExecutionPlanned` の後に同じ transaction で
-/// 積む（replay は版の event で持ち越した行の止めを消すので、止めはその後に運ぶ。planner の採用の後の
-/// `apply_tree_plan_holds` と同じ順）。以前は planner の経路だけが採用の後に止め直し、人・CoS の replan は `plan_replan`
-/// が消した止めをそのままにした（本番 2026-12-08）。`(origin, run_id)` は計画の出どころと planner run。
-pub(crate) fn replan_decision_holds(
+/// ADR-0079 付記（2026-12-08）3.・8.: replan（`execution::plan_replan`。planner・人の `PUT`・CoS の `PUT`・celerisctl の
+/// すべての経路）の決定の部分: 計画の決定の要求と、計画から消えた planner / human の決定の取り下げ（[`plan_decision_writes`] の
+/// event。unit は渡さないので行の止めは出さない）。event は版の置き換えと同じ transaction で積む（`decisions` の行は event の
+/// 順に依らない）。unit の止めは、版の event が持ち越した行・新しい行の状態を決め直すので同じ transaction では積まず、
+/// 昇格（`decision::hold::promotions`）と dispatch の前の止め直し（`decision::hold::ready_holds`）が当てる。以前は人・CoS の
+/// replan が計画の決定を出さず、止めも当て直さなかった（本番 2026-12-08）。`(origin, run_id)` は計画の出どころと planner run。
+pub(crate) fn replan_decision_events(
     store: &SqliteStore,
     task: &Task,
     spec: &task_core::ExecutionPlanSpec,
     version: u32,
     (origin, run_id): (PlanOrigin, Option<&str>),
-    rows: [&mut Vec<WorkUnitRow>; 2],
     now: OffsetDateTime,
 ) -> Result<Vec<Event>, OpsError> {
-    let [updated, new] = rows;
-    let written: Vec<WorkUnitRow> = updated.iter().chain(new.iter()).cloned().collect();
     let decision_origin = match origin {
         PlanOrigin::Human => DecisionOrigin::Human,
         _ => DecisionOrigin::Planner,
@@ -386,20 +384,11 @@ pub(crate) fn replan_decision_holds(
         task,
         spec,
         version,
-        &written,
+        &[],
         &BTreeSet::new(),
         run_id,
         decision_origin,
         now,
     )?;
-    for held in decided.rows {
-        if let Some(r) = updated
-            .iter_mut()
-            .chain(new.iter_mut())
-            .find(|r| r.id == held.id)
-        {
-            *r = held;
-        }
-    }
     Ok(decided.events)
 }

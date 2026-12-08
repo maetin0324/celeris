@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{run_settlement, sessions};
-use task_ops::decision_hold::{HOLD_REASON, held_rows};
+use task_ops::decision::hold::{HOLD_REASON, held_rows};
 
 fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")

@@ -262,26 +262,26 @@ fn link(
     (row, events, adoption)
 }
 
-/// 依存が満たされた `pending` の行を `ready` にする（段階の障壁は `newly_ready` が見る。決定の待ちがある行は
-/// `blocked(decision)`。`decision_hold::promotions`）。`rows` を書き換え、書き換えた行の id と event を返す。
-fn release_dependents(
-    store: &SqliteStore,
-    owner_id: TaskId,
-    rows: &mut [WorkUnitRow],
-    now: OffsetDateTime,
-) -> Result<(Vec<String>, Vec<Event>), OpsError> {
-    let promoted =
-        crate::decision_hold::promotions(store, owner_id, rows, &crate::decision::rfc3339(now))?;
-    let mut ids = Vec::new();
+/// 依存が満たされた `pending` の行を `ready` にする（段階の障壁は `newly_ready` が見る）。`rows` を書き換え、
+/// 書き換えた行の id と event を返す。
+fn release_dependents(rows: &mut [WorkUnitRow], now: OffsetDateTime) -> (Vec<String>, Vec<Event>) {
+    let ids = task_core::newly_ready(rows);
     let mut events = Vec::new();
-    for (row, event) in promoted {
-        if let Some(r) = rows.iter_mut().find(|r| r.id == row.id) {
-            *r = row;
-            ids.push(r.id.clone());
+    for id in &ids {
+        if let Some(r) = rows.iter_mut().find(|r| &r.id == id) {
+            r.status = WorkUnitStatus::Ready;
+            r.updated_at = crate::decision::rfc3339(now);
+            events.push(Event::WorkUnitTransitioned {
+                work_unit_id: r.id.clone(),
+                key: r.key.clone(),
+                from: WorkUnitStatus::Pending,
+                to: WorkUnitStatus::Ready,
+                reason: "dependency_ready".to_string(),
+                run_id: None,
+            });
         }
-        events.push(event);
     }
-    Ok((ids, events))
+    (ids, events)
 }
 
 /// [`apply_plan_adoptions`] の結果。
@@ -379,7 +379,7 @@ pub fn apply_plan_adoptions(
         }
     }
     if !out.adoptions.is_empty() {
-        let (_, events) = release_dependents(store, owner.id, rows, now)?;
+        let (_, events) = release_dependents(rows, now);
         out.events.extend(events);
     }
     Ok(out)
@@ -546,7 +546,7 @@ pub fn prepare_adopt(
     let (row, mut events, adoption) =
         link(&owner, &plan.id, &current, &unit.stage, &target, by, now);
     rows[idx] = row.clone();
-    let (released, more) = release_dependents(store, owner.id, &mut rows, now)?;
+    let (released, more) = release_dependents(&mut rows, now);
     events.extend(more);
     let mut updated = vec![row];
     updated.extend(rows.iter().filter(|r| released.contains(&r.id)).cloned());

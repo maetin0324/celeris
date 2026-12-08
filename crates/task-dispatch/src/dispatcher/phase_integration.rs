@@ -1496,7 +1496,7 @@ impl Dispatcher {
         }
         let mut writes = vec![(done, done_event)];
         if !matches!(trigger, Trigger::PhaseGate { .. }) {
-            writes.extend(task_ops::decision_hold::promotions(
+            writes.extend(task_ops::decision::hold::promotions(
                 &self.store,
                 task_id,
                 &units,

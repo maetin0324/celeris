@@ -4,7 +4,7 @@
 //! `blocked(decision)` → `pending` に戻し、段の continue の後の昇格（`dependency_ready`）が決定を見ずに `ready` にして
 //! dispatch した。既存の試験（`worker_declared_decisions` など）は replan を挟まないので、これを検出できない。
 //! 人の replan は `PUT /tasks/{id}/execution-plan` と同じ `task_ops::execution::replan`（origin human）を呼ぶ（CoS の
-//! PUT も同じ `plan_replan` を通る）。偽のアダプタと一時ディレクトリだけで、実 LLM・外部ネットワークに出ない。
+//! PUT も同じ `plan_replan` を通り、同じ行と event を書く）。偽のアダプタと一時ディレクトリだけで、実 LLM・外部ネットワークに出ない。
 //! 判定は落ち着いた後の行と event だけを見る（時刻を比べない）。
 
 use super::*;
@@ -234,6 +234,14 @@ async fn self_decision_then_human_replan() -> (
 async fn needed_before_hold_after_human_replan() {
     let (_dir, adapter, store, root_id, _d, replanned_at) = self_decision_then_human_replan().await;
     assert_still_held(&adapter, &store, root_id, "y", 1, replanned_at);
+    // 人の replan は版の event の前に y を `ready` に戻し（止めは版の event の後にしか積めない）、dispatch の前の止め直し
+    // （`decision::hold::ready_holds`）が `blocked(decision)` に戻す。
+    let reasons = unit_reasons(&store.events_for(root_id).unwrap(), "y");
+    assert_eq!(
+        reasons.iter().rev().take(2).cloned().collect::<Vec<_>>(),
+        vec!["decision".to_string(), "replan v2".to_string()],
+        "{reasons:?}"
+    );
     let units = store.work_units_for(root_id).unwrap();
     assert_eq!(unit(&units, "z").status, task_core::WorkUnitStatus::Done);
     assert_eq!(

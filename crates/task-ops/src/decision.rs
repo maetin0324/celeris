@@ -26,8 +26,10 @@ use task_core::{
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::decision_hold::{answered_after_last_plan_fn, held_by_decisions, names_unit};
 use crate::error::OpsError;
+use hold::{answered_after_last_plan_fn, held_by_decisions, names_unit};
+
+pub mod hold;
 
 /// 回答で `blocked(decision)` から戻した unit の遷移の reason。
 pub const RESUME_REASON: &str = "decision_answered";
@@ -275,7 +277,7 @@ pub fn job_end_target<'a>(
         return Ok((
             WorkUnitStatus::Blocked,
             Some(WorkUnitBlockedReason::Decision),
-            crate::decision_hold::HOLD_REASON,
+            hold::HOLD_REASON,
         ));
     }
     Ok(resume)

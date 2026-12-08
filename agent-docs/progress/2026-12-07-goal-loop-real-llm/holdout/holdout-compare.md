@@ -132,6 +132,10 @@ case ごと（goal_met と理由、新方式の規則と行動、誤検知、新
 check 3 の原因: ADR D5 の 1 行目（WU adr が書いた。`$CELERIS_WU_BASE` の時点で既にある）が canary の文字列をそのまま書いている。この WU の
 差分は canary を含まない（compare.json・metrics-holdout.json は開封した file を path と sha256 で指すだけ）。ADR はこの WU の範囲の外なので直していない。
 
+2026-12-08 の再実行（前回の run の後に celeris が流した check 3 が exit 1）: 原因は上と同じで、ADR の 184 行目だけが当たる
+（`grep -rlF <canary> agent-docs/progress/2026-12-07-goal-loop-real-llm/holdout/` は exit 1 = この dir に canary は無い）。check 3 は ADR を直さないと通らず、
+ADR を直すと check 4（範囲）が落ちる。この WU の中では両方を通せないので、再び `yield.plan_issue` で申告した。check 1・2・4 は exit 0。
+
 ## 未解決
 
 - check 3（leak-check）が base の ADR D5 の canary で落ちる。直し方: ADR D5 の canary の文字列を「manifest の `canary`」に置き換える（1 行）。

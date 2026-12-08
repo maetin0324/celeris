@@ -53,6 +53,8 @@ CoS は特別 worker として shell・ファイル・git・登録済み MCP・c
 
 人への Discord 通知は通常 CoS の escalation だけ。要点・選択肢・推奨と理由・web の該当画面リンクを送る。Discord の返信・リアクションは回答にならないので、リンク先の認証済み web 画面で答える。CoS run の失敗、quota 切れ、無効化、期限超過時は、未解決の待ちを決定的な直接通知へ退避する。Webhook が未設定・送信失敗でも待ちは解決しない。旧 inbox reminder/digest を通常通知として運用しない。通知設定と到達確認は [受信箱と通知](inbox-notifications.md) を参照する。
 
+案件 thread で CoS が出す Roadmap の提案の承認・却下（人だけ）と controller の mode の手順は [project-controller の「goal-loop の実用の runbook と最小構成」](project-controller.md#goal-loop-の実用の-runbook-と最小構成)。
+
 ## CoS skill の配置（導入時に必須）
 
 CoS の前置きは KB の skill を読む。`[knowledge] root` の `skills/` に、repo の `config/skills/cos-operator` と `config/skills/cos-inbox-triage` をディレクトリごと置く（cos-operator は入口の `SKILL.md` と参照 file `operations.md`・`attachments.md`・`production.md`・`deploy.md`・`explaining.md` の組。全部が要る）。無いと CoS run は `CoS unavailable: CoS skills unavailable` で起動せず、チャットは失敗する。本番の KB への配置は人が行う。

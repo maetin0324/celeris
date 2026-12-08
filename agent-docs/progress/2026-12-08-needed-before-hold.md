@@ -104,7 +104,11 @@ hold-fix への引き継ぎ（実装前 brief の材料）:
   pivot-eval の遷移、`execution_planned`、`transitioned`、`decision_*`）、`decisions`（4 行）、`work_units`（17 行）、seq 727・789 の計画の
   `units[].needs_decisions` を読んだ → いずれも exit 0。v2・v3 とも real-eval の `needs_decisions` は `["real-llm-pilot-run"]`。
 - コードは base（`$CELERIS_WU_BASE`）の作業ツリーで読んだ。コードは変えていない。
-- 検査の command と exit code は unit の結果（result.json）と下の追記に書く。
+- `bash scripts/dev/test-affected.sh` → exit 0（「試験対象の変更なし（docs のみ等）」、repo-health verdict=pass、new=0 worsened=0）
+- `cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/progress-index.sh --check` → exit 0（ok）
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0（変えた path は ADR-0079 とこの進捗ファイルの 2 件）
+- `cargo clippy --workspace -- -D warnings` は走らせていない（この unit は Rust を変えていない。closeout が提出時の HEAD で流す）
 
 ## 未解決
 

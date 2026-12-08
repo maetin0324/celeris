@@ -149,10 +149,14 @@ replan を挟まない。決定を出した時点の止め（`worker_decisions`�
 
 - `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 0（4 tests run: 4 passed）
 - `bash scripts/dev/test-affected.sh` → exit 0（対象 crate: celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
-  task-dispatch・task-ops・task-worker と web の typecheck+unit。`Summary 7243 tests run: 7243 passed (11 slow), 33 skipped`。
+  task-dispatch・task-ops・task-worker と web の typecheck+unit。`Summary 7243 tests run: 7243 passed (9 slow), 33 skipped`。
   repo-health `verdict=pass exit=0 findings=744 fail_grade=0 new=0 worsened=0`）
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
+- 範囲 check（計画の `"scope":true` の command。`sh "$CELERIS_WU_SCOPE_PATHS"` の path を許す正規表現に当てる）→ exit 0（範囲外の path なし）
+- 途中の不合格: 組み替えの最初の版は test-affected が exit 1（repo-health の `size.responsibility-growth`・`source-size` が
+  `dispatcher/work_units.rs` の行と `Dispatcher` の method の数の増加を検出）。止め直しを task-ops の `hold::promotions`・`rehold_ready` に
+  寄せ、dispatcher に行と method を足さない形にして通した。
 
 ### 変わらない挙動と、それを守る試験
 
@@ -163,6 +167,7 @@ replan を挟まない。決定を出した時点の止め（`worker_decisions`�
 | 取り下げた決定: 止めた unit を取り下げる | `withdraw_cancels_the_held_units` |
 | 関係の無い WU の dispatch: 決定に指されない unit は走る | `worker_declared_decisions`（b が done）、`needed_before_hold_stage_continue`・`_after_human_replan`（z が done） |
 | replan で計画から消えた planner の決定の取り下げ、持ち越した決定を出し直さない | `plan_invalid_replan_feeds_the_note_and_adopts_plan_v2`、`needed_before_hold_dependency_ready`（決定は 1 件のまま） |
+| 待ちのある `ready` の unit を起こす前に `blocked(decision)` に戻す（人の replan の直後） | `needed_before_hold_after_human_replan`（y の遷移が `replan v2` → `decision`） |
 | 段の途中確認の continue の note の伝達 | `phase_gate_continue_note_reaches_next_stage_leaf_and_child`・`phase_gate_continue_without_note_adds_nothing` |
 
 ## 修正（unit hold-fix）

@@ -65,6 +65,7 @@ updated: 2026-12-08
 ## 変更（commit の件名）
 - `goal-loop human-ops-e2e clock-port-r2: 旧 WU clock-port の成果（ADR・feature test-clock・setup.rs・hooks.rs・進捗）を取り込む`（merge）
 - `goal-loop human-ops-e2e clock-port-r2: setup.rs の split を戻し test_hooks を pub mod にして dispatcher の module の論理行の +3 を消す`
+- `goal-loop human-ops-e2e clock-port-r2: 進捗に test-affected と範囲の確認の結果を書く`
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 - `cargo check -p task-dispatch --features test-clock` → exit 0。
@@ -73,7 +74,8 @@ updated: 2026-12-08
 - `cargo nextest run -p task-dispatch -E 'test(project_wake) | test(cos_chat_launch) | test(structure_guard)'` → 270 passed / 0 failed。
 - 同じ filter に `--features test-clock` → 270 passed / 0 failed。
 - `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（上の表）。
-- `bash scripts/dev/test-affected.sh` と範囲の check の結果は報告（result.json）に書く。
+- `bash scripts/dev/test-affected.sh`（対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）→ exit 0、4096 passed / 0 failed / 11 skipped、script bundle SKIP 0 件。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更 path は上の「変えた file」の 9 件だけ（`scripts/dev/` と `agent-docs/adr/2026-11-11-dispatcher-state-ownership.md` の差分 0）。`sh scripts/dev/progress-index.sh --check` → ok。
 
 ## 経緯（旧 WorkUnit clock-port）
 - run 1〜2: feature `test-clock` と ADR を足した。旧い検査器では `#[cfg(test)]` の field の後ろの行が隠れていたため、属性の置き換えだけで

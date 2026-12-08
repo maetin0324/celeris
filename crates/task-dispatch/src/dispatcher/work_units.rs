@@ -601,7 +601,7 @@ impl Dispatcher {
     }
 
     /// ADR-0079 付記「R6-1」D2: 依存と工程の障壁が満たされた `pending` の unit を `ready` に上げる
-    /// （行と event は [`super::phase_integration::ready_promotions`]。`finish_phase_integration`・子 task の状態を写した
+    /// （行と event は `task_ops::decision::hold::promotions`。待ちは `blocked(decision)`、`ready` も止め直す。`finish_phase_integration`・子 task の状態を写した
     /// 後の `reconcile_tree_units` と同じ）。人の gate の間は上げずにおき、gate が解けた後の最初の dispatch で上げる。
     /// dispatch gate は計画の版によらず呼ぶ（ADR 2026-11-14-dependency-promotion-every-plan-version D1）。上げたら `true`。
     pub(super) fn promote_newly_ready(
@@ -610,7 +610,7 @@ impl Dispatcher {
         units: &[task_core::WorkUnitRow],
     ) -> Result<bool, DispatchError> {
         let now = rfc3339(OffsetDateTime::now_utc());
-        let promotions = super::phase_integration::ready_promotions(units, &now);
+        let promotions = task_ops::decision::hold::promotions(&self.store, task_id, units, &now)?;
         let promoted = !promotions.is_empty();
         for (row, event) in promotions {
             self.store.work_unit_transition(task_id, row, event)?;
@@ -1853,7 +1853,7 @@ impl Dispatcher {
                 if self.workers_in_flight() >= self.coord.max_concurrency() {
                     return Ok((dispatched, true));
                 }
-                let units = self.store.work_units_for(task.id)?;
+                let units = task_ops::decision::hold::rehold_ready(&self.store, task.id)?;
                 let running = |u: &&task_core::WorkUnitRow| {
                     u.status == task_core::WorkUnitStatus::Running
                         && u.kind != task_core::WorkUnitKind::Integrate

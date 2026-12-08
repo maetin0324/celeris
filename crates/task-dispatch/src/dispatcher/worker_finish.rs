@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{run_settlement, sessions};
+use task_ops::decision::hold::{HOLD_REASON, held_rows};
 
 fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
@@ -617,7 +618,7 @@ impl Dispatcher {
             outcome_str = settled.outcome;
             if let Some(decision) = settled.decision {
                 let mut all_new_rows = decision.newly_blocked;
-                all_new_rows.extend(decision.newly_ready);
+                all_new_rows.extend(held_rows(&self.store, task_id, decision.newly_ready)?);
                 wu_parked_on_cluster_jobs = decision.reason == "cluster_jobs";
                 wu_update = Some((decision.updated, decision.reason, all_new_rows));
             }
@@ -791,11 +792,11 @@ impl Dispatcher {
             }
             for row in side_effect_rows {
                 // D15: `newly_ready`/`dependents_to_block` の対象は、必ず未着手（`pending`）の
-                // WU だけ（依存が未解決な限り `ready` には上がれないため）。
-                let dep_reason = if row.status == task_core::WorkUnitStatus::Blocked {
-                    "dependency_failed"
-                } else {
-                    "dependency_ready"
+                // WU だけ（依存が未解決な限り `ready` には上がれないため）。決定の待ちで止めた行（`held_rows`。ADR-0079 付記 2026-12-08）は `decision`。
+                let dep_reason = match row.blocked_reason {
+                    Some(task_core::WorkUnitBlockedReason::Decision) => HOLD_REASON,
+                    Some(_) => "dependency_failed",
+                    None => "dependency_ready",
                 };
                 if let Err(e) = self.store.work_unit_transition(
                     task_id,

@@ -11,8 +11,7 @@ use std::collections::BTreeSet;
 use task_core::execution_plan::{PlanContext, PlanValidationError, ValidatedPlan, validate_with};
 use task_core::{
     DecisionOrigin, DecisionRaisedBy, Event, ExecutionLimits, ExecutionPlanRow, PlanOrigin,
-    SqliteStore, Task, WorkUnitBlockedReason, WorkUnitKind, WorkUnitRow, WorkUnitSpec,
-    WorkUnitStatus,
+    SqliteStore, Task, WorkUnitKind, WorkUnitRow, WorkUnitSpec, WorkUnitStatus,
 };
 use time::OffsetDateTime;
 
@@ -159,8 +158,8 @@ pub struct PlanHoldWrites {
 /// （`UnitGateOverridden`）と、決定の要求（`leaf_too_large` / `limit`。D7 の形、path 付き）と、計画の決定
 /// （計画の `decisions` と unit の `decisions`。同じ key の行がこの節点に既にあれば出さない = replan で持ち越した
 /// 決定は開き直さない。replan で計画から消えた planner / human の未回答の決定は取り下げる）と、止める unit の
-/// `blocked(decision)`（答えの無い決定を待つ leaf を含む。kind task の unit は `ready` のまま子を作らずに待つ）を
-/// 組み立てる。止めるのは `units` のうち `pending` / `ready` の行だけ（同じ段階の他の unit・兄弟は止めない）。
+/// `blocked(decision)`（決定の待ちがある leaf を含む。規則は [`plan_decision_writes`]。kind task の unit は `ready` の
+/// まま子を作らずに待つ）を組み立てる。止めるのは `units` のうち `pending` / `ready` の行だけ（同じ段階の他の unit・兄弟は止めない）。
 ///
 /// `units` は採用した計画の行（planner の経路は採用の後に store から読んだもの、人の経路は採用の前に組み立てた
 /// もの。どちらも同じ規則で止める）。`run_id` は計画を書いた planner run（人の計画は `None`）、
@@ -208,19 +207,10 @@ pub fn plan_hold_writes(
             })
             .cloned()
     };
+    let stamp = crate::decision::rfc3339(now);
     let hold = |row: WorkUnitRow, rows: &mut Vec<WorkUnitRow>, events: &mut Vec<Event>| {
-        let mut updated = row.clone();
-        updated.status = WorkUnitStatus::Blocked;
-        updated.blocked_reason = Some(WorkUnitBlockedReason::Decision);
-        updated.updated_at = crate::decision::rfc3339(now);
-        events.push(Event::WorkUnitTransitioned {
-            work_unit_id: row.id.clone(),
-            key: row.key.clone(),
-            from: row.status,
-            to: WorkUnitStatus::Blocked,
-            reason: "decision".to_string(),
-            run_id: None,
-        });
+        let (updated, event) = crate::decision::hold::hold_row(&row, &stamp);
+        events.push(event);
         rows.push(updated);
     };
     for key in &report.leaf_too_large {
@@ -262,15 +252,58 @@ pub fn plan_hold_writes(
             hold(row, &mut rows, &mut events);
         }
     }
+    let held_keys: BTreeSet<String> = rows.iter().map(|r| r.key.clone()).collect();
+    let decided = plan_decision_writes(
+        store,
+        task,
+        &plan.spec,
+        plan.version,
+        units,
+        &held_keys,
+        run_id,
+        decision_origin,
+        now,
+    )?;
+    rows.extend(decided.rows);
+    events.extend(decided.events);
+    Ok(PlanHoldWrites {
+        rows,
+        events,
+        raised: decided.raised,
+    })
+}
+
+/// ADR-0079 D7・付記（2026-12-08）3.: 計画の採用の決定の部分。計画の決定（計画の `decisions` と unit の `decisions`。
+/// 同じ key の行がこの節点に既にあれば出さない = replan で持ち越した決定は開き直さない）を出し、replan で計画から
+/// 消えた planner / human の未回答の決定を取り下げ、決定の待ちがある（`decision::hold::held_at_plan_adoption`。open の決定の
+/// `needed_before` が名指しする、または `needs_decisions` に回答済みでない key がある）unit を `blocked(decision)` に
+/// する。止めるのは `units` のうち `pending` / `ready` で kind が task・integrate でない行で、`skip` の key（同じ採用で
+/// 別の理由で止めた行）を除く。kind task の unit は `ready` のまま子を作らずに待つ（子の作成が同じ規則を見る）。
+/// 初回の採用と planner の replan の後の止め（[`plan_hold_writes`]）と、replan の決定の部分（[`replan_decision_events`]。
+/// `units` は空）が呼ぶ。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_decision_writes(
+    store: &SqliteStore,
+    task: &Task,
+    spec: &task_core::ExecutionPlanSpec,
+    plan_version: u32,
+    units: &[WorkUnitRow],
+    skip: &BTreeSet<String>,
+    run_id: Option<&str>,
+    decision_origin: DecisionOrigin,
+    now: OffsetDateTime,
+) -> Result<PlanHoldWrites, OpsError> {
+    let path = crate::tree::decision_path(store, task)?;
+    let mut events: Vec<Event> = Vec::new();
     let root_id = task_core::tree::root_id_of(task);
-    let mine: Vec<task_core::DecisionRow> = store
+    let mut mine: Vec<task_core::DecisionRow> = store
         .decisions_list(Some(root_id))?
         .into_iter()
         .filter(|r| r.task_id == task.id)
         .collect();
-    let plan_decisions = task_core::normalized_decisions(&plan.spec);
+    let plan_decisions = task_core::normalized_decisions(spec);
     let plan_keys: BTreeSet<&str> = plan_decisions.iter().map(|d| d.key.as_str()).collect();
-    for r in mine.iter().filter(|r| {
+    for r in mine.iter_mut().filter(|r| {
         r.status == task_core::DecisionStatus::Open
             && r.kind == task_core::DecisionKind::Choice
             && matches!(
@@ -281,20 +314,13 @@ pub fn plan_hold_writes(
     }) {
         events.push(Event::DecisionWithdrawn {
             id: r.id.clone(),
-            reason: format!(
-                "replan v{}: the plan no longer asks this decision",
-                plan.version
-            ),
+            reason: format!("replan v{plan_version}: the plan no longer asks this decision"),
         });
+        r.status = task_core::DecisionStatus::Withdrawn;
     }
     let existing: BTreeSet<&str> = mine
         .iter()
         .filter(|r| r.status != task_core::DecisionStatus::Withdrawn)
-        .map(|r| r.key.as_str())
-        .collect();
-    let answered: BTreeSet<&str> = mine
-        .iter()
-        .filter(|r| r.status == task_core::DecisionStatus::Answered)
         .map(|r| r.key.as_str())
         .collect();
     let mut raised = 0usize;
@@ -316,25 +342,53 @@ pub fn plan_hold_writes(
         });
         raised += 1;
     }
-    let held_keys: BTreeSet<String> = rows.iter().map(|r| r.key.clone()).collect();
-    let waiting: Vec<WorkUnitRow> = units
-        .iter()
-        .filter(|u| {
-            !matches!(u.kind, WorkUnitKind::Task | WorkUnitKind::Integrate)
-                && matches!(u.status, WorkUnitStatus::Pending | WorkUnitStatus::Ready)
-                && !held_keys.contains(&u.key)
-                && u.needs_decisions
-                    .iter()
-                    .any(|k| !answered.contains(k.as_str()))
-        })
-        .cloned()
-        .collect();
-    for row in waiting {
-        hold(row, &mut rows, &mut events);
+    let now = crate::decision::rfc3339(now);
+    let mut rows: Vec<WorkUnitRow> = Vec::new();
+    for u in units.iter().filter(|u| {
+        !matches!(u.kind, WorkUnitKind::Task | WorkUnitKind::Integrate)
+            && matches!(u.status, WorkUnitStatus::Pending | WorkUnitStatus::Ready)
+            && !skip.contains(&u.key)
+            && crate::decision::hold::held_at_plan_adoption(u, &mine)
+    }) {
+        let (row, event) = crate::decision::hold::hold_row(u, &now);
+        rows.push(row);
+        events.push(event);
     }
     Ok(PlanHoldWrites {
         rows,
         events,
         raised,
     })
+}
+
+/// ADR-0079 付記（2026-12-08）3.・8.: replan（`execution::plan_replan`。planner・人の `PUT`・CoS の `PUT`・celerisctl の
+/// すべての経路）の決定の部分: 計画の決定の要求と、計画から消えた planner / human の決定の取り下げ（[`plan_decision_writes`] の
+/// event。unit は渡さないので行の止めは出さない）。event は版の置き換えと同じ transaction で積む（`decisions` の行は event の
+/// 順に依らない）。unit の止めは、版の event が持ち越した行・新しい行の状態を決め直すので同じ transaction では積まず、
+/// 昇格（`decision::hold::promotions`）と dispatch の前の止め直し（`decision::hold::ready_holds`）が当てる。以前は人・CoS の
+/// replan が計画の決定を出さず、止めも当て直さなかった（本番 2026-12-08）。`(origin, run_id)` は計画の出どころと planner run。
+pub(crate) fn replan_decision_events(
+    store: &SqliteStore,
+    task: &Task,
+    spec: &task_core::ExecutionPlanSpec,
+    version: u32,
+    (origin, run_id): (PlanOrigin, Option<&str>),
+    now: OffsetDateTime,
+) -> Result<Vec<Event>, OpsError> {
+    let decision_origin = match origin {
+        PlanOrigin::Human => DecisionOrigin::Human,
+        _ => DecisionOrigin::Planner,
+    };
+    let decided = plan_decision_writes(
+        store,
+        task,
+        spec,
+        version,
+        &[],
+        &BTreeSet::new(),
+        run_id,
+        decision_origin,
+        now,
+    )?;
+    Ok(decided.events)
 }

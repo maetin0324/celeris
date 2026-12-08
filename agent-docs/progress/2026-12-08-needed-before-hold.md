@@ -6,7 +6,7 @@ updated: 2026-12-08
 ---
 # 未回答の決定の needed_before に挙がった WU が段の continue と依存の解決で dispatch される不具合
 
-完了日: 未（unit trace は 2026-12-08 に完了。hold-fix・closeout が続く）
+完了日: 未（unit trace・hold-fix は 2026-12-08 に完了。closeout が続く）
 
 ## 結論（unit trace）
 
@@ -14,7 +14,9 @@ updated: 2026-12-08
   `pending` に戻し、人・CoS の replan の経路は止め直しの関数 `task_ops::tree_plan::plan_hold_writes` を呼ばない。
 - real-eval を `ready` にしたのは dispatch gate の `promote_newly_ready`（seq 1130）。条件は依存と段の障壁だけで、決定を見ない。
 - 見立て (A) は不採用（一部だけ正しい）、(B) は中身を訂正して採用。
-- 待ちの規則と代償は ADR-0079 の付記（2026-12-08）に書いた。コードは変えていない。
+- 待ちの規則と代償は ADR-0079 の付記（2026-12-08）に書いた。unit trace はコードを変えていない。
+- unit hold-fix で直した（下の「## 修正（unit hold-fix）」）。規則は新しい module `task_ops::decision_hold` の 1 か所に置き、replan の採用
+  （planner・人の PUT・CoS の PUT のすべて）と `pending` → `ready` の昇格と子 task の作成で当てる。
 
 ## 原因の経路
 
@@ -98,7 +100,137 @@ hold-fix への引き継ぎ（実装前 brief の材料）:
 - replay（`task_ops::replay`）は `WorkUnitTransitioned` の reason `decision` を `blocked(decision)` に写す。止めを event で残せば replay は同じ結果を出す
   はず（未確認。hold-fix が試験で確かめる）。
 
-## 証拠（読むだけ。提出時の HEAD で実行）
+## 試験
+
+試験は `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs`（`tree_decisions.rs` の子 module。親の
+`DecisionAdapter`・`run_until_quiet`・`decision_spec`・`answer`・`blocked_by_decision` などをそのまま使う）。偽のアダプタと一時
+ディレクトリだけで、実 LLM・外部ネットワークに出ない。判定は落ち着いた後の行と event と、アダプタが受けた run の文脈の数だけを見る
+（時刻を比べない。`run_until_quiet` の 20 ms は既存の helper の待ち合わせの間隔で、判定には使わない）。人の replan は
+`PUT /tasks/{id}/execution-plan` と同じ `task_ops::execution::replan`（origin human）を呼ぶ。CoS の PUT も同じ `plan_replan` を通り、
+同じ行と event を書く（書き込みは task-api の `put_plan_audited` が監査と同じ transaction で `execution_plan_replan_tx` に渡す）。
+
+| 試験 | 筋書き | 守る不変条件 |
+|---|---|---|
+| `needed_before_hold_stage_continue` | 段 s1（`review: human`）の leaf x の worker が決定 w（`needed_before: ["y"]`、y は段 s2）を出す → 途中確認の待ちの間に人が replan（leaf z を足す。w は計画に載せない）→ continue | (a) continue の後も y は `blocked(decision)`、run 0 本、replan の後に `ready`・`running` への遷移が無い。関係の無い z は done。w は open |
+| `needed_before_hold_dependency_ready` | x の worker が w（`needed_before: ["y"]`）を出す → 人が replan で段 s2 に leaf y0 を足して y を y0 に依存させ、w を計画の `decisions` に載せる → y0 が done | (b) 依存の解決の後も y は止まったまま、run 0 本。計画は w を出し直さない（決定は 1 件） |
+| `needed_before_hold_after_human_replan` | 本番の形: leaf y の worker が自分の key を `needed_before` に書いた w を出して止まる → 人が replan（leaf z を足し、w を計画に載せる） | replan の後も y は止まったまま、run 1 本のまま。z は done。y の遷移の最後の 2 つが `replan v2`（replan が `ready` に戻す）→ `decision`（dispatch の前の止め直し `ready_holds`）であること |
+| `needed_before_hold_answer_releases` | 上の後に w に答える（`manual`） | 回答で y が `decision_answered` で戻り、dispatch され、2 本目の run の前置き（「人の決定」節）に `- w question w: manual entry（推奨と異なる）` が入る。root は done |
+
+すべての試験の最後に `assert_replay_is_clean`（events からの replay が DB の行と一致する）を確かめる。
+
+試験を足す理由: 既存の試験（`worker_declared_decisions`・`withdraw_cancels_the_held_units`・
+`unanswered_decision_blocks_only_dependents_and_answers_flow_into_inputs`・`phase_gate_continue_note_*`）は、決定を出した後に
+replan を挟まない。決定を出した時点の止め（`worker_decisions`）と planner の採用の止めだけを通るので、人・CoS の replan が止めを消し、
+その後の昇格が決定を見ずに `ready` にする経路（本件）を検出できなかった。
+
+### 直す前（試験だけの commit「test: needed_before の待ちの再現」で実行）
+
+`cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → **exit 100**（出力の全文は run の artifacts の `before-fix.txt`）。
+
+```
+        FAIL [   0.798s] (1/4) task-dispatch dispatcher::tests::tree_decisions::needed_before_hold::needed_before_hold_stage_continue
+    thread '...needed_before_hold_stage_continue' panicked at crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs:39:5:
+    y: WorkUnitRow { ... key: "y", ... status: Done, blocked_reason: None, ... }
+        FAIL [   2.200s] (2/4) task-dispatch dispatcher::tests::tree_decisions::needed_before_hold::needed_before_hold_answer_releases
+    thread '...needed_before_hold_answer_releases' panicked at crates/task-dispatch/src/dispatcher/tests/tree_decisions.rs:276:25:
+    answer ...: decision ... (open; the node ... is Done) cannot be answered
+        FAIL [   2.217s] (3/4) task-dispatch dispatcher::tests::tree_decisions::needed_before_hold::needed_before_hold_after_human_replan
+    thread '...needed_before_hold_after_human_replan' panicked at .../needed_before_hold.rs:39:5:
+    y: WorkUnitRow { ... key: "y", ... status: Done, blocked_reason: None, ... needs_decisions: ["w"], ... }
+        FAIL [   2.257s] (4/4) task-dispatch dispatcher::tests::tree_decisions::needed_before_hold::needed_before_hold_dependency_ready
+    thread '...needed_before_hold_dependency_ready' panicked at .../needed_before_hold.rs:39:5:
+    y: WorkUnitRow { ... key: "y", ... status: Done, blocked_reason: None, depends_on: ["y0"], ... needs_decisions: ["w"], ... }
+     Summary [   2.269s] 4 tests run: 0 passed, 4 failed, 2059 skipped
+```
+
+4 本とも、open の決定 w が残ったまま y が走って done になった（answer_releases は木が先に終わって答えられなかった）。
+
+### 直した後（提出時の HEAD で実行）
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 0（4 tests run: 4 passed）
+- `bash scripts/dev/test-affected.sh` → exit 0（対象 crate: celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
+  task-dispatch・task-ops・task-worker と web の typecheck+unit。`Summary 7243 tests run: 7243 passed (9 slow), 33 skipped`。
+  repo-health `verdict=pass exit=0 findings=744 fail_grade=0 new=0 worsened=0`）
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- 範囲 check（計画の `"scope":true` の command。`sh "$CELERIS_WU_SCOPE_PATHS"` の path を許す正規表現に当てる）→ exit 0（範囲外の path なし）
+- 途中の不合格: 組み替えの最初の版は test-affected が exit 1（repo-health の `size.responsibility-growth`・`source-size` が
+  `dispatcher/work_units.rs` の行と `Dispatcher` の method の数の増加を検出）。止め直しを task-ops の `hold::promotions`・`rehold_ready` に
+  寄せ、dispatcher に行と method を足さない形にして通した。
+
+### 変わらない挙動と、それを守る試験
+
+| 挙動 | 試験（すべて test-affected で pass） |
+|---|---|
+| 計画が宣言した決定（origin planner）の待ち: 計画の決定は採用で出て、依存する unit だけが止まり、答えで進む | `unanswered_decision_blocks_only_dependents_and_answers_flow_into_inputs`、`limit_raise_answer_resumes_subtree` |
+| `needed_before: ["self"]` の決定: 出した leaf・子だけが止まり、答えで再開し、答えが前置きに入る | `worker_declared_decisions`、`needed_before_hold_after_human_replan`・`_answer_releases`、`decision_fail_closed_*` |
+| 取り下げた決定: 止めた unit を取り下げる | `withdraw_cancels_the_held_units` |
+| 関係の無い WU の dispatch: 決定に指されない unit は走る | `worker_declared_decisions`（b が done）、`needed_before_hold_stage_continue`・`_after_human_replan`（z が done） |
+| replan で計画から消えた planner の決定の取り下げ、持ち越した決定を出し直さない | `plan_invalid_replan_feeds_the_note_and_adopts_plan_v2`、`needed_before_hold_dependency_ready`（決定は 1 件のまま） |
+| 待ちのある `ready` の unit を起こす前に `blocked(decision)` に戻す（人の replan の直後） | `needed_before_hold_after_human_replan`（y の遷移が `replan v2` → `decision`） |
+| 段の途中確認の continue の note の伝達 | `phase_gate_continue_note_reaches_next_stage_leaf_and_child`・`phase_gate_continue_without_note_adds_nothing` |
+
+## 修正（unit hold-fix）
+
+### 実装前 brief
+
+1. 根本原因: D7 の「`needed_before` が指す unit は待つ」が、決定を出した時点の `blocked(decision)` の 1 回の書き込みにしか無かった。
+   `plan_replan` は持ち越した行の止めを消し、止め直しは planner の経路（`apply_tree_plan_holds`）だけ。昇格（`newly_ready` を使う経路）
+   と子の作成は決定を見ない。症状は seq 1130・1139（`dependency_ready` → dispatch）に出た。
+2. 責務 owner: 待ちの規則は `task_ops::decision` の `held_by_decisions`（回答の解放・クラスタ job の終了が使う）。止める書き込みは
+   計画の採用（`tree_plan`・`execution::plan_replan`）と昇格の各経路と、dispatch の前（gate・並列 WU）。
+3. 既存の再利用先: `held_by_decisions`・`still_holds`・`names_unit`・`answered_after_last_plan_fn`（そのまま移した）、`plan_hold_writes` の
+   決定の部分、replay の理由 `decision` → `blocked(decision)`、試験の helper（`tree_decisions.rs`）。
+4. 選択肢: (i) dispatch（`runnable_in_phase`）で決定を照合し、`ready` のまま見送る → 不採用（trace の 6.。待ちの表現が 2 つになる）。
+   (ii) `task_core::newly_ready` に決定を渡す → 不採用（純粋関数に決定の表と events を持ち込み、規則を task-core に二重に書く）。
+   (iii) 規則を task-ops の 1 module に置き、行を書く側（採用・昇格・子の作成）で当てる → 採用（ADR 付記 3.）。
+   (iv) replan の止めを版の `ExecutionPlanned` の後に同じ transaction で積む → 不採用。前回の run はこれで実装したが、store の
+   `execution_plan_replan_tx` は版の event を最後に積み、CoS の PUT の書き込みは task-api にあり、どちらもこの unit の範囲 check の外
+   （check の不合格: task-api/src/execution.rs ほか 5 path）。代わりに (v) dispatch の前に `ready` の leaf を照合し、待ちのある unit を
+   `ready` → `blocked(decision)` に書き戻す（`hold::ready_holds`）→ 採用。(i) と違い、表現は `blocked(decision)` の 1 つのまま。
+   範囲の外の `tree_adopt`・`settle_external` の昇格も同じ止め直しで守る。
+5. 新しい状態・分岐・fallback・port: 無し。`decision` の子 module `hold`（規則の移設先）と、`hold::ready_holds`・`hold::rehold_ready`
+   （dispatch の前の止め直し）を足した。task・WU の状態・`blocked_reason`・DB の列・event の種類・設定は足していない。
+6. 撤去対象: `dispatcher/phase_integration.rs` の `ready_promotions`（`hold::promotions` に置き換え）、`plan_hold_writes` の
+   `needs_decisions` だけの止め直しの条件。
+7. 不変条件: 決定の待ちがある unit は昇格で `ready` にならず、`ready` に戻されても起こされる前に `blocked(decision)` に戻り、kind task の
+   unit は子を作らない（上の 4 本）。replay は DB と一致する（各試験の `assert_replay_is_clean`）。既存の挙動（上の表）。
+
+### 変えたこと
+
+- `crates/task-ops/src/decision/hold.rs`（新規。`decision.rs` の子 module）: 規則（`held_by_decisions` ほか、`decision.rs` から移した）と、
+  `held_unit_ids`（節点の決定の行を読んで待ちのある unit を返す）、`hold_row`（`blocked(decision)` の行と遷移 `decision`）、`held_rows`・
+  `promotions`（昇格の行に規則を当て、待ちのある `ready` の leaf も止め直す。kind integrate・task は除く）、`ready_holds`・`rehold_ready`
+  （dispatch の前の止め直し）、`is_held`（子の作成）、`HOLD_REASON`。`decision.rs` の `release_rows`・`holds_unit`・`job_end_target` はここを使う。
+- 計画の採用: `tree_plan::plan_hold_writes` の決定の部分を `plan_decision_writes` に切り出し、止め直しの条件を規則 1.
+  （`held_at_plan_adoption`。この採用が次の計画なので `replan` と答えた行は止めない）にした。`execution::plan_replan` は /3 で木が
+  有効なら `tree_plan::replan_decision_events` で計画の決定の要求・取り下げを `extra_events`（版の event の前、同じ transaction）に入れる。
+  人・CoS の replan も計画の決定を出し、計画から消えた planner / human の決定を取り下げるようになった。unit の止めは replan では積まない
+  （ADR 付記 8. の読み替え）。
+- 昇格と dispatch の前: dispatch gate の `promote_newly_ready` と `finish_phase_integration` は `hold::promotions`、worker の終わりの
+  `dependency_ready` は `held_rows`（遷移の理由は `blocked_reason` から `decision`・`dependency_failed`・`dependency_ready`）、並列 WU の
+  2 本目以降は `hold::rehold_ready` で読む。
+- 子 task の作成（`reconcile_tree_units`）: `is_held` の unit は子を作らない。
+- `execution::plan_replan` の `ExecutionPlanned.reason` の組み立てを `replan_reason` に出した（関数の行数を増やさないため。挙動は同じ）。
+- 前回の run の範囲 check の不合格（`crates/task-api/src/execution.rs`・`crates/task-ops/src/decision_hold.rs`・`lib.rs`・`tree_adopt.rs`・
+  `unit_task_deps.rs`）: module を `decision/hold.rs` に移し、task-api・`lib.rs`・`tree_adopt.rs`・`unit_task_deps.rs` は base に戻した
+  （`ReplanWrite.after_events` と `execution::write_replan_tx` は消した）。
+
+### 他の経路の扱い（trace の表の番号）
+
+1・8（continue・replan・resume・reopen）: 5. の昇格で直った。2・4（planner の replan・初回の採用）: 直した（採用と同じ書き込みで止める）。
+3（人・CoS・celerisctl の replan）: 計画の決定は同じ transaction で出す。unit の止めは dispatch の前の止め直し（ADR 付記 8.）。
+5（昇格）: gate・`finish_phase_integration`・worker の終わりは直した。`unit_task_deps::settle_external` と `tree_adopt` の昇格はこの unit の
+範囲の外で変えていない。待ちのある unit を `ready` にしうるが、dispatch の前の止め直しで起こされない（提案 3.）。
+6（dispatch）: `ready` のまま照合はしない。dispatch の前に `blocked(decision)` に書き戻す（gate と並列 WU の 2 本目以降）。
+7（子の作成）: 直した。9・10: 規則の正本として使う。11・12: 範囲外のまま（提案 1.）。
+
+## 本番への移行
+
+DB・config の変更は無い。既に `pending`・`ready` で待ちを落としている unit は、release の後の最初の昇格か dispatch の前の止め直しで
+`blocked(decision)` に戻る。task 01M985CY47M9DDTT43VJNZPJYG には触れていない。
+
+## 証拠（unit trace。読むだけ）
 
 - `sqlite3 -readonly "file:/local/celeris/data/db/celeris.sqlite3?mode=ro"` で task 01M985CY47M9DDTT43VJNZPJYG の events（seq 220〜1621 の real-eval・
   pivot-eval の遷移、`execution_planned`、`transitioned`、`decision_*`）、`decisions`（4 行）、`work_units`（17 行）、seq 727・789 の計画の
@@ -113,6 +245,7 @@ hold-fix への引き継ぎ（実装前 brief の材料）:
 ## 未解決
 
 - 11・12 の経路（範囲外）。
+- `tree_adopt`・`settle_external` の昇格は待ちを見ないまま（dispatch の前の止め直しで起こされはしない。提案 3.）。
 - 待ちを落とした後の dispatch で、worker が同じ問いの決定（real-eval-pilot-output）を出し直した。受信箱に同じ問いが 2 件出た（範囲外。提案 2.）。
 
 ## 提案
@@ -121,3 +254,6 @@ hold-fix への引き継ぎ（実装前 brief の材料）:
    （`resume_after_answer`）にも、ADR-0079 付記（2026-12-08）の規則を当てる別 task を起こす。今は指された unit が答えを待たずに続く。
 2. worker が同じ unit に同じ問いの決定を出し直したとき（key は違う）、受信箱で前の決定と束ねるか、前の決定が open なら worker の前置きに
    「この unit は決定 <key> の答えを待っている」と出す（今回の 1.88 USD の run は入力が無いことに気づくまでに使われた）。
+3. `tree_adopt` の `release_dependents` と `unit_task_deps::settle_external` の昇格に `task_ops::decision::hold::promotions` を当てる（この unit の
+   範囲 check の外だった）。人・CoS の replan の unit の止めを版の event と同じ transaction に入れるなら、store の `execution_plan_replan_tx` が
+   版の event の後に event を積めるようにし、task-api の `put_plan_audited` もそれを使う（store・task-api の変更を許す unit で）。

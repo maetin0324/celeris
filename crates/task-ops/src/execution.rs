@@ -1040,6 +1040,21 @@ pub fn plan_replan(
         }
     }
 
+    // ADR-0079 付記（2026-12-08）3.・8.: 木の計画の replan は、どの経路（planner・人の PUT・CoS の PUT・celerisctl）でも
+    // 計画の決定を出し、計画から消えた planner / human の決定を取り下げる（版の置き換えと同じ transaction）。unit の止めは
+    // 昇格と dispatch の前の止め直し（`decision::hold`）が当てる。
+    if v3 && limits.tree.enabled {
+        let decision_run = (origin, planner_run_id.as_deref());
+        extra_events.extend(crate::tree_plan::replan_decision_events(
+            store,
+            &task,
+            &validated.spec,
+            new_version,
+            decision_run,
+            now,
+        )?);
+    }
+
     // ADR 2026-10-23-stage-order-and-plan-stall D3: 書く未完の行の依存は、採用後の有効な行（前の版で done の繰り越し行を
     // 含む）に解決できなければならない。解決できない依存は待っても満たされないので採用しない。
     {
@@ -1077,6 +1092,32 @@ pub fn plan_replan(
     // `PhaseGate` はまだ来ていない工程の統合の後にしか発火しないため、既に統合済みの工程を挙げても
     // 無害）。
     extra_events.push(pause_points_resolved(&task, &new_plan_id, &validated.spec));
+    let reason_with_diff = replan_reason(&reason, &diff);
+    let plan_event = Event::ExecutionPlanned {
+        plan_id: new_plan_id,
+        version: new_version,
+        origin,
+        supersedes: Some(active.id.clone()),
+        reason: Some(reason_with_diff),
+        plan: Box::new(validated.spec),
+    };
+    Ok((
+        ReplanWrite {
+            task_id,
+            old_plan_id: active.id,
+            new_plan,
+            updated_work_units,
+            new_work_units,
+            extra_events,
+            plan_event,
+        },
+        diff,
+    ))
+}
+
+/// [`plan_replan`] の `ExecutionPlanned.reason`（`reason` の後ろに版の差分の件数と、あるときだけ上書き・段階の移動・
+/// 統合のやり直しを決定的な形で足す）。
+fn replan_reason(reason: &str, diff: &ReplanDiff) -> String {
     // ADR-0074 D5.3（Phase F1）: 版の差分の件数を `reason` の後ろに決定的な形で足す（E5 の未実装
     // 「版の差分の件数」の解消）。
     let mut reason_with_diff = format!(
@@ -1105,26 +1146,7 @@ pub fn plan_replan(
             diff.reopened_stages.join(",")
         );
     }
-    let plan_event = Event::ExecutionPlanned {
-        plan_id: new_plan_id,
-        version: new_version,
-        origin,
-        supersedes: Some(active.id.clone()),
-        reason: Some(reason_with_diff),
-        plan: Box::new(validated.spec),
-    };
-    Ok((
-        ReplanWrite {
-            task_id,
-            old_plan_id: active.id,
-            new_plan,
-            updated_work_units,
-            new_work_units,
-            extra_events,
-            plan_event,
-        },
-        diff,
-    ))
+    reason_with_diff
 }
 
 /// [`plan_replan`] が組み立てた書き込み（`execution_plan_replan` の引数そのもの）。CoS の監査経路

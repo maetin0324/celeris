@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
+use task_ops::decision::hold::is_held;
 
 impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用する /3 の計画に unit の gate をかけ（上げる・下げるを spec に
@@ -1052,8 +1053,8 @@ impl Dispatcher {
                     continue;
                 };
                 // ADR-0079 D15（Phase R5b-prep）: `adopt` の unit は新しい子を作らない（既存の task を採用の入口
-                // 〈人の計画の採用・`POST /tasks/{id}/tree/adopt`〉が結ぶまで待つ）。
-                if unit_spec.adopt.is_some() {
+                // 〈人の計画の採用・`POST /tasks/{id}/tree/adopt`〉が結ぶまで待つ）。決定の待ちがある unit も子を作らない（ADR-0079 付記 2026-12-08）。
+                if unit_spec.adopt.is_some() || is_held(&self.store, task_id, u)? {
                     continue;
                 }
                 let Some(decisions) = task_ops::tree::answered_decisions(

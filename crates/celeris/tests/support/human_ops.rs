@@ -6,7 +6,9 @@
 //!   （`human:web`。Web の button と同じ）と CoS の run の bearer で in-process に呼び（`oneshot`）、本番の
 //!   `build_dispatcher` に control-ts の bundle の `TsProjectDecider` を入れて controller の tick を仮想時刻で回す。
 //!   再起動は dispatcher を捨て、`SqliteStore::open` と `build_dispatcher` で作り直す。LLM を呼ばない（CoS の run は
-//!   起こさず、bearer だけを発行する）。本番の DB・config・daemon に触れない。
+//!   起こさず、bearer だけを発行する。worker の run は [`WORKER_STUB`] の sh が受ける）。本番の DB・config・daemon に
+//!   触れない。計画の実行を見る試験は [`HumanOpsWorld::start_with`] で config に節を足し、[`HumanOpsWorld::dispatch`]
+//!   で本物の `Dispatcher::tick` を回す。
 //!
 //! 時刻（WU harness の記録 §時刻）: API の handler は実時計（`OffsetDateTime::now_utc`）で書き、dispatcher は仮想時刻
 //! （`test_hooks::e2e::set_wall_clock`）で読む。仮想時刻は実時計より 1 日前から始め、人・CoS の API を呼ぶたびに直後に
@@ -140,7 +142,10 @@ pub struct HumanOpsWorld {
     script: Arc<dyn PolicyScript>,
     _runtime: celeris_script::ScriptRuntimeHandle,
     _daemon_tx: tokio::sync::watch::Sender<Option<task_ops::daemon::DaemonSnapshot>>,
-    cos_runs: u32,
+    /// 案件の CoS thread の run の bearer と、その run の入力の人の発言の id（最初の [`HumanOpsWorld::cos_op`] か
+    /// [`HumanOpsWorld::cos_instruction`] で立てて使い回す）。
+    cos_run: Option<(String, String)>,
+    cos_ops: u32,
     starts: u32,
 }
 
@@ -151,6 +156,16 @@ impl HumanOpsWorld {
     pub async fn start(
         test: &str,
         request: &str,
+        before_enable: impl FnOnce(&SqliteStore, ProjectId),
+    ) -> Option<Self> {
+        Self::start_with(test, request, "", before_enable).await
+    }
+
+    /// [`HumanOpsWorld::start`] に、config の末尾へ `extra_toml` の節（`[execution]` など）を足したもの。
+    pub async fn start_with(
+        test: &str,
+        request: &str,
+        extra_toml: &str,
         before_enable: impl FnOnce(&SqliteStore, ProjectId),
     ) -> Option<Self> {
         let bundle = dist_bundle(test, "project_controller")?;
@@ -164,7 +179,11 @@ impl HumanOpsWorld {
         let project = project_row(request, "pilot:human-ops");
         store.project_create(&project).expect("project");
         before_enable(&store, project.id);
-        std::fs::write(home.join("config.toml"), config_text(project.id)).expect("config");
+        std::fs::write(
+            home.join("config.toml"),
+            format!("{}{extra_toml}", config_text(project.id)),
+        )
+        .expect("config");
         let config = Config::load(&home.join("config.toml")).expect("config load");
         let settings = celeris::api_settings(
             &config,
@@ -205,7 +224,8 @@ impl HumanOpsWorld {
             script: policy,
             _runtime: runtime,
             _daemon_tx: daemon_tx,
-            cos_runs: 0,
+            cos_run: None,
+            cos_ops: 0,
             starts: 0,
         };
         world.start_daemon();
@@ -267,6 +287,15 @@ impl HumanOpsWorld {
     pub fn tick(&mut self) {
         self.advance(TICK_STEP_SECS);
         e2e::tick_project_controller(self.d.as_mut().expect("dispatcher"));
+    }
+
+    /// 本物の `Dispatcher::tick` を 1 回回す（run の起動・照合・WU の進行・cron の段。仮想時刻は進めない）。
+    pub fn dispatch(&mut self) -> task_dispatch::TickReport {
+        self.d
+            .as_mut()
+            .expect("dispatcher")
+            .tick()
+            .expect("dispatcher tick")
     }
 
     /// 仮想時刻を `secs` 秒進める。
@@ -331,11 +360,54 @@ impl HumanOpsWorld {
             .await
     }
 
-    /// 案件の CoS thread に新しい run を立て（message の queue と claim。LLM は起こさない）、その run の bearer で
-    /// `POST /cos/operations` に `method path body` を包んで送る。直後に仮想時刻を実時計に合わせる。
+    /// 案件の CoS の run の bearer で `POST /cos/operations` に `method path body` を包んで送る（[`HumanOpsWorld::cos_op`] の
+    /// envelope の追加の欄なし）。
     pub async fn cos(&mut self, method: &str, path: &str, body: Value) -> Resp {
-        self.cos_runs += 1;
-        let key = format!("human-ops-{}", self.cos_runs);
+        self.cos_op(method, path, body, json!({})).await
+    }
+
+    /// CoS の run の入力の人の発言の id（envelope の `instructed_by` に引ける発言。run が無ければ立てる）。
+    pub fn cos_instruction(&mut self) -> String {
+        self.cos_run().1
+    }
+
+    fn cos_run(&mut self) -> (String, String) {
+        if self.cos_run.is_none() {
+            self.cos_run = Some(self.open_cos_run());
+        }
+        self.cos_run.clone().expect("cos run")
+    }
+
+    /// 案件の CoS thread に run を立て（最初の呼び出しだけ。message の queue と claim。LLM は起こさない）、その run の
+    /// bearer で `POST /cos/operations` に `method path body` を包んで送る。`extra` の欄（`strategy`・`instructed_by`
+    /// など）は envelope にそのまま足す。操作ごとに idempotency key を変える。直後に仮想時刻を実時計に合わせる。
+    pub async fn cos_op(&mut self, method: &str, path: &str, body: Value, extra: Value) -> Resp {
+        let (bearer, _) = self.cos_run();
+        self.cos_ops += 1;
+        let mut envelope = json!({
+            "idempotency_key": format!("human-ops-{}", self.cos_ops),
+            "expected_revision": null,
+            "reason": "人が依頼した",
+            "policy_version": "1",
+            "request": {"method": method, "path": path, "body": body},
+        });
+        if let (Value::Object(envelope), Value::Object(extra)) = (&mut envelope, extra) {
+            envelope.extend(extra);
+        }
+        let r = self
+            .send(
+                "POST",
+                "/api/v1/cos/operations",
+                &format!("Bearer {bearer}"),
+                Some(envelope),
+            )
+            .await;
+        self.sync_clock();
+        r
+    }
+
+    /// 案件の CoS thread に message を queue して run を claim し、その run の bearer と入力の発言の id を返す。
+    fn open_cos_run(&self) -> (String, String) {
         let now = OffsetDateTime::now_utc();
         let thread = self
             .store
@@ -351,7 +423,7 @@ impl HumanOpsWorld {
             .chat_message_post(
                 &thread.id,
                 &ChatPostMessageRequest {
-                    client_message_id: format!("message-{key}"),
+                    client_message_id: "message-human-ops-cos".into(),
                     text: "人の依頼".into(),
                     attachment_ids: vec![],
                     reply_to_id: None,
@@ -362,38 +434,20 @@ impl HumanOpsWorld {
                 now,
             )
             .expect("message");
-        let run = format!("run-{key}");
-        self.store
-            .chat_run_claim_next(&thread.id, &run, &json!({}), now)
+        let run = "run-human-ops-cos";
+        let input = self
+            .store
+            .chat_run_claim_next(&thread.id, run, &json!({}), now)
             .expect("claim")
-            .expect("run");
-        let bearer = task_api::cos::issue_run_bearer(
-            &self.store,
-            &thread.id,
-            &run,
-            time::Duration::hours(1),
-        )
-        .expect("issue bearer");
+            .expect("run")
+            .input_message_id;
+        let bearer =
+            task_api::cos::issue_run_bearer(&self.store, &thread.id, run, time::Duration::hours(1))
+                .expect("issue bearer");
         self.store
-            .chat_run_record_policy(&run, "1", "test")
+            .chat_run_record_policy(run, "1", "test")
             .expect("policy");
-        let envelope = json!({
-            "idempotency_key": key,
-            "expected_revision": null,
-            "reason": "人が依頼した",
-            "policy_version": "1",
-            "request": {"method": method, "path": path, "body": body},
-        });
-        let r = self
-            .send(
-                "POST",
-                "/api/v1/cos/operations",
-                &format!("Bearer {bearer}"),
-                Some(envelope),
-            )
-            .await;
-        self.sync_clock();
-        r
+        (bearer, input)
     }
 
     /// controller の判断の記録（古い順）。
@@ -450,6 +504,12 @@ fn at(s: &str) -> OffsetDateTime {
     OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).expect("rfc3339")
 }
 
+/// worker の stub（fake の harness の command。LLM を呼ばない）: run の要求（stdin の JSON）を読み、`done` を返す。
+/// planner の run（要求に `execution_planner` がある）では、作業場所（cwd）に試験が置いた `plan.json` があれば
+/// `artifacts_dir` の `execution-plan.json` に写す（planner の出力の代役。計画の検証・採用は本物の dispatcher が行う）。
+/// それ以外の run は `artifacts_dir` に `result.json`（`summary` だけ）を書く。
+const WORKER_STUB: &str = r#"p=$(cat); a=$(printf '%s' "$p" | grep -o '"artifacts_dir":"[^"]*"' | head -n 1 | cut -d '"' -f 4); mkdir -p "$a"; case "$p" in *'"execution_planner":'*) if [ -f plan.json ]; then cp plan.json "$a/execution-plan.json"; fi ;; *) echo '{"summary":"ok","evidence":[]}' > "$a/result.json" ;; esac; echo '{"type":"done","summary":"ok","evidence":[]}'"#;
+
 /// 本番の config の最小形（fake の harness・controller enabled・この案件だけを許す）。
 fn config_text(project: ProjectId) -> String {
     format!(
@@ -467,7 +527,7 @@ principal = "{HUMAN_ACTOR}"
 token_file = "human.token"
 
 [adapters.fake]
-command = ["sh", "-c", "cat >/dev/null; echo '{{\"type\":\"done\",\"summary\":\"ok\",\"evidence\":[]}}'"]
+command = ["sh", "-c", '''{WORKER_STUB}''']
 
 [llm_sources.local]
 kind = "fake"

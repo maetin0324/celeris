@@ -67,12 +67,13 @@ celeris-script と逆依存の crate・ts-verify の試験まで走る）。test
 
 ## 検査（提出時の HEAD で実行）
 - `bash scripts/dev/test-affected.sh`: exit 0（long-horizon-pilot と parent-eval-blind の単体試験、test-launcher-refusals.sh など。crate の試験は対象外）。
-- `cargo fmt --all -- --check`・`cargo clippy --workspace -- -D warnings`: Rust の差分は無い。結果は WU の報告（result.json）に書く。
+- `cargo fmt --all -- --check`: exit 0。`cargo clippy --workspace -- -D warnings`: exit 0（警告なし）。Rust の差分は無い。
 
 ## commit（件名）
 - pilot-fix setup-rates: test_setup_rates_ の試験（試行の daemon の config が setup の run の料金を持つ）を先に足す
 - pilot-fix setup-rates: 試行の daemon の config に開始時の戦略 v1 の setup の run の料金を足す（--llm-config の同じ表は 1 つにまとめ、違う値は試行の前に止める）。試験は test_pilot_gate.py の test_setup_rates_ に移す
 - pilot-fix setup-rates: ADR の付記（段 pilot-fix）と進捗
+- pilot-fix setup-rates: 進捗に提出時の HEAD の fmt・clippy の結果を書く
 
 ## 未解決
 - 実 daemon での確認（`--harness config` 相当の TOML で C11 new を流し、root が作られること）はしていない。cargo build が要り、この run の壁時計に

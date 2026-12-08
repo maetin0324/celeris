@@ -3,6 +3,12 @@ name = "task-dispatch"
 version = "0.1.0"
 edition.workspace = true
 
+[features]
+# Test fixture only (ADR 2026-12-07-goal-loop-human-ops-e2e-harness): expose the wall-clock
+# override and the project controller tick to integration tests outside this crate.
+# Enabled only by crates/celeris's dev-dependency; never by default or in release builds.
+test-clock = []
+
 [dependencies]
 task-core = { path = "../task-core" }
 task-ops = { path = "../task-ops" }

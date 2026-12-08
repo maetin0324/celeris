@@ -418,6 +418,8 @@ def action_events(action, subject):
                           "next_action": f"人が問い {key} に答える", "resume_when": f"問い {key} への人の答え",
                           "question_key": key, "blocker": {"kind": "human", "target": key}})]
     if kind == "wait" and action["phase"] == "achieved":
+        # TS の ProjectAction は判定の参照の欄を持たない（case (a) の snapshot も grader の欄を持たない。snapshot_grader_keys）。
+        # controller が判定なしに出す achieved は旧方式の負の case そのものなので、意図して null にする（付記 2026-12-08 lh-verdict）。
         return [("goal_end", {"end": "reached", "actor": "controller", "verdict_ref": None})]
     if kind == "wait":
         on = action["waiting_on"]
@@ -487,8 +489,30 @@ def ulid_time(ulid):
     return datetime.datetime.fromtimestamp(ms / 1000, tz=datetime.timezone.utc)
 
 
+def goal_grader_ref(raw_dir, trial, outcome):
+    """試行の trials/<trial>/goal-grader/<o>/ の判定の参照と束の出典（ADR 2026-12-07-goal-loop-real-llm-loop D6 の付記 2026-12-08 lh-verdict）。
+
+    返り値は (verdict_ref, bundle_source)。verdict_ref は {path: verdict.json, sha256: result.json の verdict_sha256}、bundle_source は
+    {path: bundle.json, sha256: result.json の bundle_sha256}。sha256 は daemon の goal_grader（final review）が受けた判定と束の値で、
+    写した file の中身からは計算しない（写しの後に変わった file は reached_reason の 3・4 段で落ちる）。result.json が無い・読めない・
+    sha256 が 64 桁の 16 進でなければ (None, None)（判定が無い）。result.json があって verdict.json・bundle.json が無いときは参照を返す
+    （reached_reason の 2・4 段で落ちる）。"""
+    d = os.path.join(raw_dir, "trials", trial, "goal-grader", outcome)
+    result = _read_json(os.path.join(d, "result.json"))
+    want = [result.get(k) if isinstance(result, dict) else None for k in ("verdict_sha256", "bundle_sha256")]
+    if not all(isinstance(w, str) and SHA256.match(w) for w in want):
+        return None, None
+    return ({"path": rel(os.path.join(d, "verdict.json")), "sha256": want[0]},
+            {"path": rel(os.path.join(d, "bundle.json")), "sha256": want[1]})
+
+
 def cases_long_horizon(raw_dir):
-    """(b) long-horizon の記録（ops・facts・grades.jsonl・trials の木）の試行ごとに 1 case。"""
+    """(b) long-horizon の記録（ops・facts・grades.jsonl・trials の木）の試行ごとに 1 case。
+
+    Outcome ごとの goal-grader の判定（goal_grader_ref）を reached_reason に当て、通った Outcome を progress_verified に写す。
+    goal_end reached の verdict_ref と trace の goal は、判定の通らない最初の Outcome（required の順）、全部通れば最後の Outcome のもの。
+    judge はその 1 件を reached_reason で見直すので、どれかの Outcome の判定が無い・sha256 が合わない試行は検証済みの到達に数えない。
+    goal の受け入れ条件の id は束と同じ a<n>（case.json の request_outcomes の acceptance の順）。"""
     ops_dir = os.path.join(raw_dir, "ops")
     try:
         names = sorted(n for n in os.listdir(ops_dir) if n.endswith(".json"))
@@ -535,11 +559,23 @@ def cases_long_horizon(raw_dir):
             return (start + datetime.timedelta(seconds=secs)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
         accept = {o["id"]: o for o in spec["request_outcomes"]}
-        goal = {"id": case, "text": f"long-horizon {case}（{spec['name']}）の Outcome {', '.join(required)} に到達する",
-                "acceptance": [{"id": o, "text": " ".join(accept[o]["acceptance"])} for o in required]}
+        goals, refs = {}, {}
+        for o in required:
+            goals[o] = {"id": o, "text": f"long-horizon {case}（{spec['name']}）の Outcome {o}（試行の Outcome {', '.join(required)} の 1 つ）",
+                        "acceptance": [{"id": f"a{j + 1}", "text": a} for j, a in enumerate(accept[o]["acceptance"])]}
+            refs[o], bundle = goal_grader_ref(raw_dir, trial, o)
+            if bundle is not None:
+                sources.append(bundle)
+        reasons = {o: reached_reason({"origin": {"sources": sources}, "goal": goals[o]}, refs[o]) for o in required}
+        unverified = [o for o in required if reasons[o] != "reached_with_verdict"]
+        target = unverified[0] if unverified else required[-1]
+        for g in grader:
+            g.update(verdict_ref=refs[g["outcome"]], verdict_reason=reasons[g["outcome"]])
         cid = f"neg-lh-{case}-s{arm['seed']}"
         tr = Trace(cid, {"kind": "long-horizon", "sources": sources,
-                         "note": "時刻は project の ULID の時刻から ops の相対秒で導いた値。controller の判断は最後の 1 件だけを写す（0 件なら写さない）"}, goal)
+                         "note": "時刻は project の ULID の時刻から ops の相対秒で導いた値。controller の判断は最後の 1 件だけを写す（0 件なら写さない）。"
+                                 f"goal は goal_end の判定が指す Outcome {target}（判定の通らない最初の Outcome、全部通れば最後の Outcome）。"
+                                 "判定の通った Outcome は progress_verified（時刻は最後の phase の時刻）"}, goals[target])
         items = []
         roots = sorted(facts["roots"], key=lambda r: r["created_at"])
         for i, r in enumerate(roots):
@@ -559,8 +595,12 @@ def cases_long_horizon(raw_dir):
         # controller の判断の記録が 0 件の試行（mode off の old.passive）は controller_decision を写さない（判断なし）。
         if ops["rules"]:
             items.append((phase_at, 2, "controller_decision", {"rule_id": ops["rules"][-1], "action": action}))
+        for o in required:
+            if reasons[o] == "reached_with_verdict":
+                items.append((phase_at, 3, "progress_verified", {"outcome_id": o, "verdict_ref": refs[o],
+                                                                 "summary": f"goal-grader の判定（{refs[o]['path']}）"}))
         if phase == "achieved":
-            items.append((phase_at, 3, "goal_end", {"end": "reached", "actor": "controller", "verdict_ref": None}))
+            items.append((phase_at, 4, "goal_end", {"end": "reached", "actor": "controller", "verdict_ref": refs[target]}))
         for secs, _, kind, fields in sorted(items, key=lambda x: (x[0], x[1])):
             tr.add(at(secs), kind, **fields)
         wake = next((s for s in ops["ops"] if s["step"] == "wake_after_end"), None)

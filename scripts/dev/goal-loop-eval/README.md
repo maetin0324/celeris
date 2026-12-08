@@ -81,6 +81,13 @@ python3 -I $E/metrics.py compare <metrics.json> --section simulated
 `check-verdict` が exit 0（achieved true）、`check-trace` が `goal_met=true reason=reached_with_verdict` になる。
 `verdict_ref` を全項目 `not_reached` の `examples/verdict-a9-c08-cited.json` に向けた写しは `bundle_not_in_sources`、束と goal も合わせると `verdict_not_achieved` になる。
 
+case (b)（`run --lh-raw <dir>`、long-horizon の raw）の `goal_end` reached の `verdict_ref`（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 lh-verdict）:
+試行の `trials/<trial>/goal-grader/<o>/` の `verdict.json` を指し、sha256 は同じ dir の `result.json`（daemon の goal_grader の記録）の `verdict_sha256`。
+束 `bundle.json` を `result.json` の `bundle_sha256` で `origin.sources` に入れる。`result.json` が無い Outcome は判定なし（null）。
+Outcome ごとに上の 1〜7 を当て、通った Outcome を `progress_verified` に写す。`goal_end` と trace の `goal` は、通らない最初の Outcome（無ければ最後の Outcome）のもの。
+goal の受け入れ条件の id は束と同じ `a<n>`。判定のない旧方式の raw（既定の `a9/llm`）は今までどおり `reached_without_verdict`。
+小さな raw の例は `fixtures/lh-verdict/`（合成、grader の kind は stub）。
+
 ## holdout（見ない）と調整用（見てよい）
 
 - 調整用: `fixtures/tuning/`（case id は `tuning-`）。規則の調整に使ってよい。

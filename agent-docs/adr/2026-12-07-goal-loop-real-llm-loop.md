@@ -181,7 +181,7 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
 ## D5 holdout の旧新比較
 
 - 対象: holdout v1（19 case、`holdout-manifest.json` の sha256 `43221b57a6976a6e53b210e3de0543667b5956113ab31299df6573f989570d3f`、canary
-  `glh-175c492d9085174f80d5e809a4fcb023`）。LLM 0 で、結果は `metrics-simulated.json` にだけ書く（unit holdout-compare）。
+  は `holdout-manifest.json` の `canary` の値）。LLM 0 で、結果は `metrics-simulated.json` にだけ書く（unit holdout-compare）。
 - 開封: README の手順のまま。unit holdout-compare が result.json の `decisions` に key `goal-loop-holdout-open`（問いに sha256 の 64 桁、選択肢 `open`）を出し、
   人が `open` と答えた後に `python3 -I scripts/dev/goal-loop-eval/holdout.py open --decision <決定の行の json> --out <dir>` で開く。開いた holdout v1 は
   調整用と同じ扱いになり、次の評価には版を上げて封をし直す。
@@ -388,3 +388,22 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
   ある間は出さない。12-08 12:40Z の実 LLM の pilot の C11 old.passive s1 は、CoS chat run の実行中に `quiet` で終わり、切られた run の usage に
   `cost_usd` が無く `usd_missing` で止まった。終わり方の値（`END_VALUES`）と new の arm の判定、費用の欠測で止める規則は変えない。
   記録 `agent-docs/progress/2026-12-07-goal-loop-real-llm/pilot-fix/quiet-inflight.md`。
+
+## 付記 2026-12-08（unit lh-verdict: D6 の case (b) の goal_end reached に goal-grader の判定を読ませる）
+
+- D6 の手順 2 の期待（Outcome に到達した試行は `reached_with_verdict`）に対し、`negative.py` の `cases_long_horizon` は `goal_end` reached の
+  `verdict_ref` を常に null にしていた。実 LLM の 1 回目の pilot の raw（`raw/lh`）でも new の 6 試行が `reached_without_verdict` になった（unit real-eval の
+  4 回目の run）。owner の `cases_long_horizon` を直した。判定の規則（D3、`reached_reason` の 1〜7 段の順と負の case の定義）は変えていない。
+- 読み方: 試行の `trials/<trial>/goal-grader/<o>/`（付記 2026-12-08 review-fix の写し先）の `verdict.json` を `verdict_ref` に、`bundle.json` を
+  `origin.sources` に入れる。sha256 は写した file から計算せず、同じ dir の `result.json`（daemon の goal_grader が final review で受けた判定の記録）の
+  `verdict_sha256`・`bundle_sha256` を使う。写しの後に変わった判定・束は 3 段・4 段で落ちる。`result.json` が無い Outcome は判定なし（null）。
+- trace は試行ごとに 1 つ。Outcome ごとに `reached_reason` を当て、通った Outcome を `progress_verified`（`outcome_id`・`verdict_ref`）に写す。
+  `goal_end` の `verdict_ref` と trace の `goal` は、通らない最初の Outcome（required の順）、全部通れば最後の Outcome のもの。judge はその 1 件を
+  同じ順で見直すので、どれかの Outcome の判定が無い・sha256 が合わない試行は検証済みの到達に数えない。goal の受け入れ条件の id は束と同じ `a<n>`。
+- case (a)（TS の decide）の `achieved` を写す `goal_end` reached の null は意図どおり（ProjectAction は判定の参照を持たず、controller が判定なしに
+  出す achieved は旧方式の負の case そのもの）。変えていない。
+- 未解決（範囲の外）: 1 回目の pilot の束は出典に試行の git の commit の blob（`code`）と `/tmp` の `raw` を引く。`--out` の `trials/<trial>/repo` は
+  `.git` を写さず、`/tmp` の dir は残っていないので、直した `negative.py run --lh-raw raw/lh` は 5 段（`check_verdict` の `file_missing`）で
+  `verdict_rejected`（exit 1）になる。raw から判定を検査し直せるようにするには、driver の `copy_goal_grader` が束の出典を写すことと、
+  検査の基点を決めることが要る（記録 `agent-docs/progress/2026-12-07-goal-loop-real-llm/eval-fix/lh-verdict.md` の提案）。
+

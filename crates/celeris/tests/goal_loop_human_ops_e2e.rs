@@ -1,4 +1,4 @@
-//! 人の修正・採否が Web と同じ API から controller の tick に反映される E2E（接頭辞 `goal_loop_human_ops_e2e_`。
+//! 人の修正・採否が Web と同じ API から controller の tick と実行の入口に反映される E2E（接頭辞 `goal_loop_human_ops_e2e_`。
 //! ADR 2026-12-07-goal-loop-human-ops-e2e-harness、記録は agent-docs/progress/2026-12-07-goal-loop-human-ops-e2e/）。
 //!
 //! 土台は `support::human_ops::HumanOpsWorld`: 一時 DB、本番の組み立ての API の router を人の token（`human:web`）と
@@ -13,11 +13,34 @@
 //!   求める）。どちらも再起動（`SqliteStore::open` と dispatcher の作り直し）の後の tick で root を重複して起こさない。既存の `authority_ledger_roadmap_*`（task-api）は API と許可の判定だけで tick を
 //!   通さず、`long_horizon_pilot_`・`project_controller_core_` は Roadmap を store に直接書き、HTTP の経路（人の token の
 //!   検査・承認と同じ tx の human_epoch の前進）と CoS の提案の経路を通さない。
+//! - 戦略の承認・却下（戦略 review の task が出した決定 `strategy-approve-v<n>` に、人が Web と同じ
+//!   `POST /api/v1/decisions/{id}/answer` で答える）が、案件の `GET …/overview` の承認戦略（`approved_strategy`）と、
+//!   その戦略を参照する実行の入口（CoS の `/cos/operations` の `task.create` に欄 `strategy`。strategy gate）に
+//!   反映される。答える前と却下の後は overview に承認の版が無く（`needs_decision`）、起票は `strategy_unapproved` で
+//!   止まり task を作らない。承認の後は overview が v1（`confirmed`・`approved_by` は `human:web`）を出し、同じ起票が
+//!   通る。v2 を人が承認した後は v1 を参照する起票が `strategy_stale` で止まり、v2 は通る。controller の tick は、
+//!   回答の前は判断を記録せず、回答の後は回答の human_epoch と wake（`decision_answered`・`human_changed`）で判断する。
+//!   再起動の後の tick で起票は増えない。既存の `strategy_gate_*`（task-api）は決定の回答を store に直接積み、人の
+//!   token の回答の経路（`plan_answer` の live な節点の検査・回答と同じ tx の human_epoch の前進）、controller の
+//!   tick、overview を通さない。`project_overview_*`（task-api）は人の回答の HTTP を通すが、実行の入口と
+//!   controller の tick を通さない。
 
 mod support;
 
+use std::path::PathBuf;
+
 use serde_json::{Value, json};
-use support::human_ops::{HUMAN_ACTOR, HumanOpsWorld, approve_roadmap, outcome};
+use support::human_ops::{HUMAN_ACTOR, HumanOpsWorld, Resp, approve_roadmap, outcome};
+use task_core::chat::{ChatOpenThreadRequest, ChatPostMessageRequest, ChatSendMode};
+use task_core::decision::{
+    CostOfReversal, DecisionKind, DecisionOption, DecisionOrigin, DecisionPathEntry,
+    DecisionRaisedBy, DecisionRequest, DecisionStatus,
+};
+use task_core::model::{ArtifactRef, Event, Status, Task, TaskId};
+use task_core::project_proposal::sha256_hex;
+use task_core::project_wake::ProjectControllerDecision;
+use task_core::strategy;
+use task_core::{ProjectId, Trigger};
 use time::OffsetDateTime;
 
 const TEST: &str = "goal_loop_human_ops_e2e_roadmap_revision_approve_and_reject";
@@ -171,4 +194,491 @@ async fn goal_loop_human_ops_e2e_roadmap_revision_approve_and_reject() {
         r.body
     );
     assert_next_tick_launches(&mut w, "o1", 1);
+}
+
+// ---------------------------------------------------------------------------
+// 試験 2: 戦略の承認・却下（決定 `strategy-approve-v<n>`）
+// ---------------------------------------------------------------------------
+
+const STRATEGY_TEST: &str = "goal_loop_human_ops_e2e_strategy_approve_and_reject";
+/// 戦略の文書の基準（task-core の strategy gate の試験と同じ fixture。案件・依頼・参照はこの世界のものに差し替える）。
+const BASELINE: &str = include_str!("../../task-core/src/strategy/fixtures/baseline-v1.json");
+/// 依頼文に Outcome の block を置かない（controller は root を起こさず、strategy root だけが案件の root になる）。
+const STRATEGY_REQUEST: &str = "task-core の循環を減らす戦略を決めて実行する。";
+/// 文書を作った run（文書の `actor.id` と成果物の `run_id`）。
+const STRATEGY_RUN: &str = "01M7ZRUN00000000000000STV1";
+/// 証拠の発言（chat の参照の sha256 はこの本文の SHA-256）。
+const EVIDENCE_TEXT: &str = "最小の辺の集合を先に測りたい";
+const EVIDENCE_TSV: &str = "scc\t55\n";
+/// 実験を起票する open の候補。
+const CANDIDATE: &str = "cut-min-edges";
+const EXPERIMENT_TITLE: &str = "戦略の実行: cut-min-edges";
+
+/// 案件の task の行（worker の stub の代わりに、試験が遷移を積む）。
+fn project_task(project: ProjectId, title: &str) -> Task {
+    let id = TaskId::new();
+    let now = OffsetDateTime::now_utc();
+    Task {
+        harness_id: None,
+        requirements: Default::default(),
+        tree: None,
+        paused_at: None,
+        routing: None,
+        mode: Default::default(),
+        skills: Vec::new(),
+        repos: Vec::new(),
+        id,
+        parent_id: None,
+        kind: task_core::TaskKind::Execute,
+        title: title.into(),
+        objective: title.into(),
+        acceptance: vec![task_core::Criterion {
+            text: "文書がある".into(),
+            check: task_core::Check::Human,
+        }],
+        inputs: vec![],
+        depends_on: vec![],
+        status: Status::Ready,
+        priority: 0,
+        worker_hint: task_core::WorkerHint {
+            tier: task_core::Tier::Standard,
+        },
+        workspace: task_core::WorkspaceSpec::Local {
+            path: PathBuf::from(id.to_string()),
+            mode: None,
+        },
+        budget: task_core::Budget {
+            max_turns: 10,
+            max_wall_secs: 600,
+            max_retries: 2,
+            max_tokens: None,
+        },
+        attempts: 0,
+        lease: None,
+        created_at: now,
+        updated_at: now,
+        role: None,
+        genre: None,
+        aggregate: false,
+        project_id: Some(project),
+        milestone_id: None,
+        assignee: None,
+        conversation: None,
+        labels: Vec::new(),
+        category: Default::default(),
+    }
+}
+
+/// 戦略の材料（証拠の task とその成果物、案件の thread の発言）を置いた世界。
+struct StrategyWorld {
+    w: HumanOpsWorld,
+    evidence: TaskId,
+    thread: String,
+    message: String,
+}
+
+impl StrategyWorld {
+    async fn start() -> Option<Self> {
+        let mut w = HumanOpsWorld::start(STRATEGY_TEST, STRATEGY_REQUEST, |_, _| {}).await?;
+        // CoS の run の入力は人の依頼の発言（起票の `instructed_by` が引く）。証拠の発言はその後に置く。
+        w.cos_instruction();
+        let evidence = project_task(w.project, "アーキの測定");
+        w.store.create_task(&evidence, vec![]).expect("evidence");
+        finish(&w, evidence.id);
+        let now = OffsetDateTime::now_utc();
+        let thread = w
+            .store
+            .cos_thread_open(
+                &ChatOpenThreadRequest {
+                    project_id: Some(w.project.to_string()),
+                },
+                now,
+            )
+            .expect("thread")
+            .thread
+            .id;
+        let message = w
+            .store
+            .chat_message_post(
+                &thread,
+                &ChatPostMessageRequest {
+                    client_message_id: "message-evidence".into(),
+                    text: EVIDENCE_TEXT.into(),
+                    attachment_ids: vec![],
+                    reply_to_id: None,
+                    mode: ChatSendMode::Queue,
+                    resume_queue: false,
+                    discussion_mode: None,
+                },
+                now,
+            )
+            .expect("message")
+            .response
+            .message
+            .id;
+        let s = Self {
+            w,
+            evidence: evidence.id,
+            thread,
+            message,
+        };
+        s.produce(s.evidence, "struct-deps.tsv", EVIDENCE_TSV);
+        Some(s)
+    }
+
+    /// `task` の workspace に file を書き、`ArtifactProduced` を積む（worker の run の成果物の記録と同じ event）。
+    fn produce(&self, task: TaskId, name: &str, text: &str) -> String {
+        let path = format!("artifacts/{name}");
+        let file = self
+            .w
+            .config
+            .workspace_root
+            .join(task.to_string())
+            .join(&path);
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("dir");
+        std::fs::write(&file, text).expect("write");
+        let sha256 = sha256_hex(text);
+        self.w
+            .store
+            .append_event(
+                task,
+                &Event::ArtifactProduced {
+                    run_id: STRATEGY_RUN.into(),
+                    artifact: ArtifactRef {
+                        name: name.into(),
+                        path,
+                        sha256: sha256.clone(),
+                        kind: "file".into(),
+                        declared: true,
+                    },
+                },
+            )
+            .expect("artifact");
+        sha256
+    }
+
+    /// 版 `version` の文書（承認前の `proposed`。案件・依頼の sha256・参照はこの世界のもの）。
+    fn document(&self, version: u32, supersedes: Option<&Value>) -> Value {
+        let mut doc: Value = serde_json::from_str(BASELINE).expect("fixture");
+        let project = self.w.project.to_string();
+        doc["project_id"] = json!(project);
+        doc["version"] = json!(version);
+        doc["idempotency_key"] = json!(format!("strategy:arch-v4-cycle:v{version}"));
+        doc["actor"]["id"] = json!(STRATEGY_RUN);
+        doc["source_revision"] =
+            json!({"request_sha256": sha256_hex(STRATEGY_REQUEST), "roadmap_version": null});
+        let evidence_task = json!({"kind": "task", "task_id": self.evidence.to_string()});
+        doc["research_question"]["references"] = json!([evidence_task]);
+        doc["evidence"][0]["references"] = json!([
+            {"kind": "artifact", "task_id": self.evidence.to_string(), "name": "struct-deps.tsv",
+             "sha256": sha256_hex(EVIDENCE_TSV)},
+            {"kind": "chat", "thread_id": self.thread, "message_id": self.message, "revision": 1,
+             "sha256": sha256_hex(EVIDENCE_TEXT)},
+        ]);
+        doc["evidence"][1]["references"] =
+            json!([evidence_task, {"kind": "url", "url": "https://arxiv.org/abs/2401.00001"}]);
+        doc["evidence"][2]["source"]["thread_id"] = json!(self.thread);
+        doc["evidence"][2]["references"] = json!([evidence_task]);
+        if let Some(prev) = supersedes {
+            doc["supersedes"] = prev.clone();
+            doc["change_reason"] = json!("反証を受けて候補を絞った");
+        }
+        doc
+    }
+
+    /// 戦略 review の task が文書を成果物に置き、決定 `strategy-approve-v<n>` を出す（worker の run が書く event と同じ。
+    /// 人の答えではない）。返り値は文書の参照 `{task_id, name, sha256}` と決定の id。
+    fn review(&self, review: TaskId, doc: &Value) -> (Value, String) {
+        let version = u32::try_from(doc["version"].as_u64().expect("version")).expect("u32");
+        let name = strategy::artifact_name("arch-v4-cycle", version);
+        let text = serde_json::to_string_pretty(doc).expect("json");
+        let sha256 = self.produce(review, &name, &text);
+        let id = format!("d-{}", TaskId::new());
+        let opt = |key: &str| DecisionOption {
+            key: key.into(),
+            label: key.into(),
+            consequence: None,
+        };
+        let request = DecisionRequest {
+            id: id.clone(),
+            key: strategy::approval_decision_key(version),
+            kind: DecisionKind::Choice,
+            question: strategy::approval_question("arch-v4-cycle", version, &sha256),
+            options: vec![opt(strategy::APPROVE_OPTION), opt(strategy::REJECT_OPTION)],
+            recommended: strategy::APPROVE_OPTION.into(),
+            cost_of_reversal: CostOfReversal::Medium,
+            cost_note: None,
+            needed_before: vec!["self".into()],
+            path: vec![DecisionPathEntry {
+                task_id: review,
+                title: "戦略 review".into(),
+                stage: None,
+                unit: None,
+            }],
+            raised_by: DecisionRaisedBy {
+                task_id: review,
+                run_id: Some(STRATEGY_RUN.into()),
+                origin: DecisionOrigin::Worker,
+            },
+            status: DecisionStatus::Open,
+            answer: None,
+            withdrawn_reason: None,
+        };
+        self.w
+            .store
+            .append_event(
+                review,
+                &Event::DecisionRequested {
+                    decision: Box::new(request),
+                },
+            )
+            .expect("decision");
+        (
+            json!({"task_id": review.to_string(), "name": name, "sha256": sha256}),
+            id,
+        )
+    }
+
+    /// 戦略 review の task（版ごとに 1 件）を作り、文書と承認の決定を出す。
+    fn new_review(&self, doc: &Value) -> (TaskId, Value, String) {
+        let review = project_task(self.w.project, "戦略 review");
+        self.w.store.create_task(&review, vec![]).expect("review");
+        let (pointer, decision) = self.review(review.id, doc);
+        (review.id, pointer, decision)
+    }
+
+    /// 人の token で決定に答える（Web の決定の回答の button と同じ `POST /api/v1/decisions/{id}/answer`）。
+    async fn answer(&self, decision: &str, option: &str) {
+        let r = self
+            .w
+            .human(
+                "POST",
+                &format!("/api/v1/decisions/{decision}/answer"),
+                json!({"option": option, "note": "人が文書を読んだ"}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "answer {option}: {}", r.body);
+    }
+
+    /// CoS が戦略を参照して実験の task を起票する（`/cos/operations` の `task.create` に欄 `strategy`）。controller が
+    /// `enabled` の案件の root なので、run の入力の人の発言を `instructed_by` に引く（無ければ
+    /// `project_controller_owns_launch` で戦略の検査の前に止まる）。
+    async fn execute(&mut self, pointer: &Value) -> Resp {
+        let mut strategy = pointer.clone();
+        strategy["candidate"] = json!(CANDIDATE);
+        let body = json!({
+            "title": EXPERIMENT_TITLE,
+            "objective": "承認された戦略の候補を試す",
+            "acceptance": [{"type": "artifact_exists", "name": "result.md"}],
+            "project_id": self.w.project.to_string(),
+            "execution": "atomic",
+        });
+        let instruction = self.w.cos_instruction();
+        self.w
+            .cos_op(
+                "POST",
+                "/api/v1/tasks",
+                body,
+                json!({"strategy": strategy, "instructed_by": instruction}),
+            )
+            .await
+    }
+
+    /// 起票を拒否されたことと、その code（`codes` にも含む）。実験の task は増えない。
+    async fn refused(&mut self, pointer: &Value, code: &str) {
+        let before = self.experiments().len();
+        let r = self.execute(pointer).await;
+        assert_eq!(r.status, 422, "{}", r.body);
+        assert_eq!(r.body["code"], code, "{}", r.body);
+        assert!(
+            r.body["codes"]
+                .as_array()
+                .is_some_and(|c| c.contains(&json!(code))),
+            "{}",
+            r.body
+        );
+        assert_eq!(
+            self.experiments().len(),
+            before,
+            "a refused entry created a task"
+        );
+    }
+
+    /// 起票が通り、実験の task が案件の root として 1 件増えたこと。その task の id。
+    async fn accepted(&mut self, pointer: &Value) -> TaskId {
+        let before = self.experiments().len();
+        let r = self.execute(pointer).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.body["operation"]["action"], "task.create", "{}", r.body);
+        let after = self.experiments();
+        assert_eq!(after.len(), before + 1, "the entry creates one task");
+        *after.last().expect("experiment")
+    }
+
+    /// CoS が起票した実験の task（作られた順）。
+    fn experiments(&self) -> Vec<TaskId> {
+        let mut rows: Vec<Task> = self
+            .w
+            .store
+            .list(None)
+            .expect("list")
+            .into_iter()
+            .filter(|t| t.project_id == Some(self.w.project) && t.title == EXPERIMENT_TITLE)
+            .collect();
+        rows.sort_by_key(|t| t.created_at);
+        rows.into_iter().map(|t| t.id).collect()
+    }
+
+    /// 案件の overview の `approved_strategy` の entry（`<review の task>/arch-v4-cycle`）。
+    async fn overview_entry(&self, review: TaskId) -> Value {
+        let r = self.w.get(&self.w.project_path("/overview")).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let item = r.body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|i| i["key"] == "approved_strategy")
+            .cloned()
+            .expect("approved_strategy");
+        let id = format!("{review}/arch-v4-cycle");
+        item["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .find(|e| e["id"] == id.as_str())
+            .cloned()
+            .unwrap_or_else(|| panic!("no entry {id}: {item}"))
+    }
+
+    /// controller の判断を 1 回回し、新しい判断が人の回答の human_epoch（`after` 以上）と回答の wake
+    /// （`decision_answered`・`human_changed`）で判定したことを確かめる。
+    fn tick_sees_human(&mut self, after: i64) -> ProjectControllerDecision {
+        let before = self.w.decisions().len();
+        self.w.tick();
+        let rows = self.w.decisions();
+        assert!(rows.len() > before, "the human answer wakes the controller");
+        let last = rows.last().cloned().expect("decision");
+        assert!(
+            last.human_epoch >= after,
+            "the tick judges with the human's epoch: {} < {after}",
+            last.human_epoch
+        );
+        let record: Value = serde_json::from_str(&last.proposal_json).expect("record");
+        let wakes: Vec<&str> = record["input"]["wakes"]
+            .as_array()
+            .expect("wakes")
+            .iter()
+            .filter_map(|w| w["kind"].as_str())
+            .collect();
+        for kind in ["decision_answered", "human_changed"] {
+            assert!(wakes.contains(&kind), "{kind} in {wakes:?}");
+        }
+        last
+    }
+}
+
+/// 戦略 review の task を、worker の stub の run と final review（Critic）が通った done にする（人の操作ではない）。
+fn finish(w: &HumanOpsWorld, task: TaskId) {
+    for (name, trigger) in [
+        ("dispatch", Trigger::Dispatch),
+        ("worker done", Trigger::WorkerDone),
+        ("review pass", Trigger::ReviewPass),
+    ] {
+        w.store
+            .apply_transition(task, trigger, None)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    assert_eq!(
+        w.store.get(task).expect("get").expect("task").status,
+        Status::Done
+    );
+}
+
+/// 案件の controller の human_epoch（`GET …/controller`）。
+async fn human_epoch(w: &HumanOpsWorld) -> i64 {
+    let r = w.get(&w.project_path("/controller")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    r.body["state"]["human_epoch"]
+        .as_i64()
+        .expect("human_epoch")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goal_loop_human_ops_e2e_strategy_approve_and_reject() {
+    // 却下: 人が v1 を却下すると、overview に承認戦略が出ず、CoS の起票は未承認で止まる。
+    let Some(mut s) = StrategyWorld::start().await else {
+        return;
+    };
+    s.w.tick();
+    let v1 = s.document(1, None);
+    let (review, pointer, decision) = s.new_review(&v1);
+    let entry = s.overview_entry(review).await;
+    assert_eq!(entry["mark"], "needs_decision", "{entry}");
+    assert_eq!(entry["detail"]["pending_versions"], json!([1]), "{entry}");
+    s.w.tick();
+    assert!(s.w.decisions().is_empty(), "no judgment before the answer");
+    let epoch = human_epoch(&s.w).await;
+    s.answer(&decision, strategy::REJECT_OPTION).await;
+    assert!(human_epoch(&s.w).await > epoch, "the answer is a human op");
+    finish(&s.w, review);
+    s.tick_sees_human(epoch + 1);
+    let entry = s.overview_entry(review).await;
+    assert_eq!(entry["detail"]["approved"], Value::Null, "{entry}");
+    assert_eq!(entry["mark"], "needs_decision", "{entry}");
+    s.refused(&pointer, "strategy_unapproved").await;
+    s.w.tick();
+    assert_eq!(s.w.roots(), vec![s.evidence, review], "no experiment root");
+
+    // 承認: 別の案件で人が v1 を承認すると、overview の承認戦略が v1 になり、同じ起票が通る。承認の前は未承認で止まる。
+    let Some(mut s) = StrategyWorld::start().await else {
+        return;
+    };
+    s.w.tick();
+    let v1 = s.document(1, None);
+    let (review, pointer, decision) = s.new_review(&v1);
+    s.refused(&pointer, "strategy_unapproved").await;
+    s.w.tick();
+    assert!(s.w.decisions().is_empty(), "no judgment before the answer");
+    let epoch = human_epoch(&s.w).await;
+    s.answer(&decision, strategy::APPROVE_OPTION).await;
+    finish(&s.w, review);
+    s.tick_sees_human(epoch + 1);
+    let entry = s.overview_entry(review).await;
+    assert_eq!(entry["mark"], "confirmed", "{entry}");
+    assert_eq!(entry["detail"]["approved"]["version"], 1, "{entry}");
+    assert_eq!(
+        entry["detail"]["approved"]["approved_by"], HUMAN_ACTOR,
+        "{entry}"
+    );
+    assert_eq!(entry["detail"]["stale"], json!([]), "{entry}");
+    let experiment = s.accepted(&pointer).await;
+    // controller の次の tick は、起票された実験の task を strategy root（v1 の文書を参照する root）として読む。
+    s.w.tick();
+    assert_eq!(s.w.roots(), vec![s.evidence, review, experiment]);
+    let creates = task_core::strategy_reads::strategy_task_creates(&s.w.store, Some(experiment))
+        .expect("strategy_task_creates");
+    assert_eq!(creates.len(), 1, "{creates:?}");
+    assert_eq!(json!(creates[0].1.name), pointer["name"]);
+
+    // stale: 承認の後に版を上げる（v2 を別の review で出し、人が承認する）と、v1 を参照する起票は strategy_stale で
+    // 止まり、v2 を参照する起票は通る。
+    let v2 = s.document(2, Some(&pointer));
+    let (review2, pointer2, decision2) = s.new_review(&v2);
+    s.refused(&pointer2, "strategy_unapproved").await;
+    let epoch = human_epoch(&s.w).await;
+    s.answer(&decision2, strategy::APPROVE_OPTION).await;
+    finish(&s.w, review2);
+    s.tick_sees_human(epoch + 1);
+    let entry = s.overview_entry(review2).await;
+    assert_eq!(entry["mark"], "confirmed", "{entry}");
+    assert_eq!(entry["detail"]["approved"]["version"], 2, "{entry}");
+    s.refused(&pointer, "strategy_stale").await;
+    s.accepted(&pointer2).await;
+    s.w.restart();
+    s.w.tick();
+    assert_eq!(
+        s.experiments().len(),
+        2,
+        "no duplicate entry after a restart"
+    );
 }

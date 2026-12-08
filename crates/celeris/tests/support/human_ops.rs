@@ -140,7 +140,10 @@ pub struct HumanOpsWorld {
     script: Arc<dyn PolicyScript>,
     _runtime: celeris_script::ScriptRuntimeHandle,
     _daemon_tx: tokio::sync::watch::Sender<Option<task_ops::daemon::DaemonSnapshot>>,
-    cos_runs: u32,
+    /// 案件の CoS thread の run の bearer と、その run の入力の人の発言の id（最初の [`HumanOpsWorld::cos_op`] か
+    /// [`HumanOpsWorld::cos_instruction`] で立てて使い回す）。
+    cos_run: Option<(String, String)>,
+    cos_ops: u32,
     starts: u32,
 }
 
@@ -205,7 +208,8 @@ impl HumanOpsWorld {
             script: policy,
             _runtime: runtime,
             _daemon_tx: daemon_tx,
-            cos_runs: 0,
+            cos_run: None,
+            cos_ops: 0,
             starts: 0,
         };
         world.start_daemon();
@@ -331,11 +335,54 @@ impl HumanOpsWorld {
             .await
     }
 
-    /// 案件の CoS thread に新しい run を立て（message の queue と claim。LLM は起こさない）、その run の bearer で
-    /// `POST /cos/operations` に `method path body` を包んで送る。直後に仮想時刻を実時計に合わせる。
+    /// 案件の CoS の run の bearer で `POST /cos/operations` に `method path body` を包んで送る（[`HumanOpsWorld::cos_op`] の
+    /// envelope の追加の欄なし）。
     pub async fn cos(&mut self, method: &str, path: &str, body: Value) -> Resp {
-        self.cos_runs += 1;
-        let key = format!("human-ops-{}", self.cos_runs);
+        self.cos_op(method, path, body, json!({})).await
+    }
+
+    /// CoS の run の入力の人の発言の id（envelope の `instructed_by` に引ける発言。run が無ければ立てる）。
+    pub fn cos_instruction(&mut self) -> String {
+        self.cos_run().1
+    }
+
+    fn cos_run(&mut self) -> (String, String) {
+        if self.cos_run.is_none() {
+            self.cos_run = Some(self.open_cos_run());
+        }
+        self.cos_run.clone().expect("cos run")
+    }
+
+    /// 案件の CoS thread に run を立て（最初の呼び出しだけ。message の queue と claim。LLM は起こさない）、その run の
+    /// bearer で `POST /cos/operations` に `method path body` を包んで送る。`extra` の欄（`strategy`・`instructed_by`
+    /// など）は envelope にそのまま足す。操作ごとに idempotency key を変える。直後に仮想時刻を実時計に合わせる。
+    pub async fn cos_op(&mut self, method: &str, path: &str, body: Value, extra: Value) -> Resp {
+        let (bearer, _) = self.cos_run();
+        self.cos_ops += 1;
+        let mut envelope = json!({
+            "idempotency_key": format!("human-ops-{}", self.cos_ops),
+            "expected_revision": null,
+            "reason": "人が依頼した",
+            "policy_version": "1",
+            "request": {"method": method, "path": path, "body": body},
+        });
+        if let (Value::Object(envelope), Value::Object(extra)) = (&mut envelope, extra) {
+            envelope.extend(extra);
+        }
+        let r = self
+            .send(
+                "POST",
+                "/api/v1/cos/operations",
+                &format!("Bearer {bearer}"),
+                Some(envelope),
+            )
+            .await;
+        self.sync_clock();
+        r
+    }
+
+    /// 案件の CoS thread に message を queue して run を claim し、その run の bearer と入力の発言の id を返す。
+    fn open_cos_run(&self) -> (String, String) {
         let now = OffsetDateTime::now_utc();
         let thread = self
             .store
@@ -351,7 +398,7 @@ impl HumanOpsWorld {
             .chat_message_post(
                 &thread.id,
                 &ChatPostMessageRequest {
-                    client_message_id: format!("message-{key}"),
+                    client_message_id: "message-human-ops-cos".into(),
                     text: "人の依頼".into(),
                     attachment_ids: vec![],
                     reply_to_id: None,
@@ -362,38 +409,20 @@ impl HumanOpsWorld {
                 now,
             )
             .expect("message");
-        let run = format!("run-{key}");
-        self.store
-            .chat_run_claim_next(&thread.id, &run, &json!({}), now)
+        let run = "run-human-ops-cos";
+        let input = self
+            .store
+            .chat_run_claim_next(&thread.id, run, &json!({}), now)
             .expect("claim")
-            .expect("run");
-        let bearer = task_api::cos::issue_run_bearer(
-            &self.store,
-            &thread.id,
-            &run,
-            time::Duration::hours(1),
-        )
-        .expect("issue bearer");
+            .expect("run")
+            .input_message_id;
+        let bearer =
+            task_api::cos::issue_run_bearer(&self.store, &thread.id, run, time::Duration::hours(1))
+                .expect("issue bearer");
         self.store
-            .chat_run_record_policy(&run, "1", "test")
+            .chat_run_record_policy(run, "1", "test")
             .expect("policy");
-        let envelope = json!({
-            "idempotency_key": key,
-            "expected_revision": null,
-            "reason": "人が依頼した",
-            "policy_version": "1",
-            "request": {"method": method, "path": path, "body": body},
-        });
-        let r = self
-            .send(
-                "POST",
-                "/api/v1/cos/operations",
-                &format!("Bearer {bearer}"),
-                Some(envelope),
-            )
-            .await;
-        self.sync_clock();
-        r
+        (bearer, input)
     }
 
     /// controller の判断の記録（古い順）。

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use task_core::ProjectId;
 use task_core::chat::{ChatMessageQuery, ChatThreadQuery};
 use task_core::chat_citation::ChatCitationState;
-use task_core::decision::{DecisionRecord, DecisionRow, DecisionStatus};
+use task_core::decision::{DecisionRow, DecisionStatus};
 use task_core::local_machine::WorkspaceRoots;
 use task_core::model::{ArtifactRef, Event, Status, Task, TaskId};
 use task_core::parent_checkpoint::{
@@ -24,13 +24,11 @@ use task_core::parent_checkpoint::{
 use task_core::project_proposal::{self as pp, ProjectAction};
 use task_core::proposal_review_wire::ProposalReviewState;
 use task_core::publish::{self, SignoffState};
-use task_core::store::{ListFilter, ListOrder, SqliteStore};
-use task_core::strategy::{
-    self, ArtifactFacts, CandidateState, CheckContext, Confidence, Intent, Reference, Rule, Stance,
-    StrategyDocument,
-};
+use task_core::store::SqliteStore;
+use task_core::strategy::{CandidateState, Confidence, Reference, Stance, StrategyDocument};
 
 use crate::OpsError;
+use crate::project_snapshot::strategy_series::{self as series, Series};
 use crate::project_snapshot::{artifact_bytes, parse_task_id};
 
 pub const SCHEMA: &str = "celeris.project-overview/1";
@@ -53,8 +51,6 @@ pub const ITEM_KEYS: [&str; 14] = [
     "risks",
     "publish_readiness",
 ];
-/// 案件の task を読む上限（`GET /projects/{id}` の一覧と同じ照会）。
-const TASKS_MAX: usize = 10_000;
 /// 評価の判断を探す controller の判断の数（新しい順）。
 const CONTROLLER_DECISIONS_MAX: usize = 500;
 const THREAD_PAGE: u32 = 100;
@@ -199,16 +195,6 @@ pub struct ManifestFacts {
 
 /// manifest を作った task・manifest の id・版から [`ManifestFacts`] を引く関数（呼び出し側が渡す）。
 pub type ManifestReader<'a> = dyn FnMut(TaskId, &str, u32) -> Option<ManifestFacts> + 'a;
-
-/// 戦略の 1 系列（文書を作った task と strategy_id）の、概要に出す版。
-struct Series {
-    task_id: String,
-    strategy_id: String,
-    approved: Option<(u32, String, String, String, String)>,
-    pending: Vec<(u32, String)>,
-    doc: Option<(StrategyDocument, String, bool)>,
-    stale: Vec<String>,
-}
 
 struct Out {
     items: Vec<Item>,
@@ -383,12 +369,7 @@ impl Events<'_> {
 
     /// 最後の `ArtifactProduced`（name で引く）。
     fn artifact(&mut self, id: TaskId, name: &str) -> Result<Option<ArtifactRef>, OpsError> {
-        Ok(self.of(id)?.iter().rev().find_map(|e| match e {
-            Event::ArtifactProduced { artifact, .. } if artifact.name == name => {
-                Some(artifact.clone())
-            }
-            _ => None,
-        }))
+        Ok(series::last_artifact(self.of(id)?, name))
     }
 }
 
@@ -405,27 +386,14 @@ pub fn overview(
     };
     let project_key = project_id.to_string();
     let request_sha256 = task_core::project_proposal::sha256_hex(&project.request);
-    let filter = ListFilter {
-        project_id: Some(project_id),
-        ..ListFilter::default()
-    };
-    let tasks: BTreeMap<String, Task> = store
-        .list_page(&filter, ListOrder::CreatedDesc, None, TASKS_MAX)?
-        .items
-        .into_iter()
-        .map(|t| (t.id.to_string(), t))
-        .collect();
+    let tasks = series::project_tasks(store, project_id)?;
     let threads = project_threads(store, &project_key)?;
     let mut scope = Scope {
         tasks: &tasks,
         threads: &threads,
         drills: BTreeMap::new(),
     };
-    let decisions: Vec<DecisionRow> = store
-        .decisions_list(None)?
-        .into_iter()
-        .filter(|d| scope.has_task(&d.task_id.to_string()))
-        .collect();
+    let decisions = series::project_decisions(store, &tasks)?;
     let mut events = Events {
         store,
         cache: BTreeMap::new(),
@@ -456,12 +424,12 @@ pub fn overview(
 
     // O2 承認戦略: 版の一覧は decisions の key から引く（D1.5）。
     let roadmap_version = store.roadmap_approved(&project_key)?.map(|r| r.version);
-    let series = strategy_series(
+    let series = series::strategy_series(
         store,
         roots,
         &decisions,
-        &mut events,
-        &scope,
+        &tasks,
+        &mut |id, name| events.artifact(id, name),
         &request_sha256,
         roadmap_version,
     )?;
@@ -674,111 +642,6 @@ fn project_threads(store: &SqliteStore, project: &str) -> Result<BTreeSet<String
             None => return Ok(out),
         }
     }
-}
-
-/// O2 の入力: `strategy-approve-v<n>` の決定から系列ごとの承認済みの最新の版と回答待ちの版を導き、文書を 1 件読む。
-fn strategy_series(
-    store: &SqliteStore,
-    roots: &WorkspaceRoots,
-    decisions: &[DecisionRow],
-    events: &mut Events<'_>,
-    scope: &Scope<'_>,
-    request_sha256: &str,
-    roadmap_version: Option<i64>,
-) -> Result<Vec<Series>, OpsError> {
-    let mut by: BTreeMap<(String, String), Series> = BTreeMap::new();
-    for d in decisions
-        .iter()
-        .filter(|d| d.key.starts_with("strategy-approve-v"))
-    {
-        let Some(subject) = strategy::approval_subject(&d.request.question) else {
-            continue;
-        };
-        if strategy::approval_decision_key(subject.version) != d.key {
-            continue;
-        }
-        let tid = d.task_id.to_string();
-        let s = by
-            .entry((tid.clone(), subject.strategy_id.clone()))
-            .or_insert_with(|| Series {
-                task_id: tid,
-                strategy_id: subject.strategy_id.clone(),
-                approved: None,
-                pending: Vec::new(),
-                doc: None,
-                stale: Vec::new(),
-            });
-        match d.status {
-            DecisionStatus::Open => s.pending.push((subject.version, d.id.clone())),
-            DecisionStatus::Answered => {
-                // 子 2 D2.2 の承認の照合（key・answered・人の approve）をそのまま使う（規約 2）。
-                let record = DecisionRecord::from_row(d);
-                if let Ok((_, by)) = strategy::human_approval(&record)
-                    && s.approved.as_ref().is_none_or(|a| a.0 < subject.version)
-                {
-                    s.approved = Some((
-                        subject.version,
-                        d.id.clone(),
-                        by.to_string(),
-                        d.answered_at.clone().unwrap_or_default(),
-                        subject.sha256.clone(),
-                    ));
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for mut s in by.into_values() {
-        let latest_approved = s.approved.as_ref().map(|a| a.0);
-        let shown = latest_approved.or_else(|| s.pending.iter().map(|p| p.0).max());
-        if let (Some(version), Some(tid)) = (shown, parse_task_id(&s.task_id))
-            && let Some(task) = scope.tasks.get(&s.task_id)
-        {
-            let name = task_core::strategy_ref::artifact_name(&s.strategy_id, version);
-            if let Some(artifact) = events.artifact(tid, &name)?
-                && let Some(bytes) = artifact_bytes(store, roots, task, &artifact)
-            {
-                // 子 2 D3.3 の照合の関数（`validate_document`）の stale と content hash だけを使う（規約 2）。
-                let ctx = CheckContext {
-                    intent: Intent::Record,
-                    project_id: s.task_id.clone(),
-                    request_sha256: request_sha256.to_string(),
-                    roadmap_version,
-                    artifact: ArtifactFacts {
-                        name: name.clone(),
-                        sha256: artifact.sha256.clone(),
-                        run_id: String::new(),
-                    },
-                    key_sha256s: vec![artifact.sha256.clone()],
-                    chain: Vec::new(),
-                    approval: None,
-                    latest_approved_version: latest_approved,
-                    references: Vec::new(),
-                };
-                let mut stale: Vec<String> = strategy::validate_document(&bytes, &ctx)
-                    .into_iter()
-                    .filter(|v| matches!(v.rule, Rule::Stale | Rule::ContentHash))
-                    .map(|v| v.path)
-                    .collect();
-                if let Some(a) = &s.approved
-                    && a.4.strip_prefix("sha256:").unwrap_or(&a.4) != artifact.sha256
-                {
-                    stale.push("approval.sha256".into());
-                }
-                stale.sort();
-                stale.dedup();
-                s.stale = stale;
-                if let Ok(doc) = serde_json::from_slice::<StrategyDocument>(&bytes) {
-                    s.doc = Some((doc, name, latest_approved.is_some()));
-                }
-            } else {
-                s.stale = vec!["artifact".into()];
-            }
-        }
-        out.push(s);
-    }
-    Ok(out)
 }
 
 fn o2_approved(out: &mut Out, s: &Series) {

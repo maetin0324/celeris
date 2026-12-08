@@ -28,6 +28,9 @@ use time::format_description::well_known::Rfc3339;
 use crate::OpsError;
 use crate::add::{CriterionSpec, NewTaskSpec};
 
+pub(crate) mod strategy_series;
+pub use strategy_series::attach_strategy;
+
 /// A7: snapshot の `authority`。判定は Rust が持つので、TS には結果と許可の種類・id だけを渡す
 /// （根拠の本文は入れない。I11）。TS はこれで問いを省けるが、起票の可否は Rust がもう一度判定する。
 pub fn authority_section(
@@ -559,6 +562,7 @@ pub fn build(
         authority: Some(authority),
         checkpoints: Vec::new(),
         recorded_outcome_ids: Vec::new(),
+        strategy: None,
     };
     while serde_json::to_vec(&snapshot).map_or(0, |v| v.len()) > pp::SNAPSHOT_MAX_BYTES {
         let Some(i) = snapshot.roots.iter().position(|r| r.status == "done") else {
@@ -1043,6 +1047,7 @@ mod launch_root_spec_tests {
             stages_hint: vec![],
             continues_root_ids: vec![],
             outcome_ids: outcome_ids.iter().map(|s| (*s).to_owned()).collect(),
+            refs: vec![],
         }
     }
 
@@ -1323,6 +1328,9 @@ mod stall_tests;
 mod reach_tests;
 
 #[cfg(test)]
+mod strategy_tests;
+
+#[cfg(test)]
 mod checkpoint_tests {
     //! ADR 2026-11-22-parent-checkpoint-evaluator D5.3 の「写し済み」の試験（prefix `project_controller_checkpoint_`）。
     //! 守る不変条件: continue の行の評価を continue・wait（効果 `none`）で写した判断の後は、その評価は写し済みになり、
@@ -1585,6 +1593,7 @@ mod checkpoint_tests {
             authority: None,
             checkpoints,
             recorded_outcome_ids: Vec::new(),
+            strategy: None,
         }
     }
 }

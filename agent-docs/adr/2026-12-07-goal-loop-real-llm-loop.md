@@ -348,3 +348,16 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
 - 取り込み先: D4 の「`facts/`・`ops/`・`arm-map/`・`grade/`・`goal-grader/` は全部、`trials/<trial>/repo` は `out/` と HEAD の commit だけを写す」を、
   「`facts/`・`ops/`・`arm-map/`・`grade/` と `trials/<trial>/goal-grader/` は全部、`trials/<trial>/repo` は `out/` と HEAD の commit だけを写す」に直した
   （unit real-eval）。`raw/MANIFEST.sha256` の範囲（`--out` 全体の file ごとの sha256）は変えない。
+
+## 付記 2026-12-08（unit pilot-loop の trial-cut: 試行の終わり方 end と切られた模擬の試行の exit）
+
+- D4 の raw に試行の終わり方 `end` を足した。driver の `wait_end` が `achieved`・`cancelled`・`blocked`（new の arm の controller の phase）、
+  `quiet`（old.passive の静止）、`wall_limit`（共有の期限）のどれかに決め、`ops/<trial>.json`（`end`・`phase`・`seed`、step `end` の 1 行）と
+  facts（`end`）に書く。facts の `drain.wall_limit_hit` と ops の step `wall_limit` は `end` に置き換えて消した。`pilot_gate.py` の drain の検査は
+  `end == "wall_limit"` を unknown にする（意味は前と同じ）。
+- launcher は試行ごとに stderr へ `long-horizon-pilot-llm: trial <case> <arm> s<seed> end=<end> phase=<phase> roots=<statuses> wall=<秒>
+  goal_grader=<o>:<result>,...` を出す。stub・config-stub で `end=wall_limit` の試行があれば、raw を書いて採点した後に exit 1 にする。
+  理由: plan v4 の final review で config-stub の試行が root の作成の前に切られても launcher は exit 0 を返し、goal-grader の無い raw が
+  確認の合格に見えた。`--harness config` の停止（承認の上限・止める条件）の exit 3 と gate の意味は変えない。
+- root の作成までの約 30 秒は API の wake の coalesce（`crates/task-api` の固定 30 秒。daemon の `[project_controller] coalesce_secs` は効かない）による。
+  この unit の範囲の外なので直さず、記録 `agent-docs/progress/2026-12-07-goal-loop-real-llm/pilot-loop/trial-cut.md` の提案に書いた。

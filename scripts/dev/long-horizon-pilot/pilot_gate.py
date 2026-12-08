@@ -139,7 +139,7 @@ def judge_trial(facts, ops, grade):
         late = drain.get("timed_out")
         if not num(late):
             add("drain", "unknown", f"drain.timed_out={late}")
-        elif late > 0 or drain.get("wall_limit_hit"):
+        elif late > 0 or facts.get("end") == "wall_limit":
             why = f"timed_out={late}" if late else "wall limit reached before the controller stopped"
             add("drain", "unknown", f"{why} deadline_at={drain.get('deadline_at')} waited_secs={drain.get('waited_secs')}")
         else:

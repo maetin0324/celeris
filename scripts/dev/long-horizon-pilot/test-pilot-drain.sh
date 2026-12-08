@@ -130,17 +130,22 @@ assert 0 <= d2 - d1 <= 2.0, (d1, d2)
 # 試行ごとにリセットすると 2 本目は約 76 秒の試行をもう一度走らせて合計 150 秒前後になる。共有の期限なら 2 本目は残りで打ち切られる。
 walls = [x["usage"]["wall_secs"] for x in fs]
 assert sum(walls) <= 125, walls
-assert fs[1]["drain"]["wall_limit_hit"] is True, fs[1]["drain"]
+assert fs[1]["end"] == "wall_limit", fs[1]["end"]
 g = json.loads((raw / "grade" / "pilot-gate.json").read_text())
 # 期限超過の試行は drain の検査が unknown（他に確定した不合格があれば全体は fail。unknown を pass にしない）。
 second = next(t for t in g["trials"] if t["case"] == "C09")
 assert next(c for c in second["checks"] if c["name"] == "drain")["state"] == "unknown", second["checks"]
 assert g["verdict"] in ("unknown", "fail") and g["g7"] == "pending", g["verdict"]
 print("test-pilot-drain: (4) total wall: shared deadline", fs[0]["drain"]["deadline_at"], "walls", [x["usage"]["wall_secs"] for x in fs],
-      "wall_limit_hit", [x["drain"]["wall_limit_hit"] for x in fs], "verdict", g["verdict"])
+      "end", [x["end"] for x in fs], "verdict", g["verdict"])
 PY
+# config-stub の試行が共有の期限で切られたら（end=wall_limit）launcher は raw を書いた上で exit 1（付記 2026-12-08 trial-cut）。
+# (4) の 2 本目は必ず切られる。(3) は CoS の返事の遅れで drain が期限に当たるだけなら end は wall_limit でない。
 for n in drain-slow-cos drain-max-runs-1 drain-deadline drain-total-wall; do
-    [ "$(cat "$out/$n.rc")" -eq 0 ] || fail "$n: runner exited $(cat "$out/$n.rc") (see $out/$n.log)"
+    want=0
+    grep -q 'end=wall_limit' "$out/$n.log" && want=1
+    [ "$n" != drain-total-wall ] || [ "$want" -eq 1 ] || fail "$n: no end=wall_limit line (see $out/$n.log)"
+    [ "$(cat "$out/$n.rc")" -eq "$want" ] || fail "$n: runner exited $(cat "$out/$n.rc"), want $want (see $out/$n.log)"
 done
 
 if [ -n "$before" ]; then

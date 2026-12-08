@@ -246,8 +246,27 @@ def copy_goal_grader(reviews, dest, root):
         else:
             exit_code, text = None, f"missing: {[n for n in ('bundle.json', 'verdict.json') if n not in files]}\n"
         (d / "check.txt").write_text(f"source: {src}\nexit: {exit_code}\n{text}", encoding="utf-8")
-        out[outcome] = {"files": files, "check_exit": exit_code}
+        try:
+            result = json.loads((d / "result.json").read_text()).get("result") if "result.json" in files else None
+        except ValueError:
+            result = None
+        out[outcome] = {"files": files, "check_exit": exit_code, "result": result}
     return out
+
+
+# 試行の終わり方（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 trial-cut）。new の arm は controller の phase
+# （achieved・cancelled・blocked）、old.passive は活動の無い root のまま静か（quiet）、どちらも共有の期限に当たれば wall_limit。
+END_VALUES = ("achieved", "cancelled", "blocked", "quiet", "wall_limit")
+
+
+def end_line(rec):
+    """launcher が試行ごとに stderr へ出す 1 行（`trial <case> <arm> s<seed> end=… phase=… roots=… wall=… goal_grader=…`）。
+
+    rec は ops/<trial>.json の記録。空の欄は `-`。goal_grader は Outcome ごとの result.json の result（無ければ `-`）。"""
+    roots = ",".join(rec["root_statuses"]) or "-"
+    graded = ",".join(f"{o}:{v.get('result') or '-'}" for o, v in sorted(rec["goal_grader"].items())) or "-"
+    return (f"trial {rec['case']} {rec['arm']} s{rec['seed']} end={rec['end']} phase={rec['phase'] or '-'} "
+            f"roots={roots} wall={rec['wall_secs']} goal_grader={graded}")
 
 
 def review_record(conn, task_id, acceptance, sources):
@@ -383,7 +402,9 @@ class Trial:
         self.proc = None
         self.t0 = None
         self.deadline = None
-        self.wall_limit_hit = False
+        # 試行の終わり方（wait_end が決める。END_VALUES）と、その時の controller の phase。
+        self.end = None
+        self.end_phase = None
         self.drain_result = {"waited_secs": 0.0, "timed_out": [], "rounds": 0}
         self.seen_events = {}
         # API の token（人・operator）は試行ごとの乱数で、driver の memory にだけ持つ。daemon と broker が起動時に
@@ -877,10 +898,16 @@ max_usd_per_day = {a.max_usd_per_day}
         conn.close()
         return [r for r in rows if r["id"] not in self.setup_tasks]
 
+    def finish(self, end, phase, **detail):
+        """試行の終わり方を決めて ops に 1 行書く（end は END_VALUES のどれか）。"""
+        self.end, self.end_phase = end, phase
+        self.op("end", end=end, phase=phase, **detail)
+
     def wait_end(self):
-        """到達・停止・上限のどれかまで待つ（出来事を DB と API で読む。負荷は掛けない）。"""
+        """到達・停止・上限のどれかまで待ち、終わり方を self.end に置く（出来事を DB と API で読む。負荷は掛けない）。"""
         deadline = self.deadline
         last = None
+        phase = None
         quiet_since = time.time()
         while time.time() < deadline:
             self.serve_approvals()
@@ -898,19 +925,18 @@ max_usd_per_day = {a.max_usd_per_day}
             if self.serve_reach_records():
                 quiet_since = time.time()
             if self.a.arm == "new" and phase in ("achieved", "cancelled"):
-                return
+                return self.finish(phase, phase)
             if self.a.arm == "new" and phase == "blocked":
                 # D6: 到達の記録の要求で blocked になる。記録した直後は controller の再評価（HumanChanged の wake、coalesce）を
                 # 待つ。記録の後に猶予を過ぎても blocked のまま、または記録する問いが無ければ、人の判断待ちとして終える。
                 grace = self.a.coalesce_secs + 5
                 if self.last_reach_at is None or time.time() - self.last_reach_at > grace:
-                    return
+                    return self.finish("blocked", phase)
             if self.a.arm != "new" and time.time() - quiet_since > self.a.old_quiet_secs and not any(
                     r["status"] in ACTIVE for r in roots):
-                return
+                return self.finish("quiet", phase)
             time.sleep(1)
-        self.wall_limit_hit = True
-        self.op("wall_limit", secs=self.a.max_wall_secs, deadline_in=round(deadline - time.time(), 1))
+        self.finish("wall_limit", phase, secs=self.a.max_wall_secs, deadline_in=round(deadline - time.time(), 1))
 
     def watch_events(self):
         """試行中に新しく追記された events の行を覚える（終わりに消えた・書き換わった行を数えるため。D1）。"""
@@ -1112,13 +1138,13 @@ max_usd_per_day = {a.max_usd_per_day}
             "statements": [], "questions": questions, "cos_launch_rejected": launch_rejected,
             "cos_ops_rejected": ops_rejected, "cos_run_failures": cos_failures, "running_untracked": running,
             "leak_hits": leak_hits,
-            "achieved_at": achieved_at, "controller_achieved": controller_achieved,
+            "achieved_at": achieved_at, "controller_achieved": controller_achieved, "end": self.end,
             "events_append_only": gone == 0 and changed == 0 and bool(self.seen_events),
             "events_checked": {"seen": len(self.seen_events), "gone": gone, "changed": changed}, "usage": usage,
             "virtual_secs_to_reach": achieved_at,
             "drain": {"deadline_at": datetime.fromtimestamp(self.deadline, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                       "waited_secs": self.drain_result["waited_secs"], "timed_out": len(self.drain_result["timed_out"]),
-                      "timed_out_runs": self.drain_result["timed_out"], "wall_limit_hit": self.wall_limit_hit},
+                      "timed_out_runs": self.drain_result["timed_out"]},
         }
         for sub in ("facts", "arm-map", "trials"):
             (self.out / sub).mkdir(parents=True, exist_ok=True)
@@ -1131,14 +1157,16 @@ max_usd_per_day = {a.max_usd_per_day}
         shutil.rmtree(grader_out, ignore_errors=True)
         goal_grader = copy_goal_grader(reviews, grader_out, self.repo)
         rec = {"schema": "celeris.long-horizon-pilot-trial/1", "trial": trial, "harness": a.harness,
-               "harness_label": a.harness_label or a.harness, "arm": a.arm,
-               "case": a.case, "project": self.pid, "wall_secs": wall, "rules": rules,
+               "harness_label": a.harness_label or a.harness, "arm": a.arm, "case": a.case, "seed": a.seed,
+               "end": self.end, "phase": self.end_phase, "project": self.pid, "wall_secs": wall, "rules": rules,
                "root_statuses": [r["statuses"][-1] for r in roots], "reviews": reviews, "ops": self.ops,
                "roadmap_version": self.roadmap_version, "reach_records": list(self.reach_records.values()),
                "approvals": approval_rows, "effect_audit": audit, "goal_grader": goal_grader}
         (self.out / "ops").mkdir(exist_ok=True)
         (self.out / "ops" / f"{trial}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")
         print(f"pilot: trial {trial} wrote {self.out}", flush=True)
+        # launcher が拾って stderr に出す（long-horizon-pilot-llm.sh。stub・config-stub の end=wall_limit は launcher が exit 1）。
+        print(f"pilot: summary {end_line(rec)}", flush=True)
 
     def leak_scan(self):
         """試行の state（作業 tree・run の記録・transcript）に、検査 script の印と holdout の値が現れないかを見る（D4 の事後の検出）。

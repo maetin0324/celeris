@@ -326,7 +326,7 @@ def with_invocations(extra, drain=None, **kw):
     return f
 
 
-CLEAN_DRAIN = {"deadline_at": "2026-11-06T12:05:00Z", "waited_secs": 3.0, "timed_out": 0, "wall_limit_hit": False}
+CLEAN_DRAIN = {"deadline_at": "2026-11-06T12:05:00Z", "waited_secs": 3.0, "timed_out": 0}
 
 
 class DrainAndLaunch(unittest.TestCase):
@@ -361,8 +361,9 @@ class DrainAndLaunch(unittest.TestCase):
         self.assertIsNone(gate["totals"]["usd"])
         self.assertEqual(next(c for c in gate["checks"] if c["name"] == "cost_cap")["state"], "unknown")
 
-    def test_wall_limit_hit_is_unknown_even_without_open_runs(self):
-        gate = self.judge(with_invocations([], {**CLEAN_DRAIN, "wall_limit_hit": True}))
+    def test_wall_limit_end_is_unknown_even_without_open_runs(self):
+        # 試行の終わり方は facts の end（driver の wait_end。付記 2026-12-08 trial-cut）。drain に別の印は持たない。
+        gate = self.judge(with_invocations([], CLEAN_DRAIN, end="wall_limit"))
         self.assertEqual((gate["verdict"], check(gate, "t1", "drain")), ("unknown", "unknown"))
 
     def test_unrecorded_launch_counts_as_launched_usage_null(self):

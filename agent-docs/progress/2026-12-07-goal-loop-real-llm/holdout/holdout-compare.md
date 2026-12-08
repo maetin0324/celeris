@@ -136,6 +136,12 @@ check 3 の原因: ADR D5 の 1 行目（WU adr が書いた。`$CELERIS_WU_BASE
 （`grep -rlF <canary> agent-docs/progress/2026-12-07-goal-loop-real-llm/holdout/` は exit 1 = この dir に canary は無い）。check 3 は ADR を直さないと通らず、
 ADR を直すと check 4（範囲）が落ちる。この WU の中では両方を通せないので、再び `yield.plan_issue` で申告した。check 1・2・4 は exit 0。
 
+2026-12-08 の 3 回目の run（run 01M9ATMGW39SWTP2AK6R6XBXQH）: 前の 2 回の申告は celeris に届いていなかった。2 回とも result.json に
+`summary` と `yield.plan_issue` を両方書いたため、worker の `interpret_result_text`（`crates/task-worker/src/result_report.rs`）が
+優先順位 `question` > `wait` > `summary` > `yield` に従って done と読み、check を流して retry にした（events の `worker_finished` は
+`work_unit_retry … （1/2）`・`（2/2）`、計画は v1 のまま）。この run は result.json に `yield` だけを書いて申告する。
+check 1・2・4 は exit 0、check 3 は同じ原因（ADR の 184 行目）で exit 1 を再確認した。
+
 ## 未解決
 
 - check 3（leak-check）が base の ADR D5 の canary で落ちる。直し方: ADR D5 の canary の文字列を「manifest の `canary`」に置き換える（1 行）。
@@ -145,6 +151,8 @@ ADR を直すと check 4（範囲）が落ちる。この WU の中では両方�
 ## 提案
 
 - ADR D5 から canary の文字列を消し、`leak-check` を通す（holdout-compare の範囲に ADR の 1 file を足すか、修復の leaf を置く）。
+- worker の result.json に `summary` と `yield` が両方あると `yield` が黙って捨てられる。`plan_issue` を持つ `yield` は `summary` より
+  優先するか、両方あるときは誤りとして run を止める（`crates/task-worker/src/result_report.rs` の `interpret_result_text`）。
 - compare.py の snapshot の作り方と比較を `holdout.py compare` に移す（ADR D5 の置き場）。そのときに試験（形の違反 0・旧方式は T のある case で
   `closed_unmet`）を `test_holdout.py` に足す。
 - holdout v2 を封するときは、決定点で全 task が終端になる case と、戦略・R1 の stall を snapshot に渡せる case（strategy root と checkpoint の対応を trace に持つ）を増やす。

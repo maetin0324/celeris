@@ -1,8 +1,9 @@
 ---
 title: pilot-loop / driver-c11 — C11 の戦略 v1 の setup・stub の C11・goal-grader の写し・入口の確認 script
 tasks: [01M991CERW11MWV2QSNN4GF27X]
-status: blocked
-updated: 2026-12-07
+status: done
+completed: 2026-12-08
+updated: 2026-12-08
 ---
 # pilot-loop / driver-c11 — C11 の戦略 v1 の setup・stub の C11・goal-grader の写し・入口の確認 script
 
@@ -10,8 +11,9 @@ updated: 2026-12-07
 基準は `$CELERIS_WU_BASE`。LLM は呼んでいない（stub と config-stub だけ）。stub の結果は simulated で、実 LLM の有効性に数えない。
 
 ## 結論
-- 受け入れ条件 0〜3 を満たした。`bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh` は exit 0。
+- 受け入れ条件 0〜4 を満たした。`bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh` は exit 0。
 - 人の決定 2 件（`c11-strategy-v1-setup`・`old-arm-rules-for-negative`）の答えの範囲で実装した。
+- run 3 の plan_issue で replan され、受け入れ条件 3 は「negative.py の差分は cases_long_horizon の判断 0 件の試行の読みだけ」になった。run 4 は成果を変えず、提出時の HEAD で check を再実行した（下の「証拠」）。
 
 ## 変更
 - 戦略 v1 の setup（決定 c11-strategy-v1-setup）
@@ -48,39 +50,36 @@ updated: 2026-12-07
   - negative.py は `-B` で呼ぶ。negative.py は check_outcome.py を import し、`-I` は `PYTHONDONTWRITEBYTECODE` を読まない。
     `-B` が無いと `tests/fixtures/long-horizon/grader/__pycache__/` ができ、campaign の `long_horizon_public_contract_manifest_covers_all_fixtures` が落ちる。
 
-## 証拠（提出時の HEAD で実行）
-- `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh`: exit 0（300 秒）。
+## 証拠（提出時の HEAD で実行。run 4、2026-12-08）
+- `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh`: exit 0（299 秒）。
   - (1) 6 試行が採点された。
   - (2) config-stub の C11 new で o1 が reached（kind stub、check.txt の exit 0）。
-  - C11 の 3 試行で `strategy_v1`（selected `raise-write-size`・approve by `human:pilot`・Critic の後 done）を確かめた。
+  - C11 の 3 試行（stub new・stub old.passive・config-stub new）で ops の `strategy_v1`（selected `raise-write-size`・approve by `human:pilot`・Critic の後 done）を確かめた（受け入れ条件 0）。
   - (3) lh-new は exit 1（`neg-lh-C11-s1` met=false reason=reached_without_verdict）。lh-old は exit 2（`InputError: trace shape: events: needs 1 or more events`。Traceback なし）。
   - (4) patterns.py judge は exit 0。
   - (5) answer_tokens 4 語が 7 file に出ない。
 - `cd scripts/dev/long-horizon-pilot && python3 -B -m unittest discover -p 'test_*.py'`: exit 0、127 tests OK。
 - `cd scripts/dev/goal-loop-eval && python3 -B -m unittest discover -p 'test_*.py'`: 145 tests OK。
-- `bash scripts/dev/test-affected.sh`: exit 100。4110 件中 4109 passed、1 failed（`long_horizon_public_contract_manifest_covers_all_fixtures`）。
-  - 原因: 手で流した negative.py が作った無視の file `grader/__pycache__/check_outcome.cpython-313.pyc` を、MANIFEST の網羅の試験が数えた。
-  - 対処: file を消し、確認の script の negative.py に `-B` を付けた。
-  - 再実行: `cargo nextest run -p celeris-campaign --test long_horizon_public_contract` は 14 passed。
-  - script の試験（test-git-seed・test-stub-reviewer ほか）は OK。
+- `bash scripts/dev/test-affected.sh`（対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）: exit 0。4110 tests run: 4110 passed、11 skipped。repo_health_gate: all checks passed。
+  - run 2 では exit 100（`long_horizon_public_contract_manifest_covers_all_fixtures` が 1 failed）。原因は手で流した negative.py が作った `grader/__pycache__/check_outcome.cpython-313.pyc` を MANIFEST の網羅の試験が数えたこと。file を消し、確認の script の negative.py に `-B` を付けて直した。
+- `cargo nextest run -p celeris-campaign --test long_horizon_public_contract`: 14 passed（MANIFEST の照合と候補の数の試験。受け入れ条件 4）。
 - `cargo fmt --all -- --check`: exit 0。
-- `cargo clippy --workspace -- -D warnings`: exit 0（run 3 で提出時の HEAD に対して実行）。
+- `cargo clippy --workspace -- -D warnings`: exit 0（vendor の deno_core の deprecated warning 1 件は -D の対象外）。
+- `sh scripts/dev/progress-index.sh --check`: ok。
+- `git diff --quiet $(git merge-base HEAD $CELERIS_WU_BASE) -- tests/fixtures/long-horizon/grader/ scripts/dev/goal-loop-eval/patterns.py scripts/dev/goal-loop-eval/grader_input.py`: exit 0。negative.py の差分は `cases_long_horizon` の `if ops["rules"]:` と note の 1 行だけ（受け入れ条件 3）。
 - `sh "$CELERIS_WU_SCOPE_PATHS"`: この file・driver.py・stub_harness.py・test-real-llm-entry.sh・negative.py・
   `crates/campaign/tests/long_horizon_public_contract.rs`・`oracle/MANIFEST.sha256`・`public/C11/strategy-v1.json`。
 
-## 未解決
-- 計画の check 2 件が決定の前の形のままで、決定どおりの成果では通らない（replan 待ち）。
+## 経過（計画の check と決定の不整合）
+- run 2・3 の時点で、計画の check 2 件（diff-quiet に negative.py を含む、範囲の許可に 4 path が無い）は決定の前の形で、決定どおりの成果では exit 1 だった。
   - run 2 は `result.json` に `summary` と `yield.plan_issue` を両方書いた。worker は `summary` を `yield` より先に読む（`crates/task-worker/src/result_report.rs` の `interpret_result_text`）ので、
-    run は done として扱われ、check が走って WU は retry（2/2）になった。plan_issue は計画に届いていない。
-  - run 3 は成果を変えず、`result.json` に `yield`（`plan_issue` を含む）だけを書いた。WU は `blocked(plan_issue)` になり replan を待つ見込み。
-  - run 3 の時点（提出時の HEAD）で、直した形の check 2 件は exit 0、元の形は exit 1 のまま（下の 2 項）。
-  - check `git diff --quiet "$(git merge-base HEAD main)" -- tests/fixtures/long-horizon/grader/ scripts/dev/goal-loop-eval/negative.py scripts/dev/goal-loop-eval/patterns.py scripts/dev/goal-loop-eval/grader_input.py` は exit 1。
-    人の決定 `old-arm-rules-for-negative`（fix-negative）が negative.py の変更を求め、この check から negative.py を外すと書いている。
-    negative.py を外した形（grader/・patterns.py・grader_input.py）は exit 0。
-  - 範囲の check は次の 4 件を範囲外とした: `crates/campaign/tests/long_horizon_public_contract.rs`・`scripts/dev/goal-loop-eval/negative.py`・
-    `tests/fixtures/long-horizon/oracle/MANIFEST.sha256`・`tests/fixtures/long-horizon/public/C11/strategy-v1.json`。
-    negative.py は上の人の決定、残り 3 件は CoS の判断 `c11-strategy-v1-setup`（v1 に B でない 2 件目の候補を足す）が求める。
-    v1 の定義の正本は public/C11 で、試験と MANIFEST はそれに従う。4 件を許可に足した形は exit 0（`sh "$CELERIS_WU_SCOPE_PATHS"` で確かめた）。
+    run は done として扱われ、check が走って WU は retry になった。plan_issue は計画に届かなかった。
+  - run 3 は成果を変えず、`result.json` に `yield`（`plan_issue` を含む）だけを書き、WU は replan された。
+  - run 4（この版）の前置きの受け入れ条件 3 は「negative.py の差分は cases_long_horizon の判断 0 件の試行の読みだけ」に直っている。
+    4 path（`crates/campaign/tests/long_horizon_public_contract.rs`・`scripts/dev/goal-loop-eval/negative.py`・`tests/fixtures/long-horizon/oracle/MANIFEST.sha256`・`tests/fixtures/long-horizon/public/C11/strategy-v1.json`）は
+    人の決定 `old-arm-rules-for-negative` と CoS の判断 `c11-strategy-v1-setup` が求める変更で、v1 の定義の正本は public/C11、試験と MANIFEST はそれに従う。
+
+## 未解決
 - 人の承認 → Critic の順: ADR D2 は「critic が合格の版だけを approve」と書く。既存の仕組みの順は「人の承認 → Critic」（ADR 2026-11-22-strategy-review-critic D3.7）。
   setup の代役は承認の時点では Critic の結果を見られないので、版の照合で approve し、その後の Critic の合格を確かめる（不合格なら試行を失敗にする）。
 - 試行の daemon は `[execution.tree]` が無効（既定）。CoS が試行の中で版 v2 の文書 task を作っても、run の `decisions`（`strategy-approve-v2`）は受け付けられない。

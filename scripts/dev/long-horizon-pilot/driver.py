@@ -170,6 +170,42 @@ GRADER_SCRIPT = REPO_ROOT / "scripts" / "dev" / "goal-loop-eval" / "grader_input
 GOAL_GRADER_SOURCE = "config:[review] goal_grader_script"
 # D6: controller が人に到達の記録を求める問いの key の接頭辞。
 REACH_RECORD_PREFIX = "reach_record:"
+# stub の harness（--harness stub の試行と、D2 の開始時の戦略 v1 の setup の daemon）の model の料金。daemon の予算
+# （task_ops::project_budget）は案件の run を run の model ごとに自分の config の [budget_rates] で数え直し、料金の無い run を
+# usd_unknown として pc/guard/budget で止める。setup の run は試行の daemon でも同じ料金で数える（setup_rates_for_trial）。
+STUB_MODEL = "model-1"
+STUB_RATES = {"input_per_million": 1.0, "output_per_million": 5.0, "cache_read_per_million": 0.1,
+              "cache_write_per_million": 2.0}
+
+
+def stub_rates_toml():
+    """stub の model の `[budget_rates."model-1"]` の表（setup の daemon と試行の daemon の config が同じ表を書く）。"""
+    return f"[budget_rates.{json.dumps(STUB_MODEL)}]\n" + "".join(f"{k} = {v}\n" for k, v in STUB_RATES.items())
+
+
+def setup_rates_for_trial(llm_toml):
+    """--harness config の試行の daemon の config で、`--llm-config` の TOML の後ろに足す setup の run の料金の表を返す。
+
+    route には入れない（試行の run は stub の model を使わない。料金の表だけ）。`--llm-config` に同じ model の表が同じ値で
+    あれば空を返す（表は 1 つ。TOML の二重定義にしない）。値が違えば die する（setup の run をどちらの料金で数えるかが
+    決まらない）。足した後の TOML が読めない（`budget_rates` を root の inline の表で書いた等）ときも die する。"""
+    import tomllib
+    name = f"[budget_rates.{json.dumps(STUB_MODEL)}]"
+    try:
+        have = tomllib.loads(llm_toml).get("budget_rates", {}).get(STUB_MODEL)
+    except tomllib.TOMLDecodeError as e:
+        die(f"--llm-config is not valid TOML: {e}")
+    if have is not None:
+        if have != STUB_RATES:
+            die(f"--llm-config sets {name} = {have}, but the strategy v1 setup runs (stub) are priced at {STUB_RATES}: "
+                "write the same values or drop the table")
+        return ""
+    add = "\n# D2 の開始時の戦略 v1 の setup の run（stub）の料金（driver が足す。route には入れない）。\n" + stub_rates_toml()
+    try:
+        tomllib.loads(llm_toml + add)
+    except tomllib.TOMLDecodeError as e:
+        die(f"cannot add the setup rates {name} to --llm-config: {e}")
+    return add
 
 
 def public_checks(case, outcome):
@@ -431,6 +467,10 @@ class Trial:
         self.initial_strategy = (self.fixtures / "public" / a.case / case["initial_strategy"]
                                  if case.get("initial_strategy") else None)
         self.setup_tasks = set()
+        # setup の run の料金を --harness config の試行の daemon の config に足す表（setup_rates_for_trial）。--llm-config と
+        # 値が食い違えば、setup の daemon を起こす前にここで止める。
+        self.setup_rates = (setup_rates_for_trial(pathlib.Path(a.llm_config).read_text())
+                            if self.initial_strategy is not None and a.harness != "stub" else "")
         self.outcomes = case["request_outcomes"]
         rows = []
         self.check_sources = {}
@@ -516,12 +556,7 @@ accounts = ["a1"]
 models = ["model-1"]
 
 # stub の usage を daemon の USD 予算が数えられるように（費用不明の run は予算を止める）。
-[budget_rates."model-1"]
-input_per_million = 1.0
-output_per_million = 5.0
-cache_read_per_million = 0.1
-cache_write_per_million = 2.0
-
+{stub_rates_toml()}
 [harnesses.claude_code]
 kind = "fake"
 api_formats = ["fake"]
@@ -536,7 +571,7 @@ rules = [{{ harness = "claude_code", required_capabilities = [] }}]
 """
             route = '[{ source = "local", model = "model-1" }]'
         else:
-            harness = pathlib.Path(a.llm_config).read_text()
+            harness = pathlib.Path(a.llm_config).read_text() + self.setup_rates
             route = a.cos_route
             if route.strip() in ("", "[]"):
                 # 空の [cos].route_candidates では案件 CoS の run が起動前に失敗し usage が残らない（ADR 2026-11-05-phase4-cos-usage-empty-route）

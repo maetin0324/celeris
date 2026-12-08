@@ -322,3 +322,17 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
   （null か上の 5 つ）と `stop_detail`。ledger はほかに計画 `plan`、試行ごとの `max_usd_per_day`・`max_wall_secs`・`started_at`・`trial`・
   `usd`・`missing`、`usd_spent`、`started_at`、`total_wall_secs`、`start_cutoff_secs` を持つ。止めたときは、終わった試行の raw を
   `long-horizon-grade` と `pilot_gate.py judge` で採点してから exit 3 で終わる。real-eval は `summary.json` の `stopped_by` をこの欄から写す。
+
+## 付記 2026-12-08（unit pilot-loop の approval-runbook: runbook と承認の記録の置き場）
+
+- runbook の置き場: D7 の前提は「pilot-loop の runbook（`docs/ops/` の下。置き場は pilot-loop が決める）が手順の正本」とした。置き場は
+  `docs/ops/` でなく [agent-docs/progress/2026-12-07-goal-loop-real-llm/runbook.md](../progress/2026-12-07-goal-loop-real-llm/runbook.md) にした。
+  D7 の手順 1〜7 はその file に移し、正本はその file になる（この ADR の D7 の手順と食い違えば runbook に従う）。
+  理由: 手順は承認 item5-real-llm（期限 2027-01-31）の 1 回の pilot のためのもので、`docs/ops/` の常設の運用手順ではない。unit real-eval が
+  読む行頭の 2 行 `PIVOT_CASE=C11`・`PATTERN_CASES=C06,C10` も、この task の記録の dir に置く。
+- 承認の記録: D7 の手順 3（人が成果物 dir の `real-llm-approval.json` に書く）は、repo の
+  [agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json](../progress/2026-12-07-goal-loop-real-llm/approval-item5.json) に替えた。
+  `approved_at` は決定 `item5-real-llm` の `answered_at`（DB を読み取り専用で読んだ値）、`account`・`model` は決定 `approval-account-model` の答え
+  （`claude_max_personal`・`claude-sonnet-5-5`）を写した。`decision_key` は承認の元の決定の key（`check_approval` は読まない欄）。人は手順 3 で
+  この file を `pilot_gate.py check-approval` に通すだけで、書き換えない。
+- 手順 5 の `--total-wall-secs` は `86400`（付記 unit pilot-budget の読み替えのまま）。

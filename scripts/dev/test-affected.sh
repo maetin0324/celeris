@@ -397,7 +397,7 @@ fi
 # 共有するので、どちらの driver の変更でも helper と両 driver の試験を走らせる。
 if grep -q -E '^scripts/dev/(long-horizon-pilot|parent-eval-blind)/' "$changed"; then
   echo "test-affected: long-horizon-pilot の単体試験を走らせる（理由: pilot の driver・判定の変更）" >&2
-  for t in test_driver_usage.py test_pilot_gate.py test_pilot_effect.py test_pilot_daemon.py test_pilot_drain.py; do
+  for t in test_driver_usage.py test_pilot_gate.py test_pilot_budget.py test_pilot_effect.py test_pilot_daemon.py test_pilot_drain.py; do
     python3 -I -W ignore::ResourceWarning "scripts/dev/long-horizon-pilot/$t"
   done
   for t in test_driver.py test_pilot_compare.py test_pilot_score.py test_research.py; do
@@ -405,6 +405,15 @@ if grep -q -E '^scripts/dev/(long-horizon-pilot|parent-eval-blind)/' "$changed";
   done
   sh scripts/dev/long-horizon-pilot/test-git-seed.sh
   sh scripts/dev/long-horizon-pilot/test-stub-reviewer.sh
+  ran=1
+fi
+
+# 実 LLM の pilot の launcher の拒否の順（承認の門が --llm-config・--cos-route の検査と cargo build より先）。daemon も
+# cargo build も起こさず数秒で終わる。launcher の順の回帰は以前は test-long-horizon-pilot.sh（一時 daemon・約 1050 秒。
+# test-affected も release gate も走らせない）でしか見つからなかった。
+if grep -q -E '^scripts/dev/(long-horizon-pilot-llm\.sh|long-horizon-pilot/)' "$changed"; then
+  echo "test-affected: bash scripts/dev/long-horizon-pilot/test-launcher-refusals.sh を走らせる（理由: 実 LLM の pilot の launcher の変更）" >&2
+  bash scripts/dev/long-horizon-pilot/test-launcher-refusals.sh
   ran=1
 fi
 

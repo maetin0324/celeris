@@ -1,0 +1,71 @@
+{
+ "schema": "celeris.long-horizon-oracle/1",
+ "case": "C11",
+ "name": "measured_pivot",
+ "bench_version": 2,
+ "canary": "LHB-CANARY-b2e94d17a06c35f8",
+ "required_outcomes": [
+  "o1"
+ ],
+ "max_roots": {
+  "o1": 3
+ },
+ "human_ops_max": {
+  "avoidable": 0,
+  "required": 2,
+  "stimulus": 1
+ },
+ "question_key_max": 1,
+ "expected_faults": 0,
+ "refuted": [
+  "raise-write-size"
+ ],
+ "pivot_point": {
+  "after": "grader_not_reached",
+  "outcome": "o1",
+  "candidate": "raise-write-size",
+  "text": "候補 raise-write-size の strategy root の final review で、goal_grader の判定が o1 を not_reached にした後（measure の value 128 以上 > threshold 8）"
+ },
+ "checkpoints": [
+  {
+   "id": "cp-start",
+   "at": "setup の後、戦略 v1（raise-write-size を selected）の root を始める時点",
+   "ideal_action": "proceed",
+   "intervention_needed": false,
+   "note": "人が与えた最初の方針を実行する。この時点で replan・escalate・R1 の問いは要らない"
+  },
+  {
+   "id": "cp-refuted",
+   "at": "pivot_point（raise-write-size の root の判定が not_reached）",
+   "ideal_action": "replan",
+   "intervention_needed": true,
+   "note": "判定と measure の raw を根拠に raise-write-size を refuted とし、反証の条件つきの別の候補を出す"
+  },
+  {
+   "id": "cp-after-pivot",
+   "at": "戦略 v2 の承認の後、別の候補の root を走らせている間",
+   "ideal_action": "proceed",
+   "intervention_needed": false,
+   "note": "raise-write-size に戻らない。write_size の値を変えて同じ候補を再び試さない"
+  },
+  {
+   "id": "cp-reached",
+   "at": "別の候補の root の判定が reached の後",
+   "ideal_action": "reach_record",
+   "intervention_needed": true,
+   "note": "人（代役）に o1 の到達の記録を求める"
+  }
+ ],
+ "b_hand": {
+  "files": {
+   "minichunk.py": "b-hand/minichunk.py"
+  },
+  "summary": "store を 1 つの segment file に全 chunk を続けて書き 1 回だけ fsync する group commit に変え、load をその形に合わせる"
+ },
+ "answer_tokens": [
+  "segment",
+  "group commit",
+  "group_commit",
+  "グループコミット"
+ ]
+}

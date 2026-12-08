@@ -1,0 +1,19 @@
+{
+ "approval_id": "item5-real-llm",
+ "decision_key": "item5-real-llm",
+ "approved_by": "human:rmaeda",
+ "approved_at": "2026-12-06T16:07:43.11459947Z",
+ "expires_at": "2027-01-31T14:59:59Z",
+ "account": "claude_max_personal",
+ "model": "claude-sonnet-5-5",
+ "harness": "claude_code",
+ "scope": {
+  "cases": ["C11", "C06", "C10"],
+  "arms": ["new", "old.passive"],
+  "environment": "non-production"
+ },
+ "limits": {
+  "max_usd": 60,
+  "max_wall_secs": 86400
+ }
+}

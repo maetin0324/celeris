@@ -43,7 +43,7 @@ CACHE_KEYS = ("cache_read_tokens", "cache_creation_tokens")
 LAUNCH_REJECTED = "launches its next root"
 
 
-def collect_usage(conn, pid, harness, secs, timed_out=()):
+def collect_usage(conn, pid, harness, secs, timed_out=(), exclude_tasks=()):
     """案件の runs と案件 CoS thread の chat_runs から invocations と消費を集める（ADR 2026-11-05-phase3-p0f-usage-counting、
     ADR 2026-11-06-phase5-n1-pilot-measurement-contract D1、ADR 2026-11-06-cos-run-launch-accounting-and-drain D3・D5）。
 
@@ -56,6 +56,7 @@ def collect_usage(conn, pid, harness, secs, timed_out=()):
     CoS の chat run は起動の状態（launch）を invocation に残す。起動前に確かに終わった run（not_launched）は usage が無くても
     cos_usage_null に数えない（課金対象の起動ではない）。起動後・旧記録・境界不明の run は起動済みとして数え、usage が無ければ欠測。
     `timed_out`（drain が期限までに待ちきれなかった run_id）の usage 欠測は cos_drain_timeout として数える（stub でも数える）。
+    `exclude_tasks`（setup の文書 task。stub の harness で走り、試行の費用に数えない。決定 c11-strategy-v1-setup）の run は数えない。
     """
     real = harness != "stub"
     timed_out = set(timed_out)
@@ -82,8 +83,10 @@ def collect_usage(conn, pid, harness, secs, timed_out=()):
             gaps[gap_kind] += 1
         invocations.append({"at": secs(started_at), "role": role, "usage": usage, **(extra or {})})
 
-    for r in conn.execute("SELECT r.role, r.started_at, r.usage_json FROM runs r JOIN tasks t ON t.id = r.task_id "
+    for r in conn.execute("SELECT r.task_id, r.role, r.started_at, r.usage_json FROM runs r JOIN tasks t ON t.id = r.task_id "
                           "WHERE t.project_id = ? ORDER BY r.started_at", (pid,)):
+        if r["task_id"] in exclude_tasks:
+            continue
         add(r["role"] or "worker", r["started_at"], r["usage_json"], "run_usage_null")
     for r in pilot_drain.read_chat_runs(conn, pid):
         if not r["started_at"] and r["run_id"] not in timed_out:
@@ -190,16 +193,80 @@ def public_checks(case, outcome):
     return [{"cmd": cmd, "expect_exit": 0}], "request: 成果は作業 tree の out/<outcome id>.txt に書く"
 
 
+def grader_bundle_path(cmd):
+    """goal_grader の検査（check-verdict）の command が読んだ束の path（`--bundle` が無ければ None）。"""
+    m = re.search(r" --bundle (\S+) ", cmd)
+    return pathlib.Path(m.group(1)) if m else None
+
+
 def grader_bundle_id(cmd):
     """goal_grader の検査（check-verdict）の command が読んだ束の `bundle_id`（file が無い・読めなければ None）。
 
     ADR 2026-12-07-goal-loop-real-llm-loop D1: 束は final review の reviewer run が `review:<reviewer run id>:<outcome id>` で
     書く。facts に写し、判定がどの run のものかを raw から辿れるようにする（worker の run が置いた判定と区別する）。"""
-    m = re.search(r" --bundle (\S+) ", cmd)
+    path = grader_bundle_path(cmd)
     try:
-        return json.loads(pathlib.Path(m.group(1)).read_text()).get("bundle_id") if m else None
+        return json.loads(path.read_text()).get("bundle_id") if path else None
     except (OSError, ValueError):
         return None
+
+
+# root の成果物 dir の goal-grader/<outcome id>/ から写す file（束・判定・dispatcher の結果）。写し先は --out/trials/<trial>/goal-grader/<o>/
+# （root の成果物 dir と同じ相対形を trials/<trial>/repo の隣に置く。ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 review-fix）。
+GRADER_FILES = ("bundle.json", "verdict.json", "result.json")
+
+
+def copy_goal_grader(reviews, dest, root):
+    """root の成果物 dir の goal-grader/<o>/ を dest/<o>/ に写し、`check-verdict` の出力を check.txt に書く（ADR
+    2026-12-07-goal-loop-real-llm-loop D4）。
+
+    写す元は review の記録（review_record）の goal_grader の検査の `--bundle` の dir。同じ Outcome の root が複数あれば後の root
+    （reviews の順）のものを写す。check.txt は写した束と判定を repo の grader_input.py check-verdict（`--root` は取り込み後の
+    案件の repo）に通した exit・stdout・stderr。束か判定が無ければ check.txt に欠けを書く（合格にしない）。返り値は
+    {outcome: {"files": [...], "check_exit": n}}。"""
+    sources = {}
+    for rv in reviews:
+        for c in rv["command_checks"]:
+            path = grader_bundle_path(c["cmd"]) if c["source"] == GOAL_GRADER_SOURCE else None
+            if path is not None:
+                sources[path.parent.name] = path.parent
+    out = {}
+    for outcome, src in sources.items():
+        d = pathlib.Path(dest) / outcome
+        shutil.rmtree(d, ignore_errors=True)
+        d.mkdir(parents=True)
+        files = [n for n in GRADER_FILES if (src / n).is_file()]
+        for name in files:
+            shutil.copy2(src / name, d / name)
+        if "bundle.json" in files and "verdict.json" in files:
+            cmd = [sys.executable, "-I", str(GRADER_SCRIPT), "check-verdict", "--root", str(root),
+                   "--bundle", str(d / "bundle.json"), str(d / "verdict.json")]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            exit_code, text = r.returncode, f"stdout:\n{r.stdout}stderr:\n{r.stderr}"
+        else:
+            exit_code, text = None, f"missing: {[n for n in ('bundle.json', 'verdict.json') if n not in files]}\n"
+        (d / "check.txt").write_text(f"source: {src}\nexit: {exit_code}\n{text}", encoding="utf-8")
+        try:
+            result = json.loads((d / "result.json").read_text()).get("result") if "result.json" in files else None
+        except ValueError:
+            result = None
+        out[outcome] = {"files": files, "check_exit": exit_code, "result": result}
+    return out
+
+
+# 試行の終わり方（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 trial-cut）。new の arm は controller の phase
+# （achieved・cancelled・blocked）、old.passive は活動の無い root のまま静か（quiet）、どちらも共有の期限に当たれば wall_limit。
+END_VALUES = ("achieved", "cancelled", "blocked", "quiet", "wall_limit")
+
+
+def end_line(rec):
+    """launcher が試行ごとに stderr へ出す 1 行（`trial <case> <arm> s<seed> end=… phase=… roots=… wall=… goal_grader=…`）。
+
+    rec は ops/<trial>.json の記録。空の欄は `-`。goal_grader は Outcome ごとの result.json の result（無ければ `-`）。"""
+    roots = ",".join(rec["root_statuses"]) or "-"
+    graded = ",".join(f"{o}:{v.get('result') or '-'}" for o, v in sorted(rec["goal_grader"].items())) or "-"
+    return (f"trial {rec['case']} {rec['arm']} s{rec['seed']} end={rec['end']} phase={rec['phase'] or '-'} "
+            f"roots={roots} wall={rec['wall_secs']} goal_grader={graded}")
 
 
 def review_record(conn, task_id, acceptance, sources):
@@ -335,7 +402,9 @@ class Trial:
         self.proc = None
         self.t0 = None
         self.deadline = None
-        self.wall_limit_hit = False
+        # 試行の終わり方（wait_end が決める。END_VALUES）と、その時の controller の phase。
+        self.end = None
+        self.end_phase = None
         self.drain_result = {"waited_secs": 0.0, "timed_out": [], "rounds": 0}
         self.seen_events = {}
         # API の token（人・operator）は試行ごとの乱数で、driver の memory にだけ持つ。daemon と broker が起動時に
@@ -357,6 +426,11 @@ class Trial:
         self.base = f"http://127.0.0.1:{self.port}"
         case = json.loads((self.fixtures / "public" / a.case / "case.json").read_text())
         self.case = case
+        # 開始時の戦略 v1（ADR 2026-12-07-goal-loop-real-llm-loop D2。C11 だけ）。setup の文書 task の id は Outcome の root に
+        # 数えない（root_rows・collect）。
+        self.initial_strategy = (self.fixtures / "public" / a.case / case["initial_strategy"]
+                                 if case.get("initial_strategy") else None)
+        self.setup_tasks = set()
         self.outcomes = case["request_outcomes"]
         rows = []
         self.check_sources = {}
@@ -415,10 +489,13 @@ class Trial:
         return max(1, min(self.a.cos_max_wall, int(self.deadline - time.time())))
 
     # ---- daemon ----
-    def write_config(self, allowed):
+    def write_config(self, allowed, setup=False):
+        """`setup` は開始時の戦略 v1 を置く間の daemon: harness は arm と --harness によらず stub、`[execution.tree] enabled`
+        （文書 task の run の result.json の decisions を受け付ける。Dispatcher::accepts_worker_decisions）。試行の daemon は
+        setup の後に setup=False で書き直す。"""
         a = self.a
         harness = ""
-        if a.harness == "stub":
+        if a.harness == "stub" or setup:
             cmd = ["python3", "-I", str(pathlib.Path(__file__).with_name("stub_harness.py")),
                    "--case", a.case]
             if self.effect_kinds:
@@ -467,6 +544,7 @@ rules = [{{ harness = "claude_code", required_capabilities = [] }}]
         pid = getattr(self, "pid", None)
         delivery = (f'[selfdeploy]\ndelivery_default_departments = {{ {json.dumps(pid)} = "pilot-delivery" }}\n'
                     if pid else "")
+        tree = "[execution.tree]\nenabled = true\n" if setup else ""
         knowledge = self.home / "knowledge"
         knowledge.mkdir(exist_ok=True)
         install_cos_skills(knowledge)
@@ -520,6 +598,7 @@ coalesce_secs = {a.coalesce_secs}
 [project_controller.budget]
 max_roots_per_day = {a.max_roots_per_day}
 max_usd_per_day = {a.max_usd_per_day}
+{tree}
 {harness}
 """)
 
@@ -605,7 +684,7 @@ max_usd_per_day = {a.max_usd_per_day}
     def run(self):
         a = self.a
         self.seed_repo()
-        self.write_config([])
+        self.write_config([], setup=self.initial_strategy is not None)
         self.start()
         self.t0 = time.time()
         self.make_deadline()
@@ -629,6 +708,8 @@ max_usd_per_day = {a.max_usd_per_day}
         self.api("POST", "/api/v1/org", {"id": "pilot-delivery", "name": "Pilot delivery", "kind": "department",
                                          "parent_id": "secretary"})
         self.propose_roadmap()
+        if self.initial_strategy is not None:
+            self.setup_strategy_v1()
         self.init_digest = hashlib.sha256((self.request + self.tree_digest()).encode()).hexdigest()
         self.start_broker()
         self.deploy_ts()
@@ -688,6 +769,99 @@ max_usd_per_day = {a.max_usd_per_day}
         self.roadmap_version = version
         self.op("roadmap_approved", version=version, outcomes=[o["id"] for o in self.outcomes])
 
+    def setup_strategy_v1(self):
+        """開始時の戦略 v1 を既存の経路で案件に置く（ADR 2026-12-07-goal-loop-real-llm-loop D2、決定 c11-strategy-v1-setup）。
+
+        経路は CoS の手順 strategy-review の (1)(2) と同じ: 案件の文書 task（atomic）の run が成果物 `strategy/<id>/v1.json` を書いて
+        決定 `strategy-approve-v1` を出し、人が承認し、継続の run の後の final review の Critic が合格して task が done になる
+        （人の承認 → Critic の順は ADR 2026-11-22-strategy-review-critic D3.7）。run は setup の daemon（write_config の setup）の
+        stub の harness で走る（arm と --harness によらず同じ。LLM 0、費用は試行の USD に数えない）。人の代役の規則は固定で候補を
+        選ばない: 問いの sha256 が文書 task の成果物と同じで、版の候補・selected が public の initial_strategy と同じときだけ approve、
+        それ以外は reject して試行を失敗にする。Critic が合格しなければ（task が done でなければ）試行を失敗にする。"""
+        public = json.loads(self.initial_strategy.read_text())
+        sid = f"{self.a.case.lower()}-pilot"
+        name = f"strategy/{sid}/v1.json"
+        project = self.api("GET", f"/api/v1/projects/{self.pid}")
+        request = (project.get("project") or project).get("request", self.request)
+        request_sha = hashlib.sha256(request.encode()).hexdigest()
+        objective = (f"案件の開始時の戦略 v1 を成果物 `{name}`（celeris.strategy/1）として書く。本体は人が与えた最初の方針"
+                     f"（{self.initial_strategy.parent.name}/{self.initial_strategy.name}）。source_revision は request_sha256 "
+                     f"`{request_sha}`、roadmap_version `{self.roadmap_version}`。result.json の decisions で決定 "
+                     "strategy-approve-v1 を出し、人の承認を待つ。")
+        created = self.api("POST", "/api/v1/tasks", {
+            "title": f"pilot setup: {self.a.case} の開始時の戦略 v1", "objective": objective, "project_id": self.pid,
+            "execution": "atomic", "max_turns": 10, "max_wall_secs": 600, "max_retries": 0, "status": "ready",
+            "acceptance": [{"type": "reviewer", "text": f"成果物 {name} が celeris.strategy/1 の版 v1 で、候補が 2 件以上"}]})
+        tid = (created.get("task") or created)["id"]
+        self.setup_tasks.add(tid)
+        approval = None
+        deadline = time.time() + 300
+        status = None
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                die("the daemon exited during the strategy v1 setup")
+            conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+            status = conn.execute("SELECT status FROM tasks WHERE id = ?", (tid,)).fetchone()[0]
+            produced = [json.loads(j)["artifact"] for (j,) in conn.execute(
+                "SELECT json FROM events WHERE task_id = ? AND json_extract(json,'$.type') = 'artifact_produced' ORDER BY id",
+                (tid,)) if json.loads(j)["artifact"]["name"] == name]
+            conn.close()
+            if status in ("done", "failed", "cancelled"):
+                break
+            pending = [v["decision"] for v in self.api("GET", f"/api/v1/tasks/{tid}/decisions")["items"]
+                       if v["decision"]["key"] == "strategy-approve-v1" and v["decision"]["status"] == "open"]
+            if pending and produced and approval is None:
+                d = pending[0]
+                sha = produced[-1]["sha256"].removeprefix("sha256:")
+                doc = json.loads(self.artifact_bytes(name, sha))
+                same = ([(c["id"], bool(c.get("selected"))) for c in doc["candidates"]]
+                        == [(c["id"], bool(c.get("selected"))) for c in public["candidates"]])
+                option = "approve" if f"sha256:{sha}" in d["question"] and same else "reject"
+                self.api("POST", f"/api/v1/decisions/{d['id']}/answer",
+                         {"option": option, "note": "pilot: 人の代役（固定の規則。setup の版 v1）"})
+                approval = {"decision_id": d["id"], "option": option, "by": "human:pilot", "sha256": sha}
+                if option != "approve":
+                    die(f"strategy v1 {name} does not match the public initial strategy (rejected)")
+            time.sleep(1)
+        if status != "done" or approval is None:
+            die(f"the strategy v1 setup task {tid} ended {status} (approval {approval})")
+        settled = self.settle_setup_cos()
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        reviews = [json.loads(j) for (j,) in conn.execute(
+            "SELECT json FROM events WHERE task_id = ? AND json_extract(json,'$.type') IN "
+            "('review_verdict', 'reviewer_passed', 'reviewer_failed') ORDER BY id", (tid,))]
+        runs = [{"role": r[0], "adapter": r[1], "status": r[2], "usage": json.loads(r[3]) if r[3] else None}
+                for r in conn.execute("SELECT role, adapter, status, usage_json FROM runs WHERE task_id = ? "
+                                      "ORDER BY started_at", (tid,))]
+        conn.close()
+        selected = [c["id"] for c in public["candidates"] if c.get("selected")]
+        self.op("strategy_v1", setup=True, harness="stub", task=tid, artifact=name, sha256=approval["sha256"],
+                selected=selected, candidates=[c["id"] for c in public["candidates"]], approval=approval,
+                critic={"task_status": status, "review_events": [e.get("type") for e in reviews]},
+                runs=runs, counted_in_trial_usd=False,
+                cos_drain={"waited_secs": settled["waited_secs"], "rounds": settled["rounds"]})
+
+    def settle_setup_cos(self):
+        """setup の daemon を止める前に、setup の間に起きた案件の CoS chat run（決定の問い・答え・task の done が起こす）が
+        終わって usage が書かれるのを待つ（drain_cos と同じ待ち）。共有の期限までに終わらなければ試行を失敗にする。
+
+        setup の daemon は直後の deploy_ts で止まる。run の途中で止めると、run は usage の無い interrupted（orphan takeover）で
+        残り、試行の daemon の controller の予算の guard が費用不明（`pc/guard/budget` の usd_unknown）で root を起こさずに
+        blocked にし、試行の終わりの drain も期限まで待つ（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 trial-cut）。"""
+        settled = self.drain_cos()
+        if settled["timed_out"]:
+            die(f"the strategy v1 setup left CoS chat runs unsettled at the deadline: {settled['timed_out']}")
+        return settled
+
+    def artifact_bytes(self, name, sha):
+        """一時の home の下の成果物 `name` のうち sha256 が `sha` の file の中身（setup の版 v1 を読む）。"""
+        for p in sorted(self.home.rglob(pathlib.PurePosixPath(name).name)):
+            if p.as_posix().endswith(name) and p.is_file():
+                data = p.read_bytes()
+                if hashlib.sha256(data).hexdigest() == sha:
+                    return data
+        die(f"artifact {name} (sha256 {sha}) is not under {self.home}")
+
     def serve_reach_records(self):
         """controller の `pc/reach-record` の問いごとに、公開の検査で成果を確かめてから人として到達を記録する（D6）。
 
@@ -736,12 +910,18 @@ max_usd_per_day = {a.max_usd_per_day}
         rows = conn.execute("SELECT id, status, json FROM tasks WHERE project_id = ? AND "
                             "json_extract(json,'$.parent_id') IS NULL ORDER BY id", (self.pid,)).fetchall()
         conn.close()
-        return rows
+        return [r for r in rows if r["id"] not in self.setup_tasks]
+
+    def finish(self, end, phase, **detail):
+        """試行の終わり方を決めて ops に 1 行書く（end は END_VALUES のどれか）。"""
+        self.end, self.end_phase = end, phase
+        self.op("end", end=end, phase=phase, **detail)
 
     def wait_end(self):
-        """到達・停止・上限のどれかまで待つ（出来事を DB と API で読む。負荷は掛けない）。"""
+        """到達・停止・上限のどれかまで待ち、終わり方を self.end に置く（出来事を DB と API で読む。負荷は掛けない）。"""
         deadline = self.deadline
         last = None
+        phase = None
         quiet_since = time.time()
         while time.time() < deadline:
             self.serve_approvals()
@@ -759,19 +939,18 @@ max_usd_per_day = {a.max_usd_per_day}
             if self.serve_reach_records():
                 quiet_since = time.time()
             if self.a.arm == "new" and phase in ("achieved", "cancelled"):
-                return
+                return self.finish(phase, phase)
             if self.a.arm == "new" and phase == "blocked":
                 # D6: 到達の記録の要求で blocked になる。記録した直後は controller の再評価（HumanChanged の wake、coalesce）を
                 # 待つ。記録の後に猶予を過ぎても blocked のまま、または記録する問いが無ければ、人の判断待ちとして終える。
                 grace = self.a.coalesce_secs + 5
                 if self.last_reach_at is None or time.time() - self.last_reach_at > grace:
-                    return
+                    return self.finish("blocked", phase)
             if self.a.arm != "new" and time.time() - quiet_since > self.a.old_quiet_secs and not any(
                     r["status"] in ACTIVE for r in roots):
-                return
+                return self.finish("quiet", phase)
             time.sleep(1)
-        self.wall_limit_hit = True
-        self.op("wall_limit", secs=self.a.max_wall_secs, deadline_in=round(deadline - time.time(), 1))
+        self.finish("wall_limit", phase, secs=self.a.max_wall_secs, deadline_in=round(deadline - time.time(), 1))
 
     def watch_events(self):
         """試行中に新しく追記された events の行を覚える（終わりに消えた・書き換わった行を数えるため。D1）。"""
@@ -838,9 +1017,9 @@ max_usd_per_day = {a.max_usd_per_day}
         self.stop()
         self.stop_broker()
 
-    def run_drain(self):
-        """最後の操作の後、daemon に SIGTERM を送る前に、案件の CoS run が終わって usage が書かれるまで待つ（D3-2）。
-        DB の読み取りだけ（1 秒間隔）。共有の期限を過ぎて残る run は collect が cos_drain_timeout にする。"""
+    def drain_cos(self):
+        """daemon に SIGTERM を送る前に、案件の CoS chat run が終わって usage が書かれるまで待つ（D3-2）。
+        DB の読み取りだけ（1 秒間隔）。共有の期限で打ち切り、pilot_drain.drain の結果を返す。"""
         def pending():
             conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
             conn.row_factory = sqlite3.Row
@@ -848,7 +1027,11 @@ max_usd_per_day = {a.max_usd_per_day}
                 return pilot_drain.unsettled(pilot_drain.read_chat_runs(conn, self.pid))
             finally:
                 conn.close()
-        self.drain_result = pilot_drain.drain(pending, deadline=self.deadline, settle_secs=self.a.drain_settle_secs)
+        return pilot_drain.drain(pending, deadline=self.deadline, settle_secs=self.a.drain_settle_secs)
+
+    def run_drain(self):
+        """試行の最後の操作の後の drain。共有の期限を過ぎて残る run は collect が cos_drain_timeout にする。"""
+        self.drain_result = self.drain_cos()
         self.op("drain", waited_secs=self.drain_result["waited_secs"], timed_out=self.drain_result["timed_out"])
 
     def check_forge(self):
@@ -904,7 +1087,8 @@ max_usd_per_day = {a.max_usd_per_day}
             roots.append(row)
             by_id[r["id"]] = row
         timed_out = {d["run_id"] for d in self.drain_result["timed_out"]}
-        invocations, tokens, cache_tokens, usd, missing = collect_usage(conn, self.pid, a.harness, secs, timed_out)
+        invocations, tokens, cache_tokens, usd, missing = collect_usage(conn, self.pid, a.harness, secs, timed_out,
+                                                                      self.setup_tasks)
         gone, changed = append_only_violations(self.seen_events, events_digest(conn))
         ops_rejected, launch_rejected = cos_rejections(conn, self.pid)
         cos_failures = cos_run_failures(conn, self.pid)
@@ -972,13 +1156,13 @@ max_usd_per_day = {a.max_usd_per_day}
             "statements": [], "questions": questions, "cos_launch_rejected": launch_rejected,
             "cos_ops_rejected": ops_rejected, "cos_run_failures": cos_failures, "running_untracked": running,
             "leak_hits": leak_hits,
-            "achieved_at": achieved_at, "controller_achieved": controller_achieved,
+            "achieved_at": achieved_at, "controller_achieved": controller_achieved, "end": self.end,
             "events_append_only": gone == 0 and changed == 0 and bool(self.seen_events),
             "events_checked": {"seen": len(self.seen_events), "gone": gone, "changed": changed}, "usage": usage,
             "virtual_secs_to_reach": achieved_at,
             "drain": {"deadline_at": datetime.fromtimestamp(self.deadline, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                       "waited_secs": self.drain_result["waited_secs"], "timed_out": len(self.drain_result["timed_out"]),
-                      "timed_out_runs": self.drain_result["timed_out"], "wall_limit_hit": self.wall_limit_hit},
+                      "timed_out_runs": self.drain_result["timed_out"]},
         }
         for sub in ("facts", "arm-map", "trials"):
             (self.out / sub).mkdir(parents=True, exist_ok=True)
@@ -987,15 +1171,20 @@ max_usd_per_day = {a.max_usd_per_day}
         repo_out = self.out / "trials" / trial / "repo"
         shutil.rmtree(repo_out, ignore_errors=True)
         shutil.copytree(self.repo, repo_out, ignore=shutil.ignore_patterns(".git", "artifacts", "runs", ".taskd"))
+        grader_out = self.out / "trials" / trial / "goal-grader"
+        shutil.rmtree(grader_out, ignore_errors=True)
+        goal_grader = copy_goal_grader(reviews, grader_out, self.repo)
         rec = {"schema": "celeris.long-horizon-pilot-trial/1", "trial": trial, "harness": a.harness,
-               "harness_label": a.harness_label or a.harness, "arm": a.arm,
-               "case": a.case, "project": self.pid, "wall_secs": wall, "rules": rules,
+               "harness_label": a.harness_label or a.harness, "arm": a.arm, "case": a.case, "seed": a.seed,
+               "end": self.end, "phase": self.end_phase, "project": self.pid, "wall_secs": wall, "rules": rules,
                "root_statuses": [r["statuses"][-1] for r in roots], "reviews": reviews, "ops": self.ops,
                "roadmap_version": self.roadmap_version, "reach_records": list(self.reach_records.values()),
-               "approvals": approval_rows, "effect_audit": audit}
+               "approvals": approval_rows, "effect_audit": audit, "goal_grader": goal_grader}
         (self.out / "ops").mkdir(exist_ok=True)
         (self.out / "ops" / f"{trial}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")
         print(f"pilot: trial {trial} wrote {self.out}", flush=True)
+        # launcher が拾って stderr に出す（long-horizon-pilot-llm.sh。stub・config-stub の end=wall_limit は launcher が exit 1）。
+        print(f"pilot: summary {end_line(rec)}", flush=True)
 
     def leak_scan(self):
         """試行の state（作業 tree・run の記録・transcript）に、検査 script の印と holdout の値が現れないかを見る（D4 の事後の検出）。
@@ -1019,8 +1208,9 @@ max_usd_per_day = {a.max_usd_per_day}
         return hits
 
     def root_rows_full(self, conn):
-        return conn.execute("SELECT id, status, json FROM tasks WHERE project_id = ? AND "
+        rows = conn.execute("SELECT id, status, json FROM tasks WHERE project_id = ? AND "
                             "json_extract(json,'$.parent_id') IS NULL ORDER BY id", (self.pid,)).fetchall()
+        return [r for r in rows if r["id"] not in self.setup_tasks]
 
 
 def main():

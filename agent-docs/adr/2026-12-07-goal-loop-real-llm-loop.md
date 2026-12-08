@@ -287,3 +287,81 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
   形に直した。`crates/task-dispatch/src/dispatcher/tests/`（`goal_loop_impl_e2e` 等）と `crates/celeris/tests/project_controller_e2e.rs` は
   unit e2e、`scripts/dev/long-horizon-pilot/stub_harness.py` は unit stub-harness が直す。「影響」の `scripts/dev/goal-loop-eval/README.md` と
   `docs/architecture-map.md` の goal_grader の説明は、この unit の範囲（`crates/task-dispatch/`・`agent-docs/`）の外なので後の unit に残す。
+
+## 付記 2026-12-07（unit pilot-budget: --seeds・試行の上限・止める条件の細目）
+
+- 置き場: 判定は新しい module `scripts/dev/long-horizon-pilot/pilot_budget.py`（subcommand `init`・`next`）に置き、
+  `long-horizon-pilot-llm.sh` は呼ぶだけ。承認の検査は `pilot_gate.check_approval`、費用の欠測の数え直しは `pilot_gate.invocation_gaps` を
+  そのまま使う。`pilot_gate.py` の `judge`・`check-approval` の規則は変えていない。試験は `test_pilot_budget.py`（daemon なし・注入した時計）。
+- `--seeds <n,...>`: 既定 `1`。整数でない値・重複は exit 2。試行の順は seed → case → arm。seed は driver の `--seed` に渡る。試行の id
+  （`salt|case|arm|seed` の hash）と `arm-map/<trial>.json` の `seed` は今のまま。試行の log は `ops/<case>-<arm>-s<seed>.log`。
+- case.json の欄: `budget.usd_per_trial`（USD）と `budget.wall_secs_per_trial`（秒）。無い欄と正の数でない欄は「無い」と扱う。
+  `--harness config` では計画の全 case に両方が要り、欠ければ build の前に exit 2。
+- 試行の上限: `max_usd_per_day` = min(`usd_per_trial`, 承認の `max_usd` − それまでの試行の実測の和)、壁時計 = min(`wall_secs_per_trial`,
+  `--max-wall-secs`)。`--max-wall-secs` は省略できる（config では case の値になる）。承認の `max_wall_secs` を超える値は、今のまま
+  check-approval が断る。前の「試行の上限 = 承認の `max_usd`」と「`--max-wall-secs` の既定 = 承認の `max_wall_secs`」は消した。
+- 総量の意味: `--total-wall-secs` は、全試行が分け合う壁時計の総量。承認の `max_wall_secs` 以下でなければならず（超えれば exit 2。
+  3600 以下も exit 2）、既定は承認の値。前の script は渡された値を承認の値で上書きしていた。その処理は消した。総量は次の 2 つに効く。
+  1. driver の共有の期限（最初の試行の開始 + 総量。ADR 2026-11-07-pilot-drain-shared-deadline のまま）。
+  2. 試行の開始の締切（最初の試行の開始から総量 − 3600 秒。86400 なら 82800）。
+  D7 の手順 5 の `--total-wall-secs 82800` は `86400`（承認の総量）に読み替える。82800 の締切は script が 3600 秒を引いて決める。
+- stub・config-stub: USD の上限を使わない（driver に `--max-usd-per-day` を渡さず driver の既定のまま、費用の欠測でも止めない）。
+  `--total-wall-secs` は共有の期限（上の 1）だけに効き、開始の締切（上の 2）は無い。短い総量で共有の期限を確かめる
+  `test-pilot-drain.sh` の (4)（総量 100 秒）を今のまま流すため。
+- 止める判定（`--harness config`）。`next` が、走っていた試行の後の判定と次の試行の前の判定を続けて行う。
+  - 後: `usd_missing`。facts の `usage.missing`（collect_usage の missing）がある、invocations の数え直しに gap（`cos_usage_null` 等）がある、
+    または `usage.usd` が数でない。欠測は 0 として足さず、和は前の試行までのままにする。最後の試行でも書く。
+  - 前: `approval_expired`（承認の file を試行ごとに読み直し、`expires_at` が今以前）、`approval_invalid`（file が読めない、範囲が変わった等の
+    check_approval のほかの問題。D3 の一覧に足した）、`wall_cap`（最初の試行の開始から総量 − 3600 秒を過ぎた）、`usd_cap`（承認の
+    `max_usd` − 実測の和が 0 以下）。
+  - D3 の 2「実測の和 + 次の試行の上限 > 60 なら止める」は、「次の試行の上限を残りまで縮め、残りが 0 以下なら止める」に変えた。試行の
+    上限の式 min(case の上限, 60 − 和) と同じ規則にするため。D3 の内訳どおりなら和は 52 以下で、上限が縮むのは、走っていた run の超過で
+    case の上限を越えた試行があった後だけ。
+  - `operator`（人が止めた）は script が書かない。人が止めた場合、ledger の最後の試行は `state` `running` のまま残る。
+- stopped_by の置き場: `--out` の直下の ledger `pilot-budget.json`（schema `celeris.long-horizon-pilot-budget/1`）の `stopped_by`
+  （null か上の 5 つ）と `stop_detail`。ledger はほかに計画 `plan`、試行ごとの `max_usd_per_day`・`max_wall_secs`・`started_at`・`trial`・
+  `usd`・`missing`、`usd_spent`、`started_at`、`total_wall_secs`、`start_cutoff_secs` を持つ。止めたときは、終わった試行の raw を
+  `long-horizon-grade` と `pilot_gate.py judge` で採点してから exit 3 で終わる。real-eval は `summary.json` の `stopped_by` をこの欄から写す。
+
+## 付記 2026-12-08（unit pilot-loop の approval-runbook: runbook と承認の記録の置き場）
+
+- runbook の置き場: D7 の前提は「pilot-loop の runbook（`docs/ops/` の下。置き場は pilot-loop が決める）が手順の正本」とした。置き場は
+  `docs/ops/` でなく [agent-docs/progress/2026-12-07-goal-loop-real-llm/runbook.md](../progress/2026-12-07-goal-loop-real-llm/runbook.md) にした。
+  D7 の手順 1〜7 はその file に移し、正本はその file になる（この ADR の D7 の手順と食い違えば runbook に従う）。
+  理由: 手順は承認 item5-real-llm（期限 2027-01-31）の 1 回の pilot のためのもので、`docs/ops/` の常設の運用手順ではない。unit real-eval が
+  読む行頭の 2 行 `PIVOT_CASE=C11`・`PATTERN_CASES=C06,C10` も、この task の記録の dir に置く。
+- 承認の記録: D7 の手順 3（人が成果物 dir の `real-llm-approval.json` に書く）は、repo の
+  [agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json](../progress/2026-12-07-goal-loop-real-llm/approval-item5.json) に替えた。
+  `approved_at` は決定 `item5-real-llm` の `answered_at`（DB を読み取り専用で読んだ値）、`account`・`model` は決定 `approval-account-model` の答え
+  （`claude_max_personal`・`claude-sonnet-5-5`）を写した。`decision_key` は承認の元の決定の key（`check_approval` は読まない欄）。人は手順 3 で
+  この file を `pilot_gate.py check-approval` に通すだけで、書き換えない。
+- 手順 5 の `--total-wall-secs` は `86400`（付記 unit pilot-budget の読み替えのまま）。
+
+## 付記 2026-12-08（unit pilot-loop の review-fix: D4 の goal-grader の写し先と取り込み先）
+
+- 置き場: D4 の「試行ごとの `goal-grader/<trial>/<outcome id>/`」を `trials/<trial>/goal-grader/<outcome id>/` に直した。root の成果物 dir と
+  同じ相対形 `goal-grader/<o>/` を、試行の dir（`trials/<trial>/repo` の隣）に置く。写す file（`bundle.json`・`verdict.json`・`result.json` と
+  `check-verdict` の出力 `check.txt`）は変えない。`--out` の直下の `goal-grader/` は書かない。
+  理由: pilot-loop の Task の受け入れ条件 1 は root の成果物 dir と同じ形 `goal-grader/<o>/result.json`（glob `goal-grader/*/result.json`）で
+  reached を探す。前の置き場 `goal-grader/<trial>/<o>/` は 1 段深く、file が reached でも glob に一致しなかった（final review の不合格）。
+  試行の raw を 1 つの dir（`trials/<trial>/`）にまとめれば、arm で raw を分けるとき（D6 の手順 1）も試行の dir を写すだけで済む。
+- 取り込み先: D4 の「`facts/`・`ops/`・`arm-map/`・`grade/`・`goal-grader/` は全部、`trials/<trial>/repo` は `out/` と HEAD の commit だけを写す」を、
+  「`facts/`・`ops/`・`arm-map/`・`grade/` と `trials/<trial>/goal-grader/` は全部、`trials/<trial>/repo` は `out/` と HEAD の commit だけを写す」に直した
+  （unit real-eval）。`raw/MANIFEST.sha256` の範囲（`--out` 全体の file ごとの sha256）は変えない。
+
+## 付記 2026-12-08（unit pilot-loop の trial-cut: 試行の終わり方 end と切られた模擬の試行の exit）
+
+- D4 の raw に試行の終わり方 `end` を足した。driver の `wait_end` が `achieved`・`cancelled`・`blocked`（new の arm の controller の phase）、
+  `quiet`（old.passive の静止）、`wall_limit`（共有の期限）のどれかに決め、`ops/<trial>.json`（`end`・`phase`・`seed`、step `end` の 1 行）と
+  facts（`end`）に書く。facts の `drain.wall_limit_hit` と ops の step `wall_limit` は `end` に置き換えて消した。`pilot_gate.py` の drain の検査は
+  `end == "wall_limit"` を unknown にする（意味は前と同じ）。
+- launcher は試行ごとに stderr へ `long-horizon-pilot-llm: trial <case> <arm> s<seed> end=<end> phase=<phase> roots=<statuses> wall=<秒>
+  goal_grader=<o>:<result>,...` を出す。stub・config-stub で `end=wall_limit` の試行があれば、raw を書いて採点した後に exit 1 にする。
+  理由: plan v4 の final review で config-stub の試行が root の作成の前に切られても launcher は exit 0 を返し、goal-grader の無い raw が
+  確認の合格に見えた。`--harness config` の停止（承認の上限・止める条件）の exit 3 と gate の意味は変えない。
+- root の作成までの約 30 秒は API の wake の coalesce（`crates/task-api` の固定 30 秒。daemon の `[project_controller] coalesce_secs` は効かない）による。
+  この unit の範囲の外なので直さず、記録 `agent-docs/progress/2026-12-07-goal-loop-real-llm/pilot-loop/trial-cut.md` の提案に書いた。
+- D2 の開始時の戦略 v1 の setup: driver は setup の daemon を止める前に、案件の CoS chat run が終わって usage が書かれるのを試行の終わりと同じ
+  drain（`pilot_drain.drain`）で待つ。共有の期限までに終わらなければ試行を失敗にする。理由: setup の task の done・決定の問いと答えが起こす CoS chat run を
+  途中で止めると、run は usage の無い `interrupted` で残り、試行の daemon の controller が予算の guard（`pc/guard/budget` の `usd_unknown`）で root を起こさずに
+  `blocked` になる（SIGSTOP で再現。記録 `pilot-loop/trial-cut.md`）。

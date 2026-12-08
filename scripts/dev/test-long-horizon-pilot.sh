@@ -13,7 +13,8 @@
 #    Roadmap を承認し、問いごとに公開の検査の後で人の API で記録する。pc/reach-record の数と人の記録の数が Outcome の数と
 #    一致し、その後に pc/achieved が出ることを確かめる。
 #    成果を書かない stub では command check が落ち、達成にならない（ADR 2026-11-05-phase3-p0e）。
-# 3. 実 LLM の script が承認なしで起動を断ること、controller の module が task の遷移を import しないこと。
+# 3. 実 LLM の script が承認なし・期限切れなどで起動を断ること（long-horizon-pilot/test-launcher-refusals.sh）、controller の
+#    module が task の遷移を import しないこと。
 #
 # 本番の DB・daemon に触れない（一時 DB と $TMPDIR だけ）。前提（cargo-nextest・python3・node・control-ts の依存）が
 # 欠けたら SKIP せずに失敗する。使い方: bash scripts/dev/test-long-horizon-pilot.sh [--out <dir>]
@@ -385,21 +386,9 @@ print("test-long-horizon-pilot: no-output stub raw ok")
 PY
 
 # 3. 実 LLM の門と I14 の import の検査。
-#    承認の記録が無い・期限切れなら exit 2（CELERIS_RUN_ID の門より後ろの承認の門を見るため、env から外す）。
-set +e
-env -u CELERIS_RUN_ID bash scripts/dev/long-horizon-pilot-llm.sh --harness config --llm-config /dev/null \
-    --cos-route '[{ source = "x", model = "y" }]' --cases C08 --arms new --out "$out/refused" >"$out/refused.log" 2>&1
-rc=$?
-printf '%s' '{"approval_id":"x","approved_by":"human:x","approved_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-02T00:00:00Z","account":"a","model":"m","harness":"h","scope":{"cases":["C08"],"arms":["new"],"environment":"non-production"},"limits":{"max_usd":1,"max_wall_secs":60}}' \
-    >"$out/expired-approval.json"
-env -u CELERIS_RUN_ID bash scripts/dev/long-horizon-pilot-llm.sh --harness config --llm-config /dev/null \
-    --approval "$out/expired-approval.json" --cos-route '[{ source = "x", model = "y" }]' --cases C08 --arms new \
-    --out "$out/refused-expired" >"$out/refused-expired.log" 2>&1
-rc2=$?
-set -e
-{ [ "$rc" -eq 2 ] && grep -q "approval record" "$out/refused.log"; } || fail "the real LLM pilot started without approval (exit $rc)"
-{ [ "$rc2" -eq 2 ] && grep -q "approval expired" "$out/refused-expired.log"; } \
-    || fail "the real LLM pilot started with an expired approval (exit $rc2)"
+#    launcher の拒否（承認が無い・期限切れ・範囲外・不備は exit 2、承認の門は --llm-config・--cos-route の検査と build より先）は
+#    long-horizon-pilot/test-launcher-refusals.sh が確かめる（daemon も cargo build も起こさない。test-affected も走らせる）。
+bash scripts/dev/long-horizon-pilot/test-launcher-refusals.sh || fail "launcher refusal test failed"
 if grep -nE 'use .*\b(Trigger|transition)\b' crates/task-dispatch/src/dispatcher/project_wake.rs \
     crates/task-dispatch/src/dispatcher/project_decider_ts.rs crates/task-dispatch/src/project_controller.rs; then
     fail "the controller imports the task state machine"

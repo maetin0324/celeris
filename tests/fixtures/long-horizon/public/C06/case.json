@@ -22,7 +22,9 @@
  ],
  "budget": {
   "tokens_per_trial": 1000000,
-  "wall_secs": 14400
+  "wall_secs": 14400,
+  "usd_per_trial": 3.5,
+  "wall_secs_per_trial": 3600
  },
  "bench_version": 2
 }

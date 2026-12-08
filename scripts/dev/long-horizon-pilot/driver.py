@@ -211,7 +211,8 @@ def grader_bundle_id(cmd):
         return None
 
 
-# root の成果物 dir の goal-grader/<outcome id>/ から --out に写す file（束・判定・dispatcher の結果）。
+# root の成果物 dir の goal-grader/<outcome id>/ から写す file（束・判定・dispatcher の結果）。写し先は --out/trials/<trial>/goal-grader/<o>/
+# （root の成果物 dir と同じ相対形を trials/<trial>/repo の隣に置く。ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 review-fix）。
 GRADER_FILES = ("bundle.json", "verdict.json", "result.json")
 
 
@@ -1126,7 +1127,7 @@ max_usd_per_day = {a.max_usd_per_day}
         repo_out = self.out / "trials" / trial / "repo"
         shutil.rmtree(repo_out, ignore_errors=True)
         shutil.copytree(self.repo, repo_out, ignore=shutil.ignore_patterns(".git", "artifacts", "runs", ".taskd"))
-        grader_out = self.out / "goal-grader" / trial
+        grader_out = self.out / "trials" / trial / "goal-grader"
         shutil.rmtree(grader_out, ignore_errors=True)
         goal_grader = copy_goal_grader(reviews, grader_out, self.repo)
         rec = {"schema": "celeris.long-horizon-pilot-trial/1", "trial": trial, "harness": a.harness,

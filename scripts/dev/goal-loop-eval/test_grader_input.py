@@ -14,6 +14,7 @@ LLM・網・DB を使わない。入力は examples/ の a9 の実 LLM の C08 �
   real_llm は model・run_id・usd を持ち、stub・script・replay は usd 0 で run_id・model を持たない。
 - 例: bundle-a9-c08 と verdict-a9-c08-cited は通り（exit 0）、verdict-a9-c08-uncited は落ちる（exit 1）。
   cited の各項目は check_outcome.py の judge の結果（import して当てる）と一致する。
+- check_outcome.py を import しても tests/fixtures/long-horizon の下に __pycache__ を作らない（fixtures の MANIFEST の契約を守る）。
 既存の試験で検出できない理由: 束と判定の形を検査する道具が無かった（戦略層 v1 の評価器は prompt の文だけで判定し、
 出典を記録する形も、それを拒む検査も無い）。pilot_score.py の試験は採点の file（Markdown）の形と sha256 の連鎖を見るが、
 受け入れ条件ごとの出典と成果物の sha256 は見ない。
@@ -29,11 +30,16 @@ import sys
 import tempfile
 import unittest
 
+# repo に __pycache__ を作らない。check_outcome.py の import で tests/fixtures/long-horizon の下に __pycache__ ができると、
+# fixtures の全 file を oracle/MANIFEST.sha256 と比べる契約の試験（long_horizon_public_contract.rs）が落ちる。
+sys.dont_write_bytecode = True
+
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 SCRIPT = HERE / "grader_input.py"
 EXAMPLES = HERE / "examples"
-CHECK_OUTCOME = REPO / "tests/fixtures/long-horizon/grader/check_outcome.py"
+FIXTURES = REPO / "tests/fixtures/long-horizon"
+CHECK_OUTCOME = FIXTURES / "grader/check_outcome.py"
 
 
 def load_module(name, path):
@@ -113,6 +119,15 @@ class Examples(Base):
             self.assertIn("・".join(violations), item["note"])
             self.assertIn({"source": art["id"], "locator": f"L1-{len((REPO / art['path']).read_text().splitlines())}"},
                           item["citations"])
+
+    def test_importing_check_outcome_writes_no_bytecode_under_fixtures(self):
+        """check_outcome.py を import しても tests/fixtures/long-horizon の下に __pycache__ ができない。
+
+        __pycache__ ができると、fixtures の全 file を oracle/MANIFEST.sha256 と比べる契約の試験
+        （crates/campaign/tests/long_horizon_public_contract.rs）が、この試験の後に流す test-affected で落ちる。Rust の試験は
+        この試験より後に流れたときにしか落ちず、python の試験は fixtures を見ないので、順が逆だと誰も気づかない。"""
+        load_module("check_outcome", CHECK_OUTCOME)
+        self.assertEqual(sorted(map(str, FIXTURES.rglob("__pycache__"))), [])
 
     def test_unreadable_input_exits_2(self):
         with tempfile.TemporaryDirectory() as d:

@@ -21,6 +21,7 @@ pub mod cos_skill_gate;
 pub mod cron_jobs;
 pub mod daemon;
 pub mod decision;
+pub mod decision_hold;
 pub mod delegate;
 pub mod delivery;
 pub mod dep_integration;

@@ -522,15 +522,7 @@ pub fn replan(
         now,
     )?;
     let new_plan = write.new_plan.clone();
-    store.execution_plan_replan(
-        write.task_id,
-        write.old_plan_id,
-        write.new_plan,
-        write.updated_work_units,
-        write.new_work_units,
-        write.extra_events,
-        write.plan_event,
-    )?;
+    store.write_tx(|tx| write_replan_tx(tx, write))?;
     Ok((new_plan, diff))
 }
 
@@ -1040,6 +1032,23 @@ pub fn plan_replan(
         }
     }
 
+    // ADR-0079 付記（2026-12-08）3.: 木の計画の replan は、どの経路でも決定の待ちを同じ transaction で当て直す。
+    let after_events = if v3 && limits.tree.enabled {
+        let decision_run = (origin, planner_run_id.as_deref());
+        let rows = [&mut updated_work_units, &mut new_work_units];
+        crate::tree_plan::replan_decision_holds(
+            store,
+            &task,
+            &validated.spec,
+            new_version,
+            decision_run,
+            rows,
+            now,
+        )?
+    } else {
+        Vec::new()
+    };
+
     // ADR 2026-10-23-stage-order-and-plan-stall D3: 書く未完の行の依存は、採用後の有効な行（前の版で done の繰り越し行を
     // 含む）に解決できなければならない。解決できない依存は待っても満たされないので採用しない。
     {
@@ -1077,6 +1086,33 @@ pub fn plan_replan(
     // `PhaseGate` はまだ来ていない工程の統合の後にしか発火しないため、既に統合済みの工程を挙げても
     // 無害）。
     extra_events.push(pause_points_resolved(&task, &new_plan_id, &validated.spec));
+    let reason_with_diff = replan_reason(&reason, &diff);
+    let plan_event = Event::ExecutionPlanned {
+        plan_id: new_plan_id,
+        version: new_version,
+        origin,
+        supersedes: Some(active.id.clone()),
+        reason: Some(reason_with_diff),
+        plan: Box::new(validated.spec),
+    };
+    Ok((
+        ReplanWrite {
+            task_id,
+            old_plan_id: active.id,
+            new_plan,
+            updated_work_units,
+            new_work_units,
+            extra_events,
+            plan_event,
+            after_events,
+        },
+        diff,
+    ))
+}
+
+/// [`plan_replan`] の `ExecutionPlanned.reason`（`reason` の後ろに版の差分の件数と、あるときだけ上書き・段階の移動・
+/// 統合のやり直しを決定的な形で足す）。
+fn replan_reason(reason: &str, diff: &ReplanDiff) -> String {
     // ADR-0074 D5.3（Phase F1）: 版の差分の件数を `reason` の後ろに決定的な形で足す（E5 の未実装
     // 「版の差分の件数」の解消）。
     let mut reason_with_diff = format!(
@@ -1105,30 +1141,11 @@ pub fn plan_replan(
             diff.reopened_stages.join(",")
         );
     }
-    let plan_event = Event::ExecutionPlanned {
-        plan_id: new_plan_id,
-        version: new_version,
-        origin,
-        supersedes: Some(active.id.clone()),
-        reason: Some(reason_with_diff),
-        plan: Box::new(validated.spec),
-    };
-    Ok((
-        ReplanWrite {
-            task_id,
-            old_plan_id: active.id,
-            new_plan,
-            updated_work_units,
-            new_work_units,
-            extra_events,
-            plan_event,
-        },
-        diff,
-    ))
+    reason_with_diff
 }
 
-/// [`plan_replan`] が組み立てた書き込み（`execution_plan_replan` の引数そのもの）。CoS の監査経路
-/// （ADR 2026-10-09 D5）は同じ値を `SqliteStore::execution_plan_replan_tx` に渡す。
+/// [`plan_replan`] が組み立てた書き込み。[`write_replan_tx`] が書く（CoS の監査経路〈ADR 2026-10-09 D5〉は監査と
+/// 同じ transaction で）。
 #[derive(Debug, Clone)]
 pub struct ReplanWrite {
     pub task_id: TaskId,
@@ -1138,6 +1155,31 @@ pub struct ReplanWrite {
     pub new_work_units: Vec<WorkUnitRow>,
     pub extra_events: Vec<Event>,
     pub plan_event: Event,
+    /// `plan_event` の後に同じ transaction で積む event（計画の決定の要求・取り下げと、決定の待ちで止めた行の
+    /// `WorkUnitTransitioned{decision}`。ADR-0079 付記 2026-12-08 3.）。
+    pub after_events: Vec<Event>,
+}
+
+/// [`plan_replan`] の書き込みを呼び出し側の transaction で書く（版の置き換え → `after_events`）。[`replan`] と CoS の
+/// 監査経路（`put_plan_audited`）が使う。
+pub fn write_replan_tx(
+    tx: &rusqlite::Connection,
+    write: ReplanWrite,
+) -> Result<(), task_core::StoreError> {
+    SqliteStore::execution_plan_replan_tx(
+        tx,
+        write.task_id,
+        write.old_plan_id,
+        write.new_plan,
+        write.updated_work_units,
+        write.new_work_units,
+        write.extra_events,
+        write.plan_event,
+    )?;
+    for ev in &write.after_events {
+        SqliteStore::append_event_tx(tx, write.task_id, ev)?;
+    }
+    Ok(())
 }
 
 /// タスクの `active` な計画と WorkUnit（`GET`/`celerisctl execution plan show` が使う）。

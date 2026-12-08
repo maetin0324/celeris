@@ -97,34 +97,6 @@ pub(crate) const INTEGRATION_RESULT_NOT_APPLIED: &str = "integration_result_not_
 /// （`<root>/<task_id>/work-unit-checks/<wu_key>`。`check_log_root` を見よ）。
 pub(crate) const WORK_UNIT_CHECK_LOG_DIR: &str = "work-unit-checks";
 
-/// ADR-0079 付記「R6-1」D2・ADR 2026-11-14-phase-integration-finish-one-write D2: `units` の中で
-/// [`task_core::newly_ready`] に当たる `pending` の unit を `ready` にした行と、その
-/// `WorkUnitTransitioned{dependency_ready}` の列（書き込みは呼び出し側。`promote_newly_ready` は 1 行ずつ、
-/// `finish_phase_integration` は統合の完了と同じ 1 回の書き込みで書く）。
-pub(super) fn ready_promotions(
-    units: &[task_core::WorkUnitRow],
-    now: &str,
-) -> Vec<(task_core::WorkUnitRow, Event)> {
-    task_core::newly_ready(units)
-        .iter()
-        .filter_map(|id| units.iter().find(|u| &u.id == id))
-        .map(|u| {
-            let mut row = u.clone();
-            row.status = task_core::WorkUnitStatus::Ready;
-            row.updated_at = now.to_string();
-            let event = Event::WorkUnitTransitioned {
-                work_unit_id: u.id.clone(),
-                key: u.key.clone(),
-                from: task_core::WorkUnitStatus::Pending,
-                to: task_core::WorkUnitStatus::Ready,
-                reason: "dependency_ready".to_string(),
-                run_id: None,
-            };
-            (row, event)
-        })
-        .collect()
-}
-
 impl Dispatcher {
     /// 2026-10-11 WU 検査ログの置き場所: 検査ログは repo の作業ツリーの外の `<root>/<task_id>` に置く
     /// （shared mode では task_dir が作業ツリーそのもので、範囲 check の `git ls-files --others` がログを数えるため）。
@@ -1524,7 +1496,12 @@ impl Dispatcher {
         }
         let mut writes = vec![(done, done_event)];
         if !matches!(trigger, Trigger::PhaseGate { .. }) {
-            writes.extend(ready_promotions(&units, &now));
+            writes.extend(task_ops::decision_hold::promotions(
+                &self.store,
+                task_id,
+                &units,
+                &now,
+            )?);
         }
         let outcome = match self.store.apply_transition_with_work_units(
             task_id,

@@ -110,6 +110,7 @@ pub fn settle_external(
         changed = true;
     }
     if !changed {
+        let mut promotions = Vec::new();
         for id in task_core::newly_ready_with(units, &done) {
             let Some(u) = units.iter().find(|u| u.id == id) else {
                 continue;
@@ -123,7 +124,19 @@ pub fn settle_external(
             };
             let mut row = u.clone();
             row.status = WorkUnitStatus::Ready;
-            transition(store, task_id, u, row, reason)?;
+            let event = Event::WorkUnitTransitioned {
+                work_unit_id: u.id.clone(),
+                key: u.key.clone(),
+                from: u.status,
+                to: WorkUnitStatus::Ready,
+                reason: reason.to_string(),
+                run_id: None,
+            };
+            promotions.push((row, event));
+        }
+        // ADR-0079 付記（2026-12-08）3.: 決定の待ちがある unit は `ready` にせず `blocked(decision)` にする。
+        for (row, event) in crate::decision_hold::hold_promotions(store, task_id, promotions)? {
+            store.work_unit_transition(task_id, row, event)?;
             changed = true;
         }
     }

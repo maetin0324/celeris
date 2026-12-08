@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use task_core::decision::{
     self, DecisionEffect, DecisionKind, DecisionRequest, DecisionRow, DecisionStatus,
-    NEEDED_BEFORE_SELF, NEEDED_BEFORE_STAGE_PREFIX,
+    NEEDED_BEFORE_SELF,
 };
 use task_core::{
     Event, ExecutionMode, SqliteStore, Task, TaskId, WorkUnitBlockedReason, WorkUnitRow,
@@ -26,6 +26,7 @@ use task_core::{
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use crate::decision_hold::{answered_after_last_plan_fn, held_by_decisions, names_unit};
 use crate::error::OpsError;
 
 /// 回答で `blocked(decision)` から戻した unit の遷移の reason。
@@ -235,73 +236,6 @@ fn live_node(store: &SqliteStore, row: &DecisionRow, action: &str) -> Result<Tas
     Ok(node)
 }
 
-/// この決定が unit を名指しで止めているか（`needed_before` にその unit か `stage:<その段階>`）。
-fn names_unit(d: &DecisionRequest, u: &WorkUnitRow) -> bool {
-    d.needed_before.iter().any(|n| {
-        n == &u.key
-            || u.phase.as_deref().is_some_and(|p| {
-                n.strip_prefix(NEEDED_BEFORE_STAGE_PREFIX)
-                    .is_some_and(|s| s == p)
-            })
-    })
-}
-
-/// 決定がまだ unit を止めているか: 未回答、または `replan` で答えてまだ replan が済んでいない（回答の後に
-/// 計画が採用されていない）。
-fn still_holds(row: &DecisionRow, answered_after_last_plan: &dyn Fn(&str) -> bool) -> bool {
-    match row.status {
-        DecisionStatus::Open => true,
-        DecisionStatus::Answered => {
-            row.request.answer.as_ref().is_some_and(|a| {
-                decision::answer_effect(row.kind, &a.option) == DecisionEffect::Replan
-            }) && answered_after_last_plan(&row.id)
-        }
-        DecisionStatus::Withdrawn => false,
-    }
-}
-
-/// 節点の events で、`id` の最後の `DecisionAnswered` が最後の `ExecutionPlanned` より後か（`pending` の回答
-/// = これから積むものは常に後）。
-fn answered_after_last_plan_fn(
-    events: &[(u64, Event)],
-    pending: Option<String>,
-) -> impl Fn(&str) -> bool + '_ {
-    let last_plan = events
-        .iter()
-        .rposition(|(_, e)| matches!(e, Event::ExecutionPlanned { .. }));
-    move |id: &str| {
-        if pending.as_deref() == Some(id) {
-            return true;
-        }
-        let answered = events
-            .iter()
-            .rposition(|(_, e)| matches!(e, Event::DecisionAnswered { id: a, .. } if a == id));
-        match (answered, last_plan) {
-            (Some(a), Some(p)) => a > p,
-            (Some(_), None) => true,
-            (None, _) => false,
-        }
-    }
-}
-
-/// 決定が unit を止めているか: 止めている決定（[`still_holds`]）が unit を名指しする（[`names_unit`]）か、
-/// `needs_decisions` に未回答のものがある。`rows` は節点の決定の行。回答の解放（[`release_rows`]）とクラスタ job の
-/// 終了による再開（[`holds_unit`]）が同じ規則を使う。
-fn held_by_decisions(
-    u: &WorkUnitRow,
-    rows: &[DecisionRow],
-    answered_after_last_plan: &dyn Fn(&str) -> bool,
-) -> bool {
-    let held = rows
-        .iter()
-        .any(|d| still_holds(d, answered_after_last_plan) && names_unit(&d.request, u));
-    let needs_ok = u.needs_decisions.iter().all(|k| {
-        rows.iter()
-            .any(|r| r.status == DecisionStatus::Answered && &r.key == k)
-    });
-    held || !needs_ok
-}
-
 /// ADR 2026-11-21-cluster-job-wait-worker-decisions D2: 節点 `node` の unit `unit` を止めている決定があるか
 /// （[`release_rows`] と同じ規則）。クラスタ job の終了による再開（`task_dispatch` の `cluster_job_wait`）は、true なら
 /// unit を `needs_continuation` でなく `blocked(decision)` にし、答えの解放（[`release_rows`]）に再開を任せる。
@@ -341,7 +275,7 @@ pub fn job_end_target<'a>(
         return Ok((
             WorkUnitStatus::Blocked,
             Some(WorkUnitBlockedReason::Decision),
-            "decision",
+            crate::decision_hold::HOLD_REASON,
         ));
     }
     Ok(resume)

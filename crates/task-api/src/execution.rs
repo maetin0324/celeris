@@ -397,16 +397,7 @@ pub(crate) fn put_plan_audited(
             "version": write.new_plan.version,
             "replan": diff,
         });
-        task_core::store::SqliteStore::execution_plan_replan_tx(
-            tx,
-            write.task_id,
-            write.old_plan_id,
-            write.new_plan,
-            write.updated_work_units,
-            write.new_work_units,
-            write.extra_events,
-            write.plan_event,
-        )?;
+        task_ops::execution::write_replan_tx(tx, write)?;
         Ok(result)
     })
 }

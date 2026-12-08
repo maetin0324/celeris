@@ -2172,3 +2172,8 @@ seq 728 で止め直していた）。(2) 段 `pilot-fix` の途中確認の con
    には、この付記では規則を当てない。同じ記録の「提案」に書いた。
 7. **読み替え**: D7 の「待つもの・待たないもの」は本付記 1. の規則で読む。R5b-prep 付記の「人の計画も `plan_hold_writes` を通す」は初回の採用に
    しか効いていなかったので、replan にも当てる（本付記 3.）。
+8. **実装（unit hold-fix）**: 規則は `task_ops::decision_hold` に置いた（`decision.rs` から移した。`unit_task_deps` などから使っても
+   module の循環に入らない位置）。replan は `execution::plan_replan` が `tree_plan::plan_decision_writes`（`plan_hold_writes` と同じ
+   関数）を当て、止めと計画の決定の要求・取り下げの event を版の `ExecutionPlanned` の**後**に同じ transaction で積む
+   （`execution::write_replan_tx`。replay は版の event で持ち越した行の止めを消すため）。人・CoS の replan も計画の決定を出し、
+   計画から消えた planner / human の決定を取り下げる。試験は `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs`。

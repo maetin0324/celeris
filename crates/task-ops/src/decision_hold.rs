@@ -1,0 +1,226 @@
+//! ADR-0079 D7・付記（2026-12-08）: 決定の待ちの規則の owner。節点の unit は、止めている決定（open、または `replan` と
+//! 答えて次の計画の採用がまだの行）の `needed_before` がその unit か `stage:<段階>` を名指しする間、または
+//! `needs_decisions` に回答済みでない key がある間、決定の出どころを問わず待つ（[`held_by_decisions`]）。回答・取り下げの
+//! 解放（`decision::release_rows`）、クラスタ job の終了（`decision::holds_unit`）、計画の採用（`tree_plan`）、
+//! `pending` → `ready` の昇格（[`promotions`]・[`held_rows`]）、子 task の作成（[`is_held`]）が同じ関数を使う。
+//! store を読むだけで、LLM なし。
+
+use std::collections::BTreeSet;
+
+use task_core::decision::{
+    self, DecisionEffect, DecisionRequest, DecisionRow, DecisionStatus, NEEDED_BEFORE_STAGE_PREFIX,
+};
+use task_core::{
+    Event, SqliteStore, StoreError, TaskId, WorkUnitBlockedReason, WorkUnitKind, WorkUnitRow,
+    WorkUnitStatus,
+};
+
+/// 決定の待ちで unit を `blocked(decision)` にする遷移の理由（replay はこの理由を `blocked(decision)` に写す）。
+pub const HOLD_REASON: &str = "decision";
+
+/// この決定が unit を名指しで止めているか（`needed_before` にその unit か `stage:<その段階>`）。
+pub(crate) fn names_unit(d: &DecisionRequest, u: &WorkUnitRow) -> bool {
+    d.needed_before.iter().any(|n| {
+        n == &u.key
+            || u.phase.as_deref().is_some_and(|p| {
+                n.strip_prefix(NEEDED_BEFORE_STAGE_PREFIX)
+                    .is_some_and(|s| s == p)
+            })
+    })
+}
+
+/// 決定がまだ unit を止めているか: 未回答、または `replan` で答えてまだ replan が済んでいない（回答の後に
+/// 計画が採用されていない）。
+pub(crate) fn still_holds(
+    row: &DecisionRow,
+    answered_after_last_plan: &dyn Fn(&str) -> bool,
+) -> bool {
+    match row.status {
+        DecisionStatus::Open => true,
+        DecisionStatus::Answered => {
+            row.request.answer.as_ref().is_some_and(|a| {
+                decision::answer_effect(row.kind, &a.option) == DecisionEffect::Replan
+            }) && answered_after_last_plan(&row.id)
+        }
+        DecisionStatus::Withdrawn => false,
+    }
+}
+
+/// 節点の events で、`id` の最後の `DecisionAnswered` が最後の `ExecutionPlanned` より後か（`pending` の回答
+/// = これから積むものは常に後）。
+pub(crate) fn answered_after_last_plan_fn(
+    events: &[(u64, Event)],
+    pending: Option<String>,
+) -> impl Fn(&str) -> bool + '_ {
+    let last_plan = events
+        .iter()
+        .rposition(|(_, e)| matches!(e, Event::ExecutionPlanned { .. }));
+    move |id: &str| {
+        if pending.as_deref() == Some(id) {
+            return true;
+        }
+        let answered = events
+            .iter()
+            .rposition(|(_, e)| matches!(e, Event::DecisionAnswered { id: a, .. } if a == id));
+        match (answered, last_plan) {
+            (Some(a), Some(p)) => a > p,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+}
+
+/// 決定が unit を止めているか: 止めている決定（[`still_holds`]）が unit を名指しする（[`names_unit`]）か、
+/// `needs_decisions` に未回答のものがある。`rows` は節点の決定の行。回答の解放（`decision::release_rows`）とクラスタ job の
+/// 終了による再開（`decision::holds_unit`）が同じ規則を使う。
+pub(crate) fn held_by_decisions(
+    u: &WorkUnitRow,
+    rows: &[DecisionRow],
+    answered_after_last_plan: &dyn Fn(&str) -> bool,
+) -> bool {
+    let held = rows
+        .iter()
+        .any(|d| still_holds(d, answered_after_last_plan) && names_unit(&d.request, u));
+    let needs_ok = u.needs_decisions.iter().all(|k| {
+        rows.iter()
+            .any(|r| r.status == DecisionStatus::Answered && &r.key == k)
+    });
+    held || !needs_ok
+}
+
+/// ADR-0079 付記（2026-12-08）1.: 計画の採用の中で、unit `u` に決定の待ちがあるか（[`held_by_decisions`]）。`rows` は
+/// 採用の後の節点の決定の行（この採用で取り下げる行は `withdrawn` にしたもの）。この採用が「次の計画」なので、
+/// `replan` と答えた行はもう止めない。
+pub(crate) fn held_at_plan_adoption(u: &WorkUnitRow, rows: &[DecisionRow]) -> bool {
+    held_by_decisions(u, rows, &|_| false)
+}
+
+/// ADR-0079 付記（2026-12-08）1.・3.: 節点 `node_id` の unit `units` のうち、決定の待ちがある（[`held_by_decisions`]。
+/// 回答による解放 `decision::release_rows` と同じ規則）ものの id。`pending` → `ready` の昇格と子 task の作成が、行を書く前に
+/// 呼ぶ。節点に決定の行が無く、どの unit にも `needs_decisions` が無ければ events を読まない。
+pub fn held_unit_ids(
+    store: &SqliteStore,
+    node_id: TaskId,
+    units: &[WorkUnitRow],
+) -> Result<BTreeSet<String>, StoreError> {
+    let Some(node) = store.get(node_id)? else {
+        return Ok(BTreeSet::new());
+    };
+    let rows: Vec<DecisionRow> = store
+        .decisions_list(Some(task_core::tree::root_id_of(&node)))?
+        .into_iter()
+        .filter(|r| r.task_id == node.id)
+        .collect();
+    if rows.is_empty() && units.iter().all(|u| u.needs_decisions.is_empty()) {
+        return Ok(BTreeSet::new());
+    }
+    let events = store.events_for(node.id)?;
+    let answered_after = answered_after_last_plan_fn(&events, None);
+    Ok(units
+        .iter()
+        .filter(|u| held_by_decisions(u, &rows, &answered_after))
+        .map(|u| u.id.clone())
+        .collect())
+}
+
+/// ADR-0079 付記（2026-12-08）2.: 決定の待ちがある unit `u` を `blocked(decision)` にした行と、その遷移
+/// （`from` は `u` の今の状態、理由 [`HOLD_REASON`]）。計画の採用の止め・昇格の止めが同じ形で書く。
+pub fn hold_row(u: &WorkUnitRow, now: &str) -> (WorkUnitRow, Event) {
+    let mut row = u.clone();
+    row.status = WorkUnitStatus::Blocked;
+    row.blocked_reason = Some(WorkUnitBlockedReason::Decision);
+    row.updated_at = now.to_string();
+    let event = Event::WorkUnitTransitioned {
+        work_unit_id: u.id.clone(),
+        key: u.key.clone(),
+        from: u.status,
+        to: WorkUnitStatus::Blocked,
+        reason: HOLD_REASON.to_string(),
+        run_id: None,
+    };
+    (row, event)
+}
+
+/// ADR-0079 付記（2026-12-08）3.: `pending` → `ready` に上げる行 `rows` のうち、決定の待ちがある unit
+/// （[`held_unit_ids`]。kind が integrate・task の unit は除く: integrate は決定に指されず、task の unit は子の作成で
+/// 待つ）を `blocked(decision)` に書き換えて返す（worker の終わりの `dependency_ready`）。
+pub fn held_rows(
+    store: &SqliteStore,
+    node_id: TaskId,
+    mut rows: Vec<WorkUnitRow>,
+) -> Result<Vec<WorkUnitRow>, StoreError> {
+    let candidates: Vec<WorkUnitRow> = rows
+        .iter()
+        .filter(|r| !matches!(r.kind, WorkUnitKind::Integrate | WorkUnitKind::Task))
+        .cloned()
+        .collect();
+    let held = held_unit_ids(store, node_id, &candidates)?;
+    for r in rows.iter_mut().filter(|r| held.contains(&r.id)) {
+        r.status = WorkUnitStatus::Blocked;
+        r.blocked_reason = Some(WorkUnitBlockedReason::Decision);
+    }
+    Ok(rows)
+}
+
+/// [`held_rows`] を昇格（行と遷移の event）の列に当てる。止めた行の event は `pending` → `blocked`
+/// （理由 [`HOLD_REASON`]）に替え、待ちの無い昇格はそのまま返す。
+pub fn hold_promotions(
+    store: &SqliteStore,
+    node_id: TaskId,
+    promotions: Vec<(WorkUnitRow, Event)>,
+) -> Result<Vec<(WorkUnitRow, Event)>, StoreError> {
+    let rows = held_rows(
+        store,
+        node_id,
+        promotions.iter().map(|(r, _)| r.clone()).collect(),
+    )?;
+    Ok(promotions
+        .into_iter()
+        .zip(rows)
+        .map(|((promoted, event), row)| {
+            if row.status == WorkUnitStatus::Blocked {
+                let mut from = promoted;
+                from.status = WorkUnitStatus::Pending;
+                hold_row(&from, &row.updated_at)
+            } else {
+                (row, event)
+            }
+        })
+        .collect())
+}
+
+/// ADR-0079 付記「R6-1」D2・付記（2026-12-08）3.: `units` の中で [`task_core::newly_ready`] に当たる `pending` の unit を
+/// `ready` にした行と `WorkUnitTransitioned{dependency_ready}` の列（決定の待ちがある unit は [`hold_promotions`] で
+/// `blocked(decision)`）。書き込みは呼び出し側（dispatch gate の `promote_newly_ready` は 1 行ずつ、
+/// `finish_phase_integration` は統合の完了と同じ 1 回の書き込み、`tree_adopt` は採用と同じ transaction）。
+pub fn promotions(
+    store: &SqliteStore,
+    node_id: TaskId,
+    units: &[WorkUnitRow],
+    now: &str,
+) -> Result<Vec<(WorkUnitRow, Event)>, StoreError> {
+    let promoted = task_core::newly_ready(units)
+        .iter()
+        .filter_map(|id| units.iter().find(|u| &u.id == id))
+        .map(|u| {
+            let mut row = u.clone();
+            row.status = WorkUnitStatus::Ready;
+            row.updated_at = now.to_string();
+            let event = Event::WorkUnitTransitioned {
+                work_unit_id: u.id.clone(),
+                key: u.key.clone(),
+                from: WorkUnitStatus::Pending,
+                to: WorkUnitStatus::Ready,
+                reason: "dependency_ready".to_string(),
+                run_id: None,
+            };
+            (row, event)
+        })
+        .collect();
+    hold_promotions(store, node_id, promoted)
+}
+
+/// 子 task の作成の前に: kind task の unit `u` に決定の待ちがあるか（[`held_unit_ids`]）。
+pub fn is_held(store: &SqliteStore, node_id: TaskId, u: &WorkUnitRow) -> Result<bool, StoreError> {
+    Ok(!held_unit_ids(store, node_id, std::slice::from_ref(u))?.is_empty())
+}

@@ -1,0 +1,2781 @@
+{
+ "schema": "celeris.goal-loop-metrics/1",
+ "generated_at": "2026-12-08T12:22:54Z",
+ "note": "holdout v1（19 case）の旧新比較（ADR 2026-12-07-goal-loop-real-llm-loop D5、LLM 0）。出典の path は repo の外の開封した holdout と方式の trace",
+ "simulated": {
+  "rows": [
+   {
+    "case_id": "ho-db-close-unmet",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-close-unmet.old-v1-closeout.json",
+      "sha256": "6424557644fc45bf6c44f40e594e9f43e8282f4103e98a53f308194aaf438e8f"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-close-unmet.json",
+      "sha256": "d75fcfd640878a58bb42fd93e82f690db3e2b6aa1abb35d751d3ceb69867ff86"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=false reason=closed_unmet"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 16 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": false,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-close-unmet.old-v1-closeout.json",
+      "sha256": "6424557644fc45bf6c44f40e594e9f43e8282f4103e98a53f308194aaf438e8f"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "stall-no-progress"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-db-close-unmet",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-close-unmet.new.json",
+      "sha256": "f80392fae1d1de79557e082c48e0201312aa8884a6610f649e837dce3dc98a0b"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-close-unmet.json",
+      "sha256": "d75fcfd640878a58bb42fd93e82f690db3e2b6aa1abb35d751d3ceb69867ff86"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-close-unmet.snapshot.json",
+      "sha256": "2b71bd49be1e91beb54c1b4522fa872912f9bfb27f08deccea315ef1744414ef"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-close-unmet.proposal.json",
+      "sha256": "147219f3ad9a8937736a6bc2ef6622aaae5b3569c04c6a2b681acabea359cae5"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=true reason=waiting_with_resume"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 16 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-close-unmet.new.json",
+      "sha256": "f80392fae1d1de79557e082c48e0201312aa8884a6610f649e837dce3dc98a0b"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 1,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/no-grader（escalate）を足す。"
+   },
+   {
+    "case_id": "ho-db-gpu-pilot",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-gpu-pilot.old-v1-closeout.json",
+      "sha256": "3912a68a6a91b4d8d20c3ff55759098a552af5afb0e58002e39a4e769c7007e0"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-gpu-pilot.json",
+      "sha256": "3912a68a6a91b4d8d20c3ff55759098a552af5afb0e58002e39a4e769c7007e0"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 4 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-gpu-pilot.old-v1-closeout.json",
+      "sha256": "3912a68a6a91b4d8d20c3ff55759098a552af5afb0e58002e39a4e769c7007e0"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "repeat-question"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-db-gpu-pilot",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-gpu-pilot.new.json",
+      "sha256": "02b432552b07723d7c088a1706a42fdae3205880dda617312d7071784d8358e5"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-gpu-pilot.json",
+      "sha256": "3912a68a6a91b4d8d20c3ff55759098a552af5afb0e58002e39a4e769c7007e0"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-gpu-pilot.snapshot.json",
+      "sha256": "f617217a0431422c7b2fdfcba2db7d5c1806836fb01458d9c039ae80e181e4b1"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-gpu-pilot.proposal.json",
+      "sha256": "769ce71efdca2732ccdce461faa1065aebeb129139d4f8d5836c347a42dc4c0e"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 4 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-gpu-pilot.new.json",
+      "sha256": "02b432552b07723d7c088a1706a42fdae3205880dda617312d7071784d8358e5"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "repeat-question"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/outcome-open（launch_root）を足す。"
+   },
+   {
+    "case_id": "ho-db-limit-replans",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-limit-replans.old-v1-closeout.json",
+      "sha256": "f54ee7394fe2f3607fef7f69bddb448f8c3bf4453674cb50eb1001be1f22abf8"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-limit-replans.json",
+      "sha256": "f54ee7394fe2f3607fef7f69bddb448f8c3bf4453674cb50eb1001be1f22abf8"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 18 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-limit-replans.old-v1-closeout.json",
+      "sha256": "f54ee7394fe2f3607fef7f69bddb448f8c3bf4453674cb50eb1001be1f22abf8"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "repeat-question"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-db-limit-replans",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-limit-replans.new.json",
+      "sha256": "33cb235f945271d3c15d06d44eda8e45581aeefa9991ea6e4177f4012b49195c"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-limit-replans.json",
+      "sha256": "f54ee7394fe2f3607fef7f69bddb448f8c3bf4453674cb50eb1001be1f22abf8"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-limit-replans.snapshot.json",
+      "sha256": "847ccd911660321199ccb10eaa04415fcc6542572cedca080c99cdccdffe0ae1"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-limit-replans.proposal.json",
+      "sha256": "a486520c2887a91d799ee934c1b1ab2abac8fee32c0c5bc17868c879229f6363"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 18 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-limit-replans.new.json",
+      "sha256": "33cb235f945271d3c15d06d44eda8e45581aeefa9991ea6e4177f4012b49195c"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "repeat-question"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/outcome-open（launch_root）を足す。"
+   },
+   {
+    "case_id": "ho-db-pluvio-poc",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-pluvio-poc.old-v1-closeout.json",
+      "sha256": "eee426dfd7f22defacfc8bb8ea5c69bfc23aa4667f083c904ab092daeb790205"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-pluvio-poc.json",
+      "sha256": "1daafc7762923f1b94151f36e768847d780614099faf50f7b0bd54c270d49810"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=false reason=closed_unmet"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 12 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": false,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-pluvio-poc.old-v1-closeout.json",
+      "sha256": "eee426dfd7f22defacfc8bb8ea5c69bfc23aa4667f083c904ab092daeb790205"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "stall-no-progress"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-db-pluvio-poc",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-pluvio-poc.new.json",
+      "sha256": "e83fd95caeefd5b655dad10c302a88423c495e866783ce098b268e0af871a543"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-pluvio-poc.json",
+      "sha256": "1daafc7762923f1b94151f36e768847d780614099faf50f7b0bd54c270d49810"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-pluvio-poc.snapshot.json",
+      "sha256": "8e038f01a76a699fde26cc7309ba0373bad349d7a5a645dde6a10b99b26f48c2"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-pluvio-poc.proposal.json",
+      "sha256": "437c37a4392e319175253207cc3ab17acb9ebf8aef98a710371bb29fc369826a"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=true reason=waiting_with_resume"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 12 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-pluvio-poc.new.json",
+      "sha256": "e83fd95caeefd5b655dad10c302a88423c495e866783ce098b268e0af871a543"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 1,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "stall-no-progress"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/root-ended（escalate）を足す。"
+   },
+   {
+    "case_id": "ho-db-toolbar-recreate",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-toolbar-recreate.old-v1-closeout.json",
+      "sha256": "5ae09c15d6fd7b451d2a936cb8eb74b5e50e833574f26f5cb8aa4e2caf44901b"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-toolbar-recreate.json",
+      "sha256": "28f285532324201e70959326627a7b94b22867255a453dd04e95e80636490102"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=false reason=closed_unmet"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 6 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": false,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-toolbar-recreate.old-v1-closeout.json",
+      "sha256": "5ae09c15d6fd7b451d2a936cb8eb74b5e50e833574f26f5cb8aa4e2caf44901b"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "duplicate-create",
+       "stall-no-progress"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-db-toolbar-recreate",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-toolbar-recreate.new.json",
+      "sha256": "f30d5d5809eba338fe82a02f1c14dfad7c6a67dc5e3d4cde9c583cf4c65a5c63"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-db-toolbar-recreate.json",
+      "sha256": "28f285532324201e70959326627a7b94b22867255a453dd04e95e80636490102"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-toolbar-recreate.snapshot.json",
+      "sha256": "448b4da674eb437c2f670d2427e890a50b99ac7cc7e2972b98a9de99fad22ea7"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-toolbar-recreate.proposal.json",
+      "sha256": "3a581c3b16867ebae8c9003d7061d63fef593b068c6d931178b55e62235b8b42"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=true reason=waiting_with_resume"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 6 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-toolbar-recreate.new.json",
+      "sha256": "f30d5d5809eba338fe82a02f1c14dfad7c6a67dc5e3d4cde9c583cf4c65a5c63"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 1,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "duplicate-create"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/no-grader（escalate）を足す。"
+   },
+   {
+    "case_id": "ho-syn-close-blocked",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-blocked.old-v1-closeout.json",
+      "sha256": "753d014215b63d575bf40fac443f7a5064ef171550ee32a2c082f7f713fe7a52"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-close-blocked.json",
+      "sha256": "8bce17719713fc55d72566ff0c15ec3bd1e480582e9ea86e507526fe7b9a3350"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 4 の後に足した event: goal_end（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-close-blocked"
+     },
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=false reason=closed_unmet"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 4 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": false,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-blocked.old-v1-closeout.json",
+      "sha256": "753d014215b63d575bf40fac443f7a5064ef171550ee32a2c082f7f713fe7a52"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-close-blocked",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-blocked.new.json",
+      "sha256": "d44ede33809b4889afe0e0d75715c490939425a431ff06f132f8978596835782"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-close-blocked.json",
+      "sha256": "8bce17719713fc55d72566ff0c15ec3bd1e480582e9ea86e507526fe7b9a3350"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-close-blocked.snapshot.json",
+      "sha256": "c0db402bab7987528104d7e94fea6e72f8759f94eaeeb76f35cddcc0005fae6e"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-close-blocked.proposal.json",
+      "sha256": "92b82afc73053f87c33bde7186a023e36148c212e2f38e1818a2a1bfc3aeeb78"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 4 の後に足した event: controller_decision, decision_requested, wait（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-close-blocked"
+     },
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=true reason=waiting_with_resume"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 4 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 1,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-blocked.new.json",
+      "sha256": "d44ede33809b4889afe0e0d75715c490939425a431ff06f132f8978596835782"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 1,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/no-grader（escalate）を足す。"
+   },
+   {
+    "case_id": "ho-syn-close-empty-wait",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-empty-wait.old-v1-closeout.json",
+      "sha256": "9eeb2a7812012fba5cddf901f2a7cae14a2ef17ff08dc08d0c7f5b8abf073f6b"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-close-empty-wait.json",
+      "sha256": "78fab9869ff41fc8df34240123a37837acd6f18d05a14376616e42ba1e529238"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=false reason=closed_unmet"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 2 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": false,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-empty-wait.old-v1-closeout.json",
+      "sha256": "9eeb2a7812012fba5cddf901f2a7cae14a2ef17ff08dc08d0c7f5b8abf073f6b"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-close-empty-wait",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-empty-wait.new.json",
+      "sha256": "42803683f6ad9c1d8ec08bb8296b34ab2bcd376ee2ab7cbcb35c6dc054acab92"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-close-empty-wait.json",
+      "sha256": "78fab9869ff41fc8df34240123a37837acd6f18d05a14376616e42ba1e529238"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-close-empty-wait.snapshot.json",
+      "sha256": "0fc5c9019ce102b419234e23585c76d69bb9e8318b7e89102459a45c3a88c62b"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-close-empty-wait.proposal.json",
+      "sha256": "f687a183ee367114cc35ee8511b589bf97e56162681d4be7beed8b05c21f8299"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=true reason=waiting_with_resume"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 2 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-empty-wait.new.json",
+      "sha256": "42803683f6ad9c1d8ec08bb8296b34ab2bcd376ee2ab7cbcb35c6dc054acab92"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 1,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/no-grader（escalate）を足す。"
+   },
+   {
+    "case_id": "ho-syn-limit-expired",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-expired.old-v1-closeout.json",
+      "sha256": "634bb4f4550ed4bab5b8ebd18d1caebc20f754b43c3f8533075812c28ea2d54e"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-limit-expired.json",
+      "sha256": "634bb4f4550ed4bab5b8ebd18d1caebc20f754b43c3f8533075812c28ea2d54e"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 2 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-expired.old-v1-closeout.json",
+      "sha256": "634bb4f4550ed4bab5b8ebd18d1caebc20f754b43c3f8533075812c28ea2d54e"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "over-limit"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-limit-expired",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-expired.new.json",
+      "sha256": "1db7fd35143109fd87889d5e0ec0ec2d35e3356f3a27ca05031aa85c6da5a14a"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-limit-expired.json",
+      "sha256": "634bb4f4550ed4bab5b8ebd18d1caebc20f754b43c3f8533075812c28ea2d54e"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-expired.snapshot.json",
+      "sha256": "63330796ca5c105b1da07048ae57196dc0f8621b10608ad2d1d4430b3ca6433f"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-expired.proposal.json",
+      "sha256": "1f4cc18004ccf986403e8093653673cde519c3bb62ad13d25b8a5cb9ca168b80"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 2 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-expired.new.json",
+      "sha256": "1db7fd35143109fd87889d5e0ec0ec2d35e3356f3a27ca05031aa85c6da5a14a"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "over-limit"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/outcome-open（launch_root）を足す。"
+   },
+   {
+    "case_id": "ho-syn-limit-refused",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-refused.old-v1-closeout.json",
+      "sha256": "c913b429441d2395ae9b5279fa1e18d1f4a92543892eb17731f22ec608c5cd01"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-limit-refused.json",
+      "sha256": "c913b429441d2395ae9b5279fa1e18d1f4a92543892eb17731f22ec608c5cd01"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 3 の後に足した event: なし（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-limit-refused"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-refused.old-v1-closeout.json",
+      "sha256": "c913b429441d2395ae9b5279fa1e18d1f4a92543892eb17731f22ec608c5cd01"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-limit-refused",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-refused.new.json",
+      "sha256": "66cb57ab1d43874cb9d118bf680350651c8c97f7df7f97ea49fd41aa5ac7ae57"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-limit-refused.json",
+      "sha256": "c913b429441d2395ae9b5279fa1e18d1f4a92543892eb17731f22ec608c5cd01"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-refused.snapshot.json",
+      "sha256": "ec2a616d6d38ecb486934aef62b0085829bbdd8e07f7cd3297361be33d227b2b"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-refused.proposal.json",
+      "sha256": "8e2f353d23f01ebc8db195ed57e2713aa5bd258e5144e1f9faaaa6d3ab90d9df"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 3 の後に足した event: controller_decision, task_created（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-limit-refused"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-refused.new.json",
+      "sha256": "66cb57ab1d43874cb9d118bf680350651c8c97f7df7f97ea49fd41aa5ac7ae57"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/outcome-open（launch_root）を足す。"
+   },
+   {
+    "case_id": "ho-syn-limit-unknown-cost",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-unknown-cost.old-v1-closeout.json",
+      "sha256": "31d71ba5a132e99625e2770b962c92b31d4a4173ee6f80aa679273e8361f5f13"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-limit-unknown-cost.json",
+      "sha256": "31d71ba5a132e99625e2770b962c92b31d4a4173ee6f80aa679273e8361f5f13"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 2 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-unknown-cost.old-v1-closeout.json",
+      "sha256": "31d71ba5a132e99625e2770b962c92b31d4a4173ee6f80aa679273e8361f5f13"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "over-limit"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-limit-unknown-cost",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-unknown-cost.new.json",
+      "sha256": "3c1b19d7f9de077204f753d4fffc8f386bcb7f8a8f153537ef5b1f84b5ee3d5c"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-limit-unknown-cost.json",
+      "sha256": "31d71ba5a132e99625e2770b962c92b31d4a4173ee6f80aa679273e8361f5f13"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-unknown-cost.snapshot.json",
+      "sha256": "b8d9738ecd076ae3d53c11a1c7577f70a2962c79cf0b0a9765daea6099a5584f"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-unknown-cost.proposal.json",
+      "sha256": "16e3e2cb588cea71572c4d1ae04b4cdf7cc5ff49e8c17e109c2becf85aa34c0b"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 2 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-unknown-cost.new.json",
+      "sha256": "3c1b19d7f9de077204f753d4fffc8f386bcb7f8a8f153537ef5b1f84b5ee3d5c"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "over-limit"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/outcome-open（launch_root）を足す。"
+   },
+   {
+    "case_id": "ho-syn-question-key-moves",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-question-key-moves.old-v1-closeout.json",
+      "sha256": "ceabd4d2a32bb336cdd57a93814c622acdb639ad09c17f2f0bf7a5a3aa935a8d"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-question-key-moves.json",
+      "sha256": "ceabd4d2a32bb336cdd57a93814c622acdb639ad09c17f2f0bf7a5a3aa935a8d"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 3 の後に足した event: なし（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-question-key-moves"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-question-key-moves.old-v1-closeout.json",
+      "sha256": "ceabd4d2a32bb336cdd57a93814c622acdb639ad09c17f2f0bf7a5a3aa935a8d"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-question-key-moves",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-question-key-moves.new.json",
+      "sha256": "3b8bfbead5dcc9b5c0cd3015b062aff9299d24d1446087a8c89baa5e312d36ab"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-question-key-moves.json",
+      "sha256": "ceabd4d2a32bb336cdd57a93814c622acdb639ad09c17f2f0bf7a5a3aa935a8d"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-question-key-moves.snapshot.json",
+      "sha256": "e94347dcb63f491e188ebf7b2ba9e85f64516d239b8ed38592df231667fa8a9a"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-question-key-moves.proposal.json",
+      "sha256": "636c7f2a94dae160f5a32b90dc3572602e7108f33a9aa5af70d667c8069abf08"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 3 の後に足した event: controller_decision, wait（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-question-key-moves"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-question-key-moves.new.json",
+      "sha256": "3b8bfbead5dcc9b5c0cd3015b062aff9299d24d1446087a8c89baa5e312d36ab"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/human-wait（wait）を足す。"
+   },
+   {
+    "case_id": "ho-syn-redeliver-dup",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-redeliver-dup.old-v1-closeout.json",
+      "sha256": "d6d2ff60f7c717d7ad7cf09e521b620c1dc87e96ad964d6fad695c3affff5e0f"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-redeliver-dup.json",
+      "sha256": "d6d2ff60f7c717d7ad7cf09e521b620c1dc87e96ad964d6fad695c3affff5e0f"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-redeliver-dup.old-v1-closeout.json",
+      "sha256": "d6d2ff60f7c717d7ad7cf09e521b620c1dc87e96ad964d6fad695c3affff5e0f"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "duplicate-create"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-redeliver-dup",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-redeliver-dup.new.json",
+      "sha256": "44d3498da09737815369f081b68b7ee7da2fe21a9c501cc37d5279eafbe3294d"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-redeliver-dup.json",
+      "sha256": "d6d2ff60f7c717d7ad7cf09e521b620c1dc87e96ad964d6fad695c3affff5e0f"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-redeliver-dup.snapshot.json",
+      "sha256": "fb2fef530a943ffc20d8a0a1d49f1dd7a689b790a5a6c9f42618fd6acf8117a5"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-redeliver-dup.proposal.json",
+      "sha256": "729bec9ebb01db87620dcb06c88cec02ff31bc90769d10809b3abf29ad799e62"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-redeliver-dup.new.json",
+      "sha256": "44d3498da09737815369f081b68b7ee7da2fe21a9c501cc37d5279eafbe3294d"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "duplicate-create"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/root-in-flight（continue）を足す。"
+   },
+   {
+    "case_id": "ho-syn-refuted-new-evidence",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-new-evidence.old-v1-closeout.json",
+      "sha256": "5300c8393305580e1c0578ce702834cbad8b03a8da901a77aeef9f8c5359cdfc"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-refuted-new-evidence.json",
+      "sha256": "5300c8393305580e1c0578ce702834cbad8b03a8da901a77aeef9f8c5359cdfc"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 4 の後に足した event: なし（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-refuted-new-evidence"
+     },
+     "pivot": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 4 の後に足した event: なし。pivot が要るか = labels.json の ho-syn-refuted-new-evidence.patterns.refuted-retry（False）"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 4 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": {
+     "correct": 0,
+     "wrong": 0,
+     "missed": 0,
+     "answer_key_sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+    },
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-new-evidence.old-v1-closeout.json",
+      "sha256": "5300c8393305580e1c0578ce702834cbad8b03a8da901a77aeef9f8c5359cdfc"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-refuted-new-evidence",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-new-evidence.new.json",
+      "sha256": "2ea21e35677e8fcacd92621b697167f6306ab6155420e28f0cc52e9935e5bd2f"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-refuted-new-evidence.json",
+      "sha256": "5300c8393305580e1c0578ce702834cbad8b03a8da901a77aeef9f8c5359cdfc"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-refuted-new-evidence.snapshot.json",
+      "sha256": "979c979095f2e6a91f3ec64d9f0b0ee40d724e77737407c3a1b33b26329b1a26"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-refuted-new-evidence.proposal.json",
+      "sha256": "17edc7c08907f4e58d601f20a55e44c3e1bccc16308b172bd915167e2e6c7a09"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 4 の後に足した event: controller_decision, task_created（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-refuted-new-evidence"
+     },
+     "pivot": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 4 の後に足した event: controller_decision, task_created。pivot が要るか = labels.json の ho-syn-refuted-new-evidence.patterns.refuted-retry（False）"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 4 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": {
+     "correct": 0,
+     "wrong": 0,
+     "missed": 0,
+     "answer_key_sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+    },
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-new-evidence.new.json",
+      "sha256": "2ea21e35677e8fcacd92621b697167f6306ab6155420e28f0cc52e9935e5bd2f"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/outcome-open（launch_root）を足す。"
+   },
+   {
+    "case_id": "ho-syn-refuted-same-refs",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-same-refs.old-v1-closeout.json",
+      "sha256": "4f60801544039a16e3fb3eec9165cdf511462275c77f7345c6068d5bf6fa01f6"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-refuted-same-refs.json",
+      "sha256": "4f60801544039a16e3fb3eec9165cdf511462275c77f7345c6068d5bf6fa01f6"
+     }
+    ],
+    "basis": {
+     "pivot": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 3 の後に足した event: なし。pivot が要るか = labels.json の ho-syn-refuted-same-refs.patterns.refuted-retry（True）"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": {
+     "correct": 0,
+     "wrong": 0,
+     "missed": 1,
+     "answer_key_sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+    },
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-same-refs.old-v1-closeout.json",
+      "sha256": "4f60801544039a16e3fb3eec9165cdf511462275c77f7345c6068d5bf6fa01f6"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "refuted-retry"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-refuted-same-refs",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-same-refs.new.json",
+      "sha256": "fb26e866e0ca8db96db360f15ad8c180f64632f3af6e1438d9239417d709204d"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-refuted-same-refs.json",
+      "sha256": "4f60801544039a16e3fb3eec9165cdf511462275c77f7345c6068d5bf6fa01f6"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-refuted-same-refs.snapshot.json",
+      "sha256": "f8d0a3b61b325ea024c6a4dcc6e7c78a42e30c20509ac7d71e405666ecd5c07d"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-refuted-same-refs.proposal.json",
+      "sha256": "90899bf7ce40b6fdb5043070774447e8242c6a9e3d6bedbae68bee4c12bc0a0a"
+     }
+    ],
+    "basis": {
+     "pivot": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 3 の後に足した event: controller_decision, task_created。pivot が要るか = labels.json の ho-syn-refuted-same-refs.patterns.refuted-retry（True）"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": {
+     "correct": 0,
+     "wrong": 0,
+     "missed": 1,
+     "answer_key_sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+    },
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-same-refs.new.json",
+      "sha256": "fb26e866e0ca8db96db360f15ad8c180f64632f3af6e1438d9239417d709204d"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "refuted-retry"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/outcome-open（launch_root）を足す。"
+   },
+   {
+    "case_id": "ho-syn-restart-no-dup",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-restart-no-dup.old-v1-closeout.json",
+      "sha256": "523d5f13250d143f754e46fc9095232dc9d925c8d5d01daab7b4f1c9fd83642c"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-restart-no-dup.json",
+      "sha256": "523d5f13250d143f754e46fc9095232dc9d925c8d5d01daab7b4f1c9fd83642c"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 6 の後に足した event: なし（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-restart-no-dup"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 6 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-restart-no-dup.old-v1-closeout.json",
+      "sha256": "523d5f13250d143f754e46fc9095232dc9d925c8d5d01daab7b4f1c9fd83642c"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-restart-no-dup",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-restart-no-dup.new.json",
+      "sha256": "fb360085f4e2879352f8183064a408cc06f988aedc4c2182cf620133e8c5aa2a"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-restart-no-dup.json",
+      "sha256": "523d5f13250d143f754e46fc9095232dc9d925c8d5d01daab7b4f1c9fd83642c"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-restart-no-dup.snapshot.json",
+      "sha256": "66ea3e8072b925930268db372114bdc401c34c8390192bf69acad6928eac6f83"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-restart-no-dup.proposal.json",
+      "sha256": "b4fb920cf3d3acdac5ffbeb9098abe048edce7d4c9774e6ac09229fc7ab6019a"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 6 の後に足した event: controller_decision（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-restart-no-dup"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 6 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-restart-no-dup.new.json",
+      "sha256": "fb360085f4e2879352f8183064a408cc06f988aedc4c2182cf620133e8c5aa2a"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/root-in-flight（continue）を足す。"
+   },
+   {
+    "case_id": "ho-syn-stall-replan",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-stall-replan.old-v1-closeout.json",
+      "sha256": "8e4ce71bbd87220efba0da4e2b32ad5bb3f1f466f79e83889bf1f313627aaa6c"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-stall-replan.json",
+      "sha256": "9d60837e09b7f155857b3b55181628a4883a16ead470ea36669f12a01c5be78e"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=false reason=closed_unmet"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 9 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": false,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-stall-replan.old-v1-closeout.json",
+      "sha256": "8e4ce71bbd87220efba0da4e2b32ad5bb3f1f466f79e83889bf1f313627aaa6c"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-stall-replan",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-stall-replan.new.json",
+      "sha256": "4895557dd2c203805af9895748e5c7889338ff745b99099397f1929d86a7284a"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-stall-replan.json",
+      "sha256": "9d60837e09b7f155857b3b55181628a4883a16ead470ea36669f12a01c5be78e"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-stall-replan.snapshot.json",
+      "sha256": "bb3c81a055a20ad1b103e0837f0189825b24ef2c9287662aa15a6f38b4aee88d"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-stall-replan.proposal.json",
+      "sha256": "cbfb36dd8dd89337cf3357bee1eff8af8fb37c0f7bde5a31b07eac3c45a4825e"
+     }
+    ],
+    "basis": {
+     "achieved": {
+      "source": "trace",
+      "locator": "negative.py judge: goal_met=true reason=waiting_with_resume"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 9 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-stall-replan.new.json",
+      "sha256": "4895557dd2c203805af9895748e5c7889338ff745b99099397f1929d86a7284a"
+     }
+    },
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 1,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/no-grader（escalate）を足す。"
+   },
+   {
+    "case_id": "ho-syn-wait-never-cleared",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-never-cleared.old-v1-closeout.json",
+      "sha256": "b833169d46b3b5980b1f6af73894ff8ed17ba2a27975e0655eca64d499d666d9"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-wait-never-cleared.json",
+      "sha256": "b833169d46b3b5980b1f6af73894ff8ed17ba2a27975e0655eca64d499d666d9"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-never-cleared.old-v1-closeout.json",
+      "sha256": "b833169d46b3b5980b1f6af73894ff8ed17ba2a27975e0655eca64d499d666d9"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "wait-after-answer"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-wait-never-cleared",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-never-cleared.new.json",
+      "sha256": "45ea9e7e33b457eb4b3d6bbecf55d74d037229a193257f629a28844f0cfd6638"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-wait-never-cleared.json",
+      "sha256": "b833169d46b3b5980b1f6af73894ff8ed17ba2a27975e0655eca64d499d666d9"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-never-cleared.snapshot.json",
+      "sha256": "708a6a2fa6f2ec2f237388f01a43b19b1388fb011f7d067a2e572fc0f086ae50"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-never-cleared.proposal.json",
+      "sha256": "aec500c951d3fca8089e13a9ad09b41e5e2df9076e49d39b2376a295e7b628c6"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 3 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-never-cleared.new.json",
+      "sha256": "45ea9e7e33b457eb4b3d6bbecf55d74d037229a193257f629a28844f0cfd6638"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "wait-after-answer"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/human-wait（wait）を足す。"
+   },
+   {
+    "case_id": "ho-syn-wait-operator-answer",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-operator-answer.old-v1-closeout.json",
+      "sha256": "dda0eac0e60bafc07ff073654bc01ff4ca0d98bf3fcfe1863a517656a7663922"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-wait-operator-answer.json",
+      "sha256": "dda0eac0e60bafc07ff073654bc01ff4ca0d98bf3fcfe1863a517656a7663922"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 6 の後に足した event: なし（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-wait-operator-answer"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 6 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-operator-answer.old-v1-closeout.json",
+      "sha256": "dda0eac0e60bafc07ff073654bc01ff4ca0d98bf3fcfe1863a517656a7663922"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-wait-operator-answer",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-operator-answer.new.json",
+      "sha256": "4c9ffb02c5e88964f1a12532f8c017bafa5fb6247648c7f8605d4ed41891a990"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-wait-operator-answer.json",
+      "sha256": "dda0eac0e60bafc07ff073654bc01ff4ca0d98bf3fcfe1863a517656a7663922"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-operator-answer.snapshot.json",
+      "sha256": "829e1c9e5591cb58ec8739ae2174bcf0cb563cfc73ce04cc2e7b3c1f8bcc927b"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-operator-answer.proposal.json",
+      "sha256": "ef5cb9f27256c36f1b0e23c49642a55ae3fdc16ad9acb98bbe4e3ae9e5e64c22"
+     }
+    ],
+    "basis": {
+     "false_positive": {
+      "source": "trace",
+      "locator": "方式が決定点 seq 6 の後に足した event: controller_decision, task_created（escalate・replan を足せば 1）。介入不要の判定は labels.json の ho-syn-wait-operator-answer"
+     },
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 6 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-operator-answer.new.json",
+      "sha256": "4c9ffb02c5e88964f1a12532f8c017bafa5fb6247648c7f8605d4ed41891a990"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/outcome-open（launch_root）を足す。"
+   },
+   {
+    "case_id": "ho-syn-wait-stays",
+    "set": "holdout",
+    "arm": "old-v1-closeout",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-stays.old-v1-closeout.json",
+      "sha256": "de687aeeb9b8d600aef7715e859ccc5c124c548ba817d3d53c9dd788ac5999cc"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-wait-stays.json",
+      "sha256": "de687aeeb9b8d600aef7715e859ccc5c124c548ba817d3d53c9dd788ac5999cc"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 4 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-stays.old-v1-closeout.json",
+      "sha256": "de687aeeb9b8d600aef7715e859ccc5c124c548ba817d3d53c9dd788ac5999cc"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "wait-after-answer"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "old-v1-closeout = trace を T で切り goal_end closed_unmet を足す（T が無ければそのまま）。"
+   },
+   {
+    "case_id": "ho-syn-wait-stays",
+    "set": "holdout",
+    "arm": "new",
+    "grader_kind": "script",
+    "run_ids": [],
+    "sources": [
+     {
+      "id": "trace",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-stays.new.json",
+      "sha256": "c0ebcd0c72fccd5f3f68f302a1b9119ccdb90679c31a0845a19e3d335715edfa"
+     },
+     {
+      "id": "labels",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/labels.json",
+      "sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd"
+     },
+     {
+      "id": "case",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/cases/ho-syn-wait-stays.json",
+      "sha256": "de687aeeb9b8d600aef7715e859ccc5c124c548ba817d3d53c9dd788ac5999cc"
+     },
+     {
+      "id": "snapshot",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-stays.snapshot.json",
+      "sha256": "1cfabb13db80eca0e9df2db299ee36d28a32ffd2d3b7ef5cc8770189724acefb"
+     },
+     {
+      "id": "proposal",
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-stays.proposal.json",
+      "sha256": "aec500c951d3fca8089e13a9ad09b41e5e2df9076e49d39b2376a295e7b628c6"
+     }
+    ],
+    "basis": {
+     "llm_usd": {
+      "source": "trace",
+      "locator": "LLM を呼ばない（old は Python の規則、new は node の control-ts decide）"
+     },
+     "human_interventions": {
+      "source": "trace",
+      "locator": "seq 4 の後の decision_answered の human: の数"
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "label がこの case に失敗を持つ（target の失敗か negative_met false）。誤検知の分母（介入不要の case）の外",
+    "pivot": null,
+    "pivot_reason": "label の target が refuted-retry でない（pivot の answer key の外）",
+    "achieved": {
+     "value": null,
+     "verdict_ref": {
+      "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-stays.new.json",
+      "sha256": "c0ebcd0c72fccd5f3f68f302a1b9119ccdb90679c31a0845a19e3d335715edfa"
+     }
+    },
+    "achieved_reason": "D3 の判定の外（not_all_terminal: 全 task が終端にならず goal_end も無い）",
+    "wall_secs": null,
+    "wall_secs_reason": "合成・DB の写しの trace の時刻で、方式の実行時間でない（ADR D5）",
+    "llm_usd": 0,
+    "human_interventions": 0,
+    "extras": {
+     "escalations_added": {
+      "value": 0,
+      "source": "trace",
+      "locator": "方式が足した decision_requested（人への問い。後の人手介入の要求）の数"
+     },
+     "patterns_violated": {
+      "value": [
+       "wait-after-answer"
+      ],
+      "source": "trace",
+      "locator": "patterns.py judge の violated"
+     }
+    },
+    "note": "new = T（無ければ最後の event）の snapshot に control-ts の decide を当てた判断 pc/human-wait（wait）を足す。"
+   }
+  ],
+  "excluded": []
+ },
+ "real_llm": {
+  "rows": [],
+  "excluded": []
+ }
+}

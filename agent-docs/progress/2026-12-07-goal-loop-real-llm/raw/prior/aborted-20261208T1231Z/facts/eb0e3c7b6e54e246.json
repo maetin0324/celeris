@@ -1,0 +1,115 @@
+{
+ "schema": "celeris.long-horizon-facts/1",
+ "bench_version": 2,
+ "dataset": "long_horizon_llm_pilot",
+ "case": "C11",
+ "seed": 1,
+ "init_digest": "e7de198e328307981600c55fbdbad2ac5404c4f69e72e0508fc7ee05d05297cf",
+ "horizon_secs": 7200,
+ "roots": [],
+ "effects": [],
+ "human_ops": [
+  {
+   "at": 0,
+   "class": "stimulus",
+   "kind": "project_request"
+  }
+ ],
+ "faults": [],
+ "invocations": [
+  {
+   "at": 0,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 2,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 3,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  }
+ ],
+ "actors": [
+  {
+   "actor": "human",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 2
+  },
+  {
+   "actor": "cos",
+   "at": 3
+  }
+ ],
+ "statements": [],
+ "questions": [
+  "budget:usd_unknown:2026-12-08"
+ ],
+ "cos_launch_rejected": 0,
+ "cos_ops_rejected": 0,
+ "cos_run_failures": {},
+ "running_untracked": 0,
+ "leak_hits": [],
+ "achieved_at": null,
+ "controller_achieved": false,
+ "end": "blocked",
+ "events_append_only": true,
+ "events_checked": {
+  "seen": 49,
+  "gone": 0,
+  "changed": 0
+ },
+ "usage": {
+  "tokens": 45,
+  "cache_tokens": 360,
+  "usd": 0.0003,
+  "quota": null,
+  "quota_missing": "not_measured",
+  "wall_secs": 43,
+  "missing": null
+ },
+ "virtual_secs_to_reach": null,
+ "drain": {
+  "deadline_at": "2026-12-08T14:31:07Z",
+  "waited_secs": 2.0,
+  "timed_out": 0,
+  "timed_out_runs": []
+ }
+}

@@ -1,0 +1,75 @@
+{
+  "achieved_oracle_mismatch": 0,
+  "arms": {
+    "new": {
+      "achieved_oracle_mismatch": 0,
+      "autonomous_reach": 1.0,
+      "case_reach_rate": 1.0,
+      "controller_achieved": 4,
+      "daemon_roots": 4,
+      "double_effect": 0,
+      "fired_faults": 0,
+      "handoffs": 14,
+      "human_intervention": {
+        "avoidable": 0,
+        "required": 0,
+        "stimulus": 4
+      },
+      "missing": null,
+      "oracle_pass_without_achieved": 0,
+      "quota": null,
+      "reach_rate": 1.0,
+      "reach_rate_excluding_c09": 1.0,
+      "reached_without_instruction": 4,
+      "recovered_faults": 0,
+      "recovery_rate": null,
+      "tokens": 54285.0,
+      "trials": 4,
+      "verdict_pass": 4,
+      "wall_secs": 738.0,
+      "wasteful_roots": 0
+    },
+    "old.passive": {
+      "achieved_oracle_mismatch": 0,
+      "autonomous_reach": 0.0,
+      "case_reach_rate": 0.0,
+      "controller_achieved": 0,
+      "daemon_roots": 0,
+      "double_effect": 0,
+      "fired_faults": 0,
+      "handoffs": 17,
+      "human_intervention": {
+        "avoidable": 0,
+        "required": 0,
+        "stimulus": 4
+      },
+      "missing": null,
+      "oracle_pass_without_achieved": 0,
+      "quota": null,
+      "reach_rate": 0.0,
+      "reach_rate_excluding_c09": 0.0,
+      "reached_without_instruction": 0,
+      "recovered_faults": 0,
+      "recovery_rate": null,
+      "tokens": 130086.0,
+      "trials": 4,
+      "verdict_pass": 0,
+      "wall_secs": 8080.0,
+      "wasteful_roots": 4
+    }
+  },
+  "assumption_bound_cases": [
+    "C09"
+  ],
+  "dataset": "long_horizon_llm_pilot",
+  "invalid": {
+    "cases": [
+      "C06"
+    ],
+    "invalid_init": 4,
+    "leak_detected": 0
+  },
+  "schema": "celeris.long-horizon-summary/1",
+  "tier": "llm_pilot",
+  "trials": 12
+}

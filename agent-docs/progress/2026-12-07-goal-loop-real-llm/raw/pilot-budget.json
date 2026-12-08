@@ -1,0 +1,267 @@
+{
+ "schema": "celeris.long-horizon-pilot-budget/1",
+ "harness": "config",
+ "usd_capped": true,
+ "approval": {
+  "path": "/local/celeris/data/scratch/goal-loop-real-llm/wt/agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json",
+  "approval_id": "item5-real-llm",
+  "max_usd": 60,
+  "max_wall_secs": 86400,
+  "expires_at": "2027-01-31T14:59:59Z"
+ },
+ "cases": [
+  "C11",
+  "C06",
+  "C10"
+ ],
+ "arms": [
+  "new",
+  "old.passive"
+ ],
+ "seeds": [
+  1,
+  2
+ ],
+ "max_wall_secs": null,
+ "total_wall_secs": 86400,
+ "start_cutoff_secs": 82800,
+ "case_budgets": {
+  "C11": {
+   "usd_per_trial": 6.0,
+   "wall_secs_per_trial": 7200
+  },
+  "C06": {
+   "usd_per_trial": 3.5,
+   "wall_secs_per_trial": 3600
+  },
+  "C10": {
+   "usd_per_trial": 3.5,
+   "wall_secs_per_trial": 3600
+  }
+ },
+ "plan": [
+  {
+   "case": "C11",
+   "arm": "new",
+   "seed": 1
+  },
+  {
+   "case": "C11",
+   "arm": "old.passive",
+   "seed": 1
+  },
+  {
+   "case": "C06",
+   "arm": "new",
+   "seed": 1
+  },
+  {
+   "case": "C06",
+   "arm": "old.passive",
+   "seed": 1
+  },
+  {
+   "case": "C10",
+   "arm": "new",
+   "seed": 1
+  },
+  {
+   "case": "C10",
+   "arm": "old.passive",
+   "seed": 1
+  },
+  {
+   "case": "C11",
+   "arm": "new",
+   "seed": 2
+  },
+  {
+   "case": "C11",
+   "arm": "old.passive",
+   "seed": 2
+  },
+  {
+   "case": "C06",
+   "arm": "new",
+   "seed": 2
+  },
+  {
+   "case": "C06",
+   "arm": "old.passive",
+   "seed": 2
+  },
+  {
+   "case": "C10",
+   "arm": "new",
+   "seed": 2
+  },
+  {
+   "case": "C10",
+   "arm": "old.passive",
+   "seed": 2
+  }
+ ],
+ "started_at": 1796738317.396012,
+ "trials": [
+  {
+   "case": "C11",
+   "arm": "new",
+   "seed": 1,
+   "state": "settled",
+   "max_usd_per_day": 6.0,
+   "max_wall_secs": 7200,
+   "started_at": 1796738317.396012,
+   "trial": "eb0e3c7b6e54e246",
+   "ended_at": 1796738467.2977872,
+   "usd": 0.68042,
+   "missing": null
+  },
+  {
+   "case": "C11",
+   "arm": "old.passive",
+   "seed": 1,
+   "state": "settled",
+   "max_usd_per_day": 6.0,
+   "max_wall_secs": 7200,
+   "started_at": 1796738467.2977872,
+   "trial": "a39e59dabc954363",
+   "ended_at": 1796738729.3089302,
+   "usd": 1.319248,
+   "missing": null
+  },
+  {
+   "case": "C06",
+   "arm": "new",
+   "seed": 1,
+   "state": "settled",
+   "max_usd_per_day": 3.5,
+   "max_wall_secs": 3600,
+   "started_at": 1796738729.3089302,
+   "trial": "49a77b52eb2fcefa",
+   "ended_at": 1796738914.2365863,
+   "usd": 1.323225,
+   "missing": null
+  },
+  {
+   "case": "C06",
+   "arm": "old.passive",
+   "seed": 1,
+   "state": "settled",
+   "max_usd_per_day": 3.5,
+   "max_wall_secs": 3600,
+   "started_at": 1796738914.2365863,
+   "trial": "cc4111c530f4442f",
+   "ended_at": 1796739082.1045518,
+   "usd": 1.058111,
+   "missing": null
+  },
+  {
+   "case": "C10",
+   "arm": "new",
+   "seed": 1,
+   "state": "settled",
+   "max_usd_per_day": 3.5,
+   "max_wall_secs": 3600,
+   "started_at": 1796739082.1045518,
+   "trial": "36e7060ceb81a692",
+   "ended_at": 1796739283.4018724,
+   "usd": 0.627525,
+   "missing": null
+  },
+  {
+   "case": "C10",
+   "arm": "old.passive",
+   "seed": 1,
+   "state": "settled",
+   "max_usd_per_day": 3.5,
+   "max_wall_secs": 3600,
+   "started_at": 1796739283.4018724,
+   "trial": "38d1df8219870f2c",
+   "ended_at": 1796742887.4565136,
+   "usd": 0.409113,
+   "missing": null
+  },
+  {
+   "case": "C11",
+   "arm": "new",
+   "seed": 2,
+   "state": "settled",
+   "max_usd_per_day": 6.0,
+   "max_wall_secs": 7200,
+   "started_at": 1796742887.4565136,
+   "trial": "6f27c5afa15bb7cc",
+   "ended_at": 1796743166.0178306,
+   "usd": 0.725534,
+   "missing": null
+  },
+  {
+   "case": "C11",
+   "arm": "old.passive",
+   "seed": 2,
+   "state": "settled",
+   "max_usd_per_day": 6.0,
+   "max_wall_secs": 7200,
+   "started_at": 1796743166.0178306,
+   "trial": "11933d1cf2743c72",
+   "ended_at": 1796743780.0489116,
+   "usd": 2.966012,
+   "missing": null
+  },
+  {
+   "case": "C06",
+   "arm": "new",
+   "seed": 2,
+   "state": "settled",
+   "max_usd_per_day": 3.5,
+   "max_wall_secs": 3600,
+   "started_at": 1796743780.0489116,
+   "trial": "be5685903df170d4",
+   "ended_at": 1796743979.0547678,
+   "usd": 1.541106,
+   "missing": null
+  },
+  {
+   "case": "C06",
+   "arm": "old.passive",
+   "seed": 2,
+   "state": "settled",
+   "max_usd_per_day": 3.5,
+   "max_wall_secs": 3600,
+   "started_at": 1796743979.0547678,
+   "trial": "3bd32245320da745",
+   "ended_at": 1796744162.1391118,
+   "usd": 1.101519,
+   "missing": null
+  },
+  {
+   "case": "C10",
+   "arm": "new",
+   "seed": 2,
+   "state": "settled",
+   "max_usd_per_day": 3.5,
+   "max_wall_secs": 3600,
+   "started_at": 1796744162.1391118,
+   "trial": "c23297c47913fde3",
+   "ended_at": 1796744275.4952633,
+   "usd": 0.539813,
+   "missing": null
+  },
+  {
+   "case": "C10",
+   "arm": "old.passive",
+   "seed": 2,
+   "state": "settled",
+   "max_usd_per_day": 3.5,
+   "max_wall_secs": 3600,
+   "started_at": 1796744275.4952633,
+   "trial": "0aed1176f8eccbb6",
+   "ended_at": 1796747879.4009778,
+   "usd": 0.388364,
+   "missing": null
+  }
+ ],
+ "usd_spent": 12.67999,
+ "stopped_by": null,
+ "stop_detail": null,
+ "ended_at": 1796747879.4009778
+}

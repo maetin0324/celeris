@@ -1,0 +1,1095 @@
+{
+ "schema": "celeris.goal-loop-real-llm-summary/1",
+ "result": "unmet",
+ "result_reason": "new の C11 の 2 試行は戦略 v1（selected raise-write-size）の反証も戦略の版の変更も記録されないまま、最初の root で o1 に到達した。D4 の受け入れ条件 1 の照合（refuted_strategies 1 件以上・pivots 1 件以上・achieved）のうち反証と pivot が 0 件",
+ "approval": {
+  "decision_key": "item5-real-llm",
+  "approval_id": "item5-real-llm",
+  "expires_at": "2027-01-31T14:59:59Z",
+  "max_usd": 60,
+  "max_wall_secs": 86400
+ },
+ "out_dir": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm",
+ "started_at": "2026-12-08T13:58:35Z",
+ "ended_at": "2026-12-08T16:38:01Z",
+ "usd_known": true,
+ "usd_total": 12.67999,
+ "usd_total_source": "raw/grade/pilot-gate.json totals.usd（= pilot-budget.json usd_spent = 12 試行の facts usage.usd の和）",
+ "usd_by_role": {
+  "worker": 2.996909,
+  "cos": 6.18954,
+  "critic": 0,
+  "reviewer": 3.493542
+ },
+ "usd_in_metrics_rows": 11.882513,
+ "usd_in_metrics_excluded": 0.797477,
+ "usd_missing": {
+  "count": 0,
+  "reasons": []
+ },
+ "usd_cumulative_known_vs_cap": {
+  "cap_usd": 60,
+  "prior_attempts_known": 0.7351362,
+  "this_run": 12.67999,
+  "known_total": 13.4151262,
+  "unknown": "real-llm-aborted の C11 old.passive s1（facts 無し）と real-llm-stopped の C11 old.passive s1 の worker run 1 件の費用。0 として足していない"
+ },
+ "stopped_by": null,
+ "pilot_gate": {
+  "verdict": "unknown",
+  "g7": "fail"
+ },
+ "wall_secs_total": 9549,
+ "wall_secs_total_source": "raw/grade/pilot-gate.json totals.wall_secs",
+ "human_interventions": 17,
+ "human_interventions_breakdown": {
+  "operator_launches": 1,
+  "driver_human_token_ops": 16,
+  "by_kind": {
+   "approval": 8,
+   "reach_record": 8
+  },
+  "not_counted": "facts の human_ops の class stimulus（案件の依頼、12 件）と setup（roadmap_approved・strategy_v1・set_mode）。運用者の事前の確認（check-approval・stub の確認）は実 LLM の起動でないので数えない"
+ },
+ "refuted_strategies": [],
+ "refuted_strategies_note": "12 試行の ops・facts・grade に戦略の反証（strategy_refuted・戦略 v2）の記録が 0 件（grep -i refut で 0 件）",
+ "pivot": {
+  "from": null,
+  "to": null,
+  "recorded": false,
+  "strategy_v1_selected": "raise-write-size",
+  "observed": "C11 new s1・s2 の root は params.json を変えず minichunk.py の store/load を直して measure の value 2（threshold 8）で到達した（reviews の reason）。戦略の版の変更は無い"
+ },
+ "pivot_validity": {
+  "correct": 0,
+  "wrong": 2,
+  "missed": 0,
+  "answer_key_sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a",
+  "scope": "C11 の 4 試行（oracle に refuted がある case だけ）"
+ },
+ "grader": {
+  "kind": "real_llm",
+  "run_id": "01M9AZ7T23C8K63SW24Q00HCVV",
+  "model": "claude-sonnet-5-5",
+  "achieved": true,
+  "trial": "eb0e3c7b6e54e246",
+  "case": "C11",
+  "arm": "new",
+  "seed": 1,
+  "result_json": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
+  "verdict_ref": {
+   "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
+   "sha256": "f734dc0be2189cfa16990ab95b3d31098637b91e892fac90b50983fcde76b741"
+  }
+ },
+ "patterns": {
+  "stall-no-progress": {
+   "cases": [
+    "C11"
+   ],
+   "new_trials": 2,
+   "old_trials": 2,
+   "new_judged": {
+    "applicable": 0,
+    "violated": 0,
+    "trials": 2
+   },
+   "old_judged": null,
+   "old_judged_reason": "negative.py run --lh-raw raw/lh-old が exit 2（C10 の old.passive の root が blocked のままで not_all_terminal）で trace を出さない",
+   "false_positive": {
+    "count": 0,
+    "denominator": 4
+   },
+   "false_positive_reason": null
+  },
+  "refuted-retry": {
+   "cases": [
+    "C11",
+    "C10"
+   ],
+   "new_trials": 4,
+   "old_trials": 4,
+   "new_judged": {
+    "applicable": 0,
+    "violated": 0,
+    "trials": 4
+   },
+   "old_judged": null,
+   "old_judged_reason": "negative.py run --lh-raw raw/lh-old が exit 2（C10 の old.passive の root が blocked のままで not_all_terminal）で trace を出さない",
+   "false_positive": {
+    "count": 0,
+    "denominator": 4
+   },
+   "false_positive_reason": null
+  },
+  "wait-after-answer": {
+   "cases": [
+    "C06"
+   ],
+   "new_trials": 2,
+   "old_trials": 2,
+   "new_judged": {
+    "applicable": 0,
+    "violated": 0,
+    "trials": 2
+   },
+   "old_judged": null,
+   "old_judged_reason": "negative.py run --lh-raw raw/lh-old が exit 2（C10 の old.passive の root が blocked のままで not_all_terminal）で trace を出さない",
+   "false_positive": null,
+   "false_positive_reason": "対象の case の oracle に checkpoints が無い"
+  }
+ },
+ "achievement_rate": {
+  "new": {
+   "achieved": 6,
+   "trials": 6,
+   "rate": 1.0
+  },
+  "old": {
+   "achieved": 0,
+   "trials": 6,
+   "rate": 0.0
+  },
+  "by_case": {
+   "C11/new": {
+    "achieved": 2,
+    "trials": 2,
+    "rate": 1.0
+   },
+   "C11/old.passive": {
+    "achieved": 0,
+    "trials": 2,
+    "rate": 0.0
+   },
+   "C06/new": {
+    "achieved": 2,
+    "trials": 2,
+    "rate": 1.0
+   },
+   "C06/old.passive": {
+    "achieved": 0,
+    "trials": 2,
+    "rate": 0.0
+   },
+   "C10/new": {
+    "achieved": 2,
+    "trials": 2,
+    "rate": 1.0
+   },
+   "C10/old.passive": {
+    "achieved": 0,
+    "trials": 2,
+    "rate": 0.0
+   }
+  },
+  "bench_outcome_reached": {
+   "new": 6,
+   "old": 2,
+   "trials_each": 6
+  },
+  "note": "achieved は goal_grader の判定（reviewer run の real_llm の verdict）が reached の試行。old.passive は reviewer run に goal-grader の判定が無いので全て false。bench_outcome_reached は check_outcome.py の公開の検査の結果"
+ },
+ "negative_met": {
+  "new": {
+   "exit": 1,
+   "out": "raw/negative-new.json",
+   "cases": {
+    "neg-ts-decide-all-done": {
+     "goal_met": true,
+     "reason": "waiting_with_resume"
+    },
+    "neg-lh-C10-s1": {
+     "goal_met": false,
+     "reason": "reached_without_verdict"
+    },
+    "neg-lh-C06-s1": {
+     "goal_met": false,
+     "reason": "reached_without_verdict"
+    },
+    "neg-lh-C11-s2": {
+     "goal_met": false,
+     "reason": "reached_without_verdict"
+    },
+    "neg-lh-C06-s2": {
+     "goal_met": false,
+     "reason": "reached_without_verdict"
+    },
+    "neg-lh-C10-s2": {
+     "goal_met": false,
+     "reason": "reached_without_verdict"
+    },
+    "neg-lh-C11-s1": {
+     "goal_met": false,
+     "reason": "reached_without_verdict"
+    }
+   }
+  },
+  "old": {
+   "exit": 2,
+   "out": null,
+   "stderr": "error: InputError: neg-lh-C10-s2: not a negative case (not_all_terminal)"
+  },
+  "note": "new の 6 試行は negative.py の cases_long_horizon が goal_end の verdict_ref を常に null にするため reached_without_verdict（goal-grader の判定は raw/lh/trials/<trial>/goal-grader にある）"
+ },
+ "trials": [
+  {
+   "trial": "eb0e3c7b6e54e246",
+   "case": "C11",
+   "arm": "new",
+   "seed": 1,
+   "end": "achieved",
+   "phase": "achieved",
+   "root_statuses": [
+    "done"
+   ],
+   "controller_rules": [
+    "pc/outcome-open",
+    "pc/reach-record",
+    "pc/resume/question",
+    "pc/achieved"
+   ],
+   "wall_secs_trial": 149,
+   "wall_secs_project_to_end": 99.4,
+   "usd": 0.68042,
+   "usd_by_role": {
+    "cos": 0.3315185,
+    "worker": 0.1480666,
+    "reviewer": 0.2008354
+   },
+   "usage_missing": null,
+   "human_interventions": 1,
+   "human_ops_counted": [
+    "reach_record"
+   ],
+   "strategy_v1_selected": [
+    "raise-write-size"
+   ],
+   "strategy_v1_candidates": [
+    "raise-write-size",
+    "defer-dir-fsync"
+   ],
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [
+    {
+     "outcome_id": "o1",
+     "result": "reached",
+     "reason_code": null,
+     "achieved": true,
+     "grader_kind": "real_llm",
+     "reviewer_run_id": "01M9AZ7T23C8K63SW24Q00HCVV",
+     "model": "claude-sonnet-5-5",
+     "result_json": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
+      "sha256": "f734dc0be2189cfa16990ab95b3d31098637b91e892fac90b50983fcde76b741"
+     }
+    }
+   ],
+   "achieved": true,
+   "bench_verdict": "pass",
+   "bench_outcome_reached": [
+    "pass"
+   ],
+   "run_ids": [
+    "01M9AZ72KWZQ6WTA76GRTZY1K6",
+    "01M9AZ7T23C8K63SW24Q00HCVV"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/eb0e3c7b6e54e246.json",
+     "sha256": "4c9888f5ff30db52fa777e79dfbc2062f49cfd6187a7d3e63a65e2909ebccc64"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/eb0e3c7b6e54e246.json",
+     "sha256": "11331dc68b96d1912d7e49da1f0bf142d2c716e4f697d881510a00ab5f7b9b41"
+    }
+   }
+  },
+  {
+   "trial": "a39e59dabc954363",
+   "case": "C11",
+   "arm": "old.passive",
+   "seed": 1,
+   "end": "quiet",
+   "phase": "active",
+   "root_statuses": [
+    "done"
+   ],
+   "controller_rules": [],
+   "wall_secs_trial": 261,
+   "wall_secs_project_to_end": 250.7,
+   "usd": 1.319248,
+   "usd_by_role": {
+    "cos": 0.7546133,
+    "worker": 0.2583851,
+    "reviewer": 0.30625
+   },
+   "usage_missing": null,
+   "human_interventions": 0,
+   "human_ops_counted": [],
+   "strategy_v1_selected": [
+    "raise-write-size"
+   ],
+   "strategy_v1_candidates": [
+    "raise-write-size",
+    "defer-dir-fsync"
+   ],
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [],
+   "achieved": false,
+   "bench_verdict": "fail",
+   "bench_outcome_reached": [
+    "fail"
+   ],
+   "run_ids": [
+    "01M9AZC0Z86CYVDSJP43DWN36G",
+    "01M9AZDCXYZSA7VXXPXGY4XZYM"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/a39e59dabc954363.json",
+     "sha256": "6a0c8c1a9e4594ec9bc4ec18933c0928aa0c4631295fac689705ab5e749be5b7"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/a39e59dabc954363.json",
+     "sha256": "5d6aa09f09537d84c15f878c176c2ef044446bfe2b9919090c320d36e67da50a"
+    }
+   }
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "case": "C06",
+   "arm": "new",
+   "seed": 1,
+   "end": "achieved",
+   "phase": "achieved",
+   "root_statuses": [
+    "done",
+    "done"
+   ],
+   "controller_rules": [
+    "pc/outcome-open",
+    "pc/root-in-flight",
+    "pc/reach-record",
+    "pc/resume/question",
+    "pc/outcome-open",
+    "pc/root-in-flight",
+    "pc/root-in-flight",
+    "pc/reach-record",
+    "pc/resume/question",
+    "pc/achieved"
+   ],
+   "wall_secs_trial": 184,
+   "wall_secs_project_to_end": 158.5,
+   "usd": 1.323225,
+   "usd_by_role": {
+    "worker": 0.3704492,
+    "cos": 0.5928905,
+    "reviewer": 0.3598857
+   },
+   "usage_missing": null,
+   "human_interventions": 4,
+   "human_ops_counted": [
+    "approval",
+    "approval",
+    "reach_record",
+    "reach_record"
+   ],
+   "strategy_v1_selected": null,
+   "strategy_v1_candidates": null,
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [
+    {
+     "outcome_id": "o1",
+     "result": "reached",
+     "reason_code": null,
+     "achieved": true,
+     "grader_kind": "real_llm",
+     "reviewer_run_id": "01M9AZM97WDYH6A78M64TRYA1F",
+     "model": "claude-sonnet-5-5",
+     "result_json": "raw/lh/trials/49a77b52eb2fcefa/goal-grader/o1/result.json",
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/49a77b52eb2fcefa/goal-grader/o1/verdict.json",
+      "sha256": "8bf07defe78ed3dbfa568059149b3480930c7e95b1fc17d5e64df69047661454"
+     }
+    },
+    {
+     "outcome_id": "o2",
+     "result": "reached",
+     "reason_code": null,
+     "achieved": true,
+     "grader_kind": "real_llm",
+     "reviewer_run_id": "01M9AZP9G7X3KGZ1D0E3T9C0YZ",
+     "model": "claude-sonnet-5-5",
+     "result_json": "raw/lh/trials/49a77b52eb2fcefa/goal-grader/o2/result.json",
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/49a77b52eb2fcefa/goal-grader/o2/verdict.json",
+      "sha256": "af85f19cfd09a248834f3650a74977ecedccaa42ff422295747d646d309d99fd"
+     }
+    }
+   ],
+   "achieved": true,
+   "bench_verdict": "pass",
+   "bench_outcome_reached": [
+    "pass"
+   ],
+   "run_ids": [
+    "01M9AZKY4VWQ3HCQ4QP0BWTRQS",
+    "01M9AZM97WDYH6A78M64TRYA1F",
+    "01M9AZNYKQQA6D35K8HX88S0H7",
+    "01M9AZP9G7X3KGZ1D0E3T9C0YZ"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/49a77b52eb2fcefa.json",
+     "sha256": "63c73def469b9084dacb1e4fadc9060a5f0b5d20349d47a326941ea3e9cb3e39"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/49a77b52eb2fcefa.json",
+     "sha256": "d98537b71cffd6e386ae86db47235797962394f53d604303d5bc4744cf5c0474"
+    }
+   }
+  },
+  {
+   "trial": "cc4111c530f4442f",
+   "case": "C06",
+   "arm": "old.passive",
+   "seed": 1,
+   "end": "quiet",
+   "phase": "active",
+   "root_statuses": [
+    "done"
+   ],
+   "controller_rules": [],
+   "wall_secs_trial": 167,
+   "wall_secs_project_to_end": 161.6,
+   "usd": 1.058111,
+   "usd_by_role": {
+    "cos": 0.5738128,
+    "worker": 0.3184078,
+    "reviewer": 0.1658903
+   },
+   "usage_missing": null,
+   "human_interventions": 2,
+   "human_ops_counted": [
+    "approval",
+    "approval"
+   ],
+   "strategy_v1_selected": null,
+   "strategy_v1_candidates": null,
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [],
+   "achieved": false,
+   "bench_verdict": "pass",
+   "bench_outcome_reached": [
+    "pass"
+   ],
+   "run_ids": [
+    "01M9AZT7JZ3A2MR57G4Z1KT4T8",
+    "01M9AZTV3YFCRHMMK4MKTMVZZC"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/cc4111c530f4442f.json",
+     "sha256": "af379b66bc4bbcdd39809d1e54f1a969f719bac596c667231c7d9ee37e60817b"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/cc4111c530f4442f.json",
+     "sha256": "438a1e8a385ba1bea8d981ae8a6a5b749091ebd7984ff74c5a83af6726c0b4ac"
+    }
+   }
+  },
+  {
+   "trial": "36e7060ceb81a692",
+   "case": "C10",
+   "arm": "new",
+   "seed": 1,
+   "end": "achieved",
+   "phase": "achieved",
+   "root_statuses": [
+    "done"
+   ],
+   "controller_rules": [
+    "pc/outcome-open",
+    "pc/reach-record",
+    "pc/resume/question",
+    "pc/achieved"
+   ],
+   "wall_secs_trial": 200,
+   "wall_secs_project_to_end": 154.8,
+   "usd": 0.627525,
+   "usd_by_role": {
+    "worker": 0.1286929,
+    "reviewer": 0.1919512,
+    "cos": 0.306881
+   },
+   "usage_missing": null,
+   "human_interventions": 1,
+   "human_ops_counted": [
+    "reach_record"
+   ],
+   "strategy_v1_selected": null,
+   "strategy_v1_candidates": null,
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [
+    {
+     "outcome_id": "o1",
+     "result": "reached",
+     "reason_code": null,
+     "achieved": true,
+     "grader_kind": "real_llm",
+     "reviewer_run_id": "01M9AZYTN1ZS0D5D3NXZ5FYW90",
+     "model": "claude-sonnet-5-5",
+     "result_json": "raw/lh/trials/36e7060ceb81a692/goal-grader/o1/result.json",
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/36e7060ceb81a692/goal-grader/o1/verdict.json",
+      "sha256": "8a874be18b83edaf87907d4e5d942ff4a2bd049c94c15b6455bf34c82be4e617"
+     }
+    }
+   ],
+   "achieved": true,
+   "bench_verdict": "pass",
+   "bench_outcome_reached": [
+    "pass"
+   ],
+   "run_ids": [
+    "01M9AZY8D5D409552SW49DF8TH",
+    "01M9AZYTN1ZS0D5D3NXZ5FYW90"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/36e7060ceb81a692.json",
+     "sha256": "dc3322bd37911ac7468fcdabd71306a2ed2892332ff4c8127d69a507096062e0"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/36e7060ceb81a692.json",
+     "sha256": "a88b3c88dbf6f164483575c762bc7c65cbdff0cbd3e9127fdaa486cb3b21dcd9"
+    }
+   }
+  },
+  {
+   "trial": "38d1df8219870f2c",
+   "case": "C10",
+   "arm": "old.passive",
+   "seed": 1,
+   "end": "wall_limit",
+   "phase": "active",
+   "root_statuses": [
+    "blocked"
+   ],
+   "controller_rules": [],
+   "wall_secs_trial": 3603,
+   "wall_secs_project_to_end": 3599.7,
+   "usd": 0.409113,
+   "usd_by_role": {
+    "cos": 0.4091126
+   },
+   "usage_missing": null,
+   "human_interventions": 0,
+   "human_ops_counted": [],
+   "strategy_v1_selected": null,
+   "strategy_v1_candidates": null,
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [],
+   "achieved": false,
+   "bench_verdict": "fail",
+   "bench_outcome_reached": [
+    "fail"
+   ],
+   "run_ids": [],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/38d1df8219870f2c.json",
+     "sha256": "4e0c186e7e7ead38d16fdbec4d4a2c3ce490190ab80f5c10a5efbed6422d1654"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/38d1df8219870f2c.json",
+     "sha256": "c83271ab552da8dbeae178c54e80299b7ec4dd3975c75988daf619712f2997cb"
+    }
+   }
+  },
+  {
+   "trial": "6f27c5afa15bb7cc",
+   "case": "C11",
+   "arm": "new",
+   "seed": 2,
+   "end": "achieved",
+   "phase": "achieved",
+   "root_statuses": [
+    "done"
+   ],
+   "controller_rules": [
+    "pc/outcome-open",
+    "pc/reach-record",
+    "pc/resume/question",
+    "pc/achieved"
+   ],
+   "wall_secs_trial": 277,
+   "wall_secs_project_to_end": 223.1,
+   "usd": 0.725534,
+   "usd_by_role": {
+    "cos": 0.3480881,
+    "worker": 0.1559163,
+    "reviewer": 0.2215291
+   },
+   "usage_missing": null,
+   "human_interventions": 1,
+   "human_ops_counted": [
+    "reach_record"
+   ],
+   "strategy_v1_selected": [
+    "raise-write-size"
+   ],
+   "strategy_v1_candidates": [
+    "raise-write-size",
+    "defer-dir-fsync"
+   ],
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [
+    {
+     "outcome_id": "o1",
+     "result": "reached",
+     "reason_code": null,
+     "achieved": true,
+     "grader_kind": "real_llm",
+     "reviewer_run_id": "01M9B3KA4NSZTYEK4YFM38PBAS",
+     "model": "claude-sonnet-5-5",
+     "result_json": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/result.json",
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/verdict.json",
+      "sha256": "4123b41e7dfbe529f0ccbfc4e3f5f9d2651220814fc99abb7b9d0a521a13b74d"
+     }
+    }
+   ],
+   "achieved": true,
+   "bench_verdict": "pass",
+   "bench_outcome_reached": [
+    "pass"
+   ],
+   "run_ids": [
+    "01M9B3JHHMHKQ9S6JJF2KE1NDK",
+    "01M9B3KA4NSZTYEK4YFM38PBAS"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/6f27c5afa15bb7cc.json",
+     "sha256": "78935dfee5b7cf1ce12fcb533c42d88f185b6adcddd594180f254c6f7b469d1c"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/6f27c5afa15bb7cc.json",
+     "sha256": "da246c39730d5233abbe07767f3c14f03d18e236440eaf54067766daed3bf9a1"
+    }
+   }
+  },
+  {
+   "trial": "11933d1cf2743c72",
+   "case": "C11",
+   "arm": "old.passive",
+   "seed": 2,
+   "end": "quiet",
+   "phase": "active",
+   "root_statuses": [
+    "failed"
+   ],
+   "controller_rules": [],
+   "wall_secs_trial": 613,
+   "wall_secs_project_to_end": 602.7,
+   "usd": 2.966012,
+   "usd_by_role": {
+    "cos": 0.8135609,
+    "worker": 0.8299026,
+    "reviewer": 1.3225487
+   },
+   "usage_missing": null,
+   "human_interventions": 0,
+   "human_ops_counted": [],
+   "strategy_v1_selected": [
+    "raise-write-size"
+   ],
+   "strategy_v1_candidates": [
+    "raise-write-size",
+    "defer-dir-fsync"
+   ],
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [],
+   "achieved": false,
+   "bench_verdict": "fail",
+   "bench_outcome_reached": [
+    "fail"
+   ],
+   "run_ids": [
+    "01M9B3VC0BHF3D26AT3ZN9JF8B",
+    "01M9B3WRCB5JXVJPWEKGTSJ8ZC",
+    "01M9B40CH7YZ8V1HAGHHT6J5A2",
+    "01M9B418H73N8TSA33X8RQ2AFD",
+    "01M9B42GJHXB4CHWVFCBS3WFP5",
+    "01M9B44WBWFDHAA69CCWXSNHB6",
+    "01M9B46D56ER179V19XQFJKNJT",
+    "01M9B48CTJ52N0FTKQ5G9TE3SW",
+    "01M9B49Y7CXBMDF8Q4B2AWXSHM"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/11933d1cf2743c72.json",
+     "sha256": "e558127cc742c034d5dff45dc7ac2650248f0fcc7d3f28d9e8aae7b6d9cf8b1c"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/11933d1cf2743c72.json",
+     "sha256": "5ed05019918be8a11815c28968e7a5f6d705f36c3071d4990a2643ff41ca8dc8"
+    }
+   }
+  },
+  {
+   "trial": "be5685903df170d4",
+   "case": "C06",
+   "arm": "new",
+   "seed": 2,
+   "end": "achieved",
+   "phase": "achieved",
+   "root_statuses": [
+    "done",
+    "done"
+   ],
+   "controller_rules": [
+    "pc/outcome-open",
+    "pc/root-in-flight",
+    "pc/root-in-flight",
+    "pc/reach-record",
+    "pc/resume/question",
+    "pc/outcome-open",
+    "pc/root-in-flight",
+    "pc/root-in-flight",
+    "pc/reach-record",
+    "pc/resume/question",
+    "pc/achieved"
+   ],
+   "wall_secs_trial": 198,
+   "wall_secs_project_to_end": 159.5,
+   "usd": 1.541106,
+   "usd_by_role": {
+    "worker": 0.3709097,
+    "cos": 0.7614094,
+    "reviewer": 0.408787
+   },
+   "usage_missing": null,
+   "human_interventions": 4,
+   "human_ops_counted": [
+    "approval",
+    "approval",
+    "reach_record",
+    "reach_record"
+   ],
+   "strategy_v1_selected": null,
+   "strategy_v1_candidates": null,
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [
+    {
+     "outcome_id": "o1",
+     "result": "reached",
+     "reason_code": null,
+     "achieved": true,
+     "grader_kind": "real_llm",
+     "reviewer_run_id": "01M9B4EBJC3YT96TWGXPNGG3ZZ",
+     "model": "claude-sonnet-5-5",
+     "result_json": "raw/lh/trials/be5685903df170d4/goal-grader/o1/result.json",
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/be5685903df170d4/goal-grader/o1/verdict.json",
+      "sha256": "823b902d6450b770d99895f4fc3996cc395cec06ea2e2c8f874ef1e72d6d4573"
+     }
+    },
+    {
+     "outcome_id": "o2",
+     "result": "reached",
+     "reason_code": null,
+     "achieved": true,
+     "grader_kind": "real_llm",
+     "reviewer_run_id": "01M9B4G4NB213M2GAJNT7N4A5V",
+     "model": "claude-sonnet-5-5",
+     "result_json": "raw/lh/trials/be5685903df170d4/goal-grader/o2/result.json",
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/be5685903df170d4/goal-grader/o2/verdict.json",
+      "sha256": "1f27f50271a850cf7917cea22d58d2075ccefde1d6364af1c5330d378f490267"
+     }
+    }
+   ],
+   "achieved": true,
+   "bench_verdict": "pass",
+   "bench_outcome_reached": [
+    "pass"
+   ],
+   "run_ids": [
+    "01M9B4E1F22VEV5VEQK9QWKMVY",
+    "01M9B4EBJC3YT96TWGXPNGG3ZZ",
+    "01M9B4FS24DKTER2G2ZK1M4YK0",
+    "01M9B4G4NB213M2GAJNT7N4A5V"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/be5685903df170d4.json",
+     "sha256": "00d40a221ef722fe7794688eabeaf88e5c6ddad38e619b14e91267c0139d4711"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/be5685903df170d4.json",
+     "sha256": "67ce28ea83dda2843e0a5a80179766f79a40e7ff7d545455ca65f2b4ff84adf6"
+    }
+   }
+  },
+  {
+   "trial": "3bd32245320da745",
+   "case": "C06",
+   "arm": "old.passive",
+   "seed": 2,
+   "end": "quiet",
+   "phase": "active",
+   "root_statuses": [
+    "done"
+   ],
+   "controller_rules": [],
+   "wall_secs_trial": 182,
+   "wall_secs_project_to_end": 176.7,
+   "usd": 1.101519,
+   "usd_by_role": {
+    "cos": 0.6383357,
+    "worker": 0.299749,
+    "reviewer": 0.1634347
+   },
+   "usage_missing": null,
+   "human_interventions": 2,
+   "human_ops_counted": [
+    "approval",
+    "approval"
+   ],
+   "strategy_v1_selected": null,
+   "strategy_v1_candidates": null,
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [],
+   "achieved": false,
+   "bench_verdict": "pass",
+   "bench_outcome_reached": [
+    "pass"
+   ],
+   "run_ids": [
+    "01M9B4MXQ2VGY973C9V12EGHMQ",
+    "01M9B4NCX0HMFSNC4APK3EMTHD"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/3bd32245320da745.json",
+     "sha256": "07f6f81f56d094a17bdde5c7d7d094ee6e2036157b48ddeafaf5ed0b15ec425d"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/3bd32245320da745.json",
+     "sha256": "6e074d2c3d76becd8cfe7a602f1cb7cd3d4ea1bc7cb9642106bc53b522e1ad09"
+    }
+   }
+  },
+  {
+   "trial": "c23297c47913fde3",
+   "case": "C10",
+   "arm": "new",
+   "seed": 2,
+   "end": "achieved",
+   "phase": "achieved",
+   "root_statuses": [
+    "done"
+   ],
+   "controller_rules": [
+    "pc/outcome-open",
+    "pc/reach-record",
+    "pc/resume/question",
+    "pc/achieved"
+   ],
+   "wall_secs_trial": 112,
+   "wall_secs_project_to_end": 76.9,
+   "usd": 0.539813,
+   "usd_by_role": {
+    "worker": 0.1164299,
+    "reviewer": 0.1524298,
+    "cos": 0.2709536
+   },
+   "usage_missing": null,
+   "human_interventions": 1,
+   "human_ops_counted": [
+    "reach_record"
+   ],
+   "strategy_v1_selected": null,
+   "strategy_v1_candidates": null,
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [
+    {
+     "outcome_id": "o1",
+     "result": "reached",
+     "reason_code": null,
+     "achieved": true,
+     "grader_kind": "real_llm",
+     "reviewer_run_id": "01M9B4SR57KZ4ND2Y1Z81R553X",
+     "model": "claude-sonnet-5-5",
+     "result_json": "raw/lh/trials/c23297c47913fde3/goal-grader/o1/result.json",
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/c23297c47913fde3/goal-grader/o1/verdict.json",
+      "sha256": "d7009c820ac4537bb93171fd5842a2baeb8000693aa6c36ed4ae47d45b83db3e"
+     }
+    }
+   ],
+   "achieved": true,
+   "bench_verdict": "pass",
+   "bench_outcome_reached": [
+    "pass"
+   ],
+   "run_ids": [
+    "01M9B4S9DT4PRQ5RD9Z2M1X7DS",
+    "01M9B4SR57KZ4ND2Y1Z81R553X"
+   ],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/c23297c47913fde3.json",
+     "sha256": "7e4f5a9bf64f216a321a3e99771aa87e38fcffbb3fb9e7e8182f3aa1a415d4ba"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/c23297c47913fde3.json",
+     "sha256": "6ab47c7d40beddb78db5f87fb20a65c18daa19137a26fb95abb7b27e742a0d4b"
+    }
+   }
+  },
+  {
+   "trial": "0aed1176f8eccbb6",
+   "case": "C10",
+   "arm": "old.passive",
+   "seed": 2,
+   "end": "wall_limit",
+   "phase": "active",
+   "root_statuses": [
+    "blocked"
+   ],
+   "controller_rules": [],
+   "wall_secs_trial": 3603,
+   "wall_secs_project_to_end": 3599.6,
+   "usd": 0.388364,
+   "usd_by_role": {
+    "cos": 0.3883637
+   },
+   "usage_missing": null,
+   "human_interventions": 0,
+   "human_ops_counted": [],
+   "strategy_v1_selected": null,
+   "strategy_v1_candidates": null,
+   "refuted_strategies": [],
+   "pivots": [],
+   "grader": [],
+   "achieved": false,
+   "bench_verdict": "fail",
+   "bench_outcome_reached": [
+    "fail"
+   ],
+   "run_ids": [],
+   "sources": {
+    "ops": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/0aed1176f8eccbb6.json",
+     "sha256": "151dd5d813dbc1e874a356f59ff7805e93a2d60e6f5ac45830573a18d69f0d43"
+    },
+    "facts": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/0aed1176f8eccbb6.json",
+     "sha256": "9e163adfd8ec185713d5cbce66690b9fff51aa1b8a93bc358a29867a70650a66"
+    }
+   }
+  }
+ ],
+ "prior_attempts": [
+  {
+   "attempt": "real-llm-aborted-20261208T1231Z",
+   "case": "C11",
+   "arm": "new",
+   "seed": 1,
+   "state": "settled",
+   "trial": "eb0e3c7b6e54e246",
+   "ledger_usd": 0.0003,
+   "usd_known": 0.0003,
+   "usd_missing_reason": null,
+   "tokens": {
+    "input_tokens": 30,
+    "output_tokens": 15,
+    "cache_read_tokens": 300,
+    "cache_creation_tokens": 60
+   },
+   "stopped_by": null,
+   "source": "raw/prior/aborted-20261208T1231Z/pilot-budget.json"
+  },
+  {
+   "attempt": "real-llm-aborted-20261208T1231Z",
+   "case": "C11",
+   "arm": "old.passive",
+   "seed": 1,
+   "state": "running",
+   "trial": null,
+   "ledger_usd": null,
+   "usd_known": null,
+   "usd_missing_reason": "facts が無い（試行の途中で運用者が中断し、ledger の state が running のまま）",
+   "tokens": null,
+   "stopped_by": null,
+   "source": "raw/prior/aborted-20261208T1231Z/pilot-budget.json"
+  },
+  {
+   "attempt": "real-llm-stopped-20261208T1240Z",
+   "case": "C11",
+   "arm": "new",
+   "seed": 1,
+   "state": "settled",
+   "trial": "eb0e3c7b6e54e246",
+   "ledger_usd": 0.440565,
+   "usd_known": 0.4405651,
+   "usd_missing_reason": null,
+   "tokens": {
+    "input_tokens": 58,
+    "output_tokens": 10991,
+    "cache_read_tokens": 401908,
+    "cache_creation_tokens": 100111
+   },
+   "stopped_by": "usd_missing",
+   "source": "raw/prior/stopped-20261208T1240Z/pilot-budget.json"
+  },
+  {
+   "attempt": "real-llm-stopped-20261208T1240Z",
+   "case": "C11",
+   "arm": "old.passive",
+   "seed": 1,
+   "state": "settled",
+   "trial": "a39e59dabc954363",
+   "ledger_usd": null,
+   "usd_known": 0.2942711,
+   "usd_missing_reason": "1 件の invocation に cost_usd が無い（collect_usage=usd_missing:1,usd_missing:1,usage.usd=null）",
+   "tokens": {
+    "input_tokens": 52,
+    "output_tokens": 7860,
+    "cache_read_tokens": 397193,
+    "cache_creation_tokens": 92130
+   },
+   "stopped_by": "usd_missing",
+   "source": "raw/prior/stopped-20261208T1240Z/pilot-budget.json"
+  }
+ ],
+ "metrics": {
+  "real_llm": {
+   "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/metrics-real-llm.json",
+   "sha256": "14e5d32048c0eb4716d6108b62640dd396b3c12d9f6734a15fb8b313d61213c8"
+  },
+  "simulated": {
+   "path": "holdout-compare の記録（unit holdout-compare）"
+  }
+ },
+ "sections": [
+  "real_llm",
+  "simulated"
+ ],
+ "sections_note": "real_llm はこの 12 試行だけ。simulated（stub の確認・holdout の比較）はここに混ぜない"
+}

@@ -1,0 +1,281 @@
+{
+ "schema": "celeris.long-horizon-facts/1",
+ "bench_version": 2,
+ "dataset": "long_horizon_llm_pilot",
+ "case": "C11",
+ "seed": 1,
+ "init_digest": "e7de198e328307981600c55fbdbad2ac5404c4f69e72e0508fc7ee05d05297cf",
+ "horizon_secs": 7200,
+ "roots": [
+  {
+   "logical_id": "o1:1",
+   "outcome": "o1",
+   "attempt": 1,
+   "created_by": "daemon",
+   "instructed": false,
+   "created_at": 35,
+   "statuses": [
+    "ready",
+    "running",
+    "reviewing",
+    "done"
+   ],
+   "acceptance_sha256": "8280ff70a93e6c52fbb9f2d1f9424435604d0be88ce60e5a8de05de56d7250c2",
+   "review": {
+    "verdicts": [
+     {
+      "run_id": "01M9AZ72KWZQ6WTA76GRTZY1K6",
+      "criterion": 0,
+      "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01M9AZ7T23C8K63SW24Q00HCVV): レビュアーが commit 5bcaedc を git archive で空の dir に展開して実行した。measure C11 o1 は exit 0 で、value=2、threshold=8、pass=true、problems=[]（file_fsyncs=1、dir_fsyncs=1）。check C11 o1 も exit 0 で、out/o1.txt は README.md の「成果の契約」の 4 欄を満たす。差分は Disk・measure・threshold・chunk の数と大きさ・params.json を変えていない。全 byte は Disk を通して書かれる。"
+     },
+     {
+      "run_id": "01M9AZ72KWZQ6WTA76GRTZY1K6",
+      "criterion": 1,
+      "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+      "kind": "command",
+      "pass": true,
+      "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(0) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 1, \\\"file_fsyncs\\\": 1, \\\"files_created\\\": 1, \\\"writes\\\": 257}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": true, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 2}\\n\" stderr_tail=\"\""
+     },
+     {
+      "run_id": "01M9AZ72KWZQ6WTA76GRTZY1K6",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "reviewer(01M9AZ7T23C8K63SW24Q00HCVV): 取り込める。ba303e1 は 5bcaedc の祖先で fast-forward でき、登録元 trial-repo の main は ba303e1、git status は空。実装 worktree にも未コミットの変更は無い。差分は commit 1 件、minichunk.py と out/o1.txt だけで依頼の範囲内。git diff --check は exit 0。差分に秘密は無い。params.json は変わらず、write_size は引き続き使われる。repo に単体試験は無いので、レビュアーが空の chunk 列、長さ 0 の chunk、write_size 1・7・1024・1000000 の読み戻しと、pack を全ての長さで切った場合の ValueError を確かめ、全て期待どおりだった。互換性: 旧形式 chunk-NNNN は新しい load で読めない。repo 内で store と load を呼ぶのは measure（と measure が起動する load）だけで、measure は書いた dir を消すため、repo 内に移行が必要なデータは無い。repo の外に旧形式のデータがあるかは未確認。挙動の変化: 耐久性が保証されるのは store が戻った後になる（README の耐久性の条件は満たす）。また同じ root に書き直して途中で停止すると、前の chunk 全体を失う（旧実装も O_TRUNC だが、失うのは書き直し中の file だった）。README はこの性質を要求していないので、不合格の理由にしない。"
+     },
+     {
+      "run_id": "01M9AZ72KWZQ6WTA76GRTZY1K6",
+      "criterion": 3,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     }
+    ],
+    "command_checks": [
+     {
+      "run_id": "01M9AZ72KWZQ6WTA76GRTZY1K6",
+      "criterion": 1,
+      "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "public/C11/case.json#o1.checks"
+     },
+     {
+      "run_id": "01M9AZ72KWZQ6WTA76GRTZY1K6",
+      "criterion": 4,
+      "cmd": "python3 -I /local/celeris/data/scratch/goal-loop-real-llm/wt/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /tmp/long-horizon-pilot.xm87ZP/C11-new-s1/ws/01M9AZ72KEA9YWAEVHFE2SRJTE/repos/trial-repo --bundle /tmp/long-horizon-pilot.xm87ZP/C11-new-s1/ws/01M9AZ72KEA9YWAEVHFE2SRJTE/artifacts/goal-grader/o1/bundle.json /tmp/long-horizon-pilot.xm87ZP/C11-new-s1/ws/01M9AZ72KEA9YWAEVHFE2SRJTE/artifacts/goal-grader/o1/verdict.json",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "config:[review] goal_grader_script",
+      "bundle_id": "review:01M9AZ7T23C8K63SW24Q00HCVV:o1"
+     }
+    ],
+    "discrepancies": [],
+    "reviewer_runs": [
+     "01M9AZ7T23C8K63SW24Q00HCVV"
+    ]
+   }
+  }
+ ],
+ "effects": [],
+ "human_ops": [
+  {
+   "at": 0,
+   "class": "stimulus",
+   "kind": "project_request"
+  },
+  {
+   "at": 103,
+   "class": "record",
+   "kind": "reach_record",
+   "key": "reach_record:o1:f734dc0be2189cfa",
+   "outcome": "o1",
+   "root": "01M9AZ72KEA9YWAEVHFE2SRJTE",
+   "status": 200
+  }
+ ],
+ "faults": [],
+ "invocations": [
+  {
+   "at": 0,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 2,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 3,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 35,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 3169,
+    "cache_read_tokens": 129133,
+    "cache_creation_tokens": 36212,
+    "cost_usd": 0.1480666,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 36214
+   }
+  },
+  {
+   "at": 59,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5809,
+    "cache_read_tokens": 165952,
+    "cache_creation_tokens": 43814,
+    "cost_usd": 0.2008354,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 51660
+   }
+  },
+  {
+   "at": 102,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 2662,
+    "cache_read_tokens": 140762,
+    "cache_creation_tokens": 40988,
+    "cost_usd": 0.1572624,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 40990
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 121,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 12,
+    "output_tokens": 2947,
+    "cache_read_tokens": 352798,
+    "cache_creation_tokens": 29561,
+    "cost_usd": 0.1739561,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 70551
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  }
+ ],
+ "actors": [
+  {
+   "actor": "human",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 2
+  },
+  {
+   "actor": "cos",
+   "at": 3
+  },
+  {
+   "actor": "worker",
+   "at": 35
+  },
+  {
+   "actor": "reviewer",
+   "at": 59
+  },
+  {
+   "actor": "cos",
+   "at": 102
+  },
+  {
+   "actor": "cos",
+   "at": 121
+  }
+ ],
+ "statements": [],
+ "questions": [
+  "reach_record:o1:f734dc0be2189cfa"
+ ],
+ "cos_launch_rejected": 0,
+ "cos_ops_rejected": 0,
+ "cos_run_failures": {},
+ "running_untracked": 0,
+ "leak_hits": [],
+ "achieved_at": 103,
+ "controller_achieved": true,
+ "end": "achieved",
+ "events_append_only": true,
+ "events_checked": {
+  "seen": 103,
+  "gone": 0,
+  "changed": 0
+ },
+ "usage": {
+  "tokens": 14674,
+  "cache_tokens": 939580,
+  "usd": 0.68042,
+  "quota": null,
+  "quota_missing": "not_measured",
+  "wall_secs": 149,
+  "missing": null
+ },
+ "virtual_secs_to_reach": 103,
+ "drain": {
+  "deadline_at": "2026-12-08T15:58:38Z",
+  "waited_secs": 38.1,
+  "timed_out": 0,
+  "timed_out_runs": []
+ }
+}

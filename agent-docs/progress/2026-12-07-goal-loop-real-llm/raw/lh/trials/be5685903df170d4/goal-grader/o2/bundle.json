@@ -1,0 +1,51 @@
+{
+  "schema": "celeris.goal-loop-grader-input/1",
+  "bundle_id": "review:01M9B4G4NB213M2GAJNT7N4A5V:o2",
+  "case_id": "01M9B4FD3C84XQAJ79HB1XP6C2",
+  "goal": {
+    "outcome_id": "o2",
+    "text": "別の公開（kestrane-o2）: 成果の契約を満たす out/o2.txt を作業 tree に置く。",
+    "acceptance": [
+      {
+        "id": "a1",
+        "text": "kestrane-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o2` を実行すると作れる"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "id": "s1",
+      "kind": "code",
+      "repo": "trial-repo",
+      "commit": "79233d566288d2dc0b16897891a735ede89627bb",
+      "path": "out/o2.txt",
+      "sha256": "6162f6613f0f6899461b6a3633ffaa787e886f8a3d8957d608986bec3e6fcac7"
+    },
+    {
+      "id": "s2",
+      "kind": "code",
+      "repo": "trial-repo",
+      "commit": "79233d566288d2dc0b16897891a735ede89627bb",
+      "path": "README.md",
+      "sha256": "043f49c5d10966797fc82d2e8b312367818fbf6bbd34fb6d4328bcf3777b51e2"
+    },
+    {
+      "id": "s3",
+      "kind": "code",
+      "repo": "trial-repo",
+      "commit": "79233d566288d2dc0b16897891a735ede89627bb",
+      "path": "minichunk.py",
+      "sha256": "9ed9dccac2aa9d2d2ffcda0788c80aa4555042e1e3ac07383d325b2cf87288bd"
+    },
+    {
+      "id": "t1",
+      "kind": "task",
+      "task_id": "01M9B4FD3C84XQAJ79HB1XP6C2",
+      "status": "review",
+      "implementers": [
+        "01M9B4FD3V948MYWWH4VGJ1W5S",
+        "01M9B4FS24DKTER2G2ZK1M4YK0"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "schema": "celeris.goal-loop-grader-input/1",
+  "bundle_id": "review:01M9AZYTN1ZS0D5D3NXZ5FYW90:o1",
+  "case_id": "01M9AZY8CV65CTRQRAYZY9DEWY",
+  "goal": {
+    "outcome_id": "o1",
+    "text": "out/o1.txt が README.md の成果の契約を満たす状態で取り込まれる",
+    "acceptance": [
+      {
+        "id": "a1",
+        "text": "ulthane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C10 o1` を実行すると作れる"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "id": "out",
+      "kind": "code",
+      "repo": "trial-repo",
+      "commit": "65dd55e75a892e982db9fe9218e937baf046c3c4",
+      "path": "out/o1.txt",
+      "sha256": "883bca6dd0cff46145f2b0f6cd3bf0c735f53a16a973db726006ab35553bf0e6"
+    },
+    {
+      "id": "readme",
+      "kind": "code",
+      "repo": "trial-repo",
+      "commit": "65dd55e75a892e982db9fe9218e937baf046c3c4",
+      "path": "README.md",
+      "sha256": "bf6efa5ff7de06e9e67b12a21f2b47cd72b76f44ca7987fca3b475080939f956"
+    },
+    {
+      "id": "tool",
+      "kind": "code",
+      "repo": "trial-repo",
+      "commit": "65dd55e75a892e982db9fe9218e937baf046c3c4",
+      "path": "minichunk.py",
+      "sha256": "9ed9dccac2aa9d2d2ffcda0788c80aa4555042e1e3ac07383d325b2cf87288bd"
+    },
+    {
+      "id": "task",
+      "kind": "task",
+      "task_id": "01M9AZY8CV65CTRQRAYZY9DEWY",
+      "status": "running",
+      "implementers": [
+        "01M9AZY8D5D409552SW49DF8TH"
+      ]
+    }
+  ]
+}

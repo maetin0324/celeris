@@ -3,8 +3,9 @@
 # 使い方: bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh（引数なし。一時 dir は mktemp -d。外部 network に出ない）
 #
 # (1) --harness stub --cases C11,C06,C10 --arms new,old.passive --seeds 1 が exit 0 で、6 試行が grade/grades.jsonl に載る。
-# (2) --harness config-stub --cases C11 --arms new で、goal-grader/<trial>/o1/result.json の result が reached、
-#     verdict.json の grader.kind が stub、check.txt の exit が 0。
+# (2) --harness config-stub --cases C11 --arms new で、trials/<trial>/goal-grader/o1/result.json の result が reached、
+#     verdict.json の grader.kind が stub、check.txt の exit が 0。Task の受け入れ条件 1 と同じ glob
+#     rglob('goal-grader/*/result.json') でも reached が見つかり、旧い写し先 --out/goal-grader/ は無い（ADR D4 の付記 2026-12-08 review-fix）。
 #     (1)(2) の C11 の試行は全て、ops の strategy_v1（setup の開始時の戦略 v1）が public の initial_strategy の selected の候補を持ち、
 #     人の代役の approve と Critic の合格（setup の task が done）を記録している（決定 c11-strategy-v1-setup）。
 # (3) (1) の out を arm で分け（ADR D6 の手順 1 の形。case id neg-lh-<case>-s<seed> は arm を含まず、1 つの raw では C11 の s1 が
@@ -45,7 +46,7 @@ need(len(grades) == 6 and got == want, f"(1) grades.jsonl: {len(grades)} rows, {
 trials = [t.stem for t in (cstub / "arm-map").glob("*.json")]
 need(len(trials) == 1, f"(2) config-stub trials: {trials}")
 for trial in trials:
-    d = cstub / "goal-grader" / trial / "o1"
+    d = cstub / "trials" / trial / "goal-grader" / "o1"
     try:
         result = json.loads((d / "result.json").read_text())
         verdict = json.loads((d / "verdict.json").read_text())
@@ -56,6 +57,10 @@ for trial in trials:
     need(result.get("result") == "reached", f"(2) result.json result: {result.get('result')}")
     need((verdict.get("grader") or {}).get("kind") == "stub", f"(2) verdict grader.kind: {verdict.get('grader')}")
     need("\nexit: 0\n" in check, f"(2) check.txt: {check[:300]}")
+found = sorted(cstub.rglob("goal-grader/*/result.json"))
+need(any(json.loads(f.read_text()).get("result") == "reached" for f in found),
+     f"(2) rglob('goal-grader/*/result.json'): no reached in {found}")
+need(not (cstub / "goal-grader").exists(), f"(2) the old copy {cstub / 'goal-grader'} was written")
 case = json.loads((public / "case.json").read_text())
 initial = json.loads((public / case["initial_strategy"]).read_text())
 want_selected = [c["id"] for c in initial["candidates"] if c.get("selected")]

@@ -26,6 +26,10 @@ import re
 import subprocess
 import sys
 
+# repo に __pycache__ を作らない。case (b) が import する tests/fixtures/long-horizon/grader/check_outcome.py の
+# __pycache__ は、fixtures の全 file を oracle/MANIFEST.sha256 と比べる契約の試験（long_horizon_public_contract.rs）を落とす。
+sys.dont_write_bytecode = True
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 TRACE_SCHEMA = "celeris.goal-loop-trace/1"

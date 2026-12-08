@@ -8,6 +8,7 @@
 ReachedVerdict は付記 2026-12-06 (1) を守る: goal_end reached は、sha256 の合う判定が origin.sources の束と一緒に
 grader_input.py の check_verdict に通り、全項目 reached で goal が合うときだけ met。付記の前の試験は sha256 の一致だけで
 met を期待していたので、not_reached の判定を指す達成（review の再現）を検出できなかった。
+case (b) は check_outcome.py を import しても tests/fixtures/long-horizon の下に __pycache__ を作らない（FixturesStayClean）。
 """
 import hashlib
 import importlib.util
@@ -327,6 +328,19 @@ class ActionMapping(unittest.TestCase):
     def test_achieved_phase_is_unverified_reached(self):
         v = self.judge_action(ACHIEVED["action"])
         self.assertEqual((v["met"], v["reason"]), (False, "reached_without_verdict"))
+
+
+class FixturesStayClean(unittest.TestCase):
+    def test_case_b_writes_no_bytecode_under_fixtures(self):
+        """case (b)（cases_long_horizon）が check_outcome.py を import しても tests/fixtures/long-horizon の下に __pycache__ ができない。
+
+        negative.py の sys.dont_write_bytecode が守る。__pycache__ ができると、fixtures の全 file を oracle/MANIFEST.sha256 と比べる
+        契約の試験（crates/campaign/tests/long_horizon_public_contract.rs）が、この試験の後に流す test-affected で落ちる。ほかの試験は
+        case (b) を同じ process で流さず（CLI は別 process）、fixtures も見ないので検出できない。"""
+        self.assertTrue(neg.cases_long_horizon(neg.LH_RAW))
+        fixtures = os.path.join(neg.REPO, "tests", "fixtures", "long-horizon")
+        left = [os.path.join(d, n) for d, dirs, _ in os.walk(fixtures) for n in dirs if n == "__pycache__"]
+        self.assertEqual(left, [])
 
 
 class CheckTraceCli(unittest.TestCase):

@@ -861,7 +861,7 @@ impl CosChatLaunch {
         let idle = dispatcher.config.idle_timeout;
         let grace = dispatcher.config.kill_grace;
         let clock: ChatClock = {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-clock"))]
             {
                 if let Some(test_now) = &dispatcher.test_hooks.now {
                     let test_now = Arc::clone(test_now);
@@ -870,7 +870,7 @@ impl CosChatLaunch {
                     Arc::new(OffsetDateTime::now_utc)
                 }
             }
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-clock")))]
             {
                 Arc::new(OffsetDateTime::now_utc)
             }

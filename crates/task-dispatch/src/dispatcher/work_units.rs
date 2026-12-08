@@ -467,10 +467,6 @@ impl Dispatcher {
         if self.promote_newly_ready(task_id, &units)? {
             units = self.store.work_units_for(task_id)?;
         }
-        // ADR-0079 付記（2026-12-08）8.: 決定の待ちがあるのに `ready` の unit を、起こす前に `blocked(decision)` に戻す。
-        if self.hold_ready_by_decisions(task_id, &units)? {
-            units = self.store.work_units_for(task_id)?;
-        }
         // ADR-0079 付記「R7-9」D3: 統合済みの段階に統合されていない unit（修正前の replan が足した unit など）が
         // 残っていれば、その段階の統合 WU を `pending` に戻す（計画の完了を見る前。下の段階の scheduler が統合を返す）。
         if v2 && self.reopen_stale_stage_integrations(task_id, &units)? {
@@ -605,7 +601,8 @@ impl Dispatcher {
     }
 
     /// ADR-0079 付記「R6-1」D2: 依存と工程の障壁が満たされた `pending` の unit を `ready` に上げる
-    /// （行と event は `task_ops::decision::hold::promotions`、決定の待ちは `blocked(decision)`。`finish_phase_integration`・子 task の状態を写した
+    /// （行と event は `task_ops::decision::hold::promotions`。決定の待ちは `blocked(decision)` にし、待ちのある `ready` の unit も
+    /// 止め直す。`finish_phase_integration`・子 task の状態を写した
     /// 後の `reconcile_tree_units` と同じ）。人の gate の間は上げずにおき、gate が解けた後の最初の dispatch で上げる。
     /// dispatch gate は計画の版によらず呼ぶ（ADR 2026-11-14-dependency-promotion-every-plan-version D1）。上げたら `true`。
     pub(super) fn promote_newly_ready(
@@ -620,22 +617,6 @@ impl Dispatcher {
             self.store.work_unit_transition(task_id, row, event)?;
         }
         Ok(promoted)
-    }
-
-    /// ADR-0079 付記（2026-12-08）8.: `ready` の leaf のうち決定の待ちがある unit（`task_ops::decision::hold::ready_holds`）を
-    /// `ready` → `blocked(decision)` に戻す。dispatch gate と並列 WU の 2 本目以降が、unit を選ぶ前に呼ぶ。止めたら `true`。
-    pub(super) fn hold_ready_by_decisions(
-        &self,
-        task_id: TaskId,
-        units: &[task_core::WorkUnitRow],
-    ) -> Result<bool, DispatchError> {
-        let now = rfc3339(OffsetDateTime::now_utc());
-        let holds = task_ops::decision::hold::ready_holds(&self.store, task_id, units, &now)?;
-        let held = !holds.is_empty();
-        for (row, event) in holds {
-            self.store.work_unit_transition(task_id, row, event)?;
-        }
-        Ok(held)
     }
 
     /// ADR-0079 付記「R7-9」D3: [`task_core::stale_stage_integrations`] に当たる done の統合 WU を
@@ -1873,12 +1854,8 @@ impl Dispatcher {
                 if self.workers_in_flight() >= self.coord.max_concurrency() {
                     return Ok((dispatched, true));
                 }
-                let mut units = self.store.work_units_for(task.id)?;
-                // ADR-0079 付記（2026-12-08）8.: 2 本目以降も dispatch gate と同じく、決定の待ちがある `ready` の unit を
-                // 起こす前に止め直す。
-                if self.hold_ready_by_decisions(task.id, &units)? {
-                    units = self.store.work_units_for(task.id)?;
-                }
+                // ADR-0079 付記（2026-12-08）8.: dispatch gate の昇格と同じく、決定の待ちがある `ready` の unit を止め直して読む。
+                let units = task_ops::decision::hold::rehold_ready(&self.store, task.id)?;
                 let running = |u: &&task_core::WorkUnitRow| {
                     u.status == task_core::WorkUnitStatus::Running
                         && u.kind != task_core::WorkUnitKind::Integrate

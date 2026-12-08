@@ -336,3 +336,15 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
   （`claude_max_personal`・`claude-sonnet-5-5`）を写した。`decision_key` は承認の元の決定の key（`check_approval` は読まない欄）。人は手順 3 で
   この file を `pilot_gate.py check-approval` に通すだけで、書き換えない。
 - 手順 5 の `--total-wall-secs` は `86400`（付記 unit pilot-budget の読み替えのまま）。
+
+## 付記 2026-12-08（unit pilot-loop の review-fix: D4 の goal-grader の写し先と取り込み先）
+
+- 置き場: D4 の「試行ごとの `goal-grader/<trial>/<outcome id>/`」を `trials/<trial>/goal-grader/<outcome id>/` に直した。root の成果物 dir と
+  同じ相対形 `goal-grader/<o>/` を、試行の dir（`trials/<trial>/repo` の隣）に置く。写す file（`bundle.json`・`verdict.json`・`result.json` と
+  `check-verdict` の出力 `check.txt`）は変えない。`--out` の直下の `goal-grader/` は書かない。
+  理由: pilot-loop の Task の受け入れ条件 1 は root の成果物 dir と同じ形 `goal-grader/<o>/result.json`（glob `goal-grader/*/result.json`）で
+  reached を探す。前の置き場 `goal-grader/<trial>/<o>/` は 1 段深く、file が reached でも glob に一致しなかった（final review の不合格）。
+  試行の raw を 1 つの dir（`trials/<trial>/`）にまとめれば、arm で raw を分けるとき（D6 の手順 1）も試行の dir を写すだけで済む。
+- 取り込み先: D4 の「`facts/`・`ops/`・`arm-map/`・`grade/`・`goal-grader/` は全部、`trials/<trial>/repo` は `out/` と HEAD の commit だけを写す」を、
+  「`facts/`・`ops/`・`arm-map/`・`grade/` と `trials/<trial>/goal-grader/` は全部、`trials/<trial>/repo` は `out/` と HEAD の commit だけを写す」に直した
+  （unit real-eval）。`raw/MANIFEST.sha256` の範囲（`--out` 全体の file ごとの sha256）は変えない。

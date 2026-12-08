@@ -9,7 +9,8 @@ updated: 2026-12-08
 real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-llm](../2026-12-07-goal-loop-real-llm.md)）の子 pilot-loop。
 [ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) D2〜D4・D6・D7 の pilot の入口を作った。
 WorkUnit ごとの記録は同名 dir の [c11-case](pilot-loop/c11-case.md)・[pilot-budget](pilot-loop/pilot-budget.md)・[driver-c11](pilot-loop/driver-c11.md)・
-[launcher-gate-order](pilot-loop/launcher-gate-order.md)・[stub-verify](pilot-loop/stub-verify.md)。この file は WorkUnit approval-runbook が書いた。
+[launcher-gate-order](pilot-loop/launcher-gate-order.md)・[stub-verify](pilot-loop/stub-verify.md)・[review-fix](pilot-loop/review-fix.md)。この file は WorkUnit approval-runbook が書き、
+plan v3 の final review の不合格 2 件（条件 1・4）を直した WorkUnit review-fix が結果と未解決を更新した。
 基準は `git merge-base HEAD main`（WU は `$CELERIS_WU_BASE`）。
 
 ## 結論
@@ -33,6 +34,8 @@ WorkUnit ごとの記録は同名 dir の [c11-case](pilot-loop/c11-case.md)・[
 - pilot-loop stub-verify: launcher-gate-order の後の HEAD で LLM 0 の確認を流し直し、7 件の exit 0 と stub の試行・negative.py の結果を記録する
 - pilot-loop approval-runbook: 承認 item5 の記録・人の runbook・ADR D7 の付記・task の進捗を書く
 - pilot-loop approval-runbook: 進捗に提出時の HEAD の検査の結果を書く
+- pilot-loop review-fix: fixtures に bytecode を書かない import と goal-grader の写し先 trials/<trial>/goal-grader/<o>/
+- pilot-loop review-fix: ADR D4 の付記と進捗に原因・直した所・check の結果を書く
 - 統合の commit（integrate wu/c11-case・wu/pilot-budget・wu/driver-c11）
 
 ## 受け入れ条件ごとの証拠
@@ -40,8 +43,14 @@ WorkUnit ごとの記録は同名 dir の [c11-case](pilot-loop/c11-case.md)・[
    - `bash scripts/dev/long-horizon-pilot-llm.sh --harness stub --cases C11,C06,C10 --arms new,old.passive --seeds 1`: exit 0、6 試行を採点（[stub-verify](pilot-loop/stub-verify.md) の表）。
      new の 3 試行は全述語 pass、old.passive の 3 試行は `outcome_reached(o1)` が fail（grader: missing_file）。simulated。
 1. config-stub の new の arm で pivot の case の root の goal-grader/<o>/result.json が reached になる
-   - `--harness config-stub --cases C11 --arms new --seeds 1`: exit 0。`goal-grader/<試行の id>/o1/result.json` は reached（kind stub、check exit 0）（stub-verify）。
-2. pilot の script の試験が通る（stub-verify。launcher-gate-order の後の HEAD で実行）
+   - 受け入れ条件 1 と同じ command（out は `${TMPDIR:-/tmp}/glr-cstub-fix`）: exit 0。glob `goal-grader/*/result.json` が
+     `trials/<試行の id>/goal-grader/o1/result.json` を見つけ、reached（kind stub、check.txt の exit 0）（review-fix。提出時の HEAD で実行）。
+   - plan v3 の final review では不合格だった。driver.py が写しを `--out/goal-grader/<試行の id>/o1/` に書き、glob に一致しなかった（file は reached）。
+     review-fix が写し先を `--out/trials/<試行の id>/goal-grader/<o>/` に変え、旧い `--out/goal-grader/` は書かない。ADR D4 は末尾の付記 2026-12-08 で直した。
+     stub-verify の記録の path は旧い写し先のまま（その WU の時点の記録）。
+2. pilot の script の試験が通る（stub-verify。launcher-gate-order の後の HEAD で実行。review-fix の後の HEAD で下の 2 件を流し直した）
+   - review-fix: 条件 2 の command（long-horizon-pilot と goal-loop-eval の `test_*.py` を `python3 -I` で全部）: exit 0、11 file とも OK。
+     `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh`: exit 0（新しい写し先・glob・旧い写し先なしを (2) で確かめる）。
    - `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh`: exit 0、`test-real-llm-entry: OK`。
    - `bash scripts/dev/test-long-horizon-pilot.sh`: exit 0、`test-long-horizon-pilot: ok`（test-launcher-refusals ok: 7 refusals, cargo not started）。
    - `bash scripts/dev/long-horizon-pilot/test-pilot-drain.sh`: exit 0。
@@ -52,8 +61,13 @@ WorkUnit ごとの記録は同名 dir の [c11-case](pilot-loop/c11-case.md)・[
    - `approved_at` は決定 `item5-real-llm` の `answered_at`（`2026-12-06T16:07:43.11459947Z`）を DB（`$CELERIS_RUN_DB`）を `mode=ro` で開いて写した。
      `account`・`model` は決定 `approval-account-model` の答え（`claude_max_personal`・`claude-sonnet-5-5`、answered_at `2026-12-07T20:09:40.476686399Z`）。
 4. repo の検査と文書の検査が通る（下の「検査」）。
+   - plan v3 の final review では不合格だった。`test_grader_input.py` と `negative.py` が `check_outcome.py` を import して
+     `tests/fixtures/long-horizon/grader/__pycache__` を書き、その後の test-affected で `long_horizon_public_contract_manifest_covers_all_fixtures` が落ちた。
+     review-fix が 2 file に `sys.dont_write_bytecode = True` を置き、2 つの試験で fixtures の下に `__pycache__` が無いことを確かめる。
+     python の試験の後の `cargo nextest run -p celeris-campaign --test long_horizon_public_contract` は 14 件 pass（review-fix）。
 
 ## 検査（提出時の HEAD で実行）
+review-fix の後の HEAD の検査（test-affected・clippy・fmt・文書の検査）は [review-fix](pilot-loop/review-fix.md) の「検査」にある。下の表は approval-runbook の時点のもの。
 2026-12-08T04:14:28Z〜04:18:25Z に、WorkUnit approval-runbook の commit「pilot-loop approval-runbook: 承認 item5 の記録・人の runbook・ADR D7 の付記・task の進捗を書く」の後の HEAD で実行した。
 
 | command | exit | 秒 | 要点 |
@@ -70,6 +84,8 @@ WorkUnit ごとの記録は同名 dir の [c11-case](pilot-loop/c11-case.md)・[
 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は 4 件（ADR・approval-item5.json・pilot-loop.md・runbook.md）。
 
 ## 未解決
+- Task の受け入れ条件 4 の command（基準 `git merge-base HEAD main` の test-affected）を python の試験の後に流す確認は、review-fix の WU では
+  していない（WU の test-affected は `$CELERIS_WU_BASE` が基準）。統合 integrate-repair と final review が流す。
 - 実 LLM の pilot は未実施（人が runbook で流す）。費用・時間・pivot の妥当性・達成率は未計測。
 - `docs/ops/project-controller.md` の実 LLM の pilot の段落（「daemon の USD 予算は承認の `max_usd`」）は、unit pilot-budget の後の規則
   （試行の `max_usd_per_day` = min(case の上限, 60 − 実測の和)、`--seeds`・`--total-wall-secs`・止める条件）を反映していない。この WorkUnit の範囲の外なので直していない。

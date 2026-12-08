@@ -1913,3 +1913,6 @@ async fn decision_fail_closed_failed_atomic_node_records_decisions() {
         "the run after the answer starts over"
     );
 }
+
+/// ADR-0079 付記（2026-12-08）: open の決定の `needed_before` の待ちを、replan・段の continue・依存の解決の後も守る。
+mod needed_before_hold;

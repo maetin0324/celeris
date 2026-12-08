@@ -482,6 +482,43 @@ class TrialEnd(unittest.TestCase):
         self.assertEqual(got, {"o1": {"files": ["result.json"], "check_exit": None, "result": "reached"}})
 
 
+class SetupCosDrain(unittest.TestCase):
+    """setup の daemon を止める前の CoS chat run の drain（付記 2026-12-08 trial-cut）。
+
+    守る不変条件: 戦略 v1 の setup の間に起きた案件の CoS chat run が、終わって usage が書かれる前に setup の daemon を止めない。
+    期限までに終わらなければ試行を失敗にする（usage の無い interrupted の run を試行の daemon に持ち込まない）。既存の試験で
+    検出できない理由: drain は試行の終わりにだけあり、単体試験（test_pilot_drain.py）は drain の関数だけを見ていた。setup の
+    直後に daemon を止めると、run は usage の無い interrupted になり、試行の controller の予算の guard が usd_unknown で root を
+    起こさずに blocked にした（SIGSTOP の再現は進捗 pilot-loop/trial-cut.md）。"""
+
+    def trial(self, rows):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="driver-setup-drain-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        c = sqlite3.connect(tmp / "celeris.sqlite3")
+        c.execute("CREATE TABLE chat_threads (id TEXT, project_id TEXT)")
+        c.execute("CREATE TABLE chat_runs (run_id TEXT, thread_id TEXT, state TEXT, reason TEXT, started_at TEXT, "
+                  "finished_at TEXT, usage_json TEXT, launched_at TEXT, prelaunch_reason TEXT, launch_tracked INTEGER)")
+        c.execute("INSERT INTO chat_threads VALUES ('T1', ?)", (PID,))
+        c.executemany("INSERT INTO chat_runs VALUES (?, 'T1', ?, ?, 'x', ?, ?, 'x', NULL, 1)", rows)
+        c.commit()
+        c.close()
+        t = driver.Trial.__new__(driver.Trial)
+        t.a = types.SimpleNamespace(drain_settle_secs=0.0)
+        t.db, t.pid, t.deadline = tmp / "celeris.sqlite3", PID, time_now()
+        return t
+
+    def test_settled_runs_pass_and_return_the_drain_result(self):
+        t = self.trial([("r1", "completed", None, "y", '{"input_tokens": 1}')])
+        got = t.settle_setup_cos()
+        self.assertEqual(got["timed_out"], [])
+
+    def test_an_interrupted_run_without_usage_fails_the_trial(self):
+        t = self.trial([("r1", "completed", None, "y", '{"input_tokens": 1}'),
+                        ("r2", "interrupted", "orphan takeover; continuing in a new run", "y", None)])
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            t.settle_setup_cos()
+
+
 def time_now():
     return driver.time.time()
 

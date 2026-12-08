@@ -825,6 +825,7 @@ max_usd_per_day = {a.max_usd_per_day}
             time.sleep(1)
         if status != "done" or approval is None:
             die(f"the strategy v1 setup task {tid} ended {status} (approval {approval})")
+        settled = self.settle_setup_cos()
         conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
         reviews = [json.loads(j) for (j,) in conn.execute(
             "SELECT json FROM events WHERE task_id = ? AND json_extract(json,'$.type') IN "
@@ -837,7 +838,20 @@ max_usd_per_day = {a.max_usd_per_day}
         self.op("strategy_v1", setup=True, harness="stub", task=tid, artifact=name, sha256=approval["sha256"],
                 selected=selected, candidates=[c["id"] for c in public["candidates"]], approval=approval,
                 critic={"task_status": status, "review_events": [e.get("type") for e in reviews]},
-                runs=runs, counted_in_trial_usd=False)
+                runs=runs, counted_in_trial_usd=False,
+                cos_drain={"waited_secs": settled["waited_secs"], "rounds": settled["rounds"]})
+
+    def settle_setup_cos(self):
+        """setup の daemon を止める前に、setup の間に起きた案件の CoS chat run（決定の問い・答え・task の done が起こす）が
+        終わって usage が書かれるのを待つ（drain_cos と同じ待ち）。共有の期限までに終わらなければ試行を失敗にする。
+
+        setup の daemon は直後の deploy_ts で止まる。run の途中で止めると、run は usage の無い interrupted（orphan takeover）で
+        残り、試行の daemon の controller の予算の guard が費用不明（`pc/guard/budget` の usd_unknown）で root を起こさずに
+        blocked にし、試行の終わりの drain も期限まで待つ（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 trial-cut）。"""
+        settled = self.drain_cos()
+        if settled["timed_out"]:
+            die(f"the strategy v1 setup left CoS chat runs unsettled at the deadline: {settled['timed_out']}")
+        return settled
 
     def artifact_bytes(self, name, sha):
         """一時の home の下の成果物 `name` のうち sha256 が `sha` の file の中身（setup の版 v1 を読む）。"""
@@ -1003,9 +1017,9 @@ max_usd_per_day = {a.max_usd_per_day}
         self.stop()
         self.stop_broker()
 
-    def run_drain(self):
-        """最後の操作の後、daemon に SIGTERM を送る前に、案件の CoS run が終わって usage が書かれるまで待つ（D3-2）。
-        DB の読み取りだけ（1 秒間隔）。共有の期限を過ぎて残る run は collect が cos_drain_timeout にする。"""
+    def drain_cos(self):
+        """daemon に SIGTERM を送る前に、案件の CoS chat run が終わって usage が書かれるまで待つ（D3-2）。
+        DB の読み取りだけ（1 秒間隔）。共有の期限で打ち切り、pilot_drain.drain の結果を返す。"""
         def pending():
             conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
             conn.row_factory = sqlite3.Row
@@ -1013,7 +1027,11 @@ max_usd_per_day = {a.max_usd_per_day}
                 return pilot_drain.unsettled(pilot_drain.read_chat_runs(conn, self.pid))
             finally:
                 conn.close()
-        self.drain_result = pilot_drain.drain(pending, deadline=self.deadline, settle_secs=self.a.drain_settle_secs)
+        return pilot_drain.drain(pending, deadline=self.deadline, settle_secs=self.a.drain_settle_secs)
+
+    def run_drain(self):
+        """試行の最後の操作の後の drain。共有の期限を過ぎて残る run は collect が cos_drain_timeout にする。"""
+        self.drain_result = self.drain_cos()
         self.op("drain", waited_secs=self.drain_result["waited_secs"], timed_out=self.drain_result["timed_out"])
 
     def check_forge(self):

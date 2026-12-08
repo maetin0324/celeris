@@ -361,3 +361,7 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
   確認の合格に見えた。`--harness config` の停止（承認の上限・止める条件）の exit 3 と gate の意味は変えない。
 - root の作成までの約 30 秒は API の wake の coalesce（`crates/task-api` の固定 30 秒。daemon の `[project_controller] coalesce_secs` は効かない）による。
   この unit の範囲の外なので直さず、記録 `agent-docs/progress/2026-12-07-goal-loop-real-llm/pilot-loop/trial-cut.md` の提案に書いた。
+- D2 の開始時の戦略 v1 の setup: driver は setup の daemon を止める前に、案件の CoS chat run が終わって usage が書かれるのを試行の終わりと同じ
+  drain（`pilot_drain.drain`）で待つ。共有の期限までに終わらなければ試行を失敗にする。理由: setup の task の done・決定の問いと答えが起こす CoS chat run を
+  途中で止めると、run は usage の無い `interrupted` で残り、試行の daemon の controller が予算の guard（`pc/guard/budget` の `usd_unknown`）で root を起こさずに
+  `blocked` になる（SIGSTOP で再現。記録 `pilot-loop/trial-cut.md`）。

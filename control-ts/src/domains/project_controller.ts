@@ -3,7 +3,9 @@
 // TS は DB も system も書かない。起票・CoS の入力・受信箱・記録は Rust が proposal を検証してから行う。
 // 参照実装は無い（旧 Rust の判定は存在しない）。方針の期待値は project_controller.test.ts、Rust が守らせる不変条件は
 // fixtures/project_controller/invariants.jsonl にある。領域の file は互いに import しない（compare.mjs の loader の制約）。
-// worker の報告・成果物の文は snapshot に無い。root の本文に転記するのは人の依頼文（request）と Outcome の文だけ（I11）。
+// worker の報告・成果物の文は snapshot に無い。root の本文に転記するのは人の依頼文（request）・Outcome の文と、人が承認した
+// 戦略の版の selected の候補の 4 欄（id・title・stop_when・reevaluate_when）だけ（I11。ADR 2026-12-07-goal-loop-real-llm-loop の
+// 付記 2026-12-08 unit strategy-root (1)(3)）。
 
 export type ActionKind =
   | "continue"
@@ -166,6 +168,31 @@ export interface ProjectSnapshot {
   checkpoints?: SnapshotCheckpoint[];
   /** 人が Roadmap に記録した到達の Outcome の id（D1。Rust が導く）。欄の無い snapshot は空として読む。 */
   recorded_outcome_ids: string[];
+  /**
+   * 案件の承認済みの最新の戦略の版と selected の候補（Rust の SnapshotStrategy。付記 2026-12-08 unit strategy-root (1)）。
+   * 承認済みの版が無い案件では Rust が key を出さない。`parseInput` は欄の無い snapshot を null として読む。
+   */
+  strategy?: SnapshotStrategy | null;
+}
+
+/** 承認済みの戦略の版 1 件（Rust の SnapshotStrategy）。導出は Rust（`project_snapshot::strategy_series`）で、TS は読むだけ。 */
+export interface SnapshotStrategy {
+  /** `artifact:<文書の task>/<name>`（SnapshotCheckpoint.strategy_ref と同じ形）。 */
+  strategy_ref: string;
+  task_id: string;
+  /** `strategy/<strategy_id>/v<n>.json`。 */
+  name: string;
+  /** 承認の決定の問いの sha256（64 桁の hex）。 */
+  sha256: string;
+  strategy_id: string;
+  version: number;
+  /** selected の候補の 4 欄だけ（approach・experiment・cost・仮説は Rust が入れない。I11）。 */
+  selected: {
+    id: string;
+    title: string;
+    stop_when: string[];
+    reevaluate_when: string[];
+  };
 }
 
 export interface WaitingOn {
@@ -182,6 +209,11 @@ export interface RootSpec {
   stages_hint: string[];
   continues_root_ids: string[];
   outcome_ids: string[];
+  /**
+   * root が従う戦略の版の参照（付記 2026-12-08 unit strategy-root (2)）。snapshot の `strategy.strategy_ref` の 1 件か、
+   * 戦略の無い案件では空。Rust の validate_launch（root_refs_invalid・root_strategy_mismatch）がこの値を snapshot と照らす。
+   */
+  refs: string[];
 }
 
 export type ProjectAction =
@@ -232,6 +264,8 @@ export const POLICY = {
   /** Rust の上限（ROOT_TITLE_MAX・ROOT_OBJECTIVE_MAX）。 */
   titleMax: 200,
   objectiveMax: 8000,
+  /** objective に写す戦略の 1 行（候補の title・stop_when・reevaluate_when の各項目）の上限（Rust の SHORT_TEXT_MAX）。 */
+  strategyLineMax: 256,
   /** Rust の上限（CHECKPOINT_TRIGGERS_MAX）。evaluate 1 回の trigger の数。 */
   checkpointTriggersMax: 8,
   /** R1 の問いに名を挙げる未到達の Outcome の数（Outcome は最大 64 件。summary を Rust の LONG_TEXT_MAX に収める）。 */
@@ -342,7 +376,7 @@ export function parseInput(input: unknown): ProjectSnapshot {
     "roadmap",
     "authority",
   ];
-  const optional = ["checkpoints", "recorded_outcome_ids"];
+  const optional = ["checkpoints", "recorded_outcome_ids", "strategy"];
   for (const k of keys) if (!(k in input)) fail(`missing ${k}`);
   for (const k of Object.keys(input))
     if (!keys.includes(k) && !optional.includes(k)) fail(`unknown field ${k}`);
@@ -364,7 +398,57 @@ export function parseInput(input: unknown): ProjectSnapshot {
     ...s,
     roots: s.roots.map(parseRoot),
     recorded_outcome_ids: strList(input.recorded_outcome_ids, "recorded_outcome_ids"),
+    strategy: parseStrategy(input.strategy),
   };
+}
+
+/** snapshot の `strategy`（Rust の SnapshotStrategy。deny_unknown_fields と同じ欄の集合）。欄が無い・null なら null。 */
+function parseStrategy(v: unknown): SnapshotStrategy | null {
+  if (v === undefined || v === null) return null;
+  const keys = ["strategy_ref", "task_id", "name", "sha256", "strategy_id", "version", "selected"];
+  if (
+    !isObj(v) ||
+    Object.keys(v).length !== keys.length ||
+    !keys.every((k) => k in v) ||
+    !["strategy_ref", "task_id", "name", "sha256", "strategy_id"].every((k) => typeof v[k] === "string") ||
+    typeof v.version !== "number"
+  )
+    fail("strategy");
+  const c = v.selected;
+  const ckeys = ["id", "title", "stop_when", "reevaluate_when"];
+  if (
+    !isObj(c) ||
+    Object.keys(c).length !== ckeys.length ||
+    !ckeys.every((k) => k in c) ||
+    typeof c.id !== "string" ||
+    typeof c.title !== "string"
+  )
+    fail("strategy.selected");
+  return {
+    ...(v as unknown as SnapshotStrategy),
+    selected: {
+      id: c.id,
+      title: c.title,
+      stop_when: strList(c.stop_when, "strategy.selected.stop_when"),
+      reevaluate_when: strList(c.reevaluate_when, "strategy.selected.reevaluate_when"),
+    },
+  };
+}
+
+/**
+ * 承認済みの戦略を root の objective に書く段落（付記 2026-12-08 unit strategy-root (3)）。指示の文は task の目的の文どおりで、
+ * 候補の title を括弧で添えるだけ。stop_when・reevaluate_when は文書の順で `- ` の行にし、空なら見出しごと出さない。
+ */
+function strategyParagraph(st: SnapshotStrategy): string {
+  const line = (t: string) => truncate(t, POLICY.strategyLineMax);
+  const c = st.selected;
+  const list = (head: string, items: string[]) =>
+    items.length === 0 ? [] : [head, ...items.map((x) => `- ${line(x)}`)];
+  return [
+    `承認済みの戦略 ${st.strategy_id} v${st.version}（${st.strategy_ref}、sha256 ${st.sha256.slice(0, 16)}）。selected の候補 ${c.id}「${line(c.title)}」を実行する。反証の条件に当たったら、選ばれていない手に移らず、計測の証拠を書いて終える。`,
+    ...list("反証の条件（stop_when）:", c.stop_when),
+    ...list("再評価の条件（reevaluate_when）:", c.reevaluate_when),
+  ].join("\n");
 }
 
 function truncate(text: string, max: number): string {
@@ -1122,11 +1206,15 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
     )
     .map((r) => r.id);
   if (last !== undefined) continues.push(last.r.id);
+  // 承認済みの戦略は先の root の続きの後・retry.why の前に置く（付記 unit strategy-root (3)）。依頼の原文は最後なので、
+  // objectiveMax の切り詰めは原文の末尾から掛かり、戦略の行は先に切れない。戦略の無い案件では段落も refs も足さない。
+  const strategy = s.strategy ?? null;
   const objective = [
     `案件「${s.project.title}」の途中目標 ${next.id}「${next.title}」を達成する。`,
     continues.length > 0
       ? `この root は先の root ${continues.join(", ")} の成果の続き。先の成果は main にある。`
       : "",
+    strategy !== null ? strategyParagraph(strategy) : "",
     retry !== null ? retry.why : "",
     "案件の依頼（人の原文）:",
     s.project.request,
@@ -1147,6 +1235,7 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
         stages_hint: [],
         continues_root_ids: [...new Set(continues)],
         outcome_ids: [next.id],
+        refs: strategy !== null ? [strategy.strategy_ref] : [],
       },
     },
     launchRule ?? "pc/outcome-open",

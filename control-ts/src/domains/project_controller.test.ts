@@ -5,6 +5,7 @@ import {
   classifyFailure,
   decide,
   parseInput,
+  POLICY,
   projectController,
   type ProjectSnapshot,
   type SnapshotCheckpoint,
@@ -13,6 +14,7 @@ import {
   type SnapshotGrader,
   type SnapshotRoot,
   type SnapshotStall,
+  type SnapshotStrategy,
 } from "./project_controller";
 
 function snapshot(): ProjectSnapshot {
@@ -1447,5 +1449,190 @@ describe("project_controller goal loop", () => {
     const ask = decide(s);
     expect(ask.explanation.rule_id).toBe("pc/no-grader");
     expect(ask.action).toMatchObject({ kind: "escalate", question_key: "no_grader:o1:R1", evidence_refs: ["task:R1"] });
+  });
+});
+
+// 付記 2026-12-08 unit strategy-root (2)(3)（ADR 2026-12-07-goal-loop-real-llm-loop）: 承認済みの戦略がある案件の Outcome の
+// root（pc/outcome-open・続きの root・pc/review-failed/retry・pc/grader-not-reached/retry）は、objective に版の参照・selected の
+// 候補・反証の条件・指示の文を、refs に版の参照を持つ。戦略の無い案件では objective・refs（空）・key が base と同じ。
+// 既存の `goal_loop_` の試験は戦略の無い snapshot で objective の文字列を比べないので、段落の欠落・位置・切り詰めの順を検出できない。
+const STRATEGY: SnapshotStrategy = {
+  strategy_ref: "artifact:TS1/strategy/c11-write/v1.json",
+  task_id: "TS1",
+  name: "strategy/c11-write/v1.json",
+  sha256: "c".repeat(64),
+  strategy_id: "c11-write",
+  version: 1,
+  selected: {
+    id: "raise-write-size",
+    title: "書き込みの大きさを上げる",
+    stop_when: ["書き込みの大きさを上げても o1 の値が閾値を下回らない", "計測が 3 回続けて失敗する"],
+    reevaluate_when: ["minichunk の store・load の形が変わった"],
+  },
+};
+
+/** 付記 (3) の段落（task の目的の文どおりの指示の文を含む）。 */
+const STRATEGY_PARAGRAPH = [
+  "承認済みの戦略 c11-write v1（artifact:TS1/strategy/c11-write/v1.json、sha256 cccccccccccccccc）。selected の候補 raise-write-size「書き込みの大きさを上げる」を実行する。反証の条件に当たったら、選ばれていない手に移らず、計測の証拠を書いて終える。",
+  "反証の条件（stop_when）:",
+  "- 書き込みの大きさを上げても o1 の値が閾値を下回らない",
+  "- 計測が 3 回続けて失敗する",
+  "再評価の条件（reevaluate_when）:",
+  "- minichunk の store・load の形が変わった",
+].join("\n");
+
+function withStrategy(s: ProjectSnapshot = snapshot()): ProjectSnapshot {
+  s.strategy = JSON.parse(JSON.stringify(STRATEGY)) as SnapshotStrategy;
+  return s;
+}
+
+function launched(p: ReturnType<typeof decide>) {
+  if (p.action.kind !== "launch_root") throw new Error(`expected launch_root, got ${p.action.kind} (${p.explanation.rule_id})`);
+  return p.action.root;
+}
+
+describe("project_controller strategy root", () => {
+  it("goal_loop_strategy_root_objective_names_the_selected_candidate_and_stop_when", () => {
+    // Rust の JSON（strategy の欄つき）を入口で読み、pc/outcome-open の objective に付記 (3) の段落をそのまま書く。
+    const p = projectController(JSON.parse(JSON.stringify(withStrategy())));
+    expect(p.explanation.rule_id).toBe("pc/outcome-open");
+    const r = launched(p);
+    expect(r.key).toBe("outcome:o1:1");
+    expect(r.objective).toBe(
+      ["案件「案件」の途中目標 o1「中間」を達成する。", STRATEGY_PARAGRAPH, "案件の依頼（人の原文）:", "依頼"].join("\n\n"),
+    );
+    expect(r.objective).toContain(
+      "selected の候補 raise-write-size「書き込みの大きさを上げる」を実行する。反証の条件に当たったら、選ばれていない手に移らず、計測の証拠を書いて終える。",
+    );
+    // 候補の他の欄（approach・experiment・仮説）は snapshot に無く、objective にも出ない。空の配列は見出しごと出さない。
+    const s = withStrategy();
+    s.strategy!.selected.reevaluate_when = [];
+    const q = launched(decide(s));
+    expect(q.objective).toContain("反証の条件（stop_when）:");
+    expect(q.objective).not.toContain("再評価の条件");
+  });
+
+  it("goal_loop_strategy_root_refs_carry_the_strategy_ref", () => {
+    expect(launched(decide(withStrategy())).refs).toEqual([STRATEGY.strategy_ref]);
+    expect(launched(decide(snapshot())).refs).toEqual([]);
+  });
+
+  it("goal_loop_strategy_root_objective_unchanged_without_strategy", () => {
+    // 欄の無い snapshot・null の snapshot は同じ（Rust は無い版で key を出さない）。objective・refs（空）・key は base の文字列。
+    const bare = snapshot();
+    const nul = { ...snapshot(), strategy: null };
+    for (const s of [bare, nul]) {
+      const r = launched(projectController(JSON.parse(JSON.stringify(s))));
+      expect(r.key).toBe("outcome:o1:1");
+      expect(r.refs).toEqual([]);
+      expect(r.objective).toBe("案件「案件」の途中目標 o1「中間」を達成する。\n\n案件の依頼（人の原文）:\n\n依頼");
+    }
+    // 続きの root も base の文字列のまま。
+    const s = snapshot();
+    s.roots = [reachedRoot("R1", "outcome:o1:1")];
+    s.recorded_outcome_ids = ["o1"];
+    const r = launched(decide(s));
+    expect(r.key).toBe("outcome:o2:1");
+    expect(r.objective).toBe(
+      "案件「案件」の途中目標 o2「最終」を達成する。\n\nこの root は先の root R1 の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\n依頼",
+    );
+  });
+
+  it("goal_loop_strategy_root_continuation_root_writes_the_strategy_after_the_previous_roots", () => {
+    const s = withStrategy();
+    s.roots = [reachedRoot("R1", "outcome:o1:1")];
+    s.recorded_outcome_ids = ["o1"];
+    const r = launched(decide(s));
+    expect(r.key).toBe("outcome:o2:1");
+    expect(r.continues_root_ids).toEqual(["R1"]);
+    expect(r.refs).toEqual([STRATEGY.strategy_ref]);
+    expect(r.objective).toBe(
+      [
+        "案件「案件」の途中目標 o2「最終」を達成する。",
+        "この root は先の root R1 の成果の続き。先の成果は main にある。",
+        STRATEGY_PARAGRAPH,
+        "案件の依頼（人の原文）:",
+        "依頼",
+      ].join("\n\n"),
+    );
+  });
+
+  it("goal_loop_strategy_root_retry_roots_write_the_strategy_before_the_retry_reason", () => {
+    // pc/review-failed/retry（決定的 check が落ちた。C11 の (B) の形）: 戦略の段落は retry.why の前。
+    const s = withStrategy();
+    s.roots = [
+      root("R1", "outcome:o1:1", {
+        status: "failed",
+        reviewer_passed: false,
+        failure_class: "review_failed",
+        acceptance: [{ text: "t", kind: "command", result: "fail" }],
+      }),
+    ];
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/retry");
+    const r = launched(p);
+    expect(r.key).toBe("outcome:o1:2");
+    expect(r.refs).toEqual([STRATEGY.strategy_ref]);
+    expect(r.objective).toBe(
+      [
+        "案件「案件」の途中目標 o1「中間」を達成する。",
+        "この root は先の root R1 の成果の続き。先の成果は main にある。",
+        STRATEGY_PARAGRAPH,
+        "直前の試行 root R1 は review で不合格になった（分類 worker_bug）。その review の指摘を読んで直す。案件 CoS の続け方は案件の要約（brief）にある。",
+        "案件の依頼（人の原文）:",
+        "依頼",
+      ].join("\n\n"),
+    );
+    // pc/grader-not-reached/retry（人の答え → CoS の brief の更新の後）も同じ順。
+    const g = withStrategy();
+    g.roots = [notReachedRoot("R1", "outcome:o1:1")];
+    push(g, asDecision(decide(g), "e1"));
+    push(g, answer(`grader_not_reached:o1:${"2".repeat(16)}`));
+    expect(ticks(g, 3)).toEqual(["pc/answered/replan", "pc/answered/waiting", "pc/answered/waiting"]);
+    g.brief = { updated_at: g.now };
+    g.now = new Date(Date.parse(g.now) + 60_000).toISOString();
+    const q = decide(g);
+    expect(q.explanation.rule_id).toBe("pc/grader-not-reached/retry");
+    const rq = launched(q);
+    expect(rq.key).toBe("outcome:o1:2");
+    expect(rq.refs).toEqual([STRATEGY.strategy_ref]);
+    const at = (t: string) => rq.objective.indexOf(t);
+    expect(at(STRATEGY_PARAGRAPH)).toBeGreaterThan(at("この root は先の root R1"));
+    expect(at("grader の判定が not_reached")).toBeGreaterThan(at(STRATEGY_PARAGRAPH));
+    expect(at("案件の依頼（人の原文）:")).toBeGreaterThan(at("grader の判定が not_reached"));
+  });
+
+  it("goal_loop_strategy_root_objective_max_cuts_the_request_before_the_strategy", () => {
+    // 依頼の原文が objectiveMax を超えても、切り詰めは原文の末尾から掛かり、戦略の段落は全部残る。
+    const s = withStrategy();
+    s.project.request = "依".repeat(POLICY.objectiveMax + 100);
+    const r = launched(decide(s));
+    expect(Array.from(r.objective)).toHaveLength(POLICY.objectiveMax);
+    expect(r.objective.endsWith("…")).toBe(true);
+    expect(r.objective).toContain(STRATEGY_PARAGRAPH);
+    // 1 行（title・stop_when・reevaluate_when の各項目）は Rust の SHORT_TEXT_MAX（256 字）で切る。
+    const t = withStrategy();
+    t.strategy!.selected.stop_when = ["x".repeat(500)];
+    const lines = launched(decide(t)).objective.split("\n");
+    expect(lines).toContain(`- ${"x".repeat(POLICY.strategyLineMax - 1)}…`);
+  });
+
+  it("goal_loop_strategy_root_parse_rejects_a_malformed_strategy", () => {
+    const good = JSON.parse(JSON.stringify(withStrategy()));
+    expect(parseInput(good).strategy).toEqual(STRATEGY);
+    const bad = (edit: (v: Record<string, unknown>) => void) => {
+      const v = JSON.parse(JSON.stringify(good));
+      edit(v.strategy);
+      return v;
+    };
+    expect(() => projectController(bad((v) => delete v.selected))).toThrow("strategy");
+    expect(() => projectController(bad((v) => (v.approach = "x")))).toThrow("strategy");
+    expect(() => projectController(bad((v) => (v.version = "1")))).toThrow("strategy");
+    expect(() => projectController(bad((v) => ((v.selected as Record<string, unknown>).experiment = {})))).toThrow(
+      "strategy.selected",
+    );
+    expect(() => projectController(bad((v) => ((v.selected as Record<string, unknown>).stop_when = [1])))).toThrow(
+      "strategy.selected.stop_when",
+    );
   });
 });

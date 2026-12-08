@@ -388,3 +388,167 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
   ある間は出さない。12-08 12:40Z の実 LLM の pilot の C11 old.passive s1 は、CoS chat run の実行中に `quiet` で終わり、切られた run の usage に
   `cost_usd` が無く `usd_missing` で止まった。終わり方の値（`END_VALUES`）と new の arm の判定、費用の欠測で止める規則は変えない。
   記録 `agent-docs/progress/2026-12-07-goal-loop-real-llm/pilot-fix/quiet-inflight.md`。
+
+## 付記 2026-12-08（unit strategy-root: 承認済みの戦略を Outcome の root に渡す）
+
+実 LLM の pilot（12 試行）で new の C11 の 2 試行は、承認済みの戦略 v1 の `selected` の候補 `raise-write-size` を試さず、別の手で最初の root で o1 に
+到達した。原因は `control-ts/src/domains/project_controller.ts` の `launch_root`（規則 10。`pc/outcome-open` と続きの root）の objective が
+Outcome・先の root・依頼の原文だけで、案件の承認済みの戦略の版（`selected` の候補・`stop_when`・`reevaluate_when`）を root に渡さないこと。
+この付記は、code を読んで決めた形を (1)〜(6) に書く（この unit は code を書かない。実装は後の unit snapshot・root-link・ts-launch・pivot-e2e・stub-c11）。
+読んだ code は記録 [strategy-root/adr.md](../progress/2026-12-07-goal-loop-real-llm/strategy-root/adr.md) にある。
+
+### (1) snapshot の欄 `strategy` と、承認済みの版の導出の置き場
+
+- 欄: `ProjectSnapshot.strategy: Option<SnapshotStrategy>`（`crates/task-core/src/project_proposal.rs`。`#[serde(default, skip_serializing_if = "Option::is_none")]`。
+  `checkpoints`・`recorded_outcome_ids` と同じく保存しない導出の欄で、無い案件では直列化に出さない）。TS の `parseInput` は `optional` に `strategy` を足す。
+  snapshot の形は base と同じまま（`strategy` の無い fixture・runner の probe はそのまま読める）。
+
+  ```json
+  {"strategy": {
+     "strategy_ref": "artifact:<文書の task id>/strategy/<strategy_id>/v<n>.json",
+     "task_id": "<文書の task id>", "name": "strategy/<strategy_id>/v<n>.json", "sha256": "<承認の決定の問いの sha256（64 桁の hex）>",
+     "strategy_id": "<strategy_id>", "version": <n>,
+     "selected": {"id": "<候補の id>", "title": "<候補の title>", "stop_when": ["…"], "reevaluate_when": ["…"]}}}
+  ```
+
+  `strategy_ref` は `SnapshotCheckpoint.strategy_ref` と同じ形（`artifact:<task>/<name>`）。`task_id`・`name`・`sha256` は `task_core::strategy_ref::StrategyRef` の
+  3 欄と同じ値で、`LaunchRootMeta.strategy`（(4)）にそのまま写せる。`selected` は候補の 4 欄だけ（`approach`・`experiment`・`cost`・仮説は入れない。
+  root の objective に写すのはこの 4 欄だけ。I11 の「worker の報告の文を入れない」と同じく、文書の他の文は入れない）。
+- 導出の規則（`crates/task-ops/src/project_overview.rs` の `strategy_series` が O2 で導く「系列ごとの承認済みの最新の版」と同じ。規約 2）:
+  1. 案件の task の決定のうち key が `strategy-approve-v<n>` で、問いが `task_core::strategy::approval_subject` の形、`task_core::strategy::human_approval` が
+     `Ok`（answered・最後の回答が `human:` の `approve`）のもの。系列（文書の task, strategy_id）ごとに版の最大。
+  2. その版の成果物 `strategy/<id>/v<n>.json` を文書の task の `ArtifactProduced` と workspace の file から読む（`project_snapshot::artifact_bytes`）。
+     `task_core::strategy::validate_document`（`Intent::Record`）の `Stale`・`ContentHash` の違反、承認の sha256 と成果物の sha256 の不一致（O2 の `stale`）、
+     JSON が `StrategyDocument` に読めない、のどれかなら**欄を出さない**（O2 は `contradicted` で表示するが、root に渡す戦略は矛盾の無い版だけ）。
+  3. `candidates` のうち `selected` が真で `state` が `rejected` でない候補がちょうど 1 件でなければ欄を出さない（実験段階の版、`selected` の無い版、
+     `selected` が却下済みの版は渡さない）。
+  4. 承認済みの版が無い案件、文書の task が案件の task でない（`scope` の外）案件でも欄を出さない。
+  5. 系列が 2 つ以上あり、どちらも 1〜3 を満たすときは、承認の決定の `answered_at` が最新の 1 件（同じなら決定の id の大きい方）。
+- 置き場: `strategy_series` と `Series`・`artifact_bytes` の読みを `project_overview.rs` から新しい module `crates/task-ops/src/strategy_series.rs`
+  （`pub(crate) fn strategy_series(store, roots, decisions, scope の task の集合, request_sha256, roadmap_version) -> Vec<Series>` と、その結果から
+  `SnapshotStrategy` を 1 件選ぶ `pub fn approved_selected(series: &[Series]) -> Option<SnapshotStrategy>`）に移す。O2 の `o2_approved`・O3〜O6 は移した
+  関数の `Series` をそのまま使う（overview の出力は変えない）。`project_snapshot::build` は `store.decisions_list` を案件の root とその子孫の task で絞って
+  同じ関数を呼び、`snapshot.strategy` に入れる。決定の読み・成果物の読み・承認の照合（`human_approval`）・stale の判定はこの 1 か所だけで、snapshot の側に
+  別の照合を書かない（規約 2・4）。`project_overview.rs` に残る `Events` の cache は、移す関数が引数で受ける。
+- `project_snapshot::build` は goal_grader の `GoalGrader::for_task` からも呼ばれる（review の度に snapshot を組む）。決定の一覧と文書 1 件の読みが増えるが、
+  表・索引は足さない。
+
+### (2) `RootSpec.refs` と `validate_launch` の規則
+
+- `RootSpec.refs: Vec<String>`（`#[serde(default)]`。判断の行に保存済みの古い `launch_root` の proposal（`decision_proposal`）を読めるようにするため。
+  旧い行を読む default で、新旧の切替 flag ではない）。TS の `launch_root` は常に `refs` を出す（戦略が無ければ `[]`）。
+- 値の形は既存の参照と同じ `artifact:<task>/<name>`（`SnapshotCheckpoint.strategy_ref`・`replan` の `context_refs` の形）。この unit の範囲では
+  `snapshot.strategy.strategy_ref` の 1 件だけ（`task:` の参照は `continues_root_ids` が既に持つので重ねない）。
+- `validate_launch`（`crates/task-core/src/project_proposal.rs`）に足す規則（どちらも `safety: false`。安全違反 `SAFETY_VIOLATIONS` の 4 件は変えない）:
+  - `root_refs_invalid`: `refs.len() > SIGNALS_MAX`（16）、または `snapshot.strategy` の `strategy_ref` 以外の値がある。
+  - `root_strategy_mismatch`: `snapshot.strategy` があるのに `refs` がその `strategy_ref` を含まない、または `snapshot.strategy` が無いのに `refs` が空でない。
+    TS が戦略を読み落としても、読み足しても、Rust が落とす（Rust と TS の parity は `control-ts/fixtures/project_controller/invariants.jsonl`
+    の `must_not_launch_root` と、D7 の fixture の生成 `project_proposal_fixture.rs` に `strategy` 付きの snapshot の行を足して確かめる）。
+- `refs` は `launch_root_spec` の `NewTaskSpec`（title・objective・acceptance・project_id・labels）には写さない。task の行に戦略の参照の列は無く、
+  `Task.inputs`（`ArtifactRef` は path・kind を持つ成果物の写し）も意味が違う。root の task が持つのは objective の文（(3)）、起票の記録が持つのは
+  `LaunchRootMeta.strategy`（(4)）。`launch_root_claim` の `request_hash` は `RootSpec` 全体の sha256 なので `refs` を含む（同じ key で中身の違う再送は
+  今までどおり衝突）。
+
+### (3) objective に足す文の正確な形
+
+TS の `launch_root` の objective は今、`[目標の 1 行, 先の root の続き, retry.why, "案件の依頼（人の原文）:", request]` を空行で結ぶ。
+`snapshot.strategy` があるとき、**先の root の続きの後・`retry.why` の前**に次の 1 段落を足す（`retry.why` の前に置くのは、review 不合格の後の
+続きでも「どの手を続けるか」が先に読めるようにするため。依頼の原文は最後のままで、8000 字の切り詰めは原文の末尾から掛かる）。
+
+```
+承認済みの戦略 <strategy_id> v<n>（<strategy_ref>、sha256 <sha256 の先頭 16 桁>）。selected の候補 <id>「<title>」を実行する。反証の条件に当たったら、選ばれていない手に移らず、計測の証拠を書いて終える。
+反証の条件（stop_when）:
+- <stop_when[0]>
+- <stop_when[1]>
+再評価の条件（reevaluate_when）:
+- <reevaluate_when[0]>
+```
+
+- 『selected の候補 <id> を実行する。反証の条件に当たったら、選ばれていない手に移らず、計測の証拠を書いて終える』の文は、候補の title を括弧で
+  添える以外は task の目的の文どおりで、語順・語を変えない（試験はこの文の完全一致で確かめる）。
+- `stop_when`・`reevaluate_when` は文書の配列をその順で `- ` の行にする。空の配列なら見出しの行ごと出さない。1 行は Rust の `truncate` と同じ 256 字で
+  切る（`signals` と同じ上限。objective 全体の 8000 字とは別）。
+- 承認済みの戦略が無い案件（`snapshot.strategy` が無い）では objective は今と同じ文字列（段落を足さない。空文字列の要素は `filter` で落ちる今の形のまま）。
+  既存の試験 `goal_loop_`（strategy の無い snapshot）が変更なしで通ることが、この「同じ」の検査になる。
+- refs（(2)）と objective は同じ `snapshot.strategy` から作る。`continues_root_ids`・`acceptance`・`key`・`title` は変えない。
+
+### (4) `LaunchRootMeta.strategy` と checkpoints の strategy root の判定
+
+- `LaunchRootMeta.strategy: Option<StrategyRef>`（`#[serde(default)]`。既存の冪等キーの行の `result_json` に無い欄は `None`）。値は
+  `snapshot.strategy` の `task_id`・`name`・`sha256` と `candidate = Some(selected.id)`。`LaunchRootMeta::for_root(root, outcomes, strategy)` が
+  起票を決めた snapshot の `strategy` から写す（TS の `refs` から逆算しない。Rust が (2) で一致を確かめた上で、snapshot の値を記録する）。
+  `outcome_specs` と同じく「起票時の値」の記録で、後で版が上がっても書き換えない。
+- root の戦略の参照の読み（strategy root の判定）を 1 つの関数にする: `task_ops::project_snapshot::root_strategy_ref(store, root: &Task) -> Result<Option<StrategyRef>>`。
+  順に (a) `task_core::strategy_reads::strategy_task_creates(store, Some(root.id))` の最初の行（CoS が `strategy` 付きで起票した root。
+  ADR 2026-11-22-parent-checkpoint-evaluator D1.1 のまま）、(b) 無ければ、root の案件の冪等キー `pc:<project>:` の行のうち `task_id` が root のものの
+  `LaunchRootMeta.strategy`。(a) と (b) は同じ root に両方は無い（controller の root は `cos_operations` を通らず、CoS の root は冪等キーの行を持たない）
+  ので、正本は root の種類ごとに 1 つ（規約 4）。
+- この関数を使う所: `project_snapshot::checkpoints`（今の `strategy_task_creates(store, Some(tid))` の呼び出しを置き換える）と
+  `task_dispatch::review::parent_evaluation`（D3.1 の入力。root が strategy root でなければ run を起こさない）。`goal_grader::for_task` の
+  「controller の root か strategy root」の判定と、`strategy_gate` の X(v)（`strategy_task_creates(store, None)`）、overview の O9 は変えない
+  （gate の X(v) は CoS の実験 task の集合で、controller の root は実験ではない。O9 は「現在の実験と Task」）。
+- それで controller の root に掛かる既存の規則（`SnapshotCheckpoint` の行が付くことで、TS・Rust の次の規則がそのまま効く）:
+  - `pc/grader-not-reached/replan`（規則 9a。ADR 2026-12-06-goal-loop-controller-holder D3）: done・合格・取り込み済みで grader が `not_reached`・`rejected` の
+    controller の root は、今の `escalate`（`pc/grader-not-reached`、人に聞く）でなく `replan`（CoS に戦略の次の版を頼む。`context_refs` に `strategy_ref`）に
+    なり、同じ判定の間は `pc/grader-not-reached/replan/waiting` で待つ。人の答え → `answeredReplan` → brief の更新 → `pc/grader-not-reached/retry` の
+    経路は controller の root には**掛からなくなる**（(5)）。
+  - 親の途中評価（ADR 2026-11-22-parent-checkpoint-evaluator D1.2・D2・D5）: trigger `children:<k>`（直下の子の終端が N = `children_per_checkpoint`、既定 2 の倍数）、
+    `child_failed:<id>`、`refute:<id>:v<n>:<evidence>`（root の subtree と root が参照する文書の task に、新しい版の `refute` の証拠）、`budget` が due になれば
+    `pc/checkpoint/evaluate` → reviewer の side run（mode `enabled` の案件だけ。D9）→ 写していない評価を `pc/checkpoint/act`（`continue`・`replan`
+    `checkpoint_experiment`／`checkpoint_pivot`・`escalate`）に写す。`validate_checkpoint_act` の `context_refs` の制限もそのまま。
+    直下の子を持たない root（単独の task として走る root）では `children`・`child_failed` は発火せず、`refute` は新しい版の文書が root の subtree か
+    文書の task（`strategy.task_id`。C11 では setup の文書 task）に置かれたときだけ発火する。
+  - R1（ADR 2026-11-27-r1-stall-shadow、`pc/r1-stall`）: 直下の子の終端が K = `STALL_K`（3）件で Outcome の到達の記録より後の no-progress の連続が K に達すれば
+    1 回だけ人に聞く。直下の子の無い root では発火しない。
+  - 規則 9b（`failed`・`cancelled` で終わった root。`pc/review-failed/*`・`pc/root-ended`）は `controller_key` と `failure_class` だけを見るので変わらない。
+  - 起票の上限（`max_root_attempts_per_outcome`、既定 2。`max_open_roots`・`roots_remaining_today`）、`runaway_guard`、予算の guard も変わらない。
+
+### (5) 反証の後に次の root を誰が起こすか（TS・CoS の skill・gate の code から）
+
+反証の後の経路「root の不到達 → CoS が戦略の次の版を作る → Critic → 人の承認 → 次の root」を、root の終わり方ごとに追った。結論: **既存の規則では、
+承認済みの v2 を持つ次の root は起きない**。新しい規則は足さず、記録の『提案』に書き、result.json で replan を申告した。
+
+- (A) root が done・reviewer 合格・取り込み済みで grader が `not_reached`（E2E `goal_loop_impl_e2e_b_unmet_strategy_root_replans_via_tick` の形）:
+  1. TS 規則 9a の cp の枝が `pc/grader-not-reached/replan`（`reason_code` `grader_not_reached`）を出し、Rust が CoS 入力（`cos_input_text`。「続きの root の
+     起票は controller が行う」と書く）を案件 thread に置く。
+  2. CoS は skill `config/skills/cos-operator/strategy-review.md` の「checkpoint の replan を受けたとき」の手順で、次の版の文書の task を
+     `parent = <root>` で起票する（`task.create` に `parent` があれば `goal_guard` の `project_controller_owns_launch` は掛からない。`add.rs` は親の存在だけを
+     確かめ、親が done でも子を作れる）。人が `strategy-approve-v2` に `approve` で答え、文書の task の final review の Critic が合格して done になる。
+  3. その後、controller は `replanOnce` の `onceDone` で `pc/grader-not-reached/replan/waiting`（`wait`、human、24 時間の timer）を出し続ける。この待ちを解くのは
+     「同じ root の新しい判定（`verdict_sha256` が変わる）」か「Outcome を名指す新しい root（`roots.findLast`）」だけで、承認済みの新しい版は条件に無い。
+     再 review は起きないので、新しい root が要る。
+  4. CoS は親の無い `task.create` を `project_controller_owns_launch`（mode `enabled`）で断られる（skill の手順 3 もそう書く）。人の発言の引用
+     （`instructed_by`）があれば通るが、pivot のたびに人が chat で指示する経路で、自律の経路ではない。`project_resume.rs` の `resume_blocked` は
+     `reach_record`・`no_grader`・`attempts_exhausted`・予算・許可の問いだけを解き、この待ちは対象でない。承認の答えや文書の task の done で
+     tick が起きても、判定は同じ `waiting` に戻る。
+  → 次の root は起きない。
+- (B) root が review 不合格で `failed`（C11 の形。Outcome の `checks` が `measure C11 o1` で、`raise-write-size` では value が閾値を超えるので決定的 check が落ち、
+  reviewer の合格は無い。`max_retries` の後に `failed`、`failure_class` `review_failed`）:
+  1. TS 規則 9b: `classifyFailure` は command の check の `fail` を見て `worker_bug` → CoS に聞かず**直ちに** `pc/review-failed/retry` で次の試行
+     `outcome:o1:2` を起票する。この起票の snapshot の `strategy` はまだ v1（selected は `raise-write-size`）なので、(3) の文は同じ候補を指す。
+  2. 試行は `max_root_attempts_per_outcome`（既定 2）で尽き、`pc/attempts-exhausted` → 人の答え → `answeredReplan`（CoS に brief を頼む）→ brief・Roadmap・
+     新しい root を待つ。CoS が v2 を作って人が承認しても、root を起票する規則は無い（(A) 4 と同じ）。
+  → 次の root は起きるが、v2 の前に v1 のまま起きる（pivot にならない）。v2 の後は起きない。
+- (C) root の実行中の checkpoint の pivot（評価の `next` が `pivot`。`pc/checkpoint/act` の `checkpoint_pivot`）: CoS が v2 を root の子として作り、人の承認と
+  Critic を通る。走っている root の objective は v1 のままで、root が終わるまで何も起きず、終わった後は (A) か (B) になる。`refute` の trigger はその v2 で発火
+  するが、評価 → replan → 評価の繰り返しは `runaway_guard`（`max_no_progress_decisions`）で止まる（D6）。
+- 補足: この task の目的の「反証の条件に当たったら…計測の証拠を書いて終える」は、C11 では決定的 check が落ちる (B) の終わり方になる。(A) になるのは
+  Outcome の `checks` が無い、または check は通るが grader が未達と判定する case だけ。
+
+### (6) 試験の接頭辞と、既存の試験で検出できない理由
+
+接頭辞は `goal_loop_strategy_root_`（pivot の経路は `goal_loop_strategy_root_pivot_`）。置き場と守る不変条件:
+
+| 試験 | 置き場 | 不変条件 | 既存の試験で検出できない理由 |
+|---|---|---|---|
+| `goal_loop_strategy_root_snapshot_carries_the_approved_selected_candidate` / `_omits_unapproved_stale_or_unselected` | `crates/task-ops/src/project_snapshot/strategy_tests.rs`（新） | (1) の 1〜5。承認なし・stale・`selected` なし・読めない文書では欄が無い | `reach_tests`・`stall_tests` は `cos_operations` の strategy root だけを作り、`snapshot.strategy` を読まない。overview の試験は O2 の項目を見て snapshot を見ない |
+| `goal_loop_strategy_root_overview_o2_unchanged_after_moving_strategy_series` | 既存の overview の試験（名前は変えない）が変更なしで通ること | (1) の置き場の移動で O2〜O6 の出力が変わらない | 既存の試験がそのまま検査になる（新しい試験は足さない） |
+| `goal_loop_strategy_root_refs_must_match_the_snapshot_strategy` | `crates/task-core/src/project_proposal_tests.rs` | (2) の `root_refs_invalid`・`root_strategy_mismatch` | `validate_launch` の既存の試験は `refs` の無い `RootSpec` で、参照の照合が無い |
+| `goal_loop_strategy_root_launch_meta_records_the_strategy` | `crates/task-ops/src/project_snapshot.rs` の `launch_root_spec_tests` | (4) の `LaunchRootMeta.strategy` と `NewTaskSpec` に写さないこと | 既存の `launch_root_spec_tests` は `outcome_ids`・`outcome_specs` だけを見る |
+| `goal_loop_strategy_root_controller_root_with_meta_is_a_strategy_root` / `_cos_root_still_reads_cos_operations` | `crates/task-ops/src/project_snapshot/stall_tests.rs` か新 file | (4) の `root_strategy_ref` の (a)(b) と、checkpoints・parent_evaluation がそれを使うこと | `stall_tests` は `cos_operations` の行で strategy root を作る。冪等キーの行だけの root は今は checkpoint を持たない（`parent_checkpoint_regression_` もその前提） |
+| `goal_loop_strategy_root_objective_names_the_selected_candidate_and_stop_when` / `_objective_unchanged_without_strategy` / `_refs_carry_the_strategy_ref` | `control-ts/src/domains/project_controller.test.ts` | (3) の文の完全一致と (2) の `refs`。strategy の無い snapshot では objective が base と同じ文字列 | 既存の `goal_loop_` の TS の試験は strategy の無い snapshot で、objective の文字列を比べていない |
+| `goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the_other_candidate` | `crates/task-dispatch/src/dispatcher/tests/goal_loop_impl_e2e.rs`（unit pivot-e2e） | 反証 → v2 → Critic → 承認 → 次の root の objective が v2 の selected を指す。(5) の結論が変わる（規則が足される）までは、この試験は「次の root が起きない」ことを確かめる負の形になる | `goal_loop_impl_e2e_b_unmet_strategy_root_replans_via_tick` は replan までで、v2 の承認と次の root を通していない |
+| stub の C11 new（unit stub-c11、`scripts/dev/long-horizon-pilot-llm.sh --harness stub --cases C11 --arms new --seeds 1`） | 記録に root の objective の写し | root の objective に `selected の候補 raise-write-size を実行する` が入る | stub の worker は objective を読まずに oracle の手を当てるので、試行の結果（o1 到達）からは objective の中身が分からない。試行の DB か API で root の objective を読む検査が要る |
+
+parity: `project_proposal_fixture.rs` に `strategy` 付きの snapshot の行を足して `invariants.jsonl` を作り直す（`cargo run -q -p task-core --example
+dump-project-controller-fixtures`）。`scripts/dev/ts-verify.sh` の golden と `control-ts/scripts/compare.mjs` は変えない。

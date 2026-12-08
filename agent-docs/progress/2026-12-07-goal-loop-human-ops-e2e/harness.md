@@ -1,7 +1,7 @@
 ---
 title: goal-loop human-ops-e2e harness（crates/celeris/tests の人の操作の E2E の土台と試験 1: Roadmap の修正）
 tasks: [01M985PAAG1T5AJKKCJXK0KR4Y]
-status: done
+status: blocked
 updated: 2026-12-08
 ---
 # goal-loop human-ops-e2e harness（WorkUnit harness）
@@ -11,7 +11,7 @@ updated: 2026-12-08
 ## 結論
 - WorkUnit の受け入れ条件 0〜2 を満たす。`goal_loop_human_ops_e2e_roadmap_revision_approve_and_reject` は
   `CELERIS_SCRIPT_REQUIRE_BUNDLE=1` で SKIP なしで通り、`project_controller_e2e.rs` は support の helper を使って 13 件が通る。
-- 製品の不具合は見つからなかった。repair・replan の申告は無い。
+- 製品の不具合は見つからなかった。計画の check 2 が WU の範囲外の既存の 3 file の clippy で落ちるので、plan_issue を申告した（未解決事項）。
 
 ## 変えたもの
 - `crates/celeris/Cargo.toml` の `[dev-dependencies]`: `task-dispatch`（feature `test-clock`。ADR
@@ -59,11 +59,30 @@ updated: 2026-12-08
   のほぼ全体（nextest 9079 件）と web が対象になる。打ち切りまでに repo-health は verdict=pass（fail 級 0・new 0・worsened 0）、
   web の型検査と unit は fail 0、ts-verify は 20 件 pass、nextest は 1081 件のうち 1069 件 pass。残りの 12 件は打ち切りの時点で
   実行中だった celeris-campaign の dagbench の試験の SIGTERM で、試験の失敗ではない。残りの約 8000 件は未実行。
+- run 2（提出時の HEAD で実行）: check 1 の command（`CELERIS_SCRIPT_REQUIRE_BUNDLE=1` と SKIP log）→ 14 件 pass・0 skipped・
+  SKIP log 空。`cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。範囲の検査 → 範囲外 0。
+  `cargo clippy -p celeris --test goal_loop_human_ops_e2e --test project_controller_e2e -- -D warnings` → exit 0。
+  `cargo clippy -p celeris --tests -- -D warnings` → exit 101（下の未解決事項）。
 - 前提: `control-ts/node_modules` が無いと bundle が作れず失敗する（`CELERIS_SCRIPT_REQUIRE_BUNDLE=1`）。この run では
   `pnpm install --offline --frozen-lockfile`（control-ts）を先に流した。
 
 ## 未解決事項
-- 無し。試験 2〜4（ops-strategy・ops-decision・ops-wait）は `HumanOpsWorld` の `human`・`cos`・`get`・`tick`・`restart` を使える。
+- 計画の check 2（`cargo clippy -p celeris --tests -- -D warnings && cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`）
+  が exit 101 で落ちる（run 2 で確認、提出時の HEAD で実行）。原因はこの WU が触っていない 3 file の
+  `clippy::empty_line_after_doc_comments`（どの doc comment も直後が空行で、item に付いていない）:
+  - `crates/celeris/src/model_discovery/tests.rs` 67 行目
+  - `crates/celeris/tests/cap_probe_real_daemon.rs` 72 行目
+  - `crates/celeris/tests/ops_r1_measure.rs` 38 行目
+  3 file とも WU の基点（`$CELERIS_WU_BASE`）と main で同じ内容で、main でも同じ check は落ちる。この WU が足した試験の target
+  （`goal_loop_human_ops_e2e`・`project_controller_e2e`・`support/`）は `cargo clippy -p celeris --tests --keep-going -- -D warnings`
+  でエラー 0。
+- 3 file を直すと check 3（範囲の検査。許すのは `crates/celeris/Cargo.toml`・試験 2 file・`crates/celeris/tests/support/`・
+  `Cargo.lock`・`agent-docs/progress/`）が落ちるので、この WU では直さず、計画の問題（plan_issue）として申告した。
+- 試験 2〜4（ops-strategy・ops-decision・ops-wait）は `HumanOpsWorld` の `human`・`cos`・`get`・`tick`・`restart` を使える。
 
 ## 提案
-- 無し。
+- 計画の直し（どちらか）:
+  1. 推奨: harness の check 3 の許可に上の 3 file を足し、3 行の `///` を `//` に変える（振る舞いは変わらない）。
+     この run で 3 行を変えて `cargo clippy -p celeris --tests -- -D warnings` を流すと exit 0 になることを確かめ、変更は戻した。
+     後の unit（ops-strategy など）に同じ clippy の check があっても、ここで直せば同じ理由では落ちない。
+  2. check 2 の `--tests` を `--test goal_loop_human_ops_e2e --test project_controller_e2e` に絞る（この形は exit 0 を確認済み）。

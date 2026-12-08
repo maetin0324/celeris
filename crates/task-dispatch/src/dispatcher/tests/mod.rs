@@ -3288,8 +3288,6 @@ mod direct_route;
 /// ADR-0040 付記（2026-10-04、WU 検査の引き継ぎ）: draining の旧 instance は run の終わりで手を離す
 /// （`src/dispatcher/tests/drain_hand_off.rs`）。
 mod drain_hand_off;
-/// ADR 2026-11-11 dispatcher-state-ownership D6: `Dispatcher` の唯一の `#[cfg(test)]` の field の型。
-pub(super) mod hooks;
 mod lane_assist;
 /// 工程の効き目の A/B 試験（off/on の `ab-metric` 行と効き目の assert）
 /// （`src/dispatcher/tests/phase_effect_ab.rs`）。

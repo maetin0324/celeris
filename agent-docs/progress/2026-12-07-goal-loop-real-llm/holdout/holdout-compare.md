@@ -127,6 +127,7 @@ case ごと（goal_met と理由、新方式の規則と行動、誤検知、新
 | 2 | compare.json の 19 case に old・new があることの assert | exit 0 |
 | 3 | `python3 -I scripts/dev/goal-loop-eval/holdout.py verify && python3 -I scripts/dev/goal-loop-eval/holdout.py leak-check --root .` | **exit 1**。verify は ok、leak-check が `canary が manifest の外の追跡 file にある: agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` |
 | 4（範囲） | `sh "$CELERIS_WU_SCOPE_PATHS"` の path が `agent-docs/progress/2026-12-07-goal-loop-real-llm/holdout/` だけ | 変えた path はこの dir の 4 file だけ |
+| repo | `cargo fmt --all -- --check`・`bash scripts/dev/test-affected.sh --list`・`sh scripts/dev/progress-index.sh --check` | fmt exit 0、test-affected の対象 0 件（Rust・web の差分なし。本体は 2 分で打ち切られて結果は未確認）、progress-index ok。clippy は未実行 |
 
 check 3 の原因: ADR D5 の 1 行目（WU adr が書いた。`$CELERIS_WU_BASE` の時点で既にある）が canary の文字列をそのまま書いている。この WU の
 差分は canary を含まない（compare.json・metrics-holdout.json は開封した file を path と sha256 で指すだけ）。ADR はこの WU の範囲の外なので直していない。

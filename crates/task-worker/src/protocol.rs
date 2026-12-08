@@ -93,6 +93,36 @@ pub struct ReviewRequest {
     /// `ReviewOutput.parent_evaluation` を書く。`None` の `request.json` と reviewer prompt は従来と同じ。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_checkpoint: Option<Box<ParentCheckpointRequest>>,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop D1（reviewer run への入力 2・3）: goal_grader の付く root（controller-holder D2 の
+    /// `GoalGrader::for_task` が `Some` で候補の Outcome が 1 件以上）の final review の run だけが持つ。reviewer は受け入れ条件の
+    /// 判定に加えて、Outcome ごとに `goal-grader/<outcome id>/` の `bundle.json`・`verdict.json` を書く（独立 grader の run）。
+    /// `None` の `request.json` と reviewer prompt は従来と同じ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_grader: Option<Box<GoalGraderReviewRequest>>,
+}
+
+/// ADR 2026-12-07-goal-loop-real-llm-loop D1: reviewer run への goal_grader の入力（dispatcher が決定的に組む。LLM は使わない）。
+/// 束は reviewer が組み、dispatcher は組まない。固定の指示文の本文は `change_rules::review::GOAL_GRADER_INSTRUCTION`
+/// だけにあり、ここには sha256 だけを持つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GoalGraderReviewRequest {
+    /// 候補の Outcome（`GoalGrader.outcomes` の順）。
+    pub outcomes: Vec<GoalGraderOutcomeInput>,
+    /// 対象 task の worker の run の id（実装の当事者）。reviewer は束の `task` の出典の `implementers` に文字列を変えずに写す。
+    pub implementers: Vec<String>,
+    /// 固定の指示文の sha256（`change_rules::review::goal_grader_instruction_sha256`）。raw の `summary.json` の
+    /// `grader_instruction_sha256` に写す（D4）。
+    pub instruction_sha256: String,
+}
+
+/// goal_grader の Outcome 1 件（D1 の入力 2）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GoalGraderOutcomeInput {
+    pub outcome_id: String,
+    /// 受け入れ条件の文（Outcome の順）。goal_grader は束の受け入れ条件の文の集合とこれを比べる（`goal_mismatch`）。
+    pub acceptance: Vec<String>,
+    /// 書く先。root の成果物 dir からの相対 `goal-grader/<outcome id>/`。
+    pub dir: String,
 }
 
 /// ADR 2026-11-22-strategy-review-critic D3.4: reviewer への Critic の入力。

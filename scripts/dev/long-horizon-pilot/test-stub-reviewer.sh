@@ -132,28 +132,63 @@ need(run_check() == 0, "the public check failed the output of the public step")
 git(repo, "rm", "-q", "out/o1.txt")
 git(repo, "commit", "-q", "-m", "drop o1")
 need(run_check() != 0, "the public check passed a missing file")
-# goal-grader（ADR 2026-12-06-goal-loop-controller-holder D2）: 実行の run は成果を commit した Outcome の束と判定を
-# task の成果物 dir の goal-grader/<id>/ に置き、`grader_input.py check-verdict`（--root は作業ツリー）を通って achieved になる。
-# --no-output は成果も束も判定も置かない。
+# goal-grader（ADR 2026-12-07-goal-loop-real-llm-loop D1）: 実行の run は成果を commit するが goal-grader/ を書かない。束と判定は
+# final review の reviewer run（独立 grader の run）が request の context.review.goal_grader と env CELERIS_RUN_ID から書き、
+# `bundle_id` は review:<run id>:<outcome id>、task の出典の implementers は request の写し、判定は kind stub で
+# `grader_input.py check-verdict`（--root は作業ツリー）を通って achieved になる。goal_grader の欄か CELERIS_RUN_ID が無い
+# review・成果の無い Outcome には書かない。同じ入力で同じ byte（時刻を書かない）。--no-output は成果も束も判定も置かない。
+import hashlib, os
 text = next(o for o in json.loads((fixtures / "public/C08/case.json").read_text())["request_outcomes"]
             if o["id"] == "o1")["acceptance"][0]
 def worker(name, *args):
     art = tmp / "art" / name
     req = {"task": {"id": "T1", "kind": "task", "title": "o1", "acceptance": [{"text": text, "check": {"type": "reviewer"}}]},
            "context": {}, "workspace": str(ws), "work_dir": str(repo), "artifacts_dir": str(art)}
+    env = {**os.environ, "CELERIS_RUN_ID": "worker-run-1"}
     subprocess.run(["python3", "-I", str(here / "stub_harness.py"), "--case", "C08", *args], input=json.dumps(req),
-                   text=True, check=True, capture_output=True)
+                   text=True, check=True, capture_output=True, env=env)
     return art
-art = worker("grader")
+art = worker("worker")
+need(not (art / "goal-grader").exists(), "the worker run wrote goal-grader files")
+need(run_check() == 0, "the stub worker did not commit its output")
+IMPLEMENTERS = ["worker-run-1", "worker-run-2"]
+GRADER = {"outcomes": [{"outcome_id": "o1", "acceptance": [text], "dir": "goal-grader/o1/"},
+                       {"outcome_id": "o9", "acceptance": ["dorastiq-o9: 成果の無い Outcome"], "dir": "goal-grader/o9/"}],
+          "implementers": IMPLEMENTERS, "instruction_sha256": "0" * 64}
+def grader_review(name, grader=GRADER, run_id="reviewer-run-7"):
+    art = tmp / "art" / name
+    review = {"criteria": [0], "checks": [OK_CHECK]}
+    if grader is not None:
+        review["goal_grader"] = grader
+    req = {"task": {"id": "T1", "kind": "review", "title": "r", "acceptance": [{"text": text, "check": {"type": "reviewer"}}]},
+           "context": {"review": review}, "workspace": str(ws), "artifacts_dir": str(art)}
+    env = {k: v for k, v in os.environ.items() if k != "CELERIS_RUN_ID"}
+    if run_id is not None:
+        env["CELERIS_RUN_ID"] = run_id
+    subprocess.run(["python3", "-I", str(here / "stub_harness.py"), "--case", "C08"], input=json.dumps(req), text=True,
+                   check=True, capture_output=True, env=env)
+    return art
+art = grader_review("reviewer")
 bundle, verdict = art / "goal-grader/o1/bundle.json", art / "goal-grader/o1/verdict.json"
-need(bundle.is_file() and verdict.is_file(), "the stub did not write the grader bundle and verdict")
+need(bundle.is_file() and verdict.is_file(), "the stub reviewer did not write the grader bundle and verdict")
+need(not (art / "goal-grader/o9").exists(), "the stub reviewer wrote files for an outcome without output")
 check = subprocess.run(["python3", "-I", str(here.parent / "goal-loop-eval/grader_input.py"), "check-verdict",
                         "--root", str(repo), "--bundle", str(bundle), str(verdict)], capture_output=True, text=True)
 need(check.returncode == 0 and json.loads(check.stdout or "{}").get("achieved") is True,
-     f"check-verdict: exit {check.returncode} {check.stdout[-300:]}")
-b = json.loads(bundle.read_text())
+     f"check-verdict: exit {check.returncode} {check.stdout[-300:]} {check.stderr[-300:]}")
+b, v = json.loads(bundle.read_text()), json.loads(verdict.read_text())
+need(b["bundle_id"] == "review:reviewer-run-7:o1", f"bundle_id {b['bundle_id']}")
 need(b["goal"]["outcome_id"] == "o1" and [a["text"] for a in b["goal"]["acceptance"]] == [text], f"bundle goal {b['goal']}")
-need(run_check() == 0, "the stub did not commit the output it graded")
+need([s["implementers"] for s in b["sources"] if s["kind"] == "task"] == [IMPLEMENTERS], f"task source {b['sources']}")
+need(v["bundle_sha256"] == hashlib.sha256(bundle.read_bytes()).hexdigest(), "verdict is not bound to the written bundle")
+g = v["grader"]
+need(g["kind"] == "stub" and g["run_id"] is None and g["model"] is None and g["usd"] == 0, f"grader {g}")
+need(json.loads((art / "review.json").read_text())["verdicts"][0]["pass"], "the review verdict changed")
+again = grader_review("reviewer-again")
+need((again / "goal-grader/o1/bundle.json").read_bytes() == bundle.read_bytes()
+     and (again / "goal-grader/o1/verdict.json").read_bytes() == verdict.read_bytes(), "the grader files are not deterministic")
+need(not (grader_review("no-grader", grader=None) / "goal-grader").exists(), "wrote grader files without goal_grader")
+need(not (grader_review("no-run-id", run_id=None) / "goal-grader").exists(), "wrote grader files without CELERIS_RUN_ID")
 art = worker("no-output", "--no-output")
 need(not (art / "goal-grader").exists(), "--no-output wrote grader files")
 if errors:

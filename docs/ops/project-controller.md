@@ -1,5 +1,5 @@
 ---
-tasks: [01M6JW1EFPBCJX8J7D2ZACHS3D, 01M6JW1EFT0NX6HP89S55ECNXE, 01M6JW1EFW86JH3VKZ274J9GT5, 01M6JW1EFYFTSPMT080KHKW9EY, 01M6JW1EG41D198Y5CP65MQJM4, 01M6N7XY9E70AH4476VQTSFVJY, 01M6N7XYA31CMJV6RR1KXSQMKH, 01M6PAMC3S9QN740JWEQTXV60J, 01M6PAMC44JQ6DB90E9HQ076DW, 01M6QW0GSWRGP85RE263TWTM01]
+tasks: [01M6JW1EFPBCJX8J7D2ZACHS3D, 01M6JW1EFT0NX6HP89S55ECNXE, 01M6JW1EFW86JH3VKZ274J9GT5, 01M6JW1EFYFTSPMT080KHKW9EY, 01M6JW1EG41D198Y5CP65MQJM4, 01M6N7XY9E70AH4476VQTSFVJY, 01M6N7XYA31CMJV6RR1KXSQMKH, 01M6PAMC3S9QN740JWEQTXV60J, 01M6PAMC44JQ6DB90E9HQ076DW, 01M6QW0GSWRGP85RE263TWTM01, 01M985CY4Z8ZDXJVP7RJZXHNBE]
 ---
 # Project Controller の運用手順（人と operator）
 
@@ -313,11 +313,8 @@ run が数えられ `cos_usage_null` が 0 であること（01M6PYNMP4 の修�
 非本番の予行: `bash scripts/dev/pc-rollout.sh --out <絶対 path>`（一時 home・fake harness・127.0.0.1、約 2 分）。raw は
 `agent-docs/progress/2026-11-05-phase4/p4g/e2e/`。予行の監視の報告は `scope: non-production` で、段 3 の G5 では fail になる。
 
-### 6. まだ済んでいないこと（2026-11-05 時点）
+### 6. まだ済んでいないこと（2026-11-05 時点。2026-12-08 に済んだ P0-F の行を消した）
 - 第5フェーズ（2026-11-06〜）の状態表と N1〜N7 の手順・合否の数値は `agent-docs/progress/2026-11-06-phase5/n0.md` と同じ dir の `runbook.md`。下の項目はそこで更新する。
-- [ ] P0-F（実 LLM の縮小 pilot の再試験）: 未実施。人の許可待ち（account・model・token の上限・時間の上限）。記録は
-  `agent-docs/progress/2026-11-05-phase3/` の P0-F の進捗（main への取り込み待ち）。許可が出たら外部 operator が sandbox の外で
-  `scripts/dev/long-horizon-pilot-llm.sh` を回す。
 - [ ] 24〜72 時間の非本番の実稼働と、本番 RSS の controller `off` との比較（P1-I の段 3・4）: 未実施。人の承認待ち。
 - [ ] 上の 1〜5 の本番の操作: どれも未実施（人が行う）。
 - [ ] `[project_controller.retention]` の本番での有効化（P4-D）: 未実施（人が config を書き、`archive_dir` の容量を決める）。
@@ -325,3 +322,125 @@ run が数えられ `cos_usage_null` が 0 であること（01M6PYNMP4 の修�
   2026-11-07 の 2 回目の pilot で G7 は pass になった。残る理由は、本番の config に `[project_controller]` が無い（G2 fail）、人の observe の承認が無い、
   本番 1 案件の選定と `[project_controller]` の値が人の決定として未決であること。
   判定表・人の承認の一覧・予行の結果は `agent-docs/progress/2026-11-06-phase5/n6.md`。
+
+## goal-loop の実用の runbook と最小構成
+
+親 task 01M9297Q5X48W0KRTP7Q02MFMS（goal-loop。戦略実行基盤の実用化）の結果を、人が 1 案件で使い、戻すための手順と config の最小構成。
+上の節（「人の手順」「Roadmap（付記 A5）」「導入の checklist（P2-J）」）と同じ手順は、ここに写さずその節を指す。
+
+- 本番の controller は `shadow` までに限る（2026-11-27 の人の決定 after-r1 b）。本番の `canary`・`enabled`、HPC の利用、外部公開は、人が新しく決めるまで行わない。
+- 本番の config・DB・daemon・release の操作は人が行う。worker・operator の run は本番に触れない。
+- 下のコマンドの変数: `A=http://127.0.0.1:7721`（API）、`T=<人の token の file>`、`P=<案件 id>`、`H="Authorization: Bearer $(cat "$T")"`。
+  mode を上げる操作と Roadmap の承認・却下は人の token（`human:<名前>`）でないと 403 になる。
+
+### 最小構成（config の欄）
+
+controller に要る欄だけを挙げる。`db`・`workspace_root`・`[[api.tokens]]` など daemon の起動に要る欄は既存のまま使う。
+欄名は `crates/celeris/src/config` の struct の欄名と同じ。どの struct も `deny_unknown_fields` で、綴りの誤り・範囲外の値は読み込みエラーになり daemon が起きない。
+
+| 欄 | struct の欄（`crates/celeris/src/config`） | 非本番の一時 daemon | 本番の shadow | 効き目 |
+|---|---|---|---|---|
+| `[project_controller] enabled` | `ProjectControllerConfig.enabled`（`project_controller.rs`） | `true` | `true` | 節が無い・`false` なら controller の段は何もしない |
+| `[project_controller] allowed_project_ids` | `ProjectControllerConfig.allowed_project_ids`（同上） | 試す案件の id | 対象の 1 案件の id だけ | ここに無い案件は `shadow` 以上に上げられない（403 `project_controller_not_allowed`）。`dry_run` には要らない |
+| `[project_controller.budget] max_usd_per_day`・`max_roots_per_day`・`max_cos_inputs_per_day` | `ProjectBudgetConfig`（同上） | 人の承認の上限（USD・起票の数）以下の値 | 書かない（既定 100.0・5・10） | 1 日の上限（上の「長時間の運用」）。shadow は起票も CoS run もしないので既定のままでよい |
+| `[script] state_dir` | `ScriptConfig.state_dir`（`script.rs`） | 一時 home の下（例 `"state"`） | 本番の既存の値（節が無ければ人が足す） | TS の bundle を `<state_dir>/script-bundles/<bundle_sha256>/` から読む。どの bundle を使うかは config ではなく DB の領域の generation が決める。`input_limit_bytes`・`heap_limit_bytes` は既定のまま |
+| `[review] goal_grader_script` | `ReviewConfig.goal_grader_script`（`dispatch.rs`） | 人が決めた checkout の `scripts/dev/goal-loop-eval/grader_input.py` の絶対 path | 書かない（[ADR 2026-12-06-goal-loop-controller-holder](../../agent-docs/adr/2026-12-06-goal-loop-controller-holder.md) D2） | strategy root・controller の root の final review で goal-grader の判定を検査する。無ければこの条件を付けない。相対 path は設定エラー。task の branch の写しを指さない |
+| `[cos] enabled`・`route_candidates` | `CosConfig.enabled`・`CosConfig.route_candidates`（`cos.rs`） | `true` と人が承認した route | 本番の既存の値のまま | `enabled` の案件の `replan` は案件 CoS の run を起こす。`[api] listen`（`ApiConfig.listen`、`api.rs`）が無いと CoS は起きない |
+
+非本番の一時 daemon（一時 home・一時 DB・127.0.0.1）の例。実 LLM で回すときは `scripts/dev/long-horizon-pilot/driver.py` の
+`write_config` が同じ欄を書く（人の承認の記録と起動の条件は上の「画面と非本番の pilot（A9）」）。
+
+```toml
+[script]
+state_dir = "state"
+
+[review]
+goal_grader_script = "<checkout の絶対 path>/scripts/dev/goal-loop-eval/grader_input.py"
+
+[project_controller]
+enabled = true
+allowed_project_ids = ["<案件 id>"]
+
+[project_controller.budget]
+max_usd_per_day = <承認の max_usd 以下>
+max_roots_per_day = <承認の起票の数以下>
+```
+
+本番の shadow で足すのは次だけ（`[script]` が無ければ上の例の `[script]` も足す）。人の手順:
+
+```toml
+[project_controller]
+enabled = true
+allowed_project_ids = ["<対象の 1 案件の id>"]
+```
+
+1. 今の節を確かめる: `grep -nE '^\[(script|review|project_controller)' ~/.config/celeris/config.toml`。`[review]` に `goal_grader_script` が無いこと。
+2. 写しを取る: `cp ~/.config/celeris/config.toml ~/.config/celeris/config.toml.bak-$(date -u +%Y%m%dT%H%M%SZ)`。
+3. 上の欄を書き、進行中の run と release build が無いことを確かめて `systemctl --user restart celeris@<sha12>`。
+   再起動は `loaded` の generation を retire するので、**再起動の後に** `celerisctl script generations register <sha256>`（「4a」の段 0）。
+4. 確認: 上の「人の手順」の「機能を本番に入れる」の確認（journal に `[project_controller] needs the CoS chat pipeline` が無い）と、
+   `curl -sS -H "$H" "$A/api/v1/projects/$P/controller" | jq '.state | {mode, phase, revision}'` の `mode` が `off`。
+   daemon が起きなければ journal の設定エラーの文を読み、2 の写しに戻して再起動する。
+
+### Roadmap の承認
+
+版を進めるのは人の決定だけ。CoS は Chat の案件 thread で `project.roadmap_propose` を使い、提案まで行う（API と権限は上の「Roadmap（付記 A5）」）。
+承認・却下は Web の Roadmap panel（`/projects/$P` →「自動運営」→「Roadmap」）か API で行う。どちらも人の token だけが通る
+（Web は `human:web` の token で送る。CoS・operator の token は 403 `roadmap_decide_requires_human`）。
+
+| 段 | 画面（Web） | API（人の token） | 確認 |
+|---|---|---|---|
+| 1. 提案を読む | 「Roadmap」の「第 n 版の提案」の行（提案の版の Outcome の id・title・acceptance） | `curl -sS -H "$H" "$A/api/v1/projects/$P/roadmap/history"` | 提案の `status` が `proposed`。`GET …/roadmap` の `version` は前のまま |
+| 2a. 承認する | 同じ行の「承認して版を進める」 | `curl -sS -X POST -H "$H" -H 'Content-Type: application/json' -d '{"decision":"approve","note":"…"}' "$A/api/v1/projects/$P/roadmap/proposals/<n>/decide"` | `GET …/roadmap` の `version` が n。前の版は `…/roadmap/history` で `superseded`。controller の mode が `off` でなければ次の tick で判断が 1 件増える（`GET …/controller/decisions`） |
+| 2b. 却下する | 同じ行の「却下する」 | 同じ API で `{"decision":"reject","note":"…"}` | 提案の `status` が `rejected`。`GET …/roadmap` の版は変わらない |
+| 3. 到達を記録する | 承認済みの版の Outcome の行の記録の form | `POST …/roadmap/outcomes/{oid}/status` `{"status":"reached","evidence_refs":["task:<root id>"]}` | 「途中目標の到達」の行が達成になる。root が done・合格・取り込み済みでなければ 422 |
+
+承認・却下が controller の次の tick と計画の実行に届くことは `crates/celeris/tests/goal_loop_human_ops_e2e.rs` の
+`goal_loop_human_ops_e2e_roadmap_revision_approve_and_reject` が確かめる。
+
+### controller の mode
+
+mode は `off`（既定）→ `dry_run` → `shadow` → `enabled` の順に上げる。上げるのは人の token だけ、`off` に下げるのは誰でもできる。
+API は `PUT /api/v1/projects/{id}/controller` `{"mode":"…","expected_revision":<rev>,"reason":"…"}`（`<rev>` は `GET` の `state.revision`。違えば 409）。
+画面は「自動運営」の「自動運営の切り替え」（「観察だけにする」= `shadow`、「有効にする」= `enabled`、「止める（従来の CoS に戻す）」= `off`。
+`dry_run` は API だけ）。領域 `project_controller` の上げ方は上の「人の手順」の「判定の領域を上げる」。
+
+| mode | 前提 | 人の手順 | 確認 | 本番 |
+|---|---|---|---|---|
+| `dry_run` | `[project_controller] enabled = true`、領域 `compare` 以上 | `curl -sS -X PUT -H "$H" -H 'Content-Type: application/json' -d '{"mode":"dry_run","expected_revision":<rev>,"reason":"…"}' "$A/api/v1/projects/$P/controller"` | `curl -sS -H "$H" "$A/api/v1/projects/$P/controller/decisions" \| jq '.items[] \| {id, mode, effect_state}'` の `effect_state` が `suppressed`。起票・CoS run 0 | 可（「4a」の段 1） |
+| `shadow` | `dry_run` と同じに加え、`allowed_project_ids` に案件がある | 同じ API で `"mode":"shadow"`、または画面の「観察だけにする」。本番では `pc_rollout.py preflight --stage shadow` が `go` のときだけ（「4a」の段 2） | 判断が `suppressed` のまま・CoS run 0。24 時間の監視の報告の `violations` が空 | 可（本番の上限） |
+| `enabled` | 領域 `ts`（または `canary` で選ばれた案件）。起票の許可（`launch_root`）は同じ操作で 1 件できる（上の「許可の範囲」） | 同じ API で `"mode":"enabled"`、または画面の「有効にする」 | root が label `project-controller` で起票される。`GET …/authority` の `grants` に `launch_root` | 非本番だけ。本番は人の新しい決定が要る |
+
+### rollback
+
+上から順に行い、効いた所で止める。詳細と確認の項目は上の「5. rollback」と「2. schema migration の戻し方」。判断・wake・Roadmap・許可の行は消さない
+（`--restore-db` を使ったときだけ、写しの後に書かれた行が失われる）。
+
+| 順 | 誰が | 何を | 確認 |
+|---|---|---|---|
+| 1. mode を戻す | 誰でも（人・operator・CoS） | 画面の「止める（従来の CoS に戻す）」、または `curl -sS -X PUT -H "$H" -H 'Content-Type: application/json' -d '{"mode":"off","expected_revision":<rev>,"reason":"…"}' "$A/api/v1/projects/$P/controller"`（本番の shadow なら `python3 -I scripts/dev/pc-rollout/pc_rollout.py undo --api $A --token-file $T --project $P --reason "…" --domain-to compare`）。領域も戻すときは `celerisctl script mode project_controller compare`（または `rust`） | `state.mode` が `off`。以後 `…/controller/decisions` の件数が増えない。作成済みの root は残る（中止は別の操作） |
+| 2. config の欄を消して再起動 | 人 | 足した `[project_controller]`（下の節を含む）と `[review] goal_grader_script` を消す（または上の手順 2 の写しに戻す）。`systemctl --user restart celeris@<sha12>` | 上の「5. rollback」の順 3 の確認。daemon が起き、journal に設定エラーが無い |
+| 3. release を戻す | 人 | 2 を済ませてから `scripts/selfdeploy/rollback.sh`。schema が進んでいれば `--restore-db`（「2. schema migration の戻し方」） | `celerisctl` の schema version と稼働版 |
+
+### 画面での辿り方
+
+9 項目は全て `/projects/<案件 id>` から辿れる。Chat は頁の上の CoS の link で案件の CoS thread を開く。
+節の名前は `/projects/:id` の見出し。詳しい手順・API・試験は `agent-docs/progress/2026-12-07-goal-loop-ui-path.md` の表。
+9 項目を画面の操作で順に辿る試験は `web/e2e/work/goal-path.spec.ts`（段 (1)〜(9)）。
+
+| # | 項目 | 開く画面 |
+|---|---|---|
+| 1 | 目標と達成条件 | 「自動運営」の「長期方針」（依頼文の正本は折りたたみ）→「途中目標の到達」→「Roadmap」（承認済みの版と未承認の提案の Outcome・acceptance） |
+| 2 | 現在の戦略と根拠 | 「案件の概要（14 項目）」の「承認戦略」「候補の比較」→ 行の link「成果物 strategy/<id>/v<n>.json」（`/tasks/:id?tab=artifacts`）。Chat の案件 thread の案（採用は承認ではない） |
+| 3 | 実測の進捗 | 「途中目標の到達」（Outcome の行の goal-grader の判定の link）→ 概要の「検証の状況」「最新に得た知見」→「途中目標と仕事」「計画の DAG」 |
+| 4 | 反証された仮説 | 概要の「仮説」「反証」「検証の状況」と、概要の先頭の強い警告 |
+| 5 | 次の行動・実験 | 「自動運営」の「今後の作業」→ 概要の「次の検証」「現在の実験と Task」→「計画の DAG」 |
+| 6 | blocked の理由と再開条件 | 「自動運営」の phase の badge →「待機と人の要件」（待機の理由と「再開の条件」）→ `/notifications` の通知 |
+| 7 | 承認の要求 | `/inbox?project=<案件 id>`（案件の画面の「判断待ち N 件」の link）、Chat のカード、「自動運営」の「許可」と「Roadmap」の提案 |
+| 8 | 費用と予算 | 概要の「予算と spent」→「自動運営」の「今後の作業」の今日の使用量 / 上限と guard の上限 →「待機と人の要件」の許可の残り回数と期限 |
+| 9 | 成果物へのリンク | 「成果物」節（root ごとの一覧と viewer）→ 概要の各項目の link →`/tasks/:id?tab=artifacts` |
+
+人の 4 操作（Roadmap の修正、戦略の承認・却下、決定の回答、待ちの解除）が controller の tick と計画の実行に反映されることは
+`crates/celeris/tests/goal_loop_human_ops_e2e.rs` の 4 本（`goal_loop_human_ops_e2e_roadmap_revision_approve_and_reject`・
+`goal_loop_human_ops_e2e_strategy_approve_and_reject`・`goal_loop_human_ops_e2e_decision_answer_releases_only_waiting_unit`・
+`goal_loop_human_ops_e2e_wait_release_survives_restart`）が確かめる。

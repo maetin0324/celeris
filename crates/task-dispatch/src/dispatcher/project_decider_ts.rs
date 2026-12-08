@@ -915,7 +915,8 @@ pub fn to_decision(
                 .map_err(|e| format!("project id: {e}"))?;
             let spec = ps::launch_root_spec(project_id, root, &snapshot.outcomes)
                 .map_err(|e| e.to_string())?;
-            let meta = LaunchRootMeta::for_root(root, &snapshot.outcomes);
+            let meta =
+                LaunchRootMeta::for_root(root, &snapshot.outcomes, snapshot.strategy.as_ref());
             d.effect = ProjectEffect::CreateRoot {
                 idempotency_key: pp::root_idempotency_key(&snapshot.project.id, &root.key),
                 spec: Box::new(spec),

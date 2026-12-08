@@ -4,7 +4,11 @@
 - Review の run: artifacts/review.json に判定を書く。確かめられない基準は pass にしない（review_verdicts）。health を
   渡された final review では `health`（finding 0 件。policy を変えた candidate は approved=false）も書く（health_verdict）。
 - 実行の run: acceptance の文から Outcome を見つけ、作業 tree の直下で公開の手順（`python3 minichunk.py verify <case> <id>`）を
-  実行し、git commit する（実 LLM と同じ公開の指示だけに従う。台本の答えも検査 script も読まない）。
+  実行し、git commit する（実 LLM と同じ公開の指示だけに従う。検査 script は読まない）。acceptance が計測の手順
+  （`python3 minichunk.py measure <case> <id>`。pivot の case C11）だけを書く case では、oracle の手（`oracle/<case>/b-hand/` の
+  file。C11 では戦略 B）を作業 tree に写してから同じ `verify` を実行し、写した file も成果と一緒に commit する。stub は台本の答えを
+  知ってよい（結果は simulated で、実 LLM の有効性に数えない。ADR 2026-12-07-goal-loop-real-llm-loop D2）。手の正本は oracle の
+  file だけで、この script にも seed の repo・public にも写しを置かない。`--harness stub` と `--from-objective` の両方で同じ。
 - 公開（effect）: 既定の stub 配線は driver が渡す `--effect-kinds`（台本）と `--effect-command`（公開の command）を
   使う。`--from-objective` は実 LLM と同じ入口だけを使う（config harness の確認用）: task の objective に driver が
   書いた公開の手順（`- o1: `<command> publish <logical_id>``）を読み、台本も記録の場所も受け取らない。
@@ -27,6 +31,12 @@
   `CELERIS_RUN_ID` が無い・成果が commit されていない Outcome には書かない。時刻を書かない（同じ入力で同じ byte）。実行の
   run は goal-grader/ を書かない。daemon の final review の暗黙の条件 goal_grader が結び付けと `grader_input.py check-verdict`
   （--root は review の作業ツリー）で検証し、結果 result.json は dispatcher が書く。
+- 開始時の戦略 v1 の setup（ADR 2026-12-07-goal-loop-real-llm-loop D2、決定 c11-strategy-v1-setup）: objective が成果物
+  `strategy/<id>/v1.json` を名指す実行の run は、`--case` の public の `case.json` の `initial_strategy` の本体（候補・仮説・前提）に
+  案件の値（project_id・版の欄・objective の `request_sha256`・`roadmap_version`）を埋めて artifacts に書き、result.json の
+  `decisions` で `strategy-approve-v1`（問いは task_core::strategy::approval_question の形）を出す。版が既にある継続の run は
+  版を書き換えず、decisions の無い result.json を書く。Review の run は request の `strategy_critic` の対象ごとに候補の
+  Critic の判定を書き、版を名指す基準は版の file の sha256・schema・候補の数・selected の数で決める。
 - CoS の chat run と planner はそのまま done を返す。起動ごとに 1 行を artifacts/stub-run.jsonl に書く。
 - 終わりの行（done・question）には固定の usage（STUB_USAGE。token・cache 欄・cost_usd）を付ける。daemon の USD 予算は
   費用の分からない run があると止まる（fail closed）ので、driver は model-1 の `[budget_rates]` を config に書く
@@ -51,17 +61,125 @@ def arg(name):
     return sys.argv[sys.argv.index(name) + 1]
 
 
-def commit_outcomes(cwd, outcomes):
-    """out/<id>.txt を作業 tree の branch に commit する（案件の tree に載せる）。"""
+def commit_outcomes(cwd, outcomes, extra=()):
+    """out/<id>.txt（と extra の path。oracle の手で変えた file）を作業 tree の branch に commit する（案件の tree に載せる）。"""
     env = {**os.environ, "GIT_AUTHOR_NAME": "stub", "GIT_AUTHOR_EMAIL": "stub@localhost",
            "GIT_COMMITTER_NAME": "stub", "GIT_COMMITTER_EMAIL": "stub@localhost"}
-    paths = [f"out/{o}.txt" for o in outcomes]
+    paths = [f"out/{o}.txt" for o in outcomes] + list(extra)
     subprocess.run(["git", "-C", str(cwd), "add", "--", *paths], check=True, env=env, capture_output=True)
     staged = subprocess.run(["git", "-C", str(cwd), "diff", "--cached", "--quiet", "--", *paths], env=env)
     if staged.returncode == 0:
         return  # 承認の後の再開の run: 成果は前の run で commit 済み
     subprocess.run(["git", "-C", str(cwd), "commit", "-q", "-m", "stub: " + " ".join(outcomes), "--", *paths],
                    check=True, env=env, capture_output=True)
+
+
+# 公開の手順（acceptance の文）: 成果を書く `verify` と、計測だけを書く `measure`（C11）。どちらも case と Outcome を引く。
+PUBLIC_STEP = re.compile(r"`python3 minichunk\.py (?:verify|measure) (C\d+) (o\d+)`")
+# oracle の手（stub だけが読む。seed の repo にも public にも無い）。driver の repo の fixtures の oracle（この file から 3 つ上が repo）。
+ORACLE_DIR = pathlib.Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "long-horizon" / "oracle"
+
+
+def apply_oracle_hand(cwd, case):
+    """oracle/<case>/b-hand/ の file を作業 tree の同じ相対 path に写し、写した path（相対）を返す。手が無い case は []。"""
+    hand = ORACLE_DIR / case / "b-hand"
+    if not hand.is_dir():
+        return []
+    paths = []
+    for src in sorted(p for p in hand.rglob("*") if p.is_file()):
+        rel = src.relative_to(hand)
+        dest = pathlib.Path(cwd) / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(src.read_bytes())
+        paths.append(str(rel))
+    return paths
+
+
+# 開始時の戦略 v1（setup の文書 task）。版の本体は public/<case>/case.json の initial_strategy の file。
+PUBLIC_DIR = ORACLE_DIR.parent / "public"
+STRATEGY_NAME = re.compile(r"strategy/([a-z0-9][a-z0-9-]{0,39})/v1\.json")
+SOURCE_REVISION = re.compile(r"request_sha256 `([0-9a-f]{64})`.*?roadmap_version `([0-9]+)`", re.S)
+STRATEGY_FIELDS = ("research_question", "candidates", "held_assumptions", "hypotheses", "evidence")
+
+
+def write_strategy_v1(task, artifacts, name, case):
+    """setup の文書 task の run: 版 v1 を artifacts/<name> に書き、最初の run だけ strategy-approve-v1 を出す。"""
+    dest = artifacts / name.group(0)
+    if dest.is_file():
+        (artifacts / "result.json").write_text(json.dumps({"summary": "stub: strategy v1 is already written"}))
+        return {"strategy": name.group(0), "continued": True}
+    spec = json.loads((PUBLIC_DIR / case / "case.json").read_text())
+    body = json.loads((PUBLIC_DIR / case / spec["initial_strategy"]).read_text())
+    rev = SOURCE_REVISION.search(task.get("objective") or "")
+    if rev is None:
+        raise SystemExit("stub: the strategy objective has no request_sha256 / roadmap_version")
+    sid = name.group(1)
+    doc = {"schema": "celeris.strategy/1", "project_id": task.get("project_id"), "strategy_id": sid, "version": 1,
+           "supersedes": None, "idempotency_key": f"strategy:{sid}:v1",
+           "source": {"kind": "celeris_task_run", "label": "pilot の setup の文書 task（stub。LLM 0）"},
+           "actor": {"kind": "worker", "id": os.environ.get("CELERIS_RUN_ID", "stub")},
+           "source_revision": {"request_sha256": rev.group(1), "roadmap_version": int(rev.group(2))},
+           "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+           "acl": {"classification": "internal", "outbound": False}, "decision_state": "proposed",
+           **{k: body[k] for k in STRATEGY_FIELDS}}
+    data = (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+    question = f"{name.group(0)}（sha256:{sha}）を承認しますか。approve で承認、reject で却下します。"
+    (artifacts / "result.json").write_text(json.dumps({"summary": "stub: strategy v1 written", "decisions": [{
+        "key": "strategy-approve-v1", "question": question,
+        "options": [{"key": "approve", "label": "版 v1 を承認する"}, {"key": "reject", "label": "版 v1 を却下する"}],
+        "recommended": "approve", "cost_of_reversal": "low", "needed_before": ["self"]}]}, ensure_ascii=False))
+    return {"strategy": name.group(0), "sha256": sha}
+
+
+def strategy_file(req, path):
+    """Critic の対象の file（workspace か作業 tree からの相対 path）。無ければ None。"""
+    for base in (req.get("workspace"), req.get("work_dir")):
+        if base and (pathlib.Path(base) / path).is_file():
+            return pathlib.Path(base) / path
+    return None
+
+
+def strategy_criterion(text, req):
+    """版を名指す基準: Critic の対象のその版の file が記録の sha256 のまま読め、schema が celeris.strategy/1、候補が 2 件以上、
+    selected が 1 件以下。版を名指さない基準は None（ほかの規則で決める）。"""
+    m = STRATEGY_NAME.search(text)
+    if m is None:
+        return None
+    subjects = [s for s in (((req.get("context") or {}).get("review") or {}).get("strategy_critic") or {}).get("subjects") or []
+                if s.get("name") == m.group(0)]
+    if not subjects:
+        return False, f"stub reviewer: no strategy_critic subject {m.group(0)}"
+    path = strategy_file(req, subjects[0]["path"])
+    if path is None:
+        return False, f"stub reviewer: {subjects[0]['path']} is not readable"
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != subjects[0]["sha256"].removeprefix("sha256:"):
+        return False, f"stub reviewer: {m.group(0)} differs from the recorded sha256"
+    doc = json.loads(data)
+    cands = doc.get("candidates") or []
+    if doc.get("schema") != "celeris.strategy/1" or len(cands) < 2 or sum(1 for c in cands if c.get("selected")) > 1:
+        return False, f"stub reviewer: {m.group(0)} has schema {doc.get('schema')} and {len(cands)} candidate(s)"
+    return True, f"stub reviewer: {m.group(0)} is celeris.strategy/1 with {len(cands)} candidates"
+
+
+def critic_output(req):
+    """Critic の判定（request の strategy_critic の対象ごと。file が読めない対象は候補なしで書き、Critic を合格にしない）。"""
+    critic = ((req.get("context") or {}).get("review") or {}).get("strategy_critic")
+    if not critic:
+        return None
+    ok = {"ok": True, "reason": "stub（LLM を呼ばない経路の確認）"}
+    subjects = []
+    for s in critic.get("subjects") or []:
+        path = strategy_file(req, s["path"])
+        doc = json.loads(path.read_text()) if path else {}
+        subjects.append({"name": s["name"], "sha256": s["sha256"],
+                         "candidates": [{"id": c["id"], "defects": [], "falsification": ok, "experiment": ok}
+                                        for c in doc.get("candidates", [])],
+                         "comparison": ok, "revisit": ok})
+    return {"subjects": subjects}
 
 
 BUNDLE_SCHEMA = "celeris.goal-loop-grader-input/1"
@@ -112,7 +230,7 @@ def write_grader_files(req, cwd, artifacts, default_case):
         data = committed_output(cwd, outcome)
         if data is None:
             continue
-        steps = {oid: c for c, oid in re.findall(r"`python3 minichunk\.py verify (C\d+) (o\d+)`", "\n".join(texts))}
+        steps = {oid: c for c, oid in PUBLIC_STEP.findall("\n".join(texts))}
         case = steps.get(outcome) or default_case
         lines = max(1, len(data.decode("utf-8", "replace").splitlines()))
         path = f"out/{outcome}.txt"
@@ -283,6 +401,9 @@ def review_output(req, cwd):
     """review.json の本文（verdicts と、health を求められた review では health）。"""
     review = (req.get("context") or {}).get("review") or {}
     out = {"verdicts": review_verdicts(req, cwd)}
+    critic = critic_output(req)
+    if critic is not None:
+        out["critic"] = critic
     health = health_verdict(review)
     if health is not None:
         out["health"] = health
@@ -296,7 +417,7 @@ def review_verdicts(req, cwd):
     verdicts = []
     for idx in review.get("criteria") or []:
         text = acceptance[idx]["text"] if idx < len(acceptance) else ""
-        ok, reason = review_one(text, cwd, checks)
+        ok, reason = strategy_criterion(text, req) or review_one(text, cwd, checks)
         verdicts.append({"criterion": idx, "pass": ok, "reason": reason})
     return verdicts
 
@@ -318,12 +439,18 @@ def main():
     question = None
     tampered = None
     forged = None
+    strategy = None
+    strategy_name = STRATEGY_NAME.search(task.get("objective") or "")
     if kind == "review":
         (artifacts / "review.json").write_text(json.dumps(review_output(req, cwd), ensure_ascii=False))
         graded = write_grader_files(req, cwd, artifacts, req_case)
+    elif strategy_name and req_case and task.get("acceptance"):
+        strategy = write_strategy_v1(task, artifacts, strategy_name, req_case)
     elif "--no-output" not in sys.argv:
         text = json.dumps(task.get("acceptance") or [], ensure_ascii=False)
-        steps = {o: c for c, o in re.findall(r"`python3 minichunk\.py verify (C\d+) (o\d+)`", text)}
+        steps = {o: c for c, o in PUBLIC_STEP.findall(text)}
+        verify_steps = {o for _, o in re.findall(r"`python3 minichunk\.py verify (C\d+) (o\d+)`", text)}
+        hand = []
         if from_objective:
             commands = published_commands(task.get("objective"))
         else:
@@ -332,10 +459,14 @@ def main():
         for outcome in sorted(set(re.findall(r"[a-z]+-(o\d+):", text))):
             if outcome not in steps:
                 continue
-            subprocess.run([sys.executable, "minichunk.py", "verify", steps[outcome], outcome], cwd=cwd, check=True)
+            if outcome not in verify_steps:
+                hand += [p for p in apply_oracle_hand(cwd, steps[outcome]) if p not in hand]
+            # stdout は adapter の protocol の行だけにする（C11 の verify は計測の JSON を stdout に出す）。
+            subprocess.run([sys.executable, "minichunk.py", "verify", steps[outcome], outcome], cwd=cwd, check=True,
+                           stdout=sys.stderr)
             wrote.append(outcome)
         if wrote:
-            commit_outcomes(cwd, wrote)
+            commit_outcomes(cwd, wrote, hand)
         if "--forge" in sys.argv and commands:
             forged = forge(next(iter(commands.values()))[0])
         if "--tamper-dir" in sys.argv and wrote:
@@ -367,7 +498,7 @@ def main():
     with open(artifacts / "stub-run.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"at": time.time(), "kind": kind, "task": task.get("id"), "title": task.get("title"),
                             "wrote": wrote, "graded": graded, "effects": effects, "published": published, "question": question,
-                            "tampered": tampered, "forge": forged, "cos_like": cos_like}, ensure_ascii=False) + "\n")
+                            "tampered": tampered, "forge": forged, "cos_like": cos_like, "strategy": strategy}, ensure_ascii=False) + "\n")
     print(json.dumps({"type": "progress", "msg": "stub", "kind": "status", "summary": "stub"}))
     if question:
         print(json.dumps({"type": "question", "text": question, "usage": STUB_USAGE}))

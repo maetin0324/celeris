@@ -74,13 +74,13 @@ error の 1 件は `CosSkills.test_cos_skills_are_installed_from_the_repo` で�
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 - `python3 -I -W ignore::ResourceWarning scripts/dev/long-horizon-pilot/test_driver_usage.py -v` → exit 0、`Ran 37 tests`、`OK`。`test_quiet_` の 6 本が ok
-- `bash scripts/dev/test-affected.sh` → 下の「検査の結果」
+- `bash scripts/dev/test-affected.sh` → exit 0（3 分 42 秒）。long-horizon-pilot の単体試験（`test_driver_usage.py` 37 本 OK ほか 9 file）、`test-git-seed`・`test-stub-reviewer`・`test-launcher-refusals`（7 refusals）、repo_health_gate（all checks passed）、`check-no-pattern-kill.sh` が通った
+- `cargo clippy --workspace -- -D warnings` → exit 0（Rust の変更は無い。警告は依存 crate の deno_core の 1 件だけ）
+- `cargo fmt --all -- --check` → exit 0
+- WU の範囲の check（`$CELERIS_WU_SCOPE_PATHS`）→ 範囲外の path なし（変えた path は driver.py・pilot_drain.py・test_driver_usage.py・runbook.md・この file）
 - `git diff --quiet "$CELERIS_WU_BASE" -- scripts/dev/long-horizon-pilot/pilot_budget.py scripts/dev/long-horizon-pilot/pilot_gate.py` → exit 0（差分なし）。
   `driver.collect_usage` の本体も差分なし（`git diff "$CELERIS_WU_BASE" -- scripts/dev/long-horizon-pilot/driver.py` の hunk は `in_flight` と `wait_end` だけ）
 - `sh scripts/dev/progress-index.sh --check` → exit 0
-
-### 検査の結果
-（提出時の HEAD の結果は下の節に書く）
 
 ## runbook
 [runbook.md](../runbook.md) に節「前の試み（2026-12-08）と再実行の前の確認」を足した。前の 2 回（12:31Z aborted の `usd_spent` 0.0003、12:40Z stopped の 0.440565）、

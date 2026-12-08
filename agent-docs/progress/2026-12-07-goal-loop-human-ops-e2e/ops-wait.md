@@ -73,11 +73,9 @@ updated: 2026-12-08
 - `cargo clippy -p celeris --test goal_loop_human_ops_e2e --test project_controller_e2e -- -D warnings`: exit 0。
 - `cargo clippy --workspace -- -D warnings`: exit 0。
 - `cargo fmt --all -- --check`: exit 0。
-- `CELERIS_SCRIPT_REQUIRE_BUNDLE=1 bash scripts/dev/test-affected.sh`: 結果は下の「test-affected」に書く。
+- `CELERIS_SCRIPT_REQUIRE_BUNDLE=1 bash scripts/dev/test-affected.sh`（対象 crate は celeris・celerisctl）: exit 0、984 tests run:
+  984 passed, 2 skipped（`#[ignore]` の `long_run_soak_lease_holder`・`prod_copy_tick_steps`）、script bundle の SKIP 0 件。
 - 前提: `control-ts/node_modules` が無かったので `pnpm install --offline --frozen-lockfile`（control-ts）を先に流した（exit 0）。
-
-## test-affected
-- （提出前に追記）
 
 ## 未解決事項
 - 無し。

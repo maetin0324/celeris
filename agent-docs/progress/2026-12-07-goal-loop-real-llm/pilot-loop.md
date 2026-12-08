@@ -36,6 +36,7 @@ plan v3 の final review の不合格 2 件（条件 1・4）を直した WorkUn
 - pilot-loop approval-runbook: 進捗に提出時の HEAD の検査の結果を書く
 - pilot-loop review-fix: fixtures に bytecode を書かない import と goal-grader の写し先 trials/<trial>/goal-grader/<o>/
 - pilot-loop review-fix: ADR D4 の付記と進捗に原因・直した所・check の結果を書く
+- pilot-loop review-fix: 進捗に文書の検査の結果を書き、試行の id を hash と読まれない形にする
 - 統合の commit（integrate wu/c11-case・wu/pilot-budget・wu/driver-c11）
 
 ## 受け入れ条件ごとの証拠

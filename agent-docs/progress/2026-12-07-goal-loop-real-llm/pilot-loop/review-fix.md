@@ -17,6 +17,7 @@ plan v3 の final review の不合格 2 件（Task の受け入れ条件 4 と 1
 ## commit（件名）
 - pilot-loop review-fix: fixtures に bytecode を書かない import と goal-grader の写し先 trials/<trial>/goal-grader/<o>/
 - pilot-loop review-fix: ADR D4 の付記と進捗に原因・直した所・check の結果を書く
+- pilot-loop review-fix: 進捗に文書の検査の結果を書き、試行の id を hash と読まれない形にする
 
 ## 実装前 brief
 1. 根本原因:
@@ -59,11 +60,11 @@ python の試験より後に流れたときにしか落ちない。2 つの試�
      その後の `find tests/fixtures/long-horizon -name __pycache__` は 0 件。
    - 続けて `cargo nextest run -p celeris-campaign --test long_horizon_public_contract`: exit 0、`14 tests run: 14 passed`（final review の順の再現）。
 1. driver.py が goal-grader の写しを `--out/trials/<trial>/goal-grader/<o>/` に書き、`--out/goal-grader/` を書かない
-   - 下の 2 の out の中身: `trials/eb0e3c7b6e54e246/goal-grader/o1/` に `bundle.json`・`verdict.json`・`result.json`・`check.txt`。`--out` の直下は
+   - 下の 2 の out の中身: `trials/<試行の id>/goal-grader/o1/` に `bundle.json`・`verdict.json`・`result.json`・`check.txt`。`--out` の直下は
      `arm-map`・`facts`・`grade`・`ops`・`pilot-budget.json`・`trials` で、`goal-grader/` は無い。
 2. 受け入れ条件 1 と同じ config-stub の command が exit 0
    - `r=agent-docs/progress/2026-12-07-goal-loop-real-llm/runbook.md; c=$(sed -n 's/^PIVOT_CASE=//p' $r); o="${TMPDIR:-/tmp}/glr-cstub-fix"; bash scripts/dev/long-horizon-pilot-llm.sh --harness config-stub --out "$o" --cases "$c" --arms new && python3 -I -c "…rglob('goal-grader/*/result.json')…" "$o"`:
-     exit 0（131 秒）。glob は `trials/eb0e3c7b6e54e246/goal-grader/o1/result.json` を 1 件見つけ、`result` は `reached`。`check.txt` は `exit: 0`。kind は stub（LLM 0）。
+     exit 0（131 秒）。glob は `trials/<試行の id>/goal-grader/o1/result.json` を 1 件見つけ、`result` は `reached`。`check.txt` は `exit: 0`。kind は stub（LLM 0）。
    - `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh`: exit 0（316 秒）、`test-real-llm-entry: OK`。(1) 6 試行を採点、(2) o1 reached（stub）と
      glob と旧い写し先なしの確認が通った、(3) lh-new の negative.py は exit 1・lh-old は exit 2、(4) patterns.py judge exit 0、(5) 4 語が 7 file に出ない。
 3. ADR D4 の付記とこの file・pilot-loop.md に原因・直した所・check の結果がある
@@ -79,8 +80,9 @@ HEAD で実行した。その後の commit は ADR と進捗（docs）だけな�
 | `bash scripts/dev/test-affected.sh` | 0 | 225 | 対象 crate なし。long-horizon-pilot の単体試験（各 file `OK`）、`test-git-seed: OK`、`test-stub-reviewer: OK`、`test-launcher-refusals: ok (7 refusals, cargo not started)`、`repo_health_gate: all checks passed` |
 | `cargo clippy --workspace -- -D warnings` | 0 | 56 | warning は vendor の deno_core の deprecated 1 件だけ（既存） |
 | `cargo fmt --all -- --check` | 0 | 9 | 差分 0 |
-| `sh scripts/dev/check-doc-links.sh` | 下の追記 | | |
-| `sh scripts/dev/progress-index.sh --check` | 下の追記 | | |
+| `sh scripts/dev/check-doc-links.sh` | 0 | 9 | `check-doc-links: ok`（最後の commit の後の HEAD） |
+| `sh scripts/dev/progress-index.sh --check` | 0 | 1 | `progress-index --check: ok`（最後の commit の後の HEAD） |
+| `sh scripts/dev/check-adr-numbers.sh` | 0 | 0 | `check-adr-numbers: ok (493 files)` |
 
 repo-health は verdict pass、`worsened=1` は `dup.contract`（python の型 `UsageError` が 3 file。`pilot_budget.py` を含む）で、この WU の変更ではない。
 

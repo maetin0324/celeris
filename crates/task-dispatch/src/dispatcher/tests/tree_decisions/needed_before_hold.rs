@@ -1376,3 +1376,244 @@ async fn needed_before_hold_replan_drops_child_hold() {
     assert_child_done_mirrored(dirs[0].path(), &adapter, &store, root_id, &child);
     assert_replay_is_clean(&store);
 }
+
+// --- ADR-0079 付記（2026-12-09）8.（unit hold-promote）: 後からの採用（`tree_adopt::prepare_adopt` の `release_dependents`）と
+// `unit_task_deps::settle_external` の昇格。既存の試験（`tree_branches.rs` の採用、`unit_task_deps.rs` の `task:` 依存、
+// 01M9BPT8T211 の `_dependency_ready`）は決定の無い節点の昇格か、dispatch gate の昇格（`hold::promotions`）しか通らない。
+// 指された unit を決定を見ずに `ready` と記録しても、dispatch の前の止め直しが起こす前に止めるので、dispatch を見る試験では
+// 検出できない。ここでは dispatcher を回さず、書き込みの直後の行と event を見る。
+
+/// 決定を出した時点の止めを通さずに、節点 `node_id` に open の決定 `key`（`needed_before`、origin human）を記録する。
+/// 昇格の時点で指された unit がまだ `pending` の形（基準の commit では人・CoS の replan が版の後に止めを積まない。経路 3）を、
+/// 他の経路の直し方によらずに作る。
+fn raise_unheld_decision(
+    store: &Arc<SqliteStore>,
+    node_id: TaskId,
+    key: &str,
+    needed_before: &[&str],
+) {
+    let node = store.get(node_id).unwrap().unwrap();
+    let spec: task_core::decision::DecisionSpec =
+        serde_json::from_value(decision_spec(key, needed_before)).unwrap();
+    let request = task_core::decision::request_from_spec(
+        &spec,
+        task_ops::tree::decision_path(store.as_ref(), &node).unwrap(),
+        task_core::DecisionRaisedBy {
+            task_id: node_id,
+            run_id: None,
+            origin: task_core::DecisionOrigin::Human,
+        },
+    );
+    store
+        .append_event(
+            node_id,
+            &Event::DecisionRequested {
+                decision: Box::new(request),
+            },
+        )
+        .unwrap();
+}
+
+/// 案件の root に、kind task の unit p1（`adopt: <target>`）と p1 に依存する leaf y（段 s1）の計画を人が採用する
+/// （`PUT /tasks/{id}/execution-plan` と同じ `adopt_human_plan`）。target は `target_status`。`before` の決定は採用の前に
+/// root に記録する（[`raise_unheld_decision`]）。
+fn adopt_tree(
+    dir: &std::path::Path,
+    target_status: Status,
+    before: &[(&str, &[&str])],
+) -> (
+    Arc<SqliteStore>,
+    TaskId,
+    TaskId,
+    task_ops::execution::HumanPlanAdopted,
+) {
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let now = OffsetDateTime::now_utc();
+    let project = task_core::Project {
+        auto_advance: false,
+        slug: None,
+        id: task_core::ProjectId::new(),
+        title: "adopt".to_string(),
+        request: "do it".into(),
+        status: task_core::ProjectStatus::Active,
+        workspace: None,
+        archived_at: None,
+        paused_from: None,
+        created_at: now,
+        updated_at: now,
+    };
+    store.project_create(&project).unwrap();
+    let mut target = root_task(dir);
+    target.title = "already delivered".into();
+    target.status = target_status;
+    target.project_id = Some(project.id);
+    store.create_task(&target, vec![]).unwrap();
+    let mut root = root_task(dir);
+    root.project_id = Some(project.id);
+    let root_id = root.id;
+    store.create_task(&root, vec![]).unwrap();
+    for (key, needed_before) in before {
+        raise_unheld_decision(&store, root_id, key, needed_before);
+    }
+    let mut p1 = task_unit("p1", "s1", &[], "true");
+    p1["adopt"] = serde_json::json!(target.id.to_string());
+    let plan = v3_plan(vec![stage("s1", false)], vec![p1, leaf("y", "s1", &["p1"])]);
+    let outcome = task_ops::execution::adopt_human_plan(
+        store.as_ref(),
+        root_id,
+        serde_json::from_str(&plan).unwrap(),
+        super::super::tree::tree_limits(),
+        "human",
+        now,
+    )
+    .unwrap_or_else(|e| panic!("adopt the human plan: {e}"));
+    (store, root_id, target.id, outcome)
+}
+
+/// unit `key` の遷移の `to:reason`（順に）。
+fn unit_moves(store: &Arc<SqliteStore>, root_id: TaskId, key: &str) -> Vec<String> {
+    store
+        .events_for(root_id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            Event::WorkUnitTransitioned {
+                key: k, to, reason, ..
+            } if k == key => Some(format!("{to:?}:{reason}")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// (c) 後からの採用（`POST /tasks/{id}/tree/adopt` の `tree_adopt::prepare_adopt`）: p1 に終わった task を結ぶと、
+/// `release_dependents` が p1 に依存する y を昇格させる。その時点で y は open の決定 w に指されているので、採用の
+/// 書き込みの直後に y は `blocked(decision)` で、`ready` の遷移は記録されていない。w に答えると y は `ready` に戻る。
+#[tokio::test]
+async fn needed_before_hold_tree_adopt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, root_id, target_id, outcome) = adopt_tree(dir.path(), Status::Ready, &[]);
+    assert!(!outcome.adoptions[0].adopted, "{:?}", outcome.adoptions);
+    raise_unheld_decision(&store, root_id, "w", &["y"]);
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "y").status, task_core::WorkUnitStatus::Pending);
+    assert_eq!(unit(&units, "p1").child_task_id, None);
+
+    for trigger in [Trigger::Dispatch, Trigger::WorkerDone, Trigger::ReviewPass] {
+        store.apply_transition(target_id, trigger, None).unwrap();
+    }
+    assert_eq!(store.get(target_id).unwrap().unwrap().status, Status::Done);
+    let adopted = task_ops::tree_adopt::adopt(
+        store.as_ref(),
+        root_id,
+        &task_ops::tree_adopt::AdoptRequest {
+            task_id: target_id,
+            stage: "s1".into(),
+            unit_key: "p1".into(),
+        },
+        &super::super::tree::tree_limits().tree,
+        "human",
+        OffsetDateTime::now_utc(),
+    )
+    .unwrap_or_else(|e| panic!("adopt: {e}"));
+    assert!(adopted.adopted);
+
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "p1").status, task_core::WorkUnitStatus::Done);
+    assert!(blocked_by_decision(&units, "y"), "{:?}", unit(&units, "y"));
+    let moves = unit_moves(&store, root_id, "y");
+    assert_eq!(
+        moves.last().map(String::as_str),
+        Some("Blocked:decision"),
+        "{moves:?}"
+    );
+    assert!(
+        !moves.iter().any(|m| m.starts_with("Ready:")),
+        "y was recorded as ready: {moves:?}"
+    );
+
+    let w = decision(&store, root_id, "w");
+    let released = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(released.resumed, vec!["y".to_string()]);
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "y").status, task_core::WorkUnitStatus::Ready);
+    assert_replay_is_clean(&store);
+}
+
+/// (c) `unit_task_deps::settle_external`: y の `task:` 依存先が done で既定 branch に入ると、`settle_external` が y を昇格させる。
+/// その時点で y は open の決定 w に指されているので、書き込みの直後に y は `blocked(decision)` で、`ready` の遷移は
+/// 記録されていない。w に答えると y は戻り、次の `settle_external` が `ready`（`task_dependency_met`）にする。
+#[tokio::test]
+async fn needed_before_hold_settle_external() {
+    let dir = tempfile::tempdir().unwrap();
+    let fx = super::super::unit_task_deps::fixture(dir.path(), Status::Done, &["y"], &["y"]);
+    super::super::unit_task_deps::git(
+        &fx.dep_repo,
+        &["merge", "--no-ff", "-m", "merge", &fx.branch],
+    );
+    let (store, owner) = (fx.store.clone(), fx.owner.id);
+    raise_unheld_decision(&store, owner, "w", &["y"]);
+    let units = store.work_units_for(owner).unwrap();
+    assert_eq!(unit(&units, "y").status, task_core::WorkUnitStatus::Pending);
+
+    let settled = task_ops::unit_task_deps::settle_external(
+        store.as_ref(),
+        owner,
+        &units,
+        &std::collections::BTreeSet::new(),
+    )
+    .unwrap();
+    assert!(settled.changed);
+    let units = store.work_units_for(owner).unwrap();
+    assert!(blocked_by_decision(&units, "y"), "{:?}", unit(&units, "y"));
+    let moves = unit_moves(&store, owner, "y");
+    assert_eq!(
+        moves.last().map(String::as_str),
+        Some("Blocked:decision"),
+        "{moves:?}"
+    );
+    assert!(
+        !moves.iter().any(|m| m.starts_with("Ready:")),
+        "y was recorded as ready: {moves:?}"
+    );
+
+    let w = decision(&store, owner, "w");
+    let released = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(released.resumed, vec!["y".to_string()]);
+    let units = store.work_units_for(owner).unwrap();
+    task_ops::unit_task_deps::settle_external(
+        store.as_ref(),
+        owner,
+        &units,
+        &std::collections::BTreeSet::new(),
+    )
+    .unwrap();
+    let units = store.work_units_for(owner).unwrap();
+    assert_eq!(unit(&units, "y").status, task_core::WorkUnitStatus::Ready);
+    assert_eq!(
+        unit_moves(&store, owner, "y").last().map(String::as_str),
+        Some("Ready:task_dependency_met")
+    );
+    assert_replay_is_clean(&store);
+}
+
+/// 回帰（付記 8. の `apply_plan_adoptions`）: 人の初回の採用で p1 に終わった task を結ぶ。採用の前に root にあった決定 w
+/// （y を指す、origin human）は計画に無いので同じ採用で取り下げられる。y は w だけに指されているので止まらず `ready`
+/// になる（昇格の側で先に止めると、同じ採用で取り下げた決定に指された y まで止まる）。
+#[tokio::test]
+async fn needed_before_hold_plan_adoption_withdrawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, root_id, _target, outcome) = adopt_tree(dir.path(), Status::Done, &[("w", &["y"])]);
+    assert!(outcome.adoptions[0].adopted, "{:?}", outcome.adoptions);
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "p1").status, task_core::WorkUnitStatus::Done);
+    assert_eq!(unit(&units, "y").status, task_core::WorkUnitStatus::Ready);
+    assert_eq!(
+        unit_moves(&store, root_id, "y"),
+        vec!["Ready:dependency_ready".to_string()]
+    );
+    assert_eq!(
+        decision(&store, root_id, "w").status,
+        task_core::DecisionStatus::Withdrawn
+    );
+    assert_replay_is_clean(&store);
+}

@@ -4,7 +4,7 @@
 
 use super::*;
 
-fn git(repo: &std::path::Path, args: &[&str]) {
+pub(super) fn git(repo: &std::path::Path, args: &[&str]) {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -19,23 +19,23 @@ fn git(repo: &std::path::Path, args: &[&str]) {
     );
 }
 
-struct Fixture {
-    store: Arc<SqliteStore>,
+pub(super) struct Fixture {
+    pub(super) store: Arc<SqliteStore>,
     /// 依存先の案件の repo（依存先の branch `celeris/<id>` を持つ）。
-    dep_repo: std::path::PathBuf,
+    pub(super) dep_repo: std::path::PathBuf,
     project: ProjectId,
     dep: Task,
-    branch: String,
+    pub(super) branch: String,
     /// 計画を持つ task の repo と workspace の root。
     _owner_repo: tempfile::TempDir,
     root: tempfile::TempDir,
-    owner: Task,
+    pub(super) owner: Task,
 }
 
 /// 依存先の案件（一時 git repo を登録）に `dep_status` の root `dep` を作る（done なら main に無い commit の branch も）。
 /// 計画を持つ root `owner`（別の一時 repo の git task）に v2 の計画（段 `s`）を採用し、`with_dep` の unit の依存を
 /// `task:<dep>` にして pending に戻す。
-fn fixture(
+pub(super) fn fixture(
     dir: &std::path::Path,
     dep_status: Status,
     units: &[&str],

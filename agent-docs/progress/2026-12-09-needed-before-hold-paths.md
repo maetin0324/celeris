@@ -422,6 +422,23 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
   `agent-docs/adr/2026-11-11-unit-task-dependencies.md`・`crates/task-dispatch/src/dispatcher/work_units.rs`・
   `crates/task-ops/src/external_deps.rs`・`crates/task-ops/src/lib.rs`・`docs/architecture-map.md`（上の「範囲の外の変更」）。
 
+### 範囲の check の不合格の後の run（2026-12-09）
+
+前の run は done を返し、範囲の check が上の 5 path で exit 1 になった。この run で同じ check を作業 tree で流し、同じ 5 path で
+exit 1 を確かめた。範囲の中だけで直す道をもう一度調べたが無かった:
+
+- base の dispatcher（`dispatcher/work_units.rs` の `resolve_child_dependencies`）は `task_ops::unit_task_deps::settle_external` を呼ぶ。
+  関数を `unit_task_deps` に残して `decision::hold` を呼ぶと、`tree.rs:773`（`resolve_pending_units`）の辺 `tree -> unit_task_deps` が
+  あるので `unit_task_deps` が `decision`・`tree` の循環に入る（repo health の単位は論理 module の第 1 要素で、`decision::hold` も
+  `decision` に数える）。`tree.rs`・`wait.rs` は範囲の外。
+- 範囲の中の他の module（`tree_adopt`）は `decision` に依存するので、そこを経由しても同じ循環に入る。規則を写すのは二重実装（規約 2）。
+- `settle_external` を `decision/` の下に置くと `lib.rs`・`external_deps.rs` は要らなくなるが、子 task・`task:` の依存の解決を
+  決定の module に置くことになり owner が合わない。`work_units.rs` の呼び出しと文書 2 件は範囲の外に残る。
+
+範囲の外の変更を外すと受け入れ条件 1（`settle_external` に決定を見ない昇格が残っていない）を満たせないので、この run は done を
+返さず `plan_issue` を返す。計画には、範囲の check の正規表現に上の 5 path を足す（`work_units.rs` の変更は呼び出しの path 1 行と
+doc 1 行）ことを求める。
+
 ## unit hold-replan
 
 ## unit hold-planner

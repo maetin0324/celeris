@@ -31,7 +31,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 | 9 | 回答・取り下げによる解放 | `task_ops::decision::release_rows` → `held_by_decisions`、`withdraw_rows` | 戻り先は、最後の run がクラスタ job の wait の unit（`waited_units`）なら `needs_continuation`、他は `ready`・`pending`。取り下げは `pending`・`ready`・`blocked` を `cancelled`（doc は「まだ走っていないもの」） | 直す（付記 5.: 戻り先を最後の止めの遷移の `from` で決める。付記 7.: 走った後に止めた unit も `cancelled`。`waited_units` は残す） | hold-running（kind task の `running` への戻りは hold-child が試験する） | `_answer_releases`（既存）・`_withdraw_after_run` |
 | 10 | クラスタ job の終了 | `job_end_target` → `holds_unit` → `held_by_decisions` | 正しい（ADR 2026-11-21-cluster-job-wait-worker-decisions）。止めの遷移の `from` は `blocked` で、解放の戻り先は `waited_units` が決める | 変更なし（`waited_units` を畳む条件は付記 5.） | — | 既存の cluster job の wait の試験 |
 | 11 | 決定を出した時点の止めと、走行中の unit の run の終わり | `Dispatcher::worker_decisions`、`run_settlement::work_unit` | `pending`・`ready` の unit だけを止める。`running` の unit は run の終わりに決定を見ずに `needs_continuation`・`ready`・`done` に進む。`needs_continuation` の unit はそのまま次の continuation に進む。`blocked(question 等)` の unit は止めない | 直す（付記 2.: run は止めず、run の終わりにまだ待ちがあれば止める。`done` は記録しない。付記 3.: `needs_continuation` は決定を出した時点で止める。`blocked(question 等)` は 12 で当てる。self の止めは変えない） | hold-running | `_running_unit`・`_running_question`・`_needs_continuation`・`_self_continue_unchanged` |
-| 12 | 人の質問等への回答で戻る unit | `dispatcher/work_units.rs` の回答の直後 → `resume_after_answer` | `blocked(question・limit・continuation_cap・plan_issue)` の unit を決定を見ずに `ready`・`needs_continuation` に戻す | 直す（付記 4.: 回答の遷移〈reason `answer`、窓を 0 に戻す〉を残し、まだ待ちがあれば止めの遷移を同じ書き込みに積む） | hold-answer | 質問の回答と limit の回答の試験（名は hold-answer が決める） |
+| 12 | 人の質問等への回答で戻る unit | `dispatcher/work_units.rs` の回答の直後 → `resume_after_answer` | `blocked(question・limit・continuation_cap・plan_issue)` の unit を決定を見ずに `ready`・`needs_continuation` に戻す | 直した（付記 4.: 回答の遷移〈reason `answer`、窓を 0 に戻す〉を残し、まだ待ちがあれば止めの遷移を同じ書き込みに積む。`hold::after_answer`） | hold-answer | `_question_answer`・`_limit_answer` |
 | 13 | 持ち主の無い running の WU の回収 | `SqliteStore::recover_work_unit`（`dispatcher/phase_integration.rs` から呼ぶ） | checkpoint の有無で `ready`・`needs_continuation` に戻す。決定を見ない | 範囲外に残す（付記 10.: store は `task_ops` の規則を呼べず、lease の class）。dispatch の前の止め直しが起こす前に止める | hold-dispatch（止め直しで守ることを確かめる） | `dispatcher/tests/orphan_work_units.rs`（既存）と止め直しの試験 |
 | 14 | credential の再開 | `credential_resume::requeue_work_unit` | `blocked` を checkpoint があれば `needs_continuation`、無ければ `ready` に戻す。決定を見ない | 範囲外に残す（付記 10.: credential の class）。止め直しが止める | hold-dispatch | `credential_resume_tests.rs`（既存）と止め直しの試験 |
 | 15 | repair の行 | store の `review_repair_apply`・`delivery_repair_apply` | repair の WU（`phase` 無し）を足す。決定を見ない | 範囲外に残す（付記 10.: store の class）。止め直しが止める | hold-dispatch | 既存の repair の試験 |
@@ -109,6 +109,78 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 - closeout（または `dispatcher.rs` を範囲に持つ unit）: `crates/task-dispatch/src/dispatcher.rs` の `WorkerDecisions.held_rows` の doc は「`pending` / `ready`」のままで、この unit の後は `needs_continuation` も止める。範囲の check が `dispatcher.rs` を外すので、この unit では直していない（前の run は 1 行を直して範囲の check に落ちた）。「`pending` / `ready` / `needs_continuation`」に直す。
 
 ## unit hold-answer
+
+付記の 1.・4.・5. の回答の側を実装した（表の 12）。試験は `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs` の
+`needed_before_hold_question_answer` と `needed_before_hold_limit_answer`。
+
+### 実装前 brief
+
+1. 根本原因: dispatch gate の回答の直後（`dispatcher/work_units.rs`）は、`blocked(question|limit|continuation_cap|plan_issue)` の unit を
+   `resume_after_answer` で `ready`・`needs_continuation` に戻し、他の unit の open の決定を見ずに書いていた。直後の dispatch がその unit を起こす。
+2. 責務 owner: 待ちの規則と止めの行は `task_ops::decision::hold`（`held_rows`・`hold_row`）。回答の戻り先（D18）は `execution_scheduler::resume_after_answer`。
+3. 既存の再利用先: `hold::held_rows`（昇格の止めと同じ規則・同じ kind の除外）、`hold::hold_row`、store の `work_unit_transition_with_events`（行と
+   複数の event を 1 transaction）、解放の戻り先（hold-running の `release_rows`。止めの遷移の `from`）、試験の `decision_while_y_runs`・`assert_replay_is_clean`。
+4. 選択肢: (a) 回答の遷移を残し、止めの遷移を同じ書き込みに積む（付記 4.。採用）。(b) 待ちのある unit を回答の対象から外し、`blocked(question 等)`
+   のまま残す（回答と窓の戻しが events に残らず、決定に答えた後にもう一度質問に答える必要がある。不採用）。(c) 回答の遷移を書かずに直接
+   `blocked(decision)` にする（D18 の窓が戻らず、`wu_continuations_since_answer` が数え直さない。不採用）。
+5. 新しい状態・分岐・fallback・port: 状態・`blocked_reason`・event の種類は足していない。足した関数は `hold::after_answer`（回答の遷移と、待ちが
+   あれば止めの遷移を組む。分岐は待ちの有無の 1 つ）。
+6. 撤去対象: `work_units.rs` の回答の遷移の event の組み立て（`hold::after_answer` に移した）。
+7. 不変条件: 他の unit の open の決定に指された unit は、質問等への回答の後に `ready`・`needs_continuation` として commit されない。回答の遷移
+   （理由 `answer`）は残り、窓は 0 に戻る。決定に答えると unit は止めの遷移の `from`（`ready`・`needs_continuation`）に戻る。決定に指されていない
+   unit の回答の再開は変わらない。`task_ops::derive::wu_continuations_since_answer`・`progress_checkpoints_since_answer` は変えていない。
+
+### 変更
+
+- `task_ops::decision::hold::after_answer`: 回答で戻した行を受け、回答の遷移（`blocked` → `ready`・`needs_continuation`、理由 `answer`）を組み、
+  `held_rows`（昇格と同じ規則。integrate・task の unit は除く）が止めるなら `hold_row` の止めの遷移（`from` は戻した状態）を続けて積み、書く行と
+  event の列を返す。module の doc の利用者の一覧に足した。
+- `dispatcher/work_units.rs` の回答の直後: `resume_after_answer` の行を `hold::after_answer` に渡し、`work_unit_transition_with_events` で 1 回に
+  書く（回答の遷移と止めの遷移が同じ transaction）。規則は dispatcher に写していない。ファイルは 2053 行 → 2051 行。
+- 解放はコードを変えていない: hold-running の `release_rows` が止めの遷移の `from` で戻す（質問 → `ready`、上限 → `needs_continuation`）。
+
+### 試験
+
+- `_question_answer`（`_running_question` の続き）: x の決定 w（`needed_before: ["y"]`）が `running` の y を指し、y の run は質問で終わる。人が
+  `task_ops::gate::answer`（`POST /tasks/{id}/answer` と同じ関数）で答えると、y の遷移は「`blocked` → `ready`（answer）」「`ready` → `blocked`（decision）」
+  の 2 つだけで seq が連続する（同じ書き込み）。y の run は 1 本のまま。w に答えると y は `ready` に戻り、2 本目の run の前置きに決定の答え
+  （「- w question w: manual entry（推奨と異なる）」）と質問の答え（`answers` の「use dataset A」）が入り、root は done。
+- `_limit_answer`: `continuation_hard_limit` = 1。y の 1 本目が yield し、continuation の 2 本目を試験が止めている間に x が w を出す。2 本目の yield で
+  y は `blocked(continuation_cap)`（付記 1. のとおり理由を保つ）。人が答えると y の遷移は「`blocked` → `needs_continuation`（answer）」
+  「`needs_continuation` → `blocked`（decision）」で seq が連続し、`wu_continuations_since_answer` は 0。w に答えると y は `needs_continuation` に戻り、
+  3 本目（continuation あり、前置きに w の答え）の終わりは `continue`（`continuation_cap` ではない）、4 本目で done。
+- run を止める道具は `NthRunGate`（key の n 本目の run を `tokio::sync::Notify` が開くまで始めない）。実 LLM・sleep による待ち合わせ・壁時計の
+  比較は使わない（tick の間の 20ms は既存の `run_until_quiet`・`tick_until` と同じ run の完了待ちの譲り）。両方の最後に `assert_replay_is_clean`。
+
+### 直す前
+
+試験だけの commit（件名「test: 質問の回答で戻る unit の needed_before の待ちの再現」）で実行した。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 100。11 tests run: 9 passed, 2 failed。
+  - `_question_answer`: 失敗（「y waits for w」、y の run の数 2 ≠ 1）。質問の回答で y が `ready` に戻って走り、run の終わりに hold-running の止めで
+    `blocked(decision)` になった（答えを入れずに 1 本走った）。
+  - `_limit_answer`: 失敗（「no continuation before w」、y の run の数 3 ≠ 2）。上限の回答で y が `needs_continuation` に戻り、continuation が走った。
+  - 既存の 9 本（hold-running の 5 本と 01M9BPT8T211 の 4 本）: 通過。
+
+### 直した後
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 0。11 tests run: 11 passed。
+- `cargo nextest run -p task-dispatch -p task-ops -E 'test(/tree_decisions|run_settlement|cluster_job|decision|tree_|continuation_cap|resume_after_answer|work_units|tick_and_dispatch|work_unit_dependency_base/)'`
+  → exit 0。343 tests run: 343 passed。決定に指されていない unit の回答の再開（受け入れ条件 3）は、決定の無い節点で答える既存の試験
+  （`continuation_cap.rs` の WU の上限の回答、`work_units.rs`・`tick_and_dispatch.rs`・`work_unit_dependency_base.rs` の `Trigger::Answer` の試験、
+  `execution_scheduler` の `resume_after_answer_*`）が通ることで確かめた。
+- `bash scripts/dev/test-affected.sh` → exit 100。nextest 7250 tests run: 7249 passed、1 failed、33 skipped。失敗は `task-api::docs
+  pages_are_searched_rendered_and_linked`（docs.rs:313、検索「zzz」の結果が空でない）で、待ちの規則と関係が無い。単独の
+  `cargo nextest run -p task-api --test docs -E 'test(pages_are_searched_rendered_and_linked)'` → exit 0（1 passed）。web の tsc -b と vitest（108 files、
+  777 tests passed）、`repo-health: verdict=pass`（worsened 0）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/check-health.sh` → exit 0（`verdict=pass`、new 0、worsened 0）。
+
+### 他の unit への引き継ぎ
+
+- closeout: `test-affected.sh` の負荷の下で `task-api::docs pages_are_searched_rendered_and_linked` が 1 回落ちた（単独では通る）。提出時の HEAD で
+  取り直す。
 
 ## unit hold-child
 

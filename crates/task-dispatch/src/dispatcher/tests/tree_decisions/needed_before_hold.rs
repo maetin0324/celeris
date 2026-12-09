@@ -1378,7 +1378,7 @@ async fn needed_before_hold_replan_drops_child_hold() {
 }
 
 // --- ADR-0079 付記（2026-12-09）8.（unit hold-promote）: 後からの採用（`tree_adopt::prepare_adopt` の `release_dependents`）と
-// `unit_task_deps::settle_external` の昇格。既存の試験（`tree_branches.rs` の採用、`unit_task_deps.rs` の `task:` 依存、
+// `external_deps::settle_external` の昇格。既存の試験（`tree_branches.rs` の採用、`unit_task_deps.rs` の `task:` 依存、
 // 01M9BPT8T211 の `_dependency_ready`）は決定の無い節点の昇格か、dispatch gate の昇格（`hold::promotions`）しか通らない。
 // 指された unit を決定を見ずに `ready` と記録しても、dispatch の前の止め直しが起こす前に止めるので、dispatch を見る試験では
 // 検出できない。ここでは dispatcher を回さず、書き込みの直後の行と event を見る。
@@ -1539,7 +1539,7 @@ async fn needed_before_hold_tree_adopt() {
     assert_replay_is_clean(&store);
 }
 
-/// (c) `unit_task_deps::settle_external`: y の `task:` 依存先が done で既定 branch に入ると、`settle_external` が y を昇格させる。
+/// (c) `external_deps::settle_external`: y の `task:` 依存先が done で既定 branch に入ると、`settle_external` が y を昇格させる。
 /// その時点で y は open の決定 w に指されているので、書き込みの直後に y は `blocked(decision)` で、`ready` の遷移は
 /// 記録されていない。w に答えると y は戻り、次の `settle_external` が `ready`（`task_dependency_met`）にする。
 /// fixture（`unit_task_deps::fixture`）は v2 の計画が `task:` の key を受けないので y の行に依存を直接書く（計画に無い依存）。
@@ -1559,7 +1559,7 @@ async fn needed_before_hold_settle_external() {
     let units = store.work_units_for(owner).unwrap();
     assert_eq!(unit(&units, "y").status, task_core::WorkUnitStatus::Pending);
 
-    let settled = task_ops::unit_task_deps::settle_external(
+    let settled = task_ops::external_deps::settle_external(
         store.as_ref(),
         owner,
         &units,
@@ -1584,7 +1584,7 @@ async fn needed_before_hold_settle_external() {
     let released = answer(&store, &w.id, Some("manual"), None);
     assert_eq!(released.resumed, vec!["y".to_string()]);
     let units = store.work_units_for(owner).unwrap();
-    task_ops::unit_task_deps::settle_external(
+    task_ops::external_deps::settle_external(
         store.as_ref(),
         owner,
         &units,

@@ -654,14 +654,14 @@ impl Dispatcher {
     }
 
     /// ADR-0074 D3.7（Phase F4b (f)）: `child:<key>`（子 Task）と、ADR 2026-11-11-unit-task-dependencies D2 の `task:<id>`
-    /// （木の外の task）の依存を解き、満たされた WU を上げる（本体は `task_ops::unit_task_deps::settle_external`）。
+    /// （木の外の task）の依存を解き、満たされた WU を上げる（本体は `task_ops::external_deps::settle_external`）。
     /// 戻り値は（書き換えたか、まだ終わっていない子を待っている WU があるか）。
     pub(super) fn resolve_child_dependencies(
         &self,
         task_id: TaskId,
         units: &[task_core::WorkUnitRow],
     ) -> Result<(bool, bool), DispatchError> {
-        let settled = task_ops::unit_task_deps::settle_external(
+        let settled = task_ops::external_deps::settle_external(
             self.store.as_ref(),
             task_id,
             units,

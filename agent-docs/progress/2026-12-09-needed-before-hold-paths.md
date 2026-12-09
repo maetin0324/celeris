@@ -292,10 +292,10 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 ### 実装前 brief
 
 1. 根本原因: 後からの採用（`tree_adopt::prepare_adopt`）は `release_dependents` で依存の unit を決定を見ずに `pending` → `ready` にし、
-   採用と同じ書き込みで記録した。`unit_task_deps::settle_external` も `child:`・`task:` の依存が満たされた unit を決定を見ずに `ready` に
+   採用と同じ書き込みで記録した。`external_deps::settle_external` も `child:`・`task:` の依存が満たされた unit を決定を見ずに `ready` に
    した。どちらも dispatch の前の止め直し（`hold::ready_holds`）が起こす前に止めるが、待ちのある unit が `ready` として記録される。
 2. 責務 owner: 待ちの規則は `task_ops::decision::hold`（`held_rows`・昇格に当てる `hold_promotions`）。昇格の行を組むのは
-   `tree_adopt`（採用）と `unit_task_deps::settle_external`。
+   `tree_adopt`（採用）と `external_deps::settle_external`。
 3. 既存の再利用先: `hold::hold_promotions`（dispatch gate・`finish_phase_integration` の昇格と同じ入口）、`hold::promotions` の中の
    `newly_ready` の昇格の組み立て、初回の採用の止め `tree_plan::plan_hold_writes`、試験の `decision_spec`・`answer`・
    `blocked_by_decision`・`assert_replay_is_clean`、`unit_task_deps.rs` の fixture。
@@ -306,9 +306,9 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
    `task_dependency_met` の行）を `hold::hold_promotions` に通してから書く。初回の採用は通さない。
 5. 新しい状態・分岐・fallback・port: 無し。`hold_promotions` を `pub` にし、`dependency_promotions` を足した（どちらも既存の
    関数の切り出しで、新しい規則は無い）。
-6. 撤去対象: `tree_adopt::release_dependents`（`dependency_promotions` に置き換え）、`unit_task_deps` の `transition`（書き込みを
+6. 撤去対象: `tree_adopt::release_dependents`（`dependency_promotions` に置き換え）、`unit_task_deps::settle_external`（`external_deps` に移した）、`unit_task_deps` の `transition`（書き込みを
    呼び出し側に移し、event の組み立て `transition_event` だけ残す）、`hold::ready_holds` の doc の「規則を当てていない昇格
-   （`tree_adopt`・`unit_task_deps::settle_external`）」。
+   （`tree_adopt`・`external_deps::settle_external`）」。
 7. 不変条件: 後からの採用と `settle_external` の昇格で、open の決定に指された unit は書き込みの直後に `blocked(decision)`（遷移は
    `pending` → `blocked`、理由 `decision`）で、`ready` の遷移は記録されない。答えると戻る。初回の人の採用で、同じ採用で取り下げる
    決定だけに指された unit は止まらず `ready` になる。待ちの無い unit の昇格（行・理由・event）は変わらない。replay は DB と一致する。
@@ -317,12 +317,12 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 
 - `task_ops::decision::hold`: `dependency_promotions`（`newly_ready` の `pending` → `ready{dependency_ready}` の行と遷移。決定を読まない）を
   `promotions` から切り出した。`hold_promotions` を `pub` にし、doc に使う経路と初回の採用が通さない理由を書いた。`ready_holds` の doc
-  から「規則を当てていない昇格（`tree_adopt`・`unit_task_deps::settle_external`）」を消した。
+  から「規則を当てていない昇格（`tree_adopt`・`external_deps::settle_external`）」を消した。
 - `tree_adopt::prepare_adopt`: 結んだ行の上の `dependency_promotions` を `hold::hold_promotions` に通し、昇格・止めの行と遷移を採用の
   `updated`・`events` に入れる（`tree_adopt_apply(_tx)` の 1 回の書き込み）。
 - `tree_adopt::apply_plan_adoptions`: `release_dependents` を `dependency_promotions` に替えた（決定を読まない。止めは同じ採用の
   `plan_hold_writes`）。`release_dependents` は消した。
-- `unit_task_deps::settle_external`: 昇格の行（理由 `child_done`・`task_dependency_met`）を集めて `hold::hold_promotions` に通し、1 行ずつ
+- `external_deps::settle_external`: 昇格の行（理由 `child_done`・`task_dependency_met`）を集めて `hold::hold_promotions` に通し、1 行ずつ
   `work_unit_transition` で書く。`dependency_failed` の止めは変えていない。
 - 試験の fixture（`unit_task_deps.rs`）: `git`・`fixture`・`Fixture` の一部の欄を `pub(super)` にし、依存先と計画を持つ task を
   `create_task`（`Created` の event 付き）で作るようにした（task の replay が「`Created` が無い」で落ちないため。既存の試験の期待は
@@ -336,7 +336,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
   `prepare_adopt`）で p1 に結ぶ。dispatcher は回さず、書き込みの直後に y は `blocked(decision)`、y の最後の遷移は `Blocked:decision` で
   `Ready` の遷移は無い。w に答えると `resumed` は `["y"]` で y は `ready`。最後に `assert_replay_is_clean`。
 - `needed_before_hold_settle_external`: `unit_task_deps.rs` の fixture（依存先が done で branch を既定 branch に取り込む）で y が
-  `task:` の依存を持つ。w を同じく記録し、`task_ops::unit_task_deps::settle_external` を直接呼ぶ。書き込みの直後に y は
+  `task:` の依存を持つ。w を同じく記録し、`task_ops::external_deps::settle_external` を直接呼ぶ。書き込みの直後に y は
   `blocked(decision)` で `Ready` の遷移は無い。w に答えた後の `settle_external` が y を `ready`（`task_dependency_met`）にする。fixture は
   v2 の計画が `task:` の key を受けないので y の行に依存を直接書く。replay はその行の `depends_on`・`spec_json` だけが計画と違うので、
   fixture の直後の work unit の不一致を基準にし、試験の書き込みが新しい不一致を足さないことと、task・計画・決定の replay が空である
@@ -374,7 +374,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 
 - 0: 上の「直す前」「直した後」。
 - 1: `prepare_adopt` の昇格は `hold::hold_promotions` を通る。`settle_external` の `ready` への遷移は `hold::hold_promotions` を通った行だけを
-  書く。`grep -n "WorkUnitStatus::Ready" crates/task-ops/src/tree_adopt.rs crates/task-ops/src/unit_task_deps.rs` に残る `Ready` は、
+  書く。`grep -n "WorkUnitStatus::Ready" crates/task-ops/src/tree_adopt.rs crates/task-ops/src/external_deps.rs` に残る `Ready` は、
   `settle_external` の昇格の行（`hold_promotions` に通す前）と採用の条件（`Pending | Ready` の unit だけを結ぶ）だけ。
 - 2: `apply_plan_adoptions` は `hold::dependency_promotions`（決定を読まない）だけを使い、止めは `adopt_human_plan` の中で続けて呼ぶ
   `tree_plan::plan_hold_writes` が積む（`_plan_adoption_withdrawn`）。

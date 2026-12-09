@@ -3,7 +3,7 @@
 //! `needs_decisions` に回答済みでない key がある間、決定の出どころを問わず待つ（[`held_by_decisions`]）。回答・取り下げの
 //! 解放（`decision::release_rows`）、クラスタ job の終了（`decision::holds_unit`）、計画の採用（`tree_plan`）、
 //! `pending` → `ready` の昇格（[`promotions`]・[`hold_promotions`]・[`held_rows`]。後からの採用 `tree_adopt::prepare_adopt` と
-//! `unit_task_deps::settle_external` を含む）、dispatch の前の `ready` の止め直し（[`ready_holds`]・[`rehold_ready`]）、
+//! `external_deps::settle_external` を含む）、dispatch の前の `ready` の止め直し（[`ready_holds`]・[`rehold_ready`]）、
 //! 子 task の作成と子の done の写し（[`is_held`]）、質問等への回答の再開（[`after_answer`]）が同じ関数を使う。WorkUnit が答えを待っている決定（[`waiting_decisions`]。前置きの答え待ちの節と出し直しの受け取り。
 //! ADR 2026-12-09-worker-decision-reask）も同じ照合（[`names_unit`]）を使う。store を読むだけで、LLM なし。
 
@@ -207,7 +207,7 @@ pub fn held_rows(
 
 /// ADR-0079 付記（2026-12-08）3.・付記（2026-12-09）8.: [`held_rows`] を `pending` → `ready` の昇格（行と遷移の event）の列に
 /// 当てる。止めた行の event は `pending` → `blocked`（理由 [`HOLD_REASON`]）に替え、待ちの無い昇格はそのまま返す。昇格を書く
-/// 経路（[`promotions`]、後からの採用の `tree_adopt::prepare_adopt`、`unit_task_deps::settle_external`）は、昇格の行をここに
+/// 経路（[`promotions`]、後からの採用の `tree_adopt::prepare_adopt`、`external_deps::settle_external`）は、昇格の行をここに
 /// 通してから昇格と止めを同じ書き込みにする。初回の人の採用（`tree_adopt::apply_plan_adoptions`）は通さない（同じ採用で
 /// 取り下げる決定を見る `tree_plan::plan_hold_writes` が止める。付記 8.）。
 pub fn hold_promotions(

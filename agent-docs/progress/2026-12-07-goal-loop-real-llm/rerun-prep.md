@@ -78,3 +78,17 @@ stub の結果は simulated で、実 LLM の有効性に数えない。stub の
 
 | command | 結果 |
 |---|---|
+| `bash scripts/dev/test-affected.sh` | exit 0、164 秒。`repo_health_gate: all checks passed`、`test-affected: 試験対象の変更なし（docs のみ等）`。repo-health は verdict pass・fail_grade 0・new 0・worsened 1（この WU は文書だけを変え、worsened の項目には触れていない） |
+| `cargo clippy --workspace -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 |
+| `sh scripts/dev/progress-index.sh --check` | exit 0（`progress-index --check: ok`） |
+| `bash scripts/dev/check-doc-links.sh` | exit 0（`check-doc-links: ok`） |
+| `sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv` | exit 0（`check-doc-layout: ok`） |
+| `git diff --name-only $CELERIS_WU_BASE HEAD` と `sh "$CELERIS_WU_SCOPE_PATHS"` | 2 つとも runbook.md とこの記録の 2 file だけ |
+| `git diff --name-only $CELERIS_WU_BASE HEAD -- tests/fixtures/long-horizon scripts/dev/goal-loop-eval scripts/dev/long-horizon-pilot agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json \| wc -l` | `0`（C11 の fixtures・評価の script・pilot の script・承認の記録の差分 0） |
+| 上限と費用の累計の数値 | runbook の差分に `13.4151262`・`46.5848738` を消す行は 0 行。2 試行の上限 `12 USD` の行も変えていない |
+
+commit（件名）:
+- goal-loop rerun-prep: runbook の pivot の再試行の実行前の確認 1 を (a) で満たしたに書き直し、確認 4 と流した後に見るものを足す
+- goal-loop rerun-prep: stub の C11 new と test-real-llm-entry.sh の実測を runbook と記録 rerun-prep.md に書く
+- goal-loop rerun-prep: 記録に提出時の HEAD の検査の結果を書く

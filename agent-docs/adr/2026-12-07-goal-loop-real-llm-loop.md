@@ -779,3 +779,38 @@ E2E は LLM 0 で本物の TS bundle（`scripts/dev/goal-loop-impl/run-e2e.sh` �
 - 昇格の前の確認（人）: 案件ごとに `GET /api/v1/projects/{id}/controller/decisions` の最新の判断が `pc/review-failed/*`・`pc/grader-not-reached/replan/waiting`
   で、その root が戦略を持つ（checkpoint がある）案件を挙げる。手順の本文は記録 pivot-rule.md の『本番への移行』に unit closeout が書く。
   この変更は本番の DB・config に書き込まない。
+
+### 実装の結果（unit closeout、2026-12-09）
+
+(1)〜(7) はこの付記のとおりに実装した。記録は [pivot-rule.md](../progress/2026-12-07-goal-loop-real-llm/pivot-rule.md) と unit ごとの記録
+（`pivot-rule/{snapshot,ts-rule,e2e-grader,e2e-review}.md`）。新しい表・列・event・状態・fallback・新旧切替の flag は無い。決めた形と違えた点・決めていなかった点:
+
+- **試験の名前（(9) の表）。** 実装した名前は次のとおり（意味は同じ）。
+  - Rust: `goal_loop_strategy_root_checkpoint_carries_the_launch_strategy_version_and_candidate` → `goal_loop_strategy_root_pivot_checkpoint_carries_the_launch_strategy_version_and_candidate`。
+    同じ file に `goal_loop_strategy_root_pivot_cos_root_checkpoint_carries_its_candidate_or_none`、`strategy_tests.rs` に
+    `goal_loop_strategy_root_pivot_unapproved_or_stale_next_version_is_not_exposed` を足した。
+  - TS: `_review_failed_attempts_cap` → `goal_loop_strategy_root_pivot_attempts_cap_never_launches`（9a も見る）、`_stale_or_unapproved_never_launches` と
+    `_same_candidate_never_launches` → `goal_loop_strategy_root_pivot_stale_unapproved_same_candidate_or_unknown_never_launches`（1 本）、`_evaluating_waits` →
+    `goal_loop_strategy_root_pivot_evaluating_root_waits_for_the_evaluation`、`_grader_not_reached_launches_next_version` →
+    `goal_loop_strategy_root_pivot_grader_not_reached_launches_next_version_from_the_replan_wait`。足した試験は
+    `goal_loop_strategy_root_pivot_advanced_is_true_only_for_a_newer_version_with_another_candidate`・`_review_failed_other_classes_take_the_same_path`・
+    `_roots_without_a_checkpoint_keep_their_9a_9b_decisions`。
+- **parity の行は足していない。** (9) の `strategy_next_version_may_relaunch`・`strategy_same_version_never_relaunches` は、unit ts-rule の目的が `crates/` と
+  `invariants.jsonl` の変更を禁じたので無い。`invariants.jsonl` は 20 行のまま byte 一致。Rust の snapshot の欄と TS の判断の一致は、本物の TS bundle を通す
+  E2E 2 件（`goal_loop_strategy_root_pivot_v1_root_not_reached_…`・`goal_loop_strategy_root_pivot_review_failed_v1_root_…`）が確かめる。足すかは後続の判断。
+- **(5) で見込まなかった規則 1b の問い。** 9b の経路（試行 1 の root が review 不合格で failed）では、試行 2 の起票の後に規則 1b（runaway guard）が
+  `pc/no-progress`（key `no_progress:<epoch>:<k>`）で人に 1 回聞き、phase が `blocked` になる。試行 1 の root が failed で `progress_epoch` が進まず、効果つきの判断
+  （launch_root 2・9b の replan 1・evaluate 1・act 1）が `max_no_progress_decisions`（既定 5）に達するため。起票は済み、3 本目は起きない。grader 未達の経路
+  （root は done で進捗が進む）では聞かない。E2E はこの挙動をそのまま assert した。規則 1b は変えていない（扱いは記録の『提案』）。
+- **評価の後の起票の時刻。** 評価の最終の記録（`ArtifactProduced`）は案件の wake を作らない（`project_controller::wakes_for_event`）ので、(5) の「評価の後の tick」は
+  cron の reconcile の wake か次の timer になる。E2E は 6 時間ごとの cron の wake で進む。
+- **act の CoS 入力。** (5) のとおり、起票は act の replan の CoS 入力を待たない。E2E の台本の CoS は chat の入力を読まないので、act の CoS 入力は
+  `max_cos_inputs_open_per_project` で延期（効果 `pending`）のまま残り、CoS 入力は案件で 1 件だった。
+- **9b の E2E の失敗の作り方。** `worker_bug` の分類は決定的な check の不合格から来るので、E2E は依頼の Outcome に `checks` を付けて root に `Check::Command` を持たせ、
+  review の不合格（`fail_by_review`）で failed にした。worker の run の失敗は `failure_class` `infra` になり 9b に当たらない。
+- **TS の細目。** `const strategy = s.strategy ?? null` を規則 10 の前から規則 9 の前に移した（9 の判定と 10 の objective・`refs` が同じ値を読む）。
+  `strategyAdvanced` は boolean を返し、版を返す閉包 `nextVersion` で 9a・9b が共有する（型の述語にすると偽の側で `strategy` を null に狭めるため）。
+- **(8) の runbook の書き直し。** 段 rerun-prep に回すとした runbook の実行前の確認 1 は、unit closeout が「この規則の入った task の branch で流す」確認に直した。driver が答えない v2 の承認と `pc/no-progress` の問いを、同じ確認に人手の介入の扱いとして書いた。
+- **CoS の skill。** `config/skills/cos-operator/strategy-review.md` に、`review_failed`（`pc/review-failed/strategy-replan`）と `grader_not_reached`
+  （`pc/grader-not-reached/replan`）の依頼の受け方を、checkpoint の replan と同じ手順（次の版の文書 task を `parent` = root で起票、承認の後の root の起票は
+  controller が行う）で書いた。

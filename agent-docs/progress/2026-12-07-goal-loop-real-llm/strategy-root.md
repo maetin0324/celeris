@@ -223,6 +223,8 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
   2. 人の指示の経路: 試行の途中で人が CoS の chat に v2 の root の起票を指示する（`instructed_by` の人の引用で `project_controller_owns_launch` を通る）。
      規則は足さないが、pivot のたびに人手の介入が 1 回要り、自律の pivot にはならない。人手の介入の回数として raw に数える。
   どちらにするかは人の判断（規則の追加は controller の判断を変える）。
+  **解決先（2026-12-09）**: 人が 1 を選び（rmaeda、2026-12-09 09:08Z「規則を足してから流す」）、task pivot-rule（01M9D19SPCQ01B3PPFSSABER87）が (i)(ii) を実装した。
+  記録 [pivot-rule.md](pivot-rule.md)。評価の side run の後まで通す E2E も同じ task が足した（この節の 3 つ目の項目の解決先も同じ）。
 - `stub_harness.py` の setup の判定を、driver の setup の objective の書き出しに当たるときだけにする unit を足す（[stub-c11.md](strategy-root/stub-c11.md) の提案）。
   合わせて `test-strategy-root-stub.sh` に「試行が `end=achieved` で o1 に到達する」assert を足す。C11 の fixtures・oracle・`check_outcome.py`・driver.py は変えない。
 - 付記 (5)(A) の 3 は、v2 の文書が root の子に置かれたとき `refute` の trigger で `pc/checkpoint/evaluate` が先に出ることを付記 (7) に書いた。

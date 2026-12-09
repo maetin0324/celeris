@@ -144,16 +144,26 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
 ### 実行前の確認
 人が次の 5 つを確かめてから流す。1 つでも満たさなければ流さない。
 
-1. **後続の規則が決まっていること（付記 (5) の制約）。** 既存の規則では、承認済みの戦略 v2 を持つ次の root を controller が起こさない
-   （[ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の付記 2026-12-08（unit strategy-root）の (5) と (7)）。
-   - C11 は Outcome の check（`measure`）が落ちるので、`raise-write-size` が反証されると root は review 不合格で `failed` になり、規則 9b
-     （`pc/review-failed/retry`）が CoS に聞かずに次の試行を **v1 のまま** 起票する。試行の上限（既定 2）で `pc/attempts-exhausted` に至る。
-   - CoS が v2 を作り、人が承認し、Critic が合格しても、v2 の候補 `defer-dir-fsync` を実行する root を起こす規則は無い（`pc/grader-not-reached/replan/waiting` は
-     新しい版を待ちの解除の条件に持たず、CoS の親の無い `task.create` は `project_controller_owns_launch` で断られる）。
-   - このまま流すと、反証は記録されうるが pivot（別の戦略の実行）は起きない見込みで、12 USD を使っても親の受け入れ条件 1 の pivot の raw にならない。
-     **流す前に、親 task real-llm-loop（01M985CY47M9DDTT43VJNZPJYG）が後続を決める**: (a) controller の規則を足す task（v2 の承認の後に次の root を起票する。
-     記録 [strategy-root.md](strategy-root.md) の『提案』）が task の branch に入る、または (b) 人が試行の途中で CoS の chat に v2 の root の起票を指示する経路
-     （`instructed_by` の人の引用。人手の介入として数える）を計画に書く。どちらも決まっていなければ流さない。
+1. **この規則の入った版で流すこと。** controller の規則 9b と 9a の cp の枝（[ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の
+   付記 2026-12-09（unit pivot-rule）、記録 [pivot-rule.md](pivot-rule.md)）が、手順 1 の作業 tree の task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` に
+   入っていること。pilot の一時 daemon は作業 tree から build した celeris と control-ts の bundle で動く（`long-horizon-pilot-llm.sh` の `cargo build`・
+   `build-bundle.mjs`）。本番の release は使わない。
+   ```
+   git -C ~/workspace/agent-platform grep -q 'export function strategyAdvanced' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule"
+   git -C ~/workspace/agent-platform grep -q 'pub strategy_candidate' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-core/src/project_proposal.rs && echo "ok: snapshot"
+   ```
+   2 行とも `ok` が出ること。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
+   - この規則で起きること: `raise-write-size` が反証されて root が review 不合格（`failed`）になると、9b は v1 のまま再試行せず、CoS に次の版を 1 回頼み
+     （`pc/review-failed/strategy-replan`）、`…/strategy-replan/waiting` で待つ。v2（selected `defer-dir-fsync`）が人に承認されると、評価の side run と act の後に
+     試行 2 の root を起票する（`pc/review-failed/strategy-next`）。root が review に合格し grader 未達なら、9a の cp の枝が同じ条件で起票する
+     （`pc/grader-not-reached/strategy-next`）。試行の上限（既定 2）の内だけ。
+   - **人手の介入（流す前に親 task real-llm-loop が扱いを決める）。** `scripts/dev/long-horizon-pilot/driver.py` が人の代役で答えるのは `strategy-approve-v1` と
+     `reach_record:` の問いだけで、次の 2 つには答えない。決まっていなければ流さない。
+     - v2 の承認 `strategy-approve-v2`（CoS が作る v2 の文書 task の決定）。答えが無ければ v2 は承認されず、試行 2 の root は起票されない。
+       運用者が試行の途中で受信箱から答えるなら、人手の介入として数える。
+     - 9b の経路（試行 1 が review 不合格）で試行 2 の起票の後に出る `pc/no-progress`（key `no_progress:<epoch>:<k>`。phase が `blocked` になる）。
+       答えが無ければ試行 2 の root の後の到達の記録の問いが出ず、試行は `achieved` に届かない見込み（pilot では未確認）。扱いの案は
+       [pivot-rule.md](pivot-rule.md) の『提案』の 1 行目。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
    `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
 3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`
@@ -171,6 +181,7 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
 - root の objective に `selected の候補 raise-write-size` と `反証の条件（stop_when）:` があること（試行の DB は script が消すので、確かめるなら
   `scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh` と同じく `--state-root` を付けて流し、実行中に `mode=ro` で読む）。
 - 反証の記録（v2 の文書の候補 `raise-write-size` の `rejected_by` と `refute` の証拠）、v2 の候補の root の有無、grader の判定、費用・壁時計・人手の介入の回数。
-  上の確認 1 の (b) の経路で流したなら、人の指示の回数と時刻を引き渡しの note に書く。
+  確認 1 の `strategy-approve-v2`・`pc/no-progress` に人が答えたなら、その回数と時刻を人手の介入として引き渡しの note に書く。
+- 判断の列（試行の DB の `project_controller_decisions`）に `pc/review-failed/strategy-next` か `pc/grader-not-reached/strategy-next` があり、`pc/review-failed/retry` が無いこと。
 - stub の C11 new（手順 2）は、strategy-root の後は `end=blocked` で終わる（`stub_harness.py` が戦略の段落を持つ root を setup の文書 task と取り違える。
   記録 [strategy-root/stub-c11.md](strategy-root/stub-c11.md)。`--harness config` の root は stub を使わない）。`test-real-llm-entry.sh` がこれで落ちるかは未確認。

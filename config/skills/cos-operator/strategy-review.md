@@ -44,7 +44,7 @@
 5. **実行段階の版から本実装を起票する。** `selected` のある承認・Critic 済みの版を参照する。`compound` の計画を起票できる。
    `candidate` は省くか `selected` の候補の id にする。
 6. **再評価も次の版で行う。** 子 6 の checkpoint・重要な反証・人の指示で戦略を見直すときは、(4) と同じ形で版を上げる。
-   前の版の反証の証拠（`stance: refute`）と却下した候補は次の版に同じ内容で残す。checkpoint の replan は次の節の手順で受ける。
+   前の版の反証の証拠（`stance: refute`）と却下した候補は次の版に同じ内容で残す。checkpoint の replan は次の節、review 不合格・grader 未達の後の次の版の依頼はその次の節の手順で受ける。
 
 ## 案件の controller から checkpoint の replan を受けたとき
 
@@ -93,6 +93,33 @@ dispatcher が評価を決定的な規則（R1〜R7）で確かめ、root の成
 - 新しい版: 反証を `stance: refute` の証拠として残し、反証された候補を `rejected` にする。`change_reason` に「実行は成功・知見は前進・当初の目標は未達（判断 <id>）」と書く。
 - brief と人への報告: 3 軸を分けて書く。子の done と実行の成功を目標の達成と書かない。「失敗」とまとめず、何が反証されたか（参照つき）と、目標に残る差を書く。
 - root の status（done など）を変えない。目標を下げる・Outcome の acceptance を変えるのは人の決定で、CoS は書き換えず、必要なら人に聞く。
+
+## 案件の controller から戦略の次の版の依頼（review 不合格・grader 未達）を受けたとき
+
+契約の正本は [ADR 2026-12-07-goal-loop-real-llm-loop](../../../agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md) の付記 2026-12-09（unit pivot-rule）。
+controller が戦略を付けて起票した root（`launch_root` の `refs` に戦略の版の参照がある root）が不成功で終わると、controller は同じ版で再試行せず、
+CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は checkpoint の replan と同じ手順で、違うのは根拠が途中評価の記録でなく root の終わり方であること。
+
+**入力の見分け方。** `【案件の controller からの依頼（人の指示ではない）】` の `理由:` が次のどちらかで、`参照` に `task:<root>` と戦略の文書の参照がある。
+- `review_failed`（規則 `pc/review-failed/strategy-replan`）: root が review で不合格になった（失敗の分類は同じ行）。戦略の無い root の `review_failed`
+  （規則 `pc/review-failed`）は参照に戦略の文書が無く、この節の対象ではない。
+- `grader_not_reached`（規則 `pc/grader-not-reached/replan`）: root は review に合格したが、grader の判定が未達か検証に通らない。参照に判定の成果物もある。
+
+1. **根拠を読む。** root の review の結果（`GET /api/v1/tasks/<root>/events`）と成果物（`GET /api/v1/tasks/<root>/artifacts`）、`grader_not_reached` なら参照の判定の成果物、
+   root が参照した版の文書を読む。根拠に数えるのは `task`・`artifact`・`commit` の参照を持つ事実だけ（前の節の手順 1 と同じ）。worker の報告の文は根拠にしない。
+2. **次の版の文書 task を root の子に起票する。** 前の節の手順 2・3 と同じ形（`strategy` 無しの `task.create`、body に `"parent":"<root>"`、`supersedes`・`change_reason`、
+   決定 `strategy-approve-v<n>`、`reviewer` の条件）。`idempotency_key` は `strategy-next-<root>-<strategy_id>-v<n>`（同じ root に 2 つ目の版を作らない）。objective に次を書く。
+   - 不成功の root を証拠の参照に引く（`{"kind":"task","task_id":"<root>"}`。root が実行した候補を反証する事実なら `stance: refute`）。`grader_not_reached` なら判定の成果物の参照も引く。
+   - root が実行した候補（root の objective の selected の候補）が反証されたなら `state: rejected`・`rejected_by`（その反証の証拠の id）にし、別の `open` の候補を `selected` にする。
+     selected が root の候補と同じ版・`selected` の無い版では、controller は次の root を起票しない（待ちが続く）。
+   - `change_reason` に root の id と `理由:` の値を書く。前の版の反証の証拠と `rejected` の候補を同じ内容で残す。
+3. **root を起票しない。** 人が `strategy-approve-v<n>` を承認すると、controller が承認済みの版を読み、試行の上限（`max_root_attempts_per_outcome`）の内で次の root を起票する
+   （規則 `pc/review-failed/strategy-next`・`pc/grader-not-reached/strategy-next`）。CoS は Outcome の root を `task.create` しない（controller が `enabled` の案件では
+   `project_controller_owns_launch` で断られる）。`refute` の証拠を持つ版では、起票の前に controller が root の途中評価（`pc/checkpoint/evaluate`）を出し、
+   その後に `checkpoint_pivot` などの replan が来ることがある。承認済みの版があれば起票はその replan を待たない。その replan は前の節の手順で受ける。
+4. **brief を更新する。** `project.status_put` で、`open_issues` に root の id と `理由:` の値、`next_actions` に次の版の文書の task、`waiting_on` に人の承認 `strategy-approve-v<n>` を書く。
+5. **人の決定・変えないもの・停滞。** 前の節の手順 5〜7 と同じ。別の候補を `selected` にする版は人の承認で決まり、CoS は `strategy-approve-v<n>` に答えない。
+   review 不合格の root の後の起票では、controller の no-progress guard が受信箱で人に 1 回聞き、phase が `blocked` になることがある。CoS は別の経路で続けず、人の判断を待つ。
 
 ## task.create の `strategy` の欄
 

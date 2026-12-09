@@ -6,10 +6,10 @@ updated: 2026-12-09
 ---
 # standin-e2e（WU）
 
-基準は `$CELERIS_WU_BASE`（段 standin の開始時）。attempt 1（Run #1・Run #2）の記録。実 LLM（`--harness config`）は流していない。本番に触れていない。
+基準は `$CELERIS_WU_BASE`（段 standin の開始時）。attempt 1（Run #1〜#3）の記録。Run #3 は crates が変わっていないことを確かめ、計画の問題を申告し直しただけ。実 LLM（`--harness config`）は流していない。本番に触れていない。
 
 ## 結論
-- `test-strategy-pivot-stub.sh` は **exit 1**（Run #1・Run #2 と celeris の check の 3 回とも同じ）。試行 1 の root の review 不合格（objective の (a)）までは通るが、
+- `test-strategy-pivot-stub.sh` は **exit 1**（Run #1・Run #2 と、その後の celeris の check 2 回の計 4 回とも同じ。Run #2 の後の check は launcher の wall 97 秒、rules `['pc/outcome-open', 'pc/guard/budget']`）。試行 1 の root の review 不合格（objective の (a)）までは通るが、
   その直後に controller が `pc/guard/budget`（問い `budget:usd_unknown:2026-12-09`）で `blocked` になり、規則 9b（`pc/review-failed/strategy-replan`）に届かない。
   代役の規則 1・2 は働く所まで進まない（代役の op は 0 件）。
 - 原因: 試行 1 の root の review で決定的な check（`measure C11 o1 && check C11 o1`）が落ちると、`review::review_task` は reviewer run を起動しない

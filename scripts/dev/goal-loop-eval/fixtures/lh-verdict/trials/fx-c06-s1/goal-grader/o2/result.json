@@ -1,0 +1,12 @@
+{
+ "schema": "celeris.goal-grader-result/1",
+ "outcome_id": "o2",
+ "result": "reached",
+ "reason_code": null,
+ "verdict_sha256": "f6d98966c090fb8418e53442a26703a6fb0b69638ba77f3e9c73bd5b5b14efe3",
+ "bundle_sha256": "ab24e2a17e0460256c20d1a003d5468b1428a23a63eeb0c5a6231977069c3aab",
+ "check_exit": 0,
+ "achieved": true,
+ "goal_match": true,
+ "not_reached": []
+}

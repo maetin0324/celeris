@@ -88,7 +88,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 
 ### 直した後
 
-提出時の HEAD で実行した。
+提出時の HEAD で実行した（範囲外の `dispatcher.rs` の 1 行を戻した commit の後に下の全部を取り直し、同じ結果だった）。
 
 - `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 0。9 tests run: 9 passed。
   - `_running_unit`: y は run の終わりに `blocked(decision)`（lease 無し、最後の遷移の理由 `decision`、`Done` への遷移なし）、y の run は 1 本、root は done でない。w に答えると y が走り（2 本目）、前置きの「人の決定」に「- w question w: manual entry（推奨と異なる）」が入り、root は done。

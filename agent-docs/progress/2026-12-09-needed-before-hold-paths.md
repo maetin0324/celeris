@@ -308,7 +308,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
    関数の切り出しで、新しい規則は無い）。
 6. 撤去対象: `tree_adopt::release_dependents`（`dependency_promotions` に置き換え）、`unit_task_deps::settle_external`（`external_deps` に移した）、`unit_task_deps` の `transition`（書き込みを
    呼び出し側に移し、event の組み立て `transition_event` だけ残す）、`hold::ready_holds` の doc の「規則を当てていない昇格
-   （`tree_adopt`・`external_deps::settle_external`）」。
+   （`tree_adopt`・`unit_task_deps::settle_external`）」。
 7. 不変条件: 後からの採用と `settle_external` の昇格で、open の決定に指された unit は書き込みの直後に `blocked(decision)`（遷移は
    `pending` → `blocked`、理由 `decision`）で、`ready` の遷移は記録されない。答えると戻る。初回の人の採用で、同じ採用で取り下げる
    決定だけに指された unit は止まらず `ready` になる。待ちの無い unit の昇格（行・理由・event）は変わらない。replay は DB と一致する。
@@ -317,7 +317,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 
 - `task_ops::decision::hold`: `dependency_promotions`（`newly_ready` の `pending` → `ready{dependency_ready}` の行と遷移。決定を読まない）を
   `promotions` から切り出した。`hold_promotions` を `pub` にし、doc に使う経路と初回の採用が通さない理由を書いた。`ready_holds` の doc
-  から「規則を当てていない昇格（`tree_adopt`・`external_deps::settle_external`）」を消した。
+  から「規則を当てていない昇格（`tree_adopt`・`unit_task_deps::settle_external`）」を消した。
 - `tree_adopt::prepare_adopt`: 結んだ行の上の `dependency_promotions` を `hold::hold_promotions` に通し、昇格・止めの行と遷移を採用の
   `updated`・`events` に入れる（`tree_adopt_apply(_tx)` の 1 回の書き込み）。
 - `tree_adopt::apply_plan_adoptions`: `release_dependents` を `dependency_promotions` に替えた（決定を読まない。止めは同じ採用の
@@ -381,6 +381,12 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 - 3: `dependency_promotions` は `promotions` の昇格と `release_dependents` の昇格と同じ行・event（`updated_at` = 採用の時刻、理由
   `dependency_ready`）。`settle_external` の待ちの無い昇格は従来の理由（`child_done`・`task_dependency_met`）のまま。既存の
   `unit_task_deps.rs`・`tree_branches.rs` の採用・`_dependency_ready` の試験が通る（下の検査）。
+
+### 検査（unit の HEAD で実行）
+
+- `bash scripts/dev/test-affected.sh` → exit 0。nextest 7256 tests run: 7256 passed、33 skipped。`repo-health: verdict=pass`（new 0、worsened 0）。
+  module を分ける前の 1 回目は exit 1（`deps.cycle` の worsened 1: `unit_task_deps -> decision` が既存の循環に入った）。
+- `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0（module を分けた後に実行）。
 
 ## unit hold-replan
 

@@ -50,6 +50,63 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 
 ## unit hold-running
 
+付記の 1.・2.・3.・5.・7. を実装した（表の 9・11）。試験は `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs` の 5 本。
+
+### 実装前 brief
+
+1. 根本原因: 決定を出した時点の止め（`Dispatcher::worker_decisions`）は `pending`・`ready` の unit だけを書き、名指しの判定を `hold::names_unit` と別に写していた。run の終わり（`run_settlement::work_unit`）は他の unit の決定を見ずに `done`・`ready`・`needs_continuation` に進めた。解放（`release_rows`）は戻り先を `waited_units` と昇格の規則だけで決め、走った後に止めた unit の continuation に戻せなかった。
+2. 責務 owner: 規則は `task_ops::decision::hold`（`names_unit`・`hold_row`・`is_held`）、解放と取り下げは `task_ops::decision`（`release_rows`・`withdraw_rows`）、run の終わりの遷移は `run_settlement::work_unit`。
+3. 既存の再利用先: `hold::names_unit`・`hold_row`・`is_held`（= `held_by_decisions`）、self の止め（`hold_for_worker_decisions`）の形、試験の `DecisionAdapter`・`assert_replay_is_clean`。
+4. 選択肢: 付記の選択肢 B（run は止めず、run の終わりに止める。`done` は記録しない）。
+5. 新しい状態・分岐・fallback・port: 状態・`blocked_reason`・event の種類は足していない。足した分岐は run の終わりの止め（`hold_for_other_decisions`、行き先が `ready`・`pending`・`done`・`needs_continuation` のときだけ）と、解放の戻り先（止めの遷移の `from`）。足した関数は `hold::hold_row_by_run`（`hold_row` に run を記す）と `run_settlement::work_unit_transition`（run の終わりの遷移の event。`needs_continuation` の止めを同じ書き込みに積む）。
+6. 撤去対象: `worker_decisions` の名指しの判定と止めの行の組み立ての写し、古い説明（`worker_decisions` の「まだ走っていないもの」、`hold_for_worker_decisions` の doc〈`note_cluster_wait_decisions` の上に紛れていた〉、`withdraw_rows` の doc、`WorkerDecisions.held_rows` の doc）。
+7. 不変条件: 他の unit の open の決定に指された unit は、決定を出した時点と run の終わりの後に `ready`・`pending`・`needs_continuation`・`done` として commit されない。走っている run は取り消さない。self の止めの戻り先・質問・失敗の行き先・費用の精算・lease の外し方（`running` を離れたら外す）・done の判定は変えない。試験は下の 5 本と既存の `tree_decisions`・`run_settlement` の試験。
+
+### 変更
+
+- `hold::names_unit` を公開し、引数を `needed_before: &[String]` にした（決定の行と worker の決定の要求の両方に当てる）。`decision.rs` の 3 か所の呼び出しを合わせた。
+- `Dispatcher::worker_decisions`（`dispatcher/tree_units.rs`）: 名指しの判定を `hold::names_unit`、止めの行を `hold::hold_row_by_run` にし、`needs_continuation` の unit も止める（付記 3.）。
+- `run_settlement::work_unit::hold_for_other_decisions`: worker 完了の経路が self の止めの後に `hold::is_held` で確かめて呼ぶ（付記 2.）。行き先が `ready`・`pending`・`done` なら self の止めと同じ形で `running` の行を `blocked(decision)` にする（lease を外し、`plan_complete` を偽、昇格と依存の止めを書かず、`done` も WU の commit も書かない）。行き先が `needs_continuation` なら遷移はそのままで、`work_unit_transition` が止めの遷移（`needs_continuation` → `blocked(decision)`）を同じ書き込みに積む。`blocked(*)`・`failed`・`cancelled` は変えない（質問は畳まない）。task の trigger は `Continue{advance}`、outcome は「decision: WorkUnit <key> は他の unit の決定を待ちます」。状態だけを戻す run（harness_error・取り消し）は WU の行だけを止め、trigger と outcome は変えない。
+- `release_rows`（`task_ops::decision`）: 戻り先を unit の最後の止めの遷移（events の `blocked` への `WorkUnitTransitioned`）の `from` で決める（付記 5.）。`needs_continuation` → `needs_continuation`、kind task の unit の `running` → `running`、`blocked`（クラスタ job の終了の止め）か遷移が無く `waited_units` にある unit → `needs_continuation`、他は従来どおり `ready`・`pending`。`waited_units` は畳まずに残した（付記 5. の条件。doc に書いた）。self の止め（leaf の `from` が `running`）は従来どおり `ready`・`pending`。
+- `withdraw_rows` の対象は変えていない（`pending`・`ready`・`blocked`。走った後に止めた unit を含む）。doc を付記 7. に合わせた。
+- repo health の `size.responsibility-growth` が `Dispatcher::finish_worker_result_with`（閾値 200 行を超える関数）の 9 行の伸びで fail したので、run の終わりの遷移の event の組み立てを `run_settlement::work_unit_transition` に移した。`crates/task-dispatch/src/dispatcher` の本体の行数は基準より減った（`tree_units.rs` +17/−33、`worker_finish.rs` +13/−15、`dispatcher.rs` +1/−1）。
+
+### 直す前
+
+試験だけの commit（件名「test: 走行中・continuation の unit の needed_before の待ちの再現」）で実行した。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 100。9 本のうち 6 本が通過、3 本が失敗。
+  - `needed_before_hold_running_unit`: 失敗（needed_before_hold.rs:265 の `blocked_by_decision(y)`）。y の run が done で終わり、y は `Done`（runs 1）になった。
+  - `needed_before_hold_needs_continuation`: 失敗（:361）。y は continuation の run を走らせて `Done`（runs 2、continuations 1）になった。
+  - `needed_before_hold_withdraw_after_run`: 失敗（:472）。y は `Done` で、取り下げの前に止まっていない。
+  - `needed_before_hold_running_question`（回帰）: 通過。y は `blocked(question)`、質問は outcome「question: …」に残る。
+  - `needed_before_hold_self_continue_unchanged`（回帰）: 通過。答えの後に y は `ready` に戻り、最初から走る。
+  - 既存の 4 本（`_stage_continue`・`_dependency_ready`・`_after_human_replan`・`_answer_releases`）: 通過。
+- 単独でも `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_running_question)'` → exit 0（1 passed）。
+
+試験の作り: x と y は同じ段の並列の leaf（git の worktree と provider の枠 3）。y の最初の run は試験が `tokio::sync::Notify` を開くまで始まらないので、x の決定を記録する時点で y は必ず `running`。`_needs_continuation` は x の最初の run を同じように止め、drain（`set_accepting_new_work(false)`）の間に y の yield を記録して y を `needs_continuation` に保ってから x の決定を記録する。判定は状態だけで、時刻を比べない（tick の間の 20ms は run の完了を待つ譲りで、既存の `run_until_quiet` と同じ）。各試験の最後に `assert_replay_is_clean`。
+
+### 直した後
+
+提出時の HEAD で実行した。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 0。9 tests run: 9 passed。
+  - `_running_unit`: y は run の終わりに `blocked(decision)`（lease 無し、最後の遷移の理由 `decision`、`Done` への遷移なし）、y の run は 1 本、root は done でない。w に答えると y が走り（2 本目）、前置きの「人の決定」に「- w question w: manual entry（推奨と異なる）」が入り、root は done。
+  - `_needs_continuation`: y は決定を出した時点で `blocked(decision)`（止めの遷移の `from` は `needs_continuation`）、continuation の run は起きない。答えると y は `needs_continuation` に戻り、continuation の run（`continuation` あり）の前置きに答えが入る。
+  - `_withdraw_after_run`: 取り下げで y と依存の z が `cancelled`（z の run は 0 本）、root は done。
+  - `_running_question`・`_self_continue_unchanged`: 直す前と同じく通過。
+- `cargo nextest run -p task-dispatch -p task-ops -E 'test(/tree_decisions|run_settlement|cluster_job|decision|tree_/)'` → exit 0。247 tests run: 247 passed（既存の `tree_decisions`・`run_settlement`・クラスタ job の wait・決定の試験）。
+- `bash scripts/dev/test-affected.sh` → exit 0。nextest 7248 tests run: 7248 passed、33 skipped。web の tsc -b と vitest（108 files、777 tests passed）、`repo-health: verdict=pass`（worsened 0）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/check-health.sh` → exit 0（`size.responsibility-growth` pass）。
+
+### 他の unit への引き継ぎ
+
+- hold-child: `release_rows` は kind task の unit の止めの遷移の `from` が `running` なら `running` に戻す（付記 5.・6.）。子の `done` の時点の止め（`running` → `blocked(decision)`）は hold-child が書く。
+- hold-answer: 質問の回答の後の止め（付記 4.）の遷移の `from` が `needs_continuation` なら、解放はこの unit の `release_rows` で `needs_continuation` に戻る。
+- 状態だけを戻す run（harness_error・取り消し）の終わりも WU の行を `blocked(decision)` にする（付記 2. の「行き先が `ready`」に当てた）。task の trigger と outcome は変えない。
+
 ## unit hold-answer
 
 ## unit hold-child

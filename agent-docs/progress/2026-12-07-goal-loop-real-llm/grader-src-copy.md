@@ -109,10 +109,10 @@ C11 で、pivot-eval が実 LLM の再試行で確かめる）。
 | command | 結果 |
 |---|---|
 | `python3 -I scripts/dev/long-horizon-pilot/test_copy_goal_grader.py` | exit 0、6 tests OK |
-| `for f in scripts/dev/long-horizon-pilot/test_*.py; do python3 -I "$f"; done` | 7 file すべて exit 0（copy_goal_grader 6・driver_usage 37・pilot_budget 23・pilot_daemon 11・pilot_drain 15・pilot_effect 21・pilot_gate） |
+| `for f in scripts/dev/long-horizon-pilot/test_*.py; do python3 -I "$f"; done` | 7 file すべて exit 0（copy_goal_grader 6・driver_usage 37・pilot_budget 23・pilot_daemon 11・pilot_drain 15・pilot_effect 21・pilot_gate 40） |
 | `for f in scripts/dev/goal-loop-eval/test_*.py; do python3 -I "$f"; done` | 5 file すべて exit 0（grader_input 31・holdout 18・metrics 23・negative 40・patterns 49） |
 | `bash scripts/dev/test-affected.sh --list` | 対象の crate 無し（Python と文書だけの変更） |
-| `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` | exit 0、verdict pass、fail_grade 0、worsened 0 |
+| `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` | exit 0、verdict pass、fail_grade 0、new 0、worsened 0 |
 | `cargo clippy --workspace -- -D warnings` | exit 0 |
 | `cargo fmt --all -- --check` | exit 0 |
 | `sh scripts/dev/progress-index.sh --check` | exit 0（ok） |

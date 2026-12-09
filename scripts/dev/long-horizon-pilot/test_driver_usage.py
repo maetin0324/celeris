@@ -480,7 +480,7 @@ class TrialEnd(unittest.TestCase):
             reviews = [{"command_checks": [{"source": driver.GOAL_GRADER_SOURCE,
                                             "cmd": f"python3 -I g.py check-verdict --root /w --bundle {src}/bundle.json v"}]}]
             got = driver.copy_goal_grader(reviews, pathlib.Path(d) / "out", pathlib.Path(d))
-        self.assertEqual(got, {"o1": {"files": ["result.json"], "check_exit": None, "result": "reached"}})
+        self.assertEqual(got, {"o1": {"files": ["result.json"], "check_exit": None, "result": "reached", "sources": None}})
 
 
 def fake_trial_db(case):

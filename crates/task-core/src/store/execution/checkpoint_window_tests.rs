@@ -10,15 +10,17 @@ use std::time::Duration as StdDuration;
 
 use rusqlite::{Connection, params};
 
-use super::{WindowRun, checkpoint_window_start, last_checkpoint_run_id};
 use crate::execution::Checkpoint;
-use crate::execution_plan::{RunIndexRole, RunIndexStatus, RunRow, WorkUnitRow, WorkUnitStatus};
+use crate::execution_plan::{
+    CheckpointWindowRun, RunIndexRole, RunIndexStatus, RunRow, WorkUnitRow, WorkUnitStatus,
+    checkpoint_window, checkpoint_window_start, last_checkpoint_run_id,
+};
 use crate::model::{Event, TaskId};
 use crate::store::SqliteStore;
 use crate::store::tests::adopt_sample_plan_with_running_task;
 
-fn row(run_id: &str, seq: u32, has_checkpoint: bool) -> WindowRun {
-    WindowRun {
+fn row(run_id: &str, seq: u32, has_checkpoint: bool) -> CheckpointWindowRun {
+    CheckpointWindowRun {
         run_id: run_id.to_string(),
         seq,
         has_checkpoint,
@@ -235,7 +237,7 @@ fn last_checkpoint_run_select_fills_the_derived_value() {
         .collect();
     assert_eq!(ids, [("wu-a", Some("run-1")), ("wu-b", None)]);
     // 窓の行の一覧も同じ規則（dispatcher の前置きが読む）。
-    let window = store.work_unit_checkpoint_window(&got).unwrap();
+    let window = checkpoint_window(&got, store.runs_for_work_unit("wu-a").unwrap());
     let window: Vec<&str> = window.iter().map(|r| r.run_id.as_str()).collect();
     assert_eq!(window, ["run-1"]);
 }
@@ -270,7 +272,7 @@ fn last_checkpoint_run_orders_equal_started_at_by_seq() {
         .unwrap();
     let got = store.work_unit_get("wu-a").unwrap().unwrap();
     assert_eq!(got.last_checkpoint_run_id.as_deref(), Some("run-2"));
-    let window = store.work_unit_checkpoint_window(&got).unwrap();
+    let window = checkpoint_window(&got, store.runs_for_work_unit("wu-a").unwrap());
     let window: Vec<(&str, u32)> = window.iter().map(|r| (r.run_id.as_str(), r.seq)).collect();
     assert_eq!(window, [("run-1", 1), ("run-2", 2)]);
 }
@@ -328,9 +330,7 @@ fn last_checkpoint_run_recover_after_replan_ignores_earlier_checkpoints() {
     let wu = store.work_unit_get("wu-a").unwrap().unwrap();
     assert_eq!(wu.last_checkpoint_run_id, None);
     assert!(
-        store
-            .work_unit_checkpoint_window(&wu)
-            .unwrap()
+        checkpoint_window(&wu, store.runs_for_work_unit("wu-a").unwrap())
             .iter()
             .all(|r| r.run_id == "n2"),
         "replan の前の行は窓に入らない"

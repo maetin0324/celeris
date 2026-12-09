@@ -1,6 +1,6 @@
 use std::time::Duration as StdDuration;
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use time::OffsetDateTime;
 
 use crate::execution_plan::{
@@ -8,6 +8,7 @@ use crate::execution_plan::{
 };
 use crate::model::{Event, Status, Task, TaskId};
 
+use super::checkpoint_window::{select_work_unit, select_work_units, with_last_checkpoint_run_id};
 use crate::store::query::usize_to_i64;
 use crate::store::{SqliteStore, StoreError, format_rfc3339};
 
@@ -167,8 +168,8 @@ impl SqliteStore {
                 continuations,
                 retries,
                 last_run_id,
-                // ADR 2026-12-09-wu-continuation-checkpoint D1: 導出値。行を読んだ接続で
-                // `fill_last_checkpoint_run_id_tx` が入れる（列は migration 0128 で消した）。
+                // ADR 2026-12-09-wu-continuation-checkpoint D1: 導出値。`select_work_units` が行を読んだ接続で
+                // 入れる（列は migration 0128 で消した）。
                 last_checkpoint_run_id: None,
                 spec,
                 created_at,
@@ -187,44 +188,18 @@ impl SqliteStore {
         })())
     }
 
-    /// そのタスクの WorkUnit（`seq` 昇順）。`last_checkpoint_run_id` は同じ読み取りの snapshot で導く
+    /// そのタスクの WorkUnit（`seq` 昇順）。`last_checkpoint_run_id` は `select_work_units` が同じ読み取りの snapshot で導く
     /// （ADR 2026-12-09-wu-continuation-checkpoint D1）。
     pub fn work_units_for(&self, task_id: TaskId) -> Result<Vec<WorkUnitRow>, StoreError> {
         self.with_read_conn(|conn| {
-            let tx = conn.unchecked_transaction()?;
-            let mut stmt = tx.prepare(
-                "SELECT id, task_id, plan_id, key, seq, kind, status, blocked_reason, \
-                 depends_on_json, runs, continuations, retries, last_run_id, json, created_at, \
-                 updated_at, phase, lease_run_id, lease_expires_at, branch, base_commit, head_commit, \
-                 integrated_commit, child_task_id, needs_decisions_json, rebase_pending FROM work_units \
-                 WHERE task_id = ?1 ORDER BY seq ASC",
-            )?;
-            let rows = stmt.query_map(params![task_id.to_string()], Self::row_to_work_unit)?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(Self::fill_last_checkpoint_run_id_tx(&tx, row??)?);
-            }
-            Ok(out)
+            let filter = "WHERE task_id = ?1 ORDER BY seq ASC";
+            select_work_units(conn, filter, params![task_id.to_string()])
         })
     }
 
     /// 1 件。無ければ `None`。`last_checkpoint_run_id` は `work_units_for` と同じく導く。
     pub fn work_unit_get(&self, id: &str) -> Result<Option<WorkUnitRow>, StoreError> {
-        self.with_read_conn(|conn| {
-            let tx = conn.unchecked_transaction()?;
-            tx.query_row(
-                "SELECT id, task_id, plan_id, key, seq, kind, status, blocked_reason, \
-                 depends_on_json, runs, continuations, retries, last_run_id, json, created_at, \
-                 updated_at, phase, lease_run_id, lease_expires_at, branch, base_commit, head_commit, \
-                 integrated_commit, child_task_id, needs_decisions_json, rebase_pending FROM work_units WHERE id = ?1",
-                params![id],
-                Self::row_to_work_unit,
-            )
-            .optional()?
-            .transpose()?
-            .map(|wu| Self::fill_last_checkpoint_run_id_tx(&tx, wu))
-            .transpose()
-        })
+        self.with_read_conn(|conn| Ok(select_work_units(conn, "WHERE id = ?1", params![id])?.pop()))
     }
 
     /// ADR-0070/0074 付記（2026-10-06）: 持ち主の無い Running WU を checkpoint の有無で
@@ -246,7 +221,7 @@ impl SqliteStore {
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let derived = Self::fill_last_checkpoint_run_id_tx(&tx, expected.clone())?;
+        let derived = with_last_checkpoint_run_id(&tx, expected.clone())?;
         let status = if derived.last_checkpoint_run_id.is_some() {
             WorkUnitStatus::NeedsContinuation
         } else {
@@ -364,21 +339,7 @@ impl SqliteStore {
         if task.status != Status::Running {
             return Ok(false);
         }
-        let Some(current) = tx
-            .query_row(
-                "SELECT id, task_id, plan_id, key, seq, kind, status, blocked_reason, \
-                 depends_on_json, runs, continuations, retries, last_run_id, json, created_at, \
-                 updated_at, phase, lease_run_id, lease_expires_at, branch, base_commit, head_commit, \
-                 integrated_commit, child_task_id, needs_decisions_json, rebase_pending \
-                 FROM work_units WHERE id = ?1 AND task_id = ?2",
-                params![work_unit_id, task_id.to_string()],
-                Self::row_to_work_unit,
-            )
-            .optional()?
-            .transpose()?
-            .map(|wu| Self::fill_last_checkpoint_run_id_tx(&tx, wu))
-            .transpose()?
-        else {
+        let Some(current) = select_work_unit(&tx, work_unit_id, task_id)? else {
             return Ok(false);
         };
         if !matches!(

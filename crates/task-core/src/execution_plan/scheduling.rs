@@ -437,6 +437,69 @@ pub struct RunRow {
     pub finished_at: Option<String>,
 }
 
+/// ADR 2026-12-09-wu-continuation-checkpoint D2 の窓を決める run の行の欄（`started_at`・`seq` の昇順に並べる）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointWindowRun {
+    pub run_id: String,
+    pub seq: u32,
+    pub has_checkpoint: bool,
+}
+
+/// ADR 2026-12-09-wu-continuation-checkpoint D2: `rows` のうち unit の現在の窓（ADR-0072 D17 の replan の後）の始まり。
+/// `rows[start..]` が窓で、空なら `rows.len()`。上限 k は `runs`（`last_run_id` の行が無ければ `runs - 1`。最新の試行が
+/// 行を書く前に落ちた隙間）。最も新しい行から古い方へ、`seq` が k 以下で 1 つ新しい行の `seq` より小さい間を窓に入れ、
+/// 外れた最初の行で止める。replan は `runs` を 0 に戻すので、replan の前の行は窓に入らない。
+pub fn checkpoint_window_start(
+    rows: &[CheckpointWindowRun],
+    runs: u32,
+    last_run_id: Option<&str>,
+) -> usize {
+    let limit = match last_run_id {
+        Some(id) if !rows.iter().any(|r| r.run_id == id) => runs.saturating_sub(1),
+        _ => runs,
+    };
+    let mut start = rows.len();
+    let mut newer: Option<u32> = None;
+    for (i, row) in rows.iter().enumerate().rev() {
+        if row.seq > limit || newer.is_some_and(|seq| row.seq >= seq) {
+            break;
+        }
+        start = i;
+        newer = Some(row.seq);
+    }
+    start
+}
+
+/// ADR 2026-12-09-wu-continuation-checkpoint D1: 窓の中で checkpoint を持つ最も新しい行の run_id。無ければ `None`。
+/// store は work_units を読むたびにこれで `WorkUnitRow.last_checkpoint_run_id` を入れる。
+pub fn last_checkpoint_run_id<'a>(
+    rows: &'a [CheckpointWindowRun],
+    runs: u32,
+    last_run_id: Option<&str>,
+) -> Option<&'a str> {
+    let start = checkpoint_window_start(rows, runs, last_run_id);
+    rows[start..]
+        .iter()
+        .rev()
+        .find(|r| r.has_checkpoint)
+        .map(|r| r.run_id.as_str())
+}
+
+/// ADR 2026-12-09-wu-continuation-checkpoint D4: `runs`（`SqliteStore::runs_for_work_unit` の並び）のうち `wu` の現在の
+/// 窓の行。窓は `last_checkpoint_run_id` と同じ [`checkpoint_window_start`] で決める。
+pub fn checkpoint_window(wu: &WorkUnitRow, mut runs: Vec<RunRow>) -> Vec<RunRow> {
+    let keys: Vec<CheckpointWindowRun> = runs
+        .iter()
+        .map(|r| CheckpointWindowRun {
+            run_id: r.run_id.clone(),
+            seq: r.seq,
+            has_checkpoint: r.checkpoint.is_some(),
+        })
+        .collect();
+    let start = checkpoint_window_start(&keys, wu.runs, wu.last_run_id.as_deref());
+    runs.split_off(start)
+}
+
 // ---------------------------------------------------------------------------
 // D15: scheduler（決定的。ready queue・依存の伝播）
 // ---------------------------------------------------------------------------

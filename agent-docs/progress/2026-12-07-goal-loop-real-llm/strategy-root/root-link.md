@@ -2,7 +2,7 @@
 title: strategy-root / root-link — 戦略つきで起票した controller の root を strategy root として checkpoints に載せる
 tasks: [01M9BP6YRRS6FHTWB8N9HSKEFA]
 status: done
-updated: 2026-12-08
+updated: 2026-12-09
 ---
 # strategy-root / root-link（WU）
 
@@ -80,6 +80,11 @@ LLM の run・実 LLM の pilot は起こしていない。本番に触れてい
   `crates/task-api/tests/parent_checkpoint_regression.rs`・`goal_loop_impl_e2e` も含む）
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → 7 path（この file、`crates/celeris/tests/project_controller_e2e.rs`、
+  `crates/task-dispatch/src/dispatcher/project_decider_ts.rs`、`crates/task-dispatch/src/review/parent_evaluation.rs` と `parent_evaluation/tests.rs`、
+  `crates/task-ops/src/project_snapshot.rs` と `project_snapshot/root_link_tests.rs`）。すべて unit の範囲（replan で `parent_evaluation*` と
+  `project_controller_e2e.rs` が入った）の中。
+- 上の 5 つは 2 回目の run（2026-12-09）の HEAD で取り直した（結果は同じ）。
 
 ## 未解決
 - `docs/architecture-map.md` の行に `root_strategy_ref` を足すのは、unit snapshot の未解決と同じく closeout に回す（並行の unit との衝突を避ける）。

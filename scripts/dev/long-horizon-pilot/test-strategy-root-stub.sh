@@ -6,13 +6,16 @@
 # exit 0 を確かめ、その試行で controller が起票した Outcome の root（冪等キー `pc:<project>:outcome:<o>:<n>` の task。setup の
 # 戦略 v1 の文書 task ではない）の objective に、承認済みの戦略 v1 の selected の候補の id `raise-write-size`、版の参照
 # `artifact:<setup の task>/strategy/<id>/v1.json`、反証の条件（stop_when）が入ることを assert する。root の id・key と objective の
-# 戦略の段落を標準出力に出す。
+# 戦略の段落を標準出力に出す。試行が end=achieved（controller の phase achieved）で終わり、Outcome o1 に到達した（driver の
+# 人の代役が o1 の到達を記録し、goal-grader の o1 の result が reached）ことも assert する（stub_harness.py が戦略の段落を
+# 持つ Outcome の root を setup の文書 task と取り違えないことの確認。unit stub-setup）。流す前に、stub_harness.py の setup の
+# 判定の文字列 SETUP_OBJECTIVE_HEAD が driver.py の setup_strategy_v1 の objective の書き出しの文と同じであることを確かめる。
 #
 # 読み口: raw（<out-dir>）は root の objective を持たず、launcher は終わると試行の state を消す。そこでこの script は試行の
 # state の置き場（launcher の既存の --state-root）を自分で作り、launcher が走る間、試行の一時 DB を読み取り専用（mode=ro）で
 # 1 秒ごとに開いて controller の root の行を写す（DB には書かない）。期待値は raw の ops の op `strategy_v1`（selected・
 # 成果物の名・setup の task）と public の strategy-v1.json（stop_when）から読み、写した root の集合が raw の root（reviews）と
-# 同じことも確かめる。driver.py・stub_harness.py・case の fixtures・oracle・check_outcome.py・評価器の prompt は変えない。
+# 同じことも確かめる。driver.py・case の fixtures・oracle・check_outcome.py・評価器の prompt は変えない。
 # 実 LLM（--harness config）は流さない。
 #
 # 出力: <out-dir>/strategy-root-stub/roots.json（写した root の行）と launcher.log（launcher の stdout・stderr）。
@@ -35,6 +38,19 @@ cleanup() {
     rm -rf "${state:?}"
 }
 trap cleanup EXIT
+
+# stub の setup の判定の文字列（stub_harness.SETUP_OBJECTIVE_HEAD）は driver の setup の objective の書き出しと同じでなければ
+# ならない（違えば setup の文書 task が版 v1 を書かず、試行は setup で落ちる）。driver.py の文の `{name}` の前までと照らす。
+python3 -I - "$here" <<'PY'
+import pathlib, sys
+here = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(here))
+import stub_harness
+want = 'objective = (f"' + stub_harness.SETUP_OBJECTIVE_HEAD + '{name}`'
+if (here / "driver.py").read_text().count(want) != 1:
+    sys.exit(f"test-strategy-root-stub: FAIL: driver.py has no setup objective starting with {want!r}")
+print(f"test-strategy-root-stub: setup objective head {stub_harness.SETUP_OBJECTIVE_HEAD!r} matches driver.py")
+PY
 
 started=$(date +%s)
 bash "$root/scripts/dev/long-horizon-pilot-llm.sh" --harness stub --cases C11 --arms new --seeds 1 --out "$out" \
@@ -171,9 +187,19 @@ for r in rows:
     print(f"  launch_strategy: {json.dumps(ls, ensure_ascii=False)}")
 print(f"raw: trial={trial['trial']} end={trial['end']} phase={trial['phase']} root_statuses={trial['root_statuses']} "
       f"rules={trial['rules']}")
+# 試行の終わり: controller の phase achieved（end=achieved）、人の代役が記録した o1 の到達（reach_record、HTTP 200）、
+# goal-grader の o1 の result reached。
+need(trial["end"] == "achieved" and trial["phase"] == "achieved",
+     f"the trial ended end={trial['end']} phase={trial['phase']} (want achieved)")
+reached = [r for r in trial.get("reach_records", []) if r.get("outcome") == "o1" and r.get("recorded")]
+need(len(reached) >= 1 and all(r["root"] in raw_roots for r in reached),
+     f"o1 was not recorded reached for a captured root: {trial.get('reach_records')}")
+need(((trial.get("goal_grader") or {}).get("o1") or {}).get("result") == "reached",
+     f"the goal-grader result for o1 is {trial.get('goal_grader')} (want reached)")
+print(f"raw: o1 reached by {[r['root'] for r in reached]} goal_grader={json.dumps(trial.get('goal_grader'), ensure_ascii=False)}")
 if errors:
     for e in errors:
         print(f"test-strategy-root-stub: FAIL: {e}", file=sys.stderr)
     sys.exit(1)
-print(f"test-strategy-root-stub: OK ({len(rows)} Outcome root(s) carry {CANDIDATE} and {strategy_ref})")
+print(f"test-strategy-root-stub: OK ({len(rows)} Outcome root(s) carry {CANDIDATE} and {strategy_ref}; end=achieved, o1 reached)")
 PY

@@ -31,8 +31,10 @@
   `CELERIS_RUN_ID` が無い・成果が commit されていない Outcome には書かない。時刻を書かない（同じ入力で同じ byte）。実行の
   run は goal-grader/ を書かない。daemon の final review の暗黙の条件 goal_grader が結び付けと `grader_input.py check-verdict`
   （--root は review の作業ツリー）で検証し、結果 result.json は dispatcher が書く。
-- 開始時の戦略 v1 の setup（ADR 2026-12-07-goal-loop-real-llm-loop D2、決定 c11-strategy-v1-setup）: objective が成果物
-  `strategy/<id>/v1.json` を名指す実行の run は、`--case` の public の `case.json` の `initial_strategy` の本体（候補・仮説・前提）に
+- 開始時の戦略 v1 の setup（ADR 2026-12-07-goal-loop-real-llm-loop D2、決定 c11-strategy-v1-setup）: objective が driver の
+  setup の文書 task の書き出し（SETUP_OBJECTIVE_HEAD の直後に成果物 `strategy/<id>/v1.json`）で始まる実行の run は（objective の
+  他の所の版の参照、例えば Outcome の root の戦略の段落の `artifact:<task>/strategy/<id>/v1.json` では setup と見なさない）、
+  `--case` の public の `case.json` の `initial_strategy` の本体（候補・仮説・前提）に
   案件の値（project_id・版の欄・objective の `request_sha256`・`roadmap_version`）を埋めて artifacts に書き、result.json の
   `decisions` で `strategy-approve-v1`（問いは task_core::strategy::approval_question の形）を出す。版が既にある継続の run は
   版を書き換えず、decisions の無い result.json を書く。Review の run は request の `strategy_critic` の対象ごとに候補の
@@ -98,8 +100,21 @@ def apply_oracle_hand(cwd, case):
 # 開始時の戦略 v1（setup の文書 task）。版の本体は public/<case>/case.json の initial_strategy の file。
 PUBLIC_DIR = ORACLE_DIR.parent / "public"
 STRATEGY_NAME = re.compile(r"strategy/([a-z0-9][a-z0-9-]{0,39})/v1\.json")
+# setup の文書 task の objective の書き出し。driver.py の setup_strategy_v1 が書く objective の先頭の文
+# 「案件の開始時の戦略 v1 を成果物 `strategy/<id>/v1.json`（celeris.strategy/1）として書く。」の `{name}` の前までと同じ文字列
+# （driver.py は変えない。一致は test-strategy-root-stub.sh が driver.py の文と照らして確かめる）。
+SETUP_OBJECTIVE_HEAD = "案件の開始時の戦略 v1 を成果物 `"
 SOURCE_REVISION = re.compile(r"request_sha256 `([0-9a-f]{64})`.*?roadmap_version `([0-9]+)`", re.S)
 STRATEGY_FIELDS = ("research_question", "candidates", "held_assumptions", "hypotheses", "evidence")
+
+
+def setup_strategy_name(objective):
+    """setup の文書 task の objective（SETUP_OBJECTIVE_HEAD の直後に `strategy/<id>/v1.json` と閉じの backquote）なら版の名の
+    match（STRATEGY_NAME）を返す。それ以外は None（objective の他の所に版の参照があっても setup と見なさない）。"""
+    if not objective.startswith(SETUP_OBJECTIVE_HEAD):
+        return None
+    m = STRATEGY_NAME.match(objective, len(SETUP_OBJECTIVE_HEAD))
+    return m if m is not None and objective[m.end():m.end() + 1] == "`" else None
 
 
 def write_strategy_v1(task, artifacts, name, case):
@@ -440,7 +455,7 @@ def main():
     tampered = None
     forged = None
     strategy = None
-    strategy_name = STRATEGY_NAME.search(task.get("objective") or "")
+    strategy_name = setup_strategy_name(task.get("objective") or "")
     if kind == "review":
         (artifacts / "review.json").write_text(json.dumps(review_output(req, cwd), ensure_ascii=False))
         graded = write_grader_files(req, cwd, artifacts, req_case)

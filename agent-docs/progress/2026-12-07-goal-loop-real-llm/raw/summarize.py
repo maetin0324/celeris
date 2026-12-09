@@ -1,7 +1,7 @@
 """raw/ から summary.json と metrics-real-llm.json を決定的に作る（unit real-eval、ADR 2026-12-07-goal-loop-real-llm-loop D4）。
 
 使い方（repo の根で）: python3 -I agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/summarize.py
-入力は raw/ の file だけ（import.sh・negative.py・patterns.py の出力と prior/ の前の 2 回の ledger と facts）。数値は raw の値を写し、推測で埋めない。
+入力は raw/ の file だけ（import.sh・negative.py・patterns.py・verify_grader_sources.py の出力と prior/ の前の 2 回の ledger と facts）。数値は raw の値を写し、推測で埋めない。
 """
 import glob, hashlib, json, os, re
 
@@ -198,7 +198,14 @@ summary = {
     "patterns": patterns, "achievement_rate": ach,
     "negative_met": {"new": {"exit": 1, "out": "raw/negative-new.json", "cases": {c["id"]: {"goal_met": c["met"], "reason": c["observed"]["judgment"]["reason"]} for c in load(R + "/negative-new.json")["cases"]}},
                      "old": {"exit": 2, "out": None, "stderr": open(R + "/negative-old.stderr", encoding="utf-8").read().strip()},
-                     "note": "new の 6 試行は negative.py の cases_long_horizon が goal_end の verdict_ref を常に null にするため reached_without_verdict（goal-grader の判定は raw/lh/trials/<trial>/goal-grader にある）"},
+                     "note": "new・old は作業 tree の negative.py（段 build の統合の時点）の結果。new の 6 試行は cases_long_horizon が goal_end の verdict_ref を常に null にするため reached_without_verdict",
+                     "new_lh_verdict": {"exit": int(open(R + "/lh-verdict-run/negative-new.exit").read().strip()), "out": "raw/lh-verdict-run/negative-new.json",
+                                        "negative_py_sha256": "fbc7360d4493c8dc60636bc1e9ad5cce6eb0757f6fae684152a8ff8bdaa415fa",
+                                        "negative_py_from": "task の branch の『integrate wu/lh-verdict (phase eval)』の後の scripts/dev/goal-loop-eval/negative.py（作業 tree に一時に写して実行し、戻した）",
+                                        "cases": {c["id"]: {"goal_met": c["met"], "reason": c["observed"]["judgment"]["reason"]} for c in load(R + "/lh-verdict-run/negative-new.json")["cases"]},
+                                        "old": {"exit": int(open(R + "/lh-verdict-run/negative-old.exit").read().strip()), "stderr": open(R + "/lh-verdict-run/negative-old.stderr", encoding="utf-8").read().strip()},
+                                        "grader_sources": {k: v for k, v in load(R + "/lh-verdict-run/grader-sources.json").items() if k in ("bundles", "code", "raw")},
+                                        "note": "new の 6 試行は verdict_rejected。grader_input.check_verdict が束の code の出典（trial repo の commit の blob）をこの repo の根で git cat-file して読めず（23 件中 0 件）、raw の出典（試行の /tmp の check.log）は --out に無い（6 件中 0 件）。code の出典の sha256 は 23 件とも試行の作業 tree の写し（TREE.sha256）と一致する。raw/lh-verdict-run/grader-sources.json"}},
     "trials": trials, "prior_attempts": prior,
     "metrics": {"real_llm": {"path": D + "/metrics-real-llm.json"}, "simulated": {"path": "holdout-compare の記録（unit holdout-compare）"}},
     "sections": ["real_llm", "simulated"],

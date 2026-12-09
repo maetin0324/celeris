@@ -3,11 +3,29 @@ title: real-llm-loop / real-eval — 実 LLM の raw の取り込みと評価
 tasks: [01M985CY47M9DDTT43VJNZPJYG]
 status: blocked
 completed: null
-updated: 2026-12-08
+updated: 2026-12-09
 ---
 # real-llm-loop / real-eval（WU）
 
-## 結論（2026-12-08、3 回目と 4 回目の run。提出時の HEAD で実行）
+## 結論（2026-12-09、計画 v5 の段 rule の run。提出時の HEAD で実行）
+- 結果は数値のまま `summary.json` の `result: unmet` で、反証 0 件・pivot 0 件・費用 12.67999 USD・壁時計 9549 秒・人手介入 17 回は変えていない。
+- 原因: 1 回目の pilot は branch の先頭（件名『integrate wu/setup-rates (phase pilot-fix)』）で流れ、strategy-root の commit を含まない
+  （`git merge-base --is-ancestor` で確かめた）。その時点の controller は Outcome の root の objective・`refs` に承認済みの戦略を入れない。
+  段 eval の子 strategy-root（記録 `strategy-root.md` の『結論』）が、root に戦略の版の参照・selected の候補・反証の条件を渡すよう直した。
+  raw の facts・ops は root の objective を写していないので、root の依頼の文を raw から直接は確かめられない。
+- case (b) の取り直しは **通らない**。lh-verdict が直した `negative.py`（task の branch の『integrate wu/lh-verdict (phase eval)』の後。file の sha256 は `summary.json` の `negative_met.new_lh_verdict.negative_py_sha256`）を
+  作業 tree に一時に写して `run --lh-raw raw/lh` を実行すると exit 1 で、new の 6 試行すべてが `verdict_rejected`（前の読みは `reached_without_verdict`）。
+  `grader_input.check_verdict` が束の出典を読めない: code の出典 23 件は trial repo の commit の blob で、この repo には 0 件（`git cat-file`）。
+  raw の出典 6 件（試行の `/tmp/long-horizon-pilot.*/…/artifacts/goal-grader/<o>/check.log`）は `--out` に写されておらず 0 件。
+  code の出典の sha256 は 23 件とも試行の作業 tree の写し（`TREE.sha256`）と一致する。pilot の時の daemon の check-verdict は `--root` に trial repo を渡して exit 0 だった
+  （facts の `review.command_checks` の criterion 4）。lh-verdict の fixture は出典を `kind: artifact`（repo 相対の path）で書いたので、この差を検出しない。
+  結果は `raw/lh-verdict-run/`（negative-new.json・stdout・exit、old の stderr・exit、`grader-sources.json`）と `summary.json` の `negative_met.new_lh_verdict`。
+- この WU の作業 tree の base は段 build の統合（件名『integrate wu/pilot-loop (phase build)』）のままで、段 eval の統合（lh-verdict の `negative.py`）を
+  含まない。範囲の check は `scripts/dev/goal-loop-eval/` を許さないので、作業 tree の `negative.py` を差し替えると check 4 が落ちる。check 2 は作業 tree の
+  旧い `negative.py` で exit 1（`reached_without_verdict`）。直した `negative.py` でも上のとおり exit 1 なので、この unit の範囲では check 2 は通らない。
+  この run は done を返さず `plan_issue` を返す（下の『提案』）。
+
+## 結論（2026-12-08、3 回目と 4 回目の run）
 - 実 LLM の pilot（承認 item5-real-llm、12 試行、13:58:35Z〜16:38:01Z）の出力を `raw/` に取り込み、評価した。費用は 12.67999 USD（欠測 0、
   `raw/grade/pilot-gate.json` の `totals.usd`）、壁時計は 9549 秒、人手介入は 17 回（運用者の起動 1 + driver の人の token の操作 16）。
 - **親の受け入れ条件 1 は未達**。new の C11（pivot の case）の 2 試行は、戦略 v1（selected `raise-write-size`）の反証も戦略の版の変更も
@@ -102,7 +120,14 @@ updated: 2026-12-08
   （人の 13:56Z の補足と同じ。補足の約 0.7348 は old.passive s1 の stub の 0.0003 を含まない値）。
 - stopped の `grade/pilot-gate.json` は `verdict: unknown`、`totals.usd: null`、`wall_secs: 408`、`gaps.usd_missing: 1`。
 
-## check の結果（提出時の HEAD で実行）
+## check の結果（計画 v5 の番号、2026-12-09 の run の提出時の HEAD で実行）
+- check 0（summary.json の assert、v5 の形）: exit 0（`result` unmet、usd 12.67999、wall 9549、人手 17、既知の累計 13.4151262 ≤ 60）。
+- check 1（`metrics.py check` と `compare --section real_llm`）: exit 0（real_llm 10 rows、除外 2）。
+- check 2（`negative.py run --lh-raw raw/lh`）: exit 1。作業 tree の `negative.py` は lh-verdict の前のもので 6 試行とも `reached_without_verdict`。
+  lh-verdict の `negative.py` でも exit 1（`verdict_rejected`、上の結論）。
+- check 3（`sha256sum -c --quiet SHA256SUMS`）: exit 0（143 file）。check 4（範囲）: exit 0。`sh scripts/dev/progress-index.sh --check`: exit 0。
+
+## check の結果（2026-12-08 の 3・4 回目の run。計画 v4 の番号）
 - check 2（`metrics.py check` と `compare --section real_llm`）: exit 0（real_llm 10 rows、除外 2）。
 - check 4（`sha256sum -c --quiet SHA256SUMS`）: exit 0。check 5（範囲）: exit 0。
 - check 1（summary.json の assert）: exit 1。`refuted_strategies` が 0 件で `len(...)>=1` に当たる。実 LLM の結果に反証が無いので、数値を変えずに通す方法が無い。
@@ -116,6 +141,15 @@ updated: 2026-12-08
 - C10 old.passive の 2 試行で root が ready → blocked のまま run 0 で終わった原因は未確認。
 
 ## 提案
+- （2026-12-09）case (b) を実 LLM の raw で通すには、範囲外の 2 点が要る。(1) `negative.py` の `reached_reason`（または `grader_input.content_of`）が、
+  long-horizon の試行の束の `repo: trial-repo` の code の出典を、この repo の根でなく試行の写し（`raw/lh/trials/<trial>/repo/`）で読む。`import.sh` は今は
+  `out/` と `TREE.sha256` だけを写すので、束が引く `README.md`・`minichunk.py` も写す（`raw/` は real-eval の範囲で直せる）。試験は実の束の形
+  （`kind: code`、commit の blob）の fixture で足す。(2) raw の出典（試行の作業場所の `check.log`）は 1 回目の pilot の `--out` に無く、後から取り戻せない。
+  C11 の再試行の前に driver（`scripts/dev/long-horizon-pilot/driver.py`）が束の raw の出典を `trials/<trial>/goal-grader/<o>/` に写す。1 回目の 6 件を
+  検証済みに数えるかは、判定の規則を弱めることになるので人が決める（既定は数えない）。
+- （2026-12-09）この unit を続けるなら、作業 tree の base を task の branch の先頭に移す。今の celeris は replan で段が変わっても依存先が変わらない WU の
+  branch を作り直さない（`crates/task-dispatch/src/dispatcher/work_units.rs` の `rebase_pending` は同じ段の依存先の変更だけ）。案: 新しい key の unit に
+  して、その run が `git merge celeris-wu/01M985CY47M9DDTT43VJNZPJYG/real-eval` でこの branch の `raw/`・`summary.json`・記録を取り込む（範囲内の path だけが入る）。
 - 人・CoS の `PUT` による replan（`crates/task-ops/src/execution.rs` の version 2 以降の経路）でも `plan_hold_writes` を呼び、
   答えの無い `needs_decisions` を持つ leaf を `blocked(decision)` に戻す。試験は「worker の決定で `blocked(decision)` の leaf を
   `PUT` の replan で持ち越すと、決定が open の間は `ready` にならない」。今回は real-eval が決定を待たずに 2 回目の run を起こした。

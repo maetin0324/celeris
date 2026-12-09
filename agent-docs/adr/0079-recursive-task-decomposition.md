@@ -2272,6 +2272,11 @@ task 01M9CM3MEDB5TEFJG2PCTNE1HY の範囲で、この付記では扱わない。
    に通す。初回の人の採用（`tree_adopt::apply_plan_adoptions`）は `hold::promotions` を通さず、`tree_plan::plan_hold_writes` に任せる。理由:
    `plan_hold_writes` は同じ採用で取り下げた決定（計画から消えた planner・human の決定）を除いた決定の行で判定する。昇格の側で先に止めると、
    同じ採用で取り下げた決定に指された unit まで止まる。
+   - 実装（unit hold-promote）: 通す入口は `hold::hold_promotions`（`hold::promotions` の中の昇格の止めと同じ関数。`promotions` は
+     `ready_holds` も返すので、採用の書き込みに関係の無い行が入らないよう昇格だけの入口を使う）。昇格の行の組み立ては
+     `hold::dependency_promotions` の 1 か所（`promotions` と両方の採用が使う）で、`release_dependents` は消した。`settle_external` は
+     `task_ops::external_deps` に移した（`unit_task_deps` は `tree`・`wait` が読み、`tree`・`decision` の循環から辿られるので、
+     `unit_task_deps` から `decision` を読むと repo health の `deps.cycle` が fail する）。
 9. **採用と replan の止め（すべての origin）**: planner の replan、人の `PUT`、CoS の `PUT`（`put_plan_audited`）、celerisctl の replan、初回の採用の
    どれでも、止めは `tree_plan::plan_hold_writes` の 1 か所で `leaf_too_large` → `limit` → 決定 の順に組み、版の event（`ExecutionPlanned`）の後に
    同じ transaction で積む。

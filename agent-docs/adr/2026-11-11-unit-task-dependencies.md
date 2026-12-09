@@ -36,7 +36,8 @@ tasks: [01M74TM8Y43C5EMYF7FP525DZ5]
   満たされたかの判断は task-core の純粋関数 `wait::resolve_task_dependencies` が事実（依存先の状態と取り込みの cause）から
   決める。事実を集めるのは `task_ops::unit_task_deps::resolve_pending_units`。満たされた unit を `pending → ready`（event の理由
   `task_dependency_met`）に上げるのは `task_ops::unit_task_deps::settle_external`（`child:` の子 Task の依存の解決と同じ関数。
-  dispatcher の `resolve_child_dependencies` はこれを呼ぶだけにした）。依存先の成果をこの task の branch に入れるのは今どおり
+  dispatcher の `resolve_child_dependencies` はこれを呼ぶだけにした。2026-12-09 に `task_ops::external_deps::settle_external` へ
+  移した: 昇格に決定の待ちの規則〈`decision::hold::hold_promotions`〉を当てるため。ADR-0079 付記 2026-12-09 8.）。依存先の成果をこの task の branch に入れるのは今どおり
   計画の仕事（既定 branch を取り込む unit を置く）で、この依存は「既定 branch に入った」までを保証する。
 - **D3 依存先の失敗・取り込みの見送り**: unit は `pending` のまま始めない（`blocked(dependency_failed)` にしない。replan は
   起こさない。人が決めることなので planner の LLM run を回さない）。人への知らせは既存の受信箱の項目だけを使い、

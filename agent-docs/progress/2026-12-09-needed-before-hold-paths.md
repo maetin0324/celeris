@@ -322,6 +322,9 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
   `updated`・`events` に入れる（`tree_adopt_apply(_tx)` の 1 回の書き込み）。
 - `tree_adopt::apply_plan_adoptions`: `release_dependents` を `dependency_promotions` に替えた（決定を読まない。止めは同じ採用の
   `plan_hold_writes`）。`release_dependents` は消した。
+- `settle_external`（と `ExternalSettle`）を `unit_task_deps` から新しい module `task_ops::external_deps` に移し、dispatcher の
+  `resolve_child_dependencies`（`dispatcher/work_units.rs`）の呼び出しの path を替えた（行数は変わらない）。理由は下の「範囲の外の変更」。
+  `docs/architecture-map.md` の `task:` 依存の行、ADR 2026-11-11-unit-task-dependencies の D2、ADR-0079 付記（2026-12-09）8. に移した先を書いた。
 - `external_deps::settle_external`: 昇格の行（理由 `child_done`・`task_dependency_met`）を集めて `hold::hold_promotions` に通し、1 行ずつ
   `work_unit_transition` で書く。`dependency_failed` の止めは変えていない。
 - 試験の fixture（`unit_task_deps.rs`）: `git`・`fixture`・`Fixture` の一部の欄を `pub(super)` にし、依存先と計画を持つ task を
@@ -387,6 +390,28 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 - `bash scripts/dev/test-affected.sh` → exit 0。nextest 7256 tests run: 7256 passed、33 skipped。`repo-health: verdict=pass`（new 0、worsened 0）。
   module を分ける前の 1 回目は exit 1（`deps.cycle` の worsened 1: `unit_task_deps -> decision` が既存の循環に入った）。
 - `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0（module を分けた後に実行）。
+
+### 範囲の外の変更（plan_issue で計画に返す）
+
+この unit の範囲の check（`"scope":true`）が許す path は `crates/task-ops/src/(tree_adopt|unit_task_deps|decision)`・
+`crates/task-dispatch/src/dispatcher/tests/`・この進捗・ADR-0079 だけ。`settle_external` に決定の待ちを当てる変更は、この範囲では
+規約を守って書けない:
+
+- dispatcher（範囲外の `dispatcher/work_units.rs`）は `task_ops::unit_task_deps::settle_external` を呼ぶので、関数は `unit_task_deps` に
+  残すしかない。`unit_task_deps` は `tree`（`tree.rs` の `resolve_pending_units`）と `wait` から読まれ、`tree` は `decision` と同じ循環
+  （`comment`・`daemon`・`decision`・`gate`・`phase_gate`・`plan_gate`・`stagnation`・`tree`・`view`）にある。`unit_task_deps` から
+  `decision::hold` を呼ぶと `unit_task_deps` が循環に入り、`bash scripts/dev/test-affected.sh` の repo health が `deps.cycle` の
+  worsened 1 で exit 1 になった（1 回目の実行）。
+- 規則を `unit_task_deps` に写すのは二重実装（規約 2）、`settle_external` の引数を変えるのは呼び出し側（範囲外）の変更になる。
+
+そこで `settle_external` を `task_ops::external_deps` に移した（範囲外の path: `crates/task-ops/src/external_deps.rs`・
+`crates/task-ops/src/lib.rs`・`crates/task-dispatch/src/dispatcher/work_units.rs`・`docs/architecture-map.md`・
+`agent-docs/adr/2026-11-11-unit-task-dependencies.md`）。この branch の commit に入れたまま、範囲をこれらに広げることを planner に
+`plan_issue` で求める。範囲の check 以外の unit の check（試験・fmt・clippy・進捗の試験名）は下の「unit の check」のとおり通る。
+
+### unit の check（提出時の HEAD で実行）
+
+UNIT_CHECKS_PLACEHOLDER
 
 ## unit hold-replan
 

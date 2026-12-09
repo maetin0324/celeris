@@ -3354,3 +3354,6 @@ mod reviewer_side_run;
 /// （`src/dispatcher/tests/stagnation.rs`）。
 mod stagnation;
 mod variant_pin;
+/// 回収・credential の再開の後の continuation の run に、checkpoint を持つ前の run の checkpoint が渡る
+/// （`src/dispatcher/tests/wu_continuation_checkpoint.rs`）。
+mod wu_continuation_checkpoint;

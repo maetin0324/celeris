@@ -15,8 +15,10 @@ updated: 2026-12-09
 - real-eval を `ready` にしたのは dispatch gate の `promote_newly_ready`（seq 1130）。条件は依存と段の障壁だけで、決定を見ない。
 - 見立て (A) は不採用（一部だけ正しい）、(B) は中身を訂正して採用。
 - 待ちの規則と代償は ADR-0079 の付記（2026-12-08）に書いた。unit trace はコードを変えていない。
-- unit hold-fix で直した（下の「## 修正（unit hold-fix）」）。規則は新しい module `task_ops::decision_hold` の 1 か所に置き、replan の採用
-  （planner・人の PUT・CoS の PUT のすべて）と `pending` → `ready` の昇格と子 task の作成で当てる。
+- unit hold-fix で直した（下の「## 修正（unit hold-fix）」）。規則は新しい module `task_ops::decision::hold`（`decision` の子 module）の
+  1 か所に置き、計画の採用と `pending` → `ready` の昇格と子 task の作成で当てる。planner の replan と初回の採用は採用と同じ書き込みで止め、
+  人・CoS の PUT の replan の後は dispatch の前の止め直し（`hold::ready_holds`）で止める（ADR-0079 付記 2026-12-08 の 8.）。
+- unit dl-cancel-race で、release gate で落ちた task-worker の download 取り消しの試験の競合を直した（下の「## リリース検証の差し戻し」）。
 
 ## 原因の経路
 

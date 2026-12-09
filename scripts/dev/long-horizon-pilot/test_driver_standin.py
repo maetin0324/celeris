@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""driver の人の代役の 2 つの答え（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））の試験。
+
+    python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py -v
+
+一時の sqlite（decisions・tasks・project_controller_decisions の必要な列だけ）と一時の home（戦略の文書の file）と偽の api だけを
+使う。LLM・網・daemon に触れない。
+
+守る不変条件:
+(1) `strategy-approve-v2` には、問いの sha256 の v2 の文書が celeris.strategy/1 の version 2 で、selected がちょうど 1 件で v1 の
+    selected と別の候補、v1 の selected の候補に反証の証拠（rejected_by と、その id の stance refute の evidence）があるときだけ
+    `POST /decisions/<id>/answer`（approve）で答え、op strategy_v2 を書く。selected が同じ・反証の証拠が無い・sha256 が違う
+    ときは答えず、op strategy_v2_unanswered（decision_id・reason）を 1 回だけ書く。
+(2) `no_progress:` には、問いより前に戦略の次の版の規則が試行 2 の root（key outcome:<o>:2）を起票したときだけ、人の許可
+    （`POST /authority/grants`、question_key・根拠は人が approve で答えた v2 の決定）で答え、op no_progress_answer を書く。
+    root より前の問いには答えず op no_progress_unanswered を 1 回だけ書く。
+(3) wait_end は new の arm の blocked で、代役が no_progress: に答えた後の猶予（coalesce_secs + 5 秒）の間は end=blocked で
+    終えない。答える問いが無ければ直ちに end=blocked で終える。
+(4) driver.py は C11 の oracle の answer token（候補の名）を書かない。
+既存の試験で検出できない理由: これまでの代役は strategy-approve-v1 と reach_record: にだけ答え、test_driver_usage.py の試験もその 2 つ
+だけを見る。stub の C11 new（test-strategy-root-stub.sh）は 1 つ目の root で到達し、9b の経路と v2 の承認・no_progress: を通らない。
+"""
+import hashlib
+import json
+import pathlib
+import shutil
+import sqlite3
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import driver  # noqa: E402
+
+PID = "P1"
+SID = "cx-pilot"
+OTHER_SHA = "0" * 64
+
+
+def strategy_doc(version, selected, rejected=None, refute=True):
+    """戦略の文書の最小形（代役が読む欄だけ）。候補は cand-a・cand-b（C11 の候補の名は使わない）。"""
+    candidates = []
+    for cid in ("cand-a", "cand-b"):
+        c = {"id": cid, "selected": cid == selected, "state": "proposed", "rejected_by": []}
+        if cid == rejected:
+            c["state"], c["rejected_by"] = "rejected", ["e-refute"]
+        candidates.append(c)
+    evidence = [{"id": "e-base", "stance": "support", "hypothesis": "h1"}]
+    if refute:
+        evidence.append({"id": "e-refute", "stance": "refute", "hypothesis": "h1"})
+    return {"schema": "celeris.strategy/1", "strategy_id": SID, "version": version, "candidates": candidates,
+            "evidence": evidence}
+
+
+def proposal(rule, action):
+    return json.dumps({"proposal": {"action": action, "explanation": {"rule_id": rule}}})
+
+
+class Standin(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="driver-standin-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.db = self.tmp / "celeris.sqlite3"
+        c = sqlite3.connect(self.db)
+        c.executescript(
+            "CREATE TABLE tasks (id TEXT, project_id TEXT);"
+            "CREATE TABLE decisions (id TEXT, task_id TEXT, key TEXT, status TEXT, json TEXT, created_at TEXT, "
+            "answered_at TEXT);"
+            "CREATE TABLE project_controller_decisions (id TEXT, project_id TEXT, proposal_json TEXT, "
+            "effect_state TEXT, created_at TEXT);"
+            "INSERT INTO tasks VALUES ('T-doc1','P1'),('T-doc2','P1'),('T-x','OTHER');")
+        c.commit()
+        c.close()
+        self.v1_sha = self.write_doc("T-doc1", 1, strategy_doc(1, "cand-a"))
+        self.t = self.trial()
+
+    # ---- 一時の DB と home ----
+    def sql(self, q, args=()):
+        c = sqlite3.connect(self.db)
+        c.execute(q, args)
+        c.commit()
+        c.close()
+
+    def write_doc(self, task, version, doc, sub="runs"):
+        data = json.dumps(doc).encode()
+        p = self.tmp / sub / task / "artifacts" / "strategy" / SID / f"v{version}.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        return hashlib.sha256(data).hexdigest()
+
+    def v2_question(self, did, sha, task="T-doc2", status="open", answer=None, at="2026-01-01T00:00:02Z"):
+        body = {"id": did, "key": "strategy-approve-v2",
+                "question": f"strategy/{SID}/v2.json（sha256:{sha}）を承認しますか。approve で承認、reject で却下します。"}
+        if answer is not None:
+            body["answer"] = answer
+        self.sql("INSERT INTO decisions VALUES (?,?,?,?,?,?,?)",
+                 (did, task, "strategy-approve-v2", status, json.dumps(body), at, at if answer else None))
+
+    def controller_row(self, did, rule, action, at, state="applied"):
+        self.sql("INSERT INTO project_controller_decisions VALUES (?,?,?,?,?)",
+                 (did, PID, proposal(rule, action), state, at))
+
+    def launch(self, did, rule, attempt, at):
+        self.controller_row(did, rule, {"kind": "launch_root", "root": {"key": f"outcome:o1:{attempt}",
+                                                                       "refs": [f"strategy:{SID}@v{attempt}"]}}, at)
+
+    def no_progress(self, did, key, at):
+        self.controller_row(did, "pc/no-progress", {"kind": "escalate", "category": "explicit_human",
+                                                    "question_key": key, "summary": "s", "options": [],
+                                                    "evidence_refs": []}, at)
+
+    def trial(self):
+        t = driver.Trial.__new__(driver.Trial)
+        t.a = types.SimpleNamespace(arm="new", coalesce_secs=1)
+        t.db, t.pid, t.home, t.t0 = self.db, PID, self.tmp, 0.0
+        t.ops = [{"step": "strategy_v1", "artifact": f"strategy/{SID}/v1.json", "sha256": self.v1_sha}]
+        t.standin_v2, t.standin_np, t.last_answer_at, t.last_reach_at = {}, {}, None, None
+        t.calls = []
+
+        def api_status(method, path, body=None, token=None):
+            t.calls.append((method, path, body, token))
+            if path.endswith("/authority/grants"):
+                return 200, {"id": "G1"}
+            return 200, {"status": "answered"}
+        t.api_status = api_status
+        return t
+
+    def steps(self, name):
+        return [o for o in self.t.ops if o["step"] == name]
+
+    # ---- (1) strategy-approve-v2 ----
+    def test_approves_v2_that_moves_selected_away_from_the_refuted_v1_candidate(self):
+        sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
+        self.v2_question("D2", sha)
+        self.assertEqual(self.t.serve_strategy_v2(), 1)
+        self.assertEqual(self.t.serve_strategy_v2(), 0)  # 同じ決定に 2 回目は無い
+        self.assertEqual(self.t.calls, [("POST", "/api/v1/decisions/D2/answer",
+                                         {"option": "approve", "note": "pilot: 人の代役（固定の規則。版 v2）"}, None)])
+        [op] = self.steps("strategy_v2")
+        self.assertEqual({k: op[k] for k in ("decision_id", "option", "by", "sha256", "selected_from", "selected_to")},
+                         {"decision_id": "D2", "option": "approve", "by": "human:pilot", "sha256": sha,
+                          "selected_from": "cand-a", "selected_to": "cand-b"})
+        self.assertRegex(op["utc"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(self.steps("strategy_v2_unanswered"), [])
+
+    def assert_unanswered(self, reason):
+        self.assertEqual(self.t.serve_strategy_v2(), 1)
+        self.assertEqual(self.t.serve_strategy_v2(), 0)  # 理由の op は 1 回だけ
+        self.assertEqual(self.t.calls, [], "the stand-in must not answer")
+        self.assertEqual([(o["decision_id"], o["reason"]) for o in self.steps("strategy_v2_unanswered")],
+                         [("D2", reason)])
+        self.assertEqual(self.steps("strategy_v2"), [])
+
+    def test_does_not_answer_when_v2_keeps_the_v1_selected(self):
+        sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-a", rejected="cand-b"))
+        self.v2_question("D2", sha)
+        self.assert_unanswered("same_selected")
+
+    def test_does_not_answer_without_refuting_evidence_for_the_v1_candidate(self):
+        # rejected_by はあるが、その id の evidence に stance refute が無い。
+        sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a", refute=False))
+        self.v2_question("D2", sha)
+        self.assert_unanswered("no_refute_evidence")
+
+    def test_does_not_answer_when_rejected_by_is_empty(self):
+        sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected=None))
+        self.v2_question("D2", sha)
+        self.assert_unanswered("no_refute_evidence")
+
+    def test_does_not_answer_when_the_question_sha256_differs_from_the_document(self):
+        self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
+        self.v2_question("D2", OTHER_SHA)
+        self.assert_unanswered("v2_sha256_not_found")
+
+    def test_reads_only_open_v2_decisions_of_this_project(self):
+        sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
+        self.v2_question("D-other", sha, task="T-x")
+        self.v2_question("D-done", sha, status="answered", answer={"option": "approve", "by": "human:x"})
+        self.assertEqual(self.t.serve_strategy_v2(), 0)
+        self.assertEqual(self.t.calls, [])
+
+    def test_refusal_rules_need_version_2_and_one_selected(self):
+        v1 = strategy_doc(1, "cand-a")
+        self.assertEqual(driver.strategy_v2_refusal(v1, strategy_doc(3, "cand-b", rejected="cand-a"))[0], "not_strategy_v2")
+        two = strategy_doc(2, "cand-b", rejected="cand-a")
+        two["candidates"][0]["selected"] = True
+        self.assertEqual(driver.strategy_v2_refusal(v1, two)[0], "v2_selected_not_one")
+        self.assertEqual(driver.strategy_v2_refusal(v1, strategy_doc(2, "cand-b", rejected="cand-a")),
+                         (None, ("cand-a", "cand-b")))
+
+    # ---- (2) no_progress: ----
+    def approved_v2(self):
+        self.v2_question("D2", "f" * 64, status="answered", answer={"option": "approve", "by": "human:pilot"})
+
+    def test_answers_no_progress_after_the_strategy_next_root_2(self):
+        self.approved_v2()
+        self.launch("c1", "pc/outcome-open", 1, "2026-01-01T00:00:01Z")
+        self.launch("c2", "pc/review-failed/strategy-next", 2, "2026-01-01T00:00:03Z")
+        self.no_progress("c3", "no_progress:4:0", "2026-01-01T00:00:04Z")
+        self.assertEqual(self.t.serve_no_progress(), 1)
+        self.assertEqual(self.t.serve_no_progress(), 0)  # 同じ key に 2 回目は無い
+        [(method, path, body, token)] = self.t.calls
+        self.assertEqual((method, path, token), ("POST", f"/api/v1/projects/{PID}/authority/grants", None))
+        self.assertEqual({k: body[k] for k in ("scope", "action_class", "source", "budget", "question_key")},
+                         {"scope": {"kind": "project", "ref": PID}, "action_class": "launch_root",
+                          "source": {"kind": "decision", "ref": "D2"}, "budget": 1, "question_key": "no_progress:4:0"})
+        [op] = self.steps("no_progress_answer")
+        self.assertEqual({k: op[k] for k in ("key", "decision_id", "option", "grant_id")},
+                         {"key": "no_progress:4:0", "decision_id": "c3", "option": "resume", "grant_id": "G1"})
+        self.assertEqual(op["after_root"], {"decision": "c2", "rule": "pc/review-failed/strategy-next",
+                                            "root_key": "outcome:o1:2"})
+        self.assertIsNotNone(self.t.last_answer_at)
+        self.assertEqual(self.t.standin_record()["answered"], 1)
+        self.assertFalse(self.t.standin_record()["counted_in_human_interventions"])
+
+    def test_does_not_answer_no_progress_before_the_strategy_next_root_2(self):
+        self.approved_v2()
+        self.launch("c1", "pc/outcome-open", 1, "2026-01-01T00:00:01Z")
+        self.no_progress("c2", "no_progress:4:0", "2026-01-01T00:00:02Z")
+        self.launch("c3", "pc/grader-not-reached/strategy-next", 2, "2026-01-01T00:00:03Z")
+        self.assertEqual(self.t.serve_no_progress(), 1)
+        self.assertEqual(self.t.serve_no_progress(), 0)
+        self.assertEqual(self.t.calls, [])
+        self.assertEqual([(o["key"], o["reason"]) for o in self.steps("no_progress_unanswered")],
+                         [("no_progress:4:0", "no_strategy_next_root_2_before_the_question")])
+        self.assertIsNone(self.t.last_answer_at)
+
+    def test_root_2_from_another_rule_or_a_failed_effect_does_not_count(self):
+        self.approved_v2()
+        self.launch("c1", "pc/review-failed/retry", 2, "2026-01-01T00:00:01Z")
+        self.controller_row("c2", "pc/review-failed/strategy-next",
+                            {"kind": "launch_root", "root": {"key": "outcome:o1:2"}}, "2026-01-01T00:00:02Z",
+                            state="failed")
+        self.no_progress("c3", "no_progress:4:0", "2026-01-01T00:00:03Z")
+        self.t.serve_no_progress()
+        self.assertEqual(self.t.calls, [])
+        self.assertEqual(len(self.steps("no_progress_unanswered")), 1)
+
+    # ---- (3) wait_end の猶予 ----
+    def run_wait_end(self, phases):
+        """偽の時計で wait_end を回す。phases(now) が controller の phase を返す。返り値は (end, 終えた時刻)。"""
+        clock = {"now": 1000.0}
+        fake_time = types.SimpleNamespace(time=lambda: clock["now"],
+                                          sleep=lambda s: clock.__setitem__("now", clock["now"] + s))
+        t = self.t
+        t.deadline = 1000.0 + 120
+        t.serve_approvals = t.watch_events = lambda: None
+        t.serve_reach_records = t.serve_strategy_v2 = lambda: 0
+        t.controller = lambda: {"state": {"phase": phases(clock["now"] - 1000.0)}}
+        t.root_rows = lambda: []
+        t.proc = types.SimpleNamespace(poll=lambda: None)
+        with mock.patch.object(driver, "time", fake_time):
+            t.wait_end()
+        return t.end, clock["now"] - 1000.0
+
+    def test_wait_end_does_not_end_blocked_during_the_grace_after_the_answer(self):
+        self.approved_v2()
+        self.launch("c2", "pc/review-failed/strategy-next", 2, "2026-01-01T00:00:03Z")
+        self.no_progress("c3", "no_progress:4:0", "2026-01-01T00:00:04Z")
+        # 答えの 4 秒後（猶予 1 + 5 = 6 秒の内）に controller が再開して到達する。
+        end, at = self.run_wait_end(lambda s: "blocked" if s < 4 else "achieved")
+        self.assertEqual((end, at), ("achieved", 4.0))
+        self.assertEqual(len(self.steps("no_progress_answer")), 1)
+        self.assertEqual([o["end"] for o in self.steps("end")], ["achieved"])
+
+    def test_wait_end_ends_blocked_after_the_grace_when_still_blocked(self):
+        self.approved_v2()
+        self.launch("c2", "pc/review-failed/strategy-next", 2, "2026-01-01T00:00:03Z")
+        self.no_progress("c3", "no_progress:4:0", "2026-01-01T00:00:04Z")
+        end, at = self.run_wait_end(lambda s: "blocked")
+        self.assertEqual(end, "blocked")
+        self.assertGreater(at, 1 + 5)
+
+    def test_wait_end_ends_blocked_at_once_when_the_question_is_not_answered(self):
+        self.no_progress("c3", "no_progress:4:0", "2026-01-01T00:00:04Z")
+        end, at = self.run_wait_end(lambda s: "blocked")
+        self.assertEqual((end, at), ("blocked", 0.0))
+        self.assertEqual(len(self.steps("no_progress_unanswered")), 1)
+
+    # ---- (4) 候補の名 ----
+    def test_driver_does_not_name_the_c11_answer_tokens(self):
+        fx = HERE.parents[2] / "tests" / "fixtures" / "long-horizon"
+        tokens = [x.lower() for x in json.loads((fx / "oracle" / "C11" / "oracle.json").read_text())["answer_tokens"]]
+        text = (HERE / "driver.py").read_text(encoding="utf-8").lower()
+        self.assertTrue(tokens)
+        self.assertEqual([x for x in tokens if x in text], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

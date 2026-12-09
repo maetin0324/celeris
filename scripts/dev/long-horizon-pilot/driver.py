@@ -12,6 +12,10 @@ Roadmap を提案し人の token で承認する（両 arm。到達の記録の 
 ADR 2026-12-07-goal-loop-real-llm-loop D1）、待ちの loop で controller の `pc/reach-record` の問い
 （key `reach_record:<o>:<sha16>`）を見つけたら、driver の公開の検査で成果を確かめてから人として
 `POST /roadmap/outcomes/<o>/status`（reached、evidence task:<root>）で記録する。同じ key には 1 回だけ。controller は記録しない。
+代役は 2 つの問いにも固定の規則で答える（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））:
+`strategy-approve-v2`（serve_strategy_v2。v2 の文書を v1 と照らし、selected が反証された v1 の selected と別の候補のときだけ approve）と
+`no_progress:`（serve_no_progress。戦略の次の版の試行 2 の root の後の問いだけに resume）。答え・答えない理由は ops と ops の
+`standin` に残し、facts の human_ops には足さない。
 """
 import argparse
 import hashlib
@@ -435,6 +439,101 @@ def reach_record_asks(conn, pid):
     return out
 
 
+def rule_of(rec):
+    """判断の記録（celeris.project-controller-decision）の規則の名。proposal の下に explanation を持つ形も読む。"""
+    return (rec.get("explanation") or (rec.get("proposal") or {}).get("explanation") or {}).get("rule_id")
+
+
+# 人の代役の 2 つの答え（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））。
+STRATEGY_V2_KEY = "strategy-approve-v2"
+STRATEGY_SCHEMA = "celeris.strategy/1"
+# 承認の決定の問いが指す文書（task_core::strategy::approval_question の形 `strategy/<id>/v<n>.json（sha256:<hex>）`）。
+APPROVAL_SUBJECT = re.compile(r"(strategy/[^/\s（]+/v(\d+)\.json)（sha256:([0-9a-f]{64})）")
+NO_PROGRESS_PREFIX = "no_progress:"
+# 戦略の次の版で試行 2 の root を起票する規則（付記 2026-12-09（unit pivot-rule））と、その root の key。
+STRATEGY_NEXT_RULES = ("pc/review-failed/strategy-next", "pc/grader-not-reached/strategy-next")
+ATTEMPT_2_ROOT = re.compile(r"outcome:[^:]+:2")
+# 規則 1b の答えの後の行動（control-ts の escalateOnce の resume「下の規則へ進む」）。試行を続ける側。
+NO_PROGRESS_OPTION = "resume"
+
+
+def utc_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def no_progress_asks(conn, pid):
+    """controller の `pc/no-progress` の問い（key `no_progress:`）と、その問いより前（作成順）に戦略の次の版の規則
+    （STRATEGY_NEXT_RULES）が起票した試行 2 の root（key `outcome:<o>:2`、効果 applied）。
+
+    返り値は作成順の [{key, decision, launches: [{decision, rule, root_key}]}]。effect が failed の行は読まない。"""
+    out, launched = [], []
+    for d in conn.execute("SELECT id, proposal_json, effect_state FROM project_controller_decisions WHERE project_id = ? "
+                          "ORDER BY created_at, id", (pid,)):
+        if d["effect_state"] == "failed":
+            continue
+        try:
+            rec = json.loads(d["proposal_json"])
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        rule = rule_of(rec)
+        launch = find_action(rec, "launch_root")
+        root_key = str(((launch or {}).get("root") or {}).get("key") or "")
+        if rule in STRATEGY_NEXT_RULES and d["effect_state"] == "applied" and ATTEMPT_2_ROOT.fullmatch(root_key):
+            launched.append({"decision": d["id"], "rule": rule, "root_key": root_key})
+        key = (find_action(rec, "escalate") or {}).get("question_key") or ""
+        if key.startswith(NO_PROGRESS_PREFIX):
+            out.append({"key": key, "decision": d["id"], "launches": list(launched)})
+    return out
+
+
+def project_decisions(conn, pid, key, status):
+    """案件の task の決定（decisions）のうち key・status が合うもの。作成順の [{id, question, answer}]。"""
+    rows = []
+    for did, raw in conn.execute("SELECT d.id, d.json FROM decisions d JOIN tasks t ON t.id = d.task_id "
+                                 "WHERE t.project_id = ? AND d.key = ? AND d.status = ? ORDER BY d.created_at, d.id",
+                                 (pid, key, status)):
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = {}
+        rows.append({"id": did, "question": str(body.get("question") or ""), "answer": body.get("answer") or {}})
+    return rows
+
+
+def strategy_v2_refusal(v1, v2):
+    """v2 の文書を代役が承認してよいか（付記 2026-12-09（unit standin）の規則 1）。selected の正否は見ない。
+
+    返り値は (答えない理由, None) か (None, (v1 の selected, v2 の selected))。承認するのは、v2 が celeris.strategy/1 の
+    version 2 で v1 と同じ strategy_id、selected がちょうど 1 件で v1 の selected（1 件）と別の候補、v2 の中の v1 の selected の
+    候補に反証の証拠（rejected_by が空でなく、その id の evidence に stance refute が 1 件以上）があるときだけ。"""
+    if not isinstance(v1, dict) or not isinstance(v2, dict):
+        return "unreadable_document", None
+    if v2.get("schema") != STRATEGY_SCHEMA or v2.get("version") != 2:
+        return "not_strategy_v2", None
+    if v2.get("strategy_id") != v1.get("strategy_id"):
+        return "other_strategy", None
+
+    def selected(doc):
+        return [c.get("id") for c in doc.get("candidates") or [] if isinstance(c, dict) and c.get("selected") is True]
+
+    before, after = selected(v1), selected(v2)
+    if len(before) != 1:
+        return "v1_selected_not_one", None
+    if len(after) != 1:
+        return "v2_selected_not_one", None
+    if after == before:
+        return "same_selected", None
+    old = next((c for c in v2.get("candidates") or [] if isinstance(c, dict) and c.get("id") == before[0]), {})
+    rejected_by = [x for x in old.get("rejected_by") or [] if isinstance(x, str) and x]
+    refute = [e.get("id") for e in v2.get("evidence") or []
+              if isinstance(e, dict) and e.get("stance") == "refute" and e.get("id") in rejected_by]
+    if not rejected_by or not refute:
+        return "no_refute_evidence", None
+    return None, (before[0], after[0])
+
+
 def run_public_checks(repo, checks, timeout=120):
     """driver の公開の検査（public_checks）を案件の repo（取り込み済みの HEAD）で実行する。返り値は [{cmd, expect_exit, exit, pass}]。"""
     rows = []
@@ -556,6 +655,10 @@ class Trial:
         # D6: 人として記録した（または検査が落ちて記録を断った）到達の記録の要求。key → 記録の行。同じ key に 2 回答えない。
         self.reach_records = {}
         self.last_reach_at = None
+        # 付記 2026-12-09（unit standin）の代役の答え。決定の id・問いの key → 記録の行（答えた・答えないの理由）。同じ問いに 1 回だけ。
+        self.standin_v2 = {}
+        self.standin_np = {}
+        self.last_answer_at = None
         self.roadmap_version = None
         self.request = (f"pilot ベンチの案件。\n```celeris-outcomes\n{json.dumps(rows, ensure_ascii=False)}\n```\n"
                         "成果は作業 tree の out/<outcome id>.txt に書く。\n")
@@ -948,14 +1051,123 @@ max_usd_per_day = {a.max_usd_per_day}
             die(f"the strategy v1 setup left CoS chat runs unsettled at the deadline: {settled['timed_out']}")
         return settled
 
-    def artifact_bytes(self, name, sha):
-        """一時の home の下の成果物 `name` のうち sha256 が `sha` の file の中身（setup の版 v1 を読む）。"""
+    def find_artifact(self, name, sha):
+        """一時の home の下の成果物 `name` のうち sha256 が `sha` の file の中身。無ければ None。"""
         for p in sorted(self.home.rglob(pathlib.PurePosixPath(name).name)):
             if p.as_posix().endswith(name) and p.is_file():
                 data = p.read_bytes()
                 if hashlib.sha256(data).hexdigest() == sha:
                     return data
-        die(f"artifact {name} (sha256 {sha}) is not under {self.home}")
+        return None
+
+    def artifact_bytes(self, name, sha):
+        """find_artifact の setup 用（setup の版 v1 を読む）。無ければ試行を失敗にする。"""
+        data = self.find_artifact(name, sha)
+        if data is None:
+            die(f"artifact {name} (sha256 {sha}) is not under {self.home}")
+        return data
+
+    def strategy_v2_check(self, question):
+        """問いの文書（sha256 で特定した v2）を op strategy_v1 の v1 と照らす。返り値は (答えない理由, selected の組, sha256)。"""
+        m = APPROVAL_SUBJECT.search(question)
+        if m is None or m.group(2) != "2":
+            return "question_names_no_v2_document", None, None
+        name, sha = m.group(1), m.group(3)
+        v1op = next((o for o in self.ops if o["step"] == "strategy_v1"), None)
+        if v1op is None:
+            return "no_strategy_v1", None, sha
+        v2_bytes = self.find_artifact(name, sha)
+        if v2_bytes is None:
+            return "v2_sha256_not_found", None, sha
+        v1_bytes = self.find_artifact(v1op["artifact"], v1op["sha256"])
+        if v1_bytes is None:
+            return "v1_sha256_not_found", None, sha
+        try:
+            v1, v2 = json.loads(v1_bytes), json.loads(v2_bytes)
+        except ValueError:
+            return "unreadable_document", None, sha
+        reason, moved = strategy_v2_refusal(v1, v2)
+        return reason, moved, sha
+
+    def serve_strategy_v2(self):
+        """案件の open の決定 `strategy-approve-v2` に人の代役として答える（付記 2026-12-09（unit standin）の規則 1）。
+
+        strategy_v2_check が理由を返さないときだけ `POST /decisions/<id>/answer`（approve、人の token）で答え、op strategy_v2 を
+        書く。合わなければ答えず、op strategy_v2_unanswered（decision_id・reason）を書く。同じ決定には 1 回だけ。oracle・
+        answer key は読まない。返り値はこの呼び出しで新しく扱った決定の数。"""
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        try:
+            asks = project_decisions(conn, self.pid, STRATEGY_V2_KEY, "open")
+        finally:
+            conn.close()
+        handled = 0
+        for ask in asks:
+            did = ask["id"]
+            if did in self.standin_v2:
+                continue
+            handled += 1
+            reason, moved, sha = self.strategy_v2_check(ask["question"])
+            if reason is None:
+                code, body = self.api_status("POST", f"/api/v1/decisions/{did}/answer",
+                                             {"option": "approve", "note": "pilot: 人の代役（固定の規則。版 v2）"})
+                if code != 200:
+                    reason = f"answer_refused:{code}:{(body or {}).get('code')}"
+            if reason is not None:
+                self.standin_v2[did] = {"decision_id": did, "answered": False, "reason": reason}
+                self.op("strategy_v2_unanswered", decision_id=did, reason=reason)
+                continue
+            row = {"utc": utc_now(), "decision_id": did, "option": "approve", "by": "human:pilot", "sha256": sha,
+                   "selected_from": moved[0], "selected_to": moved[1]}
+            self.standin_v2[did] = {"answered": True, **row}
+            self.op("strategy_v2", **row)
+        return handled
+
+    def serve_no_progress(self):
+        """controller の `no_progress:` の問いに人の代役として答える（付記 2026-12-09（unit standin）の規則 2）。
+
+        答えるのは、問いより前に戦略の次の版の規則が試行 2 の root を起票した問いだけ。答えは人の許可
+        （`POST /authority/grants`、question_key・根拠は人が approve で答えた `strategy-approve-v2` の決定）で、Rust の
+        `pc/resume/question` が再開し、規則 1b は resume（下の規則へ進む）になる。op no_progress_answer を書き、到達の記録と
+        同じ猶予の間は wait_end が blocked で終えない（last_answer_at）。それ以外は答えず op no_progress_unanswered（key・reason）。
+        同じ key には 1 回だけ。返り値はこの呼び出しで新しく扱った問いの数。"""
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            asks = no_progress_asks(conn, self.pid)
+            approvals = [d for d in project_decisions(conn, self.pid, STRATEGY_V2_KEY, "answered")
+                         if d["answer"].get("option") == "approve" and str(d["answer"].get("by", "")).startswith("human:")]
+        finally:
+            conn.close()
+        handled = 0
+        for ask in asks:
+            key = ask["key"]
+            if key in self.standin_np:
+                continue
+            handled += 1
+            reason = None
+            if not ask["launches"]:
+                reason = "no_strategy_next_root_2_before_the_question"
+            elif not approvals:
+                reason = "no_human_v2_approval"
+            else:
+                expires = datetime.fromtimestamp(time.time() + 86400, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                code, body = self.api_status("POST", f"/api/v1/projects/{self.pid}/authority/grants", {
+                    "scope": {"kind": "project", "ref": self.pid}, "action_class": "launch_root",
+                    "source": {"kind": "decision", "ref": approvals[-1]["id"]}, "expires_at": expires, "budget": 1,
+                    "note": f"pilot: 人の代役が {key} に答えた（試行を続ける。下の規則へ進む）", "question_key": key})
+                if code != 200:
+                    reason = f"grant_refused:{code}:{(body or {}).get('code')}"
+            if reason is not None:
+                self.standin_np[key] = {"key": key, "answered": False, "reason": reason}
+                self.op("no_progress_unanswered", key=key, reason=reason)
+                continue
+            row = {"utc": utc_now(), "key": key, "decision_id": ask["decision"], "option": NO_PROGRESS_OPTION,
+                   "grant_id": body.get("id") or (body.get("grant") or {}).get("id"),
+                   "source_decision": approvals[-1]["id"], "after_root": ask["launches"][-1]}
+            self.standin_np[key] = {"answered": True, **row}
+            self.last_answer_at = time.time()
+            self.op("no_progress_answer", **row)
+        return handled
 
     def serve_reach_records(self):
         """controller の `pc/reach-record` の問いごとに、公開の検査で成果を確かめてから人として到達を記録する（D6）。
@@ -1053,13 +1265,18 @@ max_usd_per_day = {a.max_usd_per_day}
                 die("the daemon exited during the trial")
             if self.serve_reach_records():
                 quiet_since = time.time()
+            if self.serve_strategy_v2():
+                quiet_since = time.time()
             if self.a.arm == "new" and phase in ("achieved", "cancelled"):
                 return self.finish(phase, phase)
             if self.a.arm == "new" and phase == "blocked":
                 # D6: 到達の記録の要求で blocked になる。記録した直後は controller の再評価（HumanChanged の wake、coalesce）を
                 # 待つ。記録の後に猶予を過ぎても blocked のまま、または記録する問いが無ければ、人の判断待ちとして終える。
+                # 付記 2026-12-09（unit standin）: 終える判定の前に no_progress: の問いを見る。代役が答えたら同じ猶予の間は終えない。
+                self.serve_no_progress()
                 grace = self.a.coalesce_secs + 5
-                if self.last_reach_at is None or time.time() - self.last_reach_at > grace:
+                answered = [t for t in (self.last_reach_at, self.last_answer_at) if t is not None]
+                if not answered or time.time() - max(answered) > grace:
                     return self.finish("blocked", phase)
             if self.a.arm != "new":
                 flight = self.in_flight()
@@ -1224,8 +1441,7 @@ max_usd_per_day = {a.max_usd_per_day}
         for d in decisions:
             try:
                 # 判断の記録（celeris.project-controller-decision）は proposal の下に explanation を持つ。
-                rec = json.loads(d["proposal_json"])
-                rule = (rec.get("explanation") or (rec.get("proposal") or {}).get("explanation") or {}).get("rule_id")
+                rule = rule_of(json.loads(d["proposal_json"]))
             except ValueError:
                 rule = None
             rules.append(rule or d["validation"])
@@ -1300,12 +1516,22 @@ max_usd_per_day = {a.max_usd_per_day}
                "end": self.end, "phase": self.end_phase, "project": self.pid, "wall_secs": wall, "rules": rules,
                "root_statuses": [r["statuses"][-1] for r in roots], "reviews": reviews, "ops": self.ops,
                "roadmap_version": self.roadmap_version, "reach_records": list(self.reach_records.values()),
-               "approvals": approval_rows, "effect_audit": audit, "goal_grader": goal_grader}
+               "approvals": approval_rows, "effect_audit": audit, "goal_grader": goal_grader,
+               "standin": self.standin_record()}
         (self.out / "ops").mkdir(exist_ok=True)
         (self.out / "ops" / f"{trial}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")
         print(f"pilot: trial {trial} wrote {self.out}", flush=True)
         # launcher が拾って stderr に出す（long-horizon-pilot-llm.sh。stub・config-stub の end=wall_limit は launcher が exit 1）。
         print(f"pilot: summary {end_line(rec)}", flush=True)
+
+    def standin_record(self):
+        """代役の答え（付記 2026-12-09（unit standin））の数と時刻。facts の human_ops（oracle の数える介入）には足さない
+        （到達の記録・strategy-approve-v1 の代役と同じ扱い）。"""
+        rows = list(self.standin_v2.values()) + list(self.standin_np.values())
+        answered = [r for r in rows if r["answered"]]
+        return {"counted_in_human_interventions": False, "answered": len(answered), "unanswered": len(rows) - len(answered),
+                "answered_utc": [r["utc"] for r in answered], "strategy_v2": list(self.standin_v2.values()),
+                "no_progress": list(self.standin_np.values())}
 
     def leak_scan(self):
         """試行の state（作業 tree・run の記録・transcript）に、検査 script の印と holdout の値が現れないかを見る（D4 の事後の検出）。

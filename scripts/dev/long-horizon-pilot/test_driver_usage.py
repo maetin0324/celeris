@@ -429,6 +429,7 @@ class TrialEnd(unittest.TestCase):
         t = driver.Trial.__new__(driver.Trial)
         t.a = types.SimpleNamespace(arm=arm, coalesce_secs=1, old_quiet_secs=0, max_wall_secs=300)
         t.ops, t.t0, t.last_reach_at, t.end, t.end_phase = [], 0.0, None, None, None
+        t.last_answer_at = None
         t.db, t.pid, t.setup_tasks = fake_trial_db(self), PID, set()  # 走っている run の無い偽の DB（old arm の quiet が読む）
         t.deadline = time_now() + deadline_in
         seq = list(phases)
@@ -436,6 +437,8 @@ class TrialEnd(unittest.TestCase):
         t.root_rows = lambda: [{"status": s} for s in roots]
         t.serve_approvals = t.watch_events = lambda: None
         t.serve_reach_records = lambda: 0
+        # 代役の 2 つの答え（付記 2026-12-09 unit standin）は test_driver_standin.py が見る。ここは終わり方だけを見る。
+        t.serve_strategy_v2 = t.serve_no_progress = lambda: 0
         t.proc = types.SimpleNamespace(poll=lambda: None)
         return t
 
@@ -534,11 +537,14 @@ class QuietInFlight(unittest.TestCase):
         t = driver.Trial.__new__(driver.Trial)
         t.a = types.SimpleNamespace(arm=arm, coalesce_secs=1, old_quiet_secs=old_quiet_secs, max_wall_secs=deadline_in)
         t.ops, t.t0, t.last_reach_at, t.end, t.end_phase = [], self.T0, None, None, None
+        t.last_answer_at = None
         t.db, t.pid, t.setup_tasks = fake_trial_db(self), PID, {"SETUP"}
         t.deadline = self.T0 + deadline_in
         t.controller = lambda: {"state": {"phase": phase}}
         t.serve_approvals = t.watch_events = lambda: None
         t.serve_reach_records = lambda: 0
+        # 代役の 2 つの答え（付記 2026-12-09 unit standin）は test_driver_standin.py が見る。ここは終わり方だけを見る。
+        t.serve_strategy_v2 = t.serve_no_progress = lambda: 0
         t.proc = types.SimpleNamespace(poll=lambda: None)
         self.t = t
         return t

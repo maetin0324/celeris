@@ -178,13 +178,7 @@ async fn comment_then_orphan_takeover_recovers_v1_and_phase_work_units() {
             RunIndexStatus::Cancelled
         );
         let before = f.store.events_for(f.task).unwrap().len();
-        d.close_aborted_run(
-            f.task,
-            &f.run,
-            None,
-            crate::orphan::OWNERLESS_GONE_WHY,
-            None,
-        );
+        d.close_aborted_run(f.task, &f.run, None, crate::orphan::OWNERLESS_GONE_WHY);
         assert_eq!(
             f.store.events_for(f.task).unwrap().len(),
             before,

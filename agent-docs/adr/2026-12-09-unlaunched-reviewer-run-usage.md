@@ -8,7 +8,7 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
 - 関係: real-llm-loop（task 01M985CY47M9DDTT43VJNZPJYG）の WU reviewer-zero-usage。WU standin-e2e の記録
   `agent-docs/progress/2026-12-07-goal-loop-real-llm/standin-e2e.md`（WU の branch にある）の『結論』の計画の問題を解く。
   [ADR 2026-10-03-ownerless-running-runs](2026-10-03-ownerless-running-runs.md) D1（用意だけして起動しなかった reviewer run を review の完了で
-  閉じる）の閉じ方のうち、usage だけを変える。
+  閉じる）の閉じ方のうち、usage だけを変える（その ADR の本文はこの WU の範囲の外なので付記を書かない。D1 の usage の正本はこの ADR）。
 - 変えない契約: [ADR 2026-11-06-budget-usd-caps](2026-11-06-budget-usd-caps.md)（不変条件 `budget-unknown-cost-stops`。usage の無い終わった
   run と単価の無い model は費用不明として止める）、`SqliteStore::project_run_usage_between`（`crates/task-core/src/store/project_guard.rs`）・
   `task_ops::project_budget::usage_on_day`・`task_core::pricing::run_budget_cost` の数え方、`spawn_review`（`review_spawn.rs`）の順序
@@ -47,15 +47,29 @@ D1-2、`not_launched_sql`）があるが、task の run には無い。
   `Some(0)` にすると、単価の引ける model（単価表か `[budget_rates]`）なら `Known(0)` になる。単価の引けない model は、これまでどおり
   `Unknown` のまま（pricing の規則を変えない）。
 
-### D2 `close_aborted_run` は終わりの usage を引数で受ける
+### D2 閉じる本体は終わりの usage を引数で受け、usage を渡すのは D1 の枝だけ
 
-- `close_aborted_run(task_id, run_id, role, why, usage)` の `usage` を `WorkerFinished.usage` にそのまま入れる。
-- 渡すのは D1 の枝だけ。他の呼び出し（drain の打ち切り `abort_all_runs`、停止時の `interrupt_runs_on_shutdown`、lease を失った run と
-  review 中でなくなった task の review の `abort_stale_runs`、持ち主の居ない run の `ownerless_runs`）は `None` を渡し、従来どおり費用不明に
-  数える。これらの run は起動した後に止めたことがあり、使った量が分からない。
+- `WorkerFinished{end: Cancelled}` を書いて WU を回収する本体を、`leases.rs` の自由関数
+  `close_cancelled_run(d, task_id, run_id, role, why, usage)` に移す。`usage` は `WorkerFinished.usage` にそのまま入れる。
+- `Dispatcher::close_aborted_run(task_id, run_id, role, why)` は 4 引数のまま残し、`usage: None` で本体を呼ぶ。起動した後に止めた run
+  （drain の打ち切り `abort_all_runs`、lease を失った worker run の `abort_stale_runs`、持ち主の居ない run と見失った review の
+  `ownerless_runs`）はこの口を通り、従来どおり費用不明に数える。これらの run は起動した後に止めたことがあり、使った量が分からない。
+- reviewer run の「quota の枠の解放 → 閉じる」は、`leases.rs` の自由関数 `close_review_run(d, task_id, entry, why, usage)` 1 つにまとめる。
+  呼び出しは D1 の枝（`Some(費用 0)`）、停止時の `interrupt_runs_on_shutdown`（`None`）、review 中でなくなった task の `abort_stale_runs`
+  （`None`）の 3 か所。これまでこの 3 か所に同じ quota の解放と閉じ方が別々に書かれていた。
 - 値の正本は `WorkerFinished` の event で、`runs` の行の `usage_json` は store が同じ transaction で event から写す
   （`close_run_row_for_event_tx`）。replay の再構成（`rebuild_work_units_and_runs`）も同じ event から写すので、`replay --check` は
   食い違わない。新しい列・状態・分岐の flag は足さない。
+
+`close_aborted_run` に 5 つ目の引数を足して全ての呼び出しを変える形（task の objective が挙げた形）を取らなかった理由:
+
+- WU reviewer-zero-usage の範囲の check は `ownerless_runs.rs` を含まない。`close_aborted_run` の呼び出し 2 件がそこにあり、引数を足すと
+  範囲の外の file を変える。4 引数の口を残すと、費用不明で閉じる呼び出しは変えずに済み、usage を渡す口は reviewer run の 1 つに限られる。
+  守る契約（起動しなかった reviewer run だけが費用 0、他は `None`）は同じである。
+- 2 つの関数を `Dispatcher` の method にせず自由関数にしたのは、repo health の `size.responsibility-growth` が `Dispatcher` の method の数
+  （base 373、閾値 60）の増加を fail にするため。前例は [ADR 2026-11-18-knowledge-lifecycle-tx-boundary](2026-11-18-knowledge-lifecycle-tx-boundary.md)
+  D2（`SqliteStore` を受ける関数）。module `crates/task-dispatch/src/dispatcher` の本体の行と `on_review_finished` の行も、上の重複を
+  まとめたことで base より減る（記録 reviewer-zero-usage.md の証拠）。
 
 ## 不変条件 `budget-unknown-cost-stops` を弱めない理由
 
@@ -70,11 +84,11 @@ LLM を呼んだかもしれない run の費用を 0 と偽らないことで�
 試験（`crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs`）:
 
 1. `review_unlaunched_reviewer_deterministic_failure_is_known_zero_cost`: 決定的な check が落ちた review の後、その日の `usage_on_day` の
-   `usd_unknown_runs` が 0 で、`usd_micros` は worker run の分から増えない。`WorkerFinished` と `runs` の行と replay の再構成の usage が同じ。
+   `usd_unknown_runs` が 0 で `usd_micros` が 0（行は数えに入り `Known(0)`）。`WorkerFinished` と `runs` の行と replay の再構成の usage が同じ。
 2. `review_unlaunched_reviewer_launched_without_usage_stays_unknown`: reviewer を起動して usage が欠けた review は `usd_unknown_runs` 1。
 3. `review_unlaunched_reviewer_lease_loss_stays_unknown`: lease を失って閉じた worker run は `usage: None` で、`usd_unknown_runs` 1。
 4. `review_unlaunched_reviewer_launched_then_interrupted_stays_unknown`: 起動した reviewer run を review 中でなくなった task の
-   `abort_stale_runs` が `close_aborted_run` で閉じたときも `usage: None` で、`usd_unknown_runs` 1（費用 0 は起動しなかった run だけ）。
+   `abort_stale_runs` が `close_review_run` で閉じたときも `usage: None` で、`usd_unknown_runs` 1（費用 0 は起動しなかった run だけ）。
 
 ## 却下した案
 
@@ -86,7 +100,7 @@ LLM を呼んだかもしれない run の費用を 0 と偽らないことで�
   path class）を変える。
 - **`runs` に「起動したか」の列を足し、chat run の `not_launched_sql` と同じく除く。** migration と store の変更が要り、event からの再構成にも
   新しい欄が要る。D1 の usage は既存の欄で同じ事実を表せる。
-- **`close_aborted_run` の全ての呼び出しで費用 0 にする。** lease の喪失・停止で閉じた run は起動した後で、使った量が分からない。費用を 0 と
+- **reviewer run を閉じる全ての呼び出し（`close_review_run` の中）で費用 0 にする。** lease の喪失・停止で閉じた run は起動した後で、使った量が分からない。費用を 0 と
   偽ることになり、不変条件 `budget-unknown-cost-stops` を壊す。
 - **`runs` の行や `WorkerStarted` を消す・書き換える。** events は追記専用で、`runs` の行は event から再構成できる必要がある。
 

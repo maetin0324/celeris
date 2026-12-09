@@ -36,8 +36,6 @@ task の側は既存の仕組みで進む（`Reviewing` で誰も抱えていな
 
 `on_review_finished` は、`ReviewEntry.review_run_id` があるのに `ReviewOutcome.reviewer_run` がその run を返さなかったとき、quota の枠を解放し、`WorkerFinished{role: reviewer, outcome: "interrupted: reviewer run not started (…)", end: cancelled}` を追記する。store が同じ transaction で `runs` 行を `cancelled` にする。判定の適用は変えない。
 
-付記 2026-12-09: この `WorkerFinished` の `usage` は費用 0 の既知の値（token 0・0 USD）にする。起動していない run を案件の予算が費用不明に数えないため（[ADR 2026-12-09-unlaunched-reviewer-run-usage](2026-12-09-unlaunched-reviewer-run-usage.md)）。経路 B・C の閉じ方は `usage` 無しのまま。
-
 ### D2. SIGTERM / SIGINT で止まる instance は手元の review も閉じる（経路 B）
 
 `interrupt_runs_on_shutdown` は worker run に続けて手元の review を止め、reviewer run に `WorkerFinished{…"interrupted: review interrupted (daemon shutdown …)", end: cancelled}` を残す。task は `Reviewing` のまま置く。次の active の `recover_reviews` が review をやり直す（attempts は消費しない）。drain の途中で止められた旧 instance もこの経路を通る。

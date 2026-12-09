@@ -311,7 +311,8 @@ async fn review_unlaunched_reviewer_launched_without_usage_stays_unknown() {
 /// 費用 0 にならず、usage 無しのまま `usd_unknown_runs` 1。
 ///
 /// 既存の試験で検出できない理由: `cex_lease_restart.rs` の lease の試験は `WorkerFinished` の数と `end` だけを見て、usage と
-/// 案件の予算を見ない。`close_aborted_run` に usage の引数を足した後、lease の経路が費用不明のままかを確かめる試験は無い。
+/// 案件の予算を見ない。閉じる本体（`leases::close_cancelled_run`）に usage の引数を足した後、lease の経路が費用不明のままかを
+/// 確かめる試験は無い。
 #[tokio::test]
 async fn review_unlaunched_reviewer_lease_loss_stays_unknown() {
     let dir = tempfile::tempdir().unwrap();
@@ -355,11 +356,11 @@ async fn review_unlaunched_reviewer_lease_loss_stays_unknown() {
 }
 
 /// 不変条件（ADR 2026-12-09-unlaunched-reviewer-run-usage D2）: 起動した reviewer run を、task が review 中でなくなった（人の
-/// コメントの割り込み）ので `abort_stale_runs` が止めて `close_aborted_run` で閉じたときは、reviewer の run でも usage 無しで
-/// 閉じ、`usd_unknown_runs` 1（費用 0 は起動しなかった run だけ）。
+/// コメントの割り込み）ので `abort_stale_runs` が止めて `leases::close_review_run` で閉じたときは、reviewer の run でも usage
+/// 無しで閉じ、`usd_unknown_runs` 1（費用 0 は起動しなかった run だけ。`close_review_run` は起動しなかった run と同じ関数）。
 ///
 /// 既存の試験で検出できない理由: review の中断（drain・停止・review 中でなくなった task）の試験は行が `cancelled` で閉じることだけを
-/// 見る。reviewer run を閉じる全ての `close_aborted_run` の呼び出しで費用 0 にしても、既存の試験は落ちない。
+/// 見る。`close_review_run` の中で費用 0 を決める（呼び出し元の区別をなくす）形に変えても、既存の試験は落ちない。
 #[tokio::test]
 async fn review_unlaunched_reviewer_launched_then_interrupted_stays_unknown() {
     let dir = tempfile::tempdir().unwrap();

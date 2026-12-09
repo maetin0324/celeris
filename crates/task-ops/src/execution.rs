@@ -114,12 +114,16 @@ pub fn adopt_plan(
         limits,
         now,
         Vec::new(),
+        None,
     )
 }
 
 /// ADR-0074 D3.7（Phase F4b (f)）: `adopt_plan` と同じ。`children`（`delegate::plan_children` を
 /// 通った子 Task）が空でなければ、採用と同じトランザクションで子を作り `Event::Delegated{run_id:
 /// <planner run>}` を残す（`SqliteStore::execution_plan_adopt_delegating`）。
+/// ADR-0079 付記（2026-12-09）9.: `tree_plan`（planner の /3 の計画の unit の gate の結果）があれば、採用の止め
+/// （`tree_plan::adoption_holds` → `plan_hold_writes`: `leaf_too_large` → `limit` → 計画の決定）を書く前に組み立てた行に当て、止めの
+/// 遷移と決定の要求を版の event の後に同じトランザクションで積む（人の初回の採用〈[`prepare_human_plan_adoption`]〉と同じ形）。
 #[allow(clippy::too_many_arguments)]
 pub fn adopt_plan_with_children(
     store: &SqliteStore,
@@ -130,6 +134,7 @@ pub fn adopt_plan_with_children(
     limits: ExecutionLimits,
     now: OffsetDateTime,
     children: Vec<task_core::Task>,
+    tree_plan: Option<crate::tree_plan::TreePlanOutcome>,
 ) -> Result<ExecutionPlanRow, OpsError> {
     let Some(task) = store.get(task_id)? else {
         return Err(OpsError::NotFound(task_id));
@@ -146,7 +151,7 @@ pub fn adopt_plan_with_children(
 
     // ADR-0074 D1.4（Phase F2b）: v2 は工程ごとに統合 WU（`integrate-<phase>`）を足し、工程の障壁
     // つきで ready を決める。v1 は従来どおり（依存が無ければ ready）。
-    let work_units: Vec<WorkUnitRow> = task_core::materialize_work_units(
+    let mut work_units: Vec<WorkUnitRow> = task_core::materialize_work_units(
         &task_id.to_string(),
         &plan_id,
         &validated.spec,
@@ -185,25 +190,22 @@ pub fn adopt_plan_with_children(
         reason: None,
         plan: Box::new(validated.spec),
     };
-    if children.is_empty() {
-        store.execution_plan_adopt(
-            task_id,
-            plan.clone(),
-            work_units,
-            vec![pause_points_event],
-            event,
-        )?;
-    } else {
-        store.execution_plan_adopt_delegating(
-            task_id,
-            plan.clone(),
-            work_units,
-            vec![pause_points_event],
-            event,
-            plan.planner_run_id.as_deref().unwrap_or("planner"),
-            children,
-        )?;
-    }
+    let after = match tree_plan {
+        Some(outcome) => {
+            crate::tree_plan::adoption_holds(store, &task, &plan, &mut work_units, outcome, now)?.0
+        }
+        None => Vec::new(),
+    };
+    store.execution_plan_adopt_delegating(
+        task_id,
+        plan.clone(),
+        work_units,
+        vec![pause_points_event],
+        event,
+        after,
+        plan.planner_run_id.as_deref().unwrap_or("planner"),
+        children,
+    )?;
     Ok(plan)
 }
 
@@ -418,23 +420,10 @@ pub fn prepare_human_plan_adoption(
     let mut after = adoptions.events;
     let mut decisions_raised = 0;
     if let Some(outcome) = outcome {
-        let holds = crate::tree_plan::plan_hold_writes(
-            store,
-            &task,
-            &plan,
-            &rows,
-            None,
-            task_core::DecisionOrigin::Human,
-            outcome,
-            now,
-        )?;
-        for held in holds.rows {
-            if let Some(r) = rows.iter_mut().find(|r| r.id == held.id) {
-                *r = held;
-            }
-        }
-        after.extend(holds.events);
-        decisions_raised = holds.raised;
+        let (holds, raised) =
+            crate::tree_plan::adoption_holds(store, &task, &plan, &mut rows, outcome, now)?;
+        after.extend(holds);
+        decisions_raised = raised;
     }
     let approval = if task_core::tree::is_tree_child(&task) {
         None

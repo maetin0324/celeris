@@ -161,8 +161,9 @@ pub struct PlanHoldWrites {
 /// `blocked(decision)`（決定の待ちがある leaf を含む。規則は [`plan_decision_writes`]。kind task の unit は `ready` の
 /// まま子を作らずに待つ）を組み立てる。止めるのは `units` のうち `pending` / `ready` の行だけ（同じ段階の他の unit・兄弟は止めない）。
 ///
-/// `units` は採用した計画の行（初回の planner の採用は採用の後に store から読んだもの、人の初回の採用と replan
-/// 〈[`replan_holds`]〉は書く前に組み立てたもの。どれも同じ規則で止める）。`run_id` は計画を書いた planner run（人の計画は `None`）、
+/// `units` は採用する計画の行で、どの経路（初回の planner の採用〈`execution::adopt_plan_with_children`〉・人の初回の採用・
+/// replan〈[`replan_holds`]〉）も書き込みの前に組み立てた行を渡す。呼び出し側は返した `rows` で同じ id の行を置き換え、`events` を
+/// 版の event の後に同じ transaction で積む（ADR-0079 付記 2026-12-09 9.）。`run_id` は計画を書いた planner run（人の計画は `None`）、
 /// `decision_origin` は計画の決定の出どころ（`Planner` / `Human`）。
 #[allow(clippy::too_many_arguments)]
 pub fn plan_hold_writes(
@@ -360,6 +361,44 @@ pub(crate) fn plan_decision_writes(
     })
 }
 
+/// 計画の決定の出どころ（人の計画は `Human`、他は `Planner`）。初回の採用と replan の止めが使う。
+fn decision_origin_of(plan: &ExecutionPlanRow) -> DecisionOrigin {
+    match plan.origin {
+        PlanOrigin::Human => DecisionOrigin::Human,
+        _ => DecisionOrigin::Planner,
+    }
+}
+
+/// ADR-0079 付記（2026-12-09）9.: 初回の採用（planner の `execution::adopt_plan_with_children`・人の
+/// `execution::prepare_human_plan_adoption`）の止め。書き込みの前に組み立てた行 `rows` に [`plan_hold_writes`] を当て、止めた行で
+/// 同じ id の行を置き換える。返す event は版の event の後に同じ transaction で積む。run と計画の決定の出どころは採用する版
+/// （`plan.planner_run_id`・`plan.origin`）から決める（[`replan_holds`] と同じ）。返す数は新しく出した計画の決定の数。
+pub(crate) fn adoption_holds(
+    store: &SqliteStore,
+    task: &Task,
+    plan: &ExecutionPlanRow,
+    rows: &mut [WorkUnitRow],
+    outcome: TreePlanOutcome,
+    now: OffsetDateTime,
+) -> Result<(Vec<Event>, usize), OpsError> {
+    let holds = plan_hold_writes(
+        store,
+        task,
+        plan,
+        rows,
+        plan.planner_run_id.as_deref(),
+        decision_origin_of(plan),
+        outcome,
+        now,
+    )?;
+    for held in holds.rows {
+        if let Some(r) = rows.iter_mut().find(|r| r.id == held.id) {
+            *r = held;
+        }
+    }
+    Ok((holds.events, holds.raised))
+}
+
 /// ADR-0079 付記（2026-12-09）9.: replan（`execution::plan_replan`。planner・人の `PUT`・CoS の `PUT`・celerisctl のすべての経路）の
 /// 止め。ready / pending を決め直した後の節点の行 `units`（書く行 `updated`・`added` を含む）を [`plan_hold_writes`] に
 /// 渡し（`leaf_too_large` → `limit` → 決定 の順。`outcome` の無い人・CoS・celerisctl の replan は前の 2 つを空で通す）、止めた行で
@@ -385,10 +424,7 @@ pub(crate) fn replan_holds(
     if plan.spec.schema != task_core::EXECUTION_PLAN_SCHEMA_V3 || !tree_enabled {
         return Ok(Vec::new());
     }
-    let decision_origin = match plan.origin {
-        PlanOrigin::Human => DecisionOrigin::Human,
-        _ => DecisionOrigin::Planner,
-    };
+    let decision_origin = decision_origin_of(plan);
     let outcome = outcome.unwrap_or_else(|| TreePlanOutcome {
         report: task_core::UnitGateReport {
             spec: plan.spec.clone(),

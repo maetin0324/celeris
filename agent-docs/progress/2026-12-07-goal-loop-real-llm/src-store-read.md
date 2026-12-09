@@ -19,7 +19,7 @@ updated: 2026-12-09
 - `negative.py` の `reached_reason` は、`verdict_ref` の file の隣の `sources/` が dir ならそれを copies に渡す。1〜7 段の順と理由の名は変えない。
 - `check_verdict` の他の判定と合格線、trace の形、daemon の goal_grader の呼び方は変えていない。
 - fixture `scripts/dev/goal-loop-eval/fixtures/lh-sources/`（C11 s2 の 1 試行。束の `code` は この repo に無い commit
-  `0f1e2d3c…`、`raw` は残っていない `/tmp/long-horizon-pilot.FIXTURE/...` を指す。中身は `goal-grader/o1/sources/s1`〜`s3` にだけある。合成、
+  （40 桁の合成の値）、`raw` は残っていない `/tmp/long-horizon-pilot.FIXTURE/...` を指す。中身は `goal-grader/o1/sources/s1`〜`s3` にだけある。合成、
   grader の kind は stub）。
 
 ## 実装前 brief
@@ -99,7 +99,7 @@ commit: 「goal-loop src-store-read: grader の束の出典を goal-grader/<o>/s
 
 - 1 回目の pilot の raw（運用者の `--out` の `trials/<trial>/goal-grader/<o>/`）は `sources/` を持たない。この変更だけでは new の 6 試行は
   `verdict_rejected` のまま（`test_without_copies_stays_rejected` と同じ形）。写しを作るのは driver（WU grader-src-copy）。取り直しは WU real-eval-b。
-- 束の形は fixture と同じであることを確かめた: 例 `trials/49a77b52eb2fcefa/goal-grader/o1/bundle.json` の出典は `s1`〜`s3` が `code`
+- 束の形は fixture と同じであることを確かめた: 例 C06 の new の seed 1 の試行の `goal-grader/o1/bundle.json` の出典は `s1`〜`s3` が `code`
   （`repo: "trial-repo"`、試行の commit）、`s4` が `/tmp/long-horizon-pilot.xm87ZP/...` の `raw`、`s5` が `task`。
 
 ## 未解決

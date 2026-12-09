@@ -35,7 +35,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 | 13 | 持ち主の無い running の WU の回収 | `SqliteStore::recover_work_unit`（`dispatcher/phase_integration.rs` から呼ぶ） | checkpoint の有無で `ready`・`needs_continuation` に戻す。決定を見ない | 範囲外に残す（付記 10.: store は `task_ops` の規則を呼べず、lease の class）。dispatch の前の止め直しが起こす前に止める | hold-dispatch（止め直しで守ることを確かめる） | `dispatcher/tests/orphan_work_units.rs`（既存）と止め直しの試験 |
 | 14 | credential の再開 | `credential_resume::requeue_work_unit` | `blocked` を checkpoint があれば `needs_continuation`、無ければ `ready` に戻す。決定を見ない | 範囲外に残す（付記 10.: credential の class）。止め直しが止める | hold-dispatch | `credential_resume_tests.rs`（既存）と止め直しの試験 |
 | 15 | repair の行 | store の `review_repair_apply`・`delivery_repair_apply` | repair の WU（`phase` 無し）を足す。決定を見ない | 範囲外に残す（付記 10.: store の class）。止め直しが止める | hold-dispatch | 既存の repair の試験 |
-| 16 | planner の採用の後の止め | `Dispatcher::apply_tree_plan_holds`（`health_review/plan_adoption.rs` の `adopt_prepared` から） | 採用の後に別の transaction で `plan_hold_writes` を当てる。失敗は警告だけ | 消す（付記 9.。2 と同じ変更） | hold-planner | `_planner_replan_same_tx` |
+| 16 | planner の採用の後の止め | `Dispatcher::apply_tree_plan_holds`（`health_review/plan_adoption.rs` の `adopt_prepared` から） | 採用の後に別の transaction で `plan_hold_writes` を当てる。失敗は警告だけ | 消した（付記 9.。初回の planner の採用も版の event の後に同じ transaction で止める） | hold-planner | `_planner_adopt_gate`・`_planner_replan_same_tx` |
 
 13〜15 の止め直しの撤去の条件と責任者は付記 10.。closeout の unit が「提案」に後続の task を書く。
 
@@ -538,6 +538,79 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
   script bundle の SKIP 0 件。
 
 ## unit hold-planner
+
+付記の 9. を初回の planner の採用に当て、採用と別の transaction の止め（表の 16、`Dispatcher::apply_tree_plan_holds`）を消した。
+
+### 実装前 brief
+
+1. 根本原因: 初回の planner の採用（`adopt_prepared` → `adopt_plan_with_children`）は計画・unit の行・版の event を書いた後、
+   `apply_tree_plan_holds` が採用の後の行を store から読んで `plan_hold_writes` を当て、2 回目の書き込み（`work_units_apply`）で止めた。
+   失敗は警告だけ。症状は、採用の commit から止めの commit までの間、計画の決定に指された unit・`leaf_too_large` の unit・上限を超える unit が
+   `ready` として記録されること（落ちれば止めが残らない）。
+2. 責務 owner: 止めの組み立ては `task_ops::tree_plan::plan_hold_writes`、版の書き込みは `SqliteStore::execution_plan_adopt_delegating`、
+   版の組み立ては `task_ops::execution::adopt_plan_with_children`。
+3. 既存の再利用先: `plan_hold_writes`、人の初回の採用（`prepare_human_plan_adoption`）の「書く前の行に止めを当てて版の後に積む」形、
+   store の `execution_plan_adopt_tree_tx`（版の event の後に `after_events` を積む）、試験の `assert_replay_is_clean` と `SqliteStore::lock_counts`。
+4. 選択肢: (i) 今のまま別の transaction（commit の間の `ready` が残るので不採用）。(ii) planner の採用を `execution_plan_adopt_tree` に変え、子 task は
+   別の書き込みで作る（子の委譲が採用と別の transaction になるので不採用）。(iii) 採用: `execution_plan_adopt_delegating` に `after_events` を足し、
+   中で `execution_plan_adopt_tree_tx`（`adoptions` は空）を呼んで、版の event → 止め → 子 task → `Delegated` を 1 transaction で書く。
+5. 新しい状態・分岐・fallback・port: 無し。`adopt_plan_with_children` に `Option<TreePlanOutcome>`、`execution_plan_adopt_delegating` に
+   `after_events` を足した（crate 内の API。wire・HTTP・CLI の欄は無し。付記 9. の「planner の採用の store 関数は版の event の後に積む event を受け取る」）。
+6. 撤去対象: `Dispatcher::apply_tree_plan_holds`（`dispatcher/tree_units.rs`）と `adopt_prepared` の警告だけの呼び出し、`adopt_plan_with_children` の
+   子の有無での store 関数の分岐、人の初回の採用と同じ「止めて行を置き換える」処理の重複（`tree_plan::adoption_holds` の 1 か所にした）。
+7. 不変条件: 初回の planner の採用の commit の時点で、止める unit は `blocked(decision)` で、止めの遷移は版の event の後、採用は書き込み接続を 1 回だけ
+   取る。replay は同じ行を作る。`leaf_too_large`・`limit`・計画の決定の止めの規則は変わらない。試験は次の節。
+
+### 変更
+
+- `SqliteStore::execution_plan_adopt_delegating`（`crates/task-core/src/store/execution/plans.rs`）: 版の event の後に積む `after_events` を受け取り、
+  `execution_plan_adopt_tree_tx`（`adoptions` は空）で計画・行・event を書いてから子 task と `Delegated` を書く。子が無ければ子も `Delegated` も書かない
+  （`execution_plan_adopt` と同じ書き込みになる）。
+- `task_ops::execution::adopt_plan_with_children`: `tree_plan: Option<TreePlanOutcome>` を足した。あれば書く前に組み立てた行に止めを当て、止めの
+  event を `after_events` に渡す。子の有無にかかわらず `execution_plan_adopt_delegating` を呼ぶ。`adopt_plan`（試験・celerisctl・task-api の
+  非 /3 の経路）は `None` を渡す（引数は変えていないので呼び出し元は変えていない）。
+- `task_ops::tree_plan::adoption_holds`（新）: 書く前の行に `plan_hold_writes` を当て、止めた行で同じ id の行を置き換え、event と出した決定の数を
+  返す。run と決定の出どころは版（`planner_run_id`・`origin`）から決める（`replan_holds` と同じ `decision_origin_of`）。planner と人の初回の採用が使う。
+- `adopt_prepared`（`health_review/plan_adoption.rs`）: 初回の採用にも `TreePlanOutcome` を渡し、`apply_tree_plan_holds` の呼び出しと警告を消した。
+  止めの組み立てに落ちたら採用ごと `Err`（人の初回の採用と同じ）。引数は変えていない（`design_verdict.rs`・`planner_flow.rs` は触っていない）。
+- `plan_hold_writes` の doc の `units` の説明を「どの経路も書き込みの前に組み立てた行を渡す」に直した。
+- 新しい依存の辺は無い（`execution` → `tree_plan` は人の初回の採用が既に使っている）。
+
+### 試験
+
+`crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs` の `needed_before_hold_planner_adopt_gate`（最後に `assert_replay_is_clean`）:
+初回の planner の採用（`prepare_adoption` → `adopt_prepared`、replan でない。上限は最後の試行と同じく外して検証）で、段 s1 に x・y・big
+（`leaf_too_large`）・extra（`max_units_per_stage = 3` を超える）を置き、計画の決定 p（origin planner、`needed_before: ["y"]`）を宣言する。
+`adopt_prepared` の間に書き込み接続を取った回数が 1、y・big・extra が `blocked(decision)` で、それぞれの遷移は版の event の後の
+「`Blocked:decision`」1 つだけ、x は `ready`。p・`leaf_too_large:big`・`limit` の決定がそれぞれ y・big・extra を指し、3 つに答えると 3 つとも
+`ready` に戻る。守る不変条件は「止めは版と同じ書き込み」。直す前と直した後で event の並びは同じなので、既存の試験（event と落ち着いた後の行を見る）は
+別の書き込みを検出できない。書き込みの回数は `SqliteStore::lock_counts`（書き込み接続を取った回数。読み取りは別に数える）で数える。
+
+### 直す前
+
+件名「test: 初回の planner の採用の needed_before の待ちの再現」の commit で実行した。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_planner_adopt_gate)'` → exit 100。1 failed。
+  `assertion left == right failed: the adoption and its holds are one write`、left 2、right 1（採用と `apply_tree_plan_holds` の 2 回）。
+- 回帰（直す前も通ることの確認）: `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_) | test(/^dispatcher::tests::tree_gate::/) | test(/^dispatcher::tests::human_gates::/) | test(/^dispatcher::tests::tree_replan::/) | test(/^dispatcher::tests::tree_decisions::/)'`
+  → exit 100。76 tests run: 75 passed、1 failed（落ちたのは `_planner_adopt_gate` だけ）。
+
+### 直した後
+
+提出時の HEAD で実行した。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_planner_adopt_gate)'` → exit 0。1 passed。
+- `cargo nextest run -p task-dispatch -E 'test(/^dispatcher::tests::tree_gate::/) | test(/^dispatcher::tests::human_gates::/) | test(/^dispatcher::tests::tree_replan::/) | test(/^dispatcher::tests::tree_decisions::/)'`
+  → exit 0。76 passed（tree_gate の `leaf_too_large_at_max_depth_raises_decision`・`plan_limits_raise_limit_decisions_and_hold_only_the_excess`、
+  tree_decisions の計画の決定の試験、`needed_before_hold_*` を含む）。
+
+### 受け入れ条件（unit）との対応
+
+- 0: 上の「直す前」「直した後」。
+- 1: `grep -rn apply_tree_plan_holds crates` は 0 件（試験の doc の 2 か所の名指しも消した）。止めの組み立ては `plan_hold_writes` だけで、初回の採用は
+  `adoption_holds`、replan は `replan_holds` から呼ぶ。
+- 2: 「直した後」の 2 本目（tree_gate・human_gates・tree_replan・tree_decisions、76 passed）。
+- 3: `plan_hold_writes` の doc の `units` の説明を直した（「変更」の節）。
 
 ## unit hold-dispatch
 

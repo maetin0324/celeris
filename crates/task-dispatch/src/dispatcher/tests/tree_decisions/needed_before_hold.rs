@@ -1770,8 +1770,8 @@ fn planner_adopt_v1(
 
 /// 初回の planner の採用（付記 9.、表の 16）: 計画の決定 p（origin planner、`needed_before: ["y"]`）に指された y、`leaf_too_large` の
 /// big、段あたりの上限を超える extra は、採用の commit の時点で `blocked(decision)` で、止めの遷移（`ready` → `blocked`）は版の event
-/// の後に同じ書き込みで積まれる（`adopt_prepared` は書き込み接続を 1 回だけ取る）。直す前は採用の後の `apply_tree_plan_holds` が
-/// 2 回目の書き込みで止め、その間は 3 つが `ready` だった（event の並びは同じなので、既存の試験は書き込みの回数を見ずに検出できない）。
+/// の後に同じ書き込みで積まれる（`adopt_prepared` は書き込み接続を 1 回だけ取る）。直す前は採用の後の 2 回目の
+/// 書き込み（dispatcher の別の関数）で止め、その間は 3 つが `ready` だった（event の並びは同じなので、既存の試験は書き込みの回数を見ずに検出できない）。
 /// x は `ready` のまま。決定に答えると戻る。
 #[tokio::test]
 async fn needed_before_hold_planner_adopt_gate() {
@@ -1932,7 +1932,7 @@ async fn needed_before_hold_replan_same_tx() {
     assert_replay_is_clean(&store);
 }
 
-/// (d) planner の replan（`adopt_prepared`）: 同じ形で、止めは採用の後の別の書き込み（`apply_tree_plan_holds`）でなく、版の
+/// (d) planner の replan（`adopt_prepared`）: 同じ形で、止めは採用の後の別の書き込みでなく、版の
 /// event の後に同じ transaction で積まれる（`ready` の遷移が無い）。
 #[tokio::test]
 async fn needed_before_hold_planner_replan_same_tx() {

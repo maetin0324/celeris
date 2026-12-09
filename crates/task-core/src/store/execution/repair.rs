@@ -19,7 +19,7 @@ impl SqliteStore {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(plan) = &new_plan {
-            Self::insert_execution_plan_tx(&tx, &plan)?;
+            Self::insert_execution_plan_tx(&tx, plan)?;
         }
         for wu in &work_units {
             Self::insert_work_unit_tx(&tx, wu)?;

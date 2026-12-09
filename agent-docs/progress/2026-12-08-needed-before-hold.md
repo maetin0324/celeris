@@ -348,11 +348,12 @@ unit dl-cancel-race（2026-12-09）。main（「integrate wu/closeout (phase clo
 - `crates/task-worker/Cargo.toml` は変えていない。attempt 1 は dev-dependencies の nix に `inotify`・`poll` の feature を足し、この unit の範囲 check（変えてよい path は `crates/task-worker/src/browser_`・`agent-docs/progress/`・`agent-docs/adr/`）が `out of scope: crates/task-worker/Cargo.toml`（exit 1）で落ちた。attempt 2 は Cargo.toml を base に戻し、helper を `nix::libc` の直接の呼び出しに書き換えた。
 - 守る不変条件: 取り消した他 origin の download の file は dir に残らず、完了した file は LMS の 1 件だけ。旧い数え方は event と Chromium の file の削除の順に依存していたので、負荷の下で偽の失敗を出した。新しい待ちは削除を待つので順に依存しない。
 
-### 試験と検査（この unit の HEAD で実行）
+### 試験と検査（この unit の attempt 2 の HEAD で実行）
 
-- `cargo nextest run -p task-worker --lib -E 'test(daemon_post_login_pair_login_reads_lms) | test(launcher_credential_post_login_pair_login_then_reads_only_the_lms)'` → exit 0、2 passed（直す前の HEAD でも exit 0、2 passed。競合は負荷の下でだけ出る）。
+- `cargo nextest run -p task-worker --lib -E 'test(daemon_post_login_pair_login_reads_lms) | test(launcher_credential_post_login_pair_login_then_reads_only_the_lms)'` → exit 0、2 passed（`nix::libc` に書き換えた後。直す前の HEAD でも exit 0、2 passed。競合は負荷の下でだけ出る）。
+- 範囲 check（計画の check と同じ command。`sh "$CELERIS_WU_SCOPE_PATHS"` の path から `crates/task-worker/src/browser_`・`agent-docs/progress/`・`agent-docs/adr/` を除く）→ exit 0。変えた path は `browser_post_login_tests.rs`・`browser_launcher_run_tests.rs`・この進捗の 3 つ。
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - 参考: `cargo clippy -p task-worker --tests -- -D warnings` → exit 101。指摘の 2 件は `crates/task-worker/src/adapter.rs:561`（type_complexity）と `crates/task-worker/src/cluster_login/tests.rs:1336`（manual_contains）で、この unit が変えていない file の既存の指摘。変えた 2 つの試験 file には指摘が無い。
 - `bash scripts/dev/test-affected.sh` は、この run の壁時計（3000 s）の中では走らせていない。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker（`--list`）。計画の unit reclose が統合の後の HEAD で走らせる。
-- task-dispatch・task-ops・task-core のコードは変えていない（`git diff --stat $CELERIS_WU_BASE..HEAD` は task-worker の 3 file とこの進捗だけ）。
+- task-dispatch・task-ops・task-core のコードは変えていない（`git diff --stat $CELERIS_WU_BASE..HEAD` は task-worker の試験の 2 file とこの進捗だけ）。

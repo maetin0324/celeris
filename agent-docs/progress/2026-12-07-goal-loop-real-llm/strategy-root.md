@@ -49,6 +49,8 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
 - strategy-root stub-c11: 記録 stub-c11.md（command・exit・objective の該当の行、stub の setup の取り違え）
 - strategy-root pivot-e2e: 進捗に試験の流れ・run-e2e.sh の結果・付記 (5)(A) との違いを書く
 - strategy-root closeout: runbook の節『pivot の再試行』、記録 strategy-root.md、ADR の付記 (7)、architecture-map の行
+- strategy-root closeout: architecture-map の行の試験の path を全部書く
+- strategy-root closeout: 記録に提出時の HEAD の検査の結果を書く
 - 統合の commit（integrate wu/adr・wu/snapshot・wu/root-link・wu/ts-launch・wu/pivot-e2e・wu/stub-c11）
 
 ## 受け入れ条件ごとの証拠
@@ -116,11 +118,17 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
 | `git diff -U0 $CELERIS_WU_BASE HEAD -- agent-docs/progress/2026-12-07-goal-loop-real-llm/runbook.md \| grep -c '^-[^-]'` | 1 | 0（削除の行なし。追記だけ） |
 | `head -2 agent-docs/progress/2026-12-07-goal-loop-real-llm/runbook.md` | 0 | `PIVOT_CASE=C11`・`PATTERN_CASES=C06,C10` |
 | `grep -c 'attach_strategy\|strategy_series.rs\|root_strategy_ref' docs/architecture-map.md` | 0 | 1（Outcome の到達の条件の行） |
-| `bash scripts/dev/test-affected.sh` | 0 | 結果は下の付記 |
-| `cargo clippy --workspace -- -D warnings` | 0 | 結果は下の付記 |
+| `bash scripts/dev/test-affected.sh` | 0 | 189 秒。`試験対象の変更なし（docs のみ等）`、`repo-health: verdict=pass`（fail_grade 0・new 0）、`repo_health_gate: all checks passed` |
+| `cargo clippy --workspace -- -D warnings` | 0 | 67 秒、warning 0 |
 | `cargo fmt --all -- --check` | 0 | 差分 0 |
 
 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は 4 件（ADR・`docs/architecture-map.md`・runbook.md・この file）。
+
+- 1 回目の test-affected（closeout の最初の commit の後）は exit 1 だった。repo health の `arch-map.wrong_path` が、architecture-map の行に
+  短く書いた試験の path `root_link_tests.rs` を「存在しない」と判定した。commit「strategy-root closeout: architecture-map の行の試験の path を全部書く」で
+  `crates/task-ops/src/project_snapshot/root_link_tests.rs` と書き直し、上の表はその後の結果。
+- repo health の `worsened=1` は optional の `dup.contract`（`UsageError` の class が `agent-docs/progress/2026-11-10-health-v2-r5/cases.py` と
+  `scripts/dev/long-horizon-pilot/pilot_budget.py` にある）で、この task は両 file を変えていない。
 
 ## 未解決
 1. **stub の C11 new の root が o1 に到達しない（範囲外、未修正）。** `scripts/dev/long-horizon-pilot/stub_harness.py` が objective の

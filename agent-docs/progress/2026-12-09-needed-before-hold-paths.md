@@ -531,7 +531,11 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
 - `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0（1 回目は `repair.rs` の needless_borrow で exit 101。
   件名「hold-replan: execution_plans の INSERT の呼び出しの借用を clippy に合わせる」の commit で直した）。
 - 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の 20 path（と、この進捗）に `docs/api/v1/`・`docs/protocol/`・`web/` は無い。
-- TEST_AFFECTED_PLACEHOLDER
+- `bash scripts/dev/test-affected.sh` → exit 0。1 回目は repo-health の `size.responsibility-growth`（`SqliteStore` の method の数が base より
+  1 増えた。`insert_execution_plan_tx` を method にしたため）で exit 1。件名「hold-replan: execution_plans の INSERT を SqliteStore の method でなく
+  store の関数にする（method の数を増やさない）」の commit で store の module の関数にして、2 回目は `repo-health: verdict=pass`（new 0、worsened 0、
+  `deps.cycle` pass）。nextest 9046 tests run: 9046 passed、35 skipped。web の tsc -b と unit 試験（vitest 108 file・777 tests passed）、
+  script bundle の SKIP 0 件。
 
 ## unit hold-planner
 

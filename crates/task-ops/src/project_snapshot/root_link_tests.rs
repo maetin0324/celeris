@@ -12,8 +12,19 @@
 //! 既存の試験で検出できない理由: `checkpoint_tests`・`stall_tests`・`reach_tests` は `cos_operations` の行で strategy root を
 //! 作り、冪等キーの行だけを持つ controller の root は今まで checkpoint を持たなかった（`parent_checkpoint_regression_` も
 //! その前提）。`launch_root_spec_tests` は `outcome_ids`・`outcome_specs` だけを見る。
+//!
+//! 付記 2026-12-09 unit pivot-rule (1) の試験（接頭辞 `goal_loop_strategy_root_pivot_`）が守る不変条件:
+//! - checkpoint の導出の欄 `strategy_id`・`strategy_version`・`strategy_candidate` は root の参照（controller の root では
+//!   冪等キーの行の `LaunchRootMeta.strategy`、CoS の root では `cos_operations` の `strategy`）の値で、後の root が新しい版で
+//!   起票されても先の root の値は起票時の版のまま（TS の規則 9a・9b が「承認済みの版が起票時の版より新しいか」を比べる入力）。
+//! - CoS が `candidate` を付けずに起票した root は `strategy_candidate` が `None` で、直列化に欄が出ない。欄の無い checkpoint の
+//!   JSON（既存の fixture・判断の行の snapshot）は `None` として読める。
+//!
+//! 既存の試験で検出できない理由: 上の `goal_loop_strategy_root_` の試験は checkpoint の有無と `strategy_ref` の文字列だけを
+//! 見て、版・候補の欄は無かった（`strategy_ref` は文書の版を持つが候補を持たず、TS は文字列を分解しない）。
 
 use serde_json::json;
+use task_core::chat::{AuditContext, ChatActor};
 use task_core::project_proposal::RootCriterion;
 use task_core::{Project, ProjectStatus};
 use time::OffsetDateTime;
@@ -81,72 +92,86 @@ impl World {
         }
     }
 
-    fn root_spec(&self, key: &str) -> RootSpec {
-        RootSpec {
-            key: key.into(),
-            title: "Outcome o1".into(),
-            objective: "o".into(),
-            acceptance: vec![RootCriterion {
-                text: "A".into(),
-                check: RootCheck::Reviewer,
-            }],
-            stages_hint: vec![],
-            continues_root_ids: vec![],
-            outcome_ids: vec!["o1".into()],
-            refs: vec![],
-        }
-    }
-
-    /// controller の起票と同じ形（task の作成と冪等キーの行を 1 つの tx）。`meta` が `None` なら
-    /// [`launch_root_claim`] の記録（`strategy` を渡す）、`Some` ならその JSON を行にそのまま置く（古い行）。
     fn launch(
         &self,
         key: &str,
         strategy: Option<&pp::SnapshotStrategy>,
         meta: Option<&str>,
     ) -> (Task, String) {
-        let mut root = self.root_spec(key);
-        root.refs = strategy
-            .map(|s| s.strategy_ref.clone())
-            .into_iter()
-            .collect();
-        let spec = launch_root_spec(self.project, &root, &[]).expect("spec");
-        let now = OffsetDateTime::now_utc();
-        let task = build_task_with_roles(&self.store, spec, &[], &[], now).expect("task");
-        let (claim, recorded) =
-            launch_root_claim(self.project, &root, &[], strategy).expect("claim");
-        let json = meta.map_or(recorded, str::to_owned);
-        self.store
-            .create_task_with(&task, "daemon", vec![], |tx| {
-                SqliteStore::idempotency_record_tx(
-                    tx,
-                    &claim,
-                    &task.id.to_string(),
-                    Some(&json),
-                    &now.to_string(),
-                )
-            })
-            .expect("create root");
-        (task, json)
+        launch_controller_root(&self.store, self.project, key, strategy, meta)
     }
 
     fn checkpoints_of(&self, tasks: &[&Task]) -> Vec<pp::SnapshotCheckpoint> {
-        let now = OffsetDateTime::now_utc();
-        let rows: Vec<pp::SnapshotRoot> = tasks
-            .iter()
-            .map(|t| root_row(&self.store, t, None, now, &mut Vec::new()).expect("row"))
-            .collect();
-        checkpoints(
-            &self.store,
-            &roots(self.dir.path()),
-            &rows,
-            &[],
-            &pc::CheckpointSettings::default(),
-            &OutcomeReachTimes::default(),
-            &mut |_| Ok(0),
-        )
-        .expect("checkpoints")
+        checkpoints_for(&self.store, self.dir.path(), tasks)
     }
+}
+
+/// controller の起票と同じ形（task の作成と冪等キーの行を 1 つの tx）。`meta` が `None` なら
+/// [`launch_root_claim`] の記録（`strategy` を渡す）、`Some` ならその JSON を行にそのまま置く（古い行）。
+/// `strategy_tests` の pivot-rule の試験も使う。
+pub(super) fn launch_controller_root(
+    store: &SqliteStore,
+    project: ProjectId,
+    key: &str,
+    strategy: Option<&pp::SnapshotStrategy>,
+    meta: Option<&str>,
+) -> (Task, String) {
+    let root = RootSpec {
+        key: key.into(),
+        title: "Outcome o1".into(),
+        objective: "o".into(),
+        acceptance: vec![RootCriterion {
+            text: "A".into(),
+            check: RootCheck::Reviewer,
+        }],
+        stages_hint: vec![],
+        continues_root_ids: vec![],
+        outcome_ids: vec!["o1".into()],
+        refs: strategy
+            .map(|s| s.strategy_ref.clone())
+            .into_iter()
+            .collect(),
+    };
+    let spec = launch_root_spec(project, &root, &[]).expect("spec");
+    let now = OffsetDateTime::now_utc();
+    let task = build_task_with_roles(store, spec, &[], &[], now).expect("task");
+    let (claim, recorded) = launch_root_claim(project, &root, &[], strategy).expect("claim");
+    let json = meta.map_or(recorded, str::to_owned);
+    store
+        .create_task_with(&task, "daemon", vec![], |tx| {
+            SqliteStore::idempotency_record_tx(
+                tx,
+                &claim,
+                &task.id.to_string(),
+                Some(&json),
+                &now.to_string(),
+            )
+        })
+        .expect("create root");
+    (task, json)
+}
+
+/// snapshot の root の行と、その checkpoints（判断の行なし・既定の設定）。`strategy_tests` も使う。
+pub(super) fn checkpoints_for(
+    store: &SqliteStore,
+    dir: &std::path::Path,
+    tasks: &[&Task],
+) -> Vec<pp::SnapshotCheckpoint> {
+    let now = OffsetDateTime::now_utc();
+    let rows: Vec<pp::SnapshotRoot> = tasks
+        .iter()
+        .map(|t| root_row(store, t, None, now, &mut Vec::new()).expect("row"))
+        .collect();
+    checkpoints(
+        store,
+        &roots(dir),
+        &rows,
+        &[],
+        &pc::CheckpointSettings::default(),
+        &OutcomeReachTimes::default(),
+        &mut |_| Ok(0),
+    )
+    .expect("checkpoints")
 }
 
 /// 戦略つきで起票した controller の root は strategy root で、checkpoint の `strategy_ref` は起票時の版。後の root が v2 で
@@ -251,4 +276,128 @@ fn goal_loop_strategy_root_cos_root_still_reads_cos_operations() {
     .expect("checkpoints");
     assert_eq!(cps.len(), 1);
     assert_eq!(cps[0].strategy_ref, "artifact:S/strategy/s1/v1.json");
+}
+
+/// `(strategy_id, strategy_version, strategy_candidate)` の組。
+fn launch_strategy(cp: &pp::SnapshotCheckpoint) -> (Option<&str>, Option<u32>, Option<&str>) {
+    (
+        cp.strategy_id.as_deref(),
+        cp.strategy_version,
+        cp.strategy_candidate.as_deref(),
+    )
+}
+
+/// pivot-rule (1): controller の root の checkpoint は起票時の戦略の id・版・`selected` の候補を持つ。v2 で次の root を
+/// 起票しても、先の root は v1 と v1 の候補のまま（TS が「承認済みの版が起票時の版より新しく、selected が別の候補か」を
+/// 比べられる）。欄は直列化に出て、TS の `SnapshotCheckpoint` の欄名と同じ。
+#[test]
+fn goal_loop_strategy_root_pivot_checkpoint_carries_the_launch_strategy_version_and_candidate() {
+    let w = World::new();
+    let v1 = w.strategy(1, "raise-write-size");
+    let (first, _) = w.launch("outcome:o1:1", Some(&v1), None);
+    let cps = w.checkpoints_of(&[&first]);
+    assert_eq!(cps.len(), 1);
+    assert_eq!(
+        launch_strategy(&cps[0]),
+        (Some("c11-write"), Some(1), Some("raise-write-size"))
+    );
+    let json = serde_json::to_value(&cps[0]).expect("json");
+    assert_eq!(json["strategy_id"], json!("c11-write"));
+    assert_eq!(json["strategy_version"], json!(1));
+    assert_eq!(json["strategy_candidate"], json!("raise-write-size"));
+
+    let v2 = w.strategy(2, "merge-small-writes");
+    let (second, _) = w.launch("outcome:o1:2", Some(&v2), None);
+    let cps = w.checkpoints_of(&[&first, &second]);
+    let got: Vec<(&str, (Option<&str>, Option<u32>, Option<&str>))> = cps
+        .iter()
+        .map(|c| (c.root_id.as_str(), launch_strategy(c)))
+        .collect();
+    let (a, b) = (first.id.to_string(), second.id.to_string());
+    assert_eq!(
+        got,
+        vec![
+            (
+                a.as_str(),
+                (Some("c11-write"), Some(1), Some("raise-write-size"))
+            ),
+            (
+                b.as_str(),
+                (Some("c11-write"), Some(2), Some("merge-small-writes"))
+            ),
+        ]
+    );
+}
+
+/// pivot-rule (1): CoS の root（`cos_operations` の `strategy`）の checkpoint は、その参照の版と `candidate` を持つ。
+/// `candidate` の無い root は `strategy_candidate` が `None` で、直列化に欄が無い。欄の無い JSON は `None` として読める。
+#[test]
+fn goal_loop_strategy_root_pivot_cos_root_checkpoint_carries_its_candidate_or_none() {
+    // candidate の無い CoS の root（checkpoint_tests の strategy root。`candidate: null`）。
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (store, row) = strategy_root(dir.path());
+    let cps = checkpoints(
+        &store,
+        &roots(dir.path()),
+        std::slice::from_ref(&row),
+        &[],
+        &pc::CheckpointSettings::default(),
+        &OutcomeReachTimes::default(),
+        &mut |_| Ok(0),
+    )
+    .expect("checkpoints");
+    assert_eq!(cps.len(), 1);
+    assert_eq!(launch_strategy(&cps[0]), (Some("s1"), Some(1), None));
+    let json = serde_json::to_value(&cps[0]).expect("json");
+    assert!(json.get("strategy_candidate").is_none(), "{json}");
+    // 欄の無い checkpoint（既存の fixture・判断の行の snapshot の形）は None として読める。
+    let mut old = json.clone();
+    let obj = old.as_object_mut().expect("object");
+    obj.remove("strategy_id");
+    obj.remove("strategy_version");
+    let read: pp::SnapshotCheckpoint = serde_json::from_value(old).expect("old checkpoint reads");
+    assert_eq!(launch_strategy(&read), (None, None, None));
+
+    // candidate 付きの CoS の root（実験段階の候補）。
+    let w = World::new();
+    let spec: NewTaskSpec = serde_json::from_value(json!({
+        "title": "experiment", "objective": "o", "project_id": w.project,
+        "acceptance": [{"type": "reviewer", "text": "a"}]
+    }))
+    .expect("spec");
+    let now = OffsetDateTime::now_utc();
+    let root = create_task(&w.store, spec, now).expect("root");
+    let ctx = AuditContext {
+        actor: ChatActor::Cos,
+        thread_id: "thread".into(),
+        run_id: "run".into(),
+        operation_id: "01M80000000000000000000002".into(),
+        reason: "pivot-rule test".into(),
+        policy_version: "v1".into(),
+    };
+    let payload = json!({
+        "method": "POST", "path": "/api/v1/tasks", "body": {"title": "experiment"},
+        "strategy": {"task_id": w.doc_task.id.to_string(), "name": "strategy/c11-write/v1.json",
+                     "sha256": format!("sha256:{}", "a".repeat(64)), "candidate": "merge-small-writes"}
+    });
+    w.store
+        .cos_operation_apply_at(
+            &ctx,
+            "01M80000000000000000000002",
+            "hash",
+            "task",
+            &root.id.to_string(),
+            None,
+            "task.create",
+            &payload,
+            now,
+            |_, _| Ok(json!({})),
+        )
+        .expect("cos op");
+    let cps = w.checkpoints_of(&[&root]);
+    assert_eq!(cps.len(), 1);
+    assert_eq!(
+        launch_strategy(&cps[0]),
+        (Some("c11-write"), Some(1), Some("merge-small-writes"))
+    );
 }

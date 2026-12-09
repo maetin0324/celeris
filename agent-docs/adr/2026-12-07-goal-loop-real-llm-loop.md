@@ -602,3 +602,215 @@ unit snapshot・root-link・ts-launch・pivot-e2e・stub-c11 の実装で、(1)�
   （後の unit。C11 の fixtures・oracle・`check_outcome.py`・driver.py は変えない）。
 - (g) 後続（(5) の結論の扱い）: 実 LLM の pivot の再試行（runbook の節『pivot の再試行』、C11 new の 2 試行、上限 12 USD）の前に、親 task real-llm-loop が
   後続（controller の規則の追加か、人の指示の経路）を決める。runbook の実行前の確認 1 と記録の『提案』に書いた。この付記は規則を足さない。
+
+## 付記 2026-12-09（unit pivot-rule: 戦略を持つ root の不成功の後、承認済みの次の版で次の試行を起票する）
+
+人の指示（rmaeda、2026-12-09 09:08Z「規則を足してから流す」）で、付記 2026-12-08（unit strategy-root）の (5) の欠落を直す規則を決める。
+この unit は code を書かない（実装は後の unit snapshot・ts-rule・e2e-grader・e2e-review・closeout）。読んだ code と確かめた事実は記録
+[pivot-rule/adr.md](../progress/2026-12-07-goal-loop-real-llm/pivot-rule/adr.md) にある。
+
+**足すもの・足さないもの。** 足すのは snapshot の保存しない導出の欄 3 つ（(1)）と、TS の決定器の判断の行（rule id・key・signal。(3)(4)）だけ。
+新しい表・列・event・状態（task・controller の phase）・fallback・新旧切替の flag は足さない。`RootSpec`・`LaunchRootMeta`・`validate_launch`・
+`ProjectAction` の形、Rust の replan の検査、`launch_root_claim` の冪等キーの形は変えない。
+
+### (1) `SnapshotCheckpoint` に足す導出の欄
+
+`crates/task-core/src/project_proposal.rs` の `SnapshotCheckpoint` に次の 3 欄を足す（いずれも `#[serde(default, skip_serializing_if = "Option::is_none")]`。
+`checkpoints` の他の欄と同じく保存しない。欄の無い snapshot（既存の fixture・判断の行に残った snapshot）は `None` として読める）:
+
+| 欄 | 型 | 値 |
+|---|---|---|
+| `strategy_id` | `Option<String>` | root の起票時の戦略の id |
+| `strategy_version` | `Option<u32>` | root の起票時の版 |
+| `strategy_candidate` | `Option<String>` | root の起票時の候補の id |
+
+- 出所: `project_snapshot::checkpoints` が既に呼んでいる `root_strategy_ref(store, &task)` の `StrategyRef` と、同じ所で既に計算している
+  `task_core::strategy_critic::strategy_artifact(&sref.name)` の `(strategy_id, version)`。`strategy_candidate` は `StrategyRef.candidate`。
+  checkpoint の行は `strategy_artifact` が `None` のとき作られない（今の `continue`）ので、行があれば `strategy_id`・`strategy_version` は常に `Some`。
+  `strategy_candidate` は `StrategyRef.candidate` が無い root（CoS が `candidate` を付けずに起票した root）で `None`。
+- controller の root では `root_strategy_ref` の (b)（冪等キーの行の `LaunchRootMeta.strategy`）が起票時の版と `candidate = Some(selected.id)` を返す
+  （付記 2026-12-08 (4)。起票の後に版が上がっても書き換えない記録）。正本はその記録で、新しい欄は導出（規約 4）。
+- TS の `SnapshotCheckpoint` に `strategy_id?: string | null`・`strategy_version?: number | null`・`strategy_candidate?: string | null` を足す。
+  `parseInput` は checkpoint の欄の集合を検査していないので、読みの変更は要らない。
+- `ProjectSnapshot` は `docs/api/v1/`・`docs/protocol/`・`web/api/generated/` に出ていない（`SnapshotCheckpoint` を名指すのは `docs/architecture-map.md` だけ）
+  ので、生成物の作り直しは無い。
+
+### (2) TS の共有の関数 `strategyAdvanced`
+
+`control-ts/src/domains/project_controller.ts` に 1 つだけ置き、規則 9a の cp の枝と 9b の両方が呼ぶ（規約 2）:
+
+```ts
+/** 承認済みの戦略が root の起票時の版より先に進み、selected が別の候補になったか（付記 2026-12-09 unit pivot-rule (2)）。 */
+export function strategyAdvanced(cp: SnapshotCheckpoint, strategy: SnapshotStrategy | null): boolean
+```
+
+真の条件（全部を満たす）: `strategy !== null`、`cp.strategy_id`・`cp.strategy_version`・`cp.strategy_candidate` がどれも null・undefined でない、
+`strategy.strategy_id === cp.strategy_id`、`strategy.version > cp.strategy_version`、`strategy.selected.id !== cp.strategy_candidate`。
+候補が不明（`strategy_candidate` が無い）・版が不明なら偽。版が上がっても selected が同じ候補なら偽（同じ手の再試行は起票しない）。
+別の strategy_id の版は偽。
+
+`snapshot.strategy` が未承認・stale の版を出さないことは `crates/task-ops/src/project_snapshot/strategy_series.rs` で確かめた:
+- `strategy_series` は key `strategy-approve-v<n>` で問いが `approval_subject` の形の決定だけを読み、`approved` に入れるのは `Answered` で
+  `strategy::human_approval` が `Ok`（人の `approve`）の版の最大だけ。`Open` の決定は `pending` に入り、`approved` にならない。
+- `approved_selected` は `approved` の無い系列、文書の読めない系列、`stale` が空でない系列（`validate_document` の `Stale`・`ContentHash` の違反、
+  承認の sha256 と成果物の sha256 の不一致 `approval.sha256`、成果物が無い `artifact`）を捨てる。`selected` が真で `rejected` でない候補が
+  ちょうど 1 件の版だけを返す。
+- よって `strategyAdvanced` が真になるのは、人が承認し矛盾の無い版で、selected がちょうど 1 件の版だけ。最新の承認済みの版が stale なら
+  `snapshot.strategy` は `None`（前の版に戻らない）で、関数は偽。
+- 系列は（文書の task, strategy_id）ごとで、v2 の文書の task が v1 と別（CoS が root の子に起票する）でも、`approved_selected` は承認の回答の時刻が
+  最新の系列を選ぶ。関数は strategy_id と版の数だけを比べるので、文書の task が違っても同じ戦略の次の版として扱う。
+- Critic の合格（文書の task の done）は `snapshot.strategy` の条件ではない（付記 2026-12-08 (1) の導出のまま。この unit は導出を変えない）。
+
+### (3) 規則 9b: 戦略を持つ root の review 不合格
+
+対象: 9b の今の条件（`latest` が終端、`ownKey`（`last.r.id === latest.id` の controller_key）があり `failure_class === "review_failed"`）に加えて、
+`cp = checkpoints.find((c) => c.root_id === r.id)` が有る root。分類（`classifyFailure`）は `worker_bug`・`spec_gap`・`human_needed` のどれでも同じ順に進む
+（今の `worker_bug` の「CoS に聞かず直ちに次の試行」と、`spec_gap` の「CoS に 1 回、brief か 24 時間で次の試行」は、戦略を持つ root には掛からない）。順:
+
+1. **試行の上限**: `last.k.n >= max_root_attempts_per_outcome` なら今と同じ `retry = {after: "attempts_exhausted"}` → `pc/attempts-exhausted`。
+2. **次の版があれば起票**: `strategyAdvanced(cp, s.strategy)` が真で `cp.running === null` なら、`retry = {root: r, cls, after: "strategy_next", why}`、
+   `launchRule = "pc/review-failed/strategy-next"` で規則 10 の起票に進む（key `outcome:<o>:<n+1>`、objective の戦略の段落と `refs` は新しい版。
+   付記 2026-12-08 (3)）。`why` は
+   `直前の試行 root <r.id>（戦略 <strategy_id> v<cp.strategy_version> の候補 <cp.strategy_candidate>）は review で不合格になった（分類 <cls>）。承認済みの次の版 v<strategy.version> の候補 <selected.id> で続ける。`
+   `strategyAdvanced` が真でも `cp.running !== null`（その root の途中評価が実行中）なら、起票せず
+   `wait`（rule `pc/review-failed/strategy-next/evaluating`、`waiting_on` は `{kind: "external", target: cp.running, note: "root <r.id> の途中評価 <cp.running> の終わりを待つ"}`、
+   `next_wake_after_secs` は `POLICY.watchSecs`）。評価の後は規則 1d（`pc/checkpoint/act`）が先に当たり（(5)）、その後の tick で起票する。
+3. **無ければ CoS に 1 回 replan**（9a の cp の枝と同じ形）: `replanOnce(key, "review_failed", question, [task:<r.id>, cp.strategy_ref], "pc/review-failed/strategy-replan", onceDone, signals)`。
+   - key: `strategy_next:<r.id>`（root ごとに 1 回。signal `key` で判断の行の `root_key` に写る）。今の 9b の replan の key（`ownKey` = `outcome:<o>:<n>`）と
+     分けるのは、release の前に同じ root で出た旧い 9b の replan（戦略の参照を持たない依頼）を「次の版を頼んだ」と数えないため。
+   - `reason_code`: `review_failed`。Rust の `validate` は replan の `reason_code` を空でない・`SHORT_TEXT_MAX` 以内だけで検査し（値の表は
+     `pc/checkpoint/act` の `validate_checkpoint_act` の `allowed` だけ）、`review_failed` は今の 9b の replan が既に出している値。
+     `checkpoint_pivot`・`checkpoint_experiment` は使わない（`validate_checkpoint_act` と CoS の skill の「入力の見分け方」がこの 2 つを
+     途中評価の記録 `record_ref` に結ぶので、評価の無い依頼に使うと意味が違う）。`grader_not_reached` は原因が違う。
+     CoS 入力の key は `pc-input:<project>:<revision>:<reason_code>` で revision ごとに別なので、同じ値でも衝突しない。
+   - question: `途中目標 <o> の root <r.id>（戦略 <strategy_id> v<cp.strategy_version> の候補 <cp.strategy_candidate>）が review で不合格になった（分類 <cls>）。反証の証拠を読み、人の承認を通る戦略の次の版（selected を別の候補に）を作ってほしい`。
+   - context_refs: `[task:<r.id>, cp.strategy_ref]`。signals: `outcome`・`root`・`classification`。
+4. **理由と再開の条件を持つ wait**（`onceDone`）: `wait`（rule `pc/review-failed/strategy-replan/waiting`、`next_wake_after_secs` は `POLICY.humanWaitSecs`）。
+   `waiting_on` は `{kind: "human", target: r.id, note}` で、note（256 字で切る）は
+   `root <r.id> は review で不合格（分類 <cls>）。再開の条件: 戦略 <strategy_id> の v<cp.strategy_version> より新しい版を人が承認し、selected が <cp.strategy_candidate> と別の候補になる`。
+   signals に `key`。待ちの時間が過ぎても同じ版で起票しない（今の 9b の `cos_wait_elapsed` の起票は戦略を持つ root には掛からない）。
+   この待ちは承認の答え・文書の task の done の tick と 24 時間の timer で見直され、(2) が真になれば手順 2 に進む。
+   試行の上限の内でも、版が上がらなければ起票しない。
+
+### (4) 規則 9a の cp の枝（grader 未達の strategy root）
+
+今の枝（`cp !== undefined`）の `replanOnce(...grader_not_reached...)` の**前**に、次を足す:
+
+- 条件: `last !== undefined && last.r.id === latest.id`（`latest` が controller の root。(6)）かつ `strategyAdvanced(cp, s.strategy)`。
+  - `cp.running === null` なら `retry = {root: latest, cls: "unknown", after: "strategy_next", why}`、`launchRule = "pc/grader-not-reached/strategy-next"` で
+    試行の上限の検査（`attempt > max_root_attempts_per_outcome` なら今の `pc/attempts-exhausted`）と規則 10 の起票に進む。`why` は
+    `直前の試行 root <latest.id>（戦略 <strategy_id> v<cp.strategy_version> の候補 <cp.strategy_candidate>）は review に合格したが grader の判定が <g.result> だった（未達の受け入れ条件: <g.not_reached または ->）。承認済みの次の版 v<strategy.version> の候補 <selected.id> で続ける。`
+  - `cp.running !== null` なら wait（rule `pc/grader-not-reached/strategy-next/evaluating`。形は (3) の 2 と同じ）。
+- 条件が偽なら今のまま: `pc/grader-not-reached/replan`（key `grader_not_reached:<root>:<verdict>`、reason_code `grader_not_reached`）→
+  `pc/grader-not-reached/replan/waiting`。この待ちの note の「戦略の次の版（新しい root か新しい判定）を待っている」は、再開の条件に「承認済みの次の版」が
+  加わるので `戦略の次の版（承認済みで selected が別の候補の版、新しい root か新しい判定）を待っている` に直す（rule id・key は変えない）。
+- 9a では試行の上限を先に見ない（今の 9a の cp の枝は上限でも replan・待ちで、それを変えない）。次の版があるときだけ規則 10 の前の共通の上限の検査が掛かる。
+
+### (5) 規則 6b（`pc/checkpoint/evaluate`）・1d（`pc/checkpoint/act`）との順
+
+- 規則の順は変えない: paused・no-progress・R1・**1d（写していない評価の行動）**・人の待ち（規則 6）・**6b（due の trigger の評価）**・7（進行中の root）が、
+  規則 9 より先に当たる。
+- CoS が v2 の文書（同じ strategy_id で `refute` の証拠を持つ）を root の子か root の参照する文書の task に置くと、trigger `refute:<root>:v2:<evidence>` が
+  due になり、6b が `pc/checkpoint/evaluate` を出す（付記 2026-12-08 (7)(d)）。評価の side run が走る間は `cp.running` が非 null で、(3)(4) は
+  `…/strategy-next/evaluating` で待つ（評価と次の root を並べない）。評価の記録が出ると 1d が `pc/checkpoint/act`（`continue`・`replan`・`escalate`）を出す。
+  `escalate` なら人の待ち（規則 6）が先に当たる。その後の tick で、v2 が承認済みなら (3) の 2・(4) が次の root を起票する。
+- act が `replan`（`checkpoint_pivot` 等）で CoS に v3 を頼んでも、v2 が承認済みなら起票は進む（v3 を待たない）。v3 が後で承認され v2 の root が
+  不成功なら、同じ規則で v3 の root になる（試行の上限の内）。
+- 評価 → replan → 評価の繰り返しは今の `runaway_guard`（`max_no_progress_decisions`）が止める（変えない）。
+
+### (6) 変えない範囲
+
+- 戦略の無い root（`checkpoints` に行が無い root）: 9a（`pc/no-grader`・`pc/grader-not-reached`・`…/retry`）と 9b（`pc/review-failed`・`…/waiting`・`…/retry`・
+  `pc/root-ended`）の判断は今のまま。`strategyAdvanced` は呼ばれない。
+- CoS の root（`controller_key` が無い strategy root）: 9b は今も `ownKey` が無ければ掛からない（`pc/root-ended`）。9a の cp の枝は
+  `last.r.id === latest.id` が偽なので今の replan・待ちのまま。CoS の root の `candidate` は実験段階の候補（`StrategyRef.candidate` の D2.2）で、
+  後続の起票は CoS が持つ。
+- `failure_class` が `review_failed` でない終端（`infra`・`cancelled`）の戦略を持つ root は今の `pc/root-ended`（人に聞く）のまま。
+- `max_open_roots`・`roots_remaining_today`（`pc/daily-limit`）・予算の guard・`validate_launch` の `root_attempts_exceeded`・`root_refs_invalid`・
+  `root_strategy_mismatch` は変えない。新しい試行も Rust の同じ検査を通る。
+
+### (7) 再起動の重複防止
+
+- 新しい試行の key は今と同じ `outcome:<o>:<last.k.n + 1>`。`launch_root_claim` は冪等キー `pc:<project>:outcome:<o>:<n>` を
+  `request_hash`（`RootSpec` 全体の sha256）と一緒に取り、同じ key の再送は既存の root を返す（ADR 2026-11-04-project-controller の I5）。
+  `validate_launch` も同じ key の root があれば数の上限を当てずに冪等で返す。
+- 起票の後は新しい root が `inFlight`（規則 7）に入り、終端の後も `latest`・`last` が新しい root になる。新しい root の checkpoint の `strategy_version` は
+  起票時の版（v2）で `snapshot.strategy` の版と同じなので、`strategyAdvanced` は偽。古い root で 2 本目を起票することは無い。
+- 再起動の後に同じ snapshot から同じ判断を作り直しても、claim の行と root の `controller_key` があるので root は 1 本のまま。これは E2E で確かめる（(9)）。
+
+### (8) 付記 2026-12-08 の (5) の結論と (7)(g) の置き換え
+
+- (5) の結論「既存の規則では、承認済みの v2 を持つ次の root は起きない」は、この付記の規則の実装（unit ts-rule）以後は成り立たない。
+  (5)(A) の 3 は「`pc/grader-not-reached/replan/waiting` の後、承認済みの次の版（selected が別の候補）が snapshot に出れば
+  `pc/grader-not-reached/strategy-next` で次の試行を起票する」に、(5)(B) の 1〜2 は「`pc/review-failed/strategy-replan` で CoS に次の版を頼み、
+  承認の後に `pc/review-failed/strategy-next` で起票する。同じ版のまま直ちに再試行しない」に置き換える。(5)(C) は root の終わり方が (A)(B) のどちらでも
+  次の root になる。
+- (7)(g) の「親 task real-llm-loop が後続（controller の規則の追加か、人の指示の経路）を決める」は、人の指示（2026-12-09 09:08Z）で規則の追加に決まり、
+  この付記が置き換える。runbook の実行前の確認 1 の書き直しは段 rerun-prep が行う（この unit の範囲外）。
+- (6) の表の `goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the_other_candidate` の「次の root が起きない負の形」は、(9) の正の形に置き換える。
+
+### (9) 試験の名前と置き場
+
+| 試験 | 置き場 | 守る不変条件 | 既存の試験で検出できない理由 |
+|---|---|---|---|
+| `goal_loop_strategy_root_checkpoint_carries_the_launch_strategy_version_and_candidate` | `crates/task-ops/src/project_snapshot/root_link_tests.rs` | (1): controller の root の checkpoint に起票時の strategy_id・版・候補、CoS の root で `candidate` が無ければ `strategy_candidate` は無い | 既存の `root_link_tests` は checkpoint の有無と `strategy_ref` だけを見る |
+| `strategyAdvanced` の真偽表（`goal_loop_strategy_root_pivot_advanced_*`: 版が上がり候補が別 → 真、同じ候補・同じ版・別の strategy_id・候補不明・`strategy` 無し → 偽） | `control-ts/src/domains/project_controller.test.ts` | (2) | 関数が新しい |
+| `goal_loop_strategy_root_pivot_review_failed_waits_then_launches_next_version` | 同上（decide の試験） | (3): worker_bug でも直ちに再試行しない、replan 1 回（refs に `strategy_ref`、reason_code `review_failed`）→ `…/strategy-replan/waiting` → 次の版で `pc/review-failed/strategy-next`、objective と `refs` が新しい版 | 既存の 9b の試験は戦略の無い snapshot で `pc/review-failed/retry` を確かめる |
+| `goal_loop_strategy_root_pivot_review_failed_attempts_cap` / `_stale_or_unapproved_never_launches` / `_same_candidate_never_launches` / `_evaluating_waits` | 同上 | (3) の 1・2: 上限で `pc/attempts-exhausted`、`strategy` 無し（未承認・stale は Rust が出さない）・同じ候補では起票しない、評価の実行中は `…/evaluating` | 同上 |
+| `goal_loop_strategy_root_pivot_grader_not_reached_launches_next_version` / `_cos_root_unchanged` | 同上 | (4) と (6) の CoS の root | 既存の 9a の cp の枝の試験は `strategy` の無い snapshot で `replan/waiting` だけを見る |
+| 戦略の無い root の既存の 9a・9b の試験 | 同上（変更なしで通る） | (6) | 既存の試験がそのまま検査 |
+| parity の行 `strategy_next_version_may_relaunch`・`strategy_same_version_never_relaunches` | `crates/task-core/src/project_proposal_fixture.rs` → `invariants.jsonl` | Rust と TS が同じ snapshot で起票の可否を一致させる。既存の 20 行は byte 一致 | 既存の行に `checkpoints` の版の欄が無い |
+| `goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the_other_candidate`（直す） | `crates/task-dispatch/src/dispatcher/tests/goal_loop_impl_e2e_strategy_pivot.rs` | (4)(5)(7): 評価の side run（`pc/checkpoint/evaluate`・`act`）を越えて v2 の selected の候補を objective に持つ root が起票され、再起動の後も重複 0 | 「root が起きない」assert は (5) の旧い結論の検査で、(i) の規則でそのまま落ちる。直す理由は (8) |
+| `goal_loop_strategy_root_pivot_review_failed_v1_root_then_v2_root_runs_the_other_candidate` | 同じ file（新） | (3)(5)(7): v1 の root が review 不合格（worker_bug）→ 直ちに再試行しない → CoS の v2（refute の証拠）→ 承認 → 評価の side run を越えて → v2 の候補の root。再起動の後も起票 1 本 | 上の試験は grader 未達の経路（9a）だけを通る |
+
+E2E は LLM 0 で本物の TS bundle（`scripts/dev/goal-loop-impl/run-e2e.sh` と同じ経路）。C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・
+評価器の prompt・rubric の合格線・`approval-item5.json` は変えない。
+
+### (10) 本番への移行
+
+- 新しい config 欄・DB の migration は無い。release の昇格の後、controller の mode が `off` でない案件で、戦略の参照を持つ controller の root
+  （`LaunchRootMeta.strategy` のある root）が終端になった案件の判断が変わる:
+  - review 不合格（`failure_class` `review_failed`）: 今の `pc/review-failed/retry`（`worker_bug` は直ちに、それ以外は brief か 24 時間の後）の代わりに
+    `pc/review-failed/strategy-replan` → `…/strategy-replan/waiting` になり、人が次の版を承認するまで起票しない。
+  - grader 未達: `pc/grader-not-reached/replan/waiting` の後、承認済みの次の版が出れば `pc/grader-not-reached/strategy-next` で起票する。
+  - `shadow`・`dry_run` の案件では判断の行（rule id・signal）が変わるだけで、効果（起票・CoS 入力）は今どおり適用しない。
+- release の前に旧い 9b で `pc/review-failed` の replan（key `outcome:<o>:<n>`）を出した戦略を持つ root は、key が違うので release の後に 1 回だけ
+  `pc/review-failed/strategy-replan` が CoS に届く。
+- 昇格の前の確認（人）: 案件ごとに `GET /api/v1/projects/{id}/controller/decisions` の最新の判断が `pc/review-failed/*`・`pc/grader-not-reached/replan/waiting`
+  で、その root が戦略を持つ（checkpoint がある）案件を挙げる。手順の本文は記録 pivot-rule.md の『本番への移行』に unit closeout が書く。
+  この変更は本番の DB・config に書き込まない。
+
+### 実装の結果（unit closeout、2026-12-09）
+
+(1)〜(7) はこの付記のとおりに実装した。記録は [pivot-rule.md](../progress/2026-12-07-goal-loop-real-llm/pivot-rule.md) と unit ごとの記録
+（`pivot-rule/{snapshot,ts-rule,e2e-grader,e2e-review}.md`）。新しい表・列・event・状態・fallback・新旧切替の flag は無い。決めた形と違えた点・決めていなかった点:
+
+- **試験の名前（(9) の表）。** 実装した名前は次のとおり（意味は同じ）。
+  - Rust: `goal_loop_strategy_root_checkpoint_carries_the_launch_strategy_version_and_candidate` → `goal_loop_strategy_root_pivot_checkpoint_carries_the_launch_strategy_version_and_candidate`。
+    同じ file に `goal_loop_strategy_root_pivot_cos_root_checkpoint_carries_its_candidate_or_none`、`strategy_tests.rs` に
+    `goal_loop_strategy_root_pivot_unapproved_or_stale_next_version_is_not_exposed` を足した。
+  - TS: `_review_failed_attempts_cap` → `goal_loop_strategy_root_pivot_attempts_cap_never_launches`（9a も見る）、`_stale_or_unapproved_never_launches` と
+    `_same_candidate_never_launches` → `goal_loop_strategy_root_pivot_stale_unapproved_same_candidate_or_unknown_never_launches`（1 本）、`_evaluating_waits` →
+    `goal_loop_strategy_root_pivot_evaluating_root_waits_for_the_evaluation`、`_grader_not_reached_launches_next_version` →
+    `goal_loop_strategy_root_pivot_grader_not_reached_launches_next_version_from_the_replan_wait`。足した試験は
+    `goal_loop_strategy_root_pivot_advanced_is_true_only_for_a_newer_version_with_another_candidate`・`_review_failed_other_classes_take_the_same_path`・
+    `_roots_without_a_checkpoint_keep_their_9a_9b_decisions`。
+- **parity の行は足していない。** (9) の `strategy_next_version_may_relaunch`・`strategy_same_version_never_relaunches` は、unit ts-rule の目的が `crates/` と
+  `invariants.jsonl` の変更を禁じたので無い。`invariants.jsonl` は 20 行のまま byte 一致。Rust の snapshot の欄と TS の判断の一致は、本物の TS bundle を通す
+  E2E 2 件（`goal_loop_strategy_root_pivot_v1_root_not_reached_…`・`goal_loop_strategy_root_pivot_review_failed_v1_root_…`）が確かめる。足すかは後続の判断。
+- **(5) で見込まなかった規則 1b の問い。** 9b の経路（試行 1 の root が review 不合格で failed）では、試行 2 の起票の後に規則 1b（runaway guard）が
+  `pc/no-progress`（key `no_progress:<epoch>:<k>`）で人に 1 回聞き、phase が `blocked` になる。試行 1 の root が failed で `progress_epoch` が進まず、効果つきの判断
+  （launch_root 2・9b の replan 1・evaluate 1・act 1）が `max_no_progress_decisions`（既定 5）に達するため。起票は済み、3 本目は起きない。grader 未達の経路
+  （root は done で進捗が進む）では聞かない。E2E はこの挙動をそのまま assert した。規則 1b は変えていない（扱いは記録の『提案』）。
+- **評価の後の起票の時刻。** 評価の最終の記録（`ArtifactProduced`）は案件の wake を作らない（`project_controller::wakes_for_event`）ので、(5) の「評価の後の tick」は
+  cron の reconcile の wake か次の timer になる。E2E は 6 時間ごとの cron の wake で進む。
+- **act の CoS 入力。** (5) のとおり、起票は act の replan の CoS 入力を待たない。E2E の台本の CoS は chat の入力を読まないので、act の CoS 入力は
+  `max_cos_inputs_open_per_project` で延期（効果 `pending`）のまま残り、CoS 入力は案件で 1 件だった。
+- **9b の E2E の失敗の作り方。** `worker_bug` の分類は決定的な check の不合格から来るので、E2E は依頼の Outcome に `checks` を付けて root に `Check::Command` を持たせ、
+  review の不合格（`fail_by_review`）で failed にした。worker の run の失敗は `failure_class` `infra` になり 9b に当たらない。
+- **TS の細目。** `const strategy = s.strategy ?? null` を規則 10 の前から規則 9 の前に移した（9 の判定と 10 の objective・`refs` が同じ値を読む）。
+  `strategyAdvanced` は boolean を返し、版を返す閉包 `nextVersion` で 9a・9b が共有する（型の述語にすると偽の側で `strategy` を null に狭めるため）。
+- **(8) の runbook の書き直し。** 段 rerun-prep に回すとした runbook の実行前の確認 1 は、unit closeout が「この規則の入った task の branch で流す」確認に直した。driver が答えない v2 の承認と `pc/no-progress` の問いを、同じ確認に人手の介入の扱いとして書いた。
+- **CoS の skill。** `config/skills/cos-operator/strategy-review.md` に、`review_failed`（`pc/review-failed/strategy-replan`）と `grader_not_reached`
+  （`pc/grader-not-reached/replan`）の依頼の受け方を、checkpoint の replan と同じ手順（次の版の文書 task を `parent` = root で起票、承認の後の root の起票は
+  controller が行う）で書いた。

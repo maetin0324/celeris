@@ -9,6 +9,13 @@
 //! 既存の試験で検出できない理由: `reach_tests`・`stall_tests` は `cos_operations` の strategy root だけを作り、
 //! `snapshot.strategy` を読まない。案件の概要の試験（`task-api/tests/project_overview.rs`）は O2 の項目を見て
 //! snapshot を見ず、`selected` の候補の 1 件の選び方（規則 3・5）は概要に無い。
+//!
+//! 付記 2026-12-09 unit pivot-rule (1)(2) の試験（接頭辞 `goal_loop_strategy_root_pivot_`）が守る不変条件: v1 で起票した
+//! controller の root の checkpoint は起票時の版（v1）と候補を持ち続け、次の版 v2 が回答待ち・却下・人でない承認・
+//! stale の間は `snapshot.strategy` が v2 を出さない（回答待ち・却下・人でない承認では v1、承認済みの v2 が stale なら
+//! `None`）。よって「承認済みの版が起票時の版より新しい」は、人が承認した stale でない版でだけ成り立つ。
+//! 既存の試験で検出できない理由: 上の `goal_loop_strategy_root_` の試験は `snapshot.strategy` だけを見て、root の
+//! checkpoint の起票時の版と並べない。stale な v2 を承認した場合も無かった（壊れた v2 は `selected` の無い版だけ）。
 
 use serde_json::{Value, json};
 use task_core::decision::{
@@ -19,6 +26,7 @@ use task_core::{Project, ProjectStatus, strategy};
 use time::OffsetDateTime;
 
 use super::checkpoint_tests::{roots, snapshot_with};
+use super::root_link_tests::{checkpoints_for, launch_controller_root};
 use super::*;
 use crate::add::{NewTaskSpec, create_task};
 
@@ -368,4 +376,65 @@ fn goal_loop_strategy_root_snapshot_takes_the_latest_approved_version() {
     let got = w.strategy().expect("latest series");
     assert_eq!(got.task_id, second.id.to_string());
     assert_eq!(got.selected.id, "continue-pilots");
+}
+
+/// pivot-rule (1)(2): v1 で起票した root の checkpoint は v1 のまま。次の版 v2（selected が別の候補）が回答待ち・
+/// stale のまま回答待ち・却下・人でない承認なら `snapshot.strategy` は v1、承認済みの v3 が stale なら `None`。
+/// どの場合も snapshot に起票時の版より新しい版は出ない。人が承認した stale でない版だけが出る。
+#[test]
+fn goal_loop_strategy_root_pivot_unapproved_or_stale_next_version_is_not_exposed() {
+    let w = World::new();
+    let doc_task = w.task(w.project.id);
+    w.approved(&doc_task, "D1", 1, select("cut-min-edges"));
+    let v1 = w.strategy().expect("v1");
+    let (root, _) = launch_controller_root(&w.store, w.project.id, "outcome:o1:1", Some(&v1), None);
+    let launch = |w: &World| {
+        let cps = checkpoints_for(&w.store, w.dir.path(), &[&root]);
+        assert_eq!(cps.len(), 1);
+        (
+            cps[0].strategy_id.clone(),
+            cps[0].strategy_version,
+            cps[0].strategy_candidate.clone(),
+        )
+    };
+    let at_launch = (
+        Some(SID.to_string()),
+        Some(1),
+        Some("cut-min-edges".to_string()),
+    );
+    assert_eq!(launch(&w), at_launch);
+    let version = |w: &World| w.strategy().map(|s| (s.version, s.selected.id));
+
+    // 回答待ちの v2（selected が別の候補で、文書が stale）。
+    let stale_v2 = w.doc(2, |doc| {
+        select("continue-pilots")(doc);
+        doc["source_revision"]["request_sha256"] = json!("0".repeat(64));
+    });
+    let sha2 = w.produce(&doc_task, 2, &stale_v2);
+    w.raise(&doc_task, "D2", 2, &sha2);
+    assert_eq!(version(&w), Some((1, "cut-min-edges".into())), "open v2");
+    // 人が却下した v2。
+    w.answer("D2", strategy::REJECT_OPTION, "human:rmaeda");
+    assert_eq!(
+        version(&w),
+        Some((1, "cut-min-edges".into())),
+        "rejected v2"
+    );
+    // 人でない承認の v3（stale でない）。
+    let sha3 = w.produce(&doc_task, 3, &w.doc(3, select("continue-pilots")));
+    w.raise(&doc_task, "D3", 3, &sha3);
+    w.answer("D3", strategy::APPROVE_OPTION, "operator:ops");
+    assert_eq!(
+        version(&w),
+        Some((1, "cut-min-edges".into())),
+        "non-human v3"
+    );
+    // 人が承認した stale な v4: 出さず、v1 にも戻らない。
+    w.approved(&doc_task, "D4", 4, |doc| {
+        select("continue-pilots")(doc);
+        doc["source_revision"]["request_sha256"] = json!("0".repeat(64));
+    });
+    assert_eq!(version(&w), None, "approved stale v4");
+    // 起票時の版は root の参照のまま。
+    assert_eq!(launch(&w), at_launch);
 }

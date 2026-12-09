@@ -269,7 +269,15 @@ fn worker_decisions_are_validated_and_self_is_resolved() {
         serde_json::json!({"key": "w5", "question": "q"}),
         raw("w1", &["b"]),
     ];
-    let batch = prepare_worker_decisions(&field(&items), Some("a"), &units, &stages, &taken, 8);
+    let batch = prepare_worker_decisions(
+        &field(&items),
+        Some("a"),
+        &units,
+        &stages,
+        &taken,
+        &BTreeSet::new(),
+        8,
+    );
     assert_eq!(
         batch
             .accepted
@@ -290,6 +298,7 @@ fn worker_decisions_are_validated_and_self_is_resolved() {
         &BTreeSet::new(),
         &BTreeSet::new(),
         &BTreeMap::new(),
+        &BTreeSet::new(),
         8,
     );
     assert_eq!(atomic.accepted.len(), 1);
@@ -323,7 +332,15 @@ fn worker_decisions_beyond_the_cap_are_bundled() {
         serde_json::to_value(high).unwrap(),
         raw("w4", &["a"]),
     ];
-    let batch = prepare_worker_decisions(&field(&items), None, &units, &BTreeSet::new(), &taken, 2);
+    let batch = prepare_worker_decisions(
+        &field(&items),
+        None,
+        &units,
+        &BTreeSet::new(),
+        &taken,
+        &BTreeSet::new(),
+        2,
+    );
     assert_eq!(batch.accepted.len(), 2);
     assert_eq!(batch.accepted[0].key, "w1");
     let bundle = &batch.accepted[1];
@@ -344,6 +361,7 @@ fn worker_decisions_beyond_the_cap_are_bundled() {
         &units,
         &BTreeSet::new(),
         &BTreeMap::new(),
+        &BTreeSet::new(),
         0,
     );
     assert_eq!(zero.accepted.len(), 1);
@@ -354,6 +372,7 @@ fn worker_decisions_beyond_the_cap_are_bundled() {
         &units,
         &BTreeSet::new(),
         &BTreeMap::new(),
+        &BTreeSet::new(),
         1,
     );
     assert_eq!(
@@ -393,7 +412,15 @@ fn rejected_worker_decisions_become_one_self_decision() {
         raw("h0", &["b"]),
         raw("h1", &["b"]),
     ];
-    let batch = prepare_worker_decisions(&field(&items), Some("a"), &units, &stages, &taken, 8);
+    let batch = prepare_worker_decisions(
+        &field(&items),
+        Some("a"),
+        &units,
+        &stages,
+        &taken,
+        &BTreeSet::new(),
+        8,
+    );
     assert_eq!(
         batch
             .accepted
@@ -445,6 +472,7 @@ fn rejected_worker_decisions_become_one_self_decision() {
         &BTreeSet::new(),
         &BTreeSet::new(),
         &BTreeMap::new(),
+        &BTreeSet::new(),
         8,
     );
     let ae = atomic.escalated.expect("atomic run");
@@ -459,13 +487,21 @@ fn rejected_worker_decisions_become_one_self_decision() {
         &BTreeSet::new(),
         &BTreeSet::new(),
         &recorded,
+        &BTreeSet::new(),
         8,
     );
     assert_eq!(again.rejected.len(), 1);
     assert!(again.escalated.is_none());
     // 拒否が無ければ（受け付けた・束ねただけなら）まとめは無い。
-    let clean =
-        prepare_worker_decisions(&field(&items[..1]), Some("a"), &units, &stages, &taken, 0);
+    let clean = prepare_worker_decisions(
+        &field(&items[..1]),
+        Some("a"),
+        &units,
+        &stages,
+        &taken,
+        &BTreeSet::new(),
+        0,
+    );
     assert!(clean.escalated.is_none());
     assert!(clean.rejected.is_empty());
 }
@@ -481,6 +517,7 @@ fn batch_from_result(text: &str, self_key: Option<&str>) -> WorkerDecisionBatch 
             &units,
             &BTreeSet::new(),
             &BTreeMap::new(),
+            &BTreeSet::new(),
             8,
         ),
         // dispatcher は要求の無い本文で `None` を返す（何も記録しない）。
@@ -552,4 +589,107 @@ fn decision_fail_closed_non_array_decisions_become_one_rejected_decision() {
 #[test]
 fn decision_committed_schema_matches_generated() {
     crate::assert_committed_schema("protocol/decision.schema.json", &schema_value());
+}
+
+/// ADR 2026-12-09-worker-decision-reask D4: run の unit が答えを待っている決定（`waiting`）を key と問いを変えずに書いた要求は
+/// `waits` に入り、新しい決定にも受け付けなかった要求にもならない。key が同じで問いが違う要求は今までどおり受け付けなかった要求の
+/// まとめに、答えを待っていない記録済みの key は今までどおり読み直しに、key の違う要求は似た問いでも新しい決定になる。既存の
+/// 試験は `waiting` を渡さないので、出し直しが読み直しとして黙って捨てられ unit を止めないこと（ADR の原因 2.）を検出できない。
+#[test]
+fn worker_redeclared_waiting_decision_waits() {
+    let units: BTreeSet<String> = ["a", "b"].iter().map(|s| s.to_string()).collect();
+    let taken: BTreeMap<String, String> = [
+        ("w1".to_string(), "question w1?".to_string()),
+        ("h0".to_string(), "question h0?".to_string()),
+    ]
+    .into();
+    let waiting: BTreeSet<String> = ["w1".to_string()].into();
+    let mut similar = raw("w2", &["self"]);
+    similar["question"] = serde_json::json!("question w1?");
+    let items = vec![
+        raw("w1", &["self"]),
+        raw("w1", &["b"]),
+        raw("h0", &["self"]),
+        similar,
+    ];
+    let batch = prepare_worker_decisions(
+        &field(&items),
+        Some("a"),
+        &units,
+        &BTreeSet::new(),
+        &taken,
+        &waiting,
+        8,
+    );
+    assert_eq!(batch.waits, vec!["w1".to_string()]);
+    assert_eq!(
+        batch
+            .accepted
+            .iter()
+            .map(|d| d.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["w2"],
+        "a different key is a new decision even with the same question"
+    );
+    assert_eq!(batch.rejected.len(), 1, "{:?}", batch.rejected);
+    assert!(batch.rejected[0].contains("h0"), "{:?}", batch.rejected);
+    assert!(batch.escalated.is_none(), "a re-read is not escalated");
+
+    let mut reworded = raw("w1", &["self"]);
+    reworded["question"] = serde_json::json!("question w1, reworded?");
+    let changed = prepare_worker_decisions(
+        &field(&[reworded]),
+        Some("a"),
+        &units,
+        &BTreeSet::new(),
+        &taken,
+        &waiting,
+        8,
+    );
+    assert!(changed.waits.is_empty());
+    assert_eq!(changed.rejected.len(), 1);
+    let e = changed
+        .escalated
+        .expect("a changed question reaches a human");
+    assert!(
+        e.question.contains("question w1, reworded?"),
+        "{}",
+        e.question
+    );
+
+    let not_waiting = prepare_worker_decisions(
+        &field(&items[..1]),
+        Some("a"),
+        &units,
+        &BTreeSet::new(),
+        &taken,
+        &BTreeSet::new(),
+        8,
+    );
+    assert!(not_waiting.waits.is_empty());
+    assert_eq!(not_waiting.rejected.len(), 1, "the plain re-read");
+    assert!(not_waiting.escalated.is_none());
+}
+
+/// ADR 2026-12-09-worker-decision-reask D3: 答え待ちの前置きの 1 行は、束ね・拒否のまとめと同じ要約（key・問い・選択肢・推奨）。
+#[test]
+fn pending_line_lists_key_question_options_and_recommendation() {
+    let request = request_from_spec(
+        &spec("w1", &["a"]),
+        Vec::new(),
+        DecisionRaisedBy {
+            task_id: TaskId::new(),
+            run_id: None,
+            origin: DecisionOrigin::Worker,
+        },
+    );
+    assert_eq!(
+        pending_line(&request),
+        format!("- {}", spec_summary(&spec("w1", &["a"])))
+    );
+    assert!(
+        pending_line(&request).starts_with("- w1 question w1?（選択肢: "),
+        "{}",
+        pending_line(&request)
+    );
 }

@@ -92,7 +92,7 @@ WorkUnit `U`（節点 `N` の unit）について、次をすべて満たす決�
   決定が閉じると `U` を戻す（D2 の決定は `U` を名指しするか `needs_decisions` にあるので、解放の規則が同じ行を見る）。
 - 監査: 出し直しを受け取った run には進行の 1 行（`WorkerProgress`。「worker が答えを待っている決定 <key> を出し直したので、
   新しい決定は記録せず、WorkUnit <U> をその答えまで止めます」）を残し、`U` の止めは既存の `WorkUnitTransitioned{reason:
-  "decision"}` と run の outcome（「decision: WorkUnit <U> は人の決定を待ちます（決定 <n> 件。…）」）に残る。
+  "decision"}` と run の outcome（「decision: WorkUnit <U> は人の決定を待ちます（決定の要求 <n> 件。ADR-0079 D7）」。<n> は新しく記録した決定と出し直しで待つ決定の和）に残る。
 - 決定の待ちの規則（`task_ops::decision::hold` と ADR-0079 付記 2026-12-08）は変えない。
 
 ## 範囲の外（残ること）

@@ -209,6 +209,8 @@ fn prompt_header(task: &Task, context: &RunContext, run_id: &str, artifacts: &st
                 }
                 out.push('\n');
             }
+            // ADR 2026-12-09-worker-decision-reask D3: この leaf が答えを待っている未回答の決定（無ければ空）。
+            out.push_str(&crate::preamble::pending_decisions_section(wu, artifacts));
             // ADR-0079 付記 R7-5 D3: 直前の run が done を返したのに daemon の check が落ちたときだけ（無ければ空）。
             out.push_str(&previous_check_failures_section(wu, artifacts));
             // ADR-0074 D1.2（Phase F2b）: WU ごとの worktree で走る run だけ（無ければ空）。

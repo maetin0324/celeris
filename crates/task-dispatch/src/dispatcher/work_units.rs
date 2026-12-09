@@ -1584,6 +1584,13 @@ impl Dispatcher {
             }
             _ => Vec::new(),
         };
+        // ADR 2026-12-09-worker-decision-reask D3: この leaf が答えを待っている決定（前置きの答え待ちの節。無ければ空）。
+        let pending_decisions = if self.config.execution.limits.tree.enabled {
+            task_ops::decision::leaf_pending_lines(self.store.as_ref(), task_id, wu)
+                .map_err(ops_to_store)?
+        } else {
+            Vec::new()
+        };
         let events = self.store.events_for(task_id)?;
         // ADR-0074 付記（2026-10-02）: 前の段の途中確認で人が continue に付けたメモ（同じ「人の決定」節。tree に依らない）。
         human_decisions.extend(task_ops::phase_gate::continue_note_lines(
@@ -1605,6 +1612,7 @@ impl Dispatcher {
             branch,
             parallel_siblings,
             human_decisions,
+            pending_decisions,
             previous_check_failures,
         })
     }

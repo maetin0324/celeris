@@ -3,7 +3,8 @@
 //! `needs_decisions` に回答済みでない key がある間、決定の出どころを問わず待つ（[`held_by_decisions`]）。回答・取り下げの
 //! 解放（`decision::release_rows`）、クラスタ job の終了（`decision::holds_unit`）、計画の採用（`tree_plan`）、
 //! `pending` → `ready` の昇格（[`promotions`]・[`held_rows`]）、dispatch の前の `ready` の止め直し（[`ready_holds`]・[`rehold_ready`]）、
-//! 子 task の作成（[`is_held`]）が同じ関数を使う。store を読むだけで、LLM なし。
+//! 子 task の作成（[`is_held`]）が同じ関数を使う。WorkUnit が答えを待っている決定（[`waiting_decisions`]。前置きの答え待ちの
+//! 節と出し直しの受け取り。ADR 2026-12-09-worker-decision-reask）も同じ照合（[`names_unit`]）を使う。store を読むだけで、LLM なし。
 
 use std::collections::BTreeSet;
 
@@ -266,6 +267,29 @@ pub fn rehold_ready(store: &SqliteStore, node_id: TaskId) -> Result<Vec<WorkUnit
         store.work_unit_transition(node_id, row, event)?;
     }
     store.work_units_for(node_id)
+}
+
+/// ADR 2026-12-09-worker-decision-reask D2: unit `u` が答えを待っている決定（節点 `node_id` が出した open の行で、
+/// [`names_unit`] に当たるか key が `u` の `needs_decisions` にあるもの。[`held_by_decisions`] のうち open の行の部分）を
+/// 作成の順に返す。`replan` と答えて次の計画を待つ行は含めない（人に問うことが残っていない）。WorkUnit の run の前置きの
+/// 答え待ちの節と、run の `result.json` の出し直しの受け取り（`decision::prepare_worker_decisions` の `waiting`）が使う。
+pub fn waiting_decisions(
+    store: &SqliteStore,
+    node_id: TaskId,
+    u: &WorkUnitRow,
+) -> Result<Vec<DecisionRow>, StoreError> {
+    let Some(node) = store.get(node_id)? else {
+        return Ok(Vec::new());
+    };
+    Ok(store
+        .decisions_list(Some(task_core::tree::root_id_of(&node)))?
+        .into_iter()
+        .filter(|r| {
+            r.task_id == node.id
+                && r.status == DecisionStatus::Open
+                && (names_unit(&r.request, u) || u.needs_decisions.contains(&r.key))
+        })
+        .collect())
 }
 
 /// 子 task の作成の前に: kind task の unit `u` に決定の待ちがあるか（[`held_unit_ids`]）。

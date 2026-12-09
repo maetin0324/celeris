@@ -432,14 +432,34 @@ impl Dispatcher {
             .saturating_sub(open_node)
             .min(limits.max_open_decisions_per_tree.saturating_sub(open_tree));
         let self_key = wu.map(|w| w.key.as_str());
+        // ADR 2026-12-09-worker-decision-reask D4: run の unit が答えを待っている決定（前置きの答え待ちの節と同じ規則）。
+        // その決定を key と問いを変えずに書いた要求は、新しい決定にせずにその答えを待つ。atomic の run は空。
+        let waiting: std::collections::BTreeSet<String> = match wu {
+            Some(w) => {
+                task_ops::decision::hold::waiting_decisions(self.store.as_ref(), task.id, w)?
+                    .into_iter()
+                    .map(|r| r.key)
+                    .collect()
+            }
+            None => std::collections::BTreeSet::new(),
+        };
         let batch = task_core::decision::prepare_worker_decisions(
-            &field, self_key, &unit_keys, &stages, &taken, cap,
+            &field, self_key, &unit_keys, &stages, &taken, &waiting, cap,
         );
         let mut events: Vec<Event> = Vec::new();
         for reason in &batch.rejected {
             events.push(Event::worker_progress(
                 run_id,
                 format!("worker の決定の要求を記録できませんでした（ADR-0079 D7）: {reason}"),
+            ));
+        }
+        for key in &batch.waits {
+            events.push(Event::worker_progress(
+                run_id,
+                format!(
+                    "worker が答えを待っている決定 {key} を出し直したので、新しい決定は記録せず、WorkUnit {} をその答えまで止めます（ADR 2026-12-09-worker-decision-reask）",
+                    self_key.unwrap_or(task_core::decision::NEEDED_BEFORE_SELF)
+                ),
             ));
         }
         if !batch.bundled.is_empty() {
@@ -458,8 +478,8 @@ impl Dispatcher {
             return Ok(Some(WorkerDecisions {
                 events,
                 held_rows: Vec::new(),
-                self_hold: false,
-                count: 0,
+                self_hold: !batch.waits.is_empty(),
+                count: batch.waits.len(),
             }));
         }
         let mut path =
@@ -483,9 +503,10 @@ impl Dispatcher {
             origin: task_core::DecisionOrigin::Worker,
         };
         let self_target = self_key.unwrap_or(task_core::decision::NEEDED_BEFORE_SELF);
-        let self_hold = recorded
-            .iter()
-            .any(|d| d.needed_before.iter().any(|n| n == self_target));
+        let self_hold = !batch.waits.is_empty()
+            || recorded
+                .iter()
+                .any(|d| d.needed_before.iter().any(|n| n == self_target));
         for spec in &recorded {
             events.push(Event::DecisionRequested {
                 decision: Box::new(task_core::decision::request_from_spec(
@@ -537,7 +558,7 @@ impl Dispatcher {
             events,
             held_rows,
             self_hold,
-            count: recorded.len(),
+            count: recorded.len() + batch.waits.len(),
         }))
     }
 

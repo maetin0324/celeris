@@ -412,6 +412,9 @@ impl DecisionRecord {
 /// D7: 回答を入力に入れる節の見出し（子 task の `objective` の末尾と leaf の前置きで同じ）。
 pub const DECISIONS_HEADING: &str = "## 人の決定（ADR-0079 D7）";
 
+/// ADR 2026-12-09-worker-decision-reask D3: WorkUnit が答えを待っている決定を leaf の前置きに出す節の見出し。
+pub const PENDING_DECISIONS_HEADING: &str = "## 答えを待っている決定（ADR 2026-12-09）";
+
 /// R3a: 自由記述の回答（`choice` の決定で `option` を省いたとき）の `DecisionAnswer.option`。
 pub const FREE_TEXT_OPTION: &str = "other";
 /// R3a: 回答の `note` の上限（文字数。`task_ops::regate::NOTE_MAX_CHARS` と同じ）。
@@ -609,6 +612,9 @@ pub struct WorkerDecisionBatch {
     /// （key [`REJECTED_KEY`]、`needed_before` は `self`〈leaf の run なら leaf の key〉）。人に出すものが無ければ `None`
     /// （拒否が無い・key の重複が同じ問いの読み直しだけ・同じ問いのまとめが記録済み。D3）。上限 `cap` は数えない。
     pub escalated: Option<DecisionSpec>,
+    /// ADR 2026-12-09-worker-decision-reask D4: run の unit が答えを待っている決定（`waiting`）を key と問いを変えずに
+    /// 書いた要求の key。新しい決定にはせず、要求を出した仕事をその答えまで止める（`rejected` には入れない）。
+    pub waits: Vec<String>,
 }
 
 impl WorkerDecisionBatch {
@@ -636,13 +642,16 @@ struct RejectedRequest {
 /// この節点で既に使われている決定の key とその問い。`cap` は新しく開ける決定の数（D3 の `max_open_decisions`
 /// の残り）: 超えれば先頭 `cap − 1` 件を残し、残りを 1 件の決定に束ねる（`cap = 0` でも 1 件には束ねる）。
 /// 受け付けなかった要求は `rejected`（進行の 1 行の理由）に入れ、人に出すものを 1 件の決定 `escalated` にまとめる
-/// （ADR 2026-11-18-rejected-worker-decisions-reach-human）。
+/// （ADR 2026-11-18-rejected-worker-decisions-reach-human）。`waiting` は run の unit が答えを待っている決定の key
+/// （`task_ops::decision::hold::waiting_decisions`。atomic の run は空）: その key を `taken` と同じ問いで書いた要求は
+/// `waits` に入れる（ADR 2026-12-09-worker-decision-reask D4）。
 pub fn prepare_worker_decisions(
     field: &serde_json::Value,
     self_key: Option<&str>,
     units: &BTreeSet<String>,
     stages: &BTreeSet<String>,
     taken: &BTreeMap<String, String>,
+    waiting: &BTreeSet<String>,
     cap: usize,
 ) -> WorkerDecisionBatch {
     let mut out = WorkerDecisionBatch::default();
@@ -696,6 +705,13 @@ pub fn prepare_worker_decisions(
             continue;
         }
         if let Some(question) = used.get(&spec.key) {
+            // ADR 2026-12-09-worker-decision-reask D4: 答えを待っている決定の出し直し（key と問いが同じ）は、その答えを待つ。
+            if *question == spec.question && waiting.contains(&spec.key) {
+                if !out.waits.contains(&spec.key) {
+                    out.waits.push(spec.key.clone());
+                }
+                continue;
+            }
             let reason = format!(
                 "decision {}: the key is already used on this node",
                 spec.key
@@ -788,22 +804,41 @@ fn free_key(base: &str, used: &BTreeMap<String, String>) -> String {
 
 /// 決定 1 件の 1 行の要約（`<key> <問い>（選択肢: <key>=<label> / …。推奨: <label>）`）。束ねと拒否のまとめの問いが使う。
 fn spec_summary(d: &DecisionSpec) -> String {
-    let recommended = d
-        .options
+    summary_line(&d.key, &d.question, &d.options, &d.recommended)
+}
+
+/// ADR 2026-12-09-worker-decision-reask D3: WorkUnit が答えを待っている決定の前置きの 1 行
+/// （`- <key> <問い>（選択肢: <key>=<label> / …。推奨: <label>）`。束ね・拒否のまとめと同じ要約）。
+pub fn pending_line(request: &DecisionRequest) -> String {
+    format!(
+        "- {}",
+        summary_line(
+            &request.key,
+            &request.question,
+            &request.options,
+            &request.recommended
+        )
+    )
+}
+
+/// 決定の key・問い・選択肢・推奨の 1 行の要約（[`spec_summary`] と [`pending_line`] が共有する書式）。
+fn summary_line(
+    key: &str,
+    question: &str,
+    options: &[DecisionOption],
+    recommended: &str,
+) -> String {
+    let recommended = options
         .iter()
-        .find(|o| o.key == d.recommended)
+        .find(|o| o.key == recommended)
         .map(|o| o.label.as_str())
-        .unwrap_or(d.recommended.as_str());
-    let options = d
-        .options
+        .unwrap_or(recommended);
+    let options = options
         .iter()
         .map(|o| format!("{}={}", o.key, o.label))
         .collect::<Vec<_>>()
         .join(" / ");
-    format!(
-        "{} {}（選択肢: {options}。推奨: {recommended}）",
-        d.key, d.question
-    )
+    format!("{key} {question}（選択肢: {options}。推奨: {recommended}）")
 }
 
 /// 読めなかった要求の 1 行の要約（位置〈要素は `#n`、配列でない欄は `#field`〉と、読めれば文字列の `key` と `question`）。

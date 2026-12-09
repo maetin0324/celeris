@@ -1016,6 +1016,12 @@ pub struct WorkUnitPromptContext {
     /// 「人の決定」節に出す）。無ければ空でプロンプトは変わらない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub human_decisions: Vec<String>,
+    /// ADR 2026-12-09-worker-decision-reask D3: この leaf が答えを待っている未回答の決定（同じ節点が出した open の決定で、
+    /// `needed_before` がこの leaf かその段階、または key が `needs_decisions` にあるもの）。固定の書式
+    /// `- <key> <question>（選択肢: <key>=<label> / …。推奨: <label>）`で、前置きの「答えを待っている決定」節に出す。
+    /// 無ければ空でプロンプトは変わらない。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_decisions: Vec<String>,
     /// ADR-0079 付記 R7-5 D3: この WU の直前の run が `done` を返したのに daemon の `checks` が不合格だったときだけ、
     /// その記録（先頭の行が `cwd: <走らせた所>`、続いて不合格の検査ごとに判定文 1 行）。前置きの
     /// 「前回の run の check の不合格」節に出す。無ければ空でプロンプトは変わらない。

@@ -38,6 +38,33 @@ use crate::protocol::{ConversationAddressee, MilestoneReviewContext, RunContext}
 /// ADR-0079 D7（Phase R3a）: leaf の前置きの「人の決定」節の見出し（子 task の objective の末尾と同じ）。
 pub const HUMAN_DECISIONS_HEADING: &str = task_core::decision::DECISIONS_HEADING;
 
+/// ADR 2026-12-09-worker-decision-reask D3: leaf の前置きの「答えを待っている決定」節（`WorkUnitPromptContext.pending_decisions`
+/// が空なら空文字列で、プロンプトは変わらない）。見出し・各決定の 1 行・出し直さずに待つ方法を書く。
+pub fn pending_decisions_section(
+    wu: &crate::protocol::WorkUnitPromptContext,
+    artifacts: &str,
+) -> String {
+    if wu.pending_decisions.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("{}\n", task_core::decision::PENDING_DECISIONS_HEADING);
+    out.push_str(
+        "この WorkUnit は次の人の決定の答えを待っています（まだ答えはありません）。答えに依らない作業だけを進めてください。\n",
+    );
+    for line in &wu.pending_decisions {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "- 同じ問いを別の key で `decisions` に出し直さないでください（受信箱に同じ問いが 2 件並びます）。\n\
+         - 答えが無いと進めないなら、その決定を `key` と `question` を上の行のまま変えずに（`options`・`recommended` も上の行のとおり、\
+         `needed_before` は `[\"self\"]`）`{artifacts}/result.json` の `decisions` に書いて終えてください。新しい決定にはならず、\
+         この WorkUnit は答えが出るまで止まり、答えは次の run の前置きに入ります。\n\
+         - 上に無い別の問いは、今までどおり新しい key で出せます。\n\n"
+    ));
+    out
+}
+
 /// ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける worker の run（`context.decision_requests`。木の
 /// 節点と、計画の無い Execute の非対話の task の run。dispatcher の `accepts_worker_decisions` が決める）にだけ出す、
 /// `result.json` の `decisions` で人への決定の要求を出す方法。

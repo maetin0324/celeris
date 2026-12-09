@@ -6323,6 +6323,13 @@
           },
           "type": "array"
         },
+        "pending_decisions": {
+          "description": "ADR 2026-12-09-worker-decision-reask D3: この leaf が答えを待っている未回答の決定（同じ節点が出した open の決定で、\n`needed_before` がこの leaf かその段階、または key が `needs_decisions` にあるもの）。固定の書式\n`- <key> <question>（選択肢: <key>=<label> / …。推奨: <label>）`で、前置きの「答えを待っている決定」節に出す。\n無ければ空でプロンプトは変わらない。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "plan_overview": {
           "description": "D9: 計画の中の WU 一覧（key・title・status を 1 行ずつ）。",
           "items": {

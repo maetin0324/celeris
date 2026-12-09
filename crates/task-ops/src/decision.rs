@@ -959,6 +959,19 @@ pub fn leaf_decision_lines(
     Ok(out)
 }
 
+/// ADR 2026-12-09-worker-decision-reask D3: `leaf`（WU）の前置きの答え待ちの節に入れる行（その unit が答えを待っている
+/// 決定〈`hold::waiting_decisions`〉の key・問い・選択肢・推奨。固定の書式 `task_core::decision::pending_line`）。
+pub fn leaf_pending_lines(
+    store: &SqliteStore,
+    task_id: TaskId,
+    unit: &WorkUnitRow,
+) -> Result<Vec<String>, OpsError> {
+    Ok(hold::waiting_decisions(store, task_id, unit)?
+        .iter()
+        .map(|r| decision::pending_line(&r.request))
+        .collect())
+}
+
 /// ADR-0079 D7（Phase R3a）: 回答済みの run 時の上限（`limit:*` の `raise-once` / `replan`）の件数を種類ごとに
 /// （木全体の上限は木で、節点の replan〈`max_replans`〉は `node` の決定だけ）。daemon が上限に余裕を足すのに使う。
 pub fn limit_allowances(

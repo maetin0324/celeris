@@ -70,3 +70,10 @@ task 01M7Q5ZABN9NFQCH6QBTTP3EZ8（アーキ v4 E の子）の WorkUnit `target-l
   変えない（`accepted`・`rejected`・`bundled` は今までどおり）。`worker_declared_decisions` は形の誤りの要素
   （`{"key":"broken"}`）を「捨てられる」と確かめていた。この契約は D1 で廃止したので、その要素と確かめを外し、
   新しい期待値は上の dispatcher の試験で確かめる。
+
+## 付記 2026-12-09（D3 の例外: 答えを待っている決定の出し直し）
+
+[ADR 2026-12-09-worker-decision-reask](2026-12-09-worker-decision-reask.md) D4: WorkUnit の run が、その unit が答えを待っている決定
+（同じ節点・open・`needed_before` がその unit かその段階、または `needs_decisions` にある key。`task_ops::decision::hold::waiting_decisions`）
+を key と問いを変えずに書いた要求は、D3 の読み直しとして捨てず、新しい決定も記録せずに、その unit を答えまで止める
+（`WorkerDecisionBatch.waits`）。それ以外の key の重複（答えを待っていない決定の読み直し・問いの違う重複）は D3 のまま。

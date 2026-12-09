@@ -238,6 +238,58 @@ fn leaf_prompt_carries_human_decisions_and_the_decision_request_contract() {
     );
 }
 
+/// ADR 2026-12-09-worker-decision-reask D3: leaf が答えを待っている決定は、前置きの「答えを待っている決定」節に 1 行ずつ
+/// （key・問い・選択肢・推奨）出て、出し直さずに待つ方法（key と問いを変えずに `decisions` に書く）を添える。節は「人の決定」節の
+/// 後に置く。空ならプロンプトは変わらない（既存の試験は答え待ちの節を持たないので、節が出ないことを検出できない）。
+#[test]
+fn leaf_prompt_lists_pending_decisions_and_how_to_wait() {
+    let task = crate::protocol::tests::sample_task();
+    let wu = crate::protocol::WorkUnitPromptContext {
+        key: "real-eval".into(),
+        title: "real-eval".into(),
+        objective: "evaluate the raw output".into(),
+        human_decisions: vec!["- h1 which backend: manual（推奨と異なる）".into()],
+        ..Default::default()
+    };
+    let plain = build_prompt(
+        &task,
+        &RunContext {
+            work_unit: Some(wu.clone()),
+            ..RunContext::default()
+        },
+        "run-1",
+        "artifacts",
+    );
+    assert!(!plain.contains(task_core::decision::PENDING_DECISIONS_HEADING));
+    let line = "- pilot-run did the pilot run finish（選択肢: ran=流し終えた / not-run=流さない。推奨: 流し終えた）";
+    let with = build_prompt(
+        &task,
+        &RunContext {
+            work_unit: Some(crate::protocol::WorkUnitPromptContext {
+                pending_decisions: vec![line.into()],
+                ..wu
+            }),
+            ..RunContext::default()
+        },
+        "run-1",
+        "artifacts",
+    );
+    let section = format!(
+        "{}\nこの WorkUnit は次の人の決定の答えを待っています（まだ答えはありません）。答えに依らない作業だけを進めてください。\n{line}\n",
+        task_core::decision::PENDING_DECISIONS_HEADING
+    );
+    assert!(with.contains(&section), "{with}");
+    assert!(with.contains("同じ問いを別の key で `decisions` に出し直さないでください"));
+    assert!(with.contains("`artifacts/result.json` の `decisions` に書いて終えてください"));
+    let human = with
+        .find(crate::preamble::HUMAN_DECISIONS_HEADING)
+        .expect("human decisions");
+    let pending = with
+        .find(task_core::decision::PENDING_DECISIONS_HEADING)
+        .expect("pending decisions");
+    assert!(human < pending, "the answers come first");
+}
+
 /// ADR-0079 付記 R7-5 D3: 前の run の check の不合格は次の run の前置きに出る（cwd・判定文・`plan_issue` の申告の仕方）。
 /// 空ならプロンプトは変わらない。
 #[test]
@@ -347,6 +399,7 @@ fn build_prompt_replaces_the_objective_and_acceptance_with_the_work_unit_when_pr
             branch: None,
             parallel_siblings: Vec::new(),
             human_decisions: Vec::new(),
+            pending_decisions: Vec::new(),
             previous_check_failures: Vec::new(),
         }),
         ..RunContext::default()

@@ -532,20 +532,18 @@ impl Dispatcher {
                     })
                     .cloned()
                     .collect();
+                // ADR-0079 付記（2026-12-09）4.: 回答の遷移に、決定の待ちがあれば止めの遷移を同じ書き込みで積む。
+                let now = rfc3339(OffsetDateTime::now_utc());
                 for wu in resumable {
                     let resumed = crate::execution_scheduler::resume_after_answer(&wu);
-                    self.store.work_unit_transition(
+                    let (row, events) = task_ops::decision::hold::after_answer(
+                        &self.store,
                         task_id,
-                        resumed.clone(),
-                        Event::WorkUnitTransitioned {
-                            work_unit_id: wu.id.clone(),
-                            key: wu.key.clone(),
-                            from: task_core::WorkUnitStatus::Blocked,
-                            to: resumed.status,
-                            reason: "answer".to_string(),
-                            run_id: None,
-                        },
+                        resumed,
+                        &now,
                     )?;
+                    self.store
+                        .work_unit_transition_with_events(task_id, row, events)?;
                 }
                 units = self.store.work_units_for(task_id)?;
             }

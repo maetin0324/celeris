@@ -3,8 +3,9 @@
 //! `needs_decisions` に回答済みでない key がある間、決定の出どころを問わず待つ（[`held_by_decisions`]）。回答・取り下げの
 //! 解放（`decision::release_rows`）、クラスタ job の終了（`decision::holds_unit`）、計画の採用（`tree_plan`）、
 //! `pending` → `ready` の昇格（[`promotions`]・[`held_rows`]）、dispatch の前の `ready` の止め直し（[`ready_holds`]・[`rehold_ready`]）、
-//! 子 task の作成（[`is_held`]）が同じ関数を使う。WorkUnit が答えを待っている決定（[`waiting_decisions`]。前置きの答え待ちの
-//! 節と出し直しの受け取り。ADR 2026-12-09-worker-decision-reask）も同じ照合（[`names_unit`]）を使う。store を読むだけで、LLM なし。
+//! 子 task の作成（[`is_held`]）、質問等への回答の再開（[`after_answer`]）が同じ関数を使う。WorkUnit が答えを待っている決定
+//! （[`waiting_decisions`]。前置きの答え待ちの節と出し直しの受け取り。ADR 2026-12-09-worker-decision-reask）も同じ照合
+//! （[`names_unit`]）を使う。store を読むだけで、LLM なし。
 
 use std::collections::BTreeSet;
 
@@ -152,6 +153,35 @@ pub fn hold_row_by_run(u: &WorkUnitRow, now: &str, run: &str) -> (WorkUnitRow, E
         *run_id = Some(run.to_string());
     }
     (row, event)
+}
+
+/// ADR-0079 付記（2026-12-09）4.: 人の質問等への回答で `blocked` から戻した行 `resumed`（task-dispatch の
+/// `execution_scheduler::resume_after_answer`。`ready` か `needs_continuation`）の書き込み。回答の遷移（`blocked` → `resumed` の
+/// 状態、理由 `answer`。D18 の窓を 0 に戻す）を残し、決定の待ちがあれば（[`held_rows`]。昇格と同じ規則）止めの遷移
+/// （[`hold_row`]。`from` は `resumed` の状態で、解放はそこに戻る）を続けて積む。書く行と event の列を返し、呼び出し側は
+/// 1 回の書き込みで書く。
+pub fn after_answer(
+    store: &SqliteStore,
+    node_id: TaskId,
+    resumed: WorkUnitRow,
+    now: &str,
+) -> Result<(WorkUnitRow, Vec<Event>), StoreError> {
+    let answer = Event::WorkUnitTransitioned {
+        work_unit_id: resumed.id.clone(),
+        key: resumed.key.clone(),
+        from: WorkUnitStatus::Blocked,
+        to: resumed.status,
+        reason: "answer".to_string(),
+        run_id: None,
+    };
+    let held = held_rows(store, node_id, vec![resumed.clone()])?
+        .iter()
+        .any(|r| r.status == WorkUnitStatus::Blocked);
+    if !held {
+        return Ok((resumed, vec![answer]));
+    }
+    let (row, hold) = hold_row(&resumed, now);
+    Ok((row, vec![answer, hold]))
 }
 
 /// ADR-0079 付記（2026-12-08）3.: `pending` → `ready` に上げる行 `rows` のうち、決定の待ちがある unit

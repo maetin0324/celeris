@@ -936,16 +936,28 @@ pub fn inbox_items(
         .collect())
 }
 
-/// ADR-0079 D7（Phase R3a）: `leaf`（WU）の前置きの「人の決定」節に入れる行（その unit が待っていた決定
-/// 〈`needs_decisions`〉と、その unit を名指しした決定〈worker の `self` を含む〉の回答。固定の書式）。
+/// leaf（WU）の前置きの決定の 2 つの節に入れる行（[`leaf_decision_lines`]）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LeafDecisionLines {
+    /// ADR-0079 D7（Phase R3a）: 「人の決定」節。その unit が待っていた決定〈`needs_decisions`〉と、その unit を名指しした
+    /// 決定〈worker の `self` を含む〉の回答（固定の書式 `decision::answer_line`）。
+    pub answered: Vec<String>,
+    /// ADR 2026-12-09-worker-decision-reask D3: 「答えを待っている決定」節。その unit が答えを待っている決定
+    /// 〈`hold::waiting_decisions`〉の key・問い・選択肢・推奨（固定の書式 `decision::pending_line`）。
+    pub pending: Vec<String>,
+}
+
+/// `leaf`（節点 `task_id` の WU）の前置きの決定の節に入れる行（[`LeafDecisionLines`]）。節点が無ければ空。
 pub fn leaf_decision_lines(
     store: &SqliteStore,
     task_id: TaskId,
-    root_id: TaskId,
     unit: &WorkUnitRow,
-) -> Result<Vec<String>, OpsError> {
-    let mut out = Vec::new();
-    for r in store.decisions_list(Some(root_id))? {
+) -> Result<LeafDecisionLines, OpsError> {
+    let Some(node) = store.get(task_id)? else {
+        return Ok(LeafDecisionLines::default());
+    };
+    let mut answered = Vec::new();
+    for r in store.decisions_list(Some(task_core::tree::root_id_of(&node)))? {
         if r.task_id != task_id || r.status != DecisionStatus::Answered {
             continue;
         }
@@ -953,23 +965,14 @@ pub fn leaf_decision_lines(
             continue;
         }
         if let Some(line) = decision::answer_line(&r.request) {
-            out.push(line);
+            answered.push(line);
         }
     }
-    Ok(out)
-}
-
-/// ADR 2026-12-09-worker-decision-reask D3: `leaf`（WU）の前置きの答え待ちの節に入れる行（その unit が答えを待っている
-/// 決定〈`hold::waiting_decisions`〉の key・問い・選択肢・推奨。固定の書式 `task_core::decision::pending_line`）。
-pub fn leaf_pending_lines(
-    store: &SqliteStore,
-    task_id: TaskId,
-    unit: &WorkUnitRow,
-) -> Result<Vec<String>, OpsError> {
-    Ok(hold::waiting_decisions(store, task_id, unit)?
+    let pending = hold::waiting_decisions(store, task_id, unit)?
         .iter()
         .map(|r| decision::pending_line(&r.request))
-        .collect())
+        .collect();
+    Ok(LeafDecisionLines { answered, pending })
 }
 
 /// ADR-0079 D7（Phase R3a）: 回答済みの run 時の上限（`limit:*` の `raise-once` / `replan`）の件数を種類ごとに

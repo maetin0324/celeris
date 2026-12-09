@@ -239,8 +239,7 @@ struct WorkerDecisions {
     events: Vec<Event>,
     /// 決定が指した他の unit（`pending` / `ready`）の `blocked(decision)` の行。
     held_rows: Vec<task_core::WorkUnitRow>,
-    /// `needed_before: self` の決定か、答えを待っている決定の出し直し（ADR 2026-12-09-worker-decision-reask D4）がある
-    /// （leaf なら done にせず止める、atomic なら節点を止める）。
+    /// `needed_before: self` の決定か答え待ちの決定の出し直し（ADR 2026-12-09 D4）がある（leaf は止め、atomic は節点を止める）。
     self_hold: bool,
     /// 待つ決定の数: 記録する決定（束ねた後。受け付けなかった要求のまとめを含む）と、出し直しで待つ既にある決定。
     count: usize,

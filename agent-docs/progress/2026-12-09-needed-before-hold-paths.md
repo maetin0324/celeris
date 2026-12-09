@@ -891,7 +891,27 @@ y の continuation の run（2 本目）は `NthRunGate` で止めたまま、x 
 
 ## 検査（提出時の HEAD）
 
-（検査の後に書く）
+提出時の HEAD（件名「closeout: 進捗の表 1〜16 の扱いと受け入れ条件の対応を書き、architecture-map の決定の行に待ちの規則の owner を足す」の commit。
+この後の commit はこの節の記録だけ）で実行した。基準は `git merge-base HEAD main`（main「integrate wu/reclose (phase reclose)」）。WU の
+`$CELERIS_WU_BASE` との差分は 0 path で `test-affected.sh` の対象が空になるので、`CELERIS_WU_BASE` を外して task 全体の差分に当てた。
+この unit は main を取り込んでいない（「## 未解決」の最後の項目）。
+
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 0（1096 秒）。
+  - 対象 crate: celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・e2e・llm-proxy・routing-eval・task-api・
+    task-core・task-dispatch・task-ops・task-worker。nextest 9048 tests run: 9048 passed（17 slow）、35 skipped。doc test は全 crate で失敗 0。
+  - web: `pnpm install --offline --frozen-lockfile`、`tsc -b`（出力なし）、vitest 108 files・777 tests passed と `node --test server/*.test.mjs`。
+    ログの「Terminated」は各段が終わった後に上限の見張りの sleep を止めた表示で、上限の超過（「… 秒で終わらない」）と「失敗した」の行は無い。
+  - `test-ts-verify`: 20 passed、0 failed。script bundle の SKIP 0 件。
+  - `repo-health: verdict=pass exit=0`（new 0、worsened 0、base は基準の commit）。
+  - hold-answer が負荷の下で 1 回落ちたと書いた `task-api::docs pages_are_searched_rendered_and_linked` も、この 9048 本の中で通過した。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0（出力なし）。
+- この task の試験を名前で: `cargo nextest run --workspace --no-fail-fast --status-level pass -E 'test(needed_before_hold_) | test(unanswered_decision_blocks_only_dependents_and_answers_flow_into_inputs) | test(worker_declared_decisions) | test(withdraw_cancels_the_held_units) | test(pages_are_searched_rendered_and_linked)'`
+  → exit 0。29 tests run: 29 passed（task-dispatch の `needed_before_hold_` 24 本、task-api の `needed_before_hold_cos_put`、`tree_decisions.rs` の 3 本、
+  docs の 1 本）。
+- `python3 -I scripts/dev/check-architecture-map.py` → exit 0（1145 件の path を確認）。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変えた path はこの進捗と `docs/architecture-map.md` の 2 つで、`crates/` に closeout の差分は無い。
 
 ## 未解決
 

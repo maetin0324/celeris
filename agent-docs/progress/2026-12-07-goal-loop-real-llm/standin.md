@@ -53,3 +53,33 @@ completed: 2026-12-09
   （`serve_reach_records` の差し替えと同じ。終わり方だけを見る試験で、assert は変えていない）。
 
 ## 証拠（提出時の HEAD で実行）
+`test-affected.sh`・clippy・fmt は記録の本文だけを足す最後の commit の前の HEAD で流した（その後の差分はこの file だけ）。他は最後の commit の後に流した。
+
+| 条件 | command | 結果 |
+|---|---|---|
+| 0 付記 | `grep -n '付記 2026-12-09（unit standin' agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` | 1 件。規則 1・2、raw の op の表、人手の介入の数え方の 3 段落がある |
+| 1・2・3 | `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py` | exit 0、`Ran 14 tests`、`OK` |
+| 3 | `python3 -I scripts/dev/long-horizon-pilot/test_driver_usage.py` | exit 0、`Ran 37 tests`、`OK` |
+| 3 | `python3 -I scripts/dev/long-horizon-pilot/test_copy_goal_grader.py` | exit 0、`Ran 7 tests`、`OK` |
+| 検査 | `bash scripts/dev/test-affected.sh` | exit 0、226 秒。`repo_health_gate: all checks passed`（verdict pass・fail_grade 0・new 0・worsened 1）、long-horizon-pilot の単体試験と `test-launcher-refusals: ok (7 refusals, cargo not started)` |
+| 検査 | `cargo clippy --workspace -- -D warnings` | exit 0 |
+| 検査 | `cargo fmt --all -- --check` | exit 0 |
+| 検査 | `sh scripts/dev/progress-index.sh --check`・`bash scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv` | 3 つとも exit 0（`ok`） |
+| 範囲 | `git diff --name-only $CELERIS_WU_BASE HEAD` と `sh "$CELERIS_WU_SCOPE_PATHS"` | 2 つとも同じ 5 file（ADR・この記録・driver.py・test_driver_standin.py・test_driver_usage.py） |
+| 変えないもの | `git diff --name-only $CELERIS_WU_BASE HEAD -- control-ts crates tests/fixtures/long-horizon scripts/dev/goal-loop-eval scripts/dev/long-horizon-pilot/pilot_gate.py <承認 approval-item5.json> <runbook.md> \| wc -l` | `0`（controller の規則・crates・C11 の fixtures と `check_outcome.py`・評価の script・`pilot_gate.py`・承認・runbook の差分 0） |
+
+commit（件名）:
+- goal-loop standin: ADR 2026-12-07-goal-loop-real-llm-loop に付記 2026-12-09（unit standin）を書く
+- goal-loop standin: driver の人の代役に strategy-approve-v2 と no_progress: の答えを足す
+- goal-loop standin: 記録 standin.md に実装前 brief と結論を書く
+- goal-loop standin: 記録 standin.md に証拠と未解決を書く
+
+## 未解決
+1. **一時 daemon では確かめていない。** 許可の API（`POST /authority/grants`、根拠 decision）が `no_progress:` の問いを `pc/resume/question` で再開させること、
+   v2 の承認の後に試行 2 の root が起票されることは、偽の api の単体試験だけで確かめた。stub の 9b の経路の E2E は並行の unit standin-e2e が行う。
+2. `test-affected.sh` の long-horizon-pilot の単体試験の一覧（`test_driver_usage.py` 等）に `test_driver_standin.py` と `test_copy_goal_grader.py` が無い。
+   この unit の範囲外なので足していない（『提案』）。
+3. 規則 1 は両 arm で答える（目的の文が arm を限らないため）。old arm では CoS が v2 を出すことは見込みにくいが、出れば代役が答える。
+
+## 提案
+- `scripts/dev/test-affected.sh` の long-horizon-pilot の単体試験の一覧に `test_driver_standin.py` と `test_copy_goal_grader.py` を足す（pilot の driver の変更で流れるようにする）。

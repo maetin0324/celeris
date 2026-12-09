@@ -292,6 +292,22 @@ pub fn waiting_decisions(
         .collect())
 }
 
+/// ADR 2026-12-09-worker-decision-reask D4: run の unit `u` が答えを待っている決定（[`waiting_decisions`]）の key。
+/// atomic の run（`u` が無い）は空。
+pub fn waiting_keys(
+    store: &SqliteStore,
+    node_id: TaskId,
+    u: Option<&WorkUnitRow>,
+) -> Result<BTreeSet<String>, StoreError> {
+    let Some(u) = u else {
+        return Ok(BTreeSet::new());
+    };
+    Ok(waiting_decisions(store, node_id, u)?
+        .into_iter()
+        .map(|r| r.key)
+        .collect())
+}
+
 /// 子 task の作成の前に: kind task の unit `u` に決定の待ちがあるか（[`held_unit_ids`]）。
 pub fn is_held(store: &SqliteStore, node_id: TaskId, u: &WorkUnitRow) -> Result<bool, StoreError> {
     Ok(!held_unit_ids(store, node_id, std::slice::from_ref(u))?.is_empty())

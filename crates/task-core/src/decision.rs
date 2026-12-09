@@ -622,6 +622,30 @@ impl WorkerDecisionBatch {
     pub fn recorded(&self) -> impl Iterator<Item = &DecisionSpec> {
         self.accepted.iter().chain(self.escalated.iter())
     }
+
+    /// 要求を出した仕事（leaf の run なら `self_key`、atomic の run なら節点）を答えまで止めるか: 記録する決定の
+    /// `needed_before` にそれがある（`self`）か、答えを待っている決定の出し直し（`waits`。ADR 2026-12-09-worker-decision-reask
+    /// D4）がある。
+    pub fn holds_self(&self, self_key: Option<&str>) -> bool {
+        let target = self_key.unwrap_or(NEEDED_BEFORE_SELF);
+        !self.waits.is_empty()
+            || self
+                .recorded()
+                .any(|d| d.needed_before.iter().any(|n| n == target))
+    }
+
+    /// ADR 2026-12-09-worker-decision-reask D5: 出し直しを受け取った旨の進行の 1 行（`waits` の key ごと）。
+    pub fn wait_notes(&self, self_key: Option<&str>) -> Vec<String> {
+        let unit = self_key.unwrap_or(NEEDED_BEFORE_SELF);
+        self.waits
+            .iter()
+            .map(|key| {
+                format!(
+                    "worker が答えを待っている決定 {key} を出し直したので、新しい決定は記録せず、WorkUnit {unit} をその答えまで止めます（ADR 2026-12-09-worker-decision-reask）"
+                )
+            })
+            .collect()
+    }
 }
 
 /// ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けなかった要求 1 件（まとめの問いの 1 行の材料）。

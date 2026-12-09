@@ -261,6 +261,10 @@ replan の前の run・行を書く前に落ちた run・同じ `started_at` を
 - 版の固定と巻き戻しの fixture は WU の範囲 check の外の file にもある（`crates/task-core/src/delivery.rs`・
   `crates/task-core/src/cron/store_tests.rs`・`crates/task-core/src/cluster_job/tests.rs`・`crates/campaign/src/ops_r1_trace.rs`）。
   migration を足すと直さずには試験が通らないので直した。範囲 check はこの 4 file を範囲外として挙げる。
+- 3 回目の run（2026-12-09）で、計画の 2 つの check を同じ cwd で走らせ直した。nextest の check は exit 100
+  （2226 tests run: 2225 passed、1 failed。落ちたのは上の 1 件だけ）、範囲 check は exit 1（上の 4 file）。成果を
+  どう直しても通らないので、`yield.plan_issue` で計画の直し（範囲 check に 4 file を足す、credential_wait_tests.rs の
+  版の固定 1 行を例外にする人の決定）を申告した。
 
 ## 未解決
 

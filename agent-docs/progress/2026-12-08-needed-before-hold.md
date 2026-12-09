@@ -352,6 +352,7 @@ unit dl-cancel-race（2026-12-09）。main（「integrate wu/closeout (phase clo
 
 - `cargo nextest run -p task-worker --lib -E 'test(daemon_post_login_pair_login_reads_lms) | test(launcher_credential_post_login_pair_login_then_reads_only_the_lms)'` → exit 0、2 passed（直す前の HEAD でも exit 0、2 passed。競合は負荷の下でだけ出る）。
 - `cargo fmt --all -- --check` → exit 0。
-- `cargo clippy --workspace -- -D warnings` → 下の結果。
-- `bash scripts/dev/test-affected.sh` の対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker（`--list`）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- 参考: `cargo clippy -p task-worker --tests -- -D warnings` → exit 101。指摘の 2 件は `crates/task-worker/src/adapter.rs:561`（type_complexity）と `crates/task-worker/src/cluster_login/tests.rs:1336`（manual_contains）で、この unit が変えていない file の既存の指摘。変えた 2 つの試験 file には指摘が無い。
+- `bash scripts/dev/test-affected.sh` は、この run の壁時計（3000 s）の中では走らせていない。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker（`--list`）。計画の unit reclose が統合の後の HEAD で走らせる。
 - task-dispatch・task-ops・task-core のコードは変えていない（`git diff --stat $CELERIS_WU_BASE..HEAD` は task-worker の 3 file とこの進捗だけ）。

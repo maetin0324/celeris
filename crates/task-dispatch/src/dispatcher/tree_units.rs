@@ -881,8 +881,8 @@ impl Dispatcher {
 
     /// ADR-0079 D4 (4)・(5) / D5（Phase R1b）: 木の照合（tick ごと。決定的、LLM なし）。終わっていない
     /// kind task の unit を持つ Task ごとに:
-    /// 1. 子の状態を unit に写す（子 done → unit done、子 failed / cancelled → unit failed。非終端は running の
-    ///    まま）。unit が done になったら、それを待っていた unit を ready にする。
+    /// 1. 子の状態を unit に写す（子 done → unit done〈決定の待ちがあれば `blocked(decision)`。付記 2026-12-09 6.〉、
+    ///    子 failed / cancelled → unit failed。非終端は running のまま）。unit が done になったら、それを待っていた unit を ready にする。
     /// 2. ready の kind task の unit（依存は `newly_ready` が満たした、段階は現在の段階）で、`needs_decisions`
     ///    がすべて回答済みで、`max_parallel_child_tasks` に空きがあるものから子 task を 1 トランザクションで作る。
     ///
@@ -951,23 +951,20 @@ impl Dispatcher {
                         continue;
                     }
                 }
-                let mut row = u.clone();
-                row.status = to;
-                row.blocked_reason = None;
-                row.clear_lease();
-                row.updated_at = rfc3339(now);
-                let mut events = vec![Event::WorkUnitTransitioned {
-                    work_unit_id: u.id.clone(),
-                    key: u.key.clone(),
-                    from: u.status,
-                    to,
-                    reason: reason.to_string(),
-                    run_id: None,
-                }];
+                // ADR-0079 付記（2026-12-09）6.: 子の done の時点で決定の待ちがあれば、done を写さずに `running` から止める
+                // （`child_task_id` は保ち、commit も `WorkUnitCommitted` も書かない。解放は `running` に戻し、次の照合が写す）。
+                let held =
+                    to == task_core::WorkUnitStatus::Done && is_held(&self.store, task_id, u)?;
+                let (mut row, event) = if held {
+                    task_ops::decision::hold::hold_row(u, &rfc3339(now))
+                } else {
+                    task_ops::tree::mirror_row(u, (to, reason), &rfc3339(now))
+                };
+                let mut events = vec![event];
                 // ADR-0079 D6（Phase R1c）: 子の done は「親の段階で取り込まれる準備ができた」。子の worktree に
                 // 残った変更を決定的に commit し（WU の完了時の commit と同じ規則）、子のブランチの HEAD を
                 // unit の `head_commit`、子の基点を `base_commit` に残す（`WorkUnitCommitted`、同じトランザクション）。
-                if to == task_core::WorkUnitStatus::Done
+                if row.status == task_core::WorkUnitStatus::Done
                     && let Some((branch, head)) = self.commit_child_branch(&child)
                 {
                     row.head_commit = Some(head.clone());
@@ -983,7 +980,7 @@ impl Dispatcher {
                 }
                 self.store
                     .work_units_apply(task_id, Vec::new(), vec![row], events)?;
-                tracing::info!(%task_id, work_unit = %u.key, %child_id, child_status = ?child.status, to = ?to, "task unit mirrors its child task (ADR-0079 D4 (5))");
+                tracing::info!(%task_id, work_unit = %u.key, %child_id, child_status = ?child.status, to = ?to, held, "task unit mirrors its child task (ADR-0079 D4 (5))");
                 changed = true;
             }
             if changed {

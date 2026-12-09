@@ -3,9 +3,8 @@
 //! `needs_decisions` に回答済みでない key がある間、決定の出どころを問わず待つ（[`held_by_decisions`]）。回答・取り下げの
 //! 解放（`decision::release_rows`）、クラスタ job の終了（`decision::holds_unit`）、計画の採用（`tree_plan`）、
 //! `pending` → `ready` の昇格（[`promotions`]・[`held_rows`]）、dispatch の前の `ready` の止め直し（[`ready_holds`]・[`rehold_ready`]）、
-//! 子 task の作成（[`is_held`]）、質問等への回答の再開（[`after_answer`]）が同じ関数を使う。WorkUnit が答えを待っている決定
-//! （[`waiting_decisions`]。前置きの答え待ちの節と出し直しの受け取り。ADR 2026-12-09-worker-decision-reask）も同じ照合
-//! （[`names_unit`]）を使う。store を読むだけで、LLM なし。
+//! 子 task の作成と子の done の写し（[`is_held`]）、質問等への回答の再開（[`after_answer`]）が同じ関数を使う。WorkUnit が答えを待っている決定（[`waiting_decisions`]。前置きの答え待ちの節と出し直しの受け取り。
+//! ADR 2026-12-09-worker-decision-reask）も同じ照合（[`names_unit`]）を使う。store を読むだけで、LLM なし。
 
 use std::collections::BTreeSet;
 
@@ -350,7 +349,8 @@ pub fn waiting_keys(
         .collect())
 }
 
-/// 子 task の作成の前に: kind task の unit `u` に決定の待ちがあるか（[`held_unit_ids`]）。
+/// kind task の unit `u` に決定の待ちがあるか（[`held_unit_ids`]）。子 task の作成の前と、子の done を写す前（付記 2026-12-09 6.。
+/// 待ちがあれば [`hold_row`] で `running` から止める）に task-dispatch の `reconcile_tree_units` が呼ぶ。
 pub fn is_held(store: &SqliteStore, node_id: TaskId, u: &WorkUnitRow) -> Result<bool, StoreError> {
     Ok(!held_unit_ids(store, node_id, std::slice::from_ref(u))?.is_empty())
 }

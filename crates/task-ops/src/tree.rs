@@ -4,7 +4,7 @@
 //! - [`build_child_task`]: unit の spec と親から子 task を組み立てる（D4 (4)。挿入は
 //!   `SqliteStore::tree_child_create` が 1 トランザクションで行う）。
 //! - [`check_task_unit_repos`]: kind task の unit の `repos` が親の repos の部分集合か（R1a からの持ち越し）。
-//! - [`unit_mirror`]: 子の状態 → unit の状態（D4 (5)）。
+//! - [`unit_mirror`]: 子の状態 → unit の状態（D4 (5)）。[`mirror_row`]: その状態を写す行と遷移。
 //! - [`answered_decisions`] / [`child_objective`]: 子の `objective` の末尾に足す固定の書式（D4 (4)・D7）。
 //!
 //! - Phase R2a: [`tree_counters`]（木の上限に照らす数を store から集める。D3）、[`decision_path`]
@@ -13,8 +13,9 @@
 //! I/O は `SqliteStore` の読み取りだけ。
 
 use task_core::{
-    DecisionRow, DecisionStatus, DelegateTask, ExecutionPlanSpec, GenreSpec, ParentUnit,
-    PlanUnitSpec, RoleSpec, SqliteStore, Status, Task, TaskId, TreeInfo, WorkUnitStatus,
+    DecisionRow, DecisionStatus, DelegateTask, Event, ExecutionPlanSpec, GenreSpec, ParentUnit,
+    PlanUnitSpec, RoleSpec, SqliteStore, Status, Task, TaskId, TreeInfo, WorkUnitRow,
+    WorkUnitStatus,
 };
 use time::OffsetDateTime;
 
@@ -41,6 +42,31 @@ pub fn unit_mirror(child_status: Status) -> Option<(WorkUnitStatus, &'static str
             None
         }
     }
+}
+
+/// D4 (5): `running` の kind task の unit `u` に子の終端（[`unit_mirror`] の `(to, reason)`）を写す行と遷移（lease を外し、
+/// 理由を消す）。子の done の commit（`WorkUnitCommitted`・`head_commit`・`base_commit`）は呼び出し側（task-dispatch の
+/// `reconcile_tree_units`。子の branch に git で触れる）が足す。子の done の時点で unit に決定の待ちがあれば、呼び出し側は
+/// これを使わずに `decision::hold::hold_row` で止める（ADR-0079 付記 2026-12-09 6.）。
+pub fn mirror_row(
+    u: &WorkUnitRow,
+    (to, reason): (WorkUnitStatus, &str),
+    now: &str,
+) -> (WorkUnitRow, Event) {
+    let mut row = u.clone();
+    row.status = to;
+    row.blocked_reason = None;
+    row.clear_lease();
+    row.updated_at = now.to_string();
+    let event = Event::WorkUnitTransitioned {
+        work_unit_id: u.id.clone(),
+        key: u.key.clone(),
+        from: u.status,
+        to,
+        reason: reason.to_string(),
+        run_id: None,
+    };
+    (row, event)
 }
 
 /// 親の「実効の」repos（親が持てばそれ、無ければ案件の primary。子の既定と同じ規則。ADR-0043 D2）の名前。

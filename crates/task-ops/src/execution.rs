@@ -563,6 +563,22 @@ fn only_done_checks_changed(
     })
 }
 
+/// ADR-0079 D9（Phase R2b）・付記（2026-12-09）6.（選択肢 I）: replan が kind task の unit の行を `running` で持ち越し、子の
+/// 結び付き（`child_task_id`・`head_commit`・`base_commit`）を保つか。子がまだ走っている（unit `running`）か、子の done の時点で
+/// 決定の待ちで止めた（`blocked(decision)`。子は done で答えを待つ）unit。持ち越しの遷移の行き先は `running` で、replay
+/// （`task_ops::replay`）はその遷移を版の event の前に当てて同じ行を作る。次の照合（task-dispatch の `reconcile_tree_units`）が
+/// 子の終わりの写しか止めをやり直す。子が failed / cancelled だった unit（`failed`）は持ち越さず、結び付きを外して同じ unit
+/// から新しい子を作らせる（attempt + 1。元の子の task とブランチは残る）。
+fn carries_child(u: &WorkUnitRow) -> bool {
+    u.kind == task_core::WorkUnitKind::Task
+        && u.child_task_id.is_some()
+        && match u.status {
+            WorkUnitStatus::Running => true,
+            WorkUnitStatus::Blocked => u.blocked_reason == Some(WorkUnitBlockedReason::Decision),
+            _ => false,
+        }
+}
+
 /// [`replan`] の検証と書き込みの組み立て（読むだけ）。
 #[allow(clippy::too_many_arguments)]
 pub fn plan_replan(
@@ -742,13 +758,9 @@ pub fn plan_replan(
         };
         match current.iter().find(|u| u.key == wu_spec.key) {
             Some(existing) => {
-                // ADR-0079 D9（Phase R2b）: kind task の unit の子がまだ走っている（unit `running`）なら、行は
-                // `running` のまま持ち越す（子を捨てない。子の終わりは次の照合で写す）。子が failed / cancelled
-                // だった unit を新しい版に残したら、子の結び付きを外して新しい子を作らせる（同じ unit から
-                // attempt + 1。元の子の task とブランチは残る）。
-                let child_alive = existing.kind == task_core::WorkUnitKind::Task
-                    && existing.status == WorkUnitStatus::Running
-                    && existing.child_task_id.is_some();
+                // ADR-0079 D9（Phase R2b）・付記（2026-12-09）6.: 子を持ち越す kind task の unit（[`carries_child`]）は
+                // `running` のまま残し、他の kind task の unit は子の結び付きを外して新しい子を作らせる。
+                let child_alive = carries_child(existing);
                 let status = if child_alive {
                     WorkUnitStatus::Running
                 } else {

@@ -184,6 +184,103 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 
 ## unit hold-child
 
+付記の 5.・6. の kind task の unit を実装した（表の 7）。試験は `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs` の
+`needed_before_hold_child_unit`・`_replan_while_child_held`・`_replan_drops_child_hold`。
+
+### 実装前 brief
+
+1. 根本原因: 子の終端の写し（`reconcile_tree_units` の `unit_mirror`）は、子が done になると決定を見ずに kind task の unit を `done` にし、
+   子の branch を commit して `WorkUnitCommitted`・`head_commit` を書いた。依存の unit が昇格し、段の統合が子の branch を取り込む。
+   replan（`task_ops::execution::plan_replan`）は `running` の kind task の unit だけを持ち越し、`blocked(decision)` の unit は `ready`・`pending`
+   に戻して `child_task_id`・`head_commit`・`base_commit` を消す。答えの後に子が作り直される。
+2. 責務 owner: 待ちの規則は `task_ops::decision::hold`（`is_held`＝`held_by_decisions`、`hold_row`）。子の写しは `reconcile_tree_units` と
+   `task_ops::tree`（`unit_mirror`）。持ち越しは `task_ops::execution::plan_replan`。解放は `task_ops::decision::release_rows`（hold-running で
+   kind task の unit の `from` が `running` なら `running` に戻すように直してあった）。
+3. 既存の再利用先: `hold::is_held`（子の作成の止めと同じ入口）、`hold::hold_row`、`release_rows` の戻り先、replay の `child_alive`
+   （持ち越しの遷移の後の行が `running` なら子を保つ）、試験の `NthRunGate`・`parallel_tree`・`transitions_after`・`assert_replay_is_clean`、
+   `tree_branches.rs` の `WorkUnitCommitted` の確かめ方。
+4. 選択肢: 付記 6. の B と I（子は止めない、子の done の時点で止める、写しの owner は `reconcile_tree_units` の 1 か所、止めている間の
+   replan は `running` で持ち越す）。解放の側で done を写す案（選択肢 G）は採らない。
+5. 新しい状態・分岐・fallback・port: 状態・`blocked_reason`・event の種類は足していない。足した分岐は子の写しの「done で待ちがあれば
+   止める」と、持ち越しの条件の `blocked(decision)`。足した関数は `task_ops::tree::mirror_row`（子の終端を写す行と遷移。dispatcher から移した）と
+   `task_ops::execution::carries_child`（持ち越しの条件）。
+6. 撤去対象: `reconcile_tree_units` の中の写しの行と遷移の組み立て（`mirror_row` に移した）、`plan_replan` の中の持ち越しの条件の式と
+   その注釈（`carries_child` に移した）。
+7. 不変条件: 他の unit の open の決定に指された kind task の unit は、子の done の後に `done` として commit されず、`WorkUnitCommitted` も
+   書かれない。子は止めない。解放は `running` に戻し、次の照合が同じ子の done を commit 付きで写す。止めている間の replan は子の結び付きを
+   保ち、子を作り直さない。子の failed・cancelled の写しと、子が failed の unit を replan が作り直す挙動は変えない。replay は DB と一致する。
+
+### 変更
+
+- `reconcile_tree_units`（`dispatcher/tree_units.rs`）: 子の終端が done で、`hold::is_held` が真なら `hold::hold_row` の行と遷移
+  （`running` → `blocked(decision)`、理由 `decision`）を書く。`child_task_id` は行に残り、`commit_child_branch` は呼ばない（commit の条件を
+  書く行の状態が `done` のときに変えた）。待ちが無ければ `task_ops::tree::mirror_row` の行と遷移を書く（従来と同じ値）。子の failed・
+  cancelled の写しと基盤の失敗の作り直しは変えていない。関数は 260 行 → 257 行（`size.responsibility-growth` の `fn_lines` 200 を超える既存の
+  関数なので伸ばさない）。
+- `task_ops::tree::mirror_row`: 写しの行と遷移の組み立て（lease を外し、理由を消す）。`task_ops::decision` が `task_ops::tree` を既に読むので、
+  `tree` から `decision` を呼ばない形にした（module の循環を足さない）。
+- `task_ops::execution::carries_child` と `plan_replan`: 持ち越しの条件を「kind task で `child_task_id` があり、`running`、または
+  `blocked(decision)`」に広げた。持ち越しの遷移の行き先は `running`（`child_task_id`・`head_commit`・`base_commit` を保つ）。`replay.rs` は
+  変えていない（遷移を版の event の前に当て、`running` の行の子を保つ）。`plan_replan` は 549 行 → 545 行。
+- `release_rows` はこの unit では変えていない（hold-running の変更で kind task の unit の `from` が `running` なら `running` に戻す）。
+- doc: `hold` の module の利用者の一覧と `is_held`、`reconcile_tree_units` の 1. に子の done の止めを足した。
+
+### 試験
+
+- `_child_unit`: 段 s1 に leaf x・kind task の unit t（並列）と t に依存する leaf z。`NthRunGate` が x の 1 本目と t の子の 1 本目を止め、
+  t の子が `running` になってから x を開き、x の決定 w（`needed_before: ["t"]`）を記録してから子を開く。子は done で終わり（止められない）、
+  t は `blocked(decision)` で `child_task_id` を保ち、`head_commit` は無く、`done` への遷移と `WorkUnitCommitted` が無く、z は `pending` で
+  run が無く、root は done でない。w に答えると t の遷移は「`blocked` → `running`（decision_answered）」の 1 つで、次の照合で
+  「`running` → `done`（child_done）」。`WorkUnitCommitted` は 1 つで、branch `celeris/<子>`・commit はその branch の HEAD・基点は子の
+  `tree.base_commit`、t の `head_commit`・`base_commit` が同じ値。「Child t」は 1 つ、z は 1 本走って done、root は done。
+- `_replan_while_child_held`: `_child_unit` の止めの後に、人が w を残したまま replan（leaf q を足す。`task_ops::execution::replan`、origin
+  human）。直後の t の `child_task_id`・`head_commit`・`base_commit` は replan の前と同じで、replay も一致する。落ち着いた後の t の遷移は
+  「`blocked` → `running`（replan v2）」「`running` → `blocked`（decision）」で、子は同じ 1 つ、q は done。w に答えると同じ子の done が
+  `WorkUnitCommitted` 付きで写る。
+- `_replan_drops_child_hold`: x の決定は無し。t の子が `running` の間に人の replan が計画の決定 w（`needed_before: ["t"]`、origin human）を
+  足し、子の done の時点で t は止まる。次の人の replan が w を計画から消す（w は `withdrawn`）。直後の t の結び付きは保たれ、replay も
+  一致し、次の照合で同じ子の done が `WorkUnitCommitted` 付きで写る。
+- 3 本とも最後に `assert_replay_is_clean`。実 LLM・sleep による待ち合わせ・壁時計の比較は使わない（tick の間の 20ms は既存の
+  `run_until_quiet`・`tick_until` と同じ run の完了待ちの譲り）。`NthRunGate` は子 task の run も題名の `Child ` の後の key で止めるようにした
+  （既存の試験が止める key は WU の key だけで、挙動は変わらない）。
+
+### 直す前
+
+試験だけの commit（件名「test: 子 task の unit の needed_before の待ちの再現」）で実行した。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 100。14 tests run: 11 passed, 3 failed。
+  - `_child_unit`・`_replan_while_child_held`・`_replan_drops_child_hold`: 3 本とも needed_before_hold.rs:1171（`assert_child_held` の
+    `blocked_by_decision(t)`）で失敗。t は `status: Done`、`head_commit`・`base_commit` は試験の一時 repo の子の branch の
+    HEAD と基点の値で、子の done が決定を見ずに写った。
+  - 既存の 11 本（hold-running の 5 本、hold-answer の 2 本、01M9BPT8T211 の 4 本）: 通過。
+- 写しの止め（`reconcile_tree_units`）だけを入れ、`plan_replan` を直す前の状態で同じ command → exit 100。14 tests run: 12 passed, 2 failed。
+  - `_child_unit`: 通過。
+  - `_replan_while_child_held`: needed_before_hold.rs:1305 で失敗（「the replan keeps the child」、`left: (None, None, None)`、
+    `right: (Some("01M9D1RPJCSNDDDWP7KB7WXXW9"), None, None)`）。replan が t を戻して `child_task_id` を消した。
+  - `_replan_drops_child_hold`: needed_before_hold.rs:1369 で同じく失敗（`left: (None, None, None)`、`right: (Some("01M9D1RPMZPT718NPR0RHJ03GP"), None, None)`）。
+
+### 直した後
+
+提出時の HEAD で実行した。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 0。14 tests run: 14 passed。
+- `cargo nextest run -p task-dispatch -p task-ops -E 'test(/tree|decision|replan|unit_mirror|child|replay|stage_reopen/)'` → exit 0。413 tests run:
+  413 passed。既存の `tree`（`unit_mirrors_child_status` ほか）・`tree_branches`（子の done の commit）・`tree_replan`（子が failed の unit を
+  作り直す）・`tree_child_slots`・`tree_decisions`・`stage_reopen`・replay の試験を含む（受け入れ条件 2・3）。
+- `bash scripts/dev/test-affected.sh` → exit 0。nextest 7253 tests run: 7253 passed、33 skipped。web の tsc -b と vitest（108 files、777 tests
+  passed）、`repo-health: verdict=pass`（new 0、worsened 0）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（`verdict=pass`、new 0、worsened 0）。
+
+### 他の unit への引き継ぎ
+
+- hold-replan: 付記 9. は止めている間の replan の止め（`running` → `blocked(decision)`）を版の event と同じ transaction に積む。今は持ち越した
+  kind task の unit を次の照合が止める（`plan_hold_writes` は kind task の unit を見ない）。`_replan_while_child_held` は replan の後の t の遷移の
+  形（「replan v2」で `running`、続いて decision で `blocked`）と結び付きだけを確かめるので、止めを replan の transaction に移しても同じ形で通る。
+  持ち越しの条件は `task_ops::execution::carries_child` の 1 か所。
+- closeout: 表の 7 は直した。子が `done` でも答えまで親の段は進まない（付記 6. の代償）。
+
 ## unit hold-promote
 
 ## unit hold-replan

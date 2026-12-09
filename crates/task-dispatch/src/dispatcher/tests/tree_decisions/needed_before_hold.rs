@@ -1740,6 +1740,115 @@ fn planner_replan(
         .unwrap_or_else(|e| panic!("adopt the planner replan: {e}"))
 }
 
+/// 初回の planner の採用（`planner_flow` の採用と同じ `prepare_adoption` → `adopt_prepared`、replan でない）。上限は最後の試行と
+/// 同じく外して検証する。返すのは採用した版と、`adopt_prepared` の間に書き込み接続を取った回数。
+fn planner_adopt_v1(
+    d: &Dispatcher,
+    store: &Arc<SqliteStore>,
+    root_id: TaskId,
+    plan: String,
+) -> (task_core::ExecutionPlanRow, u64) {
+    let task = store.get(root_id).unwrap().unwrap();
+    let spec: task_core::ExecutionPlanSpec = serde_json::from_str(&plan).unwrap();
+    let limits = task_ops::tree_plan::relaxed_tree_plan_limits(d.config.execution.limits);
+    let ctx = task_core::PlanContext {
+        origin: task_core::PlanOrigin::Planner,
+        depth: task_core::tree::depth_of(&task),
+    };
+    let validated = task_core::execution_plan::validate_with(&spec, limits, &[], ctx)
+        .unwrap_or_else(|e| panic!("validate: {e:?}"));
+    let now = OffsetDateTime::now_utc();
+    let Ok(prepared) = d.prepare_adoption(&task, validated, false, &[], limits, now) else {
+        panic!("prepare the planner adoption");
+    };
+    let locks = store.lock_counts();
+    let plan = d
+        .adopt_prepared(&task, "planner-v1", prepared, false, now)
+        .unwrap_or_else(|e| panic!("adopt the planner plan: {e}"));
+    (plan, store.lock_counts().since(locks).writer)
+}
+
+/// 初回の planner の採用（付記 9.、表の 16）: 計画の決定 p（origin planner、`needed_before: ["y"]`）に指された y、`leaf_too_large` の
+/// big、段あたりの上限を超える extra は、採用の commit の時点で `blocked(decision)` で、止めの遷移（`ready` → `blocked`）は版の event
+/// の後に同じ書き込みで積まれる（`adopt_prepared` は書き込み接続を 1 回だけ取る）。直す前は採用の後の `apply_tree_plan_holds` が
+/// 2 回目の書き込みで止め、その間は 3 つが `ready` だった（event の並びは同じなので、既存の試験は書き込みの回数を見ずに検出できない）。
+/// x は `ready` のまま。決定に答えると戻る。
+#[tokio::test]
+async fn needed_before_hold_planner_adopt_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let root = root_task(dir.path());
+    let root_id = root.id;
+    store.create_task(&root, vec![]).unwrap();
+    let mut d = tree_dispatcher(&store, Arc::new(DecisionAdapter::new(vec![])));
+    d.config.execution.limits.tree.max_depth = 1;
+    d.config.execution.limits.tree.auto_leaf = false;
+    d.config.execution.limits.tree.max_units_per_stage = 3;
+    let mut big = leaf("big", "s1", &[]);
+    big["features"] = serde_json::json!({"expected_length": "high", "cross_cutting": "high"});
+    let units = vec![
+        leaf("x", "s1", &[]),
+        leaf("y", "s1", &[]),
+        big,
+        leaf("extra", "s1", &[]),
+    ];
+    let v1 = with_decisions(
+        v3_plan(vec![stage("s1", false)], units),
+        vec![decision_spec("p", &["y"])],
+    );
+    let before = last_seq(&store, root_id);
+    let (plan, writes) = planner_adopt_v1(&d, &store, root_id, v1);
+    assert_eq!(plan.version, 1);
+    assert_eq!(writes, 1, "the adoption and its holds are one write");
+    let planned = store
+        .events_for(root_id)
+        .unwrap()
+        .into_iter()
+        .find(|(_, e)| matches!(e, Event::ExecutionPlanned { .. }))
+        .map(|(seq, _)| seq)
+        .expect("the version's event");
+    let units = store.work_units_for(root_id).unwrap();
+    for key in ["y", "big", "extra"] {
+        assert!(
+            blocked_by_decision(&units, key),
+            "{key}: {:?}",
+            unit(&units, key)
+        );
+        let moves = moves_after(&store, root_id, key, before);
+        assert_eq!(moves.len(), 1, "{key}: {moves:?}");
+        assert_eq!(moves[0].1, "Blocked:decision", "{key}: {moves:?}");
+        assert!(moves[0].0 > planned, "{key}: {moves:?}");
+    }
+    assert_eq!(unit(&units, "x").status, task_core::WorkUnitStatus::Ready);
+    let p = decision(&store, root_id, "p");
+    assert_eq!(
+        p.request.raised_by.origin,
+        task_core::DecisionOrigin::Planner
+    );
+    assert_eq!(p.request.needed_before, vec!["y".to_string()]);
+    let too_large = decision(&store, root_id, "leaf_too_large:big");
+    assert_eq!(too_large.request.needed_before, vec!["big".to_string()]);
+    let limit = store
+        .decisions_list(Some(root_id))
+        .unwrap()
+        .into_iter()
+        .find(|r| r.kind == task_core::DecisionKind::Limit)
+        .expect("the limit decision");
+    assert_eq!(limit.request.needed_before, vec!["extra".to_string()]);
+    answer(&store, &p.id, Some("manual"), None);
+    answer(&store, &too_large.id, Some("run-as-leaf"), None);
+    answer(&store, &limit.id, Some("raise-once"), None);
+    let units = store.work_units_for(root_id).unwrap();
+    for key in ["y", "big", "extra"] {
+        assert_eq!(
+            unit(&units, key).status,
+            task_core::WorkUnitStatus::Ready,
+            "{key}"
+        );
+    }
+    assert_replay_is_clean(&store);
+}
+
 /// unit `key` の `seq` が `after` より後の遷移（`seq` と `to:reason`）。
 fn moves_after(
     store: &Arc<SqliteStore>,

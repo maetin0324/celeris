@@ -59,7 +59,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 3. 既存の再利用先: `hold::names_unit`・`hold_row`・`is_held`（= `held_by_decisions`）、self の止め（`hold_for_worker_decisions`）の形、試験の `DecisionAdapter`・`assert_replay_is_clean`。
 4. 選択肢: 付記の選択肢 B（run は止めず、run の終わりに止める。`done` は記録しない）。
 5. 新しい状態・分岐・fallback・port: 状態・`blocked_reason`・event の種類は足していない。足した分岐は run の終わりの止め（`hold_for_other_decisions`、行き先が `ready`・`pending`・`done`・`needs_continuation` のときだけ）と、解放の戻り先（止めの遷移の `from`）。足した関数は `hold::hold_row_by_run`（`hold_row` に run を記す）と `run_settlement::work_unit_transition`（run の終わりの遷移の event。`needs_continuation` の止めを同じ書き込みに積む）。
-6. 撤去対象: `worker_decisions` の名指しの判定と止めの行の組み立ての写し、古い説明（`worker_decisions` の「まだ走っていないもの」、`hold_for_worker_decisions` の doc〈`note_cluster_wait_decisions` の上に紛れていた〉、`withdraw_rows` の doc、`WorkerDecisions.held_rows` の doc）。
+6. 撤去対象: `worker_decisions` の名指しの判定と止めの行の組み立ての写し、古い説明（`worker_decisions` の「まだ走っていないもの」、`hold_for_worker_decisions` の doc〈`note_cluster_wait_decisions` の上に紛れていた〉、`withdraw_rows` の doc）。`dispatcher.rs` の `WorkerDecisions.held_rows` の doc（「`pending` / `ready`」）はこの unit の範囲（check の path）の外なので変えず、下の引き継ぎに書いた。
 7. 不変条件: 他の unit の open の決定に指された unit は、決定を出した時点と run の終わりの後に `ready`・`pending`・`needs_continuation`・`done` として commit されない。走っている run は取り消さない。self の止めの戻り先・質問・失敗の行き先・費用の精算・lease の外し方（`running` を離れたら外す）・done の判定は変えない。試験は下の 5 本と既存の `tree_decisions`・`run_settlement` の試験。
 
 ### 変更
@@ -69,7 +69,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 - `run_settlement::work_unit::hold_for_other_decisions`: worker 完了の経路が self の止めの後に `hold::is_held` で確かめて呼ぶ（付記 2.）。行き先が `ready`・`pending`・`done` なら self の止めと同じ形で `running` の行を `blocked(decision)` にする（lease を外し、`plan_complete` を偽、昇格と依存の止めを書かず、`done` も WU の commit も書かない）。行き先が `needs_continuation` なら遷移はそのままで、`work_unit_transition` が止めの遷移（`needs_continuation` → `blocked(decision)`）を同じ書き込みに積む。`blocked(*)`・`failed`・`cancelled` は変えない（質問は畳まない）。task の trigger は `Continue{advance}`、outcome は「decision: WorkUnit <key> は他の unit の決定を待ちます」。状態だけを戻す run（harness_error・取り消し）は WU の行だけを止め、trigger と outcome は変えない。
 - `release_rows`（`task_ops::decision`）: 戻り先を unit の最後の止めの遷移（events の `blocked` への `WorkUnitTransitioned`）の `from` で決める（付記 5.）。`needs_continuation` → `needs_continuation`、kind task の unit の `running` → `running`、`blocked`（クラスタ job の終了の止め）か遷移が無く `waited_units` にある unit → `needs_continuation`、他は従来どおり `ready`・`pending`。`waited_units` は畳まずに残した（付記 5. の条件。doc に書いた）。self の止め（leaf の `from` が `running`）は従来どおり `ready`・`pending`。
 - `withdraw_rows` の対象は変えていない（`pending`・`ready`・`blocked`。走った後に止めた unit を含む）。doc を付記 7. に合わせた。
-- repo health の `size.responsibility-growth` が `Dispatcher::finish_worker_result_with`（閾値 200 行を超える関数）の 9 行の伸びで fail したので、run の終わりの遷移の event の組み立てを `run_settlement::work_unit_transition` に移した。`crates/task-dispatch/src/dispatcher` の本体の行数は基準より減った（`tree_units.rs` +17/−33、`worker_finish.rs` +13/−15、`dispatcher.rs` +1/−1）。
+- repo health の `size.responsibility-growth` が `Dispatcher::finish_worker_result_with`（閾値 200 行を超える関数）の 9 行の伸びで fail したので、run の終わりの遷移の event の組み立てを `run_settlement::work_unit_transition` に移した。`crates/task-dispatch/src/dispatcher` の本体の行数は基準より減った（`tree_units.rs` +17/−33、`worker_finish.rs` +13/−15）。`dispatcher.rs` は変えていない。
 
 ### 直す前
 
@@ -106,6 +106,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 - hold-child: `release_rows` は kind task の unit の止めの遷移の `from` が `running` なら `running` に戻す（付記 5.・6.）。子の `done` の時点の止め（`running` → `blocked(decision)`）は hold-child が書く。
 - hold-answer: 質問の回答の後の止め（付記 4.）の遷移の `from` が `needs_continuation` なら、解放はこの unit の `release_rows` で `needs_continuation` に戻る。
 - 状態だけを戻す run（harness_error・取り消し）の終わりも WU の行を `blocked(decision)` にする（付記 2. の「行き先が `ready`」に当てた）。task の trigger と outcome は変えない。
+- closeout（または `dispatcher.rs` を範囲に持つ unit）: `crates/task-dispatch/src/dispatcher.rs` の `WorkerDecisions.held_rows` の doc は「`pending` / `ready`」のままで、この unit の後は `needs_continuation` も止める。範囲の check が `dispatcher.rs` を外すので、この unit では直していない（前の run は 1 行を直して範囲の check に落ちた）。「`pending` / `ready` / `needs_continuation`」に直す。
 
 ## unit hold-answer
 

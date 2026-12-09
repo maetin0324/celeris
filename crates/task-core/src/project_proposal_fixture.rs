@@ -57,6 +57,7 @@ fn base() -> ProjectSnapshot {
         authority: None,
         checkpoints: Vec::new(),
         recorded_outcome_ids: Vec::new(),
+        strategy: None,
     }
 }
 

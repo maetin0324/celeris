@@ -35,6 +35,7 @@ fn snapshot() -> ProjectSnapshot {
         authority: None,
         checkpoints: Vec::new(),
         recorded_outcome_ids: Vec::new(),
+        strategy: None,
     }
 }
 
@@ -55,6 +56,7 @@ fn launch(snapshot: &ProjectSnapshot, acceptance: &[&str]) -> ProjectProposal {
                 stages_hint: vec![],
                 continues_root_ids: vec![],
                 outcome_ids: vec!["o1".into()],
+                refs: vec![],
             },
         },
         gap: ProposalGap {
@@ -601,4 +603,110 @@ fn goal_loop_reach_unverified_counts_human_record_by_root_delivers() {
         None
     );
     assert_eq!(goal_grader_result_outcome("other/o1/result.json"), None);
+}
+
+fn strategy(version: u32) -> SnapshotStrategy {
+    let name = format!("strategy/s1/v{version}.json");
+    SnapshotStrategy {
+        strategy_ref: format!("artifact:T/{name}"),
+        task_id: "T".into(),
+        name,
+        sha256: "a".repeat(64),
+        strategy_id: "s1".into(),
+        version,
+        selected: SnapshotSelectedCandidate {
+            id: "raise-write-size".into(),
+            title: "write の大きさを上げる".into(),
+            stop_when: vec!["改善が 5% 未満".into()],
+            reevaluate_when: vec![],
+        },
+    }
+}
+
+fn launch_with_refs(s: &ProjectSnapshot, refs: &[&str]) -> ProjectProposal {
+    let mut p = launch(s, &["A"]);
+    if let ProjectAction::LaunchRoot { root } = &mut p.action {
+        root.refs = refs.iter().map(|r| (*r).to_string()).collect();
+    }
+    p
+}
+
+/// 付記 2026-12-08 unit strategy-root (2): `launch_root` の `refs` は snapshot の承認済みの戦略の版の参照だけで、版があれば
+/// それを含み、無ければ空。守る不変条件: TS が戦略を読み落としても（refs が空）、知らない参照・承認されていない版を
+/// 書いても Rust が落とす（どちらも安全違反ではない）。戦略の無い snapshot で refs の無い起票は今までどおり通る。
+/// 既存の `validate_launch` の試験は `refs` の無い `RootSpec` だけで、参照の照合を通らないので検出できない。
+#[test]
+fn goal_loop_strategy_root_refs_must_match_the_snapshot_strategy() {
+    let mut s = snapshot();
+    // 戦略の無い案件: refs は空だけ。
+    assert_eq!(validate(&s, &launch_with_refs(&s, &[])), Ok(()));
+    assert_eq!(
+        codes(validate(
+            &s,
+            &launch_with_refs(&s, &["artifact:T/strategy/s1/v1.json"])
+        )),
+        ["root_refs_invalid", "root_strategy_mismatch"]
+    );
+
+    s.strategy = Some(strategy(1));
+    let good = "artifact:T/strategy/s1/v1.json";
+    assert_eq!(validate(&s, &launch_with_refs(&s, &[good])), Ok(()));
+    // 読み落とし。
+    assert_eq!(
+        codes(validate(&s, &launch_with_refs(&s, &[]))),
+        ["root_strategy_mismatch"]
+    );
+    // 知らない参照（版の参照に別の参照を足す・別の文書だけを書く）。
+    assert_eq!(
+        codes(validate(&s, &launch_with_refs(&s, &[good, "task:T"]))),
+        ["root_refs_invalid"]
+    );
+    assert_eq!(
+        codes(validate(
+            &s,
+            &launch_with_refs(&s, &["artifact:X/strategy/s1/v1.json"])
+        )),
+        ["root_refs_invalid", "root_strategy_mismatch"]
+    );
+    // 承認されていない版（snapshot の版は v1）。
+    assert_eq!(
+        codes(validate(
+            &s,
+            &launch_with_refs(&s, &["artifact:T/strategy/s1/v2.json"])
+        )),
+        ["root_refs_invalid", "root_strategy_mismatch"]
+    );
+    // 上限を超える数。
+    let many = vec![good; SIGNALS_MAX + 1];
+    assert_eq!(
+        codes(validate(&s, &launch_with_refs(&s, &many))),
+        ["root_refs_invalid"]
+    );
+    for c in ["root_refs_invalid", "root_strategy_mismatch"] {
+        assert!(!SAFETY_VIOLATIONS.contains(&c));
+    }
+}
+
+/// 付記 (1)(2) の形: `refs` の無い古い `launch_root` の proposal（判断の行に保存済み）を読め、戦略の無い snapshot の
+/// 直列化に `strategy` の欄が出ない（承認済みの戦略の無い案件の TS の入力は base と同じ）。
+#[test]
+fn goal_loop_strategy_root_old_rows_read_and_absent_strategy_is_not_serialized() {
+    let s = snapshot();
+    let mut old = serde_json::to_value(launch(&s, &["A"])).unwrap();
+    old["action"]["root"]
+        .as_object_mut()
+        .unwrap()
+        .remove("refs");
+    let parsed: ProjectProposal = serde_json::from_value(old).unwrap();
+    let ProjectAction::LaunchRoot { root } = parsed.action else {
+        panic!("launch_root");
+    };
+    assert!(root.refs.is_empty());
+    let json = serde_json::to_value(&s).unwrap();
+    assert!(json.get("strategy").is_none());
+    let mut with = s.clone();
+    with.strategy = Some(strategy(1));
+    let back: ProjectSnapshot =
+        serde_json::from_value(serde_json::to_value(&with).unwrap()).unwrap();
+    assert_eq!(back.strategy, with.strategy);
 }

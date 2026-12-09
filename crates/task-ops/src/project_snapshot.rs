@@ -714,7 +714,8 @@ pub fn root_strategy_ref(
 
 /// ADR 2026-11-22-parent-checkpoint-evaluator D1: snapshot の root のうち strategy root（[`root_strategy_ref`] が参照を
 /// 返す root。CoS の root と、戦略つきで起票した controller の root）ごとの checkpoint。`strategy_ref` は root の参照の版
-/// （controller の root では起票時の版）。状態は判断の行と root の成果物の name だけから
+/// （controller の root では起票時の版）。`strategy_id`・`strategy_version`・`strategy_candidate` も同じ参照から導く
+/// （付記 2026-12-09 unit pivot-rule (1)）。状態は判断の行と root の成果物の name だけから
 /// `parent_checkpoint::checkpoint_states` で導き（D1.3）、due は `parent_checkpoint::triggers`、写していない評価の行動は
 /// `allowed_actions` の表（D5.2）。`decisions` は案件の判断の全件（`evaluate` と `pc/checkpoint/act` を最後まで読む）。
 /// `tokens_used` は root の木の使った token（呼び出し側の `token_budget::tree_tokens_used`）。strategy root が無ければ空。
@@ -823,6 +824,8 @@ pub fn checkpoints(
             })
             .collect();
         let states = pc::checkpoint_states(&mine, &names);
+        // 付記 2026-12-09 unit pivot-rule (1): checkpoint の起票時の戦略の id（facts に渡す前に写す）。
+        let launch_strategy_id = strategy_id.clone();
         let mut facts = pc::TriggerFacts {
             strategy: Some(pc::StrategyFacts {
                 strategy_id,
@@ -887,6 +890,10 @@ pub fn checkpoints(
             running: states.running.first().cloned(),
             unmapped,
             stall,
+            // 付記 2026-12-09 unit pivot-rule (1): root の参照（起票時の版）の導出。
+            strategy_id: Some(launch_strategy_id),
+            strategy_version: Some(version),
+            strategy_candidate: sref.candidate.clone(),
         });
     }
     Ok(out)

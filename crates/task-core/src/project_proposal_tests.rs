@@ -218,6 +218,9 @@ fn checkpoint(root: &str, due: &[&str], running: Option<&str>) -> SnapshotCheckp
         running: running.map(str::to_owned),
         unmapped: vec![],
         stall: None,
+        strategy_id: None,
+        strategy_version: None,
+        strategy_candidate: None,
     }
 }
 

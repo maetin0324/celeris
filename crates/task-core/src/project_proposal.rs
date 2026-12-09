@@ -328,6 +328,18 @@ pub struct SnapshotCheckpoint {
     /// R1 の停滞（`parent_checkpoint::stall`。ADR 2026-11-27-r1-stall-shadow）。子の終端か Outcome の到達の時刻を
     /// 読めなければ `None`。
     pub stall: Option<SnapshotStall>,
+    /// root の起票時の戦略の id・版・候補（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09 unit pivot-rule (1)）。
+    /// 保存しない導出の欄で、`task_ops::project_snapshot::checkpoints` が root の参照（`root_strategy_ref` の
+    /// `StrategyRef`。controller の root では冪等キーの行の `LaunchRootMeta.strategy`）から毎回作る。正本はその参照で、
+    /// 起票の後に承認済みの版が上がっても変わらない。行があれば `strategy_id`・`strategy_version` は `Some`。
+    /// `strategy_candidate` は参照に `candidate` の無い root（CoS が候補を付けずに起票した root）で `None`。
+    /// 欄の無い snapshot（既存の fixture・判断の行に残った snapshot）は `None` として読む。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy_candidate: Option<String>,
 }
 
 /// R1 の 1 root の値（`parent_checkpoint::Stall` と `STALL_K`）。`at` は `escalate` が真になった event の順（大域の

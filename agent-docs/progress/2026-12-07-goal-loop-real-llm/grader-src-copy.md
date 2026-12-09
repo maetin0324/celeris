@@ -125,6 +125,7 @@ C11 で、pivot-eval が実 LLM の再試行で確かめる）。
 | `for f in scripts/dev/long-horizon-pilot/test_*.py; do python3 -I "$f"; done` | 7 file すべて exit 0（copy_goal_grader 7・driver_usage 37・pilot_budget 23・pilot_daemon 11・pilot_drain 15・pilot_effect 21・pilot_gate 40） |
 | `for f in scripts/dev/goal-loop-eval/test_*.py; do python3 -I "$f"; done` | 5 file すべて exit 0（grader_input 31・holdout 18・metrics 23・negative 40・patterns 49） |
 | `bash scripts/dev/test-affected.sh --list` | 対象の crate 無し（Python と文書だけの変更） |
+| `bash scripts/dev/test-affected.sh` | exit 0（repo-health verdict pass・fail_grade 0・new 0、long-horizon-pilot の単体試験・test-git-seed・test-stub-reviewer・test-launcher-refusals が OK）。基準 `git merge-base HEAD main` との比較で worsened 1 は dup.contract の `UsageError`（pilot_budget.py ほか。この WU は触れていない） |
 | `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` | exit 0、verdict pass、fail_grade 0、new 0、worsened 0 |
 | `cargo clippy --workspace -- -D warnings` | exit 0 |
 | `cargo fmt --all -- --check` | exit 0 |
@@ -134,7 +135,8 @@ C11 で、pivot-eval が実 LLM の再試行で確かめる）。
 
 commit: 「goal-loop grader-src-copy: driver が試行の終わりに grader の束の出典の bytes を goal-grader/<o>/sources/ に写す」、
 「goal-loop grader-src-copy: 記録の検査の表に pilot_gate の試験数と health の new 0 を書く」、
-「goal-loop grader-src-copy: 束が無いときの返り値を今の形に戻し、範囲外の test_driver_usage.py の変更を取り消す」。
+「goal-loop grader-src-copy: 束が無いときの返り値を今の形に戻し、範囲外の test_driver_usage.py の変更を取り消す」、
+「goal-loop grader-src-copy: 記録の検査の表に test-affected.sh の結果を書く」。
 
 ## 未解決
 

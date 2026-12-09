@@ -89,7 +89,7 @@ pub(super) fn fixture(
     );
     dep.status = dep_status;
     dep.project_id = Some(project.id);
-    store.insert(&dep).unwrap();
+    store.create_task(&dep, vec![]).unwrap();
     let branch = format!("celeris/{}", dep.id);
     git(&dep_repo, &["switch", "-c", &branch]);
     std::fs::write(dep_repo.join("dep"), "dep").unwrap();
@@ -101,7 +101,7 @@ pub(super) fn fixture(
     init_test_repo(owner_repo.path());
     let root = tempfile::tempdir().unwrap();
     let owner = parallel_task(owner_repo.path(), "true");
-    store.insert(&owner).unwrap();
+    store.create_task(&owner, vec![]).unwrap();
     adopt_v2_plan(
         &store,
         owner.id,

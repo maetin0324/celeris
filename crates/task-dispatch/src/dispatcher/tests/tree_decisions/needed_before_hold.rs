@@ -1542,6 +1542,9 @@ async fn needed_before_hold_tree_adopt() {
 /// (c) `unit_task_deps::settle_external`: y の `task:` 依存先が done で既定 branch に入ると、`settle_external` が y を昇格させる。
 /// その時点で y は open の決定 w に指されているので、書き込みの直後に y は `blocked(decision)` で、`ready` の遷移は
 /// 記録されていない。w に答えると y は戻り、次の `settle_external` が `ready`（`task_dependency_met`）にする。
+/// fixture（`unit_task_deps::fixture`）は v2 の計画が `task:` の key を受けないので y の行に依存を直接書く（計画に無い依存）。
+/// replay はその行の `depends_on`・`spec_json` だけが計画と違うので、fixture の直後の不一致を基準にし、試験の書き込みが
+/// 新しい不一致を足さないことを確かめる（task・計画・決定の replay は [`assert_replay_is_clean`] と同じく空）。
 #[tokio::test]
 async fn needed_before_hold_settle_external() {
     let dir = tempfile::tempdir().unwrap();
@@ -1551,6 +1554,7 @@ async fn needed_before_hold_settle_external() {
         &["merge", "--no-ff", "-m", "merge", &fx.branch],
     );
     let (store, owner) = (fx.store.clone(), fx.owner.id);
+    let fixture_shape = unit_replay_mismatches(&store);
     raise_unheld_decision(&store, owner, "w", &["y"]);
     let units = store.work_units_for(owner).unwrap();
     assert_eq!(unit(&units, "y").status, task_core::WorkUnitStatus::Pending);
@@ -1593,7 +1597,27 @@ async fn needed_before_hold_settle_external() {
         unit_moves(&store, owner, "y").last().map(String::as_str),
         Some("Ready:task_dependency_met")
     );
-    assert_replay_is_clean(&store);
+    assert_replay_is_clean_but(&store, &fixture_shape);
+}
+
+/// work unit の replay の不一致（`Debug` の文字列）。
+fn unit_replay_mismatches(store: &Arc<SqliteStore>) -> Vec<String> {
+    let (wu, _runs, _plans, _) =
+        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    wu.iter().map(|m| format!("{m:?}")).collect()
+}
+
+/// [`assert_replay_is_clean`] と同じ検査で、work unit の不一致だけは fixture の基準 `baseline` と同じであること。
+fn assert_replay_is_clean_but(store: &Arc<SqliteStore>, baseline: &[String]) {
+    let report = task_ops::replay::replay(store.as_ref()).unwrap();
+    assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
+    let (_wu, _runs, plans, _) =
+        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    assert!(plans.is_empty(), "{plans:?}");
+    assert_eq!(unit_replay_mismatches(store), baseline);
+    let (decisions, _) =
+        task_ops::replay::check_and_apply_decisions(store.as_ref(), false).unwrap();
+    assert!(decisions.is_empty(), "{decisions:?}");
 }
 
 /// 回帰（付記 8. の `apply_plan_adoptions`）: 人の初回の採用で p1 に終わった task を結ぶ。採用の前に root にあった決定 w

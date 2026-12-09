@@ -547,27 +547,34 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
    `apply_tree_plan_holds` が採用の後の行を store から読んで `plan_hold_writes` を当て、2 回目の書き込み（`work_units_apply`）で止めた。
    失敗は警告だけ。症状は、採用の commit から止めの commit までの間、計画の決定に指された unit・`leaf_too_large` の unit・上限を超える unit が
    `ready` として記録されること（落ちれば止めが残らない）。
-2. 責務 owner: 止めの組み立ては `task_ops::tree_plan::plan_hold_writes`、版の書き込みは `SqliteStore::execution_plan_adopt_delegating`、
-   版の組み立ては `task_ops::execution::adopt_plan_with_children`。
+2. 責務 owner: 止めの組み立ては `task_ops::tree_plan::plan_hold_writes`、版の書き込みは `SqliteStore::execution_plan_adopt_tree_tx`、
+   子 task の委譲の書き込みは `SqliteStore::delegate_plan_children_tx`、版の組み立てと 1 transaction への束ねは
+   `task_ops::execution::adopt_plan_with_children`。
 3. 既存の再利用先: `plan_hold_writes`、人の初回の採用（`prepare_human_plan_adoption`）の「書く前の行に止めを当てて版の後に積む」形、
    store の `execution_plan_adopt_tree_tx`（版の event の後に `after_events` を積む）、試験の `assert_replay_is_clean` と `SqliteStore::lock_counts`。
 4. 選択肢: (i) 今のまま別の transaction（commit の間の `ready` が残るので不採用）。(ii) planner の採用を `execution_plan_adopt_tree` に変え、子 task は
-   別の書き込みで作る（子の委譲が採用と別の transaction になるので不採用）。(iii) 採用: `execution_plan_adopt_delegating` に `after_events` を足し、
-   中で `execution_plan_adopt_tree_tx`（`adoptions` は空）を呼んで、版の event → 止め → 子 task → `Delegated` を 1 transaction で書く。
-5. 新しい状態・分岐・fallback・port: 無し。`adopt_plan_with_children` に `Option<TreePlanOutcome>`、`execution_plan_adopt_delegating` に
-   `after_events` を足した（crate 内の API。wire・HTTP・CLI の欄は無し。付記 9. の「planner の採用の store 関数は版の event の後に積む event を受け取る」）。
+   別の書き込みで作る（子の委譲が採用と別の transaction になるので不採用）。(iii) `execution_plan_adopt_delegating` に `after_events` を足し、
+   中で `execution_plan_adopt_tree_tx` を呼ぶ（1 回目の run で採ったが、store の module の本体の行が base より 10 行増え、repo health の
+   `size.responsibility-growth` が fail になった）。(iv) 採用: `adopt_plan_with_children` が `store.write_tx` の中で
+   `execution_plan_adopt_tree_tx`（`adoptions` は空）→ `delegate_plan_children_tx` を呼び、版の event → 止め → 子 task → `Delegated` を
+   1 transaction で書く。`execution_plan_adopt_delegating` は消した（task-api の CoS の採用が `execution_plan_adopt_tree_tx` を自分の transaction で
+   束ねるのと同じ形。`write_tx` は「他の crate の操作が `*_tx` の書き込みを束ねる」ための入口）。
+5. 新しい状態・分岐・fallback・port: 無し。`adopt_plan_with_children` に `Option<TreePlanOutcome>` を足し、store の
+   `execution_plan_adopt_delegating` を tx の関数 `delegate_plan_children_tx` に置き換えた（crate 内の API。wire・HTTP・CLI の欄は無し。
+   付記 9. の「planner の採用の store 関数は版の event の後に積む event を受け取る」は `execution_plan_adopt_tree_tx` の `after_events`）。
 6. 撤去対象: `Dispatcher::apply_tree_plan_holds`（`dispatcher/tree_units.rs`）と `adopt_prepared` の警告だけの呼び出し、`adopt_plan_with_children` の
-   子の有無での store 関数の分岐、人の初回の採用と同じ「止めて行を置き換える」処理の重複（`tree_plan::adoption_holds` の 1 か所にした）。
+   子の有無での store 関数の分岐、`SqliteStore::execution_plan_adopt_delegating`（自前の lock・transaction・commit）、人の初回の採用と同じ「止めて行を置き換える」処理の重複（`tree_plan::adoption_holds` の 1 か所にした）。
 7. 不変条件: 初回の planner の採用の commit の時点で、止める unit は `blocked(decision)` で、止めの遷移は版の event の後、採用は書き込み接続を 1 回だけ
    取る。replay は同じ行を作る。`leaf_too_large`・`limit`・計画の決定の止めの規則は変わらない。試験は次の節。
 
 ### 変更
 
-- `SqliteStore::execution_plan_adopt_delegating`（`crates/task-core/src/store/execution/plans.rs`）: 版の event の後に積む `after_events` を受け取り、
-  `execution_plan_adopt_tree_tx`（`adoptions` は空）で計画・行・event を書いてから子 task と `Delegated` を書く。子が無ければ子も `Delegated` も書かない
-  （`execution_plan_adopt` と同じ書き込みになる）。
+- `SqliteStore::execution_plan_adopt_delegating`（`crates/task-core/src/store/execution/plans.rs`）を消し、子 task と `Delegated` を呼び出し側の
+  transaction で書く `SqliteStore::delegate_plan_children_tx` にした（中身の子の挿入・`Accept`・`Delegated` は同じ。子が無ければ子も `Delegated` も
+  書かない）。SqliteStore の method の数は変わらない。
 - `task_ops::execution::adopt_plan_with_children`: `tree_plan: Option<TreePlanOutcome>` を足した。あれば書く前に組み立てた行に止めを当て、止めの
-  event を `after_events` に渡す。子の有無にかかわらず `execution_plan_adopt_delegating` を呼ぶ。`adopt_plan`（試験・celerisctl・task-api の
+  event を `after_events` に渡す。子の有無にかかわらず 1 つの `store.write_tx` で `execution_plan_adopt_tree_tx`（`adoptions` は空なので
+  `false` にならない）→ `delegate_plan_children_tx` を呼ぶ。`adopt_plan`（試験・celerisctl・task-api の
   非 /3 の経路）は `None` を渡す（引数は変えていないので呼び出し元は変えていない）。
 - `task_ops::tree_plan::adoption_holds`（新）: 書く前の行に `plan_hold_writes` を当て、止めた行で同じ id の行を置き換え、event と出した決定の数を
   返す。run と決定の出どころは版（`planner_run_id`・`origin`）から決める（`replan_holds` と同じ `decision_origin_of`）。planner と人の初回の採用が使う。
@@ -619,7 +626,8 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
   9047 passed、35 skipped。web の tsc -b と unit 試験（vitest 108 file・777 tests passed）、script bundle の SKIP 0 件。
 - 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の 7 path（この進捗、`store/execution/plans.rs`、`needed_before_hold.rs`、`tree_units.rs`、
   `health_review/plan_adoption.rs`、`task-ops` の `execution.rs`・`tree_plan.rs`）。`design_verdict.rs`・`planner_flow.rs`・`docs/api/v1/`・`web/` は無い。
-- 高 risk の path class: `crates/task-core/src/store/` の `execution_plan_adopt_delegating`（class `store`）。書き込みは 1 transaction のままで、
+- 高 risk の path class: `crates/task-core/src/store/execution/plans.rs` の `delegate_plan_children_tx`（class `store`。`execution_plan_adopt_delegating`
+  を置き換えた）。書き込みは 1 transaction のままで、
   events は追記だけ（`task-state-in-sqlite`・`no-data-loss`・`events-append-only` は変わらない）。付記 9. の「planner の採用の store 関数は版の
   event の後に積む event を受け取る」の実装。
 

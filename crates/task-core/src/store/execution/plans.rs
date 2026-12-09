@@ -9,7 +9,7 @@ use crate::transition::Trigger;
 use crate::store::{SqliteStore, StoreError};
 
 impl SqliteStore {
-    /// `execution_plan_adopt` / `execution_plan_adopt_tree_tx`（`execution_plan_adopt_delegating` も通る）の共通部分（tx の中で計画・WU・events を書く）。
+    /// `execution_plan_adopt` / `execution_plan_adopt_tree_tx` の共通部分（tx の中で計画・WU・events を書く）。
     pub(in crate::store) fn adopt_plan_tx(
         tx: &Connection,
         task_id: TaskId,
@@ -103,37 +103,17 @@ impl SqliteStore {
         self.write_tx(|tx| Self::adopt_plan_tx(tx, task_id, plan, work_units, extra_events, event))
     }
 
-    /// ADR-0074 D3.7（Phase F4b (f)）: `execution_plan_adopt` と同じことを行い、**同じトランザクションで**
+    /// ADR-0074 D3.7（Phase F4b (f)）: 計画の採用（`execution_plan_adopt_tree_tx`）と**同じトランザクション** `tx` で、
     /// planner の `children` から作った子 Task（`parent_id = task_id`、draft なら `Accept`）を挿入し、
     /// `Event::Delegated{run_id: <planner run>, task_ids}` を親に残す（`delegate_children` と同じ形）。
-    /// ADR-0079 付記（2026-12-09）9.: 版の event（`event`）の後に `after_events`（採用の止めの遷移・決定の要求。`work_units` の行は
-    /// 呼び出し側がこれらを当てた後の値で渡す）を同じトランザクションで積む（`execution_plan_adopt_tree_tx` の採用の部分）。
-    /// 子が無ければ子も `Delegated` も書かない。
-    #[allow(clippy::too_many_arguments)]
-    pub fn execution_plan_adopt_delegating(
-        &self,
+    /// 子が無ければ子も `Delegated` も書かない。呼び出しは `task_ops::execution::adopt_plan_with_children`（`write_tx` の中で
+    /// 版の event・採用の止め〈ADR-0079 付記 2026-12-09 9.〉の後に呼ぶ）。
+    pub fn delegate_plan_children_tx(
+        tx: &Connection,
         task_id: TaskId,
-        plan: ExecutionPlanRow,
-        work_units: Vec<WorkUnitRow>,
-        extra_events: Vec<Event>,
-        event: Event,
-        after_events: Vec<Event>,
         run_id: &str,
         children: Vec<Task>,
     ) -> Result<Vec<TaskId>, StoreError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // 既存の task の採用（`adoptions`）は渡さないので、`false`（採用する task の競合）にはならない。
-        Self::execution_plan_adopt_tree_tx(
-            &tx,
-            task_id,
-            plan,
-            work_units,
-            extra_events,
-            event,
-            after_events,
-            Vec::new(),
-        )?;
         let mut ids = Vec::with_capacity(children.len());
         for child in &children {
             if child.parent_id != Some(task_id) {
@@ -142,9 +122,9 @@ impl SqliteStore {
                     child.id
                 )));
             }
-            Self::insert_tx(&tx, child)?;
+            Self::insert_tx(tx, child)?;
             Self::append_event_tx(
-                &tx,
+                tx,
                 child.id,
                 &Event::Created {
                     task: Box::new(child.clone()),
@@ -153,13 +133,13 @@ impl SqliteStore {
                 },
             )?;
             if child.status == Status::Draft {
-                Self::apply_transition_tx(&tx, child.id, Trigger::Accept, vec![])?;
+                Self::apply_transition_tx(tx, child.id, Trigger::Accept, vec![])?;
             }
             ids.push(child.id);
         }
         if !ids.is_empty() {
             Self::append_event_tx(
-                &tx,
+                tx,
                 task_id,
                 &Event::Delegated {
                     run_id: run_id.to_string(),
@@ -167,7 +147,6 @@ impl SqliteStore {
                 },
             )?;
         }
-        tx.commit()?;
         Ok(ids)
     }
 

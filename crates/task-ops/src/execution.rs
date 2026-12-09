@@ -120,7 +120,7 @@ pub fn adopt_plan(
 
 /// ADR-0074 D3.7（Phase F4b (f)）: `adopt_plan` と同じ。`children`（`delegate::plan_children` を
 /// 通った子 Task）が空でなければ、採用と同じトランザクションで子を作り `Event::Delegated{run_id:
-/// <planner run>}` を残す（`SqliteStore::execution_plan_adopt_delegating`）。
+/// <planner run>}` を残す（`SqliteStore::execution_plan_adopt_tree_tx` の後に `delegate_plan_children_tx` を同じ `write_tx` で）。
 /// ADR-0079 付記（2026-12-09）9.: `tree_plan`（planner の /3 の計画の unit の gate の結果）があれば、採用の止め
 /// （`tree_plan::adoption_holds` → `plan_hold_writes`: `leaf_too_large` → `limit` → 計画の決定）を書く前に組み立てた行に当て、止めの
 /// 遷移と決定の要求を版の event の後に同じトランザクションで積む（人の初回の採用〈[`prepare_human_plan_adoption`]〉と同じ形）。
@@ -196,16 +196,21 @@ pub fn adopt_plan_with_children(
         }
         None => Vec::new(),
     };
-    store.execution_plan_adopt_delegating(
-        task_id,
-        plan.clone(),
-        work_units,
-        vec![pause_points_event],
-        event,
-        after,
-        plan.planner_run_id.as_deref().unwrap_or("planner"),
-        children,
-    )?;
+    let run_id = plan.planner_run_id.as_deref().unwrap_or("planner");
+    store.write_tx(|tx| {
+        // 既存の task の採用（`adoptions`）は渡さないので、`false`（採用する task の競合）にはならない。
+        SqliteStore::execution_plan_adopt_tree_tx(
+            tx,
+            task_id,
+            plan.clone(),
+            work_units,
+            vec![pause_points_event],
+            event,
+            after,
+            Vec::new(),
+        )?;
+        SqliteStore::delegate_plan_children_tx(tx, task_id, run_id, children)
+    })?;
     Ok(plan)
 }
 

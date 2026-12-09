@@ -2122,3 +2122,140 @@ async fn needed_before_hold_replan_failed_child_limit() {
     );
     assert_replay_is_clean(&store);
 }
+
+// --- ADR-0079 付記（2026-12-09）10.（unit hold-dispatch）: 待ちの規則を同じ transaction で当てられない writer
+// （`SqliteStore::recover_work_unit`・credential の再開・repair の行）が書いた unit は、dispatch の前の止め直し
+// （`hold::ready_holds`・`rehold_ready`）が起こす前に止める。既存の止め直しの試験は `ready` の unit しか作らない
+// （`orphan_work_units.rs` の回収の試験は決定の無い節点で回収する）ので、`recover_work_unit` が checkpoint のある unit を
+// `needs_continuation` に戻すと、止め直しを通らずに continuation の run が答えを待たずに起きることを検出できない。
+
+/// 付記 10.・5.: y の continuation の run が走っている間に x の決定 w（`needed_before: ["y"]`）が出る。割り込み
+/// （`Trigger::Interrupt`。人のコメントの割り込みと同じ遷移）で task の lease が外れ、次の tick の `abort_stale_runs` が
+/// lease を失った y の run を止めて `close_aborted_run` → `SqliteStore::recover_work_unit` が y を `needs_continuation` に
+/// 戻す（y の最初の run の checkpoint がある）。continuation の run は起きず、dispatch の前の止め直しが y を
+/// `blocked(decision)` にする（止めの遷移の `from` は `needs_continuation`）。w に答えると y は `needs_continuation` に戻り、
+/// continuation の run の前置きに答えが入る。
+#[tokio::test]
+async fn needed_before_hold_reclaimed_run() {
+    let (repo, ws) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let v1 = v3_plan(
+        vec![stage("s1", false)],
+        vec![leaf("x", "s1", &[]), leaf("y", "s1", &[])],
+    );
+    let inner = Arc::new(
+        DecisionAdapter::new(vec![v1])
+            .declaring("x", serde_json::json!([decision_spec("w", &["y"])]))
+            .scripting(
+                "y",
+                vec![ScriptedRun {
+                    yielded: Some(yielded_checkpoint(1)),
+                    decisions: None,
+                }],
+            ),
+    );
+    // y の 2 本目（continuation）は開かない（割り込みで止める）。
+    let gate = Arc::new(NthRunGate::new(inner.clone(), &[("x", 1), ("y", 2)]));
+    let (store, root_id, mut d) = parallel_tree(repo.path(), ws.path(), gate.clone());
+    tick_until(
+        &mut d,
+        &store,
+        "y's continuation running while x waits",
+        |s| {
+            let units = s.work_units_for(root_id).unwrap();
+            units.iter().any(|u| {
+                u.key == "y"
+                    && u.status == task_core::WorkUnitStatus::Running
+                    && u.continuations == 1
+            }) && unit_status(s, root_id, "x") == Some(task_core::WorkUnitStatus::Running)
+        },
+    )
+    .await;
+    gate.open("x", 1);
+    tick_until(&mut d, &store, "x done with its decision w", |s| {
+        has_decision(s, root_id, "w")
+            && unit_status(s, root_id, "x") == Some(task_core::WorkUnitStatus::Done)
+    })
+    .await;
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Running),
+        "y's continuation runs when x raises w"
+    );
+    let interrupted_at = last_seq(&store, root_id);
+    store
+        .apply_transition(root_id, Trigger::Interrupt, None)
+        .unwrap();
+    run_until_quiet(&mut d, &store, 1500).await;
+
+    let moves = transitions_after(&store, root_id, "y", interrupted_at);
+    let shape: Vec<_> = moves
+        .iter()
+        .map(|(_, from, to, reason)| (*from, *to, reason.as_str()))
+        .collect();
+    use task_core::WorkUnitStatus::{Blocked, NeedsContinuation, Running};
+    assert_eq!(
+        shape,
+        vec![
+            (Running, NeedsContinuation, "aborted"),
+            (NeedsContinuation, Blocked, "decision"),
+        ],
+        "recovered, then held before a continuation: {moves:?}"
+    );
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(blocked_by_decision(&units, "y"), "{:?}", unit(&units, "y"));
+    assert_eq!(adapter_runs(&inner, "y"), 1, "no continuation run before w");
+    assert_ne!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+
+    let w = decision(&store, root_id, "w");
+    let released_at = last_seq(&store, root_id);
+    let outcome = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(outcome.resumed, vec!["y".to_string()]);
+    assert_eq!(unit_status(&store, root_id, "y"), Some(NeedsContinuation));
+    run_until_quiet(&mut d, &store, 1500).await;
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Done)
+    );
+    // 答えの後の run は `needs_continuation` から起きる（continuation の run）。前置きの checkpoint
+    // （`RunContext.continuation`）は最後の run（割り込みで止めた checkpoint の無い run）から組むので空になる（既存の
+    // `work_unit_continuation_context` の挙動で、この試験の範囲外。進捗の「未解決」）。
+    let after_answer = transitions_after(&store, root_id, "y", released_at);
+    assert_eq!(
+        after_answer
+            .iter()
+            .map(|(_, from, to, reason)| (*from, *to, reason.as_str()))
+            .take(2)
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                Blocked,
+                NeedsContinuation,
+                task_ops::decision::RESUME_REASON
+            ),
+            (NeedsContinuation, Running, "dispatch"),
+        ],
+        "{after_answer:?}"
+    );
+    let runs: Vec<task_worker::RunContext> = inner
+        .contexts()
+        .into_iter()
+        .filter(|c| c.work_unit.as_ref().is_some_and(|w| w.key == "y"))
+        .collect();
+    assert_eq!(
+        runs.len(),
+        2,
+        "the first run and the continuation after the answer"
+    );
+    assert_eq!(
+        runs[1]
+            .work_unit
+            .as_ref()
+            .map(|w| w.human_decisions.clone()),
+        Some(vec![
+            "- w question w: manual entry（推奨と異なる）".to_string()
+        ])
+    );
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    drop((repo, ws));
+    assert_replay_is_clean(&store);
+}

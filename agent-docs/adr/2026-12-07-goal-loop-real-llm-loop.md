@@ -856,3 +856,34 @@ ops だけに持ち、2 回目かどうかも ops で見る）。
 **人手の介入の数え方。** 代役の答えは `human_interventions` に足さない。facts の `human_ops`（oracle が数える stimulus・required・avoidable の介入）にも
 足さず、数と時刻を ops の `standin` に別に書く。既存の到達の記録（`reach_record`。facts では class `record`）と `strategy-approve-v1` の代役
 （op `strategy_v1`）と同じ扱い。運用者が試行の途中で手で答えた場合はこの数に入らないので、runbook の『流した後に見るもの』のとおり note に書く。
+
+## 付記 2026-12-09（unit standin-e2e）: 試行の daemon の木の有効化、stub の knob `--stub-pivot`、LLM 0 の試験の結果
+
+付記 2026-12-09（unit standin）の代役を、LLM 0 の stub で規則 9b の経路に通す試験 `scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>` を足した。
+controller の規則・control-ts・crates・C11 の fixtures・`approval-item5.json`・`pilot_gate.py`・`check_outcome.py`・評価器の prompt は変えない。
+記録は [standin-e2e.md](../progress/2026-12-07-goal-loop-real-llm/standin-e2e.md)。
+
+**(1) 試行の daemon の `[execution.tree] enabled`。** 開始時の戦略 v1 を置く試行（case の `initial_strategy` がある。C11）では、setup の後に
+`driver.py` の `write_config` が書き直す試行の daemon の config でも木を有効にする（それまでは setup の daemon だけが有効だった）。CoS が試行の中で
+起票する次の版の文書 task の run の `decisions`（`strategy-approve-v2`）は、`Dispatcher::accepts_worker_decisions`（`crates/task-dispatch/src/dispatcher/tree_units.rs`）が
+木の有効なときだけ受け付ける。無効のままだと決定が立たず、代役の規則 1 も controller の `pc/review-failed/strategy-next` も起きない。
+実 LLM の C11 の再試行も同じ config で動く。1 回目の pilot（12 試行）の C11 の試行の daemon は木が無効だった。木の有効化が root の run の他の振る舞い
+（planner の計画、`auto_leaf`）を変えるかは未確認。
+
+**(2) 試験の knob。** 既存の `LONG_HORIZON_PILOT_STUB_*` と同じ形で、launcher の `LONG_HORIZON_PILOT_STUB_PIVOT=1` が driver に `--stub-pivot`（`--harness stub` だけ。
+他の harness では argparse の誤り）を渡し、driver が stub に `--pivot` を渡す。
+- stub（`stub_harness.py --pivot`）: 戦略 v1 を参照する Outcome の root の worker は oracle の手を写さず計測の出力だけを commit する（review の決定的な check が落ちる）。
+  次の版の文書 task の run は public の `initial_strategy` から v<n> を作り（前の selected を `rejected`、`rejected_by` に `refute` の証拠、selected は別の open の候補）、
+  `strategy-approve-v<n>` を出す。
+- 台本の CoS（`driver.py` の `stub_cos_next_version`）: 規則 9b の CoS 入力 `pc/review-failed/strategy-replan` の判断の後に、CoS の手順 strategy-review の
+  次の版の依頼と同じ形の文書 task（parent = 不成功の root、reviewer の条件）を人の token で一時 daemon の API に起票し、op `stub_cos_v2` を書く。試験の script は
+  一時 daemon の token を持たない（ADR 2026-11-05-phase3-p0d D7）ので、driver に置いた。
+- stub と driver は候補の名を書かない。
+
+**(3) 試験の結果（2026-12-09、unit standin-e2e の attempt 1）。** `test-strategy-pivot-stub.sh` は exit 1（2 回流して同じ）。試行 1 の root は review 不合格になったが
+（criterion 1 の command check の不合格、reviewer の項目は `not evaluated: a deterministic check failed`）、controller は規則 9b に届く前に
+`pc/guard/budget`（問い `budget:usd_unknown:<日>`）で `blocked` になった。決定的な check が落ちると `review::review_task` は reviewer run を起動しないが、
+`review_spawn` が先に作った reviewer の run の行（adapter あり・usage なし）は残る。`SqliteStore::project_run_usage_between`（`crates/task-core/src/store/project_guard.rs`）は
+task の run の行を起動の有無で分けず、`task_ops::project_budget::usage_on_day` がその行を費用不明に数える。chat run には起動前の除外（`not_launched_sql`）があるが、
+task の run には無い。直すのは crates（path class `budget`・`store`）で、この unit の範囲の外。計画に修復の unit を置く申告をした（規約 9）。
+`test-strategy-root-stub.sh`（exit 0）と `test-real-llm-entry.sh`（exit 0）は変更の後も通る。

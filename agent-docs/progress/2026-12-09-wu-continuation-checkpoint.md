@@ -177,24 +177,33 @@ task-dispatch は変えていない（unit dispatch が続ける）。
 
 直した箇所:
 
-- `crates/task-core/src/store/execution/checkpoint_window.rs`（新規）: ADR D2 の窓を決める純粋な関数
+- `crates/task-core/src/execution_plan/scheduling.rs`: ADR D2 の窓と D1 の導出値を決める純粋な関数（`pub`、
+  `task_core::execution_plan` から出る）。`CheckpointWindowRun`（`run_id`・`seq`・`has_checkpoint`）、
   `checkpoint_window_start`（上限 `k = runs`、`last_run_id` の行が無ければ `runs - 1`。新しい行から `seq` が k 以下で
-  1 つ新しい行の `seq` より小さい間）と、導出値 `last_checkpoint_run_id`（窓の中で checkpoint を持つ最も新しい行）。
-  読む部分 `SqliteStore::fill_last_checkpoint_run_id_tx`（unit の行を読んだ接続・transaction で `runs` の
-  `run_id, seq, checkpoint_json IS NOT NULL` を `started_at, seq` の順に読み、`WorkUnitRow.last_checkpoint_run_id` に入れる）が
-  唯一の入口。窓の行の一覧は公開の `SqliteStore::work_unit_checkpoint_window(&WorkUnitRow) -> Vec<RunRow>`（同じ
-  `checkpoint_window_start` を使う。unit dispatch の前置きの `prior_runs`・`previous_end` 用）。
-- `store/execution/work_units.rs`: `work_units_for`・`work_unit_get`（1 つの読み取り transaction で unit と runs を読む）・
-  `acquire_work_unit_lease` の読み直しが `fill_last_checkpoint_run_id_tx` を通す。`recover_work_unit` は独自の
-  `EXISTS (... checkpoint_json IS NOT NULL)` を消し、同じ transaction で `fill_last_checkpoint_run_id_tx(expected)` の値で
-  `needs_continuation` / `ready` を選ぶ。`insert_work_unit_tx`・`update_work_unit_tx` から列と bind を消し、
-  `row_to_work_unit` の列の番号を詰めた（欄は `None` で組み、読んだ接続で導出値を入れる）。
-- `store/execution/tree.rs`: `tree_child_create` と木の取り込みの 2 つの SELECT も同じ入口を通す。
+  1 つ新しい行の `seq` より小さい間）、`last_checkpoint_run_id`（窓の中で checkpoint を持つ最も新しい行）、窓の行の一覧
+  `checkpoint_window(&WorkUnitRow, Vec<RunRow>) -> Vec<RunRow>`（同じ `checkpoint_window_start` を使う。unit dispatch は
+  `checkpoint_window(&wu, store.runs_for_work_unit(&wu.id)?)` で前置きの `prior_runs`・`previous_end` を作る）。
+- `crates/task-core/src/store/execution/checkpoint_window.rs`（新規）: work_units を読む SELECT の唯一の形
+  `select_work_units(conn, filter, args)`（列の一覧はここだけ）と 1 行版 `select_work_unit(conn, id, task_id)`、導出の読む部分
+  `with_last_checkpoint_run_id(conn, wu)`（同じ接続で `runs` の `run_id, seq, checkpoint_json IS NOT NULL` を
+  `started_at, seq` の順に読み、`last_checkpoint_run_id` で `WorkUnitRow.last_checkpoint_run_id` を入れる）。どれも
+  `pub(in crate::store)` の自由関数で、`SqliteStore` の method は増やしていない。`runs` は外の SELECT が行を返している間
+  （外の文が終わるまで続く暗黙の読み取り transaction、または呼び出し側の transaction）に読むので、unit の行と同じ snapshot。
+- `store/execution/work_units.rs`: `work_units_for`・`work_unit_get`・`acquire_work_unit_lease` の読み直しが
+  `select_work_units`／`select_work_unit` を通す。`recover_work_unit` は独自の `EXISTS (... checkpoint_json IS NOT NULL)` を
+  消し、同じ transaction で `with_last_checkpoint_run_id(expected)` の値で `needs_continuation` / `ready` を選ぶ。
+  `insert_work_unit_tx`・`update_work_unit_tx` から列と bind を消し、`row_to_work_unit` の列の番号を詰めた（欄は `None` で
+  組み、`select_work_units` が導出値を入れる）。
+- `store/execution/tree.rs`: `tree_child_create` と木の取り込みの 2 つの SELECT も `select_work_unit` を通す。
 - `store/execution/runs.rs`: `runs_for_work_unit` の並びを `started_at ASC, seq ASC`（ADR D2 の並び）にした。
 - `crates/task-core/migrations/0128_drop_work_unit_last_checkpoint_run_id.sql`（`ALTER TABLE work_units DROP COLUMN
   last_checkpoint_run_id`）、`migration_registry.rs` に登録、`store/migrations.rs` の `SCHEMA_VERSION` を 128 にした。
 - `crates/task-core/src/execution_plan/scheduling.rs`: `WorkUnitRow.last_checkpoint_run_id` の doc を「列を持たない読み取り
   専用の導出値」にした。
+- repo health（`bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"`）: 1 回目の run の形（純粋な部分も store に置き、
+  `SqliteStore` の method 3 つ）は `size.responsibility-growth` の 2 件（`SqliteStore` の method 514 → 517、store の module の
+  本体の行 16893 → 16975）で落ちた。2 回目の run で純粋な部分を `execution_plan` に移し、読む部分を自由関数にし、5 つの
+  SELECT の列の一覧を `select_work_units` の 1 か所に寄せた。method は 514 のまま、store の行は base を超えない。
 - `crates/task-ops/src/execution.rs`（replan の持ち越し）と `replay.rs`（再構築の replan）の `= None` を消した。`replay.rs` の
   `rebuild_work_units_and_runs` の doc の「未配線」を、欄が導出値で replay は書かない（`wu_field_pairs` は比べない）ことに
   書き直した（`runs.session_id` の「未配線」は残る）。
@@ -214,7 +223,7 @@ task-dispatch は変えていない（unit dispatch が続ける）。
 | `last_checkpoint_run_treats_a_missing_latest_attempt_as_a_gap` | `last_run_id` の行が無い隙間（上限 `runs - 1`） |
 | `last_checkpoint_run_skips_a_missing_older_attempt` | 窓の中の古い試行の行が無い隙間 |
 | `last_checkpoint_run_accepts_the_documented_residual_gap` | ADR D2 の「残る隙間」の挙動を固定する |
-| `last_checkpoint_run_select_fills_the_derived_value` | `work_unit_get`・`work_units_for`・`work_unit_checkpoint_window` が導出値と窓を出す |
+| `last_checkpoint_run_select_fills_the_derived_value` | `work_unit_get`・`work_units_for` が導出値を、`checkpoint_window` が同じ窓を出す |
 | `last_checkpoint_run_orders_equal_started_at_by_seq` | 同じ `started_at` の行を `seq` の順に並べる（rowid の順に頼らない） |
 | `last_checkpoint_run_recover_work_unit_uses_the_derivation` | 回収: checkpoint 無し → `ready`、窓に checkpoint → `needs_continuation`（最後の run が持たなくても、行を書く前に落ちても） |
 | `last_checkpoint_run_recover_after_replan_ignores_earlier_checkpoints` | replan の前の run だけが checkpoint を持つ unit の回収は `ready`（旧い `EXISTS` は `needs_continuation` を選んだ） |
@@ -231,13 +240,14 @@ replan の前の run・行を書く前に落ちた run・同じ `started_at` を
   （`crates/task-core/src/store/credential_wait_tests.rs:56` の `assert_eq!(crate::SCHEMA_VERSION, 127)`、`left: 128`、`right: 127`）
   だけ。この file は credential の class（`^crates/task-core/src/store/credential_wait`）で、この unit も task も変えてはいけない
   ので直していない（下の「範囲の衝突」）。
-- `cargo nextest run -p task-dispatch -p celeris -p celerisctl -p task-api -E '<wu_cp_・project_evidence_integrity・orphan_work_units::・credential_e2e::・credential_resume::・needed_before_hold_・cluster_job_wait::・continuation_cap::・session_resume::・work_units::・ops_r1_trace・instance_handoff・unpromoted・no_migrate・task-api の work_unit/execution>'`
-  → exit 100。186 tests run: 183 passed、3 failed。落ちたのは `wu_cp_repro_` の 3 件だけ（unit dispatch が直す）。
+- `cargo nextest run -p task-dispatch -p celeris -p celerisctl -p task-api -p celeris-campaign --no-fail-fast -E 'test(wu_cp_) | test(project_evidence_integrity) | test(orphan_work_units::) | test(credential_e2e::) | test(credential_resume::) | test(needed_before_hold_) | test(cluster_job_wait::) | test(continuation_cap::) | test(session_resume::) | test(work_units::) | test(ops_r1_trace) | test(instance_handoff) | test(unpromoted) | test(no_migrate) | test(replay)'`
+  → exit 100。205 tests run: 202 passed、3 failed。落ちたのは `wu_cp_repro_` の 3 件だけ（unit dispatch が直す）。
   `wu_cp_repro_credential_resume_keeps_the_continuation_checkpoint` は 369 行の `last_checkpoint_run_id == None` の assert で
   `left: Some("<run 1 の id>")` になった（導出値が run 1 を指す。unit dispatch が `Some(run1)` に替える）。回収の 2 件は前置き
   （`work_unit_continuation_context`）が今のままなので、直す前と同じ assert で落ちる。
 - `cargo check --workspace --tests` → exit 0（警告は vendor の deno_core と `goal_loop_impl_e2e.rs` の既存の 2 件だけ）。
 - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（verdict=pass、new 0・worsened 0）。
 - WU の check の grep（`last_checkpoint_run_id *= *(\?|None)` が無い・`EXISTS (SELECT 1 FROM runs WHERE work_unit_id` が無い・
   `DROP COLUMN last_checkpoint_run_id` の migration がある）→ exit 0。credential・lease の class と `task_ops::decision` の
   `git diff --quiet $(git merge-base HEAD main) -- …` → exit 0。

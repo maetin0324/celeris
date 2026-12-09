@@ -1916,3 +1916,6 @@ async fn decision_fail_closed_failed_atomic_node_records_decisions() {
 
 /// ADR-0079 付記（2026-12-08）: open の決定の `needed_before` の待ちを、replan・段の continue・依存の解決の後も守る。
 mod needed_before_hold;
+
+/// ADR 2026-12-09-worker-decision-reask: 答えを待っている決定の前置きと、同じ決定の出し直しの受け取り。
+mod reask;

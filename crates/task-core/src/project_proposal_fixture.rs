@@ -325,6 +325,29 @@ fn rows() -> Vec<Row> {
         &["wait", "escalate"],
         true,
     ));
+    // 承認済みの戦略の版つきの snapshot（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 unit strategy-root (1)(2)）。
+    // TS の parseInput が Rust の `strategy` の直列化を読むこと（読めなければ compare が throw で落ちる）を確かめる。
+    let mut s = base();
+    s.strategy = Some(SnapshotStrategy {
+        strategy_ref: "artifact:01M6JW1EFMF6T3CVCEH9ATR1PS/strategy/fixture/v1.json".into(),
+        task_id: "01M6JW1EFMF6T3CVCEH9ATR1PS".into(),
+        name: "strategy/fixture/v1.json".into(),
+        sha256: "c".repeat(64),
+        strategy_id: "fixture".into(),
+        version: 1,
+        selected: SnapshotSelectedCandidate {
+            id: "cand-a".into(),
+            title: "候補 A".into(),
+            stop_when: vec!["計測が閾値を超えない".into()],
+            reevaluate_when: vec!["前提が変わった".into()],
+        },
+    });
+    out.push(row(
+        "approved_strategy_may_launch",
+        s,
+        &["launch_root", "wait", "replan", "escalate"],
+        false,
+    ));
     out
 }
 

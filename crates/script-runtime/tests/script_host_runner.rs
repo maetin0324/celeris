@@ -115,8 +115,9 @@ async function digest(ctx) {
   return { runs };
 }
 const PC_KEYS = ["now","truncated","project","brief","outcomes","outcomes_invalid","roots","waits","stagnation","wakes","decisions","controller","limits","roadmap","authority"];
-// 人の到達の記録。業務 TS の parseInput と同じく任意の欄（fixture の行は持ち、runner の probe は持たない）。
-const PC_OPTIONAL_KEYS = ["recorded_outcome_ids"];
+// 人の到達の記録と承認済みの戦略の版。業務 TS の parseInput と同じく任意の欄（fixture の行は持ち、runner の probe は持たない。
+// strategy は fixture の approved_strategy_may_launch の行だけが持つ）。
+const PC_OPTIONAL_KEYS = ["recorded_outcome_ids", "strategy"];
 function pc(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error("not object");
   exact(input, [...PC_KEYS, ...PC_OPTIONAL_KEYS.filter((k) => Object.hasOwn(input, k))], "snapshot");

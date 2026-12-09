@@ -33,6 +33,8 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
 | pivot-e2e | [strategy-root/pivot-e2e.md](strategy-root/pivot-e2e.md) | 台本の pivot の E2E（本物の TS bundle と dispatcher の tick） |
 | stub-c11 | [strategy-root/stub-c11.md](strategy-root/stub-c11.md) | stub の C11 new で root の objective を試行の DB から読む検査 script |
 | closeout | この file | runbook の節『pivot の再試行』、ADR の付記 (7)、`docs/architecture-map.md` の行 |
+| ipc-limit-race | [strategy-root/ipc-limit-race.md](strategy-root/ipc-limit-race.md) | final review を落とした credentiald の試験の競合を試験の helper で直した（`crates/celeris-credentiald/src/` は変えていない） |
+| reclose | この file の節『最終 review の差し戻し』 | final review と段 gate-fix の統合の差し戻しの記録、提出時の HEAD の検査の取り直し（code は変えていない） |
 
 ## commit（件名）
 - strategy-root adr: ADR 2026-12-07-goal-loop-real-llm-loop に付記（承認済みの戦略を Outcome の root に渡す形と反証の後の経路）と記録 strategy-root/adr.md
@@ -51,7 +53,10 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
 - strategy-root closeout: runbook の節『pivot の再試行』、記録 strategy-root.md、ADR の付記 (7)、architecture-map の行
 - strategy-root closeout: architecture-map の行の試験の path を全部書く
 - strategy-root closeout: 記録に提出時の HEAD の検査の結果を書く
-- 統合の commit（integrate wu/adr・wu/snapshot・wu/root-link・wu/ts-launch・wu/pivot-e2e・wu/stub-c11）
+- strategy-root ipc-limit-race: credentiald の上限の試験が拒否の後の送信の失敗でも応答を読む
+- strategy-root ipc-limit-race: 記録に原因・試験の不変条件・検出の確認・検査の結果を書く
+- strategy-root reclose: 記録に最終 review と統合の差し戻しを書き、提出時の HEAD の検査を取り直す
+- 統合の commit（integrate wu/adr・wu/snapshot・wu/root-link・wu/ts-launch・wu/pivot-e2e・wu/stub-c11・wu/closeout・wu/ipc-limit-race）
 
 ## 受け入れ条件ごとの証拠
 ### Task の受け入れ条件
@@ -65,7 +70,9 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
        `node scripts/compare.mjs project_controller` 20/20 matched、`cargo nextest run -p celeris-script --test script_host_runner` 13 passed、
        test-affected exit 0（nextest 9056 passed、test-ts-verify 20 passed）、clippy・fmt exit 0。
      - pivot-e2e: test-affected exit 0（nextest 4112 passed・11 skipped）、clippy・fmt exit 0。
-   - closeout（提出時の HEAD で実行）: 下の「検査」の表。closeout は文書だけを変えたので、test-affected の crate の試験の対象は 0 件。
+   - ipc-limit-race: `cargo test -p celeris-credentiald --test injection_ipc` 20 passed、test-affected exit 0（nextest 6593 passed・35 skipped）、
+     clippy・fmt exit 0（[ipc-limit-race.md](strategy-root/ipc-limit-race.md)）。
+   - reclose（提出時の HEAD で実行）: 下の「検査」の表。closeout と reclose は文書だけを変えた。
 1. runbook に節『pivot の再試行』があり、出力 dir real-llm-pivot と C11 の new の 2 試行の起動の形が書かれている
    - [runbook.md](runbook.md) の末尾の節 `## pivot の再試行`。起動の形は手順 5 の command の `--out …/real-llm-pivot --cases C11 --arms new --seeds 1,2`
      （ほかの引数は手順 5 と同じ）。1 試行の上限 6.0 USD、既知の累計 13.4151262 USD、残り 46.5848738 USD ≥ 12 USD、実行前の確認 5 件
@@ -106,6 +113,65 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
    `strategy_tests.rs`・`root_link_tests.rs`、付記の参照）を足した。下の「検査」の `grep`。
 3. 文書の検査と test-affected・clippy・fmt: 下の「検査」。
 4. C11 の fixtures・oracle・`check_outcome.py`・goal-loop-eval に親の branch からの差分が無い: 下の「検査」の `git diff`。
+
+## 最終 review の差し戻し
+結論: 1 回目の final review は、この task が変えていない credentiald の試験の競合で落ちた。unit ipc-limit-race が試験だけを直した。
+その後の段 gate-fix の統合は、1 回目に検査の起動の ENOENT（DB guard の既知の競合と見られる）で落ちた。この task は code を変えず、
+計画 v4 で統合を取り直した。3 回目の統合で 8 件の検査が全て通り、その後に unit reclose が走った。
+
+### 1. final review の条件 4（credentiald の試験）
+- 事実: final review の条件 4（`bash scripts/dev/test-affected.sh`）が、この task が変えていない試験
+  `concurrent_first_request_streams_over_the_limit_are_denied_unread`（`crates/celeris-credentiald/tests/injection_ipc.rs`）の
+  384 行の `call: Io` の panic で落ちた。同じ review の条件 0（test-affected と clippy・fmt の連結）は exit 0 で、同じ試験は実行によって
+  通ったり落ちたりした。条件 3（Task の受け入れ条件 3）は `not evaluated: a deterministic check failed` で、評価されないまま差し戻された。
+- 原因: 試験の後半の loop は、黙った接続を閉じて枠が戻るまで `injection_ipc::call_raw(...).expect("call")` で注入を繰り返す。
+  枠が戻る前の接続では、受付（`ipc.rs` の `admit_stream`）が要求を読まずに `invalid_request` を書いて close する
+  （[ADR 2026-11-11-credentiald-passed-stream-wait](../../adr/2026-11-11-credentiald-passed-stream-wait.md) D5）。close の後の client の
+  `sendmsg` は `EPIPE` になり、`call_raw` は `Io` を返す（送信が close より先でも、読みが `ECONNRESET` になって `Io` を返す）。
+  loop は拒否の回の `Io` を扱わないので、負荷の下で 1 回目の注入が拒否の回になると panic した。
+- unit ipc-limit-race の直し方: 試験の file だけを変えた。応答の code だけを返す helper `offer_and_read_code` を消し、`offer`・`read_reply`・
+  `offer_and_read_reply` に分けた。loop は送信の失敗を無視して長さつきの応答を `read_exact` で読み、拒否の回は `invalid_request` を、
+  成功の回は注入の結果を確かめる。close の後に送る順を出来事の待ちで毎回作る試験 `concurrent_first_request_denial_is_read_when_the_send_fails`
+  を足した。`crates/celeris-credentiald/src/` は変えていない。記録は [strategy-root/ipc-limit-race.md](strategy-root/ipc-limit-race.md)
+  （旧い loop で 1 回目を必ず拒否の回にすると、final review と同じ 384 行の `call: Io` を決定的に再現できた）。
+- 同じ失敗の前例: 2026-11-11 の [cluster-job-early-wakeup の進捗](../2026-11-11-cluster-job-early-wakeup.md) に、全体実行で 1 回
+  `call: Io` になり、単独の再実行では通った記録がある（そこでは原因は確定していない）。
+
+### 2. 段 gate-fix の統合の ENOENT
+- 事実: 段 gate-fix の統合（integrate-gate-fix）の 1 回目は、8 件の検査のうち index 4（`bash scripts/dev/test-affected.sh`）だけが
+  2026-12-09T05:10:56Z に 53 ms で `exec failed: io error: No such file or directory (os error 2)` になって落ちた。exit は無く
+  （`exit: None`）、log file（`integration-checks/integrate-gate-fix/<連番>-4.log`）は作られていない（同じ回の index 0〜3・5・6 の log はある）。
+  同じ回の index 0（`cargo test -p celeris-credentiald --test injection_ipc`）と index 3（test-affected と clippy・fmt の連結）は exit 0。
+  出典は task の event log（`IntegrationCheckFinished` の index 4、`pass: false`、`exit: None`、`duration_ms: 53`）。
+- 原因（見込み）: [ADR-0095 の付記（2026-12-07）「数えた後に消えた子の bind」](../../adr/0095-worker-runs-see-the-db-read-only.md) の
+  DB guard の競合と見られる。spawn の前に DB の dir の直下の子を数え、fork 後の子で keep の bind をするまでの間に、daemon の
+  `knowledge_curation` の `save_state` の一時 file（`celeris.knowledge-curation.json.tmp`）が rename で消えると、bind が ENOENT を返して
+  spawn 全体が失敗する。付記の事実（段 align の統合の index 2 が 32 ms で同じ文面、log file 無し）と症状が同じ。この回に一時 file が
+  消えた時刻は確かめていない（未確認）。
+- 修正の commit「goal-loop pilot-stub-align guard-race: DB guard の keep の bind で数えた後に消えた子を飛ばす」は HEAD にあり、main に無い
+  （提出時の HEAD で実行）:
+
+  ```sh
+  c=$(git log --format=%H --grep='guard-race: DB guard の keep の bind で数えた後に消えた子を飛ばす' HEAD)
+  echo "$c" | wc -w                                     # → 1
+  git log --oneline --grep='guard-race: DB guard の keep の bind で数えた後に消えた子を飛ばす' main | wc -l   # → 0
+  git merge-base --is-ancestor "$c" HEAD; echo $?       # → 0（HEAD にある）
+  git merge-base --is-ancestor "$c" main; echo $?       # → 1（main に無い）
+  git merge-base --is-ancestor "$c" celeris/01M985CY47M9DDTT43VJNZPJYG; echo $?   # → 0（親の branch にある）
+  ```
+- 検査を走らせた daemon: 05:10:56Z の時点の本番の current release は 2026-12-09T02:13:16Z に昇格した release（次の昇格は 05:15:48Z）で、
+  main から作られ、修正を含まない。確かめ方: `/local/celeris/state/releases/<sha12>/promoted.json` の `promoted_at` で時点の current を
+  特定し（読むだけ）、`git merge-base --is-ancestor "$c" <release の commit>` → 1、`git merge-base --is-ancestor <release の commit> main` → 0。
+  05:15:48Z に昇格した次の release も同じ結果（修正を含まない）。
+- この task の対応: code を変えなかった。計画 v4（planner の replan、設計 review の合格の後に採用）が integrate-gate-fix を Failed から
+  Pending に戻し、統合を取り直した。
+  - 2 回目（05:28Z 開始）: index 4 の test-affected は exit 0 で通った。index 3 の連結は exit 100 で落ちた（task-dispatch の試験
+    `dispatcher::tests::planner_budget::review_fail_replan_planner_gets_the_planner_budget` が 1 回 FAIL。この task が変えていない試験）。
+    修復の unit repair-gate-fix-1（class format）は、範囲外の flake として code を変えずに終わった（単独の再実行は 3 回とも pass）。
+  - 3 回目（06:00Z 開始）: 8 件の検査が全て通り（index 3・4 の test-affected も exit 0）、integrate-gate-fix は done（integrated）になった。
+    その後に unit reclose が `dependency_ready` で走った。
+- 本番への反映: 修正が本番の daemon に入るのは、親の branch（real-llm-loop、`celeris/01M985CY47M9DDTT43VJNZPJYG`）が main に入り、
+  人が release を昇格した後。それまでは本番の daemon の統合・check で同じ ENOENT が再発し得る。
 
 ## 検査（提出時の HEAD で実行。2026-12-09）
 | command | exit | 要点 |

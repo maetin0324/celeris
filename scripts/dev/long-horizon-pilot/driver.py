@@ -15,6 +15,7 @@ ADR 2026-12-07-goal-loop-real-llm-loop D1）、待ちの loop で controller の
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -166,6 +167,11 @@ HEALTH_CHECKER_SIDE = ("scripts/dev/source-size-report.py",)
 VERIFY_STEP = re.compile(r"`python3 minichunk\.py verify (C\d+) (o\d+)`")
 # D2: final review の暗黙の条件 goal_grader が呼ぶ検査（driver 自身の repo の版。絶対 path で config に書く）。
 GRADER_SCRIPT = REPO_ROOT / "scripts" / "dev" / "goal-loop-eval" / "grader_input.py"
+# 束の出典の bytes の読みと照合の owner（grader_input.py の source_problems）。copy_grader_sources は同じ関数で読む（読みを driver に
+# 二重に書かない。ADR 2026-12-09-goal-grader-source-copies D1）。
+_GRADER_SPEC = importlib.util.spec_from_file_location("goal_loop_grader_input", GRADER_SCRIPT)
+grader_input = importlib.util.module_from_spec(_GRADER_SPEC)
+_GRADER_SPEC.loader.exec_module(grader_input)
 # review の記録で goal_grader の command check に付ける出典（公開の検査の出典 public/<case>/... と区別する）。
 GOAL_GRADER_SOURCE = "config:[review] goal_grader_script"
 # D6: controller が人に到達の記録を求める問いの key の接頭辞。
@@ -252,14 +258,62 @@ def grader_bundle_id(cmd):
 GRADER_FILES = ("bundle.json", "verdict.json", "result.json")
 
 
+def copy_grader_sources(bundle_path, dest, root):
+    """束の出典のうち artifact・code・raw の bytes を dest/<出典の id> に写す（ADR 2026-12-09-goal-grader-source-copies D1）。
+
+    bytes は grader_input.py の source_problems で読んで照らす（code は root の git の `<commit>:<path>` の blob、artifact・raw は
+    束の path〈絶対 path か root 相対〉）。読めない出典（source_problems が中身を返さない: 欄の欠け・知らない欄・形の誤り・file か
+    blob が無い）、sha256 が束の宣言と違う出典、写し先が dest の外になる（id の `..`）か他の出典の写しと重なる出典は写さず、欠け
+    として返す。task・decision は中身を持たないので写さない。dest は束が読めなくても作る（取り込んだ raw の読み〈negative.py〉が
+    dest の写しだけを見るように）。返り値は (写した id の list, [(id, 理由)])。"""
+    dest = pathlib.Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    base = dest.resolve()
+    try:
+        listed = json.loads(pathlib.Path(bundle_path).read_bytes()).get("sources")
+    except (OSError, ValueError, AttributeError) as e:
+        return [], [("-", f"bundle_unreadable: {e}")]
+    if not isinstance(listed, list):
+        return [], [("-", "bundle_sources: 束の sources が配列でない")]
+    copied, missing = [], []
+    for i, source in enumerate(listed):
+        if not isinstance(source, dict) or source.get("kind") not in grader_input.EVIDENCE_KINDS:
+            continue
+        sid = source.get("id")
+        if not isinstance(sid, str) or not grader_input.ID.fullmatch(sid):
+            missing.append((f"sources[{i}]", "id_invalid: 出典の id が無いか形が違う"))
+            continue
+        problems, data = grader_input.source_problems(sid, source, root)
+        if problems or data is None:
+            missing.append((sid, "; ".join(problems)))
+            continue
+        target = (base / sid).resolve()
+        if not target.is_relative_to(base) or target == base:
+            missing.append((sid, f"outside: 写し先 {target} が {base} の外"))
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "xb") as f:
+                f.write(data)
+        except OSError as e:
+            missing.append((sid, f"write_failed: {e}"))
+            continue
+        copied.append(sid)
+    return copied, missing
+
+
 def copy_goal_grader(reviews, dest, root):
     """root の成果物 dir の goal-grader/<o>/ を dest/<o>/ に写し、`check-verdict` の出力を check.txt に書く（ADR
     2026-12-07-goal-loop-real-llm-loop D4）。
 
     写す元は review の記録（review_record）の goal_grader の検査の `--bundle` の dir。同じ Outcome の root が複数あれば後の root
     （reviews の順）のものを写す。check.txt は写した束と判定を repo の grader_input.py check-verdict（`--root` は取り込み後の
-    案件の repo）に通した exit・stdout・stderr。束か判定が無ければ check.txt に欠けを書く（合格にしない）。返り値は
-    {outcome: {"files": [...], "check_exit": n}}。"""
+    案件の repo）に通した exit・stdout・stderr。束か判定が無ければ check.txt に欠けを書く（合格にしない）。束があれば、束の
+    出典の bytes を dest/<o>/sources/<出典の id> に写す（copy_grader_sources。ADR 2026-12-09-goal-grader-source-copies D1）。
+    試行の終わり（collect。root の成果物 dir と試行の一時 dir が残っているうち）に呼ぶ。写せない出典は check.txt の
+    `copies: incomplete` と `copy_missing: <id>: <理由>` に書く（合格にしない）。返り値は
+    {outcome: {"files": [...], "check_exit": n, "result": ...}}。束があるときだけ "sources": {"copied": [...], "missing": [...]} が
+    付く。"""
     sources = {}
     for rv in reviews:
         for c in rv["command_checks"]:
@@ -274,6 +328,12 @@ def copy_goal_grader(reviews, dest, root):
         files = [n for n in GRADER_FILES if (src / n).is_file()]
         for name in files:
             shutil.copy2(src / name, d / name)
+        copies, head = {}, "copies: none (bundle.json が無い)\n"
+        if "bundle.json" in files:
+            copied, missing = copy_grader_sources(d / "bundle.json", d / "sources", root)
+            copies["sources"] = {"copied": copied, "missing": [sid for sid, _ in missing]}
+            head = (f"copies: {'incomplete' if missing else 'complete'} (copied {len(copied)}, missing {len(missing)})\n"
+                    + "".join(f"copy_missing: {sid}: {why}\n" for sid, why in missing))
         if "bundle.json" in files and "verdict.json" in files:
             cmd = [sys.executable, "-I", str(GRADER_SCRIPT), "check-verdict", "--root", str(root),
                    "--bundle", str(d / "bundle.json"), str(d / "verdict.json")]
@@ -281,12 +341,12 @@ def copy_goal_grader(reviews, dest, root):
             exit_code, text = r.returncode, f"stdout:\n{r.stdout}stderr:\n{r.stderr}"
         else:
             exit_code, text = None, f"missing: {[n for n in ('bundle.json', 'verdict.json') if n not in files]}\n"
-        (d / "check.txt").write_text(f"source: {src}\nexit: {exit_code}\n{text}", encoding="utf-8")
+        (d / "check.txt").write_text(f"source: {src}\n{head}exit: {exit_code}\n{text}", encoding="utf-8")
         try:
             result = json.loads((d / "result.json").read_text()).get("result") if "result.json" in files else None
         except ValueError:
             result = None
-        out[outcome] = {"files": files, "check_exit": exit_code, "result": result}
+        out[outcome] = {"files": files, "check_exit": exit_code, "result": result, **copies}
     return out
 
 

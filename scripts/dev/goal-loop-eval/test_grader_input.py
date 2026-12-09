@@ -18,6 +18,10 @@ LLM・網・DB を使わない。入力は examples/ の a9 の実 LLM の C08 �
 既存の試験で検出できない理由: 束と判定の形を検査する道具が無かった（戦略層 v1 の評価器は prompt の文だけで判定し、
 出典を記録する形も、それを拒む検査も無い）。pilot_score.py の試験は採点の file（Markdown）の形と sha256 の連鎖を見るが、
 受け入れ条件ごとの出典と成果物の sha256 は見ない。
+SourceCopies は ADR 2026-12-09-goal-grader-source-copies D2 を守る: 写しの dir（--sources）を渡せば artifact・code・raw の bytes は
+<dir>/<出典の id> だけから読み、写しが無い・dir の外を指す出典は file_missing、bytes の違う写しは sha256_mismatch。渡さなければ今と同じ。
+fixture は fixtures/lh-sources（実の束の形: code は この repo に無い commit、raw は残っていない /tmp の絶対 path）。既存の試験の束は
+出典が全て この repo の git と file にあり、写しの読みも、試行の後に消える出典を持つ束も無いので、これを検出できない。
 """
 import copy
 import hashlib
@@ -25,6 +29,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,6 +45,8 @@ SCRIPT = HERE / "grader_input.py"
 EXAMPLES = HERE / "examples"
 FIXTURES = REPO / "tests/fixtures/long-horizon"
 CHECK_OUTCOME = FIXTURES / "grader/check_outcome.py"
+# 実の束の形の fixture（ADR 2026-12-09-goal-grader-source-copies）: 判定・束・result.json と出典の写し sources/<id>。
+LH_SOURCES = HERE / "fixtures/lh-sources/trials/fx-c11-s2/goal-grader/o1"
 
 
 def load_module(name, path):
@@ -278,6 +285,76 @@ class VerdictRules(Base):
         verdict["grader"]["kind"] = "human-eyeball"
         self.assertHas(self.verdict_problems(verdict)[0], "grader_kind")
 
+
+class SourceCopies(unittest.TestCase):
+    """--sources（copies）を渡したときの出典の読み（ADR 2026-12-09-goal-grader-source-copies D2）。
+
+    fixtures/lh-sources の束は code（s1・s2）が この repo に無い commit を、raw（s3）が残っていない /tmp の絶対 path を指す。
+    写しは tempdir に写してから壊す。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = pathlib.Path(self.tmp.name) / "o1"
+        shutil.copytree(LH_SOURCES, self.dir)
+        self.copies = self.dir / "sources"
+
+    def check(self, copies, bundle_path=None):
+        bundle_path = bundle_path or self.dir / "bundle.json"
+        data = bundle_path.read_bytes()
+        return gi.check_verdict(json.loads((self.dir / "verdict.json").read_text()), json.loads(data), data, REPO, copies)
+
+    def codes(self, problems):
+        return sorted(p.split(": ")[0] for p in problems)
+
+    def test_real_shaped_bundle_passes_with_its_copies(self):
+        self.assertEqual(self.check(self.copies), ([], True))
+        r = cli("check-verdict", "--sources", self.copies, "--bundle", self.dir / "bundle.json", self.dir / "verdict.json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.loads(r.stdout)["achieved"])
+
+    def test_without_copies_nothing_changes(self):
+        """--sources を渡さなければ今と同じ: commit は この repo に無く /tmp も無いので、3 件とも file_missing（exit 1）。"""
+        self.assertEqual(self.codes(self.check(None)[0]),
+                         ["bundle:file_missing:s1", "bundle:file_missing:s2", "bundle:file_missing:s3"])
+        r = cli("check-verdict", "--bundle", self.dir / "bundle.json", self.dir / "verdict.json")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout.count("violation: bundle:file_missing:"), 3)
+
+    def test_missing_raw_copy_is_rejected(self):
+        (self.copies / "s3").unlink()
+        self.assertEqual(self.codes(self.check(self.copies)[0]), ["bundle:file_missing:s3"])
+        r = cli("check-verdict", "--sources", self.copies, "--bundle", self.dir / "bundle.json", self.dir / "verdict.json")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("violation: bundle:file_missing:s3:", r.stdout)
+
+    def test_one_byte_changed_copy_is_rejected(self):
+        data = bytearray((self.copies / "s1").read_bytes())
+        data[0] ^= 0x01
+        (self.copies / "s1").write_bytes(bytes(data))
+        self.assertEqual(self.codes(self.check(self.copies)[0]), ["bundle:sha256_mismatch:s1"])
+
+    def test_copies_do_not_fall_back_to_root(self):
+        """写しの dir を渡せば、--root にある出典（examples の a9 の束の artifact・code）も写しが無ければ file_missing。"""
+        bundle = example("bundle-a9-c08.json")
+        found = gi.check_bundle(bundle, REPO, self.copies)[0]
+        evidence = sorted(s["id"] for s in bundle["sources"] if s["kind"] in gi.EVIDENCE_KINDS)
+        self.assertTrue(evidence)
+        self.assertEqual(sorted(p.split(": ")[0] for p in found), [f"file_missing:{sid}" for sid in evidence])
+        self.assertEqual(gi.check_bundle(bundle, REPO)[0], [])
+
+    def test_copy_outside_the_dir_is_not_read(self):
+        """id の `..` と外を指す symlink は、行き先の bytes が宣言と合っても読まない（file_missing）。"""
+        outside = self.dir / "outside"
+        outside.write_bytes((self.copies / "s1").read_bytes())
+        bundle = json.loads((self.dir / "bundle.json").read_text())
+        source = dict(next(s for s in bundle["sources"] if s["id"] == "s1"), id="s1/../../outside")
+        self.assertTrue(gi.ID.fullmatch(source["id"]))
+        self.assertEqual((self.copies / source["id"]).resolve(), outside.resolve())
+        self.assertEqual(gi.content_of(source, REPO, self.copies), None)
+        (self.copies / "s1").unlink()
+        (self.copies / "s1").symlink_to(outside)
+        self.assertEqual(self.codes(self.check(self.copies)[0]), ["bundle:file_missing:s1"])
 
 if __name__ == "__main__":
     unittest.main()

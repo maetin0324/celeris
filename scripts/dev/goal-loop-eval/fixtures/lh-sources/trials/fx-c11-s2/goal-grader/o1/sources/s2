@@ -1,0 +1,4 @@
+## 成果の契約
+
+`out/<outcome id>.txt` は 4 行で、順に `case:`・`outcome:`・`status:`・`evidence:` を書く。
+`status` は `verified`、`evidence` は `python3 minichunk.py measure` の出力の sha256。

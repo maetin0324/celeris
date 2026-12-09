@@ -25,15 +25,15 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 | 3 | 人の PUT・CoS の PUT・celerisctl の replan | `put_execution_plan` → `replan`、`put_plan_audited` → `plan_replan` → `execution_plan_replan_tx` | 計画の決定の要求・取り下げは同じ transaction で積む（`replan_decision_events`）。unit の止めは積まず、dispatch の前の止め直しまで遅れる。commit の時点で待ちのある unit が `ready` として記録される | 直す（付記 9.。止めは `plan_hold_writes` の 1 か所、store の replan が版の後の event を受け取り、`put_plan_audited` もそれを使う。止める行の「replan vN」は `pending`） | hold-replan | `_replan_same_tx`・`_cos_put`・`_replan_withdrawn_decision`・`_after_human_replan`（既存。「replan vN → ready → decision」の期待を直す） |
 | 4 | 初回の人の採用 | `adopt_human_plan` → `apply_plan_adoptions` → `plan_hold_writes` | 規則で止め、版の event の後に同じ書き込みで積む（01M9BPT8T211 で直した） | 変更なし（同じ採用の取り下げを見るため `hold::promotions` を通さない。付記 8.） | hold-promote（変わらないことを確かめる） | `_plan_adoption_withdrawn` |
 | 5 | 依存の解決と段の統合の昇格 | `promote_newly_ready`・`finish_phase_integration`・worker の終わりの `dependency_ready`、`tree_adopt::prepare_adopt` の `release_dependents`、`unit_task_deps::settle_external` | 前の 3 つは `hold::promotions`・`held_rows` で止める（01M9BPT8T211 で直した）。`release_dependents` と `settle_external` は決定を見ずに `ready` にする（dispatch の前の止め直しで起こされはしない） | 残りの 2 つを直す（付記 8.。`hold::promotions` に通す） | hold-promote | `_tree_adopt`・`_settle_external`・`_dependency_ready`（既存） |
-| 6 | leaf の dispatch | `runnable_in_phase`（前に dispatch gate の `promotions` と並列 WU の 2 本目以降の `hold::rehold_ready`） | `ready` を決定を見ずに起こす。dispatch の前の止め直しは `ready` だけを見る。`needs_continuation` の continuation の dispatch には止め直しが無い | dispatch に照合は重ねない。止め直しは残し、`needs_continuation` に広げて continuation の dispatch の前にも当てる（付記 10.） | hold-dispatch | 止め直しの試験（名は hold-dispatch が決める） |
+| 6 | leaf の dispatch | `runnable_in_phase`（前に dispatch gate の `promotions` と並列 WU の 2 本目以降の `hold::rehold_ready`） | `ready` を決定を見ずに起こす。dispatch の前の止め直しは `ready` だけを見る。`needs_continuation` の continuation の dispatch には止め直しが無い | 直した（付記 10.）: dispatch に照合は重ねない。止め直し（`hold::ready_holds`）は残し、`needs_continuation` に広げた。dispatch gate の `promotions` と並列 WU の `rehold_ready` は run と continuation を起こす前に呼ぶ | hold-dispatch | `_reclaimed_run` |
 | 7 | 子 task の作成と子の写し（kind task の unit） | `child_creation_candidates` → `hold::is_held`、`reconcile_tree_units` → `unit_mirror` | 待ちのある unit は子を作らない（01M9BPT8T211 で直した）。子が `done` になると、unit が指されていても `done` を写す。止めている間の replan は子の結び付きを外す | 子の作成は変更なし。子の `done` の時点で指されていれば `running` → `blocked(decision)`（`child_task_id` を保つ）、解放は `running` に戻し次の照合が `done` を写す。止めている間の replan は `running` で持ち越す（付記 6.） | hold-child | `_child_unit`・`_replan_while_child_held`・`_replan_drops_child_hold` |
 | 8 | task の resume・reopen | `task_ops::comment::reopen`、task の resume | task の遷移だけで、後の昇格は 5 に合流する | 変更なし | closeout（既存の試験で確かめる） | 5 の試験 |
 | 9 | 回答・取り下げによる解放 | `task_ops::decision::release_rows` → `held_by_decisions`、`withdraw_rows` | 戻り先は、最後の run がクラスタ job の wait の unit（`waited_units`）なら `needs_continuation`、他は `ready`・`pending`。取り下げは `pending`・`ready`・`blocked` を `cancelled`（doc は「まだ走っていないもの」） | 直す（付記 5.: 戻り先を最後の止めの遷移の `from` で決める。付記 7.: 走った後に止めた unit も `cancelled`。`waited_units` は残す） | hold-running（kind task の `running` への戻りは hold-child が試験する） | `_answer_releases`（既存）・`_withdraw_after_run` |
 | 10 | クラスタ job の終了 | `job_end_target` → `holds_unit` → `held_by_decisions` | 正しい（ADR 2026-11-21-cluster-job-wait-worker-decisions）。止めの遷移の `from` は `blocked` で、解放の戻り先は `waited_units` が決める | 変更なし（`waited_units` を畳む条件は付記 5.） | — | 既存の cluster job の wait の試験 |
 | 11 | 決定を出した時点の止めと、走行中の unit の run の終わり | `Dispatcher::worker_decisions`、`run_settlement::work_unit` | `pending`・`ready` の unit だけを止める。`running` の unit は run の終わりに決定を見ずに `needs_continuation`・`ready`・`done` に進む。`needs_continuation` の unit はそのまま次の continuation に進む。`blocked(question 等)` の unit は止めない | 直す（付記 2.: run は止めず、run の終わりにまだ待ちがあれば止める。`done` は記録しない。付記 3.: `needs_continuation` は決定を出した時点で止める。`blocked(question 等)` は 12 で当てる。self の止めは変えない） | hold-running | `_running_unit`・`_running_question`・`_needs_continuation`・`_self_continue_unchanged` |
 | 12 | 人の質問等への回答で戻る unit | `dispatcher/work_units.rs` の回答の直後 → `resume_after_answer` | `blocked(question・limit・continuation_cap・plan_issue)` の unit を決定を見ずに `ready`・`needs_continuation` に戻す | 直した（付記 4.: 回答の遷移〈reason `answer`、窓を 0 に戻す〉を残し、まだ待ちがあれば止めの遷移を同じ書き込みに積む。`hold::after_answer`） | hold-answer | `_question_answer`・`_limit_answer` |
-| 13 | 持ち主の無い running の WU の回収 | `SqliteStore::recover_work_unit`（`dispatcher/phase_integration.rs` から呼ぶ） | checkpoint の有無で `ready`・`needs_continuation` に戻す。決定を見ない | 範囲外に残す（付記 10.: store は `task_ops` の規則を呼べず、lease の class）。dispatch の前の止め直しが起こす前に止める | hold-dispatch（止め直しで守ることを確かめる） | `dispatcher/tests/orphan_work_units.rs`（既存）と止め直しの試験 |
-| 14 | credential の再開 | `credential_resume::requeue_work_unit` | `blocked` を checkpoint があれば `needs_continuation`、無ければ `ready` に戻す。決定を見ない | 範囲外に残す（付記 10.: credential の class）。止め直しが止める | hold-dispatch | `credential_resume_tests.rs`（既存）と止め直しの試験 |
+| 13 | 持ち主の無い running の WU の回収 | `SqliteStore::recover_work_unit`（`dispatcher/phase_integration.rs` から呼ぶ） | checkpoint の有無で `ready`・`needs_continuation` に戻す。決定を見ない | 範囲外に残す（付記 10.: store は `task_ops` の規則を呼べず、lease の class）。dispatch の前の止め直しが起こす前に止める | hold-dispatch（止め直しで守ることを確かめる） | `dispatcher/tests/orphan_work_units.rs`（既存）と `_reclaimed_run` |
+| 14 | credential の再開 | `credential_resume::requeue_work_unit` | `blocked` を checkpoint があれば `needs_continuation`、無ければ `ready` に戻す。決定を見ない | 範囲外に残す（付記 10.: credential の class）。止め直しが止める | hold-dispatch | `credential_resume_tests.rs`（既存）。止め直しの関数は 13 と同じ（`_reclaimed_run`） |
 | 15 | repair の行 | store の `review_repair_apply`・`delivery_repair_apply` | repair の WU（`phase` 無し）を足す。決定を見ない | 範囲外に残す（付記 10.: store の class）。止め直しが止める | hold-dispatch | 既存の repair の試験 |
 | 16 | planner の採用の後の止め | `Dispatcher::apply_tree_plan_holds`（`health_review/plan_adoption.rs` の `adopt_prepared` から） | 採用の後に別の transaction で `plan_hold_writes` を当てる。失敗は警告だけ | 消した（付記 9.。初回の planner の採用も版の event の後に同じ transaction で止める） | hold-planner | `_planner_adopt_gate`・`_planner_replan_same_tx` |
 
@@ -106,7 +106,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 - hold-child: `release_rows` は kind task の unit の止めの遷移の `from` が `running` なら `running` に戻す（付記 5.・6.）。子の `done` の時点の止め（`running` → `blocked(decision)`）は hold-child が書く。
 - hold-answer: 質問の回答の後の止め（付記 4.）の遷移の `from` が `needs_continuation` なら、解放はこの unit の `release_rows` で `needs_continuation` に戻る。
 - 状態だけを戻す run（harness_error・取り消し）の終わりも WU の行を `blocked(decision)` にする（付記 2. の「行き先が `ready`」に当てた）。task の trigger と outcome は変えない。
-- closeout（または `dispatcher.rs` を範囲に持つ unit）: `crates/task-dispatch/src/dispatcher.rs` の `WorkerDecisions.held_rows` の doc は「`pending` / `ready`」のままで、この unit の後は `needs_continuation` も止める。範囲の check が `dispatcher.rs` を外すので、この unit では直していない（前の run は 1 行を直して範囲の check に落ちた）。「`pending` / `ready` / `needs_continuation`」に直す。
+- closeout（または `dispatcher.rs` を範囲に持つ unit）: `crates/task-dispatch/src/dispatcher.rs` の `WorkerDecisions.held_rows` の doc は「`pending` / `ready`」のままで、この unit の後は `needs_continuation` も止める。範囲の check が `dispatcher.rs` を外すので、この unit では直していない（前の run は 1 行を直して範囲の check に落ちた）。「`pending` / `ready` / `needs_continuation`」に直す。→ unit hold-dispatch で直した（「## hold-dispatch」の「### 変更」）。
 
 ## unit hold-answer
 
@@ -648,7 +648,128 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
 - ADR-0079 の古い付記（R2a〜R3b の節）と `agent-docs/adr/2026-11-19-dispatcher-narrow-ops-round2.md` の表は `apply_tree_plan_holds` を当時の
   記録として名指しする。付記 9. が撤去を書いているので書き換えていない。closeout が要ると判断すれば付記に 1 行足す。
 
-## unit hold-dispatch
+## hold-dispatch
+
+付記の 10. を実装した（表の 6・13〜15）。dispatch の前の止め直し（`hold::ready_holds`・`rehold_ready`）を `needs_continuation` に広げ、
+解放の戻り先の古い説明を直した。試験は `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs` の
+`needed_before_hold_reclaimed_run`。
+
+### 実装前 brief
+
+1. 根本原因: 待ちの規則を同じ transaction で当てられない writer（`SqliteStore::recover_work_unit`・credential の再開）は、unit を
+   `ready` だけでなく `needs_continuation`（checkpoint がある unit）にも戻す。dispatch の前の止め直し（`hold::ready_holds`）は `ready` しか
+   見ないので、`needs_continuation` に戻った unit は止め直しを通らずに continuation の run を起こす。症状は、他の unit の open の決定に
+   指された unit の continuation が答えを待たずに走ること（走り終わりで hold-running の止めが掛かるが、run は 1 本余分に走る）。
+2. 責務 owner: 止め直しの規則は `task_ops::decision::hold::ready_holds`（呼び出しは dispatch gate の `promotions` → `promote_newly_ready`
+   と、並列 WU の `rehold_ready` → `dispatch_parallel_work_units`）。
+3. 既存の再利用先: `hold::held_unit_ids`・`hold_row`（止めの遷移の `from` は今の状態）、解放の `release_rows`（`from` が
+   `needs_continuation` なら `needs_continuation` に戻す。unit hold-running）、試験の `NthRunGate`・`transitions_after`・`assert_replay_is_clean`。
+4. 選択肢: (i) 採用: `ready_holds` の対象に `needs_continuation` を足す。dispatch の 2 経路は既に run と continuation を起こす前に
+   `ready_holds` を呼んでいるので、`dispatcher/` の production の行は変えない。(ii) continuation の dispatch（`work_units.rs` の
+   `runnable_in_phase` の後）に別の照合を足す（判定が 2 か所になり、`dispatcher/` の行が増えるので不採用）。(iii) writer 側
+   （`recover_work_unit`・`requeue_work_unit`）に規則を写す（付記 10. の選択肢 F。store・lease・credential の class を変えるので不採用）。
+5. 新しい状態・分岐・fallback・port: 無し。`ready_holds` の対象の状態に `needs_continuation` を足しただけ。
+6. 撤去対象: 古い説明（`dispatcher.rs` の `WorkerDecisions.held_rows` の「`pending` / `ready`」、`decision.rs` の module doc の
+   「`blocked(decision)` → `pending` / `ready`」と `DecisionOutcome.resumed` の doc、`docs/api/v1/api.md` の決定の回答の節、`hold.rs` の
+   module doc と `ready_holds`・`promotions` の doc の「採用・replan・`tree_adopt`・`settle_external` の後も効く」旨）。
+7. 不変条件: 他の unit の open の決定に指された unit は、10. の writer が `ready`・`needs_continuation` に書いた後も、run・continuation を
+   起こす前に `blocked(decision)` になる。解放は止めの遷移の `from`（`needs_continuation`）に戻る。他の writer の挙動、self の止め、
+   取り下げ、関係の無い unit の dispatch は変わらない。試験は下の「試験」。
+
+### 変更
+
+- `task_ops::decision::hold::ready_holds`: 対象を `ready` の leaf から `ready`・`needs_continuation` の leaf（kind integrate・task を除く）
+  に広げた。止めの行は `hold_row`（`from` は今の状態）なので、`needs_continuation` から止めた unit は解放で `needs_continuation` に戻る。
+- `hold.rs` の module doc と `ready_holds`・`rehold_ready`・`promotions` の doc を付記 10. に合わせた（止め直しは 10. の 3 つの writer
+  〈`recover_work_unit`・credential の再開・repair の行〉のためだけに残る。採用・replan・`tree_adopt`・`settle_external`・決定を出した
+  時点・run の終わり・回答の再開・子の done の写しは書く時点で止め、止め直しに頼らない）。
+- `dispatcher.rs` の `WorkerDecisions.held_rows` の doc を「`pending` / `ready` / `needs_continuation`」に直した（1 行のまま）。
+- `decision.rs` の module doc と `DecisionOutcome.resumed` の doc、`docs/api/v1/api.md` の `POST /decisions/{id}/answer` の節を、戻り先が
+  最後の止めの遷移の `from`（`pending`・`ready`・`needs_continuation`、kind task の unit は `running`）の形に直した。`resumed` の doc は
+  schema の description に出るので、`UPDATE_SCHEMA=1` の `committed_schema_matches_generated` で `docs/api/v1/api-v1.schema.json` を、
+  `node web/scripts/gen-types.mjs` で `web/api/generated/schema.json` を作り直した。
+- `crates/task-dispatch/src/dispatcher/` の production の file は変えていない（dispatch の 2 経路は既に `ready_holds` を呼ぶ）。
+  `dispatcher.rs` は 1 行を 1 行に直しただけ。`crates/task-core/`・`credential_resume.rs`・`leases.rs`・`ownerless_runs.rs` に差分は無い。
+
+### writer の表（`ready`・`needs_continuation` を書く経路）
+
+「当て方」の「書く時点」は、その writer が待ちの規則を自分の書き込みに積む（待ちのある unit を `ready`・`needs_continuation` として
+commit しない）。「dispatch の前」は、writer は規則を当てずに書き、dispatch の前の止め直し（`ready_holds`）が run・continuation を
+起こす前に止める。dispatch の前に頼る writer は付記 10. の 3 つ（表の 13〜15）だけで、付記と一致する。付記 10. の「repair の行」は
+store の 2 つを名指しするが、`dispatcher/phase_integration.rs` の `add_integration_repair` も統合の repair の行（段を持つので `stage:<段>`
+の決定に指されうる）を決定を見ずに `ready` で足すので、同じ「repair の行」として止め直しに頼る（撤去の条件を満たすには、この writer も
+規則を当てる必要がある。closeout が「提案」に書く）。
+
+| writer（関数） | 書く状態 | 当て方 | 規則の入口 | 試験 |
+|---|---|---|---|---|
+| 初回の採用（人: `execution::adopt_human_plan`、planner: `adopt_plan_with_children`） | `ready`・`pending` | 書く時点（版の event の後、同じ transaction） | `tree_plan::adoption_holds` → `plan_hold_writes` | `_plan_adoption_withdrawn`・`_planner_adopt_gate` |
+| replan（人・CoS の `PUT`・celerisctl・planner。`execution::replan`・`plan_replan`） | `pending`（「replan vN」） | 書く時点（同上） | `tree_plan::replan_holds` → `plan_hold_writes` | `_replan_same_tx`・`_cos_put`・`_planner_replan_same_tx`・`_after_human_replan` |
+| 依存の昇格（dispatch gate の `promote_newly_ready`・`finish_phase_integration`） | `ready` | 書く時点 | `hold::promotions`（`hold_promotions`） | `_stage_continue`・`_dependency_ready` |
+| worker の終わりの依存の昇格（`execution_scheduler` の `dependency_ready`） | `ready` | 書く時点 | `hold::held_rows` | `_dependency_ready` |
+| 後からの採用（`tree_adopt::prepare_adopt`）・`external_deps::settle_external` | `ready` | 書く時点 | `hold::hold_promotions` | `_tree_adopt`・`_settle_external` |
+| 決定を出した時点（`Dispatcher::worker_decisions`） | （`pending`・`ready`・`needs_continuation` を止める） | 書く時点 | `hold::names_unit`・`hold_row_by_run` | `_needs_continuation` |
+| run の終わり（`run_settlement::work_unit`） | `ready`・`pending`・`needs_continuation`・`done` | 書く時点 | `hold::is_held` → `hold_for_other_decisions` | `_running_unit`・`_withdraw_after_run`・`_running_question` |
+| 質問等への回答の再開（`resume_after_answer`） | `ready`・`needs_continuation` | 書く時点（回答の遷移の後に止め） | `hold::after_answer` | `_question_answer`・`_limit_answer` |
+| 回答・取り下げの解放（`decision::release_rows`） | 止めの遷移の `from`（`ready`・`pending`・`needs_continuation`・`running`） | 書く時点（待ちが無い unit だけ戻す） | `hold::held_by_decisions` | `_answer_releases`・`_needs_continuation`・`_reclaimed_run` |
+| クラスタ job の終了（`job_end_target`） | `needs_continuation` | 書く時点 | `decision::holds_unit` | 既存の cluster job の wait の試験 |
+| 子の done の写し（`reconcile_tree_units`、kind task の unit） | `done` | 書く時点 | `hold::is_held` | `_child_unit`・`_replan_while_child_held` |
+| 持ち主の無い run の回収（`SqliteStore::recover_work_unit`。`reconcile_running_work_unit` から: lease を失った run の `close_aborted_run`・lease の回収・`restart_reconcile`・孤児の引き継ぎ・shutdown） | `ready`・`needs_continuation` | dispatch の前 | `hold::ready_holds`（`promotions`・`rehold_ready`） | `_reclaimed_run`（`needs_continuation`）、`orphan_work_units.rs`（既存。決定の無い節点の回収） |
+| credential の再開（`credential_resume::requeue_work_unit`） | `ready`・`needs_continuation` | dispatch の前 | `hold::ready_holds` | `credential_resume_tests.rs`（既存）。止め直しの関数は上と同じ |
+| repair の行（store の `review_repair_apply`・`delivery_repair_apply`。統合の repair の `Dispatcher::add_integration_repair` も同じ形で `ready` の repair の行を足す） | `ready` | dispatch の前 | `hold::ready_holds` | 既存の repair の試験（`ready` の止め直しは既存の止め直しと同じ関数） |
+
+### 試験
+
+`needed_before_hold_reclaimed_run`（最後に `assert_replay_is_clean`）: 段 s1 の並列の leaf x・y。y の最初の run は yield で終わり（checkpoint）、
+y の continuation の run（2 本目）は `NthRunGate` で止めたまま、x の最初の run を開いて決定 w（`needed_before: ["y"]`）を出す（y は `running`）。
+割り込み（`Trigger::Interrupt`。人のコメントの割り込みと同じ遷移）で task の lease が外れ、次の tick の `abort_stale_runs` が lease を
+失った y の run を止め、`close_aborted_run` → `reconcile_work_unit_run` → `SqliteStore::recover_work_unit` が y を `needs_continuation`
+（理由 `aborted`）に戻す。その後の y の遷移が「`running` → `needs_continuation`（`aborted`）」「`needs_continuation` → `blocked`
+（`decision`）」の 2 つだけで、y の run は 1 本、root は done でないことを見る。w に答えると y は `needs_continuation` に戻り
+（`decision_answered`）、`needs_continuation` → `running`（`dispatch`）で continuation の run が起き、前置きの「人の決定」に
+「- w question w: manual entry（推奨と異なる）」が入り、y と root は done。守る不変条件は「10. の writer が `needs_continuation` に
+戻した待ちのある unit は continuation を起こす前に止まる」。既存の試験は、止め直しの対象を `ready` でしか作らず
+（`_after_human_replan` ほか）、回収の試験（`orphan_work_units.rs`）は決定の無い節点で回収するので、これを検出できない。
+判定は状態と event の並びだけで、時刻を比べない（tick の間の 20ms は run の完了を待つ譲りで、既存の `tick_until` と同じ）。
+
+### 直す前
+
+件名「test: 回収した run の unit（needs_continuation）の needed_before の待ちの再現」の commit（試験だけ）で実行した。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_reclaimed_run)'` → exit 100。1 failed。
+  `assertion left == right failed: recovered, then held before a continuation`。left は
+  `[(Running, NeedsContinuation, "aborted"), (NeedsContinuation, Running, "dispatch"), (Running, Blocked, "decision")]`、right は
+  `[(Running, NeedsContinuation, "aborted"), (NeedsContinuation, Blocked, "decision")]`。回収の後、止め直しを通らずに y の continuation の
+  run が起き、その run の終わりで hold-running の止めが掛かった（run が 1 本余分に走った）。
+- 回帰（直す前も通ることの確認）: `cargo nextest run -p task-dispatch --no-fail-fast -E 'test(needed_before_hold_) | test(unanswered_decision_blocks_only_dependents_and_answers_flow_into_inputs) | test(worker_declared_decisions) | test(withdraw_cancels_the_held_units)'`
+  → exit 100。27 tests run: 26 passed、1 failed（落ちたのは `_reclaimed_run` だけ）。origin planner の決定（`unanswered_decision_blocks_only_dependents_and_answers_flow_into_inputs`）、
+  `needed_before: self`（`worker_declared_decisions`。同じ段の b は止まらない）、取り下げ（`withdraw_cancels_the_held_units`）、01M9BPT8T211 の 4 本
+  （`_stage_continue`・`_dependency_ready`・`_after_human_replan`・`_answer_releases`）と、この task の他の unit の `needed_before_hold_` の試験は通過。
+
+### 直した後
+
+提出時の HEAD で実行した。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_reclaimed_run)'` → exit 0。1 passed。
+- `cargo nextest run -p task-dispatch --no-fail-fast -E 'test(needed_before_hold_) | test(unanswered_decision_blocks_only_dependents_and_answers_flow_into_inputs) | test(worker_declared_decisions) | test(withdraw_cancels_the_held_units)'`
+  → exit 0。27 tests run: 27 passed（関係の無い unit の dispatch は `_stage_continue` の z、`unanswered_…` の phase-1 の leaf、`worker_declared_decisions` の b が確かめる。
+  各試験の最後の `assert_replay_is_clean` で replay の一致も確かめる）。
+- `cargo nextest run -p task-dispatch --no-fail-fast -E 'test(tree_decisions) | test(unit_task_deps) | test(stage_reopen) | test(resume_after_answer) | test(orphan_work_units) | test(credential_resume) | test(cluster_job)'`
+  → exit 0。112 tests run: 112 passed。
+- `cargo nextest run -p task-ops --no-fail-fast` → exit 0。676 passed、1 skipped。
+- `cargo nextest run -p task-api --no-fail-fast` → exit 0。1049 passed、6 skipped（`committed_schema_matches_generated` を含む）。
+- `node web/scripts/gen-types.mjs --check` → exit 0。
+
+### 受け入れ条件（unit）との対応
+
+- 0: 上の「直す前」「直した後」。
+- 1: 上の「writer の表」。dispatch の前の止め直しに頼る writer は `recover_work_unit`・credential の再開・repair の行の 3 つで、付記 10. と一致する。
+- 2: 「直した後」の 3〜5 本目（tree_decisions・unit_task_deps・stage_reopen・resume_after_answer と task-ops・task-api）。
+- 3: `git diff --stat "$CELERIS_WU_BASE"..HEAD -- crates/task-core crates/task-dispatch/src/credential_resume.rs crates/task-dispatch/src/dispatcher/leases.rs crates/task-dispatch/src/dispatcher/ownerless_runs.rs` は空。
+- 4: 「変更」の 3〜4 項目。`committed_schema_matches_generated` は pass、`gen-types.mjs --check` は exit 0。
+
+### 検査（提出時の HEAD で実行）
+
+（下に追記）
 
 ## closeout
 
@@ -664,5 +785,10 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
 
 - 13〜15 の writer は同じ transaction で規則を当てず、dispatch の前の止め直しに頼る（付記 10.）。
 - `waited_units` を最後の止めの遷移の `from` に畳むのは後続の task（付記 5. の条件 (a)・(b)）。
+- 回収（`recover_work_unit`）で `needs_continuation` に戻った unit の continuation の run は、前置きの checkpoint
+  （`RunContext.continuation`）が空になる。`recover_work_unit` は「どれかの run に checkpoint がある」で `needs_continuation` を選ぶが、
+  `Dispatcher::work_unit_continuation_context`（`dispatcher/work_units.rs`）は最後の run（止めた run。checkpoint が無い）の checkpoint
+  しか見ない。決定の待ちとは関係の無い既存の挙動で、`_reclaimed_run` の答えの後の run で見つけた（unit hold-dispatch の範囲外。
+  `dispatcher/` の行を増やさない条件もあり直していない）。closeout が「提案」に後続の task として書くかを決める。
 
 ## 提案

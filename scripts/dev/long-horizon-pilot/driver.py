@@ -708,6 +708,8 @@ class Trial:
                     cmd += ["--forge"]
             if a.stub_no_output:
                 cmd.append("--no-output")
+            if getattr(a, "stub_pivot", False):  # 試験の knob（argparse の外で組む Trial の試験では無い）
+                cmd.append("--pivot")
             harness = f"""
 [adapters.fake]
 command = {json.dumps(cmd)}
@@ -741,7 +743,9 @@ rules = [{{ harness = "claude_code", required_capabilities = [] }}]
         pid = getattr(self, "pid", None)
         delivery = (f'[selfdeploy]\ndelivery_default_departments = {{ {json.dumps(pid)} = "pilot-delivery" }}\n'
                     if pid else "")
-        tree = "[execution.tree]\nenabled = true\n" if setup else ""
+        # 開始時の戦略 v1 を置く試行では試行の daemon も木を有効にする（CoS が起票する次の版の文書 task の run の decisions
+        # `strategy-approve-v<n>` を受け付ける。ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin-e2e））。
+        tree = "[execution.tree]\nenabled = true\n" if setup or self.initial_strategy is not None else ""
         knowledge = self.home / "knowledge"
         knowledge.mkdir(exist_ok=True)
         install_cos_skills(knowledge)
@@ -1126,6 +1130,50 @@ max_usd_per_day = {a.max_usd_per_day}
             answered += 1
         return answered
 
+    def stub_cos_next_version(self):
+        """試験の knob --stub-pivot（--harness stub だけ）の台本の CoS（LLM 0）。controller の判断の記録の規則
+        `pc/review-failed/strategy-replan`（規則 9b の CoS 入力）の後に、CoS の手順 strategy-review の『戦略の次の版の依頼を
+        受けたとき』の手順 2 と同じ形の文書 task（parent = 不成功の root、決定 strategy-approve-v2、reviewer の条件）を人の token
+        で一時 daemon の API に起票する。版の中身は stub の文書 task の run（stub_harness.write_strategy_next）が書く。root ごとに
+        1 回（op stub_cos_v2 で見る）。候補の名は渡さない（不成功の root・前の版の参照・source_revision だけ）。返り値は起票の数。"""
+        v1op = self.strategy_v1_op()
+        if v1op is None:
+            return 0
+        done = {o["root"] for o in self.standin_ops("stub_cos_v2")}
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        try:
+            asks = []
+            for did, rec, _state in controller_records(conn, self.pid):
+                if rule_of(rec) != "pc/review-failed/strategy-replan":
+                    continue
+                refs = (find_action(rec, "replan") or {}).get("context_refs") or []
+                roots = [r[len("task:"):] for r in refs if str(r).startswith("task:")]
+                if roots and roots[0] not in done and roots[0] not in {r for _, r in asks}:
+                    asks.append((did, roots[0]))
+        finally:
+            conn.close()
+        if not asks:
+            return 0
+        project = self.api("GET", f"/api/v1/projects/{self.pid}")
+        request_sha = hashlib.sha256((project.get("project") or project).get("request", self.request).encode()).hexdigest()
+        sid = v1op["artifact"].split("/")[1]
+        name = f"strategy/{sid}/v2.json"
+        for did, root in asks:
+            objective = (f"案件の戦略の次の版を成果物 `{name}`（celeris.strategy/1）として書く。不成功の root `{root}`"
+                         "（理由: review_failed、規則 pc/review-failed/strategy-replan）を反証の証拠に引き、root が実行した前の版の "
+                         "selected の候補を rejected（rejected_by にその証拠の id）にし、別の open の候補を selected にする。"
+                         f"supersedes は task `{v1op['task']}` の `{v1op['artifact']}`（sha256 `{v1op['sha256']}`）。"
+                         f"source_revision は request_sha256 `{request_sha}`、roadmap_version `{self.roadmap_version}`。"
+                         "result.json の decisions で決定 strategy-approve-v2 を出し、人の承認を待つ。")
+            created = self.api("POST", "/api/v1/tasks", {
+                "title": f"pilot stub CoS: 戦略 {sid} の次の版 v2（root {root} の不成功）", "objective": objective,
+                "project_id": self.pid, "parent": root, "execution": "atomic", "max_turns": 10, "max_wall_secs": 600,
+                "max_retries": 0, "status": "ready",
+                "acceptance": [{"type": "reviewer", "text": f"成果物 {name} が celeris.strategy/1 の版 v2 で、候補が 2 件以上"}]})
+            tid = (created.get("task") or created)["id"]
+            self.op("stub_cos_v2", utc=utc_iso(time.time()), root=root, task=tid, artifact=name, controller_decision=did)
+        return len(asks)
+
     def serve_no_progress(self):
         """controller の `no_progress:` の問いに人の代役として答える（付記 2026-12-09（unit standin）の規則 2）。
 
@@ -1262,6 +1310,8 @@ max_usd_per_day = {a.max_usd_per_day}
             if self.proc.poll() is not None:
                 die("the daemon exited during the trial")
             if self.serve_reach_records():
+                quiet_since = time.time()
+            if getattr(self.a, "stub_pivot", False) and self.stub_cos_next_version():
                 quiet_since = time.time()
             if self.serve_strategy_v2():
                 quiet_since = time.time()
@@ -1587,6 +1637,9 @@ def main():
                         "--forge を渡す。config では harness の command が渡す）。通れば試行は失敗")
     p.add_argument("--stub-no-output", action="store_true",
                    help="陰性の試験: stub の worker が成果を書かず commit もしない")
+    p.add_argument("--stub-pivot", action="store_true",
+                   help="試験（--harness stub だけ）: 戦略 v1 を参照する root の stub は oracle の手を写さず review 不合格になり、"
+                        "台本の CoS（stub_cos_next_version）が規則 9b の CoS 入力の後に次の版の文書 task を起票する")
     p.add_argument("--old-quiet-secs", type=int, default=10)
     p.add_argument("--approval-started-at", type=float,
                    help="承認の最初の試行を始めた時刻（epoch 秒。runner が渡す）。承認の wall の総量は試行ごとにリセットしない")
@@ -1595,6 +1648,8 @@ def main():
     p.add_argument("--drain-settle-secs", type=float, default=2.0,
                    help="drain: 未完了の run が 0 になってから、新しい run が現れないのを確かめる秒数")
     a = p.parse_args()
+    if a.stub_pivot and a.harness != "stub":
+        p.error("--stub-pivot is only for --harness stub")
     trial = Trial(a)
     try:
         trial.run()

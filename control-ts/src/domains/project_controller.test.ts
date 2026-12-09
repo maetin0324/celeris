@@ -15,6 +15,7 @@ import {
   type SnapshotRoot,
   type SnapshotStall,
   type SnapshotStrategy,
+  strategyAdvanced,
 } from "./project_controller";
 
 function snapshot(): ProjectSnapshot {
@@ -1634,5 +1635,327 @@ describe("project_controller strategy root", () => {
     expect(() => projectController(bad((v) => ((v.selected as Record<string, unknown>).stop_when = [1])))).toThrow(
       "strategy.selected.stop_when",
     );
+  });
+});
+
+// 付記 2026-12-09（unit pivot-rule）(2)〜(6): 戦略を持つ root（checkpoints にその root がある）の不成功の後、承認済みの次の版
+// （同じ strategy_id で版が上がり、selected が別の候補）でだけ、試行の上限の内で次の試行を起票する。新しい版の判定は
+// strategyAdvanced の 1 つで、規則 9a の cp の枝と 9b が共有する。既存の 9a・9b の試験は checkpoint の版の欄の無い snapshot で
+// 戦略の無い root の判断だけを見るので、次の版の起票・同じ版の再試行の禁止・評価の実行中の待ちを検出できない。
+const V1_REF = STRATEGY.strategy_ref;
+const V2_REF = "artifact:TS2/strategy/c11-write/v2.json";
+
+/** 承認済みの v2（selected は v1 と別の候補）。 */
+function strategyV2(over: Partial<SnapshotStrategy> = {}): SnapshotStrategy {
+  return {
+    ...(JSON.parse(JSON.stringify(STRATEGY)) as SnapshotStrategy),
+    strategy_ref: V2_REF,
+    task_id: "TS2",
+    name: "strategy/c11-write/v2.json",
+    sha256: "d".repeat(64),
+    version: 2,
+    selected: {
+      id: "batch-small-writes",
+      title: "小さい書き込みを束ねる",
+      stop_when: ["束ねても o1 の値が閾値を下回らない"],
+      reevaluate_when: [],
+    },
+    ...over,
+  };
+}
+
+/** v1 の候補 raise-write-size で起票した root の checkpoint（Rust の導出の欄つき）。 */
+function v1cp(rootId: string, over: Partial<SnapshotCheckpoint> = {}): SnapshotCheckpoint {
+  return cp(rootId, {
+    strategy_ref: V1_REF,
+    strategy_id: "c11-write",
+    strategy_version: 1,
+    strategy_candidate: "raise-write-size",
+    ...over,
+  });
+}
+
+/** review 不合格の controller の root（acceptance の command が落ちた = 分類 worker_bug）。 */
+function reviewFailedRoot(id: string, key: string, worker_bug = true): SnapshotRoot {
+  return root(id, key, {
+    status: "failed",
+    reviewer_passed: false,
+    integrated: false,
+    failure_class: "review_failed",
+    acceptance: worker_bug ? [{ text: "t", kind: "command", result: "fail" }] : [],
+  });
+}
+
+/** v1 の root R1 が review 不合格で終わった、v1 だけが承認済みの案件。 */
+function pivotReviewFailed(worker_bug = true): ProjectSnapshot {
+  const s = withStrategy();
+  s.roots = [reviewFailedRoot("R1", "outcome:o1:1", worker_bug)];
+  s.checkpoints = [v1cp("R1")];
+  return s;
+}
+
+/** v1 の root R1 が review 合格・grader 未達で終わった、v1 だけが承認済みの案件。 */
+function pivotNotReached(): ProjectSnapshot {
+  const s = withStrategy();
+  s.roots = [notReachedRoot("R1", "outcome:o1:1")];
+  s.checkpoints = [v1cp("R1")];
+  return s;
+}
+
+describe("project_controller strategy pivot", () => {
+  it("goal_loop_strategy_root_pivot_advanced_is_true_only_for_a_newer_version_with_another_candidate", () => {
+    const c = v1cp("R1");
+    expect(strategyAdvanced(c, strategyV2())).toBe(true);
+    expect(strategyAdvanced(c, strategyV2({ version: 3 }))).toBe(true);
+    // 同じ候補の新しい版・同じ版・古い版・別の strategy_id・strategy 無し（未承認・stale は Rust が出さない）は偽。
+    expect(strategyAdvanced(c, strategyV2({ selected: { ...STRATEGY.selected } }))).toBe(false);
+    expect(strategyAdvanced(c, strategyV2({ version: 1 }))).toBe(false);
+    expect(strategyAdvanced(v1cp("R1", { strategy_version: 3 }), strategyV2())).toBe(false);
+    expect(strategyAdvanced(c, strategyV2({ strategy_id: "other" }))).toBe(false);
+    expect(strategyAdvanced(c, null)).toBe(false);
+    // 起票時の版・候補・id が不明（欄が null・無い）なら偽。
+    expect(strategyAdvanced(v1cp("R1", { strategy_candidate: null }), strategyV2())).toBe(false);
+    expect(strategyAdvanced(v1cp("R1", { strategy_version: null }), strategyV2())).toBe(false);
+    expect(strategyAdvanced(v1cp("R1", { strategy_id: null }), strategyV2())).toBe(false);
+    expect(strategyAdvanced(cp("R1"), strategyV2())).toBe(false);
+  });
+
+  it("goal_loop_strategy_root_pivot_review_failed_waits_then_launches_next_version", () => {
+    // worker_bug（決定的 check が落ちた）でも同じ版で直ちに再試行しない（戦略の無い root なら pc/review-failed/retry）。
+    const s = pivotReviewFailed();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    expect(p.action).toEqual({
+      kind: "replan",
+      reason_code: "review_failed",
+      question:
+        "途中目標 o1 の root R1（戦略 c11-write v1 の候補 raise-write-size）が review で不合格になった（分類 worker_bug）。反証の証拠を読み、人の承認を通る戦略の次の版（selected を別の候補に）を作ってほしい",
+      context_refs: ["task:R1", V1_REF],
+    });
+    expect(signal(p, "key")).toBe("strategy_next:R1");
+    expect(signal(p, "classification")).toBe("worker_bug");
+    // replan は 1 回。その後は理由と再開の条件を持つ待ちで、24 時間ごとの tick でも同じ版では起票しない。
+    push(s, asDecision(p, "r1"));
+    expect(ticks(s, 3)).toEqual(Array(3).fill("pc/review-failed/strategy-replan/waiting"));
+    const w = decide(s);
+    expect(w.action).toEqual({
+      kind: "wait",
+      waiting_on: [
+        {
+          kind: "human",
+          target: "R1",
+          note: "root R1 は review で不合格（分類 worker_bug）。再開の条件: 戦略 c11-write の v1 より新しい版を人が承認し、selected が raise-write-size と別の候補になる",
+        },
+      ],
+      next_wake_after_secs: POLICY.humanWaitSecs,
+      phase: "waiting",
+    });
+    expect(signal(w, "key")).toBe("strategy_next:R1");
+    // 人が v2（selected が別の候補）を承認すると、試行の上限の内で次の試行を起票する。objective と refs は v2。
+    s.strategy = strategyV2();
+    const q = decide(s);
+    expect(q.explanation.rule_id).toBe("pc/review-failed/strategy-next");
+    const r = launched(q);
+    expect(r.key).toBe("outcome:o1:2");
+    expect(r.refs).toEqual([V2_REF]);
+    expect(r.continues_root_ids).toEqual(["R1"]);
+    expect(r.objective).toContain(
+      "承認済みの戦略 c11-write v2（artifact:TS2/strategy/c11-write/v2.json、sha256 dddddddddddddddd）。selected の候補 batch-small-writes「小さい書き込みを束ねる」を実行する。",
+    );
+    expect(r.objective).toContain(
+      "直前の試行 root R1（戦略 c11-write v1 の候補 raise-write-size）は review で不合格になった（分類 worker_bug）。承認済みの次の版 v2 の候補 batch-small-writes で続ける。",
+    );
+    expect(r.objective).not.toContain("raise-write-size「");
+    expect(signal(q, "attempt")).toBe("2");
+    expect(signal(q, "after")).toBe("strategy_next");
+    expect(signal(q, "classification")).toBe("worker_bug");
+    // 起票した v2 の root は起票時の版が v2 なので、同じ snapshot から 2 本目は起きない（走っている間は見守り、
+    // review 不合格なら v3 を頼む）。
+    s.roots.push(root("R2", "outcome:o1:2", { status: "running", reviewer_passed: false, integrated: false }));
+    s.checkpoints!.push(cp("R2", { strategy_ref: V2_REF, strategy_id: "c11-write", strategy_version: 2, strategy_candidate: "batch-small-writes" }));
+    expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
+    s.roots[1] = reviewFailedRoot("R2", "outcome:o1:2");
+    s.limits.max_root_attempts_per_outcome = 3;
+    const v3 = decide(s);
+    expect(v3.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    expect(signal(v3, "key")).toBe("strategy_next:R2");
+  });
+
+  it("goal_loop_strategy_root_pivot_review_failed_other_classes_take_the_same_path", () => {
+    // spec_gap（決定的 check の失敗が無い）も戦略の無い root の pc/review-failed（key outcome:o1:1）ではなく、同じ順に進む。
+    const s = pivotReviewFailed(false);
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    expect(signal(p, "classification")).toBe("spec_gap");
+    // release の前に旧い 9b が同じ root で出した replan（key outcome:o1:1）は、次の版を頼んだとは数えない。
+    push(s, decision("replan", { root_key: "outcome:o1:1", reason_code: "review_failed" }));
+    expect(decide(s).explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    s.strategy = strategyV2();
+    expect(decide(s).explanation.rule_id).toBe("pc/review-failed/strategy-next");
+  });
+
+  it("goal_loop_strategy_root_pivot_attempts_cap_never_launches", () => {
+    // 9b: 試行の上限（2）では次の版があっても起票せず、既存の attempts_exhausted へ。
+    const s = withStrategy();
+    s.roots = [reviewFailedRoot("R2", "outcome:o1:2")];
+    s.checkpoints = [v1cp("R2")];
+    s.strategy = strategyV2();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/attempts-exhausted");
+    expect(p.action.kind).toBe("escalate");
+    // 9a: grader 未達の root でも、次の版の起票は規則 10 の前の上限の検査を通る。
+    const g = withStrategy();
+    g.roots = [notReachedRoot("R2", "outcome:o1:2")];
+    g.checkpoints = [v1cp("R2")];
+    g.strategy = strategyV2();
+    expect(decide(g).explanation.rule_id).toBe("pc/attempts-exhausted");
+  });
+
+  it("goal_loop_strategy_root_pivot_stale_unapproved_same_candidate_or_unknown_never_launches", () => {
+    const cases: [string, (s: ProjectSnapshot) => void][] = [
+      ["v2 が同じ候補", (s) => (s.strategy = strategyV2({ selected: { ...STRATEGY.selected } }))],
+      ["v2 が別の strategy_id", (s) => (s.strategy = strategyV2({ strategy_id: "c11-other" }))],
+      ["承認済みが v1 のまま（v2 は未承認）", (s) => expect(s.strategy).toEqual(STRATEGY)],
+      ["承認済みの最新が stale（Rust が出さない）", (s) => delete s.strategy],
+      ["承認済みの最新が stale（null）", (s) => (s.strategy = null)],
+      ["起票時の候補が不明", (s) => {
+        s.strategy = strategyV2();
+        s.checkpoints![0]!.strategy_candidate = null;
+      }],
+      ["起票時の版の欄が無い", (s) => {
+        s.strategy = strategyV2();
+        delete s.checkpoints![0]!.strategy_version;
+      }],
+    ];
+    for (const [name, edit] of cases) {
+      for (const [make, asked, waiting] of [
+        [pivotReviewFailed, "pc/review-failed/strategy-replan", "pc/review-failed/strategy-replan/waiting"],
+        [pivotNotReached, "pc/grader-not-reached/replan", "pc/grader-not-reached/replan/waiting"],
+      ] as const) {
+        const s = make();
+        edit(s);
+        const p = decide(s);
+        expect(p.explanation.rule_id, name).toBe(asked);
+        push(s, asDecision(p, "r1"));
+        expect(ticks(s, 2), name).toEqual([waiting, waiting]);
+      }
+    }
+  });
+
+  it("goal_loop_strategy_root_pivot_evaluating_root_waits_for_the_evaluation", () => {
+    for (const [make, rule] of [
+      [pivotReviewFailed, "pc/review-failed/strategy-next"],
+      [pivotNotReached, "pc/grader-not-reached/strategy-next"],
+    ] as const) {
+      const s = make();
+      s.strategy = strategyV2();
+      s.checkpoints![0]!.running = "D9";
+      const p = decide(s);
+      expect(p.explanation.rule_id).toBe(`${rule}/evaluating`);
+      expect(p.action).toEqual({
+        kind: "wait",
+        waiting_on: [{ kind: "external", target: "D9", note: "root R1 の途中評価 D9 の終わりを待つ" }],
+        next_wake_after_secs: POLICY.watchSecs,
+        phase: "waiting",
+      });
+      // 評価の記録が出たら規則 1d（pc/checkpoint/act）が先に当たり、写した後の tick で起票する。
+      s.checkpoints![0]!.running = null;
+      s.checkpoints![0]!.unmapped = [evaluation("D9", "R1", "continue")];
+      expect(decide(s).explanation.rule_id).toBe("pc/checkpoint/act");
+      s.checkpoints![0]!.unmapped = [];
+      expect(decide(s).explanation.rule_id).toBe(rule);
+    }
+  });
+
+  it("goal_loop_strategy_root_pivot_grader_not_reached_launches_next_version_from_the_replan_wait", () => {
+    const s = pivotNotReached();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/grader-not-reached/replan");
+    expect(p.action).toMatchObject({ kind: "replan", reason_code: "grader_not_reached" });
+    push(s, asDecision(p, "r1"));
+    expect(ticks(s, 2)).toEqual(Array(2).fill("pc/grader-not-reached/replan/waiting"));
+    const w = decide(s);
+    expect(w.action.kind === "wait" && w.action.waiting_on[0]!.note).toContain(
+      "戦略の次の版（承認済みで selected が別の候補の版、新しい root か新しい判定）を待っている",
+    );
+    s.strategy = strategyV2();
+    const q = decide(s);
+    expect(q.explanation.rule_id).toBe("pc/grader-not-reached/strategy-next");
+    const r = launched(q);
+    expect(r.key).toBe("outcome:o1:2");
+    expect(r.refs).toEqual([V2_REF]);
+    expect(r.objective).toContain("selected の候補 batch-small-writes「小さい書き込みを束ねる」を実行する。");
+    expect(r.objective).toContain(
+      "直前の試行 root R1（戦略 c11-write v1 の候補 raise-write-size）は review に合格したが grader の判定が not_reached だった（未達の受け入れ条件: o1.1）。承認済みの次の版 v2 の候補 batch-small-writes で続ける。",
+    );
+    expect(signal(q, "after")).toBe("strategy_next");
+    expect(signal(q, "classification")).toBe("unknown");
+  });
+
+  it("goal_loop_strategy_root_pivot_cos_root_unchanged", () => {
+    // CoS の root（controller_key 無し）は次の版があっても controller が起票しない（後続は CoS が持つ。付記 (6)）。
+    const g = pivotNotReached();
+    g.roots[0]!.controller_key = null;
+    g.strategy = strategyV2();
+    expect(decide(g).explanation.rule_id).toBe("pc/grader-not-reached/replan");
+    const b = pivotReviewFailed();
+    b.roots[0]!.controller_key = null;
+    b.strategy = strategyV2();
+    expect(decide(b).explanation.rule_id).toBe("pc/root-ended");
+    // review 不合格でない終端（infra）の戦略を持つ root も今の pc/root-ended。
+    const i = pivotReviewFailed();
+    i.roots[0]!.failure_class = "infra";
+    i.strategy = strategyV2();
+    expect(decide(i).explanation.rule_id).toBe("pc/root-ended");
+  });
+
+  it("goal_loop_strategy_root_pivot_roots_without_a_checkpoint_keep_their_9a_9b_decisions", () => {
+    // checkpoint の無い root は承認済みの版の有無・版の数によらず、戦略の無い snapshot と同じ判断（objective の戦略の段落を除く）。
+    const scenarios: [string, () => ProjectSnapshot][] = [
+      ["9b worker_bug", () => {
+        const s = snapshot();
+        s.roots = [reviewFailedRoot("R1", "outcome:o1:1")];
+        return s;
+      }],
+      ["9b spec_gap", () => {
+        const s = snapshot();
+        s.roots = [reviewFailedRoot("R1", "outcome:o1:1", false)];
+        return s;
+      }],
+      ["9b waiting", () => {
+        const s = snapshot();
+        s.roots = [reviewFailedRoot("R1", "outcome:o1:1", false)];
+        s.decisions = [decision("replan", { root_key: "outcome:o1:1", reason_code: "review_failed" })];
+        return s;
+      }],
+      ["9a grader 未達", () => {
+        const s = snapshot();
+        s.roots = [notReachedRoot("R1", "outcome:o1:1")];
+        return s;
+      }],
+      ["root-ended", () => {
+        const s = snapshot();
+        s.roots = [root("R1", "outcome:o1:1", { status: "cancelled", reviewer_passed: false, integrated: false })];
+        return s;
+      }],
+    ];
+    const expected = ["pc/review-failed/retry", "pc/review-failed", "pc/review-failed/waiting", "pc/grader-not-reached", "pc/root-ended"];
+    scenarios.forEach(([name, make], i) => {
+      const base = decide(make());
+      expect(base.explanation.rule_id, name).toBe(expected[i]);
+      for (const st of [STRATEGY, strategyV2()]) {
+        const s = make();
+        s.strategy = JSON.parse(JSON.stringify(st)) as SnapshotStrategy;
+        s.checkpoints = [v1cp("OTHER")];
+        const p = decide(s);
+        expect(p.explanation, name).toEqual(base.explanation);
+        if (p.action.kind === "launch_root" && base.action.kind === "launch_root") {
+          expect(p.action.root.key, name).toBe(base.action.root.key);
+          expect(p.action.root.continues_root_ids, name).toEqual(base.action.root.continues_root_ids);
+        } else {
+          expect(p.action, name).toEqual(base.action);
+        }
+      }
+    });
   });
 });

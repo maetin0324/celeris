@@ -96,6 +96,14 @@ export interface SnapshotCheckpoint {
   unmapped: SnapshotEvaluation[];
   /** R1 の停滞（Rust の SnapshotStall）。子の終端か Outcome の到達の時刻を読めなければ null。欄の無い snapshot もある。 */
   stall?: SnapshotStall | null;
+  /**
+   * root の起票時の戦略の id・版・候補の id（Rust の導出の欄。付記 2026-12-09 unit pivot-rule (1)）。正本は root の起票の記録
+   * （controller の root は `LaunchRootMeta.strategy`、CoS の root は `cos_operations` の `strategy`）。候補の無い root と
+   * 欄の無い snapshot は null・undefined として読む。
+   */
+  strategy_id?: string | null;
+  strategy_version?: number | null;
+  strategy_candidate?: string | null;
 }
 
 /**
@@ -449,6 +457,31 @@ function strategyParagraph(st: SnapshotStrategy): string {
     ...list("反証の条件（stop_when）:", c.stop_when),
     ...list("再評価の条件（reevaluate_when）:", c.reevaluate_when),
   ].join("\n");
+}
+
+/**
+ * 承認済みの戦略が root の起票時の版より先に進み、selected が別の候補になったか（付記 2026-12-09 unit pivot-rule (2)）。
+ * 規則 9a の cp の枝と 9b が共有する。版・候補が不明、別の strategy_id、同じ候補の版では偽（同じ手の再試行は起票しない）。
+ * 未承認・stale の版は Rust（`project_snapshot::strategy_series`）が `strategy` に出さない。
+ */
+export function strategyAdvanced(
+  cp: SnapshotCheckpoint,
+  strategy: SnapshotStrategy | null,
+): boolean {
+  return (
+    strategy !== null &&
+    cp.strategy_id != null &&
+    cp.strategy_version != null &&
+    cp.strategy_candidate != null &&
+    strategy.strategy_id === cp.strategy_id &&
+    strategy.version > cp.strategy_version &&
+    strategy.selected.id !== cp.strategy_candidate
+  );
+}
+
+/** root の起票時の戦略の版と候補の文（問い・待ちの note・retry.why の共通の句）。 */
+function launchedWith(cp: SnapshotCheckpoint): string {
+  return `戦略 ${cp.strategy_id ?? "-"} v${cp.strategy_version ?? "-"} の候補 ${cp.strategy_candidate ?? "-"}`;
 }
 
 function truncate(text: string, max: number): string {
@@ -978,6 +1011,32 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
   let launchRule: string | null = null;
   const failedWhy = (r: SnapshotRoot, cls: Classification) =>
     `直前の試行 root ${r.id} は review で不合格になった（分類 ${cls}）。その review の指摘を読んで直す。案件 CoS の続け方は案件の要約（brief）にある。`;
+  // 承認済みの最新の戦略の版。規則 9 の次の版の判定と規則 10 の objective・refs が同じ値を読む。
+  const strategy = s.strategy ?? null;
+  // 付記 2026-12-09 unit pivot-rule (2)〜(4): 戦略を持つ root の次の版（判定は strategyAdvanced の 1 つ）。
+  const nextVersion = (c: SnapshotCheckpoint): SnapshotStrategy | null =>
+    strategyAdvanced(c, strategy) ? strategy : null;
+  const nextVersionWhy = (c: SnapshotCheckpoint, nv: SnapshotStrategy, r: SnapshotRoot, ended: string) =>
+    `直前の試行 root ${r.id}（${launchedWith(c)}）は ${ended}。承認済みの次の版 v${nv.version} の候補 ${nv.selected.id} で続ける。`;
+  // 次の版があっても、その root の途中評価が実行中なら評価の終わりを待つ（評価と次の root を並べない。評価の記録が出ると
+  // 規則 1d が先に当たり、その後の tick で起票する。付記 (5)）。
+  const evaluatingWait = (running: string, r: SnapshotRoot, rule: string) =>
+    wait(
+      [
+        {
+          kind: "external",
+          target: running,
+          note: `root ${r.id} の途中評価 ${running} の終わりを待つ`,
+        },
+      ],
+      POLICY.watchSecs,
+      `${rule}/evaluating`,
+      [
+        ["outcome", next.id],
+        ["root", r.id],
+        ["checkpoint", running],
+      ],
+    );
   if (
     latest !== undefined &&
     latest.status === "done" &&
@@ -1023,7 +1082,25 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
       ["grader", `${g.result}:${g.reason_code ?? "-"}`],
     ];
     const cp = checkpoints.find((c) => c.root_id === latest.id);
-    if (cp !== undefined) {
+    // 付記 2026-12-09 unit pivot-rule (4): controller の root（last が latest）で承認済みの次の版（selected が別の候補）が
+    // あれば、試行の上限の内で次の試行を起票する。CoS の root は今の replan・待ちのまま（付記 (6)）。
+    const nv = cp !== undefined && last?.r.id === latest.id ? nextVersion(cp) : null;
+    if (cp !== undefined && nv !== null) {
+      if (cp.running !== null)
+        return evaluatingWait(cp.running, latest, "pc/grader-not-reached/strategy-next");
+      retry = {
+        root: latest,
+        cls: "unknown",
+        after: "strategy_next",
+        why: nextVersionWhy(
+          cp,
+          nv,
+          latest,
+          `review に合格したが grader の判定が ${g.result} だった（未達の受け入れ条件: ${g.not_reached.join(", ") || "-"}）`,
+        ),
+      };
+      launchRule = "pc/grader-not-reached/strategy-next";
+    } else if (cp !== undefined) {
       // strategy root: checkpoint の replan と同じ CoS 入力で、人の承認を通る戦略の次の版を頼む（判定ごとに 1 回）。
       const key = `grader_not_reached:${latest.id}:${verdictShort(g, latest.id)}`;
       return replanOnce(
@@ -1038,7 +1115,10 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
               {
                 kind: "human",
                 target: latest.id,
-                note: truncate(`${head}。戦略の次の版（新しい root か新しい判定）を待っている`, 256),
+                note: truncate(
+                  `${head}。戦略の次の版（承認済みで selected が別の候補の版、新しい root か新しい判定）を待っている`,
+                  256,
+                ),
               },
             ],
             POLICY.humanWaitSecs,
@@ -1047,43 +1127,95 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
           ),
         signals,
       );
+    } else {
+      const key = `grader_not_reached:${next.id}:${verdictShort(g, latest.id)}`;
+      if (!answered(key))
+        return escalateOnce(
+          key,
+          "explicit_human",
+          `${head}。同じ Outcome の試行は重ねない。続け方（戦略の見直し・追加の検証・中止）を人が決める必要がある`,
+          "pc/grader-not-reached",
+          refs,
+          { signals },
+        );
+      // D4: 答えの後は CoS に 1 回だけ頼み、CoS が brief を更新したら試行の上限の内で次の試行（時間の経過だけでは起票しない）。
+      const resume = `CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome ${next.id} を名指す新しい root が来る`;
+      const asked = replanOf(key);
+      if (asked === undefined)
+        return answeredReplan(
+          key,
+          "grader_not_reached",
+          `${head}。問い ${key} に人が答えた。判定を読み、次の試行の続け方を brief に書いてほしい`,
+          refs,
+          resume,
+        );
+      const briefAt = briefUpdatedAt(s.brief);
+      if (briefAt === null || briefAt <= Date.parse(asked.at))
+        return answeredWait(key, resume, latest.id);
+      retry = {
+        root: latest,
+        cls: "unknown",
+        after: "brief_updated",
+        why: `直前の試行 root ${latest.id} は review に合格したが grader の判定が ${g.result} だった（未達の受け入れ条件: ${g.not_reached.join(", ") || "-"}）。案件 CoS の続け方は案件の要約（brief）にある。`,
+      };
+      launchRule = "pc/grader-not-reached/retry";
     }
-    const key = `grader_not_reached:${next.id}:${verdictShort(g, latest.id)}`;
-    if (!answered(key))
-      return escalateOnce(
-        key,
-        "explicit_human",
-        `${head}。同じ Outcome の試行は重ねない。続け方（戦略の見直し・追加の検証・中止）を人が決める必要がある`,
-        "pc/grader-not-reached",
-        refs,
-        { signals },
-      );
-    // D4: 答えの後は CoS に 1 回だけ頼み、CoS が brief を更新したら試行の上限の内で次の試行（時間の経過だけでは起票しない）。
-    const resume = `CoS が brief を更新する（試行の上限の内で次の試行の root を起票する）か、Outcome ${next.id} を名指す新しい root が来る`;
-    const asked = replanOf(key);
-    if (asked === undefined)
-      return answeredReplan(
-        key,
-        "grader_not_reached",
-        `${head}。問い ${key} に人が答えた。判定を読み、次の試行の続け方を brief に書いてほしい`,
-        refs,
-        resume,
-      );
-    const briefAt = briefUpdatedAt(s.brief);
-    if (briefAt === null || briefAt <= Date.parse(asked.at))
-      return answeredWait(key, resume, latest.id);
-    retry = {
-      root: latest,
-      cls: "unknown",
-      after: "brief_updated",
-      why: `直前の試行 root ${latest.id} は review に合格したが grader の判定が ${g.result} だった（未達の受け入れ条件: ${g.not_reached.join(", ") || "-"}）。案件 CoS の続け方は案件の要約（brief）にある。`,
-    };
-    launchRule = "pc/grader-not-reached/retry";
   } else if (latest !== undefined && TERMINAL.has(latest.status)) {
     const r = latest;
     const ownKey = last !== undefined && last.r.id === r.id ? r.controller_key : null;
     const cls = classifyFailure(r);
-    if (ownKey !== null && r.failure_class === "review_failed") {
+    const cp = checkpoints.find((c) => c.root_id === r.id);
+    if (ownKey !== null && r.failure_class === "review_failed" && cp !== undefined) {
+      // 付記 2026-12-09 unit pivot-rule (3): 戦略を持つ root の review 不合格。分類（worker_bug を含む）によらず同じ版で
+      // 直ちに再試行しない。試行の上限 → 承認済みの次の版で起票 → 無ければ CoS に次の版を 1 回頼み、理由と再開の条件を
+      // 持つ待ち。待ちの時間が過ぎても同じ版では起票しない。
+      const nv = nextVersion(cp);
+      if (last!.k!.n >= s.limits.max_root_attempts_per_outcome) {
+        retry = { root: r, cls, after: "attempts_exhausted", why: failedWhy(r, cls) };
+      } else if (nv !== null) {
+        if (cp.running !== null)
+          return evaluatingWait(cp.running, r, "pc/review-failed/strategy-next");
+        retry = {
+          root: r,
+          cls,
+          after: "strategy_next",
+          why: nextVersionWhy(cp, nv, r, `review で不合格になった（分類 ${cls}）`),
+        };
+        launchRule = "pc/review-failed/strategy-next";
+      } else {
+        // key は root ごと。旧い 9b の replan（key `outcome:<o>:<n>`、戦略の参照を持たない依頼）を「次の版を頼んだ」と数えない。
+        const key = `strategy_next:${r.id}`;
+        const signals: [string, string][] = [
+          ["outcome", next.id],
+          ["root", r.id],
+          ["classification", cls],
+        ];
+        return replanOnce(
+          key,
+          "review_failed",
+          `途中目標 ${next.id} の root ${r.id}（${launchedWith(cp)}）が review で不合格になった（分類 ${cls}）。反証の証拠を読み、人の承認を通る戦略の次の版（selected を別の候補に）を作ってほしい`,
+          [`task:${r.id}`, cp.strategy_ref],
+          "pc/review-failed/strategy-replan",
+          () =>
+            wait(
+              [
+                {
+                  kind: "human",
+                  target: r.id,
+                  note: truncate(
+                    `root ${r.id} は review で不合格（分類 ${cls}）。再開の条件: 戦略 ${cp.strategy_id ?? "-"} の v${cp.strategy_version ?? "-"} より新しい版を人が承認し、selected が ${cp.strategy_candidate ?? "-"} と別の候補になる`,
+                    256,
+                  ),
+                },
+              ],
+              POLICY.humanWaitSecs,
+              "pc/review-failed/strategy-replan/waiting",
+              [["key", key], ...signals],
+            ),
+          signals,
+        );
+      }
+    } else if (ownKey !== null && r.failure_class === "review_failed") {
       // review 不合格の後の続け方（A3）。決定的 check が落ちた（worker_bug）なら直す root を直ちに起票する（CoS に
       // 聞かない）。それ以外は案件 CoS に 1 回だけ頼み（replan）、CoS が brief を書き直したか、返事の待ちの時間が
       // 過ぎたら次の試行の root を起票する。試行の上限（max_root_attempts_per_outcome）で人に escalate する。
@@ -1208,7 +1340,6 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
   if (last !== undefined) continues.push(last.r.id);
   // 承認済みの戦略は先の root の続きの後・retry.why の前に置く（付記 unit strategy-root (3)）。依頼の原文は最後なので、
   // objectiveMax の切り詰めは原文の末尾から掛かり、戦略の行は先に切れない。戦略の無い案件では段落も refs も足さない。
-  const strategy = s.strategy ?? null;
   const objective = [
     `案件「${s.project.title}」の途中目標 ${next.id}「${next.title}」を達成する。`,
     continues.length > 0

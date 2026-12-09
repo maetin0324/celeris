@@ -546,6 +546,330 @@ async fn needed_before_hold_self_continue_unchanged() {
     assert_replay_is_clean(&store);
 }
 
+// --- ADR-0079 付記（2026-12-09）1.・4.・5.（unit hold-answer）: 他の unit の open の決定に指された unit が、質問・continuation の
+// 上限で止まり、人がその質問に答える。既存の試験（`_running_question` と `continuation_cap.rs`・`work_units.rs` の回答の
+// 試験）は回答の後を見ないか、決定の無い節点で答えるので、回答の再開（`resume_after_answer`）が決定を見ずに unit を
+// `ready`・`needs_continuation` に戻して走らせることを検出できない。
+
+/// `DecisionAdapter` の前に置き、`(key, n)` の組ごとに、その key の n 本目（1 始まり）の run を `open` が開くまで
+/// 始めない（試験が開いた時点で run が進む。時刻に頼らない）。
+struct NthRunGate {
+    inner: Arc<DecisionAdapter>,
+    seen: StdMutex<BTreeMap<String, usize>>,
+    gates: BTreeMap<(String, usize), tokio::sync::Notify>,
+}
+
+impl NthRunGate {
+    fn new(inner: Arc<DecisionAdapter>, gates: &[(&str, usize)]) -> Self {
+        NthRunGate {
+            inner,
+            seen: StdMutex::new(BTreeMap::new()),
+            gates: gates
+                .iter()
+                .map(|(k, n)| ((k.to_string(), *n), tokio::sync::Notify::new()))
+                .collect(),
+        }
+    }
+
+    fn open(&self, key: &str, nth: usize) {
+        self.gates[&(key.to_string(), nth)].notify_one();
+    }
+}
+
+#[async_trait]
+impl WorkerAdapter for NthRunGate {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+    async fn run(
+        &self,
+        req: RunRequest,
+        run_id: &str,
+        limits: RunLimits,
+        sink: &dyn EventSink,
+    ) -> Result<RunOutcome, AdapterError> {
+        if let Some(key) = req.context.work_unit.as_ref().map(|w| w.key.clone()) {
+            let nth = {
+                let mut seen = self.seen.lock().unwrap();
+                let n = seen.entry(key.clone()).or_default();
+                *n += 1;
+                *n
+            };
+            if let Some(gate) = self.gates.get(&(key, nth)) {
+                gate.notified().await;
+            }
+        }
+        self.inner.run(req, run_id, limits, sink).await
+    }
+}
+
+/// unit `key` の遷移（`seq`・`from`・`to`・理由。`seq` が `after` より後）。
+fn transitions_after(
+    store: &Arc<SqliteStore>,
+    root_id: TaskId,
+    key: &str,
+    after: u64,
+) -> Vec<(
+    u64,
+    task_core::WorkUnitStatus,
+    task_core::WorkUnitStatus,
+    String,
+)> {
+    store
+        .events_for(root_id)
+        .unwrap()
+        .into_iter()
+        .filter(|(seq, _)| *seq > after)
+        .filter_map(|(seq, e)| match e {
+            Event::WorkUnitTransitioned {
+                key: k,
+                from,
+                to,
+                reason,
+                ..
+            } if k == key => Some((seq, from, to, reason)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 人が root の質問に答える（`POST /tasks/{id}/answer` と同じ関数。`Trigger::Answer` と `Event::Answered`）。
+fn answer_question(store: &Arc<SqliteStore>, root_id: TaskId, text: &str) -> u64 {
+    let before = last_seq(store, root_id);
+    task_ops::gate::answer(
+        store.as_ref(),
+        root_id,
+        text.to_string(),
+        "human",
+        Some(Status::Blocked),
+    )
+    .unwrap_or_else(|e| panic!("answer the question: {e}"));
+    before
+}
+
+/// 質問の回答の後の y の遷移が、回答の遷移（`blocked` → `resumed`、理由 `answer`）と、それに続く止めの遷移
+/// （`resumed` → `blocked(decision)`）の 2 つだけで、間に他の event が無い（同じ書き込み）。
+fn assert_answer_then_hold(
+    store: &Arc<SqliteStore>,
+    root_id: TaskId,
+    after: u64,
+    resumed: task_core::WorkUnitStatus,
+) {
+    use task_core::WorkUnitStatus::Blocked;
+    let moves = transitions_after(store, root_id, "y", after);
+    let shape: Vec<_> = moves
+        .iter()
+        .map(|(_, from, to, reason)| (*from, *to, reason.as_str()))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![(Blocked, resumed, "answer"), (resumed, Blocked, "decision")],
+        "{moves:?}"
+    );
+    assert_eq!(moves[1].0, moves[0].0 + 1, "one write: {moves:?}");
+}
+
+/// 付記 1.・4.・5.（`_running_question` の続き）: x の決定 w が `running` の y を指し、y の run は質問で終わる。人が質問に
+/// 答えても y は `ready` にならず、回答の遷移の後に止めの遷移が同じ書き込みで積まれて `blocked(decision)` になり、run は
+/// 起きない。w に答えると y は `ready` に戻って dispatch され、run の前置きに質問の答え（`answers`）と決定の答え
+/// （「人の決定」）の両方が入る。
+#[tokio::test]
+async fn needed_before_hold_question_answer() {
+    let question = "Which dataset should y use?";
+    let (_dir, adapter, store, root_id, mut d) =
+        decision_while_y_runs(vec![], Some(question)).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(
+        unit(&units, "y").blocked_reason,
+        Some(task_core::WorkUnitBlockedReason::Question),
+        "{:?}",
+        unit(&units, "y")
+    );
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Blocked);
+
+    let answered_at = answer_question(&store, root_id, "use dataset A");
+    run_until_quiet(&mut d, &store, 1500).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(blocked_by_decision(&units, "y"), "{:?}", unit(&units, "y"));
+    assert_eq!(adapter_runs(&adapter, "y"), 1, "y waits for w");
+    assert_answer_then_hold(
+        &store,
+        root_id,
+        answered_at,
+        task_core::WorkUnitStatus::Ready,
+    );
+    assert_ne!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+
+    let w = decision(&store, root_id, "w");
+    let outcome = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(outcome.resumed, vec!["y".to_string()]);
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Ready)
+    );
+    run_until_quiet(&mut d, &store, 1500).await;
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Done)
+    );
+    let runs: Vec<task_worker::RunContext> = adapter
+        .contexts()
+        .into_iter()
+        .filter(|c| c.work_unit.as_ref().is_some_and(|w| w.key == "y"))
+        .collect();
+    assert_eq!(
+        runs.len(),
+        2,
+        "the first run and the run after both answers"
+    );
+    assert_eq!(
+        runs[1]
+            .work_unit
+            .as_ref()
+            .map(|w| w.human_decisions.clone()),
+        Some(vec![
+            "- w question w: manual entry（推奨と異なる）".to_string()
+        ])
+    );
+    assert!(
+        runs[1]
+            .answers
+            .iter()
+            .any(|a| a.question.contains(question) && a.answer == "use dataset A"),
+        "{:?}",
+        runs[1].answers
+    );
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    assert_replay_is_clean(&store);
+}
+
+/// 付記 1.・4.・5.: y の continuation の run が走っている間に x の決定 w が y を指し、その run の終わりに y は
+/// continuation の上限（`continuation_hard_limit` = 1）で `blocked(continuation_cap)` になる。人が上限の質問に答えても
+/// y は `needs_continuation` にならず、回答の遷移（窓を 0 に戻す）の後に止めの遷移が同じ書き込みで積まれる。w に
+/// 答えると y は `needs_continuation` に戻り、続きの run の前置きに答えが入る。その run の終わりは上限ではなく
+/// `continue`（回答の窓が 0 に戻っている）。
+#[tokio::test]
+async fn needed_before_hold_limit_answer() {
+    let (repo, ws) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let v1 = v3_plan(
+        vec![stage("s1", false)],
+        vec![leaf("x", "s1", &[]), leaf("y", "s1", &[])],
+    );
+    let yielding = |n| ScriptedRun {
+        yielded: Some(yielded_checkpoint(n)),
+        decisions: None,
+    };
+    let inner = Arc::new(
+        DecisionAdapter::new(vec![v1])
+            .declaring("x", serde_json::json!([decision_spec("w", &["y"])]))
+            .scripting("y", vec![yielding(1), yielding(2), yielding(3)]),
+    );
+    let gate = Arc::new(NthRunGate::new(inner.clone(), &[("x", 1), ("y", 2)]));
+    let (store, root_id, mut d) = parallel_tree(repo.path(), ws.path(), gate.clone());
+    d.config.execution.continuation_hard_limit = 1;
+    tick_until(
+        &mut d,
+        &store,
+        "y's continuation running while x waits",
+        |s| {
+            let units = s.work_units_for(root_id).unwrap();
+            units.iter().any(|u| {
+                u.key == "y"
+                    && u.status == task_core::WorkUnitStatus::Running
+                    && u.continuations == 1
+            }) && unit_status(s, root_id, "x") == Some(task_core::WorkUnitStatus::Running)
+        },
+    )
+    .await;
+    gate.open("x", 1);
+    tick_until(&mut d, &store, "x's decision w", |s| {
+        has_decision(s, root_id, "w")
+    })
+    .await;
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Running)
+    );
+    gate.open("y", 2);
+    run_until_quiet(&mut d, &store, 1500).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(
+        unit(&units, "y").blocked_reason,
+        Some(task_core::WorkUnitBlockedReason::ContinuationCap),
+        "{:?}",
+        unit(&units, "y")
+    );
+    assert_eq!(adapter_runs(&inner, "y"), 2);
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Blocked);
+
+    let answered_at = answer_question(&store, root_id, "続けてください");
+    run_until_quiet(&mut d, &store, 1500).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(blocked_by_decision(&units, "y"), "{:?}", unit(&units, "y"));
+    assert_eq!(adapter_runs(&inner, "y"), 2, "no continuation before w");
+    assert_answer_then_hold(
+        &store,
+        root_id,
+        answered_at,
+        task_core::WorkUnitStatus::NeedsContinuation,
+    );
+    let y_id = unit(&units, "y").id.clone();
+    assert_eq!(
+        task_ops::derive::wu_continuations_since_answer(&store.events_for(root_id).unwrap(), &y_id),
+        0,
+        "the answer resets the window"
+    );
+
+    let w = decision(&store, root_id, "w");
+    let released_at = last_seq(&store, root_id);
+    let outcome = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(outcome.resumed, vec!["y".to_string()]);
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::NeedsContinuation)
+    );
+    run_until_quiet(&mut d, &store, 1500).await;
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Done)
+    );
+    let reasons: Vec<String> = transitions_after(&store, root_id, "y", released_at)
+        .into_iter()
+        .map(|(_, _, _, reason)| reason)
+        .collect();
+    assert!(
+        reasons.contains(&"continue".to_string())
+            && !reasons.contains(&"continuation_cap".to_string()),
+        "{reasons:?}"
+    );
+    let runs: Vec<task_worker::RunContext> = inner
+        .contexts()
+        .into_iter()
+        .filter(|c| c.work_unit.as_ref().is_some_and(|w| w.key == "y"))
+        .collect();
+    assert_eq!(
+        runs.len(),
+        4,
+        "two runs before, a continuation and the last run after the answers"
+    );
+    assert!(
+        runs[2].continuation.is_some(),
+        "the run after the answer continues"
+    );
+    assert_eq!(
+        runs[2]
+            .work_unit
+            .as_ref()
+            .map(|w| w.human_decisions.clone()),
+        Some(vec![
+            "- w question w: manual entry（推奨と異なる）".to_string()
+        ])
+    );
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    drop((repo, ws));
+    assert_replay_is_clean(&store);
+}
+
 /// (a) 段 s1（`review: human`）の leaf x の worker が決定 w（`needed_before: ["y"]`、y は段 s2 の leaf）を出す。途中確認
 /// の待ちの間に人が replan（leaf z を足す。w は計画に載せない）し、continue と答える。y は止まったまま走らず、関係の
 /// 無い z は走って done になる。

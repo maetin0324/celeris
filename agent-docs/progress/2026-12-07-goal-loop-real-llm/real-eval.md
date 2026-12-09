@@ -46,8 +46,20 @@ updated: 2026-12-09
 - 前の 2 回の読み（`raw/negative-new.json` の `reached_without_verdict`、`raw/lh-verdict-run/` の `verdict_rejected`〈写し無し〉）は記録として残した
   （`summary.json` の `negative_met.new`・`new_lh_verdict`）。`raw/traces/`・`raw/patterns/` は前の run の trace のままで作り直していない。
 
-### 検査（提出時の HEAD で実行）
-- 下の『検査の結果（unit real-eval-b）』に書く。
+### 検査の結果（unit real-eval-b、提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+- `sh raw/import.sh /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm` → exit 0。再実行で取り込み済みの file は変わらず、
+  `sources/` の 23 file だけが増えた。`--out` は `raw/MANIFEST.sha256` と一致（`sha256sum -c --quiet` exit 0、905 file）。
+- `(cd raw && sha256sum -c --quiet SHA256SUMS)` → exit 0（174 file）。前の run の SHA256SUMS（143 file）との差は、この unit が直した
+  `import.sh`・`summarize.py`・`verify_grader_sources.py` の 3 行と、増えた `sources/` 23 件・`case-b-sources/` 8 件。
+- `python3 -I scripts/dev/goal-loop-eval/negative.py run --out raw/case-b-sources/negative-new.json --lh-raw raw/lh` → exit 1（上の表）。2 回流して出力の sha256 は同じ。
+- `python3 -I raw/verify_grader_sources.py --lh-raw raw/lh --negative-out raw/case-b-sources/negative-new.json` → exit 0。壊した入力
+  （写しの 1 byte を足す・code の写しを 1 件消す・`summary.json` の case (b) の reason を書き換える）では exit 1、入力が無ければ exit 2。
+- `python3 -I raw/summarize.py` → `ok 12.67999 10 2`。`metrics-real-llm.json` は変わらない。`summary.json` の usd 12.67999・wall 9549・`pilot_gate`
+  （verdict unknown、g7 fail）が `raw/grade/pilot-gate.json` と、row ごとの usd・wall・人手と usd の和（11.882513 + 0.797477）が `metrics-real-llm.json` と一致（assert で確認）。
+- `for f in scripts/dev/goal-loop-eval/test_*.py; do python3 -I "$f"; done` → 5 file とも OK。`sh scripts/dev/progress-index.sh --check` → ok。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の path は全て `agent-docs/progress/2026-12-07-goal-loop-real-llm/` の下（外 0 件）。
+- `bash scripts/dev/test-affected.sh` → exit 0（試験対象の変更なし、docs のみ）。`cargo clippy --workspace -- -D warnings` → exit 0。
+  `cargo fmt --all -- --check` → exit 0。
 
 ## 結論（2026-12-09、計画 v5 の段 rule の run。提出時の HEAD で実行）
 - 結果は数値のまま `summary.json` の `result: unmet` で、反証 0 件・pivot 0 件・費用 12.67999 USD・壁時計 9549 秒・人手介入 17 回は変えていない。

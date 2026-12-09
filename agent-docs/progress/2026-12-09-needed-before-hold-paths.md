@@ -415,7 +415,23 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
 
 ### unit の check（提出時の HEAD で実行）
 
-（この run で取り直す）
+計画 v4 で範囲を広げた後の run で、件名「hold-promote: 進捗の範囲の節を計画 v4 の範囲の広げ方と external_deps への移動の理由に
+書き直す」の commit の HEAD で実行した（この後の commit はこの節の記録だけ）。
+
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_) | test(unit_task_deps) | test(tree_decisions) | test(tree_adopt)'`
+  → exit 0。54 tests run: 54 passed、2022 skipped。
+- `cargo nextest run -p task-ops && cargo nextest run -p task-api -E 'test(adopt)'` → exit 0。task-ops 676 tests run: 676 passed
+  （1 skipped）、task-api 9 tests run: 9 passed。
+- `cargo fmt --all -- --check && cargo clippy --workspace -- -D warnings` → exit 0。
+- 進捗の試験名の grep（`needed_before_hold_tree_adopt`・`_settle_external`・`_plan_adoption_withdrawn`）→ 3 本とも見つかる。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0。`verdict=pass`、new 0、worsened 0。
+- `bash scripts/dev/test-affected.sh` → exit 0。対象 crate は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
+  task-dispatch・task-ops・task-worker。nextest 7256 tests run: 7256 passed、33 skipped。web の tsc -b と unit 試験（vitest 108 file・
+  777 tests passed）、script bundle の SKIP 0 件。`repo-health: verdict=pass`（new 0、worsened 0）。
+- 範囲: `git diff --name-only "$CELERIS_WU_BASE"` の 12 path は計画 v4 の範囲（`tree_adopt`・`unit_task_deps`・`external_deps`・
+  `decision`・`lib.rs`、`dispatcher/work_units.rs` と `dispatcher/tests/`、`docs/architecture-map.md`、この進捗、ADR-0079、
+  ADR 2026-11-11-unit-task-dependencies）に収まる。`git diff --numstat "$CELERIS_WU_BASE" -- crates/task-dispatch/src/dispatcher/work_units.rs`
+  → `2 2`（呼び出しの path と doc の各 1 行）。`grep -n settle_external crates/task-ops/src/unit_task_deps.rs` → 該当なし（exit 1）。
 
 ## unit hold-replan
 

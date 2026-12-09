@@ -411,7 +411,16 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 
 ### unit の check（提出時の HEAD で実行）
 
-UNIT_CHECKS_PLACEHOLDER
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_) | test(unit_task_deps) | test(tree_decisions) | test(tree_adopt)'` → exit 0。
+  54 tests run: 54 passed。
+- `cargo nextest run -p task-ops && cargo nextest run -p task-api -E 'test(adopt)'` → exit 0。task-ops 676 tests run: 676 passed（1 skipped）、
+  task-api 9 tests run: 9 passed。
+- `cargo fmt --all -- --check && cargo clippy --workspace -- -D warnings` → exit 0。
+- 進捗の試験名の grep（3 本）→ exit 0。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（`verdict=pass`、new 0、worsened 0）。
+- 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path を範囲の正規表現で絞る）→ 範囲外の path 5 件で落ちる:
+  `agent-docs/adr/2026-11-11-unit-task-dependencies.md`・`crates/task-dispatch/src/dispatcher/work_units.rs`・
+  `crates/task-ops/src/external_deps.rs`・`crates/task-ops/src/lib.rs`・`docs/architecture-map.md`（上の「範囲の外の変更」）。
 
 ## unit hold-replan
 

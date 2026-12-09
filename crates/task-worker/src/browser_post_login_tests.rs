@@ -345,7 +345,8 @@ impl<'a> Agent<'a> {
     /// the browser's own events for it to begin and then reach `state`. Use a tab that has not
     /// downloaded yet: Chromium's per-tab download limiter silently holds a second download without
     /// fresh user activation (which made the earlier mouse-driven check depend on timing).
-    pub(crate) fn download_by_script(&mut self, id: &str, state: &str) -> Result<(), String> {
+    /// Returns the download's guid.
+    pub(crate) fn download_by_script(&mut self, id: &str, state: &str) -> Result<String, String> {
         let from = self.seen.len();
         self.eval(&format!("document.getElementById('{id}').click()"))
             .map_err(|e| format!("click refused: {}", e.code()))?;
@@ -353,7 +354,7 @@ impl<'a> Agent<'a> {
             .wait_download_begin(from, &[])
             .ok_or_else(|| format!("the download never began: {:?}", self.tail(6)))?;
         if self.wait_download(from, &guid, state) {
-            Ok(())
+            Ok(guid)
         } else {
             Err(format!(
                 "no {state} after the download began: {:?}",
@@ -439,6 +440,108 @@ impl<'a> Agent<'a> {
             .take(n)
             .map(|e| e.chars().take(300).collect())
             .collect()
+    }
+}
+
+/// The download dir's entries as `name (size)`, sorted (what a failure message shows).
+pub(crate) fn download_dir_entries(dir: &std::path::Path) -> Vec<String> {
+    let mut entries: Vec<String> = std::fs::read_dir(dir)
+        .expect("download dir")
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) => format!("{} ({} bytes)", e.file_name().to_string_lossy(), m.len()),
+            Err(err) => format!("{} (size unknown: {err})", e.file_name().to_string_lossy()),
+        })
+        .collect();
+    entries.sort();
+    entries
+}
+
+/// Wait until the download dir `dir` holds exactly the completed downloads `kept` (allowAndName
+/// names each file by its guid) and nothing of the cancelled download `canceled`. When the cancel
+/// lands after Chromium named the target, the cancelled download's `<guid>.crdownload` is in the
+/// dir, and Chromium reports `canceled` before its download sequence deletes that file, so the dir
+/// is checked once the deletion happened, not at the event. Waits on the dir's inotify events
+/// (ADR-0125) through `nix::libc` (the crate's nix has no inotify feature); DOWNLOAD_EVENT_TIMEOUT
+/// is only the safety net. On the timeout the failure names each entry with its size.
+pub(crate) fn wait_download_dir_holds_only(dir: &std::path::Path, kept: &[&str], canceled: &str) {
+    use nix::libc;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: no pointers; a non-negative return is a new FD that nothing else owns.
+    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    assert!(raw >= 0, "inotify: {}", std::io::Error::last_os_error());
+    // SAFETY: `raw` is the fresh FD from above.
+    let inotify = unsafe { OwnedFd::from_raw_fd(raw) };
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).expect("download dir path");
+    // The watch is in place before the first look, so a change after any look wakes the poll.
+    // SAFETY: an open inotify FD and a NUL-terminated path that outlives the call.
+    let watch = unsafe {
+        libc::inotify_add_watch(
+            inotify.as_raw_fd(),
+            path.as_ptr(),
+            libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO,
+        )
+    };
+    assert!(
+        watch >= 0,
+        "watch the download dir: {}",
+        std::io::Error::last_os_error()
+    );
+    let mut want: Vec<String> = kept.iter().map(|g| (*g).to_owned()).collect();
+    want.sort();
+    let deadline = Instant::now() + DOWNLOAD_EVENT_TIMEOUT;
+    loop {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("download dir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        if names == want {
+            return;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        let timeout = i32::try_from(left.as_millis()).expect("the safety net fits a poll timeout");
+        let mut fds = [libc::pollfd {
+            fd: inotify.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        }];
+        // SAFETY: one valid pollfd for the call.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 1, timeout) };
+        if ready < 0 {
+            let err = std::io::Error::last_os_error();
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::Interrupted,
+                "poll the download dir watch: {err}"
+            );
+            continue;
+        }
+        if ready == 0 {
+            panic!(
+                "the download dir never held only the completed downloads {want:?} \
+                 (cancelled {canceled}) within {DOWNLOAD_EVENT_TIMEOUT:?}: {:?}",
+                download_dir_entries(dir)
+            );
+        }
+        // Drain the events; the next look reads the dir itself. The buffer holds at least one
+        // event with the longest name.
+        let mut events = [0u8; 4096];
+        // SAFETY: a readable inotify FD and a writable buffer of `events.len()` bytes.
+        let read = unsafe {
+            libc::read(
+                inotify.as_raw_fd(),
+                events.as_mut_ptr().cast(),
+                events.len(),
+            )
+        };
+        assert!(
+            read > 0,
+            "download dir events: {}",
+            std::io::Error::last_os_error()
+        );
     }
 }
 
@@ -572,12 +675,10 @@ async fn daemon_post_login_pair_login_reads_lms_and_refuses_idp_other_and_passwo
         &format!("{}/ct/home", w.o.lms),
         &format!("{}/ct/home", w.o.lms),
     );
-    tab2.download_by_script("dl-other", "canceled")
+    let other = tab2
+        .download_by_script("dl-other", "canceled")
         .expect("other-origin download cancelled");
-    assert_eq!(
-        std::fs::read_dir(download_dir.path()).expect("dir").count(),
-        1
-    );
+    wait_download_dir_holds_only(download_dir.path(), &[lms.as_str()], &other);
 
     // Refused: the IdP, another allowed origin, a page with a password field.
     // After login the agent navigates only to read origins …

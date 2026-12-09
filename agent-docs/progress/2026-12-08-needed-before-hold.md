@@ -315,3 +315,45 @@ DB・config の変更は無い。既に `pending`・`ready` で待ちを落と�
 3. `tree_adopt` の `release_dependents` と `unit_task_deps::settle_external` の昇格に `task_ops::decision::hold::promotions` を当てる（この unit の
    範囲 check の外だった）。人・CoS の replan の unit の止めを版の event と同じ transaction に入れるなら、store の `execution_plan_replan_tx` が
    版の event の後に event を積めるようにし、task-api の `put_plan_audited` もそれを使う（store・task-api の変更を許す unit で）。
+
+## リリース検証の差し戻し
+
+unit dl-cancel-race（2026-12-09）。main（「integrate wu/closeout (phase close)」）の release gate の cargo-test の段が 1 件だけで落ちた。この task の差分（task-dispatch・task-ops・task-core）とは関係の無い task-worker の browser の試験で、試験の数え方の競合を直した。製品のコードは変えていない。
+
+### gate の失敗
+
+- 試験: task-worker の `browser::post_login_tests::daemon_post_login_pair_login_reads_lms_and_refuses_idp_other_and_password_pages`（9080 passed・1 failed、nextest exit 100）。
+- 場所: `crates/task-worker/src/browser_post_login_tests.rs:577` の `assert_eq!(read_dir(download_dir).count(), 1)` が left 2・right 1。直前の `tab2.download_by_script("dl-other", "canceled")` は Ok を返していた（取り消しの event は届いていた）。
+- 証拠: `/local/celeris/state/releases/.deliveries/01M9BPT8T211KHY6G8SGVR54E5/<sha>/prepare.log` の末尾（`CELERIS_TEST_SUMMARY` の `"passed": 9080, "failed": 1` と `test-parallel: failed: task-worker browser::post_login_tests::daemon_post_login_pair_login_reads_lms_and_refuses_idp_other_and_password_pages`）。gate の試験ログ本体（`.build/<sha12>/.gate-cargo-test.log`）は、この run の開始時には後の release の build で `.build/tree/` が作り直されて残っていなかった。entry の名前は gate の記録からは確かめられない。
+
+### 2 個目の entry の正体
+
+結論: 取り消した他 origin の download の途中の file `<guid>.crdownload`（大きさ 0。fixture は他 origin の本体を 8 秒止める）と見る。gate の記録が無く再現もできなかったので、名前は未確認。根拠は次の 2 つ。
+
+1. Chromium の download の file の流れを strace で記録した（`strace -f -e trace=openat,rename,renameat,renameat2,unlink,unlinkat -e inject=unlink,unlinkat:delay_enter=700000 <task_worker の試験 binary> <上の試験> --exact`、exit 0、71.7 s）。LMS の download は `$TMPDIR/.org.chromium.Chromium.<rand>` に作られ、target が決まると download dir の `<guid>.crdownload` に rename され、完了で `<guid>` に rename された。取り消した他 origin の download は `$TMPDIR/.org.chromium.Chromium.<rand>` のまま unlinkat で消えた（取り消しが target の決定より先だった）。つまり download dir に途中の file が入るのは、取り消しが target の決定の後に届いたときだけで、その file の名前は `<guid>.crdownload` になる。
+2. Chromium は取り消しで download item の状態を先に変えて `downloadProgress`（canceled）を出し、途中の file の削除は download の sequence に別に投げる。event の直後に dir を数えると、削除の前なら 2 になる。負荷の下で target の決定が取り消しより先になり、削除が event より遅れたときだけ落ちる（2026-11-11 の `agent-docs/progress/2026-11-11-review-checks-under-load.md`「証拠（attempt 2）」と同じ失敗。単独の再実行は pass）。
+
+決定的な再現はできなかった。試した手順と理由:
+- 試験側で取り消しを遅らせる案: 他 origin の download を `setTimeout(()=>click(),0)` で起こし、試験が CDP の event を読まずに download dir に `.crdownload` が現れるのを待つ一時的な改変（commit していない）を、strace で Chromium の unlink を 700 ms 遅らせて走らせた（exit 101、128.6 s）。60 s 待っても `.crdownload` は dir に現れず、他 origin の file は `$TMPDIR/.org.chromium.Chromium.<rand>` のまま消えた。取り消しは試験の event の読みとは別に Chromium へ届いており、試験側から「target の決定の後に取り消しが届く」順を作れなかった。
+- 残る手は Chromium の DevTools の pipe の read だけを遅らせることだが、strace の inject は fd で絞れず全 thread の read を遅らせる。製品の sink に試験専用の遅延 hook を足す案は、取り消しを遅らせる hook を D2-6 の経路に置くことになるので採らなかった。
+
+### 製品の不具合の有無（受け入れ条件 3）
+
+取り消しの後も他 origin の data が dir に残り続ける証拠は無い。strace の記録では取り消した download の file は消えている。新しい待ちは、他 origin の file が残り続けると `DOWNLOAD_EVENT_TIMEOUT`（60 s）で entry の名前と大きさを出して落ちるので、試験は緩めていない。`browser_cdp_sink.rs` の D2-6 の経路と ADR は変えていない。
+
+### 直した場所
+
+- `crates/task-worker/src/browser_post_login_tests.rs`: `Agent::download_by_script` が download の guid を返す。新しい helper `wait_download_dir_holds_only(dir, kept, canceled)` は、download dir の名前の集合が完了した download の guid（allowAndName は file を guid で名付ける）だけになるまで待つ。待ちは dir の inotify（IN_CREATE・IN_DELETE・IN_MOVED_FROM・IN_MOVED_TO）を poll で待つ event 待ちで、watch を張ってから見るので見落としが無い。inotify・poll・read は task-worker の既存の依存 nix が再公開する `nix::libc` で呼ぶ（同じ file の既存の試験も `nix::libc::send`・`recv` を使う）。上限は既存の `DOWNLOAD_EVENT_TIMEOUT` だけで、時間を推測した sleep は足していない。上限に達すると、期待した guid・取り消した guid・`download_dir_entries`（各 entry の `名前 (大きさ bytes)`）を出して落ちる。
+- 同じ file の試験と `crates/task-worker/src/browser_launcher_run_tests.rs` の `launcher_credential_post_login_pair_login_then_reads_only_the_lms` は、取り消しの event の直後の `read_dir().count()` をやめ、同じ helper を `&[lms]` と取り消した guid で呼ぶ。
+- `crates/task-worker/Cargo.toml` は変えていない。attempt 1 は dev-dependencies の nix に `inotify`・`poll` の feature を足し、この unit の範囲 check（変えてよい path は `crates/task-worker/src/browser_`・`agent-docs/progress/`・`agent-docs/adr/`）が `out of scope: crates/task-worker/Cargo.toml`（exit 1）で落ちた。attempt 2 は Cargo.toml を base に戻し、helper を `nix::libc` の直接の呼び出しに書き換えた。
+- 守る不変条件: 取り消した他 origin の download の file は dir に残らず、完了した file は LMS の 1 件だけ。旧い数え方は event と Chromium の file の削除の順に依存していたので、負荷の下で偽の失敗を出した。新しい待ちは削除を待つので順に依存しない。
+
+### 試験と検査（この unit の attempt 2 の HEAD で実行）
+
+- `cargo nextest run -p task-worker --lib -E 'test(daemon_post_login_pair_login_reads_lms) | test(launcher_credential_post_login_pair_login_then_reads_only_the_lms)'` → exit 0、2 passed（`nix::libc` に書き換えた後。直す前の HEAD でも exit 0、2 passed。競合は負荷の下でだけ出る）。
+- 範囲 check（計画の check と同じ command。`sh "$CELERIS_WU_SCOPE_PATHS"` の path から `crates/task-worker/src/browser_`・`agent-docs/progress/`・`agent-docs/adr/` を除く）→ exit 0。変えた path は `browser_post_login_tests.rs`・`browser_launcher_run_tests.rs`・この進捗の 3 つ。
+- `cargo fmt --all -- --check` → exit 0。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- 参考: `cargo clippy -p task-worker --tests -- -D warnings` → exit 101。指摘の 2 件は `crates/task-worker/src/adapter.rs:561`（type_complexity）と `crates/task-worker/src/cluster_login/tests.rs:1336`（manual_contains）で、この unit が変えていない file の既存の指摘。変えた 2 つの試験 file には指摘が無い。
+- `bash scripts/dev/test-affected.sh` は、この run の壁時計（3000 s）の中では走らせていない。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker（`--list`）。計画の unit reclose が統合の後の HEAD で走らせる。
+- task-dispatch・task-ops・task-core のコードは変えていない（`git diff --stat $CELERIS_WU_BASE..HEAD` は task-worker の試験の 2 file とこの進捗だけ）。

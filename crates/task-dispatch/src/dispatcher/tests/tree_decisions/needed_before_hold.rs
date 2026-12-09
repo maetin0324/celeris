@@ -552,7 +552,7 @@ async fn needed_before_hold_self_continue_unchanged() {
 // `ready`・`needs_continuation` に戻して走らせることを検出できない。
 
 /// `DecisionAdapter` の前に置き、`(key, n)` の組ごとに、その key の n 本目（1 始まり）の run を `open` が開くまで
-/// 始めない（試験が開いた時点で run が進む。時刻に頼らない）。
+/// 始めない（試験が開いた時点で run が進む。時刻に頼らない）。key は WU の key か、子 task の run なら題名の `Child ` の後。
 struct NthRunGate {
     inner: Arc<DecisionAdapter>,
     seen: StdMutex<BTreeMap<String, usize>>,
@@ -588,7 +588,11 @@ impl WorkerAdapter for NthRunGate {
         limits: RunLimits,
         sink: &dyn EventSink,
     ) -> Result<RunOutcome, AdapterError> {
-        if let Some(key) = req.context.work_unit.as_ref().map(|w| w.key.clone()) {
+        let key = match &req.context.work_unit {
+            Some(w) => Some(w.key.clone()),
+            None => req.task.title.strip_prefix("Child ").map(str::to_string),
+        };
+        if let Some(key) = key {
             let nth = {
                 let mut seen = self.seen.lock().unwrap();
                 let n = seen.entry(key.clone()).or_default();
@@ -1071,5 +1075,304 @@ async fn needed_before_hold_answer_releases() {
         unit_reasons(&events, "y")
     );
     assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    assert_replay_is_clean(&store);
+}
+
+// --- ADR-0079 付記（2026-12-09）5.・6.（unit hold-child）: kind task の unit t の子が走っている間に、別の決定が t を指す。既存の
+// 試験（`tree.rs` の `unit_mirrors_child_status`、`tree_branches.rs` の子の done の commit、01M9BPT8T211 の子の作成の止め）は、
+// 決定の無い節点の子の写しか、子がまだ無い unit しか作らない。子の done の写しが決定を見ずに t を `done` にして依存の unit を
+// 起こすことと、止めている間の replan が子の結び付きを外して答えの後に子を作り直すことを検出できない。
+
+/// 段 s1 の leaf x と kind task の unit t（並列）、t に依存する leaf z。`decisions` は計画の決定、`extra` は足す unit。
+fn child_plan(decisions: Vec<serde_json::Value>, extra: Vec<serde_json::Value>) -> String {
+    let mut units = vec![
+        leaf("x", "s1", &[]),
+        task_unit("t", "s1", &[], "true"),
+        leaf("z", "s1", &["t"]),
+    ];
+    units.extend(extra);
+    with_decisions(v3_plan(vec![stage("s1", false)], units), decisions)
+}
+
+/// [`child_plan`] の木を `x_declares`（x の worker の `decisions`）付きで走らせ、t の子が `running` になるまで回す。t の子の
+/// 最初の run は試験が `open("t", 1)` で開くまで始まらない。`x_declares` があれば x の最初の run も `open("x", 1)` まで
+/// 始まらない（子ができる前に x の決定が t を止めないようにする）。
+async fn child_running(
+    x_declares: Option<serde_json::Value>,
+) -> (
+    [tempfile::TempDir; 2],
+    Arc<DecisionAdapter>,
+    Arc<NthRunGate>,
+    Arc<SqliteStore>,
+    TaskId,
+    Dispatcher,
+) {
+    let (repo, ws) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut inner = DecisionAdapter::new(vec![child_plan(vec![], vec![])]);
+    let mut gates = vec![("t", 1)];
+    if let Some(decisions) = x_declares {
+        inner = inner.declaring("x", decisions);
+        gates.push(("x", 1));
+    }
+    let inner = Arc::new(inner);
+    let gated = Arc::new(NthRunGate::new(inner.clone(), &gates));
+    let (store, root_id, mut d) = parallel_tree(repo.path(), ws.path(), gated.clone());
+    tick_until(&mut d, &store, "t's child running", |s| {
+        child_named(s, root_id, "t").is_some_and(|c| c.status == Status::Running)
+    })
+    .await;
+    ([repo, ws], inner, gated, store, root_id, d)
+}
+
+/// x の決定 w（`needed_before: ["t"]`）を t の子が `running` の間に出させ、子の run を開いて落ち着くまで回す。
+async fn decision_while_child_runs() -> (
+    [tempfile::TempDir; 2],
+    Arc<DecisionAdapter>,
+    Arc<SqliteStore>,
+    TaskId,
+    Dispatcher,
+) {
+    let (dirs, adapter, gated, store, root_id, mut d) =
+        child_running(Some(serde_json::json!([decision_spec("w", &["t"])]))).await;
+    gated.open("x", 1);
+    tick_until(&mut d, &store, "x's decision w", |s| {
+        has_decision(s, root_id, "w")
+    })
+    .await;
+    assert_eq!(
+        unit_status(&store, root_id, "t"),
+        Some(task_core::WorkUnitStatus::Running)
+    );
+    let child = child_named(&store, root_id, "t").unwrap();
+    assert_eq!(
+        child.status,
+        Status::Running,
+        "the child runs when x raises w"
+    );
+    gated.open("t", 1);
+    run_until_quiet(&mut d, &store, 1500).await;
+    (dirs, adapter, store, root_id, d)
+}
+
+/// t の子は done で終わり（止められない）、t は `blocked(decision)` で子の結び付きを保ち、`done`・`WorkUnitCommitted`・
+/// `head_commit` が無く、依存の z は `pending` のまま走らない。t の子（作り直されていない 1 つ）を返す。
+fn assert_child_held(adapter: &DecisionAdapter, store: &Arc<SqliteStore>, root_id: TaskId) -> Task {
+    let children: Vec<Task> = store
+        .children(root_id)
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.title == "Child t")
+        .collect();
+    assert_eq!(children.len(), 1, "t's child is not created again");
+    let child = children[0].clone();
+    assert_eq!(child.status, Status::Done, "the child is not stopped");
+    let units = store.work_units_for(root_id).unwrap();
+    let t = unit(&units, "t");
+    assert!(blocked_by_decision(&units, "t"), "{t:?}");
+    assert_eq!(t.child_task_id, Some(child.id.to_string()), "{t:?}");
+    assert_eq!(t.head_commit, None, "{t:?}");
+    assert!(committed(store, root_id, "t").is_empty());
+    let woke = woke_after(store, root_id, "t", 0);
+    assert!(!woke.iter().any(|w| w.starts_with("Done")), "{woke:?}");
+    assert_eq!(unit(&units, "z").status, task_core::WorkUnitStatus::Pending);
+    assert!(adapter.work_unit_contexts("z").is_empty(), "z never runs");
+    assert_ne!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    child
+}
+
+/// unit `key` の `WorkUnitCommitted`（branch・commit・基点）。
+fn committed(
+    store: &Arc<SqliteStore>,
+    root_id: TaskId,
+    key: &str,
+) -> Vec<(String, String, Option<String>)> {
+    store
+        .events_for(root_id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            Event::WorkUnitCommitted {
+                key: k,
+                branch,
+                commit,
+                base,
+                ..
+            } if k == key => Some((branch, commit, base)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 子 `child` の done が t に写った: t は `done` で、`WorkUnitCommitted` が 1 つ（branch `celeris/<child>`、commit はその HEAD、
+/// 基点は子の基点）、t の `head_commit`・`base_commit` が同じ値。依存の z は dispatch されて done、root も done。
+fn assert_child_done_mirrored(
+    repo: &std::path::Path,
+    adapter: &DecisionAdapter,
+    store: &Arc<SqliteStore>,
+    root_id: TaskId,
+    child: &Task,
+) {
+    let branch = format!("celeris/{}", child.id);
+    let head = crate::integration::rev_parse(repo, &format!("refs/heads/{branch}"))
+        .unwrap_or_else(|| panic!("no branch {branch}"));
+    let base = task_core::tree::child_base_commit(child).map(str::to_string);
+    assert!(base.is_some(), "{:?}", child.tree);
+    assert_eq!(
+        committed(store, root_id, "t"),
+        vec![(branch, head.clone(), base.clone())]
+    );
+    let units = store.work_units_for(root_id).unwrap();
+    let t = unit(&units, "t");
+    assert_eq!(t.status, task_core::WorkUnitStatus::Done, "{t:?}");
+    assert_eq!(t.child_task_id, Some(child.id.to_string()));
+    assert_eq!(t.head_commit, Some(head));
+    assert_eq!(t.base_commit, base);
+    assert_eq!(
+        store
+            .children(root_id)
+            .unwrap()
+            .iter()
+            .filter(|c| c.title == "Child t")
+            .count(),
+        1,
+        "t's child is not created again"
+    );
+    assert_eq!(unit(&units, "z").status, task_core::WorkUnitStatus::Done);
+    assert_eq!(adapter.work_unit_contexts("z").len(), 1);
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+}
+
+/// 付記 5.・6.: x の決定 w が、子が `running` の kind task の unit t を指す。子は止まらずに done で終わり、t は `done` に
+/// ならずに `blocked(decision)` で子の結び付きを保ち、t に依存する z は `ready` にならない。w に答えると t は `running` に
+/// 戻り（解放の遷移の行き先が `running`）、次の照合が同じ子の done を `WorkUnitCommitted` 付きで写し、z が dispatch される。
+#[tokio::test]
+async fn needed_before_hold_child_unit() {
+    use task_core::WorkUnitStatus::{Blocked, Done, Running};
+    let (dirs, adapter, store, root_id, mut d) = decision_while_child_runs().await;
+    let child = assert_child_held(&adapter, &store, root_id);
+
+    let w = decision(&store, root_id, "w");
+    let before = last_seq(&store, root_id);
+    let outcome = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(outcome.resumed, vec!["t".to_string()]);
+    let moves = transitions_after(&store, root_id, "t", before);
+    assert_eq!(moves.len(), 1, "{moves:?}");
+    assert_eq!(
+        (moves[0].1, moves[0].2, moves[0].3.as_str()),
+        (Blocked, Running, "decision_answered")
+    );
+    run_until_quiet(&mut d, &store, 1500).await;
+    let moves = transitions_after(&store, root_id, "t", before);
+    assert_eq!(
+        (moves[1].1, moves[1].2, moves[1].3.as_str()),
+        (Running, Done, "child_done"),
+        "{moves:?}"
+    );
+    assert_child_done_mirrored(dirs[0].path(), &adapter, &store, root_id, &child);
+    assert_replay_is_clean(&store);
+}
+
+/// t の行の子の結び付き（`child_task_id`・`head_commit`・`base_commit`）。
+fn child_link(
+    store: &Arc<SqliteStore>,
+    root_id: TaskId,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let units = store.work_units_for(root_id).unwrap();
+    let t = unit(&units, "t");
+    (
+        t.child_task_id.clone(),
+        t.head_commit.clone(),
+        t.base_commit.clone(),
+    )
+}
+
+/// 付記 6.（選択肢 I）: t を子の done の時点で止めた後、人が w を残したまま replan（leaf q を足す。origin human）する。replan は
+/// t を `running` で持ち越して子の結び付きを保ち（新しい子を作らない）、次の照合で t は再び `blocked(decision)` になる。w に
+/// 答えると同じ子の done が `WorkUnitCommitted` 付きで写る。
+#[tokio::test]
+async fn needed_before_hold_replan_while_child_held() {
+    use task_core::WorkUnitStatus::{Blocked, Running};
+    let (dirs, adapter, store, root_id, mut d) = decision_while_child_runs().await;
+    let child = assert_child_held(&adapter, &store, root_id);
+    let link = child_link(&store, root_id);
+
+    let before = last_seq(&store, root_id);
+    human_replan(
+        &store,
+        root_id,
+        child_plan(vec![], vec![leaf("q", "s1", &[])]),
+    );
+    assert_eq!(
+        child_link(&store, root_id),
+        link,
+        "the replan keeps the child"
+    );
+    assert_replay_is_clean(&store);
+    run_until_quiet(&mut d, &store, 1500).await;
+    let moves = transitions_after(&store, root_id, "t", before);
+    let shape: Vec<_> = moves
+        .iter()
+        .map(|(_, from, to, reason)| (*from, *to, reason.as_str()))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            (Blocked, Running, "replan v2"),
+            (Running, Blocked, "decision")
+        ],
+        "{moves:?}"
+    );
+    assert_eq!(assert_child_held(&adapter, &store, root_id).id, child.id);
+    assert_eq!(child_link(&store, root_id), link);
+    assert_eq!(
+        unit_status(&store, root_id, "q"),
+        Some(task_core::WorkUnitStatus::Done)
+    );
+
+    let w = decision(&store, root_id, "w");
+    let outcome = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(outcome.resumed, vec!["t".to_string()]);
+    run_until_quiet(&mut d, &store, 1500).await;
+    assert_child_done_mirrored(dirs[0].path(), &adapter, &store, root_id, &child);
+    assert_replay_is_clean(&store);
+}
+
+/// 付記 6.: t の子が `running` の間に人の replan が計画の決定 w（`needed_before: ["t"]`、origin human）を足し、子の done の時点で
+/// t は止まる。次の人の replan が w を計画から消す（取り下げ）。replan は t を `running` で持ち越し、次の照合が同じ子の done を
+/// `WorkUnitCommitted` 付きで写す（子は作り直さない）。
+#[tokio::test]
+async fn needed_before_hold_replan_drops_child_hold() {
+    let (dirs, adapter, gated, store, root_id, mut d) = child_running(None).await;
+    tick_until(&mut d, &store, "x done", |s| {
+        unit_status(s, root_id, "x") == Some(task_core::WorkUnitStatus::Done)
+    })
+    .await;
+    human_replan(
+        &store,
+        root_id,
+        child_plan(vec![decision_spec("w", &["t"])], vec![]),
+    );
+    assert_eq!(
+        decision(&store, root_id, "w").request.raised_by.origin,
+        task_core::DecisionOrigin::Human
+    );
+    gated.open("t", 1);
+    run_until_quiet(&mut d, &store, 1500).await;
+    let child = assert_child_held(&adapter, &store, root_id);
+    let link = child_link(&store, root_id);
+
+    human_replan(&store, root_id, child_plan(vec![], vec![]));
+    assert_eq!(
+        decision(&store, root_id, "w").status,
+        task_core::DecisionStatus::Withdrawn
+    );
+    assert_eq!(
+        child_link(&store, root_id),
+        link,
+        "the replan keeps the child"
+    );
+    assert_replay_is_clean(&store);
+    run_until_quiet(&mut d, &store, 1500).await;
+    assert_child_done_mirrored(dirs[0].path(), &adapter, &store, root_id, &child);
     assert_replay_is_clean(&store);
 }

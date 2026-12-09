@@ -569,5 +569,31 @@ pub(crate) fn hold_for_other_decisions(s: &mut WorkUnitSettlement, wu: &WorkUnit
     continuation
 }
 
+/// WU の run の終わりの遷移の event（`from` → 行の状態、`reason`。`from` が無ければ行の状態）。`continuation_held`
+/// （[`hold_for_other_decisions`] が `true` を返した）なら、止めの遷移（`needs_continuation` → `blocked(decision)`）を同じ
+/// 書き込みに積み、止めた行を返す（ADR-0079 付記 2026-12-09 2.。解放は止めの遷移の `from` の `needs_continuation` に戻る）。
+pub(crate) fn work_unit_transition(
+    row: WorkUnitRow,
+    from: Option<WorkUnitStatus>,
+    reason: &str,
+    run_id: &str,
+    continuation_held: bool,
+) -> (WorkUnitRow, Vec<Event>) {
+    let mut events = vec![Event::WorkUnitTransitioned {
+        work_unit_id: row.id.clone(),
+        key: row.key.clone(),
+        from: from.unwrap_or(row.status),
+        to: row.status,
+        reason: reason.to_string(),
+        run_id: Some(run_id.to_string()),
+    }];
+    if !continuation_held {
+        return (row, events);
+    }
+    let (held, event) = task_ops::decision::hold::hold_row_by_run(&row, &row.updated_at, run_id);
+    events.push(event);
+    (held, events)
+}
+
 #[cfg(test)]
 mod tests;

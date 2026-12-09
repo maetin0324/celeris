@@ -45,3 +45,5 @@ celeris-credentiald = { path = "../celeris-credentiald", features = ["same-uid-h
 task-worker = { path = ".", features = ["attack-test-hooks", "same-uid-harness", "live-cross-test-support"] }
 task-api = { path = "../task-api" }
 tokio = { version = "1", features = ["test-util"] }
+# The download-dir wait in the browser tests waits on inotify events (ADR-0125).
+nix = { version = "0.30", features = ["inotify", "poll"] }

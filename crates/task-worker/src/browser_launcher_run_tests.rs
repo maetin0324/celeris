@@ -3576,12 +3576,14 @@ mod launcher_login {
             Some("observation_origin_denied")
         );
         tab2.goto(&format!("{}/ct/home", o.lms), &format!("{}/ct/home", o.lms));
-        tab2.download_by_script("dl-other", "canceled")
+        let other = tab2
+            .download_by_script("dl-other", "canceled")
             .expect("other-origin download cancelled");
-        assert_eq!(
-            std::fs::read_dir(downloads.path()).expect("dir").count(),
-            1,
-            "only the LMS handout"
+        // Only the LMS handout, once Chromium has deleted the cancelled download's file.
+        crate::browser::post_login_tests::wait_download_dir_holds_only(
+            downloads.path(),
+            &[lms.as_str()],
+            &other,
         );
         let denied = |r: Result<serde_json::Value, crate::browser_cdp_sink::InjectionError>| {
             r.err().map(|e| e.code())

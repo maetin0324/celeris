@@ -3,7 +3,8 @@
 //!
 //! - 回答は 1 トランザクション（`SqliteStore::decision_resolve_apply`）: 決定が今も `open` であることを確かめ、
 //!   `DecisionAnswered`（表の行は store が同じトランザクションで書く）と、待っていた unit の再評価
-//!   （`blocked(decision)` → `pending` / `ready`、取り下げなら `cancelled`）と、効き目の event（replan の依頼 =
+//!   （`blocked(decision)` → 最後の止めの遷移の `from` で決める戻り先〈`pending` / `ready` / `needs_continuation`、kind task
+//!   の unit は `running`〉。取り下げなら `cancelled`。ADR-0079 付記 2026-12-09 5.・7.）と、効き目の event（replan の依頼 =
 //!   `ExecutionHintSet{replan: true}`、atomic の run への注入 = `Answered`）を積む。
 //! - 効き目は決定の種類と選択肢だけから決まる（`task_core::decision::answer_effect`。表は ADR-0079 付記 R3a）。
 //!   run 時の木の上限の余裕（`raise-once`）・`plan_invalid` の atomic / replan は daemon が回答済みの行を読んで
@@ -100,7 +101,8 @@ pub struct DecisionWithdrawBody {
 pub struct DecisionOutcome {
     pub decision: DecisionView,
     pub effect: DecisionEffect,
-    /// `blocked(decision)` から戻した unit（`pending` / `ready`）の key。
+    /// `blocked(decision)` から戻した unit の key（戻り先は最後の止めの遷移の `from`: `pending` / `ready` /
+    /// `needs_continuation`、kind task の unit は `running`。ADR-0079 付記 2026-12-09 5.）。
     pub resumed: Vec<String>,
     /// 取り下げた（`cancelled` にした）unit の key。
     pub cancelled: Vec<String>,

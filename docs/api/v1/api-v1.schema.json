@@ -9005,7 +9005,7 @@
           "type": "boolean"
         },
         "resumed": {
-          "description": "`blocked(decision)` から戻した unit（`pending` / `ready`）の key。",
+          "description": "`blocked(decision)` から戻した unit の key（戻り先は最後の止めの遷移の `from`: `pending` / `ready` /\n`needs_continuation`、kind task の unit は `running`。ADR-0079 付記 2026-12-09 5.）。",
           "items": {
             "type": "string"
           },

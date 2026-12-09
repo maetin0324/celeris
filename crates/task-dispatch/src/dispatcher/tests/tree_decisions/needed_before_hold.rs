@@ -77,6 +77,475 @@ fn last_seq(store: &Arc<SqliteStore>, root_id: TaskId) -> u64 {
         .unwrap_or(0)
 }
 
+// --- ADR-0079 付記（2026-12-09）2.・3.・5.・7.（unit hold-running）: 決定を出した時点で `running`・`needs_continuation` の
+// unit。既存の試験は、決定を出した時点で指された unit がまだ走っていない（`pending`・`ready`）形しか作らないので、
+// 走っている unit・continuation を待つ unit が答えを待たずに続くことを検出できない。
+
+/// `DecisionAdapter` の前に置き、`held` の key の最初の run を `gate` が開くまで始めない（x の決定を記録する時点で
+/// その unit を `running` に保つ。時刻に頼らず、試験が `gate` を開いた時点で run が進む）。
+struct GatedAdapter {
+    inner: Arc<DecisionAdapter>,
+    held: StdMutex<std::collections::BTreeSet<String>>,
+    gate: tokio::sync::Notify,
+}
+
+impl GatedAdapter {
+    fn new(inner: Arc<DecisionAdapter>, key: &str) -> Self {
+        GatedAdapter {
+            inner,
+            held: StdMutex::new([key.to_string()].into_iter().collect()),
+            gate: tokio::sync::Notify::new(),
+        }
+    }
+}
+
+#[async_trait]
+impl WorkerAdapter for GatedAdapter {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+    async fn run(
+        &self,
+        req: RunRequest,
+        run_id: &str,
+        limits: RunLimits,
+        sink: &dyn EventSink,
+    ) -> Result<RunOutcome, AdapterError> {
+        let gated = req
+            .context
+            .work_unit
+            .as_ref()
+            .is_some_and(|w| self.held.lock().unwrap().remove(&w.key));
+        if gated {
+            self.gate.notified().await;
+        }
+        self.inner.run(req, run_id, limits, sink).await
+    }
+}
+
+/// `done` が真になるまで tick する（run の完了を待つ間だけ 20ms 譲る。判定は状態だけ）。
+async fn tick_until(
+    d: &mut Dispatcher,
+    store: &Arc<SqliteStore>,
+    what: &str,
+    done: impl Fn(&Arc<SqliteStore>) -> bool,
+) {
+    for _ in 0..1500 {
+        d.tick().unwrap();
+        if done(store) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("never reached: {what}");
+}
+
+/// x と y を並列に走らせる木（並列の WU は git の worktree と provider の枠 3 が要る）。`repo` を git の repo にし、
+/// root の作業場所にする。
+fn parallel_tree(
+    repo: &std::path::Path,
+    ws: &std::path::Path,
+    adapter: Arc<dyn WorkerAdapter>,
+) -> (Arc<SqliteStore>, TaskId, Dispatcher) {
+    init_test_repo(repo);
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let mut root = root_task(repo);
+    root.workspace = WorkspaceSpec::Local {
+        path: repo.to_path_buf(),
+        mode: None,
+    };
+    let root_id = root.id;
+    store.create_task(&root, vec![]).unwrap();
+    let mut d = tree_dispatcher(&store, adapter);
+    d.config.workspace_roots =
+        task_core::local_machine::WorkspaceRoots::new(ws.to_path_buf(), None);
+    d.config.execution.max_parallel_work_units = 3;
+    d.set_account_limit("implicit", "p1", Some(3)).unwrap();
+    (store, root_id, d)
+}
+
+fn has_decision(store: &Arc<SqliteStore>, root_id: TaskId, key: &str) -> bool {
+    store
+        .decisions_list(Some(root_id))
+        .unwrap()
+        .iter()
+        .any(|r| r.key == key)
+}
+
+fn unit_status(
+    store: &Arc<SqliteStore>,
+    root_id: TaskId,
+    key: &str,
+) -> Option<task_core::WorkUnitStatus> {
+    store
+        .work_units_for(root_id)
+        .unwrap()
+        .into_iter()
+        .find(|u| u.key == key)
+        .map(|u| u.status)
+}
+
+/// unit `key` の遷移のうち `to` が `done`・`ready`・`needs_continuation` のもの（`seq` が `after` より後）。
+fn woke_after(store: &Arc<SqliteStore>, root_id: TaskId, key: &str, after: u64) -> Vec<String> {
+    store
+        .events_for(root_id)
+        .unwrap()
+        .into_iter()
+        .filter(|(seq, _)| *seq > after)
+        .filter_map(|(_, e)| match e {
+            Event::WorkUnitTransitioned {
+                key: k, to, reason, ..
+            } if k == key
+                && matches!(
+                    to,
+                    task_core::WorkUnitStatus::Done
+                        | task_core::WorkUnitStatus::Ready
+                        | task_core::WorkUnitStatus::NeedsContinuation
+                ) =>
+            {
+                Some(format!("{to:?}:{reason}"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// 段 s1 の leaf x・y（並列）と、`extra` の leaf。x の worker が決定 w（`needed_before: ["y"]`）を出す時点で y は
+/// `running`（y の最初の run は x の決定を記録するまで始まらない）。`y_ask` があれば y の run は質問で終わり、
+/// 無ければ done で終わる。
+async fn decision_while_y_runs(
+    extra: Vec<serde_json::Value>,
+    y_ask: Option<&str>,
+) -> (
+    [tempfile::TempDir; 2],
+    Arc<DecisionAdapter>,
+    Arc<SqliteStore>,
+    TaskId,
+    Dispatcher,
+) {
+    let (repo, ws) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut leaves = vec![leaf("x", "s1", &[]), leaf("y", "s1", &[])];
+    leaves.extend(extra);
+    let v1 = v3_plan(vec![stage("s1", false)], leaves);
+    let mut inner = DecisionAdapter::new(vec![v1])
+        .declaring("x", serde_json::json!([decision_spec("w", &["y"])]));
+    if let Some(q) = y_ask {
+        inner = inner.asking("y", q);
+    }
+    let inner = Arc::new(inner);
+    let gated = Arc::new(GatedAdapter::new(inner.clone(), "y"));
+    let (store, root_id, mut d) = parallel_tree(repo.path(), ws.path(), gated.clone());
+    tick_until(&mut d, &store, "y running", |s| {
+        unit_status(s, root_id, "y") == Some(task_core::WorkUnitStatus::Running)
+    })
+    .await;
+    tick_until(&mut d, &store, "x's decision w", |s| {
+        has_decision(s, root_id, "w")
+    })
+    .await;
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Running),
+        "y runs when x raises w: {:?}",
+        store.work_units_for(root_id).unwrap()
+    );
+    assert!(inner.work_unit_contexts("y").is_empty());
+    gated.gate.notify_one();
+    run_until_quiet(&mut d, &store, 1500).await;
+    ([repo, ws], inner, store, root_id, d)
+}
+
+/// 付記 2.: x の決定 w が `running` の y を指す。y の run が done で終わっても y は `done` にならず `blocked(decision)`
+/// で止まり、次の run も起きない（run は 1 本だけ）。w に答えると y が dispatch され、run の前置きに答えが入る。
+#[tokio::test]
+async fn needed_before_hold_running_unit() {
+    let (_dir, adapter, store, root_id, mut d) = decision_while_y_runs(vec![], None).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "x").status, task_core::WorkUnitStatus::Done);
+    assert!(blocked_by_decision(&units, "y"), "{:?}", unit(&units, "y"));
+    assert_eq!(
+        adapter.work_unit_contexts("y").len(),
+        1,
+        "no second run of y"
+    );
+    assert!(
+        unit(&units, "y").lease_run_id.is_none(),
+        "{:?}",
+        unit(&units, "y")
+    );
+    let events = store.events_for(root_id).unwrap();
+    assert_eq!(
+        unit_reasons(&events, "y").last().map(String::as_str),
+        Some("decision"),
+        "{:?}",
+        unit_reasons(&events, "y")
+    );
+    let woke = woke_after(&store, root_id, "y", 0);
+    assert!(!woke.iter().any(|t| t.starts_with("Done")), "{woke:?}");
+    assert_ne!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    assert_eq!(
+        decision(&store, root_id, "w").status,
+        task_core::DecisionStatus::Open
+    );
+
+    let w = decision(&store, root_id, "w");
+    let outcome = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(outcome.resumed, vec!["y".to_string()]);
+    run_until_quiet(&mut d, &store, 1500).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "y").status, task_core::WorkUnitStatus::Done);
+    let contexts = adapter.work_unit_contexts("y");
+    assert_eq!(
+        contexts.len(),
+        2,
+        "the first run and the run after the answer"
+    );
+    assert_eq!(
+        contexts[1].human_decisions,
+        vec!["- w question w: manual entry（推奨と異なる）".to_string()]
+    );
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    assert_replay_is_clean(&store);
+}
+
+/// 付記 3.・5.: x の決定 w が `needs_continuation` の y を指す。y は決定を出した時点で `blocked(decision)` になり、
+/// continuation の run は起きない。w に答えると y は `needs_continuation` に戻り、continuation の run（checkpoint の
+/// 続き）の前置きに答えが入る。x の最初の run は yield で終わって w を出す（検査を走らせないので、drain の間に x の
+/// 完了を記録できる）。drain（`set_accepting_new_work(false)`）の間は新しい run を起こさないので、y の continuation は
+/// x の決定を記録するまで起きない。
+#[tokio::test]
+async fn needed_before_hold_needs_continuation() {
+    let (repo, ws) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let v1 = v3_plan(
+        vec![stage("s1", false)],
+        vec![leaf("x", "s1", &[]), leaf("y", "s1", &[])],
+    );
+    let inner = Arc::new(
+        DecisionAdapter::new(vec![v1])
+            .scripting(
+                "x",
+                vec![ScriptedRun {
+                    yielded: Some(yielded_checkpoint(1)),
+                    decisions: Some(serde_json::json!([decision_spec("w", &["y"])])),
+                }],
+            )
+            .scripting(
+                "y",
+                vec![ScriptedRun {
+                    yielded: Some(yielded_checkpoint(1)),
+                    decisions: None,
+                }],
+            ),
+    );
+    let gated = Arc::new(GatedAdapter::new(inner.clone(), "x"));
+    let (store, root_id, mut d) = parallel_tree(repo.path(), ws.path(), gated.clone());
+    tick_until(&mut d, &store, "x and y running", |s| {
+        unit_status(s, root_id, "x") == Some(task_core::WorkUnitStatus::Running)
+            && unit_status(s, root_id, "y") == Some(task_core::WorkUnitStatus::Running)
+    })
+    .await;
+    d.set_accepting_new_work(false);
+    tick_until(&mut d, &store, "y needs continuation", |s| {
+        unit_status(s, root_id, "y") == Some(task_core::WorkUnitStatus::NeedsContinuation)
+    })
+    .await;
+    gated.gate.notify_one();
+    tick_until(&mut d, &store, "x's decision w", |s| {
+        has_decision(s, root_id, "w")
+    })
+    .await;
+    d.set_accepting_new_work(true);
+    run_until_quiet(&mut d, &store, 1500).await;
+
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(blocked_by_decision(&units, "y"), "{:?}", unit(&units, "y"));
+    assert_eq!(unit(&units, "x").status, task_core::WorkUnitStatus::Done);
+    assert_eq!(adapter_runs(&inner, "y"), 1, "no continuation run of y");
+    let events = store.events_for(root_id).unwrap();
+    let held_from = events.iter().rev().find_map(|(_, e)| match e {
+        Event::WorkUnitTransitioned {
+            key, from, reason, ..
+        } if key == "y" && reason == "decision" => Some(*from),
+        _ => None,
+    });
+    assert_eq!(
+        held_from,
+        Some(task_core::WorkUnitStatus::NeedsContinuation)
+    );
+
+    let w = decision(&store, root_id, "w");
+    let outcome = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(outcome.resumed, vec!["y".to_string()]);
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::NeedsContinuation)
+    );
+    run_until_quiet(&mut d, &store, 1500).await;
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Done)
+    );
+    let runs: Vec<task_worker::RunContext> = inner
+        .contexts()
+        .into_iter()
+        .filter(|c| c.work_unit.as_ref().is_some_and(|w| w.key == "y"))
+        .collect();
+    assert_eq!(
+        runs.len(),
+        2,
+        "the first run and the continuation after the answer"
+    );
+    assert!(
+        runs[1].continuation.is_some(),
+        "the run after the answer continues"
+    );
+    assert_eq!(
+        runs[1]
+            .work_unit
+            .as_ref()
+            .map(|w| w.human_decisions.clone()),
+        Some(vec![
+            "- w question w: manual entry（推奨と異なる）".to_string()
+        ])
+    );
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    drop((repo, ws));
+    assert_replay_is_clean(&store);
+}
+
+fn adapter_runs(adapter: &DecisionAdapter, key: &str) -> usize {
+    adapter.work_unit_contexts(key).len()
+}
+
+/// 回帰（付記 1.）: x の決定 w が `running` の y を指し、y の run は質問で終わる。y は `blocked(question)` のまま
+/// 質問が残り（決定の文に畳まない: 畳むのは self の止めだけ）、決定に答える前に `done`・`ready`・
+/// `needs_continuation` にならない。直す前も通る。
+#[tokio::test]
+async fn needed_before_hold_running_question() {
+    let question = "Which dataset should y use?";
+    let (_dir, adapter, store, root_id, _d) = decision_while_y_runs(vec![], Some(question)).await;
+    let units = store.work_units_for(root_id).unwrap();
+    let y = unit(&units, "y");
+    assert_eq!(y.status, task_core::WorkUnitStatus::Blocked, "{y:?}");
+    assert_eq!(
+        y.blocked_reason,
+        Some(task_core::WorkUnitBlockedReason::Question),
+        "{y:?}"
+    );
+    assert_eq!(adapter_runs(&adapter, "y"), 1);
+    let events = store.events_for(root_id).unwrap();
+    let outcome = finished_outcome(&events, y.last_run_id.as_deref().expect("y ran"));
+    assert!(
+        outcome.starts_with("question: ") && outcome.contains(question),
+        "the question stays a question: {outcome}"
+    );
+    assert!(!outcome.contains("止めた質問"), "{outcome}");
+    let started = events
+        .iter()
+        .find_map(|(seq, e)| match e {
+            Event::WorkUnitTransitioned { key, to, .. }
+                if key == "y" && *to == task_core::WorkUnitStatus::Running =>
+            {
+                Some(*seq)
+            }
+            _ => None,
+        })
+        .expect("y ran");
+    assert!(
+        woke_after(&store, root_id, "y", started).is_empty(),
+        "{:?}",
+        woke_after(&store, root_id, "y", started)
+    );
+    assert_eq!(
+        decision(&store, root_id, "w").status,
+        task_core::DecisionStatus::Open
+    );
+    assert_replay_is_clean(&store);
+}
+
+/// 付記 7.: run の終わりに止めた y の決定 w を取り下げると、y とそれに依存する `pending` の z が `cancelled` になる。
+#[tokio::test]
+async fn needed_before_hold_withdraw_after_run() {
+    let (_dir, adapter, store, root_id, mut d) =
+        decision_while_y_runs(vec![leaf("z", "s1", &["y"])], None).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(blocked_by_decision(&units, "y"), "{:?}", unit(&units, "y"));
+    assert_eq!(unit(&units, "z").status, task_core::WorkUnitStatus::Pending);
+    let w = decision(&store, root_id, "w");
+    let outcome = task_ops::decision::withdraw(
+        store.as_ref(),
+        &w.id,
+        Some("not needed any more"),
+        "human",
+        OffsetDateTime::now_utc(),
+    )
+    .unwrap();
+    assert_eq!(outcome.cancelled, vec!["y".to_string(), "z".to_string()]);
+    run_until_quiet(&mut d, &store, 1500).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(
+        unit(&units, "y").status,
+        task_core::WorkUnitStatus::Cancelled
+    );
+    assert_eq!(
+        unit(&units, "z").status,
+        task_core::WorkUnitStatus::Cancelled
+    );
+    assert_eq!(adapter_runs(&adapter, "y"), 1);
+    assert_eq!(adapter_runs(&adapter, "z"), 0);
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    assert_replay_is_clean(&store);
+}
+
+/// 回帰（付記 5.）: y の run が yield で終わり、`needed_before: ["self"]` の決定 w を出す（self の止め。止めの遷移の
+/// `from` は `running`）。w に答えると y は従来どおり `ready` に戻り（`needs_continuation` ではない）、最初から走る。
+/// 直す前も通る。
+#[tokio::test]
+async fn needed_before_hold_self_continue_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let root = root_task(dir.path());
+    let root_id = root.id;
+    store.create_task(&root, vec![]).unwrap();
+    let v1 = v3_plan(vec![stage("s1", false)], vec![leaf("y", "s1", &[])]);
+    let adapter = Arc::new(DecisionAdapter::new(vec![v1]).scripting(
+        "y",
+        vec![ScriptedRun {
+            yielded: Some(yielded_checkpoint(1)),
+            decisions: Some(serde_json::json!([decision_spec("w", &["self"])])),
+        }],
+    ));
+    let mut d = tree_dispatcher(&store, adapter.clone());
+    run_until_quiet(&mut d, &store, 1500).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(blocked_by_decision(&units, "y"), "{:?}", unit(&units, "y"));
+    assert_eq!(adapter_runs(&adapter, "y"), 1);
+    let w = decision(&store, root_id, "w");
+    let outcome = answer(&store, &w.id, Some("manual"), None);
+    assert_eq!(outcome.resumed, vec!["y".to_string()]);
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Ready)
+    );
+    run_until_quiet(&mut d, &store, 1500).await;
+    assert_eq!(
+        unit_status(&store, root_id, "y"),
+        Some(task_core::WorkUnitStatus::Done)
+    );
+    let last = adapter
+        .contexts()
+        .into_iter()
+        .rfind(|c| c.work_unit.as_ref().is_some_and(|w| w.key == "y"))
+        .expect("y ran after the answer");
+    assert!(
+        last.continuation.is_none(),
+        "the run after the answer starts over"
+    );
+    assert_eq!(last.work_unit.map(|w| w.human_decisions.len()), Some(1));
+    assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);
+    assert_replay_is_clean(&store);
+}
+
 /// (a) 段 s1（`review: human`）の leaf x の worker が決定 w（`needed_before: ["y"]`、y は段 s2 の leaf）を出す。途中確認
 /// の待ちの間に人が replan（leaf z を足す。w は計画に載せない）し、continue と答える。y は止まったまま走らず、関係の
 /// 無い z は走って done になる。

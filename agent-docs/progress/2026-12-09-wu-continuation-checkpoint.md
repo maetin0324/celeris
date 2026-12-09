@@ -170,11 +170,99 @@ brief・adr を書いた（code は変えていない）。実装は unit store�
   `SELECT count(*) FROM work_units WHERE last_checkpoint_run_id IS NOT NULL;` が 0 であることを確かめる。API の欄は残り、
   値は導出値になる。
 
+### store
+
+unit store（task-core・task-ops）。導出を store に 1 つ置き、SELECT と `recover_work_unit` をそれに揃え、列を消した。
+task-dispatch は変えていない（unit dispatch が続ける）。
+
+直した箇所:
+
+- `crates/task-core/src/store/execution/checkpoint_window.rs`（新規）: ADR D2 の窓を決める純粋な関数
+  `checkpoint_window_start`（上限 `k = runs`、`last_run_id` の行が無ければ `runs - 1`。新しい行から `seq` が k 以下で
+  1 つ新しい行の `seq` より小さい間）と、導出値 `last_checkpoint_run_id`（窓の中で checkpoint を持つ最も新しい行）。
+  読む部分 `SqliteStore::fill_last_checkpoint_run_id_tx`（unit の行を読んだ接続・transaction で `runs` の
+  `run_id, seq, checkpoint_json IS NOT NULL` を `started_at, seq` の順に読み、`WorkUnitRow.last_checkpoint_run_id` に入れる）が
+  唯一の入口。窓の行の一覧は公開の `SqliteStore::work_unit_checkpoint_window(&WorkUnitRow) -> Vec<RunRow>`（同じ
+  `checkpoint_window_start` を使う。unit dispatch の前置きの `prior_runs`・`previous_end` 用）。
+- `store/execution/work_units.rs`: `work_units_for`・`work_unit_get`（1 つの読み取り transaction で unit と runs を読む）・
+  `acquire_work_unit_lease` の読み直しが `fill_last_checkpoint_run_id_tx` を通す。`recover_work_unit` は独自の
+  `EXISTS (... checkpoint_json IS NOT NULL)` を消し、同じ transaction で `fill_last_checkpoint_run_id_tx(expected)` の値で
+  `needs_continuation` / `ready` を選ぶ。`insert_work_unit_tx`・`update_work_unit_tx` から列と bind を消し、
+  `row_to_work_unit` の列の番号を詰めた（欄は `None` で組み、読んだ接続で導出値を入れる）。
+- `store/execution/tree.rs`: `tree_child_create` と木の取り込みの 2 つの SELECT も同じ入口を通す。
+- `store/execution/runs.rs`: `runs_for_work_unit` の並びを `started_at ASC, seq ASC`（ADR D2 の並び）にした。
+- `crates/task-core/migrations/0128_drop_work_unit_last_checkpoint_run_id.sql`（`ALTER TABLE work_units DROP COLUMN
+  last_checkpoint_run_id`）、`migration_registry.rs` に登録、`store/migrations.rs` の `SCHEMA_VERSION` を 128 にした。
+- `crates/task-core/src/execution_plan/scheduling.rs`: `WorkUnitRow.last_checkpoint_run_id` の doc を「列を持たない読み取り
+  専用の導出値」にした。
+- `crates/task-ops/src/execution.rs`（replan の持ち越し）と `replay.rs`（再構築の replan）の `= None` を消した。`replay.rs` の
+  `rebuild_work_units_and_runs` の doc の「未配線」を、欄が導出値で replay は書かない（`wu_field_pairs` は比べない）ことに
+  書き直した（`runs.session_id` の「未配線」は残る）。
+- 版 127 を固定していた試験を 128 にし、新しい DB を巻き戻して古い DB を模す試験に、0126 の前例と同じく
+  `ALTER TABLE work_units ADD COLUMN last_checkpoint_run_id TEXT` を足した（`store/tests.rs`・`routing_log_tests.rs`・
+  `routing_evidence.rs`・`route_records.rs`・`roadmap_tests.rs`・`script_domains_tests.rs`、範囲の外の `delivery.rs`・
+  `cron/store_tests.rs`・`cluster_job/tests.rs`、`crates/campaign/src/ops_r1_trace.rs` の対応版数に 128）。
+- 試験の fixture `store/tests.rs` の `adopt_sample_plan_with_running_task` を `pub(crate)` にした。
+
+試験（`crates/task-core/src/store/execution/checkpoint_window_tests.rs`。名前は `last_checkpoint_run_`）:
+
+| 試験 | 確かめること |
+|---|---|
+| `last_checkpoint_run_picks_the_newest_checkpoint_in_the_window` | 窓の中で checkpoint を持つ最も新しい run を選ぶ |
+| `last_checkpoint_run_is_none_without_a_checkpoint_in_the_window` | checkpoint が無ければ `None` |
+| `last_checkpoint_run_excludes_runs_before_the_replan` | replan の直後（`runs = 0`）の窓は空、replan の前の行は窓の外 |
+| `last_checkpoint_run_treats_a_missing_latest_attempt_as_a_gap` | `last_run_id` の行が無い隙間（上限 `runs - 1`） |
+| `last_checkpoint_run_skips_a_missing_older_attempt` | 窓の中の古い試行の行が無い隙間 |
+| `last_checkpoint_run_accepts_the_documented_residual_gap` | ADR D2 の「残る隙間」の挙動を固定する |
+| `last_checkpoint_run_select_fills_the_derived_value` | `work_unit_get`・`work_units_for`・`work_unit_checkpoint_window` が導出値と窓を出す |
+| `last_checkpoint_run_orders_equal_started_at_by_seq` | 同じ `started_at` の行を `seq` の順に並べる（rowid の順に頼らない） |
+| `last_checkpoint_run_recover_work_unit_uses_the_derivation` | 回収: checkpoint 無し → `ready`、窓に checkpoint → `needs_continuation`（最後の run が持たなくても、行を書く前に落ちても） |
+| `last_checkpoint_run_recover_after_replan_ignores_earlier_checkpoints` | replan の前の run だけが checkpoint を持つ unit の回収は `ready`（旧い `EXISTS` は `needs_continuation` を選んだ） |
+| `last_checkpoint_run_column_is_dropped_by_migration_128` | schema 127 の DB に 0128 を当てると列が消え、行は残る |
+
+試験を足す理由: 既存の試験は列 `last_checkpoint_run_id` が常に NULL であること（writer が無い）を前提にしていて、導出値を
+読む試験が無い。`recover_work_unit` の試験（`orphan_work_units::`）は「どれかの run に checkpoint」の判定を通るだけで、
+replan の前の run・行を書く前に落ちた run・同じ `started_at` を区別しない。窓の規則と列の削除はここでしか確かめられない。
+
+試験の出力（提出時の HEAD で実行）:
+
+- `cargo nextest run -p task-core -p task-ops --no-fail-fast` → exit 100。2226 tests run: 2225 passed、1 failed、1 skipped。
+  `last_checkpoint_run_` の 11 件は通る。落ちたのは `store::credential_wait::tests::migration_creates_tables_and_version_is_81`
+  （`crates/task-core/src/store/credential_wait_tests.rs:56` の `assert_eq!(crate::SCHEMA_VERSION, 127)`、`left: 128`、`right: 127`）
+  だけ。この file は credential の class（`^crates/task-core/src/store/credential_wait`）で、この unit も task も変えてはいけない
+  ので直していない（下の「範囲の衝突」）。
+- `cargo nextest run -p task-dispatch -p celeris -p celerisctl -p task-api -E '<wu_cp_・project_evidence_integrity・orphan_work_units::・credential_e2e::・credential_resume::・needed_before_hold_・cluster_job_wait::・continuation_cap::・session_resume::・work_units::・ops_r1_trace・instance_handoff・unpromoted・no_migrate・task-api の work_unit/execution>'`
+  → exit 100。186 tests run: 183 passed、3 failed。落ちたのは `wu_cp_repro_` の 3 件だけ（unit dispatch が直す）。
+  `wu_cp_repro_credential_resume_keeps_the_continuation_checkpoint` は 369 行の `last_checkpoint_run_id == None` の assert で
+  `left: Some("<run 1 の id>")` になった（導出値が run 1 を指す。unit dispatch が `Some(run1)` に替える）。回収の 2 件は前置き
+  （`work_unit_continuation_context`）が今のままなので、直す前と同じ assert で落ちる。
+- `cargo check --workspace --tests` → exit 0（警告は vendor の deno_core と `goal_loop_impl_e2e.rs` の既存の 2 件だけ）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- WU の check の grep（`last_checkpoint_run_id *= *(\?|None)` が無い・`EXISTS (SELECT 1 FROM runs WHERE work_unit_id` が無い・
+  `DROP COLUMN last_checkpoint_run_id` の migration がある）→ exit 0。credential・lease の class と `task_ops::decision` の
+  `git diff --quiet $(git merge-base HEAD main) -- …` → exit 0。
+
+範囲の衝突（計画の直しが要る）:
+
+- 列を消す migration は `SCHEMA_VERSION` を 128 に上げる。版を固定する試験が credential の class の
+  `crates/task-core/src/store/credential_wait_tests.rs:56` にあり、この 1 行を 128 に直さない限り
+  `cargo nextest run -p task-core` は exit 0 にならない。直すと WU の check（credential の class の差分 0）と task の受け入れ
+  条件 3 に反する。どちらかを変える判断が要る。
+- 版の固定と巻き戻しの fixture は WU の範囲 check の外の file にもある（`crates/task-core/src/delivery.rs`・
+  `crates/task-core/src/cron/store_tests.rs`・`crates/task-core/src/cluster_job/tests.rs`・`crates/campaign/src/ops_r1_trace.rs`）。
+  migration を足すと直さずには試験が通らないので直した。範囲 check はこの 4 file を範囲外として挙げる。
+
 ## 未解決
 
 - `planner_budget::review_fail_replan_planner_gets_the_planner_budget` が全体の実行で落ちることがある（この task の範囲外）。
+- unit store: 列を消す migration の版 128 と、credential の class の試験 `credential_wait_tests.rs` の版 127 の固定が衝突する
+  （「### store」の「範囲の衝突」）。WU の範囲 check は版の固定を直した範囲外の 4 file を挙げる。
 - ADR 2026-12-09-wu-continuation-checkpoint D2 の「残る隙間」: replan の後の最初の試行が run の行を書く前に落ち、その後の
   試行が回収されると、replan の前の最も新しい行（`seq` が小さく checkpoint を持つ）が窓に入りうる。閉じるには窓の始まりを
   記録する新しい状態が要るので、この task では足さない。
 
 ## 提案
+
+- 版を固定する試験（`assert_eq!(SCHEMA_VERSION, N)`）は migration のたびに範囲外の file（credential の class を含む）を
+  書き換えさせる。版の固定を `migration_registry` の最大の版との比較 1 か所に寄せると、migration を足す task が
+  無関係の class に触れずに済む（別の task の候補）。

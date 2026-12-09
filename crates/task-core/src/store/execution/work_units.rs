@@ -19,11 +19,11 @@ impl SqliteStore {
         tx.execute(
             "INSERT INTO work_units (id, task_id, plan_id, key, seq, kind, status, \
              blocked_reason, depends_on_json, runs, continuations, retries, last_run_id, \
-             last_checkpoint_run_id, json, created_at, updated_at, phase, lease_run_id, \
+             json, created_at, updated_at, phase, lease_run_id, \
              lease_expires_at, branch, base_commit, head_commit, integrated_commit, \
              child_task_id, needs_decisions_json, rebase_pending) \
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,\
-             ?21,?22,?23,?24,?25,?26,?27)",
+             ?21,?22,?23,?24,?25,?26)",
             params![
                 wu.id,
                 wu.task_id,
@@ -38,7 +38,6 @@ impl SqliteStore {
                 wu.continuations,
                 wu.retries,
                 wu.last_run_id,
-                wu.last_checkpoint_run_id,
                 serde_json::to_string(&wu.spec)?,
                 wu.created_at,
                 wu.updated_at,
@@ -64,12 +63,12 @@ impl SqliteStore {
         tx.execute(
             "UPDATE work_units SET plan_id = ?1, status = ?2, blocked_reason = ?3, \
              depends_on_json = ?4, runs = ?5, continuations = ?6, retries = ?7, \
-             last_run_id = ?8, last_checkpoint_run_id = ?9, json = ?10, updated_at = ?11, \
-             phase = ?13, lease_run_id = ?14, lease_expires_at = ?15, branch = ?16, \
-             base_commit = ?17, head_commit = ?18, integrated_commit = ?19, \
-             child_task_id = ?20, needs_decisions_json = ?21, seq = ?22, rebase_pending = ?23, \
-             kind = json_extract(?10, '$.kind') \
-             WHERE id = ?12",
+             last_run_id = ?8, json = ?9, updated_at = ?10, \
+             phase = ?12, lease_run_id = ?13, lease_expires_at = ?14, branch = ?15, \
+             base_commit = ?16, head_commit = ?17, integrated_commit = ?18, \
+             child_task_id = ?19, needs_decisions_json = ?20, seq = ?21, rebase_pending = ?22, \
+             kind = json_extract(?9, '$.kind') \
+             WHERE id = ?11",
             params![
                 wu.plan_id,
                 wu.status.as_str(),
@@ -79,7 +78,6 @@ impl SqliteStore {
                 wu.continuations,
                 wu.retries,
                 wu.last_run_id,
-                wu.last_checkpoint_run_id,
                 serde_json::to_string(&wu.spec)?,
                 wu.updated_at,
                 wu.id,
@@ -95,7 +93,7 @@ impl SqliteStore {
                 // ADR-0079 R6-4: replan は未完了の行の並び（`seq`）を新しい版の並びに直す（工程の障壁と
                 // scheduler の「今の工程 = seq 最小の行の工程」が読む）。他の書き手は読んだ行の値のまま渡す。
                 wu.seq,
-                // ADR 2026-11-11-replan-unit-kind-change D1: `kind` の列は書き込む spec（?10）の kind から導く（正本は spec。
+                // ADR 2026-11-11-replan-unit-kind-change D1: `kind` の列は書き込む spec（?9）の kind から導く（正本は spec。
                 // replan は未完の行の spec と kind を新しい版の unit に直す。子 task の生成・WU の run は行の kind で選ぶ）。
                 wu.rebase_pending,
             ],
@@ -119,22 +117,21 @@ impl SqliteStore {
         let continuations: u32 = row.get(10)?;
         let retries: u32 = row.get(11)?;
         let last_run_id: Option<String> = row.get(12)?;
-        let last_checkpoint_run_id: Option<String> = row.get(13)?;
-        let json: String = row.get(14)?;
-        let created_at: String = row.get(15)?;
-        let updated_at: String = row.get(16)?;
-        let phase: Option<String> = row.get(17)?;
-        let lease_run_id: Option<String> = row.get(18)?;
-        let lease_expires_at: Option<String> = row.get(19)?;
-        let branch: Option<String> = row.get(20)?;
-        let base_commit: Option<String> = row.get(21)?;
-        let head_commit: Option<String> = row.get(22)?;
-        let integrated_commit: Option<String> = row.get(23)?;
+        let json: String = row.get(13)?;
+        let created_at: String = row.get(14)?;
+        let updated_at: String = row.get(15)?;
+        let phase: Option<String> = row.get(16)?;
+        let lease_run_id: Option<String> = row.get(17)?;
+        let lease_expires_at: Option<String> = row.get(18)?;
+        let branch: Option<String> = row.get(19)?;
+        let base_commit: Option<String> = row.get(20)?;
+        let head_commit: Option<String> = row.get(21)?;
+        let integrated_commit: Option<String> = row.get(22)?;
         // ADR-0079（migration 0031）。
-        let child_task_id: Option<String> = row.get(24)?;
-        let needs_decisions_json: String = row.get(25)?;
+        let child_task_id: Option<String> = row.get(23)?;
+        let needs_decisions_json: String = row.get(24)?;
         // ADR 2026-10-20-replan-dep-change-wu-rebase（migration 0089）。
-        let rebase_pending: bool = row.get(26)?;
+        let rebase_pending: bool = row.get(25)?;
         Ok((|| -> Result<WorkUnitRow, StoreError> {
             let Some(kind) = WorkUnitKind::parse(&kind_s) else {
                 return Err(StoreError::Invalid(format!(
@@ -170,7 +167,9 @@ impl SqliteStore {
                 continuations,
                 retries,
                 last_run_id,
-                last_checkpoint_run_id,
+                // ADR 2026-12-09-wu-continuation-checkpoint D1: 導出値。行を読んだ接続で
+                // `fill_last_checkpoint_run_id_tx` が入れる（列は migration 0128 で消した）。
+                last_checkpoint_run_id: None,
                 spec,
                 created_at,
                 updated_at,
@@ -188,39 +187,42 @@ impl SqliteStore {
         })())
     }
 
-    /// そのタスクの WorkUnit（`seq` 昇順）。
+    /// そのタスクの WorkUnit（`seq` 昇順）。`last_checkpoint_run_id` は同じ読み取りの snapshot で導く
+    /// （ADR 2026-12-09-wu-continuation-checkpoint D1）。
     pub fn work_units_for(&self, task_id: TaskId) -> Result<Vec<WorkUnitRow>, StoreError> {
         self.with_read_conn(|conn| {
-            let mut stmt = conn.prepare(
+            let tx = conn.unchecked_transaction()?;
+            let mut stmt = tx.prepare(
                 "SELECT id, task_id, plan_id, key, seq, kind, status, blocked_reason, \
-                 depends_on_json, runs, continuations, retries, last_run_id, \
-                 last_checkpoint_run_id, json, created_at, updated_at, phase, lease_run_id, \
-                 lease_expires_at, branch, base_commit, head_commit, integrated_commit, child_task_id, \
-                 needs_decisions_json, rebase_pending FROM work_units \
+                 depends_on_json, runs, continuations, retries, last_run_id, json, created_at, \
+                 updated_at, phase, lease_run_id, lease_expires_at, branch, base_commit, head_commit, \
+                 integrated_commit, child_task_id, needs_decisions_json, rebase_pending FROM work_units \
                  WHERE task_id = ?1 ORDER BY seq ASC",
             )?;
             let rows = stmt.query_map(params![task_id.to_string()], Self::row_to_work_unit)?;
             let mut out = Vec::new();
             for row in rows {
-                out.push(row??);
+                out.push(Self::fill_last_checkpoint_run_id_tx(&tx, row??)?);
             }
             Ok(out)
         })
     }
 
-    /// 1 件。無ければ `None`。
+    /// 1 件。無ければ `None`。`last_checkpoint_run_id` は `work_units_for` と同じく導く。
     pub fn work_unit_get(&self, id: &str) -> Result<Option<WorkUnitRow>, StoreError> {
         self.with_read_conn(|conn| {
-            conn.query_row(
+            let tx = conn.unchecked_transaction()?;
+            tx.query_row(
                 "SELECT id, task_id, plan_id, key, seq, kind, status, blocked_reason, \
-                 depends_on_json, runs, continuations, retries, last_run_id, \
-                 last_checkpoint_run_id, json, created_at, updated_at, phase, lease_run_id, \
-                 lease_expires_at, branch, base_commit, head_commit, integrated_commit, child_task_id, \
-                 needs_decisions_json, rebase_pending FROM work_units WHERE id = ?1",
+                 depends_on_json, runs, continuations, retries, last_run_id, json, created_at, \
+                 updated_at, phase, lease_run_id, lease_expires_at, branch, base_commit, head_commit, \
+                 integrated_commit, child_task_id, needs_decisions_json, rebase_pending FROM work_units WHERE id = ?1",
                 params![id],
                 Self::row_to_work_unit,
             )
             .optional()?
+            .transpose()?
+            .map(|wu| Self::fill_last_checkpoint_run_id_tx(&tx, wu))
             .transpose()
         })
     }
@@ -228,6 +230,8 @@ impl SqliteStore {
     /// ADR-0070/0074 付記（2026-10-06）: 持ち主の無い Running WU を checkpoint の有無で
     /// Ready / NeedsContinuation に戻す。生死は呼び出し側が確認する。writer transaction 内で
     /// expected の status・plan・run・更新時刻と非終端 task を再確認し、古い回収で新 run を戻さない。
+    /// checkpoint の有無は SELECT と同じ導出（ADR 2026-12-09-wu-continuation-checkpoint D1/D3）を同じ transaction で
+    /// 当てる（`expected` の `runs`・`last_run_id` を使い、UPDATE の WHERE がその行の不変を確かめる）。
     pub fn recover_work_unit(
         &self,
         task_id: TaskId,
@@ -242,12 +246,8 @@ impl SqliteStore {
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let has_checkpoint: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM runs WHERE work_unit_id = ?1 AND checkpoint_json IS NOT NULL)",
-            params![expected.id],
-            |row| row.get(0),
-        )?;
-        let status = if has_checkpoint {
+        let derived = Self::fill_last_checkpoint_run_id_tx(&tx, expected.clone())?;
+        let status = if derived.last_checkpoint_run_id.is_some() {
             WorkUnitStatus::NeedsContinuation
         } else {
             WorkUnitStatus::Ready
@@ -367,15 +367,16 @@ impl SqliteStore {
         let Some(current) = tx
             .query_row(
                 "SELECT id, task_id, plan_id, key, seq, kind, status, blocked_reason, \
-                 depends_on_json, runs, continuations, retries, last_run_id, \
-                 last_checkpoint_run_id, json, created_at, updated_at, phase, lease_run_id, \
-                 lease_expires_at, branch, base_commit, head_commit, integrated_commit, \
-                 child_task_id, needs_decisions_json, rebase_pending \
+                 depends_on_json, runs, continuations, retries, last_run_id, json, created_at, \
+                 updated_at, phase, lease_run_id, lease_expires_at, branch, base_commit, head_commit, \
+                 integrated_commit, child_task_id, needs_decisions_json, rebase_pending \
                  FROM work_units WHERE id = ?1 AND task_id = ?2",
                 params![work_unit_id, task_id.to_string()],
                 Self::row_to_work_unit,
             )
             .optional()?
+            .transpose()?
+            .map(|wu| Self::fill_last_checkpoint_run_id_tx(&tx, wu))
             .transpose()?
         else {
             return Ok(false);

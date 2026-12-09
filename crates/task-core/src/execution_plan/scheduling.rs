@@ -336,6 +336,9 @@ pub struct WorkUnitRow {
     pub continuations: u32,
     pub retries: u32,
     pub last_run_id: Option<String>,
+    /// ADR 2026-12-09-wu-continuation-checkpoint D1: 現在の窓（ADR-0072 D17 の replan の後）の run のうち
+    /// checkpoint を持つ最も新しい run の id。列を持たない読み取り専用の導出値で、store が work_units を読む
+    /// たびに `runs` の行から入れる（INSERT・UPDATE は書かない）。メモリで組んだ行は読み直すまで `None`。
     pub last_checkpoint_run_id: Option<String>,
     pub spec: WorkUnitSpec,
     pub created_at: String,

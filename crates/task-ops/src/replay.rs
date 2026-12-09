@@ -190,9 +190,11 @@ fn topological_order(spec: &ExecutionPlanSpec) -> Vec<usize> {
 ///   scheduler が書く値は別の `OffsetDateTime::now_utc()` 呼び出し（event の追記とは別トランザクション。
 ///   `run_index_start`/`work_unit_transition` のコメント参照）なので厳密には一致しない。`diff_execution`
 ///   はこの 4 欄を比較対象にしない（下記）。
-/// - `runs.session_id` と `work_units.last_checkpoint_run_id` は、現行の scheduler も常に `None` の
-///   まま書いている（未配線。ADR-0072 D9(a) の wrap-up run、GUI の checkpoint 索引は未着手）ので、
-///   ここも常に `None` にする。
+/// - `runs.session_id` は、現行の scheduler も常に `None` のまま書いている（未配線。ADR-0072 D9(a) の
+///   wrap-up run は未着手）ので、ここも常に `None` にする。
+/// - `WorkUnitRow.last_checkpoint_run_id` は列を持たない導出値（ADR 2026-12-09-wu-continuation-checkpoint
+///   D1/D5。store が `runs` の行と `runs`・`last_run_id` から読み出しのたびに導く）なので、ここでは書かない
+///   （`WorkUnitRow::new` の `None` のまま。`runs_replace` が戻す `runs` の行から store が同じ値を導く）。
 pub fn rebuild_work_units_and_runs(
     task_id: TaskId,
     events: &[EventRow],
@@ -728,7 +730,6 @@ fn apply_replan_step(
         row.continuations = 0;
         row.retries = 0;
         row.last_run_id = None;
-        row.last_checkpoint_run_id = None;
         if v3 {
             row.needs_decisions = task_core::effective_needs_decisions(spec, &row.key);
         }
@@ -795,9 +796,8 @@ fn apply_replan_step(
 /// - `planner_run_id`: `Event::ExecutionPlanned` 自体はこれを運ばない（D5 の event 表を参照。
 ///   `plan_id`/`version`/`origin`/`supersedes`/`reason`/`plan` の 6 欄のみ）ので、events だけからは
 ///   確実に復元できない。常に `None` にし、[`diff_execution_plans`] の比較対象からも外す
-///   （`work_units`/`runs` の `created_at`/`updated_at`/`last_checkpoint_run_id` と同じ「タイムスタンプ
-///   級で厳密には復元できない欄は比較しない」という規則の延長。`rebuild_work_units_and_runs` の
-///   ドキュメント参照）。
+///   （`work_units`/`runs` の `created_at`/`updated_at` と同じ「タイムスタンプ級で厳密には復元できない欄は
+///   比較しない」という規則の延長。`rebuild_work_units_and_runs` のドキュメント参照）。
 pub fn rebuild_execution_plans(task_id: TaskId, events: &[EventRow]) -> Vec<ExecutionPlanRow> {
     let mut rows: Vec<ExecutionPlanRow> = Vec::new();
     for er in events {
@@ -833,8 +833,8 @@ pub fn rebuild_execution_plans(task_id: TaskId, events: &[EventRow]) -> Vec<Exec
     rows
 }
 
-/// 比較対象の欄と文字列表現（id そのもの、および `created_at`/`updated_at`/`last_checkpoint_run_id`
-/// は除く。理由は [`rebuild_work_units_and_runs`] のドキュメント参照）。
+/// 比較対象の欄と文字列表現（id そのもの、および `created_at`/`updated_at` と導出値の
+/// `last_checkpoint_run_id` は除く。理由は [`rebuild_work_units_and_runs`] のドキュメント参照）。
 fn wu_field_pairs(w: &WorkUnitRow) -> Vec<(&'static str, String)> {
     vec![
         ("plan_id", w.plan_id.clone()),

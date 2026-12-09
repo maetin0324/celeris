@@ -301,13 +301,14 @@ impl SqliteStore {
         Ok(closed)
     }
 
-    /// その WorkUnit の run（`started_at` 昇順）。
+    /// その WorkUnit の run（`started_at` 昇順、同じなら `seq` 昇順。ADR 2026-12-09-wu-continuation-checkpoint D2 の
+    /// 窓の並びと同じ）。
     pub fn runs_for_work_unit(&self, work_unit_id: &str) -> Result<Vec<RunRow>, StoreError> {
         self.with_read_conn(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT run_id, task_id, work_unit_id, role, seq, status, adapter, model, \
                  account, session_id, checkpoint_json, usage_json, metrics_json, started_at, \
-                 finished_at FROM runs WHERE work_unit_id = ?1 ORDER BY started_at ASC",
+                 finished_at FROM runs WHERE work_unit_id = ?1 ORDER BY started_at ASC, seq ASC",
             )?;
             let rows = stmt.query_map(params![work_unit_id], Self::row_to_run)?;
             let mut out = Vec::new();

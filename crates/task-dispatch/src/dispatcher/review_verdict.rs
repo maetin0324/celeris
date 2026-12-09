@@ -20,6 +20,18 @@ struct IntegrationRepairInput<'a> {
     attempt: u32,
 }
 
+/// 起動しなかった reviewer run の終わりの usage（費用 0 の既知の値）。token の欄が全部 `None` だと
+/// `task_core::pricing::run_budget_cost` が費用不明にするので、input・output を `Some(0)` にする（単価の引けない model は
+/// これまでどおり費用不明）。ADR 2026-12-09-unlaunched-reviewer-run-usage D1。
+fn unlaunched_run_usage() -> task_core::Usage {
+    task_core::Usage {
+        input_tokens: Some(0),
+        output_tokens: Some(0),
+        cost_usd: Some(0.0),
+        ..task_core::Usage::default()
+    }
+}
+
 impl Dispatcher {
     pub(super) fn on_review_finished(
         &mut self,
@@ -31,6 +43,9 @@ impl Dispatcher {
         // 用意した Reviewer run（`spawn_review` が `WorkerStarted{role: reviewer}`・`runs` 行・quota を
         // 起こした）を、決定的な検査が落ちた等で起動しなかった。ここで閉じないと `runs` 行は Task が
         // 終端になるまで `running` のまま残る（Reviewer run は lease を持たない）。判定の扱いは変えない。
+        // reviewer の adapter を呼ぶのは `run_reviewer` だけで、呼べば `outcome.reviewer_run` が用意した run を指す。
+        // この枝の run は LLM を呼んでいないので、費用 0 の既知の usage で閉じる（予算の guard が費用不明で止めない。
+        // ADR 2026-12-09-unlaunched-reviewer-run-usage D1）。
         if let Some(e) = entry.as_ref()
             && let Some(provisioned) = e.review_run_id.clone()
             && outcome.reviewer_run.as_ref().map(|r| r.run_id.as_str())
@@ -51,6 +66,7 @@ impl Dispatcher {
                 &provisioned,
                 Some(RunRole::Reviewer),
                 "reviewer run not started (the review ended before launching it)",
+                Some(unlaunched_run_usage()),
             );
         }
         // ADR-0014 D1: Reviewer run の終わりを WorkerFinished{role: reviewer} として残す（判定の適用・延期・破棄のどれでも）。

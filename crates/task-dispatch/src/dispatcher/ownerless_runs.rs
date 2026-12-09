@@ -58,7 +58,7 @@ impl Dispatcher {
                         task_id,
                     );
                 }
-                self.close_aborted_run(task_id, &review_run_id, Some(RunRole::Reviewer), why);
+                self.close_aborted_run(task_id, &review_run_id, Some(RunRole::Reviewer), why, None);
             }
             tracing::warn!(
                 %task_id, run_id = %entry.run_id, review_run_id = ?entry.review_run_id, why,
@@ -158,7 +158,7 @@ impl Dispatcher {
                 %task_id, run_id = %row.run_id, role = row.role.as_str(), why,
                 "closing a runs index row left running without an owner"
             );
-            self.close_aborted_run(task_id, &row.run_id, role, why);
+            self.close_aborted_run(task_id, &row.run_id, role, why, None);
         }
         if let Err(e) = self.reconcile_ownerless_work_units(&mut holders_gone, now) {
             tracing::warn!(error = %e, "failed to reconcile work units without a live run");

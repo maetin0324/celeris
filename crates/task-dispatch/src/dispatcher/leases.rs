@@ -30,6 +30,7 @@ impl Dispatcher {
                     review_run_id,
                     Some(RunRole::Reviewer),
                     "review aborted (drain timeout)",
+                    None,
                 );
             }
             entry.handle.abort();
@@ -125,6 +126,7 @@ impl Dispatcher {
                     &review_run_id,
                     Some(RunRole::Reviewer),
                     &format!("review interrupted ({SHUTDOWN_WHY})"),
+                    None,
                 );
             }
             tracing::warn!(%task_id, review_run_id = ?entry.review_run_id, "daemon shutdown: the review was stopped; the next daemon re-reviews the task");
@@ -423,12 +425,17 @@ impl Dispatcher {
     /// cancelled`。GUI では割り込みと同じ「失敗ではない」扱い、コメントの割り込みも消費しない）を追記する。
     /// ストアが同じトランザクションで `runs` 行を `cancelled` にする。続けて v1/v2 の WU を回収する。
     /// 終端 task の WU は cancel_open_work_units に任せる。失敗や途中のクラッシュは起動時照合が拾う。
+    ///
+    /// `usage` は `WorkerFinished.usage` にそのまま入れる（`runs` 行の `usage_json` も store が同じ値を写す）。起動した後に
+    /// 止めた run（lease の喪失・停止・持ち主の不在）は使った量が分からないので `None`（予算では費用不明）を渡す。既知の
+    /// 値を渡すのは起動しなかった reviewer run の費用 0 だけ（ADR 2026-12-09-unlaunched-reviewer-run-usage D2）。
     pub(super) fn close_aborted_run(
         &self,
         task_id: TaskId,
         run_id: &str,
         role: Option<RunRole>,
         why: &str,
+        usage: Option<task_core::Usage>,
     ) {
         let already = match self.store.events_for(task_id) {
             Ok(events) => events
@@ -441,7 +448,7 @@ impl Dispatcher {
         };
         let outcome = format!("interrupted: {why}");
         let end = Some(task_core::RunEnd::Cancelled);
-        let finished = run_end_record(run_id, outcome, None, role, None, end);
+        let finished = run_end_record(run_id, outcome, usage, role, None, end);
         if !already && let Err(e) = self.store.append_event(task_id, &finished) {
             tracing::warn!(%task_id, %run_id, error = %e, "failed to close an aborted run");
             return;
@@ -535,6 +542,7 @@ impl Dispatcher {
                     &run_id,
                     None,
                     "aborted (task no longer running under this lease)",
+                    None,
                 );
                 self.supervisor.mark_just_aborted(id);
             }
@@ -600,6 +608,7 @@ impl Dispatcher {
                         &review_run_id,
                         Some(RunRole::Reviewer),
                         "review aborted (task no longer reviewing)",
+                        None,
                     );
                 }
                 stop_review_runs(entry, self.config.kill_grace);

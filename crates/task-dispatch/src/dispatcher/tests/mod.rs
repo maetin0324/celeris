@@ -3158,6 +3158,8 @@ mod ownerless_runs;
 mod parent_review_wait;
 /// ADR 2026-11-05-a9-llm-pilot-findings D4: 決定的な検査の fail は reviewer の合格に勝つ。
 mod review_check_wins;
+/// ADR 2026-12-09-unlaunched-reviewer-run-usage: 起動しなかった reviewer run だけを費用 0 の既知の usage で閉じる。
+mod review_unlaunched_reviewer;
 
 mod eval_trial_dispatch;
 

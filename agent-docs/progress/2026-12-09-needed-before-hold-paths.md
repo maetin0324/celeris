@@ -612,6 +612,22 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
 - 2: 「直した後」の 2 本目（tree_gate・human_gates・tree_replan・tree_decisions、76 passed）。
 - 3: `plan_hold_writes` の doc の `units` の説明を直した（「変更」の節）。
 
+### 検査（提出時の HEAD で実行）
+
+- `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
+- `bash scripts/dev/test-affected.sh` → exit 0。`repo-health: verdict=pass`（new 0、worsened 0、`deps.cycle` pass）。nextest 9047 tests run:
+  9047 passed、35 skipped。web の tsc -b と unit 試験（vitest 108 file・777 tests passed）、script bundle の SKIP 0 件。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の 7 path（この進捗、`store/execution/plans.rs`、`needed_before_hold.rs`、`tree_units.rs`、
+  `health_review/plan_adoption.rs`、`task-ops` の `execution.rs`・`tree_plan.rs`）。`design_verdict.rs`・`planner_flow.rs`・`docs/api/v1/`・`web/` は無い。
+- 高 risk の path class: `crates/task-core/src/store/` の `execution_plan_adopt_delegating`（class `store`）。書き込みは 1 transaction のままで、
+  events は追記だけ（`task-state-in-sqlite`・`no-data-loss`・`events-append-only` は変わらない）。付記 9. の「planner の採用の store 関数は版の
+  event の後に積む event を受け取る」の実装。
+
+### 引き継ぎ
+
+- ADR-0079 の古い付記（R2a〜R3b の節）と `agent-docs/adr/2026-11-19-dispatcher-narrow-ops-round2.md` の表は `apply_tree_plan_holds` を当時の
+  記録として名指しする。付記 9. が撤去を書いているので書き換えていない。closeout が要ると判断すれば付記に 1 行足す。
+
 ## unit hold-dispatch
 
 ## closeout

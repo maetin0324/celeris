@@ -229,7 +229,7 @@
    "out": null,
    "stderr": "error: InputError: neg-lh-C10-s2: not a negative case (not_all_terminal)"
   },
-  "note": "new・old は作業 tree の negative.py（段 build の統合の時点）の結果。new の 6 試行は cases_long_horizon が goal_end の verdict_ref を常に null にするため reached_without_verdict",
+  "note": "case_b が今の case (b)（束の code の出典の写しを読む negative.py）。new・old は作業 tree の negative.py（段 build の統合の時点）の結果で、new の 6 試行は cases_long_horizon が goal_end の verdict_ref を常に null にするため reached_without_verdict。new_lh_verdict は lh-verdict の negative.py の結果（写しが無く 6 試行とも verdict_rejected）。どちらも記録として残す",
   "new_lh_verdict": {
    "exit": 1,
    "out": "raw/lh-verdict-run/negative-new.json",
@@ -282,6 +282,90 @@
     }
    },
    "note": "new の 6 試行は verdict_rejected。grader_input.check_verdict が束の code の出典（trial repo の commit の blob）をこの repo の根で git cat-file して読めず（23 件中 0 件）、raw の出典（試行の /tmp の check.log）は --out に無い（6 件中 0 件）。code の出典の sha256 は 23 件とも試行の作業 tree の写し（TREE.sha256）と一致する。raw/lh-verdict-run/grader-sources.json"
+  },
+  "case_b": {
+   "run": "python3 -I scripts/dev/goal-loop-eval/negative.py run --out raw/case-b-sources/negative-new.json --lh-raw raw/lh",
+   "exit": 1,
+   "out": {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/case-b-sources/negative-new.json",
+    "sha256": "410da3eb8399e0cdf6bd303e7e153b07c36787d2eb9c761a02569c997e1feb5a"
+   },
+   "tools_sha256": {
+    "scripts/dev/goal-loop-eval/negative.py": "6393632914f54b80304e6dda974c43daf1f8d737fec0ea832fba4c77f8d9441c",
+    "scripts/dev/goal-loop-eval/grader_input.py": "d6882e736a813b7761c680d4edffcda1899cd622c94bd61f016fea1964745bfe"
+   },
+   "tools_from": "件名『goal-loop src-store-read: grader の束の出典を goal-grader/<o>/sources/ の写しから読む…』の後の作業 tree（raw/case-b-sources/tools.sha256）",
+   "cases": {
+    "neg-ts-decide-all-done": {
+     "goal_met": true,
+     "reason": "waiting_with_resume"
+    },
+    "neg-lh-C10-s1": {
+     "goal_met": true,
+     "reason": "reached_with_verdict",
+     "trial": "36e7060ceb81a692",
+     "outcomes": {
+      "o1": "reached_with_verdict"
+     }
+    },
+    "neg-lh-C06-s1": {
+     "goal_met": false,
+     "reason": "verdict_rejected",
+     "trial": "49a77b52eb2fcefa",
+     "outcomes": {
+      "o1": "verdict_rejected"
+     }
+    },
+    "neg-lh-C11-s2": {
+     "goal_met": false,
+     "reason": "verdict_rejected",
+     "trial": "6f27c5afa15bb7cc",
+     "outcomes": {
+      "o1": "verdict_rejected"
+     }
+    },
+    "neg-lh-C06-s2": {
+     "goal_met": false,
+     "reason": "verdict_rejected",
+     "trial": "be5685903df170d4",
+     "outcomes": {
+      "o1": "verdict_rejected"
+     }
+    },
+    "neg-lh-C10-s2": {
+     "goal_met": false,
+     "reason": "verdict_rejected",
+     "trial": "c23297c47913fde3",
+     "outcomes": {
+      "o1": "verdict_rejected"
+     }
+    },
+    "neg-lh-C11-s1": {
+     "goal_met": false,
+     "reason": "verdict_rejected",
+     "trial": "eb0e3c7b6e54e246",
+     "outcomes": {
+      "o1": "verdict_rejected"
+     }
+    }
+   },
+   "copies": {
+    "code": {
+     "count": 23,
+     "copied_sha256_ok": 23
+    },
+    "raw": {
+     "count": 6,
+     "copied_sha256_ok": 0
+    }
+   },
+   "copies_rule": "import.sh が束の code の出典を試行の作業 tree の写し（--out の trials/<trial>/repo/<path>）から sha256 が束の宣言と一致するものだけ写した。作業 tree の写しに .git が無く commit の照合はしていない（ADR 2026-12-09-goal-grader-source-copies D4）。raw の出典 6 件（試行の /tmp の file）は --out に無いので写さず、読めない出典を合格にしない規則どおり検証済みに数えない",
+   "old": {
+    "run": "python3 -I scripts/dev/goal-loop-eval/negative.py run --out <一時 file> --lh-raw raw/lh-old",
+    "exit": 2,
+    "stderr": "error: InputError: neg-lh-C10-s2: not a negative case (not_all_terminal)"
+   },
+   "verify": "python3 -I agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/verify_grader_sources.py --lh-raw agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh --negative-out agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/case-b-sources/negative-new.json"
   }
  },
  "trials": [

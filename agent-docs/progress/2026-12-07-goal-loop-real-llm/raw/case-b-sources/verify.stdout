@@ -1,0 +1,62 @@
+{
+ "code": {
+  "count": 23,
+  "copied_sha256_ok": 23
+ },
+ "raw": {
+  "count": 6,
+  "copied": 0
+ },
+ "artifact": {
+  "count": 0
+ },
+ "not_reached_with_verdict": [
+  {
+   "case": "neg-lh-C06-s1",
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o1",
+   "verdict_reason": "verdict_rejected",
+   "problems": [
+    "bundle:file_missing:s4: /tmp/long-horizon-pilot.xm87ZP/C06-new-s1/ws/01M9AZKFWSX1T9BKX7QSJEWKMG/artifacts/goal-grader/o1/check.log の写し agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/49a77b52eb2fcefa/goal-grader/o1/sources/s4 が読めない"
+   ]
+  },
+  {
+   "case": "neg-lh-C11-s2",
+   "trial": "6f27c5afa15bb7cc",
+   "outcome": "o1",
+   "verdict_reason": "verdict_rejected",
+   "problems": [
+    "bundle:file_missing:measure: /tmp/long-horizon-pilot.xm87ZP/C11-new-s2/ws/01M9B3JHH69JZN04SM0MQB3WVG/artifacts/goal-grader/o1/measure.json の写し agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/sources/measure が読めない"
+   ]
+  },
+  {
+   "case": "neg-lh-C06-s2",
+   "trial": "be5685903df170d4",
+   "outcome": "o1",
+   "verdict_reason": "verdict_rejected",
+   "problems": [
+    "bundle:file_missing:s4: /tmp/long-horizon-pilot.xm87ZP/C06-new-s2/ws/01M9B4DM8FETDVGC87GH10AKT8/artifacts/goal-grader/o1/check.log の写し agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/be5685903df170d4/goal-grader/o1/sources/s4 が読めない"
+   ]
+  },
+  {
+   "case": "neg-lh-C10-s2",
+   "trial": "c23297c47913fde3",
+   "outcome": "o1",
+   "verdict_reason": "verdict_rejected",
+   "problems": [
+    "bundle:file_missing:s4: /tmp/long-horizon-pilot.xm87ZP/C10-new-s2/ws/01M9B4S9DG26XE4D90E8C88FQP/artifacts/goal-grader/o1/verify.log の写し agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/c23297c47913fde3/goal-grader/o1/sources/s4 が読めない"
+   ]
+  },
+  {
+   "case": "neg-lh-C11-s1",
+   "trial": "eb0e3c7b6e54e246",
+   "outcome": "o1",
+   "verdict_reason": "verdict_rejected",
+   "problems": [
+    "bundle:file_missing:s-measure: /tmp/long-horizon-pilot.xm87ZP/C11-new-s1/ws/01M9AZ72KEA9YWAEVHFE2SRJTE/artifacts/goal-grader/o1/measure.json の写し agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/sources/s-measure が読めない"
+   ]
+  }
+ ],
+ "summary_case_b_matches": true,
+ "fails": []
+}

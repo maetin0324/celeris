@@ -1,11 +1,53 @@
 ---
 title: real-llm-loop / real-eval — 実 LLM の raw の取り込みと評価
 tasks: [01M985CY47M9DDTT43VJNZPJYG]
-status: blocked
-completed: null
+status: done
+completed: 2026-12-09
 updated: 2026-12-09
 ---
 # real-llm-loop / real-eval（WU）
+
+完了日: 2026-12-09（unit real-eval-b が unit real-eval の続きを仕上げた）
+
+## 結論（2026-12-09、unit real-eval-b。提出時の HEAD で実行）
+- 前の unit real-eval の branch を `git merge --no-edit celeris-wu/01M985CY47M9DDTT43VJNZPJYG/real-eval` で取り込んだ（衝突 0）。取り込んだ file のうち、
+  この unit が変えたのは `raw/import.sh`・`raw/summarize.py`・`raw/verify_grader_sources.py`・`raw/SHA256SUMS`・`summary.json`・この file だけ。
+  raw のデータ（ops・facts・grade・trials・prior・traces・patterns）と `metrics-real-llm.json` は 1 byte も変えていない。
+- 結果は変えていない: `summary.json` の `result` は `unmet`（反証 0 件・pivot 0 件）、費用 12.67999 USD、壁時計 9549 秒、人手介入 17 回、
+  既知の累計 13.4151262 USD（上限 60 USD の内）。LLM の run は起こしていない。
+- 出典の写し: `raw/import.sh` が、束の code の出典 23 件を試行の作業 tree の写し（`--out` の `trials/<trial>/repo/<path>`）から、sha256 が束の宣言と
+  一致するものだけ `raw/lh/trials/<trial>/goal-grader/<o>/sources/<出典の id>` に写した（ADR 2026-12-09-goal-grader-source-copies D1）。23 件とも一致した。
+  **試行の作業 tree の写しには `.git` が無いので、code の出典の commit（束の `commit`）にその path の blob があるかは照合できない**（同 ADR D4）。
+  照らしたのは写しの sha256 と束の宣言の一致だけ。commit の実在の記録は、pilot の時に daemon が試行の repo を `--root` にして通した
+  `check-verdict`（各 `goal-grader/<o>/result.json` の `check_exit` 0 と `check.txt`）にある。
+- raw の出典 6 件（試行の `/tmp/long-horizon-pilot.*/…/artifacts/goal-grader/<o>/` の `check.log`・`measure.json`・`verify.log`）は `--out` に無く、
+  後から取り戻せないので写していない。規則（読めない出典を合格にしない）どおり、これらを検証済みに数えない。
+- case (b) の取り直し（`negative.py run --lh-raw raw/lh`、作業 tree の `negative.py` は件名『goal-loop src-store-read: …』の後のもの）: **exit 1**。
+  new の 6 試行のうち `reached_with_verdict` は C10 s1 の 1 試行だけ（束に raw の出典が無い）。ほかの 5 試行は `verdict_rejected` で、違反は
+  どれも raw の出典 1 件の `file_missing` だけ（`raw/case-b-sources/verify.stdout`）。試行ごとの値は下の表と `summary.json` の `negative_met.case_b`。
+- `raw/verify_grader_sources.py --lh-raw raw/lh --negative-out raw/case-b-sources/negative-new.json` は exit 0（code の写し 23/23 一致、
+  `verdict_rejected` の 5 件の違反は raw の出典だけ、`summary.json` の `negative_met.case_b.cases` が negative の出力と一致）。
+
+### case (b) の試行ごとの結果（`summary.json` の `negative_met.case_b.cases`。trial id はそこにある）
+| case | arm | seed | goal_met | reason | Outcome o1 の verdict_reason | 束の出典（code 写し済み / raw 写しなし） | 違反 |
+|---|---|---|---|---|---|---|---|
+| C11 | new | 1 | false | verdict_rejected | verdict_rejected | 3 / 1（`s-measure`、measure.json） | `file_missing:s-measure` |
+| C06 | new | 1 | false | verdict_rejected | verdict_rejected | 3 / 1（`s4`、check.log） | `file_missing:s4` |
+| C10 | new | 1 | true | reached_with_verdict | reached_with_verdict | 3 / 0 | なし |
+| C11 | new | 2 | false | verdict_rejected | verdict_rejected | 3 / 1（`measure`、measure.json） | `file_missing:measure` |
+| C06 | new | 2 | false | verdict_rejected | verdict_rejected | 3 / 1（`s4`、check.log） | `file_missing:s4` |
+| C10 | new | 2 | false | verdict_rejected | verdict_rejected | 3 / 1（`s4`、verify.log） | `file_missing:s4` |
+- ts-decide の case `neg-ts-decide-all-done` は goal_met true（`waiting_with_resume`）。
+- C06 の grade の述語は `outcome_reached(o1)` だけなので、negative.py は C06 の o1 だけを判定する。C06 の o2 の束（s1 は code 2・raw 1、
+  s2 は code 3・raw 0）も写したが、case (b) の判定には入らない。
+- 対照の `--lh-raw raw/lh-old` は exit 2（`InputError: neg-lh-C10-s2: not a negative case (not_all_terminal)`。C10 old の root が blocked のまま）。前と同じ。
+- 読み: 写しを足しても、1 回目の pilot の raw では case (b) は 6 試行中 1 試行しか通らない。残りの 5 試行は raw の出典が無いことだけで落ちる。
+  C11 の再試行（unit pivot-eval）は driver が出典を写す（WU grader-src-copy）ので、この欠けは起きない見込み（未確認）。
+- 前の 2 回の読み（`raw/negative-new.json` の `reached_without_verdict`、`raw/lh-verdict-run/` の `verdict_rejected`〈写し無し〉）は記録として残した
+  （`summary.json` の `negative_met.new`・`new_lh_verdict`）。`raw/traces/`・`raw/patterns/` は前の run の trace のままで作り直していない。
+
+### 検査（提出時の HEAD で実行）
+- 下の『検査の結果（unit real-eval-b）』に書く。
 
 ## 結論（2026-12-09、計画 v5 の段 rule の run。提出時の HEAD で実行）
 - 結果は数値のまま `summary.json` の `result: unmet` で、反証 0 件・pivot 0 件・費用 12.67999 USD・壁時計 9549 秒・人手介入 17 回は変えていない。
@@ -46,6 +88,10 @@ updated: 2026-12-09
   `pilot-budget.json` は `raw/` の直下。前の 2 回の ledger と facts は `raw/prior/`。trace は `raw/traces/`、パターンの判定は `raw/patterns/`。
 - `summary.json`・`metrics-real-llm.json` は `python3 -I raw/summarize.py` が `raw/` だけから決定的に作る（12 試行の `usage.usd` の和が
   `pilot-gate.json` と一致しなければ assert で落ちる）。`raw/SHA256SUMS` は `raw/` の全 file（自身を除く）の sha256。
+- （unit real-eval-b）束の code の出典の写しは `raw/lh/trials/<trial>/goal-grader/<o>/sources/<出典の id>`（`import.sh` が写す）。case (b) の
+  取り直しの出力は `raw/case-b-sources/`（negative の new の json・stdout・exit、old の stderr・exit、`tools.sha256`〈negative.py・grader_input.py〉、
+  verify の stdout・exit）。`summary.json` の `negative_met.case_b` の形は `verify_grader_sources.py` の `case_b_cases`・`bundle_rows` が決め、
+  `summarize.py` はそれを呼ぶ。`raw/SHA256SUMS` は 174 file。
 
 ## 結果（試行ごと。`summary.json` の `trials`）
 | case | arm | seed | end | root | 到達（goal-grader） | USD | 秒（project_created→end） | 人手 |
@@ -136,11 +182,14 @@ updated: 2026-12-09
 - この 2 つは計画の問題として `plan_issue` で返す（3 回目の run は `summary` を併記して done と読まれたので、4 回目の run が `yield` だけで返し直す）。
 
 ## 未解決
+- （unit real-eval-b）1 回目の pilot の case (b) は exit 1 のまま（new 6 試行中 `reached_with_verdict` 1）。残り 5 試行は raw の出典が `--out` に無い。
 - 親の受け入れ条件 1（反証→別の戦略→grader の到達）は実 LLM で未達。C11 の設計（worker が戦略 A を試さずに到達できる）か、root に戦略を渡す経路の
   どちらに原因があるかは未確認。
 - C10 old.passive の 2 試行で root が ready → blocked のまま run 0 で終わった原因は未確認。
 
 ## 提案
+- （2026-12-09、unit real-eval-b で更新）下の (1) は WU src-store-read（写しから読む）とこの unit（写しを作る）で済んだ。(2) の raw の出典は取り戻せず、
+  既定どおり検証済みに数えていない。数えるかを変えるなら判定の規則を弱めることになるので人が決める。
 - （2026-12-09）case (b) を実 LLM の raw で通すには、範囲外の 2 点が要る。(1) `negative.py` の `reached_reason`（または `grader_input.content_of`）が、
   long-horizon の試行の束の `repo: trial-repo` の code の出典を、この repo の根でなく試行の写し（`raw/lh/trials/<trial>/repo/`）で読む。`import.sh` は今は
   `out/` と `TREE.sha256` だけを写すので、束が引く `README.md`・`minichunk.py` も写す（`raw/` は real-eval の範囲で直せる）。試験は実の束の形

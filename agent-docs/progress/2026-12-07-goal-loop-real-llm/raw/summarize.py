@@ -2,8 +2,9 @@
 
 使い方（repo の根で）: python3 -I agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/summarize.py
 入力は raw/ の file だけ（import.sh・negative.py・patterns.py・verify_grader_sources.py の出力と prior/ の前の 2 回の ledger と facts）。数値は raw の値を写し、推測で埋めない。
+case (b) の欄（negative_met.case_b）の形は verify_grader_sources.py の case_b_cases・bundle_rows が正本で、ここはそれを呼ぶ（unit real-eval-b）。
 """
-import glob, hashlib, json, os, re
+import glob, hashlib, importlib.util, json, os, re, sys
 
 D = "agent-docs/progress/2026-12-07-goal-loop-real-llm"
 R = D + "/raw"
@@ -23,6 +24,12 @@ def sha(p):
 
 def ref(p):
     return {"path": p, "sha256": sha(p)}
+
+
+sys.dont_write_bytecode = True  # raw/ に __pycache__ を作らない（SHA256SUMS は raw/ の全 file）
+_spec = importlib.util.spec_from_file_location("verify_grader_sources", R + "/verify_grader_sources.py")
+VG = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(VG)
 
 
 gate = load(R + "/grade/pilot-gate.json")
@@ -168,6 +175,20 @@ ach = {"new": rate(new), "old": rate(old), "by_case": {f"{c}/{a}": rate([t for t
        "bench_outcome_reached": {"new": sum(all(s == "pass" for s in t["bench_outcome_reached"]) for t in new), "old": sum(all(s == "pass" for s in t["bench_outcome_reached"]) for t in old), "trials_each": 6},
        "note": "achieved は goal_grader の判定（reviewer run の real_llm の verdict）が reached の試行。old.passive は reviewer run に goal-grader の判定が無いので全て false。bench_outcome_reached は check_outcome.py の公開の検査の結果"}
 piv = [r["pivot"] for r in rows if r.get("pivot")]
+
+# case (b) の取り直し（unit real-eval-b）: 束の code の出典の写し（goal-grader/<o>/sources/）を置いた raw/lh に、提出時の HEAD の negative.py を当てた結果
+CB = R + "/case-b-sources"
+src_rows = VG.bundle_rows(R + "/lh")
+tools = dict(reversed(line.split()) for line in open(CB + "/tools.sha256", encoding="utf-8") if line.strip())
+case_b = {"run": "python3 -I scripts/dev/goal-loop-eval/negative.py run --out raw/case-b-sources/negative-new.json --lh-raw raw/lh",
+          "exit": int(open(CB + "/negative-new.exit").read().strip()), "out": ref(CB + "/negative-new.json"),
+          "tools_sha256": tools, "tools_from": "件名『goal-loop src-store-read: grader の束の出典を goal-grader/<o>/sources/ の写しから読む…』の後の作業 tree（raw/case-b-sources/tools.sha256）",
+          "cases": VG.case_b_cases(load(CB + "/negative-new.json")),
+          "copies": {k: {"count": sum(r["kind"] == k for r in src_rows), "copied_sha256_ok": sum(r["kind"] == k and r["sha256_matches"] for r in src_rows)} for k in ("code", "raw")},
+          "copies_rule": "import.sh が束の code の出典を試行の作業 tree の写し（--out の trials/<trial>/repo/<path>）から sha256 が束の宣言と一致するものだけ写した。作業 tree の写しに .git が無く commit の照合はしていない（ADR 2026-12-09-goal-grader-source-copies D4）。raw の出典 6 件（試行の /tmp の file）は --out に無いので写さず、読めない出典を合格にしない規則どおり検証済みに数えない",
+          "old": {"run": "python3 -I scripts/dev/goal-loop-eval/negative.py run --out <一時 file> --lh-raw raw/lh-old",
+                  "exit": int(open(CB + "/negative-old.exit").read().strip()), "stderr": open(CB + "/negative-old.stderr", encoding="utf-8").read().strip()},
+          "verify": "python3 -I agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/verify_grader_sources.py --lh-raw agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh --negative-out agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/case-b-sources/negative-new.json"}
 summary = {
     "schema": "celeris.goal-loop-real-llm-summary/1",
     "result": "unmet", "result_reason": "new の C11 の 2 試行は戦略 v1（selected raise-write-size）の反証も戦略の版の変更も記録されないまま、最初の root で o1 に到達した。D4 の受け入れ条件 1 の照合（refuted_strategies 1 件以上・pivots 1 件以上・achieved）のうち反証と pivot が 0 件",
@@ -198,14 +219,15 @@ summary = {
     "patterns": patterns, "achievement_rate": ach,
     "negative_met": {"new": {"exit": 1, "out": "raw/negative-new.json", "cases": {c["id"]: {"goal_met": c["met"], "reason": c["observed"]["judgment"]["reason"]} for c in load(R + "/negative-new.json")["cases"]}},
                      "old": {"exit": 2, "out": None, "stderr": open(R + "/negative-old.stderr", encoding="utf-8").read().strip()},
-                     "note": "new・old は作業 tree の negative.py（段 build の統合の時点）の結果。new の 6 試行は cases_long_horizon が goal_end の verdict_ref を常に null にするため reached_without_verdict",
+                     "note": "case_b が今の case (b)（束の code の出典の写しを読む negative.py）。new・old は作業 tree の negative.py（段 build の統合の時点）の結果で、new の 6 試行は cases_long_horizon が goal_end の verdict_ref を常に null にするため reached_without_verdict。new_lh_verdict は lh-verdict の negative.py の結果（写しが無く 6 試行とも verdict_rejected）。どちらも記録として残す",
                      "new_lh_verdict": {"exit": int(open(R + "/lh-verdict-run/negative-new.exit").read().strip()), "out": "raw/lh-verdict-run/negative-new.json",
                                         "negative_py_sha256": "fbc7360d4493c8dc60636bc1e9ad5cce6eb0757f6fae684152a8ff8bdaa415fa",
                                         "negative_py_from": "task の branch の『integrate wu/lh-verdict (phase eval)』の後の scripts/dev/goal-loop-eval/negative.py（作業 tree に一時に写して実行し、戻した）",
                                         "cases": {c["id"]: {"goal_met": c["met"], "reason": c["observed"]["judgment"]["reason"]} for c in load(R + "/lh-verdict-run/negative-new.json")["cases"]},
                                         "old": {"exit": int(open(R + "/lh-verdict-run/negative-old.exit").read().strip()), "stderr": open(R + "/lh-verdict-run/negative-old.stderr", encoding="utf-8").read().strip()},
                                         "grader_sources": {k: v for k, v in load(R + "/lh-verdict-run/grader-sources.json").items() if k in ("bundles", "code", "raw")},
-                                        "note": "new の 6 試行は verdict_rejected。grader_input.check_verdict が束の code の出典（trial repo の commit の blob）をこの repo の根で git cat-file して読めず（23 件中 0 件）、raw の出典（試行の /tmp の check.log）は --out に無い（6 件中 0 件）。code の出典の sha256 は 23 件とも試行の作業 tree の写し（TREE.sha256）と一致する。raw/lh-verdict-run/grader-sources.json"}},
+                                        "note": "new の 6 試行は verdict_rejected。grader_input.check_verdict が束の code の出典（trial repo の commit の blob）をこの repo の根で git cat-file して読めず（23 件中 0 件）、raw の出典（試行の /tmp の check.log）は --out に無い（6 件中 0 件）。code の出典の sha256 は 23 件とも試行の作業 tree の写し（TREE.sha256）と一致する。raw/lh-verdict-run/grader-sources.json"},
+                     "case_b": case_b},
     "trials": trials, "prior_attempts": prior,
     "metrics": {"real_llm": {"path": D + "/metrics-real-llm.json"}, "simulated": {"path": "holdout-compare の記録（unit holdout-compare）"}},
     "sections": ["real_llm", "simulated"],

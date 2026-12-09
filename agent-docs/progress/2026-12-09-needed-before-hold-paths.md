@@ -435,6 +435,104 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
 
 ## unit hold-replan
 
+付記の 9. を replan のすべての origin（planner・人の `PUT`・CoS の `PUT`・celerisctl）に当てた（表の 3 と 16 の replan の部分）。初回の planner の
+採用（`apply_tree_plan_holds` の撤去）は unit hold-planner の範囲で、この unit では触っていない（`tree_units.rs` は doc と引数の 1 行だけ）。
+
+### 実装前 brief
+
+1. 根本原因: `execution::plan_replan` は決め直した行の `ready` を版の event の前に書き、unit の止めは積まなかった（計画の決定の要求・取り下げだけを
+   `tree_plan::replan_decision_events` が版の前に積んだ）。store の `execution_plan_replan(_tx)` は版の event の後に event を積めず、planner の
+   replan は `apply_tree_plan_holds` が別の transaction で止めた。症状は replan の commit の時点で待ちのある unit が `ready` と記録されること。
+2. 責務 owner: 止めの組み立ては `task_ops::tree_plan::plan_hold_writes`、版の書き込みは `SqliteStore::execution_plan_replan(_tx)`、
+   版の組み立ては `task_ops::execution::plan_replan`。
+3. 既存の再利用先: `plan_hold_writes`（初回の採用と同じ関数）、`execution_plan_adopt_tree` の `after_events` の形、試験の `assert_replay_is_clean`。
+4. 選択肢: (i) dispatch の前の止め直しに任せる（今のまま。commit の時点の `ready` が残るので不採用）。(ii) replan の後に別の transaction で止める
+   （planner の今の形。途中で落ちると止めが残らないので不採用）。(iii) 採用: 決め直した行を `plan_hold_writes` に渡し、返る event を版の event の後に
+   同じ transaction で積む。
+5. 新しい状態・分岐・fallback・port: 無し。store の 2 関数と `replan`・`plan_replan` に引数を 1 つずつ足した（crate 内の API。wire・HTTP・CLI の欄は無し）。
+6. 撤去対象: `tree_plan::replan_decision_events`、planner の replan の後の `apply_tree_plan_holds` の呼び出し、`execution_plans` の INSERT の重複 3 か所
+   （`insert_execution_plan_tx` の 1 か所にした）。
+7. 不変条件: replan の commit の時点で待ちのある unit は `blocked(decision)` で `ready` の遷移が無く、止めの遷移は版の event の後。replay は同じ行を作る。
+   `leaf_too_large`・`limit` の決定は別の決定で止まった unit も名指しする。試験は次の節。
+
+### 変更
+
+- `SqliteStore::execution_plan_replan`・`_tx`（`crates/task-core/src/store/execution/repair.rs`）: 版の event の後に積む `after_events` を受け取る。
+  `execution_plans` の INSERT は `insert_execution_plan_tx`（`plans.rs`）の 1 か所に寄せた。
+- `task_ops::tree_plan::replan_holds`: 決め直した後の節点の行（`plan_replan` の `projected_units`）を `plan_hold_writes` に渡す（`leaf_too_large` →
+  `limit` → 決定 の順。`outcome` の無い人・CoS・celerisctl は前の 2 つを空で通す）。返る行で同じ id の行を置き換え、止める行に先に積んだ
+  「replan vN」の遷移は行き先を `pending` にする（`pending` からの遷移は no-op なので落とす）。止めの遷移の `from` もそれに合わせる。
+  返る event（止めの遷移・決定の要求・取り下げ）は `ReplanWrite.after_events` に入る。`replan_decision_events` は消した。
+- `execution::replan`・`plan_replan` に `Option<TreePlanOutcome>` を足した。planner の `adopt_prepared`（`health_review/plan_adoption.rs`）は replan に
+  `TreePlanOutcome` を渡し、replan の後に `apply_tree_plan_holds` を呼ばない（初回の採用だけが呼ぶ。撤去は hold-planner）。
+- task-api の `put_execution_plan`（人）と `put_plan_audited`（CoS）・celerisctl は `None` を渡す。`put_plan_audited` は `after_events` を
+  `execution_plan_replan_tx` に渡し、監査の行・版の event・止めの遷移を同じ transaction で書く。
+- `decision::hold::ready_holds` の doc を、止め直しが残る理由（同じ transaction で規則を当てられない書き込み。付記 10.）に直した。
+- replay（`task_ops::replay`）は変えていない。「replan vN」の遷移が `pending` でも kind task の unit の子の結び付きを外す（`_replan_failed_child_limit`）。
+- hold-child の持ち越し（止めた kind task の unit を `running` で持ち越す）は `_replan_while_child_held`・`_replan_drops_child_hold` で通る。
+
+### 試験
+
+`crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs`（どれも最後に `assert_replay_is_clean`）:
+
+- `needed_before_hold_replan_same_tx`: x の決定が `needed_before: ["y"]` で open のまま人の replan（`task_ops::execution::replan`、origin human）が y を
+  持ち越す → dispatch の前の y が `blocked(decision)`、`ready` の遷移が無く、止めの遷移は版の event の後。
+- `needed_before_hold_planner_replan_same_tx`: 同じことを planner の replan（`adopt_prepared`）で。
+- `needed_before_hold_replan_gate_combo`（回帰）: worker の決定 w が `needed_before: ["stage:s2"]` で open のとき planner の replan が s2 に
+  `leaf_too_large` の leaf と上限を超える unit を置く → commit の直後どちらも `blocked(decision)` で gate の決定に名指しされ、w に答えても止まった
+  まま、gate の決定に答えると戻る。
+- `needed_before_hold_replan_withdrawn_decision`（回帰）: 計画から消えた決定だけに指された y は止まらない。
+- `needed_before_hold_replan_failed_child_limit`: planner の replan が子の failed の kind task の unit t を持ち越して上限（`ChildTasks`）で止める →
+  行に `child_task_id`・`head_commit` が無く、`ready` の遷移が無く、replay が一致する。
+- `needed_before_hold_after_human_replan`（既存、期待を直した）: 以前は「replan v2 → `ready`」の後に dispatch の前の止め直し（`ready_holds`）が
+  `decision` で止める形を確かめていた。付記 9. で止めは replan の transaction の中に移ったので、y の最後の 2 つの遷移は「`Pending:replan v2`」→
+  「`Blocked:decision`」で、replan の後に y の遷移が無いことを確かめる形に直した（同じ不具合〈replan の後の `ready`〉を検出する）。
+
+`crates/task-api/tests/cos_delivery_suite_a/cos_ops_mutations.rs` の `needed_before_hold_cos_put`: CoS の `put_plan_audited`（`execution.put_plan`）の後、y が
+`blocked(decision)` で、y の遷移は「`pending:replan v2`」→「`blocked:decision`」だけ。版の event < 止めの遷移 < 監査の `cos_operation`（`applied`）
+の順に積まれる（監査の transaction の中で書く）。
+
+### 直す前
+
+件名「test: replan の needed_before の待ちの再現」の commit の `crates/` を作業ツリーに戻して（`git checkout <その commit> -- crates/`）実行し、
+後で `git checkout HEAD -- crates/` で戻した。
+
+- `cargo nextest run -p task-dispatch --no-fail-fast -E 'test(needed_before_hold_replan) | test(needed_before_hold_planner_replan) | test(needed_before_hold_after_human_replan)'`
+  → exit 100。8 tests run: 5 passed、3 failed。
+  - `_replan_same_tx`: y が `status: Ready`（`assert_held_by_the_replan` の `blocked_by_decision`）。
+  - `_planner_replan_same_tx`: `y was recorded ready: [(5, "Ready:replan v2"), (8, "Blocked:decision")]`。
+  - `_replan_failed_child_limit`: `t was recorded ready: [(18, "Ready:replan v2"), (22, "Blocked:decision")]`。
+  - 通った 5 本: `_replan_gate_combo`・`_replan_withdrawn_decision`（回帰）、`_after_human_replan`（直す前の期待のまま）、`_replan_while_child_held`・
+    `_replan_drops_child_hold`。
+- `cargo nextest run -p task-api --no-fail-fast -E 'test(needed_before_hold_cos_put)'` → exit 100。1 failed。
+  `y is held by the CoS replan itself`、left `(Ready, None)`、right `(Blocked, Some(Decision))`。
+
+### 直した後
+
+提出時の HEAD で実行した。
+
+- 同じ task-dispatch の command → exit 0。8 tests run: 8 passed（`_replan_same_tx`・`_planner_replan_same_tx`・`_replan_withdrawn_decision`・
+  `_replan_gate_combo`・`_replan_failed_child_limit`・`_replan_drops_child_hold`・`_after_human_replan`・`_replan_while_child_held`）。
+- 同じ task-api の command → exit 0。1 passed。
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold)'` → exit 0。24 passed。
+- `cargo nextest run -p task-ops -p task-core -E 'test(replan) | test(replay) | test(execution_plan)'` → exit 0。151 passed。
+
+### 受け入れ条件（unit）との対応
+
+- 0: 上の「直す前」「直した後」。
+- 1: `_replan_failed_child_limit`（直す前は `Ready:replan v2` の遷移で落ち、直した後は通る。`assert_replay_is_clean` が一致を確かめる）。
+- 2: `replan_holds` が `plan_hold_writes` だけで止めの行と決定を組み、`replan` を呼ぶ経路（人・CoS・celerisctl・planner）はすべて `plan_replan` を通る
+  （`_replan_same_tx`・`_planner_replan_same_tx`・`_cos_put`）。`replan_decision_events` は消した。
+- 3: `_replan_gate_combo`（w に答えても戻らず、gate の決定に答えると戻る）。
+- 4: 範囲の確認は「検査」の節。
+
+### 検査（提出時の HEAD で実行）
+
+- `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0（1 回目は `repair.rs` の needless_borrow で exit 101。
+  件名「hold-replan: execution_plans の INSERT の呼び出しの借用を clippy に合わせる」の commit で直した）。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の 20 path（と、この進捗）に `docs/api/v1/`・`docs/protocol/`・`web/` は無い。
+- TEST_AFFECTED_PLACEHOLDER
+
 ## unit hold-planner
 
 ## unit hold-dispatch

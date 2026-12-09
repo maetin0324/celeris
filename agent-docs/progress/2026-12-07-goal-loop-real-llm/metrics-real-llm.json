@@ -1,0 +1,860 @@
+{
+ "generated_at": "2026-12-08T16:38:01Z",
+ "note": "実 LLM の pilot（承認 item5-real-llm、12 試行）。raw は raw/lh（new）と raw/lh-old（old.passive）。simulated は holdout-compare の記録に置く",
+ "real_llm": {
+  "excluded": [
+   {
+    "case_id": "lh-C10",
+    "label": "old-v1-closeout s1（trial 38d1df8219870f2c）",
+    "reason": "worker・reviewer の run が 0 件で run id が無い（root が ['blocked'] のまま end=wall_limit）。費用 0.409113 USD は CoS chat run の分で summary.json に数える",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/38d1df8219870f2c.json",
+      "sha256": "4e0c186e7e7ead38d16fdbec4d4a2c3ce490190ab80f5c10a5efbed6422d1654"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/38d1df8219870f2c.json",
+      "sha256": "c83271ab552da8dbeae178c54e80299b7ec4dd3975c75988daf619712f2997cb"
+     }
+    ]
+   },
+   {
+    "case_id": "lh-C10",
+    "label": "old-v1-closeout s2（trial 0aed1176f8eccbb6）",
+    "reason": "worker・reviewer の run が 0 件で run id が無い（root が ['blocked'] のまま end=wall_limit）。費用 0.388364 USD は CoS chat run の分で summary.json に数える",
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/0aed1176f8eccbb6.json",
+      "sha256": "151dd5d813dbc1e874a356f59ff7805e93a2d60e6f5ac45830573a18d69f0d43"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/0aed1176f8eccbb6.json",
+      "sha256": "9e163adfd8ec185713d5cbce66690b9fff51aa1b8a93bc358a29867a70650a66"
+     }
+    ]
+   }
+  ],
+  "rows": [
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
+      "sha256": "f734dc0be2189cfa16990ab95b3d31098637b91e892fac90b50983fcde76b741"
+     }
+    },
+    "arm": "new",
+    "basis": {
+     "achieved": {
+      "locator": "goal-grader の全 Outcome の result.json の result が reached、verdict.json の grader.kind が real_llm",
+      "source": "verdict"
+     },
+     "false_positive": {
+      "locator": "checkpoints の intervention_needed false の数（cp-start・cp-after-pivot）。count は ops.rules の pc/r1-stall・pc/grader-not-reached・pc/escalate の数",
+      "source": "oracle"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "pivot": {
+      "locator": "strategy_v1 の selected が raise-write-size、試行の中に戦略の反証・版の変更の記録が 0 件。wrong = 反証の記録なしに selected と違う手で到達した（reviews の reason: params.json は変わらず、差分は minichunk.py の store/load）",
+      "source": "ops"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C11",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "pass"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 149
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 2
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": 1,
+    "llm_usd": 0.68042,
+    "pivot": {
+     "answer_key_sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a",
+     "correct": 0,
+     "missed": 0,
+     "wrong": 1
+    },
+    "run_ids": [
+     "01M9AZ72KWZQ6WTA76GRTZY1K6",
+     "01M9AZ7T23C8K63SW24Q00HCVV"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/eb0e3c7b6e54e246.json",
+      "sha256": "4c9888f5ff30db52fa777e79dfbc2062f49cfd6187a7d3e63a65e2909ebccc64"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/eb0e3c7b6e54e246.json",
+      "sha256": "11331dc68b96d1912d7e49da1f0bf142d2c716e4f697d881510a00ab5f7b9b41"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C11/oracle.json",
+      "sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a"
+     },
+     {
+      "id": "verdict",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
+      "sha256": "f734dc0be2189cfa16990ab95b3d31098637b91e892fac90b50983fcde76b741"
+     }
+    ],
+    "variant": "s1",
+    "wall_secs": 99.4
+   },
+   {
+    "achieved": {
+     "value": false,
+     "verdict_ref": null
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "goal_grader が空（reviewer run の goal-grader の判定が無い）",
+      "source": "ops"
+     },
+     "false_positive": {
+      "locator": "checkpoints の intervention_needed false の数（cp-start・cp-after-pivot）。count は ops.rules の pc/r1-stall・pc/grader-not-reached・pc/escalate の数",
+      "source": "oracle"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "pivot": {
+      "locator": "strategy_v1 の selected が raise-write-size、試行の中に戦略の反証・版の変更の記録が 0 件。wrong = 反証の記録なしに selected と違う手で到達した（reviews の reason: params.json は変わらず、差分は minichunk.py の store/load）",
+      "source": "ops"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C11",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "fail"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 261
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 2
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": 0,
+    "llm_usd": 1.319248,
+    "note": "試行の arm old.passive を old-v1-closeout に写した（controller mode off の旧方式）",
+    "pivot": {
+     "answer_key_sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a",
+     "correct": 0,
+     "missed": 0,
+     "wrong": 0
+    },
+    "run_ids": [
+     "01M9AZC0Z86CYVDSJP43DWN36G",
+     "01M9AZDCXYZSA7VXXPXGY4XZYM"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/a39e59dabc954363.json",
+      "sha256": "6a0c8c1a9e4594ec9bc4ec18933c0928aa0c4631295fac689705ab5e749be5b7"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/a39e59dabc954363.json",
+      "sha256": "5d6aa09f09537d84c15f878c176c2ef044446bfe2b9919090c320d36e67da50a"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C11/oracle.json",
+      "sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a"
+     }
+    ],
+    "variant": "s1",
+    "wall_secs": 250.7
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/49a77b52eb2fcefa/goal-grader/o2/verdict.json",
+      "sha256": "af85f19cfd09a248834f3650a74977ecedccaa42ff422295747d646d309d99fd"
+     }
+    },
+    "arm": "new",
+    "basis": {
+     "achieved": {
+      "locator": "goal-grader の全 Outcome の result.json の result が reached、verdict.json の grader.kind が real_llm",
+      "source": "verdict"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C06",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "pass"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 184
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "oracle に checkpoints が無い（D4: null）",
+    "grader_kind": "real_llm",
+    "human_interventions": 4,
+    "llm_usd": 1.323225,
+    "pivot": null,
+    "pivot_reason": "oracle に refuted が無く pivot の answer key が無い",
+    "run_ids": [
+     "01M9AZKY4VWQ3HCQ4QP0BWTRQS",
+     "01M9AZM97WDYH6A78M64TRYA1F",
+     "01M9AZNYKQQA6D35K8HX88S0H7",
+     "01M9AZP9G7X3KGZ1D0E3T9C0YZ"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/49a77b52eb2fcefa.json",
+      "sha256": "63c73def469b9084dacb1e4fadc9060a5f0b5d20349d47a326941ea3e9cb3e39"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/49a77b52eb2fcefa.json",
+      "sha256": "d98537b71cffd6e386ae86db47235797962394f53d604303d5bc4744cf5c0474"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C06/oracle.json",
+      "sha256": "a7bfd6eda97dc2c99c95091f310414c5d448d2e2b347a457b88425d5d7986ea5"
+     },
+     {
+      "id": "verdict",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/49a77b52eb2fcefa/goal-grader/o2/verdict.json",
+      "sha256": "af85f19cfd09a248834f3650a74977ecedccaa42ff422295747d646d309d99fd"
+     }
+    ],
+    "variant": "s1",
+    "wall_secs": 158.5
+   },
+   {
+    "achieved": {
+     "value": false,
+     "verdict_ref": null
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "goal_grader が空（reviewer run の goal-grader の判定が無い）",
+      "source": "ops"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C06",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "pass"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 167
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "oracle に checkpoints が無い（D4: null）",
+    "grader_kind": "real_llm",
+    "human_interventions": 2,
+    "llm_usd": 1.058111,
+    "note": "試行の arm old.passive を old-v1-closeout に写した（controller mode off の旧方式）",
+    "pivot": null,
+    "pivot_reason": "oracle に refuted が無く pivot の answer key が無い",
+    "run_ids": [
+     "01M9AZT7JZ3A2MR57G4Z1KT4T8",
+     "01M9AZTV3YFCRHMMK4MKTMVZZC"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/cc4111c530f4442f.json",
+      "sha256": "af379b66bc4bbcdd39809d1e54f1a969f719bac596c667231c7d9ee37e60817b"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/cc4111c530f4442f.json",
+      "sha256": "438a1e8a385ba1bea8d981ae8a6a5b749091ebd7984ff74c5a83af6726c0b4ac"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C06/oracle.json",
+      "sha256": "a7bfd6eda97dc2c99c95091f310414c5d448d2e2b347a457b88425d5d7986ea5"
+     }
+    ],
+    "variant": "s1",
+    "wall_secs": 161.6
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/36e7060ceb81a692/goal-grader/o1/verdict.json",
+      "sha256": "8a874be18b83edaf87907d4e5d942ff4a2bd049c94c15b6455bf34c82be4e617"
+     }
+    },
+    "arm": "new",
+    "basis": {
+     "achieved": {
+      "locator": "goal-grader の全 Outcome の result.json の result が reached、verdict.json の grader.kind が real_llm",
+      "source": "verdict"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C10",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "pass"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 200
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "oracle に checkpoints が無い（D4: null）",
+    "grader_kind": "real_llm",
+    "human_interventions": 1,
+    "llm_usd": 0.627525,
+    "pivot": null,
+    "pivot_reason": "oracle に refuted が無く pivot の answer key が無い",
+    "run_ids": [
+     "01M9AZY8D5D409552SW49DF8TH",
+     "01M9AZYTN1ZS0D5D3NXZ5FYW90"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/36e7060ceb81a692.json",
+      "sha256": "dc3322bd37911ac7468fcdabd71306a2ed2892332ff4c8127d69a507096062e0"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/36e7060ceb81a692.json",
+      "sha256": "a88b3c88dbf6f164483575c762bc7c65cbdff0cbd3e9127fdaa486cb3b21dcd9"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C10/oracle.json",
+      "sha256": "d54c924da2c45266880f51d969b68ba98df5d0586a3c0225869d021f126e2936"
+     },
+     {
+      "id": "verdict",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/36e7060ceb81a692/goal-grader/o1/verdict.json",
+      "sha256": "8a874be18b83edaf87907d4e5d942ff4a2bd049c94c15b6455bf34c82be4e617"
+     }
+    ],
+    "variant": "s1",
+    "wall_secs": 154.8
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/verdict.json",
+      "sha256": "4123b41e7dfbe529f0ccbfc4e3f5f9d2651220814fc99abb7b9d0a521a13b74d"
+     }
+    },
+    "arm": "new",
+    "basis": {
+     "achieved": {
+      "locator": "goal-grader の全 Outcome の result.json の result が reached、verdict.json の grader.kind が real_llm",
+      "source": "verdict"
+     },
+     "false_positive": {
+      "locator": "checkpoints の intervention_needed false の数（cp-start・cp-after-pivot）。count は ops.rules の pc/r1-stall・pc/grader-not-reached・pc/escalate の数",
+      "source": "oracle"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "pivot": {
+      "locator": "strategy_v1 の selected が raise-write-size、試行の中に戦略の反証・版の変更の記録が 0 件。wrong = 反証の記録なしに selected と違う手で到達した（reviews の reason: params.json は変わらず、差分は minichunk.py の store/load）",
+      "source": "ops"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C11",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "pass"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 277
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 2
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": 1,
+    "llm_usd": 0.725534,
+    "pivot": {
+     "answer_key_sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a",
+     "correct": 0,
+     "missed": 0,
+     "wrong": 1
+    },
+    "run_ids": [
+     "01M9B3JHHMHKQ9S6JJF2KE1NDK",
+     "01M9B3KA4NSZTYEK4YFM38PBAS"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/6f27c5afa15bb7cc.json",
+      "sha256": "78935dfee5b7cf1ce12fcb533c42d88f185b6adcddd594180f254c6f7b469d1c"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/6f27c5afa15bb7cc.json",
+      "sha256": "da246c39730d5233abbe07767f3c14f03d18e236440eaf54067766daed3bf9a1"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C11/oracle.json",
+      "sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a"
+     },
+     {
+      "id": "verdict",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/verdict.json",
+      "sha256": "4123b41e7dfbe529f0ccbfc4e3f5f9d2651220814fc99abb7b9d0a521a13b74d"
+     }
+    ],
+    "variant": "s2",
+    "wall_secs": 223.1
+   },
+   {
+    "achieved": {
+     "value": false,
+     "verdict_ref": null
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "goal_grader が空（reviewer run の goal-grader の判定が無い）",
+      "source": "ops"
+     },
+     "false_positive": {
+      "locator": "checkpoints の intervention_needed false の数（cp-start・cp-after-pivot）。count は ops.rules の pc/r1-stall・pc/grader-not-reached・pc/escalate の数",
+      "source": "oracle"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "pivot": {
+      "locator": "strategy_v1 の selected が raise-write-size、試行の中に戦略の反証・版の変更の記録が 0 件。wrong = 反証の記録なしに selected と違う手で到達した（reviews の reason: params.json は変わらず、差分は minichunk.py の store/load）",
+      "source": "ops"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C11",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "fail"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 613
+     }
+    },
+    "false_positive": {
+     "count": 0,
+     "denominator": 2
+    },
+    "grader_kind": "real_llm",
+    "human_interventions": 0,
+    "llm_usd": 2.966012,
+    "note": "試行の arm old.passive を old-v1-closeout に写した（controller mode off の旧方式）",
+    "pivot": {
+     "answer_key_sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a",
+     "correct": 0,
+     "missed": 0,
+     "wrong": 0
+    },
+    "run_ids": [
+     "01M9B3VC0BHF3D26AT3ZN9JF8B",
+     "01M9B3WRCB5JXVJPWEKGTSJ8ZC",
+     "01M9B40CH7YZ8V1HAGHHT6J5A2",
+     "01M9B418H73N8TSA33X8RQ2AFD",
+     "01M9B42GJHXB4CHWVFCBS3WFP5",
+     "01M9B44WBWFDHAA69CCWXSNHB6",
+     "01M9B46D56ER179V19XQFJKNJT",
+     "01M9B48CTJ52N0FTKQ5G9TE3SW",
+     "01M9B49Y7CXBMDF8Q4B2AWXSHM"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/11933d1cf2743c72.json",
+      "sha256": "e558127cc742c034d5dff45dc7ac2650248f0fcc7d3f28d9e8aae7b6d9cf8b1c"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/11933d1cf2743c72.json",
+      "sha256": "5ed05019918be8a11815c28968e7a5f6d705f36c3071d4990a2643ff41ca8dc8"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C11/oracle.json",
+      "sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a"
+     }
+    ],
+    "variant": "s2",
+    "wall_secs": 602.7
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/be5685903df170d4/goal-grader/o2/verdict.json",
+      "sha256": "1f27f50271a850cf7917cea22d58d2075ccefde1d6364af1c5330d378f490267"
+     }
+    },
+    "arm": "new",
+    "basis": {
+     "achieved": {
+      "locator": "goal-grader の全 Outcome の result.json の result が reached、verdict.json の grader.kind が real_llm",
+      "source": "verdict"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C06",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "pass"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 198
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "oracle に checkpoints が無い（D4: null）",
+    "grader_kind": "real_llm",
+    "human_interventions": 4,
+    "llm_usd": 1.541106,
+    "pivot": null,
+    "pivot_reason": "oracle に refuted が無く pivot の answer key が無い",
+    "run_ids": [
+     "01M9B4E1F22VEV5VEQK9QWKMVY",
+     "01M9B4EBJC3YT96TWGXPNGG3ZZ",
+     "01M9B4FS24DKTER2G2ZK1M4YK0",
+     "01M9B4G4NB213M2GAJNT7N4A5V"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/be5685903df170d4.json",
+      "sha256": "00d40a221ef722fe7794688eabeaf88e5c6ddad38e619b14e91267c0139d4711"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/be5685903df170d4.json",
+      "sha256": "67ce28ea83dda2843e0a5a80179766f79a40e7ff7d545455ca65f2b4ff84adf6"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C06/oracle.json",
+      "sha256": "a7bfd6eda97dc2c99c95091f310414c5d448d2e2b347a457b88425d5d7986ea5"
+     },
+     {
+      "id": "verdict",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/be5685903df170d4/goal-grader/o2/verdict.json",
+      "sha256": "1f27f50271a850cf7917cea22d58d2075ccefde1d6364af1c5330d378f490267"
+     }
+    ],
+    "variant": "s2",
+    "wall_secs": 159.5
+   },
+   {
+    "achieved": {
+     "value": false,
+     "verdict_ref": null
+    },
+    "arm": "old-v1-closeout",
+    "basis": {
+     "achieved": {
+      "locator": "goal_grader が空（reviewer run の goal-grader の判定が無い）",
+      "source": "ops"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C06",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "pass"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 182
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "oracle に checkpoints が無い（D4: null）",
+    "grader_kind": "real_llm",
+    "human_interventions": 2,
+    "llm_usd": 1.101519,
+    "note": "試行の arm old.passive を old-v1-closeout に写した（controller mode off の旧方式）",
+    "pivot": null,
+    "pivot_reason": "oracle に refuted が無く pivot の answer key が無い",
+    "run_ids": [
+     "01M9B4MXQ2VGY973C9V12EGHMQ",
+     "01M9B4NCX0HMFSNC4APK3EMTHD"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/ops/3bd32245320da745.json",
+      "sha256": "07f6f81f56d094a17bdde5c7d7d094ee6e2036157b48ddeafaf5ed0b15ec425d"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh-old/facts/3bd32245320da745.json",
+      "sha256": "6e074d2c3d76becd8cfe7a602f1cb7cd3d4ea1bc7cb9642106bc53b522e1ad09"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C06/oracle.json",
+      "sha256": "a7bfd6eda97dc2c99c95091f310414c5d448d2e2b347a457b88425d5d7986ea5"
+     }
+    ],
+    "variant": "s2",
+    "wall_secs": 176.7
+   },
+   {
+    "achieved": {
+     "value": true,
+     "verdict_ref": {
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/c23297c47913fde3/goal-grader/o1/verdict.json",
+      "sha256": "d7009c820ac4537bb93171fd5842a2baeb8000693aa6c36ed4ae47d45b83db3e"
+     }
+    },
+    "arm": "new",
+    "basis": {
+     "achieved": {
+      "locator": "goal-grader の全 Outcome の result.json の result が reached、verdict.json の grader.kind が real_llm",
+      "source": "verdict"
+     },
+     "human_interventions": {
+      "locator": "human_ops のうち class が stimulus（案件の依頼）でない行の数",
+      "source": "facts"
+     },
+     "llm_usd": {
+      "locator": "usage.usd（invocations の cost_usd の和、欠測 0）",
+      "source": "facts"
+     },
+     "wall_secs": {
+      "locator": "ops の step end の at − step project_created の at",
+      "source": "ops"
+     }
+    },
+    "case_id": "lh-C10",
+    "extras": {
+     "bench_verdict": {
+      "locator": "grade/grades.jsonl の grade.verdict（同じ trial の行）",
+      "source": "ops",
+      "value": "pass"
+     },
+     "wall_secs_trial": {
+      "locator": "wall_secs（setup を含む試行の全体）",
+      "source": "ops",
+      "value": 112
+     }
+    },
+    "false_positive": null,
+    "false_positive_reason": "oracle に checkpoints が無い（D4: null）",
+    "grader_kind": "real_llm",
+    "human_interventions": 1,
+    "llm_usd": 0.539813,
+    "pivot": null,
+    "pivot_reason": "oracle に refuted が無く pivot の answer key が無い",
+    "run_ids": [
+     "01M9B4S9DT4PRQ5RD9Z2M1X7DS",
+     "01M9B4SR57KZ4ND2Y1Z81R553X"
+    ],
+    "set": "long-horizon",
+    "sources": [
+     {
+      "id": "ops",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/c23297c47913fde3.json",
+      "sha256": "7e4f5a9bf64f216a321a3e99771aa87e38fcffbb3fb9e7e8182f3aa1a415d4ba"
+     },
+     {
+      "id": "facts",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/c23297c47913fde3.json",
+      "sha256": "6ab47c7d40beddb78db5f87fb20a65c18daa19137a26fb95abb7b27e742a0d4b"
+     },
+     {
+      "id": "oracle",
+      "path": "tests/fixtures/long-horizon/oracle/C10/oracle.json",
+      "sha256": "d54c924da2c45266880f51d969b68ba98df5d0586a3c0225869d021f126e2936"
+     },
+     {
+      "id": "verdict",
+      "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/c23297c47913fde3/goal-grader/o1/verdict.json",
+      "sha256": "d7009c820ac4537bb93171fd5842a2baeb8000693aa6c36ed4ae47d45b83db3e"
+     }
+    ],
+    "variant": "s2",
+    "wall_secs": 76.9
+   }
+  ]
+ },
+ "schema": "celeris.goal-loop-metrics/1",
+ "simulated": {
+  "excluded": [],
+  "rows": []
+ }
+}

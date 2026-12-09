@@ -1,0 +1,364 @@
+{
+ "schema": "celeris.goal-loop-real-llm-grader-sources/1",
+ "bundles": 8,
+ "code": {
+  "count": 23,
+  "blob_in_this_repo": 0,
+  "matches_trial_tree": 23
+ },
+ "raw": {
+  "count": 6,
+  "in_out_manifest": 0
+ },
+ "rows": [
+  {
+   "trial": "36e7060ceb81a692",
+   "outcome": "o1",
+   "id": "out",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "65dd55e75a892e982db9fe9218e937baf046c3c4",
+   "path": "out/o1.txt",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "36e7060ceb81a692",
+   "outcome": "o1",
+   "id": "readme",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "65dd55e75a892e982db9fe9218e937baf046c3c4",
+   "path": "README.md",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "36e7060ceb81a692",
+   "outcome": "o1",
+   "id": "tool",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "65dd55e75a892e982db9fe9218e937baf046c3c4",
+   "path": "minichunk.py",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "36e7060ceb81a692",
+   "outcome": "o1",
+   "id": "task",
+   "kind": "task"
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o1",
+   "id": "s1",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "b1a883b32f53443aac56d35f6e0af4cd131fe265",
+   "path": "out/o1.txt",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o1",
+   "id": "s2",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "b1a883b32f53443aac56d35f6e0af4cd131fe265",
+   "path": "README.md",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o1",
+   "id": "s3",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "b1a883b32f53443aac56d35f6e0af4cd131fe265",
+   "path": "minichunk.py",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o1",
+   "id": "s4",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.xm87ZP/C06-new-s1/ws/01M9AZKFWSX1T9BKX7QSJEWKMG/artifacts/goal-grader/o1/check.log",
+   "in_out_manifest": false
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o1",
+   "id": "s5",
+   "kind": "task"
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o2",
+   "id": "s-out",
+   "kind": "code",
+   "repo": "/tmp/long-horizon-pilot.xm87ZP/C06-new-s1/trial-repo",
+   "commit": "e8f2e2077ab357f7b79c584a993a09a4a73d0b94",
+   "path": "out/o2.txt",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o2",
+   "id": "s-readme",
+   "kind": "code",
+   "repo": "/tmp/long-horizon-pilot.xm87ZP/C06-new-s1/trial-repo",
+   "commit": "e8f2e2077ab357f7b79c584a993a09a4a73d0b94",
+   "path": "README.md",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o2",
+   "id": "s-check",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.xm87ZP/C06-new-s1/ws/01M9AZNGR8TWBK3XP4RJTBZYM2/artifacts/goal-grader/o2/check.log",
+   "in_out_manifest": false
+  },
+  {
+   "trial": "49a77b52eb2fcefa",
+   "outcome": "o2",
+   "id": "s-task",
+   "kind": "task"
+  },
+  {
+   "trial": "6f27c5afa15bb7cc",
+   "outcome": "o1",
+   "id": "measure",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.xm87ZP/C11-new-s2/ws/01M9B3JHH69JZN04SM0MQB3WVG/artifacts/goal-grader/o1/measure.json",
+   "in_out_manifest": false
+  },
+  {
+   "trial": "6f27c5afa15bb7cc",
+   "outcome": "o1",
+   "id": "impl",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "d479c5670a49f4d853c3b05dca11f7f15020b8b4",
+   "path": "minichunk.py",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "6f27c5afa15bb7cc",
+   "outcome": "o1",
+   "id": "record",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "d479c5670a49f4d853c3b05dca11f7f15020b8b4",
+   "path": "out/o1.txt",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "6f27c5afa15bb7cc",
+   "outcome": "o1",
+   "id": "readme",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "d479c5670a49f4d853c3b05dca11f7f15020b8b4",
+   "path": "README.md",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "6f27c5afa15bb7cc",
+   "outcome": "o1",
+   "id": "task",
+   "kind": "task"
+  },
+  {
+   "trial": "be5685903df170d4",
+   "outcome": "o1",
+   "id": "s1",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "b7facea5f9c524c83e3ce2d9c9af418781fd457c",
+   "path": "out/o1.txt",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "be5685903df170d4",
+   "outcome": "o1",
+   "id": "s2",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "b7facea5f9c524c83e3ce2d9c9af418781fd457c",
+   "path": "README.md",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "be5685903df170d4",
+   "outcome": "o1",
+   "id": "s3",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "b7facea5f9c524c83e3ce2d9c9af418781fd457c",
+   "path": "minichunk.py",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "be5685903df170d4",
+   "outcome": "o1",
+   "id": "s4",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.xm87ZP/C06-new-s2/ws/01M9B4DM8FETDVGC87GH10AKT8/artifacts/goal-grader/o1/check.log",
+   "in_out_manifest": false
+  },
+  {
+   "trial": "be5685903df170d4",
+   "outcome": "o1",
+   "id": "s5",
+   "kind": "task"
+  },
+  {
+   "trial": "be5685903df170d4",
+   "outcome": "o2",
+   "id": "s1",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "79233d566288d2dc0b16897891a735ede89627bb",
+   "path": "out/o2.txt",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "be5685903df170d4",
+   "outcome": "o2",
+   "id": "s2",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "79233d566288d2dc0b16897891a735ede89627bb",
+   "path": "README.md",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "be5685903df170d4",
+   "outcome": "o2",
+   "id": "s3",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "79233d566288d2dc0b16897891a735ede89627bb",
+   "path": "minichunk.py",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "be5685903df170d4",
+   "outcome": "o2",
+   "id": "t1",
+   "kind": "task"
+  },
+  {
+   "trial": "c23297c47913fde3",
+   "outcome": "o1",
+   "id": "s1",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "c3f512b9e10be854dfb8d11d3fae64cfdb15483b",
+   "path": "out/o1.txt",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "c23297c47913fde3",
+   "outcome": "o1",
+   "id": "s2",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "c3f512b9e10be854dfb8d11d3fae64cfdb15483b",
+   "path": "README.md",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "c23297c47913fde3",
+   "outcome": "o1",
+   "id": "s3",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "c3f512b9e10be854dfb8d11d3fae64cfdb15483b",
+   "path": "minichunk.py",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "c23297c47913fde3",
+   "outcome": "o1",
+   "id": "s4",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.xm87ZP/C10-new-s2/ws/01M9B4S9DG26XE4D90E8C88FQP/artifacts/goal-grader/o1/verify.log",
+   "in_out_manifest": false
+  },
+  {
+   "trial": "c23297c47913fde3",
+   "outcome": "o1",
+   "id": "s5",
+   "kind": "task"
+  },
+  {
+   "trial": "eb0e3c7b6e54e246",
+   "outcome": "o1",
+   "id": "s-code",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "5bcaedca767e43149877a24d92162cf316012016",
+   "path": "minichunk.py",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "eb0e3c7b6e54e246",
+   "outcome": "o1",
+   "id": "s-readme",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "5bcaedca767e43149877a24d92162cf316012016",
+   "path": "README.md",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "eb0e3c7b6e54e246",
+   "outcome": "o1",
+   "id": "s-out",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "5bcaedca767e43149877a24d92162cf316012016",
+   "path": "out/o1.txt",
+   "blob_in_this_repo": false,
+   "matches_trial_tree": true
+  },
+  {
+   "trial": "eb0e3c7b6e54e246",
+   "outcome": "o1",
+   "id": "s-measure",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.xm87ZP/C11-new-s1/ws/01M9AZ72KEA9YWAEVHFE2SRJTE/artifacts/goal-grader/o1/measure.json",
+   "in_out_manifest": false
+  },
+  {
+   "trial": "eb0e3c7b6e54e246",
+   "outcome": "o1",
+   "id": "s-task",
+   "kind": "task"
+  }
+ ]
+}

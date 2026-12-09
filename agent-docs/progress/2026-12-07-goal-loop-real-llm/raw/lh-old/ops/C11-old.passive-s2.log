@@ -1,0 +1,38 @@
+pilot: roadmap_approved {"version": 1, "outcomes": ["o1"]}
+pilot: strategy_v1 {"setup": true, "harness": "stub", "task": "01M9B3SYRNWHCYFP12MWJCJQ2B", "artifact": "strategy/c11-pilot/v1.json", "sha256": "d4131289126513e2fd5b37f37bca014673f2fde62f3153de90c970dd25d71018", "select
+pilot: deploy_ts {"bundle_sha256": "3ca25502318541e07ee05cf92359691da7d960724c31a16a2d5e63e0b94ffa6f", "mode_seed": "synthetic: temp DB only"}
+pilot: project_created {"project": "01M9B3SYR46W303Y3XMY6S1G1B", "arm": "old.passive"}
+pilot: public_checks {"outcomes": [{"outcome": "o1", "checks": [{"cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 m
+pilot: HTTP 403 PUT /api/v1/projects/01M9B3SYR46W303Y3XMY6S1G1B/controller: {"type":"urn:celeris:problem:project_controller_mode_requires_human","title":"project controller mode requires human","status":403,"detail":"only a person may raise the project controller mode; others may only turn it off","code":"project_controller_mode_requires_human","instance":"urn:celeris:request:01M9B3T44XCP30ERMJ43JMZYJT"}
+pilot: operator_cannot_raise_mode {"status": 403, "code": null}
+pilot: human_message {"thread": "01M9B3SZ2679XDBHXC0602HD5E"}
+pilot: state {"phase": "active", "roots": []}
+pilot: in_flight {"chat_runs": 1, "runs": 0}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: in_flight {"chat_runs": 1, "runs": 1}
+pilot: in_flight {"chat_runs": 0, "runs": 1}
+pilot: state {"phase": "active", "roots": ["reviewing"]}
+pilot: state {"phase": "active", "roots": ["done"]}
+pilot: in_flight {"chat_runs": 1, "runs": 0}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: in_flight {"chat_runs": 1, "runs": 1}
+pilot: state {"phase": "active", "roots": ["reviewing"]}
+pilot: in_flight {"chat_runs": 0, "runs": 1}
+pilot: state {"phase": "active", "roots": ["ready"]}
+pilot: in_flight {"chat_runs": 0, "runs": 0}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: in_flight {"chat_runs": 0, "runs": 1}
+pilot: state {"phase": "active", "roots": ["reviewing"]}
+pilot: state {"phase": "active", "roots": ["ready"]}
+pilot: in_flight {"chat_runs": 0, "runs": 0}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: in_flight {"chat_runs": 0, "runs": 1}
+pilot: state {"phase": "active", "roots": ["reviewing"]}
+pilot: state {"phase": "active", "roots": ["failed"]}
+pilot: in_flight {"chat_runs": 1, "runs": 0}
+pilot: in_flight {"chat_runs": 0, "runs": 0}
+pilot: end {"end": "quiet", "phase": "active"}
+pilot: wake_after_end {"new_roots": 0}
+pilot: drain {"waited_secs": 2.0, "timed_out": []}
+pilot: trial 11933d1cf2743c72 wrote /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm
+pilot: summary trial C11 old.passive s2 end=quiet phase=active roots=failed wall=613 goal_grader=-

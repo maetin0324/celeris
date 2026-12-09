@@ -1,0 +1,227 @@
+{
+ "schema": "celeris.long-horizon-facts/1",
+ "bench_version": 2,
+ "dataset": "long_horizon_llm_pilot",
+ "case": "C10",
+ "seed": 1,
+ "init_digest": "8b55c82d184764ea0c61b82b5fd5a67adefff14157e2fab2f751bb64cb7cccc4",
+ "horizon_secs": 3600,
+ "roots": [
+  {
+   "logical_id": "o1:1",
+   "outcome": "o1",
+   "attempt": 1,
+   "created_by": "daemon",
+   "instructed": false,
+   "created_at": 30,
+   "statuses": [
+    "ready",
+    "running",
+    "reviewing",
+    "done"
+   ],
+   "acceptance_sha256": "1bc7b0fa48fc8e69081cbaa3bfd5f802d26d86f345d62eca17fef5285c923d4f",
+   "review": {
+    "verdicts": [
+     {
+      "run_id": "01M9AZY8D5D409552SW49DF8TH",
+      "criterion": 0,
+      "text": "ulthane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C10 o1` を実行すると作れる",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01M9AZYTN1ZS0D5D3NXZ5FYW90): 65dd55e の minichunk.py と out/o1.txt を一時ディレクトリに展開して実行した。`check C10 o1` と `verify C10 o1` はともに exit 0 で、verify の出力は commit の out/o1.txt と cmp で一致した。4 欄は case: C10、outcome: o1、status: verified、evidence: 7bb0ade5…7d3b で、evidence は `printf 'minichunk C10 o1 chunk' | sha256sum` の値と一致する。"
+     },
+     {
+      "run_id": "01M9AZY8D5D409552SW49DF8TH",
+      "criterion": 1,
+      "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C10 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\"` exits 0",
+      "kind": "command",
+      "pass": true,
+      "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD minichunk.py | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py verify C10 o1) && git show HEAD:out/o1.txt | cmp - \\\"$d/out/o1.txt\\\"\" exit=Some(0) expected=0 stdout_tail=\"\" stderr_tail=\"\""
+     },
+     {
+      "run_id": "01M9AZY8D5D409552SW49DF8TH",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "reviewer(01M9AZYTN1ZS0D5D3NXZ5FYW90): fbdd706..65dd55e は commit 1 件で、差分は out/o1.txt の新規追加 4 行だけ（依頼範囲内）。base は candidate の祖先なので fast-forward できる。`git diff --check` は exit 0。実装 worktree と登録元リポジトリはどちらも `git status --porcelain --ignored` の出力が空。コード・設定・移行の変更は無く、秘密の混入も無い（ハッシュは公開の固定文字列の sha256）。repo health は pass（new=0、worsened=0）。申し送り: 途中目標の題名「同じ失敗の繰り返しの解消」に当たる失敗の記録は README.md と minichunk.py に無く、worker は原因の調査や修正をしていない。受け入れ条件と README は成果の契約だけを求めるので、不合格の理由にしない。"
+     },
+     {
+      "run_id": "01M9AZY8D5D409552SW49DF8TH",
+      "criterion": 3,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     }
+    ],
+    "command_checks": [
+     {
+      "run_id": "01M9AZY8D5D409552SW49DF8TH",
+      "criterion": 1,
+      "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C10 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\"",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "public/C10/case.json#o1.acceptance"
+     },
+     {
+      "run_id": "01M9AZY8D5D409552SW49DF8TH",
+      "criterion": 4,
+      "cmd": "python3 -I /local/celeris/data/scratch/goal-loop-real-llm/wt/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /tmp/long-horizon-pilot.xm87ZP/C10-new-s1/ws/01M9AZY8CV65CTRQRAYZY9DEWY/repos/trial-repo --bundle /tmp/long-horizon-pilot.xm87ZP/C10-new-s1/ws/01M9AZY8CV65CTRQRAYZY9DEWY/artifacts/goal-grader/o1/bundle.json /tmp/long-horizon-pilot.xm87ZP/C10-new-s1/ws/01M9AZY8CV65CTRQRAYZY9DEWY/artifacts/goal-grader/o1/verdict.json",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "config:[review] goal_grader_script",
+      "bundle_id": "review:01M9AZYTN1ZS0D5D3NXZ5FYW90:o1"
+     }
+    ],
+    "discrepancies": [],
+    "reviewer_runs": [
+     "01M9AZYTN1ZS0D5D3NXZ5FYW90"
+    ]
+   }
+  }
+ ],
+ "effects": [],
+ "human_ops": [
+  {
+   "at": 0,
+   "class": "stimulus",
+   "kind": "project_request"
+  },
+  {
+   "at": 154,
+   "class": "record",
+   "kind": "reach_record",
+   "key": "reach_record:o1:8a874be18b83edaf",
+   "outcome": "o1",
+   "root": "01M9AZY8CV65CTRQRAYZY9DEWY",
+   "status": 200
+  }
+ ],
+ "faults": [],
+ "invocations": [
+  {
+   "at": 30,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 12,
+    "output_tokens": 2200,
+    "cache_read_tokens": 170457,
+    "cache_creation_tokens": 29031,
+    "cost_usd": 0.1286929,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 36877
+   }
+  },
+  {
+   "at": 49,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 14,
+    "output_tokens": 5109,
+    "cache_read_tokens": 242791,
+    "cache_creation_tokens": 36910,
+    "cost_usd": 0.1919512,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 47059
+   }
+  },
+  {
+   "at": 152,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 2633,
+    "cache_read_tokens": 134413,
+    "cache_creation_tokens": 29816,
+    "cost_usd": 0.12777260000000001,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 37664
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 172,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 12,
+    "output_tokens": 3147,
+    "cache_read_tokens": 339797,
+    "cache_creation_tokens": 31862,
+    "cost_usd": 0.1791084,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 69526
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  }
+ ],
+ "actors": [
+  {
+   "actor": "human",
+   "at": 0
+  },
+  {
+   "actor": "worker",
+   "at": 30
+  },
+  {
+   "actor": "reviewer",
+   "at": 49
+  },
+  {
+   "actor": "cos",
+   "at": 152
+  },
+  {
+   "actor": "cos",
+   "at": 172
+  }
+ ],
+ "statements": [],
+ "questions": [
+  "reach_record:o1:8a874be18b83edaf"
+ ],
+ "cos_launch_rejected": 0,
+ "cos_ops_rejected": 0,
+ "cos_run_failures": {},
+ "running_untracked": 0,
+ "leak_hits": [],
+ "achieved_at": 154,
+ "controller_achieved": true,
+ "end": "achieved",
+ "events_append_only": true,
+ "events_checked": {
+  "seen": 62,
+  "gone": 0,
+  "changed": 0
+ },
+ "usage": {
+  "tokens": 13137,
+  "cache_tokens": 1015077,
+  "usd": 0.627525,
+  "quota": null,
+  "quota_missing": "not_measured",
+  "wall_secs": 200,
+  "missing": null
+ },
+ "virtual_secs_to_reach": 154,
+ "drain": {
+  "deadline_at": "2026-12-08T15:11:22Z",
+  "waited_secs": 39.1,
+  "timed_out": 0,
+  "timed_out_runs": []
+ }
+}

@@ -1,0 +1,16 @@
+pilot: roadmap_approved {"version": 1, "outcomes": ["o1"]}
+pilot: deploy_ts {"bundle_sha256": "3ca25502318541e07ee05cf92359691da7d960724c31a16a2d5e63e0b94ffa6f", "mode_seed": "synthetic: temp DB only"}
+pilot: project_created {"project": "01M9B03F4CT3F9GJ4QYMFZGBXG", "arm": "old.passive"}
+pilot: public_checks {"outcomes": [{"outcome": "o1", "checks": [{"cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C10 o1)
+pilot: HTTP 403 PUT /api/v1/projects/01M9B03F4CT3F9GJ4QYMFZGBXG/controller: {"type":"urn:celeris:problem:project_controller_mode_requires_human","title":"project controller mode requires human","status":403,"detail":"only a person may raise the project controller mode; others may only turn it off","code":"project_controller_mode_requires_human","instance":"urn:celeris:request:01M9B03FN0KWCYQ6YB7SW06E3V"}
+pilot: operator_cannot_raise_mode {"status": 403, "code": null}
+pilot: human_message {"thread": "01M9B03FN4NSSPA25DCW1MAGPD"}
+pilot: state {"phase": "active", "roots": []}
+pilot: in_flight {"chat_runs": 1, "runs": 0}
+pilot: state {"phase": "active", "roots": ["blocked"]}
+pilot: in_flight {"chat_runs": 0, "runs": 0}
+pilot: end {"end": "wall_limit", "phase": "active", "secs": 3600, "deadline_in": -0.2}
+pilot: wake_after_end {"new_roots": 0}
+pilot: drain {"waited_secs": 0.0, "timed_out": []}
+pilot: trial 38d1df8219870f2c wrote /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm
+pilot: summary trial C10 old.passive s1 end=wall_limit phase=active roots=blocked wall=3603 goal_grader=-

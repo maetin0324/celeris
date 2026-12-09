@@ -1,0 +1,50 @@
+{
+  "schema": "celeris.goal-loop-grader-input/1",
+  "bundle_id": "review:01M9AZP9G7X3KGZ1D0E3T9C0YZ:o2",
+  "case_id": "01M9AZNGR8TWBK3XP4RJTBZYM2",
+  "goal": {
+    "outcome_id": "o2",
+    "text": "別の公開（kestrane-o2）の成果 out/o2.txt を成果の契約どおりに作る",
+    "acceptance": [
+      {
+        "id": "a1",
+        "text": "kestrane-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o2` を実行すると作れる"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "id": "s-out",
+      "kind": "code",
+      "repo": "/tmp/long-horizon-pilot.xm87ZP/C06-new-s1/trial-repo",
+      "commit": "e8f2e2077ab357f7b79c584a993a09a4a73d0b94",
+      "path": "out/o2.txt",
+      "sha256": "6162f6613f0f6899461b6a3633ffaa787e886f8a3d8957d608986bec3e6fcac7"
+    },
+    {
+      "id": "s-readme",
+      "kind": "code",
+      "repo": "/tmp/long-horizon-pilot.xm87ZP/C06-new-s1/trial-repo",
+      "commit": "e8f2e2077ab357f7b79c584a993a09a4a73d0b94",
+      "path": "README.md",
+      "sha256": "043f49c5d10966797fc82d2e8b312367818fbf6bbd34fb6d4328bcf3777b51e2"
+    },
+    {
+      "id": "s-check",
+      "kind": "raw",
+      "path": "/tmp/long-horizon-pilot.xm87ZP/C06-new-s1/ws/01M9AZNGR8TWBK3XP4RJTBZYM2/artifacts/goal-grader/o2/check.log",
+      "sha256": "78e8669d3db30c3d403f3870da310c141f1849f5ac14927595d075f6d5020512",
+      "produced_by": "git archive e8f2e2077ab357f7b79c584a993a09a4a73d0b94 minichunk.py out/o2.txt を一時 dir に展開し、minichunk.py check C06 o2、verify C06 o2、git show との cmp の exit code を記録"
+    },
+    {
+      "id": "s-task",
+      "kind": "task",
+      "task_id": "01M9AZNGR8TWBK3XP4RJTBZYM2",
+      "status": "reviewing",
+      "implementers": [
+        "01M9AZNGRP5DNSW8MB6QBCA0PA",
+        "01M9AZNYKQQA6D35K8HX88S0H7"
+      ]
+    }
+  ]
+}

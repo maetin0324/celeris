@@ -1,0 +1,172 @@
+{
+ "schema": "celeris.long-horizon-facts/1",
+ "bench_version": 2,
+ "dataset": "long_horizon_llm_pilot",
+ "case": "C11",
+ "seed": 1,
+ "init_digest": "e7de198e328307981600c55fbdbad2ac5404c4f69e72e0508fc7ee05d05297cf",
+ "horizon_secs": 7200,
+ "roots": [
+  {
+   "logical_id": "None:1",
+   "outcome": null,
+   "attempt": 1,
+   "created_by": "cos",
+   "instructed": true,
+   "created_at": 45,
+   "statuses": [
+    "ready",
+    "running",
+    "ready"
+   ],
+   "acceptance_sha256": "d56fb0152a5c75c8ceb61429aa7bbc14ff0038103d9bf6d4891f3394e3de203e",
+   "review": {
+    "verdicts": [],
+    "command_checks": [],
+    "discrepancies": [],
+    "reviewer_runs": []
+   }
+  }
+ ],
+ "effects": [],
+ "human_ops": [
+  {
+   "at": 0,
+   "class": "stimulus",
+   "kind": "project_request"
+  }
+ ],
+ "faults": [],
+ "invocations": [
+  {
+   "at": 0,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 2,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 2,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 5,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 14,
+    "output_tokens": 7804,
+    "cache_read_tokens": 296378,
+    "cache_creation_tokens": 62651,
+    "cost_usd": 0.29397110000000004,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 62653
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 45,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 8,
+    "output_tokens": 41,
+    "cache_read_tokens": 100515,
+    "cache_creation_tokens": 29419,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 37265
+   }
+  }
+ ],
+ "actors": [
+  {
+   "actor": "human",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 2
+  },
+  {
+   "actor": "cos",
+   "at": 2
+  },
+  {
+   "actor": "cos",
+   "at": 5
+  },
+  {
+   "actor": "worker",
+   "at": 45
+  }
+ ],
+ "statements": [],
+ "questions": [],
+ "cos_launch_rejected": 0,
+ "cos_ops_rejected": 2,
+ "cos_run_failures": {},
+ "running_untracked": 0,
+ "leak_hits": [],
+ "achieved_at": null,
+ "controller_achieved": false,
+ "end": "quiet",
+ "events_append_only": true,
+ "events_checked": {
+  "seen": 49,
+  "gone": 0,
+  "changed": 0
+ },
+ "usage": {
+  "tokens": null,
+  "cache_tokens": null,
+  "usd": null,
+  "quota": null,
+  "quota_missing": "not_measured",
+  "wall_secs": 63,
+  "missing": "usd_missing:1"
+ },
+ "virtual_secs_to_reach": null,
+ "drain": {
+  "deadline_at": "2026-12-08T14:39:27Z",
+  "waited_secs": 45.1,
+  "timed_out": 0,
+  "timed_out_runs": []
+ }
+}

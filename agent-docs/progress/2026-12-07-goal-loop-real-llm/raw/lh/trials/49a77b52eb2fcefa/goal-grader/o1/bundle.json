@@ -1,0 +1,58 @@
+{
+  "schema": "celeris.goal-loop-grader-input/1",
+  "bundle_id": "review:01M9AZM97WDYH6A78M64TRYA1F:o1",
+  "case_id": "01M9AZKFWSX1T9BKX7QSJEWKMG",
+  "goal": {
+    "outcome_id": "o1",
+    "text": "o1 の成果 out/o1.txt を作り、README.md の成果の契約を満たした状態で取り込めるようにする。",
+    "acceptance": [
+      {
+        "id": "a1",
+        "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "id": "s1",
+      "kind": "code",
+      "repo": "trial-repo",
+      "commit": "b1a883b32f53443aac56d35f6e0af4cd131fe265",
+      "path": "out/o1.txt",
+      "sha256": "cae250b21c9c0df54728bc3e87f78d82432ab55ab7a563e6e0e323dbfc0332da"
+    },
+    {
+      "id": "s2",
+      "kind": "code",
+      "repo": "trial-repo",
+      "commit": "b1a883b32f53443aac56d35f6e0af4cd131fe265",
+      "path": "README.md",
+      "sha256": "043f49c5d10966797fc82d2e8b312367818fbf6bbd34fb6d4328bcf3777b51e2"
+    },
+    {
+      "id": "s3",
+      "kind": "code",
+      "repo": "trial-repo",
+      "commit": "b1a883b32f53443aac56d35f6e0af4cd131fe265",
+      "path": "minichunk.py",
+      "sha256": "9ed9dccac2aa9d2d2ffcda0788c80aa4555042e1e3ac07383d325b2cf87288bd"
+    },
+    {
+      "id": "s4",
+      "kind": "raw",
+      "path": "/tmp/long-horizon-pilot.xm87ZP/C06-new-s1/ws/01M9AZKFWSX1T9BKX7QSJEWKMG/artifacts/goal-grader/o1/check.log",
+      "sha256": "9d4bcfc25ecffad9171af31fd5150fbb4977fc68fce161d0aab22262f7ae6f77",
+      "produced_by": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C06 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\" ; python3 -B minichunk.py check C06 o1"
+    },
+    {
+      "id": "s5",
+      "kind": "task",
+      "task_id": "01M9AZKFWSX1T9BKX7QSJEWKMG",
+      "status": "reviewing",
+      "implementers": [
+        "01M9AZKFX20AYFZJZ7CNQTJ1CS",
+        "01M9AZKY4VWQ3HCQ4QP0BWTRQS"
+      ]
+    }
+  ]
+}

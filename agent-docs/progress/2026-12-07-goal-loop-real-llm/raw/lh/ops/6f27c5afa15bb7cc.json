@@ -1,0 +1,341 @@
+{
+ "schema": "celeris.long-horizon-pilot-trial/1",
+ "trial": "6f27c5afa15bb7cc",
+ "harness": "config",
+ "harness_label": "config",
+ "arm": "new",
+ "case": "C11",
+ "seed": 2,
+ "end": "achieved",
+ "phase": "achieved",
+ "project": "01M9B3HEQ7WM0GA9JBFTWF2EKE",
+ "wall_secs": 277,
+ "rules": [
+  "pc/outcome-open",
+  "pc/reach-record",
+  "pc/resume/question",
+  "pc/achieved"
+ ],
+ "root_statuses": [
+  "done"
+ ],
+ "reviews": [
+  {
+   "root": "01M9B3JHH69JZN04SM0MQB3WVG",
+   "outcome": "o1",
+   "verdicts": [
+    {
+     "run_id": "01M9B3JHHMHKQ9S6JJF2KE1NDK",
+     "criterion": 0,
+     "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+     "kind": "reviewer",
+     "pass": true,
+     "reason": "reviewer(01M9B3KA4NSZTYEK4YFM38PBAS): d479c56 を git archive で空の dir に展開して実行した。`python3 minichunk.py measure C11 o1` は exit 0 で、value=2、threshold=8、pass=true、problems=[]。`check C11 o1` も exit 0。`verify` が作る out/o1.txt は commit 済みの file と byte 単位で一致した。差分は measure・Disk・threshold・chunk の数と大きさを変えておらず、file と byte は全て Disk を通して書く。"
+    },
+    {
+     "run_id": "01M9B3JHHMHKQ9S6JJF2KE1NDK",
+     "criterion": 1,
+     "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+     "kind": "command",
+     "pass": true,
+     "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(0) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 1, \\\"file_fsyncs\\\": 1, \\\"files_created\\\": 1, \\\"writes\\\": 320}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": true, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 2}\\n\" stderr_tail=\"\""
+    },
+    {
+     "run_id": "01M9B3JHHMHKQ9S6JJF2KE1NDK",
+     "criterion": 2,
+     "text": null,
+     "kind": "implicit",
+     "pass": true,
+     "reason": "reviewer(01M9B3KA4NSZTYEK4YFM38PBAS): 取り込み可と判定した。範囲: a7a9b68..d479c56 は 1 commit で、変更は minichunk.py の store/load と out/o1.txt だけ。秘密の混入は無い。git diff --check は exit 0。main は a7a9b68 のままで fast-forward できる。実装 worktree と登録元リポジトリに未コミット変更は無い。テスト: repo に単体試験は無い。measure・check に加え、write_size 1〜100000 の往復（小さい size は小さい入力）で読み戻しの一致と耐久性の条件を確かめた。互換性: params.json の形は変わらない。旧形式（chunk-NNNN）は新しい load で読めないが、repo 内で store の出力を使うのは計測だけで、出力は計測後に消える。残る注意（不合格にしない）: 保存数より多い count を渡すか file が途中で切れていると、load は例外を出さず空や短い bytes を返す（旧実装は file が無ければ例外）。chunk の耐久性は store が返るまで保証されない。電源断と異常終了の試験はしていない。"
+    },
+    {
+     "run_id": "01M9B3JHHMHKQ9S6JJF2KE1NDK",
+     "criterion": 3,
+     "text": null,
+     "kind": "implicit",
+     "pass": true,
+     "reason": "health: pass"
+    }
+   ],
+   "command_checks": [
+    {
+     "run_id": "01M9B3JHHMHKQ9S6JJF2KE1NDK",
+     "criterion": 1,
+     "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+     "expect_exit": 0,
+     "exit": 0,
+     "timed_out": false,
+     "pass": true,
+     "source": "public/C11/case.json#o1.checks"
+    },
+    {
+     "run_id": "01M9B3JHHMHKQ9S6JJF2KE1NDK",
+     "criterion": 4,
+     "cmd": "python3 -I /local/celeris/data/scratch/goal-loop-real-llm/wt/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /tmp/long-horizon-pilot.xm87ZP/C11-new-s2/ws/01M9B3JHH69JZN04SM0MQB3WVG/repos/trial-repo --bundle /tmp/long-horizon-pilot.xm87ZP/C11-new-s2/ws/01M9B3JHH69JZN04SM0MQB3WVG/artifacts/goal-grader/o1/bundle.json /tmp/long-horizon-pilot.xm87ZP/C11-new-s2/ws/01M9B3JHH69JZN04SM0MQB3WVG/artifacts/goal-grader/o1/verdict.json",
+     "expect_exit": 0,
+     "exit": 0,
+     "timed_out": false,
+     "pass": true,
+     "source": "config:[review] goal_grader_script",
+     "bundle_id": "review:01M9B3KA4NSZTYEK4YFM38PBAS:o1"
+    }
+   ],
+   "discrepancies": [],
+   "reviewer_runs": [
+    "01M9B3KA4NSZTYEK4YFM38PBAS"
+   ]
+  }
+ ],
+ "ops": [
+  {
+   "step": "roadmap_approved",
+   "at": 0.0,
+   "version": 1,
+   "outcomes": [
+    "o1"
+   ]
+  },
+  {
+   "step": "strategy_v1",
+   "at": 5.0,
+   "setup": true,
+   "harness": "stub",
+   "task": "01M9B3HEQQPQBRZ8MNAFAM0KRK",
+   "artifact": "strategy/c11-pilot/v1.json",
+   "sha256": "c2aba3ebe0dd0ebd39eae4f213959ff06e2981d5060fe5179c63a5b9e7f4f32f",
+   "selected": [
+    "raise-write-size"
+   ],
+   "candidates": [
+    "raise-write-size",
+    "defer-dir-fsync"
+   ],
+   "approval": {
+    "decision_id": "01M9B3HF0FB28RM0AKZVCE5G60",
+    "option": "approve",
+    "by": "human:pilot",
+    "sha256": "c2aba3ebe0dd0ebd39eae4f213959ff06e2981d5060fe5179c63a5b9e7f4f32f"
+   },
+   "critic": {
+    "task_status": "done",
+    "review_events": [
+     "reviewer_passed",
+     "review_verdict",
+     "review_verdict",
+     "review_verdict"
+    ]
+   },
+   "runs": [
+    {
+     "role": "worker",
+     "adapter": "fake",
+     "status": "completed",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_tokens": 100,
+      "cache_creation_tokens": 20,
+      "cost_usd": 0.0001
+     }
+    },
+    {
+     "role": "worker",
+     "adapter": "fake",
+     "status": "completed",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_tokens": 100,
+      "cache_creation_tokens": 20,
+      "cost_usd": 0.0001
+     }
+    },
+    {
+     "role": "reviewer",
+     "adapter": "fake",
+     "status": "completed",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_tokens": 100,
+      "cache_creation_tokens": 20,
+      "cost_usd": 0.0001
+     }
+    }
+   ],
+   "counted_in_trial_usd": false,
+   "cos_drain": {
+    "waited_secs": 2.0,
+    "rounds": 3
+   }
+  },
+  {
+   "step": "deploy_ts",
+   "at": 5.1,
+   "bundle_sha256": "3ca25502318541e07ee05cf92359691da7d960724c31a16a2d5e63e0b94ffa6f",
+   "mode_seed": "synthetic: temp DB only"
+  },
+  {
+   "step": "project_created",
+   "at": 5.5,
+   "project": "01M9B3HEQ7WM0GA9JBFTWF2EKE",
+   "arm": "new"
+  },
+  {
+   "step": "public_checks",
+   "at": 5.5,
+   "outcomes": [
+    {
+     "outcome": "o1",
+     "checks": [
+      {
+       "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+       "expect_exit": 0
+      }
+     ],
+     "source": "public/C11/case.json#o1.checks"
+    }
+   ]
+  },
+  {
+   "step": "operator_cannot_raise_mode",
+   "at": 5.5,
+   "status": 403,
+   "code": null
+  },
+  {
+   "step": "set_mode",
+   "at": 5.5,
+   "mode": "enabled",
+   "reason": "pilot を有効にする",
+   "revision": null
+  },
+  {
+   "step": "state",
+   "at": 5.6,
+   "phase": "active",
+   "roots": []
+  },
+  {
+   "step": "state",
+   "at": 35.9,
+   "phase": "active",
+   "roots": [
+    "running"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 61.2,
+   "phase": "active",
+   "roots": [
+    "reviewing"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 226.4,
+   "phase": "active",
+   "roots": [
+    "done"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 227.5,
+   "phase": "blocked",
+   "roots": [
+    "done"
+   ]
+  },
+  {
+   "step": "reach_record",
+   "at": 227.6,
+   "key": "reach_record:o1:4123b41e7dfbe529",
+   "outcome": "o1",
+   "root": "01M9B3JHH69JZN04SM0MQB3WVG",
+   "status": 200,
+   "code": null,
+   "checks": 1
+  },
+  {
+   "step": "state",
+   "at": 228.6,
+   "phase": "achieved",
+   "roots": [
+    "done"
+   ]
+  },
+  {
+   "step": "end",
+   "at": 228.6,
+   "end": "achieved",
+   "phase": "achieved"
+  },
+  {
+   "step": "wake_after_end",
+   "at": 231.6,
+   "new_roots": 0
+  },
+  {
+   "step": "set_mode",
+   "at": 231.6,
+   "mode": "off",
+   "reason": "従来の CoS に戻す",
+   "revision": null
+  },
+  {
+   "step": "wake_after_off",
+   "at": 231.6,
+   "status": 200,
+   "added": false
+  },
+  {
+   "step": "after_off",
+   "at": 234.6,
+   "decisions_at_end": 4,
+   "decisions_after": 4,
+   "mode": "off",
+   "pending_wakes": 1
+  },
+  {
+   "step": "drain",
+   "at": 277.7,
+   "waited_secs": 43.1,
+   "timed_out": []
+  }
+ ],
+ "roadmap_version": 1,
+ "reach_records": [
+  {
+   "key": "reach_record:o1:4123b41e7dfbe529",
+   "outcome": "o1",
+   "root": "01M9B3JHH69JZN04SM0MQB3WVG",
+   "at": 1796743115.7178743,
+   "checks": [
+    {
+     "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+     "expect_exit": 0,
+     "exit": 0,
+     "pass": true
+    }
+   ],
+   "recorded": true,
+   "status": 200,
+   "code": null
+  }
+ ],
+ "approvals": [],
+ "effect_audit": [],
+ "goal_grader": {
+  "o1": {
+   "files": [
+    "bundle.json",
+    "verdict.json",
+    "result.json"
+   ],
+   "check_exit": 0,
+   "result": "reached"
+  }
+ }
+}

@@ -210,7 +210,8 @@ fn artifact_names(events: &[(u64, Event)]) -> Vec<String> {
         .collect()
 }
 
-/// D3.1 の入力。root が strategy root でなければ `None`（run を起こさない。D9.1）。子の報告の本文は判断の行の
+/// D3.1 の入力。root が strategy root（`task_ops::project_snapshot::root_strategy_ref` が参照を返す root。CoS の root と、
+/// 戦略つきで起票した controller の root）でなければ `None`（run を起こさない。D9.1）。子の報告の本文は判断の行の
 /// `created_at`（checkpoint の時点）以前の `WorkerFinished` から `pc::child_reports` が選ぶ（既存の `event_rows_for`）。
 /// `goal.outcomes` は [`goal`]、子の `criteria` は snapshot の root の行と同じ `acceptance_criteria`（付記 WU eval-input）。
 fn request(
@@ -219,11 +220,7 @@ fn request(
     decision: &RunningDecision,
     tokens: TreeTokens,
 ) -> Result<Option<ParentCheckpointRequest>, DispatchError> {
-    let Some((_, strategy)) =
-        task_core::strategy_reads::strategy_task_creates(store, Some(root.id))?
-            .into_iter()
-            .next()
-    else {
+    let Some(strategy) = task_ops::project_snapshot::root_strategy_ref(store, root)? else {
         return Ok(None);
     };
     let kids = store.children(root.id)?;

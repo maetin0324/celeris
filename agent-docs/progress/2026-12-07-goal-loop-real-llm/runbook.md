@@ -110,3 +110,67 @@ raw は消していない。費用は各 dir の `pilot-budget.json` の値。
   - setup: `<out>/ops/<試行の id>.json` の `ops` の行のうち `step` が `strategy_v1` のもの（`setup: true`・`harness: "stub"`・`counted_in_trial_usd: false`）。
     setup の task は Outcome の root に数えず、費用も試行の USD に数えない（`collect_usage` の `exclude_tasks`）。
   - 試行の本体: 同じ file の `harness_label`（実 LLM では `config`）と、`<out>/facts/` の usage・invocations（試行の USD はここから数える）。
+
+## pivot の再試行
+1 回目の pilot（12 試行、12.67999 USD）では、new の C11 の 2 試行が承認済みの戦略 v1 の selected の候補 `raise-write-size` を試さず、別の手で最初の root で o1 に到達した
+（反証・pivot は 0 件）。task strategy-root（01M9BP6YRRS6FHTWB8N9HSKEFA、記録 [strategy-root.md](strategy-root.md)）が、controller の Outcome の root の objective と
+`refs` に承認済みの戦略の版・selected の候補・反証の条件（`stop_when`）を書くように直した。この節は、その後に C11 の new だけを 2 試行流し直す手順。
+人（運用者）が home-dev で実行する。worker は流さない。
+
+### 起動の形
+手順 1〜4 を済ませ、手順 5 の command の `--out`・`--cases`・`--arms` だけを替える（`--seeds 1,2`・`--approval`・`--llm-config`・`--cos-route`・
+`--total-wall-secs 86400` は手順 5 と同じ）:
+```
+bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json --llm-config <toml> --cos-route '<toml の配列>' --out /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot --cases C11 --arms new --seeds 1,2 --total-wall-secs 86400
+```
+- 試行は C11 new の seed 1・2 の 2 試行。1 試行の上限は 6.0 USD・7200 秒（`tests/fixtures/long-horizon/public/C11/case.json` の `budget`）。
+- 結果の読み方は手順 6、引き渡しは手順 7 と同じ（`<out>` は上の `real-llm-pivot`）。
+
+### 上限と費用の累計
+- 承認の上限 60 USD は全ての試みの累計に掛かる。この節を書いた時点（2026-12-09）の既知の累計は **13.4151262 USD**（親 task real-llm-loop の計画 v4 の値。
+  費用が未確認の試行 2 件は 0 として足していない）。
+  - 同じ日に `real-llm*/pilot-budget.json` の `usd_spent` を足すと 13.120855 USD（`real-llm` 12.67999、`real-llm-stopped-20261208T1240Z` 0.440565、
+    `real-llm-aborted-20261208T1231Z` 0.0003、`real-llm-stub` 0）。13.4151262 USD との差 0.2942712 USD の内訳はこの節では確かめていない（未確認）。
+    判定には大きい方の 13.4151262 USD を使う。
+- 残りは 60 − 13.4151262 = **46.5848738 USD**。2 試行の上限の和は 6.0 × 2 = **12 USD** で、残り以下なので同じ承認の範囲で流せる。
+- 流す前に、`pilot-budget.json` の和を数え直す（成果物 dir `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/` で）:
+  ```
+  python3 -I -c 'import json,sys; v=[(p, json.load(open(p))["usd_spent"]) for p in sys.argv[1:]]; [print(p, u) for p, u in v]; print("known_total", round(sum(u for _, u in v), 7))' real-llm*/pilot-budget.json
+  ```
+  `known_total` が 13.120855 より大きければ、増えた分を 13.4151262 に足して既知の累計とし、60 − 既知の累計 が 12 USD 以上であることを確かめる。
+  下回るなら流さず、人の判断を求める（上限を上げて流さない）。
+- 流し終えた後、既知の累計 + `real-llm-pivot/pilot-budget.json` の `usd_spent` が 60 USD 以下であることを確かめ、引き渡しの note に書く。
+
+### 実行前の確認
+人が次の 5 つを確かめてから流す。1 つでも満たさなければ流さない。
+
+1. **後続の規則が決まっていること（付記 (5) の制約）。** 既存の規則では、承認済みの戦略 v2 を持つ次の root を controller が起こさない
+   （[ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の付記 2026-12-08（unit strategy-root）の (5) と (7)）。
+   - C11 は Outcome の check（`measure`）が落ちるので、`raise-write-size` が反証されると root は review 不合格で `failed` になり、規則 9b
+     （`pc/review-failed/retry`）が CoS に聞かずに次の試行を **v1 のまま** 起票する。試行の上限（既定 2）で `pc/attempts-exhausted` に至る。
+   - CoS が v2 を作り、人が承認し、Critic が合格しても、v2 の候補 `defer-dir-fsync` を実行する root を起こす規則は無い（`pc/grader-not-reached/replan/waiting` は
+     新しい版を待ちの解除の条件に持たず、CoS の親の無い `task.create` は `project_controller_owns_launch` で断られる）。
+   - このまま流すと、反証は記録されうるが pivot（別の戦略の実行）は起きない見込みで、12 USD を使っても親の受け入れ条件 1 の pivot の raw にならない。
+     **流す前に、親 task real-llm-loop（01M985CY47M9DDTT43VJNZPJYG）が後続を決める**: (a) controller の規則を足す task（v2 の承認の後に次の root を起票する。
+     記録 [strategy-root.md](strategy-root.md) の『提案』）が task の branch に入る、または (b) 人が試行の途中で CoS の chat に v2 の root の起票を指示する経路
+     （`instructed_by` の人の引用。人手の介入として数える）を計画に書く。どちらも決まっていなければ流さない。
+2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
+   `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
+3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`
+   は承認の範囲の内）。期限を過ぎていれば流さない（人の新しい決定が要る）。
+4. **strategy-root の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
+   strategy-root（01M9BP6YRRS6FHTWB8N9HSKEFA）がその branch に取り込まれた後でなければ、root の objective に戦略は入らず、1 回目と同じ試行になる:
+   ```
+   git -C ~/workspace/agent-platform cat-file -e celeris/01M985CY47M9DDTT43VJNZPJYG:crates/task-ops/src/project_snapshot/strategy_series.rs && echo "ok: snapshot"
+   git -C ~/workspace/agent-platform grep -q strategyParagraph celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: launch_root"
+   ```
+   2 行とも `ok` が出ること。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
+5. **本番に触れないこと。** 「守ること」の 1 行目と同じ。本番の `~/.config/celeris`・`~/.local/celeris`・systemd の celeris の unit・本番の DB を使わない。
+
+### 流した後に見るもの
+- root の objective に `selected の候補 raise-write-size` と `反証の条件（stop_when）:` があること（試行の DB は script が消すので、確かめるなら
+  `scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh` と同じく `--state-root` を付けて流し、実行中に `mode=ro` で読む）。
+- 反証の記録（v2 の文書の候補 `raise-write-size` の `rejected_by` と `refute` の証拠）、v2 の候補の root の有無、grader の判定、費用・壁時計・人手の介入の回数。
+  上の確認 1 の (b) の経路で流したなら、人の指示の回数と時刻を引き渡しの note に書く。
+- stub の C11 new（手順 2）は、strategy-root の後は `end=blocked` で終わる（`stub_harness.py` が戦略の段落を持つ root を setup の文書 task と取り違える。
+  記録 [strategy-root/stub-c11.md](strategy-root/stub-c11.md)。`--harness config` の root は stub を使わない）。`test-real-llm-entry.sh` がこれで落ちるかは未確認。

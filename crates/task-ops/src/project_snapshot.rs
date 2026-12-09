@@ -5,7 +5,8 @@
 //!   独立の Goal も別のイベントストアも持たない（D1・I2）。worker の報告・ログの文は入れない（I11）。
 //! - controller の状態（revision・human_epoch・mode）と過去の判断は A1 の表が正本なので、呼び出し側が渡す。
 //! - controller が起票した root は冪等キー `pc:<project>:<root.key>`（`task_idempotency_keys`）で引き、
-//!   その行の `result_json` に起票時の `outcome_ids`・`continues_root_ids` を持つ（[`LaunchRootMeta`]）。
+//!   その行の `result_json` に起票時の `outcome_ids`・`continues_root_ids`・戦略の参照を持つ（[`LaunchRootMeta`]）。
+//! - root の戦略の参照（strategy root の判定）は [`root_strategy_ref`] の 1 か所で読む。
 //!
 //! 起票の DTO 変換（[`launch_root_spec`]・[`launch_root_claim`]）もここに置く。task の作成そのものは既存の
 //! `add::build_task_with_roles` と `SqliteStore::create_task_with`＋`idempotency_record_tx` が行う。
@@ -20,13 +21,17 @@ use task_core::project_proposal::{
     RootSpec, SnapshotController, SnapshotCriterion, SnapshotDecision, SnapshotLimits,
     SnapshotProject, SnapshotRoot, SnapshotWait, SnapshotWake, parse_outcomes,
 };
-use task_core::store::{IdempotencyClaim, SqliteStore};
+use task_core::store::{IdempotencyClaim, SqliteStore, StoreError};
+use task_core::strategy_ref::StrategyRef;
 use task_core::{Check, Event, ProjectId, Status, Task, TaskId};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::OpsError;
 use crate::add::{CriterionSpec, NewTaskSpec};
+
+pub(crate) mod strategy_series;
+pub use strategy_series::attach_strategy;
 
 /// A7: snapshot の `authority`。判定は Rust が持つので、TS には結果と許可の種類・id だけを渡す
 /// （根拠の本文は入れない。I11）。TS はこれで問いを省けるが、起票の可否は Rust がもう一度判定する。
@@ -89,11 +94,21 @@ pub struct LaunchRootMeta {
     /// 今の版の値と違う・記録が無い Outcome は、この root の `stale_outcome_ids` になる。
     #[serde(default)]
     pub outcome_specs: BTreeMap<String, String>,
+    /// 起票時の承認済みの戦略の版（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-08 の (4)）。起票を決めた snapshot の
+    /// `strategy` の `task_id`・`name`・`sha256` と `candidate = selected.id`。後で版が上がっても書き換えない。
+    /// 欄の無い古い行と、承認済みの戦略の無い案件の root は `None`（戦略なし。strategy root にならない）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<StrategyRef>,
 }
 
 impl LaunchRootMeta {
-    /// controller の root の記録。`outcomes` は起票を決めた snapshot の Outcome（条件の digest をここで取る）。
-    pub fn for_root(root: &RootSpec, outcomes: &[Outcome]) -> Self {
+    /// controller の root の記録。`outcomes` と `strategy` は起票を決めた snapshot の Outcome と承認済みの戦略
+    /// （条件の digest と戦略の参照をここで取る。TS の `refs` から逆算しない。`refs` との一致は `validate_launch` が確かめる）。
+    pub fn for_root(
+        root: &RootSpec,
+        outcomes: &[Outcome],
+        strategy: Option<&pp::SnapshotStrategy>,
+    ) -> Self {
         Self {
             root_key: root.key.clone(),
             outcome_ids: root.outcome_ids.clone(),
@@ -103,6 +118,12 @@ impl LaunchRootMeta {
                 .filter(|o| root.outcome_ids.contains(&o.id))
                 .map(|o| (o.id.clone(), pp::outcome_spec_digest(o)))
                 .collect(),
+            strategy: strategy.map(|s| StrategyRef {
+                task_id: s.task_id.clone(),
+                name: s.name.clone(),
+                sha256: s.sha256.clone(),
+                candidate: Some(s.selected.id.clone()),
+            }),
         }
     }
 
@@ -559,6 +580,7 @@ pub fn build(
         authority: Some(authority),
         checkpoints: Vec::new(),
         recorded_outcome_ids: Vec::new(),
+        strategy: None,
     };
     while serde_json::to_vec(&snapshot).map_or(0, |v| v.len()) > pp::SNAPSHOT_MAX_BYTES {
         let Some(i) = snapshot.roots.iter().position(|r| r.status == "done") else {
@@ -659,8 +681,40 @@ fn event_order(id: u64) -> String {
     format!("{id:020}")
 }
 
-/// ADR 2026-11-22-parent-checkpoint-evaluator D1: snapshot の root のうち strategy root（D1.1 の
-/// `strategy_task_creates(store, Some(root))` の最初の行）ごとの checkpoint。状態は判断の行と root の成果物の name だけから
+/// root の戦略の参照（strategy root の判定。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-08 の (4)）。順に
+/// (a) CoS が `strategy` 付きで起票した root（ADR 2026-11-22-parent-checkpoint-evaluator D1.1 の
+/// `strategy_reads::strategy_task_creates(store, Some(root))` の最初の行）、(b) 無ければ controller が起票した root の
+/// 冪等キー `pc:<project>:` の行（`task_id` が root のもの）の [`LaunchRootMeta::strategy`]（起票時の版）。
+/// controller の root は `cos_operations` を通らず、CoS の root は冪等キーの行を持たないので、正本は root の種類ごとに 1 つ。
+/// 読めない行・欄の無い古い行は戦略なし（`None`）。
+pub fn root_strategy_ref(
+    store: &SqliteStore,
+    root: &Task,
+) -> Result<Option<StrategyRef>, StoreError> {
+    if let Some((_, sref)) = task_core::strategy_reads::strategy_task_creates(store, Some(root.id))?
+        .into_iter()
+        .next()
+    {
+        return Ok(Some(sref));
+    }
+    let Some(project) = root.project_id else {
+        return Ok(None);
+    };
+    let tid = root.id.to_string();
+    Ok(store
+        .idempotency_keys_with_prefix(&format!("{}{project}:", pp::ROOT_KEY_PREFIX))?
+        .into_iter()
+        .filter(|(_, task_id, _)| *task_id == tid)
+        .find_map(|(_, _, json)| {
+            serde_json::from_str::<LaunchRootMeta>(json.as_deref()?)
+                .ok()?
+                .strategy
+        }))
+}
+
+/// ADR 2026-11-22-parent-checkpoint-evaluator D1: snapshot の root のうち strategy root（[`root_strategy_ref`] が参照を
+/// 返す root。CoS の root と、戦略つきで起票した controller の root）ごとの checkpoint。`strategy_ref` は root の参照の版
+/// （controller の root では起票時の版）。状態は判断の行と root の成果物の name だけから
 /// `parent_checkpoint::checkpoint_states` で導き（D1.3）、due は `parent_checkpoint::triggers`、写していない評価の行動は
 /// `allowed_actions` の表（D5.2）。`decisions` は案件の判断の全件（`evaluate` と `pc/checkpoint/act` を最後まで読む）。
 /// `tokens_used` は root の木の使った token（呼び出し側の `token_budget::tree_tokens_used`）。strategy root が無ければ空。
@@ -682,18 +736,15 @@ pub fn checkpoints(
         let Some(tid) = parse_task_id(&root.id) else {
             continue;
         };
-        let Some((_, sref)) = task_core::strategy_reads::strategy_task_creates(store, Some(tid))?
-            .into_iter()
-            .next()
-        else {
+        let Some(task) = store.get(tid)? else {
+            continue;
+        };
+        let Some(sref) = root_strategy_ref(store, &task)? else {
             continue;
         };
         let Some((strategy_id, version)) =
             task_core::strategy_critic::strategy_artifact(&sref.name)
         else {
-            continue;
-        };
-        let Some(task) = store.get(tid)? else {
             continue;
         };
         let root_events = store.events_for_with_global_ids(tid)?;
@@ -1007,9 +1058,10 @@ pub fn launch_root_claim(
     project_id: ProjectId,
     root: &RootSpec,
     outcomes: &[Outcome],
+    strategy: Option<&pp::SnapshotStrategy>,
 ) -> Result<(IdempotencyClaim, String), OpsError> {
     let body = serde_json::to_string(root).map_err(|e| OpsError::Validation(e.to_string()))?;
-    let meta = LaunchRootMeta::for_root(root, outcomes);
+    let meta = LaunchRootMeta::for_root(root, outcomes, strategy);
     let meta = serde_json::to_string(&meta).map_err(|e| OpsError::Validation(e.to_string()))?;
     Ok((
         IdempotencyClaim {
@@ -1043,6 +1095,7 @@ mod launch_root_spec_tests {
             stages_hint: vec![],
             continues_root_ids: vec![],
             outcome_ids: outcome_ids.iter().map(|s| (*s).to_owned()).collect(),
+            refs: vec![],
         }
     }
 
@@ -1086,6 +1139,54 @@ mod launch_root_spec_tests {
         assert_eq!(commands(spec), vec!["check-1", "check-shared"]);
         let spec = launch_root_spec(id, &root(&["o9"]), &outcomes).expect("spec");
         assert!(commands(spec).is_empty());
+    }
+
+    /// 付記 2026-12-08 unit strategy-root (4): 起票の記録 `LaunchRootMeta.strategy` は起票を決めた snapshot の `strategy`
+    /// （`task_id`・`name`・`sha256` と `candidate = selected.id`）で、`refs` は task の作成の DTO（`NewTaskSpec`）に写さない。
+    /// `request_hash` は `RootSpec` 全体の hash なので `refs` を含む（同じ key で `refs` の違う再送は衝突）。
+    #[test]
+    fn goal_loop_strategy_root_launch_meta_records_the_strategy() {
+        let strategy = pp::SnapshotStrategy {
+            strategy_ref: "artifact:T/strategy/s/v2.json".into(),
+            task_id: "T".into(),
+            name: "strategy/s/v2.json".into(),
+            sha256: "b".repeat(64),
+            strategy_id: "s".into(),
+            version: 2,
+            selected: pp::SnapshotSelectedCandidate {
+                id: "raise-write-size".into(),
+                title: "書き込みを大きくする".into(),
+                stop_when: vec!["x".into()],
+                reevaluate_when: vec![],
+            },
+        };
+        let mut with_refs = root(&["o1"]);
+        with_refs.refs = vec![strategy.strategy_ref.clone()];
+        let meta = LaunchRootMeta::for_root(&with_refs, &[], Some(&strategy));
+        assert_eq!(
+            meta.strategy,
+            Some(StrategyRef {
+                task_id: "T".into(),
+                name: "strategy/s/v2.json".into(),
+                sha256: "b".repeat(64),
+                candidate: Some("raise-write-size".into()),
+            })
+        );
+        assert_eq!(
+            LaunchRootMeta::for_root(&root(&["o1"]), &[], None).strategy,
+            None
+        );
+
+        let id = ProjectId::new();
+        let spec = serde_json::to_value(launch_root_spec(id, &with_refs, &[]).expect("spec"))
+            .expect("json");
+        let text = spec.to_string();
+        assert!(!text.contains("artifact:T/"), "{text}");
+        let (claim, json) = launch_root_claim(id, &with_refs, &[], Some(&strategy)).expect("claim");
+        let (bare, _) = launch_root_claim(id, &root(&["o1"]), &[], None).expect("claim");
+        assert_ne!(claim.request_hash, bare.request_hash);
+        let stored: LaunchRootMeta = serde_json::from_str(&json).expect("meta");
+        assert_eq!(stored, meta);
     }
 }
 
@@ -1321,6 +1422,12 @@ mod stall_tests;
 
 #[cfg(test)]
 mod reach_tests;
+
+#[cfg(test)]
+mod strategy_tests;
+
+#[cfg(test)]
+mod root_link_tests;
 
 #[cfg(test)]
 mod checkpoint_tests {
@@ -1585,6 +1692,7 @@ mod checkpoint_tests {
             authority: None,
             checkpoints,
             recorded_outcome_ids: Vec::new(),
+            strategy: None,
         }
     }
 }

@@ -245,10 +245,12 @@ struct InboxRow {
 /// 相対 `goal-grader/<outcome id>/`）に、`graded` を env の run id に結び付けた束と判定（[`bound_to`]）を書く。`graded` が
 /// `None`、env に run id が無い、要求に goal_grader が無いときは grader の file を書かない。受け取った criterion を全部合格に
 /// した `review.json` を書き、費用 0 の usage で done を返す。`seen_run_id` は run の env の `CELERIS_RUN_ID`。
+/// `critic` があれば `review.json` の `critic` の節（戦略の文書の task の final review の Critic の判定）にそのまま書く。
 struct StubReviewer {
     env: Vec<(String, String)>,
     graded: Option<(Vec<u8>, Vec<u8>)>,
     seen_run_id: Arc<Mutex<Option<String>>>,
+    critic: Option<Value>,
 }
 
 #[async_trait::async_trait]
@@ -260,11 +262,13 @@ impl WorkerAdapter for StubReviewer {
         let mut env = self.env.clone();
         settings.apply_env(&mut env);
         let (graded, seen_run_id) = (self.graded.clone(), Arc::clone(&self.seen_run_id));
+        let critic = self.critic.clone();
         settings.configured(&[AdapterSetting::Env], move || {
             Arc::new(StubReviewer {
                 env,
                 graded,
                 seen_run_id,
+                critic,
             })
         })
     }
@@ -299,12 +303,12 @@ impl WorkerAdapter for StubReviewer {
             .iter()
             .map(|c| json!({"criterion": c, "pass": true, "reason": "stub reviewer: looks complete"}))
             .collect();
+        let mut out = json!({ "verdicts": verdicts });
+        if let Some(critic) = &self.critic {
+            out["critic"] = critic.clone();
+        }
         std::fs::create_dir_all(&req.artifacts_dir).unwrap();
-        std::fs::write(
-            req.artifacts_dir.join(REVIEW_FILE_NAME),
-            json!({ "verdicts": verdicts }).to_string(),
-        )
-        .unwrap();
+        std::fs::write(req.artifacts_dir.join(REVIEW_FILE_NAME), out.to_string()).unwrap();
         let usage = task_core::Usage {
             input_tokens: Some(0),
             output_tokens: Some(0),
@@ -414,6 +418,7 @@ impl Pilot {
             env: Vec::new(),
             graded,
             seen_run_id: Arc::clone(&seen_run_id),
+            critic: None,
         });
         let mut reviewer = crate::review::tests::reviewer_run(adapter);
         reviewer.run_id = format!("{run}-reviewer");
@@ -1261,6 +1266,10 @@ const EXP_B_RAW: &str = "agent-docs/progress/2026-12-06-goal-loop-exp-tree-holde
 /// 付記「決定器の契約の修復」R1 の E2E: worker の run の失敗で failed の root（unit effects-e2e）。
 #[path = "goal_loop_impl_e2e_worker_fail.rs"]
 mod worker_fail;
+
+/// 付記 2026-12-08（unit strategy-root）(5)(6) の pivot の経路の E2E（unit pivot-e2e、接頭辞 `goal_loop_strategy_root_pivot_`）。
+#[path = "goal_loop_impl_e2e_strategy_pivot.rs"]
+mod strategy_pivot;
 
 /// 実験 B の組（`raw/run2/<group>.json` の `grader_input` の束と判定）。
 fn exp_b_group(group: &'static str) -> Input {

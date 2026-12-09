@@ -1,12 +1,12 @@
 ---
 title: 未回答の決定の needed_before に挙がった WU が段の continue と依存の解決で dispatch される不具合
 tasks: [01M9BPT8T211KHY6G8SGVR54E5]
-status: running
-updated: 2026-12-08
+status: done
+updated: 2026-12-09
 ---
 # 未回答の決定の needed_before に挙がった WU が段の continue と依存の解決で dispatch される不具合
 
-完了日: 未（unit trace・hold-fix は 2026-12-08 に完了。closeout が続く）
+完了日: 2026-12-09（unit trace・hold-fix は 2026-12-08、closeout は 2026-12-09 に完了）
 
 ## 結論（unit trace）
 
@@ -224,6 +224,64 @@ replan を挟まない。決定を出した時点の止め（`worker_decisions`�
 範囲の外で変えていない。待ちのある unit を `ready` にしうるが、dispatch の前の止め直しで起こされない（提案 3.）。
 6（dispatch）: `ready` のまま照合はしない。dispatch の前に `blocked(decision)` に書き戻す（gate と並列 WU の 2 本目以降）。
 7（子の作成）: 直した。9・10: 規則の正本として使う。11・12: 範囲外のまま（提案 1.）。
+
+## 受け入れ条件との対応
+
+| 条件 | 対応する節・試験 |
+|---|---|
+| 0. 直す前に落ち、直した後に通る決定的な試験（(a) continue の後、(b) dependency_ready の後） | 「## 試験」の `needed_before_hold_stage_continue`（a）・`needed_before_hold_dependency_ready`（b）。直す前の失敗（exit 100、4 本とも fail）と直した後の通過（exit 0、4 passed）を「### 直す前」「### 直した後」に書いた |
+| 1. 回答で ready → dispatch → 答えが run の入力に入る。planner の決定・self・取り下げ・関係の無い WU の挙動は変わらない | `needed_before_hold_answer_releases` と「### 変わらない挙動と、それを守る試験」の表 |
+| 2. 原因の説明（seq 1127〜1139 と decisions の行、real-eval を ready にした関数と条件、見立て (A)(B) の採否、他の経路の一覧と扱い） | 「## 原因の経路」「## 見立ての採否」「## 他の経路」「### 他の経路の扱い」「## 範囲外」 |
+| 3. 待ちの規則と代償を ADR に書く。task・WU の状態を足さない | ADR-0079 の付記（2026-12-08）。実装前 brief の 5.（状態・`blocked_reason`・列・event の種類・設定は足していない） |
+| 4. 提出時の HEAD で test-affected・clippy・fmt が exit 0 | 「## 検査（提出時の HEAD）」 |
+| 5. 本番の DB・config・release・daemon と task 01M985CY47M9DDTT43VJNZPJYG に触れていない | 「## 本番と項目 5 に触れていないこと」 |
+
+## 検査（提出時の HEAD）
+
+unit closeout が提出時の HEAD（最後の同期「integrate wu/hold-fix (phase fix)」の後。closeout はコードを変えていない）で実行した。基準は
+`git merge-base HEAD main`。
+
+- `CELERIS_WU_BASE=$(git merge-base HEAD main) bash scripts/dev/test-affected.sh` → **exit 0**（task 全体の変更を対象にするため基準を
+  merge-base に置いた。対象 crate: celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・task-ops・task-worker と
+  web の typecheck+unit。nextest `Summary 7243 tests run: 7243 passed (13 slow), 33 skipped`、doc test は失敗 0、web vitest
+  `108 files / 777 tests passed`、repo-health `all checks passed`）。所要 約 17 分
+- `cargo clippy --workspace -- -D warnings` → **exit 0**
+- `cargo fmt --all -- --check` → **exit 0**
+- `bash scripts/dev/check-doc-links.sh` → exit 0（ok）
+- `bash scripts/dev/check-adr-numbers.sh` → exit 0（ok、490 files）
+- `sh scripts/dev/progress-index.sh --check` → exit 0（ok）
+
+この task の commit（件名。古い順）:
+- trace: needed_before の待ちが落ちた経路を本番の events とコードで辿り、待ちの規則を ADR-0079 付記（2026-12-08）に書く
+- trace: 進捗に検査の command と exit code を足す
+- integrate wu/trace (phase investigate)
+- test: needed_before の待ちの再現
+- hold-fix: 決定の待ちの規則を task_ops::decision_hold に置き、replan の採用・昇格・子の作成で当てる
+- hold-fix: 範囲内に組み替える（規則は task_ops::decision::hold、人・CoS の replan の止めは dispatch の前の止め直しで当てる）
+- hold-fix: 止め直しを task_ops::decision::hold の promotions・rehold_ready に寄せ、dispatcher の行と method を増やさない
+- hold-fix: dispatcher の行を増やさず、ADR-0079 付記 8. と進捗を範囲内の実装に合わせる
+- hold-fix: 進捗に提出時の HEAD の検査の結果を書く
+- integrate wu/hold-fix (phase fix)
+- closeout: 提出時の HEAD の検査と受け入れ条件の対応・範囲外を進捗に書く（この commit）
+
+## 範囲外
+
+trace が範囲外に残した経路と、hold-fix が範囲 check の外で変えなかった経路（番号は「## 他の経路」の表）。
+
+- 11. 決定を出した時点の止め（`Dispatcher::worker_decisions`）: `running`・`needs_continuation`・`blocked(question 等)` の unit は止めない（提案 1.）。
+- 12. 人の質問への回答で戻る unit（`resume_after_answer`）: 決定を見ずに `ready`・`needs_continuation` に戻す（提案 1.）。
+- 6. leaf の dispatch（`runnable_in_phase`）: 決定の照合を重ねない。待ちは書き込み側と dispatch の前の止め直し（`hold::rehold_ready`）で守る。
+- 5. のうち `tree_adopt` の昇格と `unit_task_deps::settle_external`: 範囲 check の外で変えていない。待ちのある unit を `ready` にしうるが、
+  dispatch の前の止め直しで起こされない（提案 3.）。
+- 3. の人・CoS の replan の unit の止めは版の event と同じ transaction に入らない（store の `execution_plan_replan_tx` と task-api の
+  `put_plan_audited` は範囲外。提案 3.）。
+- 同じ問いの決定を worker が出し直したこと（real-llm-pilot-run と real-eval-pilot-output の 2 件）と受信箱の表示: 依頼の範囲外（提案 2.）。
+
+## 本番と項目 5 に触れていないこと
+
+- 本番の DB は unit trace が `sqlite3 -readonly "file:...?mode=ro"` で読んだだけで、書いていない。config・release・daemon は変えていない
+  （selfdeploy の script・`systemctl`・`~/.config/celeris` を使っていない）。
+- task 01M985CY47M9DDTT43VJNZPJYG とその branch・決定・WU に触れていない（決定に答えていない）。試験は一時ディレクトリの DB だけを使う。
 
 ## 本番への移行
 

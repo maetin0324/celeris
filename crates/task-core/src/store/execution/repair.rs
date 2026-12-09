@@ -19,7 +19,7 @@ impl SqliteStore {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(plan) = &new_plan {
-            Self::insert_execution_plan_tx(&tx, plan)?;
+            super::plans::insert_execution_plan_tx(&tx, plan)?;
         }
         for wu in &work_units {
             Self::insert_work_unit_tx(&tx, wu)?;
@@ -125,7 +125,7 @@ impl SqliteStore {
                 detail: "no active execution plan to replan (changed concurrently?)".to_string(),
             });
         }
-        Self::insert_execution_plan_tx(tx, &new_plan)?;
+        super::plans::insert_execution_plan_tx(tx, &new_plan)?;
         for wu in &updated_work_units {
             Self::update_work_unit_tx(tx, wu)?;
         }

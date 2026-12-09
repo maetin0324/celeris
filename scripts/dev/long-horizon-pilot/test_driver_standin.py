@@ -17,8 +17,11 @@
 (3) wait_end は new の arm の blocked で、代役が no_progress: に答えた後の猶予（coalesce_secs + 5 秒）の間は end=blocked で
     終えない。答える問いが無ければ直ちに end=blocked で終える。
 (4) driver.py は C11 の oracle の answer token（候補の名）を書かない。
+(5) 同じ問いに 2 回答えない記録は ops だけに持つ（driver の memory に別の表を持たない）。開始時の戦略 v1 を置かない試行（op strategy_v1 が
+    無い）では、2 つの規則は DB を読まずに 0 を返し、wait_end は答える問いの無い blocked として直ちに終える。
 既存の試験で検出できない理由: これまでの代役は strategy-approve-v1 と reach_record: にだけ答え、test_driver_usage.py の試験もその 2 つ
 だけを見る。stub の C11 new（test-strategy-root-stub.sh）は 1 つ目の root で到達し、9b の経路と v2 の承認・no_progress: を通らない。
+test_driver_usage.py の TrialEnd・QuietInFlight は op strategy_v1 の無い試行で、(5) の v1 の無い側だけを通る。
 """
 import hashlib
 import json
@@ -117,7 +120,7 @@ class Standin(unittest.TestCase):
         t.a = types.SimpleNamespace(arm="new", coalesce_secs=1)
         t.db, t.pid, t.home, t.t0 = self.db, PID, self.tmp, 0.0
         t.ops = [{"step": "strategy_v1", "artifact": f"strategy/{SID}/v1.json", "sha256": self.v1_sha}]
-        t.standin_v2, t.standin_np, t.last_answer_at, t.last_reach_at = {}, {}, None, None
+        t.last_reach_at = None
         t.calls = []
 
         def api_status(method, path, body=None, token=None):
@@ -147,11 +150,11 @@ class Standin(unittest.TestCase):
         self.assertEqual(self.steps("strategy_v2_unanswered"), [])
 
     def assert_unanswered(self, reason):
-        self.assertEqual(self.t.serve_strategy_v2(), 1)
-        self.assertEqual(self.t.serve_strategy_v2(), 0)  # 理由の op は 1 回だけ
+        self.assertEqual(self.t.serve_strategy_v2(), 0)  # 答えた数は 0
+        self.assertEqual(self.t.serve_strategy_v2(), 0)
         self.assertEqual(self.t.calls, [], "the stand-in must not answer")
         self.assertEqual([(o["decision_id"], o["reason"]) for o in self.steps("strategy_v2_unanswered")],
-                         [("D2", reason)])
+                         [("D2", reason)])  # 理由の op は 1 回だけ
         self.assertEqual(self.steps("strategy_v2"), [])
 
     def test_does_not_answer_when_v2_keeps_the_v1_selected(self):
@@ -212,21 +215,21 @@ class Standin(unittest.TestCase):
                          {"key": "no_progress:4:0", "decision_id": "c3", "option": "resume", "grant_id": "G1"})
         self.assertEqual(op["after_root"], {"decision": "c2", "rule": "pc/review-failed/strategy-next",
                                             "root_key": "outcome:o1:2"})
-        self.assertIsNotNone(self.t.last_answer_at)
-        self.assertEqual(self.t.standin_record()["answered"], 1)
-        self.assertFalse(self.t.standin_record()["counted_in_human_interventions"])
+        self.assertEqual(self.t.standin_record(), {"counted_in_human_interventions": False, "answered": 1, "unanswered": 0,
+                                                   "answered_utc": [op["utc"]]})
 
     def test_does_not_answer_no_progress_before_the_strategy_next_root_2(self):
         self.approved_v2()
         self.launch("c1", "pc/outcome-open", 1, "2026-01-01T00:00:01Z")
         self.no_progress("c2", "no_progress:4:0", "2026-01-01T00:00:02Z")
         self.launch("c3", "pc/grader-not-reached/strategy-next", 2, "2026-01-01T00:00:03Z")
-        self.assertEqual(self.t.serve_no_progress(), 1)
+        self.assertEqual(self.t.serve_no_progress(), 0)
         self.assertEqual(self.t.serve_no_progress(), 0)
         self.assertEqual(self.t.calls, [])
         self.assertEqual([(o["key"], o["reason"]) for o in self.steps("no_progress_unanswered")],
-                         [("no_progress:4:0", "no_strategy_next_root_2_before_the_question")])
-        self.assertIsNone(self.t.last_answer_at)
+                         [("no_progress:4:0", "no_strategy_next_root_2_before_the_question")])  # 1 回だけ
+        self.assertEqual(self.t.standin_record()["answered"], 0)
+        self.assertEqual(self.t.standin_record()["unanswered"], 1)
 
     def test_root_2_from_another_rule_or_a_failed_effect_does_not_count(self):
         self.approved_v2()
@@ -279,6 +282,25 @@ class Standin(unittest.TestCase):
         end, at = self.run_wait_end(lambda s: "blocked")
         self.assertEqual((end, at), ("blocked", 0.0))
         self.assertEqual(len(self.steps("no_progress_unanswered")), 1)
+
+    # ---- (5) 開始時の戦略 v1 の無い試行 ----
+    def test_trial_without_strategy_v1_does_not_read_the_db(self):
+        sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
+        self.v2_question("D2", sha)
+        self.launch("c2", "pc/review-failed/strategy-next", 2, "2026-01-01T00:00:03Z")
+        self.no_progress("c3", "no_progress:4:0", "2026-01-01T00:00:04Z")
+        self.t.ops = []
+        self.t.db = self.tmp / "missing.sqlite3"  # 読めば sqlite3.OperationalError
+        self.assertEqual((self.t.serve_strategy_v2(), self.t.serve_no_progress()), (0, 0))
+        self.assertEqual((self.t.calls, self.t.ops), ([], []))
+        self.assertEqual(self.t.standin_record(), {"counted_in_human_interventions": False, "answered": 0, "unanswered": 0,
+                                                   "answered_utc": []})
+
+    def test_wait_end_without_strategy_v1_ends_blocked_at_once(self):
+        self.t.ops = []
+        self.t.db = self.tmp / "missing.sqlite3"
+        end, at = self.run_wait_end(lambda s: "blocked")
+        self.assertEqual((end, at), ("blocked", 0.0))
 
     # ---- (4) 候補の名 ----
     def test_driver_does_not_name_the_c11_answer_tokens(self):

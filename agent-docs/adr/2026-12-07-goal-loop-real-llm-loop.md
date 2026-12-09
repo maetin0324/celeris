@@ -815,12 +815,14 @@ E2E は LLM 0 で本物の TS bundle（`scripts/dev/goal-loop-impl/run-e2e.sh` �
   （`pc/grader-not-reached/replan`）の依頼の受け方を、checkpoint の replan と同じ手順（次の版の文書 task を `parent` = root で起票、承認の後の root の起票は
   controller が行う）で書いた。
 
-## 付記 2026-12-09（unit standin: driver の人の代役に strategy-approve-v2 と no_progress: の答えを足す）
+## 付記 2026-12-09（unit standin）: driver の人の代役に strategy-approve-v2 と no_progress: の答えを足す
 
 人の指示（rmaeda、2026-12-09 20:05Z「driver を直してから流す」。記録 [rerun-prep.md](../progress/2026-12-07-goal-loop-real-llm/rerun-prep.md) の『提案』の案 (a)）で、
 `scripts/dev/long-horizon-pilot/driver.py` の人の代役（一時 DB だけ。ADR 2026-12-06-goal-loop-controller-holder D6）に 2 つの答えを足す。
 controller の規則（規則 1b を含む）・control-ts・crates・C11 の fixtures・承認 `approval-item5.json`・`pilot_gate.py`・`check_outcome.py`・評価器の prompt は変えない。
 記録は [standin.md](../progress/2026-12-07-goal-loop-real-llm/standin.md)。
+2 つの規則は、開始時の戦略 v1 を setup で置いた試行（op `strategy_v1` がある。C11）でだけ働く。v1 の無い試行には照らす v1 が無く、
+規則 9b・9a の cp の枝が戦略の次の版で起票する試行 2 の root も起きないので、代役は一時 DB を読まず、op も書かない。
 
 **規則 1（`strategy-approve-v2`）。** `wait_end` の巡回（両 arm）で、案件の task の open の決定のうち key `strategy-approve-v2` を読む（一時 DB を `mode=ro`）。
 問いの文書（`task_core::strategy::approval_question` の形 `strategy/<id>/v2.json（sha256:<hex>）`）を、setup の v1 と同じく一時 home の下の成果物から
@@ -840,7 +842,8 @@ resume（`escalateOnce` の「下の規則へ進む」）になる。`goal_loop_
 `task_ops::decision::answer`（= `POST /decisions/<id>/answer`）で入れ、規則 1 はそれに合わせた。その E2E は `no_progress:` に答えない。
 答えた後は到達の記録と同じ猶予（`coalesce_secs` + 5 秒）の間、`wait_end` は `end=blocked` で終えない。それ以外の `no_progress:` には答えない。
 
-**raw の op。** 試行の `ops/<trial>.json` の `ops` に次の step を書く。同じ決定・同じ key には 1 回だけ。
+**raw の op。** 試行の `ops/<trial>.json` の `ops` に次の step を書く。同じ決定・同じ key には 1 回だけ（代役は答えた・答えないの記録を
+ops だけに持ち、2 回目かどうかも ops で見る）。
 | step | 欄 |
 |---|---|
 | `strategy_v2` | `utc`・`decision_id`・`option`（`approve`）・`by`（`human:pilot`）・`sha256`・`selected_from`・`selected_to` |
@@ -848,7 +851,7 @@ resume（`escalateOnce` の「下の規則へ進む」）になる。`goal_loop_
 | `no_progress_answer` | `utc`・`key`・`decision_id`（controller の判断の id）・`option`（`resume`）・`grant_id`・`source_decision`・`after_root`（起票した判断・規則・root の key） |
 | `no_progress_unanswered` | `key`・`reason`（`no_strategy_next_root_2_before_the_question` など） |
 
-同じ ops の記録の `standin` に、答えた数・答えない数・答えた時刻（`answered_utc`）と各行を書く（`counted_in_human_interventions: false`）。
+同じ ops の記録の `standin` に、ops から数えた答えた数・答えない数・答えた時刻（`answered_utc`）を書く（`counted_in_human_interventions: false`）。
 
 **人手の介入の数え方。** 代役の答えは `human_interventions` に足さない。facts の `human_ops`（oracle が数える stimulus・required・avoidable の介入）にも
 足さず、数と時刻を ops の `standin` に別に書く。既存の到達の記録（`reach_record`。facts では class `record`）と `strategy-approve-v1` の代役

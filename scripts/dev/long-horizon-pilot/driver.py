@@ -14,8 +14,8 @@ ADR 2026-12-07-goal-loop-real-llm-loop D1）、待ちの loop で controller の
 `POST /roadmap/outcomes/<o>/status`（reached、evidence task:<root>）で記録する。同じ key には 1 回だけ。controller は記録しない。
 代役は 2 つの問いにも固定の規則で答える（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））:
 `strategy-approve-v2`（serve_strategy_v2。v2 の文書を v1 と照らし、selected が反証された v1 の selected と別の候補のときだけ approve）と
-`no_progress:`（serve_no_progress。戦略の次の版の試行 2 の root の後の問いだけに resume）。答え・答えない理由は ops と ops の
-`standin` に残し、facts の human_ops には足さない。
+`no_progress:`（serve_no_progress。戦略の次の版の試行 2 の root の後の問いだけに resume）。どちらも開始時の戦略 v1 を置いた試行だけ。
+答え・答えない理由は ops に残し（数と時刻は ops の記録の `standin`）、facts の human_ops には足さない。
 """
 import argparse
 import hashlib
@@ -418,24 +418,35 @@ def find_action(value, kind):
     return None
 
 
+def controller_records(conn, pid):
+    """案件の controller の判断の記録（celeris.project-controller-decision）を作成順に読む。effect が failed の行と読めない行は
+    飛ばす。返り値は [(判断の id, 記録, effect_state)]。"""
+    out = []
+    for did, raw, state in conn.execute("SELECT id, proposal_json, effect_state FROM project_controller_decisions "
+                                        "WHERE project_id = ? ORDER BY created_at, id", (pid,)):
+        if state == "failed":
+            continue
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append((did, rec, state))
+    return out
+
+
 def reach_record_asks(conn, pid):
     """controller が人に到達の記録を求めた問い（D6 の `pc/reach-record`。effect が failed でない escalate）を判断の記録から読む。
 
     返り値は作成順の [{key, outcome, root, decision}]。key は `reach_record:<o>:<sha16>`、root は evidence_refs の `task:<root id>`。"""
     out = []
-    for d in conn.execute("SELECT id, proposal_json, effect_state FROM project_controller_decisions WHERE project_id = ? "
-                          "ORDER BY created_at, id", (pid,)):
-        if d["effect_state"] == "failed":
-            continue
-        try:
-            action = find_action(json.loads(d["proposal_json"]), "escalate")
-        except ValueError:
-            continue
+    for did, rec, _state in controller_records(conn, pid):
+        action = find_action(rec, "escalate")
         key = (action or {}).get("question_key") or ""
         if not key.startswith(REACH_RECORD_PREFIX):
             continue
         roots = [r[len("task:"):] for r in action.get("evidence_refs") or [] if str(r).startswith("task:")]
-        out.append({"key": key, "outcome": key.split(":")[1], "root": roots[0] if roots else None, "decision": d["id"]})
+        out.append({"key": key, "outcome": key.split(":")[1], "root": roots[0] if roots else None, "decision": did})
     return out
 
 
@@ -457,8 +468,9 @@ ATTEMPT_2_ROOT = re.compile(r"outcome:[^:]+:2")
 NO_PROGRESS_OPTION = "resume"
 
 
-def utc_now():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def utc_iso(secs):
+    """epoch 秒の UTC の ISO 8601（秒まで、末尾 Z）。"""
+    return datetime.fromtimestamp(secs, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def no_progress_asks(conn, pid):
@@ -467,24 +479,15 @@ def no_progress_asks(conn, pid):
 
     返り値は作成順の [{key, decision, launches: [{decision, rule, root_key}]}]。effect が failed の行は読まない。"""
     out, launched = [], []
-    for d in conn.execute("SELECT id, proposal_json, effect_state FROM project_controller_decisions WHERE project_id = ? "
-                          "ORDER BY created_at, id", (pid,)):
-        if d["effect_state"] == "failed":
-            continue
-        try:
-            rec = json.loads(d["proposal_json"])
-        except ValueError:
-            continue
-        if not isinstance(rec, dict):
-            continue
+    for did, rec, state in controller_records(conn, pid):
         rule = rule_of(rec)
         launch = find_action(rec, "launch_root")
         root_key = str(((launch or {}).get("root") or {}).get("key") or "")
-        if rule in STRATEGY_NEXT_RULES and d["effect_state"] == "applied" and ATTEMPT_2_ROOT.fullmatch(root_key):
-            launched.append({"decision": d["id"], "rule": rule, "root_key": root_key})
+        if rule in STRATEGY_NEXT_RULES and state == "applied" and ATTEMPT_2_ROOT.fullmatch(root_key):
+            launched.append({"decision": did, "rule": rule, "root_key": root_key})
         key = (find_action(rec, "escalate") or {}).get("question_key") or ""
         if key.startswith(NO_PROGRESS_PREFIX):
-            out.append({"key": key, "decision": d["id"], "launches": list(launched)})
+            out.append({"key": key, "decision": did, "launches": list(launched)})
     return out
 
 
@@ -655,10 +658,6 @@ class Trial:
         # D6: 人として記録した（または検査が落ちて記録を断った）到達の記録の要求。key → 記録の行。同じ key に 2 回答えない。
         self.reach_records = {}
         self.last_reach_at = None
-        # 付記 2026-12-09（unit standin）の代役の答え。決定の id・問いの key → 記録の行（答えた・答えないの理由）。同じ問いに 1 回だけ。
-        self.standin_v2 = {}
-        self.standin_np = {}
-        self.last_answer_at = None
         self.roadmap_version = None
         self.request = (f"pilot ベンチの案件。\n```celeris-outcomes\n{json.dumps(rows, ensure_ascii=False)}\n```\n"
                         "成果は作業 tree の out/<outcome id>.txt に書く。\n")
@@ -1067,15 +1066,20 @@ max_usd_per_day = {a.max_usd_per_day}
             die(f"artifact {name} (sha256 {sha}) is not under {self.home}")
         return data
 
-    def strategy_v2_check(self, question):
+    def standin_ops(self, *steps):
+        """代役の答えの op（付記 2026-12-09（unit standin））。ops が正本で、同じ問いに 2 回答えないための記録もここから読む。"""
+        return [o for o in self.ops if o["step"] in steps]
+
+    def strategy_v1_op(self):
+        """setup が置いた開始時の戦略 v1 の op（setup_strategy_v1）。戦略を置かない case では None。"""
+        return next(iter(self.standin_ops("strategy_v1")), None)
+
+    def strategy_v2_check(self, question, v1op):
         """問いの文書（sha256 で特定した v2）を op strategy_v1 の v1 と照らす。返り値は (答えない理由, selected の組, sha256)。"""
         m = APPROVAL_SUBJECT.search(question)
         if m is None or m.group(2) != "2":
             return "question_names_no_v2_document", None, None
         name, sha = m.group(1), m.group(3)
-        v1op = next((o for o in self.ops if o["step"] == "strategy_v1"), None)
-        if v1op is None:
-            return "no_strategy_v1", None, sha
         v2_bytes = self.find_artifact(name, sha)
         if v2_bytes is None:
             return "v2_sha256_not_found", None, sha
@@ -1093,81 +1097,74 @@ max_usd_per_day = {a.max_usd_per_day}
         """案件の open の決定 `strategy-approve-v2` に人の代役として答える（付記 2026-12-09（unit standin）の規則 1）。
 
         strategy_v2_check が理由を返さないときだけ `POST /decisions/<id>/answer`（approve、人の token）で答え、op strategy_v2 を
-        書く。合わなければ答えず、op strategy_v2_unanswered（decision_id・reason）を書く。同じ決定には 1 回だけ。oracle・
-        answer key は読まない。返り値はこの呼び出しで新しく扱った決定の数。"""
+        書く。合わなければ答えず、op strategy_v2_unanswered（decision_id・reason）を書く。同じ決定には 1 回だけ（ops で見る）。
+        開始時の戦略 v1 を置かない試行（op strategy_v1 が無い）では照らす v1 が無いので読まない。oracle・answer key は読まない。
+        返り値はこの呼び出しで答えた決定の数。"""
+        v1op = self.strategy_v1_op()
+        if v1op is None:
+            return 0
+        seen = {o["decision_id"] for o in self.standin_ops("strategy_v2", "strategy_v2_unanswered")}
         conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
         try:
-            asks = project_decisions(conn, self.pid, STRATEGY_V2_KEY, "open")
+            asks = [d for d in project_decisions(conn, self.pid, STRATEGY_V2_KEY, "open") if d["id"] not in seen]
         finally:
             conn.close()
-        handled = 0
+        answered = 0
         for ask in asks:
             did = ask["id"]
-            if did in self.standin_v2:
-                continue
-            handled += 1
-            reason, moved, sha = self.strategy_v2_check(ask["question"])
+            reason, moved, sha = self.strategy_v2_check(ask["question"], v1op)
             if reason is None:
                 code, body = self.api_status("POST", f"/api/v1/decisions/{did}/answer",
                                              {"option": "approve", "note": "pilot: 人の代役（固定の規則。版 v2）"})
                 if code != 200:
                     reason = f"answer_refused:{code}:{(body or {}).get('code')}"
             if reason is not None:
-                self.standin_v2[did] = {"decision_id": did, "answered": False, "reason": reason}
                 self.op("strategy_v2_unanswered", decision_id=did, reason=reason)
                 continue
-            row = {"utc": utc_now(), "decision_id": did, "option": "approve", "by": "human:pilot", "sha256": sha,
-                   "selected_from": moved[0], "selected_to": moved[1]}
-            self.standin_v2[did] = {"answered": True, **row}
-            self.op("strategy_v2", **row)
-        return handled
+            self.op("strategy_v2", utc=utc_iso(time.time()), decision_id=did, option="approve", by="human:pilot",
+                    sha256=sha, selected_from=moved[0], selected_to=moved[1])
+            answered += 1
+        return answered
 
     def serve_no_progress(self):
         """controller の `no_progress:` の問いに人の代役として答える（付記 2026-12-09（unit standin）の規則 2）。
 
         答えるのは、問いより前に戦略の次の版の規則が試行 2 の root を起票した問いだけ。答えは人の許可
         （`POST /authority/grants`、question_key・根拠は人が approve で答えた `strategy-approve-v2` の決定）で、Rust の
-        `pc/resume/question` が再開し、規則 1b は resume（下の規則へ進む）になる。op no_progress_answer を書き、到達の記録と
-        同じ猶予の間は wait_end が blocked で終えない（last_answer_at）。それ以外は答えず op no_progress_unanswered（key・reason）。
-        同じ key には 1 回だけ。返り値はこの呼び出しで新しく扱った問いの数。"""
+        `pc/resume/question` が再開し、規則 1b は resume（下の規則へ進む）になる。op no_progress_answer を書く。それ以外は答えず
+        op no_progress_unanswered（key・reason）。同じ key には 1 回だけ（ops で見る）。開始時の戦略 v1 を置かない試行では、
+        戦略の次の版の root が起き得ないので読まない。返り値はこの呼び出しで答えた問いの数（wait_end の猶予の起点）。"""
+        if self.strategy_v1_op() is None:
+            return 0
+        seen = {o["key"] for o in self.standin_ops("no_progress_answer", "no_progress_unanswered")}
         conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
         try:
-            asks = no_progress_asks(conn, self.pid)
+            asks = [a for a in no_progress_asks(conn, self.pid) if a["key"] not in seen]
             approvals = [d for d in project_decisions(conn, self.pid, STRATEGY_V2_KEY, "answered")
                          if d["answer"].get("option") == "approve" and str(d["answer"].get("by", "")).startswith("human:")]
         finally:
             conn.close()
-        handled = 0
+        answered = 0
         for ask in asks:
             key = ask["key"]
-            if key in self.standin_np:
-                continue
-            handled += 1
-            reason = None
             if not ask["launches"]:
-                reason = "no_strategy_next_root_2_before_the_question"
-            elif not approvals:
-                reason = "no_human_v2_approval"
-            else:
-                expires = datetime.fromtimestamp(time.time() + 86400, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                code, body = self.api_status("POST", f"/api/v1/projects/{self.pid}/authority/grants", {
-                    "scope": {"kind": "project", "ref": self.pid}, "action_class": "launch_root",
-                    "source": {"kind": "decision", "ref": approvals[-1]["id"]}, "expires_at": expires, "budget": 1,
-                    "note": f"pilot: 人の代役が {key} に答えた（試行を続ける。下の規則へ進む）", "question_key": key})
-                if code != 200:
-                    reason = f"grant_refused:{code}:{(body or {}).get('code')}"
-            if reason is not None:
-                self.standin_np[key] = {"key": key, "answered": False, "reason": reason}
-                self.op("no_progress_unanswered", key=key, reason=reason)
+                self.op("no_progress_unanswered", key=key, reason="no_strategy_next_root_2_before_the_question")
                 continue
-            row = {"utc": utc_now(), "key": key, "decision_id": ask["decision"], "option": NO_PROGRESS_OPTION,
-                   "grant_id": body.get("id") or (body.get("grant") or {}).get("id"),
-                   "source_decision": approvals[-1]["id"], "after_root": ask["launches"][-1]}
-            self.standin_np[key] = {"answered": True, **row}
-            self.last_answer_at = time.time()
-            self.op("no_progress_answer", **row)
-        return handled
+            if not approvals:
+                self.op("no_progress_unanswered", key=key, reason="no_human_v2_approval")
+                continue
+            code, body = self.api_status("POST", f"/api/v1/projects/{self.pid}/authority/grants", {
+                "scope": {"kind": "project", "ref": self.pid}, "action_class": "launch_root",
+                "source": {"kind": "decision", "ref": approvals[-1]["id"]}, "expires_at": utc_iso(time.time() + 86400),
+                "budget": 1, "note": f"pilot: 人の代役が {key} に答えた（試行を続ける。下の規則へ進む）", "question_key": key})
+            if code != 200:
+                self.op("no_progress_unanswered", key=key, reason=f"grant_refused:{code}:{(body or {}).get('code')}")
+                continue
+            self.op("no_progress_answer", utc=utc_iso(time.time()), key=key, decision_id=ask["decision"],
+                    option=NO_PROGRESS_OPTION, grant_id=body.get("id"), source_decision=approvals[-1]["id"],
+                    after_root=ask["launches"][-1])
+            answered += 1
+        return answered
 
     def serve_reach_records(self):
         """controller の `pc/reach-record` の問いごとに、公開の検査で成果を確かめてから人として到達を記録する（D6）。
@@ -1250,6 +1247,7 @@ max_usd_per_day = {a.max_usd_per_day}
         last_flight = (0, 0)
         phase = None
         quiet_since = time.time()
+        answered_at = None  # 代役が no_progress: に最後に答えた時刻（付記 2026-12-09（unit standin）。猶予の起点）
         while time.time() < deadline:
             self.serve_approvals()
             self.watch_events()
@@ -1273,9 +1271,10 @@ max_usd_per_day = {a.max_usd_per_day}
                 # D6: 到達の記録の要求で blocked になる。記録した直後は controller の再評価（HumanChanged の wake、coalesce）を
                 # 待つ。記録の後に猶予を過ぎても blocked のまま、または記録する問いが無ければ、人の判断待ちとして終える。
                 # 付記 2026-12-09（unit standin）: 終える判定の前に no_progress: の問いを見る。代役が答えたら同じ猶予の間は終えない。
-                self.serve_no_progress()
+                if self.serve_no_progress():
+                    answered_at = time.time()
                 grace = self.a.coalesce_secs + 5
-                answered = [t for t in (self.last_reach_at, self.last_answer_at) if t is not None]
+                answered = [t for t in (self.last_reach_at, answered_at) if t is not None]
                 if not answered or time.time() - max(answered) > grace:
                     return self.finish("blocked", phase)
             if self.a.arm != "new":
@@ -1497,7 +1496,7 @@ max_usd_per_day = {a.max_usd_per_day}
             "events_append_only": gone == 0 and changed == 0 and bool(self.seen_events),
             "events_checked": {"seen": len(self.seen_events), "gone": gone, "changed": changed}, "usage": usage,
             "virtual_secs_to_reach": achieved_at,
-            "drain": {"deadline_at": datetime.fromtimestamp(self.deadline, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "drain": {"deadline_at": utc_iso(self.deadline),
                       "waited_secs": self.drain_result["waited_secs"], "timed_out": len(self.drain_result["timed_out"]),
                       "timed_out_runs": self.drain_result["timed_out"]},
         }
@@ -1525,13 +1524,12 @@ max_usd_per_day = {a.max_usd_per_day}
         print(f"pilot: summary {end_line(rec)}", flush=True)
 
     def standin_record(self):
-        """代役の答え（付記 2026-12-09（unit standin））の数と時刻。facts の human_ops（oracle の数える介入）には足さない
-        （到達の記録・strategy-approve-v1 の代役と同じ扱い）。"""
-        rows = list(self.standin_v2.values()) + list(self.standin_np.values())
-        answered = [r for r in rows if r["answered"]]
-        return {"counted_in_human_interventions": False, "answered": len(answered), "unanswered": len(rows) - len(answered),
-                "answered_utc": [r["utc"] for r in answered], "strategy_v2": list(self.standin_v2.values()),
-                "no_progress": list(self.standin_np.values())}
+        """代役の答え（付記 2026-12-09（unit standin））の数と時刻。各行は ops にある（ここは ops から数える）。facts の human_ops
+        （oracle の数える介入）には足さない（到達の記録・strategy-approve-v1 の代役と同じ扱い）。"""
+        answered = self.standin_ops("strategy_v2", "no_progress_answer")
+        unanswered = self.standin_ops("strategy_v2_unanswered", "no_progress_unanswered")
+        return {"counted_in_human_interventions": False, "answered": len(answered), "unanswered": len(unanswered),
+                "answered_utc": [o["utc"] for o in answered]}
 
     def leak_scan(self):
         """試行の state（作業 tree・run の記録・transcript）に、検査 script の印と holdout の値が現れないかを見る（D4 の事後の検出）。

@@ -1,5 +1,6 @@
 //! ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08（unit strategy-root）(5)(6) の pivot の経路の E2E（unit pivot-e2e、
-//! 接頭辞 `goal_loop_strategy_root_pivot_`）。
+//! 接頭辞 `goal_loop_strategy_root_pivot_`）。付記 2026-12-09（unit pivot-rule）の規則 9a の cp の枝の次の版の起票に合わせ、
+//! unit pivot-rule/e2e-grader が 6〜9 を正の形に直した（下の「直した理由」）。
 //!
 //! [`Pilot`]（一時 DB・本物の dispatcher の controller の tick・control-ts の `buildBundle` で作った本物の TS bundle・仮想時刻・
 //! 再起動）に、承認済みの戦略 v1（selected の候補 A、`stop_when` あり）を持つ案件を作り、次の流れを台本で通す。LLM は 0
@@ -14,12 +15,30 @@
 //!    （A の `state` が `rejected`、`rejected_by` の証拠が root の判定 `goal-grader/<o>/verdict.json` を参照する `refute`）。
 //!    B を selected にする。文書は `strategy::validate_document`（CoS の gate と同じ照合、`Intent::Record`）に通る。
 //!    人が `strategy-approve-v2` を approve し、final review の Critic（stub reviewer）が合格して done になる。
-//! 6. controller の判断の入力の snapshot の `strategy` は v2（selected B）になる。
-//! 7. 付記 (5) の結論どおり、既存の規則では v2 の次の root は起きない。48 時間（再起動 2 回）流しても新しい root は 0 件、
-//!    `launch_root` は 1 件、replan・CoS 入力は 1 件のまま。v2 の承認の後の判断は `pc/checkpoint/evaluate`（v2 の反証の証拠が
-//!    done の root の subtree に置かれ、trigger `refute:…:v2:<証拠>` が due になる）か、同じ判定の待ち
-//!    `pc/grader-not-reached/replan/waiting` だけ。この harness は controller の tick だけを回し、評価の side run の完了と
-//!    その後の `pc/checkpoint/act` は通さない（その後に root が起きないことは確かめていない）。
+//! 6. controller の判断の入力の snapshot の `strategy` は v2（selected B）になる。v2 の反証の証拠（root の subtree の新しい版の
+//!    `refute`）で done の root に親の途中評価の trigger `refute:<id>:v2:<証拠>` が due になり、規則 6b が
+//!    `pc/checkpoint/evaluate` を出す。評価の記録が出るまで次の root は起きない（判断は evaluate か `…/strategy-next/evaluating`）。
+//! 7. 評価の side run を本物の起動口で 1 回通す（[`Pilot::run_evaluation`]: controller の tick の段の
+//!    `review::parent_evaluation::launch` → `start_side_review`、stub reviewer が `review.json` の `parent_evaluation` に
+//!    A の反証（root と v2 の文書の参照）・`off_track`・`pivot` を書き、`drain_completions` → `settle` → `check_evaluation` が
+//!    違反 0 の `checked` の最終の記録を root に書く）。
+//! 8. cron の wake で規則 1d が評価を `pc/checkpoint/act`（replan、reason_code `checkpoint_pivot`、参照に最終の記録）に写し、
+//!    その後の tick で規則 9a の cp の枝が `pc/grader-not-reached/strategy-next` で試行 2 の root を起票する: key
+//!    `outcome:<o>:2`、`refs` は v2 の参照、objective に v2 の段落（selected B・B の `stop_when`）と retry の理由（試行 1 の root・
+//!    v1・A・grader の not_reached・v2・B）、起票の記録に v2 と B。act の CoS 入力は、台本の CoS が 1 件目の入力を chat で読まない
+//!    （CoS の run は 0）ので、案件ごとの開いた入力の上限で Busy の延期（効果 `pending`）のまま（付記 2026-12-09 (5) のとおり
+//!    v3 を待たずに起票は進む）。
+//! 9. 再起動 2 回（48 時間、cron の wake は 6 時間ごと）: 判断は `pc/root-in-flight` だけで、root は 2 本、`launch_root` は 2 件、
+//!    replan（grader 1・act 1）・評価 1・CoS 入力 1・act の効果 `pending` は変わらない。
+//!
+//! 直した理由（付記 2026-12-09（unit pivot-rule）(4)(5)(8)）: 前の形の 7 は、付記 2026-12-08 の (5) の結論「既存の規則では
+//! 承認済みの v2 の次の root は起きない」を負の形で確かめていた（48 時間で新しい root 0 件・`launch_root` 1 件）。付記 2026-12-09 が
+//! 規則 9a の cp の枝に「承認済みの次の版（同じ strategy_id・版が大きい・selected が別の候補）があれば試行の上限の内で次の試行を
+//! 起票する」を足し、(8) がその結論を置き換えたので、負の assert は規則 (i) と矛盾する。また前の形は評価の side run を通さず
+//! （Pilot の dispatcher は並列度 0 で `start_side_review` が run を起こさない）、評価の後に root が起きないことを確かめていなかった。
+//! 今の形は評価の side run と act を越えて、v2 の root が B を実行することを確かめる。合わせて `approve_strategy` の仮想時刻の
+//! 前進を 60 秒から 5 分（`STEP_SECS`）にした: 60 秒では `run_until` の cron の wake（開始から 6 時間の倍数の時刻）が二度と
+//! 入らず、評価の記録（`ArtifactProduced` は wake を作らない）の後の判断が起きなかった。
 //!
 //! 守る不変条件（既存の試験では検出できない理由）:
 //! - 承認済みの戦略を持つ案件の controller の root は、objective・`refs`・起票の記録に同じ版（v1）と selected の候補 A を持つ。
@@ -29,8 +48,14 @@
 //!   snapshot・root-link）は tick・final review・grader を通さない。
 //! - 反証（v2 の A の `rejected_by` と判定の参照）、v2 の承認（人の approve）、Critic の合格が DB と成果物に残り、controller の
 //!   snapshot の `strategy` が v2（B）に変わる。既存の試験は replan までで、v2 の文書・承認・Critic を通していない（付記 (6) の表）。
-//! - 付記 (5): v2 の承認の後も controller は新しい root を起こさず（`launch_root` 0 件）、問い・CoS 入力を重ねない。
-//!   規則が足されて (5) の結論が変われば、この試験が落ちる（その変更で「v2 の root が B を実行する」正の形に書き直す）。
+//! - 付記 2026-12-09 (4)(5): review に合格し grader が未達の root（規則 9a の cp の枝）の後、承認済みの次の版が出ると、評価の
+//!   side run（`pc/checkpoint/evaluate`）と act（`pc/checkpoint/act`）を越えてから、試行 2 の root が v2 の selected の候補 B を
+//!   実行する（評価の実行中は起票しない、act の CoS 入力を待たない）。control-ts の decide の試験は snapshot を手で組むので、
+//!   Rust の snapshot の導出の欄（`SnapshotCheckpoint` の起票時の版と候補）・評価の起動口と決着（`start_side_review`・`settle`）・
+//!   判断の効果（`launch_root_claim`・`LaunchRootMeta`）を通らない。前の形のこの試験は評価の side run を通さず、負の形だった。
+//! - 付記 2026-12-09 (7): 再起動 2 回の後も試行 2 の root は 1 本（key `outcome:<o>:2`）で、新しい root の起票時の版が snapshot の
+//!   版と同じなので 3 本目は起きない。replan・評価・CoS 入力も重ならない。既存の再起動の試験は戦略の版を持つ root の続きを
+//!   起票しない。
 //!
 //! `GOAL_LOOP_IMPL_E2E_RAW_DIR` があれば `e2e.jsonl` に 1 行を書く（`scripts/dev/goal-loop-impl/run-e2e.sh`）。
 
@@ -39,6 +64,7 @@ use task_core::decision::{
     CostOfReversal, DecisionKind, DecisionOption, DecisionOrigin, DecisionPathEntry,
     DecisionRaisedBy, DecisionRequest, DecisionStatus,
 };
+use task_core::parent_checkpoint as pc;
 use task_core::strategy;
 
 /// 戦略の id（系列）。
@@ -313,7 +339,8 @@ impl Pilot {
                 },
             )
             .unwrap();
-        self.env.advance(60);
+        // 5 分刻みを保つ（`run_until` の cron の wake は開始から 6 時間の倍数の時刻だけに入る）。
+        self.env.advance(STEP_SECS);
         task_ops::decision::answer(
             &self.store,
             &id,
@@ -355,7 +382,7 @@ impl Pilot {
             env: Vec::new(),
             graded: None,
             seen_run_id: Arc::new(Mutex::new(None)),
-            critic: Some(critic),
+            sections: Some(json!({ "critic": critic })),
         });
         let mut reviewer = crate::review::tests::reviewer_run(adapter);
         reviewer.run_id = format!("{run}-reviewer");
@@ -477,6 +504,100 @@ impl Pilot {
         serde_json::to_value(&s.strategy).unwrap()
     }
 
+    /// 判断の行のうち古い順で `skip` 件目より後の (id, rule, proposal)。
+    fn decisions_after(&self, skip: usize) -> Vec<(String, String, Value)> {
+        let mut decisions = self.decisions();
+        decisions.reverse();
+        decisions
+            .into_iter()
+            .zip(self.rules())
+            .skip(skip)
+            .map(|(d, rule)| {
+                let proposal = serde_json::from_str(&d.proposal_json).unwrap_or(Value::Null);
+                (d.id, rule, proposal)
+            })
+            .collect()
+    }
+
+    /// 実行中の `pc/checkpoint/evaluate` の判断 `decision_id` の評価の side run を、本物の起動口で 1 回通す（LLM 0）。
+    /// Pilot の dispatcher は run を起こさない（並列度 0・`false` の adapter）ので、この間だけ並列度 1 と、`review.json` に
+    /// `evaluation` を `parent_evaluation` として書く [`StubReviewer`] の route を入れる。controller の tick の段
+    /// （`review::parent_evaluation::launch` → `start_side_review`）が run と試行の記録を起こし、`drain_completions`
+    /// （`on_side_review_finished` → `parent_evaluation::settle` → `check_evaluation`）が最終の記録を書く。終わったら並列度 0 と
+    /// `false` の adapter に戻す。root の reviewer run が 1 本増え、試行の記録が 1 件あることを確かめ、最終の記録を返す。
+    async fn run_evaluation(&mut self, root: &Task, decision_id: &str, evaluation: Value) -> Value {
+        let reviewer_runs = |p: &Pilot| {
+            p.store
+                .events_for(root.id)
+                .unwrap()
+                .iter()
+                .filter(|(_, e)| {
+                    matches!(
+                        e,
+                        Event::WorkerStarted {
+                            role: Some(RunRole::Reviewer),
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+        let before = reviewer_runs(self);
+        let adapter = Arc::new(StubReviewer {
+            env: Vec::new(),
+            graded: None,
+            seen_run_id: Arc::new(Mutex::new(None)),
+            sections: Some(json!({ "parent_evaluation": evaluation })),
+        });
+        let d = self.d.as_mut().unwrap();
+        install_test_routes(d, adapter, &[("p1", "test")], 1);
+        d.coord.set_max_concurrency(1);
+        self.tick_once();
+        let d = self.d.as_mut().unwrap();
+        assert!(
+            d.supervisor.has_task_run(root.id),
+            "the evaluation run started"
+        );
+        for _ in 0..500 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            d.drain_completions().unwrap();
+            if !d.supervisor.has_task_run(root.id) {
+                break;
+            }
+        }
+        assert!(
+            !d.supervisor.has_task_run(root.id),
+            "the evaluation run finished"
+        );
+        d.coord.set_max_concurrency(0);
+        install_test_routes(
+            d,
+            Arc::new(FakeAdapter::new(vec!["false".into()])),
+            &[("p1", "test")],
+            0,
+        );
+        assert_eq!(reviewer_runs(self), before + 1, "one evaluation run");
+        let names: Vec<String> = self
+            .store
+            .events_for(root.id)
+            .unwrap()
+            .into_iter()
+            .filter_map(|(_, e)| match e {
+                Event::ArtifactProduced { artifact, .. } => Some(artifact.name),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            names.contains(&pc::attempt_artifact_name(decision_id, 1)),
+            "{names:?}"
+        );
+        let name = pc::evaluation_artifact_name(decision_id);
+        assert!(names.contains(&name), "the final record: {names:?}");
+        let ws =
+            task_ops::workspace::local_dir(&self.store, &self.workspace_roots(), root).unwrap();
+        serde_json::from_slice(&read(&ws.join("artifacts").join(&name))).unwrap()
+    }
+
     fn cos_input_texts(&self) -> Vec<String> {
         let conn = rusqlite::Connection::open(self.env.db()).unwrap();
         let mut st = conn
@@ -491,7 +612,8 @@ impl Pilot {
     }
 }
 
-/// 付記 (5)(6): v1 の root の不到達 → 反証つきの v2 → Critic → 人の承認。既存の規則では v2 の次の root は起きない（負の形）。
+/// 付記 2026-12-08 (5)(6) と付記 2026-12-09 (4)(5)(7): v1 の root の不到達 → 反証つきの v2 → Critic → 人の承認 → 評価の side run →
+/// act → v2 の selected の候補 B の試行 2 の root（正の形）。再起動 2 回の後も root は 2 本。
 #[tokio::test]
 async fn goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the_other_candidate() {
     let test =
@@ -622,13 +744,11 @@ async fn goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the
     let approve_v2 = p.approve_strategy(&v2, 2, run2);
     let critic_v2 = p.critic_review(&v2, "doc-v2-review").await;
 
-    // 6・7. 48 時間（再起動 2 回）: snapshot の strategy は v2（B）。controller は同じ待ちに留まり、新しい root は 0 件。
+    // 6. v2 の承認と Critic の合格の後: snapshot の strategy は v2（B）。v2 の反証の証拠（root の subtree の新しい版の `refute`）で
+    //    done の root に親の途中評価の trigger `refute:…:v2:<証拠>` が due になり、規則 6b が `pc/checkpoint/evaluate` を出す
+    //    （付記 2026-12-09 (5)）。評価の記録が出るまで次の root は起きない。
     let decisions_before = p.decisions().len();
-    p.run_until(p.secs() + 6 * HOUR);
-    p.restart("pilot-2");
-    p.run_until(p.secs() + 6 * HOUR);
-    p.restart("pilot-3");
-    p.run_until(p.secs() + 36 * HOUR);
+    p.run_until(p.secs() + HOUR);
     let strategy_now = p.snapshot_strategy();
     assert_eq!(
         strategy_now["strategy_ref"],
@@ -637,51 +757,211 @@ async fn goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the
     );
     assert_eq!(strategy_now["version"], 2);
     assert_eq!(strategy_now["selected"]["id"], B);
-    // v2 の承認の後の判断: v2 の反証の証拠（root の subtree の新しい版の `refute`）で、done の root に親の途中評価の
-    // trigger `refute:…` が due になり、規則 6b が `pc/checkpoint/evaluate` を出す（付記 (5)(C) の trigger が (A) の root にも
-    // 掛かる）。それ以外は同じ判定の待ちだけで、`launch_root` は出ない。
-    let after_rows: Vec<(String, Value)> =
-        p.rule_rows().into_iter().skip(decisions_before).collect();
-    let after: Vec<String> = after_rows.iter().map(|(r, _)| r.clone()).collect();
-    assert!(
-        !after.is_empty(),
-        "the controller decided after the v2 approval"
-    );
-    assert!(
-        after
-            .iter()
-            .all(|r| r == "pc/checkpoint/evaluate" || r == "pc/grader-not-reached/replan/waiting"),
-        "付記 (5): no launch after the v2 approval: {after:?}"
-    );
-    let evaluate_triggers: Vec<Value> = after_rows
+    let evaluate = p
+        .decisions_after(decisions_before)
+        .into_iter()
+        .find(|(_, rule, _)| rule == "pc/checkpoint/evaluate")
+        .expect("規則 6b evaluates the root on the v2 refute trigger");
+    let (evaluate_id, _, evaluate_proposal) = evaluate.clone();
+    let action = &evaluate_proposal["proposal"]["action"];
+    assert_eq!(action["kind"], "evaluate", "{evaluate_proposal}");
+    assert_eq!(action["root_id"], json!(root.id.to_string()));
+    let refute_trigger = action["triggers"]
+        .as_array()
+        .unwrap()
         .iter()
-        .filter(|(r, _)| r == "pc/checkpoint/evaluate")
-        .map(|(_, v)| {
-            let s = serde_json::to_string(v).unwrap();
-            assert!(
-                s.contains(&root.id.to_string()) && s.contains("refute:") && s.contains(REFUTE),
-                "the evaluate names the root and the v2 refute trigger: {s}"
-            );
-            json!(s.contains(&format!(":v2:{REFUTE}")))
-        })
-        .collect();
+        .filter_map(Value::as_str)
+        .find(|t| t.starts_with("refute:") && t.ends_with(&format!(":v2:{REFUTE}")))
+        .unwrap_or_else(|| panic!("the v2 refute trigger: {action}"))
+        .to_owned();
+    assert_eq!(p.controller_roots(doc1.id).len(), 1, "{:?}", p.rules());
+    for (_, rule, _) in p.decisions_after(decisions_before) {
+        assert!(
+            rule == "pc/checkpoint/evaluate"
+                || rule == "pc/grader-not-reached/strategy-next/evaluating",
+            "no launch while the evaluation runs: {rule}"
+        );
+    }
+
+    // 7. 評価の side run を本物の起動口で通す（stub reviewer が A の反証を参照つきで書く）→ 規則 1d の `pc/checkpoint/act`。
+    let refuted = json!({
+        "hypothesis": "h-cycle-edges",
+        "statement": format!("A（{A}）を実行した root の独立 grader の判定は not_reached で、v2 が反証 {REFUTE} で A を却下した"),
+        "references": [
+            {"kind": "task", "task_id": root.id.to_string()},
+            {"kind": "artifact", "task_id": doc2.id.to_string(), "name": v2.name, "sha256": v2.sha256}
+        ]
+    });
+    let evaluation = json!({
+        "schema": pc::EVALUATION_SCHEMA,
+        "verdict": "off_track", "next": "pivot",
+        "axes": {"execution": "partial", "epistemic": "advanced", "goal": "not_met"},
+        "measured": [], "learned": [], "refuted": [refuted], "uncertainty": [],
+        "reason": "v1 の root は review に合格したが grader の判定は not_reached。A の仮説は反証され、v2 が B を選んだ",
+    });
+    let record = p.run_evaluation(&root, &evaluate_id, evaluation).await;
+    // 事実（root の子 = v2 の文書 task 1 件、reviewer の合格の記録なし）は execution partial。評価は D4 の規則に違反しない。
+    assert_eq!(record["status"], "checked", "{record}");
+    assert_eq!(record["violations"], json!([]), "{record}");
     assert_eq!(
-        p.controller_roots(doc1.id).len(),
-        1,
-        "付記 (5): no root after the v2 approval: {:?}",
-        p.rules()
+        (
+            &record["effective"]["verdict"],
+            &record["effective"]["next"]
+        ),
+        (&json!("off_track"), &json!("pivot")),
+        "{record}"
     );
-    assert_eq!(p.launch_actions().len(), 1, "{:?}", p.rules());
     assert_eq!(
-        p.rules()
+        record["effective"]["axes"]["epistemic"], "advanced",
+        "{record}"
+    );
+
+    // 8. act の後の tick: 規則 9a の cp の枝が承認済みの次の版 v2（selected B）で試行 2 の root を起票する（付記 2026-12-09 (4)）。
+    let evaluated = p.decisions().len();
+    p.run_until(p.secs() + 12 * HOUR);
+    let after_eval = p.decisions_after(evaluated);
+    let rule_of = |kind: &str| {
+        after_eval
             .iter()
-            .filter(|r| *r == "pc/grader-not-reached/replan")
-            .count(),
-        1,
+            .find(|(_, _, v)| action_of(v, kind).is_some())
+            .map(|(_, r, v)| (r.clone(), action_of(v, kind).unwrap().clone()))
+    };
+    let after_eval_rules: Vec<String> = after_eval.iter().map(|(_, r, _)| r.clone()).collect();
+    let (act_rule, act) = rule_of("replan")
+        .unwrap_or_else(|| panic!("規則 1d maps the evaluation to a replan: {after_eval_rules:?}"));
+    assert_eq!(act_rule, "pc/checkpoint/act");
+    assert_eq!(act["reason_code"], pc::REASON_PIVOT, "{act}");
+    let act_refs: Vec<String> = serde_json::from_value(act["context_refs"].clone()).unwrap();
+    assert!(
+        act_refs.contains(&format!(
+            "artifact:{}/{}",
+            root.id,
+            pc::evaluation_artifact_name(&evaluate_id)
+        )),
+        "{act_refs:?}"
+    );
+    let (launch_rule, _) = rule_of("launch_root")
+        .unwrap_or_else(|| panic!("the controller launches attempt 2: {after_eval_rules:?}"));
+    assert_eq!(launch_rule, "pc/grader-not-reached/strategy-next");
+    let pos = |r: &str| after_eval_rules.iter().position(|x| x == r).unwrap();
+    assert!(
+        pos("pc/checkpoint/act") < pos("pc/grader-not-reached/strategy-next"),
+        "act before the launch: {after_eval_rules:?}"
+    );
+    let roots = p.controller_roots(doc1.id);
+    assert_eq!(roots.len(), 2, "{:?}", p.rules());
+    let root2 = roots[1].clone();
+    let launches = p.launch_actions();
+    assert_eq!(launches.len(), 2, "{:?}", p.rules());
+    let launch2 = launches[1]["root"].clone();
+    assert_eq!(launch2["key"], json!(format!("outcome:{outcome}:2")));
+    assert_eq!(launch2["refs"], json!([v2.strategy_ref()]));
+    let b = v2.json()["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == B)
+        .unwrap()
+        .clone();
+    let b_stop: Vec<String> = serde_json::from_value(b["stop_when"].clone()).unwrap();
+    let paragraph2 = format!(
+        "承認済みの戦略 {SID} v2（{}、sha256 {}）。selected の候補 {B}「{}」を実行する。反証の条件に当たったら、選ばれていない手に移らず、計測の証拠を書いて終える。",
+        v2.strategy_ref(),
+        &v2.sha256[..16],
+        b["title"].as_str().unwrap()
+    );
+    let why = format!(
+        "直前の試行 root {}（戦略 {SID} v1 の候補 {A}）は review に合格したが grader の判定が not_reached だった",
+        root.id
+    );
+    let stop_block2 = std::iter::once("反証の条件（stop_when）:".to_owned())
+        .chain(b_stop.iter().map(|s| format!("- {s}")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for part in [
+        paragraph2.as_str(),
+        stop_block2.as_str(),
+        why.as_str(),
+        &format!("承認済みの次の版 v2 の候補 {B} で続ける。"),
+    ] {
+        assert!(
+            root2.objective.contains(part),
+            "objective: {}",
+            root2.objective
+        );
+    }
+    assert!(
+        !root2.objective.contains(&format!("selected の候補 {A}")),
+        "the attempt 2 does not run A: {}",
+        root2.objective
+    );
+    let meta2 = task_ops::project_snapshot::root_strategy_ref(&p.store, &root2)
+        .unwrap()
+        .expect("the attempt 2 records the strategy");
+    assert_eq!(
+        (
+            meta2.task_id.as_str(),
+            meta2.name.as_str(),
+            meta2.sha256.as_str(),
+            meta2.candidate.as_deref()
+        ),
+        (
+            doc2.id.to_string().as_str(),
+            v2.name.as_str(),
+            v2.sha256.as_str(),
+            Some(B)
+        )
+    );
+
+    // 9. 再起動 2 回（48 時間）: root は 2 本、launch_root は 2 件、replan・CoS 入力・評価は増えない（付記 2026-12-09 (7)）。
+    // act の replan の CoS 入力（key `…:checkpoint_pivot`）は、台本の CoS が 1 件目の入力（grader_not_reached）を chat で読まない
+    // （CoS の run は 0）ので、案件ごとの開いた入力の上限で Busy の延期（効果 `pending`）のまま。適用されず、重ならない。
+    let act_id = after_eval
+        .iter()
+        .find(|(_, r, _)| r == "pc/checkpoint/act")
+        .map(|(id, _, _)| id.clone())
+        .unwrap();
+    let counts = |p: &Pilot| {
+        let rules = p.rules();
+        let n = |r: &str| rules.iter().filter(|x| *x == r).count();
+        let act_effect = p
+            .decisions()
+            .into_iter()
+            .find(|d| d.id == act_id)
+            .map(|d| d.effect_state.as_str().to_owned());
+        json!({
+            "act_effect": act_effect,
+            "roots": p.controller_roots(doc1.id).len(),
+            "launch_root": p.launch_actions().len(),
+            "grader_replan": n("pc/grader-not-reached/replan"),
+            "checkpoint_act": n("pc/checkpoint/act"),
+            "evaluate": n("pc/checkpoint/evaluate"),
+            "cos_inputs": p.cos_inputs().len(),
+        })
+    };
+    let launched = counts(&p);
+    assert_eq!(
+        launched,
+        json!({"act_effect": "pending", "roots": 2, "launch_root": 2, "grader_replan": 1, "checkpoint_act": 1,
+               "evaluate": 1, "cos_inputs": 1}),
         "{:?}",
         p.rules()
     );
-    assert_eq!(p.cos_inputs().len(), 1, "{:?}", p.cos_inputs());
+    let restarted_from = p.decisions().len();
+    p.restart("pilot-2");
+    p.run_until(p.secs() + 12 * HOUR);
+    p.restart("pilot-3");
+    p.run_until(p.secs() + 36 * HOUR);
+    assert_eq!(counts(&p), launched, "after two restarts: {:?}", p.rules());
+    let after_restarts: Vec<String> = p
+        .decisions_after(restarted_from)
+        .into_iter()
+        .map(|(_, r, _)| r)
+        .collect();
+    assert!(
+        !after_restarts.is_empty() && after_restarts.iter().all(|r| r == "pc/root-in-flight"),
+        "attempt 2 is watched, not relaunched: {after_restarts:?}"
+    );
     assert!(p.escalate_keys().is_empty(), "{:?}", p.escalate_keys());
     assert_outcome_held(&p);
 
@@ -759,7 +1039,7 @@ async fn goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the
     p.record(
         test,
         json!({
-            "unit": "pivot-e2e",
+            "unit": "pivot-rule/e2e-grader",
             "input": "exp-b unmet-a9-c08",
             "strategy_v1": {"ref": v1.strategy_ref(), "sha256": v1.sha256, "selected": A,
                             "approval": {"decision": approve_v1, "key": a1.0, "by": a1.2, "answered_at": a1.3},
@@ -774,11 +1054,15 @@ async fn goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the
                             "approval": {"decision": approve_v2, "key": a2v.0, "by": a2v.2, "answered_at": a2v.3},
                             "critic": critic_v2},
             "snapshot_strategy_after_v2": strategy_now,
-            "rules_after_v2_approval": after,
-            "evaluate_refute_v2_trigger": evaluate_triggers,
-            "controller_roots": p.controller_roots(doc1.id).len(),
-            "launch_root_actions": p.launch_actions().len(),
-            "addendum_5_negative": true,
+            "evaluation": {"decision": evaluate_id, "trigger": refute_trigger, "record": record},
+            "checkpoint_act": act,
+            "rules_after_evaluation": after_eval_rules,
+            "root_2": {"id": root2.id.to_string(), "key": launch2["key"].clone(), "refs": launch2["refs"].clone(),
+                       "objective_paragraph": paragraph2, "launch_rule": launch_rule,
+                       "launch_meta_candidate": meta2.candidate},
+            "counts_after_launch": launched,
+            "rules_after_restarts": after_restarts,
+            "addendum_2026_12_09_positive": true,
         }),
     );
 }

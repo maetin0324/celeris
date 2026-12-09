@@ -312,7 +312,8 @@ def copy_goal_grader(reviews, dest, root):
     出典の bytes を dest/<o>/sources/<出典の id> に写す（copy_grader_sources。ADR 2026-12-09-goal-grader-source-copies D1）。
     試行の終わり（collect。root の成果物 dir と試行の一時 dir が残っているうち）に呼ぶ。写せない出典は check.txt の
     `copies: incomplete` と `copy_missing: <id>: <理由>` に書く（合格にしない）。返り値は
-    {outcome: {"files": [...], "check_exit": n, "result": ..., "sources": {"copied": [...], "missing": [...]} か None}}。"""
+    {outcome: {"files": [...], "check_exit": n, "result": ...}}。束があるときだけ "sources": {"copied": [...], "missing": [...]} が
+    付く。"""
     sources = {}
     for rv in reviews:
         for c in rv["command_checks"]:
@@ -327,10 +328,10 @@ def copy_goal_grader(reviews, dest, root):
         files = [n for n in GRADER_FILES if (src / n).is_file()]
         for name in files:
             shutil.copy2(src / name, d / name)
-        copies, head = None, "copies: none (bundle.json が無い)\n"
+        copies, head = {}, "copies: none (bundle.json が無い)\n"
         if "bundle.json" in files:
             copied, missing = copy_grader_sources(d / "bundle.json", d / "sources", root)
-            copies = {"copied": copied, "missing": [sid for sid, _ in missing]}
+            copies["sources"] = {"copied": copied, "missing": [sid for sid, _ in missing]}
             head = (f"copies: {'incomplete' if missing else 'complete'} (copied {len(copied)}, missing {len(missing)})\n"
                     + "".join(f"copy_missing: {sid}: {why}\n" for sid, why in missing))
         if "bundle.json" in files and "verdict.json" in files:
@@ -345,7 +346,7 @@ def copy_goal_grader(reviews, dest, root):
             result = json.loads((d / "result.json").read_text()).get("result") if "result.json" in files else None
         except ValueError:
             result = None
-        out[outcome] = {"files": files, "check_exit": exit_code, "result": result, "sources": copies}
+        out[outcome] = {"files": files, "check_exit": exit_code, "result": result, **copies}
     return out
 
 

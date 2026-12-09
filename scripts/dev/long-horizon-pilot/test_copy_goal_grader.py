@@ -14,6 +14,7 @@ LLM・網・daemon に触れない。
 (3) 読めない出典・sha256 が束の宣言と違う出典・写し先が sources/ の外になる出典は写さず、check.txt に `copies: incomplete` と
     `copy_missing: <id>: <理由>` を書く。その試行は reached_reason で verdict_rejected のまま（合格にしない）。
 (4) check.txt の check-verdict（`--root` は案件の repo）は今の形のまま流れる（exit と stdout の行が残る）。
+(5) 束が無ければ写さない。返り値は今の形（files・check_exit・result）のまま（sources の欄は束があるときだけ付く）。
 既存の試験で検出できない理由: test_driver_usage.py の copy_goal_grader の試験は result.json だけの dir を写し、束の出典を読まない。
 1 回目の実 LLM の pilot では driver が束と判定だけを写し、出典（試行の repo の commit の blob と /tmp の check.log）が試行の後に
 消えて、取り込んだ raw の判定が全て verdict_rejected になった。それを落とす試験は無かった。
@@ -213,6 +214,18 @@ class CopyGoalGrader(unittest.TestCase):
         self.assertEqual(self.copies(), {})
         self.assertTrue((self.dest / "o1" / "sources").is_dir())
         self.assertIn("copies: incomplete (copied 0, missing 1)\ncopy_missing: -: bundle_unreadable:", self.check_txt())
+
+    def test_no_bundle_copies_nothing_and_keeps_the_result_shape(self):
+        """束が無ければ出典を写さない（sources/ を作らない）。返り値は今の形（files・check_exit・result）のままで、check.txt は
+        `copies: none` と今の `missing:` の行。"""
+        self.write_grader_files(self.sources())
+        (self.src / "bundle.json").unlink()
+        got = self.copy()
+        self.assertEqual(got, {"files": ["verdict.json", "result.json"], "check_exit": None, "result": "reached"})
+        self.assertFalse((self.dest / "o1" / "sources").exists())
+        self.assertIn("copies: none (bundle.json が無い)\nexit: None\nmissing: ['bundle.json']\n", self.check_txt())
+        shutil.rmtree(self.state)
+        self.assertEqual(self.reached_reason(), "bundle_not_in_sources")
 
 
 if __name__ == "__main__":

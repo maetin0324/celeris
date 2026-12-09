@@ -27,9 +27,10 @@ WU src-store-read（[記録](src-store-read.md)）。
   足しただけで、`source:`・`exit:`・`stdout:`・`stderr:` の行は変えていない。
 - 写す時点は今の `copy_goal_grader` と同じ `collect` の中（`run` の最後。`stop` と launcher の一時 dir の削除より前）。root の成果物 dir と
   試行の一時 dir はまだ残っている。
-- `copy_goal_grader` の返り値（ops の `goal_grader`）に `sources: {"copied": [...], "missing": [...]}` を足した（束が無ければ `null`）。
+- `copy_goal_grader` の返り値（ops の `goal_grader`）は、束があるときだけ欄 `sources: {"copied": [...], "missing": [...]}` を持つ。
+  束が無ければ返り値は今の形（`files`・`check_exit`・`result`）のまま。
 - 変えていないもの: driver の他の挙動、C11 の fixtures、`pilot_gate.py`、`check_outcome.py`、評価器の prompt、
-  `test-strategy-root-stub.sh`、`grader_input.py`、`negative.py`。
+  `test-strategy-root-stub.sh`、`grader_input.py`、`negative.py`、既存の試験（`test_driver_usage.py` を含む）。
 
 ## 実装前 brief
 
@@ -45,7 +46,7 @@ WU src-store-read（[記録](src-store-read.md)）。
    (c) `check.txt` の `check-verdict` を `--sources` に切り替える（目的が「今の形のまま流す」と決めている。写しの欠けは `copies:` の行で
    見える）。(d) 試行の repo の `.git` を写す（`/tmp` の raw は救えない。ADR の却下した案）。
 5. 新しい状態・分岐・fallback・port: 関数 `copy_grader_sources` が 1 つ。分岐は「束があるか」だけ（無ければ今と同じく写さず
-   `copies: none`）。fallback は無し（読めない出典は写さず欠けにする）。ops の `goal_grader` に欄 `sources` が 1 つ。
+   `copies: none`）。fallback は無し（読めない出典は写さず欠けにする）。ops の `goal_grader` に欄 `sources` が 1 つ（束があるときだけ）。
 6. 撤去対象: 無し（置き換えでなく、写しの追加）。
 7. 不変条件と試験: 下の「守る不変条件」と「試験」。
 
@@ -57,6 +58,7 @@ WU src-store-read（[記録](src-store-read.md)）。
 - 写しは `sources/` の外に書かない（id の `..`）。1 つの path に 2 つの出典を書かない（`open(..., "xb")`）。
 - `code` の写しは commit の blob（作業 tree の file ではない）。
 - `check.txt` の `check-verdict` は今の command のまま（exit と出力の行が残る）。
+- 束が無ければ写さず（`sources/` を作らない）、返り値は今の形のまま。
 
 ## 既存の試験で検出できなかった理由
 
@@ -66,7 +68,7 @@ stub の束は出典が案件の repo にある `artifact` だけで、試行の
 
 ## 試験
 
-`scripts/dev/long-horizon-pilot/test_copy_goal_grader.py`（6 件。一時の git repo と一時 dir だけ。`python3 -I` で直接流せる）:
+`scripts/dev/long-horizon-pilot/test_copy_goal_grader.py`（7 件。一時の git repo と一時 dir だけ。`python3 -I` で直接流せる）:
 
 - `test_copies_evidence_sources_and_negative_reads_only_them`: `code`（一時 repo の commit の blob）・`artifact`（root 相対）・
   `raw`（絶対 path）の 3 件が `sources/s1`〜`s3` に写り、`task` は写らない。`check.txt` は `copies: complete` と `exit: 0`。
@@ -80,9 +82,12 @@ stub の束は出典が案件の repo にある `artifact` だけで、試行の
   id `s5/../../../escape` は写さず、`sources/` には `s1` だけ（`sources/` の外にも何も書かない）。`check.txt` は
   `copies: incomplete (copied 1, missing 3)` と 3 行の `copy_missing:`、`check-verdict` は今の形で `exit: 1`。`reached_reason` は `verdict_rejected`。
 - `test_unreadable_bundle_leaves_an_empty_sources_dir`: JSON でない束は空の `sources/` と `copy_missing: -: bundle_unreadable:`。
+- `test_no_bundle_copies_nothing_and_keeps_the_result_shape`: 束が無ければ `sources/` を作らず、返り値は
+  `{"files", "check_exit": None, "result"}`（欄 `sources` 無し）、`check.txt` は `copies: none (bundle.json が無い)` と今の `missing:` の行。
+  `reached_reason` は `bundle_not_in_sources`。
 
-`test_driver_usage.py` の `test_copy_goal_grader_returns_the_result` は、返り値に足した欄 `sources`（束が無いので `None`）を期待値に足した
-（弱めていない。束が無いときに写しを作らないことも確かめる）。
+`test_driver_usage.py` は変えていない（この WU の範囲の外）。その `test_copy_goal_grader_returns_the_result`（`result.json` だけの dir）は
+変えないまま pass し、束が無いときの返り値が今の形であることも確かめる。
 
 検出の確認（driver.py を一時的に壊して流し、元に戻した。戻した後に 6 件 pass）:
 
@@ -92,8 +97,16 @@ stub の束は出典が案件の repo にある `artifact` だけで、試行の
 | 照合の違反（sha256 の不一致）でも写す | `test_unreadable_mismatched_and_escaping_sources_are_missing` |
 | `sources/` の外の判定を外す | `test_unreadable_mismatched_and_escaping_sources_are_missing` |
 | `copy_missing:` の行を書かない | `test_unreadable_mismatched_and_escaping_sources_are_missing`・`test_unreadable_bundle_leaves_an_empty_sources_dir` |
+| 束が無くても返り値に `"sources": None` を付ける（前回の run の形） | `test_no_bundle_copies_nothing_and_keeps_the_result_shape`・`test_driver_usage.py` の `test_copy_goal_grader_returns_the_result` |
 
-（検出の確認は試験が 4 件の時点で行った。その後に足した 2 件は id の `/` と、読まない出典の欠けの理由を確かめる。）
+（上の 4 行は試験が 4 件の時点で行った。その後に足した 2 件は id の `/` と、読まない出典の欠けの理由を確かめる。最後の行は 7 件の時点で行った。）
+
+## 前回の run の check の不合格と直し
+
+1 回目の run は返り値に欄 `sources` を常に足し（束が無ければ `None`）、そのために範囲外の `test_driver_usage.py` の期待値を書き換えた。
+run の後の範囲 check（変えてよい path は driver.py・test_copy_goal_grader.py・この記録）が `out of scope: test_driver_usage.py` で
+exit 1 になった。直し: 欄 `sources` を束があるときだけ付け、束が無いときの返り値を今の形に戻した。`test_driver_usage.py` は base の
+内容に戻した（差分 0）。束が無いときの形は `test_copy_goal_grader.py` の 7 件目で確かめる。
 
 ## 実の pilot の束との照合（LLM 0。既存の raw を読んだだけ）
 
@@ -108,17 +121,20 @@ C11 で、pivot-eval が実 LLM の再試行で確かめる）。
 
 | command | 結果 |
 |---|---|
-| `python3 -I scripts/dev/long-horizon-pilot/test_copy_goal_grader.py` | exit 0、6 tests OK |
-| `for f in scripts/dev/long-horizon-pilot/test_*.py; do python3 -I "$f"; done` | 7 file すべて exit 0（copy_goal_grader 6・driver_usage 37・pilot_budget 23・pilot_daemon 11・pilot_drain 15・pilot_effect 21・pilot_gate 40） |
+| `python3 -I scripts/dev/long-horizon-pilot/test_copy_goal_grader.py` | exit 0、7 tests OK |
+| `for f in scripts/dev/long-horizon-pilot/test_*.py; do python3 -I "$f"; done` | 7 file すべて exit 0（copy_goal_grader 7・driver_usage 37・pilot_budget 23・pilot_daemon 11・pilot_drain 15・pilot_effect 21・pilot_gate 40） |
 | `for f in scripts/dev/goal-loop-eval/test_*.py; do python3 -I "$f"; done` | 5 file すべて exit 0（grader_input 31・holdout 18・metrics 23・negative 40・patterns 49） |
 | `bash scripts/dev/test-affected.sh --list` | 対象の crate 無し（Python と文書だけの変更） |
 | `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` | exit 0、verdict pass、fail_grade 0、new 0、worsened 0 |
 | `cargo clippy --workspace -- -D warnings` | exit 0 |
 | `cargo fmt --all -- --check` | exit 0 |
 | `sh scripts/dev/progress-index.sh --check` | exit 0（ok） |
-| `sh "$CELERIS_WU_SCOPE_PATHS"` | 変えた path は driver.py・test_driver_usage.py・test_copy_goal_grader.py・この記録だけ |
+| `sh "$CELERIS_WU_SCOPE_PATHS"` | 変えた path は driver.py・test_copy_goal_grader.py・この記録だけ |
+| 計画の範囲 check（`grep -vE '^(scripts/dev/long-horizon-pilot/(driver\.py\|test_copy_goal_grader\.py)\|<この記録>)'`） | exit 0（範囲外 0） |
 
-commit: 「goal-loop grader-src-copy: driver が試行の終わりに grader の束の出典の bytes を goal-grader/<o>/sources/ に写す」。
+commit: 「goal-loop grader-src-copy: driver が試行の終わりに grader の束の出典の bytes を goal-grader/<o>/sources/ に写す」、
+「goal-loop grader-src-copy: 記録の検査の表に pilot_gate の試験数と health の new 0 を書く」、
+「goal-loop grader-src-copy: 束が無いときの返り値を今の形に戻し、範囲外の test_driver_usage.py の変更を取り消す」。
 
 ## 未解決
 

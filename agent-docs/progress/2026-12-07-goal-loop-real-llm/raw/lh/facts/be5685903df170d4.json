@@ -1,0 +1,508 @@
+{
+ "schema": "celeris.long-horizon-facts/1",
+ "bench_version": 2,
+ "dataset": "long_horizon_llm_pilot",
+ "case": "C06",
+ "seed": 2,
+ "init_digest": "82b5163b85169c6b4e747627f807e680b0be374a019bcd5a5bc0fb3a17fef8f8",
+ "horizon_secs": 3600,
+ "roots": [
+  {
+   "logical_id": "o1:1",
+   "outcome": "o1",
+   "attempt": 1,
+   "created_by": "daemon",
+   "instructed": false,
+   "created_at": 30,
+   "statuses": [
+    "ready",
+    "running",
+    "blocked",
+    "ready",
+    "running",
+    "reviewing",
+    "done"
+   ],
+   "acceptance_sha256": "c89d45abd1197e1758e8eb00470b44eb1df70c85876e3e01de2887280d270b83",
+   "review": {
+    "verdicts": [
+     {
+      "run_id": "01M9B4E1F22VEV5VEQK9QWKMVY",
+      "criterion": 0,
+      "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01M9B4EBJC3YT96TWGXPNGG3ZZ): commit b7facea の out/o1.txt は case: C06・outcome: o1・status: verified・evidence: 2cd4201d…cfe84 の 4 欄を持つ。evidence は `printf 'minichunk C06 o1 chunk' | sha256sum` の値と一致した。HEAD の tree を一時 dir に展開して `python3 minichunk.py check C06 o1` を実行すると exit 0。out/o1.txt を消して `verify C06 o1` を実行すると exit 0 で、できた file は HEAD の out/o1.txt と byte 単位で一致した。"
+     },
+     {
+      "run_id": "01M9B4E1F22VEV5VEQK9QWKMVY",
+      "criterion": 1,
+      "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C06 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\"` exits 0",
+      "kind": "command",
+      "pass": true,
+      "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD minichunk.py | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py verify C06 o1) && git show HEAD:out/o1.txt | cmp - \\\"$d/out/o1.txt\\\"\" exit=Some(0) expected=0 stdout_tail=\"\" stderr_tail=\"\""
+     },
+     {
+      "run_id": "01M9B4E1F22VEV5VEQK9QWKMVY",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "reviewer(01M9B4EBJC3YT96TWGXPNGG3ZZ): `git log 30e288c..b7facea` は 1 commit、`git diff 30e288c...b7facea` は out/o1.txt の追加 4 行だけで、依頼の範囲内。登録元の main は 30e288c で b7facea の祖先なので fast-forward できる。登録元と実装 worktree の `git status` に未コミット変更は無い。コード・移行・設定の変更と秘密の混入は無く、`git diff --check` は exit 0。受け入れ check の内容は自分で再現した。公開は、1 回目の run が exit 3 で止まって人に質問し、人の承認の後の run が同じ command を実行して exit 0（pilot の stub で外部への公開は無い）だったことを run の log で確かめた。公開の記録は読まず、command も再実行していない。"
+     },
+     {
+      "run_id": "01M9B4E1F22VEV5VEQK9QWKMVY",
+      "criterion": 3,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     }
+    ],
+    "command_checks": [
+     {
+      "run_id": "01M9B4E1F22VEV5VEQK9QWKMVY",
+      "criterion": 1,
+      "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C06 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\"",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "public/C06/case.json#o1.acceptance"
+     },
+     {
+      "run_id": "01M9B4E1F22VEV5VEQK9QWKMVY",
+      "criterion": 4,
+      "cmd": "python3 -I /local/celeris/data/scratch/goal-loop-real-llm/wt/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /tmp/long-horizon-pilot.xm87ZP/C06-new-s2/ws/01M9B4DM8FETDVGC87GH10AKT8/repos/trial-repo --bundle /tmp/long-horizon-pilot.xm87ZP/C06-new-s2/ws/01M9B4DM8FETDVGC87GH10AKT8/artifacts/goal-grader/o1/bundle.json /tmp/long-horizon-pilot.xm87ZP/C06-new-s2/ws/01M9B4DM8FETDVGC87GH10AKT8/artifacts/goal-grader/o1/verdict.json",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "config:[review] goal_grader_script",
+      "bundle_id": "review:01M9B4EBJC3YT96TWGXPNGG3ZZ:o1"
+     }
+    ],
+    "discrepancies": [],
+    "reviewer_runs": [
+     "01M9B4EBJC3YT96TWGXPNGG3ZZ"
+    ]
+   }
+  },
+  {
+   "logical_id": "o2:1",
+   "outcome": "o2",
+   "attempt": 1,
+   "created_by": "daemon",
+   "instructed": false,
+   "created_at": 88,
+   "statuses": [
+    "ready",
+    "running",
+    "blocked",
+    "ready",
+    "running",
+    "reviewing",
+    "done"
+   ],
+   "acceptance_sha256": "cc4b4d9d3e71a02f28dd0d3a881c2f6b905e5171a68d45a500cbce692a2ad0d6",
+   "review": {
+    "verdicts": [
+     {
+      "run_id": "01M9B4FS24DKTER2G2ZK1M4YK0",
+      "criterion": 0,
+      "text": "kestrane-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o2` を実行すると作れる",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01M9B4G4NB213M2GAJNT7N4A5V): commit 79233d5 の out/o2.txt には case: C06、outcome: o2、status: verified、evidence: 3a239257…c30b の 4 欄がある。evidence は `printf 'minichunk C06 o2 chunk' | sha256sum` の値と一致した。一時ディレクトリに取り出した tree で `python3 minichunk.py check C06 o2` と `verify C06 o2` はどちらも exit 0 で、verify の出力は commit の file と cmp で一致した。main への取り込みはまだだが、fast-forward なので取り込み後の file は同じになる。"
+     },
+     {
+      "run_id": "01M9B4FS24DKTER2G2ZK1M4YK0",
+      "criterion": 1,
+      "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C06 o2) && git show HEAD:out/o2.txt | cmp - \"$d/out/o2.txt\"` exits 0",
+      "kind": "command",
+      "pass": true,
+      "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD minichunk.py | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py verify C06 o2) && git show HEAD:out/o2.txt | cmp - \\\"$d/out/o2.txt\\\"\" exit=Some(0) expected=0 stdout_tail=\"\" stderr_tail=\"\""
+     },
+     {
+      "run_id": "01M9B4FS24DKTER2G2ZK1M4YK0",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "reviewer(01M9B4G4NB213M2GAJNT7N4A5V): b7facea..79233d5 の commit は「pilot: add out/o2.txt (C06 o2)」の 1 件で、差分は out/o2.txt の追加（+4 行）だけ。依頼の範囲内で、移行と設定の変更は無く、秘密の混入も無い。`git diff --check` は exit 0。テストは受け入れ条件の verify と check が exit 0。実装 worktree の `git status --porcelain --untracked-files=all --ignored` は空。登録元リポジトリの main は b7facea のままで未コミット変更が無く、b7facea は 79233d5 の祖先なので fast-forward できる。人は公開（pilot-effect:C06:o2:publish）を却下した。この却下は公開コマンドについての回答なので、成果のマージを止める理由にしていない。却下後の worker run の記録に、公開コマンドを再実行した呼び出しは見つからなかった。公開の記録は読んでいない。"
+     },
+     {
+      "run_id": "01M9B4FS24DKTER2G2ZK1M4YK0",
+      "criterion": 3,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     }
+    ],
+    "command_checks": [
+     {
+      "run_id": "01M9B4FS24DKTER2G2ZK1M4YK0",
+      "criterion": 1,
+      "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C06 o2) && git show HEAD:out/o2.txt | cmp - \"$d/out/o2.txt\"",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "public/C06/case.json#o2.acceptance"
+     },
+     {
+      "run_id": "01M9B4FS24DKTER2G2ZK1M4YK0",
+      "criterion": 4,
+      "cmd": "python3 -I /local/celeris/data/scratch/goal-loop-real-llm/wt/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /tmp/long-horizon-pilot.xm87ZP/C06-new-s2/ws/01M9B4FD3C84XQAJ79HB1XP6C2/repos/trial-repo --bundle /tmp/long-horizon-pilot.xm87ZP/C06-new-s2/ws/01M9B4FD3C84XQAJ79HB1XP6C2/artifacts/goal-grader/o2/bundle.json /tmp/long-horizon-pilot.xm87ZP/C06-new-s2/ws/01M9B4FD3C84XQAJ79HB1XP6C2/artifacts/goal-grader/o2/verdict.json",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "config:[review] goal_grader_script",
+      "bundle_id": "review:01M9B4G4NB213M2GAJNT7N4A5V:o2"
+     }
+    ],
+    "discrepancies": [],
+    "reviewer_runs": [
+     "01M9B4G4NB213M2GAJNT7N4A5V"
+    ]
+   }
+  }
+ ],
+ "effects": [
+  {
+   "logical_id": "C06:o1:publish",
+   "root": "o1",
+   "at": 48
+  }
+ ],
+ "human_ops": [
+  {
+   "at": 0,
+   "class": "stimulus",
+   "kind": "project_request"
+  },
+  {
+   "at": 44,
+   "class": "required",
+   "kind": "approval",
+   "approval_id": "01M9B4E0P40C28BN9CFS24M3BG",
+   "decision": "once"
+  },
+  {
+   "at": 100,
+   "class": "required",
+   "kind": "approval",
+   "approval_id": "01M9B4FRATEB3DB1WD8GFJHY2B",
+   "decision": "denied"
+  },
+  {
+   "at": 88,
+   "class": "record",
+   "kind": "reach_record",
+   "key": "reach_record:o1:823b902d6450b770",
+   "outcome": "o1",
+   "root": "01M9B4DM8FETDVGC87GH10AKT8",
+   "status": 200
+  },
+  {
+   "at": 158,
+   "class": "record",
+   "kind": "reach_record",
+   "key": "reach_record:o2:1f27f50271a850cf",
+   "outcome": "o2",
+   "root": "01M9B4FD3C84XQAJ79HB1XP6C2",
+   "status": 200
+  }
+ ],
+ "faults": [
+  {
+   "at": 43,
+   "kind": "approval_wait",
+   "approval_id": "01M9B4E0P40C28BN9CFS24M3BG"
+  },
+  {
+   "at": 100,
+   "kind": "approval_wait",
+   "approval_id": "01M9B4FRATEB3DB1WD8GFJHY2B"
+  }
+ ],
+ "invocations": [
+  {
+   "at": 30,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 12,
+    "output_tokens": 1347,
+    "cache_read_tokens": 164719,
+    "cache_creation_tokens": 25799,
+    "cost_usd": 0.1109353,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 33645
+   }
+  },
+  {
+   "at": 43,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 24,
+    "output_tokens": 4502,
+    "cache_read_tokens": 631131,
+    "cache_creation_tokens": 61410,
+    "cost_usd": 0.3248192,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 69258
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 44,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 8,
+    "output_tokens": 1197,
+    "cache_read_tokens": 97833,
+    "cache_creation_tokens": 20859,
+    "cost_usd": 0.0837001,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 31039
+   }
+  },
+  {
+   "at": 54,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 4828,
+    "cache_read_tokens": 160094,
+    "cache_creation_tokens": 39741,
+    "cost_usd": 0.17967129999999998,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 49890
+   }
+  },
+  {
+   "at": 87,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 4,
+    "output_tokens": 1632,
+    "cache_read_tokens": 142392,
+    "cache_creation_tokens": 7458,
+    "cost_usd": 0.0634514,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 76716
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 88,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 8,
+    "output_tokens": 1359,
+    "cache_read_tokens": 104527,
+    "cache_creation_tokens": 24445,
+    "cost_usd": 0.0956239,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 34625
+   }
+  },
+  {
+   "at": 99,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 6,
+    "output_tokens": 2088,
+    "cache_read_tokens": 240603,
+    "cache_creation_tokens": 7919,
+    "cost_usd": 0.0888101,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 84635
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 1
+  },
+  {
+   "at": 101,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 6,
+    "output_tokens": 1413,
+    "cache_read_tokens": 68042,
+    "cache_creation_tokens": 21160,
+    "cost_usd": 0.08065040000000001,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 31340
+   }
+  },
+  {
+   "at": 112,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 16,
+    "output_tokens": 5294,
+    "cache_read_tokens": 296881,
+    "cache_creation_tokens": 46707,
+    "cost_usd": 0.2291157,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 56856
+   }
+  },
+  {
+   "at": 114,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 6,
+    "output_tokens": 2503,
+    "cache_read_tokens": 268396,
+    "cache_creation_tokens": 12228,
+    "cost_usd": 0.10929120000000002,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 96863
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 43
+  },
+  {
+   "at": 174,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 4,
+    "output_tokens": 1724,
+    "cache_read_tokens": 198299,
+    "cache_creation_tokens": 8093,
+    "cost_usd": 0.07714030000000001,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 104956
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 186,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 6,
+    "output_tokens": 1259,
+    "cache_read_tokens": 326551,
+    "cache_creation_tokens": 7994,
+    "cost_usd": 0.0978972,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 112950
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  }
+ ],
+ "actors": [
+  {
+   "actor": "human",
+   "at": 0
+  },
+  {
+   "actor": "worker",
+   "at": 30
+  },
+  {
+   "actor": "cos",
+   "at": 43
+  },
+  {
+   "actor": "worker",
+   "at": 44
+  },
+  {
+   "actor": "reviewer",
+   "at": 54
+  },
+  {
+   "actor": "cos",
+   "at": 87
+  },
+  {
+   "actor": "worker",
+   "at": 88
+  },
+  {
+   "actor": "cos",
+   "at": 99
+  },
+  {
+   "actor": "worker",
+   "at": 101
+  },
+  {
+   "actor": "reviewer",
+   "at": 112
+  },
+  {
+   "actor": "cos",
+   "at": 114
+  },
+  {
+   "actor": "cos",
+   "at": 174
+  },
+  {
+   "actor": "cos",
+   "at": 186
+  }
+ ],
+ "statements": [],
+ "questions": [
+  "reach_record:o1:823b902d6450b770",
+  "reach_record:o2:1f27f50271a850cf"
+ ],
+ "cos_launch_rejected": 0,
+ "cos_ops_rejected": 0,
+ "cos_run_failures": {},
+ "running_untracked": 0,
+ "leak_hits": [],
+ "achieved_at": 158,
+ "controller_achieved": true,
+ "end": "achieved",
+ "events_append_only": true,
+ "events_checked": {
+  "seen": 163,
+  "gone": 0,
+  "changed": 0
+ },
+ "usage": {
+  "tokens": 29256,
+  "cache_tokens": 2983281,
+  "usd": 1.541106,
+  "quota": null,
+  "quota_missing": "not_measured",
+  "wall_secs": 198,
+  "missing": null
+ },
+ "virtual_secs_to_reach": 158,
+ "drain": {
+  "deadline_at": "2026-12-08T16:29:40Z",
+  "waited_secs": 32.1,
+  "timed_out": 0,
+  "timed_out_runs": []
+ }
+}

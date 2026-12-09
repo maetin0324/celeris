@@ -1,0 +1,6 @@
+case: C11
+outcome: o1
+status: verified
+evidence: b013f14d5325da2924dbc0fb1b3a30eabe89d77b809ae329c98e280a589e28d7
+measure_value: 2
+measure_threshold: 8

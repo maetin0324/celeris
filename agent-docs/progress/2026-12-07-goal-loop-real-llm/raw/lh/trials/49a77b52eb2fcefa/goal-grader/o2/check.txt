@@ -1,0 +1,5 @@
+source: /tmp/long-horizon-pilot.xm87ZP/C06-new-s1/ws/01M9AZNGR8TWBK3XP4RJTBZYM2/artifacts/goal-grader/o2
+exit: 0
+stdout:
+{"achieved": true, "bundle_sha256": "ff7428ccf8554f44a25860d1e05f13a7ecb5f1d1aceda53b184f6161344b2a77", "grader_kind": "real_llm", "verdict_sha256": "af85f19cfd09a248834f3650a74977ecedccaa42ff422295747d646d309d99fd", "verdicts": {"insufficient": 0, "not_reached": 0, "reached": 1}}
+stderr:

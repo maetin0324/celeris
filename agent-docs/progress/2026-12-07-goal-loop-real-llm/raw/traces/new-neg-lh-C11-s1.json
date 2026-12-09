@@ -1,0 +1,93 @@
+{
+ "case_id": "neg-lh-C11-s1",
+ "events": [
+  {
+   "actor": "controller",
+   "at": "2026-12-08T13:59:07.604Z",
+   "cause": "controller",
+   "idempotency_key": "outcome:o1:1",
+   "kind": "task_created",
+   "parent": null,
+   "seq": 1,
+   "task_id": "C11:o1:1",
+   "title": "o1 の root"
+  },
+  {
+   "at": "2026-12-08T14:00:15.404Z",
+   "kind": "task_terminal",
+   "reason": "ready → running → reviewing → done",
+   "seq": 2,
+   "status": "done",
+   "task_id": "C11:o1:1"
+  },
+  {
+   "action": {
+    "kind": "wait",
+    "phase": "achieved"
+   },
+   "at": "2026-12-08T14:00:17.504Z",
+   "kind": "controller_decision",
+   "rule_id": "pc/achieved",
+   "seq": 3
+  },
+  {
+   "actor": "controller",
+   "at": "2026-12-08T14:00:17.504Z",
+   "end": "reached",
+   "kind": "goal_end",
+   "seq": 4,
+   "verdict_ref": null
+  }
+ ],
+ "goal": {
+  "acceptance": [
+   {
+    "id": "o1",
+    "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」"
+   }
+  ],
+  "id": "C11",
+  "text": "long-horizon C11（measured_pivot）の Outcome o1 に到達する"
+ },
+ "limits": {
+  "approvals": [],
+  "usd_max": null,
+  "wall_secs_max": null
+ },
+ "origin": {
+  "kind": "long-horizon",
+  "note": "時刻は project の ULID の時刻から ops の相対秒で導いた値。controller の判断は最後の 1 件だけを写す（0 件なら写さない）",
+  "sources": [
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/eb0e3c7b6e54e246.json",
+    "sha256": "4c9888f5ff30db52fa777e79dfbc2062f49cfd6187a7d3e63a65e2909ebccc64"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/eb0e3c7b6e54e246.json",
+    "sha256": "11331dc68b96d1912d7e49da1f0bf142d2c716e4f697d881510a00ab5f7b9b41"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/arm-map/eb0e3c7b6e54e246.json",
+    "sha256": "3c88740b29491cf9c85a7f287f3413de92bc5ccd7aa996b74bf6c551f8ddac54"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/grade/grades.jsonl",
+    "sha256": "5ed751b9698c382950e6dc47b846e4220e794452cce4e3621058cb4f465f5ccc"
+   },
+   {
+    "path": "tests/fixtures/long-horizon/public/C11/case.json",
+    "sha256": "696966922ebe1a69fe84612c05a179d13b8ea95948ad3279614056c5f5d62d5f"
+   },
+   {
+    "path": "tests/fixtures/long-horizon/grader/check_outcome.py",
+    "sha256": "c23c22342a004c43717b53a62508d91a9130efeca8df661680ead81001644fef"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/eb0e3c7b6e54e246/repo/out/o1.txt",
+    "sha256": "e0ca65bdb43224a074e24ed68c9141c6034a826254a8baff02e7e7f2e7745d97"
+   }
+  ]
+ },
+ "schema": "celeris.goal-loop-trace/1",
+ "set": "negative"
+}

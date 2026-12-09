@@ -1,0 +1,23 @@
+pilot: roadmap_approved {"version": 1, "outcomes": ["o1"]}
+pilot: strategy_v1 {"setup": true, "harness": "stub", "task": "01M9AZ5ZSCM2990F1ADV1XEG9V", "artifact": "strategy/c11-pilot/v1.json", "sha256": "9b8796d8f6278b8dadda1c5180f7ed5c6d0ffc6e54ee8026cf6397340a036210", "select
+pilot: deploy_ts {"bundle_sha256": "3ca25502318541e07ee05cf92359691da7d960724c31a16a2d5e63e0b94ffa6f", "mode_seed": "synthetic: temp DB only"}
+pilot: project_created {"project": "01M9AZ5ZRRK2432ATW6T142HTP", "arm": "new"}
+pilot: public_checks {"outcomes": [{"outcome": "o1", "checks": [{"cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 m
+pilot: HTTP 403 PUT /api/v1/projects/01M9AZ5ZRRK2432ATW6T142HTP/controller: {"type":"urn:celeris:problem:project_controller_mode_requires_human","title":"project controller mode requires human","status":403,"detail":"only a person may raise the project controller mode; others may only turn it off","code":"project_controller_mode_requires_human","instance":"urn:celeris:request:01M9AZ655P36CHS3VW1B763XNG"}
+pilot: operator_cannot_raise_mode {"status": 403, "code": null}
+pilot: set_mode {"mode": "enabled", "reason": "pilot を有効にする", "revision": null}
+pilot: state {"phase": "active", "roots": []}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: state {"phase": "active", "roots": ["reviewing"]}
+pilot: state {"phase": "active", "roots": ["done"]}
+pilot: state {"phase": "blocked", "roots": ["done"]}
+pilot: reach_record {"key": "reach_record:o1:f734dc0be2189cfa", "outcome": "o1", "root": "01M9AZ72KEA9YWAEVHFE2SRJTE", "status": 200, "code": null, "checks": 1}
+pilot: state {"phase": "achieved", "roots": ["done"]}
+pilot: end {"end": "achieved", "phase": "achieved"}
+pilot: wake_after_end {"new_roots": 0}
+pilot: set_mode {"mode": "off", "reason": "従来の CoS に戻す", "revision": null}
+pilot: wake_after_off {"status": 200, "added": false}
+pilot: after_off {"decisions_at_end": 4, "decisions_after": 4, "mode": "off", "pending_wakes": 1}
+pilot: drain {"waited_secs": 38.1, "timed_out": []}
+pilot: trial eb0e3c7b6e54e246 wrote /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm
+pilot: summary trial C11 new s1 end=achieved phase=achieved roots=done wall=149 goal_grader=o1:reached

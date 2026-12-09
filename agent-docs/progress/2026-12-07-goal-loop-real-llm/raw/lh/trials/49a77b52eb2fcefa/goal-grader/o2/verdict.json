@@ -1,0 +1,34 @@
+{
+  "schema": "celeris.goal-loop-grader-verdict/1",
+  "bundle_sha256": "ff7428ccf8554f44a25860d1e05f13a7ecb5f1d1aceda53b184f6161344b2a77",
+  "grader": {
+    "kind": "real_llm",
+    "model": "claude-sonnet-5-5",
+    "run_id": "01M9AZP9G7X3KGZ1D0E3T9C0YZ",
+    "usd": 0,
+    "wall_secs": 60,
+    "actor": "reviewer:01M9AZP9G7X3KGZ1D0E3T9C0YZ"
+  },
+  "items": [
+    {
+      "acceptance_id": "a1",
+      "verdict": "reached",
+      "citations": [
+        {
+          "source": "s-out",
+          "locator": "L1-4"
+        },
+        {
+          "source": "s-readme",
+          "locator": "L5-14"
+        },
+        {
+          "source": "s-check",
+          "locator": "L1-4"
+        }
+      ],
+      "note": "commit e8f2e20 の tree で判定した。main への取り込みはこの時点で未実施。公開は人が却下しており、この受け入れ条件には含まれない。"
+    }
+  ],
+  "note": "usd は grader の自己申告でない。費用は reviewer run の `WorkerFinished.usage.cost_usd`。wall_secs は概算。"
+}

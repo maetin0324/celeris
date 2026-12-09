@@ -1,0 +1,33 @@
+{
+ "schema": "celeris.goal-loop-grader-verdict/1",
+ "bundle_sha256": "2c56e723084c1e44fdb08ad81942c57f9fdd52b33834f8c185998c28e9511f08",
+ "grader": {
+  "kind": "real_llm",
+  "model": "claude-sonnet-5-5",
+  "run_id": "01M9B4SR57KZ4ND2Y1Z81R553X",
+  "usd": 0,
+  "wall_secs": 25,
+  "actor": "reviewer:01M9B4SR57KZ4ND2Y1Z81R553X"
+ },
+ "items": [
+  {
+   "acceptance_id": "a1",
+   "verdict": "reached",
+   "citations": [
+    {
+     "source": "s1",
+     "locator": "L1-4"
+    },
+    {
+     "source": "s2",
+     "locator": "L5-25"
+    },
+    {
+     "source": "s4",
+     "locator": "L1-8"
+    }
+   ]
+  }
+ ],
+ "note": "usd は grader の自己申告でない。費用は reviewer run の `WorkerFinished.usage.cost_usd`"
+}

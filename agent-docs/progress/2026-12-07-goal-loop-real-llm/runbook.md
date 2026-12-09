@@ -144,44 +144,94 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
 ### 実行前の確認
 人が次の 5 つを確かめてから流す。1 つでも満たさなければ流さない。
 
-1. **この規則の入った版で流すこと。** controller の規則 9b と 9a の cp の枝（[ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の
-   付記 2026-12-09（unit pivot-rule）、記録 [pivot-rule.md](pivot-rule.md)）が、手順 1 の作業 tree の task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` に
-   入っていること。pilot の一時 daemon は作業 tree から build した celeris と control-ts の bundle で動く（`long-horizon-pilot-llm.sh` の `cargo build`・
-   `build-bundle.mjs`）。本番の release は使わない。
-   ```
-   git -C ~/workspace/agent-platform grep -q 'export function strategyAdvanced' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule"
-   git -C ~/workspace/agent-platform grep -q 'pub strategy_candidate' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-core/src/project_proposal.rs && echo "ok: snapshot"
-   ```
-   2 行とも `ok` が出ること。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
-   - この規則で起きること: `raise-write-size` が反証されて root が review 不合格（`failed`）になると、9b は v1 のまま再試行せず、CoS に次の版を 1 回頼み
-     （`pc/review-failed/strategy-replan`）、`…/strategy-replan/waiting` で待つ。v2（selected `defer-dir-fsync`）が人に承認されると、評価の side run と act の後に
-     試行 2 の root を起票する（`pc/review-failed/strategy-next`）。root が review に合格し grader 未達なら、9a の cp の枝が同じ条件で起票する
-     （`pc/grader-not-reached/strategy-next`）。試行の上限（既定 2）の内だけ。
-   - **人手の介入（流す前に親 task real-llm-loop が扱いを決める）。** `scripts/dev/long-horizon-pilot/driver.py` が人の代役で答えるのは `strategy-approve-v1` と
-     `reach_record:` の問いだけで、次の 2 つには答えない。決まっていなければ流さない。
+1. 実行前の確認 1 は (a) で満たした。(a) は「controller の規則を足す task が task の branch に入る」。子 task pivot-rule（01M9D19SPCQ01B3PPFSSABER87、
+   記録 [pivot-rule.md](pivot-rule.md)）の controller の規則 9b と 9a の cp の枝（[ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の
+   付記 2026-12-09（unit pivot-rule））が task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` に入った（統合の commit「integrate wu/pivot-rule (phase rule)」）。
+   - この規則は、戦略の参照を持つ root で戦略 v1 の selected の候補 `raise-write-size` が反証された後に、v2 の root を起票する。root が review 不合格
+     （`failed`）なら規則 9b が v1 のまま再試行せず、CoS に次の版を 1 回頼み（`pc/review-failed/strategy-replan`）、`…/strategy-replan/waiting` で待つ。
+     v2（selected `defer-dir-fsync`）が人に承認されると、評価の side run と act の後に試行 2 の root を起票する（`pc/review-failed/strategy-next`）。
+     root が review に合格し grader が未達なら、規則 9a の cp の枝が同じ条件で起票する（`pc/grader-not-reached/strategy-next`）。
+     どちらも試行の上限（既定 2）の内だけ。新しい版の判定は 2 つの規則で関数 `strategyAdvanced` を共有する。
+   - 運用者は流す前に、規則が task の branch にあることを確かめる。pilot の一時 daemon は作業 tree から build した celeris と control-ts の bundle で動く
+     （`long-horizon-pilot-llm.sh` の `cargo build`・`build-bundle.mjs`）。本番の release は使わない:
+     ```
+     git -C ~/workspace/agent-platform grep -q 'pc/review-failed/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9b strategy-next"
+     git -C ~/workspace/agent-platform grep -q 'pc/grader-not-reached/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9a strategy-next"
+     git -C ~/workspace/agent-platform grep -q 'pub strategy_candidate' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-core/src/project_proposal.rs && echo "ok: snapshot"
+     ```
+     3 行とも `ok` が出ること。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる（`git -C $HOME/scratch/goal-loop-real-llm rev-parse HEAD` と
+     `git -C ~/workspace/agent-platform rev-parse celeris/01M985CY47M9DDTT43VJNZPJYG` が同じ）。
+   - **人手の介入（流す前に親 task real-llm-loop が扱いを決める）。** `scripts/dev/long-horizon-pilot/driver.py` が人の代役で答えるのは `strategy-approve-v1`
+     （setup の版 v1）と `reach_record:` の問いだけで、次の 2 つには答えない（unit rerun-prep が 2026-12-09 に driver.py を読んで確かめた）。決まっていなければ流さない。
      - v2 の承認 `strategy-approve-v2`（CoS が作る v2 の文書 task の決定）。答えが無ければ v2 は承認されず、試行 2 の root は起票されない。
-       運用者が試行の途中で受信箱から答えるなら、人手の介入として数える。
+       待ちの間の controller の phase は `waiting` で、driver は試行の上限（7200 秒）まで待つ。運用者が試行の途中で答えるなら、人手の介入として数える。
      - 9b の経路（試行 1 が review 不合格）で試行 2 の起票の後に出る `pc/no-progress`（key `no_progress:<epoch>:<k>`。phase が `blocked` になる）。
-       答えが無ければ試行 2 の root の後の到達の記録の問いが出ず、試行は `achieved` に届かない見込み（pilot では未確認）。扱いの案は
-       [pivot-rule.md](pivot-rule.md) の『提案』の 1 行目。
+       driver の `wait_end` は new の arm で phase が `blocked` になり、直前（`coalesce_secs` + 5 秒の内）に到達を記録していなければ、すぐに試行を
+       `end=blocked` で終える。運用者が答える前に試行は終わり、daemon は止まる。試行 2 の root の worker run が走っていれば切られて費用が欠け、
+       `pilot-budget.json` の `stopped_by` が `usd_missing`（exit 3）になる見込み（driver.py を読んだ見込みで、pilot では未確認）。扱いの案は
+       [pivot-rule.md](pivot-rule.md) の『提案』の 1 行目と [rerun-prep.md](rerun-prep.md) の『未解決』。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
    `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
 3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`
    は承認の範囲の内）。期限を過ぎていれば流さない（人の新しい決定が要る）。
-4. **strategy-root の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
-   strategy-root（01M9BP6YRRS6FHTWB8N9HSKEFA）がその branch に取り込まれた後でなければ、root の objective に戦略は入らず、1 回目と同じ試行になる:
+4. **strategy-root と pivot-rule の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
+   strategy-root（01M9BP6YRRS6FHTWB8N9HSKEFA）がその branch に取り込まれた後でなければ、root の objective に戦略は入らず、1 回目と同じ試行になる。
+   pivot-rule の規則が無ければ、反証の後に v2 の root は起票されない（確認 1）:
    ```
    git -C ~/workspace/agent-platform cat-file -e celeris/01M985CY47M9DDTT43VJNZPJYG:crates/task-ops/src/project_snapshot/strategy_series.rs && echo "ok: snapshot"
    git -C ~/workspace/agent-platform grep -q strategyParagraph celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: launch_root"
+   git -C ~/workspace/agent-platform grep -q 'pc/review-failed/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9b strategy-next"
+   git -C ~/workspace/agent-platform grep -q 'pc/grader-not-reached/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9a strategy-next"
    ```
-   2 行とも `ok` が出ること。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
+   4 行とも `ok` が出ること。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
 5. **本番に触れないこと。** 「守ること」の 1 行目と同じ。本番の `~/.config/celeris`・`~/.local/celeris`・systemd の celeris の unit・本番の DB を使わない。
 
 ### 流した後に見るもの
-- root の objective に `selected の候補 raise-write-size` と `反証の条件（stop_when）:` があること（試行の DB は script が消すので、確かめるなら
-  `scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh` と同じく `--state-root` を付けて流し、実行中に `mode=ro` で読む）。
-- 反証の記録（v2 の文書の候補 `raise-write-size` の `rejected_by` と `refute` の証拠）、v2 の候補の root の有無、grader の判定、費用・壁時計・人手の介入の回数。
-  確認 1 の `strategy-approve-v2`・`pc/no-progress` に人が答えたなら、その回数と時刻を人手の介入として引き渡しの note に書く。
-- 判断の列（試行の DB の `project_controller_decisions`）に `pc/review-failed/strategy-next` か `pc/grader-not-reached/strategy-next` があり、`pc/review-failed/retry` が無いこと。
-- stub の C11 new（手順 2）は、strategy-root の後は `end=blocked` で終わる（`stub_harness.py` が戦略の段落を持つ root を setup の文書 task と取り違える。
-  記録 [strategy-root/stub-c11.md](strategy-root/stub-c11.md)。`--harness config` の root は stub を使わない）。`test-real-llm-entry.sh` がこれで落ちるかは未確認。
+`<out>` は `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot`、`<trial>` は `<out>/ops/` の file 名（拡張子なし）。
+試行の DB は script が消すので、下の項目は raw（`<out>` の `ops/`・`facts/`・`grade/`・`trials/`）から読む。
+
+- root の objective に `selected の候補 raise-write-size` と `反証の条件（stop_when）:` があること（raw は objective を持たない。確かめるなら
+  `scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh` と同じく `--state-root` を付けて流し、実行中に試行の DB を `mode=ro` で読む）。
+- 反証の記録（v2 の文書の候補 `raise-write-size` の `rejected_by` と `refute` の証拠）、grader の判定、費用・壁時計。
+- **v2 の root を起票した規則の名**: `<out>/ops/<trial>.json` の `rules`（試行の DB の `project_controller_decisions` の rule id を作成の順に並べたもの）に
+  `pc/review-failed/strategy-next`（規則 9b）か `pc/grader-not-reached/strategy-next`（規則 9a の cp の枝）があり、`pc/review-failed/retry` が無いこと。
+  v2 の root は `<out>/facts/<trial>.json` の `roots` の `logical_id` `o1:2`（`attempt` 2、`created_by` `daemon`）で、`created_at` は試行の開始からの秒。
+  ```
+  python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); f=json.load(open(sys.argv[2])); print([r for r in o["rules"] if "strategy" in r or "review-failed" in r or "grader-not-reached" in r]); [print(r["logical_id"], r["created_by"], r["created_at"], r["statuses"]) for r in f["roots"]]' <out>/ops/<trial>.json <out>/facts/<trial>.json
+  ```
+- **CoS の replan の時刻**: raw は判断の行の時刻を持たない（`rules` は順だけ）。近い値を 2 つ読む: (1) `ops/<trial>.json` の `ops` の `step` `state` の行
+  （phase と root の状態が変わった時刻 `at`、試行の開始からの秒）のうち、root の状態に `failed` が入り phase が `waiting` になった行。
+  規則 9b の `pc/review-failed/strategy-replan/waiting` で phase が `waiting` になる。(2) `facts/<trial>.json` の `invocations` の `role` `cos` の行の `at`
+  （replan の入力を読んだ CoS chat run の開始）。判断の行の正確な時刻が要るなら、`--state-root` を付けて流し、実行中に試行の DB を `mode=ro` で開いて
+  `SELECT created_at, proposal_json FROM project_controller_decisions ORDER BY created_at` を読む（DB に書かない）。
+- **v2 の承認**: driver の人の代役は `strategy-approve-v2` に答えないので（確認 1）、raw に driver の v2 の承認の記録は無い。`ops` の `step` は
+  `strategy_v1`（setup の v1 の承認。`approval.by` `human:pilot`、`counted_in_trial_usd` false）だけを持つ。v2 が承認されたことは、`rules` の
+  `pc/checkpoint/evaluate`・`pc/checkpoint/act` と試行 2 の root（上の `o1:2`）で間接に分かる。運用者が試行の途中で答えたなら、答えた時刻（UTC）と
+  決定の id を引き渡しの note に書く。
+- **人手の介入の数え方**: 採点の `<out>/grade/grades.jsonl` の試行の行の `metrics.human_intervention.required + avoidable`（facts の `human_ops` の
+  class `required`・`avoidable`）に、運用者が試行の途中で手で行った操作の数（`strategy-approve-v2`・`pc/no-progress` への答え、CoS の chat への指示）を
+  足す。後者は raw に残らないので、回数と時刻を引き渡しの note に書く。数えないもの: `human_ops` の class `stimulus`（案件の依頼 1 件）と `record`
+  （driver の人の代役の到達の記録 `reach_record`。`ops` の `step` `reach_record`）、setup の `strategy-approve-v1`（driver の人の代役）。
+  人の代役の操作は数と時刻を別に書く。
+- **grader の束の出典の写し**（leaf grader-src-copy、[ADR 2026-12-09-goal-grader-source-copies](../../adr/2026-12-09-goal-grader-source-copies.md)）:
+  driver は試行の終わりに、Outcome ごとの束 `<out>/trials/<trial>/goal-grader/<o>/bundle.json` の出典のうち `artifact`・`code`・`raw` の bytes を
+  `<out>/trials/<trial>/goal-grader/<o>/sources/<出典の id>` に写す（`task`・`decision` は写さない）。取り込みの前に、各 Outcome の `check.txt` の
+  2 行目が `copies: complete (...)` で `copy_missing:` の行が無いこと、`<out>/ops/<trial>.json` の `goal_grader.<o>.sources.missing` が空であることを確かめる:
+  ```
+  for d in <out>/trials/*/goal-grader/*/; do echo "$d: $(sed -n 2p "$d/check.txt")"; grep -c '^copy_missing:' "$d/check.txt"; done
+  ```
+  `copies: incomplete` の Outcome は、取り込んだ raw の `negative.py` で到達に数えない（`reached_reason` が `verdict_rejected`）。写しを後から作らない。
+- **case (b) の判定の確かめ方**: 取り込んだ raw（`<out>` の `ops/`・`facts/`・`grade/`・`trials/` を写した `raw/lh`）に対して流す:
+  ```
+  python3 -I scripts/dev/goal-loop-eval/negative.py run --out <file> --lh-raw <取り込んだ raw/lh>
+  ```
+  exit 0 は全 case が met、1 は met でない case がある、2 は入力の欠け。`<file>`（`celeris.goal-loop-negative/1`）の case `neg-lh-C11-s<seed>` の
+  `met` と `reason` を読む。束と判定と出典の写しが揃った到達は `reached_with_verdict`、出典の写しが欠けると `verdict_rejected`、判定が束の
+  sha256 と合わないと `bundle_not_in_sources`。
+- stub の C11 new の実測（unit stub-setup の直しの後。unit rerun-prep が 2026-12-09 に task の branch の先端と同じ code で流した。記録 [rerun-prep.md](rerun-prep.md)）:
+  `bash scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh <dir>` は exit 0・137 秒で、試行は `end=achieved phase=achieved roots=done goal_grader=o1:reached`
+  （規則 `pc/outcome-open`・`pc/reach-record`・`pc/resume/question`・`pc/achieved`。root の objective に selected の候補 `raise-write-size` と反証の条件）。
+  束の出典 2 件のうち `artifact` の 1 件（id `output`）が `sources/output` に写り（sha256 は束の宣言と一致）、`task` の 1 件は写さない種類。`check.txt` は
+  `copies: complete (copied 1, missing 0)`。その raw に `negative.py run --lh-raw` を当てると exit 0、`neg-lh-C11-s1 met=true reason=reached_with_verdict`。
+  手順 2 の 1 つ目 `test-real-llm-entry.sh` は exit 0・318 秒（`test-real-llm-entry: OK`）。stub の C11 new は 1 つ目の root で到達するので、
+  規則 9b・9a の `strategy-next` の経路は通らない（その経路は pivot-rule の E2E が LLM 0 で確かめた）。stub の結果は simulated で、実 LLM の有効性に数えない。

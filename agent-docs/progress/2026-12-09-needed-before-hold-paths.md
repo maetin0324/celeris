@@ -769,7 +769,15 @@ y の continuation の run（2 本目）は `NthRunGate` で止めたまま、x 
 
 ### 検査（提出時の HEAD で実行）
 
-（下に追記）
+基準は `$CELERIS_WU_BASE`（WU の base）。
+
+- `cargo fmt --all -- --check` → exit 0。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0。`repo-health: verdict=pass`（new 0、worsened 0）、`size.responsibility-growth` pass。
+- `bash scripts/dev/test-affected.sh` → exit 0。nextest 7264 tests run: 7264 passed、33 skipped。web の tsc -b と unit 試験（vitest 108 files・777 tests passed）、
+  `repo-health: verdict=pass`（new 0、worsened 0）、script bundle の SKIP 0 件。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変えた path は 8 つ（この進捗、`dispatcher.rs`、`needed_before_hold.rs`、`task-ops` の `decision.rs`・
+  `decision/hold.rs`、`docs/api/v1/api.md`・`api-v1.schema.json`、`web/api/generated/schema.json`）。
 
 ## closeout
 

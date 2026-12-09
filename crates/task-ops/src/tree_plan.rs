@@ -361,7 +361,7 @@ pub(crate) fn plan_decision_writes(
 }
 
 /// ADR-0079 付記（2026-12-09）9.: replan（`execution::plan_replan`。planner・人の `PUT`・CoS の `PUT`・celerisctl のすべての経路）の
-/// 止め。ready / pending を決め直した後の行（`all_units` を書く行 `updated`・`added` で置き換えたもの）を [`plan_hold_writes`] に
+/// 止め。ready / pending を決め直した後の節点の行 `units`（書く行 `updated`・`added` を含む）を [`plan_hold_writes`] に
 /// 渡し（`leaf_too_large` → `limit` → 決定 の順。`outcome` の無い人・CoS・celerisctl の replan は前の 2 つを空で通す）、止めた行で
 /// 同じ id の行を置き換える（書かない行なら `updated` に足す）。止めた行に先に積んだ「replan vN」の遷移（`before`）は行き先を
 /// `pending` にし（`ready` を記録しない。replay はこの遷移で kind task の unit の子の結び付きを外す）、止めの遷移の `from` も
@@ -373,7 +373,7 @@ pub(crate) fn replan_holds(
     task: &Task,
     plan: &ExecutionPlanRow,
     tree_enabled: bool,
-    all_units: &[WorkUnitRow],
+    units: &[WorkUnitRow],
     (updated, added, before): (
         &mut Vec<WorkUnitRow>,
         &mut Vec<WorkUnitRow>,
@@ -385,12 +385,6 @@ pub(crate) fn replan_holds(
     if plan.spec.schema != task_core::EXECUTION_PLAN_SCHEMA_V3 || !tree_enabled {
         return Ok(Vec::new());
     }
-    let mut units: Vec<WorkUnitRow> = all_units
-        .iter()
-        .filter(|u| !updated.iter().chain(added.iter()).any(|w| w.id == u.id))
-        .cloned()
-        .collect();
-    units.extend(updated.iter().chain(added.iter()).cloned());
     let decision_origin = match plan.origin {
         PlanOrigin::Human => DecisionOrigin::Human,
         _ => DecisionOrigin::Planner,
@@ -408,7 +402,7 @@ pub(crate) fn replan_holds(
         store,
         task,
         plan,
-        &units,
+        units,
         run_id,
         decision_origin,
         outcome,

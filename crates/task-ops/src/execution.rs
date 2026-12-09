@@ -1010,16 +1010,8 @@ pub fn plan_replan(
             }
         }
         // 工程の障壁つきで ready を決め直す（依存が done でも前の工程の統合が済んでいなければ pending）。
-        let mut projected: Vec<WorkUnitRow> = all_units
-            .iter()
-            .filter(|u| {
-                !updated_work_units.iter().any(|w| w.id == u.id)
-                    && !new_work_units.iter().any(|w| w.id == u.id)
-            })
-            .cloned()
-            .collect();
-        projected.extend(updated_work_units.iter().cloned());
-        projected.extend(new_work_units.iter().cloned());
+        let written = [updated_work_units.as_slice(), new_work_units.as_slice()].concat();
+        let mut projected = projected_units(&all_units, &written);
         for u in projected.iter_mut() {
             if u.status == WorkUnitStatus::Ready {
                 u.status = WorkUnitStatus::Pending;
@@ -1061,23 +1053,11 @@ pub fn plan_replan(
 
     // ADR 2026-10-23-stage-order-and-plan-stall D3: 書く未完の行の依存は、採用後の有効な行（前の版で done の繰り越し行を
     // 含む）に解決できなければならない。解決できない依存は待っても満たされないので採用しない。
-    {
-        let written: Vec<WorkUnitRow> = updated_work_units
-            .iter()
-            .chain(new_work_units.iter())
-            .cloned()
-            .collect();
-        let mut projected: Vec<WorkUnitRow> = all_units
-            .iter()
-            .filter(|u| !written.iter().any(|w| w.id == u.id))
-            .cloned()
-            .collect();
-        projected.extend(written.iter().cloned());
-        let dangling =
-            task_core::execution_plan::dependency_without_row_errors(&written, &projected);
-        if !dangling.is_empty() {
-            return Err(OpsError::Validation(describe_validation_errors(&dangling)));
-        }
+    let written = [updated_work_units.as_slice(), new_work_units.as_slice()].concat();
+    let projected = projected_units(&all_units, &written);
+    let dangling = task_core::execution_plan::dependency_without_row_errors(&written, &projected);
+    if !dangling.is_empty() {
+        return Err(OpsError::Validation(describe_validation_errors(&dangling)));
     }
 
     let new_plan = ExecutionPlanRow {
@@ -1097,7 +1077,7 @@ pub fn plan_replan(
         &task,
         &new_plan,
         limits.tree.enabled,
-        &all_units,
+        &projected,
         (
             &mut updated_work_units,
             &mut new_work_units,
@@ -1133,6 +1113,17 @@ pub fn plan_replan(
         },
         diff,
     ))
+}
+
+/// 採用後の節点の行: `all_units` のうち `written`（この版で書く行）に無い行と `written`（依存の検査と止めが読む）。
+fn projected_units(all_units: &[WorkUnitRow], written: &[WorkUnitRow]) -> Vec<WorkUnitRow> {
+    let mut projected: Vec<WorkUnitRow> = all_units
+        .iter()
+        .filter(|u| !written.iter().any(|w| w.id == u.id))
+        .cloned()
+        .collect();
+    projected.extend(written.iter().cloned());
+    projected
 }
 
 /// [`plan_replan`] の `ExecutionPlanned.reason`（`reason` の後ろに版の差分の件数と、あるときだけ上書き・段階の移動・

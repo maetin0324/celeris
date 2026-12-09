@@ -19,21 +19,7 @@ impl SqliteStore {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(plan) = &new_plan {
-            tx.execute(
-                "INSERT INTO execution_plans (id, task_id, version, origin, planner_run_id, \
-                 status, json, created_at, superseded_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![
-                    plan.id,
-                    plan.task_id,
-                    plan.version,
-                    plan.origin.as_str(),
-                    plan.planner_run_id,
-                    plan.status.as_str(),
-                    serde_json::to_string(&plan.spec)?,
-                    plan.created_at,
-                    plan.superseded_at
-                ],
-            )?;
+            Self::insert_execution_plan_tx(&tx, &plan)?;
         }
         for wu in &work_units {
             Self::insert_work_unit_tx(&tx, wu)?;
@@ -139,21 +125,7 @@ impl SqliteStore {
                 detail: "no active execution plan to replan (changed concurrently?)".to_string(),
             });
         }
-        tx.execute(
-            "INSERT INTO execution_plans (id, task_id, version, origin, planner_run_id, \
-             status, json, created_at, superseded_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![
-                new_plan.id,
-                new_plan.task_id,
-                new_plan.version,
-                new_plan.origin.as_str(),
-                new_plan.planner_run_id,
-                new_plan.status.as_str(),
-                serde_json::to_string(&new_plan.spec)?,
-                new_plan.created_at,
-                new_plan.superseded_at,
-            ],
-        )?;
+        Self::insert_execution_plan_tx(tx, &new_plan)?;
         for wu in &updated_work_units {
             Self::update_work_unit_tx(tx, wu)?;
         }

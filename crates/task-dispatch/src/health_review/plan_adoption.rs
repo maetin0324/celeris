@@ -129,13 +129,13 @@ impl Dispatcher {
     ) -> Result<task_core::ExecutionPlanRow, String> {
         let PreparedPlan {
             validated,
-            tree_plan,
+            mut tree_plan,
             children,
             adopt_limits,
         } = prepared;
         // ADR-0079 付記（2026-12-09）9.: replan の止めは `replan` が版の event と同じ transaction で積む（`tree_plan` を渡す）。
-        let (adopted, holds) = if replan {
-            let replanned = task_ops::execution::replan(
+        let adopted = if replan {
+            task_ops::execution::replan(
                 self.store.as_ref(),
                 task.id,
                 validated.spec,
@@ -144,11 +144,11 @@ impl Dispatcher {
                 Some(run_id.to_string()),
                 adopt_limits,
                 now,
-                tree_plan,
-            );
-            (replanned.map(|(plan, _diff)| plan), None)
+                tree_plan.take(),
+            )
+            .map(|(plan, _diff)| plan)
         } else {
-            let adopted = task_ops::execution::adopt_plan_with_children(
+            task_ops::execution::adopt_plan_with_children(
                 self.store.as_ref(),
                 task.id,
                 validated.spec,
@@ -157,11 +157,10 @@ impl Dispatcher {
                 adopt_limits,
                 now,
                 children,
-            );
-            (adopted, tree_plan)
+            )
         };
         let plan = adopted.map_err(|e| e.to_string())?;
-        if let Some(tree_plan) = holds
+        if let Some(tree_plan) = tree_plan
             && let Err(e) = self.apply_tree_plan_holds(task, &plan, run_id, tree_plan, now)
         {
             tracing::warn!(task_id = %task.id, %run_id, error = %e, "failed to record the unit gate / tree limit holds of the adopted plan (ADR-0079 R2a)");

@@ -31,21 +31,7 @@ impl SqliteStore {
                     .to_string(),
             });
         }
-        tx.execute(
-            "INSERT INTO execution_plans (id, task_id, version, origin, planner_run_id, status, \
-             json, created_at, superseded_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![
-                plan.id,
-                plan.task_id,
-                plan.version,
-                plan.origin.as_str(),
-                plan.planner_run_id,
-                plan.status.as_str(),
-                serde_json::to_string(&plan.spec)?,
-                plan.created_at,
-                plan.superseded_at,
-            ],
-        )?;
+        Self::insert_execution_plan_tx(tx, &plan)?;
         for wu in &work_units {
             Self::insert_work_unit_tx(tx, wu)?;
         }
@@ -223,23 +209,34 @@ impl SqliteStore {
             params![task_id.to_string()],
         )?;
         for plan in &rows {
-            tx.execute(
-                "INSERT INTO execution_plans (id, task_id, version, origin, planner_run_id, \
-                 status, json, created_at, superseded_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![
-                    plan.id,
-                    plan.task_id,
-                    plan.version,
-                    plan.origin.as_str(),
-                    plan.planner_run_id,
-                    plan.status.as_str(),
-                    serde_json::to_string(&plan.spec)?,
-                    plan.created_at,
-                    plan.superseded_at,
-                ],
-            )?;
+            Self::insert_execution_plan_tx(&tx, plan)?;
         }
         tx.commit()?;
+        Ok(())
+    }
+}
+
+impl SqliteStore {
+    /// `execution_plans` に 1 行を足す（呼び出し側の transaction。採用・replan・replay の適用が同じ列で書く）。
+    pub(super) fn insert_execution_plan_tx(
+        tx: &rusqlite::Connection,
+        plan: &ExecutionPlanRow,
+    ) -> Result<(), StoreError> {
+        tx.execute(
+            "INSERT INTO execution_plans (id, task_id, version, origin, planner_run_id, status, \
+             json, created_at, superseded_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                plan.id,
+                plan.task_id,
+                plan.version,
+                plan.origin.as_str(),
+                plan.planner_run_id,
+                plan.status.as_str(),
+                serde_json::to_string(&plan.spec)?,
+                plan.created_at,
+                plan.superseded_at,
+            ],
+        )?;
         Ok(())
     }
 }

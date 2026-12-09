@@ -35,7 +35,8 @@ impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用した /3 の計画について、unit の gate の不一致
     /// （`UnitGateOverridden`）と、決定の要求（`leaf_too_large` / `limit`。D7 の形、path 付き、`decisions` の行）
     /// と、止める unit の `blocked(decision)` を 1 トランザクションで残す。止めるのは `pending` / `ready` の行
-    /// だけ（replan で持ち越した走っている・終わった行は止めない）。同じ段階の他の unit・兄弟は止めない。
+    /// だけ。同じ段階の他の unit・兄弟は止めない。初回の採用だけが呼ぶ（replan の止めは `replan` が版の event と同じ
+    /// transaction で積む。ADR-0079 付記 2026-12-09 9.）。
     pub(super) fn apply_tree_plan_holds(
         &self,
         task: &Task,
@@ -46,12 +47,11 @@ impl Dispatcher {
     ) -> Result<(), DispatchError> {
         // ADR-0079 R5b-prep: 人の計画（`PUT`）と同じ関数（`task_ops::tree_plan::plan_hold_writes`）。planner の経路は
         // 採用の後の行を store から読み、止めを続きの 1 トランザクションで書く（R2a / R3a のまま）。
-        let units = self.store.work_units_for(task.id)?;
         let writes = task_ops::tree_plan::plan_hold_writes(
             self.store.as_ref(),
             task,
             plan,
-            &units,
+            &self.store.work_units_for(task.id)?,
             Some(run_id),
             task_core::DecisionOrigin::Planner,
             outcome,

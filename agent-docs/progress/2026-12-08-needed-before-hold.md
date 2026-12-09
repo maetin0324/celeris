@@ -6,7 +6,7 @@ updated: 2026-12-09
 ---
 # 未回答の決定の needed_before に挙がった WU が段の continue と依存の解決で dispatch される不具合
 
-完了日: 2026-12-09（unit trace・hold-fix は 2026-12-08、closeout は 2026-12-09 に完了）
+完了日: 2026-12-09（unit trace・hold-fix は 2026-12-08、closeout・dl-cancel-race・reclose は 2026-12-09 に完了）
 
 ## 結論（unit trace）
 
@@ -237,21 +237,27 @@ replan を挟まない。決定を出した時点の止め（`worker_decisions`�
 | 3. 待ちの規則と代償を ADR に書く。task・WU の状態を足さない | ADR-0079 の付記（2026-12-08）。実装前 brief の 5.（状態・`blocked_reason`・列・event の種類・設定は足していない） |
 | 4. 提出時の HEAD で test-affected・clippy・fmt が exit 0 | 「## 検査（提出時の HEAD）」 |
 | 5. 本番の DB・config・release・daemon と task 01M985CY47M9DDTT43VJNZPJYG に触れていない | 「## 本番と項目 5 に触れていないこと」 |
+| 差し戻し（release gate の cargo-test で task-worker の download 取り消しの試験が落ちた） | unit dl-cancel-race が試験の数え方の競合を直した（「## リリース検証の差し戻し」。製品のコードは変えていない）。unit reclose が統合の後の HEAD でその試験と task 全体の検査を流した（「## 検査（提出時の HEAD）」） |
+| 前回の final review の助言（removal_missing） | 冒頭の結論の module 名を `task_ops::decision::hold` に直した。消えた関数 `phase_integration::ready_promotions` を挙げる ADR 2026-11-14 の 2 件（dependency-promotion-every-plan-version・phase-integration-finish-one-write）に、置き換え先 `task_ops::decision::hold::promotions` を示す付記（2026-12-09）を足した。過去の本文は変えていない |
 
 ## 検査（提出時の HEAD）
 
-unit closeout が提出時の HEAD（最後の同期「integrate wu/hold-fix (phase fix)」の後。closeout はコードを変えていない）で実行した。基準は
-`git merge-base HEAD main`。
+unit reclose が提出時の HEAD（最後の同期「integrate wu/dl-cancel-race (phase gate-fix)」の後。reclose は文書だけを変え、`crates/` を変えていない）で
+実行した。基準は `git merge-base HEAD main`（main は「integrate wu/closeout (phase close)」。その後の差分は dl-cancel-race の task-worker の
+試験 2 file と、進捗・ADR）。
 
-- `CELERIS_WU_BASE=$(git merge-base HEAD main) bash scripts/dev/test-affected.sh` → **exit 0**（task 全体の変更を対象にするため基準を
-  merge-base に置いた。対象 crate: celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・task-ops・task-worker と
-  web の typecheck+unit。nextest `Summary 7243 tests run: 7243 passed (13 slow), 33 skipped`、doc test は失敗 0、web vitest
-  `108 files / 777 tests passed`、repo-health `all checks passed`）。所要 約 17 分
-- `cargo clippy --workspace -- -D warnings` → **exit 0**
 - `cargo fmt --all -- --check` → **exit 0**
+- `cargo clippy --workspace -- -D warnings` → **exit 0**（57 s）
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → **exit 0**、`4 tests run: 4 passed, 2059 skipped`
+  （`needed_before_hold_stage_continue`・`_dependency_ready`・`_after_human_replan`・`_answer_releases`）
+- `cargo nextest run -p task-worker -E 'test(daemon_post_login_pair_login_reads_lms_and_refuses_idp_other_and_password_pages)'` → **exit 0**、
+  `1 test run: 1 passed, 1346 skipped`（実 Chrome で 5.6 s。飛ばしの経路は無い）
+- `CELERIS_WU_BASE=$(git merge-base HEAD main) bash scripts/dev/test-affected.sh` → **exit 0**（957 s。対象 crate: celeris・celeris-campaign・
+  celerisctl・llm-proxy・task-api・task-dispatch・task-worker。nextest `Summary 6474 tests run: 6474 passed (12 slow), 32 skipped`、doc test は
+  失敗 0、repo-health `verdict=pass`（new=0 worsened=0）・`all checks passed`。web は対象外（task-api とその依存を変えていない））
 - `bash scripts/dev/check-doc-links.sh` → exit 0（ok）
-- `bash scripts/dev/check-adr-numbers.sh` → exit 0（ok、490 files）
 - `sh scripts/dev/progress-index.sh --check` → exit 0（ok）
+- 範囲: `git diff --name-only $CELERIS_WU_BASE..HEAD` は進捗と ADR 2026-11-14 の 2 件だけで、`crates/` を含まない。
 
 この task の commit（件名。古い順）:
 - trace: needed_before の待ちが落ちた経路を本番の events とコードで辿り、待ちの規則を ADR-0079 付記（2026-12-08）に書く
@@ -264,7 +270,18 @@ unit closeout が提出時の HEAD（最後の同期「integrate wu/hold-fix (ph
 - hold-fix: dispatcher の行を増やさず、ADR-0079 付記 8. と進捗を範囲内の実装に合わせる
 - hold-fix: 進捗に提出時の HEAD の検査の結果を書く
 - integrate wu/hold-fix (phase fix)
-- closeout: 提出時の HEAD の検査と受け入れ条件の対応・範囲外を進捗に書く（この commit）
+- closeout: 提出時の HEAD の検査と受け入れ条件の対応・範囲外を進捗に書く
+- integrate wu/closeout (phase close)
+- dl-cancel-race: 取り消した download の file が消えるのを inotify で待ってから download dir を確かめる
+- dl-cancel-race: 進捗に節「リリース検証の差し戻し」を書く
+- dl-cancel-race: 進捗に clippy の結果と test-affected を reclose に回したことを書く
+- dl-cancel-race: download dir の inotify の待ちを nix::libc で呼び、Cargo.toml の dev-dependency を戻す
+- dl-cancel-race: 進捗に attempt 2 の試験と範囲 check の結果を書く
+- integrate wu/dl-cancel-race (phase gate-fix)
+- reclose: 進捗の冒頭の module 名を task_ops::decision::hold に直し、ADR 2026-11-14 の 2 件に昇格の関数の置き換え先の付記を足す
+- reclose: 進捗に提出時の HEAD の検査の結果を書く（この commit）
+
+release は celeris の取り込みが行う。unit reclose は `scripts/selfdeploy/release.sh`・`verify.sh` を走らせていない。
 
 ## 範囲外
 
@@ -359,3 +376,10 @@ unit dl-cancel-race（2026-12-09）。main（「integrate wu/closeout (phase clo
 - 参考: `cargo clippy -p task-worker --tests -- -D warnings` → exit 101。指摘の 2 件は `crates/task-worker/src/adapter.rs:561`（type_complexity）と `crates/task-worker/src/cluster_login/tests.rs:1336`（manual_contains）で、この unit が変えていない file の既存の指摘。変えた 2 つの試験 file には指摘が無い。
 - `bash scripts/dev/test-affected.sh` は、この run の壁時計（3000 s）の中では走らせていない。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker（`--list`）。計画の unit reclose が統合の後の HEAD で走らせる。
 - task-dispatch・task-ops・task-core のコードは変えていない（`git diff --stat $CELERIS_WU_BASE..HEAD` は task-worker の試験の 2 file とこの進捗だけ）。
+
+### 統合の後の HEAD での確認（unit reclose、2026-12-09）
+
+- 直した試験 `daemon_post_login_pair_login_reads_lms_and_refuses_idp_other_and_password_pages` は、統合「integrate wu/dl-cancel-race (phase gate-fix)」の
+  後の HEAD で exit 0、1 passed（実 Chrome）。
+- dl-cancel-race が回した `test-affected`（基準 `git merge-base HEAD main`、対象に task-worker を含む）と clippy・fmt の結果は「## 検査（提出時の HEAD）」。
+- 負荷の下でだけ出る競合なので、単独の pass は修正の証拠にならない。修正の根拠は、待ちが event と file の削除の順に依存しなくなったこと（上の「直した場所」）。

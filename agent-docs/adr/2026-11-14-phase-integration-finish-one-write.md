@@ -107,3 +107,11 @@ Task の遷移を伴わない。寄せる対象は無い。
   同じ。
 - `crates/task-core/src/store/tests.rs` に、Task の遷移が通らないとき `apply_transition_with_work_units` が WU の行も events も書かないことを
   足す。
+
+## 付記（2026-12-09、promote の行を作る関数の置き換え）
+
+task 01M9BPT8T211KHY6G8SGVR54E5。D2 の「行と event は `promote_newly_ready` と同じ関数（`ready_promotions`）で作る」の関数
+`phase_integration::ready_promotions` は消えた。現行では、`finish_phase_integration` と dispatch gate の `promote_newly_ready` は同じ
+`task_ops::decision::hold::promotions` で promote の行と event を作る。決定の待ちがある unit は `ready` にせず `blocked(decision)` にする
+（規則と実装は [ADR-0079](0079-recursive-task-decomposition.md) の付記（2026-12-08）の 1.・8.）。D1〜D3 の 1 回の書き込みと、`PhaseGate` の
+ときは promote しない順序は変えていない。本文は当時の記録として残す。

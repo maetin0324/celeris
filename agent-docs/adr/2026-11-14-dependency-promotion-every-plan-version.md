@@ -64,3 +64,11 @@ WU 行を渡す。両者の違いは a の `updated_at`・`last_run_id` だけ�
   v1 の計画 a → b → c で、`test_hooks.halt_after_wu_transition` により WU a の done の直後で finish を止め、新しい active で
   再起動する。b・c が `dependency_ready` で 1 回ずつ ready に上がり、Task が Done に届き、a を走らせ直さず、もう一度再起動しても
   event が増えないことを確かめる。修正の前は Task が ready のまま `run_until_state` の保険（60 秒）まで進まずに落ちる。
+
+## 付記（2026-12-09、昇格の行を作る関数の置き換え）
+
+task 01M9BPT8T211KHY6G8SGVR54E5。D1 の「行と event は `phase_integration::ready_promotions` が作る」の関数は消えた。現行では、dispatch gate の
+`promote_newly_ready` と `finish_phase_integration` の昇格の行と event は `task_ops::decision::hold::promotions` が作る。`promotions` は同じ
+`task_core::newly_ready` で上げる unit を求め、決定の待ちがある unit は `ready` にせず `blocked(decision)` にする（規則と実装は
+[ADR-0079](0079-recursive-task-decomposition.md) の付記（2026-12-08）の 1.・8.）。D1・D2 の「どの版の計画でも gate が依存の状態から上げる」
+規則は変えていない。本文は当時の記録として残す。

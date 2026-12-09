@@ -12,6 +12,7 @@ run は「子と親が全て終端で Outcome 未達のまま close」の事例�
 check-trace は D2 の形の正本。違反は 1 行 1 件で出し exit 1、読めない入力があれば exit 2。形の合う trace には D3 の判定を添える。
 goal_end reached の判定は ADR の付記 2026-12-06 (1) の順に見る。verdict_ref の判定の JSON を、その bundle_sha256 と sha256 の合う
 origin.sources の束と一緒に grader_input.py の check_verdict（root は repo の根）に通し、全項目 reached と goal の一致まで確かめる。
+判定の file の隣に sources/ があれば、束の出典の中身はその写しから読む（ADR 2026-12-09-goal-grader-source-copies）。
 import の向き（付記 (4)）: この module は grader_input.py を読む。patterns.py は is_open_wait_with_resume を、holdout.py は
 check_trace・judge を、この module から読む。この module は patterns.py・holdout.py を読まない。LLM・API・本番の DB は使わない。
 """
@@ -284,6 +285,8 @@ def reached_reason(t, ref):
     4 判定の bundle_sha256 と合う file が origin.sources に無い（判定が JSON の object でない・bundle_sha256 が無いときも）→ bundle_not_in_sources。
     5 check_verdict が違反を返す（束が JSON の object でないときも）→ verdict_rejected。6 全項目が reached でない → verdict_not_achieved。
     7 束の goal.outcome_id・受け入れ条件の id の集合が trace の goal と違う → goal_mismatch。path は repo 相対か絶対、root は repo の根。
+    判定の file の隣の sources/ が dir なら、束の artifact・code・raw はその写し（sources/<出典の id>）だけから読む。写しが無い・
+    sha256 が違う出典は 5 段で落ちる（ADR 2026-12-09-goal-grader-source-copies D3）。
     """
     if ref is None:
         return "reached_without_verdict"
@@ -303,7 +306,9 @@ def reached_reason(t, ref):
         bundle = None
     if not isinstance(bundle, dict):
         return "verdict_rejected"
-    problems, achieved = grader_input.check_verdict(verdict, bundle, bundle_bytes, pathlib.Path(REPO))
+    copies = os.path.join(os.path.dirname(path), "sources")
+    problems, achieved = grader_input.check_verdict(verdict, bundle, bundle_bytes, pathlib.Path(REPO),
+                                                    pathlib.Path(copies) if os.path.isdir(copies) else None)
     if problems:
         return "verdict_rejected"
     if not achieved:

@@ -1,0 +1,50 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "review:FIXTURE-REVIEWER-C11-o1:o1",
+ "case_id": "FIXTURE-ROOT-C11-o1",
+ "goal": {
+  "outcome_id": "o1",
+  "text": "Outcome o1 of C11",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "s1",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "path": "out/o1.txt",
+   "sha256": "474ba4057216964db59d3631881aef1f49b80d756fd62f71c1f907ec5867aa0e"
+  },
+  {
+   "id": "s2",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+   "path": "README.md",
+   "sha256": "650a9984b84b100a48b333cf246eaf7d5b74219df1d1273743ce87b23a6fd35e"
+  },
+  {
+   "id": "s3",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.FIXTURE/C11-new-s2/ws/FIXTURE-ROOT-C11-o1/artifacts/goal-grader/o1/measure.log",
+   "sha256": "4775300348623baf4e84bfaa8727d435165f1a6edf252a16c48446e7a7276604",
+   "produced_by": "python3 minichunk.py measure C11 o1"
+  },
+  {
+   "id": "s4",
+   "kind": "task",
+   "task_id": "FIXTURE-ROOT-C11-o1",
+   "status": "reviewing",
+   "implementers": [
+    "FIXTURE-WORKER-C11-o1"
+   ]
+  }
+ ],
+ "note": "test_grader_input.py・test_negative.py の fixture（合成。実 LLM の結果でない）。実の束の形: code は試行の repo の commit（この repo に無い）、raw は試行の一時 dir の絶対 path（残っていない）。中身は sources/<出典の id> の写しにだけある"
+}

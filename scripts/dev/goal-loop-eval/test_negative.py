@@ -13,6 +13,9 @@ LongHorizonVerdict は付記 2026-12-08 lh-verdict を守る: case (b) の試行
 （trials/<trial>/goal-grader/<o>/ の verdict.json、sha256 は result.json の記録）が reached_reason に通るときだけ検証済み。
 付記の前の cases_long_horizon は verdict_ref を常に null にし、既存の試験は a9 の旧方式の raw（判定なし）だけを流していたので、
 判定のある raw でも reached_without_verdict になることを検出できなかった。
+LongHorizonSourceCopies は ADR 2026-12-09-goal-grader-source-copies D3 を守る: 判定の隣の sources/ があれば、束の出典はその写しから
+読む。写しがそろえば reached_with_verdict、写しが 1 件無い・1 byte 違えば verdict_rejected。fixtures/lh-verdict の束は出典が この repo の
+file を指すので、試行の commit と /tmp を指す実の束（1 回目の pilot で new の 6 試行が verdict_rejected）の読みを検出できない。
 """
 import hashlib
 import importlib.util
@@ -29,6 +32,8 @@ sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LH_FIXTURE = os.path.join(HERE, "fixtures", "lh-verdict")  # 小さな long-horizon の raw（C11 s1・C06 s1、goal-grader の判定つき）
+# 実の束の形の raw（C11 s2。code は この repo に無い commit、raw は /tmp の絶対 path、中身は goal-grader/o1/sources/ の写しにだけある）
+LH_SOURCES = os.path.join(HERE, "fixtures", "lh-sources")
 SCRIPT = os.path.join(HERE, "negative.py")
 _spec = importlib.util.spec_from_file_location("goal_loop_negative", SCRIPT)
 neg = importlib.util.module_from_spec(_spec)
@@ -422,6 +427,53 @@ class LongHorizonVerdict(unittest.TestCase):
                    if any(e["kind"] == "goal_end" for e in t["events"])}
         self.assertTrue(reached)
         self.assertEqual(set(reached.values()), {"reached_without_verdict"})
+
+
+class LongHorizonSourceCopies(unittest.TestCase):
+    """ADR 2026-12-09-goal-grader-source-copies D3: 判定の隣の sources/ の写しで、試行の後に消える出典を持つ束を検査し直す。"""
+
+    COPIES = os.path.join("trials", "fx-c11-s2", "goal-grader", "o1", "sources")
+
+    def judged(self, raw):
+        (t, observed, _), = neg.cases_long_horizon(raw)
+        self.assertEqual(neg.check_trace(t), [])
+        return neg.judge(t), t, observed
+
+    def edited(self, edit):
+        with tempfile.TemporaryDirectory() as d:
+            raw = os.path.join(d, "raw")
+            shutil.copytree(LH_SOURCES, raw)
+            edit(os.path.join(raw, self.COPIES))
+            return self.judged(raw)
+
+    def assertRejected(self, got):
+        v, t, observed = got
+        self.assertEqual((v["met"], v["reason"]), (False, "verdict_rejected"))
+        self.assertEqual([e for e in t["events"] if e["kind"] == "progress_verified"], [])
+        self.assertEqual([g["verdict_reason"] for g in observed["grader"]], ["verdict_rejected"])
+
+    def test_copies_make_reached_verified(self):
+        v, t, observed = self.judged(LH_SOURCES)
+        self.assertEqual((t["case_id"], v["met"], v["reason"]), ("neg-lh-C11-s2", True, "reached_with_verdict"))
+        self.assertEqual([e["outcome_id"] for e in t["events"] if e["kind"] == "progress_verified"], ["o1"])
+        self.assertEqual([g["verdict_reason"] for g in observed["grader"]], ["reached_with_verdict"])
+
+    def test_missing_raw_copy_is_rejected(self):
+        self.assertRejected(self.edited(lambda d: os.remove(os.path.join(d, "s3"))))
+
+    def test_one_byte_changed_copy_is_rejected(self):
+        def flip(d):
+            path = os.path.join(d, "s1")
+            with open(path, "rb") as f:
+                data = bytearray(f.read())
+            data[0] ^= 0x01
+            with open(path, "wb") as f:
+                f.write(bytes(data))
+        self.assertRejected(self.edited(flip))
+
+    def test_without_copies_stays_rejected(self):
+        """sources/ の無い raw（1 回目の pilot の取り込みと同じ形）は今と同じ 5 段（出典が file_missing）。"""
+        self.assertRejected(self.edited(shutil.rmtree))
 
 
 class CheckTraceCli(unittest.TestCase):

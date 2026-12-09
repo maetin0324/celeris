@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """goal-loop の独立 grader の入力の束と判定の検査（ADR 2026-12-05-goal-loop-eval-harness D5）。
 
-    python3 -I scripts/dev/goal-loop-eval/grader_input.py check-bundle [--root <dir>] <bundle>
-    python3 -I scripts/dev/goal-loop-eval/grader_input.py check-verdict [--root <dir>] --bundle <bundle> <verdict>
+    python3 -I scripts/dev/goal-loop-eval/grader_input.py check-bundle [--root <dir>] [--sources <dir>] <bundle>
+    python3 -I scripts/dev/goal-loop-eval/grader_input.py check-verdict [--root <dir>] [--sources <dir>] --bundle <bundle> <verdict>
 
 束 celeris.goal-loop-grader-input/1 は 1 case の goal（Outcome と受け入れ条件）と出典（sources）を持つ。出典の kind は
 artifact（成果物: task_id・name・path・sha256）、code（repo・commit 40 桁・path・sha256 = commit の blob の中身）、
 raw（計測の生データ: path・sha256・produced_by）、decision（過去の決定: decision_id・key・answer・answered_by・answered_at）、
 task（task の参照: task_id・status・implementers）の 5 種。prompt（text・sha256）は任意で、出典には数えない。
 path は --root（既定は repo の根）からの相対か絶対。code の blob は --root の git から読む。
+--sources <dir>（出典の写しの dir、ADR 2026-12-09-goal-grader-source-copies）を渡せば、artifact・code・raw の中身は <dir>/<出典の id> だけから
+読み、--root には戻らない。写しの無い出典は file_missing、sha256 の違う写しは sha256_mismatch。code の commit は形だけを見る
+（実在と blob は review の時点に daemon の goal_grader が --root の作業ツリーで確かめた束の宣言の sha256 で照らす）。
 
 check-bundle が拒むもの（exit 1）: artifact・code・raw が 1 件も無い（prompt・task・decision だけの束）、受け入れ条件が 0 件か id の重複、
 出典の id の重複、知らない kind・欄、欄の欠け、sha256 が 64 桁の小文字の 16 進でない、commit が 40 桁でない、
@@ -72,8 +75,15 @@ def unknown_fields(obj, allowed, where):
     return [f"field_unknown:{where}.{k}: 知らない欄" for k in sorted(set(obj) - set(allowed))]
 
 
-def content_of(source, root):
-    """出典の中身の bytes（artifact・raw は手元の file、code は commit の blob）。読めなければ None。"""
+def content_of(source, root, copies=None):
+    """出典の中身の bytes（artifact・raw は手元の file、code は commit の blob）。読めなければ None。
+
+    copies（写しの dir）を渡せば copies/<id> だけから読み、root には戻らない（ADR 2026-12-09-goal-grader-source-copies D2）。
+    写しが無い、または解いた path が copies の外（`..`・外を指す symlink）なら None。"""
+    if copies is not None:
+        base = pathlib.Path(copies).resolve()
+        path = (base / source["id"]).resolve()
+        return path.read_bytes() if path.is_relative_to(base) and path.is_file() else None
     if source["kind"] == "code":
         got = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"{source['commit']}:{source['path']}"],
                              capture_output=True, check=False)
@@ -83,8 +93,8 @@ def content_of(source, root):
     return path.read_bytes() if path.is_file() else None
 
 
-def source_problems(sid, source, root):
-    """1 件の出典の違反と中身（artifact・code・raw の中身。ほかは None）。"""
+def source_problems(sid, source, root, copies=None):
+    """1 件の出典の違反と中身（artifact・code・raw の中身。ほかは None）。copies は content_of と同じ。"""
     kind = source["kind"]
     fields = SOURCE_FIELDS[kind]
     problems = unknown_fields(source, {"id", "kind", "note", *fields}, f"source:{sid}")
@@ -106,9 +116,10 @@ def source_problems(sid, source, root):
         problems.append(f"commit_format:{sid}: 40 桁の小文字の 16 進でない")
     if problems:
         return problems, None
-    data = content_of(source, root)
+    data = content_of(source, root, copies)
     if data is None:
         where = f"{source['commit']}:{source['path']}" if kind == "code" else source["path"]
+        where = where if copies is None else f"{where} の写し {pathlib.Path(copies) / sid}"
         return [f"file_missing:{sid}: {where} が読めない"], None
     got = hashlib.sha256(data).hexdigest()
     if got != source["sha256"]:
@@ -116,8 +127,8 @@ def source_problems(sid, source, root):
     return problems, data
 
 
-def check_bundle(bundle, root):
-    """束の違反の list、出典の id → (出典, 中身か None)、受け入れ条件の id の list。"""
+def check_bundle(bundle, root, copies=None):
+    """束の違反の list、出典の id → (出典, 中身か None)、受け入れ条件の id の list。copies は content_of と同じ。"""
     problems = [] if bundle.get("schema") == BUNDLE_SCHEMA else [f"schema: {BUNDLE_SCHEMA} でない"]
     problems += unknown_fields(bundle, {"schema", "bundle_id", "case_id", "goal", "sources", "prompt", "note"}, "bundle")
     problems += [f"field:{k}: 空でない文字列が要る" for k in ("bundle_id", "case_id") if not text_ok(bundle.get(k))]
@@ -156,7 +167,7 @@ def check_bundle(bundle, root):
         if source.get("kind") not in SOURCE_FIELDS:
             problems.append(f"source_kind:{sid}: 知らない kind {source.get('kind')!r}")
             continue
-        found, data = source_problems(sid, source, root)
+        found, data = source_problems(sid, source, root, copies)
         problems += found
         sources[sid] = (source, data)
     if not any(s["kind"] in EVIDENCE_KINDS for s, _ in sources.values()):
@@ -213,9 +224,9 @@ def grader_problems(grader, sources):
     return problems
 
 
-def check_verdict(verdict, bundle, bundle_bytes, root):
-    """判定の違反の list（束の違反は bundle: を前に付ける）と、達成（全項目 reached）か。"""
-    found, sources, acceptance_ids = check_bundle(bundle, root)
+def check_verdict(verdict, bundle, bundle_bytes, root, copies=None):
+    """判定の違反の list（束の違反は bundle: を前に付ける）と、達成（全項目 reached）か。copies は content_of と同じ。"""
+    found, sources, acceptance_ids = check_bundle(bundle, root, copies)
     problems = [f"bundle:{p}" for p in found]
     if verdict.get("schema") != VERDICT_SCHEMA:
         problems.append(f"schema: {VERDICT_SCHEMA} でない")
@@ -291,12 +302,15 @@ def main(argv):
     v.add_argument("verdict")
     for p in (b, v):
         p.add_argument("--root", default=str(REPO), help="束の相対 path の基点と code の blob を読む git（既定は repo の根）")
+        p.add_argument("--sources", default=None,
+                       help="出典の写しの dir（<dir>/<出典の id>）。渡せば artifact・code・raw はここだけから読む（既定は渡さない）")
     a = ap.parse_args(argv)
     root = pathlib.Path(a.root)
+    copies = None if a.sources is None else pathlib.Path(a.sources)
     try:
         bundle_bytes, bundle = load(a.bundle)
         if a.cmd == "check-bundle":
-            problems, sources, acceptance_ids = check_bundle(bundle, root)
+            problems, sources, acceptance_ids = check_bundle(bundle, root, copies)
             kinds = sorted({s["kind"] for s, _ in sources.values()})
             return report(problems, {"bundle_sha256": hashlib.sha256(bundle_bytes).hexdigest(),
                                      "acceptance": len(acceptance_ids), "sources": len(sources), "kinds": kinds})
@@ -304,7 +318,7 @@ def main(argv):
     except (OSError, ValueError) as e:
         print(f"grader_input: 入力が読めない: {e}", file=sys.stderr)
         return 2
-    problems, achieved = check_verdict(verdict, bundle, bundle_bytes, root)
+    problems, achieved = check_verdict(verdict, bundle, bundle_bytes, root, copies)
     if problems:
         return report(problems, None)
     return report(problems, {"bundle_sha256": verdict["bundle_sha256"],

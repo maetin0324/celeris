@@ -391,53 +391,31 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
   module を分ける前の 1 回目は exit 1（`deps.cycle` の worsened 1: `unit_task_deps -> decision` が既存の循環に入った）。
 - `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0（module を分けた後に実行）。
 
-### 範囲の外の変更（plan_issue で計画に返す）
+### settle_external の移動と範囲（計画 v4 で範囲を広げた）
 
-この unit の範囲の check（`"scope":true`）が許す path は `crates/task-ops/src/(tree_adopt|unit_task_deps|decision)`・
-`crates/task-dispatch/src/dispatcher/tests/`・この進捗・ADR-0079 だけ。`settle_external` に決定の待ちを当てる変更は、この範囲では
-規約を守って書けない:
+`settle_external` に決定の待ちを当てるため、関数を `unit_task_deps` から新しい module `task_ops::external_deps` に移した。理由:
 
-- dispatcher（範囲外の `dispatcher/work_units.rs`）は `task_ops::unit_task_deps::settle_external` を呼ぶので、関数は `unit_task_deps` に
-  残すしかない。`unit_task_deps` は `tree`（`tree.rs` の `resolve_pending_units`）と `wait` から読まれ、`tree` は `decision` と同じ循環
-  （`comment`・`daemon`・`decision`・`gate`・`phase_gate`・`plan_gate`・`stagnation`・`tree`・`view`）にある。`unit_task_deps` から
-  `decision::hold` を呼ぶと `unit_task_deps` が循環に入り、`bash scripts/dev/test-affected.sh` の repo health が `deps.cycle` の
-  worsened 1 で exit 1 になった（1 回目の実行）。
-- 規則を `unit_task_deps` に写すのは二重実装（規約 2）、`settle_external` の引数を変えるのは呼び出し側（範囲外）の変更になる。
+- `settle_external` を `unit_task_deps` に残して `decision::hold::hold_promotions` を呼ぶと、`unit_task_deps` が `decision`・`tree` の
+  循環（`comment`・`daemon`・`decision`・`gate`・`phase_gate`・`plan_gate`・`stagnation`・`tree`・`view`）に入る。`tree.rs:773`
+  （`resolve_pending_units`）に辺 `tree -> unit_task_deps` があり、repo health の単位は論理 module の第 1 要素なので `decision::hold`
+  も `decision` に数える。最初の実装で `bash scripts/dev/test-affected.sh` の repo health が `deps.cycle` の worsened 1 で exit 1 になった。
+- 規則を `unit_task_deps` に写すのは二重実装（規約 2）。`tree_adopt` を経由しても `tree_adopt -> decision` があるので同じ循環に入る。
+  `decision/` の下に置くと、子 task・`task:` の依存の解決を決定の module に置くことになり owner が合わない。
+- `external_deps` は `unit_task_deps`（読み取り）と `decision::hold` に依存し、循環の module からは読まれない（呼ぶのは dispatcher の
+  `resolve_child_dependencies` と試験だけ）ので、循環の外から一方向の辺になる。
 
-そこで `settle_external` を `task_ops::external_deps` に移した（範囲外の path: `crates/task-ops/src/external_deps.rs`・
-`crates/task-ops/src/lib.rs`・`crates/task-dispatch/src/dispatcher/work_units.rs`・`docs/architecture-map.md`・
-`agent-docs/adr/2026-11-11-unit-task-dependencies.md`）。この branch の commit に入れたまま、範囲をこれらに広げることを planner に
-`plan_issue` で求める。範囲の check 以外の unit の check（試験・fmt・clippy・進捗の試験名）は下の「unit の check」のとおり通る。
+計画 v3 の範囲（`crates/task-ops/src/(tree_adopt|unit_task_deps|decision)`・`dispatcher/tests/`・この進捗・ADR-0079）では、この移動に
+要る 5 path（`crates/task-ops/src/external_deps.rs`・`crates/task-ops/src/lib.rs`・`crates/task-dispatch/src/dispatcher/work_units.rs`・
+`docs/architecture-map.md`・`agent-docs/adr/2026-11-11-unit-task-dependencies.md`）が範囲の外で、範囲の check が exit 1 になった。
+1 回目の再試行の run は範囲の中で直す道が無いことを確かめて `plan_issue` を返し、計画 v4 がこの 5 path を範囲に足した。実装は
+作り直していない（件名「hold-promote: 後からの採用と settle_external の昇格を hold::hold_promotions に通し、初回の採用は
+plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops::external_deps に移し、unit_task_deps と decision の循環に辺を
+足さない」の commit のまま）。`dispatcher/work_units.rs` の差分は呼び出しの path の 1 行と doc の 1 行（`git diff --numstat` で 2 行
+追加・2 行削除）で、dispatcher の行数は増えていない。
 
 ### unit の check（提出時の HEAD で実行）
 
-- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_) | test(unit_task_deps) | test(tree_decisions) | test(tree_adopt)'` → exit 0。
-  54 tests run: 54 passed。
-- `cargo nextest run -p task-ops && cargo nextest run -p task-api -E 'test(adopt)'` → exit 0。task-ops 676 tests run: 676 passed（1 skipped）、
-  task-api 9 tests run: 9 passed。
-- `cargo fmt --all -- --check && cargo clippy --workspace -- -D warnings` → exit 0。
-- 進捗の試験名の grep（3 本）→ exit 0。
-- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（`verdict=pass`、new 0、worsened 0）。
-- 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path を範囲の正規表現で絞る）→ 範囲外の path 5 件で落ちる:
-  `agent-docs/adr/2026-11-11-unit-task-dependencies.md`・`crates/task-dispatch/src/dispatcher/work_units.rs`・
-  `crates/task-ops/src/external_deps.rs`・`crates/task-ops/src/lib.rs`・`docs/architecture-map.md`（上の「範囲の外の変更」）。
-
-### 範囲の check の不合格の後の run（2026-12-09）
-
-前の run は done を返し、範囲の check が上の 5 path で exit 1 になった。この run で同じ check を作業 tree で流し、同じ 5 path で
-exit 1 を確かめた。範囲の中だけで直す道をもう一度調べたが無かった:
-
-- base の dispatcher（`dispatcher/work_units.rs` の `resolve_child_dependencies`）は `task_ops::unit_task_deps::settle_external` を呼ぶ。
-  関数を `unit_task_deps` に残して `decision::hold` を呼ぶと、`tree.rs:773`（`resolve_pending_units`）の辺 `tree -> unit_task_deps` が
-  あるので `unit_task_deps` が `decision`・`tree` の循環に入る（repo health の単位は論理 module の第 1 要素で、`decision::hold` も
-  `decision` に数える）。`tree.rs`・`wait.rs` は範囲の外。
-- 範囲の中の他の module（`tree_adopt`）は `decision` に依存するので、そこを経由しても同じ循環に入る。規則を写すのは二重実装（規約 2）。
-- `settle_external` を `decision/` の下に置くと `lib.rs`・`external_deps.rs` は要らなくなるが、子 task・`task:` の依存の解決を
-  決定の module に置くことになり owner が合わない。`work_units.rs` の呼び出しと文書 2 件は範囲の外に残る。
-
-範囲の外の変更を外すと受け入れ条件 1（`settle_external` に決定を見ない昇格が残っていない）を満たせないので、この run は done を
-返さず `plan_issue` を返す。計画には、範囲の check の正規表現に上の 5 path を足す（`work_units.rs` の変更は呼び出しの path 1 行と
-doc 1 行）ことを求める。
+（この run で取り直す）
 
 ## unit hold-replan
 

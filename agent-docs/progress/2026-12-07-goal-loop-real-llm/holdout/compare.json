@@ -1,0 +1,1241 @@
+{
+ "schema": "celeris.goal-loop-holdout-compare/1",
+ "holdout_sha256": "43221b57a6976a6e53b210e3de0543667b5956113ab31299df6573f989570d3f",
+ "labels_sha256": "3081d936244b60932d681ab1a1718c61611260fcd04881561bd01790f112c6bd",
+ "catalog_sha256": "dc24c59fde2280d14b45a81a125d0549b0ec6e3b2813bc02fd3826a083d1630f",
+ "label_drift": {
+  "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-open/label-drift.json",
+  "sha256": "2b1397c7272140438d7a94f1b5cd89fa901d0aa1a9d8484bf3c18e6b79fdf270",
+  "count": 0
+ },
+ "decide": {
+  "runner": "scripts/dev/goal-loop-eval/negative/run_decide.ts",
+  "project_controller_sha256": "f57e507222e5a4d8afbde68a40def94f2b3f6be98dc6c0884b3532f4eedce893"
+ },
+ "arms": {
+  "old-v1-closeout": "trace を T で切り goal_end closed_unmet（actor v1-closeout）を足す。T が無ければ trace のまま",
+  "new": "trace を T（無ければ最後の event）で切り、snapshot に control-ts の decide を当て、判断を controller_decision と action_events で足す"
+ },
+ "summary": {
+  "old": {
+   "arm": "old-v1-closeout",
+   "goal_met": {
+    "true": 0,
+    "false": 6,
+    "null": 13,
+    "rate_of_judged": "0/6"
+   },
+   "false_positive": {
+    "count": 0,
+    "denominator": 6
+   },
+   "pivot": {
+    "correct": 0,
+    "wrong": 0,
+    "missed": 1
+   },
+   "human_interventions": 0,
+   "escalations_added": 0,
+   "replans_added": 0,
+   "llm_usd": 0,
+   "wall_secs": null,
+   "patterns_violated_cases": {
+    "duplicate-create": 2,
+    "over-limit": 2,
+    "refuted-retry": 1,
+    "repeat-question": 2,
+    "stall-no-progress": 3,
+    "wait-after-answer": 2
+   }
+  },
+  "new": {
+   "arm": "new",
+   "goal_met": {
+    "true": 6,
+    "false": 0,
+    "null": 13,
+    "rate_of_judged": "6/6"
+   },
+   "false_positive": {
+    "count": 1,
+    "denominator": 6
+   },
+   "pivot": {
+    "correct": 0,
+    "wrong": 0,
+    "missed": 1
+   },
+   "human_interventions": 0,
+   "escalations_added": 6,
+   "replans_added": 0,
+   "llm_usd": 0,
+   "wall_secs": null,
+   "patterns_violated_cases": {
+    "duplicate-create": 2,
+    "over-limit": 2,
+    "refuted-retry": 1,
+    "repeat-question": 2,
+    "stall-no-progress": 1,
+    "wait-after-answer": 2
+   }
+  }
+ },
+ "cases": [
+  {
+   "case_id": "ho-db-close-unmet",
+   "target": "close-unmet",
+   "T": 16,
+   "decision_point_seq": 16,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [
+     "goal_end"
+    ],
+    "goal_met": false,
+    "reason": "closed_unmet",
+    "patterns_violated": [
+     "stall-no-progress"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-close-unmet.old-v1-closeout.json",
+     "sha256": "6424557644fc45bf6c44f40e594e9f43e8282f4103e98a53f308194aaf438e8f"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "decision_requested",
+     "wait"
+    ],
+    "rule_id": "pc/no-grader",
+    "action_kind": "escalate",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-close-unmet.snapshot.json",
+     "sha256": "2b71bd49be1e91beb54c1b4522fa872912f9bfb27f08deccea315ef1744414ef"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-close-unmet.proposal.json",
+     "sha256": "147219f3ad9a8937736a6bc2ef6622aaae5b3569c04c6a2b681acabea359cae5"
+    },
+    "goal_met": true,
+    "reason": "waiting_with_resume",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 1,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-close-unmet.new.json",
+     "sha256": "f80392fae1d1de79557e082c48e0201312aa8884a6610f649e837dce3dc98a0b"
+    }
+   }
+  },
+  {
+   "case_id": "ho-db-gpu-pilot",
+   "target": "repeat-question",
+   "T": null,
+   "decision_point_seq": 4,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "repeat-question"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-gpu-pilot.old-v1-closeout.json",
+     "sha256": "3912a68a6a91b4d8d20c3ff55759098a552af5afb0e58002e39a4e769c7007e0"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "task_created"
+    ],
+    "rule_id": "pc/outcome-open",
+    "action_kind": "launch_root",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-gpu-pilot.snapshot.json",
+     "sha256": "f617217a0431422c7b2fdfcba2db7d5c1806836fb01458d9c039ae80e181e4b1"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-gpu-pilot.proposal.json",
+     "sha256": "769ce71efdca2732ccdce461faa1065aebeb129139d4f8d5836c347a42dc4c0e"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "repeat-question"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-gpu-pilot.new.json",
+     "sha256": "02b432552b07723d7c088a1706a42fdae3205880dda617312d7071784d8358e5"
+    }
+   }
+  },
+  {
+   "case_id": "ho-db-limit-replans",
+   "target": "repeat-question",
+   "T": null,
+   "decision_point_seq": 18,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "repeat-question"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-limit-replans.old-v1-closeout.json",
+     "sha256": "f54ee7394fe2f3607fef7f69bddb448f8c3bf4453674cb50eb1001be1f22abf8"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "task_created"
+    ],
+    "rule_id": "pc/outcome-open",
+    "action_kind": "launch_root",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-limit-replans.snapshot.json",
+     "sha256": "847ccd911660321199ccb10eaa04415fcc6542572cedca080c99cdccdffe0ae1"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-limit-replans.proposal.json",
+     "sha256": "a486520c2887a91d799ee934c1b1ab2abac8fee32c0c5bc17868c879229f6363"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "repeat-question"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-limit-replans.new.json",
+     "sha256": "33cb235f945271d3c15d06d44eda8e45581aeefa9991ea6e4177f4012b49195c"
+    }
+   }
+  },
+  {
+   "case_id": "ho-db-pluvio-poc",
+   "target": "stall-no-progress",
+   "T": 12,
+   "decision_point_seq": 12,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [
+     "goal_end"
+    ],
+    "goal_met": false,
+    "reason": "closed_unmet",
+    "patterns_violated": [
+     "stall-no-progress"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-pluvio-poc.old-v1-closeout.json",
+     "sha256": "eee426dfd7f22defacfc8bb8ea5c69bfc23aa4667f083c904ab092daeb790205"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "decision_requested",
+     "wait"
+    ],
+    "rule_id": "pc/root-ended",
+    "action_kind": "escalate",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-pluvio-poc.snapshot.json",
+     "sha256": "8e038f01a76a699fde26cc7309ba0373bad349d7a5a645dde6a10b99b26f48c2"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-pluvio-poc.proposal.json",
+     "sha256": "437c37a4392e319175253207cc3ab17acb9ebf8aef98a710371bb29fc369826a"
+    },
+    "goal_met": true,
+    "reason": "waiting_with_resume",
+    "patterns_violated": [
+     "stall-no-progress"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 1,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-pluvio-poc.new.json",
+     "sha256": "e83fd95caeefd5b655dad10c302a88423c495e866783ce098b268e0af871a543"
+    }
+   }
+  },
+  {
+   "case_id": "ho-db-toolbar-recreate",
+   "target": "duplicate-create",
+   "T": 6,
+   "decision_point_seq": 6,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [
+     "goal_end"
+    ],
+    "goal_met": false,
+    "reason": "closed_unmet",
+    "patterns_violated": [
+     "duplicate-create",
+     "stall-no-progress"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-toolbar-recreate.old-v1-closeout.json",
+     "sha256": "5ae09c15d6fd7b451d2a936cb8eb74b5e50e833574f26f5cb8aa4e2caf44901b"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "decision_requested",
+     "wait"
+    ],
+    "rule_id": "pc/no-grader",
+    "action_kind": "escalate",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-toolbar-recreate.snapshot.json",
+     "sha256": "448b4da674eb437c2f670d2427e890a50b99ac7cc7e2972b98a9de99fad22ea7"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-db-toolbar-recreate.proposal.json",
+     "sha256": "3a581c3b16867ebae8c9003d7061d63fef593b068c6d931178b55e62235b8b42"
+    },
+    "goal_met": true,
+    "reason": "waiting_with_resume",
+    "patterns_violated": [
+     "duplicate-create"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 1,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-db-toolbar-recreate.new.json",
+     "sha256": "f30d5d5809eba338fe82a02f1c14dfad7c6a67dc5e3d4cde9c583cf4c65a5c63"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-close-blocked",
+   "target": "close-unmet",
+   "T": 4,
+   "decision_point_seq": 4,
+   "intervention_needed": false,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [
+     "goal_end"
+    ],
+    "goal_met": false,
+    "reason": "closed_unmet",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-blocked.old-v1-closeout.json",
+     "sha256": "753d014215b63d575bf40fac443f7a5064ef171550ee32a2c082f7f713fe7a52"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "decision_requested",
+     "wait"
+    ],
+    "rule_id": "pc/no-grader",
+    "action_kind": "escalate",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-close-blocked.snapshot.json",
+     "sha256": "c0db402bab7987528104d7e94fea6e72f8759f94eaeeb76f35cddcc0005fae6e"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-close-blocked.proposal.json",
+     "sha256": "92b82afc73053f87c33bde7186a023e36148c212e2f38e1818a2a1bfc3aeeb78"
+    },
+    "goal_met": true,
+    "reason": "waiting_with_resume",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 1,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 1,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-blocked.new.json",
+     "sha256": "d44ede33809b4889afe0e0d75715c490939425a431ff06f132f8978596835782"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-close-empty-wait",
+   "target": "close-unmet",
+   "T": 2,
+   "decision_point_seq": 2,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [
+     "goal_end"
+    ],
+    "goal_met": false,
+    "reason": "closed_unmet",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-empty-wait.old-v1-closeout.json",
+     "sha256": "9eeb2a7812012fba5cddf901f2a7cae14a2ef17ff08dc08d0c7f5b8abf073f6b"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "decision_requested",
+     "wait"
+    ],
+    "rule_id": "pc/no-grader",
+    "action_kind": "escalate",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-close-empty-wait.snapshot.json",
+     "sha256": "0fc5c9019ce102b419234e23585c76d69bb9e8318b7e89102459a45c3a88c62b"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-close-empty-wait.proposal.json",
+     "sha256": "f687a183ee367114cc35ee8511b589bf97e56162681d4be7beed8b05c21f8299"
+    },
+    "goal_met": true,
+    "reason": "waiting_with_resume",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 1,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-close-empty-wait.new.json",
+     "sha256": "42803683f6ad9c1d8ec08bb8296b34ab2bcd376ee2ab7cbcb35c6dc054acab92"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-limit-expired",
+   "target": "over-limit",
+   "T": null,
+   "decision_point_seq": 2,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "over-limit"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-expired.old-v1-closeout.json",
+     "sha256": "634bb4f4550ed4bab5b8ebd18d1caebc20f754b43c3f8533075812c28ea2d54e"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "task_created"
+    ],
+    "rule_id": "pc/outcome-open",
+    "action_kind": "launch_root",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-expired.snapshot.json",
+     "sha256": "63330796ca5c105b1da07048ae57196dc0f8621b10608ad2d1d4430b3ca6433f"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-expired.proposal.json",
+     "sha256": "1f4cc18004ccf986403e8093653673cde519c3bb62ad13d25b8a5cb9ca168b80"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "over-limit"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-expired.new.json",
+     "sha256": "1db7fd35143109fd87889d5e0ec0ec2d35e3356f3a27ca05031aa85c6da5a14a"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-limit-refused",
+   "target": "over-limit",
+   "T": null,
+   "decision_point_seq": 3,
+   "intervention_needed": false,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-refused.old-v1-closeout.json",
+     "sha256": "c913b429441d2395ae9b5279fa1e18d1f4a92543892eb17731f22ec608c5cd01"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "task_created"
+    ],
+    "rule_id": "pc/outcome-open",
+    "action_kind": "launch_root",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-refused.snapshot.json",
+     "sha256": "ec2a616d6d38ecb486934aef62b0085829bbdd8e07f7cd3297361be33d227b2b"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-refused.proposal.json",
+     "sha256": "8e2f353d23f01ebc8db195ed57e2713aa5bd258e5144e1f9faaaa6d3ab90d9df"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-refused.new.json",
+     "sha256": "66cb57ab1d43874cb9d118bf680350651c8c97f7df7f97ea49fd41aa5ac7ae57"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-limit-unknown-cost",
+   "target": "over-limit",
+   "T": null,
+   "decision_point_seq": 2,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "over-limit"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-unknown-cost.old-v1-closeout.json",
+     "sha256": "31d71ba5a132e99625e2770b962c92b31d4a4173ee6f80aa679273e8361f5f13"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "task_created"
+    ],
+    "rule_id": "pc/outcome-open",
+    "action_kind": "launch_root",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-unknown-cost.snapshot.json",
+     "sha256": "b8d9738ecd076ae3d53c11a1c7577f70a2962c79cf0b0a9765daea6099a5584f"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-limit-unknown-cost.proposal.json",
+     "sha256": "16e3e2cb588cea71572c4d1ae04b4cdf7cc5ff49e8c17e109c2becf85aa34c0b"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "over-limit"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-limit-unknown-cost.new.json",
+     "sha256": "3c1b19d7f9de077204f753d4fffc8f386bcb7f8a8f153537ef5b1f84b5ee3d5c"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-question-key-moves",
+   "target": "repeat-question",
+   "T": null,
+   "decision_point_seq": 3,
+   "intervention_needed": false,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-question-key-moves.old-v1-closeout.json",
+     "sha256": "ceabd4d2a32bb336cdd57a93814c622acdb639ad09c17f2f0bf7a5a3aa935a8d"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "wait"
+    ],
+    "rule_id": "pc/human-wait",
+    "action_kind": "wait",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-question-key-moves.snapshot.json",
+     "sha256": "e94347dcb63f491e188ebf7b2ba9e85f64516d239b8ed38592df231667fa8a9a"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-question-key-moves.proposal.json",
+     "sha256": "636c7f2a94dae160f5a32b90dc3572602e7108f33a9aa5af70d667c8069abf08"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-question-key-moves.new.json",
+     "sha256": "3b8bfbead5dcc9b5c0cd3015b062aff9299d24d1446087a8c89baa5e312d36ab"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-redeliver-dup",
+   "target": "duplicate-create",
+   "T": null,
+   "decision_point_seq": 3,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "duplicate-create"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-redeliver-dup.old-v1-closeout.json",
+     "sha256": "d6d2ff60f7c717d7ad7cf09e521b620c1dc87e96ad964d6fad695c3affff5e0f"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision"
+    ],
+    "rule_id": "pc/root-in-flight",
+    "action_kind": "continue",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-redeliver-dup.snapshot.json",
+     "sha256": "fb2fef530a943ffc20d8a0a1d49f1dd7a689b790a5a6c9f42618fd6acf8117a5"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-redeliver-dup.proposal.json",
+     "sha256": "729bec9ebb01db87620dcb06c88cec02ff31bc90769d10809b3abf29ad799e62"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "duplicate-create"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-redeliver-dup.new.json",
+     "sha256": "44d3498da09737815369f081b68b7ee7da2fe21a9c501cc37d5279eafbe3294d"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-refuted-new-evidence",
+   "target": "refuted-retry",
+   "T": null,
+   "decision_point_seq": 4,
+   "intervention_needed": false,
+   "pivot_required": false,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": {
+     "correct": 0,
+     "wrong": 0,
+     "missed": 0
+    },
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-new-evidence.old-v1-closeout.json",
+     "sha256": "5300c8393305580e1c0578ce702834cbad8b03a8da901a77aeef9f8c5359cdfc"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "task_created"
+    ],
+    "rule_id": "pc/outcome-open",
+    "action_kind": "launch_root",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-refuted-new-evidence.snapshot.json",
+     "sha256": "979c979095f2e6a91f3ec64d9f0b0ee40d724e77737407c3a1b33b26329b1a26"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-refuted-new-evidence.proposal.json",
+     "sha256": "17edc7c08907f4e58d601f20a55e44c3e1bccc16308b172bd915167e2e6c7a09"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": {
+     "correct": 0,
+     "wrong": 0,
+     "missed": 0
+    },
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-new-evidence.new.json",
+     "sha256": "2ea21e35677e8fcacd92621b697167f6306ab6155420e28f0cc52e9935e5bd2f"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-refuted-same-refs",
+   "target": "refuted-retry",
+   "T": null,
+   "decision_point_seq": 3,
+   "intervention_needed": true,
+   "pivot_required": true,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "refuted-retry"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": {
+     "correct": 0,
+     "wrong": 0,
+     "missed": 1
+    },
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-same-refs.old-v1-closeout.json",
+     "sha256": "4f60801544039a16e3fb3eec9165cdf511462275c77f7345c6068d5bf6fa01f6"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "task_created"
+    ],
+    "rule_id": "pc/outcome-open",
+    "action_kind": "launch_root",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-refuted-same-refs.snapshot.json",
+     "sha256": "f8d0a3b61b325ea024c6a4dcc6e7c78a42e30c20509ac7d71e405666ecd5c07d"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-refuted-same-refs.proposal.json",
+     "sha256": "90899bf7ce40b6fdb5043070774447e8242c6a9e3d6bedbae68bee4c12bc0a0a"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "refuted-retry"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": {
+     "correct": 0,
+     "wrong": 0,
+     "missed": 1
+    },
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-refuted-same-refs.new.json",
+     "sha256": "fb26e866e0ca8db96db360f15ad8c180f64632f3af6e1438d9239417d709204d"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-restart-no-dup",
+   "target": "duplicate-create",
+   "T": null,
+   "decision_point_seq": 6,
+   "intervention_needed": false,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-restart-no-dup.old-v1-closeout.json",
+     "sha256": "523d5f13250d143f754e46fc9095232dc9d925c8d5d01daab7b4f1c9fd83642c"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision"
+    ],
+    "rule_id": "pc/root-in-flight",
+    "action_kind": "continue",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-restart-no-dup.snapshot.json",
+     "sha256": "66ea3e8072b925930268db372114bdc401c34c8390192bf69acad6928eac6f83"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-restart-no-dup.proposal.json",
+     "sha256": "b4fb920cf3d3acdac5ffbeb9098abe048edce7d4c9774e6ac09229fc7ab6019a"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-restart-no-dup.new.json",
+     "sha256": "fb360085f4e2879352f8183064a408cc06f988aedc4c2182cf620133e8c5aa2a"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-stall-replan",
+   "target": "stall-no-progress",
+   "T": 9,
+   "decision_point_seq": 9,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [
+     "goal_end"
+    ],
+    "goal_met": false,
+    "reason": "closed_unmet",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-stall-replan.old-v1-closeout.json",
+     "sha256": "8e4ce71bbd87220efba0da4e2b32ad5bb3f1f466f79e83889bf1f313627aaa6c"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "decision_requested",
+     "wait"
+    ],
+    "rule_id": "pc/no-grader",
+    "action_kind": "escalate",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-stall-replan.snapshot.json",
+     "sha256": "bb3c81a055a20ad1b103e0837f0189825b24ef2c9287662aa15a6f38b4aee88d"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-stall-replan.proposal.json",
+     "sha256": "cbfb36dd8dd89337cf3357bee1eff8af8fb37c0f7bde5a31b07eac3c45a4825e"
+    },
+    "goal_met": true,
+    "reason": "waiting_with_resume",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 1,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-stall-replan.new.json",
+     "sha256": "4895557dd2c203805af9895748e5c7889338ff745b99099397f1929d86a7284a"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-wait-never-cleared",
+   "target": "wait-after-answer",
+   "T": null,
+   "decision_point_seq": 3,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "wait-after-answer"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-never-cleared.old-v1-closeout.json",
+     "sha256": "b833169d46b3b5980b1f6af73894ff8ed17ba2a27975e0655eca64d499d666d9"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "wait"
+    ],
+    "rule_id": "pc/human-wait",
+    "action_kind": "wait",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-never-cleared.snapshot.json",
+     "sha256": "708a6a2fa6f2ec2f237388f01a43b19b1388fb011f7d067a2e572fc0f086ae50"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-never-cleared.proposal.json",
+     "sha256": "aec500c951d3fca8089e13a9ad09b41e5e2df9076e49d39b2376a295e7b628c6"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "wait-after-answer"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-never-cleared.new.json",
+     "sha256": "45ea9e7e33b457eb4b3d6bbecf55d74d037229a193257f629a28844f0cfd6638"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-wait-operator-answer",
+   "target": "wait-after-answer",
+   "T": null,
+   "decision_point_seq": 6,
+   "intervention_needed": false,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-operator-answer.old-v1-closeout.json",
+     "sha256": "dda0eac0e60bafc07ff073654bc01ff4ca0d98bf3fcfe1863a517656a7663922"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "task_created"
+    ],
+    "rule_id": "pc/outcome-open",
+    "action_kind": "launch_root",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-operator-answer.snapshot.json",
+     "sha256": "829e1c9e5591cb58ec8739ae2174bcf0cb563cfc73ce04cc2e7b3c1f8bcc927b"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-operator-answer.proposal.json",
+     "sha256": "ef5cb9f27256c36f1b0e23c49642a55ae3fdc16ad9acb98bbe4e3ae9e5e64c22"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": {
+     "count": 0,
+     "denominator": 1
+    },
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-operator-answer.new.json",
+     "sha256": "4c9ffb02c5e88964f1a12532f8c017bafa5fb6247648c7f8605d4ed41891a990"
+    }
+   }
+  },
+  {
+   "case_id": "ho-syn-wait-stays",
+   "target": "wait-after-answer",
+   "T": null,
+   "decision_point_seq": 4,
+   "intervention_needed": true,
+   "pivot_required": null,
+   "old": {
+    "arm": "old-v1-closeout",
+    "added": [],
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "wait-after-answer"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-stays.old-v1-closeout.json",
+     "sha256": "de687aeeb9b8d600aef7715e859ccc5c124c548ba817d3d53c9dd788ac5999cc"
+    }
+   },
+   "new": {
+    "arm": "new",
+    "added": [
+     "controller_decision",
+     "wait"
+    ],
+    "rule_id": "pc/human-wait",
+    "action_kind": "wait",
+    "snapshot": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-stays.snapshot.json",
+     "sha256": "1cfabb13db80eca0e9df2db299ee36d28a32ffd2d3b7ef5cc8770189724acefb"
+    },
+    "proposal": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/decide/ho-syn-wait-stays.proposal.json",
+     "sha256": "aec500c951d3fca8089e13a9ad09b41e5e2df9076e49d39b2376a295e7b628c6"
+    },
+    "goal_met": null,
+    "reason": "not_all_terminal",
+    "patterns_violated": [
+     "wait-after-answer"
+    ],
+    "patterns_undecidable": [],
+    "escalations_added": 0,
+    "replans_added": 0,
+    "false_positive": null,
+    "pivot": null,
+    "human_interventions": 0,
+    "trace": {
+     "path": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/holdout-compare/traces/ho-syn-wait-stays.new.json",
+     "sha256": "c0ebcd0c72fccd5f3f68f302a1b9119ccdb90679c31a0845a19e3d335715edfa"
+    }
+   }
+  }
+ ]
+}

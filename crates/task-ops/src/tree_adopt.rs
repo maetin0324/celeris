@@ -262,28 +262,6 @@ fn link(
     (row, events, adoption)
 }
 
-/// 依存が満たされた `pending` の行を `ready` にする（段階の障壁は `newly_ready` が見る）。`rows` を書き換え、
-/// 書き換えた行の id と event を返す。
-fn release_dependents(rows: &mut [WorkUnitRow], now: OffsetDateTime) -> (Vec<String>, Vec<Event>) {
-    let ids = task_core::newly_ready(rows);
-    let mut events = Vec::new();
-    for id in &ids {
-        if let Some(r) = rows.iter_mut().find(|r| &r.id == id) {
-            r.status = WorkUnitStatus::Ready;
-            r.updated_at = crate::decision::rfc3339(now);
-            events.push(Event::WorkUnitTransitioned {
-                work_unit_id: r.id.clone(),
-                key: r.key.clone(),
-                from: WorkUnitStatus::Pending,
-                to: WorkUnitStatus::Ready,
-                reason: "dependency_ready".to_string(),
-                run_id: None,
-            });
-        }
-    }
-    (ids, events)
-}
-
 /// [`apply_plan_adoptions`] の結果。
 #[derive(Debug, Default)]
 pub struct PlanAdoptions {
@@ -378,9 +356,16 @@ pub fn apply_plan_adoptions(
             }
         }
     }
+    // ADR-0079 付記（2026-12-09）8.: 依存の解放は決定を読まない（`hold::hold_promotions` を通さない）。待ちの止めは、同じ採用で
+    // 取り下げる決定を除いて判定する `tree_plan::plan_hold_writes` が、この昇格の後に同じ書き込みで積む。
     if !out.adoptions.is_empty() {
-        let (_, events) = release_dependents(rows, now);
-        out.events.extend(events);
+        let stamp = crate::decision::rfc3339(now);
+        for (row, event) in crate::decision::hold::dependency_promotions(rows, &stamp) {
+            if let Some(r) = rows.iter_mut().find(|r| r.id == row.id) {
+                *r = row;
+            }
+            out.events.push(event);
+        }
     }
     Ok(out)
 }
@@ -546,10 +531,14 @@ pub fn prepare_adopt(
     let (row, mut events, adoption) =
         link(&owner, &plan.id, &current, &unit.stage, &target, by, now);
     rows[idx] = row.clone();
-    let (released, more) = release_dependents(&mut rows, now);
-    events.extend(more);
+    // ADR-0079 付記（2026-12-09）8.: 依存の解放を待ちの規則に通し、昇格と止めを採用と同じ書き込みにする。
+    let promoted =
+        crate::decision::hold::dependency_promotions(&rows, &crate::decision::rfc3339(now));
     let mut updated = vec![row];
-    updated.extend(rows.iter().filter(|r| released.contains(&r.id)).cloned());
+    for (r, event) in crate::decision::hold::hold_promotions(store, owner_id, promoted)? {
+        updated.push(r);
+        events.push(event);
+    }
     let outcome = AdoptionOutcome {
         plan_id: plan.id.clone(),
         unit_key: unit.key.clone(),

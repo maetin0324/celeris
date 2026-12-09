@@ -2,7 +2,8 @@
 //! または `replan` と答えて次の計画の採用がまだの行）の `needed_before` がその unit か `stage:<段階>` を名指しする間、または
 //! `needs_decisions` に回答済みでない key がある間、決定の出どころを問わず待つ（[`held_by_decisions`]）。回答・取り下げの
 //! 解放（`decision::release_rows`）、クラスタ job の終了（`decision::holds_unit`）、計画の採用（`tree_plan`）、
-//! `pending` → `ready` の昇格（[`promotions`]・[`held_rows`]）、dispatch の前の `ready` の止め直し（[`ready_holds`]・[`rehold_ready`]）、
+//! `pending` → `ready` の昇格（[`promotions`]・[`hold_promotions`]・[`held_rows`]。後からの採用 `tree_adopt::prepare_adopt` と
+//! `unit_task_deps::settle_external` を含む）、dispatch の前の `ready` の止め直し（[`ready_holds`]・[`rehold_ready`]）、
 //! 子 task の作成と子の done の写し（[`is_held`]）、質問等への回答の再開（[`after_answer`]）が同じ関数を使う。WorkUnit が答えを待っている決定（[`waiting_decisions`]。前置きの答え待ちの節と出し直しの受け取り。
 //! ADR 2026-12-09-worker-decision-reask）も同じ照合（[`names_unit`]）を使う。store を読むだけで、LLM なし。
 
@@ -204,9 +205,12 @@ pub fn held_rows(
     Ok(rows)
 }
 
-/// [`held_rows`] を昇格（行と遷移の event）の列に当てる。止めた行の event は `pending` → `blocked`
-/// （理由 [`HOLD_REASON`]）に替え、待ちの無い昇格はそのまま返す。
-fn hold_promotions(
+/// ADR-0079 付記（2026-12-08）3.・付記（2026-12-09）8.: [`held_rows`] を `pending` → `ready` の昇格（行と遷移の event）の列に
+/// 当てる。止めた行の event は `pending` → `blocked`（理由 [`HOLD_REASON`]）に替え、待ちの無い昇格はそのまま返す。昇格を書く
+/// 経路（[`promotions`]、後からの採用の `tree_adopt::prepare_adopt`、`unit_task_deps::settle_external`）は、昇格の行をここに
+/// 通してから昇格と止めを同じ書き込みにする。初回の人の採用（`tree_adopt::apply_plan_adoptions`）は通さない（同じ採用で
+/// 取り下げる決定を見る `tree_plan::plan_hold_writes` が止める。付記 8.）。
+pub fn hold_promotions(
     store: &SqliteStore,
     node_id: TaskId,
     promotions: Vec<(WorkUnitRow, Event)>,
@@ -241,7 +245,16 @@ pub fn promotions(
     units: &[WorkUnitRow],
     now: &str,
 ) -> Result<Vec<(WorkUnitRow, Event)>, StoreError> {
-    let promoted = task_core::newly_ready(units)
+    let mut writes = hold_promotions(store, node_id, dependency_promotions(units, now))?;
+    writes.extend(ready_holds(store, node_id, units, now)?);
+    Ok(writes)
+}
+
+/// `units` の中で [`task_core::newly_ready`] に当たる `pending` の unit を `ready` にした行と
+/// `WorkUnitTransitioned{dependency_ready}` の列。決定を読まない（待ちの規則は呼び出し側が [`hold_promotions`] か
+/// `tree_plan::plan_hold_writes` で当てる）。[`promotions`] と `tree_adopt`（初回の人の採用と後からの採用）が使う。
+pub fn dependency_promotions(units: &[WorkUnitRow], now: &str) -> Vec<(WorkUnitRow, Event)> {
+    task_core::newly_ready(units)
         .iter()
         .filter_map(|id| units.iter().find(|u| &u.id == id))
         .map(|u| {
@@ -258,18 +271,14 @@ pub fn promotions(
             };
             (row, event)
         })
-        .collect();
-    let mut writes = hold_promotions(store, node_id, promoted)?;
-    writes.extend(ready_holds(store, node_id, units, now)?);
-    Ok(writes)
+        .collect()
 }
 
 /// ADR-0079 付記（2026-12-08）8.: `units` の中で `ready` の leaf（kind が integrate・task でない）のうち、決定の待ちが
 /// ある（[`held_unit_ids`]）unit を `blocked(decision)` に戻す行と遷移（`ready` → `blocked`、理由 [`HOLD_REASON`]）。
 /// dispatch の前（dispatch gate の [`promotions`] と並列 WU の 2 本目以降の [`rehold_ready`]）が当てる。昇格の各経路は待ちの
 /// ある unit を `ready` にしないが、
-/// 版の event の後に止めを積めない書き込み（人・CoS の replan）と、規則を当てていない昇格（`tree_adopt`・
-/// `unit_task_deps::settle_external`）が `ready` にした unit を、起こす前に止め直す。
+/// 版の event の後に止めを積めない書き込み（人・CoS の replan）が `ready` にした unit を、起こす前に止め直す。
 pub fn ready_holds(
     store: &SqliteStore,
     node_id: TaskId,

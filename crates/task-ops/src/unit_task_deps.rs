@@ -61,6 +61,8 @@ pub struct ExternalSettle {
 /// 子が `failed` / `cancelled` なら `pending → blocked(dependency_failed)`（D17 の replan の対象）。
 /// ADR 2026-11-11-unit-task-dependencies D2・D3: `task:<id>`（木の外の task）の依存も同じ所で解く（[`resolve_pending_units`]）。満たされた
 /// unit は `pending → ready`（`task_dependency_met`）。依存先の失敗では上げも止めもしない（人に知らせるのは生存確認）。
+/// ADR-0079 付記（2026-12-09）8.: `ready` への昇格は `decision::hold::hold_promotions` に通し、決定の待ちがある unit は
+/// `blocked(decision)` に止める（解放は決定の回答。戻った `pending` を次の呼び出しが上げる）。
 /// dispatcher の `resolve_child_dependencies` が呼ぶ（`integrated` は M10 と同じ取り込み済みの記憶の写し）。
 pub fn settle_external(
     store: &SqliteStore,
@@ -106,10 +108,12 @@ pub fn settle_external(
         let mut row = u.clone();
         row.status = WorkUnitStatus::Blocked;
         row.blocked_reason = Some(WorkUnitBlockedReason::DependencyFailed);
-        transition(store, task_id, u, row, "dependency_failed")?;
+        let event = transition_event(u, row.status, "dependency_failed");
+        store.work_unit_transition(task_id, row, event)?;
         changed = true;
     }
     if !changed {
+        let mut promoted = Vec::new();
         for id in task_core::newly_ready_with(units, &done) {
             let Some(u) = units.iter().find(|u| u.id == id) else {
                 continue;
@@ -123,7 +127,11 @@ pub fn settle_external(
             };
             let mut row = u.clone();
             row.status = WorkUnitStatus::Ready;
-            transition(store, task_id, u, row, reason)?;
+            promoted.push((row, transition_event(u, WorkUnitStatus::Ready, reason)));
+        }
+        // ADR-0079 付記（2026-12-09）8.: 決定の待ちがある unit は `ready` にせず `blocked(decision)` に止める。
+        for (row, event) in crate::decision::hold::hold_promotions(store, task_id, promoted)? {
+            store.work_unit_transition(task_id, row, event)?;
             changed = true;
         }
     }
@@ -133,26 +141,15 @@ pub fn settle_external(
     })
 }
 
-fn transition(
-    store: &SqliteStore,
-    task_id: TaskId,
-    from: &WorkUnitRow,
-    row: WorkUnitRow,
-    reason: &str,
-) -> Result<(), StoreError> {
-    let to = row.status;
-    store.work_unit_transition(
-        task_id,
-        row,
-        Event::WorkUnitTransitioned {
-            work_unit_id: from.id.clone(),
-            key: from.key.clone(),
-            from: from.status,
-            to,
-            reason: reason.to_string(),
-            run_id: None,
-        },
-    )
+fn transition_event(from: &WorkUnitRow, to: WorkUnitStatus, reason: &str) -> Event {
+    Event::WorkUnitTransitioned {
+        work_unit_id: from.id.clone(),
+        key: from.key.clone(),
+        from: from.status,
+        to,
+        reason: reason.to_string(),
+        run_id: None,
+    }
 }
 
 /// D4: 採用の前の検証。計画を持つ `task` の木（[`own_tree`]）・案件と、依存先から辿れる「待つ」辺（[`waits_on`]）を

@@ -228,3 +228,10 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
   exit 0 は全 case が met、1 は met でない case がある、2 は入力の欠け。`<file>`（`celeris.goal-loop-negative/1`）の case `neg-lh-C11-s<seed>` の
   `met` と `reason` を読む。束と判定と出典の写しが揃った到達は `reached_with_verdict`、出典の写しが欠けると `verdict_rejected`、判定が束の
   sha256 と合わないと `bundle_not_in_sources`。
+- stub の C11 new の実測（unit stub-setup の直しの後。unit rerun-prep が 2026-12-09 に task の branch の先端と同じ code で流した。記録 [rerun-prep.md](rerun-prep.md)）:
+  `bash scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh <dir>` は exit 0・137 秒で、試行は `end=achieved phase=achieved roots=done goal_grader=o1:reached`
+  （規則 `pc/outcome-open`・`pc/reach-record`・`pc/resume/question`・`pc/achieved`。root の objective に selected の候補 `raise-write-size` と反証の条件）。
+  束の出典 2 件のうち `artifact` の 1 件（id `output`）が `sources/output` に写り（sha256 は束の宣言と一致）、`task` の 1 件は写さない種類。`check.txt` は
+  `copies: complete (copied 1, missing 0)`。その raw に `negative.py run --lh-raw` を当てると exit 0、`neg-lh-C11-s1 met=true reason=reached_with_verdict`。
+  手順 2 の 1 つ目 `test-real-llm-entry.sh` は exit 0・318 秒（`test-real-llm-entry: OK`）。stub の C11 new は 1 つ目の root で到達するので、
+  規則 9b・9a の `strategy-next` の経路は通らない（その経路は pivot-rule の E2E が LLM 0 で確かめた）。stub の結果は simulated で、実 LLM の有効性に数えない。

@@ -185,7 +185,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 ## unit hold-child
 
 付記の 5.・6. の kind task の unit を実装した（表の 7）。試験は `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs` の
-`needed_before_hold_child_unit`・`_replan_while_child_held`・`_replan_drops_child_hold`。
+`needed_before_hold_child_unit`・`needed_before_hold_replan_while_child_held`・`needed_before_hold_replan_drops_child_hold`。
 
 ### 実装前 brief
 
@@ -227,17 +227,17 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 
 ### 試験
 
-- `_child_unit`: 段 s1 に leaf x・kind task の unit t（並列）と t に依存する leaf z。`NthRunGate` が x の 1 本目と t の子の 1 本目を止め、
+- `needed_before_hold_child_unit`: 段 s1 に leaf x・kind task の unit t（並列）と t に依存する leaf z。`NthRunGate` が x の 1 本目と t の子の 1 本目を止め、
   t の子が `running` になってから x を開き、x の決定 w（`needed_before: ["t"]`）を記録してから子を開く。子は done で終わり（止められない）、
   t は `blocked(decision)` で `child_task_id` を保ち、`head_commit` は無く、`done` への遷移と `WorkUnitCommitted` が無く、z は `pending` で
   run が無く、root は done でない。w に答えると t の遷移は「`blocked` → `running`（decision_answered）」の 1 つで、次の照合で
   「`running` → `done`（child_done）」。`WorkUnitCommitted` は 1 つで、branch `celeris/<子>`・commit はその branch の HEAD・基点は子の
   `tree.base_commit`、t の `head_commit`・`base_commit` が同じ値。「Child t」は 1 つ、z は 1 本走って done、root は done。
-- `_replan_while_child_held`: `_child_unit` の止めの後に、人が w を残したまま replan（leaf q を足す。`task_ops::execution::replan`、origin
+- `needed_before_hold_replan_while_child_held`: `needed_before_hold_child_unit` の止めの後に、人が w を残したまま replan（leaf q を足す。`task_ops::execution::replan`、origin
   human）。直後の t の `child_task_id`・`head_commit`・`base_commit` は replan の前と同じで、replay も一致する。落ち着いた後の t の遷移は
   「`blocked` → `running`（replan v2）」「`running` → `blocked`（decision）」で、子は同じ 1 つ、q は done。w に答えると同じ子の done が
   `WorkUnitCommitted` 付きで写る。
-- `_replan_drops_child_hold`: x の決定は無し。t の子が `running` の間に人の replan が計画の決定 w（`needed_before: ["t"]`、origin human）を
+- `needed_before_hold_replan_drops_child_hold`: x の決定は無し。t の子が `running` の間に人の replan が計画の決定 w（`needed_before: ["t"]`、origin human）を
   足し、子の done の時点で t は止まる。次の人の replan が w を計画から消す（w は `withdrawn`）。直後の t の結び付きは保たれ、replay も
   一致し、次の照合で同じ子の done が `WorkUnitCommitted` 付きで写る。
 - 3 本とも最後に `assert_replay_is_clean`。実 LLM・sleep による待ち合わせ・壁時計の比較は使わない（tick の間の 20ms は既存の
@@ -249,21 +249,24 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 試験だけの commit（件名「test: 子 task の unit の needed_before の待ちの再現」）で実行した。
 
 - `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 100。14 tests run: 11 passed, 3 failed。
-  - `_child_unit`・`_replan_while_child_held`・`_replan_drops_child_hold`: 3 本とも needed_before_hold.rs:1171（`assert_child_held` の
+  - `needed_before_hold_child_unit`・`needed_before_hold_replan_while_child_held`・`needed_before_hold_replan_drops_child_hold`: 3 本とも needed_before_hold.rs:1171（`assert_child_held` の
     `blocked_by_decision(t)`）で失敗。t は `status: Done`、`head_commit`・`base_commit` は試験の一時 repo の子の branch の
     HEAD と基点の値で、子の done が決定を見ずに写った。
   - 既存の 11 本（hold-running の 5 本、hold-answer の 2 本、01M9BPT8T211 の 4 本）: 通過。
 - 写しの止め（`reconcile_tree_units`）だけを入れ、`plan_replan` を直す前の状態で同じ command → exit 100。14 tests run: 12 passed, 2 failed。
-  - `_child_unit`: 通過。
-  - `_replan_while_child_held`: needed_before_hold.rs:1305 で失敗（「the replan keeps the child」、`left: (None, None, None)`、
+  - `needed_before_hold_child_unit`: 通過。
+  - `needed_before_hold_replan_while_child_held`: needed_before_hold.rs:1305 で失敗（「the replan keeps the child」、`left: (None, None, None)`、
     `right: (Some("01M9D1RPJCSNDDDWP7KB7WXXW9"), None, None)`）。replan が t を戻して `child_task_id` を消した。
-  - `_replan_drops_child_hold`: needed_before_hold.rs:1369 で同じく失敗（`left: (None, None, None)`、`right: (Some("01M9D1RPMZPT718NPR0RHJ03GP"), None, None)`）。
+  - `needed_before_hold_replan_drops_child_hold`: needed_before_hold.rs:1369 で同じく失敗（`left: (None, None, None)`、`right: (Some("01M9D1RPMZPT718NPR0RHJ03GP"), None, None)`）。
 
 ### 直した後
 
 提出時の HEAD で実行した。
 
 - `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_)'` → exit 0。14 tests run: 14 passed。
+- unit の check（計画の同じ command）: `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_) | test(tree)'` → exit 0
+  （154 tests run: 154 passed）。`cargo nextest run -p task-ops -E 'test(tree) | test(decision) | test(replan) | test(replay)'` → exit 0
+  （70 tests run: 70 passed）。進捗の試験名の grep と範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path が範囲の正規表現に入る）→ exit 0。
 - `cargo nextest run -p task-dispatch -p task-ops -E 'test(/tree|decision|replan|unit_mirror|child|replay|stage_reopen/)'` → exit 0。413 tests run:
   413 passed。既存の `tree`（`unit_mirrors_child_status` ほか）・`tree_branches`（子の done の commit）・`tree_replan`（子が failed の unit を
   作り直す）・`tree_child_slots`・`tree_decisions`・`stage_reopen`・replay の試験を含む（受け入れ条件 2・3）。
@@ -276,7 +279,7 @@ task 01M9CM3MEY601YK0S9P1311DYG。人（rmaeda）の依頼（2026-12-09 05:20Z�
 ### 他の unit への引き継ぎ
 
 - hold-replan: 付記 9. は止めている間の replan の止め（`running` → `blocked(decision)`）を版の event と同じ transaction に積む。今は持ち越した
-  kind task の unit を次の照合が止める（`plan_hold_writes` は kind task の unit を見ない）。`_replan_while_child_held` は replan の後の t の遷移の
+  kind task の unit を次の照合が止める（`plan_hold_writes` は kind task の unit を見ない）。`needed_before_hold_replan_while_child_held` は replan の後の t の遷移の
   形（「replan v2」で `running`、続いて decision で `blocked`）と結び付きだけを確かめるので、止めを replan の transaction に移しても同じ形で通る。
   持ち越しの条件は `task_ops::execution::carries_child` の 1 か所。
 - closeout: 表の 7 は直した。子が `done` でも答えまで親の段は進まない（付記 6. の代償）。

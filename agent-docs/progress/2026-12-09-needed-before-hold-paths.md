@@ -621,15 +621,27 @@ plan_hold_writes に任せる」と「hold-promote: settle_external を task_ops
 
 ### 検査（提出時の HEAD で実行）
 
+1 回目の run の後、計画の check `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` が exit 1 だった。`size.responsibility-growth` の
+`crates/task-core/src/store` の module の本体の行が base の 16902 から 16912 に増えた（`execution_plan_adopt_delegating` の中の
+`execution_plan_adopt_tree_tx` の呼び出しと `after_events` の引数）。件名「hold-planner: 子 task の委譲を tx の関数にし、採用と同じ write_tx で束ねる
+（store の行を base より増やさない）」の commit で、実装前 brief の (iv) に直した。次はその後の HEAD で実行した。
+
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0。`repo-health: verdict=pass`（new 0、worsened 0）。store の module の本体の行は
+  16902 → 16893、`SqliteStore` の method の数は 514 → 514。
+- `cargo nextest run -p task-dispatch -E 'test(needed_before_hold_) | test(tree_gate) | test(human_gates) | test(tree_replan) | test(tree_decisions) | test(plan_adoption)'`
+  → exit 0。86 tests run: 86 passed（`needed_before_hold_planner_adopt_gate` を含む）。
+- `cargo nextest run -p task-ops -E 'test(replan) | test(tree_plan) | test(execution)' && cargo nextest run -p task-api -E 'test(execution)' && cargo nextest run -p celerisctl`
+  → exit 0。44 passed、16 passed、201 passed。
 - `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
-- `bash scripts/dev/test-affected.sh` → exit 0。`repo-health: verdict=pass`（new 0、worsened 0、`deps.cycle` pass）。nextest 9047 tests run:
-  9047 passed、35 skipped。web の tsc -b と unit 試験（vitest 108 file・777 tests passed）、script bundle の SKIP 0 件。
-- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の 7 path（この進捗、`store/execution/plans.rs`、`needed_before_hold.rs`、`tree_units.rs`、
-  `health_review/plan_adoption.rs`、`task-ops` の `execution.rs`・`tree_plan.rs`）。`design_verdict.rs`・`planner_flow.rs`・`docs/api/v1/`・`web/` は無い。
+- `bash scripts/dev/test-affected.sh` → exit 0。`repo-health: verdict=pass`（new 0、worsened 0）。nextest 9047 tests run: 9047 passed、35 skipped。
+  web の tsc -b と unit 試験（vitest 108 file・777 tests passed）、ts-verify 20 passed、script bundle の SKIP 0 件。
+- 範囲: 計画の範囲 check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path を許す正規表現に当てる）→ exit 0。変えた path は 7 つ（この進捗、`store/execution/plans.rs`、
+  `needed_before_hold.rs`、`tree_units.rs`、`health_review/plan_adoption.rs`、`task-ops` の `execution.rs`・`tree_plan.rs`）。`design_verdict.rs`・
+  `planner_flow.rs`・`docs/api/v1/`・`web/` は無い。
 - 高 risk の path class: `crates/task-core/src/store/execution/plans.rs` の `delegate_plan_children_tx`（class `store`。`execution_plan_adopt_delegating`
-  を置き換えた）。書き込みは 1 transaction のままで、
-  events は追記だけ（`task-state-in-sqlite`・`no-data-loss`・`events-append-only` は変わらない）。付記 9. の「planner の採用の store 関数は版の
-  event の後に積む event を受け取る」の実装。
+  を置き換えた）。書き込みは 1 transaction（`write_tx` が書き込み接続を 1 回取る。試験の `lock_counts` が 1）のままで、events は追記だけ
+  （`task-state-in-sqlite`・`no-data-loss`・`events-append-only` は変わらない）。付記 9. の「planner の採用の store 関数は版の event の後に積む event を
+  受け取る」は `execution_plan_adopt_tree_tx` の `after_events` で満たす。
 
 ### 引き継ぎ
 

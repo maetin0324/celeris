@@ -357,6 +357,7 @@ fn replan_rejects_when_there_is_no_active_plan() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap_err();
     assert!(matches!(err, OpsError::Validation(_)), "{err:?}");
@@ -384,6 +385,7 @@ fn replan_keeps_done_work_units_and_applies_the_human_request_example() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     assert_eq!(new_plan.version, 2);
@@ -452,6 +454,7 @@ fn replan_supersedes_work_units_that_are_dropped_from_the_new_plan() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     assert_eq!(diff.removed, vec!["c".to_string()]);
@@ -508,6 +511,7 @@ fn human_replan_overrides_the_spec_of_a_done_work_unit() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap_err();
     assert!(
@@ -524,6 +528,7 @@ fn human_replan_overrides_the_spec_of_a_done_work_unit() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     assert_eq!(new_plan.version, 2);
@@ -616,6 +621,7 @@ fn replan_rewrites_the_phase_of_a_unit_moved_to_another_phase() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     assert_eq!(phase_of("b").as_deref(), Some("design"));
@@ -705,6 +711,7 @@ fn replan_moving_a_unit_to_a_later_stage_does_not_strand_the_earlier_stage() {
         None,
         limits,
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     assert_eq!(diff.moved, vec!["x(relay→verify)".to_string()]);
@@ -858,6 +865,7 @@ fn replan_adding_earlier_stages_keeps_stage_order_over_done_rows() {
         None,
         limits,
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     let rows = |store: &SqliteStore| -> Vec<WorkUnitRow> {
@@ -921,6 +929,7 @@ fn replan_rejects_a_changed_done_work_unit() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap_err();
     assert!(matches!(err, OpsError::Validation(_)), "{err:?}");
@@ -977,6 +986,7 @@ fn replan_carries_daemon_added_units_without_the_planner_restating_them() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .expect("daemon-added done units must not block the replan");
 
@@ -1010,6 +1020,7 @@ fn replan_rejects_reusing_a_superseded_key() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
 
@@ -1024,6 +1035,7 @@ fn replan_rejects_reusing_a_superseded_key() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap_err();
     assert!(matches!(err, OpsError::Validation(_)), "{err:?}");
@@ -1071,6 +1083,7 @@ fn planner_replan_rewrites_the_checks_of_a_done_unit() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .expect("a planner may rewrite the checks of a done unit");
     assert_eq!(diff.overridden_done, vec!["a".to_string()]);
@@ -1128,6 +1141,7 @@ fn replan_rejects_a_removed_stage_key_as_a_validation_error() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -1152,6 +1166,7 @@ fn replan_rejects_a_removed_stage_key_as_a_validation_error() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap_err();
     match &err {
@@ -1187,6 +1202,7 @@ fn replan_records_repair_scheduled_for_a_planner_authored_repair_unit() {
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     assert_eq!(diff.added, vec!["repair-1".to_string()]);
@@ -1281,6 +1297,7 @@ fn replan_adding_units_to_integrated_stages_reopens_their_integrations() {
         None,
         limits,
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     assert_eq!(diff.added, vec!["land2", "gaps", "closeout"]);
@@ -1374,6 +1391,7 @@ fn replan_adding_units_to_integrated_stages_reopens_their_integrations() {
         None,
         limits,
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     assert!(diff.reopened_stages.is_empty());
@@ -1508,6 +1526,7 @@ fn replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted() {
         None,
         limits,
         OffsetDateTime::now_utc(),
+        None,
     )
     .expect("the delivery repair unit must not block the planner's replan");
     assert_eq!(diff.added, vec!["fix-flake"]);
@@ -1555,6 +1574,7 @@ fn replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted() {
         None,
         limits,
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap_err();
     assert!(
@@ -1584,6 +1604,7 @@ fn replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted() {
         None,
         limits,
         OffsetDateTime::now_utc(),
+        None,
     )
     .expect("a human replan omitting the delivery repair unit is adopted");
     let rows = store.work_units_for(task.id).unwrap();
@@ -1658,6 +1679,7 @@ fn replan_with_daemon_repair(
         None,
         ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .expect("the replan adding a-fix is adopted");
     (store, task.id, diff)

@@ -1741,6 +1741,7 @@ fn task_detail_execution_reports_replan_version_history() {
         None,
         task_core::ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .expect("replan");
 

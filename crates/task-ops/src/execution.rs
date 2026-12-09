@@ -493,6 +493,9 @@ pub struct ReplanDiff {
 ///   `done` なら `ready`）を更新する。
 /// - 未完了で新しい版に無い key は `superseded`（`WorkUnitTransitioned{reason: "replan v<n>"}`）。
 /// - 新しい key は新規の行として追加する。
+/// - ADR-0079 付記（2026-12-09）9.: /3 の木では、決め直した行の止め（`tree_plan` の `leaf_too_large`・`limit`、計画の決定、
+///   決定の待ち）を `tree_plan::replan_holds` が組み、版の event の後に同じ transaction で積む（`tree_plan` は planner の
+///   unit の gate の結果。人・CoS・celerisctl は `None`）。待ちのある unit を `ready` と記録しない。
 ///
 /// - タスクが無ければ `OpsError::NotFound`。
 /// - `active` な計画が無ければ `OpsError::Validation`（replan は既存の計画の上でだけ行う）。
@@ -510,6 +513,7 @@ pub fn replan(
     planner_run_id: Option<String>,
     limits: ExecutionLimits,
     now: OffsetDateTime,
+    tree_plan: Option<crate::tree_plan::TreePlanOutcome>,
 ) -> Result<(ExecutionPlanRow, ReplanDiff), OpsError> {
     let (write, diff) = plan_replan(
         store,
@@ -520,6 +524,7 @@ pub fn replan(
         planner_run_id,
         limits,
         now,
+        tree_plan,
     )?;
     let new_plan = write.new_plan.clone();
     store.execution_plan_replan(
@@ -530,6 +535,7 @@ pub fn replan(
         write.new_work_units,
         write.extra_events,
         write.plan_event,
+        write.after_events,
     )?;
     Ok((new_plan, diff))
 }
@@ -590,6 +596,7 @@ pub fn plan_replan(
     planner_run_id: Option<String>,
     limits: ExecutionLimits,
     now: OffsetDateTime,
+    tree_plan: Option<crate::tree_plan::TreePlanOutcome>,
 ) -> Result<(ReplanWrite, ReplanDiff), OpsError> {
     let Some(task) = store.get(task_id)? else {
         return Err(OpsError::NotFound(task_id));
@@ -1052,21 +1059,6 @@ pub fn plan_replan(
         }
     }
 
-    // ADR-0079 付記（2026-12-08）3.・8.: 木の計画の replan は、どの経路（planner・人の PUT・CoS の PUT・celerisctl）でも
-    // 計画の決定を出し、計画から消えた planner / human の決定を取り下げる（版の置き換えと同じ transaction）。unit の止めは
-    // 昇格と dispatch の前の止め直し（`decision::hold`）が当てる。
-    if v3 && limits.tree.enabled {
-        let decision_run = (origin, planner_run_id.as_deref());
-        extra_events.extend(crate::tree_plan::replan_decision_events(
-            store,
-            &task,
-            &validated.spec,
-            new_version,
-            decision_run,
-            now,
-        )?);
-    }
-
     // ADR 2026-10-23-stage-order-and-plan-stall D3: 書く未完の行の依存は、採用後の有効な行（前の版で done の繰り越し行を
     // 含む）に解決できなければならない。解決できない依存は待っても満たされないので採用しない。
     {
@@ -1099,6 +1091,21 @@ pub fn plan_replan(
         created_at: created_at.clone(),
         superseded_at: None,
     };
+    // ADR-0079 付記（2026-12-09）9.: 止めは決め直した行で組み、版の event の後に同じ transaction で積む（すべての origin）。
+    let after_events = crate::tree_plan::replan_holds(
+        store,
+        &task,
+        &new_plan,
+        limits.tree.enabled,
+        &all_units,
+        (
+            &mut updated_work_units,
+            &mut new_work_units,
+            &mut extra_events,
+        ),
+        tree_plan,
+        now,
+    )?;
     // ADR-0074 D2.1（Phase F3 途中確認）: replan のたびに `Task.routing.pause_after` を新しい版の
     // 工程の key の集合へ解決し直す（済んだ工程の分もそのまま新しい集合に含めてよい。D2.2 の
     // `PhaseGate` はまだ来ていない工程の統合の後にしか発火しないため、既に統合済みの工程を挙げても
@@ -1122,6 +1129,7 @@ pub fn plan_replan(
             new_work_units,
             extra_events,
             plan_event,
+            after_events,
         },
         diff,
     ))
@@ -1172,6 +1180,8 @@ pub struct ReplanWrite {
     pub new_work_units: Vec<WorkUnitRow>,
     pub extra_events: Vec<Event>,
     pub plan_event: Event,
+    /// 版の event の後に積む event（ADR-0079 付記 2026-12-09 9. の止めの遷移と決定の要求・取り下げ。`tree_plan::replan_holds`）。
+    pub after_events: Vec<Event>,
 }
 
 /// タスクの `active` な計画と WorkUnit（`GET`/`celerisctl execution plan show` が使う）。

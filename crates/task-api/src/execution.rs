@@ -294,6 +294,7 @@ async fn put_execution_plan(
                     None,
                     limits,
                     now,
+                    None,
                 )
                 .map_err(|e| ops_problem(store, e, Some("execution_plan_replan")))?;
                 (StatusCode::OK, plan, Vec::new(), 0, Some(diff))
@@ -339,7 +340,8 @@ async fn put_execution_plan(
 }
 
 /// CoS の `PUT /tasks/{id}/execution-plan`（ADR 2026-10-09 D3/D5、`execution.put_plan`）。人の `PUT` と同じ
-/// 検証（`task_ops::execution::plan_replan`）で組み立てた版の置き換えを、監査と同じ transaction で書く。
+/// 検証（`task_ops::execution::plan_replan`）で組み立てた版の置き換えと、版の後に積む止め（ADR-0079 付記 2026-12-09 9.。
+/// `ReplanWrite.after_events`）を、監査と同じ transaction で書く。
 /// active な計画が無い task への初回の採用（`adopt_human_plan`）は `execution.adopt_plan` と同じく未登録で、
 /// 理由付きの 422 で記録する。
 pub(crate) fn put_plan_audited(
@@ -381,6 +383,7 @@ pub(crate) fn put_plan_audited(
         None,
         limits,
         now,
+        None,
     )
     .map_err(|e| {
         audit.reject(
@@ -406,6 +409,7 @@ pub(crate) fn put_plan_audited(
             write.new_work_units,
             write.extra_events,
             write.plan_event,
+            write.after_events,
         )?;
         Ok(result)
     })

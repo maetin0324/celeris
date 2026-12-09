@@ -21,6 +21,7 @@ fn human_replan(store: &Arc<SqliteStore>, root_id: TaskId, plan: String) {
         None,
         super::super::tree::tree_limits(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap_or_else(|e| panic!("human replan: {e}"));
 }
@@ -1031,13 +1032,21 @@ async fn self_decision_then_human_replan() -> (
 async fn needed_before_hold_after_human_replan() {
     let (_dir, adapter, store, root_id, _d, replanned_at) = self_decision_then_human_replan().await;
     assert_still_held(&adapter, &store, root_id, "y", 1, replanned_at);
-    // 人の replan は版の event の前に y を `ready` に戻し（止めは版の event の後にしか積めない）、dispatch の前の止め直し
-    // （`decision::hold::ready_holds`）が `blocked(decision)` に戻す。
-    let reasons = unit_reasons(&store.events_for(root_id).unwrap(), "y");
+    // 人の replan は y を「replan v2」で `pending` にし、止め（`decision`）を版の event の後に同じ transaction で積む（付記
+    // 2026-12-09 9.。以前は `ready` に戻し、dispatch の前の止め直し `decision::hold::ready_holds` が replan の後に止めた）。
+    // replan の書き込みの後に y の遷移は無い。
+    let moves = unit_moves(&store, root_id, "y");
     assert_eq!(
-        reasons.iter().rev().take(2).cloned().collect::<Vec<_>>(),
-        vec!["decision".to_string(), "replan v2".to_string()],
-        "{reasons:?}"
+        moves.iter().rev().take(2).cloned().collect::<Vec<_>>(),
+        vec![
+            "Blocked:decision".to_string(),
+            "Pending:replan v2".to_string()
+        ],
+        "{moves:?}"
+    );
+    assert_eq!(
+        moves_after(&store, root_id, "y", replanned_at),
+        Vec::<(u64, String)>::new()
     );
     let units = store.work_units_for(root_id).unwrap();
     assert_eq!(unit(&units, "z").status, task_core::WorkUnitStatus::Done);

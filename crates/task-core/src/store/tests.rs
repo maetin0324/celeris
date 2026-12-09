@@ -6218,6 +6218,7 @@ fn execution_plan_replan_supersedes_the_old_version_and_activates_the_new_one() 
             vec![new_c],
             vec![],
             plan_event,
+            Vec::new(),
         )
         .unwrap();
 
@@ -6266,6 +6267,7 @@ fn execution_plan_replan_supersedes_the_old_version_and_activates_the_new_one() 
                 reason: None,
                 plan: Box::new(sample_plan_spec()),
             },
+            Vec::new(),
         )
         .unwrap_err();
     assert!(matches!(err, StoreError::InUse { .. }));

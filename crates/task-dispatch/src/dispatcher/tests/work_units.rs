@@ -2081,6 +2081,7 @@ async fn a_replan_reusing_a_removed_stage_key_is_rejected_as_an_invalid_plan() {
         None,
         task_core::ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
     // planner は extra の段階を新しい unit（e2）で戻す計画を 2 回書く。

@@ -810,6 +810,7 @@ impl LateChange {
             None,
             ExecutionLimits::default(),
             OffsetDateTime::now_utc(),
+            None,
         )
         .unwrap();
         if let LateChange::StageRepair = self {

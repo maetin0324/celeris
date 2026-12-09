@@ -117,7 +117,8 @@ impl Dispatcher {
     }
 
     /// 採用（ADR-0072 D17 の replan は done の WU を保持して旧版を supersede、初回は子 task と一緒に採用）と、
-    /// ADR-0079 D4 (3) / D3 の木の止め（`apply_tree_plan_holds`。失敗は警告だけ）。`run_id` は計画を出した planner run。
+    /// ADR-0079 D4 (3) / D3 の木の止め。replan の止めは `replan` が版の event と同じ transaction で積み（付記 2026-12-09 9.）、
+    /// 初回の採用の止めは `apply_tree_plan_holds`（失敗は警告だけ）。`run_id` は計画を出した planner run。
     pub(in super::super) fn adopt_prepared(
         &self,
         task: &Task,
@@ -132,8 +133,9 @@ impl Dispatcher {
             children,
             adopt_limits,
         } = prepared;
-        let adopted = if replan {
-            task_ops::execution::replan(
+        // ADR-0079 付記（2026-12-09）9.: replan の止めは `replan` が版の event と同じ transaction で積む（`tree_plan` を渡す）。
+        let (adopted, holds) = if replan {
+            let replanned = task_ops::execution::replan(
                 self.store.as_ref(),
                 task.id,
                 validated.spec,
@@ -142,10 +144,11 @@ impl Dispatcher {
                 Some(run_id.to_string()),
                 adopt_limits,
                 now,
-            )
-            .map(|(plan, _diff)| plan)
+                tree_plan,
+            );
+            (replanned.map(|(plan, _diff)| plan), None)
         } else {
-            task_ops::execution::adopt_plan_with_children(
+            let adopted = task_ops::execution::adopt_plan_with_children(
                 self.store.as_ref(),
                 task.id,
                 validated.spec,
@@ -154,10 +157,11 @@ impl Dispatcher {
                 adopt_limits,
                 now,
                 children,
-            )
+            );
+            (adopted, tree_plan)
         };
         let plan = adopted.map_err(|e| e.to_string())?;
-        if let Some(tree_plan) = tree_plan
+        if let Some(tree_plan) = holds
             && let Err(e) = self.apply_tree_plan_holds(task, &plan, run_id, tree_plan, now)
         {
             tracing::warn!(task_id = %task.id, %run_id, error = %e, "failed to record the unit gate / tree limit holds of the adopted plan (ADR-0079 R2a)");

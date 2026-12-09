@@ -1001,6 +1001,7 @@ fn check_and_apply_execution_rebuilds_the_replanned_execution_plans_history() {
         Some("planner-run-1".to_string()),
         ExecutionLimits::default(),
         now,
+        None,
     )
     .expect("replan to v2");
 
@@ -1162,6 +1163,7 @@ fn replay_rebuilds_units_dropped_or_rewritten_by_a_phased_replan() {
         None,
         ExecutionLimits::default(),
         now,
+        None,
     )
     .expect("replan to v2");
     let stored = store.work_units_for(task.id).expect("units");
@@ -1263,6 +1265,7 @@ fn assert_replay_matches_live_after_blocked_repair_superseded(reason: WorkUnitBl
         None,
         ExecutionLimits::default(),
         now,
+        None,
     )
     .expect("first replan");
     let units = store.work_units_for(task.id).expect("units");
@@ -1329,6 +1332,7 @@ fn assert_replay_matches_live_after_blocked_repair_superseded(reason: WorkUnitBl
         None,
         ExecutionLimits::default(),
         now,
+        None,
     )
     .expect("second replan");
     let stored = store.work_units_for(task.id).expect("stored units");

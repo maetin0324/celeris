@@ -81,8 +81,10 @@ impl SqliteStore {
     /// （`new_plan.version = old.version + 1`）を挿入する。`updated_work_units` は既存行の書き換え
     /// （spec が変わった未完了 WU、または `superseded` にする削除された WU）、`new_work_units` は
     /// 新しい key の追加。`extra_events`（削除された WU の `WorkUnitTransitioned` 等）→
-    /// `plan_event`（`Event::ExecutionPlanned{supersedes: Some(old_plan_id), ..}`）の順で同じ
-    /// トランザクションに追記する。旧版が `active` でなければ `StoreError::InUse`
+    /// `plan_event`（`Event::ExecutionPlanned{supersedes: Some(old_plan_id), ..}`）→ `after_events`（ADR-0079
+    /// 付記 2026-12-09 9.: 版の後に積む止めの遷移・gate の決定の要求など。`work_units` の行は呼び出し側がこれらを
+    /// 当てた後の値で渡す。`execution_plan_adopt_tree` の `after_events` と同じ形）の順で同じトランザクションに
+    /// 追記する。旧版が `active` でなければ `StoreError::InUse`
     /// （並行 replan の検出）。
     #[allow(clippy::too_many_arguments)]
     pub fn execution_plan_replan(
@@ -94,6 +96,7 @@ impl SqliteStore {
         new_work_units: Vec<WorkUnitRow>,
         extra_events: Vec<Event>,
         plan_event: Event,
+        after_events: Vec<Event>,
     ) -> Result<(), StoreError> {
         self.write_tx(|tx| {
             Self::execution_plan_replan_tx(
@@ -105,6 +108,7 @@ impl SqliteStore {
                 new_work_units,
                 extra_events,
                 plan_event,
+                after_events,
             )
         })
     }
@@ -120,6 +124,7 @@ impl SqliteStore {
         new_work_units: Vec<WorkUnitRow>,
         extra_events: Vec<Event>,
         plan_event: Event,
+        after_events: Vec<Event>,
     ) -> Result<(), StoreError> {
         let superseded_at = format_rfc3339(OffsetDateTime::now_utc())?;
         let n = tx.execute(
@@ -159,6 +164,9 @@ impl SqliteStore {
             Self::append_event_tx(tx, task_id, ev)?;
         }
         Self::append_event_tx(tx, task_id, &plan_event)?;
+        for ev in &after_events {
+            Self::append_event_tx(tx, task_id, ev)?;
+        }
         Ok(())
     }
 }

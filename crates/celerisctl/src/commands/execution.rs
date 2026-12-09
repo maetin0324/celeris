@@ -276,6 +276,7 @@ fn run_replan(store: &SqliteStore, args: ExecutionPlanReplanArgs) -> Result<Exit
         None,
         limits,
         OffsetDateTime::now_utc(),
+        None,
     )?;
     outln!(
         "{} version={} origin={} status={} added={:?} changed={:?} removed={:?} overridden_done={:?}",

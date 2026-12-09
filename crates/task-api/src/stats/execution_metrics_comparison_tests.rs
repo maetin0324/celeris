@@ -189,6 +189,7 @@ fn fixture() -> SqliteStore {
         None,
         task_core::ExecutionLimits::default(),
         OffsetDateTime::now_utc(),
+        None,
     )
     .unwrap();
 

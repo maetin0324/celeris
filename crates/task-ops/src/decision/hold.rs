@@ -276,9 +276,10 @@ pub fn dependency_promotions(units: &[WorkUnitRow], now: &str) -> Vec<(WorkUnitR
 
 /// ADR-0079 付記（2026-12-08）8.: `units` の中で `ready` の leaf（kind が integrate・task でない）のうち、決定の待ちが
 /// ある（[`held_unit_ids`]）unit を `blocked(decision)` に戻す行と遷移（`ready` → `blocked`、理由 [`HOLD_REASON`]）。
-/// dispatch の前（dispatch gate の [`promotions`] と並列 WU の 2 本目以降の [`rehold_ready`]）が当てる。昇格の各経路は待ちの
-/// ある unit を `ready` にしないが、
-/// 版の event の後に止めを積めない書き込み（人・CoS の replan）が `ready` にした unit を、起こす前に止め直す。
+/// dispatch の前（dispatch gate の [`promotions`] と並列 WU の 2 本目以降の [`rehold_ready`]）が当てる。昇格・採用・replan の
+/// 各経路は待ちのある unit を `ready` にしない（replan は版の event の後に同じ transaction で止める。付記 2026-12-09 9.）が、
+/// 同じ transaction で規則を当てられない書き込み（`SqliteStore::recover_work_unit`・credential の再開・repair の行。付記
+/// 2026-12-09 10.）が `ready` にした unit を、起こす前に止め直す。
 pub fn ready_holds(
     store: &SqliteStore,
     node_id: TaskId,

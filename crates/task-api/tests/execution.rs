@@ -273,6 +273,7 @@ async fn getting_a_replanned_task_returns_the_active_version_with_both_versions_
         None,
         task_core::ExecutionLimits::default(),
         time::OffsetDateTime::now_utc(),
+        None,
     )
     .expect("replan");
     assert_eq!(v2.version, 2);

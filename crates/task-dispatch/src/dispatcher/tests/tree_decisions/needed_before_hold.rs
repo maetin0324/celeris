@@ -1392,6 +1392,23 @@ fn raise_unheld_decision(
     key: &str,
     needed_before: &[&str],
 ) {
+    raise_decision_from(
+        store,
+        node_id,
+        key,
+        needed_before,
+        task_core::DecisionOrigin::Human,
+    );
+}
+
+/// [`raise_unheld_decision`] の出どころを選べる形（worker の決定は replan が計画から消えても取り下げない）。
+fn raise_decision_from(
+    store: &Arc<SqliteStore>,
+    node_id: TaskId,
+    key: &str,
+    needed_before: &[&str],
+    origin: task_core::DecisionOrigin,
+) {
     let node = store.get(node_id).unwrap().unwrap();
     let spec: task_core::decision::DecisionSpec =
         serde_json::from_value(decision_spec(key, needed_before)).unwrap();
@@ -1401,7 +1418,7 @@ fn raise_unheld_decision(
         task_core::DecisionRaisedBy {
             task_id: node_id,
             run_id: None,
-            origin: task_core::DecisionOrigin::Human,
+            origin,
         },
     );
     store
@@ -1638,6 +1655,352 @@ async fn needed_before_hold_plan_adoption_withdrawn() {
     assert_eq!(
         decision(&store, root_id, "w").status,
         task_core::DecisionStatus::Withdrawn
+    );
+    assert_replay_is_clean(&store);
+}
+
+// --- ADR-0079 付記（2026-12-09）9.（unit hold-replan）: replan の止めを版の event と同じ transaction に積む。既存の試験
+// （`_after_human_replan` ほか）は replan の後に dispatcher を回し、dispatch の前の止め直し（`hold::ready_holds`）が `ready` の
+// unit を止めた後の行しか見ないので、replan が待ちのある unit を `ready` と記録したこと（人・CoS・celerisctl の replan）と、
+// planner の replan が止めを採用と別の transaction で積むことを検出できない。ここでは dispatcher を回さず、replan の
+// 書き込みの直後の行と event を見る。
+
+/// 人の計画 v1（段 s1 の leaf x・y）を採用し、x の worker の決定 w（`needed_before: ["y"]`）を記録して、dispatch の前の
+/// 止め直しで y を `blocked(decision)` にする（x の run が w を出して y を止めた形）。
+fn worker_decision_holds_y(dir: &std::path::Path) -> (Arc<SqliteStore>, TaskId) {
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let root = root_task(dir);
+    let root_id = root.id;
+    store.create_task(&root, vec![]).unwrap();
+    let v1 = v3_plan(
+        vec![stage("s1", false)],
+        vec![leaf("x", "s1", &[]), leaf("y", "s1", &[])],
+    );
+    adopt_v1(&store, root_id, v1);
+    raise_decision_from(
+        &store,
+        root_id,
+        "w",
+        &["y"],
+        task_core::DecisionOrigin::Worker,
+    );
+    task_ops::decision::hold::rehold_ready(store.as_ref(), root_id).unwrap();
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(blocked_by_decision(&units, "y"), "{units:?}");
+    (store, root_id)
+}
+
+/// 人の計画を初めて採用する（`PUT /tasks/{id}/execution-plan` と同じ `adopt_human_plan`）。
+fn adopt_v1(store: &Arc<SqliteStore>, root_id: TaskId, plan: String) {
+    task_ops::execution::adopt_human_plan(
+        store.as_ref(),
+        root_id,
+        serde_json::from_str(&plan).unwrap(),
+        super::super::tree::tree_limits(),
+        "human",
+        OffsetDateTime::now_utc(),
+    )
+    .unwrap_or_else(|e| panic!("adopt v1: {e}"));
+}
+
+/// planner の replan（`planner_flow` の採用と同じ `prepare_adoption` → `adopt_prepared`）。計画の上限は最後の試行と同じく
+/// 外して検証し、超えた分は `unit_gate_plan` が dispatcher の上限で止める。
+fn planner_replan(
+    d: &Dispatcher,
+    store: &Arc<SqliteStore>,
+    root_id: TaskId,
+    plan: String,
+) -> task_core::ExecutionPlanRow {
+    let task = store.get(root_id).unwrap().unwrap();
+    let spec: task_core::ExecutionPlanSpec = serde_json::from_str(&plan).unwrap();
+    let active = store.execution_plan_active(root_id).unwrap().unwrap();
+    let done =
+        task_core::replan_done_work_units(&active.spec, &store.work_units_for(root_id).unwrap());
+    let limits = task_ops::tree_plan::relaxed_tree_plan_limits(d.config.execution.limits);
+    let ctx = task_core::PlanContext {
+        origin: task_core::PlanOrigin::Planner,
+        depth: task_core::tree::depth_of(&task),
+    };
+    let validated = task_core::execution_plan::validate_with(&spec, limits, &done, ctx)
+        .unwrap_or_else(|e| panic!("validate: {e:?}"));
+    let now = OffsetDateTime::now_utc();
+    let Ok(prepared) = d.prepare_adoption(&task, validated, true, &done, limits, now) else {
+        panic!("prepare the planner replan");
+    };
+    d.adopt_prepared(&task, "planner-replan", prepared, true, now)
+        .unwrap_or_else(|e| panic!("adopt the planner replan: {e}"))
+}
+
+/// unit `key` の `seq` が `after` より後の遷移（`seq` と `to:reason`）。
+fn moves_after(
+    store: &Arc<SqliteStore>,
+    root_id: TaskId,
+    key: &str,
+    after: u64,
+) -> Vec<(u64, String)> {
+    store
+        .events_for(root_id)
+        .unwrap()
+        .into_iter()
+        .filter(|(seq, _)| *seq > after)
+        .filter_map(|(seq, e)| match e {
+            Event::WorkUnitTransitioned {
+                key: k, to, reason, ..
+            } if k == key => Some((seq, format!("{to:?}:{reason}"))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// replan（`seq` が `before` より後）の直後に unit `key` が `blocked(decision)` で、`ready` の遷移が無く、最後の遷移が
+/// 版の event（`ExecutionPlanned`）の後の止め（理由 `decision`）。
+fn assert_held_by_the_replan(store: &Arc<SqliteStore>, root_id: TaskId, key: &str, before: u64) {
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(
+        blocked_by_decision(&units, key),
+        "{key}: {:?}",
+        unit(&units, key)
+    );
+    let planned = store
+        .events_for(root_id)
+        .unwrap()
+        .into_iter()
+        .filter(|(seq, _)| *seq > before)
+        .find(|(_, e)| matches!(e, Event::ExecutionPlanned { .. }))
+        .map(|(seq, _)| seq)
+        .expect("the replan's ExecutionPlanned");
+    let moves = moves_after(store, root_id, key, before);
+    assert!(
+        !moves.iter().any(|(_, m)| m.starts_with("Ready:")),
+        "{key} was recorded ready: {moves:?}"
+    );
+    let (hold_seq, last) = moves.last().expect("the hold");
+    assert_eq!(last, "Blocked:decision", "{moves:?}");
+    assert!(
+        *hold_seq > planned,
+        "the hold follows the version's event ({planned}): {moves:?}"
+    );
+}
+
+/// (d) 人の replan（`PUT` の本体、origin human）: x の worker の決定 w が y を指したまま、y を持ち越して z を足す。replan の
+/// 書き込みの直後（dispatch の前）に y は `blocked(decision)` で、遷移は「`replan v2` で `pending`」→「`decision` で `blocked`」
+/// （版の event の後）。`ready` は記録しない。z は `ready`、w は open のまま。
+#[tokio::test]
+async fn needed_before_hold_replan_same_tx() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, root_id) = worker_decision_holds_y(dir.path());
+    let before = last_seq(&store, root_id);
+    let v2 = v3_plan(
+        vec![stage("s1", false)],
+        vec![
+            leaf("x", "s1", &[]),
+            leaf("y", "s1", &[]),
+            leaf("z", "s1", &[]),
+        ],
+    );
+    human_replan(&store, root_id, v2);
+    assert_held_by_the_replan(&store, root_id, "y", before);
+    let moves: Vec<String> = moves_after(&store, root_id, "y", before)
+        .into_iter()
+        .map(|(_, m)| m)
+        .collect();
+    assert_eq!(moves, vec!["Pending:replan v2", "Blocked:decision"]);
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "z").status, task_core::WorkUnitStatus::Ready);
+    assert_eq!(
+        decision(&store, root_id, "w").status,
+        task_core::DecisionStatus::Open
+    );
+    assert_replay_is_clean(&store);
+}
+
+/// (d) planner の replan（`adopt_prepared`）: 同じ形で、止めは採用の後の別の書き込み（`apply_tree_plan_holds`）でなく、版の
+/// event の後に同じ transaction で積まれる（`ready` の遷移が無い）。
+#[tokio::test]
+async fn needed_before_hold_planner_replan_same_tx() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, root_id) = worker_decision_holds_y(dir.path());
+    let d = tree_dispatcher(&store, Arc::new(DecisionAdapter::new(vec![])));
+    let before = last_seq(&store, root_id);
+    let v2 = v3_plan(
+        vec![stage("s1", false)],
+        vec![
+            leaf("x", "s1", &[]),
+            leaf("y", "s1", &[]),
+            leaf("z", "s1", &[]),
+        ],
+    );
+    let plan = planner_replan(&d, &store, root_id, v2);
+    assert_eq!(plan.version, 2);
+    assert_held_by_the_replan(&store, root_id, "y", before);
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "z").status, task_core::WorkUnitStatus::Ready);
+    assert_replay_is_clean(&store);
+}
+
+/// 回帰（付記 9. の順）: worker の決定 w が段 s2 を指して open のとき、planner の replan が s2 に `leaf_too_large` の leaf big と
+/// 段あたりの上限を超える unit extra を置く。commit の直後に big・extra は `blocked(decision)` で、gate の決定
+/// （`leaf_too_large:big`・`limit`）に名指しされる（決定の止めを先に積むと gate の止めの対象から外れる）。w に答えても
+/// 止まったままで、gate の決定に答えると戻る。
+#[tokio::test]
+async fn needed_before_hold_replan_gate_combo() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let root = root_task(dir.path());
+    let root_id = root.id;
+    store.create_task(&root, vec![]).unwrap();
+    let stages = || vec![stage("s1", false), stage("s2", false)];
+    adopt_v1(
+        &store,
+        root_id,
+        v3_plan(stages(), vec![leaf("x", "s1", &[]), leaf("a", "s2", &[])]),
+    );
+    raise_decision_from(
+        &store,
+        root_id,
+        "w",
+        &["stage:s2"],
+        task_core::DecisionOrigin::Worker,
+    );
+    let mut d = tree_dispatcher(&store, Arc::new(DecisionAdapter::new(vec![])));
+    d.config.execution.limits.tree.max_depth = 1;
+    d.config.execution.limits.tree.auto_leaf = false;
+    d.config.execution.limits.tree.max_units_per_stage = 2;
+    let mut big = leaf("big", "s2", &[]);
+    big["features"] = serde_json::json!({"expected_length": "high", "cross_cutting": "high"});
+    let v2 = v3_plan(
+        stages(),
+        vec![
+            leaf("x", "s1", &[]),
+            leaf("a", "s2", &[]),
+            big,
+            leaf("extra", "s2", &[]),
+        ],
+    );
+    let before = last_seq(&store, root_id);
+    planner_replan(&d, &store, root_id, v2);
+    let units = store.work_units_for(root_id).unwrap();
+    for key in ["a", "big", "extra"] {
+        assert!(
+            blocked_by_decision(&units, key),
+            "{key}: {:?}",
+            unit(&units, key)
+        );
+        let moves = moves_after(&store, root_id, key, before);
+        assert!(
+            !moves.iter().any(|(_, m)| m.starts_with("Ready:")),
+            "{key}: {moves:?}"
+        );
+    }
+    let too_large = decision(&store, root_id, "leaf_too_large:big");
+    assert_eq!(too_large.request.needed_before, vec!["big".to_string()]);
+    let limit = store
+        .decisions_list(Some(root_id))
+        .unwrap()
+        .into_iter()
+        .find(|r| r.kind == task_core::DecisionKind::Limit)
+        .expect("the limit decision");
+    assert_eq!(limit.request.needed_before, vec!["extra".to_string()]);
+    let w = decision(&store, root_id, "w");
+    answer(&store, &w.id, Some("manual"), None);
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(blocked_by_decision(&units, "big"), "{units:?}");
+    assert!(blocked_by_decision(&units, "extra"), "{units:?}");
+    assert_eq!(unit(&units, "a").status, task_core::WorkUnitStatus::Pending);
+    answer(&store, &too_large.id, Some("run-as-leaf"), None);
+    answer(&store, &limit.id, Some("raise-once"), None);
+    let units = store.work_units_for(root_id).unwrap();
+    for key in ["big", "extra"] {
+        assert_eq!(
+            unit(&units, key).status,
+            task_core::WorkUnitStatus::Pending,
+            "{key}"
+        );
+    }
+    assert_replay_is_clean(&store);
+}
+
+/// 回帰: 計画の決定 p（origin human、`needed_before: ["y"]`）に止められた y は、p を計画から消す人の replan の後に止まらない
+/// （p は同じ replan で取り下げられ、止めは取り下げた後の決定の行で判定する）。
+#[tokio::test]
+async fn needed_before_hold_replan_withdrawn_decision() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let root = root_task(dir.path());
+    let root_id = root.id;
+    store.create_task(&root, vec![]).unwrap();
+    let units = || vec![leaf("x", "s1", &[]), leaf("y", "s1", &[])];
+    adopt_v1(
+        &store,
+        root_id,
+        with_decisions(
+            v3_plan(vec![stage("s1", false)], units()),
+            vec![decision_spec("p", &["y"])],
+        ),
+    );
+    assert!(blocked_by_decision(
+        &store.work_units_for(root_id).unwrap(),
+        "y"
+    ));
+    human_replan(&store, root_id, v3_plan(vec![stage("s1", false)], units()));
+    assert_eq!(
+        decision(&store, root_id, "p").status,
+        task_core::DecisionStatus::Withdrawn
+    );
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "y").status, task_core::WorkUnitStatus::Ready);
+    assert_replay_is_clean(&store);
+}
+
+/// (d) planner の replan が子の failed な kind task の unit t を持ち越し、子 task の上限（`ChildTasks`）で止める。replan の
+/// 直後の t は `blocked(decision)` で `child_task_id`・`head_commit` が無く（同じ unit から次の子を作る）、`ready` の遷移が
+/// 無く、replay は同じ行を作る（「replan v2」の遷移が `pending` でも replay は子の結び付きを外す）。
+#[tokio::test]
+async fn needed_before_hold_replan_failed_child_limit() {
+    let (repo, ws) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let v1 = v3_plan(
+        vec![stage("s1", false)],
+        vec![task_unit("t", "s1", &[], "false")],
+    );
+    let adapter = Arc::new(DecisionAdapter::new(vec![v1]));
+    let (store, root_id, mut d) = parallel_tree(repo.path(), ws.path(), adapter);
+    d.config.execution.max_replans = 0;
+    tick_until(&mut d, &store, "t failed", |s| {
+        unit_status(s, root_id, "t") == Some(task_core::WorkUnitStatus::Failed)
+    })
+    .await;
+    run_until_quiet(&mut d, &store, 1500).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert_eq!(unit(&units, "t").status, task_core::WorkUnitStatus::Failed);
+    assert!(unit(&units, "t").child_task_id.is_some(), "{units:?}");
+    d.config.execution.limits.tree.max_child_tasks_per_plan = 0;
+    let before = last_seq(&store, root_id);
+    planner_replan(
+        &d,
+        &store,
+        root_id,
+        v3_plan(
+            vec![stage("s1", false)],
+            vec![task_unit("t", "s1", &[], "true")],
+        ),
+    );
+    assert_held_by_the_replan(&store, root_id, "t", before);
+    let units = store.work_units_for(root_id).unwrap();
+    let t = unit(&units, "t");
+    assert_eq!(
+        (t.child_task_id.clone(), t.head_commit.clone()),
+        (None, None)
+    );
+    let limit = store
+        .decisions_list(Some(root_id))
+        .unwrap()
+        .into_iter()
+        .rfind(|r| r.kind == task_core::DecisionKind::Limit)
+        .expect("the limit decision");
+    assert!(
+        limit.request.needed_before.contains(&"t".to_string()),
+        "{:?}",
+        limit.request
     );
     assert_replay_is_clean(&store);
 }

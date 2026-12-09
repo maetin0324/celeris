@@ -744,3 +744,154 @@ async fn cos_ops_mutations_knowledge_accept() {
             .exists()
     );
 }
+
+/// ADR-0079 付記（2026-12-09）9.: CoS の `PUT` の replan（`put_plan_audited`）は、待ちのある unit の止めを監査の行・版の
+/// event と同じ transaction で書く。worker の決定 w（`needed_before: ["y"]`）に止められた y を持ち越す replan の直後
+/// （dispatcher は回らない）に y は `blocked(decision)` で、止めの遷移は版の event の後、操作の `applied` の監査 event の前に
+/// ある。以前は replan が y を `ready` と記録し、止めは dispatch の前の止め直しまで遅れた（既存の
+/// `cos_ops_mutations_execution_plan_put_replans_an_active_plan` は決定の無い /1 の計画しか通さない）。
+#[tokio::test]
+async fn needed_before_hold_cos_put() {
+    let env = TestEnv::with(EnvOptions {
+        token: Some(TOKEN.into()),
+        tree_limits: task_core::TreeLimits {
+            enabled: true,
+            ..Default::default()
+        },
+        ..EnvOptions::default()
+    });
+    let task = new_task(TaskKind::Execute, Status::Ready);
+    env.seed(&task);
+    let leaf = |key: &str| {
+        json!({"key": key, "stage": "s1", "kind": "implement", "title": format!("Leaf {key}"),
+            "objective": format!("Implement {key} thoroughly and completely"), "depends_on": [],
+            "done_when": [format!("{key} is done")], "checks": [{"cmd": "true", "expect_exit": 0}]})
+    };
+    let plan = |keys: &[&str]| {
+        json!({"schema": task_core::EXECUTION_PLAN_SCHEMA_V3, "rationale": "the parts are reviewed on their own",
+            "stages": [{"key": "s1", "kind": "implement", "title": "Stage s1"}],
+            "units": keys.iter().map(|k| leaf(k)).collect::<Vec<_>>()})
+    };
+    let limits = task_core::ExecutionLimits {
+        tree: task_core::TreeLimits {
+            enabled: true,
+            ..Default::default()
+        },
+        ..task_core::ExecutionLimits::default()
+    };
+    task_ops::execution::adopt_human_plan(
+        &env.store,
+        task.id,
+        serde_json::from_value(plan(&["x", "y"])).expect("plan"),
+        limits,
+        "human",
+        time::OffsetDateTime::now_utc(),
+    )
+    .expect("adopt v1");
+    env.store
+        .append_event(
+            task.id,
+            &Event::DecisionRequested {
+                decision: Box::new(DecisionRequest {
+                    id: "dec-w".into(),
+                    key: "w".into(),
+                    kind: DecisionKind::Choice,
+                    question: "which?".into(),
+                    options: ["vault", "manual"]
+                        .map(|k| DecisionOption {
+                            key: k.into(),
+                            label: k.into(),
+                            consequence: None,
+                        })
+                        .to_vec(),
+                    recommended: "vault".into(),
+                    cost_of_reversal: CostOfReversal::Low,
+                    cost_note: None,
+                    needed_before: vec!["y".into()],
+                    path: vec![DecisionPathEntry {
+                        task_id: task.id,
+                        title: "root".into(),
+                        stage: Some("s1".into()),
+                        unit: Some("x".into()),
+                    }],
+                    raised_by: DecisionRaisedBy {
+                        task_id: task.id,
+                        run_id: None,
+                        origin: DecisionOrigin::Worker,
+                    },
+                    status: DecisionStatus::Open,
+                    answer: None,
+                    withdrawn_reason: None,
+                }),
+            },
+        )
+        .expect("raise w");
+    task_ops::decision::hold::rehold_ready(&env.store, task.id).expect("hold y");
+    let held = |env: &TestEnv| {
+        let units = env.store.work_units_for(task.id).expect("units");
+        let y = units.iter().find(|u| u.key == "y").expect("y").clone();
+        (y.status, y.blocked_reason)
+    };
+    let blocked = (
+        task_core::WorkUnitStatus::Blocked,
+        Some(task_core::WorkUnitBlockedReason::Decision),
+    );
+    assert_eq!(held(&env), blocked);
+    let before: i64 = common::cos_ops::db(&env)
+        .query_row("SELECT MAX(seq) FROM events", [], |r| r.get(0))
+        .expect("seq");
+
+    let path = format!("/api/v1/tasks/{}/execution-plan", task.id);
+    let op = run_domain(
+        &env,
+        "plan-put-held",
+        "PUT",
+        &path,
+        plan(&["x", "y", "z"]),
+        "execution.put_plan",
+    )
+    .await;
+    assert_eq!(op["result"]["version"], 2);
+    assert_eq!(held(&env), blocked, "y is held by the CoS replan itself");
+    let conn = common::cos_ops::db(&env);
+    let mut stmt = conn
+        .prepare("SELECT seq, json FROM events WHERE seq > ?1 ORDER BY seq")
+        .expect("prepare");
+    let events: Vec<(i64, serde_json::Value)> = stmt
+        .query_map([before], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))
+        .expect("query")
+        .map(|r| {
+            let (seq, raw) = r.expect("row");
+            (seq, serde_json::from_str(&raw).expect("event"))
+        })
+        .collect();
+    let seq_of = |what: &dyn Fn(&serde_json::Value) -> bool| {
+        events
+            .iter()
+            .filter(|(_, e)| what(e))
+            .map(|(s, _)| *s)
+            .collect::<Vec<_>>()
+    };
+    let planned = seq_of(&|e| e["type"] == "execution_planned");
+    let y_moves: Vec<String> = events
+        .iter()
+        .filter(|(_, e)| e["type"] == "work_unit_transitioned" && e["key"] == "y")
+        .map(|(_, e)| format!("{}:{}", e["to"], e["reason"]))
+        .collect();
+    assert_eq!(
+        y_moves,
+        vec![
+            "\"pending\":\"replan v2\"".to_string(),
+            "\"blocked\":\"decision\"".to_string()
+        ]
+    );
+    let hold = seq_of(&|e| {
+        e["type"] == "work_unit_transitioned" && e["key"] == "y" && e["reason"] == "decision"
+    });
+    let applied = seq_of(&|e| e["type"] == "cos_operation" && e["state"] == "applied");
+    assert_eq!((planned.len(), hold.len()), (1, 1), "{events:?}");
+    assert!(
+        planned[0] < hold[0] && applied.iter().any(|a| *a > hold[0]),
+        "plan {planned:?} < hold {hold:?} < applied {applied:?}"
+    );
+}

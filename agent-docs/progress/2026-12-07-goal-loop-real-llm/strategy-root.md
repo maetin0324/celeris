@@ -56,6 +56,7 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
 - strategy-root ipc-limit-race: credentiald の上限の試験が拒否の後の送信の失敗でも応答を読む
 - strategy-root ipc-limit-race: 記録に原因・試験の不変条件・検出の確認・検査の結果を書く
 - strategy-root reclose: 記録に最終 review と統合の差し戻しを書き、提出時の HEAD の検査を取り直す
+- strategy-root reclose: 記録の『検査』の表を提出時の HEAD の結果に取り直す
 - 統合の commit（integrate wu/adr・wu/snapshot・wu/root-link・wu/ts-launch・wu/pivot-e2e・wu/stub-c11・wu/closeout・wu/ipc-limit-race）
 
 ## 受け入れ条件ごとの証拠
@@ -173,28 +174,32 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
 - 本番への反映: 修正が本番の daemon に入るのは、親の branch（real-llm-loop、`celeris/01M985CY47M9DDTT43VJNZPJYG`）が main に入り、
   人が release を昇格した後。それまでは本番の daemon の統合・check で同じ ENOENT が再発し得る。
 
-## 検査（提出時の HEAD で実行。2026-12-09）
+## 検査（提出時の HEAD で実行。2026-12-09、unit reclose）
+基準は `$CELERIS_WU_BASE`（reclose の WU の基点。木は段 gate-fix の統合の commit と同じ）。親の branch との比べは `git merge-base HEAD celeris/01M985CY47M9DDTT43VJNZPJYG`。
+
 | command | exit | 要点 |
 |---|---|---|
 | `sh scripts/dev/check-doc-links.sh` | 0 | `check-doc-links: ok` |
 | `sh scripts/dev/check-adr-numbers.sh` | 0 | `check-adr-numbers: ok (493 files)` |
 | `sh scripts/dev/progress-index.sh --check` | 0 | `progress-index --check: ok` |
-| `git diff --name-only $(git merge-base HEAD celeris/01M985CY47M9DDTT43VJNZPJYG) HEAD -- tests/fixtures/long-horizon/ scripts/dev/goal-loop-eval/` | 0 | 0 件 |
-| `git diff --name-only $CELERIS_WU_BASE HEAD -- tests/fixtures/long-horizon/ scripts/dev/goal-loop-eval/` | 0 | 0 件 |
-| `git diff -U0 $CELERIS_WU_BASE HEAD -- agent-docs/progress/2026-12-07-goal-loop-real-llm/runbook.md \| grep -c '^-[^-]'` | 1 | 0（削除の行なし。追記だけ） |
+| `git diff --name-only $(git merge-base HEAD celeris/01M985CY47M9DDTT43VJNZPJYG) HEAD -- tests/fixtures/long-horizon/ scripts/dev/goal-loop-eval/ scripts/dev/long-horizon-pilot/driver.py scripts/dev/long-horizon-pilot/stub_harness.py` | 0 | 0 件（C11 の fixtures・oracle・`check_outcome.py`・goal-loop-eval・driver.py・stub_harness.py） |
+| `git diff --name-only $CELERIS_WU_BASE HEAD -- <同じ path>` | 0 | 0 件 |
+| `git diff --name-only $CELERIS_WU_BASE HEAD` | 0 | 1 件（この file だけ。code の差分なし） |
+| `sh "$CELERIS_WU_SCOPE_PATHS"` | 0 | 1 件（この file） |
+| `git merge-base --is-ancestor <guard-race の修正の commit> HEAD` / `… main` / `… celeris/01M985CY47M9DDTT43VJNZPJYG` | 0 / 1 / 0 | HEAD と親の branch にあり、main に無い（command は節『最終 review の差し戻し』の 2） |
+| `grep -q '^## pivot の再試行' agent-docs/progress/2026-12-07-goal-loop-real-llm/runbook.md` | 0 | 節がある |
 | `head -2 agent-docs/progress/2026-12-07-goal-loop-real-llm/runbook.md` | 0 | `PIVOT_CASE=C11`・`PATTERN_CASES=C06,C10` |
 | `grep -c 'attach_strategy\|strategy_series.rs\|root_strategy_ref' docs/architecture-map.md` | 0 | 1（Outcome の到達の条件の行） |
-| `bash scripts/dev/test-affected.sh` | 0 | 189 秒。`試験対象の変更なし（docs のみ等）`、`repo-health: verdict=pass`（fail_grade 0・new 0）、`repo_health_gate: all checks passed` |
-| `cargo clippy --workspace -- -D warnings` | 0 | 67 秒、warning 0 |
+| `cargo test -p celeris-credentiald --test injection_ipc` | 0 | 51 秒（build を含む）、20 passed・0 failed（`concurrent_first_request_streams_over_the_limit_are_denied_unread` と `concurrent_first_request_denial_is_read_when_the_send_fails` を含む） |
+| `bash scripts/dev/test-affected.sh` | 0 | 186 秒。`試験対象の変更なし（docs のみ等）`、`repo-health: verdict=pass`（fail_grade 0・new 0・worsened 1）、`repo_health_gate: all checks passed` |
+| `cargo clippy --workspace -- -D warnings` | 0 | 73 秒。workspace の warning 0（vendored の `deno_core` の deprecated の warning 1 件は exit に影響しない） |
 | `cargo fmt --all -- --check` | 0 | 差分 0 |
 
-範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は 4 件（ADR・`docs/architecture-map.md`・runbook.md・この file）。
-
-- 1 回目の test-affected（closeout の最初の commit の後）は exit 1 だった。repo health の `arch-map.wrong_path` が、architecture-map の行に
-  短く書いた試験の path `root_link_tests.rs` を「存在しない」と判定した。commit「strategy-root closeout: architecture-map の行の試験の path を全部書く」で
-  `crates/task-ops/src/project_snapshot/root_link_tests.rs` と書き直し、上の表はその後の結果。
 - repo health の `worsened=1` は optional の `dup.contract`（`UsageError` の class が `agent-docs/progress/2026-11-10-health-v2-r5/cases.py` と
-  `scripts/dev/long-horizon-pilot/pilot_budget.py` にある）で、この task は両 file を変えていない。
+  `scripts/dev/long-horizon-pilot/pilot_budget.py` にある）で、この task は両 file を変えていない（closeout の時と同じ）。
+- closeout の検査の経緯: 1 回目の test-affected（closeout の最初の commit の後）は exit 1 だった。repo health の `arch-map.wrong_path` が、
+  architecture-map の行に短く書いた試験の path `root_link_tests.rs` を「存在しない」と判定した。commit「strategy-root closeout:
+  architecture-map の行の試験の path を全部書く」で `crates/task-ops/src/project_snapshot/root_link_tests.rs` と書き直した。
 
 ## 未解決
 1. **stub の C11 new の root が o1 に到達しない（範囲外、未修正）。** `scripts/dev/long-horizon-pilot/stub_harness.py` が objective の

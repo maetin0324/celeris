@@ -520,7 +520,8 @@ TS の `launch_root` の objective は今、`[目標の 1 行, 先の root の�
   4. CoS は親の無い `task.create` を `project_controller_owns_launch`（mode `enabled`）で断られる（skill の手順 3 もそう書く）。人の発言の引用
      （`instructed_by`）があれば通るが、pivot のたびに人が chat で指示する経路で、自律の経路ではない。`project_resume.rs` の `resume_blocked` は
      `reach_record`・`no_grader`・`attempts_exhausted`・予算・許可の問いだけを解き、この待ちは対象でない。承認の答えや文書の task の done で
-     tick が起きても、判定は同じ `waiting` に戻る。
+     tick が起きても、判定は同じ `waiting` に戻る。（実装の結果: v2 の文書が root の子に置かれると、`refute` の trigger で
+     `pc/checkpoint/evaluate` が先に 1 回出る。(7) の (d)）
   → 次の root は起きない。
 - (B) root が review 不合格で `failed`（C11 の形。Outcome の `checks` が `measure C11 o1` で、`raise-write-size` では value が閾値を超えるので決定的 check が落ち、
   reviewer の合格は無い。`max_retries` の後に `failed`、`failure_class` `review_failed`）:
@@ -552,3 +553,34 @@ TS の `launch_root` の objective は今、`[目標の 1 行, 先の root の�
 
 parity: `project_proposal_fixture.rs` に `strategy` 付きの snapshot の行を足して `invariants.jsonl` を作り直す（`cargo run -q -p task-core --example
 dump-project-controller-fixtures`）。`scripts/dev/ts-verify.sh` の golden と `control-ts/scripts/compare.mjs` は変えない。
+
+### (7) 実装の結果（unit closeout が埋めた。2026-12-09）
+
+unit snapshot・root-link・ts-launch・pivot-e2e・stub-c11 の実装で、(1)〜(6) のうち決めていなかった点と、書いた形と違えた点を次のとおり埋める。
+各 unit の記録は [strategy-root.md](../progress/2026-12-07-goal-loop-real-llm/strategy-root.md) から辿れる。
+
+- (a) 導出の置き場（(1) と違えた）: `strategy_series`・`Series` は top level の `crates/task-ops/src/strategy_series.rs` でなく、`project_snapshot` の子 module
+  `crates/task-ops/src/project_snapshot/strategy_series.rs` に置いた。top level に置くと `strategy_series` と `project_snapshot` が互いに依存し、repo health の
+  `deps.cycle` の単位に新しい循環ができる。overview（O2〜O6・O10・O11）は移した関数を呼ぶだけで、出力は変わらない（既存の `crates/task-api/tests/project_overview.rs`
+  が変更なしで通った）。(6) の表の `goal_loop_strategy_root_overview_o2_unchanged_after_moving_strategy_series` は試験の名でなく、この既存の試験を指す。
+- (b) snapshot に入れる所（(1) と違えた）: `project_snapshot::build` は文書の bytes を読む `WorkspaceRoots` を受けないので、`attach_graders` と同じ形の
+  `attach_strategy`（同じ子 module）を決定器 `project_decider_ts::decide` が `attach_graders` の直後に呼ぶ。TS に渡す snapshot と `parse_and_validate` が照らす
+  snapshot は同じ値。`goal_grader::for_task`・Roadmap の画面・試験の `build` の snapshot は `strategy` を持たない（(1) の最後の項の「review の度に決定の一覧と
+  文書を読む」は起きない）。
+- (c) objective の細目（(3) に足した）: 候補の `title` も 1 行の上限 256 字で切る。title が 256 字以下なら段落は (3) の文と同じ。Rust の parity の fixture に行
+  `approved_strategy_may_launch` を足し（`invariants.jsonl` は 20 行。既存の 19 行は byte 一致）、runner の試験の手書き bundle
+  （`crates/script-runtime/tests/script_host_runner.rs` の `PC_OPTIONAL_KEYS`）に `strategy` を足した。`compare.mjs`・`ts-verify.sh` の golden は変えていない。
+- (d) 反証の後の経路（(5)(A) の 3 に足した）: 台本の pivot（`goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the_other_candidate`、
+  `crates/task-dispatch/src/dispatcher/tests/goal_loop_impl_e2e_strategy_pivot.rs`）では、v2 の文書（同じ strategy_id で `refute` の証拠を持つ）が done の root の
+  子の文書 task に置かれると、trigger `refute:<root>:v2:<evidence>` が due になり、規則 6b が `pc/checkpoint/evaluate` を出した（v2 の承認の後の判断はこの 1 件）。
+  48 時間（再起動 2 回）の後も controller の root は 1 本で、(5) の結論は変わらない。評価の side run の後の `pc/checkpoint/act` の後も root が起きないことは
+  未確認（`validate_checkpoint_act` の行動に `launch_root` は無い）。試験は (6) の表の置き場 `goal_loop_impl_e2e.rs` でなく、その子 module の file（上の path）に置いた。
+- (e) controller の root の strategy root の判定（(4)）: `root_strategy_ref` は `crates/task-ops/src/project_snapshot.rs` に置き、試験は
+  `crates/task-ops/src/project_snapshot/root_link_tests.rs`（新）に置いた（(6) の表の「`stall_tests.rs` か新 file」）。
+- (f) stub の C11 new（(6) の表の最後の行）: `scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh` が試行の一時 DB を `mode=ro` で読み、root
+  `outcome:o1:1` の objective に `selected の候補 raise-write-size「write_size を大きくして write と fsync の回数を減らす」を実行する` と版の参照が入ることを
+  確かめた（exit 0）。ただしその試行は `end=blocked` で終わる。`stub_harness.py` が objective の `strategy/<id>/v1.json` と `--case` で setup の文書 task を
+  見分けるので、戦略の段落を持つ root を setup と取り違える。stub だけの不具合で（`--harness config` の root は stub を使わない）、直すのは `stub_harness.py`
+  （後の unit。C11 の fixtures・oracle・`check_outcome.py`・driver.py は変えない）。
+- (g) 後続（(5) の結論の扱い）: 実 LLM の pivot の再試行（runbook の節『pivot の再試行』、C11 new の 2 試行、上限 12 USD）の前に、親 task real-llm-loop が
+  後続（controller の規則の追加か、人の指示の経路）を決める。runbook の実行前の確認 1 と記録の『提案』に書いた。この付記は規則を足さない。

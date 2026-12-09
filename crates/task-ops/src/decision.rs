@@ -284,7 +284,9 @@ pub fn job_end_target<'a>(
 }
 
 /// ADR 2026-11-21-cluster-job-wait-worker-decisions D3: 最後の run（`runs` 索引）がクラスタ job の wait で終わった unit。
-/// job の終了の後に決定が止めた unit で、答えで解放するときは job の wait の続き（`needs_continuation`）に戻す。
+/// job の終了の後に決定が止めた unit（止めの遷移の `from` が `blocked`）で、答えで解放するときは job の wait の続き
+/// （`needs_continuation`）に戻す。止めの遷移の `from` だけでは job の wait と他の止めを区別できないので残す（ADR-0079
+/// 付記 2026-12-09 5. に畳む条件）。
 fn waited_units(store: &SqliteStore, units: &[WorkUnitRow]) -> Result<BTreeSet<String>, OpsError> {
     let mut out = BTreeSet::new();
     for u in units.iter().filter(|u| {
@@ -300,16 +302,30 @@ fn waited_units(store: &SqliteStore, units: &[WorkUnitRow]) -> Result<BTreeSet<S
 }
 
 /// 回答の後の状態（`after`: 節点の決定の行。今回の回答・取り下げを当てたもの）で、`blocked(decision)` の
-/// unit のうち、止めている決定が無く `needs_decisions` がすべて回答済みのもの（[`held_by_decisions`] が false）を戻す
-/// （`waited` の unit〈最後の run がクラスタ job の wait で終わった〉は `needs_continuation`、依存が満たされて段階が
-/// 今の段階なら `ready`、でなければ `pending`）。戻す行と `WorkUnitTransitioned` を返す。
+/// unit のうち、止めている決定が無く `needs_decisions` がすべて回答済みのもの（[`held_by_decisions`] が false）を戻す。
+/// 戻り先は、その unit の最後の止めの遷移（`events` の `blocked` への `WorkUnitTransitioned`）の `from` で決める
+/// （ADR-0079 付記 2026-12-09 5.）: `needs_continuation` なら `needs_continuation`（continuation の続き）、kind task の unit で
+/// `running` なら `running`（子の `done` は次の照合が写す）、`blocked`（クラスタ job の終了の止め）か止めの遷移が無く
+/// `waited` の unit（最後の run がクラスタ job の wait で終わった）なら `needs_continuation`、それ以外は依存が満たされて
+/// 段階が今の段階なら `ready`、でなければ `pending`。戻す行と `WorkUnitTransitioned` を返す。
 fn release_rows(
     units: &[WorkUnitRow],
     after: &[DecisionRow],
     answered_after_last_plan: &dyn Fn(&str) -> bool,
-    waited: &BTreeSet<String>,
+    (events, waited): (&[(u64, Event)], &BTreeSet<String>),
     now: &str,
 ) -> Vec<(WorkUnitRow, Event)> {
+    let held_from = |id: &str| {
+        events.iter().rev().find_map(|(_, e)| match e {
+            Event::WorkUnitTransitioned {
+                work_unit_id,
+                from,
+                to: WorkUnitStatus::Blocked,
+                ..
+            } if work_unit_id == id => Some(*from),
+            _ => None,
+        })
+    };
     let mut released: Vec<String> = Vec::new();
     let mut sim: Vec<WorkUnitRow> = units.to_vec();
     for u in sim.iter_mut() {
@@ -328,8 +344,13 @@ fn release_rows(
     let ready: BTreeSet<String> = task_core::newly_ready(&sim).into_iter().collect();
     let mut out = Vec::new();
     for u in sim.iter_mut().filter(|u| released.contains(&u.id)) {
-        if waited.contains(&u.id) {
+        let from = held_from(&u.id);
+        if from == Some(WorkUnitStatus::NeedsContinuation)
+            || (matches!(from, Some(WorkUnitStatus::Blocked) | None) && waited.contains(&u.id))
+        {
             u.status = WorkUnitStatus::NeedsContinuation;
+        } else if from == Some(WorkUnitStatus::Running) && u.kind == task_core::WorkUnitKind::Task {
+            u.status = WorkUnitStatus::Running;
         } else if ready.contains(&u.id) {
             u.status = WorkUnitStatus::Ready;
         }
@@ -347,9 +368,10 @@ fn release_rows(
     out
 }
 
-/// 取り下げ: 決定が名指しした unit（と `needs_decisions` にその決定を持つ unit）で、まだ走っていないもの
-/// （`pending` / `ready` / `blocked`）を `cancelled` にする。それに（推移的に）依存する未着手の unit も
-/// 取り下げる（依存先の無い unit を残すと二度と ready にならない）。
+/// 取り下げ: 決定が名指しした unit（と `needs_decisions` にその決定を持つ unit）で、`pending` / `ready` / `blocked` の
+/// もの（走った後に止めた `blocked(decision)` の unit を含む。ADR-0079 付記 2026-12-09 7.。走った分の成果は統合しない）を
+/// `cancelled` にする。それに（推移的に）依存する未着手の unit も取り下げる（依存先の無い unit を残すと二度と
+/// ready にならない）。走っている unit は取り消さない（run の終わりに待ちが無ければそのまま進む）。
 fn withdraw_rows(units: &[WorkUnitRow], d: &DecisionRow, now: &str) -> Vec<(WorkUnitRow, Event)> {
     let cancellable = |u: &WorkUnitRow| {
         matches!(
@@ -360,7 +382,7 @@ fn withdraw_rows(units: &[WorkUnitRow], d: &DecisionRow, now: &str) -> Vec<(Work
     let mut keys: BTreeSet<String> = units
         .iter()
         .filter(|u| cancellable(u))
-        .filter(|u| names_unit(&d.request, u) || u.needs_decisions.contains(&d.key))
+        .filter(|u| names_unit(&d.request.needed_before, u) || u.needs_decisions.contains(&d.key))
         .map(|u| u.key.clone())
         .collect();
     loop {
@@ -455,7 +477,8 @@ fn plan_effect(
         | DecisionEffect::Replan
         | DecisionEffect::Atomic => {
             let waited = waited_units(store, &units)?;
-            for (r, e) in release_rows(&units, &after, &answered_after, &waited, &now_s) {
+            for (r, e) in release_rows(&units, &after, &answered_after, (&events, &waited), &now_s)
+            {
                 plan.resumed.push(r.key.clone());
                 plan.rows.push(r);
                 plan.events.push(e);
@@ -696,7 +719,8 @@ pub fn finish_answer(
         // 既に作られた子（この決定を待っていた kind task の unit の子）にコメントで届ける。
         let row = &revise.row;
         for u in store.work_units_for(plan.node_id)? {
-            let waits = u.needs_decisions.contains(&row.key) || names_unit(&row.request, &u);
+            let waits =
+                u.needs_decisions.contains(&row.key) || names_unit(&row.request.needed_before, &u);
             let Some(child) = u
                 .child_task_id
                 .as_deref()
@@ -961,7 +985,7 @@ pub fn leaf_decision_lines(
         if r.task_id != task_id || r.status != DecisionStatus::Answered {
             continue;
         }
-        if !(unit.needs_decisions.contains(&r.key) || names_unit(&r.request, unit)) {
+        if !(unit.needs_decisions.contains(&r.key) || names_unit(&r.request.needed_before, unit)) {
             continue;
         }
         if let Some(line) = decision::answer_line(&r.request) {

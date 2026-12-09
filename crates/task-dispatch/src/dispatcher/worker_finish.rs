@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{run_settlement, sessions};
-use task_ops::decision::hold::{HOLD_REASON, held_rows};
+use task_ops::decision::hold::{HOLD_REASON, held_rows, hold_row_by_run, is_held};
 
 fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
@@ -422,8 +422,9 @@ impl Dispatcher {
         let mut auto_replan_event: Option<Event> = None;
         // ADR-0079 D7（Phase R3a）: worker が `result.json` の `decisions` で出した決定の要求（記録と止める unit）。
         let mut worker_decisions: Option<WorkerDecisions> = None;
-        // ADR-0090 D2: この WU の run が unit を `blocked(cluster_jobs)` にした。
-        let mut wu_parked_on_cluster_jobs = false;
+        // ADR-0090 D2: この WU の run が unit を `blocked(cluster_jobs)` にした。ADR-0079 付記 2026-12-09 2.: 他の unit の
+        // 決定に指された unit の continuation を止める（止めの遷移を同じ書き込みに積む）。
+        let (mut wu_parked_on_cluster_jobs, mut wu_continuation_held) = (false, false);
         if let Some(wu) = &current_wu {
             // ADR-0072 D6（Phase E2）: WU の run。`end` が無い run の扱いは `run_settlement::work_unit_run_end`。
             let effective_end = run_settlement::work_unit_run_end(run_end);
@@ -547,6 +548,9 @@ impl Dispatcher {
             };
             if let Some(f) = found.as_ref().filter(|f| f.self_hold) {
                 run_settlement::hold_for_worker_decisions(&mut settled, wu, f.count);
+            }
+            if settled.may_hold_at_end() && is_held(&self.store, task_id, wu)? {
+                wu_continuation_held = run_settlement::hold_for_other_decisions(&mut settled, wu);
             }
             if let Some(request) = settled.auto_leaf_request.take() {
                 let f = found.get_or_insert_with(|| WorkerDecisions {
@@ -769,6 +773,11 @@ impl Dispatcher {
                 reason: reason.to_string(),
                 run_id: Some(run_id.clone()),
             }];
+            if wu_continuation_held {
+                let (held, event) = hold_row_by_run(&updated_wu, &updated_wu.updated_at, &run_id);
+                transition_events.push(event);
+                updated_wu = held;
+            }
             // ADR-0090 D2: `blocked(cluster_jobs)` への遷移と wait 行の作成は同じトランザクションにする
             // （間で止まると、wait 行の無い blocked(cluster_jobs) の WU が永久に再開しない）。
             if current_wu.is_some()

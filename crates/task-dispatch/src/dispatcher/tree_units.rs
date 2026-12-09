@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
-use task_ops::decision::hold::is_held;
+use task_ops::decision::hold::{self, is_held};
 
 impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用する /3 の計画に unit の gate をかけ（上げる・下げるを spec に
@@ -498,42 +498,26 @@ impl Dispatcher {
                 )),
             });
         }
-        // 他の unit（まだ走っていないもの）を止める。この leaf 自身は呼び出し側が止める。
+        // ADR-0079 付記 2026-12-09 3.: 決定が名指しした他の unit のうち、まだ走っていないもの（`pending`・`ready`）と
+        // continuation を待つもの（`needs_continuation`）を止める。走っている unit は run の終わり
+        // （`run_settlement::hold_for_other_decisions`）、`blocked(*)` の unit はそこから戻る時点で止める（付記 1.・2.）。
+        // この leaf 自身は呼び出し側が止める。
         let mut held_rows = Vec::new();
-        for u in &units {
-            if Some(u.key.as_str()) == self_key
-                || u.kind == task_core::WorkUnitKind::Integrate
-                || !matches!(
+        for u in units.iter().filter(|u| {
+            Some(u.key.as_str()) != self_key
+                && u.kind != task_core::WorkUnitKind::Integrate
+                && matches!(
                     u.status,
-                    task_core::WorkUnitStatus::Pending | task_core::WorkUnitStatus::Ready
+                    task_core::WorkUnitStatus::Pending
+                        | task_core::WorkUnitStatus::Ready
+                        | task_core::WorkUnitStatus::NeedsContinuation
                 )
-            {
-                continue;
-            }
-            let stage_ref = u
-                .phase
-                .as_deref()
-                .map(|p| format!("{}{p}", task_core::decision::NEEDED_BEFORE_STAGE_PREFIX));
-            let named = recorded.iter().any(|d| {
-                d.needed_before
+                && recorded
                     .iter()
-                    .any(|n| n == &u.key || stage_ref.as_deref() == Some(n.as_str()))
-            });
-            if !named {
-                continue;
-            }
-            let mut row = u.clone();
-            row.status = task_core::WorkUnitStatus::Blocked;
-            row.blocked_reason = Some(task_core::WorkUnitBlockedReason::Decision);
-            row.updated_at = now.clone();
-            events.push(Event::WorkUnitTransitioned {
-                work_unit_id: u.id.clone(),
-                key: u.key.clone(),
-                from: u.status,
-                to: task_core::WorkUnitStatus::Blocked,
-                reason: "decision".to_string(),
-                run_id: Some(run_id.to_string()),
-            });
+                    .any(|d| hold::names_unit(&d.needed_before, u))
+        }) {
+            let (row, event) = hold::hold_row_by_run(u, &now, run_id);
+            events.push(event);
             held_rows.push(row);
         }
         Ok(Some(WorkerDecisions {

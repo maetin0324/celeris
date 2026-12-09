@@ -237,7 +237,7 @@ struct WorkerDecisions {
     /// `DecisionRequested`（path 付き）と、止めた unit の `WorkUnitTransitioned{reason: decision}`、捨てた要素・
     /// 束ねた旨の進行の 1 行。
     events: Vec<Event>,
-    /// 決定が指した他の unit（`pending` / `ready`）の `blocked(decision)` の行。
+    /// 決定が指した他の unit（`pending` / `ready` / `needs_continuation`）の `blocked(decision)` の行。
     held_rows: Vec<task_core::WorkUnitRow>,
     /// `needed_before: self` の決定か答え待ちの決定の出し直し（ADR 2026-12-09 D4）がある（leaf は止め、atomic は節点を止める）。
     self_hold: bool,

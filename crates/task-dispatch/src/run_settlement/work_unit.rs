@@ -448,17 +448,6 @@ pub(crate) fn settle_work_unit_failure(
     }
 }
 
-/// ADR-0079 D7（Phase R3a）・ADR 2026-11-21-worker-decisions-fail-closed 付記 2026-11-21: leaf の worker が
-/// `needed_before: self` の決定の要求を出した。worker 完了の経路は失敗の処理より先にこれを呼ぶ。どの遷移でも leaf を
-/// `blocked(decision)` にし（それを待つ unit は ready にせず、失敗を伝播しない）、task を `Continue{advance}` にして、
-/// WU の失敗（自動 replan・質問・replan の使い切りの決定）と integration repair の打ち切りを起こさない（1 つの leaf を
-/// 止めるのは決定だけ）。行は `running` の行 `wu` を `blocked(decision)` にしたもので、この run の遷移の数え
-/// （`continue` の continuation・`retry` の再試行）は動かさない（replay は `decision` の遷移で数えを動かさない。
-/// 答えの後の run で同じ条件なら、そこで数えと上限が効く）。auto-leaf の上限の遷移（`auto_leaf_budget`）は理由と
-/// continuation の数えを残す。質問で終わる提案（trigger が `WorkerQuestion`）なら質問の文を outcome に残す。クラスタ job の
-/// wait の run（`cluster_jobs`）は行と trigger を変えず、outcome に決定を待つことを足すだけ（ADR
-/// 2026-11-21-cluster-job-wait-worker-decisions D1）。
-/// `count` は記録する worker の決定の要求の数（settlement に auto-leaf の上限の決定の要求があれば 1 件足して示す）。
 /// ADR 2026-11-21-cluster-job-wait-worker-decisions D1: クラスタ job の wait で終わった leaf の run が
 /// `needed_before: self` の決定の要求を出した。WU の遷移（`blocked(cluster_jobs)`）と task の trigger は変えず、outcome の
 /// 文の末尾に決定を待つことを足す（止めは job の終了による再開が持つ）。
@@ -466,6 +455,17 @@ fn note_cluster_wait_decisions(s: &mut WorkUnitSettlement, count: usize) {
     s.outcome = format!("{}。{}", s.outcome, super::waits_for_decisions(count));
 }
 
+/// ADR-0079 D7（Phase R3a）・ADR 2026-11-21-worker-decisions-fail-closed 付記 2026-11-21: leaf の worker が
+/// `needed_before: self` の決定の要求を出した。worker 完了の経路は失敗の処理より先にこれを呼ぶ。どの遷移でも leaf を
+/// `blocked(decision)` にし（それを待つ unit は ready にせず、失敗を伝播しない）、task を `Continue{advance}` にして、
+/// WU の失敗（自動 replan・質問・replan の使い切りの決定）と integration repair の打ち切りを起こさない（1 つの leaf を
+/// 止めるのは決定だけ）。行は `running` の行 `wu` を `blocked(decision)` にしたもので、この run の遷移の数え
+/// （`continue` の continuation・`retry` の再試行）は動かさない（replay は `decision` の遷移で数えを動かさない。
+/// 答えの後の run で同じ条件なら、そこで数えと上限が効く）。auto-leaf の上限の遷移（`auto_leaf_budget`）は理由と
+/// continuation の数えを残す。質問で終わる提案（trigger が `WorkerQuestion`）なら質問の文を outcome に畳む（「止めた
+/// 質問」。畳むのは self の止めだけで、他の unit の決定に指された unit の質問は畳まない。ADR-0079 付記 2026-12-09 1.）。
+/// クラスタ job の wait の run（`cluster_jobs`）は [`note_cluster_wait_decisions`] だけ。
+/// `count` は記録する worker の決定の要求の数（settlement に auto-leaf の上限の決定の要求があれば 1 件足して示す）。
 pub(crate) fn hold_for_worker_decisions(
     s: &mut WorkUnitSettlement,
     wu: &WorkUnitRow,
@@ -508,6 +508,65 @@ pub(crate) fn hold_for_worker_decisions(
     if let Some(question) = question {
         s.outcome.push_str(&format!("。止めた質問: {question}"));
     }
+}
+
+impl WorkUnitSettlement {
+    /// run の終わりの行き先が、他の unit の決定の待ち（ADR-0079 付記 2026-12-09 2.）で止める行き先（`ready`・`pending`・
+    /// `done`・`needs_continuation`）か。`blocked(*)`・`failed`・`cancelled` は理由を保つ（戻る時点で規則を当てる）。
+    pub(crate) fn may_hold_at_end(&self) -> bool {
+        self.decision.as_ref().is_some_and(|d| {
+            matches!(
+                d.updated.status,
+                WorkUnitStatus::Ready
+                    | WorkUnitStatus::Pending
+                    | WorkUnitStatus::Done
+                    | WorkUnitStatus::NeedsContinuation
+            )
+        })
+    }
+}
+
+/// ADR-0079 付記 2026-12-09 2.: 他の unit の open の決定に指された unit（`task_ops::decision::hold::is_held`）の run の
+/// 終わり。run は止めず（lease は run が終わってから外れる）、[`WorkUnitSettlement::may_hold_at_end`] の行き先を止める。
+/// - `needs_continuation`: 遷移（`running` → `needs_continuation`、checkpoint の記録）はそのまま。`true` を返し、worker 完了の
+///   経路が止めの遷移（`needs_continuation` → `blocked(decision)`）を同じ書き込みに積む（解放は `needs_continuation` に戻る）。
+/// - `ready`・`pending`・`done`: self の止め（[`hold_for_worker_decisions`]）と同じ形で `running` の行 `wu` を `blocked(decision)`
+///   にする（`done` は記録せず、昇格と依存の止めを書かず、`plan_complete` を偽に戻す）。解放は従来どおり `ready`・`pending`。
+///
+/// 状態だけを戻す run（harness_error・取り消し）は WU の行だけを止め、task の trigger と outcome の文は変えない。
+/// self の止めの後に呼ぶ（self で止めた行は `blocked` なので変えない）。
+pub(crate) fn hold_for_other_decisions(s: &mut WorkUnitSettlement, wu: &WorkUnitRow) -> bool {
+    if !s.may_hold_at_end() {
+        return false;
+    }
+    let continuation = s
+        .decision
+        .as_ref()
+        .is_some_and(|d| d.updated.status == WorkUnitStatus::NeedsContinuation);
+    if let Some(decision) = s.decision.as_mut().filter(|_| !continuation) {
+        let mut held = wu.clone();
+        held.clear_lease();
+        held.status = WorkUnitStatus::Blocked;
+        held.blocked_reason = Some(WorkUnitBlockedReason::Decision);
+        decision.updated = held;
+        decision.reason = "decision";
+        decision.plan_complete = false;
+        decision.newly_blocked.clear();
+        decision.newly_ready.clear();
+    }
+    if !s.reset_only {
+        s.trigger = Trigger::Continue {
+            why: ContinueWhy::Advance,
+        };
+        s.failure = None;
+        s.integration_repair_exhaust = None;
+        s.auto_replan = None;
+        s.outcome = format!(
+            "decision: WorkUnit {} は他の unit の決定を待ちます（ADR-0079 付記 2026-12-09）",
+            wu.key
+        );
+    }
+    continuation
 }
 
 #[cfg(test)]

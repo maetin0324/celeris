@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use task_core::decision::{
-    self, DecisionEffect, DecisionRequest, DecisionRow, DecisionStatus, NEEDED_BEFORE_STAGE_PREFIX,
+    self, DecisionEffect, DecisionRow, DecisionStatus, NEEDED_BEFORE_STAGE_PREFIX,
 };
 use task_core::{
     Event, SqliteStore, StoreError, TaskId, WorkUnitBlockedReason, WorkUnitKind, WorkUnitRow,
@@ -19,9 +19,10 @@ use task_core::{
 /// 決定の待ちで unit を `blocked(decision)` にする遷移の理由（replay はこの理由を `blocked(decision)` に写す）。
 pub const HOLD_REASON: &str = "decision";
 
-/// この決定が unit を名指しで止めているか（`needed_before` にその unit か `stage:<その段階>`）。
-pub(crate) fn names_unit(d: &DecisionRequest, u: &WorkUnitRow) -> bool {
-    d.needed_before.iter().any(|n| {
+/// 決定の `needed_before` が unit を名指ししているか（その unit の key か `stage:<その段階>`）。待ちの判定
+/// （[`held_by_decisions`]）と、決定を出した時点の止め（task-dispatch の `Dispatcher::worker_decisions`）が使う。
+pub fn names_unit(needed_before: &[String], u: &WorkUnitRow) -> bool {
+    needed_before.iter().any(|n| {
         n == &u.key
             || u.phase.as_deref().is_some_and(|p| {
                 n.strip_prefix(NEEDED_BEFORE_STAGE_PREFIX)
@@ -79,9 +80,9 @@ pub(crate) fn held_by_decisions(
     rows: &[DecisionRow],
     answered_after_last_plan: &dyn Fn(&str) -> bool,
 ) -> bool {
-    let held = rows
-        .iter()
-        .any(|d| still_holds(d, answered_after_last_plan) && names_unit(&d.request, u));
+    let held = rows.iter().any(|d| {
+        still_holds(d, answered_after_last_plan) && names_unit(&d.request.needed_before, u)
+    });
     let needs_ok = u.needs_decisions.iter().all(|k| {
         rows.iter()
             .any(|r| r.status == DecisionStatus::Answered && &r.key == k)
@@ -125,7 +126,9 @@ pub fn held_unit_ids(
 }
 
 /// ADR-0079 付記（2026-12-08）2.: 決定の待ちがある unit `u` を `blocked(decision)` にした行と、その遷移
-/// （`from` は `u` の今の状態、理由 [`HOLD_REASON`]）。計画の採用の止め・昇格の止めが同じ形で書く。
+/// （`from` は `u` の今の状態、理由 [`HOLD_REASON`]）。計画の採用の止め・昇格の止め・決定を出した時点の止め・run の
+/// 終わりの止めが同じ形で書く。解放（`decision::release_rows`）は最後の止めの遷移の `from` で戻り先を決める
+/// （付記 2026-12-09 5.）。
 pub fn hold_row(u: &WorkUnitRow, now: &str) -> (WorkUnitRow, Event) {
     let mut row = u.clone();
     row.status = WorkUnitStatus::Blocked;
@@ -139,6 +142,15 @@ pub fn hold_row(u: &WorkUnitRow, now: &str) -> (WorkUnitRow, Event) {
         reason: HOLD_REASON.to_string(),
         run_id: None,
     };
+    (row, event)
+}
+
+/// [`hold_row`] の遷移に、止めを起こした run を記す（決定を出した run の止めと、run の終わりの止め。付記 2026-12-09 2.・3.）。
+pub fn hold_row_by_run(u: &WorkUnitRow, now: &str, run: &str) -> (WorkUnitRow, Event) {
+    let (row, mut event) = hold_row(u, now);
+    if let Event::WorkUnitTransitioned { run_id, .. } = &mut event {
+        *run_id = Some(run.to_string());
+    }
     (row, event)
 }
 
@@ -287,7 +299,7 @@ pub fn waiting_decisions(
         .filter(|r| {
             r.task_id == node.id
                 && r.status == DecisionStatus::Open
-                && (names_unit(&r.request, u) || u.needs_decisions.contains(&r.key))
+                && (names_unit(&r.request.needed_before, u) || u.needs_decisions.contains(&r.key))
         })
         .collect())
 }

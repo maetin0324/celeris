@@ -52,10 +52,12 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
 - pivot-rule e2e-grader: 既存の pivot の E2E を評価の side run と act を越えて v2 の root（候補 B、試行 2）が起票される正の形に直す
 - pivot-rule e2e-review: review 不合格の v1 の root から評価の side run と act を越えて v2 の root（候補 B、試行 2）が起票される E2E を足す
 - pivot-rule closeout: 記録 pivot-rule.md・本番への移行・ADR の実装の結果・runbook・CoS の skill・architecture-map
+- pivot-rule closeout: architecture-map の行から path と読まれる script の名前を外す
+- pivot-rule closeout: 記録に提出時の HEAD の検査の結果を書く
 - 統合の commit（integrate wu/adr・wu/e2e-grader・wu/e2e-review）
 
 ## 受け入れ条件ごとの証拠
-提出時の HEAD（unit closeout の commit の後）で実行した。`b=$(git merge-base HEAD celeris/01M985CY47M9DDTT43VJNZPJYG)`。
+提出時の HEAD（unit closeout の commit の後）で実行した。1 回目の test-affected は `arch-map.wrong_path`（architecture-map の行に書いた script の名前を path と読んだ）で exit 1 になり、名前を外して取り直した。`b=$(git merge-base HEAD celeris/01M985CY47M9DDTT43VJNZPJYG)`。
 
 ### Task の受け入れ条件
 | 条件 | コマンド | 結果 |
@@ -66,12 +68,12 @@ real-llm-loop（01M985CY47M9DDTT43VJNZPJYG、進捗 [2026-12-07-goal-loop-real-l
 | 0 | `cd control-ts && pnpm test` | exit 0、vitest `Test Files 6 passed`・`Tests 183 passed`、node --test `pass 47`・`fail 0` |
 | 0 | `cd control-ts && npx vitest run src/domains/project_controller.test.ts -t goal_loop_strategy_root_pivot_` | exit 0、`9 passed | 61 skipped (70)` |
 | 0 | `cargo run -q -p task-core --example dump-project-controller-fixtures > $TMPDIR/inv.jsonl && cmp $TMPDIR/inv.jsonl control-ts/fixtures/project_controller/invariants.jsonl` | 両方 exit 0（byte 一致、20 行） |
-| 0 | `bash scripts/dev/test-affected.sh` | TEST_AFFECTED |
-| 0 | `cargo clippy --workspace -- -D warnings` | CLIPPY |
-| 0 | `cargo fmt --all -- --check` | FMT |
+| 0 | `bash scripts/dev/test-affected.sh` | exit 0、`repo_health_gate: all checks passed`、`test-affected: 試験対象の変更なし（docs のみ等）`（基準 `$CELERIS_WU_BASE`。下の注） |
+| 0 | `cargo clippy --workspace -- -D warnings` | exit 0 |
+| 0 | `cargo fmt --all -- --check` | exit 0 |
 | 1 pivot の E2E | `d=$(mktemp -d) && bash scripts/dev/goal-loop-impl/run-e2e.sh "$d" goal_loop_strategy_root_pivot_` | exit 0、`2 tests run: 2 passed`（`goal_loop_strategy_root_pivot_review_failed_v1_root_then_v2_root_runs_the_other_candidate` と `goal_loop_strategy_root_pivot_v1_root_not_reached_then_v2_root_runs_the_other_candidate`） |
 | 2 凍結の path | `git diff --name-only $b HEAD -- tests/fixtures/long-horizon scripts/dev/goal-loop-eval scripts/dev/long-horizon-pilot agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json \| wc -l` | `0`（C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・評価の script・rubric・承認の記録の差分 0） |
-| 3 文書の検査 | `sh scripts/dev/progress-index.sh --check`・`bash scripts/dev/check-doc-links.sh`・`bash scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv` | DOC_CHECKS |
+| 3 文書の検査 | `sh scripts/dev/progress-index.sh --check`・`bash scripts/dev/check-doc-links.sh`・`bash scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv` | 4 つとも exit 0（`progress-index --check: ok`・`check-doc-links: ok`・`check-adr-numbers: ok (493 files)`・`check-doc-layout: ok`） |
 | 4 規則の挙動 | 上の control-ts の試験 9 件と E2E 2 件 | 9b: worker_bug でも直ちに再試行しない・replan 1 回・待ち・次の版で起票・上限で `pc/attempts-exhausted`・stale／未承認／同じ候補／不明では起票しない。9a の cp の枝: 待ちから次の版で起票。戦略の無い root・CoS の root は不変（`goal_loop_strategy_root_pivot_roots_without_a_checkpoint_keep_their_9a_9b_decisions`・`_cos_root_unchanged`） |
 | 4 新しい表・列・event が無い | `git diff --name-only $b HEAD -- crates/task-core/migrations crates/task-core/src/store crates/task-core/src/model/events.rs \| wc -l` | `0` |
 | 4 本番への移行 | この file の『## 本番への移行』 | controller の判断の変化と人の確認の手順を書いた |

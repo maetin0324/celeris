@@ -462,23 +462,32 @@ pub(crate) fn download_dir_entries(dir: &std::path::Path) -> Vec<String> {
 /// lands after Chromium named the target, the cancelled download's `<guid>.crdownload` is in the
 /// dir, and Chromium reports `canceled` before its download sequence deletes that file, so the dir
 /// is checked once the deletion happened, not at the event. Waits on the dir's inotify events
-/// (ADR-0125); DOWNLOAD_EVENT_TIMEOUT is only the safety net. On the timeout the failure names
-/// each entry with its size.
+/// (ADR-0125) through `nix::libc` (the crate's nix has no inotify feature); DOWNLOAD_EVENT_TIMEOUT
+/// is only the safety net. On the timeout the failure names each entry with its size.
 pub(crate) fn wait_download_dir_holds_only(dir: &std::path::Path, kept: &[&str], canceled: &str) {
-    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
-    use std::os::fd::AsFd;
-    let inotify = Inotify::init(InitFlags::IN_CLOEXEC).expect("inotify");
+    use nix::libc;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: no pointers; a non-negative return is a new FD that nothing else owns.
+    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+    assert!(raw >= 0, "inotify: {}", std::io::Error::last_os_error());
+    // SAFETY: `raw` is the fresh FD from above.
+    let inotify = unsafe { OwnedFd::from_raw_fd(raw) };
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).expect("download dir path");
     // The watch is in place before the first look, so a change after any look wakes the poll.
-    inotify
-        .add_watch(
-            dir,
-            AddWatchFlags::IN_CREATE
-                | AddWatchFlags::IN_DELETE
-                | AddWatchFlags::IN_MOVED_FROM
-                | AddWatchFlags::IN_MOVED_TO,
+    // SAFETY: an open inotify FD and a NUL-terminated path that outlives the call.
+    let watch = unsafe {
+        libc::inotify_add_watch(
+            inotify.as_raw_fd(),
+            path.as_ptr(),
+            libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO,
         )
-        .expect("watch the download dir");
+    };
+    assert!(
+        watch >= 0,
+        "watch the download dir: {}",
+        std::io::Error::last_os_error()
+    );
     let mut want: Vec<String> = kept.iter().map(|g| (*g).to_owned()).collect();
     want.sort();
     let deadline = Instant::now() + DOWNLOAD_EVENT_TIMEOUT;
@@ -493,16 +502,46 @@ pub(crate) fn wait_download_dir_holds_only(dir: &std::path::Path, kept: &[&str],
             return;
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        let timeout = PollTimeout::try_from(left).expect("the safety net fits a poll timeout");
-        let mut fds = [PollFd::new(inotify.as_fd(), PollFlags::POLLIN)];
-        if poll(&mut fds, timeout).expect("poll the download dir watch") == 0 {
+        let timeout = i32::try_from(left.as_millis()).expect("the safety net fits a poll timeout");
+        let mut fds = [libc::pollfd {
+            fd: inotify.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        }];
+        // SAFETY: one valid pollfd for the call.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 1, timeout) };
+        if ready < 0 {
+            let err = std::io::Error::last_os_error();
+            assert_eq!(
+                err.kind(),
+                std::io::ErrorKind::Interrupted,
+                "poll the download dir watch: {err}"
+            );
+            continue;
+        }
+        if ready == 0 {
             panic!(
                 "the download dir never held only the completed downloads {want:?} \
                  (cancelled {canceled}) within {DOWNLOAD_EVENT_TIMEOUT:?}: {:?}",
                 download_dir_entries(dir)
             );
         }
-        inotify.read_events().expect("download dir events");
+        // Drain the events; the next look reads the dir itself. The buffer holds at least one
+        // event with the longest name.
+        let mut events = [0u8; 4096];
+        // SAFETY: a readable inotify FD and a writable buffer of `events.len()` bytes.
+        let read = unsafe {
+            libc::read(
+                inotify.as_raw_fd(),
+                events.as_mut_ptr().cast(),
+                events.len(),
+            )
+        };
+        assert!(
+            read > 0,
+            "download dir events: {}",
+            std::io::Error::last_os_error()
+        );
     }
 }
 

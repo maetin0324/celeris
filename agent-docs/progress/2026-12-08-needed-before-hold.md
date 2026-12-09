@@ -343,9 +343,9 @@ unit dl-cancel-race（2026-12-09）。main（「integrate wu/closeout (phase clo
 
 ### 直した場所
 
-- `crates/task-worker/src/browser_post_login_tests.rs`: `Agent::download_by_script` が download の guid を返す。新しい helper `wait_download_dir_holds_only(dir, kept, canceled)` は、download dir の名前の集合が完了した download の guid（allowAndName は file を guid で名付ける）だけになるまで待つ。待ちは dir の inotify（IN_CREATE・IN_DELETE・IN_MOVED_FROM・IN_MOVED_TO）を poll で待つ event 待ちで、watch を張ってから見るので見落としが無い。上限は既存の `DOWNLOAD_EVENT_TIMEOUT` だけで、時間を推測した sleep は足していない。上限に達すると、期待した guid・取り消した guid・`download_dir_entries`（各 entry の `名前 (大きさ bytes)`）を出して落ちる。
+- `crates/task-worker/src/browser_post_login_tests.rs`: `Agent::download_by_script` が download の guid を返す。新しい helper `wait_download_dir_holds_only(dir, kept, canceled)` は、download dir の名前の集合が完了した download の guid（allowAndName は file を guid で名付ける）だけになるまで待つ。待ちは dir の inotify（IN_CREATE・IN_DELETE・IN_MOVED_FROM・IN_MOVED_TO）を poll で待つ event 待ちで、watch を張ってから見るので見落としが無い。inotify・poll・read は task-worker の既存の依存 nix が再公開する `nix::libc` で呼ぶ（同じ file の既存の試験も `nix::libc::send`・`recv` を使う）。上限は既存の `DOWNLOAD_EVENT_TIMEOUT` だけで、時間を推測した sleep は足していない。上限に達すると、期待した guid・取り消した guid・`download_dir_entries`（各 entry の `名前 (大きさ bytes)`）を出して落ちる。
 - 同じ file の試験と `crates/task-worker/src/browser_launcher_run_tests.rs` の `launcher_credential_post_login_pair_login_then_reads_only_the_lms` は、取り消しの event の直後の `read_dir().count()` をやめ、同じ helper を `&[lms]` と取り消した guid で呼ぶ。
-- `crates/task-worker/Cargo.toml`: dev-dependencies の nix に `inotify`・`poll` の feature を足した（試験だけが使う。製品の build の feature は変わらない）。
+- `crates/task-worker/Cargo.toml` は変えていない。attempt 1 は dev-dependencies の nix に `inotify`・`poll` の feature を足し、この unit の範囲 check（変えてよい path は `crates/task-worker/src/browser_`・`agent-docs/progress/`・`agent-docs/adr/`）が `out of scope: crates/task-worker/Cargo.toml`（exit 1）で落ちた。attempt 2 は Cargo.toml を base に戻し、helper を `nix::libc` の直接の呼び出しに書き換えた。
 - 守る不変条件: 取り消した他 origin の download の file は dir に残らず、完了した file は LMS の 1 件だけ。旧い数え方は event と Chromium の file の削除の順に依存していたので、負荷の下で偽の失敗を出した。新しい待ちは削除を待つので順に依存しない。
 
 ### 試験と検査（この unit の HEAD で実行）

@@ -2188,3 +2188,148 @@ seq 728 で止め直していた）。(2) 段 `pilot-fix` の途中確認の con
      `ready` のまま dispatch だけを見送る表現は足さない。
    - 子 task の作成（kind task の unit）: `hold::is_held` の unit は子を作らない。
    - 試験は `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs`。
+
+## 付記（2026-12-09）: 残りの経路の needed_before の待ち
+
+task 01M9CM3MEY601YK0S9P1311DYG（記録は `agent-docs/progress/2026-12-09-needed-before-hold-paths.md`。経路の番号はその表の 1〜16）。関係: 付記（2026-12-08）、
+D7、D18、R2a 付記 9.（走っている run・判定・統合は止めない）、R2b 付記（子が走っている kind task の unit は replan で `running` のまま持ち越す）、
+[ADR 2026-11-21-cluster-job-wait-worker-decisions](2026-11-21-cluster-job-wait-worker-decisions.md)。同じ問いの決定の出し直しは
+task 01M9CM3MEDB5TEFJG2PCTNE1HY の範囲で、この付記では扱わない。
+
+### 契機
+
+付記（2026-12-08）は、計画の採用と `pending` → `ready` の昇格と子 task の作成に待ちの規則を当て、次を範囲外に残した（同じ付記の 6.・8.、記録の
+`agent-docs/progress/2026-12-08-needed-before-hold.md` の提案 1・3）。
+- 決定を出した時点で `running`・`needs_continuation`・`blocked(question|limit|continuation_cap|plan_issue)` だった unit（表の 11）。指された unit は
+  答えを待たずに続く。
+- 人の質問への回答で戻る unit（表の 12。`resume_after_answer`）。決定を見ずに `ready`・`needs_continuation` に戻る。
+- 後からの採用（`tree_adopt::prepare_adopt` の `release_dependents`）と `unit_task_deps::settle_external` の昇格（表の 5 の残り）。`hold::promotions` を通らない。
+- 人・CoS・celerisctl の replan（表の 3）。unit の止めが版の event と同じ transaction に無く、commit の時点で待ちのある unit が `ready` として記録される。
+- planner の採用の止め（表の 16。`Dispatcher::apply_tree_plan_holds`）。採用と別の transaction で、失敗は警告だけ。
+
+設計 brief は選択肢 B を採った。不採用の案と理由は下の「### 選択肢」に書く。
+
+### 決定
+
+1. **規則は 1 つ**: 「他の unit の open の決定に指された unit」（付記 2026-12-08 の 1. の「決定の待ちがある」unit。判定は `task_ops::decision::hold` の
+   `held_by_decisions` の 1 か所のまま）は、`ready`・`pending`・`needs_continuation`・`done` に進む時点で、その行き先の代わりに `blocked(decision)` にする。
+   - `blocked(question|limit|continuation_cap|plan_issue|cluster_jobs 等)`・`failed` に進むときは、その理由を保つ（`blocked(decision)` で上書きしない）。
+     規則はそこから戻る時点（質問への回答・job の終了・人の resume など）で当てる。
+   - **質問と決定の両方を持つ unit**: どちらが先でも、unit が次の run を起こすのは両方に答えが出た後になる。決定が先なら、unit の run が質問で
+     終わると `blocked(question)` になり（理由を保つ）、質問に答えた時点でまだ決定が open なら `blocked(decision)` に移る（4.）。質問が先なら、
+     `blocked(question)` のまま決定が出て（3. は止めない）、同じく回答の時点で移る。決定に先に答えた場合は、質問の回答で通常どおり戻る。人には
+     質問と決定が別々の件として届き、別々に答える。
+   - **self の止めとの違い**: 決定を出した run 自身の unit（`needed_before: ["self"]`）の止めは `run_settlement::work_unit::hold_for_worker_decisions`
+     のまま変えない。self の止めは、run の行き先が質問・失敗でも `blocked(decision)` にし、質問は決定の止めの文に畳む（「止めた質問: …」）。
+     理由: self では同じ run が質問と決定を同時に出しており、答えを入れた次の run が両方を扱う。1 件の止めで人に返せる。他の unit に指された
+     unit の質問は、その unit 自身の run が別の場面で出したもので、決定とは独立している。畳むと、質問と決定のどちらが先かで扱いが 2 通りになる
+     （選択肢 E）。
+2. **走行中の unit（`running`）**: 決定を出した時点で run を止めない（R2a 付記 9.。lease を取り消さない。選択肢 A は不採用）。run の終わり
+   （`run_settlement::work_unit` の WU の精算）で、まだ待ちがあれば次のように書く。
+   - 行き先が `needs_continuation` なら、通常の遷移（`running` → `needs_continuation`。checkpoint の記録はそのまま）の後に、止めの遷移
+     （`needs_continuation` → `blocked(decision)`、reason `decision`）を同じ書き込みに積む。
+   - 行き先が `ready`・`pending`・`done` なら、`running` から `blocked(decision)` にする（self の止めと同じ形: lease を外し、`plan_complete` を偽に
+     戻し、昇格・依存の止めの副作用を書かず、task の trigger も戻して最後の unit でも task を review に進めない）。`done` は記録しない
+     （WU の行の `done` も `done` への遷移も書かない）。
+   - 行き先が `blocked(question 等)`・`failed` なら 1. のとおり理由を保つ。
+   - **代償**: run が `done` で終わった unit も、答えを入れた run をもう 1 本起こす（run が 1 本増える。費用と時間がかかる）。その run は答えを
+     見て前の run の成果をそのまま認めるか、やり直す。`done` のまま答えを届けない案（選択肢 C）は、`needed_before` の「答えの前にこの unit を
+     終えない」の意味と self の止めの規則を 2 通りにするので採らない。
+3. **`needs_continuation` の unit**: 決定を出した時点（`Dispatcher::worker_decisions`）で `blocked(decision)` にする（今の `pending`・`ready` に加える）。
+   止めの行は `hold` の行の組み立て（`hold::hold_row`）で作り、`worker_decisions` に名指しの判定と行の組み立てを別に持たない。決定を出した時点の
+   `running` は 2.、`blocked(*)`・`failed` は 1. のとおりこの時点では書かない。
+4. **質問等への回答で戻る unit**: 回答の遷移（`blocked` → `ready`・`needs_continuation`、reason `answer`。D18 のとおり窓を 0 に戻す）は今のまま
+   残し、まだ待ちがあれば止めの遷移（→ `blocked(decision)`）を同じ書き込みに積む。回答の遷移を残す理由: 窓を 0 に戻したことと回答そのものが
+   events に残り、replay が同じ状態を出す。止めの遷移の `from` が戻り先を決める（5.）。
+5. **解放の戻り先**: 答え・取り下げで `held_by_decisions` が偽になった unit（`task_ops::decision::release_rows`）は、その unit の最後の止めの遷移
+   （`blocked(decision)` への `WorkUnitTransitioned`）の `from` に戻す。
+   - `from` が `needs_continuation` なら `needs_continuation`（2.・3.・4. で止めた continuation の続き。checkpoint から続ける）。
+   - kind task の unit で `from` が `running` なら `running`（6.）。`done` は書かない。
+   - 他は従来どおり、依存が満たされ段が今の段なら `ready`、でなければ `pending`。self の止め（leaf の `from` が `running`）は今と変わらない。
+   - **`waited_units` を畳めるか**: この task では畳まない。クラスタ job の終了の止め（`job_end_target`）は `blocked(cluster_jobs)` から直接
+     `blocked(decision)` を書くので、止めの遷移の `from` は `blocked` で、状態しか持たない `from` からは job の wait と他の止めを区別できない。
+     `waited_units`（`runs` 索引の最後の run が `Waiting`）は `from` が `blocked` の行の戻り先として残す。畳める条件は 2 つ: (a) job の終了の書き込みを
+     4. と同じ形（通常の遷移 → `needs_continuation` の後に止めの遷移）にする。(b) 本番の DB に、旧い形で書いた job の終了の止めの行
+     （`blocked(decision)` で最後の止めの遷移の `from` が `blocked`、最後の run が `Waiting`）が残っていないことを読み取り専用で確かめる。
+     撤去の責任者は 10. と同じ後続 task。
+6. **kind task の unit（子 task を持つ unit）**: 子 task は止めない（子は自分の run を続ける。子の状態を親の決定で書き換えない）。
+   - 子が `done` で終わった時点（`reconcile_tree_units` の照合で `unit_mirror` が `done` を写す前）に unit が指されていれば、unit を `running` から
+     `blocked(decision)` にする。`child_task_id` は保ち、`done`・`WorkUnitCommitted`・`head_commit` は書かない。
+   - 解放は `running` に戻す（5.）。`done` は書かない。次の照合の `unit_mirror` が、`commit_child_branch` の commit・`WorkUnitCommitted`・`head_commit`
+     を含めて `done` を写す。写しの owner は `reconcile_tree_units` の 1 か所のまま（解放の側で `done` を写す案は選択肢 G で不採用）。
+   - 止めている間の replan: `task_ops::execution::plan_replan` は、`blocked(decision)` で `child_task_id` のある kind task の unit を `running` で持ち越し、
+     子の結び付きを保つ（R2b 付記の「子が走っている kind task の unit は `running` のまま持ち越す」を広げる。選択肢 I）。続けて 9. の止めが
+     `running` → `blocked(decision)` を積むので、解放は 5. のとおり `running` に戻る。replay は持ち越しの遷移（to `running`）を `ExecutionPlanned` の前に
+     当て、`running` の行の子を保つので、`task_ops::replay` は変えない。子は作り直さない。
+   - 子の `failed`・`cancelled` の写し（`unit_mirror` が unit を `failed` にする）は 1. のとおり変えない。子がまだ無い kind task の unit は、付記
+     （2026-12-08）3. のとおり子を作らない。
+   - **代償**: 子の仕事は答えを見ずに進み、答えが方針を変えても子の成果はそのまま残る。答えに合わせるには、親の planner・人が replan で unit を
+     作り直すか、決定を取り下げる。子が `done` でも、答えまで親の段は進まず、子の branch は親に取り込まれない。
+7. **取り下げ**: 決定の取り下げ（`POST /decisions/{id}/withdraw`。`withdraw_rows`）は、走った後に止めた unit（2.・3.・4.・6. の `blocked(decision)`）も
+   `cancelled` にする（今の `pending`・`ready`・`blocked` の対象に含まれる。doc の「まだ走っていないもの」を直す）。代償: 走った分の成果
+   （leaf の WU の commit、kind task の unit の `done` の子の branch）は統合されない。取り下げは「この unit は要らない」という人の判断として扱う。
+8. **昇格の残り**: 後からの採用（`tree_adopt::prepare_adopt` の `release_dependents`）と `unit_task_deps::settle_external` の昇格は、行を `hold::promotions`
+   に通す。初回の人の採用（`tree_adopt::apply_plan_adoptions`）は `hold::promotions` を通さず、`tree_plan::plan_hold_writes` に任せる。理由:
+   `plan_hold_writes` は同じ採用で取り下げた決定（計画から消えた planner・human の決定）を除いた決定の行で判定する。昇格の側で先に止めると、
+   同じ採用で取り下げた決定に指された unit まで止まる。
+9. **採用と replan の止め（すべての origin）**: planner の replan、人の `PUT`、CoS の `PUT`（`put_plan_audited`）、celerisctl の replan、初回の採用の
+   どれでも、止めは `tree_plan::plan_hold_writes` の 1 か所で `leaf_too_large` → `limit` → 決定 の順に組み、版の event（`ExecutionPlanned`）の後に
+   同じ transaction で積む。
+   - planner は `TreePlanOutcome` を採用の関数（`execution::replan`・`plan_replan`・`adopt_plan_with_children`）に渡す。`Dispatcher::apply_tree_plan_holds`
+     （採用と別の transaction、失敗は警告だけ）と `tree_plan::replan_decision_events` は消す（`plan_hold_writes` に畳む）。
+   - store の `SqliteStore::execution_plan_replan(_tx)` と planner の採用の store 関数は、版の event の後に積む event を受け取る（crate 内の API の
+     引数。wire・HTTP・CLI の欄は足さない）。task-api の `put_plan_audited` もこれを使い、監査の行・版の event・止めの遷移を同じ transaction で書く。
+   - 止める行に先に積む「replan vN」の遷移は、行き先を `pending` にして残す（`ready` を記録しない）。replay は「replan vN」の遷移で kind task の
+     unit の子の結び付きを外す今の条件のまま動く（止めの遷移でも結び付きを外す案は選択肢 H で不採用）。6. の持ち越しの行は「replan vN」の遷移が
+     `running` になる。
+   - 順の理由: 決定の止めを先に積むと、`leaf_too_large`・`limit` の止めの対象（`pending`・`ready` の行）から unit が外れ、別の決定に答えると gate を
+     通らずに unit が走る（選択肢 D）。
+   - これで、replan の commit の時点で待ちのある unit が `ready` として記録されることは無くなる。
+10. **dispatch の前の止め直し（`hold::rehold_ready`・`hold::ready_holds`、`promotions` の `ready` の部分）**: 残し、`needs_continuation` の unit にも広げる
+    （continuation の dispatch の前にも呼ぶ）。
+    - 頼る writer: 待ちの規則を同じ transaction で当てられない次の 3 つ。`SqliteStore::recover_work_unit`（持ち主の無い `running` の WU を
+      `ready`・`needs_continuation` に戻す）、credential の再開（`credential_resume::requeue_work_unit`。`blocked` → `ready`・`needs_continuation`）、
+      repair の行（store の `review_repair_apply`・`delivery_repair_apply` が足す repair の WU）。
+    - 残す理由: 3 つとも task-core の store か lease・credential の高 risk の class にあり、store は `task_ops` の規則を呼べない（依存は task-ops →
+      task-core の一方向）。規則を store に写すと二重実装になり、lease・credential・store の class を広く変える（選択肢 F は不採用）。
+    - 代償: 3 つの writer の commit から次の dispatch までは、待ちのある unit が `ready`・`needs_continuation` として DB・GUI に見えうる（起こされは
+      しない）。止めの経路が writer と止め直しの 2 つになり、規則を当て忘れた新しい writer を止め直しが隠しうる。この task で直した writer
+      （2.〜9.）は writer ごとの試験で守り、止め直しに頼らない。
+    - 撤去の条件: 上の 3 つの writer が同じ transaction で規則を当て（書き込みを task-ops に移す、または task-ops が組んだ止めの行を store の
+      transaction に渡す）、writer ごとの試験で確かめた後に、`rehold_ready`・`ready_holds`・`dispatcher/work_units.rs` の呼び出し・`promotions` の
+      `ready` の部分を消す。
+    - 撤去の責任者: 後続の task。この task の closeout の unit が進捗の「提案」に書き、人（rmaeda）か operator が起票する。起票と撤去までは、
+      `task_ops::decision::hold` を変える unit が止め直しの範囲（上の 3 つの writer と `needs_continuation`）を保つ。
+11. **付記（2026-12-08）の読み替え**:
+    - 6.（範囲外の既知の残り）: 決定を出した時点の `running`・`needs_continuation`・`blocked(question 等)` の unit と、質問の回答で戻る unit は、本付記の
+      1.〜4. で規則を当てる。範囲外ではなくなる。
+    - 8.: 「replan の unit の止めは同じ transaction では積まない」は本付記 9. に置き換える（版の event の後に同じ transaction で積む）。「止め直しが
+      `tree_adopt`・`settle_external` の昇格の後も効く」は本付記 8. に置き換える（両者は `hold::promotions` を通す）。dispatch の前の止め直しは、本付記
+      10. の 3 つの writer のために残る。planner の採用の止めは `apply_tree_plan_holds` でなく 9. の `plan_hold_writes` が版と同じ transaction で積む。
+12. **足さないもの**: 新しい task・WU の状態、`blocked_reason`、DB の列・表・migration、event の種類、設定の欄、新旧の切替は足さない。待ちは既存の
+    `blocked(decision)` で表し、戻り先は既存の event（止めの `WorkUnitTransitioned` の `from`）から導く。足す分岐は run の終わり・決定を出した時点・
+    回答の直後・子の `done` の写し・解放の戻り先・昇格の残り・replan の「replan vN」の行き先・止め直しの範囲で、足す port は store の版の後の
+    event の引数（crate 内）と採用の関数の `Option<TreePlanOutcome>` の引数だけ。
+
+### 選択肢
+
+| 案 | 内容 | 採否と理由 |
+|---|---|---|
+| A | 決定を出した時点で走行中の run を止める（lease を取り消す） | 不採用。R2a 付記 9. に反し、途中の仕事を捨て、lease の class に触れる |
+| B | 上の 1.〜12.（1 つの規則、run は止めない、質問は残す、kind task の unit は子の `done` を答えまで写さない、採用・replan の止めは `plan_hold_writes` の 1 か所で版と同じ transaction、止め直しは `needs_continuation` に広げて残す） | 採用。待ちの表現は `blocked(decision)` の 1 つで、新しい状態を足さない。規則は `hold` の 1 か所、止めの組み立ては `plan_hold_writes` の 1 か所 |
+| C | 走行中の unit の run が `done` で終わったら（kind task の子が `done` になったら）`done` のままにする | 不採用。`needed_before` の意味と self の止めの規則を 2 通りにする |
+| D | planner の replan で版の transaction に決定の止めだけを積み、`leaf_too_large`・`limit` は採用の後の `apply_tree_plan_holds` に残す | 不採用。止めの組み立てが 2 か所になり、別の決定に答えると gate を通らずに unit が走る |
+| E | 他の unit に指された unit の run が質問で終わったら、self と同じく質問を決定の文に畳む | 不採用。質問と決定の順で扱いが 2 通りになる |
+| F | 止め直しを外し、`recover_work_unit`・credential の再開・repair の行にも同じ transaction で規則を当てる | 不採用（この task）。store は `task_ops` の規則を呼べず、写すと二重実装。撤去の条件と責任者を 10. に書いた |
+| G | 子の `done` の時点で止めた kind task の unit の解放で、子の `done` を直接写す（または `ready` に戻す） | 不採用。`done` の写しの owner は `reconcile_tree_units` で、git に触れない解放で写すと commit・`WorkUnitCommitted`・`head_commit` が抜ける。`ready` に戻すと照合にも子の作成にも拾われない |
+| H | replan の止めの遷移でも replay が kind task の unit の子の結び付きを外す | 不採用。子の `done` の時点の止めは結び付きを保つ必要があり、区別に reason の追加と event-apply の class の変更が要る |
+| I | 止めている間の replan で、子のある `blocked(decision)` の kind task の unit を `running` で持ち越す | 採用（6.）。持ち越さないと replan が `child_task_id` を外し、答えの後に子が作り直される |
+
+### 守る不変条件と試験
+
+- open の決定の `needed_before` か `needs_decisions` の未回答に指された unit は、2.〜9. のどの writer の後も `pending`・`ready`・`needs_continuation`・`done`
+  として commit されない（10. の 3 つの writer は次の dispatch の前に止まる）。試験の接頭辞は `needed_before_hold_`（task-dispatch の
+  `dispatcher/tests/tree_decisions/needed_before_hold.rs` ほか、task-api の CoS の `PUT`）。各経路の試験の名前は記録の表に書く。
+- 走行中の run は取り消さない（lease-single-holder）。done の判定（checks・reviewer）と費用の精算は変えない。
+- 決定に答えると止めた unit が 5. の戻り先に戻って dispatch され、答えが run の前置きに入る。origin planner の決定、`needed_before: ["self"]`、
+  取り下げ、関係の無い unit の dispatch、付記（2026-12-08）で直した経路の挙動は変わらない。replay（`task_ops::replay`）は DB の行と一致する。

@@ -519,12 +519,10 @@ impl Dispatcher {
                 task_core::NextStep::Stuck(_)
             )
         };
-        // ADR-0072 D18（Phase E2）/ D17（Phase E4）: 人の回答（`Trigger::Answer` で Task が
-        // `Blocked` から `Ready` に戻った）で、`blocked(question|limit)` の WU を再開する（窓は 0 に
-        // 戻る。`Ready`/`NeedsContinuation` が無い = `next_work_unit` が `Stuck` を返すときだけ試す）。
-        // E4: `Continue{why: Replan}`（WU の failed/limit から replan する。下）でも Task は
-        // `running → ready` に戻るので、**直前の `Transitioned.reason` が実際に `"answer"` のとき
-        // だけ**再開する（`replan` を誤って人の回答扱いにしない）。
+        // ADR-0072 D18（Phase E2）/ D17（Phase E4）: 人の回答（`Trigger::Answer` で Task が `Blocked` から `Ready` に戻った）で、
+        // `blocked(question|limit)` の WU を再開する（窓は 0 に戻る。`Ready`/`NeedsContinuation` が無い = `next_work_unit` が
+        // `Stuck` を返すときだけ試す）。E4: `Continue{why: Replan}`（WU の failed/limit から replan する。下）でも Task は `running → ready` に
+        // 戻るので、**直前の `Transitioned.reason` が実際に `"answer"` のときだけ**再開する（`replan` を誤って人の回答扱いにしない）。
         if stuck {
             let just_answered = self
                 .store

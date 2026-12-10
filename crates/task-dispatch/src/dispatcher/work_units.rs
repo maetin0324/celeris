@@ -4,6 +4,20 @@ use super::*;
 use crate::run_settlement::{self, AskReason, ReplanOrAsk};
 use task_core::execution_plan::WU_BASE_ENV;
 
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 7 の競合の再現）。[`Dispatcher::promote_newly_ready`] が昇格の行と
+    /// 判定（`hold::promotions`）を書き込みの transaction の外で読んだ後・書く前に、書く行があれば 1 回だけ呼ぶ。別の thread（API）が
+    /// その間に決定を commit する形を、sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
+    pub(crate) static BEFORE_PROMOTE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 9 の競合の再現）。dispatch gate の回答の再開
+    /// （`resume_after_answer` → `hold::after_answer`）が判定を書き込みの transaction の外で読んだ後・書く前に 1 回だけ呼ぶ。
+    /// 使い方と制約は [`BEFORE_PROMOTE_WRITE`] と同じ。
+    pub(crate) static BEFORE_ANSWER_RESUME_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl Dispatcher {
     /// ADR-0072 D14/D6・E4 (g): `wu.spec.checks` を `review::exec_check_outcome`（review.rs の `Check::Command` 実行を再利用）で
     /// 実行し、列の最後に health の項目（ADR 2026-11-08-health-enforcement-loop D1.2。base は `wu.base_commit`、head は WU の HEAD）を
@@ -542,6 +556,10 @@ impl Dispatcher {
                         resumed,
                         &now,
                     )?;
+                    #[cfg(test)]
+                    if let Some(hook) = BEFORE_ANSWER_RESUME_WRITE.with(|h| h.borrow_mut().take()) {
+                        hook();
+                    }
                     self.store
                         .work_unit_transition_with_events(task_id, row, events)?;
                 }
@@ -610,6 +628,10 @@ impl Dispatcher {
         let now = rfc3339(OffsetDateTime::now_utc());
         let promotions = task_ops::decision::hold::promotions(&self.store, task_id, units, &now)?;
         let promoted = !promotions.is_empty();
+        #[cfg(test)]
+        if promoted && let Some(hook) = BEFORE_PROMOTE_WRITE.with(|h| h.borrow_mut().take()) {
+            hook();
+        }
         for (row, event) in promotions {
             self.store.work_unit_transition(task_id, row, event)?;
         }

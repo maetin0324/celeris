@@ -67,24 +67,14 @@ async fn get_manifest(
             crate::publish::manifest_status(
                 store,
                 &env.api.inner.view.workspace_roots,
+                env.kb_root.as_deref().ok(),
                 task_id,
                 &manifest_id,
                 version,
-                &mut |project, r| reference_status(store, &env, project, r),
             )
         })
         .await?;
     Ok(json_response(StatusCode::OK, &view))
-}
-
-/// manifest の参照を戦略の文書と同じ解決の関数（`cos::strategy_gate::Reader::lookup`）で引く。
-fn reference_status(
-    store: &task_core::store::SqliteStore,
-    env: &crate::cos::operations::DispatchEnv,
-    project: &task_core::Project,
-    r: &task_core::strategy::Reference,
-) -> Result<task_core::strategy::RefStatus, ApiProblem> {
-    crate::cos::strategy_gate::Reader::new(store, env, project.id.to_string()).lookup(project, r)
 }
 
 async fn list_decisions(State(state): State<ApiState>, RawQuery(raw): RawQuery) -> ApiResult {
@@ -142,10 +132,10 @@ async fn answer(
             crate::publish::check_before_sign(
                 store,
                 &env.api.inner.view.workspace_roots,
+                env.kb_root.as_deref().ok(),
                 &decision_id,
                 payload.option.as_deref(),
                 &by,
-                &mut |project, r| reference_status(store, &env, project, r),
             )?;
             answer_op(store, &decision_id, payload, &by, human, None)?.direct()
         })
@@ -350,10 +340,10 @@ async fn revise(
             crate::publish::check_before_sign(
                 store,
                 &env.api.inner.view.workspace_roots,
+                env.kb_root.as_deref().ok(),
                 &decision_id,
                 payload.option.as_deref(),
                 &by,
-                &mut |project, r| reference_status(store, &env, project, r),
             )?;
             revise_op(store, &decision_id, payload, &by, human, None)?.direct()
         })

@@ -17,13 +17,16 @@ completed: 2026-12-10
 - 直し: ランナーの目印 `CELERIS_LLM_SOURCE_UNREACHABLE` → adapter が `Exhausted` → 既存の source cooldown → 次の run が route の次の候補を選ぶ。
 - 旧い説明（`celeris/cheap`・proxy 内の fallback・langmem = Qwen）を今の挙動に直した: `dispatcher.rs` の doc comment、`probe.rs` の module doc、
   `config/celeris.example.toml` の `[knowledge.langmem]` と `[route_defaults.langmem]`、`docs/guides/knowledge.md` §7・§7.1（(4) を追加）、
-  `task-api` の `knowledge.via` の doc comment（`api-v1.schema.json` を再生成）と `docs/api/v1/api.md`。ADR-0132 に付記を足した。
+  `task-api` の `knowledge.via` の doc comment（`api-v1.schema.json` と web の写し `web/api/generated/schema.json` を再生成）と
+  `docs/api/v1/api.md`。ADR-0132 に付記を足した。
 
 ## 変更（commit の件名）
 - `adr: 知識候補抽出の source・model は route で選び、答えない source は cooldown にする`
 - `knowledge: langmem の接続不能を供給側の失敗にして route の次の候補へ回す`
 - `phase 1: doc comment を短くし、進捗の front matter を直す`
 - `docs: langmem の旧い倒し方（celeris/cheap・proxy 内 fallback・langmem = Qwen）の説明を route の挙動に直す`（review の差し戻し: example config の旧い説明）
+- `progress: 差し戻しの直しと提出時の検査を書く`
+- `web: knowledge.via の説明を直した API schema の写しを再生成する`（review の差し戻し: `web/api/generated/schema.json` に旧い説明が残り `gen-types.mjs --check` が exit 1）
 
 ## 試験
 - `task-worker` `langmem/tests.rs`: 目印 → `Exhausted`、目印なし → 分類しない（倒さない）、ランナーの判定（接続・5xx・cause の鎖は真、4xx・その他は偽）。
@@ -43,6 +46,7 @@ completed: 2026-12-10
 - `cargo clippy --workspace -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
 - `UPDATE_SCHEMA=1` で再生成した後、`cargo nextest run -p task-api committed_schema_matches_generated` → 1 passed
+- `node web/scripts/gen-types.mjs --check` → exit 0（直す前は `stale web/api/generated/schema.json` で exit 1）
 
 ## 未解決
 - 端から端まで（Exhausted の後の requeue で次の run が claude_oauth を選ぶ）を 1 本で通す試験は無い。各段は個別の試験で押さえた（上の「試験」と既存の `route_failure`・`route_launch` の試験）。

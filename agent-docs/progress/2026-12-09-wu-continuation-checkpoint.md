@@ -2,7 +2,7 @@
 title: 回収した作業単位の continuation の run に、前の run の checkpoint が渡らない不具合を直す
 tasks: [01M9E8CT4JFYEM0D89KZ5CB6Y6]
 status: running
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 # 回収した作業単位の continuation の run に、前の run の checkpoint が渡らない不具合を直す
 
@@ -233,13 +233,22 @@ task-dispatch は変えていない（unit dispatch が続ける）。
 読む試験が無い。`recover_work_unit` の試験（`orphan_work_units::`）は「どれかの run に checkpoint」の判定を通るだけで、
 replan の前の run・行を書く前に落ちた run・同じ `started_at` を区別しない。窓の規則と列の削除はここでしか確かめられない。
 
-試験の出力（提出時の HEAD で実行）:
+試験の出力（4 回目の run の提出時の HEAD で実行）:
+
+- `cargo nextest run -p task-core -p task-ops -p celeris-campaign --no-fail-fast` → exit 0。3207 tests run: 3207 passed
+  （11 slow）、10 skipped。`-E 'test(last_checkpoint_run_) | test(credential_wait::tests::migration_creates_tables_and_version_is_81) | test(ops_r1_trace)'`
+  に絞ると 15 tests run: 15 passed（`last_checkpoint_run_` の 11 件、版の固定の試験、`ops_r1_trace` の試験）。
+- `cargo check --workspace --tests` → exit 0（警告は vendor の deno_core と `goal_loop_impl_e2e.rs` の既存の 2 件だけ）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- task の受け入れ条件 6 の command（credential・lease の class と `task_ops::decision` の差分、`credential_wait_tests.rs` の
+  版の固定 1 行の例外）→ exit 0（差分の一覧も、版の固定以外の行も空）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path に `crates/task-dispatch` は無い（`git merge-base HEAD main` からの
+  `crates/task-dispatch` の差分は unit repro の試験 2 file だけ）。
+
+2 回目の run の出力（参考。`credential_wait_tests.rs` を直す前）:
 
 - `cargo nextest run -p task-core -p task-ops --no-fail-fast` → exit 100。2226 tests run: 2225 passed、1 failed、1 skipped。
-  `last_checkpoint_run_` の 11 件は通る。落ちたのは `store::credential_wait::tests::migration_creates_tables_and_version_is_81`
-  （`crates/task-core/src/store/credential_wait_tests.rs:56` の `assert_eq!(crate::SCHEMA_VERSION, 127)`、`left: 128`、`right: 127`）
-  だけ。この file は credential の class（`^crates/task-core/src/store/credential_wait`）で、この unit も task も変えてはいけない
-  ので直していない（下の「範囲の衝突」）。
+  落ちたのは `store::credential_wait::tests::migration_creates_tables_and_version_is_81`（`left: 128`、`right: 127`）だけ。
 - `cargo nextest run -p task-dispatch -p celeris -p celerisctl -p task-api -p celeris-campaign --no-fail-fast -E 'test(wu_cp_) | test(project_evidence_integrity) | test(orphan_work_units::) | test(credential_e2e::) | test(credential_resume::) | test(needed_before_hold_) | test(cluster_job_wait::) | test(continuation_cap::) | test(session_resume::) | test(work_units::) | test(ops_r1_trace) | test(instance_handoff) | test(unpromoted) | test(no_migrate) | test(replay)'`
   → exit 100。205 tests run: 202 passed、3 failed。落ちたのは `wu_cp_repro_` の 3 件だけ（unit dispatch が直す）。
   `wu_cp_repro_credential_resume_keeps_the_continuation_checkpoint` は 369 行の `last_checkpoint_run_id == None` の assert で
@@ -252,25 +261,39 @@ replan の前の run・行を書く前に落ちた run・同じ `started_at` を
   `DROP COLUMN last_checkpoint_run_id` の migration がある）→ exit 0。credential・lease の class と `task_ops::decision` の
   `git diff --quiet $(git merge-base HEAD main) -- …` → exit 0。
 
-範囲の衝突（計画の直しが要る）:
+範囲の衝突（解決済み）:
 
-- 列を消す migration は `SCHEMA_VERSION` を 128 に上げる。版を固定する試験が credential の class の
-  `crates/task-core/src/store/credential_wait_tests.rs:56` にあり、この 1 行を 128 に直さない限り
-  `cargo nextest run -p task-core` は exit 0 にならない。直すと WU の check（credential の class の差分 0）と task の受け入れ
-  条件 3 に反する。どちらかを変える判断が要る。
-- 版の固定と巻き戻しの fixture は WU の範囲 check の外の file にもある（`crates/task-core/src/delivery.rs`・
-  `crates/task-core/src/cron/store_tests.rs`・`crates/task-core/src/cluster_job/tests.rs`・`crates/campaign/src/ops_r1_trace.rs`）。
-  migration を足すと直さずには試験が通らないので直した。範囲 check はこの 4 file を範囲外として挙げる。
-- 3 回目の run（2026-12-09）で、計画の 2 つの check を同じ cwd で走らせ直した。nextest の check は exit 100
-  （2226 tests run: 2225 passed、1 failed。落ちたのは上の 1 件だけ）、範囲 check は exit 1（上の 4 file）。成果を
-  どう直しても通らないので、`yield.plan_issue` で計画の直し（範囲 check に 4 file を足す、credential_wait_tests.rs の
-  版の固定 1 行を例外にする人の決定）を申告した。
+- 列を消す migration 0128 は `SCHEMA_VERSION` を 128 に上げる。版を固定する試験が credential の class の
+  `crates/task-core/src/store/credential_wait_tests.rs:56` にあり、2・3 回目の run の計画では、この 1 行を直すと WU の check
+  （credential の class の差分 0）と task の受け入れ条件 3 に反した。3 回目の run は `yield.plan_issue` で計画の直しを申告した
+  （そのときの nextest の check は exit 100、2226 tests run: 2225 passed、1 failed。範囲 check は下の 4 file で exit 1）。
+- 人の決定 cred-pin の答えは a（人〈rmaeda〉が選び、operator が取り次いだ。2026-12-10 02:43Z）。列を消し、
+  `credential_wait_tests.rs` の `assert_eq!(crate::SCHEMA_VERSION, N);` の 1 行だけを例外とする。credential・lease の class と
+  `task_ops::decision` の挙動は変えない。task の受け入れ条件（6・7）と目的の「変えないもの」は CoS がこの例外を含む文に書き換えた。
+- 4 回目の run の差分（commit「store: credential_wait_tests.rs の版の固定 1 行を migration 0128 の版 128 に合わせる（人の決定 cred-pin a）」）:
+
+  ```diff
+  @@ -56 +56 @@ fn migration_creates_tables_and_version_is_81() {
+  -    assert_eq!(crate::SCHEMA_VERSION, 127);
+  +    assert_eq!(crate::SCHEMA_VERSION, 128);
+  ```
+
+  この file のほかの行は変えていない。`grep -rnE 'SCHEMA_VERSION, *1[0-9]{2}|schema_version\(\)[^;]*1[0-9]{2}\)' crates --include=*.rs`
+  に 128 以外の版の固定は残っていない。
+- 版の固定と巻き戻しの fixture を直した範囲外の 4 file（`crates/task-core/src/delivery.rs`・`crates/task-core/src/cron/store_tests.rs`・
+  `crates/task-core/src/cluster_job/tests.rs`・`crates/campaign/src/ops_r1_trace.rs` の対応版数）は計画 v2 の範囲に入った。
+- 旧い記述の撤去の記録（commit「adr: ADR-0072 に列 work_units.last_checkpoint_run_id の置き換え（ADR 2026-12-09-wu-continuation-checkpoint）の付記を足す」）:
+  `agent-docs/adr/0072-task-execution-decomposition.md` の末尾に節「ADR 2026-12-09-wu-continuation-checkpoint による置き換え
+  （2026-12-09）」を足した。D5 の表 `work_units` の列 `last_checkpoint_run_id`（173 行）、「Phase E2b 実装時の逸脱・明確化」の
+  「`runs.session_id` と `work_units.last_checkpoint_run_id` は常に `None` にした」（1233〜1236 行）、「Phase E4b 実装時の逸脱・明確化」の
+  「『常に `None`』で妥協している」（1421 行）の `last_checkpoint_run_id` の部分が、migration 0128 と `runs.checkpoint_json` からの導出
+  で置き換わったことを書いた。既存の 1695 行は変えていない（足す前の file と先頭 1695 行の `diff` が差分 0）。
 
 ## 未解決
 
 - `planner_budget::review_fail_replan_planner_gets_the_planner_budget` が全体の実行で落ちることがある（この task の範囲外）。
-- unit store: 列を消す migration の版 128 と、credential の class の試験 `credential_wait_tests.rs` の版 127 の固定が衝突する
-  （「### store」の「範囲の衝突」）。WU の範囲 check は版の固定を直した範囲外の 4 file を挙げる。
+- （解決済み、2026-12-10）unit store: 列を消す migration の版 128 と、credential の class の試験 `credential_wait_tests.rs` の版 127 の
+  固定の衝突。人の決定 cred-pin a でこの 1 行を例外にし、128 に直した（「### store」の「範囲の衝突（解決済み）」）。
 - ADR 2026-12-09-wu-continuation-checkpoint D2 の「残る隙間」: replan の後の最初の試行が run の行を書く前に落ち、その後の
   試行が回収されると、replan の前の最も新しい行（`seq` が小さく checkpoint を持つ）が窓に入りうる。閉じるには窓の始まりを
   記録する新しい状態が要るので、この task では足さない。

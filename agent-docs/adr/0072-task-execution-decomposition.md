@@ -1693,3 +1693,15 @@ ADR-0079（再帰的な task 分解）が次を置き換える。本文は書き
 `--message-file` で渡す。どのアダプタも spawn の前に `subprocess::check_arg_lengths` で 1 引数・1 環境変数が 128 KiB 未満であることを確かめ、
 超えればアダプタ名と大きさを名指しした `AdapterError::Other` で落ちる。`prompt.txt` の記録は変えない。詳細は `docs/progress/phase-F.md`
 「F5-fix10」。
+
+## ADR 2026-12-09-wu-continuation-checkpoint による置き換え（2026-12-09）
+
+ADR 2026-12-09-wu-continuation-checkpoint が次を置き換える。本文は書き換えない。**D5 の表 `work_units` の列 `last_checkpoint_run_id`**
+（D5 の SQL の定義）は migration 0128（`ALTER TABLE work_units DROP COLUMN last_checkpoint_run_id`、`SCHEMA_VERSION` 128）で消えた。
+`WorkUnitRow.last_checkpoint_run_id` は列を持たない読み取り専用の導出値になり、`work_units` を読む SELECT が `runs.checkpoint_json`
+（正本）から「現在の窓（D17 の replan の後）の run のうち checkpoint を持つ最後の run」を導いて入れる（同 ADR D1・D2）。
+`recover_work_unit`・`work_unit_continuation_context`・`credential_resume::requeue_work_unit` はこの同じ導出値を読む（同 ADR D3）。
+このため「Phase E2b 実装時の逸脱・明確化」の「`runs.session_id` と `work_units.last_checkpoint_run_id` は常に `None` にした」と、
+「Phase E4b 実装時の逸脱・明確化」の「`work_units`/`runs` の再構築が `session_id`/`last_checkpoint_run_id` を『常に `None`』で妥協している」
+のうち、`last_checkpoint_run_id` の部分はもう当たらない。replay（`rebuild_work_units_and_runs`）は導出値を書かず、diff（`wu_field_pairs`）も
+比べない。`runs.session_id` についての記述は変わらない。列を消す根拠（全行 NULL、どの writer も書かなかった）は同 ADR D5。

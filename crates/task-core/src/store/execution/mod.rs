@@ -2,6 +2,7 @@
 //! 判断（`decisions`）・木（ADR-0079）・修復/再計画（D16/D17）の永続化。子 module の item は
 //! `pub(in crate::store)` で、store の外には出さない。
 
+mod checkpoint_window;
 mod decisions;
 mod plans;
 mod repair;

@@ -530,13 +530,14 @@ fn migration_0034_adds_cluster_job_waits_to_a_schema_33_db() {
              DROP TABLE project_briefs; ALTER TABLE projects ADD COLUMN secretary_summary TEXT; \
              DROP TABLE terminal_session_events; ALTER TABLE node_sessions DROP COLUMN policy_key; \
              DROP TABLE health_inventory_runs; \
+             ALTER TABLE work_units ADD COLUMN last_checkpoint_run_id TEXT; \
              DELETE FROM schema_migrations WHERE version >= 34;",
         )
         .unwrap();
     }
     let store = SqliteStore::open(&path).unwrap();
     assert_eq!(store.schema_version().unwrap(), crate::SCHEMA_VERSION);
-    assert_eq!(crate::SCHEMA_VERSION, 127);
+    assert_eq!(crate::SCHEMA_VERSION, 128);
     assert!(store.cluster_job_waits_waiting().unwrap().is_empty());
     assert!(store.get(t.id).unwrap().is_some());
 }
@@ -944,7 +945,7 @@ fn migration_0127_keeps_wait_rows_and_accepts_nqsv() {
         );
     }
     let store = SqliteStore::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 127);
+    assert_eq!(store.schema_version().unwrap(), 128);
     let kept = store.cluster_job_wait_get("w-pbs").unwrap().unwrap();
     assert_eq!(kept.scheduler, ClusterScheduler::Pbs);
     assert_eq!(kept.jobs, ids(&["315477"]));

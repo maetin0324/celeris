@@ -831,7 +831,6 @@ pub fn plan_replan(
                 row.continuations = 0;
                 row.retries = 0;
                 row.last_run_id = None;
-                row.last_checkpoint_run_id = None;
                 if v3 {
                     row.needs_decisions = needs_decisions;
                 }

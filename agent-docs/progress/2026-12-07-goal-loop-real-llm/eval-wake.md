@@ -17,7 +17,8 @@ ADR: [2026-12-10-evaluation-record-wake](../../adr/2026-12-10-evaluation-record-
   試行の記録・他の成果物・案件の無い task・root でない task は作らない。mode `off` には入らない。再配送で増えない。
 - 実装の試験で、wake だけでは足りないことが分かった。wake は規則 1d の `pc/checkpoint/act` を起こすが、act（replan）は event を残さず
   phase を `waiting` にするので、9b の `pc/review-failed/strategy-next` が次の wake まで判定されない。ADR の D7 として、
-  `to_decision` が `pc/checkpoint/act` の判断（timer の無いもの）に 0 秒の timer を付けた。これで cron の wake なしで act → 試行 2 の
+  `pc/checkpoint/act` の判断（timer の無いもの）の記録の `next_wake_at` を 0 秒後にした（`ProjectDecision::next_wake_after`、
+  `project_controller.rs`。tick の `project_wake.rs` が使う）。これで cron の wake なしで act → 試行 2 の
   root の起票まで進む（試験 `goal_loop_eval_wake_review_failed_pivot_without_cron_launches_attempt_2`）。D7 は objective に書かれていない
   追加の変更で、review で判断してほしい（下の『未解決』1）。
 - `scripts/dev/long-horizon-pilot/`・control-ts・C11 の fixtures・approval-item5.json・評価器の prompt は変えていない。実 LLM は流していない。
@@ -36,8 +37,8 @@ ADR: [2026-12-10-evaluation-record-wake](../../adr/2026-12-10-evaluation-record-
 4. 選択肢: (a) driver が評価の後に wake を送る（owner の外の回避策なので退けた）、(b) 評価の待ちに短い timer（control-ts の規則の変更で
    範囲の外）、(c) `write_record` が直接 wake を積む（event の cursor を通らず再配送の扱いが別になる）、(d) 既存の種類を流用する
    （TTL と dry_run の扱いが違う）、(e) 新しい種類 `evaluation_recorded` を event から導く（採用）。実装の後に D7（act の 0 秒の timer）を足した。
-5. 新しい状態・分岐・fallback・port: wake の種類 1 つ（`evaluation_recorded`）と `wakes_for_event` の分岐 1 つ、`to_decision` の
-   `pc/checkpoint/act` の timer の分岐 1 つ。fallback・port は無し。
+5. 新しい状態・分岐・fallback・port: wake の種類 1 つ（`evaluation_recorded`）と `wakes_for_event` の分岐 1 つ、
+   `ProjectDecision::next_wake_after` の `pc/checkpoint/act` の timer の分岐 1 つ。fallback・port は無し。
 6. 撤去対象: 無し（旧い経路は無い）。試験の doc の「`ArtifactProduced` は wake を作らない」と cron で進む説明を今の挙動に直した。
 7. 不変条件: 最終の記録 1 件で wake 1 件・他は 0 件・再配送で 1 件・mode off で 0 件（`goal_loop_eval_wake_final_record_wakes_once_and_nothing_else`）。
    cron なしで act と strategy-next と試行 2 の root（同 `…_without_cron_launches_attempt_2`）。migration は行を消さない
@@ -50,7 +51,10 @@ ADR: [2026-12-10-evaluation-record-wake](../../adr/2026-12-10-evaluation-record-
   schema 版の assert（task-core の試験）、`roadmap_tests.rs` の 0112 への巻き戻しに 128 を足した。
 - `crates/campaign/src/ops_r1_trace.rs`: `SUPPORTED_SCHEMA_VERSIONS` に 128 と migration の説明。
 - `crates/task-dispatch/src/project_controller.rs`: `wakes_for_event` が最終の記録の `ArtifactProduced`（案件の root）を `evaluation_recorded` にする。
-- `crates/task-dispatch/src/dispatcher/project_decider_ts.rs`: `to_decision` が `pc/checkpoint/act` の timer の無い判断に `next_wake_after_secs = 0`（ADR D7）。
+- `crates/task-dispatch/src/project_controller.rs`: `ProjectDecision::next_wake_after` が `pc/checkpoint/act` の timer の無い判断に 0 秒を返す（ADR D7）。
+  `crates/task-dispatch/src/dispatcher/project_wake.rs`: tick が判断の記録の `next_wake_at` をこれで決める。
+  1 回目の run は D7 を `project_decider_ts.rs` の `to_decision` に置き、範囲の check（`project_decider_ts.rs` は WU の範囲の外）で落ちた。
+  2 回目の run で `to_decision` を base に戻し、D7 を上の 2 file に移した（ADR の D7 と『退けた案』を直した）。
 - 試験（新）: `crates/task-dispatch/src/dispatcher/tests/goal_loop_eval_wake.rs`（`goal_loop_impl_e2e_strategy_pivot.rs` の子 module）、
   `crates/task-core/src/store/project_wake_migration_tests.rs`。
 - `goal_loop_impl_e2e_strategy_pivot.rs`: doc の手順 8 と「直した理由」の cron と `ArtifactProduced` の説明を今の挙動に直した。9b の試験の

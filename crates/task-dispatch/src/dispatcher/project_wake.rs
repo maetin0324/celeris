@@ -506,7 +506,7 @@ impl Pass<'_> {
             effect_json,
             has_effect: decision.effect.has_effect(),
             next_wake_at: decision
-                .next_wake_after_secs
+                .next_wake_after()
                 .map(|secs| self.now + time::Duration::seconds(secs as i64)),
             phase: decision.phase,
             evidence_mark: Some(evidence_mark),

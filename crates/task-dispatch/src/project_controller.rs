@@ -134,6 +134,17 @@ impl ProjectDecision {
             rule_id: rule_id.into(),
         }
     }
+
+    /// 判断の記録の `next_wake_at` に使う秒。ADR 2026-12-10-evaluation-record-wake D7: 途中評価を行動に写した
+    /// 判断（規則 1d の `pc/checkpoint/act`）は、timer が無ければ 0 秒にして次の tick で判定する。写し済みは記録した
+    /// 判断から導く（`project_snapshot` の D5.3）ので、写しを待っていた規則（9a の cp の枝・9b の次の版の起票）の入力は
+    /// この判断の commit で変わるが、event を残さないので wake が来ない。次の判断は別の規則になり、繰り返さない。
+    pub(crate) fn next_wake_after(&self) -> Option<u64> {
+        if self.rule_id == task_core::project_proposal::CHECKPOINT_ACT_RULE {
+            return Some(self.next_wake_after_secs.unwrap_or(0));
+        }
+        self.next_wake_after_secs
+    }
 }
 
 /// 判定の口（A1）。A3 が TS の `PolicyScript::project_controller` と接続する。`Err` は再試行（backoff）。

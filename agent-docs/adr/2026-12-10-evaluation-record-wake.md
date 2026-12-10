@@ -43,13 +43,15 @@ WU standin-e2e-b の stub の試行（`test-strategy-pivot-stub.sh`）では、�
    SQLite は CHECK を変えられないので、migration 0115 と同じく表を作り直し、行をそのまま写す（未消費の wake・消費の記録を消さない）。
    0112 の index `project_wakes_pending` と 0118 の trigger `project_wakes_keep_max`（表と一緒に消える）を作り直す。SCHEMA_VERSION は 128。
 6. achieved の案件の数え直し（`project_guard::evidence_wake`）には入れない。評価の記録は達成の根拠の失効ではない。
-7. 規則 1d の判断（rule `pc/checkpoint/act`）で timer の無いもの（replan・escalate）は、`to_decision`
-   （`crates/task-dispatch/src/dispatcher/project_decider_ts.rs`）が `next_wake_after_secs = 0` を付け、次の tick で判定する。
+7. 規則 1d の判断（rule `pc/checkpoint/act`）で timer の無いもの（replan・escalate）は、判断の記録の `next_wake_at` を
+   0 秒後にし、次の tick で判定する。秒は `ProjectDecision::next_wake_after`（`crates/task-dispatch/src/project_controller.rs`）が
+   決め、tick（`crates/task-dispatch/src/dispatcher/project_wake.rs`）が判断の記録に書く。TS の行動の写し（`to_decision`）は変えない。
    実装の試験（下の 2 つ目）で、1〜5 だけでは act の後に止まることが分かった。act の replan は CoS 入力を積んで phase を
    `waiting` にし、event を残さないので、写しを待っていた規則（9b の `pc/review-failed/strategy-next`・9a の cp の枝）が
    次の wake まで判定されない。写しは効果の状態によらず写し済みになる（`project_snapshot` の D5.3。`failed` だけ除く）ので、
    次の tick の判断は別の規則になり、0 秒の timer は繰り返さない。前例は guard の失効の再判定（`project_guard.rs` の
-   `next_wake_after_secs = Some(0)`）。control-ts の規則と snapshot の形は変えない。
+   `next_wake_after_secs = Some(0)`）。control-ts の規則と snapshot の形は変えない。写し済みは記録した判断から導く controller の
+   状態の規則なので、決定器の種類によらず controller の判断の型に置く。guard の判断の rule は `pc/guard/…` で、この規則に当たらない。
 
 ## 退けた案
 
@@ -64,6 +66,9 @@ WU standin-e2e-b の stub の試行（`test-strategy-pivot-stub.sh`）では、�
   `dry_run` の扱いも違う。意味の違うものを 1 つにまとめない（変更の規約 8）。
 - **D7 を control-ts の規則 1d の replan に `next_wake_after_secs` を足して行う**: proposal の replan は timer の欄を持たず、
   形を変えると TS と Rust の契約（`ProjectAction::Replan`）が変わる。この WU は control-ts の規則と snapshot の形を変えない。
+- **D7 を `to_decision`（`crates/task-dispatch/src/dispatcher/project_decider_ts.rs`）に置く**: 1 回目の実装はここに置いた。
+  `to_decision` は TS の proposal の行動を効果・phase・timer に写す所で、写し済みが記録した判断から導かれる（D5.3）という
+  controller の状態の性質を持たない。計画の WU eval-wake の範囲の外でもあった（範囲の check が落ちた）。
 - **D7 を act の後の CoS の run の終わりで起こす**: 試行の daemon と Pilot の E2E では act の CoS 入力が Busy の延期（効果 `pending`）の
   まま CoS の run が起きないことがあり、起票が CoS に依存する。9b の次の版の起票は CoS 入力を待たない（付記 2026-12-09 (5)）。
 - **全ての `ArtifactProduced` を wake にする**: 評価の side run の試行の記録・worker の成果物ごとに tick が起き、評価の記録を書く tick が
@@ -84,6 +89,6 @@ WU standin-e2e-b の stub の試行（`test-strategy-pivot-stub.sh`）では、�
 ## 本番への影響
 
 release の後、`shadow`・`enabled` の案件では途中評価の最終の記録ごとに wake が 1 件入り、次の tick で controller が判断する。
-`dry_run`・`shadow`・`enabled` の案件の `pc/checkpoint/act` の判断は 0 秒の timer を持ち、次の tick でもう 1 回判断する。
+`dry_run`・`shadow`・`enabled` の案件の `pc/checkpoint/act` の判断は `next_wake_at` が 0 秒後になり、次の tick でもう 1 回判断する。
 `off`・`dry_run` の案件は変わらない。promote で migration 0128 が `project_wakes` を作り直す（行は写す）。古い binary は
 schema 128 の DB を開けない（`SchemaTooNew`）。戻し方は `docs/ops/project-controller.md` の「schema migration の戻し方」。

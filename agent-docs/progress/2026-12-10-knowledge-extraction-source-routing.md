@@ -1,6 +1,9 @@
 ---
 tasks: [01M9GSYD03FFRM4X77MPRQFZP5]
 title: 知識候補抽出の source・model を route で選ぶ
+status: done
+updated: 2026-12-10
+completed: 2026-12-10
 ---
 # 知識候補抽出（langmem）の source・model を route で選ぶ
 

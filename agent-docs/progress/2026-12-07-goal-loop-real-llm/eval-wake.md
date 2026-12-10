@@ -63,22 +63,22 @@ ADR: [2026-12-10-evaluation-record-wake](../../adr/2026-12-10-evaluation-record-
 - `docs/ops/project-controller.md`: wake の種類の一覧と `evaluation_recorded`、migration 0128 の行。
 
 ## 証拠（提出時の HEAD で実行）
-報告の本文に command と結果を書く（下は要点）。
-- `cargo nextest run -p task-dispatch -E 'test(/goal_loop_strategy_root_pivot|goal_loop_eval_wake_/)'`（bundle あり、`CELERIS_SCRIPT_REQUIRE_BUNDLE=1`）: 4 passed。
-- `cargo nextest run -p task-core -E 'test(/migration_0128|migration_0127|project_roadmap_migration_0113|project_wake_store/)'`: 5 passed。
-- `cargo nextest run -p task-dispatch -E 'test(/goal_loop|long_horizon|project_|checkpoint|parent_eval|decider/)'`（D7 の前）: 305 中 304 passed、
-  落ちた 1 件（9b の試験の `pc/no-progress` の時刻）を上のとおり直した。
-- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
-- `bash scripts/dev/test-affected.sh`（1 回目の commit の後）: exit 100。nextest 9075 件中 9072 passed・3 failed・36 skipped、test-ts-verify 20 passed。
-  落ちた 3 件のうち 2 件はこの WU の assert の直し漏れ（`delivery::tests::migration_0042_fills_gaps_in_main_schema_41_database` の版の一覧、
-  `project_wake::tests::kinds_round_trip_and_are_ten` の種類の数）で、2 つ目の commit で 128・11 に直し、2 件とも単独で pass。
-  残る 1 件 `celeris-campaign::dagbench_process recovery_notice_continuation_celeris_after_wait`（子 process の停止、insurance 240 秒）は
-  単独で流し直して pass（6.9 秒）。全体の負荷の下の停止で、この変更とは関係しない見込み（未確認）。直した後の test-affected の全体は
-  壁時計の残りが足りず流し直していない。代わりに `cargo nextest run -p task-core` の全件を流した: 1540 passed。
+報告の本文に command と結果を書く（下は要点）。2 回目の run（D7 を移した後）の結果:
+- `cargo nextest run -p task-dispatch -E 'test(/goal_loop_strategy_root_pivot|goal_loop_eval_wake_/)'`（control-ts の bundle を作り
+  `CELERIS_SCRIPT_BUNDLE_DIR`・`CELERIS_SCRIPT_REQUIRE_BUNDLE=1` を渡す）: 4 passed。
+- `cargo fmt --all -- --check`: exit 0。`cargo clippy --workspace -- -D warnings`: exit 0。
+- 計画の範囲の check（`CELERIS_WU_SCOPE_PATHS` の差分を許す path に照らす）: exit 0（範囲の外の path 無し）。
+- `bash scripts/dev/test-affected.sh`: exit 0（920 秒）。nextest 9075 tests run・9075 passed・36 skipped（14 crate、bundle を作り SKIP 0 件）、
+  web の typecheck と unit 108 files・777 tests passed、test-ts-verify 20 passed、repo_health_gate all checks passed。
+
+1 回目の run の結果（参考）: test-affected は exit 100（3 failed）。2 件は assert の直し漏れで 2 つ目の commit で直した。
+1 件 `celeris-campaign::dagbench_process recovery_notice_continuation_celeris_after_wait` は単独で pass し、上の 2 回目の全体でも pass。
+task-core の migration の試験（`migration_0128|migration_0127|project_roadmap_migration_0113|project_wake_store`）5 passed。
 
 ## 未解決
 1. ADR の D7（`pc/checkpoint/act` の 0 秒の timer）は objective に無い追加の変更。objective は「評価の記録の後の tick で act と strategy-next が
    判断される」と書くが、wake だけでは act の後に止まった。D7 を入れないなら、9b の起票は act の CoS 入力への応答か cron を待つ。
+   D7 は `ProjectDecision::next_wake_after`（`project_controller.rs`）にあり、決定器（`project_decider_ts.rs`）は変えていない。
 2. 実 LLM の C11 と driver の stub の試行（`test-strategy-pivot-stub.sh`）での確認は WU standin-e2e-c が行う（この WU では流していない）。
    stub の試行で、試行 2 の root の後の `pc/no-progress`（規則 1b）が act の 0 秒の timer で早く出るかは未確認（driver の代役が答える、WU standin）。
 

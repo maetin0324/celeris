@@ -5,13 +5,13 @@ use crate::run_settlement::{self, AskReason, ReplanOrAsk};
 use task_core::execution_plan::WU_BASE_ENV;
 #[cfg(test)]
 thread_local! {
-    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 7 の競合の再現）。[`Dispatcher::promote_newly_ready`] が昇格の行と
-    /// 判定（`hold::promotions`）を書き込みの transaction の外で読んだ後・書く前に、書く行があれば 1 回だけ呼ぶ。別の thread（API）が
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 7 の競合の再現）。[`Dispatcher::promote_newly_ready`] が昇格の行
+    /// （`hold::promotions`）を書き込みの transaction の外で読んだ後・書く前に、書く行があれば 1 回だけ呼ぶ。別の thread（API）が
     /// その間に決定を commit する形を、sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
     pub(crate) static BEFORE_PROMOTE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
     /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 9 の競合の再現）。dispatch gate の回答の再開
-    /// （`resume_after_answer` → `hold::after_answer`）が判定を書き込みの transaction の外で読んだ後・書く前に 1 回だけ呼ぶ。
+    /// （`resume_after_answer`）が戻す行を外で読んで組んだ後・書き込みの transaction（`hold::write_judged`）の前に 1 回だけ呼ぶ。
     /// 使い方と制約は [`BEFORE_PROMOTE_WRITE`] と同じ。
     pub(crate) static BEFORE_ANSWER_RESUME_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
@@ -552,20 +552,15 @@ impl Dispatcher {
                     })
                     .cloned()
                     .collect();
-                // ADR-0079 付記（2026-12-09）4.: 回答の遷移に、決定の待ちがあれば止めの遷移を同じ書き込みで積む。
-                let now = rfc3339(OffsetDateTime::now_utc());
+                // ADR-0079 付記（2026-12-09）4.・付記（2026-12-10）3. の表の 9: 回答の遷移に、決定の待ちがあれば止めの遷移を同じ
+                // transaction で積む（判定は書き込みの transaction の中で読んだ決定で行う）。
                 for wu in resumable {
                     let resumed = crate::execution_scheduler::resume_after_answer(&wu);
-                    let (row, events) = task_ops::decision::hold::after_answer(
-                        &self.store,
-                        task_id,
-                        resumed,
-                        &now,
-                    )?;
+                    let answer = task_ops::decision::hold::answer_transition(&resumed);
                     #[cfg(test)]
                     run_write_hook(&BEFORE_ANSWER_RESUME_WRITE);
-                    self.store
-                        .work_unit_transition_with_events(task_id, row, events)?;
+                    let (rows, events) = (vec![resumed], vec![answer]);
+                    task_ops::decision::hold::write_judged(&self.store, task_id, rows, events)?;
                 }
                 units = self.store.work_units_for(task_id)?;
             }
@@ -620,9 +615,10 @@ impl Dispatcher {
         }
     }
 
-    /// ADR-0079 付記「R6-1」D2: 依存と工程の障壁が満たされた `pending` の unit を `ready` に上げる
-    /// （行と event は `task_ops::decision::hold::promotions`。待ちは `blocked(decision)`、`ready` も止め直す。`finish_phase_integration`・子 task の状態を写した
-    /// 後の `reconcile_tree_units` と同じ）。人の gate の間は上げずにおき、gate が解けた後の最初の dispatch で上げる。
+    /// ADR-0079 付記「R6-1」D2: 依存と工程の障壁が満たされた `pending` の unit を `ready` に上げる（行と event は
+    /// `task_ops::decision::hold::promotions`、`ready` も止め直す。待ちは付記 2026-12-10 3. の表の 7 のとおり `hold::write_judged` の
+    /// transaction の中で判定し `blocked(decision)`。`finish_phase_integration`・子 task の状態を写した後の `reconcile_tree_units` と同じ）。
+    /// 人の gate の間は上げずにおき、gate が解けた後の最初の dispatch で上げる。
     /// dispatch gate は計画の版によらず呼ぶ（ADR 2026-11-14-dependency-promotion-every-plan-version D1）。上げたら `true`。
     pub(super) fn promote_newly_ready(
         &self,
@@ -636,9 +632,8 @@ impl Dispatcher {
         if promoted {
             run_write_hook(&BEFORE_PROMOTE_WRITE);
         }
-        for (row, event) in promotions {
-            self.store.work_unit_transition(task_id, row, event)?;
-        }
+        let (rows, events) = promotions.into_iter().unzip();
+        task_ops::decision::hold::write_judged(&self.store, task_id, rows, events)?;
         Ok(promoted)
     }
 

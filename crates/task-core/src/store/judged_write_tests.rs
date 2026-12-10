@@ -15,7 +15,7 @@ use crate::decision::{
 use crate::execution_plan::{WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus};
 use crate::model::{Event, TaskId};
 use crate::store::tests::adopt_sample_plan_with_running_task;
-use crate::store::{JudgeContext, SqliteStore, WuWrite};
+use crate::store::{JudgeContext, SqliteStore, StoreError, work_units_apply_judged_tx};
 
 fn raise(store: &SqliteStore, task_id: TaskId, needed_before: &str) {
     let opt = |k: &str| DecisionOption {
@@ -216,13 +216,17 @@ fn judged_write_update_applies_the_judge_to_the_row_and_events() {
     };
     let seen = RefCell::new(Vec::new());
     store
-        .work_unit_write_judged(
-            task.id,
-            row,
-            WuWrite::Update,
-            vec![write],
-            &hold_if_named(&seen),
-        )
+        .write_tx(|tx| {
+            work_units_apply_judged_tx(
+                tx,
+                task.id,
+                Vec::new(),
+                vec![row],
+                vec![write],
+                &hold_if_named(&seen),
+            )
+        })
+        .map_err(|e: StoreError| e)
         .unwrap();
     let after = store.work_unit_get("wu-b").unwrap().unwrap();
     assert_eq!(after.status, WorkUnitStatus::Blocked);

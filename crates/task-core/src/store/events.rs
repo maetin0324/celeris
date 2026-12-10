@@ -641,22 +641,7 @@ impl SqliteStore {
     /// 子の失敗が毎回「新規」と判定され、同じ質問が繰り返し出た）。タスクをまたいでイベントの前後関係を
     /// 比較したい場合は `events_for_with_global_ids` を使うこと。
     pub fn events_for(&self, task_id: TaskId) -> Result<Vec<(u64, Event)>, StoreError> {
-        self.with_read_conn(|conn| {
-            let mut stmt =
-                conn.prepare("SELECT seq, json FROM events WHERE task_id = ?1 ORDER BY seq ASC")?;
-            let rows = stmt.query_map(params![task_id.to_string()], |row| {
-                let seq: i64 = row.get(0)?;
-                let json: String = row.get(1)?;
-                Ok((seq, json))
-            })?;
-            let mut events = Vec::new();
-            for row in rows {
-                let (seq, json) = row?;
-                let event: Event = serde_json::from_str(&json)?;
-                events.push((seq as u64, event));
-            }
-            Ok(events)
-        })
+        self.with_read_conn(|conn| events_tx(conn, task_id))
     }
 
     /// 全タスクとそれぞれの `events_for` を**同じ読み取りスナップショット**で返す（`replay` 用）。
@@ -675,23 +660,9 @@ impl SqliteStore {
                 }
             }
             let mut out = Vec::with_capacity(tasks.len());
-            {
-                let mut stmt =
-                    tx.prepare("SELECT seq, json FROM events WHERE task_id = ?1 ORDER BY seq ASC")?;
-                for task in tasks {
-                    let rows = stmt.query_map(params![task.id.to_string()], |row| {
-                        let seq: i64 = row.get(0)?;
-                        let json: String = row.get(1)?;
-                        Ok((seq, json))
-                    })?;
-                    let mut events = Vec::new();
-                    for row in rows {
-                        let (seq, json) = row?;
-                        let event: Event = serde_json::from_str(&json)?;
-                        events.push((seq as u64, event));
-                    }
-                    out.push((task, events));
-                }
+            for task in tasks {
+                let events = events_tx(&tx, task.id)?;
+                out.push((task, events));
             }
             tx.finish()?;
             Ok(out)
@@ -766,4 +737,22 @@ impl SqliteStore {
             Ok(id as u64)
         })
     }
+}
+
+/// [`SqliteStore::events_for`] の読み取りを `conn` で行う（`seq` 昇順）。読み取りの snapshot（`tasks_with_events`）と
+/// writer の transaction の中の判定（`execution::judged`）も同じ読み方を使う。
+pub(super) fn events_tx(
+    conn: &Connection,
+    task_id: TaskId,
+) -> Result<Vec<(u64, Event)>, StoreError> {
+    let mut stmt =
+        conn.prepare_cached("SELECT seq, json FROM events WHERE task_id = ?1 ORDER BY seq ASC")?;
+    let rows = stmt.query_map(params![task_id.to_string()], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+    rows.map(|row| {
+        let (seq, json) = row?;
+        Ok((seq as u64, serde_json::from_str(&json)?))
+    })
+    .collect()
 }

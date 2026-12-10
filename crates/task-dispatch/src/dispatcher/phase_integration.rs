@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use task_worker::check_slots::CheckLimits;
 
 use crate::run_settlement::{self, AskReason, ReplanOrAsk};
+use task_ops::decision::hold::judge_hold;
 
 /// ADR 2026-11-08-health-enforcement-loop: 検査の列の項目の記録と health の項目。file は size の制約で `health_review/` に置く。
 #[path = "../health_review/check_item.rs"]
@@ -262,8 +263,7 @@ impl Dispatcher {
         wu: &task_core::WorkUnitRow,
         reason: &str,
     ) -> Result<(), DispatchError> {
-        self.store
-            .recover_work_unit(task_id, wu, reason, &task_ops::decision::hold::judge_hold)?;
+        SqliteStore::recover_work_unit(&self.store, task_id, wu, reason, &judge_hold)?;
         Ok(())
     }
 

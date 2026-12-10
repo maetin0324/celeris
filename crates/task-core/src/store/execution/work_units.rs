@@ -9,7 +9,7 @@ use crate::execution_plan::{
 use crate::model::{Event, Status, Task, TaskId};
 
 use super::checkpoint_window::{select_work_unit, select_work_units, with_last_checkpoint_run_id};
-use super::judged::{Judge, judge_context_tx};
+use super::judged::{Judge, work_units_apply_judged_tx};
 use crate::store::query::usize_to_i64;
 use crate::store::{SqliteStore, StoreError, format_rfc3339};
 
@@ -253,17 +253,9 @@ impl SqliteStore {
             reason: reason.to_string(),
             run_id: expected.last_run_id.clone(),
         };
-        let Some(recovered) = select_work_unit(&tx, &expected.id, task_id)? else {
-            return Ok(false);
-        };
-        let ctx = judge_context_tx(&tx, task_id)?;
-        let (judged, events) = judge(&ctx, recovered.clone(), vec![event]);
-        if judged != recovered {
-            Self::update_work_unit_tx(&tx, &judged)?;
-        }
-        for ev in &events {
-            Self::append_event_tx(&tx, task_id, ev)?;
-        }
+        // 回収の後の行（CAS の UPDATE が書いた状態）を口に通す。
+        let recovered = Vec::from_iter(select_work_unit(&tx, &expected.id, task_id)?);
+        work_units_apply_judged_tx(&tx, task_id, Vec::new(), recovered, vec![event], judge)?;
         tx.commit()?;
         Ok(true)
     }
@@ -418,19 +410,7 @@ impl SqliteStore {
         updated: Vec<WorkUnitRow>,
         events: Vec<Event>,
     ) -> Result<(), StoreError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for wu in &inserted {
-            Self::insert_work_unit_tx(&tx, wu)?;
-        }
-        for wu in &updated {
-            Self::update_work_unit_tx(&tx, wu)?;
-        }
-        for ev in &events {
-            Self::append_event_tx(&tx, task_id, ev)?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.write_tx(|tx| apply_rows_tx(tx, task_id, &inserted, &updated, &events))
     }
 
     /// ADR-0074 D1.3 3.（Phase F2）: `Running` で、`phase` のある（v2 の）WU に `ready` /
@@ -480,4 +460,25 @@ impl SqliteStore {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// [`SqliteStore::work_units_apply`] の書き込み（`tx` の中）: `inserted` を足し、`updated` を書き換え、`events` を追記する。
+/// 判定つきの書き込み（`super::judged::work_units_apply_judged_tx`）も口を通した行をここで書く。
+pub(in crate::store) fn apply_rows_tx(
+    tx: &Connection,
+    task_id: TaskId,
+    inserted: &[WorkUnitRow],
+    updated: &[WorkUnitRow],
+    events: &[Event],
+) -> Result<(), StoreError> {
+    for wu in inserted {
+        SqliteStore::insert_work_unit_tx(tx, wu)?;
+    }
+    for wu in updated {
+        SqliteStore::update_work_unit_tx(tx, wu)?;
+    }
+    for ev in events {
+        SqliteStore::append_event_tx(tx, task_id, ev)?;
+    }
+    Ok(())
 }

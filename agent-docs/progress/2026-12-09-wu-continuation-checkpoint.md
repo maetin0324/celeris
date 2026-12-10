@@ -60,7 +60,8 @@ checkpoint を持つ最後の run」を `runs` から導く導出を task-core �
 - 計画 v1 の段 s-repro の統合（直す前の branch）の `bash scripts/dev/test-affected.sh` → exit 100。4123 tests run: 4120 passed、
   3 failed、11 skipped。落ちたのは同じ `wu_cp_repro_` の 3 件だけ（統合の check の log
   `integration-checks/integrate-s-repro/1796850708504-3.log`）。
-- 直した後: 「## 提出時の検査」の `wu_cp_` の command（提出時の HEAD で実行）。
+- 直した後（提出時の HEAD で実行）: `cargo nextest run -p task-dispatch --lib --status-level pass -E 'test(wu_cp_) | test(needed_before_hold_reclaimed_run)'`
+  → exit 0。9 tests run: 9 passed（直す前に落ちた `wu_cp_repro_` の 3 件を含む）。`bash scripts/dev/test-affected.sh` も exit 0（「## 提出時の検査」）。
 
 ## credential の再開を確かめた結果
 
@@ -158,7 +159,30 @@ credential の再開の挙動の規則（`is_some()` なら `needs_continuation`
 
 ## 提出時の検査
 
-（検査の後に書く）
+提出時の HEAD（計画 v3 の段 s-repro の統合〈`integrate wu/fix (phase s-repro)`〉の後に、この closeout の commit
+「closeout: 進捗に根本原因・直した箇所・経緯をまとめ、architecture-map の continuation と回収の行に checkpoint の導出の owner を
+足す」を積んだ HEAD）で実行した。この closeout の差分は進捗と `docs/architecture-map.md` だけで、crates/ は変えていない。
+
+- `(unset CELERIS_WU_BASE; bash scripts/dev/test-affected.sh)` → exit 0（969 秒）。基準は `git merge-base HEAD main`（task 全体の
+  変更。WU の基点 `$CELERIS_WU_BASE` からは code の差分が無く、`--list` の対象が空になるため）。
+  - repo health: verdict=pass（new 0・worsened 0）。1 回目は exit 1 で落ちた: `arch-map.wrong_path`（96 行に足した path
+    `dispatcher/phase_integration.rs` が repo 相対でない）。`crates/task-dispatch/src/dispatcher/phase_integration.rs` に直して流し直した。
+  - nextest: 9073 tests run: 9073 passed（10 slow）、35 skipped。doc test は失敗なし。
+  - web: vitest 108 files・777 tests passed。`test-ts-verify`: 20 passed、0 failed。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- 直した後の通過: `cargo nextest run -p task-dispatch --lib --status-level pass -E 'test(wu_cp_) | test(needed_before_hold_reclaimed_run)'`
+  → exit 0。9 tests run: 9 passed。直す前に落ちた `wu_cp_repro_` の 3 件、`wu_cp_keep_` の 3 件、`wu_cp_keep_replan_` の 2 件、
+  `needed_before_hold_reclaimed_run` が通った。
+- 待ちの規則と credential・lease の class の差分: `git diff --stat $(git merge-base HEAD main) HEAD -- crates/task-ops/src/decision/
+  crates/celeris-credentiald/ 'crates/task-core/src/store/credential_wait*' crates/task-dispatch/src/dispatcher/credential_gate.rs
+  'crates/task-dispatch/src/credential_resume*' crates/task-api/src/handlers/secrets.rs crates/task-dispatch/src/dispatcher/leases.rs
+  crates/task-dispatch/src/dispatcher/ownerless_runs.rs crates/task-dispatch/src/orphan.rs crates/task-core/src/instance.rs
+  crates/celeris/src/instance.rs 'crates/task-dispatch/src/run_supervisor*' 'crates/task-dispatch/src/run_settlement*'`
+  → `credential_wait_tests.rs` の 1 file・1 行だけ（`assert_eq!(crate::SCHEMA_VERSION, 127);` → `128`。人の決定 cred-pin a）。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（ok）。`sh scripts/dev/check-doc-links.sh` → exit 0。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → この unit の変更 path は `agent-docs/progress/2026-12-09-wu-continuation-checkpoint.md` と
+  `docs/architecture-map.md` の 2 つ。
 
 ## 受け入れ条件との対応
 

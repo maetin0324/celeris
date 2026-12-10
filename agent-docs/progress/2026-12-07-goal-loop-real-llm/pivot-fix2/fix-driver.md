@@ -64,7 +64,7 @@ LLM の run は起こしていない。本番に触れていない。`pilot_gate
 ## 試験の行の形（試行の DB の実データ）
 - D1 の修復後: `{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.0}`（repro-rs の
   `review_unlaunched_reviewer_cache_zero_usage` が assert する JSON と同じ文字列）。
-- D1 の修復前: `{"input_tokens":0,"output_tokens":0,"cost_usd":0.0}`（2026-12-10 05:57Z の試行 `eb0e3c7b6e54e246` の reviewer の run 3 件）。
+- D1 の修復前: `{"input_tokens":0,"output_tokens":0,"cost_usd":0.0}`（2026-12-10 05:57Z の再試行の試行 1 の reviewer の run 3 件。試行の id は ADR 2026-12-09-unlaunched-reviewer-run-usage の付記 2026-12-10 にある）。
   3 行で `collect_usage` は `cache_missing:3`、tokens・cache・usd は null。
 - 文字列の `rejected_by`: v1 の selected の候補の `rejected_by` が `"ev-root-write-size"`、evidence に同じ id の stance refute の行。
 

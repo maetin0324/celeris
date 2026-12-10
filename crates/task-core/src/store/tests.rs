@@ -5917,6 +5917,7 @@ fn review_repair_apply_materializes_main_and_the_repair_work_unit_for_an_atomic_
             vec![plan_event],
             Some(plan),
             vec![main_row, repair_row],
+            &|_, row, events| (row, events),
         )
         .unwrap();
     assert_eq!(outcome.next, Status::Ready);
@@ -6030,7 +6031,9 @@ fn delivery_repair_apply_reopens_and_materializes_atomically() {
         plan: Box::new(spec),
     };
     let outcome = store
-        .delivery_repair_apply(task.id, vec![event], Some(plan), rows)
+        .delivery_repair_apply(task.id, vec![event], Some(plan), rows, &|_, row, events| {
+            (row, events)
+        })
         .unwrap();
     assert_eq!(outcome.next, Status::Ready);
     assert_eq!(
@@ -6107,7 +6110,13 @@ fn review_repair_apply_adds_a_repair_work_unit_to_an_already_planned_task() {
         run_id: None,
     };
     let outcome = store
-        .review_repair_apply(task.id, vec![wu_event], None, vec![repair_row])
+        .review_repair_apply(
+            task.id,
+            vec![wu_event],
+            None,
+            vec![repair_row],
+            &|_, row, events| (row, events),
+        )
         .unwrap();
     assert_eq!(outcome.next, Status::Ready);
 

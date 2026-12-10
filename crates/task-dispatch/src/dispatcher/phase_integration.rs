@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use task_worker::check_slots::CheckLimits;
 
 use crate::run_settlement::{self, AskReason, ReplanOrAsk};
+use task_core::store::work_units_apply_judged_tx;
 use task_ops::decision::hold::judge_hold;
 
 /// ADR 2026-11-08-health-enforcement-loop: 検査の列の項目の記録と health の項目。file は size の制約で `health_review/` に置く。
@@ -1187,8 +1188,8 @@ impl Dispatcher {
         self.add_integration_repair(task, integ, spec, &bucket, "integration_check_failed")
     }
 
-    /// 統合の repair WU を足し（ready）、統合 WU をそれに依存させて pending に戻し、Task を
-    /// `Continue{advance}`（Running → Ready）にする（repair の run は通常の dispatch に乗る）。
+    /// 統合の repair WU を足し（ready。待ちがあれば同じ transaction で `judge_hold` が止める。ADR-0079 付記 2026-12-10 3. の表の 5）、
+    /// 統合 WU をそれに依存させて pending に戻し、Task を `Continue{advance}`（Running → Ready）にする（repair の run は通常の dispatch に乗る）。
     pub(super) fn add_integration_repair(
         &mut self,
         task: &Task,
@@ -1240,8 +1241,10 @@ impl Dispatcher {
                 origin: task_core::execution::RepairOrigin::Integration,
             },
         ];
-        self.store
-            .work_units_apply(task.id, vec![row], vec![pending], events)?;
+        let (inserted, updated) = (vec![row], vec![pending]);
+        self.store.write_tx(|tx| {
+            work_units_apply_judged_tx(tx, task.id, inserted, updated, events, &judge_hold)
+        })?;
         match self.store.apply_transition_with_events(
             task.id,
             Trigger::Continue {

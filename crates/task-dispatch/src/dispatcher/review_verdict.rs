@@ -809,13 +809,10 @@ impl Dispatcher {
                 attempt: input.attempt,
             });
         }
-        match self
+        let judge = &task_ops::decision::hold::judge_hold;
+        Ok(self
             .store
-            .review_repair_apply(task_id, all_events, new_plan, work_units)
-        {
-            Ok(outcome) => Ok(outcome),
-            Err(e) => Err(e.into()),
-        }
+            .review_repair_apply(task_id, all_events, new_plan, work_units, judge)?)
     }
 }
 

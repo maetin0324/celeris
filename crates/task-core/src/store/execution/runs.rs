@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, Params, TransactionBehavior, params};
 use time::OffsetDateTime;
 
 use crate::execution_plan::{RunIndexRole, RunIndexStatus, RunRow};
@@ -222,32 +222,18 @@ impl SqliteStore {
 
     pub fn run_index_get(&self, run_id: &str) -> Result<Option<RunRow>, StoreError> {
         self.with_read_conn(|conn| {
-            conn.query_row(
-                "SELECT run_id, task_id, work_unit_id, role, seq, status, adapter, model, \
-                 account, session_id, checkpoint_json, usage_json, metrics_json, started_at, \
-                 finished_at FROM runs WHERE run_id = ?1",
-                params![run_id],
-                Self::row_to_run,
-            )
-            .optional()?
-            .transpose()
+            Ok(select_runs(conn, "WHERE run_id = ?1", params![run_id])?.pop())
         })
     }
 
     /// そのタスクの run（`started_at` 昇順）。
     pub fn runs_for_task(&self, task_id: TaskId) -> Result<Vec<RunRow>, StoreError> {
         self.with_read_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT run_id, task_id, work_unit_id, role, seq, status, adapter, model, \
-                 account, session_id, checkpoint_json, usage_json, metrics_json, started_at, \
-                 finished_at FROM runs WHERE task_id = ?1 ORDER BY started_at ASC",
-            )?;
-            let rows = stmt.query_map(params![task_id.to_string()], Self::row_to_run)?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row??);
-            }
-            Ok(out)
+            select_runs(
+                conn,
+                "WHERE task_id = ?1 ORDER BY started_at ASC",
+                params![task_id.to_string()],
+            )
         })
     }
 
@@ -255,17 +241,7 @@ impl SqliteStore {
     /// 持ち主の居ない run の照合（lease を持たない reviewer run 等の取り残し）が使う。
     pub fn runs_running(&self) -> Result<Vec<RunRow>, StoreError> {
         self.with_read_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT run_id, task_id, work_unit_id, role, seq, status, adapter, model, \
-                 account, session_id, checkpoint_json, usage_json, metrics_json, started_at, \
-                 finished_at FROM runs WHERE status = 'running' ORDER BY started_at ASC",
-            )?;
-            let rows = stmt.query_map([], Self::row_to_run)?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row??);
-            }
-            Ok(out)
+            select_runs(conn, "WHERE status = 'running' ORDER BY started_at ASC", [])
         })
     }
 
@@ -305,17 +281,11 @@ impl SqliteStore {
     /// 窓の並びと同じ）。
     pub fn runs_for_work_unit(&self, work_unit_id: &str) -> Result<Vec<RunRow>, StoreError> {
         self.with_read_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT run_id, task_id, work_unit_id, role, seq, status, adapter, model, \
-                 account, session_id, checkpoint_json, usage_json, metrics_json, started_at, \
-                 finished_at FROM runs WHERE work_unit_id = ?1 ORDER BY started_at ASC, seq ASC",
-            )?;
-            let rows = stmt.query_map(params![work_unit_id], Self::row_to_run)?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row??);
-            }
-            Ok(out)
+            select_runs(
+                conn,
+                "WHERE work_unit_id = ?1 ORDER BY started_at ASC, seq ASC",
+                params![work_unit_id],
+            )
         })
     }
 
@@ -453,4 +423,19 @@ impl SqliteStore {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// `runs` の行を `filter`（WHERE と ORDER BY）で読む（`run_index_get`・`runs_for_task`・`runs_running`・
+/// `runs_for_work_unit` の共通の読み方。`select_work_units` と同じ形）。
+fn select_runs(
+    conn: &Connection,
+    filter: &str,
+    args: impl Params,
+) -> Result<Vec<RunRow>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT run_id, task_id, work_unit_id, role, seq, status, adapter, model, account, session_id, \
+         checkpoint_json, usage_json, metrics_json, started_at, finished_at FROM runs {filter}"
+    ))?;
+    let rows = stmt.query_map(args, SqliteStore::row_to_run)?;
+    rows.map(|row| row?).collect()
 }

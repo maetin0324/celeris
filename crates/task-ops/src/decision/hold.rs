@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use task_core::decision::{
     self, DecisionEffect, DecisionRow, DecisionStatus, NEEDED_BEFORE_STAGE_PREFIX,
 };
+use task_core::store::JudgeContext;
 use task_core::{
     Event, SqliteStore, StoreError, TaskId, WorkUnitBlockedReason, WorkUnitKind, WorkUnitRow,
     WorkUnitStatus,
@@ -184,6 +185,32 @@ pub fn after_answer(
     }
     let (row, hold) = hold_row(&resumed, now);
     Ok((row, vec![answer, hold]))
+}
+
+/// ADR-0079 付記（2026-12-10）: store の判定の口（[`task_core::store::Judge`]）の中身。writer が書く行 `row`（`ready`・
+/// `needs_continuation` の leaf）に決定の待ちがあれば（[`held_by_decisions`]。`ctx` は writer の transaction の中で読んだ
+/// 節点の決定の行と events）、止めの遷移（[`hold_row`]。`from` は `row` の状態）を writer の event の後ろに足して `blocked(decision)`
+/// の行を返す。それ以外の行・event はそのまま返す。integrate・task の unit は止めない（[`held_rows`] と同じ）。
+pub fn judge_hold(
+    ctx: &JudgeContext,
+    row: WorkUnitRow,
+    mut events: Vec<Event>,
+) -> (WorkUnitRow, Vec<Event>) {
+    if !matches!(
+        row.status,
+        WorkUnitStatus::Ready | WorkUnitStatus::NeedsContinuation
+    ) || matches!(row.kind, WorkUnitKind::Integrate | WorkUnitKind::Task)
+    {
+        return (row, events);
+    }
+    let answered_after = answered_after_last_plan_fn(&ctx.events, None);
+    if !held_by_decisions(&row, &ctx.decisions, &answered_after) {
+        return (row, events);
+    }
+    let now = crate::decision::rfc3339(time::OffsetDateTime::now_utc());
+    let (held, hold) = hold_row(&row, &now);
+    events.push(hold);
+    (held, events)
 }
 
 /// ADR-0079 付記（2026-12-08）3.: `pending` → `ready` に上げる行 `rows` のうち、決定の待ちがある unit

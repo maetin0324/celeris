@@ -1,4 +1,4 @@
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params_from_iter};
 
 use crate::execution_plan::WorkUnitRow;
 use crate::model::{Event, TaskId};
@@ -13,34 +13,7 @@ impl SqliteStore {
         &self,
         root_id: Option<TaskId>,
     ) -> Result<Vec<crate::decision::DecisionRow>, StoreError> {
-        self.with_read_conn(|conn| {
-            let mut out = Vec::new();
-            match root_id {
-                Some(root) => {
-                    let sql = format!(
-                        "SELECT {} FROM decisions WHERE root_id = ?1 ORDER BY created_at, id",
-                        Self::DECISION_COLUMNS
-                    );
-                    let mut stmt = conn.prepare(&sql)?;
-                    let rows = stmt.query_map(params![root.to_string()], Self::row_to_decision)?;
-                    for row in rows {
-                        out.push(row??);
-                    }
-                }
-                None => {
-                    let sql = format!(
-                        "SELECT {} FROM decisions ORDER BY created_at, id",
-                        Self::DECISION_COLUMNS
-                    );
-                    let mut stmt = conn.prepare(&sql)?;
-                    let rows = stmt.query_map([], Self::row_to_decision)?;
-                    for row in rows {
-                        out.push(row??);
-                    }
-                }
-            }
-            Ok(out)
-        })
+        self.with_read_conn(|conn| decisions_tx(conn, root_id))
     }
 
     /// ADR-0079 D7: 1 件（無ければ `None`）。
@@ -132,4 +105,25 @@ impl SqliteStore {
         }
         Ok(true)
     }
+}
+
+/// [`SqliteStore::decisions_list`] の読み取りを `conn` で行う（`root` が `None` なら全部）。writer の transaction の中の判定
+/// （`super::judged`）も同じ読み方を使う。
+pub(in crate::store) fn decisions_tx(
+    conn: &Connection,
+    root: Option<TaskId>,
+) -> Result<Vec<crate::decision::DecisionRow>, StoreError> {
+    let filter = if root.is_some() {
+        "WHERE root_id = ?1 "
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT {} FROM decisions {filter}ORDER BY created_at, id",
+        SqliteStore::DECISION_COLUMNS
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let args = root.map(|r| r.to_string());
+    let rows = stmt.query_map(params_from_iter(args), SqliteStore::row_to_decision)?;
+    rows.map(|row| row?).collect()
 }

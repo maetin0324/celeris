@@ -1,0 +1,246 @@
+//! ADR-0079 付記（2026-12-10）の判定の口（`Judge`）の試験（名前は `judged_write_` で始める）。
+//!
+//! 守る不変条件: writer の IMMEDIATE transaction の中で store が読んだ決定・events を口に渡し、口が返した行・event を
+//! 同じ transaction で書く。transaction の開始より前に commit された決定は口から見え、writer の遷移と口の足した遷移は
+//! 1 回の commit で events に並ぶ（途中の状態は他の接続から見えない）。store は決定を解釈しない（口の中身は呼び出し側）。
+//! 既存の試験は口を持たない書き込み（`work_unit_transition`・`recover_work_unit` の旧い形）だけで、決定を読んで行を
+//! 書き換える経路を区別できない。
+
+use std::cell::RefCell;
+
+use crate::decision::{
+    CostOfReversal, DecisionKind, DecisionOption, DecisionOrigin, DecisionPathEntry,
+    DecisionRaisedBy, DecisionRequest, DecisionStatus,
+};
+use crate::execution_plan::{WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus};
+use crate::model::{Event, TaskId};
+use crate::store::tests::adopt_sample_plan_with_running_task;
+use crate::store::{JudgeContext, SqliteStore, StoreError, work_units_apply_judged_tx};
+
+fn raise(store: &SqliteStore, task_id: TaskId, needed_before: &str) {
+    let opt = |k: &str| DecisionOption {
+        key: k.into(),
+        label: k.into(),
+        consequence: None,
+    };
+    let request = DecisionRequest {
+        id: "01DEC".into(),
+        key: "w".into(),
+        kind: DecisionKind::Choice,
+        question: "q".into(),
+        options: vec![opt("a"), opt("b")],
+        recommended: "a".into(),
+        cost_of_reversal: CostOfReversal::Low,
+        cost_note: None,
+        needed_before: vec![needed_before.into()],
+        path: vec![DecisionPathEntry {
+            task_id,
+            title: "root".into(),
+            stage: None,
+            unit: None,
+        }],
+        raised_by: DecisionRaisedBy {
+            task_id,
+            run_id: None,
+            origin: DecisionOrigin::Planner,
+        },
+        status: DecisionStatus::Open,
+        answer: None,
+        withdrawn_reason: None,
+    };
+    store
+        .append_event(
+            task_id,
+            &Event::DecisionRequested {
+                decision: Box::new(request),
+            },
+        )
+        .unwrap();
+}
+
+/// 口の例: 決定が `needed_before` に unit の key を持てば `blocked(decision)` にして遷移を足す。
+fn hold_if_named(
+    seen: &RefCell<Vec<usize>>,
+) -> impl Fn(&JudgeContext, WorkUnitRow, Vec<Event>) -> (WorkUnitRow, Vec<Event>) + '_ {
+    move |ctx, mut row, mut events| {
+        seen.borrow_mut().push(ctx.decisions.len());
+        if ctx
+            .decisions
+            .iter()
+            .any(|d| d.request.needed_before.contains(&row.key))
+        {
+            events.push(Event::WorkUnitTransitioned {
+                work_unit_id: row.id.clone(),
+                key: row.key.clone(),
+                from: row.status,
+                to: WorkUnitStatus::Blocked,
+                reason: "decision".into(),
+                run_id: None,
+            });
+            row.status = WorkUnitStatus::Blocked;
+            row.blocked_reason = Some(WorkUnitBlockedReason::Decision);
+        }
+        (row, events)
+    }
+}
+
+/// `wu-a` を run で `running` にする（lease を取る）。
+fn start_a(store: &SqliteStore, task_id: TaskId) {
+    assert!(
+        store
+            .acquire_work_unit_lease(
+                task_id,
+                "wu-a",
+                "run-1",
+                std::time::Duration::from_secs(600),
+                None,
+                None
+            )
+            .unwrap()
+    );
+}
+
+fn transitions(
+    store: &SqliteStore,
+    task_id: TaskId,
+) -> Vec<(WorkUnitStatus, WorkUnitStatus, String)> {
+    store
+        .events_for(task_id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            Event::WorkUnitTransitioned {
+                key,
+                from,
+                to,
+                reason,
+                ..
+            } if key == "a" && reason != "dispatch" => Some((from, to, reason)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn judged_write_recover_holds_in_the_same_transaction() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let task = adopt_sample_plan_with_running_task(&store);
+    start_a(&store, task.id);
+    raise(&store, task.id, "a");
+    let expected = store.work_unit_get("wu-a").unwrap().unwrap();
+    assert_eq!(expected.status, WorkUnitStatus::Running);
+    let seen = RefCell::new(Vec::new());
+    assert!(
+        store
+            .recover_work_unit(task.id, &expected, "aborted", &hold_if_named(&seen))
+            .unwrap()
+    );
+    // 口は、transaction の前に commit された決定を読んだ。
+    assert_eq!(*seen.borrow(), vec![1]);
+    let after = store.work_unit_get("wu-a").unwrap().unwrap();
+    assert_eq!(after.status, WorkUnitStatus::Blocked);
+    assert_eq!(after.blocked_reason, Some(WorkUnitBlockedReason::Decision));
+    assert_eq!(after.lease_run_id, None);
+    // 回収の遷移の直後に止めの遷移（`from` は回収の後の状態）。
+    assert_eq!(
+        transitions(&store, task.id),
+        vec![
+            (
+                WorkUnitStatus::Running,
+                WorkUnitStatus::Ready,
+                "aborted".into()
+            ),
+            (
+                WorkUnitStatus::Ready,
+                WorkUnitStatus::Blocked,
+                "decision".into()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn judged_write_recover_without_a_hold_writes_the_writers_row() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let task = adopt_sample_plan_with_running_task(&store);
+    start_a(&store, task.id);
+    raise(&store, task.id, "b");
+    let expected = store.work_unit_get("wu-a").unwrap().unwrap();
+    let seen = RefCell::new(Vec::new());
+    assert!(
+        store
+            .recover_work_unit(task.id, &expected, "aborted", &hold_if_named(&seen))
+            .unwrap()
+    );
+    assert_eq!(
+        store.work_unit_get("wu-a").unwrap().unwrap().status,
+        WorkUnitStatus::Ready
+    );
+    assert_eq!(transitions(&store, task.id).len(), 1);
+}
+
+#[test]
+fn judged_write_stale_recover_does_not_call_the_judge() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let task = adopt_sample_plan_with_running_task(&store);
+    start_a(&store, task.id);
+    raise(&store, task.id, "a");
+    let mut stale = store.work_unit_get("wu-a").unwrap().unwrap();
+    stale.updated_at = "2000-01-01T00:00:00Z".into();
+    let seen = RefCell::new(Vec::new());
+    assert!(
+        !store
+            .recover_work_unit(task.id, &stale, "aborted", &hold_if_named(&seen))
+            .unwrap()
+    );
+    assert!(seen.borrow().is_empty());
+    assert!(transitions(&store, task.id).is_empty());
+}
+
+#[test]
+fn judged_write_update_applies_the_judge_to_the_row_and_events() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let task = adopt_sample_plan_with_running_task(&store);
+    raise(&store, task.id, "b");
+    // wu-b は ready（key b）。writer が `needs_continuation` で書くつもりの行に口が止めを足す。
+    let mut row = store.work_unit_get("wu-b").unwrap().unwrap();
+    let from = row.status;
+    row.status = WorkUnitStatus::NeedsContinuation;
+    let write = Event::WorkUnitTransitioned {
+        work_unit_id: row.id.clone(),
+        key: "b".into(),
+        from,
+        to: WorkUnitStatus::NeedsContinuation,
+        reason: "test".into(),
+        run_id: None,
+    };
+    let seen = RefCell::new(Vec::new());
+    store
+        .write_tx(|tx| {
+            work_units_apply_judged_tx(
+                tx,
+                task.id,
+                Vec::new(),
+                vec![row],
+                vec![write],
+                &hold_if_named(&seen),
+            )
+        })
+        .map_err(|e: StoreError| e)
+        .unwrap();
+    let after = store.work_unit_get("wu-b").unwrap().unwrap();
+    assert_eq!(after.status, WorkUnitStatus::Blocked);
+    let moves: Vec<_> = store
+        .events_for(task.id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            Event::WorkUnitTransitioned { key, to, .. } if key == "b" => Some(to),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        moves,
+        vec![WorkUnitStatus::NeedsContinuation, WorkUnitStatus::Blocked]
+    );
+}

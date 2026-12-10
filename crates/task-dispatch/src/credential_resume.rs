@@ -2,7 +2,8 @@
 //!
 //! 秘密の保存完了（`secret_stored`）を契機に、provider adapter 境界の [`CredentialVerifier`] で最小費用の
 //! 接続/権限検証を 1 回だけ行い、結果で待ち（`credential_waits`）を動かす:
-//! - 有効 → `verified` → `claim_resume`（一度だけ）→ 同じ work unit を `ready` / `needs_continuation` へ。
+//! - 有効 → `verified` → `claim_resume`（一度だけ）→ 同じ work unit を `ready` / `needs_continuation` へ（他の unit の open の
+//!   決定に指されていれば、同じ書き込みの transaction で `blocked(decision)` に止める。ADR-0079 付記〈2026-12-10〉）。
 //! - 誤キー・権限不足 → `rejected`（再登録待ち。完了扱いにせず、同じ fingerprint では再検証しない）。
 //!   受信箱 item は `credential_waits` から導出されるので、同じ item の文面が更新される（新しい通知は重ねない）。
 //! - 429・予算不足・一時障害 → 待ちを保つ。再登録要求にせず、上限付き backoff（注入した時計）で後から再検証する。
@@ -15,10 +16,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+use task_core::store::work_units_apply_judged_tx;
 use task_core::{
     CredentialVerifyKind, CredentialWait, CredentialWaitState, Event, SqliteStore, StoreError,
     WorkUnitStatus,
 };
+use task_ops::decision::hold::judge_hold;
 use time::OffsetDateTime;
 
 /// 検証の結果。429・予算不足・5xx・通信失敗は [`VerifyOutcome::Transient`]（再登録要求にしない）。
@@ -312,6 +315,11 @@ impl CredentialResumer {
 
 /// 待っていた work unit を `blocked` から戻す（checkpoint があれば `needs_continuation`、無ければ `ready`）。
 /// unit が既に `blocked` でなければ何もしない（二重に戻さない）。
+///
+/// ADR-0079 付記（2026-12-10）3. の表の 2: 戻す行と遷移（理由 `credential_resumed`）は、書き込みの IMMEDIATE transaction
+/// （[`SqliteStore::write_tx`]）の中で [`work_units_apply_judged_tx`] に通す。store が同じ transaction で読んだ節点の決定・events を
+/// 待ちの規則（[`judge_hold`]）が見て、他の unit の open の決定に指された unit には止めの遷移（`from` は戻した状態、理由 `decision`）を
+/// 積み、`blocked(decision)` で commit する。transaction の外で読んだ決定では判定しない（外では決定を読まない）。
 fn requeue_work_unit(
     store: &SqliteStore,
     w: &CredentialWait,
@@ -343,7 +351,29 @@ fn requeue_work_unit(
         reason: "credential_resumed".to_string(),
         run_id: None,
     };
-    store.work_unit_transition(w.task_id, row, event)
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_REQUEUE_WRITE.with(|h| h.borrow_mut().take()) {
+        hook();
+    }
+    store.write_tx(|tx| {
+        work_units_apply_judged_tx(
+            tx,
+            w.task_id,
+            Vec::new(),
+            vec![row],
+            vec![event],
+            &judge_hold,
+        )
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 2 の競合の再現）。[`requeue_work_unit`] が unit を
+    /// 書き込みの transaction の外で読んだ後・書き込みの transaction を開く前に 1 回だけ呼ぶ。別の thread（API・tick）がその間に
+    /// 決定を commit する形を、sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
+    pub(crate) static BEFORE_REQUEUE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// HTTP status の分類（実ネットワーク無しで試験できるよう分けてある）。

@@ -183,7 +183,12 @@ fn recover(store: &SqliteStore, task_id: TaskId) -> WorkUnitStatus {
     assert_eq!(expected.status, WorkUnitStatus::Running);
     assert!(
         store
-            .recover_work_unit(task_id, &expected, "restart_reconcile")
+            .recover_work_unit(
+                task_id,
+                &expected,
+                "restart_reconcile",
+                &|_, row, events| { (row, events) }
+            )
             .unwrap()
     );
     store.work_unit_get("wu-a").unwrap().unwrap().status

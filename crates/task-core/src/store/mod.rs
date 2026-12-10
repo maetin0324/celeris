@@ -168,6 +168,7 @@ pub use credential_wait::{
 };
 pub use decision_log::CampaignResend;
 pub use events::LatestEventKind;
+pub use execution::judged::{Judge, JudgeContext, work_units_apply_judged_tx};
 pub use idempotency::{IdempotencyClaim, IdempotencyLookup, RetryClaimed};
 pub use root_done::{RootDoneState, RootDoneSummary};
 pub use script_behavior_changes::BehaviorChangeApproval;
@@ -1059,6 +1060,8 @@ mod client_open_tests;
 mod decision_log_tests;
 #[cfg(test)]
 mod dependency_reopen_tests;
+#[cfg(test)]
+mod judged_write_tests;
 #[cfg(test)]
 mod lease_reclaim_tests;
 #[cfg(test)]

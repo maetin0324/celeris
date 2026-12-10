@@ -9,6 +9,7 @@ use crate::execution_plan::{
 use crate::model::{Event, Status, Task, TaskId};
 
 use super::checkpoint_window::{select_work_unit, select_work_units, with_last_checkpoint_run_id};
+use super::judged::{Judge, work_units_apply_judged_tx};
 use crate::store::query::usize_to_i64;
 use crate::store::{SqliteStore, StoreError, format_rfc3339};
 
@@ -207,11 +208,14 @@ impl SqliteStore {
     /// expected の status・plan・run・更新時刻と非終端 task を再確認し、古い回収で新 run を戻さない。
     /// checkpoint の有無は SELECT と同じ導出（ADR 2026-12-09-wu-continuation-checkpoint D1/D3）を同じ transaction で
     /// 当てる（`expected` の `runs`・`last_run_id` を使い、UPDATE の WHERE がその行の不変を確かめる）。
+    /// ADR-0079 付記（2026-12-10）: 戻した行と遷移の event は、同じ transaction で読んだ決定・events と一緒に `judge` を通る
+    /// （待ちのある unit は同じ transaction で `blocked(decision)` に積まれる）。CAS と lease の扱いは変えない。
     pub fn recover_work_unit(
         &self,
         task_id: TaskId,
         expected: &WorkUnitRow,
         reason: &str,
+        judge: Judge<'_>,
     ) -> Result<bool, StoreError> {
         if expected.task_id != task_id.to_string()
             || expected.status != WorkUnitStatus::Running
@@ -241,18 +245,17 @@ impl SqliteStore {
         if changed == 0 {
             return Ok(false);
         }
-        Self::append_event_tx(
-            &tx,
-            task_id,
-            &Event::WorkUnitTransitioned {
-                work_unit_id: expected.id.clone(),
-                key: expected.key.clone(),
-                from: WorkUnitStatus::Running,
-                to: status,
-                reason: reason.to_string(),
-                run_id: expected.last_run_id.clone(),
-            },
-        )?;
+        let event = Event::WorkUnitTransitioned {
+            work_unit_id: expected.id.clone(),
+            key: expected.key.clone(),
+            from: WorkUnitStatus::Running,
+            to: status,
+            reason: reason.to_string(),
+            run_id: expected.last_run_id.clone(),
+        };
+        // 回収の後の行（CAS の UPDATE が書いた状態）を口に通す。
+        let recovered = Vec::from_iter(select_work_unit(&tx, &expected.id, task_id)?);
+        work_units_apply_judged_tx(&tx, task_id, Vec::new(), recovered, vec![event], judge)?;
         tx.commit()?;
         Ok(true)
     }
@@ -407,19 +410,7 @@ impl SqliteStore {
         updated: Vec<WorkUnitRow>,
         events: Vec<Event>,
     ) -> Result<(), StoreError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for wu in &inserted {
-            Self::insert_work_unit_tx(&tx, wu)?;
-        }
-        for wu in &updated {
-            Self::update_work_unit_tx(&tx, wu)?;
-        }
-        for ev in &events {
-            Self::append_event_tx(&tx, task_id, ev)?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.write_tx(|tx| apply_rows_tx(tx, task_id, &inserted, &updated, &events))
     }
 
     /// ADR-0074 D1.3 3.（Phase F2）: `Running` で、`phase` のある（v2 の）WU に `ready` /
@@ -469,4 +460,25 @@ impl SqliteStore {
         tx.commit()?;
         Ok(())
     }
+}
+
+/// [`SqliteStore::work_units_apply`] の書き込み（`tx` の中）: `inserted` を足し、`updated` を書き換え、`events` を追記する。
+/// 判定つきの書き込み（`super::judged::work_units_apply_judged_tx`）も口を通した行をここで書く。
+pub(in crate::store) fn apply_rows_tx(
+    tx: &Connection,
+    task_id: TaskId,
+    inserted: &[WorkUnitRow],
+    updated: &[WorkUnitRow],
+    events: &[Event],
+) -> Result<(), StoreError> {
+    for wu in inserted {
+        SqliteStore::insert_work_unit_tx(tx, wu)?;
+    }
+    for wu in updated {
+        SqliteStore::update_work_unit_tx(tx, wu)?;
+    }
+    for ev in events {
+        SqliteStore::append_event_tx(tx, task_id, ev)?;
+    }
+    Ok(())
 }

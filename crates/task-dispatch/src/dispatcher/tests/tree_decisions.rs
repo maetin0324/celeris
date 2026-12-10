@@ -1921,5 +1921,9 @@ mod needed_before_hold;
 /// repair）が、他の unit の open の決定に指された unit を書き込みの transaction の中で止める。
 mod needed_before_hold_writers;
 
+/// ADR-0079 付記（2026-12-10）1.〜3.: writer の読みと書き込みの transaction の間に別の thread が決定を commit する競合
+/// （credential の再開）。
+mod needed_before_hold_race;
+
 /// ADR 2026-12-09-worker-decision-reask: 答えを待っている決定の前置きと、同じ決定の出し直しの受け取り。
 mod reask;

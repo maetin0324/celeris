@@ -2012,6 +2012,227 @@ fn prepare_child_counts_as_in_flight_until_it_exits() {
     }
 }
 
+/// task `task_id` の events のうち `seq` が `after` より後の、計画の版（`ExecutionPlanned`）と unit `key` の遷移を、読める形
+/// （`planned v<版> <出どころ> [<unit の key>]`・`<key> <from> -> <to> (<理由>)`）で並べる。
+fn plan_and_unit_writes_after(
+    store: &task_core::SqliteStore,
+    task_id: TaskId,
+    key: &str,
+    after: u64,
+) -> Vec<String> {
+    store
+        .events_for(task_id)
+        .unwrap()
+        .into_iter()
+        .filter(|(seq, _)| *seq > after)
+        .filter_map(|(_, e)| match e {
+            Event::ExecutionPlanned {
+                version,
+                origin,
+                plan,
+                ..
+            } => Some(format!(
+                "planned v{version} {origin:?} {:?}",
+                plan.work_units
+                    .iter()
+                    .map(|u| u.key.as_str())
+                    .collect::<Vec<_>>()
+            )),
+            Event::WorkUnitTransitioned {
+                key: k,
+                from,
+                to,
+                reason,
+                ..
+            } if k == key => Some(format!("{k} {from:?} -> {to:?} ({reason})")),
+            _ => None,
+        })
+        .collect()
+}
+
+fn last_event_seq(store: &task_core::SqliteStore, task_id: TaskId) -> u64 {
+    store
+        .events_for(task_id)
+        .unwrap()
+        .last()
+        .map(|(s, _)| *s)
+        .unwrap_or(0)
+}
+
+/// ADR-0079 付記（2026-12-10）3. の表の 4（`delivery_repair_apply`。`delivery::tick` → `advance` → `make_repair`）: 配送の局所修復は、
+/// 他の unit の open の決定（`needed_before` がその repair の key）に指された repair WU を、書き込みの transaction の中で
+/// `blocked(decision)` にする。
+///
+/// 守る不変条件: `make_repair` が repair-1 を足す書き込みの commit の直後（tick・dispatch を挟まない）に、repair-1 は `ready` として
+/// 記録されず、repair-1 を `ready` で作る計画の版（計画を持たない task では `repair_unit_rows` が main〈done〉と repair-1〈ready〉の
+/// 版 v1・出どころ repair を書く。遷移の event は無い）の後に止めの遷移（`from` は `ready`、理由 `decision`）が積まれている。
+/// 決定に答えると repair-1 は止めの `from`（`ready`）に戻り、`task_ops::replay` は DB と同じ状態を出す。計画を持つ task の形
+/// （`pending` → `ready` の遷移）は task-dispatch の `needed_before_hold_review_repair` が同じ `repair_unit_rows` で確かめる。
+///
+/// 既存の試験で検出できない理由: 配送の局所修復の試験（`technical_failure_is_repaired_once_with_no_cos_review_or_message`・
+/// `merge_base_repair_revalidates_and_delivers_only_the_repaired_branch`）は決定の無い task で走り、repair-1 が `ready` に
+/// なることを確かめる。task-dispatch の `needed_before_hold_*` は dispatcher の入口だけを通り、`delivery::tick`（`Dispatcher::tick` の
+/// 外）の writer を通らない。dispatch の前の止め直し（`hold::ready_holds`）は次の dispatch の前に止めるので、commit の直後に
+/// `ready` が見えることは tick を回す試験では検出できない。ここは `advance`（`make_repair` の呼び出し元。`delivery_repair_apply` を
+/// 直接呼ばない）の直後に store を読む。
+///
+/// 決定 w は task（計画を持たない atomic の節点。局所修復が暗黙の unit main と repair-1 を実体化する）の worker が出した形
+/// （origin worker、`needed_before: ["repair-1"]`）を event で記録する。待ちの規則は決定を出した unit を問わず
+/// `needed_before` の名指しで止める（`task_ops::decision::hold::held_by_decisions`）。一時 dir と in-memory の DB だけで、
+/// git の repo・外部ネットワーク・壁時計の比較・sleep に頼らない。
+#[test]
+fn needed_before_hold_delivery_repair() {
+    let (store, mut d) = stored_delivery();
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = cfg_for(tmp.path(), &tmp.path().join("releases"));
+    d.state = State::Blocked;
+    d.detail = "リリース準備に失敗しました。ログ: prepare.log".into();
+    d.head = "a".repeat(40);
+    d.release = Some("a".repeat(12));
+    let rel = cfg
+        .selfdeploy
+        .releases_dir
+        .join(d.release.as_deref().unwrap());
+    fs::create_dir_all(&rel).unwrap();
+    fs::write(
+        rel.join("gate.json"),
+        r#"{"ok":false,"failed_step":"cargo-fmt-check"}"#,
+    )
+    .unwrap();
+    fs::write(
+        rel.join(".gate-cargo-fmt-check.log"),
+        "Diff in src/main.rs:1",
+    )
+    .unwrap();
+    store.delivery_save(None, &d).unwrap();
+
+    let task = store.get(d.task_id).unwrap().unwrap();
+    let spec: task_core::decision::DecisionSpec = serde_json::from_value(serde_json::json!({
+        "key": "w",
+        "question": "question w",
+        "options": [{"key": "org-vault", "label": "org vault"}, {"key": "manual", "label": "manual entry"}],
+        "recommended": "org-vault",
+        "cost_of_reversal": "medium",
+        "needed_before": ["repair-1"],
+    }))
+    .unwrap();
+    let request = task_core::decision::request_from_spec(
+        &spec,
+        task_ops::tree::decision_path(&store, &task).unwrap(),
+        task_core::DecisionRaisedBy {
+            task_id: d.task_id,
+            run_id: None,
+            origin: task_core::DecisionOrigin::Worker,
+        },
+    );
+    store
+        .append_event(
+            d.task_id,
+            &Event::DecisionRequested {
+                decision: Box::new(request),
+            },
+        )
+        .unwrap();
+
+    let before = last_event_seq(&store, d.task_id);
+    advance_bundled(&store, &cfg, &d, OffsetDateTime::now_utc()).unwrap();
+    assert!(
+        store
+            .comments_for(d.task_id)
+            .unwrap()
+            .iter()
+            .any(|c| c.body.contains("repair-1 class=format")),
+        "the delivery repair repair-1 is scheduled"
+    );
+    let writes = plan_and_unit_writes_after(&store, d.task_id, "repair-1", before);
+    assert_eq!(
+        writes,
+        vec![
+            r#"planned v1 Repair ["main", "repair-1"]"#.to_string(),
+            "repair-1 Ready -> Blocked (decision)".to_string(),
+        ],
+        "repair-1: the delivery repair writes it ready (the plan of main and repair-1) and the hold follows \
+         in the same write (no tick in between)"
+    );
+    let units = store.work_units_for(d.task_id).unwrap();
+    let repair = units.iter().find(|u| u.key == "repair-1").unwrap();
+    assert_eq!(
+        (repair.status, repair.blocked_reason),
+        (
+            WorkUnitStatus::Blocked,
+            Some(task_core::WorkUnitBlockedReason::Decision)
+        ),
+        "repair-1 is held right after the delivery repair"
+    );
+
+    let w = store
+        .decisions_list(Some(d.task_id))
+        .unwrap()
+        .into_iter()
+        .rfind(|r| r.key == "w")
+        .unwrap();
+    let released_at = last_event_seq(&store, d.task_id);
+    let outcome = task_ops::decision::answer(
+        &store,
+        &w.id,
+        Some("manual"),
+        None,
+        "human",
+        OffsetDateTime::now_utc(),
+    )
+    .unwrap();
+    assert_eq!(outcome.resumed, vec!["repair-1".to_string()]);
+    assert_eq!(
+        plan_and_unit_writes_after(&store, d.task_id, "repair-1", released_at),
+        vec![format!(
+            "repair-1 Blocked -> Ready ({})",
+            task_ops::decision::RESUME_REASON
+        )]
+    );
+    let units = store.work_units_for(d.task_id).unwrap();
+    assert_eq!(
+        units.iter().find(|u| u.key == "repair-1").unwrap().status,
+        WorkUnitStatus::Ready,
+        "repair-1 is back to ready after the answer"
+    );
+
+    assert_replay_is_clean_but_implicit_main(&store);
+}
+
+/// `task_ops::replay` が DB と同じ状態を出す（task・計画・決定・repair-1 を含む unit の行）。不一致は、配送の局所修復が
+/// 計画を持たない task で実体化する暗黙の unit main の `status`（replayed `ready`、stored `done`）だけを許す。
+/// `repair_unit_rows` は main を遷移の event 無しで `done` の行として書き、replay は計画の版の unit を `ready` から組むので、
+/// 基準の commit から決定の有無によらずこの差が出る（待ちの規則と関係しない。付記〈2026-12-10〉5. で replay は変えない）。
+/// repair-1 の止めと解放の遷移は replay でも DB と同じ状態になる。
+fn assert_replay_is_clean_but_implicit_main(store: &task_core::SqliteStore) {
+    let report = task_ops::replay::replay(store).unwrap();
+    assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
+    let (wu, _runs, plans, _) = task_ops::replay::check_and_apply_execution(store, false).unwrap();
+    let wu: Vec<(String, String, String, String)> = wu
+        .iter()
+        .map(|m| {
+            (
+                m.key.clone(),
+                m.field.clone(),
+                m.replayed.clone(),
+                m.stored.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        wu,
+        vec![(
+            "main".to_string(),
+            "status".to_string(),
+            "ready".to_string(),
+            "done".to_string()
+        )]
+    );
+    assert!(plans.is_empty(), "{plans:?}");
+    let (decisions, _) = task_ops::replay::check_and_apply_decisions(store, false).unwrap();
+    assert!(decisions.is_empty(), "{decisions:?}");
+}
+
 #[path = "health_evidence_tests.rs"]
 mod health_evidence;
 

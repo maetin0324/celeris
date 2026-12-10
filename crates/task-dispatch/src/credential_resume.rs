@@ -343,7 +343,20 @@ fn requeue_work_unit(
         reason: "credential_resumed".to_string(),
         run_id: None,
     };
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_REQUEUE_WRITE.with(|h| h.borrow_mut().take()) {
+        hook();
+    }
     store.work_unit_transition(w.task_id, row, event)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 2 の競合の再現）。[`requeue_work_unit`] が unit（と判定に使う行）を
+    /// 書き込みの transaction の外で読んだ後・書き込みの transaction の前に 1 回だけ呼ぶ。別の thread（API・tick）がその間に
+    /// 決定を commit する形を、sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
+    pub(crate) static BEFORE_REQUEUE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// HTTP status の分類（実ネットワーク無しで試験できるよう分けてある）。

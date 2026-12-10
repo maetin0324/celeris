@@ -197,6 +197,8 @@ pub fn adopt_plan_with_children(
         None => Vec::new(),
     };
     let run_id = plan.planner_run_id.as_deref().unwrap_or("planner");
+    #[cfg(test)]
+    run_hook(&BEFORE_ADOPT_WRITE);
     store.write_tx(|tx| {
         // 既存の task の採用（`adoptions`）は渡さないので、`false`（採用する task の競合）にはならない。
         SqliteStore::execution_plan_adopt_tree_tx(
@@ -439,6 +441,8 @@ pub fn prepare_human_plan_adoption(
         let tree = task_core::tree::limits_with_allowances(&limits.tree, &allowances);
         Some(task_core::tree::plan_approval(&facts, &tree))
     };
+    #[cfg(test)]
+    run_hook(&AFTER_HUMAN_ADOPTION_READ);
     Ok(PreparedHumanPlanAdoption {
         result: HumanPlanAdopted {
             plan,
@@ -1093,6 +1097,8 @@ pub fn plan_replan(
         reason: Some(reason_with_diff),
         plan: Box::new(validated.spec),
     };
+    #[cfg(test)]
+    run_hook(&AFTER_REPLAN_READ);
     Ok((
         ReplanWrite {
             task_id,
@@ -1187,5 +1193,30 @@ pub fn active_plan(store: &SqliteStore, task_id: TaskId) -> Result<Option<PlanVi
     Ok(Some(PlanView { plan, work_units }))
 }
 
+/// 試験専用の hook の型（読みの後・書き込みの前に 1 回だけ呼ぶ。`store/project_retention.rs` の `FAIL_AFTER_ARCHIVE` と同じ形）。
+#[cfg(test)]
+pub(crate) type TestHook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
+#[cfg(test)]
+thread_local! {
+    /// ADR-0079 付記（2026-12-10）3. の表の 16 の競合の再現（`race_tests`）: [`plan_replan`] が節点の unit・決定を読み終えて
+    /// 書き込みの組み立てを返す直前。人・planner・CoS の `put_plan_audited` の replan が通る。
+    pub(crate) static AFTER_REPLAN_READ: TestHook = const { std::cell::RefCell::new(None) };
+    /// 同じ表の 16: [`adopt_plan_with_children`]（planner の初回の採用）が止めを組んだ後・`write_tx` の前。
+    pub(crate) static BEFORE_ADOPT_WRITE: TestHook = const { std::cell::RefCell::new(None) };
+    /// 同じ表の 16: [`prepare_human_plan_adoption`]（人・CoS の初回の採用。/3 の経路）が止めを組んで返す直前。
+    pub(crate) static AFTER_HUMAN_ADOPTION_READ: TestHook = const { std::cell::RefCell::new(None) };
+}
+
+/// 試験専用の hook を 1 回だけ呼ぶ（置かれていなければ何もしない）。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
+#[cfg(test)]
+pub(crate) fn run_hook(hook: &'static std::thread::LocalKey<TestHook>) {
+    if let Some(h) = hook.with(|h| h.borrow_mut().take()) {
+        h();
+    }
+}
+
+#[cfg(test)]
+mod race_tests;
 #[cfg(test)]
 mod tests;

@@ -552,6 +552,8 @@ pub fn prepare_adopt(
             target.id, target.status, unit.key, unit.stage
         ),
     };
+    #[cfg(test)]
+    crate::execution::run_hook(&AFTER_ADOPT_READ);
     Ok(PreparedAdoption {
         owner_id,
         unit_id: current.id,
@@ -561,4 +563,13 @@ pub fn prepare_adopt(
         adoption,
         outcome,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 11 の競合の再現。`execution::race_tests` の
+    /// `needed_before_hold_race_tree_adopt`）。[`prepare_adopt`] が節点の unit・決定を読み、昇格と止めを組み終えて返す直前に
+    /// 1 回だけ呼ぶ（`adopt` と task-api の `tree_adopt_op` が通る）。
+    pub(crate) static AFTER_ADOPT_READ: crate::execution::TestHook =
+        const { std::cell::RefCell::new(None) };
 }

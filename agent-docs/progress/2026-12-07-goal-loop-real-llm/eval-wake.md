@@ -64,7 +64,13 @@ ADR: [2026-12-10-evaluation-record-wake](../../adr/2026-12-10-evaluation-record-
 - `cargo nextest run -p task-core -E 'test(/migration_0128|migration_0127|project_roadmap_migration_0113|project_wake_store/)'`: 5 passed。
 - `cargo nextest run -p task-dispatch -E 'test(/goal_loop|long_horizon|project_|checkpoint|parent_eval|decider/)'`（D7 の前）: 305 中 304 passed、
   落ちた 1 件（9b の試験の `pc/no-progress` の時刻）を上のとおり直した。
-- test-affected・clippy・fmt は報告の本文に書く。
+- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/test-affected.sh`（1 回目の commit の後）: exit 100。nextest 9075 件中 9072 passed・3 failed・36 skipped、test-ts-verify 20 passed。
+  落ちた 3 件のうち 2 件はこの WU の assert の直し漏れ（`delivery::tests::migration_0042_fills_gaps_in_main_schema_41_database` の版の一覧、
+  `project_wake::tests::kinds_round_trip_and_are_ten` の種類の数）で、2 つ目の commit で 128・11 に直し、2 件とも単独で pass。
+  残る 1 件 `celeris-campaign::dagbench_process recovery_notice_continuation_celeris_after_wait`（子 process の停止、insurance 240 秒）は
+  単独で流し直して pass（6.9 秒）。全体の負荷の下の停止で、この変更とは関係しない見込み（未確認）。直した後の test-affected の全体は
+  壁時計の残りが足りず流し直していない。代わりに `cargo nextest run -p task-core` の全件を流した: 1540 passed。
 
 ## 未解決
 1. ADR の D7（`pc/checkpoint/act` の 0 秒の timer）は objective に無い追加の変更。objective は「評価の記録の後の tick で act と strategy-next が

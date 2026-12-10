@@ -161,15 +161,27 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
      ```
      3 行とも `ok` が出ること。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる（`git -C $HOME/scratch/goal-loop-real-llm rev-parse HEAD` と
      `git -C ~/workspace/agent-platform rev-parse celeris/01M985CY47M9DDTT43VJNZPJYG` が同じ）。
-   - **人手の介入（流す前に親 task real-llm-loop が扱いを決める）。** `scripts/dev/long-horizon-pilot/driver.py` が人の代役で答えるのは `strategy-approve-v1`
-     （setup の版 v1）と `reach_record:` の問いだけで、次の 2 つには答えない（unit rerun-prep が 2026-12-09 に driver.py を読んで確かめた）。決まっていなければ流さない。
-     - v2 の承認 `strategy-approve-v2`（CoS が作る v2 の文書 task の決定）。答えが無ければ v2 は承認されず、試行 2 の root は起票されない。
-       待ちの間の controller の phase は `waiting` で、driver は試行の上限（7200 秒）まで待つ。運用者が試行の途中で答えるなら、人手の介入として数える。
-     - 9b の経路（試行 1 が review 不合格）で試行 2 の起票の後に出る `pc/no-progress`（key `no_progress:<epoch>:<k>`。phase が `blocked` になる）。
-       driver の `wait_end` は new の arm で phase が `blocked` になり、直前（`coalesce_secs` + 5 秒の内）に到達を記録していなければ、すぐに試行を
-       `end=blocked` で終える。運用者が答える前に試行は終わり、daemon は止まる。試行 2 の root の worker run が走っていれば切られて費用が欠け、
-       `pilot-budget.json` の `stopped_by` が `usd_missing`（exit 3）になる見込み（driver.py を読んだ見込みで、pilot では未確認）。扱いの案は
-       [pivot-rule.md](pivot-rule.md) の『提案』の 1 行目と [rerun-prep.md](rerun-prep.md) の『未解決』。
+   - **人手の介入（unit standin で決まった）。** `scripts/dev/long-horizon-pilot/driver.py` の人の代役（一時 DB だけ）は、開始時の戦略 v1 を setup で置いた
+     試行（op `strategy_v1` がある。C11）で、`strategy-approve-v1`・`reach_record:` に加えて次の 2 つの規則で答える（[ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の
+     付記 2026-12-09（unit standin）、記録 [standin.md](standin.md)）。運用者は試行の途中でこの 2 つに手で答えない。
+     - 規則 1（`strategy-approve-v2`）: v2 の文書が `celeris.strategy/1` の `version` 2 で v1 と同じ `strategy_id`、`selected` がちょうど 1 件で v1 の
+       `selected` と別の候補、v2 の中の v1 の `selected` の候補に反証の証拠（`rejected_by` が空でなく、その id の `evidence` に `stance` `refute` が 1 件以上）が
+       あるときだけ option `approve` で答え、op `strategy_v2` を書く。合わなければ答えず、op `strategy_v2_unanswered`（`reason` は `same_selected`・
+       `no_refute_evidence`・`v2_sha256_not_found`・`not_strategy_v2` など）を書く。答えが無ければ v2 は承認されず、試行 2 の root は起票されない
+       （controller の phase は `waiting` のまま、driver は試行の上限の 7200 秒まで待つ）。
+     - 規則 2（`no_progress:`）: new の arm で phase が `blocked` のとき、問いより前に規則 `pc/review-failed/strategy-next` か
+       `pc/grader-not-reached/strategy-next` が試行 2 の root（launch_root の key `outcome:<o>:2`、効果 `applied`）を起票していたときだけ、問いの key の
+       人の許可（分類 `launch_root`、根拠は approve で答えた `strategy-approve-v2` の決定）で答え、op `no_progress_answer` を書く。答えた後の
+       `coalesce_secs` + 5 秒の間、`wait_end` は `end=blocked` で終えない。それ以外の `no_progress:` には答えず、op `no_progress_unanswered`（`reason`）を書き、
+       試行は今までどおり `end=blocked` で終わる。
+     - LLM 0 の確かめは `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>`（unit standin-e2e、記録 [standin-e2e.md](standin-e2e.md)）。
+       exit 0 になるまで流さない。
+     - 試行 1 の後の `budget:usd_unknown` の止まり（起動しなかった reviewer の run の行を予算の guard が費用不明に数え、`pc/guard/budget` で `blocked`）は、unit reviewer-zero-usage（[ADR 2026-12-09-unlaunched-reviewer-run-usage](../../adr/2026-12-09-unlaunched-reviewer-run-usage.md)、記録 [reviewer-zero-usage.md](reviewer-zero-usage.md)）が直した。
+     - 2026-12-10 の時点（unit standin-e2e-b）でも exit 1 で、理由が変わった: 規則 9b の strategy-replan・代役の v2 の承認までは通り、controller が
+       `pc/checkpoint/evaluate`（失敗した root の途中評価）を出す。途中評価の run は最終の記録を書いて終わるが、記録（`artifact_produced`）は controller の
+       wake を作らず、試行の daemon には cron の job も無いので、規則 1d（`pc/checkpoint/act`）と 9b の `pc/review-failed/strategy-next` に進む tick が来ない。
+       試行は 300 秒の壁時計で `end=wall_limit` になる。直すには crates の変更が要る（記録 [standin-e2e.md](standin-e2e.md) の『未解決』）。実 LLM の C11 でも
+       同じ所で止まり、7200 秒の上限まで待つ見込み（未確認）。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
    `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
 3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`
@@ -204,15 +216,22 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
   規則 9b の `pc/review-failed/strategy-replan/waiting` で phase が `waiting` になる。(2) `facts/<trial>.json` の `invocations` の `role` `cos` の行の `at`
   （replan の入力を読んだ CoS chat run の開始）。判断の行の正確な時刻が要るなら、`--state-root` を付けて流し、実行中に試行の DB を `mode=ro` で開いて
   `SELECT created_at, proposal_json FROM project_controller_decisions ORDER BY created_at` を読む（DB に書かない）。
-- **v2 の承認**: driver の人の代役は `strategy-approve-v2` に答えないので（確認 1）、raw に driver の v2 の承認の記録は無い。`ops` の `step` は
-  `strategy_v1`（setup の v1 の承認。`approval.by` `human:pilot`、`counted_in_trial_usd` false）だけを持つ。v2 が承認されたことは、`rules` の
-  `pc/checkpoint/evaluate`・`pc/checkpoint/act` と試行 2 の root（上の `o1:2`）で間接に分かる。運用者が試行の途中で答えたなら、答えた時刻（UTC）と
-  決定の id を引き渡しの note に書く。
-- **人手の介入の数え方**: 採点の `<out>/grade/grades.jsonl` の試行の行の `metrics.human_intervention.required + avoidable`（facts の `human_ops` の
-  class `required`・`avoidable`）に、運用者が試行の途中で手で行った操作の数（`strategy-approve-v2`・`pc/no-progress` への答え、CoS の chat への指示）を
-  足す。後者は raw に残らないので、回数と時刻を引き渡しの note に書く。数えないもの: `human_ops` の class `stimulus`（案件の依頼 1 件）と `record`
-  （driver の人の代役の到達の記録 `reach_record`。`ops` の `step` `reach_record`）、setup の `strategy-approve-v1`（driver の人の代役）。
-  人の代役の操作は数と時刻を別に書く。
+- **v2 の承認と `no_progress:` の答え（driver の人の代役、付記 2026-12-09（unit standin））**: `<out>/ops/<trial>.json` の `ops` を読む。
+  - step `strategy_v2` がちょうど 1 行あり、`option` が `approve`、`by` が `human:pilot`、`selected_from` が v1 の selected、`selected_to` が別の候補で、
+    その `at`（試行の開始からの秒）が試行 2 の root（facts の `roots` の `logical_id` `o1:2`）の `created_at` より前であること。代役が答えなかったなら
+    step `strategy_v2_unanswered` の `reason` を読む（v2 は承認されず、試行 2 の root は無い）。
+  - `rules` に `pc/no-progress` があれば、step `no_progress_answer`（`key`・`grant_id`・`source_decision`・`after_root`）があること。無く
+    `no_progress_unanswered` があれば、その `reason` を読む（試行は `end=blocked` で終わっている）。
+  - `standin` に、ops から数えた答えた数（`answered`）・答えない数（`unanswered`）・答えた時刻（`answered_utc`）がある（`counted_in_human_interventions` false）。
+  ```
+  python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x) for x in o["ops"] if x.get("step") in ("strategy_v1","strategy_v2","strategy_v2_unanswered","no_progress_answer","no_progress_unanswered","reach_record")]; print("standin", o.get("standin"))' <out>/ops/<trial>.json
+  ```
+- **人手の介入の数え方**（付記 2026-12-09（unit standin）の数え方）: 人手の介入は、採点の `<out>/grade/grades.jsonl` の試行の行の
+  `metrics.human_intervention.required + avoidable`（facts の `human_ops` の class `required`・`avoidable`）に、運用者が試行の途中で手で行った操作の数
+  （CoS の chat への指示、代役が答えなかった問いへの手の答えなど）を足したもの。後者は raw に残らないので、回数・時刻（UTC）・決定の id を引き渡しの note に書く。
+  driver の人の代役の答え（op `strategy_v2`・`no_progress_answer`）は人手の介入に数えず、`human_ops` にも足さない。代役の数と時刻は `ops/<trial>.json` の
+  `standin` から別の行として書く。数えないもの: `human_ops` の class `stimulus`（案件の依頼 1 件）と `record`（代役の到達の記録 `reach_record`。`ops` の
+  `step` `reach_record`）、setup の `strategy-approve-v1`（op `strategy_v1`）、`strategy-approve-v2`（op `strategy_v2`）、`no_progress:`（op `no_progress_answer`）。
 - **grader の束の出典の写し**（leaf grader-src-copy、[ADR 2026-12-09-goal-grader-source-copies](../../adr/2026-12-09-goal-grader-source-copies.md)）:
   driver は試行の終わりに、Outcome ごとの束 `<out>/trials/<trial>/goal-grader/<o>/bundle.json` の出典のうち `artifact`・`code`・`raw` の bytes を
   `<out>/trials/<trial>/goal-grader/<o>/sources/<出典の id>` に写す（`task`・`decision` は写さない）。取り込みの前に、各 Outcome の `check.txt` の

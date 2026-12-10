@@ -979,3 +979,29 @@ C11 の fixtures は変えていない。
 （決定の行 0 件、run の event に run の id と「expected a sequence」）と `strategy_doc_type_valid_v2_still_makes_approval_decision`（従来どおり 1 件）。
 `nontree_decisions.rs` の汎用の決定の試験は key を `plan-approve-v1` にし、承認の照合の試験 (e) は型の合う v2 の文書を作る `strategy_doc_type` の作りに
 替えた（契約の変更。守る不変条件は同じ）。`bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>` は exit 0。
+
+**(6) driver の代役（leaf fix-driver）。** 記録は [pivot-fix2/fix-driver.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix2/fix-driver.md)。
+`scripts/dev/long-horizon-pilot/driver.py` だけを変えた。付記 2026-12-09（unit standin）の規則 1・2 の答える条件は変えない。
+- **`rejected_by_not_list`。** 規則 1 の `strategy_v2_refusal` は、v2 の中の v1 の `selected` の候補の `rejected_by` が並び（list）でなければ
+  （文字列・`null` など）、`("rejected_by_not_list", None)` を返して答えない。これまでは `rejected_by` の文字列を 1 文字ずつ証拠の id として読み、
+  反証の証拠が無いとして `no_refute_evidence` を返していた（2026-12-10 05:57Z の試行の op `strategy_v2_unanswered` の reason）。型の違反と
+  反証の証拠の有無を別の理由にする。欄が無い候補は型の既定（`#[serde(default)]`）どおり空の並びとして読み、`no_refute_evidence` のまま。
+  (2) の直しの後は、型に合わない v2 の承認の要求は決定にならないので、実 daemon の試行ではこの理由はふつう出ない（決定を作る経路の検査をすり抜けた
+  文書を代役が誤って読まないための守り）。op `strategy_v2_unanswered` の reason の一覧に `rejected_by_not_list` を足す。
+- **`rejected_unanswered`。** (3)(b) の受け付けなかった要求のまとめの決定（key `rejected`。`task_core::decision::REJECTED_KEY`、同じ節点の衝突では
+  `free_key` が `-2`, `-3`, … を付ける。`needed_before: self`）に代役は答えない。代役の規則を広げるのは人の決定で、付記 2026-12-09（unit standin）の
+  規則は変えない。`wait_end` の巡回（両 arm）で、`Trial.note_rejected` が案件の task の open の決定のうち key が `rejected` か `rejected-<数>` のものを
+  一時 DB（`mode=ro`）から読み、決定ごとに 1 回だけ op `rejected_unanswered`（`decision_id`・`key`・`question`。問いは拒否の理由を含む）を書く
+  （2 回目かどうかは ops で見る）。API は呼ばない。op を書いても試行は終えず `quiet_since` も戻さないので、答えが無いまま試行は上限（壁時計）まで待つ。
+  止めて人に返すのは運用者（runbook の『pivot の再試行』）。ops の記録の `standin` の `unanswered` にも数える。規則 1・2 と同じく、開始時の戦略 v1 を
+  置かない試行（op `strategy_v1` が無い）では読まない。
+| step | 欄 |
+|---|---|
+| `rejected_unanswered` | `decision_id`・`key`（`rejected` か `rejected-<n>`）・`question` |
+
+**(7) D1 の usage の数え方（leaf fix-driver の試験）。** fix-zero-cache の直しの後の起動しなかった reviewer の run の `runs.usage_json`
+`{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.0}`（ADR 2026-12-09-unlaunched-reviewer-run-usage の
+付記 2026-12-10（unit pivot-fix2））を、`driver.py` の `collect_usage`（harness claude-code）は欠測に数えず token・cache・USD に 0 を足し、
+`pilot_gate.py` の `invocation_gaps` も欠測の 5 種のどれにも数えない（`usage_complete` は pass）。cache の欄の無い修復前の形
+`{"input_tokens":0,"output_tokens":0,"cost_usd":0.0}` は、これまでどおり両方が `cache_missing` に数える。`pilot_gate.py` は変えていない。
+試験は `test_driver_usage.py` の `UnlaunchedReviewerUsage` と `test_pilot_gate.py` の `UnlaunchedReviewerUsage`（各 2 件）。

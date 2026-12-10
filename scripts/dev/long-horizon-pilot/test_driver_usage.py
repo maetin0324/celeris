@@ -102,6 +102,40 @@ class CollectUsage(unittest.TestCase):
         self.assertEqual((tokens, cache, usd, missing), (None, None, None, "usd_missing:1"))
 
 
+# 起動しなかった reviewer の run の D1 の usage（ADR 2026-12-09-unlaunched-reviewer-run-usage の付記 2026-12-10（unit pivot-fix2））。
+# Rust の試験 review_unlaunched_reviewer_cache_zero_usage が assert する runs.usage_json と同じ JSON。
+D1_USAGE = '{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.0}'
+# 修復前の D1 の usage（実 LLM の C11 の pivot の再試行 2026-12-10 05:57Z、試行 eb0e3c7b6e54e246 の reviewer の run 3 件の行）。
+D1_USAGE_BEFORE = '{"input_tokens":0,"output_tokens":0,"cost_usd":0.0}'
+
+
+class UnlaunchedReviewerUsage(unittest.TestCase):
+    """起動しなかった reviewer の run の usage（D1）を collect_usage がどう数えるか。
+
+    守る不変条件: 修復後の D1 の行は既知の 0（token・cache・USD とも 0）として足し、missing を立てない（pilot_budget が
+    usd_missing で試行を止めない）。cache の欄が無い旧い形の行は、これまでどおり cache_missing に数えて欠測を 0 として足さない。
+    既存の試験で検出できない理由: CollectUsage の試験の行は u() の 5 欄そろいか、欄を欠いた人工の行だけで、Rust が D1 の枝で
+    書く JSON（cost_usd 0.0・token 0）を入れた試験が無かった。実 LLM の再試行は D1 の行 3 件の cache_missing で止まった。"""
+
+    def test_d1_usage_after_the_fix_adds_known_zero(self):
+        c = db()
+        c.execute("INSERT INTO runs VALUES ('T1','reviewer','2026-01-01T00:00:12Z',?)", (D1_USAGE,))
+        inv, tokens, cache, usd, missing = driver.collect_usage(c, PID, "claude-code", secs)
+        self.assertEqual((tokens, cache, usd, missing), (0, 0, 0.0, None))
+        self.assertEqual([(i["role"], i["usage"]) for i in inv], [("reviewer", json.loads(D1_USAGE))])
+        c.execute("INSERT INTO runs VALUES ('T1','worker','2026-01-01T00:00:10Z',?)", (u(100, 10, 5, 7),))
+        _, tokens, cache, usd, missing = driver.collect_usage(c, PID, "claude-code", secs)
+        self.assertEqual((tokens, cache, missing), (110, 12, None))
+        self.assertAlmostEqual(usd, 0.1)  # D1 の行は 0 を足す
+
+    def test_d1_usage_before_the_fix_counts_as_cache_missing(self):
+        c = db()
+        for at in ("00:00:51", "00:01:27", "00:02:08"):  # 試行開始から 51・87・128 秒
+            c.execute("INSERT INTO runs VALUES ('T1','reviewer',?,?)", (f"2026-01-01T{at}Z", D1_USAGE_BEFORE))
+        _, tokens, cache, usd, missing = driver.collect_usage(c, PID, "claude-code", secs)
+        self.assertEqual((tokens, cache, usd, missing), (None, None, None, "cache_missing:3"))
+
+
 def chat(c, run, started, usage=None, finished=None, launched=None, reason=None, tracked=1, thread="H1"):
     c.execute("INSERT INTO chat_runs (run_id, thread_id, started_at, usage_json, finished_at, launched_at, "
               "prelaunch_reason, launch_tracked) VALUES (?,?,?,?,?,?,?,?)",

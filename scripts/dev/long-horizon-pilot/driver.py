@@ -15,6 +15,8 @@ ADR 2026-12-07-goal-loop-real-llm-loop D1）、待ちの loop で controller の
 代役は 2 つの問いにも固定の規則で答える（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））:
 `strategy-approve-v2`（serve_strategy_v2。v2 の文書を v1 と照らし、selected が反証された v1 の selected と別の候補のときだけ approve）と
 `no_progress:`（serve_no_progress。戦略の次の版の試行 2 の root の後の問いだけに resume）。どちらも開始時の戦略 v1 を置いた試行だけ。
+受け付けなかった worker の決定の要求のまとめの決定（key `rejected`）には答えず、op rejected_unanswered を 1 回だけ書く
+（note_rejected。付記 2026-12-10（unit pivot-fix2））。
 答え・答えない理由は ops に残し（数と時刻は ops の記録の `standin`）、facts の human_ops には足さない。
 """
 import argparse
@@ -457,6 +459,9 @@ def rule_of(rec):
 
 # 人の代役の 2 つの答え（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））。
 STRATEGY_V2_KEY = "strategy-approve-v2"
+# 受け付けなかった worker の決定の要求のまとめの決定の key（task_core::decision::REJECTED_KEY）。同じ節点で衝突すれば free_key が
+# `-2`, `-3`, … を付ける。
+REJECTED_KEY = "rejected"
 STRATEGY_SCHEMA = "celeris.strategy/1"
 # 承認の決定の問いが指す文書（task_core::strategy::approval_question の形 `strategy/<id>/v<n>.json（sha256:<hex>）`）。
 APPROVAL_SUBJECT = re.compile(r"(strategy/[^/\s（]+/v(\d+)\.json)（sha256:([0-9a-f]{64})）")
@@ -491,17 +496,22 @@ def no_progress_asks(conn, pid):
     return out
 
 
-def project_decisions(conn, pid, key, status):
-    """案件の task の決定（decisions）のうち key・status が合うもの。作成順の [{id, question, answer}]。"""
+def project_decisions(conn, pid, key, status, suffixed=False):
+    """案件の task の決定（decisions）のうち key・status が合うもの。作成順の [{id, key, question, answer}]。
+
+    suffixed なら、task_core::decision の free_key が同じ節点の key の衝突で付ける接尾辞 `-<n>` の key（`rejected-2` など）も合わせる。"""
+    exact = re.compile(re.escape(key) + (r"(-[0-9]+)?" if suffixed else ""))
     rows = []
-    for did, raw in conn.execute("SELECT d.id, d.json FROM decisions d JOIN tasks t ON t.id = d.task_id "
-                                 "WHERE t.project_id = ? AND d.key = ? AND d.status = ? ORDER BY d.created_at, d.id",
-                                 (pid, key, status)):
+    for did, dkey, raw in conn.execute("SELECT d.id, d.key, d.json FROM decisions d JOIN tasks t ON t.id = d.task_id "
+                                       "WHERE t.project_id = ? AND (d.key = ? OR d.key LIKE ?) AND d.status = ? "
+                                       "ORDER BY d.created_at, d.id", (pid, key, f"{key}-%", status)):
+        if not exact.fullmatch(dkey or ""):
+            continue
         try:
             body = json.loads(raw)
         except ValueError:
             body = {}
-        rows.append({"id": did, "question": str(body.get("question") or ""), "answer": body.get("answer") or {}})
+        rows.append({"id": did, "key": dkey, "question": str(body.get("question") or ""), "answer": body.get("answer") or {}})
     return rows
 
 
@@ -510,7 +520,11 @@ def strategy_v2_refusal(v1, v2):
 
     返り値は (答えない理由, None) か (None, (v1 の selected, v2 の selected))。承認するのは、v2 が celeris.strategy/1 の
     version 2 で v1 と同じ strategy_id、selected がちょうど 1 件で v1 の selected（1 件）と別の候補、v2 の中の v1 の selected の
-    候補に反証の証拠（rejected_by が空でなく、その id の evidence に stance refute が 1 件以上）があるときだけ。"""
+    候補に反証の証拠（rejected_by が空でなく、その id の evidence に stance refute が 1 件以上）があるときだけ。
+
+    その候補の rejected_by が並び（list）でなければ（文字列・null など。celeris.strategy/1 の Candidate.rejected_by は文字列の並びで、
+    欄が無ければ空の並び）、文字列を 1 文字ずつ証拠の id として読まず、反証の証拠の有無（no_refute_evidence）と別の理由
+    rejected_by_not_list で答えない（付記 2026-12-10（unit pivot-fix2））。"""
     if not isinstance(v1, dict) or not isinstance(v2, dict):
         return "unreadable_document", None
     if v2.get("schema") != STRATEGY_SCHEMA or v2.get("version") != 2:
@@ -529,7 +543,10 @@ def strategy_v2_refusal(v1, v2):
     if after == before:
         return "same_selected", None
     old = next((c for c in v2.get("candidates") or [] if isinstance(c, dict) and c.get("id") == before[0]), {})
-    rejected_by = [x for x in old.get("rejected_by") or [] if isinstance(x, str) and x]
+    rejected_by = old.get("rejected_by", [])
+    if not isinstance(rejected_by, list):
+        return "rejected_by_not_list", None
+    rejected_by = [x for x in rejected_by if isinstance(x, str) and x]
     refute = [e.get("id") for e in v2.get("evidence") or []
               if isinstance(e, dict) and e.get("stance") == "refute" and e.get("id") in rejected_by]
     if not rejected_by or not refute:
@@ -1133,6 +1150,24 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
             answered += 1
         return answered
 
+    def note_rejected(self):
+        """受け付けなかった worker の決定の要求のまとめの決定（key `rejected`、接尾辞 `-<n>` を含む。needed_before self）を ops に残す
+        （付記 2026-12-10（unit pivot-fix2））。代役はこの決定に答えない（代役の規則を広げるのは人の決定。付記 2026-12-09（unit standin）の
+        規則は変えない）。案件の open の決定ごとに op rejected_unanswered（decision_id・key・question）を 1 回だけ書き（ops で見る）、
+        試行が待った理由を raw に残す。答えが無いので、要求を書いた task は答えを待ち、試行は上限か運用者の停止まで進まない。
+        開始時の戦略 v1 を置かない試行では、代役の規則と同じく読まない。返り値はこの呼び出しで書いた op の数。"""
+        if self.strategy_v1_op() is None:
+            return 0
+        seen = {o["decision_id"] for o in self.standin_ops("rejected_unanswered")}
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        try:
+            asks = [d for d in project_decisions(conn, self.pid, REJECTED_KEY, "open", suffixed=True) if d["id"] not in seen]
+        finally:
+            conn.close()
+        for ask in asks:
+            self.op("rejected_unanswered", decision_id=ask["id"], key=ask["key"], question=ask["question"])
+        return len(asks)
+
     def stub_cos_next_version(self):
         """試験の knob --stub-pivot（--harness stub だけ）の台本の CoS（LLM 0）。controller の判断の記録の規則
         `pc/review-failed/strategy-replan`（規則 9b の CoS 入力）の後に、CoS の手順 strategy-review の『戦略の次の版の依頼を
@@ -1318,6 +1353,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                 quiet_since = time.time()
             if self.serve_strategy_v2():
                 quiet_since = time.time()
+            self.note_rejected()  # 答えない。待った理由を ops に残すだけで、quiet_since は戻さない
             if self.a.arm == "new" and phase in ("achieved", "cancelled"):
                 return self.finish(phase, phase)
             if self.a.arm == "new" and phase == "blocked":
@@ -1577,10 +1613,11 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         print(f"pilot: summary {end_line(rec)}", flush=True)
 
     def standin_record(self):
-        """代役の答え（付記 2026-12-09（unit standin））の数と時刻。各行は ops にある（ここは ops から数える）。facts の human_ops
+        """代役の答え（付記 2026-12-09（unit standin））の数と時刻。各行は ops にある（ここは ops から数える）。unanswered には
+        答えなかった rejected のまとめの決定（op rejected_unanswered、付記 2026-12-10（unit pivot-fix2））も数える。facts の human_ops
         （oracle の数える介入）には足さない（到達の記録・strategy-approve-v1 の代役と同じ扱い）。"""
         answered = self.standin_ops("strategy_v2", "no_progress_answer")
-        unanswered = self.standin_ops("strategy_v2_unanswered", "no_progress_unanswered")
+        unanswered = self.standin_ops("strategy_v2_unanswered", "no_progress_unanswered", "rejected_unanswered")
         return {"counted_in_human_interventions": False, "answered": len(answered), "unanswered": len(unanswered),
                 "answered_utc": [o["utc"] for o in answered]}
 

@@ -194,6 +194,25 @@ class Standin(unittest.TestCase):
         self.assertEqual(driver.strategy_v2_refusal(v1, strategy_doc(2, "cand-b", rejected="cand-a")),
                          (None, ("cand-a", "cand-b")))
 
+    def test_rejected_by_not_list_string_v2(self):
+        """v1 の selected の候補の rejected_by が並びでない v2 には、no_refute_evidence と別の理由 rejected_by_not_list で答えない。
+
+        守る不変条件: 代役は celeris.strategy/1 の型（Candidate.rejected_by は文字列の並び）に合わない v2 を、文字列を 1 文字ずつ
+        evidence の id として読んで「反証の証拠が無い」と判定しない。型の違反は rejected_by_not_list として返し、反証の証拠の有無の
+        判定（no_refute_evidence）と分ける。
+        既存の試験で検出できなかった理由: これまでの試験の v2 は strategy_doc が作る並びの rejected_by（[] か ["e-refute"]）だけで、
+        実 LLM の C11 の pivot の再試行（2026-12-10 05:57Z）の CoS の v2 のように rejected_by を文字列で書いた形を作っていなかった。
+        その試行の ops の strategy_v2_unanswered は reason no_refute_evidence だった。
+        形は試行の DB の実データに合わせる: selected が別の候補、前の selected の候補の rejected_by が文字列 "ev-root-write-size"、
+        evidence に id ev-root-write-size・stance refute の行がある。
+        """
+        v1 = strategy_doc(1, "cand-a")
+        v2 = strategy_doc(2, "cand-b", rejected=None, refute=False)
+        old = next(c for c in v2["candidates"] if c["id"] == "cand-a")
+        old["state"], old["rejected_by"] = "rejected", "ev-root-write-size"
+        v2["evidence"].append({"id": "ev-root-write-size", "stance": "refute", "hypothesis": "h1"})
+        self.assertEqual(driver.strategy_v2_refusal(v1, v2), ("rejected_by_not_list", None))
+
     # ---- (2) no_progress: ----
     def approved_v2(self):
         self.v2_question("D2", "f" * 64, status="answered", answer={"option": "approve", "by": "human:pilot"})

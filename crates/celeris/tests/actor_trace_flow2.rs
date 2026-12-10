@@ -9,10 +9,10 @@ use celeris_campaign::manifest::ConfigId;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use support::*;
+use task_core::Event;
 use task_core::chat::triage::CosTriageSource;
 use task_core::chat::{AuditContext, ChatActor, ChatRelayRequest, ChatRunState};
 use task_core::decision::*;
-use task_core::{Event, SqliteStore};
 
 /// Answered by the person on the web after the escalation.
 const D_WEB: &str = "direction-web";
@@ -128,20 +128,11 @@ fn answer_directly(h: &Harness, decision: &str, by: &str, seconds: i64) {
             .unwrap();
     let mut conn = rusqlite::Connection::open(&h.db).unwrap();
     let tx = conn.transaction().unwrap();
-    assert!(
-        SqliteStore::decision_resolve_apply_tx_at(
-            &tx,
-            plan.node_id,
-            &plan.decision_id,
-            plan.expect,
-            plan.rows(),
-            plan.events(),
-            at(seconds),
-        )
+    let released = task_ops::decision::apply_plan_tx(&tx, &plan)
         .unwrap()
-    );
+        .expect("the decision is open");
     tx.commit().unwrap();
-    task_ops::decision::finish_answer(&h.store, plan, at(seconds)).unwrap();
+    task_ops::decision::finish_answer(&h.store, plan, released, at(seconds)).unwrap();
 }
 
 fn usage(reply: &Value) -> task_core::Usage {
@@ -370,6 +361,7 @@ async fn forwarded_requests_keep_the_human_decider_apart_from_cos_and_operator_e
         "body": {"option": reply["option"]},
         "instructed_by": instruction.payload,
     });
+    let mut released = None;
     let op = h
         .store
         .cos_operation_apply_at(
@@ -383,20 +375,14 @@ async fn forwarded_requests_keep_the_human_decider_apart_from_cos_and_operator_e
             &payload,
             at(34),
             |tx, _| {
-                assert!(SqliteStore::decision_resolve_apply_tx_at(
-                    tx,
-                    plan.node_id,
-                    &plan.decision_id,
-                    plan.expect,
-                    plan.rows(),
-                    plan.events(),
-                    at(34)
-                )?);
+                released = task_ops::decision::apply_plan_tx(tx, &plan)?;
+                assert!(released.is_some());
                 Ok(json!({"decision_id": D_RELAY, "task_id": task_id}))
             },
         )
         .unwrap();
-    task_ops::decision::finish_answer(&h.store, plan, at(34)).unwrap();
+    let released = released.expect("the decision is answered in the operation");
+    task_ops::decision::finish_answer(&h.store, plan, released, at(34)).unwrap();
     assert_eq!(op.state, "applied");
     assert!(
         op.reason.contains("operator:claude-code の取り次ぎ"),

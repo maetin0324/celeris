@@ -274,6 +274,7 @@ async fn run_flow(escalate: bool) {
     } else {
         h.task.id.to_string()
     };
+    let mut released = None;
     let op = h
         .store
         .cos_operation_apply_at(
@@ -295,22 +296,15 @@ async fn run_flow(escalate: bool) {
                     SqliteStore::append_event_tx_at(tx, h.task.id, &requested, at(4))?;
                 }
                 if let Some(plan) = &plan {
-                    assert!(SqliteStore::decision_resolve_apply_tx_at(
-                        tx,
-                        plan.node_id,
-                        &plan.decision_id,
-                        plan.expect,
-                        plan.rows(),
-                        plan.events(),
-                        at(5)
-                    )?);
+                    released = task_ops::decision::apply_plan_tx(tx, plan)?;
+                    assert!(released.is_some());
                 }
                 Ok(json!({"decision_id": DECISION, "source_key": item.id}))
             },
         )
         .unwrap();
-    if let Some(plan) = plan {
-        task_ops::decision::finish_answer(&h.store, plan, at(5)).unwrap();
+    if let (Some(plan), Some(released)) = (plan, released) {
+        task_ops::decision::finish_answer(&h.store, plan, released, at(5)).unwrap();
     }
     if escalate {
         let body = json!({"item_id": claimed, "source_kind": "project_stalled", "source_key": item.id,
@@ -428,20 +422,11 @@ async fn run_flow(escalate: bool) {
         .unwrap();
         let mut conn = rusqlite::Connection::open(&h.db).unwrap();
         let tx = conn.transaction().unwrap();
-        assert!(
-            SqliteStore::decision_resolve_apply_tx_at(
-                &tx,
-                plan.node_id,
-                &plan.decision_id,
-                plan.expect,
-                plan.rows(),
-                plan.events(),
-                at(9)
-            )
+        let released = task_ops::decision::apply_plan_tx(&tx, &plan)
             .unwrap()
-        );
+            .expect("the decision is open");
         tx.commit().unwrap();
-        task_ops::decision::finish_answer(&h.store, plan, at(9)).unwrap();
+        task_ops::decision::finish_answer(&h.store, plan, released, at(9)).unwrap();
     } else {
         assert_eq!(request["resolved"]["actor_kind"], "cos_general");
         assert_eq!(request["resolved"]["actor_id"], h.thread);

@@ -202,6 +202,7 @@ impl Harness {
             reason: REASON.into(),
             policy_version: POLICY.into(),
         };
+        let mut released = None;
         let op = self
             .store
             .cos_operation_apply_at(
@@ -215,20 +216,14 @@ impl Harness {
                 reply,
                 at(5),
                 |tx, _| {
-                    assert!(SqliteStore::decision_resolve_apply_tx_at(
-                        tx,
-                        plan.node_id,
-                        &plan.decision_id,
-                        plan.expect,
-                        plan.rows(),
-                        plan.events(),
-                        at(5)
-                    )?);
+                    released = task_ops::decision::apply_plan_tx(tx, &plan)?;
+                    assert!(released.is_some());
                     Ok(json!({"decision_id": DECISION, "task_id": self.task.id.to_string()}))
                 },
             )
             .unwrap();
-        task_ops::decision::finish_answer(&self.store, plan, at(5)).unwrap();
+        let released = released.expect("the decision is answered in the operation");
+        task_ops::decision::finish_answer(&self.store, plan, released, at(5)).unwrap();
         assert!(
             self.store
                 .cos_triage_resolve(item, "answered", Some(&op.id), Some(REASON), at(5))

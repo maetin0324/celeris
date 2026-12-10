@@ -1,4 +1,4 @@
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::params;
 use time::OffsetDateTime;
 
 use crate::execution_plan::{ExecutionPlanRow, WorkUnitRow};
@@ -23,15 +23,14 @@ impl SqliteStore {
         work_units: Vec<WorkUnitRow>,
         judge: Judge<'_>,
     ) -> Result<Outcome, StoreError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(plan) = &new_plan {
-            super::plans::insert_execution_plan_tx(&tx, plan)?;
-        }
-        let outcome = Self::apply_transition_tx(&tx, task_id, trigger, extra_events)?;
-        work_units_apply_judged_tx(&tx, task_id, work_units, Vec::new(), Vec::new(), judge)?;
-        tx.commit()?;
-        Ok(outcome)
+        self.write_tx(|tx| {
+            if let Some(plan) = &new_plan {
+                super::plans::insert_execution_plan_tx(tx, plan)?;
+            }
+            let outcome = Self::apply_transition_tx(tx, task_id, trigger, extra_events)?;
+            work_units_apply_judged_tx(tx, task_id, work_units, Vec::new(), Vec::new(), judge)?;
+            Ok(outcome)
+        })
     }
 
     /// ADR-0072 D16（Phase E4）: reviewer repair の採用。`Trigger::ReviewRepair`
@@ -76,6 +75,9 @@ impl SqliteStore {
     /// 当てた後の値で渡す。`execution_plan_adopt_tree` の `after_events` と同じ形）の順で同じトランザクションに
     /// 追記する。旧版が `active` でなければ `StoreError::InUse`
     /// （並行 replan の検出）。
+    /// ADR-0079 付記（2026-12-10）3. の表の 16: 行（`updated_work_units`・`new_work_units`）は、その順の event の列と一緒に、
+    /// 同じ IMMEDIATE transaction で読んだ節点の決定の行・events を材料に判定の口 `judge`（`task_ops::tree_plan::PlanHolds::judge`）に
+    /// 通して書く（止めの遷移は列の最後、replan の遷移の `from` は書く時点の状態）。
     #[allow(clippy::too_many_arguments)]
     pub fn execution_plan_replan(
         &self,
@@ -87,6 +89,7 @@ impl SqliteStore {
         extra_events: Vec<Event>,
         plan_event: Event,
         after_events: Vec<Event>,
+        judge: Judge<'_>,
     ) -> Result<(), StoreError> {
         self.write_tx(|tx| {
             Self::execution_plan_replan_tx(
@@ -99,6 +102,7 @@ impl SqliteStore {
                 extra_events,
                 plan_event,
                 after_events,
+                judge,
             )
         })
     }
@@ -115,6 +119,7 @@ impl SqliteStore {
         extra_events: Vec<Event>,
         plan_event: Event,
         after_events: Vec<Event>,
+        judge: Judge<'_>,
     ) -> Result<(), StoreError> {
         let superseded_at = format_rfc3339(OffsetDateTime::now_utc())?;
         let n = tx.execute(
@@ -130,19 +135,14 @@ impl SqliteStore {
             });
         }
         super::plans::insert_execution_plan_tx(tx, &new_plan)?;
-        for wu in &updated_work_units {
-            Self::update_work_unit_tx(tx, wu)?;
-        }
-        for wu in &new_work_units {
-            Self::insert_work_unit_tx(tx, wu)?;
-        }
-        for ev in &extra_events {
-            Self::append_event_tx(tx, task_id, ev)?;
-        }
-        Self::append_event_tx(tx, task_id, &plan_event)?;
-        for ev in &after_events {
-            Self::append_event_tx(tx, task_id, ev)?;
-        }
-        Ok(())
+        let events = [extra_events, vec![plan_event], after_events].concat();
+        work_units_apply_judged_tx(
+            tx,
+            task_id,
+            new_work_units,
+            updated_work_units,
+            events,
+            judge,
+        )
     }
 }

@@ -6228,6 +6228,8 @@ fn execution_plan_replan_supersedes_the_old_version_and_activates_the_new_one() 
             vec![],
             plan_event,
             Vec::new(),
+            // 口は行と event をそのまま返す（この試験は版の置き換えだけを見る）。
+            &|_, row, events| (row, events),
         )
         .unwrap();
 
@@ -6277,6 +6279,7 @@ fn execution_plan_replan_supersedes_the_old_version_and_activates_the_new_one() 
                 plan: Box::new(sample_plan_spec()),
             },
             Vec::new(),
+            &|_, row, events| (row, events),
         )
         .unwrap_err();
     assert!(matches!(err, StoreError::InUse { .. }));

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::execution_plan::{
     ExecutionPlanRow, ExecutionPlanSpec, PlanOrigin, PlanStatus, WorkUnitRow,
@@ -195,17 +195,16 @@ impl SqliteStore {
         task_id: TaskId,
         rows: Vec<ExecutionPlanRow>,
     ) -> Result<(), StoreError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute(
-            "DELETE FROM execution_plans WHERE task_id = ?1",
-            params![task_id.to_string()],
-        )?;
-        for plan in &rows {
-            insert_execution_plan_tx(&tx, plan)?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.write_tx(|tx| {
+            tx.execute(
+                "DELETE FROM execution_plans WHERE task_id = ?1",
+                params![task_id.to_string()],
+            )?;
+            for plan in &rows {
+                insert_execution_plan_tx(tx, plan)?;
+            }
+            Ok(())
+        })
     }
 }
 

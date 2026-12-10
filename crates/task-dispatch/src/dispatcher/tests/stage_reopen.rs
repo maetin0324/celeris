@@ -277,6 +277,8 @@ fn pre_fix_replan_adding_a_done_unit(
                 plan: Box::new(validated.spec),
             },
             Vec::new(),
+            // 口は行と event をそのまま返す（この試験は統合のやり直しだけを見る）。
+            &|_, row, events| (row, events),
         )
         .unwrap();
     // 足した unit の仕事: task のブランチの先から切ったブランチに 1 commit（本番の land2 の 68323b11）。

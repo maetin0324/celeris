@@ -1,9 +1,10 @@
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, params};
 
 use crate::execution_plan::{ExecutionPlanRow, WorkUnitRow, WorkUnitStatus};
 use crate::model::{Event, Task, TaskId};
 
 use super::checkpoint_window::select_work_unit;
+use super::judged::{Judge, work_units_apply_judged_tx};
 use crate::store::{SqliteStore, StoreError, TreeAdoption};
 
 impl SqliteStore {
@@ -90,43 +91,42 @@ impl SqliteStore {
         parent_events: Vec<Event>,
         replaces: Option<&str>,
     ) -> Result<bool, StoreError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let Some(parent) = Self::get_locked(&tx, parent_id)? else {
-            return Ok(false);
-        };
-        if parent.status.is_terminal() || child.parent_id != Some(parent_id) {
-            return Ok(false);
-        }
-        let Some(current) = select_work_unit(&tx, &unit.id, parent_id)? else {
-            return Ok(false);
-        };
-        let expected = match replaces {
-            None => current.status == WorkUnitStatus::Ready && current.child_task_id.is_none(),
-            Some(prev) => {
-                current.status == WorkUnitStatus::Running
-                    && current.child_task_id.as_deref() == Some(prev)
+        self.write_tx(|tx| {
+            let Some(parent) = Self::get_locked(tx, parent_id)? else {
+                return Ok(false);
+            };
+            if parent.status.is_terminal() || child.parent_id != Some(parent_id) {
+                return Ok(false);
             }
-        };
-        if !expected || current.kind != crate::execution_plan::WorkUnitKind::Task {
-            return Ok(false);
-        }
-        Self::insert_tx(&tx, child)?;
-        Self::append_event_tx(
-            &tx,
-            child.id,
-            &Event::Created {
-                task: Box::new(child.clone()),
-                origin: Some(crate::model::CreatedOrigin::PlanUnit),
-                created_by: Some(crate::DAEMON_ACTOR.to_string()),
-            },
-        )?;
-        Self::update_work_unit_tx(&tx, &unit)?;
-        for ev in &parent_events {
-            Self::append_event_tx(&tx, parent_id, ev)?;
-        }
-        tx.commit()?;
-        Ok(true)
+            let Some(current) = select_work_unit(tx, &unit.id, parent_id)? else {
+                return Ok(false);
+            };
+            let expected = match replaces {
+                None => current.status == WorkUnitStatus::Ready && current.child_task_id.is_none(),
+                Some(prev) => {
+                    current.status == WorkUnitStatus::Running
+                        && current.child_task_id.as_deref() == Some(prev)
+                }
+            };
+            if !expected || current.kind != crate::execution_plan::WorkUnitKind::Task {
+                return Ok(false);
+            }
+            Self::insert_tx(tx, child)?;
+            Self::append_event_tx(
+                tx,
+                child.id,
+                &Event::Created {
+                    task: Box::new(child.clone()),
+                    origin: Some(crate::model::CreatedOrigin::PlanUnit),
+                    created_by: Some(crate::DAEMON_ACTOR.to_string()),
+                },
+            )?;
+            Self::update_work_unit_tx(tx, &unit)?;
+            for ev in &parent_events {
+                Self::append_event_tx(tx, parent_id, ev)?;
+            }
+            Ok(true)
+        })
     }
 
     /// ADR-0079 D15（Phase R5b-prep）: 人の計画（origin human）の採用と、その計画の unit の `adopt` による既存の
@@ -134,6 +134,9 @@ impl SqliteStore {
     /// （`WorkUnitTransitioned`・`ChildAdopted`・`UnitGateOverridden`・`DecisionRequested` など。`work_units` の行は
     /// 呼び出し側がこれらを当てた後の値で渡す）を積み、`adoptions` の各 task を書き換える。採用する task が今も
     /// `expect_status` で木に属していない（`tree` が無い）ことを確かめ、違えば何も書かずに `Ok(false)`。
+    /// ADR-0079 付記（2026-12-10）: `work_units` の行と `after_events` は、版を積んだ後に同じ IMMEDIATE transaction で判定の口
+    /// `judge`（`task_ops::tree_plan::PlanHolds::judge`）に通して書く。口は transaction の中で読んだ節点の決定の行に、
+    /// `after_events` の取り下げを当てて判定する。止めの遷移は `after_events` の後ろに積まれる。
     #[allow(clippy::too_many_arguments)]
     pub fn execution_plan_adopt_tree(
         &self,
@@ -144,6 +147,7 @@ impl SqliteStore {
         event: Event,
         after_events: Vec<Event>,
         adoptions: Vec<TreeAdoption>,
+        judge: Judge<'_>,
     ) -> Result<bool, StoreError> {
         self.write_tx(|tx| {
             Self::execution_plan_adopt_tree_tx(
@@ -155,11 +159,13 @@ impl SqliteStore {
                 event,
                 after_events,
                 adoptions,
+                judge,
             )
         })
     }
 
-    /// Apply plan adoption within a caller-owned transaction (including CoS audit writes).
+    /// Apply plan adoption within a caller-owned transaction (including CoS audit writes). The rows go through
+    /// `judge` inside the same transaction (ADR-0079 付記 2026-12-10).
     #[allow(clippy::too_many_arguments)]
     pub fn execution_plan_adopt_tree_tx(
         tx: &Connection,
@@ -170,16 +176,15 @@ impl SqliteStore {
         event: Event,
         after_events: Vec<Event>,
         adoptions: Vec<TreeAdoption>,
+        judge: Judge<'_>,
     ) -> Result<bool, StoreError> {
         for a in &adoptions {
             if !Self::tree_adoption_ok_tx(tx, a)? {
                 return Ok(false);
             }
         }
-        Self::adopt_plan_tx(tx, task_id, plan, work_units, extra_events, event)?;
-        for ev in &after_events {
-            Self::append_event_tx(tx, task_id, ev)?;
-        }
+        Self::adopt_plan_tx(tx, task_id, plan, Vec::new(), extra_events, event)?;
+        work_units_apply_judged_tx(tx, task_id, work_units, Vec::new(), after_events, judge)?;
         for a in &adoptions {
             Self::apply_tree_adoption_tx(tx, a)?;
         }
@@ -191,6 +196,9 @@ impl SqliteStore {
     /// `expect_unit_status` の kind task で `child_task_id` を持たず、採用する task が `expect_status` で `tree` を
     /// 持たないことを確かめる。`updated` の行を書き換え、計画を持つ task に `events` を積み、採用する task を書き換える。
     /// 条件に合わなければ何も書かず `Ok(false)`。
+    /// ADR-0079 付記（2026-12-10）3. の表の 11: `updated` のうち `unit_id` 以外の行（依存の昇格の候補）は、呼び出し側が外で読んだ
+    /// 行でなく、この IMMEDIATE transaction の中で読んだ今の行を判定の口 `judge`（`task_ops::tree_adopt::Promotions::judge`）に
+    /// 通して書く（`expect_unit_status` の CAS は結ぶ unit しか見ないので、昇格する他の unit と決定の競合はここで判定する）。
     #[allow(clippy::too_many_arguments)]
     pub fn tree_adopt_apply(
         &self,
@@ -200,6 +208,7 @@ impl SqliteStore {
         updated: Vec<WorkUnitRow>,
         events: Vec<Event>,
         adoption: TreeAdoption,
+        judge: Judge<'_>,
     ) -> Result<bool, StoreError> {
         self.write_tx(|tx| {
             Self::tree_adopt_apply_tx(
@@ -210,11 +219,14 @@ impl SqliteStore {
                 updated,
                 events,
                 adoption,
+                judge,
             )
         })
     }
 
-    /// Apply a late tree adoption within a caller-owned transaction.
+    /// Apply a late tree adoption within a caller-owned transaction. Rows other than `unit_id` are re-read in
+    /// the transaction and go through `judge` (ADR-0079 付記 2026-12-10).
+    #[allow(clippy::too_many_arguments)]
     pub fn tree_adopt_apply_tx(
         tx: &Connection,
         owner_id: TaskId,
@@ -223,6 +235,7 @@ impl SqliteStore {
         updated: Vec<WorkUnitRow>,
         events: Vec<Event>,
         adoption: TreeAdoption,
+        judge: Judge<'_>,
     ) -> Result<bool, StoreError> {
         let Some(owner) = Self::get_locked(tx, owner_id)? else {
             return Ok(false);
@@ -242,12 +255,13 @@ impl SqliteStore {
         if !Self::tree_adoption_ok_tx(tx, &adoption)? {
             return Ok(false);
         }
-        for wu in &updated {
-            Self::update_work_unit_tx(tx, wu)?;
+        // 結ぶ unit の行は CAS で確かめた writer の行、他の行（昇格の候補）は transaction の中で読んだ今の行（消えていれば書かない）。
+        let mut rows = Vec::with_capacity(updated.len());
+        for wu in updated {
+            let now = (wu.id != unit_id).then(|| select_work_unit(tx, &wu.id, owner_id));
+            rows.extend(now.transpose()?.unwrap_or(Some(wu)));
         }
-        for ev in &events {
-            Self::append_event_tx(tx, owner_id, ev)?;
-        }
+        work_units_apply_judged_tx(tx, owner_id, Vec::new(), rows, events, judge)?;
         Self::apply_tree_adoption_tx(tx, &adoption)?;
         Ok(true)
     }

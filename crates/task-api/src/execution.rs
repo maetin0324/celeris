@@ -196,6 +196,8 @@ pub(crate) fn execution_plan_adopt_op(
             problem
         }
     })?;
+    // ADR-0079 付記（2026-12-10）: 止めは監査と同じ transaction の中で口（`PlanHolds::judge`）に通して組む。
+    let holds = prepared.holds.clone();
     if let Some(audit) = audit {
         let result = serde_json::json!({
             "plan_id": prepared.result.plan.id,
@@ -212,6 +214,7 @@ pub(crate) fn execution_plan_adopt_op(
                 prepared.event,
                 prepared.after_events,
                 prepared.adoptions,
+                &|ctx, row, events| holds.judge(ctx, row, events),
             )?;
             if !ok {
                 return Err(task_core::chat::ChatError::Conflict(
@@ -237,6 +240,7 @@ pub(crate) fn execution_plan_adopt_op(
                 prepared.event,
                 prepared.after_events,
                 prepared.adoptions,
+                &|ctx, row, events| holds.judge(ctx, row, events),
             )
             .map_err(crate::problem::store_problem)?
         {
@@ -340,8 +344,9 @@ async fn put_execution_plan(
 }
 
 /// CoS の `PUT /tasks/{id}/execution-plan`（ADR 2026-10-09 D3/D5、`execution.put_plan`）。人の `PUT` と同じ
-/// 検証（`task_ops::execution::plan_replan`）で組み立てた版の置き換えと、版の後に積む止め（ADR-0079 付記 2026-12-09 9.。
-/// `ReplanWrite.after_events`）を、監査と同じ transaction で書く。
+/// 検証（`task_ops::execution::plan_replan`）で組み立てた版の置き換えと、版の後に積む決定の要求（ADR-0079 付記 2026-12-09 9.。
+/// `ReplanWrite.after_events`）を、監査と同じ transaction で書く。止めの行は同じ transaction の中で口（`ReplanWrite.holds`。
+/// 付記 2026-12-10）が組む。
 /// active な計画が無い task への初回の採用（`adopt_human_plan`）は `execution.adopt_plan` と同じく未登録で、
 /// 理由付きの 422 で記録する。
 pub(crate) fn put_plan_audited(
@@ -410,6 +415,7 @@ pub(crate) fn put_plan_audited(
             write.extra_events,
             write.plan_event,
             write.after_events,
+            &|ctx, row, events| write.holds.judge(ctx, row, events),
         )?;
         Ok(result)
     })
@@ -466,6 +472,8 @@ pub(crate) fn tree_adopt_op(
             problem
         }
     })?;
+    // ADR-0079 付記（2026-12-10）3. の表の 11: 昇格と止めは監査と同じ transaction の中で口（`Promotions::judge`）に通して組む。
+    let promotions = prepared.promotions.clone();
     if let Some(audit) = audit {
         let result = serde_json::to_value(&prepared.outcome)
             .map_err(|e| ApiProblem::internal(e.to_string()))?;
@@ -478,6 +486,7 @@ pub(crate) fn tree_adopt_op(
                 prepared.updated,
                 prepared.events,
                 prepared.adoption,
+                &|ctx, row, events| promotions.judge(ctx, row, events),
             )?;
             if !ok {
                 return Err(task_core::chat::ChatError::Conflict(
@@ -496,6 +505,7 @@ pub(crate) fn tree_adopt_op(
                 prepared.updated,
                 prepared.events,
                 prepared.adoption,
+                &|ctx, row, events| promotions.judge(ctx, row, events),
             )
             .map_err(crate::problem::store_problem)?
         {

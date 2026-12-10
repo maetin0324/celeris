@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use task_core::execution_plan::PlanUnitSpec;
+use task_core::store::JudgeContext;
 use task_core::{
     Event, ExecutionPlanRow, ParentUnit, SqliteStore, Status, Task, TaskId, TaskKind, TreeAdoption,
     TreeInfo, TreeLimits, WorkUnitKind, WorkUnitRow, WorkUnitStatus,
@@ -64,6 +65,9 @@ pub struct AdoptionOutcome {
 }
 
 /// Validated late adoption write set, ready to apply in a caller-owned transaction.
+/// `updated` は結ぶ unit の行（`unit_id`）と昇格の候補の行、`events` の `dependency_ready` の遷移は候補の昇格（外で読んだ行で
+/// 選んだもの）。`tree_adopt_apply_tx` は候補を transaction の中で読んだ今の行で [`Promotions::judge`] に通す（ADR-0079 付記
+/// 2026-12-10 3. の表の 11）。
 #[derive(Debug, Clone)]
 pub struct PreparedAdoption {
     pub owner_id: TaskId,
@@ -73,6 +77,55 @@ pub struct PreparedAdoption {
     pub events: Vec<Event>,
     pub adoption: TreeAdoption,
     pub outcome: AdoptionOutcome,
+    pub promotions: Promotions,
+}
+
+/// ADR-0079 付記（2026-12-10）1.・3. の表の 11: 後からの採用の昇格の口（`task_core::store::Judge`）の中身。store の
+/// `tree_adopt_apply_tx` が、昇格の候補（[`prepare_adopt`] が外で読んだ行で選んだ、依存が満たされる `pending` の unit）を
+/// 書き込みの IMMEDIATE transaction の中で読んだ今の行で 1 行ずつ通す。
+#[derive(Debug, Clone, Default)]
+pub struct Promotions {
+    /// 昇格・止めの行の `updated_at`。
+    pub now: String,
+}
+
+impl Promotions {
+    /// 口の中身: 候補の今の行 `row` が `pending` なら `ready` に上げ（`events` の候補の昇格〈`pending` → `ready`、
+    /// `dependency_ready`〉の遷移を残す）、決定の
+    /// 待ちがあれば（`hold::hold_promotions` と同じ規則。transaction の中で読んだ節点の決定の行と events。integrate・task の unit は
+    /// 止めない）`pending` → `blocked(decision)` の止めの遷移に替える。読みの後に別の writer が動かした候補（`pending` でない）は
+    /// 書き換えず、昇格の遷移を落とす。候補でない行（結ぶ unit の行）はそのまま返す。
+    pub fn judge(
+        &self,
+        ctx: &JudgeContext,
+        row: WorkUnitRow,
+        mut events: Vec<Event>,
+    ) -> (WorkUnitRow, Vec<Event>) {
+        let Some(pos) = events.iter().position(|e| {
+            matches!(e, Event::WorkUnitTransitioned { work_unit_id, from, to, .. }
+                if *work_unit_id == row.id
+                    && *from == WorkUnitStatus::Pending
+                    && *to == WorkUnitStatus::Ready)
+        }) else {
+            return (row, events);
+        };
+        if row.status != WorkUnitStatus::Pending {
+            events.remove(pos);
+            return (row, events);
+        }
+        let answered_after = crate::decision::hold::answered_after_last_plan_fn(&ctx.events, None);
+        if !matches!(row.kind, WorkUnitKind::Integrate | WorkUnitKind::Task)
+            && crate::decision::hold::held_by_decisions(&row, &ctx.decisions, &answered_after)
+        {
+            let (held, hold) = crate::decision::hold::hold_row(&row, &self.now);
+            events[pos] = hold;
+            return (held, events);
+        }
+        let mut promoted = row;
+        promoted.status = WorkUnitStatus::Ready;
+        promoted.updated_at = self.now.clone();
+        (promoted, events)
+    }
 }
 
 fn refuse(conflict: bool, code: &'static str, detail: impl Into<String>) -> OpsError {
@@ -381,6 +434,7 @@ pub fn adopt(
     now: OffsetDateTime,
 ) -> Result<AdoptionOutcome, OpsError> {
     let prepared = prepare_adopt(store, owner_id, req, limits, by, now)?;
+    let promotions = prepared.promotions;
     if !store.tree_adopt_apply(
         prepared.owner_id,
         &prepared.unit_id,
@@ -388,6 +442,7 @@ pub fn adopt(
         prepared.updated,
         prepared.events,
         prepared.adoption,
+        &|ctx, row, events| promotions.judge(ctx, row, events),
     )? {
         return Err(refuse(
             true,
@@ -531,11 +586,11 @@ pub fn prepare_adopt(
     let (row, mut events, adoption) =
         link(&owner, &plan.id, &current, &unit.stage, &target, by, now);
     rows[idx] = row.clone();
-    // ADR-0079 付記（2026-12-09）8.: 依存の解放を待ちの規則に通し、昇格と止めを採用と同じ書き込みにする。
-    let promoted =
-        crate::decision::hold::dependency_promotions(&rows, &crate::decision::rfc3339(now));
+    // ADR-0079 付記（2026-12-09）8.・付記（2026-12-10）: 依存の解放の候補をここで選び、昇格と待ちの止めは採用と同じ書き込みの
+    // transaction の中で、今の行と決定の行で判定する（[`Promotions::judge`]）。
+    let stamp = crate::decision::rfc3339(now);
     let mut updated = vec![row];
-    for (r, event) in crate::decision::hold::hold_promotions(store, owner_id, promoted)? {
+    for (r, event) in crate::decision::hold::dependency_promotions(&rows, &stamp) {
         updated.push(r);
         events.push(event);
     }
@@ -562,6 +617,7 @@ pub fn prepare_adopt(
         events,
         adoption,
         outcome,
+        promotions: Promotions { now: stamp },
     })
 }
 

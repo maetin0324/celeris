@@ -64,7 +64,16 @@ dispatch の前の止め直しを撤去する」を足し、ADR 2026-11-21-clust
 
 ## 検査（提出時の HEAD で実行）
 
-下の節に書く。
+基準は `$CELERIS_WU_BASE`。提出時の HEAD は件名「adr: ADR-0079 付記（2026-12-10）— 判定を書き込みの transaction の中で行う形と全経路の競合の表、
+cluster job の ADR の D2・D3 に置き換えの注記」の commit（この後の commit はこの節の記録だけ）。
+
+- `bash scripts/dev/test-affected.sh` → exit 0（約 18 秒）。「試験対象の変更なし（docs のみ等）」。`repo-health: verdict=pass exit=0`
+  （new 0、worsened 0）。`doc.links`・`adr.numbers`・`progress.index`・`human-text` は pass、`source-size` は doc_only で not_applicable。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0（出力なし）。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変えた path は `agent-docs/adr/0079-recursive-task-decomposition.md`・
+  `agent-docs/adr/2026-11-21-cluster-job-wait-worker-decisions.md`・この file の 3 つ。
 
 ## 未解決・引き継ぎ
 

@@ -559,6 +559,85 @@ fn bare_sha(s: &str) -> &str {
     s.strip_prefix("sha256:").unwrap_or(s)
 }
 
+/// 記録の意図（[`Intent::Record`]）の照合の文脈。案件の戦略の系列の導出（`task_ops::project_snapshot` の
+/// `strategy_series`）と、worker の承認の要求 `strategy-approve-v<n>` が指す文書の検査（dispatcher の `worker_decisions`。
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit pivot-fix2））が同じ導き方で作る。鎖と参照は空で返し、
+/// 引ける読み手が [`previous_versions`]・[`lookup_references`] で足す。
+pub fn record_context(
+    project_id: &str,
+    request_sha256: &str,
+    roadmap_version: Option<i64>,
+    artifact: ArtifactFacts,
+    key_sha256s: Vec<String>,
+    latest_approved_version: Option<u32>,
+) -> CheckContext {
+    CheckContext {
+        intent: Intent::Record,
+        project_id: project_id.to_string(),
+        request_sha256: request_sha256.to_string(),
+        roadmap_version,
+        artifact,
+        key_sha256s,
+        chain: Vec::new(),
+        approval: None,
+        latest_approved_version,
+        references: Vec::new(),
+    }
+}
+
+/// 成果物の参照を引く関数: 指す成果物の（作った task の案件、今の byte 列）。name・sha256 が一致し、byte 列もその sha256 の
+/// ものだけを返す。
+pub type ArtifactRead<'a> = dyn FnMut(&ArtifactPointer) -> Option<(Option<String>, Vec<u8>)> + 'a;
+
+/// `supersedes` を辿った前の版（`chain[0]` が `version - 1`。引けない版で止める。上限 [`VERSION_MAX`]）。
+pub fn previous_versions(
+    doc: &StrategyDocument,
+    read: &mut ArtifactRead<'_>,
+) -> Vec<PreviousVersion> {
+    let mut out = Vec::new();
+    let mut next = doc.supersedes.clone();
+    while let Some(pointer) = next.take() {
+        if out.len() >= VERSION_MAX as usize {
+            break;
+        }
+        let (task_project_id, bytes) = match read(&pointer) {
+            Some((project, bytes)) => (project, Some(bytes)),
+            None => (None, None),
+        };
+        next = bytes
+            .as_deref()
+            .and_then(|b| serde_json::from_slice::<StrategyDocument>(b).ok())
+            .and_then(|d| d.supersedes);
+        out.push(PreviousVersion {
+            pointer,
+            bytes,
+            task_project_id,
+        });
+    }
+    out
+}
+
+/// 文書の参照（`url` を除き、重複を除き、上限 [`REFS_TOTAL_MAX`]）を `lookup` で引いた結果（[`CheckContext::references`]）。
+pub fn lookup_references(
+    doc: &StrategyDocument,
+    lookup: &mut dyn FnMut(&Reference) -> RefStatus,
+) -> Vec<(Reference, RefStatus)> {
+    let all = doc
+        .research_question
+        .references
+        .iter()
+        .chain(doc.evidence.iter().flat_map(|e| &e.references))
+        .take(REFS_TOTAL_MAX);
+    let mut out: Vec<(Reference, RefStatus)> = Vec::new();
+    for r in all {
+        if matches!(r, Reference::Url { .. }) || out.iter().any(|(seen, _)| seen == r) {
+            continue;
+        }
+        out.push((r.clone(), lookup(r)));
+    }
+    out
+}
+
 /// 文書の file の byte 列を検査する。違反が無ければ空の `Vec`。
 pub fn validate_document(bytes: &[u8], ctx: &CheckContext) -> Vec<Violation> {
     let mut out = Vec::new();

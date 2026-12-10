@@ -16,9 +16,7 @@ use task_core::local_machine::WorkspaceRoots;
 use task_core::model::{ArtifactRef, Event, Task, TaskId};
 use task_core::project_proposal::{ProjectSnapshot, SnapshotSelectedCandidate, SnapshotStrategy};
 use task_core::store::{ListFilter, ListOrder, SqliteStore};
-use task_core::strategy::{
-    self, ArtifactFacts, CandidateState, CheckContext, Intent, Rule, StrategyDocument,
-};
+use task_core::strategy::{self, ArtifactFacts, CandidateState, Rule, StrategyDocument};
 use task_core::{ProjectId, strategy_ref};
 
 use super::{artifact_bytes, parse_task_id};
@@ -147,23 +145,20 @@ pub(crate) fn strategy_series(
             if let Some(artifact) = artifact(tid, &name)?
                 && let Some(bytes) = artifact_bytes(store, roots, task, &artifact)
             {
-                // 子 2 D3.3 の照合の関数（`validate_document`）の stale と content hash だけを使う（規約 2）。
-                let ctx = CheckContext {
-                    intent: Intent::Record,
-                    project_id: s.task_id.clone(),
-                    request_sha256: request_sha256.to_string(),
+                // 子 2 D3.3 の照合の関数（`validate_document`）の stale と content hash だけを使う（規約 2）。文脈は承認の
+                // 要求の文書の検査（dispatcher）と同じ `strategy::record_context`。
+                let ctx = strategy::record_context(
+                    &task.project_id.map(|p| p.to_string()).unwrap_or_default(),
+                    request_sha256,
                     roadmap_version,
-                    artifact: ArtifactFacts {
+                    ArtifactFacts {
                         name: name.clone(),
                         sha256: artifact.sha256.clone(),
                         run_id: String::new(),
                     },
-                    key_sha256s: vec![artifact.sha256.clone()],
-                    chain: Vec::new(),
-                    approval: None,
-                    latest_approved_version: latest_approved,
-                    references: Vec::new(),
-                };
+                    vec![artifact.sha256.clone()],
+                    latest_approved,
+                );
                 let mut stale: Vec<String> = strategy::validate_document(&bytes, &ctx)
                     .into_iter()
                     .filter(|v| matches!(v.rule, Rule::Stale | Rule::ContentHash))

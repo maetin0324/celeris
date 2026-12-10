@@ -3,6 +3,8 @@
 use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
 
+mod strategy_approval;
+
 impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用する /3 の計画に unit の gate をかけ（上げる・下げるを spec に
     /// 当てる）、採用の直後に止める unit（子 task にできない compound な leaf、上限を超える unit）を決める。
@@ -431,8 +433,23 @@ impl Dispatcher {
             .saturating_sub(open_node)
             .min(limits.max_open_decisions_per_tree.saturating_sub(open_tree));
         let self_key = wu.map(|w| w.key.as_str());
-        let batch = task_core::decision::prepare_worker_decisions(
-            &field, self_key, &unit_keys, &stages, &taken, cap,
+        // ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit pivot-fix2）: 承認の要求は指す戦略の文書を照らす。
+        let batch = task_core::decision::prepare_worker_decisions_verified(
+            &field,
+            self_key,
+            &unit_keys,
+            &stages,
+            &taken,
+            cap,
+            &mut |spec| {
+                strategy_approval::verify(
+                    self.store.as_ref(),
+                    &self.config.workspace_roots,
+                    &self.config.knowledge.root,
+                    task,
+                    spec,
+                )
+            },
         );
         let mut events: Vec<Event> = Vec::new();
         for reason in &batch.rejected {

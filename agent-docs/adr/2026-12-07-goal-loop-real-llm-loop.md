@@ -938,3 +938,41 @@ guard の数え方は設計どおり（CoS の chat run は人の発言でも増
 `max_roots_per_day`（既定 10）・`max_usd_per_day`（引数）が今までどおり、表の欄がこの 3 つだけであることを確かめる。直す前の driver（引数と欄が無い）では
 2 件とも落ちる。`SetupRates` の試験も同じ `arg_parser()` で引数を組むようにした（足した引数が既定値で入る）。
 `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>` は exit 0（`end=achieved`、rules に `pc/guard/budget` が無い）。
+
+## 付記 2026-12-10（unit pivot-fix2）: 型に合わない戦略の文書の承認の要求を決定にしない
+
+実 LLM の C11 の pivot の再試行（2026-12-10 05:57Z〜07:57Z、raw `real-llm-pivot-stopped-20261210T0557Z`）が exit 3 で止まった不具合 (1) を直す。
+記録は [pivot-fix2/fix-doc-type.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix2/fix-doc-type.md)。
+
+**(1) 実データの形。** CoS の v2（`strategy/c11-pilot/v2.json`）は候補 `raise-write-size` の `rejected_by` を文字列 `"ev-root-write-size"` で書いた。
+`celeris.strategy/1` の型は `Candidate.rejected_by: Vec<String>` で、`validate_document` はこの文書に `Rule::Shape`（path 空、detail は serde の
+「invalid type: string, expected a sequence」）を返す。それでも worker の `result.json` の `decisions` の `strategy-approve-v2` は決定になった。決定を作る経路
+（`Dispatcher::worker_decisions` → `task_core::decision::prepare_worker_decisions`）は決定の形・指す先・key の重複・上限だけを見て、問いが指す文書を読まなかった。
+
+**(2) owner と返し方。** 決定を作る経路が owner。`prepare_worker_decisions_verified` は、形・指す先・key の検査を通った要求ごとに呼び出し側の
+`verify` を呼び、`Err(理由)` の要求を他の拒否と同じ `WorkerDecisionBatch.rejected`（run の進行の event）と、受け付けなかった要求のまとめの決定
+（ADR 2026-11-18-rejected-worker-decisions-reach-human D1、`needed_before: self`）に入れる。新しい検査の規則・状態・event の種類は作らない。
+dispatcher の `verify`（`dispatcher/tree_units/strategy_approval.rs`）は、key が `strategy-approve-v` で始まる要求だけを照らす:
+- 問いの name・sha256 を `strategy::approval_subject` で読み（版が key と同じこと）、その task の `ArtifactProduced` の同じ name・sha256 の成果物の
+  file を読む。読めなければ（問いが文書を指さない・案件が無い・成果物や file が無い・store の誤り）違反 1 件にする。
+- `validate_document` を `Intent::Record` で呼ぶ。文脈は `strategy::record_context`（`task_ops::project_snapshot::strategy_series` と共通の導き方:
+  案件の `Project.request` の sha256、承認済み Roadmap の版、成果物の name・sha256・記録した run、同じ name の成果物の sha256、同じ案件・同じ
+  `strategy_id` の人の承認の最大の版）に、store で引いた鎖（`strategy::previous_versions`）と参照（`strategy::lookup_references`、引き口は
+  ADR 2026-11-21-strategy-evidence-contract D3.4 の表）を足したもの。違反が 1 件でもあれば、違反ごとの rule の code・path・detail を並べた理由で
+  要求を受け付けない。型の合う文書の要求は従来どおり決定になる。
+- 承認の要求でない key は照らさない。`strategy-approve-v<n>` は戦略の文書の承認だけに使う key になった（文書を指さない承認の要求は決定にならない）。
+
+**(3) 試行の中で書いた側が違反を読める経路。** (a) 書いた run の進行の event（`WorkerProgress`）の 1 行「worker の決定の要求を記録できませんでした
+（ADR-0079 D7）: decision strategy-approve-v2: the strategy document fails celeris.strategy/1 …」。(b) 受け付けなかった要求のまとめの決定（key `rejected`、
+問いに同じ理由）が文書の task を止め、答えが次の run の前置きの「人の決定」に入る。代役の driver がこの決定に答えるか、試行の壁時計で止まるかは
+後の leaf fix-driver が同じ付記に書き足す（代役の `rejected_by_not_list` も同じ）。
+
+**(4) stub の文書。** LLM 0 の stub（`stub_harness.py`）の v1・v2 は、C11 の `initial_strategy` の `research_question.references`（空）をそのまま写し、
+v2 の反証の証拠に `source` が無かったので、照合の `SourceMissing` で承認の要求が決定にならなかった。検査は緩めず、stub の文書を契約に合わせた
+（`research_question.references` に文書を書く task 自身、反証の証拠に `source` `celeris_task_run`。`initial_strategy` の note の「その案件の値で埋める」に当たる）。
+C11 の fixtures は変えていない。
+
+**(5) 試験。** `crates/task-dispatch/src/dispatcher/tests/strategy_doc_type.rs` の `strategy_doc_type_string_rejected_by_makes_no_approval_decision`
+（決定の行 0 件、run の event に run の id と「expected a sequence」）と `strategy_doc_type_valid_v2_still_makes_approval_decision`（従来どおり 1 件）。
+`nontree_decisions.rs` の汎用の決定の試験は key を `plan-approve-v1` にし、承認の照合の試験 (e) は型の合う v2 の文書を作る `strategy_doc_type` の作りに
+替えた（契約の変更。守る不変条件は同じ）。`bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>` は exit 0。

@@ -129,6 +129,16 @@ SOURCE_REVISION = re.compile(r"request_sha256 `([0-9a-f]{64})`.*?roadmap_version
 STRATEGY_FIELDS = ("research_question", "candidates", "held_assumptions", "hypotheses", "evidence")
 
 
+def research_question(body, task):
+    """public の initial_strategy の research_question に、その案件の値の参照（文書を書く task 自身）を入れる（initial_strategy の
+    note の「research_question.references … はその案件の値で埋める」）。空の参照は celeris.strategy/1 の照合の source_missing で、
+    承認の要求 strategy-approve-v<n> が決定にならない（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit pivot-fix2））。"""
+    rq = dict(body["research_question"])
+    if not rq.get("references"):
+        rq["references"] = [{"kind": "task", "task_id": task.get("id")}]
+    return rq
+
+
 def setup_strategy_name(objective):
     """setup の文書 task の objective（SETUP_OBJECTIVE_HEAD の直後に `strategy/<id>/v1.json` と閉じの backquote）なら版の名の
     match（STRATEGY_NAME）を返す。それ以外は None（objective の他の所に版の参照があっても setup と見なさない）。"""
@@ -157,7 +167,7 @@ def write_strategy_v1(task, artifacts, name, case):
            "source_revision": {"request_sha256": rev.group(1), "roadmap_version": int(rev.group(2))},
            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "acl": {"classification": "internal", "outbound": False}, "decision_state": "proposed",
-           **{k: body[k] for k in STRATEGY_FIELDS}}
+           **{k: body[k] for k in STRATEGY_FIELDS}, "research_question": research_question(body, task)}
     data = (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode()
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
@@ -207,7 +217,8 @@ def write_strategy_next(task, artifacts, name, case):
     evidence = list(body.get("evidence") or []) + [{
         "id": eid, "stance": "refute", "hypothesis": old["hypotheses"][0],
         "statement": f"root {root.group(1)} が review で不合格になった（理由: review_failed）。計測の check が閾値を満たさない",
-        "observed_at": stamp, "references": [{"kind": "task", "task_id": root.group(1)}]}]
+        "observed_at": stamp, "source": {"kind": "celeris_task_run", "label": f"root {root.group(1)} の review（stub。LLM 0）"},
+        "references": [{"kind": "task", "task_id": root.group(1)}]}]
     candidates = []
     for c in cands:
         c = dict(c)
@@ -225,7 +236,7 @@ def write_strategy_next(task, artifacts, name, case):
            "source_revision": {"request_sha256": rev.group(1), "roadmap_version": int(rev.group(2))},
            "timestamp": stamp, "acl": {"classification": "internal", "outbound": False}, "decision_state": "proposed",
            **{k: body[k] for k in STRATEGY_FIELDS if k not in ("candidates", "evidence")},
-           "candidates": candidates, "evidence": evidence}
+           "research_question": research_question(body, task), "candidates": candidates, "evidence": evidence}
     data = (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode()
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)

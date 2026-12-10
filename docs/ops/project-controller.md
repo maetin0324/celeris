@@ -70,6 +70,11 @@ controller が `off` でない案件では、CoS と controller が人に聞か�
 
 ## 長時間の運用（予算・guard・phase。A6）
 controller は event（root の終了・失敗・人の操作など）で起き、cron の `project_reconcile` は event を取りこぼしたときの照合として使う。
+wake の種類（`project_wakes.kind`）: `root_done`・`root_failed`・`review_failed`・`children_settled`・`decision_answered`・
+`external_released`・`stagnation`・`cron`・`human_changed`・`evidence_changed`・`evaluation_recorded`。`evaluation_recorded` は
+案件の root に親の途中評価の最終の記録（`parent-evaluation/<判断の id>.json`）が書かれたときに 1 件入る（試行の記録・他の成果物では
+入らない。外からの入力として数えない）。規則 1d の `pc/checkpoint/act` の判断は 0 秒の timer を持ち、次の tick で 9a・9b を判定する
+（[ADR 2026-12-10-evaluation-record-wake](../../agent-docs/adr/2026-12-10-evaluation-record-wake.md)）。
 判定（TS）の前に Rust の guard が掛かり、当たると判定を呼ばずに人へ 1 回だけ知らせて止まる（受信箱の通知 `bad_news`、phase `blocked`）。
 
 | guard | 止まる条件（設定 `[project_controller.budget]`、既定） | 人の通知の key |
@@ -236,6 +241,8 @@ archive_dir = "/local/celeris/state/retention-archive"
 ### 2. schema migration の戻し方
 - controller が足した migration は 0111（script の領域）・0112（controller の表）・0113（Roadmap）・0114（authority ledger）で、
   どれも表を足すだけで既存の行を変えない。P2-J は migration を足さない。その後 P4-B が 0115（wake `evidence_changed`）、P4-D が 0117（記録の保持）を足し、N5 は 0118（起票時の承認版と最大 ID を保護する trigger）を足し、SCHEMA_VERSION は 118（0116 は予約のまま未使用）。
+  その後 0128（wake `evaluation_recorded`。`project_wakes` を作り直して行を写し、index と 0118 の trigger を作り直す）を足し、
+  SCHEMA_VERSION は 128。
 - 古い binary は新しい schema の DB を開けない（`StoreError::SchemaTooNew`。何も書かずに起動を止める）。down migration は無い。
 - [ ] promote の前に、`promote.sh` が `sqlite3 .backup` で昇格前の写しを `$CELERIS_BACKUPS_DIR` に作ったことをログの
   `backup ok:` で確かめる。

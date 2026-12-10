@@ -247,6 +247,13 @@ pub(crate) fn wakes_for_event(
         Event::ClusterJobWaitFinished { .. }
         | Event::BrowserWaitResolved { .. }
         | Event::BrowserPrerequisiteResumed { .. } => Some(ProjectWakeKind::ExternalReleased),
+        // ADR 2026-12-10-evaluation-record-wake: 親の途中評価の最終の記録（`parent-evaluation/<判断の id>.json`）。
+        // 試行の記録・他の成果物は起こさない（評価を書く tick が自分を起こし続けない）。
+        Event::ArtifactProduced { artifact, .. }
+            if task_core::parent_checkpoint::evaluation_decision_id(&artifact.name).is_some() =>
+        {
+            Some(ProjectWakeKind::EvaluationRecorded)
+        }
         _ => return Ok(Vec::new()),
     };
     let Some(task) = store.get(task_id).map_err(|e| e.to_string())? else {
@@ -278,7 +285,8 @@ pub(crate) fn wakes_for_event(
         Some(
             k @ (ProjectWakeKind::RootFailed
             | ProjectWakeKind::ReviewFailed
-            | ProjectWakeKind::EvidenceChanged),
+            | ProjectWakeKind::EvidenceChanged
+            | ProjectWakeKind::EvaluationRecorded),
         ) => {
             if task_core::is_root_task(&task) {
                 push(k, task.id);

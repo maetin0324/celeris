@@ -945,6 +945,12 @@ pub fn to_decision(
             d.phase = ControllerPhase::Waiting;
         }
     }
+    // ADR 2026-12-10-evaluation-record-wake D7: 途中評価を行動に写した判断（規則 1d）の後は、写しを待っていた規則
+    // （9a の cp の枝・9b の次の版の起票など）を次の tick で判定する。写しは event を残さないので、timer が無いと次の
+    // wake まで判定しない。写しは効果の状態によらず写し済みになる（`project_snapshot` の D5.3）ので繰り返さない。
+    if rule_id == pp::CHECKPOINT_ACT_RULE && d.next_wake_after_secs.is_none() {
+        d.next_wake_after_secs = Some(0);
+    }
     Ok(d)
 }
 

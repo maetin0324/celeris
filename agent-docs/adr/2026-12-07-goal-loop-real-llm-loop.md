@@ -952,7 +952,10 @@ guard の数え方は設計どおり（CoS の chat run は人の発言でも増
 **(2) owner と返し方。** 決定を作る経路が owner。`prepare_worker_decisions_verified` は、形・指す先・key の検査を通った要求ごとに呼び出し側の
 `verify` を呼び、`Err(理由)` の要求を他の拒否と同じ `WorkerDecisionBatch.rejected`（run の進行の event）と、受け付けなかった要求のまとめの決定
 （ADR 2026-11-18-rejected-worker-decisions-reach-human D1、`needed_before: self`）に入れる。新しい検査の規則・状態・event の種類は作らない。
-dispatcher の `verify`（`dispatcher/tree_units/strategy_approval.rs`）は、key が `strategy-approve-v` で始まる要求だけを照らす:
+`worker_decisions` が渡す `verify` は `task_ops::project_snapshot::strategy_approval_check`（`crates/task-ops/src/project_snapshot/strategy_approval.rs`。
+文書の読みと文脈の導き方を `strategy_series` と同じ module に置き、成果物の file は同じ `artifact_bytes` で読む。dispatcher の module には呼び出しの
+数行だけを置き、repo health の `size.responsibility-growth` の dispatcher の行を増やさない。同じ理由で、未回答の決定の上限の残り `cap` の計算を
+dispatcher から `task_core::decision::open_decision_room` に移した。計算は同じ）。key が `strategy-approve-v` で始まる要求だけを照らす:
 - 問いの name・sha256 を `strategy::approval_subject` で読み（版が key と同じこと）、その task の `ArtifactProduced` の同じ name・sha256 の成果物の
   file を読む。読めなければ（問いが文書を指さない・案件が無い・成果物や file が無い・store の誤り）違反 1 件にする。
 - `validate_document` を `Intent::Record` で呼ぶ。文脈は `strategy::record_context`（`task_ops::project_snapshot::strategy_series` と共通の導き方:

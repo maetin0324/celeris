@@ -646,7 +646,7 @@ pub fn prepare_worker_decisions_verified(
     stages: &BTreeSet<String>,
     taken: &BTreeMap<String, String>,
     cap: usize,
-    verify: &mut dyn FnMut(&DecisionSpec) -> Result<(), String>,
+    mut verify: impl FnMut(&DecisionSpec) -> Result<(), String>,
 ) -> WorkerDecisionBatch {
     let mut out = WorkerDecisionBatch::default();
     // key → 問い（記録済みと、この run で受け付けたもの）。
@@ -788,6 +788,22 @@ pub fn prepare_worker_decisions_verified(
     out
 }
 
+/// R3a: 節点 `task` の worker の要求で新しく開ける決定の数（[`prepare_worker_decisions_verified`] の `cap`）。`rows` は
+/// 木の決定の行で、節点の未回答の残り（`per_plan` から節点の未回答を引く）と木の未回答の残り（`per_tree` から木の
+/// 未回答を引く）の小さい方（ADR-0079 D7。dispatcher の `worker_decisions` から移した同じ計算）。
+pub fn open_decision_room(
+    rows: &[DecisionRow],
+    task: TaskId,
+    per_plan: usize,
+    per_tree: usize,
+) -> usize {
+    let open = rows.iter().filter(|r| r.status == DecisionStatus::Open);
+    let open_node = open.clone().filter(|r| r.task_id == task).count();
+    per_plan
+        .saturating_sub(open_node)
+        .min(per_tree.saturating_sub(open.count()))
+}
+
 /// 照らす物の無い要求の検証（`verify` が全て通す [`prepare_worker_decisions_verified`]）。形・指す先・key・上限の
 /// 規則の単体試験の入口。
 #[cfg(test)]
@@ -799,7 +815,7 @@ fn prepare_worker_decisions(
     taken: &BTreeMap<String, String>,
     cap: usize,
 ) -> WorkerDecisionBatch {
-    prepare_worker_decisions_verified(field, self_key, units, stages, taken, cap, &mut |_| Ok(()))
+    prepare_worker_decisions_verified(field, self_key, units, stages, taken, cap, |_| Ok(()))
 }
 
 /// `base`、衝突すれば `base-2`, `base-3`, … のうち `used` に無い最初の key。

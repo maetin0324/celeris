@@ -30,7 +30,9 @@ use time::format_description::well_known::Rfc3339;
 use crate::OpsError;
 use crate::add::{CriterionSpec, NewTaskSpec};
 
+mod strategy_approval;
 pub(crate) mod strategy_series;
+pub use strategy_approval::strategy_approval_check;
 pub use strategy_series::attach_strategy;
 
 /// A7: snapshot の `authority`。判定は Rust が持つので、TS には結果と許可の種類・id だけを渡す

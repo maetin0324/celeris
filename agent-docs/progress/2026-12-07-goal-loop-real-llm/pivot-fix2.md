@@ -101,6 +101,7 @@ C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・評価器の 
 - `pivot-fix2 fix-driver: 代役は並びでない rejected_by を rejected_by_not_list で答えず、rejected の決定に op rejected_unanswered を書く。D1 の usage を欠測に数えないことの試験`
 - `pivot-fix2 dedupe-gate: 戦略の文書の参照の読み手を task-ops の RefReader 1 か所に寄せ、CoS の gate・publish の重複を消す`
 - `pivot-fix2 closeout: 記録 pivot-fix2.md と runbook の確認 4 に pivot-fix2 の有無の確認を足す`
+- `pivot-fix2 closeout: 記録に test-affected と文書の検査の結果を書く`
 - 他は各 leaf の記録の更新と、統合の commit `integrate wu/repro-py (phase repro)`・`integrate wu/repro-rs (phase repro)`・
   `integrate wu/dedupe-gate (phase repro)`・`integrate wu/fix-driver (phase repro)`。
 
@@ -138,7 +139,8 @@ wall 225 秒、試行の wall 149 秒）。
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
 下の結果は commit「pivot-fix2 closeout: 記録 pivot-fix2.md と runbook の確認 4 に pivot-fix2 の有無の確認を足す」の HEAD（stub の E2E・fmt・clippy・nextest・
-Python は同じ内容の作業 tree で、その commit の直前）で流した。その後の差分はこの節の結果の行だけ。
+Python はその commit の直前に流した。code・試験・script は同じで、違いはこの記録と runbook の 2 file だけ）で流した。その後の差分はこの記録の結果の行だけで、
+最後の commit で test-affected と文書の検査を流し直した。
 - `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/pivot-stub"` → exit 0（上）。
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0。

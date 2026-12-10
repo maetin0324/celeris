@@ -12,6 +12,250 @@ task 01M9E8CT4JFYEM0D89KZ5CB6Y6。人（rmaeda）の依頼（2026-12-09 20:34Z�
 `agent-docs/progress/2026-12-09-needed-before-hold-paths.md` の「提案」3 を実装する。基準は `git merge-base HEAD main`
 （WU は `$CELERIS_WU_BASE`）。
 
+## 根本原因
+
+checkpoint の正本は `runs.checkpoint_json` なのに、直す前は 3 つの読み手が別の材料で checkpoint の有無を決めていた。
+
+- `SqliteStore::recover_work_unit`（`crates/task-core/src/store/execution/work_units.rs`。持ち主の無い running の WU の回収）は、
+  unit のどれかの run（replan の前の run も含む）に `checkpoint_json` があれば `needs_continuation` を選んでいた（独自の `EXISTS`）。
+- `Dispatcher::work_unit_continuation_context`（`crates/task-dispatch/src/dispatcher/work_units.rs`）は最後の run の checkpoint
+  だけを読み（`last.checkpoint.clone()?`）、`continuations == 0` で wait の後でもなければ前置きを作らなかった。
+- `credential_resume::requeue_work_unit`（`crates/task-dispatch/src/credential_resume.rs`）は列 `work_units.last_checkpoint_run_id`
+  の有無で選んでいた。この列には writer が無く、常に NULL だった。
+
+症状: 回収した run（最後の run）が checkpoint を持たない unit、または `continuations = 0` のまま回収された unit は、
+`needs_continuation` に戻っても continuation の run の前置き（`RunContext.continuation`）が空になった。credential の再開は
+checkpoint を持つ unit も `ready` に戻し、前置きが空になった。詳細は「## unit repro」の「### 原因（fix の unit への引き継ぎ）」。
+
+## 直した箇所
+
+設計は [ADR 2026-12-09-wu-continuation-checkpoint](../adr/2026-12-09-wu-continuation-checkpoint.md)（D1〜D6）。「現在の窓で
+checkpoint を持つ最後の run」を `runs` から導く導出を task-core に 1 つ置き、3 つの読み手がその値を読む。
+
+- task-core の純粋な関数: `crates/task-core/src/execution_plan/scheduling.rs` の `checkpoint_window_start`・
+  `last_checkpoint_run_id`・`checkpoint_window`（ADR D2 の窓と D1 の導出値）。
+- task-core の store: `crates/task-core/src/store/execution/checkpoint_window.rs`（新規）の `select_work_units`・
+  `select_work_unit`（work_units を読む SELECT の唯一の形）と `with_last_checkpoint_run_id`。SELECT が導出値を
+  `WorkUnitRow.last_checkpoint_run_id` に入れる。`recover_work_unit` は独自の `EXISTS` を消し、同じ transaction で導出値を読む。
+  `runs_for_work_unit` の並びを `started_at, seq` にした。
+- 列を消した: migration `crates/task-core/migrations/0128_drop_work_unit_last_checkpoint_run_id.sql`、`SCHEMA_VERSION` 128。
+  replan（`crates/task-ops/src/execution.rs`）と replay（`crates/task-ops/src/replay.rs`）の `= None` も消した。
+- task-dispatch: `work_unit_continuation_context` は導出値の run の checkpoint を読み、`prior_runs`・`previous_end` を同じ窓の行
+  から作る。`continuations == 0` の早期 return を消した（呼び元 `start_work_unit_run` は `needs_continuation` か auto-leaf の
+  ときだけ呼ぶ）。
+- `credential_resume.rs` は変えていない（差分 0）。読む値が writer の無い列から導出値に変わった。
+- 渡す checkpoint の選び方: 現在の窓（ADR-0072 D17 の replan の後の試行）で checkpoint を持つ最も新しい run。理由: 回収・
+  credential の再開・前置きが同じ値を読めば、`needs_continuation` を選ぶ条件と前置きが読む checkpoint が食い違わない。列に
+  writer を足す案は正本が 2 つになり（規約 4）、`work_unit_continuation_context` だけ全 run を探す案は credential の再開と
+  D17 を覆わないので採らなかった（「## unit fix」の「### brief」4.）。
+- 試験: `wu_cp_` 8 件（`wu_cp_repro_` 3・`wu_cp_keep_` 3・`wu_cp_keep_replan_` 2）、task-core の `last_checkpoint_run_` 11 件、
+  `needed_before_hold_reclaimed_run` の前置きの assert。詳細は「## unit fix」の「### store」「### dispatch」。
+
+## 直す前の失敗と直した後の通過の出力
+
+- 直す前（unit repro、crates/ の本体を変える前）: `cargo nextest run -p task-dispatch --lib -E 'test(wu_cp_)' --no-fail-fast`
+  → exit 100。6 tests run: 3 passed、3 failed。落ちたのは `wu_cp_repro_` の 3 件で、回収の 2 件は前置きの assert が
+  `left: None`、`right: Some(Array [String("run 1 の成果")])`、credential の 1 件は `left: (Ready, None)`、
+  `right: (NeedsContinuation, Some(Array [String("run 1 の成果")]))`。行と assert の文は「## unit repro」の「### 直す前の失敗の出力」。
+- 計画 v1 の段 s-repro の統合（直す前の branch）の `bash scripts/dev/test-affected.sh` → exit 100。4123 tests run: 4120 passed、
+  3 failed、11 skipped。落ちたのは同じ `wu_cp_repro_` の 3 件だけ（統合の check の log
+  `integration-checks/integrate-s-repro/1796850708504-3.log`）。
+- 直した後（提出時の HEAD で実行）: `cargo nextest run -p task-dispatch --lib --status-level pass -E 'test(wu_cp_) | test(needed_before_hold_reclaimed_run)'`
+  → exit 0。9 tests run: 9 passed（直す前に落ちた `wu_cp_repro_` の 3 件を含む）。`bash scripts/dev/test-affected.sh` も exit 0（「## 提出時の検査」）。
+
+## credential の再開を確かめた結果
+
+同じ食い違いがあった。直す前の `requeue_work_unit` は writer の無い列 `work_units.last_checkpoint_run_id`（常に NULL）を読むので、
+checkpoint を持つ `needs_continuation` の unit も credential の再開で `ready` に戻り、`ready` から起きた run の前置きは空になった
+（`wu_cp_repro_credential_resume_keeps_the_continuation_checkpoint` が `left: (Ready, None)` で落ちた）。
+
+同じ導出で覆った。`credential_resume.rs` は変えず、`requeue_work_unit` が `work_units_for` で読む `last_checkpoint_run_id` が
+導出値になった。確かめる試験: `wu_cp_repro_credential_resume_keeps_the_continuation_checkpoint`（`needs_continuation` に戻り、
+前置きに run 1 の checkpoint）、`wu_cp_keep_credential_resume_without_checkpoint_is_ready`（checkpoint の無い unit は `ready`）、
+`wu_cp_keep_replan_credential_resume_ignores_the_checkpoint_before_the_replan`（replan の前の checkpoint は渡らない）、
+`credential_e2e::`・`credential_resume::`。
+
+credential の class の file の差分は、人の決定 cred-pin a（人〈rmaeda〉が選び operator が取り次いだ。2026-12-10 02:43Z）による
+`crates/task-core/src/store/credential_wait_tests.rs` の `assert_eq!(crate::SCHEMA_VERSION, N);` の 1 行（127 → 128）だけ。
+理由: 列を消す migration 0128 が `SCHEMA_VERSION` を 128 に上げ、この試験が版を固定しているので、直さないと
+`store::credential_wait::tests::migration_creates_tables_and_version_is_81` が `left: 128`、`right: 127` で落ちる。
+credential の再開の挙動の規則（`is_some()` なら `needs_continuation`）は変えていない。
+
+## 本番への移行
+
+人が実行する手順。この task の run は本番の DB・config・release・daemon に触れていない。config の変更は無い。
+
+1. migration の内容: `crates/task-core/migrations/0128_drop_work_unit_last_checkpoint_run_id.sql` の SQL は
+   `ALTER TABLE work_units DROP COLUMN last_checkpoint_run_id;` の 1 文。`SCHEMA_VERSION` は 127 → 128
+   （`crates/task-core/src/store/migrations.rs` 8 行）。新しい release の celeris が起動するときに当たる。列は索引・trigger・
+   view に使われていない（ADR 2026-12-09-wu-continuation-checkpoint D5）。
+2. 昇格の前に本番の DB で確かめる（読み取り専用）。`<DB>` は `~/.config/celeris/config.toml` の `db`（または `[db] path`）の
+   path（`scripts/selfdeploy/lib.sh` 63〜71 行の `sd_db_from_config` が読む値）。selfdeploy の script と同じ解決で出すには、repo の
+   根（`~/workspace/agent-platform`）で `bash -c '. scripts/selfdeploy/lib.sh; echo "$SD_DB"'` を実行する（この host では
+   `/local/celeris/data/db/celeris.sqlite3`、2026-12-10 に確かめた）。
+
+   ```sh
+   sqlite3 "file:<DB>?mode=ro" 'SELECT count(*) FROM work_units WHERE last_checkpoint_run_id IS NOT NULL;'
+   sqlite3 "file:<DB>?mode=ro" 'SELECT COALESCE(MAX(version), 0) FROM schema_migrations;'
+   ```
+
+   期待は 1 行目が `0`、2 行目が `127`。1 行目が 0 でなければ昇格せず、件数を報告する（列に値があれば「writer が無く全行
+   NULL」という ADR D5 の前提が崩れ、列を消すと値を失う）。
+3. 昇格は人が GUI の「リリース」画面から行う。昇格の後に確かめる:
+
+   ```sh
+   sqlite3 "file:<DB>?mode=ro" 'PRAGMA table_info(work_units);' | grep -c last_checkpoint_run_id   # → 0（列が無い）
+   sqlite3 "file:<DB>?mode=ro" 'SELECT MAX(version) FROM schema_migrations;'                        # → 128
+   ```
+
+4. 前の release a2264e8a0704（`SCHEMA_VERSION` 127）へ戻す手順。`scripts/selfdeploy/rollback.sh` を読んで確かめた結果、
+   版 128 の DB では `--restore-db` が要る:
+   - 49〜50 行: `PREV_SCHEMA` は `previous` の release の `manifest.json` の `schema_version`（a2264e8a0704 は 127）。
+   - 53〜62 行: `DB_SCHEMA` は動いている celeris の `/api/v1/health` の `schema_version`、取れなければ `sd_db_schema_version`
+     （`lib.sh` 791〜795 行。`schema_migrations` の `MAX(version)` を read-only で読む）。昇格の後は 128。
+   - 66〜70 行: `[ "$PREV_SCHEMA" -ge "$DB_SCHEMA" ]` のときだけ `promote.sh` で `previous` を昇格し直す。127 ≥ 128 は偽なので
+     この道に入らない。
+   - 72〜74 行: `--restore-db` が無ければ `sd_die "... (SchemaTooNew). Re-run with --restore-db ..."` で止まる。旧い binary は
+     版 128 の DB を `StoreError::SchemaTooNew` で開けない（`crates/task-core/src/store/mod.rs` 964 行）。
+   - 78〜84 行: `--restore-db` は `backups/` の `*-pre-*.sqlite3` のうち更新時刻が最も新しい file（`*-pre-rollback.sqlite3` を
+     除く）を書き戻す元にする。`promote.sh` は昇格の前に `$SD_BACKUPS/$TS-pre-<sha12>.sqlite3` を取る（`promote.sh` 194 行）。
+   - 99〜101 行: 書き戻す前の DB を `$TS-pre-rollback.sqlite3` に取る。141〜144 行: daemon を止め、`cp -p "$SRC" "$SD_DB"` で
+     書き戻し、`-wal`・`-shm` を消す。173 行: `Lost: everything after $SRC was taken.`
+
+   失われる変更: 書き戻す backup を取った時点（版 128 の release の昇格の直前）から rollback までに本番の DB に書かれた全部。
+   task・run・WorkUnit・events・決定・質問・chat・受信箱・usage・credential の待ちの行などが backup の時点に戻る（events も
+   その後の行が消える）。消えた行は `<TS>-pre-rollback.sqlite3` に残るが、自動では戻らない。
+
+   置き場の解決: rollback.sh は `lib.sh` を source し、`lib.sh` 25〜31 行が `~/.config/celeris/paths.env` を読む。この host の
+   paths.env は `CELERIS_STATE_DIR=/local/celeris/state` と `CELERIS_BACKUPS_DIR=/local/celeris/state/backups` を置くので、
+   `previous` は `/local/celeris/state/previous`（`lib.sh` 54 行の `SD_PREVIOUS`）、書き戻す元は `/local/celeris/state/backups` の
+   最新の `*-pre-*.sqlite3`（`lib.sh` 49 行の `SD_BACKUPS`）になる。`~/.local/celeris/backups` は移行前の古い置き場で、
+   rollback.sh は読まない。(a)(b) は同じ `lib.sh` を source して、rollback.sh と同じ path を読む。
+
+   手順（人が実行する。repo の根 `~/workspace/agent-platform` で実行する）:
+
+   ```sh
+   # (a) previous が a2264e8a0704 を指すこと（rollback.sh 44 行の sd_previous_sha と同じ値。symlink の先の sha12 を出す）
+   bash -c '. scripts/selfdeploy/lib.sh; echo "$SD_PREVIOUS -> $(sd_previous_sha)"'   # → ... -> a2264e8a0704
+   # (b) 書き戻す元が版 128 の昇格の直前の backup で、版が 127 であること（rollback.sh 78〜84 行と同じ選び方）
+   bash -c '. scripts/selfdeploy/lib.sh
+     f=$(ls -1t "$SD_BACKUPS"/*-pre-*.sqlite3 | grep -v -- "-pre-rollback\.sqlite3$" | head -n 1); echo "$f"
+     sqlite3 "file:$f?mode=ro" "SELECT MAX(version) FROM schema_migrations;"'   # → <TS>-pre-<版 128 の sha12>.sqlite3 と 127
+   # (c) 戻す（SD_ACTOR・SD_REASON・SD_POLICY_REF は必須）
+   SD_ACTOR=human SD_REASON='<理由>' SD_POLICY_REF='<参照>' bash scripts/selfdeploy/rollback.sh --restore-db
+   # (d) 戻った後
+   curl -s http://127.0.0.1:7710/api/v1/health    # schema_version が 127
+   sqlite3 "file:<DB>?mode=ro" 'PRAGMA table_info(work_units);' | grep -c last_checkpoint_run_id   # → 1（列が戻る）
+   ```
+
+   (a) が a2264e8a0704 でない（版 128 の release の後に別の release を昇格した）か、(b) の file が版 128 の昇格の直前の backup で
+   ない（より新しい backup がある）か、版が 127 でなければ、rollback.sh は a2264e8a0704 と版 127 の DB に戻さないので実行せず
+   報告する。
+
+   (a)(b) の path の解決は 2026-12-10 にこの host で読み取りだけで確かめた（昇格の前なので値は今の状態）: (a) は
+   `/local/celeris/state/previous -> c34f6fa77ae7`（今の current が a2264e8a0704 なので previous はその前。版 128 の release を
+   昇格すると a2264e8a0704 になる）。(b) は `/local/celeris/state/backups/20261209-200907-pre-a2264e8a0704.sqlite3` と `127`
+   （a2264e8a0704 の昇格の直前の backup。版 128 の昇格で、より新しい `*-pre-<版 128 の sha12>.sqlite3` が増える）。
+
+## 提出時の検査
+
+提出時の HEAD（計画 v3 の段 s-repro の統合〈`integrate wu/fix (phase s-repro)`〉の後に、この closeout の commit
+「closeout: 進捗に根本原因・直した箇所・経緯をまとめ、architecture-map の continuation と回収の行に checkpoint の導出の owner を
+足す」を積んだ HEAD）で実行した。この closeout の差分は進捗と `docs/architecture-map.md` だけで、crates/ は変えていない。
+
+- `(unset CELERIS_WU_BASE; bash scripts/dev/test-affected.sh)` → exit 0（969 秒）。基準は `git merge-base HEAD main`（task 全体の
+  変更。WU の基点 `$CELERIS_WU_BASE` からは code の差分が無く、`--list` の対象が空になるため）。
+  - repo health: verdict=pass（new 0・worsened 0）。1 回目は exit 1 で落ちた: `arch-map.wrong_path`（96 行に足した path
+    `dispatcher/phase_integration.rs` が repo 相対でない）。`crates/task-dispatch/src/dispatcher/phase_integration.rs` に直して流し直した。
+  - nextest: 9073 tests run: 9073 passed（10 slow）、35 skipped。doc test は失敗なし。
+  - web: vitest 108 files・777 tests passed。`test-ts-verify`: 20 passed、0 failed。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- 直した後の通過: `cargo nextest run -p task-dispatch --lib --status-level pass -E 'test(wu_cp_) | test(needed_before_hold_reclaimed_run)'`
+  → exit 0。9 tests run: 9 passed。直す前に落ちた `wu_cp_repro_` の 3 件、`wu_cp_keep_` の 3 件、`wu_cp_keep_replan_` の 2 件、
+  `needed_before_hold_reclaimed_run` が通った。
+- 待ちの規則と credential・lease の class の差分: `git diff --stat $(git merge-base HEAD main) HEAD -- crates/task-ops/src/decision/
+  crates/celeris-credentiald/ 'crates/task-core/src/store/credential_wait*' crates/task-dispatch/src/dispatcher/credential_gate.rs
+  'crates/task-dispatch/src/credential_resume*' crates/task-api/src/handlers/secrets.rs crates/task-dispatch/src/dispatcher/leases.rs
+  crates/task-dispatch/src/dispatcher/ownerless_runs.rs crates/task-dispatch/src/orphan.rs crates/task-core/src/instance.rs
+  crates/celeris/src/instance.rs 'crates/task-dispatch/src/run_supervisor*' 'crates/task-dispatch/src/run_settlement*'`
+  → `credential_wait_tests.rs` の 1 file・1 行だけ（`assert_eq!(crate::SCHEMA_VERSION, 127);` → `128`。人の決定 cred-pin a）。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（ok）。`sh scripts/dev/check-doc-links.sh` → exit 0。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → この unit の変更 path は `agent-docs/progress/2026-12-09-wu-continuation-checkpoint.md` と
+  `docs/architecture-map.md` の 2 つ。
+
+## 受け入れ条件との対応
+
+この WorkUnit（closeout）の受け入れ条件:
+
+| 条件 | 対応 | 確かめた所 |
+|---|---|---|
+| 0 | 「## 根本原因」「## 直した箇所」「## 直す前の失敗と直した後の通過の出力」「## credential の再開を確かめた結果」「## 提出時の検査」 | 「## 提出時の検査」（command と exit code） |
+| 1 | `docs/architecture-map.md` の continuation の行（execute continuation の session resume / checkpoint fallback）と回収の行（孤児run の回収・承認・policy）に、導出の owner（task-core の `execution_plan::checkpoint_window*`・`store::execution::checkpoint_window`）と ADR 2026-12-09-wu-continuation-checkpoint を足した。実行計画の行（23 行）は前の closeout で足してある | `grep -c wu-continuation-checkpoint docs/architecture-map.md` → 3 |
+| 2 | 待ちの規則（`crates/task-ops/src/decision/`）、credential と lease の class の file の差分は `credential_wait_tests.rs` の版の固定 1 行だけ | 「## 提出時の検査」の差分の command |
+| 3 | 「## 本番への移行」の 1.（migration）、2.（消す前の SQL）、4.（a2264e8a0704 へ戻す手順と `--restore-db` が要ること、失われる変更） | 「## 本番への移行」 |
+
+task の受け入れ条件（最終 review）:
+
+| 条件 | 対応 |
+|---|---|
+| 0 | `wu_cp_repro_` 3 件。直す前の失敗は「## unit repro」、直した後の通過は「## 提出時の検査」 |
+| 1 | `wu_cp_keep_` 3 件・`wu_cp_keep_replan_` 2 件・`needed_before_hold_`・`orphan_work_units::`・`credential_e2e::`・`credential_resume::` が通る。credential の再開の結果は「## credential の再開を確かめた結果」 |
+| 2 | 「## 提出時の検査」 |
+| 3 | `crates/task-ops/src/decision/` の差分 0（`hold.rs` の `ready_holds`・`rehold_ready` を含む）。本番の DB・config・release・daemon は変えていない（「## 本番への移行」の (a)(b) の確かめは読み取りだけ）。goal-loop の task 01M9297Q5X48W0KRTP7Q02MFMS とその子孫・branch・決定・WU に触れていない |
+| 4 | 「## 本番への移行」と「## credential の再開を確かめた結果」の決定 cred-pin a |
+
+## 経緯
+
+1. 計画 v1（planner）: 段 s-repro（repro）→ 段 s-fix（fix。子 task）→ 段 s-close（closeout）。直す前の失敗を WU の check
+   `cargo nextest run -p task-dispatch --no-fail-fast -E 'test(wu_cp_repro_)'; test $? -eq 100` で示すため、再現の試験だけの段を
+   直す段の前に分けた。
+2. 計画 v1 の段 s-repro の統合は落ちた（`integrate-s-repro` が `integration_failed`）。段の統合は unit の check のほかに repo の検査
+   `bash scripts/dev/test-affected.sh` も流す。直す前の branch では、設計どおり落ちる `wu_cp_repro_` の 3 件でこの検査が exit 100 に
+   なった（4123 tests run: 4120 passed、3 failed、11 skipped。落ちたのは `wu_cp_repro_` の 3 件だけ）。repro の exit 100 を
+   期待する check 自体は統合でも通った（exit 0）。再現の試験だけの段は、段の統合の repo の検査を通れない。
+3. 計画 v2（planner の replan の案）: 子 task fix を同じ段 s-repro の repro の後に移した。repro の「直す前に落ちる」check を段の統合
+   から外すために `scope: true` にしたが、設計 review で差し戻された（不合格、`symptom_fix_outside_owner`）。理由: `scope` は範囲
+   check（WU 自身の変更が許可範囲に収まるかを見る検査）の印で、`phase_integration.rs` の `is_repair_scope_check` が repair の範囲
+   check として集める（段の統合の repair の `repair_scope_from_units` と、最終 review の repair の `review_repair_scope`）。直した後は
+   `wu_cp_repro_` が通るのでこの check は exit 1 になり、repair の worker に満たせない検査が渡る。この案は採用されなかった。
+4. 計画 v3（planner の replan の案。設計 review は合格、blocking 0・advisory 1）: done の repro からこの check を消し
+   （`WorkUnitSpecOverridden`、変えた欄は `checks`）、直す前の失敗は進捗の「## unit repro」の出力（と repro の WU の check の log）で
+   示す。fix は子 task のまま同じ段 s-repro で repro の後に置き、`integrate-s-fix` は superseded になった。この案が DB の計画の版 2
+   として採用された。その後、CoS が人の決定 cred-pin a に合わせて fix と closeout の objective・受け入れ条件を書き換えた（DB の
+   計画の版 3、unit・段・依存は同じ）。
+5. 子 task fix（01M9ECAY8BXEEGTYTSSE4SDXV4）は自分の計画で unit adr・store・dispatch（段 s-fix）と closeout（段 s-close）を進めた。
+   最終 review は戻し手順 4 の (a)(b) の path（`~/.local/celeris/...`）を不合格にし、repair で `lib.sh` を source して
+   rollback.sh と同じ path を読む形に直した。
+6. 計画 v3 の段 s-repro の統合（`integrate wu/fix (phase s-repro)`）は 6 つの check がすべて通った。`bash scripts/dev/test-affected.sh`
+   → exit 0（9073 tests run: 9073 passed、35 skipped、repo health verdict=pass）、回帰の群の nextest・clippy・fmt・repo health も exit 0。
+   この closeout はその後の HEAD で検査を流した（「## 提出時の検査」）。
+
+## commit
+
+task 全体（基準 `git merge-base HEAD main` から。件名だけを古い順に挙げる。統合の merge commit を含む）:
+
+- `test: 回収・credential の再開の後の continuation の checkpoint の再現`
+- `integrate wu/repro (phase s-repro)`
+- `adr: checkpoint を持つ最後の run の導出と窓、列を消す根拠（ADR 2026-12-09-wu-continuation-checkpoint）と進捗の unit fix の brief`
+- `store: checkpoint を持つ最後の run を runs から導く導出を SELECT と recover_work_unit に置き、列 work_units.last_checkpoint_run_id を migration 0128 で消す`
+- `store: 窓と導出値の純粋な部分を execution_plan に移し、work_units の SELECT を select_work_units の 1 つの形にして SqliteStore の method と store の行を増やさない`
+- `progress: unit store の 2 回目の run（純粋な部分の移動、select_work_units、repo health、提出時の検査）`
+- `progress: unit store の 3 回目の run で check の衝突を確かめ、plan_issue を申告する`
+- `store: credential_wait_tests.rs の版の固定 1 行を migration 0128 の版 128 に合わせる（人の決定 cred-pin a）`
+- `adr: ADR-0072 に列 work_units.last_checkpoint_run_id の置き換え（ADR 2026-12-09-wu-continuation-checkpoint）の付記を足す`
+- `progress: unit store の範囲の衝突を決定 cred-pin a・版の固定 1 行・ADR-0072 の付記・check の出力で書き直し、未解決の項目を解決済みにする`
+- `dispatcher: continuation の前置きを導出した checkpoint の run から組み、repro の assert を導出値の確かめに替え D17 の試験を足す`
+- `progress: unit dispatch の直した箇所・None → Some(run1) の理由・通過の出力・検査`
+- `integrate wu/dispatch (phase s-fix)`
+- `closeout: 統合後の HEAD の検査・本番への移行・受け入れ条件の対応を進捗に書き、architecture-map に checkpoint の導出の owner を足す`
+- `integrate wu/closeout (phase s-close)`
+- 子 task fix の branch に段 s-repro の統合（`integrate wu/repro (phase s-repro)`）を取り込んだ merge commit（件名に hash を含むので件名を挙げない）
+- `progress: 戻し手順の (a)(b) を rollback.sh と同じ置き場（lib.sh が読む paths.env の previous と backups）から読む形に直す`
+- `integrate wu/fix (phase s-repro)`
+- `closeout: 進捗に根本原因・直した箇所・経緯をまとめ、architecture-map の continuation と回収の行に checkpoint の導出の owner を足す`
+- `closeout: 進捗に提出時の HEAD の検査を書く`
+
 ## unit repro
 
 直す前の今の code（crates/ の本体は変えていない）で、回収と credential の再開の後の continuation の run に checkpoint が
@@ -382,12 +626,13 @@ commit:
 - `dispatcher: continuation の前置きを導出した checkpoint の run から組み、repro の assert を導出値の確かめに替え D17 の試験を足す`
 - `progress: unit dispatch の直した箇所・None → Some(run1) の理由・通過の出力・検査`
 
-### closeout
+### 子 task の closeout（段 s-fix の統合の後）
 
-unit closeout。段 s-fix の統合（`integrate wu/dispatch (phase s-fix)`）の後の HEAD で検査を流し、この節と architecture-map を
-仕上げた。crates/ と ADR-0072 は変えていない。
+子 task fix の unit closeout。子 task の段 s-fix の統合（`integrate wu/dispatch (phase s-fix)`）の後の HEAD で検査を流し、
+この節と architecture-map の実行計画の行を仕上げた。crates/ と ADR-0072 は変えていない。この節にあった「本番への移行」は
+「## 本番への移行」に、commit の一覧は「## commit」に移した。
 
-### 直した後の通過の出力
+#### 直した後の通過の出力（段 s-fix の統合の後の HEAD）
 
 提出時の HEAD（段 s-fix の統合の後）で実行した。直す前の失敗の出力は「## unit repro」の「直す前の失敗の出力」。
 
@@ -402,7 +647,7 @@ unit closeout。段 s-fix の統合（`integrate wu/dispatch (phase s-fix)`）�
   - `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(wu_cp_) | test(needed_before_hold_) | test(orphan_work_units::) | test(credential_e2e::) | test(credential_resume::) | test(cluster_job_wait::) | test(continuation_cap::) | test(session_resume::) | test(replay)'`
     → exit 0（139 tests run: 139 passed）。
 
-### credential の再開と決定 cred-pin
+#### credential の再開と決定 cred-pin
 
 - 決定 cred-pin の答えは a（人〈rmaeda〉が選び、operator が取り次いだ。2026-12-10 02:43Z）。列
   `work_units.last_checkpoint_run_id` を消す migration 0128 で `SCHEMA_VERSION` が 128 に上がるので、credential の class の
@@ -419,83 +664,7 @@ unit closeout。段 s-fix の統合（`integrate wu/dispatch (phase s-fix)`）�
   unit は `ready`）、`wu_cp_keep_replan_credential_resume_ignores_the_checkpoint_before_the_replan`（replan の前の checkpoint は
   渡らない）、`credential_e2e::`・`credential_resume::`（上の 139 件に入る）。
 
-### 本番への移行
-
-人が実行する手順。この task の run は本番の DB・config・release・daemon に触れていない。config の変更は無い。
-
-1. migration の内容: `crates/task-core/migrations/0128_drop_work_unit_last_checkpoint_run_id.sql` の SQL は
-   `ALTER TABLE work_units DROP COLUMN last_checkpoint_run_id;` の 1 文。`SCHEMA_VERSION` は 127 → 128
-   （`crates/task-core/src/store/migrations.rs` 8 行）。新しい release の celeris が起動するときに当たる。列は索引・trigger・
-   view に使われていない（ADR 2026-12-09-wu-continuation-checkpoint D5）。
-2. 昇格の前に本番の DB で確かめる（読み取り専用）。`<DB>` は `~/.config/celeris/config.toml` の `db`（または `[db] path`）の
-   path（`scripts/selfdeploy/lib.sh` 63〜71 行の `sd_db_from_config` が読む値）。selfdeploy の script と同じ解決で出すには、repo の
-   根（`~/workspace/agent-platform`）で `bash -c '. scripts/selfdeploy/lib.sh; echo "$SD_DB"'` を実行する（この host では
-   `/local/celeris/data/db/celeris.sqlite3`、2026-12-10 に確かめた）。
-
-   ```sh
-   sqlite3 "file:<DB>?mode=ro" 'SELECT count(*) FROM work_units WHERE last_checkpoint_run_id IS NOT NULL;'
-   sqlite3 "file:<DB>?mode=ro" 'SELECT COALESCE(MAX(version), 0) FROM schema_migrations;'
-   ```
-
-   期待は 1 行目が `0`、2 行目が `127`。1 行目が 0 でなければ昇格せず、件数を報告する（列に値があれば「writer が無く全行
-   NULL」という ADR D5 の前提が崩れ、列を消すと値を失う）。
-3. 昇格は人が GUI の「リリース」画面から行う。昇格の後に確かめる:
-
-   ```sh
-   sqlite3 "file:<DB>?mode=ro" 'PRAGMA table_info(work_units);' | grep -c last_checkpoint_run_id   # → 0（列が無い）
-   sqlite3 "file:<DB>?mode=ro" 'SELECT MAX(version) FROM schema_migrations;'                        # → 128
-   ```
-
-4. 前の release a2264e8a0704（`SCHEMA_VERSION` 127）へ戻す手順。`scripts/selfdeploy/rollback.sh` を読んで確かめた結果、
-   版 128 の DB では `--restore-db` が要る:
-   - 49〜50 行: `PREV_SCHEMA` は `previous` の release の `manifest.json` の `schema_version`（a2264e8a0704 は 127）。
-   - 53〜62 行: `DB_SCHEMA` は動いている celeris の `/api/v1/health` の `schema_version`、取れなければ `sd_db_schema_version`
-     （`lib.sh` 791〜795 行。`schema_migrations` の `MAX(version)` を read-only で読む）。昇格の後は 128。
-   - 66〜70 行: `[ "$PREV_SCHEMA" -ge "$DB_SCHEMA" ]` のときだけ `promote.sh` で `previous` を昇格し直す。127 ≥ 128 は偽なので
-     この道に入らない。
-   - 72〜74 行: `--restore-db` が無ければ `sd_die "... (SchemaTooNew). Re-run with --restore-db ..."` で止まる。旧い binary は
-     版 128 の DB を `StoreError::SchemaTooNew` で開けない（`crates/task-core/src/store/mod.rs` 964 行）。
-   - 78〜84 行: `--restore-db` は `backups/` の `*-pre-*.sqlite3` のうち更新時刻が最も新しい file（`*-pre-rollback.sqlite3` を
-     除く）を書き戻す元にする。`promote.sh` は昇格の前に `$SD_BACKUPS/$TS-pre-<sha12>.sqlite3` を取る（`promote.sh` 194 行）。
-   - 99〜101 行: 書き戻す前の DB を `$TS-pre-rollback.sqlite3` に取る。141〜144 行: daemon を止め、`cp -p "$SRC" "$SD_DB"` で
-     書き戻し、`-wal`・`-shm` を消す。173 行: `Lost: everything after $SRC was taken.`
-
-   失われる変更: 書き戻す backup を取った時点（版 128 の release の昇格の直前）から rollback までに本番の DB に書かれた全部。
-   task・run・WorkUnit・events・決定・質問・chat・受信箱・usage・credential の待ちの行などが backup の時点に戻る（events も
-   その後の行が消える）。消えた行は `<TS>-pre-rollback.sqlite3` に残るが、自動では戻らない。
-
-   置き場の解決: rollback.sh は `lib.sh` を source し、`lib.sh` 25〜31 行が `~/.config/celeris/paths.env` を読む。この host の
-   paths.env は `CELERIS_STATE_DIR=/local/celeris/state` と `CELERIS_BACKUPS_DIR=/local/celeris/state/backups` を置くので、
-   `previous` は `/local/celeris/state/previous`（`lib.sh` 54 行の `SD_PREVIOUS`）、書き戻す元は `/local/celeris/state/backups` の
-   最新の `*-pre-*.sqlite3`（`lib.sh` 49 行の `SD_BACKUPS`）になる。`~/.local/celeris/backups` は移行前の古い置き場で、
-   rollback.sh は読まない。(a)(b) は同じ `lib.sh` を source して、rollback.sh と同じ path を読む。
-
-   手順（人が実行する。repo の根 `~/workspace/agent-platform` で実行する）:
-
-   ```sh
-   # (a) previous が a2264e8a0704 を指すこと（rollback.sh 44 行の sd_previous_sha と同じ値。symlink の先の sha12 を出す）
-   bash -c '. scripts/selfdeploy/lib.sh; echo "$SD_PREVIOUS -> $(sd_previous_sha)"'   # → ... -> a2264e8a0704
-   # (b) 書き戻す元が版 128 の昇格の直前の backup で、版が 127 であること（rollback.sh 78〜84 行と同じ選び方）
-   bash -c '. scripts/selfdeploy/lib.sh
-     f=$(ls -1t "$SD_BACKUPS"/*-pre-*.sqlite3 | grep -v -- "-pre-rollback\.sqlite3$" | head -n 1); echo "$f"
-     sqlite3 "file:$f?mode=ro" "SELECT MAX(version) FROM schema_migrations;"'   # → <TS>-pre-<版 128 の sha12>.sqlite3 と 127
-   # (c) 戻す（SD_ACTOR・SD_REASON・SD_POLICY_REF は必須）
-   SD_ACTOR=human SD_REASON='<理由>' SD_POLICY_REF='<参照>' bash scripts/selfdeploy/rollback.sh --restore-db
-   # (d) 戻った後
-   curl -s http://127.0.0.1:7710/api/v1/health    # schema_version が 127
-   sqlite3 "file:<DB>?mode=ro" 'PRAGMA table_info(work_units);' | grep -c last_checkpoint_run_id   # → 1（列が戻る）
-   ```
-
-   (a) が a2264e8a0704 でない（版 128 の release の後に別の release を昇格した）か、(b) の file が版 128 の昇格の直前の backup で
-   ない（より新しい backup がある）か、版が 127 でなければ、rollback.sh は a2264e8a0704 と版 127 の DB に戻さないので実行せず
-   報告する。
-
-   (a)(b) の path の解決は 2026-12-10 にこの host で読み取りだけで確かめた（昇格の前なので値は今の状態）: (a) は
-   `/local/celeris/state/previous -> c34f6fa77ae7`（今の current が a2264e8a0704 なので previous はその前。版 128 の release を
-   昇格すると a2264e8a0704 になる）。(b) は `/local/celeris/state/backups/20261209-200907-pre-a2264e8a0704.sqlite3` と `127`
-   （a2264e8a0704 の昇格の直前の backup。版 128 の昇格で、より新しい `*-pre-<版 128 の sha12>.sqlite3` が増える）。
-
-### 提出時の検査
+#### 子 task の closeout の検査（段 s-fix の統合の後の HEAD）
 
 提出時の HEAD（段 s-fix の統合の後。この unit の commit は進捗と `docs/architecture-map.md` だけで、crates/ は変えていない）で実行した。
 
@@ -519,36 +688,17 @@ unit closeout。段 s-fix の統合（`integrate wu/dispatch (phase s-fix)`）�
   `sh scripts/dev/progress-index.sh --check` → exit 0（ok）。task の受け入れ条件 4 の grep（migration の `DROP COLUMN`、
   進捗の「本番への移行」・`rollback.sh`・`--restore-db`・`a2264e8a0704`）→ exit 0。
 
-### 受け入れ条件との対応
+#### 子 task の受け入れ条件との対応
 
 | 条件 | 対応 | 確かめた所 |
 |---|---|---|
-| 0・1 | ADR `agent-docs/adr/2026-12-09-wu-continuation-checkpoint.md` | `sh scripts/dev/check-adr-numbers.sh` → exit 0（「### 提出時の検査」） |
-| 2・3 | `wu_cp_repro_` 3 件・`wu_cp_keep_replan_` 2 件・回帰の群 | 「### 直した後の通過の出力」（exit 0、2 passed と 139 passed） |
-| 4・5 | migration 0128、ADR D5 の全行 NULL の根拠、「### 本番への移行」 | 受け入れ条件 4 の grep → exit 0 |
-| 6・7 | credential・lease の class と `task_ops::decision` は差分 0、例外は `credential_wait_tests.rs` の 1 行（決定 cred-pin a） | 受け入れ条件 6 の command → exit 0、「### credential の再開と決定 cred-pin」 |
-| 8・9 | test-affected・clippy・fmt | 「### 提出時の検査」（3 つとも exit 0） |
+| 0・1 | ADR `agent-docs/adr/2026-12-09-wu-continuation-checkpoint.md` | `sh scripts/dev/check-adr-numbers.sh` → exit 0（「#### 子 task の closeout の検査」） |
+| 2・3 | `wu_cp_repro_` 3 件・`wu_cp_keep_replan_` 2 件・回帰の群 | 「#### 直した後の通過の出力」（exit 0、2 passed と 139 passed） |
+| 4・5 | migration 0128、ADR D5 の全行 NULL の根拠、「## 本番への移行」 | 受け入れ条件 4 の grep → exit 0 |
+| 6・7 | credential・lease の class と `task_ops::decision` は差分 0、例外は `credential_wait_tests.rs` の 1 行（決定 cred-pin a） | 受け入れ条件 6 の command → exit 0、「#### credential の再開と決定 cred-pin」 |
+| 8・9 | test-affected・clippy・fmt | 「#### 子 task の closeout の検査」（3 つとも exit 0） |
 | 10・11 | この節（brief の 7 項目、直した箇所〈「### store」「### dispatch」〉、通過の出力、提出時の検査） | `sh scripts/dev/progress-index.sh --check` → exit 0 |
-| 12 | 3 つの読み手が `select_work_units` の導出値を読む（`recover_work_unit` は同じ transaction の `with_last_checkpoint_run_id`、`work_unit_continuation_context` は `wu.last_checkpoint_run_id` と `checkpoint_window`、`requeue_work_unit` は `work_units_for` の値）。列・書き込み・旧い `EXISTS`・`last.checkpoint.clone()` は無い。`None` → `Some(run1)` の理由は「### dispatch」の (a)。試験以外に `unwrap()` を足していない | 「### 提出時の検査」の grep |
-
-### commit
-
-task 全体（基準 `git merge-base HEAD main` から。件名だけを挙げる）:
-
-- `test: 回収・credential の再開の後の continuation の checkpoint の再現`
-- `adr: checkpoint を持つ最後の run の導出と窓、列を消す根拠（ADR 2026-12-09-wu-continuation-checkpoint）と進捗の unit fix の brief`
-- `store: checkpoint を持つ最後の run を runs から導く導出を SELECT と recover_work_unit に置き、列 work_units.last_checkpoint_run_id を migration 0128 で消す`
-- `store: 窓と導出値の純粋な部分を execution_plan に移し、work_units の SELECT を select_work_units の 1 つの形にして SqliteStore の method と store の行を増やさない`
-- `progress: unit store の 2 回目の run（純粋な部分の移動、select_work_units、repo health、提出時の検査）`
-- `progress: unit store の 3 回目の run で check の衝突を確かめ、plan_issue を申告する`
-- `store: credential_wait_tests.rs の版の固定 1 行を migration 0128 の版 128 に合わせる（人の決定 cred-pin a）`
-- `adr: ADR-0072 に列 work_units.last_checkpoint_run_id の置き換え（ADR 2026-12-09-wu-continuation-checkpoint）の付記を足す`
-- `progress: unit store の範囲の衝突を決定 cred-pin a・版の固定 1 行・ADR-0072 の付記・check の出力で書き直し、未解決の項目を解決済みにする`
-- `dispatcher: continuation の前置きを導出した checkpoint の run から組み、repro の assert を導出値の確かめに替え D17 の試験を足す`
-- `progress: unit dispatch の直した箇所・None → Some(run1) の理由・通過の出力・検査`
-- `integrate wu/dispatch (phase s-fix)`
-- `closeout: 統合後の HEAD の検査・本番への移行・受け入れ条件の対応を進捗に書き、architecture-map に checkpoint の導出の owner を足す`
-- `progress: 戻し手順の (a)(b) を rollback.sh と同じ置き場（lib.sh が読む paths.env の previous と backups）から読む形に直す`
+| 12 | 3 つの読み手が `select_work_units` の導出値を読む（`recover_work_unit` は同じ transaction の `with_last_checkpoint_run_id`、`work_unit_continuation_context` は `wu.last_checkpoint_run_id` と `checkpoint_window`、`requeue_work_unit` は `work_units_for` の値）。列・書き込み・旧い `EXISTS`・`last.checkpoint.clone()` は無い。`None` → `Some(run1)` の理由は「### dispatch」の (a)。試験以外に `unwrap()` を足していない | 「#### 子 task の closeout の検査」の grep |
 
 ## 未解決
 

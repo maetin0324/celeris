@@ -2252,6 +2252,7 @@ task 01M9CM3MEDB5TEFJG2PCTNE1HY の範囲で、この付記では扱わない。
      4. と同じ形（通常の遷移 → `needs_continuation` の後に止めの遷移）にする。(b) 本番の DB に、旧い形で書いた job の終了の止めの行
      （`blocked(decision)` で最後の止めの遷移の `from` が `blocked`、最後の run が `Waiting`）が残っていないことを読み取り専用で確かめる。
      撤去の責任者は 10. と同じ後続 task。
+   - **置き換えの注記**: この項は付記（2026-12-10）の 6. で置き換えた（`waited_units` を畳む）。本文は記録として残す。
 6. **kind task の unit（子 task を持つ unit）**: 子 task は止めない（子は自分の run を続ける。子の状態を親の決定で書き換えない）。
    - 子が `done` で終わった時点（`reconcile_tree_units` の照合で `unit_mirror` が `done` を写す前）に unit が指されていれば、unit を `running` から
      `blocked(decision)` にする。`child_task_id` は保ち、`done`・`WorkUnitCommitted`・`head_commit` は書かない。
@@ -2305,6 +2306,8 @@ task 01M9CM3MEDB5TEFJG2PCTNE1HY の範囲で、この付記では扱わない。
       `ready` の部分を消す。
     - 撤去の責任者: 後続の task。この task の closeout の unit が進捗の「提案」に書き、人（rmaeda）か operator が起票する。起票と撤去までは、
       `task_ops::decision::hold` を変える unit が止め直しの範囲（上の 3 つの writer と `needs_continuation`）を保つ。
+    - **置き換えの注記**: この 10. は付記（2026-12-10）の 1.〜7. で置き換えた（全ての writer が書き込みの transaction の中で規則を当て、
+      止め直しを撤去する）。本文は記録として残す。
 11. **付記（2026-12-08）の読み替え**:
     - 6.（範囲外の既知の残り）: 決定を出した時点の `running`・`needs_continuation`・`blocked(question 等)` の unit と、質問の回答で戻る unit は、本付記の
       1.〜4. で規則を当てる。範囲外ではなくなる。
@@ -2338,3 +2341,166 @@ task 01M9CM3MEDB5TEFJG2PCTNE1HY の範囲で、この付記では扱わない。
 - 走行中の run は取り消さない（lease-single-holder）。done の判定（checks・reviewer）と費用の精算は変えない。
 - 決定に答えると止めた unit が 5. の戻り先に戻って dispatch され、答えが run の前置きに入る。origin planner の決定、`needed_before: ["self"]`、
   取り下げ、関係の無い unit の dispatch、付記（2026-12-08）で直した経路の挙動は変わらない。replay（`task_ops::replay`）は DB の行と一致する。
+
+## 付記（2026-12-10）: 書き込みの transaction の中で待ちの規則を当て、dispatch の前の止め直しを撤去する
+
+task 01M9E8CT4T25MBRKH0XPH7MZWT（記録は `agent-docs/progress/2026-12-10-needed-before-hold-writers.md` と、WU ごとの
+`agent-docs/progress/2026-12-10-needed-before-hold-writers/<unit>.md`。この付記の設計は同じ dir の `adr.md`）。task 01M9CM3MEY601YK0S9P1311DYG の記録
+`agent-docs/progress/2026-12-09-needed-before-hold-paths.md` の「提案」1・2 を実装する。関係: 付記（2026-12-08）、付記（2026-12-09）、
+[ADR 2026-11-21-cluster-job-wait-worker-decisions](2026-11-21-cluster-job-wait-worker-decisions.md)、ADR-0040 D4 付記（2026-10-05。
+`SqliteStore::instance_register_if` の `admit`）。回収した unit の continuation の前置き（`recover_work_unit` の checkpoint の導出）は
+task 01M9E8CT4JFYEM0D89KZ5CB6Y6 で直っており、この付記はその形を前提にする。
+
+### 契機
+
+付記（2026-12-09）の 10. は、待ちの規則を同じ transaction で当てない 5 つの writer（`SqliteStore::recover_work_unit`、
+`credential_resume::requeue_work_unit`、store の `review_repair_apply`・`delivery_repair_apply`、統合の repair の
+`Dispatcher::add_integration_repair`）のために、dispatch の前の止め直し（`hold::ready_holds`・`hold::rehold_ready`、`hold::promotions` の
+`ready` の部分）を残した。止め直しには次の欠点がある。
+- writer の commit から次の dispatch まで、待ちのある unit が `ready`・`needs_continuation` として DB・GUI に見える。
+- 止めの経路が writer と止め直しの 2 つになり、規則を当て忘れた新しい writer を止め直しが隠す。
+
+調べると、付記（2026-12-09）で「書く時点で止める」とした経路も、判定に使う決定の行・節点の events・unit の行を書き込みの
+transaction の外（`SqliteStore` の別の読み）で読んでいた。読みと書きの間に別の thread が決定を出す・答える・計画を採用すると、
+判定は古い状態に基づく。起こりうる結果は 3 つある。
+- 止めの取りこぼし: 読みの後に出た決定に指された unit を `ready` で書く。今は止め直しが dispatch の前に拾うので、止め直しだけを
+  消すとこの競合が表に出る。
+- 起こしの取りこぼし: 読みの時点では open だった決定に人が答えて解放が commit した後に、古い判定で unit を `blocked(decision)` に書く。
+  解放は終わっているので、unit を起こす者がいない。
+- 古い行の書き戻し: `update_work_unit_tx` は id だけで行全体を書く。外で読んだ行を書くと、間に別の writer が書いた状態
+  （replan の `superseded`・持ち越し、解放など）を古い行で上書きする。
+
+### 決定
+
+1. **原則**: unit を `ready`・`needs_continuation` に書く側（下の表の writer）、決定を出す側（決定の行と、指した unit の止めを書く）、
+   解放する側（回答・取り下げ・訂正・CoS の解放）のどれも、判定に使う決定の行・節点の events・unit の行を、自分の書き込みの
+   IMMEDIATE transaction の中で読む。transaction の外で読んだ行は、呼ぶかどうかの候補選びにだけ使い、判定にも書く行の元にもしない。
+   - IMMEDIATE transaction は BEGIN で書き込みの lock を取るので、中で読んだ状態は commit まで他の writer に変えられない。どの thread の
+     writer も、他の writer の commit の前か後の状態を読む。決定を出す側の commit の後に書く writer はその決定を見て止める。commit の前に
+     書かれた unit は、決定を出す側が自分の transaction の中で読んで止める（付記 2026-12-09 3.）。解放の後の writer は解放後の決定を読む。
+   - 規則は `task_ops::decision::hold` の 1 か所のまま（`held_by_decisions`・`hold_row`・`after_answer`・`hold_promotions`、解放の
+     `decision::release_rows`）。変えるのは読む場所だけで、規則の意味（どの unit をいつ止め、答えでどこに戻すか）は変えない。
+2. **口の形**: store の writer（task-core）は、`task_ops::decision::hold` が組んで渡す判定の口を、書き込みの IMMEDIATE transaction の中で呼ぶ。
+   - 口は `&dyn Fn`（`instance_register_if` の `admit: &dyn Fn(&[DaemonInstance]) -> bool` と同じ形。判断の中身は呼び出し側にあり、
+     store は読んで渡し、返ったものを書く）。口の型は task-core に置き、中身は task-ops が作る。依存は task-ops → task-core の一方向のまま。
+   - 口に渡すもの: writer が同じ transaction で読んだ節点の unit の行（writer 自身の書き込みを当てた後）・節点の決定の行・節点の events。
+     口が返すもの: 同じ transaction で書く止めの行と遷移（`hold::hold_row` の形。`from` は writer が書いた状態、理由 `decision`）。
+     解放（`decision_resolve_apply_tx`）の口は、戻す行と遷移（`release_rows`）を返す。
+   - store は決定を解釈しない（`needed_before`・`needs_decisions`・`still_holds` を読まず、規則を写さない）。決定の行と events は
+     既にある読み出しの transaction 版で読むだけにする。
+   - 口の中で `SqliteStore` の関数を呼ばない（writer が `SqliteStore::lock` の `Mutex` を持っているので、呼ぶと止まる）。口は渡された行だけを
+     読む関数にする。今の store から読む判定（`hold::held_unit_ids`・`held_rows`・`is_held`・`hold_promotions`・`decision::holds_unit`）は、
+     渡された行に当てる関数に替える。
+   - 口は省けない引数にする（`Option` にしない。口の無い同名の writer を残さない）。止めを当てない writer を型で作れないようにする。
+   - 口は crate の中の API の引数で、wire・HTTP・CLI の欄は足さない。呼び出し側が既に transaction を持つ経路（解放の
+     `decision_resolve_apply_tx`、CoS の監査の `put_plan_audited` → `execution_plan_replan_tx`、人の採用の `execution_plan_adopt_tree_tx`、
+     `tree_adopt_apply_tx`）も、`*_tx` の関数が同じ口を受け取る。
+3. **競合の表**: unit を書く経路 × 決定を出す経路。thread の欄の「tick」は daemon の tick の thread（`Dispatcher` の `&mut self`。worker・reviewer の
+   完了の取り込み〈`drain_completions`〉、クラスタ job の通知〈`apply_cluster_job_notice`〉、tick の loop の `delivery::tick` を含む）、
+   「API」は task-api の handler（人・CoS・MCP・celerisctl）、「credential」は `tick_credential_waits` が起こす別の thread
+   （`CredentialResumer::process`）。決定を出す経路は 2 つ。
+   - (W) `Dispatcher::worker_decisions`: tick。unit を transaction の外で読み、決定の行と、指した `pending`・`ready`・`needs_continuation` の
+     unit の止めを `work_units_apply` で書く。
+   - (P) 採用と replan（`tree_plan::plan_hold_writes`）: planner の採用・replan は tick（`health_review::plan_adoption::adopt_prepared`）、
+     人・CoS・celerisctl は API。計画の決定の要求と止めを版と同じ transaction で書くが、決定の行は transaction の外で読む。
+
+   tick の writer と (W) は同じ thread で順に走るので、読みと書きの間に (W) は入らない。(P) の API の経路・解放（API）・credential の
+   thread とは交わる。「読み」の欄は基準の commit（`git merge-base HEAD main`）の形。
+
+   | # | unit を書く経路 | thread | 判定の読み | (W) との競合 | (P) との競合 | 直す unit / 直さなくてよい理由 |
+   |---|---|---|---|---|---|---|
+   | 1 | `SqliteStore::recover_work_unit`（`close_aborted_run`・lease の回収・`restart_reconcile`・孤児の引き継ぎ・shutdown から） | tick | 決定を読まない（checkpoint の導出だけ transaction の中） | 交わらないが、決定を見ないので commit の時点で待ちのある unit が `ready`・`needs_continuation` | API の採用の後でも決定を見ない | fix-port（口を置き、ここに最初に当てる） |
+   | 2 | `credential_resume::requeue_work_unit` | credential | 決定を読まない。unit も外で読み、`work_unit_transition` で書く | 交わる（別の thread） | 交わる | fix-credential |
+   | 3 | `review_repair_apply`（`apply_review_repair`） | tick | 決定を読まない | 交わらないが決定を見ない | 決定を見ない | fix-repair |
+   | 4 | `delivery_repair_apply`（`delivery::tick`） | tick（`Dispatcher::tick` の外、同じ thread） | 決定を読まない | 同上 | 同上 | fix-repair |
+   | 5 | `Dispatcher::add_integration_repair`（`work_units_apply`） | tick | 決定を読まない | 同上 | 同上 | fix-repair |
+   | 6 | 解放（`plan_answer`・取り下げ・訂正・CoS の解放 → `plan_effect` → `release_rows` → `decision_resolve_apply_tx`） | API | unit・events・決定の行を外で読む。transaction の中は決定の状態の確認（`expect`）だけ | 交わる。読みの後に出た決定に指された unit を戻しうる | 交わる。replan が書き換えた行を古い行で書き戻しうる | fix-release |
+   | 7 | dispatch gate の `promote_newly_ready`（子の状態の写しの後も） | tick | `hold::promotions` が外で読み、1 行ずつ `work_unit_transition` で書く | 交わらない | 交わる。API の答えの後に古い判定で止めうる（起こしの取りこぼし）。API の採用が出した決定を見ずに `ready` にしうる | fix-tick |
+   | 8 | `finish_phase_integration` の昇格 | tick | 外で読み、統合の完了と同じ書き込みで書く | 交わらない | 7 と同じ | fix-tick |
+   | 9 | 質問等への回答の再開（`resume_after_answer` → `hold::after_answer`） | tick | `held_rows` が外で読む | 交わらない | 7 と同じ | fix-tick |
+   | 10 | `external_deps::settle_external` | tick | `hold_promotions` が外で読む | 交わらない | 7 と同じ | fix-tick |
+   | 11 | 後からの採用（`tree_adopt::prepare_adopt` → `tree_adopt_apply_tx`） | API | `hold_promotions` が外で読む | 交わる | 交わる | fix-adopt |
+   | 12 | クラスタ job の終了（`cluster_wait_unit_row` → `job_end_target` → `holds_unit`） | tick | 外で読む | 交わらない | 7 と同じ | fold（6. の形に替えるのと同じ変更で、判定を書き込みの transaction の中に移す） |
+   | 13 | 子の done の写し（`reconcile_tree_units` → `unit_mirror`、kind task の unit） | tick | `hold::is_held` が外で読む | 交わらない | 7 と同じ | fix-decide（`tree_units.rs`） |
+   | 14 | run の終わり（`run_settlement::work_unit` の `hold_for_other_decisions`、worker の終わりの `dependency_ready` の `held_rows`） | tick | 外で読む | 交わらない | 7 と同じ | fix-decide（`worker_finish.rs`） |
+   | 15 | 決定を出す側の止めの書き込み（(W) 自身） | tick | unit を外で読み、行全体を `work_units_apply` で書く | — | 交わる。API の replan が `superseded` にした行・持ち越した行を古い行で書き戻しうる。API の解放の後に古い行で止めうる | fix-decide |
+   | 16 | 採用・replan の止め（(P) 自身。`adopt_plan_with_children`、`prepare_human_plan_adoption` → `execution_plan_adopt_tree_tx`、`plan_replan` → `execution_plan_replan_tx`、task-api の `execution.rs` の人・CoS の経路） | API（人・CoS・celerisctl）、tick（planner） | 決定の行を外で読む | API の経路は交わる | API の経路どうし（解放を含む）が交わる | fix-adopt |
+   | 17 | 子 task の作成（`child_creation_candidates` → `tree_child_create`） | tick | `is_held` が外で読む | 交わらない | 交わるが害が無い | 直さなくてよい。`tree_child_create` は同じ transaction で unit が `ready` で子が無いことを確かめる。決定を出す側は指した unit を `blocked(decision)` にして commit するので（15・16 を直した後は transaction の中で）、読みの後に決定が出れば作成は何も書かない。読みの後に答えで待ちが外れた場合は、次の照合で子を作るだけ。`is_held` は候補選びに残す |
+   | 18 | leaf の dispatch（`acquire_work_unit_lease`。`ready`・`needs_continuation` → `running`） | tick | unit の状態を transaction の中で確かめる（CAS） | 交わらない | 交わるが害が無い | 直さなくてよい（lease の class）。1〜16 を直した後は、`ready`・`needs_continuation` の行に commit の時点で待ちは無い。読みの後に決定が出れば、決定を出す側が unit を `blocked(decision)` にするので lease の CAS が落ちる |
+
+   - 直す unit の分け方: `worker_decisions` と `worker_finish.rs`・`tree_units.rs` は fix-decide。採用（`adopt_plan_with_children`・
+     `prepare_human_plan_adoption` → `execution_plan_adopt_tree_tx`）・replan（`plan_replan` → `execution_plan_replan_tx`）・`tree_adopt`
+     （`prepare_adopt` → `tree_adopt_apply_tx`）と task-api の `execution.rs` の CoS・人の経路は fix-adopt。`work_units.rs`・`phase_integration.rs` の
+     昇格と `external_deps` は fix-tick。解放は fix-release。5 つの writer は fix-port（口と `recover_work_unit`）・fix-credential・fix-repair。
+   - 試験: writer ごとに、直す前の commit で落ち、直した後に通る決定的な試験（接頭辞 `needed_before_hold_`）を置き、writer の commit の
+     直後の状態を見る（`needed_before_hold_reclaimed_run` は dispatch の前の止め直しでなく `recover_work_unit` の直後を見る形に直す）。
+     競合は sleep・壁時計に頼らず、読みの後・書きの前に別の書き込みを挟む試験専用の hook か、読みと書きを分けて呼ぶ形で再現する
+     （`agent-docs/guides/testing.md`）。
+4. **選択肢と理由**（設計 brief）:
+
+   | 案 | 内容 | 採否と理由 |
+   |---|---|---|
+   | A | store の writer が書き込みの IMMEDIATE transaction の中で読み、`task_ops::decision::hold` が渡す口（`&dyn Fn`）を呼んで止めの行を積む | 採用。規則は `hold` の 1 か所のまま、store は決定を解釈しない。writer の CAS・checkpoint の導出・lease の扱いは store に残り、lease の class を変えない。`instance_register_if` の `admit` と同じ形で、新しい仕組みを足さない |
+   | B | 書き込みを task-ops に移す（task-ops が `write_tx` を開き、store の読みと書きの `*_tx` を並べる） | 不採用。`recover_work_unit` の CAS（lease の class）や repair の行の組み立てが store と task-ops に分かれ、unit・決定・events の transaction 版の読みと各 writer の `*_tx` を store の公開 API に足す。呼び出し側が既に transaction を持つ経路（解放・CoS の監査）は今も B の形だが、そこでも判定は A の口で `*_tx` の中に置く |
+   | C | 規則を store に写す | 不採用。二重実装（`duplicate_implementation`） |
+   | D | 止め直しを残す（付記 2026-12-09 10. のまま） | 不採用。commit から dispatch まで待ちのある unit が見え、止めの経路が 2 つになり、起こしの取りこぼしと古い行の書き戻しは直らない |
+   | E | 楽観的な確認（読んだ決定の版を書き込みで確かめ、違えば読み直す） | 不採用。決定の版を表す列か比較の仕組みと、各 writer のやり直しの loop が要る |
+   | F | process の中の lock で決定を出す側と writer を直列にする | 不採用。新しい状態（lock）を足し、SQLite の lock と 2 段の順序ができる。lock を取り忘れた writer を検出できない |
+   | G | A に加えて止め直しを「念のため」残す | 不採用。新旧の 2 経路（`unapproved_fallback_or_switch`、ADR 2026-10-11-breaking-changes-by-default） |
+
+5. **高 risk の class**: 次の class を変える。設計 review の対象。
+   - store（`task-state-in-sqlite`・`no-data-loss`）: `crates/task-core/src/store/` の writer（`recover_work_unit`、`repair_apply` と
+     `review_repair_apply`・`delivery_repair_apply`、`work_units_apply`、`work_unit_transition`・`work_unit_transition_with_events`、`decision_resolve_apply_tx`、
+     `execution_plan_adopt_tree_tx`・`execution_plan_replan_tx`・`tree_adopt_apply_tx`、クラスタ job の終了の書き込み）が口を受け取り、
+     transaction の中で読む。列・表・migration・event の種類は足さない。書くのは既存の `WorkUnitTransitioned`（理由 `decision`）と行だけ。
+   - credential（`credential-stays-in-broker`）: `credential_resume::requeue_work_unit` を口つきの書き込みに替える。変えるのは unit の
+     状態の書き込みだけで、秘密の値・`credential_wait_claim_resume` の claim・失敗の時の claim の返却（`credential_wait_release_claim`）は変えない。
+   - worker-finish（`completion-not-self-reported`・`lease-single-holder`・`budget-unknown-cost-stops`）: `dispatcher/worker_finish.rs` の run の
+     終わりの止めの判定を transaction の中に移す（fix-decide）。done の判定（checks・reviewer）・費用の精算・lease の外し方は変えない。
+   - lease は変えない。`recover_work_unit` の CAS（`status = 'running'`・`plan_id`・`kind`・`last_run_id`・`lease_run_id`・`updated_at`・
+     終わっていない task）はそのまま保ち、口は CAS が 1 行を変えた後、commit の前に呼ぶ。止めの遷移は回収の遷移（`running` →
+     `ready`・`needs_continuation`）の後に積み、解放はその `from` に戻る（付記 2026-12-09 5.）。止めは lease を取らない。`leases.rs`・
+     `ownerless_runs.rs`・`orphan.rs`・`acquire_work_unit_lease` は変えない。
+   - events・event-apply: event の種類と `task_ops::replay` は変えない（止めは既存の遷移で、replay は今の規則で `blocked(decision)` に写す）。
+6. **`waited_units` を畳む**（付記 2026-12-09 5. の条件 (a)・(b)）:
+   - (a) クラスタ job の終了（fold）: `blocked(cluster_jobs)` → `needs_continuation`（理由 `cluster_jobs_finished`・`cluster_jobs_timed_out`）の
+     通常の遷移を書き、待ちがあれば続けて `needs_continuation` → `blocked(decision)`（理由 `decision`）を同じ transaction に積む（付記
+     2026-12-09 4. の回答の再開と同じ形）。止めの遷移の `from` は `needs_continuation` なので、解放は `from` の規則だけで
+     `needs_continuation` に戻る。v1 の上限（timed_out で `blocked(question)` に戻す形）は理由を保ち（付記 2026-12-09 1.）、決定で上書き
+     しない。人が質問に答えた時点で `hold::after_answer` が止める。
+   - (b) 本番の DB に旧い形の行（unit が `blocked(decision)` で、最後の `blocked` への `WorkUnitTransitioned` の `from` が `blocked`、
+     最後の run〈`runs` 索引〉が `Waiting`）が残っていないこと。worker は本番の DB を読まないので、運用者が昇格の前に読み取り専用の SQL で
+     数える。期待は 0 行。行があれば、その release を昇格しない。今の release のまま行の決定に答えるか取り下げ（旧い規則で
+     `needs_continuation` に戻る）、もう一度 0 行を確かめてから昇格する。畳んだ後に旧い形の行を解放すると、戻り先が
+     `needs_continuation` でなく `ready`・`pending` になり、job の続きでなく最初からの run になる。SQL の本文は closeout が進捗の
+     「本番への移行」に書く。
+   - (a) の後に `decision::waited_units` と、`release_rows` の「`from` が `blocked` か無く、`waited` にある unit」の分岐と引数を消す（fold）。
+7. **撤去するもの**:
+   - dispatch の前の止め直し: `hold::rehold_ready`、`hold::ready_holds`、`dispatcher/work_units.rs` の `rehold_ready` の呼び出し（並列 WU の
+     2 本目以降）、`hold::promotions` の `ready_holds` の部分（`promotions` は昇格だけを返す）、`hold.rs` の module doc と各 doc の止め直しの
+     説明（remove-rehold。1〜16 を直した後）。
+   - 書き込みの判定に transaction の外の読みを使う呼び出し（3. の表の 1〜16）。口に替えた後に書き込みの判定から呼ばれなくなった関数は
+     消す。子 task の作成の候補選び（表の 17 の `is_held`）と読み取りだけの用途（`waiting_decisions`・`waiting_keys`: 前置きの答え待ちの節と
+     出し直しの受け取り）は残す。
+   - `decision::waited_units` と `release_rows` の `waited` の分岐（6.）。`job_end_target` が `blocked(cluster_jobs)` から直接
+     `blocked(decision)` を返す形（6. (a)）。
+   - 付記（2026-12-09）の 10.（止め直しを残す）と 5. の「`waited_units` を畳めるか」の項は、この付記の 1.〜7. で置き換えた。
+     付記（2026-12-09）の「守る不変条件と試験」の「（10. の 3 つの writer は次の dispatch の前に止まる）」も置き換え、全ての writer が書く
+     時点で止める。付記（2026-12-09）の本文は記録として残し、書き換えない。ADR 2026-11-21-cluster-job-wait-worker-decisions の D2・D3 にも
+     置き換えの注記を足した。
+8. **足さないもの**: 新しい task・WU の状態、`blocked_reason`、DB の列・表・index・migration、event の種類、設定の欄、新旧の切替、
+   fallback（口を省ける writer、「念のため」の止め直し）、新しい lock・thread は足さない。dispatch の直前の照合も足さない（`ready` のまま
+   dispatch だけを見送る表現は付記 2026-12-08 8. と同じく足さない）。足す port は store の writer の口の引数（crate の中の API）だけ。
+   ADR 2026-12-09-worker-decision-reask の D3・D4 は変えない。
+
+### 守る不変条件と試験
+
+- 他の unit の open の決定（または `needs_decisions` の未回答）に指された unit は、3. の表の 1〜16 のどの writer の commit の直後にも
+  `ready`・`pending`・`needs_continuation`・`done` として記録されず、同じ transaction で `blocked(decision)` になる（writer ごとの
+  `needed_before_hold_` の試験）。
+- 解放の後に古い判定で unit を止めない（起こしの取りこぼしが無い）。writer は外で読んだ古い行で他の writer の書き込みを上書きしない。
+- `recover_work_unit` の CAS と lease、走行中の run を取り消さないこと（R2a 付記 9.）、done の判定と費用の精算は変えない。
+- 回答・取り下げの解放、self の止め、関係の無い unit の dispatch、既存の `needed_before_hold_` の試験の挙動は変わらない。クラスタ job の
+  終了は答えの後に `needs_continuation` に戻る（既存の `cluster_wait_decisions_` の試験と新しい試験）。replay（`task_ops::replay`）は DB の
+  行と一致する。
+- `grep -rn -e rehold_ready -e ready_holds crates` が 0 件。

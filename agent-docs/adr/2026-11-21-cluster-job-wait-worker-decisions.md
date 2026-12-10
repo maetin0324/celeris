@@ -68,11 +68,22 @@ wait の行だけが残る（正本が 2 つ）。job が終わっても `cluste
   （`held_by_decisions`）を使う。wait の行は今までどおり閉じる
   （`ClusterJobWaitFinished`。poll は止まる）。task の `ClusterJobResume` も今までどおり（v1 の task は `ready` に戻り、
   unit が `blocked(decision)` なので走る unit が無い）。
+  - **置き換えの注記（2026-12-10）**: [ADR-0079 の付記（2026-12-10）](0079-recursive-task-decomposition.md) の 6. (a) で、job の終了の止めの形を
+    置き換えた。`blocked(cluster_jobs)` から直接 `blocked(decision)` を書く形をやめ、通常の遷移（`blocked(cluster_jobs)` →
+    `needs_continuation`、理由 `cluster_jobs_finished`・`cluster_jobs_timed_out`）の後に、待ちがあれば `needs_continuation` →
+    `blocked(decision)`（理由 `decision`）を同じ transaction に積む。判定は書き込みの transaction の中で読む（同じ付記の 1.・2.。
+    `holds_unit` の store から読む形は口に替わる）。v1 の上限（`blocked(question)` に戻す形）は理由を保ち、決定で上書きせず、
+    質問への回答の時点で `hold::after_answer` が止める。この D2 の本文は記録として残す。
 - D3（答え: WU）: `task_ops::decision::release_rows` は、解放する unit の最後の run（`runs` 索引の
   `runs_for_work_unit` の最後の行）が job の wait で終わっていれば（`RunIndexStatus::Waiting`）、`pending`/`ready` でなく
   `needs_continuation` に戻す。次の run は checkpoint の続きとして走り、前置きに job の最終状態
   （`work_unit_continuation_context` の `cluster_jobs`）と人の決定の答えが入る。その他の unit の解放は今のまま（fail-closed の
   ADR 付記「答えの後の run」）。
+  - **置き換えの注記（2026-12-10）**: [ADR-0079 の付記（2026-12-10）](0079-recursive-task-decomposition.md) の 6. で、最後の run が
+    `Waiting` かを見る戻り先（`decision::waited_units`）を消した。D2 の新しい形では止めの遷移の `from` が `needs_continuation` なので、
+    解放は ADR-0079 付記（2026-12-09）5. の `from` の規則だけで `needs_continuation` に戻る。旧い形で書いた行（`blocked(decision)` で
+    最後の止めの遷移の `from` が `blocked`、最後の run が `Waiting`）は、運用者が昇格の前に読み取り専用の SQL で 0 行を確かめる
+    （同じ付記の 6. (b)）。この D3 の本文は記録として残す。
 - D4（答えが先: WU）: unit は `blocked(cluster_jobs)` のままで、`release_rows` は `blocked(decision)` だけを解放するので触らない。
   job が終わると `holds_unit` が false を返し、今までどおり `needs_continuation`（理由 `cluster_jobs_finished` か
   `cluster_jobs_timed_out`）になる。取り下げ（`withdraw_rows`）は今までどおり `blocked` の unit を `cancelled` にし、job の

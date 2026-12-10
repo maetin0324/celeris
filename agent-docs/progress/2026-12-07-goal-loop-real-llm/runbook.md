@@ -177,11 +177,12 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
      - LLM 0 の確かめは `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>`（unit standin-e2e、記録 [standin-e2e.md](standin-e2e.md)）。
        exit 0 になるまで流さない。
      - 試行 1 の後の `budget:usd_unknown` の止まり（起動しなかった reviewer の run の行を予算の guard が費用不明に数え、`pc/guard/budget` で `blocked`）は、unit reviewer-zero-usage（[ADR 2026-12-09-unlaunched-reviewer-run-usage](../../adr/2026-12-09-unlaunched-reviewer-run-usage.md)、記録 [reviewer-zero-usage.md](reviewer-zero-usage.md)）が直した。
-     - 2026-12-10 の時点（unit standin-e2e-b）でも exit 1 で、理由が変わった: 規則 9b の strategy-replan・代役の v2 の承認までは通り、controller が
-       `pc/checkpoint/evaluate`（失敗した root の途中評価）を出す。途中評価の run は最終の記録を書いて終わるが、記録（`artifact_produced`）は controller の
-       wake を作らず、試行の daemon には cron の job も無いので、規則 1d（`pc/checkpoint/act`）と 9b の `pc/review-failed/strategy-next` に進む tick が来ない。
-       試行は 300 秒の壁時計で `end=wall_limit` になる。直すには crates の変更が要る（記録 [standin-e2e.md](standin-e2e.md) の『未解決』）。実 LLM の C11 でも
-       同じ所で止まり、7200 秒の上限まで待つ見込み（未確認）。
+     - 途中評価（`pc/checkpoint/evaluate`）の最終の記録の後に controller の tick が来ず、規則 1d（`pc/checkpoint/act`）と 9b の `pc/review-failed/strategy-next` に
+       進まない止まりは、unit eval-wake（[ADR 2026-12-10-evaluation-record-wake](../../adr/2026-12-10-evaluation-record-wake.md)、記録 [eval-wake.md](eval-wake.md)）が
+       直した。最終の記録が wake `evaluation_recorded` を作り、act の判断が 0 秒の timer を持つ。
+     - 2026-12-10 の unit standin-e2e-c の時点でも exit 1。stub の reviewer の途中評価を直した後（ADR の付記 2026-12-10（unit standin-e2e-c））、試行 2 の root
+       （goal_grader の o1 `reached`）までは通るが、その直後に予算の guard（`budget:cos_inputs`、案件の CoS の chat run 10 件が既定の上限 10 に達した）で `blocked` になる
+       （記録 [standin-e2e.md](standin-e2e.md) の『原因（attempt 3）』と『提案』）。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
    `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
 3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`

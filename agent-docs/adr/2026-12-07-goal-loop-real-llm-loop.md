@@ -887,3 +887,24 @@ controller の規則・control-ts・crates・C11 の fixtures・`approval-item5.
 task の run の行を起動の有無で分けず、`task_ops::project_budget::usage_on_day` がその行を費用不明に数える。chat run には起動前の除外（`not_launched_sql`）があるが、
 task の run には無い。直すのは crates（path class `budget`・`store`）で、この unit の範囲の外。計画に修復の unit を置く申告をした（規約 9）。
 `test-strategy-root-stub.sh`（exit 0）と `test-real-llm-entry.sh`（exit 0）は変更の後も通る。
+
+## 付記 2026-12-10（unit standin-e2e-c）: stub の reviewer の途中評価、LLM 0 の試験の結果
+
+unit eval-wake（[ADR 2026-12-10-evaluation-record-wake](2026-12-10-evaluation-record-wake.md)）の後に `test-strategy-pivot-stub.sh` を流し直した。
+controller の規則・control-ts・crates・C11 の fixtures・`approval-item5.json`・`pilot_gate.py`・`check_outcome.py`・評価器の prompt は変えない。
+記録は [standin-e2e.md](../progress/2026-12-07-goal-loop-real-llm/standin-e2e.md)。
+
+**(1) stub の reviewer の `parent_evaluation`。** eval-wake の後、途中評価の後の tick は来るようになったが、規則 1d の `pc/checkpoint/act` は escalate を選び、
+試行は `end=blocked` になった。`stub_harness.py` の Review の分岐が途中評価の run（request の `context.review.parent_checkpoint`）でも `review.json` に
+`parent_evaluation` を書かず、`check_evaluation` が 2 回とも `invalid` にし、最終の記録が `invalid`（`allowed_actions` は escalate だけ）になったため。
+stub の reviewer は実 LLM の reviewer の代わりなので、直すのは stub（`parent_evaluation_output`）にした。trigger に反証（`refute:…`）を持つ評価だけに、
+`off_track`・`pivot` と root の候補の反証（参照は root の task）を書く。axes は request の事実（子の終端の状態・goal.outcomes の reached）から決める。
+Rust の E2E `goal_loop_impl_e2e_strategy_pivot.rs` の stub reviewer と同じ判断。反証の trigger の無い評価には今までどおり書かない。stub の結果は
+simulated で、実 LLM の有効性に数えない（D2）。
+
+**(2) 試験の結果（attempt 3）。** 直しの後、規則 9b の strategy-replan → 代役の v2 の承認 → `pc/checkpoint/evaluate` → `pc/checkpoint/act`（replan、
+`checkpoint_pivot`）→ `pc/review-failed/strategy-next` → 試行 2 の root（done、goal_grader の o1 reached）まで通る。その直後に予算の guard
+（`pc/guard/budget`、問い `budget:cos_inputs:<日>`）で `blocked` になり、`pc/reach-record` と `pc/achieved` に届かない。`task_ops::project_budget::exceeded` は
+案件の CoS の chat run の起動数（`chat_starts`）を `max_cos_inputs_per_day`（既定 10。試行の daemon の config は書いていない）と比べる。試行の中の
+CoS の chat run は 10 件（受信箱の一次対応 6・root の完了の要約 2・controller の CoS 入力 2）。直すには試行の daemon の上限か guard の数え方を変える
+必要があり、どちらも実 LLM の試行の予算の安全の設定を変えるので、この unit では変えず計画の問題として申告した。

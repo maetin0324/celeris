@@ -4,88 +4,91 @@ tasks: [01M985CY47M9DDTT43VJNZPJYG]
 status: blocked
 updated: 2026-12-10
 ---
-# standin-e2e（WU standin-e2e・standin-e2e-b）
+# standin-e2e（WU standin-e2e・standin-e2e-b・standin-e2e-c）
 
-attempt 2 は unit standin-e2e-b（計画 v8）。基準は `$CELERIS_WU_BASE`（unit reviewer-zero-usage の直しを含む）。最初に
-`git merge --no-edit celeris-wu/01M985CY47M9DDTT43VJNZPJYG/standin-e2e` で attempt 1 の成果を取り込み、同じ check を流し直した。
+attempt 3 は unit standin-e2e-c（基準は `$CELERIS_WU_BASE`。unit reviewer-zero-usage と eval-wake の直しを含む）。最初に
+`git merge --no-edit celeris-wu/01M985CY47M9DDTT43VJNZPJYG/standin-e2e-b` で attempt 1・2 の成果を取り込み（衝突なし）、同じ check を流し直した。
 実 LLM（`--harness config`）は流していない。本番に触れていない。controller の規則・control-ts・crates・C11 の fixtures・approval-item5.json・
 pilot_gate.py・check_outcome.py・評価器の prompt は変えていない。
 
-## 結論（attempt 2）
-- `test-strategy-pivot-stub.sh` は **exit 1** のまま（この unit の 2 回の run で計 3 回、run の後に celeris が走らせた check も同じ）。attempt 1 の止まり（試行 1 の後の `pc/guard/budget`・`budget:usd_unknown`）は
-  unit reviewer-zero-usage の直しで消えた。起動しなかった reviewer の run 3 件は facts の invocations で `cost_usd` 0.0 になり、guard は止めない。
-- 規則 9b の CoS 入力 `pc/review-failed/strategy-replan` → 台本の CoS の op `stub_cos_v2` → 代役の op `strategy_v2`（option `approve`、selected
-  `raise-write-size` → `defer-dir-fsync`）までは通る。
-- その後、controller は `pc/checkpoint/evaluate`（失敗した root の途中評価、trigger `refute:c11-pilot:v2:<証拠>`）を出し、それが最後の判断になる。
-  試行 2 の root は起票されず、試行は 300 秒の壁時計で `end=wall_limit`（phase `active`）。受け入れ条件 1 は満たせない。
-- 原因（下の『原因』）は crates の側で、この unit の範囲（crates・controller の規則を変えない）の外。1 回目の run は done を返し、run の後の check
-  （`test-strategy-pivot-stub.sh` と raw の assert）が同じ `end=wall_limit` で exit 1 になった。2 回目の run（run 01M9ENAPWQ4RDA7W3Y7762A4YQ）は
-  コードで原因を確かめ直し、check を流し直して同じ結果を得たので、done を返さず result.json の `yield.plan_issue` で計画の問題を申告した。
+## 結論（attempt 3）
+- `test-strategy-pivot-stub.sh` は **exit 1** のまま。ただし止まる所は試行 2 の root の到達の後まで進んだ。
+- attempt 2 の止まり（途中評価の最終の記録の後に controller の tick が来ない）は unit eval-wake（wake `evaluation_recorded`）で消えた。直しの前の run（c1）で
+  規則 1d の `pc/checkpoint/act` まで進むことを確かめた。
+- c1 では `pc/checkpoint/act` が escalate を選び `end=blocked` になった。原因は stub の reviewer（`stub_harness.py`）が途中評価の run で `parent_evaluation` を
+  書かなかったこと。stub を直した（下の『この unit で変えたもの』）。
+- 直しの後（c2・c3）は、規則 9b の `strategy-replan` → 台本の CoS の op `stub_cos_v2` → 代役の op `strategy_v2`（approve）→ `pc/checkpoint/evaluate` →
+  `pc/checkpoint/act`（replan `checkpoint_pivot`）→ `pc/review-failed/strategy-next` → 試行 2 の root（done、goal_grader の o1 `reached`）まで通る。
+- その直後に予算の guard `pc/guard/budget`（問い `budget:cos_inputs:2026-12-10`）で `blocked` になり、`end=blocked`（受け入れ条件 1 の `end=achieved` を満たさない）。
+  原因は下の『原因（attempt 3）』。直すには試行の daemon の予算の上限か guard の数え方を変える必要があり、この unit の範囲の外なので、result.json の
+  `yield.plan_issue` で計画の問題を申告した。
 
-## 原因
-試行の DB を試験の後始末の前に写して（`sqlite3` の backup）読んだ（Run b2）。
-1. 23:52:46.101Z に判断 `pc/checkpoint/evaluate`（効果 `applied`）。消費した wake は `human_changed` 2 件・`decision_answered` 2 件・`children_settled` 1 件。
-2. 途中評価の reviewer run が 2 回走った（23:52:46.149Z と .311Z、どちらも `completed`）。1 回目の記録は不正で、daemon.log に
-   `parent evaluation invalid below the attempt limit; the next tick retries`。2 回目の後に最終の記録
-   `parent-evaluation/<判断の id>.json` の `artifact_produced`（event 188、23:52:46.455Z）が出た。
-3. その後、試行の終わりの driver の wake（`external:pilot-after-end`、23:55:49Z）まで `project_wakes` に行が 1 件も無い。
-   `project_controller_state.next_wake_at` は NULL。controller の tick が来ないので、規則 1d（`pc/checkpoint/act`）も 9b の
-   `pc/review-failed/strategy-next` も判断されない。
-4. 途中評価の最終の記録（`artifact_produced`）は wake を作らない。Rust の E2E `crates/task-dispatch/src/dispatcher/tests/goal_loop_impl_e2e_strategy_pivot.rs` の
-   冒頭の doc にも「評価の記録（`ArtifactProduced` は wake を作らない）の後の判断が起きなかった」とあり、試験は仮想時刻で 6 時間ごとの cron の wake を
-   待って先へ進む。試行の daemon には案件の cron の job が無い（`project_wake.rs` の `ProjectWakeKind::Cron` は cron の job からだけ入る）。
-- 実 LLM の C11 でも、9b の経路では同じ所で止まり、1 試行の上限 7200 秒まで待つ見込み（未確認。実 LLM は流していない）。
-- driver が途中評価の後に wake を送れば stub の試験は通る見込みだが、原因の owner（途中評価の終わりで controller を起こさない crates）の外の回避策に
-  なるので置いていない（変更の規約 1・9）。
+## 原因（attempt 3）
+試行の DB を試験の後始末の前に写して（`sqlite3` の `.backup`、Run c3）読んだ。
+1. 02:43:38.734Z に判断 `pc/guard/budget`（効果 `open_escalation`、question_key `budget:cos_inputs:2026-12-10`、category `guard_budget`）。その前の判断は
+   `create_root`（試行 2 の root、key `outcome:o1:2`、02:43:36.159Z）。判断は計 6 件で、controller の CoS 入力（`queue_cos_input`）は 2 件
+   （`review_failed`・`checkpoint_pivot`）。
+2. guard の判定 `task_ops::project_budget::exceeded` は `cos_inputs >= max_cos_inputs_per_day || chat_starts >= max_cos_inputs_per_day` で止める。
+   `chat_starts` は案件の thread の chat run の起動数（`SqliteStore::project_chat_starts_between`）で、controller の CoS 入力だけでなく全ての CoS の chat run を数える。
+3. 試行の案件の CoS の chat run は 02:43:38.226Z までに 10 件: 受信箱の一次対応 6、root の完了の要約 2、controller の CoS 入力 2。
+   試行の daemon の config（`driver.py` の `write_config`）は `max_roots_per_day`・`max_usd_per_day` だけを書き、`max_cos_inputs_per_day` は既定の 10。
+4. 10 件目の直後の tick で guard が効き、`pc/reach-record`（代役が `reach_record:` に答える）と `pc/achieved` に届かない。
+- 実 LLM の C11 の 9b の経路でも、CoS の chat run は同じ事象（受信箱の項目・root の完了・CoS 入力）で起きるので、試行 2 の root の後に同じ guard で止まる見込み
+  （未確認。実 LLM は流していない）。その場合も試行 2 の root の grader の判定は raw に残るが、試行は `end=blocked` で終わる。
+- 1 日の上限を上げるのも、guard が数える chat run を変えるのも、実 LLM の試行の予算の安全の設定を変える（path class `budget` か、実 LLM の試行の config）。
+  この unit の objective の範囲の外なので変えていない。driver から controller に wake を送る回避策も置いていない。
 
 ## 証拠（提出時の HEAD で実行。秒は command の壁時計）
 | 条件 | command | 結果 |
 |---|---|---|
-| 0 | `git merge --no-edit celeris-wu/01M985CY47M9DDTT43VJNZPJYG/standin-e2e`、`git merge-base --is-ancestor celeris-wu/01M985CY47M9DDTT43VJNZPJYG/standin-e2e HEAD` | merge commit を作った（衝突なし）、ancestor の検査 exit 0 |
-| 1 | `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <artifacts>/pivot-stub-b1` | **exit 1**、377 秒（build を含む）。`trial C11 new s1 end=wall_limit phase=active roots=failed wall=306 goal_grader=-`、launcher の FAIL は「trials were cut by the wall limit」 |
-| 1 | 同上（Run b2、`<artifacts>/pivot-stub-b2`、試行の DB を写しながら） | **exit 1**、310 秒。同じ end。rules `['pc/outcome-open', 'pc/review-failed/strategy-replan', 'pc/checkpoint/evaluate']`、`pc/review-failed/strategy-next` は無い |
-| 1 | 同上（2 回目の run、Run c1、`<artifacts>/pivot-stub-c1`。記録だけを変えた commit の後の HEAD） | **exit 1**、309 秒。同じ end（`wall=306`）・同じ rules。op `stub_cos_v2` 86.9 秒、`strategy_v2` 87.9 秒（approve、`raise-write-size` → `defer-dir-fsync`）、`end` 300.8 秒 |
-| 2 | 同上の HEAD で `test-strategy-root-stub.sh <artifacts>/root-stub-c`・`test-real-llm-entry.sh`・`test_driver_standin.py` | exit 0（51 秒、`end=achieved`・o1 reached）、exit 0（317 秒、`test-real-llm-entry: OK`）、exit 0（3 秒、16 件 OK） |
-| 2 | `bash scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh <artifacts>/root-stub-b` | exit 0、51 秒。`end=achieved`、rules `['pc/outcome-open', 'pc/reach-record', 'pc/resume/question', 'pc/achieved']`、o1 reached |
-| 2 | `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh` | exit 0、318 秒。最後の行 `test-real-llm-entry: OK` |
-| 2 | `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py` | exit 0、3 秒（16 件 OK） |
+| 0 | `git merge --no-edit celeris-wu/01M985CY47M9DDTT43VJNZPJYG/standin-e2e-b`、`git merge-base --is-ancestor celeris-wu/01M985CY47M9DDTT43VJNZPJYG/standin-e2e-b HEAD` | merge commit を作った（衝突なし）、ancestor の検査 exit 0 |
+| 1 | `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <artifacts>/pivot-stub-c1`（stub の直しの前） | **exit 1**、195 秒。`end=blocked phase=blocked roots=failed wall=126`。rules `['pc/outcome-open', 'pc/review-failed/strategy-replan', 'pc/checkpoint/evaluate', 'pc/checkpoint/act']` |
+| 1 | 同上（stub の直しの後、`<artifacts>/pivot-stub-c2`） | **exit 1**、134 秒。`end=blocked phase=blocked roots=failed,done wall=130 goal_grader=o1:reached`。rules `[…, 'pc/checkpoint/act', 'pc/review-failed/strategy-next', 'pc/guard/budget']`。assert の失敗は `end=blocked`（want achieved）の 1 件だけ |
+| 1 | 同上（`<artifacts>/pivot-stub-c3`、試行の DB を写しながら） | **exit 1**、133 秒。c2 と同じ end・rules。試行 2 の root は 119.5 秒に現れた（`strategy_v2` の 88.9 秒の後） |
+| 2 | `bash scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh <artifacts>/root-stub-c` | exit 0、51 秒。`end=achieved`、rules `['pc/outcome-open', 'pc/reach-record', 'pc/resume/question', 'pc/achieved']`、o1 reached |
+| 2 | `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py` | exit 0、4 秒（16 件 OK） |
+| 2 | `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh` | exit 0、320 秒。最後の行 `test-real-llm-entry: OK` |
 
-試行 1 の root の判定（Run b2）: criterion 0 は `not evaluated: a deterministic check failed`、criterion 1（command check `measure C11 o1 && check C11 o1`）は exit 1。
-facts の invocations の reviewer（at 38・56・82 秒）は `cost_usd` 0.0（attempt 1 では `usage: null`）。
+試行 1 の root の判定（Run c3）: criterion 0 は `not evaluated: a deterministic check failed`、criterion 1（command check `measure C11 o1 && check C11 o1`）は exit 1。
 
-代役の op の行（Run b2 の `pivot-stub-b2/ops/<trial>.json`。`candidates`・`sha256` は省いた）:
-- `{"step": "strategy_v1", "at": 5.0, "setup": true, "harness": "stub", "artifact": "strategy/c11-pilot/v1.json", "selected": ["raise-write-size"], "approval": {"option": "approve", "by": "human:pilot", ...}, ...}`
-- `{"step": "stub_cos_v2", "at": 86.9, "utc": "2026-12-09T23:52:16Z", "root": "01M9EKG3T7R9AY53100P20JD8J", "task": "01M9EKHNWP081NCJDMAD9K1X7J", "artifact": "strategy/c11-pilot/v2.json", "controller_decision": "01M9EKHNQ8ES8QPXW9BF17AEP6"}`
-- `{"step": "strategy_v2", "at": 87.9, "utc": "2026-12-09T23:52:17Z", "decision_id": "01M9EKHP6YGWGX94RG3F94JJVN", "option": "approve", "by": "human:pilot", "selected_from": "raise-write-size", "selected_to": "defer-dir-fsync"}`
-- `{"step": "end", "at": 300.8, "end": "wall_limit", "phase": "active", "secs": 300, "deadline_in": -0.8}`
+代役の op の行（Run c3 の `pivot-stub-c3/strategy-pivot-stub/summary.json`。`candidates`・`sha256`・`approval`・`runs` は省いた）:
+- `{"step": "strategy_v1", "at": 5.0, "setup": true, "harness": "stub", "artifact": "strategy/c11-pilot/v1.json", "selected": ["raise-write-size"], ...}`
+- `{"step": "stub_cos_v2", "at": 87.9, "utc": "2026-12-10T02:43:04Z", "root": "01M9EX8V8KAK2ES87TVHFCQPTX", "task": "01M9EXAEB8RAWW7NEEJNVQAYB2", "artifact": "strategy/c11-pilot/v2.json", "controller_decision": "01M9EXADRXS02F9T7D3F9W34S7"}`
+- `{"step": "strategy_v2", "at": 88.9, "utc": "2026-12-10T02:43:05Z", "decision_id": "01M9EXAEPY7NC0MJ5DVFM9QHVQ", "option": "approve", "by": "human:pilot", "selected_from": "raise-write-size", "selected_to": "defer-dir-fsync"}`
+- `{"step": "end", "at": 122.5, "end": "blocked", "phase": "blocked"}`
 - `strategy_v2_unanswered`・`no_progress_answer`・`no_progress_unanswered`: 0 行（規則 1b の `pc/no-progress` は出ていない）
-- `standin`: `{"counted_in_human_interventions": false, "answered": 1, "unanswered": 0, "answered_utc": ["2026-12-09T23:52:17Z"]}`
+- `standin`: `{"counted_in_human_interventions": false, "answered": 1, "unanswered": 0, "answered_utc": ["2026-12-10T02:43:05Z"]}`
 
-Run b1 も同じ op の並び（`stub_cos_v2` 86.9 秒、`strategy_v2` 87.9 秒、`end` 300.8 秒）。
+Run c2 も同じ op の並び（`stub_cos_v2` 87.9 秒、`strategy_v2` 88.9 秒、`end` 122.5 秒）。Run c1 は `stub_cos_v2` 86.9 秒、`strategy_v2` 87.9 秒、`end` 118.5 秒。
 
-repo の検査（test-affected・clippy・fmt・progress-index）の結果は報告の本文に書く。
+repo の検査（提出時の HEAD で実行）: `cargo fmt --all -- --check` exit 0、`bash scripts/dev/test-affected.sh` exit 0（229 秒、repo-health verdict=pass）、
+`cargo clippy --workspace -- -D warnings` exit 0。
 
-## 作ったもの（attempt 1、commit 済み。attempt 2 で取り込んだ）
-- `scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh`（新）: launcher を `LONG_HORIZON_PILOT_STUB_PIVOT=1` で流し、raw の
-  `ops/<trial>.json` で rules（strategy-replan・strategy-next があり retry が無い）、試行 1 の root の不合格、op `stub_cos_v2`・`strategy_v2`
-  （approve、試行 2 の root の起票より前）、`pc/no-progress` があれば `no_progress_answer`、end=achieved・o1 reached を assert する。exit 0/1/2。
-- `scripts/dev/long-horizon-pilot-llm.sh`: `LONG_HORIZON_PILOT_STUB_PIVOT=1`（stub だけ）→ driver の `--stub-pivot`。
-- `scripts/dev/long-horizon-pilot/driver.py`: `--stub-pivot`（`--harness stub` だけ）と台本の CoS `stub_cos_next_version`。開始時の戦略 v1 を置く
-  試行（C11）では試行の daemon も `[execution.tree] enabled` にした。
-- `scripts/dev/long-horizon-pilot/stub_harness.py`: `--pivot`（戦略 v1 を参照する root は計測の出力だけを commit し、次の版の文書 task の run は v<n> を書く）。
-- runbook の確認 1 の『**人手の介入（unit standin で決まった）。**』と『流した後に見るもの』の数え方。ADR の付記 2026-12-09（unit standin-e2e）。
+## この unit で変えたもの（attempt 3）
+- `scripts/dev/long-horizon-pilot/stub_harness.py`: Review の分岐に `parent_evaluation_output` を足した。途中評価の run（request の
+  `context.review.parent_checkpoint`）で trigger に反証（`refute:…`）があれば、`review.json` の `parent_evaluation` に `off_track`・`pivot`・root の候補の反証
+  （参照は root の task）を書く。axes は request の事実から決める。Rust の E2E `goal_loop_impl_e2e_strategy_pivot.rs` の stub reviewer と同じ判断。
+  - 守る不変条件: stub の C11 の 9b の経路で、途中評価の最終の記録が `checked` になり、規則 1d が replan（`checkpoint_pivot`）を選んで試行 2 の root に進む。
+  - 既存の試験で検出できなかった理由: Rust の E2E は Rust の `StubReviewer` で `parent_evaluation` を書き、Python の stub を通らない。
+    `test-strategy-root-stub.sh` と `test-real-llm-entry.sh` は途中評価を起こさない。`test-strategy-pivot-stub.sh` は c1 でこの欠けを `end=blocked` として検出した。
+- ADR の付記 2026-12-10（unit standin-e2e-c）、この記録、runbook の節『pivot の再試行』の確認 1 の最後の項。
+- 上限と費用の累計の数値（13.4151262 USD・46.5848738 USD・12 USD）は変えていない。
 
-attempt 2 で変えたのは、この記録と runbook の節『pivot の再試行』の確認 1 の最後の項（reviewer-zero-usage が直したことの 1 行と、今の exit 1 の理由）
-だけ。上限と費用の累計の数値（13.4151262 USD・46.5848738 USD・12 USD）は変えていない。
+## これまでの attempt
+- attempt 1（unit standin-e2e）: 試験・knob・台本の CoS を作った。試行 1 の後に `pc/guard/budget`（`budget:usd_unknown`）で止まった（起動しなかった reviewer の run を
+  費用不明に数えた）。unit reviewer-zero-usage が直した。
+- attempt 2（unit standin-e2e-b）: `pc/checkpoint/evaluate` の後に controller の tick が来ず `end=wall_limit`（300 秒）。unit eval-wake が直した。
 
 ## 未解決
-1. 途中評価（`pc/checkpoint/evaluate`）の最終の記録の後に controller の wake が無い（crates）。直るまで `test-strategy-pivot-stub.sh` は exit 1 で、
-   operator が C11 の new の 2 試行を流しても試行 2 の root に届かない見込み（未確認）。
+1. 予算の guard が試行の中の CoS の chat run 10 件で `budget:cos_inputs` を出し、試行 2 の root の到達の後に `pc/reach-record` へ進まない（上の『原因（attempt 3）』）。
+   直るまで `test-strategy-pivot-stub.sh` は exit 1。
 2. 木の有効化（ADR の付記 2026-12-09（unit standin-e2e）の (1)）が実 LLM の C11 の root の run の振る舞いを変えるかは未確認（attempt 1 から変わらず）。
+3. stub の reviewer は反証の trigger の無い途中評価には `parent_evaluation` を書かない（今までどおり `invalid` → escalate）。stub の他の経路で途中評価が要るかは未確認。
 
 ## 提案
-- 計画に crates の修復の unit を置き、その後に standin-e2e-b と同じ check を流し直す。修復の案: 途中評価の最終の記録を書く所
-  （`crates/task-dispatch/src/review/parent_evaluation.rs` の終わりの処理）で、案件の controller の wake（例: kind `children_settled` と同じ扱いの
-  評価の終わりの wake）を同じ transaction で入れる。試験には「`pc/checkpoint/evaluate` の評価が記録を書いた後、cron の wake なしで次の tick が
-  規則 1d と strategy-next に進む」を足す（既存の `goal_loop_impl_e2e_strategy_pivot.rs` は 6 時間ごとの cron の wake で進むので、この不具合を検出しない）。
-- 1 回目の途中評価の記録が不正（`invalid below the attempt limit`）になる理由は、stub の reviewer の書く形によるものか未確認。直す unit で合わせて見る。
+計画の問題として申告した（result.json の `yield.plan_issue`）。選択肢:
+- 案 A（推奨）: `driver.py` の `write_config` が試行の daemon（一時 DB）の `[project_controller.budget]` に `max_cos_inputs_per_day` を書く（例: 30）。
+  実 LLM の試行の USD の上限（1 試行 6.0 USD）と壁時計の上限（7200 秒）は変わらない。実 LLM の試行の設定を変えるので、ADR の付記と runbook に書き、
+  計画（planner）か人の決定を通す。その後に `test-strategy-pivot-stub.sh` を流し直す。
+- 案 B: guard の `chat_starts` の数え方（受信箱の一次対応・root の完了の要約を CoS 入力の上限に数えるか）を crates で見直す。本番の controller の判断も変わる
+  （path class `budget`）ので、ADR と人の決定が要る。

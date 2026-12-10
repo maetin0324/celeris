@@ -46,6 +46,10 @@
   起票する）: public の initial_strategy の本体から版 v<n> を作り、objective の supersedes の版で selected だった候補を
   `rejected`・`rejected_by`（不成功の root を引く refute の証拠）にし、別の最初の open の候補を selected にして、決定
   `strategy-approve-v<n>` を出す。継続の run は版を書き換えない。
+- 親の途中評価の run（request の `context.review.parent_checkpoint`。controller の `pc/checkpoint/evaluate`）: trigger に
+  反証（`refute:…`）があれば review.json の `parent_evaluation` に `off_track`・`pivot` と root の候補の反証（参照は root の
+  task）を書く（parent_evaluation_output。Rust の E2E `goal_loop_impl_e2e_strategy_pivot.rs` の stub reviewer と同じ判断）。
+  反証の trigger の無い評価には書かない。
 - CoS の chat run と planner はそのまま done を返す。起動ごとに 1 行を artifacts/stub-run.jsonl に書く。
 - 終わりの行（done・question）には固定の usage（STUB_USAGE。token・cache 欄・cost_usd）を付ける。daemon の USD 予算は
   費用の分からない run があると止まる（fail closed）ので、driver は model-1 の `[budget_rates]` を config に書く
@@ -283,6 +287,56 @@ def critic_output(req):
     return {"subjects": subjects}
 
 
+EVALUATION_SCHEMA = "celeris.parent-evaluation/1"
+
+
+def parent_evaluation_output(req):
+    """親の途中評価の run（request の `context.review.parent_checkpoint`。ADR 2026-11-22-parent-checkpoint-evaluator D3）の
+    `parent_evaluation`。stub が書くのは反証の trigger（`refute:<strategy_id>:v<n>:<証拠>`。戦略の次の版が root の候補を
+    rejected にした）を持つ評価だけで、`off_track`・`pivot` と、root が実行した候補の反証（参照は root の task）を書く。
+    axes は request の事実から決める: execution は root の直下の子の終端の状態（dispatcher の D4 R5 と同じ数え方）、goal は
+    goal.outcomes が全部 reached なら met、それ以外は not_met、epistemic は反証が 1 件あるので advanced。反証の trigger の
+    無い評価には書かない（節が無いので dispatcher は invalid の記録を書き、controller は人に聞く）。時刻を書かない。"""
+    pc = ((req.get("context") or {}).get("review") or {}).get("parent_checkpoint")
+    if not pc:
+        return None
+    refutes = [t for t in pc.get("triggers") or [] if str(t).startswith("refute:")]
+    if not refutes:
+        return None
+    children = pc.get("children") or []
+    terminal = [c for c in children if c.get("status") in ("done", "failed", "cancelled")]
+    if not terminal:
+        execution = "unknown"
+    elif any(c.get("status") == "failed" for c in terminal):
+        execution = "failed"
+    elif all(c.get("status") == "done" and c.get("reviewer_passed") for c in terminal):
+        execution = "succeeded"
+    else:
+        execution = "partial"
+    outcomes = (pc.get("goal") or {}).get("outcomes") or []
+    goal = "met" if outcomes and all(o.get("reached") for o in outcomes) else "not_met"
+    strategy = pc.get("strategy") or {}
+    candidate = strategy.get("candidate") or f"{strategy.get('name')} の selected の候補"
+    root = pc["root_id"]
+    return {
+        "schema": EVALUATION_SCHEMA,
+        "verdict": "off_track",
+        "next": "pivot",
+        "axes": {"execution": execution, "epistemic": "advanced", "goal": goal},
+        "measured": [],
+        "learned": [],
+        "refuted": [{
+            "hypothesis": candidate,
+            "statement": f"root {root} が実行した候補 {candidate}（{strategy.get('name')}）は、戦略の次の版の反証 "
+                         f"{refutes[0]} で rejected になった（stub の評価。LLM 0）",
+            "references": [{"kind": "task", "task_id": root}],
+        }],
+        "uncertainty": [],
+        "reason": f"stub の評価（LLM 0）: 反証の trigger {refutes[0]} がある。root {root} の候補は反証されたので、"
+                  "承認済みの次の版の候補へ pivot する",
+    }
+
+
 BUNDLE_SCHEMA = "celeris.goal-loop-grader-input/1"
 VERDICT_SCHEMA = "celeris.goal-loop-grader-verdict/1"
 GOAL_GRADER_DIR = "goal-grader"
@@ -505,6 +559,9 @@ def review_output(req, cwd):
     critic = critic_output(req)
     if critic is not None:
         out["critic"] = critic
+    evaluation = parent_evaluation_output(req)
+    if evaluation is not None:
+        out["parent_evaluation"] = evaluation
     health = health_verdict(review)
     if health is not None:
         out["health"] = health

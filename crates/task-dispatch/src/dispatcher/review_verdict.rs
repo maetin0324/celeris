@@ -34,6 +34,7 @@ impl Dispatcher {
         // 終端になるまで `running` のまま残る（Reviewer run は lease を持たない）。判定の扱いは変えない。
         // adapter を呼ぶのは `run_reviewer` だけで、呼べば `outcome.reviewer_run` がこの run を指す。LLM を呼んでいない
         // ので費用 0 の既知の usage で閉じる（予算が費用不明に数えない。ADR 2026-12-09-unlaunched-reviewer-run-usage D1）。
+        // cache の 2 欄も 0 が事実なので入れる（欠けると pilot の script が cache 欠測に数える。同 ADR 付記 2026-12-10）。
         if let Some(e) = entry.as_ref()
             && let Some(provisioned) = e.review_run_id.as_deref()
             && outcome.reviewer_run.as_ref().map(|r| r.run_id.as_str()) != Some(provisioned)
@@ -41,6 +42,8 @@ impl Dispatcher {
             let zero = task_core::Usage {
                 input_tokens: Some(0),
                 output_tokens: Some(0),
+                cache_read_tokens: Some(0),
+                cache_creation_tokens: Some(0),
                 cost_usd: Some(0.0),
                 ..Default::default()
             };

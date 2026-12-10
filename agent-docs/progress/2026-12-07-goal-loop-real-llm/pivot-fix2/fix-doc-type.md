@@ -1,7 +1,7 @@
 ---
 title: fix-doc-type — 型に合わない戦略の文書では承認の決定を作らず、違反を書いた側に返す
 tasks: [01M9FNCG7NAJV1PSEMR3D7GC60]
-status: running
+status: done
 updated: 2026-12-10
 ---
 # fix-doc-type（WU）
@@ -71,20 +71,15 @@ updated: 2026-12-10
 `size.responsibility-growth`（dispatcher の module 32121 → 32382、worsened）で exit 1。stub を直す前の stub の E2E は 1 回目 exit 1（v1 の setup task が
 ready のまま。`research_question.references` が空）、2 回目 exit 1（v2 の承認の要求が決定にならず wall_limit。反証の証拠に `source` が無い）。
 
-## 範囲の外の path（replan の申告）
-照合の読み手の置き場所の候補と、範囲 check との関係:
-- dispatcher の `tree_units/`（範囲の中）: dispatcher の module の本体の行が増え、repo health の `size.responsibility-growth` が fail（1 回目の run）。
-- `crates/task-core/src/strategy/`（範囲の中）: この module は「store を読まない」純関数の module（ADR 2026-11-21-strategy-evidence-contract、
-  `strategy/mod.rs` の冒頭）で、照合の読み手（events・決定・案件・参照を store で引く）を置くとその設計を崩す。範囲の外の回避策に当たるので選ばない。
-- `crates/task-ops/src/project_snapshot/`（範囲の中、採用）: 文脈の導き方の `strategy_series` と成果物の読み `artifact_bytes` と同じ module。
-  ただし module の宣言と crate の外への公開の 2 行は `crates/task-ops/src/project_snapshot.rs` に要り、範囲 check の正規表現
-  `crates/task-ops/src/project_snapshot/` はこの file を含まない。
-申告: 範囲 check の許す path に `crates/task-ops/src/project_snapshot\.rs$` を足す replan。この branch の成果は足した範囲 check で exit 0 になる
-（範囲の外の path はこの 1 file だけ）。
+## 範囲 check（3 回目の run）
+2 回目の run で、範囲の外は `crates/task-ops/src/project_snapshot.rs`（`mod strategy_approval;` と `pub use` の 2 行）だけだった。replan で範囲 check に
+`crates/task-ops/src/project_snapshot\.rs$` が入った。3 回目の run（run 01M9G0CG2Y3QX0WJ17KPB7PEX3）で提出時の HEAD の範囲 check は exit 0（範囲の外の path 0）。
+照合の読み手を task-core の `strategy/` に置かなかった理由: その module は store を読まない純関数の module（ADR 2026-11-21-strategy-evidence-contract）。
+dispatcher の `tree_units/` に置かなかった理由: repo health の `size.responsibility-growth` が悪化する。
 
-## 次の run でやること
-- replan で範囲 check に `crates/task-ops/src/project_snapshot\.rs$` が入ったら、範囲 check を流し直し、提出時の HEAD で check（`strategy_doc_type_`・
-  test-affected・fmt・clippy・ADR の grep・stub の E2E）を確かめ、この記録の front matter を `status: done` にする。
+## 本番への移行
+無し。この unit は dispatcher の判定の変更だけで、config の欄・DB・本番の操作を変えない。本番に反映されるのは release の昇格（人が GUI の「リリース」画面で行う）のときで、
+そのときに承認の要求 `strategy-approve-v<n>` の文書が型に合わなければ決定にならず、書いた run の進行の event と受け付けなかった要求のまとめの決定に理由が出る。
 
 ## 未解決事項（後の unit への申し送り）
 - fix-driver: 受け付けなかった要求のまとめの決定（key `rejected`）に代役の driver が答えないと、実 LLM の試行は文書の task で止まり壁時計で終わる。

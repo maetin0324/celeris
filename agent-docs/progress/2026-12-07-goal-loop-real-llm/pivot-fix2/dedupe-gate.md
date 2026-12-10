@@ -72,7 +72,10 @@ chat の発言の照会の誤りは、以前の gate と承認の照合と同じ
   `crates/task-ops/src/project_snapshot.rs`・`crates/task-ops/src/project_snapshot/{strategy_approval,strategy_refs}.rs`・`docs/architecture-map.md`・この記録。
 
 ### 最終の検査
-（下に追記）
+- `bash scripts/dev/test-affected.sh`（記録を足した commit の HEAD）: exit 0。repo health は verdict=pass（fail_grade=0・new=0。`deps.cycle` pass
+  findings=17、`doc.links` pass）。worsened=1 は optional の `dup.contract`（python の `UsageError` が `scripts/dev/long-horizon-pilot/pilot_budget.py` など
+  3 file。この leaf の変更ではなく task の branch の先行の commit 由来）。Rust は nextest 7290 passed・34 skipped、web は型検査と unit 108 file・777 passed。
+- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
 
 ## 未解決・提案
 - gate の `bare`・publish の `bare`・`strategy_refs::bare` は同じ 1 行の helper が 3 つある。task-core の `strategy` に置けば 1 つになるが、この leaf の範囲

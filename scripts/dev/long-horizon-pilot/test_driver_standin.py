@@ -135,7 +135,7 @@ class Standin(unittest.TestCase):
         return [o for o in self.t.ops if o["step"] == name]
 
     # ---- (1) strategy-approve-v2 ----
-    def test_approves_v2_that_moves_selected_away_from_the_refuted_v1_candidate(self):
+    def test_strategy_v2_approved_when_selected_moves_away_from_the_refuted_v1_candidate(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
         self.v2_question("D2", sha)
         self.assertEqual(self.t.serve_strategy_v2(), 1)
@@ -157,35 +157,35 @@ class Standin(unittest.TestCase):
                          [("D2", reason)])  # 理由の op は 1 回だけ
         self.assertEqual(self.steps("strategy_v2"), [])
 
-    def test_does_not_answer_when_v2_keeps_the_v1_selected(self):
+    def test_strategy_v2_not_answered_when_it_keeps_the_v1_selected(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-a", rejected="cand-b"))
         self.v2_question("D2", sha)
         self.assert_unanswered("same_selected")
 
-    def test_does_not_answer_without_refuting_evidence_for_the_v1_candidate(self):
+    def test_strategy_v2_not_answered_without_refuting_evidence_for_the_v1_candidate(self):
         # rejected_by はあるが、その id の evidence に stance refute が無い。
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a", refute=False))
         self.v2_question("D2", sha)
         self.assert_unanswered("no_refute_evidence")
 
-    def test_does_not_answer_when_rejected_by_is_empty(self):
+    def test_strategy_v2_not_answered_when_rejected_by_is_empty(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected=None))
         self.v2_question("D2", sha)
         self.assert_unanswered("no_refute_evidence")
 
-    def test_does_not_answer_when_the_question_sha256_differs_from_the_document(self):
+    def test_strategy_v2_not_answered_when_the_question_sha256_differs_from_the_document(self):
         self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
         self.v2_question("D2", OTHER_SHA)
         self.assert_unanswered("v2_sha256_not_found")
 
-    def test_reads_only_open_v2_decisions_of_this_project(self):
+    def test_strategy_v2_reads_only_open_decisions_of_this_project(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
         self.v2_question("D-other", sha, task="T-x")
         self.v2_question("D-done", sha, status="answered", answer={"option": "approve", "by": "human:x"})
         self.assertEqual(self.t.serve_strategy_v2(), 0)
         self.assertEqual(self.t.calls, [])
 
-    def test_refusal_rules_need_version_2_and_one_selected(self):
+    def test_strategy_v2_refusal_needs_version_2_and_one_selected(self):
         v1 = strategy_doc(1, "cand-a")
         self.assertEqual(driver.strategy_v2_refusal(v1, strategy_doc(3, "cand-b", rejected="cand-a"))[0], "not_strategy_v2")
         two = strategy_doc(2, "cand-b", rejected="cand-a")
@@ -193,6 +193,25 @@ class Standin(unittest.TestCase):
         self.assertEqual(driver.strategy_v2_refusal(v1, two)[0], "v2_selected_not_one")
         self.assertEqual(driver.strategy_v2_refusal(v1, strategy_doc(2, "cand-b", rejected="cand-a")),
                          (None, ("cand-a", "cand-b")))
+
+    def test_rejected_by_not_list_string_v2(self):
+        """v1 の selected の候補の rejected_by が並びでない v2 には、no_refute_evidence と別の理由 rejected_by_not_list で答えない。
+
+        守る不変条件: 代役は celeris.strategy/1 の型（Candidate.rejected_by は文字列の並び）に合わない v2 を、文字列を 1 文字ずつ
+        evidence の id として読んで「反証の証拠が無い」と判定しない。型の違反は rejected_by_not_list として返し、反証の証拠の有無の
+        判定（no_refute_evidence）と分ける。
+        既存の試験で検出できなかった理由: これまでの試験の v2 は strategy_doc が作る並びの rejected_by（[] か ["e-refute"]）だけで、
+        実 LLM の C11 の pivot の再試行（2026-12-10 05:57Z）の CoS の v2 のように rejected_by を文字列で書いた形を作っていなかった。
+        その試行の ops の strategy_v2_unanswered は reason no_refute_evidence だった。
+        形は試行の DB の実データに合わせる: selected が別の候補、前の selected の候補の rejected_by が文字列 "ev-root-write-size"、
+        evidence に id ev-root-write-size・stance refute の行がある。
+        """
+        v1 = strategy_doc(1, "cand-a")
+        v2 = strategy_doc(2, "cand-b", rejected=None, refute=False)
+        old = next(c for c in v2["candidates"] if c["id"] == "cand-a")
+        old["state"], old["rejected_by"] = "rejected", "ev-root-write-size"
+        v2["evidence"].append({"id": "ev-root-write-size", "stance": "refute", "hypothesis": "h1"})
+        self.assertEqual(driver.strategy_v2_refusal(v1, v2), ("rejected_by_not_list", None))
 
     # ---- (2) no_progress: ----
     def approved_v2(self):

@@ -289,9 +289,102 @@ replan の前の run・行を書く前に落ちた run・同じ `started_at` を
   「『常に `None`』で妥協している」（1421 行）の `last_checkpoint_run_id` の部分が、migration 0128 と `runs.checkpoint_json` からの導出
   で置き換わったことを書いた。既存の 1695 行は変えていない（足す前の file と先頭 1695 行の `diff` が差分 0）。
 
+### dispatch
+
+unit dispatch（task-dispatch）。前置きを store の導出値から組み、repro の試験の固定を導出値の確かめに替え、D17 の試験を
+足した。credential・lease の class の file と `task_ops::decision` は変えていない。
+
+直した箇所:
+
+- `crates/task-dispatch/src/dispatcher/work_units.rs` の `Dispatcher::work_unit_continuation_context`:
+  - 最後の run だけを読む `last.checkpoint.clone()?` を消し、`wu.last_checkpoint_run_id`（store の `select_work_units` が
+    `runs` から導いた、現在の窓の checkpoint を持つ最後の run）の run の checkpoint を読む。導出値が無ければ前置きを作らない。
+  - 窓の行は `task_core::execution_plan::checkpoint_window(wu, runs_for_work_unit(..))`（store と同じ `checkpoint_window_start`）
+    で得る。`previous_end`・`cluster_jobs`（`waiting` の判定）は窓の最も新しい行、`prior_runs` は窓の行だけから作る
+    （replan の前の行は出さない）。`run_seq` は今と同じ `wu.runs + 1`。導出値の run が窓に無ければ（SELECT と窓の読み取りの
+    間に行が変わった）前置きを作らない。
+  - 関数の中の `if wu.continuations == 0 && !after_wait { return None; }` を消した。唯一の呼び出し元 `start_work_unit_run` は
+    `wu.status == NeedsContinuation`、または auto-leaf で `continuations > 0` のときだけ呼ぶ（この条件は変えていない）。
+    ADR D4 の条件（導出値があり、`continuations > 0`・窓の最も新しい行が `waiting`・`needs_continuation` のどれか）の後半は
+    呼び出し元の条件でいつも満たされるので、関数の中に同じ条件を 2 度書かない。`needs_continuation` の unit には
+    `continuations = 0` でも前置きが渡る（回収・credential の再開）。wait の後と auto-leaf の扱いは今と同じ。
+  - `start_work_unit_run` が呼ぶ時点の `wu` の status を確かめた: `wu` は `wu_dispatch_gate`（v2 は `wu_dispatch_gate_v2`）が
+    `work_units_for` で読んだ行で、`dispatch_run.rs` の `acquire_work_unit_lease`（v2 は unit を `running` にし `runs` を足す）
+    より前の値を持つ。status は `needs_continuation`（または `ready`）、`runs`・`last_run_id` は前の試行のまま、
+    `last_checkpoint_run_id` は同じ読み取りの導出値。`work_unit_continuation_context` は次の run の `run_index_start` より前に
+    呼ばれるので、窓は前の試行までの行で決まる。
+- `crates/task-dispatch/src/dispatcher/tests/wu_continuation_checkpoint.rs`:
+  - (a) `wu_cp_repro_credential_resume_keeps_the_continuation_checkpoint` の `last_checkpoint_run_id == None` の assert を
+    `Some(run1)` に替えた。理由: 直す前のこの assert は、列 `work_units.last_checkpoint_run_id` に writer が無いという不具合
+    （credential の再開が `ready` を選ぶ原因）を固定していた。列を消して欄を `runs` からの導出値にしたので、同じ場所で
+    「止めた時点の導出値が run 1 を指す」ことを確かめる。試験の最後の assert（再開で `needs_continuation` に戻り、前置きに
+    run 1 の checkpoint）は、`requeue_work_unit` がこの値の `is_some()` で選ぶので、この値に依る。弱めたのではなく、
+    不具合の固定を直した後の値の確かめに替えた。ほかの assert は変えていない。試験の doc もそれに合わせた。
+  - (b) `wu_cp_keep_replan_reclaim_ignores_the_checkpoint_before_the_replan` と
+    `wu_cp_keep_replan_credential_resume_ignores_the_checkpoint_before_the_replan` を足した（ADR-0072 D17）。replan は
+    task_ops の本物の経路 `task_ops::execution::replan`（`PlanOrigin::Fixture`、unit `a` の objective を変えた版）を使い、
+    store での再現は使っていない。replan の前の run（`started_at` を replan の後の run より前にした）が checkpoint を残して
+    yield した `needs_continuation` の unit を持ち越すと、replan の後は `ready`・`runs = 0`・`continuations = 0`・
+    `last_run_id = None`・導出値 `None` になる（道具 `Fixture::replan` が assert する）。回収の試験は replan の後の run
+    （checkpoint 無し）を割り込みで止めて `restart_reconcile` で回収し、`(Ready, runs 1, continuations 0, 導出値 None)`、次の run
+    に前置き無し。credential の試験は gate で止めて再開し、導出値 `None`・`(Ready, blocked_reason None)`、次の run に前置き無し。
+    守る不変条件: replan の前の run の checkpoint は新しい版の unit の回収・credential の再開・前置きに渡らない。既存の試験は
+    replan をまたぐ unit を回収・再開しないので検出できない。
+  - 道具: `add_run_at`（`started_at` を指定する `add_run`。`add_run` はこれを固定の時刻で呼ぶ）と `Fixture::replan`。
+    module の doc の不変条件と「検出できない理由」を D17 の窓と直した後の注記に合わせた。
+- `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold.rs` の `needed_before_hold_reclaimed_run`: 注記
+  「前置きは空（既存の `work_unit_continuation_context` の挙動で、この試験の範囲外）」を、前置きは窓の中で checkpoint を持つ
+  最後の run（y の最初の run）から組む、に直し、`runs[1].continuation` の checkpoint の `completed` が `["step 0"]` である
+  assert を足した。足した理由: この試験の回収は `abort_stale_runs` → `close_aborted_run` → `recover_work_unit`（遷移の reason
+  `aborted`）で、`wu_cp_repro_` の回収（`restart_reconcile`）とは別の経路である。注記だけ直すと、この経路で前置きが入ることを
+  確かめる試験が無い。ほかの assert は変えていない。
+- 行数: 1 回目の形（関数の中の判定を `needs_continuation` を足した 6 行の `if` で残し、doc を 5 行足した）は
+  `bash scripts/dev/test-affected.sh` の repo health で落ちた（`source-size`: `work_units.rs` の production_size 2064 が
+  比較の版 a2264e8a0704 の 2048 を超えた。`size.responsibility-growth` も同じ file）。上の判定の削除と doc を 3 行に収めて
+  2047 行（`scripts/dev/source-size-report.py` の `analyze_rust_file`）にし、2 回目は health が pass した。
+
+通過の出力（提出時の HEAD で実行）:
+
+- `cargo nextest run -p task-dispatch --lib --status-level pass -E 'test(wu_cp_) | test(needed_before_hold_reclaimed_run)'`
+  → exit 0。9 tests run: 9 passed。直す前に落ちた `wu_cp_repro_reclaimed_continuation_gets_the_earlier_checkpoint`・
+  `wu_cp_repro_reclaimed_with_zero_continuations_gets_the_checkpoint`・`wu_cp_repro_credential_resume_keeps_the_continuation_checkpoint`
+  の 3 件、`wu_cp_keep_` の既存 3 件、`wu_cp_keep_replan_` の 2 件、`needed_before_hold_reclaimed_run` が通った。
+  （直す前の 3 件の失敗は「## unit repro」の「直す前の失敗の出力」。unit store の後、この unit の前は回収の 2 件が同じ
+  前置きの assert で落ちていた〈「### store」の 2 回目の run の出力〉。）
+- task の受け入れ条件 2 の command:
+  `cargo nextest run -p task-core -p task-ops -p task-dispatch --no-tests=fail -E 'test(wu_cp_keep_replan_)'` → exit 0
+  （2 tests run: 2 passed）。
+  `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(wu_cp_) | test(needed_before_hold_) | test(orphan_work_units::) | test(credential_e2e::) | test(credential_resume::) | test(cluster_job_wait::) | test(continuation_cap::) | test(session_resume::) | test(replay)'`
+  → exit 0（139 tests run: 139 passed）。
+
+検査（提出時の HEAD で実行）:
+
+- `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
+- `bash scripts/dev/test-affected.sh`（WU の基点 `$CELERIS_WU_BASE` から。対象 crate: celeris・celeris-campaign・celerisctl・
+  llm-proxy・task-dispatch）→ exit 100。repo health は verdict=pass（new 0・worsened 0）。4125 tests run: 4124 passed、
+  1 failed、11 skipped。落ちたのは `celeris-campaign::dagbench_process recovery_notice_continuation_celeris_after_wait` で、
+  360 秒の後に「stage `control_2_run_to_completion` stalled (child did not exit; insurance 240s)」（子 process が保険の時間内に
+  終わらない）。全体の実行の最後で soak の試験と並んで走り、load average は 15〜18 だった。単独では
+  `cargo nextest run -p celeris-campaign --test dagbench_process -E 'test(recovery_notice_continuation_celeris_after_wait)'`
+  → exit 0（6.8 秒）を 2 回、同じ binary の全件 `cargo nextest run -p celeris-campaign --test dagbench_process` → exit 0
+  （15 tests run: 15 passed、34.6 秒）。負荷の下でだけ止まる flake と判断した（未修正。closeout の統合後の HEAD で
+  もう一度流す）。
+- task の受け入れ条件 6 の command（credential・lease の class と `task_ops::decision` の差分、`credential_wait_tests.rs` の版の
+  固定 1 行の例外）→ exit 0（差分の一覧も、版の固定以外の行も空。`credential_wait_tests.rs` の差分は
+  `assert_eq!(crate::SCHEMA_VERSION, 127);` → `128` の 1 行だけ）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → この unit の code の変更 path は `crates/task-dispatch/src/dispatcher/work_units.rs`・
+  `tests/wu_continuation_checkpoint.rs`・`tests/tree_decisions/needed_before_hold.rs` の 3 つ（と、この進捗 file）。
+
+commit:
+
+- `dispatcher: continuation の前置きを導出した checkpoint の run から組み、repro の assert を導出値の確かめに替え D17 の試験を足す`
+- `progress: unit dispatch の直した箇所・None → Some(run1) の理由・通過の出力・検査`
+
 ## 未解決
 
 - `planner_budget::review_fail_replan_planner_gets_the_planner_budget` が全体の実行で落ちることがある（この task の範囲外）。
+- `celeris-campaign::dagbench_process recovery_notice_continuation_celeris_after_wait` が全体の実行の負荷の下で
+  子 process の保険（240 秒）を超えて落ちた（unit dispatch の test-affected。単独と同じ binary の全件では通る。この task の範囲外）。
 - （解決済み、2026-12-10）unit store: 列を消す migration の版 128 と、credential の class の試験 `credential_wait_tests.rs` の版 127 の
   固定の衝突。人の決定 cred-pin a でこの 1 行を例外にし、128 に直した（「### store」の「範囲の衝突（解決済み）」）。
 - ADR 2026-12-09-wu-continuation-checkpoint D2 の「残る隙間」: replan の後の最初の試行が run の行を書く前に落ち、その後の

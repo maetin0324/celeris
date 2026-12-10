@@ -12,13 +12,15 @@ attempt 2 は unit standin-e2e-b（計画 v8）。基準は `$CELERIS_WU_BASE`�
 pilot_gate.py・check_outcome.py・評価器の prompt は変えていない。
 
 ## 結論（attempt 2）
-- `test-strategy-pivot-stub.sh` は **exit 1** のまま（2 回とも同じ）。attempt 1 の止まり（試行 1 の後の `pc/guard/budget`・`budget:usd_unknown`）は
+- `test-strategy-pivot-stub.sh` は **exit 1** のまま（この unit の 2 回の run で計 3 回、run の後に celeris が走らせた check も同じ）。attempt 1 の止まり（試行 1 の後の `pc/guard/budget`・`budget:usd_unknown`）は
   unit reviewer-zero-usage の直しで消えた。起動しなかった reviewer の run 3 件は facts の invocations で `cost_usd` 0.0 になり、guard は止めない。
 - 規則 9b の CoS 入力 `pc/review-failed/strategy-replan` → 台本の CoS の op `stub_cos_v2` → 代役の op `strategy_v2`（option `approve`、selected
   `raise-write-size` → `defer-dir-fsync`）までは通る。
 - その後、controller は `pc/checkpoint/evaluate`（失敗した root の途中評価、trigger `refute:c11-pilot:v2:<証拠>`）を出し、それが最後の判断になる。
   試行 2 の root は起票されず、試行は 300 秒の壁時計で `end=wall_limit`（phase `active`）。受け入れ条件 1 は満たせない。
-- 原因（下の『原因』）は crates の側で、この unit の範囲（crates・controller の規則を変えない）の外。result.json で計画の問題（`yield.plan_issue`）を申告した。
+- 原因（下の『原因』）は crates の側で、この unit の範囲（crates・controller の規則を変えない）の外。1 回目の run は done を返し、run の後の check
+  （`test-strategy-pivot-stub.sh` と raw の assert）が同じ `end=wall_limit` で exit 1 になった。2 回目の run（run 01M9ENAPWQ4RDA7W3Y7762A4YQ）は
+  コードで原因を確かめ直し、check を流し直して同じ結果を得たので、done を返さず result.json の `yield.plan_issue` で計画の問題を申告した。
 
 ## 原因
 試行の DB を試験の後始末の前に写して（`sqlite3` の backup）読んだ（Run b2）。
@@ -42,6 +44,8 @@ pilot_gate.py・check_outcome.py・評価器の prompt は変えていない。
 | 0 | `git merge --no-edit celeris-wu/01M985CY47M9DDTT43VJNZPJYG/standin-e2e`、`git merge-base --is-ancestor celeris-wu/01M985CY47M9DDTT43VJNZPJYG/standin-e2e HEAD` | merge commit を作った（衝突なし）、ancestor の検査 exit 0 |
 | 1 | `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <artifacts>/pivot-stub-b1` | **exit 1**、377 秒（build を含む）。`trial C11 new s1 end=wall_limit phase=active roots=failed wall=306 goal_grader=-`、launcher の FAIL は「trials were cut by the wall limit」 |
 | 1 | 同上（Run b2、`<artifacts>/pivot-stub-b2`、試行の DB を写しながら） | **exit 1**、310 秒。同じ end。rules `['pc/outcome-open', 'pc/review-failed/strategy-replan', 'pc/checkpoint/evaluate']`、`pc/review-failed/strategy-next` は無い |
+| 1 | 同上（2 回目の run、Run c1、`<artifacts>/pivot-stub-c1`。記録だけを変えた commit の後の HEAD） | **exit 1**、309 秒。同じ end（`wall=306`）・同じ rules。op `stub_cos_v2` 86.9 秒、`strategy_v2` 87.9 秒（approve、`raise-write-size` → `defer-dir-fsync`）、`end` 300.8 秒 |
+| 2 | 同上の HEAD で `test-strategy-root-stub.sh <artifacts>/root-stub-c`・`test-real-llm-entry.sh`・`test_driver_standin.py` | exit 0（51 秒、`end=achieved`・o1 reached）、exit 0（317 秒、`test-real-llm-entry: OK`）、exit 0（3 秒、16 件 OK） |
 | 2 | `bash scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh <artifacts>/root-stub-b` | exit 0、51 秒。`end=achieved`、rules `['pc/outcome-open', 'pc/reach-record', 'pc/resume/question', 'pc/achieved']`、o1 reached |
 | 2 | `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh` | exit 0、318 秒。最後の行 `test-real-llm-entry: OK` |
 | 2 | `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py` | exit 0、3 秒（16 件 OK） |

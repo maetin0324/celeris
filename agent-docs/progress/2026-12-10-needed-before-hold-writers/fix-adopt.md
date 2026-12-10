@@ -91,6 +91,16 @@ w: x's decision v committed between prepare_adopt's read and its write holds w a
 - 範囲 check（計画の `scope: true` の command）→ exit 0。
 - `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（verdict=pass、new 0・worsened 0。store module の本体の行 16886）。
 
+## 2 回目の run（check 2 の不合格の確認）
+
+- 1 回目の run の後、celeris の check 2（`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`）が
+  `exec failed: io error: No such file or directory (os error 2)` で落ちた。check 0・1・3 は通り、check 2 だけ出力の log が作られて
+  いない。clippy の command は重い検査として host の検査の枠（`task_worker::check_slots`）を取ってから `sh -c` で走るので、
+  失敗は cargo の出力ではなく枠の取得か spawn の段で起きた（cargo は走っていない）。成果の不具合ではない。
+- 同じ cwd で同じ command を `sh -c` で流し直した → exit 0。check 0・1 の試験も流し直した → すべて exit 0
+  （race の 2 件 2 passed、task-ops 673 passed、task-dispatch 170 passed、task-api 80 passed、task-core 21 passed）。
+  成果のコードは 1 回目の run の commit から変えていない。
+
 ## 未解決・引き継ぎ
 
 - `bash scripts/dev/test-affected.sh` は流していない。task-dispatch の `needed_before_hold_race_release_answer`・`_release_withdraw`・

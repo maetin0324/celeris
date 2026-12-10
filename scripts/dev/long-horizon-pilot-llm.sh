@@ -189,6 +189,8 @@ else
     # 陰性の試験用: stub が効果の記録に偽の行を足そうとする（driver は observation_failed で落ちる）。
     [ "${LONG_HORIZON_PILOT_STUB_TAMPER:-}" != 1 ] || set -- "$@" --stub-tamper
     [ "${LONG_HORIZON_PILOT_STUB_NO_OUTPUT:-}" != 1 ] || set -- "$@" --stub-no-output
+    # 試験用（test-strategy-pivot-stub.sh）: 規則 9b の経路（戦略 v1 の root が review 不合格 → 台本の CoS の v2 → 試行 2）。
+    [ "${LONG_HORIZON_PILOT_STUB_PIVOT:-}" != 1 ] || set -- "$@" --stub-pivot
 fi
 [ "${LONG_HORIZON_PILOT_STUB_FORGE:-}" != 1 ] || set -- "$@" --forge
 # 試行ごとに pilot_budget.py next が前の試行の費用を読み、止める条件を判定して次の試行と上限を出す。共有の期限

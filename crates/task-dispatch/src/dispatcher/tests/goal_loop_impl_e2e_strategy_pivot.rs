@@ -23,8 +23,9 @@
 //!    `review::parent_evaluation::launch` → `start_side_review`、stub reviewer が `review.json` の `parent_evaluation` に
 //!    A の反証（root と v2 の文書の参照）・`off_track`・`pivot` を書き、`drain_completions` → `settle` → `check_evaluation` が
 //!    違反 0 の `checked` の最終の記録を root に書く）。
-//! 8. cron の wake で規則 1d が評価を `pc/checkpoint/act`（replan、reason_code `checkpoint_pivot`、参照に最終の記録）に写し、
-//!    その後の tick で規則 9a の cp の枝が `pc/grader-not-reached/strategy-next` で試行 2 の root を起票する: key
+//! 8. 評価の最終の記録の wake（`evaluation_recorded`、ADR 2026-12-10-evaluation-record-wake）の tick で規則 1d が評価を
+//!    `pc/checkpoint/act`（replan、reason_code `checkpoint_pivot`、参照に最終の記録）に写し、act の判断の timer（0 秒、同 ADR D7）
+//!    の次の tick で規則 9a の cp の枝が `pc/grader-not-reached/strategy-next` で試行 2 の root を起票する: key
 //!    `outcome:<o>:2`、`refs` は v2 の参照、objective に v2 の段落（selected B・B の `stop_when`）と retry の理由（試行 1 の root・
 //!    v1・A・grader の not_reached・v2・B）、起票の記録に v2 と B。act の CoS 入力は、台本の CoS が 1 件目の入力を chat で読まない
 //!    （CoS の run は 0）ので、案件ごとの開いた入力の上限で Busy の延期（効果 `pending`）のまま（付記 2026-12-09 (5) のとおり
@@ -39,7 +40,9 @@
 //! （Pilot の dispatcher は並列度 0 で `start_side_review` が run を起こさない）、評価の後に root が起きないことを確かめていなかった。
 //! 今の形は評価の side run と act を越えて、v2 の root が B を実行することを確かめる。合わせて `approve_strategy` の仮想時刻の
 //! 前進を 60 秒から 5 分（`STEP_SECS`）にした: 60 秒では `run_until` の cron の wake（開始から 6 時間の倍数の時刻）が二度と
-//! 入らず、評価の記録（`ArtifactProduced` は wake を作らない）の後の判断が起きなかった。
+//! 入らなかった。当時は評価の記録の `ArtifactProduced` が wake を作らず、cron の wake が無いと評価の後の判断が起きなかった。
+//! 今は評価の最終の記録が wake `evaluation_recorded` を作り、act の判断が 0 秒の timer を持つ（ADR 2026-12-10-evaluation-record-wake）
+//! ので、cron の wake なしでも進む（`goal_loop_eval_wake_review_failed_pivot_without_cron_launches_attempt_2`）。
 //!
 //! 守る不変条件（既存の試験では検出できない理由）:
 //! - 承認済みの戦略を持つ案件の controller の root は、objective・`refs`・起票の記録に同じ版（v1）と selected の候補 A を持つ。
@@ -69,12 +72,12 @@
 //!    `pc/review-failed/strategy-replan/waiting`。待ちの時間（24 時間）を越える 48 時間と再起動 1 回でも起票 0。
 //! 3. 台本の CoS が v2（A を failed の root の参照の `refute` で却下、B を selected）を root の子に起票し、人の承認と Critic の
 //!    合格。規則 6b が v2 の反証の trigger で failed の root を評価し（`pc/checkpoint/evaluate`）、評価の実行中の 9b は
-//!    `pc/review-failed/strategy-next/evaluating`。評価の side run を本物の起動口で通し、規則 1d の `pc/checkpoint/act` の後、
-//!    9b が `pc/review-failed/strategy-next` で試行 2 の root（key `outcome:<o>:2`、refs v2、objective に B と retry の理由）を
-//!    1 件起票する。
-//! 4. 再起動 2 回の後も root は 2 本。試行 1 の root が failed で進捗（`progress_epoch`）が進まないので、効果つきの判断 5 件が
-//!    規則 1b の上限（`max_no_progress_decisions` 既定 5）に達し、試行 2 の起票の後に `pc/no-progress` が人に 1 回聞く
-//!    （起票は済み、3 本目は起きない）。
+//!    `pc/review-failed/strategy-next/evaluating`。評価の side run を本物の起動口で通し、評価の最終の記録の wake で規則 1d の
+//!    `pc/checkpoint/act`、その timer の次の tick で 9b が `pc/review-failed/strategy-next` で試行 2 の root（key `outcome:<o>:2`、
+//!    refs v2、objective に B と retry の理由）を 1 件起票する。
+//! 4. 試行 1 の root が failed で進捗（`progress_epoch`）が進まないので、効果つきの判断 5 件が規則 1b の上限
+//!    （`max_no_progress_decisions` 既定 5）に達し、試行 2 の起票の後の判断で `pc/no-progress` が人に 1 回聞く（起票は済み、
+//!    3 本目は起きない）。再起動 2 回の後も root は 2 本で、新しい判断は無い。
 //!
 //! この経路で守る不変条件（既存の試験では検出できない理由）:
 //! - 付記 2026-12-09 (3): 戦略を持つ root が review_failed・worker_bug で終わると、同じ版で直ちに再試行せず、CoS に次の版を
@@ -1590,22 +1593,27 @@ async fn goal_loop_strategy_root_pivot_review_failed_v1_root_then_v2_root_runs_t
         "{:?}",
         p.rules()
     );
-    let after_restarts = p.restart_twice_holding(&counts);
     // 試行 1 の root は failed で進捗（`progress_epoch`）が進まないので、効果つきの判断 5 件（launch_root 2・9b の replan 1・
     // evaluate 1・act 1）が規則 1b の上限 `max_no_progress_decisions`（既定 5）に達し、試行 2 の起票の後の判断で人に 1 回聞く
-    // （`pc/no-progress`、key `no_progress:<epoch>:0`）。起票は済んでいて、試行 2 の root は進行中のまま、3 本目は起きない
-    // （上の counts）。grader 未達の root（reviewer の合格で done）の経路では進捗が進むので聞かない（上の試験）。
+    // （`pc/no-progress`、key `no_progress:<epoch>:0`）。act の 0 秒の timer で起票が評価の記録の直後に進むので、この問いも
+    // 手順 8 の 12 時間の内に出る（ADR 2026-12-10-evaluation-record-wake）。起票は済んでいて、試行 2 の root は進行中のまま、
+    // 3 本目は起きない（上の counts）。grader 未達の root（reviewer の合格で done）の経路では進捗が進むので聞かない（上の試験）。
     let epoch = launch_record["proposal"]["gap"]["progress_epoch"].clone();
     assert_eq!(
         replan_record["proposal"]["gap"]["progress_epoch"], epoch,
         "the failed root does not advance the progress epoch"
     );
     assert_eq!(
-        after_restarts,
-        vec!["pc/no-progress".to_owned()],
-        "{:?}",
-        p.rules()
+        after_eval_rules.last().map(String::as_str),
+        Some("pc/no-progress"),
+        "the no-progress question follows the launch: {after_eval_rules:?}"
     );
+    assert!(
+        pos("pc/review-failed/strategy-next") < pos("pc/no-progress"),
+        "{after_eval_rules:?}"
+    );
+    let after_restarts = p.restart_twice_holding(&counts);
+    assert_eq!(after_restarts, Vec::<String>::new(), "{:?}", p.rules());
     let np_key = format!("no_progress:{epoch}:0");
     assert_eq!(p.escalate_keys(), vec![np_key.clone()], "{:?}", p.rules());
     let inbox = p.inbox();
@@ -1662,3 +1670,7 @@ async fn goal_loop_strategy_root_pivot_review_failed_v1_root_then_v2_root_runs_t
         }),
     );
 }
+
+/// ADR 2026-12-10-evaluation-record-wake の試験（接頭辞 `goal_loop_eval_wake_`）。この module の台本を使う。
+#[path = "goal_loop_eval_wake.rs"]
+mod eval_wake;

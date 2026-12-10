@@ -110,23 +110,8 @@ impl Dispatcher {
             }
         }
         for (task_id, entry) in self.supervisor.take_reviews() {
-            if let Some(review_run_id) = entry.review_run_id.clone() {
-                if let Some(provider) = entry.route.as_ref().map(|(source, _)| source.to_string()) {
-                    self.release_quota_if_tracked(
-                        &review_run_id,
-                        entry.account.as_deref(),
-                        entry.account_adapter,
-                        &provider,
-                        task_id,
-                    );
-                }
-                self.close_aborted_run(
-                    task_id,
-                    &review_run_id,
-                    Some(RunRole::Reviewer),
-                    &format!("review interrupted ({SHUTDOWN_WHY})"),
-                );
-            }
+            let why = format!("review interrupted ({SHUTDOWN_WHY})");
+            close_review_run(self, task_id, &entry, &why, None);
             tracing::warn!(%task_id, review_run_id = ?entry.review_run_id, "daemon shutdown: the review was stopped; the next daemon re-reviews the task");
             stop_review_runs(entry, self.config.kill_grace);
             recorded += 1;
@@ -419,10 +404,8 @@ impl Dispatcher {
         self.release_routing_context(run_id);
     }
 
-    /// Phase F5-fix3: 止めた run に `WorkerFinished` がまだ無ければ、`interrupted: <why>`（`end =
-    /// cancelled`。GUI では割り込みと同じ「失敗ではない」扱い、コメントの割り込みも消費しない）を追記する。
-    /// ストアが同じトランザクションで `runs` 行を `cancelled` にする。続けて v1/v2 の WU を回収する。
-    /// 終端 task の WU は cancel_open_work_units に任せる。失敗や途中のクラッシュは起動時照合が拾う。
+    /// 起動した後に止めた run（lease の喪失・停止・持ち主の不在・drain）を閉じる。使った量が分からないので
+    /// `usage` 無し（案件の予算では費用不明）で [`close_cancelled_run`] に渡す。
     pub(super) fn close_aborted_run(
         &self,
         task_id: TaskId,
@@ -430,41 +413,7 @@ impl Dispatcher {
         role: Option<RunRole>,
         why: &str,
     ) {
-        let already = match self.store.events_for(task_id) {
-            Ok(events) => events
-                .iter()
-                .any(|(_, e)| matches!(e, Event::WorkerFinished { run_id: r, .. } if r == run_id)),
-            Err(e) => {
-                tracing::warn!(%task_id, %run_id, error = %e, "failed to read events before closing an aborted run");
-                return;
-            }
-        };
-        let outcome = format!("interrupted: {why}");
-        let end = Some(task_core::RunEnd::Cancelled);
-        let finished = run_end_record(run_id, outcome, None, role, None, end);
-        if !already && let Err(e) = self.store.append_event(task_id, &finished) {
-            tracing::warn!(%task_id, %run_id, error = %e, "failed to close an aborted run");
-            return;
-        }
-        // Task が comment / pause により既に Ready でも、run の終端と WU の回収を組にする。
-        // 再実行時（WorkerFinished 記録後のクラッシュ）にも WU の照合は省略しない。
-        let recovered = (|| -> Result<(), DispatchError> {
-            if let Some(task) = self.store.get(task_id)?
-                && !task.status.is_terminal()
-            {
-                let reason = if why.starts_with(crate::orphan::ORPHAN_TAKEOVER_REASON) {
-                    crate::orphan::ORPHAN_TAKEOVER_REASON
-                } else {
-                    "aborted"
-                };
-                self.reconcile_work_unit_run(task_id, run_id, reason)?;
-            }
-            Ok(())
-        })();
-        if let Err(e) = recovered {
-            tracing::warn!(%task_id, %run_id, error = %e, "failed to reconcile the work unit of a closed run");
-        }
-        self.record_decision_log(task_id);
+        close_cancelled_run(self, task_id, run_id, role, why, None);
     }
 
     /// ADR-0079 付記「R6-1」D4: 終端（done / failed / cancelled）の task なのに `runs` 索引で `running` のままの行を
@@ -581,27 +530,9 @@ impl Dispatcher {
                 matches!(self.store.get(id)?, Some(t) if t.status == Status::Reviewing);
             if !still_reviewing && let Some(entry) = self.supervisor.take_review(id) {
                 tracing::warn!(task_id = %id, "aborting review (task no longer reviewing)");
-                // ADR-0076: 止めた Reviewer run の `QuotaActivity` も閉じる（Event は残さない）。
-                if let (Some(review_run_id), Some(provider)) = (
-                    entry.review_run_id.clone(),
-                    entry.route.as_ref().map(|(source, _)| source.to_string()),
-                ) {
-                    self.release_quota_if_tracked(
-                        &review_run_id,
-                        entry.account.as_deref(),
-                        entry.account_adapter,
-                        &provider,
-                        id,
-                    );
-                }
-                if let Some(review_run_id) = entry.review_run_id.clone() {
-                    self.close_aborted_run(
-                        id,
-                        &review_run_id,
-                        Some(RunRole::Reviewer),
-                        "review aborted (task no longer reviewing)",
-                    );
-                }
+                // ADR-0076: 止めた Reviewer run の `QuotaActivity` も閉じる。起動した後なので費用不明のまま閉じる。
+                let why = "review aborted (task no longer reviewing)";
+                close_review_run(self, id, &entry, why, None);
                 stop_review_runs(entry, self.config.kill_grace);
                 // D3 の reclaim_expired_leases の行: `RunSupervisor` が手放した review の鍵で、持ち越しを owner が消す。
                 self.coord.release_reclaimed_review(id);
@@ -757,6 +688,77 @@ impl Dispatcher {
                 && u.lease_run_id.as_deref() == Some(run_id)
         }))
     }
+}
+
+/// 終わりを返さない reviewer run を閉じる（`Dispatcher` の method にしないのは repo health の method の数の上限のため。
+/// この file の 2 つの自由関数とも同じ）: quota の枠を解放し（`QuotaActivity` を閉じる。Event は残さない）、
+/// [`close_cancelled_run`] で閉じる。`entry.review_run_id` が無ければ何もしない。`usage` は起動しなかった
+/// run だけが費用 0 の既知の値、起動した後に止めた run は `None`（ADR 2026-12-09-unlaunched-reviewer-run-usage D2）。
+pub(super) fn close_review_run(
+    d: &mut Dispatcher,
+    task_id: TaskId,
+    entry: &ReviewEntry,
+    why: &str,
+    usage: Option<task_core::Usage>,
+) {
+    let Some(run_id) = entry.review_run_id.as_deref() else {
+        return;
+    };
+    if let Some((source, _)) = entry.route.as_ref() {
+        let (account, adapter) = (entry.account.as_deref(), entry.account_adapter);
+        d.release_quota_if_tracked(run_id, account, adapter, &source.to_string(), task_id);
+    }
+    close_cancelled_run(d, task_id, run_id, Some(RunRole::Reviewer), why, usage);
+}
+
+/// Phase F5-fix3: 止めた run に `WorkerFinished` がまだ無ければ、`interrupted: <why>`（`end =
+/// cancelled`。GUI では割り込みと同じ「失敗ではない」扱い、コメントの割り込みも消費しない）を追記する。
+/// ストアが同じトランザクションで `runs` 行を `cancelled` にする。続けて v1/v2 の WU を回収する。
+/// 終端 task の WU は cancel_open_work_units に任せる。失敗や途中のクラッシュは起動時照合が拾う。
+/// `usage` は `WorkerFinished.usage` にそのまま入れる（`runs` 行の `usage_json` も store が同じ値を写す）。
+pub(super) fn close_cancelled_run(
+    d: &Dispatcher,
+    task_id: TaskId,
+    run_id: &str,
+    role: Option<RunRole>,
+    why: &str,
+    usage: Option<task_core::Usage>,
+) {
+    let already = match d.store.events_for(task_id) {
+        Ok(events) => events
+            .iter()
+            .any(|(_, e)| matches!(e, Event::WorkerFinished { run_id: r, .. } if r == run_id)),
+        Err(e) => {
+            tracing::warn!(%task_id, %run_id, error = %e, "failed to read events before closing an aborted run");
+            return;
+        }
+    };
+    let outcome = format!("interrupted: {why}");
+    let end = Some(task_core::RunEnd::Cancelled);
+    let finished = run_end_record(run_id, outcome, usage, role, None, end);
+    if !already && let Err(e) = d.store.append_event(task_id, &finished) {
+        tracing::warn!(%task_id, %run_id, error = %e, "failed to close an aborted run");
+        return;
+    }
+    // Task が comment / pause により既に Ready でも、run の終端と WU の回収を組にする。
+    // 再実行時（WorkerFinished 記録後のクラッシュ）にも WU の照合は省略しない。
+    let recovered = (|| -> Result<(), DispatchError> {
+        if let Some(task) = d.store.get(task_id)?
+            && !task.status.is_terminal()
+        {
+            let reason = if why.starts_with(crate::orphan::ORPHAN_TAKEOVER_REASON) {
+                crate::orphan::ORPHAN_TAKEOVER_REASON
+            } else {
+                "aborted"
+            };
+            d.reconcile_work_unit_run(task_id, run_id, reason)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = recovered {
+        tracing::warn!(%task_id, %run_id, error = %e, "failed to reconcile the work unit of a closed run");
+    }
+    d.record_decision_log(task_id);
 }
 
 /// ADR-0061（Phase 104）: dispatch した時刻（`RunEntry`/`ReviewEntry` の `since`）から今までの

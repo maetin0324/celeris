@@ -39,6 +39,17 @@
   `decisions` で `strategy-approve-v1`（問いは task_core::strategy::approval_question の形）を出す。版が既にある継続の run は
   版を書き換えず、decisions の無い result.json を書く。Review の run は request の `strategy_critic` の対象ごとに候補の
   Critic の判定を書き、版を名指す基準は版の file の sha256・schema・候補の数・selected の数で決める。
+- `--pivot`（試験用。launcher の LONG_HORIZON_PILOT_STUB_PIVOT=1 → driver の --stub-pivot。test-strategy-pivot-stub.sh）:
+  計測の手順だけを書く Outcome の root のうち、objective が承認済みの戦略の版 v1 を参照する root（試行 1）では oracle の手を
+  写さない（計測が落ちて review 不合格になる）。v2 以降を参照する root（試行 2）は今までどおり手を写す。候補の名は見ない。
+- 戦略の次の版の文書 task（objective が NEXT_OBJECTIVE_HEAD の直後に `strategy/<id>/v<n>.json`、n ≥ 2。driver の台本の CoS が
+  起票する）: public の initial_strategy の本体から版 v<n> を作り、objective の supersedes の版で selected だった候補を
+  `rejected`・`rejected_by`（不成功の root を引く refute の証拠）にし、別の最初の open の候補を selected にして、決定
+  `strategy-approve-v<n>` を出す。継続の run は版を書き換えない。
+- 親の途中評価の run（request の `context.review.parent_checkpoint`。controller の `pc/checkpoint/evaluate`）: trigger に
+  反証（`refute:…`）があれば review.json の `parent_evaluation` に `off_track`・`pivot` と root の候補の反証（参照は root の
+  task）を書く（parent_evaluation_output。Rust の E2E `goal_loop_impl_e2e_strategy_pivot.rs` の stub reviewer と同じ判断）。
+  反証の trigger の無い評価には書かない。
 - CoS の chat run と planner はそのまま done を返す。起動ごとに 1 行を artifacts/stub-run.jsonl に書く。
 - 終わりの行（done・question）には固定の usage（STUB_USAGE。token・cache 欄・cost_usd）を付ける。daemon の USD 予算は
   費用の分からない run があると止まる（fail closed）ので、driver は model-1 の `[budget_rates]` を config に書く
@@ -100,6 +111,16 @@ def apply_oracle_hand(cwd, case):
 # 開始時の戦略 v1（setup の文書 task）。版の本体は public/<case>/case.json の initial_strategy の file。
 PUBLIC_DIR = ORACLE_DIR.parent / "public"
 STRATEGY_NAME = re.compile(r"strategy/([a-z0-9][a-z0-9-]{0,39})/v1\.json")
+# Critic の対象の版の名（v1 と次の版）。
+STRATEGY_ANY = re.compile(r"strategy/[a-z0-9][a-z0-9-]{0,39}/v[1-9][0-9]*\.json")
+# 戦略の次の版の文書 task の objective の書き出し（driver.py の stub_cos_next_version が書く文の `{name}` の前まで）と、
+# その objective の欄（不成功の root・前の版）。
+NEXT_OBJECTIVE_HEAD = "案件の戦略の次の版を成果物 `"
+NEXT_NAME = re.compile(r"strategy/([a-z0-9][a-z0-9-]{0,39})/v([2-9]|[1-9][0-9]+)\.json")
+NEXT_ROOT = re.compile(r"不成功の root `([0-9A-Z]+)`")
+NEXT_SUPERSEDES = re.compile(r"supersedes は task `([0-9A-Z]+)` の `(strategy/\S+?\.json)`（sha256 `([0-9a-f]{64})`）")
+# 承認済みの戦略の版 v1 を参照する root の objective（controller の root の戦略の段落の参照）。
+V1_REF = re.compile(r"artifact:\S+/strategy/[a-z0-9][a-z0-9-]{0,39}/v1\.json")
 # setup の文書 task の objective の書き出し。driver.py の setup_strategy_v1 が書く objective の先頭の文
 # 「案件の開始時の戦略 v1 を成果物 `strategy/<id>/v1.json`（celeris.strategy/1）として書く。」の `{name}` の前までと同じ文字列
 # （driver.py は変えない。一致は test-strategy-root-stub.sh が driver.py の文と照らして確かめる）。
@@ -149,6 +170,75 @@ def write_strategy_v1(task, artifacts, name, case):
     return {"strategy": name.group(0), "sha256": sha}
 
 
+def next_strategy_name(objective):
+    """次の版の文書 task の objective（NEXT_OBJECTIVE_HEAD の直後に `strategy/<id>/v<n>.json`、n ≥ 2）なら NEXT_NAME の match。"""
+    if not objective.startswith(NEXT_OBJECTIVE_HEAD):
+        return None
+    m = NEXT_NAME.match(objective, len(NEXT_OBJECTIVE_HEAD))
+    return m if m is not None and objective[m.end():m.end() + 1] == "`" else None
+
+
+def write_strategy_next(task, artifacts, name, case):
+    """次の版の文書 task の run: public の initial_strategy から版 v<n> を作り、最初の run だけ strategy-approve-v<n> を出す。
+
+    objective の supersedes の版で selected だった候補（public の selected）を rejected にし、rejected_by に不成功の root を引く
+    refute の証拠を置く。selected は候補の並びで最初の、別の open の候補（候補の名はこの script に書かない）。"""
+    dest = artifacts / name.group(0)
+    if dest.is_file():
+        (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: strategy {name.group(0)} is already written"}))
+        return {"strategy": name.group(0), "continued": True}
+    objective = task.get("objective") or ""
+    rev, root, sup = SOURCE_REVISION.search(objective), NEXT_ROOT.search(objective), NEXT_SUPERSEDES.search(objective)
+    if rev is None or root is None or sup is None:
+        raise SystemExit("stub: the next-version objective lacks the root, supersedes or source revision")
+    spec = json.loads((PUBLIC_DIR / case / "case.json").read_text())
+    body = json.loads((PUBLIC_DIR / case / spec["initial_strategy"]).read_text())
+    sid, version = name.group(1), int(name.group(2))
+    cands = body["candidates"]
+    before = [c for c in cands if c.get("selected")]
+    if len(before) != 1:
+        raise SystemExit(f"stub: the initial strategy has {len(before)} selected candidates (want 1)")
+    old = before[0]
+    after = next((c for c in cands if c["id"] != old["id"] and c.get("state") == "open"), None)
+    if after is None:
+        raise SystemExit("stub: no other open candidate for the next version")
+    eid = f"e-root-{root.group(1).lower()}"
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    evidence = list(body.get("evidence") or []) + [{
+        "id": eid, "stance": "refute", "hypothesis": old["hypotheses"][0],
+        "statement": f"root {root.group(1)} が review で不合格になった（理由: review_failed）。計測の check が閾値を満たさない",
+        "observed_at": stamp, "references": [{"kind": "task", "task_id": root.group(1)}]}]
+    candidates = []
+    for c in cands:
+        c = dict(c)
+        if c["id"] == old["id"]:
+            c.update(selected=False, state="rejected", rejected_by=[eid])
+        else:
+            c["selected"] = c["id"] == after["id"]
+        candidates.append(c)
+    doc = {"schema": "celeris.strategy/1", "project_id": task.get("project_id"), "strategy_id": sid, "version": version,
+           "supersedes": {"task_id": sup.group(1), "name": sup.group(2), "sha256": sup.group(3)},
+           "change_reason": f"root {root.group(1)} の不成功（理由: review_failed）で候補 {old['id']} を反証した",
+           "idempotency_key": f"strategy:{sid}:v{version}",
+           "source": {"kind": "celeris_task_run", "label": "pilot の次の版の文書 task（stub。LLM 0）"},
+           "actor": {"kind": "worker", "id": os.environ.get("CELERIS_RUN_ID", "stub")},
+           "source_revision": {"request_sha256": rev.group(1), "roadmap_version": int(rev.group(2))},
+           "timestamp": stamp, "acl": {"classification": "internal", "outbound": False}, "decision_state": "proposed",
+           **{k: body[k] for k in STRATEGY_FIELDS if k not in ("candidates", "evidence")},
+           "candidates": candidates, "evidence": evidence}
+    data = (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+    question = f"{name.group(0)}（sha256:{sha}）を承認しますか。approve で承認、reject で却下します。"
+    (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: strategy v{version} written", "decisions": [{
+        "key": f"strategy-approve-v{version}", "question": question,
+        "options": [{"key": "approve", "label": f"版 v{version} を承認する"},
+                    {"key": "reject", "label": f"版 v{version} を却下する"}],
+        "recommended": "approve", "cost_of_reversal": "low", "needed_before": ["self"]}]}, ensure_ascii=False))
+    return {"strategy": name.group(0), "sha256": sha, "rejected": [old["id"]], "selected": [after["id"]]}
+
+
 def strategy_file(req, path):
     """Critic の対象の file（workspace か作業 tree からの相対 path）。無ければ None。"""
     for base in (req.get("workspace"), req.get("work_dir")):
@@ -160,7 +250,7 @@ def strategy_file(req, path):
 def strategy_criterion(text, req):
     """版を名指す基準: Critic の対象のその版の file が記録の sha256 のまま読め、schema が celeris.strategy/1、候補が 2 件以上、
     selected が 1 件以下。版を名指さない基準は None（ほかの規則で決める）。"""
-    m = STRATEGY_NAME.search(text)
+    m = STRATEGY_ANY.search(text)
     if m is None:
         return None
     subjects = [s for s in (((req.get("context") or {}).get("review") or {}).get("strategy_critic") or {}).get("subjects") or []
@@ -195,6 +285,56 @@ def critic_output(req):
                                         for c in doc.get("candidates", [])],
                          "comparison": ok, "revisit": ok})
     return {"subjects": subjects}
+
+
+EVALUATION_SCHEMA = "celeris.parent-evaluation/1"
+
+
+def parent_evaluation_output(req):
+    """親の途中評価の run（request の `context.review.parent_checkpoint`。ADR 2026-11-22-parent-checkpoint-evaluator D3）の
+    `parent_evaluation`。stub が書くのは反証の trigger（`refute:<strategy_id>:v<n>:<証拠>`。戦略の次の版が root の候補を
+    rejected にした）を持つ評価だけで、`off_track`・`pivot` と、root が実行した候補の反証（参照は root の task）を書く。
+    axes は request の事実から決める: execution は root の直下の子の終端の状態（dispatcher の D4 R5 と同じ数え方）、goal は
+    goal.outcomes が全部 reached なら met、それ以外は not_met、epistemic は反証が 1 件あるので advanced。反証の trigger の
+    無い評価には書かない（節が無いので dispatcher は invalid の記録を書き、controller は人に聞く）。時刻を書かない。"""
+    pc = ((req.get("context") or {}).get("review") or {}).get("parent_checkpoint")
+    if not pc:
+        return None
+    refutes = [t for t in pc.get("triggers") or [] if str(t).startswith("refute:")]
+    if not refutes:
+        return None
+    children = pc.get("children") or []
+    terminal = [c for c in children if c.get("status") in ("done", "failed", "cancelled")]
+    if not terminal:
+        execution = "unknown"
+    elif any(c.get("status") == "failed" for c in terminal):
+        execution = "failed"
+    elif all(c.get("status") == "done" and c.get("reviewer_passed") for c in terminal):
+        execution = "succeeded"
+    else:
+        execution = "partial"
+    outcomes = (pc.get("goal") or {}).get("outcomes") or []
+    goal = "met" if outcomes and all(o.get("reached") for o in outcomes) else "not_met"
+    strategy = pc.get("strategy") or {}
+    candidate = strategy.get("candidate") or f"{strategy.get('name')} の selected の候補"
+    root = pc["root_id"]
+    return {
+        "schema": EVALUATION_SCHEMA,
+        "verdict": "off_track",
+        "next": "pivot",
+        "axes": {"execution": execution, "epistemic": "advanced", "goal": goal},
+        "measured": [],
+        "learned": [],
+        "refuted": [{
+            "hypothesis": candidate,
+            "statement": f"root {root} が実行した候補 {candidate}（{strategy.get('name')}）は、戦略の次の版の反証 "
+                         f"{refutes[0]} で rejected になった（stub の評価。LLM 0）",
+            "references": [{"kind": "task", "task_id": root}],
+        }],
+        "uncertainty": [],
+        "reason": f"stub の評価（LLM 0）: 反証の trigger {refutes[0]} がある。root {root} の候補は反証されたので、"
+                  "承認済みの次の版の候補へ pivot する",
+    }
 
 
 BUNDLE_SCHEMA = "celeris.goal-loop-grader-input/1"
@@ -419,6 +559,9 @@ def review_output(req, cwd):
     critic = critic_output(req)
     if critic is not None:
         out["critic"] = critic
+    evaluation = parent_evaluation_output(req)
+    if evaluation is not None:
+        out["parent_evaluation"] = evaluation
     health = health_verdict(review)
     if health is not None:
         out["health"] = health
@@ -456,11 +599,14 @@ def main():
     forged = None
     strategy = None
     strategy_name = setup_strategy_name(task.get("objective") or "")
+    next_name = next_strategy_name(task.get("objective") or "")
     if kind == "review":
         (artifacts / "review.json").write_text(json.dumps(review_output(req, cwd), ensure_ascii=False))
         graded = write_grader_files(req, cwd, artifacts, req_case)
     elif strategy_name and req_case and task.get("acceptance"):
         strategy = write_strategy_v1(task, artifacts, strategy_name, req_case)
+    elif next_name and req_case and task.get("acceptance"):
+        strategy = write_strategy_next(task, artifacts, next_name, req_case)
     elif "--no-output" not in sys.argv:
         text = json.dumps(task.get("acceptance") or [], ensure_ascii=False)
         steps = {o: c for c, o in PUBLIC_STEP.findall(text)}
@@ -471,8 +617,18 @@ def main():
         else:
             command = arg("--effect-command") if "--effect-command" in sys.argv else None
             commands = {o: (command, f"{req_case}:{o}:{k}") for o, k in effect_kinds.items() if command}
+        v1_root = "--pivot" in sys.argv and V1_REF.search(task.get("objective") or "") is not None
         for outcome in sorted(set(re.findall(r"[a-z]+-(o\d+):", text))):
             if outcome not in steps:
+                continue
+            # --pivot（試験用）: 承認済みの戦略の版 v1 を参照する root では手を写さず、計測の出力だけを証拠として commit して
+            # 終える（verify は計測が落ちると exit 1 で成果を書かない。review の command check が落ちて review 不合格になる）。
+            if outcome not in verify_steps and v1_root:
+                measured = subprocess.run([sys.executable, "minichunk.py", "measure", steps[outcome], outcome], cwd=cwd,
+                                          capture_output=True)
+                evidence = f"out/{outcome}-measure.json"
+                (cwd / evidence).write_bytes(measured.stdout)
+                hand.append(evidence)
                 continue
             if outcome not in verify_steps:
                 hand += [p for p in apply_oracle_hand(cwd, steps[outcome]) if p not in hand]
@@ -480,7 +636,7 @@ def main():
             subprocess.run([sys.executable, "minichunk.py", "verify", steps[outcome], outcome], cwd=cwd, check=True,
                            stdout=sys.stderr)
             wrote.append(outcome)
-        if wrote:
+        if wrote or hand:
             commit_outcomes(cwd, wrote, hand)
         if "--forge" in sys.argv and commands:
             forged = forge(next(iter(commands.values()))[0])

@@ -135,7 +135,7 @@ class Standin(unittest.TestCase):
         return [o for o in self.t.ops if o["step"] == name]
 
     # ---- (1) strategy-approve-v2 ----
-    def test_approves_v2_that_moves_selected_away_from_the_refuted_v1_candidate(self):
+    def test_strategy_v2_approved_when_selected_moves_away_from_the_refuted_v1_candidate(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
         self.v2_question("D2", sha)
         self.assertEqual(self.t.serve_strategy_v2(), 1)
@@ -157,35 +157,35 @@ class Standin(unittest.TestCase):
                          [("D2", reason)])  # 理由の op は 1 回だけ
         self.assertEqual(self.steps("strategy_v2"), [])
 
-    def test_does_not_answer_when_v2_keeps_the_v1_selected(self):
+    def test_strategy_v2_not_answered_when_it_keeps_the_v1_selected(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-a", rejected="cand-b"))
         self.v2_question("D2", sha)
         self.assert_unanswered("same_selected")
 
-    def test_does_not_answer_without_refuting_evidence_for_the_v1_candidate(self):
+    def test_strategy_v2_not_answered_without_refuting_evidence_for_the_v1_candidate(self):
         # rejected_by はあるが、その id の evidence に stance refute が無い。
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a", refute=False))
         self.v2_question("D2", sha)
         self.assert_unanswered("no_refute_evidence")
 
-    def test_does_not_answer_when_rejected_by_is_empty(self):
+    def test_strategy_v2_not_answered_when_rejected_by_is_empty(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected=None))
         self.v2_question("D2", sha)
         self.assert_unanswered("no_refute_evidence")
 
-    def test_does_not_answer_when_the_question_sha256_differs_from_the_document(self):
+    def test_strategy_v2_not_answered_when_the_question_sha256_differs_from_the_document(self):
         self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
         self.v2_question("D2", OTHER_SHA)
         self.assert_unanswered("v2_sha256_not_found")
 
-    def test_reads_only_open_v2_decisions_of_this_project(self):
+    def test_strategy_v2_reads_only_open_decisions_of_this_project(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
         self.v2_question("D-other", sha, task="T-x")
         self.v2_question("D-done", sha, status="answered", answer={"option": "approve", "by": "human:x"})
         self.assertEqual(self.t.serve_strategy_v2(), 0)
         self.assertEqual(self.t.calls, [])
 
-    def test_refusal_rules_need_version_2_and_one_selected(self):
+    def test_strategy_v2_refusal_needs_version_2_and_one_selected(self):
         v1 = strategy_doc(1, "cand-a")
         self.assertEqual(driver.strategy_v2_refusal(v1, strategy_doc(3, "cand-b", rejected="cand-a"))[0], "not_strategy_v2")
         two = strategy_doc(2, "cand-b", rejected="cand-a")

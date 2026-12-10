@@ -13,6 +13,20 @@ updated: 2026-12-10
 ## 結論
 - `scripts/dev/long-horizon-pilot/test_driver_standin.py` に試験 `test_rejected_by_not_list_string_v2` を足した。今の `driver.strategy_v2_refusal` は
   `("no_refute_evidence", None)` を返すので、この試験は assert で落ちる（exit 1）。他の 16 本は通る。
+- 同じ file の (1) 節（strategy-approve-v2 の代役）の既存の試験 7 本の名前に接頭辞 `test_strategy_v2_` を付けた（本体は変えていない）。
+  計画の check `python3 -I test_driver_standin.py -k strategy_v2` は、名前に `strategy_v2` を含む試験が base に 1 本も無いため
+  0 本で exit 5（`NO TESTS RAN`）になり、前回の run の後の check が不合格だった。名前を揃えたので、この check は新しい試験を除く
+  (1) 節の 7 本を選んで通る。どの文書・script もこれらの試験名を参照していない（`grep -rn` で確かめた）。
+
+| 旧い名前 | 新しい名前 |
+|---|---|
+| `test_approves_v2_that_moves_selected_away_from_the_refuted_v1_candidate` | `test_strategy_v2_approved_when_selected_moves_away_from_the_refuted_v1_candidate` |
+| `test_does_not_answer_when_v2_keeps_the_v1_selected` | `test_strategy_v2_not_answered_when_it_keeps_the_v1_selected` |
+| `test_does_not_answer_without_refuting_evidence_for_the_v1_candidate` | `test_strategy_v2_not_answered_without_refuting_evidence_for_the_v1_candidate` |
+| `test_does_not_answer_when_rejected_by_is_empty` | `test_strategy_v2_not_answered_when_rejected_by_is_empty` |
+| `test_does_not_answer_when_the_question_sha256_differs_from_the_document` | `test_strategy_v2_not_answered_when_the_question_sha256_differs_from_the_document` |
+| `test_reads_only_open_v2_decisions_of_this_project` | `test_strategy_v2_reads_only_open_decisions_of_this_project` |
+| `test_refusal_rules_need_version_2_and_one_selected` | `test_strategy_v2_refusal_needs_version_2_and_one_selected` |
 
 ## 再現した形
 - 実 LLM の C11 の pivot の再試行（2026-12-10 05:57Z〜、raw は `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot-stopped-20261210T0557Z`）の
@@ -32,7 +46,9 @@ updated: 2026-12-10
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 - `cd scripts/dev/long-horizon-pilot && python3 -I test_driver_standin.py -k rejected_by_not_list` → exit 1、`Ran 1 test`、`FAILED (failures=1)`、
   `AssertionError: Tuples differ: ('no_refute_evidence', None) != ('rejected_by_not_list', None)`
-- `cd scripts/dev/long-horizon-pilot && python3 -I -W ignore::ResourceWarning test_driver_standin.py -v` → exit 1、`Ran 17 tests`、`FAILED (failures=1)`。
+- 計画の check 1 `cd scripts/dev/long-horizon-pilot && python3 -I test_driver_standin.py -k rejected_by_not_list; test $? -eq 1` → exit 0
+- 計画の check 2 `cd scripts/dev/long-horizon-pilot && python3 -I test_driver_standin.py -k strategy_v2` → exit 0、`Ran 7 tests`、`OK`
+- `cd scripts/dev/long-horizon-pilot && python3 -I -W ignore::ResourceWarning test_driver_standin.py` → exit 1、`Ran 17 tests`、`FAILED (failures=1)`。
   FAIL は新しい試験 1 本だけ、ERROR は 0
 - `git diff --quiet "$CELERIS_WU_BASE" -- scripts/dev/long-horizon-pilot/driver.py` → exit 0（driver.py の差分なし）
 - WU の範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"`）→ 変えた path は `test_driver_standin.py` とこの file だけ

@@ -79,10 +79,14 @@ completed: 2026-12-10
 - `strategy_v2_unanswered`・`no_progress_answer`・`no_progress_unanswered`: 0 行
 - `standin`: `{"counted_in_human_interventions": false, "answered": 1, "unanswered": 0, "answered_utc": ["2026-12-10T04:26:41Z"]}`
 
-repo の検査（提出時の HEAD で実行）: 下の『repo の検査』。
-
 ## repo の検査
-REPO_CHECKS
+- `bash scripts/dev/test-affected.sh` → exit 0、231 秒。repo-health `verdict=pass exit=0`（required の規則は全て pass。`doc.links`・`progress.index` pass。
+  worsened 1 件は optional の `dup.contract`（`UsageError`。この unit が触っていない `pilot_budget.py` などの既存の重複）。long-horizon-pilot の単体試験・
+  `test-git-seed`・`test-stub-reviewer`・`test-launcher-refusals`（7 refusals）・`check-no-pattern-kill` が OK。
+- `cargo clippy --workspace -- -D warnings` → exit 0、57 秒。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更の path は driver.py・test_pilot_gate.py・ADR・runbook・standin-e2e.md・この記録の 6 つ。
 
 ## 未解決
 1. 実 LLM の C11 の 9b の経路で CoS の chat run が試行の中で何件になるかは未確認（実 LLM は流していない）。1 回目の pilot（12 試行）の facts では 1 試行で

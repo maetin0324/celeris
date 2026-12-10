@@ -212,7 +212,7 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
 3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`
    は承認の範囲の内）。期限を過ぎていれば流さない（人の新しい決定が要る）。
-4. **strategy-root と pivot-rule の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
+4. **strategy-root・pivot-rule・pivot-fix2 の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
    strategy-root（01M9BP6YRRS6FHTWB8N9HSKEFA）がその branch に取り込まれた後でなければ、root の objective に戦略は入らず、1 回目と同じ試行になる。
    pivot-rule の規則が無ければ、反証の後に v2 の root は起票されない（確認 1）:
    ```
@@ -220,8 +220,13 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    git -C ~/workspace/agent-platform grep -q strategyParagraph celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: launch_root"
    git -C ~/workspace/agent-platform grep -q 'pc/review-failed/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9b strategy-next"
    git -C ~/workspace/agent-platform grep -q 'pc/grader-not-reached/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9a strategy-next"
+   git -C ~/workspace/agent-platform grep -q 'cache_read_tokens: Some(0)' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/review_verdict.rs && echo "ok: pivot-fix2 D1 usage"
+   git -C ~/workspace/agent-platform grep -q 'strategy_approval_check' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/tree_units.rs && echo "ok: pivot-fix2 doc type"
+   git -C ~/workspace/agent-platform grep -q 'rejected_unanswered' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot/driver.py && echo "ok: pivot-fix2 driver"
    ```
-   4 行とも `ok` が出ること。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
+   7 行とも `ok` が出ること。後の 3 行は task pivot-fix2（01M9FNCG7NAJV1PSEMR3D7GC60、記録 [pivot-fix2.md](pivot-fix2.md)）の 2 つの直し（確認 1 の (a)(b)）と
+   代役の op `rejected_unanswered` が branch にあることを確かめる。無ければ流さない（旧い code の daemon では 2026-12-10 05:57Z の再試行と同じく
+   試行 1 の後に `stopped_by=usd_missing` で止まる）。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
 5. **本番に触れないこと。** 「守ること」の 1 行目と同じ。本番の `~/.config/celeris`・`~/.local/celeris`・systemd の celeris の unit・本番の DB を使わない。
 
 ### 流した後に見るもの

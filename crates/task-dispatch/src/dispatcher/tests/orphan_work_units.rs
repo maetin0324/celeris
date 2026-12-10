@@ -374,7 +374,12 @@ fn stale_recovery_cannot_overwrite_a_new_run_replan_or_task_cancel() {
         let events = f.store.events_for(f.task).unwrap().len();
         assert!(
             !f.store
-                .recover_work_unit(f.task, &old, "restart_reconcile")
+                .recover_work_unit(
+                    f.task,
+                    &old,
+                    "restart_reconcile",
+                    &task_ops::decision::hold::judge_hold,
+                )
                 .unwrap()
         );
         assert_eq!(f.unit(), before, "{change}");

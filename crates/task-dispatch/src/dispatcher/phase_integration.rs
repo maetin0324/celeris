@@ -262,7 +262,8 @@ impl Dispatcher {
         wu: &task_core::WorkUnitRow,
         reason: &str,
     ) -> Result<(), DispatchError> {
-        self.store.recover_work_unit(task_id, wu, reason)?;
+        self.store
+            .recover_work_unit(task_id, wu, reason, &task_ops::decision::hold::judge_hold)?;
         Ok(())
     }
 

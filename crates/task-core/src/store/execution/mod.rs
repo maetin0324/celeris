@@ -4,6 +4,7 @@
 
 mod checkpoint_window;
 mod decisions;
+pub(in crate::store) mod judged;
 mod plans;
 mod repair;
 mod runs;

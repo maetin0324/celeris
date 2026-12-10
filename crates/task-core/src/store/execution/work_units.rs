@@ -9,6 +9,7 @@ use crate::execution_plan::{
 use crate::model::{Event, Status, Task, TaskId};
 
 use super::checkpoint_window::{select_work_unit, select_work_units, with_last_checkpoint_run_id};
+use super::judged::{Judge, judge_context_tx};
 use crate::store::query::usize_to_i64;
 use crate::store::{SqliteStore, StoreError, format_rfc3339};
 
@@ -207,11 +208,14 @@ impl SqliteStore {
     /// expected の status・plan・run・更新時刻と非終端 task を再確認し、古い回収で新 run を戻さない。
     /// checkpoint の有無は SELECT と同じ導出（ADR 2026-12-09-wu-continuation-checkpoint D1/D3）を同じ transaction で
     /// 当てる（`expected` の `runs`・`last_run_id` を使い、UPDATE の WHERE がその行の不変を確かめる）。
+    /// ADR-0079 付記（2026-12-10）: 戻した行と遷移の event は、同じ transaction で読んだ決定・events と一緒に `judge` を通る
+    /// （待ちのある unit は同じ transaction で `blocked(decision)` に積まれる）。CAS と lease の扱いは変えない。
     pub fn recover_work_unit(
         &self,
         task_id: TaskId,
         expected: &WorkUnitRow,
         reason: &str,
+        judge: Judge<'_>,
     ) -> Result<bool, StoreError> {
         if expected.task_id != task_id.to_string()
             || expected.status != WorkUnitStatus::Running
@@ -241,18 +245,25 @@ impl SqliteStore {
         if changed == 0 {
             return Ok(false);
         }
-        Self::append_event_tx(
-            &tx,
-            task_id,
-            &Event::WorkUnitTransitioned {
-                work_unit_id: expected.id.clone(),
-                key: expected.key.clone(),
-                from: WorkUnitStatus::Running,
-                to: status,
-                reason: reason.to_string(),
-                run_id: expected.last_run_id.clone(),
-            },
-        )?;
+        let event = Event::WorkUnitTransitioned {
+            work_unit_id: expected.id.clone(),
+            key: expected.key.clone(),
+            from: WorkUnitStatus::Running,
+            to: status,
+            reason: reason.to_string(),
+            run_id: expected.last_run_id.clone(),
+        };
+        let Some(recovered) = select_work_unit(&tx, &expected.id, task_id)? else {
+            return Ok(false);
+        };
+        let ctx = judge_context_tx(&tx, task_id)?;
+        let (judged, events) = judge(&ctx, recovered.clone(), vec![event]);
+        if judged != recovered {
+            Self::update_work_unit_tx(&tx, &judged)?;
+        }
+        for ev in &events {
+            Self::append_event_tx(&tx, task_id, ev)?;
+        }
         tx.commit()?;
         Ok(true)
     }

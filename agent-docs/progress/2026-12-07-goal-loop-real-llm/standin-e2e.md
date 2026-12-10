@@ -45,6 +45,7 @@ pilot_gate.py・check_outcome.py・評価器の prompt は変えていない。
 | 1 | `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <artifacts>/pivot-stub-c1`（stub の直しの前） | **exit 1**、195 秒。`end=blocked phase=blocked roots=failed wall=126`。rules `['pc/outcome-open', 'pc/review-failed/strategy-replan', 'pc/checkpoint/evaluate', 'pc/checkpoint/act']` |
 | 1 | 同上（stub の直しの後、`<artifacts>/pivot-stub-c2`） | **exit 1**、134 秒。`end=blocked phase=blocked roots=failed,done wall=130 goal_grader=o1:reached`。rules `[…, 'pc/checkpoint/act', 'pc/review-failed/strategy-next', 'pc/guard/budget']`。assert の失敗は `end=blocked`（want achieved）の 1 件だけ |
 | 1 | 同上（`<artifacts>/pivot-stub-c3`、試行の DB を写しながら） | **exit 1**、133 秒。c2 と同じ end・rules。試行 2 の root は 119.5 秒に現れた（`strategy_v2` の 88.9 秒の後） |
+| 1 | 同上（commit「goal-loop standin-e2e-c: stub の reviewer が…」の後の HEAD、`<artifacts>/pivot-stub-c4`） | **exit 1**、140 秒。`end=blocked phase=blocked roots=failed,done wall=136 goal_grader=o1:reached`。c2・c3 と同じ rules |
 | 2 | `bash scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh <artifacts>/root-stub-c` | exit 0、51 秒。`end=achieved`、rules `['pc/outcome-open', 'pc/reach-record', 'pc/resume/question', 'pc/achieved']`、o1 reached |
 | 2 | `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py` | exit 0、4 秒（16 件 OK） |
 | 2 | `bash scripts/dev/long-horizon-pilot/test-real-llm-entry.sh` | exit 0、320 秒。最後の行 `test-real-llm-entry: OK` |
@@ -61,7 +62,7 @@ pilot_gate.py・check_outcome.py・評価器の prompt は変えていない。
 
 Run c2 も同じ op の並び（`stub_cos_v2` 87.9 秒、`strategy_v2` 88.9 秒、`end` 122.5 秒）。Run c1 は `stub_cos_v2` 86.9 秒、`strategy_v2` 87.9 秒、`end` 118.5 秒。
 
-repo の検査（提出時の HEAD で実行）: `cargo fmt --all -- --check` exit 0、`bash scripts/dev/test-affected.sh` exit 0（229 秒、repo-health verdict=pass）、
+repo の検査（提出時の HEAD で実行）: `cargo fmt --all -- --check` exit 0、`bash scripts/dev/test-affected.sh` exit 0（262 秒、repo-health verdict=pass、doc.links・progress.index pass）、
 `cargo clippy --workspace -- -D warnings` exit 0。
 
 ## この unit で変えたもの（attempt 3）

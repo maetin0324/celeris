@@ -51,7 +51,10 @@ proxy 自体に届かないときに汎用 harness へ倒す ADR-0052 D1/D2 は�
 変更は要らない（本番の `[route_defaults.langmem]` は既に 3 候補。`[knowledge.langmem].model` は route が上書きする）。example の候補を 3 つに揃えた。
 
 ## 3. 撤去
-`dispatcher.rs` の誤った doc comment を直した。旧い仕組みの撤去は無い（新しい分岐・flag は足していない）。
+旧い仕組みのコードの撤去は無い（新しい分岐・flag は足していない）。「proxy が Qwen から Claude / GPT に倒す」「`celeris/cheap`」「langmem = Qwen」
+という旧い説明を、次の箇所で今の挙動に直した: `dispatcher.rs` の `langmem_base_url` の doc comment、`task-worker/src/probe.rs` の module doc、
+`config/celeris.example.toml` の `[knowledge.langmem]` の説明と例、`docs/guides/knowledge.md` §7 の設定例と §7.1、
+`task-api` の `knowledge.via` の doc comment（生成物 `api-v1.schema.json`）と `docs/api/v1/api.md` の同じ説明。ADR-0132 には付記を足した。
 
 ## 4. 試験
 - `task-worker` `langmem/tests.rs`: 目印 → `Exhausted`、目印なし → 分類しない、ランナーの判定（接続・5xx・cause の鎖は真、4xx・その他は偽）。

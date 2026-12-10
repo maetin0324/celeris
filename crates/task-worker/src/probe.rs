@@ -2,8 +2,9 @@
 //!
 //! 知識整理 run（`knowledge` ハーネス = `langmem` アダプタ）の設定された接続先を、dispatch の
 //! **直前**に `GET <base_url>/models` で検査する（ADR-0132 D4）。通常は proxy の到達性を見て、
-//! 届かなければ tier `cheap` の汎用ハーネスへ倒す（ADR-0052 D2）。proxy に届く限り、
-//! 個別の LLM source の障害と fallback は proxy が処理する。
+//! 届かなければ tier `cheap` の汎用ハーネスへ倒す（ADR-0052 D2）。proxy の先の source（Qwen など）が
+//! 答えないことはこの検査では見ない。その run は source を cooldown にし、次の run が route の次の候補を選ぶ
+//! （ADR 2026-12-10-knowledge-extraction-source-routing）。
 //!
 //! **LLM は呼ばない**（CLAUDE.md「ディスパッチャやストアに LLM 呼び出しを入れない」）。ここがやるのは
 //! ADR-0043 D3 のコンテナ runtime の probe と同じ種類の、決定的な 1 回の HTTP GET だけ。

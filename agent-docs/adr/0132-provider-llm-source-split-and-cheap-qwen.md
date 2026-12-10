@@ -108,3 +108,10 @@ task `01M44G5KKF8VJ0ARJH8J843T7D`。進捗は [2026-10-04-cheap-local-first](../
 ## 付記（2026-10-11、provider 廃止と source/harness の宣言）
 
 [ADR 2026-10-11 LLM source と harness の選択](2026-10-11-llm-source-harness-selection.md) が、本 ADR の derived source・旧 tiers/tier_models・provider concurrency と、source/harness/provider の責務に関する決定を置き換える。provider は廃止し、LLM source・harness・source と model の選択は新 ADR の各節に従う。cheap の候補列挙を含む routing の優先順位の詳細は、routing 作り直し task で定義する。
+
+## 付記（2026-12-10、LangMem の source の倒し方）
+
+[ADR 2026-12-10 knowledge-extraction-source-routing](2026-12-10-knowledge-extraction-source-routing.md) が D4 の LangMem の部分を置き換える。
+LangMem の model は proxy の `celeris/<tier>` ではなく route（`[route_defaults.langmem]`）が選ぶ具体的な `<source_id>/<model_id>` で、
+proxy の中で別の source に倒れることは無い。proxy に届くが source（Qwen など）が答えない run は、その source を cooldown にし、次の run が route の次の候補を選ぶ。
+proxy 自体に届かないときの ADR-0052 D2 の汎用ハーネスへの fallback は D4 のとおり残る。

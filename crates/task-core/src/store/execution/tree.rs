@@ -1,8 +1,9 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::execution_plan::{ExecutionPlanRow, WorkUnitRow, WorkUnitStatus};
 use crate::model::{Event, Task, TaskId};
 
+use super::checkpoint_window::select_work_unit;
 use crate::store::{SqliteStore, StoreError, TreeAdoption};
 
 impl SqliteStore {
@@ -97,19 +98,7 @@ impl SqliteStore {
         if parent.status.is_terminal() || child.parent_id != Some(parent_id) {
             return Ok(false);
         }
-        let current = tx
-            .query_row(
-                "SELECT id, task_id, plan_id, key, seq, kind, status, blocked_reason, \
-                 depends_on_json, runs, continuations, retries, last_run_id, \
-                 last_checkpoint_run_id, json, created_at, updated_at, phase, lease_run_id, \
-                 lease_expires_at, branch, base_commit, head_commit, integrated_commit, child_task_id, \
-                 needs_decisions_json, rebase_pending FROM work_units WHERE id = ?1 AND task_id = ?2",
-                params![unit.id, parent_id.to_string()],
-                Self::row_to_work_unit,
-            )
-            .optional()?
-            .transpose()?;
-        let Some(current) = current else {
+        let Some(current) = select_work_unit(&tx, &unit.id, parent_id)? else {
             return Ok(false);
         };
         let expected = match replaces {
@@ -241,19 +230,7 @@ impl SqliteStore {
         if owner.status.is_terminal() {
             return Ok(false);
         }
-        let current = tx
-            .query_row(
-                "SELECT id, task_id, plan_id, key, seq, kind, status, blocked_reason, \
-                 depends_on_json, runs, continuations, retries, last_run_id, \
-                 last_checkpoint_run_id, json, created_at, updated_at, phase, lease_run_id, \
-                 lease_expires_at, branch, base_commit, head_commit, integrated_commit, child_task_id, \
-                 needs_decisions_json, rebase_pending FROM work_units WHERE id = ?1 AND task_id = ?2",
-                params![unit_id, owner_id.to_string()],
-                Self::row_to_work_unit,
-            )
-            .optional()?
-            .transpose()?;
-        let Some(current) = current else {
+        let Some(current) = select_work_unit(tx, unit_id, owner_id)? else {
             return Ok(false);
         };
         if current.status != expect_unit_status

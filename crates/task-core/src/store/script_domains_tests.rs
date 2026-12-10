@@ -1751,6 +1751,7 @@ fn script_generation_rejected_rows_migrate_to_invalid() {
              DROP TABLE health_inventory_runs; \
              ALTER TABLE project_repos DROP COLUMN auto_integrate; \
              ALTER TABLE projects ADD COLUMN auto_integrate INTEGER NOT NULL DEFAULT 0; \
+             ALTER TABLE work_units ADD COLUMN last_checkpoint_run_id TEXT; \
              DELETE FROM schema_migrations WHERE version >= 103;",
         )
         .unwrap();

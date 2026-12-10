@@ -437,6 +437,12 @@ pub(crate) const MIGRATIONS: &[(u32, &str)] = &[
         127,
         include_str!("../migrations/0127_cluster_job_waits_nqsv.sql"),
     ),
+    // ADR 2026-12-09-wu-continuation-checkpoint D5: writer の無い `work_units.last_checkpoint_run_id` を消す
+    // （値は `runs` から導く）。
+    (
+        128,
+        include_str!("../migrations/0128_drop_work_unit_last_checkpoint_run_id.sql"),
+    ),
 ];
 
 /// 他の celeris/* ブランチが使っていて、このブランチにはまだ無い版数（0038 work_unit_sessions、

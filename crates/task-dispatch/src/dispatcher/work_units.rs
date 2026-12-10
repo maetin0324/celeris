@@ -1604,21 +1604,20 @@ impl Dispatcher {
         })
     }
 
-    /// ADR-0072 D9（Phase E2）: この WU の continuation の文脈を `runs` 索引から組み立てる
-    /// （events は WU をまたぐ run の区別を持たないため、`events` ではなく `runs` を使う。
-    /// E1 の `build_continuation_context` と同じ役割の WU 版）。
+    /// ADR-0072 D9・ADR 2026-12-09-wu-continuation-checkpoint D4: この WU の continuation の文脈を `runs` 索引の現在の窓
+    /// （[`task_core::execution_plan::checkpoint_window`]）から組み、checkpoint は store が導いた `wu.last_checkpoint_run_id` の run
+    /// から読む。渡す条件は導出値があることと呼び出し元の `is_continuation`（`needs_continuation`、または auto-leaf で `continuations > 0`）。
     pub(super) fn work_unit_continuation_context(
         &self,
         wu: &task_core::WorkUnitRow,
     ) -> Option<task_worker::ContinuationContext> {
+        let checkpoint_run = wu.last_checkpoint_run_id.as_deref()?;
         let runs = self.store.runs_for_work_unit(&wu.id).ok()?;
-        let last = runs.last()?;
+        let window = task_core::execution_plan::checkpoint_window(wu, runs);
+        let last = window.last()?;
         let after_wait = last.status == task_core::RunIndexStatus::Waiting;
-        if wu.continuations == 0 && !after_wait {
-            return None;
-        }
-        let checkpoint = last.checkpoint.clone()?;
-        let checkpoint_json = serde_json::to_value(&checkpoint).ok()?;
+        let cp = window.iter().find(|r| r.run_id == checkpoint_run)?;
+        let checkpoint_json = serde_json::to_value(cp.checkpoint.as_ref()?).ok()?;
         let previous_end = match last.status {
             task_core::RunIndexStatus::Yielded => "yielded".to_string(),
             task_core::RunIndexStatus::Waiting => "waiting(cluster_jobs)".to_string(),
@@ -1632,7 +1631,7 @@ impl Dispatcher {
         } else {
             None
         };
-        let prior_runs: Vec<String> = runs
+        let prior_runs: Vec<String> = window
             .iter()
             .map(|r| format!("Run #{} {}", r.seq, r.status.as_str()))
             .collect();

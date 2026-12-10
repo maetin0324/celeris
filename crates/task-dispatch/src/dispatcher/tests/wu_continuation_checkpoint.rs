@@ -2,14 +2,18 @@
 //! `needs_continuation` を選ぶ条件と、continuation の run の前置き（`RunContext.continuation`）を組む
 //! `Dispatcher::work_unit_continuation_context` が読む checkpoint の一致を確かめる。
 //!
-//! 守る不変条件: どれかの run が checkpoint を残した unit の continuation の run には、checkpoint を持つ最後の run の
-//! checkpoint が前置きに入る。checkpoint を残した run の無い unit は `ready` に戻り、前置きは無い。
+//! 守る不変条件（ADR 2026-12-09-wu-continuation-checkpoint）: unit の現在の窓（ADR-0072 D17: replan の後）の run が
+//! checkpoint を残した unit の continuation の run には、窓の中で checkpoint を持つ最後の run の checkpoint が前置きに
+//! 入る。窓に checkpoint を残した run の無い unit（replan の前の run だけが checkpoint を持つ unit を含む）は `ready` に
+//! 戻り、前置きは無い。
 //!
 //! 既存の試験が検出できない理由: `orphan_work_units::restart_with_checkpoint_preserves_continuation_and_counters` は
 //! unit の状態と計数だけを見て、再 dispatch した run の `RunContext.continuation` を見ない。
 //! `work_units::a_work_unit_yield_continues_with_a_checkpoint_scoped_to_that_work_unit` は最後の run が checkpoint を
-//! 持つ通常の continuation だけを通る。`needed_before_hold_reclaimed_run` は前置きが空になることを「範囲外」と書いて
-//! 確かめない。credential の試験（`credential_e2e`・`credential_resume`）は checkpoint の無い unit しか待たせない。
+//! 持つ通常の continuation だけを通る。`needed_before_hold_reclaimed_run` は直す前、前置きが空になることを「範囲外」と
+//! 書いて確かめなかった。credential の試験（`credential_e2e`・`credential_resume`）は checkpoint の無い unit しか
+//! 待たせない。replan の前の run の checkpoint を回収・credential の再開で新しい版に渡さないこと（D17）を確かめる試験は
+//! 無かった（`wu_cp_keep_replan_`）。
 //!
 //! DB は一時 file、worker は `RunContext` を記録して終わらない probe、時刻は注入時計（credential）か固定の
 //! RFC3339。実 LLM・sleep・壁時計の待ちは使わない（`tokio::time::timeout` は worker の起動の待ちの上限だけ）。
@@ -109,6 +113,12 @@ impl Fixture {
 
     /// unit `a` の run を 1 本足す（`runs` の行と `WorkerStarted`）。`finish` があれば閉じる。
     fn add_run(&self, seq: u32, finish: Option<PastRun>) -> String {
+        self.add_run_at(seq, "2026-12-09T00:00:00Z", finish)
+    }
+
+    /// [`Self::add_run`] の `started_at` を指定する版（replan をまたぐ行は違う `started_at` を持つ。
+    /// ADR 2026-12-09-wu-continuation-checkpoint D2 の並びの同値）。
+    fn add_run_at(&self, seq: u32, started_at: &str, finish: Option<PastRun>) -> String {
         let run = ulid::Ulid::new().to_string();
         self.store
             .append_event(
@@ -139,7 +149,7 @@ impl Fixture {
                 checkpoint: None,
                 usage: None,
                 metrics: None,
-                started_at: "2026-12-09T00:00:00Z".into(),
+                started_at: started_at.into(),
                 finished_at: None,
             })
             .unwrap();
@@ -179,6 +189,43 @@ impl Fixture {
         self.store
             .work_units_apply(self.task, vec![], vec![wu], vec![])
             .unwrap();
+    }
+
+    /// ADR-0072 D17: unit `a` の objective を変えた版を task_ops の replan（`task_ops::execution::replan`、本物の経路）で
+    /// 採用する。持ち越した `a` は `ready` になり、`runs`・`continuations` を 0 に戻し `last_run_id` を落とす（run の行は残る）。
+    fn replan(&self) {
+        let mut spec = self
+            .store
+            .execution_plan_active(self.task)
+            .unwrap()
+            .unwrap()
+            .spec;
+        let a = spec.work_units.iter_mut().find(|w| w.key == "a").unwrap();
+        a.objective = "replan の後の a".into();
+        task_ops::execution::replan(
+            self.store.as_ref(),
+            self.task,
+            spec,
+            "D17".to_string(),
+            task_core::PlanOrigin::Fixture,
+            None,
+            task_core::ExecutionLimits::default(),
+            OffsetDateTime::now_utc(),
+            None,
+        )
+        .unwrap();
+        let a = self.unit();
+        assert_eq!(
+            (
+                a.status,
+                a.runs,
+                a.continuations,
+                a.last_run_id.clone(),
+                a.last_checkpoint_run_id.clone()
+            ),
+            (WorkUnitStatus::Ready, 0, 0, None, None),
+            "the replan carries a over with a fresh window: {a:?}"
+        );
     }
 
     /// 走っている run（`running` の unit と run の行、task の lease）を、割り込みで lease を外した状態にする。
@@ -352,8 +399,8 @@ impl CredentialFlow {
 /// (3) credential の再開: checkpoint を持つ `needs_continuation` の unit（run 1 が checkpoint を残して yield、
 /// `continuations = 1`）が credential の gate で `blocked(waiting_for_auth)` になり、検証の後に requeue される。
 /// unit は `needs_continuation` に戻り、continuation の run の前置きに run 1 の checkpoint が入る。
-/// requeue が読む `work_units.last_checkpoint_run_id` に writer が無い（run 1 が checkpoint を残しても `None`）
-/// ことも同じ試験で確かめる。
+/// requeue が読む `WorkUnitRow.last_checkpoint_run_id` は store が `runs` から導いた値で、止めた時点で run 1 を指す
+/// ことも同じ試験で確かめる（ADR 2026-12-09-wu-continuation-checkpoint D1・D3。前置きの assert はこの値に依る）。
 #[tokio::test]
 async fn wu_cp_repro_credential_resume_keeps_the_continuation_checkpoint() {
     let c = CredentialFlow::new();
@@ -367,8 +414,9 @@ async fn wu_cp_repro_credential_resume_keeps_the_continuation_checkpoint() {
     c.f.set_unit(WorkUnitStatus::NeedsContinuation, 1, 1, &run1);
     let (last_checkpoint_run_id, resumed) = c.hold_and_resume();
     assert_eq!(
-        last_checkpoint_run_id, None,
-        "no writer sets work_units.last_checkpoint_run_id even after run 1 saved a checkpoint"
+        last_checkpoint_run_id,
+        Some(run1),
+        "the store derives last_checkpoint_run_id from run 1's checkpoint"
     );
     let mut d = c.dispatcher();
     let continuation = c.f.dispatch_continuation(&mut d).await;
@@ -432,6 +480,68 @@ async fn wu_cp_keep_yield_continuation_carries_the_last_checkpoint() {
 #[tokio::test]
 async fn wu_cp_keep_credential_resume_without_checkpoint_is_ready() {
     let c = CredentialFlow::new();
+    let (last_checkpoint_run_id, resumed) = c.hold_and_resume();
+    assert_eq!(last_checkpoint_run_id, None);
+    assert_eq!(
+        (resumed.status, resumed.blocked_reason),
+        (WorkUnitStatus::Ready, None)
+    );
+    let mut d = c.dispatcher();
+    assert_eq!(c.f.dispatch_continuation(&mut d).await, None);
+}
+
+/// replan の前の run が checkpoint を残した unit を持ち越す（run 0 が checkpoint を残して yield → replan）。`started_at` は
+/// replan の後の run より前にする。
+fn checkpoint_before_replan(f: &Fixture) {
+    let before = f.add_run_at(
+        1,
+        "2026-12-08T00:00:00Z",
+        Some(PastRun {
+            status: RunIndexStatus::Yielded,
+            completed: Some("replan の前の成果"),
+        }),
+    );
+    f.set_unit(WorkUnitStatus::NeedsContinuation, 1, 1, &before);
+    f.replan();
+}
+
+/// ADR-0072 D17: replan の前の run だけが checkpoint を持つ unit の、replan の後の run（checkpoint 無し）が回収される。
+/// replan の前の checkpoint は新しい版の窓の外なので、unit は `ready` に戻り、次の run に前置きは無い（直す前の
+/// `recover_work_unit` は unit のどの run の checkpoint も数え、`needs_continuation` を選んだ）。
+#[tokio::test]
+async fn wu_cp_keep_replan_reclaim_ignores_the_checkpoint_before_the_replan() {
+    let f = Fixture::new();
+    checkpoint_before_replan(&f);
+    let run1 = f.running_then_interrupted(1, 0);
+    f.finish(
+        &run1,
+        1,
+        PastRun {
+            status: RunIndexStatus::Cancelled,
+            completed: None,
+        },
+    );
+    let mut d = new_active(&f.store, f.probe());
+    let after = f.reclaim(&mut d);
+    assert_eq!(
+        (
+            after.status,
+            after.runs,
+            after.continuations,
+            after.last_checkpoint_run_id.clone()
+        ),
+        (WorkUnitStatus::Ready, 1, 0, None),
+        "{after:?}"
+    );
+    assert_eq!(f.dispatch_continuation(&mut d).await, None);
+}
+
+/// ADR-0072 D17: replan の前の run だけが checkpoint を持つ unit を credential の gate で止めて再開する。導出値は
+/// `None`（新しい版の窓は空）なので、unit は `ready` に戻り、次の run に前置きは無い。
+#[tokio::test]
+async fn wu_cp_keep_replan_credential_resume_ignores_the_checkpoint_before_the_replan() {
+    let c = CredentialFlow::new();
+    checkpoint_before_replan(&c.f);
     let (last_checkpoint_run_id, resumed) = c.hold_and_resume();
     assert_eq!(last_checkpoint_run_id, None);
     assert_eq!(

@@ -5,9 +5,15 @@ use crate::execution_plan::{ExecutionPlanRow, WorkUnitRow};
 use crate::model::{Event, TaskId};
 use crate::transition::{Outcome, Trigger};
 
+use super::judged::{Judge, work_units_apply_judged_tx};
 use crate::store::{SqliteStore, StoreError, format_rfc3339};
 
 impl SqliteStore {
+    /// repair の行の書き込み（review・配送）。ADR-0079 付記（2026-12-10）3. の表の 3・4: 計画の版・task の遷移と repair の行の
+    /// 通常の遷移（`extra_events`。repair の WU を `ready` にする遷移か、atomic な task の `ExecutionPlanned`）を書いた後に、
+    /// 同じ IMMEDIATE transaction で repair の行（`work_units`）を判定の口 `judge` に通して書く。待ちのある repair の WU は、
+    /// 通常の遷移の後ろに止めの遷移（`from` は `ready`）が積まれて `blocked(decision)` で commit される。口が読む events は、
+    /// この writer が書いた版・遷移を含む（commit の後に解放が読む状態と同じ）。
     pub(in crate::store) fn repair_apply(
         &self,
         task_id: TaskId,
@@ -15,16 +21,15 @@ impl SqliteStore {
         extra_events: Vec<Event>,
         new_plan: Option<ExecutionPlanRow>,
         work_units: Vec<WorkUnitRow>,
+        judge: Judge<'_>,
     ) -> Result<Outcome, StoreError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(plan) = &new_plan {
             super::plans::insert_execution_plan_tx(&tx, plan)?;
         }
-        for wu in &work_units {
-            Self::insert_work_unit_tx(&tx, wu)?;
-        }
         let outcome = Self::apply_transition_tx(&tx, task_id, trigger, extra_events)?;
+        work_units_apply_judged_tx(&tx, task_id, work_units, Vec::new(), Vec::new(), judge)?;
         tx.commit()?;
         Ok(outcome)
     }
@@ -35,32 +40,31 @@ impl SqliteStore {
     /// （repair WU。atomic なら `main`（done）も含む）・`extra_events`（`WorkerFinished{role:
     /// reviewer}` / `ReviewVerdict` / repair WU の `WorkUnitTransitioned` 等）を同じトランザクションで
     /// 書く。呼び出し側（`dispatcher.rs`）が D16 の上限（`max_repairs`/`max_repairs_per_class`）を
-    /// 検査済みであることが前提（ここでは検査しない）。
+    /// 検査済みであることが前提（ここでは検査しない）。repair WU の待ちは `judge`（`task_ops::decision::hold::judge_hold`）で
+    /// 同じ transaction の中で止める（`repair_apply`）。
     pub fn review_repair_apply(
         &self,
         task_id: TaskId,
         extra_events: Vec<Event>,
         new_plan: Option<ExecutionPlanRow>,
         work_units: Vec<WorkUnitRow>,
+        judge: Judge<'_>,
     ) -> Result<Outcome, StoreError> {
-        self.repair_apply(
-            task_id,
-            Trigger::ReviewRepair,
-            extra_events,
-            new_plan,
-            work_units,
-        )
+        let trigger = Trigger::ReviewRepair;
+        self.repair_apply(task_id, trigger, extra_events, new_plan, work_units, judge)
     }
 
-    /// 配送の局所修復。Reopen と repair WU を同一トランザクションで保存する。
+    /// 配送の局所修復。Reopen と repair WU（待ちは `judge` で止める。`repair_apply`）を同一トランザクションで保存する。
     pub fn delivery_repair_apply(
         &self,
         task_id: TaskId,
         extra_events: Vec<Event>,
         new_plan: Option<ExecutionPlanRow>,
         work_units: Vec<WorkUnitRow>,
+        judge: Judge<'_>,
     ) -> Result<Outcome, StoreError> {
-        self.repair_apply(task_id, Trigger::Reopen, extra_events, new_plan, work_units)
+        let trigger = Trigger::Reopen;
+        self.repair_apply(task_id, trigger, extra_events, new_plan, work_units, judge)
     }
 
     /// ADR-0072 D17（Phase E4）: replan の採用。旧 `active` な計画を `superseded` にし、新しい版

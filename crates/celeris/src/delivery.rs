@@ -570,7 +570,8 @@ fn make_repair(
         ),
         &stamp,
     );
-    store.delivery_repair_apply(d.task_id, vec![event], new_plan, rows)?;
+    let judge = &task_ops::decision::hold::judge_hold;
+    store.delivery_repair_apply(d.task_id, vec![event], new_plan, rows, judge)?;
     Ok(Some(key))
 }
 

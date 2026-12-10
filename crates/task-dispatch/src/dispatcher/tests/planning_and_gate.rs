@@ -1444,6 +1444,7 @@ async fn reopened_delivery_task_dispatches_only_its_ready_repair_unit() {
             }],
             None,
             vec![repair.clone()],
+            &task_ops::decision::hold::judge_hold,
         )
         .unwrap();
     assert_eq!(store.get(task_id).unwrap().unwrap().status, Status::Ready);

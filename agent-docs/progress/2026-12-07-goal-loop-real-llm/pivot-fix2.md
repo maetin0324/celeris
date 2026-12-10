@@ -137,6 +137,8 @@ wall 225 秒、試行の wall 149 秒）。
 - launcher の log と summary.json の写しは run の成果物 dir の `pivot-stub/` に置いた。
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
+下の結果は commit「pivot-fix2 closeout: 記録 pivot-fix2.md と runbook の確認 4 に pivot-fix2 の有無の確認を足す」の HEAD（stub の E2E・fmt・clippy・nextest・
+Python は同じ内容の作業 tree で、その commit の直前）で流した。その後の差分はこの節の結果の行だけ。
 - `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/pivot-stub"` → exit 0（上）。
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
@@ -145,9 +147,11 @@ wall 225 秒、試行の wall 149 秒）。
   `test_copy_goal_grader` 7・`test_driver_standin` 20・`test_driver_usage` 39・`test_pilot_budget` 23・`test_pilot_daemon` 11・`test_pilot_drain` 15・
   `test_pilot_effect` 21・`test_pilot_gate` 44（計 180）。`-k rejected_by_not_list`（`test_driver_standin.py`）・`-k UnlaunchedReviewer`
   （`test_driver_usage.py`・`test_pilot_gate.py`）も OK。
-- `bash scripts/dev/test-affected.sh` → TEST_AFFECTED_RESULT
+- `bash scripts/dev/test-affected.sh` → exit 0（154 秒）。対象の変更は文書だけ（「試験対象の変更なし（docs のみ等）」）で、Rust・web・Python の試験は選ばれない（Rust と Python は上の行で別に流した）。
+  repo health は `verdict=pass`（`fail_grade=0`・`new=0`・`worsened=1`。worsened は optional の `dup.contract` で、未解決事項の `UsageError` の 1 件）、
+  `doc.links`・`adr.numbers`・`progress.index`・`human-text`・`deps.cycle` は pass。health の道具の試験 `Ran 126 tests`・OK、`repo_health_gate: all checks passed`。
 - `bash scripts/dev/check-doc-links.sh`・`bash scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check`・
-  `sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv` → DOC_CHECKS_RESULT
+  `sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv` → 4 つとも exit 0（`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`、`check-doc-layout: ok`）。
 
 ## 未解決事項
 - 実 LLM の C11 の pivot の再試行は未実施。人（運用者）が [runbook.md](runbook.md) の『pivot の再試行』で流す。その前に確認 4 の 7 行が `ok` になること

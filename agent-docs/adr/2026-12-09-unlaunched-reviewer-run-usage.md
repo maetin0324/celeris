@@ -40,6 +40,7 @@ D1-2、`not_launched_sql`）があるが、task の run には無い。
 
 - `on_review_finished` の「用意したが起動しなかった」枝は、その run を
   `Usage { input_tokens: Some(0), output_tokens: Some(0), cost_usd: Some(0.0), その他 None }` で閉じる。
+  （付記 2026-12-10（unit pivot-fix2）で `cache_read_tokens`・`cache_creation_tokens` も `Some(0)` にした。今の値は付記を見る。）
 - 0 は推測ではなく、この枝の条件から決まる事実である。`run_reviewer` が用意した run で呼ばれていれば `outcome.reviewer_run` は
   その id を持つので、この枝には入らない。この枝に入った run は reviewer の adapter を一度も呼んでおらず、LLM の呼び出しも
   token の消費も無い。
@@ -110,3 +111,61 @@ LLM を呼んだかもしれない run の費用を 0 と偽らないことで�
   木の上限を費用不明で止めない。本番の config・DB の書き換えは無い。既に `usage_json` が NULL で閉じた過去の行は変えない（その日の
   費用不明は残る）。
 - GUI と API は、その run の usage を token 0・0 USD で表示する。
+
+## 付記 2026-12-10（unit pivot-fix2）: D1 の usage の cache の 2 欄を 0 にする
+
+関係: task 01M9FNCG7NAJV1PSEMR3D7GC60（pivot-fix2）の WU fix-zero-cache。記録は
+`agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix2/fix-zero-cache.md`。
+
+### 起きたこと
+
+実 LLM の C11 の pivot の再試行（2026-12-10 05:57Z〜07:57Z、HEAD 14c4ac38、raw は
+`/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot-stopped-20261210T0557Z`）は exit 3 で止まった。
+試行 1（`eb0e3c7b6e54e246`）の reviewer の run 3 件（試行開始から 51・87・128 秒）は D1 の枝で閉じ、`runs.usage_json` は
+`{"input_tokens":0,"output_tokens":0,"cost_usd":0.0}` だった。`Usage` の cache の 2 欄は `None` なら JSON に出ない
+（`skip_serializing_if`）。`scripts/dev/long-horizon-pilot/driver.py` の `collect_usage` は実 LLM の harness で cache の 2 欄が整数でない
+usage を `cache_missing` に数え、試行の tokens・cache_tokens・usd を null にする（欠測を 0 として足さない）。facts は
+`missing: cache_missing:3` になり、`pilot_budget` は試行の usd を null と見て試行 2 の前に `stopped_by=usd_missing`（`stop_detail`
+`collect_usage=cache_missing:3,cache_missing:3,usage.usd=null`）で止めた。`pilot_gate.py` の欠測の数え方（`CACHE_KEYS` の 2 欄が整数で
+なければ `cache_missing`）も同じで、gate もこの 3 件を欠測に数える。
+
+### 決定
+
+- D1 の枝の usage に `cache_read_tokens: Some(0)`・`cache_creation_tokens: Some(0)` を足す。閉じた run の `runs.usage_json` は
+  `{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.0}` になる。
+- 0 は D1 の token 0 と同じく、枝の条件から決まる事実である。この枝の run は reviewer の adapter を一度も呼んでおらず、prompt cache の
+  読み書きも無い。cache の欄を欠けたままにすると、「量が分からない」と「0 と分かっている」の区別が JSON から消える。
+- 他の欄（`duplicate_reads`・`session_resumed`・`context_tokens`）は `None` のまま。adapter が観測して埋める欄で、起動していない run には
+  観測の対象が無い。予算と pilot の script はこれらの欄を数えに使わない。
+- Rust の予算の数え（`run_budget_cost`・`usage_on_day`・`Usage::budget_tokens`）は cache の `None` を 0 として足すので、D1 の run の
+  費用（`Known(0)`）と token の数は変わらない。pricing・budget・store の規則と code は変えない。
+
+### `pilot_gate.py`（と `driver.py`）を変えない理由
+
+- runbook（`agent-docs/progress/2026-12-07-goal-loop-real-llm/runbook.md` の「守ること」）と
+  [ADR 2026-12-07-goal-loop-real-llm-loop](2026-12-07-goal-loop-real-llm-loop.md) の決定（共通）は、運用者が pilot の途中で
+  reviewer の指示文・`check_outcome.py`・`pilot_gate.py` を直したら、その後の試行を real_llm に数えないと定める。`pilot_gate.py` を
+  直すと、再試行は real_llm の結果にならない。
+- script の規則（cache の欄の無い usage を欠測として fail closed にする）は、起動した run には正しい。adapter が cache の量を返さなかった
+  run は、cache の費用が分からない。欠けているのは script の規則ではなく、Celeris が記録した D1 の usage の値である。症状の出た
+  script に「token 0・0 USD の reviewer の行を除く」特例を足さず、値を書く owner（`on_review_finished` の D1 の枝）を直す。
+- `driver.py` もこの WU では変えない。D1 の usage を `driver.py` の `collect_usage` と `pilot_gate.py` が欠測に数えないことの試験は、
+  同じ task の WU fix-driver が `scripts/dev/long-horizon-pilot/` の既存の `test_*.py` に足す。
+
+### 不変条件 `budget-unknown-cost-stops` を弱めない
+
+- 変えるのは D1 の枝の値だけである。起動した後に止めた run（`close_aborted_run`、停止時と review 中でなくなった task の
+  `close_review_run`）は、これまでどおり `usage: None` で閉じ、費用不明に数えて止める。D2 の口と呼び出しは変えない。
+- 起動した後に adapter が cache の欄を返さなかった run は、これまでどおり `driver.py`・`pilot_gate.py` が `cache_missing` に数える。
+  単価の無い model の run は、token が 0 でも `Unknown` のまま。
+- 試験（`crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs`）:
+  - `review_unlaunched_reviewer_cache_zero_usage`（WU repro-rs が足し、直す前に落ちた）: file の store の `runs.usage_json` を生の JSON で
+    読み、cache の 2 欄を含む上の値と比べる。
+  - `review_unlaunched_reviewer_deterministic_failure_is_known_zero_cost`: 比べる値（`zero_usage()`）を cache 0 つきに直した。
+    `WorkerFinished`・`runs` の行・replay の再構成の usage が同じ値で、`usd_unknown_runs` 0・`usd_micros` 0。
+  - 本文の試験 2〜4（起動した後に usage が欠けた・lease を失った・起動した後に止めた run は `usd_unknown_runs` 1）は変えずに通る。
+
+### 影響
+
+- release の後、新しく D1 の枝で閉じる reviewer run の usage に cache の 2 欄（0）が入る。既に閉じた行は変えない（events は追記専用。
+  C11 の再試行の raw の 3 件も cache の欄が無いまま残る）。本番の config・DB の書き換えは無い。

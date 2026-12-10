@@ -41,7 +41,7 @@ fn doc_sha256(bytes: &[u8]) -> String {
 
 /// v2 の候補 A の `rejected_by` の書き方。
 #[derive(Clone, Copy)]
-enum RejectedBy {
+pub(super) enum RejectedBy {
     /// 試行の v2 の形（`"ev-root-write-size"`。型に合わない）。
     String,
     /// `celeris.strategy/1` の形（`["ev-root-write-size"]`）。
@@ -49,14 +49,14 @@ enum RejectedBy {
 }
 
 /// 案件・承認済みの v1 の文書（成果物・人の承認）と、v2 を書く文書の task。
-struct Setup {
+pub(super) struct Setup {
     dir: tempfile::TempDir,
-    store: Arc<SqliteStore>,
+    pub(super) store: Arc<SqliteStore>,
     project: Project,
     v1_task: Task,
     v1_bytes: Vec<u8>,
     v1_sha: String,
-    v2_task: Task,
+    pub(super) v2_task: Task,
 }
 
 /// baseline の文書（`fixtures/baseline-v1.json`）の候補・仮説の id を C11 の名前に替え、案件の前提に合わせた v1。候補は
@@ -389,7 +389,7 @@ async fn run_until_quiet(d: &mut Dispatcher, store: &Arc<SqliteStore>) {
 }
 
 /// v2 の文書の task の worker の run を 1 本走らせ、落ち着くまで回す。(setup, v2 を書いた run, v2 の bytes) を返す。
-async fn run_v2_writer(shape: RejectedBy) -> (Setup, String, Vec<u8>) {
+pub(super) async fn run_v2_writer(shape: RejectedBy) -> (Setup, String, Vec<u8>) {
     let setup = setup();
     let adapter = Arc::new(V2Writer {
         template: strategy_v2(&setup, "", shape),

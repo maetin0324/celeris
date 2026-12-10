@@ -79,10 +79,14 @@ fn rates() -> BudgetRates {
     .unwrap()
 }
 
+/// 起動しなかった reviewer run の usage（ADR 2026-12-09-unlaunched-reviewer-run-usage D1 と付記 2026-12-10。token・cache の
+/// 4 欄が 0、`cost_usd` 0.0）。
 fn zero_usage() -> Usage {
     Usage {
         input_tokens: Some(0),
         output_tokens: Some(0),
+        cache_read_tokens: Some(0),
+        cache_creation_tokens: Some(0),
         cost_usd: Some(0.0),
         ..Usage::default()
     }
@@ -187,7 +191,7 @@ async fn finish_review(d: &mut Dispatcher, task_id: TaskId) {
 }
 
 /// 不変条件（ADR 2026-12-09-unlaunched-reviewer-run-usage D1・D2）: 決定的な check（`false`）が落ちて reviewer を起動しなかった
-/// review の後、用意した reviewer run は費用 0 の既知の usage（token 0・0 USD）で閉じる。`WorkerFinished`・`runs` の行・replay の
+/// review の後、用意した reviewer run は費用 0 の既知の usage（token・cache 0・0 USD）で閉じる。`WorkerFinished`・`runs` の行・replay の
 /// 再構成の usage は同じ値で、その日の `usage_on_day` は `usd_unknown_runs` 0・`usd_micros` 0（行は数えに入り、`Known(0)`）。
 ///
 /// 既存の試験で検出できない理由: `ownerless_runs.rs` の `a_reviewer_run_not_launched_because_a_check_failed_is_closed` は行が

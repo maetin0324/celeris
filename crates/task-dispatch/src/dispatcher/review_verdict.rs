@@ -32,9 +32,8 @@ impl Dispatcher {
         // 用意した Reviewer run（`spawn_review` が `WorkerStarted{role: reviewer}`・`runs` 行・quota を
         // 起こした）を、決定的な検査が落ちた等で起動しなかった。ここで閉じないと `runs` 行は Task が
         // 終端になるまで `running` のまま残る（Reviewer run は lease を持たない）。判定の扱いは変えない。
-        // adapter を呼ぶのは `run_reviewer` だけで、呼べば `outcome.reviewer_run` がこの run を指す。LLM を呼んでいない
-        // ので費用 0 の既知の usage で閉じる（予算が費用不明に数えない。ADR 2026-12-09-unlaunched-reviewer-run-usage D1）。
-        // cache の 2 欄も 0 が事実なので入れる（欠けると pilot の script が cache 欠測に数える。同 ADR 付記 2026-12-10）。
+        // adapter を呼ぶのは `run_reviewer` だけで、呼べば `outcome.reviewer_run` がこの run を指す。LLM を呼んでいないので
+        // token・cache・費用が 0 の既知の usage で閉じる（ADR 2026-12-09-unlaunched-reviewer-run-usage D1・付記 2026-12-10）。
         if let Some(e) = entry.as_ref()
             && let Some(provisioned) = e.review_run_id.as_deref()
             && outcome.reviewer_run.as_ref().map(|r| r.run_id.as_str()) != Some(provisioned)
@@ -194,21 +193,19 @@ impl Dispatcher {
         }
         // ADR 2026-10-23-required-checks-bound-to-candidate: 必須検査の結果を、この review が固定した
         // 基底 SHA・候補 SHA に束ねて残す（reviewer が延期でも、合格は同じ束縛の再 review で再利用される）。
-        {
-            for result in &outcome.required_checks {
-                if let Some(binding) = &result.binding {
-                    self.store.append_event(
-                        task_id,
-                        &Event::RequiredChecksEvaluated {
-                            review_run: review_run.clone(),
-                            repo_id: binding.repo_id,
-                            target_sha: binding.target_sha.clone(),
-                            reviewed_sha: binding.reviewed_sha.clone(),
-                            definition_sha256: result.definition_sha256.clone(),
-                            results: result.results.clone(),
-                        },
-                    )?;
-                }
+        for result in &outcome.required_checks {
+            if let Some(binding) = &result.binding {
+                self.store.append_event(
+                    task_id,
+                    &Event::RequiredChecksEvaluated {
+                        review_run: review_run.clone(),
+                        repo_id: binding.repo_id,
+                        target_sha: binding.target_sha.clone(),
+                        reviewed_sha: binding.reviewed_sha.clone(),
+                        definition_sha256: result.definition_sha256.clone(),
+                        results: result.results.clone(),
+                    },
+                )?;
             }
         }
 

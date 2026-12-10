@@ -1,13 +1,13 @@
 ---
 title: fix-zero-cache — 起動しなかった reviewer run の usage の cache の 2 欄を既知の 0 にする
 tasks: [01M9FNCG7NAJV1PSEMR3D7GC60]
-status: done
+status: blocked
 updated: 2026-12-10
-completed: 2026-12-10
 ---
 # fix-zero-cache（WU）
 
-完了日: 2026-12-10
+状態: blocked（計画の範囲 check の誤りを申告して replan を待つ。下の「2 回目の run」）。コードと試験は下の結論のとおりで、
+`review_unlaunched_reviewer_` の 5 件・clippy・fmt・repo health は通る。
 
 基準は `$CELERIS_WU_BASE`（task の branch の先端。done の repro-rs・repro-py を含む）。変えたのは次の 4 file だけ。
 `scripts/dev/long-horizon-pilot/`（`driver.py`・`pilot_gate.py`）・C11 の fixtures・oracle・`check_outcome.py`・評価器の prompt・
@@ -15,6 +15,8 @@ rubric・`approval-item5.json`・pricing・budget・store・`leases.rs` は変�
 
 - `crates/task-dispatch/src/dispatcher/review_verdict.rs`: `on_review_finished` の D1 の枝（用意したが起動しなかった reviewer run）の
   usage に `cache_read_tokens: Some(0)`・`cache_creation_tokens: Some(0)` を足した。
+  repo health の `size.responsibility-growth` を増やさないため、同じ関数の `RequiredChecksEvaluated` を残す for 文を囲む不要な `{ }`
+  を外し（挙動は同じ）、D1 の枝の注釈を 5 行のままにした（下の「2 回目の run」）。
 - `crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs`: 既存の試験が比べる `zero_usage()` を cache 0 つきに直した
   （repro-rs の申し送り）。
 - `agent-docs/adr/2026-12-09-unlaunched-reviewer-run-usage.md`: 付記 2026-12-10（unit pivot-fix2）を足し、D1 の箇条に付記への 1 行を足した。
@@ -57,7 +59,31 @@ rubric・`approval-item5.json`・pricing・budget・store・`leases.rs` は変�
 - `bash scripts/dev/test-affected.sh` は流していない（計画の指示。後の WU fix-doc-type が直すまで
   `strategy_doc_type_string_rejected_by_makes_no_approval_decision` が落ちる。test-affected は fix-doc-type と段の統合が流す）。
 
+## 2 回目の run（run 01M9FT2MKR8TF2AQC4GVCK7QTY）
+1 回目の run の後の check が 2 つ落ちた。
+
+1. repo health（`celeris:repo-health/1`）の `size.responsibility-growth` が worsened 2 件:
+   関数 `Dispatcher::on_review_finished` の行が 495 → 498（注釈 1 行と cache の 2 欄）、module `crates/task-dispatch/src/dispatcher` の
+   本体の行が 2 行増えた。直し: 同じ関数の `RequiredChecksEvaluated` の for 文を囲む不要な block の `{`・`}` を外し、注釈を既存の 5 行に
+   収めた。関数の行は 495、module の本体の行は base と同じ。
+   `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（`verdict=pass`、`new=0 worsened=0 existing=710`）。
+2. 範囲 check（scope）が `crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs` を範囲外として exit 1。
+   この file の変更（`zero_usage()` に cache 0 を足す）を戻すと、既存の試験
+   `review_unlaunched_reviewer_deterministic_failure_is_known_zero_cost` が落ちる。この試験は `WorkerFinished`・`runs` の行・replay の
+   usage を `Usage` の等値で `zero_usage()` と比べ、cache の欄が `None` であることを正しいとして固定している（repro-rs の試験の注釈にも
+   同じ記述がある）。このため、受け入れ条件 0（`review_unlaunched_reviewer_` の試験が全部通る）と範囲 check（許す path は
+   `review_verdict.rs`・ADR・`agent-docs/progress/` だけ）は同時に満たせない。計画の問題として申告した（result.json の
+   `yield.plan_issue`）。直し方の案: この WU の範囲 check の許す path に
+   `crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer\.rs` を足す。
+
+提出時の HEAD で実行（この run）:
+- `cargo nextest run -p task-dispatch -E 'test(review_unlaunched_reviewer_)'` → exit 0、5 件 pass。
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0。
+- 範囲 check（計画の cmd）→ exit 1（`out of scope: crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs`）。
+
 ## 未解決事項（後の unit への申し送り）
+- 計画: fix-zero-cache の範囲 check に `crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs` を足す（上の 2）。
 - fix-driver: D1 の新しい usage（cache の 2 欄つき）を `driver.py` の `collect_usage` と `pilot_gate.py` が欠測に数えないことの試験を
   `scripts/dev/long-horizon-pilot/` の既存の `test_*.py` に足す。`pilot_gate.py` は変えない。
 - closeout: 本番への移行は release の後に新しく閉じる行だけが変わる（既に閉じた行は変えない）。本番の config・DB の書き換えは無い。

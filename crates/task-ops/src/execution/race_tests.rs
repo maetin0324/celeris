@@ -258,8 +258,8 @@ fn assert_replay(store: &SqliteStore) {
 
 /// 付記（2026-12-10）3. の表の 16（replan の止め。`plan_replan` → `execution_plan_replan_tx`。CoS の `put_plan_audited` も同じ
 /// `plan_replan`）と表の 2（credential の再開）の競合: u が credential の登録を待つ（`blocked(waiting_for_auth)`）。人の replan
-/// （v2）が u を指す計画の決定 d（`needed_before: ["u"]`）を足す。`plan_replan` が節点の unit・決定を読み終えて返す直前（hook の
-/// 中）に、credential の thread が u を再開する（`blocked` → `ready`、理由 `credential_resumed`。d はまだ無いので止めない）。
+/// （v2）が u を指す計画の決定 d（`needed_before: ["u"]`）を足す。`plan_replan` が節点の unit・決定を読み終えた後・返す前（hook
+/// `AFTER_REPLAN_READ` の中。`replan_reason` の先頭）に、credential の thread が u を再開する（`blocked` → `ready`、理由 `credential_resumed`。d はまだ無いので止めない）。
 /// replan の直後に u は `blocked(decision)`。d に答えると `ready` に戻る。
 #[test]
 fn needed_before_hold_race_adoption_hold() {

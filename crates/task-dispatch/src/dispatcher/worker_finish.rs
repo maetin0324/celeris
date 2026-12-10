@@ -825,10 +825,6 @@ impl Dispatcher {
         // `blocked(decision)` を 1 トランザクションで残す（工程の判定〈下の `settle_phase`〉より前）。
         if let Some(found) = worker_decisions.take() {
             tracing::info!(%task_id, %run_id, decisions = found.count, self_hold = found.self_hold, held = found.held_rows.len(), "the worker asked humans for decisions (ADR-0079 D7)");
-            #[cfg(test)]
-            if let Some(hook) = BEFORE_WORKER_DECISIONS_WRITE.with(|h| h.borrow_mut().take()) {
-                hook();
-            }
             if let Err(e) =
                 self.store
                     .work_units_apply(task_id, Vec::new(), found.held_rows, found.events)
@@ -1530,14 +1526,4 @@ fn worker_checkpoint_input(
     yield_checkpoint
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .or_else(|| artifacts_dir.and_then(crate::checkpoint::read_worker_checkpoint))
-}
-
-#[cfg(test)]
-thread_local! {
-    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 15 の競合の再現。`needed_before_hold_race_decision_hold`）。
-    /// `worker_decisions`（`tree_units.rs`）が節点の unit を読んだ後・決定の要求と止めの行を書く前に 1 回だけ呼ぶ。別の thread
-    /// （credential・API）がその間に unit を書く形を、sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の
-    /// lock を持たずに呼ぶ）。
-    pub(crate) static BEFORE_WORKER_DECISIONS_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
 }

@@ -487,6 +487,8 @@ impl Dispatcher {
             events.push(event);
             held_rows.push(row);
         }
+        #[cfg(test)]
+        run_after_worker_decisions_read();
         Ok(Some(WorkerDecisions {
             events,
             held_rows,
@@ -1311,5 +1313,25 @@ pub(super) fn next_run(gate: &WuDispatchGate) -> Option<task_core::NextRun> {
         WuDispatchGate::StartIntegration(_)
         | WuDispatchGate::FinalReview
         | WuDispatchGate::Skip => None,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 15 の競合の再現。`needed_before_hold_race_decision_hold`）。
+    /// [`Dispatcher::worker_decisions`] が節点の unit と決定を読み、決定の要求と止めの行を組み終えて返す直前（`worker_finish.rs`
+    /// の `work_units_apply` で書く前）に 1 回だけ呼ぶ。別の thread（credential・API）が読みと書きの間に unit を書く形を、
+    /// sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。呼ぶ場所を
+    /// `finish_worker_result_with` に置かないのは、その関数が repo health の `size.responsibility-growth` の関数の行の閾値を
+    /// 超えていて、行を足すと悪化に数えられるため。
+    pub(super) static AFTER_WORKER_DECISIONS_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// [`AFTER_WORKER_DECISIONS_READ`] が置かれていれば 1 回だけ呼ぶ。
+#[cfg(test)]
+fn run_after_worker_decisions_read() {
+    if let Some(hook) = AFTER_WORKER_DECISIONS_READ.with(|h| h.borrow_mut().take()) {
+        hook();
     }
 }

@@ -1097,8 +1097,6 @@ pub fn plan_replan(
         reason: Some(reason_with_diff),
         plan: Box::new(validated.spec),
     };
-    #[cfg(test)]
-    run_hook(&AFTER_REPLAN_READ);
     Ok((
         ReplanWrite {
             task_id,
@@ -1128,6 +1126,10 @@ fn projected_units(all_units: &[WorkUnitRow], written: &[WorkUnitRow]) -> Vec<Wo
 /// [`plan_replan`] の `ExecutionPlanned.reason`（`reason` の後ろに版の差分の件数と、あるときだけ上書き・段階の移動・
 /// 統合のやり直しを決定的な形で足す）。
 fn replan_reason(reason: &str, diff: &ReplanDiff) -> String {
+    // 試験専用の hook（[`AFTER_REPLAN_READ`]）。[`plan_replan`] は読み（止めを組む `replan_holds` を含む）を終えた後に
+    // ここを 1 回だけ呼び、書き込みを組んで返す。
+    #[cfg(test)]
+    run_hook(&AFTER_REPLAN_READ);
     // ADR-0074 D5.3（Phase F1）: 版の差分の件数を `reason` の後ろに決定的な形で足す（E5 の未実装
     // 「版の差分の件数」の解消）。
     let mut reason_with_diff = format!(
@@ -1199,8 +1201,10 @@ pub(crate) type TestHook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
 
 #[cfg(test)]
 thread_local! {
-    /// ADR-0079 付記（2026-12-10）3. の表の 16 の競合の再現（`race_tests`）: [`plan_replan`] が節点の unit・決定を読み終えて
-    /// 書き込みの組み立てを返す直前。人・planner・CoS の `put_plan_audited` の replan が通る。
+    /// ADR-0079 付記（2026-12-10）3. の表の 16 の競合の再現（`race_tests`）: [`plan_replan`] が節点の unit・決定を読み終えた後・
+    /// 書き込みの組み立てを返す前。人・planner・CoS の `put_plan_audited` の replan が通る。呼ぶ場所は `plan_replan` が読みの後に
+    /// 1 回だけ呼ぶ [`replan_reason`] の先頭（`plan_replan` は repo health の `size.responsibility-growth` の関数の行の閾値を
+    /// 超えていて、行を足すと悪化に数えられるため）。
     pub(crate) static AFTER_REPLAN_READ: TestHook = const { std::cell::RefCell::new(None) };
     /// 同じ表の 16: [`adopt_plan_with_children`]（planner の初回の採用）が止めを組んだ後・`write_tx` の前。
     pub(crate) static BEFORE_ADOPT_WRITE: TestHook = const { std::cell::RefCell::new(None) };

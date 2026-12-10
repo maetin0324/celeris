@@ -21,8 +21,9 @@
 //!   `cancelled` にする（規則は変えない）ので、y は `ready` にならない。見るのは、v が止めた後続 q を取り下げが古い行
 //!   （`pending`）で書き戻さないこと（取り消しの遷移の `from` が止めの `blocked`）。
 //! - `needed_before_hold_race_decision_hold`: `worker_decisions` が節点の unit を読んだ後・決定の書き込みの前（試験専用の hook
-//!   `BEFORE_WORKER_DECISIONS_WRITE`）に、credential の再開が `blocked(waiting_for_auth)` の y を `ready` にする。決定の書き込みの
-//!   直後に y は、決定を出した run の止めの遷移（`from` は `ready`）で `blocked(decision)`。
+//!   `tree_units::AFTER_WORKER_DECISIONS_READ`。`worker_decisions` が返す直前）に、credential の再開が
+//!   `blocked(waiting_for_auth)` の y を `ready` にする。決定の書き込みの直後に y は、決定を出した run の止めの遷移
+//!   （`from` は `ready`）で `blocked(decision)`。
 //!
 //! 既存の試験で検出できない理由（3 件に共通）: `needed_before_hold.rs` の解放・取り下げ・決定を出す側の試験は、解放と決定の
 //! 書き込みを 1 つずつ順に終える（計画と書き込みの間に別の writer が入らない）。読みを書き込みの transaction の外で行っても
@@ -41,7 +42,7 @@ use crate::credential_resume::{
     BEFORE_REQUEUE_WRITE, CredentialResumer, CredentialVerifier, FileSecretSource, VerifyOutcome,
 };
 use crate::dispatcher::CredentialGate;
-use crate::dispatcher::worker_finish::BEFORE_WORKER_DECISIONS_WRITE;
+use crate::dispatcher::tree_units::AFTER_WORKER_DECISIONS_READ;
 use task_core::WorkUnitStatus::{Blocked, Pending, Ready};
 
 /// 検証を常に通す（秘密の値は見ない）。
@@ -374,7 +375,7 @@ async fn needed_before_hold_race_decision_hold() {
     {
         let (store, resumed, secret_dir) =
             (store.clone(), resumed.clone(), dir.path().to_path_buf());
-        BEFORE_WORKER_DECISIONS_WRITE.with(|h| {
+        AFTER_WORKER_DECISIONS_READ.with(|h| {
             *h.borrow_mut() = Some(Box::new(move || {
                 assert!(!has_decision(&store, root_id, "w"), "w is not written yet");
                 std::fs::write(secret_dir.join(SECRET), "sk-test\n").unwrap();

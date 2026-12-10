@@ -1,8 +1,7 @@
 ---
 title: fix-doc-type — 型に合わない戦略の文書では承認の決定を作らず、違反を書いた側に返す
 tasks: [01M9FNCG7NAJV1PSEMR3D7GC60]
-status: done
-completed: 2026-12-10
+status: running
 updated: 2026-12-10
 ---
 # fix-doc-type（WU）
@@ -46,7 +45,23 @@ updated: 2026-12-10
   求める `strategy_doc_type` の作り（非木の task）に替え、人・`cos:`・`operator:` の答えの照合の assert は同じにした。
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
-RESULTS_PLACEHOLDER
+1 回目の run（run 01M9FVP5ESZ34738MPH0W9Y4GT）の commit「承認の要求 strategy-approve-v<n> は指す戦略の文書が照合を通るときだけ決定にし、違反を書いた run に返す」で実行:
+- `cargo nextest run -p task-dispatch -E 'test(strategy_doc_type_) | test(review_unlaunched_reviewer_) | test(nontree_) | test(tree_decisions) | test(goal_loop_impl_e2e_strategy)'`
+  → exit 0、42 件 pass（`strategy_doc_type_` 2 件を含む）。
+- `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/pivot-stub-fix"` → exit 0（9b: strategy-replan → stub CoS v2 → strategy_v2 approve →
+  root 2、end=achieved、o1 reached）。stub を直す前は 1 回目 exit 1（v1 の setup task が ready のまま。`research_question.references` が空）、2 回目 exit 1
+  （v2 の承認の要求が決定にならず wall_limit。反証の証拠に `source` が無い）。
+- `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
+- `bash scripts/dev/test-affected.sh` → exit 1。repo health の `size.responsibility-growth` が fail（module `crates/task-dispatch/src/dispatcher` の本体の行
+  32382、worsened 2）。新しい file `dispatcher/tree_units/strategy_approval.rs` と `worker_decisions` の呼び出しの行が dispatcher の module に増えたため。
+  試験の段には進んでいない。
+
+## 次の run でやること（health の fail の直し）
+- 文書の読みを dispatcher の module の外に移す: `dispatcher/tree_units/strategy_approval.rs` を `crates/task-core/src/strategy/` の下の submodule に移し、
+  task-ops の `workspace::local_dir`（成果物の file の読み）と `knowledge::read_page`（knowledge の参照）は dispatcher から closure で渡す。
+  `strategy` の module の注釈（store を読まない）に、この submodule だけが store を読むことを書く。
+- `worker_decisions` の呼び出しを base と同じ 3 行に収める（`verify` を変数にし、引数を 1 行に）。dispatcher の module の本体の行を base から増やさない。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0 を確かめてから test-affected・clippy・fmt・stub の E2E・範囲 check を流し直す。
 
 ## 未解決事項（後の unit への申し送り）
 - fix-driver: 受け付けなかった要求のまとめの決定（key `rejected`）に代役の driver が答えないと、実 LLM の試行は文書の task で止まり壁時計で終わる。

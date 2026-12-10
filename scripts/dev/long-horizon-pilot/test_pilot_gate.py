@@ -7,6 +7,8 @@
 （PreFix）と、今の driver・gate では「不明」になること（Missing）を並べる。
 SetupRates（test_setup_rates_）は、試行の daemon が開始時の戦略 v1 の setup の run の費用を数えられる（daemon の予算が
 usd_unknown で止まらない）ことを config の段で確かめる（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 段 pilot-fix）。
+TrialBudget（test_trial_budget_）は、試行の daemon の [project_controller.budget] が driver の引数の上限（CoS の chat run の起動数の
+既定 30 を含む）を持つことを確かめる（同じ ADR の付記 2026-12-10（unit trial-cos-cap））。
 """
 import contextlib
 import copy
@@ -18,7 +20,6 @@ import sqlite3
 import sys
 import tempfile
 import tomllib
-import types
 import unittest
 from unittest import mock
 
@@ -446,7 +447,8 @@ cache_write_per_million = 2.0
 OTHER_TABLE = SAME_TABLE.replace("input_per_million = 1\n", "input_per_million = 3.0\n")
 
 
-class SetupRates(unittest.TestCase):
+class TrialConfigCase(unittest.TestCase):
+    """SetupRates と TrialBudget の共有の helper（試験は持たない）: driver.Trial を作り write_config の config.toml を読む。"""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = pathlib.Path(self.tmp.name)
@@ -456,14 +458,17 @@ class SetupRates(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.addCleanup(self.tmp.cleanup)
 
-    def trial(self, case, llm_toml, harness="config"):
+    def trial(self, case, llm_toml, harness="config", extra=()):
+        # 引数は driver の argparse で組む（launcher と同じ形。足した引数は既定値で入る）。--max-usd-per-day は launcher が
+        # --harness config の試行に渡す値（C11 の usd_per_trial 6.0）。
         llm = self.dir / "llm.toml"
         llm.write_text(llm_toml)
-        a = types.SimpleNamespace(
-            state=str(self.dir / f"state-{case}"), out=str(self.dir / "out"), fixtures=str(FIXTURES), case=case,
-            harness=harness, llm_config=str(llm), cos_route=COS_ROUTE, cos_max_turns=40, cos_max_wall=1800,
-            coalesce_secs=1, max_roots_per_day=10, max_usd_per_day=6.0, stub_tamper=False, forge=False,
-            stub_no_output=False)
+        a = driver.arg_parser().parse_args([
+            "--state", str(self.dir / f"state-{case}"), "--out", str(self.dir / "out"), "--fixtures", str(FIXTURES),
+            "--bundle", str(self.dir / "bundle"), "--celeris", "/nonexistent/celeris",
+            "--script-deploy", "/nonexistent/script-deploy", "--case", case, "--harness", harness,
+            "--llm-config", str(llm), "--cos-route", COS_ROUTE, "--cos-max-turns", "40", "--cos-max-wall", "1800",
+            "--max-usd-per-day", "6.0", *extra])
         return driver.Trial(a)
 
     def config(self, t, allowed, setup=False):
@@ -475,6 +480,8 @@ class SetupRates(unittest.TestCase):
         t.pid = "P1"
         return self.config(t, ["P1"])
 
+
+class SetupRates(TrialConfigCase):
     def test_setup_rates_trial_config_prices_the_setup_runs(self):
         t = self.trial("C11", LLM_CONFIG)
         _, setup = self.config(t, [], setup=True)
@@ -546,6 +553,35 @@ class SetupRates(unittest.TestCase):
         self.assertEqual(text.count('[budget_rates."model-1"]'), 1, text)
         self.assertEqual(sorted(trial["budget_rates"]), ["model-1"])
 
+
+# ---- TrialBudget: 試行の daemon の config の [project_controller.budget] ----
+# daemon・cargo・LLM・外部 network を使わない。SetupRates と同じく driver.Trial の write_config が書く config.toml を tomllib で読む。
+# 守る不変条件（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-10（unit trial-cos-cap））:
+# - 試行の daemon（setup の daemon も同じ config を書く）の [project_controller.budget] max_cos_inputs_per_day は driver の引数
+#   --max-cos-inputs-per-day の値（既定 30）。daemon の予算の guard（task_ops::project_budget::exceeded）は案件の CoS の chat run の
+#   起動数をこの上限と比べる。書かなければ daemon の既定の 10 になり、規則 9b の経路の試行（CoS の chat run 10 件: 受信箱の一次対応 6・
+#   root の完了の要約 2・controller の CoS 入力 2）は試行 2 の root の到達の後に budget:cos_inputs で止まる（unit standin-e2e-c の c2〜c4）。
+# - max_roots_per_day（既定 10）・max_usd_per_day（--max-usd-per-day。launcher が試行の USD の上限を渡す）は今までどおり。表の欄はこの 3 つだけ。
+# 既存の試験で検出できない理由: SetupRates は config の [budget_rates] と route だけを読み、[project_controller.budget] を読む試験は無かった。
+# test-strategy-pivot-stub.sh は daemon と cargo の build を伴い、止まりを end=blocked としてしか示さない。
+class TrialBudget(TrialConfigCase):
+    def budget(self, case="C11", harness="config", extra=(), setup=False):
+        t = self.trial(case, LLM_CONFIG, harness=harness, extra=extra)
+        if setup:
+            return self.config(t, [], setup=True)[1]["project_controller"]["budget"]
+        return self.trial_config(t)[1]["project_controller"]["budget"]
+
+    def test_trial_budget_cos_inputs_default_is_30(self):
+        self.assertEqual(driver.arg_parser().get_default("max_cos_inputs_per_day"), 30)
+        for case, harness, setup in (("C11", "config", False), ("C11", "stub", False), ("C06", "config", False),
+                                     ("C11", "config", True)):
+            with self.subTest(case=case, harness=harness, setup=setup):
+                b = self.budget(case, harness, setup=setup)
+                self.assertEqual(b, {"max_roots_per_day": 10, "max_usd_per_day": 6.0, "max_cos_inputs_per_day": 30})
+
+    def test_trial_budget_cos_inputs_follows_the_argument(self):
+        b = self.budget(extra=("--max-cos-inputs-per-day", "12", "--max-roots-per-day", "4"))
+        self.assertEqual(b, {"max_roots_per_day": 4, "max_usd_per_day": 6.0, "max_cos_inputs_per_day": 12})
 
 
 if __name__ == "__main__":

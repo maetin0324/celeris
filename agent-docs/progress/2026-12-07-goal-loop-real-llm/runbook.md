@@ -180,9 +180,13 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
      - 途中評価（`pc/checkpoint/evaluate`）の最終の記録の後に controller の tick が来ず、規則 1d（`pc/checkpoint/act`）と 9b の `pc/review-failed/strategy-next` に
        進まない止まりは、unit eval-wake（[ADR 2026-12-10-evaluation-record-wake](../../adr/2026-12-10-evaluation-record-wake.md)、記録 [eval-wake.md](eval-wake.md)）が
        直した。最終の記録が wake `evaluation_recorded` を作り、act の判断が 0 秒の timer を持つ。
-     - 2026-12-10 の unit standin-e2e-c の時点でも exit 1。stub の reviewer の途中評価を直した後（ADR の付記 2026-12-10（unit standin-e2e-c））、試行 2 の root
-       （goal_grader の o1 `reached`）までは通るが、その直後に予算の guard（`budget:cos_inputs`、案件の CoS の chat run 10 件が既定の上限 10 に達した）で `blocked` になる
-       （記録 [standin-e2e.md](standin-e2e.md) の『原因（attempt 3）』と『提案』）。
+     - 試行 2 の root の到達の直後の `budget:cos_inputs` の止まり（予算の guard が案件の CoS の chat run の起動数を `max_cos_inputs_per_day` と比べ、
+       試行の daemon の config に欄が無く既定の 10 だったため、9b の経路の 10 件（受信箱の一次対応 6・root の完了の要約 2・controller の CoS 入力 2）で `blocked`）は、
+       unit trial-cos-cap（ADR の付記 2026-12-10（unit trial-cos-cap）、記録 [trial-cos-cap.md](trial-cos-cap.md)）が直した。`driver.py` の引数
+       `--max-cos-inputs-per-day`（既定 **30**）を試行の daemon の `[project_controller.budget]` の `max_cos_inputs_per_day` に書く。launcher はこの引数を渡さず
+       既定の 30 を使う（流す command は上の『起動の形』のまま）。費用は今までどおり試行の `max_usd_per_day`（1 試行 6.0 USD）と承認の 60 USD が抑え、
+       本番の config と guard は変えていない。2026-12-10 の unit trial-cos-cap の提出時の HEAD で `test-strategy-pivot-stub.sh` は **exit 0**
+       （`end=achieved`、rules に `pc/guard/budget` が無い）。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
    `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
 3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`

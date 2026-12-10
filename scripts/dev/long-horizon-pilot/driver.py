@@ -796,9 +796,12 @@ enabled = true
 allowed_project_ids = {json.dumps(allowed)}
 coalesce_secs = {a.coalesce_secs}
 
+# max_cos_inputs_per_day: 案件の CoS の chat run の起動数も数える（task_ops::project_budget::exceeded の chat_starts）。既定の 10 では
+# 規則 9b の経路の試行 2 の root の後に budget:cos_inputs で止まる（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-10（unit trial-cos-cap））。
 [project_controller.budget]
 max_roots_per_day = {a.max_roots_per_day}
 max_usd_per_day = {a.max_usd_per_day}
+max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
 {tree}
 {harness}
 """)
@@ -1608,7 +1611,8 @@ max_usd_per_day = {a.max_usd_per_day}
         return [r for r in rows if r["id"] not in self.setup_tasks]
 
 
-def main():
+def arg_parser():
+    """driver の引数（試験は既定値をここから読む。test_pilot_gate.py の TrialBudget）。"""
     p = argparse.ArgumentParser()
     p.add_argument("--state", required=True)
     p.add_argument("--out", required=True)
@@ -1629,6 +1633,9 @@ def main():
     p.add_argument("--coalesce-secs", type=int, default=1)
     p.add_argument("--max-roots-per-day", type=int, default=10)
     p.add_argument("--max-usd-per-day", type=float, default=20.0)
+    p.add_argument("--max-cos-inputs-per-day", type=int, default=30,
+                   help="試行の daemon の [project_controller.budget] max_cos_inputs_per_day（案件の CoS の chat run の 1 日の起動数の上限。"
+                        "費用は --max-usd-per-day が抑える）")
     p.add_argument("--max-wall-secs", type=int, default=300)
     p.add_argument("--stub-tamper", action="store_true",
                    help="陰性の試験: stub が効果の記録に偽の行を足そうとする（driver は observation_failed で落ちる）")
@@ -1647,6 +1654,11 @@ def main():
     p.add_argument("--approval-expires-at", help="承認の expires_at（ISO 8601）。共有の期限はこれを超えない")
     p.add_argument("--drain-settle-secs", type=float, default=2.0,
                    help="drain: 未完了の run が 0 になってから、新しい run が現れないのを確かめる秒数")
+    return p
+
+
+def main():
+    p = arg_parser()
     a = p.parse_args()
     if a.stub_pivot and a.harness != "stub":
         p.error("--stub-pivot is only for --harness stub")

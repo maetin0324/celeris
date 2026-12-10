@@ -908,3 +908,33 @@ simulated で、実 LLM の有効性に数えない（D2）。
 案件の CoS の chat run の起動数（`chat_starts`）を `max_cos_inputs_per_day`（既定 10。試行の daemon の config は書いていない）と比べる。試行の中の
 CoS の chat run は 10 件（受信箱の一次対応 6・root の完了の要約 2・controller の CoS 入力 2）。直すには試行の daemon の上限か guard の数え方を変える
 必要があり、どちらも実 LLM の試行の予算の安全の設定を変えるので、この unit では変えず計画の問題として申告した。
+
+## 付記 2026-12-10（unit trial-cos-cap）: 試行の daemon の CoS 入力の 1 日の上限
+
+付記 2026-12-10（unit standin-e2e-c）の (2) の止まりを、試行の daemon の config で直す。controller の規則・control-ts・crates・C11 の fixtures・
+`approval-item5.json`・`pilot_gate.py`・`check_outcome.py`・評価器の prompt は変えない。記録は
+[trial-cos-cap.md](../progress/2026-12-07-goal-loop-real-llm/trial-cos-cap.md)。
+
+**(1) 原因。** 予算の guard `task_ops::project_budget::exceeded` は、controller の CoS 入力の数（`cos_inputs`）と、案件の CoS の chat run の起動数
+（`chat_starts`。受信箱の一次対応・root の完了の要約も数える）を `max_cos_inputs_per_day` と比べ、どちらかが上限に達したら `budget:cos_inputs` を出す。
+試行の daemon の config（`driver.py` の `write_config`）はこの欄を書かず、daemon の既定の 10 になっていた。規則 9b の経路の stub の試行では CoS の chat run が
+10 件（受信箱の一次対応 6・root の完了の要約 2・controller の CoS 入力 2）になり、試行 2 の root の到達の直後に `pc/guard/budget` で `blocked` になった。
+guard の数え方は設計どおり（CoS の chat run は人の発言でも増え、上限は CoS の起動の暴走を止める）なので変えない。
+
+**(2) 置き場と値。** `driver.py` に引数 `--max-cos-inputs-per-day`（既定 30。`--max-roots-per-day`・`--max-usd-per-day` と同じ形）を足し、`write_config` が
+試行の daemon（setup の daemon も同じ関数で書く）の `[project_controller.budget]` に `max_cos_inputs_per_day` を書く。launcher（`long-horizon-pilot-llm.sh`）は
+この引数を渡さず、driver の既定を使う。arm（new・old.passive）と harness（stub・config-stub・config）によらず同じ値。
+- 値 30 の根拠: 1 試行は試行の上限（既定 2）の内の root と、その完了・受信箱・controller の CoS 入力で CoS を起こす。規則 9b の経路（root 2 本）の stub で 10 件、
+  1 回目の実 LLM の pilot（12 試行、上限 10 のまま）の facts の `invocations` の role `cos` は 1 試行で最大 7 件（C11 old.passive）だった。30 は 9b の経路の
+  3 倍で、実 LLM の CoS が受信箱の項目を増やしても試行の中で guard に当たらない幅として選んだ。1 回目の pilot の試行は 10 件に達しておらず、
+  上限を上げてもその結果は変わらない。上限は 1 日（UTC）・1 案件で数え、試行ごとに一時 DB と案件が別なので試行をまたいで足されない。
+- 費用: CoS の chat run の費用は、今までどおり試行の daemon の `max_usd_per_day`（`--harness config` では launcher が min(case の `usd_per_trial`、承認の残り) を渡す。C11 は 6.0 USD）と
+  費用の欠測で止める規則（`budget:usd_unknown`、`pilot_budget.py`・`pilot_gate.py` の `usd_missing`）、承認 item5-real-llm の 60 USD・期限、
+  試行の壁時計の上限（C11 は 7200 秒）が抑える。回数の上限は費用の上限ではない。これらの値と規則は変えない。
+- 変えないもの: 本番の config と daemon の既定（`BudgetLimits::default` の 10）、guard の判定（`exceeded`・`severity`）。本番の controller の判断は変わらない。
+
+**(3) 試験。** `scripts/dev/long-horizon-pilot/test_pilot_gate.py` の `test_trial_budget_`（class `TrialBudget`。driver の `arg_parser()` で引数を組み、
+`write_config` の config を tomllib で読む）。試行の config の `[project_controller.budget]` が `max_cos_inputs_per_day` = 30（既定）または引数の値で、
+`max_roots_per_day`（既定 10）・`max_usd_per_day`（引数）が今までどおり、表の欄がこの 3 つだけであることを確かめる。直す前の driver（引数と欄が無い）では
+2 件とも落ちる。`SetupRates` の試験も同じ `arg_parser()` で引数を組むようにした（足した引数が既定値で入る）。
+`bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>` は exit 0（`end=achieved`、rules に `pc/guard/budget` が無い）。

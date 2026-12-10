@@ -2217,8 +2217,9 @@ async fn needed_before_hold_reclaimed_run() {
         Some(task_core::WorkUnitStatus::Done)
     );
     // 答えの後の run は `needs_continuation` から起きる（continuation の run）。前置きの checkpoint
-    // （`RunContext.continuation`）は最後の run（割り込みで止めた checkpoint の無い run）から組むので空になる（既存の
-    // `work_unit_continuation_context` の挙動で、この試験の範囲外。進捗の「未解決」）。
+    // （`RunContext.continuation`）は、窓の中で checkpoint を持つ最後の run（y の最初の run。割り込みで止めた 2 本目は
+    // checkpoint を持たない）から組む（ADR 2026-12-09-wu-continuation-checkpoint D4。`recover_work_unit` が
+    // `needs_continuation` を選んだのと同じ導出）。
     let after_answer = transitions_after(&store, root_id, "y", released_at);
     assert_eq!(
         after_answer
@@ -2245,6 +2246,14 @@ async fn needed_before_hold_reclaimed_run() {
         runs.len(),
         2,
         "the first run and the continuation after the answer"
+    );
+    assert_eq!(
+        runs[1]
+            .continuation
+            .as_ref()
+            .map(|c| c.checkpoint["completed"].clone()),
+        Some(serde_json::json!(["step 0"])),
+        "the continuation after the answer carries the checkpoint of y's first run"
     );
     assert_eq!(
         runs[1]

@@ -82,6 +82,20 @@ rubric・`approval-item5.json`・pricing・budget・store・`leases.rs` は変�
 - `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0。
 - 範囲 check（計画の cmd）→ exit 1（`out of scope: crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs`）。
 
+## 3 回目の run（run 01M9FTQT023GZDRRGWS1ZW2X73）
+2 回目の run の申告は replan に届かなかった。result.json に `yield.plan_issue` と `summary` を両方書いたため、
+`interpret_result_text`（`crates/task-worker/src/result_report.rs`。優先は `question` > `wait` > `summary` > `yield`）が done と
+読み、celeris が同じ check を流して範囲 check で落とした。この run は `summary` を書かず `yield.plan_issue` だけを返す。
+成果（branch の 4 file）は 2 回目の run から変えていない。
+
+提出時の HEAD で実行（この run）:
+- `cargo nextest run -p task-dispatch -E 'test(review_unlaunched_reviewer_)'` → exit 0、5 件 pass。
+- 範囲 check（計画の cmd）→ exit 1（`out of scope: crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs`）。
+- 試験 file だけを `$CELERIS_WU_BASE` の内容に戻して同じ nextest → exit 100、
+  `review_unlaunched_reviewer_deterministic_failure_is_known_zero_cost` が落ちる（left は cache 2 欄 `Some(0)`、right は `None`）。
+  確かめた後に HEAD の内容へ戻した。
+- `git diff "$CELERIS_WU_BASE" -- crates/task-dispatch/src/dispatcher/leases.rs scripts/dev/long-horizon-pilot/` は空。
+
 ## 未解決事項（後の unit への申し送り）
 - 計画: fix-zero-cache の範囲 check に `crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs` を足す（上の 2）。
 - fix-driver: D1 の新しい usage（cache の 2 欄つき）を `driver.py` の `collect_usage` と `pilot_gate.py` が欠測に数えないことの試験を

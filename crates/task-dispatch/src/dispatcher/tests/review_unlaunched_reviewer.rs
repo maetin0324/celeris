@@ -79,10 +79,14 @@ fn rates() -> BudgetRates {
     .unwrap()
 }
 
+/// 起動しなかった reviewer run の usage（ADR 2026-12-09-unlaunched-reviewer-run-usage D1 と付記 2026-12-10。token・cache の
+/// 4 欄が 0、`cost_usd` 0.0）。
 fn zero_usage() -> Usage {
     Usage {
         input_tokens: Some(0),
         output_tokens: Some(0),
+        cache_read_tokens: Some(0),
+        cache_creation_tokens: Some(0),
         cost_usd: Some(0.0),
         ..Usage::default()
     }
@@ -187,7 +191,7 @@ async fn finish_review(d: &mut Dispatcher, task_id: TaskId) {
 }
 
 /// 不変条件（ADR 2026-12-09-unlaunched-reviewer-run-usage D1・D2）: 決定的な check（`false`）が落ちて reviewer を起動しなかった
-/// review の後、用意した reviewer run は費用 0 の既知の usage（token 0・0 USD）で閉じる。`WorkerFinished`・`runs` の行・replay の
+/// review の後、用意した reviewer run は費用 0 の既知の usage（token・cache 0・0 USD）で閉じる。`WorkerFinished`・`runs` の行・replay の
 /// 再構成の usage は同じ値で、その日の `usage_on_day` は `usd_unknown_runs` 0・`usd_micros` 0（行は数えに入り、`Known(0)`）。
 ///
 /// 既存の試験で検出できない理由: `ownerless_runs.rs` の `a_reviewer_run_not_launched_because_a_check_failed_is_closed` は行が
@@ -402,5 +406,67 @@ async fn review_unlaunched_reviewer_launched_then_interrupted_stays_unknown() {
     assert_eq!(row.usage, None);
     let budget = budget_on_run_day(&store, &project_id, &review_run);
     assert_eq!(budget.usd_unknown_runs, 1, "{budget:?}");
+    d.abort_all_runs();
+}
+
+/// 不変条件（task「…起動しなかった reviewer の run の usage を欠測に数える不具合を直す」、ADR
+/// 2026-12-09-unlaunched-reviewer-run-usage D1 の付記の対象）: 決定的な check が落ちて起動しなかった reviewer run の
+/// `runs.usage_json` は、LLM を呼んでいない事実どおり token・cache の 4 欄が 0、`cost_usd` 0.0 の JSON
+/// （`{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.0}`）。cache の欄が
+/// 欠けた usage は、実 LLM の pilot の `driver.py` の `collect_usage`・`pilot_gate.py` が cache 欠測に数え、`pilot_budget` が
+/// `stopped_by=usd_missing` で試行を止める（2026-12-10 の C11 の pivot の再試行）。
+///
+/// 既存の試験で検出できない理由: `review_unlaunched_reviewer_deterministic_failure_is_known_zero_cost` は D1 の usage
+/// （token 0・`cost_usd` 0.0・他は `None`）と比べ、cache の欄が無いことを正しいとして固定している。Rust の予算
+/// （`usage_on_day`）は cache の欠けを 0 として数えるので、Rust の試験は cache の欄の欠けを費用不明として検出しない。
+/// `runs` の行の JSON を pilot の script と同じ形で見る試験は無い。
+#[tokio::test]
+async fn review_unlaunched_reviewer_cache_zero_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("celeris.sqlite3");
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open(&db).unwrap());
+    let (_, task) = project_task(
+        &store,
+        dir.path(),
+        vec![
+            Check::Command {
+                cmd: "false".into(),
+                expect_exit: 0,
+            },
+            Check::Reviewer,
+        ],
+        Status::Reviewing,
+    );
+    let probe = ReviewProbe::new(false);
+    let mut d = dispatcher(store.clone(), probe.clone(), 1);
+    let review_run = start_review(&mut d, task.id);
+    finish_review(&mut d, task.id).await;
+    assert_eq!(probe.review_calls(), 0, "the reviewer must not be launched");
+    assert_eq!(
+        runs_row(&store, &review_run).status,
+        task_core::RunIndexStatus::Cancelled
+    );
+
+    let raw: Option<String> = rusqlite::Connection::open(&db)
+        .unwrap()
+        .query_row(
+            "SELECT usage_json FROM runs WHERE run_id = ?1",
+            [&review_run],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let raw = raw.expect("the unlaunched reviewer run has a usage_json");
+    let usage: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(
+        usage,
+        serde_json::json!({
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+            "cost_usd": 0.0
+        }),
+        "runs.usage_json of the unlaunched reviewer run: {raw}"
+    );
     d.abort_all_runs();
 }

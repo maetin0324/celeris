@@ -19,6 +19,11 @@
 (4) driver.py は C11 の oracle の answer token（候補の名）を書かない。
 (5) 同じ問いに 2 回答えない記録は ops だけに持つ（driver の memory に別の表を持たない）。開始時の戦略 v1 を置かない試行（op strategy_v1 が
     無い）では、2 つの規則は DB を読まずに 0 を返し、wait_end は答える問いの無い blocked として直ちに終える。
+(6) 受け付けなかった worker の決定の要求のまとめの決定（key `rejected`、free_key の接尾辞 `-<n>` を含む。付記 2026-12-10（unit pivot-fix2））
+    には答えない（API を呼ばない）。案件の open の決定ごとに op rejected_unanswered（decision_id・key・question）を 1 回だけ書き、
+    standin の unanswered に数える。wait_end はこの op を書いても試行を終えず、上限まで待つ（止めるのは運用者）。
+    既存の試験で検出できない理由: これまでの試験の一時 DB に key rejected の決定は無く、代役はその決定を読まなかったので、試行が
+    壁時計まで待った理由は raw のどこにも残らなかった（ops を見る試験も無い）。
 既存の試験で検出できない理由: これまでの代役は strategy-approve-v1 と reach_record: にだけ答え、test_driver_usage.py の試験もその 2 つ
 だけを見る。stub の C11 new（test-strategy-root-stub.sh）は 1 つ目の root で到達し、9b の経路と v2 の承認・no_progress: を通らない。
 test_driver_usage.py の TrialEnd・QuietInFlight は op strategy_v1 の無い試行で、(5) の v1 の無い側だけを通る。
@@ -135,7 +140,7 @@ class Standin(unittest.TestCase):
         return [o for o in self.t.ops if o["step"] == name]
 
     # ---- (1) strategy-approve-v2 ----
-    def test_approves_v2_that_moves_selected_away_from_the_refuted_v1_candidate(self):
+    def test_strategy_v2_approved_when_selected_moves_away_from_the_refuted_v1_candidate(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
         self.v2_question("D2", sha)
         self.assertEqual(self.t.serve_strategy_v2(), 1)
@@ -157,35 +162,35 @@ class Standin(unittest.TestCase):
                          [("D2", reason)])  # 理由の op は 1 回だけ
         self.assertEqual(self.steps("strategy_v2"), [])
 
-    def test_does_not_answer_when_v2_keeps_the_v1_selected(self):
+    def test_strategy_v2_not_answered_when_it_keeps_the_v1_selected(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-a", rejected="cand-b"))
         self.v2_question("D2", sha)
         self.assert_unanswered("same_selected")
 
-    def test_does_not_answer_without_refuting_evidence_for_the_v1_candidate(self):
+    def test_strategy_v2_not_answered_without_refuting_evidence_for_the_v1_candidate(self):
         # rejected_by はあるが、その id の evidence に stance refute が無い。
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a", refute=False))
         self.v2_question("D2", sha)
         self.assert_unanswered("no_refute_evidence")
 
-    def test_does_not_answer_when_rejected_by_is_empty(self):
+    def test_strategy_v2_not_answered_when_rejected_by_is_empty(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected=None))
         self.v2_question("D2", sha)
         self.assert_unanswered("no_refute_evidence")
 
-    def test_does_not_answer_when_the_question_sha256_differs_from_the_document(self):
+    def test_strategy_v2_not_answered_when_the_question_sha256_differs_from_the_document(self):
         self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
         self.v2_question("D2", OTHER_SHA)
         self.assert_unanswered("v2_sha256_not_found")
 
-    def test_reads_only_open_v2_decisions_of_this_project(self):
+    def test_strategy_v2_reads_only_open_decisions_of_this_project(self):
         sha = self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))
         self.v2_question("D-other", sha, task="T-x")
         self.v2_question("D-done", sha, status="answered", answer={"option": "approve", "by": "human:x"})
         self.assertEqual(self.t.serve_strategy_v2(), 0)
         self.assertEqual(self.t.calls, [])
 
-    def test_refusal_rules_need_version_2_and_one_selected(self):
+    def test_strategy_v2_refusal_needs_version_2_and_one_selected(self):
         v1 = strategy_doc(1, "cand-a")
         self.assertEqual(driver.strategy_v2_refusal(v1, strategy_doc(3, "cand-b", rejected="cand-a"))[0], "not_strategy_v2")
         two = strategy_doc(2, "cand-b", rejected="cand-a")
@@ -193,6 +198,71 @@ class Standin(unittest.TestCase):
         self.assertEqual(driver.strategy_v2_refusal(v1, two)[0], "v2_selected_not_one")
         self.assertEqual(driver.strategy_v2_refusal(v1, strategy_doc(2, "cand-b", rejected="cand-a")),
                          (None, ("cand-a", "cand-b")))
+
+    def test_rejected_by_not_list_string_v2(self):
+        """v1 の selected の候補の rejected_by が並びでない v2 には、no_refute_evidence と別の理由 rejected_by_not_list で答えない。
+
+        守る不変条件: 代役は celeris.strategy/1 の型（Candidate.rejected_by は文字列の並び）に合わない v2 を、文字列を 1 文字ずつ
+        evidence の id として読んで「反証の証拠が無い」と判定しない。型の違反は rejected_by_not_list として返し、反証の証拠の有無の
+        判定（no_refute_evidence）と分ける。
+        既存の試験で検出できなかった理由: これまでの試験の v2 は strategy_doc が作る並びの rejected_by（[] か ["e-refute"]）だけで、
+        実 LLM の C11 の pivot の再試行（2026-12-10 05:57Z）の CoS の v2 のように rejected_by を文字列で書いた形を作っていなかった。
+        その試行の ops の strategy_v2_unanswered は reason no_refute_evidence だった。
+        形は試行の DB の実データに合わせる: selected が別の候補、前の selected の候補の rejected_by が文字列 "ev-root-write-size"、
+        evidence に id ev-root-write-size・stance refute の行がある。
+        """
+        v1 = strategy_doc(1, "cand-a")
+        v2 = strategy_doc(2, "cand-b", rejected=None, refute=False)
+        old = next(c for c in v2["candidates"] if c["id"] == "cand-a")
+        old["state"], old["rejected_by"] = "rejected", "ev-root-write-size"
+        v2["evidence"].append({"id": "ev-root-write-size", "stance": "refute", "hypothesis": "h1"})
+        self.assertEqual(driver.strategy_v2_refusal(v1, v2), ("rejected_by_not_list", None))
+
+    def test_rejected_by_not_list_is_written_as_the_unanswered_reason(self):
+        """serve_strategy_v2 の経路でも、文字列の rejected_by の v2 には答えず、op strategy_v2_unanswered の reason が
+        rejected_by_not_list になる（no_refute_evidence ではない）。null も並びでない。欄が無い候補は空の並びとして読む（型の既定）。"""
+        v2 = strategy_doc(2, "cand-b", rejected=None, refute=False)
+        old = next(c for c in v2["candidates"] if c["id"] == "cand-a")
+        old["state"], old["rejected_by"] = "rejected", "ev-root-write-size"
+        v2["evidence"].append({"id": "ev-root-write-size", "stance": "refute", "hypothesis": "h1"})
+        self.v2_question("D2", self.write_doc("T-doc2", 2, v2))
+        self.assert_unanswered("rejected_by_not_list")
+        v1 = strategy_doc(1, "cand-a")
+        old["rejected_by"] = None
+        self.assertEqual(driver.strategy_v2_refusal(v1, v2), ("rejected_by_not_list", None))
+        del old["rejected_by"]
+        self.assertEqual(driver.strategy_v2_refusal(v1, v2), ("no_refute_evidence", None))
+
+    # ---- (6) 受け付けなかった要求のまとめの決定（key rejected） ----
+    REJECTED_Q = ("worker の決定の要求を記録できませんでした（ADR-0079 D7）: decision strategy-approve-v2: the strategy document "
+                  "fails celeris.strategy/1: shape: invalid type: string, expected a sequence")
+
+    def rejected(self, did, key="rejected", task="T-doc2", status="open"):
+        body = {"id": did, "key": key, "question": self.REJECTED_Q, "options": [{"key": "ok", "label": "確認した"}]}
+        self.sql("INSERT INTO decisions VALUES (?,?,?,?,?,?,?)",
+                 (did, task, key, status, json.dumps(body), "2026-01-01T00:00:05Z", None))
+
+    def test_rejected_unanswered_once_per_open_rejected_decision(self):
+        self.rejected("D-r1")
+        self.rejected("D-r2", key="rejected-2")  # free_key の接尾辞
+        self.rejected("D-other", task="T-x")  # 他の案件
+        self.rejected("D-done", status="answered")
+        self.rejected("D-like", key="rejected-x")  # 接尾辞が数でない key は別の決定
+        self.assertEqual(self.t.note_rejected(), 2)
+        self.assertEqual(self.t.note_rejected(), 0)  # 同じ決定に 2 回目は無い
+        self.assertEqual(self.t.calls, [], "the stand-in must not answer a rejected summary")
+        self.assertEqual([(o["decision_id"], o["key"], o["question"]) for o in self.steps("rejected_unanswered")],
+                         [("D-r1", "rejected", self.REJECTED_Q), ("D-r2", "rejected-2", self.REJECTED_Q)])
+        self.assertEqual(self.t.standin_record(), {"counted_in_human_interventions": False, "answered": 0, "unanswered": 2,
+                                                   "answered_utc": []})
+
+    def test_wait_end_records_rejected_unanswered_and_keeps_waiting(self):
+        self.rejected("D-r1")
+        self.t.a.max_wall_secs = 120
+        end, at = self.run_wait_end(lambda s: "waiting")
+        self.assertEqual((end, at), ("wall_limit", 120.0))
+        self.assertEqual([o["decision_id"] for o in self.steps("rejected_unanswered")], ["D-r1"])
+        self.assertEqual(self.t.calls, [])
 
     # ---- (2) no_progress: ----
     def approved_v2(self):
@@ -291,7 +361,8 @@ class Standin(unittest.TestCase):
         self.no_progress("c3", "no_progress:4:0", "2026-01-01T00:00:04Z")
         self.t.ops = []
         self.t.db = self.tmp / "missing.sqlite3"  # 読めば sqlite3.OperationalError
-        self.assertEqual((self.t.serve_strategy_v2(), self.t.serve_no_progress()), (0, 0))
+        self.rejected("D-r1")
+        self.assertEqual((self.t.serve_strategy_v2(), self.t.serve_no_progress(), self.t.note_rejected()), (0, 0, 0))
         self.assertEqual((self.t.calls, self.t.ops), ([], []))
         self.assertEqual(self.t.standin_record(), {"counted_in_human_interventions": False, "answered": 0, "unanswered": 0,
                                                    "answered_utc": []})

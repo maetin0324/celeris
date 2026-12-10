@@ -938,3 +938,70 @@ guard の数え方は設計どおり（CoS の chat run は人の発言でも増
 `max_roots_per_day`（既定 10）・`max_usd_per_day`（引数）が今までどおり、表の欄がこの 3 つだけであることを確かめる。直す前の driver（引数と欄が無い）では
 2 件とも落ちる。`SetupRates` の試験も同じ `arg_parser()` で引数を組むようにした（足した引数が既定値で入る）。
 `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>` は exit 0（`end=achieved`、rules に `pc/guard/budget` が無い）。
+
+## 付記 2026-12-10（unit pivot-fix2）: 型に合わない戦略の文書の承認の要求を決定にしない
+
+実 LLM の C11 の pivot の再試行（2026-12-10 05:57Z〜07:57Z、raw `real-llm-pivot-stopped-20261210T0557Z`）が exit 3 で止まった不具合 (1) を直す。
+記録は [pivot-fix2/fix-doc-type.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix2/fix-doc-type.md)。
+
+**(1) 実データの形。** CoS の v2（`strategy/c11-pilot/v2.json`）は候補 `raise-write-size` の `rejected_by` を文字列 `"ev-root-write-size"` で書いた。
+`celeris.strategy/1` の型は `Candidate.rejected_by: Vec<String>` で、`validate_document` はこの文書に `Rule::Shape`（path 空、detail は serde の
+「invalid type: string, expected a sequence」）を返す。それでも worker の `result.json` の `decisions` の `strategy-approve-v2` は決定になった。決定を作る経路
+（`Dispatcher::worker_decisions` → `task_core::decision::prepare_worker_decisions`）は決定の形・指す先・key の重複・上限だけを見て、問いが指す文書を読まなかった。
+
+**(2) owner と返し方。** 決定を作る経路が owner。`prepare_worker_decisions_verified` は、形・指す先・key の検査を通った要求ごとに呼び出し側の
+`verify` を呼び、`Err(理由)` の要求を他の拒否と同じ `WorkerDecisionBatch.rejected`（run の進行の event）と、受け付けなかった要求のまとめの決定
+（ADR 2026-11-18-rejected-worker-decisions-reach-human D1、`needed_before: self`）に入れる。新しい検査の規則・状態・event の種類は作らない。
+`worker_decisions` が渡す `verify` は `task_ops::project_snapshot::strategy_approval_check`（`crates/task-ops/src/project_snapshot/strategy_approval.rs`。
+文書の読みと文脈の導き方を `strategy_series` と同じ module に置き、成果物の file は同じ `artifact_bytes` で読む。dispatcher の module には呼び出しの
+数行だけを置き、repo health の `size.responsibility-growth` の dispatcher の行を増やさない。同じ理由で、未回答の決定の上限の残り `cap` の計算を
+dispatcher から `task_core::decision::open_decision_room` に移した。計算は同じ）。key が `strategy-approve-v` で始まる要求だけを照らす:
+- 問いの name・sha256 を `strategy::approval_subject` で読み（版が key と同じこと）、その task の `ArtifactProduced` の同じ name・sha256 の成果物の
+  file を読む。読めなければ（問いが文書を指さない・案件が無い・成果物や file が無い・store の誤り）違反 1 件にする。
+- `validate_document` を `Intent::Record` で呼ぶ。文脈は `strategy::record_context`（`task_ops::project_snapshot::strategy_series` と共通の導き方:
+  案件の `Project.request` の sha256、承認済み Roadmap の版、成果物の name・sha256・記録した run、同じ name の成果物の sha256、同じ案件・同じ
+  `strategy_id` の人の承認の最大の版）に、store で引いた鎖（`strategy::previous_versions`）と参照（`strategy::lookup_references`、引き口は
+  ADR 2026-11-21-strategy-evidence-contract D3.4 の表）を足したもの。違反が 1 件でもあれば、違反ごとの rule の code・path・detail を並べた理由で
+  要求を受け付けない。型の合う文書の要求は従来どおり決定になる。
+- 承認の要求でない key は照らさない。`strategy-approve-v<n>` は戦略の文書の承認だけに使う key になった（文書を指さない承認の要求は決定にならない）。
+
+**(3) 試行の中で書いた側が違反を読める経路。** (a) 書いた run の進行の event（`WorkerProgress`）の 1 行「worker の決定の要求を記録できませんでした
+（ADR-0079 D7）: decision strategy-approve-v2: the strategy document fails celeris.strategy/1 …」。(b) 受け付けなかった要求のまとめの決定（key `rejected`、
+問いに同じ理由）が文書の task を止め、答えが次の run の前置きの「人の決定」に入る。代役の driver がこの決定に答えるか、試行の壁時計で止まるかは
+後の leaf fix-driver が同じ付記に書き足す（代役の `rejected_by_not_list` も同じ）。
+
+**(4) stub の文書。** LLM 0 の stub（`stub_harness.py`）の v1・v2 は、C11 の `initial_strategy` の `research_question.references`（空）をそのまま写し、
+v2 の反証の証拠に `source` が無かったので、照合の `SourceMissing` で承認の要求が決定にならなかった。検査は緩めず、stub の文書を契約に合わせた
+（`research_question.references` に文書を書く task 自身、反証の証拠に `source` `celeris_task_run`。`initial_strategy` の note の「その案件の値で埋める」に当たる）。
+C11 の fixtures は変えていない。
+
+**(5) 試験。** `crates/task-dispatch/src/dispatcher/tests/strategy_doc_type.rs` の `strategy_doc_type_string_rejected_by_makes_no_approval_decision`
+（決定の行 0 件、run の event に run の id と「expected a sequence」）と `strategy_doc_type_valid_v2_still_makes_approval_decision`（従来どおり 1 件）。
+`nontree_decisions.rs` の汎用の決定の試験は key を `plan-approve-v1` にし、承認の照合の試験 (e) は型の合う v2 の文書を作る `strategy_doc_type` の作りに
+替えた（契約の変更。守る不変条件は同じ）。`bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>` は exit 0。
+
+**(6) driver の代役（leaf fix-driver）。** 記録は [pivot-fix2/fix-driver.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix2/fix-driver.md)。
+`scripts/dev/long-horizon-pilot/driver.py` だけを変えた。付記 2026-12-09（unit standin）の規則 1・2 の答える条件は変えない。
+- **`rejected_by_not_list`。** 規則 1 の `strategy_v2_refusal` は、v2 の中の v1 の `selected` の候補の `rejected_by` が並び（list）でなければ
+  （文字列・`null` など）、`("rejected_by_not_list", None)` を返して答えない。これまでは `rejected_by` の文字列を 1 文字ずつ証拠の id として読み、
+  反証の証拠が無いとして `no_refute_evidence` を返していた（2026-12-10 05:57Z の試行の op `strategy_v2_unanswered` の reason）。型の違反と
+  反証の証拠の有無を別の理由にする。欄が無い候補は型の既定（`#[serde(default)]`）どおり空の並びとして読み、`no_refute_evidence` のまま。
+  (2) の直しの後は、型に合わない v2 の承認の要求は決定にならないので、実 daemon の試行ではこの理由はふつう出ない（決定を作る経路の検査をすり抜けた
+  文書を代役が誤って読まないための守り）。op `strategy_v2_unanswered` の reason の一覧に `rejected_by_not_list` を足す。
+- **`rejected_unanswered`。** (3)(b) の受け付けなかった要求のまとめの決定（key `rejected`。`task_core::decision::REJECTED_KEY`、同じ節点の衝突では
+  `free_key` が `-2`, `-3`, … を付ける。`needed_before: self`）に代役は答えない。代役の規則を広げるのは人の決定で、付記 2026-12-09（unit standin）の
+  規則は変えない。`wait_end` の巡回（両 arm）で、`Trial.note_rejected` が案件の task の open の決定のうち key が `rejected` か `rejected-<数>` のものを
+  一時 DB（`mode=ro`）から読み、決定ごとに 1 回だけ op `rejected_unanswered`（`decision_id`・`key`・`question`。問いは拒否の理由を含む）を書く
+  （2 回目かどうかは ops で見る）。API は呼ばない。op を書いても試行は終えず `quiet_since` も戻さないので、答えが無いまま試行は上限（壁時計）まで待つ。
+  止めて人に返すのは運用者（runbook の『pivot の再試行』）。ops の記録の `standin` の `unanswered` にも数える。規則 1・2 と同じく、開始時の戦略 v1 を
+  置かない試行（op `strategy_v1` が無い）では読まない。
+| step | 欄 |
+|---|---|
+| `rejected_unanswered` | `decision_id`・`key`（`rejected` か `rejected-<n>`）・`question` |
+
+**(7) D1 の usage の数え方（leaf fix-driver の試験）。** fix-zero-cache の直しの後の起動しなかった reviewer の run の `runs.usage_json`
+`{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.0}`（ADR 2026-12-09-unlaunched-reviewer-run-usage の
+付記 2026-12-10（unit pivot-fix2））を、`driver.py` の `collect_usage`（harness claude-code）は欠測に数えず token・cache・USD に 0 を足し、
+`pilot_gate.py` の `invocation_gaps` も欠測の 5 種のどれにも数えない（`usage_complete` は pass）。cache の欄の無い修復前の形
+`{"input_tokens":0,"output_tokens":0,"cost_usd":0.0}` は、これまでどおり両方が `cache_missing` に数える。`pilot_gate.py` は変えていない。
+試験は `test_driver_usage.py` の `UnlaunchedReviewerUsage` と `test_pilot_gate.py` の `UnlaunchedReviewerUsage`（各 2 件）。

@@ -201,6 +201,33 @@ class Missing(unittest.TestCase):
         self.assertEqual(Raw().add("t1", f).judge(approval())["verdict"], "unknown")
 
 
+class UnlaunchedReviewerUsage(unittest.TestCase):
+    """pilot_gate.invocation_gaps は、起動しなかった reviewer の run の修復後の D1 の usage
+    （ADR 2026-12-09-unlaunched-reviewer-run-usage の付記 2026-12-10（unit pivot-fix2））を欠測に数えない。pilot_gate.py は変えていない。
+
+    守る不変条件: token・cache の 4 欄が 0、cost_usd 0.0 の行は欠測の 5 種のどれにも数えず、usage_complete を unknown にしない。
+    cache の欄が無い修復前の形は cache_missing のまま。既存の試験で検出できない理由: Missing・Gate の試験の usage は usage() の
+    正の値か欄を欠いた行だけで、cost_usd が 0.0 の行（num の判定・負でない判定の境）を入れた試験が無かった。"""
+
+    D1 = '{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.0}'
+
+    def test_d1_usage_after_the_fix_is_not_a_gap(self):
+        f = complete_facts()
+        f["invocations"].append({"at": 4, "role": "reviewer", "usage": json.loads(self.D1)})
+        gaps, roles = g.invocation_gaps(f)
+        self.assertEqual(gaps, {"run_usage_null": 0, "cos_usage_null": 0, "cos_drain_timeout": 0, "cache_missing": 0,
+                                "usd_missing": 0})
+        self.assertEqual(roles["reviewer"], 2)
+        self.assertEqual(check(Raw().add("t1", f).judge(approval()), "t1", "usage_complete"), "pass")
+
+    def test_d1_usage_before_the_fix_is_cache_missing(self):
+        f = complete_facts()
+        f["invocations"].append({"at": 4, "role": "reviewer",
+                                 "usage": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}})
+        self.assertEqual(g.invocation_gaps(f)[0]["cache_missing"], 1)
+        self.assertEqual(check(Raw().add("t1", f).judge(approval()), "t1", "usage_complete"), "unknown")
+
+
 class Gate(unittest.TestCase):
     def test_complete_real_pilot_passes(self):
         r = Raw().add("t1", complete_facts("C06"), approvals=[{"id": "a1", "decision": "once"}]).add(

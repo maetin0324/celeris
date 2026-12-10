@@ -636,14 +636,17 @@ struct RejectedRequest {
 /// この節点で既に使われている決定の key とその問い。`cap` は新しく開ける決定の数（D3 の `max_open_decisions`
 /// の残り）: 超えれば先頭 `cap − 1` 件を残し、残りを 1 件の決定に束ねる（`cap = 0` でも 1 件には束ねる）。
 /// 受け付けなかった要求は `rejected`（進行の 1 行の理由）に入れ、人に出すものを 1 件の決定 `escalated` にまとめる
-/// （ADR 2026-11-18-rejected-worker-decisions-reach-human）。
-pub fn prepare_worker_decisions(
+/// （ADR 2026-11-18-rejected-worker-decisions-reach-human）。`verify` は形・指す先・key の検査を通った要求ごとに呼び出し側が
+/// 要求の指す物を照らす（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit pivot-fix2）: 戦略の承認の要求の
+/// 文書の検査）。`Err(理由)` の要求は他の拒否と同じく `rejected` と `escalated` に入る。
+pub fn prepare_worker_decisions_verified(
     field: &serde_json::Value,
     self_key: Option<&str>,
     units: &BTreeSet<String>,
     stages: &BTreeSet<String>,
     taken: &BTreeMap<String, String>,
     cap: usize,
+    mut verify: impl FnMut(&DecisionSpec) -> Result<(), String>,
 ) -> WorkerDecisionBatch {
     let mut out = WorkerDecisionBatch::default();
     // key → 問い（記録済みと、この run で受け付けたもの）。
@@ -746,6 +749,16 @@ pub fn prepare_worker_decisions(
             out.rejected.push(reason);
             continue;
         }
+        if let Err(why) = verify(&spec) {
+            let reason = format!("decision {}: {why}", spec.key);
+            lost.push(RejectedRequest {
+                summary: spec_summary(&spec),
+                reason: reason.clone(),
+                cost: Some(spec.cost_of_reversal),
+            });
+            out.rejected.push(reason);
+            continue;
+        }
         spec.needed_before = targets;
         used.insert(spec.key.clone(), spec.question.clone());
         out.accepted.push(spec);
@@ -773,6 +786,36 @@ pub fn prepare_worker_decisions(
         }
     }
     out
+}
+
+/// R3a: 節点 `task` の worker の要求で新しく開ける決定の数（[`prepare_worker_decisions_verified`] の `cap`）。`rows` は
+/// 木の決定の行で、節点の未回答の残り（`per_plan` から節点の未回答を引く）と木の未回答の残り（`per_tree` から木の
+/// 未回答を引く）の小さい方（ADR-0079 D7。dispatcher の `worker_decisions` から移した同じ計算）。
+pub fn open_decision_room(
+    rows: &[DecisionRow],
+    task: TaskId,
+    per_plan: usize,
+    per_tree: usize,
+) -> usize {
+    let open = rows.iter().filter(|r| r.status == DecisionStatus::Open);
+    let open_node = open.clone().filter(|r| r.task_id == task).count();
+    per_plan
+        .saturating_sub(open_node)
+        .min(per_tree.saturating_sub(open.count()))
+}
+
+/// 照らす物の無い要求の検証（`verify` が全て通す [`prepare_worker_decisions_verified`]）。形・指す先・key・上限の
+/// 規則の単体試験の入口。
+#[cfg(test)]
+fn prepare_worker_decisions(
+    field: &serde_json::Value,
+    self_key: Option<&str>,
+    units: &BTreeSet<String>,
+    stages: &BTreeSet<String>,
+    taken: &BTreeMap<String, String>,
+    cap: usize,
+) -> WorkerDecisionBatch {
+    prepare_worker_decisions_verified(field, self_key, units, stages, taken, cap, |_| Ok(()))
 }
 
 /// `base`、衝突すれば `base-2`, `base-3`, … のうち `used` に無い最初の key。
@@ -932,7 +975,7 @@ fn bundle_decisions(key: &str, rest: &[DecisionSpec], cap: usize) -> DecisionSpe
 }
 
 /// R3a: worker の `result.json` の本文から `decisions` の欄の値を取り出す。要求が無い（欄が無い・`null`・空の配列・
-/// 本文が JSON でない）ときは `None`。配列でない値もそのまま返す: 型の誤りは [`prepare_worker_decisions`] が受け付けなかった
+/// 本文が JSON でない）ときは `None`。配列でない値もそのまま返す: 型の誤りは [`prepare_worker_decisions_verified`] が受け付けなかった
 /// 要求 1 件にする（ADR 2026-11-21-worker-decisions-fail-closed D2。空にして要求を消さない）。
 pub fn worker_decisions_from_json(text: &str) -> Option<serde_json::Value> {
     let mut value = serde_json::from_str::<serde_json::Value>(text).ok()?;

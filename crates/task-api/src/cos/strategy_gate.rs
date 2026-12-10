@@ -8,28 +8,28 @@
 //! `chat` の参照が引いた発言の今の revision・本文の sha256・撤回（`SqliteStore::chat_cited_message`）、
 //! 承認は `decisions` の行と最後の `DecisionAnswered{option, by}`（人は `human:<名前>` だけ。D2.2）。
 //! 欄の無い `task.create` はここを通らない（呼び出し側の `operations::create_operation` が欄のあるときだけ呼ぶ）。
+//! 参照 1 件の引き方・成果物の参照の読み・鎖と参照の並べ方・task の案件は task-ops の
+//! [`task_ops::project_snapshot::RefReader`]（worker の承認の要求の照合・publish manifest と共通の 1 か所）を使う。
 //!
 //! ADR 2026-11-22-strategy-review-critic D2・D3.7・D4・D5: 文書の検査に続けて、実行の入口の事実（文書を作った task の
 //! status、`task_core::strategy_critic::critic_subjects` による Critic の対象、`cos_operations` から `task_core::strategy_reads::strategy_task_creates` で導く鎖の版ごとの
 //! 実験 task の集合 X(v) とその終端、起票の `execution`・`max_wall_secs`・`strategy.candidate`）を集めて
 //! [`task_core::strategy::check_execution`] に渡す。規則はそこにあり、ここには書かない。違反は文書の違反と同じ 422 に並ぶ。
 
-use std::collections::BTreeMap;
-use std::path::{Component, Path};
-
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use task_core::decision::{DecisionRecord, DecisionRow};
-use task_core::model::{ArtifactRef, Status, Task, TaskId};
+use task_core::model::{Status, Task, TaskId};
 use task_core::project_proposal::sha256_hex;
 use task_core::store::SqliteStore;
 use task_core::strategy::{
-    self, ArtifactFacts, ArtifactPointer, CheckContext, ExecutionFacts, ExperimentTask, Intent,
-    PreviousVersion, RefStatus, Reference, Rule, StrategyDocument, Violation,
+    self, ArtifactFacts, CheckContext, ExecutionFacts, ExperimentTask, Intent, PreviousVersion,
+    Rule, StrategyDocument, Violation,
 };
 use task_core::strategy_critic::critic_subjects;
 use task_core::strategy_reads;
-use task_core::{ExecutionMode, Project, ProjectId};
+use task_core::{ExecutionMode, ProjectId};
+use task_ops::project_snapshot::RefReader;
 
 use super::operations::{DispatchEnv, Matched, unprocessable};
 use crate::problem::{ApiProblem, store_problem};
@@ -120,26 +120,34 @@ fn violations(
             "作る task に案件が無い（戦略の文書の案件と一致しない）",
         )]);
     };
-    let mut reader = Reader::new(store, env, project.id.to_string());
+    let target = project.id.to_string();
+    let roots = &env.api.inner.view.workspace_roots;
+    let mut reader = RefReader::new(store, roots, env.kb_root.as_deref().ok());
     let mut out = Vec::new();
-    let Some(source) = reader.task(&strategy.task_id)? else {
+    let source = match strategy.task_id.parse::<TaskId>() {
+        Ok(id) => store.get(id).map_err(store_problem)?,
+        Err(_) => None,
+    };
+    let Some(source) = source else {
         return Ok(vec![violation(
             Rule::SourceMissing,
             "strategy.task_id",
             "文書を作った task が無い",
         )]);
     };
-    if source.project_id.map(|p| p.to_string()) != Some(reader.target.clone()) {
+    if source.project_id.map(|p| p.to_string()) != Some(target.clone()) {
         out.push(violation(
             Rule::OtherProject,
             "strategy.task_id",
             "文書を作った task が作る task と別の案件",
         ));
     }
-    let produced = reader.produced(source.id)?;
+    let produced = reader
+        .produced(source.id, &strategy.name)
+        .map_err(store_problem)?;
     let Some((run_id, artifact)) = produced
         .iter()
-        .find(|(_, a)| a.name == strategy.name && bare(&a.sha256) == bare(&strategy.sha256))
+        .find(|(_, a)| bare(&a.sha256) == bare(&strategy.sha256))
     else {
         out.push(violation(
             Rule::SourceMissing,
@@ -148,7 +156,7 @@ fn violations(
         ));
         return Ok(out);
     };
-    let Some(bytes) = reader.file(&source, &artifact.path) else {
+    let Some(bytes) = crate::files::artifact_bytes(store, roots, &source, &artifact.path) else {
         out.push(violation(
             Rule::SourceMissing,
             "strategy",
@@ -168,10 +176,10 @@ fn violations(
     let rows = store.decisions_list(None).map_err(store_problem)?;
     let mut ctx = CheckContext {
         intent: Intent::Execute,
-        project_id: reader.target.clone(),
+        project_id: target.clone(),
         request_sha256: sha256_hex(&project.request),
         roadmap_version: store
-            .roadmap_approved(&reader.target)
+            .roadmap_approved(&target)
             .map_err(store_problem)?
             .map(|v| v.version),
         artifact: ArtifactFacts {
@@ -179,26 +187,23 @@ fn violations(
             sha256: artifact.sha256.clone(),
             run_id: run_id.clone(),
         },
-        key_sha256s: produced
-            .iter()
-            .filter(|(_, a)| a.name == strategy.name)
-            .map(|(_, a)| a.sha256.clone())
-            .collect(),
+        key_sha256s: produced.iter().map(|(_, a)| a.sha256.clone()).collect(),
         chain: Vec::new(),
         approval: None,
         latest_approved_version: None,
         references: Vec::new(),
     };
     if let Some(doc) = &doc {
-        ctx.chain = reader.chain(doc)?;
+        reader
+            .fill_context(&project, doc, &mut ctx)
+            .map_err(store_problem)?;
         ctx.approval = approval(&rows, source.id, doc, &strategy.sha256);
-        for subject in reader.human_approvals(&rows, &doc.strategy_id)? {
+        for subject in human_approvals(&mut reader, &rows, &target, &doc.strategy_id)? {
             ctx.latest_approved_version = ctx.latest_approved_version.max(Some(subject.version));
             if subject.version == doc.version {
                 ctx.key_sha256s.push(subject.sha256);
             }
         }
-        ctx.references = reader.references(&project, doc)?;
     }
     out.extend(strategy::validate_document(&bytes, &ctx));
     if let Some(doc) = &doc {
@@ -290,227 +295,31 @@ fn approval(
     own.first().map(|row| DecisionRecord::from_row(row))
 }
 
-/// store と workspace を読むだけの照会（task の案件は 1 回だけ引く）。publish manifest の検査
-/// （`crate::publish`、ADR 2026-11-23-project-observability-publish D3.2）も [`Reader::lookup`] で参照を引く。
-pub(crate) struct Reader<'a> {
-    store: &'a SqliteStore,
-    env: &'a DispatchEnv,
-    /// 作る task の案件。
-    target: String,
-    projects: BTreeMap<TaskId, Option<String>>,
-}
-
-impl<'a> Reader<'a> {
-    pub(crate) fn new(store: &'a SqliteStore, env: &'a DispatchEnv, target: String) -> Self {
-        Self {
-            store,
-            env,
-            target,
-            projects: BTreeMap::new(),
-        }
-    }
-
-    fn task(&self, raw: &str) -> Result<Option<Task>, ApiProblem> {
-        let Ok(id) = raw.parse::<TaskId>() else {
-            return Ok(None);
+/// 作る task の案件（`target`）の、同じ `strategy_id` の決定のうち、D2.2 の 2〜5（[`strategy::human_approval`]）を満たす人の
+/// 承認（問いの文書）。
+fn human_approvals(
+    reader: &mut RefReader<'_>,
+    rows: &[DecisionRow],
+    target: &str,
+    strategy_id: &str,
+) -> Result<Vec<strategy::ApprovalSubject>, ApiProblem> {
+    let mut out = Vec::new();
+    for row in rows {
+        let Ok((subject, _)) = strategy::human_approval(&DecisionRecord::from_row(row)) else {
+            continue;
         };
-        self.store.get(id).map_err(store_problem)
-    }
-
-    /// task の案件（task が無ければ `None`、案件の無い task は `Some(None)`）。
-    fn task_project(&mut self, id: TaskId) -> Result<Option<Option<String>>, ApiProblem> {
-        if let Some(p) = self.projects.get(&id) {
-            return Ok(Some(p.clone()));
-        }
-        let Some(task) = self.store.get(id).map_err(store_problem)? else {
-            return Ok(None);
-        };
-        let project = task.project_id.map(|p| p.to_string());
-        self.projects.insert(id, project.clone());
-        Ok(Some(project))
-    }
-
-    fn produced(&self, task: TaskId) -> Result<Vec<(String, ArtifactRef)>, ApiProblem> {
-        crate::files::produced_artifacts(self.store, task)
-    }
-
-    /// 記録された成果物の file の byte 列（workspace の外・無い file は `None`）。
-    fn file(&self, task: &Task, recorded: &str) -> Option<Vec<u8>> {
-        crate::files::artifact_bytes(
-            self.store,
-            &self.env.api.inner.view.workspace_roots,
-            task,
-            recorded,
-        )
-    }
-
-    /// task の、name と sha256 が一致し、file の今の byte 列もその sha256 の成果物。
-    fn artifact_bytes(
-        &self,
-        pointer: &ArtifactPointer,
-    ) -> Result<Option<(Task, Vec<u8>)>, ApiProblem> {
-        let Some(task) = self.task(&pointer.task_id)? else {
-            return Ok(None);
-        };
-        let found = self
-            .produced(task.id)?
-            .into_iter()
-            .find(|(_, a)| a.name == pointer.name && bare(&a.sha256) == bare(&pointer.sha256));
-        let Some((_, artifact)) = found else {
-            return Ok(None);
-        };
-        let Some(bytes) = self.file(&task, &artifact.path) else {
-            return Ok(None);
-        };
-        let current = format!("{:x}", Sha256::digest(&bytes));
-        Ok((current == bare(&pointer.sha256)).then_some((task, bytes)))
-    }
-
-    /// `supersedes` を辿った前の版（`chain[0]` が `version - 1`。引けない版で止める。上限 [`strategy::VERSION_MAX`]）。
-    fn chain(&mut self, doc: &StrategyDocument) -> Result<Vec<PreviousVersion>, ApiProblem> {
-        let mut out = Vec::new();
-        let mut next = doc.supersedes.clone();
-        while let Some(pointer) = next.take() {
-            if out.len() >= strategy::VERSION_MAX as usize {
-                break;
-            }
-            let (bytes, task_project_id) = match self.artifact_bytes(&pointer)? {
-                Some((task, bytes)) => (Some(bytes), task.project_id.map(|p| p.to_string())),
-                None => (None, None),
-            };
-            next = bytes
+        if subject.strategy_id == strategy_id
+            && reader
+                .task_project(row.task_id)
+                .map_err(store_problem)?
+                .flatten()
                 .as_deref()
-                .and_then(|b| serde_json::from_slice::<StrategyDocument>(b).ok())
-                .and_then(|d| d.supersedes);
-            out.push(PreviousVersion {
-                pointer,
-                bytes,
-                task_project_id,
-            });
-        }
-        Ok(out)
-    }
-
-    /// 作る task の案件の、同じ `strategy_id` の決定のうち、D2.2 の 2〜5（[`strategy::human_approval`]）を満たす人の承認（問いの文書）。
-    fn human_approvals(
-        &mut self,
-        rows: &[DecisionRow],
-        strategy_id: &str,
-    ) -> Result<Vec<strategy::ApprovalSubject>, ApiProblem> {
-        let mut out = Vec::new();
-        for row in rows {
-            let Ok((subject, _)) = strategy::human_approval(&DecisionRecord::from_row(row)) else {
-                continue;
-            };
-            if subject.strategy_id == strategy_id
-                && self.task_project(row.task_id)?.flatten().as_deref() == Some(&self.target)
-            {
-                out.push(subject);
-            }
-        }
-        Ok(out)
-    }
-
-    /// 文書の参照（`url` を除く）を引いた結果（D1.2 の表）。
-    fn references(
-        &mut self,
-        project: &Project,
-        doc: &StrategyDocument,
-    ) -> Result<Vec<(Reference, RefStatus)>, ApiProblem> {
-        let all = doc
-            .research_question
-            .references
-            .iter()
-            .chain(doc.evidence.iter().flat_map(|e| &e.references))
-            .take(strategy::REFS_TOTAL_MAX);
-        let mut out: Vec<(Reference, RefStatus)> = Vec::new();
-        for r in all {
-            if matches!(r, Reference::Url { .. }) || out.iter().any(|(seen, _)| seen == r) {
-                continue;
-            }
-            let status = self.lookup(project, r)?;
-            out.push((r.clone(), status));
-        }
-        Ok(out)
-    }
-
-    pub(crate) fn lookup(
-        &mut self,
-        project: &Project,
-        r: &Reference,
-    ) -> Result<RefStatus, ApiProblem> {
-        let found = |project_id: Option<String>| RefStatus::Found { project_id };
-        Ok(match r {
-            Reference::Url { .. } => found(None),
-            Reference::Commit { repo, .. } => {
-                let repos = self.store.repo_list(project.id).map_err(store_problem)?;
-                if repos.iter().any(|row| &row.name == repo) {
-                    found(Some(self.target.clone()))
-                } else {
-                    RefStatus::Missing
-                }
-            }
-            Reference::Task { task_id } => match task_id.parse::<TaskId>() {
-                Ok(id) => self.task_project(id)?.map_or(RefStatus::Missing, found),
-                Err(_) => RefStatus::Missing,
-            },
-            Reference::Artifact {
-                task_id,
-                name,
-                sha256,
-            } => {
-                let pointer = ArtifactPointer {
-                    task_id: task_id.clone(),
-                    name: name.clone(),
-                    sha256: sha256.clone(),
-                };
-                match self.artifact_bytes(&pointer)? {
-                    Some((task, _)) => found(task.project_id.map(|p| p.to_string())),
-                    None => RefStatus::Missing,
-                }
-            }
-            // ADR 2026-11-21-chat-discussion-mode D6: 引いた発言の今の事実。状態（edited・retracted・missing）は
-            // task_core::strategy が要約の引用と同じ関数で導く。
-            Reference::Chat(c) => {
-                match self.store.chat_cited_message(&c.thread_id, &c.message_id) {
-                    Ok(Some(m)) => RefStatus::Cited(m),
-                    Ok(None) | Err(_) => RefStatus::Missing,
-                }
-            }
-            Reference::Knowledge { path, .. } => self.knowledge(project, path),
-        })
-    }
-
-    /// page があり、front matter の scope が `project:<slug または id>` ならその案件、それ以外の scope は案件なし。
-    fn knowledge(&self, project: &Project, path: &str) -> RefStatus {
-        let Ok(root) = self.env.kb_root.as_ref() else {
-            return RefStatus::Missing;
-        };
-        let relative = Path::new(path);
-        if relative.is_absolute()
-            || relative
-                .components()
-                .any(|c| !matches!(c, Component::Normal(_)))
+                == Some(target)
         {
-            return RefStatus::Missing;
+            out.push(subject);
         }
-        let Some(raw) = task_ops::knowledge::read_page(root, path) else {
-            return RefStatus::Missing;
-        };
-        let (front, _) = task_core::knowledge::front_matter(&raw);
-        let project_id = front
-            .scope
-            .as_deref()
-            .and_then(|scope| scope.trim().strip_prefix("project:"))
-            .map(|x| {
-                if x == project.kb_slug() || x == project.id.to_string() {
-                    self.target.clone()
-                } else {
-                    format!("project:{x}")
-                }
-            });
-        RefStatus::Found { project_id }
     }
+    Ok(out)
 }
 
 #[cfg(test)]

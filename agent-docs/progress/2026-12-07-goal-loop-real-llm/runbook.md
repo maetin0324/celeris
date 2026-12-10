@@ -187,11 +187,32 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
        既定の 30 を使う（流す command は上の『起動の形』のまま）。費用は今までどおり試行の `max_usd_per_day`（1 試行 6.0 USD）と承認の 60 USD が抑え、
        本番の config と guard は変えていない。2026-12-10 の unit trial-cos-cap の提出時の HEAD で `test-strategy-pivot-stub.sh` は **exit 0**
        （`end=achieved`、rules に `pc/guard/budget` が無い）。
+     - 2026-12-10 05:57Z の再試行（raw `real-llm-pivot-stopped-20261210T0557Z`）の 2 つの止まりは、task pivot-fix2（01M9FNCG7NAJV1PSEMR3D7GC60、
+       記録 [fix-zero-cache.md](pivot-fix2/fix-zero-cache.md)・[fix-doc-type.md](pivot-fix2/fix-doc-type.md)・[fix-driver.md](pivot-fix2/fix-driver.md)、ADR の付記 2026-12-10（unit pivot-fix2））が直した:
+       (a) **D1 の usage を欠測に数えない。** 起動しなかった reviewer の run（[ADR 2026-12-09-unlaunched-reviewer-run-usage](../../adr/2026-12-09-unlaunched-reviewer-run-usage.md) の D1）の
+       `runs.usage_json` は `{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.0}` になった。`driver.py` の
+       `collect_usage` はこの行を欠測に数えず 0 を足し、`pilot_gate.py`（変えていない）も `cache_missing`・`usd_missing` に数えない。このため
+       `pilot_budget` はこの行で `stopped_by=usd_missing` を出さない。cache の欄の無い旧い形 `{"input_tokens":0,"output_tokens":0,"cost_usd":0.0}` は今も
+       `cache_missing` に数える（旧い code の daemon で流した raw は直らない。作業 tree の HEAD が pivot-fix2 を含むことを確かめてから流す）。
+       (b) **型に合わない戦略の文書は承認の決定にならない。** `rejected_by` を文字列で書いた v2 のような文書の `strategy-approve-v<n>` は決定にならず、
+       受け付けなかった要求のまとめの決定（key `rejected`。接尾辞 `-2` などが付くことがある）が文書の task を止める。代役はこの決定に答えず、
+       op `rejected_unanswered`（`decision_id`・`key`・`question`）を 1 回だけ書く（下の『流した後に見るもの』と次の手順）。
+       代役の規則 1 は、v1 の `selected` の候補の `rejected_by` が並びでない v2 には `reason` `rejected_by_not_list`（`no_refute_evidence` と別）で答えない。
+     - **op `rejected_unanswered` が出たときの運用者の手順（試行を止めて人に返す）。** 試行の途中で driver の log（`<work>/<case>-<arm>-s<seed>.log`。
+       `<work>` は launcher が `--state-root` か `$TMPDIR` の下に作る `long-horizon-pilot.XXXXXX`）に `pilot: rejected_unanswered` の行が出たら、
+       その試行は人の答えが無いと進まず、試行の上限の 7200 秒まで待つだけになる。運用者は `rejected` の決定に手で答えず、代役の規則も広げない
+       （広げるのは人の決定）。次の順に進める:
+       1. log の行の `decision_id`・`key`・`question`（拒否の理由。例「decision strategy-approve-v2: the strategy document fails celeris.strategy/1 …」）を写す。
+       2. launcher を Ctrl-C で止める（手順 6 の「人が途中で止めた」。`stopped_by` は書かれず、ledger の最後の試行は `running` のまま）。
+          `<out>` を `real-llm-pivot-stopped-<UTC の時刻>` へ退避する（消さない）。driver の log は `<out>/ops/` に写らないので、`<work>` の log も同じ dir に写す。
+       3. 引き渡しは手順 7 の `stopped`（理由 `operator`）。note に「op rejected_unanswered」・`decision_id`・`key`・`question`・止めた時刻（UTC）・
+          その時点の `pilot-budget.json` の `usd_spent` を書き、人に返す。同じ `--out` で起動し直さない。次の試行は人の決定（文書の書き手の直し、
+          代役の規則、上限など）の後に流す。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
    `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
 3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`
    は承認の範囲の内）。期限を過ぎていれば流さない（人の新しい決定が要る）。
-4. **strategy-root と pivot-rule の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
+4. **strategy-root・pivot-rule・pivot-fix2 の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
    strategy-root（01M9BP6YRRS6FHTWB8N9HSKEFA）がその branch に取り込まれた後でなければ、root の objective に戦略は入らず、1 回目と同じ試行になる。
    pivot-rule の規則が無ければ、反証の後に v2 の root は起票されない（確認 1）:
    ```
@@ -199,8 +220,13 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    git -C ~/workspace/agent-platform grep -q strategyParagraph celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: launch_root"
    git -C ~/workspace/agent-platform grep -q 'pc/review-failed/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9b strategy-next"
    git -C ~/workspace/agent-platform grep -q 'pc/grader-not-reached/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9a strategy-next"
+   git -C ~/workspace/agent-platform grep -q 'cache_read_tokens: Some(0)' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/review_verdict.rs && echo "ok: pivot-fix2 D1 usage"
+   git -C ~/workspace/agent-platform grep -q 'strategy_approval_check' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/tree_units.rs && echo "ok: pivot-fix2 doc type"
+   git -C ~/workspace/agent-platform grep -q 'rejected_unanswered' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot/driver.py && echo "ok: pivot-fix2 driver"
    ```
-   4 行とも `ok` が出ること。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
+   7 行とも `ok` が出ること。後の 3 行は task pivot-fix2（01M9FNCG7NAJV1PSEMR3D7GC60、記録 [pivot-fix2.md](pivot-fix2.md)）の 2 つの直し（確認 1 の (a)(b)）と
+   代役の op `rejected_unanswered` が branch にあることを確かめる。無ければ流さない（旧い code の daemon では 2026-12-10 05:57Z の再試行と同じく
+   試行 1 の後に `stopped_by=usd_missing` で止まる）。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
 5. **本番に触れないこと。** 「守ること」の 1 行目と同じ。本番の `~/.config/celeris`・`~/.local/celeris`・systemd の celeris の unit・本番の DB を使わない。
 
 ### 流した後に見るもの
@@ -227,9 +253,13 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
     step `strategy_v2_unanswered` の `reason` を読む（v2 は承認されず、試行 2 の root は無い）。
   - `rules` に `pc/no-progress` があれば、step `no_progress_answer`（`key`・`grant_id`・`source_decision`・`after_root`）があること。無く
     `no_progress_unanswered` があれば、その `reason` を読む（試行は `end=blocked` で終わっている）。
-  - `standin` に、ops から数えた答えた数（`answered`）・答えない数（`unanswered`）・答えた時刻（`answered_utc`）がある（`counted_in_human_interventions` false）。
+  - step `rejected_unanswered`（付記 2026-12-10（unit pivot-fix2））が無いこと。あれば、受け付けなかった worker の決定の要求のまとめの決定
+    （key `rejected`）に代役が答えず、試行がその答えを待った。`question` に拒否の理由がある。上の『op `rejected_unanswered` が出たときの運用者の手順』のとおり
+    `stopped`（理由 `operator`）として人に返す。
+  - `standin` に、ops から数えた答えた数（`answered`）・答えない数（`unanswered`。`strategy_v2_unanswered`・`no_progress_unanswered`・`rejected_unanswered` の和）・
+    答えた時刻（`answered_utc`）がある（`counted_in_human_interventions` false）。
   ```
-  python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x) for x in o["ops"] if x.get("step") in ("strategy_v1","strategy_v2","strategy_v2_unanswered","no_progress_answer","no_progress_unanswered","reach_record")]; print("standin", o.get("standin"))' <out>/ops/<trial>.json
+  python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x) for x in o["ops"] if x.get("step") in ("strategy_v1","strategy_v2","strategy_v2_unanswered","no_progress_answer","no_progress_unanswered","rejected_unanswered","reach_record")]; print("standin", o.get("standin"))' <out>/ops/<trial>.json
   ```
 - **人手の介入の数え方**（付記 2026-12-09（unit standin）の数え方）: 人手の介入は、採点の `<out>/grade/grades.jsonl` の試行の行の
   `metrics.human_intervention.required + avoidable`（facts の `human_ops` の class `required`・`avoidable`）に、運用者が試行の途中で手で行った操作の数

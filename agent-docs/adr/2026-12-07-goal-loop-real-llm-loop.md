@@ -1005,3 +1005,107 @@ C11 の fixtures は変えていない。
 `pilot_gate.py` の `invocation_gaps` も欠測の 5 種のどれにも数えない（`usage_complete` は pass）。cache の欄の無い修復前の形
 `{"input_tokens":0,"output_tokens":0,"cost_usd":0.0}` は、これまでどおり両方が `cache_missing` に数える。`pilot_gate.py` は変えていない。
 試験は `test_driver_usage.py` の `UnlaunchedReviewerUsage` と `test_pilot_gate.py` の `UnlaunchedReviewerUsage`（各 2 件）。
+
+## 付記 2026-12-10（pivot-fix3）: strategy-replan の後に root の失敗の件を待たずに次の版を起票する、案件の CoS の起票を 2 つの 422 で返す、unroutable の振り分け直し
+
+pivot-fix2 の直しの上の実 LLM の C11 new の 2 試行（2026-12-10 17:38Z〜21:38Z、raw `real-llm-pivot-stopped-20261210T1738Z`）は、どちらも root `o1:1` が
+review 3 回で failed の後、戦略 v2 が承認まで進まず試行の壁時計（7206 秒）で exit 3 になった。止まり方は 2 つある。
+試行 1（seed 1）: 規則 `pc/review-failed/strategy-replan` の依頼を受けた CoS が、受信箱の root の失敗の件（やり直す・開き直す・諦める）に人が答えていないとして
+v2 を書かず、brief だけ更新して待った。試行 2（seed 2）: CoS が v2 の文書 task を parent・project_id・repos なし、genre `doc` で作り、pilot の組織に
+`doc` を受けるノードが無いので unroutable で blocked になった。CoS が後から project_id と repos を編集しても動かなかった。
+harness が `doc` に決まった理由（file:line）は記録 [pivot-fix3/adr.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix3/adr.md) にある。要点:
+matching（`crates/task-ops/src/matching.rs:73` の `decide`）が読む task の欄は `assignee`・`genre`・`skills`・`workspace` だけで、harness は `task.genre`
+そのもの（`crates/task-core/src/matching_candidates.rs:15-21`）。parent・project_id・repos・`harness_id` は振り分けに効かない。
+この付記は計画 v2 の決め直しで、記録は [pivot-fix3/adr-b.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix3/adr-b.md)。
+
+### D1 規則 9b の依頼の文・wait の note と skill: root の失敗の件の回答を待たずに次の版を起票する
+
+戦略を持つ root が review で不合格（failed）になると、root は終端のまま残り、受信箱に root の失敗の件が出る。controller はその root を再試行せず、
+承認済みの次の版で次の root を起票する（付記 2026-12-09（unit pivot-rule）(3)）。失敗の件の回答（やり直す・開き直す・諦める）は次の版の起票の条件ではない。
+ところが規則 9b の依頼の文（`control-ts/src/domains/project_controller.ts:1196`）と wait の note（同 `:1206`）、skill の『案件の controller から戦略の次の版の依頼』の節
+（`config/skills/cos-operator/strategy-review.md:97-122`。手順 5 は「人の判断を待つ」）は、このことを書いていない。試行 1 の CoS は失敗の件を人の判断の待ちと読んだ。
+
+- **依頼の文**（`replanOnce` の question）。今の文の後に次を足す（`<n>` は `cp.strategy_version + 1`。`strategy_version` が無ければ字 `<n>` のまま）:
+  `受信箱の root <r.id> の失敗の件（やり直す・開き直す・諦める）の回答を待たずに、次の版の文書 task を root <r.id> の子（body に "parent":"<r.id>" と案件の "project_id" を書き、genre は書かない）に起票する。人の判断は決定 strategy-approve-v<n> で受け、root の続きは承認済みの版で controller が起票する`。
+  question の上限は 2,000 字（`task_core::project_proposal::LONG_TEXT_MAX`）で、足しても収まる。
+- **wait の note**（256 字で切る）。失敗の件を待たないことが切られないよう、再開の条件の前に置く:
+  `root <r.id> は review で不合格（分類 <cls>）。受信箱の root の失敗の件の回答は待たない。再開の条件: 戦略 <strategy_id> の v<cp.strategy_version> より新しい版を人が決定 strategy-approve-v<n> で承認し、selected が <cp.strategy_candidate> と別の候補になる`。
+- key（`strategy_next:<r.id>`）・`reason_code`（`review_failed`）・context_refs・rule id・`next_wake_after_secs` は変えない。規則 9a の cp の枝
+  （`pc/grader-not-reached/replan`）は変えない: その root は review に合格して done で、失敗の件が無い。
+- **skill**（`strategy-review.md` の上の節）。手順 2 に「受信箱の root の失敗の件の回答を待たずに起票する。body に `"parent":"<root>"` と `"project_id":"<案件>"` を書き、
+  `genre` を書かない」、手順 5 に「人の判断は決定 `strategy-approve-v<n>` で受ける。CoS は root の失敗の件に答えず、その回答を待たない」を書く。
+  `genre` を書かない理由: 組織に受け手の無い genre は振り分けられない（D2(ii)）。文書を書く仕事は genre なし（matching の対象外。`matching.rs:76-84`）で走る。
+  『拒否の code ごとの次の手』の表に D2 の 2 つの code の行を足す。repo の skill の版の規則（`SKILL.md` の `metadata.version` を上げ、`SOURCE.md` に 1 行）に従う。
+
+### D2 案件の CoS の task.create を 2 つの 422 で書いた run に返す
+
+対象は案件の thread（`ChatThreadKind::Project`）の CoS が `/cos/operations` で送る `task.create`（`crates/task-api/src/cos/ops/tasks.rs:109-121` →
+`crates/task-api/src/handlers/tasks.rs` の `create_task_linked_op`）だけ。task を作らず、既存の `reject`（`handlers/tasks.rs:559-562`、`audit.reject` で
+`rejected` の監査）で返す。人の `POST /api/v1/tasks`（`audit` が無い）と統括 CoS の thread は変えない。`instructed_by`（人の発言の中継）があっても外れない
+（中継は権限を足すが、task の形の欠けも振り分け先の無さも直さない。`repository_required` と同じ扱い）。置き場は同じ関数の CoS の検査の並び
+（`audit.is_some()` の `repository_required` の 2 か所、`handlers/tasks.rs:566-573`・`:602-612`）で、thread の種類は `store.chat_thread_get(&audit.ctx.thread_id)`
+（`crates/task-api/src/cos/goal_guard.rs:106-113` と同じ読み方）で引く。action が `task.create` のときだけ当てる（`integrate_task.rs` の起票は変えない）。
+
+- **(i) `project_cos_task_needs_project`。** body に `parent` も `project_id` も無い。案件にも案件の木にも入らない task になる。body の検査で、既存の
+  「repos だけあって案件が無い」の `repository_required`（`:566`）より前に当てる。detail は `a task created by the project CoS must belong to this project: write "parent":"<root of this project>" and "project_id":"<thread の案件 id>"`
+  の形で、thread の案件 id を入れる。controller が `enabled` の案件で `project_id` だけを書いた root は、今どおり `goal_guard` の
+  `project_controller_owns_launch`（`goal_guard.rs:280-291`）が先に断る。
+- **(ii) `project_cos_task_unroutable`。** 組み立てた task（`build_task_with_roles` の結果。genre は `spec.genre` → role → assignee の順で決まる）を
+  `task_ops::matching::assign`（store の組織 + dispatcher と同じ純粋関数 `decide`。`matching.rs:67-69`、dispatcher は `dispatch_run.rs:1488`）に掛け、
+  `Assignment::Unroutable { question }` なら 422。detail は matching の質問の文そのもの（`unroutable_question_with_cluster`）。`Assigned`・`NotApplicable` なら
+  今どおり作り、担当は書かない（担当を書くのは dispatcher だけ）。variant の試行の組織の pin の照合は dispatcher のまま。`repository_required`（`:602`）の後に当てる。
+- **(i) だけでは試行 2 は直らない。** 試行 2 の body に `"parent":"<root>"`（と `project_id`）を足しても genre `doc` は残り、matching は同じ `Unroutable`
+  を返す（記録 adr.md の『parent に root を書いた形』）。(ii) が、作った後に人の質問で止まる形を、作る前に書いた run への 422 に替える。
+- **root の案件・repo・genre を補う案を採らない理由。** (1) project_id・repos を親から補っても matching の結果は変わらない。genre は CoS が書いた値で、
+  親の genre で上書きするのは書いた値を黙って捨てることになり、親の genre が組織に受け手を持つ保証も無い。(2) 欠けた欄を暗黙の既定値で埋めるのは
+  承認の無い fallback（汎用規約 5）。(3) CoS の誤りが隠れ、次の起票でも同じ形を書く。422 は同じ run が読んで直せる（task は作られない）。
+- **残る形。** `parent` だけで `project_id` の無い body は (i) に当たらない。作成は親から project_id を継がない（`crates/task-ops/src/add.rs:864`）ので、
+  その文書 task の `strategy-approve-v<n>` は `strategy_approval_check` の `task.project_id` の違反（`crates/task-ops/src/project_snapshot/strategy_approval.rs:93-100`）で
+  決定にならない。D1 の依頼の文と skill は `parent` と `project_id` の両方を書かせ、(i) の detail も両方を求める。
+- **送り直し。** `/cos/operations` は同じ `idempotency_key` で別の body を送ると 409 `chat_conflict` を返す（`crates/task-api/src/cos/operations.rs:785-797`）。
+  422 の後は body を直し、操作の `idempotency_key` に `-r<k>` を足して送り直す（skill の表に書く）。
+
+### D3 unroutable で blocked の task を、どの欄の編集の後でも matching で引き直す
+
+`task_ops::edit::finish_edit`（`crates/task-ops/src/edit.rs:515`）は、unroutable で blocked の task（`derive::latest_block_is_unroutable`）を、編集した欄が
+`workspace` か `assignee` のときだけ `Trigger::Answer` で ready に戻す（`edit.rs:534-535`）。matching の結果を見ないので、`workspace` を変えても振り分け先が
+無いまま ready に戻して dispatcher が同じ質問でまた止め、`project_id`・`repos`・`harness` の編集では何もしない。
+
+- 直し: `original_status == Blocked` かつ `latest_block_is_unroutable` なら、編集した欄によらず、編集の後の task で `task_ops::matching::assign` を引く。
+  `Unroutable` でなければ（`Assigned`・`NotApplicable`）今の `Trigger::Answer` + `Event::Answered` + `gate::settle_pending_approvals` の経路で ready に戻す。
+  答えの文は `解決済み（編集した欄: <fields を「・」で並べた文>）`（既存の試験が見る「解決済み」を含む）。まだ `Unroutable` なら blocked のまま答えず、質問も残す。
+  担当は書かない（ready に戻った後に dispatcher が書く）。欄の条件 `f == "workspace" || f == "assignee"` は消す。
+- matching の結果を変えられる編集は `assignee`・`workspace`・`skills` と、編集と同じ時に組織が変わっていた場合。`project_id`・`repos`・`harness`（`task.harness_id`、
+  `edit.rs:302-309`）は matching が読まないので、それだけの編集では blocked のまま。試行 2 の CoS の編集（project_id・repos）は D3 の後も task を動かさない。
+  試行 2 の止まり方は D2(ii) が作る前に防ぐ。
+- **genre を編集可能にしない理由。** genre は作成時に `spec.genre` → role → assignee で決まり（`add.rs:617-625`）、role との整合の検査は「genre はこの API では
+  変えられない」前提で書かれている（`edit.rs:362-368`）。genre は仕事の種類（matching の harness）で、作った後に変えるのは別の仕事にすることになる。
+  誤った genre の task は、書いた側が D2(ii) の 422 を読んで正しい形で作り直す。人の起票は今どおり unroutable の質問に `assignee`・`workspace` の編集で答える。
+
+### D4 stub の示し方と試験の接頭辞
+
+- **stub の手順**（`scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh`、LLM 0）。台本の CoS を driver から stub harness の CoS の chat run
+  （`stub_harness.py`。run credential の環境変数で `/cos/operations` を呼ぶ）に移す。規則 9b の CoS 入力（`理由: review_failed`）を受けた run は、受信箱の root の
+  失敗の件に答えずに、同じ v2 の文書 task を 3 つの形で順に送る: (1) 試行 2 の形（parent・project_id・repos なし、genre `doc`）→ 422 `project_cos_task_needs_project`、
+  (2) `parent`（不成功の root）と `project_id` を足し genre `doc` のまま → 422 `project_cos_task_unroutable`、(3) genre を外した形 → 作成され、振り分けられて走る。
+  操作の `idempotency_key` は送るたびに変える。手順は、v2 の文書 task が作られた時点で root の失敗の件が未回答であること、`rejected` の監査 2 件の code の順、
+  作られた task の parent・project_id・genre なし、v2 の承認 → 次の root → `end=achieved` を確かめる。driver の `stub_cos_next_version`
+  （`driver.py:1171`、呼び出し `:1352`、op `stub_cos_v2`）は撤去し、knob `--stub-pivot` の扱いは leaf stub-cos が決めて記録に書く。stub の結果は simulated で、
+  実 LLM の有効性に数えない（D2）。
+- **試験の接頭辞**（LLM 0。直す前に落ちる。置き場は各 leaf が記録に書く）:
+
+| 接頭辞 | 守る不変条件 | 既存の試験で検出できない理由 |
+|---|---|---|
+| `strategy_next_replan_` | D1: 規則 9b の replan の question に失敗の件を待たないこと・`"parent":"<r.id>"`・`strategy-approve-v<n>`、wait の note に「受信箱の root の失敗の件の回答は待たない」があり、256 字で切っても残る | pivot-rule の 9b の試験は rule id・refs・reason_code だけを見て文を見ない |
+| `strategy_next_create_` | D2: 案件の thread の CoS の task.create で、試行 2 の形 → 422 needs_project、parent と project_id を足し genre `doc` → 422 unroutable（detail に matching の質問）、どちらも task 0 件と `rejected` の監査、genre なし → 作成。同じ body の人の `POST /tasks` と統括 CoS は今どおり作る | 既存の CoS の起票の試験は組織に受け手の無い genre を送らず、parent も project_id も無い body を受け付ける |
+| `strategy_next_reroute_` | D3: unroutable で blocked の task は、組織に受け手ができた後の欄の編集（例 labels）で ready に戻り、まだ受け手の無い編集（project_id・repos）では blocked のまま `Answered` を書かない | 既存の `a_blocked_unroutable_task_returns_to_ready_when_the_workspace_resolves_it` は assignee のある task の workspace の編集だけを見る |
+| `strategy_next_skill_` | D1・D2: skill の次の版の依頼の節に失敗の件を待たないこと・genre を書かないこと・`strategy-approve-v<n>`、422 の表に 2 つの code の行がある | skill の文を読む試験が無い（skill を読んだかどうかで API の挙動は変わらない。CoS への指示の欠けを検出する） |
+
+### 変えないもの・本番への移行
+
+- C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・評価器の prompt・rubric の合格線・`approval-item5.json`、driver の代役の答える規則、
+  controller の他の規則、`goal_guard` の拒否、人の起票の振り分けは変えない。新しい状態・event の種類・config 欄・DB の migration は無い。
+- 本番への影響（release の昇格の後）: 案件の CoS が組織に受け手の無い genre の task や、parent も project_id も無い task を起票すると 422 が返る
+  （今は作られて unroutable の質問か、案件の外の task になる）。unroutable で blocked の task は、編集で振り分け先ができたときだけ ready に戻る
+  （今は workspace・assignee の編集で振り分け先が無くても ready に戻った）。規則 9b の依頼の文と wait の note が長くなる。本番の DB・config には書かない。
+  人の確認の手順は記録 pivot-fix3.md の『本番への移行』に closeout が書く。

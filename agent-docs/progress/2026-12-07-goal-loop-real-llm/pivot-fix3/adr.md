@@ -1,7 +1,8 @@
 ---
 title: adr — 試行 2 の v2 の文書 task が harness doc で振り分け不能になった理由の確認（計画の (b) では直らないので plan_issue）
 tasks: [01M9GYPX19NPZQDVTP1KNT8RF6]
-status: blocked
+status: done
+completed: 2026-12-10
 updated: 2026-12-10
 ---
 # adr（WU、pivot-fix3）
@@ -10,6 +11,8 @@ updated: 2026-12-10
 pilot の組織に `doc` を受けるノードが無いことだった。matching は parent・project_id・repos を読まない。したがって同じ body に
 `"parent":"<root>"` を足しても harness は `doc` のままで、振り分け先は無い（unroutable）。計画の (b)（422 `project_cos_task_needs_project`）と
 (c)（project_id・repos の編集での振り分け直し）では試行 2 の止まり方は直らない。このため ADR の付記 pivot-fix3 は書かず、plan_issue を返した。
+
+計画 v2 の D2(ii)・D3 で直す。leaf adr-b が ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-10（pivot-fix3）に決め直した: 案件の CoS の task.create は、作る task を dispatcher と同じ `task_ops::matching` に掛けて `Unroutable` なら 422 `project_cos_task_unroutable` で書いた run に返す（D2(ii)。parent も project_id も無い要求は D2(i) の 422 `project_cos_task_needs_project`）。unroutable で blocked の task は、どの欄の編集でも編集後の task で matching を引き直し、`Unroutable` でなければ ready に戻す（D3）。この記録の下の事実の節は leaf adr が書いたままにした。
 
 基準は `$CELERIS_WU_BASE`（task の branch の先端）。code・skill・control-ts・scripts は変えていない。実 LLM は流していない。本番に触れていない。
 

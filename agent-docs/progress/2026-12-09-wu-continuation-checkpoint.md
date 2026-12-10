@@ -428,7 +428,9 @@ unit closeout。段 s-fix の統合（`integrate wu/dispatch (phase s-fix)`）�
    （`crates/task-core/src/store/migrations.rs` 8 行）。新しい release の celeris が起動するときに当たる。列は索引・trigger・
    view に使われていない（ADR 2026-12-09-wu-continuation-checkpoint D5）。
 2. 昇格の前に本番の DB で確かめる（読み取り専用）。`<DB>` は `~/.config/celeris/config.toml` の `db`（または `[db] path`）の
-   path（`scripts/selfdeploy/lib.sh` 63〜71 行の `sd_db_from_config` が読む値）。
+   path（`scripts/selfdeploy/lib.sh` 63〜71 行の `sd_db_from_config` が読む値）。selfdeploy の script と同じ解決で出すには、repo の
+   根（`~/workspace/agent-platform`）で `bash -c '. scripts/selfdeploy/lib.sh; echo "$SD_DB"'` を実行する（この host では
+   `/local/celeris/data/db/celeris.sqlite3`、2026-12-10 に確かめた）。
 
    ```sh
    sqlite3 "file:<DB>?mode=ro" 'SELECT count(*) FROM work_units WHERE last_checkpoint_run_id IS NOT NULL;'
@@ -462,14 +464,21 @@ unit closeout。段 s-fix の統合（`integrate wu/dispatch (phase s-fix)`）�
    task・run・WorkUnit・events・決定・質問・chat・受信箱・usage・credential の待ちの行などが backup の時点に戻る（events も
    その後の行が消える）。消えた行は `<TS>-pre-rollback.sqlite3` に残るが、自動では戻らない。
 
-   手順（人が実行する）:
+   置き場の解決: rollback.sh は `lib.sh` を source し、`lib.sh` 25〜31 行が `~/.config/celeris/paths.env` を読む。この host の
+   paths.env は `CELERIS_STATE_DIR=/local/celeris/state` と `CELERIS_BACKUPS_DIR=/local/celeris/state/backups` を置くので、
+   `previous` は `/local/celeris/state/previous`（`lib.sh` 54 行の `SD_PREVIOUS`）、書き戻す元は `/local/celeris/state/backups` の
+   最新の `*-pre-*.sqlite3`（`lib.sh` 49 行の `SD_BACKUPS`）になる。`~/.local/celeris/backups` は移行前の古い置き場で、
+   rollback.sh は読まない。(a)(b) は同じ `lib.sh` を source して、rollback.sh と同じ path を読む。
+
+   手順（人が実行する。repo の根 `~/workspace/agent-platform` で実行する）:
 
    ```sh
-   # (a) previous が a2264e8a0704 を指すこと
-   readlink ~/.local/celeris/previous
-   # (b) 書き戻す元が版 128 の昇格の直前の backup で、版が 127 であること
-   f=$(ls -1t ~/.local/celeris/backups/*-pre-*.sqlite3 | grep -v -- '-pre-rollback\.sqlite3$' | head -n 1); echo "$f"
-   sqlite3 "file:$f?mode=ro" 'SELECT MAX(version) FROM schema_migrations;'   # → 127
+   # (a) previous が a2264e8a0704 を指すこと（rollback.sh 44 行の sd_previous_sha と同じ値。symlink の先の sha12 を出す）
+   bash -c '. scripts/selfdeploy/lib.sh; echo "$SD_PREVIOUS -> $(sd_previous_sha)"'   # → ... -> a2264e8a0704
+   # (b) 書き戻す元が版 128 の昇格の直前の backup で、版が 127 であること（rollback.sh 78〜84 行と同じ選び方）
+   bash -c '. scripts/selfdeploy/lib.sh
+     f=$(ls -1t "$SD_BACKUPS"/*-pre-*.sqlite3 | grep -v -- "-pre-rollback\.sqlite3$" | head -n 1); echo "$f"
+     sqlite3 "file:$f?mode=ro" "SELECT MAX(version) FROM schema_migrations;"'   # → <TS>-pre-<版 128 の sha12>.sqlite3 と 127
    # (c) 戻す（SD_ACTOR・SD_REASON・SD_POLICY_REF は必須）
    SD_ACTOR=human SD_REASON='<理由>' SD_POLICY_REF='<参照>' bash scripts/selfdeploy/rollback.sh --restore-db
    # (d) 戻った後
@@ -477,9 +486,14 @@ unit closeout。段 s-fix の統合（`integrate wu/dispatch (phase s-fix)`）�
    sqlite3 "file:<DB>?mode=ro" 'PRAGMA table_info(work_units);' | grep -c last_checkpoint_run_id   # → 1（列が戻る）
    ```
 
-   (b) の file が版 128 の昇格の直前の backup でない（その後に別の release を昇格して、より新しい backup がある）か、版が 127 で
-   なければ、`--restore-db` は版 127 の DB を書き戻さないので実行せず報告する。`backups/` の場所は `CELERIS_BACKUPS_DIR`
-   があればそれ（`lib.sh` 49 行）。
+   (a) が a2264e8a0704 でない（版 128 の release の後に別の release を昇格した）か、(b) の file が版 128 の昇格の直前の backup で
+   ない（より新しい backup がある）か、版が 127 でなければ、rollback.sh は a2264e8a0704 と版 127 の DB に戻さないので実行せず
+   報告する。
+
+   (a)(b) の path の解決は 2026-12-10 にこの host で読み取りだけで確かめた（昇格の前なので値は今の状態）: (a) は
+   `/local/celeris/state/previous -> c34f6fa77ae7`（今の current が a2264e8a0704 なので previous はその前。版 128 の release を
+   昇格すると a2264e8a0704 になる）。(b) は `/local/celeris/state/backups/20261209-200907-pre-a2264e8a0704.sqlite3` と `127`
+   （a2264e8a0704 の昇格の直前の backup。版 128 の昇格で、より新しい `*-pre-<版 128 の sha12>.sqlite3` が増える）。
 
 ### 提出時の検査
 
@@ -534,6 +548,7 @@ task 全体（基準 `git merge-base HEAD main` から。件名だけを挙げ�
 - `progress: unit dispatch の直した箇所・None → Some(run1) の理由・通過の出力・検査`
 - `integrate wu/dispatch (phase s-fix)`
 - `closeout: 統合後の HEAD の検査・本番への移行・受け入れ条件の対応を進捗に書き、architecture-map に checkpoint の導出の owner を足す`
+- `progress: 戻し手順の (a)(b) を rollback.sh と同じ置き場（lib.sh が読む paths.env の previous と backups）から読む形に直す`
 
 ## 未解決
 

@@ -551,8 +551,12 @@ pub struct KnowledgeRuntimeConfig {
     pub default_mounts: Vec<task_core::KnowledgeMount>,
     /// ADR-0052 D1（Phase 64）: `[knowledge.langmem].base_url`。知識整理タスクを dispatch する直前に
     /// `GET <base_url>/models` を当てる。`None` なら検査しない（＝従来どおり `langmem` で走らせる）。
-    /// ADR-0132 D4: 通常は celeris の llm-proxy を指す。検査するのは proxy の到達性で、proxy の先の
-    /// Qwen の生死ではない（Qwen が落ちても proxy が Claude / GPT の cheap に倒すので `langmem` のまま）。
+    /// 検査するのは `base_url`（通常は celeris の llm-proxy）の到達性だけで、proxy の先の Qwen の生死ではない。
+    /// route が選んだ明示の source（例 `qwen/<model>`）は、proxy の中でも同じ source の中にしか倒れない
+    /// （別 source へは倒れない）。Qwen が答えない run は langmem のランナーが供給側の失敗として返し、その source が
+    /// cooldown になって次の run で `[route_defaults.langmem]` の次の候補が選ばれる
+    /// （ADR 2026-12-10-knowledge-extraction-source-routing D3）。毎日の抽出の run は proxy に届かなくても
+    /// 汎用 harness へ倒さず `langmem` のまま失敗する（同 D5）。
     pub langmem_base_url: Option<String>,
     /// Phase 65b: `[knowledge.langmem].api_key_secret` から解決した平文のトークン（`[secrets] dir`
     /// が無い・見つからない等なら `None`）。到達性の probe が `Authorization: Bearer` に使う

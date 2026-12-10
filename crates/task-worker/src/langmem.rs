@@ -45,6 +45,19 @@ const RUNNER_SCRIPT: &str = include_str!("langmem_run.py");
 /// これが出ていれば `retryable = false`（venv のセットアップが要る。再試行しても直らない）。
 pub const LANGMEM_MISSING_MARKER: &str = "CELERIS_LANGMEM_MISSING";
 
+/// LLM の source（または手前の proxy）が答えなかった（接続不能・timeout・5xx）ときにランナーが stderr に出す目印。
+/// これが出ていれば供給側の失敗（`Exhausted`）として返し、dispatcher がその source を cooldown にして
+/// 次の run で route の次の候補を選ぶ（ADR 2026-12-10-knowledge-extraction-source-routing D3）。
+pub const LLM_SOURCE_UNREACHABLE_MARKER: &str = "CELERIS_LLM_SOURCE_UNREACHABLE";
+
+/// 失敗した run の出力から供給側の失敗を分類する。ランナーの目印を先に見て、無ければ文面の分類（ADR-0010 D5）。
+fn classify_langmem_failure(text: &str) -> Option<crate::protocol::ProviderFailure> {
+    if text.contains(LLM_SOURCE_UNREACHABLE_MARKER) {
+        return Some(crate::protocol::ProviderFailure::Exhausted);
+    }
+    classify_provider_failure(text)
+}
+
 /// `langmem_run.py` の `EXTRACTION_INSTRUCTIONS` の始まりと終わり（ADR-0052 D2: フォールバックの
 /// 前置きは**同じ文面**を使う。2 か所に写して食い違わせない）。
 const EXTRACTION_BEGIN: &str = "EXTRACTION_INSTRUCTIONS = \"\"\"\\\n";
@@ -322,7 +335,7 @@ async fn run_langmem(
             Some(code) => code.to_string(),
             None => "signal".to_string(),
         };
-        let pf = classify_provider_failure(&classify_text);
+        let pf = classify_langmem_failure(&classify_text);
         (
             Terminal::Error {
                 message: format!("langmem runner exited with a non-zero status (exit={exit_repr})"),
@@ -332,7 +345,7 @@ async fn run_langmem(
             pf,
         )
     } else if task_result.is_none() {
-        let pf = classify_provider_failure(&classify_text);
+        let pf = classify_langmem_failure(&classify_text);
         (
             Terminal::Error {
                 message: "langmem runner did not print a CELERIS_RESULT line".to_string(),
@@ -342,7 +355,7 @@ async fn run_langmem(
             pf,
         )
     } else if candidates_len.is_none() {
-        let pf = classify_provider_failure(&classify_text);
+        let pf = classify_langmem_failure(&classify_text);
         (
             Terminal::Error {
                 message: "langmem runner did not write artifacts/knowledge-candidates.json"

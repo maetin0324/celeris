@@ -749,3 +749,92 @@ print(json.dumps({"bug": bug.calls, "found": len(mod.parse_candidates(out)), "ot
         })
     );
 }
+
+/// ADR 2026-12-10-knowledge-extraction-source-routing D3: ランナーが接続不能の目印を出して終わったら、
+/// 供給側の失敗（`Exhausted`）として返す（dispatcher が source を cooldown にして次の候補へ回せる）。
+/// 守る不変条件: 接続不能が「分類できない retryable」のままだと、同じ source が選ばれ続ける
+/// （2026-12-10 の失敗。既存の試験は目印の無い非 0 終了しか見ていない）。
+#[tokio::test]
+async fn an_unreachable_source_marker_is_a_supply_side_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = stub_langmem(
+        dir.path(),
+        &format!(
+            "echo '{LLM_SOURCE_UNREACHABLE_MARKER}: APIConnectionError: Connection error.' 1>&2\nexit 1\n"
+        ),
+    );
+    let adapter = LangMemAdapter::new(config);
+    let req = sample_req(dir.path().to_path_buf());
+    let sink = RecordingSink::default();
+    let err = adapter
+        .run(req, "run-unreachable", default_limits(), &sink)
+        .await
+        .expect_err("a supply-side failure is an Err");
+    assert!(matches!(err, AdapterError::Exhausted(_)), "{err:?}");
+}
+
+/// 目印の無い失敗（抽出の失敗など）は供給側の失敗にしない（source を cooldown にしない）。
+#[test]
+fn classify_langmem_failure_needs_the_marker_for_unreachable() {
+    use crate::protocol::ProviderFailure;
+    assert_eq!(
+        classify_langmem_failure("CELERIS_LLM_SOURCE_UNREACHABLE: ConnectError: refused"),
+        Some(ProviderFailure::Exhausted)
+    );
+    assert_eq!(
+        classify_langmem_failure("langmem extraction failed: Connection error."),
+        None
+    );
+}
+
+/// `is_llm_source_unreachable`: 接続・timeout・5xx（`__cause__` の鎖の中も）だけを真にする。
+#[test]
+fn the_runner_detects_an_unreachable_source_only() {
+    let Ok(python) = std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+    else {
+        eprintln!("skipping: python3 not available");
+        return;
+    };
+    if !python.status.success() {
+        eprintln!("skipping: python3 not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("langmem_run.py");
+    std::fs::write(&script_path, RUNNER_SCRIPT).unwrap();
+    let checker = r#"
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("langmem_run", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+class APIConnectionError(Exception): pass
+class ServerError(Exception):
+    status_code = 502
+class BadRequest(Exception):
+    status_code = 400
+wrapped = RuntimeError("wrapped")
+wrapped.__cause__ = APIConnectionError("Connection error.")
+print(json.dumps([
+    mod.is_llm_source_unreachable(APIConnectionError("x")),
+    mod.is_llm_source_unreachable(ServerError("x")),
+    mod.is_llm_source_unreachable(wrapped),
+    mod.is_llm_source_unreachable(BadRequest("x")),
+    mod.is_llm_source_unreachable(ValueError("x")),
+]))
+"#;
+    let output = std::process::Command::new("python3")
+        .arg("-c")
+        .arg(checker)
+        .arg(&script_path)
+        .output()
+        .expect("failed to run python3");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let seen: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(seen, serde_json::json!([true, true, true, false, false]));
+}

@@ -228,6 +228,30 @@ def is_trustcall_patch_state_bug(exc):
     return isinstance(exc, AttributeError) and "tool_call_id" in str(exc)
 
 
+UNREACHABLE_MARKER = "CELERIS_LLM_SOURCE_UNREACHABLE"
+UNREACHABLE_NAMES = {
+    "APIConnectionError", "APITimeoutError", "ConnectError", "ConnectTimeout",
+    "ReadTimeout", "ConnectionError", "ConnectionRefusedError", "RemoteProtocolError",
+}
+
+
+def is_llm_source_unreachable(exc):
+    """The LLM source (or the proxy in front of it) did not answer: a connection error, a
+    timeout, or a 5xx. Looks through `__cause__` / `__context__` because LangChain wraps the
+    SDK's exception. The adapter turns the marker into a supply-side failure so the route
+    selection leaves this source for the next candidate (ADR 2026-12-10-knowledge-extraction-source-routing D3)."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if type(exc).__name__ in UNREACHABLE_NAMES:
+            return True
+        status = getattr(exc, "status_code", None)
+        if isinstance(status, int) and status >= 500:
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def invoke_extraction(manager, request, progress):
     """Run the memory manager. On the trustcall patch-state bug, run once more without the
     patch loop (`max_attempts=1`): valid tool calls are kept, invalid ones are dropped."""
@@ -287,6 +311,8 @@ def main():
         }
         result = invoke_extraction(manager, request, progress)
     except Exception as exc:
+        if is_llm_source_unreachable(exc):
+            print(f"{UNREACHABLE_MARKER}: {type(exc).__name__}: {exc}", file=sys.stderr)
         print(f"langmem extraction failed: {exc}", file=sys.stderr)
         return 1
 

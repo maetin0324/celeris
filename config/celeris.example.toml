@@ -592,7 +592,13 @@ models = ["fake"]
 # api_formats = ["openai_compatible"]
 # source_kinds = ["openai_compatible"]
 # [route_defaults.langmem]
-# candidates = [{ source = "qwen", model = "qwen3.8-27b" }]
+# # 宣言順に選ぶ。Qwen が答えない run は失敗として source が cooldown になり、次の run で次の候補へ進む。
+# # 有料の候補（claude_oauth・codex_oauth）は proxy 経由の [[llm_routes]]（via = "llm_proxy"）と source の quota・max_runs で守る。
+# candidates = [
+#   { source = "qwen", model = "qwen3.8-27b" },
+#   { source = "claude_oauth", model = "claude-sonnet-5-5" },
+#   { source = "codex_oauth", model = "gpt-6-luna" },
+# ]
 
 # タスク完了時とは独立する KB 内部整理。接続先は knowledge.langmem を共用。
 # 全候補は既存の知識 inbox で人間 accept/reject が必要。外部調査・create 禁止。

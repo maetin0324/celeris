@@ -1,0 +1,58 @@
+---
+tasks: [01M9GSYD03FFRM4X77MPRQFZP5]
+title: 知識候補抽出（langmem）の source・model は route で選び、答えない source は cooldown にして次の候補へ回す
+---
+# 知識候補抽出（langmem）の source・model の選び方
+
+- 日付: 2026-12-10
+- 状態: Accepted（人の決定 2026-12-10T20:20Z「知識整理が Qwen しか使わないのがおかしい。Codex など他の枠も使い、良い感じにモデルルーティングする」。設計は CoS・planner に任せる指示）
+- 関連: ADR-0052（知識整理 run の fallback）、ADR-0132 D4、ADR 2026-10-11-llm-source-harness-selection、ADR-0013 D9（供給側失敗の cooldown）
+
+## 1. 現状の確認（2026-12-10）
+
+- 失敗: 日次抽出 task 01M9GPYCC8RAN…（harness langmem）が 19:30Z に 25 秒で failed（`langmem runner exited with a non-zero status (exit=1)`）。
+  Qwen の口（pegasus のトンネル）が落ちていた。
+- **runner の model は route の decision が決めている**。`select_route` が選んだ `source/model` が `AdapterSettings.model` として
+  `LangMemAdapter::configure` に渡り、`[knowledge.langmem].model` の固定値を上書きする（`route_launch_proxy_model_name_langmem_*` の試験）。
+  固定値は route を経ない起動の既定にすぎない。事件の events でも候補は 3 つ（qwen・claude_oauth・codex_oauth）あり、qwen が先頭で選ばれた。
+- **根本原因は選び直しが起きないこと**。(a) 明示の `qwen/<model>` は proxy の中でも同じ source の中にしか倒れない（`llm-proxy/src/fallback.rs`
+  の `RequestConstraints`）。(b) ランナーは接続不能でも「分類できない失敗（retryable）」で終わり（`classify_provider_failure` は接続の文面を持たない）、
+  qwen の source が cooldown にならない。次の run も先頭の qwen を選ぶ。
+- `dispatcher.rs` の `langmem_base_url` の doc comment「Qwen が落ちても proxy が Claude / GPT の cheap に倒す」は、2026-10-13 の source 移行
+  （`celeris/cheap` の廃止）で成り立たなくなっていた。ADR-0132 D4 のこの記述も同じ理由で改める（本 ADR が優先）。
+- 棚卸し（知識系の定期 task）: 日次抽出・task ごとの抽出（`knowledge_maint`）・KB の GC（`knowledge_gc`）はどれも harness `langmem` で route を通る。
+  日次整理（genre `knowledge-curation`）は汎用 harness で、source は固定されていない。**固定は langmem の失敗の扱いだけ**なので、同じ直しで全部が直る。範囲に入れる。
+
+## 2. 決定
+
+### D1. 載せる仕組み
+既存の route（`[route_defaults.langmem]` の宣言順、`select_route`）に載せる。新しい設定欄・flag・専用の選択コードは作らない。
+
+### D2. 既定の順と上限
+順は設定の宣言順（既定の本番: qwen → claude_oauth → codex_oauth）。有料の source は既存の admission（source の `quota`・`max_runs`・cooldown・
+account の残量）を必ず通る。枠の無い候補には進まず、全候補が使えなければ起動しない（fail closed。宣言に無い候補は足さない）。抽出は 1 日 1 回と task ごとの
+短い run（`max_turns` / 壁時計は ADR-0047 D4 の小さい予算）なので、専用の上限は足さない。
+
+### D3. 失敗の分類（接続不能は供給側の失敗）
+ランナーは接続不能・timeout・5xx（`__cause__` の鎖を含む）で、stderr に `CELERIS_LLM_SOURCE_UNREACHABLE` を出す。adapter はこれを
+`ProviderFailure::Exhausted` として返す。dispatcher は既存の経路（`record_supply_failure`）でその source を cooldown にし、attempts を
+消費せず再試行し、次の route が次の候補を選ぶ。目印の無い失敗（抽出の失敗・4xx・出力の誤り）は従来どおり分類せず、source を cooldown にしない（別 source に倒しても直らないため）。
+`classify_provider_failure`（他の harness と共有）は変えない。
+
+### D4. 倒す条件・倒さない条件
+- 倒す: 接続不能・timeout・5xx（Qwen の口が落ちている、proxy が上流に届かない）、source の cooldown・quota 枯渇・枠いっぱい（既存の admission）。
+- 倒さない: 目印の無い失敗、`langmem` が import できない設定の誤り（`CELERIS_LANGMEM_MISSING`、retryable = false のまま）、timeout の打ち切り（壁時計）。
+
+### D5. ADR-0052 の harness fallback は変えない
+proxy 自体に届かないときに汎用 harness へ倒す ADR-0052 D1/D2 は、日次抽出以外の run で従来どおり。日次抽出は `langmem` に留める
+（`is_daily_extraction`。バッチの入力・出力契約が langmem 専用のため）。この run の別 source への回避は D3 の route で行う。
+
+### D6. 本番 config
+変更は要らない（本番の `[route_defaults.langmem]` は既に 3 候補。`[knowledge.langmem].model` は route が上書きする）。example の候補を 3 つに揃えた。
+
+## 3. 撤去
+`dispatcher.rs` の誤った doc comment を直した。旧い仕組みの撤去は無い（新しい分岐・flag は足していない）。
+
+## 4. 試験
+- `task-worker` `langmem/tests.rs`: 目印 → `Exhausted`、目印なし → 分類しない、ランナーの判定（接続・5xx・cause の鎖は真、4xx・その他は偽）。
+- `task-dispatch` `tests/knowledge_route.rs`: Qwen 可 → qwen、Qwen cooldown → claude → codex、有料が quota 枯渇・枠いっぱい → 起動しない、宣言に無い候補は足さない。

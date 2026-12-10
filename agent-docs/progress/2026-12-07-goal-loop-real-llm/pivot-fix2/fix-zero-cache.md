@@ -1,13 +1,14 @@
 ---
 title: fix-zero-cache — 起動しなかった reviewer run の usage の cache の 2 欄を既知の 0 にする
 tasks: [01M9FNCG7NAJV1PSEMR3D7GC60]
-status: blocked
+status: done
+completed: 2026-12-10
 updated: 2026-12-10
 ---
 # fix-zero-cache（WU）
 
-状態: blocked（計画の範囲 check の誤りを申告して replan を待つ。下の「2 回目の run」）。コードと試験は下の結論のとおりで、
-`review_unlaunched_reviewer_` の 5 件・clippy・fmt・repo health は通る。
+状態: done（4 回目の run。replan で範囲 check が試験 file を許すようになり、計画の 4 つの check が全て exit 0）。
+コードと試験は下の結論のとおりで、`review_unlaunched_reviewer_` の 5 件・clippy・fmt・repo health は通る。
 
 基準は `$CELERIS_WU_BASE`（task の branch の先端。done の repro-rs・repro-py を含む）。変えたのは次の 4 file だけ。
 `scripts/dev/long-horizon-pilot/`（`driver.py`・`pilot_gate.py`）・C11 の fixtures・oracle・`check_outcome.py`・評価器の prompt・
@@ -31,6 +32,14 @@ rubric・`approval-item5.json`・pricing・budget・store・`leases.rs` は変�
   （`review_unlaunched_reviewer_launched_without_usage_stays_unknown`・`_lease_loss_stays_unknown`・
   `_launched_then_interrupted_stays_unknown`、`usd_unknown_runs` 1）は変えずに通る。
 - Rust の予算の数え（`run_budget_cost`）は cache の `None` を 0 として足すので、D1 の run の費用（`Known(0)`）は変わらない。
+
+## 試験を変えた理由（契約の変更）
+- D1 の契約（起動しなかった reviewer run を閉じる usage の値）が、cache の 2 欄 `None` から `Some(0)` に変わった（ADR の付記 2026-12-10）。
+  既存の試験 `review_unlaunched_reviewer_deterministic_failure_is_known_zero_cost` は `WorkerFinished`・`runs` の行・replay の usage を
+  `Usage` の等値で helper `zero_usage()` と比べ、旧い契約（cache の 2 欄 `None`）を固定していた。このため helper を新しい D1 の値に直した。
+  試験は消しておらず、比べる欄も減らしていない（`Usage` 全体の等値のまま、期待値に cache の 2 欄 `Some(0)` を足しただけ）。
+- helper を `$CELERIS_WU_BASE` の内容に戻すと、この試験は落ちる（4 回目の run で再確認: nextest exit 100、left は cache 2 欄 `Some(0)`、
+  right は `None`）。
 
 ## 実装前 brief
 1. 根本原因: D1 の枝が書く usage は cache の 2 欄が `None` で、`Usage` の serde は `None` を JSON に出さない。pilot の `driver.py` の
@@ -96,8 +105,21 @@ rubric・`approval-item5.json`・pricing・budget・store・`leases.rs` は変�
   確かめた後に HEAD の内容へ戻した。
 - `git diff "$CELERIS_WU_BASE" -- crates/task-dispatch/src/dispatcher/leases.rs scripts/dev/long-horizon-pilot/` は空。
 
+## 4 回目の run（replan の後）
+計画の replan で範囲 check の許す path に `crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs` が入った。
+成果（branch の 4 file）は 3 回目の run から変えず、check を流し直した。
+
+提出時の HEAD で実行（この run）:
+- `cargo nextest run -p task-dispatch -E 'test(review_unlaunched_reviewer_)'` → exit 0、5 件 pass（2081 件 skip）。
+- `cargo fmt --all -- --check && cargo clippy --workspace -- -D warnings` → exit 0。
+- `grep -q 'unit pivot-fix2' agent-docs/adr/2026-12-09-unlaunched-reviewer-run-usage.md` → exit 0。
+- 範囲 check（計画の cmd、`sh "$CELERIS_WU_SCOPE_PATHS"` の 4 file）→ exit 0。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（`verdict=pass`、`new=0 worsened=0`、
+  `size.responsibility-growth` pass）。
+- 試験 file だけを `$CELERIS_WU_BASE` の内容に戻して同じ nextest → exit 100（上の「試験を変えた理由」）。確かめた後に HEAD の内容へ戻した。
+- `git diff "$CELERIS_WU_BASE" -- crates/task-dispatch/src/dispatcher/leases.rs scripts/dev/long-horizon-pilot/ crates/task-core/` は空。
+
 ## 未解決事項（後の unit への申し送り）
-- 計画: fix-zero-cache の範囲 check に `crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs` を足す（上の 2）。
 - fix-driver: D1 の新しい usage（cache の 2 欄つき）を `driver.py` の `collect_usage` と `pilot_gate.py` が欠測に数えないことの試験を
   `scripts/dev/long-horizon-pilot/` の既存の `test_*.py` に足す。`pilot_gate.py` は変えない。
 - closeout: 本番への移行は release の後に新しく閉じる行だけが変わる（既に閉じた行は変えない）。本番の config・DB の書き換えは無い。

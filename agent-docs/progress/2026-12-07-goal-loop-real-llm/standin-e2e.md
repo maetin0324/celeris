@@ -1,8 +1,9 @@
 ---
 title: standin-e2e — LLM 0 の stub で 9b の経路から v2 の代役の承認・試行 2 の root・到達までを確かめる
 tasks: [01M985CY47M9DDTT43VJNZPJYG]
-status: blocked
+status: done
 updated: 2026-12-10
+completed: 2026-12-10
 ---
 # standin-e2e（WU standin-e2e・standin-e2e-b・standin-e2e-c）
 
@@ -81,8 +82,10 @@ repo の検査（提出時の HEAD で実行）: `cargo fmt --all -- --check` ex
 - attempt 2（unit standin-e2e-b）: `pc/checkpoint/evaluate` の後に controller の tick が来ず `end=wall_limit`（300 秒）。unit eval-wake が直した。
 
 ## 未解決
-1. 予算の guard が試行の中の CoS の chat run 10 件で `budget:cos_inputs` を出し、試行 2 の root の到達の後に `pc/reach-record` へ進まない（上の『原因（attempt 3）』）。
-   直るまで `test-strategy-pivot-stub.sh` は exit 1。
+1. （直した）予算の guard が試行の中の CoS の chat run 10 件で `budget:cos_inputs` を出し、試行 2 の root の到達の後に `pc/reach-record` へ進まなかった
+   （上の『原因（attempt 3）』）。unit trial-cos-cap（ADR の付記 2026-12-10（unit trial-cos-cap）、記録 [trial-cos-cap.md](trial-cos-cap.md)）が提案の案 A で直した:
+   `driver.py` の `--max-cos-inputs-per-day`（既定 30）を試行の daemon の `[project_controller.budget]` に書く。その後の `test-strategy-pivot-stub.sh` は
+   exit 0（`end=achieved`、rules に `pc/guard/budget` が無い）。
 2. 木の有効化（ADR の付記 2026-12-09（unit standin-e2e）の (1)）が実 LLM の C11 の root の run の振る舞いを変えるかは未確認（attempt 1 から変わらず）。
 3. stub の reviewer は反証の trigger の無い途中評価には `parent_evaluation` を書かない（今までどおり `invalid` → escalate）。stub の他の経路で途中評価が要るかは未確認。
 

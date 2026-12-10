@@ -74,7 +74,17 @@ LLM の run は起こしていない。本番に触れていない。`pilot_gate
 - 範囲・変えないものの確認、test-affected・clippy・fmt・文書の検査の結果は下の「検査」に書く。
 
 ## 検査
-（提出前に追記する）
+提出時の HEAD（commit「pivot-fix2 fix-driver: 記録の試行の id を hash と読まれない書き方にする」）で実行した。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は 7 件（ADR・runbook・この記録・`driver.py`・`test_driver_standin.py`・`test_driver_usage.py`・
+  `test_pilot_gate.py`）。`git diff --stat $CELERIS_WU_BASE HEAD -- scripts/dev/long-horizon-pilot/pilot_gate.py tests/fixtures/long-horizon
+  agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json` は空（`check_outcome.py`・評価器の prompt・oracle は `tests/fixtures/long-horizon` の下）。
+- `bash scripts/dev/test-affected.sh`: exit 0（231 秒）。Rust の crate の変更は無く、対象は long-horizon-pilot の単体試験（上の 8 file を含む）・
+  `test-git-seed`・`test-stub-reviewer`・`test-launcher-refusals`（7 件の拒否）・`check-no-pattern-kill`・repo health
+  （`verdict=pass exit=0 new=0 worsened=1`。worsened の 1 件は `dup.contract` の `UsageError`〈`pilot_budget.py` などの 3 file〉で、この WU の差分は触れていない）。
+- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/check-doc-links.sh`: exit 0。`bash scripts/dev/check-adr-numbers.sh`: exit 0（496 files）。`sh scripts/dev/progress-index.sh --check`: exit 0
+  （1 回目は記録の試行の id を commit の hash と読んで exit 1。書き方を直した）。`sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv`: exit 0。
+- `test-strategy-pivot-stub.sh` は流していない（closeout の担当。driver の変更は `rejected` の決定が無い試行の挙動を変えない）。
 
 ## 未解決事項
 - 代役は `rejected` の決定に答えないので、型に合わない文書を CoS が書いた試行は上限まで待つ。運用者が止めて人に返す手順は runbook に書いた。

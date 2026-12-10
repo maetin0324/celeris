@@ -101,8 +101,15 @@ Summary [   0.461s] 1 test run: 0 passed, 1 failed, 2099 skipped
   → exit 0（28 tests run: 28 passed）。
 - WU の受け入れ 3: この file の「直す前の失敗の出力」。
 - `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
-- `bash scripts/dev/test-affected.sh` と `sh scripts/dev/progress-index.sh --check` の結果は提出時の報告（run の summary）に書く。
-  test-affected は、この WU の 2 つの試験（直す前に落ちる設計どおり）と、下の repo-health の 1 件で exit が 0 にならない。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- `bash scripts/dev/test-affected.sh` → exit 1。冒頭の `check-health.sh` が下の repo-health の 1 件（`wu_dispatch_gate` の 202 行）で
+  落ち、`set -e` で試験の前に止まる。source-size の gate はこの run の中で通る。
+- 同じ対象（celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）を test-affected と同じ呼び方で流した:
+  `cargo nextest run --workspace --no-fail-fast -E 'package(=celeris) | package(=celeris-campaign) | package(=celerisctl) | package(=llm-proxy) | package(=task-dispatch)'`
+  → exit 100（4132 tests run: 4130 passed、2 failed、11 skipped）。落ちたのはこの WU の 2 つだけ（直す前に落ちる設計どおり。
+  同じ段の fix-tick が直し、段の統合 integrate-race で通る）。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → 変えた path は `work_units.rs`・`tests/tree_decisions.rs`・
+  `tests/tree_decisions/needed_before_hold_tick_race.rs` とこの file。
 
 ## 未解決・引き継ぎ
 

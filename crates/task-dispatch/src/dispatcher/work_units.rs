@@ -3,7 +3,6 @@
 use super::*;
 use crate::run_settlement::{self, AskReason, ReplanOrAsk};
 use task_core::execution_plan::WU_BASE_ENV;
-
 #[cfg(test)]
 thread_local! {
     /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 7 の競合の再現）。[`Dispatcher::promote_newly_ready`] が昇格の行と
@@ -16,6 +15,15 @@ thread_local! {
     /// 使い方と制約は [`BEFORE_PROMOTE_WRITE`] と同じ。
     pub(crate) static BEFORE_ANSWER_RESUME_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+fn run_write_hook(
+    hook: &'static std::thread::LocalKey<std::cell::RefCell<Option<Box<dyn FnOnce()>>>>,
+) {
+    // 試験専用: `hook` に入っている処理を取り出して 1 回だけ呼ぶ（無ければ何もしない）。
+    if let Some(f) = hook.with(|h| h.borrow_mut().take()) {
+        f();
+    }
 }
 
 impl Dispatcher {
@@ -557,9 +565,7 @@ impl Dispatcher {
                         &now,
                     )?;
                     #[cfg(test)]
-                    if let Some(hook) = BEFORE_ANSWER_RESUME_WRITE.with(|h| h.borrow_mut().take()) {
-                        hook();
-                    }
+                    run_write_hook(&BEFORE_ANSWER_RESUME_WRITE);
                     self.store
                         .work_unit_transition_with_events(task_id, row, events)?;
                 }
@@ -629,8 +635,8 @@ impl Dispatcher {
         let promotions = task_ops::decision::hold::promotions(&self.store, task_id, units, &now)?;
         let promoted = !promotions.is_empty();
         #[cfg(test)]
-        if promoted && let Some(hook) = BEFORE_PROMOTE_WRITE.with(|h| h.borrow_mut().take()) {
-            hook();
+        if promoted {
+            run_write_hook(&BEFORE_PROMOTE_WRITE);
         }
         for (row, event) in promotions {
             self.store.work_unit_transition(task_id, row, event)?;

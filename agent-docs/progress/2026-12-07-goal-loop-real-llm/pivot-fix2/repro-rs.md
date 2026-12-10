@@ -49,7 +49,9 @@ completed: 2026-12-10
   `strategy_doc_type_valid_v2_still_makes_approval_decision` と既存の `review_unlaunched_reviewer_` 4 件。
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
-- `bash scripts/dev/test-affected.sh` → 結果は下の『test-affected』に書く。
+- `bash scripts/dev/test-affected.sh`（対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）→ exit 100、4122 件中 4120 件
+  pass・2 件 fail・11 件 skip。fail は上の意図した 2 件だけ（`review_unlaunched_reviewer_cache_zero_usage`・
+  `strategy_doc_type_string_rejected_by_makes_no_approval_decision`）。
 
 ## 未解決事項（後の unit への申し送り）
 - fix-zero-cache: 直すと既存の `review_unlaunched_reviewer_deterministic_failure_is_known_zero_cost` の `zero_usage()`（cache の欄が

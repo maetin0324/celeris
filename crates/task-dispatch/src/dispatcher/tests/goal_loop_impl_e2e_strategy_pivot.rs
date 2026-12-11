@@ -1342,8 +1342,9 @@ async fn goal_loop_strategy_root_pivot_review_failed_v1_root_then_v2_root_runs_t
         "the CoS input names v1 and the question: {}",
         cos_inputs[0]
     );
+    // 付記 2026-12-10（pivot-fix3）D1: 受信箱の root の失敗の件の回答を待たないことと、承認の決定の key を書く。
     let wait_note = format!(
-        "root {} は review で不合格（分類 worker_bug）。再開の条件: 戦略 {SID} の v1 より新しい版を人が承認し、selected が {A} と別の候補になる",
+        "root {} は review で不合格（分類 worker_bug）。受信箱の root の失敗の件の回答を待たずに次の版を待つ。再開の条件: 人が決定 strategy-approve-v2 で戦略 {SID} の v1 より新しい版を承認し、selected が {A} と別の候補になる",
         root.id
     );
     let waits_of = |rows: &[(String, String, Value)]| -> Vec<Value> {

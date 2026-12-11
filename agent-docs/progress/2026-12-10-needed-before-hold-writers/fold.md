@@ -56,3 +56,9 @@ WHERE w.status = 'blocked' AND w.blocked_reason = 'decision'
 - config・daemon・本番の DB の書き換えは無い。
 
 ## 提出時の検査
+
+提出時の HEAD（最後の同期の前の WU の HEAD）で実行:
+- `bash scripts/dev/test-affected.sh` → exit 0。`7306 tests run: 7306 passed (31 slow), 33 skipped`。repo-health は `verdict=pass`（new 0・worsened 0）。
+- `cargo clippy --workspace -- -D warnings` → 警告なしで終了。
+- `cargo fmt --all -- --check` → exit 0。
+- 範囲 check: 変更 path は上の 6 file（ADR 1・進捗 1・task-dispatch 2・task-ops 2）だけ。`hold.rs` は doc の参照 2 行のみ、store は無変更。

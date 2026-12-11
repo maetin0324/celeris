@@ -2552,13 +2552,13 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
       `pending`・`superseded`・子を持ち越す `running`）。並行の状態の変更（credential の再開・dispatch・run の終わり・止め・解放）はどの
       task でも起き、CAS で `InUse` にすると人・CoS の replan が利用者から見えない競合で落ち、やり直しても同じ競合に当たりうる。付け替えは
       遷移の列（解放が戻り先を決める止めの遷移の `from`）を書いた時点の状態に保ち、replay と一致する（`needed_before_hold_race_adoption_hold`）。
-    - 読み直した行に当てる欄（1. の原則を replan に当てる）: `execution_plan_replan_tx` は書き換える既存の行（`task_core::store::ReplanUpdate`）を、
+    - 読み直した行に当てる欄（1. の原則を replan に当てる）: `execution_plan_replan_tx` は書き換える既存の行（`task_core::execution_plan::ReplanUpdate`）を、
       同じ transaction で id で読み直した行に、外で組んだ行の計画の欄（`plan_id`・`seq`・`kind`・`depends_on`・`phase`・`spec`・
-      `needs_decisions`）・状態（`status`・`blocked_reason`・`updated_at`）と明示の操作（`task_core::store::ReplanOps`: 窓の作り直し〈`runs`・
+      `needs_decisions`）・状態（`status`・`blocked_reason`・`updated_at`）と明示の操作（`task_core::execution_plan::ReplanOps`: 窓の作り直し〈`runs`・
       `continuations`・`retries` を 0、`last_run_id` を消す〉、依存の変わった葉の作り直し〈`branch`・`base_commit`・`head_commit` を消し
       `rebase_pending` を立てる〉、子の結び付きの解除〈`child_task_id`・`head_commit`・`base_commit` を消す〉）だけを当てて組む。明示の操作は
       `execution::plan_replan` が決めて渡し、外の行の `None` から推さない。他の欄（`child_task_id`・`head_commit`・`base_commit`・`branch`・
-      `lease_run_id`・`lease_expires_at`・`integrated_commit`・`rebase_pending`）は読み直した値を書く。読み直す行が無ければ `InUse`。
+      `lease_run_id`・`lease_expires_at`・`integrated_commit`・`rebase_pending`）は読み直した値を書く。読み直す行が無ければ書かずに失敗する（`QueryReturnedNoRows`）。
       `task_ops::execution::replan`・`plan_replan` の引数は変えない（`ReplanWrite::updated_work_units` の型が `ReplanUpdate` になり、
       task-api の CoS の監査の経路〈`put_plan_audited`〉はそのまま `execution_plan_replan_tx` に渡す）。
     - 残る隙間: 計画の欄は外で組んだ値を書く。統合の repair（`Dispatcher::add_integration_repair`）が replan の読みと書きの間に統合 WU の

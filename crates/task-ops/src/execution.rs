@@ -6,8 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use task_core::execution_plan::{PlanContext, PlanValidationError, validate_with};
-use task_core::store::{ReplanOps, ReplanUpdate};
+use task_core::execution_plan::{
+    PlanContext, PlanValidationError, ReplanOps, ReplanUpdate, validate_with,
+};
 use task_core::{
     Event, ExecutionLimits, ExecutionPlanRow, ExecutionPlanSpec, PlanOrigin, PlanStatus,
     SqliteStore, TaskId, WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus, new_id,

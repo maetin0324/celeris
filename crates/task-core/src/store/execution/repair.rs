@@ -1,78 +1,13 @@
 use rusqlite::params;
 use time::OffsetDateTime;
 
-use crate::execution_plan::{ExecutionPlanRow, WorkUnitRow};
+use crate::execution_plan::{ExecutionPlanRow, ReplanUpdate, WorkUnitRow};
 use crate::model::{Event, TaskId};
 use crate::transition::{Outcome, Trigger};
 
 use super::checkpoint_window::select_work_unit;
 use super::judged::{Judge, work_units_apply_judged_tx};
 use crate::store::{SqliteStore, StoreError, format_rfc3339};
-
-/// ADR-0079 付記（2026-12-10）1.・付記（2026-12-11）: replan が既存の行に当てる明示の操作。外で読んだ行の欄（`None` など）から
-/// 推さず、replan（`task_ops::execution::plan_replan`）が決めた指示として渡す。[`ReplanOps::apply`] は replan が組む行（止めと
-/// 依存の検査が読む採用後の行）と、書き込みの transaction の中で読み直した行の両方に同じ形で当てる。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ReplanOps {
-    /// 窓の作り直し（ADR-0072 D17）: `runs`・`continuations`・`retries` を 0、`last_run_id` を `None`。
-    pub reset_window: bool,
-    /// 依存の変わった葉の作り直し（ADR 2026-10-20-replan-dep-change-wu-rebase D1/D2）: `branch`・`base_commit`・
-    /// `head_commit` を消し、`rebase_pending` を立てる。
-    pub rebase: bool,
-    /// 子の結び付きの解除（ADR-0079 D9・付記 2026-12-09 6.）: `child_task_id`・`head_commit`・`base_commit` を消す。
-    pub unlink_child: bool,
-}
-
-impl ReplanOps {
-    /// 行 `row` に明示の操作を当てる。
-    pub fn apply(self, row: &mut WorkUnitRow) {
-        if self.reset_window {
-            row.runs = 0;
-            row.continuations = 0;
-            row.retries = 0;
-            row.last_run_id = None;
-        }
-        if self.rebase {
-            row.branch = None;
-            row.base_commit = None;
-            row.head_commit = None;
-            row.rebase_pending = true;
-        }
-        if self.unlink_child {
-            row.child_task_id = None;
-            row.head_commit = None;
-            row.base_commit = None;
-        }
-    }
-}
-
-/// replan が書き換える既存の行（[`SqliteStore::execution_plan_replan_tx`] の `updated_work_units`）。`row` は外で組んだ行で、
-/// 使うのは id と、計画の欄（`plan_id`・`seq`・`kind`・`depends_on`・`phase`・`spec`・`needs_decisions`）・状態（`status`・
-/// `blocked_reason`・`updated_at`）だけ。`ops` は明示の操作。他の欄は書き込みの transaction の中で id で読み直した行の値を書く。
-#[derive(Debug, Clone)]
-pub struct ReplanUpdate {
-    pub row: WorkUnitRow,
-    pub ops: ReplanOps,
-}
-
-impl ReplanUpdate {
-    /// `current`（書き込みの transaction の中で id で読み直した行）に、`row` の計画の欄・状態と `ops` を当てた行。
-    fn onto(&self, mut current: WorkUnitRow) -> WorkUnitRow {
-        let row = &self.row;
-        current.plan_id = row.plan_id.clone();
-        current.seq = row.seq;
-        current.kind = row.kind;
-        current.depends_on = row.depends_on.clone();
-        current.phase = row.phase.clone();
-        current.spec = row.spec.clone();
-        current.needs_decisions = row.needs_decisions.clone();
-        current.status = row.status;
-        current.blocked_reason = row.blocked_reason;
-        current.updated_at = row.updated_at.clone();
-        self.ops.apply(&mut current);
-        current
-    }
-}
 
 impl SqliteStore {
     /// repair の行の書き込み（review・配送）。ADR-0079 付記（2026-12-10）3. の表の 3・4: 計画の版・task の遷移と repair の行の
@@ -144,8 +79,8 @@ impl SqliteStore {
     /// ADR-0079 付記（2026-12-10）3. の表の 16: 行（`updated_work_units`・`new_work_units`）は、その順の event の列と一緒に、
     /// 同じ IMMEDIATE transaction で読んだ節点の決定の行・events を材料に判定の口 `judge`（`task_ops::tree_plan::PlanHolds::judge`）に
     /// 通して書く（止めの遷移は列の最後、replan の遷移の `from` は書く時点の状態）。
-    /// 付記（2026-12-10）1.・付記（2026-12-11）: 書き換える既存の行（[`ReplanUpdate`]）は、同じ transaction で id で読み直した行に
-    /// 計画の欄・状態と明示の操作（[`ReplanOps`]）だけを当てて組む（外で読んだ行の他の欄で、読みと書きの間に別の writer が
+    /// 付記（2026-12-10）1.・11.: 書き換える既存の行（[`ReplanUpdate`]）は、同じ transaction で id で読み直した行に
+    /// 計画の欄・状態と明示の操作（`ReplanOps`）だけを当てて組む（外で読んだ行の他の欄で、読みと書きの間に別の writer が
     /// 書いた子の結び付き・lease・commit などを書き戻さない）。状態の競合は口の `from` の付け替えで通す（状態の CAS はしない）。
     #[allow(clippy::too_many_arguments)]
     pub fn execution_plan_replan(
@@ -206,14 +141,9 @@ impl SqliteStore {
         super::plans::insert_execution_plan_tx(tx, &new_plan)?;
         let mut updated = Vec::with_capacity(updated_work_units.len());
         for update in &updated_work_units {
-            let Some(current) = select_work_unit(tx, &update.row.id, task_id)? else {
-                return Err(StoreError::InUse {
-                    kind: "work_unit",
-                    id: update.row.id.clone(),
-                    detail: "the replanned work unit is gone (changed concurrently?)".to_string(),
-                });
-            };
-            updated.push(update.onto(current));
+            // 読み直す行が無い（replan の読みの後に行が消えた）ときは書かずに失敗する。
+            let current = select_work_unit(tx, &update.row.id, task_id)?;
+            updated.push(update.onto(current.ok_or(rusqlite::Error::QueryReturnedNoRows)?));
         }
         let events = [extra_events, vec![plan_event], after_events].concat();
         work_units_apply_judged_tx(tx, task_id, new_work_units, updated, events, judge)

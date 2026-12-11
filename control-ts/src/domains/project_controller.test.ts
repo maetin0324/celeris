@@ -1694,6 +1694,14 @@ function pivotReviewFailed(worker_bug = true): ProjectSnapshot {
   return s;
 }
 
+// 付記 2026-12-10（pivot-fix3）D1: 規則 9b の依頼の文と待ちの note（pivotReviewFailed の R1、案件 P1）。
+const PIVOT_R1_QUESTION =
+  "途中目標 o1 の root R1（戦略 c11-write v1 の候補 raise-write-size）が review で不合格になった（分類 worker_bug）。反証の証拠を読み、人の承認を通る戦略の次の版（selected を別の候補に）を作ってほしい。" +
+  '受信箱の root R1 の失敗の件（やり直す・開き直す・諦める）の回答を待たずに、次の版の文書 task を root R1 の子（body に "parent":"R1" と "project_id":"P1" を書き、genre は書かない）に起票する。' +
+  "人の判断は決定 strategy-approve-v2 で受け、root は承認済みの次の版で controller が起票し直す";
+const PIVOT_R1_NOTE =
+  "root R1 は review で不合格（分類 worker_bug）。受信箱の root の失敗の件の回答を待たずに次の版を待つ。再開の条件: 人が決定 strategy-approve-v2 で戦略 c11-write の v1 より新しい版を承認し、selected が raise-write-size と別の候補になる";
+
 /** v1 の root R1 が review 合格・grader 未達で終わった、v1 だけが承認済みの案件。 */
 function pivotNotReached(): ProjectSnapshot {
   const s = withStrategy();
@@ -1728,8 +1736,7 @@ describe("project_controller strategy pivot", () => {
     expect(p.action).toEqual({
       kind: "replan",
       reason_code: "review_failed",
-      question:
-        "途中目標 o1 の root R1（戦略 c11-write v1 の候補 raise-write-size）が review で不合格になった（分類 worker_bug）。反証の証拠を読み、人の承認を通る戦略の次の版（selected を別の候補に）を作ってほしい",
+      question: PIVOT_R1_QUESTION,
       context_refs: ["task:R1", V1_REF],
     });
     expect(signal(p, "key")).toBe("strategy_next:R1");
@@ -1744,7 +1751,7 @@ describe("project_controller strategy pivot", () => {
         {
           kind: "human",
           target: "R1",
-          note: "root R1 は review で不合格（分類 worker_bug）。再開の条件: 戦略 c11-write の v1 より新しい版を人が承認し、selected が raise-write-size と別の候補になる",
+          note: PIVOT_R1_NOTE,
         },
       ],
       next_wake_after_secs: POLICY.humanWaitSecs,
@@ -1779,6 +1786,61 @@ describe("project_controller strategy pivot", () => {
     const v3 = decide(s);
     expect(v3.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
     expect(signal(v3, "key")).toBe("strategy_next:R2");
+  });
+
+  it("strategy_next_replan_question_and_wait_note_say_do_not_wait_for_the_failure_item", () => {
+    // 付記 2026-12-10（pivot-fix3）D1。実 LLM の試行 1（seed 1）の CoS は、規則 9b の依頼を受けても受信箱の root の失敗の件
+    // （やり直す・開き直す・諦める）に人が答えていないとして次の版を書かずに待った。失敗の件の回答は次の版の起票の条件では
+    // ない（root は承認済みの次の版で controller が起票し直す）ので、依頼の文と待ちの note はそれと承認の決定の key を書く。
+    // 守る不変条件: question は「回答を待たず」・"parent":"<root>"・"project_id":"<案件>"・「genre は書かない」・
+    // strategy-approve-v<起票時の版 + 1> を含み、待ちの note（256 字で切った後）は「回答を待たず」と同じ決定の key を含む。
+    // 戦略の id・候補が長くても note から切られない。版が不明なら key は字 `<n>` のまま。
+    // 既存の試験で検出できない理由: 上の waits_then_launches は今の文の全文の一致だけを見る（文を変えれば期待値も一緒に
+    // 変わり、句の欠けや、長い id で句が切られることを検出しない）。
+    const s = pivotReviewFailed();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    const question = (p.action as { question: string }).question;
+    expect(question).toBe(PIVOT_R1_QUESTION);
+    for (const part of [
+      "受信箱の root R1 の失敗の件（やり直す・開き直す・諦める）の回答を待たずに",
+      '"parent":"R1"',
+      '"project_id":"P1"',
+      "genre は書かない",
+      "strategy-approve-v2",
+      "root は承認済みの次の版で controller が起票し直す",
+    ])
+      expect(question).toContain(part);
+    push(s, asDecision(p, "r1"));
+    const w = decide(s);
+    expect(w.explanation.rule_id).toBe("pc/review-failed/strategy-replan/waiting");
+    const note = (w.action as { waiting_on: { note: string }[] }).waiting_on[0]!.note;
+    expect(note).toBe(PIVOT_R1_NOTE);
+
+    // 戦略の id と候補が長く、note が 256 字で切られても、「回答を待たず」と決定の key は残る（id・候補より前に置く）。
+    const long = pivotReviewFailed();
+    long.checkpoints = [
+      v1cp("R1", { strategy_id: "s".repeat(200), strategy_candidate: "c".repeat(200) }),
+    ];
+    push(long, asDecision(decide(long), "r1"));
+    const longNote = (decide(long).action as { waiting_on: { note: string }[] }).waiting_on[0]!.note;
+    expect(Array.from(longNote).length).toBe(256);
+    expect(longNote.endsWith("…")).toBe(true);
+    expect(longNote).toContain("回答を待たず");
+    expect(longNote).toContain("strategy-approve-v2");
+
+    // v2 の root の不合格は v3 の承認を待つ。起票時の版が不明なら key は字 `<n>` のまま。
+    const v2 = pivotReviewFailed();
+    v2.checkpoints = [v1cp("R1", { strategy_version: 2 })];
+    expect((decide(v2).action as { question: string }).question).toContain("決定 strategy-approve-v3 で受け");
+    const unknown = pivotReviewFailed();
+    unknown.checkpoints = [v1cp("R1", { strategy_version: null })];
+    const q = (decide(unknown).action as { question: string }).question;
+    expect(q).toContain("決定 strategy-approve-v<n> で受け");
+    push(unknown, asDecision(decide(unknown), "r1"));
+    expect((decide(unknown).action as { waiting_on: { note: string }[] }).waiting_on[0]!.note).toContain(
+      "人が決定 strategy-approve-v<n> で",
+    );
   });
 
   it("goal_loop_strategy_root_pivot_review_failed_other_classes_take_the_same_path", () => {

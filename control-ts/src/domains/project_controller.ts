@@ -484,6 +484,14 @@ function launchedWith(cp: SnapshotCheckpoint): string {
   return `戦略 ${cp.strategy_id ?? "-"} v${cp.strategy_version ?? "-"} の候補 ${cp.strategy_candidate ?? "-"}`;
 }
 
+/**
+ * 起票時の版の次の版を人が承認する決定の key（`strategy-approve-v<n>`、n は起票時の版 + 1。版が不明なら字 `<n>` のまま）。
+ * 規則 9b の依頼の文と待ちの note が書く（付記 2026-12-10 pivot-fix3 D1）。
+ */
+function nextApprovalKey(cp: SnapshotCheckpoint): string {
+  return `strategy-approve-v${cp.strategy_version != null ? cp.strategy_version + 1 : "<n>"}`;
+}
+
 function truncate(text: string, max: number): string {
   const cs = Array.from(text);
   return cs.length <= max ? text : cs.slice(0, max - 1).join("") + "…";
@@ -1190,10 +1198,16 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
           ["root", r.id],
           ["classification", cls],
         ];
+        // 付記 2026-12-10（pivot-fix3）D1: 受信箱の root の失敗の件（やり直す・開き直す・諦める）の回答は次の版の起票の
+        // 条件ではない（root は承認済みの次の版で controller が起票し直す）。依頼の文と待ちの note にそれと承認の決定の key を
+        // 書く。note は 256 字で切るので、「回答を待たず」と決定の key を長さの決まらない戦略の id・候補より前に置く。
+        const approval = nextApprovalKey(cp);
         return replanOnce(
           key,
           "review_failed",
-          `途中目標 ${next.id} の root ${r.id}（${launchedWith(cp)}）が review で不合格になった（分類 ${cls}）。反証の証拠を読み、人の承認を通る戦略の次の版（selected を別の候補に）を作ってほしい`,
+          `途中目標 ${next.id} の root ${r.id}（${launchedWith(cp)}）が review で不合格になった（分類 ${cls}）。反証の証拠を読み、人の承認を通る戦略の次の版（selected を別の候補に）を作ってほしい。` +
+            `受信箱の root ${r.id} の失敗の件（やり直す・開き直す・諦める）の回答を待たずに、次の版の文書 task を root ${r.id} の子（body に "parent":"${r.id}" と "project_id":"${s.project.id}" を書き、genre は書かない）に起票する。` +
+            `人の判断は決定 ${approval} で受け、root は承認済みの次の版で controller が起票し直す`,
           [`task:${r.id}`, cp.strategy_ref],
           "pc/review-failed/strategy-replan",
           () =>
@@ -1203,7 +1217,7 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
                   kind: "human",
                   target: r.id,
                   note: truncate(
-                    `root ${r.id} は review で不合格（分類 ${cls}）。再開の条件: 戦略 ${cp.strategy_id ?? "-"} の v${cp.strategy_version ?? "-"} より新しい版を人が承認し、selected が ${cp.strategy_candidate ?? "-"} と別の候補になる`,
+                    `root ${r.id} は review で不合格（分類 ${cls}）。受信箱の root の失敗の件の回答を待たずに次の版を待つ。再開の条件: 人が決定 ${approval} で戦略 ${cp.strategy_id ?? "-"} の v${cp.strategy_version ?? "-"} より新しい版を承認し、selected が ${cp.strategy_candidate ?? "-"} と別の候補になる`,
                     256,
                   ),
                 },

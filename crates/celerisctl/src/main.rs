@@ -853,16 +853,6 @@ mod cos_mapping_tests {
             .command
     }
 
-    /// 付記 2026-12-11（pivot-fix4）D1: `strategy check` は読むだけなので CoS の run credential の下でも拒まれない
-    /// （書き込みの subcommand は今どおり拒まれる）。
-    #[test]
-    fn strategy_rewrite_detail_cli_check_is_read_only_under_cos() {
-        let check = parse(&["strategy", "check", "artifacts/strategy/g/v2.json"]);
-        assert!(cos_read_only(&check));
-        let id = task_core::TaskId::new().to_string();
-        assert!(!cos_read_only(&parse(&["cancel", &id])));
-    }
-
     /// ADR 2026-10-09-cos-operations-all-mutations D3: subcommands of registered operations map to
     /// the same domain request the API registry allows; others stay unmapped (refused under CoS).
     #[test]

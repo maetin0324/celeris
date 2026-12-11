@@ -335,3 +335,18 @@ fn strategy_rewrite_detail_cli_artifact_name_is_the_path_tail() {
         assert_eq!(artifact_name_of(Path::new(bad)), None, "{bad}");
     }
 }
+
+/// `strategy check` は読むだけなので CoS の run credential の下でも拒まれない（書き込みの subcommand は今どおり拒まれる）。
+#[test]
+fn strategy_rewrite_detail_cli_check_is_read_only_under_cos() {
+    use clap::Parser;
+    let parse = |args: &[&str]| {
+        crate::Cli::try_parse_from(std::iter::once("celerisctl").chain(args.iter().copied()))
+            .expect("parse")
+            .command
+    };
+    let check = parse(&["strategy", "check", "artifacts/strategy/g/v2.json"]);
+    assert!(crate::cos_read_only(&check));
+    let id = task_core::model::TaskId::new().to_string();
+    assert!(!crate::cos_read_only(&parse(&["cancel", &id])));
+}

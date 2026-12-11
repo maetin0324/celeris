@@ -1,0 +1,43 @@
+---
+title: fix-key — 型に合わない記録は key を占めず、文書の検査で落ちた承認の要求は書き手に返す
+tasks: [01M9HW5CJNFFKVQNSQNE0C1HJB]
+status: done
+completed: 2026-12-11
+updated: 2026-12-11
+---
+# fix-key（WU、pivot-fix4）
+
+結論: 付記 2026-12-11（pivot-fix4）D3・D4 を実装した。strategy_rewrite_ の Rust の試験は全部通る。実 LLM は流していない。本番に触れていない。基準は `$CELERIS_WU_BASE`。
+
+## D3（key を占める記録の判定は 1 つの関数）
+- `task_core::strategy::record_sha256s`（新規 `crates/task-core/src/strategy/records.rs`）: 同じ task の同じ name の記録のうち、file がその sha256 で型に合う記録・file が読めない記録（fail closed）を数える。型に合わない記録と、同じ path の書き直しで別の sha256 に書き換わった記録は数えない。
+- `task_core::strategy::approval_request`: 承認の要求の決定（開いた・答えた。状態を問わない）が指す版は key を占める（task-ops の検査が使う）。
+- 使う読み手: task-ops `project_snapshot/strategy_approval.rs`（dispatcher の承認の要求の検査と `celerisctl strategy check`）、task-api `cos/strategy_gate.rs`。
+- 使わない読み手と理由: task-api `publish.rs` は publish の manifest の key で型が違う（汎用規約 8。意味の違うものをまとめない）。task-dispatch `cos_context/discussion_files.rs` は `validate_document` を通った file だけを添付（記録）するので、記録は全て型に合う。
+- 上書きされた記録: 書き直しは同じ path を上書きするので、先の版の byte 列は残らない。型に合わない先の版と型に合う先の版を区別できる記録は events にも file にも無い（events の新しい欄・種類は足さない）。そこで「書き換わった記録は数えない、人に出した版は承認の要求の決定が占める」とした。変わる契約: 承認の要求を一度も受け付けていない下書きを同じ path で書き直すと、先の下書きは key を占めない。対照の試験 `strategy_rewrite_key_two_valid_v2_still_conflict` は、先の v2 の承認の要求が決定として開いた（dispatcher の経路）・人が却下した場合に今どおり衝突することを確かめる形に直した。
+
+## D4（文書の検査で落ちた承認の要求は書き手に返す）
+- `prepare_worker_decisions_verified` の `verify` の Err は `rejected`・`escalated` に入れず `WorkerDecisionBatch::returned` に入れる。形・指す先・key の誤りは今どおり `rejected`（ADR 2026-11-18・2026-11-21 は変えない）。
+- 進行の 1 行は `WorkerDecisionBatch::progress_lines`、trigger の置き換えは `task_core::decision::return_to_writer`（WorkerDone・WorkerError → Continue{advance}、質問ほかは残して理由を足す）。dispatcher は `tree_units.rs` の `atomic_worker_decisions` から呼ぶ。決定の新しい状態・event・flag は無い。
+- 高 risk の path `worker_finish.rs`: 呼び出しを 1 つの関数に替えただけ。返した run は done にも review にも進まない（completion-not-self-reported）。run の usage と予算の数え方は変えていない（budget-unknown-cost-stops）。書き直しの回数は既存の continuation と節点の run の上限が止める。
+- leaf（WU）の run が返した要求は進行の 1 行に残り、leaf の決着は今どおり WU の検査が決める。
+
+## 試験
+- task-ops `strategy_rewrite_key_invalid_first_v2_does_not_hold_the_key`（repro-doc）: PASS。
+- task-ops `strategy_rewrite_key_two_valid_v2_still_conflict`（対照。上の理由で直した）と `strategy_rewrite_key_overwritten_unrequested_draft_and_unreadable_record`（新規。書き換わった下書きは数えず、読めない記録は数える）: PASS。
+- task-dispatch `strategy_rewrite_approve_valid_rewrite_reaches_human_without_answering_rejected`（repro-doc）: PASS。`rejected` の行が無いことと、返した理由が 1 本目の run の進行にあることの assert を足した。
+
+## 実行した command（提出時の HEAD で実行）
+- 範囲の check（計画の command）: 範囲の外の path 0。
+- `cargo nextest run -p task-core -p task-ops`: exit 0（2239 passed）。
+- `cargo nextest run -p task-dispatch -p task-api -E 'test(/strategy|decision|publish/)'`: exit 0（202 passed）。
+- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/test-affected.sh`: exit 0。Summary [ 686.103s] 9106 tests run: 9106 passed (12 slow), 36 skipped。repo-health: verdict=pass exit=0 reviewable=false findings=709 fail_grade=0 new=0 worsened=3 existing=706。途中で repo-health の size.responsibility-growth（worker_finish の関数の行、dispatcher の module の行）と human-text（文末のコロン）で落ち、上の形に直した。
+
+## 未解決事項
+- 付記 D4 の「次の run の前置きに返した理由の節を載せる」は RunContext（WU の範囲の外）なので入れていない。理由は進行の 1 行と run の outcome にある。書き手は `celerisctl strategy check` で同じ違反を読める。
+- 付記 D3 の「読めないものは数える」に、上の「書き換わった記録は数えない」を足す必要がある（ADR は範囲の外）。
+
+## 提案
+- closeout か統合で、ADR の付記 pivot-fix4 D3 に「書き換わった記録の扱い」、D4 に「前置きの節は未実装」を書く。
+- trigger の置き換えの正本は run_settlement に寄せる（今は範囲の都合で task_core::decision）。

@@ -1674,3 +1674,7 @@ async fn goal_loop_strategy_root_pivot_review_failed_v1_root_then_v2_root_runs_t
 /// ADR 2026-12-10-evaluation-record-wake の試験（接頭辞 `goal_loop_eval_wake_`）。この module の台本を使う。
 #[path = "goal_loop_eval_wake.rs"]
 mod eval_wake;
+
+/// 付記 2026-12-10（pivot-fix3）D1 の再現（接頭辞 `strategy_next_replan_`）。この module の台本（`Pilot` の helper）を使う。
+#[path = "strategy_next.rs"]
+mod strategy_next;

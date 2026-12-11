@@ -144,7 +144,7 @@ pub fn decide(
             continuation(wu, continuation_inputs, limits)
         }
         RunEnd::Question => blocked(wu, WorkUnitBlockedReason::Question),
-        RunEnd::Failed { retryable } => failed(wu, all_units, retryable, limits),
+        RunEnd::Failed { retryable } => failed(wu, all_units, retryable, limits.max_retries),
         // ADR-0072 D6 表: harness_error は「ready、checkpoint があれば needs_continuation」。
         // checkpoint はこの分類では合成していない（`end.is_continuable()` が false のため）ので、
         // E2 では単純に ready へ戻す（`retries` は数えない。既存の Requeue/InfraRequeue の
@@ -339,14 +339,16 @@ pub(crate) fn retries_remain(wu: &WorkUnitRow, max_retries: u32) -> bool {
 
 /// D12 の 3 / D11 の retry: WU が失敗したとき、retry の余地があれば `ready` に戻し（retries+1）、
 /// 無ければ `failed` にして依存先を `blocked(dependency_failed)` にする（E2 に planner は無いので
-/// replan できず、Task は `WorkerError{retryable:false}` で `failed` にする。D12）。
-fn failed(
+/// replan できず、Task は `WorkerError{retryable:false}` で `failed` にする。D12）。`max_retries` は [`WuLimits::max_retries`]。
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D7 の leaf の返し（`run_settlement::return_to_writer`）も
+/// `retryable = true` で同じ数えに乗る。
+pub(crate) fn failed(
     wu: &WorkUnitRow,
     all_units: &[WorkUnitRow],
     retryable: bool,
-    limits: WuLimits,
+    max_retries: u32,
 ) -> WuDecision {
-    if retryable && retries_remain(wu, limits.max_retries) {
+    if retryable && retries_remain(wu, max_retries) {
         let mut updated = now_wu(wu.clone(), WorkUnitStatus::Ready);
         updated.retries += 1;
         return WuDecision {

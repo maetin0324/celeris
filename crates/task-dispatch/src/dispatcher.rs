@@ -231,6 +231,7 @@ use task_ops::tree_plan::{TreePlanOutcome, is_tree_plan_limit_error, relaxed_tre
 
 /// ADR-0079 D7（Phase R3a）: worker が `result.json` の `decisions` で出した決定の要求を記録する材料
 /// （`Dispatcher::worker_decisions`）。
+#[derive(Default)]
 struct WorkerDecisions {
     /// `DecisionRequested`（path 付き）と、止めた unit の `WorkUnitTransitioned{reason: decision}`、捨てた要素・
     /// 束ねた旨の進行の 1 行。
@@ -241,6 +242,10 @@ struct WorkerDecisions {
     self_hold: bool,
     /// 記録する決定の数（束ねた後。受け付けなかった要求のまとめを含む）。
     count: usize,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D4・D7: 文書の検査だけで受け付けず書き手に返した
+    /// 承認の要求の理由（`WorkerDecisionBatch::returned`。決定の行にしない）。atomic の run は `hold_or_return`、leaf の run は
+    /// `run_settlement::return_to_writer` が読む。
+    returned: Vec<String>,
 }
 
 /// tick の中の 1 段階がこれを超えたら `warn`（ADR-0015 D2。遅いのが DB かファイルかを切り分ける）。

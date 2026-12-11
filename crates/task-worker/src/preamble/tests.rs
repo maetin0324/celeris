@@ -1127,3 +1127,59 @@ fn cos_chat_attach_handoff_preamble_lists_input_manifest() {
     assert_eq!(json["input_attachments"][1]["delivery"], "unavailable");
     assert!(json["input_attachments"][1].get("path").is_none());
 }
+
+/// 付記 2026-12-11（pivot-fix4）D4・D7（leaf fix-prompt）: 決定を受け付ける run の前置きの決定の要求の節は、文書の検査で
+/// 返った戦略の承認の要求の扱いを書く。決定にならず、この仕事は done にならずに次の run に戻ること、次の run の前置きに
+/// 理由が載らないこと、出す前に `celerisctl strategy check <file>` を exit 0 にすること、返されたかを check の exit 1 で
+/// 知ること。形の誤りの文（まとめの決定で止まる）は残す。決定を受け付けない run の前置きには節が無い。
+/// 既存の試験（`claude_code::tests::leaf_prompt_carries_human_decisions_and_the_decision_request_contract`）は節の見出しと
+/// `decisions` の書き方だけを見て、戦略の文書の検査の文に触れないので、節が D4 の前の約束（受け付けられない要求は全て
+/// 決定になり答えまで止まる）のままでも通る。
+#[test]
+fn strategy_rewrite_prompt_decision_section_tells_how_returned_approval_requests_work() {
+    const RETURNED: &str = "返されたかは `celerisctl strategy check` の exit 1 で知る";
+    let task = crate::protocol::tests::sample_task();
+    let leaf = crate::protocol::WorkUnitPromptContext {
+        key: "write-v2".into(),
+        title: "write-v2".into(),
+        objective: "write strategy v2".into(),
+        ..Default::default()
+    };
+    for work_unit in [None, Some(leaf)] {
+        let prompt = |decision_requests| {
+            crate::claude_code::build_prompt(
+                &task,
+                &RunContext {
+                    work_unit: work_unit.clone(),
+                    decision_requests,
+                    ..RunContext::default()
+                },
+                "run-1",
+                "artifacts",
+            )
+        };
+        let with = prompt(true);
+        for want in [
+            "## 人への決定の要求（ADR-0079 D7）",
+            "受け付けられない要求（形の誤り・計画に無い unit など）は理由を添えた 1 件の決定にまとめて人に出され、この仕事は答えが出るまで止まります。",
+            "`strategy-approve-v<n>`",
+            "決定にならず、この仕事は done にならずに次の run に戻ります",
+            "次の run の前置きに理由は載りません",
+            "`celerisctl strategy check <file>`",
+            "exit 0",
+            RETURNED,
+        ] {
+            assert!(with.contains(want), "missing {want:?} in {with}");
+        }
+        let without = prompt(false);
+        assert!(!without.contains("人への決定の要求"), "{without}");
+        assert!(!without.contains("celerisctl strategy check"), "{without}");
+    }
+    // 検査の grep は source の 1 行を読むので、文は改行の継続で分けない。
+    assert!(
+        include_str!("../preamble.rs")
+            .lines()
+            .any(|l| l.contains(RETURNED)),
+        "{RETURNED:?} is not on one line of preamble.rs"
+    );
+}

@@ -216,47 +216,119 @@ pub(crate) fn settle_work_unit(input: WorkUnitRunInput<'_>) -> WorkUnitSettlemen
             input.check_failure_suffix,
             &plan_issue,
         );
-        // ADR-0072 D17（Phase E4）/ D17 3.（Phase E4b 項目2）: WU が failed、進捗なし/continuation の上限
-        // （"limit"）、`plan_issue` の申告なら、replan の余地があれば task を failed/blocked にする代わりに replan の
-        // planner run を起こす。integration repair の WU は replan せず打ち切る。
-        let failed = matches!(decision.reason, "failed" | "limit" | "plan_issue");
-        if let Some(trusted) = input.integration_repair_trusted
-            && (failed || (decision.reason == "completed" && !trusted))
-        {
-            s.integration_repair_exhaust = Some(match decision.reason {
-                "plan_issue" => IntegrationRepairExhaustReason::PlanIssue,
-                "failed" => IntegrationRepairExhaustReason::WorkUnitFailed,
-                "completed" => IntegrationRepairExhaustReason::ResultUntrusted,
-                _ if matches!(end, RunEnd::BudgetExhausted { .. }) => {
-                    IntegrationRepairExhaustReason::BudgetExhausted
-                }
-                _ => IntegrationRepairExhaustReason::WorkUnitFailed,
-            });
-        } else if !input.misplaced && failed {
-            let failure = input.check_failure_signature.unwrap_or_else(|| {
-                task_ops::plan_gate::failure_signature(&[decision.reason], &s.outcome)
-            });
-            s.failure = Some(WorkUnitFailure {
-                key: wu.key.clone(),
-                reason: decision.reason,
-                failure,
-                plan_issue,
-                check_failure_suffix: input.check_failure_suffix.to_string(),
-            });
-        }
+        let route = FailureRoute {
+            integration_repair_trusted: input.integration_repair_trusted,
+            misplaced: input.misplaced,
+            check_failure_signature: input.check_failure_signature,
+            check_failure_suffix: input.check_failure_suffix,
+            plan_issue,
+        };
+        route_failure(&mut s, &decision, wu, end, route);
     }
     s.decision = Some(decision);
     s
 }
 
-/// WU の遷移の理由ごとの outcome の文（と v1 の task のクラスタ job の wait の trigger）。
+/// [`route_failure`] の入力（[`WorkUnitRunInput`] の欄の写し）。
+struct FailureRoute<'a> {
+    integration_repair_trusted: Option<bool>,
+    misplaced: bool,
+    check_failure_signature: Option<String>,
+    check_failure_suffix: &'a str,
+    plan_issue: String,
+}
+
+/// ADR-0072 D17（Phase E4）/ D17 3.（Phase E4b 項目2）: WU が failed、進捗なし/continuation の上限（"limit"）、`plan_issue` の
+/// 申告なら、replan の余地があれば task を failed/blocked にする代わりに replan の planner run を起こす（[`WorkUnitFailure`] を
+/// 立てる）。integration repair の WU は replan せず打ち切る。[`settle_work_unit`] と [`return_to_writer`] が共に呼ぶ。
+fn route_failure(
+    s: &mut WorkUnitSettlement,
+    decision: &WuDecision,
+    wu: &WorkUnitRow,
+    end: RunEnd,
+    route: FailureRoute<'_>,
+) {
+    let failed = matches!(decision.reason, "failed" | "limit" | "plan_issue");
+    if let Some(trusted) = route.integration_repair_trusted
+        && (failed || (decision.reason == "completed" && !trusted))
+    {
+        s.integration_repair_exhaust = Some(match decision.reason {
+            "plan_issue" => IntegrationRepairExhaustReason::PlanIssue,
+            "failed" => IntegrationRepairExhaustReason::WorkUnitFailed,
+            "completed" => IntegrationRepairExhaustReason::ResultUntrusted,
+            _ if matches!(end, RunEnd::BudgetExhausted { .. }) => {
+                IntegrationRepairExhaustReason::BudgetExhausted
+            }
+            _ => IntegrationRepairExhaustReason::WorkUnitFailed,
+        });
+    } else if !route.misplaced && failed {
+        let failure = route.check_failure_signature.unwrap_or_else(|| {
+            task_ops::plan_gate::failure_signature(&[decision.reason], &s.outcome)
+        });
+        s.failure = Some(WorkUnitFailure {
+            key: wu.key.clone(),
+            reason: decision.reason,
+            failure,
+            plan_issue: route.plan_issue,
+            check_failure_suffix: route.check_failure_suffix.to_string(),
+        });
+    }
+}
+
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D7: leaf（WU）の run が、文書の検査だけで受け付けられ
+/// なかった承認の要求（`returned`。決定の行にしない）を出し、`needed_before: self` の止め（[`hold_for_worker_decisions`]）も
+/// auto-leaf の上限の止めも無い（止めがあれば今どおり止めが勝つ）。WU の check の後の決着のうち WU を done にする決着
+/// （`completed`。`plan_complete` を含む）は、`execution_scheduler::failed` の retry（`RunEnd::Failed{retryable: true}` と同じ
+/// 数え。`retries` を 1 進めて `ready`、`max_retries` を使い切れば `failed` と既存の失敗の扱い）に置き換える。`running` を離れる
+/// 行は WU の lease を外す。依存先を ready にせず、task は最終レビューに進まない（completion-not-self-reported）。他の決着
+/// （continue・retry・failed・limit・plan_issue・cluster_jobs ほか）は変えず、outcome の文の末尾に返した理由を足す。
+/// 決定の行・`blocked(decision)`・usage と予算の数えは作らない・変えない。`returned` が空なら何もしない。
+pub(crate) fn return_to_writer(
+    s: &mut WorkUnitSettlement,
+    wu: &WorkUnitRow,
+    units: &[WorkUnitRow],
+    max_retries: u32,
+    returned: &[String],
+) {
+    let Some(why) = task_core::decision::returned_outcome(returned) else {
+        return;
+    };
+    if s.auto_leaf_request.is_some() {
+        return;
+    }
+    if s.decision.as_ref().is_none_or(|d| d.reason != "completed") {
+        s.outcome = format!("{}。{why}", s.outcome);
+        return;
+    }
+    let end = RunEnd::Failed { retryable: true };
+    let decision = crate::execution_scheduler::failed(wu, units, true, max_retries);
+    s.trigger = decision.trigger.clone();
+    s.outcome = why.clone();
+    work_unit_outcome(s, &decision, wu, end, max_retries, &format!("。{why}"), "");
+    // `completed` の信頼の打ち切り（ResultUntrusted）は retry では起こさない。integration repair の WU が retry を使い切った
+    // ときは settle_work_unit と同じく打ち切る（信頼の値は `completed` にだけ効く）。
+    s.integration_repair_exhaust = None;
+    let route = FailureRoute {
+        integration_repair_trusted: task_core::is_integration_repair_unit(wu.kind, &wu.spec.title)
+            .then_some(true),
+        misplaced: false,
+        check_failure_signature: None,
+        check_failure_suffix: "",
+        plan_issue: String::new(),
+    };
+    route_failure(s, &decision, wu, end, route);
+    s.decision = Some(decision);
+}
+
+/// WU の遷移の理由ごとの outcome の文（と v1 の task のクラスタ job の wait の trigger）。`retry_suffix` は retry の文の末尾に
+/// 足す文（check の不合格の要約、付記 2026-12-11（pivot-fix4）D7 の返した理由）。
 fn work_unit_outcome(
     s: &mut WorkUnitSettlement,
     decision: &WuDecision,
     wu: &WorkUnitRow,
     end: RunEnd,
     max_retries: u32,
-    check_failure_suffix: &str,
+    retry_suffix: &str,
     plan_issue: &str,
 ) {
     match decision.reason {
@@ -283,7 +355,7 @@ fn work_unit_outcome(
         }
         "retry" => {
             s.outcome = format!(
-                "work_unit_retry: WorkUnit {} を最初からやり直します（{}/{}）{check_failure_suffix}",
+                "work_unit_retry: WorkUnit {} を最初からやり直します（{}/{}）{retry_suffix}",
                 wu.key, decision.updated.retries, max_retries
             );
         }

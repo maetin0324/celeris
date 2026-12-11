@@ -1,5 +1,6 @@
 //! worker run の終了処理（`finish_worker_result_with` と finalise の失敗の後始末）。同じ transaction の組と `release_quota_if_tracked` はそのまま。ADR-0082 の L3。
 
+use super::tree_units::hold_or_return;
 use super::*;
 use crate::{run_settlement, sessions};
 
@@ -679,8 +680,10 @@ impl Dispatcher {
         // 決定を受け付ける atomic の run（木の節点と、計画の無い Execute の非対話の task の run。範囲は `accepts_worker_decisions` が
         // 決める）の `decisions` を記録し、`self` なら答えまで run を起こさない（`decision_self_hold`。答えは次の run の `answers`）。
         if current_wu.is_none() && run_settlement::task_records_decisions(run_end, &trigger) {
-            (worker_decisions, trigger, outcome_str) =
-                self.atomic_worker_decisions(&task, &run_id, trigger, outcome_str)?;
+            let mut returned = Vec::new();
+            worker_decisions = self.worker_decisions(&task, None, &run_id, &mut returned)?;
+            let found = worker_decisions.as_ref();
+            (trigger, outcome_str) = hold_or_return(found, &returned, trigger, outcome_str);
         }
         // ADR-0054 D1（Phase 67）: CoS の対話 run（継続セッション）は、この run の usage を
         // `node_sessions.approx_tokens` に積む（rollover 判定の材料。turns も 1 進む）。継続セッションの

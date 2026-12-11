@@ -18,8 +18,8 @@ updated: 2026-12-11
 
 ## D4（文書の検査で落ちた承認の要求は書き手に返す）
 - `prepare_worker_decisions_verified` の `verify` の Err は `rejected`・`escalated` に入れず `WorkerDecisionBatch::returned` に入れる。形・指す先・key の誤りは今どおり `rejected`（ADR 2026-11-18・2026-11-21 は変えない）。
-- 進行の 1 行は `WorkerDecisionBatch::progress_lines`、trigger の置き換えは `task_core::decision::return_to_writer`（WorkerDone・WorkerError → Continue{advance}、質問ほかは残して理由を足す）。dispatcher は `tree_units.rs` の `atomic_worker_decisions` から呼ぶ。決定の新しい状態・event・flag は無い。
-- 高 risk の path `worker_finish.rs`: 呼び出しを 1 つの関数に替えただけ。返した run は done にも review にも進まない（completion-not-self-reported）。run の usage と予算の数え方は変えていない（budget-unknown-cost-stops）。書き直しの回数は既存の continuation と節点の run の上限が止める。
+- 進行の 1 行は `WorkerDecisionBatch::progress_lines`、trigger の置き換えは `task_core::decision::return_to_writer`（WorkerDone・WorkerError → Continue{advance}、質問ほかは残して理由を足す）。dispatcher は `worker_finish.rs` の atomic の経路から `tree_units.rs` の free function `hold_or_return`（`needed_before: self` の止めか書き手への返しかを選ぶ純粋関数）を呼ぶ。決定の新しい状態・event・flag は無い。
+- 高 risk の path `worker_finish.rs`: atomic の経路の 5 行を 4 行（`worker_decisions` の呼び出しと `hold_or_return`）に替えただけ。返した run は done にも review にも進まない（completion-not-self-reported）。run の usage と予算の数え方は変えていない（budget-unknown-cost-stops）。書き直しの回数は既存の continuation と節点の run の上限が止める。
 - leaf（WU）の run が返した要求は進行の 1 行に残り、leaf の決着は今どおり WU の検査が決める。
 
 ## 試験
@@ -33,6 +33,11 @@ updated: 2026-12-11
 - `cargo nextest run -p task-dispatch -p task-api -E 'test(/strategy|decision|publish/)'`: exit 0（202 passed）。
 - `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
 - `bash scripts/dev/test-affected.sh`: exit 0。Summary [ 686.103s] 9106 tests run: 9106 passed (12 slow), 36 skipped。repo-health: verdict=pass exit=0 reviewable=false findings=709 fail_grade=0 new=0 worsened=3 existing=706。途中で repo-health の size.responsibility-growth（worker_finish の関数の行、dispatcher の module の行）と human-text（文末のコロン）で落ち、上の形に直した。
+
+## 再試行（attempt 2）: repo-health の size.responsibility-growth
+- 前回の run の後の check `celeris:repo-health/1` が落ちた。WU の base（`$CELERIS_WU_BASE`）に対して、`Dispatcher` の method の数が 373 → 374、`dispatcher` の module の本体の行が 32117 → 32118 に増えていた（前回は test-affected の基準で見ていて、WU の base では見ていなかった）。
+- 直し: `Dispatcher::atomic_worker_decisions`（method）を消し、`tree_units.rs` の free function `hold_or_return` にした（`Dispatcher` の状態を読まない純粋関数。`tree_units::next_run` と同じ形）。`WorkerDecisions` の欄（`dispatcher.rs`）は WU の範囲の外なので変えず、返した理由は今どおり `worker_decisions` の出力の引数で受ける。Rust の依存の単位は論理 module の第 1 要素（`dispatcher` 全体）なので、`worker_finish` → `tree_units` の辺は循環の検査に入らない。
+- 結果（WU の base に対して）: method 373（base と同じ）、本体の行は base 以下。`finish_worker_result_with` の atomic の経路は base の 5 行に対して 4 行。
 
 ## 未解決事項
 - 付記 D4 の「次の run の前置きに返した理由の節を載せる」は RunContext（WU の範囲の外）なので入れていない。理由は進行の 1 行と run の outcome にある。書き手は `celerisctl strategy check` で同じ違反を読める。

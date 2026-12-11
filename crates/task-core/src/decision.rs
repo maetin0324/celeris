@@ -620,6 +620,49 @@ impl WorkerDecisionBatch {
     pub fn recorded(&self) -> impl Iterator<Item = &DecisionSpec> {
         self.accepted.iter().chain(self.escalated.iter())
     }
+
+    /// run の進行の 1 行（人に見える）: 受け付けなかった要求・書き手に返した要求（付記 2026-12-11（pivot-fix4）D4）・
+    /// 上限 `cap` を超えて束ねた旨。
+    pub fn progress_lines(&self, cap: usize) -> Vec<String> {
+        let rejected = (self.rejected.iter())
+            .map(|r| format!("worker の決定の要求を記録できませんでした（ADR-0079 D7）: {r}"));
+        let returned = (self.returned.iter()).map(|r| format!("{RETURNED_PREFIX}{r}"));
+        let bundled = (!self.bundled.is_empty()).then(|| {
+            format!(
+                "未回答の決定の上限（残り {cap} 件）を超えたので、worker の決定 {} を 1 件にまとめました（ADR-0079 D7）",
+                self.bundled.join(", ")
+            )
+        });
+        rejected.chain(returned).chain(bundled).collect()
+    }
+}
+
+/// 付記 2026-12-11（pivot-fix4）D4: 書き手に返した承認の要求の進行の 1 行と outcome の文の頭。
+pub const RETURNED_PREFIX: &str = "戦略の文書の検査で承認の要求を受け付けず、決定にせず書き手の次の run に返しました（付記 2026-12-11（pivot-fix4）D4。出す前に `celerisctl strategy check <file>` で直す）: ";
+
+/// 付記 2026-12-11（pivot-fix4）D4: 文書の検査だけで承認の要求を受け付けなかった（`returned` が空でない）atomic の run の
+/// trigger と outcome の文。done・失敗（`WorkerDone`・`WorkerError`）は `Continue{advance}` に置き換え、最終レビュー・再試行・
+/// 失敗に進めず `ready` に戻す（次の run が同じ版を書き直す。回数は節点の run・continuation の既存の上限が止める）。質問
+/// （人が答える）とそれ以外の trigger は残し、文の末尾に返した理由を足す。`returned` が空なら何も変えない。決定の行・状態・
+/// event の種類は足さない（止めの正本は今どおり decisions の行）。
+pub fn return_to_writer(
+    trigger: crate::Trigger,
+    outcome: String,
+    returned: &[String],
+) -> (crate::Trigger, String) {
+    if returned.is_empty() {
+        return (trigger, outcome);
+    }
+    let why = format!("{RETURNED_PREFIX}{}", returned.join("; "));
+    match trigger {
+        crate::Trigger::WorkerDone | crate::Trigger::WorkerError { .. } => (
+            crate::Trigger::Continue {
+                why: crate::ContinueWhy::Advance,
+            },
+            format!("strategy: {why}"),
+        ),
+        kept => (kept, format!("{outcome}。{why}")),
+    }
 }
 
 /// ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けなかった要求 1 件（まとめの問いの 1 行の材料）。

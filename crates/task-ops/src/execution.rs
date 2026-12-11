@@ -121,9 +121,10 @@ pub fn adopt_plan(
 /// ADR-0074 D3.7（Phase F4b (f)）: `adopt_plan` と同じ。`children`（`delegate::plan_children` を
 /// 通った子 Task）が空でなければ、採用と同じトランザクションで子を作り `Event::Delegated{run_id:
 /// <planner run>}` を残す（`SqliteStore::execution_plan_adopt_tree_tx` の後に `delegate_plan_children_tx` を同じ `write_tx` で）。
-/// ADR-0079 付記（2026-12-09）9.: `tree_plan`（planner の /3 の計画の unit の gate の結果）があれば、採用の止め
-/// （`tree_plan::adoption_holds` → `plan_hold_writes`: `leaf_too_large` → `limit` → 計画の決定）を書く前に組み立てた行に当て、止めの
-/// 遷移と決定の要求を版の event の後に同じトランザクションで積む（人の初回の採用〈[`prepare_human_plan_adoption`]〉と同じ形）。
+/// ADR-0079 付記（2026-12-09）9.・付記（2026-12-10）: `tree_plan`（planner の /3 の計画の unit の gate の結果）があれば、採用の
+/// 決定の要求（`tree_plan::adoption_holds` → `plan_hold_writes`: `leaf_too_large` → `limit` → 計画の決定）を版の event の後に同じ
+/// トランザクションで積み、止めの行と遷移は `execution_plan_adopt_tree_tx` が書き込みの transaction の中で口
+/// （`tree_plan::PlanHolds::judge`）に通して組む（人の初回の採用〈[`prepare_human_plan_adoption`]〉と同じ形）。
 #[allow(clippy::too_many_arguments)]
 pub fn adopt_plan_with_children(
     store: &SqliteStore,
@@ -151,7 +152,7 @@ pub fn adopt_plan_with_children(
 
     // ADR-0074 D1.4（Phase F2b）: v2 は工程ごとに統合 WU（`integrate-<phase>`）を足し、工程の障壁
     // つきで ready を決める。v1 は従来どおり（依存が無ければ ready）。
-    let mut work_units: Vec<WorkUnitRow> = task_core::materialize_work_units(
+    let work_units: Vec<WorkUnitRow> = task_core::materialize_work_units(
         &task_id.to_string(),
         &plan_id,
         &validated.spec,
@@ -190,13 +191,15 @@ pub fn adopt_plan_with_children(
         reason: None,
         plan: Box::new(validated.spec),
     };
-    let after = match tree_plan {
+    let holds = match tree_plan {
         Some(outcome) => {
-            crate::tree_plan::adoption_holds(store, &task, &plan, &mut work_units, outcome, now)?.0
+            crate::tree_plan::adoption_holds(store, &task, &plan, &work_units, outcome, now)?
         }
-        None => Vec::new(),
+        None => crate::tree_plan::PlanHoldWrites::default(),
     };
     let run_id = plan.planner_run_id.as_deref().unwrap_or("planner");
+    #[cfg(test)]
+    run_hook(&BEFORE_ADOPT_WRITE);
     store.write_tx(|tx| {
         // 既存の task の採用（`adoptions`）は渡さないので、`false`（採用する task の競合）にはならない。
         SqliteStore::execution_plan_adopt_tree_tx(
@@ -206,8 +209,9 @@ pub fn adopt_plan_with_children(
             work_units,
             vec![pause_points_event],
             event,
-            after,
+            holds.events,
             Vec::new(),
+            &|ctx, row, events| holds.holds.judge(ctx, row, events),
         )?;
         SqliteStore::delegate_plan_children_tx(tx, task_id, run_id, children)
     })?;
@@ -235,6 +239,8 @@ pub struct PreparedHumanPlanAdoption {
     pub event: Event,
     pub after_events: Vec<Event>,
     pub adoptions: Vec<task_core::TreeAdoption>,
+    /// 止めの口の材料（ADR-0079 付記 2026-12-10。`execution_plan_adopt_tree_tx` の transaction の中で行を通す）。
+    pub holds: crate::tree_plan::PlanHolds,
 }
 
 /// ADR-0079 D2 / D8 / D15（Phase R5b-prep）: 人が書いた計画を採用する（`PUT/POST /tasks/{id}/execution-plan`、
@@ -259,6 +265,7 @@ pub fn adopt_human_plan(
     now: OffsetDateTime,
 ) -> Result<HumanPlanAdopted, OpsError> {
     let prepared = prepare_human_plan_adoption(store, task_id, spec, limits, by, now)?;
+    let holds = prepared.holds;
     if !store.execution_plan_adopt_tree(
         task_id,
         prepared.result.plan.clone(),
@@ -267,6 +274,7 @@ pub fn adopt_human_plan(
         prepared.event,
         prepared.after_events,
         prepared.adoptions,
+        &|ctx, row, events| holds.judge(ctx, row, events),
     )? {
         return Err(OpsError::TreeAdopt {
             conflict: true,
@@ -370,6 +378,7 @@ pub fn prepare_human_plan_adoption(
             event: planned,
             after_events: Vec::new(),
             adoptions: Vec::new(),
+            holds: crate::tree_plan::PlanHolds::default(),
         });
     }
     let ctx = PlanContext {
@@ -423,13 +432,13 @@ pub fn prepare_human_plan_adoption(
     let adoptions =
         crate::tree_adopt::apply_plan_adoptions(store, &task, &plan, &mut rows, by, now)?;
     let mut after = adoptions.events;
-    let mut decisions_raised = 0;
-    if let Some(outcome) = outcome {
-        let (holds, raised) =
-            crate::tree_plan::adoption_holds(store, &task, &plan, &mut rows, outcome, now)?;
-        after.extend(holds);
-        decisions_raised = raised;
-    }
+    let holds = match outcome {
+        Some(outcome) => {
+            crate::tree_plan::adoption_holds(store, &task, &plan, &rows, outcome, now)?
+        }
+        None => crate::tree_plan::PlanHoldWrites::default(),
+    };
+    after.extend(holds.events);
     let approval = if task_core::tree::is_tree_child(&task) {
         None
     } else {
@@ -439,11 +448,13 @@ pub fn prepare_human_plan_adoption(
         let tree = task_core::tree::limits_with_allowances(&limits.tree, &allowances);
         Some(task_core::tree::plan_approval(&facts, &tree))
     };
+    #[cfg(test)]
+    run_hook(&AFTER_HUMAN_ADOPTION_READ);
     Ok(PreparedHumanPlanAdoption {
         result: HumanPlanAdopted {
             plan,
             adoptions: adoptions.outcomes,
-            decisions_raised,
+            decisions_raised: holds.raised,
             approval,
         },
         work_units: rows,
@@ -451,6 +462,7 @@ pub fn prepare_human_plan_adoption(
         event: planned,
         after_events: after,
         adoptions: adoptions.adoptions,
+        holds: holds.holds,
     })
 }
 
@@ -487,9 +499,10 @@ pub struct ReplanDiff {
 ///   `done` なら `ready`）を更新する。
 /// - 未完了で新しい版に無い key は `superseded`（`WorkUnitTransitioned{reason: "replan v<n>"}`）。
 /// - 新しい key は新規の行として追加する。
-/// - ADR-0079 付記（2026-12-09）9.: /3 の木では、決め直した行の止め（`tree_plan` の `leaf_too_large`・`limit`、計画の決定、
-///   決定の待ち）を `tree_plan::replan_holds` が組み、版の event の後に同じ transaction で積む（`tree_plan` は planner の
-///   unit の gate の結果。人・CoS・celerisctl は `None`）。待ちのある unit を `ready` と記録しない。
+/// - ADR-0079 付記（2026-12-09）9.・付記（2026-12-10）: /3 の木では、決め直した行の止め（`tree_plan` の `leaf_too_large`・`limit`、
+///   計画の決定、決定の待ち）を、`execution_plan_replan_tx` が書き込みの transaction の中で口（`tree_plan::PlanHolds::judge`。
+///   材料は `tree_plan::replan_holds`）に通して組み、版の event の後に積む（`tree_plan` は planner の unit の gate の結果。
+///   人・CoS・celerisctl は `None`）。待ちのある unit を `ready` と記録しない。replan の遷移の `from` は書く時点の状態にする。
 ///
 /// - タスクが無ければ `OpsError::NotFound`。
 /// - `active` な計画が無ければ `OpsError::Validation`（replan は既存の計画の上でだけ行う）。
@@ -521,6 +534,7 @@ pub fn replan(
         tree_plan,
     )?;
     let new_plan = write.new_plan.clone();
+    let holds = write.holds;
     store.execution_plan_replan(
         write.task_id,
         write.old_plan_id,
@@ -530,6 +544,7 @@ pub fn replan(
         write.extra_events,
         write.plan_event,
         write.after_events,
+        &|ctx, row, events| holds.judge(ctx, row, events),
     )?;
     Ok((new_plan, diff))
 }
@@ -1064,18 +1079,14 @@ pub fn plan_replan(
         created_at: created_at.clone(),
         superseded_at: None,
     };
-    // ADR-0079 付記（2026-12-09）9.: 止めは決め直した行で組み、版の event の後に同じ transaction で積む（すべての origin）。
-    let after_events = crate::tree_plan::replan_holds(
+    // ADR-0079 付記（2026-12-09）9.・付記（2026-12-10）: 止めの決定の要求は決め直した行で組み、版の event の後に積む。止めの行は
+    // 書き込みの transaction の中で口が組む（すべての origin）。
+    let holds = crate::tree_plan::replan_holds(
         store,
         &task,
         &new_plan,
         limits.tree.enabled,
         &projected,
-        (
-            &mut updated_work_units,
-            &mut new_work_units,
-            &mut extra_events,
-        ),
         tree_plan,
         now,
     )?;
@@ -1102,7 +1113,8 @@ pub fn plan_replan(
             new_work_units,
             extra_events,
             plan_event,
-            after_events,
+            after_events: holds.events,
+            holds: holds.holds,
         },
         diff,
     ))
@@ -1122,6 +1134,10 @@ fn projected_units(all_units: &[WorkUnitRow], written: &[WorkUnitRow]) -> Vec<Wo
 /// [`plan_replan`] の `ExecutionPlanned.reason`（`reason` の後ろに版の差分の件数と、あるときだけ上書き・段階の移動・
 /// 統合のやり直しを決定的な形で足す）。
 fn replan_reason(reason: &str, diff: &ReplanDiff) -> String {
+    // 試験専用の hook（[`AFTER_REPLAN_READ`]）。[`plan_replan`] は読み（止めの材料を組む `replan_holds` を含む）を終えた後に
+    // ここを 1 回だけ呼び、書き込みを組んで返す。
+    #[cfg(test)]
+    run_hook(&AFTER_REPLAN_READ);
     // ADR-0074 D5.3（Phase F1）: 版の差分の件数を `reason` の後ろに決定的な形で足す（E5 の未実装
     // 「版の差分の件数」の解消）。
     let mut reason_with_diff = format!(
@@ -1154,7 +1170,7 @@ fn replan_reason(reason: &str, diff: &ReplanDiff) -> String {
 }
 
 /// [`plan_replan`] が組み立てた書き込み（`execution_plan_replan` の引数そのもの）。CoS の監査経路
-/// （ADR 2026-10-09 D5）は同じ値を `SqliteStore::execution_plan_replan_tx` に渡す。
+/// （ADR 2026-10-09 D5）は同じ値を `SqliteStore::execution_plan_replan_tx` に渡す（口は `holds.judge`）。
 #[derive(Debug, Clone)]
 pub struct ReplanWrite {
     pub task_id: TaskId,
@@ -1164,8 +1180,10 @@ pub struct ReplanWrite {
     pub new_work_units: Vec<WorkUnitRow>,
     pub extra_events: Vec<Event>,
     pub plan_event: Event,
-    /// 版の event の後に積む event（ADR-0079 付記 2026-12-09 9. の止めの遷移と決定の要求・取り下げ。`tree_plan::replan_holds`）。
+    /// 版の event の後に積む event（ADR-0079 付記 2026-12-09 9. の決定の要求・取り下げ。`tree_plan::replan_holds`）。
     pub after_events: Vec<Event>,
+    /// 止めの口の材料（付記 2026-12-10。`execution_plan_replan_tx` の transaction の中で書く行を通す）。
+    pub holds: crate::tree_plan::PlanHolds,
 }
 
 /// タスクの `active` な計画と WorkUnit（`GET`/`celerisctl execution plan show` が使う）。
@@ -1187,5 +1205,32 @@ pub fn active_plan(store: &SqliteStore, task_id: TaskId) -> Result<Option<PlanVi
     Ok(Some(PlanView { plan, work_units }))
 }
 
+/// 試験専用の hook の型（読みの後・書き込みの前に 1 回だけ呼ぶ。`store/project_retention.rs` の `FAIL_AFTER_ARCHIVE` と同じ形）。
+#[cfg(test)]
+pub(crate) type TestHook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
+#[cfg(test)]
+thread_local! {
+    /// ADR-0079 付記（2026-12-10）3. の表の 16 の競合の再現（`race_tests`）: [`plan_replan`] が節点の unit・決定を読み終えた後・
+    /// 書き込みの組み立てを返す前。人・planner・CoS の `put_plan_audited` の replan が通る。呼ぶ場所は `plan_replan` が読みの後に
+    /// 1 回だけ呼ぶ [`replan_reason`] の先頭（`plan_replan` は repo health の `size.responsibility-growth` の関数の行の閾値を
+    /// 超えていて、行を足すと悪化に数えられるため）。
+    pub(crate) static AFTER_REPLAN_READ: TestHook = const { std::cell::RefCell::new(None) };
+    /// 同じ表の 16: [`adopt_plan_with_children`]（planner の初回の採用）が止めを組んだ後・`write_tx` の前。
+    pub(crate) static BEFORE_ADOPT_WRITE: TestHook = const { std::cell::RefCell::new(None) };
+    /// 同じ表の 16: [`prepare_human_plan_adoption`]（人・CoS の初回の採用。/3 の経路）が止めを組んで返す直前。
+    pub(crate) static AFTER_HUMAN_ADOPTION_READ: TestHook = const { std::cell::RefCell::new(None) };
+}
+
+/// 試験専用の hook を 1 回だけ呼ぶ（置かれていなければ何もしない）。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
+#[cfg(test)]
+pub(crate) fn run_hook(hook: &'static std::thread::LocalKey<TestHook>) {
+    if let Some(h) = hook.with(|h| h.borrow_mut().take()) {
+        h();
+    }
+}
+
+#[cfg(test)]
+mod race_tests;
 #[cfg(test)]
 mod tests;

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::execution_plan::{
     ExecutionPlanRow, ExecutionPlanSpec, PlanOrigin, PlanStatus, WorkUnitRow,
@@ -6,6 +6,7 @@ use crate::execution_plan::{
 use crate::model::{Event, Status, Task, TaskId};
 use crate::transition::Trigger;
 
+use super::work_units::apply_rows_tx;
 use crate::store::{SqliteStore, StoreError};
 
 impl SqliteStore {
@@ -32,12 +33,7 @@ impl SqliteStore {
             });
         }
         insert_execution_plan_tx(tx, &plan)?;
-        for wu in &work_units {
-            Self::insert_work_unit_tx(tx, wu)?;
-        }
-        for ev in &extra_events {
-            Self::append_event_tx(tx, task_id, ev)?;
-        }
+        apply_rows_tx(tx, task_id, &work_units, &[], &extra_events)?;
         Self::append_event_tx(tx, task_id, &event)?;
         Ok(())
     }
@@ -195,17 +191,16 @@ impl SqliteStore {
         task_id: TaskId,
         rows: Vec<ExecutionPlanRow>,
     ) -> Result<(), StoreError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute(
-            "DELETE FROM execution_plans WHERE task_id = ?1",
-            params![task_id.to_string()],
-        )?;
-        for plan in &rows {
-            insert_execution_plan_tx(&tx, plan)?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.write_tx(|tx| {
+            tx.execute(
+                "DELETE FROM execution_plans WHERE task_id = ?1",
+                params![task_id.to_string()],
+            )?;
+            for plan in &rows {
+                insert_execution_plan_tx(tx, plan)?;
+            }
+            Ok(())
+        })
     }
 }
 

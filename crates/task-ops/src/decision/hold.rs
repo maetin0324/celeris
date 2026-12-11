@@ -24,7 +24,7 @@ use task_core::{
 pub const HOLD_REASON: &str = "decision";
 
 /// 決定の `needed_before` が unit を名指ししているか（その unit の key か `stage:<その段階>`）。待ちの判定
-/// （[`held_by_decisions`]）と、決定を出した時点の止め（task-dispatch の `Dispatcher::worker_decisions`）が使う。
+/// （[`held_by_decisions`]）と、決定を出した時点の止め（[`raised_holds`]）が使う。
 pub fn names_unit(needed_before: &[String], u: &WorkUnitRow) -> bool {
     needed_before.iter().any(|n| {
         n == &u.key
@@ -397,4 +397,69 @@ pub fn waiting_keys(
 /// 待ちがあれば [`hold_row`] で `running` から止める）に task-dispatch の `reconcile_tree_units` が呼ぶ。
 pub fn is_held(store: &SqliteStore, node_id: TaskId, u: &WorkUnitRow) -> Result<bool, StoreError> {
     Ok(!held_unit_ids(store, node_id, std::slice::from_ref(u))?.is_empty())
+}
+
+/// ADR-0079 付記（2026-12-09）3.・付記（2026-12-10）3. の表の 15: 決定を出す側の口（[`write_raised`] が
+/// `task_core::store::work_units_judge_node_tx` に渡す組み立て関数の中身）。`units` は決定の書き込みの IMMEDIATE transaction の
+/// 中で読んだ節点の unit の行、`events` はその transaction で書く event（`DecisionRequested` を含む）。`DecisionRequested` の
+/// `needed_before` が名指しする（[`names_unit`]）unit のうち、まだ走っていないもの（`pending`・`ready`）と continuation を待つもの
+/// （`needs_continuation`）を、決定を出した run `run_id` の止め（[`hold_row_by_run`]。`from` は読んだ行の状態）にして返す。
+/// integrate の unit、決定を出した leaf 自身（`raiser`。呼び出し側が self の止めで止める）、走っている unit（run の終わりで
+/// 止める）、`blocked(*)` の unit（そこから戻る時点で止める。付記 2026-12-09 1.・2.）は止めない。atomic の run（`raiser` が
+/// 無い）は unit を止めない。
+pub fn raised_holds(
+    units: &[WorkUnitRow],
+    events: &[Event],
+    raiser: Option<&str>,
+    run_id: &str,
+    now: &str,
+) -> Vec<(WorkUnitRow, Event)> {
+    let Some(raiser) = raiser else {
+        return Vec::new();
+    };
+    let requested: Vec<&[String]> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::DecisionRequested { decision } => Some(decision.needed_before.as_slice()),
+            _ => None,
+        })
+        .collect();
+    units
+        .iter()
+        .filter(|u| {
+            u.key != raiser
+                && u.kind != WorkUnitKind::Integrate
+                && matches!(
+                    u.status,
+                    WorkUnitStatus::Pending
+                        | WorkUnitStatus::Ready
+                        | WorkUnitStatus::NeedsContinuation
+                )
+                && requested.iter().any(|n| names_unit(n, u))
+        })
+        .map(|u| hold_row_by_run(u, now, run_id))
+        .collect()
+}
+
+/// ADR-0079 D7・付記（2026-12-10）1.・3. の表の 15: worker の run `run_id` が出した決定の要求 `events`（進行の行と
+/// `DecisionRequested`）と、それが名指しした他の unit の止め（[`raised_holds`]）を、1 つの IMMEDIATE transaction
+/// （`SqliteStore::write_tx`）で書く。止める unit は transaction の中で読んだ節点の行から選ぶ（`work_units_judge_node_tx`）ので、
+/// 読みの後に他の thread が `ready` に戻した unit も止め、`superseded` にした行・解放した行を古い行で書き戻さない。止めの遷移は
+/// `events` の後ろに積む。`raiser` は決定を出した leaf の key（atomic の run は `None`）。
+pub fn write_raised(
+    store: &SqliteStore,
+    node_id: TaskId,
+    events: Vec<Event>,
+    raiser: Option<&str>,
+    run_id: &str,
+) -> Result<(), StoreError> {
+    let now = crate::decision::rfc3339(time::OffsetDateTime::now_utc());
+    let build = |units: &[WorkUnitRow]| {
+        let (updated, holds): (Vec<_>, Vec<_>) = raised_holds(units, &events, raiser, run_id, &now)
+            .into_iter()
+            .unzip();
+        (Vec::new(), updated, [events.clone(), holds].concat())
+    };
+    store
+        .write_tx(|tx| task_core::store::work_units_judge_node_tx(tx, node_id, &build, &judge_hold))
 }

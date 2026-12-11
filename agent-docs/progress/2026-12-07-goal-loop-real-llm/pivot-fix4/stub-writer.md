@@ -12,6 +12,7 @@ updated: 2026-12-11
 書き直して exit 0 を確かめてから `strategy-approve-v2` を出す。driver は記録を ops の `stub_v2_type_rejected`・`stub_v2_check` に写す。
 pilot の Python の試験は全部通る（219 件）。stub の手順を 1 回流し、本物の dispatcher と CLI で 1 → 0 の書き直しと承認・achieved を確かめた。
 **未解決 1 件（範囲の外）**: 書き直した文書 task は final review の暗黙の条件 `strategy_critic` で落ちて `failed` になる（下の「未解決事項」）。
+この件は計画の次の leaf fix-critic が Rust で直す。この WU では直さず、plan_issue も返さない（計画の改訂の後の指示）。
 実 LLM は流していない。本番に触れていない。基準は `$CELERIS_WU_BASE`。
 
 ## 実装前 brief
@@ -77,6 +78,20 @@ pilot の Python の試験は全部通る（219 件）。stub の手順を 1 回
   - `strategy_v2`（代役の approve）の sha256 が `stub_v2_check` の sha256 と同じ。`pause_after_end` status 200、drain timed_out `[]`。
   - `stub_cos_v2_task`: status **failed**、run は worker 3・reviewer 1、決定 strategy-approve-v2 answered。
 
+## 再実行（計画の改訂の後の run。提出時の HEAD で実行）
+前の run は strategy_critic の件で plan_issue を返した。計画の改訂で leaf fix-critic が足され、この unit は branch の確認と checks の再実行で終える。
+コードの変更は無い（branch は上の commit 2 件のまま。件名は「pivot-fix4 stub-writer: stub の次の版の書き手が型に合わない v2 を出し…」と
+「pivot-fix4 stub-writer: 記録 stub-writer.md…」）。
+- branch の確認: `git diff --name-only $CELERIS_WU_BASE HEAD` は driver.py・stub_harness.py・test_stub_cos.py・この記録の 4 つ。
+  `sh "$CELERIS_WU_SCOPE_PATHS"` も同じ 4 つで、範囲の外の path は 0。
+- `python3 -m unittest discover -s scripts/dev/long-horizon-pilot -p 'test_*.py'`（WU の check）: exit 0、219 tests OK（66.3 秒）。
+- `python3 -I scripts/dev/long-horizon-pilot/test_stub_cos.py`: exit 0、34 tests OK。
+- `python3 -m unittest test_stub_cos -k strategy_rewrite`（`scripts/dev/long-horizon-pilot` で）: exit 0、11 tests OK。
+- `git diff --quiet $CELERIS_WU_BASE HEAD -- scripts/dev/long-horizon-pilot/pilot_gate.py scripts/dev/goal-loop-eval scripts/dev/long-horizon-pilot/check_outcome.py`:
+  exit 0（差分なし）。fixtures・approval-item5.json も差分なし。
+- `sh scripts/dev/progress-index.sh --check`: exit 0（ok）。
+- stub の手順（test-strategy-pivot-stub.sh）はこの run では流していない。上の結果（前の run）のままで、fix-critic の後に stub-e2e が流す。
+
 ## 未解決事項
 - **書き直した文書 task が final review で落ちる（範囲の外の Rust）。** `task_core::strategy_critic::critic_subjects`
   （`crates/task-core/src/strategy_critic.rs:60-92`）は同じ版の `ArtifactProduced` の sha256 が 2 つあると `conflict` を立て、
@@ -86,12 +101,13 @@ pilot の Python の試験は全部通る（219 件）。stub の手順を 1 回
   5 つ目の読み手。今回の stub の試行は v2 の承認で試行 2 の root が起きるので achieved になったが、受信箱に失敗の件が出る。
   上の「failed」の理由は code からの推定（試行の一時 DB は消えていて review の verdict の文は未確認）。
 - 直す場所は `strategy_critic.rs`（D3 の判定を同じ関数で掛ける）で、この WU の範囲（stub_harness.py・driver.py・test_*.py）の外。
-  checkpoint の `plan_issue` で計画に返す。
+  前の run が plan_issue で計画に返し、計画の改訂で leaf **fix-critic**（Critic の対象 `critic_subjects` も型に合わない記録と
+  書き換わった記録を数えない）が足された。**この件は fix-critic が直す**。この unit では直さない。
 
 ## 提案
-- 計画に leaf を足す: `critic_subjects` が型に合わない記録・書き換わった記録を数えない（`record_sha256s` と同じ判定）。試験は
+- （計画に入った）fix-critic: `critic_subjects` が型に合わない記録・書き換わった記録を数えない（`record_sha256s` と同じ判定）。試験は
   `strategy_rewrite_key_` の接頭辞で、型に合わない v2 の後の正しい v2 の task の final review が `strategy_critic` で落ちないこと。
-- stub-e2e は `stub_cos_v2_task` の status が `done` であることを assert に足す（直す前は落ちる）。
+- stub-e2e は `stub_cos_v2_task` の status が `done` であることを assert に足す（fix-critic の前は落ちる）。
 - 付記 pivot-fix4 D3 の読み手の一覧に `strategy_critic::critic_subjects` を足す（closeout）。
 
 ## 本番への移行

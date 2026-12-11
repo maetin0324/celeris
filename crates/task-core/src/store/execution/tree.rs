@@ -4,7 +4,7 @@ use crate::execution_plan::{ExecutionPlanRow, WorkUnitRow, WorkUnitStatus};
 use crate::model::{Event, Task, TaskId};
 
 use super::checkpoint_window::select_work_unit;
-use super::judged::{Judge, work_units_apply_judged_tx};
+use super::judged::{Judge, NodeWrites, work_units_apply_judged_tx, work_units_judge_node_tx};
 use crate::store::{SqliteStore, StoreError, TreeAdoption};
 
 impl SqliteStore {
@@ -225,7 +225,7 @@ impl SqliteStore {
     }
 
     /// Apply a late tree adoption within a caller-owned transaction. Rows other than `unit_id` are re-read in
-    /// the transaction and go through `judge` (ADR-0079 付記 2026-12-10).
+    /// the transaction (`work_units_judge_node_tx`) and go through `judge` (ADR-0079 付記 2026-12-10).
     #[allow(clippy::too_many_arguments)]
     pub fn tree_adopt_apply_tx(
         tx: &Connection,
@@ -256,12 +256,19 @@ impl SqliteStore {
             return Ok(false);
         }
         // 結ぶ unit の行は CAS で確かめた writer の行、他の行（昇格の候補）は transaction の中で読んだ今の行（消えていれば書かない）。
-        let mut rows = Vec::with_capacity(updated.len());
-        for wu in updated {
-            let now = (wu.id != unit_id).then(|| select_work_unit(tx, &wu.id, owner_id));
-            rows.extend(now.transpose()?.unwrap_or(Some(wu)));
-        }
-        work_units_apply_judged_tx(tx, owner_id, Vec::new(), rows, events, judge)?;
+        let build = |units: &[WorkUnitRow]| NodeWrites {
+            inserted: Vec::new(),
+            updated: updated
+                .iter()
+                .filter_map(|wu| {
+                    (wu.id == unit_id)
+                        .then(|| wu.clone())
+                        .or_else(|| units.iter().find(|u| u.id == wu.id).cloned())
+                })
+                .collect(),
+            events: events.clone(),
+        };
+        work_units_judge_node_tx(tx, owner_id, &build, judge)?;
         Self::apply_tree_adoption_tx(tx, &adoption)?;
         Ok(true)
     }

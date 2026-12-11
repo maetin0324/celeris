@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{run_settlement, sessions};
-use task_ops::decision::hold::{HOLD_REASON, held_rows, is_held};
+use task_ops::decision::hold::{HOLD_REASON, held_rows, is_held, write_raised};
 
 fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
@@ -554,7 +554,6 @@ impl Dispatcher {
             if let Some(request) = settled.auto_leaf_request.take() {
                 let f = found.get_or_insert_with(|| WorkerDecisions {
                     events: vec![],
-                    held_rows: vec![],
                     self_hold: true,
                     count: 0,
                 });
@@ -821,14 +820,13 @@ impl Dispatcher {
             };
             self.record_run_write_sets(&task, &run_id, wu_row, wu_completed);
         }
-        // ADR-0079 D7（Phase R3a）: worker の決定の要求（`DecisionRequested`、path 付き）と、それが指した他の unit の
-        // `blocked(decision)` を 1 トランザクションで残す（工程の判定〈下の `settle_phase`〉より前）。
+        // ADR-0079 D7（Phase R3a）・付記（2026-12-10）3. の表の 15: worker の決定の要求（`DecisionRequested`、path 付き）と、それが
+        // 指した他の unit の `blocked(decision)`（同じ transaction の中で読んだ unit から組む）を 1 トランザクションで残す（工程の
+        // 判定〈下の `settle_phase`〉より前）。
         if let Some(found) = worker_decisions.take() {
-            tracing::info!(%task_id, %run_id, decisions = found.count, self_hold = found.self_hold, held = found.held_rows.len(), "the worker asked humans for decisions (ADR-0079 D7)");
-            if let Err(e) =
-                self.store
-                    .work_units_apply(task_id, Vec::new(), found.held_rows, found.events)
-            {
+            tracing::info!(%task_id, %run_id, decisions = found.count, self_hold = found.self_hold, "the worker asked humans for decisions (ADR-0079 D7)");
+            let raiser = current_wu.as_ref().map(|w| w.key.as_str());
+            if let Err(e) = write_raised(&self.store, task_id, found.events, raiser, &run_id) {
                 tracing::warn!(%task_id, %run_id, error = %e, "failed to record the worker's decision requests");
             }
         }

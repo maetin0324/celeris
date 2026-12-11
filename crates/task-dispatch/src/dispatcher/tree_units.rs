@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
-use task_ops::decision::hold::{self, is_held};
+use task_ops::decision::hold::is_held;
 
 impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用する /3 の計画に unit の gate をかけ（上げる・下げるを spec に
@@ -339,9 +339,11 @@ impl Dispatcher {
     /// ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける run（[`Self::accepts_worker_decisions`]。木の節点と、
     /// 計画の無い Execute の非対話の task）の `result.json` の `decisions` を読み、検証して
     /// （`task_core::decision::prepare_worker_decisions`: 形・指す先・key の重複・`max_open_decisions` の残りを超えた分の
-    /// 束ね・受け付けなかった要求のまとめ〈ADR 2026-11-18-rejected-worker-decisions-reach-human〉）、記録する event と
-    /// 止める unit を組み立てる。書き込みはしない。決定を受け付けない run（木が無効・範囲の外の task）・ファイルが
-    /// 無い・`decisions` が無い（`null`・空の配列を含む）なら `None`（従来と 1 バイトも変わらない）。木の節点でない task は
+    /// 束ね・受け付けなかった要求のまとめ〈ADR 2026-11-18-rejected-worker-decisions-reach-human〉）、記録する event を
+    /// 組み立てる。書き込みはしない。ここで読む unit は要求の検証（指す先の key・段階）にだけ使い、決定が名指しした他の unit の
+    /// 止めは書き込み（`task_ops::decision::hold::write_raised`。ADR-0079 付記 2026-12-10 3. の表の 15）が transaction の中で
+    /// 組む。決定を受け付けない run（木が無効・範囲の外の task）・ファイルが無い・`decisions` が無い（`null`・空の配列を
+    /// 含む）なら `None`（従来と 1 バイトも変わらない）。木の節点でない task は
     /// atomic の run と同じ規則（`needed_before` は `self` だけ。`root_id` はその task 自身）。配列でない
     /// `decisions` は受け付けなかった要求 1 件として同じまとめに入れ、要求を出した仕事を止める
     /// （ADR 2026-11-21-worker-decisions-fail-closed D2）。`result.json` は WU の run なら WU の作業場所、atomic の run なら
@@ -366,7 +368,6 @@ impl Dispatcher {
         let Some(field) = task_core::decision::worker_decisions_from_json(&text) else {
             return Ok(None);
         };
-        let now = rfc3339(OffsetDateTime::now_utc());
         let units = if wu.is_some() {
             self.store.work_units_for(task.id)?
         } else {
@@ -430,7 +431,6 @@ impl Dispatcher {
         if recorded.is_empty() {
             return Ok(Some(WorkerDecisions {
                 events,
-                held_rows: Vec::new(),
                 self_hold: batch.holds_self(self_key),
                 count: batch.waits.len(),
             }));
@@ -465,33 +465,12 @@ impl Dispatcher {
                 )),
             });
         }
-        // ADR-0079 付記 2026-12-09 3.: 決定が名指しした他の unit のうち、まだ走っていないもの（`pending`・`ready`）と
-        // continuation を待つもの（`needs_continuation`）を止める。走っている unit は run の終わり
-        // （`run_settlement::hold_for_other_decisions`）、`blocked(*)` の unit はそこから戻る時点で止める（付記 1.・2.）。
-        // この leaf 自身は呼び出し側が止める。
-        let mut held_rows = Vec::new();
-        for u in units.iter().filter(|u| {
-            Some(u.key.as_str()) != self_key
-                && u.kind != task_core::WorkUnitKind::Integrate
-                && matches!(
-                    u.status,
-                    task_core::WorkUnitStatus::Pending
-                        | task_core::WorkUnitStatus::Ready
-                        | task_core::WorkUnitStatus::NeedsContinuation
-                )
-                && recorded
-                    .iter()
-                    .any(|d| hold::names_unit(&d.needed_before, u))
-        }) {
-            let (row, event) = hold::hold_row_by_run(u, &now, run_id);
-            events.push(event);
-            held_rows.push(row);
-        }
+        // ADR-0079 付記 2026-12-09 3.・付記 2026-12-10 3. の表の 15: 決定が名指しした他の unit の止めは、ここで読んだ unit からは
+        // 組まない。書き込み（`hold::write_raised`）が決定の行と同じ transaction の中で節点の unit を読み直して止める。
         #[cfg(test)]
         run_after_worker_decisions_read();
         Ok(Some(WorkerDecisions {
             events,
-            held_rows,
             self_hold,
             count: recorded.len() + batch.waits.len(),
         }))
@@ -1319,8 +1298,8 @@ pub(super) fn next_run(gate: &WuDispatchGate) -> Option<task_core::NextRun> {
 #[cfg(test)]
 thread_local! {
     /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 15 の競合の再現。`needed_before_hold_race_decision_hold`）。
-    /// [`Dispatcher::worker_decisions`] が節点の unit と決定を読み、決定の要求と止めの行を組み終えて返す直前（`worker_finish.rs`
-    /// の `work_units_apply` で書く前）に 1 回だけ呼ぶ。別の thread（credential・API）が読みと書きの間に unit を書く形を、
+    /// [`Dispatcher::worker_decisions`] が節点の unit と決定を読み、決定の要求を組み終えて返す直前（`worker_finish.rs`
+    /// の `hold::write_raised` で書く前）に 1 回だけ呼ぶ。別の thread（credential・API）が読みと書きの間に unit を書く形を、
     /// sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。呼ぶ場所を
     /// `finish_worker_result_with` に置かないのは、その関数が repo health の `size.responsibility-growth` の関数の行の閾値を
     /// 超えていて、行を足すと悪化に数えられるため。

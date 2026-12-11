@@ -6,9 +6,12 @@
 //! 公開の書き込み（[`work_units_apply_judged_tx`]）は `SqliteStore::work_units_apply` と同じ引数に口を足した形で、
 //! [`SqliteStore::write_tx`] の中で呼ぶ関数にした（`SqliteStore` の method にしない。repo health の
 //! `size.responsibility-growth` が `SqliteStore` の method の数を見る。前例は `task_core::chat::attachments::attachment_provenance`）。
+//! 書く行を transaction の外で読んだ unit から組まない writer は [`work_units_judge_node_tx`] を使う（節点の unit を同じ
+//! transaction の中で読み、呼び出し側の組み立て関数 [`Build`] が行を組む。付記 1. の「外で読んだ行を書く行の元にしない」）。
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
+use super::checkpoint_window::select_work_units;
 use super::decisions::decisions_tx;
 use super::work_units::apply_rows_tx;
 use crate::decision::DecisionRow;
@@ -54,4 +57,35 @@ pub fn work_units_apply_judged_tx(
         (*row, writes) = judge(&ctx, row.clone(), std::mem::take(&mut writes));
     }
     apply_rows_tx(tx, task_id, &rows[0], &rows[1], &writes)
+}
+
+/// 組み立て関数（[`Build`]）が返す書き込み: 足す行・書き換える行と、それまでに積む event（判定の口に通す前）。
+pub struct NodeWrites {
+    pub inserted: Vec<WorkUnitRow>,
+    pub updated: Vec<WorkUnitRow>,
+    pub events: Vec<Event>,
+}
+
+/// 組み立て関数: writer の IMMEDIATE transaction の中で読んだ節点の unit の行（`seq` 昇順。`work_units_for` と同じ形）を受け、
+/// 書く行と event を返す（決定を出す側の止め `task_ops::decision::hold::raised_holds`、後からの採用の昇格の候補の読み直しが使う形）。
+pub type Build<'a> = &'a dyn Fn(&[WorkUnitRow]) -> NodeWrites;
+
+/// ADR-0079 付記（2026-12-10）1.: 節点の unit を読む判定つきの書き込み。呼び出し側の IMMEDIATE transaction `tx` の中で節点
+/// `task_id` の unit を読み、`build` に渡して書く行と event を組み、[`work_units_apply_judged_tx`] と同じく 1 行ずつ `judge` に通して
+/// 同じ transaction で書く。書く行は transaction の中で読んだ行から組むので、読みと書きの間に他の writer が書いた状態（解放・
+/// replan の `superseded`・credential の再開など）を、外で読んだ古い行で書き戻さない。`build` が返さない行は書かない。
+pub fn work_units_judge_node_tx(
+    tx: &Connection,
+    task_id: TaskId,
+    build: Build<'_>,
+    judge: Judge<'_>,
+) -> Result<(), StoreError> {
+    let filter = "WHERE task_id = ?1 ORDER BY seq ASC";
+    let units = select_work_units(tx, filter, params![task_id.to_string()])?;
+    let NodeWrites {
+        inserted,
+        updated,
+        events,
+    } = build(&units);
+    work_units_apply_judged_tx(tx, task_id, inserted, updated, events, judge)
 }

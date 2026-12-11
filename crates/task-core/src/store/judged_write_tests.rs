@@ -15,7 +15,10 @@ use crate::decision::{
 use crate::execution_plan::{WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus};
 use crate::model::{Event, TaskId};
 use crate::store::tests::adopt_sample_plan_with_running_task;
-use crate::store::{JudgeContext, SqliteStore, StoreError, work_units_apply_judged_tx};
+use crate::store::{
+    JudgeContext, NodeWrites, SqliteStore, StoreError, work_units_apply_judged_tx,
+    work_units_judge_node_tx,
+};
 
 fn raise(store: &SqliteStore, task_id: TaskId, needed_before: &str) {
     let opt = |k: &str| DecisionOption {
@@ -230,6 +233,133 @@ fn judged_write_update_applies_the_judge_to_the_row_and_events() {
         .unwrap();
     let after = store.work_unit_get("wu-b").unwrap().unwrap();
     assert_eq!(after.status, WorkUnitStatus::Blocked);
+    let moves: Vec<_> = store
+        .events_for(task.id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            Event::WorkUnitTransitioned { key, to, .. } if key == "b" => Some(to),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        moves,
+        vec![WorkUnitStatus::NeedsContinuation, WorkUnitStatus::Blocked]
+    );
+}
+
+/// 守る不変条件（`work_units_judge_node_tx`。ADR-0079 付記 2026-12-10 1.）: 組み立て関数は writer の IMMEDIATE transaction の
+/// 中で読んだ節点の unit を受け、書く行はそこから組まれる。外で読んだ後に他の writer が commit した状態（ここでは dispatch が
+/// `wu-b` の lease を取った `running`）は組み立てに見え、外で読んだ古い行（`ready`）で書き戻されない。
+/// 既存の試験で検出できない理由: 既存の `judged_write_*` は呼び出し側が組んだ行を渡す形（`work_units_apply_judged_tx`・
+/// `recover_work_unit`）だけで、書く行を transaction の外で読んだか中で読んだかを区別できない。
+#[test]
+fn judged_write_judge_node_builds_from_the_rows_read_in_the_transaction() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let task = adopt_sample_plan_with_running_task(&store);
+    raise(&store, task.id, "b");
+    let read_outside = store.work_unit_get("wu-b").unwrap().unwrap();
+    assert_eq!(read_outside.status, WorkUnitStatus::Ready);
+    // 外の読みの後・書き込みの transaction の前に、他の writer（dispatch）が wu-b を走らせる。
+    let leased = store
+        .acquire_work_unit_lease(
+            task.id,
+            "wu-b",
+            "run-b",
+            std::time::Duration::from_secs(600),
+            None,
+            None,
+        )
+        .unwrap();
+    assert!(leased);
+    // 組み立て: 読んだ行のうち `ready` の b を止める（決定を出す側の口と同じ形）。
+    let built = RefCell::new(Vec::new());
+    let build = |units: &[WorkUnitRow]| {
+        built
+            .borrow_mut()
+            .extend(units.iter().map(|u| (u.key.clone(), u.status)));
+        let updated = units
+            .iter()
+            .filter(|u| u.key == "b" && u.status == WorkUnitStatus::Ready)
+            .map(|u| WorkUnitRow {
+                status: WorkUnitStatus::Blocked,
+                blocked_reason: Some(WorkUnitBlockedReason::Decision),
+                ..u.clone()
+            })
+            .collect();
+        NodeWrites {
+            inserted: Vec::new(),
+            updated,
+            events: Vec::new(),
+        }
+    };
+    let judged = RefCell::new(Vec::new());
+    store
+        .write_tx(|tx| work_units_judge_node_tx(tx, task.id, &build, &hold_if_named(&judged)))
+        .unwrap();
+    assert_eq!(
+        *built.borrow(),
+        vec![
+            ("a".to_string(), WorkUnitStatus::Ready),
+            ("b".to_string(), WorkUnitStatus::Running)
+        ],
+        "the builder sees the rows as of the writer's transaction"
+    );
+    assert!(judged.borrow().is_empty(), "no row built, none judged");
+    let after = store.work_unit_get("wu-b").unwrap().unwrap();
+    assert_eq!(
+        (after.status, after.lease_run_id.as_deref()),
+        (WorkUnitStatus::Running, Some("run-b")),
+        "the running row is not written back from the row read outside"
+    );
+}
+
+/// 守る不変条件（`work_units_judge_node_tx`）: 組み立て関数が返した行と event は、`work_units_apply_judged_tx` と同じく 1 行ずつ
+/// 口に通され（口は transaction の前に commit された決定を読む）、組み立ての event の後ろに口の遷移が並んで 1 回で commit する。
+/// 既存の試験で検出できない理由: 組み立て関数を受ける書き込みはこの試験で初めて口に通す。
+#[test]
+fn judged_write_judge_node_passes_the_built_rows_through_the_judge() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let task = adopt_sample_plan_with_running_task(&store);
+    raise(&store, task.id, "b");
+    let build = |units: &[WorkUnitRow]| {
+        let b = units.iter().find(|u| u.key == "b").cloned();
+        let (updated, events) = b
+            .map(|row| {
+                let write = Event::WorkUnitTransitioned {
+                    work_unit_id: row.id.clone(),
+                    key: row.key.clone(),
+                    from: row.status,
+                    to: WorkUnitStatus::NeedsContinuation,
+                    reason: "test".into(),
+                    run_id: None,
+                };
+                let row = WorkUnitRow {
+                    status: WorkUnitStatus::NeedsContinuation,
+                    ..row
+                };
+                (vec![row], vec![write])
+            })
+            .unwrap_or_default();
+        NodeWrites {
+            inserted: Vec::new(),
+            updated,
+            events,
+        }
+    };
+    let seen = RefCell::new(Vec::new());
+    store
+        .write_tx(|tx| work_units_judge_node_tx(tx, task.id, &build, &hold_if_named(&seen)))
+        .unwrap();
+    assert_eq!(*seen.borrow(), vec![1]);
+    let after = store.work_unit_get("wu-b").unwrap().unwrap();
+    assert_eq!(
+        (after.status, after.blocked_reason),
+        (
+            WorkUnitStatus::Blocked,
+            Some(WorkUnitBlockedReason::Decision)
+        )
+    );
     let moves: Vec<_> = store
         .events_for(task.id)
         .unwrap()

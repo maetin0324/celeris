@@ -72,3 +72,32 @@ proxy 自体に届かないときに汎用 harness へ倒す ADR-0052 D1/D2 は�
   - 目印を出さない: `unauthorized`・`upstream_refused`・`rate_limited`・`credentials_error`・`source_unavailable`（`Local`。設定の誤りで、cooldown で隠さず人に見せる）、
     4xx の `upstream_error`、`error.type` の無い応答。これらは従来どおり共有の文面の分類（`classify_provider_failure`）に任せる。
 - 例外の型名（`APIConnectionError`・`APITimeoutError`・`ConnectError` など）で判定するのは、proxy から応答が無かったとき（proxy が落ちている・接続が切れた・timeout）だけにする。
+
+## 付記 2（2026-12-11）: proxy の 503 `no_source_available` も「source が答えない」に入れる
+
+- 経緯: 付記 2026-12-11 の判定は `network_error` と 5xx の `upstream_error` だけを真にした。12-10 の run の stderr は
+  `Error code: 503 - {'error': {'message': 'no reachable llm source is configured for this model', 'type': 'no_source_available'}}` で、
+  この応答では目印が出ず、Qwen は cooldown にならなかった（12-10 と同じ、分類できない失敗で終わる）。
+  proxy は openai_compatible の relay を要求の前に `GET /models` で probe し（結果は `probe_cache_secs` = 既定 60 秒キャッシュ）、届かない relay を
+  候補から外す。候補が空なら 503 `no_source_available` を返す。候補の deployment の breaker が全部開いているときも同じ type を返す
+  （`llm-proxy/src/server.rs` の `chat_completions`）。503 `network_error` は、probe の成功がキャッシュに残っている間に要求が落ちたときだけ出る。
+  Qwen の口が長く落ちているときに proxy が返すのは、ほぼ常に `no_source_available` である。
+- 決定: `no_source_available` は、どの source でも目印を出す（「source が答えない」に入れる）。目印を出す `error.type` は
+  `network_error`、5xx の `upstream_error`、`no_source_available` の 3 つになる。それ以外は付記 2026-12-11 のとおり目印を出さない。
+- openai_compatible の source（Qwen）: `no_source_available` は probe の失敗か breaker open（`Network`・`Server` の失敗の積み重ね）で、
+  source が答えないことそのものである。source の暗黙の account が cooldown になり、次の run は route の次の候補を選ぶ。
+- claude_oauth・codex_oauth の source（proxy 側で使える account が無い場合）: proxy の候補は dispatcher と**同じ account 台帳**
+  （`celeris/src/daemon/services.rs` が `dispatcher.account_book` を渡す）から、proxy の同時要求の上限（`max_concurrent_per_account`、既定 4）と
+  breaker で絞ったものである。`no_source_available` が出るのは、その source の全 account が cooldown か proxy の同時要求で埋まっている、
+  または deployment の breaker が開いている（上流の `Network`・`Server` の失敗が続いた）ときで、どれもその source では今は知識 run を
+  流せない。proxy は上流に要求を送っていないので、拒否（ADR 2026-10-26-ldr-proxy-and-route-fixes A3）とは違う。目印を出し、run の account を
+  既存の経路（`record_supply_failure` → `record_account_failure`、理由 `exhausted`、`[accounts].fallback_cooldown_secs`、既定 300 秒）で
+  cooldown にして、次の run は route の次の候補（Codex など）を選ぶ。目印を出さない案は採らない: run は分類できない失敗で終わり、
+  再試行は同じ source を選び続けて、人の依頼（他の枠に倒す）を満たさない。
+- 代償: proxy の同時要求で全 account が埋まった瞬間に当たると、Claude Code の coding run と共有の account が既定 300 秒 cooldown になる。
+  知識 run は 1 日 1 回と task ごとの短い run で、proxy は要求の前に最大 2 回（3 秒以内）候補を引き直すので、この場面は稀と見る。
+  頻発するなら（`ProviderThrottled` の reason `exhausted` と proxy の request log の `no_source_available` で数える）、proxy の応答で
+  理由を分ける直しを別 task にする。
+- 試験: `task-worker` の `the_runner_detects_an_unreachable_source_only` に `no_source_available` の場合（OpenAI SDK の例外の形と、12-10 の
+  stderr と同じ body）を足す。`llm-proxy` の `proxy_route_relay_request_never_falls_back_to_another_source`（届かない relay）で、応答の
+  `error.type` が `no_source_available` であることを確かめ、runner が読む語と proxy が返す語を結び付ける。

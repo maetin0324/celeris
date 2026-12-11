@@ -8,7 +8,8 @@
 //! した（`SqliteStore` の method にしない。repo health の `size.responsibility-growth` が `SqliteStore` の method の数を見る。前例は
 //! `task_core::chat::attachments::attachment_provenance`）。渡された行をそのまま口に通して書く核（[`work_units_apply_judged_tx`]）は
 //! store の中だけに見え、呼ぶのは [`work_units_judge_node_tx`] と、書く行の出所が決まった store の writer
-//! （`execution_plan_adopt_tree_tx`・`execution_plan_replan_tx`・`recover_work_unit`〈CAS の後に transaction の中で読んだ行〉・
+//! （`execution_plan_adopt_tree_tx`・`execution_plan_replan_tx`〈書き換える既存の行は transaction の中で id で読み直した行に計画の欄・
+//! 状態・明示の操作を当てたもの。`repair::ReplanUpdate`〉・`recover_work_unit`〈CAS の後に transaction の中で読んだ行〉・
 //! `repair_apply`〈新しく足す repair の行〉。`tree_adopt_apply_tx` は [`work_units_judge_node_tx`] を通る）だけ。
 
 use rusqlite::{Connection, params};

@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use task_core::execution_plan::{PlanContext, PlanValidationError, validate_with};
+use task_core::store::{ReplanOps, ReplanUpdate};
 use task_core::{
     Event, ExecutionLimits, ExecutionPlanRow, ExecutionPlanSpec, PlanOrigin, PlanStatus,
     SqliteStore, TaskId, WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus, new_id,
@@ -690,7 +691,7 @@ pub fn plan_replan(
     let done_keys: BTreeSet<&str> = done_work_units.iter().map(|(k, _)| k.as_str()).collect();
 
     let mut diff = ReplanDiff::default();
-    let mut updated_work_units = Vec::new();
+    let (mut updated_work_units, mut ops) = (Vec::new(), BTreeMap::new());
     let mut extra_events = Vec::new();
 
     // ADR-0079 R5b-fix1: 人の replan が spec を上書きした done の WU（検証が planner の計画には許さない）。
@@ -814,12 +815,6 @@ pub fn plan_replan(
                                 .and_then(|w| w.phase.clone())
                         },
                     );
-                if rebase {
-                    row.branch = None;
-                    row.base_commit = None;
-                    row.head_commit = None;
-                    row.rebase_pending = true;
-                }
                 row.depends_on = wu_spec.depends_on.clone();
                 // ADR-0079 R6-4: 段階（工程）を移した未完了の unit は `work_units.phase` も新しい版の段階に
                 // 書き換える（R4a から既知の食い違い。工程の障壁・統合 WU の依存・GUI の段階の束は行の `phase` を
@@ -839,21 +834,20 @@ pub fn plan_replan(
                 row.status = status;
                 row.blocked_reason = None;
                 row.updated_at = created_at.clone();
-                // D17: 未完了で持ち越した WU は replan のたびに窓を作り直す（D18「回答の時点から
-                // 数え直す」と同じ考え方）。retries/continuations/runs を 0 に戻し、直前の run への
-                // 参照も落とす（新しい版の spec の下で最初から試す）。
-                row.runs = 0;
-                row.continuations = 0;
-                row.retries = 0;
-                row.last_run_id = None;
                 if v3 {
                     row.needs_decisions = needs_decisions;
                 }
-                if row.kind == task_core::WorkUnitKind::Task && !child_alive {
-                    row.child_task_id = None;
-                    row.head_commit = None;
-                    row.base_commit = None;
-                }
+                // D17: 未完了で持ち越した WU は replan のたびに窓を作り直す（D18「回答の時点から
+                // 数え直す」と同じ考え方。新しい版の spec の下で最初から試す）。依存の変わった葉の作り直しと、子を持ち越さない
+                // kind task の unit の結び付きの解除も、明示の操作として store に渡す（付記 2026-12-10 1.。[`ReplanOps`]）。
+                let unlink_child = row.kind == task_core::WorkUnitKind::Task && !child_alive;
+                let unit_ops = ReplanOps {
+                    reset_window: true,
+                    rebase,
+                    unlink_child,
+                };
+                unit_ops.apply(&mut row);
+                ops.insert(row.id.clone(), unit_ops);
                 if from != status {
                     extra_events.push(Event::WorkUnitTransitioned {
                         work_unit_id: row.id.clone(),
@@ -1109,7 +1103,7 @@ pub fn plan_replan(
             task_id,
             old_plan_id: active.id,
             new_plan,
-            updated_work_units,
+            updated_work_units: replan_updates(updated_work_units, &ops),
             new_work_units,
             extra_events,
             plan_event,
@@ -1118,6 +1112,16 @@ pub fn plan_replan(
         },
         diff,
     ))
+}
+
+/// [`ReplanWrite::updated_work_units`]: [`plan_replan`] が書き換える既存の行と、その行に決めた明示の操作（無ければ操作なし）。
+fn replan_updates(rows: Vec<WorkUnitRow>, ops: &BTreeMap<String, ReplanOps>) -> Vec<ReplanUpdate> {
+    rows.into_iter()
+        .map(|row| ReplanUpdate {
+            ops: ops.get(&row.id).copied().unwrap_or_default(),
+            row,
+        })
+        .collect()
 }
 
 /// 採用後の節点の行: `all_units` のうち `written`（この版で書く行）に無い行と `written`（依存の検査と止めが読む）。
@@ -1176,7 +1180,9 @@ pub struct ReplanWrite {
     pub task_id: TaskId,
     pub old_plan_id: String,
     pub new_plan: ExecutionPlanRow,
-    pub updated_work_units: Vec<WorkUnitRow>,
+    /// 書き換える既存の行（store は書き込みの transaction の中で id で読み直した行に、計画の欄・状態と明示の操作だけを当てる。
+    /// ADR-0079 付記 2026-12-10 1.）。
+    pub updated_work_units: Vec<ReplanUpdate>,
     pub new_work_units: Vec<WorkUnitRow>,
     pub extra_events: Vec<Event>,
     pub plan_event: Event,

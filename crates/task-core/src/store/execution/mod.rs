@@ -6,7 +6,7 @@ mod checkpoint_window;
 mod decisions;
 pub(in crate::store) mod judged;
 mod plans;
-mod repair;
+pub(in crate::store) mod repair;
 mod runs;
 mod tree;
 mod work_units;

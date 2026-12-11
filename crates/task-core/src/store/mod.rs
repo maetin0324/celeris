@@ -170,6 +170,7 @@ pub use decision_log::CampaignResend;
 pub use events::LatestEventKind;
 pub use execution::judged::{Build, work_units_judge_node_tx};
 pub use execution::judged::{Judge, JudgeContext};
+pub use execution::repair::{ReplanOps, ReplanUpdate};
 pub use idempotency::{IdempotencyClaim, IdempotencyLookup, RetryClaimed};
 pub use root_done::{RootDoneState, RootDoneSummary};
 pub use script_behavior_changes::BehaviorChangeApproval;

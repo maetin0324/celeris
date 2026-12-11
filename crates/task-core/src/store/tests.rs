@@ -6223,7 +6223,11 @@ fn execution_plan_replan_supersedes_the_old_version_and_activates_the_new_one() 
             task.id,
             old_plan_id.clone(),
             new_plan,
-            vec![updated_b],
+            // 既存の行の更新（外の行の計画の欄・状態。明示の操作なし。store が transaction の中で読み直した行に当てる）。
+            vec![super::ReplanUpdate {
+                row: updated_b,
+                ops: super::ReplanOps::default(),
+            }],
             vec![new_c],
             vec![],
             plan_event,

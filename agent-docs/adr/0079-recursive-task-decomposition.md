@@ -2542,6 +2542,33 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
       読みと子の branch の commit の後、`write_child_mirror` の transaction の直前に走る（試験の build だけ glob の
       `write_child_mirror` を hook つきの同名の関数で隠す）。
 
+11. **replan の競合（表の 16。unify-store）**: 人の決定（2026-12-11 01:51Z）で、replan の競合は付け替えて通し、unit の状態の CAS は
+    足さない。
+    - 状態の競合: `execution_plan_replan_tx` は書き換える行の状態を CAS しない（読みの後に別の writer が unit の状態を変えても `InUse` に
+      しない）。口 `tree_plan::PlanHolds::judge` の `rebase_replan_transition`（fix-adopt）が、replan の遷移の `from` を transaction の中で
+      読んだ events の最後の遷移の行き先（書く時点の状態）に付け替え（行き先と同じなら落とし、遷移が無く状態が違えば版の event の前に
+      足す）、止めはその後に判定する。旧版の計画の CAS（`execution_plans.status = 'active'`）は並行の replan の検出として残す。
+    - CAS を選ばない理由: replan は人・CoS・planner が計画を決め直す操作で、書き換える行の状態は replan が新しい版で決め直す（`ready`・
+      `pending`・`superseded`・子を持ち越す `running`）。並行の状態の変更（credential の再開・dispatch・run の終わり・止め・解放）はどの
+      task でも起き、CAS で `InUse` にすると人・CoS の replan が利用者から見えない競合で落ち、やり直しても同じ競合に当たりうる。付け替えは
+      遷移の列（解放が戻り先を決める止めの遷移の `from`）を書いた時点の状態に保ち、replay と一致する（`needed_before_hold_race_adoption_hold`）。
+    - 読み直した行に当てる欄（1. の原則を replan に当てる）: `execution_plan_replan_tx` は書き換える既存の行（`task_core::store::ReplanUpdate`）を、
+      同じ transaction で id で読み直した行に、外で組んだ行の計画の欄（`plan_id`・`seq`・`kind`・`depends_on`・`phase`・`spec`・
+      `needs_decisions`）・状態（`status`・`blocked_reason`・`updated_at`）と明示の操作（`task_core::store::ReplanOps`: 窓の作り直し〈`runs`・
+      `continuations`・`retries` を 0、`last_run_id` を消す〉、依存の変わった葉の作り直し〈`branch`・`base_commit`・`head_commit` を消し
+      `rebase_pending` を立てる〉、子の結び付きの解除〈`child_task_id`・`head_commit`・`base_commit` を消す〉）だけを当てて組む。明示の操作は
+      `execution::plan_replan` が決めて渡し、外の行の `None` から推さない。他の欄（`child_task_id`・`head_commit`・`base_commit`・`branch`・
+      `lease_run_id`・`lease_expires_at`・`integrated_commit`・`rebase_pending`）は読み直した値を書く。読み直す行が無ければ `InUse`。
+      `task_ops::execution::replan`・`plan_replan` の引数は変えない（`ReplanWrite::updated_work_units` の型が `ReplanUpdate` になり、
+      task-api の CoS の監査の経路〈`put_plan_audited`〉はそのまま `execution_plan_replan_tx` に渡す）。
+    - 残る隙間: 計画の欄は外で組んだ値を書く。統合の repair（`Dispatcher::add_integration_repair`）が replan の読みと書きの間に統合 WU の
+      `depends_on` に repair の key を足すと、replan はその依存を外の行から組んだ値で書く（統合 WU が repair を待たない。replay は
+      依存を持つので不一致として出ると見込む。試験では未確認）。この項では直さない（進捗の WU file unify-store の「提案」）。
+    - 試験: `needed_before_hold_race_replan_stale`（`crates/task-ops/src/execution/replan_stale_tests.rs`）。`AFTER_REPLAN_READ` の hook の
+      中で、別の writer が状態を変えずに kind task の unit の子を作り直し（`child_task_id`）、leaf の lease を延ばし、leaf の `head_commit` を
+      記録する。replan の後もその値が残り、計画の欄は新しい版になり、replan が書く欄（状態・窓の作り直し）は replan の値になり、replay が
+      一致する。`rebase_replan_transition` と `race_tests.rs` の試験の本文・期待値は変えていない。
+
 ### 守る不変条件と試験
 
 - 他の unit の open の決定（または `needs_decisions` の未回答）に指された unit は、3. の表の 1〜16 のどの writer の commit の直後にも

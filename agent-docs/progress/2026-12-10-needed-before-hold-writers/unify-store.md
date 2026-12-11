@@ -99,15 +99,17 @@ PASS [   0.427s] (35/51) task-ops execution::race_tests::needed_before_hold_race
 
 基準は `$CELERIS_WU_BASE`。commit は「unify-store: needed_before_hold_race_replan_stale（…直す前に落ちる）」「unify-store: replan が書き換える
 既存の行を transaction の中で読み直した行に計画の欄・状態・明示の操作だけを当てて組む」「unify-store: replan の行の指示（ReplanUpdate・
-ReplanOps）を execution_plan に置き、store の本体の行を増やさない」とこの file の commit。
+ReplanOps）を execution_plan に置き、store の本体の行を増やさない」「unify-store: ReplanUpdate・ReplanOps の宣言を execution_plan.rs から
+scheduling の子 module に移す（範囲の check）」とこの file の commit。
 
 - `bash scripts/dev/test-affected.sh` → exit 0。冒頭の check-health は pass（new 0・worsened 0・existing 742）。cargo は
-  `9106 tests run: 9106 passed (22 slow), 35 skipped`（対象 crate は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・
+  `9106 tests run: 9106 passed (15 slow), 35 skipped`（対象 crate は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・
   task-api・task-core・task-dispatch・task-ops・task-worker）。web（task-core・task-ops の変更が理由）は typecheck と unit 試験（vitest
   108 files・777 tests passed）が通り、test-ts-verify も通った。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 - `bash scripts/dev/check-health.sh` → exit 0（`verdict=pass`、new 0・worsened 0・existing 742）。
+- 計画の範囲 check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path を範囲の正規表現で絞る command）→ exit 0。
 - 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → ADR-0079、`execution_plan/scheduling.rs`・`execution_plan/scheduling/replan_update.rs`・`store/execution/judged.rs`・
   `store/execution/repair.rs`・`store/tests.rs`・`task-ops/src/execution.rs`・`execution/replan_stale_tests.rs` とこの file。
 

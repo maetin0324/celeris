@@ -1,13 +1,23 @@
 //! ADR-0079 D7・付記（2026-12-08）: 決定の待ちの規則の owner（`decision` の子 module）。節点の unit は、止めている決定（open、
 //! または `replan` と答えて次の計画の採用がまだの行）の `needed_before` がその unit か `stage:<段階>` を名指しする間、または
-//! `needs_decisions` に回答済みでない key がある間、決定の出どころを問わず待つ（[`held_by_decisions`]）。回答・取り下げの
-//! 解放（`decision::release_rows`）、クラスタ job の終了（`decision::holds_unit`）、計画の採用と replan（`tree_plan`。版の
-//! event と同じ transaction）、`pending` → `ready` の昇格（[`promotions`]・[`hold_promotions`]・[`held_rows`]。後からの採用
-//! `tree_adopt::prepare_adopt` と `external_deps::settle_external` を含む）、子 task の作成の候補選び（[`is_held`]）と子の done の
-//! 写し（[`write_child_mirror`]。写しの書き込みの transaction の中）、
-//! 質問等への回答の再開（[`after_answer`]）は、書く時点で同じ関数を使う。dispatch の前の止め直し（[`ready_holds`]・
-//! [`rehold_ready`]。`ready`・`needs_continuation`）は、同じ transaction で規則を当てられない writer
-//! （`SqliteStore::recover_work_unit`・credential の再開・repair の行。付記 2026-12-09 10.）のためだけに残る。WorkUnit が答えを待っている決定（[`waiting_decisions`]。前置きの答え待ちの節と出し直しの受け取り。
+//! `needs_decisions` に回答済みでない key がある間、決定の出どころを問わず待つ（[`held_by_decisions`]）。
+//!
+//! `ready`・`needs_continuation` を書く writer は、どれも書く時点で同じ transaction の中でこの規則を当てる（ADR-0079 付記
+//! 2026-12-10。dispatch の前に止め直す経路は無い）:
+//! - 計画の採用と replan（`tree_plan`。版の event と同じ transaction）、後からの採用（`tree_adopt::prepare_adopt`）。
+//! - `pending` → `ready` の昇格: dispatch gate の `promote_newly_ready`（[`dependency_promotions`] を [`write_transitions`] で書き、
+//!   [`judge_hold`] が判定）、統合の完了 `finish_phase_integration`（[`transitions_build`]）、`external_deps::settle_external`
+//!   （[`judge_promotion`]）。
+//! - 子 task の作成の候補選び（[`is_held`]）と子の done の写し（[`write_child_mirror`]。写しの書き込みの transaction の中）。
+//! - 決定を出した時点（[`write_raised`]）と run の終わり（[`write_run_end`]・[`write_run_end_dependents`]）。
+//! - 質問等への回答の再開（[`answer_transition`] を [`write_transitions`] で書く）とクラスタ job の終了（task-dispatch の
+//!   `write_cluster_wait_unit`）。どちらも通常の遷移の後に [`judge_hold`] が止めの遷移を積む。
+//! - 回答・取り下げの解放（`decision::release_rows`。`SqliteStore::decision_resolve_apply_tx_at` の中）。
+//! - store の判定つきの書き込みに [`judge_hold`] を口として渡す writer: `SqliteStore::recover_work_unit`、credential の再開
+//!   （`credential_resume::requeue_work_unit`）、repair の行（`review_repair_apply`・`delivery_repair_apply`・
+//!   `Dispatcher::add_integration_repair`）。
+//!
+//! WorkUnit が答えを待っている決定（[`waiting_decisions`]。前置きの答え待ちの節と出し直しの受け取り。
 //! ADR 2026-12-09-worker-decision-reask）も同じ照合（[`names_unit`]）を使う。store を読むだけで、LLM なし。
 
 use std::collections::BTreeSet;
@@ -78,8 +88,8 @@ pub(crate) fn answered_after_last_plan_fn(
 }
 
 /// 決定が unit を止めているか: 止めている決定（[`still_holds`]）が unit を名指しする（[`names_unit`]）か、
-/// `needs_decisions` に未回答のものがある。`rows` は節点の決定の行。回答の解放（`decision::release_rows`）とクラスタ job の
-/// 終了による再開（`decision::holds_unit`）が同じ規則を使う。
+/// `needs_decisions` に未回答のものがある。`rows` は節点の決定の行。回答の解放（`decision::release_rows`）と書く時点の止め
+/// （[`judge_hold`]・[`held_unit_ids`]）が同じ規則を使う。
 pub(crate) fn held_by_decisions(
     u: &WorkUnitRow,
     rows: &[DecisionRow],
@@ -103,9 +113,9 @@ pub(crate) fn held_at_plan_adoption(u: &WorkUnitRow, rows: &[DecisionRow]) -> bo
 }
 
 /// ADR-0079 付記（2026-12-08）1.・3.: 節点 `node_id` の unit `units` のうち、決定の待ちがある（[`held_by_decisions`]。
-/// 回答による解放 `decision::release_rows` と同じ規則）ものの id。`pending` → `ready` の昇格と子 task の作成が、行を書く前に
-/// 呼ぶ。節点に決定の行が無く、どの unit にも `needs_decisions` が無ければ events を読まない。
-pub fn held_unit_ids(
+/// 回答による解放 `decision::release_rows` と同じ規則）ものの id。子 task の作成の候補選び（[`is_held`]）が使う。節点に決定の
+/// 行が無く、どの unit にも `needs_decisions` が無ければ events を読まない。
+fn held_unit_ids(
     store: &SqliteStore,
     node_id: TaskId,
     units: &[WorkUnitRow],
@@ -159,32 +169,11 @@ pub fn hold_row_by_run(u: &WorkUnitRow, now: &str, run: &str) -> (WorkUnitRow, E
     (row, event)
 }
 
-/// ADR-0079 付記（2026-12-09）4.: 人の質問等への回答で `blocked` から戻した行 `resumed`（task-dispatch の
-/// `execution_scheduler::resume_after_answer`。`ready` か `needs_continuation`）の書き込み。回答の遷移（[`answer_transition`]）を
-/// 残し、決定の待ちがあれば（[`held_rows`]。昇格と同じ規則）止めの遷移（[`hold_row`]。`from` は `resumed` の状態で、解放はそこに
-/// 戻る）を続けて積む。書く行と event の列を返し、呼び出し側は 1 回の書き込みで書く。付記（2026-12-10）の後は dispatch gate の
-/// 回答の再開はこれを使わない（決定を transaction の外で読むため。[`answer_transition`] と [`write_transitions`] で書く）。
-pub fn after_answer(
-    store: &SqliteStore,
-    node_id: TaskId,
-    resumed: WorkUnitRow,
-    now: &str,
-) -> Result<(WorkUnitRow, Vec<Event>), StoreError> {
-    let answer = answer_transition(&resumed);
-    let held = held_rows(store, node_id, vec![resumed.clone()])?
-        .iter()
-        .any(|r| r.status == WorkUnitStatus::Blocked);
-    if !held {
-        return Ok((resumed, vec![answer]));
-    }
-    let (row, hold) = hold_row(&resumed, now);
-    Ok((row, vec![answer, hold]))
-}
-
 /// ADR-0079 付記（2026-12-10）: store の判定の口（[`task_core::store::Judge`]）の中身。writer が書く行 `row`（`ready`・
 /// `needs_continuation` の leaf）に決定の待ちがあれば（[`held_by_decisions`]。`ctx` は writer の transaction の中で読んだ
 /// 節点の決定の行と events）、止めの遷移（[`hold_row`]。`from` は `row` の状態）を writer の event の後ろに足して `blocked(decision)`
-/// の行を返す。それ以外の行・event はそのまま返す。integrate・task の unit は止めない（[`held_rows`] と同じ）。
+/// の行を返す。それ以外の行・event はそのまま返す。integrate・task の unit は止めない（integrate は決定に指されず、task の unit は
+/// 子の作成で待つ）。
 pub fn judge_hold(
     ctx: &JudgeContext,
     row: WorkUnitRow,
@@ -304,8 +293,8 @@ fn carry_transition(u: &WorkUnitRow, to: &WorkUnitRow) -> WorkUnitRow {
     row
 }
 
-/// ADR-0079 付記（2026-12-09）8.・付記（2026-12-10）3. の表の 10: [`hold_promotions`] の形の判定の口（`external_deps::settle_external`
-/// が store の判定つきの書き込みに渡す）。`pending` → `ready` に上げる行 `row`（その昇格の遷移が `events` に
+/// ADR-0079 付記（2026-12-09）8.・付記（2026-12-10）3. の表の 10: 昇格の判定の口（`external_deps::settle_external` が store の
+/// 判定つきの書き込みに渡す）。`pending` → `ready` に上げる行 `row`（その昇格の遷移が `events` に
 /// ある）に決定の待ちがあれば（[`judge_hold`] と同じ規則。`ctx` は writer の transaction の中で読んだ節点の決定の行と events）、
 /// 昇格の遷移を `pending` → `blocked`（理由 [`HOLD_REASON`]）に替えて `blocked(decision)` の行を返す（`ready` を記録しない。
 /// 解放は `pending` に戻し、次の昇格が上げる）。それ以外の行・event はそのまま返す。
@@ -329,78 +318,10 @@ pub fn judge_promotion(
     (held, events)
 }
 
-/// ADR-0079 付記（2026-12-08）3.: `pending` → `ready` に上げる行 `rows` のうち、決定の待ちがある unit
-/// （[`held_unit_ids`]。kind が integrate・task の unit は除く: integrate は決定に指されず、task の unit は子の作成で
-/// 待つ）を `blocked(decision)` に書き換えて返す（[`hold_promotions`]・[`after_answer`]。run の終わりの `dependency_ready` は
-/// 付記 2026-12-10 の後は [`write_run_end_dependents`] が書き込みの transaction の中で判定する）。
-pub fn held_rows(
-    store: &SqliteStore,
-    node_id: TaskId,
-    mut rows: Vec<WorkUnitRow>,
-) -> Result<Vec<WorkUnitRow>, StoreError> {
-    let candidates: Vec<WorkUnitRow> = rows
-        .iter()
-        .filter(|r| !matches!(r.kind, WorkUnitKind::Integrate | WorkUnitKind::Task))
-        .cloned()
-        .collect();
-    let held = held_unit_ids(store, node_id, &candidates)?;
-    for r in rows.iter_mut().filter(|r| held.contains(&r.id)) {
-        r.status = WorkUnitStatus::Blocked;
-        r.blocked_reason = Some(WorkUnitBlockedReason::Decision);
-    }
-    Ok(rows)
-}
-
-/// ADR-0079 付記（2026-12-08）3.・付記（2026-12-09）8.: [`held_rows`] を `pending` → `ready` の昇格（行と遷移の event）の列に
-/// 当てる。止めた行の event は `pending` → `blocked`（理由 [`HOLD_REASON`]）に替え、待ちの無い昇格はそのまま返す。後からの採用の
-/// `tree_adopt::prepare_adopt` は、昇格の行をここに通してから昇格と止めを同じ書き込みにする（付記 2026-12-10 の後は、dispatch gate の
-/// 昇格は [`promotions`] と [`judge_hold`]、`external_deps::settle_external` は [`judge_promotion`] で、書き込みの transaction の中で
-/// 判定する）。初回の人の採用（`tree_adopt::apply_plan_adoptions`）は通さない（同じ採用で
-/// 取り下げる決定を見る `tree_plan::plan_hold_writes` が止める。付記 8.）。
-pub fn hold_promotions(
-    store: &SqliteStore,
-    node_id: TaskId,
-    promotions: Vec<(WorkUnitRow, Event)>,
-) -> Result<Vec<(WorkUnitRow, Event)>, StoreError> {
-    let rows = held_rows(
-        store,
-        node_id,
-        promotions.iter().map(|(r, _)| r.clone()).collect(),
-    )?;
-    Ok(promotions
-        .into_iter()
-        .zip(rows)
-        .map(|((promoted, event), row)| {
-            if row.status == WorkUnitStatus::Blocked {
-                let mut from = promoted;
-                from.status = WorkUnitStatus::Pending;
-                hold_row(&from, &row.updated_at)
-            } else {
-                (row, event)
-            }
-        })
-        .collect())
-}
-
-/// ADR-0079 付記「R6-1」D2・付記（2026-12-10）3. の表の 7・8: `units` の中で [`task_core::newly_ready`] に当たる `pending` の unit を
-/// `ready` にした行と `WorkUnitTransitioned{dependency_ready}` の列（[`dependency_promotions`]。決定を読まない）と、決定の待ちが
-/// あるのに `ready`・`needs_continuation` の unit を止め直す行（[`ready_holds`]。付記 2026-12-09 10. の writer が書いた行）。
-/// 昇格の待ちは呼び出し側の判定つきの書き込みが同じ transaction の中で [`judge_hold`] で判定する（dispatch gate の
-/// `promote_newly_ready` は [`write_transitions`]、`finish_phase_integration` は統合の完了と同じ transaction）。
-pub fn promotions(
-    store: &SqliteStore,
-    node_id: TaskId,
-    units: &[WorkUnitRow],
-    now: &str,
-) -> Result<Vec<(WorkUnitRow, Event)>, StoreError> {
-    let mut writes = dependency_promotions(units, now);
-    writes.extend(ready_holds(store, node_id, units, now)?);
-    Ok(writes)
-}
-
-/// `units` の中で [`task_core::newly_ready`] に当たる `pending` の unit を `ready` にした行と
-/// `WorkUnitTransitioned{dependency_ready}` の列。決定を読まない（待ちの規則は呼び出し側が [`hold_promotions`]・
-/// `tree_plan::plan_hold_writes`・書き込みの transaction の中の [`judge_hold`] で当てる）。[`promotions`] と `tree_adopt`（初回の人の採用と後からの採用）が使う。
+/// ADR-0079 付記「R6-1」D2: `units` の中で [`task_core::newly_ready`] に当たる `pending` の unit を `ready` にした行と
+/// `WorkUnitTransitioned{dependency_ready}` の列。決定を読まない（待ちの規則は呼び出し側が書き込みの transaction の中で当てる:
+/// dispatch gate の `promote_newly_ready` は [`write_transitions`] の [`judge_hold`]、初回の人の採用は `tree_plan::plan_hold_writes`、
+/// 後からの採用は `tree_adopt::Promotions::judge`）。dispatch gate の `promote_newly_ready` と `tree_adopt` が使う。
 pub fn dependency_promotions(units: &[WorkUnitRow], now: &str) -> Vec<(WorkUnitRow, Event)> {
     task_core::newly_ready(units)
         .iter()
@@ -420,56 +341,6 @@ pub fn dependency_promotions(units: &[WorkUnitRow], now: &str) -> Vec<(WorkUnitR
             (row, event)
         })
         .collect()
-}
-
-/// ADR-0079 付記（2026-12-08）8.・付記（2026-12-09）10.: `units` の中で `ready`・`needs_continuation` の leaf（kind が
-/// integrate・task でない）のうち、決定の待ちがある（[`held_unit_ids`]）unit を `blocked(decision)` に戻す行と遷移（`from` は
-/// 今の状態、理由 [`HOLD_REASON`]。解放 `decision::release_rows` はその `from` に戻す）。dispatch の前（dispatch gate の
-/// [`promotions`] と並列 WU の 2 本目以降の [`rehold_ready`]。どちらも run と continuation を起こす前）が当てる。頼る writer は
-/// 同じ transaction で規則を当てられない次の 3 つだけ: `SqliteStore::recover_work_unit`（持ち主の無い `running` の WU を
-/// `ready`・`needs_continuation` に戻す）、credential の再開（`credential_resume::requeue_work_unit`）、repair の行（store の
-/// `review_repair_apply`・`delivery_repair_apply`）。採用・replan・`tree_adopt`・`settle_external`・決定を出した時点・run の終わり・
-/// 回答の再開・子の done の写しは書く時点で止めるので、ここに頼らない。撤去の条件と責任者は付記 10.。
-pub fn ready_holds(
-    store: &SqliteStore,
-    node_id: TaskId,
-    units: &[WorkUnitRow],
-    now: &str,
-) -> Result<Vec<(WorkUnitRow, Event)>, StoreError> {
-    let candidates: Vec<WorkUnitRow> = units
-        .iter()
-        .filter(|u| {
-            matches!(
-                u.status,
-                WorkUnitStatus::Ready | WorkUnitStatus::NeedsContinuation
-            ) && !matches!(u.kind, WorkUnitKind::Integrate | WorkUnitKind::Task)
-        })
-        .cloned()
-        .collect();
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let held = held_unit_ids(store, node_id, &candidates)?;
-    Ok(candidates
-        .iter()
-        .filter(|u| held.contains(&u.id))
-        .map(|u| hold_row(u, now))
-        .collect())
-}
-
-/// ADR-0079 付記（2026-12-08）8.・付記（2026-12-09）10.: 並列 WU の 2 本目以降が unit（`ready` と continuation を待つ
-/// `needs_continuation`）を選ぶ前に、節点 `node_id` の unit を読み、[`ready_holds`] を書いて（1 行ずつ）、書いたら読み直した行を返す。
-pub fn rehold_ready(store: &SqliteStore, node_id: TaskId) -> Result<Vec<WorkUnitRow>, StoreError> {
-    let units = store.work_units_for(node_id)?;
-    let now = crate::decision::rfc3339(time::OffsetDateTime::now_utc());
-    let holds = ready_holds(store, node_id, &units, &now)?;
-    if holds.is_empty() {
-        return Ok(units);
-    }
-    for (row, event) in holds {
-        store.work_unit_transition(node_id, row, event)?;
-    }
-    store.work_units_for(node_id)
 }
 
 /// ADR 2026-12-09-worker-decision-reask D2: unit `u` が答えを待っている決定（節点 `node_id` が出した open の行で、

@@ -26,8 +26,8 @@ pub(super) const MERGE_CANDIDATE_STALE_REASON: &str = "merge_candidate_stale";
 #[cfg(test)]
 thread_local! {
     /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉1. の古い行の書き戻しの再現）。[`Dispatcher::finish_phase_integration`] が
-    /// 統合 WU の done の行と昇格の行（`hold::promotions`）を書き込みの transaction の外で読んで組んだ後・書き込みの transaction
-    /// （`write_tx`）を開く前に 1 回だけ呼ぶ。別の thread（API の replan など）がその間に unit の行を書き換える形を、sleep・
+    /// 統合 WU の done の行（外で読んだ行から組む。昇格の行は transaction の中で `hold::transitions_build` が組む）を組んだ後・
+    /// 書き込みの transaction（`write_tx`）を開く前に 1 回だけ呼ぶ。別の thread（API の replan など）がその間に unit の行を書き換える形を、sleep・
     /// 壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
     pub(crate) static BEFORE_INTEGRATION_PROMOTE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };

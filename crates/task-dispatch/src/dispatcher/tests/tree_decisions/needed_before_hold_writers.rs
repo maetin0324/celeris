@@ -1,13 +1,17 @@
 //! ADR-0079 付記（2026-12-10）1.〜3.・7.: unit を `ready`・`needs_continuation` に書く writer は、他の unit の open の決定
 //! （`needed_before` がその unit の key か `stage:<段>`）に指された unit を、自分の書き込みの transaction の中で
-//! `blocked(decision)` にする。dispatch の前の止め直し（`hold::ready_holds`・`rehold_ready`）には頼らない。
+//! `blocked(decision)` にする（付記 2026-12-10 7.。dispatch の前に止め直す経路は無い）。
 //!
 //! 守る不変条件: 3. の表の 1〜5 の writer（`recover_work_unit`・credential の再開・review の repair・統合の repair）の commit の
 //! 直後に、待ちのある unit は `ready`・`needs_continuation` として記録されず、writer の遷移の後に同じ書き込みで止めの遷移
 //! （`from` は writer が書いた状態、理由 `decision`）が積まれている。答えるとその `from` に戻り、replay は DB と同じ状態を出す。
 //!
-//! 既存の試験で検出できない理由: 付記（2026-12-09）10. の `needed_before_hold_reclaimed_run` は、回収の後に tick を回して
-//! dispatch の前の止め直しが止めた後の状態だけを見ていた（回収と止めが別の書き込みでも通る）。credential の再開・review の
+//! commit の直後を見る理由: writer の書き込みの後に unit を止める経路は無く、writer が `ready`・`needs_continuation` と記録した
+//! unit は次の dispatch で起こされる。止めが writer の commit に含まれることは、commit の直後に `blocked(decision)` と止めの遷移が
+//! 記録されていることでしか確かめられない。
+//!
+//! 既存の試験で検出できない理由: 直す前の `needed_before_hold_reclaimed_run`（付記 2026-12-09 10.）は、回収の後に tick を回した
+//! 後の状態だけを見ていた（回収と止めが別の書き込みでも通る）。credential の再開・review の
 //! repair・統合の repair には、決定に指された unit を書く試験が無かった（`credential_resume_tests.rs`・
 //! `credential_e2e.rs` は決定の無い task、review・統合の repair の試験は決定を持たない計画で走る）。ここの試験は、
 //! writer の呼び出し元の入口（`Dispatcher` の method、`CredentialResumer::process`）を呼んだ直後に tick を挟まずに

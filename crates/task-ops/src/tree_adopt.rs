@@ -92,7 +92,7 @@ pub struct Promotions {
 impl Promotions {
     /// 口の中身: 候補の今の行 `row` が `pending` なら `ready` に上げ（`events` の候補の昇格〈`pending` → `ready`、
     /// `dependency_ready`〉の遷移を残す）、決定の
-    /// 待ちがあれば（`hold::hold_promotions` と同じ規則。transaction の中で読んだ節点の決定の行と events。integrate・task の unit は
+    /// 待ちがあれば（`hold::judge_promotion` と同じ規則。transaction の中で読んだ節点の決定の行と events。integrate・task の unit は
     /// 止めない）`pending` → `blocked(decision)` の止めの遷移に替える。読みの後に別の writer が動かした候補（`pending` でない）は
     /// 書き換えず、昇格の遷移を落とす。候補でない行（結ぶ unit の行）はそのまま返す。
     pub fn judge(
@@ -409,7 +409,7 @@ pub fn apply_plan_adoptions(
             }
         }
     }
-    // ADR-0079 付記（2026-12-09）8.: 依存の解放は決定を読まない（`hold::hold_promotions` を通さない）。待ちの止めは、同じ採用で
+    // ADR-0079 付記（2026-12-09）8.: 依存の解放は決定を読まない（`hold::dependency_promotions`）。待ちの止めは、同じ採用で
     // 取り下げる決定を除いて判定する `tree_plan::plan_hold_writes` が、この昇格の後に同じ書き込みで積む。
     if !out.adoptions.is_empty() {
         let stamp = crate::decision::rfc3339(now);

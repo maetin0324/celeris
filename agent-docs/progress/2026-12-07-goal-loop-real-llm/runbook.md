@@ -208,11 +208,24 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
        3. 引き渡しは手順 7 の `stopped`（理由 `operator`）。note に「op rejected_unanswered」・`decision_id`・`key`・`question`・止めた時刻（UTC）・
           その時点の `pilot-budget.json` の `usd_spent` を書き、人に返す。同じ `--out` で起動し直さない。次の試行は人の決定（文書の書き手の直し、
           代役の規則、上限など）の後に流す。
+   - 2026-12-10 17:38Z の再試行（raw `real-llm-pivot-stopped-20261210T1738Z`、2 試行とも試行の壁時計 7206 秒で `end` `wall_limit`、`usd_spent` 1.326602。
+     この値は上の `real-llm*/pilot-budget.json` の和に入る）の 2 つの止まりは、task pivot-fix3（01M9GYPX19NPZQDVTP1KNT8RF6、記録 [pivot-fix3.md](pivot-fix3.md)、
+     ADR の付記 2026-12-10（pivot-fix3））が直した:
+     (a) **CoS は root の失敗の件の回答を待たずに v2 を起票する。** 規則 9b の依頼の文と wait の note、CoS の skill `cos-operator`（版 10）は、受信箱の root の
+     失敗の件（やり直す・開き直す・諦める）の回答を待たずに次の版の文書 task を root の子（`"parent"` と `"project_id"` を書き、genre を書かない）に起票し、
+     人の判断は決定 `strategy-approve-v<n>` で受けると書く。代役は今までどおり root の失敗の件に答えない。pilot の一時 KB は作業 tree の `config/skills` を写す
+     （`driver.py` の `install_cos_skills`）ので、作業 tree の HEAD が pivot-fix3 を含めば CoS は版 10 を読む。
+     (b) **v2 の文書 task は振り分け不能のまま止まらない。** 案件の CoS の `task.create` は、parent も project_id も無ければ 422 `project_cos_task_needs_project`、
+     組織に受け手の無い genre（試行 2 の `doc` など）なら 422 `project_cos_task_unroutable` で CoS の run に返り、CoS が直して送り直す。unroutable で blocked の
+     task は、編集の後に振り分け先があれば ready に戻る。raw の `facts/<trial>.json` の roots に logical_id `None:1`（parent の無い CoS の task）が出たら、
+     この直しの無い daemon で流したことを疑う。
+     LLM 0 の確かめは同じ `test-strategy-pivot-stub.sh`（pivot-fix3 の提出時に exit 0。台本の CoS が 422 2 回の後に v2 の文書 task を作り直し、
+     root の失敗の件は未回答のまま `end=achieved`）。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
    `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
 3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`
    は承認の範囲の内）。期限を過ぎていれば流さない（人の新しい決定が要る）。
-4. **strategy-root・pivot-rule・pivot-fix2 の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
+4. **strategy-root・pivot-rule・pivot-fix2・pivot-fix3 の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
    strategy-root（01M9BP6YRRS6FHTWB8N9HSKEFA）がその branch に取り込まれた後でなければ、root の objective に戦略は入らず、1 回目と同じ試行になる。
    pivot-rule の規則が無ければ、反証の後に v2 の root は起票されない（確認 1）:
    ```
@@ -223,10 +236,17 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    git -C ~/workspace/agent-platform grep -q 'cache_read_tokens: Some(0)' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/review_verdict.rs && echo "ok: pivot-fix2 D1 usage"
    git -C ~/workspace/agent-platform grep -q 'strategy_approval_check' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/tree_units.rs && echo "ok: pivot-fix2 doc type"
    git -C ~/workspace/agent-platform grep -q 'rejected_unanswered' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot/driver.py && echo "ok: pivot-fix2 driver"
+   git -C ~/workspace/agent-platform grep -q '回答を待たず' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: pivot-fix3 rule 9b text"
+   git -C ~/workspace/agent-platform grep -q 'project_cos_task_unroutable' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-api/src/cos/goal_guard.rs && echo "ok: pivot-fix3 create 422"
+   git -C ~/workspace/agent-platform grep -q '編集した欄' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-ops/src/edit.rs && echo "ok: pivot-fix3 reroute"
+   git -C ~/workspace/agent-platform grep -q 'version: "10"' celeris/01M985CY47M9DDTT43VJNZPJYG -- config/skills/cos-operator/SKILL.md && echo "ok: pivot-fix3 skill"
    ```
-   7 行とも `ok` が出ること。後の 3 行は task pivot-fix2（01M9FNCG7NAJV1PSEMR3D7GC60、記録 [pivot-fix2.md](pivot-fix2.md)）の 2 つの直し（確認 1 の (a)(b)）と
+   11 行とも `ok` が出ること。5〜7 行目は task pivot-fix2（01M9FNCG7NAJV1PSEMR3D7GC60、記録 [pivot-fix2.md](pivot-fix2.md)）の 2 つの直し（確認 1 の (a)(b)）と
    代役の op `rejected_unanswered` が branch にあることを確かめる。無ければ流さない（旧い code の daemon では 2026-12-10 05:57Z の再試行と同じく
-   試行 1 の後に `stopped_by=usd_missing` で止まる）。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる。
+   試行 1 の後に `stopped_by=usd_missing` で止まる）。後の 4 行は task pivot-fix3（01M9GYPX19NPZQDVTP1KNT8RF6、記録 [pivot-fix3.md](pivot-fix3.md)）の
+   規則 9b の文・案件の CoS の起票の 422・振り分け直し・skill 版 10（確認 1 の 17:38Z の (a)(b)）が branch にあることを確かめる。無ければ流さない（旧い code では
+   2026-12-10 17:38Z の再試行と同じく、v2 が承認まで進まず試行の壁時計で止まる）。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる
+   （`git -C $HOME/scratch/goal-loop-real-llm rev-parse HEAD` と `git -C ~/workspace/agent-platform rev-parse celeris/01M985CY47M9DDTT43VJNZPJYG` が同じ）。
 5. **本番に触れないこと。** 「守ること」の 1 行目と同じ。本番の `~/.config/celeris`・`~/.local/celeris`・systemd の celeris の unit・本番の DB を使わない。
 
 ### 流した後に見るもの

@@ -6,6 +6,7 @@
 //! 検査は最初の違反で止まらず、違反を規則（[`Rule`]）つきで全部返す。
 
 pub mod envelope;
+mod hint;
 pub mod review;
 #[cfg(test)]
 mod tests;
@@ -449,6 +450,13 @@ pub struct Violation {
     pub detail: String,
 }
 
+/// 違反 1 件の文 `<code> <path>: <detail>`（worker の承認の要求の拒否の理由と `celerisctl strategy check` の出力が使う）。
+impl std::fmt::Display for Violation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}: {}", self.rule.code(), self.path, self.detail)
+    }
+}
+
 /// 成果物の name（D3.1）。定義は leaf の `strategy_ref`（`proposal_review_wire` が循環に入らずに使う）。
 pub use crate::strategy_ref::artifact_name;
 
@@ -716,16 +724,45 @@ fn parse_document<'b>(
         .filter(|k| !obj.contains_key(*k))
         .collect();
     for key in &missing {
-        push(out, Rule::Required, *key, "必須の欄が無い");
+        push(
+            out,
+            Rule::Required,
+            *key,
+            format!("必須の欄が無い。{}", hint::expectation(key)),
+        );
     }
-    match serde_json::from_value::<StrategyDocument>(value) {
+    // 付記 2026-12-11（pivot-fix4）D2: serde の誤りの位置を欄の path にし、期待する型と正しい例を足す。
+    match serde_path_to_error::deserialize::<_, StrategyDocument>(value) {
         Ok(doc) => Some((text, doc)),
         Err(e) => {
             if missing.is_empty() {
-                push(out, Rule::Shape, "", format!("欄の型・語彙が違う: {e}"));
+                let message = e.inner().to_string();
+                let path = error_path(&e.path().to_string(), &message);
+                let expectation = hint::expectation(&path);
+                push(
+                    out,
+                    Rule::Shape,
+                    path,
+                    format!("欄の型・語彙が違う: {message}。{expectation}"),
+                );
             }
             None
         }
+    }
+}
+
+/// serde の誤りの欄の path。根は空。欠けた欄の誤り（serde は object の位置を指す）は、その欄の名を足す
+/// （無い欄の誤りは serde_path_to_error がその欄を指す）。
+fn error_path(at: &str, message: &str) -> String {
+    let base = if at == "." { "" } else { at };
+    let field = message
+        .strip_prefix("missing field `")
+        .and_then(|rest| rest.split_once('`'))
+        .map(|(name, _)| name);
+    match field {
+        Some(name) if base.is_empty() => name.to_string(),
+        Some(name) => format!("{base}.{name}"),
+        None => base.to_string(),
     }
 }
 

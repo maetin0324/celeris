@@ -121,6 +121,8 @@ celeris ◀─stdout── {"type":"progress", ...}\n
 | `context.decision_requests` | bool | –（省略可。既定 false） | true なら結果ファイルに人への決定の要求（`decisions`）を書ける |
 | `context.browser` / `context.browser_policy` | object | –（省略可） | browser capability を使う run だけ（`crate::browser::BrowserContext` / `task_core::BrowserTaskPolicy`） |
 
+戦略の文書の承認の要求 `strategy-approve-v<n>`（`decisions` の 1 件）は、dispatcher が問いの指す成果物 `strategy/<strategy_id>/v<n>.json` を `celeris.strategy/1` で検査してから受け付ける（`task_ops::project_snapshot::strategy_approval_check`）。書き手は出す前に `celerisctl strategy check <file> [--task <id>] [--json]` で同じ検査を通せる（同じ関数 `strategy_document_violations`。task と run は `CELERIS_TASK_ID`・`CELERIS_RUN_ID`、DB は `CELERIS_RUN_DB` を読むだけ）。exit 0 は違反なし、1 は違反あり（違反ごとに `<rule の code> <path>: <detail>` の 1 行。型の誤りの detail に期待する型と正しい例）、2 は使い方の誤り。（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D1・D2）
+
 `context.answers` は、このタスクの `Event::Answered` を時系列に並べたもの（`question` は直前の
 `WorkerFinished.outcome` の `"question: "` 接頭辞から取ったもの、無ければ空文字列）。`claude-code`/`codex`
 アダプタは、空でなければプロンプトに「以前の質問への人間の回答」節として反映する（Execute/Plan のみ。

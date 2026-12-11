@@ -57,6 +57,8 @@ pub mod scratch;
 pub mod script;
 /// ADR-0122 D1: `celerisctl skills import <dir>`（repo の skill を KB へ。DB を開かない）。
 pub mod skills;
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D1: 戦略の文書の出す前の検査（`strategy check`）。
+pub mod strategy;
 pub mod target_sweep;
 /// ADR 2026-10-07-build-tmp-hygiene D1.4: `celerisctl target sweep`。DB は開かない。
 /// ADR 2026-10-27-web-terminal D1: `celerisctl terminal-pty`（web 端末の PTY helper。DB も API も使わない）。

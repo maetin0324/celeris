@@ -514,9 +514,9 @@ pub fn latest_question(events: &[(u64, Event)]) -> String {
 
 /// ADR-0062 Phase 108: 直近の `Blocked` への遷移が `Trigger::Unroutable`（reason `"unroutable"`）に
 /// よるものか。B1（担当に `cluster:<id>` が無い）と ADR-0046 D5（担当の候補が無い）はどちらも同じ
-/// trigger を使うので区別しない。`PATCH /tasks/{id}` が `workspace`/`assignee` の変更で経路が通った
-/// `blocked` タスクを `ready` に戻せるかの判定に使う（worker が聞いた質問による `blocked` とは分ける。
-/// そちらは `Trigger::WorkerQuestion`、reason は `"worker_question"`）。
+/// trigger を使うので区別しない。`PATCH /tasks/{id}`（`edit::finish_edit`）が、編集の後に matching を引き直して
+/// `blocked` タスクを `ready` に戻してよいかの判定に使う（ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D3。
+/// worker が聞いた質問による `blocked` とは分ける。そちらは `Trigger::WorkerQuestion`、reason は `"worker_question"`）。
 pub fn latest_block_is_unroutable(events: &[(u64, Event)]) -> bool {
     events
         .iter()

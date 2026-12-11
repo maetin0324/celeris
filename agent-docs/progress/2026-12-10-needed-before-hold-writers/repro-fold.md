@@ -89,11 +89,11 @@ origin `Human`）で出す形に替えた（unit repro-settle の `commit_decisi
 - 計画の check（2 つの試験を単独で実行し、各 exit が 100）→ 上の「直す前の失敗の出力」のとおり、どちらも exit 100。
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
-- `timeout 540 bash scripts/dev/test-affected.sh` → exit 124（run の壁時計の予算の中で終わらず、`timeout` で止めた）。冒頭の check-health は
-  `verdict=pass`（new 0・worsened 0・existing 742）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。止めるまでに
-  `1389/4149 tests run: 1377 passed, 12 failed`。12 件は全て `timeout` の SIGTERM で止まった走行中の試験（celeris-campaign の launcher 等）で、
-  試験の失敗ではない。残りの 2760 本（task-dispatch の試験を含む）は未実行。全体を流せば、直す前に落ちる 2 つの試験で exit 100 になる見込み
-  （未確認。unit repro-settle 等と同じ扱い）。
+- `bash scripts/dev/test-affected.sh` → exit 100（Run #2 で全体を流した。所要 約 14 分）。冒頭の check-health は `verdict=pass`（new 0・
+  worsened 0・existing 742）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
+  `4149 tests run: 4147 passed (21 slow), 2 failed, 11 skipped`。落ちた 2 つは `needed_before_hold_cluster_job_v1_limit` と
+  `needed_before_hold_cluster_job_end` だけで、直す前に落ちる試験なので期待どおり（unit repro-settle 等と同じ扱い）。他の試験は全て通る。
+  Run #1 は `timeout 540` で止めた（exit 124、1389/4149 本で SIGTERM）。
 
 ## 引き継ぎ（fold へ）
 

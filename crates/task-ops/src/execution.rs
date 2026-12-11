@@ -1233,4 +1233,6 @@ pub(crate) fn run_hook(hook: &'static std::thread::LocalKey<TestHook>) {
 #[cfg(test)]
 mod race_tests;
 #[cfg(test)]
+mod replan_stale_tests;
+#[cfg(test)]
 mod tests;

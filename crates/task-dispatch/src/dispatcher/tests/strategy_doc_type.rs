@@ -98,7 +98,7 @@ fn strategy_v1(project: &Project, v1_task: &Task) -> Value {
 
 /// v1 から作る v2: A を反証 [`REFUTE`] で却下し（`rejected_by` は `shape` の形）、B を selected にする。`actor.id` は v2 を
 /// 記録する run。
-fn strategy_v2(setup: &Setup, run_id: &str, shape: RejectedBy) -> Value {
+pub(super) fn strategy_v2(setup: &Setup, run_id: &str, shape: RejectedBy) -> Value {
     let mut doc: Value = serde_json::from_slice(&setup.v1_bytes).unwrap();
     doc["version"] = json!(2);
     doc["idempotency_key"] = json!(strategy::idempotency_key(SID, 2));
@@ -139,7 +139,9 @@ fn strategy_v2(setup: &Setup, run_id: &str, shape: RejectedBy) -> Value {
 /// 文書の task の worker の run: n 本目の run は `templates[n]` の v2 を成果物 `strategy/c11-pilot/v2.json` に書いて
 /// `ArtifactProduced` にし、`result.json` の `decisions` に `strategy-approve-v2`（問いは [`strategy::approval_question`]、
 /// `needed_before: [self]`）を書く。`templates` を使い切った後の run は `decisions` を書かない。書いた (run, bytes) を残す。
+/// 文書の task が木の root なら、planner の run は `plan` を `execution-plan.json` に書き、v2 は leaf の run が書く。
 struct V2Writer {
+    plan: Option<String>,
     templates: Vec<Value>,
     written: StdMutex<Vec<(String, Vec<u8>)>>,
 }
@@ -158,6 +160,18 @@ impl WorkerAdapter for V2Writer {
     ) -> Result<RunOutcome, AdapterError> {
         let n = self.written.lock().unwrap().len();
         std::fs::create_dir_all(&req.artifacts_dir).unwrap();
+        if req.context.execution_planner.is_some() {
+            let plan = self.plan.as_deref().expect("only a tree root plans");
+            std::fs::write(req.artifacts_dir.join("execution-plan.json"), plan).unwrap();
+            return Ok(RunOutcome {
+                terminal: Terminal::Done {
+                    summary: "planned".into(),
+                    evidence: vec![],
+                    usage: None,
+                },
+                exit_code: Some(0),
+            });
+        }
         let mut result = json!({"summary": "v2 を書いた", "evidence": []});
         if let Some(template) = self.templates.get(n) {
             let mut doc = template.clone();
@@ -167,7 +181,8 @@ impl WorkerAdapter for V2Writer {
             let file = req.artifacts_dir.join(&name);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(&file, &bytes).unwrap();
-            let rel = format!("{}/{name}", req.artifacts_rel());
+            // worker の報告と同じく作業場所からの相対 path（WU の run の `artifacts_rel` は絶対 path）。
+            let rel = file.strip_prefix(&req.workspace).unwrap().to_string_lossy();
             let artifact =
                 task_worker::artifact::resolve(&req.workspace, &name, &rel, None).unwrap();
             sink.artifact(&artifact);
@@ -212,6 +227,17 @@ fn own_workspace(dir: &std::path::Path, task: &mut Task) {
 /// 案件、v1 の文書の task（blocked で走らない。成果物 v1 と人の承認 `strategy-approve-v1`）、v2 を書く文書の task（ready。計画の無い
 /// Execute の非対話の task。check は `true`）を入れる。
 fn setup() -> Setup {
+    setup_with(|dir| {
+        let check = Check::Command {
+            cmd: "true".into(),
+            expect_exit: 0,
+        };
+        new_task(dir, check, 1)
+    })
+}
+
+/// [`setup`] と同じ案件と v1 の文書の task を入れ、v2 を書く文書の task を `make_v2`（一時 dir を受け取る）で作る。
+pub(super) fn setup_with(make_v2: impl FnOnce(&std::path::Path) -> Task) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
     let project = titled_project("C11 pilot");
@@ -254,7 +280,7 @@ fn setup() -> Setup {
         .unwrap();
     approve_v1(&store, &v1_task, &v1_sha);
 
-    let mut v2_task = new_task(dir.path(), check(), 1);
+    let mut v2_task = make_v2(dir.path());
     own_workspace(dir.path(), &mut v2_task);
     v2_task.title = "戦略の文書 c11-pilot v2".into();
     v2_task.project_id = Some(project.id);
@@ -365,7 +391,7 @@ fn gate_violations(setup: &Setup, run_id: &str, bytes: &[u8]) -> Vec<strategy::V
 
 /// 決定を待って `ready` のまま止まった task があると `idle` にならない。run・判定が 50 tick 続けて無ければ落ち着いた
 /// とみなす（`nontree_decisions` と同じ）。
-async fn run_until_quiet(d: &mut Dispatcher, store: &Arc<SqliteStore>) {
+pub(super) async fn run_until_quiet(d: &mut Dispatcher, store: &Arc<SqliteStore>) {
     let mut quiet = 0;
     for _ in 0..1500 {
         let r = d.tick().unwrap();
@@ -391,8 +417,20 @@ async fn run_until_quiet(d: &mut Dispatcher, store: &Arc<SqliteStore>) {
 /// v2 の文書の task の worker の run を走らせ（n 本目の run が `shapes[n]` の v2 を書く）、落ち着くまで回す。
 /// (setup, v2 を書いた (run, bytes) の並び) を返す。
 pub(super) async fn run_v2_writers(shapes: &[RejectedBy]) -> (Setup, Vec<(String, Vec<u8>)>) {
-    let setup = setup();
+    let (setup, written, mut d) = run_v2_writers_in(setup(), None, shapes).await;
+    d.abort_all_runs();
+    (setup, written)
+}
+
+/// [`run_v2_writers`] を `setup` の文書の task で走らせる。`plan` は文書の task が木の root のときの planner の計画。
+/// 落ち着いた後の dispatcher も返す（さらに tick して run が起きないことを見る）。
+pub(super) async fn run_v2_writers_in(
+    setup: Setup,
+    plan: Option<String>,
+    shapes: &[RejectedBy],
+) -> (Setup, Vec<(String, Vec<u8>)>, Dispatcher) {
     let adapter = Arc::new(V2Writer {
+        plan,
         templates: shapes
             .iter()
             .map(|shape| strategy_v2(&setup, "", *shape))
@@ -402,9 +440,8 @@ pub(super) async fn run_v2_writers(shapes: &[RejectedBy]) -> (Setup, Vec<(String
     let mut d = tree_dispatcher(&setup.store, adapter.clone());
     assert!(d.config.execution.limits.tree.enabled);
     run_until_quiet(&mut d, &setup.store).await;
-    d.abort_all_runs();
     let written = adapter.written.lock().unwrap().clone();
-    (setup, written)
+    (setup, written, d)
 }
 
 /// v2 の文書の task の worker の run を 1 本走らせ、落ち着くまで回す。(setup, v2 を書いた run, v2 の bytes) を返す。

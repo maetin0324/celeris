@@ -540,20 +540,22 @@ impl Dispatcher {
             // ADR-0079 D7・ADR 2026-11-21-worker-decisions-fail-closed 付記 2026-11-21: leaf の決定の要求は WU の失敗の処理より
             // 先に読み、`needed_before: self` なら leaf を `blocked(decision)` にして失敗の処理を起こさない。auto-leaf の上限の
             // 決定の要求は同じ記録に入れる。他の unit を指した決定はその unit だけを止め、この run の遷移は変えない。
+            // 付記 2026-12-11（pivot-fix4）D7: 止めが無く文書の検査で返した承認の要求があれば、WU を done にする決着を retry にする。
             let mut found = if settled.records_worker_decisions() {
-                self.worker_decisions(&task, Some(wu), &run_id, &mut Vec::new())?
+                self.worker_decisions(&task, Some(wu), &run_id)?
             } else {
                 None
             };
             if let Some(f) = found.as_ref().filter(|f| f.self_hold) {
                 run_settlement::hold_for_worker_decisions(&mut settled, wu, f.count);
+            } else if let Some(f) = &found {
+                let retries = task.budget.max_retries;
+                run_settlement::return_to_writer(&mut settled, wu, &units, retries, &f.returned);
             }
             if let Some(request) = settled.auto_leaf_request.take() {
                 let f = found.get_or_insert_with(|| WorkerDecisions {
-                    events: vec![],
-                    held_rows: vec![],
                     self_hold: true,
-                    count: 0,
+                    ..WorkerDecisions::default()
                 });
                 f.events.push(Event::DecisionRequested {
                     decision: Box::new(request),
@@ -680,10 +682,9 @@ impl Dispatcher {
         // 決定を受け付ける atomic の run（木の節点と、計画の無い Execute の非対話の task の run。範囲は `accepts_worker_decisions` が
         // 決める）の `decisions` を記録し、`self` なら答えまで run を起こさない（`decision_self_hold`。答えは次の run の `answers`）。
         if current_wu.is_none() && run_settlement::task_records_decisions(run_end, &trigger) {
-            let mut returned = Vec::new();
-            worker_decisions = self.worker_decisions(&task, None, &run_id, &mut returned)?;
-            let found = worker_decisions.as_ref();
-            (trigger, outcome_str) = hold_or_return(found, &returned, trigger, outcome_str);
+            worker_decisions = self.worker_decisions(&task, None, &run_id)?;
+            (trigger, outcome_str) =
+                hold_or_return(worker_decisions.as_ref(), trigger, outcome_str);
         }
         // ADR-0054 D1（Phase 67）: CoS の対話 run（継続セッション）は、この run の usage を
         // `node_sessions.approx_tokens` に積む（rollover 判定の材料。turns も 1 進む）。継続セッションの

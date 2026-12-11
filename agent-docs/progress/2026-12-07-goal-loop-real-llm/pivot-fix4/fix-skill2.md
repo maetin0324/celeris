@@ -70,6 +70,10 @@ exit 1 で知る」と書き、返った要求は決定にならず、書き手�
 
 ## 未解決事項
 
+- 計画の check（`cargo nextest run -p task-api --test strategy_next -E 'test(strategy_rewrite_skill_) | test(strategy_next_skill_)'` の出力から
+  `PASS.*strategy_rewrite_skill_returned_known_by_check` を grep する）は、成果によらず exit 1 になる。repo の `.config/nextest.toml` が `status-level = "fail"`
+  なので、nextest は通った試験の `PASS` の行を出さない（出るのは `Summary [...] 5 tests run: 5 passed, 7 skipped` だけ）。同じ command に `--status-level pass`
+  を足すと `PASS ... strategy_rewrite_skill_returned_known_by_check` が出て exit 0 になる（attempt 2 で確かめた）。check の直しを plan_issue で申告した。
 - runbook『pivot の再試行』の 236 行付近は返しの文を持つが、この WU の範囲の外（reclose が記録 pivot-fix4.md と合わせて見る）。
 
 ## 提案

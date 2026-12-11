@@ -20,7 +20,9 @@ ADR 2026-12-07-goal-loop-real-llm-loop D1）、待ちの loop で controller の
 答え・答えない理由は ops に残し（数と時刻は ops の記録の `standin`）、facts の human_ops には足さない。
 代役は受信箱の root の失敗の件には答えない。試験の knob `--stub-pivot` では、次の版の文書 task の起票は台本の CoS（stub_harness の
 `--pivot` の CoS の chat run。run credential で `/cos/operations`）が行い、driver はその記録を ops に写すだけ（note_stub_cos。付記
-2026-12-10（pivot-fix3）D4）。
+2026-12-10（pivot-fix3）D4）。同じ knob で、次の版の文書 task の stub（書き手）は型に合わない v2（rejected_by が文字列）を出し、返された
+次の run で `celerisctl strategy check`（driver が build して stub に `--strategy-check` で渡す）を流して同じ版を書き直す。driver は
+その記録を ops の stub_v2_type_rejected・stub_v2_check に写すだけ（note_stub_v2_writer。付記 2026-12-11（pivot-fix4）D1・D4）。
 """
 import argparse
 import hashlib
@@ -539,6 +541,62 @@ def created_task_facts(conn, task):
             "unroutable_blocks": unroutable, "decisions": decisions}
 
 
+# task_core::decision::RETURNED_PREFIX（付記 2026-12-11（pivot-fix4）D4）の一部。文書の検査だけで受け付けなかった承認の要求を
+# 書き手の次の run に返した進行の 1 行（events の worker_progress の msg）を見分ける。
+RETURNED_MARK = "決定にせず書き手の次の run に返しました"
+
+
+def stub_v2_writer_records(home):
+    """次の版の書き手の stub（--stub-pivot の knob。stub_harness の write_strategy_next）が stub-run.jsonl の `strategy` に残した記録
+    （古い順）: 型に合わない版を書いた run（`shape`）と、検査して書き直した run（`checks`）。行に task・at を足す。読めない行は飛ばす。"""
+    rows = []
+    for f in sorted(pathlib.Path(home).rglob("stub-run.jsonl")):
+        for line in f.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            s = row.get("strategy") if isinstance(row, dict) else None
+            if isinstance(s, dict) and (s.get("shape") or s.get("checks")):
+                rows.append({**s, "task": row.get("task"), "at": row.get("at")})
+    return sorted(rows, key=lambda r: r.get("at") or 0)
+
+
+def returned_facts(conn, task, run):
+    """型に合わない版の承認の要求を出した run の後の事実を一時 DB から読む（conn は読み取り専用。付記 2026-12-11（pivot-fix4）D4）。
+    読む表と列: events(task_id, json の type・run_id・msg。worker_progress で msg に RETURNED_MARK)、decisions(task_id, id, key, status。
+    key が rejected・rejected-<n>)、runs(task_id, run_id, started_at)。`later_runs` はその run より後に始まった同じ task の run の数
+    （書き直しの run が始まった = 返しの 1 行が書かれた後）。"""
+    returned = [m for (m,) in conn.execute(
+        "SELECT json_extract(json, '$.msg') FROM events WHERE task_id = ? AND json_extract(json, '$.type') = 'worker_progress' "
+        "AND json_extract(json, '$.run_id') = ? ORDER BY id", (task, run)) if m and RETURNED_MARK in m]
+    rejected = [{"id": i, "key": k, "status": st} for i, k, st in conn.execute(
+        "SELECT id, key, status FROM decisions WHERE task_id = ? ORDER BY created_at, id", (task,))
+        if re.fullmatch(re.escape(REJECTED_KEY) + r"(-[0-9]+)?", k)]
+    later = conn.execute("SELECT COUNT(*) FROM runs WHERE task_id = ? AND started_at > "
+                         "(SELECT started_at FROM runs WHERE run_id = ?)", (task, run)).fetchone()[0]
+    return {"returned": returned, "rejected_decisions": rejected, "later_runs": later}
+
+
+def build_celerisctl():
+    """--stub-pivot の書き手の出す前の検査（`celerisctl strategy check`。dispatcher と同じ関数。付記 2026-12-11（pivot-fix4）D1）に使う
+    celerisctl を driver と同じ repo から build し、実行 file の path を返す（launcher は daemon の binary だけを build する。
+    CARGO_TARGET_DIR は呼び出し元の環境のまま）。path は cargo の compiler-artifact の `executable` から読む。"""
+    proc = subprocess.run(["cargo", "build", "-q", "-p", "celerisctl", "--bin", "celerisctl", "--message-format=json"],
+                          cwd=REPO_ROOT, capture_output=True, text=True)
+    if proc.returncode != 0:
+        die(f"cargo build -p celerisctl failed (exit {proc.returncode}): {proc.stderr[-1500:]}")
+    for line in proc.stdout.splitlines():
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if msg.get("reason") == "compiler-artifact" and (msg.get("target") or {}).get("name") == "celerisctl" \
+                and msg.get("executable"):
+            return msg["executable"]
+    die("cargo build -p celerisctl reported no celerisctl executable")
+
+
 def no_progress_asks(conn, pid):
     """controller の `pc/no-progress` の問い（key `no_progress:`）と、その問いより前（作成順）に戦略の次の版の規則
     （STRATEGY_NEXT_RULES）が起票した試行 2 の root（key `outcome:<o>:2`、効果 applied）。
@@ -787,7 +845,7 @@ class Trial:
             if a.stub_no_output:
                 cmd.append("--no-output")
             if getattr(a, "stub_pivot", False):  # 試験の knob（argparse の外で組む Trial の試験では無い）
-                cmd.append("--pivot")
+                cmd += ["--pivot", "--strategy-check", json.dumps(self.strategy_check_cmd())]
             harness = f"""
 [adapters.fake]
 command = {json.dumps(cmd)}
@@ -1261,6 +1319,46 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                 wrote += 1
         return wrote
 
+    def strategy_check_cmd(self):
+        """--stub-pivot の書き手が出す前に流す `celerisctl strategy check` の前半（stub が `<file> --json` を足す。付記 2026-12-11
+        （pivot-fix4）D1）。DB は試行の一時 DB（読み取り専用で開く）、足回りの root と KB の根は config の workspace_root・[knowledge]。"""
+        return [str(self.a.celerisctl), "--db", str(self.db), "strategy", "check",
+                "--workspace-root", str(self.home / "ws"), "--root", str(self.home / "knowledge")]
+
+    def note_stub_v2_writer(self, final=False):
+        """次の版の書き手の stub（試験の knob --stub-pivot。LLM 0）が stub-run.jsonl に残した記録を ops に写す（付記 2026-12-11
+        （pivot-fix4）D1・D4）。driver は API を呼ばず、答える決定の key も変えない。
+
+        - op stub_v2_type_rejected（task・run・artifact・sha256・shape・decision・version・idempotency_key と、一時 DB を読み取り専用で
+          読む returned_facts の returned・rejected_decisions・later_runs）: 型に合わない版の承認の要求を出した run。返しの 1 行が
+          書かれた後に写すため、同じ task の後の run が始まるまで待つ（final は待たずに写す。返されずに止まった試行も raw に残す）。
+        - op stub_v2_check（task・run・artifact・rewrote・sha256・version・idempotency_key・checks・decision・error）: 出す前の検査の
+          exit と違反を残して同じ版を書き直した run。
+        (task, sha256) ごとに 1 回（ops で見る）。順は記録の古い順で、待つ行があればその後の行も次の呼び出しに回す。返り値は書いた数。"""
+        done = {(o["task"], o["sha256"]) for o in self.standin_ops("stub_v2_type_rejected", "stub_v2_check")}
+        wrote = 0
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        try:
+            for rec in stub_v2_writer_records(self.home):
+                if (rec["task"], rec.get("sha256")) in done:
+                    continue
+                common = {"utc": utc_iso(rec["at"] or time.time()), "task": rec["task"], "run": rec.get("run"),
+                          "artifact": rec.get("strategy"), "sha256": rec.get("sha256"), "version": rec.get("version"),
+                          "idempotency_key": rec.get("idempotency_key"), "decision": rec.get("decision")}
+                if rec.get("shape"):
+                    facts = returned_facts(conn, rec["task"], rec.get("run"))
+                    if not final and facts["later_runs"] == 0:
+                        break
+                    self.op("stub_v2_type_rejected", **common, shape=rec["shape"], **facts)
+                else:
+                    self.op("stub_v2_check", **common, rewrote=rec.get("rewrote"), checks=rec.get("checks"),
+                            error=rec.get("error"))
+                done.add((rec["task"], rec.get("sha256")))
+                wrote += 1
+        finally:
+            conn.close()
+        return wrote
+
     def note_stub_cos_tasks(self):
         """試行の終わり（drain の後）に、台本の CoS が作った次の版の文書 task ごとに op stub_cos_v2_task（created_task_facts: 形・run・
         unroutable の blocked の数・決定）を 1 回書く（付記 2026-12-10（pivot-fix3）D4）。一時 DB は試行の後に消えるので、stub の手順の
@@ -1417,6 +1515,8 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                 quiet_since = time.time()
             if getattr(self.a, "stub_pivot", False) and self.note_stub_cos():
                 quiet_since = time.time()
+            if getattr(self.a, "stub_pivot", False):
+                self.note_stub_v2_writer()  # 写すだけ。quiet_since は戻さない
             if self.serve_strategy_v2():
                 quiet_since = time.time()
             self.note_rejected()  # 答えない。待った理由を ops に残すだけで、quiet_since は戻さない
@@ -1517,6 +1617,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                     pending_wakes=len(view["pending_wakes"]))
         self.run_drain()
         if getattr(self.a, "stub_pivot", False):
+            self.note_stub_v2_writer(final=True)
             self.note_stub_cos_tasks()
         self.stop()
         self.stop_broker()
@@ -1782,6 +1883,8 @@ def arg_parser():
                    help="試験（--harness stub だけ）: 戦略 v1 を参照する root の stub は oracle の手を写さず review 不合格になり、"
                         "台本の CoS（stub_harness の --pivot の CoS の chat run）が規則 9b の CoS 入力の後に次の版の文書 task を "
                         "/cos/operations で起票し（欠けた形 → 2 つの 422 → 正しい形）、driver はその記録を ops に写す（note_stub_cos）")
+    p.add_argument("--celerisctl",
+                   help="--stub-pivot の書き手が流す celerisctl（strategy check）。省略すると driver が同じ repo から build する")
     p.add_argument("--old-quiet-secs", type=int, default=10)
     p.add_argument("--approval-started-at", type=float,
                    help="承認の最初の試行を始めた時刻（epoch 秒。runner が渡す）。承認の wall の総量は試行ごとにリセットしない")
@@ -1797,6 +1900,8 @@ def main():
     a = p.parse_args()
     if a.stub_pivot and a.harness != "stub":
         p.error("--stub-pivot is only for --harness stub")
+    if a.stub_pivot and not a.celerisctl:
+        a.celerisctl = build_celerisctl()
     trial = Trial(a)
     try:
         trial.run()

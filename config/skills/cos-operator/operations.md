@@ -192,6 +192,15 @@ curl -sS -X POST "$API/api/v1/cos/operations" -H "Authorization: Bearer $CELERIS
 `repos` は名前の配列（例: `["agent-platform"]`）で送る。thread の案件から自動で付くと考えない。
 案件や repo を特定できなければ起票前に確認する。workspace の path だけを書いて代用しない。
 不足は 422 `repository_required` で、task は作られない。本文を補って新しい idempotency_key で送る。
+
+**案件の thread の CoS の起票は、作る前に 2 つを確かめられる**（[ADR 2026-12-07-goal-loop-real-llm-loop](../../../agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md) 付記 pivot-fix3 D2）。
+どちらも 422 で task は作られず、`rejected` の監査が残る。`instructed_by` を付けても外れない。直した本文は新しい idempotency_key（元の key に `-r<k>`）で送る
+（同じ key で本文を変えると 409 `chat_conflict`）。統括 CoS の thread と人の `POST /api/v1/tasks` には当たらない。
+- 422 `project_cos_task_needs_project`: body に `parent` も `project_id` も無い。案件の task として `"project_id":"<案件 ID>"` を書き、root の子なら `"parent":"<root>"` も書く
+  （作成は親から project_id を継がないので、子でも `project_id` を書く）。
+- 422 `project_cos_task_unroutable`: 作る task を組織のどのノードも受けない（detail は振り分けの質問の文）。genre を外すか、組織が受ける genre にして送り直す。
+  genre は作った後に編集で変えられない。組織にノードを足すのは人で、CoS は足して通さない。
+
 既存の未実行・blocked の task（子も含む）は `PATCH /api/v1/tasks/<id>` に
 `{"project_id":"<案件 ID>","repos":["agent-platform"]}` を送れば修復できる。blocked の解除は別操作。
 CoS も上の表の `PATCH /api/v1/tasks/<id>`（task.update）で同じ修復を監査付きで送れる。

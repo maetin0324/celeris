@@ -4,7 +4,8 @@
 use crate::common;
 
 use common::cos_ops::{
-    OPS, cos_bearer, op_body, raise_decision, run_domain, run_domain_answering, task_scope_basis,
+    OPS, cos_bearer, op_body, raise_decision, run_domain, run_domain_answering, run_domain_in,
+    task_scope_basis,
 };
 use common::*;
 use serde_json::json;
@@ -15,12 +16,16 @@ use time::OffsetDateTime;
 #[tokio::test]
 async fn cos_chat_ops_domain_task_create() {
     let env = admin_env();
-    let op = run_domain(
+    // The project CoS names its project (pivot-fix3 D2(i)); this test checks the envelope, not the shape.
+    let cred = cos_bearer(&env, "task");
+    let project = thread_project(&env.store, &cred.0);
+    let op = run_domain_in(
         &env,
+        cred,
         "task",
         "POST",
         "/api/v1/tasks",
-        json!({"title": "画面修正", "objective": "依頼の全文", "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
+        json!({"title": "画面修正", "objective": "依頼の全文", "project_id": project, "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
         "task.create",
     )
     .await;

@@ -84,12 +84,14 @@ async fn cos_chat_ops_api_rejects_paths_outside_the_allowlist_with_reasoned_even
 async fn cos_chat_ops_api_idempotency_same_hash_same_operation_different_hash_409() {
     let env = admin_env();
     let app = env.router();
-    let (_, _, bearer) = cos_bearer(&env, "idem");
+    let (thread, _, bearer) = cos_bearer(&env, "idem");
+    // The project CoS names its project (pivot-fix3 D2(i)).
+    let project = thread_project(&env.store, &thread);
     let body = op_body(
         "create-1",
         "POST",
         "/api/v1/tasks",
-        json!({"title": "画面修正", "objective": "依頼の全文", "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
+        json!({"title": "画面修正", "objective": "依頼の全文", "project_id": project, "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
     );
     let first = post_op(&app, &bearer, &body).await;
     assert_eq!(first.status.as_u16(), 200, "{}", first.text());
@@ -98,7 +100,7 @@ async fn cos_chat_ops_api_idempotency_same_hash_same_operation_different_hash_40
         "create-1",
         "post",
         "/api/v1/tasks",
-        json!({"objective": "依頼の全文", "title": "画面修正", "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
+        json!({"objective": "依頼の全文", "project_id": project, "title": "画面修正", "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
     );
     let second = post_op(&app, &bearer, &reordered).await;
     assert_eq!(second.status.as_u16(), 200, "{}", second.text());
@@ -112,7 +114,7 @@ async fn cos_chat_ops_api_idempotency_same_hash_same_operation_different_hash_40
         "create-1",
         "POST",
         "/api/v1/tasks",
-        json!({"title": "別の依頼", "objective": "依頼の全文", "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
+        json!({"title": "別の依頼", "objective": "依頼の全文", "project_id": project, "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
     );
     assert_problem(
         &post_op(&app, &bearer, &changed).await,
@@ -128,6 +130,8 @@ async fn cos_chat_ops_api_task_create_writes_domain_audit_and_card_together() {
     let env = admin_env();
     let app = env.router();
     let (thread, run, bearer) = cos_bearer(&env, "create");
+    // The project CoS names its project (pivot-fix3 D2(i)).
+    let project = thread_project(&env.store, &thread);
     let resp = post_op(
         &app,
         &bearer,
@@ -135,7 +139,7 @@ async fn cos_chat_ops_api_task_create_writes_domain_audit_and_card_together() {
             "create-1",
             "POST",
             "/api/v1/tasks",
-            json!({"title": "画面修正", "objective": "依頼の全文", "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
+            json!({"title": "画面修正", "objective": "依頼の全文", "project_id": project, "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
         ),
     )
     .await;
@@ -198,7 +202,7 @@ async fn cos_chat_ops_api_task_create_writes_domain_audit_and_card_together() {
             "create-2",
             "POST",
             "/api/v1/tasks",
-            json!({"title": "no objective"}),
+            json!({"title": "no objective", "project_id": project}),
         ),
     )
     .await;
@@ -404,8 +408,10 @@ async fn cos_chat_ops_api_body_shape_and_identity_claims_are_rejected() {
 async fn cos_chat_ops_api_get_operation_is_scoped_to_the_thread() {
     let env = admin_env();
     let app = env.router();
-    let (_, _, bearer) = cos_bearer(&env, "owner");
+    let (thread, _, bearer) = cos_bearer(&env, "owner");
     let (_, _, other) = cos_bearer(&env, "other");
+    // The project CoS names its project (pivot-fix3 D2(i)).
+    let project = thread_project(&env.store, &thread);
     let resp = post_op(
         &app,
         &bearer,
@@ -413,7 +419,7 @@ async fn cos_chat_ops_api_get_operation_is_scoped_to_the_thread() {
             "create-1",
             "POST",
             "/api/v1/tasks",
-            json!({"title": "t", "objective": "o", "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
+            json!({"title": "t", "objective": "o", "project_id": project, "acceptance": [{"type": "artifact_exists", "name": "result.md"}]}),
         ),
     )
     .await;

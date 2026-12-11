@@ -12,6 +12,11 @@
 //!   監査（suggestion・observed outcome・actual actor・human decision）を `authority_audit` に残す。
 //!   状態行が無い・`off` の案件と統括 CoS は従来の gate のまま（I13）。
 //!
+//! - 案件の thread の CoS の `task.create`（`instructed_by` の有無によらない。ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D2）:
+//!   body に `parent` も `project_id` も無い → 422 `project_cos_task_needs_project`（[`project_cos_needs_project`]）、
+//!   組み立てた task が matching で振り分け不能 → 422 `project_cos_task_unroutable`（[`project_cos_unroutable`]）。
+//!   呼び出し側は `handlers::tasks::create_task_linked_op` の CoS の検査の並び。
+//!
 //! 断った要求は呼び出し側が `audit.reject` で `rejected` の監査を残す。secret の書き込み（`PUT /secrets/…`）は
 //! registry の EXCLUDED が、routing の段の変更は human_only が断る（試験 `project_cos_refuses_production`）。
 
@@ -33,6 +38,11 @@ pub(crate) const PROJECT_CONTROLLER_OWNS_LAUNCH: &str = "project_controller_owns
 pub(crate) const PRODUCTION_REQUIRES_HUMAN: &str = "production_requires_human";
 pub(crate) const EXTERNAL_PUBLICATION_REQUIRES_HUMAN: &str = "external_publication_requires_human";
 pub(crate) const IRREVERSIBLE_REQUIRES_HUMAN: &str = "irreversible_requires_human";
+
+/// pivot-fix3 D2(i): 案件の thread の CoS が parent も project_id も無い task を起票しようとした。
+pub(crate) const PROJECT_COS_TASK_NEEDS_PROJECT: &str = "project_cos_task_needs_project";
+/// pivot-fix3 D2(ii): 案件の thread の CoS が起票しようとした task を組織の誰も受けられない（matching が Unroutable）。
+pub(crate) const PROJECT_COS_TASK_UNROUTABLE: &str = "project_cos_task_unroutable";
 
 pub(crate) const API_AUTHORIZATION_REQUIRES_HUMAN: &str = "api_authorization_requires_human";
 pub(crate) const OPAQUE_EFFECT_REQUIRES_HUMAN: &str = "opaque_effect_requires_human";
@@ -102,15 +112,57 @@ fn class_refusal(class: ActionClass) -> (&'static str, &'static str) {
     }
 }
 
+/// 案件の thread（kind `project`）なら、その案件 id。統括 CoS の thread は `None`。
+pub(crate) fn project_of_thread(
+    store: &SqliteStore,
+    thread_id: &str,
+) -> Result<Option<String>, ApiProblem> {
+    Ok(store
+        .chat_thread_get(thread_id)
+        .map_err(crate::chat::chat_problem)?
+        .filter(|thread| thread.kind == task_core::chat::ChatThreadKind::Project)
+        .and_then(|thread| thread.project_id))
+}
+
 /// controller が `off` でない案件の案件 thread の run なら案件 id（I13: 状態行が無い・`off` の案件と統括 CoS は従来の gate）。
 fn autonomous_project(store: &SqliteStore, thread_id: &str) -> Option<String> {
-    let thread = store.chat_thread_get(thread_id).ok()??;
-    if thread.kind != task_core::chat::ChatThreadKind::Project {
-        return None;
-    }
-    let project = thread.project_id?;
+    let project = project_of_thread(store, thread_id).ok()??;
     matches!(store.project_controller_state(&project), Ok(Some(state)) if state.mode != ControllerMode::Off)
         .then_some(project)
+}
+
+/// pivot-fix3 D2(i): 案件 `project` の thread の CoS が `parent` も `project_id` も無い task を起票しようとした。
+/// その task は案件にも案件の木にも入らない（作成は親から project_id を継がないので、両方を書かせる）。
+pub(crate) fn project_cos_needs_project(project: &str) -> ApiProblem {
+    unprocessable(
+        PROJECT_COS_TASK_NEEDS_PROJECT,
+        format!(
+            "a task created by the project CoS must belong to this project: write \
+             \"parent\":\"<root of this project>\" and \"project_id\":\"{project}\", then resend \
+             the operation with a new idempotency_key"
+        ),
+    )
+}
+
+/// pivot-fix3 D2(ii): 案件の thread の CoS が起票しようとした task（`build_task_with_roles` の結果）を、dispatcher と同じ
+/// matching（`task_ops::matching::assign`）に掛ける。`Unroutable` なら 422 で、detail は matching の質問の文そのものと
+/// genre を外す指示。`Assigned`・`NotApplicable` なら `None`（担当は書かない。書くのは dispatcher だけ）。
+pub(crate) fn project_cos_unroutable(
+    store: &SqliteStore,
+    built: &task_core::Task,
+) -> Result<Option<ApiProblem>, task_ops::OpsError> {
+    Ok(match task_ops::matching::assign(store, built)? {
+        task_ops::matching::Assignment::Unroutable { question } => Some(unprocessable(
+            PROJECT_COS_TASK_UNROUTABLE,
+            format!(
+                "{question} The project CoS does not create a task nobody can take: resend it \
+                 without \"genre\" (and without a \"role\" that implies one; a task without a genre \
+                 is not matched by harness) with a new idempotency_key"
+            ),
+        )),
+        task_ops::matching::Assignment::Assigned { .. }
+        | task_ops::matching::Assignment::NotApplicable => None,
+    })
 }
 
 /// 許可の門を通った操作（実行の後に結果を記録する）。

@@ -16,8 +16,7 @@ use crate::execution_plan::{WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus};
 use crate::model::{Event, TaskId};
 use crate::store::tests::adopt_sample_plan_with_running_task;
 use crate::store::{
-    JudgeContext, NodeWrites, SqliteStore, StoreError, work_units_apply_judged_tx,
-    work_units_judge_node_tx,
+    JudgeContext, SqliteStore, StoreError, work_units_apply_judged_tx, work_units_judge_node_tx,
 };
 
 fn raise(store: &SqliteStore, task_id: TaskId, needed_before: &str) {
@@ -287,11 +286,7 @@ fn judged_write_judge_node_builds_from_the_rows_read_in_the_transaction() {
                 ..u.clone()
             })
             .collect();
-        NodeWrites {
-            inserted: Vec::new(),
-            updated,
-            events: Vec::new(),
-        }
+        (Vec::new(), updated, Vec::new())
     };
     let judged = RefCell::new(Vec::new());
     store
@@ -341,11 +336,7 @@ fn judged_write_judge_node_passes_the_built_rows_through_the_judge() {
                 (vec![row], vec![write])
             })
             .unwrap_or_default();
-        NodeWrites {
-            inserted: Vec::new(),
-            updated,
-            events,
-        }
+        (Vec::new(), updated, events)
     };
     let seen = RefCell::new(Vec::new());
     store

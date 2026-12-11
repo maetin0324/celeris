@@ -44,10 +44,8 @@ pub fn work_units_apply_judged_tx(
     mut writes: Vec<Event>,
     judge: Judge<'_>,
 ) -> Result<(), StoreError> {
-    let node = SqliteStore::get_locked(tx, task_id)?;
-    let root = node
-        .and_then(|t| t.tree)
-        .map_or(task_id, |tree| tree.root_id);
+    let tree = SqliteStore::get_locked(tx, task_id)?.and_then(|t| t.tree);
+    let root = tree.map_or(task_id, |t| t.root_id);
     let mut decisions = decisions_tx(tx, Some(root))?;
     decisions.retain(|d| d.task_id == task_id);
     let events = events_tx(tx, task_id)?;
@@ -59,16 +57,10 @@ pub fn work_units_apply_judged_tx(
     apply_rows_tx(tx, task_id, &rows[0], &rows[1], &writes)
 }
 
-/// 組み立て関数（[`Build`]）が返す書き込み: 足す行・書き換える行と、それまでに積む event（判定の口に通す前）。
-pub struct NodeWrites {
-    pub inserted: Vec<WorkUnitRow>,
-    pub updated: Vec<WorkUnitRow>,
-    pub events: Vec<Event>,
-}
-
 /// 組み立て関数: writer の IMMEDIATE transaction の中で読んだ節点の unit の行（`seq` 昇順。`work_units_for` と同じ形）を受け、
-/// 書く行と event を返す（決定を出す側の止め `task_ops::decision::hold::raised_holds`、後からの採用の昇格の候補の読み直しが使う形）。
-pub type Build<'a> = &'a dyn Fn(&[WorkUnitRow]) -> NodeWrites;
+/// 足す行・書き換える行・それまでに積む event（判定の口に通す前）を返す（決定を出す側の止め
+/// `task_ops::decision::hold::raised_holds`、後からの採用の昇格の候補の読み直しが使う形）。
+pub type Build<'a> = &'a dyn Fn(&[WorkUnitRow]) -> (Vec<WorkUnitRow>, Vec<WorkUnitRow>, Vec<Event>);
 
 /// ADR-0079 付記（2026-12-10）1.: 節点の unit を読む判定つきの書き込み。呼び出し側の IMMEDIATE transaction `tx` の中で節点
 /// `task_id` の unit を読み、`build` に渡して書く行と event を組み、[`work_units_apply_judged_tx`] と同じく 1 行ずつ `judge` に通して
@@ -82,10 +74,6 @@ pub fn work_units_judge_node_tx(
 ) -> Result<(), StoreError> {
     let filter = "WHERE task_id = ?1 ORDER BY seq ASC";
     let units = select_work_units(tx, filter, params![task_id.to_string()])?;
-    let NodeWrites {
-        inserted,
-        updated,
-        events,
-    } = build(&units);
+    let (inserted, updated, events) = build(&units);
     work_units_apply_judged_tx(tx, task_id, inserted, updated, events, judge)
 }

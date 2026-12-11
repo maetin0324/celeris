@@ -458,11 +458,7 @@ pub fn write_raised(
         let (updated, holds): (Vec<_>, Vec<_>) = raised_holds(units, &events, raiser, run_id, &now)
             .into_iter()
             .unzip();
-        task_core::store::NodeWrites {
-            inserted: Vec::new(),
-            updated,
-            events: [events.clone(), holds].concat(),
-        }
+        (Vec::new(), updated, [events.clone(), holds].concat())
     };
     store
         .write_tx(|tx| task_core::store::work_units_judge_node_tx(tx, node_id, &build, &judge_hold))

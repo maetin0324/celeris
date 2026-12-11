@@ -4,7 +4,7 @@ use crate::execution_plan::{ExecutionPlanRow, WorkUnitRow, WorkUnitStatus};
 use crate::model::{Event, Task, TaskId};
 
 use super::checkpoint_window::select_work_unit;
-use super::judged::{Judge, NodeWrites, work_units_apply_judged_tx, work_units_judge_node_tx};
+use super::judged::{Judge, work_units_apply_judged_tx, work_units_judge_node_tx};
 use crate::store::{SqliteStore, StoreError, TreeAdoption};
 
 impl SqliteStore {
@@ -23,12 +23,8 @@ impl SqliteStore {
         tx: &Connection,
         a: &TreeAdoption,
     ) -> Result<(), StoreError> {
-        let Some(current) = Self::get_locked(tx, a.task.id)? else {
-            return Err(StoreError::Invalid(format!(
-                "task not found: {}",
-                a.task.id
-            )));
-        };
+        let current = Self::get_locked(tx, a.task.id)?
+            .ok_or_else(|| StoreError::Invalid(format!("task not found: {}", a.task.id)))?;
         let merged = Task {
             harness_id: None,
             status: current.status,
@@ -256,17 +252,11 @@ impl SqliteStore {
             return Ok(false);
         }
         // 結ぶ unit の行は CAS で確かめた writer の行、他の行（昇格の候補）は transaction の中で読んだ今の行（消えていれば書かない）。
-        let build = |units: &[WorkUnitRow]| NodeWrites {
-            inserted: Vec::new(),
-            updated: updated
-                .iter()
-                .filter_map(|wu| {
-                    (wu.id == unit_id)
-                        .then(|| wu.clone())
-                        .or_else(|| units.iter().find(|u| u.id == wu.id).cloned())
-                })
-                .collect(),
-            events: events.clone(),
+        let build = |units: &[WorkUnitRow]| {
+            let now = |w: &WorkUnitRow| units.iter().find(|u| u.id == w.id && w.id != unit_id);
+            let keep = |w: &WorkUnitRow| now(w).or((w.id == unit_id).then_some(w)).cloned();
+            let rows: Vec<_> = updated.iter().filter_map(keep).collect();
+            (Vec::new(), rows, events.clone())
         };
         work_units_judge_node_tx(tx, owner_id, &build, judge)?;
         Self::apply_tree_adoption_tx(tx, &adoption)?;

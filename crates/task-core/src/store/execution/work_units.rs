@@ -448,17 +448,13 @@ impl SqliteStore {
         task_id: TaskId,
         rows: Vec<WorkUnitRow>,
     ) -> Result<(), StoreError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute(
-            "DELETE FROM work_units WHERE task_id = ?1",
-            params![task_id.to_string()],
-        )?;
-        for wu in &rows {
-            Self::insert_work_unit_tx(&tx, wu)?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.write_tx(|tx| {
+            tx.execute(
+                "DELETE FROM work_units WHERE task_id = ?1",
+                params![task_id.to_string()],
+            )?;
+            apply_rows_tx(tx, task_id, &rows, &[], &[])
+        })
     }
 }
 

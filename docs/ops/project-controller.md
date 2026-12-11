@@ -24,6 +24,14 @@ tasks: [01M6JW1EFPBCJX8J7D2ZACHS3D, 01M6JW1EFT0NX6HP89S55ECNXE, 01M6JW1EFW86JH3V
   draft でない task の objective・acceptance の変更（`task_goal_human_only`）、`enabled` の案件の root の起票
   （`project_controller_owns_launch`）、controller が `off` でない案件での本番 release の promote（`production_requires_human`）。人の発言を
   `instructed_by` に引いたときだけ通る。secret・人だけの操作は registry の EXCLUDED が断る。
+- 案件 CoS の `task.create` は、`instructed_by` の有無と controller の mode によらず、次の 2 つを 422 で返して task を作らない
+  （`rejected` の監査が残る。[ADR 2026-12-07-goal-loop-real-llm-loop](../../agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md) 付記 pivot-fix3 D2）。
+  先に (i) を判定する。人の `POST /tasks` と統括 CoS の起票は変わらない。
+  - (i) body に `parent` も `project_id` も無い（`project_cos_task_needs_project`）。detail は `"parent":"<root of this project>"` と
+    thread の案件の `"project_id"` を書くよう求める。
+  - (ii) 組み立てた task を dispatcher と同じ matching に掛けると組織の誰も受けられない（`project_cos_task_unroutable`）。detail は matching の
+    質問の文（`担当が見つからない: harness <genre> / …`）と、`genre`（と genre を決める `role`）を外して送り直す指示。
+  - CoS は body を直し、操作の `idempotency_key` を変えて送り直す（同じ key で別の body は 409 `chat_conflict`）。
 
 ## 人の手順
 | 場面 | 誰が | 何を | 確認 |

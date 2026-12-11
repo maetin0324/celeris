@@ -23,6 +23,21 @@ const AUTO_RESOLVE_CHECK: &str = "auto_resolve";
 /// ADR-0118 D5: 子の候補が古くなって統合 WU・子の unit を戻すときの `WorkUnitTransitioned.reason`。
 pub(super) const MERGE_CANDIDATE_STALE_REASON: &str = "merge_candidate_stale";
 
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉1. の古い行の書き戻しの再現）。[`Dispatcher::finish_phase_integration`] が
+    /// 統合 WU の done の行と昇格の行（`hold::promotions`）を書き込みの transaction の外で読んで組んだ後・書き込みの transaction
+    /// （`write_tx`）を開く前に 1 回だけ呼ぶ。別の thread（API の replan など）がその間に unit の行を書き換える形を、sleep・
+    /// 壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
+    pub(crate) static BEFORE_INTEGRATION_PROMOTE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// 試験専用の hook（同じく古い行の書き戻しの再現）。[`Dispatcher::add_integration_repair`] が統合 WU の行（呼び出し側が
+    /// transaction の外で読んだもの）から `pending` の行と repair の行を組んだ後・書き込みの transaction を開く前に 1 回だけ呼ぶ。
+    /// 使い方と制約は [`BEFORE_INTEGRATION_PROMOTE_WRITE`] と同じ。
+    pub(crate) static BEFORE_INTEGRATION_REPAIR_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// ADR-0118 D5: 子の unit の key → リポジトリ → その子の review が固定した merge candidate。
 pub(super) type ChildCandidates =
     BTreeMap<String, BTreeMap<task_core::RepoId, crate::integration::MergeCandidate>>;
@@ -1242,6 +1257,10 @@ impl Dispatcher {
             },
         ];
         let (inserted, updated) = (vec![row], vec![pending]);
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_INTEGRATION_REPAIR_WRITE.with(|h| h.borrow_mut().take()) {
+            hook();
+        }
         self.store.write_tx(|tx| {
             work_units_apply_judged_tx(tx, task.id, inserted, updated, events, &judge_hold)
         })?;
@@ -1510,6 +1529,10 @@ impl Dispatcher {
         // ADR-0079 付記（2026-12-10）3. の表の 8: 昇格の待ちは、統合の完了と Task の遷移を書く同じ IMMEDIATE transaction の中で
         // 読んだ決定で `judge_hold` が判定する（transaction の外で読んだ決定では `ready` を書かない）。
         let (rows, events): (Vec<_>, Vec<_>) = writes.into_iter().unzip();
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_INTEGRATION_PROMOTE_WRITE.with(|h| h.borrow_mut().take()) {
+            hook();
+        }
         let outcome = match self.store.write_tx(|tx| {
             work_units_apply_judged_tx(tx, task_id, Vec::new(), rows, events, &judge_hold)?;
             SqliteStore::apply_transition_tx(tx, task_id, trigger, extra_events)

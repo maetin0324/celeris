@@ -105,6 +105,10 @@ pub fn settle_external(
         // `ready` にせず `blocked(decision)` に止める。
         if !promoted.is_empty() {
             let (rows, events): (Vec<_>, Vec<_>) = promoted.into_iter().unzip();
+            #[cfg(test)]
+            if let Some(hook) = BEFORE_SETTLE_WRITE.with(|h| h.borrow_mut().take()) {
+                hook();
+            }
             let judge = &crate::decision::hold::judge_promotion;
             store.write_tx(|tx| {
                 work_units_apply_judged_tx(tx, task_id, Vec::new(), rows, events, judge)
@@ -118,6 +122,16 @@ pub fn settle_external(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉1. の古い行の書き戻しの再現）。[`settle_external`] が昇格の行を呼び出し側の
+    /// 渡した unit の行（transaction の外で読んだもの）から組んだ後・書き込みの transaction（`write_tx`）を開く前に 1 回だけ
+    /// 呼ぶ。別の thread（API の replan など）がその間に unit の行を書き換える形を、sleep・壁時計に頼らずに作る。hook の中で
+    /// store に書いてよい（store の lock を持たずに呼ぶ）。
+    pub(crate) static BEFORE_SETTLE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn transition_event(from: &WorkUnitRow, to: WorkUnitStatus, reason: &str) -> Event {
     Event::WorkUnitTransitioned {
         work_unit_id: from.id.clone(),
@@ -128,3 +142,7 @@ fn transition_event(from: &WorkUnitRow, to: WorkUnitStatus, reason: &str) -> Eve
         run_id: None,
     }
 }
+
+#[cfg(test)]
+#[path = "external_deps_tests.rs"]
+mod tests;

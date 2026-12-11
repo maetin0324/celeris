@@ -1033,8 +1033,7 @@ async fn needed_before_hold_after_human_replan() {
     let (_dir, adapter, store, root_id, _d, replanned_at) = self_decision_then_human_replan().await;
     assert_still_held(&adapter, &store, root_id, "y", 1, replanned_at);
     // 人の replan は y を「replan v2」で `pending` にし、止め（`decision`）を版の event の後に同じ transaction で積む（付記
-    // 2026-12-09 9.。以前は `ready` に戻し、dispatch の前の止め直し `decision::hold::ready_holds` が replan の後に止めた）。
-    // replan の書き込みの後に y の遷移は無い。
+    // 2026-12-09 9.。以前は `ready` に戻し、別の書き込みが replan の後に止めた）。replan の書き込みの後に y の遷移は無い。
     let moves = unit_moves(&store, root_id, "y");
     assert_eq!(
         moves.iter().rev().take(2).cloned().collect::<Vec<_>>(),
@@ -1388,9 +1387,10 @@ async fn needed_before_hold_replan_drops_child_hold() {
 
 // --- ADR-0079 付記（2026-12-09）8.（unit hold-promote）: 後からの採用（`tree_adopt::prepare_adopt` の `release_dependents`）と
 // `external_deps::settle_external` の昇格。既存の試験（`tree_branches.rs` の採用、`unit_task_deps.rs` の `task:` 依存、
-// 01M9BPT8T211 の `_dependency_ready`）は決定の無い節点の昇格か、dispatch gate の昇格（`hold::promotions`）しか通らない。
-// 指された unit を決定を見ずに `ready` と記録しても、dispatch の前の止め直しが起こす前に止めるので、dispatch を見る試験では
-// 検出できない。ここでは dispatcher を回さず、書き込みの直後の行と event を見る。
+// 01M9BPT8T211 の `_dependency_ready`）は決定の無い節点の昇格か、dispatch gate の昇格（`hold::dependency_promotions`）しか通らない。
+// 指された unit が書き込みの commit の直後に `blocked(decision)` で記録されること（dispatch の前に止め直す経路は無いので、
+// `ready` と記録した unit は次の dispatch で起こされる）を、dispatch を見る試験は run が起きたかでしか見ない。ここでは
+// dispatcher を回さず、書き込みの直後の行と event を見る。
 
 /// 決定を出した時点の止めを通さずに、節点 `node_id` に open の決定 `key`（`needed_before`、origin human）を記録する。
 /// 昇格の時点で指された unit がまだ `pending` の形（基準の commit では人・CoS の replan が版の後に止めを積まない。経路 3）を、
@@ -1418,6 +1418,18 @@ pub(super) fn raise_decision_from(
     needed_before: &[&str],
     origin: task_core::DecisionOrigin,
 ) {
+    let requested = decision_requested(store, node_id, key, needed_before, origin);
+    store.append_event(node_id, &requested).unwrap();
+}
+
+/// 節点 `node_id` の open の決定 `key`（`needed_before`、出どころ `origin`）の `DecisionRequested`。
+fn decision_requested(
+    store: &Arc<SqliteStore>,
+    node_id: TaskId,
+    key: &str,
+    needed_before: &[&str],
+    origin: task_core::DecisionOrigin,
+) -> Event {
     let node = store.get(node_id).unwrap().unwrap();
     let spec: task_core::decision::DecisionSpec =
         serde_json::from_value(decision_spec(key, needed_before)).unwrap();
@@ -1430,14 +1442,9 @@ pub(super) fn raise_decision_from(
             origin,
         },
     );
-    store
-        .append_event(
-            node_id,
-            &Event::DecisionRequested {
-                decision: Box::new(request),
-            },
-        )
-        .unwrap();
+    Event::DecisionRequested {
+        decision: Box::new(request),
+    }
 }
 
 /// 案件の root に、kind task の unit p1（`adopt: <target>`）と p1 に依存する leaf y（段 s1）の計画を人が採用する
@@ -1669,13 +1676,13 @@ async fn needed_before_hold_plan_adoption_withdrawn() {
 }
 
 // --- ADR-0079 付記（2026-12-09）9.（unit hold-replan）: replan の止めを版の event と同じ transaction に積む。既存の試験
-// （`_after_human_replan` ほか）は replan の後に dispatcher を回し、dispatch の前の止め直し（`hold::ready_holds`）が `ready` の
-// unit を止めた後の行しか見ないので、replan が待ちのある unit を `ready` と記録したこと（人・CoS・celerisctl の replan）と、
-// planner の replan が止めを採用と別の transaction で積むことを検出できない。ここでは dispatcher を回さず、replan の
-// 書き込みの直後の行と event を見る。
+// （`_after_human_replan` ほか）は replan の後に dispatcher を回し、y が走らないことしか見ないので、replan が待ちのある unit を
+// `ready` と記録して別の書き込みで止めたこと（人・CoS・celerisctl の replan）と、planner の replan が止めを採用と別の
+// transaction で積むことを検出できない。ここでは dispatcher を回さず、replan の書き込みの commit の直後に y が
+// `blocked(decision)` で記録されていることを、行と event で見る。
 
-/// 人の計画 v1（段 s1 の leaf x・y）を採用し、x の worker の決定 w（`needed_before: ["y"]`）を記録して、dispatch の前の
-/// 止め直しで y を `blocked(decision)` にする（x の run が w を出して y を止めた形）。
+/// 人の計画 v1（段 s1 の leaf x・y）を採用し、x の run の worker の決定 w（`needed_before: ["y"]`）と y の止めを、決定を出した
+/// 時点の書き込み（`hold::write_raised`。決定の行と y の `blocked(decision)` を同じ transaction で書く）で記録する。
 fn worker_decision_holds_y(dir: &std::path::Path) -> (Arc<SqliteStore>, TaskId) {
     let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
     let root = root_task(dir);
@@ -1686,14 +1693,20 @@ fn worker_decision_holds_y(dir: &std::path::Path) -> (Arc<SqliteStore>, TaskId) 
         vec![leaf("x", "s1", &[]), leaf("y", "s1", &[])],
     );
     adopt_v1(&store, root_id, v1);
-    raise_decision_from(
-        &store,
+    task_ops::decision::hold::write_raised(
+        store.as_ref(),
         root_id,
-        "w",
-        &["y"],
-        task_core::DecisionOrigin::Worker,
-    );
-    task_ops::decision::hold::rehold_ready(store.as_ref(), root_id).unwrap();
+        vec![decision_requested(
+            &store,
+            root_id,
+            "w",
+            &["y"],
+            task_core::DecisionOrigin::Worker,
+        )],
+        Some("x"),
+        "run-x",
+    )
+    .unwrap();
     let units = store.work_units_for(root_id).unwrap();
     assert!(blocked_by_decision(&units, "y"), "{units:?}");
     (store, root_id)

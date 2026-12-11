@@ -748,7 +748,7 @@ async fn cos_ops_mutations_knowledge_accept() {
 /// ADR-0079 付記（2026-12-09）9.: CoS の `PUT` の replan（`put_plan_audited`）は、待ちのある unit の止めを監査の行・版の
 /// event と同じ transaction で書く。worker の決定 w（`needed_before: ["y"]`）に止められた y を持ち越す replan の直後
 /// （dispatcher は回らない）に y は `blocked(decision)` で、止めの遷移は版の event の後、操作の `applied` の監査 event の前に
-/// ある。以前は replan が y を `ready` と記録し、止めは dispatch の前の止め直しまで遅れた（既存の
+/// ある。以前は replan が y を `ready` と記録し、止めは replan の後の別の書き込みまで遅れた（既存の
 /// `cos_ops_mutations_execution_plan_put_replans_an_active_plan` は決定の無い /1 の計画しか通さない）。
 #[tokio::test]
 async fn needed_before_hold_cos_put() {
@@ -788,45 +788,48 @@ async fn needed_before_hold_cos_put() {
         time::OffsetDateTime::now_utc(),
     )
     .expect("adopt v1");
-    env.store
-        .append_event(
-            task.id,
-            &Event::DecisionRequested {
-                decision: Box::new(DecisionRequest {
-                    id: "dec-w".into(),
-                    key: "w".into(),
-                    kind: DecisionKind::Choice,
-                    question: "which?".into(),
-                    options: ["vault", "manual"]
-                        .map(|k| DecisionOption {
-                            key: k.into(),
-                            label: k.into(),
-                            consequence: None,
-                        })
-                        .to_vec(),
-                    recommended: "vault".into(),
-                    cost_of_reversal: CostOfReversal::Low,
-                    cost_note: None,
-                    needed_before: vec!["y".into()],
-                    path: vec![DecisionPathEntry {
-                        task_id: task.id,
-                        title: "root".into(),
-                        stage: Some("s1".into()),
-                        unit: Some("x".into()),
-                    }],
-                    raised_by: DecisionRaisedBy {
-                        task_id: task.id,
-                        run_id: None,
-                        origin: DecisionOrigin::Worker,
-                    },
-                    status: DecisionStatus::Open,
-                    answer: None,
-                    withdrawn_reason: None,
-                }),
-            },
-        )
-        .expect("raise w");
-    task_ops::decision::hold::rehold_ready(&env.store, task.id).expect("hold y");
+    // x の run の worker の決定 w と、それが指す y の止めを、決定を出した時点の書き込み（`hold::write_raised`）で同じ
+    // transaction に書く。
+    task_ops::decision::hold::write_raised(
+        &env.store,
+        task.id,
+        vec![Event::DecisionRequested {
+            decision: Box::new(DecisionRequest {
+                id: "dec-w".into(),
+                key: "w".into(),
+                kind: DecisionKind::Choice,
+                question: "which?".into(),
+                options: ["vault", "manual"]
+                    .map(|k| DecisionOption {
+                        key: k.into(),
+                        label: k.into(),
+                        consequence: None,
+                    })
+                    .to_vec(),
+                recommended: "vault".into(),
+                cost_of_reversal: CostOfReversal::Low,
+                cost_note: None,
+                needed_before: vec!["y".into()],
+                path: vec![DecisionPathEntry {
+                    task_id: task.id,
+                    title: "root".into(),
+                    stage: Some("s1".into()),
+                    unit: Some("x".into()),
+                }],
+                raised_by: DecisionRaisedBy {
+                    task_id: task.id,
+                    run_id: None,
+                    origin: DecisionOrigin::Worker,
+                },
+                status: DecisionStatus::Open,
+                answer: None,
+                withdrawn_reason: None,
+            }),
+        }],
+        Some("x"),
+        "run-x",
+    )
+    .expect("raise w and hold y");
     let held = |env: &TestEnv| {
         let units = env.store.work_units_for(task.id).expect("units");
         let y = units.iter().find(|u| u.key == "y").expect("y").clone();

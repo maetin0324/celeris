@@ -242,81 +242,18 @@ fn live_node(store: &SqliteStore, row: &DecisionRow, action: &str) -> Result<Tas
     Ok(node)
 }
 
-/// ADR 2026-11-21-cluster-job-wait-worker-decisions D2: 節点 `node` の unit `unit` を止めている決定があるか
-/// （[`release_rows`] と同じ規則）。クラスタ job の終了による再開（`task_dispatch` の `cluster_job_wait`）は、true なら
-/// unit を `needs_continuation` でなく `blocked(decision)` にし、答えの解放（[`release_rows`]）に再開を任せる。
-pub fn holds_unit(store: &SqliteStore, node: &Task, unit: &WorkUnitRow) -> Result<bool, OpsError> {
-    let rows: Vec<DecisionRow> = store
-        .decisions_list(Some(task_core::tree::root_id_of(node)))?
-        .into_iter()
-        .filter(|r| r.task_id == node.id)
-        .collect();
-    if rows.is_empty() && unit.needs_decisions.is_empty() {
-        return Ok(false);
-    }
-    let events = store.events_for(node.id)?;
-    let answered_after = answered_after_last_plan_fn(&events, None);
-    Ok(held_by_decisions(unit, &rows, &answered_after))
-}
-
-/// ADR 2026-11-21-cluster-job-wait-worker-decisions D2: クラスタ job の終了（または上限）で `blocked(cluster_jobs)` から
-/// 出る unit の行き先。unit を止める決定がある（[`holds_unit`]）なら `resume`（`needs_continuation` か v1 の上限の
-/// `blocked(question)`）の代わりに `blocked(decision)`（遷移の理由 `decision`）を返し、再開は答えの解放
-/// （[`release_rows`]）に任せる。無ければ `resume` のまま。
-pub fn job_end_target<'a>(
-    store: &SqliteStore,
-    unit: &WorkUnitRow,
-    resume: (WorkUnitStatus, Option<WorkUnitBlockedReason>, &'a str),
-) -> Result<(WorkUnitStatus, Option<WorkUnitBlockedReason>, &'a str), OpsError> {
-    let Some(node) = unit
-        .task_id
-        .parse::<TaskId>()
-        .ok()
-        .and_then(|id| store.get(id).transpose())
-        .transpose()?
-    else {
-        return Ok(resume);
-    };
-    if holds_unit(store, &node, unit)? {
-        return Ok((
-            WorkUnitStatus::Blocked,
-            Some(WorkUnitBlockedReason::Decision),
-            hold::HOLD_REASON,
-        ));
-    }
-    Ok(resume)
-}
-
-/// ADR 2026-11-21-cluster-job-wait-worker-decisions D3: 最後の run（`runs` 索引）がクラスタ job の wait で終わった unit。
-/// job の終了の後に決定が止めた unit（止めの遷移の `from` が `blocked`）で、答えで解放するときは job の wait の続き
-/// （`needs_continuation`）に戻す。止めの遷移の `from` だけでは job の wait と他の止めを区別できないので残す（ADR-0079
-/// 付記 2026-12-09 5. に畳む条件）。
-fn waited_units(store: &SqliteStore, units: &[WorkUnitRow]) -> Result<BTreeSet<String>, OpsError> {
-    let mut out = BTreeSet::new();
-    for u in units.iter().filter(|u| {
-        u.status == WorkUnitStatus::Blocked
-            && u.blocked_reason == Some(WorkUnitBlockedReason::Decision)
-    }) {
-        let last = store.runs_for_work_unit(&u.id)?.pop();
-        if last.is_some_and(|r| r.status == task_core::RunIndexStatus::Waiting) {
-            out.insert(u.id.clone());
-        }
-    }
-    Ok(out)
-}
-
 /// 回答の後の状態（`after`: 節点の決定の行。今回の回答・取り下げを当てたもの）で、`blocked(decision)` の
 /// unit のうち、止めている決定が無く `needs_decisions` がすべて回答済みのもの（[`held_by_decisions`] が false）を戻す。
 /// 戻り先は、その unit の最後の止めの遷移（`events` の `blocked` への `WorkUnitTransitioned`）の `from` で決める
 /// （ADR-0079 付記 2026-12-09 5.）: `needs_continuation` なら `needs_continuation`（continuation の続き）、kind task の unit で
-/// `running` なら `running`（子の `done` は次の照合が写す）、`blocked`（クラスタ job の終了の止め）か止めの遷移が無く
-/// `waited` の unit（最後の run がクラスタ job の wait で終わった）なら `needs_continuation`、それ以外は依存が満たされて
-/// 段階が今の段階なら `ready`、でなければ `pending`。戻す行と `WorkUnitTransitioned` を返す。
+/// `running` なら `running`（子の `done` は次の照合が写す）、それ以外は依存が満たされて段階が今の段階なら `ready`、
+/// でなければ `pending`。クラスタ job の終了の止めも通常の遷移（`needs_continuation`）の後の止めなので `from` で戻る
+/// （付記 2026-12-10 6. (a)）。戻す行と `WorkUnitTransitioned` を返す。
 fn release_rows(
     units: &[WorkUnitRow],
     after: &[DecisionRow],
     answered_after_last_plan: &dyn Fn(&str) -> bool,
-    (events, waited): (&[(u64, Event)], &BTreeSet<String>),
+    events: &[(u64, Event)],
     now: &str,
 ) -> Vec<(WorkUnitRow, Event)> {
     let held_from = |id: &str| {
@@ -349,9 +286,7 @@ fn release_rows(
     let mut out = Vec::new();
     for u in sim.iter_mut().filter(|u| released.contains(&u.id)) {
         let from = held_from(&u.id);
-        if from == Some(WorkUnitStatus::NeedsContinuation)
-            || (matches!(from, Some(WorkUnitStatus::Blocked) | None) && waited.contains(&u.id))
-        {
+        if from == Some(WorkUnitStatus::NeedsContinuation) {
             u.status = WorkUnitStatus::NeedsContinuation;
         } else if from == Some(WorkUnitStatus::Running) && u.kind == task_core::WorkUnitKind::Task {
             u.status = WorkUnitStatus::Running;
@@ -429,12 +364,8 @@ fn is_node_scoped(d: &DecisionRequest) -> bool {
 /// 書き込みのトランザクションの中で unit に当てる解放（回答・取り下げで共有）。
 #[derive(Debug, Clone)]
 enum Release {
-    /// 回答: 今回の回答を当てた決定の行（`after_row`）で [`release_rows`] を当てる。`waited` は [`waited_units`]
-    /// （クラスタ job の wait の続き。fold が畳むまで計画の時点で読む）。
-    Answer {
-        after_row: DecisionRow,
-        waited: BTreeSet<String>,
-    },
+    /// 回答: 今回の回答を当てた決定の行（`after_row`）で [`release_rows`] を当てる。
+    Answer { after_row: DecisionRow },
     /// 取り下げ: 決定 `row` で [`withdraw_rows`] を当てる。
     Withdraw { row: DecisionRow },
     /// 訂正: unit を書かない。
@@ -466,7 +397,7 @@ impl Plan {
     ) -> (Vec<WorkUnitRow>, Vec<Event>) {
         let now = rfc3339(self.now);
         let (rows, transitions): (Vec<WorkUnitRow>, Vec<Event>) = match &self.release {
-            Release::Answer { after_row, waited } => {
+            Release::Answer { after_row } => {
                 let after: Vec<DecisionRow> = ctx
                     .decisions
                     .iter()
@@ -475,7 +406,7 @@ impl Plan {
                     .collect();
                 let answered_after =
                     answered_after_last_plan_fn(&ctx.events, Some(after_row.id.clone()));
-                release_rows(&units, &after, &answered_after, (&ctx.events, waited), &now)
+                release_rows(&units, &after, &answered_after, &ctx.events, &now)
                     .into_iter()
                     .unzip()
             }
@@ -514,7 +445,6 @@ fn plan_effect(
         | DecisionEffect::Replan
         | DecisionEffect::Atomic => Release::Answer {
             after_row: after_row.clone(),
-            waited: waited_units(store, &store.work_units_for(node.id)?)?,
         },
     };
     let mut plan = Plan {

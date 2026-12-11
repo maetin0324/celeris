@@ -1,5 +1,5 @@
 //! ADR-0079 付記（2026-12-10）1.・3. の表の 13（子の done の写し）・14（run の終わり）: run の終わりと子の done の写しは、止めの
-//! 判定（`task_ops::decision::hold::is_held`・`held_rows`）を書き込みの transaction の中で読み、副作用（WU の commit、統合の repair
+//! 判定（`task_ops::decision::hold::write_run_end`・`write_run_end_dependents`・`write_child_mirror`）を書き込みの transaction の中で読み、副作用（WU の commit、統合の repair
 //! の打ち切りと git の巻き戻し、依存の昇格）をその判定に従わせる。読みと書きの間に別の thread（API）が決定を commit しても、
 //! 書き込みはその決定を見て unit を止め、止めた unit の副作用を起こさない。
 //!
@@ -31,10 +31,10 @@
 //! うち、走っている unit（(1)(3)(5)(6)）には触れず、`pending` の unit（(2)）は決定と同じ書き込みで止める。dispatcher の入口は
 //! hook の中で呼べない（dispatcher を借りている間に呼ばれる）。
 //!
-//! 「直後」を見るため、(1) は x の run を起こした後に新しい run を受け付けない（`set_accepting_new_work(false)`）。dispatch の前の
-//! 止め直し（`hold::rehold_ready`）が `needs_continuation` の x を run の終わりの後に止めると、run の終わりの書き込みの直後の
-//! 状態が見えなくなるため。done で終わる (2)〜(4) は WU の checks を待つので受け付けを止めない（止め直しは `done` の unit と、
-//! 決定の書き込みが既に止めた unit には触れない）。
+//! 「直後」を見るため、(1) は x の run を起こした後に新しい run を受け付けない（`set_accepting_new_work(false)`）。run の終わりが
+//! x を止めずに `needs_continuation` と記録したとき、次の dispatch が x の continuation を起こすと、run の終わりの書き込みの直後の
+//! 状態が見えなくなるため。done で終わる (2)〜(4) は WU の checks を待つので受け付けを止めない（次の dispatch は `done` の unit と、
+//! 決定の書き込みが既に止めた unit を起こさない）。
 //!
 //! 偽のアダプタと一時ディレクトリ・git の repo だけで、実 LLM・外部ネットワークに出ない。
 
@@ -161,7 +161,7 @@ fn answer_w(store: &Arc<SqliteStore>, node_id: TaskId, key: &str) {
 }
 
 /// 段 s1 の木（`units`）を `inner` で走らせ、`gated` の最初の run が `running` になるまで回す。`drain` なら、そこで新しい run の
-/// 受け付けを止める（run の終わりの後に dispatch の止め直しが走らない。done の run は WU の checks を待つので止めない）。
+/// 受け付けを止める（run の終わりの後に次の dispatch が run を起こさない。done の run は WU の checks を待つので止めない）。
 async fn gated_tree(
     units: Vec<serde_json::Value>,
     inner: DecisionAdapter,
@@ -253,7 +253,7 @@ async fn run_end_continuation(race: bool) {
     assert_replay_is_clean(&store);
 }
 
-/// (2) 表の 14（依存の昇格 `held_rows`）× API の決定: unit a の run が done で終わり、a に依存する b を `pending` → `ready` に
+/// (2) 表の 14（依存の昇格 `write_run_end_dependents`）× API の決定: unit a の run が done で終わり、a に依存する b を `pending` → `ready` に
 /// 上げる（run の終わりの `decision.newly_ready`。a の行を読んだ時点の節点の行から組む）。run の終わりが a の止めの判定を読んだ
 /// 後に、b を指す決定 w が commit される（決定の書き込みが `pending` の b を同じ transaction で止める）。run の終わりの書き込みの
 /// 直後に b は `blocked(decision)` で、b の遷移は決定の書き込みの止め 1 つだけ（run の終わりが読んだ時点の古い行 `pending` から

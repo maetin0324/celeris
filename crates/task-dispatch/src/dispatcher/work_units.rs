@@ -6,7 +6,7 @@ use task_core::execution_plan::WU_BASE_ENV;
 #[cfg(test)]
 thread_local! {
     /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 7 の競合の再現）。[`Dispatcher::promote_newly_ready`] が昇格の行
-    /// （`hold::promotions`）を書き込みの transaction の外で読んだ後・書く前に、書く行があれば 1 回だけ呼ぶ。別の thread（API）が
+    /// （`hold::dependency_promotions`）を書き込みの transaction の外で読んだ後・書く前に、書く行があれば 1 回だけ呼ぶ。別の thread（API）が
     /// その間に決定を commit する形を、sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
     pub(crate) static BEFORE_PROMOTE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
@@ -616,7 +616,7 @@ impl Dispatcher {
     }
 
     /// ADR-0079 付記「R6-1」D2: 依存と工程の障壁が満たされた `pending` の unit を `ready` に上げる（行と event は
-    /// `task_ops::decision::hold::promotions`、`ready` も止め直す。待ちは付記 2026-12-10 3. の表の 7 のとおり `hold::write_transitions` の
+    /// `task_ops::decision::hold::dependency_promotions`。待ちは付記 2026-12-10 3. の表の 7 のとおり `hold::write_transitions` の
     /// transaction の中で判定し `blocked(decision)`。`finish_phase_integration`・子 task の状態を写した後の `reconcile_tree_units` と同じ）。
     /// 人の gate の間は上げずにおき、gate が解けた後の最初の dispatch で上げる。
     /// dispatch gate は計画の版によらず呼ぶ（ADR 2026-11-14-dependency-promotion-every-plan-version D1）。上げたら `true`。
@@ -626,7 +626,7 @@ impl Dispatcher {
         units: &[task_core::WorkUnitRow],
     ) -> Result<bool, DispatchError> {
         let now = rfc3339(OffsetDateTime::now_utc());
-        let promotions = task_ops::decision::hold::promotions(&self.store, task_id, units, &now)?;
+        let promotions = task_ops::decision::hold::dependency_promotions(units, &now);
         let promoted = !promotions.is_empty();
         #[cfg(test)]
         if promoted {
@@ -1866,7 +1866,7 @@ impl Dispatcher {
                 if self.workers_in_flight() >= self.coord.max_concurrency() {
                     return Ok((dispatched, true));
                 }
-                let units = task_ops::decision::hold::rehold_ready(&self.store, task.id)?;
+                let units = self.store.work_units_for(task.id)?;
                 let running = |u: &&task_core::WorkUnitRow| {
                     u.status == task_core::WorkUnitStatus::Running
                         && u.kind != task_core::WorkUnitKind::Integrate

@@ -2,7 +2,7 @@
 //! 判定に使う決定の行・節点の events・unit の行を自分の書き込みの transaction の中で読む。読みと書きの間に別の thread（API）が
 //! 決定を commit しても、書き込みはその決定を見て unit を止める。
 //!
-//! 守る不変条件: 3. の表の 7（`Dispatcher::promote_newly_ready`）と 9（`resume_after_answer` → `hold::after_answer`）で、writer が
+//! 守る不変条件: 3. の表の 7（`Dispatcher::promote_newly_ready`）と 9（`resume_after_answer` → `hold::write_transitions`）で、writer が
 //! 判定を読んだ後・書く前に、その unit を `needed_before` で指す open の決定が commit されても、writer の commit の直後に unit は
 //! `blocked(decision)` で、writer の遷移（昇格 `pending` → `ready`、理由 `dependency_ready`。回答の再開 `blocked` → `ready`、
 //! 理由 `answer`）の後に止めの遷移（`from` は `ready`、理由 `decision`）が積まれている。決定に答えると unit はその `from`
@@ -132,7 +132,7 @@ fn answer_w_releases_y(store: &Arc<SqliteStore>, root_id: TaskId) {
 
 /// 付記（2026-12-10）3. の表の 7（dispatch gate の `promote_newly_ready`）の競合: 段 s1（人の途中確認）の leaf x が done に
 /// なり、段 s2 の leaf y は `pending` のまま人の continue を待つ。人が continue した後の最初の dispatch gate が y を上げる。
-/// `promote_newly_ready` が昇格の行と判定（`hold::promotions`）を読んだ後・`pending` → `ready` を書く前（hook の中）に、
+/// `promote_newly_ready` が昇格の行（`hold::dependency_promotions`）を読んだ後・`pending` → `ready` を書く前（hook の中）に、
 /// y を指す決定 w が commit される。昇格の直後に y は `blocked(decision)` で、昇格の遷移の後に止めの遷移（`from` は `ready`）が
 /// 積まれている。w に答えると y は `ready` に戻る。
 #[tokio::test]
@@ -194,9 +194,9 @@ async fn needed_before_hold_race_promote() {
     answer_w_releases_y(&store, root_id);
 }
 
-/// 付記（2026-12-10）3. の表の 9（回答の再開 `resume_after_answer` → `hold::after_answer`）の競合: 段 s1 の leaf y（x の後）の
+/// 付記（2026-12-10）3. の表の 9（回答の再開 `resume_after_answer` → `hold::write_transitions`）の競合: 段 s1 の leaf y（x の後）の
 /// run が質問で終わり、y は `blocked(question)`、root は `blocked`。人が質問に答えた（`task_ops::gate::answer`。root は
-/// `ready`、直前の遷移の理由 `answer`）後の dispatch gate が y を再開する。`hold::after_answer` が判定を読んだ後・回答の遷移を
+/// `ready`、直前の遷移の理由 `answer`）後の dispatch gate が y を再開する。回答の再開が戻す行を読んだ後・回答の遷移を
 /// 書く前（hook の中）に、y を指す決定 w が commit される。再開の直後に y は `blocked(decision)` で、回答の遷移（`blocked` →
 /// `ready`）の後に止めの遷移（`from` は `ready`）が積まれている。w に答えると y は `ready` に戻る。
 #[tokio::test]
@@ -234,7 +234,7 @@ async fn needed_before_hold_race_after_answer() {
     assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Ready);
     assert!(!has_decision(&store, root_id, "w"), "w is not raised yet");
 
-    // 回答の再開の読み（hold::after_answer）の後・書く前に、別の thread（API）が w を commit した形を作る。
+    // 回答の再開の読みの後・書く前（hold::write_transitions の前）に、別の thread（API）が w を commit した形を作る。
     let raised = raise_w_in(&BEFORE_ANSWER_RESUME_WRITE, &store, root_id, Blocked);
     let before = last_seq(&store, root_id);
     let gate = d.wu_dispatch_gate(root_id).unwrap();

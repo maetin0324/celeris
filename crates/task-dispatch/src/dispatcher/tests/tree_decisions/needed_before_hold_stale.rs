@@ -202,7 +202,7 @@ async fn needed_before_hold_race_credential_resume_stale() {
 
 /// (b) 3. の表の 7（dispatch gate の `promote_newly_ready`）: 段 s1（人の途中確認）の leaf x が done で、段 s2 の leaf y は
 /// `pending` のまま人の continue を待つ。人が continue した後の最初の dispatch gate（`Dispatcher::wu_dispatch_gate`）が y を
-/// 上げる。`promote_newly_ready` が昇格の行（`hold::promotions`）を transaction の外で読んで組んだ後・書く前（hook の中）に、
+/// 上げる。`promote_newly_ready` が昇格の行（`hold::dependency_promotions`）を transaction の外で読んで組んだ後・書く前（hook の中）に、
 /// 人の replan が y を計画から外して `superseded` にする。昇格の書き込みの後も y は `superseded` のままで、昇格の遷移
 /// （`pending` → `ready`、理由 `dependency_ready`）は書かれない。
 #[tokio::test]
@@ -405,7 +405,7 @@ fn integrating_s1(
 
 /// (d) 3. の表の 8（`finish_phase_integration` の昇格）: 段 s1 の leaf x が done で、s1 の統合 WU が走っている。統合が衝突なし・
 /// 検査の合格で終わり、`Dispatcher::on_integration_finished`（統合の結果の取り込みの入口）→ `finish_phase_integration` が統合 WU の
-/// done と、段の障壁が外れた s2 の leaf y の昇格（`hold::promotions`）を transaction の外で読んだ行から組む。その後・書き込みの
+/// done と、段の障壁が外れた s2 の leaf y の昇格（`hold::transitions_build`）を組む。その後・書き込みの
 /// transaction の前（hook の中）に、人の replan が y を計画から外して `superseded` にする。統合の書き込みの後も y は
 /// `superseded` のままで、昇格の遷移（`pending` → `ready`、理由 `dependency_ready`）は書かれない。
 #[tokio::test]

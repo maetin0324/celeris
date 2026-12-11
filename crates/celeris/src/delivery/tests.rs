@@ -2072,9 +2072,9 @@ fn last_event_seq(store: &task_core::SqliteStore, task_id: TaskId) -> u64 {
 /// 既存の試験で検出できない理由: 配送の局所修復の試験（`technical_failure_is_repaired_once_with_no_cos_review_or_message`・
 /// `merge_base_repair_revalidates_and_delivers_only_the_repaired_branch`）は決定の無い task で走り、repair-1 が `ready` に
 /// なることを確かめる。task-dispatch の `needed_before_hold_*` は dispatcher の入口だけを通り、`delivery::tick`（`Dispatcher::tick` の
-/// 外）の writer を通らない。dispatch の前の止め直し（`hold::ready_holds`）は次の dispatch の前に止めるので、commit の直後に
-/// `ready` が見えることは tick を回す試験では検出できない。ここは `advance`（`make_repair` の呼び出し元。`delivery_repair_apply` を
-/// 直接呼ばない）の直後に store を読む。
+/// 外）の writer を通らない。commit の後に repair-1 を止める経路は無く、`ready` と記録した repair-1 は次の dispatch で起こされる
+/// ので、止めが書き込みの commit に含まれることは commit の直後に `blocked(decision)` と止めの遷移が記録されていることで確かめる。
+/// ここは `advance`（`make_repair` の呼び出し元。`delivery_repair_apply` を直接呼ばない）の直後に store を読む。
 ///
 /// 決定 w は task（計画を持たない atomic の節点。局所修復が暗黙の unit main と repair-1 を実体化する）の worker が出した形
 /// （origin worker、`needed_before: ["repair-1"]`）を event で記録する。待ちの規則は決定を出した unit を問わず

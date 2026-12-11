@@ -69,10 +69,12 @@ exit 1 で知る」と書き、返った要求は決定にならず、書き手�
   Summary [   0.011s] 5 tests run: 5 passed, 7 skipped
   ```
 
-- `bash scripts/dev/test-affected.sh` → exit 0。対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker と web。
-  nextest 6532 tests run: 6532 passed、33 skipped。web の tsc -b は通り、vitest 777 passed、node --test pass 110・fail 0。
-- `cargo clippy --workspace -- -D warnings` → exit 0。
-- `cargo fmt --all -- --check` → exit 0。
+- 提出時の HEAD（計画 v4 の retry、記録だけを変えた commit の上）で実行:
+  - `bash scripts/dev/test-affected.sh` → exit 0（壁時計 17 分 5 秒）。対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker と web。
+    `repo_health_gate: all checks passed`。nextest `Summary [ 660.512s] 6532 tests run: 6532 passed (14 slow), 33 skipped`。web の tsc -b は通り、
+    vitest 108 files・777 tests passed、node --test pass 110・fail 0。script bundle SKIP 0 件。
+  - `cargo clippy --workspace -- -D warnings` → exit 0。
+  - `cargo fmt --all -- --check` → exit 0。
 
 ## 提出前の検査
 

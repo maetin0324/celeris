@@ -923,6 +923,30 @@ class StrategyRewriteEnd(unittest.TestCase):
         self.assertEqual(problems, [], "a task run still running at the shared deadline must be listed as timed_out "
                                        "(pivot-fix4 D5)")
 
+    def test_strategy_rewrite_end_a_run_finished_without_usage_before_the_drain_is_not_waited(self):
+        # fix-end の守り: daemon は finished_at と usage を同じ更新で書くので、drain の前に usage 無しで終わった run
+        # （起動前に終わった run など）に後から usage は来ない。drain はその行で共有の期限まで空回りせず、欠測は collect_usage が
+        # 今どおり run_usage_null に数える。上の 3 件は usage のある行か end の後に終わる行しか置かないので、この空回りを検出しない。
+        self.trial()
+        self.write("INSERT INTO tasks VALUES ('R1', ?, 'failed', '{}')", PID)
+        self.write("INSERT INTO runs (run_id, task_id, role, status, started_at, finished_at) "
+                   "VALUES ('p1','R1','worker','harness_error','s','f')")
+        self.run_end()
+        problems = []
+        if self.stopped_at is None or self.stopped_at > 20:
+            problems.append(f"stopped at end+{self.stopped_at}s (the drain waited on a run finished before it)")
+        if self.t.drain_result["timed_out"]:
+            problems.append(f"drain timed out on {self.t.drain_result['timed_out']}")
+        c = sqlite3.connect(self.t.db)
+        c.row_factory = sqlite3.Row
+        try:
+            missing = driver.collect_usage(c, PID, "config", lambda iso: 0, (), self.t.setup_tasks)[4]
+        finally:
+            c.close()
+        if missing != "run_usage_null:1":
+            problems.append(f"collect_usage missing {missing!r} (want run_usage_null:1)")
+        self.assertEqual(problems, [], "a run finished without usage before the drain is not waited (pivot-fix4 D5, fix-end)")
+
     def test_strategy_rewrite_end_collect_usage_still_counts_a_cut_run_as_usd_missing(self):
         # (3) の守り（今の code でも通る）: 直しは数え方を変えない。cost_usd の無い usage は 0 として足さず usd_missing。
         c = db()

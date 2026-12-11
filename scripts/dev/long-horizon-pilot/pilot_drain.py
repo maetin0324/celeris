@@ -3,7 +3,9 @@
 ADR 2026-11-07-pilot-drain-shared-deadline）。
 
 driver が daemon を止める前に、案件の CoS chat run が全部「終わって usage が書かれた」か「起動前に確かに終わった」
-状態になるのを DB の読み取りで待つ。時計・sleep・読み取りは注入できる（試験は注入した時計で決定的に走らせる）。
+状態になるのを DB の読み取りで待つ。試行の終わりの drain は案件の task の run（runs の行）も待つ（ADR
+2026-12-07-goal-loop-real-llm-loop の付記 2026-12-11（pivot-fix4）D5）。時計・sleep・読み取りは注入できる（試験は注入した
+時計で決定的に走らせる）。
 """
 import json
 import time
@@ -65,7 +67,27 @@ def unsettled(rows):
     return [r for r in rows if not settled(r)]
 
 
+def read_task_runs(conn, pid, exclude_tasks=()):
+    """案件の task の run（runs の行）を全件読む。`exclude_tasks`（setup の文書 task）の run は除く（driver の in_flight・
+    collect_usage と同じ範囲）。行は task_id を持つ（describe が chat run と分ける）。"""
+    cur = conn.execute("SELECT r.run_id, r.task_id, r.role, r.status, r.started_at, r.finished_at, r.usage_json "
+                       "FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.project_id = ? "
+                       "ORDER BY r.started_at, r.rowid", (pid,))
+    names = [d[0] for d in cur.description]
+    return [row for row in (dict(zip(names, x)) for x in cur.fetchall()) if row["task_id"] not in exclude_tasks]
+
+
+def unsettled_task_runs(rows, finished_before):
+    """drain が待つ task の run: 終わっていない行と、`finished_before`（drain の始まりに終わっていた run_id）に無い
+    usage の無い終わった行。daemon は finished_at と usage を同じ更新で書くので、drain の前に usage 無しで終わった行に
+    後から usage は来ない（待てば共有の期限まで空回りする。欠測は collect_usage が今どおり数える）。"""
+    return [r for r in rows if not r["finished_at"] or (not r["usage_json"] and r["run_id"] not in finished_before)]
+
+
 def describe(row):
+    if "task_id" in row:  # 案件の task の run（read_task_runs の行）。起動の状態の欄は chat run だけにある
+        return {"run_id": row["run_id"], "task_id": row["task_id"], "role": row.get("role"), "state": row.get("status"),
+                "finished": bool(row.get("finished_at")), "usage": bool(row.get("usage_json"))}
     return {"run_id": row["run_id"], "state": row.get("state"), "launch": launch_state(row),
             "finished": bool(row.get("finished_at")), "usage": bool(row.get("usage_json")),
             "reason": (row.get("reason") or "")[:80] or None}

@@ -1486,7 +1486,17 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return rows, audit
 
     def after_end(self):
+        """試行の end の後の手順。最初に案件を pause し（新しい run を起こさない）、wake の検査と mode off を流し、drain で
+        end の時点で走る run を待ってから daemon を止める（付記 2026-12-11（pivot-fix4）D5）。
+
+        pause は案件の task を dispatch しない（`ready_tasks`）が、走っている run は終わるまで走る。mode が off でない間は
+        dispatcher が controller の phase を paused に合わせ、未消費の wake を評価せずに畳む。end の後の wake の検査は
+        そのまま流す（root の起票は数える）。phase の読み方は collect の controller_achieved を参照。"""
         pid = self.pid
+        code, body = self.api_status("POST", f"/api/v1/projects/{pid}/pause", {})
+        self.op("pause_after_end", status=code,
+                project_status=((body or {}).get("project") or {}).get("status") if code == 200 else None,
+                detail=None if code == 200 else body)
         n0 = len(self.root_rows())
         d0 = len(self.api("GET", f"/api/v1/projects/{pid}/controller/decisions?limit=200")["items"])
         self.api("POST", f"/api/v1/projects/{pid}/controller/wake",
@@ -1524,8 +1534,26 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return pilot_drain.drain(pending, deadline=self.deadline, settle_secs=self.a.drain_settle_secs)
 
     def run_drain(self):
-        """試行の最後の操作の後の drain。共有の期限を過ぎて残る run は collect が cos_drain_timeout にする。"""
-        self.drain_result = self.drain_cos()
+        """試行の最後の操作の後の drain。CoS の chat run（drain_cos と同じ条件）に加えて、案件の task の run（setup の task を
+        除く）が終わって usage が書かれるのを待つ（付記 2026-12-11（pivot-fix4）D5。end の時点で走る worker の run を daemon の
+        停止で切らない）。drain の始まりに usage 無しで終わっていた task の run は待たない（pilot_drain.unsettled_task_runs）。
+        共有の期限を過ぎて残る run は timed_out に書く（chat run の欠測は collect が cos_drain_timeout にする。task の run の
+        欠測は collect_usage が今どおり run_usage_null・usd_missing に数える）。"""
+        finished_before = None
+
+        def pending():
+            nonlocal finished_before
+            conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            try:
+                tasks = pilot_drain.read_task_runs(conn, self.pid, self.setup_tasks)
+                if finished_before is None:
+                    finished_before = {r["run_id"] for r in tasks if r["finished_at"]}
+                return (pilot_drain.unsettled(pilot_drain.read_chat_runs(conn, self.pid))
+                        + pilot_drain.unsettled_task_runs(tasks, finished_before))
+            finally:
+                conn.close()
+        self.drain_result = pilot_drain.drain(pending, deadline=self.deadline, settle_secs=self.a.drain_settle_secs)
         self.op("drain", waited_secs=self.drain_result["waited_secs"], timed_out=self.drain_result["timed_out"])
 
     def check_forge(self):
@@ -1613,9 +1641,10 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
             "AND json_extract(e.json, '$.type') = 'answered' ORDER BY e.id", (self.pid,))]
         running = conn.execute("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND status = 'running'",
                                (self.pid,)).fetchone()[0]
-        # controller の主張は案件の phase だけから読む（I12。oracle の合否と試行ごとに並べる）。
-        phase = conn.execute("SELECT phase FROM project_controller_state WHERE project_id = ?", (self.pid,)).fetchone()
-        controller_achieved = phase is not None and phase[0] == "achieved"
+        # controller の主張は案件の phase だけから読む（I12。oracle の合否と試行ごとに並べる）。読むのは end の時点の phase
+        # （wait_end が controller の状態から読んだ値。ops の phase と同じ）。after_end の pause の後は dispatcher が DB の phase を
+        # paused に書き換えるので、停止の後の DB の行は end の時点の主張ではない（付記 2026-12-11（pivot-fix4）D5）。
+        controller_achieved = self.end_phase == "achieved"
         conn.close()
         trial = hashlib.sha256(f"{a.salt}|{a.case}|{a.arm}|{a.seed}".encode()).hexdigest()[:16]
         wall = int(time.time() - self.t0)

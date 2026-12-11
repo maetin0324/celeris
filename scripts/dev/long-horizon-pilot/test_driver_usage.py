@@ -697,6 +697,264 @@ class SetupCosDrain(unittest.TestCase):
             t.settle_setup_cos()
 
 
+
+# 実 LLM の C11 new の再試行（2026-12-11 05:37Z、試行 eb0e3c7b6e54e246）で end の 15 秒後（864 秒）に起きた worker の run の usage。
+# result の行の前に daemon の停止で切られ、cost_usd が無い（記録 pivot-fix4/adr.md の 7）。
+CUT_RUN_USAGE = ('{"input_tokens":2,"output_tokens":5,"cache_read_tokens":10179,"cache_creation_tokens":24754,'
+                 '"duplicate_reads":0,"session_resumed":false,"context_tokens":34935}')
+DONE_USAGE = u(10, 2)
+
+
+class StrategyRewriteEnd(unittest.TestCase):
+    """試行の end の後の run と drain（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-11（pivot-fix4）D5）。
+
+    守る不変条件: (1) driver は end を記録した後、after_end の最初の操作（end の後の wake・mode off・drain より前）で
+    案件の pause（`POST /api/v1/projects/{id}/pause`、人の token）を呼び、op pause_after_end（status）を書く。pause の後は
+    dispatcher が案件の ready の task に新しい run を起こさない。wake の検査（wake_after_end・set_mode off・wake_after_off・
+    after_off）は pause の後もそのまま流す。(2) drain は end の時点で走っている案件の task の run（CoS の chat run だけでなく。
+    setup の task と他の案件の run は除く）が終わって usage が書かれるまで待ってから daemon を止める。共有の期限を過ぎて残る run は
+    drain の timed_out に書く。(3) collect_usage の数え方は変えない（切られた run の cost_usd の無い usage は usd_missing のまま）。
+
+    既存の試験で検出できない理由: test_pilot_drain.py は drain の関数に chat run の行だけを入れ、SetupCosDrain は setup の chat run
+    だけを見る。after_end の手順（wake・mode off・drain・停止の順）を流し、end の後に dispatcher が起こす run と end の時点で走る
+    task の run を入れた試験が無かった。実 LLM の再試行では、end（848.7 秒）の後の 864 秒に dispatcher が worker の run を起こし、
+    drain（854.8〜881.9 秒）は CoS の chat run だけを待って終わり、daemon の停止で run が切られて usage に cost_usd が無く、
+    usd_missing:1 で試行 2 が流れなかった。下の試験はこの順を注入した時計・偽の API・偽の dispatcher・一時の SQLite で再現する。"""
+
+    maxDiff = None
+    END = 5000.0  # end を記録する時刻（仮想）。timeline の秒は end からの秒。
+
+    def setUp(self):
+        self.now = self.END
+        self.timeline = []  # (end からの秒, sql, args)。時計が進むと順に当てる。
+        self.ready = {}  # 偽の dispatcher が拾う ready の task: task id → end からの秒
+        self.calls = []  # 偽の API の呼び出し: (end からの秒, method, path, token)
+        self.mode = "enabled"
+        self.paused = False
+        self.started_after_end = []
+        self.stopped_at = None
+        self.cut = None
+
+    def rel(self):
+        return round(self.now - self.END, 1)
+
+    def make_db(self):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="driver-end-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        c = sqlite3.connect(tmp / "celeris.sqlite3")
+        c.execute("PRAGMA synchronous=OFF")  # 試験の fixture。fsync を待たない（host の負荷で commit が 0.4 秒かかる）
+        # runs は本物の列（migrations/0026_execution.sql）から試行が読む列を写す。
+        c.executescript(
+            "CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT, status TEXT, json TEXT);"
+            "CREATE TABLE runs (run_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, work_unit_id TEXT, role TEXT NOT NULL, "
+            "seq INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, usage_json TEXT, started_at TEXT NOT NULL, finished_at TEXT);"
+            "CREATE TABLE chat_threads (id TEXT, project_id TEXT);"
+            "CREATE TABLE chat_runs (run_id TEXT, thread_id TEXT, state TEXT, reason TEXT, started_at TEXT, finished_at TEXT, "
+            "usage_json TEXT, launched_at TEXT, prelaunch_reason TEXT, launch_tracked INTEGER);"
+            f"INSERT INTO chat_threads VALUES ('H1', '{PID}'), ('H2', 'OTHER');"
+            f"INSERT INTO tasks VALUES ('ROOT', '{PID}', 'failed', '{{}}'), ('SETUP', '{PID}', 'done', '{{}}'), "
+            "('X', 'OTHER', 'running', '{}');")
+        # end の前に終わった run（usage あり）。drain を止めない。
+        c.execute("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                  "VALUES ('r0', 'ROOT', 'worker', 'done', ?, 's', 'f')", (DONE_USAGE,))
+        c.commit()
+        c.close()
+        return tmp / "celeris.sqlite3"
+
+    def write(self, sql, *args):
+        c = sqlite3.connect(self.t.db)
+        c.execute("PRAGMA synchronous=OFF")
+        c.execute(sql, args)
+        c.commit()
+        c.close()
+
+    def at(self, secs, sql, *args):
+        self.timeline.append((secs, sql, args))
+        self.timeline.sort(key=lambda x: x[0])
+
+    def trial(self, deadline_in=600.0):
+        t = driver.Trial.__new__(driver.Trial)
+        t.a = types.SimpleNamespace(arm="new", coalesce_secs=1, drain_settle_secs=2.0, stub_pivot=False,
+                                    max_wall_secs=deadline_in, old_quiet_secs=0)
+        t.ops, t.t0, t.end, t.end_phase = [], self.END - 848.7, None, None
+        t.db, t.pid, t.setup_tasks = self.make_db(), PID, {"SETUP"}
+        t.deadline = self.END + deadline_in
+        t.human_token, t.operator_token = "human-token", "operator-token"
+        t.drain_result = {"waited_secs": 0.0, "timed_out": [], "rounds": 0}
+        t.proc = types.SimpleNamespace(poll=lambda: None)
+        t.api = self.fake_api
+        t.stop = self.fake_stop
+        t.stop_broker = lambda: None
+        self.t = t
+        return t
+
+    def fake_api(self, method, path, body=None, token=None):
+        """一時 daemon の API の代わり。案件の pause だけが偽の dispatcher を止める（crates/task-ops/src/lifecycle.rs の pause）。"""
+        self.calls.append((self.rel(), method, path, token))
+        base = f"/api/v1/projects/{PID}"
+        if method == "POST" and path == f"{base}/pause":
+            self.paused = True
+            return {"id": PID, "status": "paused"}
+        if path.startswith(f"{base}/controller/decisions"):
+            return {"items": []}
+        if method == "POST" and path == f"{base}/controller/wake":
+            return {"added": 1}
+        if method == "GET" and path == f"{base}/controller":
+            return {"state": {"revision": 7, "mode": self.mode, "phase": "blocked"}, "pending_wakes": []}
+        if method == "PUT" and path == f"{base}/controller":
+            self.mode = body["mode"]
+            return {"revision": 8}
+        return {}
+
+    def sleep(self, secs):
+        self.now += secs
+        rel = self.now - self.END
+        while self.timeline and self.timeline[0][0] <= rel:
+            _, sql, args = self.timeline.pop(0)
+            self.write(sql, *args)
+        # 偽の dispatcher: 案件が pause されていなければ ready の task に worker の run を起こす（mode off は止めない）。
+        # 起こした run は 40 秒走って usage（cost_usd つき）を書いて終わる。切られれば usage は CUT_RUN_USAGE のまま。
+        for task, ready_at in sorted(self.ready.items()):
+            if rel >= ready_at and not self.paused:
+                run = f"w-{task}"
+                self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at) "
+                           "VALUES (?, ?, 'worker', 'running', ?, ?)", run, task, CUT_RUN_USAGE, f"end+{rel:.0f}")
+                self.write("UPDATE tasks SET status='running' WHERE id=?", task)
+                self.started_after_end.append((round(rel, 1), task))
+                del self.ready[task]
+                self.at(rel + 40, "UPDATE runs SET status='done', finished_at='f', usage_json=? WHERE run_id=?", DONE_USAGE, run)
+
+    def fake_stop(self):
+        """daemon の停止。止めた時刻と、その時に終わっていない・usage の無い案件の run（setup を除く）を覚える。"""
+        self.stopped_at = self.rel()
+        c = sqlite3.connect(self.t.db)
+        self.cut = [r[0] for r in c.execute(
+            "SELECT r.run_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.project_id = ? AND t.id != 'SETUP' "
+            "AND (r.finished_at IS NULL OR r.usage_json IS NULL) ORDER BY r.run_id", (PID,))]
+        c.close()
+
+    def run_end(self):
+        """wait_end が end を記録した後の driver の手順（finish → after_end）を注入した時計で流す。"""
+        clock = types.SimpleNamespace(time=lambda: self.now, sleep=self.sleep)
+        real_drain = driver.pilot_drain.drain
+
+        def drain(read_pending, *args, **kw):
+            if not args:
+                kw.setdefault("now", clock.time)
+                kw.setdefault("sleep", clock.sleep)
+            return real_drain(read_pending, *args, **kw)
+
+        with mock.patch.object(driver, "time", clock), mock.patch.object(driver.pilot_drain, "drain", drain), \
+                mock.patch("builtins.print"):
+            self.t.finish("blocked", "blocked")
+            self.t.after_end()
+
+    def test_strategy_rewrite_end_pause_comes_first_and_no_run_starts_after_end(self):
+        # raw の順: end の時点で CoS の chat run（rejected-5 を閉じた run）が走り、31 秒で終わる。文書 task は ready に戻っていて、
+        # pause が無ければ dispatcher が end の 15 秒後に worker の run を起こす。
+        self.trial()
+        self.write("INSERT INTO tasks VALUES ('DOC', ?, 'ready', '{\"parent_id\": \"ROOT\"}')", PID)
+        self.write("INSERT INTO chat_runs VALUES ('c1','H1','running',NULL,'s',NULL,NULL,'l',NULL,1)")
+        self.at(31, "UPDATE chat_runs SET state='completed', finished_at='f', usage_json=? WHERE run_id='c1'", DONE_USAGE)
+        self.ready["DOC"] = 15
+        self.run_end()
+        problems = []
+        pause_path = f"/api/v1/projects/{PID}/pause"
+        pauses = [i for i, c in enumerate(self.calls) if c[1:3] == ("POST", pause_path)]
+        if len(pauses) != 1:
+            problems.append(f"POST {pause_path} was called {len(pauses)} times (want 1); calls={self.calls}")
+        elif self.calls[pauses[0]][3] not in (None, self.t.human_token):
+            problems.append(f"the pause did not use the human token: {self.calls[pauses[0]]}")
+        else:
+            later = [c for c in self.calls[:pauses[0]] if c[1] in ("POST", "PUT") and c[2] != pause_path]
+            if later:
+                problems.append(f"the pause came after {later} (want before the wake after end and mode off)")
+        steps = [o["step"] for o in self.t.ops]
+        want = ["end", "pause_after_end", "wake_after_end", "set_mode", "wake_after_off", "after_off", "drain"]
+        got = [s for s in steps if s in want]
+        if got != want:
+            problems.append(f"op order {got} != {want}")
+        if not any(o["step"] == "pause_after_end" and "status" in o for o in self.t.ops):
+            problems.append("no op pause_after_end with a status")
+        if self.started_after_end:
+            problems.append(f"runs started after end (end + secs, task): {self.started_after_end}")
+        if self.cut:
+            problems.append(f"the daemon stopped at end+{self.stopped_at}s with unsettled runs {self.cut}")
+        self.assertEqual(problems, [], "after end the driver must pause the project before wake/mode off/drain and no new "
+                                       "run may start (pivot-fix4 D5)")
+
+    def test_strategy_rewrite_end_drain_waits_for_a_worker_run_running_at_end(self):
+        # end の時点で案件の task の worker の run が走り、40 秒で終わって 45 秒に usage が書かれる。CoS の chat run は終わっている。
+        # setup の task と他の案件の run は終わっていないが、drain は待たない（期限まで待てば timed_out に出る）。
+        self.trial()
+        self.write("INSERT INTO tasks VALUES ('R1', ?, 'running', '{}')", PID)
+        self.write("INSERT INTO runs (run_id, task_id, role, status, started_at) VALUES ('w1','R1','worker','running','s')")
+        self.write("INSERT INTO runs (run_id, task_id, role, status, started_at) VALUES ('s1','SETUP','worker','running','s')")
+        self.write("INSERT INTO runs (run_id, task_id, role, status, started_at) VALUES ('x1','X','worker','running','s')")
+        self.write("INSERT INTO chat_runs VALUES ('c1','H1','completed',NULL,'s','f',?,'l',NULL,1)", DONE_USAGE)
+        self.at(40, "UPDATE runs SET status='done', finished_at='f' WHERE run_id='w1'")
+        self.at(45, "UPDATE runs SET usage_json=? WHERE run_id='w1'", DONE_USAGE)
+        self.run_end()
+        problems = []
+        if self.cut:
+            problems.append(f"the daemon stopped at end+{self.stopped_at}s with unsettled runs {self.cut}")
+        if self.stopped_at is None or self.stopped_at < 45:
+            problems.append(f"stopped at end+{self.stopped_at}s, before w1's usage was written (end+45s)")
+        if self.t.drain_result["timed_out"]:
+            problems.append(f"drain timed out on {self.t.drain_result['timed_out']} (setup/other project runs are not waited)")
+        self.assertEqual(problems, [], "drain must wait for the project's task runs running at end, not only CoS chat runs "
+                                       "(pivot-fix4 D5)")
+
+    def test_strategy_rewrite_end_a_run_left_at_the_deadline_is_listed_as_timed_out(self):
+        # 共有の期限（end の 20 秒後）を過ぎても終わらない worker の run は drain の timed_out に出る。期限を超えて待たない。
+        self.trial(deadline_in=20.0)
+        self.write("INSERT INTO tasks VALUES ('R1', ?, 'running', '{}')", PID)
+        self.write("INSERT INTO runs (run_id, task_id, role, status, started_at) VALUES ('w1','R1','worker','running','s')")
+        self.run_end()
+        drain_op = [o for o in self.t.ops if o["step"] == "drain"]
+        timed_out = [d.get("run_id") for d in self.t.drain_result["timed_out"]]
+        problems = []
+        if "w1" not in timed_out:
+            problems.append(f"drain timed_out {timed_out} lacks the unfinished worker run w1")
+        if len(drain_op) != 1 or [d.get("run_id") for d in drain_op[0]["timed_out"]] != timed_out:
+            problems.append(f"op drain does not carry the timed_out runs: {drain_op}")
+        if self.stopped_at is None or self.stopped_at > 20:
+            problems.append(f"stopped at end+{self.stopped_at}s, after the shared deadline (end+20s)")
+        self.assertEqual(problems, [], "a task run still running at the shared deadline must be listed as timed_out "
+                                       "(pivot-fix4 D5)")
+
+    def test_strategy_rewrite_end_a_run_finished_without_usage_before_the_drain_is_not_waited(self):
+        # fix-end の守り: daemon は finished_at と usage を同じ更新で書くので、drain の前に usage 無しで終わった run
+        # （起動前に終わった run など）に後から usage は来ない。drain はその行で共有の期限まで空回りせず、欠測は collect_usage が
+        # 今どおり run_usage_null に数える。上の 3 件は usage のある行か end の後に終わる行しか置かないので、この空回りを検出しない。
+        self.trial()
+        self.write("INSERT INTO tasks VALUES ('R1', ?, 'failed', '{}')", PID)
+        self.write("INSERT INTO runs (run_id, task_id, role, status, started_at, finished_at) "
+                   "VALUES ('p1','R1','worker','harness_error','s','f')")
+        self.run_end()
+        problems = []
+        if self.stopped_at is None or self.stopped_at > 20:
+            problems.append(f"stopped at end+{self.stopped_at}s (the drain waited on a run finished before it)")
+        if self.t.drain_result["timed_out"]:
+            problems.append(f"drain timed out on {self.t.drain_result['timed_out']}")
+        c = sqlite3.connect(self.t.db)
+        c.row_factory = sqlite3.Row
+        try:
+            missing = driver.collect_usage(c, PID, "config", lambda iso: 0, (), self.t.setup_tasks)[4]
+        finally:
+            c.close()
+        if missing != "run_usage_null:1":
+            problems.append(f"collect_usage missing {missing!r} (want run_usage_null:1)")
+        self.assertEqual(problems, [], "a run finished without usage before the drain is not waited (pivot-fix4 D5, fix-end)")
+
+    def test_strategy_rewrite_end_collect_usage_still_counts_a_cut_run_as_usd_missing(self):
+        # (3) の守り（今の code でも通る）: 直しは数え方を変えない。cost_usd の無い usage は 0 として足さず usd_missing。
+        c = db()
+        c.execute("INSERT INTO runs VALUES ('T1','worker','2026-01-01T00:00:10Z',?)", (CUT_RUN_USAGE,))
+        _, tokens, cache, usd, missing = driver.collect_usage(c, PID, "config", secs)
+        self.assertEqual((tokens, cache, usd, missing), (None, None, None, "usd_missing:1"))
+
+
 def time_now():
     return driver.time.time()
 

@@ -196,3 +196,18 @@ unit settle-atomic が上の「atomic の規則」を入れた。owner は `run_
   v1/v2 の計画の WU の run・木が無効な run（`[execution.tree] enabled = false`）・planner の run だけに当たる。理由は ADR-0079 の付記の 2.・4.。
 - 契機: 2026-12-05 の goal-loop 子 1（task 01M9297Q66MS329DFNS1R0QBN4）の決定 `strategy-approve-v1` が、木の節点でない task の run だったため
   記録されなかった。
+
+## 付記 2026-12-11（pivot-fix4）: 文書の検査で返す戦略の承認の要求
+
+- 例外の範囲: key が `strategy-approve-v<n>` の承認の要求のうち、形・指す先（`needed_before`）・key の検査を通った後に、戦略の文書の検査
+  （task-ops `project_snapshot::strategy_approval::strategy_approval_check`。`celeris.strategy/1` の `validate_document` と、問いが指す成果物と
+  file の照合）だけで落ちたもの。`task_core::decision::prepare_worker_decisions_verified` はこの要求を D1 (b) の `rejected` のまとめに入れず、
+  batch の `returned` に入れて書き手の次の run に返す。
+- 返し方: atomic の run は task を ready に戻す（`task_core::decision::return_to_writer`）。leaf（WU）の run は WU の check の後の決着で、WU を done に
+  する決着を WU の retry に置き換える（task-dispatch `run_settlement::return_to_writer`。`retries` +1、使い切れば既存の WU の失敗の扱い）。
+  どちらも決定の行と `blocked(decision)` を作らない。
+- 形の誤り（key・`needed_before`・配列でない欄）・計画に無い unit・他の key の要求の拒否は、今どおり D1 (b) の `rejected` の決定にする。
+- D1 の「進行の 1 行だけ・何も残さない、のどちらにもしない」は次で守る: 返した run の task（leaf なら WU）は done にならず、書き手は
+  `celerisctl strategy check <file>` の exit 1 で同じ違反を知る（dispatcher と同じ関数 `strategy_document_violations`）。理由は進行の 1 行と
+  run の outcome の文（`task_core::decision::returned_outcome`）にも残る。
+- 詳細と理由: [ADR 2026-12-07-goal-loop-real-llm-loop の付記 pivot-fix4 D4・D7](2026-12-07-goal-loop-real-llm-loop.md)。

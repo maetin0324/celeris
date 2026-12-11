@@ -1152,6 +1152,18 @@ worker の run を起こした（mode off は controller だけを止める）�
   両方に使うか、manifest は別の型の判定を渡すかを決め、記録に書く（意味の違うものを 1 つにまとめない: 汎用規約 8）。
 - 型に合う文書どうしで sha256 が違えば今までどおり `strategy_idempotency_conflict`。型に合わないが意味の検査（actor・idempotency_key の形など）に落ちた文書は
   型に合うので key を占める。書き手は D1 で意味の検査まで通してから出す。
+- key を占める記録（fix-key で変えた）: pivot-fix4 の前（pivot-fix3 の直しの後）の task-ops `project_snapshot/strategy_approval.rs` は、同じ task の
+  同じ name の `ArtifactProduced` の sha256 を全て key に入れ、決定からは人が承認した承認の要求（`strategy::human_approval` が `Ok`。answered で
+  最後の回答が人の承認）の sha256 だけを足していた。今の `document_violations`（`strategy_document_violations` が呼ぶ）は、記録を
+  `strategy::record_sha256s` で絞り、同じ案件・同じ `strategy_id`・同じ版の承認の要求の決定（`strategy::approval_request`。key が
+  `strategy-approve-v<n>` で、問いが文書の name と sha256 を 1 回ずつ書く決定）の sha256 を、開いた・答えたを問わず足す。`human_approval` は
+  `latest_approved`（人が承認した最大の版）にだけ使う。key の違うまとめの決定（`rejected`〜）は足さない。理由: 同じ path の書き直しで
+  人に出した版の記録は数えなくなる（次の点）ので、人に出した版は承認の要求の決定が key を占め続ける。task-api `cos/strategy_gate.rs` は
+  記録を同じ `record_sha256s` で絞るが、決定からは今も人が承認した版（`human_approvals`）の sha256 だけを足す。
+- 同じ path の書き直し: `strategy::counts_record` は、記録の file の今の byte 列の sha256 がその記録の sha256 と違う記録（同じ path を別の内容に
+  書き直したため書き換わった記録）を数えない。byte 列の sha256 が記録と同じで `parse_document` が文書を返す記録は数え、型に合わない記録は
+  数えず、file が読めない記録は数える（fail closed）。`record_sha256s` は `counts_record` が数える記録の sha256 だけを返す。このため型に合わない
+  v2 を同じ path の正しい v2 に書き直すと、先の記録は型の判定の前に書き換わった記録として数えられず、key を占めない。
 - 同じ版の記録を数える 5 つ目の読み手 `task_core::strategy_critic::critic_subjects`（Critic の対象と衝突の印。task-dispatch `review/critic.rs` の暗黙の条件
   `strategy_critic` と、task-api `cos/strategy_gate.rs` の「Critic の対象の版か」の判定が使う）も同じ判定で記録を数える（leaf fix-critic で追加）。判定は
   1 件ずつの `task_core::strategy::counts_record(record, bytes)` に置き、`record_sha256s` と `critic_subjects` の両方がそれを呼ぶ。byte 列の読み手は呼び出し側が

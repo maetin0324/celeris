@@ -11,7 +11,7 @@ thread_local! {
     pub(crate) static BEFORE_PROMOTE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
     /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 9 の競合の再現）。dispatch gate の回答の再開
-    /// （`resume_after_answer`）が戻す行を外で読んで組んだ後・書き込みの transaction（`hold::write_judged`）の前に 1 回だけ呼ぶ。
+    /// （`resume_after_answer`）が戻す行を外で読んで組んだ後・書き込みの transaction（`hold::write_transitions`）の前に 1 回だけ呼ぶ。
     /// 使い方と制約は [`BEFORE_PROMOTE_WRITE`] と同じ。
     pub(crate) static BEFORE_ANSWER_RESUME_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
@@ -559,8 +559,11 @@ impl Dispatcher {
                     let answer = task_ops::decision::hold::answer_transition(&resumed);
                     #[cfg(test)]
                     run_write_hook(&BEFORE_ANSWER_RESUME_WRITE);
-                    let (rows, events) = (vec![resumed], vec![answer]);
-                    task_ops::decision::hold::write_judged(&self.store, task_id, rows, events)?;
+                    task_ops::decision::hold::write_transitions(
+                        &self.store,
+                        task_id,
+                        vec![(resumed, answer)],
+                    )?;
                 }
                 units = self.store.work_units_for(task_id)?;
             }
@@ -616,7 +619,7 @@ impl Dispatcher {
     }
 
     /// ADR-0079 付記「R6-1」D2: 依存と工程の障壁が満たされた `pending` の unit を `ready` に上げる（行と event は
-    /// `task_ops::decision::hold::promotions`、`ready` も止め直す。待ちは付記 2026-12-10 3. の表の 7 のとおり `hold::write_judged` の
+    /// `task_ops::decision::hold::promotions`、`ready` も止め直す。待ちは付記 2026-12-10 3. の表の 7 のとおり `hold::write_transitions` の
     /// transaction の中で判定し `blocked(decision)`。`finish_phase_integration`・子 task の状態を写した後の `reconcile_tree_units` と同じ）。
     /// 人の gate の間は上げずにおき、gate が解けた後の最初の dispatch で上げる。
     /// dispatch gate は計画の版によらず呼ぶ（ADR 2026-11-14-dependency-promotion-every-plan-version D1）。上げたら `true`。
@@ -632,8 +635,7 @@ impl Dispatcher {
         if promoted {
             run_write_hook(&BEFORE_PROMOTE_WRITE);
         }
-        let (rows, events) = promotions.into_iter().unzip();
-        task_ops::decision::hold::write_judged(&self.store, task_id, rows, events)?;
+        task_ops::decision::hold::write_transitions(&self.store, task_id, promotions)?;
         Ok(promoted)
     }
 

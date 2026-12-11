@@ -266,7 +266,7 @@ async fn needed_before_hold_race_promote_stale() {
     );
 }
 
-/// (c) 3. の表の 9（質問への回答の再開。dispatch gate の `resume_after_answer` → `hold::write_judged`）: 段 s1 の leaf y（x の
+/// (c) 3. の表の 9（質問への回答の再開。dispatch gate の `resume_after_answer` → `hold::write_transitions`）: 段 s1 の leaf y（x の
 /// 後）の run が質問で終わり、y は `blocked(question)`、root は `blocked`。人が質問に答えた（`task_ops::gate::answer`）後の
 /// dispatch gate が y を再開する。再開の行を transaction の外で読んだ y から組んだ後・書き込みの transaction の前（hook の中）に、
 /// 人の replan が y を計画から外して `superseded` にする。再開の書き込みの後も y は `superseded` のままで、回答の遷移

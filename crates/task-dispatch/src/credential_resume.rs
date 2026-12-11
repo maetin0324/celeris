@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use task_core::store::work_units_apply_judged_tx;
+use task_core::store::work_units_judge_node_tx;
 use task_core::{
     CredentialVerifyKind, CredentialWait, CredentialWaitState, Event, SqliteStore, StoreError,
     WorkUnitStatus,
@@ -316,55 +316,58 @@ impl CredentialResumer {
 /// 待っていた work unit を `blocked` から戻す（checkpoint があれば `needs_continuation`、無ければ `ready`）。
 /// unit が既に `blocked` でなければ何もしない（二重に戻さない）。
 ///
-/// ADR-0079 付記（2026-12-10）3. の表の 2: 戻す行と遷移（理由 `credential_resumed`）は、書き込みの IMMEDIATE transaction
-/// （[`SqliteStore::write_tx`]）の中で [`work_units_apply_judged_tx`] に通す。store が同じ transaction で読んだ節点の決定・events を
-/// 待ちの規則（[`judge_hold`]）が見て、他の unit の open の決定に指された unit には止めの遷移（`from` は戻した状態、理由 `decision`）を
-/// 積み、`blocked(decision)` で commit する。transaction の外で読んだ決定では判定しない（外では決定を読まない）。
+/// ADR-0079 付記（2026-12-10）1.・3. の表の 2: 戻す行と遷移（理由 `credential_resumed`）は、書き込みの IMMEDIATE transaction
+/// （[`SqliteStore::write_tx`]）の中で [`work_units_judge_node_tx`] が読んだ節点の unit から組む（行き先は読んだ行の
+/// `last_checkpoint_run_id` で決める）。読みの後に他の writer（replan・解放）が unit を書き換えていて `blocked` でなければ何も書かない。
+/// store が同じ transaction で読んだ節点の決定・events を待ちの規則（[`judge_hold`]）が見て、他の unit の open の決定に指された
+/// unit には止めの遷移（`from` は戻した状態、理由 `decision`）を積み、`blocked(decision)` で commit する。外で読んだ行は、戻す
+/// 必要があるかの先読みにだけ使う。
 fn requeue_work_unit(
     store: &SqliteStore,
     w: &CredentialWait,
     now: OffsetDateTime,
 ) -> Result<(), StoreError> {
     let units = store.work_units_for(w.task_id)?;
-    let Some(unit) = units
-        .into_iter()
-        .find(|u| u.id == w.work_unit_id && u.status == WorkUnitStatus::Blocked)
-    else {
+    if !units
+        .iter()
+        .any(|u| u.id == w.work_unit_id && u.status == WorkUnitStatus::Blocked)
+    {
         return Ok(());
-    };
-    let to = if unit.last_checkpoint_run_id.is_some() {
-        WorkUnitStatus::NeedsContinuation
-    } else {
-        WorkUnitStatus::Ready
-    };
-    let mut row = unit.clone();
-    row.status = to;
-    row.blocked_reason = None;
-    row.updated_at = now
+    }
+    let stamp = now
         .format(&time::format_description::well_known::Rfc3339)
         .map_err(|e| StoreError::Invalid(e.to_string()))?;
-    let event = Event::WorkUnitTransitioned {
-        work_unit_id: unit.id.clone(),
-        key: unit.key.clone(),
-        from: unit.status,
-        to,
-        reason: "credential_resumed".to_string(),
-        run_id: None,
-    };
     #[cfg(test)]
     if let Some(hook) = BEFORE_REQUEUE_WRITE.with(|h| h.borrow_mut().take()) {
         hook();
     }
-    store.write_tx(|tx| {
-        work_units_apply_judged_tx(
-            tx,
-            w.task_id,
-            Vec::new(),
-            vec![row],
-            vec![event],
-            &judge_hold,
-        )
-    })
+    let build = |units: &[task_core::WorkUnitRow]| {
+        let Some(unit) = units
+            .iter()
+            .find(|u| u.id == w.work_unit_id && u.status == WorkUnitStatus::Blocked)
+        else {
+            return (Vec::new(), Vec::new(), Vec::new());
+        };
+        let to = if unit.last_checkpoint_run_id.is_some() {
+            WorkUnitStatus::NeedsContinuation
+        } else {
+            WorkUnitStatus::Ready
+        };
+        let mut row = unit.clone();
+        row.status = to;
+        row.blocked_reason = None;
+        row.updated_at = stamp.clone();
+        let event = Event::WorkUnitTransitioned {
+            work_unit_id: unit.id.clone(),
+            key: unit.key.clone(),
+            from: unit.status,
+            to,
+            reason: "credential_resumed".to_string(),
+            run_id: None,
+        };
+        (Vec::new(), vec![row], vec![event])
+    };
+    store.write_tx(|tx| work_units_judge_node_tx(tx, w.task_id, &build, &judge_hold))
 }
 
 #[cfg(test)]

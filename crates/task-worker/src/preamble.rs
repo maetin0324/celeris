@@ -40,7 +40,8 @@ pub const HUMAN_DECISIONS_HEADING: &str = task_core::decision::DECISIONS_HEADING
 
 /// ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける worker の run（`context.decision_requests`。木の
 /// 節点と、計画の無い Execute の非対話の task の run。dispatcher の `accepts_worker_decisions` が決める）にだけ出す、
-/// `result.json` の `decisions` で人への決定の要求を出す方法。
+/// `result.json` の `decisions` で人への決定の要求を出す方法。付記 2026-12-11（pivot-fix4）D4・D7: 文書の検査だけに落ちた
+/// `strategy-approve-v<n>` は決定にならず書き手の次の run に戻ること（理由は前置きに写さない）と、出す前の `celerisctl strategy check`。
 pub fn decision_requests_section(artifacts: &str) -> String {
     format!(
         "## 人への決定の要求（ADR-0079 D7）\n\
@@ -50,7 +51,12 @@ pub fn decision_requests_section(artifacts: &str) -> String {
          \"recommended\": \"<option key>\", \"cost_of_reversal\": \"low|medium|high\", \"needed_before\": [\"self\" | \"<unit key>\" | \"stage:<key>\"]}}`、\
          選択肢は 2〜5 件）。`needed_before: [\"self\"]` はこの仕事を人の答えが出るまで止めます（答えは次の run の前置きに入ります）。\
          他の unit を指せばその unit だけが待ち、この run の完了は妨げません（integrate の unit は指せません）。数が多すぎると 1 件に束ねられます。\
-         受け付けられない要求（形の誤り・計画に無い unit など）は理由を添えた 1 件の決定にまとめて人に出され、この仕事は答えが出るまで止まります。\n\
+         受け付けられない要求（形の誤り・計画に無い unit など）は理由を添えた 1 件の決定にまとめて人に出され、この仕事は答えが出るまで止まります。\
+         ただし、戦略の文書の承認の要求（key `strategy-approve-v<n>`）が文書の検査（`celerisctl strategy check` と同じ検査）だけに落ちたときは、\
+         決定にならず、この仕事は done にならずに次の run に戻ります。次の run の前置きに理由は載りません。\
+         返されたかは `celerisctl strategy check` の exit 1 で知ることができ、違反は 1 行ずつ `<code> <path>: <detail>` の形で出ます。\
+         承認の要求を書く前に `celerisctl strategy check <file>`（`<file>` は文書の path。末尾が `strategy/<id>/v<n>.json`）を流し、exit 0 になるまで文書を直してください。\
+         型に合わない文書は記録されないので同じ版で書き直せますが、型に合い他の検査に落ちた文書は記録されて同じ版の key を占めます。\n\
          {rules}",
         rules = crate::human_text::DECISION_TEXT_RULES
     )

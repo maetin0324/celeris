@@ -413,7 +413,11 @@ impl Shadow {
         let pointer = json!({"task_id": source.id.to_string(), "name": name, "sha256": sha256});
         approve(&self.env, &source, version, &sha256);
         set_status(&self.env, &source, "done");
-        let subjects = critic_subjects(&self.env.store.events_for(source.id).expect("events"));
+        let dir = workspace(&self.env, &source);
+        let subjects = critic_subjects(
+            &self.env.store.events_for(source.id).expect("events"),
+            |a| std::fs::read(dir.join(&a.path)).ok(),
+        );
         assert_eq!(subjects.len(), 1, "{subjects:?}");
         assert!(subjects[0].name == name && !subjects[0].conflict);
         (doc, pointer)

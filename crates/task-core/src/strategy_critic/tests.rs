@@ -6,6 +6,11 @@ use crate::{ArtifactRef, Event};
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+/// file の無い workspace の読み手（読めない記録は数える。fail closed）。
+fn no_files(_: &ArtifactRef) -> Option<Vec<u8>> {
+    None
+}
+
 fn produced(seq: u64, run_id: &str, name: &str, sha256: &str) -> (u64, Event) {
     (
         seq,
@@ -47,7 +52,7 @@ fn strategy_critic_subjects_latest_version_over_all_runs() {
             SHA_A,
         ),
     ];
-    let subjects = critic_subjects(&events);
+    let subjects = critic_subjects(&events, no_files);
     let got: Vec<(&str, u32, &str, bool)> = subjects
         .iter()
         .map(|s| {
@@ -80,8 +85,8 @@ fn strategy_critic_subjects_empty_without_strategy_artifact() {
         produced(6, "r", "strategy//v1.json", SHA_A),
         produced(7, "r", "strategy/a/b/v1.json", SHA_A),
     ];
-    assert!(critic_subjects(&events).is_empty());
-    assert!(critic_subjects(&[]).is_empty());
+    assert!(critic_subjects(&events, no_files).is_empty());
+    assert!(critic_subjects(&[], no_files).is_empty());
 }
 
 /// 不変条件: 同じ name に 2 つの sha256 があれば、その対象は衝突として印が付く（子 2 D1.4 と同じ規則）。`sha256:` の
@@ -93,12 +98,12 @@ fn strategy_critic_same_name_two_sha_is_conflict() {
         produced(1, "r1", &name, SHA_A),
         produced(2, "r2", &name, &format!("sha256:{SHA_A}")),
     ];
-    assert!(!critic_subjects(&events)[0].conflict);
+    assert!(!critic_subjects(&events, no_files)[0].conflict);
     let events = vec![
         produced(1, "r1", &name, SHA_A),
         produced(2, "r2", &name, SHA_B),
     ];
-    let subjects = critic_subjects(&events);
+    let subjects = critic_subjects(&events, no_files);
     assert_eq!(subjects.len(), 1);
     assert!(subjects[0].conflict);
 }
@@ -162,8 +167,7 @@ fn strategy_rewrite_key_critic_rewritten_v2_is_one_subject_without_conflict() {
     ];
     // 同じ path の書き直しなので、file は今は正しい v2 の byte 列だけ。
     let read = |_: &ArtifactRef| Some(valid.clone());
-    let subjects = critic_subjects(&events);
-    let _ = read;
+    let subjects = critic_subjects(&events, read);
     assert_eq!(subjects.len(), 1, "{subjects:?}");
     assert!(!subjects[0].conflict, "{subjects:?}");
     assert_eq!(subjects[0].sha256, valid_sha);
@@ -193,9 +197,46 @@ fn strategy_rewrite_key_critic_two_valid_v2_still_conflict() {
             second.clone()
         })
     };
-    let _ = read;
-    let subjects = critic_subjects(&events);
+    let subjects = critic_subjects(&events, read);
     assert_eq!(subjects.len(), 1, "{subjects:?}");
     assert!(subjects[0].conflict, "two valid v2 still conflict");
     assert_eq!(subjects[0].sha256, second_sha);
+}
+
+/// 付記 pivot-fix4 D3: Critic の対象と idempotency の key は同じ記録を数える。記録 1 件の 4 つの場合（型に合う・型に
+/// 合わない・書き換わった・読めない）で、`critic_subjects` に対象が出るのは `record_sha256s` がその sha256 を返すときだけ。
+///
+/// 守る不変条件: 数えるかの判定は `strategy::counts_record` の 1 か所で、読み手ごとに filter が無い。
+/// 既存の試験で検出できない理由: 2 つの読み手を同じ入力で比べる試験が無い（直す前の Critic の対象は型と書き換えを見ない）。
+#[test]
+fn strategy_rewrite_key_critic_counts_the_same_records_as_record_sha256s() {
+    let valid = v2_doc(false, "");
+    let invalid = v2_doc(true, "");
+    let other = v2_doc(false, "書き直した別の案");
+    let cases: [(&str, &str, Option<Vec<u8>>, bool); 4] = [
+        ("valid", &sha_hex(&valid), Some(valid.clone()), true),
+        (
+            "type-invalid",
+            &sha_hex(&invalid),
+            Some(invalid.clone()),
+            false,
+        ),
+        ("overwritten", &sha_hex(&valid), Some(other.clone()), false),
+        ("unreadable", &sha_hex(&valid), None, true),
+    ];
+    for (label, sha, bytes, counted) in cases {
+        let events = vec![produced_at(1, "run-1", "artifacts/v2.json", sha)];
+        let Event::ArtifactProduced { artifact, .. } = &events[0].1 else {
+            unreachable!("produced_at makes an ArtifactProduced");
+        };
+        let keys = crate::strategy::record_sha256s([artifact], |_| bytes.clone());
+        let subjects = critic_subjects(&events, |_| bytes.clone());
+        assert_eq!(!keys.is_empty(), counted, "{label}: record_sha256s");
+        assert_eq!(!subjects.is_empty(), counted, "{label}: critic_subjects");
+        assert_eq!(
+            crate::strategy::counts_record(artifact, bytes.as_deref()),
+            counted,
+            "{label}: counts_record"
+        );
+    }
 }

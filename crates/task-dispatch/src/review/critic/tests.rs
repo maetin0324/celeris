@@ -17,8 +17,8 @@ use crate::review::{
     reviewer_hint, reviewer_run_required,
 };
 
-const DOC: &str =
-    r#"{"schema":"celeris.strategy/1","candidates":[{"id":"fixed-plan"},{"id":"probe-first"}]}"#;
+/// 型に合う戦略の文書（Critic の対象は付記 pivot-fix4 D3 で数える記録だけなので、型に合う文書を使う）。
+const DOC: &str = include_str!("../../../../task-core/src/strategy/fixtures/baseline-v1.json");
 
 struct Stub {
     review_json: String,
@@ -91,7 +91,7 @@ fn run_with(adapter: Arc<Stub>) -> ReviewerRun {
 
 /// workspace に文書を置き、その `ArtifactProduced` から対象を導く（dispatcher と同じ導き方）。
 fn subjects_in(dir: &std::path::Path) -> (Vec<CriticSubject>, String) {
-    let name = task_core::strategy::artifact_name("arch", 1);
+    let name = task_core::strategy::artifact_name("arch-v4-cycle", 1);
     let path = format!("artifacts/{name}");
     let full = dir.join(&path);
     std::fs::create_dir_all(full.parent().expect("parent")).expect("mkdir");
@@ -110,7 +110,12 @@ fn subjects_in(dir: &std::path::Path) -> (Vec<CriticSubject>, String) {
             },
         },
     )];
-    (critic_subjects(&events), sha)
+    (critic_subjects(&events, read_in(dir)), sha)
+}
+
+/// dispatcher（`review_spawn`）と同じ記録の file の読み手（task の workspace からの相対 path）。
+fn read_in(dir: &std::path::Path) -> impl FnMut(&ArtifactRef) -> Option<Vec<u8>> + '_ {
+    move |a| std::fs::read(task_worker::artifact::absolute_path(dir, a)).ok()
 }
 
 fn ok(reason: &str) -> serde_json::Value {
@@ -125,7 +130,7 @@ fn critic_json(sha: &str, ids: &[&str], revisit_ok: bool) -> serde_json::Value {
                 "falsification": ok("観測で確かめられる"), "experiment": ok("仮説を区別できる")})
         })
         .collect();
-    serde_json::json!({"subjects": [{"name": "strategy/arch/v1.json", "sha256": sha,
+    serde_json::json!({"subjects": [{"name": "strategy/arch-v4-cycle/v1.json", "sha256": sha,
         "candidates": candidates, "comparison": ok("費用と情報価値で比べた"),
         "revisit": {"ok": revisit_ok, "reason": "却下した候補の出し直しは無い"}}]})
 }
@@ -194,7 +199,7 @@ async fn strategy_critic_all_ok_passes() {
     let sha = sha_of_doc();
     let json = serde_json::json!({
         "verdicts": [{"criterion": 0, "pass": true, "reason": "ok"}],
-        "critic": critic_json(&sha, &["fixed-plan", "probe-first"], true),
+        "critic": critic_json(&sha, &["cut-min-edges", "continue-pilots"], true),
     });
     let (out, runs, _) = review(vec![Check::Reviewer], json, true).await;
     assert_eq!(runs, 1);
@@ -214,10 +219,14 @@ async fn strategy_critic_all_ok_passes() {
 async fn strategy_critic_subject_sha_mismatch_or_candidate_missing_fails() {
     let sha = sha_of_doc();
     let cases = [
-        critic_json(&"0".repeat(64), &["fixed-plan", "probe-first"], true),
-        critic_json(&sha, &["fixed-plan"], true),
-        critic_json(&sha, &["fixed-plan", "probe-first", "probe-first"], true),
-        critic_json(&sha, &["fixed-plan", "probe-first"], false),
+        critic_json(&"0".repeat(64), &["cut-min-edges", "continue-pilots"], true),
+        critic_json(&sha, &["cut-min-edges"], true),
+        critic_json(
+            &sha,
+            &["cut-min-edges", "continue-pilots", "continue-pilots"],
+            true,
+        ),
+        critic_json(&sha, &["cut-min-edges", "continue-pilots"], false),
     ];
     for critic in cases {
         let json = serde_json::json!({"verdicts": [], "critic": critic});
@@ -225,7 +234,7 @@ async fn strategy_critic_subject_sha_mismatch_or_candidate_missing_fails() {
         assert_eq!(runs, 1);
         assert!(!out.all_pass(), "{json}: {:?}", out.verdicts);
     }
-    let mut empty_reason = critic_json(&sha, &["fixed-plan", "probe-first"], true);
+    let mut empty_reason = critic_json(&sha, &["cut-min-edges", "continue-pilots"], true);
     empty_reason["subjects"][0]["comparison"]["reason"] = serde_json::json!("");
     let (out, _, _) = review(
         vec![],
@@ -351,7 +360,7 @@ fn rewritten_v2_subjects(dir: &std::path::Path) -> (Vec<CriticSubject>, String) 
         ));
     }
     let sha = task_worker::artifact::sha256_file(&full).expect("sha");
-    (critic_subjects(&events), sha)
+    (critic_subjects(&events, read_in(dir)), sha)
 }
 
 /// 付記 pivot-fix4 D3: 型に合わない v2 の後に同じ path を正しい v2 に書き直した文書 task の final review は、暗黙の条件

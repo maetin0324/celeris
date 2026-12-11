@@ -419,7 +419,10 @@ impl Dispatcher {
             }
         };
 
-        let critic_subjects = critic_subjects(&self.store.events_for(task_id)?);
+        // 付記 2026-12-11（pivot-fix4）D3: 記録を数えるかは記録の file の今の byte 列で決める（Critic が読む `dir` と同じ足回り）。
+        let critic_subjects = critic_subjects(&self.store.events_for(task_id)?, |a| {
+            std::fs::read(task_worker::artifact::absolute_path(&dir, a)).ok()
+        });
         // ADR-0019 D1 6. / ADR-0041 D1: 判定コマンドは worktree の中で実行する（元のリポジトリでは実行しない）。
         let review_work_dir = self.work_dir_for(&task).filter(|w| w.is_dir());
         let goal_grader = goal_grader_for(self, &task, review_work_dir.as_deref())?;

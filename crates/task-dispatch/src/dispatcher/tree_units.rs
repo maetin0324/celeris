@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
-use task_ops::decision::hold::is_held;
+// 本番の build の `is_held` はこの glob の `task_ops::decision::hold::is_held`。試験の build だけ、下の同じ名前の関数（hook つき）が
+// glob を隠す（`reconcile_tree_units` の行を増やさない。repo health の `size.responsibility-growth` の関数の行）。
+use task_ops::decision::hold::*;
 
 impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用する /3 の計画に unit の gate をかけ（上げる・下げるを spec に
@@ -1313,4 +1315,29 @@ fn run_after_worker_decisions_read() {
     if let Some(hook) = AFTER_WORKER_DECISIONS_READ.with(|h| h.borrow_mut().take()) {
         hook();
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 13〈子の done の写し〉の競合の再現。
+    /// `tests/tree_decisions/needed_before_hold_settle_race.rs`）。[`Dispatcher::reconcile_tree_units`] が子の done の時点の止めの
+    /// 判定（`is_held`）を読んだ直後、写し（`hold_row`・`mirror_row`）と `commit_child_branch`・書き込みの前に、読んだ unit の key が
+    /// 置いた key と同じなら 1 回だけ呼ぶ（子の作成の候補選びの `is_held` でも呼ばれるので、key の unit の子が走ってから置く）。
+    /// 使い方と制約は `worker_finish.rs` の `AFTER_RUN_END_HOLD_READ` と同じ。
+    pub(super) static AFTER_CHILD_DONE_HOLD_READ: super::worker_finish::KeyedHook =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 試験の build だけの `is_held`: `task_ops::decision::hold::is_held` と同じ判定（その本体の `held_unit_ids`。glob の名前を
+/// 使うので、試験の build でも glob の import が使われる）で読んだ後に [`AFTER_CHILD_DONE_HOLD_READ`] を呼ぶ。読んだ結果は
+/// 変えない（本番の build は glob の `task_ops::decision::hold::is_held` を直接呼ぶ）。
+#[cfg(test)]
+fn is_held(
+    store: &SqliteStore,
+    node_id: TaskId,
+    u: &task_core::WorkUnitRow,
+) -> Result<bool, StoreError> {
+    let held = !held_unit_ids(store, node_id, std::slice::from_ref(u))?.is_empty();
+    super::worker_finish::run_keyed_hook(&AFTER_CHILD_DONE_HOLD_READ, &u.key);
+    Ok(held)
 }

@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::{run_settlement, sessions};
-use task_ops::decision::hold::{HOLD_REASON, held_rows, is_held, write_raised};
+// 本番の build の `is_held` はこの glob の `task_ops::decision::hold::is_held`。試験の build だけ、下の同じ名前の関数（hook つき）が
+// glob を隠す（`finish_worker_result_with` の行を増やさない。repo health の `size.responsibility-growth` の関数の行）。
+use task_ops::decision::hold::*;
 
 fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
@@ -45,6 +47,49 @@ fn rollback_integration_repair(dir: &Path, branch: &str, before: &str) -> bool {
     repair_git(dir, &["reset", "--hard", before]).is_some()
         && repair_git(dir, &["rev-parse", "HEAD"]).as_deref() == Some(before)
         && repair_git(dir, &["status", "--porcelain"]).as_deref() == Some("")
+}
+
+/// 試験専用の hook の置き場（key の unit を読んだ直後に 1 回だけ呼ぶ処理）。[`run_keyed_hook`] が取り出す。
+#[cfg(test)]
+pub(super) type KeyedHook = std::cell::RefCell<Option<(String, Box<dyn FnOnce()>)>>;
+
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 14〈run の終わり〉の競合の再現。
+    /// `tests/tree_decisions/needed_before_hold_settle_race.rs`）。`finish_worker_result_with` が run の終わりの止めの判定
+    /// （`is_held`）を読んだ直後、`integration_repair_exhaustion`・`replan_exhausted_ask`・`commit_work_unit`・run の終わりの
+    /// 書き込みのどれよりも前に、読んだ unit の key が置いた key と同じなら 1 回だけ呼ぶ。別の thread（API）が読みと書きの間に
+    /// 決定を commit する形を、sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
+    pub(super) static AFTER_RUN_END_HOLD_READ: KeyedHook = const { std::cell::RefCell::new(None) };
+}
+
+/// `hook` に置いた処理の key が `key` なら、取り出して 1 回だけ呼ぶ（違えば残す）。
+#[cfg(test)]
+pub(super) fn run_keyed_hook(hook: &'static std::thread::LocalKey<KeyedHook>, key: &str) {
+    let taken = hook.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.as_ref().is_some_and(|(k, _)| k == key) {
+            h.take()
+        } else {
+            None
+        }
+    });
+    if let Some((_, f)) = taken {
+        f();
+    }
+}
+
+/// 試験の build だけの `is_held`: `task_ops::decision::hold::is_held` で読んだ後に [`AFTER_RUN_END_HOLD_READ`] を呼ぶ。読んだ
+/// 結果は変えない（本番の build は glob の `task_ops::decision::hold::is_held` を直接呼ぶ）。
+#[cfg(test)]
+fn is_held(
+    store: &SqliteStore,
+    node_id: TaskId,
+    u: &task_core::WorkUnitRow,
+) -> Result<bool, StoreError> {
+    let held = task_ops::decision::hold::is_held(store, node_id, u)?;
+    run_keyed_hook(&AFTER_RUN_END_HOLD_READ, &u.key);
+    Ok(held)
 }
 
 impl Dispatcher {

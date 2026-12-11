@@ -1106,7 +1106,7 @@ fn child_plan(decisions: Vec<serde_json::Value>, extra: Vec<serde_json::Value>) 
 /// [`child_plan`] の木を `x_declares`（x の worker の `decisions`）付きで走らせ、t の子が `running` になるまで回す。t の子の
 /// 最初の run は試験が `open("t", 1)` で開くまで始まらない。`x_declares` があれば x の最初の run も `open("x", 1)` まで
 /// 始まらない（子ができる前に x の決定が t を止めないようにする）。
-async fn child_running(
+pub(super) async fn child_running(
     x_declares: Option<serde_json::Value>,
 ) -> (
     [tempfile::TempDir; 2],

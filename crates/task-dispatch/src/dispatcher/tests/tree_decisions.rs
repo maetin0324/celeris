@@ -1929,5 +1929,9 @@ mod needed_before_hold_race;
 /// 別の thread が決定を commit する競合。
 mod needed_before_hold_tick_race;
 
+/// ADR-0079 付記（2026-12-10）1.・3. の表の 13・14: run の終わりと子の done の写しの止めの判定の読みと書き込みの間に別の thread
+/// が決定を commit する競合。
+mod needed_before_hold_settle_race;
+
 /// ADR 2026-12-09-worker-decision-reask: 答えを待っている決定の前置きと、同じ決定の出し直しの受け取り。
 mod reask;

@@ -1109,3 +1109,90 @@ matching（`crates/task-ops/src/matching.rs:73` の `decide`）が読む task �
   （今は作られて unroutable の質問か、案件の外の task になる）。unroutable で blocked の task は、編集で振り分け先ができたときだけ ready に戻る
   （今は workspace・assignee の編集で振り分け先が無くても ready に戻った）。規則 9b の依頼の文と wait の note が長くなる。本番の DB・config には書かない。
   人の確認の手順は記録 pivot-fix3.md の『本番への移行』に closeout が書く。
+
+## 付記 2026-12-11（pivot-fix4）: 戦略の文書の出す前の検査、拒否の理由の欄の path、型に合わない文書は key を占めない、正しい版は開いた rejected を待たない、試行の end の後の run
+
+pivot-fix3 の直しの上の実 LLM の C11 new の再試行（2026-12-11 05:37Z〜05:52Z、raw `real-llm-pivot-stopped-20261211T0537Z`、試行 `eb0e3c7b6e54e246`）は
+試行 1 だけで exit 3 になった。事実（file:line と試行の開始からの秒）は記録 [pivot-fix4/adr.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix4/adr.md) にある。要点:
+(1) v2 の書き手は root の子の文書 task の worker の run（314〜710 秒の 5 回、同じ task）で、`strategy-approve-v2` は 5 回とも `strategy_approval_check` ではねられた
+（`rejected`〜`rejected-5`、344.8〜825.3 秒）。1〜3 回目の理由は serde の文だけで path が空（`strategy/mod.rs:719-728`）。理由は人の受信箱の決定の問いに出て、
+書き手には決定が閉じられた後の次の run の前置きの答えの節でしか届かない。まとめの決定は `needed_before: self` で文書 task を止めるので、書き直しの run は
+誰かが決定を閉じたときだけ起きた（代役は答えない。CoS が閉じたと推定、未確認）。(2) 4・5 回目の `strategy_idempotency_conflict` は、同じ task が先に出した
+型に合わない v2.json の `ArtifactProduced` が key を占めたため（`strategy_approval.rs:125` は型を問わず全件を数える）。(3) phase の blocked は親の途中評価の
+escalate（`pc/checkpoint/act`、問い `checkpoint:01M9HTD0ZYTH9MZYQJ33T6K0N0`）で、v2 の拒否とは別の経路。(4) end（848.7 秒）の後 864 秒に dispatcher が
+worker の run を起こした（mode off は controller だけを止める）。drain は CoS の `chat_runs` しか待たず（`pilot_drain.py:45-61`）、daemon の停止で run が
+切られて usage に `cost_usd` が無く、`usd_missing:1` で試行 2 が流れなかった。
+
+### D1 書き手が出す前の検査: `celerisctl strategy check <path>`
+- 新しい sub-command `celerisctl strategy check <path> [--task <id>]`。文書の file を読み、DB を読み取り専用で開き（先例 `celerisctl curation validate`:
+  `crates/celerisctl/src/commands/curation.rs`）、dispatcher と同じ文脈の組み立てと `task_core::strategy::validate_document` で検査する。違反が無ければ exit 0、
+  あれば D2 の形の違反を 1 行ずつ出して exit 1。`--json` で機械向けの配列。
+- **2 つ目の実装を作らない。** 文脈の組み立て（案件・request の sha256・Roadmap の版・`key_sha256s`・人の承認の最大の版・鎖・参照）は
+  `task_ops::project_snapshot::strategy_approval` の `violations` から「name・sha256・bytes・task を受け取って違反を返す」関数に切り出し、dispatcher の
+  `strategy_approval_check` と CLI の両方がそれを呼ぶ。CLI では成果物がまだ記録されていないので、`ArtifactFacts` は file の sha256 と run の
+  環境変数 `CELERIS_RUN_ID`（無ければ `--run`）で作り、`key_sha256s` は D3 の関数で同じ task の記録から作る。task は `--task`、無ければ run の環境変数の task。
+- skill `cos-operator` の版 11 は、v2 の文書 task の objective と、文書を書く手順に「`result.json` に `strategy-approve-v<n>` を書く前に
+  `celerisctl strategy check <file>` が exit 0 になるまで直す」を書く（D6）。CoS が文書 task を起票するとき、objective にこの 1 行を写す。
+
+### D2 拒否の理由に欄の path・期待する型・正しい例を載せる
+- `parse_document` の serde の誤り（`Rule::Shape`）は、path を空にせず欄の path（例 `candidates[0].rejected_by`、`evidence[2].kind`）にする。path は serde の
+  誤りの位置から決める（`serde_path_to_error` 相当の読み。依存を足すなら leaf fix-detail が記録に理由を書く）。detail に、期待する型と正しい例を足す
+  （例 `期待: 証拠 id の文字列の並び。例 "rejected_by": ["ev-root-write-size-refute"]`）。例は `StrategyDocument` の欄ごとの表 1 つ（`strategy/mod.rs` の中）から引き、
+  表に無い欄は期待する型だけを書く。必須の欄の欠け（`Rule::Required`）にも期待する型と例を足す。
+- 理由の文の形 `<code> <path>: <detail>`（`strategy_approval.rs:66-74`）は変えない。D1 の CLI・dispatcher の拒否・CoS の gate はどれも同じ `Violation` を出すので、
+  直すのは `strategy/mod.rs` の 1 か所。
+
+### D3 型に合わない文書は記録として数えず、idempotency の key を占めない
+- 「記録」= 同じ task の同じ name の `ArtifactProduced` のうち、byte 列が `celeris.strategy/1` の型に合う（`parse_document` が `StrategyDocument` を返す）もの。
+  新しい関数（例 `task_core::strategy::record_sha256s(produced, read_bytes)`）が、`ArtifactProduced` の並びと byte 列の読み手を受け取り、型に合うものの
+  sha256 だけを返す。byte 列が読めない成果物は今どおり数える（読めないことを「型に合わない」とみなさない。fail closed）。
+- `key_sha256s` を作る全ての読み手がこの関数を使う: task-ops `project_snapshot/strategy_approval.rs`（`:125`）、task-api `cos/strategy_gate.rs`（`:190`）、
+  task-dispatch `cos_context/discussion_files.rs`（`:315`、chat の workspace の file の sha256 の並びに同じ判定を掛ける）。task-api `publish.rs`（`:186`）は
+  publish の manifest の key で、型は manifest の型（`publish::validate_manifest` の parse）になる。leaf fix-key は同じ関数を「型の判定を引数に取る」形で
+  両方に使うか、manifest は別の型の判定を渡すかを決め、記録に書く（意味の違うものを 1 つにまとめない: 汎用規約 8）。
+- 型に合う文書どうしで sha256 が違えば今までどおり `strategy_idempotency_conflict`。型に合わないが意味の検査（actor・idempotency_key の形など）に落ちた文書は
+  型に合うので key を占める。書き手は D1 で意味の検査まで通してから出す。
+
+### D4 正しい v2 が出たら、開いた rejected に答えなくても strategy-approve-v2 に進む
+- code で選んだ仕組み: **戦略の文書の検査（`strategy_approval_check` の `verify` の `Err`）だけで受け付けなかった `strategy-approve-v<n>` の要求は、
+  まとめの決定 `rejected` にせず、書き手（同じ task の次の run）に返す。** `prepare_worker_decisions_verified` は、`verify` で落ちた要求を
+  `rejected`（人に出す）と分けて batch の別の並び（例 `returned`）に入れる。返した要求だけの run は、`hold_task_for_worker_decisions` と同じ trigger の置き換え
+  （`Continue{advance}`。`run_settlement/task_run.rs:186-208`）で ready に戻し、決定の行を作らないので `decision_self_hold` は止めない。理由は今どおり進行の 1 行
+  （`tree_units.rs:436-441`）に書き、run の outcome の文に足す。次の run の前置きには前の run の outcome から作る 1 節（「前の run の承認の要求を受け付けなかった理由」）
+  を載せる。RunContext に欄を 1 つ足すのは前置きの経路で、決定の状態・event の種類は足さない。
+- 形の誤り（key・`needed_before`・配列でない欄）や他の key の要求の拒否は今どおり `rejected`（`needed_before: self`）で人に出す（ADR 2026-11-18-rejected-worker-decisions-reach-human）。
+- 書き直しの回数は既存の木の上限（節点の run の上限・continuation の上限）で止まり、上限の決定が人に出る。D1 の CLI で書き手は出す前に通せるので、
+  返しが続くのは書き手が検査を使わないときだけ。
+- 試行の時点で既に開いている `rejected`（D4 の前の code が作った行）には触れない。代役の答える範囲は広げない（driver の `note_rejected` は今どおり答えない）。
+- この変更は high risk の path class `worker-finish`（`crates/task-dispatch/src/dispatcher/worker_finish.rs`）に触れる。不変条件 `completion-not-self-reported`
+  （返した run は done にならず review にも進まない）と `budget-unknown-cost-stops`（run の数え方は変えない）を保つ。final review で設計の判定を受ける。
+
+### D5 試行の end の後に新しい run を起こさず、end の時点で走る run を drain で待つ
+- driver は `finish` の直後（`after_end` の最初の操作、wake の前）に既存の `POST /api/v1/projects/{id}/pause`（`crates/task-api/src/lifecycle.rs:216`）を人の token で呼び、
+  op `pause_after_end`（status）を書く。案件の task は dispatch されなくなり、走っている run は終わるまで走る（`crates/task-ops/src/lifecycle.rs:11`）。
+  Rust の変更は要らない。人の token で 403・409 になるなら leaf fix-end は plan_issue を返す。
+- drain（`driver.drain_cos` → `pilot_drain.drain`）が待つ物に、案件の task の `runs` の行（`finished_at` の無い行、または `usage_json` の無い終わった行。
+  setup の task は除く。`in_flight`・`collect_usage` と同じ範囲）を足す。期限は今の共有の期限（ADR 2026-11-07-pilot-drain-shared-deadline）。
+  期限を過ぎて残る run は今どおり `timed_out` に書く。
+- `after_end` の wake の検査（`wake_after_end`・`after_off`）は pause の後もそのまま流す（root の起票は pause でも数えられる）。
+- `collect_usage` と `pilot_gate.py` の数え方は変えない。stub の手順で end の後の run が 0、`usd_missing` が 0 になることを示す。
+
+### D6 試験の接頭辞・skill の版・runbook
+| 接頭辞 | 守る不変条件 | 既存の試験で検出できない理由 |
+|---|---|---|
+| `strategy_rewrite_detail_` | D1・D2: `rejected_by` を文字列で書いた v2 に、CLI と dispatcher の拒否が同じ違反を出し、path `candidates[<i>].rejected_by`・期待する型・正しい例を含む。正しい文書で CLI が exit 0 | 既存の試験は rule の集合だけを見て path と detail の文を見ない。CLI が無い |
+| `strategy_rewrite_key_` | D3: 型に合わない v2 の `ArtifactProduced` の後に同じ版の正しい v2 を出しても `strategy_idempotency_conflict` にならない。型に合う 2 つの sha256 違いは今どおり衝突。4 つの読み手が同じ関数を使う | 既存の衝突の試験（`strategy/tests.rs:414-423`）は文脈の `key_sha256s` を手で作り、store からの導出を見ない |
+| `strategy_rewrite_approve_` | D4: 文書の検査で落ちた承認の要求は `rejected` の決定を作らず task を ready に戻し、次の run の前置きに理由が入る。次の run の正しい v2 で `strategy-approve-v2` の決定が開く | 既存の試験は拒否がまとめの決定になること（ADR 2026-11-18）だけを見る |
+| `strategy_rewrite_end_` | D5: end の後に pause が呼ばれ、新しい run が起きない。end の時点で走る task の run を drain が待つ | `test_pilot_drain.py` は chat run だけを入れる |
+
+- skill `cos-operator` の版 10 → 11（`SKILL.md` の `metadata.version`、`SOURCE.md` に 1 行）。`strategy-review.md` の次の版の依頼の節に、文書 task の objective へ
+  `celerisctl strategy check` の 1 行を写すこと、拒否の code ごとの表に `strategy_invalid`（D2 の path を読んで直す）と D4 の「返った理由を読んで同じ版を書き直す」を書く。
+- runbook『pivot の再試行』の止める条件（op `rejected_unanswered` が出たら Ctrl-C）は、D4 の後は文書の検査の拒否では `rejected` が出ないので当たらなくなる。
+  closeout は、止める条件を「形の誤りの `rejected`（D4 の対象外）が出たとき」に絞り、理由（D4）を書く。end の後の run は D5 で起きないので、drain の
+  `timed_out` が 0 でない試行だけを人に返す条件を足すかを closeout が決める。
+- 変えないもの: C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・goal-loop-eval・評価器の prompt・rubric・`approval-item5.json`、代役の答える規則、
+  controller の規則、新しい決定の状態・event の種類・config 欄・DB の migration。記録は `agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix4/<leaf>.md`、
+  commit の件名は『pivot-fix4 <leaf>: 』で始める。
+- 本番への影響（release の昇格の後）: 戦略の文書の検査で落ちた worker の承認の要求は人の受信箱の `rejected` にならず、書き手の task の次の run に返る。
+  拒否の理由の文が長くなる（path・期待する型・例）。`celerisctl strategy check` が使える。本番の DB・config には書かない。人の確認の手順は記録 pivot-fix4.md の
+  『本番への移行』に closeout が書く。

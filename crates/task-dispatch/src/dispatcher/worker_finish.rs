@@ -540,7 +540,6 @@ impl Dispatcher {
             // ADR-0079 D7・ADR 2026-11-21-worker-decisions-fail-closed 付記 2026-11-21: leaf の決定の要求は WU の失敗の処理より
             // 先に読み、`needed_before: self` なら leaf を `blocked(decision)` にして失敗の処理を起こさない。auto-leaf の上限の
             // 決定の要求は同じ記録に入れる。他の unit を指した決定はその unit だけを止め、この run の遷移は変えない。
-            // 付記 2026-12-11（pivot-fix4）D7: 止めが無く文書の検査で返した承認の要求があれば、WU を done にする決着を retry にする。
             let mut found = if settled.records_worker_decisions() {
                 self.worker_decisions(&task, Some(wu), &run_id)?
             } else {

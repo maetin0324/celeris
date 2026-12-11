@@ -430,20 +430,19 @@ impl Dispatcher {
         // ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit pivot-fix2）: 承認の要求は指す戦略の文書を照らす。
         let kb = &self.config.knowledge.root;
         let verify = strategy_approval_check(&self.store, &self.config.workspace_roots, kb, task);
-        let mut batch = task_core::decision::prepare_worker_decisions_verified(
+        let batch = task_core::decision::prepare_worker_decisions_verified(
             &field, self_key, &unit_keys, &stages, &taken, cap, verify,
         );
         let mut events: Vec<Event> = (batch.progress_lines(cap).into_iter())
             .map(|line| Event::worker_progress(run_id, line))
             .collect();
-        let returned = std::mem::take(&mut batch.returned);
         // ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けなかった要求は 1 件の決定（`needed_before:
         // self`）にまとめて受け付けた決定と同じく記録する（受信箱・通知に出て、要求を出した仕事を止める）。
         let recorded: Vec<&task_core::DecisionSpec> = batch.recorded().collect();
         if recorded.is_empty() {
             return Ok(Some(WorkerDecisions {
                 events,
-                returned,
+                returned: batch.returned,
                 ..WorkerDecisions::default()
             }));
         }
@@ -523,7 +522,7 @@ impl Dispatcher {
             held_rows,
             self_hold,
             count: recorded.len(),
-            returned,
+            returned: batch.returned,
         }))
     }
 

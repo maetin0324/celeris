@@ -127,7 +127,9 @@ w を見て b を `pending` → `blocked(decision)` で 1 回だけ書き、直�
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（`verdict=pass`、new 0・worsened 0・existing 742）。
-- `bash scripts/dev/test-affected.sh` → 結果は下の「test-affected」。
+- `bash scripts/dev/test-affected.sh` → exit 100（対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
+  `4141 tests run: 4136 passed (26 slow), 5 failed, 11 skipped`）。落ちた 5 つは (1)(2)(3)(5)(6) だけで、直す前に落ちる試験なので
+  期待どおり（unit repro-tick と同じ）。他の試験は全て通る。
 
 ## 引き継ぎ・提案
 

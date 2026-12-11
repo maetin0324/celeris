@@ -34483,7 +34483,7 @@
               "type": "string"
             },
             "via": {
-              "description": "ADR-0052 D2（Phase 64）: 抽出した経路。`\"langmem\"`（Qwen）か `\"fallback:<adapter>\"`\n（Qwen に届かず tier cheap の汎用ハーネスで抽出した）。分からなければ `null`。",
+              "description": "ADR-0052 D2（Phase 64）: 抽出した経路。`\"langmem\"`（route が選んだ source・model で LangMem が抽出した）か\n`\"fallback:<adapter>\"`（接続先の proxy に届かず tier cheap の汎用ハーネスで抽出した）。分からなければ `null`。",
               "type": [
                 "string",
                 "null"

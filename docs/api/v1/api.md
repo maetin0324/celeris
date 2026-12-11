@@ -2547,8 +2547,9 @@ blocked は解除せず、回答・再開後の run でリポジトリが配置�
   文書の根が無い案件・git が動かないときは**何も出さない**（タイムラインは落ちない）。
 - `knowledge`（ADR-0047 D4/D5）は、そのタスクの終端から起きた知識整理 run（`knowledge_runs`）を
   1 件（`state` は `scheduled` / `applied` / `failed`。`applied` のときだけ `ingested` / `inbox` / `discarded`）。
-  `via` は ADR-0052 D2 による: `"langmem"` なら従来どおり Qwen で抽出、`"fallback:<adapter>"` なら
-  Qwen に届かず tier `cheap` の汎用ハーネスで抽出した（GUI は後者に「cheap のハーネスで抽出」を出す）。
+  `via` は ADR-0052 D2 による: `"langmem"` なら route が選んだ source・model で LangMem が抽出した
+  （ADR 2026-12-10-knowledge-extraction-source-routing）、`"fallback:<adapter>"` なら接続先の proxy に届かず
+  tier `cheap` の汎用ハーネスで抽出した（GUI は後者に「cheap のハーネスで抽出」を出す）。
   run が 1 度も始まっていなければ `via` は付かない。
 - 知らないタスクは 404 `task_not_found`。
 

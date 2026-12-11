@@ -165,7 +165,8 @@ dir = "../memory"
 #                          | "anthropic"。
 #   base_url            — "openai-compatible" のときの接続先（例: celeris proxy
 #                          "http://127.0.0.1:18100/v1"）。
-#   model               — 例 "celeris/cheap"。
+#   model               — route を経ない起動の既定。具体的な `<source_id>/<model_id>`（例 "qwen/qwen3.8-27b"）。
+#                          route（`[route_defaults.langmem]`）を通る run では、route が選んだ source・model がこれを上書きする。
 #   api_key_secret      — `[secrets] dir` の下の id。proxy では `[llm_proxy] token_file` と同じ秘密を指定する。
 #   max_related_pages   — 依頼文に入れる関連ページの上限（既定 10）。
 #
@@ -173,11 +174,12 @@ dir = "../memory"
 # 下の `[[harnesses]] id = "knowledge"` の `fallback` に従って tier cheap の汎用ハーネスに倒す（60 秒キャッシュ）。
 [knowledge.langmem]
 # enabled = false
-# ADR-0132 D4: 接続先は proxy とし、モデルは celeris/cheap にする。
-# cheap では利用可能な Qwen を優先し、到達不能なら Claude/GPT に倒れる。
+# 接続先は proxy。proxy は名指しした source の外へ倒さない（tier alias は廃止）。Qwen が答えない run は
+# その source が cooldown になり、次の run が `[route_defaults.langmem]` の次の候補（Claude・Codex）を選ぶ
+# （ADR 2026-12-10-knowledge-extraction-source-routing）。
 # provider = "openai-compatible"
 # base_url = "http://127.0.0.1:18100/v1"
-# model = "celeris/cheap"
+# model = "qwen/qwen3.8-27b"
 # max_related_pages = 10
 
 # ---------------------------------------------------------------------------
@@ -592,7 +594,13 @@ models = ["fake"]
 # api_formats = ["openai_compatible"]
 # source_kinds = ["openai_compatible"]
 # [route_defaults.langmem]
-# candidates = [{ source = "qwen", model = "qwen3.8-27b" }]
+# # 宣言順に選ぶ。Qwen が答えない run は失敗として source が cooldown になり、次の run で次の候補へ進む。
+# # 有料の候補（claude_oauth・codex_oauth）は proxy 経由の [[llm_routes]]（via = "llm_proxy"）と source の quota・max_runs で守る。
+# candidates = [
+#   { source = "qwen", model = "qwen3.8-27b" },
+#   { source = "claude_oauth", model = "claude-sonnet-5-5" },
+#   { source = "codex_oauth", model = "gpt-6-luna" },
+# ]
 
 # タスク完了時とは独立する KB 内部整理。接続先は knowledge.langmem を共用。
 # 全候補は既存の知識 inbox で人間 accept/reject が必要。外部調査・create 禁止。

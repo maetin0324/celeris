@@ -1428,6 +1428,11 @@ async fn proxy_route_relay_request_never_falls_back_to_another_source() {
     )
     .await;
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    // 届かない relay の応答の `error.type`。知識候補抽出のランナー（task-worker の `langmem_run.py`）はこの語で
+    // 「source が答えない」と読み、source を cooldown にして route の次の候補へ回す
+    // （ADR 2026-12-10-knowledge-extraction-source-routing 付記 2）。
+    let body: Value = resp.json().await.expect("json");
+    assert_eq!(body["error"]["type"], "no_source_available");
     assert!(fake.captured.lock().expect("lock").is_empty());
 
     // 同じ proxy で Claude を名指しすれば Claude に、要求どおりの model で届く。

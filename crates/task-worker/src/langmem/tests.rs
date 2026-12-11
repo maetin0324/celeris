@@ -749,3 +749,147 @@ print(json.dumps({"bug": bug.calls, "found": len(mod.parse_candidates(out)), "ot
         })
     );
 }
+
+/// ADR 2026-12-10-knowledge-extraction-source-routing D3: ランナーが接続不能の目印を出して終わったら、
+/// 供給側の失敗（`Exhausted`）として返す（dispatcher が source を cooldown にして次の候補へ回せる）。
+/// 守る不変条件: 接続不能が「分類できない retryable」のままだと、同じ source が選ばれ続ける
+/// （2026-12-10 の失敗。既存の試験は目印の無い非 0 終了しか見ていない）。
+#[tokio::test]
+async fn an_unreachable_source_marker_is_a_supply_side_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = stub_langmem(
+        dir.path(),
+        &format!(
+            "echo '{LLM_SOURCE_UNREACHABLE_MARKER}: APIConnectionError: Connection error.' 1>&2\nexit 1\n"
+        ),
+    );
+    let adapter = LangMemAdapter::new(config);
+    let req = sample_req(dir.path().to_path_buf());
+    let sink = RecordingSink::default();
+    let err = adapter
+        .run(req, "run-unreachable", default_limits(), &sink)
+        .await
+        .expect_err("a supply-side failure is an Err");
+    assert!(matches!(err, AdapterError::Exhausted(_)), "{err:?}");
+}
+
+/// 目印の無い失敗（抽出の失敗など）は供給側の失敗にしない（source を cooldown にしない）。
+#[test]
+fn classify_langmem_failure_needs_the_marker_for_unreachable() {
+    use crate::protocol::ProviderFailure;
+    assert_eq!(
+        classify_langmem_failure("CELERIS_LLM_SOURCE_UNREACHABLE: ConnectError: refused"),
+        Some(ProviderFailure::Exhausted)
+    );
+    assert_eq!(
+        classify_langmem_failure("langmem extraction failed: Connection error."),
+        None
+    );
+}
+
+/// `is_llm_source_unreachable`（ADR 2026-12-10-knowledge-extraction-source-routing D3 と付記 2026-12-11・付記 2）。
+/// 守る不変条件: proxy が応答したときは proxy の `error.type` だけで決め、`network_error`・5xx の `upstream_error`・
+/// `no_source_available` だけを真にする。`no_source_available` は Qwen の口が長く落ちているときに proxy が返す応答
+/// （relay の probe の失敗・breaker open）で、12-10 の run の stderr と同じ body の場合も確かめる（付記 2026-12-11 の
+/// 判定はこれを偽にして Qwen を cooldown にしなかった）。proxy が 5xx で返す拒否（502 `upstream_refused`）・401（502
+/// `unauthorized`）・資格情報の誤り（500 `credentials_error`）・無効な source（503 `source_unavailable`）は偽（真にすると
+/// Claude Code と共有の account が cooldown になる）。例外の型名で真にするのは proxy から応答が無いときだけ。
+/// `__cause__` の鎖の中も見る。偽の例外は OpenAI SDK の `APIStatusError` と同じ形（`status_code` と、`error` の中身を
+/// 持つ `body`）にする。proxy が実際にこの `error.type` を返すことは llm-proxy の
+/// `proxy_route_relay_request_never_falls_back_to_another_source` が確かめる。
+#[test]
+fn the_runner_detects_an_unreachable_source_only() {
+    let Ok(python) = std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+    else {
+        eprintln!("skipping: python3 not available");
+        return;
+    };
+    if !python.status.success() {
+        eprintln!("skipping: python3 not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("langmem_run.py");
+    std::fs::write(&script_path, RUNNER_SCRIPT).unwrap();
+    let checker = r#"
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("langmem_run", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+class APIConnectionError(Exception): pass
+class APITimeoutError(APIConnectionError): pass
+class APIStatusError(Exception):
+    def __init__(self, status_code, body):
+        super().__init__(f"Error code: {status_code}")
+        self.status_code = status_code
+        self.body = body
+def proxy(status, kind):
+    return APIStatusError(status, {"type": kind, "message": "x"})
+def wrapped(inner):
+    outer = RuntimeError("wrapped")
+    outer.__cause__ = inner
+    return outer
+cases = {
+    "connection": APIConnectionError("Connection error."),
+    "timeout": APITimeoutError("Request timed out."),
+    "wrapped connection": wrapped(APIConnectionError("Connection error.")),
+    "503 network_error": proxy(503, "network_error"),
+    "502 upstream_error": proxy(502, "upstream_error"),
+    "500 upstream_error": proxy(500, "upstream_error"),
+    "wrapped 503 network_error": wrapped(proxy(503, "network_error")),
+    "raw body 503 network_error": APIStatusError(503, {"error": {"type": "network_error"}}),
+    "503 no_source_available": proxy(503, "no_source_available"),
+    "2026-12-10 body": APIStatusError(503, {"error": {
+        "message": "no reachable llm source is configured for this model",
+        "type": "no_source_available"}}),
+    "wrapped 503 no_source_available": wrapped(proxy(503, "no_source_available")),
+    "502 upstream_refused": proxy(502, "upstream_refused"),
+    "502 unauthorized": proxy(502, "unauthorized"),
+    "500 credentials_error": proxy(500, "credentials_error"),
+    "503 source_unavailable": proxy(503, "source_unavailable"),
+    "429 rate_limited": proxy(429, "rate_limited"),
+    "400 upstream_error": proxy(400, "upstream_error"),
+    "502 without a body": APIStatusError(502, "Bad Gateway"),
+    "ValueError": ValueError("x"),
+}
+print(json.dumps({k: mod.is_llm_source_unreachable(v) for k, v in cases.items()}))
+"#;
+    let output = std::process::Command::new("python3")
+        .arg("-c")
+        .arg(checker)
+        .arg(&script_path)
+        .output()
+        .expect("failed to run python3");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let seen: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(
+        seen,
+        serde_json::json!({
+            "connection": true,
+            "timeout": true,
+            "wrapped connection": true,
+            "503 network_error": true,
+            "502 upstream_error": true,
+            "500 upstream_error": true,
+            "wrapped 503 network_error": true,
+            "raw body 503 network_error": true,
+            "503 no_source_available": true,
+            "2026-12-10 body": true,
+            "wrapped 503 no_source_available": true,
+            "502 upstream_refused": false,
+            "502 unauthorized": false,
+            "500 credentials_error": false,
+            "503 source_unavailable": false,
+            "429 rate_limited": false,
+            "400 upstream_error": false,
+            "502 without a body": false,
+            "ValueError": false,
+        })
+    );
+}

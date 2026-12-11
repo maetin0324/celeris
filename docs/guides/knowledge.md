@@ -260,7 +260,12 @@ source_kinds = ["openai_compatible", "claude_oauth", "codex_oauth"]
 capabilities = ["memory"]
 
 [route_defaults.langmem]
-candidates = [{ source = "qwen", model = "qwen3.8-27b" }, { source = "claude_oauth", model = "claude-sonnet-5-5" }]
+# 宣言順に選ぶ。答えない source は cooldown になり、次の run が次の候補を選ぶ（§7.1 (4)）
+candidates = [
+  { source = "qwen", model = "qwen3.8-27b" },
+  { source = "claude_oauth", model = "claude-sonnet-5-5" },
+  { source = "codex_oauth", model = "gpt-6-luna" },
+]
 ```
 
 `[llm_sources.qwen]` などの source 宣言と、proxy 経由の `[[llm_routes]]` は
@@ -272,12 +277,14 @@ candidates = [{ source = "qwen", model = "qwen3.8-27b" }, { source = "claude_oau
 celeris を再起動（または `POST /reload` で読み直せない設定なので再起動）すれば、次の tick から
 知識整理 run が起き始める。
 
-## 7.1 LangMem の接続先に届かないとき（ADR-0052、ADR-0132 D4）
+## 7.1 LangMem の接続先・LLM source に届かないとき（ADR-0052、ADR-0132 D4、ADR 2026-12-10-knowledge-extraction-source-routing）
 
 Phase 64 では旧 Qwen トンネルが落ちたときの知識整理 run の取りこぼしを防ぐため、
 接続先の到達性検査、cheap 汎用ハーネスへの fallback、失敗 run の再試行を導入した。
-現在の推奨接続先は celeris proxy。個別の Qwen トンネルではなく proxy の到達性を検査し、
-proxy は `model` に書いた具体的な source/model へ中継する。
+現在の推奨接続先は celeris proxy。個別の Qwen トンネルではなく proxy の到達性を検査する。
+run が使う source・model は route（`[route_defaults.langmem]`）が選び、`[knowledge.langmem].model` を上書きする。
+proxy は名指しされた source/model へ中継するだけで、別の source には倒さない。
+proxy の先の source（Qwen など）が答えないときは (4) が扱う。
 
 ### (1) dispatch の直前に到達性を見る（D1）
 
@@ -285,7 +292,7 @@ proxy は `model` に書いた具体的な source/model へ中継する。
 **`GET <base_url>/models` を 3 秒**で当てる（`crates/task-worker/src/probe.rs`。**LLM は呼ばない**）。
 結果は `base_url` ごとに **60 秒キャッシュ**するので、tick ごとには叩かない。
 
-- 2xx → `langmem` アダプタで走る（実際の source は proxy が選ぶ）
+- 2xx → `langmem` アダプタで走る（source・model は route が選ぶ）
 - 接続不可・時間切れ・2xx 以外 → **(2) のフォールバック**へ。run の進行に
   `status`「langmem の接続先に届かない（<理由>）。cheap のハーネスに倒す（<adapter>）」が 1 行残る
 - `base_url` が無い・`https://`・書き方が壊れている → **検査しない**（従来どおり `langmem`）
@@ -312,6 +319,28 @@ Codex / ACP。枯渇・未ログインのプールは飛ばす）を決定的に
 `knowledge_runs.state = failed` で `retried_at` がまだ無い行は、次の tick で **1 回だけ**作り直される
 （`knowledge_maint::retry_failed`。1 tick に 1 件。`retried_at` を書く）。2 回目が LangMem で走るか
 汎用ハーネスで走るかは (1) の検査が決める。2 回目も落ちたらそのまま `failed`（3 回目は無い）。
+
+### (4) proxy の先の source が答えないとき（ADR 2026-12-10-knowledge-extraction-source-routing）
+
+proxy には届くが、route が選んだ source（例: pegasus 上の Qwen）が答えないときの扱い。日次抽出・task ごとの抽出・GC の
+langmem run はどれも同じ。
+
+- ランナー（`langmem_run.py`）は source が答えないときに stderr に `CELERIS_LLM_SOURCE_UNREACHABLE` を出す。
+  proxy が応答したときは proxy の `error.type` で決める: `network_error`・5xx の `upstream_error`・
+  503 `no_source_available` だけが対象。`no_source_available` は Qwen の口が長く落ちているときの応答（proxy の
+  `GET /models` の probe が失敗した relay を候補から外し、候補が空になった）で、OAuth の source では使える account が
+  無い（全部 cooldown か proxy の同時要求で埋まっている）か breaker が開いているときにも出る。
+  proxy から応答が無いとき（接続不能・時間切れ）も対象。adapter はこれを供給側の失敗（`Exhausted`）として返す
+- ディスパッチャはその source（OAuth の source では run の account。既定 300 秒）を cooldown にし、attempts を消費せずに task を `ready` に戻す
+  （連続の requeue には上限がある。ADR-0011）。
+  次の run は route が `[route_defaults.langmem]` の次の候補（例: `claude_oauth`、次に `codex_oauth`）を選ぶ
+- 有料の候補も既存の admission（source の quota・`max_runs`・cooldown・アカウントの残量）を通る。
+  使える候補が 1 つも無ければ起動せず `ready` のまま残る。宣言に無い候補は足さない
+- 倒さない失敗: 目印の無い失敗（抽出の誤り・4xx・出力の誤り）、`langmem` が import できない設定の誤り、
+  壁時計の打ち切り。これらは source を cooldown にせず、従来どおり run の失敗になる。
+  proxy が 5xx で返しても、上流の拒否（502 `upstream_refused`）・401（502 `unauthorized`）・資格情報 file の誤り
+  （500 `credentials_error`）・無効な source（503 `source_unavailable`）は目印を出さない（Claude Code と共有の
+  account を cooldown にしない。ADR 2026-10-26-ldr-proxy-and-route-fixes A3）
 
 ### 人が手で もう一度 やらせる
 

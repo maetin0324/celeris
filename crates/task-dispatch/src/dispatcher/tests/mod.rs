@@ -3128,6 +3128,7 @@ mod health_limits_integration;
 mod integration_check_progress;
 mod integration_ready_race;
 mod jev_synth_e2e;
+mod knowledge_route;
 mod mlsys_mock_e2e;
 mod planning_and_gate;
 mod project_wake;

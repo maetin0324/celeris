@@ -82,12 +82,17 @@ final review の暗黙の条件 `strategy_critic` が「has two sha256 (conflict
   承認の要求の決定が key を占めるので、書き換えた版は承認の要求の検査と gate の `strategy_idempotency_conflict` で止まる（`critic_subjects` は決定を読まない）。
 
 ## 実行した command（提出時の HEAD で実行）
-- 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"`）と `git diff --name-only $CELERIS_WU_BASE HEAD`: 下の「提出時の検査」に書く。
+- 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"`）と `git diff --name-only $CELERIS_WU_BASE HEAD`: 同じ 14 path（上の「変えたもの」の Rust 12 file・ADR・この記録）。
+  C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・goal-loop-eval・`approval-item5.json` は差分なし（`git diff --quiet` exit 0）。
+- `cargo nextest run -p task-core -E 'test(/strategy_critic|strategy_rewrite/)'`（直した後）: exit 0、11 passed。
 - `cargo nextest run -p task-core -p task-dispatch -p task-api -E 'test(/strategy|critic|goal_loop/)'`（直した後）: 159 tests run: 158 passed, 1 failed。
   落ちた 1 件 `strategy_next_replan_question_and_wait_note_say_do_not_wait_for_the_failure_item` は control-ts の `node_modules` に `esbuild` が無く
-  `build-bundle.mjs` が `ERR_MODULE_NOT_FOUND` で落ちたもの（この変更と無関係。`test-affected.sh` は先に offline の pnpm install を流す）。
+  `build-bundle.mjs` が `ERR_MODULE_NOT_FOUND` で落ちたもの（この変更と無関係。下の `test-affected.sh` は先に offline の pnpm install を流し、通る）。
 - `python3 scripts/dev/repo-health/repo_health.py --repo . --base $CELERIS_WU_BASE --head HEAD --policy-version 1`: exit 0、verdict=pass、new=0、worsened=0
   （`deps.cycle` は既存の 17 件のまま。`spawn_review` の行は base と同じ 707）。
+- `bash scripts/dev/test-affected.sh`: exit 0。Summary 9112 tests run: 9112 passed (18 slow), 36 skipped。web の vitest 777 passed、test-ts-verify 20 passed。
+  repo-health（main との merge-base が基準）: verdict=pass exit=0 fail_grade=0 new=0 worsened=3 existing=706（worsened の 3 件は fix-key の記録と同じ数）。
+- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。`sh scripts/dev/progress-index.sh --check`: exit 0（ok）。
 
 ## 未解決事項
 - `parent_checkpoint` の反証の trigger の `at`（発生の順の印）: 型に合わない記録の後に同じ path を書き直すと、先の記録も今の file（正しい v2）を読むので、

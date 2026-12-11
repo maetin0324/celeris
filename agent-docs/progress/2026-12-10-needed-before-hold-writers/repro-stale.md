@@ -85,9 +85,13 @@ assert を先に置き、gate の assert はその後に置いた。
   hook と mod の宣言だけ。
 - `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
 - `bash scripts/dev/check-health.sh` → exit 0（`verdict=pass`、new 0・worsened 0・existing 742）。
-- `bash scripts/dev/test-affected.sh` → 結果は下の「test-affected」。
-- `sh scripts/dev/progress-index.sh --check` → 結果は下。
-- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → 結果は下。
+- `bash scripts/dev/test-affected.sh` → exit 100。冒頭の check-health は pass（new 0・worsened 0）。対象 crate は celeris・
+  celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・task-ops・task-worker で、7301 tests run: 7295 passed、
+  6 failed、33 skipped。落ちたのはこの WU の 6 つだけ（直す前に落ちる設計どおり）。web（task-ops の変更が理由）は typecheck（tsc -b）と
+  unit 試験（vitest 108 files・777 tests passed、node --test も通過）が通った。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → 変えた path は `phase_integration.rs`・`tests/tree_decisions.rs`・
+  `tests/tree_decisions/needed_before_hold_stale.rs`・`crates/task-ops/src/external_deps.rs`・`external_deps_tests.rs` とこの file。
 
 ## 未解決・引き継ぎ
 

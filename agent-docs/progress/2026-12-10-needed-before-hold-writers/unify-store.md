@@ -33,7 +33,8 @@ ADR-0079 付記（2026-12-10）1. の原則（外で読んだ unit の行を書�
 
 ## 直し方と理由
 
-- `crates/task-core/src/execution_plan/replan_update.rs`（新）: `ReplanOps`（`reset_window`・`rebase`・`unlink_child`）と `apply`、
+- `crates/task-core/src/execution_plan/scheduling/replan_update.rs`（新。`WorkUnitRow` を定義する `scheduling` の子 module で、
+  `scheduling` の `pub use` から `task_core::execution_plan::{ReplanOps, ReplanUpdate}` として見える）: `ReplanOps`（`reset_window`・`rebase`・`unlink_child`）と `apply`、
   `ReplanUpdate { row, ops }` と `onto(current)`。`onto` は読み直した行 `current` に、`row` の計画の欄（`plan_id`・`seq`・`kind`・
   `depends_on`・`phase`・`spec`・`needs_decisions`）・状態（`status`・`blocked_reason`・`updated_at`）を写し、`ops` を当てる。
   `child_task_id`・`head_commit`・`base_commit`・`branch`・`lease_run_id`・`lease_expires_at`・`integrated_commit`・`rebase_pending` は
@@ -107,8 +108,12 @@ ReplanOps）を execution_plan に置き、store の本体の行を増やさな�
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 - `bash scripts/dev/check-health.sh` → exit 0（`verdict=pass`、new 0・worsened 0・existing 742）。
-- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → ADR-0079、`execution_plan.rs`・`execution_plan/replan_update.rs`・`store/execution/judged.rs`・
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` → ADR-0079、`execution_plan/scheduling.rs`・`execution_plan/scheduling/replan_update.rs`・`store/execution/judged.rs`・
   `store/execution/repair.rs`・`store/tests.rs`・`task-ops/src/execution.rs`・`execution/replan_stale_tests.rs` とこの file。
+
+- 前回の run の範囲 check の不合格: 型の module の宣言を `crates/task-core/src/execution_plan.rs` に置いたため、計画の範囲 check が
+  `out of scope: crates/task-core/src/execution_plan.rs` で exit 1 になった。宣言を範囲の中の `execution_plan/scheduling.rs` に移し
+  （file は `execution_plan/scheduling/replan_update.rs`）、`execution_plan.rs` を base と同じにした。公開の path は変わらない。
 
 ## 未解決・引き継ぎ
 

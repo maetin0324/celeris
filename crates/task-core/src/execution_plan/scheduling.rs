@@ -2,6 +2,10 @@
 
 use super::*;
 
+mod replan_update;
+
+pub use replan_update::{ReplanOps, ReplanUpdate};
+
 /// ADR-0074 D3.7（Phase F4b (f)）: `newly_ready` の一般化。`external_done` は満たされた外部の依存
 /// （`child:<key>` のうち子 Task が `done` のもの）。`child:` の依存は `external_done` にあれば満たす。
 pub fn newly_ready_with(units: &[WorkUnitRow], external_done: &BTreeSet<String>) -> Vec<String> {

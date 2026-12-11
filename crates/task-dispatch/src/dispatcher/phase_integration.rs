@@ -23,52 +23,6 @@ const AUTO_RESOLVE_CHECK: &str = "auto_resolve";
 /// ADR-0118 D5: 子の候補が古くなって統合 WU・子の unit を戻すときの `WorkUnitTransitioned.reason`。
 pub(super) const MERGE_CANDIDATE_STALE_REASON: &str = "merge_candidate_stale";
 
-/// `finish_phase_integration` の書き込みの組み立て（`work_units_judge_node_tx` の組み立て関数の中身。ADR-0079 付記 2026-12-10 1.）。
-/// `current` は書き込みの transaction の中で読んだ節点の unit。統合 WU（`done` の id）がまだ `running` のときだけ、その行に
-/// `done` の行き先（状態・`integrated_commit`・`updated_at`）を当てた行と、統合の done の遷移 `done_event`、`promote` なら統合 WU を
-/// done にした集合でまだ依存の満たされた `pending` の昇格（`dependency_promotions`）を返す。`running` でなければ何も書かない。
-fn integration_finished_writes(
-    current: &[task_core::WorkUnitRow],
-    done: &task_core::WorkUnitRow,
-    done_event: &Event,
-    promote: bool,
-    now: &str,
-) -> (
-    Vec<task_core::WorkUnitRow>,
-    Vec<task_core::WorkUnitRow>,
-    Vec<Event>,
-) {
-    let Some(cur) = current
-        .iter()
-        .find(|u| u.id == done.id && u.status == task_core::WorkUnitStatus::Running)
-    else {
-        return (Vec::new(), Vec::new(), Vec::new());
-    };
-    let mut finished = cur.clone();
-    finished.status = done.status;
-    finished.clear_lease();
-    finished.updated_at = done.updated_at.clone();
-    finished.integrated_commit = done.integrated_commit.clone();
-    let (mut rows, mut events) = (vec![finished.clone()], vec![done_event.clone()]);
-    if promote {
-        let after: Vec<task_core::WorkUnitRow> = current
-            .iter()
-            .map(|u| {
-                if u.id == finished.id {
-                    finished.clone()
-                } else {
-                    u.clone()
-                }
-            })
-            .collect();
-        for (row, event) in task_ops::decision::hold::dependency_promotions(&after, now) {
-            rows.push(row);
-            events.push(event);
-        }
-    }
-    (Vec::new(), rows, events)
-}
-
 #[cfg(test)]
 thread_local! {
     /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉1. の古い行の書き戻しの再現）。[`Dispatcher::finish_phase_integration`] が
@@ -1573,14 +1527,12 @@ impl Dispatcher {
                 };
             }
         }
-        // ADR-0079 付記（2026-12-10）3. の表の 8: 昇格の行は、統合の完了と Task の遷移を書く同じ IMMEDIATE transaction の中で読んだ
-        // unit（統合 WU を done にした集合）から組み、昇格の待ちは同じ transaction の中で読んだ決定で `judge_hold` が判定する
-        // （外で読んだ unit・決定では `ready` を書かない）。
-        let gated = matches!(trigger, Trigger::PhaseGate { .. });
-        let promoted_at = now.clone();
-        let build = |current: &[task_core::WorkUnitRow]| {
-            integration_finished_writes(current, &done, &done_event, !gated, &promoted_at)
-        };
+        // ADR-0079 付記（2026-12-10）1.・3. の表の 8: 統合 WU の done と昇格の行は、統合の完了と Task の遷移を書く同じ IMMEDIATE
+        // transaction の中で読んだ unit から組む（統合 WU がまだ `running` のときだけ done にし、昇格は統合 WU を done にした読んだ集合
+        // から。`hold::transitions_build`）。昇格の待ちは同じ transaction の中で読んだ決定で `judge_hold` が判定する。
+        let writes = [(done, done_event)];
+        let promote_at = (!matches!(trigger, Trigger::PhaseGate { .. })).then_some(now.as_str());
+        let build = task_ops::decision::hold::transitions_build(&writes, promote_at);
         #[cfg(test)]
         if let Some(hook) = BEFORE_INTEGRATION_PROMOTE_WRITE.with(|h| h.borrow_mut().take()) {
             hook();

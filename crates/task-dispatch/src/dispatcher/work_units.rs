@@ -559,11 +559,8 @@ impl Dispatcher {
                     let answer = task_ops::decision::hold::answer_transition(&resumed);
                     #[cfg(test)]
                     run_write_hook(&BEFORE_ANSWER_RESUME_WRITE);
-                    task_ops::decision::hold::write_transitions(
-                        &self.store,
-                        task_id,
-                        vec![(resumed, answer)],
-                    )?;
+                    let writes = vec![(resumed, answer)];
+                    task_ops::decision::hold::write_transitions(&self.store, task_id, writes)?;
                 }
                 units = self.store.work_units_for(task_id)?;
             }

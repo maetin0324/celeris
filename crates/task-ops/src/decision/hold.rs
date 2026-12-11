@@ -222,12 +222,9 @@ pub fn answer_transition(resumed: &WorkUnitRow) -> Event {
 }
 
 /// ADR-0079 付記（2026-12-10）1.・3. の表の 7〜9: tick の writer（dispatch gate の昇格 `promote_newly_ready`・回答の再開）の
-/// 判定つきの書き込み。`writes` は writer が transaction の外で組んだ遷移（書き換える行と `WorkUnitTransitioned`）で、外で読んだ行は
-/// unit の特定（`work_unit_id`）と行き先（`status`・`blocked_reason`・`updated_at`）にだけ使う。書く行は 1 つの IMMEDIATE
-/// transaction（`SqliteStore::write_tx`）の中で読んだ節点の unit から組み（[`carry_transition`]）、遷移の `from` が読んだ状態と違う
-/// unit（読みの後に replan・解放・別の writer が書き換えた行）は行も遷移も書かない。`dependency_ready` の昇格は、読んだ unit の
-/// 集合でまだ [`task_core::newly_ready`] に当たるものだけ書く。待ちの判定（[`judge_hold`]）は同じ transaction で読んだ節点の決定の
-/// 行と events で行い、transaction の外で読んだ決定では `ready`・`needs_continuation` を書かない。遷移が無ければ何もしない。
+/// 判定つきの書き込み。`writes`（writer が transaction の外で組んだ遷移）を [`transitions_build`] で 1 つの IMMEDIATE transaction
+/// （`SqliteStore::write_tx`）の中で読んだ節点の unit に当てて書く。待ちの判定（[`judge_hold`]）は同じ transaction で読んだ節点の
+/// 決定の行と events で行い、transaction の外で読んだ決定では `ready`・`needs_continuation` を書かない。遷移が無ければ何もしない。
 pub fn write_transitions(
     store: &SqliteStore,
     node_id: TaskId,
@@ -236,10 +233,26 @@ pub fn write_transitions(
     if writes.is_empty() {
         return Ok(());
     }
-    let build = |units: &[WorkUnitRow]| {
+    let build = transitions_build(&writes, None);
+    store
+        .write_tx(|tx| task_core::store::work_units_judge_node_tx(tx, node_id, &build, &judge_hold))
+}
+
+/// ADR-0079 付記（2026-12-10）1.: 外で組んだ遷移 `writes`（書き換える行と `WorkUnitTransitioned`）を、書き込みの transaction の中で
+/// 読んだ節点の unit に当てる組み立て関数（`task_core::store::work_units_judge_node_tx` の `build`）。外で読んだ行は unit の特定
+/// （`work_unit_id`）と行き先（[`carry_transition`]）にだけ使い、遷移の `from` が読んだ状態と違う unit（読みの後に replan・解放・
+/// 別の writer が書き換えた行）は行も遷移も書かない。`dependency_ready` の昇格は、読んだ unit の集合でまだ
+/// [`task_core::newly_ready`] に当たるものだけ書く。`promote_at` が `Some(now)` なら、当てた遷移があるときだけ、それを当てた後の
+/// 読んだ集合で依存の満たされた `pending` の昇格（[`dependency_promotions`]）を足す（統合の完了 `finish_phase_integration`。
+/// 統合 WU を done にした集合で次の unit を上げ、Task の遷移と同じ transaction で書く）。[`write_transitions`] が使う。
+pub fn transitions_build<'a>(
+    writes: &'a [(WorkUnitRow, Event)],
+    promote_at: Option<&'a str>,
+) -> impl Fn(&[WorkUnitRow]) -> (Vec<WorkUnitRow>, Vec<WorkUnitRow>, Vec<Event>) + 'a {
+    move |units: &[WorkUnitRow]| {
         let ready_now = task_core::newly_ready(units);
         let (mut updated, mut events) = (Vec::new(), Vec::new());
-        for (row, event) in &writes {
+        for (row, event) in writes {
             let Event::WorkUnitTransitioned {
                 work_unit_id,
                 from,
@@ -261,19 +274,30 @@ pub fn write_transitions(
             updated.push(carry_transition(u, row));
             events.push(event.clone());
         }
+        if let Some(now) = promote_at.filter(|_| !updated.is_empty()) {
+            let after: Vec<WorkUnitRow> = units
+                .iter()
+                .map(|u| updated.iter().find(|r| r.id == u.id).unwrap_or(u).clone())
+                .collect();
+            let (rows, promoted): (Vec<_>, Vec<_>) =
+                dependency_promotions(&after, now).into_iter().unzip();
+            updated.extend(rows);
+            events.extend(promoted);
+        }
         (Vec::new(), updated, events)
-    };
-    store
-        .write_tx(|tx| task_core::store::work_units_judge_node_tx(tx, node_id, &build, &judge_hold))
+    }
 }
 
-/// transaction の中で読んだ unit `u` に、外で組んだ遷移の行 `to` の行き先（状態・`blocked_reason`・`updated_at`）だけを当てた行。
-/// `running` を離れる行は lease を外す（`execution_scheduler` の `now_wu` と同じ）。[`write_transitions`]・
-/// [`write_run_end_dependents`] が使う。
+/// transaction の中で読んだ unit `u` に、外で組んだ遷移の行 `to` の行き先（状態・`blocked_reason`・`updated_at`。`done` への遷移は
+/// 統合した commit `integrated_commit` も）だけを当てた行。`running` を離れる行は lease を外す（`execution_scheduler` の `now_wu` と
+/// 同じ）。[`transitions_build`]・[`write_run_end_dependents`] が使う。
 fn carry_transition(u: &WorkUnitRow, to: &WorkUnitRow) -> WorkUnitRow {
     let mut row = u.clone();
     (row.status, row.blocked_reason) = (to.status, to.blocked_reason);
     row.updated_at = to.updated_at.clone();
+    if row.status == WorkUnitStatus::Done {
+        row.integrated_commit = to.integrated_commit.clone();
+    }
     if row.status != WorkUnitStatus::Running {
         row.clear_lease();
     }

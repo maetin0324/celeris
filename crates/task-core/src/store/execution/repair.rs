@@ -15,6 +15,7 @@ impl SqliteStore {
     /// 同じ IMMEDIATE transaction で repair の行（`work_units`）を判定の口 `judge` に通して書く。待ちのある repair の WU は、
     /// 通常の遷移の後ろに止めの遷移（`from` は `ready`）が積まれて `blocked(decision)` で commit される。口が読む events は、
     /// この writer が書いた版・遷移を含む（commit の後に解放が読む状態と同じ）。
+    /// 受けた行を書いてよい理由（付記 12.）: `work_units` は新しく足す repair の行だけ（核の `inserted`。既存の行は書き換えない）。
     pub(in crate::store) fn repair_apply(
         &self,
         task_id: TaskId,
@@ -112,6 +113,8 @@ impl SqliteStore {
     }
 
     /// `execution_plan_replan` の本体（呼び出し側の transaction の中で書く。ADR 2026-10-09 D5 の CoS 監査経路）。
+    /// 受けた行を書いてよい理由（付記 12.）: 新しい key の行は新しい行、書き換える既存の行はこの transaction で id で読み直した行に
+    /// 計画の欄・状態と明示の操作（`ReplanUpdate::onto`）だけを当てたもので、外で読んだ行の他の欄は書かない。
     #[allow(clippy::too_many_arguments)]
     pub fn execution_plan_replan_tx(
         tx: &rusqlite::Connection,

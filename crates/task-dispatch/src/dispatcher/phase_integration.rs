@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use task_worker::check_slots::CheckLimits;
 
 use crate::run_settlement::{self, AskReason, ReplanOrAsk};
-use task_core::store::work_units_apply_judged_tx;
+use task_core::store::work_units_judge_node_tx;
 use task_ops::decision::hold::judge_hold;
 
 /// ADR 2026-11-08-health-enforcement-loop: 検査の列の項目の記録と health の項目。file は size の制約で `health_review/` に置く。
@@ -22,6 +22,21 @@ const AUTO_RESOLVE_CHECK: &str = "auto_resolve";
 
 /// ADR-0118 D5: 子の候補が古くなって統合 WU・子の unit を戻すときの `WorkUnitTransitioned.reason`。
 pub(super) const MERGE_CANDIDATE_STALE_REASON: &str = "merge_candidate_stale";
+
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉1. の古い行の書き戻しの再現）。[`Dispatcher::finish_phase_integration`] が
+    /// 統合 WU の done の行と昇格の行（`hold::promotions`）を書き込みの transaction の外で読んで組んだ後・書き込みの transaction
+    /// （`write_tx`）を開く前に 1 回だけ呼ぶ。別の thread（API の replan など）がその間に unit の行を書き換える形を、sleep・
+    /// 壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
+    pub(crate) static BEFORE_INTEGRATION_PROMOTE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// 試験専用の hook（同じく古い行の書き戻しの再現）。[`Dispatcher::add_integration_repair`] が統合 WU の行（呼び出し側が
+    /// transaction の外で読んだもの）から `pending` の行と repair の行を組んだ後・書き込みの transaction を開く前に 1 回だけ呼ぶ。
+    /// 使い方と制約は [`BEFORE_INTEGRATION_PROMOTE_WRITE`] と同じ。
+    pub(crate) static BEFORE_INTEGRATION_REPAIR_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// ADR-0118 D5: 子の unit の key → リポジトリ → その子の review が固定した merge candidate。
 pub(super) type ChildCandidates =
@@ -1200,51 +1215,65 @@ impl Dispatcher {
     ) -> Result<(), DispatchError> {
         let now = rfc3339(OffsetDateTime::now_utc());
         let key = spec.key.clone();
-        let row = task_core::WorkUnitRow::new(
-            task_core::new_id(),
-            task.id.to_string(),
-            integ.plan_id.clone(),
-            integ.seq,
-            spec,
-            task_core::WorkUnitStatus::Ready,
-            now.clone(),
-        );
-        let mut pending = integ.clone();
-        pending.status = task_core::WorkUnitStatus::Pending;
-        pending.clear_lease();
-        pending.updated_at = now;
-        if !pending.depends_on.contains(&key) {
-            pending.depends_on.push(key.clone());
-            pending.spec.depends_on.push(key.clone());
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_INTEGRATION_REPAIR_WRITE.with(|h| h.borrow_mut().take()) {
+            hook();
         }
-        let events = vec![
-            Event::WorkUnitTransitioned {
-                work_unit_id: integ.id.clone(),
-                key: integ.key.clone(),
-                from: task_core::WorkUnitStatus::Running,
-                to: task_core::WorkUnitStatus::Pending,
-                reason: reason.to_string(),
-                run_id: None,
-            },
-            Event::WorkUnitTransitioned {
-                work_unit_id: row.id.clone(),
-                key: row.key.clone(),
-                from: task_core::WorkUnitStatus::Pending,
-                to: task_core::WorkUnitStatus::Ready,
-                reason: "integration_repair".to_string(),
-                run_id: None,
-            },
-            Event::RepairScheduled {
-                work_unit_id: row.id.clone(),
-                key: row.key.clone(),
-                class: class.to_string(),
-                origin: task_core::execution::RepairOrigin::Integration,
-            },
-        ];
-        let (inserted, updated) = (vec![row], vec![pending]);
-        self.store.write_tx(|tx| {
-            work_units_apply_judged_tx(tx, task.id, inserted, updated, events, &judge_hold)
-        })?;
+        // ADR-0079 付記（2026-12-10）1.: 統合 WU は書き込みの transaction の中で読んだ行から組み、まだ `running` のときだけ
+        // repair の行を足して `pending` に戻す（外で読んだ `integ` は id の特定にだけ使う。読みの後に replan が書き換えた行を
+        // 古い行で書き戻さない）。
+        let build = |units: &[task_core::WorkUnitRow]| {
+            let Some(cur) = units
+                .iter()
+                .find(|u| u.id == integ.id && u.status == task_core::WorkUnitStatus::Running)
+            else {
+                return (Vec::new(), Vec::new(), Vec::new());
+            };
+            let row = task_core::WorkUnitRow::new(
+                task_core::new_id(),
+                task.id.to_string(),
+                cur.plan_id.clone(),
+                cur.seq,
+                spec.clone(),
+                task_core::WorkUnitStatus::Ready,
+                now.clone(),
+            );
+            let mut pending = cur.clone();
+            pending.status = task_core::WorkUnitStatus::Pending;
+            pending.clear_lease();
+            pending.updated_at = now.clone();
+            if !pending.depends_on.contains(&key) {
+                pending.depends_on.push(key.clone());
+                pending.spec.depends_on.push(key.clone());
+            }
+            let events = vec![
+                Event::WorkUnitTransitioned {
+                    work_unit_id: cur.id.clone(),
+                    key: cur.key.clone(),
+                    from: task_core::WorkUnitStatus::Running,
+                    to: task_core::WorkUnitStatus::Pending,
+                    reason: reason.to_string(),
+                    run_id: None,
+                },
+                Event::WorkUnitTransitioned {
+                    work_unit_id: row.id.clone(),
+                    key: row.key.clone(),
+                    from: task_core::WorkUnitStatus::Pending,
+                    to: task_core::WorkUnitStatus::Ready,
+                    reason: "integration_repair".to_string(),
+                    run_id: None,
+                },
+                Event::RepairScheduled {
+                    work_unit_id: row.id.clone(),
+                    key: row.key.clone(),
+                    class: class.to_string(),
+                    origin: task_core::execution::RepairOrigin::Integration,
+                },
+            ];
+            (vec![row], vec![pending], events)
+        };
+        self.store
+            .write_tx(|tx| work_units_judge_node_tx(tx, task.id, &build, &judge_hold))?;
         match self.store.apply_transition_with_events(
             task.id,
             Trigger::Continue {
@@ -1498,20 +1527,18 @@ impl Dispatcher {
                 };
             }
         }
-        let mut writes = vec![(done, done_event)];
-        if !matches!(trigger, Trigger::PhaseGate { .. }) {
-            writes.extend(task_ops::decision::hold::promotions(
-                &self.store,
-                task_id,
-                &units,
-                &now,
-            )?);
+        // ADR-0079 付記（2026-12-10）1.・3. の表の 8: 統合 WU の done と昇格の行は、統合の完了と Task の遷移を書く同じ IMMEDIATE
+        // transaction の中で読んだ unit から組む（統合 WU がまだ `running` のときだけ done にし、昇格は統合 WU を done にした読んだ集合
+        // から。`hold::transitions_build`）。昇格の待ちは同じ transaction の中で読んだ決定で `judge_hold` が判定する。
+        let writes = [(done, done_event)];
+        let promote_at = (!matches!(trigger, Trigger::PhaseGate { .. })).then_some(now.as_str());
+        let build = task_ops::decision::hold::transitions_build(&writes, promote_at);
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_INTEGRATION_PROMOTE_WRITE.with(|h| h.borrow_mut().take()) {
+            hook();
         }
-        // ADR-0079 付記（2026-12-10）3. の表の 8: 昇格の待ちは、統合の完了と Task の遷移を書く同じ IMMEDIATE transaction の中で
-        // 読んだ決定で `judge_hold` が判定する（transaction の外で読んだ決定では `ready` を書かない）。
-        let (rows, events): (Vec<_>, Vec<_>) = writes.into_iter().unzip();
         let outcome = match self.store.write_tx(|tx| {
-            work_units_apply_judged_tx(tx, task_id, Vec::new(), rows, events, &judge_hold)?;
+            work_units_judge_node_tx(tx, task_id, &build, &judge_hold)?;
             SqliteStore::apply_transition_tx(tx, task_id, trigger, extra_events)
         }) {
             Ok(outcome) => outcome,

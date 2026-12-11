@@ -1,10 +1,9 @@
 use rusqlite::{Connection, TransactionBehavior, params_from_iter};
 
-use super::checkpoint_window::select_work_units;
+use super::judged::judge_materials_tx;
 use crate::execution_plan::WorkUnitRow;
 use crate::model::{Event, TaskId};
 
-use crate::store::events::events_tx;
 use crate::store::{JudgeContext, SqliteStore, StoreError};
 
 /// 解放の判定の口（[`SqliteStore::decision_resolve_apply_tx_at`]）: 書き込みの transaction の中で読んだ節点の決定の行・events と
@@ -49,9 +48,10 @@ impl SqliteStore {
     /// ADR-0079 D7（Phase R3a）・付記（2026-12-10）: 決定への回答・取り下げ・revise を、呼び出し側の IMMEDIATE transaction `tx`
     /// の中で書く。`decisions` の行 `decision_id` の状態が今も `expect` で、決定を出した節点が `task_id` であることを確かめ
     /// （違えば何も書かず `Ok(None)` = API の 409）、節点の決定の行・events（この書き込みの前の分）と unit の行を同じ `tx` で
-    /// 読んで判定の口 `resolve` に渡す。口が返した unit の行を書き換え、event（`DecisionAnswered` / `DecisionWithdrawn`・
-    /// `WorkUnitTransitioned` など）を `now` の時刻で積み、書き換えた行を返す。store は決定を解釈しない（戻す unit と戻り先の
-    /// 規則は呼び出し側の `task_ops::decision`）。口は省けないので、transaction の外で組んだ unit の行を書く経路は無い。
+    /// 読んで（`judged::judge_materials_tx`。`work_units_judge_node_tx` と同じ読み）判定の口 `resolve` に渡す。口が返した unit の
+    /// 行を書き換え、event（`DecisionAnswered` / `DecisionWithdrawn`・`WorkUnitTransitioned` など）を `now` の時刻で積み、書き換えた
+    /// 行を返す。store は決定を解釈しない（戻す unit と戻り先の規則は呼び出し側の `task_ops::decision`）。口は省けないので、
+    /// transaction の外で組んだ unit の行を書く経路は無い。
     pub fn decision_resolve_apply_tx_at(
         tx: &Connection,
         task_id: TaskId,
@@ -60,21 +60,11 @@ impl SqliteStore {
         resolve: Resolve<'_>,
         now: time::OffsetDateTime,
     ) -> Result<Option<Vec<WorkUnitRow>>, StoreError> {
-        let root = match Self::decision_get_tx(tx, decision_id)? {
-            Some(row) if row.status == expect && row.task_id == task_id => row.root_id,
+        match Self::decision_get_tx(tx, decision_id)? {
+            Some(row) if row.status == expect && row.task_id == task_id => {}
             _ => return Ok(None),
-        };
-        let mut decisions = decisions_tx(tx, Some(root))?;
-        decisions.retain(|d| d.task_id == task_id);
-        let ctx = JudgeContext {
-            decisions,
-            events: events_tx(tx, task_id)?,
-        };
-        let units = select_work_units(
-            tx,
-            "WHERE task_id = ?1 ORDER BY seq ASC",
-            [task_id.to_string()],
-        )?;
+        }
+        let (ctx, units) = judge_materials_tx(tx, task_id)?;
         let (updated, events) = resolve(&ctx, units);
         for wu in &updated {
             Self::update_work_unit_tx(tx, wu)?;

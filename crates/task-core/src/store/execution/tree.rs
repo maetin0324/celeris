@@ -162,6 +162,8 @@ impl SqliteStore {
 
     /// Apply plan adoption within a caller-owned transaction (including CoS audit writes). The rows go through
     /// `judge` inside the same transaction (ADR-0079 付記 2026-12-10).
+    /// 受けた行を書いてよい理由（付記 12.）: 採用は新しい版の新しい行だけを足す（核の `inserted`。既存の行は書き換えない）ので、
+    /// transaction の外で読んだ行を書き戻す経路が無い。
     #[allow(clippy::too_many_arguments)]
     pub fn execution_plan_adopt_tree_tx(
         tx: &Connection,
@@ -222,6 +224,8 @@ impl SqliteStore {
 
     /// Apply a late tree adoption within a caller-owned transaction. Rows other than `unit_id` are re-read in
     /// the transaction (`work_units_judge_node_tx`) and go through `judge` (ADR-0079 付記 2026-12-10).
+    /// 受けた行を書いてよい理由（付記 12.）: 結ぶ unit `unit_id` の行は、この transaction の CAS（`expect_unit_status`・子が無い・
+    /// kind task）で確かめた行だけを書き、他の行（昇格の候補）は読み直した今の行を書く（消えていれば書かない）。
     #[allow(clippy::too_many_arguments)]
     pub fn tree_adopt_apply_tx(
         tx: &Connection,

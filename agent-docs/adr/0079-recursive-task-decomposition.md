@@ -2542,6 +2542,59 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
       読みと子の branch の commit の後、`write_child_mirror` の transaction の直前に走る（試験の build だけ glob の
       `write_child_mirror` を hook つきの同名の関数で隠す）。
 
+11. **replan の競合（表の 16。unify-store）**: 人の決定（2026-12-11 01:51Z）で、replan の競合は付け替えて通し、unit の状態の CAS は
+    足さない。
+    - 状態の競合: `execution_plan_replan_tx` は書き換える行の状態を CAS しない（読みの後に別の writer が unit の状態を変えても `InUse` に
+      しない）。口 `tree_plan::PlanHolds::judge` の `rebase_replan_transition`（fix-adopt）が、replan の遷移の `from` を transaction の中で
+      読んだ events の最後の遷移の行き先（書く時点の状態）に付け替え（行き先と同じなら落とし、遷移が無く状態が違えば版の event の前に
+      足す）、止めはその後に判定する。旧版の計画の CAS（`execution_plans.status = 'active'`）は並行の replan の検出として残す。
+    - CAS を選ばない理由: replan は人・CoS・planner が計画を決め直す操作で、書き換える行の状態は replan が新しい版で決め直す（`ready`・
+      `pending`・`superseded`・子を持ち越す `running`）。並行の状態の変更（credential の再開・dispatch・run の終わり・止め・解放）はどの
+      task でも起き、CAS で `InUse` にすると人・CoS の replan が利用者から見えない競合で落ち、やり直しても同じ競合に当たりうる。付け替えは
+      遷移の列（解放が戻り先を決める止めの遷移の `from`）を書いた時点の状態に保ち、replay と一致する（`needed_before_hold_race_adoption_hold`）。
+    - 読み直した行に当てる欄（1. の原則を replan に当てる）: `execution_plan_replan_tx` は書き換える既存の行（`task_core::execution_plan::ReplanUpdate`）を、
+      同じ transaction で id で読み直した行に、外で組んだ行の計画の欄（`plan_id`・`seq`・`kind`・`depends_on`・`phase`・`spec`・
+      `needs_decisions`）・状態（`status`・`blocked_reason`・`updated_at`）と明示の操作（`task_core::execution_plan::ReplanOps`: 窓の作り直し〈`runs`・
+      `continuations`・`retries` を 0、`last_run_id` を消す〉、依存の変わった葉の作り直し〈`branch`・`base_commit`・`head_commit` を消し
+      `rebase_pending` を立てる〉、子の結び付きの解除〈`child_task_id`・`head_commit`・`base_commit` を消す〉）だけを当てて組む。明示の操作は
+      `execution::plan_replan` が決めて渡し、外の行の `None` から推さない。他の欄（`child_task_id`・`head_commit`・`base_commit`・`branch`・
+      `lease_run_id`・`lease_expires_at`・`integrated_commit`・`rebase_pending`）は読み直した値を書く。読み直す行が無ければ書かずに失敗する（`QueryReturnedNoRows`）。
+      `task_ops::execution::replan`・`plan_replan` の引数は変えない（`ReplanWrite::updated_work_units` の型が `ReplanUpdate` になり、
+      task-api の CoS の監査の経路〈`put_plan_audited`〉はそのまま `execution_plan_replan_tx` に渡す）。
+    - 残る隙間: 計画の欄は外で組んだ値を書く。統合の repair（`Dispatcher::add_integration_repair`）が replan の読みと書きの間に統合 WU の
+      `depends_on` に repair の key を足すと、replan はその依存を外の行から組んだ値で書く（統合 WU が repair を待たない。replay は
+      依存を持つので不一致として出ると見込む。試験では未確認）。この項では直さない（進捗の WU file unify-store の「提案」）。
+    - 試験: `needed_before_hold_race_replan_stale`（`crates/task-ops/src/execution/replan_stale_tests.rs`）。`AFTER_REPLAN_READ` の hook の
+      中で、別の writer が状態を変えずに kind task の unit の子を作り直し（`child_task_id`）、leaf の lease を延ばし、leaf の `head_commit` を
+      記録する。replan の後もその値が残り、計画の欄は新しい版になり、replan が書く欄（状態・窓の作り直し）は replan の値になり、replay が
+      一致する。`rebase_replan_transition` と `race_tests.rs` の試験の本文・期待値は変えていない。
+12. **外で組んだ行を受ける公開の口の撤去と、公開の判定つきの書き込みの一覧**（fix-release・unify-ops・unify-store・unify-dispatch・
+    unify-read。1. の原則を store の API の形にしたもの。記録は `agent-docs/progress/2026-12-10-needed-before-hold-writers/unify-read.md`）:
+    - 消した公開の口: `SqliteStore::decision_resolve_apply`・`decision_resolve_apply_tx`（外で組んだ unit の行と event を受けて書く解放の
+      入口。fix-release）、`task_core::store::work_units_apply_judged_tx` の公開（任意の行をそのまま口に通して書く核。unify-ops で
+      `pub(in crate::store)` にし、`store/mod.rs` の `pub use` を消した）。store の外から任意の unit の行を判定つきで書く口は無い。
+      unit unify-judged（credential の再開と tick の昇格）は unify-dispatch が済ませたので superseded。
+    - 判定の材料（節点の決定の行・events・unit の行）の読みは `store::execution::judged::judge_materials_tx` の 1 つ（unify-read）。
+      節点の unit を読む判定つきの書き込み `work_units_judge_node_tx` と解放 `decision_resolve_apply_tx_at` が同じ読みを使う。
+      解放の signature と戻り先の規則（5.・付記 2026-12-09 5.）は変えていない。
+    - 公開の判定つきの書き込み（store の外から呼べるもの）。「行の出所」は受けた行を書いてよい理由で、同じことを各 writer の doc に書いた:
+
+      | 書き込み | 行の出所 | 呼び出し元 | 担当 unit |
+      |---|---|---|---|
+      | `work_units_judge_node_tx(tx, task_id, build, judge)` | 組み立て関数 `build` が transaction の中で読んだ節点の unit から組む | `hold::write_transitions`（dispatch gate の昇格・回答の再開。`dispatcher/work_units.rs`）、`finish_phase_integration` の昇格と `Dispatcher::add_integration_repair`（`phase_integration.rs`）、`credential_resume::requeue_work_unit`、`external_deps::settle_external`、`hold::write_raised`（決定を出す側。`worker_finish.rs`）、`hold::write_run_end`・`write_run_end_dependents`（run の終わり。`worker_finish.rs`）、`hold::write_child_mirror`（子の done の写し。`tree_units.rs`）、store の中の `tree_adopt_apply_tx` | credential の再開・統合の repair・昇格・tick: unify-dispatch。`settle_external`: unify-ops。決定を出す側: fix-decide。run の終わり: fix-settle。子の done の写し: fix-child。tree_adopt: fix-adopt |
+      | `decision_resolve_apply_tx_at(tx, task_id, decision_id, expect, resolve, now)` | 口 `resolve` が transaction の中で読んだ材料から戻す行を組む（`Plan::resolve`） | `decision::apply_plan_tx`（回答・取り下げ・訂正の `finish_answer`、task-api `decisions.rs` の CoS の解放） | fix-release（判定を transaction の中へ）・unify-read（材料の読みを 1 つに） |
+      | `execution_plan_adopt_tree(_tx)` | 採用 = 新しい版の新しい行だけを足す（既存の行は書き換えない） | `execution::adopt_plan_with_children`・`prepare_human_plan_adoption`、task-api `execution.rs` | fix-adopt |
+      | `tree_adopt_apply(_tx)` | 結ぶ unit は同じ transaction の CAS で確かめた行、他の行（昇格の候補）は読み直した行 | `tree_adopt::prepare_adopt`、task-api `execution.rs` | fix-adopt |
+      | `execution_plan_replan(_tx)` | 新しい key の行は新しい行。書き換える既存の行は id で読み直した行に計画の欄・状態・明示の操作（`ReplanUpdate`）だけを当てる | `execution::plan_replan`、task-api `execution.rs`（`put_plan_audited`） | fix-adopt（口）・unify-store（読み直し） |
+      | `recover_work_unit` | CAS の UPDATE の後に同じ transaction で読み直した行（`expected` は CAS の条件にだけ使う） | `phase_integration.rs` の回収（`close_aborted_run`・lease の回収・`restart_reconcile`・孤児の引き継ぎ・shutdown） | fix-port（口）・unify-ops（出所の確認） |
+      | `review_repair_apply`・`delivery_repair_apply` | 新しく足す repair の行だけ | `review_verdict.rs` の `apply_review_repair`、`celeris::delivery`（`delivery::tick`） | fix-repair（口）・unify-ops |
+      | クラスタ job の終了の書き込み | fold が決める（6. の形） | `cluster_job_wait.rs`（`apply_cluster_job_notice`） | fold |
+
+    - 口の無い書き込み（`work_units_apply`・`work_unit_transition(_with_events)`）は残る。残る呼び出し元は 3. の表の 1〜16 の writer では
+      なく、書く状態は `running`・`failed`・`cancelled`・`blocked`（credential・question・infra・cluster_jobs）と、段の reopen・統合の回答の
+      `pending`（決定の待ちの判定は無い。表の外で未検討）。クラスタ job の終了（fold）と止め直し `rehold_ready`（remove-rehold で消す）も
+      この形。一覧は unify-read の進捗にある。
+
 ### 守る不変条件と試験
 
 - 他の unit の open の決定（または `needs_decisions` の未回答）に指された unit は、3. の表の 1〜16 のどの writer の commit の直後にも

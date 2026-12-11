@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use task_core::decision::{
     self, DecisionEffect, DecisionRow, DecisionStatus, NEEDED_BEFORE_STAGE_PREFIX,
 };
-use task_core::store::{JudgeContext, work_units_apply_judged_tx};
+use task_core::store::JudgeContext;
 use task_core::{
     Event, SqliteStore, StoreError, TaskId, WorkUnitBlockedReason, WorkUnitKind, WorkUnitRow,
     WorkUnitStatus,
@@ -163,7 +163,7 @@ pub fn hold_row_by_run(u: &WorkUnitRow, now: &str, run: &str) -> (WorkUnitRow, E
 /// `execution_scheduler::resume_after_answer`。`ready` か `needs_continuation`）の書き込み。回答の遷移（[`answer_transition`]）を
 /// 残し、決定の待ちがあれば（[`held_rows`]。昇格と同じ規則）止めの遷移（[`hold_row`]。`from` は `resumed` の状態で、解放はそこに
 /// 戻る）を続けて積む。書く行と event の列を返し、呼び出し側は 1 回の書き込みで書く。付記（2026-12-10）の後は dispatch gate の
-/// 回答の再開はこれを使わない（決定を transaction の外で読むため。[`answer_transition`] と [`write_judged`] で書く）。
+/// 回答の再開はこれを使わない（決定を transaction の外で読むため。[`answer_transition`] と [`write_transitions`] で書く）。
 pub fn after_answer(
     store: &SqliteStore,
     node_id: TaskId,
@@ -208,7 +208,7 @@ pub fn judge_hold(
 }
 
 /// ADR-0079 付記（2026-12-09）4.: 人の質問等への回答で `blocked` から戻した行 `resumed` の回答の遷移（`blocked` → `resumed` の
-/// 状態、理由 `answer`。D18 の窓を 0 に戻す）。dispatch gate の回答の再開は `resumed` とこの遷移を [`write_judged`] で書き、決定の
+/// 状態、理由 `answer`。D18 の窓を 0 に戻す）。dispatch gate の回答の再開は `resumed` とこの遷移を [`write_transitions`] で書き、決定の
 /// 待ちがあれば [`judge_hold`] が同じ transaction で止めの遷移（`from` は `resumed` の状態）を続けて積む（付記 2026-12-10 3. の表の 9）。
 pub fn answer_transition(resumed: &WorkUnitRow) -> Event {
     Event::WorkUnitTransitioned {
@@ -222,25 +222,90 @@ pub fn answer_transition(resumed: &WorkUnitRow) -> Event {
 }
 
 /// ADR-0079 付記（2026-12-10）1.・3. の表の 7〜9: tick の writer（dispatch gate の昇格 `promote_newly_ready`・回答の再開）の
-/// 判定つきの書き込み。行 `rows`（書き換える行）と遷移 `events` を 1 つの IMMEDIATE transaction（`SqliteStore::write_tx`）で
-/// `task_core::store::work_units_apply_judged_tx` に通す。待ちの判定（[`judge_hold`]）は store が同じ transaction で読んだ節点の
-/// 決定の行と events で行い、transaction の外で読んだ決定では `ready`・`needs_continuation` を書かない。行が無ければ何もしない。
-pub fn write_judged(
+/// 判定つきの書き込み。`writes`（writer が transaction の外で組んだ遷移）を [`transitions_build`] で 1 つの IMMEDIATE transaction
+/// （`SqliteStore::write_tx`）の中で読んだ節点の unit に当てて書く。待ちの判定（[`judge_hold`]）は同じ transaction で読んだ節点の
+/// 決定の行と events で行い、transaction の外で読んだ決定では `ready`・`needs_continuation` を書かない。遷移が無ければ何もしない。
+pub fn write_transitions(
     store: &SqliteStore,
     node_id: TaskId,
-    rows: Vec<WorkUnitRow>,
-    events: Vec<Event>,
+    writes: Vec<(WorkUnitRow, Event)>,
 ) -> Result<(), StoreError> {
-    if rows.is_empty() {
+    if writes.is_empty() {
         return Ok(());
     }
-    store.write_tx(|tx| {
-        work_units_apply_judged_tx(tx, node_id, Vec::new(), rows, events, &judge_hold)
-    })
+    let build = transitions_build(&writes, None);
+    store
+        .write_tx(|tx| task_core::store::work_units_judge_node_tx(tx, node_id, &build, &judge_hold))
+}
+
+/// ADR-0079 付記（2026-12-10）1.: 外で組んだ遷移 `writes`（書き換える行と `WorkUnitTransitioned`）を、書き込みの transaction の中で
+/// 読んだ節点の unit に当てる組み立て関数（`task_core::store::work_units_judge_node_tx` の `build`）。外で読んだ行は unit の特定
+/// （`work_unit_id`）と行き先（[`carry_transition`]）にだけ使い、遷移の `from` が読んだ状態と違う unit（読みの後に replan・解放・
+/// 別の writer が書き換えた行）は行も遷移も書かない。`dependency_ready` の昇格は、読んだ unit の集合でまだ
+/// [`task_core::newly_ready`] に当たるものだけ書く。`promote_at` が `Some(now)` なら、当てた遷移があるときだけ、それを当てた後の
+/// 読んだ集合で依存の満たされた `pending` の昇格（[`dependency_promotions`]）を足す（統合の完了 `finish_phase_integration`。
+/// 統合 WU を done にした集合で次の unit を上げ、Task の遷移と同じ transaction で書く）。[`write_transitions`] が使う。
+pub fn transitions_build<'a>(
+    writes: &'a [(WorkUnitRow, Event)],
+    promote_at: Option<&'a str>,
+) -> impl Fn(&[WorkUnitRow]) -> (Vec<WorkUnitRow>, Vec<WorkUnitRow>, Vec<Event>) + 'a {
+    move |units: &[WorkUnitRow]| {
+        let ready_now = task_core::newly_ready(units);
+        let (mut updated, mut events) = (Vec::new(), Vec::new());
+        for (row, event) in writes {
+            let Event::WorkUnitTransitioned {
+                work_unit_id,
+                from,
+                reason,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(u) = units
+                .iter()
+                .find(|u| &u.id == work_unit_id && u.status == *from)
+            else {
+                continue;
+            };
+            if reason == "dependency_ready" && !ready_now.contains(&u.id) {
+                continue;
+            }
+            updated.push(carry_transition(u, row));
+            events.push(event.clone());
+        }
+        if let Some(now) = promote_at.filter(|_| !updated.is_empty()) {
+            let after: Vec<WorkUnitRow> = units
+                .iter()
+                .map(|u| updated.iter().find(|r| r.id == u.id).unwrap_or(u).clone())
+                .collect();
+            let (rows, promoted): (Vec<_>, Vec<_>) =
+                dependency_promotions(&after, now).into_iter().unzip();
+            updated.extend(rows);
+            events.extend(promoted);
+        }
+        (Vec::new(), updated, events)
+    }
+}
+
+/// transaction の中で読んだ unit `u` に、外で組んだ遷移の行 `to` の行き先（状態・`blocked_reason`・`updated_at`。`done` への遷移は
+/// 統合した commit `integrated_commit` も）だけを当てた行。`running` を離れる行は lease を外す（`execution_scheduler` の `now_wu` と
+/// 同じ）。[`transitions_build`]・[`write_run_end_dependents`] が使う。
+fn carry_transition(u: &WorkUnitRow, to: &WorkUnitRow) -> WorkUnitRow {
+    let mut row = u.clone();
+    (row.status, row.blocked_reason) = (to.status, to.blocked_reason);
+    row.updated_at = to.updated_at.clone();
+    if row.status == WorkUnitStatus::Done {
+        row.integrated_commit = to.integrated_commit.clone();
+    }
+    if row.status != WorkUnitStatus::Running {
+        row.clear_lease();
+    }
+    row
 }
 
 /// ADR-0079 付記（2026-12-09）8.・付記（2026-12-10）3. の表の 10: [`hold_promotions`] の形の判定の口（`external_deps::settle_external`
-/// が `task_core::store::work_units_apply_judged_tx` に渡す）。`pending` → `ready` に上げる行 `row`（その昇格の遷移が `events` に
+/// が store の判定つきの書き込みに渡す）。`pending` → `ready` に上げる行 `row`（その昇格の遷移が `events` に
 /// ある）に決定の待ちがあれば（[`judge_hold`] と同じ規則。`ctx` は writer の transaction の中で読んだ節点の決定の行と events）、
 /// 昇格の遷移を `pending` → `blocked`（理由 [`HOLD_REASON`]）に替えて `blocked(decision)` の行を返す（`ready` を記録しない。
 /// 解放は `pending` に戻し、次の昇格が上げる）。それ以外の行・event はそのまま返す。
@@ -321,7 +386,7 @@ pub fn hold_promotions(
 /// `ready` にした行と `WorkUnitTransitioned{dependency_ready}` の列（[`dependency_promotions`]。決定を読まない）と、決定の待ちが
 /// あるのに `ready`・`needs_continuation` の unit を止め直す行（[`ready_holds`]。付記 2026-12-09 10. の writer が書いた行）。
 /// 昇格の待ちは呼び出し側の判定つきの書き込みが同じ transaction の中で [`judge_hold`] で判定する（dispatch gate の
-/// `promote_newly_ready` は [`write_judged`]、`finish_phase_integration` は統合の完了と同じ transaction）。
+/// `promote_newly_ready` は [`write_transitions`]、`finish_phase_integration` は統合の完了と同じ transaction）。
 pub fn promotions(
     store: &SqliteStore,
     node_id: TaskId,
@@ -619,9 +684,7 @@ pub fn write_run_end_dependents(
             else {
                 continue;
             };
-            let mut row = u.clone();
-            (row.status, row.blocked_reason) = (r.status, r.blocked_reason);
-            row.updated_at = r.updated_at.clone();
+            let row = carry_transition(u, r);
             let reason = match r.blocked_reason {
                 Some(_) => "dependency_failed",
                 None => "dependency_ready",

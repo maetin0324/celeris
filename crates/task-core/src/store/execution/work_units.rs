@@ -210,6 +210,8 @@ impl SqliteStore {
     /// 当てる（`expected` の `runs`・`last_run_id` を使い、UPDATE の WHERE がその行の不変を確かめる）。
     /// ADR-0079 付記（2026-12-10）: 戻した行と遷移の event は、同じ transaction で読んだ決定・events と一緒に `judge` を通る
     /// （待ちのある unit は同じ transaction で `blocked(decision)` に積まれる）。CAS と lease の扱いは変えない。
+    /// 受けた行を書いてよい理由（付記 12.）: 口に通す行は `expected` でなく、CAS の UPDATE の後に同じ transaction で読み直した行。
+    /// `expected` は CAS の条件にだけ使う。
     pub fn recover_work_unit(
         &self,
         task_id: TaskId,

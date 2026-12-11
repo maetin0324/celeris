@@ -1933,5 +1933,9 @@ mod needed_before_hold_tick_race;
 /// が決定を commit する競合。
 mod needed_before_hold_settle_race;
 
+/// ADR-0079 付記（2026-12-10）1.: transaction の外で読んだ unit の行を書く writer（credential の再開・昇格・回答の再開・統合の
+/// 昇格と repair）の読みと書き込みの間に、API の replan がその unit の行を変える競合（古い行の書き戻し）。
+mod needed_before_hold_stale;
+
 /// ADR 2026-12-09-worker-decision-reask: 答えを待っている決定の前置きと、同じ決定の出し直しの受け取り。
 mod reask;

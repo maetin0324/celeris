@@ -73,11 +73,13 @@ completed: 2026-12-11
 
 ## 提出時の検査
 
-提出時の HEAD（最後の同期の前の WU の HEAD）で実行:
+提出時の HEAD（commit「remove-rehold: dispatch の前の止め直し（rehold_ready・ready_holds）を消す」の後。最後の同期の前の WU の
+HEAD）で実行:
 - `grep -rn -e rehold_ready -e ready_holds crates | wc -l` → `0`。
 - `bash scripts/dev/test-affected.sh` → exit 0。対象 crate: celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
-  task-dispatch・task-ops・task-worker と web。`7306 tests run: 7306 passed (17 slow), 33 skipped`、web は tsc -b が通り
-  `Test Files 108 passed (108)`・`Tests 777 passed (777)`、doc test は全部 ok。
+  task-dispatch・task-ops・task-worker と web。`7306 tests run: 7306 passed (13 slow), 33 skipped`、web は tsc -b が通り
+  `Test Files 108 passed (108)`・`Tests 777 passed (777)`、doc test は全部 ok。repo-health は
+  `verdict=pass`（fail_grade 0・new 0・worsened 0）。
 - 変えた試験の個別の実行: `cargo nextest run -p task-dispatch -p task-api -p celeris -E 'test(needed_before_hold_cos_put) |
   test(needed_before_hold_delivery_repair) | test(needed_before_hold_replan_same_tx) | test(needed_before_hold_planner_replan_same_tx) |
   test(/needed_before_hold_writers/) | test(needed_before_hold_race_after_answer)'` → `9 tests run: 9 passed`。

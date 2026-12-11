@@ -45,7 +45,7 @@ completed: 2026-12-11
   - `promote_newly_ready` を `hold::dependency_promotions(units, &now)` にし、doc の「`ready` も止め直す」を消した。
   - 試験の hook `BEFORE_PROMOTE_WRITE` の doc の `hold::promotions` を `hold::dependency_promotions` に直した。
 - doc の参照の直し（挙動の変更なし）: `phase_integration.rs` の `BEFORE_INTEGRATION_PROMOTE_WRITE`（昇格の行は transaction の中で
-  `transitions_build` が組む）、`tree_adopt.rs` の 2 か所（`hold::hold_promotions` → `judge_promotion`・`dependency_promotions`）。
+  `transitions_build` が組む）。`tree_adopt.rs` はこの WU の範囲の外なので変えていない（下の「未解決事項」）。
 
 ## 試験の変更
 
@@ -88,10 +88,21 @@ HEAD）で実行:
 
 ## 未解決事項
 
+- `crates/task-ops/src/tree_adopt.rs` の doc 2 か所（`Promotions::judge` の doc〈95 行付近〉の「`hold::hold_promotions` と同じ規則」と、
+  `apply_plan_adoptions` のコメント〈412 行付近〉の「`hold::hold_promotions` を通さない」）が、この WU が消した `hold_promotions` の名を
+  残している。挙動の変更は無い（backtick だけで intra-doc link ではないので rustdoc も落ちない）。この WU の範囲 check
+  （`crates/task-ops/src/decision` 等）が `tree_adopt.rs` を含まないので、前回の run の直しを戻した。closeout か統合で
+  「`hold::judge_promotion` と同じ規則」と「`hold::dependency_promotions`。決定を読まない」に直す（下の「提案」）。
+
 - `cargo clippy --workspace --all-targets -- -D warnings` は `task-core` の lib test で 5 件の lint で落ちる。この WU は task-core を
   変えていない。repo の検査は `--all-targets` を付けないので、この WU では扱わない。
 
 ## 提案
+
+- closeout（または統合）で `crates/task-ops/src/tree_adopt.rs` の上の 2 か所を直す。`Promotions::judge` の doc は
+  「`hold::judge_promotion` と同じ規則」に、`apply_plan_adoptions` のコメントは「依存の解放は決定を読まない
+  （`hold::dependency_promotions`）」にする。`docs/architecture-map.md` の決定の行（`hold_promotions`・`after_answer`・`ready_holds`・
+  `rehold_ready` と止め直しの説明）も同じ closeout で今の関数の名に直す。
 
 - ADR-0079 付記（2026-12-10）7. は「`promotions` は昇格だけを返す」と書いている。この WU は `promotions` を消して呼び出し元を
   `dependency_promotions` にした（上の brief の 4.）。closeout で 7. の文言を「`promotions` を消し、dispatch gate は

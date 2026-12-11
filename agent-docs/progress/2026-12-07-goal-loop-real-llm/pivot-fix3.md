@@ -145,6 +145,7 @@ ADR の付記: [ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goa
 - `pivot-fix3 stub-cos: 台本の CoS を stub の CoS の chat run の /cos/operations に移す`
 - `pivot-fix3 stub-e2e: stub の手順に 2 つの 422・未回答の root の失敗の件・v2 の文書 task の run の assert を足す`
 - `pivot-fix3 closeout: 記録 pivot-fix3.md と runbook の確認 1・4 に pivot-fix3 を足す`
+- `pivot-fix3 closeout: 記録に提出時の HEAD の検査の結果を書く`
 - 他は各 leaf の記録の commit（`pivot-fix3 fix-ctl: 記録 fix-ctl.md`・`pivot-fix3 stub-cos: 記録 stub-cos.md`）と、統合の commit
   `integrate wu/adr-b (phase design)`・`integrate wu/fix-create (phase fix)`・`integrate wu/fix-reroute (phase fix)`・`integrate wu/fix-skill (phase fix)`・
   `integrate wu/fix-ctl (phase fix)`・`integrate wu/stub-e2e (phase stub)`。
@@ -164,7 +165,26 @@ ADR の付記: [ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goa
   `SKILL.md` の `version: "10"`）を足し、11 行とも `ok` を求める形にした（pivot-fix2 の 3 行と同じ形）。
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
-（closeout の検査の結果。下の節に書く）
+2026-12-11 03:57Z〜04:05Z に、commit「pivot-fix3 closeout: 記録 pivot-fix3.md と runbook の確認 1・4 に pivot-fix3 を足す」の HEAD で流した。
+その後の差分はこの節の結果の行だけで、最後の commit の後に文書の検査を流し直した。
+- `cargo nextest run -p task-api -p task-ops -p task-dispatch --no-fail-fast -E 'test(/strategy_next_/) | test(/edit::tests::an_edit_/)'` → exit 0、
+  `15 tests run: 15 passed, 3826 skipped`（task-api の `strategy_next_` 9 件、task-dispatch の `strategy_next_replan_…` 1 件〈試験が control-ts から bundle を作る〉、
+  task-ops の `an_edit_` 5 件）。
+- `corepack pnpm@12.6.0 exec vitest run -t strategy_next_replan_`（`control-ts/`）→ exit 0、`Tests 1 passed | 183 skipped`。
+- `python3 -I -W ignore::ResourceWarning scripts/dev/long-horizon-pilot/test_stub_cos.py` → `Ran 23 tests`・`OK`。
+- runbook の確認 4 の 11 行を、branch 名を `HEAD` に替えて手元の repo で流した → 11 行とも `ok`。
+- `cargo fmt --all -- --check` → exit 0。
+- `cargo clippy --workspace -- -D warnings` → exit 0（67 秒）。
+- `bash scripts/dev/test-affected.sh` → exit 0（約 190 秒）。変更は文書だけで「試験対象の変更なし（docs のみ等）」（Rust・web・Python の試験は選ばれない。上の行で別に流した）。
+  repo health は `verdict=pass`（`fail_grade=0`・`new=0`・`worsened=1`。worsened は optional の `dup.contract`）、`doc.links`・`adr.numbers`・`progress.index`・
+  `human-text`・`deps.cycle` は pass。health の道具の試験 `Ran 126 tests`・OK、`repo_health_gate: all checks passed`。
+- `bash scripts/dev/check-doc-links.sh`・`bash scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check`・
+  `sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv`・`python3 scripts/dev/check-human-text.py` → 5 つとも exit 0（`check-doc-links: ok`、
+  `check-adr-numbers: ok (496 files)`、`progress-index --check: ok`、`check-doc-layout: ok`、`0 findings`）。
+- 禁止の path: task の最初の commit の親と HEAD の `git diff` を `tests/fixtures/long-horizon`・`scripts/dev/long-horizon-pilot/pilot_gate.py`・
+  `scripts/dev/goal-loop-eval`・`approval-item5.json` に当てた → 0 行。
+- 範囲の確認 `sh "$CELERIS_WU_SCOPE_PATHS"` → 変えた path はこの記録と `runbook.md` だけ。
+- stub の手順は流し直していない（上の節は leaf stub-e2e の実行。その commit と提出時の HEAD の差分は文書 2 file だけ）。
 
 ## 未解決事項
 - 実 LLM の C11 の pivot の再試行は未実施。人（運用者）が [runbook.md](runbook.md) の『pivot の再試行』で流す。その前に確認 4 の 11 行が `ok` になること

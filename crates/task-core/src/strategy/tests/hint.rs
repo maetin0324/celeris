@@ -143,3 +143,77 @@ fn strategy_rewrite_detail_missing_and_unknown_fields_name_the_field() {
         "{got:?}"
     );
 }
+
+/// path は serde_json の誤りの位置から決める（`strategy::locate`）。中身を貯めてから読む参照の要素（`kind` の tag）の誤りは
+/// 並びの終わりの位置になるが、直前の要素を指す（途中の要素・最後の要素）。参照の中の欠けた欄は参照の要素の行を引く。
+/// 語彙の誤り・入れ物の位置の型の誤り・1 行の JSON も同じ path。2 番目以降の要素が入れ物の型の誤りのときは、位置から要素を
+/// 決められないので並びの欄の path にする（誤った添字を書かない）。
+#[test]
+fn strategy_rewrite_detail_error_position_names_the_element() {
+    let path_of = |bytes: &[u8]| {
+        let got = check(bytes, Intent::Record);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].rule, Rule::Shape, "{got:?}");
+        got[0].clone()
+    };
+    let compact = |f: &dyn Fn(&mut Value)| {
+        let mut v: Value = serde_json::from_str(V1).unwrap();
+        f(&mut v);
+        serde_json::to_vec(&v).unwrap()
+    };
+
+    // 参照の途中の要素（commit）の欠けた欄。
+    let drop_sha = |v: &mut Value| {
+        v["evidence"][0]["references"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("sha");
+    };
+    for bytes in [mutate(drop_sha), compact(&drop_sha)] {
+        let got = path_of(&bytes);
+        assert_eq!(got.path, "evidence[0].references[1].sha", "{got:?}");
+        assert!(got.detail.contains("missing field `sha`"), "{got:?}");
+        assert!(
+            got.detail.contains("期待: 参照の object（kind は"),
+            "{got:?}"
+        );
+    }
+    // 参照の最後の要素（url）の欠けた欄。
+    let got = path_of(&mutate(|v| {
+        v["evidence"][1]["references"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("url");
+    }));
+    assert_eq!(got.path, "evidence[1].references[1].url", "{got:?}");
+    // 参照の kind の語彙の誤り。
+    let got = path_of(&mutate(|v| {
+        v["evidence"][0]["references"][0]["kind"] = "blob".into()
+    }));
+    assert_eq!(got.path, "evidence[0].references[0].kind", "{got:?}");
+    // 証拠の語彙の誤り。
+    let got = path_of(&mutate(|v| v["evidence"][2]["stance"] = "maybe".into()));
+    assert_eq!(got.path, "evidence[2].stance", "{got:?}");
+    assert!(
+        got.detail.contains("期待: support・refute・unknown"),
+        "{got:?}"
+    );
+    // object の欄に文字列。
+    let got = path_of(&mutate(|v| v["acl"] = "internal".into()));
+    assert_eq!(got.path, "acl", "{got:?}");
+    assert!(got.detail.contains("期待: 公開範囲の object"), "{got:?}");
+    // 並びの最初の要素が入れ物の型の誤り。
+    let got = path_of(&mutate(|v| {
+        v["candidates"][0]["rejected_by"] = serde_json::json!([{"id": "x"}])
+    }));
+    assert_eq!(got.path, "candidates[0].rejected_by[0]", "{got:?}");
+    // 2 番目以降の要素が入れ物の型の誤り: 並びの欄。
+    let got = path_of(&mutate(|v| {
+        v["candidates"][0]["rejected_by"] = serde_json::json!(["ev-a", {"id": "x"}])
+    }));
+    assert_eq!(got.path, "candidates[0].rejected_by", "{got:?}");
+    assert!(
+        got.detail.contains("期待: 証拠 id の文字列の並び"),
+        "{got:?}"
+    );
+}

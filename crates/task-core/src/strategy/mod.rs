@@ -7,6 +7,7 @@
 
 pub mod envelope;
 mod hint;
+mod locate;
 pub mod review;
 #[cfg(test)]
 mod tests;
@@ -732,12 +733,12 @@ fn parse_document<'b>(
         );
     }
     // 付記 2026-12-11（pivot-fix4）D2: serde の誤りの位置を欄の path にし、期待する型と正しい例を足す。
-    match serde_path_to_error::deserialize::<_, StrategyDocument>(value) {
+    match serde_json::from_value::<StrategyDocument>(value) {
         Ok(doc) => Some((text, doc)),
         Err(e) => {
             if missing.is_empty() {
-                let message = e.inner().to_string();
-                let path = error_path(&e.path().to_string(), &message);
+                let message = e.to_string();
+                let path = locate::field_path::<StrategyDocument>(text, &message);
                 let expectation = hint::expectation(&path);
                 push(
                     out,
@@ -748,21 +749,6 @@ fn parse_document<'b>(
             }
             None
         }
-    }
-}
-
-/// serde の誤りの欄の path。根は空。欠けた欄の誤り（serde は object の位置を指す）は、その欄の名を足す
-/// （無い欄の誤りは serde_path_to_error がその欄を指す）。
-fn error_path(at: &str, message: &str) -> String {
-    let base = if at == "." { "" } else { at };
-    let field = message
-        .strip_prefix("missing field `")
-        .and_then(|rest| rest.split_once('`'))
-        .map(|(name, _)| name);
-    match field {
-        Some(name) if base.is_empty() => name.to_string(),
-        Some(name) => format!("{base}.{name}"),
-        None => base.to_string(),
     }
 }
 

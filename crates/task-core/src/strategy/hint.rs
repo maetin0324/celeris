@@ -411,15 +411,26 @@ pub(super) fn pattern(path: &str) -> String {
 }
 
 /// path の欄の（期待する型、例）。表に無い並びの要素は、並びの欄の行を使う（`candidates[0].rejected_by[1]` は
-/// `candidates[].rejected_by`）。
+/// `candidates[].rejected_by`）。参照の要素の中の欄（kind で欄が変わるので表に行が無い。例 欠けた
+/// `references[0].sha`）は、参照の要素の行を使う。
 pub(super) fn lookup(path: &str) -> Option<(&'static str, &'static str)> {
-    let mut key = pattern(path);
-    loop {
-        if let Some((_, expected, example)) = FIELDS.iter().find(|(p, _, _)| *p == key) {
-            return Some((expected, example));
+    let pattern = pattern(path);
+    let row = |key: &str| {
+        let mut key = key.to_string();
+        loop {
+            if let Some((_, expected, example)) = FIELDS.iter().find(|(p, _, _)| *p == key) {
+                return Some((*expected, *example));
+            }
+            key = key.strip_suffix("[]")?.to_string();
         }
-        key = key.strip_suffix("[]")?.to_string();
-    }
+    };
+    row(&pattern).or_else(|| {
+        let (element, _) = pattern.rsplit_once('.')?;
+        element
+            .ends_with("references[]")
+            .then(|| row(element))
+            .flatten()
+    })
 }
 
 /// detail の末尾に足す文（`期待: <型>。例 <例>`）。表に無い欄（`celeris.strategy/1` に無い欄）は消すことを書く。

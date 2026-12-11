@@ -12,9 +12,6 @@ sha2 = "0.10"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D2: 戦略の文書の型の誤りを欄の path で返す
-# （`strategy::parse_document`。axum が既に使う版で、Cargo.lock に足す crate は無い）。
-serde_path_to_error = "0.1"
 schemars = "1"
 # ADR 2026-11-07-health-review-integration D3.3: review 方針の高 risk の path class（`re.search` の正規表現）を
 # 計画の write path に当てる。

@@ -47,7 +47,16 @@ runbook の確認 4 の行を `sed` で抜き出したとき、手順 1 の `git
 運用者の既存の作業 tree `/local/celeris/data/scratch/goal-loop-real-llm/wt` には触れていない。確認 4 は `grep -q`・`cat-file -e` の行だけを選んで流し直した。
 
 ## 提出時の検査
-（下の節に書く）
+2026-12-11 15:37Z〜15:45Z に、commit「pivot-fix4 closeout: 記録 pivot-fix4.md と runbook の『pivot の再試行』に pivot-fix4 を足す（…）」の HEAD で流した。
+その後の差分はこの節と pivot-fix4.md の結果の行だけで、最後の commit の後に文書の検査を流し直した。
+- `bash scripts/dev/test-affected.sh` → **exit 0**（150 秒）。変更は文書だけで「試験対象の変更なし（docs のみ等）」。repo health は `verdict=pass`（`fail_grade=0`・`new=0`・
+  `worsened=3`・`existing=706`。worsened の 3 件は fix-key・fix-critic の記録と同じ数）、`doc.links`・`adr.numbers`・`progress.index`・`human-text`・`deps.cycle`（既存の 17 件）は pass。
+  health の道具の試験 `Ran 126 tests`・OK、`repo_health_gate: all checks passed`。
+- `cargo clippy --workspace -- -D warnings` → **exit 0**（59 秒）。
+- `cargo fmt --all -- --check` → **exit 0**。
+- `bash scripts/dev/check-doc-links.sh`・`bash scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check`・`sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv`・
+  `python3 scripts/dev/check-human-text.py` → 5 つとも **exit 0**（`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`、`check-doc-layout: ok`、`0 findings`）。
+- 範囲の確認 `sh "$CELERIS_WU_SCOPE_PATHS"` → 変えた path は `pivot-fix4.md`・`pivot-fix4/closeout.md`・`runbook.md` の 3 つだけ。
 
 ## 未解決事項
 - [pivot-fix4.md](../pivot-fix4.md) の『未解決事項』のとおり（ADR の付記 D3・D4・D5 の文面と実装の差、実 LLM の raw に返しの記録が無い、実 LLM の再試行は未実施）。

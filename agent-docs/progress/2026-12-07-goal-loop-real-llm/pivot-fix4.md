@@ -129,7 +129,8 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 - `pivot-fix4 fix-critic: 再現の試験 strategy_rewrite_key_critic（…）`・`pivot-fix4 fix-critic: Critic の対象（critic_subjects）が記録を数えるかを付記 D3 の判定 strategy::counts_record で決める（…）`・
   `pivot-fix4 fix-critic: dispatcher の Critic の対象の導き方を review::critic::subjects_in（…）に置き、…`・ADR の付記 D3 の読み手と記録の 2 件
 - `pivot-fix4 stub-e2e: stub の手順に assert (i)〜(vi)（…）。driver は停止の後に一時 DB から end 後の run と文書 task の判定を raw に写す` と記録 1 件
-- `pivot-fix4 closeout: 記録 pivot-fix4.md と runbook の『pivot の再試行』に pivot-fix4 を足す`
+- `pivot-fix4 closeout: 記録 pivot-fix4.md と runbook の『pivot の再試行』に pivot-fix4 を足す（止める条件を形の誤りの rejected に絞り、確認 4 を 18 行に、費用の累計に usd_missing の試行の既知の費用）`
+- `pivot-fix4 closeout: 記録に提出時の HEAD の検査の結果を書く`
 - 統合の commit: `integrate wu/adr (phase design)`・`integrate wu/fix-skill (phase fix)`・`integrate wu/fix-key (phase fix)`・`integrate wu/fix-end (phase fix)`・`integrate wu/stub-e2e (phase stub)`。
 
 ## leaf の記録
@@ -153,7 +154,13 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 - 流した後に見るもの: op `pause_after_end`・`drain`・`runs_after_end` を読む 1 項を足した。
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
-記録 [closeout.md](pivot-fix4/closeout.md) の『提出時の検査』に書く（test-affected・clippy・fmt・文書の検査・禁止の path・範囲）。
+2026-12-11 15:25Z〜15:45Z に流した。詳細は記録 [closeout.md](pivot-fix4/closeout.md) の『提出時の検査』。
+- `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/closeout-stub"` → exit 0（上の節）。
+- `bash scripts/dev/test-affected.sh` → exit 0（文書だけの変更で試験対象なし。repo health `verdict=pass`・`fail_grade=0`・`new=0`）。
+  Rust・Python の試験は各 leaf の提出時に流した（fix-critic の test-affected は `9112 tests run: 9112 passed`、stub-e2e の pilot の単体試験は `Ran 222 tests`・OK）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- `check-doc-links.sh`・`check-adr-numbers.sh`・`progress-index.sh --check`・`check-doc-layout.sh`・`check-human-text.py` → 5 つとも exit 0。
+- runbook の確認 4 の 18 行（branch 名を `HEAD` に替えて）→ 18 行とも `ok`。禁止の path の `git diff` → 0 行。
 
 ## 未解決事項
 - 実 LLM の C11 の pivot の再試行は未実施。人（運用者）が [runbook.md](runbook.md) の『pivot の再試行』で流す。その前に確認 4 の 18 行が `ok` になること

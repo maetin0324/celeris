@@ -1,17 +1,16 @@
 ---
 task: 01M9E8CT4T25MBRKH0XPH7MZWT
 unit: fix-release
-status: blocked
-updated: 2026-12-10
+status: done
+updated: 2026-12-11
 ---
 # WU fix-release: 回答・取り下げ・訂正・CoS の解放の判定を書き込みの transaction の中に移す
 
 ADR-0079 付記（2026-12-10）1.〜3. の表の 6（解放）を直した。基準は `$CELERIS_WU_BASE`（この WU の base）。
 
-状態: 実装と検査は済んだ。ただし計画の範囲 check の外の試験 file 4 つ（`crates/celeris/tests/actor_trace_flow2.rs`・
-`actor_trace_flow3.rs`・`actor_trace_flow4.rs`・`actor_trace/support.rs`）を変えたので、範囲 check は落ちる。この 4 つは
-`plan.rows()`・`plan.events()` を `SqliteStore::decision_resolve_apply_tx_at` に渡しており、`rows()` を消すと compile できない。
-範囲に `crates/celeris/tests/actor_trace` を足す replan を申告した（下の「範囲の外の変更」）。
+状態: done。実装は最初の run（2026-12-10）で済ませた。その run は範囲 check が `crates/celeris/tests/actor_trace` の 4 file で
+落ちたので replan を申告し、計画 v3 で範囲にその path が入った（下の「範囲の変更」）。2 回目の run（2026-12-11、計画 v5）は
+コードを変えず、計画の check を同じ HEAD で流し直した（下の「通過の出力」）。
 
 ## 直し方と理由（実装前 brief）
 
@@ -77,33 +76,41 @@ ADR-0079 付記（2026-12-10）1.〜3. の表の 6（解放）を直した。基
 - `needed_before_hold_race_release_withdraw`: 計画（`plan_withdraw`）の後に v が q を止める。直す前は取り消しの遷移の `from` が `pending`
   （exit 100）。直した後は `blocked`（止めの後の行を元に書く）。
 
-## 通過の出力（提出時の作業ツリーで実行）
+## 通過の出力（2 回目の run、提出時の HEAD で実行）
 
-- 2 つの解放の競合の試験: `cargo nextest run -p task-dispatch --lib -E 'test(/needed_before_hold_race_release_(answer|withdraw)$/)'`
-  → exit 0、2 tests run: 2 passed。
-- 計画の check 1: `cargo nextest run -p task-dispatch --lib -E '(test(/needed_before_hold_/) | test(/reask/)) - test(/needed_before_hold_race_decision_hold$/)'`
-  → exit 0、34 passed。`cargo nextest run -p task-ops --lib -E 'not test(/needed_before_hold_race_(adoption_hold|tree_adopt)$/)'`
-  → exit 0、671 passed（2 skipped）。
-- 計画の check 2: `cargo nextest run -p task-core -E 'test(/decision/)'` → exit 0、65 passed。`cargo nextest run -p task-api -E 'test(/decision/)'`
-  → exit 0、31 passed。
-- 計画の check 3: `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
-- 参考（計画の check ではない）:
-  - `cargo nextest run -p task-dispatch --lib -E 'test(/decision/) - test(/needed_before_hold_race_decision_hold$/)'` → exit 0、123 passed。
-  - `cargo nextest run -p task-api -E 'binary(cos_delivery_suite_b)'`（CoS の決定の操作・`cos_triage_override`）→ exit 0、36 passed。
-  - `cargo nextest run -p celeris -E 'binary(/^actor_trace/)'`（直した actor trace の 5 binary）→ exit 0、6 passed。
-  - `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（verdict pass、new 0・worsened 0）。
-  - `grep -rn -e 'decision_resolve_apply(' -e 'decision_resolve_apply_tx(' -e 'plan.rows()' -e 'plan.events()' crates` → 0 件。
-- 範囲 check（計画の `scope: true` の command）→ exit 1。範囲外の path は `crates/celeris/tests/actor_trace/support.rs`・
-  `crates/celeris/tests/actor_trace_flow2.rs`・`actor_trace_flow3.rs`・`actor_trace_flow4.rs` の 4 つだけ。
-- `bash scripts/dev/test-affected.sh` は流していない（段の統合 integrate-race で流す。repro-race の `decision_hold`・`adoption_hold`・
-  `tree_adopt` は fix-decide・fix-adopt が直すまで落ちる）。
+計画 v5 の check（この WU の 4 つ）。HEAD は commit「fix-release: 回答・取り下げ・訂正・CoS の解放の判定を書き込みの transaction の中
+（decision_resolve_apply_tx_at の口）に移し、外で組んだ行を書く入口を消す」。
 
-## 範囲の外の変更（replan の申告）
+- check 1: `cargo nextest run -p task-dispatch --lib -E '(test(/needed_before_hold_/) | test(/reask/)) - test(/needed_before_hold_race_decision_hold$/)'
+  && cargo nextest run -p task-ops --lib -E 'not test(/needed_before_hold_race_(adoption_hold|tree_adopt)$/)'
+  && cargo nextest run -p task-core -E 'test(/decision/)' && cargo nextest run -p task-api -E 'test(/decision/)'
+  && cargo nextest run -p celeris -E 'binary(/^actor_trace/)'` → exit 0。task-dispatch 34 passed（`needed_before_hold_race_release_answer`・
+  `_release_withdraw` を含む）、task-ops 671 passed（2 skipped）、task-core 65 passed、task-api 31 passed、celeris の actor trace 6 passed。
+- check 2: `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0。
+- check 3（`fix-adopt`・`fix-tick` の branch との `git merge-tree --write-tree`）→ exit 0（両方とも衝突なし）。加えて 2 つの branch を
+  `git grep` で見た: 消した API（`decision_resolve_apply`・`decision_resolve_apply_tx`・`plan.rows()`・`plan.events()`、3 引数の
+  `finish_answer`）を使う新しい呼び出しは無い（当たるのはこの branch が直した既存の呼び出し元だけ）。`fix-tick` は `hold.rs` に関数を
+  足すだけで、この branch が使う `answered_after_last_plan_fn`・`held_by_decisions`・`names_unit` は変えない。`fix-adopt` は
+  `decision.rs`・store の `decisions.rs`・`JudgeContext` を変えない。merge した木の compile は確かめていない（integrate-race が流す）。
+- check 4（範囲 check。`crates/celeris/tests/actor_trace` を含む v5 の正規表現）→ exit 0。
 
-計画の範囲 check は `crates/celeris/tests/` を許さない。`AnswerPlan::rows()`・`events()` を消し、`decision_resolve_apply_tx_at` に口を
-渡す（Objective の「外で組んだ行を書く経路を型で消す」）と、celeris の actor trace の試験 4 file（6 か所）が compile できない。
-回避策（`rows()` を空で残す・口の無い `_tx_at` を残す）は外で組んだ行を書く入口を残すので取らなかった。4 file の直しは呼び出しの
-置き換えだけで、期待値は変えていない（上の 6 passed）。範囲 check の正規表現に `crates/celeris/tests/actor_trace` を足す replan を求めた。
+最初の run（2026-12-10）で、上と別に流した参考の検査（同じコード）:
+- 2 つの解放の競合の試験だけ: `cargo nextest run -p task-dispatch --lib -E 'test(/needed_before_hold_race_release_(answer|withdraw)$/)'`
+  → exit 0、2 passed。
+- `cargo nextest run -p task-dispatch --lib -E 'test(/decision/) - test(/needed_before_hold_race_decision_hold$/)'` → exit 0、123 passed。
+- `cargo nextest run -p task-api -E 'binary(cos_delivery_suite_b)'`（CoS の決定の操作・`cos_triage_override`）→ exit 0、36 passed。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（verdict pass、new 0・worsened 0）。
+- `grep -rn -e 'decision_resolve_apply(' -e 'decision_resolve_apply_tx(' -e 'plan.rows()' -e 'plan.events()' crates` → 0 件。
+
+`bash scripts/dev/test-affected.sh` は流していない（段の統合 integrate-race で流す。repro-race の `decision_hold` は fix-decide が
+直すまで落ちる）。
+
+## 範囲の変更
+
+最初の計画の範囲 check は `crates/celeris/tests/` を許さなかった。Objective どおり `AnswerPlan::rows()`・`events()` を消し
+`decision_resolve_apply_tx_at` に口を渡すと、celeris の actor trace の試験 4 file（6 か所）が compile できない。回避策（`rows()` を
+空で残す・口の無い `_tx_at` を残す）は外で組んだ行を書く入口を残すので取らず、replan を申告した。計画 v3 で範囲に
+`crates/celeris/tests/actor_trace` が入った。4 file の直しは呼び出しの置き換えだけで、期待値は変えていない。
 
 ## 残る点（この WU で変えていないもの）
 

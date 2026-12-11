@@ -56,10 +56,17 @@ updated: 2026-12-11
 - `cargo nextest run -p task-dispatch -E 'test(strategy_rewrite_) | test(strategy_doc_type_) | test(/nontree_decisions/)'`: exit 100、13 件中 12 件 PASS（既存の `strategy_doc_type_`・`nontree_decisions` は通る）、
   `strategy_rewrite_approve_` 1 件 FAIL。
 - `cargo nextest run -p task-ops -p task-dispatch --no-fail-fast -E 'test(strategy_rewrite_)'`: exit 100、5 件中 3 件 FAIL。
-- `cargo fmt --all -- --check`・`cargo clippy --workspace -- -D warnings`・`bash scripts/dev/test-affected.sh`: 結果は下の「検査」に書く。
+- repo の検査の結果は下の「検査」に書く。
 
-## 検査
-（提出の前に追記する）
+## 検査（提出時の HEAD で実行）
+- `cargo fmt --all -- --check`: exit 0。
+- `cargo clippy --workspace -- -D warnings`: exit 0。
+- `cargo clippy -p task-ops -p task-dispatch --tests`: exit 0。警告は既存の file（`strategy_tests.rs` の既存の試験の型、`goal_loop_impl_e2e.rs` 等）だけで、足した file には無い。
+- `bash scripts/dev/test-affected.sh`: exit 100（対象 crate は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・task-ops・task-worker と web）。
+  nextest は `7308 tests run: 7305 passed (19 slow), 3 failed, 34 skipped`。落ちたのは上の再現の 3 件だけ（意図どおり）。web は tsc -b が通り、vitest 777 passed、
+  node --test 110 pass。nextest が落ちたので script の doc test（`cargo test --doc --workspace`）は走っていない。
+- `cargo test --doc -p task-ops -p task-dispatch`: exit 0（doc test は 0 件）。
+- `sh scripts/dev/progress-index.sh --check`: exit 0（`progress-index --check: ok`）。
 
 ## 変えていないもの
 C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・goal-loop-eval・評価器の prompt・rubric・`approval-item5.json`、production の code、skill、scripts。

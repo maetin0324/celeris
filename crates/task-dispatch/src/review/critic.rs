@@ -8,7 +8,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use task_core::strategy_critic::{CriticSubject, bare_sha256};
+use task_core::strategy_critic::{CriticSubject, bare_sha256, critic_subjects};
+use task_core::{ArtifactRef, Event};
 use task_worker::protocol::{
     CriticCheckOut, ReviewOutput, StrategyCriticRequest, StrategyCriticSubject,
 };
@@ -19,6 +20,15 @@ use super::Verdict;
 pub(crate) const CRITIC_KIND: &str = "strategy_critic";
 /// D3.5: `reason` の上限の文字数。
 const REASON_MAX_CHARS: usize = 2000;
+
+/// task の events（すべての run）から Critic の対象を導く。記録を数えるかは ADR 2026-12-07-goal-loop-real-llm-loop
+/// 付記 2026-12-11（pivot-fix4）D3 の判定（`task_core::strategy::counts_record`）で、記録の file は Critic が文書を読む
+/// のと同じ `workspace_dir`（task の足回り）から読む。
+pub(crate) fn subjects_in(workspace_dir: &Path, events: &[(u64, Event)]) -> Vec<CriticSubject> {
+    critic_subjects(events, |a: &ArtifactRef| {
+        std::fs::read(task_worker::artifact::absolute_path(workspace_dir, a)).ok()
+    })
+}
 
 /// 1 回の final review の Critic（暗黙の条件の番号と対象）。
 pub(crate) struct Critic {

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use task_core::strategy_critic::{CriticSubject, critic_subjects};
+use task_core::strategy_critic::CriticSubject;
 use task_core::*;
 use task_worker::Terminal;
 use task_worker::protocol::RunRequest;
@@ -110,12 +110,7 @@ fn subjects_in(dir: &std::path::Path) -> (Vec<CriticSubject>, String) {
             },
         },
     )];
-    (critic_subjects(&events, read_in(dir)), sha)
-}
-
-/// dispatcher（`review_spawn`）と同じ記録の file の読み手（task の workspace からの相対 path）。
-fn read_in(dir: &std::path::Path) -> impl FnMut(&ArtifactRef) -> Option<Vec<u8>> + '_ {
-    move |a| std::fs::read(task_worker::artifact::absolute_path(dir, a)).ok()
+    (super::subjects_in(dir, &events), sha)
 }
 
 fn ok(reason: &str) -> serde_json::Value {
@@ -360,7 +355,7 @@ fn rewritten_v2_subjects(dir: &std::path::Path) -> (Vec<CriticSubject>, String) 
         ));
     }
     let sha = task_worker::artifact::sha256_file(&full).expect("sha");
-    (critic_subjects(&events, read_in(dir)), sha)
+    (super::subjects_in(dir, &events), sha)
 }
 
 /// 付記 pivot-fix4 D3: 型に合わない v2 の後に同じ path を正しい v2 に書き直した文書 task の final review は、暗黙の条件

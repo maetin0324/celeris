@@ -53,6 +53,22 @@ exit 1 で知る」と書き、返った要求は決定にならず、書き手�
   5 件中 4 passed・1 failed。落ちたのは `strategy_rewrite_skill_returned_known_by_check`
   （`panicked at crates/task-api/tests/strategy_next.rs:631:13: 『手順』に『返されたかは `celerisctl strategy check` の exit 1 で知る』が無い`）。
 - 直した後: `cargo nextest run -p task-api --test strategy_next` → exit 0、12 tests run: 12 passed（新しい試験、`strategy_rewrite_skill_` 2 件、`strategy_next_skill_` 2 件を含む）。
+- WU の check（計画 v4）: 計画 v3 の check は nextest の出力から `PASS.*strategy_rewrite_skill_returned_known_by_check` を grep したが、repo の
+  `.config/nextest.toml` の `[profile.default]` が `status-level = "fail"` なので通った試験の `PASS` の行が出ず、成果によらず exit 1 だった
+  （出力は `Summary [   0.009s] 5 tests run: 5 passed, 7 skipped` だけ）。この WU は plan_issue で申告し、計画 v4 が check の nextest に
+  `--status-level pass` を渡す形に直した（`.config/nextest.toml` は変えていない）。直した check
+  `cargo nextest run -p task-api --test strategy_next --status-level pass -E 'test(strategy_rewrite_skill_) | test(strategy_next_skill_)'`（rc 0 と
+  `PASS.*strategy_rewrite_skill_returned_known_by_check` の grep）→ exit 0。出力:
+
+  ```
+  PASS [   0.009s] (1/5) task-api::strategy_next strategy_rewrite_skill_document_objective_checks_before_submitting
+  PASS [   0.009s] (2/5) task-api::strategy_next strategy_next_skill_next_version_section_does_not_wait_for_the_failure_item
+  PASS [   0.009s] (3/5) task-api::strategy_next strategy_rewrite_skill_returned_known_by_check
+  PASS [   0.010s] (4/5) task-api::strategy_next strategy_next_skill_refusal_table_has_the_two_create_codes
+  PASS [   0.011s] (5/5) task-api::strategy_next strategy_rewrite_skill_refusal_rows_follow_the_codes
+  Summary [   0.011s] 5 tests run: 5 passed, 7 skipped
+  ```
+
 - `bash scripts/dev/test-affected.sh` → exit 0。対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker と web。
   nextest 6532 tests run: 6532 passed、33 skipped。web の tsc -b は通り、vitest 777 passed、node --test pass 110・fail 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
@@ -70,10 +86,6 @@ exit 1 で知る」と書き、返った要求は決定にならず、書き手�
 
 ## 未解決事項
 
-- 計画の check（`cargo nextest run -p task-api --test strategy_next -E 'test(strategy_rewrite_skill_) | test(strategy_next_skill_)'` の出力から
-  `PASS.*strategy_rewrite_skill_returned_known_by_check` を grep する）は、成果によらず exit 1 になる。repo の `.config/nextest.toml` が `status-level = "fail"`
-  なので、nextest は通った試験の `PASS` の行を出さない（出るのは `Summary [...] 5 tests run: 5 passed, 7 skipped` だけ）。同じ command に `--status-level pass`
-  を足すと `PASS ... strategy_rewrite_skill_returned_known_by_check` が出て exit 0 になる（attempt 2 で確かめた）。check の直しを plan_issue で申告した。
 - runbook『pivot の再試行』の 236 行付近は返しの文を持つが、この WU の範囲の外（reclose が記録 pivot-fix4.md と合わせて見る）。
 
 ## 提案

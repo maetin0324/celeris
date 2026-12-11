@@ -546,3 +546,63 @@ fn strategy_next_skill_refusal_table_has_the_two_create_codes() {
         );
     }
 }
+
+// ---- strategy_rewrite_skill_（ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix4 D1・D2・D4・D6） ----
+
+/// 不変条件（D1・D4）: 文書 task の objective に写す手順 1 と、次の版の依頼の節が、出す前の検査 `celerisctl strategy check`、
+/// 同じ版・同じ `idempotency_key` での書き直し、開いた `rejected` の決定に CoS が答えないことを書いている。C11 の試行では
+/// 書き手が出す前に検査できず、v2 を 5 回はねられた。`strategy_next_skill_` は pivot-fix3 の語（回答を待たない・genre）だけを見るので、
+/// この 3 つの指示の欠けは検出できない（skill の文で API の挙動は変わらない）。
+#[test]
+fn strategy_rewrite_skill_document_objective_checks_before_submitting() {
+    let text = skill_text();
+    let steps = section(&text, "手順");
+    let next = section(&text, "案件の controller から戦略の次の版の依頼");
+    for (name, body) in [("手順", steps), ("次の版の依頼", next)] {
+        for needle in [
+            "celerisctl strategy check",
+            "exit 0",
+            "同じ版",
+            "strategy:<strategy_id>:v<n>",
+            "key を占めない",
+        ] {
+            assert!(
+                body.contains(needle),
+                "節『{name}』に『{needle}』が無い:\n{body}"
+            );
+        }
+    }
+    assert!(
+        next.contains("`rejected`") && next.contains("CoS は答えず"),
+        "次の版の依頼の節に開いた rejected の決定に CoS が答えない規則が無い:\n{next}"
+    );
+}
+
+/// 不変条件（D2・D3・D6）: 拒否の code の表の `strategy_invalid` と `strategy_idempotency_conflict` の行が、書き手の次の手
+/// （理由の path を読む・出す前の検査・型に合わない版は key を占めない）を書いている。旧い行は「次の版を作る」だけで、
+/// 型の誤りを同じ版で書き直す手が無かった。表の行の文を読む試験は 2 つの 422 の行（`strategy_next_skill_`）だけ。
+#[test]
+fn strategy_rewrite_skill_refusal_rows_follow_the_codes() {
+    let text = skill_text();
+    let table = section(&text, "拒否の code ごとの次の手");
+    let row = |code: &str| {
+        table
+            .lines()
+            .find(|l| l.starts_with(&format!("| `{code}` |")))
+            .unwrap_or_else(|| panic!("拒否の code の表に `{code}` の行が無い"))
+    };
+    let invalid = row("strategy_invalid");
+    for needle in ["path", "期待する型", "同じ版", "celerisctl strategy check"] {
+        assert!(
+            invalid.contains(needle),
+            "`strategy_invalid` の行に『{needle}』が無い: {invalid}"
+        );
+    }
+    let conflict = row("strategy_idempotency_conflict");
+    for needle in ["型に合う別の sha256", "celerisctl strategy check"] {
+        assert!(
+            conflict.contains(needle),
+            "`strategy_idempotency_conflict` の行に『{needle}』が無い: {conflict}"
+        );
+    }
+}

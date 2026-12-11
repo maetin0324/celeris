@@ -28,6 +28,11 @@
      v1 には `selected` を書かない（`selected` の無い版は `open` の候補 2〜3 件）。
    - `result.json` の `decisions` で決定 `strategy-approve-v<n>`（`needed_before: ["self"]`、選択肢 `approve`・`reject`、
      question に `strategy/<strategy_id>/v<n>.json` と `sha256:<64 桁 hex>` を 1 回だけ書く）を出すこと。
+   - 出す前の検査: `strategy-approve-v<n>` を `result.json` に書く前に `celerisctl strategy check strategy/<strategy_id>/v<n>.json` を流し、
+     exit 0 になるまで文書を直すこと（exit 1 は違反を `<code> <path>: <detail>` で 1 行ずつ出す。dispatcher が承認の要求を検査する関数と同じ）。
+   - 書き直し: 検査の違反か、次の run の前置きに返った「前の run の承認の要求を受け付けなかった理由」の、欄の path・期待する型・例のとおりに直し、
+     同じ版・同じ name・同じ `idempotency_key`（`strategy:<strategy_id>:v<n>`）で書き直すこと。版の番号を上げない（型に合わない版は記録されず key を占めない）。
+     `source.kind` が `celeris_task_run` なら `actor.id` は書き直す run の id（`CELERIS_RUN_ID`）にすること。
    - acceptance には `reviewer` の条件を入れる（Critic は戦略の成果物があれば自動で足されるが、内容の条件は別に要る）。
 2. **人の承認と Critic を待つ。** 順は「人の承認 → 継続の run → final review の Critic」。人が Web の受信箱か人の token で答える。
    - CoS・operator・mcp の回答は人の承認に数えない（gate は最後の `DecisionAnswered.by` が `human:` で始まるときだけ承認とみなす）。
@@ -97,7 +102,8 @@ dispatcher が評価を決定的な規則（R1〜R7）で確かめ、root の成
 
 ## 案件の controller から戦略の次の版の依頼（review 不合格・grader 未達）を受けたとき
 
-契約の正本は [ADR 2026-12-07-goal-loop-real-llm-loop](../../../agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md) の付記 2026-12-09（unit pivot-rule）。
+契約の正本は [ADR 2026-12-07-goal-loop-real-llm-loop](../../../agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md) の付記 2026-12-09（unit pivot-rule）と、
+文書の出す前の検査・書き直しの付記 2026-12-11（pivot-fix4）D1〜D4。
 controller が戦略を付けて起票した root（`launch_root` の `refs` に戦略の版の参照がある root）が不成功で終わると、controller は同じ版で再試行せず、
 CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は checkpoint の replan と同じ手順で、違うのは根拠が途中評価の記録でなく root の終わり方であること。
 
@@ -118,6 +124,10 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
    - root が実行した候補（root の objective の selected の候補）が反証されたなら `state: rejected`・`rejected_by`（その反証の証拠の id）にし、別の `open` の候補を `selected` にする。
      selected が root の候補と同じ版・`selected` の無い版では、controller は次の root を起票しない（待ちが続く）。
    - `change_reason` に root の id と `理由:` の値を書く。前の版の反証の証拠と `rejected` の候補を同じ内容で残す。
+   - 手順 1 の「出す前の検査」と「書き直し」の 2 行をそのまま写す: `strategy-approve-v<n>` を `result.json` に書く前に
+     `celerisctl strategy check strategy/<strategy_id>/v<n>.json` を流し exit 0 を確かめる。はねられたら（検査の exit 1、または次の run の前置きに返った理由）、
+     理由の欄の path・期待する型・例のとおりに直し、同じ版・同じ name・同じ `idempotency_key`（`strategy:<strategy_id>:v<n>`）で書き直す（型に合わない版は key を占めない）。
+     例: `"rejected_by": "ev-root-refute"` ははねられる。`"rejected_by": ["ev-root-refute"]`（証拠 id の文字列の並び）に直す。
 3. **root を起票しない。** 人が `strategy-approve-v<n>` を承認すると、controller が承認済みの版を読み、試行の上限（`max_root_attempts_per_outcome`）の内で次の root を起票する
    （規則 `pc/review-failed/strategy-next`・`pc/grader-not-reached/strategy-next`）。CoS は Outcome の root を `task.create` しない（controller が `enabled` の案件では
    `project_controller_owns_launch` で断られる）。`refute` の証拠を持つ版では、起票の前に controller が root の途中評価（`pc/checkpoint/evaluate`）を出し、
@@ -126,6 +136,9 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
    `waiting_on` に人の承認 `strategy-approve-v<n>` を書く。root の失敗の件を `waiting_on` に書かない。brief の更新だけで終えず、次の版の文書 task を起票する。
 5. **人の決定・変えないもの・停滞。** 前の節の手順 5〜7 と同じ。人の判断は決定 `strategy-approve-v<n>` で受ける。CoS は受信箱の root の失敗の件に答えず、
    その回答を待たない（人がその件に答えるまで次の版を書かずに待つと、案件は進まない）。別の候補を `selected` にする版は人の承認で決まり、CoS は `strategy-approve-v<n>` に答えない。
+   文書 task に開いた `rejected`・`rejected-<k>` の決定（worker の決定の要求を受け付けなかったまとめ）があっても、CoS は答えず、取り下げない（人が受信箱で扱う）。
+   文書の検査ではねられた承認の要求は決定にならず、理由が同じ task の次の run に返り、書き手が同じ版を書き直す。正しい版が出れば、開いた `rejected` に
+   誰も答えなくても決定 `strategy-approve-v<n>` が開く（付記 pivot-fix4 D4）。CoS は書き直しを待ち、`strategy-approve-v<n>` の人の回答を待つ。
    review 不合格の root の後の起票では、controller の no-progress guard が受信箱で人に 1 回聞き、phase が `blocked` になることがある（root の失敗の件とは別の件）。
    そのときは CoS は別の経路で続けず、guard の件の人の判断を待つ。
 
@@ -157,6 +170,10 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
 拒否も操作の記録として `idempotency_key` を持つ。同じ key で直した body を送ると 409 `chat_conflict`、同じ key と同じ body は前の拒否の記録
 （`rejected`）を 200 で返すだけで task は作られない。直した body は新しい `idempotency_key`（元の key に `-r<k>` を足す）で送る（どの code でも同じ）。
 
+`strategy_` の code は、文書 task の書き手（worker の run）が `strategy-approve-v<n>` を出したときの文書の検査でも出る（`celerisctl strategy check` と同じ関数、
+理由の形は `<code> <path>: <detail>`）。そのときは 422 でも決定でもなく、理由が同じ task の次の run の前置き（「前の run の承認の要求を受け付けなかった理由」）に返る。
+書き手の次の手は表の「書き手」の文に従う。CoS はこの返しに関わらない。形の誤り（決定の key・`needed_before` など）で開いた `rejected` の決定にも CoS は答えない。
+
 | code | 次の手 |
 |---|---|
 | `strategy_not_applicable` | `strategy` は `task.create` だけに付ける。他の操作から外す |
@@ -164,9 +181,9 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
 | `strategy_stale` | Project.request・承認済み Roadmap の版が変わったか、より新しい承認済みの版がある。最新の版を参照するか、今の request・Roadmap に合わせた次の版を作る |
 | `strategy_other_project` | 文書・文書の task・参照が別の案件。この案件の文書を使う |
 | `strategy_unapproved` | 人の承認（`human:` の回答の `approve`）を待つ。CoS が代わりに答えない |
-| `strategy_invalid` | 文書の形・上限の違反。指摘を直した次の版を作る（同じ name を上書きしない） |
+| `strategy_invalid` | 文書の形・上限の違反。理由の欄の path（例 `candidates[0].rejected_by`）・期待する型・例を読んで直す。CoS の起票: 参照した版は変えないので、指摘を直した次の版を作る（同じ name を上書きしない）。書き手: 型に合わない版（欄の型・語彙の誤り、未知の欄、必須の欄の欠け）は記録されず key を占めないので、同じ版・同じ name・同じ `idempotency_key` で書き直し、`celerisctl strategy check` が exit 0 になってから出し直す |
 | `strategy_refute_removed` | 前の版の反証の証拠を同じ内容で残した次の版を作る |
-| `strategy_idempotency_conflict` | 同じ版に 2 つの sha256 がある。版の番号を上げた新しい版を作る |
+| `strategy_idempotency_conflict` | 同じ版の key（`strategy:<strategy_id>:v<n>`）に、型に合う別の sha256 の記録（同じ task の同じ name の先の成果物か、人が承認した同じ版）がある。型に合わない先の版は数えないので、型の誤りを同じ版で書き直してもこの code は出ない。出たら同じ版は通らないので、版の番号を上げた新しい版を作る。書き手は、型に合うが他の検査（上限・`actor.id`・`idempotency_key` の形など）に落ちる版を run の終わりに残さない（記録されると key を占める。`celerisctl strategy check` で exit 0 にしてから出す） |
 | `strategy_experiment_phase` | 実験段階の版では、`open` の候補ごとに atomic の実験 task だけを起票する。本実装は実験の結果を見て `selected` を決めた次の版を作ってから |
 | `strategy_uncritiqued` | 文書の task の review（Critic）が済んで `done` になるのを待つ。Critic が不合格なら、指摘を直した次の版を作る |
 | `strategy_revisit_rejected` | 却下した候補を使わない・選ばない・消さない。戻す必要があると考えるなら人に聞く（大きな戦略変更は人だけが決める） |

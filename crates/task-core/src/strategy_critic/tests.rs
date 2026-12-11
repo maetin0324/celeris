@@ -110,3 +110,92 @@ fn strategy_critic_rubric_is_fixed_c1_to_c5() {
     assert_eq!(ids, vec!["C1", "C2", "C3", "C4", "C5"]);
     assert!(CRITIC_RUBRIC.iter().all(|(_, text)| !text.is_empty()));
 }
+
+// ---------------------------------------------------------------- 付記 2026-12-11（pivot-fix4）D3 の読み手としての Critic の対象
+
+const V2: &str = include_str!("../strategy/fixtures/v2-keeps-refute.json");
+const SID: &str = "arch-v4-cycle";
+
+fn sha_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// v2 の文書の byte 列。`rejected_by_string` なら rejected の候補の `rejected_by` を文字列にした型に合わない版（raw の
+/// rejected の 1 回目と同じ形）。`title` が空でなければ候補 0 の title を変えた別の型に合う版。
+fn v2_doc(rejected_by_string: bool, title: &str) -> Vec<u8> {
+    let mut doc: serde_json::Value = serde_json::from_str(V2).expect("fixture");
+    if rejected_by_string {
+        doc["candidates"][1]["rejected_by"] = serde_json::json!("e-pilot-refute");
+    }
+    if !title.is_empty() {
+        doc["candidates"][0]["title"] = serde_json::json!(title);
+    }
+    serde_json::to_vec_pretty(&doc).expect("json")
+}
+
+fn produced_at(seq: u64, run_id: &str, path: &str, sha256: &str) -> (u64, Event) {
+    let (_, mut event) = produced(seq, run_id, &crate::strategy::artifact_name(SID, 2), sha256);
+    if let Event::ArtifactProduced { artifact, .. } = &mut event {
+        artifact.path = path.into();
+    }
+    (seq, event)
+}
+
+/// 付記 pivot-fix4 D3: 型に合わない v2 を記録した後に同じ path を正しい v2 に書き直して記録した task は、Critic の対象が
+/// 正しい v2 の 1 件だけで衝突しない（型に合わない記録と書き換わった記録は数えない）。
+///
+/// 守る不変条件: Critic の対象は idempotency の key と同じ記録だけを数える（stub-writer の stub の手順で、書き直した v2 の
+/// 文書 task が final review の `strategy_critic` で「has two sha256 (conflict)」になった）。
+/// 既存の試験で検出できない理由: `strategy_critic_same_name_two_sha_is_conflict` は file の無い sha256 だけで、記録の file の
+/// 中身（型・書き換え）を見る試験が無い。
+#[test]
+fn strategy_rewrite_key_critic_rewritten_v2_is_one_subject_without_conflict() {
+    let invalid = v2_doc(true, "");
+    let valid = v2_doc(false, "");
+    let (invalid_sha, valid_sha) = (sha_hex(&invalid), sha_hex(&valid));
+    assert_ne!(invalid_sha, valid_sha);
+    let path = format!("artifacts/{}", crate::strategy::artifact_name(SID, 2));
+    let events = vec![
+        produced_at(1, "run-1", &path, &invalid_sha),
+        produced_at(2, "run-2", &path, &valid_sha),
+    ];
+    // 同じ path の書き直しなので、file は今は正しい v2 の byte 列だけ。
+    let read = |_: &ArtifactRef| Some(valid.clone());
+    let subjects = critic_subjects(&events);
+    let _ = read;
+    assert_eq!(subjects.len(), 1, "{subjects:?}");
+    assert!(!subjects[0].conflict, "{subjects:?}");
+    assert_eq!(subjects[0].sha256, valid_sha);
+    assert_eq!(subjects[0].version, 2);
+    assert_eq!(subjects[0].path, path);
+}
+
+/// 対照: 型に合う 2 つの v2（sha256 違い）がどちらも記録のまま読めるなら、今どおり衝突する。file が読めない記録も数える
+/// （fail closed）ので、読めない 2 つの sha256 も衝突する。
+///
+/// 守る不変条件: 書き直しの扱いを変えても、同じ版に 2 つの有効な文書がある task は Critic の条件で不合格になる。
+/// 既存の試験で検出できない理由: 既存の衝突の試験は file を読まない（読み手の無い）導き方だけを見る。
+#[test]
+fn strategy_rewrite_key_critic_two_valid_v2_still_conflict() {
+    let first = v2_doc(false, "");
+    let second = v2_doc(false, "書き直した別の案");
+    let (first_sha, second_sha) = (sha_hex(&first), sha_hex(&second));
+    assert_ne!(first_sha, second_sha);
+    let events = vec![
+        produced_at(1, "run-1", "artifacts/a/v2.json", &first_sha),
+        produced_at(2, "run-2", "artifacts/b/v2.json", &second_sha),
+    ];
+    let read = |a: &ArtifactRef| {
+        Some(if a.path == "artifacts/a/v2.json" {
+            first.clone()
+        } else {
+            second.clone()
+        })
+    };
+    let _ = read;
+    let subjects = critic_subjects(&events);
+    assert_eq!(subjects.len(), 1, "{subjects:?}");
+    assert!(subjects[0].conflict, "two valid v2 still conflict");
+    assert_eq!(subjects[0].sha256, second_sha);
+}

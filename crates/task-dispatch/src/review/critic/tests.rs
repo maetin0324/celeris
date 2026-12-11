@@ -313,3 +313,89 @@ async fn strategy_critic_reuse_not_applied() {
         .expect("critic verdict");
     assert!(!critic.pass, "{:?}", out.verdicts);
 }
+
+// ---------------------------------------------------------------- 付記 2026-12-11（pivot-fix4）D3 の読み手としての Critic
+
+const V2: &str = include_str!("../../../../task-core/src/strategy/fixtures/v2-keeps-refute.json");
+
+/// workspace に型に合わない v2（rejected_by が文字列）を置いて記録し、同じ path を正しい v2 に書き直して記録する
+/// （stub-writer の書き手と同じ順）。dispatcher と同じ導き方の対象と、正しい v2 の sha256 を返す。
+fn rewritten_v2_subjects(dir: &std::path::Path) -> (Vec<CriticSubject>, String) {
+    let name = task_core::strategy::artifact_name("arch-v4-cycle", 2);
+    let path = format!("artifacts/{name}");
+    let full = dir.join(&path);
+    std::fs::create_dir_all(full.parent().expect("parent")).expect("mkdir");
+    let mut doc: serde_json::Value = serde_json::from_str(V2).expect("fixture");
+    let valid = serde_json::to_vec_pretty(&doc).expect("json");
+    doc["candidates"][1]["rejected_by"] = serde_json::json!("e-pilot-refute");
+    let invalid = serde_json::to_vec_pretty(&doc).expect("json");
+    let mut events = Vec::new();
+    for (seq, (run, bytes)) in [("wu-run-1", invalid), ("wu-run-2", valid)]
+        .into_iter()
+        .enumerate()
+    {
+        std::fs::write(&full, &bytes).expect("doc");
+        let sha = task_worker::artifact::sha256_file(&full).expect("sha");
+        events.push((
+            seq as u64 + 1,
+            Event::ArtifactProduced {
+                run_id: run.into(),
+                artifact: ArtifactRef {
+                    name: name.clone(),
+                    path: path.clone(),
+                    sha256: sha,
+                    kind: "file".into(),
+                    declared: true,
+                },
+            },
+        ));
+    }
+    let sha = task_worker::artifact::sha256_file(&full).expect("sha");
+    (critic_subjects(&events), sha)
+}
+
+/// 付記 pivot-fix4 D3: 型に合わない v2 の後に同じ path を正しい v2 に書き直した文書 task の final review は、暗黙の条件
+/// `strategy_critic` が衝突（has two sha256）で落ちず、正しい v2 の Critic が全部 ok なら合格する。
+///
+/// 守る不変条件: 書き直しで承認まで進んだ v2 の文書 task は Critic の条件だけで failed にならない（stub-writer の stub の
+/// 手順で `stub_cos_v2_task` が failed になった）。
+/// 既存の試験で検出できない理由: Critic の試験の文書は 1 回の記録だけで、書き直しの 2 つの記録を通す試験が無い。
+#[tokio::test]
+async fn strategy_rewrite_key_critic_rewritten_v2_passes_strategy_critic() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (subjects, sha) = rewritten_v2_subjects(dir.path());
+    let mut critic = critic_json(&sha, &["cut-min-edges", "continue-pilots"], true);
+    critic["subjects"][0]["name"] = serde_json::json!("strategy/arch-v4-cycle/v2.json");
+    let json = serde_json::json!({
+        "verdicts": [{"criterion": 0, "pass": true, "reason": "ok"}],
+        "critic": critic,
+    });
+    let task = task_with(vec![Check::Reviewer], dir.path());
+    let stub = Arc::new(Stub {
+        review_json: json.to_string(),
+        seen: Mutex::new(Vec::new()),
+    });
+    let ws = LocalWorkspace::new(dir.path());
+    let out = review_task(
+        &task,
+        &ws,
+        dir.path(),
+        &dir.path().join("artifacts"),
+        &[],
+        Duration::from_secs(5),
+        ReviewExtras {
+            reviewer: Some(run_with(stub.clone())),
+            critic_subjects: subjects,
+            ..Default::default()
+        },
+    )
+    .await;
+    let critic = out
+        .verdicts
+        .iter()
+        .find(|v| v.criterion_idx == 1)
+        .expect("critic verdict");
+    assert!(!critic.reason.contains("conflict"), "{}", critic.reason);
+    assert!(critic.pass, "{:?}", out.verdicts);
+    assert!(out.all_pass(), "{:?}", out.verdicts);
+}

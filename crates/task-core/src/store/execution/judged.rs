@@ -3,11 +3,13 @@
 //! 書く（`instance_register_if` の `admit` と同じ形）。store は決定を解釈しない（規則は `task_ops::decision::hold`）。
 //! store は task-ops を呼べないので、規則は呼び出し側が口として渡す。
 //!
-//! 公開の書き込み（[`work_units_apply_judged_tx`]）は `SqliteStore::work_units_apply` と同じ引数に口を足した形で、
-//! [`SqliteStore::write_tx`] の中で呼ぶ関数にした（`SqliteStore` の method にしない。repo health の
-//! `size.responsibility-growth` が `SqliteStore` の method の数を見る。前例は `task_core::chat::attachments::attachment_provenance`）。
-//! 書く行を transaction の外で読んだ unit から組まない writer は [`work_units_judge_node_tx`] を使う（節点の unit を同じ
-//! transaction の中で読み、呼び出し側の組み立て関数 [`Build`] が行を組む。付記 1. の「外で読んだ行を書く行の元にしない」）。
+//! store の外の writer の口は [`work_units_judge_node_tx`] だけ（節点の unit を writer の transaction の中で読み、呼び出し側の
+//! 組み立て関数 [`Build`] が行を組む。付記 1. の「外で読んだ行を書く行の元にしない」）。[`SqliteStore::write_tx`] の中で呼ぶ関数に
+//! した（`SqliteStore` の method にしない。repo health の `size.responsibility-growth` が `SqliteStore` の method の数を見る。前例は
+//! `task_core::chat::attachments::attachment_provenance`）。渡された行をそのまま口に通して書く核（[`work_units_apply_judged_tx`]）は
+//! store の中だけに見え、呼ぶのは [`work_units_judge_node_tx`] と、書く行の出所が決まった store の writer
+//! （`execution_plan_adopt_tree_tx`・`execution_plan_replan_tx`・`recover_work_unit`〈CAS の後に transaction の中で読んだ行〉・
+//! `repair_apply`〈新しく足す repair の行〉。`tree_adopt_apply_tx` は [`work_units_judge_node_tx`] を通る）だけ。
 
 use rusqlite::{Connection, params};
 
@@ -32,11 +34,11 @@ pub struct JudgeContext {
 pub type Judge<'a> =
     &'a dyn Fn(&JudgeContext, WorkUnitRow, Vec<Event>) -> (WorkUnitRow, Vec<Event>);
 
-/// 判定つきの書き込み: [`SqliteStore::work_units_apply`] と同じ行・event を、呼び出し側の IMMEDIATE transaction `tx` の中で
+/// 判定つきの書き込みの核: [`SqliteStore::work_units_apply`] と同じ行・event を、呼び出し側の IMMEDIATE transaction `tx` の中で
 /// 口に通して書く。節点 `task_id` の決定・events を `tx` で読み、`inserted`・`updated` の行を 1 行ずつ（足す行、書き換える行の
-/// 順）`judge` に通してから、返った行と event を `work_units_apply` と同じ順で書く。他の crate の writer は
-/// [`SqliteStore::write_tx`] の中で呼ぶ（同じ transaction で止めを積む必要のある credential の再開・repair の行など）。
-pub fn work_units_apply_judged_tx(
+/// 順）`judge` に通してから、返った行と event を `work_units_apply` と同じ順で書く。行の出所は確かめないので、store の外には
+/// 出さない（呼び出し元は module doc）。
+pub(in crate::store) fn work_units_apply_judged_tx(
     tx: &Connection,
     task_id: TaskId,
     inserted: Vec<WorkUnitRow>,

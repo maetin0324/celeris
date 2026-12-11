@@ -15,9 +15,7 @@ use crate::decision::{
 use crate::execution_plan::{WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus};
 use crate::model::{Event, TaskId};
 use crate::store::tests::adopt_sample_plan_with_running_task;
-use crate::store::{
-    JudgeContext, SqliteStore, StoreError, work_units_apply_judged_tx, work_units_judge_node_tx,
-};
+use crate::store::{JudgeContext, SqliteStore, StoreError, work_units_judge_node_tx};
 
 fn raise(store: &SqliteStore, task_id: TaskId, needed_before: &str) {
     let opt = |k: &str| DecisionOption {
@@ -199,6 +197,10 @@ fn judged_write_stale_recover_does_not_call_the_judge() {
     assert!(transitions(&store, task.id).is_empty());
 }
 
+/// 守る不変条件: store の外の writer が外で組んだ遷移（書き換える行の行き先と `WorkUnitTransitioned`）は、
+/// [`work_units_judge_node_tx`] の組み立て関数が transaction の中で読んだ行に行き先だけを当てて書き（dispatch の
+/// `hold::transitions_build` と同じ形）、その行と event は口に通る（口の足した止めの遷移が writer の遷移の後ろに並ぶ）。
+/// 外で組んだ行をそのまま受ける公開の口は無い（核は store の中だけ）。
 #[test]
 fn judged_write_update_applies_the_judge_to_the_row_and_events() {
     let store = SqliteStore::open_in_memory().unwrap();
@@ -216,18 +218,26 @@ fn judged_write_update_applies_the_judge_to_the_row_and_events() {
         reason: "test".into(),
         run_id: None,
     };
+    // 外で組んだ行は unit の特定と行き先にだけ使い、書く行は transaction の中で読んだ行から組む。
+    let build = |units: &[WorkUnitRow]| {
+        let updated: Vec<WorkUnitRow> = units
+            .iter()
+            .filter(|u| u.id == row.id && u.status == from)
+            .map(|u| WorkUnitRow {
+                status: row.status,
+                ..u.clone()
+            })
+            .collect();
+        let events = if updated.is_empty() {
+            Vec::new()
+        } else {
+            vec![write.clone()]
+        };
+        (Vec::new(), updated, events)
+    };
     let seen = RefCell::new(Vec::new());
     store
-        .write_tx(|tx| {
-            work_units_apply_judged_tx(
-                tx,
-                task.id,
-                Vec::new(),
-                vec![row],
-                vec![write],
-                &hold_if_named(&seen),
-            )
-        })
+        .write_tx(|tx| work_units_judge_node_tx(tx, task.id, &build, &hold_if_named(&seen)))
         .map_err(|e: StoreError| e)
         .unwrap();
     let after = store.work_unit_get("wu-b").unwrap().unwrap();
@@ -250,8 +260,8 @@ fn judged_write_update_applies_the_judge_to_the_row_and_events() {
 /// 守る不変条件（`work_units_judge_node_tx`。ADR-0079 付記 2026-12-10 1.）: 組み立て関数は writer の IMMEDIATE transaction の
 /// 中で読んだ節点の unit を受け、書く行はそこから組まれる。外で読んだ後に他の writer が commit した状態（ここでは dispatch が
 /// `wu-b` の lease を取った `running`）は組み立てに見え、外で読んだ古い行（`ready`）で書き戻されない。
-/// 既存の試験で検出できない理由: 既存の `judged_write_*` は呼び出し側が組んだ行を渡す形（`work_units_apply_judged_tx`・
-/// `recover_work_unit`）だけで、書く行を transaction の外で読んだか中で読んだかを区別できない。
+/// 既存の試験で検出できない理由: 既存の `judged_write_*` は呼び出し側が組んだ行を渡す形（判定つきの書き込みの核
+/// `work_units_apply_judged_tx`・`recover_work_unit`）だけで、書く行を transaction の外で読んだか中で読んだかを区別できない。
 #[test]
 fn judged_write_judge_node_builds_from_the_rows_read_in_the_transaction() {
     let store = SqliteStore::open_in_memory().unwrap();

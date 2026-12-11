@@ -194,7 +194,7 @@ fn assert_replay_is_clean(store: &SqliteStore) {
 ///
 /// 既存の試験で検出できない理由: task-dispatch の `needed_before_hold_settle_external` と `unit_task_deps.rs`・`task_waits.rs` の
 /// 試験は、unit の行を読んでから `settle_external` の書き込みまでの間に他の writer を入れない（読んだ行が書く時点でも最新）。
-/// 外で読んだ行をそのまま `work_units_apply_judged_tx` に渡して id だけで行全体を書く形（今の形）でも通る。ここは試験専用の
+/// 外で読んだ行をそのまま判定つきの書き込みに渡して id だけで行全体を書く形（直す前の形）でも通る。ここは試験専用の
 /// hook（[`BEFORE_SETTLE_WRITE`]。読みの後・書き込みの transaction の前に 1 回だけ呼ぶ）の中で replan を commit し、別の
 /// thread（API）の書き込みが読みと書きの間に入る順を 1 thread で決定的に作る。
 #[test]

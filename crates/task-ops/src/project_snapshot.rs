@@ -1438,6 +1438,9 @@ mod reach_tests;
 mod strategy_tests;
 
 #[cfg(test)]
+mod strategy_rewrite_tests;
+
+#[cfg(test)]
 mod root_link_tests;
 
 #[cfg(test)]

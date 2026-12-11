@@ -417,8 +417,10 @@ impl Pilot {
         std::fs::create_dir_all(ws.join("artifacts")).unwrap();
         self.set_status(doc.task.id, Status::Reviewing, "worker_done");
         let task = self.store.get(doc.task.id).unwrap().unwrap();
-        let subjects =
-            task_core::strategy_critic::critic_subjects(&self.store.events_for(task.id).unwrap());
+        let subjects = task_core::strategy_critic::critic_subjects(
+            &self.store.events_for(task.id).unwrap(),
+            |a| std::fs::read(ws.join(&a.path)).ok(),
+        );
         assert_eq!(subjects.len(), 1, "the Critic reviews the document");
         assert_eq!(subjects[0].name, doc.name);
         let ok = |what: &str| json!({"ok": true, "reason": format!("stub Critic: {what}")});

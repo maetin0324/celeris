@@ -395,7 +395,14 @@ async fn strategy_review_regression_no_critic_subject_without_strategy_artifact(
     assert_eq!(status, 200, "{resp}");
     let bug_fix = w.task(resp["operation"]["target_id"].as_str().expect("target"));
     w.produce(&bug_fix, "run-bug-fix", "result.md", b"fixed\n");
-    let subjects = |t: &Task| critic_subjects(&w.env.store.events_for(t.id).expect("events"));
+    let subjects = |t: &Task| {
+        let dir =
+            task_ops::workspace::local_dir(&w.env.store, &w.env.view_context().workspace_roots, t)
+                .expect("workspace");
+        critic_subjects(&w.env.store.events_for(t.id).expect("events"), |a| {
+            std::fs::read(dir.join(&a.path)).ok()
+        })
+    };
     let own = subjects(&source);
     assert_eq!(
         own.len(),

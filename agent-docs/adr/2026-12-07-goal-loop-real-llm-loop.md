@@ -1152,6 +1152,13 @@ worker の run を起こした（mode off は controller だけを止める）�
   両方に使うか、manifest は別の型の判定を渡すかを決め、記録に書く（意味の違うものを 1 つにまとめない: 汎用規約 8）。
 - 型に合う文書どうしで sha256 が違えば今までどおり `strategy_idempotency_conflict`。型に合わないが意味の検査（actor・idempotency_key の形など）に落ちた文書は
   型に合うので key を占める。書き手は D1 で意味の検査まで通してから出す。
+- 同じ版の記録を数える 5 つ目の読み手 `task_core::strategy_critic::critic_subjects`（Critic の対象と衝突の印。task-dispatch `review/critic.rs` の暗黙の条件
+  `strategy_critic` と、task-api `cos/strategy_gate.rs` の「Critic の対象の版か」の判定が使う）も同じ判定で記録を数える（leaf fix-critic で追加）。判定は
+  1 件ずつの `task_core::strategy::counts_record(record, bytes)` に置き、`record_sha256s` と `critic_subjects` の両方がそれを呼ぶ。byte 列の読み手は呼び出し側が
+  渡す（task-dispatch は `review::critic::subjects_in` が Critic の文書を読む task の workspace から、task-api は `files::artifact_bytes`）。依存の向きは
+  `strategy_critic` → `strategy` だけ。型に合わない v2 の後に同じ path を正しい v2 に書き直した文書 task は、`strategy_critic` が衝突（has two sha256）で落ちない。
+  型に合う 2 つの記録が読めて sha256 が違えば今どおり衝突する。同じ版の sha256 を比べるが衝突を立てない読み手（task-ops `project_snapshot.rs` の文書の事実・
+  task-core `parent_checkpoint.rs`・task-ops `project_snapshot/strategy_series.rs` を通る `project_overview.rs`）は揃えない（理由は記録 pivot-fix4/fix-critic.md）。
 
 ### D4 正しい v2 が出たら、開いた rejected に答えなくても strategy-approve-v2 に進む
 - code で選んだ仕組み: **戦略の文書の検査（`strategy_approval_check` の `verify` の `Err`）だけで受け付けなかった `strategy-approve-v<n>` の要求は、
@@ -1181,7 +1188,7 @@ worker の run を起こした（mode off は controller だけを止める）�
 | 接頭辞 | 守る不変条件 | 既存の試験で検出できない理由 |
 |---|---|---|
 | `strategy_rewrite_detail_` | D1・D2: `rejected_by` を文字列で書いた v2 に、CLI と dispatcher の拒否が同じ違反を出し、path `candidates[<i>].rejected_by`・期待する型・正しい例を含む。正しい文書で CLI が exit 0 | 既存の試験は rule の集合だけを見て path と detail の文を見ない。CLI が無い |
-| `strategy_rewrite_key_` | D3: 型に合わない v2 の `ArtifactProduced` の後に同じ版の正しい v2 を出しても `strategy_idempotency_conflict` にならない。型に合う 2 つの sha256 違いは今どおり衝突。4 つの読み手が同じ関数を使う | 既存の衝突の試験（`strategy/tests.rs:414-423`）は文脈の `key_sha256s` を手で作り、store からの導出を見ない |
+| `strategy_rewrite_key_` | D3: 型に合わない v2 の `ArtifactProduced` の後に同じ版の正しい v2 を出しても `strategy_idempotency_conflict` にならない。型に合う 2 つの sha256 違いは今どおり衝突。4 つの読み手が同じ関数を使い、Critic の対象（`strategy_rewrite_key_critic`）も同じ判定で数える | 既存の衝突の試験（`strategy/tests.rs:414-423`）は文脈の `key_sha256s` を手で作り、store からの導出を見ない |
 | `strategy_rewrite_approve_` | D4: 文書の検査で落ちた承認の要求は `rejected` の決定を作らず task を ready に戻し、次の run の前置きに理由が入る。次の run の正しい v2 で `strategy-approve-v2` の決定が開く | 既存の試験は拒否がまとめの決定になること（ADR 2026-11-18）だけを見る |
 | `strategy_rewrite_end_` | D5: end の後に pause が呼ばれ、新しい run が起きない。end の時点で走る task の run を drain が待つ | `test_pilot_drain.py` は chat run だけを入れる |
 

@@ -4,9 +4,8 @@ use super::route_select::{RouteInput, RoutePick, RouteTrace};
 use super::token_budget::run_watch;
 use super::*;
 use crate::review::fresh_reviewer_run_required;
-use crate::review::{RepoHealth, artifact_candidates, reviewer_run_required};
+use crate::review::{RepoHealth, artifact_candidates, critic_subjects_in, reviewer_run_required};
 use crate::review_decision;
-use task_core::strategy_critic::critic_subjects;
 use task_worker::check_slots::CheckLimits;
 
 /// ADR-0118 D4 付記 / ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D3・D4: 直近の遷移（自動の
@@ -419,7 +418,7 @@ impl Dispatcher {
             }
         };
 
-        let critic_subjects = critic_subjects(&self.store.events_for(task_id)?);
+        let critic_subjects = critic_subjects_in(&dir, &self.store.events_for(task_id)?);
         // ADR-0019 D1 6. / ADR-0041 D1: 判定コマンドは worktree の中で実行する（元のリポジトリでは実行しない）。
         let review_work_dir = self.work_dir_for(&task).filter(|w| w.is_dir());
         let goal_grader = goal_grader_for(self, &task, review_work_dir.as_deref())?;

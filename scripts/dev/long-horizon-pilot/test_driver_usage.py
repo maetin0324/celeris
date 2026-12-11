@@ -8,6 +8,7 @@ DaemonDelegation: Trial の start・stop・api・deploy_ts は pilot_daemon.py�
 human:pilot・操作の記録 deploy_ts）を渡す。手順そのものは test_pilot_daemon.py が見る。既存の試験は start 等を呼ばないので、
 helper に移したときに driver の値が入れ替わっても検出できなかった。
 """
+import io
 import json
 import pathlib
 import shutil
@@ -16,6 +17,8 @@ import sys
 import tempfile
 import types
 import unittest
+import urllib.error
+from datetime import datetime, timezone
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -789,10 +792,13 @@ class StrategyRewriteEnd(unittest.TestCase):
         return t
 
     def fake_api(self, method, path, body=None, token=None):
-        """一時 daemon の API の代わり。案件の pause だけが偽の dispatcher を止める（crates/task-ops/src/lifecycle.rs の pause）。"""
+        """一時 daemon の API の代わり。案件の pause だけが偽の dispatcher を止める（crates/task-ops/src/lifecycle.rs の pause）。
+        pause_refused なら pause を 409 で断る（止めが効かない退行の注入）。"""
         self.calls.append((self.rel(), method, path, token))
         base = f"/api/v1/projects/{PID}"
         if method == "POST" and path == f"{base}/pause":
+            if getattr(self, "pause_refused", False):
+                raise urllib.error.HTTPError(path, 409, "conflict", {}, io.BytesIO(b'{"code": "project_not_active"}'))
             self.paused = True
             return {"id": PID, "status": "paused"}
         if path.startswith(f"{base}/controller/decisions"):
@@ -818,7 +824,7 @@ class StrategyRewriteEnd(unittest.TestCase):
             if rel >= ready_at and not self.paused:
                 run = f"w-{task}"
                 self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at) "
-                           "VALUES (?, ?, 'worker', 'running', ?, ?)", run, task, CUT_RUN_USAGE, f"end+{rel:.0f}")
+                           "VALUES (?, ?, 'worker', 'running', ?, ?)", run, task, CUT_RUN_USAGE, iso(self.now))
                 self.write("UPDATE tasks SET status='running' WHERE id=?", task)
                 self.started_after_end.append((round(rel, 1), task))
                 del self.ready[task]
@@ -880,8 +886,51 @@ class StrategyRewriteEnd(unittest.TestCase):
             problems.append(f"runs started after end (end + secs, task): {self.started_after_end}")
         if self.cut:
             problems.append(f"the daemon stopped at end+{self.stopped_at}s with unsettled runs {self.cut}")
+        after = [o for o in self.t.ops if o["step"] == "runs_after_end"]
+        if len(after) != 1 or after[0]["task_runs"] or after[0]["chat_runs"]:
+            problems.append(f"op runs_after_end {after} (want 1 with no task run and no chat run started after end)")
         self.assertEqual(problems, [], "after end the driver must pause the project before wake/mode off/drain and no new "
                                        "run may start (pivot-fix4 D5)")
+
+    def test_strategy_rewrite_end_runs_after_end_lists_a_run_started_after_end(self):
+        # stub-e2e の守り: driver は daemon の停止の後に一時 DB を読み、end より後に始まった案件の run を op runs_after_end に
+        # 書く（stub の手順 test-strategy-pivot-stub.sh の assert (v) が読む。一時 DB は試行の後に消える）。D5 の後の stub の手順では
+        # いつも 0 なので、読み手がいつも空を返す誤りは stub の手順では見えない。pause が断られる退行を注入し、end の 15 秒後に
+        # dispatcher が起こした worker の run が op に出ることを見る。end の前に始まった run・setup の task・他の案件の run は出ない。
+        self.trial()
+        self.pause_refused = True
+        self.write("INSERT INTO tasks VALUES ('DOC', ?, 'ready', '{\"parent_id\": \"ROOT\"}')", PID)
+        self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                   "VALUES ('r1', 'ROOT', 'reviewer', 'done', ?, ?, 'f')", DONE_USAGE, iso(self.END - 0.5))
+        self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                   "VALUES ('s9', 'SETUP', 'worker', 'done', ?, ?, 'f')", DONE_USAGE, iso(self.END + 3))
+        self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                   "VALUES ('x9', 'X', 'worker', 'done', ?, ?, 'f')", DONE_USAGE, iso(self.END + 3))
+        self.write("INSERT INTO chat_runs VALUES ('c0','H1','completed',NULL,?,'f',?,'l',NULL,1)", iso(self.END - 9), DONE_USAGE)
+        self.write("INSERT INTO chat_runs VALUES ('c9','H2','completed',NULL,?,'f',?,'l',NULL,1)", iso(self.END + 4), DONE_USAGE)
+        # end の時点で走る CoS の chat run（31 秒で終わる。drain が待つ間に dispatcher が DOC を拾う）と、end の 6 秒後に始まる chat run。
+        self.write("INSERT INTO chat_runs VALUES ('c1','H1','running',NULL,?,NULL,NULL,'l',NULL,1)", iso(self.END - 2))
+        self.at(31, "UPDATE chat_runs SET state='completed', finished_at='f', usage_json=? WHERE run_id='c1'", DONE_USAGE)
+        self.at(6, "INSERT INTO chat_runs VALUES ('c2','H1','completed',NULL,?,'f',?,'l',NULL,1)", iso(self.END + 6), DONE_USAGE)
+        self.ready["DOC"] = 15
+        self.run_end()
+        [op] = [o for o in self.t.ops if o["step"] == "runs_after_end"]
+        self.assertEqual([o["step"] for o in self.t.ops][-1], "runs_after_end", "written after the daemon stopped")
+        self.assertEqual(op["end_utc"], iso(self.END)[:23] + "+00:00")
+        self.assertEqual([(r["run_id"], r["task_id"], r["role"]) for r in op["task_runs"]], [("w-DOC", "DOC", "worker")])
+        self.assertEqual([r["run_id"] for r in op["chat_runs"]], ["c2"])
+        # r0（make_db の end の前の run）の started_at は fixture の 's' で読めず unparsed に出る。
+        self.assertEqual(([r["run_id"] for r in op["unparsed"]], op["task_runs_total"], op["chat_runs_total"]), (["r0"], 3, 3))
+
+    def test_strategy_rewrite_end_runs_after_end_does_not_count_an_unreadable_start_as_before_end(self):
+        # started_at が ISO 8601 として読めない行は end の前とも後とも言えないので、0 と数えず unparsed に出す（assert (v) が空を求める）。
+        conn = sqlite3.connect(self.make_db())
+        conn.row_factory = sqlite3.Row
+        conn.execute("INSERT INTO runs (run_id, task_id, role, status, started_at) VALUES ('w2','ROOT','worker','running','?')")
+        got = driver.runs_started_after(conn, PID, self.END, {"SETUP"})
+        conn.close()
+        self.assertEqual((got["task_runs"], got["chat_runs"]), ([], []))
+        self.assertEqual(sorted(r["run_id"] for r in got["unparsed"]), ["r0", "w2"])
 
     def test_strategy_rewrite_end_drain_waits_for_a_worker_run_running_at_end(self):
         # end の時点で案件の task の worker の run が走り、40 秒で終わって 45 秒に usage が書かれる。CoS の chat run は終わっている。
@@ -957,6 +1006,11 @@ class StrategyRewriteEnd(unittest.TestCase):
 
 def time_now():
     return driver.time.time()
+
+
+def iso(epoch):
+    """daemon の runs・chat_runs の started_at と同じ形（RFC 3339、小数秒 9 桁、末尾 Z）。"""
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f") + "000Z"
 
 
 if __name__ == "__main__":

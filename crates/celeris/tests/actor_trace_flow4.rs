@@ -156,20 +156,11 @@ async fn operator_deployment_and_rollback_join_release_decision_and_request() {
     .unwrap();
     let mut conn = rusqlite::Connection::open(&h.db).unwrap();
     let tx = conn.transaction().unwrap();
-    assert!(
-        task_core::SqliteStore::decision_resolve_apply_tx_at(
-            &tx,
-            plan.node_id,
-            &plan.decision_id,
-            plan.expect,
-            plan.rows(),
-            plan.events(),
-            at(5)
-        )
+    let released = task_ops::decision::apply_plan_tx(&tx, &plan)
         .unwrap()
-    );
+        .expect("the decision is open");
     tx.commit().unwrap();
-    task_ops::decision::finish_answer(&h.store, plan, at(5)).unwrap();
+    task_ops::decision::finish_answer(&h.store, plan, released, at(5)).unwrap();
     h.store
         .decision_log_project_interventions(&h.task.id.to_string())
         .unwrap();

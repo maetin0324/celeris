@@ -252,7 +252,8 @@ pub(crate) fn revise_op(
 }
 
 /// 回答・取り下げ・訂正の共通の形: 計画（読むだけ）→ 書く → commit 後の後始末。監査 context があれば
-/// 決定の行・unit・event と cos_operations 行・監査 event を同じ transaction で書く。
+/// 決定の行・unit・event と cos_operations 行・監査 event を同じ transaction で書く。戻す unit と戻り先は、どちらの経路も
+/// 書き込みの transaction の中で決める（`task_ops::decision::apply_plan_tx`。ADR-0079 付記 2026-12-10 1.）。
 #[allow(clippy::too_many_arguments)]
 fn resolve_op(
     store: &task_core::store::SqliteStore,
@@ -268,9 +269,10 @@ fn resolve_op(
     let Some(audit) = audit else {
         let plan = plan(by).map_err(|e| ops_problem(store, e, Some(op)))?;
         let node = plan.node_id;
-        task_ops::decision::apply_plan_also(store, &plan, |tx| human.bump_task_tx(tx, node))
-            .map_err(|e| ops_problem(store, e, Some(op)))?;
-        return task_ops::decision::finish_answer(store, plan, now)
+        let released =
+            task_ops::decision::apply_plan_also(store, &plan, |tx| human.bump_task_tx(tx, node))
+                .map_err(|e| ops_problem(store, e, Some(op)))?;
+        return task_ops::decision::finish_answer(store, plan, released, now)
             .map(Applied::Direct)
             .map_err(|e| ops_problem(store, e, Some(op)));
     };
@@ -282,16 +284,10 @@ fn resolve_op(
             ops_problem(store, e, Some(op)),
         )
     })?;
+    let mut released = None;
     let operation = audit.apply(store, "decision", decision_id, action, |tx| {
-        let applied = task_core::store::SqliteStore::decision_resolve_apply_tx(
-            tx,
-            plan.node_id,
-            &plan.decision_id,
-            plan.expect,
-            plan.rows(),
-            plan.events(),
-        )?;
-        if !applied {
+        released = task_ops::decision::apply_plan_tx(tx, &plan)?;
+        if released.is_none() {
             return Err(task_core::chat::ChatError::Conflict(format!(
                 "decision {decision_id} could not be {}",
                 plan.verb
@@ -300,7 +296,8 @@ fn resolve_op(
         Ok(serde_json::json!({"decision_id": decision_id, "task_id": plan.node_id.to_string()}))
     })?;
     if operation.id == audit.ctx.operation_id
-        && let Err(error) = task_ops::decision::finish_answer(store, plan, now)
+        && let Some(released) = released
+        && let Err(error) = task_ops::decision::finish_answer(store, plan, released, now)
     {
         tracing::warn!(operation_id = %operation.id, %error, "cos decision follow-up failed");
     }

@@ -86,20 +86,23 @@ fn decision_fixture(env: &TestEnv, action: &str) -> (String, String, String) {
             &json!({}),
             |tx, _| {
                 if action == "decision.answer" {
-                    let applied = task_core::SqliteStore::decision_resolve_apply_tx(
+                    let applied = task_core::SqliteStore::decision_resolve_apply_tx_at(
                         tx,
                         task.id,
                         &decision_id,
                         DecisionStatus::Open,
-                        vec![],
-                        vec![Event::DecisionAnswered {
-                            id: decision_id.clone(),
-                            option: "yes".into(),
-                            note: None,
-                            by: "cos".into(),
-                        }],
+                        &|_, _| {
+                            let answered = Event::DecisionAnswered {
+                                id: decision_id.clone(),
+                                option: "yes".into(),
+                                note: None,
+                                by: "cos".into(),
+                            };
+                            (vec![], vec![answered])
+                        },
+                        OffsetDateTime::now_utc(),
                     )?;
-                    assert!(applied);
+                    assert!(applied.is_some());
                 }
                 Ok(json!({"ok":true}))
             },

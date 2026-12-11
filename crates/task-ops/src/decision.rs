@@ -1,11 +1,12 @@
 //! ADR-0079 D7（Phase R3a）: 人への決定の要求の一覧・回答・取り下げ・revise（`POST /decisions/{id}/answer` など、
 //! MCP `decision_answer` / `decision_list`、受信箱の「決定」の節）。
 //!
-//! - 回答は 1 トランザクション（`SqliteStore::decision_resolve_apply`）: 決定が今も `open` であることを確かめ、
-//!   `DecisionAnswered`（表の行は store が同じトランザクションで書く）と、待っていた unit の再評価
+//! - 回答は 1 回の IMMEDIATE トランザクション（[`apply_plan_tx`] → `SqliteStore::decision_resolve_apply_tx_at`）: 決定が今も
+//!   `open` であることを確かめ、`DecisionAnswered`（表の行は store が同じトランザクションで書く）と、待っていた unit の再評価
 //!   （`blocked(decision)` → 最後の止めの遷移の `from` で決める戻り先〈`pending` / `ready` / `needs_continuation`、kind task
 //!   の unit は `running`〉。取り下げなら `cancelled`。ADR-0079 付記 2026-12-09 5.・7.）と、効き目の event（replan の依頼 =
-//!   `ExecutionHintSet{replan: true}`、atomic の run への注入 = `Answered`）を積む。
+//!   `ExecutionHintSet{replan: true}`、atomic の run への注入 = `Answered`）を積む。計画（[`plan_answer`] など）は決定の効き目と
+//!   event だけを組み、戻す unit と戻り先は書き込みのトランザクションの中で読んだ決定・events・unit で決める（付記 2026-12-10 1.）。
 //! - 効き目は決定の種類と選択肢だけから決まる（`task_core::decision::answer_effect`。表は ADR-0079 付記 R3a）。
 //!   run 時の木の上限の余裕（`raise-once`）・`plan_invalid` の atomic / replan は daemon が回答済みの行を読んで
 //!   決定的に当てる（`task_dispatch`）。ここは store の読み書きだけで、LLM は呼ばない（DESIGN 原則 1）。
@@ -20,6 +21,7 @@ use task_core::decision::{
     self, DecisionEffect, DecisionKind, DecisionRequest, DecisionRow, DecisionStatus,
     NEEDED_BEFORE_SELF,
 };
+use task_core::store::JudgeContext;
 use task_core::{
     Event, ExecutionMode, SqliteStore, Task, TaskId, WorkUnitBlockedReason, WorkUnitRow,
     WorkUnitStatus,
@@ -424,16 +426,74 @@ fn is_node_scoped(d: &DecisionRequest) -> bool {
     d.needed_before.iter().any(|n| n == NEEDED_BEFORE_SELF)
 }
 
-/// 決定の効き目を unit と events に写す（回答・取り下げで共有）。`after` は今回の回答・取り下げを当てた
-/// 節点の決定の行。
+/// 書き込みのトランザクションの中で unit に当てる解放（回答・取り下げで共有）。
+#[derive(Debug, Clone)]
+enum Release {
+    /// 回答: 今回の回答を当てた決定の行（`after_row`）で [`release_rows`] を当てる。`waited` は [`waited_units`]
+    /// （クラスタ job の wait の続き。fold が畳むまで計画の時点で読む）。
+    Answer {
+        after_row: DecisionRow,
+        waited: BTreeSet<String>,
+    },
+    /// 取り下げ: 決定 `row` で [`withdraw_rows`] を当てる。
+    Withdraw { row: DecisionRow },
+    /// 訂正: unit を書かない。
+    None,
+}
+
+/// 決定の効き目（回答・取り下げ・訂正で共有）。unit の行は持たない: 戻す unit と戻り先は [`Plan::resolve`] が書き込みの
+/// トランザクションの中で読んだ決定・events・unit で決める（ADR-0079 付記 2026-12-10 1.）。
 #[derive(Debug, Clone)]
 struct Plan {
-    rows: Vec<WorkUnitRow>,
-    events: Vec<Event>,
-    resumed: Vec<String>,
-    cancelled: Vec<String>,
+    /// 決定の event（`DecisionAnswered` / `DecisionWithdrawn`）。書き込みの先頭に積む。
+    decided: Vec<Event>,
+    release: Release,
+    /// 効き目の event（replan の依頼・atomic の run への答え）。unit の遷移の後に積む。
+    effects: Vec<Event>,
     replan_requested: bool,
     cancel_node: bool,
+    now: OffsetDateTime,
+}
+
+impl Plan {
+    /// 判定の口（`SqliteStore::decision_resolve_apply_tx_at` の `resolve`）の中身: 書き込みのトランザクションの中で読んだ節点の
+    /// 決定の行・events（`ctx`）と unit（`units`）に解放を当て、書き換える行と、積む event（決定の event → unit の遷移 → 効き目の
+    /// event の順）を返す。
+    fn resolve(
+        &self,
+        ctx: &JudgeContext,
+        units: Vec<WorkUnitRow>,
+    ) -> (Vec<WorkUnitRow>, Vec<Event>) {
+        let now = rfc3339(self.now);
+        let (rows, transitions): (Vec<WorkUnitRow>, Vec<Event>) = match &self.release {
+            Release::Answer { after_row, waited } => {
+                let after: Vec<DecisionRow> = ctx
+                    .decisions
+                    .iter()
+                    .map(|r| if r.id == after_row.id { after_row } else { r })
+                    .cloned()
+                    .collect();
+                let answered_after =
+                    answered_after_last_plan_fn(&ctx.events, Some(after_row.id.clone()));
+                release_rows(&units, &after, &answered_after, (&ctx.events, waited), &now)
+                    .into_iter()
+                    .unzip()
+            }
+            Release::Withdraw { row } => withdraw_rows(&units, row, &now).into_iter().unzip(),
+            Release::None => (Vec::new(), Vec::new()),
+        };
+        let events = [&self.decided[..], &transitions, &self.effects].concat();
+        (rows, events)
+    }
+}
+
+/// 書き込みのトランザクションの中で決めた解放（[`apply_plan_tx`] の結果。[`finish_answer`] に渡す）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Released {
+    /// `blocked(decision)` から戻した unit の key。
+    pub resumed: Vec<String>,
+    /// 取り下げた（`cancelled` にした）unit の key。
+    pub cancelled: Vec<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -447,46 +507,24 @@ fn plan_effect(
     note: Option<&str>,
     now: OffsetDateTime,
 ) -> Result<Plan, OpsError> {
-    let now_s = rfc3339(now);
-    let units = store.work_units_for(node.id)?;
-    let events = store.events_for(node.id)?;
-    let after: Vec<DecisionRow> = store
-        .decisions_list(Some(row.root_id))?
-        .into_iter()
-        .filter(|r| r.task_id == node.id)
-        .map(|r| if r.id == row.id { after_row.clone() } else { r })
-        .collect();
-    let answered_after = answered_after_last_plan_fn(&events, Some(row.id.clone()));
-    let mut plan = Plan {
-        rows: Vec::new(),
-        events: Vec::new(),
-        resumed: Vec::new(),
-        cancelled: Vec::new(),
-        replan_requested: false,
-        cancel_node: false,
-    };
-    match effect {
-        DecisionEffect::Withdraw => {
-            for (r, e) in withdraw_rows(&units, row, &now_s) {
-                plan.cancelled.push(r.key.clone());
-                plan.rows.push(r);
-                plan.events.push(e);
-            }
-            plan.cancel_node = is_node_scoped(&row.request);
-        }
+    let release = match effect {
+        DecisionEffect::Withdraw => Release::Withdraw { row: row.clone() },
         DecisionEffect::Resume
         | DecisionEffect::RaiseOnce
         | DecisionEffect::Replan
-        | DecisionEffect::Atomic => {
-            let waited = waited_units(store, &units)?;
-            for (r, e) in release_rows(&units, &after, &answered_after, (&events, &waited), &now_s)
-            {
-                plan.resumed.push(r.key.clone());
-                plan.rows.push(r);
-                plan.events.push(e);
-            }
-        }
-    }
+        | DecisionEffect::Atomic => Release::Answer {
+            after_row: after_row.clone(),
+            waited: waited_units(store, &store.work_units_for(node.id)?)?,
+        },
+    };
+    let mut plan = Plan {
+        decided: Vec::new(),
+        release,
+        effects: Vec::new(),
+        replan_requested: false,
+        cancel_node: effect == DecisionEffect::Withdraw && is_node_scoped(&row.request),
+        now,
+    };
     // replan の依頼（計画を持つ節点だけ。`plan_invalid` はさらに daemon が planner の試行の窓を開け直し、note を
     // planner に渡す。初回の計画〈計画が無い〉の `plan_invalid` は止めが外れるだけで planner がもう一度走る）。
     if effect == DecisionEffect::Replan && store.execution_plan_active(node.id)?.is_some() {
@@ -498,7 +536,7 @@ fn plan_effect(
         if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
             text.push_str(&format!(": {}", n.trim()));
         }
-        plan.events.push(Event::ExecutionHintSet {
+        plan.effects.push(Event::ExecutionHintSet {
             mode: ExecutionMode::Compound,
             previous,
             previous_decision: None,
@@ -514,7 +552,7 @@ fn plan_effect(
         && is_node_scoped(&row.request)
         && let Some(line) = decision::answer_line(&after_row.request)
     {
-        plan.events.push(Event::Answered {
+        plan.effects.push(Event::Answered {
             question: format!(
                 "{ANSWERED_QUESTION_PREFIX}{} {}",
                 row.key, row.request.question
@@ -578,14 +616,14 @@ pub fn answer(
     now: OffsetDateTime,
 ) -> Result<DecisionOutcome, OpsError> {
     let plan = plan_answer(store, id, option, note, by, now)?;
-    apply_plan(store, &plan)?;
-    finish_answer(store, plan, now)
+    let released = apply_plan(store, &plan)?;
+    finish_answer(store, plan, released, now)
 }
 
-/// 決定への書き込み計画（読むだけ）。回答・取り下げ・訂正が同じ形を使う。
-/// `decision_resolve_apply(node_id, decision_id, expect, rows, events)` で書き、結果を [`finish_answer`] に渡す。
-/// CoS の操作（ADR 2026-10-05 D3・ADR 2026-10-09 D5）は同じ計画を監査と同じトランザクションで
-/// `SqliteStore::decision_resolve_apply_tx` に渡す。
+/// 決定への書き込み計画（読むだけ）。回答・取り下げ・訂正が同じ形を使う。決定の効き目と event だけを持ち、unit の行は
+/// 持たない。[`apply_plan`]・[`apply_plan_also`]・[`apply_plan_tx`] で書き（戻す unit と戻り先は書き込みのトランザクションの
+/// 中で決める。ADR-0079 付記 2026-12-10 1.）、結果を [`finish_answer`] に渡す。CoS の操作（ADR 2026-10-05 D3・
+/// ADR 2026-10-09 D5）は同じ計画を監査と同じトランザクションで [`apply_plan_tx`] に渡す。
 #[derive(Debug, Clone)]
 pub struct AnswerPlan {
     pub node_id: TaskId,
@@ -607,59 +645,61 @@ struct RevisePlan {
     by: String,
 }
 
-impl AnswerPlan {
-    pub fn rows(&self) -> Vec<WorkUnitRow> {
-        self.plan.rows.clone()
-    }
-
-    pub fn events(&self) -> Vec<Event> {
-        self.plan.events.clone()
-    }
-}
-
 /// 計画を書く（監査なしの経路）。期待した状態でなくなっていれば 409。
-pub fn apply_plan(store: &SqliteStore, plan: &AnswerPlan) -> Result<(), OpsError> {
-    if !store.decision_resolve_apply(
-        plan.node_id,
-        &plan.decision_id,
-        plan.expect,
-        plan.rows(),
-        plan.events(),
-    )? {
-        let current = get_row(store, &plan.decision_id)?;
-        return Err(not_open(&current, plan.verb));
-    }
-    Ok(())
+pub fn apply_plan(store: &SqliteStore, plan: &AnswerPlan) -> Result<Released, OpsError> {
+    apply_plan_also(store, plan, |_| Ok(()))
 }
 
 /// [`apply_plan`] の書き込みに `also` を同じ transaction で足す。回答できなかったとき `also` は走らない。
 pub fn apply_plan_also<F>(
-    store: &task_core::store::SqliteStore,
+    store: &SqliteStore,
     plan: &AnswerPlan,
     also: F,
-) -> Result<(), OpsError>
+) -> Result<Released, OpsError>
 where
     F: FnOnce(&rusqlite::Connection) -> Result<(), task_core::StoreError>,
 {
-    let applied = store.write_tx::<_, task_core::StoreError, _>(|tx| {
-        let applied = task_core::store::SqliteStore::decision_resolve_apply_tx(
-            tx,
-            plan.node_id,
-            &plan.decision_id,
-            plan.expect,
-            plan.rows(),
-            plan.events(),
-        )?;
-        if applied {
+    let released = store.write_tx::<_, task_core::StoreError, _>(|tx| {
+        let released = apply_plan_tx(tx, plan)?;
+        if released.is_some() {
             also(tx)?;
         }
-        Ok(applied)
+        Ok(released)
     })?;
-    if !applied {
-        let current = get_row(store, &plan.decision_id)?;
-        return Err(not_open(&current, plan.verb));
+    match released {
+        Some(released) => Ok(released),
+        None => Err(not_open(&get_row(store, &plan.decision_id)?, plan.verb)),
     }
-    Ok(())
+}
+
+/// 計画を呼び出し側の IMMEDIATE トランザクション `tx` の中で書く（CoS の操作は監査と同じ `tx`）。決定が期待した状態でなければ
+/// 何も書かず `None`。戻す unit と戻り先は `tx` の中で読んだ決定・events・unit で決め（`Plan::resolve`）、event の時刻は計画の
+/// `now`。
+pub fn apply_plan_tx(
+    tx: &rusqlite::Connection,
+    plan: &AnswerPlan,
+) -> Result<Option<Released>, task_core::StoreError> {
+    let rows = SqliteStore::decision_resolve_apply_tx_at(
+        tx,
+        plan.node_id,
+        &plan.decision_id,
+        plan.expect,
+        &|ctx, units| plan.plan.resolve(ctx, units),
+        plan.plan.now,
+    )?;
+    Ok(rows.map(|rows| {
+        let keys = rows.into_iter().map(|r| r.key).collect();
+        match plan.plan.release {
+            Release::Withdraw { .. } => Released {
+                resumed: Vec::new(),
+                cancelled: keys,
+            },
+            Release::Answer { .. } | Release::None => Released {
+                resumed: keys,
+                cancelled: Vec::new(),
+            },
+        }
+    }))
 }
 
 pub fn plan_answer(
@@ -686,14 +726,12 @@ pub fn plan_answer(
     let mut after_row = row.clone();
     after_row.apply_answer(&option, note, by, &rfc3339(now));
     let mut plan = plan_effect(store, &node, &row, &after_row, effect, by, note, now)?;
-    let mut events = vec![Event::DecisionAnswered {
+    plan.decided = vec![Event::DecisionAnswered {
         id: row.id.clone(),
         option: option.clone(),
         note: note.map(str::to_string),
         by: by.to_string(),
     }];
-    events.append(&mut plan.events);
-    plan.events = events;
     Ok(AnswerPlan {
         node_id: node.id,
         decision_id: row.id,
@@ -705,10 +743,12 @@ pub fn plan_answer(
     })
 }
 
-/// 書いた後の後始末（`self` の取り下げなら節点を中止、訂正なら既にある子へのコメント）と結果。
+/// 書いた後の後始末（`self` の取り下げなら節点を中止、訂正なら既にある子へのコメント）と結果。`released` は書き込みの
+/// トランザクションの中で決めた解放（[`apply_plan_tx`] など）。
 pub fn finish_answer(
     store: &SqliteStore,
     plan: AnswerPlan,
+    released: Released,
     now: OffsetDateTime,
 ) -> Result<DecisionOutcome, OpsError> {
     let mut cancelled_task = None;
@@ -754,8 +794,8 @@ pub fn finish_answer(
     Ok(DecisionOutcome {
         decision: DecisionView::from_row(&get_row(store, &plan.decision_id)?),
         effect: plan.effect,
-        resumed: plan.plan.resumed,
-        cancelled: plan.plan.cancelled,
+        resumed: released.resumed,
+        cancelled: released.cancelled,
         replan_requested: plan.plan.replan_requested,
         cancelled_task,
         notified_children: notified,
@@ -772,8 +812,8 @@ pub fn withdraw(
     now: OffsetDateTime,
 ) -> Result<DecisionOutcome, OpsError> {
     let plan = plan_withdraw(store, id, reason, by, now)?;
-    apply_plan(store, &plan)?;
-    finish_answer(store, plan, now)
+    let released = apply_plan(store, &plan)?;
+    finish_answer(store, plan, released, now)
 }
 
 /// [`withdraw`] の書き込み計画（読むだけ）。
@@ -808,14 +848,10 @@ pub fn plan_withdraw(
         None,
         now,
     )?;
-    let mut events = vec![Event::DecisionWithdrawn {
+    plan.decided = vec![Event::DecisionWithdrawn {
         id: row.id.clone(),
         reason,
     }];
-    events.append(&mut plan.events);
-    plan.events = events;
-    plan.resumed = Vec::new();
-    plan.replan_requested = false;
     Ok(AnswerPlan {
         node_id: node.id,
         decision_id: row.id,
@@ -840,8 +876,8 @@ pub fn revise(
     now: OffsetDateTime,
 ) -> Result<DecisionOutcome, OpsError> {
     let plan = plan_revise(store, id, option, note, by, now)?;
-    apply_plan(store, &plan)?;
-    finish_answer(store, plan, now)
+    let released = apply_plan(store, &plan)?;
+    finish_answer(store, plan, released, now)
 }
 
 /// [`revise`] の書き込み計画（読むだけ）。
@@ -891,12 +927,12 @@ pub fn plan_revise(
         verb: "revised",
         effect: DecisionEffect::Resume,
         plan: Plan {
-            rows: Vec::new(),
-            events,
-            resumed: Vec::new(),
-            cancelled: Vec::new(),
+            decided: events,
+            release: Release::None,
+            effects: Vec::new(),
             replan_requested: false,
             cancel_node: false,
+            now,
         },
         revise,
     })

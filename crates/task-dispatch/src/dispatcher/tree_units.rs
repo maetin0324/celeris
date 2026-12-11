@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
-use task_ops::decision::hold::is_held;
+// 本番の build の `write_child_mirror` はこの glob の `task_ops::decision::hold::write_child_mirror`。試験の build だけ、下の同じ
+// 名前の関数（hook つき）が glob を隠す（`reconcile_tree_units` に試験の分岐を置かない。repo health の `size.responsibility-growth`）。
+use task_ops::decision::hold::*;
 
 impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用する /3 の計画に unit の gate をかけ（上げる・下げるを spec に
@@ -899,36 +901,26 @@ impl Dispatcher {
                         continue;
                     }
                 }
-                // ADR-0079 付記（2026-12-09）6.: 子の done の時点で決定の待ちがあれば、done を写さずに `running` から止める
-                // （`child_task_id` は保ち、commit も `WorkUnitCommitted` も書かない。解放は `running` に戻し、次の照合が写す）。
-                let held =
-                    to == task_core::WorkUnitStatus::Done && is_held(&self.store, task_id, u)?;
-                let (mut row, event) = if held {
-                    task_ops::decision::hold::hold_row(u, &rfc3339(now))
-                } else {
-                    task_ops::tree::mirror_row(u, (to, reason), &rfc3339(now))
-                };
-                let mut events = vec![event];
-                // ADR-0079 D6（Phase R1c）: 子の done は「親の段階で取り込まれる準備ができた」。子の worktree に
-                // 残った変更を決定的に commit し（WU の完了時の commit と同じ規則）、子のブランチの HEAD を
-                // unit の `head_commit`、子の基点を `base_commit` に残す（`WorkUnitCommitted`、同じトランザクション）。
-                if row.status == task_core::WorkUnitStatus::Done
-                    && let Some((branch, head)) = self.commit_child_branch(&child)
+                // ADR-0079 D6・付記（2026-12-09）6.・付記（2026-12-10）3. の表の 13: 子の done なら子の worktree に残った変更を commit
+                // し（WU の完了時と同じ規則）、決定の待ちは `hold::write_child_mirror` が写しの書き込みの transaction の中で 1 回だけ
+                // 判定する（待ちがあれば done を写さずに `running` から止め、`head_commit`・`WorkUnitCommitted` を書かない）。done を写さ
+                // なかったら（止めた・読みの後に他の writer が unit を書き換えた）、作った commit を `integration::uncommit_since` で取り消す。
+                let done = to == task_core::WorkUnitStatus::Done;
+                let ws = done.then(|| self.task_workspaces_for(&child)).flatten();
+                let before = crate::integration::worktree_heads(ws.as_ref());
+                let base = task_core::tree::child_base_commit(&child).map(str::to_string);
+                let commit = done.then(|| self.commit_child_branch(&child)).flatten();
+                let commit = commit.map(|(branch, head)| (branch, head, base));
+                let now = rfc3339(now);
+                let mirror =
+                    |cur: &_| task_ops::tree::mirror_row(cur, (to, reason), commit.clone(), &now);
+                let held = write_child_mirror(&self.store, task_id, u, &mirror, &now)?;
+                if held != Some(false)
+                    && let Err(e) = crate::integration::uncommit_since(&before)
                 {
-                    row.head_commit = Some(head.clone());
-                    row.base_commit =
-                        task_core::tree::child_base_commit(&child).map(str::to_string);
-                    events.push(Event::WorkUnitCommitted {
-                        work_unit_id: u.id.clone(),
-                        key: u.key.clone(),
-                        branch,
-                        base: row.base_commit.clone(),
-                        commit: head,
-                    });
+                    tracing::error!(%task_id, work_unit = %u.key, %child_id, error = %e, "could not undo the commit of a child task whose unit was not mirrored done");
                 }
-                self.store
-                    .work_units_apply(task_id, Vec::new(), vec![row], events)?;
-                tracing::info!(%task_id, work_unit = %u.key, %child_id, child_status = ?child.status, to = ?to, held, "task unit mirrors its child task (ADR-0079 D4 (5))");
+                tracing::info!(%task_id, work_unit = %u.key, %child_id, child_status = ?child.status, to = ?to, held = ?held, "task unit mirrors its child task (ADR-0079 D4 (5))");
                 changed = true;
             }
             if changed {
@@ -1313,4 +1305,29 @@ fn run_after_worker_decisions_read() {
     if let Some(hook) = AFTER_WORKER_DECISIONS_READ.with(|h| h.borrow_mut().take()) {
         hook();
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 13〈子の done の写し〉の競合の再現。
+    /// `tests/tree_decisions/needed_before_hold_settle_race.rs`）。[`Dispatcher::reconcile_tree_units`] が照合の unit と子を外で読み、
+    /// 子のブランチを commit した後（`commit_child_branch`）、写しの書き込み（`write_child_mirror`）の transaction を開く直前に、写す unit の
+    /// key が置いた key と同じなら 1 回だけ呼ぶ。使い方と制約は `worker_finish.rs` の `AFTER_RUN_END_HOLD_READ` と同じ。
+    pub(super) static AFTER_CHILD_DONE_HOLD_READ: super::worker_finish::KeyedHook =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 試験の build だけの `write_child_mirror`: [`AFTER_CHILD_DONE_HOLD_READ`] を呼んでから
+/// `task_ops::decision::hold::write_child_mirror` で書く。書く形と判定は変えない（本番の build は glob の
+/// `task_ops::decision::hold::write_child_mirror` を直接呼ぶ）。
+#[cfg(test)]
+fn write_child_mirror(
+    store: &SqliteStore,
+    node_id: TaskId,
+    u: &task_core::WorkUnitRow,
+    mirror: &dyn Fn(&task_core::WorkUnitRow) -> (task_core::WorkUnitRow, Vec<Event>),
+    now: &str,
+) -> Result<Option<bool>, StoreError> {
+    super::worker_finish::run_keyed_hook(&AFTER_CHILD_DONE_HOLD_READ, &u.key);
+    task_ops::decision::hold::write_child_mirror(store, node_id, u, mirror, now)
 }

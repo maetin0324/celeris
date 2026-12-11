@@ -1050,24 +1050,22 @@ impl Dispatcher {
     }
 
     /// ADR-0074 D1.2（Phase F2b）: WU の run が done になったら、その作業ツリーで決定的に commit する
-    /// （作者は celeris の固定値。変更が無ければ commit しない）。`WorkUnitCommitted` を返し、
-    /// `wu.head_commit` を書き換える。ツリーが無ければ（並列 1・v1）`None`。
+    /// （作者は celeris の固定値。変更が無ければ commit しない）。`WorkUnitCommitted`（ツリーが無ければ〈並列 1・v1〉`None`）と、
+    /// 作った commit の `(作業ツリー, commit)`（run の終わりが止めたら `integration::uncommit` で取り消す）を返し、`wu.head_commit` を書き換える。
     pub(super) fn commit_work_unit(
         &self,
         task: &Task,
         wu: &mut task_core::WorkUnitRow,
-    ) -> Result<Option<Event>, DispatchError> {
+    ) -> Result<(Option<Event>, crate::integration::MadeCommits), DispatchError> {
         let trees = self.work_unit_trees(task, wu)?;
-        let mut first: Option<(String, String)> = None;
-        for (dir, branch) in trees {
-            if !dir.is_dir() {
-                continue;
-            }
+        let (mut first, mut made) = (None::<(String, String)>, Vec::new());
+        for (dir, branch) in trees.into_iter().filter(|(dir, _)| dir.is_dir()) {
             match crate::integration::commit_all(
                 &dir,
                 &crate::integration::commit_message(&wu.key, &wu.spec.title),
             ) {
-                Ok((head, _)) => {
+                Ok((head, committed)) => {
+                    made.extend(committed.then(|| (dir.clone(), head.clone())));
                     first.get_or_insert((head, branch));
                 }
                 Err(e) => {
@@ -1076,16 +1074,17 @@ impl Dispatcher {
             }
         }
         let Some((head, branch)) = first else {
-            return Ok(None);
+            return Ok((None, made));
         };
         wu.head_commit = Some(head.clone());
-        Ok(Some(Event::WorkUnitCommitted {
+        let commit = Event::WorkUnitCommitted {
             work_unit_id: wu.id.clone(),
             key: wu.key.clone(),
             branch,
             base: wu.base_commit.clone(),
             commit: head,
-        }))
+        };
+        Ok((Some(commit), made))
     }
 
     /// ADR-0074 D1.6（Phase F2b）: checkpoint の mechanical な欄を取る場所（`(artifacts_dir, cwd,

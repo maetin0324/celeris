@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::{run_settlement, sessions};
-use task_ops::decision::hold::{HOLD_REASON, held_rows, is_held, write_raised};
+// 本番の build の `write_run_end` はこの glob の `task_ops::decision::hold::write_run_end`。試験の build だけ、下の同じ名前の関数
+// （hook つき）が glob を隠す（`finish_worker_result_with` の行を増やさない。repo health の `size.responsibility-growth` の関数の行）。
+use task_ops::decision::hold::*;
 
 fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
@@ -45,6 +47,49 @@ fn rollback_integration_repair(dir: &Path, branch: &str, before: &str) -> bool {
     repair_git(dir, &["reset", "--hard", before]).is_some()
         && repair_git(dir, &["rev-parse", "HEAD"]).as_deref() == Some(before)
         && repair_git(dir, &["status", "--porcelain"]).as_deref() == Some("")
+}
+
+/// 試験専用の hook の置き場（key の unit を読んだ直後に 1 回だけ呼ぶ処理）。[`run_keyed_hook`] が取り出す。
+#[cfg(test)]
+pub(super) type KeyedHook = std::cell::RefCell<Option<(String, Box<dyn FnOnce()>)>>;
+
+#[cfg(test)]
+thread_local! {
+    /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 14〈run の終わり〉の競合の再現。
+    /// `tests/tree_decisions/needed_before_hold_settle_race.rs`）。`finish_worker_result_with` が run の終わりの 2 つの形を外で読んだ
+    /// 行から組み（WU の commit を含む）、run の終わりの書き込み（`write_run_end`）の transaction を開く直前、
+    /// `integration_repair_exhaustion`・`replan_exhausted_ask`・依存の昇格より前に、書く unit の key が置いた key と同じなら 1 回だけ
+    /// 呼ぶ。別の thread（API）が外の読みと書き込みの間に決定を commit する形を、sleep・壁時計に頼らずに作る。hook の中で store に
+    /// 書いてよい（store の lock を持たずに呼ぶ）。
+    pub(super) static AFTER_RUN_END_HOLD_READ: KeyedHook = const { std::cell::RefCell::new(None) };
+}
+
+/// `hook` に置いた処理の key が `key` なら、取り出して 1 回だけ呼ぶ（違えば残す）。
+#[cfg(test)]
+pub(super) fn run_keyed_hook(hook: &'static std::thread::LocalKey<KeyedHook>, key: &str) {
+    let taken = hook.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.as_ref().is_some_and(|(k, _)| k == key) {
+            h.take()
+        } else {
+            None
+        }
+    });
+    if let Some((_, f)) = taken {
+        f();
+    }
+}
+
+/// 試験の build だけの `write_run_end`: [`AFTER_RUN_END_HOLD_READ`] を呼んでから `task_ops::decision::hold::write_run_end` で書く。
+/// 書く形と判定は変えない（本番の build は glob の `task_ops::decision::hold::write_run_end` を直接呼ぶ）。
+#[cfg(test)]
+fn write_run_end(
+    store: &SqliteStore,
+    node_id: TaskId,
+    forms: RunEndForms,
+) -> Result<bool, StoreError> {
+    run_keyed_hook(&AFTER_RUN_END_HOLD_READ, &forms.free.0.key);
+    task_ops::decision::hold::write_run_end(store, node_id, forms)
 }
 
 impl Dispatcher {
@@ -410,20 +455,15 @@ impl Dispatcher {
         // ADR-0072 D5（Phase E2）: `runs` 索引の `finish` に使う（`(g)`。atomic/WU どちらの run にも
         // 書く）。
         let mut checkpoint_for_index: Option<task_core::Checkpoint> = None;
-        // ADR-0072 D6（Phase E2）: この run が WU の run なら、その WU の新しい行と、伝播で
-        // 一緒に書く他の WU の新しい行（`newly_blocked`/`newly_ready`）、`plan_complete` かどうか。
-        let mut wu_update: Option<(
-            task_core::WorkUnitRow,
-            &'static str,
-            Vec<task_core::WorkUnitRow>,
-        )> = None;
+        // ADR-0130 D2: actual write-set を採る WU の行（自動 commit 後）と、done になったか。
+        let mut write_set_wu: Option<(task_core::WorkUnitRow, bool)> = None;
         let mut integration_exhausted_event: Option<Event> = None;
         // ADR 2026-10-22-stalled-auto-replan D1: WU の失敗から起こす自動 replan の記録。
         let mut auto_replan_event: Option<Event> = None;
         // ADR-0079 D7（Phase R3a）: worker が `result.json` の `decisions` で出した決定の要求（記録と止める unit）。
         let mut worker_decisions: Option<WorkerDecisions> = None;
-        // ADR-0090 D2: WU を `blocked(cluster_jobs)` にした／ADR-0079 付記 2026-12-09 2.: continuation を決定の待ちで止める。
-        let (mut wu_parked_on_cluster_jobs, mut wu_continuation_held) = (false, false);
+        // ADR-0090 D2: WU を `blocked(cluster_jobs)` にした。
+        let mut wu_parked_on_cluster_jobs = false;
         if let Some(wu) = &current_wu {
             // ADR-0072 D6（Phase E2）: WU の run。`end` が無い run の扱いは `run_settlement::work_unit_run_end`。
             let effective_end = run_settlement::work_unit_run_end(run_end);
@@ -548,9 +588,6 @@ impl Dispatcher {
             if let Some(f) = found.as_ref().filter(|f| f.self_hold) {
                 run_settlement::hold_for_worker_decisions(&mut settled, wu, f.count);
             }
-            wu_continuation_held = settled.may_hold_at_end()
-                && is_held(&self.store, task_id, wu)?
-                && run_settlement::hold_for_other_decisions(&mut settled, wu);
             if let Some(request) = settled.auto_leaf_request.take() {
                 let f = found.get_or_insert_with(|| WorkerDecisions {
                     events: vec![],
@@ -563,14 +600,67 @@ impl Dispatcher {
                 (f.self_hold, f.count) = (true, f.count + 1);
             }
             worker_decisions = found;
+            // ADR-0079 付記（2026-12-10）3. の表の 14: 止めない形と止める形（`held_form`）を書き込みの前に副作用なしで組み、run の
+            // 終わりの書き込み（`write_run_end`）の transaction の中の判定がどちらを書くかを選ぶ。WU の commit（ADR-0074 D1.2）は
+            // `head_commit` のために先に作り、`head_commit`・`WorkUnitCommitted` は判定が done のときだけ書く。止めたら commit を取り消す。
+            let held_form = run_settlement::held_form(&settled, wu);
+            let limits = match &settled.failure {
+                Some(f) => Some(self.replan_limits(task_id, Some((&wu.key, &f.failure)), None)?),
+                None => None,
+            };
+            let (mut extra, mut made) = (Vec::new(), Vec::new());
+            if let Some(d) = settled
+                .decision
+                .as_mut()
+                .filter(|d| d.updated.phase.is_some() && d.reason == "completed")
+            {
+                let (event, commits) = self.commit_work_unit(&task, &mut d.updated)?;
+                (extra, made) = (event.into_iter().collect(), commits);
+            }
+            wu_parked_on_cluster_jobs = settled.parks_on_cluster_jobs();
+            // ADR-0090 D2: `blocked(cluster_jobs)` への遷移と wait 行の作成は同じトランザクションにする。
+            if let Some(wait) = cluster_wait.take_if(|_| wu_parked_on_cluster_jobs) {
+                extra.push(Event::ClusterJobWaitStarted {
+                    wait: Box::new(wait),
+                });
+            }
+            let forms = run_settlement::run_end_forms(
+                &settled,
+                held_form.as_ref(),
+                wu.status,
+                &run_id,
+                extra,
+            );
+            let held = forms.map(|f| write_run_end(&self.store, task_id, f)).transpose().unwrap_or_else(|e| {
+                tracing::warn!(%task_id, %run_id, error = %e, "failed to record the work unit transition");
+                None
+            }) == Some(true);
+            for (dir, head) in made.iter().filter(|_| held) {
+                if let Err(e) = crate::integration::uncommit(dir, head) {
+                    tracing::error!(%task_id, %run_id, work_unit = %wu.key, error = %e, "could not undo the commit of a work unit held by a decision");
+                }
+            }
+            #[cfg(test)]
+            if self.test_hooks.halt_after_wu_transition {
+                return Ok(());
+            }
+            let mut settled = held_form.filter(|_| held).map_or(settled, |(h, _)| h);
+            if let Some(d) = settled.decision.as_ref().filter(|_| !held)
+                && let Err(e) = write_run_end_dependents(
+                    &self.store,
+                    task_id,
+                    &[d.newly_blocked.clone(), d.newly_ready.clone()].concat(),
+                )
+            {
+                tracing::warn!(%task_id, %run_id, error = %e, "failed to record the dependent work unit transitions");
+            }
             if let Some(reason) = settled.integration_repair_exhaust {
                 let (fallback, event) = self.integration_repair_exhaustion(&task, wu, reason)?;
                 integration_exhausted_event = event;
                 (settled.trigger, settled.outcome) =
                     run_settlement::integration_repair_exhausted(&wu.key, fallback);
             }
-            if let Some(failure) = settled.failure.as_ref().map(|f| f.failure.clone()) {
-                let limits = self.replan_limits(task_id, Some((&wu.key, &failure)), None)?;
+            if let Some(limits) = limits.filter(|_| settled.failure.is_some()) {
                 match run_settlement::settle_work_unit_failure(&mut settled, limits) {
                     run_settlement::WorkUnitFailureStep::Settled => {}
                     run_settlement::WorkUnitFailureStep::Stalled { stalled } => {
@@ -618,12 +708,9 @@ impl Dispatcher {
             }
             trigger = settled.trigger;
             outcome_str = settled.outcome;
-            if let Some(decision) = settled.decision {
-                let mut all_new_rows = decision.newly_blocked;
-                all_new_rows.extend(held_rows(&self.store, task_id, decision.newly_ready)?);
-                wu_parked_on_cluster_jobs = decision.reason == "cluster_jobs";
-                wu_update = Some((decision.updated, decision.reason, all_new_rows));
-            }
+            write_set_wu = settled
+                .decision
+                .map(|d| (d.updated, !held && d.reason == "completed"));
         } else if let Some(end) = run_end
             && end.saves_checkpoint()
         {
@@ -746,71 +833,6 @@ impl Dispatcher {
             knowledge: crate::kb_use(self.work_unit_checkpoint_site(&task, current_wu.as_ref())),
             ..Default::default()
         });
-        // ADR-0072 D5/D6/D15（Phase E2）: WU の行の更新（このWU自身 + 伝播で一緒に決まった他のWU）を、
-        // Task の trigger の適用とは別に先に書く（既存の `RoutingDecided` 等の慣習と同じ:
-        // 別のトランザクションでも監査上の実害は無い。再起動時の照合は `work_units.status` を正とする）。
-        // ADR-0074 D1.2（Phase F2b）: v2 の WU が done になったら、WU の作業ツリーで commit する。
-        let mut committed_event: Option<Event> = None;
-        // ADR-0130 D2: actual write-set を採る WU の行（自動 commit 後）と、done になったか。
-        let mut write_set_wu: Option<(task_core::WorkUnitRow, bool)> = None;
-        if let Some((updated_wu, reason, side_effect_rows)) = wu_update.take() {
-            let mut updated_wu = updated_wu;
-            if updated_wu.phase.is_some() && reason == "completed" {
-                committed_event = self.commit_work_unit(&task, &mut updated_wu)?;
-            }
-            write_set_wu = Some((updated_wu.clone(), reason == "completed"));
-            let (updated_wu, mut transition_events) = run_settlement::work_unit_transition(
-                updated_wu,
-                current_wu.as_ref().map(|w| w.status),
-                reason,
-                &run_id,
-                wu_continuation_held,
-            );
-            // ADR-0090 D2: `blocked(cluster_jobs)` への遷移と wait 行の作成は同じトランザクションにする
-            // （間で止まると、wait 行の無い blocked(cluster_jobs) の WU が永久に再開しない）。
-            if current_wu.is_some()
-                && wu_parked_on_cluster_jobs
-                && let Some(wait) = cluster_wait.take()
-            {
-                transition_events.push(Event::ClusterJobWaitStarted {
-                    wait: Box::new(wait),
-                });
-            }
-            if let Err(e) = self.store.work_unit_transition_with_events(
-                task_id,
-                updated_wu.clone(),
-                transition_events,
-            ) {
-                tracing::warn!(%task_id, %run_id, error = %e, "failed to record the work unit transition");
-            }
-            #[cfg(test)]
-            if self.test_hooks.halt_after_wu_transition {
-                return Ok(());
-            }
-            for row in side_effect_rows {
-                // D15: `newly_ready`/`dependents_to_block` の対象は、必ず未着手（`pending`）の
-                // WU だけ（依存が未解決な限り `ready` には上がれないため）。決定の待ちで止めた行（`held_rows`。ADR-0079 付記 2026-12-08）は `decision`。
-                let dep_reason = match row.blocked_reason {
-                    Some(task_core::WorkUnitBlockedReason::Decision) => HOLD_REASON,
-                    Some(_) => "dependency_failed",
-                    None => "dependency_ready",
-                };
-                if let Err(e) = self.store.work_unit_transition(
-                    task_id,
-                    row.clone(),
-                    Event::WorkUnitTransitioned {
-                        work_unit_id: row.id.clone(),
-                        key: row.key.clone(),
-                        from: task_core::WorkUnitStatus::Pending,
-                        to: row.status,
-                        reason: dep_reason.to_string(),
-                        run_id: None,
-                    },
-                ) {
-                    tracing::warn!(%task_id, %run_id, work_unit = %row.key, error = %e, "failed to record a dependent work unit transition");
-                }
-            }
-        }
         // ADR-0130 D2: WU の自動 commit の後に、この run（と done になった WU）の確定差分を残す。
         // git が読めなくても `unavailable` を残すだけで、run の遷移は変えない。
         {
@@ -929,9 +951,6 @@ impl Dispatcher {
             } else {
                 tracing::warn!(%task_id, %run_id, "the run asked for a cluster job wait, but another outcome took precedence; not waiting (ADR-0090)");
             }
-        }
-        if let Some(ev) = committed_event {
-            events.push(ev);
         }
         if let Some(ev) = browser_prereq_event.take() {
             events.push(ev);

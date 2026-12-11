@@ -2421,14 +2421,14 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
    | 10 | `external_deps::settle_external` | tick | `hold_promotions` が外で読む | 交わらない | 7 と同じ | fix-tick |
    | 11 | 後からの採用（`tree_adopt::prepare_adopt` → `tree_adopt_apply_tx`） | API | `hold_promotions` が外で読む | 交わる | 交わる | fix-adopt |
    | 12 | クラスタ job の終了（`cluster_wait_unit_row` → `job_end_target` → `holds_unit`） | tick | 外で読む | 交わらない | 7 と同じ | fold（6. の形に替えるのと同じ変更で、判定を書き込みの transaction の中に移す） |
-   | 13 | 子の done の写し（`reconcile_tree_units` → `unit_mirror`、kind task の unit） | tick | `hold::is_held` が外で読む | 交わらない | 7 と同じ | fix-decide（`tree_units.rs`） |
-   | 14 | run の終わり（`run_settlement::work_unit` の `hold_for_other_decisions`、worker の終わりの `dependency_ready` の `held_rows`） | tick | 外で読む | 交わらない | 7 と同じ | fix-decide（`worker_finish.rs`） |
+   | 13 | 子の done の写し（`reconcile_tree_units` → `unit_mirror`、kind task の unit） | tick | `hold::is_held` が外で読む | 交わらない | 7 と同じ | fix-child（`tree_units.rs`。10.） |
+   | 14 | run の終わり（`run_settlement::work_unit` の `hold_for_other_decisions`、worker の終わりの `dependency_ready` の `held_rows`） | tick | 外で読む | 交わらない | 7 と同じ | fix-settle（`worker_finish.rs`。9.） |
    | 15 | 決定を出す側の止めの書き込み（(W) 自身） | tick | unit を外で読み、行全体を `work_units_apply` で書く | — | 交わる。API の replan が `superseded` にした行・持ち越した行を古い行で書き戻しうる。API の解放の後に古い行で止めうる | fix-decide |
    | 16 | 採用・replan の止め（(P) 自身。`adopt_plan_with_children`、`prepare_human_plan_adoption` → `execution_plan_adopt_tree_tx`、`plan_replan` → `execution_plan_replan_tx`、task-api の `execution.rs` の人・CoS の経路） | API（人・CoS・celerisctl）、tick（planner） | 決定の行を外で読む | API の経路は交わる | API の経路どうし（解放を含む）が交わる | fix-adopt |
    | 17 | 子 task の作成（`child_creation_candidates` → `tree_child_create`） | tick | `is_held` が外で読む | 交わらない | 交わるが害が無い | 直さなくてよい。`tree_child_create` は同じ transaction で unit が `ready` で子が無いことを確かめる。決定を出す側は指した unit を `blocked(decision)` にして commit するので（15・16 を直した後は transaction の中で）、読みの後に決定が出れば作成は何も書かない。読みの後に答えで待ちが外れた場合は、次の照合で子を作るだけ。`is_held` は候補選びに残す |
    | 18 | leaf の dispatch（`acquire_work_unit_lease`。`ready`・`needs_continuation` → `running`） | tick | unit の状態を transaction の中で確かめる（CAS） | 交わらない | 交わるが害が無い | 直さなくてよい（lease の class）。1〜16 を直した後は、`ready`・`needs_continuation` の行に commit の時点で待ちは無い。読みの後に決定が出れば、決定を出す側が unit を `blocked(decision)` にするので lease の CAS が落ちる |
 
-   - 直す unit の分け方: `worker_decisions` と `worker_finish.rs`・`tree_units.rs` は fix-decide。採用（`adopt_plan_with_children`・
+   - 直す unit の分け方: `worker_decisions`（`tree_units.rs`）は fix-decide。`tree_units.rs` の子の done の写し（表の 13）は fix-child。`worker_finish.rs` の run の終わり（表の 14）は fix-settle。採用（`adopt_plan_with_children`・
      `prepare_human_plan_adoption` → `execution_plan_adopt_tree_tx`）・replan（`plan_replan` → `execution_plan_replan_tx`）・`tree_adopt`
      （`prepare_adopt` → `tree_adopt_apply_tx`）と task-api の `execution.rs` の CoS・人の経路は fix-adopt。`work_units.rs`・`phase_integration.rs` の
      昇格と `external_deps` は fix-tick。解放は fix-release。5 つの writer は fix-port（口と `recover_work_unit`）・fix-credential・fix-repair。
@@ -2456,7 +2456,12 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
    - credential（`credential-stays-in-broker`）: `credential_resume::requeue_work_unit` を口つきの書き込みに替える。変えるのは unit の
      状態の書き込みだけで、秘密の値・`credential_wait_claim_resume` の claim・失敗の時の claim の返却（`credential_wait_release_claim`）は変えない。
    - worker-finish（`completion-not-self-reported`・`lease-single-holder`・`budget-unknown-cost-stops`）: `dispatcher/worker_finish.rs` の run の
-     終わりの止めの判定を transaction の中に移す（fix-decide）。done の判定（checks・reviewer）・費用の精算・lease の外し方は変えない。
+     終わりの止めの判定を transaction の中に移す（fix-settle。9.）。done の判定（checks・reviewer）・費用の精算・lease の外し方・self の止めは
+     変えない。
+   - run_settlement（lease・budget の class。`lease-single-holder`・`budget-unknown-cost-stops`）: `run_settlement/work_unit.rs` に止める形を
+     写しに組む `held_form` と、2 つの形の WU の行と遷移を組む `run_end_forms` を足す（fix-settle）。`hold_for_other_decisions` は
+     `reset_only` の run でも止めに依る副作用の欄（統合の repair の打ち切り・WU の失敗・自動 replan）を消す（trigger と outcome の文は
+     今のまま保つ）。`settle`・`settle_work_unit` の行き先と trigger、費用の精算（`settle_quota`・token の上限）、lease の外し方は変えない。
    - lease は変えない。`recover_work_unit` の CAS（`status = 'running'`・`plan_id`・`kind`・`last_run_id`・`lease_run_id`・`updated_at`・
      終わっていない task）はそのまま保ち、口は CAS が 1 行を変えた後、commit の前に呼ぶ。止めの遷移は回収の遷移（`running` →
      `ready`・`needs_continuation`）の後に積み、解放はその `from` に戻る（付記 2026-12-09 5.）。止めは lease を取らない。`leases.rs`・
@@ -2492,6 +2497,50 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
    fallback（口を省ける writer、「念のため」の止め直し）、新しい lock・thread は足さない。dispatch の直前の照合も足さない（`ready` のまま
    dispatch だけを見送る表現は付記 2026-12-08 8. と同じく足さない）。足す port は store の writer の口の引数（crate の中の API）だけ。
    ADR 2026-12-09-worker-decision-reask の D3・D4 は変えない。
+9. **run の終わり（表の 14。fix-settle）の判定と副作用の順**: 止めの判定は run の終わりの書き込みの IMMEDIATE transaction の中の 1 回だけ
+   （`task_ops::decision::hold::write_run_end`。`work_units_judge_node_tx` で節点の決定と events を読み、`held_by_decisions`〈`is_held` と同じ
+   規則〉で判定する）。transaction の外で読んだ `is_held`・`held_rows` は判定にも副作用の条件にも使わない。worker 完了の経路は、止めない形と
+   止める形（`run_settlement::held_form`。`hold_for_other_decisions` を写しに当て、行き先・trigger・outcome・`plan_complete`・`newly_blocked`・
+   `newly_ready` を変え、`failure`・`integration_repair_exhaust`・`auto_replan` を捨てる）を書き込みの前に副作用なしで組み（`run_end_forms`）、
+   transaction の中の判定がどちらを書くかを選ぶ。
+   - (a) 止めに依る副作用は書き込みの後に回し、transaction が返した判定（止めたか。止めたら行き先は止める形、`plan_complete` は偽）だけで
+     走らせるかを決める: 統合の repair の打ち切り（`integration_repair_exhaustion`。task の worktree の git の巻き戻しと
+     `IntegrationRepairExhausted`）、`replan_exhausted_ask`、自動 replan（`AutoReplanRequested`）、D15 の要約、write set の記録の
+     `completed`。replan の上限（`replan_limits`）は読むだけなので書き込みの前に読む。依存の伝播（`newly_blocked`・`newly_ready`）は、止めな
+     かったときだけ書き込みの後の 1 つの transaction（`hold::write_run_end_dependents`）で、その transaction の中で読んだ行のうち `pending` の
+     ものから組んで書き、昇格は `judge_promotion` で判定する（外で組んだ行で、既に止まった unit を書き戻さない）。run の終わりの書き込みと
+     同じ transaction にしないのは、WU の遷移と依存の伝播の間で止まった状態からの再起動（`halt_after_wu_transition` の試験。dispatch gate
+     の昇格が拾う）を今のまま保つため。止めたらどれも起こさない。
+   - (b) WU の作業ツリーの commit（`commit_work_unit`）は `head_commit` のために書き込みの前に作るが、`head_commit` と `WorkUnitCommitted` は
+     止めない形にだけ入れ、run の終わりの transaction で判定が done のときだけ書く（今までは `WorkerFinished` と同じ後の transaction で
+     書いた）。止めたら書き込みの後に、作った commit を `integration::uncommit`（`git reset --mixed` で WU の branch を commit の前の HEAD に
+     戻す。作業ツリーの中身は変えず、変更は未 commit で残る。今の止めの結果と同じ）で取り消す。HEAD が作った commit でない・戻せないときは
+     error を log に残し、DB の行は判定のまま変えない。
+   - 書き込みが失敗したとき（log に残す）は、今と同じく止めない形として後を続ける。
+   - 試験: `needed_before_hold_race_run_end_continuation`・`_run_end_promotion`・`_run_end_done`・`_run_end_repair_untrusted` と
+     `needed_before_hold_run_end_done_held`（unit repro-settle）。試験の build だけの hook（`AFTER_RUN_END_HOLD_READ`）は、外の読みと組み立て
+     （WU の commit を含む）の後、`write_run_end` の transaction の直前に走る。
+
+10. **子の done の写し（表の 13。fix-child）の判定と副作用の順**: 子の done の時点の止めの判定は、写しの書き込みの IMMEDIATE
+    transaction の中の 1 回だけ（`task_ops::decision::hold::write_child_mirror`。`work_units_judge_node_tx` で節点の unit・決定の行・
+    events を読み、`held_by_decisions`〈`is_held` と同じ規則〉で判定する）。照合（`reconcile_tree_units`）が transaction の外で読んだ unit
+    と子は、写すかどうかの候補選びにだけ使い、判定にも書く行の元にもしない。写しの行は transaction の中で読んだ行（`running` で同じ
+    `child_task_id` を持つもの）から組み、無ければ（読みの後に replan・中止などの別の writer が unit を書き換えた）何も書かない。
+    子の failed・cancelled の写しも同じ書き込みを通る（判定は done のときだけ）。待ちがあれば done を写さず、読んだ行を `hold::hold_row`
+    で `running` から `blocked(decision)` にする（`child_task_id` は保ち、`head_commit`・`base_commit`・`WorkUnitCommitted` を書かない。
+    付記 2026-12-09 6. の規則のまま）。規則は `hold` に置き、task-dispatch に写さない。
+    - 副作用（子の worktree に残った変更の commit。`commit_child_branch`）は `head_commit` のために書き込みの前に作り（今までは外の
+      判定が止めないときだけ作った）、`head_commit`・`base_commit`・`WorkUnitCommitted` は写しの行にだけ入れる（`task_ops::tree::mirror_row`
+      が子の branch・HEAD・基点を受けて組む）。commit の前に子の git の worktree の HEAD を控え（`integration::worktree_heads`）、
+      transaction が止めた、または何も書かなかったと返したら、控えた HEAD の 1 つ先に進んだ worktree だけを `integration::uncommit` で
+      戻す（`integration::uncommit_since`。9. (b) と同じく作業ツリーの中身は変えない。1 つ先でない worktree は戻さない。戻せなければ
+      error を log に残し、DB の行は判定のまま）。`commit_child_branch` は作った commit を返さない（review の前の commit も同じ関数を
+      使う）ので、作ったかどうかは HEAD の差で見る。答えで `running` に戻った後の照合は、同じ変更をもう一度 commit して写す。子の
+      branch の取り込み（統合）は写しの後の段の統合が行うので、写しの前には走らない。
+    - 子 task の作成（表の 17）の `is_held` は候補選びに残す。
+    - 試験: `needed_before_hold_race_child_done`（unit repro-settle）。試験の build だけの hook（`AFTER_CHILD_DONE_HOLD_READ`）は、外の
+      読みと子の branch の commit の後、`write_child_mirror` の transaction の直前に走る（試験の build だけ glob の
+      `write_child_mirror` を hook つきの同名の関数で隠す）。
 
 ### 守る不変条件と試験
 

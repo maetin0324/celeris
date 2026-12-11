@@ -1707,7 +1707,7 @@ async fn target_sync_pre_review_sync_remote_records_skip_without_local_git() {
     );
 }
 
-fn exhausted_fixture(
+pub(super) fn exhausted_fixture(
     adapter: Arc<dyn WorkerAdapter>,
 ) -> (
     tempfile::TempDir,

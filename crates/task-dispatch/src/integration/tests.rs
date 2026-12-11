@@ -474,11 +474,15 @@ fn child_task_branches_are_optional_and_idempotent() {
 
 /// 子の worktree（親ブランチの HEAD から切る）を作る。
 fn make_child(root: &Path, repo: &Path, task_tree: &Path, id: &str) -> PathBuf {
-    let child_dir = root.join("ws").join(id).join("tree");
+    child_worktree(root, repo, task_tree, id).dir
+}
+
+/// 子 task `id` の worktree（`<root>/ws/<id>/tree`、ブランチ `celeris/<id>`、基点は親の HEAD）を作る。
+fn child_worktree(root: &Path, repo: &Path, task_tree: &Path, id: &str) -> LocalWorktree {
     let child = LocalWorktree {
         repo: repo.to_path_buf(),
         task_dir: root.join("ws").join(id),
-        dir: child_dir.clone(),
+        dir: root.join("ws").join(id).join("tree"),
         branch: format!("celeris/{id}"),
         base: BaseRef {
             kind: BaseKind::Parent,
@@ -486,7 +490,58 @@ fn make_child(root: &Path, repo: &Path, task_tree: &Path, id: &str) -> PathBuf {
         },
     };
     child.ensure_blocking().unwrap();
-    child_dir
+    child
+}
+
+/// ADR-0079 付記（2026-12-10）3. の表の 13: 子の done の写しが done を写さなかったら（決定の待ちで止めた）、写しの前に子の
+/// worktree に作った commit（`commit_all`）を `uncommit_since` で取り消す。守る不変条件: 止めた子の branch に commit が残らず
+/// （HEAD は `worktree_heads` の基点のまま）、残った変更は作業ツリーに未 commit で残る。commit を作らなかった worktree には触れず、
+/// HEAD が基点の 1 つ先でない worktree は戻さずに `Err` に挙げる。`needed_before_hold_race_child_done` は DB の行と events だけを
+/// 見る（その fixture の子は review の前に commit 済みで、写しの前の commit が空になる）ので、git の取り消しはここで確かめる。
+#[test]
+fn child_mirror_commit_is_undone_only_when_one_commit_was_made() {
+    let root = tempfile::tempdir().unwrap();
+    let (repo, task_dir, task_tree) = setup(root.path());
+    let (a, b) = (
+        child_worktree(root.path(), &repo, &task_tree, "A"),
+        child_worktree(root.path(), &repo, &task_tree, "B"),
+    );
+    let (a_dir, b_dir) = (a.dir.clone(), b.dir.clone());
+    let ws = task_worker::TaskWorkspaces {
+        task_dir,
+        repos: vec![
+            task_worker::TaskRepo::git("a", a),
+            task_worker::TaskRepo::git("b", b),
+        ],
+    };
+    assert!(worktree_heads(None).is_empty());
+    let before = worktree_heads(Some(&ws));
+    let (a_head, b_head) = (
+        sh(&a_dir, &["rev-parse", "HEAD"]),
+        sh(&b_dir, &["rev-parse", "HEAD"]),
+    );
+    assert_eq!(
+        before,
+        vec![
+            (a_dir.clone(), a_head.clone()),
+            (b_dir.clone(), b_head.clone())
+        ]
+    );
+
+    std::fs::write(a_dir.join("left.txt"), "left\n").unwrap();
+    let (made, committed) = commit_all(&a_dir, "task/A: child").unwrap();
+    assert!(committed);
+    assert_ne!(made, a_head);
+    uncommit_since(&before).unwrap();
+    assert_eq!(sh(&a_dir, &["rev-parse", "HEAD"]), a_head);
+    assert_eq!(sh(&a_dir, &["status", "--porcelain"]), "?? left.txt");
+    assert_eq!(sh(&b_dir, &["rev-parse", "HEAD"]), b_head);
+
+    commit_file(&a_dir, "one.txt");
+    let two = commit_file(&a_dir, "two.txt");
+    let err = uncommit_since(&before).unwrap_err();
+    assert!(err.contains("is not one commit after"), "{err}");
+    assert_eq!(sh(&a_dir, &["rev-parse", "HEAD"]), two);
 }
 
 /// ADR-0118 D5: 子のブランチが review 後に動いた（HEAD ≠ merge candidate）なら merge せずに止める。

@@ -1386,8 +1386,8 @@ impl Dispatcher {
     /// 次の工程の WU を ready にし、その工程の WU の worktree を消す（ブランチは残す）。次の工程が
     /// あれば `Continue{advance}`、最後の工程なら `WorkerDone`（→ 最終レビュー）。
     /// ADR 2026-11-14-phase-integration-finish-one-write: 判断（trigger・events・promote の行）を先に組み立て、
-    /// 統合 WU の done・promote・events・Task の遷移を `apply_transition_with_work_units` の 1 回で書く。worktree の削除と
-    /// 最終レビューの起動は commit の後の副作用。
+    /// 統合 WU の done・promote・events・Task の遷移を 1 つの IMMEDIATE transaction（`write_tx` の中の判定つきの書き込みと
+    /// `apply_transition_tx`。ADR-0079 付記 2026-12-10）で書く。worktree の削除と最終レビューの起動は commit の後の副作用。
     pub(super) fn finish_phase_integration(
         &mut self,
         task: &Task,
@@ -1507,12 +1507,13 @@ impl Dispatcher {
                 &now,
             )?);
         }
-        let outcome = match self.store.apply_transition_with_work_units(
-            task_id,
-            writes,
-            trigger,
-            extra_events,
-        ) {
+        // ADR-0079 付記（2026-12-10）3. の表の 8: 昇格の待ちは、統合の完了と Task の遷移を書く同じ IMMEDIATE transaction の中で
+        // 読んだ決定で `judge_hold` が判定する（transaction の外で読んだ決定では `ready` を書かない）。
+        let (rows, events): (Vec<_>, Vec<_>) = writes.into_iter().unzip();
+        let outcome = match self.store.write_tx(|tx| {
+            work_units_apply_judged_tx(tx, task_id, Vec::new(), rows, events, &judge_hold)?;
+            SqliteStore::apply_transition_tx(tx, task_id, trigger, extra_events)
+        }) {
             Ok(outcome) => outcome,
             Err(StoreError::InvalidTransition(e)) => {
                 // D3: 何も書いていない。統合 WU を pending に戻し、Task が Ready に戻ったら冪等にやり直す。

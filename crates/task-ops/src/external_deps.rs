@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use task_core::store::work_units_apply_judged_tx;
 use task_core::{
     Event, SqliteStore, StoreError, TaskDependencyResolution, TaskId, WorkUnitBlockedReason,
     WorkUnitRow, WorkUnitStatus,
@@ -25,8 +26,10 @@ pub struct ExternalSettle {
 /// 子が `failed` / `cancelled` なら `pending → blocked(dependency_failed)`（D17 の replan の対象）。
 /// ADR 2026-11-11-unit-task-dependencies D2・D3: `task:<id>`（木の外の task）の依存も同じ所で解く（[`crate::unit_task_deps::resolve_pending_units`]）。満たされた
 /// unit は `pending → ready`（`task_dependency_met`）。依存先の失敗では上げも止めもしない（人に知らせるのは生存確認）。
-/// ADR-0079 付記（2026-12-09）8.: `ready` への昇格は `decision::hold::hold_promotions` に通し、決定の待ちがある unit は
-/// `blocked(decision)` に止める（解放は決定の回答。戻った `pending` を次の呼び出しが上げる）。
+/// ADR-0079 付記（2026-12-09）8.・付記（2026-12-10）3. の表の 10: `ready` への昇格は 1 つの IMMEDIATE transaction で判定つきの
+/// 書き込み（`task_core::store::work_units_apply_judged_tx`）に通し、決定の待ちがある unit は同じ transaction で読んだ決定の行と
+/// events で `blocked(decision)` に止める（`decision::hold::judge_promotion`。`pending` → `blocked`、解放は決定の回答で、戻った
+/// `pending` を次の呼び出しが上げる）。transaction の外で読んだ決定では `ready` を書かない。
 /// dispatcher の `resolve_child_dependencies` が呼ぶ（`integrated` は M10 と同じ取り込み済みの記憶の写し）。
 pub fn settle_external(
     store: &SqliteStore,
@@ -98,9 +101,14 @@ pub fn settle_external(
             row.status = WorkUnitStatus::Ready;
             promoted.push((row, transition_event(u, WorkUnitStatus::Ready, reason)));
         }
-        // ADR-0079 付記（2026-12-09）8.: 決定の待ちがある unit は `ready` にせず `blocked(decision)` に止める。
-        for (row, event) in crate::decision::hold::hold_promotions(store, task_id, promoted)? {
-            store.work_unit_transition(task_id, row, event)?;
+        // ADR-0079 付記（2026-12-10）3. の表の 10: 決定の待ちは書き込みの transaction の中で判定し、待ちがある unit は
+        // `ready` にせず `blocked(decision)` に止める。
+        if !promoted.is_empty() {
+            let (rows, events): (Vec<_>, Vec<_>) = promoted.into_iter().unzip();
+            let judge = &crate::decision::hold::judge_promotion;
+            store.write_tx(|tx| {
+                work_units_apply_judged_tx(tx, task_id, Vec::new(), rows, events, judge)
+            })?;
             changed = true;
         }
     }

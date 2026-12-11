@@ -2409,22 +2409,22 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
 
    | # | unit を書く経路 | thread | 判定の読み | (W) との競合 | (P) との競合 | 直す unit / 直さなくてよい理由 |
    |---|---|---|---|---|---|---|
-   | 1 | `SqliteStore::recover_work_unit`（`close_aborted_run`・lease の回収・`restart_reconcile`・孤児の引き継ぎ・shutdown から） | tick | 決定を読まない（checkpoint の導出だけ transaction の中） | 交わらないが、決定を見ないので commit の時点で待ちのある unit が `ready`・`needs_continuation` | API の採用の後でも決定を見ない | fix-port（口を置き、ここに最初に当てる） |
-   | 2 | `credential_resume::requeue_work_unit` | credential | 決定を読まない。unit も外で読み、`work_unit_transition` で書く | 交わる（別の thread） | 交わる | fix-credential |
-   | 3 | `review_repair_apply`（`apply_review_repair`） | tick | 決定を読まない | 交わらないが決定を見ない | 決定を見ない | fix-repair |
-   | 4 | `delivery_repair_apply`（`delivery::tick`） | tick（`Dispatcher::tick` の外、同じ thread） | 決定を読まない | 同上 | 同上 | fix-repair |
-   | 5 | `Dispatcher::add_integration_repair`（`work_units_apply`） | tick | 決定を読まない | 同上 | 同上 | fix-repair |
-   | 6 | 解放（`plan_answer`・取り下げ・訂正・CoS の解放 → `plan_effect` → `release_rows` → `decision_resolve_apply_tx`） | API | unit・events・決定の行を外で読む。transaction の中は決定の状態の確認（`expect`）だけ | 交わる。読みの後に出た決定に指された unit を戻しうる | 交わる。replan が書き換えた行を古い行で書き戻しうる | fix-release |
-   | 7 | dispatch gate の `promote_newly_ready`（子の状態の写しの後も） | tick | `hold::promotions` が外で読み、1 行ずつ `work_unit_transition` で書く | 交わらない | 交わる。API の答えの後に古い判定で止めうる（起こしの取りこぼし）。API の採用が出した決定を見ずに `ready` にしうる | fix-tick |
-   | 8 | `finish_phase_integration` の昇格 | tick | 外で読み、統合の完了と同じ書き込みで書く | 交わらない | 7 と同じ | fix-tick |
-   | 9 | 質問等への回答の再開（`resume_after_answer` → `hold::after_answer`） | tick | `held_rows` が外で読む | 交わらない | 7 と同じ | fix-tick |
-   | 10 | `external_deps::settle_external` | tick | `hold_promotions` が外で読む | 交わらない | 7 と同じ | fix-tick |
-   | 11 | 後からの採用（`tree_adopt::prepare_adopt` → `tree_adopt_apply_tx`） | API | `hold_promotions` が外で読む | 交わる | 交わる | fix-adopt |
+   | 1 | `SqliteStore::recover_work_unit`（`close_aborted_run`・lease の回収・`restart_reconcile`・孤児の引き継ぎ・shutdown から） | tick | 決定を読まない（checkpoint の導出だけ transaction の中） | 交わらないが、決定を見ないので commit の時点で待ちのある unit が `ready`・`needs_continuation` | API の採用の後でも決定を見ない | fix-port（口を置き、ここに最初に当てる）・unify-ops（行の出所を CAS の後に同じ transaction で読み直した行と確かめた。12.） |
+   | 2 | `credential_resume::requeue_work_unit` | credential | 決定を読まない。unit も外で読み、`work_unit_transition` で書く | 交わる（別の thread） | 交わる | fix-credential（口つきの書き込み）・unify-dispatch（transaction の中で読んだ行から書く。12.） |
+   | 3 | `review_repair_apply`（`apply_review_repair`） | tick | 決定を読まない | 交わらないが決定を見ない | 決定を見ない | fix-repair（口）・unify-ops（store の中の書き込み。12.） |
+   | 4 | `delivery_repair_apply`（`delivery::tick`） | tick（`Dispatcher::tick` の外、同じ thread） | 決定を読まない | 同上 | 同上 | fix-repair（口）・unify-ops（store の中の書き込み。12.） |
+   | 5 | `Dispatcher::add_integration_repair`（`work_units_apply`） | tick | 決定を読まない | 同上 | 同上 | fix-repair（口）・unify-dispatch（統合 WU と repair の行を transaction の中で読んだ行から組む。12.） |
+   | 6 | 解放（`plan_answer`・取り下げ・訂正・CoS の解放 → `plan_effect` → `release_rows` → `decision_resolve_apply_tx`） | API | unit・events・決定の行を外で読む。transaction の中は決定の状態の確認（`expect`）だけ | 交わる。読みの後に出た決定に指された unit を戻しうる | 交わる。replan が書き換えた行を古い行で書き戻しうる | fix-release（判定を transaction の中へ）・unify-read（材料の読みを `judge_materials_tx` の 1 つに。12.） |
+   | 7 | dispatch gate の `promote_newly_ready`（子の状態の写しの後も） | tick | `hold::promotions` が外で読み、1 行ずつ `work_unit_transition` で書く | 交わらない | 交わる。API の答えの後に古い判定で止めうる（起こしの取りこぼし）。API の採用が出した決定を見ずに `ready` にしうる | fix-tick（判定を transaction の中へ）・unify-dispatch（transaction の中で読んだ行から書く。12.）・remove-rehold（`ready_holds` の部分を消し、`hold::dependency_promotions` を呼ぶ。7.） |
+   | 8 | `finish_phase_integration` の昇格 | tick | 外で読み、統合の完了と同じ書き込みで書く | 交わらない | 7 と同じ | fix-tick（判定を transaction の中へ）・unify-dispatch（`hold::transitions_build` で読んだ行から組む。12.） |
+   | 9 | 質問等への回答の再開（`resume_after_answer` → `hold::after_answer`） | tick | `held_rows` が外で読む | 交わらない | 7 と同じ | fix-tick（判定を transaction の中へ）・unify-dispatch（`hold::write_transitions` で読んだ行から書く。12.） |
+   | 10 | `external_deps::settle_external` | tick | `hold_promotions` が外で読む | 交わらない | 7 と同じ | fix-tick（判定を transaction の中へ）・unify-ops（transaction の中で読んだ行から書く。12.） |
+   | 11 | 後からの採用（`tree_adopt::prepare_adopt` → `tree_adopt_apply_tx`） | API | `hold_promotions` が外で読む | 交わる | 交わる | fix-adopt（口）・fix-decide（`tree_adopt_apply_tx` の読み直しを `work_units_judge_node_tx` に寄せた） |
    | 12 | クラスタ job の終了（`cluster_wait_unit_row` → `job_end_target` → `holds_unit`） | tick | 外で読む | 交わらない | 7 と同じ | fold（6. の形に替えるのと同じ変更で、判定を書き込みの transaction の中に移す） |
    | 13 | 子の done の写し（`reconcile_tree_units` → `unit_mirror`、kind task の unit） | tick | `hold::is_held` が外で読む | 交わらない | 7 と同じ | fix-child（`tree_units.rs`。10.） |
    | 14 | run の終わり（`run_settlement::work_unit` の `hold_for_other_decisions`、worker の終わりの `dependency_ready` の `held_rows`） | tick | 外で読む | 交わらない | 7 と同じ | fix-settle（`worker_finish.rs`。9.） |
    | 15 | 決定を出す側の止めの書き込み（(W) 自身） | tick | unit を外で読み、行全体を `work_units_apply` で書く | — | 交わる。API の replan が `superseded` にした行・持ち越した行を古い行で書き戻しうる。API の解放の後に古い行で止めうる | fix-decide |
-   | 16 | 採用・replan の止め（(P) 自身。`adopt_plan_with_children`、`prepare_human_plan_adoption` → `execution_plan_adopt_tree_tx`、`plan_replan` → `execution_plan_replan_tx`、task-api の `execution.rs` の人・CoS の経路） | API（人・CoS・celerisctl）、tick（planner） | 決定の行を外で読む | API の経路は交わる | API の経路どうし（解放を含む）が交わる | fix-adopt |
+   | 16 | 採用・replan の止め（(P) 自身。`adopt_plan_with_children`、`prepare_human_plan_adoption` → `execution_plan_adopt_tree_tx`、`plan_replan` → `execution_plan_replan_tx`、task-api の `execution.rs` の人・CoS の経路） | API（人・CoS・celerisctl）、tick（planner） | 決定の行を外で読む | API の経路は交わる | API の経路どうし（解放を含む）が交わる | fix-adopt（口）・unify-store（replan が書き換える既存の行を transaction の中で読み直した行から組む。11.） |
    | 17 | 子 task の作成（`child_creation_candidates` → `tree_child_create`） | tick | `is_held` が外で読む | 交わらない | 交わるが害が無い | 直さなくてよい。`tree_child_create` は同じ transaction で unit が `ready` で子が無いことを確かめる。決定を出す側は指した unit を `blocked(decision)` にして commit するので（15・16 を直した後は transaction の中で）、読みの後に決定が出れば作成は何も書かない。読みの後に答えで待ちが外れた場合は、次の照合で子を作るだけ。`is_held` は候補選びに残す |
    | 18 | leaf の dispatch（`acquire_work_unit_lease`。`ready`・`needs_continuation` → `running`） | tick | unit の状態を transaction の中で確かめる（CAS） | 交わらない | 交わるが害が無い | 直さなくてよい（lease の class）。1〜16 を直した後は、`ready`・`needs_continuation` の行に commit の時点で待ちは無い。読みの後に決定が出れば、決定を出す側が unit を `blocked(decision)` にするので lease の CAS が落ちる |
 
@@ -2432,6 +2432,10 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
      `prepare_human_plan_adoption` → `execution_plan_adopt_tree_tx`）・replan（`plan_replan` → `execution_plan_replan_tx`）・`tree_adopt`
      （`prepare_adopt` → `tree_adopt_apply_tx`）と task-api の `execution.rs` の CoS・人の経路は fix-adopt。`work_units.rs`・`phase_integration.rs` の
      昇格と `external_deps` は fix-tick。解放は fix-release。5 つの writer は fix-port（口と `recover_work_unit`）・fix-credential・fix-repair。
+     段 unify（12.）は、外で読んだ行を書く口を撤去した: credential の再開・統合の repair・昇格・回答の再開（表の 2・5・7〜9）は unify-dispatch、
+     `settle_external`（10）と store の中の書き込み（1・3・4）は unify-ops、replan の既存の行（16）は unify-store、解放の材料の読み（6）は
+     unify-read。止め直しの撤去（7.）は remove-rehold、`waited_units` を畳む変更（6.）は fold。表の「直す unit」の欄は、最後の計画（v5）で
+     その行の writer を変えた unit を全て挙げる（closeout が各 unit の commit と照らして確かめた）。
    - 試験: writer ごとに、直す前の commit で落ち、直した後に通る決定的な試験（接頭辞 `needed_before_hold_`）を置き、writer の commit の
      直後の状態を見る（`needed_before_hold_reclaimed_run` は dispatch の前の止め直しでなく `recover_work_unit` の直後を見る形に直す）。
      競合は sleep・壁時計に頼らず、読みの後・書きの前に別の書き込みを挟む試験専用の hook か、読みと書きを分けて呼ぶ形で再現する
@@ -2453,11 +2457,18 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
      `review_repair_apply`・`delivery_repair_apply`、`work_units_apply`、`work_unit_transition`・`work_unit_transition_with_events`、`decision_resolve_apply_tx`、
      `execution_plan_adopt_tree_tx`・`execution_plan_replan_tx`・`tree_adopt_apply_tx`、クラスタ job の終了の書き込み）が口を受け取り、
      transaction の中で読む。列・表・migration・event の種類は足さない。書くのは既存の `WorkUnitTransitioned`（理由 `decision`）と行だけ。
+     担当 unit: fix-port（口と `recover_work_unit`）、fix-repair（`repair_apply`）、fix-decide（`work_units_judge_node_tx`・
+     `tree_adopt_apply_tx` の読み直し）、fix-adopt（`execution_plan_adopt_tree_tx`・`execution_plan_replan_tx`・`tree_adopt_apply_tx` の口）、
+     fix-release（`decision_resolve_apply_tx_at` の口）、unify-ops（`work_units_apply_judged_tx` を store の中に閉じる）、unify-store
+     （`execution_plan_replan_tx` の読み直し）、unify-read（`judge_materials_tx`）。
    - credential（`credential-stays-in-broker`）: `credential_resume::requeue_work_unit` を口つきの書き込みに替える。変えるのは unit の
-     状態の書き込みだけで、秘密の値・`credential_wait_claim_resume` の claim・失敗の時の claim の返却（`credential_wait_release_claim`）は変えない。
+     状態の書き込みだけで、秘密の値・`credential_wait_claim_resume` の claim・失敗の時の claim の返却（`credential_wait_release_claim`）は変えない。担当 unit: fix-credential（口つきの書き込み）・unify-dispatch
+     （transaction の中で読んだ行から書く）。repro-delivery は試験の build だけの hook（`BEFORE_REQUEUE_WRITE`）を足した。
    - worker-finish（`completion-not-self-reported`・`lease-single-holder`・`budget-unknown-cost-stops`）: `dispatcher/worker_finish.rs` の run の
-     終わりの止めの判定を transaction の中に移す（fix-settle。9.）。done の判定（checks・reviewer）・費用の精算・lease の外し方・self の止めは
-     変えない。
+     終わりの止めの判定を transaction の中に移す（fix-settle。9.）。決定を出す側の止めの書き込みを `hold::write_raised` に替える（fix-decide。
+     表の 15）。試験の build だけの hook `AFTER_RUN_END_HOLD_READ`（repro-settle）を足す（repro-race の
+     `AFTER_WORKER_DECISIONS_READ` は `tree_units.rs` に置いた）。
+     done の判定（checks・reviewer）・費用の精算・lease の外し方・self の止めは変えない。
    - run_settlement（lease・budget の class。`lease-single-holder`・`budget-unknown-cost-stops`）: `run_settlement/work_unit.rs` に止める形を
      写しに組む `held_form` と、2 つの形の WU の行と遷移を組む `run_end_forms` を足す（fix-settle）。`hold_for_other_decisions` は
      `reset_only` の run でも止めに依る副作用の欄（統合の repair の打ち切り・WU の失敗・自動 replan）を消す（trigger と outcome の文は
@@ -2467,6 +2478,8 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
      `ready`・`needs_continuation`）の後に積み、解放はその `from` に戻る（付記 2026-12-09 5.）。止めは lease を取らない。`leases.rs`・
      `ownerless_runs.rs`・`orphan.rs`・`acquire_work_unit_lease` は変えない。
    - events・event-apply: event の種類と `task_ops::replay` は変えない（止めは既存の遷移で、replay は今の規則で `blocked(decision)` に写す）。
+     fix-port は `crates/task-core/src/store/events.rs`（events の class）の読みを transaction でも使える `events_tx` に寄せた（読みだけ。
+     書き込み・event の種類は変えていない）。`crates/task-core/src/transition.rs`・`crates/task-ops/src/replay.rs` は変えていない。
 6. **`waited_units` を畳む**（付記 2026-12-09 5. の条件 (a)・(b)）:
    - (a) クラスタ job の終了（fold）: `blocked(cluster_jobs)` → `needs_continuation`（理由 `cluster_jobs_finished`・`cluster_jobs_timed_out`）の
      通常の遷移を書き、待ちがあれば続けて `needs_continuation` → `blocked(decision)`（理由 `decision`）を同じ transaction に積む（付記
@@ -2482,7 +2495,8 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
    - (a) の後に `decision::waited_units` と、`release_rows` の「`from` が `blocked` か無く、`waited` にある unit」の分岐と引数を消す（fold）。
 7. **撤去するもの**:
    - dispatch の前の止め直し: `hold::rehold_ready`、`hold::ready_holds`、`dispatcher/work_units.rs` の `rehold_ready` の呼び出し（並列 WU の
-     2 本目以降）、`hold::promotions` の `ready_holds` の部分（`promotions` は昇格だけを返す）、`hold.rs` の module doc と各 doc の止め直しの
+     2 本目以降）、`hold::promotions` の `ready_holds` の部分（remove-rehold は `ready_holds` を消すと `dependency_promotions` の別名になる
+     `promotions` を関数ごと消し、dispatch gate は `hold::dependency_promotions` を呼ぶ）、`hold.rs` の module doc と各 doc の止め直しの
      説明（remove-rehold。1〜16 を直した後）。
    - 書き込みの判定に transaction の外の読みを使う呼び出し（3. の表の 1〜16）。口に替えた後に書き込みの判定から呼ばれなくなった関数は
      消す。子 task の作成の候補選び（表の 17 の `is_held`）と読み取りだけの用途（`waiting_decisions`・`waiting_keys`: 前置きの答え待ちの節と

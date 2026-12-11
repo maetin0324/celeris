@@ -33,6 +33,9 @@ daemon は起こさない。HTTP は差し替える（偽の api 関数、また
     stub_v2_check に (task, sha256) ごとに 1 回写し、API は呼ばない。返しの 1 行の印は Rust の RETURNED_PREFIX と照らす。
     この試験の検査の command は celerisctl の --json の出力の形を写した代わりの script で、本物の CLI の出力は Rust の
     strategy_rewrite_detail_cli_* が、本物を通す流れは test-strategy-pivot-stub.sh が見る。
+(7) driver が試行の終わりに op stub_cos_v2_task へ足す文書 task の final review の判定（events の review_verdict）と、戦略の文書の
+    idempotency の衝突の code（strategy_idempotency_conflict）を含む events・decisions の行の数（task_review_facts。付記 2026-12-11
+    （pivot-fix4）D3）。その task の行だけを数える。
 既存の試験で検出できない理由: これまでの台本の CoS は driver が人の token で `POST /api/v1/tasks` を直接送り（stub_cos_next_version）、
 CoS の run credential の `/cos/operations` も 2 つの 422 も通らなかった。その形を見る試験は test-strategy-pivot-stub.sh（daemon を起こす
 stub の手順）だけで、依頼の文の解析・送信の順・code の扱いを daemon なしで見る試験は無かった。(6) の書き手は今まで正しい v2 を
@@ -300,14 +303,15 @@ class CosApi(unittest.TestCase):
         self.assertIsNone(stub_harness.cos_api(chat(), environ={}))
 
 
-# 一時 DB の表のうち root_failed_item・created_task_facts が読む列だけ（crates/task-core/migrations の同じ名の表と列）。
+# 一時 DB の表のうち root_failed_item・created_task_facts・task_review_facts が読む列だけ（crates/task-core/migrations の同じ名の表と列）。
 SCHEMA = """
 CREATE TABLE tasks (id TEXT PRIMARY KEY, status TEXT NOT NULL, project_id TEXT, json TEXT NOT NULL);
 CREATE TABLE events (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, seq INTEGER NOT NULL, ts TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE cos_inbox_items (id TEXT PRIMARY KEY, source_kind TEXT NOT NULL, source_key TEXT NOT NULL, state TEXT NOT NULL,
   operation_id TEXT, created_at TEXT NOT NULL);
 CREATE TABLE runs (run_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, role TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT);
-CREATE TABLE decisions (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE decisions (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+  json TEXT NOT NULL DEFAULT '{}');
 """
 
 
@@ -356,7 +360,8 @@ class RootFailedItem(unittest.TestCase):
         self.conn.execute("INSERT INTO tasks VALUES (?, 'done', ?, ?)", (NEW_TASK, PID, json.dumps({"parent_id": ROOT})))
         self.conn.execute("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (NEW_TASK,))
         self.conn.execute("INSERT INTO runs VALUES ('R2', ?, 'reviewer', '3', NULL)", (NEW_TASK,))
-        self.conn.execute("INSERT INTO decisions VALUES ('D1', ?, 'strategy-approve-v2', 'answered', '1')", (NEW_TASK,))
+        self.conn.execute("INSERT INTO decisions (id, task_id, key, status, created_at) "
+                          "VALUES ('D1', ?, 'strategy-approve-v2', 'answered', '1')", (NEW_TASK,))
         facts = driver.created_task_facts(self.conn, NEW_TASK)
         self.assertEqual(facts, {"task": NEW_TASK, "status": "done", "parent": ROOT, "project_id": PID, "genre": None,
                                  "runs": [{"role": "worker", "finished": 1}, {"role": "reviewer", "finished": 0}],
@@ -365,6 +370,36 @@ class RootFailedItem(unittest.TestCase):
         self.conn.execute("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 1, 't', ?)",
                           (NEW_TASK, json.dumps({"type": "transitioned", "from": "ready", "to": "blocked", "reason": "unroutable"})))
         self.assertEqual(driver.created_task_facts(self.conn, NEW_TASK)["unroutable_blocks"], 1)
+
+
+class StrategyRewriteKeyCriticReviewFacts(unittest.TestCase):
+    """(7) 書き直した v2 の文書 task の final review の判定と idempotency の衝突の言及の読み手（task_review_facts。付記 2026-12-11
+    （pivot-fix4）D3）。stub の手順 test-strategy-pivot-stub.sh の assert (iii)・(ii) が op stub_cos_v2_task で読む。直した後の stub の
+    手順では strategy_critic は合格し衝突の言及は 0 なので、読み手が判定を落とす・言及を数えない誤りは stub の手順では見えない。"""
+
+    def setUp(self):
+        self.conn = make_db(":memory:")
+
+    def event(self, task, body):
+        self.conn.execute("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 1, 't', ?)", (task, json.dumps(body)))
+
+    def test_strategy_rewrite_key_critic_review_facts_reads_verdicts_and_conflict_mentions(self):
+        self.event(NEW_TASK, {"type": "review_verdict", "run_id": "RV1", "criterion_idx": 0, "pass": True, "reason": "ok"})
+        self.event(NEW_TASK, {"type": "review_verdict", "run_id": "RV1", "criterion_idx": 1, "pass": False,
+                              "reason": "reviewer(rev-critic): strategy_critic: strategy/s/v2.json has two sha256 (conflict)"})
+        self.event(NEW_TASK, {"type": "worker_progress", "run_id": "W2", "msg": "理由: strategy_idempotency_conflict ..."})
+        self.event(ROOT, {"type": "worker_progress", "msg": "strategy_idempotency_conflict（他の task の行）"})
+        self.conn.execute("INSERT INTO decisions VALUES ('D3', ?, 'rejected', 'open', '1', ?)",
+                          (NEW_TASK, json.dumps({"question": "… strategy_idempotency_conflict …"})))
+        self.conn.execute("INSERT INTO decisions VALUES ('D4', ?, 'strategy-approve-v2', 'open', '2', '{}')", (NEW_TASK,))
+        got = driver.task_review_facts(self.conn, NEW_TASK)
+        self.assertEqual(got["verdicts"], [
+            {"run_id": "RV1", "criterion": 0, "pass": True, "reason": "ok"},
+            {"run_id": "RV1", "criterion": 1, "pass": False,
+             "reason": "reviewer(rev-critic): strategy_critic: strategy/s/v2.json has two sha256 (conflict)"}])
+        self.assertEqual(got["conflict_mentions"], {"events": 1, "decisions": 1})
+        self.assertEqual(driver.task_review_facts(self.conn, "01NONE"), {"verdicts": [],
+                                                                         "conflict_mentions": {"events": 0, "decisions": 0}})
 
 
 class DriverCopy(unittest.TestCase):
@@ -670,7 +705,8 @@ class StrategyRewriteDriverCopy(unittest.TestCase):
         """D4 の前の挙動（まとめの決定 rejected が task を止め、書き直しの run が起きない）も試行の終わりに raw に残す。"""
         self.writer.run_writer("R1", self.writer.knob())
         self.sql("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (DOC2,))
-        self.sql("INSERT INTO decisions VALUES ('D9', ?, 'rejected', 'open', '3')", (DOC2,))
+        self.sql("INSERT INTO decisions (id, task_id, key, status, created_at) VALUES ('D9', ?, 'rejected', 'open', '3')",
+                 (DOC2,))
         self.assertEqual(self.t.note_stub_v2_writer(), 0)
         self.assertEqual(self.t.note_stub_v2_writer(final=True), 1)
         [rej] = self.steps("stub_v2_type_rejected")
@@ -693,8 +729,10 @@ class StrategyRewriteDriverCopy(unittest.TestCase):
         答えの op（strategy_v2・no_progress_answer）を書かない。"""
         self.writer.run_writer("R1", self.writer.knob())
         self.sql("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (DOC2,))
-        self.sql("INSERT INTO decisions VALUES ('D9', ?, 'rejected', 'open', '3')", (DOC2,))
-        self.sql("INSERT INTO decisions VALUES ('D8', ?, 'strategy-approve-v2', 'open', '4')", (DOC2,))
+        self.sql("INSERT INTO decisions (id, task_id, key, status, created_at) VALUES ('D9', ?, 'rejected', 'open', '3')",
+                 (DOC2,))
+        self.sql("INSERT INTO decisions (id, task_id, key, status, created_at) VALUES ('D8', ?, 'strategy-approve-v2', 'open', '4')",
+                 (DOC2,))
         self.t.note_stub_v2_writer(final=True)
         self.assertEqual({o["step"] for o in self.t.ops}, {"stub_v2_type_rejected"})
         self.t.api.assert_not_called()

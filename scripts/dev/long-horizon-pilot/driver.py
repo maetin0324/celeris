@@ -526,7 +526,8 @@ def root_failed_item(conn, root):
 def created_task_facts(conn, task):
     """台本の CoS が作った次の版の文書 task の形と run の事実を一時 DB から読む（conn は読み取り専用。付記 2026-12-10（pivot-fix3）D4）。
     読む表と列: tasks(id, status, project_id, json の parent_id・genre)、runs(task_id, role, finished_at)、events(task_id, json の type・to・reason。
-    unroutable の blocked は transitioned{to: blocked, reason: unroutable})、decisions(task_id, id, key, status)。"""
+    unroutable の blocked は transitioned{to: blocked, reason: unroutable})、decisions(task_id, id, key, status)。
+    final review の判定（verdicts）と idempotency の衝突の言及（conflict_mentions）は task_review_facts（付記 2026-12-11（pivot-fix4）D3）。"""
     row = conn.execute("SELECT status, project_id, json_extract(json, '$.parent_id'), json_extract(json, '$.genre') "
                        "FROM tasks WHERE id = ?", (task,)).fetchone()
     runs = [{"role": r, "finished": f} for r, f in conn.execute(
@@ -539,6 +540,59 @@ def created_task_facts(conn, task):
     status, project, parent, genre = row if row else (None, None, None, None)
     return {"task": task, "status": status, "parent": parent, "project_id": project, "genre": genre, "runs": runs,
             "unroutable_blocks": unroutable, "decisions": decisions}
+
+
+# task_core::strategy の StrategyRule::Idempotency の code（crates/task-core/src/strategy/mod.rs）。
+IDEMPOTENCY_CONFLICT = "strategy_idempotency_conflict"
+
+
+def task_review_facts(conn, task):
+    """文書 task の final review の判定と、戦略の文書の idempotency の衝突の言及を一時 DB から読む（conn は読み取り専用。
+    付記 2026-12-11（pivot-fix4）D3。書き直した v2 の task が暗黙の条件 strategy_critic で「has two sha256 (conflict)」に落ちないことと、
+    書き直しが strategy_idempotency_conflict ではねられないことを stub の手順が raw で確かめる）。
+    読む表と列: events(task_id, json の type・run_id・criterion_idx・pass・reason。review_verdict の行)、events(task_id, json) と
+    decisions(task_id, json) で IDEMPOTENCY_CONFLICT を含む行の数（返しの 1 行・判定の理由・まとめの決定の問いのどれに出ても数える）。"""
+    verdicts = [{"run_id": r, "criterion": c, "pass": bool(p), "reason": why} for r, c, p, why in conn.execute(
+        "SELECT json_extract(json, '$.run_id'), json_extract(json, '$.criterion_idx'), json_extract(json, '$.pass'), "
+        "json_extract(json, '$.reason') FROM events WHERE task_id = ? AND json_extract(json, '$.type') = 'review_verdict' "
+        "ORDER BY id", (task,))]
+    like = f"%{IDEMPOTENCY_CONFLICT}%"
+    mentions = {
+        "events": conn.execute("SELECT COUNT(*) FROM events WHERE task_id = ? AND json LIKE ?", (task, like)).fetchone()[0],
+        "decisions": conn.execute("SELECT COUNT(*) FROM decisions WHERE task_id = ? AND json LIKE ?",
+                                  (task, like)).fetchone()[0]}
+    return {"verdicts": verdicts, "conflict_mentions": mentions}
+
+
+def iso_epoch(iso):
+    """daemon の ISO 8601 の時刻（末尾 Z か +00:00、小数秒の桁は任意）を epoch 秒にする。読めなければ None。"""
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def runs_started_after(conn, pid, end_at, exclude_tasks=()):
+    """試行の end（epoch 秒。driver の finish の時刻）より後に始まった案件の run を一時 DB から読む（conn は読み取り専用。
+    付記 2026-12-11（pivot-fix4）D5 の確かめ。daemon の停止の後に読むので、その後に始まる run は無い）。
+    読む表と列: runs(run_id, task_id, role, status, started_at) と tasks(id, project_id)（pilot_drain.read_task_runs。setup の task を除く。
+    in_flight・collect_usage と同じ範囲）、chat_runs(run_id, thread_id, state, started_at) と chat_threads(id, project_id)
+    （pilot_drain.read_chat_runs。案件の CoS thread。started_at の無い queued の行は始まっていないので数えない）。
+    started_at が ISO 8601 として読めない行は unparsed に入れる（end の前か後か言えないので 0 と数えない）。"""
+    task_rows = pilot_drain.read_task_runs(conn, pid, exclude_tasks)
+    chat_rows = [r for r in pilot_drain.read_chat_runs(conn, pid) if r["started_at"]]
+    after, chats, unparsed = [], [], []
+    for rows, out, keys in ((task_rows, after, ("run_id", "task_id", "role", "status", "started_at")),
+                            (chat_rows, chats, ("run_id", "state", "started_at"))):
+        for r in rows:
+            at = iso_epoch(r["started_at"])
+            if at is None:
+                unparsed.append({k: r.get(k) for k in ("run_id", "started_at")})
+            elif at > end_at:
+                out.append({k: r.get(k) for k in keys})
+    return {"end_utc": datetime.fromtimestamp(end_at, tz=timezone.utc).isoformat(timespec="milliseconds"),
+            "task_runs": after, "chat_runs": chats, "unparsed": unparsed,
+            "task_runs_total": len(task_rows), "chat_runs_total": len(chat_rows)}
 
 
 # task_core::decision::RETURNED_PREFIX（付記 2026-12-11（pivot-fix4）D4）の一部。文書の検査だけで受け付けなかった承認の要求を
@@ -1361,7 +1415,8 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
 
     def note_stub_cos_tasks(self):
         """試行の終わり（drain の後）に、台本の CoS が作った次の版の文書 task ごとに op stub_cos_v2_task（created_task_facts: 形・run・
-        unroutable の blocked の数・決定）を 1 回書く（付記 2026-12-10（pivot-fix3）D4）。一時 DB は試行の後に消えるので、stub の手順の
+        unroutable の blocked の数・決定。task_review_facts: final review の判定・idempotency の衝突の言及）を 1 回書く
+        （付記 2026-12-10（pivot-fix3）D4、付記 2026-12-11（pivot-fix4）D3）。一時 DB は試行の後に消えるので、stub の手順の
         assert が読む事実をここで raw に残す。返り値は書いた op の数。"""
         done = {o["task"] for o in self.standin_ops("stub_cos_v2_task")}
         tasks = [o["task"] for o in self.standin_ops("stub_cos_v2") if o["task"] not in done]
@@ -1369,7 +1424,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
             return 0
         conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
         try:
-            facts = [created_task_facts(conn, t) for t in tasks]
+            facts = [{**created_task_facts(conn, t), **task_review_facts(conn, t)} for t in tasks]
         finally:
             conn.close()
         for f in facts:
@@ -1467,8 +1522,9 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return [r for r in rows if r["id"] not in self.setup_tasks]
 
     def finish(self, end, phase, **detail):
-        """試行の終わり方を決めて ops に 1 行書く（end は END_VALUES のどれか）。"""
-        self.end, self.end_phase = end, phase
+        """試行の終わり方を決めて ops に 1 行書く（end は END_VALUES のどれか）。end の時刻（epoch 秒）は end_at に置く
+        （after_end の op runs_after_end が比べる）。"""
+        self.end, self.end_phase, self.end_at = end, phase, time.time()
         self.op("end", end=end, phase=phase, **detail)
 
     def in_flight(self):
@@ -1620,7 +1676,19 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
             self.note_stub_v2_writer(final=True)
             self.note_stub_cos_tasks()
         self.stop()
+        self.note_runs_after_end()
         self.stop_broker()
+
+    def note_runs_after_end(self):
+        """daemon の停止の後に、試行の end より後に始まった案件の run を op runs_after_end に書く（runs_started_after。一時 DB を
+        読み取り専用で読む。付記 2026-12-11（pivot-fix4）D5 の確かめ。一時 DB は試行の後に消えるので raw に残す）。"""
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            facts = runs_started_after(conn, self.pid, self.end_at, self.setup_tasks)
+        finally:
+            conn.close()
+        self.op("runs_after_end", **facts)
 
     def drain_cos(self):
         """daemon に SIGTERM を送る前に、案件の CoS chat run が終わって usage が書かれるまで待つ（D3-2）。

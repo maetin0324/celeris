@@ -539,8 +539,6 @@ impl Dispatcher {
             // ADR-0079 D7・ADR 2026-11-21-worker-decisions-fail-closed 付記 2026-11-21: leaf の決定の要求は WU の失敗の処理より
             // 先に読み、`needed_before: self` なら leaf を `blocked(decision)` にして失敗の処理を起こさない。auto-leaf の上限の
             // 決定の要求は同じ記録に入れる。他の unit を指した決定はその unit だけを止め、この run の遷移は変えない。
-            // 付記 2026-12-11（pivot-fix4）D4: leaf の run が書き手に返した承認の要求は進行の 1 行に残り、leaf の決着は
-            // 今どおり WU の検査が決める（返した要求は決定にならず leaf を止めない）。
             let mut found = if settled.records_worker_decisions() {
                 self.worker_decisions(&task, Some(wu), &run_id)?.0
             } else {
@@ -681,17 +679,8 @@ impl Dispatcher {
         // 決定を受け付ける atomic の run（木の節点と、計画の無い Execute の非対話の task の run。範囲は `accepts_worker_decisions` が
         // 決める）の `decisions` を記録し、`self` なら答えまで run を起こさない（`decision_self_hold`。答えは次の run の `answers`）。
         if current_wu.is_none() && run_settlement::task_records_decisions(run_end, &trigger) {
-            let returned;
-            (worker_decisions, returned) = self.worker_decisions(&task, None, &run_id)?;
-            if let Some(f) = worker_decisions.as_ref().filter(|f| f.self_hold) {
-                (trigger, outcome_str) =
-                    run_settlement::hold_task_for_worker_decisions(trigger, &outcome_str, f.count);
-            } else if !returned.is_empty() {
-                // 付記 2026-12-11（pivot-fix4）D4: 文書の検査だけで受け付けなかった承認の要求は決定にせず、done・review に
-                // 進めず ready に戻して書き手の次の run に返す（completion-not-self-reported。run の usage の数え方は変えない）。
-                (trigger, outcome_str) =
-                    super::tree_units::return_to_writer(trigger, &outcome_str, &returned);
-            }
+            (worker_decisions, trigger, outcome_str) =
+                self.atomic_worker_decisions(&task, &run_id, trigger, outcome_str)?;
         }
         // ADR-0054 D1（Phase 67）: CoS の対話 run（継続セッション）は、この run の usage を
         // `node_sessions.approx_tokens` に積む（rollover 判定の材料。turns も 1 進む）。継続セッションの

@@ -553,6 +553,28 @@ impl Dispatcher {
         ))
     }
 
+    /// ADR-0079 D7・ADR 2026-11-21-worker-decisions-fail-closed 付記「atomic の規則」: atomic の run の `decisions` を記録する
+    /// （[`Self::worker_decisions`]）。`needed_before: self` なら答えまで run を起こさない trigger と outcome の文にする
+    /// （`hold_task_for_worker_decisions`。答えは次の run の `answers`）。付記 2026-12-11（pivot-fix4）D4: そうでなく、文書の検査
+    /// だけで承認の要求を受け付けなかったなら [`return_to_writer`] で ready に戻し、書き手の次の run に返す（done・review に
+    /// 進めない: completion-not-self-reported。run の usage・予算の数え方は変えない: budget-unknown-cost-stops）。leaf の run
+    /// （WU）が返した要求は進行の 1 行に残り、leaf の決着は今どおり WU の検査が決める。
+    pub(super) fn atomic_worker_decisions(
+        &self,
+        task: &Task,
+        run_id: &str,
+        trigger: Trigger,
+        outcome: String,
+    ) -> Result<(Option<WorkerDecisions>, Trigger, String), DispatchError> {
+        let (found, returned) = self.worker_decisions(task, None, run_id)?;
+        let (trigger, outcome) = match found.as_ref().filter(|f| f.self_hold) {
+            Some(f) => run_settlement::hold_task_for_worker_decisions(trigger, &outcome, f.count),
+            None if !returned.is_empty() => return_to_writer(trigger, &outcome, &returned),
+            None => (trigger, outcome),
+        };
+        Ok((found, trigger, outcome))
+    }
+
     /// ADR-0079 D9（Phase R2b）/ D7（Phase R3a）: この節点が出した未回答の決定で `needed_before: [self]` のもの
     /// （`plan_invalid`・atomic の run の worker の `self`）がある task は run を起こさない（`ready` のまま。名指しの
     /// 待ち = その決定）。回答（`task_ops::decision::answer`）で決定が閉じれば次の tick から走る。`kind: limit` の

@@ -13,14 +13,20 @@ completed: 2026-12-11
 （2026-12-11 05:37Z〜05:52Z、raw は `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot-stopped-20261211T0537Z`、
 試行 1 だけで launcher exit 3）を止めた 2 つの止まり方を直した。
 
-基準は `git merge-base HEAD main`（この記録の unit closeout は `$CELERIS_WU_BASE`）。実 LLM の run は起こしていない。本番に触れていない。
+基準は `git merge-base HEAD main`（この記録の unit closeout・reclose は `$CELERIS_WU_BASE`）。実 LLM の run は起こしていない。本番に触れていない。
 
 ## 結論
 - (1) 戦略の文書の書き手は出す前に `celerisctl strategy check <path> [--task <id>]`（dispatcher と同じ関数、DB は読むだけ、exit 0/1/2）で検査できる。
   拒否の理由には欄の path・期待する型・正しい例が入る（例 `strategy_invalid candidates[0].rejected_by: … 期待: 証拠 id の文字列の並び。例 "rejected_by": ["ev-root-write-size-refute"]`）。
   型に合わない記録と同じ path の書き直しで書き換わった記録は idempotency の key を占めず、Critic の対象にも数えない。文書の検査で落ちた
-  `strategy-approve-v<n>` は決定 `rejected` にならず、同じ task の次の run に返る。書き手が同じ版を正しく書き直せば、誰も決定に答えなくても
-  決定 `strategy-approve-v2` が開く。CoS の skill `cos-operator` は版 11 で、文書 task の objective に検査と書き直しの手順を写させる。
+  `strategy-approve-v<n>` は決定 `rejected` にならず、書き手の task の次の run に返る。atomic の task は ready に戻り、leaf（WU）の run は check が通っても
+  WU を done にせず WU の retry になる（付記 D7）。次の run の前置きに返した理由の節は作らず、書き手は返されたかを `celerisctl strategy check` の exit 1 で知る
+  （付記 D4）。worker の前置きの決定の要求の節にこの扱いと出す前の検査を書いた。書き手が同じ版を正しく書き直せば、誰も決定に答えなくても
+  決定 `strategy-approve-v2` が開く。CoS の skill `cos-operator` は版 12 で（版 11 で出す前の検査と書き直し、版 12 で返された要求の知り方と
+  key を占めるものを code に揃えた）、文書 task の objective に検査と書き直しの手順を写させる。
+- 最初の提出の final review は、設計の判定（path class `worker-finish`）で「共有の関数の契約を変えたのに atomic の呼び出し元だけを直した」と落とした
+  （leaf の経路は返した要求を捨て、leaf が done に進みえた）。段 leafret の 4 つの leaf（fix-leaf・fix-prompt・fix-skill2・adr-note）がこれを直し、
+  前置き・skill・ADR の返し方の文を実装に揃えた。
 - (2) driver は試行の end の直後に案件を pause し（op `pause_after_end`）、drain は CoS の chat run に加えて案件の task の run を待つ。
   end の後に新しい run は起きない。`collect_usage` と `pilot_gate.py` の数え方は変えていない。
 - 再現の試験（接頭辞 `strategy_rewrite_`）は直す前に assert で落ち、直した後は通る（下の表）。LLM 0 の stub の手順
@@ -52,7 +58,9 @@ completed: 2026-12-11
   欠けは 864 秒の 1 件。
 
 ## 直した owner
-ADR の付記: [ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の付記 2026-12-11（pivot-fix4）（D1〜D6）。
+ADR の付記: [ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の付記 2026-12-11（pivot-fix4）（D1〜D7）。
+返す要求の例外の付記: [ADR 2026-11-21-worker-decisions-fail-closed](../../adr/2026-11-21-worker-decisions-fail-closed.md)・
+[ADR 2026-11-18-rejected-worker-decisions-reach-human](../../adr/2026-11-18-rejected-worker-decisions-reach-human.md) の付記 2026-12-11（pivot-fix4）。
 
 | 付記 | owner（file） | 直したこと | leaf の記録 |
 |---|---|---|---|
@@ -63,6 +71,10 @@ ADR の付記: [ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goa
 | D4 | `crates/task-core/src/decision.rs`（`WorkerDecisionBatch::returned`・`return_to_writer`）、`crates/task-dispatch/src/dispatcher/tree_units.rs`（`hold_or_return`）、`worker_finish.rs`（atomic の経路の 5 行を 4 行に） | 文書の検査（`verify`）で落ちた承認の要求は `rejected` にせず書き手の次の run に返す（trigger を `Continue{advance}` に）。形・指す先・key の誤りは今どおり `rejected` | [fix-key.md](pivot-fix4/fix-key.md) |
 | D5 | `scripts/dev/long-horizon-pilot/driver.py`（`after_end`・`run_drain`・`collect`）、`pilot_drain.py`（`read_task_runs`・`unsettled_task_runs`） | end の直後に `POST /api/v1/projects/{id}/pause`、drain が案件の task の run（setup の task を除く）も待つ。`controller_achieved` は end の時点の phase から読む | [fix-end.md](pivot-fix4/fix-end.md) |
 | D6 | `config/skills/cos-operator/{strategy-review,SKILL,SOURCE}.md` | 版 10 → 11。手順 1 と次の版の依頼の節に出す前の検査と同じ版の書き直し、開いた `rejected` に CoS が答えない規則、拒否の表の書き手の手 | [fix-skill.md](pivot-fix4/fix-skill.md) |
+| D7（leaf fix-leaf） | `crates/task-dispatch/src/dispatcher/tree_units.rs`（`worker_decisions` の戻り値 `WorkerDecisions.returned`、`hold_or_return`）、`dispatcher.rs`、`worker_finish.rs`（leaf の経路）、`run_settlement/work_unit.rs`（`return_to_writer`・`route_failure`）、`execution_scheduler.rs`（`failed`）、`crates/task-core/src/decision.rs`（`returned_outcome`） | final review の設計の判定（`worker-finish`）の指摘「共有の関数 `prepare_worker_decisions_verified` の契約を変えたのに atomic の呼び出し元だけを直した」を直した。`worker_decisions` は出力の引数を捨て、返した要求を戻り値で返す。leaf の run は check の後の決着で、WU を done にする決着（`completed`・`plan_complete`）を既存の `execution_scheduler::failed`（retryable）に置き換え、WU の retry（`retries` +1、task の `max_retries`）にする。使い切れば既存の WU の失敗の扱い。決定の行は作らない。付記 D4 から前置きの節の文を消し D7 を足した | [fix-leaf.md](pivot-fix4/fix-leaf.md) |
+| D4・D7（前置き、leaf fix-prompt） | `crates/task-worker/src/preamble.rs`（`decision_requests_section`） | 決定を受け付ける run の前置きの決定の要求の節に、文書の検査だけに落ちた `strategy-approve-v<n>` は決定にならず done にならずに次の run に戻ること、前置きに理由は載らず `celerisctl strategy check` の exit 1 で知ること、出す前に check を exit 0 にすることを書いた。RunContext・worker protocol・`docs/protocol` は変えていない | [fix-prompt.md](pivot-fix4/fix-prompt.md) |
+| D6（版 12、leaf fix-skill2） | `config/skills/cos-operator/{strategy-review,SKILL,SOURCE}.md` | 版 11 → 12。手順 1・次の版の依頼の節の手順 2・5・拒否の表の前の段落の「返った理由を次の run の前置きで読む」を、「返されたかは `celerisctl strategy check` の exit 1 で知る」と戻り方（atomic は ready、leaf は WU の retry）に替えた。表の `strategy_idempotency_conflict` の行の key を占めるものを code（`key_sha256s`）のとおり「同じ版の承認の要求の決定（開いた・答えたを問わない）」にした | [fix-skill2.md](pivot-fix4/fix-skill2.md) |
+| D3・返す要求の例外（leaf adr-note） | ADR 2026-11-21・2026-11-18 の付記、付記 pivot-fix4 の D3（文書だけ） | 計画 v3 の設計 review の advisory（`removal_missing` 2 件）を直した。ADR 2026-11-21 の D1（fail closed）と 2026-11-18 の D1（まとめの決定）に、文書の検査（`verify`）で落ちた `strategy-approve-v<n>` だけは返す例外と返し方（atomic は ready、leaf は WU の retry）を付記した。付記 D3 に key を占める記録（同じ版の承認の要求の決定、`approval_request`）と同じ path の書き直し（`counts_record`）を code の関数名で書いた | [adr-note.md](pivot-fix4/adr-note.md) |
 
 stub の書き手と手順: `stub_harness.py` の次の版の書き手が型に合わない v2 を出し、返された run で検査して同じ版を書き直す（[stub-writer.md](pivot-fix4/stub-writer.md)）。
 driver は停止の後に一時 DB から end の後の run（op `runs_after_end`）と文書 task の判定（op `stub_cos_v2_task` の `verdicts`）を raw に写し、
@@ -76,8 +88,11 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 | task-dispatch `strategy_rewrite_approve_valid_rewrite_reaches_human_without_answering_rejected`（`dispatcher/tests/strategy_rewrite_approve.rs`） | D4: 決定に答えなくても次の run の正しい v2 で `strategy-approve-v2` が開き、`rejected` の行が無い | fail（`:89`、`left: 1`、`right: 2`。`rejected` の open の行が 2 本目の run を止めた） | pass |
 | Python `test_strategy_rewrite_end_` の 3 件（`test_driver_usage.py` の class `StrategyRewriteEnd`） | D5: end の後に pause が先に呼ばれ run が起きない、end の時点で走る run を drain が待つ、期限を過ぎた run は `timed_out` | fail（3 件。pause 0 回・end の 15 秒後の run・停止で切られる run・`timed_out` が空） | pass |
 | task-core `strategy_rewrite_key_critic_rewritten_v2_is_one_subject_without_conflict`・task-dispatch `strategy_rewrite_key_critic_rewritten_v2_passes_strategy_critic` | D3 の 5 つ目の読み手: 書き直しで Critic の対象が 1 件、衝突が無い | fail（`conflict: true`、verdict の reason `has two sha256 (conflict)`） | pass |
+| task-dispatch `strategy_rewrite_approve_leaf_returned_request_retries_the_unit_then_valid_v2_holds_it`（`dispatcher/tests/strategy_rewrite_approve_leaf.rs`、leaf fix-leaf） | D7: leaf の 1 本目の run が `rejected_by` を文字列で書いた v2 で承認を求めると、check が通っても WU は retry（`retries` 1）で決定の行 0、木は最終レビューに進まない。2 本目の run の正しい v2 で `strategy-approve-v2` が開き leaf は `blocked(decision)` | fail（`strategy_rewrite_approve_leaf.rs:66`、`reasons=["dispatch", "completed"]`、doc の WU が `Done`・統合も `Done`） | pass |
+| task-worker `strategy_rewrite_prompt_decision_section_tells_how_returned_approval_requests_work`（`preamble/tests.rs`、leaf fix-prompt） | 決定を受け付ける run の前置きに、返った承認の要求の扱い・前置きに理由が載らないこと・`celerisctl strategy check` の exit 1 で知ること・出す前の check があり、受け付けない run の前置きには節が無い | fail（`preamble/tests.rs:1172`、``missing "`strategy-approve-v<n>`"``） | pass |
+| task-api `strategy_rewrite_skill_returned_known_by_check`（`tests/strategy_next.rs`、leaf fix-skill2） | skill 版 12: 手順・次の版の依頼の節・表の前の段落が「返されたかは `celerisctl strategy check` の exit 1 で知る」「done にならず」「WU の retry」を含み、返した理由が次の run に届くという文が無い。衝突の行が「承認の要求の決定」を含む | fail（`strategy_next.rs:631`、『手順』に『返されたかは … exit 1 で知る』が無い） | pass |
 | 対照と守り: task-ops `strategy_rewrite_detail_valid_v2_passes_the_approval_check`・`strategy_rewrite_key_two_valid_v2_still_conflict`、task-core `strategy_rewrite_key_critic_two_valid_v2_still_conflict`、Python `test_strategy_rewrite_end_collect_usage_still_counts_a_cut_run_as_usd_missing` | 正しい v2 は通る、型に合う 2 つの sha256 は今どおり衝突、`collect_usage` は切られた run を今どおり `usd_missing` に数える | pass | pass |
-| 直しと一緒に足した試験: task-core `strategy_rewrite_detail_` 4 件、celerisctl `strategy_rewrite_detail_cli_` 5 件、task-ops `strategy_rewrite_key_overwritten_unrequested_draft_and_unreadable_record`、task-core `strategy_rewrite_key_critic_counts_the_same_records_as_record_sha256s`、task-api `strategy_rewrite_skill_` 2 件、Python `test_strategy_rewrite_end_` 3 件・`test_stub_cos.py` の `test_strategy_rewrite_` 12 件 | 表の網羅、CLI の exit 0/1/2、読めない記録は数える、Critic と key の判定の一致、skill の文、drain の空回りの防止、end の後の run の写し、stub の書き手 | （直しと同じ commit か、skill は base の文で 2 件 fail を確かめた） | pass |
+| 直しと一緒に足した試験: task-core `strategy_rewrite_detail_` 4 件、celerisctl `strategy_rewrite_detail_cli_` 5 件、task-ops `strategy_rewrite_key_overwritten_unrequested_draft_and_unreadable_record`、task-core `strategy_rewrite_key_critic_counts_the_same_records_as_record_sha256s`、task-api `strategy_rewrite_skill_` 2 件、Python `test_strategy_rewrite_end_` 3 件・`test_stub_cos.py` の `test_strategy_rewrite_` 12 件、task-dispatch `strategy_rewrite_approve_leaf_settlement_replaces_only_the_completion`（`run_settlement/work_unit/tests.rs`、leaf fix-leaf） | 表の網羅、CLI の exit 0/1/2、読めない記録は数える、Critic と key の判定の一致、skill の文、drain の空回りの防止、end の後の run の写し、stub の書き手、leaf の決着で retry に置き換えるのは `completed`・`plan_complete` だけ（使い切りは `failed`、integration repair は打ち切り、他の決着は outcome に理由を足すだけ） | （直しと同じ commit か、skill は base の文で 2 件 fail を確かめた） | pass |
 
 直す前の失敗の出典（WU の check の log、`/local/celeris/data/workspaces/01M9HW5CJNFFKVQNSQNE0C1HJB/work-unit-checks/`）:
 - `repro-doc/1796976391339-1.log`（2026-12-11 08:06Z）: `2 tests run: 1 passed, 1 failed`（detail。`strategy_rewrite_tests.rs:197` で panic）。
@@ -87,6 +102,13 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 - 同じ dir の `-0.log`・`repro-doc/…-4.log`・`repro-end/…-2.log` は 0 byte（出力の無い段）。
 - fix-critic の 2 件と skill の 2 件の直す前の結果は leaf の記録（[fix-critic.md](pivot-fix4/fix-critic.md)・[fix-skill.md](pivot-fix4/fix-skill.md)）にある。再現の試験だけの commit
   か base の skill の文で流した結果で、WU の check の log ではない（fix-critic の WU の check の log は直した後の 4 段で、全部 pass）。
+- `strategy_rewrite_approve_leaf_`・`strategy_rewrite_prompt_`・`strategy_rewrite_skill_returned_known_by_check` の直す前の失敗は、各 leaf の記録にある。どれも試験
+  （と試験の helper）だけを足した状態で流した結果で、WU の check の log ではない。
+  - [fix-leaf.md](pivot-fix4/fix-leaf.md) の『直す前の失敗』: `cargo nextest run -p task-dispatch -E 'test(/strategy_rewrite_approve|strategy_doc_type/)' --no-fail-fast` → exit 100、
+    `4 tests run: 3 passed, 1 failed`（`strategy_rewrite_approve_leaf_returned_request_…` が `strategy_rewrite_approve_leaf.rs:66:5` で panic）。
+  - [fix-prompt.md](pivot-fix4/fix-prompt.md) の『直す前の失敗』: `cargo nextest run -p task-worker -E 'test(strategy_rewrite_prompt_)'` → exit 100、`1 test run: 0 passed, 1 failed`。
+  - [fix-skill2.md](pivot-fix4/fix-skill2.md) の『証拠』: `cargo nextest run -p task-api --test strategy_next -E 'test(/strategy_rewrite_skill_|strategy_next_skill_/)'` → exit 100、
+    5 件中 4 passed・1 failed（`strategy_rewrite_skill_returned_known_by_check`）。
 
 ## LLM 0 の stub の手順
 - command: `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/closeout-stub"` → **exit 0**（提出時の HEAD で実行。2026-12-11 15:25:54Z〜15:30:49Z、
@@ -131,7 +153,18 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 - `pivot-fix4 stub-e2e: stub の手順に assert (i)〜(vi)（…）。driver は停止の後に一時 DB から end 後の run と文書 task の判定を raw に写す` と記録 1 件
 - `pivot-fix4 closeout: 記録 pivot-fix4.md と runbook の『pivot の再試行』に pivot-fix4 を足す（止める条件を形の誤りの rejected に絞り、確認 4 を 18 行に、費用の累計に usd_missing の試行の既知の費用）`
 - `pivot-fix4 closeout: 記録に提出時の HEAD の検査の結果を書く`
-- 統合の commit: `integrate wu/adr (phase design)`・`integrate wu/fix-skill (phase fix)`・`integrate wu/fix-key (phase fix)`・`integrate wu/fix-end (phase fix)`・`integrate wu/stub-e2e (phase stub)`。
+- `pivot-fix4 fix-leaf: leaf（WU）の run が文書の検査で返した承認の要求を捨てず、WU を done にする決着を WU の retry にする（試験 strategy_rewrite_approve_leaf_）` と、
+  その後の fix-leaf の 3 件（`pivot-fix4 fix-leaf: dispatcher の関数と module の行を base 以下に保つ（…）`・
+  `pivot-fix4 fix-leaf: 付記 pivot-fix4 の D4 から前置きの節の文を消し D7（leaf の返しを check の後の WU の retry にする）を足す、決着の試験と記録 fix-leaf.md`・記録の提出時の検査）
+- `pivot-fix4 fix-prompt: 前置きの決定の要求の節に、文書の検査で返った承認の要求の扱いと出す前の celerisctl strategy check を書く（試験 strategy_rewrite_prompt_）` と記録 1 件
+- `pivot-fix4 fix-skill2: skill cos-operator を版 12 にし、返った承認の要求は celerisctl strategy check の exit 1 で知ると書き、idempotency の衝突の行を code に揃える` と記録 3 件
+  （計画の check の status-level の件、計画 v4 の直した check、提出時の HEAD の検査）
+- `pivot-fix4 adr-note: ADR 2026-11-21・2026-11-18 に文書の検査で返す承認の要求の例外の付記を足し、付記 pivot-fix4 D3 に key を占める記録と書き換わった記録の扱いを code の関数名で書く`
+- `pivot-fix4 reclose: 記録 pivot-fix4.md に leaf の返し・前置き・skill 版 12・ADR の付記の直しを足し、runbook の確認 4 の skill の行を版 12 の文で確かめる形にする`
+- `pivot-fix4 reclose: 記録に提出時の HEAD の検査と stub の手順の結果を書く`
+- 統合の commit: `integrate wu/adr (phase design)`・`integrate wu/fix-skill (phase fix)`・`integrate wu/fix-key (phase fix)`・`integrate wu/fix-end (phase fix)`・`integrate wu/stub-e2e (phase stub)`・
+  `integrate wu/closeout (phase close)`・`integrate wu/fix-prompt (phase leafret)`・`integrate wu/adr-note (phase leafret)`・`integrate wu/fix-skill2 (phase leafret)`。
+  fix-leaf の 4 件は統合の commit を作らずに task の branch に入った（段 close の統合の上に直に並ぶ）。
 
 ## leaf の記録
 - [adr.md](pivot-fix4/adr.md) — raw の事実と ADR の付記
@@ -139,6 +172,9 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 - [fix-detail.md](pivot-fix4/fix-detail.md)・[fix-key.md](pivot-fix4/fix-key.md)・[fix-end.md](pivot-fix4/fix-end.md)・[fix-skill.md](pivot-fix4/fix-skill.md)・[fix-critic.md](pivot-fix4/fix-critic.md) — 修復
 - [stub-writer.md](pivot-fix4/stub-writer.md)・[stub-e2e.md](pivot-fix4/stub-e2e.md) — stub の書き手と手順
 - [closeout.md](pivot-fix4/closeout.md) — この記録・runbook・提出時の検査
+- [fix-leaf.md](pivot-fix4/fix-leaf.md)・[fix-prompt.md](pivot-fix4/fix-prompt.md)・[fix-skill2.md](pivot-fix4/fix-skill2.md)・[adr-note.md](pivot-fix4/adr-note.md) — final review の
+  設計の判定の後の直し（leaf の返し、前置き、skill 版 12、ADR の例外の付記と D3）
+- [reclose.md](pivot-fix4/reclose.md) — この記録の更新、runbook の確認 4 の 18 行目、提出時の HEAD の検査と stub の手順の再実行
 
 ## runbook の『pivot の再試行』
 [runbook.md](runbook.md) を直した。起動の形は変わらない。
@@ -152,6 +188,11 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
   `collect_usage` が `usd_missing` に数え、launcher が `stopped_by=usd_missing` で exit 3 になる（`pilot_budget.py` の `stop_after`。今までどおり）。運用者は手順の「exit 3 で止まったら引き渡し」に従う。
 - 確認 4: pivot-fix3 の行 `version: "10"` は版 11 で当たらなくなるので `strategy-review.md` の「回答を待たず」に替え、pivot-fix4 の 7 行を足した（18 行とも `ok`）。
 - 流した後に見るもの: op `pause_after_end`・`drain`・`runs_after_end` を読む 1 項を足した。
+- reclose（段 leafret の後）: 確認 4 の 18 行目 `grep -q 'version: "11"' … SKILL.md` は skill 版 12 で当たらなくなり、運用者が「無ければ流さない」で止まる。
+  版の番号でなく版 12 で足した `strategy-review.md` の文「返されたかは」で確かめる形に替え（11 行目と同じ方式。版が上がっても当たる）、確認 1 の 05:37Z の (a) と
+  確認 4 の説明の「skill 版 11」を「版 12」にした。**止める条件（op `rejected_unanswered` で Ctrl-C）は変えていない。** 理由: D7 は leaf の run の返しを WU の retry にする
+  だけで、決定の要求の形・`needed_before`・key の誤りは今どおり `rejected`（`needed_before: self`）になり、文書の検査で落ちた要求は atomic でも leaf でも `rejected` を
+  作らない。止める条件が当たる場面（形の誤りの `rejected`）も当たらない場面（文書の検査の返し）も D7 の前と同じ。
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
 2026-12-11 15:25Z〜15:45Z に流した。詳細は記録 [closeout.md](pivot-fix4/closeout.md) の『提出時の検査』。
@@ -168,19 +209,25 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 - 実 LLM の書き手が `celerisctl strategy check` を使い、返された理由を読んで同じ版を直すことは stub でしか示していない。書き直しが続く場合は節点の run と continuation の
   既存の上限が止め、上限の決定が人に出る。その決定には代役は答えない。
 - 実 LLM の試行の raw には書き手に返した要求の記録が無い（op `stub_v2_type_rejected` は stub の knob `--stub-pivot` のときだけ）。返しは一時 DB の events の進行の 1 行にだけ残る。
-- 付記 D4 の「次の run の前置きに返した理由の節を載せる」は実装していない（RunContext は fix-key の範囲の外）。理由は進行の 1 行と run の outcome にあり、書き手は
-  `celerisctl strategy check` で同じ違反を読める（[fix-key.md](pivot-fix4/fix-key.md)）。
-- 付記 D3 の文面は「byte 列が読めない成果物は数える」までで、fix-key が決めた「同じ path の書き直しで書き換わった記録は数えない、人に出した版は承認の要求の決定が占める」が
-  無い。付記 D5 の文面は「`usage_json` の無い終わった行も待つ」で、fix-end は drain の始まりに usage 無しで終わっていた行を待たない（空回りを防ぐ）。D5 に、pause の後は
-  dispatcher が phase を `paused` に書き換えるので `controller_achieved` を end の時点の phase から読むことも無い。この unit の範囲（記録と runbook）の外なので ADR は直していない。
+- 返した理由の知り方は決めた（未解決ではない）: 次の run の前置きに返した理由の節は作らず、書き手は返されたかを `celerisctl strategy check` の exit 1 で知る
+  （付記 D4・D7。leaf fix-leaf が付記を直し、fix-prompt が前置きの決定の要求の節に、fix-skill2 が skill 版 12 に同じ文を書いた）。理由の正本は run の進行の 1 行と
+  outcome の文で、check は dispatcher と同じ関数で同じ違反を今の DB と file から出す。
+- leaf の書き直しの回数は既存の WU の `max_retries` で止まり、使い切れば既存の WU の失敗の扱い（自動 replan か人への確認）になる。文書の検査の返しだけを数える
+  専用の上限は置いていない（[fix-leaf.md](pivot-fix4/fix-leaf.md)）。
+- 付記 D5 の文面は「`usage_json` の無い終わった行も待つ」で、fix-end は drain の始まりに usage 無しで終わっていた行を待たない（空回りを防ぐ）。D5 に、pause の後は
+  dispatcher が phase を `paused` に書き換えるので `controller_achieved` を end の時点の phase から読むことも無い。付記 D3 の「同じ path の書き直しで書き換わった記録」と
+  「人に出した版は承認の要求の決定が占める」は leaf adr-note が足した。
+- 付記 D3 の「`key_sha256s` を作る全ての読み手がこの関数を使う」の列挙に task-dispatch `cos_context/discussion_files.rs` と task-api `publish.rs` があるが、code の
+  この 2 つは `record_sha256s` を使わない（理由は [fix-key.md](pivot-fix4/fix-key.md)。[adr-note.md](pivot-fix4/adr-note.md) の未解決事項）。
 - 2026-12-11 05:37Z の試行の 864 秒の run の費用は未確認（`cost_usd` が無い）。runbook の累計はその run を除いた既知の費用で数える。
 - `celerisctl strategy check` は前の版と参照の成果物を store の足回りの root で読む。run の sandbox が他の task の足回りを読めない環境では `supersedes` の違反が出る（実 LLM の run では未確認。[fix-detail.md](pivot-fix4/fix-detail.md)）。
 - `parent_checkpoint` の反証の trigger の `at` は、書き直しの前の記録の順になる（key と重複は変わらない。[fix-critic.md](pivot-fix4/fix-critic.md)）。
 - [fix-skill.md](pivot-fix4/fix-skill.md) の『本番への移行』の「`celerisctl skills import` で人が取り込む」は誤り。本番の KB には昇格の `promote.sh` が写す（下の『本番への移行』）。
 
 ## 提案
-- ADR の付記 pivot-fix4 の D3・D5 に上の未解決の 3 点（書き換わった記録の扱い、drain の始まりに終わっていた行、`controller_achieved` の読み方）を書き足す。D4 の前置きの節は
-  実装するか付記から外すかを次の計画で決める。
+- ADR の付記 pivot-fix4 の D5 に上の未解決の 2 点（drain の始まりに終わっていた行、`controller_achieved` の読み方）を書き足す。
+- 付記 D3 の読み手の列挙を code に揃える（`record_sha256s` を使うのは task-ops `strategy_approval.rs`・`celerisctl strategy check`・task-api `cos/strategy_gate.rs`。
+  discussion_files・publish は使わない理由つきで分ける。[adr-note.md](pivot-fix4/adr-note.md) の提案）。
 - driver が全ての試行で、書き手に返した要求（events の進行の 1 行の `RETURNED_PREFIX`）を op に写す（今は stub の knob だけ）。実 LLM の再試行で書き直しの回数を raw から読めるようにする。
 - `docs/architecture-map.md` の「決定の要求・plan/phase gate」の行に `crates/celerisctl/src/commands/strategy.rs`・`crates/task-core/src/strategy/{hint,locate,records}.rs`・試験の接頭辞
   `strategy_rewrite_` を足す（[fix-detail.md](pivot-fix4/fix-detail.md) の提案）。
@@ -192,28 +239,38 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
   task-ops（`strategy_document_violations`）、task-api（`strategy_gate.rs` の key と Critic の対象）、task-dispatch（`tree_units.rs`・`worker_finish.rs` の返し、`review/critic.rs`）、
   celerisctl（`strategy check`）。`scripts/selfdeploy/release.sh` と `verify.sh` の後、人が GUI の「リリース」画面（または `promote.sh`）で昇格する。
   この task は本番の daemon・DB・config・release に触れていない。
-- **CoS の skill の版 11。** 昇格の `promote.sh` が、昇格の記録の後に release の `skills/cos-operator/` を KB の `skills/cos-operator/` に写し、KB の git に
+- **leaf の返しと前置きの文も release の binary に入る（段 leafret）。** task-dispatch の leaf の返し（`tree_units.rs` の `worker_decisions` の戻り値、`worker_finish.rs` の
+  leaf の経路、`run_settlement/work_unit.rs` の `return_to_writer`、`execution_scheduler.rs` の `failed`）、task-core の `returned_outcome`、task-worker の前置きの
+  決定の要求の節（`preamble.rs`）。どれも上と同じ release の昇格で本番に効き、別の手順は要らない。
+- **CoS の skill の版 12。** 昇格の `promote.sh` が、昇格の記録の後に release の `skills/cos-operator/` を KB の `skills/cos-operator/` に写し、KB の git に
   `selfdeploy: sync CoS skills from release <sha12>` で commit する（[ADR 2026-11-11-cos-skill-sync](../../adr/2026-11-11-cos-skill-sync.md) D2）。写しが失敗すると `promote.sh` は exit 4 で、
   CoS の run は KB が合うまで止まる（同 D3）。そのときは昇格の直後に
   `bash <state>/releases/<sha12>/scripts/sync-skills.sh <state>/releases/<sha12> <knowledge root>` を手で 1 回実行する（[docs/ops/selfdeploy.md](../../../docs/ops/selfdeploy.md)）。
   `<state>` は `$CELERIS_STATE_DIR`（既定 `~/.local/celeris`）、`<knowledge root>` は本番 config の `[knowledge] root`（無ければ `~/.local/share/celeris/knowledge`）。
-- **本番の config・DB の書き換えは無い。** config の欄・DB の migration・本番の config の書き換えは無い。既に記録された events と、本番 DB に開いている `rejected` の決定は
-  書き換えない（読むときの判定だけが変わる）。
+- **本番の config・DB の書き換えは無い。** config の欄・DB の migration・本番の config の書き換えは無い（段 leafret も同じ。新しい状態・event の種類・config 欄は無い）。
+  既に記録された events と、本番 DB に開いている `rejected` の決定は書き換えない（読むときの判定だけが変わる）。
 - **確認の command**（昇格の後、人が実行する。どれも読むだけ）:
   ```
   sha12=$(basename "$(readlink "${CELERIS_STATE_DIR:-$HOME/.local/celeris}/current")")
   rel="${CELERIS_STATE_DIR:-$HOME/.local/celeris}/releases/$sha12"
   "$rel/bin/celerisctl" strategy check --help >/dev/null && echo "ok: strategy check"   # exit 0
-  grep -m1 -n 'version:' <knowledge root>/skills/cos-operator/SKILL.md                  # version: "11"
+  grep -m1 -n 'version:' <knowledge root>/skills/cos-operator/SKILL.md                  # version: "12"
   git -C <knowledge root> log -1 --format=%s -- skills/cos-operator                     # selfdeploy: sync CoS skills from release <sha12>
   ```
-  task-core・task-dispatch の変更は binary の中にあり file では確かめられない。release の元の commit（`$rel/script-bundle/manifest.json` の `source_commit`）が pivot-fix4 を含むことを
-  `git -C ~/workspace/agent-platform grep -q RETURNED_PREFIX <source_commit> -- crates/task-core/src/decision.rs && echo ok` で確かめる。
+  task-core・task-dispatch・task-worker の変更は binary の中にあり file では確かめられない。release の元の commit（`$rel/script-bundle/manifest.json` の `source_commit`）が
+  pivot-fix4 の段 leafret までを含むことを次の 3 行で確かめる（3 行とも `ok`）:
+  ```
+  git -C ~/workspace/agent-platform grep -q RETURNED_PREFIX <source_commit> -- crates/task-core/src/decision.rs && echo ok
+  git -C ~/workspace/agent-platform grep -q 'fn return_to_writer' <source_commit> -- crates/task-dispatch/src/run_settlement/work_unit.rs && echo ok
+  git -C ~/workspace/agent-platform grep -q 'celerisctl strategy check' <source_commit> -- crates/task-worker/src/preamble.rs && echo ok
+  ```
 - **昇格の後の挙動の変化。**
-  - worker が出した `strategy-approve-v<n>` の文書が検査に落ちると、人の受信箱に `rejected` の決定は出ず、同じ task の次の run に返る（理由は run の進行の 1 行と outcome）。
-    形・指す先・key の誤りの要求は今どおり `rejected` で人に出る。
+  - worker が出した `strategy-approve-v<n>` の文書が検査に落ちると、人の受信箱に `rejected` の決定は出ず、書き手の task の次の run に返る（理由は run の進行の 1 行と outcome）。
+    atomic の task は ready に戻る。leaf（WU）の run は check が通っても WU が done にならず WU の retry（`retries` +1）になり、`max_retries` を使い切れば既存の WU の
+    失敗の扱い（自動 replan か人への確認）になる。形・指す先・key の誤りの要求は今どおり `rejected` で人に出る。
+  - 決定を受け付ける worker の run の前置きの決定の要求の節が長くなる（返った承認の要求の扱い、`celerisctl strategy check` の exit 1 で知ること、出す前の検査）。
   - 拒否の理由の文が長くなる（欄の path・期待する型・例）。
   - 同じ path を書き直した戦略の文書 task は、`strategy_idempotency_conflict` と final review の `strategy_critic` の衝突で落ちなくなる。型に合わない戦略の文書しか作らなかった
     task には `strategy_critic` の条件が付かない。
-  - CoS（版 11）は文書 task の objective に出す前の検査と同じ版の書き直しを写し、開いた `rejected` の決定に答えない。
+  - CoS（版 12）は文書 task の objective に出す前の検査・同じ版の書き直し・返された要求の知り方（check の exit 1）を写し、開いた `rejected` の決定に答えない。
 - pilot の driver・`pilot_drain.py`・stub harness・stub の手順・runbook の変更は一時 daemon・一時 DB だけで使うもので、本番の移行は要らない。

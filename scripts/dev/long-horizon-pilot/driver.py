@@ -499,6 +499,46 @@ def stub_cos_records(home):
     return sorted(rows, key=lambda r: min((x.get("at") or 0 for x in r.get("sent") or []), default=0))
 
 
+def root_failed_item(conn, root):
+    """受信箱の root の失敗の件（人の回答を待つ行）の今の状態を一時 DB から読む（conn は読み取り専用。付記 2026-12-10（pivot-fix3）D4）。
+
+    人の受信箱の件（task_ops::inbox の AttentionItem::Failed。kind failed、id `failed-<root>-<時刻>`）は tasks.status が failed の
+    task から作られる。選択肢の答えは retry（複製の events に retried{from: root}）・reopen と諦める（root の events に
+    transitioned{from: failed}）で残る。CoS の一次対応の行は cos_inbox_items（source_kind failed、source_key `failed-<root>-<時刻>`）で、
+    CoS が答えると state answered か operation_id を持つ。読む表と列: tasks(id, status)、events(task_id, json の type・from)、
+    cos_inbox_items(source_kind, source_key, state, operation_id)。unanswered はどれも答えを示さないとき。"""
+    row = conn.execute("SELECT status FROM tasks WHERE id = ?", (root,)).fetchone()
+    left = conn.execute("SELECT COUNT(*) FROM events WHERE task_id = ? AND json_extract(json, '$.type') = 'transitioned' "
+                        "AND json_extract(json, '$.from') = 'failed'", (root,)).fetchone()[0]
+    retried = [r[0] for r in conn.execute("SELECT task_id FROM events WHERE json_extract(json, '$.type') = 'retried' "
+                                          "AND json_extract(json, '$.from') = ? ORDER BY id", (root,))]
+    cos = [{"state": s, "operation_id": o} for s, o in conn.execute(
+        "SELECT state, operation_id FROM cos_inbox_items WHERE source_kind = 'failed' AND source_key LIKE ? "
+        "ORDER BY created_at, id", (f"failed-{root}-%",))]
+    status = row[0] if row else None
+    unanswered = (status == "failed" and left == 0 and not retried
+                  and all(c["operation_id"] is None and c["state"] != "answered" for c in cos))
+    return {"task_status": status, "left_failed": left, "retried_as": retried, "cos_inbox": cos, "unanswered": unanswered}
+
+
+def created_task_facts(conn, task):
+    """台本の CoS が作った次の版の文書 task の形と run の事実を一時 DB から読む（conn は読み取り専用。付記 2026-12-10（pivot-fix3）D4）。
+    読む表と列: tasks(id, status, project_id, json の parent_id・genre)、runs(task_id, role, finished_at)、events(task_id, json の type・to・reason。
+    unroutable の blocked は transitioned{to: blocked, reason: unroutable})、decisions(task_id, id, key, status)。"""
+    row = conn.execute("SELECT status, project_id, json_extract(json, '$.parent_id'), json_extract(json, '$.genre') "
+                       "FROM tasks WHERE id = ?", (task,)).fetchone()
+    runs = [{"role": r, "finished": f} for r, f in conn.execute(
+        "SELECT role, finished_at IS NOT NULL FROM runs WHERE task_id = ? ORDER BY started_at, run_id", (task,))]
+    unroutable = conn.execute("SELECT COUNT(*) FROM events WHERE task_id = ? AND json_extract(json, '$.type') = 'transitioned' "
+                              "AND json_extract(json, '$.to') = 'blocked' AND json_extract(json, '$.reason') = 'unroutable'",
+                              (task,)).fetchone()[0]
+    decisions = [{"id": i, "key": k, "status": s} for i, k, s in conn.execute(
+        "SELECT id, key, status FROM decisions WHERE task_id = ? ORDER BY created_at, id", (task,))]
+    status, project, parent, genre = row if row else (None, None, None, None)
+    return {"task": task, "status": status, "parent": parent, "project_id": project, "genre": genre, "runs": runs,
+            "unroutable_blocks": unroutable, "decisions": decisions}
+
+
 def no_progress_asks(conn, pid):
     """controller の `pc/no-progress` の問い（key `no_progress:`）と、その問いより前（作成順）に戦略の次の版の規則
     （STRATEGY_NEXT_RULES）が起票した試行 2 の root（key `outcome:<o>:2`、効果 applied）。
@@ -1193,8 +1233,9 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         """台本の CoS（試験の knob --stub-pivot。stub_harness の --pivot の CoS の chat run。LLM 0）が stub-run.jsonl の `cos` に残した
         起票の記録を ops に写す（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（pivot-fix3）D4）。起票は CoS の run credential の
         `/cos/operations` で、driver は API を呼ばない。2xx でない応答は (root, code) ごとに 1 回 op stub_cos_v2_rejected（root・code・
-        status・key・shape）、作った task は root ごとに 1 回 op stub_cos_v2（root・task・artifact・key）。同じ行に 2 回書かない記録は
-        ops だけに持つ。返り値はこの呼び出しで書いた op の数。"""
+        status・key・shape）、作った task は root ごとに 1 回 op stub_cos_v2（root・task・artifact・key と、写す時点の受信箱の root の
+        失敗の件の状態 root_item。一時 DB を読み取り専用で読む root_failed_item）。同じ行に 2 回書かない記録は ops だけに持つ。
+        返り値はこの呼び出しで書いた op の数。"""
         rejected = {(o["root"], o["code"]) for o in self.standin_ops("stub_cos_v2_rejected")}
         created = {o["root"] for o in self.standin_ops("stub_cos_v2")}
         wrote = 0
@@ -1210,10 +1251,32 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
             made = next((x for x in rec.get("sent") or [] if x.get("task") is not None), None)
             if made is not None and root not in created:
                 created.add(root)
+                conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+                try:
+                    item = root_failed_item(conn, root)
+                finally:
+                    conn.close()
                 self.op("stub_cos_v2", utc=utc_iso(made["at"]), root=root, task=made["task"], artifact=rec.get("artifact"),
-                        key=made.get("key"))
+                        key=made.get("key"), root_item=item)
                 wrote += 1
         return wrote
+
+    def note_stub_cos_tasks(self):
+        """試行の終わり（drain の後）に、台本の CoS が作った次の版の文書 task ごとに op stub_cos_v2_task（created_task_facts: 形・run・
+        unroutable の blocked の数・決定）を 1 回書く（付記 2026-12-10（pivot-fix3）D4）。一時 DB は試行の後に消えるので、stub の手順の
+        assert が読む事実をここで raw に残す。返り値は書いた op の数。"""
+        done = {o["task"] for o in self.standin_ops("stub_cos_v2_task")}
+        tasks = [o["task"] for o in self.standin_ops("stub_cos_v2") if o["task"] not in done]
+        if not tasks:
+            return 0
+        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
+        try:
+            facts = [created_task_facts(conn, t) for t in tasks]
+        finally:
+            conn.close()
+        for f in facts:
+            self.op("stub_cos_v2_task", **f)
+        return len(facts)
 
     def serve_no_progress(self):
         """controller の `no_progress:` の問いに人の代役として答える（付記 2026-12-09（unit standin）の規則 2）。
@@ -1443,6 +1506,8 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
             self.op("after_off", decisions_at_end=d0, decisions_after=d1, mode=view["state"]["mode"],
                     pending_wakes=len(view["pending_wakes"]))
         self.run_drain()
+        if getattr(self.a, "stub_pivot", False):
+            self.note_stub_cos_tasks()
         self.stop()
         self.stop_broker()
 

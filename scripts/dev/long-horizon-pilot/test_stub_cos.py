@@ -19,6 +19,11 @@ daemon は起こさない。HTTP は差し替える（偽の api 関数、また
     sha256 など）では送らない。
 (4) driver は記録を ops に写すだけ: 2xx でない応答は (root, code) ごとに 1 回 op stub_cos_v2_rejected、作った task は root ごとに 1 回
     op stub_cos_v2。wait_end（--stub-pivot）は自分で `POST /api/v1/tasks` を送らない。
+(5) driver が一時 DB を読み取り専用で読んで raw に残す事実（stub の手順 test-strategy-pivot-stub.sh の assert が読む。一時 DB は試行の
+    後に消える）: op stub_cos_v2 の root_item（root_failed_item）は、受信箱の root の失敗の件に人か CoS が答えていれば（retry の
+    retried{from}・reopen と諦めるの transitioned{from: failed}・cos_inbox_items の answered か operation_id）unanswered を false にする。
+    試行の終わりの op stub_cos_v2_task（created_task_facts）は、作られた task の parent・project_id・genre・run・unroutable の blocked・
+    決定を数える。stub の手順だけでは、読み手がどの答えも見落とす誤り（いつも unanswered）を検出できない（stub の代役は答えない）。
 既存の試験で検出できない理由: これまでの台本の CoS は driver が人の token で `POST /api/v1/tasks` を直接送り（stub_cos_next_version）、
 CoS の run credential の `/cos/operations` も 2 つの 422 も通らなかった。その形を見る試験は test-strategy-pivot-stub.sh（daemon を起こす
 stub の手順）だけで、依頼の文の解析・送信の順・code の扱いを daemon なしで見る試験は無かった。
@@ -32,6 +37,7 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import sqlite3
 import types
 import unittest
 import urllib.error
@@ -284,6 +290,73 @@ class CosApi(unittest.TestCase):
         self.assertIsNone(stub_harness.cos_api(chat(), environ={}))
 
 
+# 一時 DB の表のうち root_failed_item・created_task_facts が読む列だけ（crates/task-core/migrations の同じ名の表と列）。
+SCHEMA = """
+CREATE TABLE tasks (id TEXT PRIMARY KEY, status TEXT NOT NULL, project_id TEXT, json TEXT NOT NULL);
+CREATE TABLE events (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, seq INTEGER NOT NULL, ts TEXT NOT NULL, json TEXT NOT NULL);
+CREATE TABLE cos_inbox_items (id TEXT PRIMARY KEY, source_kind TEXT NOT NULL, source_key TEXT NOT NULL, state TEXT NOT NULL,
+  operation_id TEXT, created_at TEXT NOT NULL);
+CREATE TABLE runs (run_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, role TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT);
+CREATE TABLE decisions (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
+"""
+
+
+def make_db(path):
+    """root は review で不合格の failed、受信箱の CoS の一次対応の行は observed（答えていない）。"""
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA)
+    conn.execute("INSERT INTO tasks VALUES (?, 'failed', ?, ?)", (ROOT, PID, json.dumps({"parent_id": None})))
+    conn.execute("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 1, 't', ?)",
+                 (ROOT, json.dumps({"type": "transitioned", "from": "reviewing", "to": "failed", "reason": "review"})))
+    conn.execute("INSERT INTO cos_inbox_items VALUES ('I1', 'failed', ?, 'observed', NULL, 't')", (f"failed-{ROOT}-1",))
+    conn.execute("INSERT INTO cos_inbox_items VALUES ('I2', 'failed', 'failed-01OTHER-1', 'answered', 'OP9', 't')")
+    conn.commit()
+    return conn
+
+
+class RootFailedItem(unittest.TestCase):
+    """(5) 受信箱の root の失敗の件の読み手（root_failed_item）。"""
+
+    def setUp(self):
+        self.conn = make_db(":memory:")
+
+    def item(self):
+        return driver.root_failed_item(self.conn, ROOT)
+
+    def test_failed_root_without_any_answer_is_unanswered(self):
+        self.assertEqual(self.item(), {"task_status": "failed", "left_failed": 0, "retried_as": [],
+                                       "cos_inbox": [{"state": "observed", "operation_id": None}], "unanswered": True})
+
+    def test_retry_reopen_cancel_and_the_cos_answer_each_count_as_an_answer(self):
+        answers = {
+            "retry": "INSERT INTO events (task_id, seq, ts, json) VALUES ('01COPY', 1, 't', "
+                     f"'{json.dumps({'type': 'retried', 'from': ROOT})}')",
+            "reopen": "INSERT INTO events (task_id, seq, ts, json) VALUES (?, 2, 't', "
+                      f"'{json.dumps({'type': 'transitioned', 'from': 'failed', 'to': 'ready', 'reason': 'reopen'})}')",
+            "cos": "UPDATE cos_inbox_items SET state = 'answered', operation_id = 'OP1' WHERE id = 'I1'",
+            "status": "UPDATE tasks SET status = 'cancelled' WHERE id = ?",
+        }
+        for name, sql in answers.items():
+            with self.subTest(name):
+                self.conn = make_db(":memory:")
+                self.conn.execute(sql, (ROOT,) if "?" in sql else ())
+                self.assertFalse(self.item()["unanswered"])
+
+    def test_created_task_facts_counts_runs_unroutable_blocks_and_decisions(self):
+        self.conn.execute("INSERT INTO tasks VALUES (?, 'done', ?, ?)", (NEW_TASK, PID, json.dumps({"parent_id": ROOT})))
+        self.conn.execute("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (NEW_TASK,))
+        self.conn.execute("INSERT INTO runs VALUES ('R2', ?, 'reviewer', '3', NULL)", (NEW_TASK,))
+        self.conn.execute("INSERT INTO decisions VALUES ('D1', ?, 'strategy-approve-v2', 'answered', '1')", (NEW_TASK,))
+        facts = driver.created_task_facts(self.conn, NEW_TASK)
+        self.assertEqual(facts, {"task": NEW_TASK, "status": "done", "parent": ROOT, "project_id": PID, "genre": None,
+                                 "runs": [{"role": "worker", "finished": 1}, {"role": "reviewer", "finished": 0}],
+                                 "unroutable_blocks": 0,
+                                 "decisions": [{"id": "D1", "key": "strategy-approve-v2", "status": "answered"}]})
+        self.conn.execute("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 1, 't', ?)",
+                          (NEW_TASK, json.dumps({"type": "transitioned", "from": "ready", "to": "blocked", "reason": "unroutable"})))
+        self.assertEqual(driver.created_task_facts(self.conn, NEW_TASK)["unroutable_blocks"], 1)
+
+
 class DriverCopy(unittest.TestCase):
     """(4) stub の CoS の chat run の記録（stub-run.jsonl）→ driver の ops。"""
 
@@ -293,6 +366,8 @@ class DriverCopy(unittest.TestCase):
         self.t = driver.Trial.__new__(driver.Trial)
         self.t.a = types.SimpleNamespace(arm="new", coalesce_secs=1, stub_pivot=True)
         self.t.home, self.t.t0, self.t.ops = self.home, 0.0, []
+        self.t.db = self.home / "celeris.sqlite3"
+        make_db(str(self.t.db)).close()
 
     def run_stub_cos(self, run="R1", api=None):
         """stub_harness の main を CoS の chat run の request で 1 回走らせる（成果物の dir は daemon と同じ場所）。"""
@@ -318,6 +393,8 @@ class DriverCopy(unittest.TestCase):
                          [(ROOT, stub_harness.NEEDS_PROJECT, 422), (ROOT, stub_harness.UNROUTABLE, 422)])
         [made] = self.steps("stub_cos_v2")
         self.assertEqual((made["root"], made["task"], made["artifact"]), (ROOT, NEW_TASK, f"strategy/{SID}/v2.json"))
+        self.assertTrue(made["root_item"]["unanswered"])
+        self.assertEqual(made["root_item"]["task_status"], "failed")
         # 再配送の run が同じ code・task をもう一度書いても、ops は code ごと・root ごとに 1 行のまま。
         self.run_stub_cos(run="R2")
         self.assertEqual(self.t.note_stub_cos(), 0)
@@ -354,6 +431,20 @@ class DriverCopy(unittest.TestCase):
         self.assertEqual(len(self.steps("stub_cos_v2")), 1)
         self.assertEqual(len(self.steps("stub_cos_v2_rejected")), 2)
         self.assertEqual(calls, [], "driver は API に何も送らない（起票は CoS の run credential の /cos/operations だけ）")
+
+    def test_created_tasks_are_copied_once_at_the_end(self):
+        self.run_stub_cos()
+        self.t.note_stub_cos()
+        conn = sqlite3.connect(str(self.t.db))
+        conn.execute("INSERT INTO tasks VALUES (?, 'done', ?, ?)", (NEW_TASK, PID, json.dumps({"parent_id": ROOT})))
+        conn.execute("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (NEW_TASK,))
+        conn.commit()
+        conn.close()
+        self.assertEqual(self.t.note_stub_cos_tasks(), 1)
+        self.assertEqual(self.t.note_stub_cos_tasks(), 0)
+        [facts] = self.steps("stub_cos_v2_task")
+        self.assertEqual((facts["task"], facts["parent"], facts["project_id"], facts["genre"], facts["unroutable_blocks"]),
+                         (NEW_TASK, ROOT, PID, None, 0))
 
     def test_driver_has_no_scripted_task_create(self):
         self.assertFalse(hasattr(driver.Trial, "stub_cos_next_version"))

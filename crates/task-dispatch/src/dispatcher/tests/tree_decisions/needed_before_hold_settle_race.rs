@@ -25,10 +25,11 @@
 //! commit し、別の thread の決定が読みと書きの間に入る競合を、sleep・壁時計に頼らずに 1 thread で決定的に作る。
 //! (4) は競合の無い形（決定を run の終わりの前に commit する）で、(3) と同じ assert が直す前も後も通ることを確かめる。
 //!
-//! 決定の commit は `commit_decision`（`task_ops::decision::hold::write_raised`。決定の行と、それが指す `pending`・`ready`・
-//! `needs_continuation` の unit の止めを 1 つの transaction で書く。付記 3. の表の 15 の口で、API の採用・replan〈表の 16〉も同じ
-//! transaction の中で止める）。指す unit の行のうち、走っている unit（(1)(3)(5)(6)）には触れず、`pending` の unit（(2)）は
-//! 決定と同じ書き込みで止める。dispatcher の入口は hook の中で呼べない（dispatcher を借りている間に呼ばれる）。
+//! 決定の commit は `commit_decision`（`task_ops::decision::hold::write_raised` に leaf でない raiser を渡す。決定の行と、それが指す
+//! `pending`・`ready`・`needs_continuation` の unit の止めを 1 つの transaction で書く。付記 3. の表の 15 の口で、API の採用・
+//! replan〈表の 16〉が決定と同じ transaction で指した unit を止める効果を、計画の版と行の置き換えを伴わずに作る）。指す unit の行の
+//! うち、走っている unit（(1)(3)(5)(6)）には触れず、`pending` の unit（(2)）は決定と同じ書き込みで止める。dispatcher の入口は
+//! hook の中で呼べない（dispatcher を借りている間に呼ばれる）。
 //!
 //! 「直後」を見るため、(1) は x の run を起こした後に新しい run を受け付けない（`set_accepting_new_work(false)`）。dispatch の前の
 //! 止め直し（`hold::rehold_ready`）が `needs_continuation` の x を run の終わりの後に止めると、run の終わりの書き込みの直後の
@@ -50,6 +51,10 @@ use task_core::WorkUnitStatus::{Blocked, Done, NeedsContinuation, Pending, Runni
 /// `commit_decision` の止めの遷移に記す run（API の thread の書き込みを表す。run の表には無い）。
 const API_RUN: &str = "api-thread";
 
+/// `commit_decision` が `write_raised` に渡す raiser。どの unit の key とも一致しない（空の key）ので、決定が指す unit を
+/// 1 つも除かない。`None` は atomic の run の決定とみなされ、unit を止めない（`hold::raised_holds`）ので使わない。
+const API_RAISER: Option<&str> = Some("");
+
 /// unit `key` の遷移（`from`・`to`・理由。`after` より後）。
 fn moves_after(
     store: &Arc<SqliteStore>,
@@ -64,7 +69,9 @@ fn moves_after(
 }
 
 /// 節点 `node_id` に人の決定 `key`（`needed_before: targets`）を、指す unit の止めと同じ transaction で commit する
-/// （`hold::write_raised`）。
+/// （`hold::write_raised`。raiser は [`API_RAISER`]）。API の採用・replan（付記 3. の表の 16）は、決定の行と、それが指す
+/// `pending`・`ready`・`needs_continuation` の unit の止めを同じ transaction で書く。その効果を、計画の版と行の置き換え
+/// （`superseded`・持ち越し）を伴わずに作る。走っている unit（(1)(3)(5)(6)）には触れない。
 fn commit_decision(store: &Arc<SqliteStore>, node_id: TaskId, key: &str, targets: &[&str]) {
     let node = store.get(node_id).unwrap().unwrap();
     let spec: task_core::decision::DecisionSpec =
@@ -84,7 +91,7 @@ fn commit_decision(store: &Arc<SqliteStore>, node_id: TaskId, key: &str, targets
         vec![Event::DecisionRequested {
             decision: Box::new(request),
         }],
-        None,
+        API_RAISER,
         API_RUN,
     )
     .unwrap();
@@ -247,13 +254,15 @@ async fn run_end_continuation(race: bool) {
 }
 
 /// (2) 表の 14（依存の昇格 `held_rows`）× API の決定: unit a の run が done で終わり、a に依存する b を `pending` → `ready` に
-/// 上げる。run の終わりが a の止めの判定を読んだ後に、b を指す決定 w が commit される（決定の書き込みが `pending` の b を同じ
-/// transaction で止める）。run の終わりの書き込みの直後に b は `blocked(decision)` で、b の遷移は決定の書き込みの止め 1 つだけ
-/// （run の終わりが読んだ時点の古い行 `pending` から昇格・止めを書き戻さない）。答えると b は `pending` に戻り、走って done。
+/// 上げる（run の終わりの `decision.newly_ready`。a の行を読んだ時点の節点の行から組む）。run の終わりが a の止めの判定を読んだ
+/// 後に、b を指す決定 w が commit される（決定の書き込みが `pending` の b を同じ transaction で止める）。run の終わりの書き込みの
+/// 直後に b は `blocked(decision)` で、b の遷移は決定の書き込みの止め 1 つだけ（run の終わりが読んだ時点の古い行 `pending` から
+/// 昇格・止めを書き戻さない）。答えると b は `pending` に戻り、走って done。
 ///
-/// 基準の commit でも通る（落ちない）。run の終わりの依存の昇格の止め（`held_rows`）は hook（`is_held` の読みの直後）より後に
-/// 読み、この木（段 s1 の並列の WU）では b の昇格を run の終わりが書かない（b の遷移は決定の書き込みの止め 1 つだけ）。hook を
-/// 1 か所に置く限り、この競合は直す前にも起きない。直した後も同じ結果であることを守る試験として残す。
+/// 基準の commit で落ちる形: run の終わりは、hook の前に読んだ b の行（`pending`）を `held_rows` に通し（`held_rows` の決定の読みは
+/// hook の後なので w を見て止める）、既に `blocked(decision)` の b に `pending` → `blocked` の遷移をもう 1 つ書く（`from` が DB の
+/// 状態と違う、外で読んだ行の書き戻し）。決定の書き込みが b を止めない形（`raise_decision_from`）では、`held_rows` が w を
+/// 見て 1 回だけ止めるので落ちない。
 #[tokio::test]
 async fn needed_before_hold_race_run_end_promotion() {
     run_end_promotion(true).await;

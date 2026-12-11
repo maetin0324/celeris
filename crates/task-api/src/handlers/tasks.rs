@@ -14,6 +14,7 @@ use task_ops::OpsError;
 use task_ops::add::NewTaskSpec;
 use time::OffsetDateTime;
 
+use crate::cos::goal_guard;
 use crate::cos::operations::{Applied, OperationAudit};
 use crate::files;
 use crate::human_epoch::HumanEpoch;
@@ -563,6 +564,21 @@ pub(crate) fn create_task_linked_op(
     if audit.is_some() && idempotency_key.is_some() {
         return Err(reject(idempotency::cos_key_rejected()));
     }
+    // ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D2: 案件の thread の CoS の `task.create` だけに当てる
+    // （人の起票・統括 CoS・integrate の起票は変えない。`instructed_by` があっても外れない）。
+    let project_cos = match audit {
+        Some(audit) if action == "task.create" => {
+            goal_guard::project_of_thread(store, &audit.ctx.thread_id).map_err(reject)?
+        }
+        _ => None,
+    };
+    // D2(i): parent も project_id も無い task は案件にも案件の木にも入らない。repo だけの `repository_required` より先。
+    if let Some(project) = &project_cos
+        && task.parent.is_none()
+        && task.project_id.is_none()
+    {
+        return Err(reject(goal_guard::project_cos_needs_project(project)));
+    }
     // repo 名だけがあり案件が無い要求にも、CoS へは同じ修正可能な理由を返す。
     if audit.is_some() && task.project_id.is_none() && !task.repos.is_empty() {
         return Err(reject(ApiProblem::new(
@@ -611,6 +627,13 @@ pub(crate) fn create_task_linked_op(
             task_ops::repo_requirement::REPOSITORY_REQUIRED_CODE,
             reason,
         )));
+    }
+    // D2(ii): 組み立てた task を dispatcher と同じ matching に掛け、振り分け不能なら作らずに書いた run へ返す。
+    if project_cos.is_some()
+        && let Some(problem) = goal_guard::project_cos_unroutable(store, &built)
+            .map_err(|e| reject(ops_problem(store, e, None)))?
+    {
+        return Err(reject(problem));
     }
     let paths = paths.filter(|paths| !paths.is_empty());
     let thread = audit.map(|audit| audit.ctx.thread_id.clone());

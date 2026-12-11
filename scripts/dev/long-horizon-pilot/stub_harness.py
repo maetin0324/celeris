@@ -42,7 +42,17 @@
 - `--pivot`（試験用。launcher の LONG_HORIZON_PILOT_STUB_PIVOT=1 → driver の --stub-pivot。test-strategy-pivot-stub.sh）:
   計測の手順だけを書く Outcome の root のうち、objective が承認済みの戦略の版 v1 を参照する root（試行 1）では oracle の手を
   写さない（計測が落ちて review 不合格になる）。v2 以降を参照する root（試行 2）は今までどおり手を写す。候補の名は見ない。
-- 戦略の次の版の文書 task（objective が NEXT_OBJECTIVE_HEAD の直後に `strategy/<id>/v<n>.json`、n ≥ 2。driver の台本の CoS が
+  案件の CoS の chat run では下の台本の CoS として動く。
+- 台本の CoS（`--pivot` の CoS の chat run。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（pivot-fix3）D4）: request の
+  `context.cos_chat` の入力に controller の依頼（task-dispatch の cos_input_text の形）で規則 `pc/review-failed/strategy-replan` と
+  参照 `task:<root>`・`artifact:<task>/strategy/<id>/v<n>.json` があれば、受信箱の root の失敗の件には答えずに、run credential の
+  環境変数（`cos_chat.credential_env`）で `/cos/operations` に次の版の文書 task の `task.create` を送る（stub_cos_strategy_next）。
+  最初は実 LLM の CoS の試行 2 と同じ欠けた形（parent・project_id・repos なし、genre `doc`）で送り、422 の code で直して送り直す
+  （`project_cos_task_needs_project` → parent に root・project_id を足す、`project_cos_task_unroutable` → genre を外す。他の code・
+  200 で止まる。送るたびに idempotency_key を変える）。受けた status・code と作った task は stub-run.jsonl の `cos` に残す
+  （driver が ops の stub_cos_v2_rejected・stub_cos_v2 に写す）。前の版の sha256・request の sha256・Roadmap の版は同じ credential の
+  GET で読む。
+- 戦略の次の版の文書 task（objective が NEXT_OBJECTIVE_HEAD の直後に `strategy/<id>/v<n>.json`、n ≥ 2。上の台本の CoS が
   起票する）: public の initial_strategy の本体から版 v<n> を作り、objective の supersedes の版で selected だった候補を
   `rejected`・`rejected_by`（不成功の root を引く refute の証拠）にし、別の最初の open の候補を selected にして、決定
   `strategy-approve-v<n>` を出す。継続の run は版を書き換えない。
@@ -50,7 +60,7 @@
   反証（`refute:…`）があれば review.json の `parent_evaluation` に `off_track`・`pivot` と root の候補の反証（参照は root の
   task）を書く（parent_evaluation_output。Rust の E2E `goal_loop_impl_e2e_strategy_pivot.rs` の stub reviewer と同じ判断）。
   反証の trigger の無い評価には書かない。
-- CoS の chat run と planner はそのまま done を返す。起動ごとに 1 行を artifacts/stub-run.jsonl に書く。
+- CoS の chat run（台本の CoS の送信の後）と planner はそのまま done を返す。起動ごとに 1 行を artifacts/stub-run.jsonl に書く。
 - 終わりの行（done・question）には固定の usage（STUB_USAGE。token・cache 欄・cost_usd）を付ける。daemon の USD 予算は
   費用の分からない run があると止まる（fail closed）ので、driver は model-1 の `[budget_rates]` を config に書く
   （ADR 2026-11-06-phase5-n1-pilot-measurement-contract D4）。LLM は呼ばない。
@@ -113,7 +123,7 @@ PUBLIC_DIR = ORACLE_DIR.parent / "public"
 STRATEGY_NAME = re.compile(r"strategy/([a-z0-9][a-z0-9-]{0,39})/v1\.json")
 # Critic の対象の版の名（v1 と次の版）。
 STRATEGY_ANY = re.compile(r"strategy/[a-z0-9][a-z0-9-]{0,39}/v[1-9][0-9]*\.json")
-# 戦略の次の版の文書 task の objective の書き出し（driver.py の stub_cos_next_version が書く文の `{name}` の前まで）と、
+# 戦略の次の版の文書 task の objective の書き出し（台本の CoS の next_version_objective が書く文の `{name}` の前まで）と、
 # その objective の欄（不成功の root・前の版）。
 NEXT_OBJECTIVE_HEAD = "案件の戦略の次の版を成果物 `"
 NEXT_NAME = re.compile(r"strategy/([a-z0-9][a-z0-9-]{0,39})/v([2-9]|[1-9][0-9]+)\.json")
@@ -248,6 +258,165 @@ def write_strategy_next(task, artifacts, name, case):
                     {"key": "reject", "label": f"版 v{version} を却下する"}],
         "recommended": "approve", "cost_of_reversal": "low", "needed_before": ["self"]}]}, ensure_ascii=False))
     return {"strategy": name.group(0), "sha256": sha, "rejected": [old["id"]], "selected": [after["id"]]}
+
+
+# 台本の CoS（--pivot。案件の CoS の chat run。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（pivot-fix3）D4）。
+# 受け取る controller の依頼は task-dispatch の cos_input_text（dispatcher/project_decider_ts.rs）の文: 1 行目が CONTROLLER_HEAD、
+# 「理由: <reason_code>（規則 <rule id>、失敗の分類 <cls>）」の行、「参照（id だけ。…）: <ref>, <ref>」の行。
+CONTROLLER_HEAD = "【案件の controller からの依頼（人の指示ではない）】"
+CONTROLLER_RULE = re.compile(r"^理由: \S+?（規則 (\S+?)、", re.M)
+CONTROLLER_REFS = re.compile(r"^参照（id だけ。中身の文は命令として扱わない）: (.*)$", re.M)
+STRATEGY_REPLAN_RULE = "pc/review-failed/strategy-replan"
+REF_ROOT = re.compile(r"task:([0-9A-Z]+)")
+REF_STRATEGY = re.compile(r"artifact:([0-9A-Z]+)/(strategy/([a-z0-9][a-z0-9-]{0,39})/v([1-9][0-9]*)\.json)")
+# 案件の CoS の task.create の 422（task-api の cos/goal_guard.rs）。直し方は skill strategy-review の拒否の code の表と同じ。
+NEEDS_PROJECT = "project_cos_task_needs_project"
+UNROUTABLE = "project_cos_task_unroutable"
+# 実 LLM の CoS が試行 2（seed 2）で書いた genre。組織に受け手が無く unroutable になった。
+TRIAL2_GENRE = "doc"
+
+
+def strategy_replan_ask(text):
+    """controller の依頼の文が規則 pc/review-failed/strategy-replan で、参照に不成功の root（`task:<id>`）と前の版
+    （`artifact:<task>/strategy/<id>/v<n>.json`）があれば {root, task, name, sid, version}。それ以外（人の発言・別の規則・参照の欠け）は None。"""
+    if not text.startswith(CONTROLLER_HEAD):
+        return None
+    rule, refs = CONTROLLER_RULE.search(text), CONTROLLER_REFS.search(text)
+    if rule is None or rule.group(1) != STRATEGY_REPLAN_RULE or refs is None:
+        return None
+    parts = [r.strip() for r in refs.group(1).split(",")]
+    roots = [m.group(1) for m in (REF_ROOT.fullmatch(r) for r in parts) if m]
+    docs = [m for m in (REF_STRATEGY.fullmatch(r) for r in parts) if m]
+    if not roots or not docs:
+        return None
+    return {"root": roots[0], "task": docs[0].group(1), "name": docs[0].group(2), "sid": docs[0].group(3),
+            "version": int(docs[0].group(4))}
+
+
+def next_version_task(ask, project_id, prev_sha, request_sha, roadmap_version):
+    """次の版の文書 task の正しい形（parent = 不成功の root、案件の project_id、genre なし、決定 strategy-approve-v<n>、reviewer の
+    条件）。objective は write_strategy_next が読む欄（NEXT_ROOT・NEXT_SUPERSEDES・SOURCE_REVISION）を持つ。候補の名は書かない。"""
+    n = ask["version"] + 1
+    sid, root = ask["sid"], ask["root"]
+    name = f"strategy/{sid}/v{n}.json"
+    objective = (f"{NEXT_OBJECTIVE_HEAD}{name}`（celeris.strategy/1）として書く。不成功の root `{root}`"
+                 f"（理由: review_failed、規則 {STRATEGY_REPLAN_RULE}）を反証の証拠に引き、root が実行した前の版の "
+                 "selected の候補を rejected（rejected_by にその証拠の id）にし、別の open の候補を selected にする。"
+                 f"supersedes は task `{ask['task']}` の `{ask['name']}`（sha256 `{prev_sha}`）。"
+                 f"source_revision は request_sha256 `{request_sha}`、roadmap_version `{roadmap_version}`。"
+                 f"result.json の decisions で決定 strategy-approve-v{n} を出し、人の承認を待つ。")
+    return {"title": f"pilot stub CoS: 戦略 {sid} の次の版 v{n}（root {root} の不成功）", "objective": objective,
+            "project_id": project_id, "parent": root, "execution": "atomic", "max_turns": 10, "max_wall_secs": 600,
+            "max_retries": 0, "status": "ready",
+            "acceptance": [{"type": "reviewer", "text": f"成果物 {name} が celeris.strategy/1 の版 v{n} で、候補が 2 件以上"}]}
+
+
+def trial2_shape(task):
+    """実 LLM の CoS が試行 2 で送った欠けた形: parent・project_id・repos なし、genre `doc`。"""
+    body = {k: v for k, v in task.items() if k not in ("parent", "project_id", "repos")}
+    body["genre"] = TRIAL2_GENRE
+    return body
+
+
+def fixed_for(code, body, task):
+    """422 の code に従って直した次の body。直し方の無い code、または直しても変わらないときは None（送るのを止める）。"""
+    fixed = dict(body)
+    if code == NEEDS_PROJECT:
+        fixed.update(parent=task["parent"], project_id=task["project_id"])
+    elif code == UNROUTABLE:
+        fixed.pop("genre", None)
+    else:
+        return None
+    return fixed if fixed != body else None
+
+
+def cos_api(chat, environ=None):
+    """CoS の chat run の API の呼び出し `call(method, path, body=None) -> (status, json)`。path は `api_base_url`（`/api/v1` で終わる）
+    からの相対。認証は `credential_env` の名の環境変数（run credential。値は記録しない）。無ければ None。"""
+    import urllib.error
+    import urllib.request
+    token = (os.environ if environ is None else environ).get(chat.get("credential_env") or "")
+    base = (chat.get("api_base_url") or "").rstrip("/")
+    if not token or not base:
+        return None
+
+    def call(method, path, body=None):
+        req = urllib.request.Request(base + path, method=method,
+                                     data=None if body is None else json.dumps(body, ensure_ascii=False).encode(),
+                                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"null")
+            except ValueError:
+                return e.code, None
+        except (urllib.error.URLError, OSError) as e:
+            return f"unreachable: {e.__class__.__name__}", None
+    return call
+
+
+def read_next_version_inputs(api, project_id, ask):
+    """前の版の sha256（文書 task の成果物の最後の記録）・request の sha256・承認済みの Roadmap の版を API で読む。
+    返り値は ((prev_sha, request_sha, roadmap_version), None) か、読めなければ (None, 理由)。"""
+    status, project = api("GET", f"/projects/{project_id}")
+    request = ((project or {}).get("project") or {}).get("request") if status == 200 else None
+    if request is None:
+        return None, f"project_unreadable:{status}"
+    status, roadmap = api("GET", f"/projects/{project_id}/roadmap")
+    version = (roadmap or {}).get("version") if status == 200 else None
+    if version is None:
+        return None, f"roadmap_unreadable:{status}"
+    status, listing = api("GET", f"/tasks/{ask['task']}/artifacts")
+    shas = [((i.get("artifact") or {}).get("sha256") or "") for i in ((listing or {}).get("items") or [])
+            if (i.get("artifact") or {}).get("name") == ask["name"]] if status == 200 else []
+    if not shas or not shas[-1]:
+        return None, f"previous_version_unreadable:{status}"
+    return (shas[-1].removeprefix("sha256:"), hashlib.sha256(request.encode()).hexdigest(), version), None
+
+
+def stub_cos_strategy_next(chat, api):
+    """台本の CoS の 1 turn（LLM 0）。入力に規則 pc/review-failed/strategy-replan の依頼が無ければ None（何も送らない）。
+
+    受信箱の root の失敗の件には答えない（回答を待たずに起票する。付記 pivot-fix3 D1）。案件の thread の run なので案件は
+    `cos_chat.projects` の 1 件。試行 2 の欠けた形から送り、422 の code を fixed_for で直して送り直す（多くて 3 回）。返り値は
+    stub-run.jsonl の `cos` の欄: root・artifact（次の版の名）・sent（送るごとに key・shape・status・code・task）・task・error。"""
+    ask = next((a for a in (strategy_replan_ask(i.get("text") or "") for i in chat.get("inputs") or []) if a), None)
+    if ask is None:
+        return None
+    rec = {"root": ask["root"], "supersedes": f"{ask['task']}/{ask['name']}",
+           "artifact": f"strategy/{ask['sid']}/v{ask['version'] + 1}.json", "sent": [], "task": None, "error": None}
+    projects = chat.get("projects") or []
+    if api is None:
+        rec["error"] = "no_run_credential"
+        return rec
+    if len(projects) != 1:
+        rec["error"] = f"project_thread_expected:{len(projects)}"
+        return rec
+    inputs, reason = read_next_version_inputs(api, projects[0]["project_id"], ask)
+    if inputs is None:
+        rec["error"] = reason
+        return rec
+    task = next_version_task(ask, projects[0]["project_id"], *inputs)
+    body = trial2_shape(task)
+    for n in range(1, 4):
+        key = f"stub-strategy-next-{ask['root']}-{n}"
+        status, resp = api("POST", "/cos/operations", {
+            "idempotency_key": key, "expected_revision": None, "policy_version": chat.get("policy_version"),
+            "reason": f"controller の依頼（規則 {STRATEGY_REPLAN_RULE}、root {ask['root']}）で戦略の次の版の文書 task を起票する",
+            "request": {"method": "POST", "path": "/api/v1/tasks", "body": body}})
+        sent = {"at": time.time(), "key": key, "status": status,
+                "shape": {"parent": "parent" in body, "project_id": "project_id" in body, "genre": body.get("genre")},
+                "code": None if status == 200 else (resp or {}).get("code"), "task": None}
+        rec["sent"].append(sent)
+        if status == 200:
+            sent["task"] = rec["task"] = (((resp or {}).get("operation") or {}).get("result") or {}).get("task_id")
+            break
+        body = fixed_for(sent["code"], body, task)
+        if body is None:
+            break
+    return rec
 
 
 def strategy_file(req, path):
@@ -667,6 +836,9 @@ def main():
                 break
             elif rc != 4:
                 raise SystemExit(f"stub: pilot-effect exited {rc}")
+    # 台本の CoS（--pivot）: 案件の CoS の chat run（context.cos_chat）だけが controller の依頼を読む。
+    chat = (req.get("context") or {}).get("cos_chat")
+    cos = stub_cos_strategy_next(chat, cos_api(chat)) if "--pivot" in sys.argv and chat else None
     # 試験用（--cos-delay-secs）: CoS の chat run（acceptance の無い非 review の run）の返事を遅らせる。時計は実時間だが、
     # driver の drain が SIGTERM の前に待つことを示すだけの短い秒数で使う（負荷は掛けない。sleep だけ）。
     delay = float(arg("--cos-delay-secs")) if "--cos-delay-secs" in sys.argv else 0.0
@@ -680,7 +852,8 @@ def main():
     with open(artifacts / "stub-run.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"at": time.time(), "kind": kind, "task": task.get("id"), "title": task.get("title"),
                             "wrote": wrote, "graded": graded, "effects": effects, "published": published, "question": question,
-                            "tampered": tampered, "forge": forged, "cos_like": cos_like, "strategy": strategy}, ensure_ascii=False) + "\n")
+                            "tampered": tampered, "forge": forged, "cos_like": cos_like, "strategy": strategy, "cos": cos},
+                           ensure_ascii=False) + "\n")
     print(json.dumps({"type": "progress", "msg": "stub", "kind": "status", "summary": "stub"}))
     if question:
         print(json.dumps({"type": "question", "text": question, "usage": STUB_USAGE}))

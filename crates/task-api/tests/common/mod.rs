@@ -888,6 +888,17 @@ pub fn project_cos_thread(
         .thread
 }
 
+/// The project of a project CoS thread. A `task.create` from that thread's CoS names it (or a
+/// parent): ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D2(i) refuses one with neither.
+pub fn thread_project(store: &task_core::SqliteStore, thread_id: &str) -> String {
+    store
+        .chat_thread_get(thread_id)
+        .expect("thread")
+        .expect("thread exists")
+        .project_id
+        .expect("a project thread")
+}
+
 /// 秘書の組織 node を API から作る（201 を確かめる）。
 pub async fn seed_secretary(app: &Router) {
     let resp = send(

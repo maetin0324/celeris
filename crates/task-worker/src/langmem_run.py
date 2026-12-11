@@ -237,6 +237,12 @@ NO_ANSWER_NAMES = {
 }
 
 
+# The llm-proxy's `error.type` values that mean the source did not answer whatever the status
+# (`upstream_error` counts only with a 5xx). The proxy side is pinned by llm-proxy's
+# `proxy_route_relay_request_never_falls_back_to_another_source` (`no_source_available`).
+SOURCE_DOWN_TYPES = {"network_error", "no_source_available"}
+
+
 def proxy_error_type(exc):
     """The llm-proxy's `error.type` of an HTTP error answer (the OpenAI SDK keeps the `error`
     object as `exc.body`), or None."""
@@ -250,21 +256,23 @@ def proxy_error_type(exc):
 
 def is_llm_source_unreachable(exc):
     """The LLM source did not answer. When the llm-proxy answered with an error, its `error.type`
-    decides (the classes that trip its breaker, `FailureClass::Network` / `Server` in
-    llm-proxy/src/fallback.rs): `network_error`, or `upstream_error` with a 5xx. A rejected request
+    decides: `network_error`, or `upstream_error` with a 5xx (the classes that trip its breaker,
+    `FailureClass::Network` / `Server` in llm-proxy/src/fallback.rs), or `no_source_available`
+    (the proxy found no usable candidate of the source: a relay whose probe failed, every account
+    cooling down or busy, or open breakers; the answer a long Qwen outage gets). A rejected request
     (`upstream_refused`, `unauthorized`, `rate_limited`), a broken credentials file or an unknown
     source is not an outage of the source, even when the proxy sends it as a 5xx. The exception
     type names count only when no answer came back from the proxy. Looks through `__cause__` /
     `__context__` because LangChain wraps the SDK's exception. The adapter turns the marker into a
     supply-side failure so the route selection leaves this source for the next candidate
-    (ADR 2026-12-10-knowledge-extraction-source-routing D3 and its 2026-12-11 addendum)."""
+    (ADR 2026-12-10-knowledge-extraction-source-routing D3 and its 2026-12-11 addenda)."""
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
         status = getattr(exc, "status_code", None)
         if isinstance(status, int):
             kind = proxy_error_type(exc)
-            return kind == "network_error" or (kind == "upstream_error" and status >= 500)
+            return kind in SOURCE_DOWN_TYPES or (kind == "upstream_error" and status >= 500)
         if type(exc).__name__ in NO_ANSWER_NAMES:
             return True
         exc = exc.__cause__ or exc.__context__

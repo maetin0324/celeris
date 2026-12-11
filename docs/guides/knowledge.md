@@ -326,9 +326,12 @@ proxy には届くが、route が選んだ source（例: pegasus 上の Qwen）�
 langmem run はどれも同じ。
 
 - ランナー（`langmem_run.py`）は source が答えないときに stderr に `CELERIS_LLM_SOURCE_UNREACHABLE` を出す。
-  proxy が応答したときは proxy の `error.type` で決める: `network_error` と 5xx の `upstream_error` だけが対象。
+  proxy が応答したときは proxy の `error.type` で決める: `network_error`・5xx の `upstream_error`・
+  503 `no_source_available` だけが対象。`no_source_available` は Qwen の口が長く落ちているときの応答（proxy の
+  `GET /models` の probe が失敗した relay を候補から外し、候補が空になった）で、OAuth の source では使える account が
+  無い（全部 cooldown か proxy の同時要求で埋まっている）か breaker が開いているときにも出る。
   proxy から応答が無いとき（接続不能・時間切れ）も対象。adapter はこれを供給側の失敗（`Exhausted`）として返す
-- ディスパッチャはその source を cooldown にし、attempts を消費せずに task を `ready` に戻す
+- ディスパッチャはその source（OAuth の source では run の account。既定 300 秒）を cooldown にし、attempts を消費せずに task を `ready` に戻す
   （連続の requeue には上限がある。ADR-0011）。
   次の run は route が `[route_defaults.langmem]` の次の候補（例: `claude_oauth`、次に `codex_oauth`）を選ぶ
 - 有料の候補も既存の admission（source の quota・`max_runs`・cooldown・アカウントの残量）を通る。

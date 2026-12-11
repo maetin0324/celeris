@@ -46,9 +46,10 @@ const RUNNER_SCRIPT: &str = include_str!("langmem_run.py");
 pub const LANGMEM_MISSING_MARKER: &str = "CELERIS_LANGMEM_MISSING";
 
 /// LLM の source が答えなかったときにランナーが stderr に出す目印。proxy が応答したときは proxy の `error.type` が
-/// `network_error` か 5xx の `upstream_error` のとき、応答が無いときは接続不能・timeout のとき（拒否・401・資格情報の誤りは出さない）。
-/// これが出ていれば供給側の失敗（`Exhausted`）として返し、dispatcher がその source を cooldown にして
-/// 次の run で route の次の候補を選ぶ（ADR 2026-12-10-knowledge-extraction-source-routing D3 と付記 2026-12-11）。
+/// `network_error`・5xx の `upstream_error`・`no_source_available`（relay の probe の失敗・使える account が無い・breaker open）
+/// のとき、応答が無いときは接続不能・timeout のとき（拒否・401・資格情報の誤りは出さない）。
+/// これが出ていれば供給側の失敗（`Exhausted`）として返し、dispatcher がその source（OAuth の source では run の account）を
+/// cooldown にして次の run で route の次の候補を選ぶ（ADR 2026-12-10-knowledge-extraction-source-routing D3 と付記 2026-12-11・付記 2）。
 pub const LLM_SOURCE_UNREACHABLE_MARKER: &str = "CELERIS_LLM_SOURCE_UNREACHABLE";
 
 /// 失敗した run の出力から供給側の失敗を分類する。ランナーの目印を先に見て、無ければ文面の分類（ADR-0010 D5）。

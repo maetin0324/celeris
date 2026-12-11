@@ -787,12 +787,16 @@ fn classify_langmem_failure_needs_the_marker_for_unreachable() {
     );
 }
 
-/// `is_llm_source_unreachable`（ADR 2026-12-10-knowledge-extraction-source-routing D3 と付記 2026-12-11）。
-/// 守る不変条件: proxy が応答したときは proxy の `error.type` だけで決め、`network_error` と 5xx の `upstream_error`
-/// だけを真にする。proxy が 5xx で返す拒否（502 `upstream_refused`）・401（502 `unauthorized`）・資格情報の誤り
-/// （500 `credentials_error`）・無効な source（503 `source_unavailable`）は偽（真にすると Claude Code と共有の account が
-/// cooldown になる）。例外の型名で真にするのは proxy から応答が無いときだけ。`__cause__` の鎖の中も見る。
-/// 偽の例外は OpenAI SDK の `APIStatusError` と同じ形（`status_code` と、`error` の中身を持つ `body`）にする。
+/// `is_llm_source_unreachable`（ADR 2026-12-10-knowledge-extraction-source-routing D3 と付記 2026-12-11・付記 2）。
+/// 守る不変条件: proxy が応答したときは proxy の `error.type` だけで決め、`network_error`・5xx の `upstream_error`・
+/// `no_source_available` だけを真にする。`no_source_available` は Qwen の口が長く落ちているときに proxy が返す応答
+/// （relay の probe の失敗・breaker open）で、12-10 の run の stderr と同じ body の場合も確かめる（付記 2026-12-11 の
+/// 判定はこれを偽にして Qwen を cooldown にしなかった）。proxy が 5xx で返す拒否（502 `upstream_refused`）・401（502
+/// `unauthorized`）・資格情報の誤り（500 `credentials_error`）・無効な source（503 `source_unavailable`）は偽（真にすると
+/// Claude Code と共有の account が cooldown になる）。例外の型名で真にするのは proxy から応答が無いときだけ。
+/// `__cause__` の鎖の中も見る。偽の例外は OpenAI SDK の `APIStatusError` と同じ形（`status_code` と、`error` の中身を
+/// 持つ `body`）にする。proxy が実際にこの `error.type` を返すことは llm-proxy の
+/// `proxy_route_relay_request_never_falls_back_to_another_source` が確かめる。
 #[test]
 fn the_runner_detects_an_unreachable_source_only() {
     let Ok(python) = std::process::Command::new("python3")
@@ -836,6 +840,11 @@ cases = {
     "500 upstream_error": proxy(500, "upstream_error"),
     "wrapped 503 network_error": wrapped(proxy(503, "network_error")),
     "raw body 503 network_error": APIStatusError(503, {"error": {"type": "network_error"}}),
+    "503 no_source_available": proxy(503, "no_source_available"),
+    "2026-12-10 body": APIStatusError(503, {"error": {
+        "message": "no reachable llm source is configured for this model",
+        "type": "no_source_available"}}),
+    "wrapped 503 no_source_available": wrapped(proxy(503, "no_source_available")),
     "502 upstream_refused": proxy(502, "upstream_refused"),
     "502 unauthorized": proxy(502, "unauthorized"),
     "500 credentials_error": proxy(500, "credentials_error"),
@@ -870,6 +879,9 @@ print(json.dumps({k: mod.is_llm_source_unreachable(v) for k, v in cases.items()}
             "500 upstream_error": true,
             "wrapped 503 network_error": true,
             "raw body 503 network_error": true,
+            "503 no_source_available": true,
+            "2026-12-10 body": true,
+            "wrapped 503 no_source_available": true,
             "502 upstream_refused": false,
             "502 unauthorized": false,
             "500 credentials_error": false,

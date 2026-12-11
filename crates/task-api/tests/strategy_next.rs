@@ -606,3 +606,51 @@ fn strategy_rewrite_skill_refusal_rows_follow_the_codes() {
         );
     }
 }
+
+/// 不変条件（付記 pivot-fix4 D4・D7）: 文書の検査で返った承認の要求を書き手が知る手段は `celerisctl strategy check` の exit 1 で、
+/// 返った要求は決定にならず、書き手の task は done にならずに次の run に戻る（atomic は ready、leaf は WU の retry）。D4 は返した理由を
+/// 次の run に写す節を作らないので、手順・次の版の依頼の節・表の前の段落がその節を当てにすると、書き手は届かない理由を待つ。
+/// `strategy_idempotency_conflict` の行は code（`task_ops::project_snapshot::strategy_approval` の `key_sha256s`: 同じ版の承認の要求の
+/// 決定は、開いた・答えたを問わず sha256 が key を占める）に合わせる。既存の `strategy_rewrite_skill_` は書き直しの語（検査・同じ版・
+/// 型に合う別の sha256）だけを見て、返った理由の届き方と、key を占める決定の範囲を見ないので、この食い違いを検出できない。
+#[test]
+fn strategy_rewrite_skill_returned_known_by_check() {
+    const KNOWN: &str = "返されたかは `celerisctl strategy check` の exit 1 で知る";
+    let text = skill_text();
+    let refusal = section(&text, "拒否の code ごとの次の手");
+    let before_table = refusal.split("\n|").next().unwrap_or(refusal);
+    for (name, body) in [
+        ("手順", section(&text, "手順")),
+        (
+            "次の版の依頼",
+            section(&text, "案件の controller から戦略の次の版の依頼"),
+        ),
+        ("拒否の code の表の前の段落", before_table),
+    ] {
+        for needle in [KNOWN, "done にならず", "WU の retry"] {
+            assert!(
+                body.contains(needle),
+                "『{name}』に『{needle}』が無い:\n{body}"
+            );
+        }
+    }
+    for gone in [
+        "次の run の前置き",
+        "前置きに返",
+        "受け付けなかった理由",
+        "理由が同じ task の次の run に返",
+    ] {
+        assert!(
+            !text.contains(gone),
+            "skill に、返した理由が次の run に届くという文（『{gone}』を含む）が残る"
+        );
+    }
+    let conflict = refusal
+        .lines()
+        .find(|l| l.starts_with("| `strategy_idempotency_conflict` |"))
+        .unwrap_or_else(|| panic!("拒否の code の表に `strategy_idempotency_conflict` の行が無い"));
+    assert!(
+        conflict.contains("承認の要求の決定") && !conflict.contains("人が承認した同じ版"),
+        "`strategy_idempotency_conflict` の行が、key を占める決定を code（承認の要求の決定、開いた・答えたを問わない）と違えて書く: {conflict}"
+    );
+}

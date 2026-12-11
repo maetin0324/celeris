@@ -44,29 +44,42 @@ pub fn unit_mirror(child_status: Status) -> Option<(WorkUnitStatus, &'static str
     }
 }
 
-/// D4 (5): `running` の kind task の unit `u` に子の終端（[`unit_mirror`] の `(to, reason)`）を写す行と遷移（lease を外し、
-/// 理由を消す）。子の done の commit（`WorkUnitCommitted`・`head_commit`・`base_commit`）は呼び出し側（task-dispatch の
-/// `reconcile_tree_units`。子の branch に git で触れる）が足す。子の done の時点で unit に決定の待ちがあれば、呼び出し側は
-/// これを使わずに `decision::hold::hold_row` で止める（ADR-0079 付記 2026-12-09 6.）。
+/// D4 (5)・D6（Phase R1c）: `running` の kind task の unit `u` に子の終端（[`unit_mirror`] の `(to, reason)`）を写す行と遷移（lease を
+/// 外し、理由を消す）。`commit` は子の done の時点の子のブランチ・その HEAD・子の基点（`task_core::tree::child_base_commit`）で、
+/// あれば HEAD を unit の `head_commit`、基点を `base_commit` に残し、`WorkUnitCommitted` を足す（同じ transaction で書く）。子の
+/// branch に git で触れる commit は呼び出し側（task-dispatch の `reconcile_tree_units`）が作る。子の done の時点で unit に決定の
+/// 待ちがあれば、`decision::hold::write_child_mirror` がこの行を書かずに `hold_row` で止める（ADR-0079 付記 2026-12-09 6.・
+/// 付記 2026-12-10 3. の表の 13）。
 pub fn mirror_row(
     u: &WorkUnitRow,
     (to, reason): (WorkUnitStatus, &str),
+    commit: Option<(String, String, Option<String>)>,
     now: &str,
-) -> (WorkUnitRow, Event) {
+) -> (WorkUnitRow, Vec<Event>) {
     let mut row = u.clone();
     row.status = to;
     row.blocked_reason = None;
     row.clear_lease();
     row.updated_at = now.to_string();
-    let event = Event::WorkUnitTransitioned {
+    let mut events = vec![Event::WorkUnitTransitioned {
         work_unit_id: u.id.clone(),
         key: u.key.clone(),
         from: u.status,
         to,
         reason: reason.to_string(),
         run_id: None,
-    };
-    (row, event)
+    }];
+    if let Some((branch, head, base)) = commit {
+        (row.head_commit, row.base_commit) = (Some(head.clone()), base.clone());
+        events.push(Event::WorkUnitCommitted {
+            work_unit_id: u.id.clone(),
+            key: u.key.clone(),
+            branch,
+            base,
+            commit: head,
+        });
+    }
+    (row, events)
 }
 
 /// 親の「実効の」repos（親が持てばそれ、無ければ案件の primary。子の既定と同じ規則。ADR-0043 D2）の名前。

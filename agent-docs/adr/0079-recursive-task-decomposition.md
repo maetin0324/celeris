@@ -2530,10 +2530,13 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
     で `running` から `blocked(decision)` にする（`child_task_id` は保ち、`head_commit`・`base_commit`・`WorkUnitCommitted` を書かない。
     付記 2026-12-09 6. の規則のまま）。規則は `hold` に置き、task-dispatch に写さない。
     - 副作用（子の worktree に残った変更の commit。`commit_child_branch`）は `head_commit` のために書き込みの前に作り（今までは外の
-      判定が止めないときだけ作った）、`head_commit`・`base_commit`・`WorkUnitCommitted` は写しの行にだけ入れる。transaction が止めた、
-      または何も書かなかったと返したら、作った commit を `integration::uncommit` で取り消す（9. (b) と同じ。作業ツリーの中身は
-      変えない。戻せなければ error を log に残し、DB の行は判定のまま）。答えで `running` に戻った後の照合は、同じ変更をもう一度
-      commit して写す。子の branch の取り込み（統合）は写しの後の段の統合が行うので、写しの前には走らない。
+      判定が止めないときだけ作った）、`head_commit`・`base_commit`・`WorkUnitCommitted` は写しの行にだけ入れる（`task_ops::tree::mirror_row`
+      が子の branch・HEAD・基点を受けて組む）。commit の前に子の git の worktree の HEAD を控え（`integration::worktree_heads`）、
+      transaction が止めた、または何も書かなかったと返したら、控えた HEAD の 1 つ先に進んだ worktree だけを `integration::uncommit` で
+      戻す（`integration::uncommit_since`。9. (b) と同じく作業ツリーの中身は変えない。1 つ先でない worktree は戻さない。戻せなければ
+      error を log に残し、DB の行は判定のまま）。`commit_child_branch` は作った commit を返さない（review の前の commit も同じ関数を
+      使う）ので、作ったかどうかは HEAD の差で見る。答えで `running` に戻った後の照合は、同じ変更をもう一度 commit して写す。子の
+      branch の取り込み（統合）は写しの後の段の統合が行うので、写しの前には走らない。
     - 子 task の作成（表の 17）の `is_held` は候補選びに残す。
     - 試験: `needed_before_hold_race_child_done`（unit repro-settle）。試験の build だけの hook（`AFTER_CHILD_DONE_HOLD_READ`）は、外の
       読みと子の branch の commit の後、`write_child_mirror` の transaction の直前に走る（試験の build だけ glob の

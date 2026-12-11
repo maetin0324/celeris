@@ -280,6 +280,40 @@ pub fn uncommit(dir: &Path, head: &str) -> Result<(), String> {
     git_ok(dir, &["reset", "--mixed", "-q", &format!("{head}^")]).map(|_| ())
 }
 
+/// ADR-0079 付記（2026-12-10）3. の表の 13: task の作業ツリー（`ws` の git の worktree）の今の HEAD の `(作業ツリー, HEAD)` の列。
+/// 子の done の写しの前に子の branch を commit する（task-dispatch の `commit_child_branch`）ときの基点で、写しの書き込みが done を
+/// 写さなかったら [`uncommit_since`] がここへ戻す。
+pub fn worktree_heads(ws: Option<&task_worker::TaskWorkspaces>) -> MadeCommits {
+    ws.iter()
+        .flat_map(|w| &w.repos)
+        .filter_map(|r| r.worktree.as_ref())
+        .filter_map(|wt| rev_parse(&wt.dir, "HEAD").map(|head| (wt.dir.clone(), head)))
+        .collect()
+}
+
+/// [`worktree_heads`] の後に [`commit_all`] が作った commit（HEAD が基点の 1 つ先）を [`uncommit`] で取り消す（作業ツリーの中身は
+/// 変えない）。HEAD が基点のままの作業ツリーには触れない。HEAD が基点の 1 つ先でない作業ツリーは戻さずに `Err` に挙げ、残りは戻す。
+pub fn uncommit_since(before: &MadeCommits) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for (dir, base) in before {
+        let Some(head) = rev_parse(dir, "HEAD").filter(|head| head != base) else {
+            continue;
+        };
+        let undone = match rev_parse(dir, &format!("{head}^")) {
+            Some(parent) if &parent == base => uncommit(dir, &head),
+            _ => Err(format!(
+                "HEAD {head} of {} is not one commit after {base}",
+                dir.display()
+            )),
+        };
+        errors.extend(undone.err());
+    }
+    match errors.is_empty() {
+        true => Ok(()),
+        false => Err(errors.join("; ")),
+    }
+}
+
 /// 工程の統合で merge する 1 件（葉の WU、または ADR-0079 D5 / D6 の kind task の unit の子 task）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeItem {

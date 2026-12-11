@@ -59,7 +59,7 @@ wait の行だけが残る（正本が 2 つ）。job が終わっても `cluste
   - run の遷移・trigger・wait の行は変えない。WU は `blocked(cluster_jobs)`、atomic の task は `ClusterJobWait` で
     `blocked` のまま。`needed_before: self` の要求なら outcome の文の末尾に「人の決定を待ちます（決定の要求 N 件。ADR-0079 D7）」を
     足す（atomic は既存の `hold_task_for_worker_decisions` が `ClusterJobWait` を残して文を足す）。
-- D2（job の終了が先: WU）: `finish_cluster_job_wait`（satisfied と v2 の timed_out）と v1 の timed_out の unit の行は
+- D2（job の終了が先: WU）【置き換え済み: ADR-0079 付記（2026-12-10）6. (a)。`cluster_wait_unit_row`・`job_end_target`・`holds_unit` は消した。job の終了は `blocked(cluster_jobs)` → `needs_continuation` の後に、同じ transaction で `hold::judge_hold` が `needs_continuation` → `blocked(decision)` を足す。v1 の上限は `blocked(question)` を保つ。以下は当時の記録】: `finish_cluster_job_wait`（satisfied と v2 の timed_out）と v1 の timed_out の unit の行は
   `cluster_wait_unit_row` が作る。この関数は行き先を `task_ops::decision::job_end_target` に聞き、`job_end_target` は
   `task_ops::decision::holds_unit` が「この unit を止める決定がある」
   （未回答か、`replan` で答えて replan が済んでいない決定が `needed_before` で unit か `stage:<その段階>` を名指しする、または

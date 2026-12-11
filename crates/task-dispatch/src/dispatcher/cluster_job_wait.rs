@@ -18,9 +18,8 @@ use task_core::cluster_job::{
 use task_core::{Event, Status, Task, TaskId, Trigger, WorkUnitBlockedReason, WorkUnitStatus};
 use time::OffsetDateTime;
 
-use super::{DispatchError, Dispatcher, ops_to_store, rfc3339};
+use super::{DispatchError, Dispatcher, rfc3339};
 use crate::cluster_runtime::{ClusterJobPoller, ClusterRuntime, JobPollSlot};
-use task_ops::decision::job_end_target;
 
 fn parse_ts(s: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()
@@ -297,23 +296,19 @@ impl Dispatcher {
             });
             if let Some(wu_id) = &wait.work_unit_id {
                 // v1 の WU: 回答の後の照合（`resume_after_answer`）が `ready` に戻せるよう、blocked(question) にする。
-                if let Some((row, ev)) = self.cluster_wait_unit_row(
+                // 決定の止めはここで当てない（理由を保つ。回答の再開が `judge_hold` で止める）。
+                self.write_cluster_wait_unit(
                     wait.task_id,
                     wu_id,
-                    WorkUnitStatus::Blocked,
-                    Some(WorkUnitBlockedReason::Question),
-                    "cluster_jobs_timed_out",
+                    (
+                        WorkUnitStatus::Blocked,
+                        Some(WorkUnitBlockedReason::Question),
+                        "cluster_jobs_timed_out",
+                    ),
                     &wait.run_id,
                     now,
-                )? {
-                    events.push(ev);
-                    self.store
-                        .work_units_apply(wait.task_id, Vec::new(), vec![row], events)?;
-                } else {
-                    for ev in &events {
-                        self.store.append_event(wait.task_id, ev)?;
-                    }
-                }
+                    events,
+                )?;
             } else {
                 for ev in &events {
                     self.store.append_event(wait.task_id, ev)?;
@@ -359,22 +354,14 @@ impl Dispatcher {
                 } else {
                     "cluster_jobs_timed_out"
                 };
-                let mut events = vec![finished];
-                let mut rows = Vec::new();
-                if let Some((row, ev)) = self.cluster_wait_unit_row(
+                self.write_cluster_wait_unit(
                     wait.task_id,
                     wu_id,
-                    WorkUnitStatus::NeedsContinuation,
-                    None,
-                    reason,
+                    (WorkUnitStatus::NeedsContinuation, None, reason),
                     &wait.run_id,
                     now,
-                )? {
-                    rows.push(row);
-                    events.push(ev);
-                }
-                self.store
-                    .work_units_apply(wait.task_id, Vec::new(), rows, events)?;
+                    vec![finished],
+                )?;
             }
             None => task_events.push(finished),
         }
@@ -405,44 +392,53 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// wait を持つ unit の新しい行（`blocked(cluster_jobs)` のときだけ）と `WorkUnitTransitioned`。ADR
-    /// 2026-11-21-cluster-job-wait-worker-decisions D2: unit を止める決定がある（`task_ops::decision::holds_unit`）なら、
-    /// `to` の代わりに `blocked(decision)`（遷移の理由 `decision`）にし、再開は答えの解放（`release_rows`）に任せる。
-    #[allow(clippy::too_many_arguments)]
-    fn cluster_wait_unit_row(
+    /// wait を持つ unit を `blocked(cluster_jobs)` から `to`（`needs_continuation` か v1 の上限の `blocked(question)`）へ
+    /// 動かし、`extra`（wait の終了・質問の event）と遷移を 1 つの書き込み transaction に積む。行は transaction の中で読んだ
+    /// unit から組み、`blocked(cluster_jobs)` でなければ unit は書かない（`extra` は書く）。ADR-0079 付記（2026-12-10）6. (a):
+    /// 決定の待ちは `hold::judge_hold` が同じ transaction で、`needs_continuation` の後に `needs_continuation` → `blocked(decision)`
+    /// の止めの遷移を足して当てる。`blocked(question)` は止めない（回答の再開が止める）。
+    fn write_cluster_wait_unit(
         &self,
         task_id: TaskId,
         wu_id: &str,
-        to: WorkUnitStatus,
-        blocked_reason: Option<WorkUnitBlockedReason>,
-        reason: &str,
+        (to, blocked_reason, reason): (WorkUnitStatus, Option<WorkUnitBlockedReason>, &str),
         run_id: &str,
         now: OffsetDateTime,
-    ) -> Result<Option<(task_core::WorkUnitRow, Event)>, DispatchError> {
-        let units = self.store.work_units_for(task_id)?;
-        let Some(u) = units.into_iter().find(|u| {
-            u.id == wu_id
-                && u.status == WorkUnitStatus::Blocked
-                && u.blocked_reason == Some(WorkUnitBlockedReason::ClusterJobs)
-        }) else {
-            return Ok(None);
+        extra: Vec<Event>,
+    ) -> Result<(), DispatchError> {
+        let build = |units: &[task_core::WorkUnitRow]| {
+            let mut events = extra.clone();
+            let mut updated = Vec::new();
+            if let Some(u) = units.iter().find(|u| {
+                u.id == wu_id
+                    && u.status == WorkUnitStatus::Blocked
+                    && u.blocked_reason == Some(WorkUnitBlockedReason::ClusterJobs)
+            }) {
+                let mut row = u.clone();
+                row.status = to;
+                row.blocked_reason = blocked_reason;
+                row.updated_at = rfc3339(now);
+                events.push(Event::WorkUnitTransitioned {
+                    work_unit_id: u.id.clone(),
+                    key: u.key.clone(),
+                    from: u.status,
+                    to,
+                    reason: reason.to_string(),
+                    run_id: Some(run_id.to_string()),
+                });
+                updated.push(row);
+            }
+            (Vec::new(), updated, events)
         };
-        let (to, blocked_reason, reason) =
-            job_end_target(self.store.as_ref(), &u, (to, blocked_reason, reason))
-                .map_err(ops_to_store)?;
-        let mut row = u.clone();
-        row.status = to;
-        row.blocked_reason = blocked_reason;
-        row.updated_at = rfc3339(now);
-        let ev = Event::WorkUnitTransitioned {
-            work_unit_id: u.id.clone(),
-            key: u.key.clone(),
-            from: u.status,
-            to,
-            reason: reason.to_string(),
-            run_id: Some(run_id.to_string()),
-        };
-        Ok(Some((row, ev)))
+        self.store.write_tx(|tx| {
+            task_core::store::work_units_judge_node_tx(
+                tx,
+                task_id,
+                &build,
+                &task_ops::decision::hold::judge_hold,
+            )
+        })?;
+        Ok(())
     }
 
     /// 有効な計画が段階を持たない（v1）か。

@@ -1,7 +1,7 @@
 //! ADR-0079 D7・付記（2026-12-08）: 決定の待ちの規則の owner（`decision` の子 module）。節点の unit は、止めている決定（open、
 //! または `replan` と答えて次の計画の採用がまだの行）の `needed_before` がその unit か `stage:<段階>` を名指しする間、または
 //! `needs_decisions` に回答済みでない key がある間、決定の出どころを問わず待つ（[`held_by_decisions`]）。回答・取り下げの
-//! 解放（`decision::release_rows`）、クラスタ job の終了（`decision::holds_unit`）、計画の採用と replan（`tree_plan`。版の
+//! 解放（`decision::release_rows`）、クラスタ job の終了（`cluster_job_wait` の `write_cluster_wait_unit`）、計画の採用と replan（`tree_plan`。版の
 //! event と同じ transaction）、`pending` → `ready` の昇格（[`promotions`]・[`hold_promotions`]・[`held_rows`]。後からの採用
 //! `tree_adopt::prepare_adopt` と `external_deps::settle_external` を含む）、子 task の作成の候補選び（[`is_held`]）と子の done の
 //! 写し（[`write_child_mirror`]。写しの書き込みの transaction の中）、
@@ -79,7 +79,7 @@ pub(crate) fn answered_after_last_plan_fn(
 
 /// 決定が unit を止めているか: 止めている決定（[`still_holds`]）が unit を名指しする（[`names_unit`]）か、
 /// `needs_decisions` に未回答のものがある。`rows` は節点の決定の行。回答の解放（`decision::release_rows`）とクラスタ job の
-/// 終了による再開（`decision::holds_unit`）が同じ規則を使う。
+/// 終了による再開（`judge_hold`）が同じ規則を使う。
 pub(crate) fn held_by_decisions(
     u: &WorkUnitRow,
     rows: &[DecisionRow],

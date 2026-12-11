@@ -1668,7 +1668,12 @@ async fn cluster_wait_decisions_job_end_first_holds_the_leaf_until_the_answer() 
     assert_ne!(store.get(root_id).unwrap().unwrap().status, Status::Done);
     assert_eq!(
         unit_reasons(&store.events_for(root_id).unwrap(), "a"),
-        vec!["dispatch", "cluster_jobs", "decision"]
+        vec![
+            "dispatch",
+            "cluster_jobs",
+            "cluster_jobs_finished",
+            "decision"
+        ]
     );
 
     // 答える: a は job の wait の続き（needs_continuation）に戻る。
@@ -2126,13 +2131,11 @@ fn last_seq(store: &Arc<SqliteStore>, root_id: TaskId) -> u64 {
 /// （`needs_continuation`）だけで a を `needs_continuation` に戻し、続きの run（前置きに job の結果）の後に木が終わる。
 ///
 /// 守る不変条件: クラスタ job の終了の止めは、回答の再開（付記 2026-12-09 4.）と同じ「通常の遷移 → 止めの遷移」の形で書く。
-/// 止めの遷移の `from` が `needs_continuation` なので、解放は `decision::release_rows` の `waited_units`（最後の run が
-/// `Waiting` か）に頼らず `from` の規則だけで job の wait の続きに戻る。replay は DB の行と一致する。
+/// 止めの遷移の `from` が `needs_continuation` なので、解放は `decision::release_rows` が `from` の規則だけで
+/// job の wait の続きに戻す（最後の run の状態は見ない）。replay は DB の行と一致する。
 ///
 /// 既存の試験で検出できない理由: `cluster_wait_decisions_job_end_first_holds_the_leaf_until_the_answer` は a の遷移の理由の
-/// 列（`["dispatch", "cluster_jobs", "decision"]`）と答えの後の状態だけを見る。`job_end_target` が `blocked(cluster_jobs)`
-/// から直接 `blocked(decision)` を書く今の形（止めの遷移の `from` が `blocked`）でも、`waited_units` が解放の戻り先を
-/// `needs_continuation` にするので通る。この試験は遷移の `from`・`to` の並びを見るので、今の形では落ちる。
+/// 列と答えの後の状態だけを見る。この試験は遷移の `from`・`to` の並びを見るので、止めの遷移の `from` が `blocked` の形に戻ると落ちる。
 #[tokio::test]
 async fn needed_before_hold_cluster_job_end() {
     let dir = tempfile::tempdir().unwrap();
@@ -2239,6 +2242,108 @@ fn commit_vault_decision(store: &Arc<SqliteStore>, node_id: TaskId, target: &str
     )
     .unwrap();
     id
+}
+
+/// 本番の DB に残りうる旧い形の行（`blocked(decision)` で、最後の止めの遷移の `from` が `blocked`、最後の run が `Waiting`）を数える
+/// 読み取り専用の SQL。付記（2026-12-10）6. の後は書かれない形で、`decision::release_rows` は `from` が `blocked` の止めを
+/// `needs_continuation` に戻さない。運用者が昇格の前に流す（進捗 `fold.md` の「本番への移行」に同じ文を書く）。
+const LEGACY_JOB_HOLD_SQL: &str = "\
+SELECT w.task_id, w.key
+FROM work_units w
+WHERE w.status = 'blocked' AND w.blocked_reason = 'decision'
+  AND (SELECT json_extract(e.json, '$.from') FROM events e
+       WHERE e.task_id = w.task_id
+         AND json_extract(e.json, '$.type') = 'work_unit_transitioned'
+         AND json_extract(e.json, '$.work_unit_id') = w.id
+         AND json_extract(e.json, '$.to') = 'blocked'
+       ORDER BY e.id DESC LIMIT 1) = 'blocked'
+  AND (SELECT r.status FROM runs r WHERE r.work_unit_id = w.id
+       ORDER BY r.started_at DESC, r.seq DESC LIMIT 1) = 'waiting'";
+
+fn legacy_job_hold_rows(store: &Arc<SqliteStore>) -> Vec<(String, String)> {
+    store
+        .write_tx::<_, task_core::StoreError, _>(|tx| {
+            let mut stmt = tx.prepare(LEGACY_JOB_HOLD_SQL).unwrap();
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            Ok(rows)
+        })
+        .unwrap()
+}
+
+/// ADR-0079 付記（2026-12-10）6.・「本番への移行」: 旧い形の行を数える SQL（[`LEGACY_JOB_HOLD_SQL`]）は、旧い形 1 件の store で
+/// その 1 行を返し、新しい形（job の終了が通常の遷移の後に止める）だけの store では 0 行を返す。
+///
+/// 守る不変条件: 昇格の前の確認の SQL が、旧い形だけを数える（新しい形の `blocked(decision)`〈止めの `from` が `needs_continuation`〉
+/// と、`blocked(cluster_jobs)` の待ちは数えない）。既存の試験は SQL を持たないので、SQL の書き損じ（`from` の比較・最後の run の
+/// 比較の落ち）を検出できない。
+#[tokio::test]
+async fn needed_before_hold_legacy_job_hold_sql() {
+    let plan = || {
+        v3_plan(
+            vec![stage("s1", false)],
+            vec![leaf("a", "s1", &[]), leaf("b", "s1", &[])],
+        )
+    };
+    // 旧い形: job の終了の止めを `blocked(cluster_jobs)` から直接 `blocked(decision)` に書く（旧い `job_end_target` の形）。
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = Arc::new(WaitDecisionAdapter::new(plan(), "a", "a"));
+    let (store, mut d, root_id) = wait_decision_setup(dir.path(), &adapter);
+    let (_wait_id, _row) = park_leaf_with_decision(&mut d, &store, root_id).await;
+    assert!(
+        legacy_job_hold_rows(&store).is_empty(),
+        "a waiting job is not a legacy hold"
+    );
+    let a = store
+        .work_units_for(root_id)
+        .unwrap()
+        .into_iter()
+        .find(|u| u.key == "a")
+        .unwrap();
+    let mut held = a.clone();
+    held.status = task_core::WorkUnitStatus::Blocked;
+    held.blocked_reason = Some(task_core::WorkUnitBlockedReason::Decision);
+    store
+        .work_units_apply(
+            root_id,
+            Vec::new(),
+            vec![held],
+            vec![Event::WorkUnitTransitioned {
+                work_unit_id: a.id.clone(),
+                key: a.key.clone(),
+                from: task_core::WorkUnitStatus::Blocked,
+                to: task_core::WorkUnitStatus::Blocked,
+                reason: task_ops::decision::hold::HOLD_REASON.to_string(),
+                run_id: None,
+            }],
+        )
+        .unwrap();
+    assert_eq!(
+        legacy_job_hold_rows(&store),
+        vec![(root_id.to_string(), "a".to_string())]
+    );
+
+    // 新しい形: job の終了が通常の遷移の後に止める。0 行。
+    let dir2 = tempfile::tempdir().unwrap();
+    let adapter2 = Arc::new(WaitDecisionAdapter::new(plan(), "a", "a"));
+    let (store2, mut d2, root2) = wait_decision_setup(dir2.path(), &adapter2);
+    let (wait_id, _row2) = park_leaf_with_decision(&mut d2, &store2, root2).await;
+    let done = notice(&wait_id, "42634", "n1", ClusterJobState::Finished, Some(0));
+    assert_eq!(
+        d2.apply_cluster_job_notice(&done).unwrap(),
+        Notice::Finished
+    );
+    assert_eq!(
+        unit_state(&store2, root2, "a"),
+        (
+            task_core::WorkUnitStatus::Blocked,
+            Some(task_core::WorkUnitBlockedReason::Decision)
+        )
+    );
+    assert!(legacy_job_hold_rows(&store2).is_empty());
 }
 
 /// ADR-0079 付記（2026-12-10）6. (a)（付記 2026-12-09 1.）: v1 の計画（段階なし）の WU a の run がクラスタ job の wait で終わり、

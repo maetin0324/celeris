@@ -22,12 +22,15 @@ signature と解放の規則は変えていない。(2) store の中の核 `work
    `store/execution/decisions.rs` で、読みは judged に寄せる。
 3. 既存の再利用先: `decisions_tx`・`events_tx`・`checkpoint_window::select_work_units`（transaction 版の読み）、`JudgeContext`。
    試験は `store/judged_write_tests.rs`、task-ops の `needed_before_hold_*`・decision の試験、task-dispatch の `needed_before_hold_*`。
-4. 選択肢: (a) 核 `work_units_apply_judged_tx` に unit の読みも入れ、解放もそれを呼ぶ → 核を呼ぶ 4 つの store の writer（採用・replan・
-   recover・repair）は unit を使わないので読みが無駄になる。(b) 採用: 決定の行と events の読み `judge_context_tx`（核が使う）と、それに
-   unit の読みを足した `judge_materials_tx`（`work_units_judge_node_tx` と解放が使う）の 2 段。各材料の読みは 1 か所にあり、解放と
-   judge_node は同じ `judge_materials_tx` を呼ぶ。核の書く側は `judge_rows_tx`（読んだ材料で 1 行ずつ口に通して書く）に分けた。
-5. 新しい状態・分岐・fallback・port: 無し。store の中の関数が 3 つ増えた（`judge_context_tx`・`judge_materials_tx`〈`pub(in crate::store)`〉・
-   `judge_rows_tx`）。公開 API は変えていない。
+4. 選択肢: (a) 決定の行と events の読み `judge_context_tx`（核が使う）と、それに unit の読みを足した `judge_materials_tx`
+   （`work_units_judge_node_tx` と解放が使う）の 2 段にし、核の書く側を `judge_rows_tx` に分ける → 1 回目の提出の形。核を呼ぶ 4 つの
+   writer（採用・replan・recover・repair）で unit を読まずに済むが、store の本体の行が 12 行増え、repo health の
+   `size.responsibility-growth` で落ちた（下の「前回の check の不合格」）。(b) 採用: 材料の読みを `judge_materials_tx` 1 つにし、
+   核 `work_units_apply_judged_tx` は「読んだ unit を使わず渡された行をそのまま返す組み立て関数」で `work_units_judge_node_tx` を
+   呼ぶ。材料の読みも、1 行ずつ口に通して書く処理も 1 か所になる。代わりに核を呼ぶ 4 つの writer で、使わない節点の unit の SELECT
+   が書き込みの transaction の中で 1 回増える（節点の unit は `task_id` で絞った数行〜数十行）。行の clone（渡された行の 1 回分）も増える。
+5. 新しい状態・分岐・fallback・port: 無し。store の中の関数は `judge_materials_tx`（`pub(in crate::store)`）の 1 つだけ増えた。
+   公開 API は変えていない。
 6. 撤去対象: `decision_resolve_apply_tx_at` の中の決定の行・events・unit の読み（`decisions_tx`・`events_tx`・`select_work_units` の
    直接の呼び出しと `use`）。`work_units_judge_node_tx` の中の unit の直接の読み。
 7. 不変条件: 解放と判定つきの書き込みは同じ材料（節点の決定の行〈`created_at` 昇順、節点のもの〉・events・`seq` 昇順の unit）を書き込みの
@@ -38,8 +41,8 @@ signature と解放の規則は変えていない。(2) store の中の核 `work
 
 | 場所 | 直し方 |
 |---|---|
-| `crates/task-core/src/store/execution/judged.rs` | `judge_context_tx(tx, task_id)`（木の root の決定の行のうち節点のもの、節点の events）、`judge_materials_tx(tx, task_id) -> (JudgeContext, Vec<WorkUnitRow>)`（上に `seq` 昇順の unit を足す。`pub(in crate::store)`）、`judge_rows_tx`（読んだ材料で `inserted`・`updated` を 1 行ずつ口に通し `apply_rows_tx` で書く）。核 `work_units_apply_judged_tx` は `judge_context_tx` + `judge_rows_tx`、`work_units_judge_node_tx` は `judge_materials_tx` + `build` + `judge_rows_tx`。module doc に、受けた行を書いてよい理由が各 writer の doc にあることと、材料の読みが 1 か所であることを書いた |
-| `crates/task-core/src/store/execution/decisions.rs` | `decision_resolve_apply_tx_at` は決定の行の状態と節点の確認（`expect`・`task_id`）だけを自分で行い、材料は `judge_materials_tx` で読む。決定の行の `root_id` から読む形をやめ、`judge_context_tx` と同じく節点の task の木の root から読む（決定の行の `root_id` は `tree::root_id_of(task)` で書かれるので同じ木）。`select_work_units`・`events_tx` の `use` を消した |
+| `crates/task-core/src/store/execution/judged.rs` | `judge_materials_tx(tx, task_id) -> (JudgeContext, Vec<WorkUnitRow>)`（木の root の決定の行のうち節点のもの、節点の events、`seq` 昇順の unit。`pub(in crate::store)`）を材料の読みの 1 つの関数にした。`work_units_judge_node_tx` は `judge_materials_tx` → `build` → 1 行ずつ `judge` → `apply_rows_tx`。核 `work_units_apply_judged_tx` は渡された行を返す組み立て関数で `work_units_judge_node_tx` を呼ぶ（読みと書きの処理を持たない）。module doc に、核の呼び方、受けた行を書いてよい理由が各 writer の doc にあること、材料の読みが 1 か所であることを書いた |
+| `crates/task-core/src/store/execution/decisions.rs` | `decision_resolve_apply_tx_at` は決定の行の状態と節点の確認（`expect`・`task_id`）だけを自分で行い、材料は `judge_materials_tx` で読む。決定の行の `root_id` から読む形をやめ、判定つきの書き込みと同じく節点の task の木の root から読む（決定の行の `root_id` は `tree::root_id_of(task)` で書かれるので同じ木）。`select_work_units`・`events_tx` の `use` を消した |
 | `tree.rs` `execution_plan_adopt_tree_tx` | doc: 採用は新しい版の新しい行だけを足す（核の `inserted`。既存の行は書き換えない） |
 | `tree.rs` `tree_adopt_apply_tx` | doc: 結ぶ unit の行は同じ transaction の CAS（`expect_unit_status`・子が無い・kind task）で確かめた行、他の行は読み直した今の行 |
 | `repair.rs` `execution_plan_replan_tx` | doc: 新しい key の行は新しい行、書き換える既存の行は id で読み直した行に計画の欄・状態・明示の操作（`ReplanUpdate::onto`）だけを当てたもの |
@@ -49,6 +52,18 @@ signature と解放の規則は変えていない。(2) store の中の核 `work
 
 試験は足していない。この unit は読みの場所を 1 つにする変更と doc で、守る不変条件（同じ transaction の中で読む・戻り先の規則）は
 既存の試験が検出する（fix-release の `needed_before_hold_race_release_*`、`judged_write_*`、decision の試験）。
+
+## 前回の check の不合格と直し方
+
+1 回目の提出（2 段の読み + `judge_rows_tx`）は、celeris が run の後に走らせた `celeris:repo-health/1` で落ちた。再現の command と出力:
+
+`bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 1、
+`FAIL size.responsibility-growth crates/task-core/src/store/authority.rs:1: module の本体の行（空行・注釈・use・mod 宣言を除く）の合計 16871 が閾値 8000 を超えた（単位 crates/task-core/src/store）`、
+report の baseline は `value 16859 → head_value 16871`（worsened）。
+
+増えたのは judged.rs の `judge_context_tx`・`judge_rows_tx` の見出しと本体で、decisions.rs の読みを消した分（約 10 行）より多かった。
+上の brief 4. の (b) に直し、同じ command が exit 0、`verdict=pass … new=0 worsened=0 existing=742`、store の行は `16859 → 16856`
+になった（閾値を下げる・別 module に逃がす直し方は取っていない）。
 
 ## 口の無い書き込みが残る呼び出し元（ADR 12. の最後の項の根拠。提出時の HEAD の grep）
 
@@ -69,23 +84,26 @@ signature と解放の規則は変えていない。(2) store の中の核 `work
 
 ## 直した後の通過の出力（提出時の HEAD で実行）
 
-`cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api --no-fail-fast --status-level fail -E 'test(/judged/) | test(/needed_before_hold/) | test(/decision/) | test(/release/) | test(/cluster_wait/)'`
-→ exit 0、`297 tests run: 297 passed, 5111 skipped`。
+`bash scripts/dev/test-affected.sh` の cargo の分（`judged_write_*`・`needed_before_hold_*`・decision の回答・取り下げ・訂正・`cluster_wait_*`
+を含む）が `9106 tests run: 9106 passed (12 slow), 35 skipped`。
 
 直す前に落ちる試験は置いていない（この unit の目的は読みの場所の 1 本化と doc で、挙動は変えない）。
 
 ## 検査（提出時の HEAD で実行）
 
 基準は `$CELERIS_WU_BASE`。commit は「unify-read: 解放の材料の読みを judge_materials_tx に寄せ、核を呼ぶ writer の doc に行の出所を書き、
-ADR-0079 付記に公開の判定つきの書き込みの一覧を足す」とこの file の commit。
+ADR-0079 付記に公開の判定つきの書き込みの一覧を足す」、「unify-read: 進捗の WU file（…）」と、check の直しの
+「unify-read: 判定の材料の読みを judge_materials_tx 1 つにし、核は judge_node を通す（repo health の store の行の増加の直し）」。
 
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace -- -D warnings` → exit 0（deno_core の deprecated の warning は依存 crate のもので、前からある）。
-- `bash scripts/dev/test-affected.sh` → exit 0。冒頭の check-health は `verdict=pass`（new 0・worsened 0・existing 742）。cargo は
-  `9106 tests run: 9106 passed (17 slow), 35 skipped`（対象 crate は celeris・celeris-campaign・celeris-credentiald・celeris-mcp・
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0、`verdict=pass`（new 0・worsened 0・existing 742。store の
+  本体の行 16859 → 16856）。
+- `bash scripts/dev/test-affected.sh` → exit 0。冒頭の check-health（base は auto）は `verdict=pass`（new 0・worsened 0・existing 742）。
+  cargo は `9106 tests run: 9106 passed (12 slow), 35 skipped`（対象 crate は celeris・celeris-campaign・celeris-credentiald・celeris-mcp・
   celeris-script・celerisctl・e2e・llm-proxy・routing-eval・task-api・task-core・task-dispatch・task-ops・task-worker）。web（task-core の
-  変更が理由）は `pnpm install --offline` が上限 300 秒で終わらなかったと script が記録したが、その後の typecheck（tsc -b）と unit 試験
-  （vitest 108 files・777 tests passed）は通り、test-ts-verify も 20 passed。
+  変更が理由）は typecheck（tsc -b）と unit 試験（vitest 108 files・777 tests passed、node --test 110 pass）が通り、test-ts-verify も
+  20 passed。
 - 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の path は ADR-0079、`store/execution/{judged,decisions,tree,repair,work_units}.rs` とこの file
   （commit の後に再確認。下の「範囲の check」）。
 

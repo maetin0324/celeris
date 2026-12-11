@@ -73,7 +73,8 @@ dispatcher が評価を決定的な規則（R1〜R7）で確かめ、root の成
      `selected` を書かずに残る候補の識別実験の版にする。`selected` の版から本実装を起票できるのは、鎖の前の版の実験 task がすべて終端のときだけ（子 5 D2.4 の 6）。
      走っている strategy root も前の版の実験 task の集合に入るので、root が終端になるまで本実装の起票は `strategy_experiment_phase` で断られる。
 3. **起票の置き場。** controller が `enabled` の案件では、`parent` の無い `task.create` は `project_controller_owns_launch` で断られる。
-   文書の task と識別実験の task は、body に `"parent":"<root>"` を書いて strategy root の子として起票する（[project-controller.md](project-controller.md) の (3) と同じ子 task の op）。
+   文書の task と識別実験の task は、body に `"parent":"<root>"` と `"project_id":"<案件 ID>"` を書いて strategy root の子として起票する
+   （[project-controller.md](project-controller.md) の (3) と同じ子 task の op。作成は親から project_id を継がないので、無いと `strategy-approve-v<n>` が版の承認にならない）。
 4. **brief を更新する。** `project.status_put` で、`open_issues` に判断 id と評価の要点（`effective` の verdict・next・3 軸）、`next_actions` に新しい版の文書の task、
    `waiting_on` に人の承認 `strategy-approve-v<n>` を書く。
 5. **人の決定にするもの。** 次に当たる点は、文書の task の objective で決定 `strategy-approve-v<n>` の question に明記させ、人の承認を待つ。CoS は代わりに答えない。
@@ -107,8 +108,12 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
 
 1. **根拠を読む。** root の review の結果（`GET /api/v1/tasks/<root>/events`）と成果物（`GET /api/v1/tasks/<root>/artifacts`）、`grader_not_reached` なら参照の判定の成果物、
    root が参照した版の文書を読む。根拠に数えるのは `task`・`artifact`・`commit` の参照を持つ事実だけ（前の節の手順 1 と同じ）。worker の報告の文は根拠にしない。
-2. **次の版の文書 task を root の子に起票する。** 前の節の手順 2・3 と同じ形（`strategy` 無しの `task.create`、body に `"parent":"<root>"`、`supersedes`・`change_reason`、
-   決定 `strategy-approve-v<n>`、`reviewer` の条件）。`idempotency_key` は `strategy-next-<root>-<strategy_id>-v<n>`（同じ root に 2 つ目の版を作らない）。objective に次を書く。
+2. **次の版の文書 task を root の子に起票する。受信箱の root の失敗の件（やり直す・開き直す・諦める）の回答を待たずに起票する。**
+   その件の回答は次の版の起票の条件ではない（root は終端のまま残り、controller は root を再試行せず、承認済みの次の版で次の root を起票する。
+   付記 2026-12-10（pivot-fix3）D1）。前の節の手順 2・3 と同じ形（`strategy` 無しの `task.create`、body に `"parent":"<root>"` と `"project_id":"<案件 ID>"`、
+   `supersedes`・`change_reason`、決定 `strategy-approve-v<n>`、`reviewer` の条件）。body に genre を書かない（組織に受け手の無い genre の task は振り分けられず、
+   422 `project_cos_task_unroutable` で断られる。文書を書く仕事は genre なしで走る）。
+   `idempotency_key` は `strategy-next-<root>-<strategy_id>-v<n>`（同じ root に 2 つ目の版を作らない。422 の後の送り直しは下の表の前置き）。objective に次を書く。
    - 不成功の root を証拠の参照に引く（`{"kind":"task","task_id":"<root>"}`。root が実行した候補を反証する事実なら `stance: refute`）。`grader_not_reached` なら判定の成果物の参照も引く。
    - root が実行した候補（root の objective の selected の候補）が反証されたなら `state: rejected`・`rejected_by`（その反証の証拠の id）にし、別の `open` の候補を `selected` にする。
      selected が root の候補と同じ版・`selected` の無い版では、controller は次の root を起票しない（待ちが続く）。
@@ -117,9 +122,12 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
    （規則 `pc/review-failed/strategy-next`・`pc/grader-not-reached/strategy-next`）。CoS は Outcome の root を `task.create` しない（controller が `enabled` の案件では
    `project_controller_owns_launch` で断られる）。`refute` の証拠を持つ版では、起票の前に controller が root の途中評価（`pc/checkpoint/evaluate`）を出し、
    その後に `checkpoint_pivot` などの replan が来ることがある。承認済みの版があれば起票はその replan を待たない。その replan は前の節の手順で受ける。
-4. **brief を更新する。** `project.status_put` で、`open_issues` に root の id と `理由:` の値、`next_actions` に次の版の文書の task、`waiting_on` に人の承認 `strategy-approve-v<n>` を書く。
-5. **人の決定・変えないもの・停滞。** 前の節の手順 5〜7 と同じ。別の候補を `selected` にする版は人の承認で決まり、CoS は `strategy-approve-v<n>` に答えない。
-   review 不合格の root の後の起票では、controller の no-progress guard が受信箱で人に 1 回聞き、phase が `blocked` になることがある。CoS は別の経路で続けず、人の判断を待つ。
+4. **brief を更新する。** 手順 2 の起票の後に、`project.status_put` で、`open_issues` に root の id と `理由:` の値、`next_actions` に次の版の文書の task、
+   `waiting_on` に人の承認 `strategy-approve-v<n>` を書く。root の失敗の件を `waiting_on` に書かない。brief の更新だけで終えず、次の版の文書 task を起票する。
+5. **人の決定・変えないもの・停滞。** 前の節の手順 5〜7 と同じ。人の判断は決定 `strategy-approve-v<n>` で受ける。CoS は受信箱の root の失敗の件に答えず、
+   その回答を待たない（人がその件に答えるまで次の版を書かずに待つと、案件は進まない）。別の候補を `selected` にする版は人の承認で決まり、CoS は `strategy-approve-v<n>` に答えない。
+   review 不合格の root の後の起票では、controller の no-progress guard が受信箱で人に 1 回聞き、phase が `blocked` になることがある（root の失敗の件とは別の件）。
+   そのときは CoS は別の経路で続けず、guard の件の人の判断を待つ。
 
 ## task.create の `strategy` の欄
 
@@ -146,6 +154,8 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
 ## 拒否の code ごとの次の手（すべて 422、task は作られず `rejected` の監査が残る）
 
 `instructed_by`（人の発言の中継）を付けても外れない。拒否を回避する別経路を探さない。
+拒否も操作の記録として `idempotency_key` を持つ。同じ key で直した body を送ると 409 `chat_conflict`、同じ key と同じ body は前の拒否の記録
+（`rejected`）を 200 で返すだけで task は作られない。直した body は新しい `idempotency_key`（元の key に `-r<k>` を足す）で送る（どの code でも同じ）。
 
 | code | 次の手 |
 |---|---|
@@ -161,6 +171,8 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
 | `strategy_uncritiqued` | 文書の task の review（Critic）が済んで `done` になるのを待つ。Critic が不合格なら、指摘を直した次の版を作る |
 | `strategy_revisit_rejected` | 却下した候補を使わない・選ばない・消さない。戻す必要があると考えるなら人に聞く（大きな戦略変更は人だけが決める） |
 | `strategy_failure_unread` | 前の版のすべての終端の実験 task（失敗を含む）を証拠で参照した次の版を作る |
+| `project_cos_task_needs_project` | 案件の thread の `task.create` の body に `parent` も `project_id` も無い。body に `"parent":"<root>"` と `"project_id":"<案件 ID>"` を書いて起票し直す |
+| `project_cos_task_unroutable` | 作る task を組織のどのノードも受けない（detail は振り分けの質問の文）。genre を外すか、組織が受ける genre にして起票し直す。組織にノードを足すのは人で、CoS はノードを足して通さない |
 
 ## してはいけないこと
 

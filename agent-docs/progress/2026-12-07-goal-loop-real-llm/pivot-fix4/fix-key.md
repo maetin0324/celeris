@@ -27,12 +27,13 @@ updated: 2026-12-11
 - task-ops `strategy_rewrite_key_two_valid_v2_still_conflict`（対照。上の理由で直した）と `strategy_rewrite_key_overwritten_unrequested_draft_and_unreadable_record`（新規。書き換わった下書きは数えず、読めない記録は数える）: PASS。
 - task-dispatch `strategy_rewrite_approve_valid_rewrite_reaches_human_without_answering_rejected`（repro-doc）: PASS。`rejected` の行が無いことと、返した理由が 1 本目の run の進行にあることの assert を足した。
 
-## 実行した command（提出時の HEAD で実行）
-- 範囲の check（計画の command）: 範囲の外の path 0。
-- `cargo nextest run -p task-core -p task-ops`: exit 0（2239 passed）。
-- `cargo nextest run -p task-dispatch -p task-api -E 'test(/strategy|decision|publish/)'`: exit 0（202 passed）。
+## 実行した command（提出時の HEAD で実行。attempt 2 の直しの後）
+- 範囲の check（計画の command）: exit 0、範囲の外の path 0。
+- `cargo nextest run -p task-core -p task-ops`: exit 0（2239 passed、1 skipped）。
+- `cargo nextest run -p task-dispatch -p task-api -E 'test(/strategy|decision|publish/)'`: exit 0（202 passed）。`strategy_rewrite_` の task-dispatch と task-ops の 6 件も PASS。
 - `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
-- `bash scripts/dev/test-affected.sh`: exit 0。Summary [ 686.103s] 9106 tests run: 9106 passed (12 slow), 36 skipped。repo-health: verdict=pass exit=0 reviewable=false findings=709 fail_grade=0 new=0 worsened=3 existing=706。途中で repo-health の size.responsibility-growth（worker_finish の関数の行、dispatcher の module の行）と human-text（文末のコロン）で落ち、上の形に直した。
+- `python3 scripts/dev/repo-health/repo_health.py --repo . --base $CELERIS_WU_BASE --head HEAD --policy-version 1`（WU の check `celeris:repo-health/1` と同じ基準）: exit 0、verdict=pass、new=0、worsened=0。`Dispatcher` の method 373（base 373）、`dispatcher` の module の本体の行 32116（base 32117）、`finish_worker_result_with` の行 762（base 763）。
+- `bash scripts/dev/test-affected.sh`: exit 0。Summary [ 738.751s] 9106 tests run: 9106 passed (19 slow), 36 skipped。repo-health（main との merge-base が基準）: verdict=pass exit=0 fail_grade=0 new=0 worsened=3 existing=706。
 
 ## 再試行（attempt 2）: repo-health の size.responsibility-growth
 - 前回の run の後の check `celeris:repo-health/1` が落ちた。WU の base（`$CELERIS_WU_BASE`）に対して、`Dispatcher` の method の数が 373 → 374、`dispatcher` の module の本体の行が 32117 → 32118 に増えていた（前回は test-affected の基準で見ていて、WU の base では見ていなかった）。

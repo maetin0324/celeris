@@ -352,11 +352,18 @@ impl Dispatcher {
 
     /// ADR-0079 D6（Phase R1c）: done になった子 task の worktree で、残った変更を決定的に commit する
     /// （WU の完了時と同じ `integration::commit_all`、メッセージ `task/<child_id>: <title>`。変更が無ければ
-    /// commit しない）。戻り値は子のブランチと、先頭の git リポジトリのその HEAD。子の worktree が既に無ければ
-    /// ブランチの HEAD を元のリポジトリで引く。子がブランチを持たない（shared / remote）なら `None`。
-    pub(super) fn commit_child_branch(&self, child: &Task) -> Option<(String, String)> {
-        let ws = self.task_workspaces_for(child)?;
-        let mut first: Option<(String, String)> = None;
+    /// commit しない）。戻り値は子のブランチと先頭の git リポジトリのその HEAD（子の worktree が既に無ければ
+    /// ブランチの HEAD を元のリポジトリで引く。子がブランチを持たない〈shared / remote〉なら `None`）と、作った commit の
+    /// `(作業ツリー, commit)`（子の done の写しが決定の待ちで止めたら `integration::uncommit` で取り消す。ADR-0079 付記 2026-12-10
+    /// 3. の表の 13）。
+    pub(super) fn commit_child_branch(
+        &self,
+        child: &Task,
+    ) -> (Option<(String, String)>, crate::integration::MadeCommits) {
+        let (mut first, mut made) = (None::<(String, String)>, Vec::new());
+        let Some(ws) = self.task_workspaces_for(child) else {
+            return (first, made);
+        };
         for repo in &ws.repos {
             let Some(wt) = &repo.worktree else {
                 continue;
@@ -366,7 +373,10 @@ impl Dispatcher {
                     &wt.dir,
                     &format!("task/{}: {}", child.id, child.title),
                 ) {
-                    Ok((head, _)) => Some(head),
+                    Ok((head, committed)) => {
+                        made.extend(committed.then(|| (wt.dir.clone(), head.clone())));
+                        Some(head)
+                    }
                     Err(e) => {
                         tracing::warn!(child_id = %child.id, repo = %repo.name, error = %e, "could not commit the child task's remaining changes (ADR-0079 D6)");
                         crate::integration::rev_parse(&wt.dir, "HEAD")
@@ -379,7 +389,7 @@ impl Dispatcher {
                 first.get_or_insert((wt.branch.clone(), head));
             }
         }
-        first
+        (first, made)
     }
 
     /// ADR-0079 D6（Phase R1c）: 段階 `phase` の統合が済んだ子 task の worktree を消す（ブランチは残す）。

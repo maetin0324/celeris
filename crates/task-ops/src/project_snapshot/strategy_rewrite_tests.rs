@@ -247,24 +247,76 @@ fn strategy_rewrite_key_invalid_first_v2_does_not_hold_the_key() {
     assert_eq!(result, Ok(()));
 }
 
-/// 対照（今も通る）: 同じ task が型に合う v2 を 2 つ（同じ idempotency の key、違う sha256）出すと、後の v2 の承認の
-/// 要求は今どおり `strategy_idempotency_conflict` ではねられる。
+/// 対照: 同じ task が型に合う v2 を出し、その承認の要求が受け付けられて決定 `strategy-approve-v2` が開いた（dispatcher の
+/// 経路）後に、型に合う別の v2（同じ idempotency の key、違う sha256）を出すと、後の v2 の承認の要求は今どおり
+/// `strategy_idempotency_conflict` ではねられる。人が却下した要求（answered `reject`）も同じく key を占める。
 ///
-/// 守る不変条件: D3 の直しは型に合わない文書だけを key から外し、型に合う文書どうしの衝突の検出は残す。
+/// 守る不変条件: D3 の直しは型に合わない文書だけを key から外し、型に合う文書どうしの衝突の検出は残す。書き直しは同じ path を
+/// 上書きするので、先の版の file は検査の時点で読めない。人に出した版は承認の要求の決定（`strategy::approval_request`。
+/// 状態を問わない）が key を占める（記録 pivot-fix4/fix-key.md「上書きされた記録」）。
 /// 既存の試験で検出できない理由: 衝突の試験（`task-core` の `strategy/tests.rs`）は `key_sha256s` を手で作り、store の
-/// `ArtifactProduced` から作る経路を通らない。
+/// `ArtifactProduced` と決定の行から作る経路を通らない。
 #[test]
 fn strategy_rewrite_key_two_valid_v2_still_conflict() {
-    let p = Pivot::new();
-    let first = p.v2(RejectedBy::List, "");
-    let first_sha = p.produce_v2(&first);
-    assert_eq!(p.check(&first_sha), Ok(()), "the first valid v2 passes");
-    let second = p.v2(RejectedBy::List, "書き直し");
-    let second_sha = p.produce_v2(&second);
-    assert_ne!(first_sha, second_sha);
+    for answer in [None, Some(strategy::REJECT_OPTION)] {
+        let p = Pivot::new();
+        let first = p.v2(RejectedBy::List, "");
+        let first_sha = p.produce_v2(&first);
+        assert_eq!(p.check(&first_sha), Ok(()), "the first valid v2 passes");
+        p.w.raise(&p.v2_task, "D2", 2, &first_sha);
+        if let Some(option) = answer {
+            p.w.answer("D2", option, "human:rmaeda");
+        }
+        let second = p.v2(RejectedBy::List, "書き直し");
+        let second_sha = p.produce_v2(&second);
+        assert_ne!(first_sha, second_sha);
 
-    let reason = p
-        .check(&second_sha)
-        .expect_err("two valid v2 with different sha256 conflict");
-    assert!(reason.contains("strategy_idempotency_conflict"), "{reason}");
+        let reason = p
+            .check(&second_sha)
+            .expect_err("two valid v2 with different sha256 conflict");
+        assert!(reason.contains("strategy_idempotency_conflict"), "{reason}");
+    }
+}
+
+/// D3: 型に合う v2 の file が同じ path の書き直しで書き換わり、その版の承認の要求が一度も受け付けられていない（人に
+/// 出していない）なら、先の記録は key を占めない。file が読めない記録は今どおり key を占める（fail closed）。
+///
+/// 守る不変条件: key を占めるのは、今読める型に合う記録・読めない記録・承認の要求の決定が指す版だけ（判定は
+/// `strategy::record_sha256s` の 1 か所）。
+/// 既存の試験で検出できない理由: 書き換わった記録と読めない記録を区別する試験が無い（直す前はどちらも型を問わず数えた）。
+#[test]
+fn strategy_rewrite_key_overwritten_unrequested_draft_and_unreadable_record() {
+    let p = Pivot::new();
+    let draft_sha = p.produce_v2(&p.v2(RejectedBy::List, "下書き"));
+    let good = p.v2(RejectedBy::List, "");
+    let good_sha = p.produce_v2(&good);
+    assert_ne!(draft_sha, good_sha);
+    assert_eq!(
+        p.check(&good_sha),
+        Ok(()),
+        "an overwritten unrequested draft"
+    );
+
+    let records = [
+        task_core::ArtifactRef {
+            name: strategy::artifact_name(SID, 2),
+            path: "gone".into(),
+            sha256: "sha256:00".into(),
+            kind: "file".into(),
+            declared: true,
+        },
+        task_core::ArtifactRef {
+            name: strategy::artifact_name(SID, 2),
+            path: "here".into(),
+            sha256: good_sha.clone(),
+            kind: "file".into(),
+            declared: true,
+        },
+    ];
+    let read = |a: &task_core::ArtifactRef| (a.path == "here").then(|| good.clone());
+    assert_eq!(
+        strategy::record_sha256s(&records, read),
+        vec!["sha256:00".to_string(), good_sha],
+        "an unreadable record still holds the key (fail closed)"
+    );
 }

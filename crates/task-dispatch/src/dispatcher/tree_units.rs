@@ -385,19 +385,19 @@ impl Dispatcher {
         task: &Task,
         wu: Option<&task_core::WorkUnitRow>,
         run_id: &str,
-    ) -> Result<Option<WorkerDecisions>, DispatchError> {
+    ) -> Result<(Option<WorkerDecisions>, Vec<String>), DispatchError> {
         if !self.accepts_worker_decisions(task)? {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         }
         let limits = self.config.execution.limits.tree;
         let Some(dir) = self.work_unit_checkpoint_site(task, wu).0 else {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         };
         let Ok(text) = std::fs::read_to_string(dir.join("result.json")) else {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         };
         let Some(field) = task_core::decision::worker_decisions_from_json(&text) else {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         };
         let now = rfc3339(OffsetDateTime::now_utc());
         let units = if wu.is_some() {
@@ -439,6 +439,14 @@ impl Dispatcher {
                 format!("worker の決定の要求を記録できませんでした（ADR-0079 D7）: {reason}"),
             ));
         }
+        // 付記 2026-12-11（pivot-fix4）D4: 文書の検査だけで受け付けなかった承認の要求は決定にせず書き手に返す
+        // （atomic の run は呼び出し側が [`return_to_writer`] で ready に戻す）。理由は進行の 1 行と run の outcome に残る。
+        for reason in &batch.returned {
+            events.push(Event::worker_progress(
+                run_id,
+                format!("{RETURNED_PREFIX}{reason}"),
+            ));
+        }
         if !batch.bundled.is_empty() {
             events.push(Event::worker_progress(
                 run_id,
@@ -452,12 +460,15 @@ impl Dispatcher {
         // self`）にまとめて受け付けた決定と同じく記録する（受信箱・通知に出て、要求を出した仕事を止める）。
         let recorded: Vec<&task_core::DecisionSpec> = batch.recorded().collect();
         if recorded.is_empty() {
-            return Ok(Some(WorkerDecisions {
-                events,
-                held_rows: Vec::new(),
-                self_hold: false,
-                count: 0,
-            }));
+            return Ok((
+                Some(WorkerDecisions {
+                    events,
+                    held_rows: Vec::new(),
+                    self_hold: false,
+                    count: 0,
+                }),
+                batch.returned,
+            ));
         }
         let mut path =
             task_ops::tree::decision_path(self.store.as_ref(), task).map_err(ops_to_store)?;
@@ -530,12 +541,16 @@ impl Dispatcher {
             });
             held_rows.push(row);
         }
-        Ok(Some(WorkerDecisions {
-            events,
-            held_rows,
-            self_hold,
-            count: recorded.len(),
-        }))
+        let count = recorded.len();
+        Ok((
+            Some(WorkerDecisions {
+                events,
+                held_rows,
+                self_hold,
+                count,
+            }),
+            batch.returned,
+        ))
     }
 
     /// ADR-0079 D9（Phase R2b）/ D7（Phase R3a）: この節点が出した未回答の決定で `needed_before: [self]` のもの
@@ -1357,5 +1372,30 @@ pub(super) fn next_run(gate: &WuDispatchGate) -> Option<task_core::NextRun> {
         WuDispatchGate::StartIntegration(_)
         | WuDispatchGate::FinalReview
         | WuDispatchGate::Skip => None,
+    }
+}
+
+/// 付記 2026-12-11（pivot-fix4）D4: 書き手に返した承認の要求の進行の 1 行と outcome の文の頭。
+pub(super) const RETURNED_PREFIX: &str = "戦略の文書の検査で承認の要求を受け付けず、決定にせず書き手の次の run に返しました（付記 2026-12-11（pivot-fix4）D4。出す前に `celerisctl strategy check <file>` で直す）: ";
+
+/// 付記 2026-12-11（pivot-fix4）D4: 文書の検査だけで承認の要求を受け付けなかった atomic の run（`needed_before: self` の
+/// 決定を記録しなかった run）の trigger と outcome の文。done・失敗（`WorkerDone`・`WorkerError`）は `Continue{advance}` に
+/// 置き換え、最終レビュー・再試行・失敗に進めず `ready` に戻す（次の run が同じ版を書き直す。回数は節点の run・continuation の
+/// 既存の上限が止める）。質問（人が答える）とそれ以外の trigger は残し、文の末尾に返した理由を足す。決定の行・状態・event の
+/// 種類は足さない（止めの正本は今どおり decisions の行）。
+pub(super) fn return_to_writer(
+    trigger: Trigger,
+    outcome: &str,
+    returned: &[String],
+) -> (Trigger, String) {
+    let why = format!("{RETURNED_PREFIX}{}", returned.join("; "));
+    match trigger {
+        Trigger::WorkerDone | Trigger::WorkerError { .. } => (
+            Trigger::Continue {
+                why: task_core::ContinueWhy::Advance,
+            },
+            format!("strategy: {why}"),
+        ),
+        kept => (kept, format!("{outcome}。{why}")),
     }
 }

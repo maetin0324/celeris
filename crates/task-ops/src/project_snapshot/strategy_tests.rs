@@ -98,7 +98,7 @@ impl World {
     }
 
     /// 承認の決定 `id`（`strategy-approve-v<version>`、問いは `sha256` の文書）を出す。
-    fn raise(&self, task: &Task, id: &str, version: u32, sha256: &str) {
+    pub(super) fn raise(&self, task: &Task, id: &str, version: u32, sha256: &str) {
         let opt = |key: &str| DecisionOption {
             key: key.into(),
             label: key.into(),
@@ -138,7 +138,7 @@ impl World {
             .expect("decision");
     }
 
-    fn answer(&self, id: &str, option: &str, by: &str) {
+    pub(super) fn answer(&self, id: &str, option: &str, by: &str) {
         crate::decision::answer(
             &self.store,
             id,

@@ -187,7 +187,10 @@ fn violations(
             sha256: artifact.sha256.clone(),
             run_id: run_id.clone(),
         },
-        key_sha256s: produced.iter().map(|(_, a)| a.sha256.clone()).collect(),
+        // 付記 2026-12-11（pivot-fix4）D3: 型に合わない記録と書き換わった記録は key を占めない（承認の要求の検査と同じ判定）。
+        key_sha256s: strategy::record_sha256s(produced.iter().map(|(_, a)| a), |a| {
+            crate::files::artifact_bytes(store, roots, &source, &a.path)
+        }),
         chain: Vec::new(),
         approval: None,
         latest_approved_version: None,

@@ -121,4 +121,23 @@ async fn strategy_rewrite_approve_valid_rewrite_reaches_human_without_answering_
         row.request.raised_by.run_id.as_deref(),
         Some(good_run.as_str())
     );
+
+    // D4（fix-key）: 文書の検査だけで受け付けなかった要求はまとめの決定 `rejected` にならず（人の受信箱に出さない）、
+    // 理由は 1 本目の run の進行の 1 行に残る。
+    assert!(
+        rows.iter().all(|(key, _, _)| !key.starts_with("rejected")),
+        "a strategy document check failure is returned to the writer, not escalated: {rows:?}"
+    );
+    let returned = setup
+        .store
+        .events_for(setup.v2_task.id)
+        .unwrap()
+        .into_iter()
+        .map(|(_, e)| serde_json::to_string(&e).unwrap())
+        .filter(|s| s.contains(bad_run.as_str()) && s.contains("pivot-fix4"))
+        .count();
+    assert!(
+        returned >= 1,
+        "the returned reason is a progress line of the first run"
+    );
 }

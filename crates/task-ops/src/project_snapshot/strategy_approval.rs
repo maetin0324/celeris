@@ -120,7 +120,7 @@ fn violations(
         sha256: artifact.sha256.clone(),
         run_id: run_id.clone(),
     };
-    document_violations(store, reader, task, facts, &bytes)
+    document_violations(store, roots, reader, task, facts, &bytes)
 }
 
 /// 付記 2026-12-11（pivot-fix4）D1: `task` が成果物 `artifact`（name・sha256・記録した run）として出す・出した文書の
@@ -136,11 +136,12 @@ pub fn strategy_document_violations(
     bytes: &[u8],
 ) -> Result<Vec<Violation>, StoreError> {
     let mut reader = RefReader::new(store, roots, knowledge_root);
-    document_violations(store, &mut reader, task, artifact, bytes)
+    document_violations(store, roots, &mut reader, task, artifact, bytes)
 }
 
 fn document_violations(
     store: &SqliteStore,
+    roots: &WorkspaceRoots,
     reader: &mut RefReader<'_>,
     task: &Task,
     artifact: ArtifactFacts,
@@ -166,10 +167,15 @@ fn document_violations(
     };
     let produced = reader.produced(task.id, &artifact.name)?;
     let project_id = project.id.to_string();
-    let mut key_sha256s: Vec<String> = produced.iter().map(|(_, a)| a.sha256.clone()).collect();
+    // 付記 2026-12-11（pivot-fix4）D3: 型に合わない記録と書き直しで書き換わった記録は key を占めない（判定は
+    // `strategy::record_sha256s` の 1 か所）。人に出した版は承認の要求の決定（開いた・答えた）が key を占める。
+    let mut key_sha256s = strategy::record_sha256s(produced.iter().map(|(_, a)| a), |a| {
+        artifact_bytes(store, roots, task, a)
+    });
     let mut latest_approved = None;
     for row in store.decisions_list(None)? {
-        let Ok((s, _)) = strategy::human_approval(&DecisionRecord::from_row(&row)) else {
+        let record = DecisionRecord::from_row(&row);
+        let Some(s) = strategy::approval_request(&record) else {
             continue;
         };
         if s.strategy_id != strategy_id
@@ -177,8 +183,10 @@ fn document_violations(
         {
             continue;
         }
-        latest_approved = latest_approved.max(Some(s.version));
-        if s.version == version {
+        if strategy::human_approval(&record).is_ok() {
+            latest_approved = latest_approved.max(Some(s.version));
+        }
+        if s.version == version && !key_sha256s.contains(&s.sha256) {
             key_sha256s.push(s.sha256);
         }
     }

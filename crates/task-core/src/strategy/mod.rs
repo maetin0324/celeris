@@ -8,6 +8,7 @@
 pub mod envelope;
 mod hint;
 mod locate;
+mod records;
 pub mod review;
 #[cfg(test)]
 mod tests;
@@ -460,6 +461,7 @@ impl std::fmt::Display for Violation {
 
 /// 成果物の name（D3.1）。定義は leaf の `strategy_ref`（`proposal_review_wire` が循環に入らずに使う）。
 pub use crate::strategy_ref::artifact_name;
+pub use records::{approval_request, record_sha256s};
 
 /// D1.4: 文書の idempotency の key。
 pub fn idempotency_key(strategy_id: &str, version: u32) -> String {

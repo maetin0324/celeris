@@ -605,6 +605,10 @@ pub struct WorkerDecisionBatch {
     pub rejected: Vec<String>,
     /// 束ねた決定の元の key（束ねなければ空）。
     pub bundled: Vec<String>,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D4: 指す物の検査（`verify`。戦略の承認の
+    /// 要求の文書の検査）だけで受け付けなかった要求の理由。決定にせず（`escalated` に入れない）、要求を出した書き手の
+    /// 次の run に返す（呼び出し側が run を ready に戻す）。形・指す先・key の誤りは今どおり `rejected` と `escalated`。
+    pub returned: Vec<String>,
     /// ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けられなかった要求を 1 件にまとめた決定
     /// （key [`REJECTED_KEY`]、`needed_before` は `self`〈leaf の run なら leaf の key〉）。人に出すものが無ければ `None`
     /// （拒否が無い・key の重複が同じ問いの読み直しだけ・同じ問いのまとめが記録済み。D3）。上限 `cap` は数えない。
@@ -638,7 +642,7 @@ struct RejectedRequest {
 /// 受け付けなかった要求は `rejected`（進行の 1 行の理由）に入れ、人に出すものを 1 件の決定 `escalated` にまとめる
 /// （ADR 2026-11-18-rejected-worker-decisions-reach-human）。`verify` は形・指す先・key の検査を通った要求ごとに呼び出し側が
 /// 要求の指す物を照らす（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit pivot-fix2）: 戦略の承認の要求の
-/// 文書の検査）。`Err(理由)` の要求は他の拒否と同じく `rejected` と `escalated` に入る。
+/// 文書の検査）。`Err(理由)` の要求は決定にせず `returned` に入れる（付記 2026-12-11（pivot-fix4）D4: 書き手に返す）。
 pub fn prepare_worker_decisions_verified(
     field: &serde_json::Value,
     self_key: Option<&str>,
@@ -750,13 +754,7 @@ pub fn prepare_worker_decisions_verified(
             continue;
         }
         if let Err(why) = verify(&spec) {
-            let reason = format!("decision {}: {why}", spec.key);
-            lost.push(RejectedRequest {
-                summary: spec_summary(&spec),
-                reason: reason.clone(),
-                cost: Some(spec.cost_of_reversal),
-            });
-            out.rejected.push(reason);
+            out.returned.push(format!("decision {}: {why}", spec.key));
             continue;
         }
         spec.needed_before = targets;

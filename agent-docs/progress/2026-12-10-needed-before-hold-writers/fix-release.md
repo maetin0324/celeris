@@ -93,6 +93,7 @@ ADR-0079 付記（2026-12-10）1.〜3. の表の 6（解放）を直した。基
   足すだけで、この branch が使う `answered_after_last_plan_fn`・`held_by_decisions`・`names_unit` は変えない。`fix-adopt` は
   `decision.rs`・store の `decisions.rs`・`JudgeContext` を変えない。merge した木の compile は確かめていない（integrate-race が流す）。
 - check 4（範囲 check。`crates/celeris/tests/actor_trace` を含む v5 の正規表現）→ exit 0。
+- repo health: `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0（verdict pass、new 0・worsened 0）。
 
 最初の run（2026-12-10）で、上と別に流した参考の検査（同じコード）:
 - 2 つの解放の競合の試験だけ: `cargo nextest run -p task-dispatch --lib -E 'test(/needed_before_hold_race_release_(answer|withdraw)$/)'`

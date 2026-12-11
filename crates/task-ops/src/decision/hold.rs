@@ -131,7 +131,7 @@ pub fn held_unit_ids(
 
 /// ADR-0079 付記（2026-12-08）2.: 決定の待ちがある unit `u` を `blocked(decision)` にした行と、その遷移
 /// （`from` は `u` の今の状態、理由 [`HOLD_REASON`]）。計画の採用の止め・昇格の止め・決定を出した時点の止め・run の
-/// 終わりの止めが同じ形で書く。解放（`decision::release_rows`）は最後の止めの遷移の `from` で戻り先を決める
+/// 終わりの止め（[`write_run_end`] の止める形）が同じ形で書く。解放（`decision::release_rows`）は最後の止めの遷移の `from` で戻り先を決める
 /// （付記 2026-12-09 5.）。
 pub fn hold_row(u: &WorkUnitRow, now: &str) -> (WorkUnitRow, Event) {
     let mut row = u.clone();
@@ -265,7 +265,8 @@ pub fn judge_promotion(
 
 /// ADR-0079 付記（2026-12-08）3.: `pending` → `ready` に上げる行 `rows` のうち、決定の待ちがある unit
 /// （[`held_unit_ids`]。kind が integrate・task の unit は除く: integrate は決定に指されず、task の unit は子の作成で
-/// 待つ）を `blocked(decision)` に書き換えて返す（worker の終わりの `dependency_ready`）。
+/// 待つ）を `blocked(decision)` に書き換えて返す（[`hold_promotions`]・[`after_answer`]。run の終わりの `dependency_ready` は
+/// 付記 2026-12-10 の後は [`write_run_end_dependents`] が書き込みの transaction の中で判定する）。
 pub fn held_rows(
     store: &SqliteStore,
     node_id: TaskId,
@@ -513,4 +514,82 @@ pub fn write_raised(
     };
     store
         .write_tx(|tx| task_core::store::work_units_judge_node_tx(tx, node_id, &build, &judge_hold))
+}
+
+/// ADR-0079 付記（2026-12-10）3. の表の 14: run の終わりの書き込みの 2 つの形。`free` は止めない形（走った unit の行と、遷移・
+/// `ClusterJobWaitStarted`・`WorkUnitCommitted` の event）、`held` は他の unit の決定の待ちで止める形（task-dispatch の
+/// `run_settlement::hold_for_other_decisions` を当てた行と遷移。行き先が止めうる状態のときだけ）。どちらも書き込みの前に副作用なしで組む。
+pub struct RunEndForms {
+    pub free: (WorkUnitRow, Vec<Event>),
+    pub held: Option<(WorkUnitRow, Vec<Event>)>,
+}
+
+/// ADR-0079 付記（2026-12-10）1.・3. の表の 14: run の終わりの書き込み。1 つの IMMEDIATE transaction（`SqliteStore::write_tx`）で
+/// 節点の決定の行と events を読み（`task_core::store::work_units_judge_node_tx`）、走った unit に決定の待ちがあれば
+/// （[`held_by_decisions`]。[`is_held`] と同じ規則）`forms.held`、無ければ `forms.free` を書く。止めたら `true` を返す。止めに依る
+/// 副作用（依存の昇格・統合の repair の打ち切り・replan・WU の commit の取り消し）は、呼び出し側がこの戻り値だけで決める。
+pub fn write_run_end(
+    store: &SqliteStore,
+    node_id: TaskId,
+    forms: RunEndForms,
+) -> Result<bool, StoreError> {
+    let held = std::cell::Cell::new(false);
+    let RunEndForms { free, held: hold } = forms;
+    let build = |_: &[WorkUnitRow]| (Vec::new(), vec![free.0.clone()], free.1.clone());
+    let judge = |ctx: &JudgeContext, row: WorkUnitRow, events: Vec<Event>| {
+        let answered_after = answered_after_last_plan_fn(&ctx.events, None);
+        match &hold {
+            Some(h) if held_by_decisions(&row, &ctx.decisions, &answered_after) => {
+                held.set(true);
+                h.clone()
+            }
+            _ => (row, events),
+        }
+    };
+    store.write_tx(|tx| task_core::store::work_units_judge_node_tx(tx, node_id, &build, &judge))?;
+    Ok(held.get())
+}
+
+/// ADR-0079 付記（2026-12-10）3. の表の 14: [`write_run_end`] が止めなかった run の終わりの依存の伝播（`rows`: 失敗の伝播の
+/// `blocked(dependency_failed)` と昇格の `ready`。外で組んだ行）を、1 つの IMMEDIATE transaction で書く。行は transaction の中で読んだ
+/// unit のうちまだ `pending` のものから組み（状態・`blocked_reason`・`updated_at` だけを写す。`pending` でない unit は書かない）、
+/// 昇格は [`judge_promotion`] で判定する（待ちがあれば `pending` → `blocked(decision)`）。
+pub fn write_run_end_dependents(
+    store: &SqliteStore,
+    node_id: TaskId,
+    rows: &[WorkUnitRow],
+) -> Result<(), StoreError> {
+    let build = |units: &[WorkUnitRow]| {
+        let (mut updated, mut events) = (Vec::new(), Vec::new());
+        for r in rows {
+            let Some(u) = units
+                .iter()
+                .find(|u| u.id == r.id && u.status == WorkUnitStatus::Pending)
+            else {
+                continue;
+            };
+            let mut row = u.clone();
+            (row.status, row.blocked_reason) = (r.status, r.blocked_reason);
+            row.updated_at = r.updated_at.clone();
+            let reason = match r.blocked_reason {
+                Some(_) => "dependency_failed",
+                None => "dependency_ready",
+            };
+            events.push(Event::WorkUnitTransitioned {
+                work_unit_id: u.id.clone(),
+                key: u.key.clone(),
+                from: WorkUnitStatus::Pending,
+                to: r.status,
+                reason: reason.to_string(),
+                run_id: None,
+            });
+            updated.push(row);
+        }
+        (Vec::new(), updated, events)
+    };
+    let judge = |ctx: &JudgeContext, row: WorkUnitRow, events: Vec<Event>| match row.status {
+        WorkUnitStatus::Ready => judge_promotion(ctx, row, events),
+        _ => (row, events),
+    };
+    store.write_tx(|tx| task_core::store::work_units_judge_node_tx(tx, node_id, &build, &judge))
 }

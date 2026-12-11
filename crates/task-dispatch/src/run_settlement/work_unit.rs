@@ -82,7 +82,7 @@ pub(crate) struct WorkUnitRunInput<'a> {
 
 /// [`settle_work_unit`] の提案。worker 完了の経路は欄を見て副作用と追加の読み出しをし、最後に trigger・outcome の文・
 /// WU の行（`decision`）を同じ transaction の書き込みに渡す。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct WorkUnitSettlement {
     pub trigger: Trigger,
     pub outcome: String,
@@ -526,15 +526,17 @@ impl WorkUnitSettlement {
     }
 }
 
-/// ADR-0079 付記 2026-12-09 2.: 他の unit の open の決定に指された unit（`task_ops::decision::hold::is_held`）の run の
-/// 終わり。run は止めず（lease は run が終わってから外れる）、[`WorkUnitSettlement::may_hold_at_end`] の行き先を止める。
+/// ADR-0079 付記 2026-12-09 2.: 他の unit の open の決定に指された unit（判定は run の終わりの書き込みの transaction の中の
+/// `task_ops::decision::hold::write_run_end`。付記 2026-12-10 3. の表の 14）の run の終わり。run は止めず（lease は run が終わってから外れる）、[`WorkUnitSettlement::may_hold_at_end`] の行き先を止める。
 /// - `needs_continuation`: 遷移（`running` → `needs_continuation`、checkpoint の記録）はそのまま。`true` を返し、worker 完了の
 ///   経路が止めの遷移（`needs_continuation` → `blocked(decision)`）を同じ書き込みに積む（解放は `needs_continuation` に戻る）。
 /// - `ready`・`pending`・`done`: self の止め（[`hold_for_worker_decisions`]）と同じ形で `running` の行 `wu` を `blocked(decision)`
 ///   にする（`done` は記録せず、昇格と依存の止めを書かず、`plan_complete` を偽に戻す）。解放は従来どおり `ready`・`pending`。
 ///
-/// 状態だけを戻す run（harness_error・取り消し）は WU の行だけを止め、task の trigger と outcome の文は変えない。
-/// self の止めの後に呼ぶ（self で止めた行は `blocked` なので変えない）。
+/// 状態だけを戻す run（harness_error・取り消し）は WU の行だけを止め、task の trigger と outcome の文は変えない。どの run でも
+/// 止めに依る副作用の欄（統合の repair の打ち切り・WU の失敗・自動 replan）は消す（付記 2026-12-10 の副作用の順 (a)）。
+/// self の止めの後に呼ぶ（self で止めた行は `blocked` なので変えない）。run の終わりは [`held_form`] で写しに当て、書き込みの
+/// transaction の中の判定（`task_ops::decision::hold::write_run_end`）がどちらの形を書くかを選ぶ。
 pub(crate) fn hold_for_other_decisions(s: &mut WorkUnitSettlement, wu: &WorkUnitRow) -> bool {
     if !s.may_hold_at_end() {
         return false;
@@ -554,13 +556,11 @@ pub(crate) fn hold_for_other_decisions(s: &mut WorkUnitSettlement, wu: &WorkUnit
         decision.newly_blocked.clear();
         decision.newly_ready.clear();
     }
+    (s.failure, s.integration_repair_exhaust, s.auto_replan) = (None, None, None);
     if !s.reset_only {
         s.trigger = Trigger::Continue {
             why: ContinueWhy::Advance,
         };
-        s.failure = None;
-        s.integration_repair_exhaust = None;
-        s.auto_replan = None;
         s.outcome = format!(
             "decision: WorkUnit {} は他の unit の決定を待ちます（ADR-0079 付記 2026-12-09）",
             wu.key
@@ -569,8 +569,47 @@ pub(crate) fn hold_for_other_decisions(s: &mut WorkUnitSettlement, wu: &WorkUnit
     continuation
 }
 
+/// ADR-0079 付記（2026-12-10）3. の表の 14: run の終わりの止める形（`s` の写しに [`hold_for_other_decisions`] を当てた settlement と、
+/// continuation を止めるか）を、書き込みの前に副作用なしで組む。行き先が止めうる状態でなければ `None`。
+pub(crate) fn held_form(
+    s: &WorkUnitSettlement,
+    wu: &WorkUnitRow,
+) -> Option<(WorkUnitSettlement, bool)> {
+    let mut held = s.clone();
+    let continuation = hold_for_other_decisions(&mut held, wu);
+    s.may_hold_at_end().then_some((held, continuation))
+}
+
+/// ADR-0079 付記（2026-12-10）3. の表の 14: 止めない形 `free` と止める形 `held`（[`held_form`]）の WU の行と遷移（[`work_unit_transition`]）を、
+/// 書き込みの 2 つの形（`task_ops::decision::hold::RunEndForms`）にする。`extra` は止めない形だけに積む event（`ClusterJobWaitStarted`・
+/// `WorkUnitCommitted`。止めたら書かない）。WU の遷移が無ければ `None`。
+pub(crate) fn run_end_forms(
+    free: &WorkUnitSettlement,
+    held: Option<&(WorkUnitSettlement, bool)>,
+    from: WorkUnitStatus,
+    run_id: &str,
+    extra: Vec<Event>,
+) -> Option<task_ops::decision::hold::RunEndForms> {
+    let form = |s: &WorkUnitSettlement, continuation: bool| {
+        let d = s.decision.as_ref()?;
+        Some(work_unit_transition(
+            d.updated.clone(),
+            Some(from),
+            d.reason,
+            run_id,
+            continuation,
+        ))
+    };
+    let (row, mut events) = form(free, false)?;
+    events.extend(extra);
+    Some(task_ops::decision::hold::RunEndForms {
+        free: (row, events),
+        held: held.and_then(|(h, continuation)| form(h, *continuation)),
+    })
+}
+
 /// WU の run の終わりの遷移の event（`from` → 行の状態、`reason`。`from` が無ければ行の状態）。`continuation_held`
-/// （[`hold_for_other_decisions`] が `true` を返した）なら、止めの遷移（`needs_continuation` → `blocked(decision)`）を同じ
+/// （止める形で [`hold_for_other_decisions`] が `true` を返した。[`run_end_forms`]）なら、止めの遷移（`needs_continuation` → `blocked(decision)`）を同じ
 /// 書き込みに積み、止めた行を返す（ADR-0079 付記 2026-12-09 2.。解放は止めの遷移の `from` の `needs_continuation` に戻る）。
 pub(crate) fn work_unit_transition(
     row: WorkUnitRow,

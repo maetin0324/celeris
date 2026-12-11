@@ -268,6 +268,18 @@ pub fn commit_all(dir: &Path, message: &str) -> Result<(String, bool), String> {
     Ok((head, committed))
 }
 
+/// [`commit_all`] で作った commit の `(作業ツリー, commit)` の列（run の終わりが止めたら [`uncommit`] で取り消す）。
+pub type MadeCommits = Vec<(std::path::PathBuf, String)>;
+
+/// ADR-0079 付記（2026-12-10）の副作用の順 (b): [`commit_all`] が作った commit `head` を、作業ツリーの中身を変えずに取り消す
+/// （`git reset --mixed` で branch を commit の前の HEAD に戻す。変更は未 commit で残る）。HEAD が `head` でなければ何もせず `Err`。
+pub fn uncommit(dir: &Path, head: &str) -> Result<(), String> {
+    if rev_parse(dir, "HEAD").as_deref() != Some(head) {
+        return Err(format!("HEAD of {} is not {head}", dir.display()));
+    }
+    git_ok(dir, &["reset", "--mixed", "-q", &format!("{head}^")]).map(|_| ())
+}
+
 /// 工程の統合で merge する 1 件（葉の WU、または ADR-0079 D5 / D6 の kind task の unit の子 task）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeItem {

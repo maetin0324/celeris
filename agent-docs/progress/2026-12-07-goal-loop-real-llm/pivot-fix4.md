@@ -29,8 +29,8 @@ completed: 2026-12-11
   前置き・skill・ADR の返し方の文を実装に揃えた。
 - (2) driver は試行の end の直後に案件を pause し（op `pause_after_end`）、drain は CoS の chat run に加えて案件の task の run を待つ。
   end の後に新しい run は起きない。`collect_usage` と `pilot_gate.py` の数え方は変えていない。
-- 再現の試験（接頭辞 `strategy_rewrite_`）は直す前に assert で落ち、直した後は通る（下の表）。LLM 0 の stub の手順
-  `test-strategy-pivot-stub.sh` は提出時の HEAD で **exit 0**: `rejected_by` が文字列の v2 は書き手に返り（`rejected` の決定 0）、書き手が
+- 再現の試験（接頭辞 `strategy_rewrite_`）は直す前に assert で落ち、直した後は通る（下の表。提出時の HEAD で Rust 25 件・Python 19 件が pass）。LLM 0 の stub の手順
+  `test-strategy-pivot-stub.sh` は提出時の HEAD（reclose）で **exit 0**: `rejected_by` が文字列の v2 は書き手に返り（`rejected` の決定 0）、書き手が
   検査 exit 1 → 0 で同じ版を書き直し、代役が承認し、2 本目の root が done で `end=achieved`。end の後の run は 0、`usd_missing` は 0。
 - 実 LLM の pivot の再試行はまだ流していない。流すのは人（運用者）で、手順は [runbook.md](runbook.md) の『pivot の再試行』（確認 1・4 に pivot-fix4 を足し、
   止める条件を直した）。
@@ -111,7 +111,15 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
     5 件中 4 passed・1 failed（`strategy_rewrite_skill_returned_known_by_check`）。
 
 ## LLM 0 の stub の手順
-- command: `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/closeout-stub"` → **exit 0**（提出時の HEAD で実行。2026-12-11 15:25:54Z〜15:30:49Z、
+- reclose の提出時の HEAD（commit「pivot-fix4 reclose: 記録 pivot-fix4.md に leaf の返し・…」。その後の差分は文書だけ）で流し直した:
+  `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/reclose-stub"` → **exit 0**（2026-12-11 22:31:43Z〜22:35:18Z、215 秒、launcher exit 0、
+  試行 `eb0e3c7b6e54e246` の wall 131 秒、`end=achieved`・phase `achieved`・root は `failed`・`done`、goal_grader の o1 `reached`）。最後の行は closeout の時と同じ `test-strategy-pivot-stub: OK (…; end=achieved, o1 reached; 0 runs after end, usd_missing 0)`。
+  要点: op `stub_v2_type_rejected` の `rejected_decisions` `[]`・op `rejected_unanswered` 0 行、`stub_v2_check` の検査 exit 1（path `candidates[0].rejected_by`）→ exit 0、
+  `strategy_v2` は代役が approve（87.3 秒）、`stub_cos_v2_task` は status done・判定 3 件が合格（criterion 2 は `strategy_critic: ok (1 subject(s))`）、
+  `pause_after_end` status 200（`paused`）、`drain` waited 2.0 秒・timed_out `[]`、`runs_after_end` は task_runs 0/13・chat_runs 0/10、pilot-gate の gaps は `usd_missing` 0・
+  `run_usage_null` 0・`cos_usage_null` 0・`cos_drain_timeout` 0・`cache_missing` 0、`pilot-budget.json` の `stopped_by` null。記録 [reclose.md](pivot-fix4/reclose.md)。
+  stub の文書 task は atomic で、leaf（WU）の返しの経路はこの手順では通らない（leaf は Rust の試験 `strategy_rewrite_approve_leaf_` が確かめる）。
+- closeout の提出時（段 leafret の前）の結果: `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/closeout-stub"` → **exit 0**（2026-12-11 15:25:54Z〜15:30:49Z、
   295 秒、launcher exit 0、試行の wall 199 秒）。最後の行は
   `test-strategy-pivot-stub: OK (9b: strategy-replan → stub CoS: 422 needs_project → 422 unroutable → v2 task (root failure item unanswered) → v2 run 1: rejected_by string returned to the writer (no rejected decision) → run 2: strategy check 1 → 0, same version rewritten → strategy_v2 approve (no idempotency conflict, v2 task done, strategy_critic pass) → strategy-next root 2; end=achieved, o1 reached; 0 runs after end, usd_missing 0)`。
 - 同じ手順は leaf stub-e2e の提出時（exit 0）と stub-e2e の WU の check（`stub-e2e/1796997635454-1.log`、14:00Z〜14:03Z、launcher exit 0）でも通った。
@@ -132,7 +140,8 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 ## 変えていないもの
 - C11 の fixtures（`tests/fixtures/long-horizon`。oracle・`grader/check_outcome.py` を含む）・`scripts/dev/long-horizon-pilot/pilot_gate.py`・`scripts/dev/goal-loop-eval`・
   評価器の prompt・rubric の合格線・`approval-item5.json`。task の最初の commit（「pivot-fix4 adr: raw の事実の記録 adr.md と ADR の付記 2026-12-11（pivot-fix4）D1〜D6」）の親と
-  提出時の HEAD の `git diff` はこれらの path で 0 行。変えた 53 file に rubric・評価器の prompt は無い。
+  提出時の HEAD（reclose）の `git diff` はこれらの path で 0 行。変えた 71 file に rubric・評価器の prompt は無い（file 名に prompt を含むのは記録 `pivot-fix4/fix-prompt.md`
+  だけ。leaf fix-prompt が変えた `crates/task-worker/src/preamble.rs` は worker の前置きで、評価器の prompt ではない）。
 - driver の `collect_usage` と代役の答える範囲（`serve_strategy_v2`・`note_rejected`・`serve_no_progress`・`serve_reach_records`）: 同じ 2 つの版の関数を ast で比べて一致。
   代役は今どおり `rejected` の決定と root の失敗の件に答えない。
 - controller の規則、新しい決定の状態・event の種類・config 欄・DB の migration。既に開いている `rejected` の決定の行には触れない。
@@ -195,13 +204,23 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
   作らない。止める条件が当たる場面（形の誤りの `rejected`）も当たらない場面（文書の検査の返し）も D7 の前と同じ。
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
-2026-12-11 15:25Z〜15:45Z に流した。詳細は記録 [closeout.md](pivot-fix4/closeout.md) の『提出時の検査』。
-- `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/closeout-stub"` → exit 0（上の節）。
-- `bash scripts/dev/test-affected.sh` → exit 0（文書だけの変更で試験対象なし。repo health `verdict=pass`・`fail_grade=0`・`new=0`）。
-  Rust・Python の試験は各 leaf の提出時に流した（fix-critic の test-affected は `9112 tests run: 9112 passed`、stub-e2e の pilot の単体試験は `Ran 222 tests`・OK）。
-- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
-- `check-doc-links.sh`・`check-adr-numbers.sh`・`progress-index.sh --check`・`check-doc-layout.sh`・`check-human-text.py` → 5 つとも exit 0。
-- runbook の確認 4 の 18 行（branch 名を `HEAD` に替えて）→ 18 行とも `ok`。禁止の path の `git diff` → 0 行。
+unit reclose の提出時の HEAD で 2026-12-11 22:31Z〜22:45Z に流した（commit「pivot-fix4 reclose: 記録 pivot-fix4.md に leaf の返し・…」の上。その後の commit
+「pivot-fix4 reclose: 記録に提出時の HEAD の検査と stub の手順の結果を書く」は記録 2 つだけを変え、その後に文書の検査・fmt・test-affected を流し直した）。
+詳細は記録 [reclose.md](pivot-fix4/reclose.md) の『提出時の検査』。段 leafret の前の closeout の結果は [closeout.md](pivot-fix4/closeout.md) の『提出時の検査』。
+- `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/reclose-stub"` → **exit 0**（215 秒、上の節）。
+- `bash scripts/dev/test-affected.sh` → **exit 0**（164 秒。基準 `$CELERIS_WU_BASE` からの変更は文書だけで「試験対象の変更なし（docs のみ等）」。repo health `verdict=pass`・
+  `fail_grade=0`・`new=0`・`worsened=3`・`existing=706`、`repo_health_gate: all checks passed`）。
+- `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p task-worker -p celerisctl -E 'test(/strategy_rewrite_/)'` → **exit 0**、
+  `25 tests run: 25 passed, 6938 skipped`（段 leafret の `strategy_rewrite_approve_leaf_` 2 件・`strategy_rewrite_prompt_` 1 件・`strategy_rewrite_skill_returned_known_by_check` を含む）。
+- `cd scripts/dev/long-horizon-pilot && python3 -m unittest -k strategy_rewrite test_driver_usage test_stub_cos` → **exit 0**、`Ran 19 tests`・OK。
+- 各 leaf の提出時の test-affected: fix-leaf `9114 tests run: 9114 passed`、fix-prompt `6532 tests run: 6532 passed`、fix-skill2 `6532 tests run: 6532 passed`（web の tsc -b・vitest 777 件を含む）、
+  adr-note は文書だけ（各 leaf の記録）。
+- `cargo clippy --workspace -- -D warnings` → **exit 0**（57 秒）。`cargo fmt --all -- --check` → **exit 0**。
+- `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check`・`sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv`・
+  `python3 scripts/dev/check-human-text.py` → 5 つとも **exit 0**（`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`、`check-doc-layout: ok`、`0 findings`）。
+- runbook の確認 4 の 18 行（repo を手元、branch 名を `HEAD` に替えて）→ 18 行とも `ok`。
+- 禁止の path（`tests/fixtures/long-horizon`・`pilot_gate.py`・`scripts/dev/goal-loop-eval`・`approval-item5.json`）: task の最初の commit の親と HEAD の `git diff --name-only` → 0 行。
+  driver の `collect_usage`・`serve_strategy_v2`・`note_rejected`・`serve_no_progress`・`serve_reach_records` → 同じ 2 つの版で ast が一致。
 
 ## 未解決事項
 - 実 LLM の C11 の pivot の再試行は未実施。人（運用者）が [runbook.md](runbook.md) の『pivot の再試行』で流す。その前に確認 4 の 18 行が `ok` になること

@@ -325,15 +325,19 @@ Codex / ACP。枯渇・未ログインのプールは飛ばす）を決定的に
 proxy には届くが、route が選んだ source（例: pegasus 上の Qwen）が答えないときの扱い。日次抽出・task ごとの抽出・GC の
 langmem run はどれも同じ。
 
-- ランナー（`langmem_run.py`）は接続不能・時間切れ・5xx で stderr に `CELERIS_LLM_SOURCE_UNREACHABLE` を出す。
-  adapter はこれを供給側の失敗（`Exhausted`）として返す
+- ランナー（`langmem_run.py`）は source が答えないときに stderr に `CELERIS_LLM_SOURCE_UNREACHABLE` を出す。
+  proxy が応答したときは proxy の `error.type` で決める: `network_error` と 5xx の `upstream_error` だけが対象。
+  proxy から応答が無いとき（接続不能・時間切れ）も対象。adapter はこれを供給側の失敗（`Exhausted`）として返す
 - ディスパッチャはその source を cooldown にし、attempts を消費せずに task を `ready` に戻す
   （連続の requeue には上限がある。ADR-0011）。
   次の run は route が `[route_defaults.langmem]` の次の候補（例: `claude_oauth`、次に `codex_oauth`）を選ぶ
 - 有料の候補も既存の admission（source の quota・`max_runs`・cooldown・アカウントの残量）を通る。
   使える候補が 1 つも無ければ起動せず `ready` のまま残る。宣言に無い候補は足さない
 - 倒さない失敗: 目印の無い失敗（抽出の誤り・4xx・出力の誤り）、`langmem` が import できない設定の誤り、
-  壁時計の打ち切り。これらは source を cooldown にせず、従来どおり run の失敗になる
+  壁時計の打ち切り。これらは source を cooldown にせず、従来どおり run の失敗になる。
+  proxy が 5xx で返しても、上流の拒否（502 `upstream_refused`）・401（502 `unauthorized`）・資格情報 file の誤り
+  （500 `credentials_error`）・無効な source（503 `source_unavailable`）は目印を出さない（Claude Code と共有の
+  account を cooldown にしない。ADR 2026-10-26-ldr-proxy-and-route-fixes A3）
 
 ### 人が手で もう一度 やらせる
 

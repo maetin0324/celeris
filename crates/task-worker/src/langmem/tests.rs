@@ -787,7 +787,12 @@ fn classify_langmem_failure_needs_the_marker_for_unreachable() {
     );
 }
 
-/// `is_llm_source_unreachable`: 接続・timeout・5xx（`__cause__` の鎖の中も）だけを真にする。
+/// `is_llm_source_unreachable`（ADR 2026-12-10-knowledge-extraction-source-routing D3 と付記 2026-12-11）。
+/// 守る不変条件: proxy が応答したときは proxy の `error.type` だけで決め、`network_error` と 5xx の `upstream_error`
+/// だけを真にする。proxy が 5xx で返す拒否（502 `upstream_refused`）・401（502 `unauthorized`）・資格情報の誤り
+/// （500 `credentials_error`）・無効な source（503 `source_unavailable`）は偽（真にすると Claude Code と共有の account が
+/// cooldown になる）。例外の型名で真にするのは proxy から応答が無いときだけ。`__cause__` の鎖の中も見る。
+/// 偽の例外は OpenAI SDK の `APIStatusError` と同じ形（`status_code` と、`error` の中身を持つ `body`）にする。
 #[test]
 fn the_runner_detects_an_unreachable_source_only() {
     let Ok(python) = std::process::Command::new("python3")
@@ -810,19 +815,37 @@ spec = importlib.util.spec_from_file_location("langmem_run", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 class APIConnectionError(Exception): pass
-class ServerError(Exception):
-    status_code = 502
-class BadRequest(Exception):
-    status_code = 400
-wrapped = RuntimeError("wrapped")
-wrapped.__cause__ = APIConnectionError("Connection error.")
-print(json.dumps([
-    mod.is_llm_source_unreachable(APIConnectionError("x")),
-    mod.is_llm_source_unreachable(ServerError("x")),
-    mod.is_llm_source_unreachable(wrapped),
-    mod.is_llm_source_unreachable(BadRequest("x")),
-    mod.is_llm_source_unreachable(ValueError("x")),
-]))
+class APITimeoutError(APIConnectionError): pass
+class APIStatusError(Exception):
+    def __init__(self, status_code, body):
+        super().__init__(f"Error code: {status_code}")
+        self.status_code = status_code
+        self.body = body
+def proxy(status, kind):
+    return APIStatusError(status, {"type": kind, "message": "x"})
+def wrapped(inner):
+    outer = RuntimeError("wrapped")
+    outer.__cause__ = inner
+    return outer
+cases = {
+    "connection": APIConnectionError("Connection error."),
+    "timeout": APITimeoutError("Request timed out."),
+    "wrapped connection": wrapped(APIConnectionError("Connection error.")),
+    "503 network_error": proxy(503, "network_error"),
+    "502 upstream_error": proxy(502, "upstream_error"),
+    "500 upstream_error": proxy(500, "upstream_error"),
+    "wrapped 503 network_error": wrapped(proxy(503, "network_error")),
+    "raw body 503 network_error": APIStatusError(503, {"error": {"type": "network_error"}}),
+    "502 upstream_refused": proxy(502, "upstream_refused"),
+    "502 unauthorized": proxy(502, "unauthorized"),
+    "500 credentials_error": proxy(500, "credentials_error"),
+    "503 source_unavailable": proxy(503, "source_unavailable"),
+    "429 rate_limited": proxy(429, "rate_limited"),
+    "400 upstream_error": proxy(400, "upstream_error"),
+    "502 without a body": APIStatusError(502, "Bad Gateway"),
+    "ValueError": ValueError("x"),
+}
+print(json.dumps({k: mod.is_llm_source_unreachable(v) for k, v in cases.items()}))
 "#;
     let output = std::process::Command::new("python3")
         .arg("-c")
@@ -836,5 +859,25 @@ print(json.dumps([
         String::from_utf8_lossy(&output.stderr)
     );
     let seen: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
-    assert_eq!(seen, serde_json::json!([true, true, true, false, false]));
+    assert_eq!(
+        seen,
+        serde_json::json!({
+            "connection": true,
+            "timeout": true,
+            "wrapped connection": true,
+            "503 network_error": true,
+            "502 upstream_error": true,
+            "500 upstream_error": true,
+            "wrapped 503 network_error": true,
+            "raw body 503 network_error": true,
+            "502 upstream_refused": false,
+            "502 unauthorized": false,
+            "500 credentials_error": false,
+            "503 source_unavailable": false,
+            "429 rate_limited": false,
+            "400 upstream_error": false,
+            "502 without a body": false,
+            "ValueError": false,
+        })
+    );
 }

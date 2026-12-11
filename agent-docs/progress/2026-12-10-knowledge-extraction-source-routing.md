@@ -2,12 +2,12 @@
 tasks: [01M9GSYD03FFRM4X77MPRQFZP5]
 title: 知識候補抽出の source・model を route で選ぶ
 status: done
-updated: 2026-12-10
-completed: 2026-12-10
+updated: 2026-12-11
+completed: 2026-12-11
 ---
 # 知識候補抽出（langmem）の source・model を route で選ぶ
 
-完了日: 2026-12-10
+完了日: 2026-12-11
 
 決定と根拠は ADR `agent-docs/adr/2026-12-10-knowledge-extraction-source-routing.md`。
 
@@ -15,6 +15,10 @@ completed: 2026-12-10
 - 原因: route は qwen を先頭に選ぶが、ランナーが接続不能を「分類できない失敗」で返すため qwen が cooldown にならず、次の run も qwen を選んだ。
   proxy は明示 source の中でしか倒れない。
 - 直し: ランナーの目印 `CELERIS_LLM_SOURCE_UNREACHABLE` → adapter が `Exhausted` → 既存の source cooldown → 次の run が route の次の候補を選ぶ。
+- 目印の判定（ADR の付記 2026-12-11）: proxy が応答したときは proxy の `error.type` で決め、`network_error` と 5xx の `upstream_error` だけを
+  「source が答えない」とする（正本は llm-proxy の `FailureClass` の `Network`・`Server`）。proxy が 5xx で返す拒否（502 `upstream_refused`）・
+  401（502 `unauthorized`）・資格情報の誤り（500 `credentials_error`）・無効な source（503 `source_unavailable`）は目印を出さない。
+  例外の型名で判定するのは proxy から応答が無いとき（接続不能・timeout）だけ。
 - 旧い説明（`celeris/cheap`・proxy 内の fallback・langmem = Qwen）を今の挙動に直した: `dispatcher.rs` の doc comment、`probe.rs` の module doc、
   `config/celeris.example.toml` の `[knowledge.langmem]` と `[route_defaults.langmem]`、`docs/guides/knowledge.md` §7・§7.1（(4) を追加）、
   `task-api` の `knowledge.via` の doc comment（`api-v1.schema.json` と web の写し `web/api/generated/schema.json` を再生成）と
@@ -27,9 +31,18 @@ completed: 2026-12-10
 - `docs: langmem の旧い倒し方（celeris/cheap・proxy 内 fallback・langmem = Qwen）の説明を route の挙動に直す`（review の差し戻し: example config の旧い説明）
 - `progress: 差し戻しの直しと提出時の検査を書く`
 - `web: knowledge.via の説明を直した API schema の写しを再生成する`（review の差し戻し: `web/api/generated/schema.json` に旧い説明が残り `gen-types.mjs --check` が exit 1）
+- `adr: langmem の接続不能の判定は proxy の error.type で読む付記を足す`（review の差し戻し: status >= 500 だけの判定が 502 `upstream_refused`・502 `unauthorized`・
+  500 `credentials_error` も真にし、Claude Code と共有の Claude account を cooldown にする。ADR 2026-10-26-ldr-proxy-and-route-fixes A3 と食い違う）
+- `knowledge: langmem の接続不能の判定を proxy の error.type で行う`
 
 ## 試験
-- `task-worker` `langmem/tests.rs`: 目印 → `Exhausted`、目印なし → 分類しない（倒さない）、ランナーの判定（接続・5xx・cause の鎖は真、4xx・その他は偽）。
+- `task-worker` `langmem/tests.rs`: 目印 → `Exhausted`、目印なし → 分類しない（倒さない）。ランナーの判定
+  （`the_runner_detects_an_unreachable_source_only`）: 接続不能・timeout・cause の鎖・503 `network_error`・502/500 `upstream_error` は真、
+  502 `upstream_refused`・502 `unauthorized`・500 `credentials_error`・503 `source_unavailable`・429 `rate_limited`・400 `upstream_error`・
+  本文の無い 502・その他の例外は偽。
+- 手元の確認（試験の外）: langmem の venv の本物の `ChatOpenAI`（`langchain_openai` 1.6.2・`openai` 3.16.2）に httpx2 の MockTransport で
+  proxy の形の応答を返させ、同じ判定になることを確かめた（503 `network_error`・502 `upstream_error`・閉じた port 127.0.0.1:1 は真、
+  `upstream_refused`・`unauthorized`・`credentials_error`・`source_unavailable`・400 は偽）。
 - `task-dispatch` `dispatcher/tests/knowledge_route.rs`: Qwen 可 → qwen、Qwen cooldown → claude_oauth、両方 cooldown → codex_oauth、
   有料の候補が quota 枯渇・枠いっぱい → 起動しない、宣言に無い候補は足さない。
 

@@ -119,8 +119,8 @@ def single_line(text, max_chars=MAX_SUMMARY_CHARS):
 def build_chat_model(llm):
     """Build a LangChain chat model from `[knowledge.langmem]` (ADR-0047 D4).
 
-    `provider = "openai-compatible"` uses the configured endpoint and model.
-    A proxy endpoint can resolve `celeris/<tier>` to an available LLM source.
+    `provider = "openai-compatible"` uses the configured endpoint and model. Through the llm-proxy
+    the model is `<source_id>/<model_id>` chosen by the route (it overrides the configured one).
     """
     provider = llm.get("provider") or "openai-compatible"
     model = llm.get("model")
@@ -229,24 +229,43 @@ def is_trustcall_patch_state_bug(exc):
 
 
 UNREACHABLE_MARKER = "CELERIS_LLM_SOURCE_UNREACHABLE"
-UNREACHABLE_NAMES = {
+# Exceptions raised when no HTTP answer came back from the llm-proxy at all (it is down, the
+# connection broke, or the request timed out).
+NO_ANSWER_NAMES = {
     "APIConnectionError", "APITimeoutError", "ConnectError", "ConnectTimeout",
     "ReadTimeout", "ConnectionError", "ConnectionRefusedError", "RemoteProtocolError",
 }
 
 
+def proxy_error_type(exc):
+    """The llm-proxy's `error.type` of an HTTP error answer (the OpenAI SDK keeps the `error`
+    object as `exc.body`), or None."""
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        inner = body.get("error", body)
+        if isinstance(inner, dict) and isinstance(inner.get("type"), str):
+            return inner["type"]
+    return None
+
+
 def is_llm_source_unreachable(exc):
-    """The LLM source (or the proxy in front of it) did not answer: a connection error, a
-    timeout, or a 5xx. Looks through `__cause__` / `__context__` because LangChain wraps the
-    SDK's exception. The adapter turns the marker into a supply-side failure so the route
-    selection leaves this source for the next candidate (ADR 2026-12-10-knowledge-extraction-source-routing D3)."""
+    """The LLM source did not answer. When the llm-proxy answered with an error, its `error.type`
+    decides (the classes that trip its breaker, `FailureClass::Network` / `Server` in
+    llm-proxy/src/fallback.rs): `network_error`, or `upstream_error` with a 5xx. A rejected request
+    (`upstream_refused`, `unauthorized`, `rate_limited`), a broken credentials file or an unknown
+    source is not an outage of the source, even when the proxy sends it as a 5xx. The exception
+    type names count only when no answer came back from the proxy. Looks through `__cause__` /
+    `__context__` because LangChain wraps the SDK's exception. The adapter turns the marker into a
+    supply-side failure so the route selection leaves this source for the next candidate
+    (ADR 2026-12-10-knowledge-extraction-source-routing D3 and its 2026-12-11 addendum)."""
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
-        if type(exc).__name__ in UNREACHABLE_NAMES:
-            return True
         status = getattr(exc, "status_code", None)
-        if isinstance(status, int) and status >= 500:
+        if isinstance(status, int):
+            kind = proxy_error_type(exc)
+            return kind == "network_error" or (kind == "upstream_error" and status >= 500)
+        if type(exc).__name__ in NO_ANSWER_NAMES:
             return True
         exc = exc.__cause__ or exc.__context__
     return False

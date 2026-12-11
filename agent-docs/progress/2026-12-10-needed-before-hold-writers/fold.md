@@ -62,3 +62,8 @@ WHERE w.status = 'blocked' AND w.blocked_reason = 'decision'
 - `cargo clippy --workspace -- -D warnings` → 警告なしで終了。
 - `cargo fmt --all -- --check` → exit 0。
 - 範囲 check: 変更 path は上の 6 file（ADR 1・進捗 1・task-dispatch 2・task-ops 2）だけ。`hold.rs` は doc の参照 2 行のみ、store は無変更。
+
+## closeout への引き継ぎ（範囲外のため fold では直さない doc）
+
+- `crates/task-ops/src/decision/hold.rs` の module doc と `held_by_decisions` の doc が、消えた `decision::holds_unit` を指す。`cluster_job_wait` の `write_cluster_wait_unit`・`judge_hold` に直す（remove-rehold か closeout）。
+- `agent-docs/adr/2026-11-21-cluster-job-wait-worker-decisions.md` の D2 に「ADR-0079 付記（2026-12-10）6. (a) で置き換え済み」の注を足す（closeout）。

@@ -2356,7 +2356,7 @@ async fn needed_before_hold_legacy_job_hold_sql() {
 ///
 /// 守る不変条件: v1 の上限の質問待ち（`blocked(question)`）を決定の止めで上書きしない（付記 2026-12-09 1. の「理由を保つ」）。
 /// 上書きすると、質問への回答の再開（`blocked(question|limit|continuation_cap|plan_issue)` だけを戻す）が a を戻さず、上限の質問の
-/// 答えと決定の答えのどちらが a を戻すかが `waited_units`（最後の run が `Waiting` か）に依る。止めは質問への回答の再開の時点
+/// 答えと決定の答えのどちらが a を戻すかが最後の run の状態（`Waiting` か）に依る。止めは質問への回答の再開の時点
 /// （`hold::judge_hold`）で当て、解放は最後の止めの遷移の `from`（`ready`）に戻す。replay は DB の行と一致する。
 ///
 /// 既存の試験で検出できない理由: `a_timed_out_wait_asks_a_human_and_the_answer_resumes` は WU の無い task の上限で、決定が無い。

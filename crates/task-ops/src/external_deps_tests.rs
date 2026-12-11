@@ -278,3 +278,103 @@ fn needed_before_hold_race_settle_external_stale() {
     );
     assert_replay_is_clean(&store);
 }
+
+/// 節点 `task_id` に、unit `target` を `needed_before` に持つ open の決定の要求だけを記録する（unit の行は変えない）。
+fn raise_open_decision(store: &SqliteStore, task_id: TaskId, target: &str) {
+    use task_core::decision::{
+        CostOfReversal, DecisionKind, DecisionOption, DecisionOrigin, DecisionRaisedBy,
+        DecisionRequest, DecisionStatus,
+    };
+    let node = store.get(task_id).unwrap().unwrap();
+    let opt = |k: &str| DecisionOption {
+        key: k.to_string(),
+        label: k.to_string(),
+        consequence: None,
+    };
+    let request = DecisionRequest {
+        id: "01DECSETTLE".to_string(),
+        key: "w".to_string(),
+        kind: DecisionKind::Choice,
+        question: "q".to_string(),
+        options: vec![opt("x"), opt("y")],
+        recommended: "x".to_string(),
+        cost_of_reversal: CostOfReversal::Low,
+        cost_note: None,
+        needed_before: vec![target.to_string()],
+        path: crate::tree::decision_path(store, &node).unwrap(),
+        raised_by: DecisionRaisedBy {
+            task_id,
+            run_id: None,
+            origin: DecisionOrigin::Planner,
+        },
+        status: DecisionStatus::Open,
+        answer: None,
+        withdrawn_reason: None,
+    };
+    let event = Event::DecisionRequested {
+        decision: Box::new(request),
+    };
+    store.append_event(task_id, &event).unwrap();
+}
+
+/// 守る不変条件: 失敗した子（`child:lit`）を待つ `pending` の unit a は、open の決定に指されていても `settle_external` が
+/// `blocked(dependency_failed)`（遷移は `pending` → `blocked`、理由 `dependency_failed`）で書き、決定の止め
+/// （`blocked(decision)`）に替えない（判定の口 [`judge_settle`] は昇格の行だけを `judge_promotion` に通す）。
+///
+/// 既存の試験で検出できない理由: `dependency_failed` を書く既存の試験（task-dispatch の木の試験）は決定の無い節点だけを使う。
+/// 直す前の `settle_external` は `dependency_failed` を口に通さずに書いていたので、口に通す形にして初めて、`pending` からの
+/// 遷移を昇格とみなす `judge_promotion` に失敗の行を渡すと止めに替わる誤りが起こりうる。
+#[test]
+fn needed_before_hold_settle_external_dependency_failed_not_held() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let task = node_task();
+    let task_id = task.id;
+    store.create_task(&task, vec![]).unwrap();
+    adopt_plan(
+        &store,
+        task_id,
+        plan(&["a", "b"], true),
+        PlanOrigin::Fixture,
+        None,
+        ExecutionLimits::default(),
+        OffsetDateTime::now_utc(),
+    )
+    .unwrap_or_else(|e| panic!("adopt v1: {e}"));
+    let mut child = node_task();
+    child.parent_id = Some(task_id);
+    child.status = Status::Failed;
+    child.labels = vec!["child-lit".to_string()];
+    store.create_task(&child, vec![]).unwrap();
+    raise_open_decision(&store, task_id, "a");
+    let units = store.work_units_for(task_id).unwrap();
+    assert_eq!(
+        unit_status(&store, task_id, "a"),
+        Some(WorkUnitStatus::Pending)
+    );
+
+    let before = last_seq(&store, task_id);
+    let settled = settle_external(&store, task_id, &units, &BTreeSet::new()).unwrap();
+    assert!(settled.changed, "{settled:?}");
+    let a = store
+        .work_units_for(task_id)
+        .unwrap()
+        .into_iter()
+        .find(|u| u.key == "a")
+        .unwrap();
+    assert_eq!(
+        (a.status, a.blocked_reason),
+        (
+            WorkUnitStatus::Blocked,
+            Some(WorkUnitBlockedReason::DependencyFailed)
+        )
+    );
+    assert_eq!(
+        moves_after(&store, task_id, "a", before),
+        vec![(
+            WorkUnitStatus::Pending,
+            WorkUnitStatus::Blocked,
+            "dependency_failed".to_string()
+        )]
+    );
+    assert_replay_is_clean(&store);
+}

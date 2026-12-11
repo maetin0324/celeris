@@ -92,7 +92,15 @@ end=achieved、goal_grader の o1 は reached。end の後に始まった run �
 4. `python3 -I -W ignore::ResourceWarning -m unittest discover -s scripts/dev/long-horizon-pilot -p 'test_*.py'`: exit 0、`Ran 222 tests`、OK（58.5 秒）。
 
 ## 提出時の検査
-（下の commit の後に追記する）
+commit「pivot-fix4 stub-e2e: stub の手順に assert (i)〜(vi)（…）。driver は停止の後に一時 DB から end 後の run と文書 task の判定を raw に写す」の後、提出時の HEAD で実行した。
+- `bash scripts/dev/test-affected.sh`: exit 0（check-health の試験 OK、`repo_health_gate: all checks passed`、`check-no-pattern-kill: ok`、
+  long-horizon-pilot の単体試験 10 file が全部 OK（`test_driver_usage.py` は `Ran 46 tests`）、`test-git-seed: OK`、`test-stub-reviewer: OK`、
+  `test-launcher-refusals: ok (7 refusals, cargo not started)`）。
+- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0（Rust は変えていない）。
+- `sh scripts/dev/progress-index.sh --check`: exit 0（ok）。`sh scripts/dev/check-doc-links.sh`: exit 0。`sh scripts/dev/check-adr-numbers.sh`: exit 0。
+- `git diff --quiet "$CELERIS_WU_BASE" HEAD -- scripts/dev/long-horizon-pilot/pilot_gate.py scripts/dev/long-horizon-pilot/check_outcome.py scripts/dev/goal-loop-eval tests/fixtures/long-horizon`:
+  exit 0（差分なし）。変えた path に approval-item5・rubric・prompt は無い。`collect_usage` の関数を base と HEAD で ast で比べた: 一致（`True`）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"`: driver.py・test-strategy-pivot-stub.sh・test_driver_usage.py・test_stub_cos.py とこの記録の 5 件だけ。
 
 ## 変えていないもの
 C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・goal-loop-eval・評価器の prompt・rubric・`approval-item5.json`、`collect_usage`、

@@ -68,15 +68,17 @@ CoS の skill `cos-operator` に写し、`metadata.version` を 10 から 11 に
 |---|---|---|
 | 1 | `cargo nextest run -p task-api --test strategy_next -E 'test(strategy_rewrite_skill_) \| test(strategy_next_skill_)'` | exit 0、4 passed |
 | 2 | 同じ試験を base の skill の文で | 2 件 FAIL（直す前に落ちる） |
-| 3 | `bash scripts/dev/test-affected.sh` | 下の「検査」 |
-| 4 | `cargo clippy --workspace -- -D warnings` | 下の「検査」 |
-| 5 | `cargo fmt --all -- --check` | 下の「検査」 |
-| 6 | `bash scripts/dev/check-doc-links.sh` | 下の「検査」 |
-| 7 | `sh scripts/dev/progress-index.sh --check` | 下の「検査」 |
+| 3 | `bash scripts/dev/test-affected.sh` | exit 0。対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker と web。nextest 6522 passed・33 skipped、doc test ok、web unit 108 files・777 tests passed |
+| 4 | `cargo clippy --workspace -- -D warnings` | exit 0 |
+| 5 | `cargo fmt --all -- --check` | exit 0（試験の 1 行を `cargo fmt --all` で直した後） |
+| 6 | `bash scripts/dev/check-doc-links.sh` | exit 0、`check-doc-links: ok` |
+| 7 | `sh scripts/dev/progress-index.sh --check` | exit 0、`progress-index --check: ok` |
 
 ## 検査
 
-（提出直前に追記する）
+上の表の 3〜7 は commit「pivot-fix4 fix-skill: CoS の skill に出す前の検査 …」の後の HEAD で実行した。`sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は
+この記録・`config/skills/cos-operator/{SKILL,SOURCE,strategy-review}.md`・`crates/task-api/tests/strategy_next.rs` の 5 つだけ。
+C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・goal-loop-eval・評価器の prompt・rubric・`approval-item5.json` は変えていない。
 
 ## 未解決事項
 

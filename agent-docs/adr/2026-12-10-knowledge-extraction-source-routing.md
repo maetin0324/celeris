@@ -59,3 +59,16 @@ proxy 自体に届かないときに汎用 harness へ倒す ADR-0052 D1/D2 は�
 ## 4. 試験
 - `task-worker` `langmem/tests.rs`: 目印 → `Exhausted`、目印なし → 分類しない、ランナーの判定（接続・5xx・cause の鎖は真、4xx・その他は偽）。
 - `task-dispatch` `tests/knowledge_route.rs`: Qwen 可 → qwen、Qwen cooldown → claude → codex、有料が quota 枯渇・枠いっぱい → 起動しない、宣言に無い候補は足さない。
+
+## 付記（2026-12-11）: D3・D4 の「5xx」は proxy の `error.type` で読む
+
+- 経緯: 最初の実装は、HTTP の応答の status が 500 以上なら目印を出した。llm-proxy の `error_response`（`llm-proxy/src/server.rs`）は
+  上流の 401 を 502 `unauthorized`、要求の拒否（`Refused`）を 502 `upstream_refused`、資格情報 file の誤りを 500 `credentials_error` で返すので、
+  status だけでは「source が答えない」と区別できない。claude_oauth の account は Claude Code の coding run と共有なので、拒否された知識 run 1 本ごとに
+  その account が cooldown になる。これは ADR 2026-10-26-ldr-proxy-and-route-fixes A3（`Refused` は account の cooldown を付けない）と食い違う。
+- 決定: proxy が応答を返したとき（例外に `status_code` がある）は、proxy の `error.type` だけで分類する。正本は llm-proxy の `FailureClass`
+  （`llm-proxy/src/fallback.rs`）で、deployment の breaker に数える `Network`・`Server` だけを「source が答えない」とする。
+  - 目印を出す: `network_error`（`FailureClass::Network`）、`upstream_error` で status が 500 以上（`FailureClass::Server`）。
+  - 目印を出さない: `unauthorized`・`upstream_refused`・`rate_limited`・`credentials_error`・`source_unavailable`（`Local`。設定の誤りで、cooldown で隠さず人に見せる）、
+    4xx の `upstream_error`、`error.type` の無い応答。これらは従来どおり共有の文面の分類（`classify_provider_failure`）に任せる。
+- 例外の型名（`APIConnectionError`・`APITimeoutError`・`ConnectError` など）で判定するのは、proxy から応答が無かったとき（proxy が落ちている・接続が切れた・timeout）だけにする。

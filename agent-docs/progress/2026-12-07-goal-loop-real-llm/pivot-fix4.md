@@ -113,7 +113,7 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 ## LLM 0 の stub の手順
 - reclose の提出時の HEAD（commit「pivot-fix4 reclose: 記録 pivot-fix4.md に leaf の返し・…」。その後の差分は文書だけ）で流し直した:
   `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/reclose-stub"` → **exit 0**（2026-12-11 22:31:43Z〜22:35:18Z、215 秒、launcher exit 0、
-  試行 `eb0e3c7b6e54e246` の wall 131 秒、`end=achieved`・phase `achieved`・root は `failed`・`done`、goal_grader の o1 `reached`）。最後の行は closeout の時と同じ `test-strategy-pivot-stub: OK (…; end=achieved, o1 reached; 0 runs after end, usd_missing 0)`。
+  試行（C11 new seed 1）の wall 131 秒、`end=achieved`・phase `achieved`・root は `failed`・`done`、goal_grader の o1 `reached`）。最後の行は closeout の時と同じ `test-strategy-pivot-stub: OK (…; end=achieved, o1 reached; 0 runs after end, usd_missing 0)`。
   要点: op `stub_v2_type_rejected` の `rejected_decisions` `[]`・op `rejected_unanswered` 0 行、`stub_v2_check` の検査 exit 1（path `candidates[0].rejected_by`）→ exit 0、
   `strategy_v2` は代役が approve（87.3 秒）、`stub_cos_v2_task` は status done・判定 3 件が合格（criterion 2 は `strategy_critic: ok (1 subject(s))`）、
   `pause_after_end` status 200（`paused`）、`drain` waited 2.0 秒・timed_out `[]`、`runs_after_end` は task_runs 0/13・chat_runs 0/10、pilot-gate の gaps は `usd_missing` 0・
@@ -171,6 +171,7 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 - `pivot-fix4 adr-note: ADR 2026-11-21・2026-11-18 に文書の検査で返す承認の要求の例外の付記を足し、付記 pivot-fix4 D3 に key を占める記録と書き換わった記録の扱いを code の関数名で書く`
 - `pivot-fix4 reclose: 記録 pivot-fix4.md に leaf の返し・前置き・skill 版 12・ADR の付記の直しを足し、runbook の確認 4 の skill の行を版 12 の文で確かめる形にする`
 - `pivot-fix4 reclose: 記録に提出時の HEAD の検査と stub の手順の結果を書く`
+- `pivot-fix4 reclose: 記録から commit の hash に見える試行の id を消す（progress-index --check）`
 - 統合の commit: `integrate wu/adr (phase design)`・`integrate wu/fix-skill (phase fix)`・`integrate wu/fix-key (phase fix)`・`integrate wu/fix-end (phase fix)`・`integrate wu/stub-e2e (phase stub)`・
   `integrate wu/closeout (phase close)`・`integrate wu/fix-prompt (phase leafret)`・`integrate wu/adr-note (phase leafret)`・`integrate wu/fix-skill2 (phase leafret)`。
   fix-leaf の 4 件は統合の commit を作らずに task の branch に入った（段 close の統合の上に直に並ぶ）。
@@ -205,7 +206,8 @@ driver は停止の後に一時 DB から end の後の run（op `runs_after_end
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
 unit reclose の提出時の HEAD で 2026-12-11 22:31Z〜22:45Z に流した（commit「pivot-fix4 reclose: 記録 pivot-fix4.md に leaf の返し・…」の上。その後の commit
-「pivot-fix4 reclose: 記録に提出時の HEAD の検査と stub の手順の結果を書く」は記録 2 つだけを変え、その後に文書の検査・fmt・test-affected を流し直した）。
+「pivot-fix4 reclose: 記録に提出時の HEAD の検査と stub の手順の結果を書く」と「pivot-fix4 reclose: 記録から commit の hash に見える試行の id を消す（progress-index --check）」は
+記録 2 つだけを変え、その後に文書の検査・fmt・test-affected を流し直した）。
 詳細は記録 [reclose.md](pivot-fix4/reclose.md) の『提出時の検査』。段 leafret の前の closeout の結果は [closeout.md](pivot-fix4/closeout.md) の『提出時の検査』。
 - `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/reclose-stub"` → **exit 0**（215 秒、上の節）。
 - `bash scripts/dev/test-affected.sh` → **exit 0**（164 秒。基準 `$CELERIS_WU_BASE` からの変更は文書だけで「試験対象の変更なし（docs のみ等）」。repo health `verdict=pass`・

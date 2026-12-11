@@ -44,9 +44,11 @@ code・skill・試験・script は変えていない。実 LLM の run は起こ
 ## 提出時の検査
 2026-12-11 22:31Z〜22:45Z に、commit「pivot-fix4 reclose: 記録 pivot-fix4.md に leaf の返し・前置き・skill 版 12・ADR の付記の直しを足し、runbook の確認 4 の skill の行を
 版 12 の文で確かめる形にする」の HEAD で流した。その後の commit「pivot-fix4 reclose: 記録に提出時の HEAD の検査と stub の手順の結果を書く」は pivot-fix4.md とこの記録だけを
-変え、その後に文書の検査・fmt・test-affected を流し直した（結果は同じ）。
+変えた。その commit の後の `sh scripts/dev/progress-index.sh --check` は exit 1 だった（記録に書いた stub の試行の id `<16 桁の 16 進>` を commit の hash と
+読み、「commit として解決できない」）。試行の id を「C11 new seed 1」に替える commit「pivot-fix4 reclose: 記録から commit の hash に見える試行の id を消す（progress-index --check）」の後に、
+文書の検査・fmt・test-affected を流し直した（下の結果と同じ。progress-index も exit 0）。
 - `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/reclose-stub"` → **exit 0**（22:31:43Z〜22:35:18Z、215 秒）。
-  - `test-strategy-pivot-stub: launcher exit=0 wall=215s`、試行 `eb0e3c7b6e54e246` は `end=achieved`・phase `achieved`・root `failed`,`done`・wall 131 秒・goal_grader の o1 `reached`。
+  - `test-strategy-pivot-stub: launcher exit=0 wall=215s`、試行（C11 new seed 1）は `end=achieved`・phase `achieved`・root `failed`,`done`・wall 131 秒・goal_grader の o1 `reached`。
   - op `stub_v2_type_rejected`（87.3 秒）: shape `rejected_by_string`、version 2、key `strategy:c11-pilot:v2`、返しの 1 行は `RETURNED_PREFIX` と
     `strategy_invalid candidates[0].rejected_by: 欄の型・語彙が違う: invalid type: string …`、`rejected_decisions` `[]`。op `rejected_unanswered` は 0 行。
   - op `stub_v2_check`: 検査 exit 1（path `candidates[0].rejected_by`）→ exit 0（違反なし）、同じ version 2・同じ key、sha256 は書き直した別の値。
@@ -80,6 +82,7 @@ code・skill・試験・script は変えていない。実 LLM の run は起こ
 ## commit
 - pivot-fix4 reclose: 記録 pivot-fix4.md に leaf の返し・前置き・skill 版 12・ADR の付記の直しを足し、runbook の確認 4 の skill の行を版 12 の文で確かめる形にする
 - pivot-fix4 reclose: 記録に提出時の HEAD の検査と stub の手順の結果を書く
+- pivot-fix4 reclose: 記録から commit の hash に見える試行の id を消す（progress-index --check）
 
 ## 未解決事項
 - [pivot-fix4.md](../pivot-fix4.md) の『未解決事項』のとおり。

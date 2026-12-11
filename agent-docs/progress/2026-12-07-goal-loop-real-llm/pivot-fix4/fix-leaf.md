@@ -76,7 +76,20 @@ units: doc status Done runs 1 retries 0 / integrate-s1 status Done
   exit 0、86 tests run: 86 passed（既存の `strategy_rewrite_approve_`・`strategy_doc_type`・`tree_decisions` を含む）。
 
 ## 提出時の HEAD の検査
-（下に書く）
+Rust の変更を含む最後の commit（件名『pivot-fix4 fix-leaf: 付記 pivot-fix4 の D4 から前置きの節の文を消し D7…』）で実行した。その後の commit はこの記録の
+この節だけを変えた（文書の検査は最後の commit の後に再実行した）。
+- `bash scripts/dev/test-affected.sh`: exit 0。Summary [637.287s] 9114 tests run: 9114 passed (10 slow), 36 skipped。web の typecheck・unit と
+  test-ts-verify も通った。script bundle SKIP 0 件。repo-health（main との merge-base が基準）: verdict=pass、fail_grade=0、new=0、worsened=3、existing=706
+  （worsened の 3 件は fix-key の記録と同じ数）。
+- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
+- `python3 scripts/dev/repo-health/repo_health.py --repo . --base $CELERIS_WU_BASE --head HEAD --policy-version 1 --out …`: exit 0、verdict=pass、
+  new=0、worsened=0。初めの commit では `finish_worker_result_with` の行 762 → 763 と `dispatcher` の module の本体の行が base より 1 行増えて worsened 2 件
+  だったので、注釈の 1 行を `run_settlement::return_to_writer` の doc に寄せ、`returned` を batch から直接移して base 以下に戻した。
+- `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check`: どれも ok（exit 0）。
+- 範囲（`sh "$CELERIS_WU_SCOPE_PATHS"`）: 変えた path は ADR、この記録、`crates/task-core/src/decision.rs`、`crates/task-dispatch/src/` の
+  dispatcher.rs・dispatcher/tree_units.rs・dispatcher/worker_finish.rs・execution_scheduler.rs・run_settlement.rs・run_settlement/work_unit.rs・
+  run_settlement/work_unit/tests.rs・dispatcher/tests/mod.rs・dispatcher/tests/strategy_doc_type.rs・dispatcher/tests/strategy_rewrite_approve_leaf.rs だけ。
+  C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・goal-loop-eval・評価器の prompt・rubric・`approval-item5.json` は変えていない。
 
 ## 未解決事項
 - 文書 task の WU が `max_retries` を使い切った後は既存の WU の失敗の扱い（自動 replan か人への確認）になる。書き直しの回数を文書の検査に専用の

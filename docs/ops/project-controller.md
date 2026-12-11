@@ -141,6 +141,26 @@ mode `shadow` の案件では `evaluate` の判断は `suppressed` で記録さ�
    最初の評価の後、root の成果物に `parent-evaluation/<判断 id>.json` が 1 件あり、判断が `pc/checkpoint/act` の行動に写ったことを確かめる。
 4. 戻すときは案件の mode を `shadow` か `off` にする。新しい評価の run は起きなくなる。走っている評価の run は終わりまで走って最終の記録を書く（記録は消さない）。
 
+## 戦略の文書の出す前の検査（`celerisctl strategy check`）
+
+ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D1・D2。worker が `result.json` に承認の要求
+`strategy-approve-v<n>`（`decisions` の 1 件）を書くと、dispatcher は問いの指す成果物 `strategy/<strategy_id>/v<n>.json` を
+`celeris.strategy/1` で検査してから受け付ける（`task_ops::project_snapshot::strategy_approval_check`）。書き手は出す前に同じ検査を通せる。
+
+```sh
+celerisctl strategy check <file> [--task <id>] [--run <id>] [--workspace-root <dir>] [--json]
+```
+
+- 検査は dispatcher と同じ関数 `strategy_document_violations` を通る。file の path の末尾が成果物の name
+  `strategy/<strategy_id>/v<n>.json` になる所に置く（例 `artifacts/strategy/goal-loop/v2.json`）。
+- task は `--task` か `CELERIS_TASK_ID`、run は `--run` か `CELERIS_RUN_ID`。DB は `--db`・`CELERIS_DB`・`CELERIS_RUN_DB` の順に読み、書かない。
+- exit 0 は違反なし。exit 1 は違反あり（違反ごとに `<rule の code> <path>: <detail>` の 1 行。`--json` は
+  `{"ok","task","name","sha256","violations":[{"code","rule","path","detail"}]}`）。exit 2 は使い方の誤り（task・run が無い、path の形、
+  file・DB を開けない、task が無い）。
+- 型の誤りの detail には、欄の path・期待する型・正しい例が入る。例: `rejected_by` を文字列で書いた候補は
+  `strategy_invalid candidates[1].rejected_by: 欄の型・語彙が違う: invalid type: string "ev-x", expected a sequence。期待: 証拠 id の文字列の並び。例 "rejected_by": ["ev-root-write-size-refute"]`。
+  dispatcher の拒否の理由も同じ 1 行になる。
+
 ## 画面と非本番の pilot（A9）
 - 案件の詳細画面の「自動運営」に、長期方針（CoS の要約の目的と人の依頼文）、途中目標の到達（P2-J）、関連する root task、
   今後の作業（要約の next_actions、次の再評価の時刻、今日の使用量と上限、guard の上限）、待機と人の要件（待機の理由・

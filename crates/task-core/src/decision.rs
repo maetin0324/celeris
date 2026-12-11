@@ -605,6 +605,10 @@ pub struct WorkerDecisionBatch {
     pub rejected: Vec<String>,
     /// 束ねた決定の元の key（束ねなければ空）。
     pub bundled: Vec<String>,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D4: 指す物の検査（`verify`。戦略の承認の
+    /// 要求の文書の検査）だけで受け付けなかった要求の理由。決定にせず（`escalated` に入れない）、要求を出した書き手の
+    /// 次の run に返す（呼び出し側が run を ready に戻す）。形・指す先・key の誤りは今どおり `rejected` と `escalated`。
+    pub returned: Vec<String>,
     /// ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けられなかった要求を 1 件にまとめた決定
     /// （key [`REJECTED_KEY`]、`needed_before` は `self`〈leaf の run なら leaf の key〉）。人に出すものが無ければ `None`
     /// （拒否が無い・key の重複が同じ問いの読み直しだけ・同じ問いのまとめが記録済み。D3）。上限 `cap` は数えない。
@@ -615,6 +619,49 @@ impl WorkerDecisionBatch {
     /// 記録する決定: 受け付けた決定（束ねを含む）と、受け付けなかった要求のまとめ（D1）。
     pub fn recorded(&self) -> impl Iterator<Item = &DecisionSpec> {
         self.accepted.iter().chain(self.escalated.iter())
+    }
+
+    /// run の進行の 1 行（人に見える）: 受け付けなかった要求・書き手に返した要求（付記 2026-12-11（pivot-fix4）D4）・
+    /// 上限 `cap` を超えて束ねた旨。
+    pub fn progress_lines(&self, cap: usize) -> Vec<String> {
+        let rejected = (self.rejected.iter())
+            .map(|r| format!("worker の決定の要求を記録できませんでした（ADR-0079 D7）: {r}"));
+        let returned = (self.returned.iter()).map(|r| format!("{RETURNED_PREFIX}。理由: {r}"));
+        let bundled = (!self.bundled.is_empty()).then(|| {
+            format!(
+                "未回答の決定の上限（残り {cap} 件）を超えたので、worker の決定 {} を 1 件にまとめました（ADR-0079 D7）",
+                self.bundled.join(", ")
+            )
+        });
+        rejected.chain(returned).chain(bundled).collect()
+    }
+}
+
+/// 付記 2026-12-11（pivot-fix4）D4: 書き手に返した承認の要求の進行の 1 行と outcome の文の頭（後に「。理由: …」が続く）。
+pub const RETURNED_PREFIX: &str = "戦略の文書の検査で承認の要求を受け付けず、決定にせず書き手の次の run に返しました（付記 2026-12-11（pivot-fix4）D4。出す前に `celerisctl strategy check <file>` で直す）";
+
+/// 付記 2026-12-11（pivot-fix4）D4: 文書の検査だけで承認の要求を受け付けなかった（`returned` が空でない）atomic の run の
+/// trigger と outcome の文。done・失敗（`WorkerDone`・`WorkerError`）は `Continue{advance}` に置き換え、最終レビュー・再試行・
+/// 失敗に進めず `ready` に戻す（次の run が同じ版を書き直す。回数は節点の run・continuation の既存の上限が止める）。質問
+/// （人が答える）とそれ以外の trigger は残し、文の末尾に返した理由を足す。`returned` が空なら何も変えない。決定の行・状態・
+/// event の種類は足さない（止めの正本は今どおり decisions の行）。
+pub fn return_to_writer(
+    trigger: crate::Trigger,
+    outcome: String,
+    returned: &[String],
+) -> (crate::Trigger, String) {
+    if returned.is_empty() {
+        return (trigger, outcome);
+    }
+    let why = format!("{RETURNED_PREFIX}。理由: {}", returned.join("; "));
+    match trigger {
+        crate::Trigger::WorkerDone | crate::Trigger::WorkerError { .. } => (
+            crate::Trigger::Continue {
+                why: crate::ContinueWhy::Advance,
+            },
+            format!("strategy: {why}"),
+        ),
+        kept => (kept, format!("{outcome}。{why}")),
     }
 }
 
@@ -638,7 +685,7 @@ struct RejectedRequest {
 /// 受け付けなかった要求は `rejected`（進行の 1 行の理由）に入れ、人に出すものを 1 件の決定 `escalated` にまとめる
 /// （ADR 2026-11-18-rejected-worker-decisions-reach-human）。`verify` は形・指す先・key の検査を通った要求ごとに呼び出し側が
 /// 要求の指す物を照らす（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit pivot-fix2）: 戦略の承認の要求の
-/// 文書の検査）。`Err(理由)` の要求は他の拒否と同じく `rejected` と `escalated` に入る。
+/// 文書の検査）。`Err(理由)` の要求は決定にせず `returned` に入れる（付記 2026-12-11（pivot-fix4）D4: 書き手に返す）。
 pub fn prepare_worker_decisions_verified(
     field: &serde_json::Value,
     self_key: Option<&str>,
@@ -750,13 +797,7 @@ pub fn prepare_worker_decisions_verified(
             continue;
         }
         if let Err(why) = verify(&spec) {
-            let reason = format!("decision {}: {why}", spec.key);
-            lost.push(RejectedRequest {
-                summary: spec_summary(&spec),
-                reason: reason.clone(),
-                cost: Some(spec.cost_of_reversal),
-            });
-            out.rejected.push(reason);
+            out.returned.push(format!("decision {}: {why}", spec.key));
             continue;
         }
         spec.needed_before = targets;

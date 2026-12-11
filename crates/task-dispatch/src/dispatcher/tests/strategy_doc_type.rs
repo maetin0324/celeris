@@ -21,7 +21,7 @@ use task_core::project_proposal::sha256_hex;
 use task_core::strategy;
 
 /// 試行の DB の戦略の系列。
-const SID: &str = "c11-pilot";
+pub(super) const SID: &str = "c11-pilot";
 /// v1 の selected（v2 で反証して却下する）。
 const A: &str = "raise-write-size";
 /// v2 の selected。
@@ -33,7 +33,7 @@ const V1_RUN: &str = "01M9STRATV1RUN000000000000";
 const BASELINE: &str = include_str!("../../../../task-core/src/strategy/fixtures/baseline-v1.json");
 
 /// 文書の bytes の 64 桁の小文字の 16 進の sha256（成果物の記録・承認の問いの sha256 と同じ値）。
-fn doc_sha256(bytes: &[u8]) -> String {
+pub(super) fn doc_sha256(bytes: &[u8]) -> String {
     task_core::script_compare::sha256_digest(bytes)
         .trim_start_matches("sha256:")
         .to_owned()
@@ -136,11 +136,11 @@ fn strategy_v2(setup: &Setup, run_id: &str, shape: RejectedBy) -> Value {
     doc
 }
 
-/// 文書の task の worker の run: v2 を成果物 `strategy/c11-pilot/v2.json` に書いて `ArtifactProduced` にし、`result.json` の
-/// `decisions` に `strategy-approve-v2`（問いは [`strategy::approval_question`]、`needed_before: [self]`）を書く。2 本目以降の
-/// run は `decisions` を書かない。書いた (run, bytes) を残す。
+/// 文書の task の worker の run: n 本目の run は `templates[n]` の v2 を成果物 `strategy/c11-pilot/v2.json` に書いて
+/// `ArtifactProduced` にし、`result.json` の `decisions` に `strategy-approve-v2`（問いは [`strategy::approval_question`]、
+/// `needed_before: [self]`）を書く。`templates` を使い切った後の run は `decisions` を書かない。書いた (run, bytes) を残す。
 struct V2Writer {
-    template: Value,
+    templates: Vec<Value>,
     written: StdMutex<Vec<(String, Vec<u8>)>>,
 }
 
@@ -156,11 +156,11 @@ impl WorkerAdapter for V2Writer {
         _limits: RunLimits,
         sink: &dyn EventSink,
     ) -> Result<RunOutcome, AdapterError> {
-        let first = self.written.lock().unwrap().is_empty();
+        let n = self.written.lock().unwrap().len();
         std::fs::create_dir_all(&req.artifacts_dir).unwrap();
         let mut result = json!({"summary": "v2 を書いた", "evidence": []});
-        if first {
-            let mut doc = self.template.clone();
+        if let Some(template) = self.templates.get(n) {
+            let mut doc = template.clone();
             doc["actor"]["id"] = json!(run_id);
             let bytes = serde_json::to_vec_pretty(&doc).unwrap();
             let name = strategy::artifact_name(SID, 2);
@@ -388,11 +388,15 @@ async fn run_until_quiet(d: &mut Dispatcher, store: &Arc<SqliteStore>) {
     panic!("the dispatcher never settled");
 }
 
-/// v2 の文書の task の worker の run を 1 本走らせ、落ち着くまで回す。(setup, v2 を書いた run, v2 の bytes) を返す。
-pub(super) async fn run_v2_writer(shape: RejectedBy) -> (Setup, String, Vec<u8>) {
+/// v2 の文書の task の worker の run を走らせ（n 本目の run が `shapes[n]` の v2 を書く）、落ち着くまで回す。
+/// (setup, v2 を書いた (run, bytes) の並び) を返す。
+pub(super) async fn run_v2_writers(shapes: &[RejectedBy]) -> (Setup, Vec<(String, Vec<u8>)>) {
     let setup = setup();
     let adapter = Arc::new(V2Writer {
-        template: strategy_v2(&setup, "", shape),
+        templates: shapes
+            .iter()
+            .map(|shape| strategy_v2(&setup, "", *shape))
+            .collect(),
         written: StdMutex::new(Vec::new()),
     });
     let mut d = tree_dispatcher(&setup.store, adapter.clone());
@@ -400,6 +404,12 @@ pub(super) async fn run_v2_writer(shape: RejectedBy) -> (Setup, String, Vec<u8>)
     run_until_quiet(&mut d, &setup.store).await;
     d.abort_all_runs();
     let written = adapter.written.lock().unwrap().clone();
+    (setup, written)
+}
+
+/// v2 の文書の task の worker の run を 1 本走らせ、落ち着くまで回す。(setup, v2 を書いた run, v2 の bytes) を返す。
+pub(super) async fn run_v2_writer(shape: RejectedBy) -> (Setup, String, Vec<u8>) {
+    let (setup, written) = run_v2_writers(&[shape]).await;
     assert_eq!(written.len(), 1, "the v2 writer ran once");
     let (run_id, bytes) = written.into_iter().next().unwrap();
     assert!(
@@ -424,7 +434,7 @@ pub(super) async fn run_v2_writer(shape: RejectedBy) -> (Setup, String, Vec<u8>)
 }
 
 /// `task` の決定の行のうち key が `key` のもの。
-fn rows_with_key(setup: &Setup, key: &str) -> Vec<task_core::decision::DecisionRow> {
+pub(super) fn rows_with_key(setup: &Setup, key: &str) -> Vec<task_core::decision::DecisionRow> {
     setup
         .store
         .decisions_list(None)
@@ -447,7 +457,7 @@ fn run_events_containing(setup: &Setup, run_id: &str, needle: &str) -> Vec<Strin
 }
 
 /// serde が並びでない値に返す誤りの語（`Rule::Shape` の detail に入る）。
-const NOT_A_SEQUENCE: &str = "expected a sequence";
+pub(super) const NOT_A_SEQUENCE: &str = "expected a sequence";
 
 /// 不変条件: `celeris.strategy/1` の型に合わない戦略の文書（候補の `rejected_by` が文字列）を成果物にした run の
 /// `strategy-approve-v<n>` は承認の決定の行にならず、`validate_document` の違反（`Rule::Shape`、serde の誤り

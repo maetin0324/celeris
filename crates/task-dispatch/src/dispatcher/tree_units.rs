@@ -385,6 +385,7 @@ impl Dispatcher {
         task: &Task,
         wu: Option<&task_core::WorkUnitRow>,
         run_id: &str,
+        returned: &mut Vec<String>,
     ) -> Result<Option<WorkerDecisions>, DispatchError> {
         if !self.accepts_worker_decisions(task)? {
             return Ok(None);
@@ -432,22 +433,10 @@ impl Dispatcher {
         let batch = task_core::decision::prepare_worker_decisions_verified(
             &field, self_key, &unit_keys, &stages, &taken, cap, verify,
         );
-        let mut events: Vec<Event> = Vec::new();
-        for reason in &batch.rejected {
-            events.push(Event::worker_progress(
-                run_id,
-                format!("worker の決定の要求を記録できませんでした（ADR-0079 D7）: {reason}"),
-            ));
-        }
-        if !batch.bundled.is_empty() {
-            events.push(Event::worker_progress(
-                run_id,
-                format!(
-                    "未回答の決定の上限（残り {cap} 件）を超えたので、worker の決定 {} を 1 件にまとめました（ADR-0079 D7）",
-                    batch.bundled.join(", ")
-                ),
-            ));
-        }
+        let mut events: Vec<Event> = (batch.progress_lines(cap).into_iter())
+            .map(|line| Event::worker_progress(run_id, line))
+            .collect();
+        returned.clone_from(&batch.returned);
         // ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けなかった要求は 1 件の決定（`needed_before:
         // self`）にまとめて受け付けた決定と同じく記録する（受信箱・通知に出て、要求を出した仕事を止める）。
         let recorded: Vec<&task_core::DecisionSpec> = batch.recorded().collect();
@@ -1337,6 +1326,24 @@ impl Dispatcher {
                 .work_units_apply(task.id, Vec::new(), rows, events)?;
         }
         Ok(())
+    }
+}
+
+/// ADR-0079 D7・ADR 2026-11-21-worker-decisions-fail-closed 付記「atomic の規則」: atomic の run が記録した決定（`found`。
+/// [`Dispatcher::worker_decisions`]）に `needed_before: self` があれば、答えまで run を起こさない trigger と outcome の文に
+/// する（`hold_task_for_worker_decisions`。答えは次の run の `answers`）。付記 2026-12-11（pivot-fix4）D4: そうでなく、文書の
+/// 検査だけで承認の要求を受け付けなかった（`returned`）なら [`task_core::decision::return_to_writer`] で ready に戻し、
+/// 書き手の次の run に返す（done・review に進めない: completion-not-self-reported。run の usage・予算の数え方は変えない:
+/// budget-unknown-cost-stops）。leaf の run（WU）が返した要求は進行の 1 行に残り、leaf の決着は今どおり WU の検査が決める。
+pub(super) fn hold_or_return(
+    found: Option<&WorkerDecisions>,
+    returned: &[String],
+    trigger: Trigger,
+    outcome: String,
+) -> (Trigger, String) {
+    match found.filter(|f| f.self_hold) {
+        Some(f) => run_settlement::hold_task_for_worker_decisions(trigger, &outcome, f.count),
+        None => task_core::decision::return_to_writer(trigger, outcome, returned),
     }
 }
 

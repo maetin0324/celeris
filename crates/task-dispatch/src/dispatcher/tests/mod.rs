@@ -3202,6 +3202,9 @@ mod nontree_decisions;
 /// 再現（pivot-fix2 の unit repro-rs）: 型に合わない戦略の文書（`rejected_by` が文字列）を成果物にした worker の run の
 /// `strategy-approve-v<n>` の決定と、型の合う文書の決定（`src/dispatcher/tests/strategy_doc_type.rs`）。
 mod strategy_doc_type;
+/// 再現（pivot-fix4 の unit repro-doc）: 型に合わない v2 の承認の要求の後、同じ文書 task の次の run が正しい v2 で
+/// `strategy-approve-v2` を出すと、開いた `rejected` に答えなくても決定が人に出る（`src/dispatcher/tests/strategy_rewrite_approve.rs`）。
+mod strategy_rewrite_approve;
 
 /// ADR-0079 §7 R3b: root の計画の承認（決定・`review: human`・上限に近い）・承認不要の報告・生存確認
 /// （`StallDetected`）・人の replan の 2 回目の試行（`src/dispatcher/tests/tree_approval.rs`）。

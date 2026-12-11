@@ -471,6 +471,36 @@ fn cos_mapped(
     })
 }
 
+/// CoS の run credential の下で、監査の operation を通さずに DB・設定を直接読んでよい読み取り専用の subcommand
+/// （ADR 2026-10-09-cos-operations-all-mutations D3）。
+fn cos_read_only(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Ls(_)
+            | Command::Show(_)
+            | Command::Log(_)
+            | Command::PlanLint
+            | Command::Strategy { .. }
+            | Command::Projects { .. }
+            | Command::Routing { .. }
+            | Command::Config { .. }
+            | Command::Models {
+                command: ModelsCommand::List(_),
+                ..
+            }
+            | Command::Knowledge {
+                command: KnowledgeCommand::Search(_) | KnowledgeCommand::Get(_)
+            }
+            | Command::Cron {
+                command: CronCommand::List | CronCommand::Show(_) | CronCommand::History(_),
+                ..
+            }
+    ) || matches!(
+        command,
+        Command::Script { command, .. } if commands::script::cos_read_only(command)
+    )
+}
+
 fn main() -> ExitCode {
     let mut cli = Cli::parse();
     if let Command::TerminalPty(args) = cli.command {
@@ -555,32 +585,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        let read_only = matches!(
-            &cli.command,
-            Command::Ls(_)
-                | Command::Show(_)
-                | Command::Log(_)
-                | Command::PlanLint
-                | Command::Strategy { .. }
-                | Command::Projects { .. }
-                | Command::Routing { .. }
-                | Command::Config { .. }
-                | Command::Models {
-                    command: ModelsCommand::List(_),
-                    ..
-                }
-                | Command::Knowledge {
-                    command: KnowledgeCommand::Search(_) | KnowledgeCommand::Get(_)
-                }
-                | Command::Cron {
-                    command: CronCommand::List | CronCommand::Show(_) | CronCommand::History(_),
-                    ..
-                }
-        ) || matches!(
-            &cli.command,
-            Command::Script { command, .. } if commands::script::cos_read_only(command)
-        );
-        if !read_only {
+        if !cos_read_only(&cli.command) {
             eprintln!(
                 "error: this command has no audited CoS operation mapping; use api-request with a registered domain path"
             );
@@ -846,6 +851,16 @@ mod cos_mapping_tests {
         Cli::try_parse_from(std::iter::once("celerisctl").chain(args.iter().copied()))
             .expect("parse")
             .command
+    }
+
+    /// 付記 2026-12-11（pivot-fix4）D1: `strategy check` は読むだけなので CoS の run credential の下でも拒まれない
+    /// （書き込みの subcommand は今どおり拒まれる）。
+    #[test]
+    fn strategy_rewrite_detail_cli_check_is_read_only_under_cos() {
+        let check = parse(&["strategy", "check", "artifacts/strategy/g/v2.json"]);
+        assert!(cos_read_only(&check));
+        let id = task_core::TaskId::new().to_string();
+        assert!(!cos_read_only(&parse(&["cancel", &id])));
     }
 
     /// ADR 2026-10-09-cos-operations-all-mutations D3: subcommands of registered operations map to

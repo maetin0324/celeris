@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 
 mod apply_held;
 mod implicit_main;
+mod nonwu_runs;
 mod parallel_wu_runs;
 
 fn sample_task(status: Status) -> Task {

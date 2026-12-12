@@ -125,6 +125,7 @@ lease・遷移の後に読む WU の行（既に prompt の文脈のために読
 - `replay-nonwu-runs fix: replay が planner run を role planner・planner の通し番号で、計画を持たない task の worker run を writer と同じ seq で作り、WU の run の行の seq を lease が書いた run 番号にする`
 - `replay-nonwu-runs docs: ADR-0072 付記と進捗、旧い数え方を固定していた試験の期待値`
 - `replay-nonwu-runs fix2: WU の run の行の seq を lease・遷移の後に読み直した WU の行の runs から書く（acquire_work_unit_lease は変えない）`
+- `replay-nonwu-runs progress: 提出時の HEAD の検査（test-affected.sh・clippy・fmt・文書の検査）の結果を書く`
 
 ## 変えていないもの
 

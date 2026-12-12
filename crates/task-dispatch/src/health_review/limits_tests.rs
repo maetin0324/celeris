@@ -97,6 +97,7 @@ fn repair(origin: RepairOrigin) -> Event {
         key: "repair-1".into(),
         class: "health:size.responsibility-growth".into(),
         origin,
+        unit: None,
     }
 }
 

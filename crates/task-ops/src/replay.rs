@@ -192,6 +192,8 @@ fn topological_order(spec: &ExecutionPlanSpec) -> Vec<usize> {
 ///   はこの 4 欄を比較対象にしない（下記）。
 /// - `runs.session_id` は、現行の scheduler も常に `None` のまま書いている（未配線。ADR-0072 D9(a) の
 ///   wrap-up run は未着手）ので、ここも常に `None` にする。
+/// - daemon が計画の版の外で足した repair WU の行（review・配送・段の統合の repair）は `RepairScheduled.unit` から作る
+///   （ADR-0074 付記 2026-12-12）。その欄を持たない旧い event の repair の行は作らない（spec を復元できない。同付記 4.）。
 /// - `WorkUnitRow.last_checkpoint_run_id` は列を持たない導出値（ADR 2026-12-09-wu-continuation-checkpoint
 ///   D1/D5。store が `runs` の行と `runs`・`last_run_id` から読み出しのたびに導く）なので、ここでは書かない
 ///   （`WorkUnitRow::new` の `None` のまま。`runs_replace` が戻す `runs` の行から store が同じ値を導く）。
@@ -224,6 +226,18 @@ pub fn rebuild_work_units_and_runs(
                 plan_id,
                 ..
             } => Some((plan_id.clone(), work_unit_id.clone())),
+            _ => None,
+        })
+        .collect();
+    // ADR-0074 付記（2026-12-12）: daemon が計画の版の外で足した repair WU の行（`RepairScheduled.unit`。行の id → 行の値）。
+    let daemon_repairs: BTreeMap<&str, &task_core::execution::RepairUnit> = events
+        .iter()
+        .filter_map(|er| match &er.event {
+            Event::RepairScheduled {
+                work_unit_id,
+                unit: Some(unit),
+                ..
+            } => Some((work_unit_id.as_str(), &**unit)),
             _ => None,
         })
         .collect();
@@ -285,6 +299,30 @@ pub fn rebuild_work_units_and_runs(
     let mut reviewer_seq = 0u32;
 
     for er in events {
+        // ADR-0074 付記（2026-12-12）: daemon が版の外で足した repair の行は、その id が初めて出る event（writer が積む
+        // `pending → ready` の遷移。無ければ `RepairScheduled`）の時点で `pending` の行として作り、以降の遷移を既存の規則で当てる。
+        // 行はその時点で最後に畳み込んだ版で現れた行として扱う（replan・段の開き直しの判定が live と同じ行の集合を見る）。
+        // 同じ key の行が既にある（計画を持たない task では repair の行は版 v1 にある）なら作らない。
+        if let Event::WorkUnitTransitioned { work_unit_id, .. }
+        | Event::RepairScheduled { work_unit_id, .. } = &er.event
+            && !wu_rows.contains_key(work_unit_id)
+            && let Some(unit) = daemon_repairs.get(work_unit_id.as_str())
+            && !wu_rows.values().any(|w| w.key == unit.spec.key)
+        {
+            introduced.insert(work_unit_id.clone(), plan_step.saturating_sub(1));
+            wu_rows.insert(
+                work_unit_id.clone(),
+                WorkUnitRow::new(
+                    work_unit_id.clone(),
+                    task_id.to_string(),
+                    unit.plan_id.clone(),
+                    unit.seq,
+                    unit.spec.clone(),
+                    WorkUnitStatus::Pending,
+                    er.ts.clone(),
+                ),
+            );
+        }
         match &er.event {
             Event::WorkUnitTransitioned {
                 work_unit_id,

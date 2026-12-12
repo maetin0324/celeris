@@ -13619,6 +13619,17 @@
               "const": "repair_scheduled",
               "type": "string"
             },
+            "unit": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RepairUnit"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ADR-0074 付記（2026-12-12）: daemon が計画の版の外で足した repair WU の行（review・配送・段の統合の repair の writer が、書く\n行と同じ値を入れる）。replay はここから行を作る。planner の repair（行は計画の版の unit）と、この欄を足す前の event では省く。"
+            },
             "work_unit_id": {
               "type": "string"
             }
@@ -26305,6 +26316,28 @@
           "type": "string"
         }
       ]
+    },
+    "RepairUnit": {
+      "description": "ADR-0074 付記（2026-12-12）: `Event::RepairScheduled.unit`。daemon が計画の版の外で足した repair WU の行のうち、events の他の\n欄から作れない値（行の `plan_id`・`seq`・spec）。replay（`task_ops::replay`）はこれと `work_unit_id` から行を作る。状態は\n同じ書き込みに積まれた遷移（`pending → ready` と止め）が運ぶ。",
+      "properties": {
+        "plan_id": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spec": {
+          "$ref": "#/$defs/WorkUnitSpec"
+        }
+      },
+      "required": [
+        "plan_id",
+        "seq",
+        "spec"
+      ],
+      "type": "object"
     },
     "ReplanDiff": {
       "description": "ADR-0072 D17（Phase E4）: [`replan`] が計算した差分（監査・GUI 用。版の履歴の「差分の件数」）。",

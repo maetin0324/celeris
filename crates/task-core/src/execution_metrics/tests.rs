@@ -246,6 +246,7 @@ fn repair_scheduled_event_names_the_class() {
             key: "repair-1".to_string(),
             class: "review_timeout".to_string(),
             origin: crate::execution::RepairOrigin::Review,
+            unit: None,
         },
     ];
     let m = summarize(&task, &events);
@@ -288,6 +289,7 @@ fn planner_authored_repair_work_units_are_classified_as_planner() {
             key: "repair-1".to_string(),
             class: "planner".to_string(),
             origin: crate::execution::RepairOrigin::Planner,
+            unit: None,
         },
     ];
     let m = summarize(&task, &events);

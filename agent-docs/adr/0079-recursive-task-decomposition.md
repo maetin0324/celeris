@@ -2008,6 +2008,8 @@ web の木の replan 24 回のうち 9 回が計画・check・条件の質に起
 - task 01M3WZ1GEPC670GED0TYAXSGDF の救済は運用（昇格後に open な `plan_invalid` の決定 01M3XDDVB8GBMA9KNF7TTGZ7X6 に `replan` で答える）。
 - replay は配送 / レビューの repair WU の行そのものを events から作らない（spec を運ぶ event が無い。従来からの既知の差）。R7-12 は
   その行に replan が触れないことだけを保証する。
+  （2026-12-12: ADR-0074 の付記「replay が daemon の足した repair の行を作る」で `RepairScheduled.unit` から作るようにした。欄を足す前に
+  作られた行だけにこの差が残る。）
 
 ## 付記（2026-10-04、深さ上限の compound leaf の自動実行と警戒）
 
@@ -2640,7 +2642,8 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
    持ち越す依存の集合は transaction の中の行にしか無く、計画の key の判定を要るため、操作の真偽では表せない。replan 専用の口に分けた。
 6. replay。replay の `apply_replan_step` も同じ関数を呼ぶ（`reopened_integration` と同じ前例）。`plan_replan` の `plan_keys` と replay の
    `prev_keys` は同じ集合（前の版の `internal_view` の key）なので、引数の集合は変えない。replay の結果は変わらない。
-7. 残る既知の差。replay は repair の行そのものの presence を作らない（R7-12）。この差は残す。
+7. 残る既知の差。replay は repair の行そのものの presence を作らない（R7-12）。この差は残す。（2026-12-12: ADR-0074 の付記「replay が daemon の
+   足した repair の行を作る」で解いた。欄を足す前に作られた行だけに残る。）
 8. 試験。`needed_before_hold_race_replan_integration_repair`（`AFTER_REPLAN_READ` の中で `integration_repair_build` を足す。直す前は統合 WU の
    `depends_on` が `["x"]` に戻って落ち、直した後は `x,repair-s1-1` が残り、`stale_stage_integrations` が空、replay の差が repair の presence だけになる）。
    既存の `needed_before_hold_race_replan_stale`・`needed_before_hold_race_adoption_hold` は変えない。

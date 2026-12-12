@@ -1576,3 +1576,68 @@ checkpoint 継続、Cancel、新 run・replan に対する古い回収の拒否�
 持つことを確認する。固定時間の sleep・CPU 焼き負荷・実 LLM は使わない。
 
 検査結果は [進捗](../progress/2026-10-06-orphan-work-unit-recovery.md) に記録する。
+
+## 付記: replay が daemon の足した repair の行を作る（`RepairScheduled.unit`、2026-12-12）
+
+task 01M9KX271JWQ2J70GVM3FYBFHW。D6.2 の `RepairScheduled` に、daemon が計画の版の外で足した repair WU の行を運ぶ欄を足し、replay
+（`task_ops::replay::rebuild_work_units_and_runs`）がその欄から行を作る。記録は
+[進捗](../progress/2026-12-12-replay-daemon-repair-rows.md)。
+
+### 発端
+
+- replay は行を計画の版（`ExecutionPlanned`）と、版から導く統合 WU からしか作らない。daemon が版の外で足す repair WU の行は、spec
+  （title・objective・budget・checks・phase）を運ぶ event が無く、replay は行を作らずにその行の `WorkUnitTransitioned` を飛ばしていた
+  （`presence` の差。ADR-0079 R7-12「残したもの」と付記〈2026-12-12〉7. の既知の差）。repair の run の行も replay では `work_unit_id` が空だった。
+- 版の外の行を書く writer は 3 つ（`work_units` の行を `WorkUnitRow::new` で作る経路は他に版の採用と replan だけ）:
+  1. review の repair と ADR-0120 の統合の repair（`Dispatcher::apply_review_repair` → `SqliteStore::review_repair_apply`）。
+  2. 配送の局所修復（celeris `delivery::make_repair` → `SqliteStore::delivery_repair_apply`）。
+  3. 段の統合の repair（`Dispatcher::add_integration_repair` → `task_ops::execution::integration_repair::integration_repair_build`）。
+  1・2 は計画を持つ task では行を版の外に足す（計画を持たない task では `repair_unit_rows` が版 v1・出どころ `repair` を作り、行は版にある）。
+- `celerisctl replay --apply` は作り直した行で `work_units` を置き換えるので、版の外の repair の行を消していた。
+
+### 決定
+
+1. `Event::RepairScheduled` に省略できる欄 `unit`（`task_core::execution::RepairUnit` = 行の `plan_id`・`seq`・`spec`）を足す。上の 3 つの
+   writer は、書く repair の行から `RepairUnit::of(&row)` で作った値を入れ、行と同じ transaction で積む。planner の repair
+   （`origin: planner`。行は版の unit）は `None`。serde は `default`・`skip_serializing_if = "Option::is_none"` で、欄の無い既存の event はそのまま
+   読める（既存の event の形は変えない）。
+   - 新しい event の種類にしない理由: `RepairScheduled` は repair WU を起こしたことの event（D6.2）で、運ぶ行はその WU そのもの（同じ意味）。
+     種類を分けると `work_unit_id`・`key` を 2 つの event に持つ。
+   - `WorkUnitTransitioned` に足さない理由: 全 unit の遷移が使う共通の event に、repair の行を作るときだけの欄を足すことになる。
+   - `unit` に状態を入れない理由: writer は行を `ready` で書き、`pending → ready` の遷移を同じ書き込みに積む（止めがあれば口が後ろに積む）。
+     状態は遷移の event が運ぶ。
+2. 配送の局所修復も `RepairScheduled{origin: delivery, class: RepairClass::bucket()}` を積む。D6.2 は origin に `delivery` を定めていたが、
+   `make_repair` は積んでいなかったので、計画を持つ task の配送の repair の行を作る材料が events に無かった。行の作り方（`repair_unit_rows`・
+   `delivery_repair_apply`）と待ちの判定は変えない。副作用: `execution_metrics::summarize` の `repairs_by_class` は計画を持つ task の配送の
+   repair も数える（計画を持たない task では、repair を書いた版の title から既に数えていた）。`health_review::limits` は origin `review`・
+   `integration` だけを数えるので変わらない。
+3. replay は `RepairScheduled.unit` を先に集め、その `work_unit_id` が初めて出る event（writer が積む `pending → ready` の遷移。遷移が無ければ
+   `RepairScheduled` 自身）の時点で、同じ key の行がまだ無ければ `WorkUnitRow::new(work_unit_id, task, unit.plan_id, unit.seq, unit.spec,
+   pending, ts)` で行を作る。その後の遷移（`ready`・止め・解放・dispatch・done・replan の superseded）とカウンタ・run の結び付きは既存の規則で
+   当てる。
+   - 作った行は、その時点で最後に畳み込んだ版で現れた行として扱う（`introduced`）。replan の `apply_replan_step` は daemon の足した行
+     （`is_daemon_added_work_unit`）として spec を書き換えず、止まった repair を superseded にする（ADR-0134 D1）。`stage_reopened` の判定
+     （`stale_stage_integrations`）にも入る。live の writer が見る行の集合と同じにするため。
+   - 計画を持たない task（版 v1・出どころ `repair`）では repair の行は版から作られている（同じ key の行がある）ので、欄からは作らない。
+4. 欄を足す前に作られた repair の行（欄の無い `RepairScheduled`、または `RepairScheduled` の無い配送の repair）の扱い: events から spec を
+   復元できないので、replay はこれまでどおりその行を作らず、`replay --check` は `presence`（replayed `<missing>`）の差として出し続ける。
+   events は書き換えず、後から足さない（追記専用。本番の DB を変えない）。`replay --apply` はその task の行を消すので（この付記の前と同じ）、
+   その差が出る task には `--apply` を使わない。
+
+### 変えないもの
+
+- repair の行の書き込み（`repair_unit_rows`・`integration_repair_build` の行、`review_repair_apply`・`delivery_repair_apply`・
+  `work_units_judge_node_tx`）と待ちの規則（ADR-0079 付記〈2026-12-10〉、`task_ops::decision::hold`）。
+- 計画を持たない task で `repair_unit_rows` が書く暗黙の unit main の replay の差（replayed `ready`、stored `done`）。repair の行ではなく、replay の
+  他の行の結果を変えないため残す（celeris `delivery/tests.rs` の `assert_replay_is_clean_but_implicit_main`）。
+
+### 検証
+
+直す前の commit で落ち、直した後に通る試験（コマンドと出力は進捗）:
+
+- review: `needed_before_hold_review_repair`（`needed_before_hold_writers.rs`。例外の `assert_replay_is_clean_but_repair` を消し、
+  `tree::assert_replay_is_clean` にした）、`replay_rebuilds_the_review_repair_row_and_its_run`（`replay_repair_rows.rs`。repair の run まで
+  走らせ、run の行も突き合わせる）。
+- 配送: celeris `replay_rebuilds_the_delivery_repair_row_of_a_planned_task`（計画を持つ task）。
+- 段の統合: `needed_before_hold_integration_repair`、`replay_rebuilds_the_integration_repair_row_and_its_run`、task-ops
+  `needed_before_hold_race_replan_integration_repair`（replan の読みと書きの間に足した repair の行。replay の例外を外した）。

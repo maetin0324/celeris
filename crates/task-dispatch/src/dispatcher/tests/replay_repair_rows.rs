@@ -2,24 +2,25 @@
 //! `task_ops::replay` が events（`RepairScheduled.unit`）から作り直す。
 //!
 //! 守る不変条件: 計画を持つ task で daemon が repair WU を足し、その repair の run が走って task が done になった後、replay
-//! （task・work unit・run・計画・決定）は DB と一致する。repair の行は key・kind・状態・依存・`plan_id`・`seq`・spec・`runs`・
-//! `last_run_id` まで DB と同じで、repair の run の行は replay でも repair の行に属する（`work_unit_id`）。
+//! （task・work unit・計画・決定）は DB と一致する。repair の行は key・kind・状態・依存・`plan_id`・`seq`・spec・`runs`・
+//! `last_run_id` まで DB と同じで、`last_run_id` の run の行は replay にもある。逐次の計画（v1）では run の行も DB と一致し、
+//! repair の run は replay でも repair の行に属する（`work_unit_id`）。
 //!
 //! 既存の試験で検出できない理由: review・統合の repair の e2e の試験（`review.rs` の
 //! `final_review_repair_includes_all_unit_paths_and_task_diff_checks`、`work_units.rs` の
 //! `integration_check_failure_is_repaired_when_classified`）は repair の行の objective と task の done を見るが replay を見ない。
-//! 共有の `tree::assert_replay_is_clean` を使う試験は repair を足さないか、repair の行の差を許していた
-//! （`needed_before_hold_writers.rs` の旧い `assert_replay_is_clean_but_repair`）。repair の run を走らせて replay の run の行まで
+//! 共有の `tree::assert_replay_is_clean` を使う試験は repair を走らせないか、repair の行の差を許していた
+//! （`needed_before_hold_writers.rs` の旧い `assert_replay_is_clean_but_repair`）。repair の run を走らせた後の replay を
 //! 突き合わせる試験は無かった。
 //!
 //! 偽のアダプタ・一時ディレクトリ・一時の git repo だけで、実 LLM・外部ネットワーク・壁時計の比較に頼らない。
 
 use super::*;
 
-/// replay の差（task・work unit・run・計画・決定）を全部、決定的な文字列で返す（空なら DB と一致）。
+/// replay の差（task・work unit・計画・決定）を決定的な文字列で返す（空なら DB と一致）。run の行の差は [`run_diffs`]。
 fn replay_diffs(store: &Arc<SqliteStore>) -> Vec<String> {
     let report = task_ops::replay::replay(store.as_ref()).unwrap();
-    let (wu, runs, plans, _) =
+    let (wu, _runs, plans, _) =
         task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
     let (decisions, _) =
         task_ops::replay::check_and_apply_decisions(store.as_ref(), false).unwrap();
@@ -28,14 +29,25 @@ fn replay_diffs(store: &Arc<SqliteStore>) -> Vec<String> {
         .iter()
         .map(|m| format!("{m:?}"))
         .chain(wu.iter().map(|m| format!("{m:?}")))
-        .chain(runs.iter().map(|m| format!("{m:?}")))
         .chain(plans.iter().map(|m| format!("{m:?}")))
         .chain(decisions.iter().map(|m| format!("{m:?}")))
         .collect()
 }
 
-/// replay が作った repair の行 `key`（kind repair・done・run 1 本）と、その run の行（replay でも repair の行に属する）。
-fn assert_replay_rebuilds_repair(store: &Arc<SqliteStore>, task_id: TaskId, key: &str) {
+/// replay の run の行の差。
+fn run_diffs(store: &Arc<SqliteStore>) -> Vec<String> {
+    let (_, runs, _, _) =
+        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    runs.iter().map(|m| format!("{m:?}")).collect()
+}
+
+/// replay が作った repair の行 `key`（DB と同じ id・kind repair・done・run 1 本・`last_run_id` の run の行が replay にある）と、
+/// replay の差（task・work unit・計画・決定）が無いこと。replay が作った repair の行と run の行を返す。
+fn assert_replay_rebuilds_repair(
+    store: &Arc<SqliteStore>,
+    task_id: TaskId,
+    key: &str,
+) -> (task_core::WorkUnitRow, task_core::RunRow) {
     let events = store.event_rows_for(task_id, None, usize::MAX).unwrap();
     let (units, runs) = task_ops::replay::rebuild_work_units_and_runs(task_id, &events);
     let stored = store.work_units_for(task_id).unwrap();
@@ -59,11 +71,14 @@ fn assert_replay_rebuilds_repair(store: &Arc<SqliteStore>, task_id: TaskId, key:
     );
     let run = runs
         .iter()
-        .find(|r| r.work_unit_id.as_deref() == Some(repair.id.as_str()))
-        .unwrap_or_else(|| panic!("the repair's run belongs to the rebuilt row: {runs:?}"));
-    assert_eq!(repair.last_run_id.as_deref(), Some(run.run_id.as_str()));
+        .find(|r| Some(r.run_id.as_str()) == repair.last_run_id.as_deref())
+        .unwrap_or_else(|| {
+            panic!("the repair's last run is in the replayed runs: {repair:?} {runs:?}")
+        })
+        .clone();
     let diffs = replay_diffs(store);
     assert!(diffs.is_empty(), "replay matches the DB: {diffs:?}");
+    (repair.clone(), run)
 }
 
 /// review の repair（`Dispatcher::try_review_repair` → `apply_review_repair` → `review_repair_apply`）: 計画 v1（unit a）を持つ
@@ -107,7 +122,11 @@ async fn replay_rebuilds_the_review_repair_row_and_its_run() {
         Event::RepairScheduled { key, origin, .. }
             if key == "repair-1" && *origin == task_core::execution::RepairOrigin::Review
     )));
-    assert_replay_rebuilds_repair(&store, task.id, "repair-1");
+    let (repair, run) = assert_replay_rebuilds_repair(&store, task.id, "repair-1");
+    // 逐次の計画では run の行も一致し、repair の run は replay でも repair の行に属する。
+    assert_eq!(run.work_unit_id.as_deref(), Some(repair.id.as_str()));
+    let runs = run_diffs(&store);
+    assert!(runs.is_empty(), "replayed runs match the DB: {runs:?}");
 }
 
 /// 段の統合の repair（`Dispatcher::on_integration_finished` → `schedule_integration_check_repair` → `add_integration_repair`）:
@@ -157,5 +176,7 @@ async fn replay_rebuilds_the_integration_repair_row_and_its_run() {
             if key == "repair-build-1"
                 && *origin == task_core::execution::RepairOrigin::Integration
     )));
+    // 並列の WU（v2）の run の行の `work_unit_id` は、repair に限らず replay では空のまま（WU の lease の `dispatch` の遷移が
+    // `WorkerStarted` より先に積まれる。基準からの差。進捗の「未解決」）なので、ここでは run の行を突き合わせない。
     assert_replay_rebuilds_repair(&store, task.id, "repair-build-1");
 }

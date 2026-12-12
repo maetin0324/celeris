@@ -809,6 +809,10 @@ pub enum Event {
         /// `review_timeout`）、または planner が replan で自ら書いた repair WU の `"planner"`。
         class: String,
         origin: crate::execution::RepairOrigin,
+        /// ADR-0074 付記（2026-12-12）: daemon が計画の版の外で足した repair WU の行（review・配送・段の統合の repair の writer が、書く
+        /// 行と同じ値を入れる）。replay はここから行を作る。planner の repair（行は計画の版の unit）と、この欄を足す前の event では省く。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<Box<crate::execution::RepairUnit>>,
     },
     /// ADR-0074 D4.3（Phase F3 quota）: 1 run の quota 消費の推定（決定的。`task_core::quota` の
     /// 純粋関数で決める）。`WorkerFinished` には足さない（struct literal の多数の箇所を避けるため、

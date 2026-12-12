@@ -1320,6 +1320,7 @@ fn assert_replay_matches_live_after_blocked_repair_superseded(reason: WorkUnitBl
                 key: repair.key.clone(),
                 class: "merge_base".to_string(),
                 origin: task_core::execution::RepairOrigin::Integration,
+                unit: None,
             },
         )
         .expect("repair scheduled");

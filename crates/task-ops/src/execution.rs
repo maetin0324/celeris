@@ -889,6 +889,8 @@ pub fn plan_replan(
                         key: row.key.clone(),
                         class: "planner".to_string(),
                         origin: task_core::execution::RepairOrigin::Planner,
+                        // 行は計画の版の unit（replay は版から作る）。
+                        unit: None,
                     });
                 }
                 new_work_units.push(row);

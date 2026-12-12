@@ -14,7 +14,7 @@ use task_core::{Event, TaskId, WorkUnitRow, WorkUnitSpec, WorkUnitStatus};
 /// - 書き換える行: 統合 WU を `pending` に戻し lease を外し、`depends_on` と `spec.depends_on` の末尾に repair の key を足した行
 ///   （既にあれば足さない）。
 /// - event: 統合 WU の `running` → `pending`（`reason`）、repair WU の `pending` → `ready`（`integration_repair`）、
-///   `RepairScheduled`（`class`、origin `Integration`）。
+///   `RepairScheduled`（`class`、origin `Integration`、`unit` は足す行。replay が行を作る。ADR-0074 付記 2026-12-12）。
 ///
 /// 待ち（決定の `needed_before`）の止めは呼び出し側が口（`judge_hold`）で同じ transaction の中で当てる。
 pub fn integration_repair_build<'a>(
@@ -72,6 +72,7 @@ pub fn integration_repair_build<'a>(
                 key: row.key.clone(),
                 class: class.to_string(),
                 origin: task_core::execution::RepairOrigin::Integration,
+                unit: Some(Box::new(task_core::execution::RepairUnit::of(&row))),
             },
         ];
         (vec![row], vec![pending], events)

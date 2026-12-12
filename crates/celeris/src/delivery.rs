@@ -570,8 +570,20 @@ fn make_repair(
         ),
         &stamp,
     );
+    // ADR-0074 D6.2・付記（2026-12-12）: repair WU を起こしたこと（class・origin）と、版の外に足す行（`unit`。replay が行を作る）を
+    // 行と同じ書き込みに残す。
+    let repair = rows
+        .last()
+        .ok_or_else(|| StoreError::Invalid("delivery repair: no repair work unit row".into()))?;
+    let scheduled = Event::RepairScheduled {
+        work_unit_id: repair.id.clone(),
+        key: repair.key.clone(),
+        class: class.bucket().to_string(),
+        origin: task_core::execution::RepairOrigin::Delivery,
+        unit: Some(Box::new(task_core::execution::RepairUnit::of(repair))),
+    };
     let judge = &task_ops::decision::hold::judge_hold;
-    store.delivery_repair_apply(d.task_id, vec![event], new_plan, rows, judge)?;
+    store.delivery_repair_apply(d.task_id, vec![event, scheduled], new_plan, rows, judge)?;
     Ok(Some(key))
 }
 

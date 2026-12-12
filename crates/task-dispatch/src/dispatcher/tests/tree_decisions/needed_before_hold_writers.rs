@@ -323,7 +323,8 @@ async fn needed_before_hold_credential_resume() {
 /// （`reviewing`）。決定 w（`needed_before: ["repair-1"]`、origin worker）が open のとき、決定的な検査の不合格
 /// （`cargo fmt` の差分）で `Dispatcher::try_review_repair`（review の結果の取り込みの入口）が repair WU repair-1 を足す。
 /// その直後に repair-1 は `blocked(decision)` で、足した遷移（`pending` → `ready`）の後に止めの遷移（`from` は `ready`）が
-/// 積まれている。w に答えると repair-1 は `ready` に戻る。
+/// 積まれている。w に答えると repair-1 は `ready` に戻る。replay は計画の版の外の repair-1 の行も `RepairScheduled.unit` から作り、
+/// 例外なしに DB と一致する（ADR-0074 付記 2026-12-12）。
 #[tokio::test]
 async fn needed_before_hold_review_repair() {
     const FMT: &str = "cargo fmt --all -- --check";
@@ -382,7 +383,8 @@ async fn needed_before_hold_review_repair() {
 /// 検査の不合格（`cargo fmt` の差分）を `Dispatcher::on_integration_finished`（統合の結果の取り込みの入口）が受け、
 /// `schedule_integration_check_repair` → `add_integration_repair` が段 s1 の repair WU repair-s1-1 を足す。その直後に
 /// repair-s1-1 は `blocked(decision)` で、足した遷移（`pending` → `ready`）の後に止めの遷移（`from` は `ready`）が積まれて
-/// いる。統合 WU は `pending` に戻って repair-s1-1 に依存する。w に答えると repair-s1-1 は `ready` に戻る。
+/// いる。統合 WU は `pending` に戻って repair-s1-1 に依存する。w に答えると repair-s1-1 は `ready` に戻る。replay は repair-s1-1 の
+/// 行も `RepairScheduled.unit` から作り、例外なしに DB と一致する（ADR-0074 付記 2026-12-12）。
 #[tokio::test]
 async fn needed_before_hold_integration_repair() {
     const FMT: &str = "cargo fmt --all -- --check";

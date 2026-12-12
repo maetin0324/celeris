@@ -1287,7 +1287,7 @@ pub fn diff_decisions(
 
 /// ADR-0072 付記（2026-12-12）: `--apply` が書き直さなかった単位と、その理由になった events から作れない行。
 #[derive(Debug, Clone, PartialEq)]
-pub struct ApplyHeld {
+pub struct ReplayApplyHeld {
     /// 書き直さなかった task。`decisions`（全 task の決定を 1 つの表として書き直す）は `None`。
     pub task_id: Option<TaskId>,
     /// events から作れない行（再構築に無く DB にある行）。`<表>:<行>` の形（`work_units:<key>`・`runs:<run_id>`・
@@ -1297,11 +1297,11 @@ pub struct ApplyHeld {
 
 /// `--apply` の結果（`apply` が false なら既定値）。
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ApplyOutcome {
+pub struct ReplayApplyOutcome {
     /// 書き直した単位の数（[`check_and_apply_execution`] は task の数、[`check_and_apply_decisions`] は表を書き直せば 1）。
     pub rewritten: usize,
     /// 書き直さなかった単位。その差は mismatch に残る。
-    pub held: Vec<ApplyHeld>,
+    pub held: Vec<ReplayApplyHeld>,
 }
 
 /// ADR-0079 D15: `celerisctl replay --check` / `--apply` の `decisions` の分。食い違いがあり `apply` なら
@@ -1310,7 +1310,7 @@ pub struct ApplyOutcome {
 pub fn check_and_apply_decisions(
     store: &SqliteStore,
     apply: bool,
-) -> Result<(Vec<DecisionMismatch>, ApplyOutcome), OpsError> {
+) -> Result<(Vec<DecisionMismatch>, ReplayApplyOutcome), OpsError> {
     let tasks = store.list(None)?;
     let mut all_events: Vec<(TaskId, Vec<EventRow>)> = Vec::with_capacity(tasks.len());
     for task in &tasks {
@@ -1319,7 +1319,7 @@ pub fn check_and_apply_decisions(
     let rebuilt = rebuild_decisions(&all_events);
     let stored = store.decisions_list(None)?;
     let mut mismatches = diff_decisions(&rebuilt, &stored);
-    let mut outcome = ApplyOutcome::default();
+    let mut outcome = ReplayApplyOutcome::default();
     if apply && !mismatches.is_empty() {
         let rows_not_in_events: Vec<String> = mismatches
             .iter()
@@ -1331,7 +1331,7 @@ pub fn check_and_apply_decisions(
             outcome.rewritten = 1;
             mismatches.clear();
         } else {
-            outcome.held.push(ApplyHeld {
+            outcome.held.push(ReplayApplyHeld {
                 task_id: None,
                 rows_not_in_events,
             });
@@ -1340,7 +1340,7 @@ pub fn check_and_apply_decisions(
     Ok((mismatches, outcome))
 }
 
-/// ADR-0072 付記（2026-12-12）: 1 つの task の差のうち、events から作れない行（[`ApplyHeld::rows_not_in_events`]）。
+/// ADR-0072 付記（2026-12-12）: 1 つの task の差のうち、events から作れない行（[`ReplayApplyHeld::rows_not_in_events`]）。
 fn execution_rows_not_in_events(
     units: &[WorkUnitMismatch],
     runs: &[RunMismatch],
@@ -1367,7 +1367,7 @@ pub type ExecutionCheckReport = (
     Vec<WorkUnitMismatch>,
     Vec<RunMismatch>,
     Vec<ExecutionPlanMismatch>,
-    ApplyOutcome,
+    ReplayApplyOutcome,
 );
 
 /// `celerisctl replay --check`/`--apply`（ADR-0072 D15: 索引と events が食い違えば events が勝つ）:
@@ -1377,7 +1377,7 @@ pub type ExecutionCheckReport = (
 /// 含めない（3 つの表のうちどれか 1 つでも食い違えば、そのタスクの 3 つとも書き直す。
 /// `execution_plans`/`work_units`/`runs` は互いに `plan_id`/`work_unit_id` で参照し合うため、
 /// 一部だけ書き直すと整合が崩れる）。ただし events から作れない行（再構築に無く DB にある行）を持つ task は、
-/// 置き換えるとその行が消えるので 3 つの表とも書き直さず、差を mismatch に残して [`ApplyOutcome::held`] に挙げる
+/// 置き換えるとその行が消えるので 3 つの表とも書き直さず、差を mismatch に残して [`ReplayApplyOutcome::held`] に挙げる
 /// （ADR-0072 付記（2026-12-12））。
 pub fn check_and_apply_execution(
     store: &SqliteStore,
@@ -1387,7 +1387,7 @@ pub fn check_and_apply_execution(
     let mut wu_mismatches = Vec::new();
     let mut run_mismatches = Vec::new();
     let mut plan_mismatches = Vec::new();
-    let mut outcome = ApplyOutcome::default();
+    let mut outcome = ReplayApplyOutcome::default();
     for task in &tasks {
         let events = store.event_rows_for(task.id, None, usize::MAX)?;
         let (rebuilt_units, rebuilt_runs) = rebuild_work_units_and_runs(task.id, &events);
@@ -1423,7 +1423,7 @@ pub fn check_and_apply_execution(
                 r_mm.clear();
                 p_mm.clear();
             } else {
-                outcome.held.push(ApplyHeld {
+                outcome.held.push(ReplayApplyHeld {
                     task_id: Some(task.id),
                     rows_not_in_events,
                 });

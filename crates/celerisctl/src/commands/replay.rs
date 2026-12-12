@@ -11,7 +11,9 @@ use std::process::ExitCode;
 
 use clap::Args;
 
-use task_ops::replay::{ApplyHeld, check_and_apply_decisions, check_and_apply_execution, replay};
+use task_ops::replay::{
+    ReplayApplyHeld, check_and_apply_decisions, check_and_apply_execution, replay,
+};
 
 use task_core::SqliteStore;
 
@@ -124,7 +126,7 @@ pub fn run(store: &SqliteStore, args: ReplayArgs) -> Result<ExitCode, CliError> 
 }
 
 /// ADR-0072 付記（2026-12-12）: `--apply` が書き直さなかった単位（task か `decisions` の表）と理由の 1 行。
-fn held_line(held: &ApplyHeld) -> String {
+fn held_line(held: &ReplayApplyHeld) -> String {
     let scope = match held.task_id {
         Some(task_id) => format!("task={task_id}"),
         None => "table=decisions".to_string(),
@@ -237,7 +239,7 @@ mod tests {
     #[test]
     fn held_line_names_the_task_or_the_decisions_table_and_the_rows() {
         let task_id = task_core::TaskId::new();
-        let task = ApplyHeld {
+        let task = ReplayApplyHeld {
             task_id: Some(task_id),
             rows_not_in_events: vec!["work_units:repair-1".into(), "runs:r9".into()],
         };
@@ -247,7 +249,7 @@ mod tests {
                 "APPLY_HELD task={task_id} reason=rows_not_in_events rows=work_units:repair-1,runs:r9"
             )
         );
-        let decisions = ApplyHeld {
+        let decisions = ReplayApplyHeld {
             task_id: None,
             rows_not_in_events: vec!["decisions:d1".into()],
         };

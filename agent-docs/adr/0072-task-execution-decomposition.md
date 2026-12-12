@@ -1720,9 +1720,9 @@ task 01M9MYR72RHTQ1G7PB47G7BBNR。「Phase E4b 実装時の逸脱・明確化」
 1. **規則**: 「events から作れない行」は、`presence` の差で replayed が `<missing>` のもの（再構築に無く DB にある行）とする。
    `work_units`（key）・`runs`（run_id）・`execution_plans`（version）のどれかにその行がある task は、`--apply` でも 3 つの表を
    どれも書き直さない。その task の差（作れない行の差と、他の値の差のすべて）は mismatch に残し、`check_and_apply_execution` の戻り値の
-   `ApplyOutcome.held` に task と行（`work_units:<key>`・`runs:<run_id>`・`execution_plans:v<version>`）を挙げる。`celerisctl replay` は
+   `ReplayApplyOutcome.held` に task と行（`work_units:<key>`・`runs:<run_id>`・`execution_plans:v<version>`）を挙げる。`celerisctl replay` は
    `APPLY_HELD task=<id> reason=rows_not_in_events rows=<行>,…` を出し、差が残るので exit 1。作れない行の無い task は従来どおり 3 表とも
-   書き直す（`ApplyOutcome.rewritten`。部分適用しない理由は E4b のまま）。判定は `task_ops::replay` の `not_in_events` の 1 か所。
+   書き直す（`ReplayApplyOutcome.rewritten`。部分適用しない理由は E4b のまま）。判定は `task_ops::replay` の `not_in_events` の 1 か所。
 2. **理由**: D5 の「events が正本」は、events が述べている行の値について events が勝つ、という意味である。再構築に行が無いのは、events が
    「その行は無い」と述べたからではなく、replay がその行を作る材料（spec を運ぶ event の欄など）を持たないからである。置き換えると行
    （spec・branch・head・run との結び付き）が消え、events からも戻せない（CLAUDE.md「データは失わない」）。値の差（`status` など）と、
@@ -1732,11 +1732,11 @@ task 01M9MYR72RHTQ1G7PB47G7BBNR。「Phase E4b 実装時の逸脱・明確化」
    正しく指すかを replay は確かめられない。task 単位で止めて人に差を見せる。
 4. **`decisions`（ADR-0079 R1a 付記 7.）も同じ規則**: `check_and_apply_decisions` の `decisions_replace` も表をまるごと置き換えるので、
    同じ消え方をする。表に `DecisionRequested` の無い行があれば表を書き直さない（表は全 task の決定を 1 度に書き直すので、止める単位は表。
-   `ApplyHeld.task_id = None`、`rows` は `decisions:<id>`、CLI は `APPLY_HELD table=decisions …`）。製品の writer はこの行を作らない
+   `ReplayApplyHeld.task_id = None`、`rows` は `decisions:<id>`、CLI は `APPLY_HELD table=decisions …`）。製品の writer はこの行を作らない
    （行を入れるのは `DecisionRequested` を積む書き込みの中の `apply_tree_event_tx` と `decisions_replace` だけで、読めない event は replay を
    error で止め、task の行は消さない）。当たるのは手で入れた行と壊れた DB だけである。
 5. **変えないもの**: 行の作り方（`rebuild_work_units_and_runs`・`rebuild_execution_plans`・`rebuild_decisions`）、`--check` の出力の既存の
    項目（`WORK_UNIT_MISMATCH`・`RUN_MISMATCH`・`EXECUTION_PLAN_MISMATCH`・`DECISION_MISMATCH`・要約の行）、events。`apply = false` の
-   戻り値の `ApplyOutcome` は既定値（書き直し 0、`held` 空）。
+   戻り値の `ReplayApplyOutcome` は既定値（書き直し 0、`held` 空）。
 6. **作れない行のある task を直す道**: replay はその行を作らないし消さない。行を作る event の欄を足す変更（例: ADR-0074 の
    `RepairScheduled.unit`）か、人が行の要否を決めて直す。

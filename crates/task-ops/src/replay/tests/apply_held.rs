@@ -172,9 +172,9 @@ fn apply_keeps_a_task_whose_work_unit_rows_events_cannot_rebuild() {
     // 書き直さなかった task と理由（events から作れない行）が戻り値に出る。
     assert_eq!(
         applied,
-        ApplyOutcome {
+        ReplayApplyOutcome {
             rewritten: 1,
-            held: vec![ApplyHeld {
+            held: vec![ReplayApplyHeld {
                 task_id: Some(held.id),
                 rows_not_in_events: vec!["work_units:repair-1".to_string()],
             }],
@@ -232,9 +232,9 @@ fn apply_keeps_a_task_whose_run_or_plan_rows_events_cannot_rebuild() {
     );
     assert_eq!(
         applied,
-        ApplyOutcome {
+        ReplayApplyOutcome {
             rewritten: 0,
-            held: vec![ApplyHeld {
+            held: vec![ReplayApplyHeld {
                 task_id: Some(task.id),
                 rows_not_in_events: vec![
                     "runs:r-orphan".to_string(),
@@ -293,9 +293,9 @@ fn apply_keeps_the_decisions_table_with_a_row_events_cannot_rebuild() {
     );
     assert_eq!(
         applied,
-        ApplyOutcome {
+        ReplayApplyOutcome {
             rewritten: 0,
-            held: vec![ApplyHeld {
+            held: vec![ReplayApplyHeld {
                 task_id: None,
                 rows_not_in_events: vec!["decisions:dec-stray".to_string()],
             }],

@@ -16,8 +16,8 @@ updated: 2026-12-12
 
 - `task_ops::replay::check_and_apply_execution` は、`apply` のとき、task の差に events から作れない行（`presence` の差で replayed が
   `<missing>`。再構築に無く DB にある行）が `work_units`・`runs`・`execution_plans` のどれかにあれば、その task の 3 つの表を書き直さない。
-  その task の差はすべて mismatch に残し、戻り値の 4 つ目 `ApplyOutcome` の `held` に task と行（`work_units:<key>`・`runs:<run_id>`・
-  `execution_plans:v<version>`）を挙げる。作れない行の無い task は今までどおり 3 表とも書き直す（`ApplyOutcome.rewritten`）。
+  その task の差はすべて mismatch に残し、戻り値の 4 つ目 `ReplayApplyOutcome` の `held` に task と行（`work_units:<key>`・`runs:<run_id>`・
+  `execution_plans:v<version>`）を挙げる。作れない行の無い task は今までどおり 3 表とも書き直す（`ReplayApplyOutcome.rewritten`）。
 - `celerisctl replay --apply` は書き直さなかった単位ごとに `APPLY_HELD task=<id> reason=rows_not_in_events rows=<行>,…` を出す。差が残るので
   exit 1。
 - 決定の分（`check_and_apply_decisions`）にも同じ消え方があった（下の「## 決定の分を確かめた結果」）。同じ規則にした
@@ -37,13 +37,13 @@ updated: 2026-12-12
 4. 選択肢: (a) 作れない行のある task は 3 表とも書き直さない（採用。依頼どおり。3 表は `plan_id`・`work_unit_id`・`depends_on` で参照し合う
    ので、一部だけ書き直さない E4b の理由が残る）。(b) 作れない行を残して他を書き直す（合成）: 残した行が書き直した版・行を正しく指すかを
    replay は確かめられない。(c) 作れない行を events から作る: 材料の event が無い（events は書き換えない）。戻り値は 4 つ目の `usize` を
-   `ApplyOutcome { rewritten, held }` に変えた（呼び出しの多くは `_` で受けるので、変えたのは件数を読む試験の 19 か所と celerisctl だけ）。
-5. 新しい状態・分岐・fallback・port: 分岐 1 つ（作れない行があれば書き直さない）と型 `ApplyOutcome`・`ApplyHeld`。fallback・切替の flag は無い。
-6. 撤去対象: 戻り値の `applied_task_count`（`usize`）と `check_and_apply_decisions` の `bool`（`ApplyOutcome` に置き換え）。ADR-0074 付記 4. の
+   `ReplayApplyOutcome { rewritten, held }` に変えた（呼び出しの多くは `_` で受けるので、変えたのは件数を読む試験の 19 か所と celerisctl だけ）。
+5. 新しい状態・分岐・fallback・port: 分岐 1 つ（作れない行があれば書き直さない）と型 `ReplayApplyOutcome`・`ReplayApplyHeld`。fallback・切替の flag は無い。
+6. 撤去対象: 戻り値の `applied_task_count`（`usize`）と `check_and_apply_decisions` の `bool`（`ReplayApplyOutcome` に置き換え）。ADR-0074 付記 4. の
    「`replay --apply` はその task の行を消すので … `--apply` を使わない」には、付記で解いたことの注記を足した（本文は残す）。
 7. 不変条件と試験: `--apply` は events から作れない行を消さない（`replay::tests::apply_held` の 3 件、celerisctl の
    `run_apply_keeps_a_task_with_a_row_not_in_events_and_fails`）。作れない行の無い task は書き直す（同じ試験の 2 つ目の task と、既存の
-   `check_and_apply_execution_fixes_a_corrupted_index` など。書き直した試験は `ApplyOutcome { rewritten: 1, held: [] }` を見る）。
+   `check_and_apply_execution_fixes_a_corrupted_index` など。書き直した試験は `ReplayApplyOutcome { rewritten: 1, held: [] }` を見る）。
 
 ## 変更（commit の件名）
 
@@ -53,7 +53,7 @@ updated: 2026-12-12
 - `replay-apply-hold: 進捗` — この file。
 
 変えた file: `crates/task-ops/src/replay.rs`、`crates/celerisctl/src/commands/replay.rs`、試験 `crates/task-ops/src/replay/tests.rs`
-（子 module の宣言と `ApplyOutcome` の assert）・`crates/task-ops/src/replay/tests/apply_held.rs`（新規）・
+（子 module の宣言と `ReplayApplyOutcome` の assert）・`crates/task-ops/src/replay/tests/apply_held.rs`（新規）・
 `crates/task-ops/src/execution/tests.rs`・`crates/task-dispatch/src/dispatcher/tests/tree.rs`（件数を `.rewritten` で読む）。
 
 ## 試験
@@ -68,7 +68,7 @@ updated: 2026-12-12
 
 既存の試験の変更: `--apply` の件数を読む assert を `applied.rewritten` にした（意味は同じ）。`--apply` で書き直す試験 4 か所
 （`check_and_apply_execution_fixes_a_corrupted_index`・`check_and_apply_execution_rebuilds_the_replanned_execution_plans_history`・
-`replay_rebuilds_decisions_and_child_links` の 2 か所）は `ApplyOutcome { rewritten: 1, held: Vec::new() }` と比べ、作れない行の無い task が
+`replay_rebuilds_decisions_and_child_links` の 2 か所）は `ReplayApplyOutcome { rewritten: 1, held: Vec::new() }` と比べ、作れない行の無い task が
 今までどおり書き直されることを確かめる。弱めた・消した試験は無い。
 
 ## 直す前の失敗と直した後の通過
@@ -94,7 +94,7 @@ cargo nextest run -p task-ops --no-fail-fast -E 'test(/replay::tests::apply_held
   （`grep -rn insert_decision_tx crates/task-core/src`）。読めない event は `read_event_rows` が error を返して replay を止める（黙って
   飛ばさない）。`tasks` の行を消す writer は無い（`grep -rn "DELETE FROM tasks" crates/task-core/src` が 0 件）。当たるのは手で入れた行と
   壊れた DB だけ。
-- 対応: execution と同じ規則にした（付記 4.）。表は全 task の決定を 1 度に書き直すので、止める単位は表（`ApplyHeld.task_id = None`）。
+- 対応: execution と同じ規則にした（付記 4.）。表は全 task の決定を 1 度に書き直すので、止める単位は表（`ReplayApplyHeld.task_id = None`）。
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 

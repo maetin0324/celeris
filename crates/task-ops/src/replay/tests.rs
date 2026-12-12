@@ -930,7 +930,7 @@ fn check_and_apply_execution_fixes_a_corrupted_index() {
     assert_eq!(plan_mm, Vec::new(), "{plan_mm:?}");
     assert_eq!(
         applied,
-        ApplyOutcome {
+        ReplayApplyOutcome {
             rewritten: 1,
             held: Vec::new()
         }
@@ -1077,7 +1077,7 @@ fn check_and_apply_execution_rebuilds_the_replanned_execution_plans_history() {
     assert_eq!(plan_mm, Vec::new(), "{plan_mm:?}");
     assert_eq!(
         applied,
-        ApplyOutcome {
+        ReplayApplyOutcome {
             rewritten: 1,
             held: Vec::new()
         }
@@ -1700,7 +1700,7 @@ fn replay_rebuilds_decisions_and_child_links() {
     assert!(mm.is_empty(), "{mm:?}");
     assert_eq!(
         applied,
-        ApplyOutcome {
+        ReplayApplyOutcome {
             rewritten: 1,
             held: Vec::new()
         }
@@ -1730,7 +1730,7 @@ fn replay_rebuilds_decisions_and_child_links() {
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
     assert_eq!(
         applied,
-        ApplyOutcome {
+        ReplayApplyOutcome {
             rewritten: 1,
             held: Vec::new()
         }

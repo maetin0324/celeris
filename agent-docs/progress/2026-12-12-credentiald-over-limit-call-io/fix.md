@@ -85,12 +85,17 @@ CPU 負荷・sleep による調整・確率的な反復・再試行・ignore は
 - `git diff --quiet $(git merge-base HEAD main) HEAD -- crates/celeris-credentiald/src/ipc.rs` → exit 0（差分なし）。
 - 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は ADR 1 件・`crates/celeris-credentiald/src/injection_ipc.rs`・
   `crates/celeris-credentiald/tests/injection_ipc.rs`・この fix.md。
-- `bash scripts/dev/test-affected.sh` の結果は下の「test-affected」節に書く。
+- `bash scripts/dev/test-affected.sh` → exit 0（17 分 49 秒）。対象は celeris-credentiald と逆依存の celeris・
+  celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker、web の typecheck+unit。nextest は
+  6647 tests run: 6647 passed, 34 skipped、web の vitest は 108 files・777 tests passed、repo health は mode=full で
+  verdict=pass（new=0、worsened=0）。実行は commit『credentiald-call-io fix: 記録 fix.md』の HEAD（コードは最後の commit と
+  同じ。後の commit はこの記録の追記だけ）。
 
 ## commit
 
 - 『credentiald-call-io fix: call_raw は長さ prefix の 1 応答を読み、上限超えの拒否を応答として返す』
 - 『credentiald-call-io fix: 記録 fix.md』
+- 『credentiald-call-io fix: 記録に test-affected の結果を書く』
 
 ## 未解決事項
 

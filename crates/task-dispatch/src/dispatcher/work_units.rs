@@ -1624,38 +1624,37 @@ impl Dispatcher {
 
     /// ADR-0072 D9・ADR 2026-12-09-wu-continuation-checkpoint D4: この WU の continuation の文脈を `runs` 索引の現在の窓
     /// （[`task_core::execution_plan::checkpoint_window`]）から組み、checkpoint は store が導いた `wu.last_checkpoint_run_id` の run
-    /// から読む。渡す条件は導出値があることと呼び出し元の `is_continuation`（`needs_continuation`、または auto-leaf で `continuations > 0`）。
+    /// から読む。渡す条件は呼び出し元の `is_continuation`（`needs_continuation`、または auto-leaf で `continuations > 0`）と、導出値か
+    /// job の結果があること。ADR 2026-12-12-dagbench-notice-after-wait-stall D1・D2: job の結果は窓の最も新しい run の wait 行（WU
+    /// の遷移と同じ transaction。ADR-0090 D2）から導き、`runs.status` を見ない。`runs` の行を閉じる前に daemon が落ちた run の後も
+    /// 渡し、そのとき checkpoint は JSON `null`、`previous_end` は `waiting(cluster_jobs)` にする（`prior_runs` は索引の値のまま）。
     pub(super) fn work_unit_continuation_context(
         &self,
         wu: &task_core::WorkUnitRow,
     ) -> Option<task_worker::ContinuationContext> {
-        let checkpoint_run = wu.last_checkpoint_run_id.as_deref()?;
         let runs = self.store.runs_for_work_unit(&wu.id).ok()?;
         let window = task_core::execution_plan::checkpoint_window(wu, runs);
         let last = window.last()?;
-        let after_wait = last.status == task_core::RunIndexStatus::Waiting;
-        let cp = window.iter().find(|r| r.run_id == checkpoint_run)?;
-        let checkpoint_json = serde_json::to_value(cp.checkpoint.as_ref()?).ok()?;
-        let previous_end = match last.status {
-            task_core::RunIndexStatus::Yielded => "yielded".to_string(),
-            task_core::RunIndexStatus::Waiting => "waiting(cluster_jobs)".to_string(),
-            other => other.as_str().to_string(),
+        let task_id = wu.task_id.parse::<TaskId>().ok();
+        let cluster_jobs =
+            task_id.and_then(|t| self.work_unit_cluster_jobs(t, &wu.id, &last.run_id));
+        let checkpoint_json = match wu.last_checkpoint_run_id.as_deref() {
+            Some(id) => {
+                let cp = window.iter().find(|r| r.run_id == id)?;
+                serde_json::to_value(cp.checkpoint.as_ref()?).ok()?
+            }
+            None => cluster_jobs.as_ref().map(|_| serde_json::Value::Null)?,
         };
-        let cluster_jobs = if after_wait {
-            wu.task_id
-                .parse::<TaskId>()
-                .ok()
-                .and_then(|task_id| self.work_unit_cluster_jobs(task_id, &wu.id, &last.run_id))
-        } else {
-            None
-        };
+        let previous_end = cluster_jobs
+            .as_ref()
+            .map_or(last.status.as_str(), |_| "waiting(cluster_jobs)");
         let prior_runs: Vec<String> = window
             .iter()
             .map(|r| format!("Run #{} {}", r.seq, r.status.as_str()))
             .collect();
         Some(task_worker::ContinuationContext {
             run_seq: wu.runs + 1,
-            previous_end,
+            previous_end: previous_end.to_string(),
             checkpoint: checkpoint_json,
             prior_runs,
             cluster_jobs,

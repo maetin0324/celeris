@@ -1740,3 +1740,31 @@ task 01M9MYR72RHTQ1G7PB47G7BBNR。「Phase E4b 実装時の逸脱・明確化」
    戻り値の `ReplayApplyOutcome` は既定値（書き直し 0、`held` 空）。
 6. **作れない行のある task を直す道**: replay はその行を作らないし消さない。行を作る event の欄を足す変更（例: ADR-0074 の
    `RepairScheduled.unit`）か、人が行の要否を決めて直す。
+
+## 付記（2026-12-12、並列 WU の run）: replay は `dispatch` の遷移で run を WU に結ぶ（遷移が `WorkerStarted` の前でも後でも）
+
+task 01M9MYR739890D1XF7VD3RYNTA。D5 の `runs` 索引（`work_unit_id`・`seq`）と E1 の `run_seq`、「Phase E2 実装時の逸脱・明確化」の
+「`WorkerStarted`/`WorkerFinished` に `work_unit_id` を足さなかった」に、replay の規則を足す。本文は書き換えない。記録は
+`agent-docs/progress/2026-12-12-replay-parallel-wu-run-rows/`（`repro.md`・`fix.md`）。
+
+- **背景**: run を WU に結ぶ event は `WorkUnitTransitioned{reason: "dispatch", run_id}` だけである（`WorkerStarted` は `work_unit_id` を
+  運ばない。E2 の明確化）。逐次の計画（v1）の writer（task-dispatch `start_work_unit_run`）は `WorkerStarted` を積んだ後に `dispatch` の
+  遷移を積むが、並列の WU（v2）の writer（task-core `acquire_work_unit_lease`、ADR-0074 D1.5）は lease を取るトランザクションで先に
+  `dispatch` の遷移を積み、その後に `WorkerStarted` を積む。replay（`rebuild_work_units_and_runs`）は `dispatch` の遷移の時点で既にある
+  run の行だけを WU に結んでいたので、v2 の run の行は `work_unit_id` が空、`seq` が task の worker run の通し番号になり、DB と食い違った
+  （ADR-0079 の「付記: R1b」16. が挙げた差のうち、並列 WU の run の `work_unit_id` / `seq` の分）。
+
+1. **規則**: `dispatch` の遷移が run（`run_id`）をその WU に結ぶ。run の行の `work_unit_id` はその WU の行の id、`seq` はその遷移の後の
+   WU の `runs`（WU の中の run 番号。writer の `start_work_unit_run` が書く `wu.runs + 1` と同じ値）。遷移が `WorkerStarted` の後に来ても
+   前に来ても同じ行になる。前に来たときは結び付き（run_id → WU の id とその WU の run 番号）を覚え、`WorkerStarted` が行を作るときに当てる。
+   継続（`continue`）・再試行（`retry`）の run も `dispatch` の遷移を通るので同じ規則で番号が付く。
+2. **WU に属さない run は従来どおり**: `seq` は role ごとの task の通し番号（reviewer は別の連番。「Phase E2b 実装時の逸脱・明確化」）。
+   worker の連番は planner の run と WU の run も数える（WU に結んだ run の行の `seq` は WU の run 番号で上書きするが、連番は進める。
+   直す前と同じ数え方）。
+3. **理由**: writer と event の形を変えない。run を WU に結ぶ情報は `dispatch` の遷移の `run_id` に既にあり、replay が event の順に
+   依らずに読めば足りる。`WorkerStarted` に `work_unit_id` を足す道は E2 で採らなかった理由（組み立て箇所の機械的な変更）が今も当たり、
+   v2 の writer の順を `WorkerStarted` の後に変える道は lease の取得と遷移を 1 トランザクションに置いた ADR-0074 D1.5 を崩す。
+4. **変えないもの**: run の行の本番の書き込み（task-core・task-dispatch）、events、従来の順（v1）の task と計画を持たない task の run の行、
+   planner の run の行の作り方（replay の planner の run の role は従来のまま。ADR-0079「付記: R1b」16. の planner の分はこの付記の範囲外）。
+   実装は `task_ops::replay` の `RunSeqs`。試験は task-ops `replay/tests/parallel_wu_runs.rs`（接頭辞 `parallel_wu_run_rows_`）と task-dispatch
+   `dispatcher/tests/replay_parallel_wu_runs.rs`・`replay_repair_rows.rs` の `replay_rebuilds_the_integration_repair_row_and_its_run`。

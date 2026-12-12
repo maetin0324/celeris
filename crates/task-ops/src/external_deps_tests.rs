@@ -176,8 +176,9 @@ fn unit_status(store: &SqliteStore, task_id: TaskId, key: &str) -> Option<WorkUn
 fn assert_replay_is_clean(store: &SqliteStore) {
     let report = crate::replay::replay(store).unwrap();
     assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
-    let (wu, _runs, plans, _) = crate::replay::check_and_apply_execution(store, false).unwrap();
+    let (wu, runs, plans, _) = crate::replay::check_and_apply_execution(store, false).unwrap();
     assert!(wu.is_empty(), "{wu:?}");
+    assert!(runs.is_empty(), "{runs:?}");
     assert!(plans.is_empty(), "{plans:?}");
     let (decisions, _) = crate::replay::check_and_apply_decisions(store, false).unwrap();
     assert!(decisions.is_empty(), "{decisions:?}");

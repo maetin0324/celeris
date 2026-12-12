@@ -3154,6 +3154,9 @@ mod orphan_takeover;
 /// 持ち主の居ない `running` の `runs` 行（lease を持たない reviewer run 等）の取り残しと照合
 /// （`src/dispatcher/tests/ownerless_runs.rs`）。
 mod ownerless_runs;
+/// replay が並列の WU（v2）の run の行の `work_unit_id`・`seq` を DB と同じに作る
+/// （`src/dispatcher/tests/replay_parallel_wu_runs.rs`）。
+mod replay_parallel_wu_runs;
 /// ADR-0074 付記（2026-12-12）: replay が daemon の足した repair の行と run を作り直す
 /// （`src/dispatcher/tests/replay_repair_rows.rs`）。
 mod replay_repair_rows;

@@ -1644,9 +1644,11 @@ fn unit_replay_mismatches(store: &Arc<SqliteStore>) -> Vec<String> {
 fn assert_replay_is_clean_but(store: &Arc<SqliteStore>, baseline: &[String]) {
     let report = task_ops::replay::replay(store.as_ref()).unwrap();
     assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
-    let (_wu, _runs, plans, _) =
+    let (_wu, runs, plans, _) =
         task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
     assert!(plans.is_empty(), "{plans:?}");
+    let runs = super::super::tree::wu_run_replay_mismatches(store, runs);
+    assert!(runs.is_empty(), "{runs:?}");
     assert_eq!(unit_replay_mismatches(store), baseline);
     let (decisions, _) =
         task_ops::replay::check_and_apply_decisions(store.as_ref(), false).unwrap();

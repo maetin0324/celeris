@@ -127,9 +127,10 @@ fn events(env: &TestEnv, id: TaskId) -> Vec<Event> {
 fn assert_replay_is_clean(env: &TestEnv) {
     let report = task_ops::replay::replay(&env.store).expect("replay");
     assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
-    let (wu, _runs, plans, _) =
+    let (wu, runs, plans, _) =
         task_ops::replay::check_and_apply_execution(&env.store, false).expect("replay execution");
     assert!(wu.is_empty(), "{wu:?}");
+    assert!(runs.is_empty(), "{runs:?}");
     assert!(plans.is_empty(), "{plans:?}");
     let (decisions, _) =
         task_ops::replay::check_and_apply_decisions(&env.store, false).expect("replay decisions");

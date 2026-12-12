@@ -71,6 +71,12 @@ repo health の基準は `git merge-base HEAD main` で、その版の driver.py
   （copy_goal_grader 7・driver_standin 20・driver_usage 48・pilot_budget 23・pilot_daemon 11・pilot_drain 15・pilot_effect 21・pilot_gate 44・stub_cos 35 件）。
 - `scripts/dev/parent-eval-blind/test_{driver,pilot_compare,pilot_score,research}.py` → 全て exit 0（21・20・26・16 件）。
 - `sh scripts/dev/long-horizon-pilot/test-git-seed.sh`・`sh …/test-stub-reviewer.sh`・`bash …/test-launcher-refusals.sh` → 全て exit 0。
+- `bash scripts/dev/test-affected.sh` → exit 0（234 秒。crate の試験は対象外で、long-horizon-pilot・parent-eval-blind の Python の試験と
+  上の 3 本の shell の試験を流した）。repo-health は `verdict=pass exit=0 fail_grade=0 new=0 worsened=3`。worsened の 3 件は
+  `dup.contract`（`UsageError`・`Outcome`）と `dup.public-surface`（`fn:check`）で、証拠の path に `pilot_usage_gaps.py`・`driver.py` は無い
+  （main の merge-base からの、この WU より前の commit の分）。
+- `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0（Rust は変えていない）。
+- 変えた path は `sh "$CELERIS_WU_SCOPE_PATHS"` で 4 件（この記録・`driver.py`・`pilot_usage_gaps.py`・`test_driver_usage.py`）。
 
 ## 未解決
 

@@ -1,7 +1,7 @@
 ---
 title: fix-atomic — settle_task_run_decisions を run_settlement::task_run に置き、返しを max_retries で数えて上限で質問にする
 tasks: [01M9HW5CJNFFKVQNSQNE0C1HJB]
-status: blocked
+status: done
 completed: 2026-12-12
 updated: 2026-12-12
 ---
@@ -14,7 +14,9 @@ updated: 2026-12-12
 `execution_scheduler::returned_cap_question`）になる。`WorkerError{retryable: true/false}` とその他の trigger は置き換えず理由を足すだけ。
 固定の名前の 3 つの試験を足し、top-level の試験は直す前の code で落ちることを確かめた。基準は `$CELERIS_WU_BASE`。
 
-WU の範囲の check が `scripts/dev/long-horizon-pilot/test_stub_cos.py` を範囲外にしているため、この WU は done を返さず plan_issue で返した（下の「範囲の check と plan_issue」）。
+前の試行は WU の範囲の check が `scripts/dev/long-horizon-pilot/test_stub_cos.py` を範囲外にしていたので plan_issue で返した。計画 v6 が
+範囲に `test_stub_cos.py` を足したので、この試行は前の試行の commit を変えずに同じ worktree で全ての check と repo-health を流し直し、
+done を返した（下の「範囲の check と plan_issue（解決済み）」）。
 
 ## 実装前 brief
 1. 根本原因: 消した D4 の atomic の返しは `WorkerDone` と `WorkerError{..}` を `Continue{advance}` に置き換えていた。`advance` は transition で
@@ -100,9 +102,10 @@ WU の範囲の check が `scripts/dev/long-horizon-pilot/test_stub_cos.py` を�
 - `cargo fmt --all -- --check` → **exit 0**。
 - `cargo nextest run -p task-dispatch -E 'test(strategy_rewrite_approve) | test(strategy_doc_type) | test(decision_fail_closed) | test(settle_task_run)'`
   → **25 tests run: 25 passed**（固定の名前の 3 つを含む）。
-- WU の範囲の check（計画の `scope` の command）→ exit 1、範囲外は `scripts/dev/long-horizon-pilot/test_stub_cos.py` だけ（下）。
+- WU の範囲の check（計画の `scope` の command）→ 前の試行は exit 1（範囲外は `scripts/dev/long-horizon-pilot/test_stub_cos.py` だけ）。
+  計画 v6 の範囲では exit 0（下の「計画 v6 での流し直し」）。
 
-## 範囲の check と plan_issue
+## 範囲の check と plan_issue（解決済み）
 - stub の CoS が作る次の版の文書 task の `max_retries` は D8 で 1 以上が要る。base の 0 のまま（`stub_harness.py` と `test_stub_cos.py` を
   base に戻し）この WU の code で `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/stub0"` を流すと **exit 1**
   （launcher `exit=1 wall=353s`、試行 C11 new s1 `end=wall_limit`・phase `waiting`。op `stub_v2_type_rejected` の後、v2 の文書 task は
@@ -112,9 +115,10 @@ WU の範囲の check が `scripts/dev/long-horizon-pilot/test_stub_cos.py` を�
   `test_stub_cos.py` は範囲の正規表現 `stub_[a-z_]*\.py` に当たらない。どう直しても範囲の check か stub の手順のどちらかが落ちるので、
   done を返さず plan_issue で返した（直し方: fix-atomic の範囲に `^scripts/dev/long-horizon-pilot/test_stub_cos\.py$` を足す。変更は
   このブランチに commit 済み）。
+- 解決: 計画 v6 が fix-atomic の範囲に `^scripts/dev/long-horizon-pilot/test_stub_cos\.py$` を足した。この試行で範囲の check は exit 0
+  （範囲内の変更 path は 13 件、範囲外 0 件）。code と `stub_harness.py`・`test_stub_cos.py` は前の試行の commit のままで変えていない。
 
 ## 未解決事項
-- 範囲の check が通らない（上の「範囲の check と plan_issue」）。計画の直しを待つ。
 - stub の手順は下の「stub の手順」のとおり前の試行の HEAD（`max_retries` 2、入力の struct の版）で通った。この試行の code の変更は
   入力の渡し方だけで判断は同じなので、この試行では max_retries 0 の対照（上）だけを流した。段の統合の後の提出時の HEAD では reclose2 が流し直す。
 - 使い切った後は書き直し 1 回ごとに人の答えが要る（D8 の 3）。実 LLM の CoS が文書 task を `max_retries` 0 で作ると最初の返しで人に聞く。

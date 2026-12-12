@@ -186,7 +186,8 @@ main に rebase し、`clippy-tests entry: …` の commit の後に実行した
 - `bash scripts/dev/test-affected.sh` → exit 0（1345 秒。対象は 13 crate と web・ts-verify。nextest: `Summary [ 930.435s] 9126 tests run: 9126 passed (28 slow), 35 skipped`。
   web: `Tests  777 passed (777)`。test-ts-verify: `20 passed, 0 failed`。repo-health: `verdict=pass`、new=0・worsened=0）。
 - 上の検査の後の変更はこの節の記入だけ。記入の後に `bash scripts/dev/check-health.sh`・`sh scripts/dev/progress-index.sh --check`・
-  `cargo fmt --all -- --check` を再実行した: CHECK_AFTER_RESULT
+  `cargo fmt --all -- --check` を再実行した: 3 本とも exit 0
+  （check-health: `verdict=pass`、new=0・worsened=0。progress-index: `ok`）。
 
 ## 未解決
 

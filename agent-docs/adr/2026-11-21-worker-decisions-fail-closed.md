@@ -203,11 +203,14 @@ unit settle-atomic が上の「atomic の規則」を入れた。owner は `run_
   （task-ops `project_snapshot::strategy_approval::strategy_approval_check`。`celeris.strategy/1` の `validate_document` と、問いが指す成果物と
   file の照合）だけで落ちたもの。`task_core::decision::prepare_worker_decisions_verified` はこの要求を D1 (b) の `rejected` のまとめに入れず、
   batch の `returned` に入れて書き手の次の run に返す。
-- 返し方: atomic の run は task を ready に戻す（`task_core::decision::return_to_writer`）。leaf（WU）の run は WU の check の後の決着で、WU を done に
+- 返し方: atomic の run は、木の節点か否かに依らず、返しを task の `max_retries` で数える（task-dispatch
+  `run_settlement::settle_task_run_decisions`。[付記 pivot-fix4 D8](2026-12-07-goal-loop-real-llm-loop.md)）。余地があれば
+  `WorkerError{retryable: true}` の retry（`attempts` +1、`ready`）、使い切れば `WorkerQuestion` で人に聞く。`WorkerError{retryable: false}` は
+  置き換えない。leaf（WU）の run は WU の check の後の決着で、WU を done に
   する決着を WU の retry に置き換える（task-dispatch `run_settlement::return_to_writer`。`retries` +1、使い切れば既存の WU の失敗の扱い）。
   どちらも決定の行と `blocked(decision)` を作らない。
 - 形の誤り（key・`needed_before`・配列でない欄）・計画に無い unit・他の key の要求の拒否は、今どおり D1 (b) の `rejected` の決定にする。
 - D1 の「進行の 1 行だけ・何も残さない、のどちらにもしない」は次で守る: 返した run の task（leaf なら WU）は done にならず、書き手は
   `celerisctl strategy check <file>` の exit 1 で同じ違反を知る（dispatcher と同じ関数 `strategy_document_violations`）。理由は進行の 1 行と
   run の outcome の文（`task_core::decision::returned_outcome`）にも残る。
-- 詳細と理由: [ADR 2026-12-07-goal-loop-real-llm-loop の付記 pivot-fix4 D4・D7](2026-12-07-goal-loop-real-llm-loop.md)。
+- 詳細と理由: [ADR 2026-12-07-goal-loop-real-llm-loop の付記 pivot-fix4 D4・D7・D8](2026-12-07-goal-loop-real-llm-loop.md)。

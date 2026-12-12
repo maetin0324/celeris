@@ -180,3 +180,138 @@ async fn replay_rebuilds_the_integration_repair_row_and_its_run() {
     // `WorkerStarted` より先に積まれる。基準からの差。進捗の「未解決」）なので、ここでは run の行を突き合わせない。
     assert_replay_rebuilds_repair(&store, task.id, "repair-build-1");
 }
+
+/// ADR-0074 付記（2026-12-12、暗黙の main）: 計画を持たない task の repair（`repair_unit_rows`）は暗黙の WorkUnit を unit main（`done`）として
+/// 実体化した版 v1（出どころ `repair`）を作る。replay も main を `done` で作り、task・work unit・run・計画・決定のすべてで DB と一致する。
+///
+/// 守る不変条件: DB の main は `done`・run 0 本・`last_run_id` 無し（task の run は main に属さない）で、replay の main も同じ値。版の行の
+/// `seq` は writer と同じ（main が 0）。replay の差（task・work unit・計画・決定）は例外なしに空。run の行は、repair の前の atomic の worker
+/// run（DB の `work_unit_id` が無い）の `seq` が DB で 1 大きい既知の差（`dispatch_run` の `run_index_start` は `WorkerStarted` を積んだ後の
+/// `current_run_seq` に 1 を足す。`review.rs` の `reviewer_run_usage_*` の注記と同じ。暗黙の main と関係しない）だけで、他の欄・他の run は
+/// DB と一致する。
+///
+/// 既存の試験で検出できない理由: 計画を持たない task の review・統合の repair の試験（`review.rs` の
+/// `a_format_only_review_failure_is_repaired_without_consuming_attempts`、`target_sync.rs` の
+/// `integration_repair_schedules_atomic_and_preserves_results`・`integration_repair_resumes_without_target_advance_once`）は DB の行と
+/// events を見るが replay を見ない。上の 2 件は計画を持つ task で走る。
+fn assert_replay_rebuilds_implicit_main(store: &Arc<SqliteStore>, task_id: TaskId) {
+    let plan = store.execution_plan_active(task_id).unwrap().unwrap();
+    assert_eq!(
+        (plan.version, plan.origin),
+        (1, task_core::PlanOrigin::Repair),
+        "the repair materializes the implicit unit in a plan v1 of origin repair"
+    );
+    let stored = store.work_units_for(task_id).unwrap();
+    let main = stored
+        .iter()
+        .find(|u| u.key == "main")
+        .unwrap_or_else(|| panic!("the repair writes the implicit main: {stored:?}"));
+    assert_eq!(
+        (main.status, main.runs, main.last_run_id.as_deref()),
+        (task_core::WorkUnitStatus::Done, 0, None),
+        "{main:?}"
+    );
+    let events = store.event_rows_for(task_id, None, usize::MAX).unwrap();
+    let (units, _) = task_ops::replay::rebuild_work_units_and_runs(task_id, &events);
+    let replayed = units
+        .iter()
+        .find(|u| u.key == "main")
+        .unwrap_or_else(|| panic!("replay builds the implicit main: {units:?}"));
+    assert_eq!(
+        replayed.status,
+        task_core::WorkUnitStatus::Done,
+        "{replayed:?}"
+    );
+    assert_eq!(replayed.seq, 0, "{replayed:?}");
+    let diffs = replay_diffs(store);
+    assert!(diffs.is_empty(), "replay matches the DB: {diffs:?}");
+    let stored_runs = store.runs_for_task(task_id).unwrap();
+    assert!(
+        stored_runs
+            .iter()
+            .all(|r| r.work_unit_id.as_deref() != Some(main.id.as_str())),
+        "no run belongs to the implicit main: {stored_runs:?}"
+    );
+    let (_, runs, _, _) =
+        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    let runs: Vec<(String, String, String, String)> = runs
+        .into_iter()
+        .map(|m| (m.run_id, m.field, m.replayed, m.stored))
+        .collect();
+    let atomic_seq_off_by_one: Vec<(String, String, String, String)> = stored_runs
+        .iter()
+        .filter(|r| r.work_unit_id.is_none() && r.role == task_core::RunIndexRole::Worker)
+        .map(|r| {
+            let seq = (r.seq - 1).to_string();
+            (r.run_id.clone(), "seq".into(), seq, r.seq.to_string())
+        })
+        .collect();
+    assert_eq!(runs, atomic_seq_off_by_one, "replayed runs match the DB");
+}
+
+/// review の repair（計画を持たない task）: task の run の後の最終 review で fmt 相当の検査だけが落ち、daemon が main（done）と repair-1
+/// （ready）の版 v1 を作る。repair-1 の run が `.repair-done` を作り、再 review が通って done になる。
+#[tokio::test]
+async fn replay_rebuilds_the_implicit_main_of_an_unplanned_review_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let task = new_task(
+        dir.path(),
+        Check::Command {
+            cmd: "echo 'cargo fmt --check' >/dev/null; test -f .repair-done".into(),
+            expect_exit: 0,
+        },
+        2,
+    );
+    store.insert(&task).unwrap();
+    let adapter = Arc::new(RepairFsAdapter(WuScriptAdapter::new(HashMap::new())));
+    let mut d = dispatcher(store.clone(), adapter, 1);
+    assert!(run_until_idle(&mut d, 400).await.idle);
+    assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Done);
+    let units = store.work_units_for(task.id).unwrap();
+    let repair = units.iter().find(|u| u.key == "repair-1").unwrap();
+    assert_eq!(
+        (repair.status, repair.runs),
+        (task_core::WorkUnitStatus::Done, 1),
+        "{repair:?}"
+    );
+    assert_replay_rebuilds_implicit_main(&store, task.id);
+}
+
+/// ADR-0120 の統合の repair（計画を持たない task）: review の前の target の同期が衝突し、daemon が main（done）と
+/// integration-repair-1（ready）の版 v1 を作る。足した直後と、衝突を解いて review が通り done になった後のどちらでも replay は DB と一致する。
+#[tokio::test]
+async fn replay_rebuilds_the_implicit_main_of_an_unplanned_integration_repair() {
+    let repo = tempfile::tempdir().unwrap();
+    init_test_repo(repo.path());
+    let ws = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let mut task = super::target_sync::reviewing_task(repo.path(), &store);
+    super::target_sync::set_check(&mut task, "git merge-base --is-ancestor main HEAD".into());
+    store.insert(&task).unwrap();
+    let mut d = worktree_dispatcher(
+        store.clone(),
+        super::target_sync::done_adapter(),
+        ws.path(),
+        None,
+    );
+    let wt = d.local_worktree_for(&task).unwrap();
+    wt.ensure_blocking().unwrap();
+    super::target_sync::commit_file(&wt.dir, "README.md", "task\n");
+    let target = super::target_sync::commit_file(repo.path(), "README.md", "main\n");
+    assert!(
+        d.spawn_review(task.id, "worker".into(), &ReviewSubject::default())
+            .unwrap()
+    );
+    let units = store.work_units_for(task.id).unwrap();
+    assert_eq!(
+        units.iter().map(|u| u.key.as_str()).collect::<Vec<_>>(),
+        vec!["main", "integration-repair-1"]
+    );
+    assert_replay_rebuilds_implicit_main(&store, task.id);
+
+    super::target_sync::resolve_repair_rebase(&wt.dir, &target, "main\ntask\n");
+    assert!(run_until_idle(&mut d, 100).await.idle);
+    assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Done);
+    assert_replay_rebuilds_implicit_main(&store, task.id);
+}

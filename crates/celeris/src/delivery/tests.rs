@@ -2066,7 +2066,8 @@ fn last_event_seq(store: &task_core::SqliteStore, task_id: TaskId) -> u64 {
 /// 守る不変条件: `make_repair` が repair-1 を足す書き込みの commit の直後（tick・dispatch を挟まない）に、repair-1 は `ready` として
 /// 記録されず、repair-1 を `ready` で作る計画の版（計画を持たない task では `repair_unit_rows` が main〈done〉と repair-1〈ready〉の
 /// 版 v1・出どころ repair を書く。遷移の event は無い）の後に止めの遷移（`from` は `ready`、理由 `decision`）が積まれている。
-/// 決定に答えると repair-1 は止めの `from`（`ready`）に戻り、`task_ops::replay` は DB と同じ状態を出す。計画を持つ task の形
+/// 決定に答えると repair-1 は止めの `from`（`ready`）に戻り、`task_ops::replay` は DB と同じ状態を出す（暗黙の unit main を含め例外なし。
+/// ADR-0074 付記〈2026-12-12、暗黙の main〉）。計画を持つ task の形
 /// （`pending` → `ready` の遷移）は task-dispatch の `needed_before_hold_review_repair` が同じ `repair_unit_rows` で確かめる。
 ///
 /// 既存の試験で検出できない理由: 配送の局所修復の試験（`technical_failure_is_repaired_once_with_no_cos_review_or_message`・
@@ -2196,41 +2197,7 @@ fn needed_before_hold_delivery_repair() {
         "repair-1 is back to ready after the answer"
     );
 
-    assert_replay_is_clean_but_implicit_main(&store);
-}
-
-/// `task_ops::replay` が DB と同じ状態を出す（task・計画・決定・repair-1 を含む unit の行）。不一致は、配送の局所修復が
-/// 計画を持たない task で実体化する暗黙の unit main の `status`（replayed `ready`、stored `done`）だけを許す。
-/// `repair_unit_rows` は main を遷移の event 無しで `done` の行として書き、replay は計画の版の unit を `ready` から組むので、
-/// 基準の commit から決定の有無によらずこの差が出る（待ちの規則と関係しない。付記〈2026-12-10〉5. で replay は変えない）。
-/// repair-1 の止めと解放の遷移は replay でも DB と同じ状態になる。
-fn assert_replay_is_clean_but_implicit_main(store: &task_core::SqliteStore) {
-    let report = task_ops::replay::replay(store).unwrap();
-    assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
-    let (wu, _runs, plans, _) = task_ops::replay::check_and_apply_execution(store, false).unwrap();
-    let wu: Vec<(String, String, String, String)> = wu
-        .iter()
-        .map(|m| {
-            (
-                m.key.clone(),
-                m.field.clone(),
-                m.replayed.clone(),
-                m.stored.clone(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        wu,
-        vec![(
-            "main".to_string(),
-            "status".to_string(),
-            "ready".to_string(),
-            "done".to_string()
-        )]
-    );
-    assert!(plans.is_empty(), "{plans:?}");
-    let (decisions, _) = task_ops::replay::check_and_apply_decisions(store, false).unwrap();
-    assert!(decisions.is_empty(), "{decisions:?}");
+    assert_replay_is_clean(&store);
 }
 
 /// ADR-0074 付記（2026-12-12）: 計画を持つ task で配送の局所修復（`advance` → `make_repair` → `delivery_repair_apply`）が計画の

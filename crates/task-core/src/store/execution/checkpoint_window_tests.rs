@@ -131,6 +131,7 @@ fn start_run(store: &SqliteStore, task_id: TaskId, run_id: &str, row_at: Option<
                 None
             )
             .unwrap()
+            .is_some()
     );
     let Some(started_at) = row_at else {
         return;

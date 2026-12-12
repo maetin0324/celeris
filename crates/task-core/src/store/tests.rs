@@ -5026,6 +5026,7 @@ fn acquire_work_unit_lease_marks_running_and_extends_the_task_lease() {
                 Some("abc".into()),
             )
             .unwrap()
+            .is_some()
     );
     let wu = store.work_unit_get("wu-a").unwrap().unwrap();
     assert_eq!(wu.status, WorkUnitStatus::Running);
@@ -5046,7 +5047,7 @@ fn acquire_work_unit_lease_marks_running_and_extends_the_task_lease() {
     );
     // 2 回目（既に running）は取れない。
     assert!(
-        !store
+        store
             .acquire_work_unit_lease(
                 task.id,
                 "wu-a",
@@ -5056,6 +5057,7 @@ fn acquire_work_unit_lease_marks_running_and_extends_the_task_lease() {
                 None
             )
             .unwrap()
+            .is_none()
     );
     // 2 本目の WU は取れる（Task は Running のまま）。
     assert!(
@@ -5069,6 +5071,7 @@ fn acquire_work_unit_lease_marks_running_and_extends_the_task_lease() {
                 None
             )
             .unwrap()
+            .is_some()
     );
     // renew_lease は WU の lease を持つ run でも効き、Task の lease を延ばす。
     assert!(
@@ -5101,7 +5104,7 @@ fn acquire_work_unit_lease_requires_a_running_task() {
         .apply_transition(task.id, Trigger::Cancel, None)
         .unwrap();
     assert!(
-        !store
+        store
             .acquire_work_unit_lease(
                 task.id,
                 "wu-a",
@@ -5111,6 +5114,7 @@ fn acquire_work_unit_lease_requires_a_running_task() {
                 None
             )
             .unwrap()
+            .is_none()
     );
 }
 
@@ -5126,6 +5130,7 @@ fn running_tasks_with_runnable_work_units_lists_only_running_v2_tasks() {
             store
                 .acquire_work_unit_lease(task.id, id, run, StdDuration::from_secs(10), None, None)
                 .unwrap()
+                .is_some()
         );
     }
     assert!(

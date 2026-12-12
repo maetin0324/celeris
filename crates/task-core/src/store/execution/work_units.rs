@@ -325,7 +325,9 @@ impl SqliteStore {
     /// `last_run_id = run_id`、lease 列）、`WorkUnitTransitioned{to: running, reason: "dispatch"}` を
     /// 追記し、**Task の lease の期限を WU の lease の期限まで延ばす**（短くはしない）。
     /// `branch` / `base_commit` が `Some` なら WU の行にも書く（WU の worktree を切ったとき）。
-    /// 条件に合わなければ `Ok(false)`（何も書かない）。
+    /// 取れたら、この transaction で WU の行に書いた `runs`（この run の WU の中の run 番号）を `Some` で返す。run の行の `seq` は
+    /// この値を使う（lease の前に読んだ WU の行の `runs + 1` は、その間に replan が数を戻すと食い違う。ADR-0072 付記〈2026-12-12、
+    /// WU に属さない run と lease の run 番号〉）。条件に合わなければ `Ok(None)`（何も書かない）。
     #[allow(clippy::too_many_arguments)]
     pub fn acquire_work_unit_lease(
         &self,
@@ -335,23 +337,23 @@ impl SqliteStore {
         ttl: StdDuration,
         branch: Option<String>,
         base_commit: Option<String>,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<u32>, StoreError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(mut task) = Self::get_locked(&tx, task_id)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if task.status != Status::Running {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(current) = select_work_unit(&tx, work_unit_id, task_id)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if !matches!(
             current.status,
             WorkUnitStatus::Ready | WorkUnitStatus::NeedsContinuation
         ) {
-            return Ok(false);
+            return Ok(None);
         }
         let now = OffsetDateTime::now_utc();
         let expires_at = now + time::Duration::new(ttl.as_secs() as i64, ttl.subsec_nanos() as i32);
@@ -399,7 +401,7 @@ impl SqliteStore {
             )?;
         }
         tx.commit()?;
-        Ok(true)
+        Ok(Some(updated.runs))
     }
 
     /// ADR-0074 D1.4（Phase F2b）: WU の行の追加（`inserted`）と書き換え（`updated`）と `events` を

@@ -3,7 +3,6 @@
 use super::*;
 use crate::run_settlement::{self, AskReason, ReplanOrAsk};
 use task_core::execution_plan::WU_BASE_ENV;
-/// 試験専用の hook の入れ物（下の 2 つの hook と [`run_write_hook`] の型）。
 #[cfg(test)]
 type WriteHook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
 #[cfg(test)]

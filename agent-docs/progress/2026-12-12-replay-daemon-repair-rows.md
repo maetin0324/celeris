@@ -124,8 +124,19 @@ test(/repair/) | test(/schema/)`、task-ops・task-core・task-dispatch・celeri
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-- 受け入れ 1: `test -z "$(git grep -n assert_replay_is_clean_but_repair -- crates)"` → 「## 証拠の結果」に記す。
-- 受け入れ 3: `bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check` → 「## 証拠の結果」に記す。
+commit `replay-repair-rows: 試験の doc から旧い helper の名を消し、ADR と進捗を RepairUnit の置き場所に合わせる` の HEAD で実行した。
+その後の commit はこの進捗 file だけを変える。
+
+- 受け入れ 1: `test -z "$(git grep -n assert_replay_is_clean_but_repair -- crates)"` → exit 0。
+- 受け入れ 3: `bash scripts/dev/test-affected.sh` → exit 0（約 17 分）。repo health `verdict=pass exit=0 … fail_grade=0 new=0 worsened=0`、
+  web の型検査（`tsc -b`）と unit 試験 `Test Files 108 passed (108)`・`Tests 777 passed (777)`、`test-ts-verify: 20 passed, 0 failed`、
+  nextest（celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・e2e・llm-proxy・routing-eval・task-api・
+  task-core・task-dispatch・task-ops・task-worker）`9121 tests run: 9121 passed (11 slow), 35 skipped`。
+- 受け入れ 3: `cargo clippy --workspace -- -D warnings` → exit 0。
+- 受け入れ 3: `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → `progress-index --check: ok`。
+- 1 回目の test-affected（commit `replay-repair-rows: 進捗と architecture-map の replay の行` の HEAD）は repo health で exit 1（試験の前に止まる）。
+  理由と直し方は「## 変更」の 4 つ目。
 
 ## 本番を変えていないことと、触れていないもの
 

@@ -111,7 +111,8 @@ transaction の中で持ち越す」（付記（2026-12-10）11. の「残る隙
   `cargo clippy --workspace -- -D warnings`（試験の target を含まない）は exit 0。
 - fix で見つかったもの: `crates/campaign/tests/dagbench_process.rs` の `recovery_notice_continuation_celeris_after_wait` は負荷の下で段
   `control_2_run_to_completion` が 240 秒止まり、test-affected.sh を exit 100 にした（コードを変えずに再実行して exit 0）。この task の変更の
-  経路には入らない。
+  経路には入らない。closeout の 1 回目の run の後に celeris が走らせた check（test-affected.sh・clippy・fmt）も同じ試験の同じ段の停止
+  （`stalled (child did not exit; insurance 240s)`、360 秒）で exit 100 になった。2 回目の run はコードを変えずに check を再実行した（下の証拠）。
 - 本番への移行: 無し（config・DB の書き換えは無い。release に入った後の daemon で効く）。
 
 ## 提案

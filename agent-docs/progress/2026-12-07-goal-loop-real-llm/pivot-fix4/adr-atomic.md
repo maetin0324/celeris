@@ -72,7 +72,15 @@ updated: 2026-12-12
 - 範囲の確認: `git diff --name-only $CELERIS_WU_BASE` が ADR 3 つとこの記録だけ。
 
 ### 結果
-（commit の後に書き足す）
+- `check-doc-links.sh`: exit 0（`check-doc-links: ok`）。
+- `check-adr-numbers.sh`: exit 0（`ok (496 files)`）。
+- `progress-index.sh --check`: exit 0（`progress-index --check: ok`）。
+- 古い語の grep: ADR 2026-11-18・2026-11-21 とも 0 件、ADR 2026-12-07 の付記 pivot-fix4 も 0 件。
+- 範囲: `git diff --name-only $CELERIS_WU_BASE HEAD` は ADR 3 つとこの記録の 4 path だけ（code・skill・試験の変更は無い）。
+- 受け入れ条件 0 の確認: D8 の節に `settle_task_run_decisions`・`max_retries`・`WorkerQuestion`・`retryable: false`・3 つの不変条件・5 つの path
+  （`worker_finish.rs`・`run_settlement.rs`・`run_settlement/task_run.rs`・`run_settlement/work_unit.rs`・`run_settlement/work_unit/tests.rs`）が
+  それぞれ 1 件以上ある（`grep -cF` で数えた）。
+- cargo の試験・clippy・fmt は流していない（code を変えていない文書だけの WU）。
 
 ## 未解決事項
 - code（`settle_task_run_decisions`・`returned_cap_question`・`hold_or_return` と `task_core::decision::return_to_writer` の撤去・試験

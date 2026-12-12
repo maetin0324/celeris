@@ -100,7 +100,8 @@ events は本番の DB から読んだ（`w.py`・`e.py`）。どちらの計画
   - lease: run の行の `seq` 3、WU の行の `runs` 1
   - 通った 1 件は `stale_dependency_promotion_keeps_the_leased_unit_row`（今の writer で post-gates の経路が起きないことの確認）。
 - 直した後（commit「replay-nonwu-runs fix: …」の HEAD）: 同じ command → **exit 0**、`5 tests run: 5 passed`。
-- writer の直しの形を変えた後（commit「replay-nonwu-runs fix2: …」の HEAD。下の「writer の直しの形」）: 同じ command → 結果は「提出時の検査」。
+- writer の直しの形を変えた後（commit「replay-nonwu-runs fix2: …」の HEAD。下の「writer の直しの形」）: 同じ command → **exit 0**、
+  `5 tests run: 5 passed`（「提出時の検査」）。
 - 期待値を変えた既存の試験（契約の変更。計画を持たない task の worker run の `seq` を replay の旧い値で固定していた）:
   task-ops `replay/tests/parallel_wu_runs.rs` の `parallel_wu_run_rows_leave_runs_of_a_task_without_a_plan`（1・2 → 2・3）、
   `replay/tests.rs` の `rebuild_work_units_and_runs_is_empty_for_a_task_without_a_plan_and_covers_every_run`（1・2 → 2・3）、
@@ -135,7 +136,27 @@ lease・遷移の後に読む WU の行（既に prompt の文脈のために読
 
 ## 提出時の検査
 
-（下の節に追記する）
+検査の途中で main が 2 commit 進んだ（dagbench の進捗と `crates/campaign/tests/dagbench_process.rs`。この branch の file との重なり 0 件）ので、
+branch を main に rebase してから流し直した。提出時の HEAD（commit「replay-nonwu-runs fix2: …」の時点。この節を足した commit は進捗の
+file だけ）で実行。基準は `git merge-base HEAD main`:
+
+```
+bash scripts/dev/test-affected.sh                         → exit 0（1149 秒）
+  repo-health: mode=full、verdict=pass exit=0 findings=742 fail_grade=0 new=0 worsened=0 existing=742、repo_health_gate: all checks passed
+  nextest: 7340 tests run: 7340 passed (17 slow), 33 skipped
+  web（task-ops の変更が web の型の元のため）: tsc -b 通過、Test Files 108 passed (108)、Tests 777 passed (777)
+  script bundle SKIP: 0 件
+cargo clippy --workspace --all-targets -- -D warnings     → exit 0（90 秒）
+cargo fmt --all -- --check                                → exit 0（出力 0 行）
+cargo nextest run -p task-dispatch -p task-ops --no-tests=fail -E 'test(/nonwu_run/) | test(/wu_run_row_seq_is_the_run_number/) | test(/stale_dependency_promotion_keeps/)'
+                                                          → exit 0。5 tests run: 5 passed
+sh scripts/dev/check-doc-links.sh                         → exit 0
+sh scripts/dev/check-adr-numbers.sh                       → exit 0
+sh scripts/dev/progress-index.sh --check                  → exit 0
+```
+
+- rebase の前の HEAD でも test-affected.sh は exit 0（1166 秒、nextest 7340 passed、web 777 passed）、clippy は exit 0（141 秒）だった。
+- fix2 の前の HEAD の test-affected.sh は repo health の fail で exit 1（「writer の直しの形」）。
 
 ## 未解決
 

@@ -146,7 +146,7 @@ def expected_task():
                  "result.json の decisions で決定 strategy-approve-v2 を出し、人の承認を待つ。")
     return {"title": f"pilot stub CoS: 戦略 {SID} の次の版 v2（root {ROOT} の不成功）", "objective": objective,
             "project_id": PID, "parent": ROOT, "execution": "atomic", "max_turns": 10, "max_wall_secs": 600,
-            "max_retries": 0, "status": "ready",
+            "max_retries": 2, "status": "ready",
             "acceptance": [{"type": "reviewer", "text": f"成果物 {name} が celeris.strategy/1 の版 v2 で、候補が 2 件以上"}]}
 
 

@@ -1,0 +1,101 @@
+---
+title: fix-atomic — settle_task_run_decisions を run_settlement::task_run に置き、返しを max_retries で数えて上限で質問にする
+tasks: [01M9HW5CJNFFKVQNSQNE0C1HJB]
+status: done
+completed: 2026-12-12
+updated: 2026-12-12
+---
+# fix-atomic（WU、pivot-fix4）
+
+結論: ADR 2026-12-07-goal-loop-real-llm-loop の付記 pivot-fix4 D8 を実装した。atomic の run が文書の検査で返した承認の要求の判断を
+`run_settlement::task_run` の `pub(crate) fn settle_task_run_decisions` に移し、`dispatcher/tree_units.rs` の atomic の返しの関数と
+`task_core::decision` の atomic の返しの関数を消した（`returned_outcome` と `RETURNED_PREFIX` は残した）。返しの `WorkerDone` は task の
+`max_retries` まで `WorkerError{retryable: true}`（`attempts` +1、`ready`）、使い切れば `WorkerQuestion`（問いは
+`execution_scheduler::returned_cap_question`）になる。`WorkerError{retryable: true/false}` とその他の trigger は置き換えず理由を足すだけ。
+固定の名前の 3 つの試験を足し、top-level の試験は直す前の code で落ちることを確かめた。基準は `$CELERIS_WU_BASE`。
+
+## 実装前 brief
+1. 根本原因: 消した D4 の atomic の返しは `WorkerDone` と `WorkerError{..}` を `Continue{advance}` に置き換えていた。`advance` は transition で
+   `attempts` を増やさず、`consecutive_continuations` にも数えられない。`tree_limit_hold_for` は木の節点でない task では掛からない。
+   このため木の節点でない top-level の atomic の文書 task では、型に合わない文書で承認を求め続ける run が止まらず、`retryable: false` も
+   再 dispatch された。症状は dispatcher の worker 完了の経路に出るが、置き換えの判断が run の終わりの判断の owner の外（task-core と
+   `tree_units.rs`）にあったのが原因。
+2. 責務 owner: `task-dispatch::run_settlement`（`docs/architecture-map.md` の「run の終わりの判断」の行。atomic task の run は `task_run`）。
+3. 既存の再利用先: transition の `WorkerError{retryable: true}` の retry（`attempts` +1、`attempts <= max_retries` なら `ready`）、
+   `hold_task_for_worker_decisions`（self の止め）、`task_core::decision::returned_outcome`（返した理由の文）、`execution_scheduler` の質問の
+   関数の並び（`no_progress_question`・`continuation_cap_question`）。試験は `strategy_doc_type.rs` の setup と `run_v2_writers_in`。
+4. 選択肢: ADR D8 の「選ばなかった案」のとおり（`Continue{continue}` で数える・使い切りで failed・`rejected` の決定に戻す、を採らない）。
+   採用: `settle_task_run_decisions` で `WorkerDone` だけを retry か質問に置き換える（transition の既存の数えと同じ式で、木の節点か否かに依らない）。
+5. 新しい状態・分岐・fallback・port: 状態・event の種類・config 欄・migration は無し。分岐は「self の止めが無く `returned` があり trigger が
+   `WorkerDone`」の中の余地の有無の 2 つ。入力の struct `TaskRunDecisions`、質問の文の関数 `returned_cap_question`、worker 完了の経路で
+   値を詰めるだけの関数 `atomic_decisions`（`worker_finish.rs`、`finish_worker_result_with` の外。下の「検査で直した点」）。
+6. 撤去対象: `tree_units.rs` の atomic の返しの関数と `worker_finish.rs` の import、`task_core::decision` の atomic の返しの関数と doc の
+   参照、`dispatcher.rs` の `WorkerDecisions.returned` の doc の旧い呼び元、`strategy_rewrite_approve_leaf.rs` の doc の旧い呼び元、
+   `run_settlement.rs` の `hold_task_for_worker_decisions` の再公開（使う所が `task_run` の中だけになった）。
+7. 不変条件と試験: `completion-not-self-reported`（返した `WorkerDone` は `reviewing` に進まない）・`budget-unknown-cost-stops`（返しの run は
+   `max_retries + 1` 本で止まり質問になる。`retryable: false` は `failed`）・`lease-single-holder`（置き換えは trigger と outcome の文だけで、
+   適用は呼び元の同じ transaction）。試験は下の 3 つ。
+
+## 変えた file
+- `crates/task-dispatch/src/run_settlement/task_run.rs`: `TaskRunDecisions` と `settle_task_run_decisions`（D8 の判断の順 1〜5）。
+- `crates/task-dispatch/src/run_settlement.rs`: 再公開に `TaskRunDecisions`・`settle_task_run_decisions` を足し、`hold_task_for_worker_decisions` を外した。
+- `crates/task-dispatch/src/execution_scheduler.rs`: `returned_cap_question`（`question: ` で始め、`max_retries`・retry の回数・返した理由・
+  出す前の `celerisctl strategy check <file>`・選択肢を書く）。
+- `crates/task-dispatch/src/dispatcher/worker_finish.rs`: atomic の経路は `atomic_decisions` を呼ぶだけ（`self_hold` と `count`・`returned`・
+  `task.attempts`・`task.budget.max_retries` を詰めて `settle_task_run_decisions` を呼ぶ）。呼ぶ位置は今どおり `settle_task_run` の後、
+  `questions_of_run` の前。leaf の経路（D7）は変えていない。
+- `crates/task-dispatch/src/dispatcher/tree_units.rs`・`crates/task-core/src/decision.rs`: 旧い関数を消し、doc を D8 に直した。
+- `crates/task-dispatch/src/dispatcher.rs`・`dispatcher/tests/strategy_rewrite_approve_leaf.rs`: doc の呼び元を直した。
+- `docs/architecture-map.md`: 「run の終わりの判断」の行に `settle_task_run_decisions` を足した。
+- `scripts/dev/long-horizon-pilot/stub_harness.py`・`test_stub_cos.py`: stub の CoS が作る次の版の文書 task の `max_retries` を 0 から
+  API の既定 2（`task_ops::add::DEFAULT_MAX_RETRIES`）にした。0 のままだと D8 で最初の返しが質問になり、stub の手順の
+  「返された run が検査して同じ版を書き直す」（`later_runs >= 1`・`stub_v2_check` 1 件）が成り立たない。`test-strategy-pivot-stub.sh` の
+  期待は trigger の名を見ないので変えていない。pilot_gate.py・C11 の fixtures・評価の script・collect_usage は変えていない。
+- 既存の `strategy_rewrite_approve.rs`・`strategy_doc_type.rs` の試験は直さずに通った（文書 task の `max_retries` は 1 で、1 本目の返しが
+  retry になり 2 本目の run が正しい v2 を書く）。
+
+## 試験（名前は固定）
+- `run_settlement::task_run::tests::strategy_rewrite_approve_atomic_settlement_retries_then_asks`: 残りあり（attempts/max_retries が 0/1・0/2・1/2・2/3）は
+  `WorkerError{retryable: true}`、使い切り（0/0・1/1・2/2・3/2）は `WorkerQuestion` と `returned_cap_question` の文。空の `returned` は変えない、
+  self の止めが返しより先に勝つ、`WorkerQuestion` と `Continue{continue}` は残して理由を足す。
+- `run_settlement::task_run::tests::strategy_rewrite_approve_atomic_worker_error_not_replaced`: `WorkerError{retryable: true}`・`{retryable: false}` を
+  残りの有無とも置き換えず、outcome に理由を足すだけ（`retryable: false` は transition のとおり `failed`。受け入れ条件 2）。
+- `dispatcher::tests::strategy_rewrite_approve::strategy_rewrite_approve_top_level_atomic_return_stops_at_max_retries`: 木の節点でない計画の無い
+  Execute の task（`tree` なし・計画なし、`max_retries` 2）の書き手が毎回型に合わない v2 で `strategy-approve-v2` を出す（台本は 6 本）。
+  run は 3 本（`max_retries + 1`）で止まり、遷移は `worker_error` 2 回の後 `blocked`（`worker_question`）、`attempts` 2、決定の行 0、
+  `reviewing`・`done`・`failed` に入らず、最後の outcome は `question: ` で始まり `max_retries = 2`・`expected a sequence`・
+  `celerisctl strategy check` を含む。さらに 40 tick 回しても run は 3 本のまま、task は `blocked`。
+
+## 直す前後の試験の結果
+- 直す前（code の 8 file を `git checkout <base> -- …` で base に戻し、試験の file だけ新しいものにして実行）:
+  `cargo nextest run -p task-dispatch -E 'test(strategy_rewrite_approve_top_level_atomic_return_stops_at_max_retries)'` → **FAIL**。
+  `assertion left == right failed: the returned runs stop at max_retries + 1; status Done, attempts 0, transitions [(Running, "dispatch"), (Ready, "advance"), …（6 回）…, (Running, "dispatch"), (Reviewing, "worker_done"), (Done, "review_pass")]`、`left: 6`、`right: 3`。
+  `Continue{advance}` で run が 6 本起き（`attempts` は 0 のまま）、台本が尽きた 7 本目の run が `WorkerDone` で `reviewing` から `done` に
+  進んだ。上限で止まらないので、書き手が型に合わない文書を出し続ければ run は起き続ける。純粋関数の 2 つの試験は消した関数の置き換えを
+  前提にしないので直す前の code ではコンパイルできない（新しい関数を呼ぶ）。
+- 直した後（code を戻して実行）: `cargo nextest run -p task-dispatch -E 'test(strategy_rewrite_approve) | test(strategy_doc_type) | test(decision_fail_closed) | test(settle_task_run)'`
+  → **25 tests run: 25 passed**（新しい 3 つ、D4・D7 の既存の試験、`decision_fail_closed_*`、`settle_task_run_*` を含む）。
+
+## 検査で直した点
+- 最初の `test-affected.sh` は exit 1。repo health の `size.responsibility-growth`（必須）が `finish_worker_result_with` の行が 772 に
+  増えたことを fail にした。入力を詰める処理を関数の外の `atomic_decisions` に移し、関数の中の行数を base と同じにした（呼び出しは
+  置き換え前と同じ 2 行）。
+
+## 提出時の HEAD の検査
+提出時の HEAD（この WU の最後の code の commit の後）で実行した。
+- `bash scripts/dev/test-affected.sh` → **exit 0**（01:37Z〜01:56Z）。repo-health `verdict=pass`（fail_grade 0）、crates 14 個の nextest
+  `9119 tests run: 9119 passed (9 slow), 36 skipped`、web の typecheck と unit、long-horizon-pilot の単体試験、launcher の拒否の試験、
+  test-ts-verify、`script bundle SKIP: 0 件`。
+- `cargo clippy --workspace -- -D warnings` → **exit 0**。
+- `cargo fmt --all -- --check` → **exit 0**。
+- `python3 -m unittest discover -p 'test_*.py'`（`scripts/dev/long-horizon-pilot`）→ **222 tests OK**。
+- 消した関数の定義の文字列: `git grep -n "fn hold_or_return\|pub fn return_to_writer" -- crates/` → 0 件。
+- `sh scripts/dev/check-doc-links.sh` → exit 0。
+
+## 未解決事項
+- `test-strategy-pivot-stub.sh` の結果は下の「stub の手順」に書く（この WU で流せなかった場合は reclose2 が提出時の HEAD で流す）。
+- 使い切った後は書き直し 1 回ごとに人の答えが要る（D8 の 3）。実 LLM の CoS が文書 task を `max_retries` 0 で作ると最初の返しで人に聞く。
+  CoS の skill の版 13（leaf fix-skill3）で上限と戻り方を書く。
+
+## stub の手順
+未実行（この節は下の追記で更新する）。

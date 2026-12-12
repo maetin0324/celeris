@@ -333,7 +333,8 @@ fn ops_r1_intake_bind_takes_only_sourced_operator_or_mcp_relays() {
 
 #[test]
 fn ops_r1_intake_refuses_unsourced_requests_before_posting() {
-    let cases: Vec<(&str, Box<dyn Fn(&mut SourceInput)>)> = vec![
+    type Edit = Box<dyn Fn(&mut SourceInput)>;
+    let cases: Vec<(&str, Edit)> = vec![
         (
             "differs from --request-file",
             Box::new(|s| s.request_sha256 = sha256_hex(b"other")),

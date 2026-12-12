@@ -4,22 +4,21 @@ use super::*;
 use crate::run_settlement::{self, AskReason, ReplanOrAsk};
 use task_core::execution_plan::WU_BASE_ENV;
 #[cfg(test)]
+type WriteHook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+#[cfg(test)]
 thread_local! {
     /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 7 の競合の再現）。[`Dispatcher::promote_newly_ready`] が昇格の行
     /// （`hold::dependency_promotions`）を書き込みの transaction の外で読んだ後・書く前に、書く行があれば 1 回だけ呼ぶ。別の thread（API）が
     /// その間に決定を commit する形を、sleep・壁時計に頼らずに作る。hook の中で store に書いてよい（store の lock を持たずに呼ぶ）。
-    pub(crate) static BEFORE_PROMOTE_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
+    pub(crate) static BEFORE_PROMOTE_WRITE: WriteHook = const { std::cell::RefCell::new(None) };
     /// 試験専用の hook（ADR-0079 付記〈2026-12-10〉3. の表の 9 の競合の再現）。dispatch gate の回答の再開
     /// （`resume_after_answer`）が戻す行を外で読んで組んだ後・書き込みの transaction（`hold::write_transitions`）の前に 1 回だけ呼ぶ。
     /// 使い方と制約は [`BEFORE_PROMOTE_WRITE`] と同じ。
-    pub(crate) static BEFORE_ANSWER_RESUME_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+    pub(crate) static BEFORE_ANSWER_RESUME_WRITE: WriteHook =
         const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
-fn run_write_hook(
-    hook: &'static std::thread::LocalKey<std::cell::RefCell<Option<Box<dyn FnOnce()>>>>,
-) {
+fn run_write_hook(hook: &'static std::thread::LocalKey<WriteHook>) {
     // 試験専用: `hook` に入っている処理を取り出して 1 回だけ呼ぶ（無ければ何もしない）。
     if let Some(f) = hook.with(|h| h.borrow_mut().take()) {
         f();

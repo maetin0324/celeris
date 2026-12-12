@@ -17,7 +17,7 @@ mode = "host"
 # 試験は変更 crate と逆依存 crate だけ（scripts/dev/test-affected.sh。web だけの変更は web の unit 試験）。
 # 全体の試験（workspace 全体の試験・web e2e・本物の browser/userns）は release gate だけ
 # （agent-docs/adr/2026-10-20-full-tests-at-release-only.md）。
-check = ["bash scripts/dev/test-affected.sh", "cargo clippy --workspace -- -D warnings", "cargo fmt --all -- --check"]
+check = ["bash scripts/dev/test-affected.sh", "cargo clippy --workspace --all-targets -- -D warnings", "cargo fmt --all -- --check"]
 
 [outputs]
 # 文書ページの根。図・表・原稿のような「コード以外の成果物」はリポジトリのルート基準（既定）。

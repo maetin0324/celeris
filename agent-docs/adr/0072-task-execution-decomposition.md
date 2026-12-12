@@ -1705,3 +1705,38 @@ ADR 2026-12-09-wu-continuation-checkpoint が次を置き換える。本文は�
 「Phase E4b 実装時の逸脱・明確化」の「`work_units`/`runs` の再構築が `session_id`/`last_checkpoint_run_id` を『常に `None`』で妥協している」
 のうち、`last_checkpoint_run_id` の部分はもう当たらない。replay（`rebuild_work_units_and_runs`）は導出値を書かず、diff（`wu_field_pairs`）も
 比べない。`runs.session_id` についての記述は変わらない。列を消す根拠（全行 NULL、どの writer も書かなかった）は同 ADR D5。
+
+## 付記（2026-12-12）: `replay --apply` は events から作れない行を持つ task を書き直さない
+
+task 01M9MYR72RHTQ1G7PB47G7BBNR。「Phase E4b 実装時の逸脱・明確化」の「`check_and_apply_execution` は 3 表のどれか 1 つでも
+食い違えば 3 表とも書き直す」に条件を足す。本文は書き換えない。記録は
+`agent-docs/progress/2026-12-12-replay-apply-hold-rows-not-in-events.md`。
+
+- **背景**: 書き直しは置き換え（`execution_plans_replace`・`work_units_replace`・`runs_replace` はその task の行を `DELETE` してから
+  再構築の行を入れる）なので、再構築に無く DB にある行を消していた。例は `RepairScheduled.unit` を足す前に作られた repair の行
+  （ADR-0074 付記「replay が daemon の足した repair の行を作る」の 4.）。`replay --check` はその行を `presence`（replayed `<missing>`、
+  stored `present`）の差として出し、`replay --apply` はその行を消していた。
+
+1. **規則**: 「events から作れない行」は、`presence` の差で replayed が `<missing>` のもの（再構築に無く DB にある行）とする。
+   `work_units`（key）・`runs`（run_id）・`execution_plans`（version）のどれかにその行がある task は、`--apply` でも 3 つの表を
+   どれも書き直さない。その task の差（作れない行の差と、他の値の差のすべて）は mismatch に残し、`check_and_apply_execution` の戻り値の
+   `ReplayApplyOutcome.held` に task と行（`work_units:<key>`・`runs:<run_id>`・`execution_plans:v<version>`）を挙げる。`celerisctl replay` は
+   `APPLY_HELD task=<id> reason=rows_not_in_events rows=<行>,…` を出し、差が残るので exit 1。作れない行の無い task は従来どおり 3 表とも
+   書き直す（`ReplayApplyOutcome.rewritten`。部分適用しない理由は E4b のまま）。判定は `task_ops::replay` の `not_in_events` の 1 か所。
+2. **理由**: D5 の「events が正本」は、events が述べている行の値について events が勝つ、という意味である。再構築に行が無いのは、events が
+   「その行は無い」と述べたからではなく、replay がその行を作る材料（spec を運ぶ event の欄など）を持たないからである。置き換えると行
+   （spec・branch・head・run との結び付き）が消え、events からも戻せない（CLAUDE.md「データは失わない」）。値の差（`status` など）と、
+   再構築にだけある行（replayed `present`、stored `<missing>`）は従来どおり events に合わせる。前者は events が値を述べており、後者は行を
+   足すだけで何も消さない。
+3. **行を残して他を書き直す（合成）はしない**: 3 表は `plan_id`・`work_unit_id`・`depends_on` で参照し合い、残した行が書き直した版・行を
+   正しく指すかを replay は確かめられない。task 単位で止めて人に差を見せる。
+4. **`decisions`（ADR-0079 R1a 付記 7.）も同じ規則**: `check_and_apply_decisions` の `decisions_replace` も表をまるごと置き換えるので、
+   同じ消え方をする。表に `DecisionRequested` の無い行があれば表を書き直さない（表は全 task の決定を 1 度に書き直すので、止める単位は表。
+   `ReplayApplyHeld.task_id = None`、`rows` は `decisions:<id>`、CLI は `APPLY_HELD table=decisions …`）。製品の writer はこの行を作らない
+   （行を入れるのは `DecisionRequested` を積む書き込みの中の `apply_tree_event_tx` と `decisions_replace` だけで、読めない event は replay を
+   error で止め、task の行は消さない）。当たるのは手で入れた行と壊れた DB だけである。
+5. **変えないもの**: 行の作り方（`rebuild_work_units_and_runs`・`rebuild_execution_plans`・`rebuild_decisions`）、`--check` の出力の既存の
+   項目（`WORK_UNIT_MISMATCH`・`RUN_MISMATCH`・`EXECUTION_PLAN_MISMATCH`・`DECISION_MISMATCH`・要約の行）、events。`apply = false` の
+   戻り値の `ReplayApplyOutcome` は既定値（書き直し 0、`held` 空）。
+6. **作れない行のある task を直す道**: replay はその行を作らないし消さない。行を作る event の欄を足す変更（例: ADR-0074 の
+   `RepairScheduled.unit`）か、人が行の要否を決めて直す。

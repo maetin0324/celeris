@@ -1264,7 +1264,7 @@ fn plan_limits_section(planner: &crate::protocol::ExecutionPlannerContext) -> St
         "- Per WorkUnit: `title` at most {} characters; `objective` at most {} characters; at most {} \
          `done_when` items, each at most {} characters; **at most {} `checks`**. If more commands need to \
          run, combine related ones into a single check (e.g. `{{\"cmd\":\"cargo fmt --all -- --check && \
-         cargo clippy --workspace -- -D warnings\",\"expect_exit\":0}}`) or move them into `done_when`.\n",
+         cargo clippy --workspace --all-targets -- -D warnings\",\"expect_exit\":0}}`) or move them into `done_when`.\n",
         l.max_title_chars,
         l.max_objective_chars,
         l.max_done_when_items,
@@ -1987,7 +1987,7 @@ pub const PLANNER_CHECK_GUIDANCE: &str = "### check の書き方 (how to write `
      worker sandbox cannot run them, so the unit always fails (the plan is rejected). Check the code, tests and \
      docs instead; write the release steps as a human procedure in the progress file.\n\
      - Every unit that changes Rust code must also keep `cargo fmt --all -- --check` passing (the release gate \
-     runs it); put it next to `bash scripts/dev/test-affected.sh` and `cargo clippy --workspace -- -D warnings`.\n\
+     runs it); put it next to `bash scripts/dev/test-affected.sh` and `cargo clippy --workspace --all-targets -- -D warnings`.\n\
      - Do not run CPU-burning load scripts (busy loops, stress-ng, parallel cargo load) in checks or \
      acceptance; reproduce timing bugs deterministically (paused or injected clock, event waits, \
      SIGSTOP/SIGCONT, test-only delay hooks; see agent-docs/guides/testing.md).\n\n";

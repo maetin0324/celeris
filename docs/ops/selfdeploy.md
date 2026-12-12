@@ -124,7 +124,7 @@ scripts/selfdeploy/release.sh celeris/01M2XXX # 自己改善の案件の実装�
   `CARGO_INCREMENTAL=0` 固定。詳細は ADR-0075 追記「Phase SD-1 実装時の逸脱」。
 - gate（この順。1 つでも非 0 ならリリースを作らない。Rust と web の必須段）:
   `cargo-workspace-clean`（自前の workspace パッケージの `cargo clean -p …`。外部依存は保持。**共有 target がこの作業ツリーから
-  作られていれば飛ばす**）→ `cargo fmt --check` → `cargo-test`※※（`scripts/dev/test-parallel.sh`）→ `cargo clippy --workspace -- -D warnings`
+  作られていれば飛ばす**）→ `cargo fmt --check` → `cargo-test`※※（`scripts/dev/test-parallel.sh`）→ `cargo clippy --workspace --all-targets -- -D warnings`
   → `cargo build --release -p celeris -p celerisctl`
   → web `install --frozen-lockfile` → `typecheck` → `test` → `release`（build を含む）
   → `web-e2e-chromium`（`pnpm e2e:chromium`: e2e が使う chromium を 1 回起動して閉じる）→ `web-pnpm-e2e`（`pnpm e2e` = functional、

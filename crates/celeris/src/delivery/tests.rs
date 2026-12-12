@@ -2233,6 +2233,132 @@ fn assert_replay_is_clean_but_implicit_main(store: &task_core::SqliteStore) {
     assert!(decisions.is_empty(), "{decisions:?}");
 }
 
+/// ADR-0074 付記（2026-12-12）: 計画を持つ task で配送の局所修復（`advance` → `make_repair` → `delivery_repair_apply`）が計画の
+/// 版の外に足した repair WU の行を、`task_ops::replay` が events（`RepairScheduled{origin: delivery}` の `unit`）から作り直す。
+///
+/// 守る不変条件: 計画（v1、unit x は done）を持つ task の配送の局所修復が repair-1 を足した直後と、repair-1 を走らせて done にした
+/// 後のどちらでも、replay（task・work unit・run・計画・決定）は DB と一致する（repair-1 の key・kind・状態・依存・`plan_id`・
+/// `seq`・spec・`runs` を含む）。
+///
+/// 既存の試験で検出できない理由: 配送の局所修復の試験（`technical_failure_is_repaired_once_with_no_cos_review_or_message`・
+/// `needed_before_hold_delivery_repair`）は計画を持たない task で走る。そこでは `repair_unit_rows` が repair-1 を計画の版 v1
+/// （出どころ repair）に書くので、replay は版から repair-1 を作る。計画を持つ task では repair-1 は版の外の行で、配送の局所修復は
+/// その spec を運ぶ event を書いていなかった（replay は行を作らず、`presence` の差になる）。
+#[test]
+fn replay_rebuilds_the_delivery_repair_row_of_a_planned_task() {
+    let (store, mut d) = stored_delivery();
+    let now = OffsetDateTime::now_utc();
+    let x = task_dispatch::review::bare_unit_spec(
+        "x".into(),
+        WorkUnitKind::Implement,
+        "leaf x".into(),
+        "implement x".into(),
+        None,
+    );
+    task_ops::execution::adopt_plan(
+        &store,
+        d.task_id,
+        task_core::ExecutionPlanSpec::v1("one unit".into(), vec![x]),
+        task_core::PlanOrigin::Fixture,
+        None,
+        task_core::ExecutionLimits::default(),
+        now,
+    )
+    .unwrap();
+    run_unit_to_done(&store, d.task_id, "x");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = cfg_for(tmp.path(), &tmp.path().join("releases"));
+    d.state = State::Blocked;
+    d.detail = "リリース準備に失敗しました。ログ: prepare.log".into();
+    d.head = "a".repeat(40);
+    d.release = Some("a".repeat(12));
+    let rel = cfg
+        .selfdeploy
+        .releases_dir
+        .join(d.release.as_deref().unwrap());
+    fs::create_dir_all(&rel).unwrap();
+    fs::write(
+        rel.join("gate.json"),
+        r#"{"ok":false,"failed_step":"cargo-fmt-check"}"#,
+    )
+    .unwrap();
+    fs::write(
+        rel.join(".gate-cargo-fmt-check.log"),
+        "Diff in src/main.rs:1",
+    )
+    .unwrap();
+    store.delivery_save(None, &d).unwrap();
+    advance_bundled(&store, &cfg, &d, now).unwrap();
+
+    let units = store.work_units_for(d.task_id).unwrap();
+    let repair = units
+        .iter()
+        .find(|u| u.key == "repair-1")
+        .expect("the delivery repair repair-1 is scheduled");
+    let plan = store.execution_plan_active(d.task_id).unwrap().unwrap();
+    assert_eq!(
+        (
+            repair.kind,
+            repair.status,
+            repair.plan_id.as_str(),
+            plan.version
+        ),
+        (
+            WorkUnitKind::Repair,
+            WorkUnitStatus::Ready,
+            plan.id.as_str(),
+            1
+        ),
+        "the planned task keeps its plan v1 and repair-1 is a row outside the plan's units"
+    );
+    assert_replay_is_clean(&store);
+
+    run_unit_to_done(&store, d.task_id, "repair-1");
+    assert_replay_is_clean(&store);
+}
+
+/// unit `key` を run 無しで今の状態から `running`（`dispatch`）を経て `done` にする（store の dispatch と同じく `runs` を 1 足す。
+/// replay は `dispatch` の遷移を run に数える）。
+fn run_unit_to_done(store: &task_core::SqliteStore, task_id: TaskId, key: &str) {
+    let units = store.work_units_for(task_id).unwrap();
+    let u = units.iter().find(|u| u.key == key).unwrap().clone();
+    let mut row = u.clone();
+    row.status = WorkUnitStatus::Done;
+    row.runs += 1;
+    let moved = |from, to, reason: &str| Event::WorkUnitTransitioned {
+        work_unit_id: u.id.clone(),
+        key: u.key.clone(),
+        from,
+        to,
+        reason: reason.to_string(),
+        run_id: None,
+    };
+    store
+        .work_units_apply(
+            task_id,
+            Vec::new(),
+            vec![row],
+            vec![
+                moved(u.status, WorkUnitStatus::Running, "dispatch"),
+                moved(WorkUnitStatus::Running, WorkUnitStatus::Done, "done"),
+            ],
+        )
+        .unwrap();
+}
+
+/// `task_ops::replay` が DB と同じ状態を出す（task・work unit・run・計画・決定。例外なし）。
+fn assert_replay_is_clean(store: &task_core::SqliteStore) {
+    let report = task_ops::replay::replay(store).unwrap();
+    assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
+    let (wu, runs, plans, _) = task_ops::replay::check_and_apply_execution(store, false).unwrap();
+    assert!(wu.is_empty(), "{wu:?}");
+    assert!(runs.is_empty(), "{runs:?}");
+    assert!(plans.is_empty(), "{plans:?}");
+    let (decisions, _) = task_ops::replay::check_and_apply_decisions(store, false).unwrap();
+    assert!(decisions.is_empty(), "{decisions:?}");
+}
+
 #[path = "health_evidence_tests.rs"]
 mod health_evidence;
 

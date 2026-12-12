@@ -470,7 +470,7 @@ run_cargo_test_step
 # cargo-test と別の段にして、SKIP が 0 件であることと、この段の秒を gate.json に残す。
 run_step script-bundle-tests "$BUILD" -- env CELERIS_SCRIPT_REQUIRE_BUNDLE=1 CELERIS_SCRIPT_BUNDLE_DIR="$SCRIPT_BUNDLE_DIR" \
   bash "$SCRIPT_GATE" test "$BUILD" "$SCRIPT_BUNDLE_DIR"
-run_step cargo-clippy "$BUILD" -- cargo clippy --workspace -- -D warnings
+run_step cargo-clippy "$BUILD" -- cargo clippy --workspace --all-targets -- -D warnings
 # ADR-0083: 手書き production の肥大化・巨大 inline test・gitignore された未追跡 mod を毎回可視化する。
 # 既定は warning のみ（exit 0）なので、この段が gate を落とすのは source-size-report.py 自体が
 # 壊れたときだけ（`--strict` を渡していないので閾値超過そのものでは落ちない）。

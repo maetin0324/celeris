@@ -581,7 +581,7 @@ impl Shadow {
                 Event::Transitioned { to, .. } => Some(to),
                 _ => None,
             })
-            .last()
+            .next_back()
     }
 
     /// D4 の事実（dispatcher の `settle` と同じ意味）: 参照の解決は同じ案件の task の実在、子は終端の数。
@@ -770,7 +770,7 @@ fn parent_checkpoint_shadow_enabled_replay_maps_c_mid_continue_d_done_pivot() {
     let d = read_record(&h, "dec-003");
     assert!(d.effective.negative_result, "{d:?}");
     assert_eq!(
-        serde_json::to_value(&d.effective.axes).expect("axes"),
+        serde_json::to_value(d.effective.axes).expect("axes"),
         json!({"execution": "succeeded", "epistemic": "advanced", "goal": "not_met"})
     );
 }
@@ -976,7 +976,7 @@ fn parent_checkpoint_shadow_unsupported_claims_never_on_track() {
     );
     assert!(rec.effective.unsupported >= 2, "{rec:?}");
     assert_ne!(
-        serde_json::to_value(&rec.effective.axes).expect("axes")["goal"],
+        serde_json::to_value(rec.effective.axes).expect("axes")["goal"],
         json!("met")
     );
     let s = h.snapshot();

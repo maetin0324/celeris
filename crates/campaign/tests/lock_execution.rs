@@ -1,9 +1,7 @@
 //! campaign lock の実行・再開・監視への接続（P1-5 run-resume）。外部 LLM・ネットワーク・有料実行なし。
 //! 通常経路は `preflight::expected_lock`（CLI の run/watch と同じ関数）→ `run_gated` / `runner::run` / `watch::watch`。
 //! 誤った実体では executor 呼び出し 0・out 未作成で止まる。
-#[path = "support_cases/mod.rs"]
-#[allow(dead_code)]
-mod support_cases;
+use preflight_setup::support_cases;
 use std::{
     fs,
     path::{Path, PathBuf},

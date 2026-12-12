@@ -2789,6 +2789,7 @@ export type Event = {
   "key": string;
   "origin": RepairOrigin;
   "type": "repair_scheduled";
+  "unit"?: RepairUnit | null;
   "work_unit_id": string;
 } | {
   "account"?: string | null;
@@ -5247,6 +5248,12 @@ export type ReopenBody = {
 };
 
 export type RepairOrigin = "review" | "integration" | "delivery" | "planner";
+
+export type RepairUnit = {
+  "plan_id": string;
+  "seq": number;
+  "spec": WorkUnitSpec;
+};
 
 export type ReplanDiff = {
   "added": Array<string>;

@@ -423,7 +423,7 @@ impl Chain {
                     Event::Transitioned { to, .. } => Some(to),
                     _ => None,
                 })
-                .last();
+                .next_back();
             if last == Some(Status::Done) {
                 children.done_passed += 1;
             }

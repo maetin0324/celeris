@@ -89,7 +89,7 @@ cargo test -p task-ops browser
 cargo test -p task-worker browser --lib
 python3 -m unittest discover -s scripts/tests -p test_browser_cli.py -v
 cargo test --workspace
-cargo clippy --workspace -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 

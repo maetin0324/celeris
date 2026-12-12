@@ -1115,7 +1115,7 @@ async fn replay_rebuilds_child_links_and_unit_statuses() {
     );
     let (_, _, _, applied) =
         task_ops::replay::check_and_apply_execution(store.as_ref(), true).unwrap();
-    assert_eq!(applied, 1);
+    assert_eq!(applied.rewritten, 1);
     let restored = store.work_units_for(root_id).unwrap();
     for key in ["c1", "c2"] {
         let (a, b) = (unit(&original, key), unit(&restored, key));

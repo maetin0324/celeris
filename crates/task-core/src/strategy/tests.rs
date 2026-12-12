@@ -353,7 +353,8 @@ fn strategy_contract_supersedes_mismatch_rejected() {
 
 #[test]
 fn strategy_contract_input_limits_rejected() {
-    let cases: [(&str, Box<dyn Fn(&mut Value)>); 5] = [
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let cases: [(&str, Edit); 5] = [
         (
             "question",
             Box::new(|v| {
@@ -711,7 +712,8 @@ fn strategy_contract_chat_ref_requires_revision_and_sha256() {
             .find(|r| r["kind"] == "chat")
             .unwrap()
     }
-    let cases: [(&str, fn(&mut Value)); 5] = [
+    type Edit = fn(&mut Value);
+    let cases: [(&str, Edit); 5] = [
         ("no revision", |r| {
             r.as_object_mut().unwrap().remove("revision");
         }),

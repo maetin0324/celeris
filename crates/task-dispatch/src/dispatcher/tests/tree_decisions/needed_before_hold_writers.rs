@@ -133,41 +133,6 @@ fn finish_unit(store: &Arc<SqliteStore>, root_id: TaskId, key: &str) {
         .unwrap();
 }
 
-/// [`assert_replay_is_clean`] と同じ検査で、work unit の不一致は daemon が計画の版の外で足した repair の行 `repair` の
-/// `presence` だけであること。replay（`task_ops::replay` の `rebuild_work_units_and_runs`）は計画の版に無い repair の行を作らず、
-/// その行の `WorkUnitTransitioned` を飛ばす（基準の commit からの差で、待ちの規則とは関係しない。repair の行の止めと解放は
-/// replay では確かめられないので、各試験が DB の行と event で確かめる）。task・計画・決定の replay と他の unit の行は一致する。
-fn assert_replay_is_clean_but_repair(store: &Arc<SqliteStore>, repair: &str) {
-    let report = task_ops::replay::replay(store.as_ref()).unwrap();
-    assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
-    let (wu, _runs, plans, _) =
-        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
-    let wu: Vec<(String, String, String, String)> = wu
-        .iter()
-        .map(|m| {
-            (
-                m.key.clone(),
-                m.field.clone(),
-                m.replayed.clone(),
-                m.stored.clone(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        wu,
-        vec![(
-            repair.to_string(),
-            "presence".to_string(),
-            "<missing>".to_string(),
-            "present".to_string()
-        )]
-    );
-    assert!(plans.is_empty(), "{plans:?}");
-    let (decisions, _) =
-        task_ops::replay::check_and_apply_decisions(store.as_ref(), false).unwrap();
-    assert!(decisions.is_empty(), "{decisions:?}");
-}
-
 /// 付記（2026-12-10）3. の表の 1（`SqliteStore::recover_work_unit`）: y の continuation の run が走っている間に x の決定 w
 /// （`needed_before: ["y"]`）が出る。割り込み（`Trigger::Interrupt`。人のコメントの割り込みと同じ遷移）で task の lease が
 /// 外れ、`Dispatcher::abort_stale_runs`（tick の中の入口。`close_aborted_run` → `reconcile_running_work_unit` →
@@ -358,7 +323,8 @@ async fn needed_before_hold_credential_resume() {
 /// （`reviewing`）。決定 w（`needed_before: ["repair-1"]`、origin worker）が open のとき、決定的な検査の不合格
 /// （`cargo fmt` の差分）で `Dispatcher::try_review_repair`（review の結果の取り込みの入口）が repair WU repair-1 を足す。
 /// その直後に repair-1 は `blocked(decision)` で、足した遷移（`pending` → `ready`）の後に止めの遷移（`from` は `ready`）が
-/// 積まれている。w に答えると repair-1 は `ready` に戻る。
+/// 積まれている。w に答えると repair-1 は `ready` に戻る。replay は計画の版の外の repair-1 の行も `RepairScheduled.unit` から作り、
+/// 例外なしに DB と一致する（ADR-0074 付記 2026-12-12）。
 #[tokio::test]
 async fn needed_before_hold_review_repair() {
     const FMT: &str = "cargo fmt --all -- --check";
@@ -409,7 +375,7 @@ async fn needed_before_hold_review_repair() {
     );
 
     answer_and_assert_back(&store, root_id, "w", "repair-1", Ready);
-    assert_replay_is_clean_but_repair(&store, "repair-1");
+    assert_replay_is_clean(&store);
 }
 
 /// 付記（2026-12-10）3. の表の 5（`Dispatcher::add_integration_repair`）: 段 s1 の leaf x が done で、s1 の統合 WU が走っている
@@ -417,7 +383,8 @@ async fn needed_before_hold_review_repair() {
 /// 検査の不合格（`cargo fmt` の差分）を `Dispatcher::on_integration_finished`（統合の結果の取り込みの入口）が受け、
 /// `schedule_integration_check_repair` → `add_integration_repair` が段 s1 の repair WU repair-s1-1 を足す。その直後に
 /// repair-s1-1 は `blocked(decision)` で、足した遷移（`pending` → `ready`）の後に止めの遷移（`from` は `ready`）が積まれて
-/// いる。統合 WU は `pending` に戻って repair-s1-1 に依存する。w に答えると repair-s1-1 は `ready` に戻る。
+/// いる。統合 WU は `pending` に戻って repair-s1-1 に依存する。w に答えると repair-s1-1 は `ready` に戻る。replay は repair-s1-1 の
+/// 行も `RepairScheduled.unit` から作り、例外なしに DB と一致する（ADR-0074 付記 2026-12-12）。
 #[tokio::test]
 async fn needed_before_hold_integration_repair() {
     const FMT: &str = "cargo fmt --all -- --check";
@@ -498,5 +465,5 @@ async fn needed_before_hold_integration_repair() {
     );
 
     answer_and_assert_back(&store, root_id, "w", &repair, Ready);
-    assert_replay_is_clean_but_repair(&store, &repair);
+    assert_replay_is_clean(&store);
 }

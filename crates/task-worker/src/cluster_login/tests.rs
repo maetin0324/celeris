@@ -1333,7 +1333,7 @@ async fn totp_falls_back_to_the_next_hostname_with_the_same_control_path() {
         "UserKnownHostsFile={} /fake/home/.ssh/known_hosts /fake/home/.ssh/known_hosts2",
         fallback.known_hosts_file.display()
     );
-    assert!(third.iter().any(|a| *a == known), "{third:?}");
+    assert!(third.contains(&known), "{third:?}");
     assert_eq!(third.last().map(String::as_str), Some("cluster-host"));
     assert!(!third.iter().any(|a| a.contains("StrictHostKeyChecking")));
     session.cancel().await;

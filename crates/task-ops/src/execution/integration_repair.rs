@@ -4,6 +4,7 @@
 //! が同じ書き込みの口（`task_core::store::work_units_judge_node_tx` + `decision::hold::judge_hold`）に渡せるよう task-ops に置く。
 //! 試験に組み立てを写さない（同じ入出力の経路を二重に持たない）。
 
+use task_core::execution::RepairOrigin;
 use task_core::{Event, TaskId, WorkUnitRow, WorkUnitSpec, WorkUnitStatus};
 
 /// 統合 WU `integ_id` に repair WU（`spec`）を足す組み立て関数を返す（`task_core::store::Build` に渡す形）。
@@ -14,7 +15,7 @@ use task_core::{Event, TaskId, WorkUnitRow, WorkUnitSpec, WorkUnitStatus};
 /// - 書き換える行: 統合 WU を `pending` に戻し lease を外し、`depends_on` と `spec.depends_on` の末尾に repair の key を足した行
 ///   （既にあれば足さない）。
 /// - event: 統合 WU の `running` → `pending`（`reason`）、repair WU の `pending` → `ready`（`integration_repair`）、
-///   `RepairScheduled`（`class`、origin `Integration`）。
+///   `RepairScheduled`（`class`、origin `Integration`、`unit` は足す行。replay が行を作る。ADR-0074 付記 2026-12-12）。
 ///
 /// 待ち（決定の `needed_before`）の止めは呼び出し側が口（`judge_hold`）で同じ transaction の中で当てる。
 pub fn integration_repair_build<'a>(
@@ -67,12 +68,7 @@ pub fn integration_repair_build<'a>(
                 reason: "integration_repair".to_string(),
                 run_id: None,
             },
-            Event::RepairScheduled {
-                work_unit_id: row.id.clone(),
-                key: row.key.clone(),
-                class: class.to_string(),
-                origin: task_core::execution::RepairOrigin::Integration,
-            },
+            Event::repair_scheduled(&row, class, RepairOrigin::Integration),
         ];
         (vec![row], vec![pending], events)
     }

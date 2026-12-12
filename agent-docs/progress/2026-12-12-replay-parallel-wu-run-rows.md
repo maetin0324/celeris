@@ -93,7 +93,8 @@ updated: 2026-12-12
 - `replay-wu-runs fix: 記録に test-affected.sh・clippy の結果を書く`
 - `replay-wu-runs shared: 共有の replay の一致の検査（tree::assert_replay_is_clean ほか）に WU に属す run の差の確認を足す`
 - `replay-wu-runs shared: 記録に test-affected.sh の結果を書く`
-- `replay-wu-runs closeout: …`（この進捗と提出時の検査の結果）
+- `replay-wu-runs closeout: task の進捗に依頼の出どころ・repro/fix/shared の要点・ADR の付記の場所・変えていないもの・本番への移行を書く`
+- `replay-wu-runs closeout: 進捗に提出時の HEAD の検査（test-affected.sh・clippy・fmt・文書の検査）の結果を書く`
 - ほかに celeris の統合の commit（`integrate wu/<key> (phase <stage>)`）。
 
 ## 変えていないもの
@@ -108,7 +109,32 @@ updated: 2026-12-12
 
 ## 提出時の検査
 
-（検査の後に書く）
+提出時の HEAD（commit「replay-wu-runs closeout: task の進捗に…」の時点。この節を足した commit は文書だけ）で実行。基準は
+`git merge-base HEAD main`（`CELERIS_WU_BASE` を外した）:
+
+```
+env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh   → exit 0（956 秒）
+  repo-health: mode=full、verdict=pass exit=0 findings=742 fail_grade=0 new=0 worsened=0 existing=742、repo_health_gate: all checks passed
+  crates: celeris celeris-campaign celeris-mcp celerisctl llm-proxy task-api task-dispatch task-ops task-worker
+  nextest: 7333 tests run: 7333 passed (13 slow), 33 skipped
+  web（task-api・task-ops の変更が web の型の元のため）: tsc -b 通過、Test Files 108 passed (108)、Tests 777 passed (777)
+  script bundle SKIP: 0 件
+  終わりの rm の own-eval の Permission denied は scratch の後片付けの出力で、exit は 0 のまま
+cargo clippy --workspace -- -D warnings                    → exit 0（59 秒）
+cargo clippy --workspace --all-targets -- -D warnings      → exit 0（91 秒）
+cargo fmt --all -- --check                                 → exit 0（出力 0 行）
+cargo nextest run -p task-dispatch -p task-ops --no-tests=fail -E 'test(/parallel_wu_run_rows_/) | test(/replay/)'
+                                                           → exit 0。45 tests run: 45 passed, 2776 skipped
+  （parallel_wu_run_rows_ の 5 件と replay_rebuilds_the_integration_repair_row_and_its_run が PASS）
+sh scripts/dev/check-doc-links.sh                          → exit 0（check-doc-links: ok）
+sh scripts/dev/check-adr-numbers.sh                        → exit 0（ok、493 files）
+sh scripts/dev/progress-index.sh --check                   → exit 0（ok）
+```
+
+- 文書の検査 3 つはこの節を書いた後にも流し直した（結果は同じ）。
+- 検査の間に main は 21 commit 進んだ（dagbench-stall の task と replay-apply-hold の進捗）。この branch の変えた file との重なりは
+  0 件で、`git merge-tree --write-tree HEAD main` は exit 0（衝突なし）。この WorkUnit は main を取り込んでいない。main の取り込みは
+  review の前に celeris が task branch で行い、その後の検査は統合が流す。
 
 ## 未解決
 

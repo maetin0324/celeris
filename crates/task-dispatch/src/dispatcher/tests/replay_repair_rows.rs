@@ -3,8 +3,9 @@
 //!
 //! 守る不変条件: 計画を持つ task で daemon が repair WU を足し、その repair の run が走って task が done になった後、replay
 //! （task・work unit・計画・決定）は DB と一致する。repair の行は key・kind・状態・依存・`plan_id`・`seq`・spec・`runs`・
-//! `last_run_id` まで DB と同じで、`last_run_id` の run の行は replay にもある。逐次の計画（v1）では run の行も DB と一致し、
-//! repair の run は replay でも repair の行に属する（`work_unit_id`）。
+//! `last_run_id` まで DB と同じで、`last_run_id` の run の行は replay にもある。run の行も逐次の計画（v1）・並列の WU（v2）の
+//! どちらでも DB と一致し、repair の run は replay でも repair の行に属する（`work_unit_id`。v2 は ADR-0072 付記〈2026-12-12、
+//! 並列 WU の run〉）。
 //!
 //! 既存の試験で検出できない理由: review・統合の repair の e2e の試験（`review.rs` の
 //! `final_review_repair_includes_all_unit_paths_and_task_diff_checks`、`work_units.rs` の
@@ -176,9 +177,12 @@ async fn replay_rebuilds_the_integration_repair_row_and_its_run() {
             if key == "repair-build-1"
                 && *origin == task_core::execution::RepairOrigin::Integration
     )));
-    // 並列の WU（v2）の run の行の `work_unit_id` は、repair に限らず replay では空のまま（WU の lease の `dispatch` の遷移が
-    // `WorkerStarted` より先に積まれる。基準からの差。進捗の「未解決」）なので、ここでは run の行を突き合わせない。
-    assert_replay_rebuilds_repair(&store, task.id, "repair-build-1");
+    let (repair, run) = assert_replay_rebuilds_repair(&store, task.id, "repair-build-1");
+    // 並列の WU（v2）でも run の行は一致する（WU の lease の `dispatch` の遷移が `WorkerStarted` より先に積まれても、replay は
+    // run をその WU に結ぶ。ADR-0072 付記〈2026-12-12、並列 WU の run〉）。repair の run は replay でも repair の行に属する。
+    assert_eq!(run.work_unit_id.as_deref(), Some(repair.id.as_str()));
+    let runs = run_diffs(&store);
+    assert!(runs.is_empty(), "replayed runs match the DB: {runs:?}");
 }
 
 /// ADR-0074 付記（2026-12-12、暗黙の main）: 計画を持たない task の repair（`repair_unit_rows`）は暗黙の WorkUnit を unit main（`done`）として

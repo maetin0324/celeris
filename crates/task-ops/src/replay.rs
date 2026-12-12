@@ -208,6 +208,8 @@ fn topological_order(spec: &ExecutionPlanSpec) -> Vec<usize> {
 /// - `WorkUnitRow.last_checkpoint_run_id` は列を持たない導出値（ADR 2026-12-09-wu-continuation-checkpoint
 ///   D1/D5。store が `runs` の行と `runs`・`last_run_id` から読み出しのたびに導く）なので、ここでは書かない
 ///   （`WorkUnitRow::new` の `None` のまま。`runs_replace` が戻す `runs` の行から store が同じ値を導く）。
+/// - `runs` の行の `work_unit_id`・`seq` は [`RunSeqs`] が決める。`dispatch` の遷移が run を WU に結び、遷移が `WorkerStarted` の
+///   前（v2 の lease）でも後（v1）でも同じ行にする（ADR-0072 付記〈2026-12-12、並列 WU の run〉）。
 pub fn rebuild_work_units_and_runs(
     task_id: TaskId,
     events: &[EventRow],
@@ -293,10 +295,7 @@ pub fn rebuild_work_units_and_runs(
 
     let mut run_order: Vec<String> = Vec::new();
     let mut runs: BTreeMap<String, RunRow> = BTreeMap::new();
-    // ADR-0072 D5/E1「run_seq は events から純粋に導出する」と同じ考え方: reviewer は別の連番
-    // （`task_ops::derive::current_run_seq` が worker run だけを数えるのと対称）。
-    let mut worker_seq = 0u32;
-    let mut reviewer_seq = 0u32;
+    let mut run_seqs = RunSeqs::default();
 
     for er in events {
         daemon_repairs.apply(er, task_id, plan_step, &mut wu_rows, &mut introduced);
@@ -400,10 +399,7 @@ pub fn rebuild_work_units_and_runs(
                         wu.updated_at = er.ts.clone();
                         if let Some(rid) = run_id {
                             wu.last_run_id = Some(rid.clone());
-                            if let Some(r) = runs.get_mut(rid) {
-                                r.work_unit_id = Some(work_unit_id.clone());
-                                r.seq = wu.runs;
-                            }
+                            run_seqs.dispatch(&mut runs, rid, work_unit_id, wu.runs);
                         }
                     }
                     "continue" | "auto_leaf_budget" => wu.continuations += 1,
@@ -428,18 +424,11 @@ pub fn rebuild_work_units_and_runs(
                 ..
             } => {
                 let is_reviewer = matches!(role, Some(RunRole::Reviewer));
-                let seq = if is_reviewer {
-                    reviewer_seq += 1;
-                    reviewer_seq
-                } else {
-                    worker_seq += 1;
-                    worker_seq
-                };
+                let (work_unit_id, seq) = run_seqs.start(run_id, is_reviewer);
                 let row = RunRow {
                     run_id: run_id.clone(),
                     task_id: task_id.to_string(),
-                    // "dispatch" の WorkUnitTransitioned（WorkerStarted の直後に来る）が来れば埋める。
-                    work_unit_id: None,
+                    work_unit_id,
                     role: if is_reviewer {
                         RunIndexRole::Reviewer
                     } else {
@@ -568,6 +557,56 @@ pub fn rebuild_work_units_and_runs(
         .filter_map(|id| runs.remove(&id))
         .collect();
     (wu_out, run_out)
+}
+
+/// ADR-0072 D5/E1 の `runs` の行の `work_unit_id`・`seq`（付記〈2026-12-12、並列 WU の run〉）。
+/// - WU に属さない run の `seq` は role ごとの task の通し番号。reviewer は別の連番（`crate::derive::current_run_seq` が worker run
+///   だけを数えるのと対称）。worker の連番は planner の run と WU の run も数える（従来どおり）。
+/// - `dispatch` の `WorkUnitTransitioned` が run をその WU に結ぶ。`seq` はその遷移の後の WU の `runs`（WU の中の run 番号。writer の
+///   `start_work_unit_run` が書く `wu.runs + 1` と同じ値）。遷移が `WorkerStarted` の前に来ても（v2 の `acquire_work_unit_lease`）後に
+///   来ても（v1 の `start_work_unit_run`）同じ行になる。前に来たときは結び付きを覚え、`WorkerStarted` が行を作るときに当てる。
+#[derive(Default)]
+struct RunSeqs {
+    worker: u32,
+    reviewer: u32,
+    /// 行がまだ無い run の `dispatch` の結び付き（run_id → (WU の行の id, その WU の run 番号)）。
+    unit_of: BTreeMap<String, (String, u32)>,
+}
+
+impl RunSeqs {
+    /// `WorkerStarted` が作る行の `(work_unit_id, seq)`。task の通し番号は WU に結んだ run でも進める（従来どおり）。
+    fn start(&mut self, run_id: &str, is_reviewer: bool) -> (Option<String>, u32) {
+        let task_seq = if is_reviewer {
+            &mut self.reviewer
+        } else {
+            &mut self.worker
+        };
+        *task_seq += 1;
+        match self.unit_of.remove(run_id) {
+            Some((work_unit_id, seq)) => (Some(work_unit_id), seq),
+            None => (None, *task_seq),
+        }
+    }
+
+    /// `dispatch` の遷移: run の行が既にあれば（`WorkerStarted` の後の遷移）その行に当て、無ければ覚える。
+    fn dispatch(
+        &mut self,
+        runs: &mut BTreeMap<String, RunRow>,
+        run_id: &str,
+        work_unit_id: &str,
+        seq: u32,
+    ) {
+        match runs.get_mut(run_id) {
+            Some(r) => {
+                r.work_unit_id = Some(work_unit_id.to_owned());
+                r.seq = seq;
+            }
+            None => {
+                self.unit_of
+                    .insert(run_id.to_owned(), (work_unit_id.to_owned(), seq));
+            }
+        }
+    }
 }
 
 /// ADR-0074 付記（2026-12-12）: daemon の repair が書き、計画の版の採用の規則（`materialize_work_units`）からは作れない行。版の外で

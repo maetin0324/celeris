@@ -770,16 +770,8 @@ impl Dispatcher {
         // ADR-0074 D6.2（Phase F1）: この repair WU の class を events に残す
         // （`execution_metrics::summarize` が `repairs_by_class` を組み立てる材料。`unknown` を無くす）。
         // 同付記（2026-12-12）: 行（`unit`）も載せ、replay が版の外の repair の行を作れるようにする。
-        let extra = vec![
-            ev,
-            Event::RepairScheduled {
-                work_unit_id: repair.id.clone(),
-                key: repair.key.clone(),
-                class: bucket.clone(),
-                origin: task_core::execution::RepairOrigin::Review,
-                unit: Some(Box::new(task_core::execution::RepairUnit::of(repair))),
-            },
-        ];
+        let origin = task_core::execution::RepairOrigin::Review;
+        let extra = vec![ev, Event::repair_scheduled(repair, &bucket, origin)];
 
         let mut all_events = std::mem::take(events);
         all_events.extend(extra);

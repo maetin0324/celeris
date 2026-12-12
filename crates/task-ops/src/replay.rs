@@ -229,18 +229,7 @@ pub fn rebuild_work_units_and_runs(
             _ => None,
         })
         .collect();
-    // ADR-0074 付記（2026-12-12）: daemon が計画の版の外で足した repair WU の行（`RepairScheduled.unit`。行の id → 行の値）。
-    let daemon_repairs: BTreeMap<&str, &task_core::execution::RepairUnit> = events
-        .iter()
-        .filter_map(|er| match &er.event {
-            Event::RepairScheduled {
-                work_unit_id,
-                unit: Some(unit),
-                ..
-            } => Some((work_unit_id.as_str(), &**unit)),
-            _ => None,
-        })
-        .collect();
+    let daemon_repairs = DaemonRepairs::of(events);
     // 行の id → その行を作った版（`plans` の index）。
     let mut introduced: BTreeMap<String, usize> = BTreeMap::new();
     if !plans.is_empty() {
@@ -299,30 +288,7 @@ pub fn rebuild_work_units_and_runs(
     let mut reviewer_seq = 0u32;
 
     for er in events {
-        // ADR-0074 付記（2026-12-12）: daemon が版の外で足した repair の行は、その id が初めて出る event（writer が積む
-        // `pending → ready` の遷移。無ければ `RepairScheduled`）の時点で `pending` の行として作り、以降の遷移を既存の規則で当てる。
-        // 行はその時点で最後に畳み込んだ版で現れた行として扱う（replan・段の開き直しの判定が live と同じ行の集合を見る）。
-        // 同じ key の行が既にある（計画を持たない task では repair の行は版 v1 にある）なら作らない。
-        if let Event::WorkUnitTransitioned { work_unit_id, .. }
-        | Event::RepairScheduled { work_unit_id, .. } = &er.event
-            && !wu_rows.contains_key(work_unit_id)
-            && let Some(unit) = daemon_repairs.get(work_unit_id.as_str())
-            && !wu_rows.values().any(|w| w.key == unit.spec.key)
-        {
-            introduced.insert(work_unit_id.clone(), plan_step.saturating_sub(1));
-            wu_rows.insert(
-                work_unit_id.clone(),
-                WorkUnitRow::new(
-                    work_unit_id.clone(),
-                    task_id.to_string(),
-                    unit.plan_id.clone(),
-                    unit.seq,
-                    unit.spec.clone(),
-                    WorkUnitStatus::Pending,
-                    er.ts.clone(),
-                ),
-            );
-        }
+        daemon_repairs.add(er, task_id, plan_step, &mut wu_rows, &mut introduced);
         match &er.event {
             Event::WorkUnitTransitioned {
                 work_unit_id,
@@ -562,15 +528,7 @@ pub fn rebuild_work_units_and_runs(
                 key,
                 origin: task_core::execution::RepairOrigin::Integration,
                 ..
-            } => {
-                if let Some(integ_id) = pending_integration.take()
-                    && let Some(integ) = wu_rows.get_mut(&integ_id)
-                    && !integ.depends_on.contains(key)
-                {
-                    integ.depends_on.push(key.clone());
-                    integ.spec.depends_on.push(key.clone());
-                }
-            }
+            } => depend_on_repair(&mut wu_rows, pending_integration.take(), key),
             Event::WorkerFinished {
                 run_id,
                 usage,
@@ -599,6 +557,72 @@ pub fn rebuild_work_units_and_runs(
         .filter_map(|id| runs.remove(&id))
         .collect();
     (wu_out, run_out)
+}
+
+/// ADR-0074 付記（2026-12-12）: daemon が計画の版の外で足した repair WU の行（`RepairScheduled.unit`。行の id → 行の値）。
+struct DaemonRepairs<'a>(BTreeMap<&'a str, &'a task_core::execution_plan::RepairUnit>);
+
+impl<'a> DaemonRepairs<'a> {
+    fn of(events: &'a [EventRow]) -> Self {
+        let units = events.iter().filter_map(|er| match &er.event {
+            Event::RepairScheduled {
+                work_unit_id,
+                unit: Some(unit),
+                ..
+            } => Some((work_unit_id.as_str(), &**unit)),
+            _ => None,
+        });
+        DaemonRepairs(units.collect())
+    }
+
+    /// repair の行は、その id が初めて出る event `er`（writer が積む `pending → ready` の遷移。無ければ `RepairScheduled`）の時点で
+    /// `pending` の行として作り、以降の遷移を既存の規則で当てる。行はその時点で最後に畳み込んだ版（`plan_step` 本目）で現れた行として
+    /// 扱う（replan・段の開き直しの判定が live と同じ行の集合を見る）。同じ key の行が既にある（計画を持たない task では repair の行は
+    /// 版 v1 にある）なら作らない。
+    fn add(
+        &self,
+        er: &EventRow,
+        task_id: TaskId,
+        plan_step: usize,
+        rows: &mut BTreeMap<String, WorkUnitRow>,
+        introduced: &mut BTreeMap<String, usize>,
+    ) {
+        let (Event::WorkUnitTransitioned { work_unit_id, .. }
+        | Event::RepairScheduled { work_unit_id, .. }) = &er.event
+        else {
+            return;
+        };
+        let Some(unit) = self.0.get(work_unit_id.as_str()) else {
+            return;
+        };
+        if rows.contains_key(work_unit_id) || rows.values().any(|w| w.key == unit.spec.key) {
+            return;
+        }
+        introduced.insert(work_unit_id.clone(), plan_step.saturating_sub(1));
+        let row = WorkUnitRow::new(
+            work_unit_id.clone(),
+            task_id.to_string(),
+            unit.plan_id.clone(),
+            unit.seq,
+            unit.spec.clone(),
+            WorkUnitStatus::Pending,
+            er.ts.clone(),
+        );
+        rows.insert(work_unit_id.clone(), row);
+    }
+}
+
+/// ADR-0074 D1.4: 統合の repair（`RepairScheduled{origin: integration}`）の直前に `pending` に戻った（`merge_conflict` /
+/// `integration_check_failed`）統合 WU `integ_id` は、その repair `key` に依存する（`depends_on`・`spec.depends_on` に足す。既にあれば
+/// 足さない）。
+fn depend_on_repair(rows: &mut BTreeMap<String, WorkUnitRow>, integ_id: Option<String>, key: &str) {
+    if let Some(integ_id) = integ_id
+        && let Some(integ) = rows.get_mut(&integ_id)
+        && !integ.depends_on.iter().any(|d| d == key)
+    {
+        integ.depends_on.push(key.to_string());
+        integ.spec.depends_on.push(key.to_string());
+    }
 }
 
 /// ADR-0079 R4a: replan の版（`plans[k]`、`k >= 1`）の採用を、再構築中の行に当てる（純粋関数）。

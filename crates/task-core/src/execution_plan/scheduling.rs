@@ -421,6 +421,27 @@ impl WorkUnitRow {
     }
 }
 
+/// ADR-0074 付記（2026-12-12）: `Event::RepairScheduled.unit`。daemon が計画の版の外で足した repair WU の行のうち、events の他の
+/// 欄から作れない値（行の `plan_id`・`seq`・spec）。replay（`task_ops::replay`）はこれと `work_unit_id` から行を作る。状態は
+/// 同じ書き込みに積まれた遷移（`pending → ready` と止め）が運ぶ。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RepairUnit {
+    pub plan_id: String,
+    pub seq: u32,
+    pub spec: WorkUnitSpec,
+}
+
+impl RepairUnit {
+    /// writer が書く repair の行と同じ値。
+    pub fn of(row: &WorkUnitRow) -> Self {
+        RepairUnit {
+            plan_id: row.plan_id.clone(),
+            seq: row.seq,
+            spec: row.spec.clone(),
+        }
+    }
+}
+
 /// `runs` の 1 行。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRow {

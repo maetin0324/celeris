@@ -13628,7 +13628,7 @@
                   "type": "null"
                 }
               ],
-              "description": "ADR-0074 付記（2026-12-12）: daemon が計画の版の外で足した repair WU の行（review・配送・段の統合の repair の writer が、書く\n行と同じ値を入れる）。replay はここから行を作る。planner の repair（行は計画の版の unit）と、この欄を足す前の event では省く。"
+              "description": "ADR-0074 付記（2026-12-12）: daemon が計画の版の外で足した repair WU の行（review・配送・段の統合の repair の writer が、書く\n行と同じ値を入れる。[`Event::repair_scheduled`]）。replay はここから行を作る。planner の repair（行は計画の版の unit）と、\nこの欄を足す前の event では省く。"
             },
             "work_unit_id": {
               "type": "string"

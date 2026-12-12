@@ -884,14 +884,8 @@ pub fn plan_replan(
                 // daemon の決定的な repair（`try_review_repair`）はこの経路を通らない
                 // （`store.review_repair_apply` を直接使う）ので二重に記録しない。
                 if is_repair {
-                    extra_events.push(Event::RepairScheduled {
-                        work_unit_id: row.id.clone(),
-                        key: row.key.clone(),
-                        class: "planner".to_string(),
-                        origin: task_core::execution::RepairOrigin::Planner,
-                        // 行は計画の版の unit（replay は版から作る）。
-                        unit: None,
-                    });
+                    let origin = task_core::execution::RepairOrigin::Planner;
+                    extra_events.push(Event::repair_scheduled(&row, "planner", origin));
                 }
                 new_work_units.push(row);
             }

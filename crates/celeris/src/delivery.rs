@@ -575,13 +575,8 @@ fn make_repair(
     let repair = rows
         .last()
         .ok_or_else(|| StoreError::Invalid("delivery repair: no repair work unit row".into()))?;
-    let scheduled = Event::RepairScheduled {
-        work_unit_id: repair.id.clone(),
-        key: repair.key.clone(),
-        class: class.bucket().to_string(),
-        origin: task_core::execution::RepairOrigin::Delivery,
-        unit: Some(Box::new(task_core::execution::RepairUnit::of(repair))),
-    };
+    let origin = task_core::execution::RepairOrigin::Delivery;
+    let scheduled = Event::repair_scheduled(repair, class.bucket(), origin);
     let judge = &task_ops::decision::hold::judge_hold;
     store.delivery_repair_apply(d.task_id, vec![event, scheduled], new_plan, rows, judge)?;
     Ok(Some(key))

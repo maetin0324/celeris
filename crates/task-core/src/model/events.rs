@@ -810,9 +810,10 @@ pub enum Event {
         class: String,
         origin: crate::execution::RepairOrigin,
         /// ADR-0074 付記（2026-12-12）: daemon が計画の版の外で足した repair WU の行（review・配送・段の統合の repair の writer が、書く
-        /// 行と同じ値を入れる）。replay はここから行を作る。planner の repair（行は計画の版の unit）と、この欄を足す前の event では省く。
+        /// 行と同じ値を入れる。[`Event::repair_scheduled`]）。replay はここから行を作る。planner の repair（行は計画の版の unit）と、
+        /// この欄を足す前の event では省く。
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        unit: Option<Box<crate::execution::RepairUnit>>,
+        unit: Option<Box<crate::execution_plan::RepairUnit>>,
     },
     /// ADR-0074 D4.3（Phase F3 quota）: 1 run の quota 消費の推定（決定的。`task_core::quota` の
     /// 純粋関数で決める）。`WorkerFinished` には足さない（struct literal の多数の箇所を避けるため、
@@ -1280,6 +1281,25 @@ impl PhaseCheckResult {
 }
 
 impl Event {
+    /// ADR-0074 D6.2・付記（2026-12-12）: repair WU の行 `row` を起こしたこと（`class`・`origin`）。daemon の repair（origin が
+    /// planner 以外）は行（`unit`）を載せ、replay が計画の版の外の行を作れるようにする。planner の repair の行は計画の版の unit
+    /// なので載せない。repair を起こす writer はすべてこの関数で作る。
+    pub fn repair_scheduled(
+        row: &crate::execution_plan::WorkUnitRow,
+        class: &str,
+        origin: crate::execution::RepairOrigin,
+    ) -> Self {
+        let unit = (origin != crate::execution::RepairOrigin::Planner)
+            .then(|| Box::new(crate::execution_plan::RepairUnit::of(row)));
+        Event::RepairScheduled {
+            work_unit_id: row.id.clone(),
+            key: row.key.clone(),
+            class: class.to_string(),
+            origin,
+            unit,
+        }
+    }
+
     /// 従来どおりの文字列だけの進行（ADR-0048 D2 の構造化フィールドは付けない）。
     pub fn worker_progress(run_id: impl Into<String>, msg: impl Into<String>) -> Self {
         Event::WorkerProgress {

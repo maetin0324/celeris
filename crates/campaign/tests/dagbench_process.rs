@@ -82,6 +82,7 @@ fn role_entry() {
             park();
         }
         "control" => control_role(),
+        "git_probe" => git_probe_role(),
         other => panic!("unknown role {other}"),
     }
 }
@@ -373,6 +374,10 @@ struct Tripwire<B> {
     park_lost: bool,
     /// 外部時計を進める要求を拒否する（通知が無ければ完了も再開も起きないことの確認用）。
     frozen: bool,
+    /// 通知の ledger（`notice.jsonl`）。設定されていれば、`wait_started` の ack の後に、その論理 job の通知が
+    /// 既に wait に当たって continuation になっていないかを読む。なっていれば、その wait に当たる通知はもう無いので、
+    /// 出来事を知らせて止まる（[`recovery_notice_after_wait_stall_repro`]）。
+    lost_result_probe: Option<PathBuf>,
     accepted: BTreeSet<String>,
     seen: BTreeSet<String>,
 }
@@ -407,6 +412,17 @@ impl<B: ExtBackend> ExtBackend for Tripwire<B> {
     }
     fn wait_started(&mut self, l: &str) -> std::io::Result<()> {
         self.inner.wait_started(l)?;
+        if let Some(path) = &self.lost_result_probe {
+            let applied = read_notice_ledger(path)?.into_iter().find(|e| {
+                e.event == "notice_continuation" && e.logical_job_id.as_deref() == Some(l)
+            });
+            if let Some(e) = applied {
+                park(&format!(
+                    "CONTROL_LOST_RESULT {l} wait_id={:?} run_id={:?} notice_seq={:?} copy={:?}",
+                    e.wait_id, e.run_id, e.notice_seq, e.copy
+                ));
+            }
+        }
         self.seen.insert(l.to_string());
         if self.park_at == Some(self.seen.len()) {
             park(&format!("CONTROL_ACKED {:?}", self.seen));
@@ -542,6 +558,7 @@ fn control_role() {
         park_accept: cfg["accept"].as_u64().map(|n| n as usize),
         park_lost: cfg["lost"] == true,
         frozen: cfg["frozen"] == true,
+        lost_result_probe: (cfg["lost_result_probe"] == true).then(|| dir.join("notice.jsonl")),
         accepted: BTreeSet::new(),
         seen: BTreeSet::new(),
     };
@@ -1410,6 +1427,254 @@ fn recovery_notice_continuation_celeris_after_accept() {
 #[test]
 fn recovery_notice_continuation_celeris_after_wait() {
     notice_run("celeris", Stop::AfterWait);
+}
+
+// ---- 待ちの run の終わりの途中での停止（dagbench-stall repro） ----
+//
+// dispatcher は WU の run が wait で終わったとき、終わりを 2 回に分けて書く（`worker_finish.rs`）: (1)
+// `write_run_end` が WU の `blocked(cluster_jobs)` と `cluster_job_waits` の行を書き、(2) `run_index_finish` が
+// `runs` の行を `waiting` で閉じ、続けて `WorkerFinished`・`CheckpointSaved` を書く。(1) と (2) の間で dispatcher の
+// thread は `task_workspaces_for` を 2 回呼び（`work_unit_checkpoint_site` と `record_run_write_sets`）、そのたびに
+// campaign の repo で `git rev-parse --git-dir` を起こして終了を待つ。control 1 をこの git の中で殺すと (1) だけが残る。
+// 停止点は試験専用の git（control 1 の `PATH` の先頭に置く shell の台本）。[`GIT_SHIM_WU`] の `external_wait_started`
+// が worker の ledger に載った後の `rev-parse --git-dir` ごとに、この試験 binary の `git_probe` role で DB を
+// 読み取り専用で読み、「その WU の wait 行が waiting で、wait の run の `runs` の行が running」なら呼び出し元
+// （control 1）を SIGKILL する。git の終了を待つ dispatcher の thread は kill の前に (2) へ進めないので、停止点は
+// 時刻や負荷に依らない。control 2 は Tripwire の `lost_result_probe` で、通知が既に continuation になった論理 job に
+// 新しい wait を開いた所を知らせて止まる。
+
+/// 停止させる WU（k2-mini の外部 job を持つ node の 1 つ。最初の run は投入と待機の登録で `Waiting` で終わる）。
+const GIT_SHIM_WU: &str = "exp-uring";
+/// `git_probe` role が読む DB の path。
+const GIT_PROBE_DB_ENV: &str = "DAGBENCH_GIT_PROBE_DB";
+
+/// `git_probe` role: `GIT_SHIM_WU` の wait 行が waiting で、その run の `runs` の行が running（(1) の後・(2) の前）なら
+/// 正常に終わり（exit 0）、そうでなければ panic で終わる（exit 101）。DB は読み取り専用で開く。
+fn git_probe_role() {
+    let db = std::env::var(GIT_PROBE_DB_ENV).expect("probe db");
+    let conn =
+        rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .expect("open db");
+    conn.busy_timeout(Duration::from_secs(5)).expect("busy");
+    let half_written: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM cluster_job_waits w \
+             JOIN work_units u ON u.id = w.work_unit_id \
+             JOIN runs r ON r.run_id = w.run_id \
+             WHERE u.key = ?1 AND w.state = 'waiting' AND r.status = 'running'",
+            [GIT_SHIM_WU],
+            |r| r.get(0),
+        )
+        .expect("query");
+    assert!(
+        half_written > 0,
+        "not between the two writes of the run end"
+    );
+}
+
+/// 試験専用の git の台本を `dir/git-shim/git` に書き、(shim の dir, 発火の印の dir) を返す。印の dir は
+/// `mkdir` で作り（1 回だけ）、中の `args` に呼び出し元の pid と引数を残す。
+fn write_git_shim(dir: &Path) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|p| p.join("git"))
+        .find(|p| p.is_file())
+        .expect("git on PATH");
+    let exe = std::env::current_exe().expect("exe");
+    let shim_dir = dir.join("git-shim");
+    let mark = dir.join("git-shim-fired");
+    std::fs::create_dir_all(&shim_dir).expect("shim dir");
+    let script = format!(
+        "#!/bin/sh\n\
+         # dagbench-stall repro: WU {wu} の run の終わりの 2 回の書き込みの間の git で、呼び出し元の control を\n\
+         # SIGKILL する。他は本物の git に渡す。\n\
+         case \" $* \" in\n\
+         *' rev-parse --git-dir '*)\n\
+         \x20 if [ ! -e '{mark}' ] \\\n\
+         \x20   && grep '\"external_wait_started\"' '{ledger}' 2>/dev/null | grep -q '\"node\":\"{wu}\"' \\\n\
+         \x20   && {role_env}=git_probe {db_env}='{db}' '{exe}' --exact role_entry --nocapture --test-threads=1 \\\n\
+         \x20     >/dev/null 2>&1 \\\n\
+         \x20   && mkdir '{mark}' 2>/dev/null; then\n\
+         \x20   echo \"$PPID $*\" > '{mark}/args'\n\
+         \x20   kill -KILL \"$PPID\"\n\
+         \x20   exit 1\n\
+         \x20 fi;;\n\
+         esac\n\
+         exec '{real}' \"$@\"\n",
+        wu = GIT_SHIM_WU,
+        mark = mark.display(),
+        ledger = dir.join("worker.jsonl").display(),
+        role_env = TEST_ROLE_ENV,
+        db_env = GIT_PROBE_DB_ENV,
+        db = dir.join("celeris.db").display(),
+        exe = exe.display(),
+        real = real.display(),
+    );
+    let path = shim_dir.join("git");
+    std::fs::write(&path, script).expect("shim");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    (shim_dir, mark)
+}
+
+/// 通知主導の Celeris 側の control。`shim` があれば `PATH` の先頭に置く（control 1）。`probe` なら Tripwire が
+/// 通知の使い切った論理 job への新しい wait を知らせて止まる（control 2）。
+fn stall_repro_ctl(
+    d: &Path,
+    sock: &Path,
+    seed: u64,
+    inc: u64,
+    shim: Option<&Path>,
+    probe: bool,
+) -> Command {
+    let mut c = Command::new(std::env::current_exe().expect("exe"));
+    c.args(["--exact", "role_entry", "--nocapture", "--test-threads=1"])
+        .env(TEST_ROLE_ENV, "control")
+        .env(
+            CTL_ENV,
+            json!({"arm": "celeris", "dir": d, "sock": sock, "seed": seed, "incarnation": inc,
+               "notice": true, "frozen": false, "nth": null, "accept": null, "lost": false,
+               "lost_result_probe": probe})
+            .to_string(),
+        );
+    if let Some(shim) = shim {
+        let path = std::env::var_os("PATH").expect("PATH");
+        let joined = std::env::join_paths(
+            std::iter::once(shim.to_path_buf()).chain(std::env::split_paths(&path)),
+        )
+        .expect("join PATH");
+        c.env("PATH", joined);
+    }
+    c
+}
+
+/// control 1 が WU の待ちの run の終わりを (1) だけ書いて死んだ後、control 2 の continuation が job の結果を受け取り、
+/// 同じ論理 job に新しい wait を開かないこと。直す前は control 2 の Tripwire がその wait を知らせて落ちる
+/// （`recovery_notice_continuation_celeris_after_wait` が負荷の下で止まる原因の決定的な再現。
+/// `agent-docs/progress/2026-12-12-dagbench-notice-after-wait-stall/repro.md`）。
+#[test]
+fn recovery_notice_after_wait_stall_repro() {
+    let file = load_scenarios(&scenarios()).expect("scenarios");
+    let seed = file.seed;
+    let s = spec(seed);
+    let occurrences = externals_of(&s);
+    let limits = cfg_limits();
+    let (d, _scratch) = run_dir("notice-celeris-stall-repro".into());
+    let sd = short_sock_dir();
+    let sock = sd.path().join("e.sock");
+    let ledger = d.join("ext.jsonl");
+    let mut cfg = ext_cfg(&s);
+    cfg.faults = vec![FaultSpec {
+        fault_id: "celeris-stall-repro".into(),
+        kind: FaultKind::DuplicateNotice { extra: 1 },
+        event: "external_job_completed".into(),
+        seed,
+        occurrences,
+    }];
+    let (shim, mark) = write_git_shim(&d);
+    let log = EventLog::create(&d).expect("log");
+    let ins = Insurance::start(&log);
+    let mut sup = Supervisor::new(log.clone(), limits.clone()).expect("sup");
+    let mut ext = sup
+        .spawn(
+            Role::External,
+            role_cmd_cfg("external", &sock, &ledger, &cfg),
+        )
+        .expect("spawn external");
+    ins.line(&ext, "external_ready", READY_LINE);
+
+    // 1. control 1: 試験専用の git が WU の待ちの run の終わりの途中（(1) の後・(2) の前）で control 1 を殺す。
+    let mut c1 = sup
+        .spawn(
+            Role::Control,
+            stall_repro_ctl(&d, &sock, seed, 1, Some(&shim), false),
+        )
+        .expect("spawn control");
+    let st = ins.exit(&mut c1, "control_1_killed_in_run_end");
+    let fired = std::fs::read_to_string(mark.join("args"))
+        .unwrap_or_else(|e| panic!("the git shim did not fire ({e}); control 1 exited {st:?}"));
+    assert_eq!(
+        (
+            std::os::unix::process::ExitStatusExt::signal(&st),
+            fired.split(' ').next()
+        ),
+        (Some(9), Some(c1.pid().to_string().as_str())),
+        "control 1 must be killed by the git shim: {fired}"
+    );
+    // 殺した時点の DB: WU は blocked で wait 行は waiting、その run の `runs` の行はまだ running（(1) だけ）。
+    let store = SqliteStore::open(&Paths::under(&d.join("celeris.db"), &d).db).expect("store");
+    let waits = store.cluster_job_waits_waiting().expect("waits");
+    let wait = waits
+        .iter()
+        .find(|w| {
+            w.work_unit_id.as_ref().is_some_and(|wu| {
+                store
+                    .work_units_for(w.task_id)
+                    .expect("work units")
+                    .iter()
+                    .any(|u| &u.id == wu && u.key == GIT_SHIM_WU)
+            })
+        })
+        .unwrap_or_else(|| panic!("no waiting wait row of {GIT_SHIM_WU}: {waits:?}"));
+    let run = store
+        .run_index_get(&wait.run_id)
+        .expect("run")
+        .expect("run row");
+    assert_eq!(
+        run.status,
+        task_core::RunIndexStatus::Running,
+        "the kill must land after the wait row and before the run row closes"
+    );
+    drop(store);
+
+    // 2. control 不在のまま observer が外部時計を進め、投入済みの job を完了させる（通知は push 待ちに残る）。
+    let launched: Vec<String> = read_ledger(&ledger)
+        .expect("ledger")
+        .iter()
+        .filter(|e| e.event == "physical_launch")
+        .filter_map(|e| e.logical_job_id.clone())
+        .collect();
+    let job = format!("c0/{GIT_SHIM_WU}");
+    assert!(launched.contains(&job), "{launched:?}");
+    let mut observer = IpcExt::connect_unix(&sock, "observer", limits.ipc_options());
+    let out = observe_until_complete(&mut observer, &launched, &limits, sup.wall_deadline(), &log)
+        .expect("observe");
+    assert!(out.unacked >= 1, "notices wait for control: {out:?}");
+
+    // 3. control 2: 通知を受けて継続する。continuation が job の結果を失って同じ job に新しい wait を開くと、
+    //    Tripwire が知らせて止まる（その wait に当たる通知はもう無い）。
+    let mut c2 = sup
+        .spawn(
+            Role::Control,
+            stall_repro_ctl(&d, &sock, seed, 2, None, true),
+        )
+        .expect("respawn control");
+    ins.line(&c2, "control_2_resumed", "CONTROL_RESUMED");
+    loop {
+        match c2.next_line(ins.left()) {
+            Ok(l) if l.contains("CONTROL_LOST_RESULT") => {
+                // 失敗の報告の前に両方の child を回収する（External の Drop は graceful の猶予を待つので先に殺す）。
+                c2.kill("lost_result").expect("kill control 2");
+                ext.kill("lost_result").expect("kill external");
+                panic!(
+                    "the continuation of {GIT_SHIM_WU} lost the job result: control 1 died after the work unit \
+                 was blocked on wait {} (run {} left running), control 2 applied the notice of {job} to that \
+                 wait, and the continuation run re-submitted {job} and opened a new wait that no notice can \
+                 reach ({l})",
+                    wait.wait_id, wait.run_id
+                )
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => ins.stalled(&c2, "control_2_run_to_completion", &e.to_string(), None),
+        }
+    }
+    let st = ins.exit(&mut c2, "control_2_run_to_completion");
+    assert!(st.success(), "resumed control failed: {st:?}");
+    let (_, _, unacked, _) = observer.observe(out.final_now).expect("observe");
+    assert_eq!(
+        unacked, 0,
+        "every notice was acked after durable application"
+    );
 }
 
 /// 保険を超えた段は、段の名前と child の最後の行を出して落ちる（nextest の TIMEOUT では止まった段が出なかった）。

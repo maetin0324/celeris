@@ -1625,6 +1625,8 @@ task 01M9KX271JWQ2J70GVM3FYBFHW。D6.2 の `RepairScheduled` に、daemon が計
    復元できないので、replay はこれまでどおりその行を作らず、`replay --check` は `presence`（replayed `<missing>`）の差として出し続ける。
    events は書き換えず、後から足さない（追記専用。本番の DB を変えない）。`replay --apply` はその task の行を消すので（この付記の前と同じ）、
    その差が出る task には `--apply` を使わない。
+   （2026-12-12: ADR-0072 の付記「`replay --apply` は events から作れない行を持つ task を書き直さない」で、`--apply` はその task を
+   書き直さず、差と `APPLY_HELD` を出すようにした。）
 
 ### 変えないもの
 

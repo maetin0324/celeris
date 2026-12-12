@@ -118,6 +118,14 @@ pub fn replay(store: &SqliteStore) -> Result<ReplayReport, OpsError> {
 // ADR-0072 D5/D15（Phase E2b）: `work_units`/`runs` の再構築（events が正本、索引は派生。§(g) 後半）
 // ---------------------------------------------------------------------------
 
+/// presence の差で、片方に行が無いことを表す値（`diff_execution`・`diff_execution_plans`・`diff_decisions`）。
+const MISSING: &str = "<missing>";
+
+/// ADR-0072 付記（2026-12-12）: 差が events から作れない行（再構築に無く DB にある行）か。
+fn not_in_events(field: &str, replayed: &str) -> bool {
+    field == "presence" && replayed == MISSING
+}
+
 /// `replay` が検出した 1 件の `work_units` の食い違い。
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct WorkUnitMismatch {
@@ -1013,7 +1021,7 @@ pub fn diff_execution(
                 key: r.key.clone(),
                 field: "presence".to_string(),
                 replayed: "present".to_string(),
-                stored: "<missing>".to_string(),
+                stored: MISSING.to_string(),
             }),
             Some(s) => {
                 for ((field, rv), (_, sv)) in wu_field_pairs(r).into_iter().zip(wu_field_pairs(s)) {
@@ -1036,7 +1044,7 @@ pub fn diff_execution(
                 task_id,
                 key: s.key.clone(),
                 field: "presence".to_string(),
-                replayed: "<missing>".to_string(),
+                replayed: MISSING.to_string(),
                 stored: "present".to_string(),
             });
         }
@@ -1054,7 +1062,7 @@ pub fn diff_execution(
                 run_id: r.run_id.clone(),
                 field: "presence".to_string(),
                 replayed: "present".to_string(),
-                stored: "<missing>".to_string(),
+                stored: MISSING.to_string(),
             }),
             Some(s) => {
                 for ((field, rv), (_, sv)) in run_field_pairs(r).into_iter().zip(run_field_pairs(s))
@@ -1078,7 +1086,7 @@ pub fn diff_execution(
                 task_id,
                 run_id: s.run_id.clone(),
                 field: "presence".to_string(),
-                replayed: "<missing>".to_string(),
+                replayed: MISSING.to_string(),
                 stored: "present".to_string(),
             });
         }
@@ -1122,7 +1130,7 @@ pub fn diff_execution_plans(
                 version: r.version,
                 field: "presence".to_string(),
                 replayed: "present".to_string(),
-                stored: "<missing>".to_string(),
+                stored: MISSING.to_string(),
             }),
             Some(s) => {
                 for ((field, rv), (_, sv)) in
@@ -1147,7 +1155,7 @@ pub fn diff_execution_plans(
                 task_id,
                 version: s.version,
                 field: "presence".to_string(),
-                replayed: "<missing>".to_string(),
+                replayed: MISSING.to_string(),
                 stored: "present".to_string(),
             });
         }
@@ -1245,7 +1253,7 @@ pub fn diff_decisions(
                 id: r.id.clone(),
                 field: "presence".to_string(),
                 replayed: "present".to_string(),
-                stored: "<missing>".to_string(),
+                stored: MISSING.to_string(),
             }),
             Some(s) => {
                 for ((field, rv), (_, sv)) in decision_field_pairs(r)
@@ -1269,7 +1277,7 @@ pub fn diff_decisions(
             out.push(DecisionMismatch {
                 id: s.id.clone(),
                 field: "presence".to_string(),
-                replayed: "<missing>".to_string(),
+                replayed: MISSING.to_string(),
                 stored: "present".to_string(),
             });
         }
@@ -1277,12 +1285,32 @@ pub fn diff_decisions(
     out
 }
 
+/// ADR-0072 付記（2026-12-12）: `--apply` が書き直さなかった単位と、その理由になった events から作れない行。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApplyHeld {
+    /// 書き直さなかった task。`decisions`（全 task の決定を 1 つの表として書き直す）は `None`。
+    pub task_id: Option<TaskId>,
+    /// events から作れない行（再構築に無く DB にある行）。`<表>:<行>` の形（`work_units:<key>`・`runs:<run_id>`・
+    /// `execution_plans:v<version>`・`decisions:<id>`）。
+    pub rows_not_in_events: Vec<String>,
+}
+
+/// `--apply` の結果（`apply` が false なら既定値）。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ApplyOutcome {
+    /// 書き直した単位の数（[`check_and_apply_execution`] は task の数、[`check_and_apply_decisions`] は表を書き直せば 1）。
+    pub rewritten: usize,
+    /// 書き直さなかった単位。その差は mismatch に残る。
+    pub held: Vec<ApplyHeld>,
+}
+
 /// ADR-0079 D15: `celerisctl replay --check` / `--apply` の `decisions` の分。食い違いがあり `apply` なら
-/// 表を再構築の結果でまるごと置き換える（`events` は変えない）。戻り値は `(食い違い, 書き直したか)`。
+/// 表を再構築の結果でまるごと置き換える（`events` は変えない）。ただし events から作れない行（`DecisionRequested` の
+/// 無い行）が表にあれば、置き換えると消えるので書き直さず、差を返す（ADR-0072 付記（2026-12-12））。
 pub fn check_and_apply_decisions(
     store: &SqliteStore,
     apply: bool,
-) -> Result<(Vec<DecisionMismatch>, bool), OpsError> {
+) -> Result<(Vec<DecisionMismatch>, ApplyOutcome), OpsError> {
     let tasks = store.list(None)?;
     let mut all_events: Vec<(TaskId, Vec<EventRow>)> = Vec::with_capacity(tasks.len());
     for task in &tasks {
@@ -1290,21 +1318,56 @@ pub fn check_and_apply_decisions(
     }
     let rebuilt = rebuild_decisions(&all_events);
     let stored = store.decisions_list(None)?;
-    let mismatches = diff_decisions(&rebuilt, &stored);
+    let mut mismatches = diff_decisions(&rebuilt, &stored);
+    let mut outcome = ApplyOutcome::default();
     if apply && !mismatches.is_empty() {
-        store.decisions_replace(rebuilt)?;
-        return Ok((Vec::new(), true));
+        let rows_not_in_events: Vec<String> = mismatches
+            .iter()
+            .filter(|m| not_in_events(&m.field, &m.replayed))
+            .map(|m| format!("decisions:{}", m.id))
+            .collect();
+        if rows_not_in_events.is_empty() {
+            store.decisions_replace(rebuilt)?;
+            outcome.rewritten = 1;
+            mismatches.clear();
+        } else {
+            outcome.held.push(ApplyHeld {
+                task_id: None,
+                rows_not_in_events,
+            });
+        }
     }
-    Ok((mismatches, false))
+    Ok((mismatches, outcome))
+}
+
+/// ADR-0072 付記（2026-12-12）: 1 つの task の差のうち、events から作れない行（[`ApplyHeld::rows_not_in_events`]）。
+fn execution_rows_not_in_events(
+    units: &[WorkUnitMismatch],
+    runs: &[RunMismatch],
+    plans: &[ExecutionPlanMismatch],
+) -> Vec<String> {
+    let units = units
+        .iter()
+        .filter(|m| not_in_events(&m.field, &m.replayed))
+        .map(|m| format!("work_units:{}", m.key));
+    let runs = runs
+        .iter()
+        .filter(|m| not_in_events(&m.field, &m.replayed))
+        .map(|m| format!("runs:{}", m.run_id));
+    let plans = plans
+        .iter()
+        .filter(|m| not_in_events(&m.field, &m.replayed))
+        .map(|m| format!("execution_plans:v{}", m.version));
+    units.chain(runs).chain(plans).collect()
 }
 
 /// [`check_and_apply_execution`] の戻り値: `(work_unit_mismatches, run_mismatches,
-/// execution_plan_mismatches, applied_task_count)`。
+/// execution_plan_mismatches, apply_outcome)`。
 pub type ExecutionCheckReport = (
     Vec<WorkUnitMismatch>,
     Vec<RunMismatch>,
     Vec<ExecutionPlanMismatch>,
-    usize,
+    ApplyOutcome,
 );
 
 /// `celerisctl replay --check`/`--apply`（ADR-0072 D15: 索引と events が食い違えば events が勝つ）:
@@ -1313,7 +1376,9 @@ pub type ExecutionCheckReport = (
 /// 再構築結果で上書きする（`events` は変えない）。`apply` して直したタスクの分は mismatch に
 /// 含めない（3 つの表のうちどれか 1 つでも食い違えば、そのタスクの 3 つとも書き直す。
 /// `execution_plans`/`work_units`/`runs` は互いに `plan_id`/`work_unit_id` で参照し合うため、
-/// 一部だけ書き直すと整合が崩れる）。
+/// 一部だけ書き直すと整合が崩れる）。ただし events から作れない行（再構築に無く DB にある行）を持つ task は、
+/// 置き換えるとその行が消えるので 3 つの表とも書き直さず、差を mismatch に残して [`ApplyOutcome::held`] に挙げる
+/// （ADR-0072 付記（2026-12-12））。
 pub fn check_and_apply_execution(
     store: &SqliteStore,
     apply: bool,
@@ -1322,7 +1387,7 @@ pub fn check_and_apply_execution(
     let mut wu_mismatches = Vec::new();
     let mut run_mismatches = Vec::new();
     let mut plan_mismatches = Vec::new();
-    let mut applied = 0usize;
+    let mut outcome = ApplyOutcome::default();
     for task in &tasks {
         let events = store.event_rows_for(task.id, None, usize::MAX)?;
         let (rebuilt_units, rebuilt_runs) = rebuild_work_units_and_runs(task.id, &events);
@@ -1348,19 +1413,27 @@ pub fn check_and_apply_execution(
         );
         let mut p_mm = diff_execution_plans(task.id, &rebuilt_plans, &stored_plans);
         if apply && (!u_mm.is_empty() || !r_mm.is_empty() || !p_mm.is_empty()) {
-            store.execution_plans_replace(task.id, rebuilt_plans)?;
-            store.work_units_replace(task.id, rebuilt_units)?;
-            store.runs_replace(task.id, rebuilt_runs)?;
-            applied += 1;
-            u_mm.clear();
-            r_mm.clear();
-            p_mm.clear();
+            let rows_not_in_events = execution_rows_not_in_events(&u_mm, &r_mm, &p_mm);
+            if rows_not_in_events.is_empty() {
+                store.execution_plans_replace(task.id, rebuilt_plans)?;
+                store.work_units_replace(task.id, rebuilt_units)?;
+                store.runs_replace(task.id, rebuilt_runs)?;
+                outcome.rewritten += 1;
+                u_mm.clear();
+                r_mm.clear();
+                p_mm.clear();
+            } else {
+                outcome.held.push(ApplyHeld {
+                    task_id: Some(task.id),
+                    rows_not_in_events,
+                });
+            }
         }
         wu_mismatches.append(&mut u_mm);
         run_mismatches.append(&mut r_mm);
         plan_mismatches.append(&mut p_mm);
     }
-    Ok((wu_mismatches, run_mismatches, plan_mismatches, applied))
+    Ok((wu_mismatches, run_mismatches, plan_mismatches, outcome))
 }
 
 #[cfg(test)]

@@ -910,7 +910,7 @@ fn check_and_apply_execution_fixes_a_corrupted_index() {
     assert!(!wu_mm.is_empty(), "expected a work_unit mismatch");
     assert!(!run_mm.is_empty(), "expected a run mismatch");
     assert_eq!(plan_mm, Vec::new(), "execution_plans was not corrupted");
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
     assert_eq!(
         store
             .work_units_for(task.id)
@@ -928,7 +928,13 @@ fn check_and_apply_execution_fixes_a_corrupted_index() {
     assert_eq!(wu_mm, Vec::new(), "{wu_mm:?}");
     assert_eq!(run_mm, Vec::new(), "{run_mm:?}");
     assert_eq!(plan_mm, Vec::new(), "{plan_mm:?}");
-    assert_eq!(applied, 1);
+    assert_eq!(
+        applied,
+        ApplyOutcome {
+            rewritten: 1,
+            held: Vec::new()
+        }
+    );
     let fixed = store
         .work_units_for(task.id)
         .expect("units")
@@ -945,7 +951,7 @@ fn check_and_apply_execution_fixes_a_corrupted_index() {
     assert_eq!(wu_mm, Vec::new());
     assert_eq!(run_mm, Vec::new());
     assert_eq!(plan_mm, Vec::new());
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
 }
 
 /// ADR-0072 D5/D17（Phase E4b 項目5、E2b からの持ち越し）: replan で `execution_plans` が
@@ -1027,7 +1033,7 @@ fn check_and_apply_execution_rebuilds_the_replanned_execution_plans_history() {
     // stored に `Some("planner-run-1")` があっても不一致にならない）。
     let (_, _, plan_mm, applied) = check_and_apply_execution(&store, false).expect("check clean");
     assert_eq!(plan_mm, Vec::new(), "{plan_mm:?}");
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
 
     // 索引だけを events に無い値で故意に壊す（v2 の origin を書き換える）。
     let mut corrupted_plans = store.execution_plan_list(task.id).expect("list");
@@ -1051,7 +1057,7 @@ fn check_and_apply_execution_rebuilds_the_replanned_execution_plans_history() {
             .any(|m| m.version == 2 && m.field == "origin"),
         "{plan_mm:?}"
     );
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
     let still_corrupted = store
         .execution_plan_list(task.id)
         .expect("list")
@@ -1069,7 +1075,13 @@ fn check_and_apply_execution_rebuilds_the_replanned_execution_plans_history() {
     assert_eq!(wu_mm, Vec::new(), "{wu_mm:?}");
     assert_eq!(run_mm, Vec::new(), "{run_mm:?}");
     assert_eq!(plan_mm, Vec::new(), "{plan_mm:?}");
-    assert_eq!(applied, 1);
+    assert_eq!(
+        applied,
+        ApplyOutcome {
+            rewritten: 1,
+            held: Vec::new()
+        }
+    );
     let fixed = store
         .execution_plan_list(task.id)
         .expect("list")
@@ -1093,7 +1105,7 @@ fn check_and_apply_execution_rebuilds_the_replanned_execution_plans_history() {
     assert_eq!(wu_mm, Vec::new());
     assert_eq!(run_mm, Vec::new());
     assert_eq!(plan_mm, Vec::new());
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
 }
 
 /// ADR-0079 R4a（R3a 付記 14.・R3b 付記 12. の gap）: 工程を持つ計画の replan で、(a) 計画から消えた unit
@@ -1193,7 +1205,7 @@ fn replay_rebuilds_units_dropped_or_rewritten_by_a_phased_replan() {
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
     assert!(run_mm.is_empty(), "{run_mm:?}");
     assert!(plan_mm.is_empty(), "{plan_mm:?}");
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
 
     // superseded の行を索引から消しても、events から戻る。
     let kept: Vec<WorkUnitRow> = stored
@@ -1212,7 +1224,7 @@ fn replay_rebuilds_units_dropped_or_rewritten_by_a_phased_replan() {
     check_and_apply_execution(&store, true).expect("apply");
     let (wu_mm, _, _, applied) = check_and_apply_execution(&store, false).expect("recheck");
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
     let restored = store.work_units_for(task.id).expect("units");
     assert_eq!(restored.len(), stored.len());
 }
@@ -1679,13 +1691,20 @@ fn replay_rebuilds_decisions_and_child_links() {
 
     // 壊れた索引は `replay --apply` で events から戻る。
     let (mm, applied) = check_and_apply_decisions(&store, false).unwrap();
-    assert!(mm.is_empty() && !applied, "{mm:?}");
+    assert!(mm.is_empty() && applied.rewritten == 0, "{mm:?}");
     store.decisions_replace(Vec::new()).unwrap();
     let (mm, _) = check_and_apply_decisions(&store, false).unwrap();
     assert_eq!(mm.len(), 3);
     assert!(mm.iter().all(|m| m.field == "presence"));
     let (mm, applied) = check_and_apply_decisions(&store, true).unwrap();
-    assert!(mm.is_empty() && applied);
+    assert!(mm.is_empty(), "{mm:?}");
+    assert_eq!(
+        applied,
+        ApplyOutcome {
+            rewritten: 1,
+            held: Vec::new()
+        }
+    );
     assert_eq!(store.decisions_list(None).unwrap(), stored_decisions);
 
     let mut corrupted = units.clone();
@@ -1708,7 +1727,14 @@ fn replay_rebuilds_decisions_and_child_links() {
         "{wu_mm:?}"
     );
     let (wu_mm, _, _, applied) = check_and_apply_execution(&store, true).unwrap();
-    assert!(wu_mm.is_empty() && applied == 1);
+    assert!(wu_mm.is_empty(), "{wu_mm:?}");
+    assert_eq!(
+        applied,
+        ApplyOutcome {
+            rewritten: 1,
+            held: Vec::new()
+        }
+    );
     let fixed = store.work_units_for(root.id).unwrap();
     assert_eq!(
         fixed.iter().find(|u| u.key == "p1").unwrap().child_task_id,

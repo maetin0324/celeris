@@ -633,7 +633,7 @@ fn replan_rewrites_the_phase_of_a_unit_moved_to_another_phase() {
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
     assert!(run_mm.is_empty(), "{run_mm:?}");
     assert!(plan_mm.is_empty(), "{plan_mm:?}");
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
 }
 
 /// ADR-0079 R6-4（本番 01M3QGRC542ZC23996DNCTHZF5 の再現）: /3 の planner replan v2 が unit `x` を段階 `relay`
@@ -782,7 +782,7 @@ fn replan_moving_a_unit_to_a_later_stage_does_not_strand_the_earlier_stage() {
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
     assert!(run_mm.is_empty(), "{run_mm:?}");
     assert!(plan_mm.is_empty(), "{plan_mm:?}");
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
 }
 
 /// ADR 2026-10-23-stage-order-and-plan-stall D1/D2（本番 01M5HDSN3AWKK4ZJ0T1K3QTC8X の版 01M5KHDY52 の再現）: 前の版で
@@ -905,7 +905,7 @@ fn replan_adding_earlier_stages_keeps_stage_order_over_done_rows() {
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
     assert!(run_mm.is_empty(), "{run_mm:?}");
     assert!(plan_mm.is_empty(), "{plan_mm:?}");
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
 }
 
 /// ADR-0079 R5b-fix1: planner の replan は done の WU の spec を変えられない（人の replan は上書きできる。
@@ -1106,7 +1106,7 @@ fn planner_replan_rewrites_the_checks_of_a_done_unit() {
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
     assert!(run_mm.is_empty(), "{run_mm:?}");
     assert!(plan_mm.is_empty(), "{plan_mm:?}");
-    assert_eq!(applied, 0);
+    assert_eq!(applied.rewritten, 0);
 }
 
 /// ADR-0079 付記「R7-3」D3（08:15Z の `UNIQUE constraint failed: work_units.task_id, key`）: 前の版で消した段階の key
@@ -1359,7 +1359,7 @@ fn replan_adding_units_to_integrated_stages_reopens_their_integrations() {
         assert!(wu_mm.is_empty(), "{wu_mm:?}");
         assert!(run_mm.is_empty(), "{run_mm:?}");
         assert!(plan_mm.is_empty(), "{plan_mm:?}");
-        assert_eq!(applied, 0);
+        assert_eq!(applied.rewritten, 0);
     };
     replay_is_clean(&store);
 
@@ -1562,7 +1562,7 @@ fn replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted() {
         assert!(wu_mm.is_empty(), "{wu_mm:?}");
         assert!(run_mm.is_empty(), "{run_mm:?}");
         assert!(plan_mm.is_empty(), "{plan_mm:?}");
-        assert_eq!(applied, 0);
+        assert_eq!(applied.rewritten, 0);
     };
     check_replay(&store);
 

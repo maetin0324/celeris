@@ -169,7 +169,17 @@ fn apply_keeps_a_task_whose_work_unit_rows_events_cannot_rebuild() {
         fixed_a,
         "作れない行の無い task は書き直す"
     );
-    assert_eq!(applied, 1);
+    // 書き直さなかった task と理由（events から作れない行）が戻り値に出る。
+    assert_eq!(
+        applied,
+        ApplyOutcome {
+            rewritten: 1,
+            held: vec![ApplyHeld {
+                task_id: Some(held.id),
+                rows_not_in_events: vec!["work_units:repair-1".to_string()],
+            }],
+        }
+    );
 }
 
 /// `runs`・`execution_plans` の作れない行（`WorkerStarted` の無い run の行、`ExecutionPlanned` の無い版の行）も同じ。
@@ -220,7 +230,19 @@ fn apply_keeps_a_task_whose_run_or_plan_rows_events_cannot_rebuild() {
             .any(|m| m.version == 2 && m.field == "presence" && m.replayed == "<missing>"),
         "{plan_mm:?}"
     );
-    assert_eq!(applied, 0);
+    assert_eq!(
+        applied,
+        ApplyOutcome {
+            rewritten: 0,
+            held: vec![ApplyHeld {
+                task_id: Some(task.id),
+                rows_not_in_events: vec![
+                    "runs:r-orphan".to_string(),
+                    "execution_plans:v2".to_string(),
+                ],
+            }],
+        }
+    );
 }
 
 /// `decisions` も表を丸ごと置き換える（`decisions_replace`）ので、`DecisionRequested` の無い行は同じ消え方をする。
@@ -269,5 +291,14 @@ fn apply_keeps_the_decisions_table_with_a_row_events_cannot_rebuild() {
             && diffs.contains(&("dec-h1".to_string(), "status".to_string())),
         "{mm:?}"
     );
-    assert!(!applied);
+    assert_eq!(
+        applied,
+        ApplyOutcome {
+            rewritten: 0,
+            held: vec![ApplyHeld {
+                task_id: None,
+                rows_not_in_events: vec!["decisions:dec-stray".to_string()],
+            }],
+        }
+    );
 }

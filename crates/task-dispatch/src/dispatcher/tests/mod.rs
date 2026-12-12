@@ -3154,6 +3154,9 @@ mod orphan_takeover;
 /// 持ち主の居ない `running` の `runs` 行（lease を持たない reviewer run 等）の取り残しと照合
 /// （`src/dispatcher/tests/ownerless_runs.rs`）。
 mod ownerless_runs;
+/// ADR-0074 付記（2026-12-12）: replay が daemon の足した repair の行と run を作り直す
+/// （`src/dispatcher/tests/replay_repair_rows.rs`）。
+mod replay_repair_rows;
 /// ADR 2026-11-05-a9-llm-pilot-findings D4: 決定的な検査の fail は reviewer の合格に勝つ。
 mod review_check_wins;
 

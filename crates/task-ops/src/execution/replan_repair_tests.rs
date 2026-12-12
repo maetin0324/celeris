@@ -4,9 +4,8 @@
 //! 守る不変条件: daemon が統合 WU の `depends_on`・`spec.depends_on` に足した repair の key（計画の key に無いもの）は、replan の
 //! 後も統合 WU に残る。統合 WU は repair が done になるまで統合を始めない（依存の昇格が repair を待つ）。統合が done になった
 //! 後、段の生きた非統合の行はすべて統合 WU の依存にあり、`task_core::stale_stage_integrations` は段を開き直さない（空を返す）。
-//! replay（`task_ops::replay`）は DB と一致する。ただし計画の版の外で daemon が足した repair の行は replay が作らない既知の差
-//! （ADR-0079 R7-12。`(repair の key, "presence", "<missing>", "present")`）なので、work unit の差はその 1 件だけを許す
-//! （task-dispatch の `needed_before_hold_writers.rs` の `assert_replay_is_clean_but_repair` と同じ検査）。
+//! replay（`task_ops::replay`）は DB と一致する（計画の版の外で daemon が足した repair の行も、`RepairScheduled.unit` から作る。
+//! ADR-0074 付記 2026-12-12）。
 //!
 //! 既存の試験で検出できない理由: `replan_stale_tests.rs` の `needed_before_hold_race_replan_stale` は replan の読みと書きの間に
 //! 計画の欄の外（子・lease・commit）だけを書き、`depends_on`（replan が計画の値で書く欄）を変えない。`race_tests.rs` は同じ間に
@@ -216,7 +215,7 @@ fn replay_diffs(store: &SqliteStore) -> ReplayDiffs {
 /// 統合 WU を `pending` に戻して repair-s1-1 に依存させる（`add_integration_repair` と同じ組み立て関数と口）。
 ///
 /// assert: (a) replan の後も統合 WU の `depends_on` と `spec.depends_on` に repair-s1-1 がある。(b) repair-s1-1 と統合 WU を
-/// done にした後、`stale_stage_integrations` が空（段を開き直さない）。(c) replay の差は repair の行の presence だけ。
+/// done にした後、`stale_stage_integrations` が空（段を開き直さない）。(c) replay は DB と一致する（repair の行を含む）。
 /// 失敗の出力に全部の観測が出るよう、観測を先に集めてから assert する。
 #[test]
 fn needed_before_hold_race_replan_integration_repair() {
@@ -349,18 +348,9 @@ fn needed_before_hold_race_replan_integration_repair() {
         stale.is_empty(),
         "(b) no stage integration is reopened after the repair and the integration are done: {observed}"
     );
-    // (c) replay は repair の行の presence（replay が作らない既知の差。ADR-0079 R7-12）だけが違う。
+    // (c) replay は DB と一致する（daemon が足した repair の行も `RepairScheduled.unit` から作る。ADR-0074 付記 2026-12-12）。
     assert!(diffs.0.is_empty(), "(c) replay mismatches: {observed}");
-    assert_eq!(
-        diffs.1,
-        vec![(
-            repair.key.clone(),
-            "presence".to_string(),
-            "<missing>".to_string(),
-            "present".to_string()
-        )],
-        "(c) replay work unit diffs: {observed}"
-    );
+    assert!(diffs.1.is_empty(), "(c) replay work unit diffs: {observed}");
     assert!(diffs.2.is_empty(), "(c) replay plan diffs: {observed}");
     assert!(diffs.3.is_empty(), "(c) replay decision diffs: {observed}");
 }

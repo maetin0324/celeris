@@ -6,7 +6,7 @@ use crate::model::{Event, TaskId};
 use crate::transition::{Outcome, Trigger};
 
 use super::checkpoint_window::select_work_unit;
-use super::judged::{Judge, work_units_apply_judged_tx};
+use super::judged::{Carry, Judge, work_units_apply_judged_tx};
 use crate::store::{SqliteStore, StoreError, format_rfc3339};
 
 impl SqliteStore {
@@ -80,39 +80,12 @@ impl SqliteStore {
     /// ADR-0079 付記（2026-12-10）3. の表の 16: 行（`updated_work_units`・`new_work_units`）は、その順の event の列と一緒に、
     /// 同じ IMMEDIATE transaction で読んだ節点の決定の行・events を材料に判定の口 `judge`（`task_ops::tree_plan::PlanHolds::judge`）に
     /// 通して書く（止めの遷移は列の最後、replan の遷移の `from` は書く時点の状態）。
+    /// 付記（2026-12-12）: `carry` は読み直した行と `onto` の結果を受け、daemon が読みの後に足した統合 WU の依存を持ち越した行を返す。
     /// 付記（2026-12-10）1.・11.: 書き換える既存の行（[`ReplanUpdate`]）は、同じ transaction で id で読み直した行に
     /// 計画の欄・状態と明示の操作（`ReplanOps`）だけを当てて組む（外で読んだ行の他の欄で、読みと書きの間に別の writer が
     /// 書いた子の結び付き・lease・commit などを書き戻さない）。状態の競合は口の `from` の付け替えで通す（状態の CAS はしない）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn execution_plan_replan(
-        &self,
-        task_id: TaskId,
-        old_plan_id: String,
-        new_plan: ExecutionPlanRow,
-        updated_work_units: Vec<ReplanUpdate>,
-        new_work_units: Vec<WorkUnitRow>,
-        extra_events: Vec<Event>,
-        plan_event: Event,
-        after_events: Vec<Event>,
-        judge: Judge<'_>,
-    ) -> Result<(), StoreError> {
-        self.write_tx(|tx| {
-            Self::execution_plan_replan_tx(
-                tx,
-                task_id,
-                old_plan_id,
-                new_plan,
-                updated_work_units,
-                new_work_units,
-                extra_events,
-                plan_event,
-                after_events,
-                judge,
-            )
-        })
-    }
-
-    /// `execution_plan_replan` の本体（呼び出し側の transaction の中で書く。ADR 2026-10-09 D5 の CoS 監査経路）。
+    /// `execution_plan_replan_tx` の本体は、呼び出し側の transaction の中で書く（ADR 2026-10-09 D5 の CoS 監査経路。task-ops の `replan` は
+    /// `write_tx` に包んで呼ぶ）。
     /// 受けた行を書いてよい理由（付記 12.）: 新しい key の行は新しい行、書き換える既存の行はこの transaction で id で読み直した行に
     /// 計画の欄・状態と明示の操作（`ReplanUpdate::onto`）だけを当てたもので、外で読んだ行の他の欄は書かない。
     #[allow(clippy::too_many_arguments)]
@@ -127,6 +100,7 @@ impl SqliteStore {
         plan_event: Event,
         after_events: Vec<Event>,
         judge: Judge<'_>,
+        carry: Carry<'_>,
     ) -> Result<(), StoreError> {
         let superseded_at = format_rfc3339(OffsetDateTime::now_utc())?;
         let n = tx.execute(
@@ -145,8 +119,9 @@ impl SqliteStore {
         let mut updated = Vec::with_capacity(updated_work_units.len());
         for update in &updated_work_units {
             // 読み直す行が無い（replan の読みの後に行が消えた）ときは書かずに失敗する。
-            let current = select_work_unit(tx, &update.row.id, task_id)?;
-            updated.push(update.onto(current.ok_or(rusqlite::Error::QueryReturnedNoRows)?));
+            let current = select_work_unit(tx, &update.row.id, task_id)?
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            updated.push(carry(&current, update.onto(current.clone())));
         }
         let events = [extra_events, vec![plan_event], after_events].concat();
         work_units_apply_judged_tx(tx, task_id, new_work_units, updated, events, judge)

@@ -2575,9 +2575,7 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
       `lease_run_id`・`lease_expires_at`・`integrated_commit`・`rebase_pending`）は読み直した値を書く。読み直す行が無ければ書かずに失敗する（`QueryReturnedNoRows`）。
       `task_ops::execution::replan`・`plan_replan` の引数は変えない（`ReplanWrite::updated_work_units` の型が `ReplanUpdate` になり、
       task-api の CoS の監査の経路〈`put_plan_audited`〉はそのまま `execution_plan_replan_tx` に渡す）。
-    - 残る隙間: 計画の欄は外で組んだ値を書く。統合の repair（`Dispatcher::add_integration_repair`）が replan の読みと書きの間に統合 WU の
-      `depends_on` に repair の key を足すと、replan はその依存を外の行から組んだ値で書く（統合 WU が repair を待たない。replay は
-      依存を持つので不一致として出ると見込む。試験では未確認）。この項では直さない（進捗の WU file unify-store の「提案」）。
+    - 残る隙間: 直した。統合 WU の依存の持ち越しは付記（2026-12-12）を見よ（書き込みの transaction の中で読み直した行から持ち越す）。
     - 試験: `needed_before_hold_race_replan_stale`（`crates/task-ops/src/execution/replan_stale_tests.rs`）。`AFTER_REPLAN_READ` の hook の
       中で、別の writer が状態を変えずに kind task の unit の子を作り直し（`child_task_id`）、leaf の lease を延ばし、leaf の `head_commit` を
       記録する。replan の後もその値が残り、計画の欄は新しい版になり、replan が書く欄（状態・窓の作り直し）は replan の値になり、replay が
@@ -2620,3 +2618,31 @@ transaction の外（`SqliteStore` の別の読み）で読んでいた。読み
   終了は答えの後に `needs_continuation` に戻る（既存の `cluster_wait_decisions_` の試験と新しい試験）。replay（`task_ops::replay`）は DB の
   行と一致する。
 - `grep -rn -e rehold_ready -e ready_holds crates` が 0 件。
+
+## 付記（2026-12-12）: replan が統合 WU の daemon の依存を書き込みの transaction の中で持ち越す
+
+付記（2026-12-10）11. の「残る隙間」を直す。
+
+1. 実害。`plan_replan` が統合 WU の依存を組むのは transaction の外の読み（`current`）からで、`execution_plan_replan_tx` はその値を計画の欄として
+   書く。読みと書きの間に `Dispatcher::add_integration_repair` が統合 WU の `depends_on` に repair の key を足すと、replan がそれを消す。
+   実害は「統合が repair の前に始まる」ことではない（`settle_phase` は `depends_on` を見ず、段の非統合の行が全部 done になるまで統合を始めない）。
+   実害は 2 つ。(a) repair と統合が done になった後、`task_core::stale_stage_integrations` が repair の key を統合 WU の依存に無い unit と見て
+   段を開き直す（統合をやり直す）。(b) replay は `RepairScheduled` の後の依存を持つので、統合 WU の `depends_on` と `spec_json` が DB と食い違う。
+2. 直した形。持ち越しの判定は task-ops の 1 関数 `tree_plan::carried_integration_deps`（新しい版の依存・前の行の依存・前の版の計画の key・
+   この版で superseded にした repair の key〈ADR-0134 D1〉から、書く依存を返す）に置く。replan の外の組み立て（`plan_replan`）、
+   書き込みの transaction の中の口、replay の `apply_replan_step` がこの 1 関数を呼ぶ。
+3. 口。`tree_plan::IntegrationCarry`（`PlanHolds` と同じ形の型）を `ReplanWrite.carry` に持たせ、`execution_plan_replan_tx` の引数
+   `Carry`（`Fn(&WorkUnitRow, WorkUnitRow) -> WorkUnitRow`）に渡す。store は transaction の中で id で読み直した行と `ReplanUpdate::onto` の結果を
+   口に通すだけで、計画の key を知らない（key の集合は口が持つ）。CoS の `put_plan_audited` も同じ口を渡す。共通の `Judge` の型は変えない。
+4. CAS を足さない理由。人の決定（2026-12-11 01:51Z、付記 11.）のとおり unit の状態の CAS は足さない。依存は状態ではなく、読み直した行の和集合で
+   決まるので、読みと書きの間の追加は CAS の失敗と再試行なしに残せる。
+5. 新しい口を `ReplanOps` の明示の操作と比べた理由。`ReplanOps` は replan が外で決めた操作（窓・rebase・子の解除）の真偽で、外の行から決まる。
+   持ち越す依存の集合は transaction の中の行にしか無く、計画の key の判定を要るため、操作の真偽では表せない。replan 専用の口に分けた。
+6. replay。replay の `apply_replan_step` も同じ関数を呼ぶ（`reopened_integration` と同じ前例）。`plan_replan` の `plan_keys` と replay の
+   `prev_keys` は同じ集合（前の版の `internal_view` の key）なので、引数の集合は変えない。replay の結果は変わらない。
+7. 残る既知の差。replay は repair の行そのものの presence を作らない（R7-12）。この差は残す。
+8. 試験。`needed_before_hold_race_replan_integration_repair`（`AFTER_REPLAN_READ` の中で `integration_repair_build` を足す。直す前は統合 WU の
+   `depends_on` が `["x"]` に戻って落ち、直した後は `x,repair-s1-1` が残り、`stale_stage_integrations` が空、replay の差が repair の presence だけになる）。
+   既存の `needed_before_hold_race_replan_stale`・`needed_before_hold_race_adoption_hold` は変えない。
+
+付記 11. の「残る隙間」の項は、この付記（2026-12-12）で直した。

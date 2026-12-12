@@ -312,6 +312,42 @@ fn settle_advances_integrates_and_finishes() {
     assert_eq!(settle_phase(&units), PhaseSettle::AllDone);
 }
 
+/// ADR-0079 付記（2026-12-10）11.（replan と統合の repair の競合）: 統合の開始は `settle_phase` が段の非統合の行の状態で決め、
+/// 統合 WU の `depends_on` を見ない。段 s1 に daemon が足した repair WU（kind repair、統合 WU と同じ `seq`）が `ready` の間は、
+/// 統合 WU がその repair に依存していても、依存していなくても（replan が依存を消した形）`Integrate` を返さず `Advance`
+/// （repair を走らせる）。repair が done になると `Integrate(統合の id)`。
+///
+/// 守る不変条件: 段の統合は、その段の生きた非統合の行（daemon の repair を含む）がすべて done になるまで始まらない。
+/// 既存の試験で検出できない理由: `settle_*` の試験は段に repair の行を置かず、統合 WU の依存が段の行を欠く形も試さない。
+#[test]
+fn settle_phase_waits_for_stage_integration_repair() {
+    use WorkUnitStatus::*;
+    let mut repair = prow("repair-s1-1", 1, "s1", Ready, &[]);
+    repair.kind = WorkUnitKind::Repair;
+    repair.spec.kind = WorkUnitKind::Repair;
+    for deps in [&["x", "repair-s1-1"][..], &["x"][..]] {
+        let units = vec![
+            prow("x", 0, "s1", Done, &[]),
+            repair.clone(),
+            integ("s1", 1, Pending, deps),
+            prow("y", 2, "s2", Pending, &[]),
+            integ("s2", 3, Pending, &["y"]),
+        ];
+        assert_eq!(
+            settle_phase(&units),
+            PhaseSettle::Advance,
+            "the ready repair runs before the integration (integration depends_on {deps:?})"
+        );
+        let mut done = units.clone();
+        done[1].status = Done;
+        assert_eq!(
+            settle_phase(&done),
+            PhaseSettle::Integrate("id-integrate-s1".into()),
+            "the integration starts once the repair is done (integration depends_on {deps:?})"
+        );
+    }
+}
+
 fn limits() -> WuLimits {
     WuLimits {
         continuation_hard_limit: 3,

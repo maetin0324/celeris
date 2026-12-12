@@ -30,9 +30,14 @@ completed: 2026-12-12
 
 ## 検査（提出時の HEAD、最後の変更の後で実行）
 
-- `bash scripts/dev/test-affected.sh` → exit 0（9118 passed、35 skipped、repo-health も通過）。dagbench_process の負荷時の停止には当たらなかった。
+- `bash scripts/dev/test-affected.sh` → exit 0（nextest 9118 passed・35 skipped・599 秒、web の vitest 777 passed、test-ts-verify 20 passed、repo-health は verdict=pass・new=0・worsened=0）。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
+- 1 回目の run の後に celeris が走らせた check（`bash scripts/dev/test-affected.sh`）は exit 100 だった。落ちたのは
+  `crates/campaign/tests/dagbench_process.rs` の `recovery_notice_continuation_celeris_after_wait` だけで、段
+  `control_2_run_to_completion` が insurance 240 秒で止まった（0 passed・1 failed、360 秒）。この WU の変更（replan の持ち越し）は
+  この試験の経路に入らない、負荷時の既知の停止である。2 回目の run で同じ command をコードを変えずに再実行し、exit 0（上の行。
+  dagbench_process はこのとき通った）。
 - 途中で repo-health の size.responsibility-growth（`plan_replan` 518 行、store 本体の行の増加）が worsened で落ちた。`plan_keys` を所有の集合にして `plan_replan` を base と同じ 516 行に戻し、wrapper を消して store を増やさない形にして通した。
 
 ## 未解決・既知の差

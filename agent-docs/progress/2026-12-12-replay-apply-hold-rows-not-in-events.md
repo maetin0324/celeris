@@ -51,6 +51,10 @@ updated: 2026-12-12
 - `replay-apply-hold: events から作れない行を持つ task と決定の表を replay --apply で書き直さず、APPLY_HELD と差を出す` — 本体・CLI・
   呼び出し元の試験・ADR-0072 付記・ADR-0074 付記 4. の注記・`docs/architecture-map.md` の replay の行。
 - `replay-apply-hold: 進捗` — この file。
+- `replay-apply-hold: 型の名を ReplayApplyOutcome・ReplayApplyHeld にする（task-ops の別の ApplyOutcome と分ける）` — 1 回目の test-affected の
+  repo health が `dup.contract` の worsened 1 件（rust の型 `ApplyOutcome` が `knowledge.rs`・`knowledge_curation.rs`・`replay.rs` の 3 file に
+  ある。base は 2 file）を出した（verdict は pass、exit 0）。意味の違う型なので名前を分けた。直した後は `worsened=0`。
+- `replay-apply-hold: 進捗に提出時の検査を書く` — この file だけ。
 
 変えた file: `crates/task-ops/src/replay.rs`、`crates/celerisctl/src/commands/replay.rs`、試験 `crates/task-ops/src/replay/tests.rs`
 （子 module の宣言と `ReplayApplyOutcome` の assert）・`crates/task-ops/src/replay/tests/apply_held.rs`（新規）・
@@ -98,7 +102,17 @@ cargo nextest run -p task-ops --no-fail-fast -E 'test(/replay::tests::apply_held
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（test-affected の結果を下に書く）
+commit `replay-apply-hold: 型の名を ReplayApplyOutcome・ReplayApplyHeld にする…` の HEAD で実行した。その後の commit はこの進捗 file だけを変える。
+
+- 受け入れ 0: `cargo nextest run --status-level pass -p task-ops -p celerisctl --no-fail-fast -E 'test(/replay::tests::apply_held::/) |
+  (package(celerisctl) & test(/commands::replay::/))'` → exit 0、`7 tests run: 7 passed`（新規 5 件と celerisctl の既存 2 件）。
+  直す前の失敗は上の「## 直す前の失敗と直した後の通過」の 1.（exit 100、`3 tests run: 0 passed, 3 failed`）。
+- 受け入れ 1・2: `bash scripts/dev/test-affected.sh` → exit 0（約 17 分）。repo health `verdict=pass exit=0 … fail_grade=0 new=0 worsened=0`、
+  web の型検査（`tsc -b`）と unit 試験 `Test Files 108 passed (108)`・`Tests 777 passed (777)`、nextest（celeris・celeris-campaign・
+  celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・task-ops・task-worker）`7323 tests run: 7323 passed (15 slow), 33 skipped`。
+- 受け入れ 2: `cargo clippy --workspace -- -D warnings` → exit 0。
+- 受け入れ 2: `cargo fmt --all -- --check` → exit 0。
+- `python3 scripts/dev/check-architecture-map.py` → `OK: 1167 件のパスを確認した`。`sh scripts/dev/progress-index.sh --check` → ok。
 
 ## 本番を変えていないことと、触れていないもの
 

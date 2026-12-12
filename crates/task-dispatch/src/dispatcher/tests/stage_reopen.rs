@@ -257,29 +257,33 @@ fn pre_fix_replan_adding_a_done_unit(
         superseded_at: None,
     };
     store
-        .execution_plan_replan(
-            task_id,
-            active.id.clone(),
-            new_plan,
-            Vec::new(),
-            vec![row.clone()],
-            vec![Event::PausePointsResolved {
-                plan_id: plan_id.clone(),
-                phases: Vec::new(),
-                source: Default::default(),
-            }],
-            Event::ExecutionPlanned {
-                plan_id,
-                version: active.version + 1,
-                origin: task_core::PlanOrigin::Planner,
-                supersedes: Some(active.id),
-                reason: Some("replan (planner run) (added=1, changed=0, removed=0)".into()),
-                plan: Box::new(validated.spec),
-            },
-            Vec::new(),
-            // 口は行と event をそのまま返す（この試験は統合のやり直しだけを見る）。
-            &|_, row, events| (row, events),
-        )
+        .write_tx(|tx| {
+            SqliteStore::execution_plan_replan_tx(
+                tx,
+                task_id,
+                active.id.clone(),
+                new_plan,
+                Vec::new(),
+                vec![row.clone()],
+                vec![Event::PausePointsResolved {
+                    plan_id: plan_id.clone(),
+                    phases: Vec::new(),
+                    source: Default::default(),
+                }],
+                Event::ExecutionPlanned {
+                    plan_id,
+                    version: active.version + 1,
+                    origin: task_core::PlanOrigin::Planner,
+                    supersedes: Some(active.id),
+                    reason: Some("replan (planner run) (added=1, changed=0, removed=0)".into()),
+                    plan: Box::new(validated.spec),
+                },
+                Vec::new(),
+                // 口は行と event をそのまま返す（この試験は統合のやり直しだけを見る）。
+                &|_, row, events| (row, events),
+                &|_, row| row,
+            )
+        })
         .unwrap();
     // 足した unit の仕事: task のブランチの先から切ったブランチに 1 commit（本番の land2 の 68323b11）。
     let task_branch = format!("celeris/{task_id}");

@@ -6219,22 +6219,26 @@ fn execution_plan_replan_supersedes_the_old_version_and_activates_the_new_one() 
         plan: Box::new(new_spec),
     };
     store
-        .execution_plan_replan(
-            task.id,
-            old_plan_id.clone(),
-            new_plan,
-            // 既存の行の更新（外の行の計画の欄・状態。明示の操作なし。store が transaction の中で読み直した行に当てる）。
-            vec![crate::execution_plan::ReplanUpdate {
-                row: updated_b,
-                ops: crate::execution_plan::ReplanOps::default(),
-            }],
-            vec![new_c],
-            vec![],
-            plan_event,
-            Vec::new(),
-            // 口は行と event をそのまま返す（この試験は版の置き換えだけを見る）。
-            &|_, row, events| (row, events),
-        )
+        .write_tx(|tx| {
+            SqliteStore::execution_plan_replan_tx(
+                tx,
+                task.id,
+                old_plan_id.clone(),
+                new_plan,
+                // 既存の行の更新（外の行の計画の欄・状態。明示の操作なし。store が transaction の中で読み直した行に当てる）。
+                vec![crate::execution_plan::ReplanUpdate {
+                    row: updated_b,
+                    ops: crate::execution_plan::ReplanOps::default(),
+                }],
+                vec![new_c],
+                vec![],
+                plan_event,
+                Vec::new(),
+                // 口は行と event をそのまま返す（この試験は版の置き換えだけを見る）。
+                &|_, row, events| (row, events),
+                &|_, row| row,
+            )
+        })
         .unwrap();
 
     let plans = store.execution_plan_list(task.id).unwrap();
@@ -6257,34 +6261,38 @@ fn execution_plan_replan_supersedes_the_old_version_and_activates_the_new_one() 
 
     // 並行 replan の検出: 旧版はもう active ではないので 2 回目は失敗する。
     let err = store
-        .execution_plan_replan(
-            task.id,
-            old_plan_id,
-            ExecutionPlanRow {
-                id: "plan-3".into(),
-                task_id: task.id.to_string(),
-                version: 3,
-                origin: PlanOrigin::Human,
-                planner_run_id: None,
-                status: PlanStatus::Active,
-                spec: sample_plan_spec(),
-                created_at: "2026-09-25T00:03:00Z".to_string(),
-                superseded_at: None,
-            },
-            vec![],
-            vec![],
-            vec![],
-            Event::ExecutionPlanned {
-                plan_id: "plan-3".into(),
-                version: 3,
-                origin: PlanOrigin::Human,
-                supersedes: None,
-                reason: None,
-                plan: Box::new(sample_plan_spec()),
-            },
-            Vec::new(),
-            &|_, row, events| (row, events),
-        )
+        .write_tx(|tx| {
+            SqliteStore::execution_plan_replan_tx(
+                tx,
+                task.id,
+                old_plan_id,
+                ExecutionPlanRow {
+                    id: "plan-3".into(),
+                    task_id: task.id.to_string(),
+                    version: 3,
+                    origin: PlanOrigin::Human,
+                    planner_run_id: None,
+                    status: PlanStatus::Active,
+                    spec: sample_plan_spec(),
+                    created_at: "2026-09-25T00:03:00Z".to_string(),
+                    superseded_at: None,
+                },
+                vec![],
+                vec![],
+                vec![],
+                Event::ExecutionPlanned {
+                    plan_id: "plan-3".into(),
+                    version: 3,
+                    origin: PlanOrigin::Human,
+                    supersedes: None,
+                    reason: None,
+                    plan: Box::new(sample_plan_spec()),
+                },
+                Vec::new(),
+                &|_, row, events| (row, events),
+                &|_, row| row,
+            )
+        })
         .unwrap_err();
     assert!(matches!(err, StoreError::InUse { .. }));
 }

@@ -169,7 +169,7 @@ pub use credential_wait::{
 pub use decision_log::CampaignResend;
 pub use events::LatestEventKind;
 pub use execution::judged::{Build, work_units_judge_node_tx};
-pub use execution::judged::{Judge, JudgeContext};
+pub use execution::judged::{Carry, Judge, JudgeContext};
 pub use idempotency::{IdempotencyClaim, IdempotencyLookup, RetryClaimed};
 pub use root_done::{RootDoneState, RootDoneSummary};
 pub use script_behavior_changes::BehaviorChangeApproval;

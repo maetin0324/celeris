@@ -220,6 +220,55 @@ impl PlanHolds {
     }
 }
 
+/// ADR-0079 付記（2026-12-12）: 統合 WU の依存のうち、daemon が足した分（計画の key に無いもの。統合の repair WU）を新しい版の依存へ
+/// 持ち越した依存の列を返す。`planned` は新しい版の統合 WU の依存、`existing` は前の版の行の依存（replan は書き込みの transaction の中で
+/// 読み直した行、replay は replay した行）、`prev_keys` は前の版の計画の key（これに入る依存は計画の依存なので持ち越さない）、
+/// `superseded_repair_keys` はこの版で superseded にした repair WU の key（ADR-0134 D1。待っても done にならないので外す）。
+/// replan の外の組み立て・口（[`IntegrationCarry`]）・replay の `apply_replan_step` が同じ関数を呼ぶ。
+pub(crate) fn carried_integration_deps(
+    planned: &[String],
+    existing: &[String],
+    prev_keys: &BTreeSet<String>,
+    superseded_repair_keys: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut deps = planned.to_vec();
+    for d in existing {
+        if !deps.contains(d) && !prev_keys.contains(d) && !superseded_repair_keys.contains(d) {
+            deps.push(d.clone());
+        }
+    }
+    deps
+}
+
+/// ADR-0079 付記（2026-12-12）: replan の持ち越しの口（`task_core::store::Carry` の中身）。`execution_plan_replan_tx` が transaction の中で
+/// 読み直した行と `ReplanUpdate::onto` の結果を [`IntegrationCarry::carry`] に通し、読みの後に daemon が足した統合の repair の依存を
+/// 残す。store は計画の key を知らない（key の集合はここが持つ）。
+#[derive(Debug, Clone, Default)]
+pub struct IntegrationCarry {
+    /// 前の版の計画の key（[`carried_integration_deps`] の `prev_keys`）。
+    pub prev_keys: BTreeSet<String>,
+    /// この版で superseded にする repair WU の key（外の読みで決めたもの）。
+    pub superseded_repair_keys: BTreeSet<String>,
+}
+
+impl IntegrationCarry {
+    /// 書く行 `row`（`current` に `onto` を当てた行）が統合 WU なら、`current` の依存のうち持ち越す分を `row` の依存と spec の依存に足す。
+    pub fn carry(&self, current: &WorkUnitRow, mut row: WorkUnitRow) -> WorkUnitRow {
+        if row.kind != WorkUnitKind::Integrate || row.status == WorkUnitStatus::Superseded {
+            return row;
+        }
+        let deps = carried_integration_deps(
+            &row.depends_on,
+            &current.depends_on,
+            &self.prev_keys,
+            &self.superseded_repair_keys,
+        );
+        row.depends_on = deps.clone();
+        row.spec.depends_on = deps;
+        row
+    }
+}
+
 /// replan の遷移の理由の接頭辞（`execution::plan_replan` が `replan v<n>` と書く）。
 const REPLAN_REASON: &str = "replan v";
 

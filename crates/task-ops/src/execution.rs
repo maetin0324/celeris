@@ -537,17 +537,22 @@ pub fn replan(
     )?;
     let new_plan = write.new_plan.clone();
     let holds = write.holds;
-    store.execution_plan_replan(
-        write.task_id,
-        write.old_plan_id,
-        write.new_plan,
-        write.updated_work_units,
-        write.new_work_units,
-        write.extra_events,
-        write.plan_event,
-        write.after_events,
-        &|ctx, row, events| holds.judge(ctx, row, events),
-    )?;
+    let carry = write.carry;
+    store.write_tx(|tx| {
+        SqliteStore::execution_plan_replan_tx(
+            tx,
+            write.task_id,
+            write.old_plan_id,
+            write.new_plan,
+            write.updated_work_units,
+            write.new_work_units,
+            write.extra_events,
+            write.plan_event,
+            write.after_events,
+            &|ctx, row, events| holds.judge(ctx, row, events),
+            &|current, row| carry.carry(current, row),
+        )
+    })?;
     Ok((new_plan, diff))
 }
 
@@ -628,10 +633,10 @@ pub fn plan_replan(
     // ADR-0079 D9（Phase R2b）: /3 は段階を工程として /2 と同じ行に写す（`internal_view`）。統合 WU・工程の
     // 障壁・daemon が足した WU の扱いは /2 と同じ。
     let active_internal = task_core::internal_view(&active.spec);
-    let plan_keys: BTreeSet<&str> = active_internal
+    let plan_keys: BTreeSet<String> = active_internal
         .work_units
         .iter()
-        .map(|w| w.key.as_str())
+        .map(|w| w.key.clone())
         .collect();
     let v2 = task_core::is_phased_schema(&spec.schema);
     let v3 = spec.schema == task_core::EXECUTION_PLAN_SCHEMA_V3;
@@ -915,17 +920,13 @@ pub fn plan_replan(
                 Some(existing) if existing.status == WorkUnitStatus::Done && !reopened => {}
                 Some(existing) => {
                     let mut row = existing.clone();
-                    let mut deps = integ.depends_on.clone();
-                    // 統合の repair WU（daemon が足したもの）への依存は持ち越す。ADR-0134 D1: この版で
-                    // superseded にした repair WU への依存は外す（待っても done にならない）。
-                    for d in &existing.depends_on {
-                        if !deps.contains(d)
-                            && !plan_keys.contains(d.as_str())
-                            && !superseded_repair_keys.contains(d)
-                        {
-                            deps.push(d.clone());
-                        }
-                    }
+                    // 統合の repair WU（daemon が足したもの）への依存は持ち越す（付記 2026-12-12）。
+                    let deps = crate::tree_plan::carried_integration_deps(
+                        &integ.depends_on,
+                        &existing.depends_on,
+                        &plan_keys,
+                        &superseded_repair_keys,
+                    );
                     row.plan_id = new_plan_id.clone();
                     row.depends_on = deps.clone();
                     row.spec = integ;
@@ -1110,6 +1111,10 @@ pub fn plan_replan(
             plan_event,
             after_events: holds.events,
             holds: holds.holds,
+            carry: crate::tree_plan::IntegrationCarry {
+                prev_keys: plan_keys,
+                superseded_repair_keys,
+            },
         },
         diff,
     ))
@@ -1191,6 +1196,8 @@ pub struct ReplanWrite {
     pub after_events: Vec<Event>,
     /// 止めの口の材料（付記 2026-12-10。`execution_plan_replan_tx` の transaction の中で書く行を通す）。
     pub holds: crate::tree_plan::PlanHolds,
+    /// 統合 WU の依存の持ち越しの口（付記 2026-12-12。`execution_plan_replan_tx` が transaction の中で読み直した行に当てる）。
+    pub carry: crate::tree_plan::IntegrationCarry,
 }
 
 /// タスクの `active` な計画と WorkUnit（`GET`/`celerisctl execution plan show` が使う）。

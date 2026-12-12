@@ -673,15 +673,12 @@ fn apply_replan_step(
             continue;
         }
         if row.kind == task_core::WorkUnitKind::Integrate {
-            let mut deps = new_spec.depends_on.clone();
-            for d in &row.depends_on {
-                if !deps.contains(d)
-                    && !prev_keys.contains(d)
-                    && !superseded_repair_keys.contains(d)
-                {
-                    deps.push(d.clone());
-                }
-            }
+            let deps = crate::tree_plan::carried_integration_deps(
+                &new_spec.depends_on,
+                &row.depends_on,
+                &prev_keys,
+                &superseded_repair_keys,
+            );
             row.plan_id = new_plan_id.to_string();
             row.depends_on = deps.clone();
             row.spec = new_spec.clone();

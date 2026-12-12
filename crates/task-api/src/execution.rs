@@ -416,6 +416,7 @@ pub(crate) fn put_plan_audited(
             write.plan_event,
             write.after_events,
             &|ctx, row, events| write.holds.judge(ctx, row, events),
+            &|current, row| write.carry.carry(current, row),
         )?;
         Ok(result)
     })

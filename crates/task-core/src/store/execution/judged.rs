@@ -37,6 +37,11 @@ pub struct JudgeContext {
 pub type Judge<'a> =
     &'a dyn Fn(&JudgeContext, WorkUnitRow, Vec<Event>) -> (WorkUnitRow, Vec<Event>);
 
+/// ADR-0079 付記（2026-12-12）: replan の持ち越しの口。`execution_plan_replan_tx` が transaction の中で id で読み直した行
+/// （第 1 引数）と、その行に [`crate::execution_plan::ReplanUpdate::onto`] を当てた行（第 2 引数）を受け、書く行を返す。
+/// store は計画の key を知らない（持ち越す依存の判定は `task_ops::tree_plan::IntegrationCarry`）。
+pub type Carry<'a> = &'a dyn Fn(&WorkUnitRow, WorkUnitRow) -> WorkUnitRow;
+
 /// ADR-0079 付記（2026-12-10）1.・12.: 判定の材料（節点 `task_id` の決定の行〈節点の木の root の決定のうち節点のもの。
 /// `decisions_list` と同じ順〉・events と、節点の unit の行〈`seq` 昇順。`work_units_for` と同じ形〉）を呼び出し側の IMMEDIATE
 /// transaction `tx` で読む 1 つの関数。判定つきの書き込み（[`work_units_judge_node_tx`]。核 [`work_units_apply_judged_tx`] もここを

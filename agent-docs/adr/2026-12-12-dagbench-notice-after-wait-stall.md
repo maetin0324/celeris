@@ -168,7 +168,7 @@ checkpoint・previous_end・cluster_jobs・prior_runs のどれも今と同じ�
 > （どの通知も当たらない `waiting` の wait）が起きたとき、試験は 240 秒の保険切れではなく、残った wait を挙げた drive の Err で落ちる。
 >
 > - **静止の判定**: drive の静止の分岐（`crates/campaign/src/dagbench/celeris_side.rs` の `quiescent` が真で、次の出来事が無い
->   `None` の枝）で、`waiting` の wait が 1 件以上あり、poll が無効（`enable_notices(_, true)`）なら、壁時計の上限を待たずに Err を返す。
+>   `None` の枝。判定は `CelerisSide::check_stall`）で、`waiting` の wait が 1 件以上あり、poll が無効（`enable_notices(_, true)`）なら、壁時計の上限を待たずに Err を返す。
 >   静止は今までどおり回数で決める: 連続 `QUIESCENT_TICKS`（3）回の tick で、in-flight の run と走っている poll が全て論理時計の
 >   sleeper で、論理時計の generation が変わらない。各 tick は `dispatcher.tick()` と `pump_notices`（有界 receive。届いている通知は
 >   すぐ返り、保留の通知もその tick で `waiting` の wait と照合し直す）を含む。次の出来事が無いとは、sleeper の期限・未投入の
@@ -180,7 +180,7 @@ checkpoint・previous_end・cluster_jobs・prior_runs のどれも今と同じ�
 >   ADR-0090 の付記 2026-11-25）続いたときの起床と、wait の期限（台本は `timeout_secs` を書かないので `MAX_WAIT_SECS_CEILING` の
 >   14 日）の 2 つで、どちらも dagbench の壁時計の上限（scenarios.json の `max_wall_secs` 600 秒）より長く、通知主導の測定
 >   （`polling_for_completion: false`）の外にある。待っても壁時計の上限で落ちるだけなので、静止を判定した時点で落とす。
-> - **Err の文**: `stalled: …` で始め、残った wait ごとに wait_id・状態（`waiting`）・task・WorkUnit（id と key）・run・job の
+> - **Err の文**: `stalled: …` で始め、残った wait ごとに wait_id・状態（`waiting`）・task・WorkUnit の id・run・job の
 >   直近の状態（`task_core::cluster_job::status_line`）を書き、無効にした poller が断った回数、campaign の状態、各 campaign の
 >   直近の event を添える。`waiting` の wait が無い静止は今までどおり `stuck: …`。
 > - **変えないもの**: poll が有効な wait の分岐（前の制御 process が SIGKILL された poll の `last_polled_at` が残ると、再起動した

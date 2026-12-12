@@ -10,7 +10,7 @@ updated: 2026-12-12
 
 結論: `CelerisSide::drive`（`crates/campaign/src/dagbench/celeris_side.rs`）は、poll が無効（通知主導）で、どの通知も当たらない
 `waiting` の wait だけが残って静止したとき、壁時計の上限を待たずに `stalled: …` の Err を返す。Err の文は残った wait ごとに
-wait_id・状態・task・WorkUnit（id と key）・run・job の直近の状態を挙げる。静止を決定的に作る試験を足し、直す前の commit で
+wait_id・状態・task・WorkUnit の id・run・job の直近の状態を挙げる。静止を決定的に作る試験を足し、直す前の commit で
 exit 100（120 秒の壁時計の上限まで回って `wall cap` の Err）、直した後の commit で exit 0（約 3〜5 秒）を確かめた。
 
 依頼: 人（rmaeda）の決定を運用者が 2026-12-12 に取り次いだ（chat message 01M9P4EQQXE5XYWBB7AG18R139）。task 01M9MMY3CPBA17GV9VNYGEXJ36 の
@@ -24,7 +24,7 @@ exit 100（120 秒の壁時計の上限まで回って `wall cap` の Err）、�
 1. 根本原因: drive の静止の分岐は、`waiting` の wait があれば「dispatcher の次の poll を待っている」とみなし、論理時計を進めずに
    壁時計の上限（`cap_wall`、fixture は 600 秒）まで tick を続けていた。poll が無効な通知主導の測定では来る poll が無いので、
    通知の届かない wait が残ると上限まで空回りし、process の試験では 240 秒の保険（`INSURANCE`）切れとして出ていた（task 01M9MMY3CPBA の調べ）。
-2. 責務 owner: 静止を判定する drive の `None` の枝（`celeris_side.rs`）。owner 地図では campaign の DAG 検証（`docs/architecture-map.md`）。
+2. 責務 owner: 静止を判定する drive の `None` の枝（`celeris_side.rs`。判定は `CelerisSide::check_stall`）。owner 地図では campaign の DAG 検証（`docs/architecture-map.md`）。
 3. 既存の再利用先: 静止の判定 `quiescent`（`QUIESCENT_TICKS` = 3）、`waiting` の wait を読む `cluster_job_waits_waiting`、poll を
    無効にする `Shared::poll_disabled` と断った回数 `poll_attempts`、job の状態の 1 行 `task_core::cluster_job::status_line`、
    診断の `recent_events`。試験は `dagbench_ipc.rs` の `spawn_server`・`channel`・`RouterTransport`・`api_common::admin_env`。
@@ -33,8 +33,8 @@ exit 100（120 秒の壁時計の上限まで回って `wall cap` の Err）、�
      無効なら `stuck` と同じく静止の時点で Err にし、文に残った wait を挙げる。条件は今の静止の判定（回数）だけで決まる。
    - B: poll が無効な間の静止の回数か壁時計の長さに別の上限を置く。上限の値に根拠が無く、負荷で長さが変わる。不採用。
    - C: dispatcher の poll 失敗の起床（`poll_failure_wake_secs`）を待つ。1800 秒で壁時計の上限（600 秒）より長く、通知主導の測定の外。不採用。
-5. 新しい状態・分岐・fallback・port: 新しい状態・fallback・port は無し。`None` の枝の判定に `poll_disabled` を足した（既存の欄を読むだけ）。
-   Err の文を作る `stall_reason` を足し、`stuck` の文もそこへ移した（文面は同じ）。
+5. 新しい状態・分岐・fallback・port: 新しい状態・fallback・port は無し。`None` の枝の判定を `check_stall` に移し、そこで
+   `poll_disabled`（既存の欄）を読む。`stuck` の文も `check_stall` に移した（文面は同じ）。wait の 1 行を作る `wait_line` を足した。
 6. 撤去対象: poll が無効でも `waiting` の wait があれば壁時計の上限まで tick を続けた分岐（guard 付きの `None` の arm）。
 7. 不変条件: (a) poll の無い `waiting` の wait だけが残った静止は、残った wait を名指しする Err で終わる（新しい試験）。
    (b) poll が有効な wait は今までどおり poll を待つ（`ipc_external_survives_control_exit_mid_poll`、壁時計の `poll_secs` 30 秒を待って通る）。
@@ -48,14 +48,19 @@ exit 100（120 秒の壁時計の上限まで回って `wall cap` の Err）、�
 - `phase 1: 通知の届かない waiting の wait だけが残る静止を作る試験を足す（直す前は壁時計の上限まで回って落ちる）`
   — `crates/campaign/tests/dagbench_ipc.rs` に `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach` を足した。
 - `phase 1: drive は poll が無効で通知の届かない waiting の wait だけが残って静止したら、残った wait を挙げた理由の文で Err を返す`
-  — `celeris_side.rs` の `drive` の `None` の枝と `stall_reason`。試験に Err の文を stderr に出す 1 行（`eprintln!`）を足した。
+  — `celeris_side.rs` の `drive` の `None` の枝と、Err の文を作る関数。試験に Err の文を stderr に出す 1 行（`eprintln!`）を足した。
+- `phase 1: drive の静止の判定を check_stall に寄せ、dagbench module の本体行を base より増やさない`
+  — 前の commit の後の test-affected.sh で repo health の `size.responsibility-growth` が fail した（dagbench module の本体行の
+  合計が閾値 8000 を超えていて、base 13182 → 13220 に増えた）。判定を `check_stall`（`None` の枝は 1 行）と `wait_line` に
+  まとめ、WorkUnit の key の照会をやめた。同じ file の `std::sync::atomic::Ordering::SeqCst` の 9 か所を `use` の 1 行に寄せ、
+  rustfmt の折り返しを減らした（挙動は変えない）。dagbench module の本体行は 13180（base 比 -2）。
 - `phase 1: 進捗に drive の静止の判定・試験の exit code・検査の結果を書く` — この file だけ。
 
 ## 静止の判定（条件と理由）
 
 ADR の付記に同じ内容を書いた。
 
-- 条件: drive の静止の分岐（`quiescent` が真で、次の出来事が無い `None` の枝）で、`waiting` の wait が 1 件以上あり、poll が無効
+- 条件: drive の静止の分岐（`quiescent` が真で、次の出来事が無い `None` の枝。判定は `check_stall`）で、`waiting` の wait が 1 件以上あり、poll が無効
   （`enable_notices(_, true)`）なら Err を返す。
   - 静止は回数で決める（今までどおり）: 連続 `QUIESCENT_TICKS`（3）回の tick で、in-flight の run と走っている poll が全て論理時計の
     sleeper で、論理時計の generation が変わらない。各 tick は `dispatcher.tick()` と `pump_notices`（有界 receive。届いている通知は
@@ -88,7 +93,8 @@ ADR の付記に同じ内容を書いた。
 | commit（件名） | コマンド | exit | 要点 |
 |---|---|---|---|
 | 直す前: `phase 1: 通知の届かない waiting の wait だけが残る静止を作る試験を足す（直す前は壁時計の上限まで回って落ちる）` | `cargo nextest run -p celeris-campaign --test dagbench_ipc --no-tests=fail -E 'test(=dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach)'` | 100 | `FAIL [ 120.790s]`、`1 test run: 0 passed, 1 failed`。panic は試験の `expect_err` の後の assert で、drive の Err は `wall cap 120s exceeded at logical 1620 (2672 ticks, statuses [Ready])`（壁時計の上限まで 2672 tick 回った） |
-| 直した後: `phase 1: drive は poll が無効で通知の届かない waiting の wait だけが残って静止したら、残った wait を挙げた理由の文で Err を返す` | 同じ（`--no-capture` を付けて Err の文を見た） | 0 | `PASS [ 4.998s]`（もう 1 回は 2.779 秒）。Err の文の先頭: `stalled: only cluster job waits that neither a poll nor a notice can reach remain at logical 1620 (polling disabled, 2 poll attempts refused; …): wait 01M9P9KK7DAQ… (waiting, task 01M9P9KFZ0M1…, work unit 01M9P9KG5AB8… exp-posix, run 01M9P9KJK5WX…, jobs 1 (?)); wait 01M9P9KKD50H… (waiting, …, work unit 01M9P9KG5A3B… exp-uring, run 01M9P9KJVKDW…, jobs 2 (?)); campaigns [Ready]; recent events: …`（id は試験の一時 DB の値。ここでは途中を略した） |
+| 直した後: `phase 1: drive は poll が無効で通知の届かない waiting の wait だけが残って静止したら、残った wait を挙げた理由の文で Err を返す` | 同じ（`--no-capture` を付けて Err の文を見た） | 0 | `PASS [ 4.998s]`（もう 1 回は 2.779 秒）。Err は `stalled: …` で、exp-posix・exp-uring の 2 件の wait を `work unit <id> <key>` の形で挙げた |
+| 直した後（提出の形）: `phase 1: drive の静止の判定を check_stall に寄せ、dagbench module の本体行を base より増やさない` | 同じ（`--no-capture`） | 0 | `PASS [ 5.122s]`。Err の文の先頭: `stalled: only cluster job waits that neither a poll nor a notice can reach remain at logical 1620 (polling disabled, 2 poll attempts refused; no received notice matched them and nothing is due on the external clock): wait 01M9PANB8P44… (waiting, task 01M9PAN7P2QS…, unit 01M9PAN8903Z…, run 01M9PANAKC98…, jobs 1 (?)); wait 01M9PANBC0EB… (waiting, task 01M9PAN7P2QS…, unit 01M9PAN8902N…, run 01M9PANAG1WZ…, jobs 2 (?)); campaigns [Ready]; recent events: …`（id は試験の一時 DB の値。ここでは途中を略した） |
 
 直す前と直した後で静止の論理時刻（1620）は同じで、直した後は静止を判定した時点で止まる。
 

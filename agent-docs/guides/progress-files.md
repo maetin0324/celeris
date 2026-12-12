@@ -33,7 +33,7 @@ updated: YYYY-MM-DD
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 - `bash scripts/dev/test-affected.sh` → exit 0（N passed）
-- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
 
 ## 未解決

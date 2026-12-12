@@ -104,6 +104,16 @@ updated: 2026-12-12
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1 分 40 秒）
 - `bash scripts/dev/test-affected.sh` → 下の節。
 
+## test-affected.sh（commit「replay-wu-runs shared: 共有の replay の一致の検査…」の作業ツリーで実行）
+
+- `bash scripts/dev/test-affected.sh` → **exit 0**（16 分 47 秒）。対象は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・
+  task-api・task-dispatch・task-ops・task-worker と web の typecheck+unit（task-api・task-ops の変更が web の型の元になるため）。
+  - repo health: `verdict=pass exit=0 findings=742 fail_grade=0 new=0 worsened=0 existing=742`、`repo_health_gate: all checks passed`
+  - nextest: `7333 tests run: 7333 passed (13 slow), 33 skipped`
+  - web: `Test Files 108 passed (108)`、`Tests 777 passed (777)`
+  - 終わりの `rm: cannot remove …/own-eval: Permission denied` は scratch の後片付けの出力で、exit は 0 のまま。
+- この後に変えたのはこの記録だけ（試験の対象の file は変えていない）。
+
 ## 未解決
 
 - WU に属さない run の 2 つの差（planner run の role・seq、計画を持たない task の worker run の seq）は残る。この task の範囲外。

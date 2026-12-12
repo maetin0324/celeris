@@ -126,9 +126,11 @@ release の差し戻しは、この task の範囲の外の不安定な試験に
 - この試験が負荷の下で止まる件は、別の task 01M9MMY3CPBA17GV9VNYGEXJ36（dagbench-stall）が直している。この task では dagbench の試験と
   `crates/campaign` の code を変えていない。
 - replay の差分は 1 回目の提出のまま main に入っている（1 回目の提出の HEAD は main の祖先）。2 回目の提出では task の branch を main に
-  fast-forward した（main の clippy-tests の 10 commit を取り込んだ）。branch の main との差は、この節の追記だけである。
+  fast-forward し（main の clippy-tests の 10 commit を取り込んだ）、その後に main に入った replay-implicit-main の 4 commit の上へ
+  この節の commit を rebase した。branch の main との差は、この節の追記だけである。
 - main の上で確かめた結果（提出時の HEAD で実行。基準の `git merge-base HEAD main` は main そのもの）:
-  - `cargo nextest run -p task-ops -p celerisctl -p task-dispatch -E 'test(/replay/)'` → exit 0、`39 tests run: 39 passed, 2975 skipped`。
+  - `cargo nextest run -p task-ops -p celerisctl -p task-dispatch -E 'test(/replay/)'` → exit 0、`44 tests run: 44 passed, 2975 skipped`
+    （replay-implicit-main の試験を含む。取り込む前の main では 39 件）。
   - `cargo nextest run -p task-ops -p celerisctl -E 'test(/apply_held/) | test(/commands::replay/)'` → exit 0、`7 tests run: 7 passed`。
   - `cargo clippy --workspace -- -D warnings` → exit 0。main の検査の入口（`.config/celeris/workspace.toml`・`CLAUDE.md`）の
     `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。

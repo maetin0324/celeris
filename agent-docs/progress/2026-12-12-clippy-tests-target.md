@@ -20,6 +20,10 @@ task 01M9KX27182NFCEEGD255Q2S7H の進捗 [2026-12-12-replan-integration-repair-
   試験の assert・待ち・入力と製品コードの挙動は変えていない（各行の「直し方」）。製品側の file は `dispatcher/work_units.rs` だけで、
   変えたのは `#[cfg(test)]` の型の書き方だけ。
 - `clippy-tests progress: 指摘の全数・clippy の呼び出し箇所・--tests の所要時間の実測と、人への決定を進捗に書く` — この file。
+- `clippy-tests fix: work_units.rs の試験用の型の別名の doc を消し、production の行を基準と同じにする` — 1 つ目の test-affected.sh が
+  repo health の `size.responsibility-growth`（2037 → 2038 行）と `source-size`（2038 → 2039 行、閾値 2000）で exit 1 になった。
+  `#[cfg(test)] type WriteHook` の上に置いた `///` の 1 行が production の行に数えられていた。消して両方とも基準と同じ行数に戻した。
+- `clippy-tests progress: 提出時の検査の結果を書く` — この file の「証拠」節。
 
 ## 直す前に落ちた指摘（全数 21 件・15 の compile 単位）
 
@@ -119,10 +123,13 @@ worker の決定で人に聞いている（`needed_before: self`）。選択肢:
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-- `cargo clippy --workspace --tests -- -D warnings` → 未記入
-- `bash scripts/dev/test-affected.sh` → 未記入
-- `cargo clippy --workspace -- -D warnings` → 未記入
-- `cargo fmt --all -- --check` → 未記入
+- `bash scripts/dev/test-affected.sh` → exit 0（1331 秒。nextest: `Summary [ 803.499s] 9121 tests run: 9121 passed (18 slow), 35 skipped`。
+  web: `Tests  777 passed (777)`。test-ts-verify: `20 passed, 0 failed`。repo-health: `verdict=pass`、new=0・worsened=0）。
+- `cargo clippy --workspace --tests -- -D warnings` → exit 0（受け入れ条件 0）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- 上の 4 つは `clippy-tests fix: work_units.rs …` の commit の後に実行した。その後の変更はこの節の記入だけで、記入の後に
+  `bash scripts/dev/check-health.sh`・`sh scripts/dev/progress-index.sh --check`・`cargo fmt --all -- --check` を再実行した（下）。
 
 ## 未解決
 

@@ -395,9 +395,11 @@ def next_version_task(ask, project_id, prev_sha, request_sha, roadmap_version):
                  f"supersedes は task `{ask['task']}` の `{ask['name']}`（sha256 `{prev_sha}`）。"
                  f"source_revision は request_sha256 `{request_sha}`、roadmap_version `{roadmap_version}`。"
                  f"result.json の decisions で決定 strategy-approve-v{n} を出し、人の承認を待つ。")
+    # max_retries は API の既定（task-ops の DEFAULT_MAX_RETRIES = 2）。文書の検査で返した承認の要求の書き直しは task の retry
+    # で数え、使い切れば人に聞く（ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix4 D8）。0 だと最初の返しで質問になる。
     return {"title": f"pilot stub CoS: 戦略 {sid} の次の版 v{n}（root {root} の不成功）", "objective": objective,
             "project_id": project_id, "parent": root, "execution": "atomic", "max_turns": 10, "max_wall_secs": 600,
-            "max_retries": 0, "status": "ready",
+            "max_retries": 2, "status": "ready",
             "acceptance": [{"type": "reviewer", "text": f"成果物 {name} が celeris.strategy/1 の版 v{n} で、候補が 2 件以上"}]}
 
 

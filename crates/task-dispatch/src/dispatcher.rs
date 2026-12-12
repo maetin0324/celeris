@@ -243,8 +243,8 @@ struct WorkerDecisions {
     /// 記録する決定の数（束ねた後。受け付けなかった要求のまとめを含む）。
     count: usize,
     /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D4・D7: 文書の検査だけで受け付けず書き手に返した
-    /// 承認の要求の理由（`WorkerDecisionBatch::returned`。決定の行にしない）。atomic の run は `hold_or_return`、leaf の run は
-    /// `run_settlement::return_to_writer` が読む。
+    /// 承認の要求の理由（`WorkerDecisionBatch::returned`。決定の行にしない）。atomic の run は
+    /// `run_settlement::settle_task_run_decisions`（D8）、leaf の run は `run_settlement::return_to_writer` が読む。
     returned: Vec<String>,
 }
 

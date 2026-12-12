@@ -11,8 +11,10 @@
 //! `strategy-approve-v2` を出す。試験はどの決定にも答えない。LLM・外部の通信は使わない。
 
 use super::strategy_doc_type::{
-    NOT_A_SEQUENCE, RejectedBy, SID, Setup, doc_sha256, rows_with_key, run_v2_writers,
+    NOT_A_SEQUENCE, RejectedBy, SID, Setup, doc_sha256, rows_with_key, run_until_quiet,
+    run_v2_writers, run_v2_writers_in, setup_with,
 };
+use super::*;
 use serde_json::{Value, json};
 use task_core::strategy;
 
@@ -139,5 +141,128 @@ async fn strategy_rewrite_approve_valid_rewrite_reaches_human_without_answering_
     assert!(
         returned >= 1,
         "the returned reason is a progress line of the first run"
+    );
+}
+
+/// v2 の文書の task の `Transitioned` の (to, reason) の並び。
+fn transitions(setup: &Setup) -> Vec<(Status, String)> {
+    (setup
+        .store
+        .events_for(setup.v2_task.id)
+        .unwrap()
+        .into_iter())
+    .filter_map(|(_, e)| match e {
+        Event::Transitioned { to, reason, .. } => Some((to, reason)),
+        _ => None,
+    })
+    .collect()
+}
+
+/// D8（leaf fix-atomic）: 木の節点でない計画の無い Execute の非対話の task（top-level の atomic の文書 task）の worker が、毎回
+/// 型に合わない v2（`rejected_by` が文字列）で `strategy-approve-v2` を出すと、返しの run は task の `max_retries` まで retry
+/// になり、`max_retries + 1` 本目の run で `WorkerQuestion` にして人に聞き、task は `blocked` で止まる。決定の行は作らず、
+/// task は `reviewing`・`done` にならず、それ以上 run は起きない。
+///
+/// 守る不変条件: 返しの run の数は木の節点か否かに依らず task の `max_retries` で止まり、使い切れば人に聞く
+/// （budget-unknown-cost-stops）。返した done の run は最終レビューに進まない（completion-not-self-reported）。
+/// 既存の試験で検出できない理由: D4 の試験（上の `strategy_rewrite_approve_valid_rewrite_reaches_human_without_answering_rejected`）は
+/// 2 本目の run で正しい v2 を書くので上限に届かない。消した D4 の置き換え（`Continue{advance}`）は `attempts` を増やさず、
+/// 木の節点でない task には `tree_limit_hold_for` も掛からないので、型に合わない v2 を出し続ける書き手の run は止まらなかった
+/// （直す前の code では、台本の 6 本の型に合わない v2 をすべて書いた後、台本の尽きた 7 本目の run が `WorkerDone` で
+/// `reviewing` から `done` に進み、この試験は run の数の assert で落ちる）。
+#[tokio::test]
+async fn strategy_rewrite_approve_top_level_atomic_return_stops_at_max_retries() {
+    const MAX_RETRIES: u32 = 2;
+    let setup = setup_with(|dir| {
+        let check = Check::Command {
+            cmd: "true".into(),
+            expect_exit: 0,
+        };
+        new_task(dir, check, MAX_RETRIES)
+    });
+    // 前提: 文書の task は木の節点でない（木の子 task でも /3 の計画を持つ root でもない）。
+    assert!(setup.v2_task.tree.is_none());
+    assert!(
+        setup
+            .store
+            .execution_plan_active(setup.v2_task.id)
+            .unwrap()
+            .is_none()
+    );
+    // 台本は型に合わない v2 を上限より多く（6 本）用意する。上限で止まらなければ書き手は台本を書き尽くす。
+    let shapes = [RejectedBy::String; 6];
+    let (setup, written, mut d) = run_v2_writers_in(setup, None, &shapes).await;
+    let task = setup.store.get(setup.v2_task.id).unwrap().unwrap();
+    let moves = transitions(&setup);
+    let runs = setup.store.runs_for_task(setup.v2_task.id).unwrap();
+
+    assert_eq!(
+        written.len(),
+        MAX_RETRIES as usize + 1,
+        "the returned runs stop at max_retries + 1; status {:?}, attempts {}, transitions {moves:?}",
+        task.status,
+        task.attempts
+    );
+    assert_eq!(runs.len(), MAX_RETRIES as usize + 1, "{moves:?}");
+    assert_eq!(task.status, Status::Blocked, "{moves:?}");
+    assert_eq!(task.attempts, MAX_RETRIES, "{moves:?}");
+    let reasons: Vec<&str> = moves.iter().map(|(_, r)| r.as_str()).collect();
+    assert_eq!(
+        reasons.iter().filter(|r| **r == "worker_error").count(),
+        MAX_RETRIES as usize,
+        "{moves:?}"
+    );
+    assert_eq!(
+        moves.last().map(|(to, r)| (*to, r.as_str())),
+        Some((Status::Blocked, "worker_question")),
+        "{moves:?}"
+    );
+    assert!(
+        moves
+            .iter()
+            .all(|(to, _)| !matches!(to, Status::Reviewing | Status::Done | Status::Failed)),
+        "the returned runs never reach review, done or failed: {moves:?}"
+    );
+    // 人に出る問いは上限と返した理由と出す前の検査を書く。
+    let last_outcome = (setup
+        .store
+        .events_for(setup.v2_task.id)
+        .unwrap()
+        .into_iter()
+        .rev())
+    .find_map(|(_, e)| match e {
+        Event::WorkerFinished {
+            role: None,
+            outcome,
+            ..
+        } => Some(outcome),
+        _ => None,
+    })
+    .expect("a finished run");
+    assert!(last_outcome.starts_with("question: "), "{last_outcome}");
+    assert!(
+        last_outcome.contains(&format!("max_retries = {MAX_RETRIES}"))
+            && last_outcome.contains(NOT_A_SEQUENCE)
+            && last_outcome.contains("celerisctl strategy check"),
+        "{last_outcome}"
+    );
+    // 決定の行は 0（返した要求は決定にならず、まとめの `rejected` も開かない）。
+    let rows = decision_rows(&setup);
+    assert!(rows.is_empty(), "{rows:?}");
+
+    // さらに回しても run は起きない（質問の答えまで止まる）。
+    for _ in 0..40 {
+        d.tick().unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    run_until_quiet(&mut d, &setup.store).await;
+    d.abort_all_runs();
+    assert_eq!(
+        setup.store.runs_for_task(setup.v2_task.id).unwrap().len(),
+        MAX_RETRIES as usize + 1
+    );
+    assert_eq!(
+        setup.store.get(setup.v2_task.id).unwrap().unwrap().status,
+        Status::Blocked
     );
 }

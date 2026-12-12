@@ -42,7 +42,7 @@ fn finished_outcome(events: &[(u64, Event)], run_id: &str) -> String {
 /// （completion-not-self-reported）、WU の lease を外して既存の retry の数え（`max_retries`）に乗せる（lease-single-holder・
 /// budget-unknown-cost-stops）。
 /// 既存の試験で検出できない理由: `strategy_doc_type`・`strategy_rewrite_approve` の試験は文書の task を計画の無い atomic の task に
-/// して atomic の経路（`hold_or_return`）だけを通す。`tree_decisions` の leaf の試験は形の誤りの `rejected`（人に出す決定）だけを
+/// して atomic の経路（`run_settlement::settle_task_run_decisions`）だけを通す。`tree_decisions` の leaf の試験は形の誤りの `rejected`（人に出す決定）だけを
 /// 見て、文書の検査で返した要求（決定の行を作らない）を leaf に出させない。
 #[tokio::test]
 async fn strategy_rewrite_approve_leaf_returned_request_retries_the_unit_then_valid_v2_holds_it() {

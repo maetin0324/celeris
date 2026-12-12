@@ -1,8 +1,22 @@
 //! worker run の終了処理（`finish_worker_result_with` と finalise の失敗の後始末）。同じ transaction の組と `release_quota_if_tracked` はそのまま。ADR-0082 の L3。
 
-use super::tree_units::hold_or_return;
 use super::*;
 use crate::{run_settlement, sessions};
+
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D8: atomic の run の決定の要求の結果（`found`。
+/// `Dispatcher::worker_decisions`）と task の retry の数え（`attempts`・`budget.max_retries`）を
+/// `run_settlement::settle_task_run_decisions` に渡し、その trigger と outcome の文を返す（判断はそちら。ここは値を詰めるだけ）。
+fn atomic_decisions(
+    task: &Task,
+    found: Option<&WorkerDecisions>,
+    trigger: Trigger,
+    outcome: String,
+) -> (Trigger, String) {
+    let held = found.filter(|f| f.self_hold).map(|f| f.count);
+    let returned = found.map_or(&[][..], |f| &f.returned[..]);
+    let retries = (task.attempts, task.budget.max_retries);
+    run_settlement::settle_task_run_decisions(held, returned, retries, trigger, outcome)
+}
 
 fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
@@ -683,7 +697,7 @@ impl Dispatcher {
         if current_wu.is_none() && run_settlement::task_records_decisions(run_end, &trigger) {
             worker_decisions = self.worker_decisions(&task, None, &run_id)?;
             (trigger, outcome_str) =
-                hold_or_return(worker_decisions.as_ref(), trigger, outcome_str);
+                atomic_decisions(&task, worker_decisions.as_ref(), trigger, outcome_str);
         }
         // ADR-0054 D1（Phase 67）: CoS の対話 run（継続セッション）は、この run の usage を
         // `node_sessions.approx_tokens` に積む（rollover 判定の材料。turns も 1 進む）。継続セッションの

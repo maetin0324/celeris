@@ -160,6 +160,34 @@ ADR 2026-12-12-dagbench-notice-after-wait-stall の D1・D2（案 C）のとお�
 - `bash scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (494 files)`）。
 - `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
 
+## release の差し戻し（2026-12-12、exit 75 EX_TEMPFAIL）
+
+release の準備は、別の release.sh が Cargo の成果物の lock を 30 分放さなかったため exit 75 で止まった。gate の試験は 1 本も走っておらず、
+差し戻しはこの task のコードの不備によるものではない。コード・試験・ADR・config・scripts は変えていない（WU release-recheck の差分はこの file だけ）。
+
+- release の準備の log `/local/celeris/state/releases/.deliveries/01M9MMY3CPBA17GV9VNYGEXJ36/<sha>/prepare.log` は 3 行だけで、`step` の行は 0 行:
+  - `2026-12-12T15:51:47Z [release] host test sudo off by no_new_privs: …`
+  - `2026-12-12T16:22:07Z [release] another release.sh sharing Cargo artifacts is running and did not finish within 1800s (lock: /local/celeris/state/releases/.lock-release)`
+  - `2026-12-12T16:22:07Z [release] exit 75 (EX_TEMPFAIL) = busy, not broken; try again later or raise SD_VERIFY_LOCK_WAIT`
+- lock を持っていたのは task 01M9MYR72RHTQ1G7PB47G7BBNR（replay-apply-hold）の release.sh。その log
+  `/local/celeris/state/releases/.deliveries/01M9MYR72RHTQ1G7PB47G7BBNR/<sha>/prepare.log` は 15:28:15Z に始まり、15:41:03Z から
+  16:28:42Z（verify の段）まで build と gate の段を書き続けていて、この task の待ち（15:51:47Z〜16:22:07Z）と重なる。
+  lock file（0 byte）は持ち主を記録しないので、持ち主はこの時刻の重なりから判断した。
+- 開始時の HEAD は main と同じ commit だった（`git log --oneline HEAD..main` は 0 行、`main..HEAD` も 0 行）。main の取り込み・rebase はしていない。
+
+再検査（提出時の HEAD で実行。HEAD は main と同じ commit で、その上でこの file だけを変えた作業ツリー。commit『dagbench-stall release-recheck: …』はこの file だけを変える）:
+
+- `cargo nextest run -p celeris-campaign --test dagbench_process --no-tests=fail` → exit 0。`16 tests run: 16 passed (1 slow), 0 skipped`
+  （71.2 秒。slow は `recovery_notice_after_wait_stall_repro` の 71.2 秒）。build を含めて 166 秒。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（110 秒、`Finished dev profile`）。
+- `cargo fmt --all -- --check` → exit 0（出力なし）。
+- `bash scripts/dev/test-affected.sh` → exit 0（18 秒）。repo health は `mode=doc-only`、`verdict=pass`（fail_grade 0・new 0・worsened 0）、
+  `test-affected: 試験対象の変更なし（docs のみ等）`。変えたのがこの file だけなので crate の試験は走らない。対象の試験は上の dagbench_process で流した。
+  この task の crate の変更に対する test-affected.sh（nextest 4157 件 pass）は上の「証拠」節の closeout の run。
+- `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）。
+- `sh scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (494 files)`）。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+
 ## 未解決
 
 - 待ちの run の終わりが 2 回の transaction（`write_run_end` と `run_index_finish`）に分かれること自体は残る。間で落ちた run は events では

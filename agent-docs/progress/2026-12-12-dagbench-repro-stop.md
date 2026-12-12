@@ -1,10 +1,12 @@
 ---
 title: dagbench の再現試験で External を明示停止する
 tasks: [01M9P4M5FG3P6691ACJBP7TN5X]
-status: running
+status: done
 updated: 2026-12-12
 ---
 # dagbench の再現試験で External を明示停止する
+
+完了日: 2026-12-12
 
 ## 変更
 
@@ -40,15 +42,31 @@ External の `process_stopped` は `cause=run_done, reason=graceful, elapsed_ms=
 60 秒の stop_grace を使い切る待ちは無い。全体は 57.222 秒短縮した（各 1 回の観測値）。
 ログは run の artifacts の `before.log`・`after.log`・`after-raw/*/process-events.jsonl`。
 
-## 検査
+## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-基準は `git merge-base HEAD main`。
-`bash scripts/dev/test-affected.sh --list` は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
-必須検査は実行後に記録する。
+- `bash scripts/dev/test-affected.sh --list` → exit 0。celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
+- `bash scripts/dev/test-affected.sh` → exit 0。nextest 4166 passed・11 skipped、doc test 成功、script bundle SKIP 0。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0、整形差分なし。
+- `git diff $(git merge-base HEAD main) HEAD -- crates/campaign/tests/dagbench_process.rs` と Python での内容比較 →
+  停止処理の追加 2 行を除くと基準の file と完全一致。INSURANCE・assert・ignore・再現手順は変更なし。
+  旧製品コードで Tripwire の panic により exit 100 となった既存の証跡は [fix の記録](2026-12-12-dagbench-notice-after-wait-stall/fix.md) を参照。
+  今回は旧製品コードでの再実行はせず、不具合検出経路の同一性を差分で確認した。
+- `git diff --name-only $(git merge-base HEAD main) HEAD` → 対象試験と本進捗の 2 file のみ。
+- `sh scripts/dev/progress-index.sh --check` → exit 0。
+
+初回の sandbox 内の test-affected は健全性チェック合格後、検査枠の `/run/user/1001/celeris/check-slots/slot-0.lock`
+が読み取り専用で exit 2 となった。検査枠のロックを取得できる環境で再実行して通過した。
+再実行の nextest は 641.389 秒。終了時の一時領域 own-eval の Permission denied は試験後の削除警告で、全体は exit 0。
+結果記録の commit 後にも提出時の HEAD で必須検査を確認する。ログは run の artifacts に保存する。
+
+commit 件名:
+- `phase 1: stop external after dagbench wait stall reproduction`
+- `phase 1: record dagbench external shutdown validation`
 
 ## 未解決
 
-必須検査を実行中。
+無し。
 
 ## 提案
 

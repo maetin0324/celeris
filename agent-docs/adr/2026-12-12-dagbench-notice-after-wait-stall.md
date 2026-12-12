@@ -1,5 +1,5 @@
 ---
-tasks: [01M9MMY3CPBA17GV9VNYGEXJ36, 01M9MS9T3CBE822MAXF27SKTTA]
+tasks: [01M9MMY3CPBA17GV9VNYGEXJ36, 01M9MS9T3CBE822MAXF27SKTTA, 01M9P4M5FT6VSPWEV6CP8W5T9H]
 ---
 # ADR 2026-12-12: WorkUnit の continuation に渡すクラスタ job の結果は、WU の遷移と同じ transaction で書かれた wait 行から導く
 
@@ -162,3 +162,31 @@ checkpoint・previous_end・cluster_jobs・prior_runs のどれも今と同じ�
   `runs.status = cancelled` を再構築するので索引と一致するはず（この ADR では未確認。fix の unit の試験の `assert_replay_is_clean` で確かめる）。
 - atomic task の同じ区間（D3）。
 - `CelerisSide::drive` が通知主導で poll が無効のとき、来ない poll を壁時計の上限まで待つこと（repro.md「提案」3）。
+
+> 付記 2026-12-12（drive の静止。task 01M9P4M5FT6VSPWEV6CP8W5T9H）: §6 の 3 つ目（`CelerisSide::drive` が通知主導で poll が
+> 無効のとき、来ない poll を壁時計の上限まで待つ）を次のとおり決めた。D1〜D3（製品側の直し）は変えない。同じ種類の不整合
+> （どの通知も当たらない `waiting` の wait）が起きたとき、試験は 240 秒の保険切れではなく、残った wait を挙げた drive の Err で落ちる。
+>
+> - **静止の判定**: drive の静止の分岐（`crates/campaign/src/dagbench/celeris_side.rs` の `quiescent` が真で、次の出来事が無い
+>   `None` の枝）で、`waiting` の wait が 1 件以上あり、poll が無効（`enable_notices(_, true)`）なら、壁時計の上限を待たずに Err を返す。
+>   静止は今までどおり回数で決める: 連続 `QUIESCENT_TICKS`（3）回の tick で、in-flight の run と走っている poll が全て論理時計の
+>   sleeper で、論理時計の generation が変わらない。各 tick は `dispatcher.tick()` と `pump_notices`（有界 receive。届いている通知は
+>   すぐ返り、保留の通知もその tick で `waiting` の wait と照合し直す）を含む。次の出来事が無いとは、sleeper の期限・未投入の
+>   campaign の到着・ext-sim の job の期限（論理時計で今より後）のどれも無いこと。壁時計の長さは条件に入れない。
+> - **理由**: poll が無効なら、`waiting` の wait を閉じるのは通知だけである。External は drive が外部時計を進めたとき
+>   （`ExtBackend::advance`）にだけ通知を作り、作った通知は次の receive ですぐ届く。静止の 3 tick の receive で届いた通知はその
+>   wait に当たらなかった（当たれば wait は閉じ、continuation の run が in-flight になって静止が切れる）。進める期限も無いので、
+>   新しい通知も来ない。dispatcher の側で通知なしに wait を閉じる経路は、失敗の poll が `poll_failure_wake_secs`（既定 1800 秒。
+>   ADR-0090 の付記 2026-11-25）続いたときの起床と、wait の期限（台本は `timeout_secs` を書かないので `MAX_WAIT_SECS_CEILING` の
+>   14 日）の 2 つで、どちらも dagbench の壁時計の上限（scenarios.json の `max_wall_secs` 600 秒）より長く、通知主導の測定
+>   （`polling_for_completion: false`）の外にある。待っても壁時計の上限で落ちるだけなので、静止を判定した時点で落とす。
+> - **Err の文**: `stalled: …` で始め、残った wait ごとに wait_id・状態（`waiting`）・task・WorkUnit（id と key）・run・job の
+>   直近の状態（`task_core::cluster_job::status_line`）を書き、無効にした poller が断った回数、campaign の状態、各 campaign の
+>   直近の event を添える。`waiting` の wait が無い静止は今までどおり `stuck: …`。
+> - **変えないもの**: poll が有効な wait の分岐（前の制御 process が SIGKILL された poll の `last_polled_at` が残ると、再起動した
+>   dispatcher は壁時計で `poll_secs` 経つまで同じ wait を poll し直さない。論理時計を進めずに tick を続け、上限は `cap_wall`）。
+>   `QUIESCENT_TICKS`・通知の receive の待ち時間・`INSURANCE`・既存の試験の assert。
+> - **試験**: `crates/campaign/tests/dagbench_ipc.rs` の `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach`。
+>   試験専用の注入として、通知の窓口を job を 1 件も受けない別の External（試験の中の IPC server）につなぎ、job は in-process の
+>   ExtSim で完了させる。通知は窓口に届かないので、外部 node の wait は `waiting` のまま残る。時刻・負荷・process の kill に
+>   依らずにこの静止になる。直す前は `max_wall_secs`（試験では 120 秒）まで回って `wall cap` の Err で終わる。

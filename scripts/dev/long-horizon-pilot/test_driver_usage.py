@@ -754,6 +754,9 @@ class StrategyRewriteEnd(unittest.TestCase):
             "CREATE TABLE chat_threads (id TEXT, project_id TEXT);"
             "CREATE TABLE chat_runs (run_id TEXT, thread_id TEXT, state TEXT, reason TEXT, started_at TEXT, finished_at TEXT, "
             "usage_json TEXT, launched_at TEXT, prelaunch_reason TEXT, launch_tracked INTEGER);"
+            # events は本物の列（migrations/0002_events_global_id.sql）。usage_null_runs が worker_finished の outcome を読む。
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, seq INTEGER NOT NULL, ts TEXT NOT NULL, "
+            "json TEXT NOT NULL);"
             f"INSERT INTO chat_threads VALUES ('H1', '{PID}'), ('H2', 'OTHER');"
             f"INSERT INTO tasks VALUES ('ROOT', '{PID}', 'failed', '{{}}'), ('SETUP', '{PID}', 'done', '{{}}'), "
             "('X', 'OTHER', 'running', '{}');")
@@ -995,6 +998,72 @@ class StrategyRewriteEnd(unittest.TestCase):
         if missing != "run_usage_null:1":
             problems.append(f"collect_usage missing {missing!r} (want run_usage_null:1)")
         self.assertEqual(problems, [], "a run finished without usage before the drain is not waited (pivot-fix4 D5, fix-end)")
+
+    def test_usage_gap_usage_null_runs_copies_the_rows_of_runs_finished_without_usage(self):
+        # 付記 2026-12-12（pivot-fix5）D3。守る不変条件: daemon の停止の後の一時 DB の読み取りで、usage の無い終わった案件の run
+        # （C11 の再試行の試行 2 の invocations[16] の形: 親の途中評価の reviewer の run が failed・usage null で閉じた行）を
+        # op usage_null_runs に kind・run_id・role・status・outcome（worker_finished の event）・started_at・finished_at で写す。
+        # 起動前に確かに終わった chat run・setup の task・他の案件・usage のある行・終わっていない行は写さない。
+        # 既存の試験で検出できない理由: driver に op が無く、collect_usage は数（run_usage_null）だけを返し、試行の DB は消える。
+        self.trial(deadline_in=20.0)
+        self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                   "VALUES ('rv16', 'ROOT', 'reviewer', 'failed', NULL, ?, ?)", iso(self.END - 245.1), iso(self.END - 243.0))
+        for seq, run, outcome in ((1, "rv16", "error(retryable=true): stale"),
+                                  (2, "rv16", "error(retryable=true): API Error: 529 overloaded"),
+                                  (3, "rv17", "done")):
+            self.write("INSERT INTO events (task_id, seq, ts, json) VALUES ('ROOT', ?, 't', ?)", seq,
+                       json.dumps({"type": "worker_finished", "run_id": run, "outcome": outcome, "usage": None}))
+        self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                   "VALUES ('rv17', 'ROOT', 'reviewer', 'done', ?, ?, ?)", DONE_USAGE, iso(self.END - 243.0), iso(self.END - 200))
+        self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                   "VALUES ('w3', 'ROOT', 'worker', 'harness_error', NULL, ?, ?)", iso(self.END - 100), iso(self.END - 90))
+        for run, task in (("s3", "SETUP"), ("x3", "X")):
+            self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                       "VALUES (?, ?, 'worker', 'failed', NULL, 's', 'f')", run, task)
+        self.write("INSERT INTO chat_runs VALUES ('c5','H1','failed','route unavailable',?,?,NULL,'l',NULL,1)",
+                   iso(self.END - 50), iso(self.END - 40))
+        self.write("INSERT INTO chat_runs VALUES ('c6','H1','failed','no route',?,?,NULL,NULL,'route_unavailable',1)",
+                   iso(self.END - 30), iso(self.END - 29))
+        self.write("INSERT INTO chat_runs VALUES ('c7','H2','failed','x','s','f',NULL,'l',NULL,1)")
+        self.run_end()
+        ops = [o for o in self.t.ops if o["step"] == "usage_null_runs"]
+        self.assertEqual(len(ops), 1, f"want one op usage_null_runs: {self.t.ops}")
+        self.assertEqual([o["step"] for o in self.t.ops][-2:], ["runs_after_end", "usage_null_runs"],
+                         "written with runs_after_end after the daemon stopped")
+        self.assertEqual(ops[0]["runs"], [
+            {"kind": "task", "run_id": "rv16", "role": "reviewer", "status": "failed",
+             "outcome": "error(retryable=true): API Error: 529 overloaded",
+             "started_at": iso(self.END - 245.1), "finished_at": iso(self.END - 243.0)},
+            {"kind": "task", "run_id": "w3", "role": "worker", "status": "harness_error", "outcome": None,
+             "started_at": iso(self.END - 100), "finished_at": iso(self.END - 90)},
+            {"kind": "chat", "run_id": "c5", "role": "cos", "status": "failed", "outcome": "route unavailable",
+             "started_at": iso(self.END - 50), "finished_at": iso(self.END - 40)}])
+        # 数え方は変えない: 同じ DB の collect_usage は今どおり run_usage_null・cos_usage_null に数える。
+        c = sqlite3.connect(self.t.db)
+        c.row_factory = sqlite3.Row
+        try:
+            missing = driver.collect_usage(c, PID, "config", lambda iso: 0, (), self.t.setup_tasks)[4]
+        finally:
+            c.close()
+        self.assertEqual(missing, "run_usage_null:2,cos_usage_null:1")
+
+    def test_usage_gap_no_usage_null_runs_op_when_every_finished_run_has_usage(self):
+        # 付記 2026-12-12（pivot-fix5）D3: usage の無い終わった run が 0 本なら op usage_null_runs を書かない（stub の手順の assert が
+        # 「op が raw に無い」を読む）。setup の task・他の案件の usage の無い run、起動前に終わった chat run、終わっていない run があっても書かない。
+        self.trial(deadline_in=20.0)
+        self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                   "VALUES ('rv1', 'ROOT', 'reviewer', 'done', ?, 's', 'f')", DONE_USAGE)
+        for run, task in (("s3", "SETUP"), ("x3", "X")):
+            self.write("INSERT INTO runs (run_id, task_id, role, status, usage_json, started_at, finished_at) "
+                       "VALUES (?, ?, 'worker', 'failed', NULL, 's', 'f')", run, task)
+        self.write("INSERT INTO chat_runs VALUES ('c1','H1','completed',NULL,'s','f',?,'l',NULL,1)", DONE_USAGE)
+        self.write("INSERT INTO chat_runs VALUES ('c6','H1','failed','no route','s','f',NULL,NULL,'route_unavailable',1)")
+        self.write("INSERT INTO chat_runs VALUES ('c7','H2','failed','x','s','f',NULL,'l',NULL,1)")
+        self.write("INSERT INTO chat_runs (run_id, thread_id, state) VALUES ('q1','H1','queued')")
+        self.run_end()
+        steps = [o["step"] for o in self.t.ops]
+        self.assertIn("runs_after_end", steps)
+        self.assertNotIn("usage_null_runs", steps)
 
     def test_strategy_rewrite_end_collect_usage_still_counts_a_cut_run_as_usd_missing(self):
         # (3) の守り（今の code でも通る）: 直しは数え方を変えない。cost_usd の無い usage は 0 として足さず usd_missing。

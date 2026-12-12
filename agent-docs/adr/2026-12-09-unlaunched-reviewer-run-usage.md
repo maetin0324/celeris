@@ -169,3 +169,19 @@ usage を `cache_missing` に数え、試行の tokens・cache_tokens・usd を 
 
 - release の後、新しく D1 の枝で閉じる reviewer run の usage に cache の 2 欄（0）が入る。既に閉じた行は変えない（events は追記専用。
   C11 の再試行の raw の 3 件も cache の欄が無いまま残る）。本番の config・DB の書き換えは無い。
+
+## 付記 2026-12-12（pivot-fix5）: side review と planner の run の `AdapterError::Spawn` も同じ費用 0 で閉じる
+
+関係: task 01M9N1PHJKP3VEQVC3MZ1W0M24（pivot-fix5）の WU adr。決定の本文は
+[ADR 2026-12-07-goal-loop-real-llm-loop](2026-12-07-goal-loop-real-llm-loop.md) の付記 2026-12-12（pivot-fix5）D1、記録は
+`agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix5/adr.md`。
+
+- 実 LLM の C11 の再試行（2026-12-12）で usage の無い reviewer run の行を作ったのは、親の途中評価の side review（`on_side_review_finished`）だった。
+  閉じるときの usage は `health_review/design_gate.rs` の `run_end_of` から取り、この経路は D1 の枝を通らない。
+- 費用 0 の既知の usage で閉じる run が、D1 の枝の外に 1 つ増える: `run_end_of`（side review と planner の run）が `Err(AdapterError::Spawn(_))` を
+  受けたとき。`Spawn` は process の spawn の失敗・workspace の `Unreachable`・ACP の Phase A の分類できない失敗だけで作られ、どれも prompt を送る前である
+  （根拠の file と行は上の付記 D1）。D1 と同じく、0 は分岐の条件から決まる事実である。
+- 値（input・output・cache の 2 欄が 0、`cost_usd` 0.0、他は `None`）は `task_core::Usage` の構築の関数 1 つに置き、D1 の枝（`review_verdict.rs`）と
+  `run_end_of` が同じ関数を使う（付記 2026-12-10 の値は変えない）。
+- D1 の枝の条件と D2 の口（`close_cancelled_run`・`close_review_run`、`close_aborted_run` の 4 引数）は変えない。起動した後に止めた run、`Spawn` 以外の
+  `Err` の run、adapter が usage を返さない run は今どおり `usage: None` で費用不明に数える。worker の run と final review の `Err` の経路は変えない。

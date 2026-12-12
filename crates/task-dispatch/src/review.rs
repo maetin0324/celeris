@@ -1148,7 +1148,8 @@ pub fn repair_unit_rows(
     let plan_id = task_core::new_id();
     let kind = task_core::WorkUnitKind::Implement;
     let (title, objective) = (task.title.clone(), task.objective.clone());
-    let main = bare_unit_spec("main".to_string(), kind, title, objective, None);
+    let main_key = task_core::execution_plan::IMPLICIT_MAIN_KEY.to_string();
+    let main = bare_unit_spec(main_key, kind, title, objective, None);
     let rows = vec![
         row(&plan_id, 0, main.clone(), Done),
         row(&plan_id, 1, spec.clone(), Ready),

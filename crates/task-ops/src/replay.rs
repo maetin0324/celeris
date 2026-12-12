@@ -202,6 +202,9 @@ fn topological_order(spec: &ExecutionPlanSpec) -> Vec<usize> {
 ///   wrap-up run は未着手）ので、ここも常に `None` にする。
 /// - daemon が計画の版の外で足した repair WU の行（review・配送・段の統合の repair）は `RepairScheduled.unit` から作る
 ///   （ADR-0074 付記 2026-12-12）。その欄を持たない旧い event の repair の行は作らない（spec を復元できない。同付記 4.）。
+/// - 計画を持たない task の repair が作る版 v1・出どころ `repair` の行は writer と同じ spec の順の `seq` にし、暗黙の unit main は遷移の
+///   event が無くても `done` で作る（writer が `done` の行として書く。ADR-0074 付記〈2026-12-12、暗黙の main〉、
+///   `task_core::execution_plan::is_implicit_main_plan`）。main の id は遷移が無いので `rebuilt-<task_id>-main` の仮の id のまま（id は比べない）。
 /// - `WorkUnitRow.last_checkpoint_run_id` は列を持たない導出値（ADR 2026-12-09-wu-continuation-checkpoint
 ///   D1/D5。store が `runs` の行と `runs`・`last_run_id` から読み出しのたびに導く）なので、ここでは書かない
 ///   （`WorkUnitRow::new` の `None` のまま。`runs_replace` が戻す `runs` の行から store が同じ値を導く）。
@@ -296,7 +299,7 @@ pub fn rebuild_work_units_and_runs(
     let mut reviewer_seq = 0u32;
 
     for er in events {
-        daemon_repairs.add(er, task_id, plan_step, &mut wu_rows, &mut introduced);
+        daemon_repairs.apply(er, task_id, plan_step, &mut wu_rows, &mut introduced);
         match &er.event {
             Event::WorkUnitTransitioned {
                 work_unit_id,
@@ -567,7 +570,9 @@ pub fn rebuild_work_units_and_runs(
     (wu_out, run_out)
 }
 
-/// ADR-0074 付記（2026-12-12）: daemon が計画の版の外で足した repair WU の行（`RepairScheduled.unit`。行の id → 行の値）。
+/// ADR-0074 付記（2026-12-12）: daemon の repair が書き、計画の版の採用の規則（`materialize_work_units`）からは作れない行。版の外で
+/// 足した repair WU の行（`RepairScheduled.unit`。行の id → 行の値）と、計画を持たない task の repair の版 v1・出どころ `repair` の行
+/// （spec の順の `seq` と、`done` の暗黙の unit main。同付記〈2026-12-12、暗黙の main〉、`task_core::execution_plan::is_implicit_main_plan`）。
 struct DaemonRepairs<'a>(BTreeMap<&'a str, &'a task_core::execution_plan::RepairUnit>);
 
 impl<'a> DaemonRepairs<'a> {
@@ -581,6 +586,42 @@ impl<'a> DaemonRepairs<'a> {
             _ => None,
         });
         DaemonRepairs(units.collect())
+    }
+
+    /// event `er` で daemon の repair が書いた行を当てる。`ExecutionPlanned` が計画を持たない task の repair の版
+    /// （[`task_core::execution_plan::is_implicit_main_plan`]。版の採用と同時に畳み込んだ行）なら、その版の行を writer と同じ spec の順の
+    /// `seq` にし、暗黙の unit main を `done` にする（writer は遷移の event 無しで `done` の行を書く。カウンタ・`last_run_id` は採用の規則の
+    /// まま 0・無しで writer と同じ）。他の event では [`Self::add`] で版の外の repair の行を作る。
+    fn apply(
+        &self,
+        er: &EventRow,
+        task_id: TaskId,
+        plan_step: usize,
+        rows: &mut BTreeMap<String, WorkUnitRow>,
+        introduced: &mut BTreeMap<String, usize>,
+    ) {
+        let Event::ExecutionPlanned {
+            plan_id,
+            version,
+            origin,
+            plan,
+            ..
+        } = &er.event
+        else {
+            return self.add(er, task_id, plan_step, rows, introduced);
+        };
+        if !task_core::execution_plan::is_implicit_main_plan(*origin, *version) {
+            return;
+        }
+        let units = &task_core::internal_view(plan).work_units;
+        for w in rows.values_mut().filter(|w| w.plan_id == *plan_id) {
+            if let Some(seq) = units.iter().position(|u| u.key == w.key) {
+                w.seq = seq as u32;
+            }
+            if w.key == task_core::execution_plan::IMPLICIT_MAIN_KEY {
+                w.status = WorkUnitStatus::Done;
+            }
+        }
     }
 
     /// repair の行は、その id が初めて出る event `er`（writer が積む `pending → ready` の遷移。無ければ `RepairScheduled`）の時点で

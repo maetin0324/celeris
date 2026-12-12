@@ -553,12 +553,15 @@ mod settings_tests {
         }
     }
 
+    /// run ごとの env（`Probe::log` の中身）。
+    type EnvLog = Arc<Mutex<Vec<Vec<(String, String)>>>>;
+
     /// `accepts` だけを受け、run の時点の env を `log` に残す adapter。
     #[derive(Clone)]
     struct Probe {
         accepts: Vec<AdapterSetting>,
         env: Vec<(String, String)>,
-        log: Arc<Mutex<Vec<Vec<(String, String)>>>>,
+        log: EnvLog,
     }
 
     #[async_trait]

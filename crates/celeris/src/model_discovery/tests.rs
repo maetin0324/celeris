@@ -64,7 +64,7 @@ async fn serve(
     (format!("http://{addr}"), seen)
 }
 
-/// ETXTBSY 対策（ADR-0010 D10）で別プロセスに書かせる。
+// ETXTBSY 対策（ADR-0010 D10）で別プロセスに書かせる。
 
 fn ids(models: &[DiscoveredModel]) -> Vec<&str> {
     models.iter().map(|m| m.model_id.as_str()).collect()

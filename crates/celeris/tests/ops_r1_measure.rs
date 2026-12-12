@@ -35,7 +35,7 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// 実行可能 file は別 process で書く（ETXTBSY 回避）。
+// 実行可能 file は別 process で書く（ETXTBSY 回避）。
 
 /// 3 役を受ける stub（CoS run・worker run・root 完了の CoS run）。役は env で分ける: CoS run だけが
 /// `CELERIS_COS_RUN_CREDENTIAL` を持つ。CoS run は、人の依頼の目印を含む最初の入力でだけ起票し

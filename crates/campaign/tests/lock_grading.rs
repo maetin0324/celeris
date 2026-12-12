@@ -2,9 +2,7 @@
 //! 通常経路: `expected_lock` → `run_gated` → `grade_out_expected` → `checker::check_expected` → `export_expected`（CLI と同じ関数）。
 //! 同一 case id/split で別の grader・公開/隠しテストを渡すと、grader command を走らせる前に拒否される。
 #![allow(dead_code, clippy::type_complexity)]
-#[path = "support_cases/mod.rs"]
-#[allow(dead_code)]
-mod support_cases;
+use preflight_setup::support_cases;
 use std::{
     fs,
     path::{Path, PathBuf},

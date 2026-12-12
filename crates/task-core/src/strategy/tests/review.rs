@@ -355,7 +355,8 @@ fn strategy_review_contract_shape_rules_rejected() {
 
 #[test]
 fn strategy_review_contract_rejected_removed_next_version_is_revisit() {
-    let cases: [(&str, Box<dyn Fn(&mut Value)>); 3] = [
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let cases: [(&str, Edit); 3] = [
         (
             "removed",
             Box::new(|v| {

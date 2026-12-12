@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 #[path = "../support_cases/mod.rs"]
 #[allow(dead_code)]
-mod support_cases;
+pub mod support_cases;
 use std::{
     fs,
     path::{Path, PathBuf},

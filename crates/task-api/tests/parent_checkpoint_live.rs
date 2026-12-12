@@ -664,7 +664,7 @@ fn request(case: &str, trigger: &str) -> (ParentCheckpointRequest, BTreeMap<Stri
         let status = mine()
             .filter(|r| r["type"] == "transitioned")
             .filter_map(|r| serde_json::from_value::<Status>(r["to"].clone()).ok())
-            .last()
+            .next_back()
             .unwrap_or(Status::Draft);
         children.push(ParentCheckpointChild {
             task_id: ids[*key],

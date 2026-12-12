@@ -2,9 +2,7 @@
 //! 実 binary `celeris-campaign` で確かめる（P1-5）。外部 LLM・ネットワーク・有料実行なし。
 //! locked な out は通常経路 `run_gated`（CLI の run と同じ関数）で作り、check / grade-out / export / run を binary で叩く。
 #![allow(dead_code)]
-#[path = "support_cases/mod.rs"]
-#[allow(dead_code)]
-mod support_cases;
+use preflight_setup::support_cases;
 use std::{
     fs,
     path::{Path, PathBuf},

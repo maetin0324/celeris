@@ -1037,7 +1037,7 @@ fn triage_conn_answer_path(s: &SqliteStore) -> (String, u64) {
     assert_eq!(after.operation_id.as_deref(), Some(op.id.as_str()));
     assert_eq!(
         cos_inbox_items(s, Some("answered"), 10).expect("list"),
-        [after.clone()]
+        std::slice::from_ref(&after)
     );
     (after.state, s.lock_counts().reader - readers)
 }

@@ -69,7 +69,7 @@ fn campaign_bin() -> PathBuf {
     .clone()
 }
 
-/// 実行可能 file は別 process で書く（ETXTBSY 回避）。
+// 実行可能 file は別 process で書く（ETXTBSY 回避）。
 
 /// 道具の dir（`python3` の stub。`Python 3 mark=<CAP_MARK>` を出す）。
 fn tools(mark_note: &str) -> PathBuf {

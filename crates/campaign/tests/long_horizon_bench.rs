@@ -218,8 +218,11 @@ fn long_horizon_bench_rejects_arm_field_and_mixed_dataset() {
     let _ = std::fs::remove_dir_all(&tmp);
     let src = v2_raw();
     std::fs::create_dir_all(tmp.join("facts")).unwrap();
-    let mut n = 0;
-    for e in std::fs::read_dir(src.join("facts")).unwrap().take(2) {
+    for (n, e) in std::fs::read_dir(src.join("facts"))
+        .unwrap()
+        .take(2)
+        .enumerate()
+    {
         let p = e.unwrap().path();
         let mut v = read(&p);
         if n == 1 {
@@ -230,7 +233,6 @@ fn long_horizon_bench_rejects_arm_field_and_mixed_dataset() {
             v.to_string(),
         )
         .unwrap();
-        n += 1;
     }
     let err = aggregate(&tmp, &fixtures()).unwrap_err();
     let _ = std::fs::remove_dir_all(&tmp);

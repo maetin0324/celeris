@@ -888,6 +888,135 @@ async fn a_leaf_unit_blocked_on_cluster_jobs_always_has_its_wait_row_after_a_hal
     assert_eq!(waits[0].state, ClusterJobWaitState::Waiting);
 }
 
+/// ADR 2026-12-12-dagbench-notice-after-wait-stall D1・D2: 待ちの run の終わりの 1 回目の書き込み（`write_run_end` = WU の
+/// `blocked(cluster_jobs)` と wait 行）の後、2 回目（`run_index_finish` = `runs` の行を `waiting` で閉じ checkpoint を書く）の
+/// 前で daemon が落ちる。次の active の回収（`reconcile_ownerless_runs`）が run を `cancelled` で閉じ、通知がその wait に当たって
+/// WU が `needs_continuation` になった後の continuation を見る。
+///
+/// 守る不変条件: WU の遷移と同じ transaction で wait 行が書かれた run の後の continuation には、`runs` の行の状態と checkpoint
+/// の有無に依らず job の結果（`cluster_jobs`）が渡る。checkpoint は JSON `null`、`previous_end` は wait 行に合わせて
+/// `waiting(cluster_jobs)`、`prior_runs` は索引の値（`Run #1 cancelled`）のまま。新しい wait は開かれず、replay の差分は 0。
+///
+/// 既存の試験で検出できない理由: `a_leaf_unit_blocked_on_cluster_jobs_always_has_its_wait_row_after_a_halt` は止めた後の
+/// wait 行の存在だけを見て、再起動も continuation も見ない。`a_leaf_unit_waits_alone_and_liveness_names_the_wait` と
+/// `notice_wait_*` は 2 回目の書き込みまで済んだ run（`runs.status = waiting`・checkpoint あり）の後だけを通る。`wu_cp_*` は
+/// wait を使わず、`orphan_takeover`・`ownerless_runs` の試験は回収した run の後に job の結果が要る WU を持たない。
+#[tokio::test]
+async fn wait_lost_run_end_continuation_carries_the_job_results_without_a_checkpoint() {
+    use super::orphan_takeover::{SELF_ID, instance};
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let root = compound_task(dir.path());
+    let root_id = root.id;
+    store.create_task(&root, vec![]).unwrap();
+    let plan = v3_plan(vec![stage("s1", false)], vec![leaf("a", "s1", &[])]);
+    let adapter = Arc::new(TreeWaitAdapter {
+        wait_jobs: vec!["42634".into()],
+        plan: StdMutex::new(Some(plan)),
+        waited: std::sync::atomic::AtomicBool::new(false),
+        seen: Arc::new(StdMutex::new(Vec::new())),
+    });
+    let limits = task_core::cluster_job::ClusterJobWaitLimits::new(30, 7200);
+
+    // 1. 旧い daemon（`daemon_instances` に行が無い）は `write_run_end` の直後で止まる。
+    let mut old = tree_dispatcher(&store, adapter.clone());
+    old.test_hooks.halt_after_wu_transition = true;
+    old.config.clusters.insert("sirius".into(), cluster(limits));
+    failing_poller(&mut old);
+    tick_until(&mut old, |_| {
+        store.work_units_for(root_id).unwrap().iter().any(|u| {
+            u.key == "a" && u.blocked_reason == Some(task_core::WorkUnitBlockedReason::ClusterJobs)
+        })
+    })
+    .await;
+    let a = unit(&store.work_units_for(root_id).unwrap(), "a").clone();
+    let run_a = a.last_run_id.clone().expect("the run of a");
+    assert_eq!(a.last_checkpoint_run_id, None);
+    let row = store.run_index_get(&run_a).unwrap().expect("runs row of a");
+    assert_eq!(row.status, task_core::RunIndexStatus::Running);
+    assert!(row.checkpoint.is_none(), "{row:?}");
+    let waits = store.cluster_job_waits_for_task(root_id).unwrap();
+    assert_eq!(waits.len(), 1, "{waits:?}");
+    assert_eq!(waits[0].run_id, run_a);
+    assert_eq!(waits[0].state, ClusterJobWaitState::Waiting);
+    let wait_id = waits[0].wait_id.clone();
+
+    // 2. 新しい active の回収が持ち主の居ない run を `cancelled` で閉じる。WU は `blocked(cluster_jobs)` のまま。
+    drop(old);
+    store
+        .instance_register(&instance(SELF_ID, InstanceRole::Active, std::process::id()))
+        .unwrap();
+    let mut d = tree_dispatcher(&store, adapter.clone());
+    d.set_orphan_takeover(crate::orphan::OrphanTakeover {
+        instance_id: SELF_ID.into(),
+        freshness: Duration::from_secs(60),
+        pid_alive: Arc::new(crate::orphan::proc_pid_alive),
+    });
+    d.config.clusters.insert("sirius".into(), cluster(limits));
+    failing_poller(&mut d);
+    tick_until(&mut d, |_| {
+        store.run_index_get(&run_a).unwrap().map(|r| r.status)
+            == Some(task_core::RunIndexStatus::Cancelled)
+    })
+    .await;
+    let closes: Vec<(String, Option<RunEnd>)> = store
+        .events_for(root_id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            Event::WorkerFinished {
+                run_id,
+                outcome,
+                end,
+                ..
+            } if run_id == run_a => Some((outcome, end)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(closes.len(), 1, "{closes:?}");
+    assert_eq!(closes[0].1, Some(RunEnd::Cancelled), "{closes:?}");
+    assert!(closes[0].0.starts_with("interrupted: "), "{closes:?}");
+    let a = unit(&store.work_units_for(root_id).unwrap(), "a").clone();
+    assert_eq!(
+        a.blocked_reason,
+        Some(task_core::WorkUnitBlockedReason::ClusterJobs)
+    );
+    assert_eq!(a.last_checkpoint_run_id, None);
+
+    // 3. 通知がその wait を満たし、continuation の run は job の結果を前置きに持つ。
+    let finished = notice(&wait_id, "42634", "n1", ClusterJobState::Finished, Some(0));
+    assert_eq!(
+        d.apply_cluster_job_notice(&finished).unwrap(),
+        Notice::Finished
+    );
+    tick_until(&mut d, |_| {
+        store.get(root_id).unwrap().unwrap().status == Status::Done
+    })
+    .await;
+    let seen = adapter.seen.lock().unwrap();
+    let cont = seen
+        .iter()
+        .filter(|c| c.work_unit.as_ref().is_some_and(|w| w.key == "a"))
+        .nth(1)
+        .and_then(|c| c.continuation.clone())
+        .expect("the second run of a is a continuation");
+    let jobs = cont.cluster_jobs.as_ref().expect("cluster job results");
+    assert_eq!(jobs.state, "satisfied");
+    assert!(
+        jobs.jobs[0].starts_with("42634: finished (Exit_status 0"),
+        "{jobs:?}"
+    );
+    assert_eq!(cont.previous_end, "waiting(cluster_jobs)");
+    assert_eq!(cont.checkpoint, serde_json::Value::Null);
+    assert_eq!(cont.prior_runs, vec!["Run #1 cancelled".to_string()]);
+    assert_eq!(cont.run_seq, 2);
+    drop(seen);
+    let waits = store.cluster_job_waits_for_task(root_id).unwrap();
+    assert_eq!(waits.len(), 1, "no new wait was opened: {waits:?}");
+    assert_eq!(waits[0].state, ClusterJobWaitState::Satisfied);
+    assert_replay_is_clean(&store);
+}
+
 // ---- 通知接点（notice_wait_*）: 通知が poll と同じ完了判定・finish・continuation を通る ----
 
 use crate::dispatcher::{ClusterJobNotice, ClusterJobNoticeOutcome as Notice};

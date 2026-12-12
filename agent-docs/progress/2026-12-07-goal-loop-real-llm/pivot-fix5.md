@@ -272,24 +272,27 @@ unit review-recheck で記録した。この unit は code・script・ADR を変
   `celeris/01M985CY47M9DDTT43VJNZPJYG` と HEAD の祖先ではない。計画 v4 は check の clippy を HEAD の検査の入口（`.config/celeris/workspace.toml`・`CLAUDE.md`・`release.sh` の段 `cargo-clippy`）と task の受け入れ条件 0 と同じ `cargo clippy --workspace -- -D warnings` に揃えた。
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
-unit review-recheck で 2026-12-12 21:59Z〜22:15Z ごろに、段 close の統合 `integrate wu/closeout (phase close)` の上で流した。code・script はこの統合と同じで、
-この unit が変えたのはこの記録だけ。この表を書いた commit「pivot-fix5 review-recheck: …」の上で流し直した結果は WU の報告（`result.json` の evidence）に書く。
+unit review-recheck（計画 v4）で 2026-12-12 23:14Z〜23:19Z に、commit「pivot-fix5 review-recheck: 記録に計画 v3 の check の --all-targets の exit 101 と計画 v4 で
+check を HEAD の検査の入口に揃えたことを書く」の上で流した。code・script は段 close の統合 `integrate wu/closeout (phase close)` と同じで、この unit が変えたのはこの記録だけ。
+`--all-targets` の 2 行は計画 v3 の check で、前の run（21:59Z〜22:15Z）の結果（計画 v4 では流していない）。この表を書いた commit の上で流し直した結果は WU の報告（`result.json` の evidence）に書く。
 
 | command | exit | 要点 |
 |---|---|---|
-| `bash scripts/dev/test-affected.sh` | **0** | 167 秒。「試験対象の変更なし（docs のみ等）」。repo health（base は main の merge-base、mode=full）`verdict=pass`・`fail_grade=0`・`new=0`・`worsened=3`・`existing=706`（worsened の 3 件は unit closeout の時と同じ数）、health の道具の試験 `Ran 126 tests`・OK、`repo_health_gate: all checks passed` |
-| `cargo clippy --workspace -- -D warnings` | **0** | 53 秒 |
-| `cargo clippy --workspace --all-targets -- -D warnings` | **101** | 48 秒。最初に落ちた `task-core`（lib test、6 件）と `task-ops`（lib test、2 件）で止まる。指摘は `type_complexity` 6 件・`useless_vec` 1 件・`cloned_ref_to_slice_refs` 1 件 |
-| `cargo clippy --workspace --all-targets --keep-going -- -D warnings`（全数を数えるため） | **101** | 54 秒。16 の target で 28 件、位置は 21 file の 24 か所。24 か所とも、この task の commit が変えた行ではない（`git blame` の件名に `pivot-fix5` が 0 件）。この task が変えた file に当たるのは `crates/task-worker/src/adapter.rs:600` の 1 か所で、その行の commit は「phase 1: fold WorkerAdapter with_* into configure(AdapterSettings)」 |
+| `bash scripts/dev/test-affected.sh` | **0** | 260 秒。「試験対象の変更なし（docs のみ等）」。repo health（base は main の merge-base、mode=full）`verdict=pass`・`fail_grade=0`・`new=0`・`worsened=3`・`existing=706`（worsened の 3 件は unit closeout の時と同じ数）、health の道具の試験 `Ran 126 tests`・OK、`repo_health_gate: all checks passed` |
+| `cargo clippy --workspace -- -D warnings`（HEAD の検査の入口・task の受け入れ条件 0・計画 v4 の check） | **0** | 1 秒（前の run の検査の結果を使い回した。前の run では 53 秒で exit 0） |
+| `cargo clippy --workspace --all-targets -- -D warnings`（計画 v3 の check、前の run） | **101** | 48 秒。最初に落ちた `task-core`（lib test、6 件）と `task-ops`（lib test、2 件）で止まる。指摘は `type_complexity` 6 件・`useless_vec` 1 件・`cloned_ref_to_slice_refs` 1 件 |
+| `cargo clippy --workspace --all-targets --keep-going -- -D warnings`（全数を数えるため、前の run） | **101** | 54 秒。16 の target で 28 件、位置は 21 file の 24 か所。24 か所とも、この task の commit が変えた行ではない（`git blame` の件名に `pivot-fix5` が 0 件）。この task が変えた file に当たるのは `crates/task-worker/src/adapter.rs:600` の 1 か所で、その行の commit は「phase 1: fold WorkerAdapter with_* into configure(AdapterSettings)」 |
 | `cargo fmt --all -- --check` | **0** | 差分 0 |
 | 受け入れ条件 1 の grep（上の節） | **0** | 当たる試験 10 件（Rust `usage_gap_` 2 件・Python `usage_gap_` 2 件・`after_end_chat_` 6 件） |
-| `cargo nextest run -p task-dispatch -p task-core -E 'test(after_end_chat_) \| test(usage_gap_)'` | **0** | 111 秒（build を含む）。`8 tests run: 8 passed, 3642 skipped` |
+| `cargo nextest run -p task-dispatch -p task-core -E 'test(after_end_chat_) \| test(usage_gap_)'` | **0** | 4 秒（build は前の run の物を使い回した）。`8 tests run: 8 passed, 3642 skipped` |
 | `cd scripts/dev/long-horizon-pilot && python3 -I -W ignore::ResourceWarning test_driver_usage.py -k usage_gap_` | **0** | `Ran 2 tests`・OK |
 | `git diff --quiet $(git merge-base HEAD celeris/01M985CY47M9DDTT43VJNZPJYG) -- tests/fixtures/long-horizon scripts/dev/long-horizon-pilot/pilot_gate.py scripts/dev/goal-loop-eval agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json`（受け入れ条件 2、C11 の物） | **0** | 差分 0 |
 | `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check`（受け入れ条件 3） | **0** | `check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok` |
 | `git log --oneline HEAD..celeris/01M985CY47M9DDTT43VJNZPJYG \| wc -l` | 0 | 0 行 |
 | `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$d/out"`（unit closeout で流した結果。その後に変わったのは記録だけ） | **0** | 225 秒。試行 `C11 new s1`、end=achieved、o1 reached。op `runs_after_end` の `task_runs` []（0/13）・`chat_runs` []（0/10）。`grade/pilot-gate.json` の gaps は `run_usage_null` 0・`usd_missing` 0、`drain.timed_out` 0、op `usage_null_runs` は無い（詳細は [pivot-fix5/stub-e2e.md](pivot-fix5/stub-e2e.md)） |
 | `sh "$CELERIS_WU_SCOPE_PATHS"` | 0 | この unit が変えた path は `agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix5.md` だけ |
+| `git diff --name-only <段 close の統合> HEAD -- crates scripts docs agent-docs/adr \| wc -l` | 0 | 0 行（crates/・scripts/・docs/・ADR に差分なし） |
+| `git log --oneline HEAD..celeris/01M9N1PHJKP3VEQVC3MZ1W0M24 \| wc -l` | 0 | 0 行（task の branch に対し遅れ 0） |
 
 ## 未解決事項
 - 試行 1 の run 19 の入力が root の完了のまとめと受信箱の件のどちらかは決められない（試行の DB が消えた。raw は chat run の入力を写さない）。付記 D2 はどちらも止める。

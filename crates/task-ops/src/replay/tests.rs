@@ -1460,8 +1460,10 @@ fn rebuild_work_units_and_runs_is_empty_for_a_task_without_a_plan_and_covers_eve
         .filter(|r| r.role == RunIndexRole::Worker)
         .collect();
     assert_eq!(worker_runs.len(), 2);
-    assert_eq!(worker_runs[0].seq, 1);
-    assert_eq!(worker_runs[1].seq, 2);
+    // writer（`dispatch_run`）と同じ「その run を含めて始まった run の数 + 1」（ADR-0072 付記〈2026-12-12、WU に属さない run と lease の
+    // run 番号〉、`replay/tests/nonwu_runs.rs`）。
+    assert_eq!(worker_runs[0].seq, 2);
+    assert_eq!(worker_runs[1].seq, 3);
     let reviewer_runs: Vec<&RunRow> = runs
         .iter()
         .filter(|r| r.role == RunIndexRole::Reviewer)

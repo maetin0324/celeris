@@ -1194,7 +1194,15 @@ worker の run を起こした（mode off は controller だけを止める）�
 ### D5 試行の end の後に新しい run を起こさず、end の時点で走る run を drain で待つ
 - driver は `finish` の直後（`after_end` の最初の操作、wake の前）に既存の `POST /api/v1/projects/{id}/pause`（`crates/task-api/src/lifecycle.rs:216`）を人の token で呼び、
   op `pause_after_end`（status）を書く。案件の task は dispatch されなくなり、走っている run は終わるまで走る（`crates/task-ops/src/lifecycle.rs:11`）。
-  Rust の変更は要らない。人の token で 403・409 になるなら leaf fix-end は plan_issue を返す。
+  人の token で 403・409 になるなら leaf fix-end は plan_issue を返す。
+- 案件の停止は reviewer の run も止める（repair-2 で追加。最終レビューの指摘）。pause が止めるのは `ready_tasks` と並列 WU の 2 本目以降
+  （`halted_by_pause`）だけで、end の時点で走る worker の run が drain の間に `WorkerDone` で終わると、`spawn_review`（worker 完了の経路と
+  次 tick の `recover_reviews`）が end の後に reviewer の run を起こしていた。`spawn_review`（`crates/task-dispatch/src/dispatcher/review_spawn.rs`）は
+  `halted_by_pause`（`ready_tasks` と同じ判定）が真の間 `Ok(false)` で見送り、task は reviewing のまま残る。再開の後の tick の `recover_reviews` が
+  同じ review を起こす（review を失わない）。試験 `strategy_rewrite_end_paused_project_spawns_no_review_until_resumed`。
+- 案件の CoS の chat run は案件の停止で止めない（停止中の案件について人が CoS と話せる必要がある。chat の queue の停止は走る run を切る `stop` だけで、
+  usage を欠く）。driver は end の後に CoS の thread に message を書かず、drain は走る chat run の終わりを待ち、op `runs_after_end` は end の後に
+  始まった chat run を `chat_runs` に写す。`chat_runs` が 0 でない試行は運用者が人に返す（runbook『pivot の再試行』の流した後に見るもの）。
 - drain（`driver.drain_cos` → `pilot_drain.drain`）が待つ物に、案件の task の `runs` の行（`finished_at` の無い行、または `usage_json` の無い終わった行。
   setup の task は除く。`in_flight`・`collect_usage` と同じ範囲）を足す。期限は今の共有の期限（ADR 2026-11-07-pilot-drain-shared-deadline）。
   期限を過ぎて残る run は今どおり `timed_out` に書く。

@@ -36,7 +36,8 @@ completed: 2026-12-12
   `WorkerQuestion`（問いは `execution_scheduler::returned_cap_question`）にする。`WorkerError{retryable: true/false}` は置き換えず理由を足すだけ
   （`retryable: false` は transition のとおり `failed`）。task-core の `return_to_writer` と `tree_units.rs` の `hold_or_return` は消した。CoS の skill は版 13。
 - (2) driver は試行の end の直後に案件を pause し（op `pause_after_end`）、drain は CoS の chat run に加えて案件の task の run を待つ。
-  end の後に新しい run は起きない。`collect_usage` と `pilot_gate.py` の数え方は変えていない。
+  案件の停止の間は `spawn_review` も reviewer の run を起こさない（repair-2。end の時点で走る worker の run が drain の間に終わっても、
+  end の後に新しい task の run は起きない）。案件の CoS の chat run は停止で止めず、drain が待ち、op `runs_after_end` の `chat_runs` に写す（付記 D5）。`collect_usage` と `pilot_gate.py` の数え方は変えていない。
 - 再現の試験（接頭辞 `strategy_rewrite_`）は直す前に assert で落ち、直した後は通る（下の表。提出時の HEAD で Rust 28 件・Python 19 件が pass）。LLM 0 の stub の手順
   `test-strategy-pivot-stub.sh` は提出時の HEAD（reclose2）で **exit 0**: `rejected_by` が文字列の v2 は書き手に返り（`rejected` の決定 0）、書き手が
   検査 exit 1 → 0 で同じ版を書き直し、代役が承認し、2 本目の root が done で `end=achieved`。end の後の run は 0、`usd_missing` は 0。
@@ -77,7 +78,7 @@ ADR の付記: [ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goa
 | D3 | `crates/task-core/src/strategy/records.rs`（`counts_record`・`record_sha256s`）、task-ops `strategy_approval.rs`、task-api `cos/strategy_gate.rs` | 型に合わない記録と、同じ path の書き直しで別の sha256 に書き換わった記録は key を占めない。読めない記録は数える（fail closed）。人に出した版は承認の要求の決定が占める | [fix-key.md](pivot-fix4/fix-key.md) |
 | D3（5 つ目の読み手） | `crates/task-core/src/strategy_critic.rs`（`critic_subjects`）、task-dispatch `review/critic.rs`（`subjects_in`）、task-api `strategy_gate.rs` | stub の段で見つかった。Critic の対象も `counts_record` で数え、書き直した文書 task が final review の `strategy_critic` で「has two sha256 (conflict)」で落ちない。leaf fix-critic で直した | [fix-critic.md](pivot-fix4/fix-critic.md) |
 | D4 | `crates/task-core/src/decision.rs`（`WorkerDecisionBatch::returned`・`return_to_writer`）、`crates/task-dispatch/src/dispatcher/tree_units.rs`（`hold_or_return`）、`worker_finish.rs`（atomic の経路の 5 行を 4 行に） | 文書の検査（`verify`）で落ちた承認の要求は `rejected` にせず書き手の次の run に返す（当時は trigger を `Continue{advance}` に）。形・指す先・key の誤りは今どおり `rejected`。atomic の返しの関数（`return_to_writer`・`hold_or_return`）は D8 で消した | [fix-key.md](pivot-fix4/fix-key.md) |
-| D5 | `scripts/dev/long-horizon-pilot/driver.py`（`after_end`・`run_drain`・`collect`）、`pilot_drain.py`（`read_task_runs`・`unsettled_task_runs`） | end の直後に `POST /api/v1/projects/{id}/pause`、drain が案件の task の run（setup の task を除く）も待つ。`controller_achieved` は end の時点の phase から読む | [fix-end.md](pivot-fix4/fix-end.md) |
+| D5 | `scripts/dev/long-horizon-pilot/driver.py`（`after_end`・`run_drain`・`collect`）、`pilot_drain.py`（`read_task_runs`・`unsettled_task_runs`）、`crates/task-dispatch/src/dispatcher/review_spawn.rs`（`spawn_review`、repair-2） | end の直後に `POST /api/v1/projects/{id}/pause`、drain が案件の task の run（setup の task を除く）も待つ。停止の間は `spawn_review` が `halted_by_pause` で reviewer の run を見送る（再開の後の `recover_reviews` が起こす）。`controller_achieved` は end の時点の phase から読む | [fix-end.md](pivot-fix4/fix-end.md) |
 | D6 | `config/skills/cos-operator/{strategy-review,SKILL,SOURCE}.md` | 版 10 → 11。手順 1 と次の版の依頼の節に出す前の検査と同じ版の書き直し、開いた `rejected` に CoS が答えない規則、拒否の表の書き手の手 | [fix-skill.md](pivot-fix4/fix-skill.md) |
 | D7（leaf fix-leaf） | `crates/task-dispatch/src/dispatcher/tree_units.rs`（`worker_decisions` の戻り値 `WorkerDecisions.returned`、`hold_or_return`）、`dispatcher.rs`、`worker_finish.rs`（leaf の経路）、`run_settlement/work_unit.rs`（`return_to_writer`・`route_failure`）、`execution_scheduler.rs`（`failed`）、`crates/task-core/src/decision.rs`（`returned_outcome`） | final review の設計の判定（`worker-finish`）の指摘「共有の関数 `prepare_worker_decisions_verified` の契約を変えたのに atomic の呼び出し元だけを直した」を直した。`worker_decisions` は出力の引数を捨て、返した要求を戻り値で返す。leaf の run は check の後の決着で、WU を done にする決着（`completed`・`plan_complete`）を既存の `execution_scheduler::failed`（retryable）に置き換え、WU の retry（`retries` +1、task の `max_retries`）にする。使い切れば既存の WU の失敗の扱い。決定の行は作らない。付記 D4 から前置きの節の文を消し D7 を足した | [fix-leaf.md](pivot-fix4/fix-leaf.md) |
 | D4・D7（前置き、leaf fix-prompt） | `crates/task-worker/src/preamble.rs`（`decision_requests_section`） | 決定を受け付ける run の前置きの決定の要求の節に、文書の検査だけに落ちた `strategy-approve-v<n>` は決定にならず done にならずに次の run に戻ること、前置きに理由は載らず `celerisctl strategy check` の exit 1 で知ること、出す前に check を exit 0 にすることを書いた。RunContext・worker protocol・`docs/protocol` は変えていない | [fix-prompt.md](pivot-fix4/fix-prompt.md) |
@@ -290,6 +291,11 @@ unit reclose2 の提出時の HEAD で 2026-12-12 05:50Z〜06:02Z に流した�
   との `git diff --quiet` も exit 0。
 
 ## 未解決事項
+- repair-2（最終レビューの指摘）: 案件の pause は reviewer の run を止めていなかった（`spawn_review`・`recover_reviews` は案件の停止を見ない）。end の時点で走る
+  worker の run が drain の間に終わると reviewer の run が end の後に起きえた。`spawn_review` が `halted_by_pause` で見送るように直し、試験
+  `strategy_rewrite_end_paused_project_spawns_no_review_until_resumed` を足した（記録 [repair-2.md](pivot-fix4/repair-2.md)）。stub の手順は end の時点で run が
+  走らない場面だけを通るので、この経路は stub では確かめていない（Rust の試験だけ）。案件の CoS の chat run は停止で止めない（付記 D5。op `runs_after_end` の
+  `chat_runs` が 0 でなければ運用者が人に返す）。
 - 実 LLM の C11 の pivot の再試行は未実施。人（運用者）が [runbook.md](runbook.md) の『pivot の再試行』で流す。その前に確認 4 の 18 行が `ok` になること
   （この task の branch が親 task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` に取り込まれた後）。
 - 実 LLM の書き手が `celerisctl strategy check` を使い、返された理由を読んで同じ版を直すことは stub でしか示していない。書き直しが続く場合、atomic の文書 task は

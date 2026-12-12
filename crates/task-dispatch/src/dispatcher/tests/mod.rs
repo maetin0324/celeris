@@ -3208,6 +3208,9 @@ mod strategy_rewrite_approve;
 /// 付記 2026-12-11（pivot-fix4）D7（unit fix-leaf）: leaf（WU）の run が文書の検査で返した承認の要求は WU を done にせず retry にし、
 /// 次の run の正しい v2 で `strategy-approve-v2` が開く（`src/dispatcher/tests/strategy_rewrite_approve_leaf.rs`）。
 mod strategy_rewrite_approve_leaf;
+/// 付記 2026-12-11（pivot-fix4）D5（unit repair-2）: 案件の pause の後に worker の run が終わっても reviewer の run を起こさず、
+/// 再開の後に同じ review を起こす（`src/dispatcher/tests/strategy_rewrite_end.rs`）。
+mod strategy_rewrite_end;
 
 /// ADR-0079 §7 R3b: root の計画の承認（決定・`review: human`・上限に近い）・承認不要の報告・生存確認
 /// （`StallDetected`）・人の replan の 2 回目の試行（`src/dispatcher/tests/tree_approval.rs`）。

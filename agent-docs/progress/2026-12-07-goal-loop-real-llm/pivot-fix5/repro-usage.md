@@ -7,8 +7,8 @@ updated: 2026-12-12
 ---
 # repro-usage（WU、pivot-fix5）
 
-結論: 試行 2（`6f27c5afa15bb7cc`）の invocations[16]（603 秒、usage null）と invocations[17]（605 秒、0.3855126 USD）は、
-どちらも失敗した root `01M9N0R9ETJW9QP34SZ337JPHW` の**親の途中評価**の reviewer run（試行 1 と試行 2）である。
+結論: 試行 2（launcher の log の `C11 new s2`。id は raw の `facts/`・`ops/` の file 名）の invocations[16]（603 秒、usage null）と invocations[17]（605 秒、0.3855126 USD）は、
+どちらも失敗した root `01M9N0R9ETJW9QP34SZ337JPHW` の**親の途中評価**の reviewer run（同じ `evaluate` の判断の評価の試行 1 と 2）である。
 起こしたのは `review::parent_evaluation::launch_all` → `start_side_review` で、終わりは `on_side_review_finished` が閉じる。
 閉じるときの usage は `design_gate::run_end_of` から取る。`run_end_of` は `Err(AdapterError)` に `None` を返し、
 `Terminal::Error`・`Terminal::Question` では adapter が運んできた usage を捨てて `None` を返す。この経路は
@@ -23,24 +23,24 @@ ADR 2026-12-09-unlaunched-reviewer-run-usage の D1（`on_review_finished` の�
 
 raw: `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot-stopped-20261212T1149Z`
 
-- `facts/6f27c5afa15bb7cc.json` の `invocations`（reviewer の行だけ）: 4（66 秒、0 USD）、6（112、0）、9（365、0）、
+- `facts/` の試行 2 の file の `invocations`（reviewer の行だけ）: 4（66 秒、0 USD）、6（112、0）、9（365、0）、
   15（546、0.3026161）、**16（603、`usage: null`）**、**17（605、0.3855126）**。`usage.missing` は `run_usage_null:1`、
   `questions` は `["budget:usd_unknown:2026-12-12"]`。
-- `ops/6f27c5afa15bb7cc.json` の `reviews[0]`（root `01M9N0R9ETJW9QP34SZ337JPHW`）の `reviewer_runs`:
+- `ops/` の試行 2 の json の `reviews[0]`（root `01M9N0R9ETJW9QP34SZ337JPHW`）の `reviewer_runs`:
   `01M9N0S799BM18TJYGRYJ9SZJ2`・`01M9N0TM83FTR3J568TFKT9X9S`・`01M9N12B5BZKJM420CS7FW84DK`・
   **`01M9N19M3235XQZMC5YPYN9STW`**・**`01M9N19P77RHA0YAZWEX8FJADK`**。ULID の時刻は順に 11:39:01.289Z・11:39:47.331Z・
   11:44:00.171Z・**11:47:58.690Z**・**11:48:00.871Z**。
 - 試行の t0: op `runs_after_end` の `end_utc`（11:49:01.488Z）と op `end` の `at`（666.4）から 11:37:55.088Z。
   ULID の時刻から t0 を引くと 66.2・112.2・365.1・603.6・605.8 秒で、invocations 4・6・9・16・17 の `at` と合う。
   invocation 15（546 秒）は root の `reviewer_runs` に無いので別の task の reviewer run である（どの task かは DB が無く未確認）。
-- `ops/6f27c5afa15bb7cc.json` の op `state`: root は 366.1 秒から `failed` のまま。`strategy_v2`（v2 の承認）は 522.9 秒、
+- `ops/` の試行 2 の json の op `state`: root は 366.1 秒から `failed` のまま。`strategy_v2`（v2 の承認）は 522.9 秒、
   phase は 553.6 秒 `active` → 604.8 秒 `waiting` → 666.4 秒 `blocked`。`rules` は `pc/outcome-open`・
   `pc/review-failed/strategy-replan`・`.../waiting`・**`pc/checkpoint/evaluate`**・**`pc/review-failed/strategy-next/evaluating`**・
   **`pc/guard/budget`**。v2 の承認の後に controller が `evaluate` の判断を出し、評価の待ち（evaluating）の間に予算の guard が
   費用不明で案件を `blocked` にした。
 - `ops/C11-new-s2.log` は同じ op の並び（`end=blocked`）。`ops/launcher-pivot-run-20261212T1121Z.log` は
-  `pilot-budget: stopped_by=usd_missing (C11 new s2 (6f27c5afa15bb7cc): collect_usage=run_usage_null:1,...)`、exit 3。
-- `trials/6f27c5afa15bb7cc/` には repo の写し（README.md・minichunk.py・params.json）だけがあり、events・daemon の log は無い。
+  `pilot-budget: stopped_by=usd_missing (C11 new s2 (<試行 2 の id>): collect_usage=run_usage_null:1,...)`、exit 3。
+- `trials/` の試行 2 の dir には repo の写し（README.md・minichunk.py・params.json）だけがあり、events・daemon の log は無い。
 
 ### invocations の `at` と task の確かめ方（driver.py）
 
@@ -144,7 +144,10 @@ exit=100
 - `cargo nextest run -p task-dispatch --no-fail-fast -E 'test(usage_gap_) | test(project_controller_checkpoint_)'` → exit 100（12 件中 11 pass、
   `usage_gap_` 1 件 fail）
 - `cargo fmt --all -- --check` → exit 0
-- `cargo clippy -p task-dispatch --tests -- -D warnings` → 結果は result.json と報告に書く
+- `cargo clippy --workspace -- -D warnings` → exit 0（試験を含まない repo の gate）
+- `cargo clippy -p task-dispatch --tests -- -D warnings` → exit 101。指摘 4 件はどれもこの WU が触れていない file（`goal_loop_impl_e2e.rs`・`review_unlaunched_reviewer.rs`・`human_gates.rs`・`goal_grader_tests.rs`）で、`project_checkpoint.rs` の指摘は 0 件
+- `sh scripts/dev/progress-index.sh --check` → exit 0
+- `bash scripts/dev/test-affected.sh` は走らせていない（再現の試験が設計どおり落ちるので exit 100 になる。統合の段が走らせる）
 - `git diff --name-only $CELERIS_WU_BASE HEAD` → 試験の file とこの記録だけ（製品の code は変えていない）
 
 ## 未解決

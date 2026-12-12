@@ -607,7 +607,8 @@ pub struct WorkerDecisionBatch {
     pub bundled: Vec<String>,
     /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D4: 指す物の検査（`verify`。戦略の承認の
     /// 要求の文書の検査）だけで受け付けなかった要求の理由。決定にせず（`escalated` に入れない）、要求を出した書き手の
-    /// 次の run に返す（呼び出し側が run を ready に戻す）。形・指す先・key の誤りは今どおり `rejected` と `escalated`。
+    /// 次の run に返す（task-dispatch の `run_settlement` が retry にし、上限を使い切れば人に聞く。D7・D8）。形・指す先・key の
+    /// 誤りは今どおり `rejected` と `escalated`。
     pub returned: Vec<String>,
     /// ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けられなかった要求を 1 件にまとめた決定
     /// （key [`REJECTED_KEY`]、`needed_before` は `self`〈leaf の run なら leaf の key〉）。人に出すものが無ければ `None`
@@ -641,34 +642,10 @@ impl WorkerDecisionBatch {
 pub const RETURNED_PREFIX: &str = "戦略の文書の検査で承認の要求を受け付けず、決定にせず書き手の次の run に返しました（付記 2026-12-11（pivot-fix4）D4。出す前に `celerisctl strategy check <file>` で直す）";
 
 /// 付記 2026-12-11（pivot-fix4）D4・D7: 書き手に返した承認の要求（`WorkerDecisionBatch::returned`）を run の outcome に足す文
-/// （[`RETURNED_PREFIX`] と理由）。atomic の run（[`return_to_writer`]）と leaf の run（task-dispatch の
-/// `run_settlement::return_to_writer`）が同じ文を使う。返した要求が無ければ `None`。
+/// （[`RETURNED_PREFIX`] と理由）。atomic の run（task-dispatch の `run_settlement::settle_task_run_decisions`、D8）と leaf の
+/// run（task-dispatch の `run_settlement::return_to_writer`、D7）が同じ文を使う。返した要求が無ければ `None`。
 pub fn returned_outcome(returned: &[String]) -> Option<String> {
     (!returned.is_empty()).then(|| format!("{RETURNED_PREFIX}。理由: {}", returned.join("; ")))
-}
-
-/// 付記 2026-12-11（pivot-fix4）D4: 文書の検査だけで承認の要求を受け付けなかった（`returned` が空でない）atomic の run の
-/// trigger と outcome の文。done・失敗（`WorkerDone`・`WorkerError`）は `Continue{advance}` に置き換え、最終レビュー・再試行・
-/// 失敗に進めず `ready` に戻す（次の run が同じ版を書き直す。回数は節点の run・continuation の既存の上限が止める）。質問
-/// （人が答える）とそれ以外の trigger は残し、文の末尾に返した理由を足す。`returned` が空なら何も変えない。決定の行・状態・
-/// event の種類は足さない（止めの正本は今どおり decisions の行）。leaf（WU）の run は D7 の `run_settlement::return_to_writer`。
-pub fn return_to_writer(
-    trigger: crate::Trigger,
-    outcome: String,
-    returned: &[String],
-) -> (crate::Trigger, String) {
-    let Some(why) = returned_outcome(returned) else {
-        return (trigger, outcome);
-    };
-    match trigger {
-        crate::Trigger::WorkerDone | crate::Trigger::WorkerError { .. } => (
-            crate::Trigger::Continue {
-                why: crate::ContinueWhy::Advance,
-            },
-            format!("strategy: {why}"),
-        ),
-        kept => (kept, format!("{outcome}。{why}")),
-    }
 }
 
 /// ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けなかった要求 1 件（まとめの問いの 1 行の材料）。

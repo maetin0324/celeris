@@ -1,6 +1,5 @@
 //! worker run の終了処理（`finish_worker_result_with` と finalise の失敗の後始末）。同じ transaction の組と `release_quota_if_tracked` はそのまま。ADR-0082 の L3。
 
-use super::tree_units::hold_or_return;
 use super::*;
 use crate::{run_settlement, sessions};
 
@@ -680,10 +679,20 @@ impl Dispatcher {
         // ADR-0079 D7（Phase R3a）・付記（2026-12-05）・ADR 2026-11-21-worker-decisions-fail-closed 付記「atomic の規則」:
         // 決定を受け付ける atomic の run（木の節点と、計画の無い Execute の非対話の task の run。範囲は `accepts_worker_decisions` が
         // 決める）の `decisions` を記録し、`self` なら答えまで run を起こさない（`decision_self_hold`。答えは次の run の `answers`）。
+        // ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D8: 文書の検査で返した承認の要求の trigger は
+        // `run_settlement::settle_task_run_decisions` が task の `max_retries` で決める（この経路は値を渡すだけ）。
         if current_wu.is_none() && run_settlement::task_records_decisions(run_end, &trigger) {
             worker_decisions = self.worker_decisions(&task, None, &run_id)?;
+            let found = worker_decisions.as_ref();
             (trigger, outcome_str) =
-                hold_or_return(worker_decisions.as_ref(), trigger, outcome_str);
+                run_settlement::settle_task_run_decisions(run_settlement::TaskRunDecisions {
+                    held: found.filter(|f| f.self_hold).map(|f| f.count),
+                    returned: found.map_or(&[][..], |f| &f.returned[..]),
+                    attempts: task.attempts,
+                    max_retries: task.budget.max_retries,
+                    trigger,
+                    outcome: outcome_str,
+                });
         }
         // ADR-0054 D1（Phase 67）: CoS の対話 run（継続セッション）は、この run の usage を
         // `node_sessions.approx_tokens` に積む（rollover 判定の材料。turns も 1 進む）。継続セッションの

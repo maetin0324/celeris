@@ -1328,25 +1328,6 @@ impl Dispatcher {
     }
 }
 
-/// ADR-0079 D7・ADR 2026-11-21-worker-decisions-fail-closed 付記「atomic の規則」: atomic の run が記録した決定（`found`。
-/// [`Dispatcher::worker_decisions`]）に `needed_before: self` があれば、答えまで run を起こさない trigger と outcome の文に
-/// する（`hold_task_for_worker_decisions`。答えは次の run の `answers`）。付記 2026-12-11（pivot-fix4）D4: そうでなく、文書の
-/// 検査だけで承認の要求を受け付けなかった（`found` の `returned`）なら [`task_core::decision::return_to_writer`] で ready に
-/// 戻し、書き手の次の run に返す（done・review に進めない: completion-not-self-reported。run の usage・予算の数え方は変えない:
-/// budget-unknown-cost-stops）。leaf の run（WU）の返しは D7 の `run_settlement::return_to_writer` が WU の決着で行う
-/// （WU を done にする決着を WU の retry に置き換える）。
-pub(super) fn hold_or_return(
-    found: Option<&WorkerDecisions>,
-    trigger: Trigger,
-    outcome: String,
-) -> (Trigger, String) {
-    let returned = found.map_or(&[][..], |f| &f.returned[..]);
-    match found.filter(|f| f.self_hold) {
-        Some(f) => run_settlement::hold_task_for_worker_decisions(trigger, &outcome, f.count),
-        None => task_core::decision::return_to_writer(trigger, outcome, returned),
-    }
-}
-
 /// ADR-0079 D3（Phase R2a）: 木の節点か（木の子 task、または /3 の計画を持つ root）。
 fn is_tree_node(store: &SqliteStore, task: &Task) -> Result<bool, DispatchError> {
     let v3 = |p: task_core::ExecutionPlanRow| p.spec.schema == task_core::EXECUTION_PLAN_SCHEMA_V3;

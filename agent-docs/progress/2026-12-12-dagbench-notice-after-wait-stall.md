@@ -36,7 +36,8 @@ WU ごとの記録: [repro](2026-12-12-dagbench-notice-after-wait-stall/repro.md
   — `work_units.rs` の `work_unit_continuation_context` と、試験 `wait_lost_run_end_continuation_carries_the_job_results_without_a_checkpoint`
   （`crates/task-dispatch/src/dispatcher/tests/cluster_job_wait.rs`）。
 - `dagbench-stall fix: 直した箇所・理由・影響する経路と再現の試験の exit code、提出時の HEAD の検査を fix.md に記録する` — fix.md だけ。
-- `dagbench-stall closeout: …` — この file だけ。
+- `dagbench-stall closeout: task の進捗に止まる原因・再現の試験の exit code・製品側の直しと守った制約を書く` — この file だけ。
+- `dagbench-stall closeout: 進捗に提出時の HEAD の検査の結果・未解決・提案・本番への移行を書く` — この file だけ。
 
 ## 止まる原因（段 control_2_run_to_completion のどの待ちが何に依存して止まるか）
 
@@ -132,4 +133,53 @@ ADR 2026-12-12-dagbench-notice-after-wait-stall の D1・D2（案 C）のとお�
   `recovery_notice_continuation_*` の 6 件・`notice_run`・`Insurance` の行は変わっていない。`#[ignore]`・再試行の追加は無い。
 - 変えた file は dagbench_process の試験、task-dispatch の `work_units.rs` とその試験、ADR 3 本、進捗 3 本（下の一覧）。
 
-RESULTS_PLACEHOLDER
+## 変えた file（`git diff --name-only $(git merge-base HEAD main)`）
+
+- `agent-docs/adr/0090-durable-wait-for-cluster-jobs.md`（付記）
+- `agent-docs/adr/2026-12-09-wu-continuation-checkpoint.md`（付記）
+- `agent-docs/adr/2026-12-12-dagbench-notice-after-wait-stall.md`
+- `agent-docs/progress/2026-12-12-dagbench-notice-after-wait-stall.md`（この file）
+- `agent-docs/progress/2026-12-12-dagbench-notice-after-wait-stall/fix.md`
+- `agent-docs/progress/2026-12-12-dagbench-notice-after-wait-stall/repro.md`
+- `crates/campaign/tests/dagbench_process.rs`（追加 265 行・削除 0 行）
+- `crates/task-dispatch/src/dispatcher/tests/cluster_job_wait.rs`（追加 129 行）
+- `crates/task-dispatch/src/dispatcher/work_units.rs`（追加 17 行・削除 18 行）
+
+## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
+
+検査は commit「dagbench-stall closeout: task の進捗に止まる原因・再現の試験の exit code・製品側の直しと守った制約を書く」の HEAD で流した。
+その後の commit はこの file の結果の追記だけ。
+
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 0（989 秒）。repo health は `mode=full`、base は main の merge-base、
+  `verdict=pass`（fail_grade 0・new 0・worsened 0）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
+  nextest は `4157 tests run: 4157 passed (14 slow), 11 skipped`（603 秒）。`recovery_notice_after_wait_stall_repro` は 69.5 秒で pass。
+  script bundle の SKIP は 0 件。fix.md に書いた `celeris::script_compare_cos_digest_ts_mode_falls_back_to_rust` の失敗はこの run では起きなかった。
+- `cargo clippy --workspace -- -D warnings` → exit 0（68 秒）。
+- `cargo fmt --all -- --check` → exit 0（出力なし）。
+- `bash scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）。
+- `bash scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (494 files)`）。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+
+## 未解決
+
+- 待ちの run の終わりが 2 回の transaction（`write_run_end` と `run_index_finish`）に分かれること自体は残る。間で落ちた run は events では
+  「cancelled で閉じた run」に見え、`CheckpointSaved` も残らない（ADR §6）。
+- atomic task の continuation（`worker_finish.rs` の `build_continuation_context`）で同じ区間に落ちた場合の挙動は未確認（ADR D3・§6）。
+- `CelerisSide::drive` の静止の分岐（`celeris_side.rs:1269`）は、通知主導で poll が無効のときも来ない poll を壁時計の上限（600 秒）まで待つ。
+  同じ形の不整合が他にあれば、また 240 秒の保険切れとして出る（repro.md「提案」3。この task では変えていない）。
+- `celeris::script_compare_cos_digest_ts_mode_falls_back_to_rust` は fix の WU の test-affected.sh で 1 回落ちた（CoS の fallback の行が 1 行多い）。
+  単独では通り、この closeout の run でも通った。原因は未確認。
+
+## 提案
+
+1. `recovery_notice_after_wait_stall_repro` は直した後に約 67〜69 秒かかる。うち約 60 秒は試験の終わりで External の child が graceful の
+   猶予（`stop_grace` 60 秒）を待つ時間。ほかの試験と同じく `ext.stop(Some(&mut || obs.shutdown_server()), "run_done")` で止めれば約 60 秒
+   縮む（fix.md の提案）。
+2. `CelerisSide::drive` は、poll が無効で waiting の wait だけが残って静止したとき、壁時計の上限まで回らずに理由を出して Err を返す方がよい。
+   不整合が起きたときに 240 秒の保険切れではなく原因の文で落ちる（別の task。直すかは未決）。
+3. 2 回の書き込みを 1 つの transaction にする案 A は、必要になったら別の ADR で、書き込みの統一を目的に決める（ADR §2）。
+4. `script_compare_cos_digest_ts_mode_falls_back_to_rust` が負荷の下で落ちる原因を調べる task を起こす（再現できるかは未確認）。
+
+## 本番への移行
+
+無し（config・DB・migration の変更は無い）。

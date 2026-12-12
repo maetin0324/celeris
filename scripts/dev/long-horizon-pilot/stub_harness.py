@@ -56,6 +56,14 @@
   起票する）: public の initial_strategy の本体から版 v<n> を作り、objective の supersedes の版で selected だった候補を
   `rejected`・`rejected_by`（不成功の root を引く refute の証拠）にし、別の最初の open の候補を selected にして、決定
   `strategy-approve-v<n>` を出す。継続の run は版を書き換えない。
+- 次の版の書き手の knob（`--pivot` で有効。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D1・D4）: 最初の run は
+  候補の `rejected_by` を文字列にした型に合わない版を書いて `strategy-approve-v<n>` を出す（dispatcher の文書の検査ではねられ、決定に
+  ならず同じ task の次の run に返る）。次の run は、前の run が書いた型に合わない版が残っていれば、driver が `--strategy-check`
+  （JSON の配列。celerisctl・一時 DB・`strategy check`・足回りの root と KB の根）で渡す出す前の検査に `<file> --json` を足して流し、
+  exit 1 と違反（code・path・期待する型と例の detail）を記録に残し、正しい版（同じ版・同じ idempotency_key）に書き直して exit 0 を
+  確かめてから `strategy-approve-v<n>` を出す。検査の exit が 1 → 0 でなければ決定を出さず run を失敗にする。stub-run.jsonl の
+  `strategy` の欄: 最初の run は `shape`（`rejected_by_string`）・`sha256`・`run`、書き直しの run は `rewrote`（前の sha256）・`sha256`・
+  `checks`（before・after の exit と violations）・`run`。driver が ops の stub_v2_type_rejected・stub_v2_check に写す。
 - 親の途中評価の run（request の `context.review.parent_checkpoint`。controller の `pc/checkpoint/evaluate`）: trigger に
   反証（`refute:…`）があれば review.json の `parent_evaluation` に `off_track`・`pivot` と root の候補の反証（参照は root の
   task）を書く（parent_evaluation_output。Rust の E2E `goal_loop_impl_e2e_strategy_pivot.rs` の stub reviewer と同じ判断）。
@@ -198,15 +206,13 @@ def next_strategy_name(objective):
     return m if m is not None and objective[m.end():m.end() + 1] == "`" else None
 
 
-def write_strategy_next(task, artifacts, name, case):
-    """次の版の文書 task の run: public の initial_strategy から版 v<n> を作り、最初の run だけ strategy-approve-v<n> を出す。
+def next_strategy_doc(task, name, case, rejected_by_string=False):
+    """次の版の文書（dict）と、rejected にした候補・selected にした候補の id。public の initial_strategy から作る。
 
     objective の supersedes の版で selected だった候補（public の selected）を rejected にし、rejected_by に不成功の root を引く
-    refute の証拠を置く。selected は候補の並びで最初の、別の open の候補（候補の名はこの script に書かない）。"""
-    dest = artifacts / name.group(0)
-    if dest.is_file():
-        (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: strategy {name.group(0)} is already written"}))
-        return {"strategy": name.group(0), "continued": True}
+    refute の証拠を置く。selected は候補の並びで最初の、別の open の候補（候補の名はこの script に書かない）。
+    rejected_by_string（--pivot の書き手の knob）は rejected_by を証拠 id の並びでなく文字列で書く（実 LLM の v2 の 1 回目の誤り。
+    raw real-llm-pivot-stopped-20261211T0537Z の決定 `rejected`）。版・idempotency_key は同じ。"""
     objective = task.get("objective") or ""
     rev, root, sup = SOURCE_REVISION.search(objective), NEXT_ROOT.search(objective), NEXT_SUPERSEDES.search(objective)
     if rev is None or root is None or sup is None:
@@ -233,7 +239,7 @@ def write_strategy_next(task, artifacts, name, case):
     for c in cands:
         c = dict(c)
         if c["id"] == old["id"]:
-            c.update(selected=False, state="rejected", rejected_by=[eid])
+            c.update(selected=False, state="rejected", rejected_by=eid if rejected_by_string else [eid])
         else:
             c["selected"] = c["id"] == after["id"]
         candidates.append(c)
@@ -247,17 +253,101 @@ def write_strategy_next(task, artifacts, name, case):
            "timestamp": stamp, "acl": {"classification": "internal", "outbound": False}, "decision_state": "proposed",
            **{k: body[k] for k in STRATEGY_FIELDS if k not in ("candidates", "evidence")},
            "research_question": research_question(body, task), "candidates": candidates, "evidence": evidence}
+    return doc, old["id"], after["id"]
+
+
+def write_document(dest, doc):
+    """文書を dest に書き（同じ path の上書き）、sha256 を返す。"""
     data = (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode()
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
-    sha = hashlib.sha256(data).hexdigest()
-    question = f"{name.group(0)}（sha256:{sha}）を承認しますか。approve で承認、reject で却下します。"
+    return hashlib.sha256(data).hexdigest()
+
+
+def ask_approval(artifacts, name, sha, version):
+    """result.json の decisions で決定 strategy-approve-v<n>（問いは task_core::strategy::approval_question の形）を出す。"""
+    question = f"{name}（sha256:{sha}）を承認しますか。approve で承認、reject で却下します。"
     (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: strategy v{version} written", "decisions": [{
         "key": f"strategy-approve-v{version}", "question": question,
         "options": [{"key": "approve", "label": f"版 v{version} を承認する"},
                     {"key": "reject", "label": f"版 v{version} を却下する"}],
         "recommended": "approve", "cost_of_reversal": "low", "needed_before": ["self"]}]}, ensure_ascii=False))
-    return {"strategy": name.group(0), "sha256": sha, "rejected": [old["id"]], "selected": [after["id"]]}
+    return f"strategy-approve-v{version}"
+
+
+# --pivot の書き手の knob（付記 2026-12-11（pivot-fix4））: 最初の run が書く型に合わない版の形（stub-run.jsonl の `strategy.shape`）。
+BAD_SHAPE = "rejected_by_string"
+
+
+def strategy_check(cmd, path):
+    """出す前の検査 `celerisctl strategy check <path> --json`（付記 pivot-fix4 D1。dispatcher と同じ関数）を流す。cmd は driver が
+    渡す前半（celerisctl・--db・`strategy check`・足回りの root と KB の根）。返り値 {exit, sha256, violations[{code, path, detail}]}。
+    出力が JSON でなければ violations は None で、stdout・stderr の末尾を残す。"""
+    proc = subprocess.run([*cmd, str(path), "--json"], capture_output=True, text=True, timeout=120)
+    rec = {"exit": proc.returncode, "sha256": None, "violations": None}
+    try:
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        rec["sha256"] = out.get("sha256")
+        rec["violations"] = [{k: v.get(k) for k in ("code", "path", "detail")} for v in out.get("violations") or []]
+    except (ValueError, IndexError, AttributeError):
+        rec["stdout"] = proc.stdout[-400:]
+    if proc.returncode not in (0, 1):
+        rec["stderr"] = proc.stderr[-400:]
+    return rec
+
+
+def bad_versions(artifacts, task_id):
+    """この task の前の run が型に合わない版（BAD_SHAPE）として書いた文書の sha256（同じ artifacts の stub-run.jsonl から読む）。"""
+    log = artifacts / "stub-run.jsonl"
+    shas = set()
+    for line in (log.read_text(encoding="utf-8").splitlines() if log.is_file() else []):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        s = row.get("strategy") if isinstance(row, dict) else None
+        if row.get("task") == task_id and isinstance(s, dict) and s.get("shape") == BAD_SHAPE:
+            shas.add(s.get("sha256"))
+    return shas
+
+
+def write_strategy_next(task, artifacts, name, case, check_cmd=None):
+    """次の版の文書 task の run: public の initial_strategy から版 v<n> を作り、最初の run だけ strategy-approve-v<n> を出す。
+    継続の run は版を書き換えない。
+
+    check_cmd（--pivot の書き手の knob。付記 2026-12-11（pivot-fix4））: 最初の run は rejected_by を文字列にした型に合わない版を書いて
+    strategy-approve-v<n> を出す（dispatcher の文書の検査ではねられ、付記 D4 で決定にならず同じ task の次の run に返る）。次の run は、
+    前の run が書いた型に合わない版（bad_versions）が残っていれば、`celerisctl strategy check` を流して exit 1 と違反を記録に残し、
+    正しい版（同じ版・同じ idempotency_key）に書き直して exit 0 を確かめてから strategy-approve-v<n> を出す。検査の exit が
+    1 → 0 でなければ決定を出さず `error` を返す（main が run を失敗にする）。"""
+    dest = artifacts / name.group(0)
+    version = int(name.group(2))
+    run = os.environ.get("CELERIS_RUN_ID")
+    if dest.is_file():
+        old_sha = hashlib.sha256(dest.read_bytes()).hexdigest()
+        if check_cmd is None or old_sha not in bad_versions(artifacts, task.get("id")):
+            (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: strategy {name.group(0)} is already written"}))
+            return {"strategy": name.group(0), "continued": True}
+        before = dict(strategy_check(check_cmd, dest), when="before")
+        doc, old, after = next_strategy_doc(task, name, case)
+        sha = write_document(dest, doc)
+        checked = dict(strategy_check(check_cmd, dest), when="after")
+        rec = {"strategy": name.group(0), "sha256": sha, "rewrote": old_sha, "version": version,
+               "idempotency_key": doc["idempotency_key"], "run": run, "checks": [before, checked],
+               "rejected": [old], "selected": [after]}
+        if before["exit"] != 1 or checked["exit"] != 0:
+            rec["error"] = f"strategy_check_exits:{before['exit']}->{checked['exit']} (want 1->0)"
+            (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: {rec['error']}"}))
+            return rec
+        rec["decision"] = ask_approval(artifacts, name.group(0), sha, version)
+        return rec
+    doc, old, after = next_strategy_doc(task, name, case, rejected_by_string=check_cmd is not None)
+    sha = write_document(dest, doc)
+    rec = {"strategy": name.group(0), "sha256": sha, "rejected": [old], "selected": [after],
+           "decision": ask_approval(artifacts, name.group(0), sha, version)}
+    if check_cmd is not None:
+        rec.update(shape=BAD_SHAPE, version=version, idempotency_key=doc["idempotency_key"], run=run)
+    return rec
 
 
 # 台本の CoS（--pivot。案件の CoS の chat run。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（pivot-fix3）D4）。
@@ -305,9 +395,11 @@ def next_version_task(ask, project_id, prev_sha, request_sha, roadmap_version):
                  f"supersedes は task `{ask['task']}` の `{ask['name']}`（sha256 `{prev_sha}`）。"
                  f"source_revision は request_sha256 `{request_sha}`、roadmap_version `{roadmap_version}`。"
                  f"result.json の decisions で決定 strategy-approve-v{n} を出し、人の承認を待つ。")
+    # max_retries は API の既定（task-ops の DEFAULT_MAX_RETRIES = 2）。文書の検査で返した承認の要求の書き直しは task の retry
+    # で数え、使い切れば人に聞く（ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix4 D8）。0 だと最初の返しで質問になる。
     return {"title": f"pilot stub CoS: 戦略 {sid} の次の版 v{n}（root {root} の不成功）", "objective": objective,
             "project_id": project_id, "parent": root, "execution": "atomic", "max_turns": 10, "max_wall_secs": 600,
-            "max_retries": 0, "status": "ready",
+            "max_retries": 2, "status": "ready",
             "acceptance": [{"type": "reviewer", "text": f"成果物 {name} が celeris.strategy/1 の版 v{n} で、候補が 2 件以上"}]}
 
 
@@ -786,7 +878,12 @@ def main():
     elif strategy_name and req_case and task.get("acceptance"):
         strategy = write_strategy_v1(task, artifacts, strategy_name, req_case)
     elif next_name and req_case and task.get("acceptance"):
-        strategy = write_strategy_next(task, artifacts, next_name, req_case)
+        check_cmd = None
+        if "--pivot" in sys.argv:
+            if "--strategy-check" not in sys.argv:
+                raise SystemExit("stub: --pivot needs --strategy-check for the next-version writer")
+            check_cmd = json.loads(arg("--strategy-check"))
+        strategy = write_strategy_next(task, artifacts, next_name, req_case, check_cmd)
     elif "--no-output" not in sys.argv:
         text = json.dumps(task.get("acceptance") or [], ensure_ascii=False)
         steps = {o: c for c, o in PUBLIC_STEP.findall(text)}
@@ -854,6 +951,8 @@ def main():
                             "wrote": wrote, "graded": graded, "effects": effects, "published": published, "question": question,
                             "tampered": tampered, "forge": forged, "cos_like": cos_like, "strategy": strategy, "cos": cos},
                            ensure_ascii=False) + "\n")
+    if strategy and strategy.get("error"):
+        raise SystemExit(f"stub: {strategy['error']}")
     print(json.dumps({"type": "progress", "msg": "stub", "kind": "status", "summary": "stub"}))
     if question:
         print(json.dumps({"type": "question", "text": question, "usage": STUB_USAGE}))

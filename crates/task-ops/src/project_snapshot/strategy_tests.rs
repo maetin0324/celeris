@@ -31,16 +31,16 @@ use super::*;
 use crate::add::{NewTaskSpec, create_task};
 
 const BASELINE: &str = include_str!("../../../task-core/src/strategy/fixtures/baseline-v1.json");
-const SID: &str = "arch-v4-cycle";
+pub(super) const SID: &str = "arch-v4-cycle";
 
-struct World {
-    dir: tempfile::TempDir,
-    store: SqliteStore,
-    project: Project,
+pub(super) struct World {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) store: SqliteStore,
+    pub(super) project: Project,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let store = SqliteStore::open_in_memory().expect("store");
         let project = project(&store, "依頼の原文");
         Self {
@@ -50,7 +50,7 @@ impl World {
         }
     }
 
-    fn task(&self, project_id: ProjectId) -> Task {
+    pub(super) fn task(&self, project_id: ProjectId) -> Task {
         let spec: NewTaskSpec = serde_json::from_value(json!({
             "title": "strategy", "objective": "o", "project_id": project_id,
             "acceptance": [{"type": "reviewer", "text": "a"}]
@@ -60,7 +60,7 @@ impl World {
     }
 
     /// baseline の文書を案件の前提に合わせ、`edit` で変えた bytes。
-    fn doc(&self, version: u32, edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+    pub(super) fn doc(&self, version: u32, edit: impl FnOnce(&mut Value)) -> Vec<u8> {
         let mut doc: Value = serde_json::from_str(BASELINE).expect("fixture");
         doc["project_id"] = json!(self.project.id.to_string());
         doc["version"] = json!(version);
@@ -71,7 +71,7 @@ impl World {
     }
 
     /// 成果物の file と `ArtifactProduced`。sha256 を返す。
-    fn produce(&self, task: &Task, version: u32, bytes: &[u8]) -> String {
+    pub(super) fn produce(&self, task: &Task, version: u32, bytes: &[u8]) -> String {
         let name = task_core::strategy_ref::artifact_name(SID, version);
         let path = format!("artifacts/{name}");
         let ws = crate::workspace::local_dir(&self.store, &roots(self.dir.path()), task)
@@ -98,7 +98,7 @@ impl World {
     }
 
     /// 承認の決定 `id`（`strategy-approve-v<version>`、問いは `sha256` の文書）を出す。
-    fn raise(&self, task: &Task, id: &str, version: u32, sha256: &str) {
+    pub(super) fn raise(&self, task: &Task, id: &str, version: u32, sha256: &str) {
         let opt = |key: &str| DecisionOption {
             key: key.into(),
             label: key.into(),
@@ -138,7 +138,7 @@ impl World {
             .expect("decision");
     }
 
-    fn answer(&self, id: &str, option: &str, by: &str) {
+    pub(super) fn answer(&self, id: &str, option: &str, by: &str) {
         crate::decision::answer(
             &self.store,
             id,
@@ -151,7 +151,13 @@ impl World {
     }
 
     /// 文書の版を作り、人が承認する。
-    fn approved(&self, task: &Task, id: &str, version: u32, edit: impl FnOnce(&mut Value)) {
+    pub(super) fn approved(
+        &self,
+        task: &Task,
+        id: &str,
+        version: u32,
+        edit: impl FnOnce(&mut Value),
+    ) {
         let bytes = self.doc(version, edit);
         let sha = self.produce(task, version, &bytes);
         self.raise(task, id, version, &sha);

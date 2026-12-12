@@ -1109,3 +1109,225 @@ matching（`crates/task-ops/src/matching.rs:73` の `decide`）が読む task �
   （今は作られて unroutable の質問か、案件の外の task になる）。unroutable で blocked の task は、編集で振り分け先ができたときだけ ready に戻る
   （今は workspace・assignee の編集で振り分け先が無くても ready に戻った）。規則 9b の依頼の文と wait の note が長くなる。本番の DB・config には書かない。
   人の確認の手順は記録 pivot-fix3.md の『本番への移行』に closeout が書く。
+
+## 付記 2026-12-11（pivot-fix4）: 戦略の文書の出す前の検査、拒否の理由の欄の path、型に合わない文書は key を占めない、正しい版は開いた rejected を待たない、試行の end の後の run
+
+pivot-fix3 の直しの上の実 LLM の C11 new の再試行（2026-12-11 05:37Z〜05:52Z、raw `real-llm-pivot-stopped-20261211T0537Z`、試行 `eb0e3c7b6e54e246`）は
+試行 1 だけで exit 3 になった。事実（file:line と試行の開始からの秒）は記録 [pivot-fix4/adr.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix4/adr.md) にある。要点:
+(1) v2 の書き手は root の子の文書 task の worker の run（314〜710 秒の 5 回、同じ task）で、`strategy-approve-v2` は 5 回とも `strategy_approval_check` ではねられた
+（`rejected`〜`rejected-5`、344.8〜825.3 秒）。1〜3 回目の理由は serde の文だけで path が空（`strategy/mod.rs:719-728`）。理由は人の受信箱の決定の問いに出て、
+書き手には決定が閉じられた後の次の run の前置きの答えの節でしか届かない。まとめの決定は `needed_before: self` で文書 task を止めるので、書き直しの run は
+誰かが決定を閉じたときだけ起きた（代役は答えない。CoS が閉じたと推定、未確認）。(2) 4・5 回目の `strategy_idempotency_conflict` は、同じ task が先に出した
+型に合わない v2.json の `ArtifactProduced` が key を占めたため（`strategy_approval.rs:125` は型を問わず全件を数える）。(3) phase の blocked は親の途中評価の
+escalate（`pc/checkpoint/act`、問い `checkpoint:01M9HTD0ZYTH9MZYQJ33T6K0N0`）で、v2 の拒否とは別の経路。(4) end（848.7 秒）の後 864 秒に dispatcher が
+worker の run を起こした（mode off は controller だけを止める）。drain は CoS の `chat_runs` しか待たず（`pilot_drain.py:45-61`）、daemon の停止で run が
+切られて usage に `cost_usd` が無く、`usd_missing:1` で試行 2 が流れなかった。
+
+### D1 書き手が出す前の検査: `celerisctl strategy check <path>`
+- 新しい sub-command `celerisctl strategy check <path> [--task <id>]`。文書の file を読み、DB を読み取り専用で開き（先例 `celerisctl curation validate`:
+  `crates/celerisctl/src/commands/curation.rs`）、dispatcher と同じ文脈の組み立てと `task_core::strategy::validate_document` で検査する。違反が無ければ exit 0、
+  あれば D2 の形の違反を 1 行ずつ出して exit 1。`--json` で機械向けの配列。
+- **2 つ目の実装を作らない。** 文脈の組み立て（案件・request の sha256・Roadmap の版・`key_sha256s`・人の承認の最大の版・鎖・参照）は
+  `task_ops::project_snapshot::strategy_approval` の `violations` から「name・sha256・bytes・task を受け取って違反を返す」関数に切り出し、dispatcher の
+  `strategy_approval_check` と CLI の両方がそれを呼ぶ。CLI では成果物がまだ記録されていないので、`ArtifactFacts` は file の sha256 と run の
+  環境変数 `CELERIS_RUN_ID`（無ければ `--run`）で作り、`key_sha256s` は D3 の関数で同じ task の記録から作る。task は `--task`、無ければ run の環境変数の task。
+- skill `cos-operator` の版 11 は、v2 の文書 task の objective と、文書を書く手順に「`result.json` に `strategy-approve-v<n>` を書く前に
+  `celerisctl strategy check <file>` が exit 0 になるまで直す」を書く（D6）。CoS が文書 task を起票するとき、objective にこの 1 行を写す。
+
+### D2 拒否の理由に欄の path・期待する型・正しい例を載せる
+- `parse_document` の serde の誤り（`Rule::Shape`）は、path を空にせず欄の path（例 `candidates[0].rejected_by`、`evidence[2].kind`）にする。path は serde の
+  誤りの位置から決める（`serde_path_to_error` 相当の読み。依存を足すなら leaf fix-detail が記録に理由を書く）。detail に、期待する型と正しい例を足す
+  （例 `期待: 証拠 id の文字列の並び。例 "rejected_by": ["ev-root-write-size-refute"]`）。例は `StrategyDocument` の欄ごとの表 1 つ（`strategy/mod.rs` の中）から引き、
+  表に無い欄は期待する型だけを書く。必須の欄の欠け（`Rule::Required`）にも期待する型と例を足す。
+- 理由の文の形 `<code> <path>: <detail>`（`strategy_approval.rs:66-74`）は変えない。D1 の CLI・dispatcher の拒否・CoS の gate はどれも同じ `Violation` を出すので、
+  直すのは `strategy/mod.rs` の 1 か所。
+
+### D3 型に合わない文書は記録として数えず、idempotency の key を占めない
+- 「記録」= 同じ task の同じ name の `ArtifactProduced` のうち、byte 列が `celeris.strategy/1` の型に合う（`parse_document` が `StrategyDocument` を返す）もの。
+  新しい関数（例 `task_core::strategy::record_sha256s(produced, read_bytes)`）が、`ArtifactProduced` の並びと byte 列の読み手を受け取り、型に合うものの
+  sha256 だけを返す。byte 列が読めない成果物は今どおり数える（読めないことを「型に合わない」とみなさない。fail closed）。
+- `key_sha256s` を作る全ての読み手がこの関数を使う: task-ops `project_snapshot/strategy_approval.rs`（`:125`）、task-api `cos/strategy_gate.rs`（`:190`）、
+  task-dispatch `cos_context/discussion_files.rs`（`:315`、chat の workspace の file の sha256 の並びに同じ判定を掛ける）。task-api `publish.rs`（`:186`）は
+  publish の manifest の key で、型は manifest の型（`publish::validate_manifest` の parse）になる。leaf fix-key は同じ関数を「型の判定を引数に取る」形で
+  両方に使うか、manifest は別の型の判定を渡すかを決め、記録に書く（意味の違うものを 1 つにまとめない: 汎用規約 8）。
+- 型に合う文書どうしで sha256 が違えば今までどおり `strategy_idempotency_conflict`。型に合わないが意味の検査（actor・idempotency_key の形など）に落ちた文書は
+  型に合うので key を占める。書き手は D1 で意味の検査まで通してから出す。
+- key を占める記録（fix-key で変えた）: pivot-fix4 の前（pivot-fix3 の直しの後）の task-ops `project_snapshot/strategy_approval.rs` は、同じ task の
+  同じ name の `ArtifactProduced` の sha256 を全て key に入れ、決定からは人が承認した承認の要求（`strategy::human_approval` が `Ok`。answered で
+  最後の回答が人の承認）の sha256 だけを足していた。今の `document_violations`（`strategy_document_violations` が呼ぶ）は、記録を
+  `strategy::record_sha256s` で絞り、同じ案件・同じ `strategy_id`・同じ版の承認の要求の決定（`strategy::approval_request`。key が
+  `strategy-approve-v<n>` で、問いが文書の name と sha256 を 1 回ずつ書く決定）の sha256 を、開いた・答えたを問わず足す。`human_approval` は
+  `latest_approved`（人が承認した最大の版）にだけ使う。key の違うまとめの決定（`rejected`〜）は足さない。理由: 同じ path の書き直しで
+  人に出した版の記録は数えなくなる（次の点）ので、人に出した版は承認の要求の決定が key を占め続ける。task-api `cos/strategy_gate.rs` は
+  記録を同じ `record_sha256s` で絞るが、決定からは今も人が承認した版（`human_approvals`）の sha256 だけを足す。
+- 同じ path の書き直し: `strategy::counts_record` は、記録の file の今の byte 列の sha256 がその記録の sha256 と違う記録（同じ path を別の内容に
+  書き直したため書き換わった記録）を数えない。byte 列の sha256 が記録と同じで `parse_document` が文書を返す記録は数え、型に合わない記録は
+  数えず、file が読めない記録は数える（fail closed）。`record_sha256s` は `counts_record` が数える記録の sha256 だけを返す。このため型に合わない
+  v2 を同じ path の正しい v2 に書き直すと、先の記録は型の判定の前に書き換わった記録として数えられず、key を占めない。
+- 同じ版の記録を数える 5 つ目の読み手 `task_core::strategy_critic::critic_subjects`（Critic の対象と衝突の印。task-dispatch `review/critic.rs` の暗黙の条件
+  `strategy_critic` と、task-api `cos/strategy_gate.rs` の「Critic の対象の版か」の判定が使う）も同じ判定で記録を数える（leaf fix-critic で追加）。判定は
+  1 件ずつの `task_core::strategy::counts_record(record, bytes)` に置き、`record_sha256s` と `critic_subjects` の両方がそれを呼ぶ。byte 列の読み手は呼び出し側が
+  渡す（task-dispatch は `review::critic::subjects_in` が Critic の文書を読む task の workspace から、task-api は `files::artifact_bytes`）。依存の向きは
+  `strategy_critic` → `strategy` だけ。型に合わない v2 の後に同じ path を正しい v2 に書き直した文書 task は、`strategy_critic` が衝突（has two sha256）で落ちない。
+  型に合う 2 つの記録が読めて sha256 が違えば今どおり衝突する。同じ版の sha256 を比べるが衝突を立てない読み手（task-ops `project_snapshot.rs` の文書の事実・
+  task-core `parent_checkpoint.rs`・task-ops `project_snapshot/strategy_series.rs` を通る `project_overview.rs`）は揃えない（理由は記録 pivot-fix4/fix-critic.md）。
+
+### D4 正しい v2 が出たら、開いた rejected に答えなくても strategy-approve-v2 に進む
+- code で選んだ仕組み: **戦略の文書の検査（`strategy_approval_check` の `verify` の `Err`）だけで受け付けなかった `strategy-approve-v<n>` の要求は、
+  まとめの決定 `rejected` にせず、書き手（同じ task の次の run）に返す。** `prepare_worker_decisions_verified` は、`verify` で落ちた要求を
+  `rejected`（人に出す）と分けて batch の別の並び `returned` に入れる。返した要求の atomic の run は、D8 の `run_settlement::settle_task_run_decisions` が
+  task の `max_retries` で数えて retry（`ready`）にし、使い切れば人に質問する。決定の行を作らないので `decision_self_hold` は止めない。leaf（WU）の run は D7 で
+  WU の retry にする。理由は今どおり進行の 1 行（`tree_units.rs` の `worker_decisions`）に書き、run の outcome の文に足す。決定の状態・event の種類は足さない。
+- 返されたかは `celerisctl strategy check` の exit 1 で知る。次の run の前置きに前の run の理由を載せる節は作らない。理由: 返した理由は run の進行の 1 行と
+  outcome の文に残り、`celerisctl strategy check` は dispatcher の承認の要求の検査と同じ関数（`strategy_document_violations`）で同じ違反を今の DB と file から
+  出す。前置きに写すと同じ理由の置き場が 2 つになり、写す経路も要る（正本を 2 つにしない）。書き手は D1 と skill の手順で、承認の要求を出す前に
+  check を exit 0 まで通すので、前の run の理由を読まなくても同じ版を直せる。
+- 形の誤り（key・`needed_before`・配列でない欄）や他の key の要求の拒否は今どおり `rejected`（`needed_before: self`）で人に出す（ADR 2026-11-18-rejected-worker-decisions-reach-human）。
+- 書き直しの回数は task の `max_retries` で止まる: atomic の run は D8 のとおり、木の節点か否かに依らず返しを task の retry（`attempts`）で数え、
+  使い切れば `WorkerQuestion` で人に聞く。leaf の run は D7 の WU の retry の上限（task の `max_retries`）で、使い切れば既存の WU の失敗の扱いになる。
+  D1 の CLI で書き手は出す前に通せるので、返しが続くのは書き手が検査を使わないときだけ。
+- 試行の時点で既に開いている `rejected`（D4 の前の code が作った行）には触れない。代役の答える範囲は広げない（driver の `note_rejected` は今どおり答えない）。
+- この変更は high risk の path class `worker-finish`（`crates/task-dispatch/src/dispatcher/worker_finish.rs`）に触れる。不変条件 `completion-not-self-reported`
+  （返した run は done にならず review にも進まない）と `budget-unknown-cost-stops`（run の数え方は変えない）を保つ。final review で設計の判定を受ける。
+  leaf（WU）の run の守り方は D7、atomic の run の上限と path ごとの守り方（`run_settlement` の `lease`・`budget` の class を含む）は D8。
+
+### D5 試行の end の後に新しい run を起こさず、end の時点で走る run を drain で待つ
+- driver は `finish` の直後（`after_end` の最初の操作、wake の前）に既存の `POST /api/v1/projects/{id}/pause`（`crates/task-api/src/lifecycle.rs:216`）を人の token で呼び、
+  op `pause_after_end`（status）を書く。案件の task は dispatch されなくなり、走っている run は終わるまで走る（`crates/task-ops/src/lifecycle.rs:11`）。
+  人の token で 403・409 になるなら leaf fix-end は plan_issue を返す。
+- 案件の停止は reviewer の run も止める（repair-2 で追加。最終レビューの指摘）。pause が止めるのは `ready_tasks` と並列 WU の 2 本目以降
+  （`halted_by_pause`）だけで、end の時点で走る worker の run が drain の間に `WorkerDone` で終わると、`spawn_review`（worker 完了の経路と
+  次 tick の `recover_reviews`）が end の後に reviewer の run を起こしていた。`spawn_review`（`crates/task-dispatch/src/dispatcher/review_spawn.rs`）は
+  `halted_by_pause`（`ready_tasks` と同じ判定）が真の間 `Ok(false)` で見送り、task は reviewing のまま残る。再開の後の tick の `recover_reviews` が
+  同じ review を起こす（review を失わない）。試験 `strategy_rewrite_end_paused_project_spawns_no_review_until_resumed`。
+- 案件の CoS の chat run は案件の停止で止めない（停止中の案件について人が CoS と話せる必要がある。chat の queue の停止は走る run を切る `stop` だけで、
+  usage を欠く）。driver は end の後に CoS の thread に message を書かず、drain は走る chat run の終わりを待ち、op `runs_after_end` は end の後に
+  始まった chat run を `chat_runs` に写す。`chat_runs` が 0 でない試行は運用者が人に返す（runbook『pivot の再試行』の流した後に見るもの）。
+- drain（`driver.drain_cos` → `pilot_drain.drain`）が待つ物に、案件の task の `runs` の行（`finished_at` の無い行、または `usage_json` の無い終わった行。
+  setup の task は除く。`in_flight`・`collect_usage` と同じ範囲）を足す。期限は今の共有の期限（ADR 2026-11-07-pilot-drain-shared-deadline）。
+  期限を過ぎて残る run は今どおり `timed_out` に書く。
+- `after_end` の wake の検査（`wake_after_end`・`after_off`）は pause の後もそのまま流す（root の起票は pause でも数えられる）。
+- `collect_usage` と `pilot_gate.py` の数え方は変えない。stub の手順で end の後の run が 0、`usd_missing` が 0 になることを示す。
+
+### D6 試験の接頭辞・skill の版・runbook
+| 接頭辞 | 守る不変条件 | 既存の試験で検出できない理由 |
+|---|---|---|
+| `strategy_rewrite_detail_` | D1・D2: `rejected_by` を文字列で書いた v2 に、CLI と dispatcher の拒否が同じ違反を出し、path `candidates[<i>].rejected_by`・期待する型・正しい例を含む。正しい文書で CLI が exit 0 | 既存の試験は rule の集合だけを見て path と detail の文を見ない。CLI が無い |
+| `strategy_rewrite_key_` | D3: 型に合わない v2 の `ArtifactProduced` の後に同じ版の正しい v2 を出しても `strategy_idempotency_conflict` にならない。型に合う 2 つの sha256 違いは今どおり衝突。4 つの読み手が同じ関数を使い、Critic の対象（`strategy_rewrite_key_critic`）も同じ判定で数える | 既存の衝突の試験（`strategy/tests.rs:414-423`）は文脈の `key_sha256s` を手で作り、store からの導出を見ない |
+| `strategy_rewrite_approve_` | D4・D7: 文書の検査で落ちた承認の要求は `rejected` の決定を作らない。atomic の run（D8、`strategy_rewrite_approve_atomic_`）は木の節点か否かに依らず task の `max_retries` まで retry（`attempts` +1、`ready`）にし、使い切れば `WorkerQuestion` で人に聞き、`retryable: false` は `failed` のまま。leaf（WU）の run（`strategy_rewrite_approve_leaf_`）は check が通っても WU を done にせず、WU の retry（`retries` +1）にし、木は最終レビューに進まない。次の run の正しい v2 で `strategy-approve-v2` の決定が開く（leaf は `blocked(decision)`） | 既存の試験は拒否がまとめの決定になること（ADR 2026-11-18）だけを見る。D4 の試験は atomic の run だけで、leaf の経路を通さなかった。atomic の試験は木の子 task で `ready` に戻ることだけを見て、回数・上限・木の節点でない task を見なかった（D8） |
+| `strategy_rewrite_prompt_` | leaf fix-prompt: worker の前置きの決定の要求の節が、文書の検査で返った承認の要求の扱い（決定にならず、書き手が同じ版を書き直す）と、出す前の `celerisctl strategy check` を書く | 前置きの決定の要求の節の既存の試験は、決定の要求の書き方だけを見て、戦略の文書の検査に触れない |
+| `strategy_rewrite_end_` | D5: end の後に pause が呼ばれ、新しい run が起きない。end の時点で走る task の run を drain が待つ | `test_pilot_drain.py` は chat run だけを入れる |
+
+- skill `cos-operator` の版 10 → 11（`SKILL.md` の `metadata.version`、`SOURCE.md` に 1 行）。`strategy-review.md` の次の版の依頼の節に、文書 task の objective へ
+  `celerisctl strategy check` の 1 行を写すこと、拒否の code ごとの表に `strategy_invalid`（D2 の path を読んで直す）と D4 の「返った理由を読んで同じ版を書き直す」を書く。
+- runbook『pivot の再試行』の止める条件（op `rejected_unanswered` が出たら Ctrl-C）は、D4 の後は文書の検査の拒否では `rejected` が出ないので当たらなくなる。
+  closeout は、止める条件を「形の誤りの `rejected`（D4 の対象外）が出たとき」に絞り、理由（D4）を書く。end の後の run は D5 で起きないので、drain の
+  `timed_out` が 0 でない試行だけを人に返す条件を足すかを closeout が決める。
+- 変えないもの: C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・goal-loop-eval・評価器の prompt・rubric・`approval-item5.json`、代役の答える規則、
+  controller の規則、新しい決定の状態・event の種類・config 欄・DB の migration。記録は `agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix4/<leaf>.md`、
+  commit の件名は『pivot-fix4 <leaf>: 』で始める。
+- 本番への影響（release の昇格の後）: 戦略の文書の検査で落ちた worker の承認の要求は人の受信箱の `rejected` にならず、書き手の task の次の run に返る。
+  拒否の理由の文が長くなる（path・期待する型・例）。`celerisctl strategy check` が使える。本番の DB・config には書かない。人の確認の手順は記録 pivot-fix4.md の
+  『本番への移行』に closeout が書く。
+
+### D7 leaf（WU）の run が返した承認の要求
+- final review（設計の判定 `worker-finish`）の指摘: D4 は共有の `task_core::decision::prepare_worker_decisions_verified` の契約を変え、文書の検査で落ちた
+  `strategy-approve-v<n>` を `returned` に入れた。`returned` を読むのは atomic の経路（当時の `hold_or_return`。D8 で消した）だけで、leaf の経路は捨てた。leaf の run が型に合わない
+  文書で承認を求めると、決定にも書き手への返しにもならず、WU の check が通れば leaf は done になり、木は最終レビューに進みえた。文書 task は execution を
+  指定せず起票されるので、WU に分かれるかは planner が決め、この経路に到達しうる。
+- `Dispatcher::worker_decisions`（`tree_units.rs`）は出力の引数を持たず、返した要求を戻り値の `WorkerDecisions.returned` に入れる。atomic（D8 の `run_settlement::settle_task_run_decisions`。`worker_finish.rs` が値を渡す）と
+  leaf（`worker_finish.rs` の WU の決着）の 2 つの呼び出し元がこの欄を読む。
+- leaf の順序は `needed_before: self` の決定の止めと同じ: WU の check が先に流れ、`decisions` は check の後の決着の中で 1 回だけ読む（check の前に決定を読む
+  分岐は足さない）。self の止めも auto-leaf の上限の止めも無く `returned` があれば、`run_settlement::return_to_writer`（`run_settlement/work_unit.rs`）が
+  WU を done にする決着（`completed`。依存先を ready にする決着と `plan_complete` を含む）を、既存の `execution_scheduler::failed`（`retryable = true`。
+  `RunEnd::Failed{retryable: true}` と同じ数えと task の `max_retries`）に置き換える。余地があれば WU は `ready`（`retries` +1）で task は
+  `Continue{work_unit_retry}`、同じ WU の次の run が書き直す。使い切れば WU は `failed`（依存先は `blocked(dependency_failed)`）で、既存の WU の失敗の扱い
+  （自動 replan か人への確認。integration repair の WU は打ち切り）に乗る。
+- 他の決着（continue・retry・failed・limit・plan_issue・cluster_jobs ほか）は変えず、outcome の文の末尾に返した理由を足す。理由の文は
+  `task_core::decision::returned_outcome`（`RETURNED_PREFIX` と理由）で、atomic の `settle_task_run_decisions`（D8）と同じ関数を使う。決定の行と `blocked(decision)` は
+  作らない。self の決定・auto-leaf の上限の決定があれば、今どおり止めが勝つ。
+- 不変条件の守り方:
+  - `completion-not-self-reported`: 返した leaf の run は WU を done にせず、依存先を ready にせず、`plan_complete` を立てない。task は統合にも最終レビュー
+    にも進まない。leaf が done になるのは、正しい文書の承認の要求が決定として開き、人の答えの後の run の check が通ったときだけ。
+  - `lease-single-holder`: 置き換えた行は `running` を離れるので、`execution_scheduler::failed` の行の更新が WU の lease を外す。行は今どおり同じ transaction
+    の WU の更新で書き、次の run は dispatch で lease を取り直す。1 本目の run の lease は WU の行に残らない。
+  - `budget-unknown-cost-stops`: run の usage・予算・quota の数え方は変えない（`finish_worker_result_with` の usage の経路に触れない）。書き直しの run の数は
+    既存の `max_retries` が止め、使い切れば既存の失敗の扱いに乗るので、返しで run が際限なく起きることはない。
+- 試験: `strategy_rewrite_approve_leaf_returned_request_retries_the_unit_then_valid_v2_holds_it`（`dispatcher/tests/strategy_rewrite_approve_leaf.rs`。checks の
+  ある leaf の 1 本目の run が `rejected_by` を文字列で書いた v2 で承認を求めると、check が通っても WU は retry で `retries` 1、決定の行 0、木は最終レビューに
+  進まない。同じ WU の 2 本目の run だけが起き、正しい v2 で `strategy-approve-v2` が開いて leaf は `blocked(decision)`。直す前は leaf が `completed` で
+  統合も done になって落ちた）、`strategy_rewrite_approve_leaf_settlement_replaces_only_the_completion`（`run_settlement/work_unit/tests.rs`。使い切り・
+  依存先・`plan_complete`・integration repair・他の決着・auto-leaf・空の `returned`）。記録は
+  [pivot-fix4/fix-leaf.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix4/fix-leaf.md)。
+
+### D8 atomic の run が返した承認の要求の上限
+- 原因（final review の設計の判定 `worker-finish`・`lease`・`budget` の不合格）: D4 の atomic の返し（`task_core::decision::return_to_writer`。
+  呼ぶのは `dispatcher/tree_units.rs` の `hold_or_return`）は、`WorkerDone` と `WorkerError{..}` を `Continue{advance}` に置き換えて task を ready に
+  戻していた。`advance` は transition で `attempts` を増やさず、`task_ops::derive::consecutive_continuations` にも数えられない（数えるのは
+  `continue` だけ）。`continuation_hard_limit` と進捗なしの判定は `settle_task_run`（`run_settlement/task_run.rs`）の中だけにあり、checkpoint を残す
+  終わり方（yield・予算切れ）でしか通らない。`tree_limit_hold_for` は木の節点でない task では `false` を返す。一方で `accepts_worker_decisions` は
+  計画の無い Execute の非対話の task（木の節点でない top-level の atomic task）も決定の受け付けに入れる。このため、木の節点でない atomic の
+  文書 task では、書き手が文書の検査に落ちる承認の要求を出し続けると、人の判断も回数の上限も無く run が起き続けた（止めるのは任意の
+  `max_tokens` か案件の USD 上限だけ）。`retryable: false` の失敗も `Continue{advance}` に置き換わり、`max_retries` を数えずに再 dispatch された。
+  置き換えの判断が run の終わりの判断の owner（`run_settlement`。owner 地図の「run の終わりの判断」の行）の外の task-core にあったことも原因。
+- 決めた仕組み: atomic の返しの判断を `run_settlement::task_run` の `pub(crate) fn settle_task_run_decisions` に移す。`hold_or_return`
+  （`tree_units.rs`）と `task_core::decision::return_to_writer` は消す。`run_settlement` は `dispatcher` module を使わないので、worker 完了の経路
+  （`worker_finish.rs`）が `WorkerDecisions` から値（`needed_before: self` の止めの有無と件数・`returned`）を取り出し、task の `attempts` と
+  `budget.max_retries`、trigger と outcome の文と一緒に渡す。判断の順:
+  1. `needed_before: self` の決定があれば、今どおり `hold_task_for_worker_decisions` の止めが勝つ（返しより先）。
+  2. self の止めが無く `returned` があり、trigger が `WorkerDone` なら、`task.attempts + 1 <= task.budget.max_retries` のとき
+     `WorkerError{retryable: true}` にする。transition の既存の retry（`attempts` +1、`ready`）で、同じ task の次の run が同じ版を書き直す。
+     条件は transition の `WorkerError` の判定（`attempts + 1 <= max_retries` なら `ready`）と同じ式なので、置き換えた run が `failed` に落ちることはない。
+  3. 2 の条件で `max_retries` を使い切っていれば `WorkerQuestion` にして人に聞く。問いの文は `execution_scheduler` の質問の関数
+     （`no_progress_question`・`continuation_cap_question` の並び。名は `returned_cap_question`）が作り、`question: ` で始め、返した回数として
+     task の `attempts`（返しの run はそれぞれ 1 つ使う。他の retryable の失敗も同じ数えに入る）、`max_retries`、返した理由、書き手が出す前に
+     `celerisctl strategy check <file>` を exit 0 まで通すことを書く。transition は `running → blocked`（`attempts` は変えない）。人が答えると
+     `Answer` で `ready` に戻る（`attempts` は戻らない）。次の run がまた返されれば再び質問になるので、使い切った後は書き直し 1 回ごとに人の答えが要る。
+  4. `WorkerError{retryable: true}`・`WorkerError{retryable: false}` とその他の trigger（`WorkerQuestion`・`Continue{..}`・`ClusterJobWait` ほか）は
+     置き換えず、outcome の文の末尾に返した理由（`task_core::decision::returned_outcome`）を足すだけ。`retryable: false` は transition のとおり
+     `failed`、`retryable: true` は transition のとおり `max_retries` で数える。
+  5. `returned` が空なら trigger と outcome の文を変えない。
+  判断は木の節点か否かに依らない。木の節点の atomic の run では `tree_limit_hold_for`（run を起こす前）も今どおり掛かり、先に当たった方が止める。
+  `settle_task_run_decisions` の後の置き換え（`questions_of_run` の部またぎの質問、`stop_at_token_budget` の token 予算切れ）は今どおり後に流れて勝つ。
+  決定の行・状態・event の種類・config 欄・migration は足さない。leaf（WU）の返し（D7 の `run_settlement::return_to_writer`、`work_unit.rs`）は変えない。
+- 選ばなかった案:
+  - `Continue{continue}` に置き換えて `continuation_hard_limit` で数える: `continue` は checkpoint の続きとして数えられ、次の run の
+    `build_continuation_context`（`worker_finish.rs`）が前の checkpoint を「続き」として前置きに見せる。返した run は checkpoint を残さない
+    （done の run）ので、古い checkpoint が続きに見え、書き手が終えた版の作業を続けてしまう。`continue` の窓が返しと yield を混ぜて数える点も合わない。
+  - 使い切りで `WorkerError{retryable: false}`（`failed`）にする: 人に聞かずに task を終わらせる。文書は書き直せば通る見込みがあり、続けるか止めるかは
+    人が決める（上限を使い切った WU の失敗で task を黙って failed にしない、ADR-0079 付記 R6-1 D3 と同じ考え）。
+  - 返しをやめて `rejected` の決定（`needed_before: self`）に戻す: task の受け入れ条件 4（正しい v2 は開いた `rejected` に答えなくても
+    `strategy-approve-v2` に進む）に反する。上限の前の書き直しは人を待たない。
+- 不変条件の守り方（path ごと）:
+  - `crates/task-dispatch/src/dispatcher/worker_finish.rs`（`worker-finish`）: atomic の経路は `hold_or_return` の代わりに
+    `settle_task_run_decisions` を同じ位置（`settle_task_run` の後、`questions_of_run` の前）で 1 回呼ぶ。leaf の経路（D7）は変えない。
+    `completion-not-self-reported`: 返した `WorkerDone` は `reviewing` に進まず、retry（`ready`）か質問（`blocked`）になる。task が done になるのは、
+    正しい文書の承認の要求が決定として開き、人の答えの後の run が reviewer か決定的な検査を通ったときだけ。`lease-single-holder`: 置き換えは
+    trigger と outcome の文だけで、適用は今どおり同じ `apply_transition_with_events` の 1 transaction。`ready` も `blocked` も `running` を離れる
+    既存の遷移で lease を外し、次の run は dispatch で lease を取り直す。読む `attempts` は lease を持つこの run が始めた task の行の値で、
+    `running` の間に他の経路は `attempts` を変えないので、transition が読む値と同じになる。`budget-unknown-cost-stops`: usage・quota・予算の
+    経路（`finish_worker_result_with` の usage の記録、`dispatch_admission` の USD の上限と費用不明の止め、`stop_at_token_budget`）に触れない。
+    返しの run の数は `max_retries` が止め、使い切れば人に聞くので、返しで run が際限なく起きることはない。
+  - `crates/task-dispatch/src/run_settlement.rs`（`lease`・`budget`）: `task_run` の再公開に `settle_task_run_decisions` を足すだけ（D7 で
+    `work_unit::return_to_writer` の再公開を足した）。状態・lease・usage に触れない純粋関数の並びのまま。
+  - `crates/task-dispatch/src/run_settlement/task_run.rs`（`lease`・`budget`）: `settle_task_run_decisions` は入力の値だけを読む純粋関数で、
+    store・event・lease・usage に触れない。`completion-not-self-reported` は 2・3（`WorkerDone` を retry か質問に置き換える）で守り、
+    `budget-unknown-cost-stops` は 2 の条件（transition と同じ `max_retries` の式）と 3 の質問で run の数を有限にして守る。`lease-single-holder` は
+    lease を扱わず、遷移を呼び元の transaction に任せる。
+  - `crates/task-dispatch/src/run_settlement/work_unit.rs`（`lease`・`budget`。D7 の leaf の返し）: `return_to_writer` は WU を done にする
+    決着（`completed`・`plan_complete`）だけを `execution_scheduler::failed`（`retryable = true`）に置き換える。`completion-not-self-reported`:
+    返した leaf は WU を done にせず、依存先を ready にせず、`plan_complete` を立てない。`lease-single-holder`: 置き換えた WU の行は `running` を
+    離れ、`execution_scheduler::failed` の行の更新が WU の lease を外す（行は同じ transaction の WU の更新で書く）。`budget-unknown-cost-stops`:
+    WU の `retries` を task の `max_retries` で数え、使い切れば WU は `failed` で既存の WU の失敗の扱い（自動 replan か人への確認、integration
+    repair の WU は打ち切り）に乗る。usage の経路には触れない。
+  - `crates/task-dispatch/src/run_settlement/work_unit/tests.rs`（`lease`・`budget`。D7 の試験）: 試験だけで実行時の挙動を持たない。
+    `strategy_rewrite_approve_leaf_settlement_replaces_only_the_completion` が、置き換えは `completed`・`plan_complete` だけ、使い切りは `failed` と
+    既存の失敗の扱い、他の決着は理由を足すだけ、self と auto-leaf の止めが勝つ、を確かめる（上の 3 つの不変条件の WU の側の確かめ）。
+- 試験（接頭辞 `strategy_rewrite_approve_atomic_`。D6 の表の `strategy_rewrite_approve_` の行に入る）: 守る不変条件は「木の節点でない atomic の
+  task で、返した承認の要求は `max_retries` まで retry（`attempts` +1、`ready`）になり、使い切れば `WorkerQuestion` で `blocked` になって run が
+  止まる。`retryable: false` は `failed` のまま。self の止めが勝つ」。既存の試験で検出できない理由: D4 の試験
+  （`strategy_rewrite_approve_valid_rewrite_reaches_human_without_answering_rejected`）と stub の文書 task はどちらも木の子 task で、`ready` に
+  戻ることだけを見て、回数も上限も `retryable: false` も見ない。試験の置き場は `run_settlement/task_run/tests.rs`（純粋関数の表）と
+  `dispatcher/tests/strategy_rewrite_approve.rs`（木の節点でない top-level の atomic task の dispatcher の試験）で、名は leaf fix-atomic が決めて記録に書く。
+- 記録は [pivot-fix4/adr-atomic.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix4/adr-atomic.md)。code は leaf fix-atomic、skill の版 13 は
+  leaf fix-skill3 が直す。

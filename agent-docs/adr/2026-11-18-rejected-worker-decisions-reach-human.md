@@ -70,3 +70,19 @@ task 01M7Q5ZABN9NFQCH6QBTTP3EZ8（アーキ v4 E の子）の WorkUnit `target-l
   変えない（`accepted`・`rejected`・`bundled` は今までどおり）。`worker_declared_decisions` は形の誤りの要素
   （`{"key":"broken"}`）を「捨てられる」と確かめていた。この契約は D1 で廃止したので、その要素と確かめを外し、
   新しい期待値は上の dispatcher の試験で確かめる。
+
+## 付記 2026-12-11（pivot-fix4）: 文書の検査で返す戦略の承認の要求
+
+- 例外の範囲: key が `strategy-approve-v<n>` の承認の要求のうち、形・指す先・key の検査を通った後に、戦略の文書の検査
+  （task-ops `project_snapshot::strategy_approval::strategy_approval_check`。`celeris.strategy/1` の `validate_document` と、問いが指す成果物と
+  file の照合）だけで落ちたもの。この要求は D1 の `rejected` のまとめの決定にせず、書き手の次の run に返す
+  （`task_core::decision::prepare_worker_decisions_verified` の `returned`）。
+- 返し方: atomic の run は、木の節点か否かに依らず、返しを task の `max_retries` で数える（task-dispatch
+  `run_settlement::settle_task_run_decisions`）。余地があれば `WorkerError{retryable: true}` の retry（`attempts` +1、`ready`）、使い切れば
+  `WorkerQuestion` で人に聞く。`WorkerError{retryable: false}` は置き換えない。leaf（WU）の run は WU の check の後の決着で、WU を done にする決着を WU の retry に置き換える
+  （`retries` +1、使い切れば既存の WU の失敗の扱い）。どちらも決定の行と `blocked(decision)` を作らない。
+- 形の誤り（key・`needed_before`・配列でない欄）・計画に無い unit・他の key の要求の拒否は、今どおり D1 の `rejected` の決定にする。
+- D2 で選ばなかった「worker に書き直させる」方式を、この範囲だけで使う。D2 の懸念への答え: 書き手は出す前に `celerisctl strategy check <file>`
+  （dispatcher と同じ関数）で同じ違反を exit 1 で知り、返した run の task は done にならない。書き直しの run は task の `max_retries` で止まり、
+  使い切れば atomic は質問、leaf は既存の WU の失敗の扱いで人に届く（[付記 pivot-fix4 D8](2026-12-07-goal-loop-real-llm-loop.md)）。
+- 詳細と理由: [ADR 2026-12-07-goal-loop-real-llm-loop の付記 pivot-fix4 D4・D7・D8](2026-12-07-goal-loop-real-llm-loop.md)。

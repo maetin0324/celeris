@@ -33,7 +33,7 @@ use crate::add::{CriterionSpec, NewTaskSpec};
 mod strategy_approval;
 mod strategy_refs;
 pub(crate) mod strategy_series;
-pub use strategy_approval::strategy_approval_check;
+pub use strategy_approval::{strategy_approval_check, strategy_document_violations};
 pub use strategy_refs::RefReader;
 pub use strategy_series::attach_strategy;
 
@@ -1436,6 +1436,9 @@ mod reach_tests;
 
 #[cfg(test)]
 mod strategy_tests;
+
+#[cfg(test)]
+mod strategy_rewrite_tests;
 
 #[cfg(test)]
 mod root_link_tests;

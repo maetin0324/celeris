@@ -43,6 +43,7 @@ use commands::routing::{self as routing_cmd, RoutingCommand};
 use commands::scratch::{self as scratch_cmd, ScratchCommand};
 use commands::script::{self as script_cmd, ScriptCommand};
 use commands::skills::{self as skills_cmd, SkillsCommand};
+use commands::strategy::{self as strategy_cmd, StrategyCommand};
 use commands::target_sweep::{self as target_cmd, TargetCommand};
 use commands::terminal_pty::{self, TerminalPtyArgs};
 use commands::worker::{self, WorkerCommand};
@@ -201,6 +202,13 @@ enum Command {
         #[command(subcommand)]
         command: CurationCommand,
     },
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D1: 戦略の文書の file を、dispatcher の
+    /// 承認の要求の検査と同じ関数で出す前に検査する（`strategy check <path> [--task <id>]`）。DB は読むだけ。
+    /// exit 0 違反なし・1 違反あり・2 使い方の誤り。
+    Strategy {
+        #[command(subcommand)]
+        command: StrategyCommand,
+    },
     /// ADR-0069 Phase 118 D3: `routing show`。tier → 実行モデル/effort の表。DB には触らない。
     /// ADR 2026-10-11 D8: versioned JSONL export; only explicit `--db` is opened read-only.
     Routing {
@@ -311,6 +319,7 @@ fn dispatch(store: &SqliteStore, db_path: &Path, command: Command) -> Result<Exi
         Command::Models { .. } => unreachable!("handled before store open"),
         Command::Script { .. } => unreachable!("handled before store open"),
         Command::Curation { .. } => unreachable!("handled before store open"),
+        Command::Strategy { .. } => unreachable!("handled before store open"),
         Command::BuildCache { .. } => unreachable!("handled before store open"),
         Command::Browser { .. } => unreachable!("handled before store open"),
         Command::Scratch { .. } => unreachable!("handled before store open"),
@@ -462,6 +471,36 @@ fn cos_mapped(
     })
 }
 
+/// CoS の run credential の下で、監査の operation を通さずに DB・設定を直接読んでよい読み取り専用の subcommand
+/// （ADR 2026-10-09-cos-operations-all-mutations D3）。
+fn cos_read_only(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Ls(_)
+            | Command::Show(_)
+            | Command::Log(_)
+            | Command::PlanLint
+            | Command::Strategy { .. }
+            | Command::Projects { .. }
+            | Command::Routing { .. }
+            | Command::Config { .. }
+            | Command::Models {
+                command: ModelsCommand::List(_),
+                ..
+            }
+            | Command::Knowledge {
+                command: KnowledgeCommand::Search(_) | KnowledgeCommand::Get(_)
+            }
+            | Command::Cron {
+                command: CronCommand::List | CronCommand::Show(_) | CronCommand::History(_),
+                ..
+            }
+    ) || matches!(
+        command,
+        Command::Script { command, .. } if commands::script::cos_read_only(command)
+    )
+}
+
 fn main() -> ExitCode {
     let mut cli = Cli::parse();
     if let Command::TerminalPty(args) = cli.command {
@@ -546,31 +585,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        let read_only = matches!(
-            &cli.command,
-            Command::Ls(_)
-                | Command::Show(_)
-                | Command::Log(_)
-                | Command::PlanLint
-                | Command::Projects { .. }
-                | Command::Routing { .. }
-                | Command::Config { .. }
-                | Command::Models {
-                    command: ModelsCommand::List(_),
-                    ..
-                }
-                | Command::Knowledge {
-                    command: KnowledgeCommand::Search(_) | KnowledgeCommand::Get(_)
-                }
-                | Command::Cron {
-                    command: CronCommand::List | CronCommand::Show(_) | CronCommand::History(_),
-                    ..
-                }
-        ) || matches!(
-            &cli.command,
-            Command::Script { command, .. } if commands::script::cos_read_only(command)
-        );
-        if !read_only {
+        if !cos_read_only(&cli.command) {
             eprintln!(
                 "error: this command has no audited CoS operation mapping; use api-request with a registered domain path"
             );
@@ -686,6 +701,11 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    // 付記 2026-12-11（pivot-fix4）D1: `strategy check` は DB を自分で開き（読むだけ）、開けなければ exit 2（使い方の誤り）に
+    // する（exit 1 は違反ありの意味なので、下の共通の store の open の失敗と分ける）。
+    if let Command::Strategy { command } = cli.command {
+        return strategy_cmd::run(&resolve_db_path(cli.db), command);
     }
     // ADR-0069 Phase 118 D3: `routing show` も設定ファイルしか読まない（DB を開かない）。
     // `routing export`・`routing stage list` は明示の `--db` だけを task-ops の読み取り専用接続で開く

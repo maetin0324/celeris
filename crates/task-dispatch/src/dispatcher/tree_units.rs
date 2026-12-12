@@ -379,7 +379,8 @@ impl Dispatcher {
     /// `decisions` は受け付けなかった要求 1 件として同じまとめに入れ、要求を出した仕事を止める
     /// （ADR 2026-11-21-worker-decisions-fail-closed D2）。`result.json` は WU の run なら WU の作業場所、atomic の run なら
     /// task の artifacts から読む。クラスタ job の wait を開く run も読む（ADR 2026-11-21-cluster-job-wait-worker-decisions
-    /// D1。止めは wait の再開が持つ）。
+    /// D1。止めは wait の再開が持つ）。文書の検査で書き手に返した承認の要求は `returned` に入れて返す（付記 2026-12-11
+    /// （pivot-fix4）D4・D7。呼び出し側の atomic と leaf の経路が読む）。
     pub(super) fn worker_decisions(
         &self,
         task: &Task,
@@ -432,31 +433,17 @@ impl Dispatcher {
         let batch = task_core::decision::prepare_worker_decisions_verified(
             &field, self_key, &unit_keys, &stages, &taken, cap, verify,
         );
-        let mut events: Vec<Event> = Vec::new();
-        for reason in &batch.rejected {
-            events.push(Event::worker_progress(
-                run_id,
-                format!("worker の決定の要求を記録できませんでした（ADR-0079 D7）: {reason}"),
-            ));
-        }
-        if !batch.bundled.is_empty() {
-            events.push(Event::worker_progress(
-                run_id,
-                format!(
-                    "未回答の決定の上限（残り {cap} 件）を超えたので、worker の決定 {} を 1 件にまとめました（ADR-0079 D7）",
-                    batch.bundled.join(", ")
-                ),
-            ));
-        }
+        let mut events: Vec<Event> = (batch.progress_lines(cap).into_iter())
+            .map(|line| Event::worker_progress(run_id, line))
+            .collect();
         // ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けなかった要求は 1 件の決定（`needed_before:
         // self`）にまとめて受け付けた決定と同じく記録する（受信箱・通知に出て、要求を出した仕事を止める）。
         let recorded: Vec<&task_core::DecisionSpec> = batch.recorded().collect();
         if recorded.is_empty() {
             return Ok(Some(WorkerDecisions {
                 events,
-                held_rows: Vec::new(),
-                self_hold: false,
-                count: 0,
+                returned: batch.returned,
+                ..WorkerDecisions::default()
             }));
         }
         let mut path =
@@ -535,6 +522,7 @@ impl Dispatcher {
             held_rows,
             self_hold,
             count: recorded.len(),
+            returned: batch.returned,
         }))
     }
 

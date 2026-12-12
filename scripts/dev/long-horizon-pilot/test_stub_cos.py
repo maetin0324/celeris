@@ -24,9 +24,22 @@ daemon は起こさない。HTTP は差し替える（偽の api 関数、また
     retried{from}・reopen と諦めるの transitioned{from: failed}・cos_inbox_items の answered か operation_id）unanswered を false にする。
     試行の終わりの op stub_cos_v2_task（created_task_facts）は、作られた task の parent・project_id・genre・run・unroutable の blocked・
     決定を数える。stub の手順だけでは、読み手がどの答えも見落とす誤り（いつも unanswered）を検出できない（stub の代役は答えない）。
+(6) 次の版の書き手の knob（`--pivot`。付記 2026-12-11（pivot-fix4）D1・D4。試験名 strategy_rewrite_）: 最初の run は候補の rejected_by を
+    文字列にした型に合わない v2 を書いて strategy-approve-v2 を出し、検査は流さない。返された次の run は出す前の検査（driver が渡す
+    `--strategy-check` の command に `<file> --json` を足す）を流して exit 1 と違反の path・detail を記録に残し、同じ版・同じ
+    idempotency_key・その run の actor.id の正しい v2 に書き直し、exit 0 を確かめてから strategy-approve-v2 を出す。検査が 1 → 0 で
+    なければ決定を出さず run を失敗にする。その後の run は版を書き換えず検査も流さない。knob が無ければ今までどおり正しい v2 を 1 回書く。
+    driver は記録を ops の stub_v2_type_rejected（一時 DB の返しの 1 行・rejected の決定。同じ task の後の run が始まってから）と
+    stub_v2_check に (task, sha256) ごとに 1 回写し、API は呼ばない。返しの 1 行の印は Rust の RETURNED_PREFIX と照らす。
+    この試験の検査の command は celerisctl の --json の出力の形を写した代わりの script で、本物の CLI の出力は Rust の
+    strategy_rewrite_detail_cli_* が、本物を通す流れは test-strategy-pivot-stub.sh が見る。
+(7) driver が試行の終わりに op stub_cos_v2_task へ足す文書 task の final review の判定（events の review_verdict）と、戦略の文書の
+    idempotency の衝突の code（strategy_idempotency_conflict）を含む events・decisions の行の数（task_review_facts。付記 2026-12-11
+    （pivot-fix4）D3）。その task の行だけを数える。
 既存の試験で検出できない理由: これまでの台本の CoS は driver が人の token で `POST /api/v1/tasks` を直接送り（stub_cos_next_version）、
 CoS の run credential の `/cos/operations` も 2 つの 422 も通らなかった。その形を見る試験は test-strategy-pivot-stub.sh（daemon を起こす
-stub の手順）だけで、依頼の文の解析・送信の順・code の扱いを daemon なしで見る試験は無かった。
+stub の手順）だけで、依頼の文の解析・送信の順・code の扱いを daemon なしで見る試験は無かった。(6) の書き手は今まで正しい v2 を
+1 回書くだけで、型に合わない版・出す前の検査・書き直しの経路を通る試験が無かった。
 """
 import contextlib
 import hashlib
@@ -133,7 +146,7 @@ def expected_task():
                  "result.json の decisions で決定 strategy-approve-v2 を出し、人の承認を待つ。")
     return {"title": f"pilot stub CoS: 戦略 {SID} の次の版 v2（root {ROOT} の不成功）", "objective": objective,
             "project_id": PID, "parent": ROOT, "execution": "atomic", "max_turns": 10, "max_wall_secs": 600,
-            "max_retries": 0, "status": "ready",
+            "max_retries": 2, "status": "ready",
             "acceptance": [{"type": "reviewer", "text": f"成果物 {name} が celeris.strategy/1 の版 v2 で、候補が 2 件以上"}]}
 
 
@@ -290,14 +303,15 @@ class CosApi(unittest.TestCase):
         self.assertIsNone(stub_harness.cos_api(chat(), environ={}))
 
 
-# 一時 DB の表のうち root_failed_item・created_task_facts が読む列だけ（crates/task-core/migrations の同じ名の表と列）。
+# 一時 DB の表のうち root_failed_item・created_task_facts・task_review_facts が読む列だけ（crates/task-core/migrations の同じ名の表と列）。
 SCHEMA = """
 CREATE TABLE tasks (id TEXT PRIMARY KEY, status TEXT NOT NULL, project_id TEXT, json TEXT NOT NULL);
 CREATE TABLE events (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, seq INTEGER NOT NULL, ts TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE cos_inbox_items (id TEXT PRIMARY KEY, source_kind TEXT NOT NULL, source_key TEXT NOT NULL, state TEXT NOT NULL,
   operation_id TEXT, created_at TEXT NOT NULL);
 CREATE TABLE runs (run_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, role TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT);
-CREATE TABLE decisions (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE decisions (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+  json TEXT NOT NULL DEFAULT '{}');
 """
 
 
@@ -346,7 +360,8 @@ class RootFailedItem(unittest.TestCase):
         self.conn.execute("INSERT INTO tasks VALUES (?, 'done', ?, ?)", (NEW_TASK, PID, json.dumps({"parent_id": ROOT})))
         self.conn.execute("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (NEW_TASK,))
         self.conn.execute("INSERT INTO runs VALUES ('R2', ?, 'reviewer', '3', NULL)", (NEW_TASK,))
-        self.conn.execute("INSERT INTO decisions VALUES ('D1', ?, 'strategy-approve-v2', 'answered', '1')", (NEW_TASK,))
+        self.conn.execute("INSERT INTO decisions (id, task_id, key, status, created_at) "
+                          "VALUES ('D1', ?, 'strategy-approve-v2', 'answered', '1')", (NEW_TASK,))
         facts = driver.created_task_facts(self.conn, NEW_TASK)
         self.assertEqual(facts, {"task": NEW_TASK, "status": "done", "parent": ROOT, "project_id": PID, "genre": None,
                                  "runs": [{"role": "worker", "finished": 1}, {"role": "reviewer", "finished": 0}],
@@ -355,6 +370,36 @@ class RootFailedItem(unittest.TestCase):
         self.conn.execute("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 1, 't', ?)",
                           (NEW_TASK, json.dumps({"type": "transitioned", "from": "ready", "to": "blocked", "reason": "unroutable"})))
         self.assertEqual(driver.created_task_facts(self.conn, NEW_TASK)["unroutable_blocks"], 1)
+
+
+class StrategyRewriteKeyCriticReviewFacts(unittest.TestCase):
+    """(7) 書き直した v2 の文書 task の final review の判定と idempotency の衝突の言及の読み手（task_review_facts。付記 2026-12-11
+    （pivot-fix4）D3）。stub の手順 test-strategy-pivot-stub.sh の assert (iii)・(ii) が op stub_cos_v2_task で読む。直した後の stub の
+    手順では strategy_critic は合格し衝突の言及は 0 なので、読み手が判定を落とす・言及を数えない誤りは stub の手順では見えない。"""
+
+    def setUp(self):
+        self.conn = make_db(":memory:")
+
+    def event(self, task, body):
+        self.conn.execute("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 1, 't', ?)", (task, json.dumps(body)))
+
+    def test_strategy_rewrite_key_critic_review_facts_reads_verdicts_and_conflict_mentions(self):
+        self.event(NEW_TASK, {"type": "review_verdict", "run_id": "RV1", "criterion_idx": 0, "pass": True, "reason": "ok"})
+        self.event(NEW_TASK, {"type": "review_verdict", "run_id": "RV1", "criterion_idx": 1, "pass": False,
+                              "reason": "reviewer(rev-critic): strategy_critic: strategy/s/v2.json has two sha256 (conflict)"})
+        self.event(NEW_TASK, {"type": "worker_progress", "run_id": "W2", "msg": "理由: strategy_idempotency_conflict ..."})
+        self.event(ROOT, {"type": "worker_progress", "msg": "strategy_idempotency_conflict（他の task の行）"})
+        self.conn.execute("INSERT INTO decisions VALUES ('D3', ?, 'rejected', 'open', '1', ?)",
+                          (NEW_TASK, json.dumps({"question": "… strategy_idempotency_conflict …"})))
+        self.conn.execute("INSERT INTO decisions VALUES ('D4', ?, 'strategy-approve-v2', 'open', '2', '{}')", (NEW_TASK,))
+        got = driver.task_review_facts(self.conn, NEW_TASK)
+        self.assertEqual(got["verdicts"], [
+            {"run_id": "RV1", "criterion": 0, "pass": True, "reason": "ok"},
+            {"run_id": "RV1", "criterion": 1, "pass": False,
+             "reason": "reviewer(rev-critic): strategy_critic: strategy/s/v2.json has two sha256 (conflict)"}])
+        self.assertEqual(got["conflict_mentions"], {"events": 1, "decisions": 1})
+        self.assertEqual(driver.task_review_facts(self.conn, "01NONE"), {"verdicts": [],
+                                                                         "conflict_mentions": {"events": 0, "decisions": 0}})
 
 
 class DriverCopy(unittest.TestCase):
@@ -448,6 +493,249 @@ class DriverCopy(unittest.TestCase):
 
     def test_driver_has_no_scripted_task_create(self):
         self.assertFalse(hasattr(driver.Trial, "stub_cos_next_version"))
+
+
+# 出す前の検査（celerisctl strategy check <path> --json）の代わり。出力の形は crates/celerisctl/src/commands/strategy.rs の report の --json。
+# argv: <log> <mode> <path> --json。mode type: rejected_by が文字列の候補があれば exit 1、無ければ 0。always0: いつも 0。usage: exit 2。
+FAKE_CHECK = r"""
+import hashlib, json, pathlib, sys
+log, mode, path = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
+with open(log, "a", encoding="utf-8") as f:
+    f.write(json.dumps(sys.argv[3:]) + "\n")
+if mode == "usage":
+    print("error: DB を開けない", file=sys.stderr)
+    sys.exit(2)
+data = path.read_bytes()
+doc = json.loads(data)
+bad = [i for i, c in enumerate(doc["candidates"]) if isinstance(c.get("rejected_by"), str)]
+if mode == "always0":
+    bad = []
+violations = [{"code": "strategy_invalid", "rule": "shape", "path": f"candidates[{i}].rejected_by",
+               "detail": "欄の型・語彙が違う: invalid type: string, expected a sequence。期待: 証拠 id の文字列の並び。"
+                         "例 \"rejected_by\": [\"ev-root-write-size-refute\"]"} for i in bad]
+print(json.dumps({"ok": not violations, "task": "T", "name": "/".join(path.parts[-3:]),
+                  "sha256": hashlib.sha256(data).hexdigest(), "violations": violations}))
+sys.exit(1 if violations else 0)
+"""
+DOC2 = "01DOC2AAAAAAAAAAAAAAAAAAAA"
+V2_NAME = f"strategy/{SID}/v2.json"
+
+
+def v2_task():
+    """台本の CoS が起票する次の版の文書 task（next_version_task の正しい形）。"""
+    ask = stub_harness.strategy_replan_ask(controller_text())
+    body = stub_harness.next_version_task(ask, PID, V1_SHA, hashlib.sha256(REQUEST.encode()).hexdigest(), ROADMAP_VERSION)
+    return {"id": DOC2, "kind": "execute", "title": body["title"], "objective": body["objective"],
+            "acceptance": body["acceptance"], "project_id": PID}
+
+
+class StrategyRewriteWriter(unittest.TestCase):
+    """(6) 次の版の書き手の knob（stub_harness の write_strategy_next）。"""
+
+    def setUp(self):
+        self.home = pathlib.Path(tempfile.mkdtemp(prefix="stub-writer-"))
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.artifacts = self.home / "ws" / DOC2 / "artifacts"
+        self.script = self.home / "fake_check.py"
+        self.script.write_text(FAKE_CHECK)
+        self.log = self.home / "check.jsonl"
+
+    def check_cmd(self, mode="type"):
+        return [sys.executable, "-I", str(self.script), str(self.log), mode]
+
+    def run_writer(self, run, argv):
+        """stub_harness の main を次の版の文書 task の worker の run の request で 1 回走らせ、最後の出力の行を返す。"""
+        req = {"task": v2_task(), "workspace": str(self.home / "ws" / DOC2), "artifacts_dir": str(self.artifacts)}
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["stub_harness.py", "--case", "C11", *argv]), \
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(req))), \
+                mock.patch.dict(os.environ, {"CELERIS_RUN_ID": run}), contextlib.redirect_stdout(out):
+            stub_harness.main()
+        return json.loads(out.getvalue().splitlines()[-1])
+
+    def knob(self, mode="type"):
+        return ["--pivot", "--strategy-check", json.dumps(self.check_cmd(mode))]
+
+    def doc(self):
+        return json.loads((self.artifacts / V2_NAME).read_bytes())
+
+    def sha(self):
+        return hashlib.sha256((self.artifacts / V2_NAME).read_bytes()).hexdigest()
+
+    def result(self):
+        return json.loads((self.artifacts / "result.json").read_text())
+
+    def rows(self):
+        return [json.loads(x) for x in (self.artifacts / "stub-run.jsonl").read_text().splitlines()]
+
+    def checks(self):
+        return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.is_file() else []
+
+    def rejected(self, doc):
+        [c] = [c for c in doc["candidates"] if c.get("state") == "rejected"]
+        return c
+
+    def test_strategy_rewrite_first_run_writes_rejected_by_as_a_string_and_asks_without_checking(self):
+        self.assertEqual(self.run_writer("R1", self.knob())["type"], "done")
+        doc = self.doc()
+        self.assertIsInstance(self.rejected(doc)["rejected_by"], str)
+        self.assertEqual((doc["version"], doc["idempotency_key"], doc["actor"]["id"]), (2, f"strategy:{SID}:v2", "R1"))
+        [ask] = self.result()["decisions"]
+        self.assertEqual(ask["key"], "strategy-approve-v2")
+        self.assertIn(f"{V2_NAME}（sha256:{self.sha()}）", ask["question"])
+        strategy = self.rows()[-1]["strategy"]
+        self.assertEqual((strategy["shape"], strategy["sha256"], strategy["run"], strategy["decision"]),
+                         (stub_harness.BAD_SHAPE, self.sha(), "R1", "strategy-approve-v2"))
+        self.assertEqual(self.checks(), [], "the first run does not check before asking (the writer of the raw did not)")
+
+    def test_strategy_rewrite_returned_run_checks_rewrites_the_same_version_and_asks_again(self):
+        self.run_writer("R1", self.knob())
+        bad_sha, bad = self.sha(), self.doc()
+        self.assertEqual(self.run_writer("R2", self.knob())["type"], "done")
+        good = self.doc()
+        self.assertEqual(self.rejected(good)["rejected_by"], [self.rejected(bad)["rejected_by"]])
+        self.assertEqual((good["version"], good["idempotency_key"], good["actor"]["id"]), (2, bad["idempotency_key"], "R2"))
+        self.assertEqual([c["id"] for c in good["candidates"] if c.get("selected")],
+                         [c["id"] for c in bad["candidates"] if c.get("selected")])
+        path = str(self.artifacts / V2_NAME)
+        self.assertEqual(self.checks(), [[path, "--json"], [path, "--json"]], "check before and after the rewrite")
+        [ask] = self.result()["decisions"]
+        self.assertEqual(ask["key"], "strategy-approve-v2")
+        self.assertIn(f"（sha256:{self.sha()}）", ask["question"])
+        strategy = self.rows()[-1]["strategy"]
+        self.assertNotIn("shape", strategy)
+        self.assertEqual((strategy["rewrote"], strategy["sha256"], strategy["run"], strategy["version"],
+                          strategy["idempotency_key"], strategy["decision"], strategy.get("error")),
+                         (bad_sha, self.sha(), "R2", 2, bad["idempotency_key"], "strategy-approve-v2", None))
+        before, after = strategy["checks"]
+        self.assertEqual((before["when"], before["exit"], before["sha256"]), ("before", 1, bad_sha))
+        [v] = before["violations"]
+        self.assertEqual((v["code"], v["path"]), ("strategy_invalid", "candidates[0].rejected_by"))
+        self.assertIn("期待: 証拠 id の文字列の並び", v["detail"])
+        self.assertEqual((after["when"], after["exit"], after["sha256"], after["violations"]), ("after", 0, self.sha(), []))
+
+    def test_strategy_rewrite_later_runs_keep_the_rewritten_version_and_do_not_check(self):
+        self.run_writer("R1", self.knob())
+        self.run_writer("R2", self.knob())
+        sha = self.sha()
+        self.assertEqual(self.run_writer("R3", self.knob())["type"], "done")
+        self.assertEqual(self.sha(), sha)
+        self.assertNotIn("decisions", self.result())
+        self.assertEqual(len(self.checks()), 2, "a continuation run does not check (actor.id names the rewriting run)")
+        self.assertTrue(self.rows()[-1]["strategy"]["continued"])
+
+    def test_strategy_rewrite_check_not_1_then_0_fails_the_run_without_asking(self):
+        for mode, exits in (("always0", "0->0"), ("usage", "2->2")):
+            with self.subTest(mode):
+                shutil.rmtree(self.artifacts, ignore_errors=True)
+                self.run_writer("R1", self.knob(mode))
+                with self.assertRaises(SystemExit) as raised:
+                    self.run_writer("R2", self.knob(mode))
+                self.assertIn(f"strategy_check_exits:{exits}", str(raised.exception))
+                self.assertNotIn("decisions", self.result())
+                self.assertEqual(self.rows()[-1]["strategy"]["error"], f"strategy_check_exits:{exits} (want 1->0)")
+
+    def test_strategy_rewrite_without_the_knob_writes_the_valid_version_once(self):
+        self.run_writer("R1", [])
+        self.assertIsInstance(self.rejected(self.doc())["rejected_by"], list)
+        self.assertEqual(self.result()["decisions"][0]["key"], "strategy-approve-v2")
+        self.assertNotIn("shape", self.rows()[-1]["strategy"])
+        self.run_writer("R2", [])
+        self.assertNotIn("decisions", self.result())
+        self.assertEqual(self.checks(), [])
+
+    def test_strategy_rewrite_pivot_without_the_check_command_is_refused(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.run_writer("R1", ["--pivot"])
+        self.assertIn("--strategy-check", str(raised.exception))
+
+
+class StrategyRewriteDriverCopy(unittest.TestCase):
+    """(6) 書き手の記録（stub-run.jsonl の strategy）→ driver の ops（note_stub_v2_writer）。"""
+
+    def setUp(self):
+        self.writer = StrategyRewriteWriter("test_strategy_rewrite_first_run_writes_rejected_by_as_a_string_and_asks_without_checking")
+        self.writer.setUp()
+        self.addCleanup(self.writer.doCleanups)
+        self.home = self.writer.home
+        self.t = driver.Trial.__new__(driver.Trial)
+        self.t.a = types.SimpleNamespace(arm="new", coalesce_secs=1, stub_pivot=True, celerisctl="/bin/celerisctl")
+        self.t.home, self.t.t0, self.t.ops = self.home, 0.0, []
+        self.t.db = self.home / "celeris.sqlite3"
+        self.t.api = self.t.api_status = mock.Mock(side_effect=AssertionError("the driver calls no API"))
+        make_db(str(self.t.db)).close()
+
+    def sql(self, statement, args=()):
+        conn = sqlite3.connect(str(self.t.db))
+        conn.execute(statement, args)
+        conn.commit()
+        conn.close()
+
+    def steps(self, name):
+        return [o for o in self.t.ops if o["step"] == name]
+
+    def test_strategy_rewrite_copies_the_returned_request_after_the_next_run_starts_and_the_check(self):
+        self.writer.run_writer("R1", self.writer.knob())
+        bad_sha = self.writer.sha()
+        self.writer.run_writer("R2", self.writer.knob())
+        good_sha = self.writer.sha()
+        self.sql("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (DOC2,))
+        line = f"{driver.RETURNED_MARK}。理由: decision strategy-approve-v2: strategy_invalid candidates[0].rejected_by: …"
+        self.sql("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 1, 't', ?)",
+                 (DOC2, json.dumps({"type": "worker_progress", "run_id": "R1", "msg": line}, ensure_ascii=False)))
+        self.sql("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 2, 't', ?)",
+                 (DOC2, json.dumps({"type": "worker_progress", "run_id": "R1", "msg": "stub"})))
+        self.assertEqual(self.t.note_stub_v2_writer(), 0, "wait until the rewrite run starts (the returned line is written)")
+        self.sql("INSERT INTO runs VALUES ('R2', ?, 'worker', '3', NULL)", (DOC2,))
+        self.assertEqual(self.t.note_stub_v2_writer(), 2)
+        self.assertEqual([o["step"] for o in self.t.ops], ["stub_v2_type_rejected", "stub_v2_check"])
+        [rej] = self.steps("stub_v2_type_rejected")
+        self.assertEqual((rej["task"], rej["run"], rej["artifact"], rej["sha256"], rej["shape"], rej["decision"],
+                          rej["returned"], rej["rejected_decisions"], rej["later_runs"]),
+                         (DOC2, "R1", V2_NAME, bad_sha, stub_harness.BAD_SHAPE, "strategy-approve-v2", [line], [], 1))
+        [chk] = self.steps("stub_v2_check")
+        self.assertEqual((chk["task"], chk["run"], chk["rewrote"], chk["sha256"], chk["version"], chk["idempotency_key"],
+                          chk["decision"], chk["error"]),
+                         (DOC2, "R2", bad_sha, good_sha, 2, f"strategy:{SID}:v2", "strategy-approve-v2", None))
+        self.assertEqual([(c["when"], c["exit"], [v["path"] for v in c["violations"]]) for c in chk["checks"]],
+                         [("before", 1, ["candidates[0].rejected_by"]), ("after", 0, [])])
+        self.assertEqual(self.t.note_stub_v2_writer(final=True), 0, "each (task, sha256) is copied once")
+
+    def test_strategy_rewrite_final_copies_a_request_that_was_not_returned(self):
+        """D4 の前の挙動（まとめの決定 rejected が task を止め、書き直しの run が起きない）も試行の終わりに raw に残す。"""
+        self.writer.run_writer("R1", self.writer.knob())
+        self.sql("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (DOC2,))
+        self.sql("INSERT INTO decisions (id, task_id, key, status, created_at) VALUES ('D9', ?, 'rejected', 'open', '3')",
+                 (DOC2,))
+        self.assertEqual(self.t.note_stub_v2_writer(), 0)
+        self.assertEqual(self.t.note_stub_v2_writer(final=True), 1)
+        [rej] = self.steps("stub_v2_type_rejected")
+        self.assertEqual((rej["returned"], rej["rejected_decisions"], rej["later_runs"]),
+                         ([], [{"id": "D9", "key": "rejected", "status": "open"}], 0))
+        self.assertEqual(self.steps("stub_v2_check"), [])
+
+    def test_strategy_rewrite_check_command_reads_the_trial_db_and_roots(self):
+        self.assertEqual(self.t.strategy_check_cmd(),
+                         ["/bin/celerisctl", "--db", str(self.t.db), "strategy", "check",
+                          "--workspace-root", str(self.home / "ws"), "--root", str(self.home / "knowledge")])
+
+    def test_strategy_rewrite_returned_mark_is_the_rust_prefix(self):
+        rust = (HERE.parents[2] / "crates" / "task-core" / "src" / "decision.rs").read_text()
+        [prefix] = [x for x in rust.splitlines() if x.startswith("pub const RETURNED_PREFIX")]
+        self.assertIn(driver.RETURNED_MARK, prefix)
+
+    def test_strategy_rewrite_copy_answers_no_decision(self):
+        """写しは代役の答える範囲を変えない: 開いた rejected と strategy-approve-v2 があっても API を呼ばず（setUp の api は呼ぶと落ちる）、
+        答えの op（strategy_v2・no_progress_answer）を書かない。"""
+        self.writer.run_writer("R1", self.writer.knob())
+        self.sql("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (DOC2,))
+        self.sql("INSERT INTO decisions (id, task_id, key, status, created_at) VALUES ('D9', ?, 'rejected', 'open', '3')",
+                 (DOC2,))
+        self.sql("INSERT INTO decisions (id, task_id, key, status, created_at) VALUES ('D8', ?, 'strategy-approve-v2', 'open', '4')",
+                 (DOC2,))
+        self.t.note_stub_v2_writer(final=True)
+        self.assertEqual({o["step"] for o in self.t.ops}, {"stub_v2_type_rejected"})
+        self.t.api.assert_not_called()
 
 
 if __name__ == "__main__":

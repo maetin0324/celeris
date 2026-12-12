@@ -1,30 +1,46 @@
 #!/usr/bin/env bash
-# 人の代役（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））と台本の CoS（付記 2026-12-10（pivot-fix3）D4）を規則 9b の経路に LLM 0 で通す。
+# 人の代役（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））・台本の CoS（付記 2026-12-10（pivot-fix3）D4）・型に合わない v2 を書き直す書き手（付記 2026-12-11（pivot-fix4）D1〜D5）を規則 9b の経路に LLM 0 で通す。
 # 使い方: bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out-dir>
 #
 # stub の C11 new（`long-horizon-pilot-llm.sh --harness stub --cases C11 --arms new --seeds 1 --out <out-dir>`）を試験用の knob
-# LONG_HORIZON_PILOT_STUB_PIVOT=1（driver の --stub-pivot、stub_harness の --pivot）で 1 試行流す（付記 2026-12-10（pivot-fix3）D4）:
+# LONG_HORIZON_PILOT_STUB_PIVOT=1（driver の --stub-pivot、stub_harness の --pivot）で 1 試行流す:
 #   (a) 試行 1 の Outcome の root（承認済みの戦略 v1 を参照する root）の stub は oracle の手を写さず、計測が落ちて review 不合格になる。
 #   (b) 台本の CoS（stub_harness の --pivot の CoS の chat run。LLM 0）は、規則 9b の controller の依頼（pc/review-failed/strategy-replan）
 #       を受けると、受信箱の root の失敗の件に答えずに、run credential の環境変数で /cos/operations に task.create を送る: 実 LLM の
 #       試行 2 と同じ欠けた形（parent・project_id・repos なし、genre doc）→ 422 project_cos_task_needs_project、parent（不成功の root）と
 #       project_id を足し genre doc のまま → 422 project_cos_task_unroutable、genre を外した正しい形 → 作成。driver はその記録を ops の
-#       stub_cos_v2_rejected・stub_cos_v2 に写し、stub_cos_v2 には写す時点の root の失敗の件の状態（一時 DB を読み取り専用で読む
-#       root_failed_item。表と列は driver.py の docstring）を、試行の終わり（drain の後）には作られた task の形・run・unroutable の
-#       blocked・決定を op stub_cos_v2_task に書く（一時 DB は試行の後に消える）。
-#   (c) 作られた文書 task の run（stub_harness の write_strategy_next）が public の initial_strategy から strategy/<id>/v2.json（v1 の
-#       selected の候補に rejected_by・refute、selected は別の候補）を書いて決定 strategy-approve-v2 を出す。人の代役（driver の
-#       serve_strategy_v2）が承認する。試行 2 の root（v2 を参照する）の stub は今までどおり手を写して到達する。
+#       stub_cos_v2_rejected・stub_cos_v2 に写す（付記 2026-12-10（pivot-fix3）D4）。
+#   (c) 作られた文書 task の最初の run（stub_harness の write_strategy_next）は、v1 の selected の候補の rejected_by を文字列にした型に
+#       合わない strategy/<id>/v2.json を書いて決定 strategy-approve-v2 を出す。daemon はそれを決定にせず（rejected の決定も作らず）、
+#       拒否の理由（欄の path・期待する型・正しい例）を書き手の次の run に返す（付記 pivot-fix4 D2・D4）。次の run は driver が build した
+#       `celerisctl strategy check` を流して exit 1 を見て、同じ版・同じ idempotency_key の正しい v2 に書き直し、exit 0 を確かめてから
+#       strategy-approve-v2 を出す（D1）。driver はその記録を ops の stub_v2_type_rejected・stub_v2_check に写す。型に合わない版は key を
+#       占めず（D3）、人の代役（driver の serve_strategy_v2）は正しい v2 を承認する。代役は rejected の決定に答えない（答える範囲は同じ）。
+#       試行 2 の root（v2 を参照する）の stub は今までどおり手を写して到達する。
+#   (d) end の直後に driver は案件を pause し、drain は end の時点で走る run を待つ（D5）。driver は daemon の停止の後に一時 DB を
+#       読み取り専用で読み、end より後に始まった run を op runs_after_end に、作られた文書 task の形・run・決定・final review の判定・
+#       idempotency の衝突の言及を op stub_cos_v2_task に書く（一時 DB は試行の後に消える。表と列は driver.py の runs_started_after・
+#       created_task_facts・task_review_facts の docstring）。
 #   候補の名は stub_harness.py・driver.py に無い。
-# raw の ops/<trial>.json で次を assert する: rules に pc/review-failed/strategy-replan と pc/review-failed/strategy-next があり
-# pc/review-failed/retry が無い。試行 1 の root が failed で review の不合格の判定を持つ。
-# (i) ops に stub_cos_v2_rejected が code project_cos_task_needs_project・project_cos_task_unroutable の順で 2 行（status 422、欠けた形と
-# genre doc の形）あり、その後に stub_cos_v2 が 1 行ある。(ii) stub_cos_v2 の root_item で、試行 1 の root の失敗の件が未回答
-# （tasks.status が failed、reopen・諦める・retry・CoS の答えが無い）。(iii) stub_cos_v2_task で、作られた task が parent = 試行 1 の
-# root・案件の project_id・genre なしで、unroutable の blocked が 0 回、終わった run が 1 本以上あり、決定 strategy-approve-v2 を持つ。
+# raw の ops/<trial>.json・facts/<trial>.json と grade/pilot-gate.json で次を assert する: rules に pc/review-failed/strategy-replan と
+# pc/review-failed/strategy-next があり pc/review-failed/retry が無い。試行 1 の root が failed で review の不合格の判定を持つ。
+# 台本の CoS: ops に stub_cos_v2_rejected が code project_cos_task_needs_project・project_cos_task_unroutable の順で 2 行（status 422、
+# 欠けた形と genre doc の形）あり、その後に stub_cos_v2 が 1 行ある。stub_cos_v2 の root_item で、試行 1 の root の失敗の件が未回答
+# （tasks.status が failed、reopen・諦める・retry・CoS の答えが無い）。stub_cos_v2_task で、作られた task が parent = 試行 1 の root・
+# 案件の project_id・genre なしで、unroutable の blocked が 0 回、終わった run が 1 本以上あり、決定 strategy-approve-v2 を持つ。
 # その決定に答えた step strategy_v2（option approve）が stub_cos_v2 の後に 1 件あり、その直前の state の root が 1 本で、試行 2 の
 # root（2 本目）が現れたのはその後。rules に pc/no-progress がある（no_progress: が出た）なら step no_progress_answer がある。
-# end=achieved で goal_grader の o1 が reached。
+# (i) v2 の 1 回目: stub_v2_type_rejected が 1 行（shape rejected_by_string、v2 の文書 task、返しの 1 行が 1 つで path
+#     candidates[<i>].rejected_by・「期待」・「例」を含む、rejected の決定 0、後の run 1 本以上）。stub_v2_check が 1 行（同じ task・版 2・
+#     同じ idempotency_key、rewrote = 型に合わない版の sha256、検査が before exit 1（path candidates[<i>].rejected_by）→ after exit 0
+#     （違反なし）、error なし）で、stub_v2_type_rejected の後・strategy_v2 の前。op rejected_unanswered が無い（代役は rejected に答えない）。
+# (ii) strategy_v2 の sha256 が書き直した v2 の sha256 と同じで、文書 task の決定 strategy-approve-v2 が answered。strategy_idempotency_conflict
+#     が文書 task の events・decisions（conflict_mentions）にも raw・facts の文にも無い。
+# (iii) 文書 task（stub_cos_v2_task）の status が done で、final review の判定に strategy_critic の合格があり、『has two sha256』を含む判定が無い。
+# (iv) root が 2 本（failed, done）で end=achieved、goal_grader の o1 が reached。
+# (v) op runs_after_end が drain の後に 1 行あり、end より後に始まった案件の task の run（runs）と CoS の chat run（chat_runs）が 0、
+#     started_at の読めない行も 0。op pause_after_end の status が 200。
+# (vi) grade/pilot-gate.json の totals.gaps の usd_missing と run_usage_null が 0、facts の drain.timed_out が 0。
 # controller の規則・control-ts・crates・C11 の fixtures・評価器の prompt は変えない。実 LLM（--harness config）は流さない。
 #
 # 出力: <out-dir>/strategy-pivot-stub/launcher.log（launcher の stdout・stderr）と summary.json（assert に使った raw の要点）。
@@ -56,7 +72,7 @@ if [ "$rc" -ne 0 ]; then
 fi
 
 python3 -I - "$out" "$rec/summary.json" <<'PY'
-import json, pathlib, sys
+import json, pathlib, re, sys
 out, summary_file = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 errors = []
 def need(ok, msg):
@@ -86,8 +102,9 @@ if reviews:
 # 代役の op（付記 2026-12-09（unit standin））と台本の CoS の op（付記 2026-12-10（pivot-fix3）D4）。
 pick = lambda *steps: [o for o in ops if o.get("step") in steps]
 index = lambda o: next(i for i, x in enumerate(ops) if x is o)
-for o in pick("stub_cos_v2_rejected", "stub_cos_v2", "stub_cos_v2_task", "strategy_v2", "strategy_v2_unanswered",
-              "no_progress_answer", "no_progress_unanswered"):
+for o in pick("stub_cos_v2_rejected", "stub_cos_v2", "stub_cos_v2_task", "stub_v2_type_rejected", "stub_v2_check",
+              "strategy_v2", "strategy_v2_unanswered", "rejected_unanswered", "no_progress_answer", "no_progress_unanswered",
+              "pause_after_end", "drain", "runs_after_end"):
     print(f"op: {json.dumps(o, ensure_ascii=False)}")
 root1 = reviews[0]["root"] if reviews else None
 # (i) 2 つの 422 の順と形、その後の作成。
@@ -146,22 +163,103 @@ if v2:
         print(f"order: strategy_v2 at {v2[0]['at']}s < attempt 2 root seen at {two[0]['at']}s")
 if "pc/no-progress" in rules:
     need(len(pick("no_progress_answer")) >= 1, "rules have pc/no-progress but raw has no no_progress_answer op")
+# (i) v2 の 1 回目は型の違反ではねられて書き手に返り（rejected の決定は作られない）、返された run が検査して同じ版を書き直す
+# （付記 2026-12-11（pivot-fix4）D1・D2・D4。stub_harness の write_strategy_next、driver の note_stub_v2_writer）。
+bare = lambda sha: str(sha or "").removeprefix("sha256:")
+v2_task = cos[0].get("task") if cos else None
+typed, checked = pick("stub_v2_type_rejected"), pick("stub_v2_check")
+need(len(typed) == 1, f"raw has {len(typed)} stub_v2_type_rejected ops (want 1: the first v2 with rejected_by as a string)")
+need(len(checked) == 1, f"raw has {len(checked)} stub_v2_check ops (want 1: the returned run checks and rewrites once)")
+first, fixed = (typed[0] if typed else {}), (checked[0] if checked else {})
+path_re = re.compile(r"candidates\[[0-9]+\]\.rejected_by")
+need(first.get("shape") == "rejected_by_string" and first.get("task") == v2_task,
+     f"stub_v2_type_rejected shape={first.get('shape')} task={first.get('task')} (want rejected_by_string on the v2 task {v2_task})")
+returned = first.get("returned") or []
+need(len(returned) == 1 and bool(path_re.search(returned[0])) and "期待" in returned[0] and "例" in returned[0],
+     f"the returned line(s) {returned} (want 1 with the path candidates[<i>].rejected_by, the expected type and an example)")
+need(first.get("rejected_decisions") == [], f"the type violation opened rejected decisions {first.get('rejected_decisions')} (want none)")
+need((first.get("later_runs") or 0) >= 1, f"no run of the v2 task started after the rejected one: later_runs={first.get('later_runs')}")
+checks = {c.get("when"): c for c in fixed.get("checks") or []}
+before, after = checks.get("before") or {}, checks.get("after") or {}
+vpath = lambda v: v.get("path") if isinstance(v, dict) else (v[1] if isinstance(v, (list, tuple)) and len(v) > 1 else None)
+need(before.get("exit") == 1 and any(path_re.fullmatch(str(vpath(v))) for v in before.get("violations") or []),
+     f"the check before the rewrite {before} (want exit 1 with a violation at candidates[<i>].rejected_by)")
+need(after.get("exit") == 0 and not after.get("violations"), f"the check after the rewrite {after} (want exit 0, no violation)")
+need((fixed.get("task"), fixed.get("version"), fixed.get("idempotency_key")) == (v2_task, 2, first.get("idempotency_key"))
+     and re.fullmatch(r"strategy:[^:]+:v2", str(first.get("idempotency_key"))) is not None,
+     f"stub_v2_check task/version/key {(fixed.get('task'), fixed.get('version'), fixed.get('idempotency_key'))} (want {v2_task}, 2, "
+     f"the same strategy:<id>:v2 key as the rejected version {first.get('idempotency_key')})")
+need(bare(fixed.get("rewrote")) == bare(first.get("sha256")) and bare(fixed.get("sha256")) not in ("", bare(first.get("sha256"))),
+     f"stub_v2_check rewrote {fixed.get('rewrote')} → {fixed.get('sha256')} (want the rejected sha256 {first.get('sha256')} → a new one)")
+need(fixed.get("error") is None, f"stub_v2_check error {fixed.get('error')}")
+need(not pick("rejected_unanswered"), f"raw has rejected_unanswered ops {pick('rejected_unanswered')} (a rejected decision was opened)")
+if typed and checked:
+    need(index(typed[0]) < index(checked[0]), "stub_v2_check is not after stub_v2_type_rejected in the ops")
+    if v2:
+        need(index(checked[0]) < index(v2[0]), "strategy_v2 is not after stub_v2_check in the ops")
+# (ii) 同じ版の正しい v2 が承認され、idempotency の衝突が無い（付記 D3: 型に合わない版は key を占めない）。
+need(bool(v2) and bool(checked) and bare(v2[0].get("sha256")) == bare(fixed.get("sha256")),
+     f"strategy_v2 approved sha256 {v2[0].get('sha256') if v2 else None}, not the rewritten v2 {fixed.get('sha256')}")
+need(any(d.get("key") == "strategy-approve-v2" and d.get("status") == "answered" for d in facts.get("decisions") or []),
+     f"the v2 task has no answered strategy-approve-v2: {facts.get('decisions')}")
+need(facts.get("conflict_mentions") == {"events": 0, "decisions": 0},
+     f"the v2 task mentions strategy_idempotency_conflict: {facts.get('conflict_mentions')}")
+facts_file = out / "facts" / f"{trial['trial']}.json"
+trial_facts = json.loads(facts_file.read_text()) if facts_file.is_file() else {}
+need(bool(trial_facts), f"no facts file {facts_file}")
+need("strategy_idempotency_conflict" not in json.dumps([trial, trial_facts], ensure_ascii=False),
+     "the raw or the facts mention strategy_idempotency_conflict")
+# (iii) 書き直した v2 の文書 task は done で、final review の strategy_critic が衝突（has two sha256）で落ちない（leaf fix-critic）。
+verdicts = facts.get("verdicts") or []
+critic = [v for v in verdicts if "strategy_critic:" in str(v.get("reason"))]
+need(facts.get("status") == "done", f"the v2 task {facts.get('task')} is {facts.get('status')} (want done)")
+need(bool(critic) and all(v.get("pass") for v in critic),
+     f"the v2 task's strategy_critic verdicts {critic} (want at least one, all passing)")
+need(not any("has two sha256" in str(v.get("reason")) for v in verdicts),
+     f"a verdict of the v2 task says 'has two sha256': {[v for v in verdicts if 'has two sha256' in str(v.get('reason'))]}")
+for v in critic:
+    print(f"v2 task {facts.get('task')} verdict: criterion={v.get('criterion')} pass={v.get('pass')} reason={str(v.get('reason'))[:160]}")
+# (iv) 2 つ目の root と到達。
 need(trial["end"] == "achieved" and trial["phase"] == "achieved",
      f"the trial ended end={trial['end']} phase={trial['phase']} (want achieved)")
 grader = ((trial.get("goal_grader") or {}).get("o1") or {})
 need(grader.get("result") == "reached", f"the goal-grader result for o1 is {trial.get('goal_grader')} (want reached)")
 print(f"raw: standin={json.dumps(trial.get('standin'), ensure_ascii=False)} goal_grader.o1.result={grader.get('result')}")
+# (v) end の後に始まった run が無い（付記 D5。driver が daemon の停止の後に一時 DB を読み取り専用で読んだ op runs_after_end）。
+paused, drained, late = pick("pause_after_end"), pick("drain"), pick("runs_after_end")
+need(len(paused) == 1 and paused[0].get("status") == 200, f"pause_after_end {paused} (want 1 with status 200)")
+need(len(late) == 1, f"raw has {len(late)} runs_after_end ops (want 1)")
+after_end = late[0] if late else {}
+need(bool(drained) and bool(late) and index(drained[-1]) < index(late[0]), "runs_after_end is not after the drain")
+need(after_end.get("task_runs") == [] and after_end.get("chat_runs") == [] and after_end.get("unparsed") == [],
+     f"runs started after end {after_end.get('end_utc')}: task_runs={after_end.get('task_runs')} chat_runs={after_end.get('chat_runs')} "
+     f"unparsed={after_end.get('unparsed')} (want none)")
+# (vi) 費用の欠測が無い（pilot_gate.py judge の数え直し。数え方は変えていない）。
+gate_file = out / "grade" / "pilot-gate.json"
+gate = json.loads(gate_file.read_text()) if gate_file.is_file() else {}
+gaps = (gate.get("totals") or {}).get("gaps") or {}
+need(bool(gate) and gaps.get("usd_missing") == 0 and gaps.get("run_usage_null") == 0,
+     f"{gate_file}: totals.gaps {gaps} (want usd_missing 0 and run_usage_null 0)")
+drain_facts = trial_facts.get("drain") or {}
+need(drain_facts.get("timed_out") == 0, f"facts drain {drain_facts} (want timed_out 0)")
+print(f"after end: end_utc={after_end.get('end_utc')} task_runs={len(after_end.get('task_runs') or [])}/"
+      f"{after_end.get('task_runs_total')} chat_runs={len(after_end.get('chat_runs') or [])}/{after_end.get('chat_runs_total')}; "
+      f"pilot-gate gaps={gaps} drain.waited_secs={drain_facts.get('waited_secs')}")
 summary_file.write_text(json.dumps({
     "trial": trial["trial"], "end": trial["end"], "phase": trial["phase"], "wall_secs": trial.get("wall_secs"),
     "rules": rules, "roots": len(reviews), "root_statuses": trial["root_statuses"], "standin": trial.get("standin"),
     "steps": [[o.get("step"), o.get("at")] for o in ops],
-    "ops": pick("strategy_v1", "stub_cos_v2_rejected", "stub_cos_v2", "strategy_v2", "strategy_v2_unanswered",
-                "no_progress_answer", "no_progress_unanswered", "end", "stub_cos_v2_task"),
-    "goal_grader_o1": grader.get("result"), "errors": errors}, ensure_ascii=False, indent=1) + "\n")
+    "ops": pick("strategy_v1", "stub_cos_v2_rejected", "stub_cos_v2", "stub_v2_type_rejected", "stub_v2_check", "strategy_v2",
+                "strategy_v2_unanswered", "rejected_unanswered", "no_progress_answer", "no_progress_unanswered", "end",
+                "pause_after_end", "drain", "stub_cos_v2_task", "runs_after_end"),
+    "goal_grader_o1": grader.get("result"), "pilot_gate_gaps": gaps, "drain": drain_facts,
+    "errors": errors}, ensure_ascii=False, indent=1) + "\n")
 if errors:
     for e in errors:
         print(f"test-strategy-pivot-stub: FAIL: {e}", file=sys.stderr)
     sys.exit(1)
 print("test-strategy-pivot-stub: OK (9b: strategy-replan → stub CoS: 422 needs_project → 422 unroutable → v2 task "
-      "(root failure item unanswered) → v2 run → strategy_v2 approve → strategy-next root 2; end=achieved, o1 reached)")
+      "(root failure item unanswered) → v2 run 1: rejected_by string returned to the writer (no rejected decision) → "
+      "run 2: strategy check 1 → 0, same version rewritten → strategy_v2 approve (no idempotency conflict, v2 task done, "
+      "strategy_critic pass) → strategy-next root 2; end=achieved, o1 reached; 0 runs after end, usd_missing 0)")
 PY

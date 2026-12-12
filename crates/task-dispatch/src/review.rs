@@ -318,6 +318,7 @@ pub fn reviewer_hint() -> WorkerHint {
 }
 
 mod critic;
+pub(crate) use critic::subjects_in as critic_subjects_in;
 /// ADR 2026-12-06-goal-loop-controller-holder D2: strategy root の final review の暗黙の条件 `goal_grader`。
 pub mod goal_grader;
 /// ADR 2026-11-22-parent-checkpoint-evaluator D2.3・D3.4: 親の途中評価の run の起動の条件・試行の記録・決着。

@@ -3,6 +3,21 @@
 use super::*;
 use crate::{run_settlement, sessions};
 
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D8: atomic の run の決定の要求の結果（`found`。
+/// `Dispatcher::worker_decisions`）と task の retry の数え（`attempts`・`budget.max_retries`）を
+/// `run_settlement::settle_task_run_decisions` に渡し、その trigger と outcome の文を返す（判断はそちら。ここは値を詰めるだけ）。
+fn atomic_decisions(
+    task: &Task,
+    found: Option<&WorkerDecisions>,
+    trigger: Trigger,
+    outcome: String,
+) -> (Trigger, String) {
+    let held = found.filter(|f| f.self_hold).map(|f| f.count);
+    let returned = found.map_or(&[][..], |f| &f.returned[..]);
+    let retries = (task.attempts, task.budget.max_retries);
+    run_settlement::settle_task_run_decisions(held, returned, retries, trigger, outcome)
+}
+
 fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
         .arg("-C")
@@ -546,13 +561,14 @@ impl Dispatcher {
             };
             if let Some(f) = found.as_ref().filter(|f| f.self_hold) {
                 run_settlement::hold_for_worker_decisions(&mut settled, wu, f.count);
+            } else if let Some(f) = &found {
+                let retries = task.budget.max_retries;
+                run_settlement::return_to_writer(&mut settled, wu, &units, retries, &f.returned);
             }
             if let Some(request) = settled.auto_leaf_request.take() {
                 let f = found.get_or_insert_with(|| WorkerDecisions {
-                    events: vec![],
-                    held_rows: vec![],
                     self_hold: true,
-                    count: 0,
+                    ..WorkerDecisions::default()
                 });
                 f.events.push(Event::DecisionRequested {
                     decision: Box::new(request),
@@ -680,10 +696,8 @@ impl Dispatcher {
         // 決める）の `decisions` を記録し、`self` なら答えまで run を起こさない（`decision_self_hold`。答えは次の run の `answers`）。
         if current_wu.is_none() && run_settlement::task_records_decisions(run_end, &trigger) {
             worker_decisions = self.worker_decisions(&task, None, &run_id)?;
-            if let Some(f) = worker_decisions.as_ref().filter(|f| f.self_hold) {
-                (trigger, outcome_str) =
-                    run_settlement::hold_task_for_worker_decisions(trigger, &outcome_str, f.count);
-            }
+            (trigger, outcome_str) =
+                atomic_decisions(&task, worker_decisions.as_ref(), trigger, outcome_str);
         }
         // ADR-0054 D1（Phase 67）: CoS の対話 run（継続セッション）は、この run の usage を
         // `node_sessions.approx_tokens` に積む（rollover 判定の材料。turns も 1 進む）。継続セッションの

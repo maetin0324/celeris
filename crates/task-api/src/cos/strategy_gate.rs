@@ -19,6 +19,7 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use task_core::decision::{DecisionRecord, DecisionRow};
+use task_core::local_machine::WorkspaceRoots;
 use task_core::model::{Status, Task, TaskId};
 use task_core::project_proposal::sha256_hex;
 use task_core::store::SqliteStore;
@@ -187,7 +188,10 @@ fn violations(
             sha256: artifact.sha256.clone(),
             run_id: run_id.clone(),
         },
-        key_sha256s: produced.iter().map(|(_, a)| a.sha256.clone()).collect(),
+        // 付記 2026-12-11（pivot-fix4）D3: 型に合わない記録と書き換わった記録は key を占めない（承認の要求の検査と同じ判定）。
+        key_sha256s: strategy::record_sha256s(produced.iter().map(|(_, a)| a), |a| {
+            crate::files::artifact_bytes(store, roots, &source, &a.path)
+        }),
         chain: Vec::new(),
         approval: None,
         latest_approved_version: None,
@@ -207,7 +211,7 @@ fn violations(
     }
     out.extend(strategy::validate_document(&bytes, &ctx));
     if let Some(doc) = &doc {
-        let facts = execution_facts(store, &source, doc, &ctx.chain, body, strategy)?;
+        let facts = execution_facts(store, roots, &source, doc, &ctx.chain, body, strategy)?;
         out.extend(strategy::check_execution(doc, &facts));
     }
     Ok(out)
@@ -216,15 +220,20 @@ fn violations(
 /// ADR 2026-11-22-strategy-review-critic D5: 実行の入口の事実（読むだけ。規則は `check_execution`）。
 fn execution_facts(
     store: &SqliteStore,
+    roots: &WorkspaceRoots,
     source: &Task,
     doc: &StrategyDocument,
     chain: &[PreviousVersion],
     body: &Value,
     strategy: &StrategyRef,
 ) -> Result<ExecutionFacts, ApiProblem> {
-    // D3.7: Critic の対象は文書を作った task の全 run の成果物から導く（衝突した版は対象でない）。
+    // D3.7: Critic の対象は文書を作った task の全 run の成果物から導く（衝突した版は対象でない）。記録を数えるかは
+    // 付記 2026-12-11（pivot-fix4）D3 の判定で、key_sha256s と同じ読み手で file を読む。
     let events = store.events_for(source.id).map_err(store_problem)?;
-    let critiqued = critic_subjects(&events).iter().any(|s| {
+    let subjects = critic_subjects(&events, |a| {
+        crate::files::artifact_bytes(store, roots, source, &a.path)
+    });
+    let critiqued = subjects.iter().any(|s| {
         !s.conflict && s.name == strategy.name && bare(&s.sha256) == bare(&strategy.sha256)
     });
     // D2.3: 参照した版と鎖の前の版（`chain[i]` は `version - 1 - i`）の X(v)。

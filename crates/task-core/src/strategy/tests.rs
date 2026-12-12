@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::*;
 
+mod hint;
 mod review;
 
 const P: &str = "01M2WTS3DKNZBSZ2JMVB4CZMBW";

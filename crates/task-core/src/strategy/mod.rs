@@ -6,6 +6,9 @@
 //! 検査は最初の違反で止まらず、違反を規則（[`Rule`]）つきで全部返す。
 
 pub mod envelope;
+mod hint;
+mod locate;
+mod records;
 pub mod review;
 #[cfg(test)]
 mod tests;
@@ -449,8 +452,16 @@ pub struct Violation {
     pub detail: String,
 }
 
+/// 違反 1 件の文 `<code> <path>: <detail>`（worker の承認の要求の拒否の理由と `celerisctl strategy check` の出力が使う）。
+impl std::fmt::Display for Violation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}: {}", self.rule.code(), self.path, self.detail)
+    }
+}
+
 /// 成果物の name（D3.1）。定義は leaf の `strategy_ref`（`proposal_review_wire` が循環に入らずに使う）。
 pub use crate::strategy_ref::artifact_name;
+pub use records::{approval_request, counts_record, record_sha256s};
 
 /// D1.4: 文書の idempotency の key。
 pub fn idempotency_key(strategy_id: &str, version: u32) -> String {
@@ -716,13 +727,27 @@ fn parse_document<'b>(
         .filter(|k| !obj.contains_key(*k))
         .collect();
     for key in &missing {
-        push(out, Rule::Required, *key, "必須の欄が無い");
+        push(
+            out,
+            Rule::Required,
+            *key,
+            format!("必須の欄が無い。{}", hint::expectation(key)),
+        );
     }
+    // 付記 2026-12-11（pivot-fix4）D2: serde の誤りの位置を欄の path にし、期待する型と正しい例を足す。
     match serde_json::from_value::<StrategyDocument>(value) {
         Ok(doc) => Some((text, doc)),
         Err(e) => {
             if missing.is_empty() {
-                push(out, Rule::Shape, "", format!("欄の型・語彙が違う: {e}"));
+                let message = e.to_string();
+                let path = locate::field_path::<StrategyDocument>(text, &message);
+                let expectation = hint::expectation(&path);
+                push(
+                    out,
+                    Rule::Shape,
+                    path,
+                    format!("欄の型・語彙が違う: {message}。{expectation}"),
+                );
             }
             None
         }

@@ -50,7 +50,34 @@ CoS の skill `cos-operator` は版 13。[runbook.md](../runbook.md) の『pivot
 - 「owner 地図に `settle_task_run_decisions` を足す」（fix-atomic.md の提案）: この WU で足した。
 
 ## 提出時の HEAD の検査
-@@RESULTS@@
+2026-12-12 05:50Z〜06:02Z に、commit「pivot-fix4 reclose2: 記録 pivot-fix4.md に D8・atomic の返しの上限・skill 版 13 を足し、runbook の返しの止まり方を D8 に揃え、
+owner 地図に settle_task_run_decisions を足す」の HEAD で流した（code は段 atomret の統合と同じ）。その後の commit「pivot-fix4 reclose2: 記録に提出時の HEAD の検査と
+stub の手順の結果を書く」は pivot-fix4.md とこの記録だけを変え、その後に文書の検査・fmt・test-affected を流し直した（下の「結果の commit の後」）。
+- `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/reclose2-stub"` → **exit 0**（05:50:10Z〜05:54:37Z、267 秒、launcher `exit=0 wall=267s`）。
+  - 試行（C11 new seed 1）: `end=achieved`・phase `achieved`・root `failed`,`done`・wall 176 秒・goal_grader の o1 `reached`。
+  - op `stub_v2_type_rejected`（131.6 秒）: shape `rejected_by_string`、version 2、key `strategy:c11-pilot:v2`、返しの 1 行は path `candidates[0].rejected_by`・期待・例を含む、
+    `rejected_decisions` `[]`、`later_runs` 1（文書 task の `max_retries` 2 で返しが retry になった）。op `rejected_unanswered` 0 行。
+  - op `stub_v2_check`: 検査 exit 1（path `candidates[0].rejected_by`）→ exit 0、同じ version・key、sha256 は書き直した別の値。op `strategy_v2`（132.7 秒）: 代役の approve 1 件。
+  - op `stub_cos_v2_task`: status done、worker の run 3 本・reviewer 1 本、criterion 2 は `strategy_critic: ok (1 subject(s))`。
+  - op `pause_after_end` status 200、op `drain` waited 2.0 秒・timed_out `[]`、op `runs_after_end` は `task_runs=0/13 chat_runs=0/10`、pilot-gate の gaps は `usd_missing` 0 を含め全て 0、
+    `pilot-budget.json` の `stopped_by` null。出力の全文は run の成果物 `reclose2-stub.log`。
+- `bash scripts/dev/test-affected.sh` → **exit 0**（184 秒）。「試験対象の変更なし（docs のみ等）」。repo health `verdict=pass`・`fail_grade=0`・`new=0`・`worsened=3`・`existing=706`、
+  health の道具の試験 `Ran 126 tests`・OK、`repo_health_gate: all checks passed`。
+- `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p task-worker -p celerisctl --status-level pass -E 'test(/strategy_rewrite_/)'` → **exit 0**（111 秒）、
+  `28 tests run: 28 passed, 6938 skipped`。`strategy_rewrite_approve_top_level_atomic_return_stops_at_max_retries`（1.083 秒）・`strategy_rewrite_approve_atomic_settlement_retries_then_asks`・
+  `strategy_rewrite_approve_atomic_worker_error_not_replaced`・`strategy_rewrite_approve_leaf_returned_request_retries_the_unit_then_valid_v2_holds_it`（2.409 秒）・
+  `strategy_rewrite_approve_leaf_settlement_replaces_only_the_completion`・`strategy_rewrite_skill_returned_known_by_check` を含む。
+- `cd scripts/dev/long-horizon-pilot && python3 -m unittest -k strategy_rewrite test_driver_usage test_stub_cos` → **exit 0**、`Ran 19 tests`・OK。
+- `cargo clippy --workspace -- -D warnings` → **exit 0**（68 秒）。`cargo fmt --all -- --check` → **exit 0**。
+- 文書の検査 5 つ（`check-doc-links.sh`・`check-adr-numbers.sh`・`progress-index.sh --check`・`check-doc-layout.sh scripts/dev/docs-layout.tsv`・`check-human-text.py`）→ 5 つとも **exit 0**。
+- runbook の確認 4 の 18 行（repo を手元、branch 名を `HEAD` に替えて）→ 18 行とも `ok`。
+- 禁止の path: task の最初の commit の親と HEAD の `git diff --name-only` → 0 行。`git merge-base HEAD celeris/01M985CY47M9DDTT43VJNZPJYG` との `git diff --quiet` → exit 0。
+- 範囲 `sh "$CELERIS_WU_SCOPE_PATHS"` → `docs/architecture-map.md`・`pivot-fix4.md`・`pivot-fix4/reclose2.md`・`runbook.md` の 4 つだけ。
+
+### 結果の commit の後
+commit「pivot-fix4 reclose2: 記録に提出時の HEAD の検査と stub の手順の結果を書く」の後に、文書の検査 5 つ・`cargo fmt --all -- --check`・
+`bash scripts/dev/test-affected.sh`・範囲 `sh "$CELERIS_WU_SCOPE_PATHS"` を流し直し、上と同じ結果（全て exit 0、範囲は同じ 4 path）だった。code は変えていないので、
+stub の手順・nextest・Python の試験・clippy は流し直していない。
 
 ## commit
 - pivot-fix4 reclose2: 記録 pivot-fix4.md に D8・atomic の返しの上限・skill 版 13 を足し、runbook の返しの止まり方を D8 に揃え、owner 地図に settle_task_run_decisions を足す

@@ -557,6 +557,7 @@ fn dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach() {
     server.join().unwrap();
 
     let err = result.expect_err("no notice reaches the waits, so the campaigns cannot finish");
+    eprintln!("drive error: {err}");
     assert!(err.starts_with("stalled:"), "{err}");
     assert!(
         !err.contains("wall cap"),

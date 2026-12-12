@@ -39,6 +39,7 @@ use std::{
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use task_core::cluster_job::ClusterJobWait;
 use task_core::local_machine::WorkspaceRoots;
 use task_core::{SqliteStore, Status, TaskId};
 use task_dispatch::{
@@ -1160,7 +1161,8 @@ impl CelerisSide {
     }
 
     /// 全 campaign を投入し、全 root task が終端になるまで tick を回す。投入は scenario の到着間隔に従い
-    /// 論理時計の上で行う。観測上限（論理秒・壁時計）を超えたら Err。
+    /// 論理時計の上で行う。観測上限（論理秒・壁時計）を超えたら Err。静止して次の出来事が無く、来る poll も無い
+    /// （`waiting` の wait が無い、または poll が無効）ときも、上限を待たずに理由の文で Err（[`Self::stall_reason`]）。
     pub async fn drive(&mut self, t: &dyn Transport) -> Result<DriveReport, String> {
         let n = self.shared.spec.point.concurrent_campaigns;
         let started = Instant::now();
@@ -1261,22 +1263,26 @@ impl CelerisSide {
                         self.shared.ext().advance(next).map_err(|e| e.to_string())?;
                         self.shared.clock.advance_to(next);
                     }
-                    // `waiting` の cluster job wait があるのに poll が走っていない: 止まっているのではなく、dispatcher の
-                    // 次の poll を待っている。前の制御 process が起こして結果を返さないまま SIGKILL された poll は
-                    // `last_polled_at` を残すので、再起動した dispatcher は壁時計で `poll_secs` 経つまで同じ wait を
-                    // poll し直さない（`Dispatcher::poll_cluster_job_waits`）。論理時計は進めずに tick を続け、poll
-                    // （poller の呼び出し）が来るのを待つ。上限は壁時計の観測上限（`cap_wall`）。
-                    None if !self
-                        .store
-                        .cluster_job_waits_waiting()
-                        .map_err(|e| e.to_string())?
-                        .is_empty() => {}
                     None => {
-                        return Err(format!(
-                            "stuck: nothing sleeping and campaigns not terminal at logical {} ({statuses:?}); recent events: {}",
-                            self.shared.clock.now(),
-                            self.recent_events()
-                        ));
+                        let waiting = self
+                            .store
+                            .cluster_job_waits_waiting()
+                            .map_err(|e| e.to_string())?;
+                        // `waiting` の cluster job wait があり poll が有効: 止まっているのではなく、dispatcher の次の poll を
+                        // 待っている。前の制御 process が起こして結果を返さないまま SIGKILL された poll は `last_polled_at`
+                        // を残すので、再起動した dispatcher は壁時計で `poll_secs` 経つまで同じ wait を poll し直さない
+                        // （`Dispatcher::poll_cluster_job_waits`）。論理時計は進めずに tick を続け、poll（poller の呼び出し）
+                        // が来るのを待つ。上限は壁時計の観測上限（`cap_wall`）。
+                        // poll が無効（通知主導）なら wait を閉じるのは通知だけで、External は外部時計を進めたときにしか
+                        // 通知を作らず、進める期限も無い。待っても `cap_wall` で落ちるだけなので、ここで落とす
+                        // （ADR 2026-12-12-dagbench-notice-after-wait-stall の付記「drive の静止」）。
+                        let poll_disabled = self
+                            .shared
+                            .poll_disabled
+                            .load(std::sync::atomic::Ordering::SeqCst);
+                        if waiting.is_empty() || poll_disabled {
+                            return Err(self.stall_reason(&waiting, &statuses));
+                        }
                     }
                 }
                 stable = 0;
@@ -1294,6 +1300,49 @@ impl CelerisSide {
             ticks,
             campaigns: self.submitted.clone(),
         })
+    }
+
+    /// 静止して次の出来事が無く、poll も来ないときの Err の文。`waiting` の wait が無ければ `stuck: …`。あれば（poll が
+    /// 無効で、通知だけが閉じられる wait）残った wait の id・状態・task・WorkUnit・run・job の直近の状態を挙げる
+    /// `stalled: …`（ADR 2026-12-12-dagbench-notice-after-wait-stall の付記「drive の静止」）。
+    fn stall_reason(&self, waiting: &[ClusterJobWait], statuses: &[Status]) -> String {
+        let now = self.shared.clock.now();
+        if waiting.is_empty() {
+            return format!(
+                "stuck: nothing sleeping and campaigns not terminal at logical {now} ({statuses:?}); recent events: {}",
+                self.recent_events()
+            );
+        }
+        let waits: Vec<String> = waiting
+            .iter()
+            .map(|w| {
+                let unit = w.work_unit_id.as_deref().map_or("-".to_string(), |id| {
+                    let key = self
+                        .store
+                        .work_units_for(w.task_id)
+                        .ok()
+                        .and_then(|units| units.into_iter().find(|u| u.id == id))
+                        .map_or("?".to_string(), |u| u.key);
+                    format!("{id} {key}")
+                });
+                format!(
+                    "wait {} ({}, task {}, work unit {unit}, run {}, jobs {})",
+                    w.wait_id,
+                    w.state.as_str(),
+                    w.task_id,
+                    w.run_id,
+                    task_core::cluster_job::status_line(&w.job_statuses())
+                )
+            })
+            .collect();
+        format!(
+            "stalled: only cluster job waits that neither a poll nor a notice can reach remain at logical {now} \
+             (polling disabled, {} poll attempts refused; no received notice matched them and nothing is due on \
+             the external clock): {}; campaigns {statuses:?}; recent events: {}",
+            self.poll_attempts(),
+            waits.join("; "),
+            self.recent_events()
+        )
     }
 
     /// 診断用: 各 campaign の root task の直近の event（store から読むだけ）。

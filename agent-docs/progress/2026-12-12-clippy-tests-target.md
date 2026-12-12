@@ -30,6 +30,8 @@ task 01M9KX27182NFCEEGD255Q2S7H の進捗 [2026-12-12-replan-integration-repair-
 - `clippy-tests entry: 検査の入口 3 か所と指示の文書の clippy を cargo clippy --workspace --all-targets -- -D warnings にする（人の決定 clippy-test-targets = all-targets）`
   — 下の「入口の変更」の 12 file。
 - `clippy-tests progress: 人の決定 all-targets と入口の変更・検査の結果を書く` — この file（status done）。
+- `clippy-tests progress: 提出時の test-affected.sh の結果を書く`・`clippy-tests progress: 記入の後の検査の結果を書く（入口の変更の後）`・
+  `clippy-tests progress: 変更の一覧に記入の commit を足す` — この file の「証拠」節と「変更」節の記入。
 
 ## 直す前に落ちた指摘（全数 21 件・15 の compile 単位）
 

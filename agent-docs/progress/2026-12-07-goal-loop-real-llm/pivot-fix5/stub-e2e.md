@@ -102,6 +102,10 @@ repro-chat が特定した入力は、root の完了のまとめ（`cos_chat/roo
   変更 0、pivot-fix5 の commit 0。
 - `bash -n scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh`: exit 0。
 - `bash scripts/dev/test-affected.sh --list`: 対象の crate なし（出力 0 行、exit 0）。Rust を変えていないので `cargo clippy` の結果は base から変わらない。
+- `bash scripts/dev/test-affected.sh`: exit 0、264 秒。repo-health（base は main の merge-base）は verdict=pass（fail_grade 0、new 0、worsened 3 =
+  fix-chat の記録と同じ既存の warning）。script の試験（long-horizon-pilot の Python の unittest・`test-git-seed`・`test-stub-reviewer`・
+  `test-launcher-refusals` の 7 件の拒否）が通過。crate の試験は対象なし。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。`cargo fmt --all -- --check`: exit 0。
 
 ## 未解決事項
 

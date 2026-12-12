@@ -105,6 +105,24 @@ done を返した（下の「範囲の check と plan_issue（解決済み）」
 - WU の範囲の check（計画の `scope` の command）→ 前の試行は exit 1（範囲外は `scripts/dev/long-horizon-pilot/test_stub_cos.py` だけ）。
   計画 v6 の範囲では exit 0（下の「計画 v6 での流し直し」）。
 
+## 計画 v6 での流し直し
+計画 v6 で範囲が直った後、前の試行の commit（code・`stub_harness.py`・`test_stub_cos.py`）を変えずに、提出時の HEAD（記録の commit
+「記録の範囲の check と plan_issue を計画 v6 で解決済みにする」の後。その後の commit はこの記録の結果を書くだけ）で計画の check を全て流し直した。
+- 範囲の check（`scope`）→ **exit 0**（範囲内の変更 path 13 件、範囲外 0 件）。
+- `cargo test -p task-dispatch --lib strategy_rewrite_` → **exit 0**、`7 passed; 0 failed`（固定の名前の 3 つ
+  `strategy_rewrite_approve_top_level_atomic_return_stops_at_max_retries`・`strategy_rewrite_approve_atomic_settlement_retries_then_asks`・
+  `strategy_rewrite_approve_atomic_worker_error_not_replaced` を含む）。
+- `settle_task_run_decisions` の有無と旧い 2 つの関数の無さの grep → **exit 0**。
+- C11 の fixtures・`pilot_gate.py`・評価の script・`approval-item5.json` が pivot-fix4 の最初の commit の親と同じで、`collect_usage` の本体が同じ → **exit 0**。
+- `bash scripts/dev/test-affected.sh && cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → **exit 0**（04:12Z〜04:34Z）。
+  repo-health（基準は main との merge-base）`verdict=pass`・`fail_grade=0`・`new=0`・`worsened=3`（3 つは warning の `dup.contract` 2 件と
+  `dup.public-surface` 1 件で、この WU が変えていない `crates/campaign` と `scripts/dev/long-horizon-pilot/pilot_budget.py` の finding）。
+  crates の nextest `9119 tests run: 9119 passed (11 slow), 36 skipped`、`script bundle SKIP: 0 件`。
+- repo-health を WU の基準で実行: `python3 scripts/dev/repo-health/repo_health.py --repo . --base $CELERIS_WU_BASE --head worktree --policy-version 1`
+  → **exit 0**、`verdict=pass`・`fail_grade=0`・`new=0`・`worsened=0`。
+- stub の手順は流し直していない。code は「stub の手順」（下）を流した後に入力の渡し方だけを変え、判断は同じ。段の統合の後の提出時の HEAD では
+  reclose2 が流し直す。
+
 ## 範囲の check と plan_issue（解決済み）
 - stub の CoS が作る次の版の文書 task の `max_retries` は D8 で 1 以上が要る。base の 0 のまま（`stub_harness.py` と `test_stub_cos.py` を
   base に戻し）この WU の code で `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/stub0"` を流すと **exit 1**

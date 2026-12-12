@@ -133,8 +133,10 @@ release の差し戻しは、この task の範囲の外の不安定な試験に
   - `cargo clippy --workspace -- -D warnings` → exit 0。main の検査の入口（`.config/celeris/workspace.toml`・`CLAUDE.md`）の
     `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
   - `cargo fmt --all -- --check` → exit 0。
-  - `bash scripts/dev/test-affected.sh` → 結果は下の追記に書く。基準が main なので、変えた file はこの進捗 file だけで、走る crate の試験は無い
-    （replay の試験は上で明示して流した）。
+  - `bash scripts/dev/test-affected.sh` → exit 0。基準が main なので、変えた file はこの進捗 file だけで、走る crate の試験は無い
+    （`repo-health: mode=doc-only`、`verdict=pass exit=0 … fail_grade=0 new=0 worsened=0`、`test-affected: 試験対象の変更なし（docs のみ等）`）。
+    replay の試験は上で明示して流した。
+  - `sh scripts/dev/progress-index.sh --check` → exit 0。
 
 ## 本番を変えていないことと、触れていないもの
 

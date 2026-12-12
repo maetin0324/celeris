@@ -93,9 +93,16 @@ updated: 2026-12-12
 - `sh scripts/dev/check-doc-links.sh` → exit 0。
 
 ## 未解決事項
-- `test-strategy-pivot-stub.sh` の結果は下の「stub の手順」に書く（この WU で流せなかった場合は reclose2 が提出時の HEAD で流す）。
+- stub の手順は下の「stub の手順」のとおりこの WU の HEAD で通った。段の統合の後の提出時の HEAD では reclose2 が流し直す。
 - 使い切った後は書き直し 1 回ごとに人の答えが要る（D8 の 3）。実 LLM の CoS が文書 task を `max_retries` 0 で作ると最初の返しで人に聞く。
   CoS の skill の版 13（leaf fix-skill3）で上限と戻り方を書く。
 
 ## stub の手順
-未実行（この節は下の追記で更新する）。
+この WU の code と記録の commit の後の HEAD で実行した（LLM 0、本番に触れない）。
+- `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$TMPDIR/fix-atomic-stub"` → **exit 0**（01:59Z〜02:03Z、launcher `exit=0 wall=230s`）。
+  - 試行 C11 new s1: `end=achieved`・phase `achieved`・root `failed`,`done`・wall 143 秒・goal_grader の o1 `reached`。
+  - op `stub_v2_type_rejected`: shape `rejected_by_string`、version 2、key `strategy:c11-pilot:v2`、返しの 1 行は path `candidates[0].rejected_by`・
+    期待・例を含む、`rejected_decisions` は空、`later_runs` 1（返しが retry になり次の run が起きた。文書 task の `max_retries` は 2）。
+  - op `stub_v2_check`: 検査 exit 1 → exit 0、同じ version・key、sha256 は書き直した別の値。op `strategy_v2`: 代役の approve 1 件。
+  - v2 の文書 task は `done`（worker の run 3 本・reviewer 1 本、`strategy_critic: ok`、衝突の言及 0）。
+  - end の後: `task_runs=0/13 chat_runs=0/10`、pilot-gate の gaps は `usd_missing` 0 を含め全て 0、`drain.waited_secs=2.0`。

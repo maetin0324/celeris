@@ -81,7 +81,7 @@ WU の範囲の check が `scripts/dev/long-horizon-pilot/test_stub_cos.py` を�
   → **25 tests run: 25 passed**（新しい 3 つ、D4・D7 の既存の試験、`decision_fail_closed_*`、`settle_task_run_*` を含む）。
 
 ## 検査で直した点
-- 前の試行の提出の後、計画の check の repo-health（`celeris:repo-health/1`）が `size.responsibility-growth:5ac03d663ce8b3be` で落ちた。
+- 前の試行の提出の後、計画の check の repo-health（`celeris:repo-health/1`）が `size.responsibility-growth`（module の本体の行の合計の finding）で落ちた。
   module `crates/task-dispatch/src/dispatcher` の本体の行の合計が base の 32116 から 32120 に増えた（`atomic_decisions` が入力の struct を
   詰める 15 行で、消した atomic の返しの関数の 11 行より 4 行多い）。`settle_task_run_decisions` の入力を位置の引数にして
   `atomic_decisions` を 11 行にし、合計を 32116（base と同じ）に戻した。`finish_worker_result_with` は 762 行で base と同じ。

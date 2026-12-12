@@ -52,7 +52,7 @@ transaction の中で持ち越す」（付記（2026-12-10）11. の「残る隙
 - 段の統合の開始（repro の WU が足した試験）: `settle_phase_waits_for_stage_integration_repair`（task-dispatch）。統合 WU が repair に
   依存する形でも依存を失った形でも、repair が `ready` の間は `Advance`、done にすると `Integrate`。統合は repair の done より前に始まらない。
 - この WU が提出時の HEAD で再実行: `cargo nextest run -p task-ops --lib -E 'test(/needed_before_hold_race_replan_integration_repair$/)'`
-  → 結果は下の「証拠」。
+  → exit 0（`1 test run: 1 passed, 676 skipped`）。
 
 ## 変えた file（`git diff --name-only $(git merge-base HEAD main)`）
 
@@ -81,7 +81,7 @@ transaction の中で持ち越す」（付記（2026-12-10）11. の「残る隙
   （ADR-0079 付記（2026-12-12）4.）。
 - `git diff --stat $(git merge-base HEAD main) -- crates/task-ops/src/execution/race_tests.rs crates/task-ops/src/execution/replan_stale_tests.rs crates/task-core/migrations/ crates/task-core/src/model/events.rs`
   → 出力なし（exit 0）。race_tests.rs・replan_stale_tests.rs の試験の本文と期待値、migration、event の種類は変わっていない。
-- `rebase_replan_transition`（`crates/task-ops/src/tree_plan.rs`）の本文: base と HEAD の関数本文の diff → 下の「証拠」。
+- `rebase_replan_transition`（`crates/task-ops/src/tree_plan.rs`）の本文: base と HEAD の関数本文の diff → 差分なし（exit 0）。
 - `crates/task-ops/src/replay.rs` の差分は `apply_replan_step` の 1 hunk だけで、統合 WU の依存を組む loop（新しい版の依存に、前の行の依存のうち
   前の版の key と superseded の repair の key に無いものを足す）を `crate::tree_plan::carried_integration_deps(&new_spec.depends_on,
   &row.depends_on, &prev_keys, &superseded_repair_keys)` の呼び出しに置き換えただけ（`git diff $(git merge-base HEAD main) -- crates/task-ops/src/replay.rs`）。
@@ -92,7 +92,13 @@ transaction の中で持ち越す」（付記（2026-12-10）11. の「残る隙
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（closeout の検査の結果を下に書く）
+- `cargo nextest run -p task-ops --lib -E 'test(/needed_before_hold_race_replan_integration_repair$/)'` → exit 0（`1 test run: 1 passed, 676 skipped`）。
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（基準は main）→ exit 0（1108 秒。nextest: `Summary [ 646.627s] 9118 tests run: 9118 passed (10 slow), 35 skipped`。web: `Tests  777 passed (777)`。repo-health: `verdict=pass`）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `diff <(git show $(git merge-base HEAD main):crates/task-ops/src/tree_plan.rs | sed -n '/^fn rebase_replan_transition/,/^}/p') <(sed -n '/^fn rebase_replan_transition/,/^}/p' crates/task-ops/src/tree_plan.rs)` → exit 0（49 行の本文が同じ）。
+- `bash scripts/dev/check-doc-links.sh` → exit 0、`bash scripts/dev/check-adr-numbers.sh` → exit 0、`sh scripts/dev/progress-index.sh --check` → exit 0。
+- 上の検査は closeout の commit（この file と architecture-map の行）の後に実行した。その後の変更はこの節の結果の記入だけ（コードは変えていない）。
 
 ## 未解決
 

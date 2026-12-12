@@ -1298,9 +1298,11 @@ fn wait_until_the_daemon_closes(stream: &UnixStream) {
 
 /// D5: 枠が埋まっているとき、上限を超えた接続への拒否（要求は読まれない）は、controller の client
 /// `injection_ipc::call_raw` に `invalid_request` の 1 応答として届く。要求が受付の判定より先に届いた順では、
-/// daemon は未読の要求を残して close するので client の応答の後の read が ECONNRESET を返し、応答を EOF まで読む
-/// call_raw は応答を受け取っていても `Error::Io` を返す（release gate の
-/// `concurrent_first_request_streams_over_the_limit_are_denied_unread` の `call: Io`）。既存の試験はこの順を作れない:
+/// daemon は未読の要求を残して close するので client の応答の後の read が ECONNRESET を返す。直す前の call_raw は
+/// 応答を EOF まで読み、応答を受け取っていても `Error::Io` を返した（release gate の
+/// `concurrent_first_request_streams_over_the_limit_are_denied_unread` の `call: Io`）。直した call_raw は長さ prefix の
+/// 1 応答を読み、frame の後の ECONNRESET を終わりとする（ADR 2026-11-11-credentiald-passed-stream-wait の付記
+/// 2026-12-12）。close が先の順は `src/injection_ipc.rs` の `over_limit_call_` が確かめる。既存の試験はこの順を作れない:
 /// 前半は長さ prefix だけを読む生の client（`offer_and_read_code`）で、後半の call_raw の loop は黙った接続の枠が
 /// 戻った後に接続が判定される順でしか通らず、枠が戻る前に判定される順はスケジューラ任せで時々しか起きない。
 #[test]
@@ -1333,9 +1335,10 @@ fn over_limit_call_denial_after_the_request_arrived_is_a_reply() {
 
 /// D5 の拒否の 2 つの順で、client の socket の syscall が返すもの（生の client で観測する）。要求が先なら
 /// sendmsg は全 byte を送り、応答の後の read が ECONNRESET（daemon が要求を読まずに close した証拠）。close が先
-/// なら sendmsg が EPIPE で、応答はそれでも読め、その後の read は EOF。call_raw は前者を read_to_end の Err、後者を
-/// sendmsg の失敗として、どちらも `Error::Io` にする。既存の試験は sendmsg の結果を捨て、応答の後を読まないので、
-/// どちらの順が起きたかも、要求が読まれずに残ったかも確かめられない。
+/// なら sendmsg が EPIPE で、応答はそれでも読め、その後の read は EOF。直す前の call_raw は前者を read_to_end の Err、
+/// 後者を sendmsg の失敗として、どちらも `Error::Io` にした。直した call_raw はどちらも応答を返す（付記 2026-12-12）。
+/// 既存の試験は sendmsg の結果を捨て、応答の後を読まないので、どちらの順が起きたかも、要求が読まれずに残ったかも
+/// 確かめられない。
 #[test]
 fn over_limit_call_raw_client_sees_econnreset_or_epipe_by_order() {
     let mut fx = Fx::new(Admission::SameUidHarnessFacts(facts));

@@ -1,18 +1,19 @@
 ---
 title: cargo clippy --workspace --tests の指摘を直し、試験の target を clippy の検査に入れるかを人に決めてもらう
 tasks: [01M9MMY3BZQET7XR9T5YVF9FQT]
-status: blocked
+status: done
 updated: 2026-12-12
 ---
 # cargo clippy --workspace --tests の指摘を直し、試験の target を clippy の検査に入れるかを人に決めてもらう
 
-完了日: 未完了（試験の target を検査に入れるかの人の決定 `clippy-test-targets` を待つ）
+完了日: 2026-12-12
 
 task 01M9KX27182NFCEEGD255Q2S7H の進捗 [2026-12-12-replan-integration-repair-deps](2026-12-12-replan-integration-repair-deps.md) の
 「提案」2 の実装。`cargo clippy --workspace --tests -- -D warnings` が落ちる指摘 21 件を直し、exit 0 にした。`#[allow(...)]` は
-1 件も足していない。試験の target を clippy の検査（WU の check・release gate・CLAUDE.md の必須の検査）に入れるかは、worker の決定
-`clippy-test-targets` で人に聞いている。人の答えが出るまで検査の入口（下の「clippy を呼んでいる場所」）は変えていない。
-基準は `git merge-base HEAD main`。
+1 件も足していない。試験の target を clippy の検査に入れるかは worker の決定 `clippy-test-targets` で人に聞き、人（rmaeda）が
+2026-12-12T11:39:57Z に「入れる: `--all-targets` に置き換える」（推奨どおり）と答えた（operator が取り次いだ）。答えのとおり、
+検査の入口 3 か所と指示の文書の `cargo clippy --workspace -- -D warnings` を `cargo clippy --workspace --all-targets -- -D warnings`
+に置き換えた（下の「入口の変更」）。答えの前の run では入口を変えていない。基準は `git merge-base HEAD main`。
 
 ## 変更（commit の件名）
 
@@ -25,6 +26,10 @@ task 01M9KX27182NFCEEGD255Q2S7H の進捗 [2026-12-12-replan-integration-repair-
   `#[cfg(test)] type WriteHook` の上に置いた `///` の 1 行が production の行に数えられていた。消して両方とも基準と同じ行数に戻した。
 - `clippy-tests progress: 提出時の検査の結果を書く` — この file の「証拠」節。
 - `clippy-tests progress: 記入の後の検査の結果を書く` — 同じ節の、記入の後に再実行した検査の結果。
+- 上の 5 つは人の答えの前の run の commit。次の run で main に rebase した（衝突なし）。
+- `clippy-tests entry: 検査の入口 3 か所と指示の文書の clippy を cargo clippy --workspace --all-targets -- -D warnings にする（人の決定 clippy-test-targets = all-targets）`
+  — 下の「入口の変更」の 12 file。
+- `clippy-tests progress: 人の決定 all-targets と入口の変更・検査の結果を書く` — この file（status done）。
 
 ## 直す前に落ちた指摘（全数 21 件・15 の compile 単位）
 
@@ -66,7 +71,7 @@ command: `cargo clippy --workspace --tests --keep-going -- -D warnings`（直す
 
 ## clippy を呼んでいる場所（`git grep -n "cargo clippy"`、履歴の文書 = progress・ADR・PROGRESS.md・reports を除く）
 
-検査の入口（人が「入れる」と答えたときに変える候補）:
+検査の入口（人の答えの前の HEAD の中身。人の答えのとおり下の「入口の変更」で 3 か所とも `--all-targets` に替えた）:
 
 | 場所 | 中身 | 何が使うか |
 |---|---|---|
@@ -106,41 +111,92 @@ rustc-wrapper（sccache）。依存 crate は build 済み。各測定の前に 
 - touch を使った増分の測定（task-dispatch の `lib.rs` を touch）は、順番によって 2 本目が検査し直したり（23 秒）、し直さなかったり
   （1〜2 秒）して揃わなかった。原因は確かめていないので判断材料にしない（生の値は run の artifacts の `logs/timing*.tsv`）。
 - 直す前の `--tests` は最初に落ちた crate で止まる（`--keep-going` 無しで 54.0 秒・exit 101、`--keep-going` 付きで 68.9 秒・exit 101）。
+- 入口を替えた後（main に rebase し、`clippy-tests entry: …` の commit の後）の参考値: `cargo clippy --workspace --all-targets -- -D warnings`
+  は 187.0 秒（user 459.4 秒、load average 24〜42。rebase で main の変更が入った crate と task-worker を検査し直した。member を消して
+  そろえた測定ではない）。直後の `--tests` は 2.4 秒（`--all-targets` の結果を使い回した）、直後の試験なしは 64.6 秒（検査し直した）。
 
 ## 増える指摘の数
 
 - `cargo clippy --workspace -- -D warnings`（試験の target を含まない）は直す前も 0 件・exit 0。
 - `--tests` を足すと、直す前は 21 件（binary ごとに数えて 24 件）増え、exit 101。直した後は 0 件・exit 0。
 - `--all-targets`（`--tests` に lib・bin の通常の検査と example 9 個・bench を足したもの。workspace に bench は無い）も直した後は 0 件・exit 0。
+- main（replay-apply-hold の 5 commit を含む）に rebase した後も `--all-targets` は 0 件・exit 0（下の証拠）。
 
-## 人への決定（`clippy-test-targets`）
+## 人への決定（`clippy-test-targets`）と答え
 
-worker の決定で人に聞いている（`needed_before: self`）。選択肢:
+worker の決定で人に聞いた（`needed_before: self`）。選択肢は 3 つ:
 
 1. 入れる（`--all-targets` に置き換え）: 入口の 3 か所の `cargo clippy --workspace -- -D warnings` を `cargo clippy --workspace --all-targets -- -D warnings`
-   に替え、上の指示の文書を同じ変更で揃える。1 回 54〜67 秒が約 151 秒になる。`README.md:179` と一致する。
+   に替え、上の指示の文書を同じ変更で揃える。1 回 54〜67 秒が約 151 秒になる。`README.md:179` と一致する。（推奨）
 2. 入れる（`--tests` を足す）: 入口の 3 か所に `cargo clippy --workspace --tests -- -D warnings` を足す。1 回あたり約 +100 秒。
-3. 入れない: 入口は変えない。理由（WU の check ごとの時間を増やさない）をこの file に残し、試験の指摘は今回のように別 task でまとめて直す。
+3. 入れない: 入口は変えない。
+
+答え: 1（all-targets）。人（rmaeda）が 2026-12-12T11:39:57Z に決め、operator（claude-code-ops-session）が取り次いだ。operator は
+人に、直した 21 件、入口を変えない間は試験の lint がたまること、検査 1 回が 54〜67 秒から約 151 秒になること、release.sh の変更は
+selfdeploy の設計 review の対象になることを示した。
+
+## 入口の変更（人の答えのとおり）
+
+どれも `cargo clippy --workspace -- -D warnings` → `cargo clippy --workspace --all-targets -- -D warnings` の置き換えだけ
+（`implementer.md` だけは `-p <crate>` の形なので `cargo clippy -p <crate> --all-targets -- -D warnings`）。
+
+検査の入口（3 か所）:
+
+| 場所 | 変えた後 |
+|---|---|
+| `.config/celeris/workspace.toml:20` | `check = ["bash scripts/dev/test-affected.sh", "cargo clippy --workspace --all-targets -- -D warnings", "cargo fmt --all -- --check"]` |
+| `scripts/selfdeploy/release.sh:473` | `run_step cargo-clippy "$BUILD" -- cargo clippy --workspace --all-targets -- -D warnings`（段の名 `cargo-clippy` は変えない） |
+| `CLAUDE.md:15` | 「各Phase完了時に必ず」の clippy を `cargo clippy --workspace --all-targets -- -D warnings` に |
+
+同じ変更で揃えた指示・説明の文書（9 file）: `.claude/agents/auditor.md:11`、`.claude/agents/implementer.md:11`、
+`agent-docs/GOAL_TEMPLATE.md:3`、`agent-docs/guides/progress-files.md:36`、`docs/guides/workspace.md:19`、
+`docs/guides/browser-capability.md:92`、`docs/ops/selfdeploy.md:127`、`docs/architecture-map.md:215`（禁止事項の行の検査の欄）、
+`crates/task-worker/src/claude_code/prompt.rs:1267`・`:1990`（planner への指示文の例。文字列だけ）。
+
+変えなかったもの: 履歴の文書（`agent-docs/progress/`・`docs/progress/`・ADR・`agent-docs/PROGRESS.md`）、試験の入力
+（`crates/task-core/src/workspace_config.rs:195`・`crates/task-core/src/execution/tests.rs`・`crates/task-worker/src/check_slots/tests.rs:169`・
+`crates/task-api/tests/fixtures/` の events など。過去の command の文字列を入力に使う）、計測の台本（`scripts/dev/edit-activate-baseline.sh`・
+`scripts/dev/llm-improve/trial.sh`）、段の名を照合する `scripts/selfdeploy/tests/release_*` と `docs/ops/project-controller.md:231`。
+`git grep -n "cargo clippy --workspace -- -D warnings"` の残りは上の履歴の文書・試験の入力・`docs/adr/2026-10-09-cos-task-repository-required.md:60`（ADR）だけ。
+
+### 設計 brief（`scripts/selfdeploy/release.sh` は高 risk の path class `selfdeploy`）
+
+1. 根本原因: 検査の入口の clippy が lib・bin だけを見て、試験の target（`#[cfg(test)]`・`tests/`・example）の lint が検出されずにたまった（21 件）。
+2. 責務 owner: 入口の 3 か所（WU の check = `.config/celeris/workspace.toml`、release gate = `release.sh` の段 `cargo-clippy`、agent の必須規則 = `CLAUDE.md`）。
+3. 既存の再利用先: 既存の段 `cargo-clippy` と `run_step`。新しい段・台本は足さない。
+4. 選択肢: `--all-targets` に置き換え（採用。人の決定）、`--tests` を足す、入れない。`--all-targets` は 1 本の command で lib・bin・試験・example を見る。
+5. 新しい状態・分岐・fallback・port: 無し（command の引数を 1 つ足すだけ）。
+6. 撤去対象: 旧い `cargo clippy --workspace -- -D warnings` は入口と指示の文書から消した（新旧の両方を走らせる形にしていない）。
+7. 不変条件: `unpromoted-release-no-takeover` は変わらない（段の順・名・失敗で release を作らない扱いは同じ）。段の名で gate.json を照合する
+   self-test `scripts/selfdeploy/tests/release_web_required.sh`・`release_parallel_test_gate.sh`・`release_host_tests_gate.sh` を流して exit 0（下の証拠）。
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-- `bash scripts/dev/test-affected.sh` → exit 0（1331 秒。nextest: `Summary [ 803.499s] 9121 tests run: 9121 passed (18 slow), 35 skipped`。
-  web: `Tests  777 passed (777)`。test-ts-verify: `20 passed, 0 failed`。repo-health: `verdict=pass`、new=0・worsened=0）。
+main に rebase し、`clippy-tests entry: …` の commit の後に実行した。
+
+- `cargo clippy --workspace --all-targets -- -D warnings`（新しい入口の command）→ exit 0（187.0 秒。表示は vendor の deno_core の
+  `set_linger` の warning 1 件だけで、workspace member の指摘は 0 件）。
 - `cargo clippy --workspace --tests -- -D warnings` → exit 0（受け入れ条件 0）。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
-- 上の 4 つは `clippy-tests fix: work_units.rs …` の commit の後に実行した。その後の変更はこの節の記入だけで、記入の後に
-  `bash scripts/dev/check-health.sh`・`sh scripts/dev/progress-index.sh --check`・`cargo fmt --all -- --check` を再実行した（下）。
-- 記入の後: `bash scripts/dev/check-health.sh` → exit 0（`verdict=pass`、new=0・worsened=0）。`sh scripts/dev/progress-index.sh --check` → exit 0。
-  `cargo fmt --all -- --check` → exit 0。
+- release gate の self-test（段の名 `cargo-clippy` で gate.json を照合する）: `bash scripts/selfdeploy/tests/release_web_required.sh` → exit 0
+  （`release_web_required: ok`、40 秒）、`release_host_tests_gate.sh` → exit 0（10 秒）、`release_parallel_test_gate.sh` → exit 0（26 秒）。
+  最初の 1 回は 3 本とも出力の無いまま `timeout 300` で打ち切られた（exit 124）。同じ時刻に本番の release.sh（main の HEAD の release）が
+  走っていた。原因は確かめていない。再実行では 3 本とも上の秒数で exit 0。
+- `bash scripts/dev/test-affected.sh` → TEST_AFFECTED_RESULT
 
 ## 未解決
 
-- 人の決定 `clippy-test-targets` の答え。答えが出るまで検査の入口は変えない。「入れる」なら次の run で入れ、入れた場所と差分をここに書く。
 - touch を使った増分の測定が順番で揃わなかった原因（上の所要時間の節）。
-- 本番への移行: 無し（今回の変更は試験と `#[cfg(test)]` のコードだけ。config・DB の書き換えは無い）。
+- release gate の self-test の最初の実行が 300 秒で止まった原因（上の証拠）。
+
+## 本番への移行
+
+- config・DB の書き換えは無い。
+- release gate の clippy は、release を作るときに走る `release.sh`（本番の `current` の release の中の写し）で決まる。この commit を含む
+  release が昇格した後の release から `--all-targets` になる（この commit を含む release 自身の gate は旧い `release.sh` で走る）。
+- WU の check（`.config/celeris/workspace.toml`）と `CLAUDE.md` は、main に入った後に作られる task の worktree から新しい command になる。
 
 ## 提案
 
-- 人が「入れる」を選んだら、`scripts/selfdeploy/release.sh` の段の名 `cargo-clippy` は変えずに command だけを替える
-  （`scripts/selfdeploy/tests/release_*` が段の名で照合し、`docs/ops/project-controller.md` が段の名を挙げている）。
+- 無し（入口の 3 か所は人の答えのとおり替えた。release.sh の段の名 `cargo-clippy` は変えていない）。

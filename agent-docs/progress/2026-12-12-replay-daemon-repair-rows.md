@@ -24,7 +24,9 @@ updated: 2026-12-12
   `pending` の行を作り、以降の遷移（`ready`・止め・解放・dispatch・done・replan の superseded）とカウンタを既存の規則で当てる（付記 3.）。
 - 試験の replay の例外 `assert_replay_is_clean_but_repair` を消し、T2 の試験（`needed_before_hold_review_repair`・
   `needed_before_hold_integration_repair`）を例外なしの `tree::assert_replay_is_clean` にした。replan と統合の repair の競合の試験
-  （`needed_before_hold_race_replan_integration_repair`）の同じ例外（repair の presence だけを許す assert）も外した。
+  （`needed_before_hold_race_replan_integration_repair`）の同じ例外（repair の presence だけを許す assert）も外した。配送の repair の後の
+  replan の試験（`replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted`）も `delivery.rs` と同じ
+  `RepairScheduled{origin: delivery, unit}` を積み、repair-2 の presence を許す例外を外した（2 回目の試行。下の「## 2 回目の試行」）。
 - repair の行の書き込み（`repair_unit_rows`・`integration_repair_build` の行、`review_repair_apply`・`delivery_repair_apply`・
   `work_units_judge_node_tx`）と待ちの規則（ADR-0079 付記、`task_ops::decision::hold`）は変えていない。新しい event の種類・DB の列・
   migration・設定の欄は足していない。
@@ -63,6 +65,8 @@ updated: 2026-12-12
   `depend_on_repair` に出した（同じ規則のまま関数に移しただけ）。
 - `replay-repair-rows: 試験の doc から旧い helper の名を消し、ADR と進捗を RepairUnit の置き場所に合わせる`
 - `replay-repair-rows: 進捗に提出時の検査の結果を書く`
+- `replay-repair-rows: 配送の repair の replan の試験も RepairScheduled{origin: delivery} を積み、replay の例外を外す` — 2 回目の試行。
+- `replay-repair-rows: 進捗に 2 回目の試行の直しと提出時の検査を書く`
 
 変えた file:
 
@@ -78,6 +82,7 @@ updated: 2026-12-12
 | `docs/api/v1/event.schema.json`・`docs/api/v1/api-v1.schema.json`・`web/api/generated/{schema.json,types.ts}` | 生成物（`UPDATE_SCHEMA=1`、`node web/scripts/gen-types.mjs`） |
 | `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold_writers.rs` | `assert_replay_is_clean_but_repair` を消し、2 件を `assert_replay_is_clean` に |
 | `crates/task-ops/src/execution/replan_repair_tests.rs` | (c) の replay の例外を外す |
+| `crates/task-ops/src/execution/tests.rs` | `replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted` が `RepairScheduled{origin: delivery, unit}` を積み、replay の例外を外す（2 回目の試行） |
 | `crates/task-dispatch/src/dispatcher/tests/replay_repair_rows.rs`（新規）・`tests/mod.rs` | review・段の統合の repair を run まで通す試験 |
 | `crates/celeris/src/delivery/tests.rs` | 計画を持つ task の配送の局所修復の試験 |
 | `crates/task-core/src/execution_metrics/tests.rs`・`crates/task-dispatch/src/health_review/limits_tests.rs`・`crates/task-ops/src/replay/tests.rs` | struct literal に `unit: None` |
@@ -93,6 +98,7 @@ updated: 2026-12-12
 | 段の統合 | `needed_before_hold_integration_repair`（task-dispatch） | review と同じ | review と同じ |
 | 段の統合 | `replay_rebuilds_the_integration_repair_row_and_its_run`（task-dispatch、新規） | v2 の統合後の検査の repair を run まで走らせた後、repair の行（段・依存・`runs`・`last_run_id`）を含め replay（task・work unit・計画・決定）が DB と一致 | 統合の repair の e2e の試験は replay を見ない |
 | 段の統合 | `needed_before_hold_race_replan_integration_repair`（task-ops） | replan の読みと書きの間に足した repair の行も replay が DB と一致 | 同じ例外を inline の assert で許していた |
+| 配送 | `replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted`（task-ops） | done の配送の repair-2 を書かない planner・人の replan の後も、repair-2 の行を含め replay が DB と一致 | 試験が `RepairScheduled{origin: delivery}` を積まず、repair-2 の presence の差を inline の assert で許していた |
 
 ADR-0120 の統合の repair（`try_integration_repair`）は review と同じ `apply_review_repair` を通る。既存の試験（`target_sync.rs`）は計画を
 持たない task で、暗黙の unit main の差（「## 未解決」）があるため replay の一致の試験を足していない。
@@ -122,16 +128,40 @@ cargo nextest run [--status-level pass] -p task-dispatch -p task-ops -p celeris 
 関係する既存の試験（filter `test(/replay/) | test(/needed_before_hold/) | test(/delivery::tests/) | test(/execution_metrics/) |
 test(/repair/) | test(/schema/)`、task-ops・task-core・task-dispatch・celeris）: `312 tests run: 312 passed`。
 
+## 2 回目の試行（review の差し戻し）
+
+1 回目の review は、`crates/task-ops/src/execution/tests.rs` の `replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted` に
+旧い挙動の例外が残っていると指摘した。doc は `delivery.rs` と同じ行・event を書くと言うが、配送の repair が新たに積む
+`RepairScheduled{origin: delivery, unit}` を書かず、repair-2 の `presence` の差を「spec を運ぶ event が無い（ADR-0079 R7-12「残したもの」）」
+として許していた。
+
+直したこと（試験だけ。本体は変えていない）:
+
+- repair-2 の行と同じ書き込みに、`delivery::make_repair` と同じ順で `WorkUnitTransitioned{pending → ready, "delivery_repair"}` と
+  `Event::repair_scheduled(&repair, class.bucket(), RepairOrigin::Delivery)` を積む。class は `RepairClass::MergeBase`（main の移動で開き直す
+  場面）にし、title・budget も `make_repair` と同じく `class.bucket()`・`class.budget()` から作る（旧い title の `other` は `RepairClass` に無い）。
+- replay の検査を `wu_mm.is_empty()` にし、doc と注釈から「replay は作らない」の説明を消した。
+- 他の試験に repair の行の `presence` の差を許す assert が無いことを `git grep -n '"presence"' -- crates` で確かめた（残るのは
+  `replay/tests.rs` の索引を壊して `--apply` で戻す試験 2 件で、repair の例外ではない）。
+
+この試験が直した挙動を検出すること: `crates/task-ops/src/replay.rs` だけを基準（`git merge-base HEAD main`）の内容に戻して
+`cargo nextest run -p task-ops --no-fail-fast -E 'test(/replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted/)'` を流すと
+exit 100、`1 test run: 0 passed, 1 failed`、`[WorkUnitMismatch { … key: "repair-2", field: "presence", replayed: "<missing>", stored: "present" }]`。
+HEAD の `replay.rs` に戻すと exit 0、`1 test run: 1 passed`。
+
+提出時の HEAD で、上の 6 件に `test(/replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted/)` を足した 7 件の filter は exit 0、
+`7 tests run: 7 passed`。
+
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-commit `replay-repair-rows: 試験の doc から旧い helper の名を消し、ADR と進捗を RepairUnit の置き場所に合わせる` の HEAD で実行した。
+commit `replay-repair-rows: 配送の repair の replan の試験も RepairScheduled{origin: delivery} を積み、replay の例外を外す` の HEAD で実行した。
 その後の commit はこの進捗 file だけを変える。
 
 - 受け入れ 1: `test -z "$(git grep -n assert_replay_is_clean_but_repair -- crates)"` → exit 0。
-- 受け入れ 3: `bash scripts/dev/test-affected.sh` → exit 0（約 17 分）。repo health `verdict=pass exit=0 … fail_grade=0 new=0 worsened=0`、
+- 受け入れ 3: `bash scripts/dev/test-affected.sh` → exit 0（約 20 分）。repo health `verdict=pass exit=0 … fail_grade=0 new=0 worsened=0`、
   web の型検査（`tsc -b`）と unit 試験 `Test Files 108 passed (108)`・`Tests 777 passed (777)`、`test-ts-verify: 20 passed, 0 failed`、
   nextest（celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・e2e・llm-proxy・routing-eval・task-api・
-  task-core・task-dispatch・task-ops・task-worker）`9121 tests run: 9121 passed (11 slow), 35 skipped`。
+  task-core・task-dispatch・task-ops・task-worker）`9121 tests run: 9121 passed (21 slow), 35 skipped`。
 - 受け入れ 3: `cargo clippy --workspace -- -D warnings` → exit 0。
 - 受け入れ 3: `cargo fmt --all -- --check` → exit 0。
 - `sh scripts/dev/progress-index.sh --check` → `progress-index --check: ok`。

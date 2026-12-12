@@ -15,11 +15,11 @@ updated: 2026-12-12
 
 ## 結論
 
-- `Event::RepairScheduled` に省略できる欄 `unit`（`task_core::execution::RepairUnit` = 行の `plan_id`・`seq`・`spec`）を足した。daemon が
+- `Event::RepairScheduled` に省略できる欄 `unit`（`task_core::execution_plan::RepairUnit` = 行の `plan_id`・`seq`・`spec`）を足した。
+  `RepairScheduled` は 1 つの関数 `Event::repair_scheduled(row, class, origin)` で作り、origin が planner 以外なら行の値を載せる。daemon が
   計画の版の外で repair の行を書く 3 つの writer（review の repair と ADR-0120 の統合の repair〈`Dispatcher::apply_review_repair`〉、配送の
-  局所修復〈celeris `delivery::make_repair`〉、段の統合の repair〈`task_ops::execution::integration_repair::integration_repair_build`〉）は、
-  書く行から `RepairUnit::of(&row)` で作った値を、行と同じ書き込みに積む。配送の局所修復は `RepairScheduled{origin: delivery}` を新たに積む
-  （付記 2.）。
+  局所修復〈celeris `delivery::make_repair`〉、段の統合の repair〈`task_ops::execution::integration_repair::integration_repair_build`〉）と
+  planner の replan はこの関数で作り、行と同じ書き込みに積む。配送の局所修復は `RepairScheduled{origin: delivery}` を新たに積む（付記 2.）。
 - replay（`task_ops::replay::rebuild_work_units_and_runs`）は `RepairScheduled.unit` を先に集め、その `work_unit_id` が初めて出る event で
   `pending` の行を作り、以降の遷移（`ready`・止め・解放・dispatch・done・replan の superseded）とカウンタを既存の規則で当てる（付記 3.）。
 - 試験の replay の例外 `assert_replay_is_clean_but_repair` を消し、T2 の試験（`needed_before_hold_review_repair`・
@@ -53,19 +53,28 @@ updated: 2026-12-12
 
 - `replay-repair-rows: 直す前に落ちる試験（review・配送・統合の repair の行の replay）` — 試験だけの commit（本体は変えない）。
 - `replay-repair-rows: RepairScheduled.unit から daemon の足した repair の行を replay で作る` — 本体・schema・ADR。
-- 本進捗の commit（`replay-repair-rows: 進捗 …`）。
+- `replay-repair-rows: 進捗と architecture-map の replay の行`
+- `replay-repair-rows: RepairScheduled を 1 つの関数で作り、RepairUnit を execution_plan に置き、replay の追加を helper に出す` —
+  test-affected の repo health（`scripts/dev/check-health.sh`）が落ちたので直した（振る舞いは前の commit と同じ）。落ちた理由: `RepairUnit` を
+  `task_core::execution` に置いたため既存の module の循環の内部に `execution -> execution_plan` が増えた（`deps.cycle` new）。閾値を超えている
+  `task-dispatch` の `dispatcher`（module の行 32044 → 32045）・`task_ops::execution::plan_replan`（516 → 518）・
+  `task_ops::replay::rebuild_work_units_and_runs`（367 → 403）の行が増えた（`size.responsibility-growth` worsened）。直した後は
+  `repo-health: verdict=pass … new=0 worsened=0`。replay の追加は `DaemonRepairs`（行を作る）に、既存の統合 WU の repair の依存の足し方は
+  `depend_on_repair` に出した（同じ規則のまま関数に移しただけ）。
+- `replay-repair-rows: 試験の doc から旧い helper の名を消し、ADR と進捗を RepairUnit の置き場所に合わせる`
+- `replay-repair-rows: 進捗に提出時の検査の結果を書く`
 
 変えた file:
 
 | file | 変更 |
 |---|---|
-| `crates/task-core/src/execution.rs` | `RepairUnit`（`plan_id`・`seq`・`spec`）と `RepairUnit::of` |
-| `crates/task-core/src/model/events.rs` | `RepairScheduled.unit`（`serde(default, skip_serializing_if = "Option::is_none")`） |
-| `crates/task-dispatch/src/dispatcher/review_verdict.rs` | `apply_review_repair` の `RepairScheduled` に `unit` |
-| `crates/task-ops/src/execution/integration_repair.rs` | `integration_repair_build` の `RepairScheduled` に `unit` |
-| `crates/celeris/src/delivery.rs` | `make_repair` が `RepairScheduled{origin: delivery, unit}` を積む |
-| `crates/task-ops/src/execution.rs` | planner の `RepairScheduled` は `unit: None` |
-| `crates/task-ops/src/replay.rs` | `RepairScheduled.unit` から行を作る |
+| `crates/task-core/src/execution_plan/scheduling.rs` | `RepairUnit`（`plan_id`・`seq`・`spec`）と `RepairUnit::of` |
+| `crates/task-core/src/model/events.rs` | `RepairScheduled.unit`（`serde(default, skip_serializing_if = "Option::is_none")`）と `Event::repair_scheduled` |
+| `crates/task-dispatch/src/dispatcher/review_verdict.rs` | `apply_review_repair` は `Event::repair_scheduled` で作る |
+| `crates/task-ops/src/execution/integration_repair.rs` | `integration_repair_build` は `Event::repair_scheduled` で作る |
+| `crates/celeris/src/delivery.rs` | `make_repair` が `Event::repair_scheduled(…, Delivery)` を積む |
+| `crates/task-ops/src/execution.rs` | planner の repair も `Event::repair_scheduled`（`unit` は `None`） |
+| `crates/task-ops/src/replay.rs` | `DaemonRepairs` が `RepairScheduled.unit` から行を作る。統合 WU の repair の依存は `depend_on_repair` に移した |
 | `docs/api/v1/event.schema.json`・`docs/api/v1/api-v1.schema.json`・`web/api/generated/{schema.json,types.ts}` | 生成物（`UPDATE_SCHEMA=1`、`node web/scripts/gen-types.mjs`） |
 | `crates/task-dispatch/src/dispatcher/tests/tree_decisions/needed_before_hold_writers.rs` | `assert_replay_is_clean_but_repair` を消し、2 件を `assert_replay_is_clean` に |
 | `crates/task-ops/src/execution/replan_repair_tests.rs` | (c) の replay の例外を外す |

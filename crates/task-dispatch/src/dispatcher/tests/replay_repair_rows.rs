@@ -9,9 +9,9 @@
 //! 既存の試験で検出できない理由: review・統合の repair の e2e の試験（`review.rs` の
 //! `final_review_repair_includes_all_unit_paths_and_task_diff_checks`、`work_units.rs` の
 //! `integration_check_failure_is_repaired_when_classified`）は repair の行の objective と task の done を見るが replay を見ない。
-//! 共有の `tree::assert_replay_is_clean` を使う試験は repair を走らせないか、repair の行の差を許していた
-//! （`needed_before_hold_writers.rs` の旧い `assert_replay_is_clean_but_repair`）。repair の run を走らせた後の replay を
-//! 突き合わせる試験は無かった。
+//! 共有の `tree::assert_replay_is_clean` を使う試験は repair を走らせないか、`needed_before_hold_writers.rs` の review・統合の
+//! repair の試験のように repair の行の `presence` の差を例外として許していた（この変更で例外を消した）。repair の run を走らせた後の
+//! replay を突き合わせる試験は無かった。
 //!
 //! 偽のアダプタ・一時ディレクトリ・一時の git repo だけで、実 LLM・外部ネットワーク・壁時計の比較に頼らない。
 

@@ -1597,10 +1597,12 @@ task 01M9KX271JWQ2J70GVM3FYBFHW。D6.2 の `RepairScheduled` に、daemon が計
 
 ### 決定
 
-1. `Event::RepairScheduled` に省略できる欄 `unit`（`task_core::execution::RepairUnit` = 行の `plan_id`・`seq`・`spec`）を足す。上の 3 つの
-   writer は、書く repair の行から `RepairUnit::of(&row)` で作った値を入れ、行と同じ transaction で積む。planner の repair
-   （`origin: planner`。行は版の unit）は `None`。serde は `default`・`skip_serializing_if = "Option::is_none"` で、欄の無い既存の event はそのまま
-   読める（既存の event の形は変えない）。
+1. `Event::RepairScheduled` に省略できる欄 `unit`（`task_core::execution_plan::RepairUnit` = 行の `plan_id`・`seq`・`spec`）を足す。
+   `RepairScheduled` は 1 つの関数 `Event::repair_scheduled(row, class, origin)` で作り、origin が `planner` 以外（daemon の repair）なら書く行から
+   `RepairUnit::of(row)` で作った値を入れる。planner の repair（行は版の unit）は `None`。上の 3 つの writer と planner の replan はこの関数で作り、
+   行と同じ transaction で積む。serde は `default`・`skip_serializing_if = "Option::is_none"` で、欄の無い既存の event はそのまま読める
+   （既存の event の形は変えない）。`RepairUnit` は `WorkUnitRow` と同じ module に置く（`execution` に置くと、既存の module の循環の内部に
+   `execution -> execution_plan` の依存が増える）。
    - 新しい event の種類にしない理由: `RepairScheduled` は repair WU を起こしたことの event（D6.2）で、運ぶ行はその WU そのもの（同じ意味）。
      種類を分けると `work_unit_id`・`key` を 2 つの event に持つ。
    - `WorkUnitTransitioned` に足さない理由: 全 unit の遷移が使う共通の event に、repair の行を作るときだけの欄を足すことになる。

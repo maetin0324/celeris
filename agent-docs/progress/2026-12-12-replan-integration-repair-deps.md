@@ -93,12 +93,12 @@ transaction の中で持ち越す」（付記（2026-12-10）11. の「残る隙
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
 - `cargo nextest run -p task-ops --lib -E 'test(/needed_before_hold_race_replan_integration_repair$/)'` → exit 0（`1 test run: 1 passed, 676 skipped`）。
-- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（基準は main）→ exit 0（1108 秒。nextest: `Summary [ 646.627s] 9118 tests run: 9118 passed (10 slow), 35 skipped`。web: `Tests  777 passed (777)`。repo-health: `verdict=pass`）。
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（基準は main）→ exit 0（closeout の 2 回目の run、840 秒。nextest: `Summary [ 599.693s] 9118 tests run: 9118 passed (8 slow), 35 skipped`。web: `Tests  777 passed (777)`。test-ts-verify: `20 passed, 0 failed`。repo-health: `verdict=pass`、new=0・worsened=0）。1 回目の run の実行も exit 0（1108 秒）だったが、その後の celeris の check は dagbench_process の停止で exit 100（未解決を参照）。
 - `cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 - `diff <(git show $(git merge-base HEAD main):crates/task-ops/src/tree_plan.rs | sed -n '/^fn rebase_replan_transition/,/^}/p') <(sed -n '/^fn rebase_replan_transition/,/^}/p' crates/task-ops/src/tree_plan.rs)` → exit 0（49 行の本文が同じ）。
 - `bash scripts/dev/check-doc-links.sh` → exit 0、`bash scripts/dev/check-adr-numbers.sh` → exit 0、`sh scripts/dev/progress-index.sh --check` → exit 0。
-- 上の検査は closeout の commit（この file と architecture-map の行）の後に実行した。その後の変更はこの節の結果の記入だけ（コードは変えていない）。
+- 上の検査は closeout の commit（この file と architecture-map の行、未解決への check の停止の記入）の後に実行した。その後の変更はこの節の結果の記入だけ（コードは変えていない）。
 
 ## 未解決
 

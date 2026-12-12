@@ -177,6 +177,18 @@ impl PlanOrigin {
     }
 }
 
+/// ADR-0074 付記（2026-12-12、暗黙の main）: 計画を持たない task の repair（`task_dispatch::review::repair_unit_rows`）が、task の暗黙の
+/// WorkUnit を実体化した unit の key。
+pub const IMPLICIT_MAIN_KEY: &str = "main";
+
+/// 同付記: 出どころ `origin`・版 `version` の計画が、計画を持たない task の repair が暗黙の WorkUnit を実体化した計画か（出どころ
+/// `repair` の版 v1 はこの repair だけが作る）。この計画の行は採用の規則（[`materialize_work_units`]）によらず、spec の順の `seq`
+/// （main が 0、repair が 1）で書き、unit main（[`IMPLICIT_MAIN_KEY`]。task の run が済ませた仕事）を遷移の event 無しで `done` の行として
+/// 書く。replay（`task_ops::replay`）はこの規則で同じ行を作る。
+pub fn is_implicit_main_plan(origin: PlanOrigin, version: u32) -> bool {
+    origin == PlanOrigin::Repair && version == 1
+}
+
 /// D5: `execution_plans.status`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

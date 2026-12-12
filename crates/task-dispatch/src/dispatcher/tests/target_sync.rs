@@ -278,7 +278,7 @@ async fn target_sync_pre_review_sync_tree_child_uses_parent_branch() {
     assert_eq!(store.get(child.id).unwrap().unwrap().status, Status::Done);
 }
 
-fn done_adapter() -> Arc<InstantAdapter> {
+pub(super) fn done_adapter() -> Arc<InstantAdapter> {
     Arc::new(InstantAdapter {
         terminal: Terminal::Done {
             summary: "ok".into(),
@@ -363,7 +363,7 @@ fn no_review_fail(events: &[Event]) -> bool {
         .any(|e| matches!(e, Event::Transitioned { reason, .. } if reason == "review_fail"))
 }
 
-fn resolve_repair_rebase(dir: &std::path::Path, target: &str, content: &str) -> String {
+pub(super) fn resolve_repair_rebase(dir: &std::path::Path, target: &str, content: &str) -> String {
     assert!(!git_ok(dir, &["rebase", target]));
     std::fs::write(dir.join("README.md"), content).unwrap();
     git_out(dir, &["add", "README.md"]);

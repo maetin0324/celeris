@@ -1634,6 +1634,7 @@ task 01M9KX271JWQ2J70GVM3FYBFHW。D6.2 の `RepairScheduled` に、daemon が計
   `work_units_judge_node_tx`）と待ちの規則（ADR-0079 付記〈2026-12-10〉、`task_ops::decision::hold`）。
 - 計画を持たない task で `repair_unit_rows` が書く暗黙の unit main の replay の差（replayed `ready`、stored `done`）。repair の行ではなく、replay の
   他の行の結果を変えないため残す（celeris `delivery/tests.rs` の `assert_replay_is_clean_but_implicit_main`）。
+  （2026-12-12: 下の付記「replay が計画を持たない task の repair の暗黙の unit main を done で作る」で解き、その helper を消した。）
 
 ### 検証
 
@@ -1645,3 +1646,47 @@ task 01M9KX271JWQ2J70GVM3FYBFHW。D6.2 の `RepairScheduled` に、daemon が計
 - 配送: celeris `replay_rebuilds_the_delivery_repair_row_of_a_planned_task`（計画を持つ task）。
 - 段の統合: `needed_before_hold_integration_repair`、`replay_rebuilds_the_integration_repair_row_and_its_run`、task-ops
   `needed_before_hold_race_replan_integration_repair`（replan の読みと書きの間に足した repair の行。replay の例外を外した）。
+
+## 付記: replay が計画を持たない task の repair の暗黙の unit main を done で作る（2026-12-12）
+
+task 01M9MYR730YAR9NKZCNBY25ZX7。上の付記（`RepairScheduled.unit`）の「変えないもの」に残した暗黙の unit main の差を解く。記録は
+[進捗](../progress/2026-12-12-replay-implicit-main-done.md)。
+
+### 発端
+
+- 計画を持たない task に repair を足す writer（review の repair・ADR-0120 の統合の repair〈`Dispatcher::apply_review_repair`〉、配送の局所修復
+  〈celeris `delivery::make_repair`〉）は `task_dispatch::review::repair_unit_rows` で、task の暗黙の WorkUnit を unit main として実体化した計画
+  （版 v1・出どころ `repair`、事象は `ExecutionPlanned`）を作る。行は main（`seq` 0、`done`）と repair（`seq` 1、`ready`）で、main には遷移の
+  event が無い。段の統合の repair は計画を持つ task だけに起きるので当てはまらない。
+- replay（`task_ops::replay::rebuild_work_units_and_runs`）は版の unit を採用の規則（`materialize_work_units`）で組むので、main は
+  `ready` になる（replayed `ready`、stored `done`）。`seq` も採用の規則の並び（依存の無い unit は key の順）になり、統合の repair
+  （key `integration-repair-1` は `main` より前）では main と repair の `seq` が入れ替わる（replayed 1・0、stored 0・1）。
+
+### 決定
+
+1. 規則は版と出どころで決める。出どころ `repair` の版 v1 は `repair_unit_rows` だけが作る（`PlanOrigin::Repair` を書く writer は他に無く、
+   版は 1 に固定）。task-core の `execution_plan::is_implicit_main_plan(origin, version)` がこの判定を、`execution_plan::IMPLICIT_MAIN_KEY`
+   （`"main"`）が unit main の key を持つ。writer（`repair_unit_rows`）は key をこの定数から作る（書く行は変わらない）。
+2. replay は `ExecutionPlanned` がこの計画のとき、その版の行（版の採用と同時に畳み込んだ行）の `seq` を spec の順（writer と同じ。main が 0、
+   repair が 1）にし、unit main を `done` にする。カウンタ（`runs`・`continuations`・`retries`）と `last_run_id` は採用の規則のまま 0・無しで、
+   writer の行（`WorkUnitRow::new(…, Done, …)`）と同じ。repair の前の task の run は DB でも replay でも main に属さない（`work_unit_id` 無し）。
+   当てる場所は、版の外の repair の行を作る `DaemonRepairs`（daemon の repair が書き、採用の規則からは作れない行）にまとめた。
+3. event・欄・DB の列は足さない。必要な材料（`ExecutionPlanned` の `version`・`origin`・`plan`）は既存の event にあるので、この付記の前に
+   作られた行にも同じ規則が当たる（events は書き換えない）。
+4. main の id は遷移の event が無いので replay では `rebuilt-<task_id>-main` の仮の id のまま（`diff_execution` は id を比べない。`replay --apply`
+   で書き直された task の main の id はこの仮の id になる。この付記の前と同じ）。
+
+### 変えないもの
+
+- repair の行の書き込み（`repair_unit_rows` の行〈key・`seq`・状態・spec〉と `review_repair_apply`・`delivery_repair_apply`）と待ちの規則
+  （ADR-0079 付記〈2026-12-10〉、`task_ops::decision::hold`）。
+- 他の計画の replay（出どころ `repair` の版 v1 でない版は今までどおり採用の規則で組む）。
+- 計画を持たない task の worker run の `seq` の既知の差（DB が replay より 1 大きい。`dispatch_run` の `run_index_start` は `WorkerStarted` を
+  積んだ後の `current_run_seq` に 1 を足す。暗黙の main と関係しない）。
+
+### 検証
+
+直す前の commit で落ち、直した後に通る試験（コマンドと出力は進捗）: task-ops `replay/tests/implicit_main.rs`（版と出どころの規則、統合の repair の
+key の並び）、task-dispatch `replay_rebuilds_the_implicit_main_of_an_unplanned_review_repair`・
+`replay_rebuilds_the_implicit_main_of_an_unplanned_integration_repair`（`replay_repair_rows.rs`）、celeris `needed_before_hold_delivery_repair`
+（例外の `assert_replay_is_clean_but_implicit_main` を消し、run を含めて例外なしの `assert_replay_is_clean` にした）。

@@ -37,8 +37,8 @@ pub(crate) use crate::execution_scheduler::ContinuationInputs;
 
 mod task_run;
 pub(crate) use task_run::{
-    PhaseStep, TaskRunDecisions, TaskRunInput, phase_step_after_write, settle_task_run,
-    settle_task_run_decisions, task_checkpoint_end, task_records_decisions, waits_for_decisions,
+    PhaseStep, TaskRunInput, phase_step_after_write, settle_task_run, settle_task_run_decisions,
+    task_checkpoint_end, task_records_decisions, waits_for_decisions,
 };
 mod work_unit;
 pub(crate) use work_unit::{

@@ -284,22 +284,15 @@ fn decision_fail_closed_task_reads_every_end_but_reset_and_waiting() {
     }
 }
 
-/// [`settle_task_run_decisions`] の入力（返した理由 `returned`、self の止め `held`、task の `attempts` / `max_retries`）。
+/// [`settle_task_run_decisions`] を呼ぶ（self の止め `held`、返した理由 `returned`、task の `(attempts, max_retries)`。outcome は `&str`）。
 fn decided(
     held: Option<usize>,
     returned: &[String],
-    (attempts, max_retries): (u32, u32),
+    retries: (u32, u32),
     trigger: Trigger,
     outcome: &str,
 ) -> (Trigger, String) {
-    settle_task_run_decisions(TaskRunDecisions {
-        held,
-        returned,
-        attempts,
-        max_retries,
-        trigger,
-        outcome: outcome.to_string(),
-    })
+    settle_task_run_decisions(held, returned, retries, trigger, outcome.to_string())
 }
 
 /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D8: 文書の検査で承認の要求を返した atomic の run の

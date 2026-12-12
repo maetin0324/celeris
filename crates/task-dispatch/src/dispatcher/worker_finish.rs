@@ -12,14 +12,10 @@ fn atomic_decisions(
     trigger: Trigger,
     outcome: String,
 ) -> (Trigger, String) {
-    run_settlement::settle_task_run_decisions(run_settlement::TaskRunDecisions {
-        held: found.filter(|f| f.self_hold).map(|f| f.count),
-        returned: found.map_or(&[][..], |f| &f.returned[..]),
-        attempts: task.attempts,
-        max_retries: task.budget.max_retries,
-        trigger,
-        outcome,
-    })
+    let held = found.filter(|f| f.self_hold).map(|f| f.count);
+    let returned = found.map_or(&[][..], |f| &f.returned[..]);
+    let retries = (task.attempts, task.budget.max_retries);
+    run_settlement::settle_task_run_decisions(held, returned, retries, trigger, outcome)
 }
 
 fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {

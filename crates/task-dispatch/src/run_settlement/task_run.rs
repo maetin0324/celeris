@@ -207,21 +207,6 @@ pub(crate) fn hold_task_for_worker_decisions(
     }
 }
 
-/// [`settle_task_run_decisions`] の入力。worker 完了の経路が `Dispatcher::worker_decisions` の結果と task の行から詰める。
-pub(crate) struct TaskRunDecisions<'a> {
-    /// `needed_before: self` の決定があれば記録した決定の数（[`hold_task_for_worker_decisions`] の `count`）、無ければ `None`。
-    pub held: Option<usize>,
-    /// 文書の検査だけで受け付けず書き手に返した承認の要求の理由（`WorkerDecisionBatch::returned`）。
-    pub returned: &'a [String],
-    /// この run を始めた task の `attempts`（lease を持つ run の間は他の経路が変えないので、transition が読む値と同じ）。
-    pub attempts: u32,
-    /// task の `budget.max_retries`。
-    pub max_retries: u32,
-    /// ここまでに決まった trigger と outcome の文（[`settle_task_run`] の後の値）。
-    pub trigger: Trigger,
-    pub outcome: String,
-}
-
 /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D8: 決定を受け付ける atomic task の run の trigger と
 /// outcome の文を、worker の決定の要求の結果で決める（木の節点か否かに依らない）。
 ///
@@ -234,18 +219,23 @@ pub(crate) struct TaskRunDecisions<'a> {
 ///    置き換えず、outcome の文の末尾に返した理由（`task_core::decision::returned_outcome`）を足す。
 /// 5. `returned` が空なら trigger と outcome の文を変えない。
 ///
+/// 入力（worker 完了の経路が `Dispatcher::worker_decisions` の結果と task の行から詰める）:
+/// - `held`: `needed_before: self` の決定があれば記録した決定の数（[`hold_task_for_worker_decisions`] の `count`）、無ければ `None`。
+/// - `returned`: 文書の検査だけで受け付けず書き手に返した承認の要求の理由（`WorkerDecisionBatch::returned`）。
+/// - `(attempts, max_retries)`: この run を始めた task の `attempts` と `budget.max_retries`（lease を持つ run の間は他の経路が
+///   `attempts` を変えないので、transition が読む値と同じ）。
+/// - `trigger`・`outcome`: ここまでに決まった trigger と outcome の文（[`settle_task_run`] の後の値）。
+///
 /// 返した `WorkerDone` は `reviewing` に進まない（completion-not-self-reported）。置き換えは trigger と outcome の文だけで、
 /// 遷移と lease は呼び元の transaction が扱う（lease-single-holder）。返しの run の数は `max_retries` と質問で有限になる
 /// （budget-unknown-cost-stops。usage・予算の経路には触れない）。
-pub(crate) fn settle_task_run_decisions(input: TaskRunDecisions<'_>) -> (Trigger, String) {
-    let TaskRunDecisions {
-        held,
-        returned,
-        attempts,
-        max_retries,
-        trigger,
-        outcome,
-    } = input;
+pub(crate) fn settle_task_run_decisions(
+    held: Option<usize>,
+    returned: &[String],
+    (attempts, max_retries): (u32, u32),
+    trigger: Trigger,
+    outcome: String,
+) -> (Trigger, String) {
     if let Some(count) = held {
         return hold_task_for_worker_decisions(trigger, &outcome, count);
     }

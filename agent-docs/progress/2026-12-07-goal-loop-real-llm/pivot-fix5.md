@@ -181,13 +181,14 @@ WU closeout の受け入れ条件:
 - 1. `check-doc-links`・`check-adr-numbers`・`progress-index --check` が通る → 下の表。
 - 2. test-affected・clippy・fmt が提出時の HEAD で通る → 下の表。
 
-WU review-recheck の受け入れ条件:
+WU review-recheck の受け入れ条件（計画 v4）:
 - 0. 受け入れ条件 1 の grep が HEAD で exit 0、当たる試験の file と試験名 → 下の節『最終 review の criterion 1 の exec の失敗（再検査）』。
 - 1. 節『最終 review の criterion 1 の exec の失敗（再検査）』に理由の文言・code の位置・原因が未確認であること・再検査の command と exit code → 下の同じ節。
-- 2. test-affected・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo fmt --all -- --check` の exit code と要点 → 下の『実行したコマンドと結果』
-  （`--all-targets` は既存の指摘で exit 101。task の検査の `cargo clippy --workspace -- -D warnings` は exit 0）。
-- 3. 変えた file は `agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix5.md` だけ → 下の表の `sh "$CELERIS_WU_SCOPE_PATHS"`。
-- 4. commit の件名は『pivot-fix5 review-recheck: 』、記録に hash と fingerprint を書いていない → 『commit（件名）』。
+- 2. 計画 v3 の check の `--all-targets` が既存の指摘で exit 101 だったこと（件数・この task の行 0 件・main の直しが親のブランチに無いこと）と、計画 v4 で check を
+  `cargo clippy --workspace -- -D warnings` に揃えたこと → 下の同じ節の最後の項。
+- 3. test-affected・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check` の exit code と要点 → 下の『実行したコマンドと結果』。
+- 4. 変えた file は `agent-docs/progress/2026-12-07-goal-loop-real-llm/` の下だけ（`pivot-fix5.md`）→ 下の表の `sh "$CELERIS_WU_SCOPE_PATHS"` と `git diff --name-only`。
+- 5. commit の件名は『pivot-fix5 review-recheck: 』、記録に hash と fingerprint を書いていない → 『commit（件名）』。
 
 ## 変えていないもの
 - C11 の fixtures（`tests/fixtures/long-horizon`、`check_outcome.py` と oracle を含む）・`scripts/dev/long-horizon-pilot/pilot_gate.py`・`scripts/dev/goal-loop-eval`（評価器の prompt・rubric の
@@ -214,7 +215,9 @@ WU review-recheck の受け入れ条件:
 - `pivot-fix5 stub-e2e: test-strategy-pivot-stub.sh に op usage_null_runs が raw に無い assert を足し、停止中の CoS 入力の保留をこの流れで確かめない理由を注記する` と記録 2 件
   （`pivot-fix5 stub-e2e: 記録 pivot-fix5/stub-e2e.md（…）`・`pivot-fix5 stub-e2e: 記録に test-affected・progress-index・fmt の結果を足す`）
 - `pivot-fix5 closeout: 記録 pivot-fix5.md（本番への移行を含む）と runbook の『流した後に見るもの』に op usage_null_runs の見方を足す` と記録の結果の commit
-- `pivot-fix5 review-recheck: 記録に最終 review の criterion 1 の exec の失敗（spawn の ENOENT）と受け入れ条件の command の再検査の結果を書く`
+- `pivot-fix5 review-recheck: 記録に最終 review の criterion 1 の exec の失敗（spawn の ENOENT）と受け入れ条件の command の再検査の結果を書く` と、計画 v4 の 2 件
+  （`pivot-fix5 review-recheck: 記録に計画 v3 の check の --all-targets の exit 101 と計画 v4 で check を HEAD の検査の入口に揃えたことを書く`・
+  `pivot-fix5 review-recheck: 記録に計画 v4 の HEAD の検査の結果を書く`）
 - 統合の commit: `integrate wu/repro-chat (phase repro)`・`integrate wu/fix-driver (phase repro)`・`integrate wu/fix-chat (phase repro)`・`integrate wu/stub-e2e (phase stub)`。
   repro-usage・adr・fix-usage の commit は統合の commit を作らずに task の branch に入った。
 
@@ -264,6 +267,9 @@ unit review-recheck で記録した。この unit は code・script・ADR を変
     `after_end_chat_inbox_item_of_a_paused_project_starts_no_triage_run`（162 行）・`after_end_chat_input_queued_before_the_pause_starts_no_run_after_it`（179 行）・
     `after_end_chat_human_message_of_a_paused_project_still_starts_a_run`（216 行）・`after_end_chat_held_input_runs_after_the_resume`（237 行）・
     `after_end_chat_recovery_continuation_follows_its_origin_while_paused`（269 行）
+- 計画 v3 の check の clippy と計画 v4: 計画 v3 の unit review-recheck の check `cargo clippy --workspace --all-targets -- -D warnings` は、この task が変えていない既存の試験コードの指摘
+  （16 target・28 件、21 file の 24 か所。この task の commit が変えた行は 0 件）で exit 101 だった。直しは main の commit『clippy-tests fix: …』2 件にあり、親のブランチ
+  `celeris/01M985CY47M9DDTT43VJNZPJYG` と HEAD の祖先ではない。計画 v4 は check の clippy を HEAD の検査の入口（`.config/celeris/workspace.toml`・`CLAUDE.md`・`release.sh` の段 `cargo-clippy`）と task の受け入れ条件 0 と同じ `cargo clippy --workspace -- -D warnings` に揃えた。
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
 unit review-recheck で 2026-12-12 21:59Z〜22:15Z ごろに、段 close の統合 `integrate wu/closeout (phase close)` の上で流した。code・script はこの統合と同じで、
@@ -292,7 +298,7 @@ unit review-recheck で 2026-12-12 21:59Z〜22:15Z ごろに、段 close の統�
   （付記 D1 の範囲の外。`lease`・`budget` の設計 review が要る）。
 - 停止中の案件の CoS thread で人の発言でない入力が保留されたことは、stub の raw では確かめていない（Rust の `after_end_chat_` 6 件だけ）。stub の試行 2 の root の完了のまとめが
   保留されたかどうかも未確認（stub-e2e.md）。
-- `cargo clippy --workspace --all-targets -- -D warnings` は、この task が変えていない行の既存の指摘（28 件、21 file の 24 か所）で exit 101 になる（上の表）。task の検査の command（`cargo clippy --workspace -- -D warnings`、試験を含まない）は通る。
+- `cargo clippy --workspace --all-targets -- -D warnings` は、この task が変えていない行の既存の指摘（28 件、21 file の 24 か所）で exit 101 になる（下の表）。直しは main の『clippy-tests fix: …』にあり親のブランチに無いので、計画 v4 で unit の check を HEAD の検査の入口の `cargo clippy --workspace -- -D warnings`（試験を含まない）に揃えた。こちらは通る。
 - 最終 review の criterion 1 の `exec failed: io error: No such file or directory (os error 2)` の原因は未確認（上の節『最終 review の criterion 1 の exec の失敗（再検査）』）。同じ command は HEAD で exit 0。
 - 実 LLM の C11 の pivot の再試行は未実施。人（運用者）が [runbook.md](runbook.md) の『pivot の再試行』で流す（この task の branch が親 task の branch に取り込まれた後）。
 
@@ -303,7 +309,8 @@ unit review-recheck で 2026-12-12 21:59Z〜22:15Z ごろに、段 close の統�
 - worker の run と final review の `AdapterError::Spawn` にも同じ判定（`AdapterError::ended_before_prompt`）を当てるかを、本番で起動前の失敗が予算の guard を止める例が出たときに
   別の task で設計 review を通して決める（adr.md の提案）。
 - review の check の spawn が ENOENT で落ちる原因を別の task で調べる。`Plan::enter` のどの bind（`bus_paths`・`read_only`・守る DB のディレクトリ）または spawn の chdir が ENOENT を返したかを log で区別できるようにし、`exec failed:` を再実行するかどうかも同じ task で決める。`crates/task-worker/src/db_guard.rs` は高 risk の path class `sandbox`（不変条件 `worker-db-read-only`）に当たるので、計画に設計 brief を置く。
-- `cargo clippy --workspace --all-targets` の既存の指摘を別の task で直す（main では検査の入口が `--all-targets` に変わっている。task 01M9MMY3BZQET7XR9T5YVF9FQT）。
+- 親のブランチ `celeris/01M985CY47M9DDTT43VJNZPJYG` を main に同期した後（main の『clippy-tests fix: …』2 件と『clippy-tests entry: …』が入る）、検査の入口と unit の check の clippy を
+  `cargo clippy --workspace --all-targets -- -D warnings` にする（親 task の担当）。同期の前は既存の試験コードの指摘で exit 101 になる（task 01M9MMY3BZQET7XR9T5YVF9FQT が main で直した）。
 
 ## 本番への移行
 - **release の手順と昇格は人が行う。** 本番に効く変更は release の binary に入る: task-worker（`Terminal::usage`・`Terminal::usage_mut`・`AdapterError::ended_before_prompt`、

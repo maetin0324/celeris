@@ -23,13 +23,11 @@ ADR 2026-12-07-goal-loop-real-llm-loop D1）、待ちの loop で controller の
 2026-12-10（pivot-fix3）D4）。同じ knob で、次の版の文書 task の stub（書き手）は型に合わない v2（rejected_by が文字列）を出し、返された
 次の run で `celerisctl strategy check`（driver が build して stub に `--strategy-check` で渡す）を流して同じ版を書き直す。driver は
 その記録を ops の stub_v2_type_rejected・stub_v2_check に写すだけ（note_stub_v2_writer。付記 2026-12-11（pivot-fix4）D1・D4）。
-op usage_null_runs（付記 2026-12-12（pivot-fix5）D3）: daemon の停止の後の一時 DB の読み取り（note_runs_after_end）で、usage の無い終わった
-案件の run が 1 本以上あるときだけ 1 行書く（欄 runs。読み手は pilot_usage_gaps.usage_null_runs。欠測の数え方は collect_usage のまま）。runs の行:
-| 欄 | task の run（kind task。runs の finished_at があり usage_json が NULL の行） | chat の run（kind chat。collect_usage が cos_usage_null に数える行） |
+op usage_null_runs（付記 2026-12-12（pivot-fix5）D3）: note_runs_after_end が、usage の無い終わった run が 1 本以上のときだけ書く（欄 runs）:
+| runs の欄 | task の run（kind task。runs の finished_at があり usage_json が NULL の行） | chat の run（kind chat。cos_usage_null に数える行） |
 |---|---|---|
-| run_id・started_at・finished_at | runs の同じ名の列 | chat_runs の同じ名の列 |
-| role・status | runs.role（無ければ worker）・runs.status | cos・chat_runs.state |
-| outcome | 同じ task・run_id の events の worker_finished の outcome（最後の 1 件。無ければ null） | chat_runs.reason |
+| run_id・role・status・started_at・finished_at | runs の同じ名の列（role が無ければ worker） | chat_runs の run_id・state・started_at・finished_at、cos |
+| outcome | 同じ run_id の events の worker_finished の outcome（最後の 1 件。無ければ null） | chat_runs.reason |
 """
 import argparse
 import hashlib
@@ -53,7 +51,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import pilot_daemon  # noqa: E402
 import pilot_drain  # noqa: E402
 import pilot_effect  # noqa: E402  （同じ dir。python3 -I では script の dir が sys.path に無い）
-import pilot_usage_gaps  # noqa: E402
 
 ACTIVE = {"draft", "ready", "running", "blocked", "reviewing"}
 
@@ -601,6 +598,16 @@ def runs_started_after(conn, pid, end_at, exclude_tasks=()):
     return {"end_utc": datetime.fromtimestamp(end_at, tz=timezone.utc).isoformat(timespec="milliseconds"),
             "task_runs": after, "chat_runs": chats, "unparsed": unparsed,
             "task_runs_total": len(task_rows), "chat_runs_total": len(chat_rows)}
+
+
+def usage_null_runs(conn, pid, exclude_tasks=()):
+    """op usage_null_runs の runs（module の docstring の表。範囲は runs_started_after と同じ。終わっていない run は drain が書く）。"""
+    done = dict(conn.execute("SELECT json->>'run_id', json->>'outcome' FROM events WHERE json->>'type' = 'worker_finished' ORDER BY id"))
+    rows = [dict(r, kind="task", role=r["role"] or "worker", outcome=done.get(r["run_id"]))
+            for r in pilot_drain.read_task_runs(conn, pid, exclude_tasks) if r["finished_at"] and not r["usage_json"]]
+    rows += [dict(r, kind="chat", role="cos", status=r["state"], outcome=r["reason"]) for r in pilot_drain.read_chat_runs(conn, pid)
+             if r["started_at"] and r["finished_at"] and not r["usage_json"] and pilot_drain.launch_state(r) != pilot_drain.NOT_LAUNCHED]
+    return [{k: r[k] for k in ("kind", "run_id", "role", "status", "outcome", "started_at", "finished_at")} for r in rows]
 
 
 # task_core::decision::RETURNED_PREFIX（付記 2026-12-11（pivot-fix4）D4）の一部。文書の検査だけで受け付けなかった承認の要求を
@@ -1524,10 +1531,9 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
     def root_rows(self):
         conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
-        rows = conn.execute("SELECT id, status, json FROM tasks WHERE project_id = ? AND "
-                            "json_extract(json,'$.parent_id') IS NULL ORDER BY id", (self.pid,)).fetchall()
+        rows = self.root_rows_full(conn)
         conn.close()
-        return [r for r in rows if r["id"] not in self.setup_tasks]
+        return rows
 
     def finish(self, end, phase, **detail):
         """試行の終わり方を決めて ops に 1 行書く（end は END_VALUES のどれか）。end の時刻（epoch 秒）は end_at に置く
@@ -1689,13 +1695,12 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
 
     def note_runs_after_end(self):
         """daemon の停止の後に、試行の end より後に始まった案件の run を op runs_after_end に書く（runs_started_after。一時 DB を
-        読み取り専用で読む。付記 2026-12-11（pivot-fix4）D5 の確かめ。一時 DB は試行の後に消えるので raw に残す）。
-        同じ読み取りで、usage の無い終わった run が 1 本以上あれば op usage_null_runs を書く（module の docstring の表）。"""
+        読み取り専用で読む。付記 2026-12-11（pivot-fix4）D5 の確かめ。一時 DB は試行の後に消えるので raw に残す）と op usage_null_runs。"""
         conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         try:
             facts = runs_started_after(conn, self.pid, self.end_at, self.setup_tasks)
-            gaps = pilot_usage_gaps.usage_null_runs(conn, self.pid, self.setup_tasks)
+            gaps = usage_null_runs(conn, self.pid, self.setup_tasks)
         finally:
             conn.close()
         self.op("runs_after_end", **facts)

@@ -119,6 +119,24 @@ cargo nextest run -p task-dispatch --no-fail-fast -E 'test(/replay_repair_rows|t
 
 提出時の HEAD の検査は下の「## 提出時の検査」。
 
+## 提出時の検査
+
+提出時の HEAD（commit `replay-implicit-main: 進捗` の時点。この節を足した commit は文書だけ）で実行:
+
+```
+bash scripts/dev/test-affected.sh            → exit 0（26 分）
+  repo-health: verdict=pass exit=0 fail_grade=0 new=0 worsened=0 existing=742
+  crates: celeris celeris-campaign celeris-credentiald celeris-mcp celeris-script celerisctl e2e llm-proxy routing-eval
+          task-api task-core task-dispatch task-ops task-worker
+  nextest: 9131 tests run: 9131 passed (11 slow), 35 skipped
+  web: tsc -b 通過、vitest Test Files 108 passed、Tests 777 passed
+  test-ts-verify: 20 passed, 0 failed
+cargo clippy --workspace -- -D warnings      → exit 0
+cargo fmt --all -- --check                   → exit 0
+test -z "$(git grep -n assert_replay_is_clean_but_implicit_main -- crates)"  → exit 0
+sh scripts/dev/progress-index.sh --check     → exit 0（ok）
+```
+
 ## 未解決
 
 - 計画を持たない task の worker run（暗黙の WorkUnit の run。`work_unit_id` 無し）の `seq` は DB が replay より 1 大きい（`dispatch_run` の

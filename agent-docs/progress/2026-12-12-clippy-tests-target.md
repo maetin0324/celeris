@@ -24,6 +24,7 @@ task 01M9KX27182NFCEEGD255Q2S7H の進捗 [2026-12-12-replan-integration-repair-
   repo health の `size.responsibility-growth`（2037 → 2038 行）と `source-size`（2038 → 2039 行、閾値 2000）で exit 1 になった。
   `#[cfg(test)] type WriteHook` の上に置いた `///` の 1 行が production の行に数えられていた。消して両方とも基準と同じ行数に戻した。
 - `clippy-tests progress: 提出時の検査の結果を書く` — この file の「証拠」節。
+- `clippy-tests progress: 記入の後の検査の結果を書く` — 同じ節の、記入の後に再実行した検査の結果。
 
 ## 直す前に落ちた指摘（全数 21 件・15 の compile 単位）
 
@@ -130,6 +131,8 @@ worker の決定で人に聞いている（`needed_before: self`）。選択肢:
 - `cargo fmt --all -- --check` → exit 0。
 - 上の 4 つは `clippy-tests fix: work_units.rs …` の commit の後に実行した。その後の変更はこの節の記入だけで、記入の後に
   `bash scripts/dev/check-health.sh`・`sh scripts/dev/progress-index.sh --check`・`cargo fmt --all -- --check` を再実行した（下）。
+- 記入の後: `bash scripts/dev/check-health.sh` → exit 0（`verdict=pass`、new=0・worsened=0）。`sh scripts/dev/progress-index.sh --check` → exit 0。
+  `cargo fmt --all -- --check` → exit 0。
 
 ## 未解決
 

@@ -33,9 +33,11 @@
    - 書き直し: 検査の違反の、欄の path・期待する型・例のとおりに直し、同じ版・同じ name・同じ `idempotency_key`（`strategy:<strategy_id>:v<n>`）で
      書き直すこと。版の番号を上げない（型に合わない版は記録されず key を占めない）。
      `source.kind` が `celeris_task_run` なら `actor.id` は書き直す run の id（`CELERIS_RUN_ID`）にすること。
-   - 返された要求: 文書の検査に落ちた `strategy-approve-v<n>` の要求は決定にならず、書き手の task は done にならずに次の run に戻る
-     （atomic の task は ready、WU の leaf は WU の retry）。返されたかは `celerisctl strategy check` の exit 1 で知る。次の run は同じ検査を流し、
-     違反を直して同じ版を書き直すこと。書き直しの回数は既存の上限（atomic は木の run の上限、leaf は task の `max_retries`）で止まる。
+   - 返された要求: 文書の検査に落ちた `strategy-approve-v<n>` の要求は決定にならず、書き手の task は done にならずに次の run に戻る。
+     atomic の task は task の retry で戻り、返した run は task の `max_retries` で数えられ、使い切ると人への質問（`WorkerQuestion`）で止まる
+     （木の節点か否かに依らない）。WU の leaf は WU の retry で戻り、WU の `retries` を task の `max_retries` で数え、使い切ると WU は `failed` になって
+     既存の WU の失敗の扱い（自動 replan か人への確認。integration repair の WU は打ち切り）に乗る。返されたかは `celerisctl strategy check` の exit 1 で知る。
+     次の run は同じ検査を流し、違反を直して同じ版を書き直すこと。
    - acceptance には `reviewer` の条件を入れる（Critic は戦略の成果物があれば自動で足されるが、内容の条件は別に要る）。
 2. **人の承認と Critic を待つ。** 順は「人の承認 → 継続の run → final review の Critic」。人が Web の受信箱か人の token で答える。
    - CoS・operator・mcp の回答は人の承認に数えない（gate は最後の `DecisionAnswered.by` が `human:` で始まるときだけ承認とみなす）。
@@ -106,7 +108,7 @@ dispatcher が評価を決定的な規則（R1〜R7）で確かめ、root の成
 ## 案件の controller から戦略の次の版の依頼（review 不合格・grader 未達）を受けたとき
 
 契約の正本は [ADR 2026-12-07-goal-loop-real-llm-loop](../../../agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md) の付記 2026-12-09（unit pivot-rule）と、
-文書の出す前の検査・書き直し・返された要求の付記 2026-12-11（pivot-fix4）D1〜D4・D7。
+文書の出す前の検査・書き直し・返された要求の付記 2026-12-11（pivot-fix4）D1〜D4・D7・D8。
 controller が戦略を付けて起票した root（`launch_root` の `refs` に戦略の版の参照がある root）が不成功で終わると、controller は同じ版で再試行せず、
 CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は checkpoint の replan と同じ手順で、違うのは根拠が途中評価の記録でなく root の終わり方であること。
 
@@ -130,7 +132,8 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
    - 手順 1 の「出す前の検査」「書き直し」「返された要求」の 3 行をそのまま写す: `strategy-approve-v<n>` を `result.json` に書く前に
      `celerisctl strategy check strategy/<strategy_id>/v<n>.json` を流し exit 0 を確かめる。違反（exit 1）は欄の path・期待する型・例のとおりに直し、
      同じ版・同じ name・同じ `idempotency_key`（`strategy:<strategy_id>:v<n>`）で書き直す（型に合わない版は key を占めない）。
-     文書の検査に落ちた承認の要求は決定にならず、書き手の task は done にならずに次の run に戻る（atomic は ready、leaf は WU の retry）。
+     文書の検査に落ちた承認の要求は決定にならず、書き手の task は done にならずに次の run に戻る（atomic の task は task の retry で、返した run を
+     task の `max_retries` で数え、使い切ると人への質問で止まる。leaf は WU の retry で、WU の `retries` を task の `max_retries` で数える）。
      返されたかは `celerisctl strategy check` の exit 1 で知る。
      例: `"rejected_by": "ev-root-refute"` ははねられる。`"rejected_by": ["ev-root-refute"]`（証拠 id の文字列の並び）に直す。
 3. **root を起票しない。** 人が `strategy-approve-v<n>` を承認すると、controller が承認済みの版を読み、試行の上限（`max_root_attempts_per_outcome`）の内で次の root を起票する
@@ -142,9 +145,11 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
 5. **人の決定・変えないもの・停滞。** 前の節の手順 5〜7 と同じ。人の判断は決定 `strategy-approve-v<n>` で受ける。CoS は受信箱の root の失敗の件に答えず、
    その回答を待たない（人がその件に答えるまで次の版を書かずに待つと、案件は進まない）。別の候補を `selected` にする版は人の承認で決まり、CoS は `strategy-approve-v<n>` に答えない。
    文書 task に開いた `rejected`・`rejected-<k>` の決定（worker の決定の要求を受け付けなかったまとめ）があっても、CoS は答えず、取り下げない（人が受信箱で扱う）。
-   文書の検査に落ちた承認の要求は決定にならず、書き手の task は done にならずに次の run に戻り（atomic は ready、leaf は WU の retry）、
-   書き手が同じ版を書き直す。返されたかは `celerisctl strategy check` の exit 1 で知る。正しい版が出れば、開いた `rejected` に
-   誰も答えなくても決定 `strategy-approve-v<n>` が開く（付記 pivot-fix4 D4・D7）。CoS は書き直しを待ち、`strategy-approve-v<n>` の人の回答を待つ。
+   文書の検査に落ちた承認の要求は決定にならず、書き手の task は done にならずに次の run に戻り、書き手が同じ版を書き直す。
+   atomic の task は task の retry で戻り、返した run は task の `max_retries` で数えられ、使い切ると人への質問（`WorkerQuestion`）で止まる
+   （木の節点か否かに依らない）。leaf は WU の retry で戻り、WU の `retries` を task の `max_retries` で数え、使い切ると既存の WU の失敗の扱いに乗る。
+   返されたかは `celerisctl strategy check` の exit 1 で知る。正しい版が出れば、開いた `rejected` に
+   誰も答えなくても決定 `strategy-approve-v<n>` が開く（付記 pivot-fix4 D4・D7・D8）。CoS は書き直しを待ち、`strategy-approve-v<n>` の人の回答を待つ。
    review 不合格の root の後の起票では、controller の no-progress guard が受信箱で人に 1 回聞き、phase が `blocked` になることがある（root の失敗の件とは別の件）。
    そのときは CoS は別の経路で続けず、guard の件の人の判断を待つ。
 
@@ -178,7 +183,8 @@ CoS に戦略の次の版を 1 回頼み、人の承認を待つ。受け方は 
 
 `strategy_` の code は、文書 task の書き手（worker の run）が `strategy-approve-v<n>` を出したときの文書の検査でも出る（`celerisctl strategy check` と同じ関数、
 理由の形は `<code> <path>: <detail>`）。そのときは 422 でも決定でもなく、承認の要求が書き手に返り、書き手の task は done にならずに次の run に戻る
-（atomic は ready、leaf は WU の retry）。返されたかは `celerisctl strategy check` の exit 1 で知る（dispatcher と同じ違反を今の DB と file から出す）。
+（atomic の task は task の retry で、返した run を task の `max_retries` で数え、使い切ると人への質問で止まる。leaf は WU の retry で、WU の `retries` を
+task の `max_retries` で数える）。返されたかは `celerisctl strategy check` の exit 1 で知る（dispatcher と同じ違反を今の DB と file から出す）。
 書き手の次の手は表の「書き手」の文に従う。CoS はこの返しに関わらない。形の誤り（決定の key・`needed_before` など）で開いた `rejected` の決定にも CoS は答えない。
 
 | code | 次の手 |

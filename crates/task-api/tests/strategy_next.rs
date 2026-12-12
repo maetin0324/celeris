@@ -607,12 +607,15 @@ fn strategy_rewrite_skill_refusal_rows_follow_the_codes() {
     }
 }
 
-/// 不変条件（付記 pivot-fix4 D4・D7）: 文書の検査で返った承認の要求を書き手が知る手段は `celerisctl strategy check` の exit 1 で、
-/// 返った要求は決定にならず、書き手の task は done にならずに次の run に戻る（atomic は ready、leaf は WU の retry）。D4 は返した理由を
-/// 次の run に写す節を作らないので、手順・次の版の依頼の節・表の前の段落がその節を当てにすると、書き手は届かない理由を待つ。
+/// 不変条件（付記 pivot-fix4 D4・D7・D8）: 文書の検査で返った承認の要求を書き手が知る手段は `celerisctl strategy check` の exit 1 で、
+/// 返った要求は決定にならず、書き手の task は done にならずに次の run に戻る。atomic の task は task の retry で戻り、返した run は task の
+/// `max_retries` で数えられ、使い切ると人への質問（`WorkerQuestion`）で止まる（木の節点か否かに依らない。D8）。leaf は WU の retry で戻り、
+/// WU の `retries` を task の `max_retries` で数える（D7）。D4 は返した理由を次の run に写す節を作らないので、手順・次の版の依頼の節・
+/// 表の前の段落がその節を当てにすると、書き手は届かない理由を待つ。D8 の前の skill は atomic の返しを「ready」「木の run の上限」と
+/// 書いたが、木の節点でない atomic の task には木の上限が掛からず、上限と止まり方（人への質問）を CoS が読み違える。
 /// `strategy_idempotency_conflict` の行は code（`task_ops::project_snapshot::strategy_approval` の `key_sha256s`: 同じ版の承認の要求の
 /// 決定は、開いた・答えたを問わず sha256 が key を占める）に合わせる。既存の `strategy_rewrite_skill_` は書き直しの語（検査・同じ版・
-/// 型に合う別の sha256）だけを見て、返った理由の届き方と、key を占める決定の範囲を見ないので、この食い違いを検出できない。
+/// 型に合う別の sha256）だけを見て、返った理由の届き方・返しの上限と止まり方・key を占める決定の範囲を見ないので、この食い違いを検出できない。
 #[test]
 fn strategy_rewrite_skill_returned_known_by_check() {
     const KNOWN: &str = "返されたかは `celerisctl strategy check` の exit 1 で知る";
@@ -627,12 +630,28 @@ fn strategy_rewrite_skill_returned_known_by_check() {
         ),
         ("拒否の code の表の前の段落", before_table),
     ] {
-        for needle in [KNOWN, "done にならず", "WU の retry"] {
+        for needle in [
+            KNOWN,
+            "done にならず",
+            "WU の retry",
+            "max_retries",
+            "人への質問",
+        ] {
             assert!(
                 body.contains(needle),
                 "『{name}』に『{needle}』が無い:\n{body}"
             );
         }
+    }
+    for gone in [
+        "木の run の上限",
+        "atomic は ready",
+        "atomic の task は ready",
+    ] {
+        assert!(
+            !text.contains(gone),
+            "skill に、atomic の返しの上限と戻り方を D8 の前のまま書く文（『{gone}』を含む）が残る"
+        );
     }
     for gone in [
         "次の run の前置き",

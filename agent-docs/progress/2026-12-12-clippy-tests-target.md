@@ -183,7 +183,10 @@ main に rebase し、`clippy-tests entry: …` の commit の後に実行した
   （`release_web_required: ok`、40 秒）、`release_host_tests_gate.sh` → exit 0（10 秒）、`release_parallel_test_gate.sh` → exit 0（26 秒）。
   最初の 1 回は 3 本とも出力の無いまま `timeout 300` で打ち切られた（exit 124）。同じ時刻に本番の release.sh（main の HEAD の release）が
   走っていた。原因は確かめていない。再実行では 3 本とも上の秒数で exit 0。
-- `bash scripts/dev/test-affected.sh` → TEST_AFFECTED_RESULT
+- `bash scripts/dev/test-affected.sh` → exit 0（1345 秒。対象は 13 crate と web・ts-verify。nextest: `Summary [ 930.435s] 9126 tests run: 9126 passed (28 slow), 35 skipped`。
+  web: `Tests  777 passed (777)`。test-ts-verify: `20 passed, 0 failed`。repo-health: `verdict=pass`、new=0・worsened=0）。
+- 上の検査の後の変更はこの節の記入だけ。記入の後に `bash scripts/dev/check-health.sh`・`sh scripts/dev/progress-index.sh --check`・
+  `cargo fmt --all -- --check` を再実行した: CHECK_AFTER_RESULT
 
 ## 未解決
 

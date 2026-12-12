@@ -200,7 +200,7 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
        `cache_missing` に数える（旧い code の daemon で流した raw は直らない。作業 tree の HEAD が pivot-fix2 を含むことを確かめてから流す）。
        (b) **型に合わない戦略の文書は承認の決定にならない。** `rejected_by` を文字列で書いた v2 のような文書の `strategy-approve-v<n>` は決定にならない。
        pivot-fix2 の時点では、受け付けなかった要求のまとめの決定（key `rejected`）が文書の task を止めた。pivot-fix4 の後は `rejected` を作らず、
-       同じ task の次の run に返る（下の 2026-12-11 05:37Z の項）。代役の規則 1 は、v1 の `selected` の候補の `rejected_by` が並びでない v2 には
+       同じ task の次の run に返る（task の retry。返した run は task の `max_retries` で数え、使い切ると人への質問で止まる。下の 2026-12-11 05:37Z の項）。代役の規則 1 は、v1 の `selected` の候補の `rejected_by` が並びでない v2 には
        `reason` `rejected_by_not_list`（`no_refute_evidence` と別）で答えない。
      - **op `rejected_unanswered` が出たときの運用者の手順（試行を止めて人に返す）。** 代役は key `rejected`（接尾辞 `-2` などを含む）の決定に答えず、
        op `rejected_unanswered`（`decision_id`・`key`・`question`）を 1 回だけ書く。pivot-fix4 の後、戦略の文書の検査（`strategy_invalid`・
@@ -233,14 +233,21 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
      task pivot-fix4（01M9HW5CJNFFKVQNSQNE0C1HJB、記録 [pivot-fix4.md](pivot-fix4.md)、ADR の付記 2026-12-11（pivot-fix4））が直した:
      (a) **v2 の書き手は型の誤りを同じ版で書き直せる。** 書き手（root の子の文書 task の worker の run）は出す前に `celerisctl strategy check <file>` で
      dispatcher と同じ検査を通せる。拒否の理由に欄の path・期待する型・正しい例が入る。文書の検査で落ちた `strategy-approve-v<n>` は `rejected` の決定にならず
-     同じ task の次の run に返り、型に合わない記録と書き換わった記録は idempotency の key と Critic の対象に数えない。正しい v2 が出れば、誰も決定に答えなくても
-     `strategy-approve-v2` が開き、代役の規則 1 が答える。CoS の skill `cos-operator` は版 12（文書 task の objective に検査と書き直しを写す。開いた `rejected` に答えない。
-     返された要求は `celerisctl strategy check` の exit 1 で知る）。
+     同じ task の次の run に返り、型に合わない記録と書き換わった記録は idempotency の key と Critic の対象に数えない。返しは task の retry（`attempts` +1）で、
+     返した run は文書 task の `max_retries`（CoS が値を書かなければ API の既定 2）で数え、使い切ると文書 task は人への質問（`WorkerQuestion`、`blocked`）で止まる
+     （付記 D8。木の節点か否かに依らない）。正しい v2 が出れば、誰も決定に答えなくても `strategy-approve-v2` が開き、代役の規則 1 が答える。
+     CoS の skill `cos-operator` は版 13（文書 task の objective に検査と書き直しを写す。開いた `rejected` に答えない。返された要求は `celerisctl strategy check` の
+     exit 1 で知る。返しの戻り方と上限は D8 のとおり）。
      (b) **試行の end の後に run が起きない。** driver は end の直後に案件を pause し（op `pause_after_end`）、drain は CoS の chat run と案件の task の run の両方を待つ。
      停止の後に op `runs_after_end` が end の後に始まった run を書く。
      phase blocked の理由（親の途中評価の escalate、問い `checkpoint:01M9HTD0ZYTH9MZYQJ33T6K0N0`）は v2 の拒否とは別の経路で、pivot-fix4 は変えていない。
      LLM 0 の確かめは同じ `test-strategy-pivot-stub.sh`（pivot-fix4 の closeout の提出時に exit 0。`rejected_by` が文字列の v2 が書き手に返り、検査 exit 1 → 0 で
      同じ版を書き直し、代役が承認して `end=achieved`、end の後の run 0、`usd_missing` 0）。
+   - **返しの上限の質問（付記 D8）にも、運用者の止める条件を足さない。** 書き手が文書 task の `max_retries` を使い切ると、文書 task は `question: ` で始まる
+     質問（`max_retries` の値・retry の回数・返した理由・出す前の `celerisctl strategy check`）で `blocked` になる。代役はこの質問に答えない（代役の規則の範囲外）。
+     driver はこの質問を op に書かず、facts の `questions` は controller の escalate の問いだけを写すので、運用者は driver の log でこの止まりを知れない。
+     試行は人の答えが無いと進まず、試行の上限の 7200 秒で `end` `wall_limit` になる（controller がこの `blocked` の子をどう扱うかは未確認）。そのときは
+     手順 7 の引き渡しに進む。運用者は質問に手で答えず、代役の規則も広げない（広げるのは人の決定）。
    - **end の後の run と drain の期限切れには、運用者の止める条件を足さない。** pivot-fix4 の後は end の後に run が起きない。drain の期限を過ぎて切られた task の run は
      `collect_usage` が `usd_missing` に数え、launcher が `stopped_by=usd_missing` で exit 3 になる（`pilot_budget.py` の `stop_after`）。そのときは手順 7 の引き渡しに進む。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
@@ -271,12 +278,12 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    git -C ~/workspace/agent-platform grep -q '返されたかは' celeris/01M985CY47M9DDTT43VJNZPJYG -- config/skills/cos-operator/strategy-review.md && echo "ok: pivot-fix4 skill"
    ```
    18 行とも `ok` が出ること。11 行目（pivot-fix3 の skill）は、skill の版が pivot-fix4 で 11 に上がったので版の番号でなく `strategy-review.md` の文で確かめる。
-   18 行目（pivot-fix4 の skill）も同じく、版 12 で足した `strategy-review.md` の文「返されたかは」で確かめる（版の番号の行は版が上がると当たらなくなる）。5〜7 行目は task pivot-fix2（01M9FNCG7NAJV1PSEMR3D7GC60、記録 [pivot-fix2.md](pivot-fix2.md)）の 2 つの直し（確認 1 の (a)(b)）と
+   18 行目（pivot-fix4 の skill）も同じく、版 12 で足した `strategy-review.md` の文「返されたかは」で確かめる（版の番号の行は版が上がると当たらなくなる。版 13 でも当たる）。5〜7 行目は task pivot-fix2（01M9FNCG7NAJV1PSEMR3D7GC60、記録 [pivot-fix2.md](pivot-fix2.md)）の 2 つの直し（確認 1 の (a)(b)）と
    代役の op `rejected_unanswered` が branch にあることを確かめる。無ければ流さない（旧い code の daemon では 2026-12-10 05:57Z の再試行と同じく
    試行 1 の後に `stopped_by=usd_missing` で止まる）。後の 4 行は task pivot-fix3（01M9GYPX19NPZQDVTP1KNT8RF6、記録 [pivot-fix3.md](pivot-fix3.md)）の
    規則 9b の文・案件の CoS の起票の 422・振り分け直し・skill 版 10（確認 1 の 17:38Z の (a)(b)）が branch にあることを確かめる。無ければ流さない（旧い code では
    2026-12-10 17:38Z の再試行と同じく、v2 が承認まで進まず試行の壁時計で止まる）。12〜18 行目は task pivot-fix4（01M9HW5CJNFFKVQNSQNE0C1HJB、記録 [pivot-fix4.md](pivot-fix4.md)）の
-   出す前の検査・key と Critic の対象の数え方・書き手への返し・end の後の pause と drain・skill 版 12（確認 1 の 05:37Z の (a)(b)）が branch にあることを確かめる。
+   出す前の検査・key と Critic の対象の数え方・書き手への返し・end の後の pause と drain・skill 版 12 以降（確認 1 の 05:37Z の (a)(b)）が branch にあることを確かめる。
    無ければ流さない（旧い code では 2026-12-11 05:37Z の再試行と同じく、v2 の書き直しが `rejected` で止まり、end の後の run の費用の欠測で止まる）。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる
    （`git -C $HOME/scratch/goal-loop-real-llm rev-parse HEAD` と `git -C ~/workspace/agent-platform rev-parse celeris/01M985CY47M9DDTT43VJNZPJYG` が同じ）。
 5. **本番に触れないこと。** 「守ること」の 1 行目と同じ。本番の `~/.config/celeris`・`~/.local/celeris`・systemd の celeris の unit・本番の DB を使わない。

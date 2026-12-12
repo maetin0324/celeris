@@ -216,7 +216,24 @@ WU closeout の受け入れ条件:
 - [stub-e2e.md](pivot-fix5/stub-e2e.md) — stub の手順
 
 ## 実行したコマンドと結果（提出時の HEAD で実行）
-（検査の後にこの節を書く）
+unit closeout の提出時の HEAD で 2026-12-12 20:46Z〜21:00Z ごろに流した（commit「pivot-fix5 closeout: 記録 pivot-fix5.md（本番への移行を含む）と runbook の…」の上。
+code・script は段 stub の統合 `integrate wu/stub-e2e (phase stub)` と同じ）。その後の commit「pivot-fix5 closeout: 記録に提出時の HEAD の検査の結果を書く」は
+この記録だけを変え、その後に文書の検査・fmt・test-affected を流し直した（下の最後の項）。
+
+| command | exit | 要点 |
+|---|---|---|
+| `bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$d/out"`（`$d` は `$TMPDIR` の下の `mktemp -d`。worktree の外） | **0** | 225 秒。試行 `C11 new s1`、end=achieved（op `end` の `at` 134.5 秒、`end_utc` 2026-12-12T20:49:26.152Z）、o1 reached。op `pause_after_end` status 200・paused、op `drain` `waited_secs` 2.0・`timed_out` []。op `runs_after_end` の `task_runs` []（0/13）・`chat_runs` []（0/10）・`unparsed` []。`grade/pilot-gate.json` の gaps は `run_usage_null` 0・`usd_missing` 0（`cos_usage_null`・`cos_drain_timeout`・`cache_missing` も 0）。facts の `invocations` 23 本で usage が null のもの 0、`drain.timed_out` 0。op `usage_null_runs` は無い。最後の行 `test-strategy-pivot-stub: OK (… end=achieved, o1 reached; 0 runs after end, usd_missing 0, no usage_null_runs)` |
+| `bash scripts/dev/test-affected.sh` | **0** | 162 秒。基準 `$CELERIS_WU_BASE` からの変更は文書だけで「試験対象の変更なし（docs のみ等）」。repo health（base は main の merge-base、mode=full）`verdict=pass`・`fail_grade=0`・`new=0`・`worsened=3`・`existing=706`（worsened の 3 件は fix-chat.md・stub-e2e.md と同じ既存の warning）、health の道具の試験 `Ran 126 tests`・OK、`repo_health_gate: all checks passed` |
+| `cargo nextest run -p task-dispatch -p task-core -E 'test(after_end_chat_) \| test(usage_gap_)'` | **0** | 109 秒（build を含む）。`8 tests run: 8 passed, 3642 skipped`（`after_end_chat_` 6 件・`usage_gap_` 2 件） |
+| `cd scripts/dev/long-horizon-pilot && python3 -I -W ignore::ResourceWarning test_driver_usage.py -k usage_gap_` | **0** | `Ran 2 tests`・OK |
+| `cargo clippy --workspace -- -D warnings` | **0** | 65 秒 |
+| `cargo fmt --all -- --check` | **0** | 差分 0 |
+| `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check`・`python3 scripts/dev/check-human-text.py` | 4 つとも **0** | `check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`、`0 findings` |
+| `git diff --name-only <task の最初の commit>^ HEAD -- tests/fixtures/long-horizon scripts/dev/long-horizon-pilot/pilot_gate.py scripts/dev/goal-loop-eval agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json skills \| wc -l`（最初の commit は件名「pivot-fix5 repro-usage: 親の途中評価の…」） | 0 | 0 行（task 全体で変えた file は 34） |
+| `collect_usage` の関数の本文を task の最初の commit の親と HEAD の `driver.py` から取り出して比べる（`python3` の `re`） | 0 | 同じ |
+| `sh "$CELERIS_WU_SCOPE_PATHS"` | 0 | この unit が変えた path は `agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix5.md`・`runbook.md` の 2 つだけ |
+
+- 結果を書いた後の流し直し: この表を書いた commit「pivot-fix5 closeout: 記録に提出時の HEAD の検査の結果を書く」（この記録だけを変える）の上で、文書の検査 4 つ・`cargo fmt --all -- --check`・`bash scripts/dev/test-affected.sh` を流し直した。結果は WU の報告（`result.json` の evidence）に書いた。
 
 ## 未解決事項
 - 試行 1 の run 19 の入力が root の完了のまとめと受信箱の件のどちらかは決められない（試行の DB が消えた。raw は chat run の入力を写さない）。付記 D2 はどちらも止める。

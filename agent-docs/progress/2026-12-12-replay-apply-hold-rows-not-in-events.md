@@ -114,6 +114,28 @@ commit `replay-apply-hold: 型の名を ReplayApplyOutcome・ReplayApplyHeld に
 - 受け入れ 2: `cargo fmt --all -- --check` → exit 0。
 - `python3 scripts/dev/check-architecture-map.py` → `OK: 1167 件のパスを確認した`。`sh scripts/dev/progress-index.sh --check` → ok。
 
+## release の差し戻し（2026-12-12、2 回目の提出）
+
+release の差し戻しは、この task の範囲の外の不安定な試験による。コードは変えていない。
+
+- 事実: 1 回目の提出の HEAD（commit『replay-apply-hold: 進捗に提出時の検査を書く』）の release gate は段 `cargo-test` の 1 本だけで落ちた
+  （release の準備の log `/local/celeris/state/releases/.deliveries/01M9MYR72RHTQ1G7PB47G7BBNR/<1 回目の提出の HEAD>/prepare.log`、
+  `gate failed at step 'cargo-test'`）。落ちた試験は `celeris-campaign::dagbench_process recovery_notice_continuation_celeris_after_wait`
+  （360 秒、`crates/campaign/tests/dagbench_process.rs:334` の panic `stage control_2_run_to_completion stalled (child did not exit;
+  insurance 240s)`）。nextest は `9177 tests run: 9176 passed (32 slow), 1 failed, 28 skipped`。落ちた 1 件は replay と関係が無い。
+- この試験が負荷の下で止まる件は、別の task 01M9MMY3CPBA17GV9VNYGEXJ36（dagbench-stall）が直している。この task では dagbench の試験と
+  `crates/campaign` の code を変えていない。
+- replay の差分は 1 回目の提出のまま main に入っている（1 回目の提出の HEAD は main の祖先）。2 回目の提出では task の branch を main に
+  fast-forward した（main の clippy-tests の 10 commit を取り込んだ）。branch の main との差は、この節の追記だけである。
+- main の上で確かめた結果（提出時の HEAD で実行。基準の `git merge-base HEAD main` は main そのもの）:
+  - `cargo nextest run -p task-ops -p celerisctl -p task-dispatch -E 'test(/replay/)'` → exit 0、`39 tests run: 39 passed, 2975 skipped`。
+  - `cargo nextest run -p task-ops -p celerisctl -E 'test(/apply_held/) | test(/commands::replay/)'` → exit 0、`7 tests run: 7 passed`。
+  - `cargo clippy --workspace -- -D warnings` → exit 0。main の検査の入口（`.config/celeris/workspace.toml`・`CLAUDE.md`）の
+    `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
+  - `cargo fmt --all -- --check` → exit 0。
+  - `bash scripts/dev/test-affected.sh` → 結果は下の追記に書く。基準が main なので、変えた file はこの進捗 file だけで、走る crate の試験は無い
+    （replay の試験は上で明示して流した）。
+
 ## 本番を変えていないことと、触れていないもの
 
 - 本番の DB・config・release・daemon には触れていない（in-memory の DB の試験だけ）。本番の DB に `replay --apply` を当てていない。本番への

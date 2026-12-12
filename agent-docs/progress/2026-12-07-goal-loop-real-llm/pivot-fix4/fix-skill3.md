@@ -69,7 +69,17 @@ objective との違い: objective は leaf を「WU の `max_retries` で数え�
 
 ### 提出時の HEAD の検査
 
-（下の節に書く）
+commit「pivot-fix4 fix-skill3: skill cos-operator を版 13 にし、返した承認の要求の戻り方と上限を付記 D8（…）に揃え、試験に D8 の assert を足す」の上で実行した
+（この記録の結果の追記の commit は文書だけ）。
+
+- `bash scripts/dev/test-affected.sh` → exit 0。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker と web の
+  typecheck+unit。nextest `6533 tests run: 6533 passed (13 slow), 33 skipped`（613.954 秒）、doc test pass、script bundle SKIP 0 件、
+  web vitest `Test Files 108 passed (108)`・`Tests 777 passed (777)`、`node --test` `tests 110 / pass 110 / fail 0`。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）。`sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変えた path は `config/skills/cos-operator/{SKILL.md,SOURCE.md,strategy-review.md}`・`crates/task-api/tests/strategy_next.rs`・
+  この記録だけ。
 
 ## 未解決事項
 

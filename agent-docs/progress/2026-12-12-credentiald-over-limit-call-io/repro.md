@@ -113,7 +113,7 @@ CPU 負荷・sleep による調整・確率的な反復は使っていない。�
 
 ## 検査（提出時の HEAD で実行）
 
-- `cargo clippy -p celeris-credentiald --all-targets -- -D warnings` → exit 0。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1 分 47 秒）。
 - `cargo fmt --all -- --check` → exit 0。
 - `git diff --stat $CELERIS_WU_BASE HEAD -- crates/celeris-credentiald/src` → 差分なし。
 - `bash scripts/dev/test-affected.sh` はこの WorkUnit では実行していない。意図して落ちる再現の試験があるので
@@ -122,6 +122,7 @@ CPU 負荷・sleep による調整・確率的な反復は使っていない。�
 ## commit
 
 - 『credentiald-call-io repro: 上限超えの拒否で call_raw が Io を返す順を決定的に再現する試験と記録』
+- 『credentiald-call-io repro: 記録の検査に workspace の clippy の結果を書く』
 
 ## WorkUnit fix への申し送り（事実だけ）
 

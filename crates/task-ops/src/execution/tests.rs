@@ -1406,9 +1406,11 @@ fn replan_adding_units_to_integrated_stages_reopens_their_integrations() {
 
 /// ADR-0079 付記「R7-12」（本番 01M3WZ1GEPC670GED0TYAXSGDF の再現）: /3 の計画（design / impl / verify）がすべて done
 /// → 配送が main の移動で task を開き直し、配送の repair WU `repair-2`（`kind = repair`、`phase: None`、計画の spec に
-/// 無い。`crates/celeris/src/delivery.rs` と同じ行・event）を足して done → 再レビューの不合格 → planner の replan が
+/// 無い。`crates/celeris/src/delivery.rs` の `make_repair` と同じ行・event: `pending → ready` の遷移と
+/// `RepairScheduled{origin: delivery, unit}`）を足して done → 再レビューの不合格 → planner の replan が
 /// repair-2 を書かない。修正前は「done work unit repair-2 must not change on replan」で毎回拒否された。
-/// 修正後は採用され、repair-2 の行は触れられずに残り（done、元の `plan_id` / `seq`）、replay も planner の行を同じに作る。
+/// 修正後は採用され、repair-2 の行は触れられずに残り（done、元の `plan_id` / `seq`）、replay は planner の行も repair-2 の行
+/// （`RepairScheduled.unit` から。ADR-0074 付記 2026-12-12）も stored と同じに作る（差を許さない）。
 /// 人の PUT（origin human）の replan も同じく通る。repair-2 を計画に書いた replan は検証の理由で拒む。
 #[test]
 fn replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted() {
@@ -1477,15 +1479,17 @@ fn replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted() {
     }
 
     // 配送の repair WU（delivery.rs の「計画がある」枝と同じ: active な計画の id、seq は続き、ready、
-    // `WorkUnitTransitioned{pending → ready, "delivery_repair"}`）。その後 done。
+    // `WorkUnitTransitioned{pending → ready, "delivery_repair"}` と `RepairScheduled{origin: delivery, unit}`）。その後 done。
+    let class = task_core::RepairClass::MergeBase;
     let units = store.work_units_for(task.id).unwrap();
     let seq = units.iter().map(|u| u.seq).max().unwrap_or(0) + 1;
     let mut repair_spec = wu("repair-2", &[]);
     repair_spec.kind = WorkUnitKind::Repair;
-    repair_spec.title = "repair (other): 配送の局所修復".to_string();
+    repair_spec.title = format!("repair ({}): 配送の局所修復", class.bucket());
+    let (max_turns, max_wall_secs) = class.budget();
     repair_spec.budget = Some(task_core::WorkUnitBudget {
-        max_turns: Some(20),
-        max_wall_secs: Some(1800),
+        max_turns: Some(max_turns),
+        max_wall_secs: Some(max_wall_secs),
     });
     let repair = task_core::WorkUnitRow::new(
         task_core::new_id(),
@@ -1502,14 +1506,21 @@ fn replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted() {
             task.id,
             vec![repair.clone()],
             vec![],
-            vec![Event::WorkUnitTransitioned {
-                work_unit_id: repair.id.clone(),
-                key: repair.key.clone(),
-                from: WorkUnitStatus::Pending,
-                to: WorkUnitStatus::Ready,
-                reason: "delivery_repair".into(),
-                run_id: None,
-            }],
+            vec![
+                Event::WorkUnitTransitioned {
+                    work_unit_id: repair.id.clone(),
+                    key: repair.key.clone(),
+                    from: WorkUnitStatus::Pending,
+                    to: WorkUnitStatus::Ready,
+                    reason: "delivery_repair".into(),
+                    run_id: None,
+                },
+                Event::repair_scheduled(
+                    &repair,
+                    class.bucket(),
+                    task_core::execution::RepairOrigin::Delivery,
+                ),
+            ],
         )
         .unwrap();
     mark_done(&store, task.id, "repair-2");
@@ -1543,17 +1554,12 @@ fn replan_after_a_done_delivery_repair_unit_without_a_phase_is_adopted() {
     assert_eq!(row("fix-flake").status, WorkUnitStatus::Ready);
     assert_eq!(row("integrate-verify").status, WorkUnitStatus::Pending);
 
-    // replay: planner の行・統合 WU・計画の版は stored と一致する。daemon の repair WU の行は spec を運ぶ event が無いので
-    // replay は作らない（従来からの既知の差。ADR-0079 R7-12「残したもの」）。差はそれだけで、replan はその行に触れない。
+    // replay: planner の行・統合 WU・計画の版と、daemon の repair WU の行（`RepairScheduled.unit` から作る。replan はその行に
+    // 触れない）が stored と一致する。差は 1 つも許さない。
     let check_replay = |store: &SqliteStore| {
         let (wu_mm, run_mm, plan_mm, applied) =
             crate::replay::check_and_apply_execution(store, false).unwrap();
-        assert!(
-            wu_mm
-                .iter()
-                .all(|m| m.key == "repair-2" && m.field == "presence"),
-            "{wu_mm:?}"
-        );
+        assert!(wu_mm.is_empty(), "{wu_mm:?}");
         assert!(run_mm.is_empty(), "{run_mm:?}");
         assert!(plan_mm.is_empty(), "{plan_mm:?}");
         assert_eq!(applied, 0);

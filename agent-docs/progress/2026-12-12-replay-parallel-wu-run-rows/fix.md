@@ -97,7 +97,16 @@ task-dispatch の本体）と event の形は変えていない。基準は `$CE
 - `cargo clippy -p task-ops -p task-dispatch --all-targets -- -D warnings` → exit 0
 - `python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base "$(git merge-base HEAD main)" --head worktree --policy-version 1`
   → exit 0、verdict pass、new 0・worsened 0（`rebuild_work_units_and_runs` の `size.responsibility-growth` は existing のまま）。
-- `bash scripts/dev/test-affected.sh` → 下の「test-affected.sh」に書く。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（99 秒）
+
+## test-affected.sh（commit「replay-wu-runs fix: …」の作業ツリーで実行）
+
+- `bash scripts/dev/test-affected.sh` → **exit 0**（1114 秒）。対象は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・
+  task-api・task-dispatch・task-ops・task-worker と web の typecheck+unit（task-ops の変更が web の型の元になるため）。
+  - repo health: `verdict=pass exit=0 findings=742 fail_grade=0 new=0 worsened=0 existing=742`、`repo_health_gate: all checks passed`
+  - nextest: `7333 tests run: 7333 passed (18 slow), 33 skipped`
+  - web: `Test Files 108 passed (108)`、`Tests 777 passed (777)`
+- この後に変えたのはこの記録だけ（試験の対象の file は変えていない）。
 
 ## 未解決
 

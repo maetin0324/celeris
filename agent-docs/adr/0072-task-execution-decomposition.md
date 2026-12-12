@@ -1789,10 +1789,12 @@ task 01M9P4WHK7NAHD3B8HT09QRS8R。前の付記（並列 WU の run）の 2. と 
    - replay を揃えれば、既存の行と新しい行は同じ規則なので、混ざっても `replay --check` に差は出ない。本番の行は書き換えない。
    - この値は checkpoint の `run_seq`（`current_run_seq`。「Run #n」の n）より 1 大きい。`runs.seq` を run 番号として表示・比較する読み手は
      この差を前提にする（今の読み手は `continuation_session` の `seq` の最大と「Run #」の表示だけで、順は変わらない）。
-3. **WU の run の行の `seq` は lease が書いた run 番号**（writer の直し）: `acquire_work_unit_lease` は、取れたらその transaction で WU の行に
-   書いた `runs` を返す（`Result<Option<u32>>`。取れなければ `None`）。`start_work_unit_run` はその値を run の行の `seq` にする
-   （v1 は自分が書く遷移の行の `runs`）。直す前は dispatch gate が読んだ WU の行（lease の前の写し）の `runs + 1` を書いていたので、写しの後・
-   lease の前に人の replan が数を 0 に戻すと、WU の行の `runs`（1）と run の行の `seq`（写しの 3）が食い違った。
+3. **WU の run の行の `seq` は lease が書いた run 番号**（writer の直し）: `start_work_unit_run` は、v2 の lease（`acquire_work_unit_lease`）・
+   v1 の `dispatch` の遷移で WU の行を書いた後に WU の行を読み直し、その `runs`（この run の WU の中の run 番号）を run の行の `seq` にする。
+   直す前は dispatch gate が読んだ WU の行（lease の前の写し）の `runs + 1` を書いていたので、写しの後・lease の前に人の replan が数を 0 に
+   戻すと、WU の行の `runs`（1）と run の行の `seq`（写しの 3）が食い違った。読み直す行は同じ関数がこの直前に書いた行で、WU の lease を
+   持つ間は他の dispatch が `runs` を変えない（行が無いときの `seq` 0 は起きない経路の値。WU の行を消す writer は無い）。
+   `acquire_work_unit_lease` の戻り値は変えない（dispatcher の `dispatch_one` は閾値を超えた関数で、行を増やさないため）。
 4. **本番の 3 行の出どころ**（events と当時の writer。詳細は進捗）:
    - task 01M4FPAYXJWNM4N6R26PK2JM3W の WU p-plan-cur の run 01M4FVRSYFTC68090SCDA7QRNM（DB 3・replay 1）: 3. の経路。2026-10-09 08:15:38 の
      回答で ready、08:15:49 の人の replan（v2）が数を 0 に戻し、08:16:43 の lease は今の行から `runs` を 1 にしたが、run の行は写し（`runs` 2）
@@ -1808,6 +1810,6 @@ task 01M9P4WHK7NAHD3B8HT09QRS8R。前の付記（並列 WU の run）の 2. と 
 5. **本番の既存の行は書き換えない**。昇格後の `replay --check` では、RUN_MISMATCH の `field=role`（planner run）と `work_unit_id` を持たない
    worker run の `field=seq` の行が消える。上の 3 行（3. の 1 行と 4. の 2 行）は旧い行の差として残る（3. の直しは新しい行にだけ効く）。
 6. **変えないもの**: events の形、`runs` の列、migration、reviewer の run の行、task-dispatch の共有の検査 `tree::wu_run_replay_mismatches`
-   の絞り（後続の task の範囲）、試験の中で run の差を捨てている呼び出し。実装は `task_ops::replay` の `RunSeqs`、task-core
-   `acquire_work_unit_lease`、task-dispatch `start_work_unit_run`・`dispatch_one`。試験は task-ops `replay/tests/nonwu_runs.rs`、task-dispatch
+   の絞り（後続の task の範囲）、試験の中で run の差を捨てている呼び出し。実装は `task_ops::replay` の `RunSeqs` と task-dispatch
+   `start_work_unit_run`。試験は task-ops `replay/tests/nonwu_runs.rs`、task-dispatch
    `dispatcher/tests/replay_nonwu_runs.rs`。

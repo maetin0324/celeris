@@ -1445,10 +1445,7 @@ impl Dispatcher {
     }
 
     /// ADR-0072 D5/D6/D9（Phase E2）: WU の run を始める（行の遷移・`runs` 索引・prompt 文脈）。
-    /// `extras.work_unit`/`extras.continuation_override` を書き換える。`leased_run` は v2 の WU の lease
-    /// （`acquire_work_unit_lease`）が WU の行に書いた run 番号で、`None` なら v1 としてここで `dispatch` の遷移を書く。run の行の `seq` は
-    /// どちらも WU の行に書いた `runs`（gate が読んだ `wu` の `runs + 1` ではない。ADR-0072 付記〈2026-12-12、WU に属さない run と lease の
-    /// run 番号〉）。
+    /// `extras.work_unit`/`extras.continuation_override` を書き換える。run の行の `seq` は lease・遷移の後の WU の行の `runs`（ADR-0072 付記 2026-12-12）。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn start_work_unit_run(
         &self,
@@ -1459,7 +1456,7 @@ impl Dispatcher {
         model: &str,
         account: Option<&str>,
         extras: &mut RunExtras,
-        leased_run: Option<u32>,
+        lease_taken: bool,
     ) -> Result<(), DispatchError> {
         let tree = self.config.execution.limits.tree;
         if tree.enabled && tree.auto_leaf {
@@ -1477,37 +1474,33 @@ impl Dispatcher {
             extras.continuation_override = self.work_unit_continuation_context(wu);
         }
         // ADR-0074 D1.5（Phase F2b）: v2 の WU は `acquire_work_unit_lease` が既に running にしている。
-        let seq = match leased_run {
-            Some(run) => run,
-            None => {
-                let mut updated = wu.clone();
-                updated.status = task_core::WorkUnitStatus::Running;
-                updated.blocked_reason = None;
-                updated.runs += 1;
-                updated.last_run_id = Some(run_id.to_string());
-                updated.updated_at = rfc3339(OffsetDateTime::now_utc());
-                let run = updated.runs;
-                self.store.work_unit_transition(
-                    task_id,
-                    updated,
-                    Event::WorkUnitTransitioned {
-                        work_unit_id: wu.id.clone(),
-                        key: wu.key.clone(),
-                        from: wu.status,
-                        to: task_core::WorkUnitStatus::Running,
-                        reason: "dispatch".to_string(),
-                        run_id: Some(run_id.to_string()),
-                    },
-                )?;
-                run
-            }
-        };
+        if !lease_taken {
+            let mut updated = wu.clone();
+            updated.status = task_core::WorkUnitStatus::Running;
+            updated.blocked_reason = None;
+            updated.runs += 1;
+            updated.last_run_id = Some(run_id.to_string());
+            updated.updated_at = rfc3339(OffsetDateTime::now_utc());
+            self.store.work_unit_transition(
+                task_id,
+                updated,
+                Event::WorkUnitTransitioned {
+                    work_unit_id: wu.id.clone(),
+                    key: wu.key.clone(),
+                    from: wu.status,
+                    to: task_core::WorkUnitStatus::Running,
+                    reason: "dispatch".to_string(),
+                    run_id: Some(run_id.to_string()),
+                },
+            )?;
+        }
+        let units = self.store.work_units_for(task_id)?;
         self.store.run_index_start(task_core::RunRow {
             run_id: run_id.to_string(),
             task_id: task_id.to_string(),
             work_unit_id: Some(wu.id.clone()),
             role: task_core::RunIndexRole::Worker,
-            seq,
+            seq: units.iter().find(|u| u.id == wu.id).map_or(0, |u| u.runs),
             status: task_core::RunIndexStatus::Running,
             adapter: Some(adapter_id.to_string()),
             model: Some(model.to_string()),
@@ -1520,7 +1513,6 @@ impl Dispatcher {
             started_at: rfc3339(OffsetDateTime::now_utc()),
             finished_at: None,
         })?;
-        let units = self.store.work_units_for(task_id)?;
         extras.work_unit = Some(self.work_unit_prompt_context(task_id, &units, wu, run_id)?);
         Ok(())
     }

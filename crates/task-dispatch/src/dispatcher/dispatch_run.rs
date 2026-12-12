@@ -601,8 +601,7 @@ impl Dispatcher {
         let lease_started = Instant::now();
         // ADR-0074 D1.5（Phase F2b）: v2 の WU は、Task の lease を工程の保持者で取り（1 本目だけ）、
         // 続けて WU の lease を取る（Task の lease の期限は WU の lease の最大値まで延びる）。
-        // v2 の WU の lease が書いた run 番号（`start_work_unit_run` が run の行の `seq` に使う）。
-        let (acquired, leased_run) = match &v2_wu {
+        let acquired = match &v2_wu {
             Some(wu) => {
                 let task_lease = second_pass || {
                     let holder = format!(
@@ -613,8 +612,8 @@ impl Dispatcher {
                     );
                     self.store.acquire_lease(task.id, &holder, ttl)?
                 };
-                let leased_run = if task_lease {
-                    self.store.acquire_work_unit_lease(
+                task_lease
+                    && self.store.acquire_work_unit_lease(
                         task.id,
                         &wu.id,
                         &run_id,
@@ -622,12 +621,8 @@ impl Dispatcher {
                         wu_workspace.as_ref().map(|w| w.branch.clone()),
                         wu_workspace.as_ref().map(|w| w.base.clone()),
                     )?
-                } else {
-                    None
-                };
-                (leased_run.is_some(), leased_run)
             }
-            None => (self.store.acquire_lease(task.id, &run_id, ttl)?, None),
+            None => self.store.acquire_lease(task.id, &run_id, ttl)?,
         };
         log_slow_step("acquire_lease", lease_started);
         if !acquired {
@@ -796,9 +791,7 @@ impl Dispatcher {
         // ADR-0072 D5（E2b の指摘）: 計画の無い Task（暗黙の WorkUnit）の worker run も `runs`
         // 索引に書く（(g)「全タスクの run について書く」。WU の run は `start_work_unit_run`、
         // planner run はこの少し下で、それぞれ自分で `run_index_start` を呼ぶ）。付記 session-container: 続きの
-        // session を決めた後に書き、この run が使う session の id を載せる（usage の積み上げの key）。`seq` は `WorkerStarted` を積んだ後の
-        // `current_run_seq` + 1（2026-09-25 の導入からこの値で、本番の行もこの値。replay も同じ値を作る。ADR-0072 付記〈2026-12-12、WU に属さない
-        // run と lease の run 番号〉）。
+        // session を決めた後に書き、この run が使う session の id を載せる（usage の積み上げの key）。
         if current_wu.is_none() && !is_planner_dispatch {
             let seq = current_run_seq(&self.store.events_for(task.id)?) + 1;
             if let Err(e) = self.store.run_index_start(task_core::RunRow {
@@ -830,7 +823,7 @@ impl Dispatcher {
                 &model,
                 account.as_deref(),
                 &mut extras,
-                leased_run,
+                v2_wu.is_some(),
             )
         {
             tracing::warn!(task_id = %task.id, work_unit = %wu.key, error = %e, "failed to record the work unit run start; continuing without work-unit context");

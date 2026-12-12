@@ -21,12 +21,12 @@ run と lease の run 番号）」（以下「付記」）。基準は `git merg
   writer（`dispatch_run` の `run_index_start`）は変えていない。本番の既存の行 3081 件が全てこの値で、replay の旧い値と一致する行は 0 件
   だったため（下の「本番の行の数え方」）。本番の行は書き換えていない。
 - 計画の WU の run の `seq` の 3 行: 2 つの経路を特定した。
-  - p-plan-cur の 1 行は今の writer でも起きた（gate の写しの `runs + 1` を書く）。writer を直した: `acquire_work_unit_lease` が書いた run 番号を
-    返し、`start_work_unit_run` がそれを run の行の `seq` にする。
+  - p-plan-cur の 1 行は今の writer でも起きた（gate の写しの `runs + 1` を書く）。writer を直した: `start_work_unit_run` は lease・遷移の後に
+    WU の行を読み直し、その `runs` を run の行の `seq` にする。
   - post-gates の 2 行は 2026-10-04 の writer だけで起きた（段の統合の完了が古い写しの行を丸ごと書き、running の行の `runs` を 0 に戻した）。
     今の writer では起きないことを試験で確かめ、replay は変えていない（理由は付記 4.）。
-- 変えた本体の file: `crates/task-ops/src/replay.rs`、`crates/task-core/src/store/execution/work_units.rs`、
-  `crates/task-dispatch/src/dispatcher/work_units.rs`・`dispatch_run.rs`。events の形・`runs` の列・migration・config は変えていない。
+- 変えた本体の file: `crates/task-ops/src/replay.rs`、`crates/task-dispatch/src/dispatcher/work_units.rs`。events の形・`runs` の列・
+  migration・config・task-core は変えていない。
 
 ## 本番の行の数え方（読み取り専用）
 
@@ -100,20 +100,30 @@ events は本番の DB から読んだ（`w.py`・`e.py`）。どちらの計画
   - lease: run の行の `seq` 3、WU の行の `runs` 1
   - 通った 1 件は `stale_dependency_promotion_keeps_the_leased_unit_row`（今の writer で post-gates の経路が起きないことの確認）。
 - 直した後（commit「replay-nonwu-runs fix: …」の HEAD）: 同じ command → **exit 0**、`5 tests run: 5 passed`。
+- writer の直しの形を変えた後（commit「replay-nonwu-runs fix2: …」の HEAD。下の「writer の直しの形」）: 同じ command → 結果は「提出時の検査」。
 - 期待値を変えた既存の試験（契約の変更。計画を持たない task の worker run の `seq` を replay の旧い値で固定していた）:
   task-ops `replay/tests/parallel_wu_runs.rs` の `parallel_wu_run_rows_leave_runs_of_a_task_without_a_plan`（1・2 → 2・3）、
   `replay/tests.rs` の `rebuild_work_units_and_runs_is_empty_for_a_task_without_a_plan_and_covers_every_run`（1・2 → 2・3）、
   task-dispatch `replay_repair_rows.rs` の `assert_replay_rebuilds_implicit_main`（既知の差の例外を外し、run の差が空であることを見る）。
-  task-core の `acquire_work_unit_lease` の試験 8 か所は戻り値の型（`bool` → `Option<u32>`）に合わせた。
 - `cargo nextest run -p task-core -p task-ops -p task-dispatch --no-fail-fast`（fix の commit の後）→ exit 100、`4382 tests run: 4381 passed,
   1 failed`。落ちた 1 件は上の `rebuild_work_units_and_runs_is_empty_for_a_task_without_a_plan_and_covers_every_run`（旧い値の固定）で、
   期待値を直した後に task-ops の replay の試験は exit 0（`24 tests run: 24 passed`）。全体は下の「提出時の検査」の test-affected.sh で流した。
+
+## writer の直しの形
+
+最初の fix の commit は `acquire_work_unit_lease` の戻り値を `Option<u32>`（書いた run 番号）にし、`dispatch_one` がそれを
+`start_work_unit_run` に渡した。test-affected.sh の repo health が fail（exit 1、115 秒）: `size.responsibility-growth` の
+`dispatcher/work_units.rs`（本体 2044 行、閾値 2000）・`Dispatcher::dispatch_one`（1018 行、閾値 200）・`dispatcher` module（32042 行、閾値
+8000）と、source-size の `work_units.rs`（2045、allowed 2037）がどれも base より増えた。fix2 は戻り値を元に戻し、`start_work_unit_run` が
+lease・遷移の後に読む WU の行（既に prompt の文脈のために読んでいた `work_units_for` を run の行の前に移した）の `runs` を `seq` にした。
+`dispatch_run.rs` と task-core は base と同じで、`work_units.rs` の行数も base と同じ（3 行の書き換え）。
 
 ## 変更（commit の件名）
 
 - `replay-nonwu-runs repro: 直す前に落ちる試験（planner run の role・seq、計画を持たない task の worker run の seq、gate の写しの WU の run の seq）`
 - `replay-nonwu-runs fix: replay が planner run を role planner・planner の通し番号で、計画を持たない task の worker run を writer と同じ seq で作り、WU の run の行の seq を lease が書いた run 番号にする`
 - `replay-nonwu-runs docs: ADR-0072 付記と進捗、旧い数え方を固定していた試験の期待値`
+- `replay-nonwu-runs fix2: WU の run の行の seq を lease・遷移の後に読み直した WU の行の runs から書く（acquire_work_unit_lease は変えない）`
 
 ## 変えていないもの
 

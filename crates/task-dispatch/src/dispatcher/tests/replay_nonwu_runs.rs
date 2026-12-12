@@ -169,7 +169,7 @@ async fn wu_run_row_seq_is_the_run_number_the_lease_wrote() {
     let leased = store
         .acquire_work_unit_lease(task.id, &a.id, "run-a3", ttl, None, None)
         .unwrap();
-    assert_eq!(leased, Some(1), "the lease counts from the current row");
+    assert!(leased);
     let adapter = Arc::new(InstantAdapter {
         terminal: Terminal::Done {
             summary: "done".into(),
@@ -267,7 +267,7 @@ async fn stale_dependency_promotion_keeps_the_leased_unit_row() {
     let leased = store
         .acquire_work_unit_lease(task.id, &b.id, "run-b1", ttl, None, None)
         .unwrap();
-    assert_eq!(leased, Some(1));
+    assert!(leased);
     let promotions_before = dependency_ready_count(&store, task.id, &b.id);
     // 古い写し（b は pending）から昇格を組み直して書く。
     d.promote_newly_ready(task.id, &stale).unwrap();

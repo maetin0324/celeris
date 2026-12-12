@@ -97,7 +97,6 @@ fn start_a(store: &SqliteStore, task_id: TaskId) {
                 None
             )
             .unwrap()
-            .is_some()
     );
 }
 
@@ -281,7 +280,7 @@ fn judged_write_judge_node_builds_from_the_rows_read_in_the_transaction() {
             None,
         )
         .unwrap();
-    assert!(leased.is_some());
+    assert!(leased);
     // 組み立て: 読んだ行のうち `ready` の b を止める（決定を出す側の口と同じ形）。
     let built = RefCell::new(Vec::new());
     let build = |units: &[WorkUnitRow]| {

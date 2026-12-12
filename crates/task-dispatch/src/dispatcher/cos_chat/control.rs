@@ -330,7 +330,7 @@ impl CosChatLaunch {
         // and the interrupted state are one store transaction. A run that became
         // terminal meanwhile is left alone and no continuation run is queued.
         let continuation = ChatPostMessageRequest {
-            client_message_id: format!("cos-recover:{}", run.id),
+            client_message_id: format!("{}{}", task_core::chat::COS_RECOVER_KEY_PREFIX, run.id),
             text: input.text,
             attachment_ids: input.attachment_ids,
             reply_to_id: Some(run.input_message_id.clone()),

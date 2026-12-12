@@ -265,6 +265,9 @@ impl SqliteStore {
 
     /// Claim at most twenty pending items of one CoS thread and bind one system message to one
     /// chat run of that thread.
+    ///
+    /// 付記 2026-12-12（pivot-fix5）D2: `None` while the thread's project is paused (an item is not a person's
+    /// message). The items stay pending and are claimed after the resume; the fallback still hands them to a person.
     pub fn cos_triage_claim(
         &self,
         thread_id: &str,
@@ -280,7 +283,7 @@ impl SqliteStore {
             [&thread_id],
             |r| r.get(0),
         )?;
-        if active {
+        if active || super::run_store::thread_project_paused_tx(&tx, &thread_id)? {
             return Ok(None);
         }
         let ids: Vec<String> = {

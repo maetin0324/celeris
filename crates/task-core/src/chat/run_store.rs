@@ -31,6 +31,44 @@ pub const CHAT_EVENT_EXCHANGE_SHARE_REVOKED: &str = "exchange_share_revoked";
 pub const CHAT_TOOL_DETAIL_MAX_BYTES: usize = 4 * 1024;
 
 const PURGED_PREFIX: &str = "chat_events_purged:";
+/// ADR 2026-10-07-cos-live-fixes D4: `client_message_id` prefix of the continuation that re-queues the input of a
+/// run lost to a daemon restart (`reply_to_id` = that input). 付記 2026-12-12（pivot-fix5）D2 follows it to the origin.
+pub const COS_RECOVER_KEY_PREFIX: &str = "cos-recover:";
+
+/// 付記 2026-12-12（pivot-fix5）D2: whether the project of `thread_id` is paused (`projects.status`, the one source of
+/// the pause; nothing is copied to the thread). The CoS claims (`chat_run_claim_next`, `cos_triage_claim`,
+/// `cos_triage_relay_claim`, `cos_triage_plan_rejudge_claim`) call it in their claim transaction and hold every input
+/// that is not a person's message until the project is resumed. The general thread (no project) and cancelled or
+/// archived projects are never held (they have no resume).
+pub(super) fn thread_project_paused_tx(
+    conn: &Connection,
+    thread_id: &str,
+) -> Result<bool, ChatError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_threads t JOIN projects p ON p.id=t.project_id \
+         WHERE t.id=?1 AND p.status=?2 AND p.archived_at IS NULL)",
+        params![thread_id, crate::ProjectStatus::Paused.as_str()],
+        |r| r.get(0),
+    )?)
+}
+
+/// 付記 2026-12-12（pivot-fix5）D2: whether queued `message_id` is a person's message: it carries an `author` (only
+/// the authenticated API posts, relays, external exchanges and proposal verdicts write one). A recovery continuation
+/// ([`COS_RECOVER_KEY_PREFIX`], no author) counts as its origin: `reply_to_id` is followed to the first message that is
+/// not a continuation. Role does not decide it (the root-done summary is `role=user` without an author).
+fn queued_message_is_human_tx(conn: &Connection, message_id: &str) -> Result<bool, ChatError> {
+    Ok(conn.query_row(
+        "WITH RECURSIVE chain(author, key, reply) AS ( \
+         SELECT json_extract(metadata_json,'$.author'), client_message_id, reply_to_id \
+         FROM chat_messages WHERE id=?1 UNION ALL \
+         SELECT json_extract(m.metadata_json,'$.author'), m.client_message_id, m.reply_to_id \
+         FROM chat_messages m JOIN chain c ON m.id=c.reply \
+         WHERE c.author IS NULL AND substr(COALESCE(c.key,''),1,length(?2))=?2) \
+         SELECT EXISTS(SELECT 1 FROM chain WHERE author IS NOT NULL)",
+        params![message_id, COS_RECOVER_KEY_PREFIX],
+        |r| r.get(0),
+    )?)
+}
 
 /// `GET /chat/threads/{t}/runs/{r}/events` and SSE replay query.
 #[derive(Debug, Clone, Default)]
@@ -358,6 +396,10 @@ impl SqliteStore {
     /// wait while the queue is paused. Returns `None` when the thread already has a live run or
     /// nothing is claimable. The partial UNIQUE index keeps one live run per thread even across
     /// connections.
+    ///
+    /// 付記 2026-12-12（pivot-fix5）D2: while the thread's project is paused ([`thread_project_paused_tx`]) only a
+    /// person's message ([`queued_message_is_human_tx`]) is claimed, the first one in queue order; the other inputs
+    /// (root-done summary, controller input, daemon requests) stay queued and are claimed in order after the resume.
     pub fn chat_run_claim_next(
         &self,
         thread_id: &str,
@@ -387,8 +429,15 @@ impl SqliteStore {
         if review_blocked {
             return Ok(None);
         }
-        let mut candidates = queue_order(&tx, thread_id)?.into_iter();
-        let Some(next) = candidates.next() else {
+        let paused = thread_project_paused_tx(&tx, thread_id)?;
+        let mut next = None;
+        for id in queue_order(&tx, thread_id)? {
+            if !paused || queued_message_is_human_tx(&tx, &id)? {
+                next = Some(id);
+                break;
+            }
+        }
+        let Some(next) = next else {
             return Ok(None);
         };
         let input = message_require(&tx, thread_id, &next)?;

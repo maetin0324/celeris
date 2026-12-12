@@ -269,11 +269,12 @@ fn settle_terminal(
     conversation: bool,
     checked_wait: Option<Result<ClusterJobWait, String>>,
 ) -> RunFinishProposal {
+    // ADR 2026-10-20-mlsys-main2-fixes D5: どの終わり方でも観測できた usage を残す（無ければ欠測のまま）。
+    // 取り出しは終端の型の 1 か所（付記 2026-12-12（pivot-fix5）D1）。
+    let usage = terminal.usage();
     match terminal {
         Terminal::Done {
-            summary,
-            usage,
-            evidence,
+            summary, evidence, ..
         } => {
             let mut p = RunFinishProposal::ended(
                 Trigger::WorkerDone,
@@ -287,7 +288,7 @@ fn settle_terminal(
         }
         // ADR-0033 D4 / Phase 28: 対話 run は `Question` を出さない。人に聞きたいことは返事に書けばよいので、そのまま
         // `Done` 扱いにする（`approvals` の行は作らない）。
-        Terminal::Question { text, usage } if conversation => {
+        Terminal::Question { text, .. } if conversation => {
             let mut p = RunFinishProposal::ended(
                 Trigger::WorkerDone,
                 format!("done: {text}"),
@@ -297,18 +298,15 @@ fn settle_terminal(
             p.done_summary = text;
             p
         }
-        Terminal::Question { text, usage } => RunFinishProposal::ended(
+        Terminal::Question { text, .. } => RunFinishProposal::ended(
             Trigger::WorkerQuestion,
             format!("question: {text}"),
             usage,
             Some(RunEnd::Question),
         ),
         // ADR-0072 D7: 二重の安全網。構造化されていない `Error` でも、予算切れの語彙なら `BudgetExhausted` にする。
-        // ADR 2026-10-20-mlsys-main2-fixes D5: 失敗までに観測できた usage を残す（無ければ欠測のまま）。
         Terminal::Error {
-            message,
-            retryable,
-            usage,
+            message, retryable, ..
         } => {
             let end = retryable
                 .then(|| classify_budget_kind_from_text(&message))
@@ -324,7 +322,7 @@ fn settle_terminal(
             )
         }
         // ADR-0072 D9/D10: graceful yield。trigger と outcome の文は仮の値で、continuation の判定が確定させる。
-        Terminal::Yielded { checkpoint, usage } => {
+        Terminal::Yielded { checkpoint, .. } => {
             let mut p = RunFinishProposal::ended(
                 Trigger::WorkerError { retryable: true },
                 "error(retryable=true): yielded".to_string(),
@@ -335,9 +333,7 @@ fn settle_terminal(
             p
         }
         // ADR-0090 D1: クラスタ job の終了待ち。検証に通れば run を `waiting` で閉じる。通らなければ retryable な失敗。
-        Terminal::Waiting {
-            checkpoint, usage, ..
-        } => match checked_wait
+        Terminal::Waiting { checkpoint, .. } => match checked_wait
             .unwrap_or_else(|| Err("the cluster job wait was not validated".to_string()))
         {
             Ok(wait) => {
@@ -365,11 +361,7 @@ fn settle_terminal(
             ),
         },
         // ADR-0072 D7: turn / wall-clock / context の上限に当たった。usage を運ぶ。
-        Terminal::BudgetExhausted {
-            kind,
-            message,
-            usage,
-        } => RunFinishProposal::ended(
+        Terminal::BudgetExhausted { kind, message, .. } => RunFinishProposal::ended(
             Trigger::WorkerError { retryable: true },
             format!("error(retryable=true): budget exhausted ({kind:?}): {message}"),
             usage,

@@ -30,7 +30,7 @@ use task_core::chat::{
     ChatMessageQuery, ChatRunSessionMode, ChatRunState, ChatSession, ChatSessionKey,
     ChatSessionUsage, ChatStatusPhase,
 };
-use task_worker::adapter::{AdapterError, RunLimits, RunOutcome, Terminal, WorkerAdapter};
+use task_worker::adapter::{AdapterError, RunLimits, RunOutcome, WorkerAdapter};
 use task_worker::protocol::{CosChatHistory, CosChatHistoryMessage, RunRequest, SessionHandle};
 use time::OffsetDateTime;
 
@@ -327,19 +327,7 @@ pub(crate) fn session_usage(
 }
 
 fn outcome_usage(outcome: &Result<RunOutcome, AdapterError>) -> Option<task_core::Usage> {
-    match outcome {
-        Ok(RunOutcome {
-            terminal:
-                Terminal::Done { usage, .. }
-                | Terminal::Question { usage, .. }
-                | Terminal::Error { usage, .. }
-                | Terminal::Yielded { usage, .. }
-                | Terminal::BudgetExhausted { usage, .. }
-                | Terminal::Waiting { usage, .. },
-            ..
-        }) => *usage,
-        _ => None,
-    }
+    outcome.as_ref().ok().and_then(|o| o.terminal.usage())
 }
 
 /// 1 回の試行の後始末: harness の決めた session id と usage を session 行に残す。

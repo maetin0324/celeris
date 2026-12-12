@@ -1568,11 +1568,13 @@ async fn run_reviewer_inner(
             });
         }
     };
+    // ADR 2026-10-20-mlsys-main2-fixes D5: どの終わり方の reviewer run も観測できた usage を残す（無ければ欠測）。
+    // 取り出しは終端の型の 1 か所（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-12（pivot-fix5）D1）。
+    record.usage = outcome.terminal.usage();
     match outcome.terminal {
-        Terminal::Done { summary, usage, .. } => {
+        Terminal::Done { summary, .. } => {
             run.sink.progress(&format!("done: {summary}"));
             record.outcome = format!("done: {summary}");
-            record.usage = usage;
         }
         Terminal::Question { text, .. } => {
             run.sink.progress(&format!("question: {text}"));
@@ -1582,14 +1584,10 @@ async fn run_reviewer_inner(
             ));
         }
         Terminal::Error {
-            message,
-            retryable,
-            usage,
+            message, retryable, ..
         } => {
             run.sink
                 .progress(&format!("error(retryable={retryable}): {message}"));
-            // ADR 2026-10-20-mlsys-main2-fixes D5: 失敗した reviewer run も観測できた usage を残す（無ければ欠測）。
-            record.usage = usage;
             // ADR-0054 D2（Phase 113。実機障害 2026-09-23、タスク 01M35X86XTK84F97QW0CN5PGMR）:
             // `is_error` の結果・プロセス失敗・resume 拒否・レート制限文言はここに来る
             // （`terminal_from_result`/`(None, None)` クラッシュ分類が `Terminal::Error` にする）。
@@ -1610,36 +1608,29 @@ async fn run_reviewer_inner(
         // 付けない。D10）。同じ claude-code の実行経路を通るので理論上は起こりうるが、起きたときは
         // 「判定できなかっただけ」として reviewer のやり直し（`max_reviewer_retries`）に任せる
         // （`retryable = true` の `Terminal::Error` と同じ扱い）。
-        Terminal::BudgetExhausted {
-            kind,
-            message,
-            usage,
-        } => {
+        Terminal::BudgetExhausted { kind, message, .. } => {
             run.sink
                 .progress(&format!("budget exhausted ({kind:?}): {message}"));
             record.outcome = format!("requeue: reviewer run failed: budget exhausted: {message}");
-            record.usage = usage;
             return Err(ReviewerProviderFailure {
                 outcome: None,
                 message: format!("{tag}: reviewer run failed: budget exhausted: {message}"),
             });
         }
-        Terminal::Yielded { usage, .. } => {
+        Terminal::Yielded { .. } => {
             run.sink.progress("yielded instead of judging");
             record.outcome = "requeue: reviewer run yielded instead of judging".to_string();
-            record.usage = usage;
             return Err(ReviewerProviderFailure {
                 outcome: None,
                 message: format!("{tag}: reviewer run yielded instead of judging"),
             });
         }
         // ADR-0090: reviewer run は job を待たない（wait を書いても判定の代わりにはならない）。やり直しに任せる。
-        Terminal::Waiting { usage, .. } => {
+        Terminal::Waiting { .. } => {
             run.sink
                 .progress("asked for a cluster job wait instead of judging");
             record.outcome =
                 "requeue: reviewer run asked for a cluster job wait instead of judging".to_string();
-            record.usage = usage;
             return Err(ReviewerProviderFailure {
                 outcome: None,
                 message: format!(

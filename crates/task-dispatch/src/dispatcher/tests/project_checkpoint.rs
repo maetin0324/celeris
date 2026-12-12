@@ -28,6 +28,19 @@ enum Reply {
     /// 終わり、2 回目の run は `Valid` と同じ `review.json` を書いて usage つきの `done` で終わる（試行 2 の
     /// invocations[16]・[17] の形。`usage_gap_` の試験）。
     ErrorThenValid,
+    /// 1 回目の run は `Err(AdapterError::Spawn)`（CLI の process が始まらない。prompt を送っていない）で終わる。
+    /// 2 回目からは `ErrorThenValid` の 2 回目と同じ（`usage_gap_` の試験）。
+    SpawnFailThenValid,
+    /// 1 回目の run は `Err(AdapterError::Io)`（起動の後の出力の読み取りの失敗。usage を返さない）で終わる。
+    /// 2 回目からは `ErrorThenValid` の 2 回目と同じ（`usage_gap_` の試験）。
+    IoFailThenValid,
+}
+
+impl Reply {
+    /// 1 回目の run が失敗し、2 回目が usage つきの `done` で終わる返し方か。
+    fn fails_first(self) -> bool {
+        !matches!(self, Reply::Valid | Reply::Missing)
+    }
 }
 
 /// `ErrorThenValid` の adapter が `attempt`（1 か 2）の run で返す usage。2 は試行 2 の invocations[17] の値。
@@ -75,15 +88,28 @@ impl WorkerAdapter for EvalAdapter {
             requests.push(req.clone());
             requests.len()
         };
-        if self.reply == Reply::ErrorThenValid && call == 1 {
-            return Ok(RunOutcome {
-                terminal: Terminal::Error {
-                    message: "API Error: 529 overloaded".into(),
-                    retryable: true,
-                    usage: Some(gap_usage(1)),
-                },
-                exit_code: Some(1),
-            });
+        if call == 1 {
+            match self.reply {
+                Reply::ErrorThenValid => {
+                    return Ok(RunOutcome {
+                        terminal: Terminal::Error {
+                            message: "API Error: 529 overloaded".into(),
+                            retryable: true,
+                            usage: Some(gap_usage(1)),
+                        },
+                        exit_code: Some(1),
+                    });
+                }
+                Reply::SpawnFailThenValid => {
+                    let e = std::io::Error::new(std::io::ErrorKind::NotFound, "claude: not found");
+                    return Err(AdapterError::Spawn(e));
+                }
+                Reply::IoFailThenValid => {
+                    let e = std::io::Error::other("stdout closed mid-run");
+                    return Err(AdapterError::Io(e));
+                }
+                Reply::Valid | Reply::Missing => {}
+            }
         }
         let mut review = json!({"verdicts": []});
         if self.reply != Reply::Missing {
@@ -106,7 +132,7 @@ impl WorkerAdapter for EvalAdapter {
             terminal: Terminal::Done {
                 summary: "evaluated".into(),
                 evidence: vec![],
-                usage: (self.reply == Reply::ErrorThenValid).then(|| gap_usage(2)),
+                usage: self.reply.fails_first().then(|| gap_usage(2)),
             },
             exit_code: Some(0),
         })
@@ -857,4 +883,78 @@ async fn usage_gap_parent_evaluation_error_end_keeps_the_adapter_usage() {
     )
     .unwrap();
     assert_eq!(budget.usd_unknown_runs, 0, "{budget:?}");
+}
+
+/// 不変条件（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-12（pivot-fix5）D1、`budget-unknown-cost-stops`）:
+/// 親の途中評価の reviewer run が `Err(AdapterError)` で終わったとき、prompt を送る前に終わったことが variant で決まる
+/// `Spawn` だけは費用 0 の既知の usage（`Usage::before_prompt`）で `WorkerFinished` と `runs` の行を閉じ、案件の日次予算は
+/// その run を費用不明に数えない。起動の後にも起きる `Io` は `usage: None` のまま閉じ、`usd_unknown_runs` に数える
+/// （欠測を 0 にしない）。閉じ方の後の扱い（`Spawn` は供給側の失敗として cooldown、`Io` は `invalid` の試行）は変えない。
+///
+/// 既存の試験で検出できない理由: `usage_gap_parent_evaluation_error_end_keeps_the_adapter_usage` は `Ok(Terminal::Error)`
+/// の終わりだけを見る。`review_unlaunched_reviewer_*` は final review の D1 の枝（`on_review_finished`）だけを見て、
+/// `run_end_of` の `Err` の枝を通らない。`Spawn` を 0 にしない（直す前の code）と前者の assert で、`Spawn` 以外も 0 にする
+/// （欠測を 0 として足す）と後者の assert で落ちる。
+#[tokio::test]
+async fn usage_gap_parent_evaluation_adapter_error_zero_only_before_the_prompt() {
+    use task_core::pricing::{BudgetRate, BudgetRates};
+    let rates = BudgetRates::new([(
+        "m".into(),
+        BudgetRate {
+            input_per_million: 3.0,
+            output_per_million: 15.0,
+            cache_read_per_million: 0.3,
+            cache_write_per_million: 3.75,
+        },
+    )])
+    .unwrap();
+    for (label, reply, first_usage, unknown) in [
+        (
+            "spawn",
+            Reply::SpawnFailThenValid,
+            Some(Usage::before_prompt()),
+            0,
+        ),
+        ("io", Reply::IoFailThenValid, None, 1),
+    ] {
+        let mut c = cp_case(Some(ControllerMode::Enabled), true, reply);
+        c.wake();
+        c.finish_runs().await;
+        let runs = c.reviewer_runs();
+        assert_eq!(
+            runs.len(),
+            1,
+            "{label}: one evaluation run ended with an adapter error"
+        );
+        let finished = |run_id: &str| -> Vec<Option<Usage>> {
+            c.store
+                .events_for(c.root.id)
+                .unwrap()
+                .into_iter()
+                .filter_map(|(_, e)| match e {
+                    Event::WorkerFinished {
+                        run_id: r, usage, ..
+                    } if r == run_id => Some(usage),
+                    _ => None,
+                })
+                .collect()
+        };
+        let row = |run_id: &str| c.store.run_index_get(run_id).unwrap().expect("runs row");
+        assert_eq!(finished(&runs[0]), vec![first_usage], "{label}");
+        assert_eq!(
+            row(&runs[0]).usage,
+            first_usage,
+            "{label}: runs row = event"
+        );
+        let day = row(&runs[0]).started_at[..10].to_string();
+        let budget = task_ops::project_budget::usage_on_day(
+            c.store.as_ref(),
+            &c.p.id.to_string(),
+            &day,
+            OffsetDateTime::now_utc(),
+            &rates,
+        )
+        .unwrap();
+        assert_eq!(budget.usd_unknown_runs, unknown, "{label}: {budget:?}");
+    }
 }

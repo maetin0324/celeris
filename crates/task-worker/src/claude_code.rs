@@ -375,23 +375,6 @@ fn normalize_path(path: &Path) -> std::path::PathBuf {
     out
 }
 
-/// `Terminal` が運ぶ usage（無い variant・`None` なら `None`）。
-fn terminal_usage_mut(terminal: &mut Terminal) -> Option<&mut Usage> {
-    terminal_usage_slot(terminal).and_then(|usage| usage.as_mut())
-}
-
-/// usage 欄を持つ終端の、その欄（`None` の欄も含む）。
-fn terminal_usage_slot(terminal: &mut Terminal) -> Option<&mut Option<Usage>> {
-    match terminal {
-        Terminal::Done { usage, .. }
-        | Terminal::Yielded { usage, .. }
-        | Terminal::BudgetExhausted { usage, .. }
-        | Terminal::Error { usage, .. }
-        | Terminal::Question { usage, .. }
-        | Terminal::Waiting { usage, .. } => Some(usage),
-    }
-}
-
 /// F5-fix5: headless の run が background task を残して turn を終えたときの、続きの run への申し送り
 /// （`Terminal::Yielded` の checkpoint。ADR-0072 D9 の continuation）。worker 自身の `checkpoint.json`
 /// があれば、その欄を土台にして `next_action` と `known_failures` だけを足す。
@@ -871,7 +854,7 @@ async fn run_claude_code(
                 {
                     sink.session_resume_failed(&tail);
                     // ADR-0140 D4: 拒否された resume は「resume した run」に数えない。
-                    if let Some(usage) = terminal_usage_mut(&mut outcome.0) {
+                    if let Some(usage) = outcome.0.usage_mut().as_mut() {
                         usage.session_resumed = Some(false);
                     }
                 }
@@ -881,9 +864,8 @@ async fn run_claude_code(
     };
     // result を観測できずに終わった run（crash・idle timeout・wall-clock 打ち切り・result.json の
     // 欠落・background task 残り・question）も、ここまでに累積した usage を運ぶ。
-    if let Some(usage) = terminal_usage_slot(&mut terminal)
-        && usage.is_none()
-    {
+    let usage = terminal.usage_mut();
+    if usage.is_none() {
         *usage = exploration.cumulative_usage();
     }
 

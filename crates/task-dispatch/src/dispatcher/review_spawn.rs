@@ -339,6 +339,10 @@ impl Dispatcher {
     /// prompt の祖先と案件の依頼を組み、案件の行が無ければ（`task_lineage` が warn する）同じく `Ok(false)` で見送る。
     /// reviewer の合格を再利用する回（同期の後に決まる）も、ここで先に見送る。reviewer run を要しない review は今どおり
     /// lineage を読まない。組んだ値は `review_human_inputs` に渡す。
+    ///
+    /// 付記 2026-12-11（pivot-fix4）D5: 案件の停止・subtree の一時停止（`halted_by_pause`、`ready_tasks` と同じ判定）の間は
+    /// disk の critical と同じく `Ok(false)` で review を起こさない。task は reviewing のまま残り、再開の後の tick の
+    /// `recover_reviews` が起こす。
     pub(super) fn spawn_review(
         &mut self,
         task_id: TaskId,
@@ -354,12 +358,7 @@ impl Dispatcher {
         if task.status != Status::Reviewing {
             return Ok(true);
         }
-        if self.maint.held_by_disk_critical(&task) {
-            return Ok(false);
-        }
-        // 付記 2026-12-11（pivot-fix4）D5: 案件の停止・subtree の一時停止（`halted_by_pause`、`ready_tasks` と同じ判定）の間は
-        // review を起こさない。task は reviewing のまま残り、再開の後の tick の `recover_reviews` が起こす。
-        if self.store.halted_by_pause(&task)? {
+        if self.maint.held_by_disk_critical(&task) || self.store.halted_by_pause(&task)? {
             return Ok(false);
         }
         let Some(dir) = self.task_dir(&task) else {

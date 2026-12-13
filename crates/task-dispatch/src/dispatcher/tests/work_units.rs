@@ -880,7 +880,7 @@ async fn a_work_unit_stuck_running_after_a_restart_is_reconciled_on_lease_expiry
     let adapter = Arc::new(WuScriptAdapter::new(HashMap::new()));
     let mut d = dispatcher(store.clone(), adapter, 1);
     // `reclaim_expired_leases` は `Status::Running` のタスクだけを見る（`tick` の一部）。
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
 
     let units = store.work_units_for(task_id).unwrap();
     let a = units.iter().find(|u| u.key == "a").unwrap();
@@ -971,7 +971,7 @@ async fn a_lease_expiry_requeue_closes_the_runs_row() {
 
     let adapter = Arc::new(WuScriptAdapter::new(HashMap::new()));
     let mut d = dispatcher(store.clone(), adapter, 1);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
 
     let events = store.events_for(task_id).unwrap();
     assert!(
@@ -2916,7 +2916,7 @@ async fn parallel_units_survive_dispatcher_restart() {
             .meeting(2),
     );
     let mut d2 = parallel_dispatcher(store.clone(), second.clone(), root.path(), 3, 3, 3);
-    let report = d2.tick().unwrap();
+    let report = tick_after_repo_facts(&mut d2).unwrap();
     assert_eq!(report.reclaimed, 1);
     for key in ["a", "b"] {
         assert_eq!(
@@ -3006,7 +3006,7 @@ async fn an_interrupted_integration_is_redone_idempotently_after_restart() {
     assert!(store.renew_lease(task.id, &holder, Duration::ZERO).unwrap());
     tokio::time::sleep(Duration::from_millis(20)).await;
     let mut d2 = parallel_dispatcher(store.clone(), adapter.clone(), root.path(), 3, 3, 3);
-    d2.tick().unwrap();
+    tick_after_repo_facts(&mut d2).unwrap();
     // 統合 WU は照合で pending に戻り（`restart_reconcile`）、Ready に戻った Task で統合をやり直す。
     let events = events_of(&store, task.id);
     assert!(events.iter().any(|e| matches!(

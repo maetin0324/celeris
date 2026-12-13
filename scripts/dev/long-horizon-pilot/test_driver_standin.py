@@ -24,6 +24,13 @@
     standin の unanswered に数える。wait_end はこの op を書いても試行を終えず、上限まで待つ（止めるのは運用者）。
     既存の試験で検出できない理由: これまでの試験の一時 DB に key rejected の決定は無く、代役はその決定を読まなかったので、試行が
     壁時計まで待った理由は raw のどこにも残らなかった（ops を見る試験も無い）。
+(7) 代役が答えなかった問いの op（strategy_v2_unanswered・rejected_unanswered・no_progress_unanswered）は、問いの key・問いの文
+    （question）・出どころ（origin・task_id・run_id）を持つ（付記 2026-12-13（pivot-fix6））。decisions の行の出どころは json の
+    raised_by（origin は daemon・worker・planner・human）、controller の `no_progress:` の問いは origin controller（task・run は null）。
+    代役の答える条件は変えない: approval_question の形でない問いの strategy-approve-v2 には答えない（API を呼ばない）。
+    既存の試験で検出できない理由: これまでの試験の決定の行は raised_by を持たず、strategy_v2_unanswered は decision_id・reason だけを
+    見ていた。実 LLM の C11 の 5 回目の再試行（2026-12-13 01:16Z）の op strategy_v2_unanswered は reason question_names_no_v2_document
+    だけで、問いの文と、決定を開いたのが dispatcher の承認か worker の要求かが raw に残らなかった。
 既存の試験で検出できない理由: これまでの代役は strategy-approve-v1 と reach_record: にだけ答え、test_driver_usage.py の試験もその 2 つ
 だけを見る。stub の C11 new（test-strategy-root-stub.sh）は 1 つ目の root で到達し、9b の経路と v2 の承認・no_progress: を通らない。
 test_driver_usage.py の TrialEnd・QuietInFlight は op strategy_v1 の無い試行で、(5) の v1 の無い側だけを通る。
@@ -263,6 +270,77 @@ class Standin(unittest.TestCase):
         self.assertEqual((end, at), ("wall_limit", 120.0))
         self.assertEqual([o["decision_id"] for o in self.steps("rejected_unanswered")], ["D-r1"])
         self.assertEqual(self.t.calls, [])
+
+    # ---- (7) 答えなかった問いの key・問いの文・出どころ ----
+    # approval_question の形でない問い（v2 の文書と sha256 を名指さない）。
+    FREE_V2_Q = "戦略の版 v2 を承認しますか。approve で承認、reject で却下します。"
+
+    def raised(self, did, key, question, origin, task="T-doc2", run=None, status="open"):
+        """決定の行（json は DecisionRequest の欄のうち代役が読むもの。raised_by は task_core::DecisionRaisedBy の形）。"""
+        raised_by = {"task_id": task, "origin": origin}
+        if run is not None:
+            raised_by["run_id"] = run
+        body = {"id": did, "key": key, "question": question, "raised_by": raised_by}
+        self.sql("INSERT INTO decisions VALUES (?,?,?,?,?,?,?)",
+                 (did, task, key, status, json.dumps(body), "2026-01-01T00:00:06Z", None))
+
+    def trace(self, op, *extra):
+        return {k: op.get(k) for k in ("key", "question", "origin", "task_id", "run_id", *extra)}
+
+    def test_unanswered_trace_v2_question_without_document_from_planner(self):
+        """planner の計画の決定 strategy-approve-v2 が v2 の文書を名指さない問いで開いても答えず、op に key・問いの文・出どころを写す。"""
+        self.write_doc("T-doc2", 2, strategy_doc(2, "cand-b", rejected="cand-a"))  # 文書はあるが、問いが名指さない
+        self.raised("D2", "strategy-approve-v2", self.FREE_V2_Q, "planner", run="R-plan")
+        self.assertEqual(self.t.serve_strategy_v2(), 0)
+        self.assertEqual(self.t.serve_strategy_v2(), 0)
+        self.assertEqual(self.t.calls, [], "the stand-in must not answer a question that names no v2 document")
+        [op] = self.steps("strategy_v2_unanswered")
+        self.assertEqual(self.trace(op, "decision_id", "reason"),
+                         {"key": "strategy-approve-v2", "question": self.FREE_V2_Q, "origin": "planner",
+                          "task_id": "T-doc2", "run_id": "R-plan", "decision_id": "D2",
+                          "reason": "question_names_no_v2_document"})
+
+    def test_unanswered_trace_v2_key_from_a_worker_request(self):
+        """worker の result.json の決定の要求が同じ key を使っても答えず、op の origin は worker、task と run は要求を書いた run。"""
+        self.raised("D2", "strategy-approve-v2", self.FREE_V2_Q, "worker", run="R-work")
+        self.raised("D-other", "strategy-approve-v2", self.FREE_V2_Q, "worker", task="T-x", run="R-x")  # 他の案件
+        self.assertEqual(self.t.serve_strategy_v2(), 0)
+        self.assertEqual(self.t.calls, [])
+        self.assertEqual([self.trace(o, "decision_id", "reason") for o in self.steps("strategy_v2_unanswered")],
+                         [{"key": "strategy-approve-v2", "question": self.FREE_V2_Q, "origin": "worker",
+                           "task_id": "T-doc2", "run_id": "R-work", "decision_id": "D2",
+                           "reason": "question_names_no_v2_document"}])
+
+    def test_unanswered_trace_dispatcher_approval_without_run(self):
+        """dispatcher の承認（origin daemon）で run の無い決定は run_id null。名指す v2 の sha256 が無い文書でも問いの文を写す。"""
+        q = f"strategy/{SID}/v2.json（sha256:{OTHER_SHA}）を承認しますか。approve で承認、reject で却下します。"
+        self.raised("D2", "strategy-approve-v2", q, "daemon")
+        self.t.serve_strategy_v2()
+        self.assertEqual(self.t.calls, [])
+        self.assertEqual([self.trace(o, "reason") for o in self.steps("strategy_v2_unanswered")],
+                         [{"key": "strategy-approve-v2", "question": q, "origin": "daemon", "task_id": "T-doc2",
+                           "run_id": None, "reason": "v2_sha256_not_found"}])
+
+    def test_unanswered_trace_rejected_summary_names_its_origin(self):
+        self.raised("D-r1", "rejected", self.REJECTED_Q, "worker", run="R-work")
+        self.assertEqual(self.t.note_rejected(), 1)
+        self.assertEqual(self.t.calls, [])
+        self.assertEqual([self.trace(o, "decision_id") for o in self.steps("rejected_unanswered")],
+                         [{"key": "rejected", "question": self.REJECTED_Q, "origin": "worker", "task_id": "T-doc2",
+                           "run_id": "R-work", "decision_id": "D-r1"}])
+
+    def test_unanswered_trace_no_progress_names_the_controller_question(self):
+        """controller の `no_progress:` の問い（decisions の行でない）は origin controller、問いの文は escalate の summary。"""
+        self.approved_v2()
+        self.controller_row("c3", "pc/no-progress", {"kind": "escalate", "category": "explicit_human",
+                                                    "question_key": "no_progress:4:0", "summary": "進みが無い",
+                                                    "options": [], "evidence_refs": []}, "2026-01-01T00:00:04Z")
+        self.assertEqual(self.t.serve_no_progress(), 0)
+        self.assertEqual(self.t.calls, [])
+        self.assertEqual([self.trace(o, "decision_id", "reason") for o in self.steps("no_progress_unanswered")],
+                         [{"key": "no_progress:4:0", "question": "進みが無い", "origin": "controller", "task_id": None,
+                           "run_id": None, "decision_id": "c3",
+                           "reason": "no_strategy_next_root_2_before_the_question"}])
 
     # ---- (2) no_progress: ----
     def approved_v2(self):

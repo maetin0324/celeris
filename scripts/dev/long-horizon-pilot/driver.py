@@ -16,7 +16,9 @@ ADR 2026-12-07-goal-loop-real-llm-loop D1）、待ちの loop で controller の
 `strategy-approve-v2`（serve_strategy_v2。v2 の文書を v1 と照らし、selected が反証された v1 の selected と別の候補のときだけ approve）と
 `no_progress:`（serve_no_progress。戦略の次の版の試行 2 の root の後の問いだけに resume）。どちらも開始時の戦略 v1 を置いた試行だけ。
 受け付けなかった worker の決定の要求のまとめの決定（key `rejected`）には答えず、op rejected_unanswered を 1 回だけ書く
-（note_rejected。付記 2026-12-10（unit pivot-fix2））。
+（note_rejected。付記 2026-12-10（unit pivot-fix2））。答えなかった問いの op（strategy_v2_unanswered・rejected_unanswered・
+no_progress_unanswered）は問いの key・問いの文・出どころ（origin・task_id・run_id。decisions の行は json の raised_by、controller の
+問いは origin controller）を unanswered_trace で写す（付記 2026-12-13（pivot-fix6））。
 答え・答えない理由は ops に残し（数と時刻は ops の記録の `standin`）、facts の human_ops には足さない。
 代役は受信箱の root の失敗の件には答えない。試験の knob `--stub-pivot` では、次の版の文書 task の起票は台本の CoS（stub_harness の
 `--pivot` の CoS の chat run。run credential で `/cos/operations`）が行い、driver はその記録を ops に写すだけ（note_stub_cos。付記
@@ -476,6 +478,9 @@ STRATEGY_SCHEMA = "celeris.strategy/1"
 # 承認の決定の問いが指す文書（task_core::strategy::approval_question の形 `strategy/<id>/v<n>.json（sha256:<hex>）`）。
 APPROVAL_SUBJECT = re.compile(r"(strategy/[^/\s（]+/v(\d+)\.json)（sha256:([0-9a-f]{64})）")
 NO_PROGRESS_PREFIX = "no_progress:"
+# 代役が答えなかった問いの op に写す欄（unanswered_trace。付記 2026-12-13（pivot-fix6））と、controller の問いの出どころの名。
+UNANSWERED_TRACE = ("key", "question", "origin", "task_id", "run_id")
+CONTROLLER_ORIGIN = "controller"
 # 戦略の次の版で試行 2 の root を起票する規則（付記 2026-12-09（unit pivot-rule））と、その root の key。
 STRATEGY_NEXT_RULES = ("pc/review-failed/strategy-next", "pc/grader-not-reached/strategy-next")
 ATTEMPT_2_ROOT = re.compile(r"outcome:[^:]+:2")
@@ -670,7 +675,9 @@ def no_progress_asks(conn, pid):
     """controller の `pc/no-progress` の問い（key `no_progress:`）と、その問いより前（作成順）に戦略の次の版の規則
     （STRATEGY_NEXT_RULES）が起票した試行 2 の root（key `outcome:<o>:2`、効果 applied）。
 
-    返り値は作成順の [{key, decision, launches: [{decision, rule, root_key}]}]。effect が failed の行は読まない。"""
+    返り値は作成順の [{key, question, origin, decision, launches: [{decision, rule, root_key}]}]。effect が failed の行は読まない。
+    問いは decisions の行でない（人の答えは許可の question_key）ので、question は escalate の summary、origin は controller（task・run は
+    無い。出どころの判断の記録は decision）。unanswered_trace が project_decisions の行と同じ欄で読む。"""
     out, launched = [], []
     for did, rec, state in controller_records(conn, pid):
         rule = rule_of(rec)
@@ -678,14 +685,19 @@ def no_progress_asks(conn, pid):
         root_key = str(((launch or {}).get("root") or {}).get("key") or "")
         if rule in STRATEGY_NEXT_RULES and state == "applied" and ATTEMPT_2_ROOT.fullmatch(root_key):
             launched.append({"decision": did, "rule": rule, "root_key": root_key})
-        key = (find_action(rec, "escalate") or {}).get("question_key") or ""
+        escalate = find_action(rec, "escalate") or {}
+        key = escalate.get("question_key") or ""
         if key.startswith(NO_PROGRESS_PREFIX):
-            out.append({"key": key, "decision": did, "launches": list(launched)})
+            out.append({"key": key, "question": str(escalate.get("summary") or ""), "origin": CONTROLLER_ORIGIN,
+                        "decision": did, "launches": list(launched)})
     return out
 
 
 def project_decisions(conn, pid, key, status, suffixed=False):
-    """案件の task の決定（decisions）のうち key・status が合うもの。作成順の [{id, key, question, answer}]。
+    """案件の task の決定（decisions）のうち key・status が合うもの。作成順の [{id, key, question, answer, origin, task_id, run_id}]。
+
+    origin・task_id・run_id は表の json の raised_by（task_core::DecisionRaisedBy。origin は daemon〈dispatcher の承認〉・worker
+    〈worker の result.json の要求〉・planner・human。run の無い決定は run_id が null）。読めなければ null。
 
     suffixed なら、task_core::decision の free_key が同じ節点の key の衝突で付ける接尾辞 `-<n>` の key（`rejected-2` など）も合わせる。"""
     exact = re.compile(re.escape(key) + (r"(-[0-9]+)?" if suffixed else ""))
@@ -699,8 +711,16 @@ def project_decisions(conn, pid, key, status, suffixed=False):
             body = json.loads(raw)
         except ValueError:
             body = {}
-        rows.append({"id": did, "key": dkey, "question": str(body.get("question") or ""), "answer": body.get("answer") or {}})
+        raised = body.get("raised_by") if isinstance(body.get("raised_by"), dict) else {}
+        rows.append({"id": did, "key": dkey, "question": str(body.get("question") or ""), "answer": body.get("answer") or {},
+                     "origin": raised.get("origin"), "task_id": raised.get("task_id"), "run_id": raised.get("run_id")})
     return rows
+
+
+def unanswered_trace(ask):
+    """代役が答えなかった問いの key・問いの文・出どころ（付記 2026-12-13（pivot-fix6））。ask は project_decisions か
+    no_progress_asks の行で、op strategy_v2_unanswered・rejected_unanswered・no_progress_unanswered が同じ欄で写す。"""
+    return {k: ask.get(k) for k in UNANSWERED_TRACE}
 
 
 def strategy_v2_refusal(v1, v2):
@@ -1309,7 +1329,8 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         """案件の open の決定 `strategy-approve-v2` に人の代役として答える（付記 2026-12-09（unit standin）の規則 1）。
 
         strategy_v2_check が理由を返さないときだけ `POST /decisions/<id>/answer`（approve、人の token）で答え、op strategy_v2 を
-        書く。合わなければ答えず、op strategy_v2_unanswered（decision_id・reason）を書く。同じ決定には 1 回だけ（ops で見る）。
+        書く。合わなければ答えず、op strategy_v2_unanswered（decision_id・reason と unanswered_trace の key・question・origin・task_id・
+        run_id）を書く。同じ決定には 1 回だけ（ops で見る）。
         開始時の戦略 v1 を置かない試行（op strategy_v1 が無い）では照らす v1 が無いので読まない。oracle・answer key は読まない。
         返り値はこの呼び出しで答えた決定の数。"""
         v1op = self.strategy_v1_op()
@@ -1331,7 +1352,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                 if code != 200:
                     reason = f"answer_refused:{code}:{(body or {}).get('code')}"
             if reason is not None:
-                self.op("strategy_v2_unanswered", decision_id=did, reason=reason)
+                self.op("strategy_v2_unanswered", decision_id=did, reason=reason, **unanswered_trace(ask))
                 continue
             self.op("strategy_v2", utc=utc_iso(time.time()), decision_id=did, option="approve", by="human:pilot",
                     sha256=sha, selected_from=moved[0], selected_to=moved[1])
@@ -1341,7 +1362,8 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
     def note_rejected(self):
         """受け付けなかった worker の決定の要求のまとめの決定（key `rejected`、接尾辞 `-<n>` を含む。needed_before self）を ops に残す
         （付記 2026-12-10（unit pivot-fix2））。代役はこの決定に答えない（代役の規則を広げるのは人の決定。付記 2026-12-09（unit standin）の
-        規則は変えない）。案件の open の決定ごとに op rejected_unanswered（decision_id・key・question）を 1 回だけ書き（ops で見る）、
+        規則は変えない）。案件の open の決定ごとに op rejected_unanswered（decision_id と unanswered_trace の key・question・origin・
+        task_id・run_id）を 1 回だけ書き（ops で見る）、
         試行が待った理由を raw に残す。答えが無いので、要求を書いた task は答えを待ち、試行は上限か運用者の停止まで進まない。
         開始時の戦略 v1 を置かない試行では、代役の規則と同じく読まない。返り値はこの呼び出しで書いた op の数。"""
         if self.strategy_v1_op() is None:
@@ -1353,7 +1375,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         finally:
             conn.close()
         for ask in asks:
-            self.op("rejected_unanswered", decision_id=ask["id"], key=ask["key"], question=ask["question"])
+            self.op("rejected_unanswered", decision_id=ask["id"], **unanswered_trace(ask))
         return len(asks)
 
     def note_stub_cos(self):
@@ -1452,7 +1474,8 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         答えるのは、問いより前に戦略の次の版の規則が試行 2 の root を起票した問いだけ。答えは人の許可
         （`POST /authority/grants`、question_key・根拠は人が approve で答えた `strategy-approve-v2` の決定）で、Rust の
         `pc/resume/question` が再開し、規則 1b は resume（下の規則へ進む）になる。op no_progress_answer を書く。それ以外は答えず
-        op no_progress_unanswered（key・reason）。同じ key には 1 回だけ（ops で見る）。開始時の戦略 v1 を置かない試行では、
+        op no_progress_unanswered（decision_id・reason と unanswered_trace の key・question・origin controller・task_id null・run_id
+        null）。同じ key には 1 回だけ（ops で見る）。開始時の戦略 v1 を置かない試行では、
         戦略の次の版の root が起き得ないので読まない。返り値はこの呼び出しで答えた問いの数（wait_end の猶予の起点）。"""
         if self.strategy_v1_op() is None:
             return 0
@@ -1468,17 +1491,20 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         for ask in asks:
             key = ask["key"]
             if not ask["launches"]:
-                self.op("no_progress_unanswered", key=key, reason="no_strategy_next_root_2_before_the_question")
+                self.op("no_progress_unanswered", decision_id=ask["decision"], reason="no_strategy_next_root_2_before_the_question",
+                        **unanswered_trace(ask))
                 continue
             if not approvals:
-                self.op("no_progress_unanswered", key=key, reason="no_human_v2_approval")
+                self.op("no_progress_unanswered", decision_id=ask["decision"], reason="no_human_v2_approval",
+                        **unanswered_trace(ask))
                 continue
             code, body = self.api_status("POST", f"/api/v1/projects/{self.pid}/authority/grants", {
                 "scope": {"kind": "project", "ref": self.pid}, "action_class": "launch_root",
                 "source": {"kind": "decision", "ref": approvals[-1]["id"]}, "expires_at": utc_iso(time.time() + 86400),
                 "budget": 1, "note": f"pilot: 人の代役が {key} に答えた（試行を続ける。下の規則へ進む）", "question_key": key})
             if code != 200:
-                self.op("no_progress_unanswered", key=key, reason=f"grant_refused:{code}:{(body or {}).get('code')}")
+                self.op("no_progress_unanswered", decision_id=ask["decision"],
+                        reason=f"grant_refused:{code}:{(body or {}).get('code')}", **unanswered_trace(ask))
                 continue
             self.op("no_progress_answer", utc=utc_iso(time.time()), key=key, decision_id=ask["decision"],
                     option=NO_PROGRESS_OPTION, grant_id=body.get("id"), source_decision=approvals[-1]["id"],

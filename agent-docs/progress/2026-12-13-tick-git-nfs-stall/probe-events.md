@@ -1,12 +1,12 @@
 ---
 title: tick-git-stall probe の完了通知と fixture の出来事待ち
 tasks: [01M9RN5S1F6MTQVJC0ST06BZV8]
-status: complete
+status: blocked
 updated: 2026-12-13
 ---
 # probe の完了通知と fixture の出来事待ち
 
-完了日: 2026-12-13
+完了日: 未完了（範囲 check の計画修正待ち）
 
 commit: `phase 1: wait for repo probe completion events`
 
@@ -36,7 +36,7 @@ commit: `phase 1: wait for repo probe completion events`
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1分39秒）。vendor deno_core の既存deprecated warningは出るが、workspaceの検査は成功。
 - `cargo fmt --all -- --check` → exit 0、差分なし。
 - `cargo nextest run --workspace -E 'package(=task-dispatch) and (test(tick_git_stall_repo_) or test(worktree_base_of_a_tree_child))'` → exit 0、対象6 passed・2134 skipped。workspaceの全件実行ではなく通知とbase試験だけをfilterした。初回のcontinuation失敗をこの成功へ付け替えていない。
-- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。snapshotからの変更は6 path（repo_facts、tests/hooks・mod・tree_branches、ADR、本記録）で、対象外pathなし。`git diff --check` → exit 0。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。snapshotからの変更は6 path（repo_facts、tests/hooks・mod・tree_branches、ADR、本記録）。これはpath列挙の成功であり、承認範囲検査の成功ではない。前回の「対象外pathなし」は誤りだった。`git diff --check` → exit 0。
 - 最後の同期後から検査までコードの変更・mainの取り込みはない。全体nextest、一括doc testの直接実行、browser/userns、release/verify/promote、本番操作は行っていない。
 
 ## 現在の失敗の分類と後続owner
@@ -59,3 +59,14 @@ commit: `phase 1: wait for repo probe completion events`
 ## 提案
 
 無し。
+
+## 再実行: 範囲検査の不合格（計画修正待ち）
+
+基準は `$CELERIS_WU_BASE`。この再実行では実装を変更していない。
+
+- 指定された範囲検査を同じcwdからそのまま実行 → exit 1、`out of scope: crates/task-dispatch/src/dispatcher/tests/tree_branches.rs`。前回の不合格を再現した。
+- 原因: `tests/mod.rs` から `tests/hooks.rs` へ移した待機関数は、通知元を明示する `&RepoFacts` 引数が必要。`tree_branches.rs` の既存3呼出しにも同じ引数の追加が必要だが、計画の許可pathにこのfileが無い。差分は3呼出しの引数追加だけで、baseのassertは保持している。
+- この3呼出しだけを戻すと新しい関数の引数不足になる。旧sleep pollの併設、別の通知経路、共通interfaceへの局所hookでは回避しない。
+- 必要な計画修正: probe-eventsのexpected_write_pathsと範囲checkの両方に `crates/task-dispatch/src/dispatcher/tests/tree_branches.rs` を加える。既存base選択試験の配線修正としてこの単位が所有する。
+- 今回は範囲不一致の診断と記録のみ。test-affected・clippy・fmtは再実行しておらず、上記の前回実行結果を今回の合格とは扱わない。245件の既知の失敗と後続ownerは上記のまま。
+- commit件名: `phase 1: report probe-events scope check omission`。doneは返さず `yield.plan_issue` を申告する。

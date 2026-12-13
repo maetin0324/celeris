@@ -719,7 +719,8 @@ impl CosChatLaunch {
                 None if self.running.contains_key(&thread) => TriageSkip::ThreadRunning,
                 None if !self.has_capacity(dispatcher) => TriageSkip::NoCapacity,
                 // The claim saw a live run of this thread that this process does not own (a
-                // draining daemon after a release switch, a run being settled).
+                // draining daemon after a release switch, a run being settled), or the thread's
+                // project is paused (付記 2026-12-12（pivot-fix5）D2: the items wait for the resume).
                 None if !self.start_thread(dispatcher, &thread, ClaimSource::Triage)? => {
                     TriageSkip::RunInDb
                 }

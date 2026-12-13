@@ -3962,7 +3962,7 @@ echo '{"type":"result","subtype":"error_during_execution","is_error":true,"usage
         .run(req, "run-rejected", default_limits(), &sink)
         .await;
     let usage = match outcome {
-        Ok(RunOutcome { mut terminal, .. }) => terminal_usage_mut(&mut terminal).copied(),
+        Ok(RunOutcome { terminal, .. }) => terminal.usage(),
         Err(_) => None,
     };
     if let Some(usage) = usage {

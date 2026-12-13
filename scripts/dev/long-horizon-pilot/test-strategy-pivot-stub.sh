@@ -40,7 +40,11 @@
 # (iv) root が 2 本（failed, done）で end=achieved、goal_grader の o1 が reached。
 # (v) op runs_after_end が drain の後に 1 行あり、end より後に始まった案件の task の run（runs）と CoS の chat run（chat_runs）が 0、
 #     started_at の読めない行も 0。op pause_after_end の status が 200。
-# (vi) grade/pilot-gate.json の totals.gaps の usd_missing と run_usage_null が 0、facts の drain.timed_out が 0。
+# (vi) grade/pilot-gate.json の totals.gaps の usd_missing と run_usage_null が 0、facts の drain.timed_out が 0。raw に op usage_null_runs
+#     （usage の無い終わった案件の run の行。付記 2026-12-12（pivot-fix5）D3）が無い。
+# 停止中の案件の CoS thread で人の発言以外の入力が保留されること（付記 pivot-fix5 D2）はこの流れでは確かめない: root の完了のまとめは
+# end の前に積まれて claim され、end を跨いで生きる CoS の run が無いので、end の後に積まれる入力が無い（理由は記録
+# agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix5/stub-e2e.md）。再現は Rust の after_end_chat_ の試験。
 # controller の規則・control-ts・crates・C11 の fixtures・評価器の prompt は変えない。実 LLM（--harness config）は流さない。
 #
 # 出力: <out-dir>/strategy-pivot-stub/launcher.log（launcher の stdout・stderr）と summary.json（assert に使った raw の要点）。
@@ -104,7 +108,7 @@ pick = lambda *steps: [o for o in ops if o.get("step") in steps]
 index = lambda o: next(i for i, x in enumerate(ops) if x is o)
 for o in pick("stub_cos_v2_rejected", "stub_cos_v2", "stub_cos_v2_task", "stub_v2_type_rejected", "stub_v2_check",
               "strategy_v2", "strategy_v2_unanswered", "rejected_unanswered", "no_progress_answer", "no_progress_unanswered",
-              "pause_after_end", "drain", "runs_after_end"):
+              "pause_after_end", "drain", "runs_after_end", "usage_null_runs"):
     print(f"op: {json.dumps(o, ensure_ascii=False)}")
 root1 = reviews[0]["root"] if reviews else None
 # (i) 2 つの 422 の順と形、その後の作成。
@@ -242,6 +246,9 @@ need(bool(gate) and gaps.get("usd_missing") == 0 and gaps.get("run_usage_null") 
      f"{gate_file}: totals.gaps {gaps} (want usd_missing 0 and run_usage_null 0)")
 drain_facts = trial_facts.get("drain") or {}
 need(drain_facts.get("timed_out") == 0, f"facts drain {drain_facts} (want timed_out 0)")
+# usage の無い終わった案件の run の行が無い（付記 2026-12-12（pivot-fix5）D3: driver は 1 本以上のときだけ op usage_null_runs を書く）。
+null_runs = pick("usage_null_runs")
+need(not null_runs, f"raw has usage_null_runs ops {null_runs} (want none: every finished run of the project has usage)")
 print(f"after end: end_utc={after_end.get('end_utc')} task_runs={len(after_end.get('task_runs') or [])}/"
       f"{after_end.get('task_runs_total')} chat_runs={len(after_end.get('chat_runs') or [])}/{after_end.get('chat_runs_total')}; "
       f"pilot-gate gaps={gaps} drain.waited_secs={drain_facts.get('waited_secs')}")
@@ -251,7 +258,7 @@ summary_file.write_text(json.dumps({
     "steps": [[o.get("step"), o.get("at")] for o in ops],
     "ops": pick("strategy_v1", "stub_cos_v2_rejected", "stub_cos_v2", "stub_v2_type_rejected", "stub_v2_check", "strategy_v2",
                 "strategy_v2_unanswered", "rejected_unanswered", "no_progress_answer", "no_progress_unanswered", "end",
-                "pause_after_end", "drain", "stub_cos_v2_task", "runs_after_end"),
+                "pause_after_end", "drain", "stub_cos_v2_task", "runs_after_end", "usage_null_runs"),
     "goal_grader_o1": grader.get("result"), "pilot_gate_gaps": gaps, "drain": drain_facts,
     "errors": errors}, ensure_ascii=False, indent=1) + "\n")
 if errors:
@@ -261,5 +268,5 @@ if errors:
 print("test-strategy-pivot-stub: OK (9b: strategy-replan → stub CoS: 422 needs_project → 422 unroutable → v2 task "
       "(root failure item unanswered) → v2 run 1: rejected_by string returned to the writer (no rejected decision) → "
       "run 2: strategy check 1 → 0, same version rewritten → strategy_v2 approve (no idempotency conflict, v2 task done, "
-      "strategy_critic pass) → strategy-next root 2; end=achieved, o1 reached; 0 runs after end, usd_missing 0)")
+      "strategy_critic pass) → strategy-next root 2; end=achieved, o1 reached; 0 runs after end, usd_missing 0, no usage_null_runs)")
 PY

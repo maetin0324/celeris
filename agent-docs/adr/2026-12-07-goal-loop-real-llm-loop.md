@@ -1331,3 +1331,139 @@ worker の run を起こした（mode off は controller だけを止める）�
   `dispatcher/tests/strategy_rewrite_approve.rs`（木の節点でない top-level の atomic task の dispatcher の試験）で、名は leaf fix-atomic が決めて記録に書く。
 - 記録は [pivot-fix4/adr-atomic.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix4/adr-atomic.md)。code は leaf fix-atomic、skill の版 13 は
   leaf fix-skill3 が直す。
+
+## 付記 2026-12-12（pivot-fix5）: reviewer の run の終端の usage を写す口を 1 つにする、停止中の案件の CoS thread は人の発言からだけ chat run を起こす
+
+pivot-fix4 の直しの上の実 LLM の C11 new の再試行（2026-12-12 11:21:49Z〜11:49:10Z、raw `real-llm-pivot-stopped-20261212T1149Z`）は exit 3（`stopped_by=usd_missing`）で止まった。
+経路と再現の試験は記録 [pivot-fix5/repro-usage.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix5/repro-usage.md)・
+[pivot-fix5/repro-chat.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix5/repro-chat.md) にある。要点:
+(1) 試行 2 の invocations[16]（603 秒、usage null）と [17]（605 秒、0.3855126 USD）は、失敗した root の**親の途中評価**の reviewer run の試行 1・2 である
+（`review::parent_evaluation::launch_all` → `start_side_review` → `on_side_review_finished`）。閉じるときの usage は `health_review/design_gate.rs` の
+`run_end_of` から取り、`run_end_of` は `Terminal::Error`・`Terminal::Question` の usage を捨て、`Err(AdapterError)` に `None` を返す。
+この経路は [ADR 2026-12-09-unlaunched-reviewer-run-usage](2026-12-09-unlaunched-reviewer-run-usage.md) の D1（`on_review_finished` の枝）を通らない。
+(2) 試行 1 の end（853.3 秒）の 81 秒後に始まった案件の CoS の chat run は、人の発言ではなく daemon が積んだ入力（root の完了のまとめか受信箱の件の一次対応。
+試行の DB が消えたので 1 つには決められない）から起きた。chat run を起こす claim の口はどれも案件の停止（`ProjectStatus::Paused`）を見ず、
+停止の前に積まれた入力も thread が空いた後に claim される。
+
+### D1 reviewer・planner の run の終端の usage
+- **写し方を 1 か所にする。** 終端（`task_worker::Terminal`）が運ぶ usage を返す処理を、終端の型の owner の `crates/task-worker/src/adapter.rs` の
+  `Terminal` の method 1 つにまとめる（全 variant の `usage` 欄を返す。名は leaf fix-usage が既存の名と重ならないように決める）。今は同じ match が
+  4 か所にある: `run_settlement.rs` の `settle_terminal`（worker の run。ADR 2026-10-20-mlsys-main2-fixes D5「失敗までに観測できた usage を残す」）、
+  `design_gate.rs` の `run_end_of`（side review と planner の run。Error・Question で捨てる）、`review.rs` の `run_reviewer_inner`（final review。
+  Question の枝で捨てる）、`dispatcher/cos_chat/rollover.rs` の `outcome_usage`（chat run）。task-worker `claude_code.rs` の `terminal_usage_slot`
+  （欄の可変参照）も同じ match で、method の側に移して adapter と dispatcher が同じ match を使う。4 か所の呼び出し元は method を呼び、
+  variant ごとの usage の受け渡しを消す。`run_end_of` は終わり方（`RunEnd`）と outcome の文を今どおり variant ごとに決め、usage だけを method から取る。
+- この結果、親の途中評価・設計 review（`SideReviewKind::{ParentEvaluation, Design}`）・planner の run（`dispatcher/planner_flow.rs`）は、
+  `Terminal::Error`・`Terminal::Question` で終わっても adapter が観測した usage で `WorkerFinished.usage` と `runs` の行を閉じる。
+  `on_side_review_finished`・`on_review_finished`・`planner_flow` に特例を足さない。adapter が usage を返さなかった終端（`Done` を含む）は今どおり `None`。
+- **`Err(AdapterError)` は `AdapterError::Spawn` だけを費用 0 にする。** `run_end_of` は `Err(AdapterError::Spawn(_))` に
+  ADR 2026-12-09 の D1 と同じ既知の usage（`input_tokens`・`output_tokens`・`cache_read_tokens`・`cache_creation_tokens` が `Some(0)`、
+  `cost_usd` が `Some(0.0)`、他の欄は `None`）を返す。判定は `AdapterError` の method 1 つ（`adapter.rs`）に置く。値は `task_core::Usage` の
+  構築の関数 1 つに置き、`review_verdict.rs` の D1 の枝（今は struct を直接書く）も同じ関数を使う（名は fix-usage が決める）。
+  - `Spawn` を起動の前と決められる理由（code で確かめた。`Spawn` は `From` を持たず `?` では作られない）: 作るのは
+    `task-worker/src/subprocess.rs` の `spawn_after_notice` の `command.spawn()` の失敗（process が始まっていない）、
+    `task-dispatch/src/dispatcher/workspaces.rs` の `workspace_error_to_adapter` の `Unreachable`（ssh・rsync の失敗。run の前の準備）、
+    `task-worker/src/acp.rs` の `kill_and_classify`（ACP の Phase A = `initialize`・`session/new` の失敗のうち供給側に分類できないもの。prompt を送る前）の
+    3 か所だけで、どれも LLM に prompt を送っていない。
+  - 他の variant は `None` のまま費用不明で止める: `Io`・`Serde` は process の起動の後（出力の読み取りの途中）にも起きる。`Throttled`・`AuthFailed`・
+    `Exhausted` は CLI が何 turn か回った後の供給側の失敗にも使われる（ACP の Phase A の分類でも作られるが、variant からは区別できない）。
+    `Other` は「launch notice failed, worker not spawned」（起動の前）も含むが、起動の後の失敗にも使われ、文の中身で分ける判定は置かない。
+  - 範囲: `Spawn` の費用 0 を当てるのは `run_end_of`（side review と planner の run）だけ。worker の run（`run_settlement::settle_adapter_failure`。
+    `Spawn` は供給側の失敗として requeue）と final review の `run_reviewer_inner` の `Err` の経路は変えない（C11 で観測していない。worker の run の
+    決着は `lease`・`budget` の class で、別の設計 review が要る）。どちらも今どおり `None` で費用不明に数え、止める側に倒れる。
+- 不変条件 `budget-unknown-cost-stops`: 欠測を 0 にしない。0 にするのは「prompt を送っていない」ことが variant の条件で決まる `Spawn` だけで、
+  ADR 2026-12-09 の D1 と同じ考え（起動の境界の手前で終わった run は費用が 0 と分かっている）。adapter が usage を返さない run、`Spawn` 以外の
+  `Err`、単価の無い model の run は今どおり `usd_unknown_runs` に数える。`usage_on_day`・`project_run_usage_between`・`run_budget_cost`・
+  `collect_usage`・`pilot_gate.py` の数え方は変えない。
+- 触れる高 risk の path class: `review-gate`（`health_review/design_gate.rs`）。判定（`settle_design_review`・`parent_evaluation::settle`）と終わり方
+  （`RunEnd`）は変えず usage だけを変えるので、`completion-not-self-reported`・`policy-change-needs-human`・`no-llm-in-dispatcher` に影響しない。
+  `run_settlement.rs`（`lease`・`budget`）は usage の取り出しを method に置き換えるだけで、各 variant の値は今と同じ（純粋な置き換え）。
+- ADR 2026-12-09 の D1 の枝・D2 の口（`close_cancelled_run`・`close_review_run`）は変えない。費用 0 の usage で閉じる run が D1 の枝の外
+  （`run_end_of` の `Spawn`）にも増えるので、ADR 2026-12-09 に付記 2026-12-12（pivot-fix5）を書いた。
+
+### D2 停止中の案件の CoS thread は人の発言からだけ chat run を起こす
+- **仕組み: claim の口で止める。** 停止中（`projects.status = 'paused'`）の案件の CoS thread（`chat_threads.project_id` がその案件）では、
+  人の発言でない入力を claim しない。入力は消さず、queue（`chat_messages.state = 'queued'`）と受信箱の件（`cos_inbox_items.state = 'pending'`）に
+  残る。再開の後の最初の tick の claim が今の順で拾う。新しい列・状態・event・config 欄は足さない。保留は claim のたびに `projects.status` から
+  導く（停止の正本は `projects.status` の 1 つ。thread の側に写さない）。
+- 判定は task-core `chat` の helper 1 つ（thread の案件が paused か。名は leaf fix-chat が決める）に置き、次の 4 つの claim が claim と同じ
+  transaction の中で呼ぶ（判定と claim の間に窓が無い）:
+  1. `chat/run_store.rs` の `chat_run_claim_next`（queue の claim。`cos_chat/launch.rs` の `claim_queued` → `start_thread(ClaimSource::Queue)`）: 停止中は
+     `queue_order` の順の候補のうち最初の人の発言を claim し、人の発言でない候補は queue に残す。人の発言が無ければ `None`。
+     `queue_paused`（interrupt だけが通る）と人の確認待ち（`review_blocked`）の規則は今どおりで、選んだ候補に掛ける。
+  2. `chat/triage.rs` の `cos_triage_claim`（受信箱の件の一次対応。`triage_launch` → `start_thread(ClaimSource::Triage)`）: 停止中は `None`。件は人の発言ではない。
+  3. `chat/relay_rejudge.rs` の `cos_triage_relay_claim` と `chat/plan_rejudge.rs` の `cos_triage_plan_rejudge_claim`（`cos_chat/launch.rs` の
+     `launch_rejudge` が claim の closure で呼ぶ）: 停止中は `None`。取り次ぎの message 自体は author を持つ人の発言なので 1 で claim され、
+     停止中でも CoS が答える。取り次ぎに覆われた件・人が答えた計画の承認の再判断は daemon が起こす後続の処理なので、再開の後に回す。
+  `launch_rejudge`・`claim_queued`・`triage_launch`（閾値を超えた `cos_chat` の launch の module）には行を足さない。候補の読み取り（relay の候補は
+  tick ごとに scoped の受信箱を作る）で停止中の thread を先に外すかは fix-chat が決め、外すなら同じ helper を使う。`triage_launch` は claim が
+  `None` の thread を `TriageSkip::RunInDb` と log に書く（停止の保留でも同じ文になる）。理由を分けるかは fix-chat が決めて記録に書く。
+- **人の発言の見分け方: `chat_messages.metadata_json` の `author` があるか**（code で確かめた）。
+  - author を書く口: task-api `chat/mod.rs` の `post_message`（`chat_message_post_as_also`。author は認証の結果の `Caller::actor()` で
+    `human:<name>`・`operator:<name>`・`mcp:<client_id>`。CoS の principal は変更の要求を admin guard で拒まれ、ここに来ない）、`post_relay`
+    （`chat_relay_post_also`。author は取り次いだ主体、`relay` つき）、task-core `discussion_exchange/store.rs` の受信（author は送り手）、
+    `proposal_review.rs`（author は採否を書いた主体）。どれも人の言葉を API の認証つきで受けたもの。
+  - author の無い入力: root の完了のまとめ（`cos_chat/root_done.rs` が `chat_message_post` で置く。**role は `user`**、`client_message_id` は `root-done:…`）、
+    `cos-recover:` の続き（`cos_chat/control.rs` と `chat_run_takeover`。role `user`・interrupt）、role `system` の入力（controller の入力 `pc-input:…`
+    の `chat_system_queue_once_tx`、daemon の依頼、一次対応の claim の message）。
+  - role では分けられない: root の完了のまとめは role `user` である（既存の `chat_thread_has_queued_user` は role `user` を「人の発言」と数えるので、
+    この判定には使わない）。`client_message_id` の接頭辞でも分けられない: 人の発言の id は client が選ぶ任意の文字列である。
+  - `cos-recover:` の続き（daemon の再起動で起動しなかった run の入力の写し）は、`reply_to_id` を `cos-recover:` でない入力まで辿り、その入力の
+    author で決める。author を続きに写す案は取らない（続きが `instructed_by` で引用できる「人が書いた message」になり、author の記録が 2 つになる）。
+- repro-chat の経路の表の口ごと:
+
+  | 口 | 停止中 | 理由 |
+  |---|---|---|
+  | root の完了のまとめ（`root_done.rs` → `claim_queued`） | 止める（1） | author の無い入力。積む処理（`root_done_advance` の `Queued`）は変えず、入力は queue に残る |
+  | 受信箱の件の一次対応（`triage_ingest` → `triage_launch`） | 止める（2） | 件は pending に残る。保留の間も既存の安全網（`fallback.rs`、ADR 2026-11-11-cos-fallback-timing）が件の拾える時刻から `fallback_after_secs`（既定 1200 秒）で件を人に直接回す。件はどちらかで人か CoS に届く |
+  | controller の CoS 入力（`pc-input:`、role `system`） | 止める（1） | 積む時の門（`effect_gate_open_tx`）は今どおり。停止の前に積まれた入力は再開の後に claim される |
+  | 失敗した daemon の依頼の積み直し（`fallback.rs` の `retry_failed_summary_requests`）・安全網の後のまとめの依頼（`queue_summary_request`） | 対象外 | 積む先は統括の thread（`cos_general_thread_*`。`project_id` NULL）で、案件の thread ではない（repro-chat の「入る thread は未確認」を code で確かめた） |
+  | 取り次ぎ・計画の承認の再判断（`launch_rejudge`） | 止める（3） | 取り次ぎの message 自体は 1 で claim される |
+  | 枠待ち（`retry_slot_waits`）・route の再試行（`retry_routes`） | 止めない | 停止の前に claim 済みの run（`chat_runs` の行と `started_at` がある）。案件の停止は走る run を終わりまで走らせる（`task-ops/src/lifecycle.rs`）。止めると `max_wall_secs` で `SlotWaitExpired` の失敗として閉じるだけで、drain はその run を待つ。`runs_after_end` は `started_at`（claim の時刻）で比べるので end の後の run に数えない（試行 1 の run 18 がこの形） |
+  | 人の発言（author あり） | 起こす（1） | 停止中の案件について人が CoS と話せる。保留中の人でない入力より先に claim される |
+
+- 却下した案:
+  - **chat の queue の stop・`queue_paused` を停止に連動させる**: stop は走る run を切り、usage が欠ける（付記 pivot-fix4 D5 の理由）。`queue_paused` は
+    interrupt でない人の発言も止めるので、停止中に人が CoS と話せない。停止と再開のたびに thread の状態を書くと、停止の正本が 2 つになる。
+  - **driver の `runs_after_end` から除く**: runbook『流した後に見るもの』の `chat_runs` が [] の条件を弱める。end の後に LLM の費用がかかることは変わらない。
+  - **停止中の入力を捨てる**: root の完了のまとめ・受信箱の件を失う（件を失わない、に反する）。
+  - **積む口だけで止める**: 停止の前に積まれた入力（試行 1 の run 19 の並び）が停止の後に claim される。積む口（root の完了のまとめ・受信箱の取り込み・
+    controller・再判断）ごとに同じ判定を書くことになる（二重実装）。
+  - **driver が end の後に入力を消す・待つ**: 製品の挙動は変わらず、本番の停止中の案件でも同じ run が起きる。
+- **付記 pivot-fix4 D5 の置き換え**: D5 の「案件の CoS の chat run は案件の停止で止めない」を「停止中の案件の CoS thread は、人の発言（author のある入力）
+  からだけ chat run を起こす。既に claim された run（走っている run・枠待ち・route の再試行）は止めない」に置き換える。D5 の他の行（driver の
+  `pause_after_end`、drain が走る task の run と chat run を待つこと、op `runs_after_end`、`chat_runs` が 0 でない試行を人に返すこと）は変えない。
+- **本番の挙動の変化**（この直しを含む release の昇格の後）: 人が案件を停止（GUI・`POST /api/v1/projects/{id}/pause`）している間、その案件の CoS thread では、
+  root の完了のまとめ・受信箱の件の一次対応・controller の CoS 入力・取り次ぎと計画の承認の再判断の CoS の run が再開まで起きない。受信箱の件は
+  `fallback_after_secs` を過ぎると今の安全網で人に直接回る（統括の thread にまとめの依頼が入る）。人の発言（取り次ぎ・採否・外部の議論の受信を含む）は
+  停止中も CoS の run を起こし、保留中の入力より先に答える。再開の後の tick で保留した入力が `queue_order` の順に claim される。走っている run と
+  claim 済みの run は終わりまで走る。統括の thread、cancelled・アーカイブの案件は変わらない（cancelled には再開が無く、保留すると件が二度と
+  claim されないので対象にしない）。config・DB の書き換え・migration は無い。
+
+### D3 driver の op `usage_null_runs`
+- `scripts/dev/long-horizon-pilot/driver.py` は、daemon の停止の後に一時 DB を読み取り専用で読む既存の箇所（`collect_usage`・`runs_started_after` と同じ範囲。
+  案件の task の `runs` と案件の CoS thread の `chat_runs`、setup の文書 task は除く）で、usage の無い終わった run が 1 本以上あるときだけ、op
+  `usage_null_runs` を raw の ops に 1 行書く。0 本なら書かない。
+- 欄は run ごとに `kind`（`task`・`chat`）・`run_id`・`role`・`status`・`outcome`・`started_at`・`finished_at`。task の run は `runs` の行
+  （`role`・`status`・`started_at`・`finished_at`、`usage_json` が NULL で `finished_at` がある行）で、`outcome` は `runs` に列が無いので同じ `run_id` の
+  `WorkerFinished` の event の `outcome` を読む（無ければ null）。chat の run は `role` を `cos`、`status` を `chat_runs.state`、`outcome` を
+  `chat_runs.reason` とし、`collect_usage` が欠測に数える行（起動前に確かに終わった `not_launched` は除く）だけを写す。
+- `collect_usage` の数え方（`run_usage_null`・`cos_usage_null`・`usd_missing`）・`pilot_gate.py`・`pilot_drain.py`（保留された chat の入力は run ではないので
+  待たない）・op `runs_after_end` の `chat_runs` の数え方は変えない。
+
+### D4 試験・stub の手順・変えないもの
+| 接頭辞 | 守る不変条件 | 既存の試験で検出できない理由 |
+|---|---|---|
+| `usage_gap_`（Rust。repro の `usage_gap_parent_evaluation_error_end_keeps_the_adapter_usage` と fix-usage が足す試験） | D1: 起動した side review の reviewer run が `Terminal::Error`・`Terminal::Question` で終わっても adapter の usage で `WorkerFinished` と `runs` の行を閉じ、`usage_on_day` の `usd_unknown_runs` が 0。`Err(AdapterError::Spawn)` は D1 と同じ費用 0（cache の 2 欄も 0）、`Spawn` 以外の `Err` と usage の無い終端は `None` のまま `usd_unknown_runs` 1。planner の run も同じ関数を通る | `review_unlaunched_reviewer_*` は final review（`spawn_review` → `on_review_finished`）だけを見て、`on_side_review_finished` を通らない。`project_controller_checkpoint_*`・`reviewer_side_run_*` の fake の adapter は usage の無い `done` か `Err` で終わり、usage を見ない |
+| `usage_gap_`（Python。fix-driver が `scripts/dev/long-horizon-pilot/test_*.py` に足す） | D3: usage の無い終わった run の行がある一時 DB で op `usage_null_runs` に欄が写り、無い DB で op が出ない | driver に op が無い |
+| `after_end_chat_`（repro の 2 件と fix-chat が足す試験） | D2: 停止中の案件の CoS thread で、停止の後に積んだ入力（root の完了のまとめ・受信箱の件）と停止の前に積まれ停止の後に claim される入力から chat run が起きない。停止中も人の発言から run が起きる。再開の後に保留した入力が run になる | 停止の試験（`strategy_rewrite_end.rs`・`task_waits.rs`・`project_recovery.rs`）は CoS の chat の tick（`tick_cos_chat_launch`）を通さない。CoS の chat の試験（`cos_chat_root_done.rs`・`cos_chat_triage.rs`）は案件を止めない |
+
+- stub の手順（leaf stub-e2e）: `scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out>` に「op `usage_null_runs` が raw に無い」assert を足す。既存の
+  assert (v)（`runs_after_end` の `task_runs`・`chat_runs` が 0）と (vi)（`grade/pilot-gate.json` の gaps の `usd_missing`・`run_usage_null` が 0、`drain.timed_out` 0）は
+  弱めない。repro-chat が特定した入力（root の完了のまとめ）が stub の流れで end の後に積まれるなら、保留されたことを一時 DB の読み取りで確かめる。起きない
+  流れなら理由を記録に書き、Rust の `after_end_chat_` を再現とする。出力は worktree の外（`$TMPDIR` か `CARGO_TARGET_DIR` の下）に置く。
+- 変えないもの: C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・`collect_usage` の数え方・goal-loop-eval・評価器の prompt・rubric の合格線・
+  `approval-item5.json`・runbook『流した後に見るもの』の `chat_runs` が [] の条件・代役の答える規則・controller の規則。skill は変えない。新しい状態・event の種類・
+  config 欄・DB の migration は足さない。
+- 記録は `agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix5/<leaf>.md`、task の記録は `pivot-fix5.md`（『本番への移行』を含む）。commit の件名は
+  『pivot-fix5 <leaf>: 』で始める。この付記の記録は [pivot-fix5/adr.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix5/adr.md)。

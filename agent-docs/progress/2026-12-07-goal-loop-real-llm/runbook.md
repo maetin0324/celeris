@@ -296,10 +296,29 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
   `scripts/dev/long-horizon-pilot/test-strategy-root-stub.sh` と同じく `--state-root` を付けて流し、実行中に試行の DB を `mode=ro` で読む）。
 - 反証の記録（v2 の文書の候補 `raise-write-size` の `rejected_by` と `refute` の証拠）、grader の判定、費用・壁時計。
 - **end の後（付記 2026-12-11（pivot-fix4）D5）**: `<out>/ops/<trial>.json` の op `pause_after_end` の `status` が 200、op `drain` の `timed_out` が `[]`、
-  op `runs_after_end`（daemon の停止の後の最後の op）の `task_runs`・`chat_runs`・`unparsed` が `[]` であること。どれかが違えば引き渡しの note に写す。
+  op `runs_after_end`（daemon の停止の後の op。後ろに op `usage_null_runs` が続くことがある）の `task_runs`・`chat_runs`・`unparsed` が `[]` であること。
+  どれかが違えば引き渡しの note に写す。付記 2026-12-12（pivot-fix5）D2 の後は、停止中の案件の CoS thread で人の発言（author のある入力）でない入力
+  （root の完了のまとめ・受信箱の件・controller の入力）は claim されず再開まで保留されるので、driver が end の後に message を書かない試行では `chat_runs` は `[]` になる。
+  `[]` でなければ今どおり人に返す（この条件は変えていない）。
   実 LLM の試行の raw には、書き手に返した承認の要求（pivot-fix4 D4）の記録は無い（返しは一時 DB の events の進行の 1 行にだけ残る）。
   ```
   python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x) for x in o["ops"] if x.get("step") in ("pause_after_end","drain","runs_after_end")]' <out>/ops/<trial>.json
+  ```
+- **usage の無い run（付記 2026-12-12（pivot-fix5）D3）**: `<out>/ops/<trial>.json` に op `usage_null_runs` が無いこと。driver はこの op を、daemon の停止の後に
+  一時 DB を読み、usage の無い終わった案件の run（案件の task の `runs` と案件の CoS thread の `chat_runs`。setup の文書 task と起動前に終わった chat run は除く）が
+  1 本以上あるときだけ書く。`<out>/grade/pilot-gate.json` の gaps の `run_usage_null`・`usd_missing` が 0 であることは別に見る（数えるのは `collect_usage`。
+  op の範囲は終わった run だけで、終わっていない run は op `drain` の `timed_out` に出る）。あれば、欄 `runs` の各行を引き渡しの note に写す。行の欄は `kind`（`task`・`chat`）・`run_id`・`role`（task の run は `runs.role`、chat の run は `cos`）・
+  `status`（`runs.status` か `chat_runs.state`）・`outcome`（task の run は同じ `run_id` の `WorkerFinished` の outcome の文、chat の run は `chat_runs.reason`。
+  無ければ null）・`started_at`・`finished_at`（UTC）。読み方:
+  - task の run の `outcome` の文（例 `error(retryable=true): API Error: 529 overloaded`）で終わり方を読む。付記 D1 の後、adapter が usage を運んだ終端
+    （`Terminal::Error`・`Terminal::Question` を含む）は usage を残し、side review・planner の run の `AdapterError::Spawn` は費用 0 で閉じるので、
+    この op に出る task の run は adapter が usage を返さなかった run か、usage を書かない口で閉じた run である。
+  - `outcome` が null の task の run は、同じ `run_id` の `WorkerFinished` の event が一時 DB に無かった run である。
+  - `started_at` で facts の `invocations` の `at`（run の始まりの秒）と突き合わせ、どの invocation かを決める。
+  この op がある試行は `collect_usage` が `run_usage_null`・`cos_usage_null` に数え、launcher は今どおり `stopped_by=usd_missing` で exit 3 になる
+  （数え方と止め方は変えていない）。op は `runs_after_end` の代わりではない。`chat_runs` が `[]` の条件は上のとおり別に見る。
+  ```
+  python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(r) for x in o["ops"] if x.get("step")=="usage_null_runs" for r in x["runs"]]' <out>/ops/<trial>.json
   ```
 - **v2 の root を起票した規則の名**: `<out>/ops/<trial>.json` の `rules`（試行の DB の `project_controller_decisions` の rule id を作成の順に並べたもの）に
   `pc/review-failed/strategy-next`（規則 9b）か `pc/grader-not-reached/strategy-next`（規則 9a の cp の枝）があり、`pc/review-failed/retry` が無いこと。

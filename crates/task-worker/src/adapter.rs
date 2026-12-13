@@ -60,6 +60,36 @@ pub enum Terminal {
     },
 }
 
+/// 全 variant の `usage` 欄を取り出す match。`&Terminal` からは `&Option<Usage>`、`&mut Terminal` からは
+/// `&mut Option<Usage>` を返す（[`Terminal::usage`] と [`Terminal::usage_mut`] が同じ 1 つの match を使う）。
+macro_rules! terminal_usage_field {
+    ($terminal:expr) => {
+        match $terminal {
+            Terminal::Done { usage, .. }
+            | Terminal::Question { usage, .. }
+            | Terminal::Error { usage, .. }
+            | Terminal::Yielded { usage, .. }
+            | Terminal::BudgetExhausted { usage, .. }
+            | Terminal::Waiting { usage, .. } => usage,
+        }
+    };
+}
+
+/// 終端が運ぶ usage の受け渡しの正本（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-12（pivot-fix5）D1）。
+/// adapter（観測した usage を終端に載せる）と dispatcher（worker・reviewer・planner・chat の run の閉じ方）は
+/// variant ごとに `usage` を取り出さず、ここを使う。
+impl Terminal {
+    /// この終端が運ぶ usage（どの variant でも。adapter が観測できなかった run は `None`。欠測を 0 にしない）。
+    pub fn usage(&self) -> Option<Usage> {
+        *terminal_usage_field!(self)
+    }
+
+    /// この終端の usage の欄（`None` の欄も含む）。adapter が観測した usage を後から載せる・直すときに使う。
+    pub fn usage_mut(&mut self) -> &mut Option<Usage> {
+        terminal_usage_field!(self)
+    }
+}
+
 /// ADR-0090 D1: `result.json` の値が wait の申告なら、その終端（不正なら `Error{retryable: true}`）。
 /// 申告が無ければ `None`（呼び出し側は従来の `question` / `summary` / `yield` の読み方に進む）。
 /// harness adapter の結果ファイルは結果契約の正本（`result_report::interpret_result_text`）がこれを呼ぶ。
@@ -117,6 +147,15 @@ pub enum AdapterError {
 }
 
 impl AdapterError {
+    /// LLM に prompt を送る前に終わったことが variant だけで決まる失敗か（ADR 2026-12-07-goal-loop-real-llm-loop
+    /// 付記 2026-12-12（pivot-fix5）D1）。`Spawn` だけが真: 作るのは `subprocess::spawn_after_notice` の
+    /// `command.spawn()` の失敗、dispatcher の `workspace_error_to_adapter` の到達不能（run の前の準備）、`acp` の
+    /// `kill_and_classify`（Phase A の初期化の失敗）で、どれも prompt を送っていない（`From` を持たず `?` では作られない）。
+    /// 他の variant は起動の後にも起きるので偽（費用不明のまま止める。`budget-unknown-cost-stops`）。
+    pub fn ended_before_prompt(&self) -> bool {
+        matches!(self, AdapterError::Spawn(_))
+    }
+
     /// `error.provider_failure`（プロトコル）や、CLI 系アダプタのエラー文面の分類結果を `AdapterError` に写す
     /// （ADR-0010 D5）。遷移の判断はディスパッチャが行う。
     pub fn from_provider_failure(failure: ProviderFailure, message: &str) -> Self {

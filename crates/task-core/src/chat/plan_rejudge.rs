@@ -55,6 +55,9 @@ impl SqliteStore {
     /// D4: bind the still-qualifying items of `item_ids` in `thread_id` to one system message and
     /// one chat run, as a triage claim does. `None` while a run of the thread is live or when no
     /// item qualifies any more.
+    ///
+    /// 付記 2026-12-12（pivot-fix5）D2: also `None` while the thread's project is paused; the re-judgment of an
+    /// answered plan approval is a daemon follow-up and waits for the resume.
     pub fn cos_triage_plan_rejudge_claim(
         &self,
         thread_id: &str,
@@ -70,7 +73,7 @@ impl SqliteStore {
             [thread_id],
             |r| r.get(0),
         )?;
-        if active {
+        if active || super::run_store::thread_project_paused_tx(&tx, thread_id)? {
             return Ok(None);
         }
         let mut ids = Vec::new();

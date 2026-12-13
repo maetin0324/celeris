@@ -38,16 +38,14 @@ impl Dispatcher {
             && let Some(provisioned) = e.review_run_id.as_deref()
             && outcome.reviewer_run.as_ref().map(|r| r.run_id.as_str()) != Some(provisioned)
         {
-            let zero = task_core::Usage {
-                input_tokens: Some(0),
-                output_tokens: Some(0),
-                cache_read_tokens: Some(0),
-                cache_creation_tokens: Some(0),
-                cost_usd: Some(0.0),
-                ..Default::default()
-            };
             let why = "reviewer run not started (the review ended before launching it)";
-            close_review_run(self, task_id, e, why, Some(zero));
+            close_review_run(
+                self,
+                task_id,
+                e,
+                why,
+                Some(task_core::Usage::before_prompt()),
+            );
         }
         // ADR-0014 D1: Reviewer run の終わりを WorkerFinished{role: reviewer} として残す（判定の適用・延期・破棄のどれでも）。
         let completed_review_run = outcome.reviewer_run.as_ref().map(|r| r.run_id.clone());

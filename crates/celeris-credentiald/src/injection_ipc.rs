@@ -1129,15 +1129,30 @@ pub(crate) fn write_reply(mut stream: &std::os::unix::net::UnixStream, reply: &I
     }
 }
 
+/// 応答 frame の本文の上限（[`call_raw`] が読む長さ）。
+const MAX_REPLY: usize = 64 * 1024;
+
 /// controller の injection client（と試験）が使う呼び出し。応答の生 byte 列（長さ prefix 除く）を返す。
 pub fn call_raw(
     socket: &std::path::Path,
     request: &[u8],
     sink_fds: &[i32],
 ) -> Result<Vec<u8>, crate::Error> {
+    let stream = std::os::unix::net::UnixStream::connect(socket).map_err(|_| crate::Error::Io)?;
+    call_on_stream(&stream, request, sink_fds)
+}
+
+/// 接続済みの `stream` に 1 要求を送り、長さ prefix の 1 応答を読む（ADR-0109 D1 の 1 接続 = 1 要求 = 1 応答）。
+/// 応答の後は EOF まで読まない。D5 の上限超えの拒否は要求を読まずに閉じるので、close が先なら送信が
+/// `EPIPE`（か `ECONNRESET`）、要求が先なら応答の後の read が `ECONNRESET` になる。どちらでも daemon が書いた
+/// 応答を返す（ADR 2026-11-11-credentiald-passed-stream-wait の付記 2026-12-12）。
+fn call_on_stream(
+    stream: &std::os::unix::net::UnixStream,
+    request: &[u8],
+    sink_fds: &[i32],
+) -> Result<Vec<u8>, crate::Error> {
     use crate::Error;
-    use std::io::Read;
-    let stream = std::os::unix::net::UnixStream::connect(socket).map_err(|_| Error::Io)?;
+    use std::io::{ErrorKind, Read};
     stream
         .set_read_timeout(Some(IO_TIMEOUT + Duration::from_secs(5)))
         .map_err(|_| Error::Io)?;
@@ -1172,23 +1187,36 @@ pub fn call_raw(
         }
     }
     let n = unsafe { libc::sendmsg(stream.as_raw_fd(), &msg, libc::MSG_NOSIGNAL) };
-    if n < 0 || n as usize != out.len() {
+    if n < 0 {
+        // daemon が要求を読まずに閉じた後の送信。応答は受信 queue に届いているので読みに進む。
+        let closed = std::io::Error::last_os_error().raw_os_error();
+        if !matches!(closed, Some(libc::EPIPE | libc::ECONNRESET)) {
+            return Err(Error::Io);
+        }
+    } else if n as usize != out.len() {
         return Err(Error::Io);
     }
     let _ = stream.shutdown(std::net::Shutdown::Write);
-    let mut reply = Vec::new();
-    (&stream)
-        .take(4 + 64 * 1024)
-        .read_to_end(&mut reply)
-        .map_err(|_| Error::Io)?;
-    if reply.len() < 4 {
-        return Err(Error::Io);
-    }
-    let n = u32::from_be_bytes([reply[0], reply[1], reply[2], reply[3]]) as usize;
-    if reply.len() != 4 + n {
+    let mut reader = stream;
+    let mut len = [0u8; 4];
+    reader.read_exact(&mut len).map_err(|_| Error::Io)?;
+    let n = u32::from_be_bytes(len) as usize;
+    if n > MAX_REPLY {
         return Err(Error::Invalid);
     }
-    Ok(reply[4..].to_vec())
+    let mut reply = vec![0u8; n];
+    reader.read_exact(&mut reply).map_err(|e| match e.kind() {
+        ErrorKind::UnexpectedEof => Error::Invalid,
+        _ => Error::Io,
+    })?;
+    // frame の後の 1 回の read: EOF か、未読の要求を残した close の ECONNRESET で終わり。
+    let mut extra = Vec::new();
+    match reader.take(1).read_to_end(&mut extra) {
+        Ok(0) => Ok(reply),
+        Ok(_) => Err(Error::Invalid),
+        Err(e) if e.raw_os_error() == Some(libc::ECONNRESET) => Ok(reply),
+        Err(_) => Err(Error::Io),
+    }
 }
 
 /// [`call_raw`] の応答を読んだもの。
@@ -1401,5 +1429,110 @@ mod first_request_tests {
             Err(InjectCode::InvalidRequest)
         );
         closer.join().expect("closer");
+    }
+}
+
+#[cfg(all(test, feature = "same-uid-harness"))]
+mod over_limit_call_tests {
+    // ADR 2026-11-11-credentiald-passed-stream-wait D5 と付記（2026-12-12）: client の送受信（call_on_stream）は
+    // 長さ prefix の 1 応答を読み、上限超えの拒否を応答として返す。
+    use super::*;
+    use crate::ManualProvider;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // 受付の照合まで届かない試験なので、broker は空の dir に作るだけで足りる。
+    fn service(root: &std::path::Path) -> InjectionService {
+        for d in ["config", "data"] {
+            let p = root.join(d);
+            std::fs::create_dir(&p).expect("mkdir");
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        }
+        let manual = ManualProvider::open(root.join("config/keys"), root.join("data/vault"))
+            .expect("provider");
+        let broker = Broker::new(manual, root.join("data/audit")).expect("broker");
+        InjectionService::new(
+            Arc::new(broker),
+            Arc::new(LiveRegistry::default()),
+            Admission::SameUidHarness,
+        )
+    }
+
+    // client の socket で daemon の close（POLLHUP）を待つ（保険 60 秒）。送受信はしない。
+    fn wait_until_the_daemon_closes(stream: &UnixStream) {
+        let mut fd = libc::pollfd {
+            fd: stream.as_raw_fd(),
+            events: 0,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut fd, 1, 60_000) };
+        assert_eq!(rc, 1, "the daemon did not close the stream over the limit");
+        assert_ne!(fd.revents & libc::POLLHUP, 0, "revents {:#x}", fd.revents);
+    }
+
+    // 守る不変条件: 枠が埋まっているとき、上限を超えた接続への拒否（要求は読まれない）は、daemon の close が
+    // client の送信より先の順（sendmsg が EPIPE）でも invalid_request の応答として返り、Error::Io にならない。
+    // tests/injection_ipc.rs の over_limit_call_ は call_raw の connect と sendmsg の間で止められないので
+    // この順を作れない。ここでは本番と同じ受付に UnixStream::pair の片側を渡し、daemon の close を待ってから送る。
+    #[test]
+    fn over_limit_call_denial_closed_before_the_request_is_a_reply() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let service = service(root.path());
+        let (daemon_ends, mut client_ends): (Vec<_>, Vec<_>) = (0
+            ..=crate::ipc::MAX_WAITING_STREAMS)
+            .map(|_| UnixStream::pair().expect("pair"))
+            .unzip();
+        let over = client_ends.pop().expect("the stream over the limit");
+        // 待ちの thread は待ちに入る直前（on_wait）でこの lock を待つので、試験が離すまで 8 本の枠は戻らない。
+        let gate = Arc::new(Mutex::new(()));
+        let held = gate.lock().expect("gate");
+        let entered = Arc::new(AtomicUsize::new(0));
+        let serve = {
+            let (gate, entered) = (Arc::clone(&gate), Arc::clone(&entered));
+            std::thread::spawn(move || {
+                let on_wait = move || {
+                    entered.fetch_add(1, Ordering::SeqCst);
+                    drop(gate.lock());
+                };
+                crate::ipc::serve_injection_streams(daemon_ends.into_iter(), &service, &on_wait);
+            })
+        };
+
+        wait_until_the_daemon_closes(&over);
+        let (sink, _mux) = UnixStream::pair().expect("sink");
+        let raw = call_on_stream(&over, b"{}", &[sink.as_raw_fd()]).expect("the denial is a reply");
+        let reply: InjectionReply = serde_json::from_slice(&raw).expect("reply");
+        assert!(!reply.ok, "a stream over the limit must not be injected");
+        assert_eq!(reply.code.as_deref(), Some("invalid_request"));
+
+        drop(client_ends);
+        drop(held);
+        serve.join().expect("serve");
+        assert_eq!(
+            entered.load(Ordering::SeqCst),
+            crate::ipc::MAX_WAITING_STREAMS,
+            "the stream over the limit never got a waiting thread"
+        );
+    }
+
+    // 守る不変条件: call_on_stream は長さ prefix の 1 応答だけを受け取り、frame の後の byte・64 KiB を超える本文・
+    // 途中で切れた本文は、直す前の read_to_end の読み方と同じく Error::Invalid にする。既存の試験の daemon は
+    // 正しい frame しか書かないので、この分類を確かめられない。
+    #[test]
+    fn call_on_stream_reads_one_length_prefixed_reply() {
+        let reply_of = |len: usize, written: &[u8]| {
+            let (client, mut daemon) = UnixStream::pair().expect("pair");
+            let mut out = u32::try_from(len).expect("len").to_be_bytes().to_vec();
+            out.extend_from_slice(written);
+            daemon.write_all(&out).expect("write");
+            drop(daemon);
+            call_on_stream(&client, b"{}", &[])
+        };
+        assert_eq!(reply_of(2, b"{}"), Ok(b"{}".to_vec()));
+        assert_eq!(reply_of(2, b"{}x"), Err(crate::Error::Invalid));
+        assert_eq!(reply_of(MAX_REPLY + 1, b""), Err(crate::Error::Invalid));
+        assert_eq!(reply_of(4, b"{}"), Err(crate::Error::Invalid));
     }
 }

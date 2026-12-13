@@ -1024,6 +1024,11 @@ struct Accepting {
 
 impl Accepting {
     fn start(fx: &Fx) -> Self {
+        Self::start_gated(fx, |_, _| {})
+    }
+    /// [`Accepting::start`] に、受付が接続を受付の枠の判定（`admit_stream`）へ渡す直前の出来事待ちを足したもの。
+    /// `gate(i, stream)` は受付の thread で i 本目（0 起点）の接続について呼ばれ、戻るまでその接続は判定されない。
+    fn start_gated(fx: &Fx, gate: impl Fn(usize, &UnixStream) + Send + 'static) -> Self {
         let path = fx.root.path().join("accept.sock");
         let listener = UnixListener::bind(&path).expect("bind");
         let registry = Arc::new(LiveRegistry::default());
@@ -1039,7 +1044,12 @@ impl Accepting {
             let streams = listener
                 .incoming()
                 .flatten()
-                .take_while(move |_| !until.load(Ordering::SeqCst));
+                .take_while(move |_| !until.load(Ordering::SeqCst))
+                .enumerate()
+                .map(move |(i, stream)| {
+                    gate(i, &stream);
+                    stream
+                });
             let on_wait = move || {
                 let _ = entered.send(());
             };
@@ -1124,6 +1134,13 @@ fn offer_and_read_code(socket: &Path, body: &[u8], sink: i32) -> Option<String> 
     stream
         .set_read_timeout(Some(IO_TIMEOUT + Duration::from_secs(5)))
         .expect("timeout");
+    let _ = send_with_sink(&stream, body, sink);
+    read_reply_code(&mut stream)
+}
+
+/// 生の client: 長さ prefix 付きの要求を sink FD とともに 1 回の sendmsg で送る。送れた byte 数か、
+/// sendmsg の errno を返す。
+fn send_with_sink(stream: &UnixStream, body: &[u8], sink: i32) -> std::io::Result<usize> {
     let mut out = (body.len() as u32).to_be_bytes().to_vec();
     out.extend_from_slice(body);
     let mut cmsg = [0u64; 4];
@@ -1131,7 +1148,7 @@ fn offer_and_read_code(socket: &Path, body: &[u8], sink: i32) -> Option<String> 
         iov_base: out.as_mut_ptr().cast(),
         iov_len: out.len(),
     };
-    unsafe {
+    let n = unsafe {
         let mut msg: libc::msghdr = std::mem::zeroed();
         msg.msg_iov = &mut iov;
         msg.msg_iovlen = 1;
@@ -1142,8 +1159,17 @@ fn offer_and_read_code(socket: &Path, body: &[u8], sink: i32) -> Option<String> 
         (*c).cmsg_type = libc::SCM_RIGHTS;
         (*c).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<i32>() as u32) as _;
         std::ptr::write_unaligned(libc::CMSG_DATA(c).cast::<i32>(), sink);
-        let _ = libc::sendmsg(stream.as_raw_fd(), &msg, libc::MSG_NOSIGNAL);
+        libc::sendmsg(stream.as_raw_fd(), &msg, libc::MSG_NOSIGNAL)
+    };
+    if n < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(n as usize)
     }
+}
+
+/// 生の client: 長さ prefix の 1 応答だけを読み（EOF までは読まない）、その code を返す。
+fn read_reply_code(stream: &mut UnixStream) -> Option<String> {
     let mut len = [0u8; 4];
     stream.read_exact(&mut len).expect("reply length");
     let mut reply = vec![0u8; u32::from_be_bytes(len) as usize];
@@ -1239,6 +1265,135 @@ fn concurrent_first_request_streams_over_the_limit_are_denied_unread() {
     };
     assert!(reply.ok, "{:?}", reply.code);
     assert_eq!(fx.calls(), before + 1);
+}
+
+// ---- 上限超えの拒否と call_raw（task 01M9P4M5GATCYB3SXH3DCXYV03）----
+// D5 の拒否は `admit_stream`（ipc.rs）が要求を読まずに `invalid_request` を書いて close する。client から見た
+// 順は 2 つあり、受付の thread（試験の `Accepting::start_gated`）と client の socket の出来事待ちで決定的に作る:
+// - 要求が先: 受付が接続に要求が届く（POLLIN）のを待ってから判定に渡す。daemon は未読の要求を受信 queue に
+//   残して close するので、client の応答の後の read は ECONNRESET になる。
+// - close が先: client が daemon の close（POLLHUP）を待ってから送る。client の sendmsg は EPIPE になる。
+
+/// 受付の thread で、接続に要求が届く（POLLIN）まで待つ。要求は読まない。保険 60 秒で、切れたら待たずに進む。
+fn wait_until_the_request_arrives(stream: &UnixStream) {
+    let mut fd = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let _ = unsafe { libc::poll(&mut fd, 1, 60_000) };
+}
+
+/// client の socket で、daemon が接続を閉じる（POLLHUP）まで待つ（保険 60 秒）。送受信はしない。
+fn wait_until_the_daemon_closes(stream: &UnixStream) {
+    let mut fd = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    let rc = unsafe { libc::poll(&mut fd, 1, 60_000) };
+    assert_eq!(rc, 1, "the daemon did not close the stream over the limit");
+    assert_ne!(fd.revents & libc::POLLHUP, 0, "revents {:#x}", fd.revents);
+}
+
+/// D5: 枠が埋まっているとき、上限を超えた接続への拒否（要求は読まれない）は、controller の client
+/// `injection_ipc::call_raw` に `invalid_request` の 1 応答として届く。要求が受付の判定より先に届いた順では、
+/// daemon は未読の要求を残して close するので client の応答の後の read が ECONNRESET を返す。直す前の call_raw は
+/// 応答を EOF まで読み、応答を受け取っていても `Error::Io` を返した（release gate の
+/// `concurrent_first_request_streams_over_the_limit_are_denied_unread` の `call: Io`）。直した call_raw は長さ prefix の
+/// 1 応答を読み、frame の後の ECONNRESET を終わりとする（ADR 2026-11-11-credentiald-passed-stream-wait の付記
+/// 2026-12-12）。close が先の順は `src/injection_ipc.rs` の `over_limit_call_` が確かめる。既存の試験はこの順を作れない:
+/// 前半は長さ prefix だけを読む生の client（`offer_and_read_code`）で、後半の call_raw の loop は黙った接続の枠が
+/// 戻った後に接続が判定される順でしか通らず、枠が戻る前に判定される順はスケジューラ任せで時々しか起きない。
+#[test]
+fn over_limit_call_denial_after_the_request_arrived_is_a_reply() {
+    let mut fx = Fx::new(Admission::SameUidHarnessFacts(facts));
+    let mut acc = Accepting::start_gated(&fx, |i, stream| {
+        if i >= ipc::MAX_WAITING_STREAMS {
+            wait_until_the_request_arrives(stream);
+        }
+    });
+    let lease = fx.grant("sess-1", "k1", 60);
+    acc.live(&mut fx, "sess-1", "auth-1", &lease);
+    for _ in 0..ipc::MAX_WAITING_STREAMS {
+        acc.silent_stream();
+    }
+    let before = fx.calls();
+    let body = serde_json::to_vec(&request("sess-1", "auth-1", &lease)).expect("json");
+    let (raw, frame) = inject_raw_at(&acc.path, &body, "ok", 1);
+    let reply: InjectionReply = serde_json::from_slice(&raw).expect("reply");
+    assert!(!reply.ok, "a stream over the limit must not be injected");
+    assert_eq!(reply.code.as_deref(), Some("invalid_request"));
+    assert!(frame.is_none(), "nothing reached the sink");
+    assert_eq!(fx.calls(), before);
+    acc.assert_silent_streams_still_wait();
+    assert!(
+        acc.waiting.try_recv().is_err(),
+        "a stream over the limit never enters the wait"
+    );
+}
+
+/// D5 の拒否の 2 つの順で、client の socket の syscall が返すもの（生の client で観測する）。要求が先なら
+/// sendmsg は全 byte を送り、応答の後の read が ECONNRESET（daemon が要求を読まずに close した証拠）。close が先
+/// なら sendmsg が EPIPE で、応答はそれでも読め、その後の read は EOF。直す前の call_raw は前者を read_to_end の Err、
+/// 後者を sendmsg の失敗として、どちらも `Error::Io` にした。直した call_raw はどちらも応答を返す（付記 2026-12-12）。
+/// 既存の試験は sendmsg の結果を捨て、応答の後を読まないので、どちらの順が起きたかも、要求が読まれずに残ったかも
+/// 確かめられない。
+#[test]
+fn over_limit_call_raw_client_sees_econnreset_or_epipe_by_order() {
+    let mut fx = Fx::new(Admission::SameUidHarnessFacts(facts));
+    let mut acc = Accepting::start_gated(&fx, |i, stream| {
+        if i == ipc::MAX_WAITING_STREAMS {
+            wait_until_the_request_arrives(stream);
+        }
+    });
+    let lease = fx.grant("sess-1", "k1", 60);
+    acc.live(&mut fx, "sess-1", "auth-1", &lease);
+    for _ in 0..ipc::MAX_WAITING_STREAMS {
+        acc.silent_stream();
+    }
+    let before = fx.calls();
+    let body = serde_json::to_vec(&request("sess-1", "auth-1", &lease)).expect("json");
+    let (broker_end, mux_end) = seqpacket();
+    let sink = mux(mux_end, "ok");
+    let timeout = Some(IO_TIMEOUT + Duration::from_secs(5));
+
+    // 要求が先の順（受付は要求が届くまで判定に渡さない）。
+    let mut first = UnixStream::connect(&acc.path).expect("connect");
+    first.set_read_timeout(timeout).expect("timeout");
+    let sent = send_with_sink(&first, &body, broker_end.as_raw_fd()).map_err(|e| e.raw_os_error());
+    assert_eq!(sent, Ok(4 + body.len()));
+    assert_eq!(
+        read_reply_code(&mut first).as_deref(),
+        Some("invalid_request")
+    );
+    let after = first.read(&mut [0u8; 1]).map_err(|e| e.raw_os_error());
+    assert_eq!(
+        after,
+        Err(Some(libc::ECONNRESET)),
+        "the request was left unread"
+    );
+
+    // close が先の順（client は daemon の close を待ってから送る）。
+    let mut second = UnixStream::connect(&acc.path).expect("connect");
+    second.set_read_timeout(timeout).expect("timeout");
+    wait_until_the_daemon_closes(&second);
+    let sent = send_with_sink(&second, &body, broker_end.as_raw_fd()).map_err(|e| e.raw_os_error());
+    assert_eq!(sent, Err(Some(libc::EPIPE)));
+    assert_eq!(
+        read_reply_code(&mut second).as_deref(),
+        Some("invalid_request")
+    );
+    let after = second.read(&mut [0u8; 1]).map_err(|e| e.raw_os_error());
+    assert_eq!(after, Ok(0));
+
+    drop(broker_end);
+    assert!(
+        sink.join().expect("mux").is_none(),
+        "nothing reached the sink"
+    );
+    assert_eq!(fx.calls(), before);
+    acc.assert_silent_streams_still_wait();
 }
 
 /// Unix socket を置く試験用の一時 dir。socket の path は `sun_path`（108 byte）に収まる必要があり、

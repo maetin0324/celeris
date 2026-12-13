@@ -60,10 +60,12 @@ updated: 2026-12-13
 （`cargo nextest run -p celeris --lib -E 'test(/delivery_git_unknown_/)' --no-fail-fast` → 7 件中 3 件 FAIL）。戻して 7 件 pass。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- `cargo nextest run -p celeris --lib -E 'test(/^delivery::/)'` → exit 0、59 件 pass（新しい 7 件を含む）。
+- `cargo nextest run -p celeris --lib -E 'test(/^delivery::/)'` → exit 0、59 件 pass（新しい 7 件を含む。分割の前に実行）。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
-- `bash scripts/dev/test-affected.sh` → 結果は進捗の本体と報告に書く。
+- `bash scripts/dev/test-affected.sh` → exit 0。対象 crate は celeris・celerisctl、nextest 995 件 pass・2 件 skip、repo-health は verdict=pass（new=0・worsened=0）。
+  1 回目は `size.responsibility-growth`（`delivery::advance` の行が base より増えた）で exit 1 だったので、MergeQueued の段を `advance_merge_queued` に分けた
+  （挙動は同じ。match の後は `Ok(())` だけ）。
 
 ## 未解決（ADR の範囲で、この unit の Objective に無いもの）
 - `is_dirty` の `None`（git が動かない・exit 0 以外）は今も Blocked「未コミットの変更」（ADR D3・§8 は不明に統一するとする）。worktree の dir が消えた行が

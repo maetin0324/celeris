@@ -1878,7 +1878,7 @@ fn plan_decision_errors(decision: &crate::decision::DecisionSpec) -> Vec<String>
         .into_iter()
         .map(|error| error.to_string())
         .collect();
-    let approval_key = crate::strategy::approval_decision_key(0);
+    let approval_key = crate::strategy_ref::approval_decision_key(0);
     if decision.key.starts_with(approval_key.trim_end_matches('0')) {
         errors.push(format!(
             "{} は戦略承認の予約 key です。文書を記録した worker の result.json の decisions で strategy::approval_question の形の問いを出す",

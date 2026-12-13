@@ -1477,6 +1477,8 @@ pivot-fix4 の直しの上の実 LLM の C11 new の再試行（2026-12-12 11:21
 
 ### D1 `/3` 計画では戦略承認の key を予約し、決定を開かない
 
+- 定義の配置（2026-12-13、人の今回限りの範囲追加の承認）: `approval_decision_key` の本体を既存の leaf module `strategy_ref` に移し、`strategy` から同名で再公開する。validation は `strategy_ref` を参照して接頭辞を導く。定義の重複と validation → strategy の循環依存を避け、key の値・worker 承認の条件は変えない。
+
 - 採る規則は **「決定が開かない」**。`task_core::execution_plan::validation` の `validate_v3` で、
   `normalized_decisions(spec)` が集める計画直下と unit 内の両方の `decisions` に、key が接頭辞 `strategy-approve-v` で
   始まる要求があれば計画を検証エラーにする。数字の版だけを拒む規則にはせず、予約した接頭辞全体を拒む。

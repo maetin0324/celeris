@@ -1,14 +1,15 @@
 ---
 title: pivot-fix6 fix-path — 計画の戦略承認 key の予約と replay の維持
 tasks: [01M9PGVBDE0TQCM7S1QCSPPV80]
-status: blocked
+status: done
 updated: 2026-12-13
+completed: 2026-12-13
 ---
 # pivot-fix6 fix-path
 
-未完了。人が 2026-12-13 15:22Z に承認した範囲内で予約 key 拒否と replay 分離を実装した。
-候補の試験は成功したが、strategy への新しい依存が repo health の循環検査で不合格になった。
-この作業木には未完了の候補コードを残す。採用・本番反映はしない。完了日は未設定。
+完了日: 2026-12-13（実装と対象試験。workspace all-targets の範囲外 lint と工程 check は未解決節を参照）。
+
+人が 2026-12-13 15:22Z・15:41Z に今回限りで承認した範囲で、予約 key 拒否、replay の順序計算の分離、key 定義の配置を修正した。以下の初回・前回の証拠は当時の結果として残し、今回の結果を末尾に追記する。
 
 ## 実装前 brief
 
@@ -66,7 +67,7 @@ planner の prompt (`task-worker/src/claude_code/prompt.rs`) は一般の計画�
 ## 今回の変更
 
 - `task-core::execution_plan::validation::validate_v3`: `normalized_decisions` が集める plan-level / unit-level の key を検査する。
-  `strategy::approval_decision_key(0)` から版の末尾を除いて予約接頭辞を導き、別の定数は置かない。
+  `strategy_ref::approval_decision_key(0)` から版の末尾を除いて予約接頭辞を導き、別の定数は置かない。
   接頭辞全体を拒み、`InvalidDecision` に worker の `result.json` と `strategy::approval_question` の案内を含める。
 - 同 module の `plan_topological_order`: 既存 `topo_sort` を新規検証と replay が共用するための関数。
   `internal_view` の工程順と unit key による既存の順序規則を維持する。意味検証を含めない。
@@ -101,19 +102,37 @@ planner の prompt (`task-worker/src/claude_code/prompt.rs`) は一般の計画�
   dispatcher 本体・control-ts・凍結対象は差分なし。
 
 
-## 未解決
+## 承認後の定義移動
 
-`deps.cycle` の修正には未承認の path 変更が必要。範囲を広げず、replan を申告する。
-workspace の all-targets clippy には範囲外の既存 lint も残る。`test-affected.sh` の実行は工程 check に委ねており、exit 0 は未確認。
+人の 2026-12-13 15:41Z の今回限りの許可に従い、`strategy_ref::approval_decision_key` に本体を移し、`strategy` から同名で再公開した。
+`plan_decision_errors` は leaf の定義を使い、validation → strategy の依存を除去する。定数・key の値・worker 承認の条件は増やしていない。
+ADR D1 に配置の理由を追記した。前節の replan の阻害要因は今回の health 検査で解消を確認した。
+
+実装前 brief: 原因は validation → strategy の循環依存。owner は既存 leaf の `strategy_ref`。
+既存の関数本体を移動して再公開する案を採用し、状態・分岐・fallback・port は追加しない。
+strategy 内の旧本体を撤去し、key の値・一般決定・worker 承認・既存 replay を対象の117件で確認する。
+
+## 今回の再検査（提出時の HEAD の内容で実行）
+
+基準は `$CELERIS_WU_BASE`。同期は無し。以下の検査後は証拠文書だけを更新する。
+
+- 条件0: `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/v2_question_/)'` → exit 0、6 passed、4346 skipped。`v2-approved.log`。
+- 条件2・3: `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/v2_question_/) | test(/execution_plan::tests/) | test(/replay::tests/) | test(/strategy_doc_type/)'` → exit 0、117 passed、4235 skipped。`regression-approved.log`。
+  plan-level / unit-level の接頭辞拒否、一般決定、通常 worker 承認、採用済み計画の replay を確認した。既存試験は弱めていない。
+- 条件1: `cargo clippy --workspace -- -D warnings` → exit 0。`clippy-approved.log`。
+- `cargo clippy -p task-core -p task-ops -p task-dispatch --all-targets -- -D warnings` → exit 0。`clippy-scoped-approved.log`。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 101。範囲外の既存 lint: `task-api/tests/parent_checkpoint_live.rs:664` の `double_ended_iterator_last`、`campaign/src/ops_r1_intake_tests.rs:336` の `type_complexity`。`clippy-workspace-all-approved.log`。条件1の workspace all-targets 合格は満たしていない。
+- `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` → exit 0。WU基準でも `deps.cycle` と `size.responsibility-growth` は pass、検査器・gate の試験も成功。`health-wu-approved.log`。
+- `cargo fmt --all -- --check`、`git diff --check` → exit 0、差分なし。
+- `bash scripts/dev/check-health.sh` → exit 0。`deps.cycle` と `size.responsibility-growth` は pass、検査器・gate の試験も成功。`health-approved.log`。
+- `sh scripts/dev/check-doc-links.sh`、`sh scripts/dev/check-adr-numbers.sh`、`sh scripts/dev/progress-index.sh --check` → exit 0（links ok、496 files、progress ok）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0、承認済み8 path のみ。dispatcher の本体・control-ts・凍結対象に変更無し。
+- `test-affected.sh` 本体は Objective の指示どおり工程 check に委ねる。全体 nextest・release gate・実 LLM・本番操作は実行していない。
+
+## 未解決・提案
+
+workspace の all-targets clippy の範囲外 lint は今回の変更対象にしない。`test-affected.sh` は Objective の許可に従い工程 check に委ねる。
 実 LLM・本番操作は実施していない。stub と runbook は後続 WU の担当。
-
-## 提案
-
-`crates/task-core/src/strategy_ref.rs` と `crates/task-core/src/strategy/mod.rs` を変更範囲に追加し、ADR D1 に key の定義の配置を追記する replan を求める。
-`strategy::approval_decision_key` の本体だけを既存の leaf module `strategy_ref` に移し、strategy から同名で再公開する。
-validation は leaf の関数から接頭辞を導く。定数の二重定義、上限値の特例、予約 key の除去、health の抑制はしない。
-`strategy_ref` は既に `artifact_name` を同じ理由で所有しており、module 冒頭に循環を避ける責務が明記されている。
-今回の許可は validation と replay の変更までで、この2つの path は含まれないため、実装には進まない。
 
 control-ts の規則9bの生成文は worker の result.json という提出先を明示していないため、後続で明示する余地がある（今回は変更しない）。
 
@@ -127,3 +146,5 @@ DB migration・本番設定の変更は不要。リリース後、新規の /3 �
 - `pivot-fix6 fix: record replay validation conflict requiring replan`
 
 - `pivot-fix6 fix: implement reserved keys and record dependency blocker`
+
+- `pivot-fix6 fix: move approval key definition to leaf module`

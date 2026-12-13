@@ -468,10 +468,7 @@ pub fn idempotency_key(strategy_id: &str, version: u32) -> String {
     format!("strategy:{strategy_id}:v{version}")
 }
 
-/// D2.2: 承認の決定の key（決定の key の上限 32 文字に収まる）。
-pub fn approval_decision_key(version: u32) -> String {
-    format!("strategy-approve-v{version}")
-}
+pub use crate::strategy_ref::approval_decision_key;
 
 /// D2.2: 承認の決定の問い。名前と sha256 を 1 回ずつ書く（[`approval_subject`] が読む形の唯一の定義）。
 pub fn approval_question(strategy_id: &str, version: u32, sha256: &str) -> String {

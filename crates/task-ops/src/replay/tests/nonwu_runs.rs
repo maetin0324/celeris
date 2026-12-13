@@ -8,7 +8,7 @@
 //!
 //! 既存の試験で検出できない理由: `parallel_wu_runs.rs` の `parallel_wu_run_rows_leave_runs_of_a_task_without_a_plan` は計画を持たない task の
 //! worker run を replay の旧い数え方（writer より 1 小さい）で固定していた。planner run の行を replay した単体試験は無く、task-dispatch の
-//! 共有の検査（`tree::wu_run_replay_mismatches`）は WU に属さない run の差を比べない。
+//! 共有の検査（`tree::assert_replay_is_clean`）はこの試験を足した時点で WU に属さない run の差を比べなかった。
 
 use super::*;
 

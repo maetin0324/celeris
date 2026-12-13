@@ -10,7 +10,7 @@
 //! - dispatch gate の `pending` → `ready` の昇格を古い写しから組んでも、既に lease を取って running の unit の行（状態・`runs`）を書き換えない
 //!   （書き込みの transaction の中で読んだ行の状態が遷移の `from` と違えば書かない。ADR-0079 付記〈2026-12-10〉1.）。
 //!
-//! 既存の試験で検出できない理由: 共有の `tree::wu_run_replay_mismatches` は WU に属さない run の差を比べず、`replay_parallel_wu_runs.rs`
+//! 既存の試験で検出できない理由: この試験を足した時点の共有の検査（`tree::assert_replay_is_clean`）は WU に属さない run の差を比べず、`replay_parallel_wu_runs.rs`
 //! は WU の run だけを比べる。WU の run の行の `seq` の試験（`replay_parallel_wu_runs.rs`）は gate の写しと lease の間に WU の行が変わらない
 //! 並びだけを走らせていた。
 //!

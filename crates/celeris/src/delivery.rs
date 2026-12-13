@@ -1058,3 +1058,7 @@ mod auto_resolve;
 #[cfg(test)]
 #[path = "delivery/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "delivery/prepare_failure_inbox_tests.rs"]
+mod prepare_failure_inbox_tests;

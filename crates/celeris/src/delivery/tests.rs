@@ -55,6 +55,12 @@ pub(super) fn repository() -> (tempfile::TempDir, Delivery) {
     git_text(p, &["checkout", "main"]).unwrap();
     (dir, d)
 }
+/// `advance` と同じ順で、Merging の取得の前の照合（[`validate_candidate`]）と取得の後の早送り（[`ff_merge`]）を
+/// 続けて通す（ADR 2026-12-13-tick-git-nfs-stall D3 で 1 つの関数から 2 段に分けた。照合と早送りの試験用）。
+fn merge_reviewed(repo: &Path, d: &Delivery) -> Result<(), String> {
+    validate_candidate(repo, d, PASS_LIMITS.read).map_err(|Unknown(why)| why)??;
+    ff_merge(repo, d, PASS_LIMITS)
+}
 #[test]
 fn reviewed_merge_preserves_unrelated_user_deletion_and_branch() {
     let (dir, d) = repository();
@@ -558,7 +564,7 @@ fn merge_queued_in_mode(
 }
 
 /// [`merge_queued_in_mode`]。`with_repo` は [`stored_delivery_with`] と同じ。
-fn merge_queued_with(
+pub(super) fn merge_queued_with(
     mode: task_core::TaskMode,
     with_repo: bool,
 ) -> (task_core::SqliteStore, tempfile::TempDir, Delivery) {
@@ -592,7 +598,7 @@ pub(super) fn advance_bundled(
     d: &Delivery,
     now: OffsetDateTime,
 ) -> Result<(), StoreError> {
-    advance(store, cfg, d, now, Some(&bundled()))
+    advance(store, cfg, d, now, Some(&bundled()), PASS_LIMITS)
 }
 
 /// `repo` での `sha` の tree（読めない SHA は空。束縛の違う証跡を作るときに使う）。
@@ -636,7 +642,7 @@ fn health_item(evidence: health::HealthEvidence) -> task_core::PhaseCheckResult 
 }
 
 /// review が記録する必須検査の証跡（`d` の基底・候補に束縛）。health の項目は [`bundled`] の Pass。
-fn record_evidence(
+pub(super) fn record_evidence(
     store: &task_core::SqliteStore,
     repo: &Path,
     d: &Delivery,
@@ -885,7 +891,7 @@ fn non_self_repo_with_a_remote_is_pushed_but_still_has_no_release() {
     assert_eq!(sha(bare.path(), "refs/heads/main").unwrap(), after.head);
 }
 
-fn set_repo_auto_integrate(store: &task_core::SqliteStore, d: &Delivery, on: bool) {
+pub(super) fn set_repo_auto_integrate(store: &task_core::SqliteStore, d: &Delivery, on: bool) {
     let mut row = store.repo_get(d.repo_id).unwrap().unwrap();
     row.auto_integrate = on;
     assert!(store.repo_update(&row).unwrap());
@@ -902,12 +908,26 @@ fn tick_advances_only_repos_with_auto_integrate() {
     let cfg = cfg_for(self_repo.path(), &tmp.path().join("releases"));
     let before = sha(dir.path(), "refs/heads/main").unwrap();
     set_repo_auto_integrate(&store, &d, false);
-    tick_with(&store, &cfg, OffsetDateTime::now_utc(), Some(&bundled())).unwrap();
+    tick_with(
+        &store,
+        &cfg,
+        OffsetDateTime::now_utc(),
+        Some(&bundled()),
+        PASS_LIMITS,
+    )
+    .unwrap();
     let off = store.delivery_get(d.task_id).unwrap().unwrap();
     assert_eq!(off.state, State::MergeQueued);
     assert_eq!(sha(dir.path(), "refs/heads/main").unwrap(), before);
     set_repo_auto_integrate(&store, &d, true);
-    tick_with(&store, &cfg, OffsetDateTime::now_utc(), Some(&bundled())).unwrap();
+    tick_with(
+        &store,
+        &cfg,
+        OffsetDateTime::now_utc(),
+        Some(&bundled()),
+        PASS_LIMITS,
+    )
+    .unwrap();
     let on = store.delivery_get(d.task_id).unwrap().unwrap();
     assert_eq!(on.state, State::Ready);
     assert_eq!(sha(dir.path(), "refs/heads/main").unwrap(), on.head);
@@ -924,11 +944,25 @@ fn tick_stops_advancing_after_repo_is_disabled_mid_run() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = cfg_for(dir.path(), &tmp.path().join("releases"));
     set_repo_auto_integrate(&store, &d, true);
-    tick_with(&store, &cfg, OffsetDateTime::now_utc(), Some(&bundled())).unwrap();
+    tick_with(
+        &store,
+        &cfg,
+        OffsetDateTime::now_utc(),
+        Some(&bundled()),
+        PASS_LIMITS,
+    )
+    .unwrap();
     let merged = store.delivery_get(d.task_id).unwrap().unwrap();
     assert_eq!(merged.state, State::Preparing);
     set_repo_auto_integrate(&store, &d, false);
-    tick_with(&store, &cfg, OffsetDateTime::now_utc(), Some(&bundled())).unwrap();
+    tick_with(
+        &store,
+        &cfg,
+        OffsetDateTime::now_utc(),
+        Some(&bundled()),
+        PASS_LIMITS,
+    )
+    .unwrap();
     let after = store.delivery_get(d.task_id).unwrap().unwrap();
     assert_eq!(after, merged);
 }
@@ -1415,9 +1449,9 @@ fn integration_repair_fallback_delivers() {
         Some(repaired.as_str())
     );
     assert_eq!(synced.target_sha.as_deref(), Some(diverged.as_str()));
-    assert!(validate_candidate(p, &synced).is_ok());
+    assert_eq!(validate_candidate(p, &synced, PASS_LIMITS.read), Ok(Ok(())));
     assert_eq!(
-        check_candidate(p, &synced).unwrap(),
+        check_candidate(p, &synced, PASS_LIMITS.read).unwrap(),
         Candidate::Fresh,
         "the repaired, synced candidate must not ask for another re-review"
     );

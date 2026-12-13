@@ -30,6 +30,7 @@ updated: 2026-12-13
 ## 変更
 - `tick-git-stall trace: 止まった git 呼び出しの呼び出し元と tick の中の同期の git を記録する` — trace.md と進捗の「呼び出し元」節
 - `tick-git-stall adr: git が返らなくても heartbeat・handoff・dispatch を止めない方式を ADR で決める` — ADR の新規作成と進捗の「方式」節
+- `tick-git-stall claim: 配送の照合を Merging の取得の前へ移し、merge-base の打ち切り・起動失敗・128 を不明として行を書かない` — `delivery.rs` の ADR D3（`claim`・`ancestry`・`ff_merge` の `[merge-timeout]`）と試験 `delivery_git_unknown_*` 7 件。記録は [claim.md](2026-12-13-tick-git-nfs-stall/claim.md)
 
 ## 未解決
 - 計画の `repro`・`offtick` は配送の pass が対象で、今回止まった `resolve_base`（ADR D5）を含まない。この task の 2 unit の対象に D5 を足す replan か、

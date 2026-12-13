@@ -109,7 +109,7 @@ fn project_task(
             check,
         })
         .collect();
-    task.project_id = Some(project.id.clone());
+    task.project_id = Some(project.id);
     task.status = status;
     store.insert(&task).unwrap();
     store

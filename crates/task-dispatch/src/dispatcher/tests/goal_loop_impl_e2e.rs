@@ -1356,8 +1356,10 @@ impl TraceLog {
     }
 
     fn at(p: &Pilot) -> String {
-        let f = time::format_description::parse("[year]-[month]-[day]T[hour]:[minute]:[second]Z")
-            .unwrap();
+        let f = time::format_description::parse_borrowed::<2>(
+            "[year]-[month]-[day]T[hour]:[minute]:[second]Z",
+        )
+        .unwrap();
         p.env.now().format(&f).unwrap()
     }
 

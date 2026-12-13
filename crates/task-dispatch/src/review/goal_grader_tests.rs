@@ -181,14 +181,14 @@ type WriteFiles = fn(&str) -> Vec<(&'static str, Vec<u8>, Vec<u8>)>;
 /// 試験の stub reviewer（LLM 0）。`configure` で受けた env を持ち（後勝ち）、run の中で env の `CELERIS_RUN_ID` を読んで
 /// `write` の束と判定を `goal-grader/<outcome id>/` に書き、受け取った criterion を全部合格にした `review.json` を書く。
 /// `fail` なら書いた後に retryable の失敗（provider の失敗）で終わる。`seen` は run ごとの（要求、env）。
+type Seen = Arc<Mutex<Vec<(RunRequest, Vec<(String, String)>)>>>;
+
 struct GraderReviewer {
     env: Vec<(String, String)>,
     write: Option<WriteFiles>,
     fail: bool,
-    seen: Arc<Mutex<Vec<(RunRequest, Vec<(String, String)>)>>>,
+    seen: Seen,
 }
-
-type Seen = Arc<Mutex<Vec<(RunRequest, Vec<(String, String)>)>>>;
 
 fn grader_reviewer(write: Option<WriteFiles>, fail: bool) -> (crate::review::ReviewerRun, Seen) {
     let seen: Seen = Arc::default();

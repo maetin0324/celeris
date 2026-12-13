@@ -239,8 +239,8 @@ fn branch_has(repo: &std::path::Path, branch: &str, path: &str) -> bool {
     git_ok(repo, &["cat-file", "-e", &format!("{branch}:{path}")])
 }
 
-/// replay（task・work unit・計画・WU に属す run の行）が DB と一致する。run の行の範囲は
-/// [`super::tree::wu_run_replay_mismatches`]（WU に属さない run の既知の差を比べない理由もそこに書いた）。
+/// replay（task・work unit・計画・全ての run の行）が DB と一致する。run の行は [`super::tree::assert_replay_is_clean`] と同じく
+/// 全件を全欄で比べる（WU に属さない run を含む。例外を置かない理由もそこに書いた）。
 fn assert_replay_is_clean(store: &Arc<SqliteStore>) {
     let report = task_ops::replay::replay(store.as_ref()).unwrap();
     assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
@@ -248,7 +248,6 @@ fn assert_replay_is_clean(store: &Arc<SqliteStore>) {
         task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
     assert!(wu.is_empty(), "{wu:?}");
     assert!(plans.is_empty(), "{plans:?}");
-    let runs = super::tree::wu_run_replay_mismatches(store, runs);
     assert!(runs.is_empty(), "{runs:?}");
 }
 

@@ -95,6 +95,8 @@ cargo nextest run -p task-dispatch --no-fail-fast -E 'test(/::(cluster_job_wait|
 
 - `replay-all-runs: 共有の replay の一致の検査が run の差を全件で比べる（WU に属す run への絞り wu_run_replay_mismatches を消す）`
 - `replay-all-runs progress: 進捗と提出時の検査`
+- `replay-all-runs progress: 提出時の HEAD の検査（test-affected.sh・clippy・fmt）の結果を書く`
+- `replay-all-runs progress: commit の件名の一覧に検査の記録の commit を足す`
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 

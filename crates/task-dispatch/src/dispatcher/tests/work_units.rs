@@ -1266,13 +1266,8 @@ async fn pause_after_design_blocks_with_awaiting_human() {
     );
     assert!(!reasons.contains(&"worker_done"), "{reasons:?}");
     assert_eq!(stored.attempts, task.attempts, "attempts 不変");
-    // replay でも attempts・状態が一致する（`awaiting_human` は attempts の集合に入らない）。
-    let replayed = task_ops::replay::replay(store.as_ref()).unwrap();
-    assert!(replayed.mismatches.is_empty(), "{:?}", replayed.mismatches);
-    let (wu_mismatches, _runs, plan_mismatches, _) =
-        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
-    assert!(wu_mismatches.is_empty(), "{wu_mismatches:?}");
-    assert!(plan_mismatches.is_empty(), "{plan_mismatches:?}");
+    // replay でも attempts・状態が一致する（`awaiting_human` は attempts の集合に入らない）。WU・計画・run の行・決定も一致する。
+    super::tree::assert_replay_is_clean(&store);
 
     // 決定的な途中報告。
     let reports: Vec<&task_core::PhaseReport> = events

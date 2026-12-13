@@ -4,8 +4,8 @@
 //!
 //! 守る不変条件: (1) lease の順（`dispatch` の後に `WorkerStarted`）でも、run の行は WU に属し、同じ WU の 2 本目の run の `seq` は 2。
 //! 2 つの WU の `dispatch` が両方の `WorkerStarted` より先に来ても、run ごとに正しい WU に結ぶ。(2) 従来の順（`WorkerStarted` の後に
-//! `dispatch`）の結果は変わらない。(3) WU に属さない run（計画を持たない task の worker・reviewer の run）の `seq` は role ごとの task の
-//! 通し番号のまま。
+//! `dispatch`）の結果は変わらない。(3) WU に属さない run（計画を持たない task の worker・reviewer の run）は WU に結ばない（`seq` の数え方は
+//! writer と同じ。付記〈2026-12-12、WU に属さない run と lease の run 番号〉、`nonwu_runs.rs`）。
 //!
 //! 既存の試験で検出できない理由: `tests.rs` の run の行の試験（`rebuild_work_units_and_runs_matches_the_scheduler_written_index_for_the_e2_fixtures`
 //! など）は全て従来の順で events を積み、lease の順の events を replay した単体試験は無かった。task-dispatch の
@@ -198,9 +198,9 @@ fn parallel_wu_run_rows_leave_runs_of_a_task_without_a_plan() {
     assert_eq!(
         replayed_runs(&store, &task),
         vec![
-            worker("r1", None, 1),
+            worker("r1", None, 2),
             ("rev-1".to_string(), None, 1, RunIndexRole::Reviewer),
-            worker("r2", None, 2),
+            worker("r2", None, 3),
             ("rev-2".to_string(), None, 2, RunIndexRole::Reviewer),
         ]
     );

@@ -516,30 +516,11 @@ async fn reviewer_run_usage_is_recorded_in_the_runs_index_and_survives_replay_ch
     );
     assert!(reviewer_row.finished_at.is_some());
 
-    // `replay --check` と同じ突き合わせ（`task_ops::replay::diff_execution`）: events だけから
-    // 再構築した runs と、store に確定した runs が reviewer run について食い違わない。
-    // （WU の無いこの atomic Task では `work_units` は両方とも空でよい。worker run 自身の
-    // `seq` は本 Phase の対象外の別の既知のずれ〈E2b の run_index_start が
-    // `current_run_seq` を二重に +1 している〉があるため、ここでは reviewer run だけを見る。
-    // PROGRESS.md に申し送り済み）。
-    let event_rows = store.event_rows_for(task_id, None, usize::MAX).unwrap();
-    let (_, replayed_runs) = task_ops::replay::rebuild_work_units_and_runs(task_id, &event_rows);
-    let stored_units = store.work_units_for(task_id).unwrap();
-    let reviewer_only = |runs: &[task_core::RunRow]| -> Vec<task_core::RunRow> {
-        runs.iter()
-            .filter(|r| r.role == task_core::RunIndexRole::Reviewer)
-            .cloned()
-            .collect()
-    };
-    let (wu_mismatches, run_mismatches) = task_ops::replay::diff_execution(
-        task_id,
-        &stored_units,
-        &stored_units,
-        &reviewer_only(&replayed_runs),
-        &reviewer_only(&stored_runs),
-    );
-    assert!(wu_mismatches.is_empty(), "{wu_mismatches:?}");
-    assert!(run_mismatches.is_empty(), "{run_mismatches:?}");
+    // `replay --check` と同じ突き合わせ（`task_ops::replay::check_and_apply_execution`）: events だけから再構築した runs と、
+    // store に確定した runs が、reviewer run（`usage` を含む）と worker run の両方について全欄で食い違わない（共有の検査
+    // `tree::assert_replay_is_clean`。計画を持たない task の worker run の `seq` は ADR-0072 付記〈2026-12-12、WU に属さない run と
+    // lease の run 番号〉で replay が writer と同じ値を作る）。
+    super::tree::assert_replay_is_clean(&store);
 }
 
 #[tokio::test]

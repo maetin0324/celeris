@@ -245,12 +245,14 @@ fn assert_moves_chain(store: &SqliteStore, task_id: TaskId, key: &str) {
     }
 }
 
-/// replay（task・計画・決定・unit）が DB と一致する（task-dispatch の `assert_replay_is_clean` と同じ検査）。
-fn assert_replay(store: &SqliteStore) {
+/// replay（task・計画・決定・unit・run の行の全件）が DB と一致する（task-dispatch の `assert_replay_is_clean` と同じ検査）。
+/// `replan_stale_tests.rs` も使う。
+pub(super) fn assert_replay(store: &SqliteStore) {
     let report = crate::replay::replay(store).unwrap();
     assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
-    let (wu, _runs, plans, _) = crate::replay::check_and_apply_execution(store, false).unwrap();
+    let (wu, runs, plans, _) = crate::replay::check_and_apply_execution(store, false).unwrap();
     assert!(wu.is_empty(), "{wu:?}");
+    assert!(runs.is_empty(), "{runs:?}");
     assert!(plans.is_empty(), "{plans:?}");
     let (decisions, _) = crate::replay::check_and_apply_decisions(store, false).unwrap();
     assert!(decisions.is_empty(), "{decisions:?}");

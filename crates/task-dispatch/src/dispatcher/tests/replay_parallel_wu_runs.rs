@@ -4,8 +4,8 @@
 //! `seq`（その WU の中の run の通し番号。`dispatch` の遷移ごとに 1 増える WU の `runs` と同じ値）を持つ。WU の lease の
 //! `dispatch` の `WorkUnitTransitioned` は `WorkerStarted` より先に積まれるが、replay はその順でも run を WU に結び付ける。
 //!
-//! 既存の試験で検出できない理由: 共有の `tree::assert_replay_is_clean` は `check_and_apply_execution` の run の差を捨てる。
-//! `replay_repair_rows.rs` の v2 の試験（`replay_rebuilds_the_integration_repair_row_and_its_run`）は run の行を比べない
+//! 既存の試験で検出できない理由: この試験を足した時点の共有の `tree::assert_replay_is_clean` は `check_and_apply_execution` の run の
+//! 差を捨て、`replay_repair_rows.rs` の v2 の試験（`replay_rebuilds_the_integration_repair_row_and_its_run`）は run の行を比べなかった
 //! （この差を既知として外していた）。run の差を見る `replay_rebuilds_the_review_repair_row_and_its_run` は逐次の計画（v1）で、
 //! `WorkerStarted` の後に `dispatch` が来る順なので差が出ない。
 //!
@@ -13,17 +13,16 @@
 
 use super::*;
 
-/// replay の run の差のうちこの task の分を `"<WU の key|-> run <DB の seq> <run_id>: field=<f> replayed=<r> stored=<s>"` の
-/// 文字列で返す（空なら DB と一致）。比較は run の全欄で、WU に属す run の 2 欄（`work_unit_id`・`seq`）に絞らない
-/// （直す前の HEAD で観測した差はこの 2 欄だけで、他の欄の差・WU に属さない run の差は無かった。記録
-/// `agent-docs/progress/2026-12-12-replay-parallel-wu-run-rows/repro.md`）。
-fn task_run_diffs(store: &Arc<SqliteStore>, task_id: TaskId) -> Vec<String> {
+/// replay の run の差（store の全 task）を `"<WU の key|-> run <DB の seq> <run_id>: field=<f> replayed=<r> stored=<s>"` の
+/// 文字列で返す（空なら DB と一致。WU の key と DB の seq は task `task_id` の行から引く）。比較は run の全欄で、WU に属す run の
+/// 2 欄（`work_unit_id`・`seq`）に絞らない（直す前の HEAD で観測した差はこの 2 欄だけで、他の欄の差・WU に属さない run の差は
+/// 無かった。記録 `agent-docs/progress/2026-12-12-replay-parallel-wu-run-rows/repro.md`）。
+fn run_diffs(store: &Arc<SqliteStore>, task_id: TaskId) -> Vec<String> {
     let stored_runs = store.runs_for_task(task_id).unwrap();
     let units = store.work_units_for(task_id).unwrap();
     let (_, runs, _, _) =
         task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
     runs.iter()
-        .filter(|m| m.task_id == task_id)
         .map(|m| {
             let stored = stored_runs.iter().find(|r| r.run_id == m.run_id);
             let key = stored
@@ -72,7 +71,7 @@ async fn parallel_wu_run_rows_match_the_db_after_a_two_unit_stage() {
             "{u:?}"
         );
     }
-    let diffs = task_run_diffs(&store, task.id);
+    let diffs = run_diffs(&store, task.id);
     assert!(
         diffs.is_empty(),
         "replayed runs match the DB:\n{}",
@@ -132,7 +131,7 @@ async fn parallel_wu_run_rows_number_a_retried_unit_run_within_the_unit() {
         vec![1, 2],
         "the DB numbers b's runs within b: {stored_runs:?}"
     );
-    let diffs = task_run_diffs(&store, task.id);
+    let diffs = run_diffs(&store, task.id);
     assert!(
         diffs.is_empty(),
         "replayed runs match the DB:\n{}",

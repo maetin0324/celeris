@@ -510,3 +510,87 @@ fn dagbench_notice_celeris_side_resumes_by_push_with_polling_disabled() {
     );
     let _ = attempts; // poll は試みられても失敗するだけで、再開には使われない。
 }
+
+/// 通知主導で poll が無効のとき、どの通知も当たらない `waiting` の wait だけが残って静止したら、drive は壁時計の上限まで
+/// 回らずに、残った wait（id・状態）を挙げた理由の文で Err を返す（ADR 2026-12-12-dagbench-notice-after-wait-stall の
+/// 付記「drive の静止」）。
+///
+/// 試験専用の注入: 通知の窓口を job を 1 件も受けない別の External（この試験の IPC server）につなぎ、job は
+/// `CelerisSide::new` の in-process の ExtSim で完了させる。通知は窓口に届かないので、外部 node の wait は `waiting` の
+/// まま残る。時刻・負荷・process の kill に依らずにこの静止になる。直す前は `max_wall_secs` まで回って `wall cap` の
+/// Err で終わる。
+///
+/// 守る不変条件: poll の無い `waiting` の wait だけが残った静止は、残った wait を名指しする Err で終わる。既存の試験で
+/// 検出できない理由: 既存の dagbench の試験は全て通知が wait に当たって走り切るので静止の分岐を通らず、
+/// `recovery_notice_after_wait_stall_repro` も製品側の直しの後は静止しない（直す前は試験の保険切れで落ちていた）。
+#[test]
+fn dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach() {
+    let file = load_scenarios(&scenarios()).unwrap();
+    let mut spec = RunSpec::resolve(&file, "k2-mini", "camp-1", file.seed).unwrap();
+    // 静止を判定しない drive はこの上限まで回る。fixture の 600 秒は nextest の打ち切り（600 秒）と同じなので縮める。
+    spec.caps.max_wall_secs = 120;
+    let env = api_common::admin_env();
+    let out = env.dir.path().join("dagbench");
+    std::fs::create_dir_all(&out).unwrap();
+    let paths = Paths::under(&env.db_path, &out);
+    let ext_ledger = paths.ext_ledger.clone();
+    let store: Arc<SqliteStore> = Arc::new(task_core::SqliteStore::open(&env.db_path).unwrap());
+    let sd = sock_dir();
+    let sock = sd.path().join("e.sock");
+    let nl = out.join("notice.jsonl");
+    let jobless_ledger = out.join("jobless-ext.jsonl");
+    let server = spawn_server(&sock, &jobless_ledger, cfg(vec![])).unwrap();
+    let transport = RouterTransport(env.router());
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    let result = rt.block_on(async {
+        let mut side = CelerisSide::new(spec, paths, Arc::clone(&store)).unwrap();
+        side.enable_notices(channel(&sock, &nl, "celeris", "notice-rx"), true);
+        side.drive(&transport).await
+    });
+    IpcExt::connect_unix(&sock, "observer", opts())
+        .shutdown_server()
+        .unwrap();
+    server.join().unwrap();
+
+    let err = result.expect_err("no notice reaches the waits, so the campaigns cannot finish");
+    eprintln!("drive error: {err}");
+    assert!(err.starts_with("stalled:"), "{err}");
+    assert!(
+        !err.contains("wall cap"),
+        "drive ran to the wall cap: {err}"
+    );
+    let waiting = store.cluster_job_waits_waiting().unwrap();
+    assert!(!waiting.is_empty(), "the stall leaves waiting waits: {err}");
+    for w in &waiting {
+        assert!(
+            err.contains(&format!("wait {} (waiting,", w.wait_id)),
+            "the reason names wait {}: {err}",
+            w.wait_id
+        );
+    }
+    // 注入が効いたこと: 窓口の External は job を受けず、通知は 1 件も届かず、job は in-process の ExtSim で完了している。
+    assert_eq!(
+        count(&read_ledger(&jobless_ledger).unwrap()).physical_launches,
+        0
+    );
+    let notices = read_notice_ledger(&nl).unwrap();
+    assert_eq!(count_notices(&notices).received, 0, "{notices:?}");
+    let ext = read_ledger(&ext_ledger).unwrap();
+    for w in &waiting {
+        for job in &w.jobs {
+            assert!(
+                ext.iter().any(|e| e.event == "external_job_completed"
+                    && e.physical_id
+                        .as_deref()
+                        .map(|p| p.trim_start_matches("phys-"))
+                        == Some(job.as_str())),
+                "job {job} of wait {} completed in the in-process ExtSim: {ext:?}",
+                w.wait_id
+            );
+        }
+    }
+}

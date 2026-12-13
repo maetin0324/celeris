@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 
 mod apply_held;
 mod implicit_main;
+mod nonwu_runs;
 mod parallel_wu_runs;
 
 fn sample_task(status: Status) -> Task {
@@ -910,7 +911,15 @@ fn check_and_apply_execution_fixes_a_corrupted_index() {
     let (wu_mm, run_mm, plan_mm, applied) =
         check_and_apply_execution(&store, false).expect("check");
     assert!(!wu_mm.is_empty(), "expected a work_unit mismatch");
-    assert!(!run_mm.is_empty(), "expected a run mismatch");
+    // run の差は壊した r1 の status の 1 件だけ（全件を比べる）。
+    assert_eq!(
+        run_mm
+            .iter()
+            .map(|m| (m.run_id.as_str(), m.field.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("r1", "status")],
+        "{run_mm:?}"
+    );
     assert_eq!(plan_mm, Vec::new(), "execution_plans was not corrupted");
     assert_eq!(applied.rewritten, 0);
     assert_eq!(
@@ -1033,7 +1042,10 @@ fn check_and_apply_execution_rebuilds_the_replanned_execution_plans_history() {
 
     // --check: まだ索引を壊していないので差分ゼロ（`planner_run_id` は比較対象外なので、
     // stored に `Some("planner-run-1")` があっても不一致にならない）。
-    let (_, _, plan_mm, applied) = check_and_apply_execution(&store, false).expect("check clean");
+    let (wu_mm, run_mm, plan_mm, applied) =
+        check_and_apply_execution(&store, false).expect("check clean");
+    assert_eq!(wu_mm, Vec::new(), "{wu_mm:?}");
+    assert_eq!(run_mm, Vec::new(), "{run_mm:?}");
     assert_eq!(plan_mm, Vec::new(), "{plan_mm:?}");
     assert_eq!(applied.rewritten, 0);
 
@@ -1218,14 +1230,26 @@ fn replay_rebuilds_units_dropped_or_rewritten_by_a_phased_replan() {
     store
         .work_units_replace(task.id, kept)
         .expect("corrupt work_units");
-    let (wu_mm, _, _, _) = check_and_apply_execution(&store, false).expect("check corrupted");
+    // 壊したのは work unit の行だけなので、run の行・計画の差は出ない。
+    let (wu_mm, run_mm, plan_mm, _) =
+        check_and_apply_execution(&store, false).expect("check corrupted");
     assert!(
         wu_mm.iter().any(|m| m.key == "x" && m.field == "presence"),
         "{wu_mm:?}"
     );
-    check_and_apply_execution(&store, true).expect("apply");
-    let (wu_mm, _, _, applied) = check_and_apply_execution(&store, false).expect("recheck");
+    assert!(run_mm.is_empty(), "{run_mm:?}");
+    assert!(plan_mm.is_empty(), "{plan_mm:?}");
+    let (wu_mm, run_mm, plan_mm, applied) = check_and_apply_execution(&store, true).expect("apply");
+    assert_eq!(applied.rewritten, 1);
+    assert!(
+        wu_mm.is_empty() && run_mm.is_empty() && plan_mm.is_empty(),
+        "{wu_mm:?} {run_mm:?} {plan_mm:?}"
+    );
+    let (wu_mm, run_mm, plan_mm, applied) =
+        check_and_apply_execution(&store, false).expect("recheck");
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
+    assert!(run_mm.is_empty(), "{run_mm:?}");
+    assert!(plan_mm.is_empty(), "{plan_mm:?}");
     assert_eq!(applied.rewritten, 0);
     let restored = store.work_units_for(task.id).expect("units");
     assert_eq!(restored.len(), stored.len());
@@ -1356,7 +1380,7 @@ fn assert_replay_matches_live_after_blocked_repair_superseded(reason: WorkUnitBl
     let events = store
         .event_rows_for(task.id, None, usize::MAX)
         .expect("events");
-    let (rebuilt, _) = rebuild_work_units_and_runs(task.id, &events);
+    let (rebuilt, rebuilt_runs) = rebuild_work_units_and_runs(task.id, &events);
     assert!(events.iter().any(|er| matches!(
         &er.event,
         Event::WorkUnitTransitioned { key, from, to, reason, .. }
@@ -1365,8 +1389,11 @@ fn assert_replay_matches_live_after_blocked_repair_superseded(reason: WorkUnitBl
                 && *to == WorkUnitStatus::Superseded
                 && reason == "replan v3"
     )));
-    let (mismatches, _) = diff_execution(task.id, &rebuilt, &stored, &[], &[]);
+    let stored_runs = store.runs_for_task(task.id).expect("stored runs");
+    let (mismatches, run_mismatches) =
+        diff_execution(task.id, &rebuilt, &stored, &rebuilt_runs, &stored_runs);
     assert!(mismatches.is_empty(), "{mismatches:?}");
+    assert!(run_mismatches.is_empty(), "{run_mismatches:?}");
     let repair = rebuilt
         .iter()
         .find(|u| u.key == "repair-design-1")
@@ -1459,8 +1486,10 @@ fn rebuild_work_units_and_runs_is_empty_for_a_task_without_a_plan_and_covers_eve
         .filter(|r| r.role == RunIndexRole::Worker)
         .collect();
     assert_eq!(worker_runs.len(), 2);
-    assert_eq!(worker_runs[0].seq, 1);
-    assert_eq!(worker_runs[1].seq, 2);
+    // writer（`dispatch_run`）と同じ「その run を含めて始まった run の数 + 1」（ADR-0072 付記〈2026-12-12、WU に属さない run と lease の
+    // run 番号〉、`replay/tests/nonwu_runs.rs`）。
+    assert_eq!(worker_runs[0].seq, 2);
+    assert_eq!(worker_runs[1].seq, 3);
     let reviewer_runs: Vec<&RunRow> = runs
         .iter()
         .filter(|r| r.role == RunIndexRole::Reviewer)
@@ -1715,7 +1744,10 @@ fn replay_rebuilds_decisions_and_child_links() {
         u.needs_decisions.clear();
     }
     store.work_units_replace(root.id, corrupted).unwrap();
-    let (wu_mm, _, _, _) = check_and_apply_execution(&store, false).unwrap();
+    // 壊したのは work unit の行だけなので、run の行・計画の差は出ない。
+    let (wu_mm, run_mm, plan_mm, _) = check_and_apply_execution(&store, false).unwrap();
+    assert!(run_mm.is_empty(), "{run_mm:?}");
+    assert!(plan_mm.is_empty(), "{plan_mm:?}");
     assert!(
         wu_mm
             .iter()
@@ -1728,8 +1760,10 @@ fn replay_rebuilds_decisions_and_child_links() {
             .any(|m| m.key == "p2-b" && m.field == "needs_decisions"),
         "{wu_mm:?}"
     );
-    let (wu_mm, _, _, applied) = check_and_apply_execution(&store, true).unwrap();
+    let (wu_mm, run_mm, plan_mm, applied) = check_and_apply_execution(&store, true).unwrap();
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
+    assert!(run_mm.is_empty(), "{run_mm:?}");
+    assert!(plan_mm.is_empty(), "{plan_mm:?}");
     assert_eq!(
         applied,
         ReplayApplyOutcome {

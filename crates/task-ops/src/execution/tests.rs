@@ -567,9 +567,11 @@ fn human_replan_overrides_the_spec_of_a_done_work_unit() {
         "{events:?}"
     );
 
-    // events だけから作り直しても同じ（spec の上書きを含む）。
-    let (wu_mm, _, plan_mm, _) = crate::replay::check_and_apply_execution(&store, false).unwrap();
+    // events だけから作り直しても同じ（spec の上書きを含む。run の行も全件）。
+    let (wu_mm, run_mm, plan_mm, _) =
+        crate::replay::check_and_apply_execution(&store, false).unwrap();
     assert!(wu_mm.is_empty(), "{wu_mm:?}");
+    assert!(run_mm.is_empty(), "{run_mm:?}");
     assert!(plan_mm.is_empty(), "{plan_mm:?}");
 }
 

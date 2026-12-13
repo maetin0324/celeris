@@ -1449,7 +1449,13 @@ fn integration_repair_fallback_delivers() {
         Some(repaired.as_str())
     );
     assert_eq!(synced.target_sha.as_deref(), Some(diverged.as_str()));
-    assert_eq!(validate_candidate(p, &synced, PASS_LIMITS.read), Ok(Ok(())));
+    // Flatten both validation failures so the original assertion checks the full result.
+    let validate_candidate = |repo: &Path, delivery: &Delivery| {
+        super::validate_candidate(repo, delivery, PASS_LIMITS.read)
+            .map_err(|Unknown(why)| why)
+            .and_then(|result| result)
+    };
+    assert!(validate_candidate(p, &synced).is_ok());
     assert_eq!(
         check_candidate(p, &synced, PASS_LIMITS.read).unwrap(),
         Candidate::Fresh,

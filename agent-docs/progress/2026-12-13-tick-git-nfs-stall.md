@@ -33,6 +33,8 @@ updated: 2026-12-13
 - `tick-git-stall claim: 配送の照合を Merging の取得の前へ移し、merge-base の打ち切り・起動失敗・128 を不明として行を書かない` — `delivery.rs` の ADR D3（`claim`・`ancestry`・`ff_merge` の `[merge-timeout]`）と試験 `delivery_git_unknown_*` 7 件。記録は [claim.md](2026-12-13-tick-git-nfs-stall/claim.md)
 - `tick-git-stall claim: advance の MergeQueued の段を advance_merge_queued に分け、関数の行の増加を戻す` — repo-health の `size.responsibility-growth` への対応（挙動は同じ）
 
+- `tick-git-stall claim: 元の候補検証 assert を保持して入れ子の結果を平坦化する` — 再提出の assert 削除 check を修正。test-affected は 995 passed、clippy・fmt とも exit 0（詳細は claim.md）。
+
 ## 未解決
 - 計画の `repro`・`offtick` は配送の pass が対象で、今回止まった `resolve_base`（ADR D5）を含まない。この task の 2 unit の対象に D5 を足す replan か、
   D5 を別 task にするかは人の決定（unit `adr` の result.json の decisions `widen-scope`）。

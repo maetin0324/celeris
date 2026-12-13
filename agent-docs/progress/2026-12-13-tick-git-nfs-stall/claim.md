@@ -34,7 +34,7 @@ updated: 2026-12-13
 - **待ち時間の注入。** `GitLimits { read, merge }` を `tick_with` と `advance` の引数にした。本番は `PASS_LIMITS`（read 20 s・merge 600 s。今の値と同じ）を
   `tick` が渡す。試験は短い値を渡す（`OnceLock`・env は使わない）。
 - 既存の試験は呼び出しの形だけを直した（`tick_with`・`advance` に `PASS_LIMITS`、`check_candidate`・`validate_candidate` に待ち時間）。assert は消していない・
-  弱めていない。`validate_candidate(..).is_ok()` は戻り値が入れ子になったので `== Ok(Ok(()))` にした（内側の不合格も落とすので強い）。`merge_reviewed` を直接
+  弱めていない。`validate_candidate(..).is_ok()` は試験内の closure で入れ子の結果を平坦化し、元の assert 行を保持した（内側の不合格も落とす）。`merge_reviewed` を直接
   呼んでいた 8 か所の試験のため、`tests.rs` に `validate_candidate` → `ff_merge` を `advance` と同じ順で通す試験用の `merge_reviewed` を置いた。
 
 ## 試験（`crates/celeris/src/delivery/git_unknown_tests.rs`、接頭辞 `delivery_git_unknown_`）
@@ -76,3 +76,19 @@ updated: 2026-12-13
   試験 `required_definition_absence_is_allowed_but_git_and_parse_failures_are_rejected` が今の挙動を固定している。
 - 候補の無い行で `check_candidate` の `(target, head)` と `validate_candidate` の `(base, head)` が同じ問い（base = target）のとき、1 pass で 2 回読む。
 - ADR §10（実装状況）への追記は、並行する unit と同じ節を書き換えないよう closeout に任せる。
+
+## 再提出（assert 削除 check の修正）
+
+前回の check は `assert!(validate_candidate(p, &synced).is_ok())` の削除を検出して exit 1 だった。
+`assert_eq!(…, Ok(Ok(())))` への置換を戻し、試験内の closure で外側の不明・内側の不合格をともに `Err` に平坦化した。
+元の assert 行を保持し、検証の条件を弱めていない。配送の本体は今回変えていない。
+
+commit: `tick-git-stall claim: 元の候補検証 assert を保持して入れ子の結果を平坦化する`。
+提出時の HEAD で実行（基準は `$CELERIS_WU_BASE`）:
+- 指定の `git diff "$(git merge-base HEAD main)"` と `grep -E '^- *(assert|#\[(tokio::)?test)'` の check → exit 0、削除された assert・test 属性は無し。
+- `bash scripts/dev/test-affected.sh` → exit 0、995 passed・2 skipped、repo-health verdict=pass、new=0・worsened=0、script bundle SKIP=0。
+  最初の sandbox 内の実行は検査枠の lock が read-only で exit 2。権限付きで同じ command を再実行して成功した。
+  成功した実行の終了時に一時 dir 内 `own-eval` の削除権限の警告があった（検査の終了コードは 0）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0、変更 path はこの unit の配送実装・試験・進捗だけ。

@@ -665,39 +665,7 @@ fn is_ts_timeout(record: &CosDigestCompareRecord) -> bool {
 /// 一時 DB の dispatcher を mode ts にし、completed と stopped の run を 1 つずつ digest する。
 /// 2 回目の tick（再配送）と、作り直した dispatcher の tick（再起動）で message も記録も増えないことを確かめる。
 async fn ts_digest_pass(policy: &Arc<dyn PolicyScript>, sha256: &str) -> Pass {
-    let env = env();
-    let generation = env.generation(sha256);
-    to_ts(&env, generation.id);
-    assert_eq!(env.mode(), ScriptMode::Ts);
-    let mut d = env.dispatcher();
-    d.set_policy_script(Some(policy.clone()));
-    seed_run(&env.store, "run-a-done", ChatRunState::Completed);
-    seed_run(&env.store, "run-b-stop", ChatRunState::Stopped);
-    d.tick().expect("tick");
-    d.wait_script_compares().await;
-    let (messages, items) = world(&env);
-    let mut records = log(&env.store);
-    records.sort_by(|a, b| a.run_id.cmp(&b.run_id));
-    for again in [false, true] {
-        if again {
-            d = env.dispatcher();
-            d.set_policy_script(Some(policy.clone()));
-        }
-        d.tick().expect("tick");
-        d.wait_script_compares().await;
-        assert_eq!(
-            world(&env),
-            (messages.clone(), items.clone()),
-            "no re-apply"
-        );
-        assert_eq!(log(&env.store).len(), records.len(), "no new record");
-    }
-    Pass {
-        env,
-        messages,
-        items,
-        records,
-    }
+    ts_digest_pass_on(env(), policy, sha256).await
 }
 
 /// mode ts の pass を、dispatcher の 200 ms の deadline に間に合うまでやり直す（`timeout` は環境の遅さ）。
@@ -1107,8 +1075,7 @@ fn notices(env: &Env) -> String {
     serde_json::to_string(&rows).expect("json")
 }
 
-/// [`ts_digest_pass`] と同じ手順と assert を `env` の上で走らせる（`ts_digest_pass` は自分で `env()` を作るので、
-/// 試験の値を変えた Env を渡せない）。`no re-apply` の assert には、作り直した後かどうかと通知の一覧を添える。
+/// 通常試験と再現試験で共用する digest pass。`no re-apply` の assert は dispatcher 再生成の有無と通知一覧も診断する。
 async fn ts_digest_pass_on(env: Env, policy: &Arc<dyn PolicyScript>, sha256: &str) -> Pass {
     let generation = env.generation(sha256);
     to_ts(&env, generation.id);

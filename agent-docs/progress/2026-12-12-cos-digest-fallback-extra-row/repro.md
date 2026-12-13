@@ -138,5 +138,5 @@ SIGSTOP/SIGCONT・遅延の注入は要らない。CPU 負荷・cargo の並走�
 
 ## 変えていないもの
 
-製品 code、既存の試験とその assert、`ts_digest_pass`・`ts_falls_back`・`world`・`baseline` などの比較の helper、
-`crates/celeris/tests/support/script_compare.rs`。
+当時は製品 code、既存の試験とその assert、`ts_digest_pass`・`ts_falls_back`・`world`・`baseline` などの比較 helper、
+`crates/celeris/tests/support/script_compare.rs` を変えなかった。後続の helper 共通化は `repair-helper.md` に記録する。

@@ -30,7 +30,7 @@ updated: 2026-12-13
 - 直す前: `cos-digest-extra-row repro: disk guard の通知が作り直した dispatcher で受信箱の行を 1 行増やすことを決定的に再現する`。専用 nextest filter は exit 100（1 run、0 passed、1 failed、9 skipped）。
 - 直した後: `cos-digest-extra-row fix: 試験の config で disk guard と disk_watch を止め、write_config で assert する`。全 10 件の nextest は exit 0（10 passed、0 skipped）。専用の再現試験と `script_compare_cos_digest_ts_mode_falls_back_to_rust` の両方も exit 0（2 passed、8 skipped）。
 - しなかったこと: 再試行の追加、ignore、assert の弱化、比較の緩和は行っていない。期待する行や製品動作を変えず、host 状態が試験結果へ入る設定だけを固定した。
-- 変えていないもの: 製品 code、既存試験の assert、`ts_digest_pass` / `ts_falls_back` / `world` 等の比較 helper、および再現試験の内容。
+- phase 2 の helper 共通化では、通常の `ts_digest_pass` を `env()` 生成後に `ts_digest_pass_on` へ委譲した。製品 code、既存試験の assert、`ts_falls_back` / `world` 等の比較 helper、および再現試験の内容は変更していない。詳細と提出時の検査結果は `agent-docs/progress/2026-12-12-cos-digest-fallback-extra-row/repair-helper.md` を参照。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 

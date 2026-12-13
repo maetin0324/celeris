@@ -1,12 +1,14 @@
 ---
 title: 非同期repo probe後のdispatcher fixture修復
 tasks: [01M9RN5S1F6MTQVJC0ST06BZV8]
-status: running
+status: done
 updated: 2026-12-13
 ---
 # dispatcher fixture修復
 
-基準は `$CELERIS_WU_BASE`。完了日: 未完了。
+基準は `$CELERIS_WU_BASE`。完了日: 2026-12-13。
+
+このWUのdispatcher修復を完了した。最新の影響試験はtask-dispatch失敗0、全体4195 passed・campaign 1 failedでexit 100。workspace clippyとfmtはexit 0。親taskの影響試験全体の合格は、campaign-boundaryの修復と統合後の再検査を待つ。
 
 ## 実装前 brief
 
@@ -24,7 +26,7 @@ updated: 2026-12-13
 
 ## 未解決
 
-task-dispatch全件の現在一覧とowner別の修復。campaign・base・deliveryは各unit担当。D6・task-api・task-ops stranded・DB/configを変更しない。
+dispatcherの残件は無し。campaignの既知1件、base・deliveryの契約確認と統合後の全体検査は各unit担当。D6・task-api・task-ops stranded・DB/configを変更していない。
 
 ## 本番への移行
 
@@ -72,3 +74,34 @@ commit件名:
 修正後の必須影響検査を再実行中。今回の検査対象はceleris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。`--list` はexit 0で、webの型検査/unitは対象外。全workspace nextest・一括doc testの直接実行・browser/userns・release/verify/promote・本番操作は行わない。
 
 2回目の `test-affected.sh` も試験開始前にexit 1。source-sizeは成功したが、共通判定をDispatcherのmethodにしたため既存超過のmethod数が1件増え、健全性が拒否した。判定をworkspaces内の通常の関数へ変更し、methodを足さない。commit件名: `phase 1: keep workspace readiness outside the dispatcher method interface`。3回目の影響検査を開始した。
+
+3回目の影響検査では健全性pass（新規・悪化0）、検査器自身の試験も成功した。ただしhealth開始後に、確認後のcache無効化をNoneに畳まないためCargo入力をroot固定後・lease取得前にsnapshotする修正を行った。そのため3回目はcargo build途中で中断（exit 130、nextest未実行）。成功扱いにせず、修正後の提出対象HEADで `test-affected-head.log` へ最初から実行する。commit件名: `phase 1: snapshot cargo workspace inputs before acquiring a lease`。共通関数の最終名は `workspaces::workspace_inputs`。
+
+## 提出対象HEADの影響試験
+
+最後の同期後、最後のコードcommit `phase 1: snapshot cargo workspace inputs before acquiring a lease` の内容で実行。以後コード変更なし。
+
+- `bash scripts/dev/test-affected.sh` → exit 100。repo-healthはpass、新規・悪化0。検査器自身の試験は成功。nextestは4196件中4195 passed・1 failed・11 skipped（491.131秒）。task-dispatch失敗0。失敗はcampaignの `recovery_notice_after_wait_stall_repro` だけで、`dagbench_process.rs:1594` の「git shimが発火せずcontrol 1がexit 0」。doc testはnextest失敗で未到達。web型検査/unitは `--list` のとおり対象外。
+- 全件の失敗を `final-failures.json` に保存し、旧244件と追加11件の全255件を `failure-classification.json` で照合した。製品5件（回復結果の欠落誤認2件・祖先Rust checkout入力3件）とfixture250件は全て今回のtask-dispatch失敗0で解消を確認した。症状97件のunwrapやworker待ち14件を同一根因と決めつけた分類ではない。
+- 最終の失敗1件は `campaign-boundary` の担当で未解消。このWUのdispatcher修復と、親taskの影響試験全体の合格は分ける。親taskの全受け入れ条件を満たしたとは報告しない。
+- `cargo fmt --all -- --check` → exit 0、差分なし。`sh scripts/dev/progress-index.sh --check` → exit 0。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0、49 path。dispatcher owner内のRustと本WUのADR・進捗だけで、列挙したpathのowner範囲外は0。D6、task-api、task-ops stranded、DB migrationへの差分も0。これは前unitの不一致を成功へ付け替える記録ではなく、本WUの変更snapshotに対する確認である。
+- `sh scripts/dev/check-doc-links.sh`、`sh scripts/dev/check-adr-numbers.sh` → exit 0。`git diff --check` → exit 0。
+
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1分25秒）。
+
+最後のコード変更後の提出内容で検査し、その後コード変更・main取り込み・rebase・mergeは無い。最終の文書更新は検査結果と完了状態の記録だけである。
+
+## 最終のcommit件名
+
+- `phase 1: repair dispatcher fixtures and defer pending workspace recovery`
+- `phase 1: prepare repo facts in immediate lease recovery fixtures`
+- `phase 1: share workspace input readiness in the workspace owner`
+- `phase 1: keep workspace readiness outside the dispatcher method interface`
+- `phase 1: snapshot cargo workspace inputs before acquiring a lease`
+- `phase 1: record dispatcher repair validation and campaign remainder`
+
+旧reproのredは[元の記録](repro.md)の件名とexit 100を保持する。今回の失敗分類・owner修復・中間検査はそれぞれ別の記録であり、redを今回の合格へ付け替えない。新たな設計は[回復とCargo入力のADR](../../adr/2026-12-13-pending-repo-recovery.md)に記録した。
+
+- `cargo nextest list --workspace -E 'package(=task-dispatch)' --message-format json` → exit 0。task-dispatch本体2133件、policy_close 7件、計2140件・ignored 0を確認。上記の影響試験でこの全件の失敗0、したがって2140件成功。試験の追加実行ではなく、対象一覧の照合である。
+- 最終の文書更新後もdoc links・ADR名・進捗index・scope列挙・diff検査がexit 0。変更49 path、owner/ADR/本WU進捗の範囲外0。fmtも再度exit 0。

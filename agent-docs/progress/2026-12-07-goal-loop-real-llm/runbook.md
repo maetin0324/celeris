@@ -262,7 +262,7 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    git -C ~/workspace/agent-platform grep -q strategyParagraph celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: launch_root"
    git -C ~/workspace/agent-platform grep -q 'pc/review-failed/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9b strategy-next"
    git -C ~/workspace/agent-platform grep -q 'pc/grader-not-reached/strategy-next' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: rule 9a strategy-next"
-   git -C ~/workspace/agent-platform grep -q 'cache_read_tokens: Some(0)' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/review_verdict.rs && echo "ok: pivot-fix2 D1 usage"
+   git -C ~/workspace/agent-platform grep -q 'Usage::before_prompt()' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/review_verdict.rs && git -C ~/workspace/agent-platform grep -q 'fn before_prompt' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-core/src/model.rs && echo "ok: pivot-fix2 D1 usage"
    git -C ~/workspace/agent-platform grep -q 'strategy_approval_check' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/tree_units.rs && echo "ok: pivot-fix2 doc type"
    git -C ~/workspace/agent-platform grep -q 'rejected_unanswered' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot/driver.py && echo "ok: pivot-fix2 driver"
    git -C ~/workspace/agent-platform grep -q '回答を待たず' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: pivot-fix3 rule 9b text"

@@ -67,7 +67,10 @@ guard が止まると再現の試験は 611 行の早期 return を通るので�
 
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1 分 49 秒）。
 - `cargo fmt --all -- --check` → exit 0。
-- `bash scripts/dev/test-affected.sh`（対象 crate: celeris・celerisctl）→ 下の「test-affected」に書く。
+- `bash scripts/dev/test-affected.sh`（`--list` の対象 crate: celeris・celerisctl）→ exit 0（9 分 0 秒）。
+  repo-health は mode=full で `repo_health_gate: all checks passed`、nextest は
+  `985 tests run: 985 passed (2 slow), 2 skipped`（64 binaries。263 binaries は script の選択で skip）、doc test は通過。
+- 統合先のブランチ（`$CELERIS_WU_TARGET`）に HEAD に無い commit は無い（`git log HEAD..$CELERIS_WU_TARGET` が 0 行）。
 
 ## 提案
 

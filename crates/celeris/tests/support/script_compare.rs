@@ -406,6 +406,17 @@ candidates = [{{ source = "local", model = "fake" }}]
 execution_class_defaults = {{}}
 rules = [{{ harness = "fake", required_capabilities = [] }}]
 
+# host の disk の空きを見ない（disk guard の既定は min_free_disk_pct = 10 で host の `/`・workspace root・
+# ~/.local/celeris/build-cache を測り、disk_watch の既定は `/`・`/local`・`/tmp` を 80% / 95% で測る）。どちらの
+# 通知も CoS の取り込みが受信箱の行にし、guard の「通知済み」は dispatcher の memory にしか無いので、作り直した
+# dispatcher の tick で行が 1 行増え、受信箱を比べる試験が host の空きで落ちる
+# （agent-docs/progress/2026-12-12-cos-digest-fallback-extra-row/repro.md）。
+[dispatch]
+min_free_disk_pct = 0.0
+
+[maintenance]
+disk_watch = []
+
 # 本番 host の release 置き場と人の checkout を読まない（既定は ~/.local/celeris/releases と
 # ~/workspace/agent-platform。verify 済みで未昇格の release があると、停滞の検出が受信箱に
 # release_unpromoted-selfdeploy を足し、受信箱を比べる試験が host の状態で落ちる）。
@@ -429,6 +440,13 @@ pub fn write_config(home: &Path, text: &str) -> Config {
         "the test config reads the host's releases_dir or repo: {:?} {:?}",
         config.selfdeploy.releases_dir,
         config.selfdeploy.repo
+    );
+    // disk guard と disk_watch は host の空きを測り、通知が受信箱の行になる。host の状態で結果が変わらないよう止める。
+    assert!(
+        config.dispatch.min_free_disk_pct == 0.0 && config.disk_watch_entries().is_empty(),
+        "the test config watches the host's disk: min_free_disk_pct {} disk_watch {:?}",
+        config.dispatch.min_free_disk_pct,
+        config.maintenance.disk_watch
     );
     config
 }

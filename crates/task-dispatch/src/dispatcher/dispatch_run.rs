@@ -43,7 +43,7 @@ impl Dispatcher {
         forced_wu: Option<task_core::WorkUnitRow>,
         now: Instant,
     ) -> Result<bool, DispatchError> {
-        if !workspaces::workspace_facts_ready(self, &task) {
+        if workspaces::workspace_inputs(self, &task).is_err() {
             return Ok(false);
         }
         // ADR-0074 D1.3（Phase F2b）: 並列 WU の 2 本目以降は `forced_wu` で WU を受ける（Task は既に Running）。
@@ -596,6 +596,9 @@ impl Dispatcher {
         let account = account_adapter.map(|_| pick.account.to_string());
         let wall = Duration::from_secs(task.budget.max_wall_secs);
         let ttl = wall + self.config.lease_grace;
+        let Ok(cargo_target_fallback) = workspaces::workspace_inputs(self, &task) else {
+            return Ok(false);
+        };
         let lease_started = Instant::now();
         // ADR-0074 D1.5（Phase F2b）: v2 の WU は、Task の lease を工程の保持者で取り（1 本目だけ）、
         // 続けて WU の lease を取る（Task の lease の期限は WU の lease の最大値まで延びる）。
@@ -855,14 +858,7 @@ impl Dispatcher {
         extras.cargo_target_work_unit = target_wu.map(|w| (w.id.clone(), w.key.clone()));
         // ADR 2026-10-10-local-disk-growth-paths D1: 作業場所の先頭に git の repo が無い（`repos=[]` の子 task・
         // shared の Rust checkout）なら、代わりの checkout を決めて `run_worker` に渡す（repo 直下 target を防ぐ）。
-        if remote.is_none()
-            && !worktree
-                .as_ref()
-                .and_then(|ws| ws.repos.first())
-                .is_some_and(|r| r.is_git())
-        {
-            extras.cargo_target_fallback = self.cargo_target_fallback(&task).ok();
-        }
+        extras.cargo_target_fallback = cargo_target_fallback;
         if current_wu.is_some() {
             // ADR-0072 D22（Phase E3）: 計画のある Task の WU の run からは delegate.json を
             // 使えない（部をまたぐ委譲は Task 単位。D21）。

@@ -22,3 +22,5 @@ D6、task-api、task-ops stranded、DB/configは変更しない。本番操作�
 dispatchと回復はいずれも「taskのrepoと、必要なら祖先Rust checkoutのrepo入力が準備済み」を要求する。同じ条件を `workspaces::workspace_facts_ready` にまとめて使う。回復候補の既存の見送り条件へ組み込み、巨大なdispatch_oneとwork_unitsに責務・行を足さない。source-size検査のために意味の違う処理を移さず、同じ入力条件だけをworkspaces ownerへまとめる。
 
 `workspace_facts_ready` はworkspaces内の通常の関数とし、Dispatcherのmethodを追加しない。既存のquery口を使うためのowner内の合成判定で、共通interfaceにhookを足さない。
+
+準備確認とlease取得の間にcache世代が変わりうるため、起動に使うCargo fallbackはroot固定後・lease取得前に既存queryで読み取り、pendingならまだ書込をせず見送る。読み取った値をそのrunへ渡し、lease取得後に再読してpendingをNoneへ畳む経路を残さない。共通関数 `workspace_inputs` は既存のpending Resultと必要な導出値を返し、回復側はその準備成否を使う。

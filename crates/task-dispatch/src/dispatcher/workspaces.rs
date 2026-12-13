@@ -125,16 +125,21 @@ fn is_rust_checkout(dir: &Path) -> bool {
 }
 
 /// Inputs used by both dispatch and result recovery; pending is not an absent checkout.
-pub(super) fn workspace_facts_ready(d: &Dispatcher, task: &Task) -> bool {
-    let Ok(workspaces) = d.try_task_workspaces_for(task) else {
-        tracing::debug!(task_id = %task.id, "repo_facts_pending; not dispatching or recovering yet");
-        return false;
-    };
-    workspaces
-        .as_ref()
-        .and_then(|ws| ws.repos.first())
-        .is_some_and(|r| r.is_git())
-        || d.cargo_target_fallback(task).is_ok()
+pub(super) fn workspace_inputs(
+    d: &Dispatcher,
+    task: &Task,
+) -> Result<Option<CargoTargetFallback>, ()> {
+    let workspaces = d.try_task_workspaces_for(task)?;
+    if matches!(task.workspace, WorkspaceSpec::Remote { .. })
+        || workspaces
+            .as_ref()
+            .and_then(|ws| ws.repos.first())
+            .is_some_and(|r| r.is_git())
+    {
+        Ok(None)
+    } else {
+        d.cargo_target_fallback(task).map(Some)
+    }
 }
 
 impl Dispatcher {

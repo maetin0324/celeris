@@ -1467,3 +1467,85 @@ pivot-fix4 の直しの上の実 LLM の C11 new の再試行（2026-12-12 11:21
   config 欄・DB の migration は足さない。
 - 記録は `agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix5/<leaf>.md`、task の記録は `pivot-fix5.md`（『本番への移行』を含む）。commit の件名は
   『pivot-fix5 <leaf>: 』で始める。この付記の記録は [pivot-fix5/adr.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix5/adr.md)。
+
+## 付記 2026-12-13（pivot-fix6）: 計画から文書を名指さない戦略承認を開かず、未回答の出どころを raw に残す
+
+対象 task: `01M9PGVBDE0TQCM7S1QCSPPV80`。根拠は [repro-path の記録](../progress/2026-12-07-goal-loop-real-llm/pivot-fix6/repro-path.md)
+（lint 統合後の repro-current の再確認を含む）。実 LLM の試行で消えた DB の問い・origin・run は復元できていない。
+以下は code と一時 DB の決定的な再現で確認した経路の修正であり、その実試行の発生源を確定したものではない。
+この付記の記録は [pivot-fix6/adr.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix6/adr.md)。
+
+### D1 `/3` 計画では戦略承認の key を予約し、決定を開かない
+
+- 採る規則は **「決定が開かない」**。`task_core::execution_plan::validation` の `validate_v3` で、
+  `normalized_decisions(spec)` が集める計画直下と unit 内の両方の `decisions` に、key が接頭辞 `strategy-approve-v` で
+  始まる要求があれば計画を検証エラーにする。数字の版だけを拒む規則にはせず、予約した接頭辞全体を拒む。
+  問いが文書と sha256 を名指していても、記録済みの文書があっても、計画の要求としては受け付けない。
+  一般の `decision::validate_shape` に禁止を置くと正規の worker 要求も拒むので、計画を所有する validation に置く。
+- 確認した口（位置は再現時の code）: planner は `dispatcher/planner_flow.rs:997` の `validate_with` から
+  `dispatcher/tree_units.rs:39` の `apply_tree_plan_holds`、人の計画は `task-ops/src/execution.rs:246` の
+  `adopt_human_plan` / `prepare_human_plan_adoption` を経て、共通の `task-ops/src/tree_plan.rs:169` の
+  `plan_hold_writes` が :314 で `DecisionRequested` を作る。現行の `execution_plan/validation.rs:1736` は形・重複・待つ対象を
+  検査するだけで、文書の照合を通さない。planner の origin は `planner`（planner run あり）、人の計画は `human`（run なし）。
+  この2つの入口に別々の特例を置かず、共通の計画検証で拒む。
+- 承認の新規要求は、文書を記録した worker の `result.json` の経路に一本化する。既存の
+  `dispatcher/tree_units.rs::worker_decisions` → `decision::prepare_worker_decisions_verified` →
+  `task-ops::project_snapshot::strategy_approval::strategy_approval_check` を使う。
+  `strategy::approval_question` の形の問いが `strategy/<id>/v<n>.json` と sha256 を名指し、key の版と一致し、
+  同じ task にその name・sha256 の `ArtifactProduced` と読める file があり、`validate_document(Intent::Record)` を通ることを維持する。
+  正規の要求の `raised_by.origin` は、受理する処理が dispatcher にあっても `worker` である。
+- 同じ key の worker 要求: `decision.rs::prepare_worker_decisions_verified` の `used.get` は文書検査より前に働く。
+  同じ key・同じ問いは読み直しとして重複を作らず、別の問いなら要求を拒否し `rejected` のまとめに入れる。
+  再現では先に計画の自由な問いが key を占め、正しい文書を記録した worker の要求が失われた。
+  **戦略 key に接尾辞を付けて開いた事実は無い**（まとめの `rejected-<n>` と混同しない）。新規計画の占有を防ぎ、既存の衝突処理は変えない。
+- 文書未記録の worker 要求: 問いの形だけが正しくても受理しない。再現では `returned` 1件、`DecisionRequested` 0件で、
+  `rejected` も開かなかった。付記 pivot-fix4 D7・D8 の書き手への差し戻し・上限をそのまま使い、文書無しの代替承認を作らない。
+- 比べた案と退けた理由:
+  - 採用時に計画の要求も文書検査する案: 文書作成前に出す計画を承認の要求のもう1つの入口にし、store/file を読まない計画検証と
+    文書検査の責務を混ぜる。文書作成後の既存 worker 経路で足りるため採らない。
+  - 問いを dispatcher が書き換える案: 計画からは承認対象の文書・digest を一意に決められず、書き手の要求を別の対象への承認に変えてしまう。
+    未記録の文書の問題も解消しないため採らない。
+  - driver の代役の回答条件を広げる案: 文書を名指さない承認に答えることになり、人が認めた固定の規則を変える。製品の入口の不備も残るため採らない。
+- 撤去対象は、予約接頭辞の要求を一般の計画決定として通す挙動。互換の分岐・切替 flag・新しい状態・DB列・event・fallback は足さない。
+  過去の決定と events は書き換えず、replay は既存の記録を再現する。既存の不正な open 決定を自動承認・改変する移行も行わない。
+  再現の4試験 `v2_question_`（planner・human・workerとの衝突・文書未記録）で守る。修正前は3件失敗・1件成功。
+  計画直下と unit 内の両方の予約拒否は validation の試験でも確かめる。既存試験は計画の同じ key と worker 要求を組み合わせていなかった。
+
+### D2 代役が答えなかった問いと出どころを raw の op に写す
+
+- `scripts/dev/long-horizon-pilot/driver.py` の `strategy_v2_unanswered`・`rejected_unanswered`・`no_progress_unanswered` に、
+  key・問いの本文（`question`）・出どころ（`raised_by` の `origin`・`task_id`・`run_id`）を残す。既存の reason・決定の識別子も保持する。
+  読み取り専用の一時 DB の記録をそのまま使い、出どころを key や問いの文から推測しない。
+- task の決定は `project_decisions` が読む `decisions` 表の `json` 欄の `raised_by` を写す。dispatcher 自身の要求は `daemon`、
+  worker の要求は `worker`、planner の要求は `planner`、人の計画の要求は `human` のまま残す。
+  run の無い要求の `run_id` は null とし、欠けた記録を架空の task/run で埋めない。
+- `no_progress` は task の決定の行ではなく `project_controller_decisions` の `escalate` の記録である。
+  `question_key` と `summary`（問いの本文）、controller の判断 id を残し、出どころは controller（`origin: daemon`）と分かる形にする。
+  作成した task/run が無い場合は `task_id`・`run_id` を null とする。根拠に挙がる root を、問いを作った task として流用しない。
+- 正本は既存の DB の記録で、raw は観測の写し。新しい永続状態・event・DB列は足さない。
+  `APPROVAL_SUBJECT` / `strategy_v2_check`、回答の条件、未回答の重複抑止、介入数・usage の数え方は変えない。
+  `unanswered_trace_` を含む Python の試験で3種の op の本文・出どころ・null の扱いを確かめる。
+  既存試験は未回答の理由や回答しないことを見ており、出どころの欠落を検出しない。
+
+### D3 runbook の確認を共通化後の usage の定義に合わせる
+
+- [runbook](../progress/2026-12-07-goal-loop-real-llm/runbook.md) の「pivot の再試行」の確認4の5行目は、
+  `review_verdict.rs` 内の `cache_read_tokens: Some(0)` を探していた。付記 pivot-fix5 D1 の共通化後はその値が同 file に無い。
+  呼び出し側 `crates/task-dispatch/src/dispatcher/review_verdict.rs` の `Usage::before_prompt()` と、
+  定義側 `crates/task-core/src/model.rs` の `fn before_prompt` を同じ対象 revision で確認する手順に置き換える。
+  定義の input/output/cache_read/cache_creation が全て `Some(0)`、cost が `Some(0.0)` である確認も維持する。
+  呼び出しだけが存在して値が異なる場合を成功にしない。変更は後続 closeout が行い、この WU は code と runbook を編集しない。
+- 起動前に終わった reviewer の usage が既知の0であるという確認を維持する変更で、費用不明を0扱いにする仕様変更ではない。
+  `collect_usage`・`pilot_gate.py`・`runs_after_end` が空である条件を含む「流した後に見るもの」は変えない。
+
+この付記に先行した既存11ファイルの lint 修復（task-core 5・task-dispatch 4・task-ops 2）は、
+局所 type alias・同値な配列/参照・Copy 値・条件式・時刻書式 API の試験表現の変更である。
+試験の入力・assert・件数・製品の意味を変えず、新しい製品仕様の判断として扱わない。
+記録は [lint-core](../progress/2026-12-07-goal-loop-real-llm/pivot-fix6/lint-core.md)、
+[lint-dispatch](../progress/2026-12-07-goal-loop-real-llm/pivot-fix6/lint-dispatch.md)、
+[lint-ops](../progress/2026-12-07-goal-loop-real-llm/pivot-fix6/lint-ops.md)。
+
+後続 stub-e2e は `test-strategy-pivot-stub.sh` を LLM 0 で実行し、D1 の計画経路を通るかを区別して記録する。
+通らない場合はその理由と `v2_question_` の証拠を残し、stub の成功を当該経路の再現成功と数えない。
+C11 の fixtures・oracle・`check_outcome.py`・評価器の prompt・rubric・承認記録・上限・skill は変えない。
+本付記の実装・検証で実 LLM を起動せず、本番を操作しない。本番への移行は後続 closeout の記録にまとめる。

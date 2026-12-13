@@ -43,7 +43,9 @@ impl Dispatcher {
         forced_wu: Option<task_core::WorkUnitRow>,
         now: Instant,
     ) -> Result<bool, DispatchError> {
-        if workspaces::workspace_inputs(self, &task).is_err() {
+        // ADR 2026-12-13-tick-git-nfs-stall D5・§12: 自分と祖先の repo の事実がそろうまで見送る。
+        if self.cargo_target_fallback(&task).is_err() {
+            tracing::debug!(task_id = %task.id, "repo_facts_pending; not dispatching yet");
             return Ok(false);
         }
         // ADR-0074 D1.3（Phase F2b）: 並列 WU の 2 本目以降は `forced_wu` で WU を受ける（Task は既に Running）。
@@ -596,7 +598,7 @@ impl Dispatcher {
         let account = account_adapter.map(|_| pick.account.to_string());
         let wall = Duration::from_secs(task.budget.max_wall_secs);
         let ttl = wall + self.config.lease_grace;
-        let Ok(cargo_target_fallback) = workspaces::workspace_inputs(self, &task) else {
+        let Ok(cargo_target_fallback) = self.cargo_target_fallback(&task) else {
             return Ok(false);
         };
         let lease_started = Instant::now();

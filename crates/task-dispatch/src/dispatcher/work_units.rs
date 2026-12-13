@@ -1,6 +1,6 @@
 //! WorkUnit の gate・準備・並列・checks（ADR-0072、ADR-0074）。`ExecutionGated` と routing は同じ transaction のまま。ADR-0082 の L2。
 
-use super::{workspaces::workspace_inputs, *};
+use super::*;
 use crate::run_settlement::{self, AskReason, ReplanOrAsk};
 use task_core::execution_plan::WU_BASE_ENV;
 #[cfg(test)]
@@ -340,7 +340,7 @@ impl Dispatcher {
                 .filter_map(|u| u.lease_run_id.or(u.last_run_id))
                 .filter(|r| !ownerless_runs::holds_run_or_check(&self.supervisor, &self.coord, r))
                 .collect();
-            if candidates.is_empty() || workspace_inputs(self, &task).is_err() {
+            if candidates.is_empty() || self.cargo_target_fallback(&task).is_err() {
                 continue;
             }
             let events = self.store.events_for(task.id)?;
@@ -1337,7 +1337,7 @@ impl Dispatcher {
                     .as_deref()
                     .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
                     .is_none_or(|t| t <= now);
-                if ours || workspace_inputs(self, &task).is_err() {
+                if ours || self.cargo_target_fallback(&task).is_err() {
                     continue;
                 }
                 if expired {

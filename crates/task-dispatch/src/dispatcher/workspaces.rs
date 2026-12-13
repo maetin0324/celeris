@@ -124,36 +124,19 @@ fn is_rust_checkout(dir: &Path) -> bool {
     dir.join("Cargo.toml").is_file()
 }
 
-/// Inputs used by both dispatch and result recovery; pending is not an absent checkout.
-pub(super) fn workspace_inputs(
-    d: &Dispatcher,
-    task: &Task,
-) -> Result<Option<CargoTargetFallback>, ()> {
-    let workspaces = d.try_task_workspaces_for(task)?;
-    if matches!(task.workspace, WorkspaceSpec::Remote { .. })
-        || workspaces
-            .as_ref()
-            .and_then(|ws| ws.repos.first())
-            .is_some_and(|r| r.is_git())
-    {
-        Ok(None)
-    } else {
-        d.cargo_target_fallback(task).map(Some)
-    }
-}
+/// [`Dispatcher::cargo_target_fallback`] の答え。`Err(())` は自分か祖先の repo の事実の probe が未完了（ADR
+/// 2026-12-13-tick-git-nfs-stall D5・§12）で、欠落でも非 git でもない。`Ok(None)` は Remote か、作業場所の先頭が git の repo
+/// （その worktree に target を結び付けるので代わりは要らない）。dispatch と結果の回収はどちらもこの成否で見送る。
+pub(super) type CargoTargetInput = Result<Option<CargoTargetFallback>, ()>;
 
 impl Dispatcher {
     /// ADR 2026-10-10-local-disk-growth-paths D1: run・検査に与える `CARGO_TARGET_DIR` を結び付ける checkout。
     /// 自分の作業場所の先頭が git の repo ならそれ、無ければ [`Self::cargo_target_fallback`]。
     pub(super) fn cargo_target_repo(&self, task: &Task) -> Option<task_worker::TaskRepo> {
-        let own = self
-            .task_workspaces_for(task)
-            .and_then(|ws| ws.repos.into_iter().next())
-            .filter(|r| r.is_git());
-        if own.is_some() {
-            return own;
-        }
-        let fallback = self.cargo_target_fallback(task).ok()?;
+        let Some(fallback) = self.cargo_target_fallback(task).ok()? else {
+            let own = self.task_workspaces_for(task)?.repos.into_iter().next();
+            return own.filter(|r| r.is_git());
+        };
         if let CargoTargetFallback::Missing { reason } = &fallback {
             tracing::warn!(task_id = %task.id, %reason, "cargo target: CARGO_TARGET_DIR not set (ADR 2026-10-10-local-disk-growth-paths D1)");
         }
@@ -163,28 +146,30 @@ impl Dispatcher {
     /// ADR 2026-10-10-local-disk-growth-paths D1: 自分の作業場所に git の repo が無い task の、決定的な
     /// 代わりの checkout。順に (1) task の Local path・先頭の `kind = dir` repo が Rust の checkout なら
     /// それ（cargo はそこに書く）、(2) 親から祖先へたどり、最初に作業ツリーがある Rust の git checkout
-    /// （`repos=[]` の子 task が親の checkout を使う形）。Remote は対象外（`NotRust`）。
-    pub(super) fn cargo_target_fallback(&self, task: &Task) -> Result<CargoTargetFallback, ()> {
+    /// （`repos=[]` の子 task が親の checkout を使う形）。Remote と先頭が git の repo は対象外（`Ok(None)`）。
+    pub(super) fn cargo_target_fallback(&self, task: &Task) -> CargoTargetInput {
+        let first = self
+            .try_task_workspaces_for(task)?
+            .and_then(|ws| ws.repos.into_iter().next());
         let WorkspaceSpec::Local { path, .. } = &task.workspace else {
-            return Ok(CargoTargetFallback::NotRust);
+            return Ok(None);
         };
+        match first {
+            Some(repo) if repo.is_git() => return Ok(None),
+            Some(repo) if is_rust_checkout(&repo.dir) => {
+                return Ok(Some(CargoTargetFallback::SharedPath(repo)));
+            }
+            _ => {}
+        }
         let dir = if path.is_absolute() {
             path.clone()
         } else {
             self.task_root(task).join(path)
         };
-        if let Some(repo) = self
-            .try_task_workspaces_for(task)?
-            .and_then(|ws| ws.repos.into_iter().next())
-            .filter(|r| is_rust_checkout(&r.dir))
-        {
-            return Ok(CargoTargetFallback::SharedPath(repo));
-        }
         if is_rust_checkout(&dir) {
             let name = task_worker::task_repos::repo_display_name(&dir);
-            return Ok(CargoTargetFallback::SharedPath(
-                task_worker::TaskRepo::link(name, dir.clone(), dir),
-            ));
+            let repo = task_worker::TaskRepo::link(name, dir.clone(), dir);
+            return Ok(Some(CargoTargetFallback::SharedPath(repo)));
         }
         let mut missing: Option<String> = None;
         let mut cursor = task.parent_id;
@@ -204,7 +189,7 @@ impl Dispatcher {
                 .filter(|r| r.is_git())
             {
                 if is_rust_checkout(&repo.dir) {
-                    return Ok(CargoTargetFallback::Ancestor { ancestor: id, repo });
+                    return Ok(Some(CargoTargetFallback::Ancestor { ancestor: id, repo }));
                 }
                 if missing.is_none() && !repo.dir.is_dir() && is_rust_checkout(&repo.source) {
                     missing = Some(format!(
@@ -215,10 +200,10 @@ impl Dispatcher {
             }
             cursor = ancestor.parent_id;
         }
-        Ok(match missing {
+        Ok(Some(match missing {
             Some(reason) => CargoTargetFallback::Missing { reason },
             None => CargoTargetFallback::NotRust,
-        })
+        }))
     }
 }
 

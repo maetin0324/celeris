@@ -322,3 +322,22 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 5. 追加: process 内の完了連番と通知。task 状態ではなく、答えの正本にもならない。fallback・port・切替は無し。試験用の待機関数は既存 tests/hooks に置く。
 6. 撤去: `wait_for_repo_facts` の2ms sleep poll。既存の30秒上限は失敗時の診断だけに使い、延長しない。
 7. 不変条件: publish 前は不明、世代破棄で枠を解放しない、drop 後に query と世代を再確認する。完了通知は結果の成功を意味しない。既存の世代試験に加え、読みと待機の間の完了、複数待機者、異なるquery・世代の再確認を決定的に試験する。既存試験は通知を持たず、この競合を検出できない。
+
+## 12. dispatch-fixtures: 回復と Cargo 入力の pending（2026-12-13）
+
+D5 の「不明は欠落でも非 git でもない」を、結果の回収と Cargo target の checkout 選択にも当てる。
+
+実装前 brief:
+1. 原因: 再起動直後の `task_workspaces_for` は probe の pending を `None` へ畳む。lease・WU の回収が誤った plain path から `result.json` を探し、保存済みの結果を欠落とみなして requeue する。祖先の checkout を探す Cargo target の選択も、祖先の pending を「checkout が無い」とみなす。
+2. owner: `dispatcher::leases::reclaim_expired_leases`、`dispatcher::work_units::reconcile_parallel_tasks` と `take_over_handed_off_checks`、`dispatcher::workspaces::cargo_target_fallback` と `dispatch_run::dispatch_one`（architecture-map の dispatcher と作業場所の行）。
+3. 再利用: `try_task_workspaces_for` の pending／`Ok(None)`／worktree の区別、SQLite の lease・WU・run の行、既存の結果 file と祖先の探索。
+4. 選択: pending ならその task の回収・dispatch をこの tick は見送り、次の tick で同じ query を読み直す。同期の git・sleep・timeout の延長、fixture の事前準備だけで製品の欠陥を隠す案は採らない。
+5. 追加: 既存の `cargo_target_fallback` の戻り値を `CargoTargetInput`（`Result<Option<CargoTargetFallback>, ()>`）にする。永続の状態・fallback・port・config は足さない。
+6. 撤去: 回収の候補と祖先の checkout の pending を欠落として進む経路。dispatch_one の中の「Remote でなく先頭が git でない」の判定（`cargo_target_fallback` の `Ok(None)` に移した）。0/1 の base の選択と非 git の `Ok(None)` の意味は変えない。
+7. 不変条件: lease-single-holder、SQLite が正本、events は追記専用、保存済みの結果を回収して run を重ねないこと、祖先の Rust checkout への target の結び付け。生きている run・検査・統合の lease の延長は従来の判断を先にし、回収の書き込みの前で probe を確かめる。既存の回収と target_env の試験が不具合を検出する。probe pending の間に何も変えないことは、既存の回収の試験に「初回の query は必ず pending を返す」性質で決定的に加えた。
+
+決定:
+- dispatch と回収はどちらも「task の repo と、要るなら祖先の Rust checkout の repo の事実がそろっている」を要求する。この条件の正本は `Dispatcher::cargo_target_fallback` 1 つにする。`Err(())` が pending、`Ok(None)` が Remote か先頭が git の repo（その worktree に target を結び付けるので代わりは要らない）、`Ok(Some(_))` が代わりの checkout（`SharedPath`・`Ancestor`・`Missing`・`NotRust`）。`cargo_target_repo` も同じ答えから作る。
+- 呼び出し側は成否だけを見る: `dispatch_one` の入口（`repo_facts_pending` の debug log）、root を固定した後・lease を取る前の読み（`Ok` の値をそのまま run の `cargo_target_fallback` に渡す。lease を取った後に読み直して pending を `None` に畳む経路を残さない）、`reclaim_expired_leases`・`reconcile_parallel_tasks`・`take_over_handed_off_checks` の既存の見送り条件。
+- 共通の判定を Dispatcher の新しい method や別の free 関数にしない（Dispatcher の method 数と dispatcher module の本体の行は repo health の既存の超過で、増やすと worsened になる）。既存の method の戻り値を広げ、別の判定の写しを消す。共通 interface に呼び出し元だけの hook を足さない。
+- D6 の `task_ops::delivery::begin`、task-api、`task-ops/src/stranded.rs`、DB・config は変えない。本番の操作は無い。

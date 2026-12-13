@@ -55,7 +55,7 @@ DB/config変更無し。本番操作無し。
 
 `cargo nextest run -p task-dispatch` → exit 100、2140件中2113 passed・27 failed・0 skipped、219.783秒。238件から27件へ減ったが合格ではない。`fixture-repair-failures.txt` に全残件。追加のstale_priorityは、それまで初回unwrapで止まり未到達だった順序assertの失敗。同tick中にsourceをcommitするfixtureがcache世代を更新していなかったため、ref変更後に既存invalidateを呼ぶ。
 
-残件の製品側原因はADR `2026-12-13-pending-repo-recovery.md` に実装前briefと設計を記録してから修復する。回復時にpendingを結果欠落と誤認する3経路を見送り、非gitの子taskのRust checkout選択で祖先のpendingをdispatch前へ伝える。既存の回復試験には、初回pending時に終了eventを積まず同じrunを保つassertを追加する。task_dir未確定からの誤requeueはfixture事前待機だけで隠さない。
+残件の製品側原因はADR `2026-12-13-tick-git-nfs-stall.md` §12（当初は別ADRに記録し、再提出で§12へ移した）に実装前briefと設計を記録してから修復する。回復時にpendingを結果欠落と誤認する3経路を見送り、非gitの子taskのRust checkout選択で祖先のpendingをdispatch前へ伝える。既存の回復試験には、初回pending時に終了eventを積まず同じrunを保つassertを追加する。task_dir未確定からの誤requeueはfixture事前待機だけで隠さない。
 
 ## owner修復後の中間結果
 
@@ -101,7 +101,7 @@ commit件名:
 - `phase 1: snapshot cargo workspace inputs before acquiring a lease`
 - `phase 1: record dispatcher repair validation and campaign remainder`
 
-旧reproのredは[元の記録](repro.md)の件名とexit 100を保持する。今回の失敗分類・owner修復・中間検査はそれぞれ別の記録であり、redを今回の合格へ付け替えない。新たな設計は[回復とCargo入力のADR](../../adr/2026-12-13-pending-repo-recovery.md)に記録した。
+旧reproのredは[元の記録](repro.md)の件名とexit 100を保持する。今回の失敗分類・owner修復・中間検査はそれぞれ別の記録であり、redを今回の合格へ付け替えない。新たな設計は[ADR §12 回復とCargo入力のpending](../../adr/2026-12-13-tick-git-nfs-stall.md)に記録した。
 
 - `cargo nextest list --workspace -E 'package(=task-dispatch)' --message-format json` → exit 0。task-dispatch本体2133件、policy_close 7件、計2140件・ignored 0を確認。上記の影響試験でこの全件の失敗0、したがって2140件成功。試験の追加実行ではなく、対象一覧の照合である。
 - 最終の文書更新後もdoc links・ADR名・進捗index・scope列挙・diff検査がexit 0。変更49 path、owner/ADR/本WU進捗の範囲外0。fmtも再度exit 0。

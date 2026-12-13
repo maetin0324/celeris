@@ -9,7 +9,7 @@ updated: 2026-12-13
 
 結論: `scripts/dev/long-horizon-pilot/driver.py` の代役が答えなかった問いの op 3 つ（`strategy_v2_unanswered`・`rejected_unanswered`・
 `no_progress_unanswered`）は、問いの `key`・問いの文 `question`・出どころ `origin`・`task_id`・`run_id` を持つ。3 つの op は同じ helper
-`unanswered_trace` で写す。decisions の行の出どころは `project_decisions` が表の json の `raised_by`（`task_core::DecisionRaisedBy`）から読む。
+`Trial.note_unanswered` で写す。decisions の行の出どころは `project_decisions` が表の json の `raised_by`（`task_core::DecisionRaisedBy`）から読む。
 controller の `no_progress:` の問いは decisions の行ではないので、`no_progress_asks` が escalate の `summary` を問いの文にし、`origin` を
 `controller`（`task_id`・`run_id` は null、出どころの判断の記録は `decision_id`）にする。代役の答える条件（`APPROVAL_SUBJECT`・
 `STRATEGY_V2_KEY`・`strategy_v2_refusal`・`strategy_v2_check`）、`collect_usage`、`pilot_gate.py`、end の後に見るもの（`runs_after_end` 等）は
@@ -26,13 +26,15 @@ controller の `no_progress:` の問いは decisions の行ではないので、
    `serve_no_progress`）。controller の問いは `driver.no_progress_asks`。
 3. 既存の再利用先: `project_decisions`（3 つの op のうち 2 つが既に使う読み方。ここを広げる）、`no_progress_asks`（controller の判断の記録の
    読み方）、試験は `test_driver_standin.py` の一時 SQLite と偽の `api_status`。
-4. 選択肢: (a) `project_decisions` の行に `origin`・`task_id`・`run_id` を足し、行から op の欄を取る helper を 1 つ置く（採用。読み方が 1 つで、
-   3 つの op の欄の名が揃う）。(b) op を書く所で decisions の行を読み直す（却下。同じ読み方が 2 つになる）。(c) `no_progress_unanswered` は
+4. 選択肢: (a) `project_decisions` の行に `origin`・`task_id`・`run_id` を足し、行から op の欄を取って op を書く helper を 1 つ置く
+   （採用。読み方が 1 つで、3 つの op の欄の名が揃う）。(b) op を書く所で decisions の行を読み直す（却下。同じ読み方が 2 つになる）。(c) `no_progress_unanswered` は
    写さない（却下。人の目的の (2) は「代役が答えなかった決定」で、`no_progress:` も代役の答えない問い。欄を揃えないと raw を読む側が分岐する）。
-5. 新しい状態・分岐・fallback・port: 無し。定数 `UNANSWERED_TRACE`（写す欄の名）・`CONTROLLER_ORIGIN`（`controller`）と関数
-   `unanswered_trace`（読み取りだけ）を足した。`raised_by` が読めない行は欄を null にする（既存の `question` を空文字にする読み方と同じ扱い）。
+5. 新しい状態・分岐・fallback・port: 無し。`Trial` の method を 2 つ足した: `note_unanswered`（ops に写すだけ）と `read_db`（一時 DB を
+   読み取り専用で開いて読み手を 1 回呼び、閉じる。下の「driver.py の行数」）。`raised_by` が読めない行は欄を null にする（既存の `question` を
+   空文字にする読み方と同じ扱い）。
 6. 撤去対象: `rejected_unanswered` の `key=ask["key"], question=ask["question"]` の個別の写しと、`no_progress_unanswered` の `key=key` の個別の
-   写しを `unanswered_trace` に置き換えた（旧い写しは残っていない）。
+   写しを `note_unanswered` に置き換えた（旧い写しは残っていない）。代役と写しの 5 か所（`serve_strategy_v2`・`note_rejected`・
+   `serve_no_progress` の 2 つ・`note_stub_cos`・`note_stub_cos_tasks`）の接続を開いて閉じる try/finally を `read_db` の呼び出しに置き換えた。
 7. 不変条件と試験（`scripts/dev/long-horizon-pilot/test_driver_standin.py` の (7)）:
    - `test_unanswered_trace_v2_question_without_document_from_planner`: approval_question の形でない問いの `strategy-approve-v2`（origin
      planner、run あり。v2 の文書は作業場所にある）に答えず（API 0 回）、op に key・question・origin planner・task_id・run_id・
@@ -63,10 +65,26 @@ python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py -v -k unanswere
 - `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py -v`: exit 0、`Ran 25 tests`、`OK`（(7) の 5 件を含む。既存の 20 件も通る）。
 - `driver` を import する他の試験: `test_driver_usage.py` exit 0（48 件 OK）、`test_stub_cos.py` exit 0（35 件 OK）。
   `test_pilot_gate.py` exit 0（44 件 OK）、`test_copy_goal_grader.py` exit 0（7 件 OK）。
+- driver.py は 1996 行（`wc -l`）。
 - 受け入れ条件 1（base と同じ）: `driver.py` の `collect_usage`・`APPROVAL_SUBJECT`・`STRATEGY_V2_KEY`・`strategy_v2_refusal`・
   `Trial.strategy_v2_check` の ast を `git show $CELERIS_WU_BASE:scripts/dev/long-horizon-pilot/driver.py` と比べ、5 つとも same（exit 0）。
 - 受け入れ条件 2: `git diff --stat $CELERIS_WU_BASE` の変更は `scripts/dev/long-horizon-pilot/driver.py`・`test_driver_standin.py` とこの記録だけ。
   C11 の fixtures（`tests/fixtures/long-horizon/`）・`pilot_gate.py`・評価の script・承認の記録（`approval-item5.json`）に差分は無い。
+
+## driver.py の行数（最初の commit の検査の不合格）
+
+repo health の `size.responsibility-growth` は Python の file の全行（空行・docstring を含む）を数え、閾値は 2000（2000 は通る）。base の
+driver.py はちょうど 2000 行。最初の commit（関数 `unanswered_trace` を module に置いた版）は 2026 行で、`bash scripts/dev/test-affected.sh` が
+exit 1（`FAIL size.responsibility-growth scripts/dev/long-horizon-pilot/driver.py:1: file の本体の行 2026 が閾値 2000 を超えた`、new 1 件）に
+なった。WU の範囲（driver.py・試験・この記録）の外に新しい module を置かず（前の WU pivot-fix5/fix-driver と同じ判断）、driver.py の中で
+次のとおり書き直して 1996 行にした。挙動は変えていない（driver の試験 5 file が通る）。
+- helper を module の関数から `Trial.note_unanswered`（op を書くところまで持つ）にした。
+- 代役と写しの 5 か所の「接続を開く・try・読む・finally・閉じる」を `Trial.read_db` の 1 行にした（同じ形の重複の除去）。`serve_no_progress` は
+  `no_progress_asks` と承認済みの v2 の決定を別の接続で読む。元の 1 つの接続も明示の transaction を持たない自動 commit の SELECT 2 回なので、
+  読む時点の差は元と同じ。
+- `serve_no_progress` の答えない理由 3 つ（root 2 が無い・人の v2 の承認が無い・許可の拒否）を 1 つの `reason` にまとめ、op の行を 1 つにした
+  （判定の順と値は元と同じ: root 2 の有無を先に見る）。
+- `Trial` の method は 52 → 54（`size.responsibility-growth` の type_methods の閾値 60 以下）。
 
 ## op の欄（付記 2026-12-13（pivot-fix6）に写す材料）
 

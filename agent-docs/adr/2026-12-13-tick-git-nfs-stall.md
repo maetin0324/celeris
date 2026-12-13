@@ -286,17 +286,21 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   進捗に記録する。fake git の gate は repro が作り、offtick が再利用する。
 - `offtick`（D2・D4・D5）: 配送の pass を SingleFlight の blocking worker へ、書き込みの門、repo の事実の probe と marker を正本にする `task_workspaces_for`。
   repro の試験と `tick_git_stall_*` の残りを通す。
-- 計画の `repro`・`offtick` の目的は配送の pass だけを対象にしている（trace の申し送り）。本番で止まった経路は D5 の `resolve_base` なので、この 2 unit の
-  対象に D5 を足す replan が要る。この判断は人に回す（`result.json` の decisions）。D5 を別 task に分けるなら、この task の `repro` は配送の書き込みの段
-  （`tick_git_stall_handoff_waits_for_the_write_stage_then_drains`）で「直す前に落ちる」を示し、`resolve_base` の再現と直しは後続 task の受け入れ条件に
-  そのまま写す。
+- 旧leafの計画には D5 の範囲不足があった。新しい child task `01M9RN5S1F6MTQVJC0ST06BZV8` が D5 を明示的に承認範囲へ加え、次の6 pathを scope check に含めた。
+  旧scope checkでの拒否は計画とcheckの不一致であり、実装を別ownerへ移す理由ではない。既存実装の引継ぎと範囲記録を `inherit` unit が行い、fixture修復は後続のowner別unitが行う。
+  - `crates/task-dispatch/src/dispatcher.rs`
+  - `crates/task-dispatch/src/lib.rs`
+  - `crates/task-dispatch/src/phase_timing.rs`
+  - `crates/task-dispatch/src/repo_facts.rs`
+  - `crates/task-worker/src/local_worktree.rs`
+  - `crates/task-worker/src/local_worktree/tests.rs`
 - `closeout`: 「本番への移行」に、DB・config の変更が無いこと、昇格後に確かめること（`slow tick` の `dispatch_ready.workspaces.worktree_base` が消えること、
   `delivery pass still running` と `handoff deferred` の warn の出方、heartbeat の遅れ、`repo_facts_pending` の見送りの log）、配送の merge 中の promote の
   扱い（D4 の上限）を書く。
 
 ## 10. 実装状況
 
-2026-12-13、offtick の実装:
+2026-12-13、offtick の実装を旧leafから新child taskへ引き継いだ。
 - 配送は `delivery::spawn_pass`、書き込みの排他は `delivery_writes::DeliveryWrites`。`SingleFlight` は daemon と配送が一方向に使う module へ移した。
 - D5 の cache は `task_dispatch::repo_facts::RepoFacts`。repo ごとに 1 本の blocking probe を持ち、問いと観測時刻を記録する。
   `local_worktree::probe_base` が従来の base 選択を担い、起動失敗・timeout・未定義の exit を不明にする。読みの上限は 30 秒。
@@ -305,4 +309,5 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   既存 worktree の marker は source と dir が現在の設定に合うものを採用する。承認済み docs reconciliation の branch も marker を正本とし、
   付属の plan file を消しても branch を再計算しない（D5 の既存 worktree の契約）。
 - 配送の ff の終了時に該当 repo の cache 世代を更新する。以前の世代で開始した probe の答えも捨てる。
-- 受け入れ検査の結果は [offtick の記録](../progress/2026-12-13-tick-git-nfs-stall/offtick.md) に記載する。
+- 受け入れ検査・未解決の試験一覧は [旧offtick記録](../progress/2026-12-13-tick-git-nfs-stall/offtick.md)、引継ぎ後の診断結果とD5範囲記録は [inherit記録](../progress/2026-12-13-tick-git-nfs-stall/inherit.md) に記載する。
+- 引継ぎ後に指定された continuation 試験は exit 0（1 passed）だった。旧leafの一括試験に記録された task-dispatch 244件と campaign 1件は未解消であり、今回の単独 pass をそれらの成功とは扱わない。

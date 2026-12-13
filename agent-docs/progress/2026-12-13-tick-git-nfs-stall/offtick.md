@@ -99,3 +99,18 @@ updated: 2026-12-13
 - 完了日は未記入（WU は未完了）。受け入れ条件 0〜3 の対象検査は合格、条件 4 は不合格。
 - commit 件名: `tick-git-stall offtick: implement repo probes and record remaining fixture failures`。
 - 次の作業: 失敗一覧を分類し、同期 git を戻さず fixture と campaign の停止点を修正する。その後、指定 check・test-affected・clippy・fmt を再実行する。
+
+## 再実行の診断（run 01M9RM1XJXRF2PBAVSAGYWCZV8）
+
+完了は申告せず、範囲 check と承認済み D5 の不整合を `yield.plan_issue` として返す。本 run は本体・試験を変更していない。
+
+- 提出時の HEAD で、依頼にある範囲 check を同じ cwd から実行し exit 1。基準は `$CELERIS_WU_BASE`（設定されている `CELERIS_WU_SCOPE_PATHS` を優先）。
+- 拒否された path は `crates/task-dispatch/src/dispatcher.rs`、`crates/task-dispatch/src/lib.rs`、`crates/task-dispatch/src/phase_timing.rs`、`crates/task-dispatch/src/repo_facts.rs`、`crates/task-worker/src/local_worktree.rs`、`crates/task-worker/src/local_worktree/tests.rs`。
+- ADR D5・§8 は local_worktree の base 解決と上限なし git の撤去を要求している。owner 地図の「tick 外の repo base 解決」も repo_facts と local_worktree を owner としている。
+  dispatcher.rs/lib.rs は probe の保持・公開の配線、phase_timing.rs は撤去した同期段の計時の削除、local_worktree/tests.rs は未知の結果で誤った base を選ばない試験。
+  現在の check は `crates/task-dispatch/src/dispatcher/` だけを許し、上記 owner の変更を拒む。コードを許可された別 owner に移す対応はしない。
+- 提案: 計画の範囲 check に上記 6 path を明示して追加し、D5 の実装・検証を許可する。check 自体はこの run では変更していない。
+- 前回の test-affected の提示ログは exit 100、`wu_cp_repro_reclaimed_with_zero_continuations_gets_the_checkpoint` の `worker started: Elapsed(())`。
+  `dispatch_continuation` は 1 回の tick 後に worker の通知だけを待つ構造であり、非同期 probe の完了待ちと次の tick が不足する可能性がある。原因の確定・修復・再試験は未実施。
+- 計画の問題を申告して停止する指示に従い、test-affected・clippy・fmt は本 run では再実行していない。以前の合格を今回の検査結果とはしない。
+- 記録 commit 件名: `tick-git-stall offtick: report D5 scope check mismatch`。

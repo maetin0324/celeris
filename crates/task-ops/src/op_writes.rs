@@ -6,7 +6,7 @@
 
 use task_core::store::SqliteStore;
 use task_core::transition::Outcome;
-use task_core::{Event, StoreError, TaskId, TaskRepoIntegrationState, Trigger};
+use task_core::{Delivery, Event, StoreError, TaskId, TaskRepoIntegrationState, Trigger};
 
 pub trait OpWrites {
     fn transition(
@@ -17,12 +17,27 @@ pub trait OpWrites {
     ) -> Result<Outcome, StoreError>;
     fn append_event(&self, id: TaskId, event: &Event) -> Result<(), StoreError>;
     fn integration_upsert(&self, state: &TaskRepoIntegrationState) -> Result<(), StoreError>;
+    fn delivery_save(
+        &self,
+        previous: Option<&Delivery>,
+        next: &Delivery,
+        events: &[Event],
+    ) -> Result<bool, StoreError>;
 }
 
 /// 足す書き込みがない経路（MCP・daemon・試験）。
 pub struct PlainWrites<'a>(pub &'a SqliteStore);
 
 impl OpWrites for PlainWrites<'_> {
+    fn delivery_save(
+        &self,
+        previous: Option<&Delivery>,
+        next: &Delivery,
+        events: &[Event],
+    ) -> Result<bool, StoreError> {
+        self.0.delivery_save_with_events(previous, next, events)
+    }
+
     fn transition(
         &self,
         id: TaskId,
@@ -49,6 +64,23 @@ impl<F> OpWrites for WritesAlso<'_, F>
 where
     F: Fn(&rusqlite::Connection, TaskId) -> Result<(), StoreError>,
 {
+    fn delivery_save(
+        &self,
+        previous: Option<&Delivery>,
+        next: &Delivery,
+        events: &[Event],
+    ) -> Result<bool, StoreError> {
+        self.store.write_tx(|tx| {
+            if !SqliteStore::delivery_save_tx(tx, previous, next)? {
+                return Ok(false);
+            }
+            for event in events {
+                SqliteStore::append_event_tx(tx, next.task_id, event)?;
+            }
+            (self.also)(tx, next.task_id)?;
+            Ok(true)
+        })
+    }
     fn transition(
         &self,
         id: TaskId,

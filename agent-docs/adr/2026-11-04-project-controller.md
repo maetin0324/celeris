@@ -567,6 +567,7 @@ A1 の実装（migration `0112_project_controller.sql`、`SCHEMA_VERSION` 112。
    | 　決定 → `POST /decisions/{id}/answer`（`withdraw`・`revise` も同じ） | 数える | `decision::apply_plan_also` の tx |
    | 　認可 → `POST /approvals/{id}/decide` | 数える | 決定の行（`approval_decide_tx`）の tx。続く task の再開は後始末で数えない |
    | 　受け入れ確認・draft → `POST /tasks/{id}/{approve,reject,accept,cancel}` | 数える | `gate::{approve,reject,accept,cancel}_via` の遷移の tx |
+   | 　準備の失敗 → `…/delivery/prepare-failure/{release}/close` | 数える | close_prepare_failure_via の WritesAlso の tx |
    | 　失敗 → `retry`・`reopen`・`cancel`、再同期の停止 → `rereview` | 数える | `retry_op`・`reopen_with`・`rereview_via` の tx |
    | 　計画・工程の確認 → `…/execution/{plan,phase}-gate` | 数える | `{plan,phase}_gate_via` の遷移の tx。取り下げの監査 event は遷移の前の別の tx（従来どおり） |
    | 　担当が決まらない → `PATCH /tasks/{id}` | 数える | `edit_task_tx` の tx。`expected_write_paths` だけの変更は数えない |

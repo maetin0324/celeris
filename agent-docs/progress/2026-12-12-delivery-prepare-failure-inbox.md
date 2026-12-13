@@ -2,7 +2,7 @@
 title: 2 回目以降の release 準備の失敗を受信箱に届ける（delivery-repair を使い切った後）
 tasks: [01M9P4WQ5NJXGCDVV1GQE9FHFH]
 status: running
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 # 2 回目以降の release 準備の失敗を受信箱に届ける
 
@@ -55,6 +55,17 @@ ADR-0051・ADR-0133 の末尾に『> 付記（2026-12-12）』を足して ADR �
      が `promoted` を返し、受信箱の項目が消える。
 - 実装の昇格の後に前の release へ戻すと、旧いバイナリが行を書き直したときに欄が消え、開いていた項目は消える（events は残る）。
 
+### land の提出検査と確認項目
+
+- 受け入れ条件 0: `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh --list` → exit 0。全差分の対象一覧に celeris と celerisctl のほか、task-api / task-core / task-ops 由来の web typecheck+unit、ts-verify が含まれた。
+- 受け入れ条件 0: `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 2。Rust・repo-health、web typecheck、Vitest 108 file / 777 tests、gateway Node 110 tests は通過。offline pnpm install は `magic-string@1.4.1` の tarball 不在で失敗したが、prefer-offline install は成功。末尾の `test-ts-verify.sh` が `/local/celeris/data/scratch/script-runner-cache/...lock` の作成で `Read-only file system` となった。環境の scratch 権限が原因と記録し、この WorkUnit ではコードを変更しない。
+- 受け入れ条件 0: `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（vendored deno_core の deprecated `TcpStream::set_linger` warning あり）。
+- 受け入れ条件 0: `cargo fmt --all -- --check` → exit 0。
+- 受け入れ条件 0: `sh scripts/dev/check-doc-links.sh`、`sh scripts/dev/check-adr-numbers.sh`（495 files）、`sh scripts/dev/progress-index.sh --check` → すべて exit 0。
+- 受け入れ条件 1: `repro.md` に直す前の commit 件名 `prepare-inbox repro: add regression tests for repeated prepare failures` と、2 回目・昇格の再現試験の exit 100 を記録済み。初回の差し戻し試験は exit 0。
+- 受け入れ条件 1・4: DB migration と config 変更は無い。昇格後に `GET /api/v1/inbox/items` の `delivery_prepare_failed` が 1 件、`cos_inbox_items` の同 source_kind が 1 件あることを確認する。同じ commit を含む release の昇格後は `prepare_failure.closed.reason=promoted` となって項目が消えること、前の release に戻すと開いた項目が消えることを確認する。本番操作は実行していない。
+- land の詳細記録: [land.md](2026-12-12-delivery-prepare-failure-inbox/land.md)。
+
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 変えたのは agent-docs/ の文書だけ。
 - `bash scripts/dev/test-affected.sh` → exit 0（2 分 1 秒。repo-health mode=doc-only、verdict=pass、new=0・worsened=0。「試験対象の変更なし」で crate の試験は走らない）
@@ -68,6 +79,7 @@ ADR-0051・ADR-0133 の末尾に『> 付記（2026-12-12）』を足して ADR �
 ## 未解決
 - 実装（欄・events・受信箱の項目・API・3 つの試験）は後続の段。
 - daemon の log による分岐の確認と、rereview を本物の daemon で通した結果は未確認（ADR 1.2・1.3）。
+- 提出時の全体検査は `test-ts-verify.sh` の scratch cache lock 作成で exit 2。書き込み可能な cache 配置・権限を用意して再実行する必要がある。コードの修正が必要と判明した場合は repair に回す。
 
 ## 提案
 - 「準備をやり直す」の API: head が既定ブランチの先端のときだけ同じ head の準備をやり直す形なら、古い release を作らずに済む。

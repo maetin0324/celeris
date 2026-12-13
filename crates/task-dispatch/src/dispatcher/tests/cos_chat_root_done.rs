@@ -618,6 +618,7 @@ fn root_done_row_waiting_on_delivery(fillers: usize) -> (Vec<PassParts>, PassPar
         state: task_core::DeliveryState::Reviewing,
         detail: String::new(),
         release: None,
+        prepare_failure: None,
         prepare_pid: None,
         notification: None,
         pushed_at: None,

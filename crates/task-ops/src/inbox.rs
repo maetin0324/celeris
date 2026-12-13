@@ -234,6 +234,14 @@ pub enum AttentionItem {
         decision_ids: Vec<String>,
         at: String,
     },
+    DeliveryPrepareFailed {
+        task: TaskRef,
+        head: String,
+        release: String,
+        department: String,
+        detail: String,
+        at: String,
+    },
     /// ADR-0121 D3: 完了した root の成果を main へ取り込み始められなかった（`Event::DeliverySkipped` の写し。
     /// 正本は event）。同じ head の delivery が後で作られたら出さない。
     DeliverySkipped {
@@ -439,9 +447,10 @@ fn attention_task(item: &AttentionItem) -> Option<TaskId> {
         | AttentionItem::ReviewResyncHalted { task, .. }
         | AttentionItem::HealthRepeat { task, .. }
         | AttentionItem::BrowserPrerequisite { task, .. } => Some(task.id),
-        // 統合依頼は Done task にも届くため、終端 task の attention 整理規則で隠さない。依存先が done になった後も
+        // 配送準備の再失敗・統合依頼は Done task にも届くため、終端 task の attention 整理規則で隠さない。依存先が done になった後も
         // 戻した後続が動くまでは重複を cancel できるので、`dependents_reopened` も依存先の状態で隠さない。
-        AttentionItem::ClusterUnavailable { .. }
+        AttentionItem::DeliveryPrepareFailed { .. }
+        | AttentionItem::ClusterUnavailable { .. }
         | AttentionItem::DependentsReopened { .. }
         | AttentionItem::IntegrationRequest { .. }
         | AttentionItem::Unintegrated { .. } => None,
@@ -457,6 +466,7 @@ fn attention_at(item: &AttentionItem) -> &str {
         AttentionItem::PhaseCheckpoint { at, .. } => at,
         AttentionItem::PlanApproval { at, .. } => at,
         AttentionItem::DeliverySkipped { at, .. } => at,
+        AttentionItem::DeliveryPrepareFailed { at, .. } => at,
         AttentionItem::Stalled { at, .. } => at,
         AttentionItem::ReviewResyncHalted { at, .. } => at,
         AttentionItem::HealthRepeat { at, .. } => at,
@@ -1125,6 +1135,86 @@ fn plan_approval_item(
     }))
 }
 
+// 配送の受信箱項目。準備失敗は配送行、見送りは従来の event から導く。
+fn delivery_attention(
+    store: &SqliteStore,
+    all_tasks: &[Task],
+    by_id: &HashMap<TaskId, Task>,
+    focus: Option<&HashSet<TaskId>>,
+) -> Result<Vec<AttentionItem>, OpsError> {
+    let mut items = Vec::new();
+    // 配送行が正本。監査 event からは導出しない。
+    for delivery in store.delivery_list()? {
+        let Some(failure) = delivery.open_prepare_failure() else {
+            continue;
+        };
+        let Some(task) = by_id
+            .get(&delivery.task_id)
+            .filter(|t| t.status == Status::Done && in_focus(focus, t))
+        else {
+            continue;
+        };
+        items.push(AttentionItem::DeliveryPrepareFailed {
+            task: view::task_ref(task),
+            head: delivery.head.clone(),
+            release: failure.release.clone(),
+            department: delivery.department.clone(),
+            detail: delivery.detail.clone(),
+            at: view::to_rfc3339(failure.at),
+        });
+    }
+
+    // ADR-0121 D3: 完了した root で取り込みを見送ったもの。期限は設けない（成果が main に入っていない）。
+    let latest_skipped = store.latest_event_rows(LatestEventKind::DeliverySkipped)?;
+    for row in latest_skipped {
+        let Some(t) = all_tasks.iter().find(|t| {
+            t.id == row.task_id
+                && t.status == Status::Done
+                && t.project_id.is_some()
+                && !task_core::tree::is_tree_child(t)
+                && task_core::support_kind(t).is_none()
+        }) else {
+            continue;
+        };
+        let Event::DeliverySkipped {
+            reason,
+            detail,
+            head,
+        } = row.event
+        else {
+            continue;
+        };
+        // 取り込む commit が無い・無効のリポジトリの root は出さない（D4。読んだ時点の判定も見る）。
+        if !crate::delivery::skip_needs_attention(store, t, reason)? {
+            continue;
+        }
+        let delivered = store
+            .delivery_get(t.id)?
+            .is_some_and(|d| head.as_ref().is_none_or(|h| *h == d.head));
+        if delivered {
+            continue;
+        }
+        let rows = store.event_rows_for(t.id, None, view::ALL_EVENTS)?;
+        let events = view::seq_pairs(&rows);
+        let mut task_ref = view::task_ref(t);
+        task_ref.actions = view::actions_with_events(t, &events);
+        items.push(AttentionItem::DeliverySkipped {
+            task: task_ref,
+            reason,
+            summary: format!(
+                "完了しましたが main への取り込みを開始できませんでした: {}{}",
+                reason.label(),
+                waiting_dependents_note(store, all_tasks, t.id)?
+            ),
+            detail,
+            head,
+            at: row.ts,
+        });
+    }
+
+    Ok(items)
+}
+
 /// (a) 24h 以内に `failed`、(b) `ready` で連続 requeue が上限近く、(c) スナップショットの `unroutable`。
 #[allow(clippy::too_many_arguments)]
 fn build_attention(
@@ -1196,53 +1286,7 @@ fn build_attention(
     items.extend(blocked_attention.into_items(store, all_tasks, by_id, focus)?);
     items.extend(dependents_reopened::attention_items(store, by_id, focus)?);
 
-    // ADR-0121 D3: 完了した root で取り込みを見送ったもの。期限は設けない（成果が main に入っていない）。
-    let latest_skipped = store.latest_event_rows(LatestEventKind::DeliverySkipped)?;
-    for row in latest_skipped {
-        let Some(t) = all_tasks.iter().find(|t| {
-            t.id == row.task_id
-                && t.status == Status::Done
-                && t.project_id.is_some()
-                && !task_core::tree::is_tree_child(t)
-                && task_core::support_kind(t).is_none()
-        }) else {
-            continue;
-        };
-        let Event::DeliverySkipped {
-            reason,
-            detail,
-            head,
-        } = row.event
-        else {
-            continue;
-        };
-        // 取り込む commit が無い・無効のリポジトリの root は出さない（D4。読んだ時点の判定も見る）。
-        if !crate::delivery::skip_needs_attention(store, t, reason)? {
-            continue;
-        }
-        let delivered = store
-            .delivery_get(t.id)?
-            .is_some_and(|d| head.as_ref().is_none_or(|h| *h == d.head));
-        if delivered {
-            continue;
-        }
-        let rows = store.event_rows_for(t.id, None, view::ALL_EVENTS)?;
-        let events = view::seq_pairs(&rows);
-        let mut task_ref = view::task_ref(t);
-        task_ref.actions = view::actions_with_events(t, &events);
-        items.push(AttentionItem::DeliverySkipped {
-            task: task_ref,
-            reason,
-            summary: format!(
-                "完了しましたが main への取り込みを開始できませんでした: {}{}",
-                reason.label(),
-                waiting_dependents_note(store, all_tasks, t.id)?
-            ),
-            detail,
-            head,
-            at: row.ts,
-        });
-    }
+    items.extend(delivery_attention(store, all_tasks, by_id, focus)?);
 
     // store が (task, 両 head) の重複を畳み、回答済みを除いた行だけを返す。
     for row in store.open_integration_requests()? {

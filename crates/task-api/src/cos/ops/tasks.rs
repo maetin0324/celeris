@@ -14,6 +14,11 @@ pub(crate) const ALLOWED: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/tasks", "task.create"),
     (
         "POST",
+        crate::handlers::delivery::PATTERN,
+        "delivery.prepare_failure_close",
+    ),
+    (
+        "POST",
         "/api/v1/tasks/{id}/changes/{repo}/integrate",
         "task.integrate",
     ),
@@ -147,6 +152,20 @@ pub(crate) fn dispatch(
                 note,
                 expected_status,
                 audit,
+            )?)
+        }
+        "delivery.prepare_failure_close" => {
+            let raw_id = matched.id.unwrap_or_default();
+            let id = parse_task_id(&raw_id).map_err(|p| audit.reject(store, "task", &raw_id, p))?;
+            let release = path_param(crate::handlers::delivery::PATTERN, path, "{release}");
+            let input = serde_json::from_value(body).map_err(decode)?;
+            audited(crate::handlers::delivery::close_prepare_failure_op(
+                store,
+                id,
+                &release,
+                (input, audit.by()),
+                HumanEpoch::NotCounted,
+                Some(audit),
             )?)
         }
         "task.rereview" => {

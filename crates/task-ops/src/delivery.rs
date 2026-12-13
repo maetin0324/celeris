@@ -488,6 +488,7 @@ pub fn begin(
         state: DeliveryState::Reviewing,
         detail: "部署のレビュアーが実装とマージ可否を確認中です".into(),
         release: None,
+        prepare_failure: None,
         prepare_pid: None,
         notification: None,
         pushed_at: None,
@@ -503,3 +504,122 @@ pub fn begin(
 
 #[cfg(test)]
 mod tests;
+
+/// 閉じる理由。昇格の確認は呼び出し側が行う。
+#[derive(Debug, Clone)]
+pub enum PrepareFailureClose {
+    WaitRelease,
+    Dismissed { note: String },
+    Promoted { release: String },
+}
+
+pub fn prepare_failure_conflict(task: TaskId) -> crate::OpsError {
+    crate::OpsError::InvalidState {
+        id: task,
+        context: "prepare failure changed or is not open".into(),
+        action: "closed".into(),
+    }
+}
+
+/// 書き込み transaction の外で検証し、通常操作と CoS が同じ CAS の入力を使う。
+pub fn prepare_close_prepare_failure(
+    store: &SqliteStore,
+    task: TaskId,
+    release: &str,
+    close: PrepareFailureClose,
+    by: &str,
+    now: time::OffsetDateTime,
+) -> Result<(Delivery, Delivery, Event), crate::OpsError> {
+    let row = store.get(task)?.ok_or(crate::OpsError::NotFound(task))?;
+    let previous = store
+        .delivery_get(task)?
+        .ok_or_else(|| prepare_failure_conflict(task))?;
+    let failure = previous
+        .open_prepare_failure()
+        .filter(|f| f.release == release)
+        .filter(|_| row.status == task_core::Status::Done)
+        .ok_or_else(|| prepare_failure_conflict(task))?;
+    let (reason, promoted, note) = match close {
+        PrepareFailureClose::WaitRelease => (
+            task_core::PrepareFailureCloseReason::WaitRelease,
+            None,
+            None,
+        ),
+        PrepareFailureClose::Dismissed { note } => {
+            if note.trim().is_empty() {
+                return Err(crate::OpsError::Validation(
+                    "dismissed requires a non-empty note".into(),
+                ));
+            }
+            (
+                task_core::PrepareFailureCloseReason::Dismissed,
+                None,
+                Some(note),
+            )
+        }
+        PrepareFailureClose::Promoted { release } => (
+            task_core::PrepareFailureCloseReason::Promoted,
+            Some(release),
+            None,
+        ),
+    };
+    let event = Event::DeliveryPrepareFailureClosed {
+        head: failure.head.clone(),
+        reason,
+        by: by.into(),
+        release: promoted.clone(),
+        note: note.clone(),
+    };
+    let mut next = previous.clone();
+    if let Some(failure) = next.prepare_failure.as_mut() {
+        failure.closed = Some(task_core::PrepareFailureClosed {
+            at: now,
+            reason,
+            by: by.into(),
+            release: promoted,
+            note,
+        });
+    }
+    Ok((previous, next, event))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn close_prepare_failure_via(
+    store: &SqliteStore,
+    writes: &dyn crate::op_writes::OpWrites,
+    task: TaskId,
+    release: &str,
+    close: PrepareFailureClose,
+    by: &str,
+    now: time::OffsetDateTime,
+) -> Result<Delivery, crate::OpsError> {
+    let (previous, next, event) =
+        prepare_close_prepare_failure(store, task, release, close, by, now)?;
+    if !writes.delivery_save(Some(&previous), &next, &[event])? {
+        return Err(prepare_failure_conflict(task));
+    }
+    Ok(next)
+}
+
+pub fn close_prepare_failure(
+    store: &SqliteStore,
+    task: TaskId,
+    release: &str,
+    close: PrepareFailureClose,
+    by: &str,
+    now: time::OffsetDateTime,
+) -> Result<Delivery, crate::OpsError> {
+    close_prepare_failure_via(
+        store,
+        &crate::op_writes::PlainWrites(store),
+        task,
+        release,
+        close,
+        by,
+        now,
+    )
+}
+
+#[cfg(test)]
+#[path = "delivery/prepare_failure_inbox_tests.rs"]
+mod prepare_failure_inbox_tests;

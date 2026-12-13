@@ -68,6 +68,7 @@ impl Fixture {
             state,
             detail: String::new(),
             release: None,
+            prepare_failure: None,
             prepare_pid: None,
             notification: None,
             pushed_at: None,

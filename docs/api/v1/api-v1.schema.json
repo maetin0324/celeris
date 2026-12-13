@@ -1580,6 +1580,42 @@
           "type": "object"
         },
         {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "department": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "release": {
+              "type": "string"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskRef"
+            },
+            "type": {
+              "const": "delivery_prepare_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "head",
+            "release",
+            "department",
+            "detail",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-0121 D3: 完了した root の成果を main へ取り込み始められなかった（`Event::DeliverySkipped` の写し。\n正本は event）。同じ head の delivery が後で作られたら出さない。",
           "properties": {
             "at": {
@@ -5913,6 +5949,32 @@
         }
       ]
     },
+    "ClosePrepareFailureBody": {
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/CloseReason"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CloseReason": {
+      "enum": [
+        "wait_release",
+        "dismissed"
+      ],
+      "type": "string"
+    },
     "ClusterConfigView": {
       "description": "`[[clusters]]` 1 行の要約（ADR-0018 D7: `env` の値は出さない）。",
       "properties": {
@@ -9480,6 +9542,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prepare_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrepareFailure"
             },
             {
               "type": "null"
@@ -14504,6 +14576,68 @@
           "type": "object"
         },
         {
+          "description": "ADR 2026-12-12: repair を使い切った後の準備失敗。配送の行と同時に残す監査記録。",
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "release": {
+              "type": "string"
+            },
+            "type": {
+              "const": "delivery_prepare_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "head",
+            "release",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "準備失敗の項目を閉じた監査記録。task の状態は変えない。",
+          "properties": {
+            "by": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/PrepareFailureCloseReason"
+            },
+            "release": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "delivery_prepare_failure_closed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "head",
+            "reason",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-0121 D3: 対象案件の root で delivery（main への取り込み）を開始できなかった。状態は変えない\n監査イベント。(task, reason, head) ごとに高々 1 件（`head = null` は未解決の head）。",
           "properties": {
             "detail": {
@@ -17742,6 +17876,7 @@
         "credential_wait",
         "disk_full",
         "delivery_skipped",
+        "delivery_prepare_failed",
         "integration_request",
         "unintegrated",
         "stalled",
@@ -23407,6 +23542,74 @@
         "click"
       ],
       "type": "string"
+    },
+    "PrepareFailure": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "closed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrepareFailureClosed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "head",
+        "release",
+        "at"
+      ],
+      "type": "object"
+    },
+    "PrepareFailureCloseReason": {
+      "enum": [
+        "promoted",
+        "wait_release",
+        "dismissed"
+      ],
+      "type": "string"
+    },
+    "PrepareFailureClosed": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/PrepareFailureCloseReason"
+        },
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "reason",
+        "by"
+      ],
+      "type": "object"
     },
     "PriorityInput": {
       "anyOf": [
@@ -36417,6 +36620,9 @@
     "chat_thread_response": {
       "$ref": "#/$defs/ChatThreadResponse"
     },
+    "close_prepare_failure": {
+      "$ref": "#/$defs/ClosePrepareFailureBody"
+    },
     "cluster_connect_result": {
       "$ref": "#/$defs/ClusterConnectResult"
     },
@@ -37187,6 +37393,7 @@
     "release_promote",
     "release_promotion_preview",
     "delivery_list",
+    "close_prepare_failure",
     "repo_list",
     "repo_create",
     "repo_patch",

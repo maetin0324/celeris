@@ -42,3 +42,21 @@ DB migration・config 変更は無い。本番操作は行わない。昇格後�
 
 ## 提案
 無し。
+
+## 再提出（責務増大の修正）
+
+前回の `celeris:repo-health/1` は `size.responsibility-growth`（`delivery.rs` の `fn advance`）で不合格だった。
+通知済みの早期 return 前の昇格確認はそのままに、既存の通知送信から通知保存までを、同じ file の `notify_delivery_result` に移した。
+通知本文・宛先・重複の照合・CAS までの順序を維持し、移動元の処理は削除した。新しい状態・分岐・fallback・port は無い。
+設計は既存 ADR §5・6・8 のままで、新しい設計判断は無い。既存試験と再現試験の本文は変更していない。
+commit: `prepare-inbox daemon: extract delivery result notification from advance`。
+
+提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`（最後の同期後）。
+
+- `cargo nextest run -p celeris -E 'test(delivery::)'` → exit 0、52 passed、734 skipped、5.277 秒。再現3本も全て exit 0。初回 Reopen、再失敗の1項目・event1件、昇格の閉鎖理由とrelease、および既存の局所修復・Ready の試験を含む。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0、13.53 秒。vendor deno_core の既存 deprecated warning 1件。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0。
+- `git diff --check` と `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。scope は delivery.rs・再現試験・daemon.md の3 path。
+- `test-affected.sh` は指定どおり land leaf と段の統合が実行する。本番操作・release script の実行は無し。
+- `python3 scripts/dev/repo-health/repo_health.py --repo . --base "$CELERIS_WU_BASE" --head worktree --policy-version 1 --out <成果物ディレクトリ>/daemon-health.json` → exit 0、verdict=pass、fail_grade=0、new=0、worsened=0。`celeris:repo-health/1` と同じ検査器の report を確認し、`size.responsibility-growth` を含む必須 rule は全て pass。

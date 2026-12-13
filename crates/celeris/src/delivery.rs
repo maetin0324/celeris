@@ -949,41 +949,53 @@ fn advance(
                 },Some((task_core::Trigger::Reopen,Vec::new())))?;
                 return Ok(());
             }
-            // review run由来の固定MessageIdで、追記後に落ちても重複しない。
-            let id = MessageId(ulid::Ulid::from(
-                u128::from(d.review_run.parse::<ulid::Ulid>().unwrap_or(d.task_id.0))
-                    ^ 0x64656c6976657279u128,
-            ));
-            if !store
-                .message_list(&node.id, Some(d.project_id), 1000)?
-                .iter()
-                .any(|m| m.id == id)
-            {
-                let title = store.get(d.task_id)?.map(|t| t.title).unwrap_or_default();
-                let label = notice_label(&d);
-                let release = d
-                    .release
-                    .as_ref()
-                    .map(|s| format!("\n[リリース {s} を確認してデプロイ](/releases#release-{s})"))
-                    .unwrap_or_default();
-                // ADR-0051 Phase 106追記: origin への push 状況を 1 行足す（push=false で試みていなければ足さない）。
-                let push_line = if let Some(head) = d.pushed_at.is_some().then(|| d.head.clone()) {
-                    format!("\norigin へ push 済み: {head}")
-                } else if let Some(err) = d.push_error.as_deref().map(push_error_display) {
-                    format!("\n**push に失敗**: {err}。人が `git push` してください")
-                } else {
-                    String::new()
-                };
-                store.message_append(&Message { id, node_id: node.id, project_id: Some(d.project_id), role: MessageRole::Node, text: format!("【{label}・自動引き渡し結果】{title}\n{}\n[タスクと部署レビュー](/tasks/{}?tab=changes){}{}", d.detail, d.task_id, release, push_line), run_id: None, task_id: Some(d.task_id), metadata: None, created_at: now })?;
-                needs_user
-                    .then(|| store.cos_messages_project())
-                    .transpose()?;
-            }
-            d.notification = Some(id);
-            save_notification(store, old, &mut d, needs_user, now)?;
+            notify_delivery_result(store, old, &mut d, &node.id, needs_user, now)?;
         }
     }
     Ok(())
+}
+
+/// 配送結果を記録し、通知と準備失敗の保存へ進む。
+fn notify_delivery_result(
+    store: &SqliteStore,
+    old: &Delivery,
+    d: &mut Delivery,
+    node_id: &str,
+    needs_user: bool,
+    now: OffsetDateTime,
+) -> Result<(), StoreError> {
+    // review run由来の固定MessageIdで、追記後に落ちても重複しない。
+    let id = MessageId(ulid::Ulid::from(
+        u128::from(d.review_run.parse::<ulid::Ulid>().unwrap_or(d.task_id.0))
+            ^ 0x64656c6976657279u128,
+    ));
+    if !store
+        .message_list(node_id, Some(d.project_id), 1000)?
+        .iter()
+        .any(|m| m.id == id)
+    {
+        let title = store.get(d.task_id)?.map(|t| t.title).unwrap_or_default();
+        let label = notice_label(d);
+        let release = d
+            .release
+            .as_ref()
+            .map(|s| format!("\n[リリース {s} を確認してデプロイ](/releases#release-{s})"))
+            .unwrap_or_default();
+        // ADR-0051 Phase 106追記: origin への push 状況を 1 行足す（push=false で試みていなければ足さない）。
+        let push_line = if let Some(head) = d.pushed_at.is_some().then(|| d.head.clone()) {
+            format!("\norigin へ push 済み: {head}")
+        } else if let Some(err) = d.push_error.as_deref().map(push_error_display) {
+            format!("\n**push に失敗**: {err}。人が `git push` してください")
+        } else {
+            String::new()
+        };
+        store.message_append(&Message { id, node_id: node_id.to_owned(), project_id: Some(d.project_id), role: MessageRole::Node, text: format!("【{label}・自動引き渡し結果】{title}\n{}\n[タスクと部署レビュー](/tasks/{}?tab=changes){}{}", d.detail, d.task_id, release, push_line), run_id: None, task_id: Some(d.task_id), metadata: None, created_at: now })?;
+        needs_user
+            .then(|| store.cos_messages_project())
+            .transpose()?;
+    }
+    d.notification = Some(id);
+    save_notification(store, old, d, needs_user, now)
 }
 
 /// 通知と準備失敗の項目・監査を同じ CAS で記録する。

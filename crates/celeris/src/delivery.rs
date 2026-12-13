@@ -769,6 +769,133 @@ fn claim(
     })
 }
 
+/// MergeQueued の行を 1 段進める（[`advance`] の一部。task の done と作業ツリーの確認は済んでいる）。
+/// ADR 2026-12-13-tick-git-nfs-stall D3: 読みは全て [`claim`]（Merging の取得の前）。取得の後は早送り・取り込みの記録・push・
+/// release 準備の起動だけ。
+fn advance_merge_queued(
+    store: &SqliteStore,
+    config: &Config,
+    old: &Delivery,
+    repo: &Path,
+    now: OffsetDateTime,
+    bundled: Option<&health::CheckerId>,
+    limits: GitLimits,
+) -> Result<(), StoreError> {
+    let mut d = old.clone();
+    let self_repo = is_self_repo(config, repo);
+    match claim(store, repo, old, bundled, limits.read)? {
+        Claim::Merge => {}
+        Claim::Rereview { target, reason } => {
+            return request_rereview(store, old, &target, &reason);
+        }
+        // 取得の前で不成立が決まった: 今の Merging→Blocked と同じ detail を MergeQueued→Blocked で書く。
+        Claim::Block(detail) => {
+            d.state = State::Blocked;
+            d.detail = format!("{MERGE_BASE_FAILURE}{detail}");
+            store.delivery_save(Some(old), &d)?;
+            return Ok(());
+        }
+        // ADR 2026-12-13-tick-git-nfs-stall D3: 答えが無い。行も events も書かず次の pass へ。
+        Claim::Unknown(Unknown(why)) => {
+            tracing::warn!(
+                task_id = %old.task_id,
+                repo = %repo.display(),
+                reason = %why,
+                "delivery: git read gave no answer; row left as merge_queued for the next pass"
+            );
+            return Ok(());
+        }
+    }
+    d.state = State::Merging;
+    if !store.delivery_save(Some(old), &d)? {
+        return Ok(());
+    }
+    let claimed = d.clone();
+    match ff_merge(repo, &d, limits) {
+        Ok(()) => {
+            // ADR parallel integration D4 付記: main が head を含んだので、この配送の未回答の統合依頼は
+            // 統合済み。受信箱から消す（回答の記録だけで、配送の再試行は起こさない）。
+            store.integration_requests_close(
+                d.task_id,
+                task_core::integration_request::DELIVERY_ORIGIN,
+                task_core::integration_request::INTEGRATED_ANSWER,
+                Some(&format!(
+                    "統合済み: {} が {} を取り込んだ",
+                    d.default_branch, d.head
+                )),
+                task_core::DAEMON_ACTOR,
+            )?;
+            if self_repo {
+                d.state = State::Preparing;
+                d.release = Some(d.head[..12].into());
+                d.detail =
+                    "部署内レビュー合格・マージ済み。ビルドとリリース検証を実行中です".into();
+            } else {
+                // ADR 2026-10-16-project-auto-integrate D3: 自己リポジトリ以外は取り込みで止める
+                // （release 準備・promote には進まない）。
+                d.state = State::Ready;
+                d.detail = format!(
+                    "部署内レビュー合格・{} へ取り込み済み（release なし）",
+                    d.default_branch
+                );
+            }
+            // ADR-0051 Phase 106: release.sh（start_prepare）を起こす前にoriginへpush。
+            // 失敗してもrelease準備は止めない（下のstart_prepareはこの結果を待たない）。
+            if config.selfdeploy.push && has_remote(repo, &config.selfdeploy.push_remote) {
+                match push_merged(
+                    repo,
+                    &config.selfdeploy.push_remote,
+                    &d.default_branch,
+                    PUSH_TIMEOUT,
+                ) {
+                    Ok(()) => d.pushed_at = Some(now),
+                    Err(e) => d.push_error = Some(e),
+                }
+            }
+        }
+        Err(detail) => {
+            d.state = State::Blocked;
+            d.detail = detail;
+        }
+    }
+    if !store.delivery_save(Some(&claimed), &d)? {
+        return Ok(());
+    }
+    if matches!(d.state, State::Preparing | State::Ready) {
+        let mut integration = task_core::TaskIntegration::new(
+            d.task_id,
+            Some(d.repo_id),
+            &d.repo,
+            task_core::IntegrationMethod::Merge,
+            task_core::IntegrationState::Done,
+            now,
+        )
+        .with_detail(format!(
+            "部署のレビュアーの承認により {} を取り込み。worktreeとブランチは証跡として保持",
+            d.head
+        ));
+        integration.merged_at = Some(now);
+        store.integration_put(&integration)?;
+        // 2026-11-05 付記 D6: 取り込みの事実は merge をした場所が書く（sweep の 300 秒周期を待たない）。
+        // project controller は IntegrationMerged が出るまで root を取り込み済みと数えない。
+        store.task_integration_upsert(&task_core::TaskRepoIntegrationState {
+            task_id: d.task_id,
+            repo_id: d.repo_id,
+            branch: d.branch.clone(),
+            head_sha: d.head.clone(),
+            state: task_core::TaskRepoIntegrationStatus::Integrated,
+            reason: None,
+            actor: task_core::DAEMON_ACTOR.to_owned(),
+            checked_at: now,
+            updated_at: now,
+        })?;
+        if d.state == State::Preparing {
+            start_prepare(store, config, &d)?;
+        }
+    }
+    Ok(())
+}
+
 /// `bundled` は同梱の検査器（[`tick`] が読んで渡す。[`check_required_evidence`] の適用判定に使う）。
 fn advance(
     store: &SqliteStore,
@@ -785,7 +912,6 @@ fn advance(
     let mut d = old.clone();
     let repo_buf = delivery_repo(store, config, old);
     let repo = &repo_buf;
-    let self_repo = is_self_repo(config, repo);
     if old.state == State::MergeQueued {
         if !store
             .get(old.task_id)?
@@ -821,117 +947,7 @@ fn advance(
             }
         }
         State::MergeQueued => {
-            match claim(store, repo, old, bundled, limits.read)? {
-                Claim::Merge => {}
-                Claim::Rereview { target, reason } => {
-                    return request_rereview(store, old, &target, &reason);
-                }
-                // 取得の前で不成立が決まった: 今の Merging→Blocked と同じ detail を MergeQueued→Blocked で書く。
-                Claim::Block(detail) => {
-                    d.state = State::Blocked;
-                    d.detail = format!("{MERGE_BASE_FAILURE}{detail}");
-                    store.delivery_save(Some(old), &d)?;
-                    return Ok(());
-                }
-                // ADR 2026-12-13-tick-git-nfs-stall D3: 答えが無い。行も events も書かず次の pass へ。
-                Claim::Unknown(Unknown(why)) => {
-                    tracing::warn!(
-                        task_id = %old.task_id,
-                        repo = %repo.display(),
-                        reason = %why,
-                        "delivery: git read gave no answer; row left as merge_queued for the next pass"
-                    );
-                    return Ok(());
-                }
-            }
-            d.state = State::Merging;
-            if !store.delivery_save(Some(old), &d)? {
-                return Ok(());
-            }
-            let claimed = d.clone();
-            match ff_merge(repo, &d, limits) {
-                Ok(()) => {
-                    // ADR parallel integration D4 付記: main が head を含んだので、この配送の未回答の統合依頼は
-                    // 統合済み。受信箱から消す（回答の記録だけで、配送の再試行は起こさない）。
-                    store.integration_requests_close(
-                        d.task_id,
-                        task_core::integration_request::DELIVERY_ORIGIN,
-                        task_core::integration_request::INTEGRATED_ANSWER,
-                        Some(&format!(
-                            "統合済み: {} が {} を取り込んだ",
-                            d.default_branch, d.head
-                        )),
-                        task_core::DAEMON_ACTOR,
-                    )?;
-                    if self_repo {
-                        d.state = State::Preparing;
-                        d.release = Some(d.head[..12].into());
-                        d.detail =
-                            "部署内レビュー合格・マージ済み。ビルドとリリース検証を実行中です"
-                                .into();
-                    } else {
-                        // ADR 2026-10-16-project-auto-integrate D3: 自己リポジトリ以外は取り込みで止める
-                        // （release 準備・promote には進まない）。
-                        d.state = State::Ready;
-                        d.detail = format!(
-                            "部署内レビュー合格・{} へ取り込み済み（release なし）",
-                            d.default_branch
-                        );
-                    }
-                    // ADR-0051 Phase 106: release.sh（start_prepare）を起こす前にoriginへpush。
-                    // 失敗してもrelease準備は止めない（下のstart_prepareはこの結果を待たない）。
-                    if config.selfdeploy.push && has_remote(repo, &config.selfdeploy.push_remote) {
-                        match push_merged(
-                            repo,
-                            &config.selfdeploy.push_remote,
-                            &d.default_branch,
-                            PUSH_TIMEOUT,
-                        ) {
-                            Ok(()) => d.pushed_at = Some(now),
-                            Err(e) => d.push_error = Some(e),
-                        }
-                    }
-                }
-                Err(detail) => {
-                    d.state = State::Blocked;
-                    d.detail = detail;
-                }
-            }
-            if !store.delivery_save(Some(&claimed), &d)? {
-                return Ok(());
-            }
-            if matches!(d.state, State::Preparing | State::Ready) {
-                let mut integration = task_core::TaskIntegration::new(
-                    d.task_id,
-                    Some(d.repo_id),
-                    &d.repo,
-                    task_core::IntegrationMethod::Merge,
-                    task_core::IntegrationState::Done,
-                    now,
-                )
-                .with_detail(format!(
-                    "部署のレビュアーの承認により {} を取り込み。worktreeとブランチは証跡として保持",
-                    d.head
-                ));
-                integration.merged_at = Some(now);
-                store.integration_put(&integration)?;
-                // 2026-11-05 付記 D6: 取り込みの事実は merge をした場所が書く（sweep の 300 秒周期を待たない）。
-                // project controller は IntegrationMerged が出るまで root を取り込み済みと数えない。
-                store.task_integration_upsert(&task_core::TaskRepoIntegrationState {
-                    task_id: d.task_id,
-                    repo_id: d.repo_id,
-                    branch: d.branch.clone(),
-                    head_sha: d.head.clone(),
-                    state: task_core::TaskRepoIntegrationStatus::Integrated,
-                    reason: None,
-                    actor: task_core::DAEMON_ACTOR.to_owned(),
-                    checked_at: now,
-                    updated_at: now,
-                })?;
-                if d.state == State::Preparing {
-                    start_prepare(store, config, &d)?;
-                }
-            }
+            advance_merge_queued(store, config, old, repo, now, bundled, limits)?;
         }
         State::Merging => {
             // 再起動を跨いだ外部操作は自動で再実行しない。

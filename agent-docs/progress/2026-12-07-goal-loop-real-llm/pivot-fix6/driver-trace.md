@@ -70,6 +70,11 @@ python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py -v -k unanswere
   `Trial.strategy_v2_check` の ast を `git show $CELERIS_WU_BASE:scripts/dev/long-horizon-pilot/driver.py` と比べ、5 つとも same（exit 0）。
 - 受け入れ条件 2: `git diff --stat $CELERIS_WU_BASE` の変更は `scripts/dev/long-horizon-pilot/driver.py`・`test_driver_standin.py` とこの記録だけ。
   C11 の fixtures（`tests/fixtures/long-horizon/`）・`pilot_gate.py`・評価の script・承認の記録（`approval-item5.json`）に差分は無い。
+  `git diff --quiet $CELERIS_WU_BASE -- tests/fixtures/long-horizon scripts/dev/long-horizon-pilot/pilot_gate.py scripts/dev/goal-loop-eval
+  agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json` は exit 0。`sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は上の 3 つだけ。
+- `bash scripts/dev/test-affected.sh`: exit 0（301 秒。対象の crate は 0 件、repo-health は verdict=pass・`size.responsibility-growth` pass・
+  new 0、long-horizon-pilot の Python の試験も通る）。
+- `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
 
 ## driver.py の行数（最初の commit の検査の不合格）
 

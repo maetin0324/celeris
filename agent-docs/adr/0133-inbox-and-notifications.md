@@ -537,3 +537,5 @@ smoke と同じ台本）を手元で再現し、修正後の debug build で煙�
   消した。`[notify]` に 4 欄を書くと読み込みエラーになる（`deny_unknown_fields`。試験 `config/tests.rs` の
   `[notify]` の節）。経路ごとの最終送信時刻（`inbox_new_last_sent_at`・`digest_last_sent_at`）は残る（試験
   `get_notify_status_exposes_the_last_successful_sends`。旧名 `get_notify_status_exposes_route_settings_and_last_successful_sends`）。
+
+> 付記（2026-12-12）: 受信箱の kind に `delivery_prepare_failed`（[delivery-repair] を使い切った後の release 準備の失敗）を足す。D2・D4 のとおり配送の行（欄 `prepare_failure`）から導く派生の項目で、選択肢は `wait_release`・`close`（`POST /api/v1/tasks/{id}/delivery/prepare-failure/close` に写す）。通知 `delivery` は残し、D1.5 の重複には当たらない（別の出来事から作る）。[2026-12-12-delivery-prepare-failure-inbox](2026-12-12-delivery-prepare-failure-inbox.md)。

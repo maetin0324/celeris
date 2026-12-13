@@ -1,8 +1,8 @@
 use super::*;
 use std::path::PathBuf;
 use task_core::{
-    ArtifactRef, Budget, Check, Criterion, SqliteStore, TaskKind, Tier, Trigger, WorkerHint,
-    WorkspaceSpec,
+    ArtifactRef, Budget, Check, Criterion, ExecutionLimits, SqliteStore, TaskKind, Tier, Trigger,
+    WorkerHint, WorkspaceSpec,
 };
 use time::OffsetDateTime;
 
@@ -1706,5 +1706,73 @@ fn replay_rebuilds_decisions_and_child_links() {
     assert_eq!(
         fixed.iter().find(|u| u.key == "p1").unwrap().child_task_id,
         Some(child.id.to_string())
+    );
+}
+
+// 現行の一般決定だけの replay 試験では、新しい意味検証で旧計画の seq が変わる穴を検出できない。
+#[test]
+fn v2_question_replay_keeps_historical_reserved_decision_plan_sequences() {
+    let mut spec: ExecutionPlanSpec = serde_json::from_str(include_str!(
+        "../../../task-core/testdata/execution-plan/v3-browser.json"
+    ))
+    .unwrap();
+    spec.units.reverse();
+    let adopted = task_core::validate_with(
+        &spec,
+        ExecutionLimits::permissive(),
+        &[],
+        task_core::PlanContext {
+            origin: task_core::PlanOrigin::Human,
+            depth: 1,
+        },
+    )
+    .unwrap();
+    let expected: Vec<_> = task_core::materialized_order(&spec, &adopted.topological_order)
+        .into_iter()
+        .map(|u| u.key)
+        .collect();
+    let input: Vec<_> =
+        task_core::materialized_order(&spec, &(0..spec.units.len()).collect::<Vec<_>>())
+            .into_iter()
+            .map(|u| u.key)
+            .collect();
+    assert_ne!(expected, input, "fixture must detect input-order fallback");
+    // 旧版で採用された events を再現する。予約 key を含む spec 自体は削らず復元する。
+    spec.decisions[0].key = task_core::strategy::approval_decision_key(2);
+    assert!(
+        task_core::validate_with(
+            &spec,
+            ExecutionLimits::permissive(),
+            &[],
+            task_core::PlanContext {
+                origin: task_core::PlanOrigin::Human,
+                depth: 1
+            },
+        )
+        .is_err()
+    );
+    let store = SqliteStore::open_in_memory().unwrap();
+    let task = sample_task(Status::Running);
+    store.insert(&task).unwrap();
+    store
+        .append_event(
+            task.id,
+            &Event::ExecutionPlanned {
+                plan_id: "historical".into(),
+                version: 1,
+                origin: task_core::PlanOrigin::Human,
+                supersedes: None,
+                reason: None,
+                plan: Box::new(spec),
+            },
+        )
+        .unwrap();
+    let events = store.event_rows_for(task.id, None, usize::MAX).unwrap();
+    let (mut units, runs) = rebuild_work_units_and_runs(task.id, &events);
+    assert!(runs.is_empty());
+    units.sort_by_key(|u| u.seq);
+    assert_eq!(
+        units.iter().map(|u| &u.key).collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
     );
 }

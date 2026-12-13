@@ -8,6 +8,8 @@
 use super::*;
 use rusqlite::Connection;
 
+type ProjectWakeRow = (i64, String, String, Option<i64>, Option<String>);
+
 fn t(s: &str) -> OffsetDateTime {
     OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).unwrap()
 }
@@ -22,7 +24,7 @@ fn wake(key: &str, kind: ProjectWakeKind) -> NewProjectWake {
     }
 }
 
-fn rows(conn: &Connection) -> Vec<(i64, String, String, Option<i64>, Option<String>)> {
+fn rows(conn: &Connection) -> Vec<ProjectWakeRow> {
     let mut stmt = conn
         .prepare(
             "SELECT id, wake_key, kind, source_event_id, consumed_by FROM project_wakes ORDER BY id",

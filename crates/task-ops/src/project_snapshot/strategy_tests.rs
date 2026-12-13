@@ -251,6 +251,8 @@ fn goal_loop_strategy_root_snapshot_carries_the_approved_selected_candidate() {
 
 #[test]
 fn goal_loop_strategy_root_snapshot_omits_unapproved_stale_or_unselected() {
+    type EditCase = (&'static str, Box<dyn FnOnce(&mut Value)>);
+
     // 承認済みの版が無い案件（決定も文書も無い）。
     let w = World::new();
     assert_eq!(w.strategy(), None);
@@ -272,7 +274,7 @@ fn goal_loop_strategy_root_snapshot_omits_unapproved_stale_or_unselected() {
     }
 
     // 承認した版の文書が壊れている・実験段階・selected が却下済み・selected が 2 件。
-    let cases: [(&str, Box<dyn FnOnce(&mut Value)>); 5] = [
+    let cases: [EditCase; 5] = [
         ("no selected", Box::new(|_: &mut Value| {})),
         (
             "rejected selected",

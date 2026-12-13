@@ -27,3 +27,95 @@ pub(in crate::dispatcher) struct TestHooks {
     /// に 1 回だけ呼ぶ一回フック（`take` する）。別の接続（保持者の instance の store）の `renew_lease` の割り込みを再現する。
     pub(in crate::dispatcher) after_reclaim_decision: Option<Box<dyn FnOnce(TaskId) + Send>>,
 }
+
+/// Prepare through the existing query path, waking on flight completion rather than elapsed sleep.
+/// Subscribe before reading so completion between the read and wait cannot be lost.
+pub(super) fn wait_for_repo_facts<T>(
+    facts: &crate::repo_facts::RepoFacts,
+    mut read: impl FnMut() -> Result<T, ()>,
+) -> T {
+    let runtime = tokio::runtime::Handle::try_current().err().map(|_| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("probe runtime")
+    });
+    let _entered = runtime.as_ref().map(|rt| rt.enter());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let (sequence, changed) = &facts.completed;
+    loop {
+        let observed = *sequence.lock().expect("probe completion sequence");
+        if let Ok(value) = read() {
+            return value;
+        }
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .expect("repo facts did not finish");
+        let (current, timeout) = changed
+            .wait_timeout_while(
+                sequence.lock().expect("probe completion sequence"),
+                remaining,
+                |current| *current == observed,
+            )
+            .expect("probe completion wait");
+        assert!(
+            !timeout.timed_out() || *current != observed,
+            "repo facts did not finish"
+        );
+    }
+}
+
+// Existing workspace fixtures only check the final base, not the read-to-wait race.
+#[test]
+fn tick_git_stall_repo_completion_between_read_and_wait_is_retained() {
+    let facts = crate::repo_facts::RepoFacts::default();
+    let mut reads = 0;
+    let value = wait_for_repo_facts(&facts, || {
+        reads += 1;
+        if reads == 1 {
+            let (sequence, changed) = &facts.completed;
+            *sequence.lock().unwrap() += 1;
+            changed.notify_all();
+            Err(())
+        } else {
+            Ok("ready")
+        }
+    });
+    assert_eq!(value, "ready");
+    assert_eq!(reads, 2);
+}
+
+#[test]
+fn tick_git_stall_repo_completion_wakes_all_preparation_waiters() {
+    let facts = crate::repo_facts::RepoFacts::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let waiters: Vec<_> = (0..2)
+            .map(|_| {
+                let facts = &facts;
+                let tx = tx.clone();
+                scope.spawn(move || {
+                    let mut first = true;
+                    wait_for_repo_facts(facts, || {
+                        if first {
+                            first = false;
+                            tx.send(()).unwrap();
+                            Err(())
+                        } else {
+                            Ok(())
+                        }
+                    });
+                })
+            })
+            .collect();
+        for _ in 0..2 {
+            rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        }
+        let (sequence, changed) = &facts.completed;
+        *sequence.lock().unwrap() += 1;
+        changed.notify_all();
+        for waiter in waiters {
+            waiter.join().unwrap();
+        }
+    });
+}

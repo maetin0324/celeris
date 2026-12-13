@@ -311,3 +311,14 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 - 配送の ff の終了時に該当 repo の cache 世代を更新する。以前の世代で開始した probe の答えも捨てる。
 - 受け入れ検査・未解決の試験一覧は [旧offtick記録](../progress/2026-12-13-tick-git-nfs-stall/offtick.md)、引継ぎ後の診断結果とD5範囲記録は [inherit記録](../progress/2026-12-13-tick-git-nfs-stall/inherit.md) に記載する。
 - 引継ぎ後に指定された continuation 試験は exit 0（1 passed）だった。旧leafの一括試験に記録された task-dispatch 244件と campaign 1件は未解消であり、今回の単独 pass をそれらの成功とは扱わない。
+
+## 11. probe-events: 完了の出来事待ち（2026-12-13）
+
+実装前 brief:
+1. 原因: 非同期 probe 後の fixture が sleep poll し、完了と次の query の準備の関係を表せていない。旧244件の全原因は未分類。
+2. owner: `repo_facts::Flight` が publish と drop を管理し、`dispatcher/tests/hooks` が試験の準備を管理する。
+3. 再利用: `try_task_workspaces_for` と `base_for` の既存 query/世代照合を再実行する。新たな base 選択は実装しない。
+4. 採用: RepoFacts に完了の連番と Condvar を持ち、Flight の drop が枠を解放した後に通知する。待機側は読みの前に連番を取得し、読みと待機の間の通知も取り逃さない。同期 fixture は既存の blocking probe を待つだけで、同期 git は実行しない。
+5. 追加: process 内の完了連番と通知。task 状態ではなく、答えの正本にもならない。fallback・port・切替は無し。試験用の待機関数は既存 tests/hooks に置く。
+6. 撤去: `wait_for_repo_facts` の2ms sleep poll。既存の30秒上限は失敗時の診断だけに使い、延長しない。
+7. 不変条件: publish 前は不明、世代破棄で枠を解放しない、drop 後に query と世代を再確認する。完了通知は結果の成功を意味しない。既存の世代試験に加え、読みと待機の間の完了、複数待機者、異なるquery・世代の再確認を決定的に試験する。既存試験は通知を持たず、この競合を検出できない。

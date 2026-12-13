@@ -2,7 +2,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::Instant,
 };
 use task_core::{Task, WorkspaceSpec};
@@ -31,7 +31,11 @@ struct Observation {
 
 /// Process-local cache derived from git; the workspace marker becomes authoritative after creation.
 #[derive(Default)]
-pub struct RepoFacts(Mutex<HashMap<PathBuf, Entry>>);
+pub struct RepoFacts {
+    entries: Mutex<HashMap<PathBuf, Entry>>,
+    // A completion sequence, not an answer: consumers must recheck their query/generation.
+    pub(crate) completed: (Mutex<u64>, Condvar),
+}
 
 impl RepoFacts {
     pub(crate) fn get(
@@ -41,7 +45,7 @@ impl RepoFacts {
         tick: u64,
     ) -> Option<Option<BaseRef>> {
         let mut entries = self
-            .0
+            .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries.entry(repo.to_path_buf()).or_default();
@@ -99,7 +103,7 @@ impl RepoFacts {
     /// A local merge invalidates even the results of an older probe still running.
     pub fn invalidate(&self, repo: &Path) {
         let mut entries = self
-            .0
+            .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = entries.get_mut(repo) {
@@ -119,7 +123,7 @@ impl Flight {
     fn publish(&self, results: Vec<(Query, Result<Option<BaseRef>, String>)>) {
         let mut entries = self
             .cache
-            .0
+            .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(entry) = entries.get_mut(&self.repo) else {
@@ -146,12 +150,20 @@ impl Drop for Flight {
     fn drop(&mut self) {
         let mut entries = self
             .cache
-            .0
+            .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = entries.get_mut(&self.repo) {
             entry.running = false;
         }
+        // Release the facts lock before notifying: a waiter may be reading those facts.
+        drop(entries);
+        let (sequence, changed) = &self.cache.completed;
+        let mut sequence = sequence
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *sequence = sequence.wrapping_add(1);
+        changed.notify_all();
     }
 }
 
@@ -277,7 +289,11 @@ mod tests {
             ..Entry::default()
         };
         entry.answers.insert(query.clone(), None);
-        cache.0.lock().expect("cache").insert(repo.clone(), entry);
+        cache
+            .entries
+            .lock()
+            .expect("cache")
+            .insert(repo.clone(), entry);
         let flight = Flight {
             cache: Arc::clone(&cache),
             repo: repo.clone(),
@@ -295,7 +311,7 @@ mod tests {
             })),
         )]);
         {
-            let entries = cache.0.lock().expect("cache");
+            let entries = cache.entries.lock().expect("cache");
             assert!(
                 entries[&repo].running,
                 "invalidation must not release single-flight"
@@ -303,6 +319,66 @@ mod tests {
             assert!(entries[&repo].answers[&query].is_none());
         }
         drop(flight);
-        assert!(!cache.0.lock().expect("cache")[&repo].running);
+        assert!(!cache.entries.lock().expect("cache")[&repo].running);
+    }
+
+    // Base selection tests do not check that rejected/failed flights still wake pending queries.
+    #[test]
+    fn tick_git_stall_repo_drop_notifies_after_releasing_the_slot() {
+        let cache = Arc::new(RepoFacts::default());
+        let repo = PathBuf::from("repo");
+        let first = Query::default();
+        let second = Query {
+            parent: Some("parent".into()),
+            ..Query::default()
+        };
+        let mut entry = Entry {
+            running: true,
+            ..Entry::default()
+        };
+        entry.answers.insert(first.clone(), None);
+        cache.entries.lock().unwrap().insert(repo.clone(), entry);
+        let flight = Flight {
+            cache: Arc::clone(&cache),
+            repo: repo.clone(),
+            generation: 0,
+        };
+        // A second query arrives after the first flight has captured its query set.
+        assert!(cache.get(&repo, second.clone(), 0).is_none());
+        cache.invalidate(&repo);
+        assert_eq!(*cache.completed.0.lock().unwrap(), 0);
+        flight.publish(vec![(first.clone(), Ok(None))]);
+        assert!(cache.entries.lock().unwrap()[&repo].answers[&first].is_none());
+        assert_eq!(*cache.completed.0.lock().unwrap(), 0);
+        drop(flight);
+        assert_eq!(*cache.completed.0.lock().unwrap(), 1);
+        let entries = cache.entries.lock().unwrap();
+        assert!(!entries[&repo].running);
+        assert!(entries[&repo].requested.contains(&second));
+        assert!(entries[&repo].answers[&second].is_none());
+    }
+
+    #[test]
+    fn tick_git_stall_repo_error_is_unknown_and_drop_notifies() {
+        let cache = Arc::new(RepoFacts::default());
+        let repo = PathBuf::from("repo");
+        cache.entries.lock().unwrap().insert(
+            repo.clone(),
+            Entry {
+                running: true,
+                started_tick: Some(0),
+                ..Entry::default()
+            },
+        );
+        let flight = Flight {
+            cache: Arc::clone(&cache),
+            repo: repo.clone(),
+            generation: 0,
+        };
+        flight.publish(vec![(Query::default(), Err("unreadable".into()))]);
+        assert!(cache.get(&repo, Query::default(), 0).is_none());
+        drop(flight);
+        assert_eq!(*cache.completed.0.lock().unwrap(), 1);
+        assert!(!cache.entries.lock().unwrap()[&repo].running);
     }
 }

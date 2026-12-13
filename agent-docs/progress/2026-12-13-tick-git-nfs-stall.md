@@ -36,8 +36,6 @@ updated: 2026-12-13
 - `tick-git-stall claim: 元の候補検証 assert を保持して入れ子の結果を平坦化する` — 再提出の assert 削除 check を修正。test-affected は 995 passed、clippy・fmt とも exit 0（詳細は claim.md）。
 
 ## 未解決
-- 計画の `repro`・`offtick` は配送の pass が対象で、今回止まった `resolve_base`（ADR D5）を含まない。この task の 2 unit の対象に D5 を足す replan か、
-  D5 を別 task にするかは人の決定（unit `adr` の result.json の decisions `widen-scope`）。
 - 同時刻に D だった別の `git merge-base` の呼び出し元、NFS で D の git が SIGKILL で終了するかは未確認（ADR §7）。
 - `task_ops::changes::run` の SIGKILL の後の待ちに上限が無いので、書き込みの段の中で merge の git が D state のときは D4 の上限を超えうる（ADR D4・§7）。
 
@@ -57,3 +55,11 @@ updated: 2026-12-13
   観測は各 3 秒・合計最大 9 秒（git の 20 秒の上限より短い）の出来事待ち。別 repo の WorkerStarted を dispatch の証拠にする。
 - 不変条件は「git が返らない間も heartbeat・handoff・別 repo の dispatch が進む」。既存の試験は git 停止を作らず検出できない。
   本体の変更や seam は無い。詳細・対照確認・片付けは [repro.md](2026-12-13-tick-git-nfs-stall/repro.md)。
+
+### repro の検査（提出時の HEAD。基準は $CELERIS_WU_BASE）
+- `bash scripts/dev/test-affected.sh` → exit 100、998 tests run、995 passed、3 failed（追加の再現だけ）、2 skipped。repo health は exit 0、new=0・worsened=0。
+- `cargo clippy --workspace --all-targets -- -D warnings`・`cargo fmt --all -- --check` → ともに exit 0。
+- `sh scripts/dev/progress-index.sh --check`・`sh "$CELERIS_WU_SCOPE_PATHS"` → ともに exit 0。変更は進捗と試験の 4 file のみ。本体の差分はゼロ。
+- gate の待ちを外す対照確認 → exit 0、3 passed。最終的な試験は gate を戻して exit 100。
+- 記録 commit: `tick-git-stall repro: 再現の失敗と必須検査の結果を記録する`。
+- repro unit の完了日: 2026-12-13。git を tick の外へ移す修正は後続 offtick unit が行う。

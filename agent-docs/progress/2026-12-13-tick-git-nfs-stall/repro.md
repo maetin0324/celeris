@@ -1,15 +1,17 @@
 ---
 title: tick の git 停止の再現試験
 tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN]
-status: running
+status: done
 updated: 2026-12-13
 ---
 # tick の git 停止の再現試験
 
+完了日: 2026-12-13
+
 ## 実装前 brief
 1. 根本原因: tick の thread が登録 repo に同期で git を起こして待つ。heartbeat・handoff・dispatch が止まる。
 2. owner: `celeris::daemon::tick_loop`・`celeris::delivery` と `task_dispatch::dispatcher::workspaces` の base 解決。本 unit は試験だけを変える。
-   owner の索引は `docs/architecture-map.md` の「ワークスペース/worktree 準備」「デーモン/引き継ぎ」の行、設計は本 task の ADR D1〜D7。
+   owner の索引は `docs/architecture-map.md:116` の「ワークスペース/worktree 準備」（task-worker::local_worktree）。tick loop・配送の具体的な owner と設計は本 task の ADR §2・D1〜D7。
 3. 再利用先: `tests/instance_handoff.rs` の Env・task fixture、`tests/support/wait.rs` の条件待ち、実際の daemon binary・SQLite store。
 4. 選択肢: process 全体の PATH を変える方法は他の試験に影響する。子 daemon の PATH だけに shim を入れ、本物の tick loop を通す。
 5. 追加: 試験専用の FIFO と child process の guard。本体の状態・分岐・fallback・port は追加しない。
@@ -52,7 +54,23 @@ shim の FIFO `read` だけを一時的に no-op にし、同じ 3 試験を実�
 - gate 到達・handoff 要求の永続化・開放後の git 終了の assert は通り、目的の停止を検出した。
 
 ## 検査
-検査結果は完了時に追記する。意図した red 試験なので `test-affected.sh` でもこの 3 件は失敗する。本体を直す offtick unit が green にする。
+提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`。同期・本体の変更は行っていない。
+- `bash scripts/dev/test-affected.sh --list` → exit 0、対象は celeris・celerisctl。
+- `bash scripts/dev/test-affected.sh` → exit 100。998 tests run、995 passed（2 slow）、3 failed、2 skipped。
+  失敗は追加した `tick_git_stall_*` の 3 件のみ。意図した red 試験で、本体を直す offtick unit が green にする。nextest の失敗により後段の doc test は未実行。
+- 同コマンド内の repo health → exit 0、new=0・worsened=0、検査器の試験と gate の試験も pass。
+- 初回は control-ts の offline tarball 欠落で exit 1。`pnpm install --offline --frozen-lockfile` で postcss の欠落を確認し、
+  `pnpm install --frozen-lockfile`（exit 0）で依存を取得した。lockfile の変更は無し。再試行は共有検査枠の read-only で exit 2。
+  権限付きの同コマンドで既存の共有検査枠を使い、上記の 998 件を実行できた。検査枠の迂回はしていない。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（celeris の試験 target を含む）。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変更は task の進捗 2 file と celeris の試験 2 file のみ。
+- `git diff --exit-code "$CELERIS_WU_BASE" -- crates/celeris/src crates/task-api crates/task-ops crates/task-dispatch crates/task-worker` → exit 0、本体の差分ゼロ。
+
+## 変更の commit
+- `tick-git-stall repro: FIFO の git 停止中の heartbeat・handoff・dispatch を再現する`
+- `tick-git-stall repro: 再現の失敗と必須検査の結果を記録する`
 
 ## 未解決
 - この unit は修正前の失敗を残す。tick の外への移動・handoff 排他・probe は後続 offtick unit の担当。

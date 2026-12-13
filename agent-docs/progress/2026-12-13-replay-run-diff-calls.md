@@ -198,10 +198,32 @@ cargo nextest run -p task-ops --no-fail-fast -E 'test(/::(race_tests|replan_stal
 - `replay-run-diff-calls: 1 つの試験の中で replay の run の差を捨てていた呼び出しを共有の検査か全件の確認に揃える`
 - `replay-run-diff-calls: needed_before_hold_settle_race の repair の replay の確かめを共有の検査に揃える（work unit の欄の絞りは fixture の差が消えて不要）`
 - `replay-run-diff-calls progress: 進捗（呼び出しの一覧・揃え方・git grep・変異での確認）`
+- `replay-run-diff-calls progress: 提出時の HEAD の検査（test-affected.sh・clippy・fmt）の結果を書く`
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（検査の後に書く）
+検査の途中で main が 10 commit 進んだ（credentiald の call_raw の task。`crates/celeris-credentiald/` と進捗・ADR。この branch の file との
+重なり 0 件）ので、branch を main に rebase してから流し直した。以下は rebase の後の HEAD（commit「replay-run-diff-calls progress: 進捗…」。
+この節を書き足した commit は進捗の file だけ）で実行した結果:
+
+```
+bash scripts/dev/test-affected.sh                         → exit 0（1266 秒）
+  対象: celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・task-ops・task-worker と web の typecheck+unit
+  repo-health: verdict=pass exit=0 findings=742 fail_grade=0 new=0 worsened=0 existing=742、repo_health_gate: all checks passed
+  nextest: 7341 tests run: 7341 passed (30 slow), 33 skipped
+  web: Test Files 108 passed (108)、Tests 777 passed (777)
+  script bundle SKIP: 0 件
+  終わりの rm の own-eval の Permission denied は scratch の後片付けの出力で、exit は 0 のまま
+cargo clippy --workspace --all-targets -- -D warnings     → exit 0（70 秒）
+cargo fmt --all -- --check                                → exit 0（出力 0 行）
+git grep の (a)・(b)・(c)（上の節）                         → 0・0 行・0
+git diff --name-only $(git merge-base HEAD main) HEAD | grep -vE '/tests/|_tests\.rs$|/tests\.rs$|^agent-docs/progress/' → 0 行
+sh scripts/dev/progress-index.sh --check                  → exit 0
+sh scripts/dev/check-doc-links.sh                         → exit 0
+```
+
+- rebase の前の HEAD でも test-affected.sh は exit 0（1302 秒、nextest 7341 passed、web 777 passed、repo health pass）、clippy は exit 0
+  （109 秒）、fmt は exit 0 だった。
 
 ## 未解決
 

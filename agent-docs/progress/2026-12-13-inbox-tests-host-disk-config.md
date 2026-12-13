@@ -100,6 +100,15 @@ guard と disk_watch が走らないので直していない。製品 code、ass
 - `cargo clippy --workspace --all-targets -- -D warnings` → 結果は報告に書く。
 - `cargo fmt --all -- --check` → exit 0。
 
+## 再提出（attempt 2）
+
+1 回目の提出の review は、受け入れ条件 0〜3 を reviewer が満たすと書いたうえで、全条件が
+『health verdict missing or invalid in review.json』で fail になった（reviewer 01M9R8R5Q30G30DRF4HJFTNXXQ の review.json の
+`health` に verdict が無かった）。同じ review で、celeris の決定的な検査（test-affected.sh・clippy・fmt・health）は pass だった。
+落ちた原因は reviewer の出力の形で、差分ではない。そのため code と試験は変えず、この節だけを足して検査を流し直した。
+main は 1 回目の提出から動いていない（`git merge-base HEAD main` は main の先頭と同じ）。
+health の advisory（5 file に同じ config の塊を写した `duplicate_implementation`）は、下の「提案」の共通 helper の task で扱う。
+
 ## 未解決
 
 - 次の試験 file でも、dispatcher か daemon を作る呼び出し（`build_dispatcher`・`celeris::run(`・`dispatch_config()` など）が

@@ -2,7 +2,7 @@
 title: dagbench の再現試験で External を明示停止する
 tasks: [01M9P4M5FG3P6691ACJBP7TN5X]
 status: done
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 # dagbench の再現試験で External を明示停止する
 
@@ -63,10 +63,27 @@ External の `process_stopped` は `cause=run_done, reason=graceful, elapsed_ms=
 commit 件名:
 - `phase 1: stop external after dagbench wait stall reproduction`
 - `phase 1: record dagbench external shutdown validation`
+- `phase 1: record out-of-scope web e2e gate failure for dagbench repro stop`
 
 ## 未解決
 
-無し。
+### release の差し戻し（web-pnpm-e2e、範囲外）
+
+- 2026-12-12T23:36Z に配送（[delivery-repair]）で差し戻された。release 825b32f20c05 の gate が step `web-pnpm-e2e` で exit 1 になった
+  （`/local/celeris/state/releases/.deliveries/01M9P4M5FG3P6691ACJBP7TN5X/825b32f20c050aa478741478c7004b25984d0365/prepare.log`、
+  `/local/celeris/state/releases/.build/825b32f20c05/gate.json`: `failed_step: web-pnpm-e2e`、cargo-test は 9192 passed・0 failed）。
+- 落ちたのは web の e2e の 1 本: `web/e2e/chat/resync.spec.ts:186`「古い頁を足しても見ている位置を保つ（before_seq）」（[functional]、308 passed・1 failed・8 skipped）。
+  `resync.spec.ts:201` の「以前のメッセージ」の button の click 中に element が DOM から外れた（element was detached from the DOM）。
+- この task の差分（`git diff --name-only a2f281a5 825b32f2`）は `crates/campaign/tests/dagbench_process.rs` と本進捗の 2 file だけで、
+  `web/` には 1 file も触れていない（`git diff --name-only a2f281a5 825b32f2 -- web/` は 0 行）。この失敗はこの task の範囲の外で、原因は未確認。
+- CoS の指示（2026-12-13T00:38Z）に従い、web の試験・製品コードは変えず、gate の再実行・本番の操作もしていない。
+  この記録を足し、branch を main（c94e6ad5 まで。825b32f2 を祖先に含む）へ fast-forward して再提出した。
+- 再提出時の HEAD（基準は git merge-base HEAD main）での検査（2026-12-13）:
+  - `bash scripts/dev/test-affected.sh` → exit 0。repo-health mode=doc-only・verdict=pass（new 0・worsened 0）、「試験対象の変更なし」。
+  - `cargo nextest run -p celeris-campaign --test dagbench_process -E 'test(=recovery_notice_after_wait_stall_repro)'` → exit 0、1 passed・15 skipped、Summary 8.528 秒。
+  - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
+  - `cargo fmt --all -- --check` → exit 0。
+  - `sh scripts/dev/progress-index.sh --check`・`bash scripts/dev/check-doc-links.sh` → exit 0。
 
 ## 提案
 

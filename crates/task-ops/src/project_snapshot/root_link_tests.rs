@@ -292,6 +292,8 @@ fn launch_strategy(cp: &pp::SnapshotCheckpoint) -> (Option<&str>, Option<u32>, O
 /// 比べられる）。欄は直列化に出て、TS の `SnapshotCheckpoint` の欄名と同じ。
 #[test]
 fn goal_loop_strategy_root_pivot_checkpoint_carries_the_launch_strategy_version_and_candidate() {
+    type LaunchStrategy<'a> = (&'a str, (Option<&'a str>, Option<u32>, Option<&'a str>));
+
     let w = World::new();
     let v1 = w.strategy(1, "raise-write-size");
     let (first, _) = w.launch("outcome:o1:1", Some(&v1), None);
@@ -309,7 +311,7 @@ fn goal_loop_strategy_root_pivot_checkpoint_carries_the_launch_strategy_version_
     let v2 = w.strategy(2, "merge-small-writes");
     let (second, _) = w.launch("outcome:o1:2", Some(&v2), None);
     let cps = w.checkpoints_of(&[&first, &second]);
-    let got: Vec<(&str, (Option<&str>, Option<u32>, Option<&str>))> = cps
+    let got: Vec<LaunchStrategy<'_>> = cps
         .iter()
         .map(|c| (c.root_id.as_str(), launch_strategy(c)))
         .collect();

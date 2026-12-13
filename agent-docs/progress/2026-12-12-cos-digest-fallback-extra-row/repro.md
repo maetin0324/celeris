@@ -105,9 +105,10 @@ dispatcher を作り直さないので落ちない。落ちるのは `ts_digest_
   dir が `build_cache_dir` の親から組まれ、相対 path になるのを避けるため。
 - 試験側では TOML の表（`[dispatch]` など）を足していない。leaf fix が `config_text` に `[dispatch] min_free_disk_pct = 0`
   を足せば、guard は 611 行で止まり、この試験は通る（下の確認）。
-- （再現実装時点の記録）手順と assert は当時の `ts_digest_pass` と同じ。`ts_digest_pass` が自分で `env()` を作り、値を変えた
-  Env を渡せなかったため、その時点では通常 helper を変更せず `ts_digest_pass_on` を追加した。phase 2 で通常 helper は
-  `env()` を作って同じ `ts_digest_pass_on` に委譲する形へ変更済みで、現在は digest 検査本体を共通で使う。`no re-apply` の assert の文には、作り直した後かどうかと通知の一覧
+- （再現作成時の歴史）この時点では通常 `ts_digest_pass` が自分で `env()` を作って検査本体を持ち、Env を受け取れなかった。
+  そのため再現用の `ts_digest_pass_on` を別に追加し、通常 helper の検査本体はまだ変更しなかった。
+  phase 2 では通常 `ts_digest_pass` が `env()` を作って `ts_digest_pass_on` に委譲する薄い wrapper になり、両経路が同じ
+  digest 検査本体を使う。検査・assert の現行内容は変更していない。`no re-apply` の assert の文には、作り直した後かどうかと通知の一覧
   （id と題）を添えた。続く assert は `ts_falls_back` と同じ（message・item が基準と一致、記録 2 件、`applied_by` rust、
   `fallback.code` run_missing、outcome invalid_output）。
 - `start_code(DIFFERENT_BUNDLE)` を使うので、node の bundle が無くても走る。
@@ -137,8 +138,9 @@ SIGSTOP/SIGCONT・遅延の注入は要らない。CPU 負荷・cargo の並走�
 - `cargo fmt --all -- --check` → exit 0。`cargo clippy --workspace --all-targets -- -D warnings` → exit 0（2 分 13 秒）。
   `bash scripts/dev/test-affected.sh` は再現の試験が意図して落ちるので、この unit では exit 0 にならない（直しの unit で流す）。
 
-## 変えていないもの
+## 再現作成時に変えていなかったもの（当時の履歴）
 
 再現・config 修正時点では製品 code、既存の試験とその assert、`ts_digest_pass`・`ts_falls_back`・`world`・`baseline` などの
-比較 helper、`crates/celeris/tests/support/script_compare.rs` を変えなかった。phase 2 で `ts_digest_pass` を共通 helper への
-wrapper に変更した。現在の構成と証拠は `repair-helper.md` を参照する。
+比較 helper、`crates/celeris/tests/support/script_compare.rs` を変えなかった。これは再現と config 修正を作成した当時の
+範囲を示す記録である。phase 2 では通常 `ts_digest_pass` の重複していた検査本体を除き、`ts_digest_pass_on` への委譲に
+変更した。現在の構成と共通化後の binary 全件の証拠は `repair-helper.md` を参照する。

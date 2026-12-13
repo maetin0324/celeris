@@ -26,17 +26,29 @@ updated: 2026-12-13
 - `repro.md` の記述を当時の実装経緯と明示し、親進捗の変更説明も現在の実装と整合させた。製品 code、assert、比較、timeout/再試行、再現条件、試験 config は変更していない。新規試験は追加していない。
 - commit 件名: `phase 2: cos-digest-extra-row 共通 helper へ統合`
 
-## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+## 証拠（提出時の HEAD で実行）
+
+task 全体の基準は `git merge-base HEAD main`、この WorkUnit の path 範囲確認は `$CELERIS_WU_BASE` である。提出時の検査は task 全体基準で実行した。
+
 - `cargo nextest run -p celeris --test script_compare_cos_digest --no-tests=fail` → exit 0（10 tests run: 10 passed, 0 skipped）。
-- `bash scripts/dev/test-affected.sh --list` → exit 0。対象 crate は `celeris celerisctl`。
-- `bash scripts/dev/test-affected.sh` → exit 2。repo-health（742 existing findings、new 0・worsened 0）、前段 Python 検査（126 件・8 件、repo-health gate 7 項目）は通過し、bundle も作成した。Rust 試験開始時に `scripts/dev/lib/check-slot.sh:73` が `/run/user/1001/celeris/check-slots/slot-0.lock: Read-only file system` と出して停止。再実行でも同じ exit 2。check-slot の host 環境問題で、Rust の対象試験は開始されなかった。外部ネットワークは使っていない。
-- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh --list` → exit 0。task 全体基準の対象 crate は `celeris celerisctl`。
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 1。repo-health は 742 existing findings、new 0・worsened 0 で pass。前段 Python 検査 126 件・8 件と repo_health_gate も pass。bundle 作成時に control-ts の `pnpm install --offline` が失敗したため停止し、Rust 試験は未開始。個別の `pnpm install --offline` も exit 1 で、`tinyexec@1.3.0` の tarball が local store に無いとの結果だった。外部ネットワークは使っていない。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（Finished dev profile）。
 - `cargo fmt --all -- --check` → exit 0。
-- `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` → exit 0（doc links ok、ADR 494 files、progress-index ok）。
-- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変更 path は指定された試験と関連進捗4件のみ。
+- `sh scripts/dev/check-doc-links.sh` → exit 0（ok）。
+- `sh scripts/dev/check-adr-numbers.sh` → exit 0（494 files）。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（ok）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変更対象は `repro.md`、親進捗、`repair-helper.md` の3 path。
 
 ## 未解決
-- `test-affected.sh` の Rust 検査は check-slot の read-only filesystem により未完了。repo-health / Python 前段と個別 binary は通過した。
+- `test-affected.sh` の Rust 検査は offline pnpm store に `tinyexec@1.3.0` tarball が無いため未完了。必要な bundle を作れず停止した。repo-health・Python 前段・個別 binary は通過した。外部ネットワークを使わずに依存 tarball を用意する方法はこの実行環境で確認できていない。
+
+## 提出記録
+
+- 完了日: 2026-12-13。
+- commit 件名: `phase 2: cos-digest-extra-row 共通 helper へ統合`。
+- task 全体の基準: `git merge-base HEAD main`。WU の範囲基準: `$CELERIS_WU_BASE`。
+- 提案: なし。
 
 ## 提案
 - なし。

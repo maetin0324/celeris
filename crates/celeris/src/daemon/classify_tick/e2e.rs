@@ -212,6 +212,16 @@ token_file = "api.token"
 [secrets]
 dir = {secrets:?}
 
+# host の disk の空きを見ない（guard の既定 min_free_disk_pct = 10 は host の `/`・workspace root・build cache を、
+# disk_watch の既定は `/`・`/local`・`/tmp` を 80% / 95% で測る）。guard が空き不足と答えると dispatch が止まって
+# credential 待ちに入らず、disk_watch の critical は genre の無い task を止める。待機と受信箱の item の数を比べる
+# この試験が host の空きで落ちる（agent-docs/progress/2026-12-13-inbox-tests-host-disk-config.md）。
+[dispatch]
+min_free_disk_pct = 0.0
+
+[maintenance]
+disk_watch = []
+
 [notify]
 web_base_url = "{WEB}"
 

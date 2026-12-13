@@ -67,6 +67,16 @@ listen = "127.0.0.1:17999"
 principal = "operator:test"
 token_file = "api.token"
 
+# host の disk の空きを見ない（guard の既定 min_free_disk_pct = 10 は host の `/`・workspace root・build cache を、
+# disk_watch の既定は `/`・`/local`・`/tmp` を 80% / 95% で測る）。guard が空き不足と答えると root 完了の CoS の run が
+# 起きず、どちらの通知も CoS の取り込みで受信箱の行と triage の run になる。CoS の run・スレッドの書込み・通知の数を
+# 比べるこの試験が host の空きで落ちる（agent-docs/progress/2026-12-13-inbox-tests-host-disk-config.md）。
+[dispatch]
+min_free_disk_pct = 0.0
+
+[maintenance]
+disk_watch = []
+
 [notify]
 web_base_url = "{WEB}"
 

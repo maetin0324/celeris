@@ -128,6 +128,17 @@ token_file = "api.token"
 [secrets]
 dir = {secrets:?}
 
+# host の disk の空きを見ない（guard の既定 min_free_disk_pct = 10 は host の `/`・workspace root・build cache を、
+# disk_watch の既定は `/`・`/local`・`/tmp` を 80% / 95% で測る）。guard が空き不足と答えると dispatch と CoS の run が止まり、
+# disk_watch の critical は genre の無い task を止め、どちらの通知も CoS の取り込みで受信箱の行になる。
+# 待機・受信箱・outbox の行数を比べるこの試験が host の空きで落ちる
+# （agent-docs/progress/2026-12-13-inbox-tests-host-disk-config.md）。
+[dispatch]
+min_free_disk_pct = 0.0
+
+[maintenance]
+disk_watch = []
+
 # 本番 host の release 置き場を読まない（verify 済みで未昇格の release があると停滞の通知が混ざる）。
 [selfdeploy]
 releases_dir = "releases"

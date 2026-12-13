@@ -362,11 +362,16 @@ impl Env {
         self.dir.path().join("state")
     }
 
+    /// host の disk の空きを見ない（`[dispatch] min_free_disk_pct = 0.0`・`[maintenance] disk_watch = []`）。既定の guard と
+    /// disk_watch は daemon の tick で host の `/` などを測り、通知（受信箱の行の元）と scratch の緊急 GC を起こしうる
+    /// （agent-docs/progress/2026-12-13-inbox-tests-host-disk-config.md）。
     fn config(&self, script: &str) -> Config {
         let path = self.dir.path().join("config.toml");
         std::fs::write(
             &path,
-            format!("db = \"t.sqlite3\"\nworkspace_root = \"ws\"\ntick_ms = 100\n{script}"),
+            format!(
+                "db = \"t.sqlite3\"\nworkspace_root = \"ws\"\ntick_ms = 100\n\n[dispatch]\nmin_free_disk_pct = 0.0\n\n[maintenance]\ndisk_watch = []\n\n{script}"
+            ),
         )
         .expect("config");
         Config::load(&path).expect("config load")

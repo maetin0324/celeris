@@ -1105,7 +1105,11 @@ async fn replay_rebuilds_child_links_and_unit_statuses() {
         })
         .collect();
     store.work_units_replace(root_id, broken).unwrap();
-    let (wu, _, _, _) = task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    // 壊したのは work unit の行だけなので、run の行・計画の差は出ない。
+    let (wu, runs, plans, _) =
+        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    assert!(runs.is_empty(), "{runs:?}");
+    assert!(plans.is_empty(), "{plans:?}");
     let fields: std::collections::BTreeSet<(String, String)> = wu
         .iter()
         .map(|m| (m.key.clone(), m.field.clone()))
@@ -1122,9 +1126,13 @@ async fn replay_rebuilds_child_links_and_unit_statuses() {
         fields.contains(&("c2".to_string(), "status".to_string())),
         "{wu:?}"
     );
-    let (_, _, _, applied) =
+    let (wu, runs, plans, applied) =
         task_ops::replay::check_and_apply_execution(store.as_ref(), true).unwrap();
     assert_eq!(applied.rewritten, 1);
+    assert!(
+        wu.is_empty() && runs.is_empty() && plans.is_empty(),
+        "{wu:?} {runs:?} {plans:?}"
+    );
     let restored = store.work_units_for(root_id).unwrap();
     for key in ["c1", "c2"] {
         let (a, b) = (unit(&original, key), unit(&restored, key));

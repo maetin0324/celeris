@@ -2640,11 +2640,8 @@ async fn run_three_independent_units(
     let units = store.work_units_for(task.id).unwrap();
     let events = events_of(&store, task.id);
     let task_dir = root.path().join(task.id.to_string());
-    // ADR-0074 §5.2: 統合 WU・工程・commit の列は events から作り直せる（replay の突き合わせで差分 0）。
-    let (wu_mismatches, _runs, plan_mismatches, _) =
-        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
-    assert!(wu_mismatches.is_empty(), "{wu_mismatches:?}");
-    assert!(plan_mismatches.is_empty(), "{plan_mismatches:?}");
+    // ADR-0074 §5.2: 統合 WU・工程・commit の列は events から作り直せる（replay の突き合わせで差分 0。run の行も全件）。
+    tree::assert_replay_is_clean(&store);
     (
         adapter.max_active(),
         stored,

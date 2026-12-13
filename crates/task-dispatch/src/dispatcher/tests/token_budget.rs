@@ -90,20 +90,6 @@ fn worker_finished(store: &Arc<SqliteStore>, task_id: TaskId) -> Vec<Event> {
         .collect()
 }
 
-fn assert_runs_replay_clean(store: &Arc<SqliteStore>, task_id: TaskId) {
-    let event_rows = store.event_rows_for(task_id, None, usize::MAX).unwrap();
-    let (_, replayed) = task_ops::replay::rebuild_work_units_and_runs(task_id, &event_rows);
-    let stored = store.runs_for_task(task_id).unwrap();
-    for row in &stored {
-        let replayed_row = replayed
-            .iter()
-            .find(|r| r.run_id == row.run_id)
-            .unwrap_or_else(|| panic!("run {} not replayed", row.run_id));
-        assert_eq!(replayed_row.usage, row.usage, "usage of {}", row.run_id);
-        assert_eq!(replayed_row.status, row.status, "status of {}", row.run_id);
-    }
-}
-
 /// D1-3: `max_tokens = 250k`、stub worker が 100k ずつ累積値を出す。3 行目（300k）の後に run が止まり
 /// `BudgetExhausted{Tokens}`、task は failed（continuation も reviewer も起きない）。超過は 1 行ぶん以下。
 /// run の途中で runs 索引の usage が途中値（200k）になり、終端の usage は最後の累積値。
@@ -184,7 +170,7 @@ async fn token_budget_stops_run_midway() {
             kind: task_core::BudgetKind::Tokens
         })
     );
-    assert_runs_replay_clean(&store, task_id);
+    super::tree::assert_replay_is_clean(&store);
 }
 
 /// 呼ばれるたびに次の終端を返す（worker run）。reviewer run は合格の review.json を書いて usage 1 で done。
@@ -296,7 +282,7 @@ async fn token_budget_exhausted_no_continuation_or_review() {
                 .all(|r| r.role != task_core::RunIndexRole::Reviewer),
             "{label}"
         );
-        assert_runs_replay_clean(&store, task_id);
+        super::tree::assert_replay_is_clean(&store);
     }
 
     // (c) 上限未満（300k < 1M）: continuation が 1 本起き、done（100k）の後に reviewer で done。
@@ -400,7 +386,7 @@ async fn failed_reviewer_run_records_usage() {
         .expect("a reviewer run in the runs index");
     assert_eq!(row.usage.map(|u| u.budget_tokens()), Some(4_321));
     assert_eq!(row.status, task_core::RunIndexStatus::Failed);
-    assert_runs_replay_clean(&store, task_id);
+    super::tree::assert_replay_is_clean(&store);
 }
 
 /// question で終わった worker run（`worker_question` で blocked）でも、観測できた usage が
@@ -434,5 +420,5 @@ async fn question_run_records_usage() {
         rows[0].usage.as_ref().map(|u| u.budget_tokens()),
         Some(7_654)
     );
-    assert_runs_replay_clean(&store, task_id);
+    super::tree::assert_replay_is_clean(&store);
 }

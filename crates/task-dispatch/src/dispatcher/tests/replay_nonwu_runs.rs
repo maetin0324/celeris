@@ -18,12 +18,11 @@
 
 use super::*;
 
-/// replay の run の差のうち task `task_id` の分を `"<run_id>: field=<f> replayed=<r> stored=<s>"` で返す（全欄。空なら DB と一致）。
-fn run_diffs(store: &Arc<SqliteStore>, task_id: TaskId) -> Vec<String> {
+/// replay の run の差を `"<run_id>: field=<f> replayed=<r> stored=<s>"` で返す（store の全 task・全欄。空なら DB と一致）。
+fn run_diffs(store: &Arc<SqliteStore>) -> Vec<String> {
     let (_, runs, _, _) =
         task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
     runs.iter()
-        .filter(|m| m.task_id == task_id)
         .map(|m| {
             format!(
                 "{}: field={} replayed={} stored={}",
@@ -65,7 +64,7 @@ async fn nonwu_run_rows_match_the_db_for_an_unplanned_worker_run() {
             .any(|r| r.work_unit_id.is_none() && r.role == task_core::RunIndexRole::Worker),
         "the task has an unplanned worker run: {runs:?}"
     );
-    let diffs = run_diffs(&store, task.id);
+    let diffs = run_diffs(&store);
     assert!(diffs.is_empty(), "replayed runs match the DB: {diffs:?}");
 }
 
@@ -95,7 +94,7 @@ async fn nonwu_run_rows_match_the_db_for_a_planner_run() {
         .collect();
     assert_eq!(planner.len(), 1, "{runs:?}");
     assert_eq!(planner[0].1, 1, "{runs:?}");
-    let diffs = run_diffs(&store, task.id);
+    let diffs = run_diffs(&store);
     assert!(diffs.is_empty(), "replayed runs match the DB: {diffs:?}");
 }
 

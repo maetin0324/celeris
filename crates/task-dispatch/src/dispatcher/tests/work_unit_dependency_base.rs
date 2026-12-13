@@ -83,10 +83,7 @@ async fn a_dependent_of_a_unit_that_committed_on_the_task_branch_dispatches() {
         transitions_with_reason(&events, "reship", "prepare_failed"),
         0
     );
-    let (wu_mismatches, _runs, plan_mismatches, _) =
-        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
-    assert!(wu_mismatches.is_empty(), "{wu_mismatches:?}");
-    assert!(plan_mismatches.is_empty(), "{plan_mismatches:?}");
+    super::tree::assert_replay_is_clean(&store);
 }
 
 /// 依存先の repair WU が何も変えずに done（commit なし）: 依存する WU は Task ブランチの HEAD から切られる。
@@ -231,10 +228,7 @@ async fn an_unresolvable_dependency_blocks_the_unit_once_and_asks_a_human() {
     let events = events_of(&store, task.id);
     assert_eq!(transitions_with_reason(&events, "b", "prepare_failed"), 1);
     // WU の行（blocked(question)）は events から作り直せる。
-    let (wu_mismatches, _runs, plan_mismatches, _) =
-        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
-    assert!(wu_mismatches.is_empty(), "{wu_mismatches:?}");
-    assert!(plan_mismatches.is_empty(), "{plan_mismatches:?}");
+    super::tree::assert_replay_is_clean(&store);
 
     // 人がブランチを作り直して回答する → b は ready に戻り、a のブランチから切られて走る。
     git_out(repo.path(), &["branch", &a_branch, "main"]);

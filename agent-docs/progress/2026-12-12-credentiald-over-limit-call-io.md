@@ -141,7 +141,32 @@ client 側（直す前の `crates/celeris-credentiald/src/injection_ipc.rs` の 
 
 ## 提出時の検査
 
-（closeout の検査の後に記入する）
+提出時の HEAD（commit『credentiald-call-io closeout: task の進捗に経路・再現の exit code・…』の時点。この節を足した commit は
+この file だけ）で実行。基準は `git merge-base HEAD main`（`CELERIS_WU_BASE` を外した）:
+
+```
+env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh   → exit 0（1272 秒）
+  repo-health: mode=full、verdict=pass exit=0 findings=742 fail_grade=0 new=0 worsened=0 existing=742、repo_health_gate: all checks passed
+  crates: celeris celeris-campaign celeris-credentiald celerisctl llm-proxy task-api task-dispatch task-worker
+  nextest: 6647 tests run: 6647 passed (20 slow), 34 skipped
+  web（celeris-credentiald が web の型の元の crate のため）: tsc -b 通過、Test Files 108 passed (108)、Tests 777 passed (777)、
+    node --test: tests 110、pass 110、fail 0
+  script bundle SKIP: 0 件
+cargo clippy --workspace --all-targets -- -D warnings      → exit 0（106 秒）
+cargo fmt --all -- --check                                 → exit 0（出力 0 行）
+cargo nextest run -p celeris-credentiald -E 'test(over_limit_call_) | test(call_on_stream_) | test(concurrent_first_request_streams_over_the_limit_are_denied_unread)'
+                                                           → exit 0。5 tests run: 5 passed, 93 skipped
+sh scripts/dev/check-doc-links.sh                          → exit 0（check-doc-links: ok）
+sh scripts/dev/check-adr-numbers.sh                        → exit 0（ok、494 files）
+sh scripts/dev/progress-index.sh --check                   → exit 0（ok）
+```
+
+- 文書の検査 3 つはこの節を書いた後にも流し直した（結果は同じ）。
+- 範囲: `git diff --name-only $(git merge-base HEAD main) HEAD` は 6 file（`crates/celeris-credentiald/src/injection_ipc.rs`・
+  `crates/celeris-credentiald/tests/injection_ipc.rs`・ADR 1 件・進捗 3 件）で、受け入れ条件の 3 つの dir に収まる。closeout の
+  WorkUnit の変更（`sh "$CELERIS_WU_SCOPE_PATHS"`）はこの file だけ。
+- 検査の間に main は 9 commit 進んだ。この branch の変えた file との重なりは 0 件で、`git merge-tree --write-tree HEAD main` は
+  exit 0（衝突なし）。この WorkUnit は main を取り込んでいない。main の取り込みは review の前に celeris が task branch で行う。
 
 ## 未解決
 

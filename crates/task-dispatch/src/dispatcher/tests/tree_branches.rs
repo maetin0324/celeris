@@ -376,12 +376,22 @@ async fn integration_merges_child_task_branch() {
         })
         .collect();
     store.work_units_replace(root_id, broken).unwrap();
-    let (wu, _, _, _) = task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    // 壊したのは work unit の行だけなので、run の行・計画の差は出ない。
+    let (wu, runs, plans, _) =
+        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
     assert!(
         wu.iter().any(|m| m.key == "c" && m.field == "head_commit"),
         "{wu:?}"
     );
-    task_ops::replay::check_and_apply_execution(store.as_ref(), true).unwrap();
+    assert!(runs.is_empty(), "{runs:?}");
+    assert!(plans.is_empty(), "{plans:?}");
+    let (wu, runs, plans, applied) =
+        task_ops::replay::check_and_apply_execution(store.as_ref(), true).unwrap();
+    assert_eq!(applied.rewritten, 1);
+    assert!(
+        wu.is_empty() && runs.is_empty() && plans.is_empty(),
+        "{wu:?} {runs:?} {plans:?}"
+    );
     let restored = store.work_units_for(root_id).unwrap();
     let c = unit(&restored, "c");
     assert_eq!(c.head_commit.as_deref(), Some(child_head.as_str()));

@@ -499,10 +499,11 @@ async fn needed_before_hold_race_run_end_repair_untrusted() {
 /// (6) の replay の確かめ: 決定の replay は DB と一致し、repair の行 `repair` の `status`・`blocked_reason` に replay との
 /// 不一致が無い（止めと解放が replay と同じ）。この fixture（`target_sync.rs` の `exhausted_fixture`。計画の版の外の review 中の
 /// task）は決定を出さなくても work unit の replay に `seq` と統合の行 `main` の `status` の不一致が出る（基準の commit で決定の
-/// 無い形を走らせて確かめた。待ちの規則と関係しない）ので、それ以外の欄だけを見る。
+/// 無い形を走らせて確かめた。待ちの規則と関係しない）ので、それ以外の欄だけを見る。run の行の差は全件で空。
 fn assert_repair_replays(store: &Arc<SqliteStore>, repair: &str) {
-    let (wu, _runs, _plans, _) =
+    let (wu, runs, _plans, _) =
         task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    assert!(runs.is_empty(), "{runs:?}");
     let held: Vec<_> = wu
         .iter()
         .filter(|m| m.key == repair && matches!(m.field.as_str(), "status" | "blocked_reason"))

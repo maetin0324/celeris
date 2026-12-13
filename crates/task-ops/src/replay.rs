@@ -12,9 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::Serialize;
 use task_core::{
-    Event, EventRow, ExecutionLimits, ExecutionPlanRow, ExecutionPlanSpec, PlanStatus,
-    RunIndexRole, RunIndexStatus, RunRole, RunRow, SqliteStore, Status, Task, TaskId,
-    WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus,
+    Event, EventRow, ExecutionPlanRow, ExecutionPlanSpec, PlanStatus, RunIndexRole, RunIndexStatus,
+    RunRole, RunRow, SqliteStore, Status, Task, TaskId, WorkUnitBlockedReason, WorkUnitRow,
+    WorkUnitStatus,
 };
 
 use crate::error::OpsError;
@@ -157,21 +157,11 @@ pub struct ExecutionPlanMismatch {
     pub stored: String,
 }
 
-/// トポロジカル順（`work_units.seq`）だけを復元するために `validate` を「上限なし」で呼ぶ。計画は
-/// 既に採用済み（＝一度 D14 の検証を通っている）ものを対象にするので、通常は必ず `Ok`。events が
-/// 壊れている等で万一失敗しても、パニックせず元の並び順にフォールバックする。
+/// 採用済み計画の順序を、新規採用時の意味検証を遡及適用せずに復元する。
+/// 循環などで順序が求まらない events は従来どおり入力順に戻す。
 fn topological_order(spec: &ExecutionPlanSpec) -> Vec<usize> {
-    // ADR-0079（Phase R1a）: /3 の形の検査も上限なし（`[execution.tree]` の有無・深さ・`adopt` の出どころに
-    // よらず、採用済みの計画の並びを復元する。`topological_order` は `units` の index）。
-    let permissive = ExecutionLimits::permissive();
-    let ctx = task_core::PlanContext {
-        origin: task_core::PlanOrigin::Human,
-        depth: 1,
-    };
-    match task_core::validate_with(spec, permissive, &[], ctx) {
-        Ok(v) => v.topological_order,
-        Err(_) => (0..task_core::internal_view(spec).work_units.len()).collect(),
-    }
+    task_core::execution_plan::plan_topological_order(spec)
+        .unwrap_or_else(|_| (0..task_core::internal_view(spec).work_units.len()).collect())
 }
 
 /// ADR-0072 D5/D15（Phase E2b）: `events` だけから `work_units`/`runs` の派生索引を作り直す（純粋関数、

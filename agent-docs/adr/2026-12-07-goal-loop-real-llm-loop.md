@@ -1482,6 +1482,9 @@ pivot-fix4 の直しの上の実 LLM の C11 new の再試行（2026-12-12 11:21
   始まる要求があれば計画を検証エラーにする。数字の版だけを拒む規則にはせず、予約した接頭辞全体を拒む。
   問いが文書と sha256 を名指していても、記録済みの文書があっても、計画の要求としては受け付けない。
   一般の `decision::validate_shape` に禁止を置くと正規の worker 要求も拒むので、計画を所有する validation に置く。
+- 復元経路（2026-12-13、人の今回限りの範囲追加の承認）: 新規採用の意味検証とトポロジカル順序計算を分離する。
+  task-core の `execution_plan::plan_topological_order` を新規検証と task-ops の replay が共用し、採用済み events には予約 key の新規検証を遡及適用しない。
+  既存の `(phase_rank, key)` による順序と seq を維持する。上限値による復元の識別や予約 key の削除は行わない。
 - 確認した口（位置は再現時の code）: planner は `dispatcher/planner_flow.rs:997` の `validate_with` から
   `dispatcher/tree_units.rs:39` の `apply_tree_plan_holds`、人の計画は `task-ops/src/execution.rs:246` の
   `adopt_human_plan` / `prepare_human_plan_adoption` を経て、共通の `task-ops/src/tree_plan.rs:169` の

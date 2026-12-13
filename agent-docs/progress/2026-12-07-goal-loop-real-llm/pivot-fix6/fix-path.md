@@ -1,13 +1,14 @@
 ---
-title: pivot-fix6 fix-path — replay の維持に task-ops の変更が必要
+title: pivot-fix6 fix-path — 計画の戦略承認 key の予約と replay の維持
 tasks: [01M9PGVBDE0TQCM7S1QCSPPV80]
 status: blocked
 updated: 2026-12-13
 ---
 # pivot-fix6 fix-path
 
-未完了。予約 key の拒否だけでは採用済み計画の replay が変わるため、Objective の指示に従い replan を申告する。
-製品の変更は残していない。完了日は未設定。
+未完了。人が 2026-12-13 15:22Z に承認した範囲内で予約 key 拒否と replay 分離を実装した。
+候補の試験は成功したが、strategy への新しい依存が repo health の循環検査で不合格になった。
+この作業木には未完了の候補コードを残す。採用・本番反映はしない。完了日は未設定。
 
 ## 実装前 brief
 
@@ -15,12 +16,12 @@ updated: 2026-12-13
 2. 責務 owner: 予約拒否は `task-core::execution_plan::validation::validate_v3`。既存計画の復元は `task-ops::replay::topological_order`。
    architecture-map の「実行計画」「決定の要求・plan/phase gate」の行を確認した。
 3. 既存の再利用先: `normalized_decisions`、`strategy::approval_decision_key`、`InvalidDecision`、既存 `topo_sort` と `materialized_order`。
-4. 選択肢: ADR D1 の予約拒否を採る。ただし先に replay の検証依存を解く必要があり、別 crate の変更が必須なので範囲を広げず止める。
-5. 新しい状態・分岐・fallback・port: 製品には追加していない。上限の特別な値を見て予約拒否を回避する分岐も追加しない。
-6. 撤去対象: 予約 key を一般の計画決定として受け付ける挙動。今回は未撤去。
+4. 選択肢: ADR D1 の予約拒否を採る。人が承認したとおり、新規採用の意味検証とトポロジカル順序計算を分離する。
+5. 新しい状態・分岐・fallback・port: 新規計画の予約 key 拒否条件を追加。状態・fallback・port は追加しない。
+6. 撤去対象: 予約 key を一般の計画決定として受け付ける挙動、replay の上限なし意味検証への依存。
 7. 不変条件: 一般決定、worker の `strategy_approval_check`、代役の条件、既存 events、採用済み計画の replay を維持する。
 
-## 確認した阻害要因
+## 初回の調査と範囲追加の根拠
 
 `crates/task-ops/src/replay.rs::topological_order` は `ExecutionLimits::permissive()` と human の `PlanContext` で
 `validate_with` を呼び、エラーなら unit の入力順に戻す。この順序は `rebuild_work_units_and_runs` と
@@ -46,7 +47,7 @@ planner の prompt (`task-worker/src/claude_code/prompt.rs`) は一般の計画�
 
 ## 証拠
 
-基準は `$CELERIS_WU_BASE`。同期は行っていない。製品コードは元に戻しており、修正前の結果を修正後の成功と扱わない。
+基準は `$CELERIS_WU_BASE`。同期は行っていない。以下は初回提出時の調査結果。今回の修正後の結果は後節に分ける。
 
 - `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/v2_question_/)'` → exit 100、4件中1成功・3失敗（修正前）。`before.log`。
 - 一時診断: `cargo nextest run -p task-core -E 'test(v2_question_probe_historical_replay_order)' --success-output immediate` → exit 0、1件成功。`replay-before.log`。
@@ -62,23 +63,67 @@ planner の prompt (`task-worker/src/claude_code/prompt.rs`) は一般の計画�
 - `bash scripts/dev/test-affected.sh` → exit 0、repo health pass、検査器・gate の試験成功。対象 crate が無いため Rust の試験は実行していない。`test-affected.log`。
 - `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0、変更 path はこの進捗ファイルのみ。
 
+## 今回の変更
+
+- `task-core::execution_plan::validation::validate_v3`: `normalized_decisions` が集める plan-level / unit-level の key を検査する。
+  `strategy::approval_decision_key(0)` から版の末尾を除いて予約接頭辞を導き、別の定数は置かない。
+  接頭辞全体を拒み、`InvalidDecision` に worker の `result.json` と `strategy::approval_question` の案内を含める。
+- 同 module の `plan_topological_order`: 既存 `topo_sort` を新規検証と replay が共用するための関数。
+  `internal_view` の工程順と unit key による既存の順序規則を維持する。意味検証を含めない。
+- `validate_with` / `validate_v3` と `task-ops::replay::topological_order` が同じ関数を使う。
+  replay は予約 key の削除や上限値による識別をせず、採用済み spec から seq を復元する。
+- 既存の `v2_question_*` 4 件は変更していない。追加の core 試験は計画直下・unit 内の予約接頭辞と一般決定を検査する。
+  追加の ops 試験は unit を逆順にした旧計画の events から seq を復元し、入力順 fallback との差を検出する。
+  既存の worker 文書検査だけではこの2つの不変条件を検出できなかった。
+- ADR D1 に復元経路を追記した。worker 承認・代役・dispatcher・control-ts・評価条件は変更していない。
+
+## 修正後の証拠（提出時の HEAD で実行）
+
+基準は `$CELERIS_WU_BASE`。同期は無し。提出時の HEAD の内容で実行（以後は証拠文書の追記のみ）。
+
+- 条件0: `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/v2_question_/)'` → exit 0、6 passed（既存4件・追加2件）、4346 skipped。`v2-final.log`。修正前は4件中3失敗、exit 100。
+- 条件2・3: `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/v2_question_/) | test(/execution_plan::tests/) | test(/replay::tests/) | test(/strategy_doc_type/)'` → exit 0、117 passed、4235 skipped。`regression-final.log`。
+  正規の worker 承認、文書無しの拒否、一般決定、旧計画・replan の replay を含む。
+- 条件1: `cargo clippy --workspace -- -D warnings` → exit 0。`clippy-workspace-final.log`。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 101。`clippy-all-targets-after.log`。
+  範囲外の既存 lint: task-api の parent_checkpoint_live.rs:664 と parent_checkpoint_shadow.rs:574（double_ended_iterator_last）、同 :772・:978（needless_borrows_for_generic_args）、
+  task-worker の adapter.rs:600（type_complexity）と cluster_login/tests.rs:1336（manual_contains）。修正していない。
+- `bash scripts/dev/check-health.sh` → exit 1。`health-final.log`。
+  必須不合格は deps.cycle の1件（既存55単位の循環が56単位へ拡大）。新しい execution_plan → strategy の依存が原因。
+  size.responsibility-growth は pass。`validate_v3` の本体行は増やさず、決定の形と予約 key の検査を `plan_decision_errors` に置いた。
+- `bash scripts/dev/test-affected.sh --list` → exit 0、task-core と task-ops の逆依存 crate、web 型検査・unit、ts-verify の検査が対象。`affected-list.log`。
+  `test-affected.sh` 本体は Objective の指示どおり工程の check に委ねる。今回の候補の health は不合格なので完了扱いにしない。
+- `cargo clippy -p task-core -p task-ops -p task-dispatch --all-targets -- -D warnings` → exit 0。`clippy-scoped-final.log`。
+- `cargo fmt --all -- --check` → exit 0、差分なし。`fmt-final.log`。
+- `sh scripts/dev/check-doc-links.sh` → exit 0、ok。`sh scripts/dev/check-adr-numbers.sh` → exit 0、496 files。
+- `sh scripts/dev/progress-index.sh --check`、`git diff --check` → exit 0。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0、validation とその試験・replay とその試験・ADR・この記録の6 path のみ。
+  dispatcher 本体・control-ts・凍結対象は差分なし。
+
+
 ## 未解決
 
-受け入れ条件0（v2_question_ 全成功）、1（all-targets clippy）、2（通常 worker 承認の回帰確認）、3（採用済み計画の replay 維持）は未達。
-修正後の v2_question_ の全成功を報告しない。この文書差分の test-affected 成功は製品修正の成功ではない。
+`deps.cycle` の修正には未承認の path 変更が必要。範囲を広げず、replan を申告する。
+workspace の all-targets clippy には範囲外の既存 lint も残る。`test-affected.sh` の実行は工程 check に委ねており、exit 0 は未確認。
+実 LLM・本番操作は実施していない。stub と runbook は後続 WU の担当。
 
 ## 提案
 
-replan で `task-ops/src/replay.rs` とその回帰試験を製品変更の範囲に追加し、ADR D1 に復元経路の扱いを追記する。
-既存のトポロジカル順序の計算を新規採用の意味検証から分け、replay がその同じ計算を再利用する案を検討する。
-その後、計画直下・unit 内の予約接頭辞拒否、一般決定の維持、通常 worker 承認と既存計画の replay を試験する。
-上限値を replay の識別 flag に使う回避策や、replay 内で予約 key を消す回避策は置かない。
+`crates/task-core/src/strategy_ref.rs` と `crates/task-core/src/strategy/mod.rs` を変更範囲に追加し、ADR D1 に key の定義の配置を追記する replan を求める。
+`strategy::approval_decision_key` の本体だけを既存の leaf module `strategy_ref` に移し、strategy から同名で再公開する。
+validation は leaf の関数から接頭辞を導く。定数の二重定義、上限値の特例、予約 key の除去、health の抑制はしない。
+`strategy_ref` は既に `artifact_name` を同じ理由で所有しており、module 冒頭に循環を避ける責務が明記されている。
+今回の許可は validation と replay の変更までで、この2つの path は含まれないため、実装には進まない。
+
 control-ts の規則9bの生成文は worker の result.json という提出先を明示していないため、後続で明示する余地がある（今回は変更しない）。
 
 ## 本番への移行
 
-製品差分・DB変更・本番操作・実 LLM の実行は無し。移行は行わない。
+DB migration・本番設定の変更は不要。リリース後、新規の /3 計画は予約 key を含むと拒まれる。
+承認を求める worker は、文書を記録し `result.json` の decisions に正規の問いを出す。既存の採用済み events は変更せず replay できる。
 
 ## commit
 
 - `pivot-fix6 fix: record replay validation conflict requiring replan`
+
+- `pivot-fix6 fix: implement reserved keys and record dependency blocker`

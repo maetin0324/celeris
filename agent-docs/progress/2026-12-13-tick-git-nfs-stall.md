@@ -47,3 +47,13 @@ updated: 2026-12-13
 - `task_ops::delivery::begin` の打ち切りを `RefsUnresolvable`・`NoCommits` の skip にしない後続 task（ADR D6・§7）。
 - `changes::run` の SIGKILL の後の待ちに上限を足し、返らない子を切り離す後続 task（ADR §7）。
 - repo の置き場（NFS）と host の設定はこの task の範囲外。登録 repo の `.git` を local disk に置く案は別 task で検討する。
+
+## 直す前の失敗
+- unit repro は、人の replan-both の決定に従い配送 pass と D5（resolve_base）の両方を対象とした。
+- commit 件名: `tick-git-stall repro: FIFO の git 停止中の heartbeat・handoff・dispatch を再現する`。
+- `cargo nextest run -p celeris -E 'test(tick_git_stall_)'` → exit 100、3 failed。
+  `heartbeat && handed_off && dispatched` が 3 件とも落ち、各観測は false。handoff の要求は DB に残り、gate 開放後の git 終了は確認できた。
+- fake git は対象 repo の merge-base（resolve_base と配送）・rev-parse（resolve_base）を FIFO の read で止める。
+  観測は各 3 秒・合計最大 9 秒（git の 20 秒の上限より短い）の出来事待ち。別 repo の WorkerStarted を dispatch の証拠にする。
+- 不変条件は「git が返らない間も heartbeat・handoff・別 repo の dispatch が進む」。既存の試験は git 停止を作らず検出できない。
+  本体の変更や seam は無い。詳細・対照確認・片付けは [repro.md](2026-12-13-tick-git-nfs-stall/repro.md)。

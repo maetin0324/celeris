@@ -137,41 +137,99 @@ client 側（直す前の `crates/celeris-credentiald/src/injection_ipc.rs` の 
 - `credentiald-call-io fix: 記録に test-affected の結果を書く`
 - `credentiald-call-io closeout: task の進捗に経路・再現の exit code・直しの理由・変えていないもの・提案を書く`
 - `credentiald-call-io closeout: 進捗に提出時の HEAD の検査の結果を書く`
+- `credentiald-call-io release-recheck: release の差し戻し（範囲外の H3 試験）を記録し、提出時の検査を流し直す`
 - ほかに celeris の統合の commit（`integrate wu/<key> (phase <stage>)`）。
+
+## release の差し戻し（task-api browser_h3_injection、範囲外）
+
+結論: release 1e5d90bab196 の gate（段 cargo-test）で落ちたのは、この task が触れていない経路の試験
+`task-api::browser_h3_injection production_h3_injects_once_without_exposure` の 1 本だけ。この task が本体で変えた
+`injection_ipc::call_raw`・`call_on_stream` は H3 の経路に無い。WorkUnit release-recheck はコードを変えずにこれを記録し、
+提出時の検査を流し直した（下の「提出時の検査」）。
+
+差し戻しの log（release-recheck の run が読んだ行）:
+
+- `/local/celeris/state/releases/.deliveries/01M9P4M5GATCYB3SXH3DCXYV03/1e5d90bab1961844f82b9012b30f22ff01d73b46/prepare.log`
+  - 53 行 `CELERIS_TEST_SUMMARY`: `"passed": 9201, "failed": 1`、`"nextest_passed": 9198`、`"nextest_exit": 100`、`"doctest_exit": 0`、`"userns": true`。
+  - 54 行 `test-parallel: failed: task-api::browser_h3_injection production_h3_injects_once_without_exposure`。
+  - 60 行 `2026-12-13T04:13:31Z [release] gate failed at step 'cargo-test'; no release directory created`。
+- `/local/celeris/state/releases/.build/1e5d90bab196/.gate-cargo-test.log`
+  - 376 行 `Starting 9199 tests across 327 binaries (28 tests skipped)`、414 行 `9199 tests run: 9198 passed (30 slow), 1 failed, 28 skipped`。
+  - FAIL の行は 377 行と 445 行（最後の一覧で同じ試験を繰り返したもの）だけで、どちらも `FAIL [  60.523s] task-api::browser_h3_injection production_h3_injects_once_without_exposure`。
+  - 393 行: 外側の panic `crates/task-api/tests/browser_h3_injection.rs:1016:5`。1016 行は、`unshare --user --map-root-user --net` で
+    起こした内側の試験 process（`inner_h3_injection`）が成功したことの assert。
+  - 407〜408 行: 内側の panic `browser_h3_injection.rs:977:5`、
+    `RunOutcome { terminal: Question { text: "Browser credential registration requested", usage: None }, exit_code: None }`。
+    977 行は `world.dispatch("run-login")`（975 行）の結果が `Terminal::Done` であることの assert。この文言は
+    `crates/task-worker/src/browser_auth.rs:508` の `CREDENTIAL_REQUEST_QUESTION`。
+
+10 月の gate での同じ試験の失敗（各 release の `.gate-cargo-test.log` を grep した。行番号はその時点の試験 file のもの）:
+
+| release | log の更新時刻（UTC） | 内側の panic の行 | 内側の panic の内容 | その gate の結果 |
+|---|---|---|---|---|
+| 9308460acbe2 | 2026-10-07 15:47 | :925:27 | `H3 run result: Other("isolated_runtime_unavailable")` | 4710 本中 1 本 FAIL（この試験だけ） |
+| eb42ec9c8941 | 2026-10-09 16:27 | :633:21 | `approval run: Other("browser backend lacks required conformance")` | 4986 本中 1 本 FAIL（この試験だけ） |
+| b561567b93bc | 2026-10-17 14:40 | :952:27 | `isolated_runtime_unavailable` | 5714 本中 28 本 FAIL（task-worker の browser 系と一緒） |
+| 783ce141eb43 | 2026-10-17 15:00 | :952:27 | `isolated_runtime_unavailable` | 5714 本中 28 本 FAIL（同上） |
+| 316745bce34d | 2026-10-18 02:52 | :952:27 | `isolated_runtime_unavailable` | 5715 本中 28 本 FAIL（同上） |
+
+- `/local/celeris/state/releases/.build/` に残る gate の log 69 本（2026-09-27〜2026-12-13）のうち、この試験の FAIL の行を含むのは
+  上の 5 本と今回の 1 本の計 6 本。6 本のうち、run が `Question` で止まったのは今回だけ。
+
+この task の変更が H3 の経路に無い根拠:
+
+- この task の commit のうち `crates/` を変えたのは 2 本だけ（`git show --stat`）。
+  - 『credentiald-call-io repro: 上限超えの拒否で call_raw が Io を返す順を決定的に再現する試験と記録』:
+    `crates/celeris-credentiald/tests/injection_ipc.rs` と repro.md。
+  - 『credentiald-call-io fix: call_raw は長さ prefix の 1 応答を読み、上限超えの拒否を応答として返す』:
+    `crates/celeris-credentiald/src/injection_ipc.rs`・`crates/celeris-credentiald/tests/injection_ipc.rs`・ADR 1 件。
+- 上の repro の commit の親から HEAD まで（main から入った commit を含む）の `git diff --stat` は、
+  `crates/celeris-credentiald/src/ipc.rs`・`crates/task-api/tests/browser_h3_injection.rs`・
+  `crates/task-worker/src/browser_cdp_credential_ipc.rs`・`crates/task-worker/src/browser_auth.rs` で 0 行。daemon 側は変わっていない。
+- H3 の run の worker は `browser_auth.rs:23` で `UnixInjectionClient::new(injection_ipc::injection_socket(..))` を作る。
+  `UnixInjectionClient`（`browser_cdp_credential_ipc.rs:32`）の injection は `impl BrokerClient`（134 行）から `start_on_stream`
+  （170 行。自前の `sendmsg` が 210 行、応答は `read_exact`）を通り、control は `ipc::call`（45 行、
+  `crates/celeris-credentiald/src/ipc.rs:648`）を使う。どちらも `injection_ipc::call_raw`（`src/injection_ipc.rs:1136`）・
+  `call_on_stream`（1149 行）を呼ばない。
+- H3 試験が credentiald の関数を直接呼ぶのは control の `celeris_credentiald::ipc::call`（`browser_h3_injection.rs:300`）だけで、
+  `injection_ipc` からは daemon の起動の引数 `Admission::SameUidHarness`（89 行）しか使わない。
+- `grep -rn 'injection_ipc::call\|call_raw\|call_on_stream' crates/*/src` から定義の file `crates/celeris-credentiald/src/injection_ipc.rs`
+  を除くと 0 件（grep の exit 1）。`call_raw` を呼ぶのは試験（`crates/celeris-credentiald/tests/injection_ipc.rs`、
+  `crates/task-worker/tests/browser_injection_attacks.rs:581`）だけで、今回の gate ではどちらにも FAIL の行は無い。
+
+未確認:
+
+- H3 試験は user namespace が要るので、この WorkUnit では流していない。今回の失敗の原因は未確認。
+- 内側の run が `Question` を返したのが `browser_auth.rs` の 2 か所（`shim_request_wait` の 597 行、`credential_reentry` の 672 行）の
+  どちらかは、gate の log に run の log が無いので未確認。dispatch の run の上限は wall clock 60 秒・idle 30 秒
+  （`browser_h3_injection.rs:513`〜514）で、内側の試験は 60.49 秒で終わったが、run が上限に当たったかも未確認。
+- 同じ HEAD の gate をもう一度流して通るかは確かめていない（release の準備は celeris が行う）。
 
 ## 提出時の検査
 
-提出時の HEAD（commit『credentiald-call-io closeout: task の進捗に経路・再現の exit code・…』の時点。この節を足した commit は
-この file だけ）で実行。基準は `git merge-base HEAD main`（`CELERIS_WU_BASE` を外した）:
+提出時の HEAD で実行。基準は WorkUnit の `CELERIS_WU_BASE`（`git merge-base HEAD main` はこの WU の作業開始後に進んだ main を含むため使わない）:
 
 ```
-env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh   → exit 0（1272 秒）
-  repo-health: mode=full、verdict=pass exit=0 findings=742 fail_grade=0 new=0 worsened=0 existing=742、repo_health_gate: all checks passed
-  crates: celeris celeris-campaign celeris-credentiald celerisctl llm-proxy task-api task-dispatch task-worker
-  nextest: 6647 tests run: 6647 passed (20 slow), 34 skipped
-  web（celeris-credentiald が web の型の元の crate のため）: tsc -b 通過、Test Files 108 passed (108)、Tests 777 passed (777)、
-    node --test: tests 110、pass 110、fail 0
-  script bundle SKIP: 0 件
-cargo clippy --workspace --all-targets -- -D warnings      → exit 0（106 秒）
-cargo fmt --all -- --check                                 → exit 0（出力 0 行）
+bash scripts/dev/test-affected.sh                           → exit 0
+  repo-health: mode=doc-only、verdict=pass、fail_grade=0、new=0、worsened=0。文書だけの変更なので cargo/web 試験対象なし。
 cargo nextest run -p celeris-credentiald -E 'test(over_limit_call_) | test(call_on_stream_) | test(concurrent_first_request_streams_over_the_limit_are_denied_unread)'
-                                                           → exit 0。5 tests run: 5 passed, 93 skipped
+                                                           → exit 0（5 tests run: 5 passed, 93 skipped）
+cargo clippy --workspace --all-targets -- -D warnings      → exit 0（1 分 59 秒）
+cargo fmt --all -- --check                                 → exit 0（出力 0 行）
 sh scripts/dev/check-doc-links.sh                          → exit 0（check-doc-links: ok）
 sh scripts/dev/check-adr-numbers.sh                        → exit 0（ok、494 files）
 sh scripts/dev/progress-index.sh --check                   → exit 0（ok）
 ```
 
-- 文書の検査 3 つはこの節を書いた後にも流し直した（結果は同じ）。
-- 範囲: `git diff --name-only $(git merge-base HEAD main) HEAD` は 6 file（`crates/celeris-credentiald/src/injection_ipc.rs`・
-  `crates/celeris-credentiald/tests/injection_ipc.rs`・ADR 1 件・進捗 3 件）で、受け入れ条件の 3 つの dir に収まる。closeout の
-  WorkUnit の変更（`sh "$CELERIS_WU_SCOPE_PATHS"`）はこの file だけ。
-- 検査の間に main は 9 commit 進んだ。この branch の変えた file との重なりは 0 件で、`git merge-tree --write-tree HEAD main` は
-  exit 0（衝突なし）。この WorkUnit は main を取り込んでいない。main の取り込みは review の前に celeris が task branch で行う。
+- `CELERIS_WU_SCOPE_PATHS` はこの進捗 file だけを出力し、`git diff --name-only "$CELERIS_WU_BASE" HEAD` も同 file のみ。
+  `git diff --quiet "$CELERIS_WU_BASE" -- crates/` は exit 0（crates/ に差分なし）。
 
 ## 未解決
 
 - release gate の 2 回の失敗（f8d2f6693252、e20edfa7ec0a）が 2 つの順のどちらだったかは未確認（gate の log は `call: Io` だけ）。
   直した `call_raw` はどちらの順でも応答を返し、両方の順を決定的に作る試験がある。
+- release 1e5d90bab196 の gate を落とした `task-api::browser_h3_injection production_h3_injects_once_without_exposure` の原因は
+  未確認（範囲外。上の「release の差し戻し」と下の「提案」）。
 
 ## 提案
 
@@ -187,6 +245,18 @@ sh scripts/dev/progress-index.sh --check                   → exit 0（ok）
   - 提案: 別 task で、`start_on_stream` も `sendmsg` の `EPIPE`・`ECONNRESET` の後に応答を読み、上限超えの拒否を
     `BrokerRejected("invalid_request")` として返すかを、ADR 2026-11-11-credentiald-passed-stream-wait の付記（2026-12-12）に照らして
     決める。直すなら、close が先の順を出来事待ちで作る試験を同じ task で足す。
+- H3 試験を決定的にする別 task（release 1e5d90bab196 の差し戻し。この task の範囲外なので、ここでは起票せず提案だけ書く）:
+  - 対象: `crates/task-api/tests/browser_h3_injection.rs` の `production_h3_injects_once_without_exposure`（内側は `inner_h3_injection`）。
+    10 月から 6 回、gate の段 cargo-test でこの試験が落ちた（上の「release の差し戻し」の表と今回）。
+  - 1 段目（原因の特定）: 内側の試験が失敗したとき、run の出力と `BrowserRun` の状態の列を stderr に出すようにする。これで
+    `Question` を返したのが `browser_auth.rs` の `shim_request_wait`（597 行）と `credential_reentry`（672 行）のどちらか、
+    run の上限（wall clock 60 秒・idle 30 秒、`browser_h3_injection.rs:513`〜514）に当たったかを gate の log から読めるようにする。
+  - 2 段目（決定的にする）: 時間で待っている所を出来事待ちに置き換える。対象は daemon の socket の準備を待つ 60 秒の loop（92 行）、
+    fixture の listen を待つ 60 秒の loop（824 行）。承認の run（`until_approval` の `run-approval`、675 行）と login の run
+    （975 行）が共有する run の上限（513〜514 行）は注入した時計で決め、gate の負荷で結果が変わらないようにする。原因の順は出来事待ちか試験専用の遅延フックで作り、直す前に落ちる再現の試験を置く
+    （`agent-docs/guides/testing.md`）。
+  - しないこと: 再試行・ignore・時間の上限を延ばすだけの変更で通すこと。
+  - 確かめ方: user namespace が要るので WorkUnit では流せない。release gate（`scripts/selfdeploy/release.sh`）の段 cargo-test で確かめる。
 
 ## 本番への移行
 

@@ -5913,6 +5913,32 @@
         }
       ]
     },
+    "ClosePrepareFailureBody": {
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/CloseReason"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "CloseReason": {
+      "enum": [
+        "wait_release",
+        "dismissed"
+      ],
+      "type": "string"
+    },
     "ClusterConfigView": {
       "description": "`[[clusters]]` 1 行の要約（ADR-0018 D7: `env` の値は出さない）。",
       "properties": {
@@ -36557,6 +36583,9 @@
     "chat_thread_response": {
       "$ref": "#/$defs/ChatThreadResponse"
     },
+    "close_prepare_failure": {
+      "$ref": "#/$defs/ClosePrepareFailureBody"
+    },
     "cluster_connect_result": {
       "$ref": "#/$defs/ClusterConnectResult"
     },
@@ -37327,6 +37356,7 @@
     "release_promote",
     "release_promotion_preview",
     "delivery_list",
+    "close_prepare_failure",
     "repo_list",
     "repo_create",
     "repo_patch",

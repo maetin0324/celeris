@@ -175,6 +175,7 @@ R の操作では領域 write は不要だが operation・event・card は同一
 | POST | `/tasks/{id}/pause` | A | `lifecycle.rs` | 共通 |
 | POST | `/tasks/{id}/reject` | A | `handlers.rs` | 共通 |
 | POST | `/tasks/{id}/reopen` | A | `handlers.rs` | 共通 |
+| POST | `/tasks/{id}/delivery/prepare-failure/{release}/close` | A | `handlers/delivery.rs` | 共通（delivery.prepare_failure_close） |
 | POST | `/tasks/{id}/rereview` | A | `handlers.rs` | 共通 |
 | POST | `/tasks/{id}/resume` | A | `lifecycle.rs` | 共通 |
 | POST | `/tasks/{id}/retry` | A | `handlers.rs` | 共通 |

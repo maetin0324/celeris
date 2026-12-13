@@ -1247,6 +1247,13 @@ export type ClassifierStatus = {
   "status": "not_attempted";
 };
 
+export type ClosePrepareFailureBody = {
+  "note"?: string | null;
+  "reason": CloseReason;
+};
+
+export type CloseReason = "wait_release" | "dismissed";
+
 export type ClusterConfigView = {
   "auth"?: string;
   "concurrency": number;

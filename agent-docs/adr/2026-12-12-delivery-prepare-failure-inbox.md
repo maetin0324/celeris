@@ -330,3 +330,10 @@ DeliveryPrepareFailed {
 - `crates/task-core/src/model/events.rs` は高 risk の class `events`（不変条件 `events-append-only`）なので、実装の計画には設計 brief が要る。
   `crates/celeris/src/releases.rs` は変えない（`scan` を呼ぶだけ）。
 - 「準備をやり直す」は選べない。範囲外の失敗で今すぐ release が要るときは、運用者が既存の手順で main の先端の release を作る。
+
+## 付記（閉じる操作の入口）
+
+- 4 節の入口を `POST /api/v1/tasks/{id}/delivery/prepare-failure/{release}/close`、body `{reason, note}` に確定する。head の代わりに release を照合する。reason は `wait_release`・`dismissed`、後者の note は空白だけを認めない。
+- task-ops の `prepare_close_prepare_failure` が transaction の外で task と配送を読み、done・開いた項目・release の一致を検証し、previous・next・event を作る。`close_prepare_failure_via` は OpWrites の CAS で適用する。daemon 用の `Promoted { release }` も同じ準備を使う。
+- PlainWrites は `delivery_save_with_events`、WritesAlso は 1 つの write_tx 内で CAS に勝った場合だけ event と also を書く。CAS の負けは 409。transaction 内で配送を読み直す入口は作らない。
+- API は token の主体を event に記録し、Human のときだけ同じ transaction で human_epoch を数える。CoS の `delivery.prepare_failure_close` は同じ準備を使い、拒否を audit.reject、適用を apply_checked に渡す。配送・event・操作監査を同時に書き、epoch は数えない。

@@ -165,7 +165,8 @@ pub struct ApiV1Schema {
     pub release_promote: ReleasePromoteAccepted,
     /// ADR 2026-10-04-release-notes: `GET /releases/{sha12}/promotion-preview` と `GET /deliveries`。
     pub release_promotion_preview: crate::types::ReleasePromotionPreview,
-    pub delivery_list: crate::types::DeliveryList,
+    #[serde(flatten)]
+    pub delivery: DeliverySchema,
     /// Phase 52（ADR-0043 D1 / D6）: 案件のリポジトリと、タスクの作業ツリーの閲覧。
     pub repo_list: crate::types::RepoList,
     pub repo_create: crate::types::RepoCreateBody,
@@ -411,6 +412,13 @@ pub struct ApiV1Schema {
     pub model_catalog_override: crate::model_catalog::ModelCatalogOverrideView,
     pub model_discover: crate::model_catalog::DiscoverBody,
     pub model_discover_result: crate::model_catalog::DiscoverResponse,
+}
+
+/// 配送の公開型。root に flatten し、既存の JSON の欄名を保つ。
+#[derive(JsonSchema)]
+pub struct DeliverySchema {
+    pub delivery_list: crate::types::DeliveryList,
+    pub close_prepare_failure: crate::handlers::delivery::ClosePrepareFailureBody,
 }
 
 /// 生成したスキーマ（`serde_json::Value`）。

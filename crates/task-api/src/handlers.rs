@@ -1,5 +1,6 @@
 //! ルーティングとハンドラ（`docs/api/v1/api.md` §2〜§3）。HTTP の写像だけを行い、判断は task-ops / ストアに任せる。
 
+pub(crate) mod delivery;
 use axum::Router;
 use axum::routing::{delete, get, patch, post, put};
 use task_core::ProjectId;
@@ -163,6 +164,7 @@ pub(crate) fn router(state: ApiState) -> Router {
         .merge(crate::changes::routes())
         // ADR 2026-10-28-cos-integrate-task: 統合の衝突を解く integrate task の起票。
         .merge(crate::integrate_task::routes())
+        .merge(delivery::routes())
         .merge(crate::integrations::routes())
         // ADR-0044 D7（Phase 57）: 案件の文書（git が正本）。実装は `crate::docs`。
         .merge(crate::docs::routes())

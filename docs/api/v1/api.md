@@ -508,6 +508,7 @@ token_file = "api.token"
 | 107 | GET | `/tasks/{id}/routing` | なぜその担当・harness・lane・model になったか（run ごとの監査と routing の出自。ADR-0069 D5） | `TaskRoutingView` | `task_ops::routing_audit` |
 | 108 | POST | `/tasks/{id}/accept` | `draft` だけを `ready` にする（ADR-0070 D2 追記。§3.125.6）（**管理系**） | `TransitionResult` | `task_ops::gate::accept` |
 | 109 | POST | `/tasks/{id}/retry` | `failed` / `cancelled` のタスクを複製してやり直す（§3.63・§3.125.6）（**管理系**） | 201 `RetryResult`（`Location`） | `task_ops::retry` |
+| — | POST | `/tasks/{id}/delivery/prepare-failure/{release}/close` | 開いた準備失敗を閉じる（管理系）。body `{reason, note}`。reason は `wait_release`・`dismissed`、後者の note は必須。200 / 409 / 400。主体は token から取得 | `Delivery` | `task_ops::delivery::close_prepare_failure_via` |
 | 110 | POST | `/tasks/{id}/rereview` | `done`（または最終レビューの不合格だけで `failed`）の task の最終レビューをやり直す（**管理系**） | `TransitionResult` | `task_ops::comment::rereview` |
 | 111 | POST | `/tasks/{id}/pause` | task の subtree を一時停止する（ADR-0079 D13。§3.125.9）（**管理系**） | `TaskPauseResult` | `task_ops::lifecycle::pause_task` |
 | 112 | POST | `/tasks/{id}/resume` | subtree の一時停止を解く（§3.125.9）（**管理系**） | `TaskPauseResult` | `task_ops::lifecycle::resume_task` |
@@ -3611,6 +3612,7 @@ registry は `crates/task-api/src/cos/ops/{tasks,decisions,projects,admin,surfac
 | tasks | `POST /tasks/{id}/reject` | `task.reject` |
 | tasks | `POST /tasks/{id}/accept` | `task.accept` |
 | tasks | `POST /tasks/{id}/cancel` | `task.cancel` |
+| tasks | `POST /tasks/{id}/delivery/prepare-failure/{release}/close` | `delivery.prepare_failure_close` |
 | tasks | `POST /tasks/{id}/rereview` | `task.rereview` |
 | tasks | `POST /tasks/{id}/integration-requests/{request}/integrate-task` | `integration.integrate_task`（task の起票と元の task への結びの event が 1 transaction） |
 | tasks | `POST /tasks/{id}/execution-plan` | `execution.plan_adopt` |

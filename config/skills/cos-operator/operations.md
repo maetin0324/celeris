@@ -43,6 +43,7 @@ curl -sS -X POST "$API/api/v1/cos/operations" -H "Authorization: Bearer $CELERIS
 | task の編集（受け入れ条件・題・担当など） | `PATCH /api/v1/tasks/<id>` | task.update | 変える欄だけを送る（`PATCH /tasks/{id}` の schema。`expected_status` で競合を防ぐ）。`Edited.by` は `cos` |
 | task の再開（done/failed → ready） | `POST /api/v1/tasks/<id>/reopen` | task.reopen | `{"expected_status":"failed"}` か `{}` |
 | task のやり直し（failed/cancelled を複製） | `POST /api/v1/tasks/<id>/retry` | task.retry | `{"accept":true}`（省略なら draft）。`workspace`・`execution` も人の経路と同じ |
+| 準備の失敗を閉じる | `POST /api/v1/tasks/<id>/delivery/prepare-failure/<release>/close` | delivery.prepare_failure_close | `{"reason":"wait_release"}` または `{"reason":"dismissed","note":"理由"}` |
 | task の再レビュー依頼 | `POST /api/v1/tasks/<id>/rereview` | task.rereview | `{"expected_status":"done"}` |
 | 統合の衝突を解く integrate task の起票 | `POST /api/v1/tasks/<id>/integration-requests/<request>/integrate-task` | integration.integrate_task | `{"note":"…"}`（省略可）。`<request>` は統合の依頼の id（`<task>:<target_sha>:<source_sha>`）。origin `delivery` の未回答の依頼だけ。worker が main に元の head を merge して衝突を解き、検査と reviewer の判定を経て配送が取り込む。CoS は git を触らない。受信箱の統合の依頼は選択肢 `integrate_task` の answer で同じ操作になる。1 依頼 1 件（進行中・失敗後は 409）。失敗した依頼は人に回る |
 | task の subtree の一時停止 | `POST /api/v1/tasks/<id>/pause` | task.pause | body は `{}`。走っている run は止めない |

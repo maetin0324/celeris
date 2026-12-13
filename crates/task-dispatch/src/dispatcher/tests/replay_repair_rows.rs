@@ -189,11 +189,8 @@ async fn replay_rebuilds_the_integration_repair_row_and_its_run() {
 /// 実体化した版 v1（出どころ `repair`）を作る。replay も main を `done` で作り、task・work unit・run・計画・決定のすべてで DB と一致する。
 ///
 /// 守る不変条件: DB の main は `done`・run 0 本・`last_run_id` 無し（task の run は main に属さない）で、replay の main も同じ値。版の行の
-/// `seq` は writer と同じ（main が 0）。replay の差（task・work unit・計画・決定）は例外なしに空。run の行は、repair の前の atomic の worker
-/// run（DB の `work_unit_id` が無い）の `seq` が DB で 1 大きい既知の差（`dispatch_run` の `run_index_start` は `WorkerStarted` を積んだ後の
-/// `current_run_seq` に 1 を足す。`review.rs` の
-/// `reviewer_run_usage_is_recorded_in_the_runs_index_and_survives_replay_check` の注記と同じ。暗黙の main と関係しない）だけで、他の欄・他の run は
-/// DB と一致する。
+/// `seq` は writer と同じ（main が 0）。replay の差（task・work unit・run・計画・決定）は例外なしに空（repair の前の atomic の worker run の
+/// `seq` も writer と同じ値。ADR-0072 付記〈2026-12-12、WU に属さない run と lease の run 番号〉）。
 ///
 /// 既存の試験で検出できない理由: 計画を持たない task の review・統合の repair の試験（`review.rs` の
 /// `a_format_only_review_failure_is_repaired_without_consuming_attempts`、`target_sync.rs` の
@@ -239,19 +236,7 @@ fn assert_replay_rebuilds_implicit_main(store: &Arc<SqliteStore>, task_id: TaskI
     );
     let (_, runs, _, _) =
         task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
-    let runs: Vec<(String, String, String, String)> = runs
-        .into_iter()
-        .map(|m| (m.run_id, m.field, m.replayed, m.stored))
-        .collect();
-    let atomic_seq_off_by_one: Vec<(String, String, String, String)> = stored_runs
-        .iter()
-        .filter(|r| r.work_unit_id.is_none() && r.role == task_core::RunIndexRole::Worker)
-        .map(|r| {
-            let seq = (r.seq - 1).to_string();
-            (r.run_id.clone(), "seq".into(), seq, r.seq.to_string())
-        })
-        .collect();
-    assert_eq!(runs, atomic_seq_off_by_one, "replayed runs match the DB");
+    assert!(runs.is_empty(), "replayed runs match the DB: {runs:?}");
 }
 
 /// review の repair（計画を持たない task）: task の run の後の最終 review で fmt 相当の検査だけが落ち、daemon が main（done）と repair-1

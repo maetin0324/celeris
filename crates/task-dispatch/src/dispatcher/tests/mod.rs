@@ -3154,6 +3154,9 @@ mod orphan_takeover;
 /// 持ち主の居ない `running` の `runs` 行（lease を持たない reviewer run 等）の取り残しと照合
 /// （`src/dispatcher/tests/ownerless_runs.rs`）。
 mod ownerless_runs;
+/// replay が WU に属さない run（planner・計画を持たない task の worker）の行を DB と同じに作り、WU の run の行の `seq` は lease の
+/// run 番号（`src/dispatcher/tests/replay_nonwu_runs.rs`）。
+mod replay_nonwu_runs;
 /// replay が並列の WU（v2）の run の行の `work_unit_id`・`seq` を DB と同じに作る
 /// （`src/dispatcher/tests/replay_parallel_wu_runs.rs`）。
 mod replay_parallel_wu_runs;

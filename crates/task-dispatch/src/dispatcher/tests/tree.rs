@@ -212,16 +212,13 @@ pub(super) fn assert_replay_is_clean(store: &Arc<SqliteStore>) {
 /// `work_unit_id` がある run）の差だけを返す。WU の run の行は replay でも DB と同じ `work_unit_id`・`seq` を持つ
 /// （ADR-0072 付記〈2026-12-12、並列 WU の run〉。v2 の計画で `dispatch` の遷移が `WorkerStarted` より先に来る順を含む）。
 ///
-/// WU に属さない run を比べない理由: この範囲の外には replay が DB と同じに作らない既知の差が 2 つ残り、どちらも WU の
-/// run の結び付きと関係しない。
-/// - 計画を持たない task の worker run は DB の `seq` が replay より 1 大きい（`dispatch_run` の `run_index_start` は
-///   `WorkerStarted` を積んだ後の `current_run_seq` に 1 を足す。`review.rs` の
-///   `reviewer_run_usage_is_recorded_in_the_runs_index_and_survives_replay_check` の注記）。
-/// - planner run は replay で role が `worker`、`seq` が worker run の通し番号になる（DB は role `planner`、`seq` は
-///   planner の行の件数 + 1。ADR-0079「付記: R1b」16.）。
+/// WU に属さない run を比べない理由: この helper を作った時点（task 01M9MYR739890D1XF7VD3RYNTA）では、この範囲の外に replay が DB と同じに
+/// 作らない差が 2 つ残っていた（planner run の role・`seq` と、計画を持たない task の worker run の `seq`）。2 つは ADR-0072 付記
+/// 〈2026-12-12、WU に属さない run と lease の run 番号〉で replay が writer と同じ値を作るようになった（`replay_nonwu_runs.rs`）。範囲を全件に
+/// 広げるのは後続の task の範囲で、この helper の絞りはそれまで残す。
 ///
-/// run の差を全件比べると `cargo nextest run -p task-dispatch` でこの helper を使う試験のうち 113 件が落ち、差 218 行は
-/// すべてこの 2 つだった（WU に属す run の差は 0。記録 `agent-docs/progress/2026-12-12-replay-parallel-wu-run-rows/shared.md`）。
+/// 絞りを入れた時点で run の差を全件比べると、`cargo nextest run -p task-dispatch` でこの helper を使う試験のうち 113 件が落ち、差 218 行は
+/// すべて上の 2 つだった（WU に属す run の差は 0。記録 `agent-docs/progress/2026-12-12-replay-parallel-wu-run-rows/shared.md`）。
 ///
 /// 既存の試験で検出できない理由: WU の run の差を見る試験（`replay_parallel_wu_runs.rs`・`replay_repair_rows.rs`）は自分の
 /// fixture の task だけを見る。この helper を使う木・決定・cluster の待ち・計画の試験の WU の run（子 task の unit、段の統合、

@@ -37,7 +37,7 @@ exit 100（120 秒の壁時計の上限まで回って `wall cap` の Err）、�
    `poll_disabled`（既存の欄）を読む。`stuck` の文も `check_stall` に移した（文面は同じ）。wait の 1 行を作る `wait_line` を足した。
 6. 撤去対象: poll が無効でも `waiting` の wait があれば壁時計の上限まで tick を続けた分岐（guard 付きの `None` の arm）。
 7. 不変条件: (a) poll の無い `waiting` の wait だけが残った静止は、残った wait を名指しする Err で終わる（新しい試験）。
-   (b) poll が有効な wait は今までどおり poll を待つ（`ipc_external_survives_control_exit_mid_poll`、壁時計の `poll_secs` 30 秒を待って通る）。
+   (b) poll が有効な wait は今までどおり poll を待つ（`ipc_external_survives_control_exit_mid_poll`。再起動後に壁時計の poll を待つ経路で、35〜41 秒かかって通る）。
    (c) 通知で進む通知主導の経路は Err にならない（`dagbench_notice_celeris_side_resumes_by_push_with_polling_disabled`、
    `recovery_notice_continuation_celeris_*`、`recovery_notice_after_wait_stall_repro`、`recovery_lost_response`）。
 
@@ -49,12 +49,13 @@ exit 100（120 秒の壁時計の上限まで回って `wall cap` の Err）、�
   — `crates/campaign/tests/dagbench_ipc.rs` に `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach` を足した。
 - `phase 1: drive は poll が無効で通知の届かない waiting の wait だけが残って静止したら、残った wait を挙げた理由の文で Err を返す`
   — `celeris_side.rs` の `drive` の `None` の枝と、Err の文を作る関数。試験に Err の文を stderr に出す 1 行（`eprintln!`）を足した。
+- `phase 1: 進捗に drive の静止の判定・試験の exit code・検査の結果を書く` — この file の最初の版。
 - `phase 1: drive の静止の判定を check_stall に寄せ、dagbench module の本体行を base より増やさない`
   — 前の commit の後の test-affected.sh で repo health の `size.responsibility-growth` が fail した（dagbench module の本体行の
   合計が閾値 8000 を超えていて、base 13182 → 13220 に増えた）。判定を `check_stall`（`None` の枝は 1 行）と `wait_line` に
   まとめ、WorkUnit の key の照会をやめた。同じ file の `std::sync::atomic::Ordering::SeqCst` の 9 か所を `use` の 1 行に寄せ、
   rustfmt の折り返しを減らした（挙動は変えない）。dagbench module の本体行は 13180（base 比 -2）。
-- `phase 1: 進捗に drive の静止の判定・試験の exit code・検査の結果を書く` — この file だけ。
+- `phase 1: 進捗に提出時の HEAD の dagbench の試験と検査の結果を書く` — この file だけ。
 
 ## 静止の判定（条件と理由）
 
@@ -100,15 +101,17 @@ ADR の付記に同じ内容を書いた。
 
 ## 正常に進む経路（既存の試験）
 
-直した後の commit で、campaign の dagbench の試験 binary（`dagbench_*`）を全部流した。
+提出時の HEAD（commit『phase 1: drive の静止の判定を check_stall に寄せ、dagbench module の本体行を base より増やさない』）で、
+campaign の dagbench の試験 binary（`dagbench_*`）を全部流した。
 
-- `cargo nextest run -p celeris-campaign --no-tests=fail --no-fail-fast -E 'binary(/^dagbench_/)'` → exit 0。
-  `147 tests run: 147 passed (9 slow), 5 skipped`（161 秒）。skip は `#[ignore]` の反復・再生成の入口（dagbench_harness.rs）で、この task では変えていない。
-- `cargo nextest run -p celeris-campaign --no-tests=fail --no-fail-fast --status-level pass -E 'binary(=dagbench_process) | binary(=dagbench_ipc)'`
-  → exit 0。`26 tests run: 26 passed, 0 skipped`。通知主導で poll が無効の経路
-  （`dagbench_notice_celeris_side_resumes_by_push_with_polling_disabled` 7.3 秒、`recovery_notice_continuation_celeris_after_accept`・
-  `_after_wait`・`_probe`、`recovery_notice_after_wait_stall_repro` 8.7 秒、`recovery_lost_response`）と、poll が有効で再起動後に壁時計の
-  poll を待つ経路（`ipc_external_survives_control_exit_mid_poll` 35.4 秒）が通った。
+- `cargo nextest run -p celeris-campaign --no-tests=fail --no-fail-fast --status-level pass -E 'binary(/^dagbench_/)'` → exit 0。
+  `147 tests run: 147 passed (8 slow), 5 skipped`（154 秒）。skip は `#[ignore]` の反復・再生成の入口（dagbench_harness.rs）で、この task では変えていない。
+- うち通知主導で poll が無効の経路: `dagbench_notice_celeris_side_resumes_by_push_with_polling_disabled`（10.0 秒）、
+  `recovery_notice_continuation_celeris_after_accept`（12.1 秒）・`_after_wait`（12.0 秒）・`_probe`（6.9 秒）、
+  `recovery_notice_after_wait_stall_repro`（12.3 秒）、`recovery_lost_response`（14.8 秒）。どれも Err にならずに通った。
+- poll が有効で、再起動後に壁時計の poll を待つ経路: `ipc_external_survives_control_exit_mid_poll`（41.1 秒）が通った。
+- 新しい試験 `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach` は 5.1 秒で通った。
+- 直しの最初の形（commit『phase 1: drive は poll が無効で…』）でも同じ 147 件が通った（161 秒）。
 
 ## 守った制約（提出時の HEAD で確認）
 
@@ -127,7 +130,20 @@ ADR の付記に同じ内容を書いた。
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（検査の後に追記する）
+検査は commit『phase 1: drive の静止の判定を check_stall に寄せ、dagbench module の本体行を base より増やさない』の HEAD で流した。
+その後の commit はこの file の結果の追記だけ。開始時と提出時に `git log --oneline HEAD..main` は 0 行（main の取り込み・rebase はしていない）。
+
+- `bash scripts/dev/test-affected.sh` → exit 0（896 秒）。repo health は `mode=full`、base は main の merge-base、`verdict=pass`
+  （fail_grade 0・new 0・worsened 0・existing 742）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
+  nextest は `4167 tests run: 4167 passed (11 slow), 11 skipped`（549 秒）。script bundle の SKIP は 0 件。
+  - 1 回前（commit『phase 1: 進捗に drive の静止の判定…』の HEAD）の test-affected.sh は exit 1（199 秒）だった。repo health の
+    `size.responsibility-growth` が `crates/campaign/src/dagbench` の本体行の合計 13220（base 13182、閾値 8000）を worsened として
+    fail にした。直しを短くまとめた commit の後は 13180（base 比 -2）で pass。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（117 秒、`Finished dev profile`）。
+- `cargo fmt --all -- --check` → exit 0（出力なし）。
+- `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）。
+- `sh scripts/dev/check-adr-numbers.sh` → exit 0（`check-adr-numbers: ok (494 files)`）。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
 
 ## 未解決
 

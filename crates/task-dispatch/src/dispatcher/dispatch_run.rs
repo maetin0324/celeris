@@ -43,7 +43,7 @@ impl Dispatcher {
         forced_wu: Option<task_core::WorkUnitRow>,
         now: Instant,
     ) -> Result<bool, DispatchError> {
-        if !self.workspace_facts_ready(&task) {
+        if !workspaces::workspace_facts_ready(self, &task) {
             return Ok(false);
         }
         // ADR-0074 D1.3（Phase F2b）: 並列 WU の 2 本目以降は `forced_wu` で WU を受ける（Task は既に Running）。

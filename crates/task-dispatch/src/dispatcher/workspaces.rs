@@ -124,20 +124,20 @@ fn is_rust_checkout(dir: &Path) -> bool {
     dir.join("Cargo.toml").is_file()
 }
 
-impl Dispatcher {
-    /// Inputs used by both dispatch and result recovery; pending is not an absent checkout.
-    pub(super) fn workspace_facts_ready(&self, task: &Task) -> bool {
-        let Ok(workspaces) = self.try_task_workspaces_for(task) else {
-            tracing::debug!(task_id = %task.id, "repo_facts_pending; not dispatching or recovering yet");
-            return false;
-        };
-        workspaces
-            .as_ref()
-            .and_then(|ws| ws.repos.first())
-            .is_some_and(|r| r.is_git())
-            || self.cargo_target_fallback(task).is_ok()
-    }
+/// Inputs used by both dispatch and result recovery; pending is not an absent checkout.
+pub(super) fn workspace_facts_ready(d: &Dispatcher, task: &Task) -> bool {
+    let Ok(workspaces) = d.try_task_workspaces_for(task) else {
+        tracing::debug!(task_id = %task.id, "repo_facts_pending; not dispatching or recovering yet");
+        return false;
+    };
+    workspaces
+        .as_ref()
+        .and_then(|ws| ws.repos.first())
+        .is_some_and(|r| r.is_git())
+        || d.cargo_target_fallback(task).is_ok()
+}
 
+impl Dispatcher {
     /// ADR 2026-10-10-local-disk-growth-paths D1: run・検査に与える `CARGO_TARGET_DIR` を結び付ける checkout。
     /// 自分の作業場所の先頭が git の repo ならそれ、無ければ [`Self::cargo_target_fallback`]。
     pub(super) fn cargo_target_repo(&self, task: &Task) -> Option<task_worker::TaskRepo> {

@@ -64,3 +64,9 @@ commit件名:
 - `phase 1: prepare repo facts in immediate lease recovery fixtures`
 
 最終の影響試験はこれらのcommit後、最後の同期後の提出対象HEADで実行する。旧reproのred件名とexit 100は親のrepro.mdから変更せず、今回の中間失敗とは区別する。
+
+## 必須検査のsource-size差し戻し
+
+最初の `bash scripts/dev/test-affected.sh` → exit 1。試験開始前のrepo-healthで、work_units.rsの既存超過の本体2037行に7行を足した増加と、dispatch_oneの巨大関数の増加を拒否された。試験の不合格とは区別する。責務を分割するためだけの移動や閾値変更はせず、dispatch・回復の同じ入力条件をworkspaces::workspace_facts_readyへまとめた。work_unitsでは既存の候補見送り条件に同じ判定を組み込む。祖先checkout pendingも回復前に確認する。巨大な2 ownerの差分は合計4行追加・5行削除となり、判定を弱めていない。commit件名: `phase 1: share workspace input readiness in the workspace owner`。
+
+修正後の必須影響検査を再実行中。今回の検査対象はceleris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。`--list` はexit 0で、webの型検査/unitは対象外。全workspace nextest・一括doc testの直接実行・browser/userns・release/verify/promote・本番操作は行わない。

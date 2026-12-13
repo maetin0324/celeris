@@ -24,7 +24,7 @@ updated: 2026-12-13
 - `Delivery::open_prepare_failure` が Blocked・head 一致・未 close を一括判定する。task の done 判定は呼び出し側が持つ。
 - `SqliteStore::delivery_save_tx` は既存の JSON CAS。`delivery_save` はこれを呼ぶ。`delivery_save_with_events` は CAS 成功時だけ同じ transaction で `append_event_tx` を呼ぶ。transaction 内の読み取り口は追加しない。
 - 監査イベント `DeliveryPrepareFailed`・`DeliveryPrepareFailureClosed` と API の名前表、web の event kind・invalidation を追加。既存イベントの形は変更しない。store・replay などの既存の汎用無処理 arm がこの2種類にも適用される。
-- 既存 Delivery literal は `prepare_failure: None` だけ追加。既存の assert、`advance`、受信箱の実装は変更しない。
+- 既存 Delivery literal は `prepare_failure: None` だけ追加。`advance`、受信箱の実装は変更しない。query のイベント総数の assert は、下記の再提出時に新しい契約の92種類へ更新した。
 - 新規試験は `crates/task-core/src/delivery/prepare_failure_tests.rs` の `prepare_failure_inbox_` 3件。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
@@ -55,9 +55,32 @@ DB migration と config の変更は不要。状態は既存の `deliveries.json
 ## 未解決
 
 - repro の2回目の失敗と昇格の試験は daemon・inbox unit 待ち。指定に従い、この unit では `test-affected.sh` を実行しない。
-- `UPDATE_SCHEMA=1 cargo test -p task-api --lib` は exit 101（120 passed・2 failed・2 ignored）。schema の2試験は成功。失敗は `query::tests::cluster_job_wait_event_types_match_their_serde_names` と `routing_feedback_event_types_match_their_serde_names` のイベント種類数90固定（追加後92）。Objective の「試験の assert は変えない」に従い変更しない。
+- 初回の `UPDATE_SCHEMA=1 cargo test -p task-api --lib` は exit 101（120 passed・2 failed・2 ignored）。イベント総数90固定の失敗は、下記の再提出で修正した。
 - web offline install は `ERR_PNPM_NO_OFFLINE_TARBALL`（`@radix-ui/react-separator@1.1.15` 不足）で exit 1。その後、指定の `pnpm run gen:types` が依存を自動インストールした。型生成・型検査・unit 試験は成功したため、依存不足は解消済み。
 
 ## 提案
 
 無し。
+
+## 再提出: task-api のイベント総数の検査
+
+前回の提出後の `cargo nextest run -p task-api --no-fail-fast` は exit 100。query の2試験がイベント総数を90固定で検査し、新イベント追加後の92と一致しなかった。
+
+実装前 brief（今回の修正）:
+1. 根本原因: 名前表は92種類に更新済みだが、試験の総数が90のままだった。
+2. 責務 owner: `task-api::query` の名前表の契約を検査する `query/tests.rs`。
+3. 再利用: 既存の serde 名・`event_type_name`・`EVENT_TYPES` の照合。
+4. 選択肢: 検査を消さず、総数を92に更新する。今回の再実行指示に従う修正であり、既存イベントの契約は変更しない。
+5. 新しい状態・分岐・fallback・port: 無し。
+6. 撤去対象: 古い総数90と古い説明だけ。重複と名前の検査は残す。
+7. 不変条件: 2種類の追加イベントも serde 名と名前表が一致すること。既存試験はこの2種類を生成しないため `prepare_failure_inbox_event_types_match_their_serde_names` を追加した。assert の更新はイベント種類追加の契約を反映するもので、検査の弱体化ではない（規約10）。
+
+commit 件名: `prepare-inbox model: align event registry tests with prepare failure events`。
+
+再提出時の検査（提出時の HEAD、基準は `$CELERIS_WU_BASE`。最後の同期後）:
+- `cargo nextest run -p task-api --no-fail-fast` → exit 0、1050 passed・6 skipped。前回失敗した2試験と schema の一致の試験を含む。
+- `cargo test -p task-core --lib prepare_failure_inbox_` → exit 0、3 passed。
+- `cargo test -p task-core --lib schema` → exit 0、29 passed。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` と `git diff --check` → exit 0。
+- 指定に従い `test-affected.sh` は実行しない。advance・受信箱の実装への追加変更は無し。

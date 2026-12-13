@@ -16,6 +16,7 @@
 
 mod support;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use celeris::Exit;
@@ -1063,4 +1064,119 @@ async fn script_compare_cos_digest_daemon_ts_restart_keeps_one_message() {
     assert_eq!(messages.matches("cos-triage-digest:run-a-done").count(), 1);
     assert_eq!(messages.matches("cos-triage-digest:run-b-stop").count(), 1);
     assert_eq!(log(&env.store).len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// 再現（task 01M9P4YK0RD58B6JJRX2T6YB8Z。記録は
+// agent-docs/progress/2026-12-12-cos-digest-fallback-extra-row/repro.md）: mode ts の pass の「作り直した dispatcher」で
+// 受信箱の行が 1 行増える。
+// ---------------------------------------------------------------------------------------------
+
+/// 存在する祖先を持たない相対 path。`scratch_gc::fs_stats` は存在する祖先まで辿って statvfs するので、
+/// 絶対 path（祖先に必ず `/` がある）では「読めない」にならない。NUL を含む名前は cwd に依らず存在せず、作れもしない。
+const UNREADABLE_BUILD_CACHE: &str = "unreadable\0build-cache";
+
+/// disk guard（`HostMaintenance::check_disk_space`）が host の空きに依らず「空きが足りない」と答える Env。
+/// guard が見る path の 1 つ `[workspace] build_cache_dir` を読めない path にする（`find_low_disk` の
+/// 「cannot read the filesystem」）。config の読み込みは path を絶対にするので、読み込んだ後の値を変える。
+/// scratch は止める（既定の scratch dir は build_cache_dir の親から組むので、相対 path の下に pool を作らせない）。
+fn env_with_low_disk_guard() -> Env {
+    let mut env = env();
+    env.config.workspace.build_cache_dir = PathBuf::from(UNREADABLE_BUILD_CACHE);
+    env.config.scratch.enabled = false;
+    env
+}
+
+/// 通知の束（`feed_notices`）の id と題。受信箱の notice の行の `source_key` は通知の id
+/// （`dispatcher/cos_chat/triage.rs` の `notice_source`）。
+fn notices(env: &Env) -> String {
+    let conn = rusqlite::Connection::open(&env.config.db.path).expect("db");
+    let mut stmt = conn
+        .prepare("SELECT id, title FROM feed_notices ORDER BY id")
+        .expect("prepare");
+    let rows: Vec<serde_json::Value> = stmt
+        .query_map([], |r| {
+            Ok(serde_json::json!([
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?
+            ]))
+        })
+        .expect("notices")
+        .map(|r| r.expect("row"))
+        .collect();
+    serde_json::to_string(&rows).expect("json")
+}
+
+/// [`ts_digest_pass`] と同じ手順と assert を `env` の上で走らせる（`ts_digest_pass` は自分で `env()` を作るので、
+/// 試験の値を変えた Env を渡せない）。`no re-apply` の assert には、作り直した後かどうかと通知の一覧を添える。
+async fn ts_digest_pass_on(env: Env, policy: &Arc<dyn PolicyScript>, sha256: &str) -> Pass {
+    let generation = env.generation(sha256);
+    to_ts(&env, generation.id);
+    assert_eq!(env.mode(), ScriptMode::Ts);
+    let mut d = env.dispatcher();
+    d.set_policy_script(Some(policy.clone()));
+    seed_run(&env.store, "run-a-done", ChatRunState::Completed);
+    seed_run(&env.store, "run-b-stop", ChatRunState::Stopped);
+    d.tick().expect("tick");
+    d.wait_script_compares().await;
+    let (messages, items) = world(&env);
+    let mut records = log(&env.store);
+    records.sort_by(|a, b| a.run_id.cmp(&b.run_id));
+    for again in [false, true] {
+        if again {
+            d = env.dispatcher();
+            d.set_policy_script(Some(policy.clone()));
+        }
+        d.tick().expect("tick");
+        d.wait_script_compares().await;
+        assert_eq!(
+            world(&env),
+            (messages.clone(), items.clone()),
+            "no re-apply (restarted dispatcher: {again}; notices [id, title]: {})",
+            notices(&env)
+        );
+        assert_eq!(log(&env.store).len(), records.len(), "no new record");
+    }
+    Pass {
+        env,
+        messages,
+        items,
+        records,
+    }
+}
+
+/// 再現: [`script_compare_cos_digest_ts_mode_falls_back_to_rust`] の最初の場面（常に違う答えの bundle、規則 8）を、
+/// disk guard が「空きが足りない」と答える Env で走らせる。
+///
+/// 守る不変条件: mode ts の pass の後、同じ dispatcher の 2 回目の tick と作り直した dispatcher の tick で、digest の
+/// message と受信箱の行（`cos_inbox_items`）が増えない（`ts_digest_pass` の `no re-apply`）。
+/// 経路: guard の「通知済み」（`HostMaintenance::disk_low`）は process の memory なので、作り直した dispatcher は
+/// 同じ不足をもう一度通知に積む。1 回目の dispatcher の通知は CoS の取り込みの起動時の照合が cursor を通知の先頭に
+/// 置くので取り込まれないが、作り直した後の通知は cursor より新しいので `triage_notices` が受信箱の行にし、CoS が無効
+/// なので同じ tick の fallback がその行を `fallback` にする（`CoS が無効（cos.enabled=false）`）。
+/// 既存の試験で検出できない理由: 既存の試験の config は guard の既定（`min_free_disk_pct = 10`）のまま host の `/`・
+/// 一時 dir・`~/.local/celeris/build-cache` を見るので、host の空きが 10% 以上ある間は guard が発火せず、
+/// この経路を通らない（負荷の下で空きが減った・読めなかった時だけ落ちる）。
+/// node の bundle を作らなくても走る（`start_code`）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn script_compare_cos_digest_ts_mode_extra_inbox_row_repro() {
+    let base = baseline().await;
+    let (handle, policy, sha256) = start_code(DIFFERENT_BUNDLE);
+    let policy: Arc<dyn PolicyScript> = policy;
+    let pass = ts_digest_pass_on(env_with_low_disk_guard(), &policy, &sha256).await;
+    // `ts_falls_back` と同じ assert（message・item の行は基準と byte 一致、記録は Rust の apply と `run_missing`）。
+    assert_eq!(
+        pass.messages, base.messages,
+        "run_missing: messages are Rust's"
+    );
+    assert_eq!(pass.items, base.items, "run_missing: requeue is Rust's");
+    assert_eq!(pass.records.len(), 2, "run_missing: {:?}", pass.records);
+    for record in &pass.records {
+        assert_eq!(record.mode, ScriptMode::Ts);
+        assert_eq!(record.applied_by, CosDigestAppliedBy::Rust, "{record:?}");
+        let fallback = record.fallback.as_ref().expect("fallback");
+        assert_eq!(fallback.code, "run_missing", "{record:?}");
+        assert_eq!(record.outcome, CompareOutcome::InvalidOutput, "{record:?}");
+    }
+    handle.shutdown();
 }

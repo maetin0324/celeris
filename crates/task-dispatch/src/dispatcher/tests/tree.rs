@@ -192,8 +192,17 @@ pub(super) fn approve_root_plan(store: &Arc<SqliteStore>, root_id: TaskId) -> Ve
 }
 
 /// `celerisctl replay --check` の突き合わせ（task の状態と attempts、`work_units`〈子の結び付き
-/// `child_task_id` と状態を含む〉、`execution_plans`、`decisions`、WU に属す run の `runs` の行）。`runs` の表は
-/// [`wu_run_replay_mismatches`] の範囲（WU に属す run）だけを比べる。
+/// `child_task_id` と状態を含む〉、`execution_plans`、`decisions`、`runs` の行）。`runs` の表は全ての run（WU に属す run、
+/// planner run、計画を持たない task の worker run、reviewer run）の差を全欄で比べる。
+///
+/// run の行の規則: WU の run は ADR-0072 付記〈2026-12-12、並列 WU の run〉、WU に属さない run（planner run の role・`seq`、計画を
+/// 持たない task の worker run の `seq`）は ADR-0072 付記〈2026-12-12、WU に属さない run と lease の run 番号〉。どちらも replay が writer と
+/// 同じ値を作るので、run の差に例外を置かない。
+///
+/// 既存の試験で検出できない理由: 以前はこの検査が WU に属す run の差だけを比べ（`wu_run_replay_mismatches`、task
+/// 01M9MYR739890D1XF7VD3RYNTA）、WU に属さない run の差を捨てていた。WU に属さない run の差を見る試験（`replay_nonwu_runs.rs`）は自分の
+/// fixture の task だけを見るので、木・決定・cluster の待ち・計画の試験が作る planner run・reviewer run・計画を持たない子 task の run の行は
+/// 誰も比べていなかった。
 pub(super) fn assert_replay_is_clean(store: &Arc<SqliteStore>) {
     let report = task_ops::replay::replay(store.as_ref()).unwrap();
     assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
@@ -201,46 +210,10 @@ pub(super) fn assert_replay_is_clean(store: &Arc<SqliteStore>) {
         task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
     assert!(wu.is_empty(), "{wu:?}");
     assert!(plans.is_empty(), "{plans:?}");
-    let runs = wu_run_replay_mismatches(store, runs);
     assert!(runs.is_empty(), "{runs:?}");
     let (decisions, _) =
         task_ops::replay::check_and_apply_decisions(store.as_ref(), false).unwrap();
     assert!(decisions.is_empty(), "{decisions:?}");
-}
-
-/// replay の run の差（`check_and_apply_execution` の 2 つ目の戻り値）のうち、WU に属す run（DB か replay の行に
-/// `work_unit_id` がある run）の差だけを返す。WU の run の行は replay でも DB と同じ `work_unit_id`・`seq` を持つ
-/// （ADR-0072 付記〈2026-12-12、並列 WU の run〉。v2 の計画で `dispatch` の遷移が `WorkerStarted` より先に来る順を含む）。
-///
-/// WU に属さない run を比べない理由: この範囲の外には replay が DB と同じに作らない既知の差が 2 つ残り、どちらも WU の
-/// run の結び付きと関係しない。
-/// - 計画を持たない task の worker run は DB の `seq` が replay より 1 大きい（`dispatch_run` の `run_index_start` は
-///   `WorkerStarted` を積んだ後の `current_run_seq` に 1 を足す。`review.rs` の
-///   `reviewer_run_usage_is_recorded_in_the_runs_index_and_survives_replay_check` の注記）。
-/// - planner run は replay で role が `worker`、`seq` が worker run の通し番号になる（DB は role `planner`、`seq` は
-///   planner の行の件数 + 1。ADR-0079「付記: R1b」16.）。
-///
-/// run の差を全件比べると `cargo nextest run -p task-dispatch` でこの helper を使う試験のうち 113 件が落ち、差 218 行は
-/// すべてこの 2 つだった（WU に属す run の差は 0。記録 `agent-docs/progress/2026-12-12-replay-parallel-wu-run-rows/shared.md`）。
-///
-/// 既存の試験で検出できない理由: WU の run の差を見る試験（`replay_parallel_wu_runs.rs`・`replay_repair_rows.rs`）は自分の
-/// fixture の task だけを見る。この helper を使う木・決定・cluster の待ち・計画の試験の WU の run（子 task の unit、段の統合、
-/// 継続・再試行の run）の行は、replay の run の差を捨てていたので誰も比べていなかった。
-pub(super) fn wu_run_replay_mismatches(
-    store: &Arc<SqliteStore>,
-    runs: Vec<task_ops::replay::RunMismatch>,
-) -> Vec<task_ops::replay::RunMismatch> {
-    runs.into_iter()
-        .filter(|m| {
-            let stored = store.runs_for_task(m.task_id).unwrap();
-            let events = store.event_rows_for(m.task_id, None, usize::MAX).unwrap();
-            let (_, replayed) = task_ops::replay::rebuild_work_units_and_runs(m.task_id, &events);
-            stored
-                .iter()
-                .chain(replayed.iter())
-                .any(|r| r.run_id == m.run_id && r.work_unit_id.is_some())
-        })
-        .collect()
 }
 
 /// R1b (a) / (c) の done / 段階の完了 / 親の完了 / replay: planner の /3（段階 s1 = leaf a + task c、
@@ -1132,7 +1105,11 @@ async fn replay_rebuilds_child_links_and_unit_statuses() {
         })
         .collect();
     store.work_units_replace(root_id, broken).unwrap();
-    let (wu, _, _, _) = task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    // 壊したのは work unit の行だけなので、run の行・計画の差は出ない。
+    let (wu, runs, plans, _) =
+        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
+    assert!(runs.is_empty(), "{runs:?}");
+    assert!(plans.is_empty(), "{plans:?}");
     let fields: std::collections::BTreeSet<(String, String)> = wu
         .iter()
         .map(|m| (m.key.clone(), m.field.clone()))
@@ -1149,9 +1126,13 @@ async fn replay_rebuilds_child_links_and_unit_statuses() {
         fields.contains(&("c2".to_string(), "status".to_string())),
         "{wu:?}"
     );
-    let (_, _, _, applied) =
+    let (wu, runs, plans, applied) =
         task_ops::replay::check_and_apply_execution(store.as_ref(), true).unwrap();
     assert_eq!(applied.rewritten, 1);
+    assert!(
+        wu.is_empty() && runs.is_empty() && plans.is_empty(),
+        "{wu:?} {runs:?} {plans:?}"
+    );
     let restored = store.work_units_for(root_id).unwrap();
     for key in ["c1", "c2"] {
         let (a, b) = (unit(&original, key), unit(&restored, key));

@@ -180,17 +180,18 @@ fn repair_spec() -> WorkUnitSpec {
     }
 }
 
-/// replay の差（task・work unit・計画・決定）を決定的な形で返す。work unit の差は `(key, field, replayed, stored)`。
+/// replay の差（task・work unit・計画・決定・run の行の全件）を決定的な形で返す。work unit の差は `(key, field, replayed, stored)`。
 type ReplayDiffs = (
     Vec<String>,
     Vec<(String, String, String, String)>,
+    Vec<String>,
     Vec<String>,
     Vec<String>,
 );
 
 fn replay_diffs(store: &SqliteStore) -> ReplayDiffs {
     let report = crate::replay::replay(store).unwrap();
-    let (wu, _runs, plans, _) = crate::replay::check_and_apply_execution(store, false).unwrap();
+    let (wu, runs, plans, _) = crate::replay::check_and_apply_execution(store, false).unwrap();
     let (decisions, _) = crate::replay::check_and_apply_decisions(store, false).unwrap();
     (
         report.mismatches.iter().map(|m| format!("{m:?}")).collect(),
@@ -206,6 +207,7 @@ fn replay_diffs(store: &SqliteStore) -> ReplayDiffs {
             .collect(),
         plans.iter().map(|m| format!("{m:?}")).collect(),
         decisions.iter().map(|m| format!("{m:?}")).collect(),
+        runs.iter().map(|m| format!("{m:?}")).collect(),
     )
 }
 
@@ -249,7 +251,7 @@ fn needed_before_hold_race_replan_integration_repair() {
     let clean = replay_diffs(&store);
     assert_eq!(
         clean,
-        (vec![], vec![], vec![], vec![]),
+        (vec![], vec![], vec![], vec![], vec![]),
         "replay is clean before the race"
     );
 
@@ -323,7 +325,7 @@ fn needed_before_hold_race_replan_integration_repair() {
     let observed = format!(
         "integration after replan: status={:?} depends_on={:?} spec.depends_on={:?}; repair after replan: status={:?}; \
          stale_stage_integrations after both done={stale:?}; replay mismatches={:?}; replay work unit diffs={:?}; \
-         replay plan diffs={:?}; replay decision diffs={:?}",
+         replay plan diffs={:?}; replay decision diffs={:?}; replay run diffs={:?}",
         integ_after.status,
         integ_after.depends_on,
         integ_after.spec.depends_on,
@@ -332,6 +334,7 @@ fn needed_before_hold_race_replan_integration_repair() {
         diffs.1,
         diffs.2,
         diffs.3,
+        diffs.4,
     );
 
     // (a) daemon が足した repair の依存は replan の後も残る。
@@ -353,4 +356,5 @@ fn needed_before_hold_race_replan_integration_repair() {
     assert!(diffs.1.is_empty(), "(c) replay work unit diffs: {observed}");
     assert!(diffs.2.is_empty(), "(c) replay plan diffs: {observed}");
     assert!(diffs.3.is_empty(), "(c) replay decision diffs: {observed}");
+    assert!(diffs.4.is_empty(), "(c) replay run diffs: {observed}");
 }

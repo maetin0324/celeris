@@ -1024,10 +1024,7 @@ async fn cex_two_parallel_work_unit_runs_finishing_in_one_tick_lose_no_update() 
         );
     }
     assert!(store.runs_running().unwrap().is_empty());
-    let (wu_mismatches, _runs, plan_mismatches, _) =
-        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
-    assert!(wu_mismatches.is_empty(), "{wu_mismatches:?}");
-    assert!(plan_mismatches.is_empty(), "{plan_mismatches:?}");
+    super::tree::assert_replay_is_clean(&store);
 }
 
 /// 不変条件（ADR-0074 D1.6・ADR-0072 D14 (g)）: WU `a` の検査の完了と、並列の WU `b` の run の完了が同じ tick に

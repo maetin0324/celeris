@@ -1445,7 +1445,7 @@ impl Dispatcher {
     }
 
     /// ADR-0072 D5/D6/D9（Phase E2）: WU の run を始める（行の遷移・`runs` 索引・prompt 文脈）。
-    /// `extras.work_unit`/`extras.continuation_override` を書き換える。
+    /// `extras.work_unit`/`extras.continuation_override` を書き換える。run の行の `seq` は lease・遷移の後の WU の行の `runs`（ADR-0072 付記 2026-12-12）。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn start_work_unit_run(
         &self,
@@ -1494,12 +1494,13 @@ impl Dispatcher {
                 },
             )?;
         }
+        let units = self.store.work_units_for(task_id)?;
         self.store.run_index_start(task_core::RunRow {
             run_id: run_id.to_string(),
             task_id: task_id.to_string(),
             work_unit_id: Some(wu.id.clone()),
             role: task_core::RunIndexRole::Worker,
-            seq: wu.runs + 1,
+            seq: units.iter().find(|u| u.id == wu.id).map_or(0, |u| u.runs),
             status: task_core::RunIndexStatus::Running,
             adapter: Some(adapter_id.to_string()),
             model: Some(model.to_string()),
@@ -1512,7 +1513,6 @@ impl Dispatcher {
             started_at: rfc3339(OffsetDateTime::now_utc()),
             finished_at: None,
         })?;
-        let units = self.store.work_units_for(task_id)?;
         extras.work_unit = Some(self.work_unit_prompt_context(task_id, &units, wu, run_id)?);
         Ok(())
     }

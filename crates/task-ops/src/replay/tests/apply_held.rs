@@ -128,7 +128,8 @@ fn apply_keeps_a_task_whose_work_unit_rows_events_cannot_rebuild() {
     corrupt_status(&store, fixed.id, "a");
 
     // --check は今までどおり repair-1 を presence の差（replayed <missing>）として出す。
-    let (wu_mm, _, _, _) = check_and_apply_execution(&store, false).expect("check");
+    let (wu_mm, run_mm, _, _) = check_and_apply_execution(&store, false).expect("check");
+    assert_eq!(run_mm, Vec::new(), "the run rows were not corrupted");
     assert!(
         wu_mm.iter().any(|m| m.task_id == held.id
             && m.key == "repair-1"
@@ -218,10 +219,13 @@ fn apply_keeps_a_task_whose_run_or_plan_rows_events_cannot_rebuild() {
         "--apply が events から作れない版の行を消した"
     );
     assert_eq!(wu_mm, Vec::new());
-    assert!(
+    // run の差は events から作れない r-orphan の 1 件だけ（全件を比べる）。
+    assert_eq!(
         run_mm
             .iter()
-            .any(|m| m.run_id == "r-orphan" && m.field == "presence" && m.replayed == "<missing>"),
+            .map(|m| (m.run_id.as_str(), m.field.as_str(), m.replayed.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("r-orphan", "presence", "<missing>")],
         "{run_mm:?}"
     );
     assert!(

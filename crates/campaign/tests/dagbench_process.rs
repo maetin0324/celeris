@@ -1675,6 +1675,8 @@ fn recovery_notice_after_wait_stall_repro() {
         unacked, 0,
         "every notice was acked after durable application"
     );
+    ext.stop(Some(&mut || observer.shutdown_server()), "run_done")
+        .expect("stop external");
 }
 
 /// 保険を超えた段は、段の名前と child の最後の行を出して落ちる（nextest の TIMEOUT では止まった段が出なかった）。

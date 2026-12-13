@@ -423,17 +423,12 @@ pub fn rebuild_work_units_and_runs(
                 role,
                 ..
             } => {
-                let is_reviewer = matches!(role, Some(RunRole::Reviewer));
-                let (work_unit_id, seq) = run_seqs.start(run_id, is_reviewer);
+                let (work_unit_id, seq, role) = run_seqs.start(run_id, *role);
                 let row = RunRow {
                     run_id: run_id.clone(),
                     task_id: task_id.to_string(),
                     work_unit_id,
-                    role: if is_reviewer {
-                        RunIndexRole::Reviewer
-                    } else {
-                        RunIndexRole::Worker
-                    },
+                    role,
                     seq,
                     status: RunIndexStatus::Running,
                     adapter: Some(adapter.clone()),
@@ -559,32 +554,44 @@ pub fn rebuild_work_units_and_runs(
     (wu_out, run_out)
 }
 
-/// ADR-0072 D5/E1 の `runs` の行の `work_unit_id`・`seq`（付記〈2026-12-12、並列 WU の run〉）。
-/// - WU に属さない run の `seq` は role ごとの task の通し番号。reviewer は別の連番（`crate::derive::current_run_seq` が worker run
-///   だけを数えるのと対称）。worker の連番は planner の run と WU の run も数える（従来どおり）。
-/// - `dispatch` の `WorkUnitTransitioned` が run をその WU に結ぶ。`seq` はその遷移の後の WU の `runs`（WU の中の run 番号。writer の
-///   `start_work_unit_run` が書く `wu.runs + 1` と同じ値）。遷移が `WorkerStarted` の前に来ても（v2 の `acquire_work_unit_lease`）後に
-///   来ても（v1 の `start_work_unit_run`）同じ行になる。前に来たときは結び付きを覚え、`WorkerStarted` が行を作るときに当てる。
+/// ADR-0072 D5/E1 の `runs` の行の `work_unit_id`・`seq`・role（付記〈2026-12-12、並列 WU の run〉・付記〈2026-12-12、WU に属さない run と
+/// lease の run 番号〉）。writer（task-dispatch `dispatch_run`）と同じ数え方:
+/// - planner run（`WorkerStarted{role: Planner}`）は role `planner`、`seq` は task の planner run の通し番号（writer は planner の行の件数 + 1）。
+/// - 計画を持たない task の worker run の `seq` は、その run を含めて始まった reviewer 以外の run（planner・WU の run を含む）の数 + 1（writer は
+///   `WorkerStarted` を積んだ後の `current_run_seq` に 1 を足す。2026-09-25 の導入からこの値で、本番の行もこの値）。
+/// - reviewer run の `seq` は reviewer の通し番号（`crate::derive::current_run_seq` が reviewer を数えないのと対称）。
+/// - `dispatch` の `WorkUnitTransitioned` が run をその WU に結ぶ。`seq` はその遷移の後の WU の `runs`（WU の中の run 番号。writer は lease・
+///   遷移が WU の行に書いた `runs`）。遷移が `WorkerStarted` の前に来ても（v2 の `acquire_work_unit_lease`）後に来ても（v1 の
+///   `start_work_unit_run`）同じ行になる。前に来たときは結び付きを覚え、`WorkerStarted` が行を作るときに当てる。
 #[derive(Default)]
 struct RunSeqs {
+    /// reviewer 以外の run（planner・WU の run を含む）の数。
     worker: u32,
+    planner: u32,
     reviewer: u32,
     /// 行がまだ無い run の `dispatch` の結び付き（run_id → (WU の行の id, その WU の run 番号)）。
     unit_of: BTreeMap<String, (String, u32)>,
 }
 
 impl RunSeqs {
-    /// `WorkerStarted` が作る行の `(work_unit_id, seq)`。task の通し番号は WU に結んだ run でも進める（従来どおり）。
-    fn start(&mut self, run_id: &str, is_reviewer: bool) -> (Option<String>, u32) {
-        let task_seq = if is_reviewer {
-            &mut self.reviewer
-        } else {
-            &mut self.worker
-        };
-        *task_seq += 1;
+    /// `WorkerStarted`（役割 `role`）が作る行の `(work_unit_id, seq, role)`。
+    fn start(
+        &mut self,
+        run_id: &str,
+        role: Option<RunRole>,
+    ) -> (Option<String>, u32, RunIndexRole) {
+        if matches!(role, Some(RunRole::Reviewer)) {
+            self.reviewer += 1;
+            return (None, self.reviewer, RunIndexRole::Reviewer);
+        }
+        self.worker += 1;
+        if matches!(role, Some(RunRole::Planner)) {
+            self.planner += 1;
+            return (None, self.planner, RunIndexRole::Planner);
+        }
         match self.unit_of.remove(run_id) {
-            Some((work_unit_id, seq)) => (Some(work_unit_id), seq),
-            None => (None, *task_seq),
+            Some((work_unit_id, seq)) => (Some(work_unit_id), seq, RunIndexRole::Worker),
+            None => (None, self.worker + 1, RunIndexRole::Worker),
         }
     }
 

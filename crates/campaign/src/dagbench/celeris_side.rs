@@ -39,6 +39,8 @@ use std::{
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering::SeqCst;
+use task_core::cluster_job::{ClusterJobWait, status_line};
 use task_core::local_machine::WorkspaceRoots;
 use task_core::{SqliteStore, Status, TaskId};
 use task_dispatch::{
@@ -682,8 +684,7 @@ impl WorkerAdapter for StubWorker {
                     let mut m = sh.attempts.lock().unwrap_or_else(|e| e.into_inner());
                     let a = m.entry(format!("{campaign}/{key}")).or_insert(0);
                     if *a >= g.max_attempts {
-                        sh.exhausted
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        sh.exhausted.store(true, SeqCst);
                         return Err(AdapterError::Io(std::io::Error::other(
                             "graded attempt limit exhausted",
                         )));
@@ -730,12 +731,10 @@ impl WorkerAdapter for StubWorker {
                             &key,
                             Some(json!({"attempt": attempt, "why": why})),
                         );
-                        sh.verify_failed
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        sh.verify_failed.store(true, SeqCst);
                         if grading.is_some_and(|g| attempt + 1 >= g.max_attempts) {
                             sh.record("attempt_limit_exhausted", &campaign, &key, None);
-                            sh.exhausted
-                                .store(true, std::sync::atomic::Ordering::SeqCst);
+                            sh.exhausted.store(true, SeqCst);
                         }
                     }
                 }
@@ -751,9 +750,8 @@ impl WorkerAdapter for StubWorker {
 fn ext_poller(shared: Arc<Shared>) -> task_dispatch::dispatcher::ClusterJobPoller {
     Arc::new(move |req: &ClusterJobPollRequest| {
         let sh = &shared;
-        if sh.poll_disabled.load(std::sync::atomic::Ordering::SeqCst) {
-            sh.poll_attempts
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if sh.poll_disabled.load(SeqCst) {
+            sh.poll_attempts.fetch_add(1, SeqCst);
             return Err("polling disabled: completion arrives by push notice only".to_string());
         }
         sh.clock.lock().polls_active += 1;
@@ -971,17 +969,13 @@ impl CelerisSide {
     /// `finish_cluster_job_wait`・continuation）で届く。`disable_poll` なら poller は常に失敗する
     /// （通知なしでは再開しないことの検証用）。
     pub fn enable_notices(&mut self, channel: NoticeChannel, disable_poll: bool) {
-        self.shared
-            .poll_disabled
-            .store(disable_poll, std::sync::atomic::Ordering::SeqCst);
+        self.shared.poll_disabled.store(disable_poll, SeqCst);
         self.notices = Some(channel);
     }
 
     /// 無効化された poller が呼ばれた回数。
     pub fn poll_attempts(&self) -> u64 {
-        self.shared
-            .poll_attempts
-            .load(std::sync::atomic::Ordering::SeqCst)
+        self.shared.poll_attempts.load(SeqCst)
     }
 
     /// 有界 blocking receive を 1 回行い、届いた通知を hook に渡す。処理した件数（保留を除く）を返す。
@@ -994,7 +988,7 @@ impl CelerisSide {
         let mut handled = 0;
         for sn in ch.receive().map_err(io)? {
             let n = sn.notice.clone();
-            let ids = |w: &task_core::cluster_job::ClusterJobWait| NoticeIds {
+            let ids = |w: &ClusterJobWait| NoticeIds {
                 wait_id: Some(w.wait_id.clone()),
                 task_id: Some(w.task_id.to_string()),
                 work_unit_id: w.work_unit_id.clone(),
@@ -1160,7 +1154,8 @@ impl CelerisSide {
     }
 
     /// 全 campaign を投入し、全 root task が終端になるまで tick を回す。投入は scenario の到着間隔に従い
-    /// 論理時計の上で行う。観測上限（論理秒・壁時計）を超えたら Err。
+    /// 論理時計の上で行う。観測上限（論理秒・壁時計）を超えたら Err。静止して次の出来事が無く、来る poll も無い
+    /// （`waiting` の wait が無い、または poll が無効）ときも、上限を待たずに理由の文で Err（[`Self::stall_reason`]）。
     pub async fn drive(&mut self, t: &dyn Transport) -> Result<DriveReport, String> {
         let n = self.shared.spec.point.concurrent_campaigns;
         let started = Instant::now();
@@ -1171,19 +1166,10 @@ impl CelerisSide {
             if self.shared.budget_exhausted {
                 return Err("logical budget exhausted".into());
             }
-            if self
-                .shared
-                .exhausted
-                .load(std::sync::atomic::Ordering::SeqCst)
-            {
+            if self.shared.exhausted.load(SeqCst) {
                 return Err("graded attempt limit exhausted".into());
             }
-            if self.stop_after_verify_failure
-                && self
-                    .shared
-                    .verify_failed
-                    .load(std::sync::atomic::Ordering::SeqCst)
-            {
+            if self.stop_after_verify_failure && self.shared.verify_failed.load(SeqCst) {
                 return Err("stopped after durable verification failure".into());
             }
             // 到着時刻に達した campaign を投入する。
@@ -1261,23 +1247,8 @@ impl CelerisSide {
                         self.shared.ext().advance(next).map_err(|e| e.to_string())?;
                         self.shared.clock.advance_to(next);
                     }
-                    // `waiting` の cluster job wait があるのに poll が走っていない: 止まっているのではなく、dispatcher の
-                    // 次の poll を待っている。前の制御 process が起こして結果を返さないまま SIGKILL された poll は
-                    // `last_polled_at` を残すので、再起動した dispatcher は壁時計で `poll_secs` 経つまで同じ wait を
-                    // poll し直さない（`Dispatcher::poll_cluster_job_waits`）。論理時計は進めずに tick を続け、poll
-                    // （poller の呼び出し）が来るのを待つ。上限は壁時計の観測上限（`cap_wall`）。
-                    None if !self
-                        .store
-                        .cluster_job_waits_waiting()
-                        .map_err(|e| e.to_string())?
-                        .is_empty() => {}
-                    None => {
-                        return Err(format!(
-                            "stuck: nothing sleeping and campaigns not terminal at logical {} ({statuses:?}); recent events: {}",
-                            self.shared.clock.now(),
-                            self.recent_events()
-                        ));
-                    }
+                    // 次の出来事が無い: 来る poll があれば tick を続け、無ければ理由の文で落ちる。
+                    None => self.check_stall(&statuses)?,
                 }
                 stable = 0;
             }
@@ -1294,6 +1265,35 @@ impl CelerisSide {
             ticks,
             campaigns: self.submitted.clone(),
         })
+    }
+
+    /// 静止して次の出来事が無いときの判定。`waiting` の cluster job wait があり poll が有効なら Ok（tick を続ける）:
+    /// 止まっているのではなく、dispatcher の次の poll を待っている。前の制御 process が起こして結果を返さないまま SIGKILL
+    /// された poll は `last_polled_at` を残すので、再起動した dispatcher は壁時計で `poll_secs` 経つまで同じ wait を poll
+    /// し直さない（`Dispatcher::poll_cluster_job_waits`）。論理時計は進めずに poll（poller の呼び出し）を待ち、上限は
+    /// 壁時計の観測上限（`cap_wall`）。それ以外は理由の文の Err: `waiting` の wait が無ければ `stuck: …`。poll が無効
+    /// （通知主導）なら wait を閉じるのは通知だけで、External は外部時計を進めたときにしか通知を作らず、進める期限も
+    /// 無い。待っても `cap_wall` で落ちるだけなので、残った wait の id・状態・task・WorkUnit・run・job の直近の状態を
+    /// 挙げる `stalled: …` で落ちる（ADR 2026-12-12-dagbench-notice-after-wait-stall の付記「drive の静止」）。
+    fn check_stall(&self, statuses: &[Status]) -> Result<(), String> {
+        let waits = self
+            .store
+            .cluster_job_waits_waiting()
+            .map_err(|e| e.to_string())?;
+        if !waits.is_empty() && !self.shared.poll_disabled.load(SeqCst) {
+            return Ok(());
+        }
+        let (now, recent) = (self.shared.clock.now(), self.recent_events());
+        if waits.is_empty() {
+            return Err(format!(
+                "stuck: nothing sleeping and campaigns not terminal at logical {now} ({statuses:?}); recent events: {recent}"
+            ));
+        }
+        let waits: Vec<String> = waits.iter().map(wait_line).collect();
+        let (attempts, waits) = (self.poll_attempts(), waits.join("; "));
+        Err(format!(
+            "stalled: only cluster job waits that neither a poll nor a notice can reach remain at logical {now} (polling disabled, {attempts} poll attempts refused; no received notice matched them and nothing is due on the external clock): {waits}; campaigns {statuses:?}; recent events: {recent}"
+        ))
     }
 
     /// 診断用: 各 campaign の root task の直近の event（store から読むだけ）。
@@ -1318,6 +1318,14 @@ impl CelerisSide {
     pub fn paths(&self) -> &Paths {
         &self.paths
     }
+}
+
+/// 残った wait の 1 行（drive の `stalled` の Err の文に使う）: id・状態・task・WorkUnit・run・job の直近の状態。
+fn wait_line(w: &ClusterJobWait) -> String {
+    let (id, state, run, task) = (&w.wait_id, w.state.as_str(), &w.run_id, w.task_id);
+    let unit = w.work_unit_id.as_deref().unwrap_or("-");
+    let jobs = status_line(&w.job_statuses());
+    format!("wait {id} ({state}, task {task}, unit {unit}, run {run}, jobs {jobs})")
 }
 
 /// 制御 process の再起動で ledger から復元する driver 側の状態（DB 側の状態は SQLite が持つ）。

@@ -2640,11 +2640,8 @@ async fn run_three_independent_units(
     let units = store.work_units_for(task.id).unwrap();
     let events = events_of(&store, task.id);
     let task_dir = root.path().join(task.id.to_string());
-    // ADR-0074 §5.2: 統合 WU・工程・commit の列は events から作り直せる（replay の突き合わせで差分 0）。
-    let (wu_mismatches, _runs, plan_mismatches, _) =
-        task_ops::replay::check_and_apply_execution(store.as_ref(), false).unwrap();
-    assert!(wu_mismatches.is_empty(), "{wu_mismatches:?}");
-    assert!(plan_mismatches.is_empty(), "{plan_mismatches:?}");
+    // ADR-0074 §5.2: 統合 WU・工程・commit の列は events から作り直せる（replay の突き合わせで差分 0。run の行も全件）。
+    tree::assert_replay_is_clean(&store);
     (
         adapter.max_active(),
         stored,
@@ -3154,6 +3151,9 @@ mod orphan_takeover;
 /// 持ち主の居ない `running` の `runs` 行（lease を持たない reviewer run 等）の取り残しと照合
 /// （`src/dispatcher/tests/ownerless_runs.rs`）。
 mod ownerless_runs;
+/// replay が WU に属さない run（planner・計画を持たない task の worker）の行を DB と同じに作り、WU の run の行の `seq` は lease の
+/// run 番号（`src/dispatcher/tests/replay_nonwu_runs.rs`）。
+mod replay_nonwu_runs;
 /// replay が並列の WU（v2）の run の行の `work_unit_id`・`seq` を DB と同じに作る
 /// （`src/dispatcher/tests/replay_parallel_wu_runs.rs`）。
 mod replay_parallel_wu_runs;

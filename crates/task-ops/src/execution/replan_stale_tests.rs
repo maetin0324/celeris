@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::race_tests::assert_replay;
 use super::*;
 use task_core::{Budget, Check, Criterion, Task, TaskKind, Tier, WorkerHint, WorkspaceSpec};
 
@@ -163,17 +164,6 @@ fn moves(
             _ => None,
         })
         .collect()
-}
-
-/// replay（task・計画・決定・unit）が DB と一致する（`race_tests.rs` の `assert_replay` と同じ検査）。
-fn assert_replay(store: &SqliteStore) {
-    let report = crate::replay::replay(store).unwrap();
-    assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
-    let (wu, _runs, plans, _) = crate::replay::check_and_apply_execution(store, false).unwrap();
-    assert!(wu.is_empty(), "{wu:?}");
-    assert!(plans.is_empty(), "{plans:?}");
-    let (decisions, _) = crate::replay::check_and_apply_decisions(store, false).unwrap();
-    assert!(decisions.is_empty(), "{decisions:?}");
 }
 
 const LEASE_T1: &str = "2026-12-11T00:10:00Z";

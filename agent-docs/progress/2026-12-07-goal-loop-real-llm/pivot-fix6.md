@@ -87,6 +87,32 @@ closeout の変更はこの記録と `runbook.md` の2文書のみ。Rust/WU の
 
 本番の config・DB・daemon は変更していない。実 LLM run も起こしていない。コードが release に入った後、運用者は次の再試行前に作業 tree の対象 branch で runbook「pivot の再試行」の確認 4 を実行し、strategy-root / pivot-rule / pivot-fix2〜6 の変更が branch に含まれることを確認する。特に usage の2 grep が両方成功して `ok` が出ることを確認してから、既存の確認 1〜3 と承認期限・case/arm 範囲を確認し、既存の手順で非本番 run を行う。本番昇格・config 書換えはこの task の対象外で、人の既存判断に従う。
 
+## 統合差し戻しと再提出記録（record-recheck）
+
+closeout 時点の単体成功と、その後の工程統合失敗は別の結果である。単体の stub は 260 秒で成功したが、統合 check `integrate-verify/1797189646976-0.log` は launcher exit 1（403秒）、C11 new s1 が `end=wall_limit`・`phase=waiting`・`roots=failed`・wall 306秒（上限300秒）で失敗した。`original-integration.log` に残るこの統合時の raw は消えており、停止した具体的な owner は分からない。過去 checkpoint にある browser SSO `navigation_failed` は旧 checkpoint の事象であり、今回の統合失敗の原因とは記録しない。
+
+`repair-stub-wait` は原因修正を完了していない。LLM 0 の診断を一度行ったが、元の待ちは再現せず、製品・試験コードも変更していない。`diagnostic-out/strategy-pivot-stub/summary.json` では今回の trial は 142秒で achieved、root は `[failed, done]`、stand-in の回答は1件、unanswered は0件、`runs_after_end` は空だった。これは診断 run の成功であり、統合失敗を修復した証拠でも、実 LLM の達成証拠でもない。診断で観測した時系列・限界・未解決は [repair-stub-wait](pivot-fix6/repair-stub-wait.md) に記録した。原因の再現と owner の特定は未解決のまま残す。
+
+再提出時に照合した証拠:
+
+- runbook「pivot の再試行」確認4の現行行は `Usage::before_prompt()`（`review_verdict.rs`）と `fn before_prompt`（`model.rs`）を両方 grep する。両方の一致を再確認し、確認を弱めていない。
+- `v2_question_` の記録は修正前4件中3件失敗、修正後6件成功。`unanswered_trace_` は修正前5件失敗、修正後5件成功。試験結果の詳細・raw は上記の各節と fix-path / driver-trace の記録にある。
+- 凍結対象を `$CELERIS_WU_BASE` と比較した差分は0。C11 fixtures/oracle、`check_outcome.py`、`pilot_gate.py`、usage 集計、承認記録・上限および end 後条件への変更はない。
+- 実 LLM の次回試行で新 driver の provenance が raw に実記録されたかは未確認。旧試行 DB が削除されているため、その決定の producer・問い・key の由来・文書記録状態も引き続き未確認。
+
+### record-recheck 提出時の検査
+
+以下は今回の文書追記後、提出時 HEAD（この WU の基準 `$CELERIS_WU_BASE`）で実行した結果。この WU の変更は進捗文書だけで、Rust/WU の本体変更はない。
+
+- 文書3検査: `sh scripts/dev/check-doc-links.sh` exit 0、`sh scripts/dev/check-adr-numbers.sh` exit 0（496 files）、`sh scripts/dev/progress-index.sh --check` exit 0。
+- runbook の現行 code 照合: `git grep -q 'Usage::before_prompt()' HEAD -- crates/task-dispatch/src/dispatcher/review_verdict.rs` と `git grep -q 'fn before_prompt' HEAD -- crates/task-core/src/model.rs` は両方 exit 0。旧 grep を使わず、確認項目を維持。
+- `bash scripts/dev/test-affected.sh --list` exit 0、対象 crate なし。`bash scripts/dev/test-affected.sh` exit 0、repo-health pass（required fail 0・new 0、検査器126件 OK）。
+- `cargo clippy --workspace -- -D warnings` exit 0、workspace 完了。vendor `deno_core` の `TcpStream::set_linger` deprecated warning 1件を出力。
+- `cargo fmt --all -- --check` exit 0、差分なし。
+- `git diff --check` exit 0。凍結対象の `git diff --quiet "$CELERIS_WU_BASE" -- scripts/dev/goal-loop-eval/fixtures scripts/dev/goal-loop-eval/check_outcome.py scripts/dev/long-horizon-pilot/pilot_gate.py scripts/dev/long-horizon-pilot/collect_usage.py scripts/dev/long-horizon-pilot/approval-item5.json` は exit 0。`sh "$CELERIS_WU_SCOPE_PATHS"` はこの記録ファイル1件だけを表示。
+
+この再提出は統合時の stub 待ちを解決したものではない。実 LLM の閉ループ達成、本番移行、本番昇格も未達・未実施のままである。
+
 ## commit 件名
 
 - `pivot-fix6 adr: document reserved strategy approvals and unanswered provenance`
@@ -95,3 +121,4 @@ closeout の変更はこの記録と `runbook.md` の2文書のみ。Rust/WU の
 - `pivot-fix6 stub-e2e: record stub run and why the plan path is not staged in the stub`
 - `pivot-fix6 stub-e2e: record check results`
 - `pivot-fix6 closeout: update runbook usage check and record final evidence`
+- `pivot-fix6 record-recheck: record integrated stub failure and unresolved diagnosis`

@@ -139,16 +139,18 @@ impl Fixture {
                 "SELECT (SELECT json_group_array(json) FROM tasks), \
                  (SELECT COUNT(*) FROM events), (SELECT COUNT(*) FROM chat_messages), \
                  (SELECT COUNT(*) FROM approvals WHERE decision IS NOT NULL), \
-                 (SELECT json_group_array(state) FROM task_integrations)",
+                 (SELECT json_group_array(state) FROM task_integrations), \
+                 (SELECT json_group_array(json) FROM deliveries)",
                 [],
                 |row| {
                     Ok(format!(
-                        "{}|{}|{}|{}|{}",
+                        "{}|{}|{}|{}|{}|{}",
                         row.get::<_, String>(0)?,
                         row.get::<_, i64>(1)?,
                         row.get::<_, i64>(2)?,
                         row.get::<_, i64>(3)?,
-                        row.get::<_, String>(4)?
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?
                     ))
                 },
             )
@@ -443,6 +445,7 @@ async fn project_wake_api_human_chat_off_project_is_inert() {
 /// 受信箱の項目か、受信箱が委ねる route。
 #[derive(Debug, Clone, Copy)]
 enum Answer {
+    DeliveryPrepareFailed,
     Question,
     Decision,
     Draft,
@@ -462,7 +465,8 @@ enum Answer {
     IntegrationReopen,
 }
 
-const ANSWERS: [Answer; 17] = [
+const ANSWERS: [Answer; 18] = [
+    Answer::DeliveryPrepareFailed,
     Answer::Question,
     Answer::Decision,
     Answer::Draft,
@@ -627,6 +631,22 @@ impl Fixture {
     async fn prepare(&self, answer: Answer) -> (String, Value) {
         let inbox = |id: String| format!("/api/v1/inbox/items/{id}/answer");
         match answer {
+            Answer::DeliveryPrepareFailed => {
+                let task = self.task(TaskKind::Execute, Status::Done);
+                let delivery: task_core::Delivery = serde_json::from_value(json!({
+                    "task_id": task.id, "project_id": self.project, "repo_id": RepoId::new(),
+                    "repo":"example", "branch":"feature", "base":"base", "head":"head",
+                    "default_branch":"main", "department":"engineering", "review_run":"review", "worker_run":"worker",
+                    "criterion_idx":0, "decision":true, "state":"blocked", "detail":"gate failed", "release":"failed-release",
+                    "prepare_pid":null, "notification":null,
+                    "prepare_failure":{"head":"head", "release":"failed-release", "at":"2026-12-12T00:00:00Z"}
+                })).expect("delivery");
+                self.env.store.delivery_save(None, &delivery).expect("save");
+                (
+                    inbox(self.inbox_item("delivery_prepare_failed").await),
+                    json!({"option":"wait_release"}),
+                )
+            }
             Answer::Question => {
                 let task = new_task_in(self, TaskKind::Execute, Status::Blocked);
                 self.env.seed_with(

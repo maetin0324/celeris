@@ -44,6 +44,7 @@ pub enum InboxKind {
     // ADR 2026-10-07-build-tmp-hygiene D4.3: ディスク使用率が `critical` を超えた path。
     DiskFull,
     DeliverySkipped,
+    DeliveryPrepareFailed,
     IntegrationRequest,
     Unintegrated,
     // ADR 2026-10-23-stage-order-and-plan-stall D5: 計画を持つ task が理由なく止まっている（生存確認の `StallDetected`）。
@@ -67,7 +68,7 @@ pub enum InboxKind {
 }
 
 impl InboxKind {
-    pub const ALL: [InboxKind; 26] = [
+    pub const ALL: [InboxKind; 27] = [
         InboxKind::Decision,
         InboxKind::PlanGate,
         InboxKind::PhaseGate,
@@ -83,6 +84,7 @@ impl InboxKind {
         InboxKind::CredentialWait,
         InboxKind::DiskFull,
         InboxKind::DeliverySkipped,
+        InboxKind::DeliveryPrepareFailed,
         InboxKind::IntegrationRequest,
         InboxKind::Unintegrated,
         InboxKind::Stalled,
@@ -155,6 +157,7 @@ impl InboxKind {
             InboxKind::CredentialWait => "credential_wait",
             InboxKind::DiskFull => "disk_full",
             InboxKind::DeliverySkipped => "delivery_skipped",
+            InboxKind::DeliveryPrepareFailed => "delivery_prepare_failed",
             InboxKind::IntegrationRequest => "integration_request",
             InboxKind::Unintegrated => "unintegrated",
             InboxKind::Stalled => "stalled",
@@ -271,6 +274,7 @@ pub fn route_attention(item: &AttentionItem) -> Option<InboxKind> {
         AttentionItem::ClusterUnavailable { .. } => Some(InboxKind::ClusterLogin),
         AttentionItem::PhaseCheckpoint { .. } => Some(InboxKind::PhaseGate),
         AttentionItem::PlanApproval { .. } => Some(InboxKind::PlanGate),
+        AttentionItem::DeliveryPrepareFailed { .. } => Some(InboxKind::DeliveryPrepareFailed),
         AttentionItem::DeliverySkipped { .. } => Some(InboxKind::DeliverySkipped),
         AttentionItem::IntegrationRequest { .. } => Some(InboxKind::IntegrationRequest),
         AttentionItem::Unintegrated { .. } => Some(InboxKind::Unintegrated),
@@ -969,6 +973,59 @@ impl Builder<'_> {
                 }))
     }
 
+    fn delivery_prepare_failed(
+        &self,
+        task: &TaskRef,
+        head: &str,
+        release: &str,
+        detail: &str,
+        at: &str,
+    ) -> InboxItem {
+        self.finish(Draft {
+                id: format!("delivery_prepare_failed-{}-{release}", task.id),
+                kind: InboxKind::DeliveryPrepareFailed,
+                title: format!("release 準備の再失敗: {}", task.title),
+                detail: clip(&format!("{detail}\nmain には取り込み済み（{head}）。同じ commit を含む release が昇格すると自動で閉じます")),
+                options: vec![opt("wait_release", "後の release に任せる", false, "後の release に任せて閉じる"), opt("close", "閉じる", true, "理由を記録して閉じる")],
+                recommended: Some("wait_release".into()),
+                due_at: None,
+                blocking: self.only_task(task),
+                blocked_by: Vec::new(),
+                native: native("POST", format!("/api/v1/tasks/{}/delivery/prepare-failure/{release}/close", task.id)),
+                project_id: self.project_of(task.id),
+                task: Some(task.clone()),
+                created_at: at.to_string(),
+                links: vec![link("release", "/releases".into()), link("変更", format!("/tasks/{}?tab=changes", task.id))],
+            })
+    }
+
+    fn delivery_skipped(&self, task: &TaskRef, summary: &str, detail: &str, at: &str) -> InboxItem {
+        self.finish(Draft {
+            id: format!("delivery_skipped-{}-{}", task.id, ts_part(at)),
+            kind: InboxKind::DeliverySkipped,
+            title: format!("配送の見送り: {}", task.title),
+            detail: clip(&format!("{summary}\n{detail}")),
+            options: vec![
+                opt(
+                    "assign",
+                    "担当を付けて配送し直す（note に担当）",
+                    true,
+                    &format!("PATCH /tasks/{}（assignee）", task.id),
+                ),
+                opt("skip", "配送しない", false, "main へ取り込まない"),
+            ],
+            recommended: None,
+            due_at: None,
+            blocking: self.only_task(task),
+            blocked_by: Vec::new(),
+            native: native("PATCH", format!("/api/v1/tasks/{}", task.id)),
+            project_id: self.project_of(task.id),
+            task: Some(task.clone()),
+            created_at: at.to_string(),
+            links: Vec::new(),
+        })
+    }
+
     fn attention(
         &self,
         a: &AttentionItem,
@@ -1196,36 +1253,8 @@ impl Builder<'_> {
                     links: vec![link("計画", format!("/api/v1/tasks/{}/tree", task.id))],
                 })
             }
-            AttentionItem::DeliverySkipped {
-                task,
-                summary,
-                detail,
-                at,
-                ..
-            } => self.finish(Draft {
-                id: format!("delivery_skipped-{}-{}", task.id, ts_part(at)),
-                kind: InboxKind::DeliverySkipped,
-                title: format!("配送の見送り: {}", task.title),
-                detail: clip(&format!("{summary}\n{detail}")),
-                options: vec![
-                    opt(
-                        "assign",
-                        "担当を付けて配送し直す（note に担当）",
-                        true,
-                        &format!("PATCH /tasks/{}（assignee）", task.id),
-                    ),
-                    opt("skip", "配送しない", false, "main へ取り込まない"),
-                ],
-                recommended: None,
-                due_at: None,
-                blocking: self.only_task(task),
-                blocked_by: Vec::new(),
-                native: native("PATCH", format!("/api/v1/tasks/{}", task.id)),
-                project_id: self.project_of(task.id),
-                task: Some(task.clone()),
-                created_at: at.clone(),
-                links: Vec::new(),
-            }),
+            AttentionItem::DeliveryPrepareFailed { task, head, release, detail, at, .. } => self.delivery_prepare_failed(task, head, release, detail, at),
+            AttentionItem::DeliverySkipped { task, summary, detail, at, .. } => self.delivery_skipped(task, summary, detail, at),
             // ADR 2026-10-08-browser-prod-enablement D2・D4: 受信箱では答えない（選択肢なし・native なし）。
             // 文が次の手（release・台帳の作り直し、task 詳細で policy を入れる）を言い、前提が揃えば消える。
             AttentionItem::BrowserPrerequisite {

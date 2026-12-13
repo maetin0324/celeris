@@ -11,3 +11,7 @@ base path は `/api/v1`。JSON の正本は [`api-v1.schema.json`](api-v1.schema
 `GET /notifications?unread=&kind=&project=&limit=&before=` は通知の束を `NotificationsView`（`items`、`unread`、`next_before`）で返す。`before` は RFC 3339 の `last_at`、`limit` は 1〜500（既定 50）。`GET /notifications/unread-count` は未読の束数 `unread`、束内の出来事の和 `events`、`by_kind` を返す。`POST /notifications/{id}/read` は管理系の冪等な既読化で `id` と `read_at` を返す。`POST /notifications/read-all` は管理系で `{"before"?: RFC3339, "kind"?: NoticeKind, "project"?: string}` を受け、`{"marked": n}` を返す。
 
 旧 `GET /inbox` は互換の形を保ち（`POST /reports/read`・`POST /reports/notified` は 2026-11-17 に消した。ADR 2026-11-17-console-deprecated-api-aider-removal D3）、`Deprecation: true` と後継を示す `Link` を付ける。`/approvals`、`/decisions`、`/browser/waits`、`/knowledge/inbox`、`/reports` の読み取り、`/notify` は領域の API として残る。SSE `/stream` は task event の後に `inbox_changed`、通知台帳が変わったときに `notifications_changed` の軽い合図を出す。廃止時期は ADR-0133 D5 の人の決定に従う。
+
+`delivery_prepare_failed` は done の task の配送行が Blocked で、同じ head の `prepare_failure` が未閉鎖のときだけ出る。events は一覧の導出に使わない。id は `delivery_prepare_failed-<task>-<release>`。CoS の一次対応に入り、停滞の種類や observe で閉じられる種類には含まれない。
+
+選択肢は `wait_release`（後の release に任せる、推奨）と `close`（閉じる、空白でない note 必須）。どちらも `POST /tasks/{id}/delivery/prepare-failure/{release}/close` に委ね、body は `{reason, note}`（reason はそれぞれ `wait_release`・`dismissed`）。人の回答と CoS の resolve の answer は同じ写しを使う。人の human_epoch は閉じる書き込みと同じ transaction で 1 回だけ増え、CoS の回答では増えない。後の release の昇格でも閉じる。

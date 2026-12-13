@@ -1580,6 +1580,42 @@
           "type": "object"
         },
         {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "department": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "release": {
+              "type": "string"
+            },
+            "task": {
+              "$ref": "#/$defs/TaskRef"
+            },
+            "type": {
+              "const": "delivery_prepare_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "head",
+            "release",
+            "department",
+            "detail",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-0121 D3: 完了した root の成果を main へ取り込み始められなかった（`Event::DeliverySkipped` の写し。\n正本は event）。同じ head の delivery が後で作られたら出さない。",
           "properties": {
             "at": {
@@ -17840,6 +17876,7 @@
         "credential_wait",
         "disk_full",
         "delivery_skipped",
+        "delivery_prepare_failed",
         "integration_request",
         "unintegrated",
         "stalled",

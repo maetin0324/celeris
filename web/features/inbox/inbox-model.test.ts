@@ -53,6 +53,10 @@ describe("inbox model", () => {
 
   it("search param の種類を検証する", () => {
     expect(isInboxKind("authorization")).toBe(true);
+    // 準備の再失敗は native route を持っていても、受信箱から答えられる。
+    expect(isInboxKind("delivery_prepare_failed")).toBe(true);
+    expect(KIND_LABELS.delivery_prepare_failed).toBe("release 準備の再失敗");
+    expect(needsNativeScreen(item({ kind: "delivery_prepare_failed" }))).toBe(false);
     expect(isInboxKind("nope")).toBe(false);
     // 人の決定 2026-10-08: KB の取り込み待ちは受信箱の種類に無い（知識画面で扱う）。
     expect(isInboxKind("knowledge_review")).toBe(false);

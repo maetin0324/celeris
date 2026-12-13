@@ -194,3 +194,113 @@ async fn prepare_failure_inbox_cos_audit_failure_rolls_back_delivery_and_event()
     assert!(closed_events(&env, &task).is_empty());
     assert_eq!(epoch(&env, &task), 0);
 }
+
+/// 受信箱の回答は native の route を通り、主体を保持する。
+/// 既存の直呼び試験だけでは delegated_request の写しの誤りを検出できない。
+#[tokio::test]
+async fn prepare_failure_inbox_human_answers_delegate_to_close_route() {
+    for (option, reason, note) in [
+        (
+            "wait_release",
+            task_core::delivery::PrepareFailureCloseReason::WaitRelease,
+            None,
+        ),
+        (
+            "close",
+            task_core::delivery::PrepareFailureCloseReason::Dismissed,
+            Some("手で処理した"),
+        ),
+    ] {
+        let (env, app, task, _) = setup();
+        let id = format!("delivery_prepare_failed-{}-failed-release", task.id);
+        let path = format!("/api/v1/inbox/items/{id}/answer");
+        let bad = send(&app, post_admin(&path, &json!({"option":"close"}))).await;
+        assert_eq!(bad.status.as_u16(), 400, "{}", bad.text());
+        assert!(closed_events(&env, &task).is_empty());
+        let ok = send(
+            &app,
+            post_admin(&path, &json!({"option":option,"note":note})),
+        )
+        .await;
+        assert_eq!(ok.status.as_u16(), 200, "{}", ok.text());
+        assert_eq!(epoch(&env, &task), 1);
+        let events = closed_events(&env, &task);
+        assert_eq!(events.len(), 1);
+        assert!(
+            matches!(&events[0], Event::DeliveryPrepareFailureClosed {by, reason: actual, note: actual_note,..} if by == "human:test" && *actual == reason && actual_note.as_deref() == note)
+        );
+        assert!(
+            env.store
+                .delivery_get(task.id)
+                .unwrap()
+                .unwrap()
+                .open_prepare_failure()
+                .is_none()
+        );
+    }
+}
+
+/// CoS resolve も共通の写しから登録済みの close 操作に入る。未回答の observe は許可しない。
+#[tokio::test]
+async fn prepare_failure_inbox_cos_resolve_answers_and_refuses_observe() {
+    let (env, app, task, thread) = setup();
+    let id = format!("delivery_prepare_failed-{}-failed-release", task.id);
+    let now = OffsetDateTime::now_utc();
+    let source = task_core::chat::triage::CosTriageSource {
+        source_kind: "delivery_prepare_failed".into(),
+        source_key: id,
+        source_revision: "r1".into(),
+        source_event_id: None,
+        operation_id: None,
+        summary: "準備の再失敗".into(),
+        detail: String::new(),
+        policy_version: "5".into(),
+        task_id: Some(task.id.to_string()),
+    };
+    env.store
+        .cos_triage_ingest_batch("delivery_prepare_failed", "w1", &[source], now)
+        .unwrap();
+    let claim = env
+        .store
+        .cos_triage_claim(&thread, "triage-prepare", now)
+        .unwrap()
+        .unwrap();
+    let bearer = task_api::cos::issue_run_bearer(
+        &env.store,
+        &thread,
+        "triage-prepare",
+        time::Duration::hours(1),
+    )
+    .unwrap();
+    env.store
+        .chat_run_record_policy("triage-prepare", "5", "test")
+        .unwrap();
+    let token = format!("Bearer {bearer}");
+    let path = format!("/api/v1/cos/inbox/{}/resolve", claim.item_ids[0]);
+    let observe = send(&app, post_json_with(&path, &json!({"idempotency_key":"observe", "expected_revision":"r1", "outcome":"observe", "reason":"確認", "policy_version":"5"}), &[("authorization",token.as_str())])).await;
+    assert_eq!(observe.status.as_u16(), 422, "{}", observe.text());
+    assert!(closed_events(&env, &task).is_empty());
+    let answer = send(&app, post_json_with(&path, &json!({"idempotency_key":"answer", "expected_revision":"r1", "outcome":"answer", "reason":"後の release に任せる", "policy_version":"5", "confidence":0.95, "answer":{"option":"wait_release"}, "basis":task_scope_basis()}), &[("authorization",token.as_str())])).await;
+    assert_eq!(answer.status.as_u16(), 200, "{}", answer.text());
+    assert_eq!(
+        answer.json()["operation"]["action"],
+        "delivery.prepare_failure_close",
+        "{}",
+        answer.text()
+    );
+    assert_eq!(answer.json()["item"]["state"], "answered");
+    assert_eq!(epoch(&env, &task), 0);
+    let events = closed_events(&env, &task);
+    assert_eq!(events.len(), 1);
+    assert!(
+        matches!(&events[0], Event::DeliveryPrepareFailureClosed {by,..} if by == &format!("cos:{thread}"))
+    );
+    assert!(
+        env.store
+            .delivery_get(task.id)
+            .unwrap()
+            .unwrap()
+            .open_prepare_failure()
+            .is_none()
+    );
+}

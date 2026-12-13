@@ -148,3 +148,19 @@ DB migration・本番設定の変更は不要。リリース後、新規の /3 �
 - `pivot-fix6 fix: implement reserved keys and record dependency blocker`
 
 - `pivot-fix6 fix: move approval key definition to leaf module`
+
+## 工程 check の不合格と計画の問題（run 01M9R2PK7BSA9K715TT000EEYG）
+
+前回の提出の後、計画の check 2 本が不合格だった。どちらも、この WU の範囲で成果を直しても通らない。コードは変えていない。
+
+- 範囲 check（許可は `crates/task-core/src/(execution_plan/|strategy/)` とこの記録）→ exit 1。範囲外として挙がったのは
+  `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md`、`crates/task-core/src/strategy_ref.rs`、`crates/task-ops/src/replay.rs`、
+  `crates/task-ops/src/replay/tests.rs`。4 つとも人が 2026-12-13 15:22Z・15:41Z に「今回だけ認める」と許可した path だが、check の正規表現は更新されていない。
+- `bash scripts/dev/test-affected.sh && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all -- --check` → exit 101。
+  test-affected.sh は通り、clippy の all-targets が範囲外の既存 lint で落ちた（task-worker の `adapter.rs:600` の type_complexity と
+  `cluster_login/tests.rs:1336` の manual_contains、task-api の `parent_checkpoint_live.rs`・`parent_checkpoint_shadow.rs`、campaign の `ops_r1_intake_tests.rs`）。
+  これらの file は WU の基準から HEAD まで変わっておらず、main ではすでに直っている（`git diff HEAD main -- <file>` に差分がある）。
+- 提出時の HEAD で再実行: `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/v2_question_/)'` → exit 0、6 passed、4346 skipped。
+
+計画への提案: (a) 範囲 check の許可に上の 4 path を加える。(b) main を task branch に取り込んでから check を流すか、clippy を
+`-p task-core -p task-ops -p task-dispatch --all-targets` に絞る（どちらも前回 exit 0 を確認済み）。

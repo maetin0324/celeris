@@ -3364,3 +3364,26 @@ mod variant_pin;
 /// 回収・credential の再開の後の continuation の run に、checkpoint を持つ前の run の checkpoint が渡る
 /// （`src/dispatcher/tests/wu_continuation_checkpoint.rs`）。
 mod wu_continuation_checkpoint;
+
+// Worktree planning now observes a blocking probe; wait for that event without dispatching a run.
+fn wait_for_repo_facts<T>(mut read: impl FnMut() -> Result<T, ()>) -> T {
+    let runtime = tokio::runtime::Handle::try_current().err().map(|_| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("probe runtime")
+    });
+    let _entered = runtime.as_ref().map(|rt| rt.enter());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(value) = read() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "repo facts did not finish");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn planned_workspaces(d: &Dispatcher, task: &Task) -> task_worker::TaskWorkspaces {
+    wait_for_repo_facts(|| d.try_task_workspaces_for(task)).expect("workspaces")
+}

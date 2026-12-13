@@ -50,6 +50,7 @@ pub mod project_decider_ts;
 pub(crate) mod project_orchestration;
 /// ADR 2026-11-21-ancestor-objective-in-prompts D1: run の文脈に載せる祖先の objective と受入条件を store から組む。
 pub(crate) mod prompt_ancestors;
+pub mod repo_facts;
 /// ADR-0033 D3（Phase 25）: run の終端から決定的に作る報告。
 pub(crate) mod reports;
 pub mod review;

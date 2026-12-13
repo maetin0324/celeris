@@ -296,4 +296,13 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 
 ## 10. 実装状況
 
-未実装（2026-12-13、設計のみ）。実装した unit がここに追記する。
+2026-12-13、offtick の実装:
+- 配送は `delivery::spawn_pass`、書き込みの排他は `delivery_writes::DeliveryWrites`。`SingleFlight` は daemon と配送が一方向に使う module へ移した。
+- D5 の cache は `task_dispatch::repo_facts::RepoFacts`。repo ごとに 1 本の blocking probe を持ち、問いと観測時刻を記録する。
+  `local_worktree::probe_base` が従来の base 選択を担い、起動失敗・timeout・未定義の exit を不明にする。読みの上限は 30 秒。
+  kill 後に子が返らない間も probe の枠を保持し、同じ repo に新たな probe を増やさない。
+- `dispatch_one` は通常の worker と統合・最終 review の分岐に入る前に probe の完了を確認する。不明を「worktree なし」として統合を完了させないため。
+  既存 worktree の marker は source と dir が現在の設定に合うものを採用する。承認済み docs reconciliation の branch も marker を正本とし、
+  付属の plan file を消しても branch を再計算しない（D5 の既存 worktree の契約）。
+- 配送の ff の終了時に該当 repo の cache 世代を更新する。以前の世代で開始した probe の答えも捨てる。
+- 受け入れ検査の結果は [offtick の記録](../progress/2026-12-13-tick-git-nfs-stall/offtick.md) に記載する。

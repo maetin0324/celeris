@@ -23,7 +23,7 @@ pub(crate) fn commit(dir: &Path, name: &str) -> String {
         let out = git(dir, &args).expect("git");
         assert!(out.ok, "git {args:?}: {}", out.stderr);
     }
-    rev_parse(dir, "HEAD").expect("head")
+    probe_revision(dir, "HEAD").expect("read").expect("head")
 }
 
 #[test]
@@ -43,7 +43,9 @@ fn the_base_is_main_when_there_is_no_current_release() {
     assert_eq!(base.kind, BaseKind::Main);
     assert_eq!(
         base.sha,
-        rev_parse(dir.path(), "refs/heads/main").expect("main")
+        probe_revision(dir.path(), "refs/heads/main")
+            .expect("read")
+            .expect("main")
     );
 }
 
@@ -65,7 +67,9 @@ fn the_base_is_head_when_there_is_no_main() {
 fn the_base_is_the_current_release_when_it_is_a_descendant_of_main() {
     let dir = tempfile::tempdir().expect("tempdir");
     init_repo(dir.path());
-    let main_sha = rev_parse(dir.path(), "refs/heads/main").expect("main");
+    let main_sha = probe_revision(dir.path(), "refs/heads/main")
+        .expect("read")
+        .expect("main");
     let out = git(dir.path(), &["checkout", "-q", "-b", "ahead"]).expect("git");
     assert!(out.ok, "{}", out.stderr);
     let ahead = commit(dir.path(), "ahead.txt");
@@ -80,7 +84,9 @@ fn the_base_is_the_current_release_when_it_is_a_descendant_of_main() {
 fn the_base_stays_main_when_the_current_release_is_behind() {
     let dir = tempfile::tempdir().expect("tempdir");
     init_repo(dir.path());
-    let first = rev_parse(dir.path(), "HEAD").expect("head");
+    let first = probe_revision(dir.path(), "HEAD")
+        .expect("read")
+        .expect("head");
     let second = commit(dir.path(), "second.txt");
     let base = resolve_base(dir.path(), Some(&first)).expect("base");
     assert_eq!(base.kind, BaseKind::Main);
@@ -271,7 +277,12 @@ async fn a_removed_worktree_is_recreated_on_the_same_branch() {
     assert!(!wt.dir.exists());
     wt.ensure().await.expect("again");
     // ブランチの先端（前の run のコミット）から再開する。base には戻らない。
-    assert_eq!(rev_parse(&wt.dir, "HEAD").expect("head"), committed);
+    assert_eq!(
+        probe_revision(&wt.dir, "HEAD")
+            .expect("read")
+            .expect("head"),
+        committed
+    );
     assert!(wt.dir.join("done.txt").is_file());
 }
 
@@ -295,4 +306,22 @@ fn the_current_release_sha_comes_from_the_manifest_next_to_releases() {
     );
     std::fs::write(current.join("manifest.json"), b"not json").expect("write");
     assert_eq!(current_release_sha(&releases), None);
+}
+
+// Existing base tests cover absent refs and known ancestry, but not IO errors on main.
+#[test]
+fn tick_git_stall_base_probe_unknown_main_never_falls_back_to_head() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake = dir.path().join("git");
+    std::fs::write(&fake, "#!/bin/sh\ncase \"$*\" in *--git-dir*) echo .git;; *refs/heads/main*) exit 128;; *) echo 0123456789012345678901234567890123456789;; esac\n").expect("script");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let saved = std::env::var_os("PATH").expect("PATH");
+    // SAFETY: nextest isolates tests; only the child reads PATH before restoration.
+    unsafe { std::env::set_var("PATH", dir.path()) };
+    let result = probe_base(dir.path(), None, None, None);
+    let legacy = resolve_base(dir.path(), None);
+    unsafe { std::env::set_var("PATH", saved) };
+    assert!(result.is_err(), "IO error must remain unknown");
+    assert!(legacy.is_none(), "unknown main must not select HEAD");
 }

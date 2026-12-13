@@ -43,6 +43,10 @@ impl Dispatcher {
         forced_wu: Option<task_core::WorkUnitRow>,
         now: Instant,
     ) -> Result<bool, DispatchError> {
+        if self.try_task_workspaces_for(&task).is_err() {
+            tracing::debug!(task_id = %task.id, "repo_facts_pending; not dispatching yet");
+            return Ok(false);
+        }
         // ADR-0074 D1.3（Phase F2b）: 並列 WU の 2 本目以降は `forced_wu` で WU を受ける（Task は既に Running）。
         let second_pass = forced_wu.is_some();
         let mut gate = forced_wu.map(|wu| WuDispatchGate::RunWorkUnit(Box::new(wu)));
@@ -287,13 +291,8 @@ impl Dispatcher {
                 // （`dir` はその親 = `runs/` `artifacts/` の置き場）。足回りの root はここで初めて固定する
                 // （ADR 2026-10-14-local-machine-settings D5。以後の解決は固定された root を見る）。
                 AdmissionFact::TaskDir => {
-                    let dir_started = Instant::now();
-                    self.pin_task_root(&task)?;
-                    worktree = self.task_workspaces_for(&task);
-                    dir = worktree.as_ref().map(|ws| ws.task_dir.clone());
-                    dir = dir.or_else(|| self.task_dir(&task));
-                    if dir.is_some() {
-                        log_slow_step("task_dir", dir_started);
+                    if !self.resolve_dispatch_workspace(&task, &mut worktree, &mut dir)? {
+                        return Ok(false);
                     }
                     input.place.task_dir_resolved = Some(dir.is_some());
                 }

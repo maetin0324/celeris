@@ -309,7 +309,7 @@ async fn the_preamble_note_names_the_worktree_the_branch_and_the_base() {
         root.path(),
         None,
     );
-    let worktree = d.task_workspaces_for(&task).expect("worktree plan");
+    let worktree = planned_workspaces(&d, &task);
     let extras = d
         .run_extras_reading_lineage(&task, Some(&worktree), None, "claude-code")
         .unwrap();
@@ -383,6 +383,7 @@ async fn the_worktree_branches_from_the_current_release_when_it_is_ahead_of_main
         files: vec![],
     });
     let mut d = worktree_dispatcher(store.clone(), adapter, root.path(), Some(releases));
+    let _ = planned_workspaces(&d, &task);
     let worktree = d.local_worktree_for(&task).expect("worktree plan");
     assert_eq!(worktree.base.kind.as_str(), "current");
     assert_eq!(worktree.base.sha, shipped);
@@ -415,6 +416,7 @@ async fn a_worktree_survives_the_terminal_state_together_with_its_branch() {
         files: vec![],
     });
     let mut d = worktree_dispatcher(store.clone(), adapter, root.path(), None);
+    let _ = planned_workspaces(&d, &task);
     assert_eq!(d.tick().unwrap().dispatched, 1);
     finish_worker_and_review(&mut d, task.id).await;
     // 終端に達した次の tick で「片付け」が回っても消えない。
@@ -541,6 +543,7 @@ async fn a_cancelled_task_keeps_its_worktree_while_its_run_is_in_flight() {
         delay: Duration::from_secs(3600),
     });
     let mut d = worktree_dispatcher(store.clone(), adapter, root.path(), None);
+    let _ = planned_workspaces(&d, &task);
     assert_eq!(d.tick().unwrap().dispatched, 1);
     let task_dir = root.path().join(task.id.to_string());
     // worktree は worker の側（spawn した run）が作る。できるまで待つ（出来事待ち。上限 30 秒）。
@@ -692,7 +695,7 @@ async fn approved_docs_reconciliation_reuses_exact_worktree_branch_and_commit() 
         &workspace,
         None,
     );
-    let planned = d.task_workspaces_for(&task).unwrap();
+    let planned = planned_workspaces(&d, &task);
     assert_eq!(planned.repos[0].branch(), Some(branch.as_str()));
     assert_eq!(planned.repos[0].worktree.as_ref().unwrap().base.sha, base);
     planned.ensure().await.unwrap();
@@ -703,8 +706,9 @@ async fn approved_docs_reconciliation_reuses_exact_worktree_branch_and_commit() 
     );
     assert_eq!(git_out(&source, &["rev-parse", "main"]), base);
     std::fs::remove_file(task_dir.join("artifacts/reconciliation-plan.json")).unwrap();
-    assert_ne!(
-        d.task_workspaces_for(&task).unwrap().repos[0].branch(),
+    // ADR D5: the recorded checkout remains authoritative after the approval artifact is removed.
+    assert_eq!(
+        planned_workspaces(&d, &task).repos[0].branch(),
         Some(branch.as_str())
     );
     std::fs::write(
@@ -716,7 +720,7 @@ async fn approved_docs_reconciliation_reuses_exact_worktree_branch_and_commit() 
     mismatched.repos[0].source = root.path().join("other").display().to_string();
     task_ops::workspace::write_marker(&task_dir, &mismatched).unwrap();
     assert_ne!(
-        d.task_workspaces_for(&task).unwrap().repos[0].branch(),
+        planned_workspaces(&d, &task).repos[0].branch(),
         Some(branch.as_str())
     );
 }
@@ -769,7 +773,7 @@ async fn a_task_with_several_repos_gets_one_worktree_per_git_repo_and_a_link_for
     });
     let mut d = worktree_dispatcher(store.clone(), adapter, ws_root.path(), None);
     // 前置き（`run_extras`）は dispatch の前に組める。
-    let workspaces = d.task_workspaces_for(&task).expect("workspaces");
+    let workspaces = planned_workspaces(&d, &task);
     assert_eq!(workspaces.repos.len(), 3);
     let note = d
         .run_extras_reading_lineage(&task, Some(&workspaces), None, "claude-code")
@@ -789,6 +793,7 @@ async fn a_task_with_several_repos_gets_one_worktree_per_git_repo_and_a_link_for
         "{note}"
     );
 
+    let _ = planned_workspaces(&d, &task);
     assert_eq!(d.tick().unwrap().dispatched, 1);
     finish_worker_and_review(&mut d, task.id).await;
 
@@ -1154,6 +1159,7 @@ async fn the_repository_check_commands_are_the_reviewers_default() {
         files: vec!["in-tree".into()],
     });
     let mut d = worktree_dispatcher(store.clone(), adapter, ws_root.path(), None);
+    let _ = planned_workspaces(&d, &task);
     assert_eq!(
         d.default_checks(&store.get(task.id).unwrap().unwrap()),
         vec!["test -f in-tree".to_string()]
@@ -1330,6 +1336,10 @@ async fn each_delegated_child_gets_its_own_worktree_and_the_parent_sees_the_bran
         root.path(),
         None,
     );
+    let _ = planned_workspaces(&d, &parent);
+    for child in &children {
+        let _ = planned_workspaces(&d, child);
+    }
     let extras = d
         .run_extras_reading_lineage(&parent, None, None, "claude-code")
         .unwrap();
@@ -1509,6 +1519,8 @@ async fn repository_required_attached_blocked_child_runs_in_registered_worktree(
             }),
         )
         .unwrap();
+    let updated = store.get(task.id).expect("task").expect("exists");
+    let _ = planned_workspaces(&d, &updated);
     assert_eq!(d.tick().unwrap().dispatched, 1);
     finish_worker_and_review(&mut d, task.id).await;
     assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Done);

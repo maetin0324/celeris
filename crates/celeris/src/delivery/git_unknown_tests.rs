@@ -20,6 +20,8 @@ use std::os::unix::fs::PermissionsExt;
 enum Act {
     /// FIFO を開いて待つ（書き手が来ないので返らない。打ち切りの SIGKILL で終わる）。
     Hang,
+    /// Wait once for an explicit release; later reads use real git.
+    GateOnce,
     /// `fatal: …` を出して指定の exit で返る。
     Exit(i32),
 }
@@ -30,6 +32,7 @@ struct FakeGit {
     /// 台本が対象の副命令を受けたら作る印。
     hit: PathBuf,
     saved_path: std::ffi::OsString,
+    pipe: std::fs::File,
 }
 
 impl FakeGit {
@@ -45,7 +48,17 @@ impl FakeGit {
         let gate = dir.path().join("gate");
         let status = Command::new("mkfifo").arg(&gate).status().unwrap();
         assert!(status.success());
+        let pipe = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&gate)
+            .expect("open gate");
         let action = match act {
+            Act::GateOnce => format!(
+                "if mkdir '{}/claimed' 2>/dev/null; then read _ < '{}'; fi",
+                dir.path().display(),
+                gate.display()
+            ),
             Act::Hang => format!("read _ < '{}'", gate.display()),
             Act::Exit(code) => {
                 format!("echo 'fatal: unable to read (fake git)' >&2; exit {code}")
@@ -69,13 +82,19 @@ impl FakeGit {
         let mut paths = vec![dir.path().to_path_buf()];
         paths.extend(std::env::split_paths(&saved_path));
         let joined = std::env::join_paths(paths).unwrap();
-        // SAFETY: nextest は試験ごとに process を分ける。この試験の中で並走する thread は git を起こさない。
+        // SAFETY: nextest は試験ごとに process を分ける。PATH の変更は pass の thread を起こす前と join の後だけに行う。
         unsafe { std::env::set_var("PATH", joined) };
         FakeGit {
             _dir: dir,
             hit,
             saved_path,
+            pipe,
         }
+    }
+
+    fn release(&self) {
+        use std::io::Write;
+        let _ = (&self.pipe).write_all(b"open\n");
     }
 
     /// 台本が対象の副命令を受けたか。
@@ -86,6 +105,7 @@ impl FakeGit {
 
 impl Drop for FakeGit {
     fn drop(&mut self) {
+        self.release();
         // SAFETY: install と同じ。
         unsafe { std::env::set_var("PATH", &self.saved_path) };
     }
@@ -337,3 +357,6 @@ fn delivery_git_unknown_merge_timeout_blocks_without_local_repair() {
     );
     assert_eq!(sha(dir.path(), "refs/heads/main").unwrap(), d.base);
 }
+
+#[path = "handoff_pass_tests.rs"]
+mod handoff;

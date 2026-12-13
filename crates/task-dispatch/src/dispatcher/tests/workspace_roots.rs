@@ -94,3 +94,38 @@ fn disk_watch_census_roots_cover_config_and_store_roots() {
         vec![cfg, second, first]
     );
 }
+
+// Probe preflight happens before root pinning. Existing tests pin explicitly before planning.
+#[tokio::test]
+async fn tick_git_stall_probe_plan_uses_the_root_selected_when_dispatch_pins() {
+    let repo = tempfile::tempdir().expect("repo");
+    init_test_repo(repo.path());
+    let configured = tempfile::tempdir().expect("configured root");
+    let selected = tempfile::tempdir().expect("selected root");
+    let store = Arc::new(SqliteStore::open_in_memory().expect("store"));
+    let task = git_task(
+        repo.path(),
+        None,
+        Check::Command {
+            cmd: "true".into(),
+            expect_exit: 0,
+        },
+    );
+    store.insert(&task).expect("task");
+    let mut d = worktree_dispatcher(Arc::clone(&store), done_adapter(), configured.path(), None);
+    set_store_root(&store, selected.path());
+    let preflight = planned_workspaces(&d, &task);
+    assert_eq!(
+        preflight.task_dir,
+        configured.path().join(task.id.to_string())
+    );
+    let report = run_until_idle(&mut d, 400).await;
+    assert!(report.idle, "{report:?}");
+    assert_eq!(
+        store.get(task.id).expect("task").expect("exists").status,
+        Status::Done
+    );
+    let actual = selected.path().join(task.id.to_string());
+    assert!(task_ops::workspace::read_marker(&actual).is_some());
+    assert!(!preflight.task_dir.join("tree").exists());
+}

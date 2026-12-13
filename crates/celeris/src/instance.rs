@@ -688,15 +688,13 @@ impl Supervisor {
                     return Ok(Step::Stay);
                 }
                 // 要求元が生きていることを draining を書く transaction の中で確かめ直す。
-                let draining = self.store.instance_set_role_if(
-                    &self_id,
-                    InstanceRole::Draining,
-                    now,
-                    &|rows| {
+                let draining = self
+                    .store
+                    .instance_set_role_if(&self_id, InstanceRole::Draining, now, &|rows| {
                         decide_tick(InstanceRole::Active, &self_id, rows, &pid_alive)
                             == TickDecision::Drain
-                    },
-                )?;
+                    })
+                    .inspect_err(|_| writes.reopen())?;
                 if draining {
                     self.role.set(InstanceRole::Draining);
                     self.drain_started_at = Some(now);

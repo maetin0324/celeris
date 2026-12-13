@@ -1544,7 +1544,7 @@ async fn multi_repo_flow(fixtures: &[(&std::path::Path, &Fixture)], candidates: 
     };
     store.insert(&task).unwrap();
     let mut d = non_celeris_dispatcher(store.clone(), adapter, ws.path(), 1);
-    let workspaces = d.task_workspaces_for(&task).expect("workspaces");
+    let workspaces = planned_workspaces(&d, &task);
     assert_eq!(workspaces.repos.len(), 2);
     for (repo, (_, fx)) in workspaces.repos.iter().zip(fixtures) {
         repo.worktree

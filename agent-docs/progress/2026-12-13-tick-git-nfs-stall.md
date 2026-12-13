@@ -65,4 +65,4 @@ updated: 2026-12-13
 - repro unit の完了日: 2026-12-13。git を tick の外へ移す修正は後続 offtick unit が行う。
 
 ## offtick の途中経過（2026-12-13）
-配送の blocking pass と handoff の gate を実装中。D5 の repo probe は未実装。詳細と継続手順は [offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md)。WorkUnit は未完了。
+配送の blocking pass・handoff の gate・D5 の repo probe を実装。指定の再現・未知 git の試験は 15 passed、clippy・fmt・repo-health は合格。一括検査は 6,339 passed・245 failed（exit 100）で、既存 fixture と campaign の停止点の修正が残る。詳細と継続手順は [offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md)。WorkUnit は未完了。

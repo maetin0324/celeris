@@ -312,6 +312,7 @@ pub(crate) fn spawn_pass(
     config: Config,
     flight: &std::sync::Arc<crate::single_flight::SingleFlight>,
     writes: std::sync::Arc<crate::delivery_writes::DeliveryWrites>,
+    repo_facts: std::sync::Arc<task_dispatch::repo_facts::RepoFacts>,
 ) {
     let guard = match flight.try_begin() {
         Ok(guard) => guard,
@@ -341,6 +342,7 @@ pub(crate) fn spawn_pass(
             Pass {
                 limits: PASS_LIMITS,
                 writes: &writes,
+                repo_facts: Some(&repo_facts),
             },
         ) {
             tracing::warn!(%error, "delivery pass failed");
@@ -352,6 +354,7 @@ pub(crate) fn spawn_pass(
 struct Pass<'a> {
     limits: GitLimits,
     writes: &'a crate::delivery_writes::DeliveryWrites,
+    repo_facts: Option<&'a task_dispatch::repo_facts::RepoFacts>,
 }
 
 #[cfg(test)]
@@ -370,6 +373,7 @@ fn tick_with(
         Pass {
             limits,
             writes: &crate::delivery_writes::DeliveryWrites::default(),
+            repo_facts: None,
         },
     )
 }
@@ -879,7 +883,11 @@ fn advance_merge_queued(
         return Ok(());
     }
     let claimed = d.clone();
-    match ff_merge(repo, &d, pass.limits) {
+    let merged = ff_merge(repo, &d, pass.limits);
+    if let Some(facts) = pass.repo_facts {
+        facts.invalidate(repo);
+    }
+    match merged {
         Ok(()) => {
             // ADR parallel integration D4 付記: main が head を含んだので、この配送の未回答の統合依頼は
             // 統合済み。受信箱から消す（回答の記録だけで、配送の再試行は起こさない）。
@@ -983,6 +991,7 @@ fn advance(
         Pass {
             limits,
             writes: &crate::delivery_writes::DeliveryWrites::default(),
+            repo_facts: None,
         },
     )
 }
@@ -1092,179 +1101,191 @@ fn advance_guarded(
             }
         }
         State::Ready | State::Blocked => {
-            close_promoted_prepare_failure(store, config, old, repo, now, pass.writes)?;
-            if old.notification.is_some() {
-                return Ok(());
-            }
-            // repair WU とそのレビューが終わったら、新しい ref で配送を再検証する。
-            let latest_repair = store
-                .work_units_for(old.task_id)?
-                .into_iter()
-                .filter(|u| u.kind == WorkUnitKind::Repair)
-                .max_by_key(|u| u.seq);
-            let repaired_and_not_requeued = latest_repair
-                .as_ref()
-                .is_some_and(|u| u.status == WorkUnitStatus::Done)
-                && !store.comments_for(old.task_id)?.iter().any(|c| {
-                    latest_repair
-                        .as_ref()
-                        .is_some_and(|u| c.body == format!("[delivery-repair-requeued] {}", u.key))
-                });
-            if old.state == State::Blocked
-                && old.decision == Some(true)
-                && store
-                    .get(old.task_id)?
-                    .is_some_and(|t| t.status == Status::Done)
-                && repaired_and_not_requeued
-            {
-                d.base = sha(repo, &format!("refs/heads/{}", d.default_branch))
-                    .unwrap_or_else(|_| old.base.clone());
-                d.head = sha(repo, &format!("refs/heads/{}", d.branch))
-                    .unwrap_or_else(|_| old.head.clone());
-                d.state = State::MergeQueued;
-                d.release = None;
-                d.prepare_pid = None;
-                d.detail = "局所修復後の配送を再検証します".into();
-                let Some(_writing) = pass.writes.try_enter() else {
-                    return Ok(());
-                };
-                if store.delivery_save(Some(old), &d)?
-                    && let Some(u) = latest_repair
-                {
-                    store.comment_add(
-                        &task_core::TaskComment {
-                            id: task_core::CommentId::new(),
-                            task_id: old.task_id,
-                            author_kind: task_core::CommentAuthorKind::System,
-                            author: None,
-                            run_id: None,
-                            created_at: now,
-                            body: format!("[delivery-repair-requeued] {}", u.key),
-                        },
-                        None,
-                    )?;
-                }
-                return Ok(());
-            }
-            let needs_user =
-                old.state == State::Ready || old.detail.trim_start().starts_with("[needs-human]");
-            let node = if needs_user {
-                store
-                    .org_list()?
-                    .into_iter()
-                    .find(|n| n.kind == task_core::OrgKind::Secretary)
-            } else {
-                store.org_get(&old.department)?
-            };
-            let Some(node) = node else { return Ok(()) };
-            // 技術的な差し戻しは通常のworker再試行が先。最終失敗/準備失敗だけを部署に戻す。
-            if !needs_user
-                && store
-                    .get(old.task_id)?
-                    .is_some_and(|t| !t.status.is_terminal())
-            {
-                return Ok(());
-            }
-            // マージ/ビルドの技術的な不備は実装担当へ一度だけ戻す。コメントと再開は同一transaction。
-            const REPAIR: &str = "[delivery-repair]";
-            if !needs_user
-                && old.decision == Some(true)
-                && store
-                    .get(old.task_id)?
-                    .is_some_and(|t| t.status == Status::Done)
-            {
-                let rel = config
-                    .selfdeploy
-                    .releases_dir
-                    .join(old.release.as_deref().unwrap_or(""));
-                let gate = read_json(&rel.join("gate.json"));
-                let failed_step = gate
-                    .as_ref()
-                    .filter(|v| v["ok"] == false)
-                    .and_then(|v| v["failed_step"].as_str());
-                if let Some(class) = classify_delivery_failure(old.state, &old.detail, failed_step)
-                {
-                    let Some(_writing) = pass.writes.try_enter() else {
-                        return Ok(());
-                    };
-                    // ADR 2026-10-02-parallel-integration-auto-resolve D2: merge_base 系は局所修復を作る前に定型衝突の自動解消を試す。
-                    if class == RepairClass::MergeBase {
-                        match auto_resolve::attempt(store, config, old)? {
-                            auto_resolve::Outcome::Resolved {
-                                base,
-                                head,
-                                actions,
-                            } => {
-                                auto_resolve::requeue(store, old, base, head, &actions, now)?;
-                                return Ok(());
-                            }
-                            auto_resolve::Outcome::Fallback(fallback) => {
-                                if auto_resolve::fall_back(store, config, old, &fallback, now)? {
-                                    return Ok(());
-                                }
-                            }
-                        }
-                    }
-                    if let Some(key) = make_repair(store, config, old, class, now)? {
-                        store.comment_add(&task_core::TaskComment {
-                            id: task_core::CommentId::new(), task_id: old.task_id,
-                            author_kind: task_core::CommentAuthorKind::System, author: None,
-                            run_id: None, created_at: now,
-                            body: format!("{REPAIR} {key} class={}。対象ブランチと既定ブランチ、失敗した検査だけを渡して局所修復します。", class.bucket()),
-                        }, None)?;
-                    } else {
-                        let repairs = store.work_units_for(old.task_id)?;
-                        let total = repairs
-                            .iter()
-                            .filter(|u| u.kind == WorkUnitKind::Repair)
-                            .count();
-                        let same_class = repairs
-                            .iter()
-                            .filter(|u| {
-                                u.kind == WorkUnitKind::Repair
-                                    && u.spec
-                                        .title
-                                        .starts_with(&format!("repair ({}):", class.bucket()))
-                            })
-                            .count();
-                        let request = auto_resolve::limit_request(
-                            store,
-                            config,
-                            old,
-                            format!(
-                                "配送の局所修復が上限に達しました: {} (全体 {total}/{} 回、同分類 {same_class}/{} 回)",
-                                class.bucket(),
-                                config.execution.max_repairs,
-                                config.execution.max_repairs_per_class
-                            ),
-                        );
-                        auto_resolve::record_request(store, old, &request)?;
-                    }
-                    return Ok(());
-                }
-            }
-            let Some(_writing) = pass.writes.try_enter() else {
-                return Ok(());
-            };
-            if !needs_user
-                && old.decision == Some(true)
-                && store
-                    .get(old.task_id)?
-                    .is_some_and(|t| t.status == Status::Done)
-                && !store.comments_for(old.task_id)?.iter().any(|c| {
-                    c.author_kind == task_core::CommentAuthorKind::System
-                        && c.body.starts_with(REPAIR)
-                })
-            {
-                store.comment_add(&task_core::TaskComment {
-                    id:task_core::CommentId::new(),task_id:old.task_id,author_kind:task_core::CommentAuthorKind::System,author:None,run_id:None,created_at:now,
-                    body:format!("{REPAIR} 部署内の取り込み・リリース検証で差し戻し。元の実装依頼を保持し、次の問題を修正してコミットと検証まで行ってください。必要なら自分のworktreeに現在の既定ブランチを取り込んでください。元のチェックアウトや本番サービスは変更せず、デプロイも実行しないでください。\n{}",old.detail)
-                },Some((task_core::Trigger::Reopen,Vec::new())))?;
-                return Ok(());
-            }
-            notify_delivery_result(store, old, &mut d, &node.id, needs_user, now)?;
+            advance_terminal(store, config, old, repo, now, pass.writes)?;
         }
     }
+    Ok(())
+}
+
+/// 完了した配送の局所修復・再配送と結果通知を進める。
+fn advance_terminal(
+    store: &SqliteStore,
+    config: &Config,
+    old: &Delivery,
+    repo: &Path,
+    now: OffsetDateTime,
+    writes: &crate::delivery_writes::DeliveryWrites,
+) -> Result<(), StoreError> {
+    let mut d = old.clone();
+    close_promoted_prepare_failure(store, config, old, repo, now, writes)?;
+    if old.notification.is_some() {
+        return Ok(());
+    }
+    // repair WU とそのレビューが終わったら、新しい ref で配送を再検証する。
+    let latest_repair = store
+        .work_units_for(old.task_id)?
+        .into_iter()
+        .filter(|u| u.kind == WorkUnitKind::Repair)
+        .max_by_key(|u| u.seq);
+    let repaired_and_not_requeued = latest_repair
+        .as_ref()
+        .is_some_and(|u| u.status == WorkUnitStatus::Done)
+        && !store.comments_for(old.task_id)?.iter().any(|c| {
+            latest_repair
+                .as_ref()
+                .is_some_and(|u| c.body == format!("[delivery-repair-requeued] {}", u.key))
+        });
+    if old.state == State::Blocked
+        && old.decision == Some(true)
+        && store
+            .get(old.task_id)?
+            .is_some_and(|t| t.status == Status::Done)
+        && repaired_and_not_requeued
+    {
+        d.base = sha(repo, &format!("refs/heads/{}", d.default_branch))
+            .unwrap_or_else(|_| old.base.clone());
+        d.head =
+            sha(repo, &format!("refs/heads/{}", d.branch)).unwrap_or_else(|_| old.head.clone());
+        d.state = State::MergeQueued;
+        d.release = None;
+        d.prepare_pid = None;
+        d.detail = "局所修復後の配送を再検証します".into();
+        let Some(_writing) = writes.try_enter() else {
+            return Ok(());
+        };
+        if store.delivery_save(Some(old), &d)?
+            && let Some(u) = latest_repair
+        {
+            store.comment_add(
+                &task_core::TaskComment {
+                    id: task_core::CommentId::new(),
+                    task_id: old.task_id,
+                    author_kind: task_core::CommentAuthorKind::System,
+                    author: None,
+                    run_id: None,
+                    created_at: now,
+                    body: format!("[delivery-repair-requeued] {}", u.key),
+                },
+                None,
+            )?;
+        }
+        return Ok(());
+    }
+    let needs_user =
+        old.state == State::Ready || old.detail.trim_start().starts_with("[needs-human]");
+    let node = if needs_user {
+        store
+            .org_list()?
+            .into_iter()
+            .find(|n| n.kind == task_core::OrgKind::Secretary)
+    } else {
+        store.org_get(&old.department)?
+    };
+    let Some(node) = node else { return Ok(()) };
+    // 技術的な差し戻しは通常のworker再試行が先。最終失敗/準備失敗だけを部署に戻す。
+    if !needs_user
+        && store
+            .get(old.task_id)?
+            .is_some_and(|t| !t.status.is_terminal())
+    {
+        return Ok(());
+    }
+    // マージ/ビルドの技術的な不備は実装担当へ一度だけ戻す。コメントと再開は同一transaction。
+    const REPAIR: &str = "[delivery-repair]";
+    if !needs_user
+        && old.decision == Some(true)
+        && store
+            .get(old.task_id)?
+            .is_some_and(|t| t.status == Status::Done)
+    {
+        let rel = config
+            .selfdeploy
+            .releases_dir
+            .join(old.release.as_deref().unwrap_or(""));
+        let gate = read_json(&rel.join("gate.json"));
+        let failed_step = gate
+            .as_ref()
+            .filter(|v| v["ok"] == false)
+            .and_then(|v| v["failed_step"].as_str());
+        if let Some(class) = classify_delivery_failure(old.state, &old.detail, failed_step) {
+            let Some(_writing) = writes.try_enter() else {
+                return Ok(());
+            };
+            // ADR 2026-10-02-parallel-integration-auto-resolve D2: merge_base 系は局所修復を作る前に定型衝突の自動解消を試す。
+            if class == RepairClass::MergeBase {
+                match auto_resolve::attempt(store, config, old)? {
+                    auto_resolve::Outcome::Resolved {
+                        base,
+                        head,
+                        actions,
+                    } => {
+                        auto_resolve::requeue(store, old, base, head, &actions, now)?;
+                        return Ok(());
+                    }
+                    auto_resolve::Outcome::Fallback(fallback) => {
+                        if auto_resolve::fall_back(store, config, old, &fallback, now)? {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            if let Some(key) = make_repair(store, config, old, class, now)? {
+                store.comment_add(&task_core::TaskComment {
+                id: task_core::CommentId::new(), task_id: old.task_id,
+                author_kind: task_core::CommentAuthorKind::System, author: None,
+                run_id: None, created_at: now,
+                body: format!("{REPAIR} {key} class={}。対象ブランチと既定ブランチ、失敗した検査だけを渡して局所修復します。", class.bucket()),
+            }, None)?;
+            } else {
+                let repairs = store.work_units_for(old.task_id)?;
+                let total = repairs
+                    .iter()
+                    .filter(|u| u.kind == WorkUnitKind::Repair)
+                    .count();
+                let same_class = repairs
+                    .iter()
+                    .filter(|u| {
+                        u.kind == WorkUnitKind::Repair
+                            && u.spec
+                                .title
+                                .starts_with(&format!("repair ({}):", class.bucket()))
+                    })
+                    .count();
+                let request = auto_resolve::limit_request(
+                    store,
+                    config,
+                    old,
+                    format!(
+                        "配送の局所修復が上限に達しました: {} (全体 {total}/{} 回、同分類 {same_class}/{} 回)",
+                        class.bucket(),
+                        config.execution.max_repairs,
+                        config.execution.max_repairs_per_class
+                    ),
+                );
+                auto_resolve::record_request(store, old, &request)?;
+            }
+            return Ok(());
+        }
+    }
+    let Some(_writing) = writes.try_enter() else {
+        return Ok(());
+    };
+    if !needs_user
+        && old.decision == Some(true)
+        && store
+            .get(old.task_id)?
+            .is_some_and(|t| t.status == Status::Done)
+        && !store.comments_for(old.task_id)?.iter().any(|c| {
+            c.author_kind == task_core::CommentAuthorKind::System && c.body.starts_with(REPAIR)
+        })
+    {
+        store.comment_add(&task_core::TaskComment {
+        id:task_core::CommentId::new(),task_id:old.task_id,author_kind:task_core::CommentAuthorKind::System,author:None,run_id:None,created_at:now,
+        body:format!("{REPAIR} 部署内の取り込み・リリース検証で差し戻し。元の実装依頼を保持し、次の問題を修正してコミットと検証まで行ってください。必要なら自分のworktreeに現在の既定ブランチを取り込んでください。元のチェックアウトや本番サービスは変更せず、デプロイも実行しないでください。\n{}",old.detail)
+    },Some((task_core::Trigger::Reopen,Vec::new())))?;
+        return Ok(());
+    }
+    notify_delivery_result(store, old, &mut d, &node.id, needs_user, now)?;
     Ok(())
 }
 

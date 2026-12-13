@@ -2401,6 +2401,7 @@ fn tick_git_stall_handoff_closed_pass_preserves_delivery_and_git() {
         Pass {
             limits: PASS_LIMITS,
             writes: &writes,
+            repo_facts: None,
         },
     )
     .expect("closed pass");

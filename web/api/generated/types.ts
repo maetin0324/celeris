@@ -1985,6 +1985,7 @@ export type Delivery = {
   "head": string;
   "merge_candidate_sha"?: string | null;
   "notification"?: MessageId | null;
+  "prepare_failure"?: PrepareFailure | null;
   "prepare_pid"?: number | null;
   "project_id": ProjectId;
   "push_error"?: string | null;
@@ -2950,6 +2951,18 @@ export type Event = {
   "plan_id": string;
   "reasons": Array<string>;
   "type": "plan_approval_requested";
+} | {
+  "detail": string;
+  "head": string;
+  "release": string;
+  "type": "delivery_prepare_failed";
+} | {
+  "by": string;
+  "head": string;
+  "note"?: string | null;
+  "reason": PrepareFailureCloseReason;
+  "release"?: string | null;
+  "type": "delivery_prepare_failure_closed";
 } | {
   "detail": string;
   "head"?: string | null;
@@ -4673,6 +4686,23 @@ export type PostLogin = {
 };
 
 export type PostLoginAction = "snapshot" | "extract" | "screenshot" | "download" | "click";
+
+export type PrepareFailure = {
+  "at": string;
+  "closed"?: PrepareFailureClosed | null;
+  "head": string;
+  "release": string;
+};
+
+export type PrepareFailureCloseReason = "promoted" | "wait_release" | "dismissed";
+
+export type PrepareFailureClosed = {
+  "at": string;
+  "by": string;
+  "note"?: string | null;
+  "reason": PrepareFailureCloseReason;
+  "release"?: string | null;
+};
 
 export type PriorityInput = PriorityLabel | number;
 

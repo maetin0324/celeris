@@ -693,6 +693,7 @@ fn inbox_attention_failed_items_are_classified_and_carry_operations() {
                 state: task_core::DeliveryState::Ready,
                 detail: String::new(),
                 release: Some("51d24a61c2ba".into()),
+                prepare_failure: None,
                 prepare_pid: None,
                 notification: None,
                 pushed_at: None,

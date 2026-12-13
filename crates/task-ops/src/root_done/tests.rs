@@ -108,6 +108,7 @@ fn delivery(task: &Task, state: DeliveryState, release: Option<&str>) -> Deliver
         state,
         detail: String::new(),
         release: release.map(Into::into),
+        prepare_failure: None,
         prepare_pid: None,
         notification: None,
         pushed_at: None,

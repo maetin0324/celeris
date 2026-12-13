@@ -240,6 +240,7 @@ fn notify_feed_delivery_ready_and_release_creation() {
         state: DeliveryState::Ready,
         detail: String::new(),
         release: Some("abc123".into()),
+        prepare_failure: None,
         prepare_pid: None,
         notification: None,
         pushed_at: None,

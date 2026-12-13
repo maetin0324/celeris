@@ -488,6 +488,7 @@ pub fn begin(
         state: DeliveryState::Reviewing,
         detail: "部署のレビュアーが実装とマージ可否を確認中です".into(),
         release: None,
+        prepare_failure: None,
         prepare_pid: None,
         notification: None,
         pushed_at: None,

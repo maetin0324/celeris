@@ -6,7 +6,10 @@ pub mod cos_inbox;
 pub mod cos_revision;
 pub mod delivery;
 mod sqlite_process;
-pub use delivery::{Delivery, DeliverySkipReason, DeliveryState};
+pub use delivery::{
+    Delivery, DeliverySkipReason, DeliveryState, PrepareFailure, PrepareFailureCloseReason,
+    PrepareFailureClosed,
+};
 pub mod accounts;
 pub mod approval;
 pub mod browser;

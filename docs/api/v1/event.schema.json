@@ -5237,6 +5237,68 @@
           "type": "object"
         },
         {
+          "description": "ADR 2026-12-12: repair を使い切った後の準備失敗。配送の行と同時に残す監査記録。",
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "release": {
+              "type": "string"
+            },
+            "type": {
+              "const": "delivery_prepare_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "head",
+            "release",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "準備失敗の項目を閉じた監査記録。task の状態は変えない。",
+          "properties": {
+            "by": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/PrepareFailureCloseReason"
+            },
+            "release": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "delivery_prepare_failure_closed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "head",
+            "reason",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
           "description": "ADR-0121 D3: 対象案件の root で delivery（main への取り込み）を開始できなかった。状態は変えない\n監査イベント。(task, reason, head) ごとに高々 1 件（`head = null` は未解決の head）。",
           "properties": {
             "detail": {
@@ -7606,6 +7668,14 @@
         "screenshot",
         "download",
         "click"
+      ],
+      "type": "string"
+    },
+    "PrepareFailureCloseReason": {
+      "enum": [
+        "promoted",
+        "wait_release",
+        "dismissed"
       ],
       "type": "string"
     },

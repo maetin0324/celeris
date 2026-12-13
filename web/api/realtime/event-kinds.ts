@@ -103,6 +103,8 @@ export const EVENT_KINDS = [
   "integration_repair_resolved",
   "integration_repair_exhausted",
   "delivery_skipped",
+  "delivery_prepare_failed",
+  "delivery_prepare_failure_closed",
   "knowledge_curation_applied",
   "integration_requested",
   "integration_answered",

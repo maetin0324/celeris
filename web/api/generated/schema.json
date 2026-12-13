@@ -9486,6 +9486,16 @@
             }
           ]
         },
+        "prepare_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrepareFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "prepare_pid": {
           "format": "uint32",
           "minimum": 0,
@@ -14500,6 +14510,68 @@
             "type",
             "plan_id",
             "reasons"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR 2026-12-12: repair を使い切った後の準備失敗。配送の行と同時に残す監査記録。",
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "release": {
+              "type": "string"
+            },
+            "type": {
+              "const": "delivery_prepare_failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "head",
+            "release",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "準備失敗の項目を閉じた監査記録。task の状態は変えない。",
+          "properties": {
+            "by": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/PrepareFailureCloseReason"
+            },
+            "release": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "delivery_prepare_failure_closed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "head",
+            "reason",
+            "by"
           ],
           "type": "object"
         },
@@ -23407,6 +23479,74 @@
         "click"
       ],
       "type": "string"
+    },
+    "PrepareFailure": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "closed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrepareFailureClosed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "head",
+        "release",
+        "at"
+      ],
+      "type": "object"
+    },
+    "PrepareFailureCloseReason": {
+      "enum": [
+        "promoted",
+        "wait_release",
+        "dismissed"
+      ],
+      "type": "string"
+    },
+    "PrepareFailureClosed": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/PrepareFailureCloseReason"
+        },
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "reason",
+        "by"
+      ],
+      "type": "object"
     },
     "PriorityInput": {
       "anyOf": [

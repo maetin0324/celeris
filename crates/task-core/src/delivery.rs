@@ -94,6 +94,38 @@ impl DeliverySkipReason {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PrepareFailureCloseReason {
+    Promoted,
+    WaitRelease,
+    Dismissed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PrepareFailureClosed {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schemars(with = "String")]
+    pub at: OffsetDateTime,
+    pub reason: PrepareFailureCloseReason,
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PrepareFailure {
+    pub head: String,
+    pub release: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schemars(with = "String")]
+    pub at: OffsetDateTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<PrepareFailureClosed>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Delivery {
     pub task_id: TaskId,
@@ -119,6 +151,8 @@ pub struct Delivery {
     pub state: DeliveryState,
     pub detail: String,
     pub release: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepare_failure: Option<PrepareFailure>,
     pub prepare_pid: Option<u32>,
     pub notification: Option<MessageId>,
     /// ADR-0051 Phase 106追記: merge直後にoriginへpushした時刻（成功または「既に同じかそれより先」で
@@ -131,6 +165,17 @@ pub struct Delivery {
     /// `[retried] ` を前置して以後は触らない目印にする（通知文には前置詞を外して出す）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_error: Option<String>,
+}
+
+impl Delivery {
+    /// task が done かどうかは呼び出し側で確認する。
+    pub fn open_prepare_failure(&self) -> Option<&PrepareFailure> {
+        self.prepare_failure.as_ref().filter(|failure| {
+            self.state == DeliveryState::Blocked
+                && failure.head == self.head
+                && failure.closed.is_none()
+        })
+    }
 }
 
 impl SqliteStore {
@@ -162,8 +207,35 @@ impl SqliteStore {
         previous: Option<&Delivery>,
         next: &Delivery,
     ) -> Result<bool, StoreError> {
-        let json = serde_json::to_string(next).map_err(|e| StoreError::Invalid(e.to_string()))?;
         let conn = self.lock()?;
+        Self::delivery_save_tx(&conn, previous, next)
+    }
+
+    /// 配送の CAS が成功したときだけ同じ transaction に監査イベントを追記する。
+    pub fn delivery_save_with_events(
+        &self,
+        previous: Option<&Delivery>,
+        next: &Delivery,
+        events: &[crate::Event],
+    ) -> Result<bool, StoreError> {
+        self.write_tx(|conn| {
+            if !Self::delivery_save_tx(conn, previous, next)? {
+                return Ok(false);
+            }
+            for event in events {
+                Self::append_event_tx(conn, next.task_id, event)?;
+            }
+            Ok(true)
+        })
+    }
+
+    /// 呼び出し側の transaction 内で使う JSON の compare-and-swap。
+    pub fn delivery_save_tx(
+        conn: &rusqlite::Connection,
+        previous: Option<&Delivery>,
+        next: &Delivery,
+    ) -> Result<bool, StoreError> {
+        let json = serde_json::to_string(next).map_err(|e| StoreError::Invalid(e.to_string()))?;
         let changed = match previous {
             Some(old) => {
                 let old_json =
@@ -333,3 +405,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod prepare_failure_tests;

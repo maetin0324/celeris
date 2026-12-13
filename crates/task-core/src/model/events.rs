@@ -1075,6 +1075,20 @@ pub enum Event {
         plan_id: String,
         reasons: Vec<String>,
     },
+    /// ADR 2026-12-12: repair を使い切った後の準備失敗。配送の行と同時に残す監査記録。
+    DeliveryPrepareFailed {
+        head: String,
+        release: String,
+        detail: String,
+    },
+    /// 準備失敗の項目を閉じた監査記録。task の状態は変えない。
+    DeliveryPrepareFailureClosed {
+        head: String,
+        reason: crate::PrepareFailureCloseReason,
+        by: String,
+        release: Option<String>,
+        note: Option<String>,
+    },
     /// ADR-0121 D3: 対象案件の root で delivery（main への取り込み）を開始できなかった。状態は変えない
     /// 監査イベント。(task, reason, head) ごとに高々 1 件（`head = null` は未解決の head）。
     DeliverySkipped {

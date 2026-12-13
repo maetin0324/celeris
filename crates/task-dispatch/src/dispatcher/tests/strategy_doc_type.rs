@@ -578,3 +578,5 @@ async fn strategy_doc_type_valid_v2_still_makes_approval_decision() {
         "no type violation for a valid document"
     );
 }
+
+mod v2_question;

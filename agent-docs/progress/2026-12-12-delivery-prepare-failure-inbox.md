@@ -39,6 +39,7 @@ ADR-0051・ADR-0133 の末尾に『> 付記（2026-12-12）』を足して ADR �
 ## 変更
 - `prepare-inbox adr: 配送の差し戻しの分岐と受信箱の既存の口を file:行 付きで facts.md に記録する` — WU facts。コードは変えていない。
 - `prepare-inbox adr: 2 回目以降の release 準備の失敗の届け先・項目の形・閉じる条件を ADR に決める` — WU adr。ADR、ADR-0051・ADR-0133 の付記、この進捗。コードは変えていない。
+- `prepare-inbox adr: 進捗に提出時の HEAD の検査結果を書く` — この節の検査結果。
 
 ## 本番への移行
 - DB: migration は要らない。`prepare_failure` は `deliveries.json` の中の欄で、`#[serde(default)]` なので旧い行も読める。
@@ -55,7 +56,14 @@ ADR-0051・ADR-0133 の末尾に『> 付記（2026-12-12）』を足して ADR �
 - 実装の昇格の後に前の release へ戻すと、旧いバイナリが行を書き直したときに欄が消え、開いていた項目は消える（events は残る）。
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-（検査の結果は下に追記する）
+変えたのは agent-docs/ の文書だけ。
+- `bash scripts/dev/test-affected.sh` → exit 0（2 分 1 秒。repo-health mode=doc-only、verdict=pass、new=0・worsened=0。「試験対象の変更なし」で crate の試験は走らない）
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（2 分 33 秒。警告は依存 crate deno_core の 1 件だけ）
+- `cargo fmt --all -- --check` → exit 0（出力 0 行）
+- `sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/progress-index.sh --check` → いずれも exit 0
+- ADR の語の検査（届け先・選択肢・閉じる・重複・昇格・prepare_failure_inbox_ の grep）→ exit 0
+- `git diff --quiet $CELERIS_WU_BASE -- crates/ web/ docs/` → exit 0（差分なし）
+- 検査の時点で main は基準より 9 commit 先にあったが、ADR が引いた file（delivery.rs・inbox.rs・human_inbox.rs・task-ops delivery.rs・comment.rs・task-core delivery.rs・inbox_notifications.rs・triage.rs・releases.rs・ADR-0051・ADR-0133）はどれも変えていない（`git diff --stat HEAD...main -- <file>` が 0 行）
 
 ## 未解決
 - 実装（欄・events・受信箱の項目・API・3 つの試験）は後続の段。

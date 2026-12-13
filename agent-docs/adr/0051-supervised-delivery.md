@@ -62,3 +62,5 @@
 ## 付記（2026-10-01）
 
 担当の無い root task の部署解決と、delivery を見送る理由の通知は [ADR-0121](0121-root-delivery-without-assignee.md) に定める。
+
+> 付記（2026-12-12）: 技術的な差し戻し（`[delivery-repair]`）を使い切った task の 2 回目以降の release 準備の失敗は、部署への message に加えて受信箱の項目 `delivery_prepare_failed`（CoS の一次対応）にする。正本は配送の行の欄 `prepare_failure`、同じ commit を含む release の昇格・人の close・配送のやり直しで閉じる。1 回目の差し戻しと Ready の通知は変えない。[2026-12-12-delivery-prepare-failure-inbox](2026-12-12-delivery-prepare-failure-inbox.md)。

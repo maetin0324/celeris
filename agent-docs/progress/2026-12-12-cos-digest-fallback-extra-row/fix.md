@@ -1,6 +1,6 @@
 ---
 title: cos-digest-extra-row fix — 試験の config で disk guard と disk_watch を止める
-tasks: [01M9P4YK0RD58B6JJRX2T6YB8Z]
+tasks: [01M9P4YK0RD58B6JJRX2T6YB8Z, 01M9P4M5G2T37DEVVDJG6CM51G]
 status: done
 updated: 2026-12-13
 ---
@@ -71,6 +71,40 @@ guard が止まると再現の試験は 611 行の早期 return を通るので�
   repo-health は mode=full で `repo_health_gate: all checks passed`、nextest は
   `985 tests run: 985 passed (2 slow), 2 skipped`（64 binaries。263 binaries は script の選択で skip）、doc test は通過。
 - 統合先のブランチ（`$CELERIS_WU_TARGET`）に HEAD に無い commit は無い（`git log HEAD..$CELERIS_WU_TARGET` が 0 行）。
+
+## 親 task の WorkUnit fix での確認（task 01M9P4M5G2T37DEVVDJG6CM51G）
+
+結論: 直しは子 task 01M9P4YK0RD58B6JJRX2T6YB8Z の commit『cos-digest-extra-row fix: 試験の config で disk guard と disk_watch を
+止め、write_config で assert する』として、段 repro の統合（commit『integrate wu/fix (phase repro)』）で親の branch に
+入っている。この unit は同じ直しを実装し直さず、親の branch の HEAD で次を確かめた。code は変えていない。
+
+- 原因は repro.md のとおり試験の config（host の disk を測る guard と disk_watch の既定）で、製品の code の外ではない。
+  replan は要らない。
+- 直した後（この unit の HEAD）: `cargo nextest run -p celeris --test script_compare_cos_digest --no-tests=fail`
+  → exit 0（`10 tests run: 10 passed, 0 skipped`）。再現の試験と `script_compare_cos_digest_ts_mode_falls_back_to_rust` を
+  `-E 'test(=…) | test(=…)'` で 2 件だけ流しても exit 0（`2 tests run: 2 passed, 8 skipped`）。
+- 直す前: 作業ツリーの `support/script_compare.rs` だけを repro の commit の内容に戻して再現の試験を流すと exit 100
+  （`1 test run: 0 passed, 1 failed, 9 skipped`、assert の出力は
+  `no re-apply (restarted dispatcher: true; notices [id, title]: [[…,"ディスク不足 (infra): unreadable\u0000build-cache: cannot read the filesystem. 新規 run を保留します。"]])`）。
+  確認の後に `git checkout --` で戻し、作業ツリーの差分が 0 であることを確かめた。
+- `script_compare_cos_digest.rs` の base（`git merge-base HEAD main`）からの差分は追加だけ（削除の行 0）で、
+  `ts_falls_back`・`ts_digest_pass`・`world` の assert と比較は変わっていない。
+- 補足（「config_text を使う他の試験」節への追記）: `script_exhaustive.rs` も `support::script_compare::Env`
+  （`Env::new` → `with_config` → `config_text` → `write_config`）を使い、新しい assert を通る。この file にも
+  `min_free_disk|disk_watch|disk_low|ディスク|build_cache_dir|[dispatch]|[maintenance]` に当たる行は無く、guard の発火を
+  期待する試験は無い。`project_controller_e2e.rs`・`project_controller_replay.rs`・`project_cos_shadow.rs` は
+  `support::script_compare` から `dist_bundle`・`start_code`・`start_policy`・`LONG_DEADLINE` だけを使い、config は使わない。
+
+検査（この unit の HEAD で実行。code は上の commit から変わっていない）:
+
+- `cargo fmt --all -- --check` → exit 0。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（2 分 27 秒）。
+- `CELERIS_WU_BASE=$(git merge-base HEAD main) bash scripts/dev/test-affected.sh`（対象 crate: celeris・celerisctl）→ exit 0
+  （1081 秒）。repo-health は mode=full で `verdict=pass`（new 0・worsened 0）、`repo_health_gate: all checks passed`。
+  nextest は `985 tests run: 985 passed (2 slow), 2 skipped`（64 binaries）、doc test は通過。終わりの
+  `rm: cannot remove … own-eval: Permission denied` は exit 0 のままで、検査の結果には関係しない。
+- unit の基準（`$CELERIS_WU_BASE`）での `bash scripts/dev/test-affected.sh` は、この記録の commit の後に流した
+  （結果は報告に書く。変えたのはこの file だけなので repo-health の doc-only の検査になる）。
 
 ## 提案
 

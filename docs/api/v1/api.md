@@ -508,6 +508,7 @@ token_file = "api.token"
 | 107 | GET | `/tasks/{id}/routing` | なぜその担当・harness・lane・model になったか（run ごとの監査と routing の出自。ADR-0069 D5） | `TaskRoutingView` | `task_ops::routing_audit` |
 | 108 | POST | `/tasks/{id}/accept` | `draft` だけを `ready` にする（ADR-0070 D2 追記。§3.125.6）（**管理系**） | `TransitionResult` | `task_ops::gate::accept` |
 | 109 | POST | `/tasks/{id}/retry` | `failed` / `cancelled` のタスクを複製してやり直す（§3.63・§3.125.6）（**管理系**） | 201 `RetryResult`（`Location`） | `task_ops::retry` |
+| — | POST | `/tasks/{id}/delivery/prepare-failure/{release}/close` | 開いた準備失敗を閉じる（管理系）。body `{reason, note}`。reason は `wait_release`・`dismissed`、後者の note は必須。200 / 409 / 400。主体は token から取得 | `Delivery` | `task_ops::delivery::close_prepare_failure_via` |
 | 110 | POST | `/tasks/{id}/rereview` | `done`（または最終レビューの不合格だけで `failed`）の task の最終レビューをやり直す（**管理系**） | `TransitionResult` | `task_ops::comment::rereview` |
 | 111 | POST | `/tasks/{id}/pause` | task の subtree を一時停止する（ADR-0079 D13。§3.125.9）（**管理系**） | `TaskPauseResult` | `task_ops::lifecycle::pause_task` |
 | 112 | POST | `/tasks/{id}/resume` | subtree の一時停止を解く（§3.125.9）（**管理系**） | `TaskPauseResult` | `task_ops::lifecycle::resume_task` |
@@ -686,7 +687,7 @@ browser の制御（`crate::browser_control`）の 6 本は、route を定数 `B
 計算規則は §5.1。クエリ無し（あれば 400）。応答は `task_ops::inbox::Inbox`:
 `{approvals, questions, drafts, attention, browser_waits, decisions, counts}`（`counts` は各配列の件数と
 DB 全体の status 別件数 `by_status`）。`attention[]` は `type` で区別する（`failed` / `requeue_limit_near` /
-`unroutable` / `cluster_unavailable` / `phase_checkpoint` / `plan_approval` / `delivery_skipped` / `stalled` / `review_resync_halted` /
+`unroutable` / `cluster_unavailable` / `phase_checkpoint` / `plan_approval` / `delivery_skipped` / `delivery_prepare_failed` / `stalled` / `review_resync_halted` /
 `health_repeat` / `dependents_reopened`）。
 `type: "unroutable"` はデーモンのスナップショット（3.20）の `task_waits[]` の `unroutable` から合成する。スナップショットがまだ無ければ出ない。
 `type: "stalled"` はスナップショットの `stalled_tasks[]`（生存確認が `StallDetected` を出し、その後まだ何も起きていない task）のうち `ready` の task から合成する。
@@ -3611,6 +3612,7 @@ registry は `crates/task-api/src/cos/ops/{tasks,decisions,projects,admin,surfac
 | tasks | `POST /tasks/{id}/reject` | `task.reject` |
 | tasks | `POST /tasks/{id}/accept` | `task.accept` |
 | tasks | `POST /tasks/{id}/cancel` | `task.cancel` |
+| tasks | `POST /tasks/{id}/delivery/prepare-failure/{release}/close` | `delivery.prepare_failure_close` |
 | tasks | `POST /tasks/{id}/rereview` | `task.rereview` |
 | tasks | `POST /tasks/{id}/integration-requests/{request}/integrate-task` | `integration.integrate_task`（task の起票と元の task への結びの event が 1 transaction） |
 | tasks | `POST /tasks/{id}/execution-plan` | `execution.plan_adopt` |
@@ -4152,7 +4154,7 @@ KB の取り込み待ち（`GET /knowledge/inbox` の候補）は `GET /api/v1/i
 | `approvals[]` | `kind == approval && status == ready` | `parent` = `parent_id` のタスク（無ければ `null`）。`criterion_idx` / `attempt` は title を `Approval needed: <title> — criterion <idx> (attempt <n>)` として解析（`view::parse_human_approval_title`）。解析できなければ `null`。`criterion_text` = 親の `acceptance[idx].text`（無ければ approval の `objective`）。`requested_at` = `ApprovalRequested` の `ts`（無ければ `created_at`）。`last_run` = 親の `last_run_id` の `RunSummary`。`evidence` = その run が `done` のときだけ。`other_verdicts` = 親の同 run の `ReviewVerdict`。`artifacts[]` = `ApprovalArtifact{idx, ...ArtifactRef}`（`ArtifactRef` を flatten。`idx` は `GET /tasks/{parent}/artifacts/{idx}` の添字）。`knowledge_pages[]` = 親の `Check::KnowledgePage`。`previous_decisions` = 親の他の Approval 子（同じ `criterion_idx`）の `ApprovalDecided` | `requested_at` 昇順 |
 | `questions[]` | `status == blocked` のうち、browser の wait・クラスタの job 待ち・工程の途中確認（phase gate）・計画の承認（plan gate）で止まっているものを除く | `question` = §5.5。`asked_at` = その `WorkerFinished`（または `QuestionRaised`）の `ts`。`run_id` = 同。`previous` = `answers_from_events`。`approval_id`（そのタスクに保留中の承認があるとき） | `asked_at` 昇順 |
 | `drafts[]` | `status == draft` を `parent_id` でまとめる。案件計画の提案は別のグループ（`project_plan: {project_id, version, supersedes}`） | `parent` = Plan 等（`null` = 根）。`plan_summary` = 親の直近 `WorkerFinished.outcome` が `done: ` 始まりならその後ろ。`drafts` = `TaskSummary` | 親の `created_at` 昇順 → 案件計画の提案 → 根 |
-| `attention[]` | `type` で分かれる tagged union（`snake_case`）: `failed`（`updated_at >= now − 24h`）、`requeue_limit_near`（`ready && max_requeues > 0 && consecutive_requeues > 0 && consecutive_requeues >= max_requeues − 1`）、`unroutable`（スナップショット）、`cluster_unavailable`（`WorkspaceSpec::Remote` で終端でないタスクの `ClusterUnavailable` が `ts >= now − 24h` にあるクラスタ。**クラスタごとに 1 件**。`clusters[].connected == true` なら出さない）、`phase_checkpoint`（工程の途中確認待ち。ADR-0074）、`plan_approval`（root の計画の承認待ち。ADR-0079 D8）、`delivery_skipped`（取り込みを見送った root。ADR-0051） | `failed`: `reason` = 直近 `WorkerFinished.outcome` と直近 run の fail の `ReviewVerdict.reason` を `; ` で結合、`class`（`infra` / `work`）、`delivered_release`。`requeue_limit_near`: `count` / `max`。`unroutable`: `hint` = `worker_hint`、`at` = `last_tick_at`。`cluster_unavailable`: `cluster` / `host`（空なら `clusters[].host`）/ `at` = 最新の `ts` / `tasks` = 該当タスク数 | `at` 降順 |
+| `attention[]` | `type` で分かれる tagged union（`snake_case`）: `failed`（`updated_at >= now − 24h`）、`requeue_limit_near`（`ready && max_requeues > 0 && consecutive_requeues > 0 && consecutive_requeues >= max_requeues − 1`）、`unroutable`（スナップショット）、`cluster_unavailable`（`WorkspaceSpec::Remote` で終端でないタスクの `ClusterUnavailable` が `ts >= now − 24h` にあるクラスタ。**クラスタごとに 1 件**。`clusters[].connected == true` なら出さない）、`phase_checkpoint`（工程の途中確認待ち。ADR-0074）、`plan_approval`（root の計画の承認待ち。ADR-0079 D8）、`delivery_skipped`（取り込みを見送った root。ADR-0051）、`delivery_prepare_failed`（done task の開いた配送準備の再失敗。配送行から導出） | `failed`: `reason` = 直近 `WorkerFinished.outcome` と直近 run の fail の `ReviewVerdict.reason` を `; ` で結合、`class`（`infra` / `work`）、`delivered_release`。`requeue_limit_near`: `count` / `max`。`unroutable`: `hint` = `worker_hint`、`at` = `last_tick_at`。`cluster_unavailable`: `cluster` / `host`（空なら `clusters[].host`）/ `at` = 最新の `ts` / `tasks` = 該当タスク数 | `at` 降順 |
 | `browser_waits[]` | 人の対応（credential の登録・一回だけの承認・拒否）を待つ browser の wait（ADR-0080 D5） | `task_ops::browser::BrowserWaitItem` | |
 | `decisions[]` | 未回答の決定の要求（ADR-0079 D7）。回答は `POST /decisions/{id}/answer` | `task_ops::decision::DecisionInboxItem` | |
 | `counts` | 各区画の要素数 + `by_status`（status 名 → 件数、DB 全体） | `drafts` は **draft タスクの件数**（グループ数ではない） | |

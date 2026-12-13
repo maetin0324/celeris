@@ -160,7 +160,7 @@ fn tree_event_types_match_their_serde_names() {
 }
 
 /// ADR-0090 D3: クラスタ job の wait の Event の `type` 名が serde の名前・`event_type_name`・`EVENT_TYPES` で一致し、
-/// `EVENT_TYPES` は重複なく 48 語（browser Phase 2 の 45 語 + 3）。
+/// `EVENT_TYPES` は重複なく 92 語。
 #[test]
 fn cluster_job_wait_event_types_match_their_serde_names() {
     use task_core::cluster_job::{
@@ -218,7 +218,7 @@ fn cluster_job_wait_event_types_match_their_serde_names() {
     }
     let unique: std::collections::BTreeSet<&str> = EVENT_TYPES.iter().copied().collect();
     assert_eq!(unique.len(), EVENT_TYPES.len());
-    assert_eq!(EVENT_TYPES.len(), 90);
+    assert_eq!(EVENT_TYPES.len(), 92);
 }
 
 #[test]
@@ -363,7 +363,7 @@ fn stranded_integration_status_serializes_for_api_clients() {
 }
 
 /// 2026-10-04 多目的 routing ADR §6（Phase 3）: feature・request・outcome の Event の `type` 名が serde の名前・
-/// `event_type_name`・`EVENT_TYPES` で一致する（`EVENT_TYPES` は 65 語）。
+/// `event_type_name`・`EVENT_TYPES` で一致する（`EVENT_TYPES` は 92 語）。
 #[test]
 fn routing_feedback_event_types_match_their_serde_names() {
     use task_core::model_router::feedback::{
@@ -427,7 +427,7 @@ fn routing_feedback_event_types_match_their_serde_names() {
         assert_eq!(serde_name, event_type_name(&event));
         assert!(EVENT_TYPES.contains(&serde_name), "{serde_name}");
     }
-    assert_eq!(EVENT_TYPES.len(), 90);
+    assert_eq!(EVENT_TYPES.len(), 92);
 }
 
 /// ADR 2026-10-07-worker-no-subagents-no-llm-cli D5: `WorkerPolicyViolation` の `type` 名が serde の名前・
@@ -586,6 +586,31 @@ fn health_review_event_types_match_their_serde_names() {
             policy: Some(
                 serde_json::json!({"source": "unavailable", "changed": false, "files": []}),
             ),
+        },
+    ];
+    for event in events {
+        let value = serde_json::to_value(&event).unwrap();
+        let serde_name = value["type"].as_str().unwrap();
+        assert_eq!(serde_name, event_type_name(&event));
+        assert!(EVENT_TYPES.contains(&serde_name), "{serde_name}");
+    }
+}
+
+// 既存の名前照合試験は配送の新イベントを生成しないため、2種類を直接照合する。
+#[test]
+fn prepare_failure_inbox_event_types_match_their_serde_names() {
+    let events = [
+        Event::DeliveryPrepareFailed {
+            head: "head".into(),
+            release: "release".into(),
+            detail: "failed".into(),
+        },
+        Event::DeliveryPrepareFailureClosed {
+            head: "head".into(),
+            reason: task_core::PrepareFailureCloseReason::Promoted,
+            by: "daemon".into(),
+            release: Some("later".into()),
+            note: None,
         },
     ];
     for event in events {

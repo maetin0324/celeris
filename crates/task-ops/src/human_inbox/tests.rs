@@ -284,6 +284,14 @@ fn fixture() -> Fixture {
             decision_ids: vec!["01M3YG7Q2Z9X4K8N5T0A1B2C3D".to_string()],
             at: AT.to_string(),
         },
+        AttentionItem::DeliveryPrepareFailed {
+            task: tref.clone(),
+            head: "head".into(),
+            release: "release".into(),
+            department: "engineering".into(),
+            detail: "gate failed".into(),
+            at: AT.to_string(),
+        },
         AttentionItem::DeliverySkipped {
             task: tref.clone(),
             reason: task_core::DeliverySkipReason::NoMarker,
@@ -657,6 +665,7 @@ fn variant_index(kind: InboxKind) -> usize {
         InboxKind::ScriptControl => 23,
         InboxKind::HealthRepeat => 24,
         InboxKind::DependentsReopened => 25,
+        InboxKind::DeliveryPrepareFailed => 26,
     }
 }
 
@@ -666,7 +675,7 @@ fn human_inbox_all_contains_every_variant_once() {
     seen.sort_unstable();
     assert_eq!(
         seen,
-        (0..=25).collect::<Vec<_>>(),
+        (0..=26).collect::<Vec<_>>(),
         "ALL must list every variant once"
     );
 }
@@ -1179,4 +1188,114 @@ fn script_inbox_item_shows_domain_generation_and_code() {
     }
     assert!(item.answer.native.is_none());
     assert!(item.blocking.tasks.is_empty());
+}
+
+/// 配送行だけから開いた失敗を導き、回答の入口を 1 本に保つ。
+/// 既存の DeliverySkipped の試験は event を正本とし、この条件や回答可能性を検査しない。
+#[test]
+fn prepare_failure_inbox_derives_only_open_done_rows_and_maps_answer() {
+    for case in ["open", "legacy", "closed", "head", "running", "ready"] {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let task = sample_task(
+            TaskKind::Execute,
+            if case == "running" {
+                Status::Running
+            } else {
+                Status::Done
+            },
+        );
+        store.insert(&task).unwrap();
+        let mut value = serde_json::json!({
+            "task_id":task.id, "project_id":task_core::ProjectId::new(), "repo_id":task_core::RepoId::new(),
+            "repo":"repo", "branch":"feature", "base":"base", "head":"head",
+            "default_branch":"main", "department":"engineering", "review_run":"review", "worker_run":"worker",
+            "criterion_idx":0, "decision":true, "state":"blocked", "detail":"gate failed; prepare.log", "release":"release",
+            "prepare_pid":null, "notification":null,
+            "prepare_failure":{"head":"head", "release":"release", "at":AT}
+        });
+        match case {
+            "legacy" => {
+                value.as_object_mut().unwrap().remove("prepare_failure");
+            }
+            "closed" => {
+                value["prepare_failure"]["closed"] =
+                    serde_json::json!({"at":AT,"reason":"wait_release","by":"human:test"})
+            }
+            "head" => value["prepare_failure"]["head"] = serde_json::json!("other"),
+            "ready" => value["state"] = serde_json::json!("ready"),
+            _ => {}
+        }
+        let delivery = serde_json::from_value(value).unwrap();
+        store.delivery_save(None, &delivery).unwrap();
+        let out = human_inbox(&store, None, &view_ctx(), now(), &|_, _| vec![]).unwrap();
+        let items: Vec<_> = out
+            .items
+            .iter()
+            .filter(|i| i.kind == InboxKind::DeliveryPrepareFailed)
+            .collect();
+        assert_eq!(items.len(), usize::from(case == "open"), "{case}");
+        if case != "open" {
+            continue;
+        }
+        let item = items[0];
+        assert_eq!(
+            item.id,
+            format!("delivery_prepare_failed-{}-release", task.id)
+        );
+        assert_eq!(item.title, format!("release 準備の再失敗: {}", task.title));
+        assert!(
+            item.detail
+                .as_deref()
+                .unwrap()
+                .contains("gate failed; prepare.log")
+        );
+        assert!(
+            item.detail
+                .as_deref()
+                .unwrap()
+                .contains("main には取り込み済み（head）")
+        );
+        assert_eq!(item.created_at, AT);
+        assert_eq!(
+            item.options
+                .iter()
+                .map(|o| (o.key.as_str(), o.needs_note))
+                .collect::<Vec<_>>(),
+            vec![("wait_release", false), ("close", true)]
+        );
+        assert_eq!(item.recommended.as_deref(), Some("wait_release"));
+        let native = item.answer.native.as_ref().unwrap();
+        assert_eq!(native.method, "POST");
+        assert_eq!(
+            native.path,
+            format!(
+                "/api/v1/tasks/{}/delivery/prepare-failure/release/close",
+                task.id
+            )
+        );
+        assert_eq!(
+            item.links
+                .iter()
+                .map(|l| l.href.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                "/releases".to_string(),
+                format!("/tasks/{}?tab=changes", task.id)
+            ]
+        );
+        assert!(InboxKind::ALL.contains(&item.kind));
+        assert!(!InboxKind::STAGNATION_KINDS.contains(&item.kind));
+        assert!(!item.kind.observable_while_open());
+        assert_eq!(
+            route_attention(&AttentionItem::DeliveryPrepareFailed {
+                task: item.task.clone().unwrap(),
+                head: "head".into(),
+                release: "release".into(),
+                department: "engineering".into(),
+                detail: String::new(),
+                at: AT.into()
+            }),
+            Some(item.kind)
+        );
+    }
 }

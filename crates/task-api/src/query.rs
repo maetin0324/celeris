@@ -137,7 +137,7 @@ pub(crate) fn parse_snake<T: DeserializeOwned>(what: &str, value: &str) -> Resul
 }
 
 /// `Event` の serde の `type` 名（`types` クエリの語彙）。
-pub(crate) const EVENT_TYPES: [&str; 90] = [
+pub(crate) const EVENT_TYPES: [&str; 92] = [
     "browser_updated",
     // ADR 2026-10-07-worker-no-subagents-no-llm-cli D5: subagent 道具・別 LLM CLI/API の起動の検出。
     "worker_policy_violation",
@@ -237,6 +237,8 @@ pub(crate) const EVENT_TYPES: [&str; 90] = [
     "stall_detected",
     // ADR-0121 D3: root の取り込みを開始できなかった理由。
     "delivery_skipped",
+    "delivery_prepare_failed",
+    "delivery_prepare_failure_closed",
     "integration_requested",
     "integration_answered",
     "cos_operation",
@@ -370,6 +372,8 @@ pub(crate) fn event_type_name(event: &Event) -> &'static str {
         Event::StallDetected { .. } => "stall_detected",
         Event::ScriptCompareRecorded { .. } => "script_compare_recorded",
         Event::ScriptDomainModeChanged { .. } => "script_domain_mode_changed",
+        Event::DeliveryPrepareFailed { .. } => "delivery_prepare_failed",
+        Event::DeliveryPrepareFailureClosed { .. } => "delivery_prepare_failure_closed",
         Event::DeliverySkipped { .. } => "delivery_skipped",
         Event::KnowledgeCurationApplied { .. } => "knowledge_curation_applied",
         Event::IntegrationRequested { .. } => "integration_requested",

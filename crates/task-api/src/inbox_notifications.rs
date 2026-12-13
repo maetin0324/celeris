@@ -179,6 +179,11 @@ pub(crate) fn delegated_request(
     let base = native.map(|n| n.path.clone());
     let note = input.note.clone().unwrap_or_default();
     let (method, path, body) = match item.kind {
+        InboxKind::DeliveryPrepareFailed => (
+            Method::POST,
+            base.ok_or_else(|| native_required("this item has no direct domain action"))?,
+            serde_json::json!({"reason": if input.option == "close" { "dismissed" } else { "wait_release" }, "note": input.note}),
+        ),
         InboxKind::Decision => (
             Method::POST,
             base.ok_or_else(|| native_required("this item has no direct domain action"))?,

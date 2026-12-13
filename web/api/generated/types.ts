@@ -316,6 +316,14 @@ export type AttentionItem = {
   "type": "plan_approval";
 } | {
   "at": string;
+  "department": string;
+  "detail": string;
+  "head": string;
+  "release": string;
+  "task": TaskRef;
+  "type": "delivery_prepare_failed";
+} | {
+  "at": string;
   "detail": string;
   "head"?: string | null;
   "reason": DeliverySkipReason;
@@ -1247,6 +1255,13 @@ export type ClassifierStatus = {
   "status": "not_attempted";
 };
 
+export type ClosePrepareFailureBody = {
+  "note"?: string | null;
+  "reason": CloseReason;
+};
+
+export type CloseReason = "wait_release" | "dismissed";
+
 export type ClusterConfigView = {
   "auth"?: string;
   "concurrency": number;
@@ -1985,6 +2000,7 @@ export type Delivery = {
   "head": string;
   "merge_candidate_sha"?: string | null;
   "notification"?: MessageId | null;
+  "prepare_failure"?: PrepareFailure | null;
   "prepare_pid"?: number | null;
   "project_id": ProjectId;
   "push_error"?: string | null;
@@ -2952,6 +2968,18 @@ export type Event = {
   "type": "plan_approval_requested";
 } | {
   "detail": string;
+  "head": string;
+  "release": string;
+  "type": "delivery_prepare_failed";
+} | {
+  "by": string;
+  "head": string;
+  "note"?: string | null;
+  "reason": PrepareFailureCloseReason;
+  "release"?: string | null;
+  "type": "delivery_prepare_failure_closed";
+} | {
+  "detail": string;
   "head"?: string | null;
   "reason": DeliverySkipReason;
   "type": "delivery_skipped";
@@ -3584,7 +3612,7 @@ export type InboxItem = {
   "title": string;
 };
 
-export type InboxKind = "decision" | "plan_gate" | "phase_gate" | "authorization" | "browser_wait" | "question" | "acceptance_check" | "draft_accept" | "project_plan" | "failed" | "unroutable" | "cluster_login" | "credential_wait" | "disk_full" | "delivery_skipped" | "integration_request" | "unintegrated" | "stalled" | "project_stalled" | "human_wait_aging" | "release_unpromoted" | "task_unscheduled" | "review_resync_halted" | "health_repeat" | "dependents_reopened" | "script_control";
+export type InboxKind = "decision" | "plan_gate" | "phase_gate" | "authorization" | "browser_wait" | "question" | "acceptance_check" | "draft_accept" | "project_plan" | "failed" | "unroutable" | "cluster_login" | "credential_wait" | "disk_full" | "delivery_skipped" | "delivery_prepare_failed" | "integration_request" | "unintegrated" | "stalled" | "project_stalled" | "human_wait_aging" | "release_unpromoted" | "task_unscheduled" | "review_resync_halted" | "health_repeat" | "dependents_reopened" | "script_control";
 
 export type InboxLink = {
   "href": string;
@@ -4673,6 +4701,23 @@ export type PostLogin = {
 };
 
 export type PostLoginAction = "snapshot" | "extract" | "screenshot" | "download" | "click";
+
+export type PrepareFailure = {
+  "at": string;
+  "closed"?: PrepareFailureClosed | null;
+  "head": string;
+  "release": string;
+};
+
+export type PrepareFailureCloseReason = "promoted" | "wait_release" | "dismissed";
+
+export type PrepareFailureClosed = {
+  "at": string;
+  "by": string;
+  "note"?: string | null;
+  "reason": PrepareFailureCloseReason;
+  "release"?: string | null;
+};
 
 export type PriorityInput = PriorityLabel | number;
 

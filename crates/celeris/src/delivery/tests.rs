@@ -24,13 +24,14 @@ fn record() -> Delivery {
         state: State::Reviewing,
         detail: String::new(),
         release: None,
+        prepare_failure: None,
         prepare_pid: None,
         notification: None,
         pushed_at: None,
         push_error: None,
     }
 }
-fn repository() -> (tempfile::TempDir, Delivery) {
+pub(super) fn repository() -> (tempfile::TempDir, Delivery) {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
     git_text(p, &["init", "-b", "main"]).unwrap();
@@ -90,7 +91,7 @@ fn overlapping_untracked_files_block_merge_without_loss() {
     );
     assert_eq!(sha(dir.path(), "HEAD").unwrap(), d.base);
 }
-fn stored_delivery() -> (task_core::SqliteStore, Delivery) {
+pub(super) fn stored_delivery() -> (task_core::SqliteStore, Delivery) {
     stored_delivery_in_mode(task_core::TaskMode::Production)
 }
 
@@ -585,7 +586,7 @@ fn bundled() -> CheckerId {
 }
 
 /// 同梱の検査器を [`bundled`] にして配送を 1 回進める（`advance` の引数を毎回書かない）。
-fn advance_bundled(
+pub(super) fn advance_bundled(
     store: &task_core::SqliteStore,
     cfg: &Config,
     d: &Delivery,
@@ -774,7 +775,7 @@ fn merge_rejects_evidence_missing_a_required_check_of_the_candidate() {
     assert!(after.detail.contains("cmd-b"));
 }
 
-fn cfg_for(repo: &Path, releases_dir: &Path) -> Config {
+pub(super) fn cfg_for(repo: &Path, releases_dir: &Path) -> Config {
     let mut cfg: Config = toml::from_str("").unwrap();
     cfg.selfdeploy.repo = repo.to_path_buf();
     cfg.selfdeploy.releases_dir = releases_dir.to_path_buf();
@@ -782,7 +783,7 @@ fn cfg_for(repo: &Path, releases_dir: &Path) -> Config {
 }
 
 /// 案件のリポジトリ行（`delivery_repo` が取り込み先を引く）を `dir` で登録する。
-fn register_repo(store: &task_core::SqliteStore, d: &Delivery, dir: &Path) {
+pub(super) fn register_repo(store: &task_core::SqliteStore, d: &Delivery, dir: &Path) {
     let location = task_core::WorkspaceSpec::Local {
         path: dir.to_path_buf(),
         mode: None,

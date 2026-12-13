@@ -378,7 +378,7 @@ fn parent_checkpoint_contract_settings_ranges() {
 /// `review_fail` で `ready` に戻った A・C の再試行は数えない。評価ごとに evaluated に入れると同じ key は 2 回出ない。
 #[test]
 fn parent_checkpoint_contract_arch_v4_children_times() {
-    let children = vec![
+    let children = [
         child(
             "A",
             &[

@@ -111,6 +111,16 @@ fn prepare_failure_inbox_second_failure_opens_one_item_per_head() {
     assert_eq!(item_count(&store, &cfg, &d), 1);
     assert_eq!(
         store
+            .events_for(d.task_id)
+            .unwrap()
+            .iter()
+            .filter(|(_, event)| { matches!(event, Event::DeliveryPrepareFailed { .. }) })
+            .count(),
+        1,
+        "repeated ticks must persist the failure only once"
+    );
+    assert_eq!(
+        store
             .message_list("engineering", Some(d.project_id), 20)
             .unwrap()
             .len(),
@@ -175,4 +185,18 @@ fn prepare_failure_inbox_later_promoted_release_containing_the_head_closes_it() 
         0,
         "promoted descendant must close the item"
     );
+    let closed = store
+        .delivery_get(d.task_id)
+        .unwrap()
+        .unwrap()
+        .prepare_failure
+        .unwrap()
+        .closed
+        .unwrap();
+    assert_eq!(
+        closed.reason,
+        task_core::PrepareFailureCloseReason::Promoted
+    );
+    assert_eq!(closed.release.as_deref(), Some(&later[..12]));
+    assert_eq!(closed.by, "daemon");
 }

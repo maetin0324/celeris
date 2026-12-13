@@ -788,6 +788,7 @@ fn advance(
             }
         }
         State::Ready | State::Blocked => {
+            close_promoted_prepare_failure(store, config, old, repo, now)?;
             if old.notification.is_some() {
                 return Ok(());
             }
@@ -979,7 +980,80 @@ fn advance(
                     .transpose()?;
             }
             d.notification = Some(id);
-            store.delivery_save(Some(old), &d)?;
+            save_notification(store, old, &mut d, needs_user, now)?;
+        }
+    }
+    Ok(())
+}
+
+/// 通知と準備失敗の項目・監査を同じ CAS で記録する。
+fn save_notification(
+    store: &SqliteStore,
+    old: &Delivery,
+    next: &mut Delivery,
+    needs_user: bool,
+    now: OffsetDateTime,
+) -> Result<(), StoreError> {
+    let mut events = Vec::new();
+    if !needs_user
+        && old.state == State::Blocked
+        && old.decision == Some(true)
+        && store
+            .get(old.task_id)?
+            .is_some_and(|t| t.status == Status::Done)
+        && let Some(release) = &old.release
+    {
+        next.prepare_failure = Some(task_core::PrepareFailure {
+            head: old.head.clone(),
+            release: release.clone(),
+            at: now,
+            closed: None,
+        });
+        events.push(Event::DeliveryPrepareFailed {
+            head: old.head.clone(),
+            release: release.clone(),
+            detail: old.detail.clone(),
+        });
+    }
+    store.delivery_save_with_events(Some(old), next, &events)?;
+    Ok(())
+}
+
+/// 昇格の事実だけを使う。通知済みでも開いた項目の確認は続ける。
+fn close_promoted_prepare_failure(
+    store: &SqliteStore,
+    config: &Config,
+    old: &Delivery,
+    repo: &Path,
+    now: OffsetDateTime,
+) -> Result<(), StoreError> {
+    let Some(failure) = old.open_prepare_failure() else {
+        return Ok(());
+    };
+    for release in crate::releases::scan(&config.selfdeploy.releases_dir, None).items {
+        if release.promoted_at.is_none()
+            || !git(
+                repo,
+                &["merge-base", "--is-ancestor", &old.head, &release.sha12],
+                Duration::from_secs(20),
+            )
+            .is_some_and(|out| out.ok)
+        {
+            continue;
+        }
+        match task_ops::delivery::close_prepare_failure(
+            store,
+            old.task_id,
+            &failure.release,
+            task_ops::delivery::PrepareFailureClose::Promoted {
+                release: release.sha12,
+            },
+            "daemon",
+            now,
+        ) {
+            Ok(_) | Err(task_ops::OpsError::InvalidState { .. }) => return Ok(()),
+            Err(task_ops::OpsError::Store(error)) => return Err(error),
+            Err(error) => return Err(StoreError::Invalid(error.to_string())),
         }
     }
     Ok(())

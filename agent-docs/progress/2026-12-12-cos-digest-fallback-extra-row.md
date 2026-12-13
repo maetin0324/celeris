@@ -34,7 +34,7 @@ updated: 2026-12-13
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 
-- `bash scripts/dev/test-affected.sh` → exit 0。進捗ファイルだけの変更のため nextest 対象なし。repo-health は mode=full、verdict=pass（new 0・worsened 0）、全 check passed。
+- phase 2 提出時の `cargo nextest run -p celeris --test script_compare_cos_digest --no-tests=fail` → exit 0（10 件中 10 passed）。`bash scripts/dev/test-affected.sh --list` → exit 0（`celeris celerisctl`）。`bash scripts/dev/test-affected.sh` → exit 2。repo-health（既存 findings 742、new 0・worsened 0）と Python 前段（126 件・8 件ほか）は通過したが、Rust 検査開始時に check-slot が `/run/user/1001/celeris/check-slots/slot-0.lock: Read-only file system` で停止した。再実行も同じ exit 2。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 - `sh scripts/dev/check-doc-links.sh` → exit 0。

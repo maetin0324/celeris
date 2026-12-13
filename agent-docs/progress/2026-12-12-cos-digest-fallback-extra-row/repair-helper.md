@@ -28,14 +28,15 @@ updated: 2026-12-13
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 - `cargo nextest run -p celeris --test script_compare_cos_digest --no-tests=fail` → exit 0（10 tests run: 10 passed, 0 skipped）。
-- `bash scripts/dev/test-affected.sh` → exit 1。repo-health と前段 Python 検査は通過し、対象 crate は `celeris celerisctl`。bundle 前提を満たすための `pnpm install --offline --frozen-lockfile` が exit 1（pnpm store に `tinybench@6.1.4` tarball が無い）となり、bundle を作成できず停止。外部ネットワークを使った試験は行っていない。
+- `bash scripts/dev/test-affected.sh --list` → exit 0。対象 crate は `celeris celerisctl`。
+- `bash scripts/dev/test-affected.sh` → exit 2。repo-health（742 existing findings、new 0・worsened 0）、前段 Python 検査（126 件・8 件、repo-health gate 7 項目）は通過し、bundle も作成した。Rust 試験開始時に `scripts/dev/lib/check-slot.sh:73` が `/run/user/1001/celeris/check-slots/slot-0.lock: Read-only file system` と出して停止。再実行でも同じ exit 2。check-slot の host 環境問題で、Rust の対象試験は開始されなかった。外部ネットワークは使っていない。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 - `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` → exit 0（doc links ok、ADR 494 files、progress-index ok）。
 - `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変更 path は指定された試験と関連進捗4件のみ。
 
 ## 未解決
-- `test-affected.sh` は offline store に不足する依存 tarball のため未完了。再試行や外部取得はしていない。
+- `test-affected.sh` の Rust 検査は check-slot の read-only filesystem により未完了。repo-health / Python 前段と個別 binary は通過した。
 
 ## 提案
 - なし。

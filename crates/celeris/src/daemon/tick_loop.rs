@@ -114,6 +114,8 @@ pub(crate) async fn tick_loop(
     let mut ticks: u64 = 0;
     // ADR-0040 D4: 手元の run とレビューの数（drain の判定に使う。最後の tick の値）。
     let mut in_flight: usize = 0;
+    let delivery_writes = Arc::new(crate::delivery_writes::DeliveryWrites::default());
+    let delivery_flight = Arc::new(crate::single_flight::SingleFlight::default());
     tracing::info!(db = %config.db.path.display(), workspace_root = %workspace_roots.unpinned_root().display(), max_concurrency = dispatcher.max_concurrency(), tick_ms = config.tick_ms, role = %roles.role.get(), "celeris started");
 
     let mut sigterm =
@@ -127,7 +129,7 @@ pub(crate) async fn tick_loop(
         // **同じ tick で** listener を閉じ、dispatch と裏方を止めるため）。DB が一時的に読めなくても
         // デーモンは止めない（次の tick でやり直す）。
         if let Some(supervisor) = roles.supervisor.as_mut() {
-            match supervisor.step(OffsetDateTime::now_utc(), in_flight) {
+            match supervisor.step(OffsetDateTime::now_utc(), in_flight, &delivery_writes) {
                 Ok(instance::Step::Stay) => {}
                 Ok(instance::Step::Promoted) => {
                     dispatcher.set_accepting_new_work(true);
@@ -241,9 +243,12 @@ pub(crate) async fn tick_loop(
             }
             {
                 let store = dispatcher.store();
-                if let Err(e) = delivery::tick(store.as_ref(), config, OffsetDateTime::now_utc()) {
-                    tracing::warn!(error=%e, "delivery tick failed");
-                }
+                delivery::spawn_pass(
+                    store,
+                    config.clone(),
+                    &delivery_flight,
+                    Arc::clone(&delivery_writes),
+                );
             }
             {
                 // ADR 2026-10-11-llm-source-model-routing-evaluation D3: enforce の genre×harness の

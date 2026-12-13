@@ -402,16 +402,36 @@ fn the_handoff_runs_through_the_store() {
     );
 
     // 旧は次の tick で draining になる（手元に run が 1 つあるのでまだ終わらない）。
-    assert_eq!(old.step(at(2), 1).expect("step"), Step::Draining);
+    assert_eq!(
+        old.step(at(2), 1, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Draining
+    );
     assert_eq!(old.role(), InstanceRole::Draining);
     // 新はそれを見て active になる。
-    assert_eq!(new.step(at(3), 0).expect("step"), Step::Promoted);
+    assert_eq!(
+        new.step(at(3), 0, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Promoted
+    );
     assert_eq!(new.role(), InstanceRole::Active);
-    assert_eq!(new.step(at(4), 0).expect("step"), Step::Stay);
+    assert_eq!(
+        new.step(at(4), 0, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
 
     // 旧は run が終わったら drained になり、その行は新 active が掃除する。
-    assert_eq!(old.step(at(5), 1).expect("step"), Step::Stay);
-    assert_eq!(old.step(at(6), 0).expect("step"), Step::Drained);
+    assert_eq!(
+        old.step(at(5), 1, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
+    assert_eq!(
+        old.step(at(6), 0, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Drained
+    );
     assert!(
         store
             .instance_list()
@@ -419,7 +439,11 @@ fn the_handoff_runs_through_the_store() {
             .iter()
             .any(|r| r.drained_at == Some(at(6)))
     );
-    assert_eq!(new.step(at(7), 0).expect("step"), Step::Stay);
+    assert_eq!(
+        new.step(at(7), 0, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
     let left: Vec<String> = store
         .instance_list()
         .expect("list")
@@ -445,7 +469,11 @@ fn a_handoff_request_from_a_gone_requester_is_dropped_and_the_active_stays() {
         panic!("standby");
     };
     new.deregister();
-    assert_eq!(old.step(at(2), 1).expect("step"), Step::Stay);
+    assert_eq!(
+        old.step(at(2), 1, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
     assert_eq!(old.role(), InstanceRole::Active);
     assert_eq!(active_ids(&store), ["inst-old"]);
     let old_row = |store: &Arc<SqliteStore>| {
@@ -461,7 +489,11 @@ fn a_handoff_request_from_a_gone_requester_is_dropped_and_the_active_stays() {
         None,
         "残った要求は消える"
     );
-    assert_eq!(old.step(at(3), 1).expect("step"), Step::Stay);
+    assert_eq!(
+        old.step(at(3), 1, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
 
     // 要求元の pid が死んだ場合（行は残る）。
     let Started::Running(_dead) = supervisor_as(
@@ -475,7 +507,11 @@ fn a_handoff_request_from_a_gone_requester_is_dropped_and_the_active_stays() {
         panic!("standby");
     };
     assert!(old_row(&store).handoff_requested_at.is_some());
-    assert_eq!(old.step(at(5), 1).expect("step"), Step::Stay);
+    assert_eq!(
+        old.step(at(5), 1, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
     assert_eq!(old.role(), InstanceRole::Active);
     assert_eq!(old_row(&store).handoff_requested_at, None);
 
@@ -484,8 +520,16 @@ fn a_handoff_request_from_a_gone_requester_is_dropped_and_the_active_stays() {
     else {
         panic!("standby");
     };
-    assert_eq!(old.step(at(7), 1).expect("step"), Step::Draining);
-    assert_eq!(live.step(at(8), 0).expect("step"), Step::Promoted);
+    assert_eq!(
+        old.step(at(7), 1, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Draining
+    );
+    assert_eq!(
+        live.step(at(8), 0, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Promoted
+    );
 }
 
 /// (d) 同じ版をもう一度起こしたら行を書かずに `Duplicate`。
@@ -524,9 +568,25 @@ fn the_drain_timeout_ends_the_drain_with_runs_left_when_force_abort_is_set() {
     else {
         panic!("standby");
     };
-    assert_eq!(old.step(at(2), 3).expect("step"), Step::Draining);
-    assert_eq!(old.step(at(5), 3).expect("step"), Step::Stay);
-    assert_eq!(old.step(at(12), 3).expect("step"), Step::DrainTimedOut);
+    assert_eq!(
+        old.step(at(2), 3, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Draining
+    );
+    assert_eq!(
+        old.step(at(5), 3, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
+    assert_eq!(
+        old.step(
+            at(12),
+            3,
+            &crate::delivery_writes::DeliveryWrites::default()
+        )
+        .expect("step"),
+        Step::DrainTimedOut
+    );
     let row = store
         .instance_list()
         .expect("list")
@@ -549,11 +609,35 @@ fn the_drain_timeout_does_not_abort_alive_runs_by_default() {
     let Started::Running(_new) = supervisor(&store, "new", at(1), Duration::from_secs(10)) else {
         panic!("standby");
     };
-    assert_eq!(old.step(at(2), 3).expect("step"), Step::Draining);
-    assert_eq!(old.step(at(5), 3).expect("step"), Step::Stay);
+    assert_eq!(
+        old.step(at(2), 3, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Draining
+    );
+    assert_eq!(
+        old.step(at(5), 3, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
     // drain_timeout_secs (10) を過ぎても、in_flight が 0 でない限り待ち続ける。
-    assert_eq!(old.step(at(12), 3).expect("step"), Step::Stay);
-    assert_eq!(old.step(at(3600), 1).expect("step"), Step::Stay);
+    assert_eq!(
+        old.step(
+            at(12),
+            3,
+            &crate::delivery_writes::DeliveryWrites::default()
+        )
+        .expect("step"),
+        Step::Stay
+    );
+    assert_eq!(
+        old.step(
+            at(3600),
+            1,
+            &crate::delivery_writes::DeliveryWrites::default()
+        )
+        .expect("step"),
+        Step::Stay
+    );
     let row = store
         .instance_list()
         .expect("list")
@@ -565,7 +649,15 @@ fn the_drain_timeout_does_not_abort_alive_runs_by_default() {
         "abort していないので drained_at は書かれない"
     );
     // 手元の run が 0 になれば、通常どおり Drained で終わる。
-    assert_eq!(old.step(at(3601), 0).expect("step"), Step::Drained);
+    assert_eq!(
+        old.step(
+            at(3601),
+            0,
+            &crate::delivery_writes::DeliveryWrites::default()
+        )
+        .expect("step"),
+        Step::Drained
+    );
 }
 
 /// (e) 旧の heartbeat が止まっても、プロセスが生きていれば standby は昇格しない（ADR-0040 D4 付記
@@ -582,12 +674,36 @@ fn a_stale_but_alive_active_keeps_the_standby_waiting_until_it_drains() {
         panic!("standby");
     };
     // 旧が heartbeat を打たないまま窓を過ぎる（プロセスは生きている）。
-    assert_eq!(new.step(at(100), 0).expect("step"), Step::Stay);
+    assert_eq!(
+        new.step(
+            at(100),
+            0,
+            &crate::delivery_writes::DeliveryWrites::default()
+        )
+        .expect("step"),
+        Step::Stay
+    );
     assert_eq!(new.role(), InstanceRole::Standby);
     assert_eq!(active_ids(&store), ["inst-old"]);
     // 旧は引き継ぎの要求を見て drain する。その後に新が昇格する。
-    assert_eq!(old.step(at(101), 0).expect("step"), Step::Draining);
-    assert_eq!(new.step(at(102), 0).expect("step"), Step::Promoted);
+    assert_eq!(
+        old.step(
+            at(101),
+            0,
+            &crate::delivery_writes::DeliveryWrites::default()
+        )
+        .expect("step"),
+        Step::Draining
+    );
+    assert_eq!(
+        new.step(
+            at(102),
+            0,
+            &crate::delivery_writes::DeliveryWrites::default()
+        )
+        .expect("step"),
+        Step::Promoted
+    );
     assert_eq!(active_ids(&store), ["inst-new"]);
 }
 
@@ -610,7 +726,15 @@ fn a_killed_active_is_taken_over_at_start_and_its_row_is_removed() {
         panic!("the dead active must not block the start");
     };
     assert_eq!(new.role(), InstanceRole::Active);
-    assert_eq!(new.step(at(101), 0).expect("step"), Step::Stay);
+    assert_eq!(
+        new.step(
+            at(101),
+            0,
+            &crate::delivery_writes::DeliveryWrites::default()
+        )
+        .expect("step"),
+        Step::Stay
+    );
     assert_eq!(ids_in(&store), ["inst-new"]);
 }
 
@@ -685,7 +809,12 @@ fn a_second_live_active_makes_the_older_one_drain() {
             drained_at: None,
         })
         .expect("register");
-    assert_eq!(older.step(at(6), 0).expect("step"), Step::Draining);
+    assert_eq!(
+        older
+            .step(at(6), 0, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Draining
+    );
     let newer = store
         .instance_list()
         .expect("list")
@@ -720,7 +849,12 @@ fn a_newer_active_asks_the_older_live_one_to_hand_off() {
     assert_eq!(newer.role(), InstanceRole::Active);
     // 旧が生きて戻ってきた（行が書き直された）。新は次の tick で旧に引き継ぎを要求する。
     store.instance_register(&older_row(1, 6)).expect("register");
-    assert_eq!(newer.step(at(6), 0).expect("step"), Step::Stay);
+    assert_eq!(
+        newer
+            .step(at(6), 0, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
     assert_eq!(newer.role(), InstanceRole::Active);
     let old = store
         .instance_list()
@@ -740,7 +874,11 @@ fn a_missing_row_is_registered_again_and_deregister_removes_it() {
         panic!("active");
     };
     assert!(store.instance_delete("inst-solo").expect("delete"));
-    assert_eq!(only.step(at(1), 0).expect("step"), Step::Stay);
+    assert_eq!(
+        only.step(at(1), 0, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("step"),
+        Step::Stay
+    );
     let rows = store.instance_list().expect("list");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].role, InstanceRole::Active);
@@ -1030,4 +1168,41 @@ fn read_promotion_evidence_reads_promote_lock_pid_liveness_and_mtime() {
     let ev = read_promotion_evidence(&releases, "abc");
     let fact = ev.promote_lock.clone().expect("some").expect("ok");
     assert_eq!((fact.pid, fact.alive), (0, false));
+}
+
+// Existing handoff tests do not hold a delivery write stage across Supervisor ticks.
+#[test]
+fn tick_git_stall_handoff_write_stage_keeps_heartbeat_then_closes_writes() {
+    let store = Arc::new(SqliteStore::open_in_memory().expect("open"));
+    let Started::Running(mut old) = supervisor(&store, "old", at(0), Duration::from_secs(60))
+    else {
+        panic!("active");
+    };
+    let Started::Running(mut new) = supervisor(&store, "new", at(1), Duration::from_secs(60))
+    else {
+        panic!("standby");
+    };
+    let writes = crate::delivery_writes::DeliveryWrites::default();
+    let writing = writes.try_enter().expect("write stage");
+    for second in [2, 3] {
+        assert_eq!(old.step(at(second), 0, &writes).expect("step"), Step::Stay);
+        let rows = store.instance_list().expect("rows");
+        let row = rows
+            .iter()
+            .find(|r| r.instance_id == "inst-old")
+            .expect("old");
+        assert_eq!(row.role, InstanceRole::Active);
+        assert_eq!(row.heartbeat_at, at(second));
+    }
+    drop(writing);
+    assert_eq!(old.step(at(4), 0, &writes).expect("drain"), Step::Draining);
+    assert!(
+        writes.try_enter().is_none(),
+        "old pass cannot write after draining"
+    );
+    assert_eq!(
+        new.step(at(5), 0, &crate::delivery_writes::DeliveryWrites::default())
+            .expect("promote"),
+        Step::Promoted
+    );
 }

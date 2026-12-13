@@ -63,3 +63,6 @@ updated: 2026-12-13
 - gate の待ちを外す対照確認 → exit 0、3 passed。最終的な試験は gate を戻して exit 100。
 - 記録 commit: `tick-git-stall repro: 再現の失敗と必須検査の結果を記録する`。
 - repro unit の完了日: 2026-12-13。git を tick の外へ移す修正は後続 offtick unit が行う。
+
+## offtick の途中経過（2026-12-13）
+配送の blocking pass と handoff の gate を実装中。D5 の repo probe は未実装。詳細と継続手順は [offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md)。WorkUnit は未完了。

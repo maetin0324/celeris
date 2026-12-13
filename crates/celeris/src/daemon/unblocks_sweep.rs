@@ -8,7 +8,8 @@ use std::sync::Arc;
 use task_core::{InstanceRole, SharedRole, SqliteStore};
 use time::OffsetDateTime;
 
-use super::stranded_sweep::{INTERVAL, SingleFlight, periodic};
+use super::stranded_sweep::{INTERVAL, periodic};
+use crate::single_flight::SingleFlight;
 
 pub(crate) fn run(
     store: &SqliteStore,

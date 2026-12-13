@@ -98,7 +98,7 @@ struct GitLimits {
     merge: Duration,
 }
 
-/// 本番の pass の待ち時間（[`tick`] が渡す）。
+/// 本番の pass の待ち時間（[`spawn_pass`] が渡す）。
 const PASS_LIMITS: GitLimits = GitLimits {
     read: Duration::from_secs(20),
     merge: MERGE_TIMEOUT,
@@ -246,6 +246,7 @@ fn maybe_retry_push(
     config: &Config,
     old: &Delivery,
     now: OffsetDateTime,
+    writes: &crate::delivery_writes::DeliveryWrites,
 ) -> Result<Delivery, StoreError> {
     if !config.selfdeploy.push || old.pushed_at.is_some() {
         return Ok(old.clone());
@@ -256,6 +257,9 @@ fn maybe_retry_push(
     if err.starts_with(PUSH_RETRIED_PREFIX) {
         return Ok(old.clone());
     }
+    let Some(_writing) = writes.try_enter() else {
+        return Ok(old.clone());
+    };
     let mut next = old.clone();
     match push_merged(
         &delivery_repo(store, config, old),
@@ -303,21 +307,81 @@ fn has_remote(repo: &Path, remote: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn tick(store: &SqliteStore, config: &Config, now: OffsetDateTime) -> Result<(), StoreError> {
-    // ADR 2026-11-08-health-enforcement-loop D1.2: 同梱の検査器（process に 1 回設定する OnceLock）を読むのは
-    // ここだけ。以降は引数で渡す（試験は OnceLock を共有せず、引数で同梱の検査器を与える）。
-    let bundled = task_dispatch::health_review::gate::bundled_checker().map(|b| &b.id);
-    tick_with(store, config, now, bundled, PASS_LIMITS)
+pub(crate) fn spawn_pass(
+    store: std::sync::Arc<SqliteStore>,
+    config: Config,
+    flight: &std::sync::Arc<crate::single_flight::SingleFlight>,
+    writes: std::sync::Arc<crate::delivery_writes::DeliveryWrites>,
+) {
+    let guard = match flight.try_begin() {
+        Ok(guard) => guard,
+        Err(running) => {
+            if running >= MERGE_TIMEOUT {
+                tracing::warn!(
+                    running_secs = running.as_secs(),
+                    "delivery pass still running"
+                );
+            } else {
+                tracing::debug!(
+                    running_secs = running.as_secs(),
+                    "delivery pass still running"
+                );
+            }
+            return;
+        }
+    };
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let bundled = task_dispatch::health_review::gate::bundled_checker().map(|b| &b.id);
+        if let Err(error) = tick_guarded(
+            &store,
+            &config,
+            OffsetDateTime::now_utc(),
+            bundled,
+            Pass {
+                limits: PASS_LIMITS,
+                writes: &writes,
+            },
+        ) {
+            tracing::warn!(%error, "delivery pass failed");
+        }
+    });
 }
 
-/// [`tick`] の本体。`bundled` は同梱の検査器（[`check_required_evidence`] の適用判定に使う）。
-/// `limits` は git の待ち時間（本番は [`PASS_LIMITS`]。試験は打ち切りを作る短い値）。
+#[derive(Clone, Copy)]
+struct Pass<'a> {
+    limits: GitLimits,
+    writes: &'a crate::delivery_writes::DeliveryWrites,
+}
+
+#[cfg(test)]
 fn tick_with(
     store: &SqliteStore,
     config: &Config,
     now: OffsetDateTime,
     bundled: Option<&health::CheckerId>,
     limits: GitLimits,
+) -> Result<(), StoreError> {
+    tick_guarded(
+        store,
+        config,
+        now,
+        bundled,
+        Pass {
+            limits,
+            writes: &crate::delivery_writes::DeliveryWrites::default(),
+        },
+    )
+}
+
+/// 配送 pass の本体。`bundled` は同梱の検査器（[`check_required_evidence`] の適用判定に使う）。
+/// `limits` は git の待ち時間（本番は [`PASS_LIMITS`]。試験は打ち切りを作る短い値）。
+fn tick_guarded(
+    store: &SqliteStore,
+    config: &Config,
+    now: OffsetDateTime,
+    bundled: Option<&health::CheckerId>,
+    pass: Pass<'_>,
 ) -> Result<(), StoreError> {
     for delivery in store.delivery_list()? {
         let Some(task) = store.get(delivery.task_id)? else {
@@ -330,7 +394,7 @@ fn tick_with(
         }
         // ADR 2026-11-14-repo-auto-integrate D1/D3: 自動取り込みは task の repo ごとの属性（DB）。
         if task_ops::delivery::auto_integrates(store, &task)? {
-            advance(store, config, &delivery, now, bundled, limits)?;
+            advance_guarded(store, config, &delivery, now, bundled, pass)?;
         }
     }
     Ok(())
@@ -779,11 +843,15 @@ fn advance_merge_queued(
     repo: &Path,
     now: OffsetDateTime,
     bundled: Option<&health::CheckerId>,
-    limits: GitLimits,
+    pass: Pass<'_>,
 ) -> Result<(), StoreError> {
     let mut d = old.clone();
     let self_repo = is_self_repo(config, repo);
-    match claim(store, repo, old, bundled, limits.read)? {
+    let claim = claim(store, repo, old, bundled, pass.limits.read)?;
+    let Some(_writing) = pass.writes.try_enter() else {
+        return Ok(());
+    };
+    match claim {
         Claim::Merge => {}
         Claim::Rereview { target, reason } => {
             return request_rereview(store, old, &target, &reason);
@@ -811,7 +879,7 @@ fn advance_merge_queued(
         return Ok(());
     }
     let claimed = d.clone();
-    match ff_merge(repo, &d, limits) {
+    match ff_merge(repo, &d, pass.limits) {
         Ok(()) => {
             // ADR parallel integration D4 付記: main が head を含んだので、この配送の未回答の統合依頼は
             // 統合済み。受信箱から消す（回答の記録だけで、配送の再試行は起こさない）。
@@ -896,7 +964,8 @@ fn advance_merge_queued(
     Ok(())
 }
 
-/// `bundled` は同梱の検査器（[`tick`] が読んで渡す。[`check_required_evidence`] の適用判定に使う）。
+/// `bundled` は同梱の検査器（pass が読んで渡す。[`check_required_evidence`] の適用判定に使う）。
+#[cfg(test)]
 fn advance(
     store: &SqliteStore,
     config: &Config,
@@ -905,9 +974,30 @@ fn advance(
     bundled: Option<&health::CheckerId>,
     limits: GitLimits,
 ) -> Result<(), StoreError> {
+    advance_guarded(
+        store,
+        config,
+        old,
+        now,
+        bundled,
+        Pass {
+            limits,
+            writes: &crate::delivery_writes::DeliveryWrites::default(),
+        },
+    )
+}
+
+fn advance_guarded(
+    store: &SqliteStore,
+    config: &Config,
+    old: &Delivery,
+    now: OffsetDateTime,
+    bundled: Option<&health::CheckerId>,
+    pass: Pass<'_>,
+) -> Result<(), StoreError> {
     // ADR-0051 Phase 106追記: mergeが既に済んでいてpushが未成功・未再試行なら、状態遷移とは独立に
     // 1度だけ再試行する（`old` を最新の永続状態に差し替えてから通常の遷移へ進む）。
-    let retried = maybe_retry_push(store, config, old, now)?;
+    let retried = maybe_retry_push(store, config, old, now, pass.writes)?;
     let old = &retried;
     let mut d = old.clone();
     let repo_buf = delivery_repo(store, config, old);
@@ -931,12 +1021,18 @@ fn advance(
             d.detail = format!(
                 "{MERGE_BASE_FAILURE}実装の作業ツリーに未コミットの変更があります。コミット後に再レビューしてください"
             );
+            let Some(_writing) = pass.writes.try_enter() else {
+                return Ok(());
+            };
             store.delivery_save(Some(old), &d)?;
             return Ok(());
         }
     }
     match old.state {
         State::Reviewing => {
+            let Some(_writing) = pass.writes.try_enter() else {
+                return Ok(());
+            };
             if store
                 .get(old.task_id)?
                 .is_some_and(|t| t.status.is_terminal())
@@ -947,9 +1043,12 @@ fn advance(
             }
         }
         State::MergeQueued => {
-            advance_merge_queued(store, config, old, repo, now, bundled, limits)?;
+            advance_merge_queued(store, config, old, repo, now, bundled, pass)?;
         }
         State::Merging => {
+            let Some(_writing) = pass.writes.try_enter() else {
+                return Ok(());
+            };
             // 再起動を跨いだ外部操作は自動で再実行しない。
             d.state = State::Blocked;
             d.detail = "取り込み処理が中断しました。gitと承認SHAの照合が必要です".into();
@@ -976,6 +1075,9 @@ fn advance(
                         dir.join("prepare.log").display()
                     );
                 }
+                let Some(_writing) = pass.writes.try_enter() else {
+                    return Ok(());
+                };
                 store.delivery_save(Some(old), &d)?;
             } else if !old.prepare_pid.is_some_and(crate::instance::pid_alive) {
                 d.state = State::Blocked;
@@ -983,11 +1085,14 @@ fn advance(
                     "リリース準備が中断しました。ログ: {}",
                     dir.join("prepare.log").display()
                 );
+                let Some(_writing) = pass.writes.try_enter() else {
+                    return Ok(());
+                };
                 store.delivery_save(Some(old), &d)?;
             }
         }
         State::Ready | State::Blocked => {
-            close_promoted_prepare_failure(store, config, old, repo, now)?;
+            close_promoted_prepare_failure(store, config, old, repo, now, pass.writes)?;
             if old.notification.is_some() {
                 return Ok(());
             }
@@ -1020,6 +1125,9 @@ fn advance(
                 d.release = None;
                 d.prepare_pid = None;
                 d.detail = "局所修復後の配送を再検証します".into();
+                let Some(_writing) = pass.writes.try_enter() else {
+                    return Ok(());
+                };
                 if store.delivery_save(Some(old), &d)?
                     && let Some(u) = latest_repair
                 {
@@ -1076,6 +1184,9 @@ fn advance(
                     .and_then(|v| v["failed_step"].as_str());
                 if let Some(class) = classify_delivery_failure(old.state, &old.detail, failed_step)
                 {
+                    let Some(_writing) = pass.writes.try_enter() else {
+                        return Ok(());
+                    };
                     // ADR 2026-10-02-parallel-integration-auto-resolve D2: merge_base 系は局所修復を作る前に定型衝突の自動解消を試す。
                     if class == RepairClass::MergeBase {
                         match auto_resolve::attempt(store, config, old)? {
@@ -1132,6 +1243,9 @@ fn advance(
                     return Ok(());
                 }
             }
+            let Some(_writing) = pass.writes.try_enter() else {
+                return Ok(());
+            };
             if !needs_user
                 && old.decision == Some(true)
                 && store
@@ -1237,6 +1351,7 @@ fn close_promoted_prepare_failure(
     old: &Delivery,
     repo: &Path,
     now: OffsetDateTime,
+    writes: &crate::delivery_writes::DeliveryWrites,
 ) -> Result<(), StoreError> {
     let Some(failure) = old.open_prepare_failure() else {
         return Ok(());
@@ -1259,6 +1374,9 @@ fn close_promoted_prepare_failure(
                 continue;
             }
         }
+        let Some(_writing) = writes.try_enter() else {
+            return Ok(());
+        };
         match task_ops::delivery::close_prepare_failure(
             store,
             old.task_id,

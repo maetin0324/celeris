@@ -1033,7 +1033,14 @@ fn maybe_retry_push_noop_when_push_disabled() {
     let mut d = record();
     d.release = Some("a".repeat(12));
     d.push_error = Some("boom".into());
-    let out = maybe_retry_push(&store, &cfg, &d, OffsetDateTime::now_utc()).unwrap();
+    let out = maybe_retry_push(
+        &store,
+        &cfg,
+        &d,
+        OffsetDateTime::now_utc(),
+        &crate::delivery_writes::DeliveryWrites::default(),
+    )
+    .unwrap();
     assert_eq!(out, d, "push=falseなら何もしない");
 }
 
@@ -2372,3 +2379,33 @@ mod health_evidence;
 
 #[path = "health_enforce_tests.rs"]
 mod health_enforce;
+
+// Existing delivery tests run with an active daemon; none closes admission before a pass.
+#[test]
+fn tick_git_stall_handoff_closed_pass_preserves_delivery_and_git() {
+    let (store, dir, d) = merge_queued_delivery();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cfg = cfg_for(dir.path(), &tmp.path().join("releases"));
+    let writes = crate::delivery_writes::DeliveryWrites::default();
+    writes
+        .close_unless_writing()
+        .expect("close before draining");
+    let before = store.delivery_get(d.task_id).expect("read");
+    let events = last_event_seq(&store, d.task_id);
+    advance_guarded(
+        &store,
+        &cfg,
+        &d,
+        OffsetDateTime::now_utc(),
+        Some(&bundled()),
+        Pass {
+            limits: PASS_LIMITS,
+            writes: &writes,
+        },
+    )
+    .expect("closed pass");
+    assert_eq!(store.delivery_get(d.task_id).expect("read"), before);
+    assert_eq!(last_event_seq(&store, d.task_id), events);
+    assert_eq!(sha(dir.path(), "main").expect("main"), d.base);
+    assert!(!preparation_dir(&cfg, &d).exists());
+}

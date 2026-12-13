@@ -164,3 +164,19 @@ DB migration・本番設定の変更は不要。リリース後、新規の /3 �
 
 計画への提案: (a) 範囲 check の許可に上の 4 path を加える。(b) main を task branch に取り込んでから check を流すか、clippy を
 `-p task-core -p task-ops -p task-dispatch --all-targets` に絞る（どちらも前回 exit 0 を確認済み）。
+
+## 計画の問題の申告が届かなかった理由（run 01M9R3QTAKBZF9S058B356Z7KB）
+
+前回の run は result.json に `summary` と `yield.plan_issue` を両方書いた。result.json の読み取りの優先順は
+`question` > `wait` > `summary` > `yield`（`crates/task-worker/src/result_report.rs:202`）なので、run は done として扱われた。
+その後、同じ check 2 本が同じ理由で落ち、WU は retry（2/2）になった。計画は version 3 のまま変わっていない。
+
+今回は `summary` を書かず、`{"yield": {"plan_issue": …}}` だけを書いて計画の問題を申告する。コードは変えていない。
+
+- 提出時の HEAD で実行: `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/v2_question_/)'` → exit 0、6 passed、4346 skipped。
+- 範囲 check を同じ cwd で実行 → exit 1。範囲外は前回と同じ 4 path（ADR、strategy_ref.rs、replay.rs、replay/tests.rs）。
+- all-targets clippy で落ちる 5 file（task-worker の adapter.rs・cluster_login/tests.rs、task-api の parent_checkpoint_live.rs・
+  parent_checkpoint_shadow.rs、campaign の ops_r1_intake_tests.rs）は、`$CELERIS_WU_BASE` から HEAD まで差分 0、HEAD から main までは差分あり。
+
+replan で引き継ぐもの: この WU の branch `celeris-wu/01M9PGVBDE0TQCM7S1QCSPPV80/fix-path` の commit
+『pivot-fix6 fix: implement reserved keys and record dependency blocker』と『pivot-fix6 fix: move approval key definition to leaf module』が実装の本体。

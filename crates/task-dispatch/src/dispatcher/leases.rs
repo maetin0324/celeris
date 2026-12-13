@@ -288,7 +288,7 @@ impl Dispatcher {
                 }
             }
             // Pending is not a missing result.json: do not stop/requeue a run at a guessed path.
-            if self.try_task_workspaces_for(&task).is_err() {
+            if !self.workspace_facts_ready(&task) {
                 continue;
             }
             // ADR-0061（Phase 104）: `entry` を消費する前に `since`（wall time 計算用）を取っておく。

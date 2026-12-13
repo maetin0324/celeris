@@ -340,7 +340,7 @@ impl Dispatcher {
                 .filter_map(|u| u.lease_run_id.or(u.last_run_id))
                 .filter(|r| !ownerless_runs::holds_run_or_check(&self.supervisor, &self.coord, r))
                 .collect();
-            if candidates.is_empty() {
+            if candidates.is_empty() || !self.workspace_facts_ready(&task) {
                 continue;
             }
             let events = self.store.events_for(task.id)?;
@@ -349,9 +349,6 @@ impl Dispatcher {
                     matches!(e, Event::WorkUnitChecksHandedOff { run_id: r, .. } if r == &run_id)
                 });
                 if !handed_off {
-                    continue;
-                }
-                if self.try_task_workspaces_for(&task).is_err() {
                     continue;
                 }
                 tracing::info!(task_id = %task.id, %run_id, "taking over the work unit checks a draining instance handed off (ADR-0040 addendum)");
@@ -1340,11 +1337,7 @@ impl Dispatcher {
                     .as_deref()
                     .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
                     .is_none_or(|t| t <= now);
-                if ours {
-                    continue;
-                }
-                // A fresh dispatcher must resolve the result directory before deciding it is absent.
-                if self.try_task_workspaces_for(&task).is_err() {
+                if ours || !self.workspace_facts_ready(&task) {
                     continue;
                 }
                 if expired {

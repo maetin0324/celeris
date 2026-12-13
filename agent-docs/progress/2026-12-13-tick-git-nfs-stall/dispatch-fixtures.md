@@ -54,3 +54,13 @@ DB/config変更無し。本番操作無し。
 `cargo nextest run -p task-dispatch` → exit 100、2140件中2113 passed・27 failed・0 skipped、219.783秒。238件から27件へ減ったが合格ではない。`fixture-repair-failures.txt` に全残件。追加のstale_priorityは、それまで初回unwrapで止まり未到達だった順序assertの失敗。同tick中にsourceをcommitするfixtureがcache世代を更新していなかったため、ref変更後に既存invalidateを呼ぶ。
 
 残件の製品側原因はADR `2026-12-13-pending-repo-recovery.md` に実装前briefと設計を記録してから修復する。回復時にpendingを結果欠落と誤認する3経路を見送り、非gitの子taskのRust checkout選択で祖先のpendingをdispatch前へ伝える。既存の回復試験には、初回pending時に終了eventを積まず同じrunを保つassertを追加する。task_dir未確定からの誤requeueはfixture事前待機だけで隠さない。
+
+## owner修復後の中間結果
+
+`cargo nextest run -p task-dispatch` → exit 100、2140件中2131 passed・9 failed・0 skipped、220.385秒。前回27件は全解消。新guardのため準備が必要になったcex_lease_restart 3件、orphan_takeover 1件、ownerless_runs 1件、work_units 4件は、回復の即時効果を検査するfixtureで同じ共通準備口を使う。回復run・終了event・並列数・restart_reconcile・統合commit件数のassertを保持する。新たな9件も全件一覧に加える。
+
+commit件名:
+- `phase 1: repair dispatcher fixtures and defer pending workspace recovery`
+- `phase 1: prepare repo facts in immediate lease recovery fixtures`
+
+最終の影響試験はこれらのcommit後、最後の同期後の提出対象HEADで実行する。旧reproのred件名とexit 100は親のrepro.mdから変更せず、今回の中間失敗とは区別する。

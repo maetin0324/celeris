@@ -180,3 +180,23 @@ DB migration・本番設定の変更は不要。リリース後、新規の /3 �
 
 replan で引き継ぐもの: この WU の branch `celeris-wu/01M9PGVBDE0TQCM7S1QCSPPV80/fix-path` の commit
 『pivot-fix6 fix: implement reserved keys and record dependency blocker』と『pivot-fix6 fix: move approval key definition to leaf module』が実装の本体。
+
+## 計画 v4 での提出（run 01M9R4JAZJS2PE2VMEEBFS2RXP）
+
+計画 v4 は check を人の許可に合わせて直した（範囲に replay.rs・replay/tests.rs・strategy_ref.rs・ADR を加え、clippy を
+workspace と変更した 3 crate の all-targets に分けた）。実装は作り直さず、commit『pivot-fix6 fix: implement reserved keys and record dependency blocker』と
+『pivot-fix6 fix: move approval key definition to leaf module』のまま。差分を読み、`plan_topological_order` が /1・/2 では `spec.phases`、
+/3 では `stages` の順の rank で旧い `topo_sort` 呼び出しと同じ入力を渡すことを確かめた。範囲外の file は直していない。
+
+検査は提出時の HEAD で実行した。基準は `$CELERIS_WU_BASE`。同期はしていない（以後は本節の追記だけ）。
+
+- 条件0: `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/v2_question_/)'` → exit 0、6 passed、4346 skipped。
+  対象は task-core 1 件（plan-level・unit-level の予約接頭辞と一般決定）、task-dispatch 4 件（repro-current の既存試験）、task-ops 1 件（逆順の旧計画の replay）。
+- 条件1: `bash scripts/dev/test-affected.sh` → exit 0（813 秒）。nextest 9134 passed・36 skipped、web 777 passed、test-ts-verify 20 passed、
+  repo health verdict=pass（deps.cycle pass、size.responsibility-growth pass）。
+- 条件1: `cargo clippy --workspace -- -D warnings` → exit 0。`cargo clippy -p task-core -p task-ops -p task-dispatch --all-targets -- -D warnings` → exit 0。
+  `cargo fmt --all -- --check` → exit 0。`git diff --check` → exit 0。
+- 条件2: `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/v2_question_/) | test(/execution_plan::tests/) | test(/replay::tests/) | test(/strategy_doc_type/)'` → exit 0、117 passed。
+  `cargo nextest run -p task-dispatch -E 'test(/strategy_rewrite_approve_leaf/) | test(/strategy_approval/) | test(/tree_decisions/)'` → exit 0、32 passed（worker の承認の要求の経路）。
+- 条件3: 計画 v4 の範囲 check を同じ cwd で実行 → exit 0。変更 path は validation.rs・execution_plan/tests.rs・strategy/mod.rs・strategy_ref.rs・replay.rs・replay/tests.rs・ADR・この記録の 8 つ。
+- 条件4: `git grep -h 'pub fn approval_decision_key' -- crates/` は 1 行（strategy_ref.rs）、replay.rs は `plan_topological_order` を使う → check exit 0。

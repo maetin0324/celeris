@@ -32,8 +32,8 @@ async fn disk_gate_notifies_once_and_recovers_without_a_run() {
         task_core::local_machine::WorkspaceRoots::new(dir.path().join("not-created"), None);
     assert!(crate::scratch_gc::fs_stats(d.config.workspace_roots.config_root()).is_some());
     d.config.min_free_disk_pct = 99.9;
-    assert_eq!(d.tick().unwrap().dispatched, 0);
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Ready);
     let notices = store
         .notice_list(&task_core::feed::NoticeQuery::default())
@@ -42,7 +42,7 @@ async fn disk_gate_notifies_once_and_recovers_without_a_run() {
     assert_eq!(notices.items[0].kind, task_core::feed::NoticeKind::BadNews);
     assert!(notices.items[0].title.contains("ディスク不足"));
     d.config.min_free_disk_pct = 0.0;
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     assert!(!d.maint.disk_low());
     d.config.min_free_disk_pct = 99.9;
     assert!(!check_disk_space(&mut d));
@@ -135,7 +135,7 @@ async fn tick_prunes_the_oldest_terminal_workspace_and_records_an_event() {
     let target_dir = task_dir.join("repos").join("benchfs").join("target");
     std::fs::create_dir_all(&target_dir).unwrap();
 
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let expected_removed = vec!["repos/benchfs/target".to_string()];
     let events = wait_for_prune(&store, task.id, &target_dir, &expected_removed).await;
     assert!(!target_dir.exists(), "target/ should have been pruned");
@@ -194,7 +194,7 @@ async fn workspace_prune_after_secs_zero_disables_pruning() {
     let target_dir = task_dir.join("repos").join("benchfs").join("target");
     std::fs::create_dir_all(&target_dir).unwrap();
 
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         target_dir.exists(),
@@ -256,18 +256,18 @@ async fn disk_watch_tick_phase_holds_coding_until_pressure_recovers() {
             .unwrap()
             .items
     };
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(disk_notices().len(), 1);
     // 60 秒経つまでは測らない（使用率を上げても critical にならない）。
     *pct.lock().unwrap() = 97;
     *clock.lock().unwrap() += time::Duration::seconds(30);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(
         sqlite.disk_watch_states().unwrap()[0].level,
         task_core::DiskLevel::Warn
     );
     *clock.lock().unwrap() += time::Duration::seconds(30);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(
         sqlite.disk_watch_states().unwrap()[0].level,
         task_core::DiskLevel::Critical
@@ -307,7 +307,7 @@ async fn disk_watch_tick_phase_holds_coding_until_pressure_recovers() {
         0,
     );
     store.insert(&task).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     let held = store.get(task.id).unwrap().unwrap();
     assert_eq!(held.status, Status::Ready);
     assert_eq!(held.attempts, task.attempts);
@@ -344,7 +344,7 @@ async fn disk_watch_tick_phase_holds_coding_until_pressure_recovers() {
         .unwrap();
     *pct.lock().unwrap() = 89;
     *clock.lock().unwrap() += time::Duration::seconds(60);
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     assert!(!d.maint.disk_watch_critical());
 }
 
@@ -392,7 +392,7 @@ async fn repo_target_gc_tick_removes_a_finished_task_target_without_cron() {
     .unwrap();
     std::fs::write(target_dir.join("debug").join(".cargo-lock"), "").unwrap();
 
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let expected_removed = vec!["repos/agent-platform/target".to_string()];
     wait_for_prune(&store, task.id, &target_dir, &expected_removed).await;
     assert!(repo.is_dir(), "the checkout itself is kept");

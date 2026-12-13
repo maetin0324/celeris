@@ -113,7 +113,7 @@ async fn dispatch_to_end(
     if let Some(item) = item {
         d.classification_board().put(&task.id.to_string(), item);
     }
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let run_id = store
         .events_for(task.id)
         .unwrap()
@@ -132,7 +132,7 @@ async fn dispatch_to_end(
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
     }
     let rec = routing_decided(store, &task);
     (task, rec, run_id)

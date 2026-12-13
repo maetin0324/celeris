@@ -156,9 +156,9 @@ async fn health_review_design_budget_tree_runs_limit_holds_the_design_review_run
     let mut f = pending_design_review(&[[1_000, 1_000, 0, 0], [1_000, 1_000, 0, 0]], |t| {
         t.max_tree_runs = 2;
     });
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     f.assert_held("limit:max_tree_runs");
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     f.assert_held("limit:max_tree_runs");
 }
 
@@ -171,14 +171,14 @@ async fn health_review_design_budget_tree_usd_limit_holds_the_design_review_run(
         t.max_tree_runs = 10;
         t.max_tree_usd_micros = Some(2_000_000);
     });
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     f.assert_held("limit:max_tree_usd");
     let question = f.store.decisions_list(Some(f.task.id)).unwrap()[0]
         .request
         .question
         .clone();
     assert!(!question.contains("費用不明"), "{question}");
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     f.assert_held("limit:max_tree_usd");
 }
 
@@ -191,7 +191,7 @@ async fn health_review_design_budget_within_limits_starts_the_design_review_run(
         t.max_tree_runs = 2;
         t.max_tree_usd_micros = Some(3_000_000);
     });
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     assert_eq!(f.reviewer_started(), 1, "the design review run starts");
     assert_eq!(f.reviewer_rows(), 1, "the runs index has the reviewer row");
     assert!(f.limit_decisions().is_empty(), "no limit decision");
@@ -374,10 +374,10 @@ async fn health_review_design_budget_reviewer_run_and_sink_share_the_watch() {
 #[tokio::test]
 async fn health_review_design_budget_usage_over_budget_stops_the_design_review_run() {
     let mut f = budgeted(&[[1_000, 0, 0, 0]], Some(5_000), 4_000, true);
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     assert_eq!(f.reviewer_started(), 1, "the design review run starts");
     f.join_running().await;
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     let finished = f.reviewer_finished();
     let (end, outcome, usage) = finished.first().expect("the stopped run is recorded");
     assert_eq!(*end, TOKENS_END, "{outcome}");
@@ -400,9 +400,9 @@ async fn health_review_design_budget_usage_over_budget_stops_the_design_review_r
 #[tokio::test]
 async fn health_review_design_budget_without_budget_runs_to_done() {
     let mut f = budgeted(&[[1_000, 0, 0, 0]], None, 4_000, false);
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     f.join_running().await;
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     let finished = f.reviewer_finished();
     let (end, outcome, _) = finished.first().expect("the run is recorded");
     assert_eq!(*end, Some(task_core::RunEnd::Completed), "{outcome}");
@@ -415,7 +415,7 @@ async fn health_review_design_budget_exhausted_budget_never_starts_the_adapter()
     let mut f = budgeted(&[[6_000, 0, 0, 0]], Some(5_000), 1, false);
     f.d.config.max_reviewer_retries = 1;
     for _ in 0..8 {
-        f.d.tick().unwrap();
+        tick_after_repo_facts(&mut f.d).unwrap();
         if f.events()
             .iter()
             .any(|e| matches!(e, Event::DesignReviewed { .. }))

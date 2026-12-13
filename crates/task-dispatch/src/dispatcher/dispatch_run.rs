@@ -43,8 +43,17 @@ impl Dispatcher {
         forced_wu: Option<task_core::WorkUnitRow>,
         now: Instant,
     ) -> Result<bool, DispatchError> {
-        if self.try_task_workspaces_for(&task).is_err() {
+        let Ok(workspaces) = self.try_task_workspaces_for(&task) else {
             tracing::debug!(task_id = %task.id, "repo_facts_pending; not dispatching yet");
+            return Ok(false);
+        };
+        // Ancestor checkout facts must also be known before acquiring a lease or starting a run.
+        if !workspaces
+            .as_ref()
+            .and_then(|ws| ws.repos.first())
+            .is_some_and(|r| r.is_git())
+            && self.cargo_target_fallback(&task).is_err()
+        {
             return Ok(false);
         }
         // ADR-0074 D1.3（Phase F2b）: 並列 WU の 2 本目以降は `forced_wu` で WU を受ける（Task は既に Running）。
@@ -862,7 +871,10 @@ impl Dispatcher {
                 .and_then(|ws| ws.repos.first())
                 .is_some_and(|r| r.is_git())
         {
-            extras.cargo_target_fallback = Some(self.cargo_target_fallback(&task));
+            let Ok(fallback) = self.cargo_target_fallback(&task) else {
+                return admission_contract_broken(task.id, "launch: cargo target facts");
+            };
+            extras.cargo_target_fallback = Some(fallback);
         }
         if current_wu.is_some() {
             // ADR-0072 D22（Phase E3）: 計画のある Task の WU の run からは delegate.json を

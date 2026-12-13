@@ -351,6 +351,9 @@ impl Dispatcher {
                 if !handed_off {
                     continue;
                 }
+                if self.try_task_workspaces_for(&task).is_err() {
+                    continue;
+                }
                 tracing::info!(task_id = %task.id, %run_id, "taking over the work unit checks a draining instance handed off (ADR-0040 addendum)");
                 if !self.finalise_from_result_json(&task, &run_id) {
                     tracing::warn!(task_id = %task.id, %run_id, "a handed-off run has no terminal result.json; the lease reconciliation will requeue it");
@@ -1338,6 +1341,10 @@ impl Dispatcher {
                     .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
                     .is_none_or(|t| t <= now);
                 if ours {
+                    continue;
+                }
+                // A fresh dispatcher must resolve the result directory before deciding it is absent.
+                if self.try_task_workspaces_for(&task).is_err() {
                     continue;
                 }
                 if expired {

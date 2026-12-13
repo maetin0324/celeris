@@ -135,7 +135,7 @@ impl Dispatcher {
         if own.is_some() {
             return own;
         }
-        let fallback = self.cargo_target_fallback(task);
+        let fallback = self.cargo_target_fallback(task).ok()?;
         if let CargoTargetFallback::Missing { reason } = &fallback {
             tracing::warn!(task_id = %task.id, %reason, "cargo target: CARGO_TARGET_DIR not set (ADR 2026-10-10-local-disk-growth-paths D1)");
         }
@@ -146,9 +146,9 @@ impl Dispatcher {
     /// 代わりの checkout。順に (1) task の Local path・先頭の `kind = dir` repo が Rust の checkout なら
     /// それ（cargo はそこに書く）、(2) 親から祖先へたどり、最初に作業ツリーがある Rust の git checkout
     /// （`repos=[]` の子 task が親の checkout を使う形）。Remote は対象外（`NotRust`）。
-    pub(super) fn cargo_target_fallback(&self, task: &Task) -> CargoTargetFallback {
+    pub(super) fn cargo_target_fallback(&self, task: &Task) -> Result<CargoTargetFallback, ()> {
         let WorkspaceSpec::Local { path, .. } = &task.workspace else {
-            return CargoTargetFallback::NotRust;
+            return Ok(CargoTargetFallback::NotRust);
         };
         let dir = if path.is_absolute() {
             path.clone()
@@ -156,18 +156,16 @@ impl Dispatcher {
             self.task_root(task).join(path)
         };
         if let Some(repo) = self
-            .task_workspaces_for(task)
+            .try_task_workspaces_for(task)?
             .and_then(|ws| ws.repos.into_iter().next())
             .filter(|r| is_rust_checkout(&r.dir))
         {
-            return CargoTargetFallback::SharedPath(repo);
+            return Ok(CargoTargetFallback::SharedPath(repo));
         }
         if is_rust_checkout(&dir) {
             let name = task_worker::task_repos::repo_display_name(&dir);
-            return CargoTargetFallback::SharedPath(task_worker::TaskRepo::link(
-                name,
-                dir.clone(),
-                dir,
+            return Ok(CargoTargetFallback::SharedPath(
+                task_worker::TaskRepo::link(name, dir.clone(), dir),
             ));
         }
         let mut missing: Option<String> = None;
@@ -183,12 +181,12 @@ impl Dispatcher {
                 }
             };
             if let Some(repo) = self
-                .task_workspaces_for(&ancestor)
+                .try_task_workspaces_for(&ancestor)?
                 .and_then(|ws| ws.repos.into_iter().next())
                 .filter(|r| r.is_git())
             {
                 if is_rust_checkout(&repo.dir) {
-                    return CargoTargetFallback::Ancestor { ancestor: id, repo };
+                    return Ok(CargoTargetFallback::Ancestor { ancestor: id, repo });
                 }
                 if missing.is_none() && !repo.dir.is_dir() && is_rust_checkout(&repo.source) {
                     missing = Some(format!(
@@ -199,10 +197,10 @@ impl Dispatcher {
             }
             cursor = ancestor.parent_id;
         }
-        match missing {
+        Ok(match missing {
             Some(reason) => CargoTargetFallback::Missing { reason },
             None => CargoTargetFallback::NotRust,
-        }
+        })
     }
 }
 
@@ -546,14 +544,6 @@ impl Dispatcher {
                 }
             })
             .collect())
-    }
-
-    /// テスト用: Phase 49 のときの「1 つだけの worktree」の姿（`task_workspaces_for` の先頭）。
-    #[cfg(test)]
-    pub(super) fn local_worktree_for(&self, task: &Task) -> Option<task_worker::LocalWorktree> {
-        self.task_workspaces_for(task)
-            .and_then(|ws| ws.repos.into_iter().next())
-            .and_then(|r| r.worktree)
     }
 
     pub(super) fn work_dir_for(&self, task: &Task) -> Option<PathBuf> {

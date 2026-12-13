@@ -73,7 +73,7 @@ async fn task_wait_full_capacity_and_unroutable_skips_are_in_the_snapshot() {
 
     let mut d = dispatcher(store.clone(), slow_adapter(), 1);
     let rx = publish(&mut d);
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     assert_eq!(
         store.get(first.id).unwrap().unwrap().status,
         Status::Running
@@ -93,7 +93,7 @@ async fn task_wait_full_capacity_and_unroutable_skips_are_in_the_snapshot() {
     assert_eq!(snapshot_wait(&rx, first.id), None, "dispatched: no wait");
 
     // 次の tick（枠は埋まったまま）: 照合しない ready にも全体の枠待ちが付く。
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(
         snapshot_wait(&rx, second.id),
         Some(task_core::TaskWait::Capacity {
@@ -125,7 +125,7 @@ async fn task_wait_depends_on_and_paused_ancestor_are_not_dispatched() {
     store.insert(&dependent).unwrap();
 
     let mut d = dispatcher(store.clone(), slow_adapter(), 4);
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     for id in [under_pause.id, dependent.id] {
         assert_eq!(store.get(id).unwrap().unwrap().status, Status::Ready);
     }

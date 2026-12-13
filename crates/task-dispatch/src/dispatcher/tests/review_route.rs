@@ -133,10 +133,10 @@ fn reviewer_started(store: &Arc<SqliteStore>, id: TaskId) -> Vec<ReviewerStart> 
 
 /// Let the worker run finish and move the task to reviewing; then a few more review attempts.
 async fn work_then_attempt_review(d: &mut Dispatcher, id: TaskId) {
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(d).unwrap().dispatched, 1);
     await_worker_completion(d, id).await;
     for _ in 0..3 {
-        d.tick().unwrap();
+        tick_after_repo_facts(d).unwrap();
     }
 }
 

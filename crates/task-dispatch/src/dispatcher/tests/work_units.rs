@@ -1016,7 +1016,7 @@ async fn a_run_aborted_by_cancel_closes_its_runs_row() {
         delay: Duration::from_secs(600),
     });
     let mut d = dispatcher(store.clone(), adapter, 1);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let run_id = store
         .get(task_id)
         .unwrap()
@@ -1031,7 +1031,7 @@ async fn a_run_aborted_by_cancel_closes_its_runs_row() {
     store
         .apply_transition(task_id, Trigger::Cancel, None)
         .unwrap();
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let row = store.run_index_get(&run_id).unwrap().expect("runs row");
     assert_eq!(row.status, task_core::RunIndexStatus::Cancelled, "{row:?}");
     assert!(row.finished_at.is_some());
@@ -2337,7 +2337,14 @@ async fn lease_expired_work_unit_run_with_a_result_json_is_finalised_instead_of_
     tokio::time::sleep(Duration::from_millis(20)).await;
 
     let mut active = parallel_dispatcher(store.clone(), adapter, root.path(), 2, 2, 2);
-    active.tick().unwrap();
+    // The first workspace query is pending even if the blocking worker completes immediately.
+    assert_eq!(active.reclaim_expired_leases().unwrap(), 0);
+    assert!(worker_finished_outcomes(&store, task.id, &run_id).is_empty());
+    assert_eq!(
+        gate_row(&store, task.id).last_run_id.as_deref(),
+        Some(run_id.as_str())
+    );
+    tick_after_repo_facts(&mut active).unwrap();
     let outcomes = worker_finished_outcomes(&store, task.id, &run_id);
     assert!(
         outcomes.iter().all(|o| !o.contains("lease expired")),
@@ -3134,7 +3141,7 @@ async fn ready_task_first_run_beats_a_second_parallel_unit() {
             .holding("atomic"),
     );
     let mut d = parallel_dispatcher(store.clone(), adapter.clone(), root.path(), 2, 3, 3);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(
         d.supervisor.runs_for_task(task.id),
         1,

@@ -37,6 +37,13 @@ impl WorkerAdapter for InstantAdapter {
 }
 
 impl Dispatcher {
+    /// Existing workspace fixture: await the probe before inspecting the selected worktree.
+    pub(super) fn local_worktree_for(&self, task: &Task) -> Option<task_worker::LocalWorktree> {
+        wait_for_repo_facts(&self.repo_facts, || self.try_task_workspaces_for(task))
+            .and_then(|ws| ws.repos.into_iter().next())
+            .and_then(|r| r.worktree)
+    }
+
     /// 試験から `run_extras` を呼ぶ口。dispatch_one が admit の `AdmissionFact::ProjectRow` で集めるのと同じく
     /// `prompt_ancestors::lineage_fact` で祖先と案件の依頼を組んで渡す（案件の行が無い task は試験の誤り）。
     pub(super) fn run_extras_reading_lineage(
@@ -46,6 +53,7 @@ impl Dispatcher {
         account: Option<&str>,
         adapter_id: &str,
     ) -> Result<RunExtras, DispatchError> {
+        wait_for_repo_facts(&self.repo_facts, || self.try_task_workspaces_for(task));
         let mut lineage = None;
         assert!(crate::prompt_ancestors::lineage_fact(
             &self.store,
@@ -3365,7 +3373,7 @@ mod variant_pin;
 /// （`src/dispatcher/tests/wu_continuation_checkpoint.rs`）。
 mod wu_continuation_checkpoint;
 
-use hooks::wait_for_repo_facts;
+use hooks::{tick_after_repo_facts, wait_for_repo_facts};
 
 fn planned_workspaces(d: &Dispatcher, task: &Task) -> task_worker::TaskWorkspaces {
     wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(task)).expect("workspaces")

@@ -148,7 +148,7 @@ async fn run_once(
     setup(&mut d, &task);
     d.set_script_domain_store(sqlite.clone());
     d.set_policy_script(script.map(|s| s as Arc<dyn PolicyScript>));
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     d.wait_script_compares().await;
     Out {
         records: records_of(&store, task.id),

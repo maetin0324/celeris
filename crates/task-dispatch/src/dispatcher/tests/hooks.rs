@@ -119,3 +119,14 @@ fn tick_git_stall_repo_completion_wakes_all_preparation_waiters() {
         }
     });
 }
+
+/// One dispatch round with settled repository inputs. This prepares facts only; it does
+/// not retry the tick, start a worker, or alter the assertions about the round's effects.
+pub(super) fn tick_after_repo_facts(
+    d: &mut Dispatcher,
+) -> Result<super::TickReport, super::DispatchError> {
+    for task in d.store.list(None)? {
+        wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(&task));
+    }
+    d.tick()
+}

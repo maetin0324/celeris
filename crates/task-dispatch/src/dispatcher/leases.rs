@@ -287,6 +287,10 @@ impl Dispatcher {
                     }
                 }
             }
+            // Pending is not a missing result.json: do not stop/requeue a run at a guessed path.
+            if self.try_task_workspaces_for(&task).is_err() {
+                continue;
+            }
             // ADR-0061（Phase 104）: `entry` を消費する前に `since`（wall time 計算用）を取っておく。
             let mut run_since: Option<OffsetDateTime> = None;
             for entry in self.supervisor.take_task_runs(task.id) {

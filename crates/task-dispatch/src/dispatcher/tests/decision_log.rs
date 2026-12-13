@@ -32,7 +32,7 @@ async fn dispatch_fills_decision_log_fields_at_run_time() {
         delay: Duration::ZERO,
     });
     let mut d = dispatcher(store.clone(), adapter, 1);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let run_id = store
         .events_for(task.id)
         .unwrap()
@@ -51,7 +51,7 @@ async fn dispatch_fills_decision_log_fields_at_run_time() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
     }
     let run = finished.expect("decision log outcome is written when the run ends");
     assert_eq!(

@@ -576,7 +576,7 @@ async fn a_leased_worker_run_of_a_gone_daemon_is_requeued_by_the_lease_path() {
     let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
     let (task_id, run_id) = running_orphan(&store, dir.path(), None, false);
     let mut d = active(&store, slow_adapter(), false, all_alive());
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(
         store
             .events_for(task_id)

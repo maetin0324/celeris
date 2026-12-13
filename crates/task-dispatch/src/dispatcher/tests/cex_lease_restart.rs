@@ -188,7 +188,7 @@ async fn cex_stale_holder_late_finish_does_not_overwrite_the_reassigned_run() {
     // A の lease が切れた（store の lease 時刻を今にする）。手元に A を持たない別の dispatcher が回収する。
     assert!(store.renew_lease(id, &run_a, Duration::ZERO).unwrap());
     let mut reclaimer = dispatcher(store.clone(), slow_adapter(), 1);
-    let report = reclaimer.tick().unwrap();
+    let report = tick_after_repo_facts(&mut reclaimer).unwrap();
     assert_eq!(report.reclaimed, 1, "{report:?}");
     assert_eq!(status_of(&store, id), Status::Ready);
     assert_eq!(
@@ -314,7 +314,7 @@ async fn cex_orphan_takeover_leaves_a_run_whose_active_holder_lives() {
         ))
         .unwrap();
     let mut d = new_active(&store, slow_adapter());
-    let report = d.tick().unwrap();
+    let report = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(report.reclaimed, 0, "{report:?}");
     assert!(!took_over(&store, id));
     assert!(finishes(&store, id, &run_a).is_empty());
@@ -328,7 +328,7 @@ async fn cex_orphan_takeover_leaves_a_run_whose_active_holder_lives() {
     store
         .instance_delete("01OTHERACTIVE00000000000000")
         .unwrap();
-    let report = d.tick().unwrap();
+    let report = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(report.reclaimed, 1, "{report:?}");
     assert!(took_over(&store, id));
     assert_eq!(finishes(&store, id, &run_a).len(), 1);
@@ -711,7 +711,7 @@ async fn cex_restart_after_crash_between_wu_and_task_transitions_is_idempotent()
         .unwrap();
 
     let mut d = new_active(&store, done_adapter());
-    let report = d.tick().unwrap();
+    let report = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(report.reclaimed, 1, "{report:?}");
     assert_eq!(finishes(&store, id, &run_a).len(), 1);
     assert_eq!(wu_row(&store, id, "a").status, WorkUnitStatus::Done);
@@ -722,7 +722,7 @@ async fn cex_restart_after_crash_between_wu_and_task_transitions_is_idempotent()
 
     // もう一度再起動（同じ store に新しい active）。同じ回収を 2 回目に書かない。
     let mut again = new_active(&store, done_adapter());
-    let report = again.tick().unwrap();
+    let report = tick_after_repo_facts(&mut again).unwrap();
     assert_eq!(report.reclaimed, 0, "{report:?}");
     assert_eq!(finishes(&store, id, &run_a).len(), 1);
     assert_eq!(

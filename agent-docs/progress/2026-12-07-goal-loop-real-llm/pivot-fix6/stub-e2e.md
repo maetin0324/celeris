@@ -97,6 +97,14 @@ Objective の「台本に小さな場面を足すだけで確かめられるな�
 - 保護した path: `git diff --quiet $CELERIS_WU_BASE -- tests/fixtures/long-horizon scripts/dev/long-horizon-pilot/pilot_gate.py scripts/dev/goal-loop-eval
   agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json` は exit 0。`git diff --quiet HEAD -- scripts/dev/long-horizon-pilot` も exit 0。
 
+## 検査（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`、同期は無し）
+
+- `bash scripts/dev/test-affected.sh --list`: exit 0、対象の crate は無い（出力 0 行）。
+- `bash scripts/dev/test-affected.sh`: exit 0、165 秒。repo-health は verdict=pass（fail_grade 0、new 0）。検査器の 126 試験と gate の検査 7 件が通過。
+  記録だけの変更なので crate の試験は対象外（「試験対象の変更なし（docs のみ等）」）。
+- `cargo clippy --workspace -- -D warnings`: exit 0、59 秒。`cargo fmt --all -- --check`: exit 0。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。`sh scripts/dev/check-doc-links.sh`: exit 0。
+
 ## 未解決事項
 
 - 直した経路（計画の予約 key の拒否）は stub の手順では確かめていない（上の理由）。実 LLM の試行での確認もしていない（この task は実 LLM の run を起こさない）。
@@ -115,3 +123,4 @@ Objective の「台本に小さな場面を足すだけで確かめられるな�
 ## commit
 
 - `pivot-fix6 stub-e2e: record stub run and why the plan path is not staged in the stub`
+- `pivot-fix6 stub-e2e: record check results`

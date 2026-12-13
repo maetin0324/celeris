@@ -98,7 +98,25 @@ cargo nextest run -p task-dispatch --no-fail-fast -E 'test(/::(cluster_job_wait|
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（下の「提出時の検査」）
+検査の途中で main が 6 commit 進んだ（dagbench の drive の静止。`crates/campaign/src/dagbench/celeris_side.rs`・
+`crates/campaign/tests/dagbench_ipc.rs` と進捗 2 つ。この branch の file との重なり 0 件）ので、branch を main に rebase してから流し直した。
+以下は rebase の後の HEAD（commit「replay-all-runs progress: …」。この節を書き足した commit は進捗の file だけ）で実行した結果:
+
+```
+bash scripts/dev/test-affected.sh                         → exit 0（2443 秒）
+  対象: celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・task-ops・task-worker と web の typecheck+unit
+  repo-health: verdict=pass exit=0 findings=742 fail_grade=0 new=0 worsened=0 existing=742、repo_health_gate: all checks passed
+  nextest: 7341 tests run: 7341 passed (28 slow), 33 skipped
+  web: Test Files 108 passed (108)、Tests 777 passed (777)
+  script bundle SKIP: 0 件
+cargo clippy --workspace --all-targets -- -D warnings     → exit 0（60 秒）
+cargo fmt --all -- --check                                → exit 0（出力 0 行）
+sh scripts/dev/progress-index.sh --check                  → exit 0
+sh scripts/dev/check-doc-links.sh                         → exit 0
+```
+
+- rebase の前の HEAD でも test-affected.sh は exit 0（1337 秒、nextest 7340 passed、web 777 passed、repo health pass）、clippy は exit 0
+  （102 秒）、fmt は exit 0 だった。
 
 ## 未解決
 

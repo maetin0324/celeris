@@ -1,10 +1,10 @@
 ---
-tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN, 01M9T1CGCHWKGSQB93PNDQ4NAR]
+tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN, 01M9T1CGCHWKGSQB93PNDQ4NAR, 01M9TK04JT56WR2PND2M4VR6ZX]
 ---
 # ADR 2026-12-13: tick の thread は登録 repo に git を起こさない — 配送の pass と worktree の base の解決を tick の外へ、打ち切りは「不明」として Merging の前で止める
 
 - 日付: 2026-12-13
-- 状態: Accepted。D2〜D5 は child task 01M9RN5S1F6MTQVJC0ST06BZV8 で実装済み（§10）。§15（dagbench の drive と repo facts の読み）は 2026-12-14 に実装した。§17（片付けの git を tick の外の worker へ）と §18（review の起動の前の target 同期の git を tick の外の worker へ）は 2026-12-14 に実装した。D3 の 1 時間後の notice と `is_dirty` の不明化は未実装で §7 の後続に回した
+- 状態: Accepted。D2〜D5 は child task 01M9RN5S1F6MTQVJC0ST06BZV8 で実装済み（§10）。§15（dagbench の drive と repo facts の読み）は 2026-12-14 に実装した。§17（片付けの git を tick の外の worker へ）と §18（review の起動の前の target 同期の git を tick の外の worker へ）は 2026-12-14 に実装した。§19（`git_within` と `changes::run` の上限つき起動の統合）は 2026-12-14 に実装した。D3 の 1 時間後の notice と `is_dirty` の不明化は未実装で §7 の後続に回した
 - 関係: [ADR-0040](0040-self-improvement-deploy.md) D4（ライブ引き継ぎ・draining・heartbeat）、
   [ADR 2026-11-11-scratch-lock-tick-stall](2026-11-11-scratch-lock-tick-stall.md)（tick から待ちを除く先例。handoff の要求元の確認）、
   [ADR 2026-11-05-drain-waits-for-release-prepare](2026-11-05-drain-waits-for-release-prepare.md)（drain と `prepares_in_flight`）、
@@ -194,7 +194,7 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 - `resolve_base` の規則（ADR-0041 D1）と `worktree_base_for` の子の規則（ADR-0079 D6）は probe の中にそのまま移す。判定は変えない。
 - probe の git は上限つきで起動する（上限なしの `Command::output()` は消す）。打ち切りは「答え無し」。**実装（2026-12-14）**: crate が互いに依存しないので
   `task_ops::changes::run` ではなく task-worker の `local_worktree::git_within` を使う（probe の読み `probe_read` は 30 s、worktree の作成などの `git()` は 300 s）。
-  二つの上限つき起動を 1 つにする置き場所は §7 の後続。不在は git が不在と証明したときだけ（§13）。pending を欠落・非 git に畳まない規則は回収と Cargo の
+  二つの上限つき起動は §19 で `changes::run` の 1 つにした（`local_worktree` の git は `changes::git_with_env` を通る）。不在は git が不在と証明したときだけ（§13）。pending を欠落・非 git に畳まない規則は回収と Cargo の
   checkout の選択にも当てた（§12）。`resolve_base` は本番の呼び出し元が無いまま残っている（§7）。
 
 ### D6. dispatcher の `task_ops::delivery::begin` と、変えないもの
@@ -287,7 +287,7 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 - D3 の残り（2026-12-14 の closeout で確認）: 不明が 1 時間を超えて続く行の notice（`Delivery` に `updated_at` が要り DB の変更になる）と、`is_dirty` の `None`
   を不明に統一すること（今は Blocked）。
 - D5 の残り: `resolve_base`（本番の呼び出し元が無く、不明を `None` に畳む）の撤去、`RepoFacts::base_for` の `is_dir()` の stat 失敗を不明にすること、
-  読めない `.git` と中身の空の `.git` を分ける規則（§13 の未解決）、`git_within` と `changes::run` の上限つき起動の統合、merge の後の世代破棄を配送の pass から
+  読めない `.git` と中身の空の `.git` を分ける規則（§13 の未解決）、merge の後の世代破棄を配送の pass から
   dispatcher の答えまで通して見る integration 試験（配線はコードで確認済み）。
 
 ## 8. 撤去するもの
@@ -328,7 +328,8 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 - 配送は `delivery::spawn_pass`、書き込みの排他は `delivery_writes::DeliveryWrites`。`SingleFlight` は daemon と配送が一方向に使う module へ移した。
 - D5 の cache は `task_dispatch::repo_facts::RepoFacts`。repo ごとに 1 本の blocking probe を持ち、問いと観測時刻を記録する。
   `local_worktree::probe_base` が従来の base 選択を担い、起動失敗・timeout・未定義の exit を不明にする。読みの上限は 30 秒。
-  kill 後に子が返らない間も probe の枠を保持し、同じ repo に新たな probe を増やさない。
+  kill 後に子が返らない間も probe の枠を保持し、同じ repo に新たな probe を増やさない（§19 で、起動は §16 の切り離しに揃え、この性質は
+  切り離した git が残る repo に `RepoFacts` が probe を起こさない形で保つ）。
 - `dispatch_one` は通常の worker と統合・最終 review の分岐に入る前に probe の完了を確認する。不明を「worktree なし」として統合を完了させないため。
   既存 worktree の marker は source と dir が現在の設定に合うものを採用する。承認済み docs reconciliation の branch も marker を正本とし、
   付属の plan file を消しても branch を再計算しない（D5 の既存 worktree の契約）。
@@ -563,7 +564,7 @@ task 01M9T1CGC94MFMEJ5EN01Y1N3Q（進捗 `agent-docs/progress/2026-12-14-changes
   それぞれに `KILL_GRACE` が足される。書き込みの段の長さはおよそ 600 + 20 + 20 + 120 + 4 × 5 = 780 s と `start_prepare` の起動で上から抑えられ、
   その後の最初の step で draining になる（D4）。`start_prepare` の `spawn`（`prepare.sh` の exec）は `changes::run` を通らず、この上限の外にある。
 - **範囲外で残すもの**: `releases.rs:251-280` の `git_status` の `kill` の後の `wait()`、`local_worktree::git_within`（task-worker の別の上限つき起動。
-  統合は D5 の残り）、`start_prepare` の `spawn`。tick の thread に残る同期の git（§7 の 1 項目目）は後続 task が blocking worker へ移す。
+  §19 で `changes::run` に統合した）、`start_prepare` の `spawn`。tick の thread に残る同期の git（§7 の 1 項目目）は後続 task が blocking worker へ移す。
 
 ## 17. offtick-units: 片付けの git を tick の外の worker へ、残りの単位の扱い（2026-12-14）
 
@@ -725,3 +726,66 @@ behind の測定（`stale_priority.rs`。候補が 2 件以上の tick。ADR-013
 - `tick_git_stall_review_sync_restart_resyncs_after_the_old_worker`（同じ file）: 同期の途中で dispatcher を捨てて作り直し、前の worker が錠を持つ間は
   同期を始めないこと、錠が空いた後（錠そのもので待つ）の入口が同期をやり直して `UpToDate` の snapshot を残し、task が `done` になることを確かめる。
 - 既存の同期・review の試験は変えていない（既定の `review_sync_off_tick = false` で、入口が worker の終わりをその場で待つ）。
+
+## 19. git-launch-unify: worktree の git を `changes::run` の上限つき起動に 1 つにし、返らない子は切り離す（2026-12-14）
+
+task 01M9TK04JT56WR2PND2M4VR6ZX（進捗 `agent-docs/progress/2026-12-14-git-launch-unify.md`）。§7 の D5 の残り「`git_within` と `changes::run` の
+上限つき起動の統合」と、task 01M9T1CGC94MFMEJ5EN01Y1N3Q の進捗の「提案」2 を扱う。
+
+実装前 brief:
+1. 原因: 上限つきで git を起こす実装が 2 つあった。`task_worker::local_worktree::git_within`（repo facts の probe の読み 30 s、worktree の作成・片付け・
+   submodule の 300 s）は、名目の上限で `killpg`・`kill` を送った後、`rx.recv()` で子の回収と pipe の EOF を上限なく待つ（§10 の設計）。
+   `task_ops::changes::run` は §16 で `KILL_GRACE` の後に切り離す。SIGKILL でも終わらない git（NFS の D state、別の session で pipe を握る孫）が来ると、
+   前者の呼び出し元は返らない。`ensure_blocking` は `worktree add` の間 `.celeris-worktree.lock` の flock を持つので、同じ root の全 task の
+   worktree の作成が止まる。片付けの worker（§17）も止まる。
+2. owner: 上限つきの子の起動は `task_ops::changes::run`（§16 の owner）。probe の枠（repo ごとの single-flight）は `task_dispatch::repo_facts::RepoFacts`。
+3. 再利用: `changes::git_with_env`（環境変数の上乗せ・起動の数え方 `git_spawns_in`）、§16 の `KILL_GRACE` と切り離し・回収の thread、`CmdOutput`。
+   試験の偽の git は §16・§17 と同じ形（`PATH` の先頭の台本と FIFO の gate、何もしない `kill`）。
+4. 選択肢:
+   - **採用**: task-worker が task-ops に依存し（repo health の層の規則で runtime → services は許可）、`local_worktree` の git は全て
+     `changes::git_with_env` を通す。返らない子の扱いは §16（切り離し）に決める。§10 の性質は `RepoFacts` が保つ（下の決定）。
+   - 起動を task-core に移す: task-core は model と store の層で、子の起動も tracing も持たない。task-ops の §16 の実装と試験を移す差分が大きい。採らない。
+   - §10（回収まで待つ）に揃える: `changes::run` の呼び出し元（配送の書き込みの段・handoff、§17・§18 の worker が持つ錠）がまた上限なく止まる。§16 を
+     覆すことになる。採らない。
+   - 呼び出し元ごとに扱いを選ぶ引数（待つ・切り離す）: 新旧切替の分岐を増やす。返らない子の扱いを 1 つにする目的に反する。採らない。
+5. 新しい状態・分岐・fallback・port: process 内の「切り離した後にまだ回収していない git の数」（`git -C <dir>` の dir ごと。`changes::detached_in`）。
+   正本は OS の process で、切り離した終了待ちの thread が回収したときに減らす導出値。`RepoFacts::get` の分岐 1 つ（その repo の数が 0 でなければ probe を
+   起こさない）。fallback・port・config・切替の flag は無し。
+6. 撤去: `local_worktree` の `git_within` の起動の本体（`Command` の組み立て・`process_group`・`nix` の `killpg`・`kill`・上限なしの `rx.recv()`）と
+   `GitOutput`。§10 の「kill 後に子が返らない間も probe の枠を保持し」の記述（本節を指す）。§7 の該当の項目。
+7. 不変条件と試験:
+   - `local_worktree` の git は SIGKILL でも終わらなくても名目の上限 + `KILL_GRACE` で返る。試験 `git_within_returns_after_the_grace_when_git_survives_sigkill`
+     （`local_worktree/unkillable_git_tests.rs`。直す前の code では `LIMIT` 30 s まで返らずに落ちた）。
+   - 呼び出し元は打ち切りと git の失敗を区別できる。試験 `git_within_tells_a_timeout_from_a_git_failure`（打ち切りは `timed_out`、probe は「答え無し
+     (timed out)」。git の失敗は exit 128 と stderr で、probe は答えとして読む）。
+   - 切り離した git が残る repo には probe を起こさない。回収の後の tick は probe を起こして答えを得る。試験
+     `tick_git_stall_repo_detached_git_holds_new_probes_until_reaped`（`repo_facts.rs`）。
+   - `changes::run` の他の呼び出し元の結果（exit code・出力・`timed_out`・切り離し）は変えない。既存の `kill_grace_tests`・`run_wait_tests`・配送の試験。
+
+決定:
+- **上限つきの git の起動は `task_ops::changes::run` の 1 つ。** `local_worktree::git`（300 s、`changes::GIT_WRITE_TIMEOUT`）と probe の読み（30 s、
+  `changes::GIT_TIMEOUT`）は `changes::git_with_env` を通す。上限の値は今と同じ。環境変数は `changes::git` の組（`-c core.quotePath=false`・
+  `GIT_TERMINAL_PROMPT=0`・`GIT_OPTIONAL_LOCKS=0`・`GIT_PAGER=cat`・`GIT_CONFIG_NOSYSTEM=1`）に、`local_worktree` だけ `LC_ALL=C` を足す（probe が
+  `not a git repository` の英語の文言を読むため）。配送・同期など同じ登録 repo の git は既に `changes::git` の組で動いている。
+- **返らない子は §16 のとおり切り離す（§10 は取らない）。** 理由: 待ち続けると、呼び出し元が持つもの（`ensure_blocking` の flock、§17 の片付けの
+  worker、run の future の blocking thread）が子と一緒に止まり、同じ root の他の repo の worktree の作成まで止まる。§16 が handoff と配送のために
+  決めた「呼び出し元を `timeout + KILL_GRACE` を超えて止めない」を、上限つきの起動の全ての呼び出し元に揃える。
+- **§10 の性質（同じ repo の probe の git を増やさない）は `RepoFacts` が保つ。** `changes::run` は `git -C <dir>` の子を回収する前に切り離したら、
+  回収するまでその dir の数に数える（`changes::detached_in`）。`RepoFacts::get` は、probe を起こす条件がそろっても、その repo の数が 0 でなければ
+  probe を起こさない（debug `repo facts probe held: a detached git still runs in the repo`）。打ち切った probe の答えは今の killable な打ち切りと
+  同じく「答え無し」（`Err`）として残り、その repo の task は `repo_facts_pending` で見送られる。切り離した git が回収された後の最初の `get` が
+  probe を起こす。§10 との違い: §10 では返らない probe が前の答えを残したまま枠を握り、既に答えのある問いは古い答えで dispatch を続けた。今は打ち切りの後に
+  答えが「無し」になるので、git が残る間その repo の dispatch は見送る（D5 の「打ち切りは答え無し」と、killable な打ち切りの今の扱いに揃う）。
+  数は dir の path を渡されたまま比べる。同じ repo を別の path で指す呼び出し元（配送の登録 path と task の workspace の path が違う書き方）の
+  切り離しは数が分かれ、probe を止めない。
+- **tick と handoff を止めないこと（§16 の性質）は変えない。** `RepoFacts::get` は数を読むだけで待たない。数の錠は数を足す・減らす・読む間だけ持つ。
+- **他の呼び出し元は数を見ない。** `ensure_blocking`・`remove_with_branch`・`status_is_clean`・配送などは、切り離した git が残る repo でも次の git を
+  起こす（§16 の「件数の上限は置かない」のまま）。新しい起動を拒む件数の上限は人の決定で範囲の外（task 01M9T1CGC94MFMEJ5EN01Y1N3Q の進捗の
+  「提案」3）。打ち切りの後に呼び出しが増える周期は、`ensure_blocking` は run の起動ごと（flock で root ごとに直列）、片付けは §17 の worker が同時に 1 本。
+- **打ち切りの見え方。** `ensure_blocking` の `worktree add` の打ち切りは `git timed out after 300 s` の文言で返す（今までは signal で殺された場合と
+  同じ `exit None`）。probe の答え無しは `no answer (timed out)` と `no answer (no exit code)` に分けた。他の呼び出し元（`remove_with_branch`・
+  `status_is_clean`・`is_git_repo`・`branch_exists`・submodule）は、打ち切りを今までどおり失敗・不明と同じ値にする（進捗の一覧）。
+
+**範囲外で残すもの**: `local_worktree::git_admin_dirs` の上限なしの `Command::output()`（codex の run の準備で worktree の管理領域を読む。tick と handoff の
+外。`GIT_DIR` などを消す環境が要る）、`releases.rs` の `git_status`、`eval_trials.rs` の検査と版の読み、`routing-eval` の `recheck` の `try_wait` の
+起動、task-dispatch の `integration.rs` などの上限なしの git（§7）。どれも 2 つの上限つき起動の統合の外で、別の後続で扱う。

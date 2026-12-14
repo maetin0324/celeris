@@ -162,3 +162,91 @@ async fn tick_git_stall_unit_task_dependency_tick_returns_while_merge_base_block
         .any(|(_, e)| matches!(e, Event::StallDetected { .. }));
     assert!(!stalled, "読みの待ちは名指しの待ちで、停滞ではない");
 }
+
+/// 停滞の判定（tick の段 `check_liveness_and_stagnation` の `check_stagnation` → `task_ops::stagnation::gather` →
+/// `task_ops::wait::task_waits`）: `task:` 依存の unit を待つ ready の task が `task_unscheduled_secs` を過ぎても、依存先の
+/// `merge-base --is-ancestor` が返らない間 tick は返り、答えの無い読み（`reading`）は待ちの理由に数えて `task_unscheduled` に
+/// しない。既存の 2 件は停滞の判定を有効にしない（試験の既定の時計では閾値に届かない）ので、この経路を検出できない。
+#[tokio::test]
+async fn tick_git_stall_stagnation_unit_task_dependency_tick_returns_while_merge_base_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let fx = super::unit_task_deps::fixture(dir.path(), Status::Done, &["final"], &["final"]);
+    let mut d = parallel_dispatcher(
+        fx.store.clone(),
+        super::unit_task_deps::holding(&["final"]),
+        fx.root.path(),
+        2,
+        2,
+        2,
+    );
+    d.test_hooks.git_off_tick = true;
+    settle_repo_facts(&mut d);
+    d.set_stagnation(
+        task_ops::stagnation::StagnationPolicy {
+            project_idle_secs: 0,
+            human_wait_secs: 0,
+            release_unpromoted_secs: 0,
+            task_unscheduled_secs: 1800,
+        },
+        60,
+    );
+    // 事実の時刻（events.ts・task の作成）は壁時計なので、偽の時計は閾値（1800 s）より先に置く。
+    let clock = Arc::new(StdMutex::new(
+        OffsetDateTime::now_utc() + time::Duration::hours(1),
+    ));
+    d.test_hooks.now = Some(clock.clone());
+    let advance = |secs: i64| {
+        let mut now = clock.lock().unwrap();
+        *now += time::Duration::seconds(secs);
+    };
+    let head = git_out(
+        &fx.dep_repo,
+        &["rev-parse", &format!("refs/heads/{}", fx.branch)],
+    );
+    let gate = GitGate::install(&format!("merge-base --is-ancestor {head}"));
+    gate.arm();
+    let unscheduled = |d: &Dispatcher| {
+        d.orchestration.stagnation_findings().iter().any(|f| {
+            f.kind == task_ops::stagnation::StagnationKind::TaskUnscheduled
+                && f.task_id == Some(fx.owner.id)
+        })
+    };
+
+    // 1 回目の tick: 停滞の判定は `dispatch_ready` が 1 回終わるまで走らない（ADR 2026-11-09-unscheduled-restart-hold D1）。
+    // `settle_external` が読みの worker を起こす。
+    assert!(
+        !tick_waited_for_git(&mut d, &gate),
+        "tick は unit の `task:` 依存先の取り込みの git の終わりを待たない"
+    );
+    assert!(!d.stagnation_known());
+    assert!(d.coord.dep_reads().is_running(fx.dep.id));
+
+    // 2 回目の tick: 停滞の判定が走り、ready の task の待ちの理由を読む（依存先の読みの worker はまだ止まっている）。
+    advance(120);
+    assert!(
+        !tick_waited_for_git(&mut d, &gate),
+        "停滞の判定は依存先の取り込みの git（merge-base --is-ancestor）の終わりを待たない"
+    );
+    assert!(d.stagnation_known(), "停滞の判定がこの tick で走った");
+    assert!(!unscheduled(&d), "読みの答えが無い間は待ち（reading）");
+    assert_eq!(
+        fx.store.get(fx.owner.id).unwrap().unwrap().status,
+        Status::Ready
+    );
+    assert!(d.coord.dep_reads().is_running(fx.dep.id));
+
+    gate.release(1);
+    d.coord.dep_reads().join(fx.dep.id);
+    drop(gate);
+    advance(120);
+    assert_eq!(d.tick().unwrap().dispatched, 0, "unmerged のまま待つ");
+    assert!(d.stagnation_known());
+    assert!(
+        !unscheduled(&d),
+        "未取り込みの依存先を待つ task も停滞ではない"
+    );
+    assert_eq!(
+        super::unit_task_deps::unit_status(&fx.store, fx.owner.id, "final"),
+        task_core::WorkUnitStatus::Pending
+    );
+}

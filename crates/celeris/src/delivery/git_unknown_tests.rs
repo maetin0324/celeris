@@ -33,6 +33,9 @@ struct FakeGit {
     hit: PathBuf,
     saved_path: std::ffi::OsString,
     pipe: std::fs::File,
+    /// 台本が対象の副命令を受けるたびに 1 行書く FIFO（試験が O_RDWR で開いておくので書き手は止まらない）。
+    /// [`FakeGit::wait_hit`] が sleep の poll ではなくこの出来事を待つ。
+    hits: std::fs::File,
 }
 
 impl FakeGit {
@@ -53,6 +56,14 @@ impl FakeGit {
             .write(true)
             .open(&gate)
             .expect("open gate");
+        let hits_fifo = dir.path().join("hits");
+        let status = Command::new("mkfifo").arg(&hits_fifo).status().unwrap();
+        assert!(status.success());
+        let hits = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&hits_fifo)
+            .expect("open hits");
         let action = match act {
             Act::GateOnce => format!(
                 "if mkdir '{}/claimed' 2>/dev/null; then read _ < '{}'; fi",
@@ -69,11 +80,12 @@ impl FakeGit {
             "#!/bin/sh\n\
              case \"$2\" in *'{name}'*)\n\
              for a in \"$@\"; do\n\
-             if [ \"$a\" = '{trigger}' ]; then : > '{hit}'; {action}; fi\n\
+             if [ \"$a\" = '{trigger}' ]; then : > '{hit}'; echo hit > '{hits}'; {action}; fi\n\
              done;;\n\
              esac\n\
              exec '{real}' \"$@\"\n",
             hit = hit.display(),
+            hits = hits_fifo.display(),
             real = real.display(),
         );
         let path = dir.path().join("git");
@@ -89,6 +101,7 @@ impl FakeGit {
             hit,
             saved_path,
             pipe,
+            hits,
         }
     }
 
@@ -100,6 +113,26 @@ impl FakeGit {
     /// 台本が対象の副命令を受けたか。
     fn was_hit(&self) -> bool {
         self.hit.exists()
+    }
+
+    /// 台本が対象の副命令を受けるまで待つ（FIFO の 1 行を読む出来事待ち）。`limit` は失敗のときだけの上限で、
+    /// 成否を経過時間で決めない。上限に達したら自分で 1 行書いて読み手の thread を起こし、`false` を返す。
+    fn wait_hit(&self, limit: Duration) -> bool {
+        use std::io::{BufRead, Write};
+        let reader = self.hits.try_clone().expect("clone hits");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let read = std::io::BufReader::new(reader).read_line(&mut line);
+            let _ = tx.send(read.is_ok() && line.trim() == "hit");
+        });
+        match rx.recv_timeout(limit) {
+            Ok(hit) => hit,
+            Err(_) => {
+                let _ = (&self.hits).write_all(b"timeout\n");
+                false
+            }
+        }
     }
 }
 

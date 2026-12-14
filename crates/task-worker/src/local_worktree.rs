@@ -612,3 +612,6 @@ impl WorktreeLock {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod unkillable_git_tests;

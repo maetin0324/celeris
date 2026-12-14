@@ -167,8 +167,9 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   `start_prepare` の起動で、およそ 740 s。この間 handoff の要求は応えられず、promote.sh（60 s で諦める）は失敗する。本番の運用はこれを前提に「配送の merge が
   走っている間は promote を待つか、やり直す」とする（`agent-docs/progress/2026-12-13-tick-git-nfs-stall.md` の「本番への移行」に書いた）。heartbeat は
   この間も毎 tick 進むので、promote.sh の `poll …/health` は旧 release の `role=active` を見続け、「heartbeat が止まった」とは区別できる。
-  740 s は**保証ではない**。`changes::run` は打ち切りの SIGKILL の後に上限なく待つ（trace (c)）ので、書き込みの段の git が NFS の D state で SIGKILL でも
-  回収できなければ書き込みの段は終わらず、handoff の待ちに厳密な上限は無い。これは §7 の後続（SIGKILL の後の待ちの上限と、返らない子の切り離し）で扱う。
+  2026-12-14 に §16 で `changes::run` の SIGKILL の後の待ちに上限（`KILL_GRACE` 5 s）を足し、返らない子を切り離すようにした。書き込みの段の git が
+  NFS の D state で SIGKILL でも回収できなくても、書き込みの段はおよそ 780 s（`git remote` の 20 s と、4 本の git の grace を含む）と `start_prepare` の
+  起動で終わり、その後の最初の step で draining になる（§16）。
 
 ### D5. worktree の base の解決を tick の外へ（repo の事実の probe）
 
@@ -247,7 +248,7 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 | 経路 | git が返らない間（分単位） | 結果が出た後 |
 |---|---|---|
 | heartbeat（`Supervisor::step`） | 毎 tick 進む（tick の thread は git を待たない） | 変わらない |
-| handoff の要求 | 書き込みの段が無ければ同じ tick で draining。段があれば段が終わるまで遅れ（名目およそ 740 s。段の git が D state で回収できなければ上限なし。D4）、理由を warn | 段が終わった次の tick で draining |
+| handoff の要求 | 書き込みの段が無ければ同じ tick で draining。段があれば段が終わるまで遅れ（名目およそ 740 s。段の git が D state で SIGKILL でも回収できなくても、およそ 780 s で切り離して段を終える。D4・§16）、理由を warn | 段が終わった次の tick で draining |
 | dispatch（`dispatch_ready`） | base の答えが無い repo の task は見送り（`repo_facts_pending`）。他の repo・repo を持たない task は進む | 答えが届いた次の tick で dispatch |
 | 配送の pass | 走っている pass は返るまで続く。新しい pass は起こさない。行は書かれない（Merging を残さない） | 不明なら行を書かず次の pass。0・1 なら今と同じ判定 |
 | 配送の merge（書き込みの段） | 600 s で打ち切り → `[merge-timeout]` の Blocked（局所修復に回さない）。その間 handoff は遅れる | ff 成功なら Preparing／Ready、exit 0 以外なら `[merge-base]` の Blocked |
@@ -277,8 +278,8 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   待つ。D1 の原則で、結果を使う単位（review の完了処理、段の統合、片付け）ごとに blocking worker へ移す。
 - `task_ops::delivery::begin` の打ち切り → `RefsUnresolvable`・`NoCommits` の skip。不明を skip にせず、review の完了を「配送の開始待ち」で止めて次の tick で
   やり直す形が要る（D6）。
-- `task_ops::changes::run` の SIGKILL の後の待ち（`rx.recv()`・pipe の `join`）に上限が無い。D state の子が SIGKILL で終わらないとき、名目の上限は効かない。
-  上限を足し、返らない子を切り離す（thread を detach し、pid を log に残す）。trace (c) の「NFS で D の git が SIGKILL で終わるか」は未確認。
+- `task_ops::changes::run` の SIGKILL の後の待ち（`rx.recv()`・pipe の `join`）: 2026-12-14 に §16 で上限を足し、返らない子を切り離して
+  pid と command を log に残すようにした。trace (c) の「NFS で D の git が SIGKILL で終わるか」は今も未確認（§16 はどちらでも上限が付く）。
 - `releases.rs:251-280` の `git_status` の `kill` の後の `wait()`（tick の外）。
 - repo の置き場（NFS）と host の設定はこの task の範囲外（task の目的のとおり。進捗の「提案」に書く）。
 - 同時刻に D だった別の `git merge-base`（cwd 不明）の呼び出し元は未確認。
@@ -500,3 +501,64 @@ repo health の `size.responsibility-growth`（`module_lines:crates/campaign/src
 になった。dagbench の module は base で既に閾値を超えているので、1 行でも増やすと worsened になる。待ち方の分岐を owner の `PendingReads::wait`（async）へ移し、
 `quiescent` の「読みが走っている」を既存の `if` の条件に入れ、`drive` の `let pushed = self.pump_notices()?; if pushed > 0 {` を
 `if self.pump_notices()? > 0 {` にまとめた（同じ関数の中の書き換えで、挙動は同じ）。dagbench の module の行は base と同じ 13180 になり、finding は existing に戻った。
+
+## 16. kill-grace: SIGKILL の後の待ちに上限を足し、返らない子を切り離す（2026-12-14）
+
+task 01M9T1CGC94MFMEJ5EN01Y1N3Q（進捗 `agent-docs/progress/2026-12-14-changes-run-kill-grace.md`）。§7 の 3 項目目と D4 の「740 s は保証ではない」を扱う。
+
+実装前 brief:
+1. 原因: `task_ops::changes::run` は名目の上限（`timeout`）を過ぎると process group と子の pid に SIGKILL を送り、その後は子の終了（`rx.recv()`）と
+   stdout・stderr の読み切り（`join`）を上限なく待つ。NFS の D state の git は、D の待ちが killable でなければ SIGKILL を受けても終わらず、`waitpid` も
+   pipe の EOF も来ない。`setsid` などで group を抜けた孫が pipe を握ったときも、子が死んだ後の読み切りが返らない。症状は呼び出し元に出る: 配送の
+   書き込みの段（`merge --ff-only`・照合・`git remote`・push）が返らず、D4 の書き込みの門が開かないので handoff の要求に draining を書けない。
+2. owner: `task_ops::changes::run`（`git`・`git_with_env`・`gh`・`run_with_timeout` の上限つき起動の唯一の実装）。
+3. 再利用: 既存の process group への kill（`kill_group`・`kill_pid`）、終了待ちの専用 thread と pipe の読み切りの thread。試験は配送の試験の
+   `FakeGit`（`PATH` の先頭の台本と FIFO の gate）を使う。
+4. 比べた案:
+   - **採用**: SIGKILL の後にもう 1 つの上限 `KILL_GRACE`（5 s）を置き、過ぎたら終了待ちと読み切りの thread を切り離して「打ち切り」で返す。
+   - 呼び出し元（配送の書き込みの段・handoff）ごとに別 thread と上限を置く: 同じ上限を呼び出し元ごとに二重に実装し、owner を直さない。採らない。
+   - SIGKILL を送ったら待たずに返す: 普通の子は数 ms で終わるのに、終わる前に返すと、呼び出し元が直後に起こす同じ repo の git が
+     まだ生きている子と重なる（`index.lock`）。普通の場合は今と同じく回収してから返したいので、短い grace だけ待つ。採らない。
+   - 非同期の process（tokio）に置き換える: task-ops は同期の crate で、呼び出し元は 40 か所を超える。この task の範囲を超える。採らない。
+5. 新しい状態・分岐・fallback・port: 定数 `KILL_GRACE`。1 回の `run` の中だけで使う子の印（走っている・切り離した・回収した。3 値の atomic）と、
+   log の 2 行（切り離した warn・切り離した子を後で回収した info）。どれも process 内の一時の値で、task の状態の正本ではない。fallback・port・config・
+   切替の flag は無し。
+6. 撤去: SIGKILL の後の上限なしの `rx.recv()`・`wait_thread.join()`・pipe の `join()`。D4 の「740 s は保証ではない」と §5 の「上限なし」の記述
+   （本節を指す記述に書き換えた）。§7 の該当の項目。
+7. 不変条件と試験:
+   - `run` は `timeout + KILL_GRACE`（と `kill(1)` の起動）を超えて待たない。SIGKILL が効かない子は切り離し、pid と command を warn に出す。
+     試験 `kill_grace_unkillable_child_is_detached_with_pid_and_command`（`PATH` の先頭の何もしない `kill` で「SIGKILL が効かない子」を作る）。
+   - group を抜けた孫が pipe を握っても同じ上限で返る。試験 `kill_grace_pipe_held_by_escaped_grandchild_is_detached`（`setsid` の孫）。
+   - 切り離した子は、終わったときに wait の thread が回収する（zombie を残さない）。上の 2 つの試験が、gate を開けた後に子の pid が消えること
+     （`/proc/<pid>` が無くなる）と回収の info の行を確かめる。
+   - handoff の待ちに上限が付く。試験 `tick_git_stall_handoff_bounded_when_killed_merge_never_returns`（書き込みの段の `merge --ff-only` が SIGKILL で
+     終わらない。上限と grace の後に `[merge-timeout]` の Blocked になり、次の step で draining になる）。
+   - 普通に終わる子・SIGKILL で終わる子の結果（exit code・出力・`timed_out`）は今と同じ。既存の `run_wait_tests` と delivery の試験が確かめる。
+   - 既存の試験はどれも SIGKILL で終わる子（FIFO の `read` で止まる fake git）しか使わないので、SIGKILL の後の待ちが返らない場合を検出できない。
+
+決定:
+- **上限は終了と 2 本の pipe の EOF の全てにかかる。** `run` は終了待ちの thread と 2 本の読み切りの thread の結果を 1 つの channel で受け、
+  名目の上限 `timeout` までに 3 つがそろえば今と同じ結果を返す。今までは `timeout` が終了にだけかかり、終了の後の読み切りは上限なしだった。
+  `timeout` を過ぎたら `timed_out` にし、子がまだ回収されていなければ group と pid に SIGKILL を送る。子が回収済みで pipe だけが残るときは group にだけ送る
+  （回収した pid には送らない。pgid の番号は group に生きた member がいる間は再利用されない）。その後 `KILL_GRACE` まで待ち、そろえばそれを返す。
+- **grace を過ぎたら切り離す。** 3 つがそろわなければ、`run` は thread を join せずに（切り離して）`timed_out = true`・`ok = false` で返す。届いていない
+  出力は空、終了の status が届いていなければ `code = None`。warn の log に `pid`（子の pid。group の id でもある）・`command`（program と引数。環境変数は
+  出さない）・`exited`（子が回収済みで pipe だけが残っているか）・`timeout_secs`・`grace_secs` を出す。文言は
+  `process did not finish within the grace after SIGKILL; detached`。
+- **切り離した子の扱い。**
+  - 回収: 終了待ちの thread は `child.wait()` を続け、子が終われば `waitpid` で回収する。zombie は残らない。そのとき info の
+    `detached child exited and was reaped`（`pid`・`command`・`status`）を出す。D state のままの子は zombie ではなく生きた process で、終わるまで残る。
+  - 資源: 切り離した 1 件につき、終了待ちと読み切りの thread が最大 3 本と pipe の読み側の fd が最大 2 本残る。どれも子（または pipe を握る孫）が
+    終われば閉じる。process の終了（handoff の後の旧 process の exit）では thread は消え、残った子は systemd の user manager（subreaper）が回収する。
+    unit の cgroup に D state の子が残る間、旧 unit は `deactivating` のまま残りうるが、新 active の lease と配送は DB で決まるので影響しない。
+  - 件数の上限は置かない。打ち切りの後の呼び出しは次の tick・次の pass で起こり、NFS が止まり続けると D state の git が呼び出しの周期で増えうる。
+    これは切り離す前（呼び出し元が止まり、新しい git を起こさない）と違う。件数は warn の行の数と `ps -eo pid,stat,args | grep '[g]it '` の `D` で
+    運用者が見る。tick の外への移動（§7 の 1 項目目）で呼び出しの周期は SingleFlight の pass ごとに 1 本に絞られる。上限（新しい起動を拒む）は
+    起動の失敗を「git が無い」と区別できない呼び出し元があるので、この task では置かない。
+  - 切り離した git の副作用: 切り離した `merge --ff-only` が後で終わると既定ブランチが進みうる。これは打ち切りの SIGKILL の時点で書き込みが途中まで
+    進んでいた今の場合と同じで、行は `[merge-timeout]` の Blocked のまま（人が `git -C <repo> rev-parse HEAD` を見て判断する。D3）。
+- **handoff の待ちの上限。** 書き込みの段の git は `merge --ff-only`（600 s）・照合の `rev-parse`（20 s）・`git remote`（20 s）・push（120 s）の 4 本で、
+  それぞれに `KILL_GRACE` が足される。書き込みの段の長さはおよそ 600 + 20 + 20 + 120 + 4 × 5 = 780 s と `start_prepare` の起動で上から抑えられ、
+  その後の最初の step で draining になる（D4）。`start_prepare` の `spawn`（`prepare.sh` の exec）は `changes::run` を通らず、この上限の外にある。
+- **範囲外で残すもの**: `releases.rs:251-280` の `git_status` の `kill` の後の `wait()`、`local_worktree::git_within`（task-worker の別の上限つき起動。
+  統合は D5 の残り）、`start_prepare` の `spawn`。tick の thread に残る同期の git（§7 の 1 項目目）は後続 task が blocking worker へ移す。

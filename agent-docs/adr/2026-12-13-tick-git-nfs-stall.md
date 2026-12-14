@@ -884,8 +884,11 @@ task 01M9TKRZ2W0HAVXA635A04YJJK（進捗 `agent-docs/progress/2026-12-14-dep-wai
 1. 原因: `task_ops::dep_integration::dependency_state`（依存先の branch `celeris/<id>` が repo の既定 branch に入ったかの `rev-parse`・
    `symbolic-ref`〈`changes::resolve_default_branch`〉・`merge-base --is-ancestor`〈`stranded::ancestor`〉）を、tick の段 `dispatch_ready` の
    `integration_wait`（root 同士の `depends_on`、ADR 2026-10-17）、`settle_and_tree_units` の `settle_external`（計画の unit の `task:` 依存、
-   ADR 2026-11-11 D2）、木の生存確認の `node_liveness_facts`（同 D3・D5）が tick の thread で同期に呼ぶ。NFS で返らなければ tick が返らない（D1 違反）。
-   3 か所は同じ答え（依存先ごとに「既定 branch に入ったか」）を毎 tick 別々に読んでいた（取り込み済みの記憶 `integrated_deps` だけ共有）。
+   ADR 2026-11-11 D2）、木の生存確認の `node_liveness_facts`（同 D3・D5）が tick の thread で同期に呼ぶ。同じ段 `check_liveness_and_stagnation`
+   の停滞の判定（`check_stagnation` → `task_ops::stagnation::gather` → `task_ops::wait::task_waits` → `plan_waits_of` → `resolve_pending_units`。
+   ADR 2026-10-27-project-stagnation-inbox D3）も、`task_unscheduled_secs`（既定 1800 s）を過ぎた ready の task の待ちの理由を組むときに同じ git を
+   その場で読む（初回の review が見つけた 4 つ目の読み手）。NFS で返らなければ tick が返らない（D1 違反）。
+   4 か所は同じ答え（依存先ごとに「既定 branch に入ったか」）を毎 tick 別々に読んでいた（取り込み済みの記憶 `integrated_deps` だけ共有）。
 2. owner: 取り込みの判定（待ちの理由の組み立て）は `task_ops::dep_integration`（変えない）。読みの答えの持ち場は `ExecutionCoordination`
    （`integrated_deps` の owner。ADR 2026-11-11 dispatcher-state-ownership D1）。git を走らせる部分は新しい module
    `task_ops::dep_integration::reads`（task-ops に置くのは、API の一覧・詳細（`task_ops::wait::task_waits`）と task-ops の試験が同じ関数で
@@ -899,7 +902,7 @@ task 01M9TKRZ2W0HAVXA635A04YJJK（進捗 `agent-docs/progress/2026-12-14-dep-wai
      （`dependency_wait`）」に分け、前者を依存先ごとの worker（std の thread、依存先ごとに高々 1 本）で走らせる。答えは
      `DepIntegrationReads`（`ExecutionCoordination` の欄 `dep_reads`）が持ち、3 つの読み手は `DepReader`（この tick の読み手の手元）で同じ答えを
      読む。答えが無い間は `IntegrationWaitCause::Reading`（root の `depends_on`）・`TaskDependencyCause::Reading`（unit の `task:` 依存）
-     として待つ。
+     として待つ。停滞の判定は `task_waits` に渡す `MemoryWaits`（dispatcher のメモリの待ちの材料）に同じ読み手を載せる。
    - 答えが無い間を「待ち無し」として黙って見送る（D5 の `repo_facts_pending` と同じ）: root の依存元は `ready` のまま理由が無く、
      `is_idle` が「進む物が無い」と数え、GUI の待ちの理由が消える。人に見えないので採らない。
    - 答えを DB に持つ: 再起動を跨げるが、読みは git の状態から作り直せる（冪等）。process 内に持つ（§18・§20 と同じ）。
@@ -908,12 +911,14 @@ task 01M9TKRZ2W0HAVXA635A04YJJK（進捗 `agent-docs/progress/2026-12-14-dep-wai
 5. 新しい状態・分岐・fallback・port: process 内の `DepIntegrationReads`（依存先ごとの仕事〈Local repo の一覧〉・開始時刻・`JoinHandle`・
    最後に読めた答え・最後に読んだ tick、取り込み済みの集合）。task-core の `IntegrationWaitCause::Reading` と `TaskDependencyCause::Reading`
    （API の schema と GUI の `wait-reason.tsx` の文言に及ぶ。人の操作待ちではない）。`TickReport::wu_prepare_pending` は `offtick_pending`
-   に改名し、依存先の読みの pending も含める（dagbench の drive が静止と数えないため。§15・§20 と同じ）。fallback・port は無し。
+   に改名し、依存先の読みの pending も含める（dagbench の drive が静止と数えないため。§15・§20 と同じ）。`task_ops::wait::MemoryWaits` の欄
+   `dep_reader`（`with_dep_reader`。渡さない呼び元はその場で読む）。fallback・port は無し。
 6. 撤去: `ExecutionCoordination::integrated_deps`（`BTreeSet`）とその accessor、`integration_wait`・`dependency_integration`・
    `resolve_pending_units`・`settle_external` の `integrated: &mut BTreeSet<TaskId>` の引数、`dependency_state` の同期の git、
    `TickReport::wu_prepare_pending` の名前。
 7. 不変条件: tick の thread は依存先の取り込みの git を待たない（`tick_git_stall_dep_integration_tick_returns_while_merge_base_blocks`・
-   `tick_git_stall_unit_task_dependency_tick_returns_while_merge_base_blocks`）。答えが無い間、依存元は起きず unit は上がらない。答えが
+   `tick_git_stall_unit_task_dependency_tick_returns_while_merge_base_blocks`・
+   `tick_git_stall_stagnation_unit_task_dependency_tick_returns_while_merge_base_blocks`）。答えが無い間、依存元は起きず unit は上がらない。答えが
    揃った後の判定は今までと同じ（`dep_integration.rs`・`unit_task_deps.rs`・`task_waits.rs`・`needed_before_hold.rs` の既存の試験。
    判定の assert は変えていない）。
 
@@ -928,8 +933,12 @@ task 01M9TKRZ2W0HAVXA635A04YJJK（進捗 `agent-docs/progress/2026-12-14-dep-wai
 - **待ちの理由は `reading`。** root の `depends_on` は `TaskWait::DependsOnIntegration { cause: reading }`、unit の `task:` 依存は
   `TaskDependencyCause::Reading`（`is_ended` は `false`。木の生存確認では名指しの待ち `task_dependency` で、停滞ではない）。
   `is_idle` は `reading` の待ちを idle に数えない（次の tick で進みうる）。
-- **API の一覧・詳細はその場で読む。** `task_ops::wait::task_waits` は tick の thread ではないので、`DepReader::inline`（worker を起こさず
-  その場で git を読む。今までと同じ）で読み、1 回の呼び出しの中で取り込み済みの答えを共有する。task-ops の試験も同じ。
+- **`task_waits` の読み手は呼び元が決める。** dispatcher の停滞の判定（`check_stagnation`）は `MemoryWaits::with_dep_reader(coord.dep_reader())`
+  で worker の答えを渡す（同じ tick の他の読み手と同じ答え。答えが無ければ `reading` の待ち）。読み手を渡さない呼び元（API の一覧・詳細・木、
+  `celerisctl`、受信箱）は `DepReader::inline`（worker を起こさずその場で git を読む。今までと同じ）で読み、1 回の呼び出しの中で取り込み済みの
+  答えを共有する。task-ops の試験も同じ。受信箱は tick loop（notify の triage・知識整理・CoS chat の triage）からも呼ばれるが、`task_waits` に
+  渡すのは draft だけで、draft の root は計画を採用しない（計画は run の終わりに採用し、draft は走らない）ので pending の unit が無く、木の子は
+  `dependency_integration` の手前で返る。どちらも git を読まない。
 - **`in_flight` に数えない。** draining の instance は新しい task を起こさないので読みの答えを待たない。走っている worker の git の子は
   process の終わりで切り離される（下の再起動の節）。
 
@@ -940,6 +949,7 @@ task 01M9TKRZ2W0HAVXA635A04YJJK（進捗 `agent-docs/progress/2026-12-14-dep-wai
 - 計画の unit の `task:` 依存: unit は `pending` のまま、task の状態も変わらない。dispatcher の生存確認は `task_dependency`（`reading`）の
   名指しの待ちで、`StallDetected` を出さない。API の一覧・詳細はその場で読むので `unmerged` などの今までの理由を出す（dispatcher の答えが
   遅れている間も GUI の理由は git の今の状態）。
+- 停滞の判定: `reading` も待ちの理由に数え（`ReadyTaskFact::waiting`）、`task_unscheduled` を出さない。
 - git が返らない間も tick は返り、`slow tick` の段 `dispatch_ready`・`settle_and_tree_units`・`liveness` にその時間は入らない。読みが
   返った後の tick（答えを読んだ tick の次）が今までと同じ判定で進む。依存元の起動は、依存先が既定 branch に入ってから 2 tick（読み直し
   の起動・答えの読み）遅れる。
@@ -961,5 +971,9 @@ task 01M9TKRZ2W0HAVXA635A04YJJK（進捗 `agent-docs/progress/2026-12-14-dep-wai
   tick が返り unit が `pending` のままであること、gate を開けた後も `unmerged` で待つこと、merge の後の読み直しで `task_dependency_met` で
   上がること、`StallDetected` が出ないことを確かめる。直す前の code では `settle_external` と生存確認の 2 本の git で止まり、見張りが
   2 回 gate を開けて落ちる（exit 100、10.4 s）。
+- `tick_git_stall_stagnation_unit_task_dependency_tick_returns_while_merge_base_blocks`（同じ file）: 停滞の判定を有効にし
+  （`task_unscheduled_secs` 1800 s、注入した時計を 1 h 先に置く）、計画の unit の `task:` 依存先の同じ git を止める。停滞の判定が走る 2 回目の
+  tick も返り、owner が `task_unscheduled` にならないこと、gate を開けた後の `unmerged` の待ちでも停滞にならないことを確かめる。直す前の
+  code（`task_waits` がその場で読む）では 2 回目の tick が停滞の判定の git で止まり、見張りが 2 回 gate を開けて落ちる（exit 100、10.3 s）。
 - 既存の `dep_integration.rs`・`unit_task_deps.rs`・`task_waits.rs`・`needed_before_hold.rs`・`cron_jobs.rs` の試験は判定を変えていない
   （既定の `git_off_tick = false` で読み手がその場で git を読む）。

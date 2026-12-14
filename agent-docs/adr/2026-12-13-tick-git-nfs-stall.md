@@ -4,7 +4,7 @@ tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN, 01M9T1CGCHWKGSQB93PNDQ4NAR]
 # ADR 2026-12-13: tick の thread は登録 repo に git を起こさない — 配送の pass と worktree の base の解決を tick の外へ、打ち切りは「不明」として Merging の前で止める
 
 - 日付: 2026-12-13
-- 状態: Accepted。D2〜D5 は child task 01M9RN5S1F6MTQVJC0ST06BZV8 で実装済み（§10）。§15（dagbench の drive と repo facts の読み）は 2026-12-14 に実装した。§17（片付けの git を tick の外の worker へ）は 2026-12-14 に実装した。D3 の 1 時間後の notice と `is_dirty` の不明化は未実装で §7 の後続に回した
+- 状態: Accepted。D2〜D5 は child task 01M9RN5S1F6MTQVJC0ST06BZV8 で実装済み（§10）。§15（dagbench の drive と repo facts の読み）は 2026-12-14 に実装した。§17（片付けの git を tick の外の worker へ）と §18（review の起動の前の target 同期の git を tick の外の worker へ）は 2026-12-14 に実装した。D3 の 1 時間後の notice と `is_dirty` の不明化は未実装で §7 の後続に回した
 - 関係: [ADR-0040](0040-self-improvement-deploy.md) D4（ライブ引き継ぎ・draining・heartbeat）、
   [ADR 2026-11-11-scratch-lock-tick-stall](2026-11-11-scratch-lock-tick-stall.md)（tick から待ちを除く先例。handoff の要求元の確認）、
   [ADR 2026-11-05-drain-waits-for-release-prepare](2026-11-05-drain-waits-for-release-prepare.md)（drain と `prepares_in_flight`）、
@@ -271,7 +271,7 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 
 ## 7. 範囲外・後続（同じ原則で後続の task が当てる）
 
-- trace (d) の残り（2026-12-14、§17 で中止・終端の作業場所の片付けと評価 run の試行の worktree の片付けを移した。残りの表は
+- trace (d) の残り（2026-12-14、§17 で中止・終端の作業場所の片付けと評価 run の試行の worktree の片付けを、§18 で review の起動の前の target 同期を移した。残りの表は
   `agent-docs/progress/2026-12-14-tick-git-offtick-units.md`）: `ensure_blocking`（worktree add/prune）、`dispatcher/workspaces.rs:325,502,504`、`dep_integration.rs:171`・`stranded.rs:575`・
   `changes.rs:439-471`（`integration_wait`）、`wu_base.rs`、`task-dispatch/src/integration.rs`（`rev_parse`・`merge-base`・commit。上限なし）、
   `worker_finish.rs` の `repair_git`、`review_spawn.rs` の `sync_onto_target` ほか、`stale_priority.rs`、`root_done_probe.rs`、`eval_trials.rs`、
@@ -641,3 +641,84 @@ trace (d) の「残り」を今の main で確かめ直した表（移したも�
   ことを確かめる。直す前の code では試行を採点した tick が git で止まって落ちる（exit 100）。
 - 既存の片付けの試験（`git_workspace.rs` の 3 件、`eval_trial_dispatch.rs` の 4 件）は、tick の後に片付けの worker の終わりを待つ（`join_workspace_cleanup`・
   `settle_workspace_cleanup`。出来事待ち）形にした。判定の assert は変えていない。
+
+## 18. offtick-review-sync: review の起動の前の target 同期の git を tick の外の worker へ（2026-12-14）
+
+task 01M9T1CGCHWKGSQB93PNDQ4NAR の attempt 2（進捗 `agent-docs/progress/2026-12-14-tick-git-offtick-units.md`）。attempt 1 の review が「依頼の名指しの
+単位（`sync_onto_target` ほか）が残っている」と指摘したので、進捗の表の #10 の中心（review の起動の前の同期）を §17 と同じ原則で移す。
+
+実装前 brief:
+1. 原因: review の入口 `Dispatcher::spawn_review`（`review_spawn.rs`。tick の段 `drain_completions` と `recover_reviews` から呼ぶ）は、review の錠を取った後、
+   木の子の残りの変更の commit（`commit_child_branch`、ADR-0079 D6）、repo ごとの fallback の判定（`rev-parse`・`merge-base --is-ancestor`、ADR-0120 付記）、
+   behind の測定 2 回（`observe_behind_target`、ADR-0130 D4）、`task_ops::changes::sync_onto_target`（`rebase`・`merge`。`GIT_WRITE_TIMEOUT` 300 s）、
+   同期の後の `rev-parse` と、既定 branch の名前が設定されていない repo の `resolve_default_branch` を tick の thread で同期に走らせる。NFS で返らなければ
+   tick が返らない（D1 違反）。
+2. owner: review の起動の判断は `Dispatcher` の review の入口（`review_spawn.rs`）、review 前 sync の待ちの状態は `ExecutionCoordination`
+   （ADR 2026-11-11 dispatcher-state-ownership D1。ADR-0130 D5 の待ち行列と同じ owner）。git の読みと書きは新しい module `crate::pre_review_sync`
+   （`dispatcher` を使わない。`dispatcher` → ここ の一方向）。
+3. 再利用: `task_ops::changes::sync_onto_target`・`task_ops::behind_target::measure_behind_target`（記録は新しい `record_behind_measure` に分けた）・
+   `crate::integration::{rev_parse, is_ancestor, commit_all}`、review の錠（`.review-<task>.lock` の flock）、`recover_reviews` が reviewing の task ごとに
+   毎 tick 入口を呼ぶ既存の見送りの経路（`Ok(false)`）、§17 の偽の git（`GitGate`・`tick_waited_for_git`）。
+4. 選択肢:
+   - **採用**: 入口を「store と marker から同期の仕事（`ReviewSyncJob`）を決める部分」と「git を走らせる部分」に分け、後者を task ごとの worker（std の
+     thread。task ごとに高々 1 本）で走らせる。入口は worker を起こして `Ok(false)` で返り、読み（`RepoSyncReading`）が揃った後の入口が、今までと同じ順で
+     events・behind・delivery を書いて review を起こす。
+   - 同期の結果を DB に持つ（「同期を待つ」review の状態を足す）: 再起動を跨いで読みを残せるが、task-core の型・migration・画面の変更になる。読みは
+     git の状態（worktree の HEAD と target）から作り直せるので、process 内に持つ。
+   - 片付けの worker（§17）と同じ 1 本の worker に積む: 返らない片付けの git が review を止める・逆も同じ。review は task ごとに錠で排他済みなので
+     task ごとの worker にした。数の上限は reviewing の task の数（review の錠で task ごとに 1 本）。
+   - 入口の後半（`reviewer_reuse` の `git diff`、必須検査の `candidate_required_checks` の `git show`、`delivery::begin`）も同じ worker に移す: 後半は
+     同期の結果と store を交互に読むので、この節では同期の部分だけを移した（下の「残したもの」）。
+5. 新しい状態・分岐・fallback・port: process 内の `ReviewSyncRuns`（`ExecutionCoordination` の欄 `review_sync_runs`。task ごとの仕事・開始時刻・
+   `JoinHandle`・読み）。試験用の切替 `TestHooks::review_sync_off_tick`（既定 `false` は、入口が起こした worker の終わりをその場で待って読みを使う。
+   本番には無い。既存の試験の tick の数を同期を tick の中で走らせていた時と揃えるため。worker の経路と読みの判断は同じ code を通る）。fallback は無し。
+6. 撤去: 入口の中の同期の git の呼び出し（`commit_child_branch`・`rev_parse`・`is_ancestor`・`observe_behind_target`・`sync_onto_target` の tick の
+   thread での呼び出し）。`dispatcher/behind_target.rs` の `review_target` は worker が使うので `crate::pre_review_sync::review_target` に移した（写しは
+   残さない）。`commit_child_branch` の commit の部分は `crate::integration::commit_child_worktree` に分け、段の統合と worker が同じ関数を使う。
+7. 不変条件: tick の thread は review の同期の git を待たない（`tick_git_stall_review_sync_tick_returns_while_rebase_blocks`）。git が返った後の入口は
+   今までと同じ snapshot（`ReviewTargetSynced` の target・before・reviewed）で review を起こす（同じ試験と `target_sync.rs` の既存の 30 件余り。読みの判断の
+   code は今までの loop と同じ分岐）。同期の途中の再起動の後は、前の worker が錠を手放すまで同期を始めず、やり直す（`…_restart_resyncs_after_the_old_worker`）。
+
+決定:
+- **worker は task ごとに高々 1 本、review の錠を持つ。** 入口は錠を取った後に仕事を作り、`ReviewSyncRuns::poll` で同じ仕事の読みがあれば使い、
+  無ければ worker を起こす。worker は入口の錠（同じ open file）の写しを持ち、git が終わるまで放さない。走っている間の入口は錠で見送る（今までの
+  「別の daemon が錠を持つ」と同じ `Ok(false)`）。仕事（run・repo・worktree・target の材料・fallback の HEAD・木の子の commit）が変われば読みを捨てて
+  やり直す。
+- **worker は入口が止まりうる repo で止まる。** 今までの loop は、衝突（統合の修理を起こす）・abort の失敗・同期の間の target の進みで `return` し、
+  後の repo を同期しなかった。worker も読みをそこで止める。入口が衝突の repo を未同期のまま進めた（修理を使い切った）ときは、残りの repo を次の入口の
+  worker が同期する（入口は `Ok(false)`。次の入口ではその repo は fallback の HEAD のままなので同期を省く）。
+- **behind の記録は入口が書く。** worker が同期の前と後に測った値を、入口が読みを使うときに `record_behind_measure` で記録する（時刻は入口の時計）。
+- **待ちの列の外になった task の worker は捨てる。** `recover_reviews` の候補（reviewing で review が走っていない task）から外れた task の読みと
+  `JoinHandle` は `enter_review_sync_queue` が捨てる（走っている worker は切り離し、錠は git の後に放す）。
+
+**結果を待つ間の状態の見せ方:**
+- task は `reviewing` のままで、review の run は起きない（GUI は今までの review 前の待ちと同じ表示）。worker が走っている間、入口は錠で見送り、
+  tick ごとに `review target sync still running`（`task_id`・`running_secs`。600 s 未満は debug、以上は warn。§17 と同じ閾値）を出す。git が返らない間も tick は返り、`slow tick` の段 `drain_completions`・`recover_reviews` にその時間は入らない。
+- git が返った後の入口が、今までと同じ行（`ReviewTargetSynced`、`review target sync skipped for …`、`integration repair halted for …`、
+  `IntegrationRepairScheduled` など）を書く。同期を始めてから review を起こすまでに少なくとも 1 tick の遅れが入る。
+- 走っている worker は `Dispatcher::in_flight` に数える。worker は worktree を rebase で書き換えるので、draining の instance（新しい同期は始めない）は
+  走っている同期の終わりを待ってから drain を終える。待ちの上限は今までの handoff の上限（§16）のまま。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- 仕事と読みは process 内だけにある。同期の途中で process が終わると読みは失われ、DB には何も書いていない（events・behind・delivery は入口が読みを
+  使うときに書く）。次の daemon の入口は、錠が空いた後に同期をやり直す。rebase が済んでいれば `UpToDate` になり、`ReviewTargetSynced` の `before_sha` は
+  rebase 後の HEAD になる（同期の前の HEAD に束縛された reviewer の合格は再利用されず、reviewer をやり直す側に倒れる）。今までの code で同期と events の
+  書き込みの間に process が終わったときと同じ。
+- live handoff では旧い daemon の worker が錠を持つ間、新しい daemon の入口は錠で見送る（今までも同じ錠で排他していた）。rebase が途中で切れて
+  `rebase-merge` が残ったときは、`sync_onto_target` の前提の検査が `Failed` を返し、今までどおり abort の失敗として review を止めて記録する。
+- 見つけた既存の挙動（変えていない）: 再起動の直後、repo facts（D5）が揃う前の入口は作業場所を読めず（`task_workspaces_for` が `None`）、同期を省いて
+  review を起こす。今までの code でも同じ。進捗の「未解決」に書いた。
+
+**残したもの（入口の中）:** `reviewer_reuse` の `git diff`（同期の前の HEAD に束縛された reviewer の合格があるときだけ）、必須検査の
+`candidate_required_checks` の `git show`（review の check の組み立て）、`delivery::begin`（提案 2 の範囲。人の決定で起票しない）、stale 優先の
+behind の測定（`stale_priority.rs`。候補が 2 件以上の tick。ADR-0130 D4 は順番を「同期の直前に測った値」で決める）。どれも同期の読みと store を
+交互に使う。後続で入口の後半ごと worker に移すか、読みを worker に足す。
+
+試験:
+- `tick_git_stall_review_sync_tick_returns_while_rebase_blocks`（`dispatcher/tests/tick_git_stall_review_sync.rs`）: target より遅れた reviewing の task の
+  `git rebase` を FIFO で止め、tick が返ること、worker が走っている間の 2 回目の tick も返り review を起こさないこと（task は reviewing、snapshot 無し、
+  worktree の HEAD はそのまま、`in_flight` に数える）、gate を開けた後の入口が rebase 後の sha で `ReviewTargetSynced` を残し、task が `done` になることを
+  確かめる。直す前の code では tick が rebase で止まり、観測の上限（5 s）で見張りが gate を開けて落ちる（exit 100）。
+- `tick_git_stall_review_sync_restart_resyncs_after_the_old_worker`（同じ file）: 同期の途中で dispatcher を捨てて作り直し、前の worker が錠を持つ間は
+  同期を始めないこと、錠が空いた後（錠そのもので待つ）の入口が同期をやり直して `UpToDate` の snapshot を残し、task が `done` になることを確かめる。
+- 既存の同期・review の試験は変えていない（既定の `review_sync_off_tick = false` で、入口が worker の終わりをその場で待つ）。

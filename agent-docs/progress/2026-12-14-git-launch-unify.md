@@ -28,6 +28,7 @@ updated: 2026-12-14
 - `git-launch-unify record: ADR §19 と進捗に、扱いの決定・呼び出し元の差・本番への移行を書く`（ADR とこの file）
 - `git-launch-unify fix: repo facts の切り離しの試験を別の file に移し、inline の試験の行数の上限を守る`（source-size の `inline_test_size`）
 - `git-launch-unify fix: dagbench の probe を止める偽の git を、changes::git_with_env の引数の並びに合わせる`
+- `git-launch-unify record: 最終の HEAD の検査の結果を進捗に書く`
 
 ## 呼び出し元の振る舞いの差（前 → 後）
 
@@ -103,8 +104,15 @@ updated: 2026-12-14
 - 対象の試験の実行（fix の commit の後）: `cargo nextest run -p task-ops -p task-worker -p task-dispatch --lib -E 'test(/unkillable_git_tests|local_worktree::|kill_grace|run_wait_tests|repo_facts::tests/)'`
   → exit 0、26 passed（試験を別の file に移す前）。
 
-## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
-- 下の「検査の結果」に書く。
+## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main。最後の code の commit は `git-launch-unify fix: dagbench の probe を止める偽の git を、…`）
+- `bash scripts/dev/test-affected.sh` → exit 0（13 分 33 秒）。nextest 9252 passed・35 skipped・失敗 0、web の tsc と unit 試験 777 passed（108 file）、
+  test-ts-verify 20 passed、repo health `verdict=pass`（fail_grade 0・new 0・worsened 0）。
+  - 1 回前の実行（dagbench の偽の git を直す前）は exit 100 で、`celeris-campaign::dagbench_fault dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read`
+    の 1 件が落ちた（9251 passed）。原因と直し方は「変えた行」の `dagbench_fault.rs`。その前の実行は repo health の source-size（`repo_facts.rs` の
+    inline の試験 367 行 > 300 行）で exit 1 だった。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
+- `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
 
 ## 本番への移行
 - DB・config・systemd の変更は無い。昇格の後に運用者が読むだけで確かめる。

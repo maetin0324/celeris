@@ -261,6 +261,14 @@ run の前置きに人の答えは無かった。
 - 起票していないもの: 「提案」1 の (a)（review の起動の同期の残り #10b・#11・#16）、「提案」2〜4。人の決定は (b)〜(e) だけを挙げたので、
   起票するかは人が決める。
 
+### 検査（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
+この節の上までを足した commit の HEAD で再実行した（この結果の行だけを足した HEAD でも、基準からの差分の crate は同じ）。
+- `bash scripts/dev/test-affected.sh` → **exit 0**（707 s）。対象 crate は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
+  task-dispatch・task-ops・task-worker。nextest **7395 passed、33 skipped**。web の tsc と unit **777 passed**。script bundle の SKIP 0 件。
+  repo-health は `verdict=pass`・`new=0`・`worsened=0`。
+- `cargo clippy --workspace --all-targets -- -D warnings` → **exit 0**。`cargo clippy --workspace -- -D warnings` → **exit 0**。
+- `cargo fmt --all -- --check` → **exit 0**。`sh scripts/dev/progress-index.sh --check` → **exit 0**（`ok`）。
+
 ## 未解決
 - 表の「残した」行（#5〜#9、#10b、#11、#12、#14〜#18）は tick の thread で git を待つ。heartbeat・handoff はそこで止まりうる。
 - 再起動の直後、repo facts（D5）が揃う前の review の入口は作業場所を読めず（`task_workspaces_for` が `None`）、同期を省いて review を起こす

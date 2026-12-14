@@ -32,6 +32,10 @@ commit `tick-git-stall record: 文書の検査と必須 3 検査の結果を記�
 - `cargo fmt --all -- --check` → exit 0、出力なし。
 - `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_)'` → exit 0、16 tests run、16 passed、787 skipped。
 - `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` → exit 0（496 files）。
+- commit `tick-git-stall verify: 提出時の HEAD で必須 3 検査・対象試験・文書の検査を実行し、結果を記録する` の後の HEAD で再実行:
+  `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 0（692 秒）。対象 crate は同じ 7 つ、repo-health verdict pass（new 0・worsened 0）、
+  nextest 6591 tests run・6591 passed・32 skipped（7 slow）、doc test の失敗 0、`Permission denied` の警告 6 行。
+  `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
 
 ## 未解決
 - この unit で新しく見つけた不具合は無い。親の「未解決」の項目はそのまま。

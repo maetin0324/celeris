@@ -129,6 +129,9 @@ unit `verify` が、この task の全ての unit の内容（`record` まで）
 - `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_)'` → **exit 0**、16 tests run、16 passed、787 skipped。
 - `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` → **exit 0**
   （`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`）。
+- 上の結果の後に、commit `tick-git-stall verify: 提出時の HEAD で必須 3 検査・対象試験・文書の検査を実行し、結果を記録する` の HEAD で必須 3 検査を再実行した:
+  `test-affected.sh` exit 0（692 秒、対象 crate は同じ 7 つ、repo-health new 0・worsened 0、nextest 6591 passed・0 failed・32 skipped、doc test の失敗 0）、
+  clippy exit 0、fmt exit 0。その後の commit はこの節と verify.md の文書だけを変える。
 - 記録は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md)。
 
 ## 変更

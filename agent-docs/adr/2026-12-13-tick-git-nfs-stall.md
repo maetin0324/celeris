@@ -4,7 +4,7 @@ tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN]
 # ADR 2026-12-13: tick の thread は登録 repo に git を起こさない — 配送の pass と worktree の base の解決を tick の外へ、打ち切りは「不明」として Merging の前で止める
 
 - 日付: 2026-12-13
-- 状態: Accepted。D2〜D5 は child task 01M9RN5S1F6MTQVJC0ST06BZV8 で実装済み（§10）。D3 の 1 時間後の notice と `is_dirty` の不明化は未実装で §7 の後続に回した
+- 状態: Accepted。D2〜D5 は child task 01M9RN5S1F6MTQVJC0ST06BZV8 で実装済み（§10）。§15（dagbench の drive と repo facts の読み）は 2026-12-14 に実装した。D3 の 1 時間後の notice と `is_dirty` の不明化は未実装で §7 の後続に回した
 - 関係: [ADR-0040](0040-self-improvement-deploy.md) D4（ライブ引き継ぎ・draining・heartbeat）、
   [ADR 2026-11-11-scratch-lock-tick-stall](2026-11-11-scratch-lock-tick-stall.md)（tick から待ちを除く先例。handoff の要求元の確認）、
   [ADR 2026-11-05-drain-waits-for-release-prepare](2026-11-05-drain-waits-for-release-prepare.md)（drain と `prepares_in_flight`）、
@@ -265,6 +265,7 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 | 配送の pass は同時に 1 本で、pass が返れば枠を返す（D2） | `tick_git_stall_spawn_pass_admits_one_pass_per_flight_while_git_blocks` |
 | probe の答えが無い・不明な task は誤った base で dispatch しない（D5） | `tick_git_stall_base_probe_unknown_main_never_falls_back_to_head`、`tick_git_stall_base_probe_unreadable_ref_is_unknown_not_absent`、`tick_git_stall_repo_invalidation_rejects_an_inflight_answer`、`tick_git_stall_probe_plan_uses_the_root_selected_when_dispatch_pins` |
 | 書き込みの段を持つ間は draining を書かず heartbeat だけ打つ | `tick_git_stall_handoff_waits_for_the_write_stage_then_drains`、`tick_git_stall_handoff_write_stage_keeps_heartbeat_then_closes_writes` |
+| dispatcher が repo facts の答えを待つ間、dagbench の drive は静止と数えず、制御 process を落とさない（§15） | `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read`（FIFO で probe の git を止める）、`tick_git_stall_repo_pending_reads_are_unanswered_running_flights`、`tick_git_stall_repo_pending_reads_wait_wakes_on_completion` |
 | 配送・task の状態の正本は DB（門と cache は導出値） | 門・cache を失っても（process 再起動）行から再開できる: 既存の `Merging → Blocked（中断）` の試験 |
 
 ## 7. 範囲外・後続（同じ原則で後続の task が当てる）
@@ -431,3 +432,71 @@ git（`PATH` の先頭の shim と `git_probe` role）だった。
   試験の契約として書き直す。
 - 自動拡張は process 全体に効く。control の role は試験 binary を role ごとに起こし直した専用の process なので、他の試験と observer の接続には置かれない。
 - D6 の `task_ops::delivery::begin`、task-api、`task-ops/src/stranded.rs`、DB・config、製品の code は変えない。
+
+## 15. gate-fix: dagbench の drive と repo facts の読み（2026-12-14）
+
+release gate（配送 prepare の cargo-test）で `celeris-campaign::dagbench_fault runner_stop_is_distinguished_from_control_stop` が `restarts: 2`（期待は 1）で
+落ちた。原因と再現は `agent-docs/progress/2026-12-13-tick-git-nfs-stall/gate-flake.md`（gate-repro）に書いた。要点: D5 で初回の dispatch の base は
+repo facts の読み（blocking worker の git）の答えになり、答えがそろうまで `dispatch_one` は `repo_facts_pending` で見送る。dagbench の drive
+（`crates/campaign/src/dagbench/celeris_side.rs` の `quiescent`）はこの読みを数えないので、読みが tick 3 回分（`QUIESCENT_TICKS = 3`、間隔
+`TICK_GAP = 10 ms`）より遅いと静止とみなし、次の出来事が無いので `check_stall` が `stuck: …` の Err を返す。制御 process は非 0 で終わり、runner が
+再起動して `restarts` が 1 つ増える。gate は 12 並列で git の起動が遅れたときだけ落ちた。
+
+実装前 brief:
+1. 原因: drive の静止判定が、dispatcher が答えを待っている repo facts の読みを知らない。症状は dagbench の制御 process の余分な再起動に出る。
+2. owner: 静止の判定は `CelerisSide::quiescent`・`drive`（campaign）。読みが答えを待っているかの事実は `task_dispatch::repo_facts::RepoFacts` が持つ。
+3. 再利用: `Dispatcher::repo_facts()`（既存の公開の口）、`RepoFacts` の `Entry.running`・`answers`、完了の連番と Condvar（`completed`、§11）、
+   gate-repro の再現の試験。
+4. 選択: `RepoFacts` に読み取り専用の口を 1 つ足し、drive はそれが「読みが走っている」と答える間は静止と数えず、tick の間隔の待ちを読みの完了の通知で起きる待ちにする（下の決定）。
+   退けた案は下に書く。
+5. 新しい状態・分岐・fallback・port: 製品の状態は無し。`RepoFacts::pending_reads`（スナップショット `PendingReads` を返す）と
+   `PendingReads::is_pending`・`PendingReads::wait` を足す。どれも既存の field を読むだけで、flight を起こさず、cache・世代・枠を変えない。drive は
+   静止の判定に `is_pending` を 1 つ足し、tick の間の sleep を `wait` に替える。
+6. 撤去: 無し（置き換える旧い仕組みが無い）。gate-repro が一時に試した `Dispatcher::in_flight` への加算は commit していない。
+7. 不変条件: dispatcher が答えを待つ読みが走っている間、drive は `stuck`・`stalled` を返さず、答えがそろえば同じ制御 process が完走する。本当に止まった状態
+   （答えを待つ読みも、`waiting` の wait も、次の出来事も無い）では今までどおり `stuck`・`stalled` を返す。dispatch の判定・base の解決・cache・
+   `QUIESCENT_TICKS`・`TICK_GAP` は変えない。
+
+決定:
+- **「答えを待つ読み」の定義。** `RepoFacts::pending_reads` のスナップショットは、ある repo の flight が走っていて（`Entry.running`）、その repo に観測の無い
+  query（`answers` の値が `None`）があるとき `is_pending` が真になる。これは dispatcher が見送る条件（`get` が `None` を返す）のうち、走っている読みが答えを変えうる場合に当たる。
+  - 観測のある query の再読み（`get` は tick ごとに flight を起こし直す）は数えない。dispatcher は cache の答えで進むので、待っていない。数えると、答えを
+    持ったまま別の理由（admission の Wait など）で見送られる task がある間、drive は静止しなくなり、論理時計が進まず壁時計の上限まで回る。
+  - 不明の観測（probe の `Err`）も観測として数える。git が答えを出せない repo は見送りが続くが、走っている読みが無ければ本当に止まった状態として `stuck` で落とす。
+  - flight が走っていない間に積まれた query（`requested`）は数えない。読みは次の `get` で始まる。その task が容量で照合されない（`dispatch_ready` の
+    容量の判定は `dispatch_one` より前）間に数えると、同じく論理時計が止まる。
+- **drive。** 1 周ごとに `Dispatcher::repo_facts().pending_reads()` を 1 回読み、`is_pending` なら `quiescent` は静止の数え（`stable`）を 0 に戻す。tick の間の
+  待ちは `PendingReads::wait(TICK_GAP).await`。`wait` は、読みが走っていれば完了の連番の Condvar を `spawn_blocking` で待ち（読みの完了の通知で先に起き、上限は今までと
+  同じ `TICK_GAP`）、走っていなければ今までと同じ `tokio::time::sleep(TICK_GAP)` だけをする。待ち方は owner の `RepoFacts` 側に置き、drive は 1 行で呼ぶ。通知主導（`notices` がある）では、今までどおり受信の有界の待ち（`pump_notices`、上限 `MAX_RECEIVE_WAIT_MS`）が間隔を兼ね、
+  読みの完了では起きない（完了は次の周回で見える）。
+- `PendingReads` は `pending_reads` の中で、entries を読む**前**に完了の連番を控える。確かめた後・待つ前に flight が終わっても、`wait` はすぐ返る（§11 と同じ
+  「読む前に購読する」）。`wait` が返っても答えがそろったとは限らないので、drive は次の周回で `pending_reads` を読み直す。
+- 本番の daemon は `pending_reads` を呼ばない。tick・dispatch・heartbeat・handoff の挙動、DB・config は変わらない。
+
+退けた案:
+- **時間の閾値の引き上げ**（`QUIESCENT_TICKS`・`TICK_GAP` を大きくする、読みの上限を短くする）: どの値でも、負荷で git の起動がそれより遅れれば同じく落ちる。
+  境界を動かすだけで、全ての静止の判定（本当に止まった状態の検出）も遅くなる。
+- **dagbench の task から repo を外す**（git でない workspace にする）: dagbench は Celeris の本物の dispatch の経路を測る。D5 の見送りの経路を測定と試験から
+  外すことになり、試験を弱める。
+- **drive の側で base を先に読む**（tick の前に probe を同期に済ませる、cache を温める）: dispatcher の base の解決（ADR-0041 D1・ADR-0079 D6 の規則）を drive に
+  写すことになり、同じ仕様を二重に持つ。drive の thread で git を待つことにもなる。
+- **`Dispatcher::in_flight` に repo facts の flight を足す**（gate-repro が一時に試した形）: `in_flight` は draining の instance が手元の仕事を数える正本
+  （`tick_loop` の `report.in_flight`）で、加えると本番の drain と handoff の挙動が変わる。観測の無い query の有無も区別しない（再読みも数える）。
+- **読みの完了まで drive を止めて待つ**（上限なしの `wait`）: その間、他の campaign の到着・通知の受信・他の run の完了の処理が止まる。読みが返らないと drive は
+  壁時計の上限まで何もしない。
+- **「答えの無い query がある、または flight が走っている」をそのまま未完了とする**: 上の定義の 2 つの除外の理由で、論理時計が止まる場合がある。
+
+試験:
+- `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read`（gate-repro。`crates/campaign/tests/dagbench_fault.rs`）: 直す前は exit 100（`stuck`）、直した後は
+  exit 0。直した後に `quiescent` の `reads_pending` を無視する変異を当てると、同じ `stuck` で exit 100 に戻る。
+- `tick_git_stall_repo_pending_reads_are_unanswered_running_flights`: 観測の無い query の flight だけが `is_pending` で、口が状態を変えないこと、確かめた後の完了で
+  `wait` が返ること、不明の観測・観測のある query の再読み・flight の無い間の `requested` は `is_pending` でないこと、読みの無いスナップショットの `wait` は timer の
+  sleep だけで完了を見ないこと（`start_paused` の時計で上限 30 秒が即座に過ぎ、`false`）。
+- `tick_git_stall_repo_pending_reads_wait_wakes_on_completion`: 上限 30 秒の `wait` が、別 thread の flight の完了の通知で起きること（時間で起きない）。
+- 本当に止まった状態の Err は、既存の `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach`（`stalled:`、壁時計の上限ではない）が引き続き確かめる。
+
+付記（gate-fix の attempt 2、2026-12-14）: 最初の形（`pending_reads` が `Option<PendingReads>` を返し、drive が `match` で `spawn_blocking` と sleep を分ける）は、
+repo health の `size.responsibility-growth`（`module_lines:crates/campaign/src/dagbench`、base 13180 → head 13188、閾値 8000 を超えた module の悪化）で fail
+になった。dagbench の module は base で既に閾値を超えているので、1 行でも増やすと worsened になる。待ち方の分岐を owner の `PendingReads::wait`（async）へ移し、
+`quiescent` の「読みが走っている」を既存の `if` の条件に入れ、`drive` の `let pushed = self.pump_notices()?; if pushed > 0 {` を
+`if self.pump_notices()? > 0 {` にまとめた（同じ関数の中の書き換えで、挙動は同じ）。dagbench の module の行は base と同じ 13180 になり、finding は existing に戻った。

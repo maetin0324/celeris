@@ -1139,12 +1139,15 @@ impl CelerisSide {
             .collect()
     }
 
-    /// 静止（全ての in-flight が論理時計待ちで、tick を回しても何も起きない）か。
-    fn quiescent(&self, last_gen: &mut u64, stable: &mut u32) -> bool {
+    /// 静止（全ての in-flight が論理時計待ちで、tick を回しても何も起きない）か。`reads_pending` は dispatcher が答えを
+    /// 待つ repo facts の読み（[`task_dispatch::repo_facts::RepoFacts::pending_reads`]）が走っているか。その間 dispatcher は
+    /// dispatch を見送っており、読みが答えれば次の tick で起こすので、静止と数えない（ADR 2026-12-13-tick-git-nfs-stall
+    /// 付記「dagbench の drive と repo facts の読み」）。
+    fn quiescent(&self, reads_pending: bool, last_gen: &mut u64, stable: &mut u32) -> bool {
         let st = self.shared.clock.lock();
         let all_sleeping = self.dispatcher.in_flight() == st.worker_sleepers
             && st.polls_active == st.poll_sleepers;
-        if all_sleeping && st.generation == *last_gen {
+        if all_sleeping && !reads_pending && st.generation == *last_gen {
             *stable += 1;
         } else {
             *stable = 0;
@@ -1155,7 +1158,8 @@ impl CelerisSide {
 
     /// 全 campaign を投入し、全 root task が終端になるまで tick を回す。投入は scenario の到着間隔に従い
     /// 論理時計の上で行う。観測上限（論理秒・壁時計）を超えたら Err。静止して次の出来事が無く、来る poll も無い
-    /// （`waiting` の wait が無い、または poll が無効）ときも、上限を待たずに理由の文で Err（[`Self::stall_reason`]）。
+    /// （`waiting` の wait が無い、または poll が無効）ときも、上限を待たずに理由の文で Err（[`Self::check_stall`]）。
+    /// dispatcher が答えを待つ repo facts の読みが走っている間は静止と数えない（[`Self::quiescent`]）。
     pub async fn drive(&mut self, t: &dyn Transport) -> Result<DriveReport, String> {
         let n = self.shared.spec.point.concurrent_campaigns;
         let started = Instant::now();
@@ -1183,8 +1187,7 @@ impl CelerisSide {
             self.dispatcher.tick().map_err(|e| e.to_string())?;
             ticks += 1;
             // 通知主導: 有界 blocking receive（この待ちが tick の間隔を兼ねる）。完了状態の polling ではない。
-            let pushed = self.pump_notices()?;
-            if pushed > 0 {
+            if self.pump_notices()? > 0 {
                 self.dispatcher.tick().map_err(|e| e.to_string())?;
             }
             // Completion is published only after the WorkUnit's independent check passes.
@@ -1217,7 +1220,8 @@ impl CelerisSide {
                     self.shared.clock.now()
                 ));
             }
-            if self.quiescent(&mut last_gen, &mut stable) {
+            let reads = self.dispatcher.repo_facts().pending_reads();
+            if self.quiescent(reads.is_pending(), &mut last_gen, &mut stable) {
                 let next_sleeper = self.shared.clock.lock().sleepers.values().min().copied();
                 let next_arrival = (self.submitted.len() < n)
                     .then(|| self.shared.spec.arrival(self.submitted.len()));
@@ -1252,8 +1256,10 @@ impl CelerisSide {
                 }
                 stable = 0;
             }
+            // 通知主導では受信の待ちが tick の間隔を兼ねる。それ以外は TICK_GAP を待つが、repo facts の読みが走って
+            // いれば、その完了の通知で先に起きる（待ちの上限は同じ TICK_GAP。読みが無ければ今までの timer の sleep）。
             if self.notices.is_none() {
-                tokio::time::sleep(TICK_GAP).await;
+                reads.wait(TICK_GAP).await;
             }
         }
         Ok(DriveReport {

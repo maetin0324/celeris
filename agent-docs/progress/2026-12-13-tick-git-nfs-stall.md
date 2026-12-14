@@ -111,7 +111,53 @@ updated: 2026-12-14
   `Command::output()`、`rereview_before_merge` の「ref を読めない失敗は merge_reviewed に任せる」分岐、`slow tick phases` の `dispatch_ready.workspaces.worktree_base`
   の計時。child task の修復（fixture 250 件・製品 5 件・campaign の停止点 1 件）の分類と owner は [offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md)。
 
+### release gate の dagbench_fault の余分な再起動（unit `gate-repro`・`gate-fix`）
+- 配送 prepare（`1cb83697…/prepare.log`）の cargo-test で、`celeris-campaign::dagbench_fault runner_stop_is_distinguished_from_control_stop` が
+  `restarts: 2`（期待は 1）で落ちた。原因は D5 の repo facts の読みによる dispatch の見送りを dagbench の drive の静止判定が数えないことだった
+  （[gate-flake.md](2026-12-13-tick-git-nfs-stall/gate-flake.md)）。
+- 直し（ADR §15）: task-dispatch の `RepoFacts` に読み取り専用の口 `pending_reads`（スナップショット `PendingReads`。観測の無い query を読む flight が走って
+  いる間 `is_pending` が真）を足した。campaign の `CelerisSide::drive` は、`is_pending` の間は静止と数えず、tick の間の待ちを `PendingReads::wait(TICK_GAP)`
+  （読みが走っていれば完了の通知で起き、走っていなければ今までの sleep）にした。dispatch の判定・base の解決・cache、`QUIESCENT_TICKS`・`TICK_GAP` は変えていない。
+- repo health（attempt 2）: attempt 1 の形は `size.responsibility-growth` の `module_lines:crates/campaign/src/dagbench`（base 13180 → 13188、閾値 8000）で
+  check `celeris:repo-health/1` に落ちた。待ち方の分岐を owner の `PendingReads::wait` へ移し、dagbench の本体の行を base と同じ 13180 にした（gate-flake.md）。
+  `repo_health.py --base "$CELERIS_WU_BASE" --head worktree` → exit 0、`verdict=pass`・`worsened=0`。
+- 結果（unit `gate-fix` の attempt 2 の作業ツリーで実行。結果の詳細は gate-flake.md の「直した後」）:
+  - `cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_) or binary(dagbench_fault) or binary(dagbench_process)'` → **exit 0**、24 passed、970 skipped。
+    直す前に exit 100（`stuck`）で落ちた `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` も通る。
+  - `cargo nextest run -p task-dispatch -E 'test(repo_facts)'` → **exit 0**、6 passed（足した 2 件を含む）。
+  - 静止判定で `pending_reads` を無視する変異を一時に当てると、再現の試験は同じ `stuck` で exit 100 に戻った（変異は戻した）。
+  - 本当に止まった状態の Err: `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach` → exit 0（`stalled:` で落ち、壁時計の上限まで回らない）。
+
 ## 検査（提出時の HEAD）
+unit `gate-verify` が、gate-repro・gate-fix の後の HEAD（commit `tick-git-stall gate-fix: gate-flake.md の repo health の finding を鍵で書く`。
+code の最後の変更は commit `tick-git-stall gate-fix: 待ち方を PendingReads::wait へ移し、dagbench の module の行を base から増やさない`）で実行した。
+基準は `git merge-base HEAD main`（commit `integrate wu/resync-config (phase resync)`。main はこの commit を含む）で、`env -u CELERIS_WU_BASE` により
+WorkUnit の基準を外した。この HEAD には、main のその後の commit（件名 `pilot-route-refusal: …` の 2 件）は入っていない。前の unit の合格は転載していない。
+この節と gate-flake.md を書いた commit（件名 `tick-git-stall gate-verify: …`）は agent-docs の 2 file だけで、code は変えていない。
+ログは run の成果物（`artifacts/test-affected.log`・`artifacts/clippy.log`・`artifacts/nextest-celeris.log`・`artifacts/nextest-campaign.log`）にある。
+
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → **exit 0**（837 秒）。
+  - 対象 crate: celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch（`--list` と同じ 5 crate）。基準からの code の変更が task-dispatch と
+    campaign だけなので、下の unit `resync-config` の 7 crate より少ない。web の型検査と unit 試験は対象外（`--list` に `web:` の行が無い）。
+  - repo-health: verdict pass、exit 0、findings 741（new 0・worsened 0・existing 741・fail_grade 0）。`repo_health_gate: all checks passed`。
+  - nextest: 4201 tests run、4201 passed、0 failed、11 skipped（14 slow、501.2 秒）。
+  - doc test: 失敗 0（task_core 3 passed、ほかの crate は 0 件か ignored）。script bundle の SKIP は 0 件。
+  - 出力に `rm: cannot remove '/local/celeris/data/scratch/tr-1001/.trash-*/…/own-eval': Permission denied` が 6 行出た（前回と同じ）。exit code と
+    試験の結果には影響していない。原因は調べていない。
+- `bash scripts/dev/test-affected.sh`（WorkUnit の基準 `$CELERIS_WU_BASE`。この基準の tree は HEAD と同じ）→ **exit 0**（203 秒）。
+  `試験対象の変更なし（docs のみ等）`、`repo_health_gate: all checks passed`。
+- `cargo clippy --workspace --all-targets -- -D warnings` → **exit 0**（87 秒）。
+- `cargo fmt --all -- --check` → **exit 0**、出力なし。
+- `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_) or binary(instance_handoff)'` → **exit 0**、24 tests run、24 passed、779 skipped。
+- `cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_) or binary(dagbench_fault)'` → **exit 0**、8 tests run、8 passed、986 skipped。
+  release gate で落ちた `runner_stop_is_distinguished_from_control_stop` と再現の試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` を含む
+  （8 件のうち `child_control`・`child_probe_hold` は子 process の入口）。
+- `sh scripts/dev/check-doc-links.sh` → **exit 0**（`check-doc-links: ok`）、`sh scripts/dev/check-adr-numbers.sh` → **exit 0**（`ok (496 files)`）、
+  `sh scripts/dev/progress-index.sh --check` → **exit 0**（`progress-index --check: ok`）。この節を書く前と、書いて commit した後の両方で実行した。
+- 全体の試験（release gate の cargo-test。nextest の全件と doc test の一括）は、この task では流していない（ADR 2026-10-20-full-tests-at-release-only）。
+  gate で落ちた `runner_stop_is_distinguished_from_control_stop` が gate の 12 並列の負荷の下で通るかは、配送のリリース準備（release gate）で再び確かめる。
+
+### 前回（unit `resync-config`、gate-repro・gate-fix の前の HEAD）
 unit `resync-config` が、main を取り込んだ後に試験の config の重複を直した HEAD（commit
 `tick-git-stall resync: stalled_git の試験 config から土台と重なる [dispatch]・[maintenance] を消す`）で実行した。基準は `git merge-base HEAD main` で、
 `env -u CELERIS_WU_BASE` により WorkUnit の基準を外し、task 全体の変更 crate を対象にした。子 task と前回の verify の合格は転載していない。
@@ -133,7 +179,8 @@ unit `resync-config` が、main を取り込んだ後に試験の config の重�
 - `cargo fmt --all -- --check` → **exit 0**、出力なし。
 - `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` → **exit 0**
   （`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`。resync.md とこの節を書いた後の作業ツリーで実行）。
-- 前回の検査（unit `verify`、main の取り込みの前の HEAD）は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md) にある。取り込みの後の HEAD では上の結果が正。
+- その前の検査（unit `verify`、main の取り込みの前の HEAD）は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md) にある。gate-fix の後の HEAD では
+  この節の最初（unit `gate-verify`）の結果が正。
 
 ## 変更
 commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST06BZV8 の修復の commit は各 leaf の記録にある。
@@ -154,6 +201,14 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
   `crates/celeris/tests/support/tick_git_stall.rs` の `stalled_git` の extra から `[dispatch] min_free_disk_pct = 0` と `[maintenance] disk_watch = []` の 4 行を消し、
   土台がその値を入れる旨の comment を 3 行足した（`[selfdeploy]` は残した）。製品のコードと ADR は変えていない。記録は [resync.md](2026-12-13-tick-git-nfs-stall/resync.md)
 - `tick-git-stall resync: 原因・変えた行・検査の結果を記録する`（unit `resync-config`）— resync.md を足し、この進捗の「検査（提出時の HEAD）」と「変更」を更新した
+- `tick-git-stall gate-repro: repo facts の読みを止めて dagbench の drive の stuck を再現する試験と記録を足す`（unit `gate-repro`）— release gate の
+  `dagbench_fault` の `restarts: 2` の原因の記録と、直す前に落ちる試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read`。記録は [gate-flake.md](2026-12-13-tick-git-nfs-stall/gate-flake.md)
+- `tick-git-stall gate-fix: dagbench の drive の静止判定が repo facts の読みの未完了を見るように直す`（unit `gate-fix`）— `crates/task-dispatch/src/repo_facts.rs`
+  （`RepoFacts::pending_reads`・`PendingReads::is_pending`・`PendingReads::wait` と単体試験 2 件）、`crates/campaign/src/dagbench/celeris_side.rs`（`quiescent`・`drive`）、
+  ADR §15、gate-flake.md とこの進捗の更新
+- `tick-git-stall gate-fix: 待ち方を PendingReads::wait へ移し、dagbench の module の行を base から増やさない`（unit `gate-fix` の attempt 2）— repo health の
+  `size.responsibility-growth` の不合格を直した。`PendingReads::wait` を async にして読みの無いときの sleep を含め、drive の `match` を 1 行の `wait` にした。
+  ADR §15 の付記、gate-flake.md とこの進捗の更新
 
 ## 解決済みの記載（D5 の扱い・scope の決定）
 途中の記録にあった「D5 は未実装」「D5 の対象化・scope は人の決定待ち」は、次のとおり解決した。
@@ -209,6 +264,10 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
 5. **`repo_facts_pending` の見送り（任意）。** probe の答えが出るまで dispatch は見送られ、`repo_facts_pending; not dispatching yet`（debug）が出る。
    同じ task の見送りが数分を超えて続くなら、3 と同じ `ps` でその repo の git が D state でないかを見る。
 
+**gate-fix の直し（ADR §15）は本番に影響しない。** DB・config を変えない（migration・config の欄の差分は無い）。`RepoFacts::pending_reads` と
+`PendingReads::wait` の呼び出し元は dagbench の drive（`crates/campaign/src/dagbench/celeris_side.rs`）だけで、本番の daemon は呼ばない。tick・dispatch・heartbeat・handoff の挙動は変わらず、
+昇格の後に確かめることも増えない（上の 1〜5 のまま）。
+
 **handoff の待ちの上限についての制約（ADR D4・§7）。** 書き込みの段の長さの名目の値は、`MERGE_TIMEOUT` 600 s + 照合 20 s + `PUSH_TIMEOUT` 120 s
 （+ `start_prepare` の起動）で、およそ 740 s である。これは**保証ではない**。上限の実装（`task_ops::changes::run`）は打ち切りの SIGKILL の後に上限なく
 待つ（`rx.recv()`・pipe の `join`）。書き込みの段の git が NFS の D state で SIGKILL でも回収できなければ、書き込みの段は終わらず、handoff の待ちに
@@ -226,6 +285,9 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
 - NFS で D の git が SIGKILL で終わるか、同時刻に D だった別の `git merge-base` の呼び出し元、観測した process が `resolve_base` と `release_contains` の
   どちらのものかは未確認。
 - trace (d) の「残り」の同期の git は tick の thread に残っている。
+- release gate の `dagbench_fault` の失敗（gate-flake.md）: gate の run の中で落ちた系（baseline・celeris）と drive の Err の文は、制御 process の log が残って
+  いないので未確認。直しは決定的な再現の試験で確かめた。gate そのものでの再確認は次の release gate になる（全体の試験は release gate だけで流す）。
+- dagbench の通知主導の drive は、repo facts の読みの完了では起きない（受信の有界の待ちが間隔を兼ねる。ADR §15）。静止と数えないので誤った `stuck` にはならない。
 
 ## 提案
 1. trace (d) の「残り」（`ensure_blocking`・`integration.rs`・`worker_finish::repair_git`・`review_spawn::sync_onto_target`・`wu_base.rs`・`integration_wait` ほか）を、

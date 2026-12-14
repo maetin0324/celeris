@@ -561,3 +561,307 @@ fn runner_stop_is_distinguished_from_control_stop() {
         assert_eq!(stopped.detail["detected_at_resume"], true);
     }
 }
+
+// ---- repo facts の読みを止めた drive（ADR 2026-12-13-tick-git-nfs-stall D5、release gate の再現） ----
+//
+// 守る不変条件: dispatcher が repo facts（task-dispatch `repo_facts.rs`、blocking worker の git）の答えを待って dispatch を
+// 見送っている間（`dispatcher/dispatch_run.rs` の `repo_facts_pending`）、drive は静止とみなして `stuck`・`stalled` の Err を
+// 返さず、制御 process は非 0 で終わらない（runner は非 0 の終了で制御 process を起こし直す: `dagbench/fault.rs` の
+// `FaultRunner::run`）。読みが答えたら完走する。
+// 既存の試験で検出できなかった理由: 読みの git は数 ms で返るので、drive の静止判定（何も起きない tick が 3 回）より先に
+// 答えがそろう。負荷で git の起動が遅れたときだけ `stuck` になり（release gate の
+// `runner_stop_is_distinguished_from_control_stop` の restarts 2）、時間で揃うかどうかが決まっていた。ここでは
+// fake の git が読みを FIFO の read で止め、drive の周回を SQLite の trace で数えるので、実時間に依らない。
+
+/// 子（制御 process）の入口の env。値は試験の一時 dir。
+const PROBE_HOLD_ENV: &str = "DAGBENCH_PROBE_HOLD_CHILD";
+/// drive が 1 周に 1 回（campaign ごと）読む work unit の一覧の SQL の末尾（`CelerisSide::drive` の
+/// `work_units_for`。`task_core::store` の `select_work_units` の filter）。
+const DRIVE_READ_SQL: &[u8] = b"FROM work_units WHERE task_id = ?1 ORDER BY seq ASC";
+/// 読みを止めた後に drive が回ったとみなす読みの回数。静止の判定（何も起きない tick が 3 回、`QUIESCENT_TICKS`）の 10 倍余り。
+const PROBE_HOLD_DRIVE_READS: u64 = 40;
+
+static PROBE_HOLD_TRACE: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+static PROBE_HOLD_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PROBE_HOLD_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// この process が以後開く全ての SQLite の接続に statement の trace を置く（SQLite の自動拡張）。子の制御 process の中だけで
+/// 使う。`entered`（fake git が読みを止めた印）が出来た後の drive の読みを数え、[`PROBE_HOLD_DRIVE_READS`] 回で `marker` を作る。
+fn install_drive_read_counter(entered: &Path, marker: &Path) {
+    use rusqlite::ffi;
+    use std::os::raw::{c_char, c_int, c_uint, c_void};
+    assert!(
+        PROBE_HOLD_TRACE
+            .set((entered.to_path_buf(), marker.to_path_buf()))
+            .is_ok(),
+        "the drive read counter is installed once"
+    );
+    unsafe extern "C" fn on_open(
+        db: *mut ffi::sqlite3,
+        _: *mut *mut c_char,
+        _: *const ffi::sqlite3_api_routines,
+    ) -> c_int {
+        // SAFETY: SQLite が開いたばかりの接続の handle。trace は接続が閉じるまで残り、context は使わない。
+        unsafe {
+            ffi::sqlite3_trace_v2(
+                db,
+                ffi::SQLITE_TRACE_STMT as c_uint,
+                Some(on_stmt),
+                std::ptr::null_mut(),
+            )
+        };
+        ffi::SQLITE_OK
+    }
+    unsafe extern "C" fn on_stmt(
+        _: c_uint,
+        _: *mut c_void,
+        _: *mut c_void,
+        sql: *mut c_void,
+    ) -> c_int {
+        if sql.is_null() {
+            return 0;
+        }
+        // SAFETY: SQLITE_TRACE_STMT の X は、この呼び出しの間だけ有効な NUL 終端の SQL の文字列。
+        let sql = unsafe { std::ffi::CStr::from_ptr(sql as *const c_char) };
+        if sql.to_bytes().ends_with(DRIVE_READ_SQL) {
+            count_drive_read();
+        }
+        0
+    }
+    // SAFETY: store と router を開く前に 1 回だけ登録する。拡張の中では接続を開かない。
+    unsafe { rusqlite::auto_extension::register_auto_extension(on_open) }
+        .expect("register the drive read counter");
+}
+
+fn count_drive_read() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let Some((entered, marker)) = PROBE_HOLD_TRACE.get() else {
+        return;
+    };
+    if !PROBE_HOLD_SEEN.load(SeqCst) {
+        if !entered.exists() {
+            return;
+        }
+        PROBE_HOLD_SEEN.store(true, SeqCst);
+    }
+    if PROBE_HOLD_READS.fetch_add(1, SeqCst) + 1 == PROBE_HOLD_DRIVE_READS
+        && let Err(e) = std::fs::write(marker, b"")
+    {
+        eprintln!("drive read marker: {e}");
+    }
+}
+
+/// 子の制御 process: fault なしの Celeris 側の drive を 1 回回し、全 campaign の done で exit 0。
+#[test]
+fn child_probe_hold() {
+    let Ok(dir) = std::env::var(PROBE_HOLD_ENV) else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let shim = dir.join("shim");
+    install_drive_read_counter(&shim.join("entered"), &shim.join("drive-kept-ticking"));
+    let s = spec(load_scenarios(&scenarios()).unwrap().seed);
+    let paths = celeris_paths(&dir);
+    let store: Arc<SqliteStore> = Arc::new(task_core::SqliteStore::open(&paths.db).unwrap());
+    let transport = RouterTransport(router_at(&dir));
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    let report = rt.block_on(async {
+        let mut side = CelerisSide::new(s, paths, store).unwrap();
+        side.drive(&transport).await
+    });
+    // Err ならすぐ非 0 で終わる。runtime の drop は blocking worker の読み（止めた git）が返るまで待つので、panic で
+    // 抜けると、git_within の上限（30 秒）で git が殺されるまで process が残る。
+    let report = report.unwrap_or_else(|e| {
+        eprintln!("drive failed: {e}");
+        std::process::exit(1)
+    });
+    for c in &report.campaigns {
+        assert_eq!(c.status, "done", "{:?}", report.campaigns);
+    }
+}
+
+/// 子の制御 process と、PATH の先頭に置いた fake git の gate。drop で gate を開け、子を止めて回収する。
+struct ProbeHold {
+    child: std::process::Child,
+    gate: std::fs::File,
+    shim: PathBuf,
+    log: PathBuf,
+}
+
+impl ProbeHold {
+    /// fake git は、campaign の作業場所（`<dir>/workspaces/repos/*`）への `rev-parse --verify --quiet refs/heads/main`
+    /// （`task_worker::local_worktree::probe_base` の main の読み）の最初の 1 回だけを FIFO の read で止める。
+    fn start(dir: &Path) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let shim = dir.join("shim");
+        std::fs::create_dir(&shim).unwrap();
+        let fifo = shim.join("gate");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // O_RDWR で開くので、開けるのも試験が落ちたときの後始末も止まらない。
+        let gate = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap();
+        let real = std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap();
+        let real = String::from_utf8(real.stdout).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+if [ "$1" = -C ] && [ "$#" -eq 6 ] && [ "$3 $4 $5 $6" = "rev-parse --verify --quiet refs/heads/main" ]; then
+    case "$2" in
+      '{repos}'/*)
+        if mkdir '{shim}/claimed' 2>/dev/null; then
+            printf '%s\n' "$*" > '{shim}/entered.tmp' && mv '{shim}/entered.tmp' '{shim}/entered'
+            read -r token < '{shim}/gate'
+            '{real}' "$@"
+            code=$?
+            : > '{shim}/finished'
+            exit "$code"
+        fi ;;
+    esac
+fi
+exec '{real}' "$@"
+"#,
+            repos = dir.join("workspaces").join("repos").display(),
+            shim = shim.display(),
+            real = real.trim()
+        );
+        std::fs::write(shim.join("git"), script).unwrap();
+        std::fs::set_permissions(shim.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let log = dir.join("control.log");
+        let out = std::fs::File::create(&log).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_probe_hold", "--nocapture"])
+            .env(PROBE_HOLD_ENV, dir)
+            .env(
+                "PATH",
+                format!("{}:{}", shim.display(), std::env::var("PATH").unwrap()),
+            )
+            .stdout(out.try_clone().unwrap())
+            .stderr(out)
+            .spawn()
+            .unwrap();
+        ProbeHold {
+            child,
+            gate,
+            shim,
+            log,
+        }
+    }
+
+    fn log_tail(&self) -> String {
+        let t = std::fs::read_to_string(&self.log).unwrap_or_default();
+        let tail: Vec<char> = t.chars().rev().take(3000).collect();
+        tail.into_iter().rev().collect()
+    }
+
+    /// `ready` が立つまで待つ（上限は scenario の壁時計の観測上限）。先に子が終わったら、その終了と log で落ちる。
+    fn wait_for(&mut self, what: &str, ready: impl Fn(&Path) -> bool) {
+        let file = load_scenarios(&scenarios()).unwrap();
+        let deadline =
+            std::time::Instant::now() + Duration::from_secs(file.observation_caps.max_wall_secs);
+        loop {
+            if ready(&self.shim) {
+                return;
+            }
+            if let Some(status) = self.child.try_wait().unwrap() {
+                panic!(
+                    "the control process exited ({status}) while waiting for {what} \
+                     (held git answered: {}); the runner would restart it\n{}",
+                    self.shim.join("finished").exists(),
+                    self.log_tail()
+                );
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what}\n{}",
+                self.log_tail()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn open_gate(&mut self) {
+        use std::io::Write;
+        writeln!(self.gate, "open").unwrap();
+    }
+
+    /// 子の終了を待つ（上限は scenario の壁時計の観測上限）。
+    fn wait_exit(&mut self) -> std::process::ExitStatus {
+        let file = load_scenarios(&scenarios()).unwrap();
+        let deadline =
+            std::time::Instant::now() + Duration::from_secs(file.observation_caps.max_wall_secs);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for the control process to finish\n{}",
+                self.log_tail()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for ProbeHold {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let _ = writeln!(self.gate, "open");
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// repo facts の読み（base の probe の git）が返らない間も、drive は `stuck`・`stalled` で落ちず、制御 process は終わらない
+/// （runner の再起動が起きない）。gate を開けて読みが答えたら、同じ制御 process が完走する。
+#[test]
+fn dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hold = ProbeHold::start(dir.path());
+    // 1. dispatcher の repo facts の読みが、fake git の FIFO で止まる。
+    hold.wait_for("the repo facts probe to be held", |shim| {
+        shim.join("entered").exists()
+    });
+    let held = std::fs::read_to_string(hold.shim.join("entered")).unwrap();
+    assert!(
+        held.trim_end()
+            .ends_with("rev-parse --verify --quiet refs/heads/main"),
+        "{held}"
+    );
+    // 2. 止めたまま drive が静止の判定を何度も通る（読みの回数を待つ）。その間に制御 process は終わらない。
+    hold.wait_for(
+        "the drive to keep ticking while the probe is held",
+        |shim| shim.join("drive-kept-ticking").exists(),
+    );
+    assert!(
+        hold.child.try_wait().unwrap().is_none(),
+        "{}",
+        hold.log_tail()
+    );
+    assert!(
+        !hold.shim.join("finished").exists(),
+        "the held git must not have answered yet"
+    );
+    // 3. gate を開けると、同じ制御 process が全 campaign を done にして exit 0 で終わる。
+    hold.open_gate();
+    let status = hold.wait_exit();
+    assert!(
+        status.success(),
+        "control process failed ({status})\n{}",
+        hold.log_tail()
+    );
+    assert!(hold.shim.join("finished").exists());
+}

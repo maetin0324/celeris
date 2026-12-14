@@ -142,6 +142,94 @@ fn tick_git_stall_handoff_reading_pass_cannot_write_after_draining() {
     handoff_during_git("merge-base", false);
 }
 
+/// ADR 2026-12-13-tick-git-nfs-stall §16: the write stage's `merge --ff-only` survives SIGKILL (a D-state git on NFS).
+/// `changes::run` gives up on it after the merge limit plus `KILL_GRACE` and detaches it, so the write stage ends as a
+/// `[merge-timeout]` Blocked row and the next step answers the handoff with draining. The other handoff tests use a git
+/// that dies on SIGKILL, so they cannot see a write stage (and thus a handoff) that waits without a bound after the kill.
+#[test]
+fn tick_git_stall_handoff_bounded_when_killed_merge_never_returns() {
+    let Queued {
+        store,
+        dir,
+        d,
+        cfg,
+        _self_repo,
+    } = queued(true);
+    let store = Arc::new(store);
+    let now = OffsetDateTime::now_utc();
+    let mut old = supervisor(&store, "old", now);
+    let writes = crate::delivery_writes::DeliveryWrites::default();
+    let fake = FakeGit::install(dir.path(), "--ff-only", Act::SurvivesKill);
+    let (store_ref, cfg_ref, d_ref, writes_ref) = (&*store, &cfg, &d, &writes);
+    std::thread::scope(|scope| {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let pass = scope.spawn(move || {
+            let result = advance_guarded(
+                store_ref,
+                cfg_ref,
+                d_ref,
+                now,
+                Some(&health::CheckerId {
+                    source: health::CheckerSource::Bundled,
+                    sha256: "b".repeat(64),
+                }),
+                Pass {
+                    limits: GitLimits {
+                        read: Duration::from_secs(30),
+                        merge: Duration::from_secs(1),
+                    },
+                    writes: writes_ref,
+                    repo_facts: None,
+                },
+            );
+            let _ = done_tx.send(());
+            result
+        });
+        let hit = fake.wait_hit(Duration::from_secs(10));
+        let mut new = supervisor(&store, "new", now + time::Duration::seconds(1));
+        let held = old
+            .step(now + time::Duration::seconds(2), 0, &writes)
+            .expect("handoff step while the write stage is held");
+        // A failure bound only: the fixed pass returns after the 1 s merge limit plus KILL_GRACE.
+        let returned = done_rx.recv_timeout(Duration::from_secs(60)).is_ok();
+        let after = store
+            .delivery_get(d.task_id)
+            .expect("delivery")
+            .expect("row");
+        let drained = returned.then(|| {
+            old.step(now + time::Duration::seconds(3), 0, &writes)
+                .expect("drain step")
+        });
+        // Release before assertions so a failed observation cannot strand the scoped worker or the fake git.
+        fake.release();
+        pass.join().expect("pass thread").expect("pass result");
+        assert!(hit, "git must reach the merge");
+        assert_eq!(held, Step::Stay, "the write stage holds the handoff");
+        assert!(
+            returned,
+            "the write stage must end within the merge limit + KILL_GRACE although SIGKILL leaves git running"
+        );
+        assert_eq!(after.state, State::Blocked, "{}", after.detail);
+        assert!(
+            after.detail.starts_with(MERGE_TIMEOUT_FAILURE) && after.detail.contains("timed out"),
+            "{}",
+            after.detail
+        );
+        assert_eq!(drained, Some(Step::Draining));
+        assert_eq!(
+            new.step(
+                now + time::Duration::seconds(5),
+                0,
+                &crate::delivery_writes::DeliveryWrites::default()
+            )
+            .expect("promote"),
+            Step::Promoted
+        );
+    });
+    // The detached git ends with 137 once released; it never ran the real merge.
+    assert_eq!(sha(dir.path(), "refs/heads/main").expect("main"), d.base);
+}
+
 /// ADR 2026-12-13-tick-git-nfs-stall D2: the tick loop's entry point (`spawn_pass`) admits one pass per
 /// `SingleFlight`; while a pass is blocked in git a second call starts nothing, and the slot is free once the
 /// pass returns. The other delivery tests call `advance_guarded`/`tick_with` directly and never go through

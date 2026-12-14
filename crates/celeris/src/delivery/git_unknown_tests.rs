@@ -24,6 +24,10 @@ enum Act {
     GateOnce,
     /// `fatal: …` を出して指定の exit で返る。
     Exit(i32),
+    /// FIFO を開いて待ち、SIGKILL を受けても終わらない（NFS の D state の git を模す。ADR §16）。`PATH` の先頭に何もしない
+    /// `kill` も置くので、`changes::run` の SIGKILL は効かない。gate を開けると real git に委ねず exit 137 で終わる
+    /// （切り離された早送りが後で既定ブランチを動かさない）。
+    SurvivesKill,
 }
 
 /// `PATH` の先頭に置く試験専用の git。drop で `PATH` を戻す。
@@ -64,6 +68,11 @@ impl FakeGit {
             .write(true)
             .open(&hits_fifo)
             .expect("open hits");
+        if matches!(act, Act::SurvivesKill) {
+            let kill = dir.path().join("kill");
+            fs::write(&kill, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(&kill, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let action = match act {
             Act::GateOnce => format!(
                 "if mkdir '{}/claimed' 2>/dev/null; then read _ < '{}'; fi",
@@ -71,6 +80,7 @@ impl FakeGit {
                 gate.display()
             ),
             Act::Hang => format!("read _ < '{}'", gate.display()),
+            Act::SurvivesKill => format!("read _ < '{}'; exit 137", gate.display()),
             Act::Exit(code) => {
                 format!("echo 'fatal: unable to read (fake git)' >&2; exit {code}")
             }

@@ -1534,6 +1534,9 @@ pub fn conflict_child_task(
 mod tests;
 
 #[cfg(test)]
+mod kill_grace_tests;
+
+#[cfg(test)]
 mod run_wait_tests {
     use super::*;
 

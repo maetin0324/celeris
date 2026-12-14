@@ -2,7 +2,7 @@
 title: tick の git 停止の再現試験
 tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN]
 status: done
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 # tick の git 停止の再現試験
 
@@ -74,6 +74,7 @@ shim の FIFO `read` だけを一時的に no-op にし、同じ 3 試験を実�
 
 ## 未解決
 - この unit は修正前の失敗を残す。tick の外への移動・handoff 排他・probe は後続 offtick unit の担当。
+- 2026-12-14 追記（task 01M9SF7CEZETH07YRME1Q881YS の record）: 上の後続の担当は済んだ。child task 01M9RN5S1F6MTQVJC0ST06BZV8 が ADR D2・D4・D5 を実装し、この unit の 3 件は通る（親の進捗の「直した後」、[offtick.md](offtick.md) §5）。この unit の red の記録は変えていない。
 
 ## 提案
 無し。

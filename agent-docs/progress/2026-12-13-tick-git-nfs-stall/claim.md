@@ -2,7 +2,7 @@
 title: tick-git-stall claim — 読む git を Merging の取得より前に集め、打ち切り・起動失敗・その他の exit を不明として行を書かずに次の pass へ回す
 tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN]
 status: done
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 # claim: 配送の照合を Merging の取得の前へ、merge-base の結果を 0／1／不明に分ける
 
@@ -76,6 +76,7 @@ updated: 2026-12-13
   試験 `required_definition_absence_is_allowed_but_git_and_parse_failures_are_rejected` が今の挙動を固定している。
 - 候補の無い行で `check_candidate` の `(target, head)` と `validate_candidate` の `(base, head)` が同じ問い（base = target）のとき、1 pass で 2 回読む。
 - ADR §10（実装状況）への追記は、並行する unit と同じ節を書き換えないよう closeout に任せる。
+- 2026-12-14 追記（task 01M9SF7CEZETH07YRME1Q881YS の record）: 冒頭の「tick の外へ出す変更（D2・D4・D5）は unit offtick が行う」と ADR §10 への追記は済んだ（ADR §10、[offtick.md](offtick.md)）。上の `is_dirty`・notice・`check_required_evidence` の 3 項目は今も未解決で、親の進捗の「未解決」に移した。
 
 ## 再提出（assert 削除 check の修正）
 

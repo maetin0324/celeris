@@ -1,0 +1,150 @@
+//! ADR 2026-12-13-tick-git-nfs-stall §17: 中止・終端の作業場所の片付けの git が返らない間も `Dispatcher::tick` が返る
+//! （tick loop の次の `Supervisor::step` が heartbeat を打てる）ことを、FIFO で止める偽の git で決定的に確かめる。
+//!
+//! 守る不変条件: tick の thread は片付けの git（`worktree remove`・`branch -D`・`status --porcelain`）の終わりを待たない。
+//! 既存の片付けの試験（`git_workspace.rs`）は速い local の git を使い、git を止めないので検出できない。
+use super::*;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+
+/// 失敗を検出するための観測の上限。git は gate を開けるまで返らないので、成否は時間に依らない（上限は保険）。
+const OBSERVE: Duration = Duration::from_secs(5);
+
+/// `PATH` の先頭に置く偽の git。`arm` の後、引数に `pattern` を含む呼び出しだけ FIFO から 1 行読むまで止め、
+/// それ以外（と `arm` の前の全て）は本物の git に委ねる。
+struct GitGate {
+    dir: tempfile::TempDir,
+    pipe: std::fs::File,
+    saved_path: std::ffi::OsString,
+}
+
+impl GitGate {
+    fn install(pattern: &str) -> Self {
+        let saved_path = std::env::var_os("PATH").expect("PATH");
+        let real = std::env::split_paths(&saved_path)
+            .map(|dir| dir.join("git"))
+            .find(|path| path.is_file())
+            .expect("git on PATH");
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("gate");
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let script = format!(
+            "#!/bin/sh\ncase \" $* \" in *\" {pattern} \"*) if [ -e '{armed}' ]; then read _line < '{fifo}'; fi ;; esac\nexec '{real}' \"$@\"\n",
+            armed = dir.path().join("armed").display(),
+            fifo = fifo.display(),
+            real = real.display(),
+        );
+        let shim = dir.path().join("git");
+        std::fs::write(&shim, script).unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // 読み書きで開くと読み手が居なくても開ける（Linux）。書いた 1 行が止まった git を 1 本通す。
+        let pipe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(dir.path().to_path_buf()).chain(std::env::split_paths(&saved_path)),
+        )
+        .unwrap();
+        // SAFETY: nextest は試験ごとに process を分ける。PATH を読むのはこの試験が起こす git の子だけ。
+        unsafe { std::env::set_var("PATH", path) };
+        Self {
+            dir,
+            pipe,
+            saved_path,
+        }
+    }
+
+    fn arm(&self) {
+        std::fs::write(self.dir.path().join("armed"), b"").unwrap();
+    }
+
+    /// 止まっている（これから止まる）git を `n` 本通す。
+    fn release(&self, n: usize) {
+        let mut pipe = self.pipe.try_clone().unwrap();
+        for _ in 0..n {
+            writeln!(pipe, "open").unwrap();
+        }
+    }
+}
+
+impl Drop for GitGate {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.dir.path().join("armed"));
+        let _ = self.pipe.write_all(b"open\nopen\nopen\nopen\n");
+        // SAFETY: 上と同じ（試験の process の中だけ）。
+        unsafe { std::env::set_var("PATH", &self.saved_path) };
+    }
+}
+
+/// `tick` を 1 回呼ぶ。`OBSERVE` を過ぎても返らなければ gate を 1 本開けて tick を返させ、`true`（tick が git を待った）を返す。
+fn tick_waited_for_git(d: &mut Dispatcher, gate: &GitGate) -> bool {
+    let mut opener = gate.pipe.try_clone().unwrap();
+    let (done, finished) = channel::<()>();
+    let watchdog = std::thread::spawn(move || match finished.recv_timeout(OBSERVE) {
+        Err(RecvTimeoutError::Timeout) => {
+            let _ = writeln!(opener, "open");
+            true
+        }
+        _ => false,
+    });
+    d.tick().unwrap();
+    let _ = done.send(());
+    watchdog.join().unwrap()
+}
+
+/// 中止した task の `worktree remove` が返らない間も tick は返り、git が返った後に worktree とブランチが消える。
+#[tokio::test]
+async fn tick_git_stall_cancel_cleanup_tick_returns_while_worktree_remove_blocks() {
+    let gate = GitGate::install("worktree remove");
+    let repo_dir = tempfile::tempdir().unwrap();
+    init_test_repo(repo_dir.path());
+    let root = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let task = git_task(
+        repo_dir.path(),
+        None,
+        Check::Command {
+            cmd: "true".into(),
+            expect_exit: 0,
+        },
+    );
+    store.insert(&task).unwrap();
+    // 質問で止まる run（`blocked`）にして、終端になる前に中止できるようにする。
+    let adapter = Arc::new(InstantAdapter {
+        terminal: Terminal::Question {
+            usage: None,
+            text: "どちらで進めますか".into(),
+        },
+        delay: Duration::ZERO,
+    });
+    let mut d = worktree_dispatcher(store.clone(), adapter, root.path(), None);
+    run_until_idle(&mut d, 60).await;
+    let tree = root.path().join(task.id.to_string()).join("tree");
+    assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Blocked);
+    assert!(tree.is_dir());
+    store
+        .apply_transition(task.id, task_core::Trigger::Cancel, None)
+        .unwrap();
+
+    gate.arm();
+    assert!(
+        !tick_waited_for_git(&mut d, &gate),
+        "tick は片付けの git（worktree remove）の終わりを待たない"
+    );
+    assert!(!tree.exists(), "git が返った後に worktree が消える");
+    assert!(
+        !git_ok(
+            repo_dir.path(),
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/celeris/{}", task.id)
+            ]
+        ),
+        "ブランチも消える"
+    );
+}

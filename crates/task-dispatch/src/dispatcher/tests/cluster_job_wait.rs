@@ -798,6 +798,7 @@ async fn a_leaf_unit_waits_alone_and_liveness_names_the_wait() {
         true,
         true,
         2,
+        task_ops::dep_integration::DepReader::inline(&Default::default()),
     )
     .unwrap();
     let verdict = task_core::tree::liveness(&task_core::TreeSnapshot { nodes: vec![facts] });

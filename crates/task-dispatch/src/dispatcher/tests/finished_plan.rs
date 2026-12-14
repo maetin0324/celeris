@@ -338,11 +338,15 @@ fn liveness_does_not_flag_runnable_non_tree_plans() {
     );
     store.insert(&task).unwrap();
     adopt_three_step_plan(&store, task.id);
-    let facts = task_ops::tree::node_liveness_facts(store.as_ref(), &task, true, false, 2).unwrap();
+    let reads = task_ops::dep_integration::DepIntegrationReads::default();
+    let reader = task_ops::dep_integration::DepReader::inline(&reads);
+    let facts =
+        task_ops::tree::node_liveness_facts(store.as_ref(), &task, true, false, 2, reader).unwrap();
     let v = task_core::tree::liveness(&task_core::TreeSnapshot { nodes: vec![facts] });
     assert_eq!(v[0].class, task_core::LivenessClass::Runnable, "{v:?}");
     settle_all_units(&store, task.id, task_core::WorkUnitStatus::Done);
-    let facts = task_ops::tree::node_liveness_facts(store.as_ref(), &task, true, false, 2).unwrap();
+    let facts =
+        task_ops::tree::node_liveness_facts(store.as_ref(), &task, true, false, 2, reader).unwrap();
     assert!(!facts.plan_reviewed);
     let v = task_core::tree::liveness(&task_core::TreeSnapshot { nodes: vec![facts] });
     assert_eq!(

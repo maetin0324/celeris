@@ -742,13 +742,15 @@ pub fn planner_pending(events: &[(u64, task_core::Event)]) -> bool {
 /// ADR-0079 D10（Phase R3b）: 木の 1 節点の生存確認の事実を store の読み取りだけで集める（判定は
 /// `task_core::tree::liveness`）。`eligible` は `ready_tasks` が返すか、`replans_left` は節点の replan の余地
 /// （回答の余裕込み。dispatcher が決める）。`child_slot_limit` は実効の `max_parallel_child_tasks`（ADR
-/// 2026-11-24-paused-children-free-child-slots D4: 枠を待つ unit を dispatcher の子の生成と同じ規則で決める）。
+/// 2026-11-24-paused-children-free-child-slots D4: 枠を待つ unit を dispatcher の子の生成と同じ規則で決める）。`reader` は
+/// `task:` 依存の取り込みの読み（ADR 2026-12-13-tick-git-nfs-stall §21。dispatcher の worker の答え）。
 pub fn node_liveness_facts(
     store: &SqliteStore,
     task: &Task,
     eligible: bool,
     replans_left: bool,
     child_slot_limit: usize,
+    reader: crate::dep_integration::DepReader<'_>,
 ) -> Result<task_core::NodeLivenessFacts, OpsError> {
     use task_core::decision::{NEEDED_BEFORE_SELF, NEEDED_BEFORE_STAGE_PREFIX};
     let events = store.events_for(task.id)?;
@@ -781,9 +783,8 @@ pub fn node_liveness_facts(
     } else {
         None
     };
-    // ADR 2026-11-11-unit-task-dependencies D3・D5: pending の unit の `task:` 依存（dispatcher と同じ解決。取り込みの記憶は持たない）。
-    let task_deps =
-        crate::unit_task_deps::resolve_pending_units(store, task, &rows, &mut Default::default())?;
+    // ADR 2026-11-11-unit-task-dependencies D3・D5: pending の unit の `task:` 依存（dispatcher と同じ解決と同じ読み）。
+    let task_deps = crate::unit_task_deps::resolve_pending_units(store, task, &rows, reader)?;
     let mut units = Vec::new();
     // ADR 2026-11-24-paused-children-free-child-slots D1: 自分で一時停止した子（枠に数えない）。
     let mut self_paused = std::collections::BTreeSet::new();

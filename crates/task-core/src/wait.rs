@@ -73,6 +73,9 @@ pub enum IntegrationWaitCause {
     Held,
     /// 人が取り込まないと決めた。
     Discarded,
+    /// ADR 2026-12-13-tick-git-nfs-stall §21: 取り込まれたかを git で読んでいる（tick の外の worker の答えがまだ無い）。
+    /// 答えが出れば上のどれか（または待ち無し）に変わる。人の操作待ちではない。
+    Reading,
 }
 
 /// 待っている WorkUnit 1 件（D8/D9）。

@@ -3730,7 +3730,7 @@ export type IntegrationView = {
   "state": TaskRepoIntegrationStatus;
 };
 
-export type IntegrationWaitCause = "unmerged" | "delivery_skipped" | "held" | "discarded";
+export type IntegrationWaitCause = "unmerged" | "delivery_skipped" | "held" | "discarded" | "reading";
 
 export type KeptDependent = {
   "task_id": TaskId;
@@ -6437,7 +6437,7 @@ export type TaskComment = {
   "task_id": TaskId;
 };
 
-export type TaskDependencyCause = "unfinished" | "unmerged" | "delivery_skipped" | "held" | "discarded" | "failed" | "cancelled";
+export type TaskDependencyCause = "unfinished" | "unmerged" | "delivery_skipped" | "held" | "discarded" | "failed" | "cancelled" | "reading";
 
 export type TaskDetail = {
   "actions": Array<Action>;

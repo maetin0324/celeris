@@ -2,9 +2,10 @@
 //! 返らない間も `Dispatcher::tick` が返る（tick loop の次の `Supervisor::step` が heartbeat を打てる）ことを、FIFO で止める偽の git で
 //! 決定的に確かめる。
 //!
-//! 守る不変条件: tick の thread は依存先の取り込みの git を待たない。答えが無い間、依存元は起きず、答えが揃った後の tick が
-//! 今までと同じ判定（未取り込みなら待つ・取り込まれていれば起こす）で進める。既存の `dep_integration.rs`・`unit_task_deps.rs` の
-//! 試験は速い local の git を使い、git を止めないので検出できない。
+//! 守る不変条件: tick の thread は依存先の取り込みの git を待たない。答えが無い間、依存元は起きず（root の `depends_on` は
+//! `depends_on_integration` の `reading`、unit の `task:` 依存は pending のまま）、答えが揃った後の tick が今までと同じ判定
+//! （未取り込みなら待つ・取り込まれていれば起こす）で進める。既存の `dep_integration.rs`・`unit_task_deps.rs` の試験は速い local の
+//! git を使い、git を止めないので検出できない。
 use super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
 use super::*;
 
@@ -15,13 +16,14 @@ fn settle_repo_facts(d: &mut Dispatcher) {
 }
 
 /// root 同士の `depends_on`（`dispatch_ready` の `integration_wait`）: 依存先の `merge-base --is-ancestor` が返らない間も tick は
-/// 返り、依存元は起きない。git が返り main に入ると起きる。
+/// 返り、依存元は `reading` の理由で待つ。git が返ると `unmerged`、main に入ると起きる。
 #[tokio::test]
 async fn tick_git_stall_dep_integration_tick_returns_while_merge_base_blocks() {
     let dir = tempfile::tempdir().unwrap();
-    let (store, repo, _pred, dependent, branch) = super::dep_integration::setup(dir.path(), None);
+    let (store, repo, pred, dependent, branch) = super::dep_integration::setup(dir.path(), None);
     let mut d = dispatcher(store.clone(), super::dep_integration::slow(), 4);
     d.test_hooks.git_off_tick = true;
+    let rx = super::dep_integration::publish(&mut d);
     settle_repo_facts(&mut d);
     let head = git_out(&repo, &["rev-parse", &format!("refs/heads/{branch}")]);
     let gate = GitGate::install(&format!("merge-base --is-ancestor {head}"));
@@ -35,22 +37,63 @@ async fn tick_git_stall_dep_integration_tick_returns_while_merge_base_blocks() {
         store.get(dependent.id).unwrap().unwrap().status,
         Status::Ready
     );
+    match super::dep_integration::wait_of(&rx, dependent.id) {
+        Some(TaskWait::DependsOnIntegration {
+            task_id,
+            cause: IntegrationWaitCause::Reading,
+            ..
+        }) => assert_eq!(task_id, pred.id),
+        other => panic!("unexpected wait: {other:?}"),
+    }
+    assert!(d.coord.dep_reads().is_running(pred.id));
     assert!(
         !tick_waited_for_git(&mut d, &gate),
         "読みの worker が走っている間の tick も返る"
     );
+    assert!(matches!(
+        super::dep_integration::wait_of(&rx, dependent.id),
+        Some(TaskWait::DependsOnIntegration {
+            cause: IntegrationWaitCause::Reading,
+            ..
+        })
+    ));
+
     gate.release(1);
+    d.coord.dep_reads().join(pred.id);
+    assert!(!d.coord.dep_reads().is_running(pred.id));
     drop(gate);
+    assert_eq!(d.tick().unwrap().dispatched, 0);
+    match super::dep_integration::wait_of(&rx, dependent.id) {
+        Some(TaskWait::DependsOnIntegration {
+            task_id,
+            cause: IntegrationWaitCause::Unmerged,
+            detail,
+        }) => {
+            assert_eq!(task_id, pred.id);
+            assert!(detail.contains(&branch), "{detail}");
+        }
+        other => panic!("unexpected wait: {other:?}"),
+    }
+
     super::dep_integration::git(&repo, &["merge", "--no-ff", "-m", "merge", &branch]);
+    // 前の tick で読んだ答えは次の tick で読み直す（worker）。読み直しの答えが揃った後の tick が起こす。
+    assert_eq!(
+        d.tick().unwrap().dispatched,
+        0,
+        "最後に読めた答えのまま待つ"
+    );
+    d.coord.dep_reads().join(pred.id);
     let running = run_until_state(&mut d, || {
         store.get(dependent.id).unwrap().unwrap().status == Status::Running
     })
     .await;
     assert!(running, "{:?}", store.get(dependent.id).unwrap());
+    assert_eq!(super::dep_integration::wait_of(&rx, dependent.id), None);
+    assert!(d.coord.dep_reads().integrated().contains(&pred.id));
 }
 
 /// 計画の unit の `task:` 依存（`settle_and_tree_units` の `settle_external` と木の生存確認の `node_liveness_facts`）: 依存先の
-/// `merge-base --is-ancestor` が返らない間も tick は返り、unit は pending のまま。git が返り main に入ると起きる。
+/// `merge-base --is-ancestor` が返らない間も tick は返り、unit は pending のまま（停滞ではない）。git が返り main に入ると起きる。
 #[tokio::test]
 async fn tick_git_stall_unit_task_dependency_tick_returns_while_merge_base_blocks() {
     let dir = tempfile::tempdir().unwrap();
@@ -78,23 +121,39 @@ async fn tick_git_stall_unit_task_dependency_tick_returns_while_merge_base_block
     );
     let status = || super::unit_task_deps::unit_status(&fx.store, fx.owner.id, "final");
     assert_eq!(status(), task_core::WorkUnitStatus::Pending);
+    assert!(d.coord.dep_reads().is_running(fx.dep.id));
     assert!(
         !tick_waited_for_git(&mut d, &gate),
         "読みの worker が走っている間の tick も返る"
     );
     assert_eq!(status(), task_core::WorkUnitStatus::Pending);
+
     gate.release(1);
+    d.coord.dep_reads().join(fx.dep.id);
     drop(gate);
+    assert_eq!(d.tick().unwrap().dispatched, 0, "unmerged のまま待つ");
+    assert_eq!(status(), task_core::WorkUnitStatus::Pending);
+
     super::unit_task_deps::git(
         &fx.dep_repo,
         &["merge", "--no-ff", "-m", "merge", &fx.branch],
     );
+    assert_eq!(
+        d.tick().unwrap().dispatched,
+        0,
+        "最後に読めた答えのまま待つ"
+    );
+    d.coord.dep_reads().join(fx.dep.id);
     let running = run_until_state(&mut d, || status() == task_core::WorkUnitStatus::Running).await;
     assert!(
         running,
         "{:?}",
         fx.store.work_units_for(fx.owner.id).unwrap()
     );
+    let met = fx.store.events_for(fx.owner.id).unwrap().into_iter().any(|(_, e)| {
+        matches!(e, Event::WorkUnitTransitioned { key, reason, .. } if key == "final" && reason == "task_dependency_met")
+    });
+    assert!(met, "promoted by the task dependency");
     let stalled = fx
         .store
         .events_for(fx.owner.id)

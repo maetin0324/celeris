@@ -680,11 +680,16 @@ impl Dispatcher {
         task_id: TaskId,
         units: &[task_core::WorkUnitRow],
     ) -> Result<(bool, bool), DispatchError> {
+        // ADR 2026-12-13-tick-git-nfs-stall §21: `task:` 依存先の取り込みの読みは worker の答え（無ければ unit は pending のまま）。
+        #[cfg(test)]
+        let wait_here = !self.test_hooks.git_off_tick;
+        #[cfg(not(test))]
+        let wait_here = false;
         let settled = task_ops::external_deps::settle_external(
             self.store.as_ref(),
             task_id,
             units,
-            self.coord.integrated_deps(),
+            self.coord.dep_reader(wait_here),
         )?;
         Ok((settled.changed, settled.waiting_on_children))
     }

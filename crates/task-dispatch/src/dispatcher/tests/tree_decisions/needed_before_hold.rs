@@ -1596,7 +1596,7 @@ async fn needed_before_hold_settle_external() {
         store.as_ref(),
         owner,
         &units,
-        &std::collections::BTreeSet::new(),
+        task_ops::dep_integration::DepReader::inline(&Default::default()),
     )
     .unwrap();
     assert!(settled.changed);
@@ -1621,7 +1621,7 @@ async fn needed_before_hold_settle_external() {
         store.as_ref(),
         owner,
         &units,
-        &std::collections::BTreeSet::new(),
+        task_ops::dep_integration::DepReader::inline(&Default::default()),
     )
     .unwrap();
     let units = store.work_units_for(owner).unwrap();

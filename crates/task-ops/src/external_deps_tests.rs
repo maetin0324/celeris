@@ -256,7 +256,13 @@ fn needed_before_hold_race_settle_external_stale() {
         });
     }
     let before = last_seq(&store, task_id);
-    let settled = settle_external(&store, task_id, &units, &BTreeSet::new()).unwrap();
+    let settled = settle_external(
+        &store,
+        task_id,
+        &units,
+        crate::dep_integration::DepReader::inline(&Default::default()),
+    )
+    .unwrap();
     assert!(
         replanned.load(Ordering::SeqCst),
         "the hook between settle_external's read and its write replanned a away: {settled:?}"
@@ -354,7 +360,13 @@ fn needed_before_hold_settle_external_dependency_failed_not_held() {
     );
 
     let before = last_seq(&store, task_id);
-    let settled = settle_external(&store, task_id, &units, &BTreeSet::new()).unwrap();
+    let settled = settle_external(
+        &store,
+        task_id,
+        &units,
+        crate::dep_integration::DepReader::inline(&Default::default()),
+    )
+    .unwrap();
     assert!(settled.changed, "{settled:?}");
     let a = store
         .work_units_for(task_id)

@@ -18479,6 +18479,11 @@
           "const": "discarded",
           "description": "人が取り込まないと決めた。",
           "type": "string"
+        },
+        {
+          "const": "reading",
+          "description": "ADR 2026-12-13-tick-git-nfs-stall §21: 取り込まれたかを git で読んでいる（tick の外の worker の答えがまだ無い）。\n答えが出れば上のどれか（または待ち無し）に変わる。人の操作待ちではない。",
+          "type": "string"
         }
       ]
     },
@@ -32227,6 +32232,11 @@
         {
           "const": "cancelled",
           "description": "依存先が cancelled。",
+          "type": "string"
+        },
+        {
+          "const": "reading",
+          "description": "依存先は done で、取り込まれたかを git で読んでいる（M10 の `reading`。ADR 2026-12-13-tick-git-nfs-stall §21）。",
           "type": "string"
         }
       ]

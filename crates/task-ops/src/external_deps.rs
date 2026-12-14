@@ -32,12 +32,12 @@ pub struct ExternalSettle {
 /// しない）。決定の待ちがある unit は同じ transaction で読んだ決定の行と events で `blocked(decision)` に止める（[`judge_settle`] →
 /// `decision::hold::judge_promotion`。`pending` → `blocked`、解放は決定の回答で、戻った `pending` を次の呼び出しが上げる）。
 /// transaction の外で読んだ決定・unit では `ready` を書かない。
-/// dispatcher の `resolve_child_dependencies` が呼ぶ（`integrated` は M10 と同じ取り込み済みの記憶の写し）。
+/// dispatcher の `resolve_child_dependencies` が呼ぶ（`reader` は M10 と同じ取り込みの読み。ADR 2026-12-13-tick-git-nfs-stall §21）。
 pub fn settle_external(
     store: &SqliteStore,
     task_id: TaskId,
     units: &[WorkUnitRow],
-    integrated: &BTreeSet<TaskId>,
+    reader: crate::dep_integration::DepReader<'_>,
 ) -> Result<ExternalSettle, StoreError> {
     if !units
         .iter()
@@ -46,12 +46,7 @@ pub fn settle_external(
         return Ok(ExternalSettle::default());
     }
     let task_deps = match store.get(task_id)? {
-        Some(task) => crate::unit_task_deps::resolve_pending_units(
-            store,
-            &task,
-            units,
-            &mut integrated.clone(),
-        )?,
+        Some(task) => crate::unit_task_deps::resolve_pending_units(store, &task, units, reader)?,
         None => TaskDependencyResolution::default(),
     };
     // ADR 2026-10-11-task-wait-reasons D3: 子の状態での解決と「子待ち」は task-core の `resolve_children`

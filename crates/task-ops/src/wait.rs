@@ -183,6 +183,7 @@ fn plan_waits_of(
     children_by_parent: &HashMap<TaskId, Vec<&Task>>,
     decisions: &mut HashMap<TaskId, Vec<task_core::DecisionRow>>,
     child_slot_limit: Option<usize>,
+    reader: crate::dep_integration::DepReader<'_>,
 ) -> Result<Vec<TaskWait>, OpsError> {
     let root = task_core::tree::root_id_of(task);
     if let std::collections::hash_map::Entry::Vacant(e) = decisions.entry(root) {
@@ -198,9 +199,8 @@ fn plan_waits_of(
     let children = child_facts(store, task, units, children_by_parent)?;
     let mut waits = task_core::plan_waits(units, &children, &keys, child_slot_limit);
     // ADR 2026-11-11-unit-task-dependencies D5（M11）: pending の unit が `task:<id>` で待つ木の外の task（DB と、M10 と同じ
-    // git の祖先判定。`task:` の依存が無ければ何も読まない）。
-    let task_deps =
-        crate::unit_task_deps::resolve_pending_units(store, task, units, &mut Default::default())?;
+    // git の祖先判定をその場で読む。`task:` の依存が無ければ何も読まない）。
+    let task_deps = crate::unit_task_deps::resolve_pending_units(store, task, units, reader)?;
     waits.extend(task_deps.first_wait());
     Ok(waits)
 }
@@ -231,6 +231,10 @@ pub fn task_waits(
         }
     }
     let mut decisions = HashMap::new();
+    // ADR 2026-12-13-tick-git-nfs-stall §21: 一覧・詳細の読み手は tick の thread ではないので、その場で git を読む（1 回の
+    // 呼び出しの中で取り込み済みの答えを共有する）。
+    let reads = crate::dep_integration::DepIntegrationReads::default();
+    let reader = crate::dep_integration::DepReader::inline(&reads);
     for task in &live {
         let mut waits = db.remove(&task.id).unwrap_or_default();
         let units = store.work_units_for(task.id)?;
@@ -241,6 +245,7 @@ pub fn task_waits(
             &children_by_parent,
             &mut decisions,
             memory.child_slot_limit,
+            reader,
         )?);
         let plan = store.execution_plan_active(task.id)?;
         waits.extend(human_gate_waits(

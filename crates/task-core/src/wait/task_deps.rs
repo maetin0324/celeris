@@ -32,6 +32,8 @@ pub enum TaskDependencyCause {
     Failed,
     /// 依存先が cancelled。
     Cancelled,
+    /// 依存先は done で、取り込まれたかを git で読んでいる（M10 の `reading`。ADR 2026-12-13-tick-git-nfs-stall §21）。
+    Reading,
 }
 
 impl TaskDependencyCause {
@@ -44,6 +46,7 @@ impl TaskDependencyCause {
             Self::Discarded => "discarded",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
+            Self::Reading => "reading",
         }
     }
 
@@ -61,6 +64,7 @@ impl From<IntegrationWaitCause> for TaskDependencyCause {
             IntegrationWaitCause::DeliverySkipped => Self::DeliverySkipped,
             IntegrationWaitCause::Held => Self::Held,
             IntegrationWaitCause::Discarded => Self::Discarded,
+            IntegrationWaitCause::Reading => Self::Reading,
         }
     }
 }

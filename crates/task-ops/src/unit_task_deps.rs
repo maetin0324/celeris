@@ -10,18 +10,19 @@ use task_core::{
     TaskDependencyFact, TaskDependencyResolution, TaskId, WorkUnitRow, WorkUnitStatus,
 };
 
-use crate::dep_integration::dependency_integration;
+use crate::dep_integration::{DepReader, dependency_integration};
 
 /// 検証の循環の探索で辿る task の上限（深すぎる鎖で採用を止めない。超えた先は辿らない）。
 const MAX_CYCLE_WALK: usize = 512;
 
 /// D2: `task` の pending の unit が待つ `task:` 依存を解く（`units` は `task` の `work_units_for`）。依存元は計画を持つ `task`。
-/// `integrated` は M10 と同じ取り込み済みの記憶（呼び出し側が持つ）。
+/// `reader` は M10 と同じ取り込みの読み（ADR 2026-12-13-tick-git-nfs-stall §21。dispatcher は tick の外の worker の答え、API は
+/// その場の読み）。
 pub fn resolve_pending_units(
     store: &SqliteStore,
     task: &Task,
     units: &[WorkUnitRow],
-    integrated: &mut BTreeSet<TaskId>,
+    reader: DepReader<'_>,
 ) -> Result<TaskDependencyResolution, StoreError> {
     let ids: BTreeSet<TaskId> = units
         .iter()
@@ -36,7 +37,7 @@ pub fn resolve_pending_units(
         let Some(dep) = store.get(id)? else {
             continue;
         };
-        let integration = dependency_integration(store, task, &dep, integrated)?;
+        let integration = dependency_integration(store, task, &dep, reader)?;
         facts.push(TaskDependencyFact {
             task_id: dep.id,
             status: dep.status,

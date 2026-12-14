@@ -273,7 +273,7 @@ impl WuPrepareRuns {
         }
     }
 
-    /// 次の tick の入口が読む答えを待っているか（`TickReport::wu_prepare_pending`）: worker が走っている、または終わったが未回収で、
+    /// 次の tick の入口が読む答えを待っているか（`TickReport::offtick_pending`）: worker が走っている、または終わったが未回収で、
     /// それをまだ 1 回も報告していない。未回収の答えを報告するのは 1 回だけにする（admission がこの fact より前で止まり続ける WU の
     /// 答えは読まれないので、待ちの間ずっと pending にしない）。
     pub(crate) fn pending(&mut self) -> bool {

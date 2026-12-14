@@ -24,7 +24,7 @@
 //! blocker の絞り込みと予約の刈り込みは、呼び元が `RunSupervisor::run_keys` で渡す実行中の run の鍵だけを見る。
 //! store・時計・試験の ablation は引数で受ける。この module は `dispatcher` module を使わない（D2 の 3）。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -238,8 +238,9 @@ pub(crate) struct ExecutionCoordination<S, C> {
     /// ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D3: 再同期の上限で止めている reviewing の task
     /// （snapshot の `review_resync_halted`。受信箱の attention の元）。review 入口で毎回作り直す。
     review_resync_halted: BTreeMap<TaskId, SnapshotReviewResyncHalted>,
-    /// ADR 2026-10-17-root-dependency-waits-for-integration D2: 既定 branch の祖先と分かった root の依存先（再起動で忘れてよい）。
-    integrated_deps: BTreeSet<TaskId>,
+    /// ADR 2026-10-17-root-dependency-waits-for-integration D2・ADR 2026-12-13-tick-git-nfs-stall §21: 依存先の取り込みの読み
+    /// （tick の外の worker と最後に読めた答え。既定 branch の祖先と分かった依存先を含む。プロセス内メモリのみ、再起動で読み直す）。
+    dep_reads: task_ops::dep_integration::DepIntegrationReads,
     /// ADR-0074「Phase F5-fix7 実装時の明確化」: WU（id）の worktree の用意の一時的な失敗の回数と
     /// 次に試してよい時刻。成功・blocked にしたら消す。プロセス内メモリのみ（再起動で数え直す）。
     wu_prepare_failures: HashMap<String, WuPrepareFailures>,
@@ -294,7 +295,7 @@ impl<S, C> ExecutionCoordination<S, C> {
             review_sync_seq: 0,
             review_sync_runs: ReviewSyncRuns::default(),
             review_resync_halted: BTreeMap::new(),
-            integrated_deps: BTreeSet::new(),
+            dep_reads: task_ops::dep_integration::DepIntegrationReads::default(),
             wu_prepare_failures: HashMap::new(),
             wu_prepare_runs: WuPrepareRuns::default(),
             credential_busy: Arc::new(AtomicBool::new(false)),
@@ -549,18 +550,25 @@ impl<S, C> ExecutionCoordination<S, C> {
     // ---- root の依存先の統合（ADR 2026-10-17） ----
 
     /// root 間の依存先の成果が既定 branch に入るまで待つか（`task_ops::dep_integration::integration_wait`。
-    /// 祖先と分かった依存先を覚える）。
+    /// 読みは `dep_reads` の worker の答え。`wait_here` は試験だけが `true`）。
     pub(crate) fn integration_wait(
-        &mut self,
+        &self,
         store: &SqliteStore,
         task: &Task,
+        wait_here: bool,
     ) -> Result<Option<task_core::TaskWait>, StoreError> {
-        task_ops::dep_integration::integration_wait(store, task, &mut self.integrated_deps)
+        task_ops::dep_integration::integration_wait(store, task, self.dep_reader(wait_here))
     }
 
-    /// 既定 branch の祖先と分かった root の依存先。
-    pub(crate) fn integrated_deps(&self) -> &BTreeSet<TaskId> {
-        &self.integrated_deps
+    /// ADR 2026-12-13-tick-git-nfs-stall §21: この tick の依存先の取り込みの読み手（`wait_here` は試験だけが `true`。
+    /// `TestHooks::git_off_tick` が `false` のとき、その場で git を読む）。
+    pub(crate) fn dep_reader(&self, wait_here: bool) -> task_ops::dep_integration::DepReader<'_> {
+        task_ops::dep_integration::DepReader::new(&self.dep_reads, self.ticks, wait_here)
+    }
+
+    /// 依存先の取り込みの読み（worker と答え）。
+    pub(crate) fn dep_reads(&self) -> &task_ops::dep_integration::DepIntegrationReads {
+        &self.dep_reads
     }
 
     // ---- WU の worktree の用意の失敗（ADR-0074 F5-fix7） ----
@@ -1247,8 +1255,8 @@ mod tests {
                 "checking",
                 "cluster_waiting",
                 "credential_busy",
+                "dep_reads",
                 "dispatch_waits",
-                "integrated_deps",
                 "integrating",
                 "last_tick_gap_ms",
                 "last_tick_started",

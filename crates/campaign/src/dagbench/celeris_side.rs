@@ -1141,7 +1141,7 @@ impl CelerisSide {
 
     /// 静止（全ての in-flight が論理時計待ちで、tick を回しても何も起きない）か。`reads_pending` は dispatcher が答えを
     /// 待つ tick の外の読みが残っているか: repo facts の読み（[`task_dispatch::repo_facts::RepoFacts::pending_reads`]）が
-    /// 走っている、または WU の起動の用意の答えを入口がまだ読んでいない（`TickReport::wu_prepare_pending`）。その間
+    /// 走っている、または tick の外の worker の答えを読み手がまだ読んでいない（`TickReport::offtick_pending`）。その間
     /// dispatcher は dispatch を見送っており、答えが揃えば次の tick で起こすので、静止と数えない（ADR 2026-12-13-tick-git-nfs-stall
     /// 付記「dagbench の drive と repo facts の読み」・§20）。
     fn quiescent(&self, reads_pending: bool, last_gen: &mut u64, stable: &mut u32) -> bool {
@@ -1221,7 +1221,7 @@ impl CelerisSide {
                 ));
             }
             let reads = self.dispatcher.repo_facts().pending_reads();
-            let pending = reads.is_pending() || report.wu_prepare_pending;
+            let pending = reads.is_pending() || report.offtick_pending;
             if self.quiescent(pending, &mut last_gen, &mut stable) {
                 let next_sleeper = self.shared.clock.lock().sleepers.values().min().copied();
                 let next_arrival = (self.submitted.len() < n)

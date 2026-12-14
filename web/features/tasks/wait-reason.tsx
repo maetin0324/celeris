@@ -72,7 +72,9 @@ export function waitReason(wait: TaskWait): string {
         ? `依存先 ${wait.task_id} の取り込みが見送られた: ${wait.detail}`
         : wait.cause === "unmerged"
           ? `依存先 ${wait.task_id} の成果が main に未取り込み`
-          : `依存先 ${wait.task_id} は取り込まれない（${wait.cause === "held" ? "保留" : "破棄"}）`;
+          : wait.cause === "reading"
+            ? `依存先 ${wait.task_id} の取り込みを確かめている`
+            : `依存先 ${wait.task_id} は取り込まれない（${wait.cause === "held" ? "保留" : "破棄"}）`;
     case "task_dependency":
       return `unit ${wait.unit_keys.join(", ")} が task ${wait.task_id} を待っている（${taskDependencyCause(wait.cause)}）`;
   }
@@ -95,6 +97,8 @@ function taskDependencyCause(cause: TaskDependencyCause): string {
       return "依存先が失敗";
     case "cancelled":
       return "依存先が中止";
+    case "reading":
+      return "取り込みを確かめている";
   }
 }
 

@@ -271,12 +271,11 @@ impl Dispatcher {
             .keys()
             .copied()
             .collect();
-        let memory = task_ops::wait::MemoryWaits::from_waits(
-            self.snapshot_task_waits()
-                .into_iter()
-                .map(|w| (w.task_id, w.wait)),
-        )
-        .with_child_slot_limit(self.config.execution.limits.tree.max_parallel_child_tasks);
+        let waits = self.snapshot_task_waits().into_iter();
+        // ADR 2026-12-13-tick-git-nfs-stall §21: `task:` 依存の取り込みは tick の外の worker の答えを読む（git を待たない）。
+        let memory = task_ops::wait::MemoryWaits::from_waits(waits.map(|w| (w.task_id, w.wait)))
+            .with_child_slot_limit(self.config.execution.limits.tree.max_parallel_child_tasks)
+            .with_dep_reader(self.coord.dep_reader());
         let facts = task_ops::stagnation::gather(
             self.store.as_ref(),
             self.config.releases_dir.as_deref(),

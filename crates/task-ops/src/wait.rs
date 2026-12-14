@@ -15,16 +15,19 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::OpsError;
 use crate::daemon::DaemonSnapshot;
+use crate::dep_integration::{DepIntegrationReads, DepReader};
 
 /// DB の外から渡す待ちの材料: dispatcher のメモリの見送り理由（task ごとに 1 件。`DaemonSnapshot.task_waits` の写し）と、
-/// 実効の `max_parallel_child_tasks`（ADR 2026-11-24-paused-children-free-child-slots D3。`None` なら枠の待ちを推測しない）。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct MemoryWaits {
+/// 実効の `max_parallel_child_tasks`（ADR 2026-11-24-paused-children-free-child-slots D3。`None` なら枠の待ちを推測しない）と、
+/// 依存先の取り込みの読み手（ADR 2026-12-13-tick-git-nfs-stall §21。`None` ならその場で git を読む）。
+#[derive(Debug, Clone, Default)]
+pub struct MemoryWaits<'a> {
     waits: HashMap<TaskId, TaskWait>,
     child_slot_limit: Option<usize>,
+    dep_reader: Option<DepReader<'a>>,
 }
 
-impl MemoryWaits {
+impl<'a> MemoryWaits<'a> {
     /// D4: snapshot が古すぎない（`last_tick_at` から `tick_ms × 10` 以内）ときだけ使う。古ければ空（推測しない）。
     pub fn from_snapshot(snapshot: Option<&DaemonSnapshot>, now: OffsetDateTime) -> Self {
         let Some(s) = snapshot else {
@@ -44,7 +47,7 @@ impl MemoryWaits {
                 .iter()
                 .map(|w| (w.task_id, w.wait.clone()))
                 .collect(),
-            child_slot_limit: None,
+            ..Self::default()
         }
     }
 
@@ -52,8 +55,16 @@ impl MemoryWaits {
     pub fn from_waits(waits: impl IntoIterator<Item = (TaskId, TaskWait)>) -> Self {
         Self {
             waits: waits.into_iter().collect(),
-            child_slot_limit: None,
+            ..Self::default()
         }
+    }
+
+    /// ADR 2026-12-13-tick-git-nfs-stall §21: dispatcher の tick の読み手（停滞の判定）が自分の依存先の取り込みの読み手を渡す。
+    /// `task:` 依存の取り込みは tick の外の worker の答えを読み、答えが無ければ `reading` の待ちにする（tick の thread で git を
+    /// 待たない）。渡さない読み手（API の一覧・詳細・受信箱）はその場で git を読む。
+    pub fn with_dep_reader(mut self, reader: DepReader<'a>) -> Self {
+        self.dep_reader = Some(reader);
+        self
     }
 
     /// ADR 2026-11-24-paused-children-free-child-slots D3: daemon と同じ実効の `max_parallel_child_tasks`（API は
@@ -183,7 +194,7 @@ fn plan_waits_of(
     children_by_parent: &HashMap<TaskId, Vec<&Task>>,
     decisions: &mut HashMap<TaskId, Vec<task_core::DecisionRow>>,
     child_slot_limit: Option<usize>,
-    reader: crate::dep_integration::DepReader<'_>,
+    reader: DepReader<'_>,
 ) -> Result<Vec<TaskWait>, OpsError> {
     let root = task_core::tree::root_id_of(task);
     if let std::collections::hash_map::Entry::Vacant(e) = decisions.entry(root) {
@@ -231,10 +242,12 @@ pub fn task_waits(
         }
     }
     let mut decisions = HashMap::new();
-    // ADR 2026-12-13-tick-git-nfs-stall §21: 一覧・詳細の読み手は tick の thread ではないので、その場で git を読む（1 回の
-    // 呼び出しの中で取り込み済みの答えを共有する）。
-    let reads = crate::dep_integration::DepIntegrationReads::default();
-    let reader = crate::dep_integration::DepReader::inline(&reads);
+    // ADR 2026-12-13-tick-git-nfs-stall §21: dispatcher の読み手は渡された worker の答えを読む。渡さない読み手（API の一覧・
+    // 詳細・受信箱）はその場で git を読む（1 回の呼び出しの中で取り込み済みの答えを共有する）。
+    let reads = DepIntegrationReads::default();
+    let reader = memory
+        .dep_reader
+        .unwrap_or_else(|| DepReader::inline(&reads));
     for task in &live {
         let mut waits = db.remove(&task.id).unwrap_or_default();
         let units = store.work_units_for(task.id)?;

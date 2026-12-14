@@ -388,7 +388,7 @@ impl ApiState {
     }
 
     /// ADR 2026-10-11-task-wait-reasons D4: 最後の tick の dispatcher のメモリの見送り理由（古い snapshot は空）。
-    pub(crate) fn memory_waits(&self) -> task_ops::wait::MemoryWaits {
+    pub(crate) fn memory_waits(&self) -> task_ops::wait::MemoryWaits<'static> {
         task_ops::wait::MemoryWaits::from_snapshot(
             self.inner.daemon.borrow().as_ref(),
             time::OffsetDateTime::now_utc(),

@@ -598,6 +598,15 @@ async fn tick_git_stall_eval_cleanup_tick_returns_while_worktree_remove_blocks()
         "error: {:?}",
         trial.error
     );
+    let worktree = std::path::PathBuf::from(trial.worktree_path.as_deref().unwrap());
+    assert!(
+        !tick_waited_for_git(&mut d, &gate),
+        "片付けの worker が git を待つ間の tick も返る"
+    );
+    assert!(worktree.is_dir(), "git が返るまで worktree は残る");
+    gate.release(1);
+    d.settle_workspace_cleanup();
+    assert!(!worktree.exists(), "git が返った後に worktree が消える");
 }
 
 /// The run builds into the trial's target; once the hidden check has scored the trial the target
@@ -630,7 +639,8 @@ async fn eval_trial_target_removed_after_scoring() {
     assert_eq!(req.cargo_target_dir.as_ref(), Some(&target));
     assert!(!target.exists(), "{}", target.display());
     assert!(released(&lease));
-    // The work tree is removed as before.
+    // The work tree is removed as before (by the cleanup worker, ADR 2026-12-13-tick-git-nfs-stall §17).
+    d.settle_workspace_cleanup();
     assert!(!std::path::Path::new(trial.worktree_path.as_deref().unwrap()).exists());
 }
 
@@ -880,6 +890,7 @@ async fn eval_recovery_errors_trial_of_dead_owner_and_cancels_run_row() {
             Some("interrupted: eval recovery: the instance that started the run is gone"),
             "{label}"
         );
+        next.settle_workspace_cleanup();
         assert!(!worktree.exists(), "{label}: {}", worktree.display());
         assert!(!target.exists(), "{label}: {}", target.display());
         assert!(released(&lease), "{label}");
@@ -1036,6 +1047,7 @@ async fn live_handoff_keeps_running_eval_trial() {
     let scored = only_trial(&store, &batch_id);
     assert_eq!(scored.status, S::Passed, "error: {:?}", scored.error);
     assert_eq!(scored.check_exit, Some(0));
+    next.settle_workspace_cleanup();
     assert!(!worktree.exists(), "{}", worktree.display());
     reconcile_ownerless_now(&mut next);
     assert_eq!(
@@ -1466,6 +1478,7 @@ async fn eval_cleanup_refuses_paths_outside_roots() {
             Some("interrupted: eval recovery: the instance that started the run is gone")
         );
     }
+    d.settle_workspace_cleanup();
     assert!(!inside.exists(), "{}", inside.display());
     assert!(foreign.join("keep.txt").is_file());
     assert!(linked_to.join("keep.txt").is_file());

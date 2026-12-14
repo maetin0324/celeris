@@ -242,6 +242,13 @@ enum WorkspaceCleanupJob {
         task_id: TaskId,
         workspaces: task_worker::TaskWorkspaces,
     },
+    /// 評価 run の終端: 試行の worktree を `git worktree remove` し、残りを消す（ADR 2026-10-14-eval-verify-isolation D2。
+    /// `worktree` が試行の root の下にあることは tick が確かめてから渡す）。
+    RemoveEvalWorktree {
+        trial_id: String,
+        repo: PathBuf,
+        worktree: PathBuf,
+    },
 }
 
 /// §17: 片付けの blocking worker（同時に 1 本）。process 内の導出値で、状態の正本は store と git。再起動で失われる
@@ -249,6 +256,8 @@ enum WorkspaceCleanupJob {
 #[derive(Default)]
 struct WorkspaceCleanupFlight {
     running: Option<(std::thread::JoinHandle<()>, Instant)>,
+    /// tick の片付けの段の外で決まった片付け（評価 run の worktree）。次に worker を起こすときに渡す。
+    queued: std::sync::Mutex<Vec<WorkspaceCleanupJob>>,
 }
 
 impl WorkspaceCleanupFlight {
@@ -278,6 +287,22 @@ impl WorkspaceCleanupFlight {
             tracing::warn!("workspace cleanup: the worker panicked");
         }
         false
+    }
+
+    fn queue(&self, job: WorkspaceCleanupJob) {
+        self.queued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(job);
+    }
+
+    fn take_queued(&self) -> Vec<WorkspaceCleanupJob> {
+        std::mem::take(
+            &mut *self
+                .queued
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     /// `jobs` を blocking worker で走らせる（空なら何もしない）。tick はその終わりを待たない。
@@ -342,6 +367,25 @@ fn run_workspace_cleanup(store: &SqliteStore, jobs: Vec<WorkspaceCleanupJob>) {
                 });
                 if let Err(e) = recorded {
                     tracing::warn!(%task_id, error = %e, "workspace cleanup: could not record the uncommitted changes");
+                }
+            }
+            WorkspaceCleanupJob::RemoveEvalWorktree {
+                trial_id,
+                repo,
+                worktree,
+            } => {
+                let path = worktree.to_string_lossy();
+                let _ = task_ops::changes::git(
+                    &repo,
+                    &["worktree", "remove", "--force", &path],
+                    task_ops::changes::GIT_WRITE_TIMEOUT,
+                );
+                match std::fs::remove_dir_all(&worktree) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        tracing::warn!(%trial_id, worktree = %worktree.display(), error = %e, "eval trials: could not remove the work tree");
+                    }
                 }
             }
         }
@@ -918,7 +962,20 @@ impl<C> HostMaintenance<C> {
         if self.workspace_cleanup.still_running() {
             return Ok(());
         }
-        let mut jobs = Vec::new();
+        let mut jobs = self.workspace_cleanup.take_queued();
+        // store の読みが途中で失敗しても、手放した作業場所と待ちの片付けは worker に渡す（失わない）。
+        let planned = self.plan_cleanup_jobs(inputs, in_flight, &mut jobs);
+        self.workspace_cleanup.start(inputs.store.clone(), jobs);
+        planned
+    }
+
+    /// [`Self::cleanup_cancelled_worktrees`] の判断の部分: 片付ける task を決め、記録を手放して `jobs` に積む（git は呼ばない）。
+    fn plan_cleanup_jobs(
+        &mut self,
+        inputs: &MaintenanceInputs<'_>,
+        in_flight: &HashSet<TaskId>,
+        jobs: &mut Vec<WorkspaceCleanupJob>,
+    ) -> Result<(), StoreError> {
         let ids: Vec<TaskId> = self.task_workspaces.keys().copied().collect();
         for id in ids {
             // まだ走っている／判定中なら store も読まない（やり直しは同じ worktree を使い回す）。
@@ -971,8 +1028,23 @@ impl<C> HostMaintenance<C> {
                 }
             }
         }
-        self.workspace_cleanup.start(inputs.store.clone(), jobs);
         Ok(())
+    }
+
+    /// §17: 評価 run の試行の worktree の片付けを片付けの worker に回す（次の片付けの段で起こす）。`worktree` は
+    /// 呼び出し側が試行の root の下と確かめた実 path。
+    pub(crate) fn queue_eval_worktree_removal(
+        &self,
+        trial_id: &str,
+        repo: &Path,
+        worktree: PathBuf,
+    ) {
+        self.workspace_cleanup
+            .queue(WorkspaceCleanupJob::RemoveEvalWorktree {
+                trial_id: trial_id.to_string(),
+                repo: repo.to_path_buf(),
+                worktree,
+            });
     }
 
     /// 試験用: 片付けの blocking worker が走っているか。

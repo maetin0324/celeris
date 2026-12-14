@@ -288,21 +288,13 @@ impl Dispatcher {
                 }
             }
             match within {
-                Ok(real) => {
-                    let _ = std::process::Command::new("git")
-                        .arg("-C")
-                        .arg(&trial.repo)
-                        .args(["worktree", "remove", "--force"])
-                        .arg(&real)
-                        .output();
-                    match std::fs::remove_dir_all(&real) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(e) => {
-                            tracing::warn!(trial_id = %trial.trial_id, worktree = %real.display(), error = %e, "eval trials: could not remove the work tree");
-                        }
-                    }
-                }
+                // ADR 2026-12-13-tick-git-nfs-stall §17: `git worktree remove` と削除は片付けの worker が走らせる
+                // （tick はその終わりを待たない）。
+                Ok(real) => self.maint.queue_eval_worktree_removal(
+                    trial.trial_id.as_str(),
+                    Path::new(trial.repo.as_str()),
+                    real,
+                ),
                 Err(why) => {
                     tracing::warn!(trial_id = %trial.trial_id, worktree = %path, %why, "eval trials: refused to remove a work tree outside the trial's root");
                 }

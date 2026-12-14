@@ -184,6 +184,16 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// 試験用（ADR 2026-12-13-tick-git-nfs-stall §17）: 片付けの worker の終わりを待ち、待ちに積まれた片付け（評価 run の
+    /// worktree）も起こして終わりまで待つ（出来事待ち）。
+    #[cfg(test)]
+    pub(crate) fn settle_workspace_cleanup(&mut self) {
+        self.maint.join_workspace_cleanup();
+        self.cleanup_cancelled_worktrees()
+            .expect("workspace cleanup pass");
+        self.maint.join_workspace_cleanup();
+    }
+
     /// run（`running`）か review（`reviewing`）が走っている task（`RunSupervisor::runs_for_task` が 1 以上か判定中）。
     pub(super) fn tasks_in_flight(&self) -> std::collections::HashSet<TaskId> {
         self.supervisor

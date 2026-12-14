@@ -789,3 +789,83 @@ task 01M9TK04JT56WR2PND2M4VR6ZX（進捗 `agent-docs/progress/2026-12-14-git-lau
 **範囲外で残すもの**: `local_worktree::git_admin_dirs` の上限なしの `Command::output()`（codex の run の準備で worktree の管理領域を読む。tick と handoff の
 外。`GIT_DIR` などを消す環境が要る）、`releases.rs` の `git_status`、`eval_trials.rs` の検査と版の読み、`routing-eval` の `recheck` の `try_wait` の
 起動、task-dispatch の `integration.rs` などの上限なしの git（§7）。どれも 2 つの上限つき起動の統合の外で、別の後続で扱う。
+
+## 20. wu-prepare-offtick: WU の起動の用意（worktree と範囲の基点）の git を tick の外の worker へ（2026-12-14）
+
+task 01M9TKRZ0PH8VW6176H4X0EGS8（進捗 `agent-docs/progress/2026-12-14-wu-prepare-offtick.md`）。task 01M9T1CGCHWKGSQB93PNDQ4NAR の進捗の「提案」1 の
+(b)（WU の起動と段の統合）を扱う。trace (d) の表の #5・#6・#7・#9・#18 を今の main で確かめ直した表（移した・残した理由）は進捗に置く。
+
+実装前 brief:
+1. 原因: dispatch の入口 `Dispatcher::dispatch_one`（tick の段 `dispatch_ready`）は、WU の run の admission の fact `WorkUnitFact::Workspace`・`ScopeEnv`
+   を集めるときに、Task と WU の worktree の `git worktree prune`・`add`（`LocalWorktree::ensure_blocking`・`integration::ensure_wu_worktree`）、
+   replan の後の WU ブランチの退避（`integration::archive_wu_branch`）、基点の解決（`integration::rev_parse`・`dependency_base`）、範囲の基点の
+   snapshot（`dispatcher/wu_base.rs` の `scope_env`。上限なしの `rev-parse`・`read-tree`・`add`・`write-tree`・`commit-tree`・`ls-files`・
+   `update-ref`）を tick の thread で同期に走らせる。NFS で返らなければ tick が返らない（D1 違反）。
+2. owner: WU の起動の判断（admission の順と止め方）は `Dispatcher::dispatch_one` と `dispatch_admission::admit`（変えない）。用意の失敗の
+   backoff と、用意の worker と答えの状態は `ExecutionCoordination`（既に `wu_prepare_failures` を持つ。ADR 2026-11-11 dispatcher-state-ownership D1）。
+   git を走らせる部分は新しい module `crate::wu_prepare`（`dispatcher` を使わない。`dispatcher` → ここ の一方向。`wu_base.rs` は
+   `wu_prepare/scope.rs` に移した）。
+3. 再利用: §18 の `ReviewSyncRuns`（task ごとの std の thread・`JoinHandle`・`still running` の log・試験用の切替）と同じ形、D5 の「答えが無ければ
+   見送り、揃った後の tick が今までと同じ判断で進める」、`integration` の関数（変えない）、`scope_env`（中身は変えない）、§17 の偽の git
+   （`GitGate`・`tick_waited_for_git`）。
+4. 選択肢:
+   - **採用**: 2 つの fact を「store から仕事（`WorkspaceJob`・`ScopeJob`）を決める部分」と「git を走らせる部分」に分け、後者を WU と仕事の種類ごとの
+     worker（std の thread）で走らせる。答えが無ければ入口はその WU を見送り（`Ok(false)`、`wu_prepare_pending`）、答えが揃った後の入口が今までと
+     同じ admission の順（`Workspace` → disk → `ScopeEnv`）で進める。
+   - 2 つの fact を 1 つの worker の仕事にまとめる: tick は 1 つ減るが、範囲の基点の snapshot を disk の判定より前に取ることになり、admission の順
+     （ADR 2026-11-14 dispatch-admission-order）が変わる。採らない。
+   - 用意の答えを DB に持つ（「worktree の用意を待つ」WU の状態を足す）: 再起動を跨げるが、task-core の型・migration・画面の変更になる。用意は冪等で
+     git の状態から作り直せるので process 内に持つ。
+5. 新しい状態・分岐・fallback・port: process 内の `WuPrepareRuns`（`ExecutionCoordination` の欄 `wu_prepare_runs`。WU と種類ごとの仕事・開始時刻・
+   `JoinHandle`・答え）。試験用の切替は §18 の `TestHooks::review_sync_off_tick` を `git_off_tick` に改名して 1 つにした（既定 `false` は、入口が
+   起こした worker の終わりをその場で待つ。本番には無い）。fallback・port は無し。
+6. 撤去: `dispatch_one` の `ScopeEnv` の中の `ensure_blocking` と `scope_env` の同期の呼び出し、`prepare_work_unit_workspace` の中の git の呼び出し
+   （worker の `prepare_workspace` に移した。写しは残さない）、`dispatcher/wu_base.rs`（`wu_prepare/scope.rs` へ移した）、`dispatcher.rs` の
+   `WorkUnitWorkspace`・`WuPrepareError` の定義（`wu_prepare` へ移した）、試験用の切替の名前 `review_sync_off_tick`。
+7. 不変条件: tick の thread は WU の起動の用意の git を待たない（`tick_git_stall_wu_prepare_tick_returns_while_worktree_add_and_scope_block`）。用意が
+   揃うまで WU の run は起きず、揃った後の入口が同じ worktree・範囲の基点で run を起こす（同じ試験と、既存の並列 WU・replan の試験。`replan_rebase.rs`
+   の 3 件・`work_units.rs` の並列の試験は判定を変えていない）。
+
+決定:
+- **worker は WU と種類ごとに高々 1 本。** `WorkUnitFact::Workspace` は `WuPrepareRuns::workspace`、`ScopeEnv` は `WuPrepareRuns::scope` に仕事を渡す。
+  同じ仕事の答えがあれば使い、走っていれば見送り、無ければ worker を起こして見送る。仕事（Task の作業場所・WU の key・`rebase_pending`・
+  `base_commit`・同じ工程の依存先の行・ブランチの接頭辞）が変われば答えを捨ててやり直す。
+- **worktree の答えは範囲の基点を使うまで残す。** 入口は tick ごとに admission の fact を集め直すので、`Workspace` の成功の答えは `ScopeEnv` の答えを
+  使うときまで残す（disk の待ちの間も残る）。`ScopeEnv` の答えを使ったら、その WU の答えを両方捨てる（この後で admission が route などで止まれば、
+  次の入口は用意をやり直す。用意は冪等）。失敗の答えは使った時に捨て、今までどおり `retry_wu_prepare` の backoff（`MAX_WU_PREPARE_ATTEMPTS`）に渡す。
+  使われない答えは 600 s で捨てる（作業場所が変わった古い答えを使い続けない）。`ScopeJob` の worker は worktree を `ensure_blocking` で確かめ直してから
+  snapshot を取る（今までと同じ）。
+- **`in_flight` に数えない。** draining の instance は新しい WU を起こさない（worker も起こさない）。走っている worker を待つと、上限の無い `scope` の
+  git（`wu_prepare/scope.rs` は今までどおり `Command::output()`）が handoff を止めうる。途中で process が終わったときの扱いは下の再起動の節。
+
+**結果を待つ間の状態の見せ方:**
+- WU は `pending`・`ready` のまま（`running` にならない）、task の状態も変わらない（並列 WU の 1 本目なら task は ready、2 本目以降は running）。WU の run は起きず、GUI は
+  今までの dispatch 前の待ちと同じ表示。入口は `wu_prepare_pending; started off the tick`（debug）を出し、worker が走っている間は tick ごとに
+  `work unit prepare still running`（`work_unit_id`・`kind`・`running_secs`。600 s 未満は debug、以上は warn。§17・§18 と同じ閾値）を出す。
+  `TaskWait` は足していない（見送りは D5 の `repo_facts_pending` と同じ扱いで、`report.idle` にも数えない。task は ready か running なので idle にならない）。
+- git が返らない間も tick は返り、`slow tick` の段 `dispatch_ready` にその時間は入らない。git が返った後の入口が、今までと同じ処理（用意の失敗は
+  `on_work_unit_prepare_failed` の記録と backoff、成功なら WU の run の起動）に進む。WU の起動は、用意を始めてから少なくとも 2 tick（worktree・範囲の
+  基点）遅れる。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- worker と答えは process 内だけにある。用意の途中で process が終わると答えは失われ、DB には何も書いていない（WU の行・events は入口が答えを
+  使うときと run の起動のときに書く）。次の daemon の入口は用意を最初からやり直す。`ensure_blocking`・`ensure_wu_worktree` は既にある worktree を
+  使い回し、登録だけ残った worktree は `git worktree prune` で掃く。範囲の基点は `snapshot.json` を rename で置くので、途中で切れたら作り直し、
+  置けていれば読むだけ（WU id ごと。今までと同じ）。`rebase_pending` の WU で退避が済んでいれば、次の `archive_wu_branch` は退避するブランチが
+  無く、新しい起点から作り直す。今までの code で tick の途中で process が終わったときと同じ。
+- live handoff では、旧い daemon の worker の git の子が process の後も残りうる。新しい daemon の用意と同じ worktree に重なると、git の錠で片方が
+  失敗し、一時的な失敗として backoff の後にやり直す（今までの「同じ repo に複数の task が worktree を作る」ときと同じ扱い）。
+
+**残したもの（同じ D1 の原則で後続が移す。理由は進捗の表）:** 段の統合（`start_integration` の `ensure_blocking`・`finish_phase_integration` の
+`remove_wu_worktree`・`schedule_merge_repair` の `diff_stat`・木の子の `child_base_commit`・`remove_integrated_child_worktrees`）、WU の完了処理
+（`commit_work_unit` の `commit_all`・`worker_finish.rs` の `uncommit`・`tree_units.rs` の `uncommit_since`・WU の検査の前の `scope_env`（作らない読み））、
+run の開始 HEAD と write-set（`write_set_record.rs`）、run の文脈の `repo_doc_items`。どれも結果をその tick の状態遷移・起動の引数に使う。
+
+試験:
+- `tick_git_stall_wu_prepare_tick_returns_while_worktree_add_and_scope_block`（`dispatcher/tests/tick_git_stall_wu_prepare.rs`）: phase のある WU の
+  `git worktree add -b celeris-wu/<task>/<key>` と範囲の基点の `git ls-files --others --exclude-standard` を FIFO で止め、tick が返ること、worker が走って
+  いる間の tick も返り WU の run を起こさないこと、gate を開けた後に WU の worktree と `refs/celeris/wu-base/<wu_id>` ができ、その後の tick が WU の run を
+  1 回起こして task が `done` になることを確かめる。直す前の code では tick が 2 本の git で止まり、観測の上限（5 s）ごとに見張りが gate を開けて落ちる
+  （exit 100、10.3 s）。見張り（`tick_waited_for_git`）は tick が返るまで 5 s ごとに 1 本開けるようにした（同じ tick が 2 本以上の git で止まっても試験が終わる）。
+- 既存の WU・replan の試験は判定を変えていない（既定の `git_off_tick = false` で入口が worker の終わりを待つ。`replan_rebase.rs` の fixture は
+  `prepare_work_unit_workspace` に `wait_here = true` を渡す）。

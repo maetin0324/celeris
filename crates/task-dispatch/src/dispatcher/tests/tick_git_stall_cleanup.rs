@@ -134,6 +134,19 @@ async fn tick_git_stall_cancel_cleanup_tick_returns_while_worktree_remove_blocks
         !tick_waited_for_git(&mut d, &gate),
         "tick は片付けの git（worktree remove）の終わりを待たない"
     );
+    assert!(tree.is_dir(), "git が返るまで worktree は残る");
+    assert!(d.maint.workspace_cleanup_running());
+    assert!(
+        !tick_waited_for_git(&mut d, &gate),
+        "片付けの worker が走っている間の tick も返る"
+    );
+    assert!(
+        d.maint.workspace_cleanup_running(),
+        "走っている間は 2 本目を起こさない（同じ worker が git を待っている）"
+    );
+
+    gate.release(1);
+    d.maint.join_workspace_cleanup();
     assert!(!tree.exists(), "git が返った後に worktree が消える");
     assert!(
         !git_ok(

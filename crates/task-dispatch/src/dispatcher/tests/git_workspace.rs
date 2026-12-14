@@ -419,8 +419,9 @@ async fn a_worktree_survives_the_terminal_state_together_with_its_branch() {
     let _ = planned_workspaces(&d, &task);
     assert_eq!(d.tick().unwrap().dispatched, 1);
     finish_worker_and_review(&mut d, task.id).await;
-    // 終端に達した次の tick で「片付け」が回っても消えない。
+    // 終端に達した次の tick で「片付け」が回っても消えない（片付けの worker の終わりまで待つ）。
     d.tick().unwrap();
+    d.maint.join_workspace_cleanup();
 
     let task_dir = root.path().join(task.id.to_string());
     assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Done);
@@ -487,6 +488,8 @@ async fn cancelling_a_task_removes_its_worktree_and_branch() {
         .apply_transition(task.id, task_core::Trigger::Cancel, None)
         .unwrap();
     d.tick().unwrap();
+    // ADR 2026-12-13-tick-git-nfs-stall §17: 片付けの git は tick の外の worker が走らせる。その終わりを待つ。
+    d.maint.join_workspace_cleanup();
 
     assert_eq!(
         store.get(task.id).unwrap().unwrap().status,
@@ -595,6 +598,8 @@ async fn a_dirty_worktree_is_kept_and_a_progress_line_is_appended() {
     let mut d = worktree_dispatcher(store.clone(), adapter, root.path(), None);
     run_until_terminal(&mut d, &store, &[task.id]).await;
     d.tick().unwrap();
+    // ADR 2026-12-13-tick-git-nfs-stall §17: `status --porcelain` と記録は tick の外の worker が行う。その終わりを待つ。
+    d.maint.join_workspace_cleanup();
 
     let tree = root.path().join(task.id.to_string()).join("tree");
     assert!(
@@ -617,6 +622,7 @@ async fn a_dirty_worktree_is_kept_and_a_progress_line_is_appended() {
     );
     // 2 回目の tick で重ねて積まない（記録は片付けたら落とす）。
     d.tick().unwrap();
+    d.maint.join_workspace_cleanup();
     let again = store
         .events_for(task.id)
         .unwrap()

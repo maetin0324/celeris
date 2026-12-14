@@ -125,6 +125,8 @@ pub struct HostMaintenance<C> {
     /// **終端では消さない**（差分を見るために残す）。消すのは**中止**（cancel）のときだけで、worktree と
     /// ブランチを消す。再起動では失われる（残った worktree は人が `git worktree remove` する）。
     task_workspaces: HashMap<TaskId, task_worker::TaskWorkspaces>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §17: `task_workspaces` から手放した作業場所の git を走らせる blocking worker。
+    workspace_cleanup: WorkspaceCleanupFlight,
     /// ADR 2026-11-08-health-enforcement-loop D6: 実行中の全体棚卸し（cron の job ごとの Busy の印）。
     health_inventory: InventoryRuns,
     /// ADR 2026-11-02-ts-control-layer-boundary 付記 S2・S5: TS の比較の状態（mode の表・記録の store・in-flight の比較・
@@ -146,6 +148,7 @@ impl<C: Default> Default for HostMaintenance<C> {
             removing_repo_targets: Arc::new(AtomicBool::new(false)),
             scratch: ScratchState::default(),
             task_workspaces: HashMap::new(),
+            workspace_cleanup: WorkspaceCleanupFlight::default(),
             health_inventory: InventoryRuns::default(),
             script_compare: C::default(),
         }
@@ -219,6 +222,129 @@ pub(crate) fn plan_workspace_cleanup(in_flight: bool, status: Option<Status>) ->
         Some(Status::Cancelled) => WorkspaceCleanup::RemoveCancelled,
         Some(status) if status.is_terminal() => WorkspaceCleanup::KeepTerminal,
         Some(_) => WorkspaceCleanup::Wait,
+    }
+}
+
+/// ADR 2026-12-13-tick-git-nfs-stall §17: 片付けの worker が走り続けたら warn に上げる経過時間
+/// （配送の pass の `delivery pass still running` と同じ 600 s）。
+const WORKSPACE_CLEANUP_WARN_AFTER: Duration = Duration::from_secs(600);
+
+/// §17: tick が決めた片付けの 1 件。git を伴う部分だけを持ち、[`run_workspace_cleanup`] が blocking worker で走らせる。
+enum WorkspaceCleanupJob {
+    /// 中止: worktree とブランチを消す。target の錠は git が終わるまで持つ（作業場所の刈り取りと重ねない）。
+    RemoveCancelled {
+        task_id: TaskId,
+        workspaces: task_worker::TaskWorkspaces,
+        _locks: Vec<task_worker::workspace_targets::TargetLock>,
+    },
+    /// 終端: 残し、未コミットの変更があれば `WorkerProgress` を 1 行積む。
+    KeepTerminal {
+        task_id: TaskId,
+        workspaces: task_worker::TaskWorkspaces,
+    },
+}
+
+/// §17: 片付けの blocking worker（同時に 1 本）。process 内の導出値で、状態の正本は store と git。再起動で失われる
+/// （手放した作業場所は記録ごと消え、worktree は人の手に残る。`task_workspaces` の再起動の扱いと同じ）。
+#[derive(Default)]
+struct WorkspaceCleanupFlight {
+    running: Option<(std::thread::JoinHandle<()>, Instant)>,
+}
+
+impl WorkspaceCleanupFlight {
+    /// 前の worker がまだ走っていれば経過秒数を log に出して `true`。終わっていれば回収して `false`。
+    fn still_running(&mut self) -> bool {
+        let Some((handle, started)) = &self.running else {
+            return false;
+        };
+        if !handle.is_finished() {
+            let running = started.elapsed();
+            if running >= WORKSPACE_CLEANUP_WARN_AFTER {
+                tracing::warn!(
+                    running_secs = running.as_secs(),
+                    "workspace cleanup still running"
+                );
+            } else {
+                tracing::debug!(
+                    running_secs = running.as_secs(),
+                    "workspace cleanup still running"
+                );
+            }
+            return true;
+        }
+        if let Some((handle, _)) = self.running.take()
+            && handle.join().is_err()
+        {
+            tracing::warn!("workspace cleanup: the worker panicked");
+        }
+        false
+    }
+
+    /// `jobs` を blocking worker で走らせる（空なら何もしない）。tick はその終わりを待たない。
+    fn start(&mut self, store: Arc<SqliteStore>, jobs: Vec<WorkspaceCleanupJob>) {
+        if jobs.is_empty() {
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name("celeris-workspace-cleanup".to_string())
+            .spawn(move || run_workspace_cleanup(&store, jobs));
+        match spawned {
+            Ok(handle) => self.running = Some((handle, Instant::now())),
+            Err(e) => {
+                tracing::warn!(error = %e, "workspace cleanup: could not spawn the worker; the worktrees are left for a human");
+            }
+        }
+    }
+}
+
+/// §17: 片付けの git と記録（blocking worker の本体）。中止は worktree とブランチを消し、終端は未コミットの変更を 1 行記録する。
+fn run_workspace_cleanup(store: &SqliteStore, jobs: Vec<WorkspaceCleanupJob>) {
+    for job in jobs {
+        match job {
+            WorkspaceCleanupJob::RemoveCancelled {
+                task_id,
+                workspaces,
+                _locks,
+            } => {
+                for (name, outcome) in workspaces.remove_for_cancel() {
+                    match outcome {
+                        task_worker::CleanupOutcome::Removed => {
+                            tracing::info!(%task_id, repo = %name, "cancelled: the worktree and its branch are gone");
+                        }
+                        task_worker::CleanupOutcome::AlreadyGone => {}
+                        other => {
+                            tracing::warn!(%task_id, repo = %name, outcome = ?other, "cancelled: could not remove the worktree; leaving it for a human");
+                        }
+                    }
+                }
+            }
+            WorkspaceCleanupJob::KeepTerminal {
+                task_id,
+                workspaces,
+            } => {
+                let dirty: Vec<String> = workspaces
+                    .repos
+                    .iter()
+                    .filter(|r| r.is_git() && task_worker::status_is_clean(&r.dir) == Some(false))
+                    .map(|r| r.dir.to_string_lossy().into_owned())
+                    .collect();
+                if dirty.is_empty() {
+                    continue;
+                }
+                let recorded = store.events_for(task_id).and_then(|events| {
+                    store.append_event(
+                        task_id,
+                        &Event::worker_progress(
+                            last_run_id(&events).unwrap_or_default(),
+                            format!("未コミットの変更が残っています: {}", dirty.join(", ")),
+                        ),
+                    )
+                });
+                if let Err(e) = recorded {
+                    tracing::warn!(%task_id, error = %e, "workspace cleanup: could not record the uncommitted changes");
+                }
+            }
+        }
     }
 }
 
@@ -779,11 +905,20 @@ impl<C> HostMaintenance<C> {
     /// その作業場所は状態に依らず触らない（[`plan_workspace_cleanup`]）。
     /// `done` / `failed` のときは、未コミットの変更があれば `WorkerProgress` を 1 行積んで記録だけ落とす。
     /// **celeris はコミットしない**（ADR-0019 D2）。
+    ///
+    /// ADR 2026-12-13-tick-git-nfs-stall §17: tick は store を読んで片付ける task を決め、記録を手放すところまでを行う。
+    /// git（`worktree remove`・`branch -D`・`status --porcelain`）と未コミットの行の記録は blocking worker
+    /// （[`run_workspace_cleanup`]）が走らせ、tick はその終わりを待たない。worker は同時に 1 本で、走っている間の tick は
+    /// 新しい片付けを決めず（記録は手放さない）、経過秒数を log に出すだけにする。
     pub(crate) fn cleanup_cancelled_worktrees(
         &mut self,
         inputs: &MaintenanceInputs<'_>,
         in_flight: &HashSet<TaskId>,
     ) -> Result<(), StoreError> {
+        if self.workspace_cleanup.still_running() {
+            return Ok(());
+        }
+        let mut jobs = Vec::new();
         let ids: Vec<TaskId> = self.task_workspaces.keys().copied().collect();
         for id in ids {
             // まだ走っている／判定中なら store も読まない（やり直しは同じ worktree を使い回す）。
@@ -812,51 +947,49 @@ impl<C> HostMaintenance<C> {
                         .iter()
                         .map(|p| task_worker::workspace_targets::try_lock_target(p))
                         .collect();
-                    let Some(_locks) = locks else {
+                    let Some(locks) = locks else {
                         continue;
                     };
                     let Some(workspaces) = self.task_workspaces.remove(&id) else {
                         continue;
                     };
-                    for (name, outcome) in workspaces.remove_for_cancel() {
-                        match outcome {
-                            task_worker::CleanupOutcome::Removed => {
-                                tracing::info!(task_id = %id, repo = %name, "cancelled: the worktree and its branch are gone");
-                            }
-                            task_worker::CleanupOutcome::AlreadyGone => {}
-                            other => {
-                                tracing::warn!(task_id = %id, repo = %name, outcome = ?other, "cancelled: could not remove the worktree; leaving it for a human");
-                            }
-                        }
-                    }
+                    jobs.push(WorkspaceCleanupJob::RemoveCancelled {
+                        task_id: id,
+                        workspaces,
+                        _locks: locks,
+                    });
                 }
                 WorkspaceCleanup::KeepTerminal => {
-                    // ADR-0043 D2: 残す。未コミットの変更があることだけ 1 行記録する。
+                    // ADR-0043 D2: 残す。未コミットの変更があることだけ 1 行記録する（worker が git で確かめる）。
                     let Some(workspaces) = self.task_workspaces.remove(&id) else {
                         continue;
                     };
-                    let dirty: Vec<String> = workspaces
-                        .repos
-                        .iter()
-                        .filter(|r| {
-                            r.is_git() && task_worker::status_is_clean(&r.dir) == Some(false)
-                        })
-                        .map(|r| r.dir.to_string_lossy().into_owned())
-                        .collect();
-                    if !dirty.is_empty() {
-                        let run_id = last_run_id(&inputs.store.events_for(id)?).unwrap_or_default();
-                        inputs.store.append_event(
-                            id,
-                            &Event::worker_progress(
-                                run_id,
-                                format!("未コミットの変更が残っています: {}", dirty.join(", ")),
-                            ),
-                        )?;
-                    }
+                    jobs.push(WorkspaceCleanupJob::KeepTerminal {
+                        task_id: id,
+                        workspaces,
+                    });
                 }
             }
         }
+        self.workspace_cleanup.start(inputs.store.clone(), jobs);
         Ok(())
+    }
+
+    /// 試験用: 片付けの blocking worker が走っているか。
+    #[cfg(test)]
+    pub(crate) fn workspace_cleanup_running(&self) -> bool {
+        self.workspace_cleanup
+            .running
+            .as_ref()
+            .is_some_and(|(h, _)| !h.is_finished())
+    }
+
+    /// 試験用: 片付けの blocking worker の終わりを待つ（出来事待ち。走っていなければすぐ返る）。
+    #[cfg(test)]
+    pub(crate) fn join_workspace_cleanup(&mut self) {
+        if let Some((handle, _)) = self.workspace_cleanup.running.take() {
+            handle.join().expect("workspace cleanup worker panicked");
+        }
     }
 
     /// ADR-0066 D2（Phase 110b）: 終端（done / failed / cancelled）になってから
@@ -1283,6 +1416,7 @@ mod structure_guard_tests {
                 "removing_repo_targets",
                 "scratch",
                 "task_workspaces",
+                "workspace_cleanup",
                 "health_inventory",
                 "script_compare",
             ],

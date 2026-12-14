@@ -83,7 +83,7 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 
 ## 範囲の確認
 - 01M9R6N4KZH4 の提案 2・4・5 の file（`task_ops::delivery`・D3 の notice・`is_dirty`・`repo_facts`・登録 repo・host の設定）は変えていない
-  （`git diff $(git merge-base HEAD main) --stat` は `crates/task-dispatch` の 9 file と ADR・この進捗だけ）。
+  （`git diff $(git merge-base HEAD main) --stat` は `crates/task-dispatch` の 10 file と ADR・この進捗だけ）。
 - 本番の DB・config・systemd は変えていない。
 
 ## 未解決事項

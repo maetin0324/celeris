@@ -196,20 +196,12 @@ impl Flight {
 }
 
 /// run ごとの完了処理の読みの worker と答え（`ExecutionCoordination` の欄。プロセス内だけ）。run と段ごとに高々 1 本。
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct RepairFinishRuns {
     flights: HashMap<String, Flight>,
-    /// 試験の既定（`TestHooks::git_off_tick` が `false`）: その場で読み、完了を送り直さない。本番は常に `false`。
+    /// 試験の既定（`TestHooks::git_off_tick` が `false`）: その場で読み、完了を送り直さない。本番は常に `false`。試験では tick の始め
+    /// （`begin_tick`）に `ExecutionCoordination::set_git_wait_here` が写す。
     wait_here: bool,
-}
-
-impl Default for RepairFinishRuns {
-    fn default() -> Self {
-        RepairFinishRuns {
-            flights: HashMap::new(),
-            wait_here: cfg!(test),
-        }
-    }
 }
 
 impl RepairFinishRuns {

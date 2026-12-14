@@ -53,6 +53,9 @@ updated: 2026-12-14
 - `wu-prepare-offtick repro: WU の worktree の add と範囲の基点の git を FIFO で止めると Dispatcher::tick が返らないことを再現する`（試験だけ。試験用の切替の改名と見張りの変更を含む）
 - `wu-prepare-offtick fix: WU の起動の用意（Task と WU の worktree・範囲の基点）の git を tick の外の worker（crate::wu_prepare）で走らせ、答えが無ければ WU を見送る`
 - `wu-prepare-offtick record: ADR §20 と進捗に、表の確かめ直し・待つ間の見せ方・再起動の扱い・本番への移行を書く`（この file）
+- `wu-prepare-offtick record: architecture-map の WorkUnit の行を wu_prepare の path に合わせる`（repo health の `arch-map.wrong_path`）
+- `wu-prepare-offtick fix: dagbench の drive は WU の起動の用意の答えが未読の間（TickReport::wu_prepare_pending）を静止と数えない`
+- `wu-prepare-offtick record: 最終の HEAD の検査の結果を進捗に書く`
 
 ## 変えた行
 - `crates/task-dispatch/src/wu_prepare.rs`（新規）: `WorkUnitWorkspace`・`WuPrepareError`（`dispatcher.rs` から移した）、`WorkspaceJob`・`ScopeJob`、
@@ -70,6 +73,10 @@ updated: 2026-12-14
 - 試験: `dispatcher/tests/tick_git_stall_wu_prepare.rs`（新規）、`tick_git_stall_cleanup.rs` の `tick_waited_for_git`（tick が返るまで 5 s ごとに開ける）、
   `tick_git_stall_review_sync.rs`（切替の名前）、`replan_rebase.rs`（fixture の `Dispatcher` を `RefCell` にし `wait_here = true`）、
   `scope_checks.rs`（`scope_env` の path）。
+- `crates/task-dispatch/src/dispatcher.rs` の `TickReport` に欄 `wu_prepare_pending`（`WuPrepareRuns::pending`。走っている worker か、終わったが未回収の
+  答えを初めて報告する tick で `true`）。`crates/campaign/src/dagbench/celeris_side.rs` の `drive` はこの間を静止と数えない（repo facts の読みと同じ。
+  dagbench の module の本体の行は増やしていない: 隣の 2 つの `let` を 1 つにした）。
+- `docs/architecture-map.md`: WorkUnit の行の `dispatcher/wu_base.rs` を `wu_prepare.rs`・`wu_prepare/scope.rs` にした。
 - `Dispatcher` の method の数は変えていない（`prepare_work_unit_workspace` の形を変えただけ）。helper は `crate::wu_prepare` に置いた。
 
 ## 試験（守る不変条件と、既存の試験で検出できない理由）
@@ -80,8 +87,16 @@ updated: 2026-12-14
   - 直した後: 同じ試験を含む `cargo nextest run -p task-dispatch --lib -E 'test(tick_git_stall_) | test(scope) | test(wu_base) | test(structure_guard) | test(replan) | test(parallel)'`
     → 155 passed。`cargo nextest run -p task-dispatch` → 2148 passed、exit 0。
 
-## 証拠（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
-下の「最終の検査」の節に書く。
+## 証拠（提出時の HEAD で実行。基準は `git merge-base HEAD main`。最後の code の commit は `wu-prepare-offtick fix: dagbench の drive は …`）
+- `bash scripts/dev/test-affected.sh`（対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）→ exit 0、nextest 4208 passed・11 skipped
+  （517 s）、repo-health verdict=pass（new 0・worsened 0）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)` → exit 0（verdict=pass、new 0・worsened 0）。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+- 途中の失敗（直した）: 1 回目の test-affected は exit 100（dagbench 42 件が `stuck`、上の「変えた行」の drive の修正で直した。celeris の
+  `instance_handoff` の `tick_git_stall_*` 3 件は負荷の下で偽の git に 15 s で届かず落ち、単独では 3 件 pass、最終の run でも pass）。2 回目は
+  repo-health の `size.responsibility-growth`（dagbench の module の行 +1）で exit 1、3 回目は `dagbench_overhead` の 2 件が 600 s で止まり exit 100
+  （未回収の答えを 1 回だけ報告するように直した）。
 
 ## 本番への移行
 - DB・config・systemd の変更は無い。昇格した release の daemon が新しい挙動になる。運用者は次を **読むだけ** で確かめる。

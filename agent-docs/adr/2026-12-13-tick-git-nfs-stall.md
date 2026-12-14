@@ -869,3 +869,8 @@ run の開始 HEAD と write-set（`write_set_record.rs`）、run の文脈の `
   （exit 100、10.3 s）。見張り（`tick_waited_for_git`）は tick が返るまで 5 s ごとに 1 本開けるようにした（同じ tick が 2 本以上の git で止まっても試験が終わる）。
 - 既存の WU・replan の試験は判定を変えていない（既定の `git_off_tick = false` で入口が worker の終わりを待つ。`replan_rebase.rs` の fixture は
   `prepare_work_unit_workspace` に `wait_here = true` を渡す）。
+- dagbench の drive（`crates/campaign/src/dagbench/celeris_side.rs`）は本番と同じ経路（試験用の切替は無い）で dispatcher を回すので、用意の worker の
+  答えを待つ tick を「静止」と数えて論理時計を進め、`stuck` で落ちた（直した後の最初の test-affected で dagbench 42 件）。repo facts の読み（§15）と同じく、
+  `TickReport::wu_prepare_pending`（worker が走っている、または終わったが未回収の答えを初めて報告する tick）の間は静止と数えない。未回収の答えを
+  pending と報告するのは 1 回だけ: admission がこの fact より前（slot の待ちなど）で止まり続ける WU の答えは読まれないので、ずっと pending にすると
+  drive が論理時計を進めず、`dagbench_overhead` の `ofat_camp_4`・`ofat_load_lo` が 600 s の上限で止まった。本番の判断には使わない。

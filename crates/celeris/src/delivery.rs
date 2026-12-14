@@ -307,13 +307,15 @@ fn has_remote(repo: &Path, remote: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// ADR 2026-12-13-tick-git-nfs-stall D2: 枠が空いていれば 1 回の pass を blocking worker で起こし、その handle を返す。
+/// 前の pass が枠を持っていれば何も起こさず `None`（tick loop は handle を待たない）。
 pub(crate) fn spawn_pass(
     store: std::sync::Arc<SqliteStore>,
     config: Config,
     flight: &std::sync::Arc<crate::single_flight::SingleFlight>,
     writes: std::sync::Arc<crate::delivery_writes::DeliveryWrites>,
     repo_facts: std::sync::Arc<task_dispatch::repo_facts::RepoFacts>,
-) {
+) -> Option<tokio::task::JoinHandle<()>> {
     let guard = match flight.try_begin() {
         Ok(guard) => guard,
         Err(running) => {
@@ -328,10 +330,10 @@ pub(crate) fn spawn_pass(
                     "delivery pass still running"
                 );
             }
-            return;
+            return None;
         }
     };
-    tokio::task::spawn_blocking(move || {
+    Some(tokio::task::spawn_blocking(move || {
         let _guard = guard;
         let bundled = task_dispatch::health_review::gate::bundled_checker().map(|b| &b.id);
         if let Err(error) = tick_guarded(
@@ -347,7 +349,7 @@ pub(crate) fn spawn_pass(
         ) {
             tracing::warn!(%error, "delivery pass failed");
         }
-    });
+    }))
 }
 
 #[derive(Clone, Copy)]

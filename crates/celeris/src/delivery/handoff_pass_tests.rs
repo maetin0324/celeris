@@ -1,5 +1,6 @@
 //! The gate-only tests do not execute a delivery pass across an actual handoff.
 //! Hold real git at the read/write boundary and use injected Supervisor timestamps.
+//! Waiting for the fake git is an event (a FIFO line), never a sleep poll.
 use super::*;
 use crate::instance::{InstanceIdentity, Started, Step, Supervisor};
 use std::sync::Arc;
@@ -60,11 +61,7 @@ fn handoff_during_git(trigger: &str, writing: bool) {
                 },
             )
         });
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !fake.was_hit() && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        let hit = fake.was_hit();
+        let hit = fake.wait_hit(Duration::from_secs(10));
         let mut new = supervisor(&store, "new", now + time::Duration::seconds(1));
         let step = old
             .step(now + time::Duration::seconds(2), 0, &writes)
@@ -143,4 +140,61 @@ fn tick_git_stall_handoff_waits_for_the_write_stage_then_drains() {
 #[test]
 fn tick_git_stall_handoff_reading_pass_cannot_write_after_draining() {
     handoff_during_git("merge-base", false);
+}
+
+/// ADR 2026-12-13-tick-git-nfs-stall D2: the tick loop's entry point (`spawn_pass`) admits one pass per
+/// `SingleFlight`; while a pass is blocked in git a second call starts nothing, and the slot is free once the
+/// pass returns. The other delivery tests call `advance_guarded`/`tick_with` directly and never go through
+/// `spawn_pass`, so none of them would notice a second concurrent pass or a slot that is never released.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tick_git_stall_spawn_pass_admits_one_pass_per_flight_while_git_blocks() {
+    let Queued {
+        store,
+        dir,
+        d,
+        cfg,
+        _self_repo,
+    } = queued(false);
+    let store = Arc::new(store);
+    let flight = Arc::new(crate::single_flight::SingleFlight::default());
+    let writes = Arc::new(crate::delivery_writes::DeliveryWrites::default());
+    let facts = Arc::new(task_dispatch::repo_facts::RepoFacts::default());
+    let spawn = || {
+        spawn_pass(
+            Arc::clone(&store),
+            cfg.clone(),
+            &flight,
+            Arc::clone(&writes),
+            Arc::clone(&facts),
+        )
+    };
+    let fake = FakeGit::install(dir.path(), "merge-base", Act::GateOnce);
+    let first = spawn().expect("the first pass takes the free slot");
+    let hit = fake.wait_hit(Duration::from_secs(10));
+    let second = spawn();
+    let during = store.delivery_get(d.task_id).expect("delivery");
+    // Release before assertions so a failed observation cannot strand the blocking pass.
+    fake.release();
+    first.await.expect("first pass");
+    assert!(hit, "the first pass must reach the blocked merge-base");
+    assert!(
+        second.is_none(),
+        "a second pass must not start while the first holds the flight"
+    );
+    assert_eq!(during.as_ref(), Some(&d), "the read stage writes nothing");
+    // After the answer the pass decides as before: a production row without a checked candidate goes back to
+    // review (no ff). `spawn_pass` reads the process's bundled checker, which this unit test does not configure.
+    let decided = store
+        .delivery_get(d.task_id)
+        .expect("delivery")
+        .expect("row");
+    assert_eq!(decided.state, State::Reviewing, "{}", decided.detail);
+    assert!(
+        decided.detail.contains("merge candidate"),
+        "{}",
+        decided.detail
+    );
+    assert_eq!(sha(dir.path(), "refs/heads/main").expect("main"), d.base);
+    let third = spawn().expect("the slot is released when the pass returns");
+    third.await.expect("third pass");
 }

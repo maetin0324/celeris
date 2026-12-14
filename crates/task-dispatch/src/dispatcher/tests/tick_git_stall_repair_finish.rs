@@ -6,6 +6,7 @@
 //! （WU は running、`IntegrationRepairExhausted`・`WorkerFinished` は無い）、揃った後の tick が今までと同じ判定で確定する。
 //! 既存の打ち切りの試験（`target_sync.rs` の `integration_repair_exhausted_*`）は速い local の git を使い、git を止めないので
 //! 検出できない。
+use super::super::ownerless_runs::holds_run_or_check;
 use super::target_sync::exhausted_fixture;
 use super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
 use super::*;
@@ -158,6 +159,10 @@ async fn tick_git_stall_repair_finish_untrusted_result_rolls_back_after_the_read
 /// 検査の後の段: 信じられる結果で終わった repair の run は WU の検査（`merge-base --is-ancestor <target> HEAD`・clean）を走らせ、
 /// 検査の後の作業ツリーを読み直す。run の終わりの読みと検査の後の読みのどちらが返らない間も tick は返り、検査の後の読みが
 /// 揃うまで run の終わりは確定しない（取り込み先を含まないので検査は落ち、打ち切りは巻き戻しなしの fallback）。
+///
+/// 検査の entry（`checking`）が外れた検査の後の読みの間も、run は手元にある（`holds_run_or_check`）。lease の照合・手渡しの
+/// 検査の引き継ぎ（毎 tick）が `result.json` から同じ run をもう一度確定しにいかない（`finalise_from_result_json` は `false`）。
+/// 既存の引き継ぎの試験（`work_units.rs` の `draining_dispatcher_hands_off_*`）は repair の WU でなく、読みの間が無いので検出できない。
 #[tokio::test]
 async fn tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_tick() {
     let adapter = Arc::new(InstantAdapter {
@@ -187,6 +192,27 @@ async fn tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_
     assert_eq!(
         repair_unit(&store, &task).status,
         task_core::WorkUnitStatus::Running
+    );
+    assert!(
+        holds_run_or_check(&d.supervisor, &d.coord, &run_id),
+        "検査の後の読みの間も run は手元にある"
+    );
+    assert!(d.holds_task_in_hand(task.id));
+    let run_dir = d
+        .task_dir(&task)
+        .expect("task dir")
+        .join("runs")
+        .join(&run_id);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    std::fs::write(
+        run_dir.join("result.json"),
+        r#"{"type":"done","summary":"ok","evidence":[]}"#,
+    )
+    .unwrap();
+    let task_now = store.get(task.id).unwrap().unwrap();
+    assert!(
+        !d.finalise_from_result_json(&task_now, &run_id),
+        "読みの間の run を result.json からもう一度確定しない"
     );
 
     gate.release(1);

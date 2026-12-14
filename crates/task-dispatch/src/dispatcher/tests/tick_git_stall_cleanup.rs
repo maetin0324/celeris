@@ -13,7 +13,7 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 const OBSERVE: Duration = Duration::from_secs(5);
 
 /// `PATH` の先頭に置く偽の git。`arm` の後、引数に `pattern` を含む呼び出しだけ FIFO から 1 行読むまで止め、
-/// それ以外（と `arm` の前の全て）は本物の git に委ねる。
+/// それ以外（と `arm` の前の全て）は本物の git に委ねる。止める前に印の file（`blocked.<pid>`）を置く（[`GitGate::blocked`]）。
 pub(super) struct GitGate {
     dir: tempfile::TempDir,
     pipe: std::fs::File,
@@ -31,8 +31,9 @@ impl GitGate {
         let fifo = dir.path().join("gate");
         nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
         let script = format!(
-            "#!/bin/sh\ncase \" $* \" in *\" {pattern} \"*) if [ -e '{armed}' ]; then read _line < '{fifo}'; fi ;; esac\nexec '{real}' \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *\" {pattern} \"*) if [ -e '{armed}' ]; then : > '{marks}/blocked.'$$; read _line < '{fifo}'; fi ;; esac\nexec '{real}' \"$@\"\n",
             armed = dir.path().join("armed").display(),
+            marks = dir.path().display(),
             fifo = fifo.display(),
             real = real.display(),
         );
@@ -60,6 +61,17 @@ impl GitGate {
 
     pub(super) fn arm(&self) {
         std::fs::write(self.dir.path().join("armed"), b"").unwrap();
+    }
+
+    /// `arm` の後に止まった（止まっている）git の数（出来事待ちに使う）。
+    pub(super) fn blocked(&self) -> usize {
+        std::fs::read_dir(self.dir.path())
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .is_ok_and(|e| e.file_name().to_string_lossy().starts_with("blocked."))
+            })
+            .count()
     }
 
     /// 止まっている（これから止まる）git を `n` 本通す。

@@ -1,0 +1,197 @@
+//! ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理が読む作業ツリーの git（結果の信頼の
+//! `merge-base --is-ancestor` など）が返らない間も `Dispatcher::tick` が返る（tick loop の次の `Supervisor::step` が heartbeat を
+//! 打てる）ことを、FIFO で止める偽の git（[`GitGate`]）で決定的に確かめる。
+//!
+//! 守る不変条件: tick の thread は repair の完了処理の読みの git の終わりを待たない。読みが揃うまで run の終わりは確定せず
+//! （WU は running、`IntegrationRepairExhausted`・`WorkerFinished` は無い）、揃った後の tick が今までと同じ判定で確定する。
+//! 既存の打ち切りの試験（`target_sync.rs` の `integration_repair_exhausted_*`）は速い local の git を使い、git を止めないので
+//! 検出できない。
+use super::target_sync::exhausted_fixture;
+use super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
+use super::*;
+
+fn repair_unit(store: &Arc<SqliteStore>, task: &Task) -> task_core::WorkUnitRow {
+    store
+        .work_units_for(task.id)
+        .unwrap()
+        .into_iter()
+        .find(|u| u.key == "integration-repair-1")
+        .expect("integration-repair-1")
+}
+
+/// 記録された打ち切り（fallback・巻き戻した commit）。
+fn exhaustions(store: &Arc<SqliteStore>, task: &Task) -> Vec<(bool, Option<String>)> {
+    store
+        .events_for(task.id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            Event::IntegrationRepairExhausted {
+                fallback,
+                rollback_to_sha,
+                ..
+            } => Some((fallback, rollback_to_sha)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn finished_runs(store: &Arc<SqliteStore>, task: &Task, run_id: &str) -> usize {
+    store
+        .events_for(task.id)
+        .unwrap()
+        .into_iter()
+        .filter(|(_, e)| matches!(e, Event::WorkerFinished { run_id: r, .. } if r == run_id))
+        .count()
+}
+
+/// 出来事待ちの回数の上限（間の 10 ms と合わせて約 60 s。負荷の下で WU の起動の用意と run が遅れても足りる保険）。
+const ROUNDS: usize = 6000;
+
+/// tick を回し、偽の git の `n` 本目が止まるまで待つ（出来事待ち。各 tick が git を待てば落とす）。間の sleep は adapter の
+/// run と worker の thread に順番を回すためで、成否はそれに依らない。
+async fn tick_until_blocked(d: &mut Dispatcher, gate: &GitGate, n: usize) {
+    for _ in 0..ROUNDS {
+        assert!(
+            !tick_waited_for_git(d, gate),
+            "tick は統合の repair の完了処理の git（結果の信頼の読み）の終わりを待たない"
+        );
+        if gate.blocked() >= n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the integration repair finish read never reached git");
+}
+
+/// tick を回し、`done` が真になるまで待つ（出来事待ち。各 tick が git を待てば落とす）。
+async fn tick_until(d: &mut Dispatcher, gate: &GitGate, mut done: impl FnMut() -> bool) {
+    for _ in 0..ROUNDS {
+        assert!(!tick_waited_for_git(d, gate));
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the condition never held");
+}
+
+/// 失敗で終わった repair の run（作業ツリーは repair の前の commit のまま）: 結果の信頼の読みの git が返らない間も tick は返り、
+/// run の終わりは確定しない。git が返った後の tick が、巻き戻しなしの fallback で打ち切りを 1 回記録する。
+#[tokio::test]
+async fn tick_git_stall_repair_finish_tick_returns_while_trust_read_blocks() {
+    let adapter = Arc::new(InstantAdapter {
+        terminal: Terminal::Error {
+            message: "repair failed".into(),
+            retryable: false,
+            usage: None,
+        },
+        delay: Duration::ZERO,
+    });
+    let (_repo, _ws, store, task, mut d, wt, before, _) = exhausted_fixture(adapter);
+    d.test_hooks.git_off_tick = true;
+    // 結果の信頼の読み（repair の前の commit を含むか）だけを止める。
+    let gate = GitGate::install(&format!("merge-base --is-ancestor {before} HEAD"));
+    gate.arm();
+
+    tick_until_blocked(&mut d, &gate, 1).await;
+    let unit = repair_unit(&store, &task);
+    let run_id = unit.last_run_id.clone().expect("the repair run started");
+    assert_eq!(unit.status, task_core::WorkUnitStatus::Running);
+    // 読みが揃うまで run の終わりは確定しない（何も書かない）。走っている間の tick も返り、2 本目を起こさない。
+    tick_until_blocked(&mut d, &gate, 1).await;
+    assert_eq!(gate.blocked(), 1);
+    assert!(exhaustions(&store, &task).is_empty());
+    assert_eq!(finished_runs(&store, &task, &run_id), 0);
+    assert_eq!(
+        repair_unit(&store, &task).status,
+        task_core::WorkUnitStatus::Running
+    );
+    assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Running);
+
+    gate.release(1);
+    tick_until(&mut d, &gate, || !exhaustions(&store, &task).is_empty()).await;
+    assert_eq!(exhaustions(&store, &task), vec![(true, None)]);
+    assert_eq!(finished_runs(&store, &task, &run_id), 1);
+    assert_eq!(git_out(&wt, &["rev-parse", "HEAD"]), before);
+    assert_eq!(store.get(task.id).unwrap().unwrap().attempts, task.attempts);
+}
+
+/// 結果を信じられない repair の run（作業ツリーが repair の前の commit を含まない）: 信頼の読みが返らない間も tick は返る。
+/// git が返った後の tick が今までと同じく repair の前の commit へ巻き戻し、打ち切りを 1 回記録する（巻き戻しの git は確定の
+/// 段に残した。§22 の「残したもの」）。
+#[tokio::test]
+async fn tick_git_stall_repair_finish_untrusted_result_rolls_back_after_the_read() {
+    let adapter = Arc::new(InstantAdapter {
+        terminal: Terminal::Done {
+            summary: "ok".into(),
+            evidence: vec![],
+            usage: None,
+        },
+        delay: Duration::ZERO,
+    });
+    let (_repo, _ws, store, task, mut d, wt, before, _) = exhausted_fixture(adapter);
+    git_out(&wt, &["reset", "--hard", "HEAD~1"]);
+    d.test_hooks.git_off_tick = true;
+    let gate = GitGate::install(&format!("merge-base --is-ancestor {before} HEAD"));
+    gate.arm();
+
+    tick_until_blocked(&mut d, &gate, 1).await;
+    let run_id = repair_unit(&store, &task)
+        .last_run_id
+        .expect("the repair run started");
+    tick_until_blocked(&mut d, &gate, 1).await;
+    assert!(exhaustions(&store, &task).is_empty());
+    assert_eq!(finished_runs(&store, &task, &run_id), 0);
+    assert_ne!(git_out(&wt, &["rev-parse", "HEAD"]), before);
+
+    gate.release(1);
+    tick_until(&mut d, &gate, || !exhaustions(&store, &task).is_empty()).await;
+    assert_eq!(
+        exhaustions(&store, &task),
+        vec![(true, Some(before.clone()))]
+    );
+    assert_eq!(finished_runs(&store, &task, &run_id), 1);
+    assert_eq!(git_out(&wt, &["rev-parse", "HEAD"]), before);
+}
+
+/// 検査の後の段: 信じられる結果で終わった repair の run は WU の検査（`merge-base --is-ancestor <target> HEAD`・clean）を走らせ、
+/// 検査の後の作業ツリーを読み直す。run の終わりの読みと検査の後の読みのどちらが返らない間も tick は返り、検査の後の読みが
+/// 揃うまで run の終わりは確定しない（取り込み先を含まないので検査は落ち、打ち切りは巻き戻しなしの fallback）。
+#[tokio::test]
+async fn tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_tick() {
+    let adapter = Arc::new(InstantAdapter {
+        terminal: Terminal::Done {
+            summary: "ok".into(),
+            evidence: vec![],
+            usage: None,
+        },
+        delay: Duration::ZERO,
+    });
+    let (_repo, _ws, store, task, mut d, wt, before, _) = exhausted_fixture(adapter);
+    d.test_hooks.git_off_tick = true;
+    let gate = GitGate::install(&format!("merge-base --is-ancestor {before} HEAD"));
+    gate.arm();
+
+    tick_until_blocked(&mut d, &gate, 1).await;
+    let run_id = repair_unit(&store, &task)
+        .last_run_id
+        .expect("the repair run started");
+    gate.release(1);
+    // run の終わりの読みが揃うと検査が走り、検査の後の読みがまた止まる。
+    tick_until_blocked(&mut d, &gate, 2).await;
+    tick_until_blocked(&mut d, &gate, 2).await;
+    assert_eq!(gate.blocked(), 2);
+    assert!(exhaustions(&store, &task).is_empty());
+    assert_eq!(finished_runs(&store, &task, &run_id), 0);
+    assert_eq!(
+        repair_unit(&store, &task).status,
+        task_core::WorkUnitStatus::Running
+    );
+
+    gate.release(1);
+    tick_until(&mut d, &gate, || !exhaustions(&store, &task).is_empty()).await;
+    assert_eq!(exhaustions(&store, &task), vec![(true, None)]);
+    assert_eq!(finished_runs(&store, &task, &run_id), 1);
+    assert_eq!(git_out(&wt, &["rev-parse", "HEAD"]), before);
+}

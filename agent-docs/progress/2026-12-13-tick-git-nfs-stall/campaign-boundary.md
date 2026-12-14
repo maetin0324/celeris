@@ -1,12 +1,12 @@
 ---
 title: tick-git-stall campaign-boundary — 待ちの run の終わりの停止点を SQLite の更新から取る
 tasks: [01M9S13Z7FJ5HBF2QC6137HEMY]
-status: running
+status: done
 updated: 2026-12-14
 ---
 # campaign-boundary: `recovery_notice_after_wait_stall_repro` の停止点の修復
 
-基準は `git merge-base HEAD main`（この task は WU ではなく `$CELERIS_WU_BASE` は無い）。親の branch に対する差分は `git merge-base HEAD celeris/01M9RN5S1F6MTQVJC0ST06BZV8` で見る。
+基準は `git merge-base HEAD main`（この task は WU ではなく `$CELERIS_WU_BASE` は無い）。この task だけの差分の基準は `git merge-base HEAD celeris-wu/01M9RN5S1F6MTQVJC0ST06BZV8/base-contract`（親 task が最後に統合した WU の先端。親の branch の ref は repro の commit のままなので使わない）。完了日: 2026-12-14。
 
 結論: 試験専用の git（shim）を消し、control 1 の process の中の SQLite の update hook で、待ちの run の終わりの tx 1（wait 行）の後・tx 2（`runs` の行を閉じる）の前に止めるようにした。対象の試験は exit 0。直しを戻した dispatcher では元の不具合（continuation が job の結果を失う）を同じ assert で検出する。設計は [ADR §14](../../adr/2026-12-13-tick-git-nfs-stall.md) に先に書き、[dagbench-notice ADR](../../adr/2026-12-12-dagbench-notice-after-wait-stall.md) に付記した。製品の code は変えていない。
 
@@ -50,7 +50,19 @@ updated: 2026-12-14
 
 ## 必須検査（提出時の HEAD で実行）
 
-（下の「検査の結果」に書く）
+最後のコードの commit `campaign-boundary: stop the wait-run end between its two writes with a SQLite update hook instead of the git shim` の HEAD で実行した。その後の commit はこの記録の更新だけで、main の取り込み・rebase・merge は無い。
+
+- `bash scripts/dev/test-affected.sh` → exit 0（860 秒）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker（基準 `git merge-base HEAD main` なので親 task の変更も含む）。repo-health は verdict pass（new 0・worsened 0）、gate の検査も pass。nextest は 6590 tests run: 6590 passed、32 skipped（535 秒）。doc test も成功。web の型検査・unit は `--list` に web の行が無く対象外。log の末尾の `rm: cannot remove …/.trash-…: Permission denied` は scratch の片付けの警告で、exit には影響していない。
+- 前の unit まで落ちていた campaign の `recovery_notice_after_wait_stall_repro` はこの実行で成功（失敗 0）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（86 秒）。
+- `cargo fmt --all -- --check` → exit 0、差分なし。
+- 標準の範囲検査（`crates/task-dispatch/src/dispatcher/wu_base.rs` の `SCOPE_PATHS` と同じ手順の台本。使い捨ての index に未追跡の file も入れて `git diff --cached --name-only <base>`。base は `git merge-base HEAD celeris-wu/01M9RN5S1F6MTQVJC0ST06BZV8/base-contract`）→ exit 0、4 path。許した 4 path（下の「範囲」）の外は 0 件（`grep -vxF -f <許可の一覧>` が exit 1）。D6 の `task_ops::delivery::begin`・task-api・`task-ops/src/stranded.rs`・migration・config への差分は無い。
+- `sh scripts/dev/progress-index.sh --check`・`sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`git diff --check` → いずれも exit 0。
+
+## commit（件名）
+
+- `campaign-boundary: stop the wait-run end between its two writes with a SQLite update hook instead of the git shim`
+- `campaign-boundary: record checks`
 
 ## 範囲
 

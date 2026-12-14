@@ -103,12 +103,16 @@ impl Dispatcher {
         ))
     }
 
-    /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理が読む作業場所（repair の前と取り込む先の commit）。
-    /// git は使わない。repair の WU でない・予定の記録が無い・手元の worktree が無ければ `None`（結果は信じない。打ち切りは人の確認）。
-    pub(super) fn repair_job(
-        &self,
+    /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理が読む作業場所（repair の前と取り込む先の commit）を
+    /// store から決め（git は使わない）、`stage` の読みの答えを待つなら `Some`（呼び元が完了を送り直す worker を起こして返る）。
+    /// repair の WU でない・予定の記録が無い・手元の worktree が無い・答えが揃っていれば `None`（確定へ進む。作業場所が無ければ
+    /// 結果は信じず、打ち切りは人の確認）。
+    pub(super) fn repair_wait(
+        &mut self,
         task: &Task,
         wu: &task_core::WorkUnitRow,
+        run_id: &str,
+        stage: Stage,
     ) -> Result<Option<RepairJob>, DispatchError> {
         if !task_core::is_integration_repair_unit(wu.kind, &wu.spec.title) {
             return Ok(None);
@@ -135,12 +139,17 @@ impl Dispatcher {
                 .find(|r| r.name == name.name)
                 .and_then(|r| r.worktree)
         });
-        Ok(worktree.map(|wt| RepairJob {
+        let Some(wt) = worktree else {
+            return Ok(None);
+        };
+        let job = RepairJob {
             dir: wt.dir,
             branch: wt.branch,
             before,
             target,
-        }))
+        };
+        let finish = self.coord.processes_mut().repair_finish();
+        Ok(finish.needs_wait(run_id, task.id, stage, job))
     }
 
     pub(super) fn on_worker_finished(
@@ -167,29 +176,20 @@ impl Dispatcher {
         // ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run は、作業ツリーの事実を tick の外の worker が読み終えるまで
         // 確定しない（run は手元の表に残し、何も書かない）。worker は答えを置いた後にこの完了を送り直す。
         if let (Some(task), Some(wu)) = (&task, &current_wu)
-            && let Some(job) = self.repair_job(task, wu)?
-            && !self
-                .coord
-                .repair_finish_runs()
-                .ready(&run_id, Stage::RunEnd)
+            && let Some(job) = self.repair_wait(task, wu, &run_id, Stage::RunEnd)?
         {
-            if self.coord.git_wait_here() {
-                let finish = self.coord.repair_finish_runs();
-                finish.start(&run_id, task_id, Stage::RunEnd, job, None);
-            } else {
-                let (tx, rid) = (self.coord.completion_sender(), run_id.clone());
-                let resend: Box<dyn FnOnce() + Send> = Box::new(move || {
-                    let _ = tx.send(Completion::Worker {
-                        task_id,
-                        run_id: rid,
-                        provider,
-                        result,
-                    });
+            let (tx, rid) = (self.coord.completion_sender(), run_id.clone());
+            let resend: Box<dyn FnOnce() + Send> = Box::new(move || {
+                let _ = tx.send(Completion::Worker {
+                    task_id,
+                    run_id: rid,
+                    provider,
+                    result,
                 });
-                let finish = self.coord.repair_finish_runs();
-                finish.start(&run_id, task_id, Stage::RunEnd, job, Some(resend));
-                return Ok(());
-            }
+            });
+            let finish = self.coord.processes_mut().repair_finish();
+            finish.start(&run_id, task_id, Stage::RunEnd, job, Some(resend));
+            return Ok(());
         }
         // ADR-0024 D2/D4: プールで選んだアカウント（無ければ `None`）。失敗の cooldown をプロバイダかアカウントか
         // どちらに向けるかを後で決める。
@@ -257,7 +257,7 @@ impl Dispatcher {
                 })
             )
             && !(task_core::is_integration_repair_unit(wu.kind, &wu.spec.title)
-                && !self.coord.repair_finish_runs().trusted(&run_id))
+                && !self.coord.processes_mut().repair_finish().trusted(&run_id))
         {
             // ADR-0040 付記（2026-10-04、WU 検査の引き継ぎ）D1: draining の旧 instance は run の終わりで手を離す。
             if !self.coord.accepting_new_work()
@@ -492,7 +492,7 @@ impl Dispatcher {
                 None => None,
             };
             // ADR 2026-12-13-tick-git-nfs-stall §22: tick の外の worker が読んだ作業ツリーの事実（入口が揃うまで確定を待った）。
-            let repair_facts = self.coord.repair_finish_runs().take(&run_id);
+            let repair_facts = self.coord.processes_mut().repair_finish().take(&run_id);
             let integration_repair_trusted =
                 task_core::is_integration_repair_unit(wu.kind, &wu.spec.title)
                     .then(|| repair_facts.as_ref().is_some_and(RepairFacts::trusted));

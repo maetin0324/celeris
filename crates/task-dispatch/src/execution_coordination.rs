@@ -251,9 +251,6 @@ pub(crate) struct ExecutionCoordination<S, C> {
     /// ADR 2026-12-13-tick-git-nfs-stall §20: WU の起動の用意（worktree・範囲の基点）の worker と答え（WU ごと。プロセス内メモリのみ、
     /// 再起動で用意をやり直す）。
     wu_prepare_runs: WuPrepareRuns,
-    /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理の読みの worker と答え（run ごと。プロセス内メモリ
-    /// のみ、再起動で読み直す）。
-    repair_finish_runs: RepairFinishRuns,
     /// ADR 2026-10-15-mlsys-min-decision-assisted D4: credential 待ちの検証・再開の thread が走っているか（同時に 1 つまで）。
     credential_busy: Arc<AtomicBool>,
     /// ADR 2026-10-08-browser-prod-enablement D2: 適合台帳の状態の cache（file が変わったときだけ計算し直す）。
@@ -306,7 +303,6 @@ impl<S, C> ExecutionCoordination<S, C> {
             git_wait_here: cfg!(test),
             wu_prepare_failures: HashMap::new(),
             wu_prepare_runs: WuPrepareRuns::default(),
-            repair_finish_runs: RepairFinishRuns::default(),
             credential_busy: Arc::new(AtomicBool::new(false)),
             browser_ledger: LedgerWatch::from_process(),
             browser_prereq_rescan: true,
@@ -578,6 +574,7 @@ impl<S, C> ExecutionCoordination<S, C> {
     #[cfg(test)]
     pub(crate) fn set_git_wait_here(&mut self, wait_here: bool) {
         self.git_wait_here = wait_here;
+        self.processes.repair_finish.set_wait_here(wait_here);
     }
 
     /// 試験用: 依存先の取り込みの読み（worker と答え）。
@@ -636,22 +633,12 @@ impl<S, C> ExecutionCoordination<S, C> {
         &mut self.wu_prepare_runs
     }
 
-    /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理の読み（`crate::repair_finish`）。
-    pub(crate) fn repair_finish_runs(&mut self) -> &mut RepairFinishRuns {
-        &mut self.repair_finish_runs
-    }
-
     /// tick の外の worker の答えを待っているか（`TickReport::offtick_pending`。§20 の WU の起動の用意・§21 の依存先の取り込みの
     /// 読み・§22 の repair の完了処理の読み）。
     pub(crate) fn offtick_pending(&mut self) -> bool {
         self.wu_prepare_runs.pending()
             | self.dep_reads.pending()
-            | self.repair_finish_runs.pending()
-    }
-
-    /// 試験の既定（`TestHooks::git_off_tick` が `false`）でその場で git を読むか。本番は常に `false`。
-    pub(crate) fn git_wait_here(&self) -> bool {
-        self.git_wait_here
+            | self.processes.repair_finish.pending()
     }
 
     // ---- credential の待ち（ADR 2026-10-15 D4） ----
@@ -848,7 +835,7 @@ impl<S, C> ExecutionCoordination<S, C> {
             .any(|e| e.task_id == task_id)
             || self.processes.integrating.contains_key(&task_id)
             || self.awaiting_children.contains_key(&task_id)
-            || self.repair_finish_runs.holds_task(task_id)
+            || self.processes.repair_finish.holds_task(task_id)
     }
 
     /// drain・持ち主の喪失で、手元の check と統合を全部手放し、review の持ち越しを消す（止めるのは呼び元）。
@@ -883,9 +870,17 @@ pub(crate) struct ProcessTable {
     integrating: HashMap<TaskId, IntegrationEntry>,
     /// Phase F5-fix2: WU の `checks` を走らせている run（キーは run id）。
     checking: HashMap<String, CheckingEntry>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理の読みの worker と答え（run ごと。プロセス内メモリ
+    /// のみ、再起動で読み直す）。
+    repair_finish: RepairFinishRuns,
 }
 
 impl ProcessTable {
+    /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理の読み（`crate::repair_finish`）。
+    pub(crate) fn repair_finish(&mut self) -> &mut RepairFinishRuns {
+        &mut self.repair_finish
+    }
+
     pub(crate) fn start_integration(&mut self, task_id: TaskId, entry: IntegrationEntry) {
         self.integrating.insert(task_id, entry);
     }
@@ -1298,7 +1293,7 @@ mod tests {
                 "liveness_checked_at",
                 "max_concurrency",
                 "pending_subjects",
-                "repair_finish_runs",
+                "repair_finish",
                 "review_resync_halted",
                 "review_sync_queue",
                 "review_sync_runs",

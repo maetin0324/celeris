@@ -196,9 +196,20 @@ impl Flight {
 }
 
 /// run ごとの完了処理の読みの worker と答え（`ExecutionCoordination` の欄。プロセス内だけ）。run と段ごとに高々 1 本。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct RepairFinishRuns {
     flights: HashMap<String, Flight>,
+    /// 試験の既定（`TestHooks::git_off_tick` が `false`）: その場で読み、完了を送り直さない。本番は常に `false`。
+    wait_here: bool,
+}
+
+impl Default for RepairFinishRuns {
+    fn default() -> Self {
+        RepairFinishRuns {
+            flights: HashMap::new(),
+            wait_here: cfg!(test),
+        }
+    }
 }
 
 impl RepairFinishRuns {
@@ -207,6 +218,31 @@ impl RepairFinishRuns {
         self.flights
             .get(run_id)
             .is_some_and(|f| f.stage == stage && f.answered())
+    }
+
+    /// 入口の判断: `run_id` の `stage` の答えが揃っていれば `None`（確定へ進む）。試験の既定（`wait_here`）はその場で読んで `None`。
+    /// それ以外は `Some(job)` を返し、呼び元が送り直す完了を添えて [`RepairFinishRuns::start`] を呼び、何も書かずに返る。
+    pub(crate) fn needs_wait(
+        &mut self,
+        run_id: &str,
+        task_id: TaskId,
+        stage: Stage,
+        job: RepairJob,
+    ) -> Option<RepairJob> {
+        if self.ready(run_id, stage) {
+            return None;
+        }
+        if self.wait_here {
+            self.start(run_id, task_id, stage, job, None);
+            return None;
+        }
+        Some(job)
+    }
+
+    /// 試験用: `TestHooks::git_off_tick` の写し（`ExecutionCoordination::set_git_wait_here`）。
+    #[cfg(test)]
+    pub(crate) fn set_wait_here(&mut self, wait_here: bool) {
+        self.wait_here = wait_here;
     }
 
     /// 揃った答えで repair の結果を信じてよいか（答えが無ければ `false`。作業場所が無い run と同じ）。

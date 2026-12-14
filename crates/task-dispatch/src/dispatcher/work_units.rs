@@ -394,35 +394,26 @@ impl Dispatcher {
         // ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU は、検査の後の作業ツリーの事実を tick の外の worker が読み終えるまで
         // 確定しない（`on_worker_finished` と同じ。worker は答えを置いた後にこの完了を送り直す）。
         if let Some(wu) = &current_wu
-            && let Some(job) = self.repair_job(&task, wu)?
-            && !self
-                .coord
-                .repair_finish_runs()
-                .ready(&run_id, Stage::AfterChecks)
+            && let Some(job) = self.repair_wait(&task, wu, &run_id, Stage::AfterChecks)?
         {
-            if self.coord.git_wait_here() {
-                let finish = self.coord.repair_finish_runs();
-                finish.start(&run_id, task_id, Stage::AfterChecks, job, None);
-            } else {
-                let (tx, rid) = (self.coord.completion_sender(), run_id.clone());
-                let resend: Box<dyn FnOnce() + Send> = Box::new(move || {
-                    let _ = tx.send(Completion::WorkUnitChecks {
-                        task_id,
-                        run_id: rid,
-                        account,
-                        account_adapter,
-                        run_since,
-                        provider,
-                        result: Box::new(result),
-                        check_results: check_run.results,
-                        checks: check_run.checks,
-                        check_cwd: check_run.cwd,
-                    });
+            let (tx, rid) = (self.coord.completion_sender(), run_id.clone());
+            let resend: Box<dyn FnOnce() + Send> = Box::new(move || {
+                let _ = tx.send(Completion::WorkUnitChecks {
+                    task_id,
+                    run_id: rid,
+                    account,
+                    account_adapter,
+                    run_since,
+                    provider,
+                    result: Box::new(result),
+                    check_results: check_run.results,
+                    checks: check_run.checks,
+                    check_cwd: check_run.cwd,
                 });
-                let finish = self.coord.repair_finish_runs();
-                finish.start(&run_id, task_id, Stage::AfterChecks, job, Some(resend));
-                return Ok(());
-            }
+            });
+            let finish = self.coord.processes_mut().repair_finish();
+            finish.start(&run_id, task_id, Stage::AfterChecks, job, Some(resend));
+            return Ok(());
         }
         let (result, check_run) = self.settle_health_row(&task, &current_wu, result, check_run)?;
         // ADR-0079 付記 R7-5: 不合格の検査（cmd・期待する exit・判定文）と走らせた所を残し、run の usage を落とさない。

@@ -129,6 +129,35 @@ updated: 2026-12-14
   - 本当に止まった状態の Err: `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach` → exit 0（`stalled:` で落ち、壁時計の上限まで回らない）。
 
 ## 検査（提出時の HEAD）
+unit `gate-verify` が、gate-repro・gate-fix の後の HEAD（commit `tick-git-stall gate-fix: gate-flake.md の repo health の finding を鍵で書く`。
+code の最後の変更は commit `tick-git-stall gate-fix: 待ち方を PendingReads::wait へ移し、dagbench の module の行を base から増やさない`）で実行した。
+基準は `git merge-base HEAD main`（commit `integrate wu/resync-config (phase resync)`。main はこの commit を含む）で、`env -u CELERIS_WU_BASE` により
+WorkUnit の基準を外した。この HEAD には、main のその後の commit（件名 `pilot-route-refusal: …` の 2 件）は入っていない。前の unit の合格は転載していない。
+この節と gate-flake.md を書いた commit（件名 `tick-git-stall gate-verify: …`）は agent-docs の 2 file だけで、code は変えていない。
+ログは run の成果物（`artifacts/test-affected.log`・`artifacts/clippy.log`・`artifacts/nextest-celeris.log`・`artifacts/nextest-campaign.log`）にある。
+
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → **exit 0**（837 秒）。
+  - 対象 crate: celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch（`--list` と同じ 5 crate）。基準からの code の変更が task-dispatch と
+    campaign だけなので、下の unit `resync-config` の 7 crate より少ない。web の型検査と unit 試験は対象外（`--list` に `web:` の行が無い）。
+  - repo-health: verdict pass、exit 0、findings 741（new 0・worsened 0・existing 741・fail_grade 0）。`repo_health_gate: all checks passed`。
+  - nextest: 4201 tests run、4201 passed、0 failed、11 skipped（14 slow、501.2 秒）。
+  - doc test: 失敗 0（task_core 3 passed、ほかの crate は 0 件か ignored）。script bundle の SKIP は 0 件。
+  - 出力に `rm: cannot remove '/local/celeris/data/scratch/tr-1001/.trash-*/…/own-eval': Permission denied` が 6 行出た（前回と同じ）。exit code と
+    試験の結果には影響していない。原因は調べていない。
+- `bash scripts/dev/test-affected.sh`（WorkUnit の基準 `$CELERIS_WU_BASE`。この基準の tree は HEAD と同じ）→ **exit 0**（203 秒）。
+  `試験対象の変更なし（docs のみ等）`、`repo_health_gate: all checks passed`。
+- `cargo clippy --workspace --all-targets -- -D warnings` → **exit 0**（87 秒）。
+- `cargo fmt --all -- --check` → **exit 0**、出力なし。
+- `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_) or binary(instance_handoff)'` → **exit 0**、24 tests run、24 passed、779 skipped。
+- `cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_) or binary(dagbench_fault)'` → **exit 0**、8 tests run、8 passed、986 skipped。
+  release gate で落ちた `runner_stop_is_distinguished_from_control_stop` と再現の試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` を含む
+  （8 件のうち `child_control`・`child_probe_hold` は子 process の入口）。
+- `sh scripts/dev/check-doc-links.sh` → **exit 0**（`check-doc-links: ok`）、`sh scripts/dev/check-adr-numbers.sh` → **exit 0**（`ok (496 files)`）、
+  `sh scripts/dev/progress-index.sh --check` → **exit 0**（`progress-index --check: ok`）。この節を書く前と、書いて commit した後の両方で実行した。
+- 全体の試験（release gate の cargo-test。nextest の全件と doc test の一括）は、この task では流していない（ADR 2026-10-20-full-tests-at-release-only）。
+  gate で落ちた `runner_stop_is_distinguished_from_control_stop` が gate の 12 並列の負荷の下で通るかは、配送のリリース準備（release gate）で再び確かめる。
+
+### 前回（unit `resync-config`、gate-repro・gate-fix の前の HEAD）
 unit `resync-config` が、main を取り込んだ後に試験の config の重複を直した HEAD（commit
 `tick-git-stall resync: stalled_git の試験 config から土台と重なる [dispatch]・[maintenance] を消す`）で実行した。基準は `git merge-base HEAD main` で、
 `env -u CELERIS_WU_BASE` により WorkUnit の基準を外し、task 全体の変更 crate を対象にした。子 task と前回の verify の合格は転載していない。
@@ -150,7 +179,8 @@ unit `resync-config` が、main を取り込んだ後に試験の config の重�
 - `cargo fmt --all -- --check` → **exit 0**、出力なし。
 - `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` → **exit 0**
   （`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`。resync.md とこの節を書いた後の作業ツリーで実行）。
-- 前回の検査（unit `verify`、main の取り込みの前の HEAD）は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md) にある。取り込みの後の HEAD では上の結果が正。
+- その前の検査（unit `verify`、main の取り込みの前の HEAD）は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md) にある。gate-fix の後の HEAD では
+  この節の最初（unit `gate-verify`）の結果が正。
 
 ## 変更
 commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST06BZV8 の修復の commit は各 leaf の記録にある。

@@ -87,6 +87,26 @@ attempt 2 では、待ち方の分岐を owner の `PendingReads::wait`（async�
   提出時の HEAD で流す。
 - DB・config・本番の daemon の挙動は変えていない（`pending_reads` の呼び出し元は dagbench の drive だけ）。
 
+## 提出時の HEAD での検査（unit gate-verify）
+gate-fix の後の HEAD（commit `tick-git-stall gate-fix: gate-flake.md の repo health の finding を鍵で書く`）で実行した。code は変えていない。
+基準は `git merge-base HEAD main`（commit `integrate wu/resync-config (phase resync)`）で、`env -u CELERIS_WU_BASE` で WorkUnit の基準を外した。
+結果の全体は親の進捗の「検査（提出時の HEAD）」にある。
+
+| command | exit | 試験数・要点 |
+|---|---|---|
+| `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` | 0 | 837 秒。対象 crate 5（celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）。nextest 4201 passed・0 failed・11 skipped。doc test の失敗 0。repo-health pass（new 0・worsened 0） |
+| `bash scripts/dev/test-affected.sh`（`$CELERIS_WU_BASE`） | 0 | 試験対象の変更なし（基準の tree が HEAD と同じ）。repo-health gate pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 0 | 87 秒 |
+| `cargo fmt --all -- --check` | 0 | 出力なし |
+| `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_) or binary(instance_handoff)'` | 0 | 24 passed、779 skipped |
+| `cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_) or binary(dagbench_fault)'` | 0 | 8 passed、986 skipped（`runner_stop_is_distinguished_from_control_stop` と `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` を含む） |
+| `sh scripts/dev/check-doc-links.sh` | 0 | `check-doc-links: ok` |
+| `sh scripts/dev/check-adr-numbers.sh` | 0 | `ok (496 files)` |
+| `sh scripts/dev/progress-index.sh --check` | 0 | `progress-index --check: ok` |
+
+全体の試験（release gate の cargo-test）はこの task では流していない。`runner_stop_is_distinguished_from_control_stop` が gate の 12 並列の負荷の下で
+通るかは、配送のリリース準備（release gate）で再び確かめる。
+
 ## 未解決
 - gate の run の中で落ちた系（baseline・celeris）と、Err の文は、log が残っていないので未確認（上の「症状」）。gate での再確認は次の release gate になる。
 - 通知主導の drive は、読みの完了では起きない（受信の有界の待ち、上限 `MAX_RECEIVE_WAIT_MS` が間隔を兼ねる）。静止と数えないので誤った `stuck` にはならない。

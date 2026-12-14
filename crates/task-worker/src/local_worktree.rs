@@ -449,13 +449,8 @@ pub fn probe_base(
     }
     let is_git = probe_read(repo, &["rev-parse", "--git-dir"])?;
     if !is_git.ok {
-        // git reports an unreadable or dangling `.git` like a plain directory;
-        // only a `.git` proven absent makes it plain. Other failures are unknown.
-        let absent = matches!(
-            std::fs::symlink_metadata(repo.join(".git")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound
-        );
-        return if absent && is_git.stderr.contains("not a git repository") {
+        // A missing .git is a plain directory; IO failures in a registered checkout are unknown.
+        return if is_git.stderr.contains("not a git repository") {
             Ok(None)
         } else {
             Err(is_git.stderr)

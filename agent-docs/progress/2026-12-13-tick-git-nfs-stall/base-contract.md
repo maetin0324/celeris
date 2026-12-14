@@ -8,17 +8,17 @@ updated: 2026-12-14
 
 基準は `$CELERIS_WU_BASE`（統合後は `git merge-base HEAD main`）。完了日: 未記入（下の検査の結果を書いてから記入する）。
 
-結論: 既存の base 選択の規則は保たれていた。ただし本物の git では「不明」が「不在」に化ける経路が 2 つあり、main が読めないと HEAD・共有の workspace に倒れていた。owner の `probe_base` で直した。設計は [ADR §13](../../adr/2026-12-13-tick-git-nfs-stall.md) に先に書いた。
+結論: 既存の base 選択の規則は保たれていた。ただし本物の git では、読めない・壊れた ref の「不明」が「不在」に化け、main が読めないと HEAD・共有の workspace に倒れていた。owner の `probe_base` で直した。読めない `.git` が plain になる経路は直さず、未解決に残した。設計は [ADR §13](../../adr/2026-12-13-tick-git-nfs-stall.md) に先に書いた。
 
 ## 実装前 brief
 
-1. 根本原因: 本物の git の `rev-parse --verify --quiet <ref>` は、ref が無いときも、loose ref が読めない・壊れているときも exit 1 を返す。`probe_base` は exit 1 を不在とみなしていた。読めない `.git`・先の無い gitfile も git は「not a git repository」と報告し、`Ok(None)` になっていた。症状は dispatcher の誤った base（HEAD）か共有の workspace への fallback。
+1. 根本原因: 本物の git の `rev-parse --verify --quiet <ref>` は、ref が無いときも、loose ref が読めない・壊れているときも exit 1 を返す。`probe_base` は exit 1 を不在とみなしていた。症状は dispatcher の誤った base（HEAD）か共有の workspace への fallback。
 2. 責務 owner: `task_worker::local_worktree::probe_base`（architecture-map「tick 外の repo base 解決」）。
 3. 既存の再利用先: `probe_read`（30 秒の上限）、`probe_revision`、規則の順序。dispatcher の `repo_facts` は Err を「答え無し → 見送り」として既に扱う。
 4. 選択肢: (a) stderr の文言で IO 失敗を見分ける → git の版・locale に依るので不採用。(b) `show-ref --exists` の exit 2 で不在を証明する → 採用。`rev-parse` が 1 のときだけ 1 本足すので、main がある通常の経路の git の本数は変わらない。
 5. 新しい状態・分岐・fallback・port: 無し。
-6. 撤去対象: ref（main・親の branch・HEAD の指す ref）の exit 1 をそのまま不在とする扱い、`.git` があるのに「not a git repository」を plain とする扱い。
-7. 不変条件: 不在と証明できない ref と `.git` は不明（Err）。証明できたときの答えは従来どおり。試験は下記。
+6. 撤去対象: ref（main・親の branch・HEAD の指す ref）の exit 1 をそのまま不在とする扱い。
+7. 不変条件: 不在と証明できない ref は不明（Err）。証明できたときの答えは従来どおり。試験は下記。
 
 ## 点検の結果
 
@@ -34,17 +34,16 @@ updated: 2026-12-14
 
 - `probe_ref`: `rev-parse` が 1 なら `show-ref --exists` を起こし、exit 2 のときだけ不在。0・1・その他は Err。
 - `probe_head`: `symbolic-ref --quiet HEAD` が 0 なら指す ref を `probe_ref` で読む（未 commit なら不在 → `Ok(None)`）。1（detached）なら HEAD 自身を `probe_ref`。その他は Err。
-- `probe_base`: main・親の branch は `probe_ref`、main が不在のときの HEAD は `probe_head`。`rev-parse --git-dir` の失敗は、`.git` の `symlink_metadata` が NotFound かつ「not a git repository」のときだけ `Ok(None)`。
+- `probe_base`: main・親の branch は `probe_ref`、main が不在のときの HEAD は `probe_head`。`rev-parse --git-dir` の扱いは変えていない。
 - `resolve_base` の doc に「不明も `None`。dispatcher は `probe_base` を使う」と書いた。
 
 ## 試験（守る不変条件と、既存の試験が検出できない理由）
 
 - `tick_git_stall_base_probe_unreadable_ref_is_unknown_not_absent`: 壊れた `refs/heads/main`（HEAD は別 branch）・壊れた親の branch・main が無いときに HEAD の指す壊れた branch の 3 つで Err。前提として本物の git が壊れた main に exit 1（`Ok(None)`）を返すことも assert する。既存の `..._unknown_main_never_falls_back_to_head` は fake の git の 128 だけを扱い、本物の git の exit 1 を検出できない。
-- `tick_git_stall_base_probe_dangling_git_entry_is_unknown_not_plain`: 先の無い gitfile の dir は Err。既存の `a_plain_directory_is_not_a_git_repository` は `.git` の無い dir だけを見る。
 - `tick_git_stall_base_probe_proven_absence_keeps_the_existing_rules`: plain・未 commit は `Ok(None)`、base_commit も親の branch も無い子は Main、親の branch は Parent、base_commit は Parent、main の無い detached HEAD は Head。追加の確かめで既知の答えが変わらないことを守る。
-- 故障は壊れた ref の中身と先の無い gitfile で作る（uid に依らず決定的。chmod は root で効かないので試験では使わない。EACCES は上の手元の実験で確かめた）。sleep・timeout の延長は使わない。
+- 故障は壊れた ref の中身で作る（uid に依らず決定的。chmod は root で効かないので試験では使わない。EACCES は上の手元の実験で確かめた）。sleep・timeout の延長は使わない。
 
-検出力: 修正前の `local_worktree.rs`（HEAD の版を一時的に戻し、試験は新しい版）で `cargo nextest run -p task-worker -E 'test(local_worktree)' --no-fail-fast` → exit 100、14 件中 12 passed・2 failed（unreadable_ref と dangling_git_entry。proven_absence は規則の保存の試験なので修正前も pass）。修正後に戻して exit 0、14 passed。
+検出力: 修正前の `local_worktree.rs`（HEAD の版を一時的に戻し、試験は新しい版）で `cargo nextest run -p task-worker -E 'test(local_worktree)' --no-fail-fast` → exit 100、14 件中 12 passed・2 failed（unreadable_ref と、後で撤回した `.git` の試験。proven_absence は規則の保存の試験なので修正前も pass）。撤回の後の版で exit 0、13 passed。
 
 ## 検査（提出時の HEAD で実行）
 
@@ -56,10 +55,13 @@ updated: 2026-12-14
 
 ## 失敗の分類
 
-- この unit で見つけた不具合: 製品 2 件（ref の exit 1 の誤分類、`.git` の誤分類）。owner で直した。
+- この unit で見つけた不具合: 製品 2 件。ref の exit 1 の誤分類は owner で直した。`.git` の誤分類は未解決（下記）。
+- 1 回目の `test-affected.sh`（`.git` の規則を入れた版）→ exit 100、6591 件中 6589 passed・2 failed・32 skipped（638 秒）。失敗は campaign の既知 1 件と `tick_and_dispatch::tick_feed_sync_is_bounded_and_idle_ticks_do_not_scale_with_events`（`hooks.rs:61` の「repo facts did not finish」）。後者は自分の変更が原因: fixture が workspace に `/tmp` を使い、この host の `/tmp/.git` は中身の空の dir（10-23 から）。git は repo と認めず、`.git` の規則で不明になり、同じ tick の中では probe が再び起きず 30 秒で落ちた。`.git` の規則を撤回し、この試験は単独で exit 0（1 passed）。この結果は合格として扱わない。
 - 既知の campaign の `recovery_notice_after_wait_stall_repro`（`dagbench_process.rs:1594`）は `campaign-boundary` unit の担当。この unit では直さず、合格とも扱わない。
 
 ## 未解決
+
+- 読めない `.git`（chmod 000 で確かめた）は git が「not a git repository」と報告し、`Ok(None)`（共有）になる。中身の空の `.git` の dir も同じ報告なので、「`.git` があれば不明」とはできない。IO の失敗と不正な `.git` を分ける規則が要る（提案 4）。
 
 - commit の peel（木の子の `base_commit`・本番の current）は、読めない object も「無い」と扱う。git に 3 値の問い合わせが無い。以前から同じ。
 - `RepoFacts::base_for`（`crates/task-dispatch/src/repo_facts.rs`）の `repo.is_dir()` の前置きは stat の失敗も `Ok(None)`（共有）にする。この unit の範囲外。
@@ -76,6 +78,12 @@ DB・config の変更は無い。本番の操作もしていない。host の gi
 2. `RepoFacts::base_for` の `is_dir()` を `probe_base` に任せ、stat の失敗を不明にする。
 3. `git_within`（task-worker）と `task_ops::changes::run` の上限つき起動を 1 つにする。crate が互いに依存しないので、置き場所（task-core など）を決める必要がある。
 
+## 提案（続き）
+
+4. `.git` の 3 値: `.git` の metadata・read_dir の IO の失敗だけを不明にし、読めて git が拒む `.git`（空の dir・先の無い gitfile）は従来どおり plain とする規則を ADR で決める。試験の fixture が host の `/tmp` を workspace に使う点（`/tmp/.git` の有無で結果が変わる）も直す。
+
 ## commit
 
 - `base-contract: keep unreadable refs and dangling .git unknown in the base probe`
+- `base-contract: record base probe contract check and ADR §13`
+- `base-contract: withdraw the .git rule that made an empty .git unknown`

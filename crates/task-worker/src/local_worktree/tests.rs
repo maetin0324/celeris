@@ -420,17 +420,3 @@ fn tick_git_stall_base_probe_proven_absence_keeps_the_existing_rules() {
         }))
     );
 }
-
-// git says "not a git repository" for a dangling `.git` too; only an absent `.git` is plain.
-// The existing plain-directory test has no `.git` at all, so it cannot tell the two apart.
-#[test]
-fn tick_git_stall_base_probe_dangling_git_entry_is_unknown_not_plain() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let missing = dir.path().join("gone");
-    std::fs::write(
-        dir.path().join(".git"),
-        format!("gitdir: {}\n", missing.display()),
-    )
-    .expect("gitfile");
-    assert!(probe_base(dir.path(), None, None, None).is_err());
-}

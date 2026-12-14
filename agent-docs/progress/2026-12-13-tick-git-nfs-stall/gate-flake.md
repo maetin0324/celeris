@@ -67,7 +67,7 @@ updated: 2026-12-14
   - `tick_git_stall_repo_pending_reads_wait_wakes_on_completion` — 守る不変条件: 待ちは時間でなく完了の通知で起きる（上限 30 秒の `wait` が別 thread の flight の drop で返る）。
 
 ### repo health の不合格と直し（attempt 2）
-attempt 1 の後、celeris の check `celeris:repo-health/1` が `health:size.responsibility-growth:da4405e1d98ea3b3` で不合格だった。
+attempt 1 の後、celeris の check `celeris:repo-health/1` が rule `size.responsibility-growth` の finding（鍵 `module_lines:crates/campaign/src/dagbench`）で不合格だった。
 `python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base "$CELERIS_WU_BASE" --head worktree --policy-version 1` で同じ結果を出して確かめた:
 `module_lines:crates/campaign/src/dagbench` が base 13180 → head 13188（閾値 8000）で worsened。dagbench の module は base で閾値を超えているので、本体の論理行が
 1 行でも増えると fail になる。attempt 1 の drive は `match` で `spawn_blocking` と sleep を分け、`quiescent` の条件を 1 行足していた（計 +8 行）。

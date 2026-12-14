@@ -55,10 +55,9 @@ impl FakeGit {
                 .expect("chmod the fake tool");
         }
         let saved_path = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::env::join_paths(
-            std::iter::once(bin).chain(std::env::split_paths(&saved_path)),
-        )
-        .expect("PATH");
+        let path =
+            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&saved_path)))
+                .expect("PATH");
         // SAFETY: nextest は試験ごとに process を分ける。git の thread を起こす前と、drop だけで変える。
         unsafe { std::env::set_var("PATH", path) };
         FakeGit {
@@ -108,4 +107,38 @@ fn git_within_returns_after_the_grace_when_git_survives_sigkill() {
     assert!(out.timed_out, "a git that never answered is a timeout");
     assert!(!out.ok);
     assert_eq!(out.code, None, "no exit status was seen before the cut");
+}
+
+/// git が答えて失敗した（exit 128 と stderr）ときは打ち切りではない。呼び出し元は `timed_out` と exit code で 2 つを区別でき、
+/// probe はそれぞれを「答え無し」と「git の答え（stderr）」に分ける（`probe_answer`）。
+#[test]
+fn git_within_tells_a_timeout_from_a_git_failure() {
+    let fake = FakeGit::install();
+    let repo = fake.dir.path().to_path_buf();
+    let failed = git_within(&repo, &["fail"], LIMIT).expect("the fake git started");
+    assert!(!failed.timed_out);
+    assert!(!failed.ok);
+    assert_eq!(failed.code, Some(128));
+    assert!(failed.stderr.contains("fatal: unable to read the object"));
+    let answered = probe_answer(&["fail"], Some(failed)).expect("git answered");
+    assert_eq!(answered.code, Some(128), "the caller reads the git failure");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = {
+        let repo = repo.clone();
+        std::thread::spawn(move || {
+            let out = git_within(&repo, &["hang"], TIMEOUT);
+            let _ = tx.send(());
+            out
+        })
+    };
+    let returned = rx.recv_timeout(LIMIT).is_ok();
+    fake.release(2);
+    let hung = worker.join().expect("git thread");
+    assert!(
+        returned,
+        "the cut must come within the timeout and the kill grace"
+    );
+    let error = probe_answer(&["hang"], hung).expect_err("a timeout is no answer");
+    assert!(error.contains("timed out"), "{error}");
 }

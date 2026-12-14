@@ -3259,6 +3259,7 @@ dependencies = [
  "sha2",
  "task-api",
  "task-core",
+ "task-ops",
  "task-worker",
  "tempfile",
  "thiserror",

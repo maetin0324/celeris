@@ -13,6 +13,8 @@
 //! ここは **`git` と `gh` を起こすだけ**で、判断も LLM も無い（DESIGN 原則 1）。全ての子プロセスに
 //! 待ち時間の上限があり、超えたら殺して「失敗」を返す（API のハンドラが握りっぱなしにならないように）。
 //! 殺しても終わらない子は、短い猶予の後に切り離して返す（ADR 2026-12-13-tick-git-nfs-stall §16）。
+//! [`git`]・[`git_with_env`] は task-worker の `local_worktree`（worktree の作成・片付け・repo facts の probe）も通る、
+//! 上限つきの git 起動の唯一の実装（同 ADR §19）。
 //!
 //! **押すのは人だけ**（SPEC §3.6 / ADR-0043 D5）。ワーカーのプロトコルにはこの経路を出さない。
 
@@ -118,6 +120,27 @@ impl Parts {
     }
 }
 
+/// 切り離した後にまだ回収していない git の数（`git -C <dir>` の dir ごと。ADR 2026-12-13-tick-git-nfs-stall §19）。
+/// process 内の導出値で、正本は OS の process（切り離した終了待ちの thread が回収したときに減らす）。
+fn detached_children() -> &'static Mutex<std::collections::HashMap<PathBuf, usize>> {
+    static DETACHED: std::sync::OnceLock<Mutex<std::collections::HashMap<PathBuf, usize>>> =
+        std::sync::OnceLock::new();
+    DETACHED.get_or_init(Default::default)
+}
+
+fn lock_detached() -> std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, usize>> {
+    detached_children()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `git -C <dir>`（[`git`]・[`git_with_env`]）で起こし、[`KILL_GRACE`] の後に切り離して、まだ回収していない git の数。
+/// dir は呼び出し元が渡した path のまま比べる（正規化しない）。repo facts の probe は、これが 0 でない repo に新しい probe を
+/// 起こさない（ADR 2026-12-13-tick-git-nfs-stall §19。§10 の「同じ repo の probe を増やさない」を保つ）。
+pub fn detached_in(dir: &Path) -> usize {
+    lock_detached().get(dir).copied().unwrap_or(0)
+}
+
 /// log に出す command（program と引数。環境変数と cwd は出さない）。
 fn describe(cmd: &Command) -> String {
     std::iter::once(cmd.get_program())
@@ -137,7 +160,9 @@ fn describe(cmd: &Command) -> String {
 /// SIGKILL を送り、さらに [`KILL_GRACE`] だけ待つ。それでもそろわなければ（SIGKILL の効かない子、group を抜けて pipe を
 /// 握る孫）、終了待ちと読み切りの thread を切り離して打ち切りで返し、pid と command を warn に出す。切り離した終了待ちは
 /// 子が終われば回収する（zombie を残さない）。呼び出し元を `timeout + KILL_GRACE` を超えて止めない。
-fn run(mut cmd: Command, timeout: Duration) -> Option<CmdOutput> {
+///
+/// `scope` は `git -C <dir>` の dir。子を回収する前に切り離したら、回収するまで [`detached_in`] に数える（ADR §19）。
+fn run(mut cmd: Command, timeout: Duration, scope: Option<&Path>) -> Option<CmdOutput> {
     use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -159,9 +184,11 @@ fn run(mut cmd: Command, timeout: Duration) -> Option<CmdOutput> {
     });
     // 終了待ちは専用 thread の `wait()`。固定間隔の poll はしない。
     let fate = std::sync::Arc::new(AtomicU8::new(CHILD_RUNNING));
+    let scope = scope.map(Path::to_path_buf);
     {
         let fate = std::sync::Arc::clone(&fate);
         let command = command.clone();
+        let scope = scope.clone();
         // 切り離した後の回収の log も、呼び出し元の subscriber に届ける。
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
         std::thread::spawn(move || {
@@ -170,6 +197,16 @@ fn run(mut cmd: Command, timeout: Duration) -> Option<CmdOutput> {
                 .compare_exchange(CHILD_RUNNING, CHILD_REAPED, SeqCst, SeqCst)
                 .is_err()
             {
+                // 切り離した側（`run`）は数を足してから錠を放すので、減らすのは必ず足した後になる。
+                if let Some(dir) = &scope {
+                    let mut detached = lock_detached();
+                    if let Some(n) = detached.get_mut(dir) {
+                        *n = n.saturating_sub(1);
+                        if *n == 0 {
+                            detached.remove(dir);
+                        }
+                    }
+                }
                 tracing::dispatcher::with_default(&dispatch, || {
                     tracing::info!(
                         pid,
@@ -192,9 +229,15 @@ fn run(mut cmd: Command, timeout: Duration) -> Option<CmdOutput> {
             kill_pid(pid);
         }
         if !parts.collect_until(&rx, Instant::now() + KILL_GRACE) {
+            // 印を切り離しに変えるのと数を足すのを同じ錠の中で行う（終了待ちの thread の減らす側と順序を揃える）。
+            let mut detached = scope.as_ref().map(|_| lock_detached());
             let exited = fate
                 .compare_exchange(CHILD_RUNNING, CHILD_DETACHED, SeqCst, SeqCst)
                 .is_err();
+            if !exited && let (Some(map), Some(dir)) = (detached.as_mut(), scope.as_ref()) {
+                *map.entry(dir.clone()).or_insert(0) += 1;
+            }
+            drop(detached);
             tracing::warn!(
                 pid,
                 command = %command,
@@ -271,7 +314,7 @@ pub fn git_with_env(
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
-    run(cmd, timeout)
+    run(cmd, timeout, Some(dir))
 }
 
 /// 試験用の注入点（ADR 2026-10-21-task-list-opt-in-integrations D4）: `git -C <dir>` を起こした回数を
@@ -308,7 +351,7 @@ pub fn run_with_timeout(
 ) -> Option<CmdOutput> {
     let mut cmd = Command::new(program);
     cmd.current_dir(dir).args(args);
-    run(cmd, timeout)
+    run(cmd, timeout, None)
 }
 
 fn git_ok(dir: &Path, args: &[&str]) -> bool {
@@ -1378,7 +1421,7 @@ fn gh(gh_path: &str, repo: &Path, args: &[&str], timeout: Duration) -> Option<Cm
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("NO_COLOR", "1")
         .args(args);
-    run(cmd, timeout)
+    run(cmd, timeout, None)
 }
 
 static GH_AUTH: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
@@ -1644,7 +1687,7 @@ mod run_wait_tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "echo out; echo err >&2; exit 3"]);
         let started = std::time::Instant::now();
-        let out = run(cmd, Duration::from_secs(60)).unwrap_or_else(|| panic!("spawn"));
+        let out = run(cmd, Duration::from_secs(60), None).unwrap_or_else(|| panic!("spawn"));
         assert!(started.elapsed() < Duration::from_secs(30));
         assert!(!out.timed_out);
         assert!(!out.ok);
@@ -1661,7 +1704,7 @@ mod run_wait_tests {
             "-c",
             "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2",
         ]);
-        let out = run(cmd, Duration::from_secs(60)).unwrap_or_else(|| panic!("spawn"));
+        let out = run(cmd, Duration::from_secs(60), None).unwrap_or_else(|| panic!("spawn"));
         assert!(out.ok, "{}", out.why());
         assert_eq!(out.stdout.len(), 1 << 20);
         assert_eq!(out.stderr.len(), 1 << 20);

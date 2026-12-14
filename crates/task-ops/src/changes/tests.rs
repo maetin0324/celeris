@@ -493,7 +493,7 @@ fn a_command_that_never_finishes_is_killed() {
     let mut cmd = Command::new("sh");
     cmd.args(["-c", "sleep 30"]);
     let started = std::time::Instant::now();
-    let out = run(cmd, Duration::from_millis(200)).unwrap_or_else(|| panic!("spawn"));
+    let out = run(cmd, Duration::from_millis(200), None).unwrap_or_else(|| panic!("spawn"));
     // 孫の `sleep` もグループごと殺すので、パイプの読み切りが 30 秒を待たない。
     assert!(
         started.elapsed() < Duration::from_secs(20),

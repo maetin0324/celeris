@@ -19,6 +19,8 @@ live-cross-test-support = []
 
 [dependencies]
 task-core = { path = "../task-core" }
+# ADR 2026-12-13-tick-git-nfs-stall §19: worktree の git は task-ops の上限つき起動（`changes::git_with_env`）を通す。
+task-ops = { path = "../task-ops" }
 celeris-credentiald = { path = "../celeris-credentiald" }
 zeroize = "1"
 url = "2"

@@ -14,10 +14,11 @@
 //! **celeris はコミットしない**（ADR-0019 D2）。ブランチも消さない。元のリポジトリの作業ツリーには触らない
 //! （ADR-0019 D3）。
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
+
+use task_ops::changes::{self, CmdOutput};
 
 use crate::workspace::WorkspaceError;
 
@@ -134,6 +135,12 @@ impl LocalWorktree {
         };
         match out {
             Some(o) if o.ok => Ok(()),
+            Some(o) if o.timed_out => Err(WorkspaceError::Remote(format!(
+                "cannot create the git worktree {} of {}: git timed out after {} s (ADR 2026-12-13-tick-git-nfs-stall §19)",
+                dir,
+                self.repo.display(),
+                changes::GIT_WRITE_TIMEOUT.as_secs()
+            ))),
             Some(o) => Err(WorkspaceError::Remote(format!(
                 "cannot create the git worktree {} of {} (exit {:?}): {}",
                 dir,
@@ -393,11 +400,20 @@ pub fn resolve_base(repo: &Path, current_sha: Option<&str>) -> Option<BaseRef> {
     probe_base(repo, current_sha, None, None).ok().flatten()
 }
 
-fn probe_read(repo: &Path, args: &[&str]) -> Result<GitOutput, String> {
-    let out = git_within(repo, args, Duration::from_secs(30))
-        .ok_or_else(|| format!("git {args:?}: spawn failed"))?;
-    if out.timed_out || out.code.is_none() {
-        return Err(format!("git {args:?}: no answer"));
+/// probe の読み（上限は読み取りの `changes::GIT_TIMEOUT` 30 s）。
+fn probe_read(repo: &Path, args: &[&str]) -> Result<CmdOutput, String> {
+    probe_answer(args, git_within(repo, args, changes::GIT_TIMEOUT))
+}
+
+/// probe の読みの結果を、答え（git が exit code を返した。失敗の code も呼び出し元が読む）と「答え無し」（`Err`）に分ける。
+/// 打ち切り（`timed_out`。SIGKILL でも終わらず切り離した git を含む）・起動の失敗・exit code の無い終わり（signal）は答え無し。
+fn probe_answer(args: &[&str], out: Option<CmdOutput>) -> Result<CmdOutput, String> {
+    let out = out.ok_or_else(|| format!("git {args:?}: spawn failed"))?;
+    if out.timed_out {
+        return Err(format!("git {args:?}: no answer (timed out)"));
+    }
+    if out.code.is_none() {
+        return Err(format!("git {args:?}: no answer (no exit code)"));
     }
     Ok(out)
 }
@@ -539,54 +555,17 @@ fn branch_exists(repo: &Path, branch: &str) -> bool {
     .is_some_and(|o| o.ok)
 }
 
-struct GitOutput {
-    ok: bool,
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-    timed_out: bool,
+/// `git -C <dir> <args...>`（上限は書き込みの `changes::GIT_WRITE_TIMEOUT` 300 s）。git が無い・起動できないときは `None`。
+fn git(dir: &Path, args: &[&str]) -> Option<CmdOutput> {
+    git_within(dir, args, changes::GIT_WRITE_TIMEOUT)
 }
 
-/// `git -C <dir> <args...>`。git が無い・起動できないときは `None`。
-fn git(dir: &Path, args: &[&str]) -> Option<GitOutput> {
-    git_within(dir, args, Duration::from_secs(300))
-}
-
-fn git_within(dir: &Path, args: &[&str], timeout: Duration) -> Option<GitOutput> {
-    let child = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LC_ALL", "C")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .ok()?;
-    let pid = nix::unistd::Pid::from_raw(child.id() as i32);
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    let (out, timed_out) = match rx.recv_timeout(timeout) {
-        Ok(out) => (out.ok()?, false),
-        Err(_) => {
-            let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
-            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
-            // Keep the probe's single-flight slot until the child is reaped, including NFS D state.
-            (rx.recv().ok()?.ok()?, true)
-        }
-    };
-    Some(GitOutput {
-        ok: !timed_out && out.status.success(),
-        code: out.status.code(),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        timed_out,
-    })
+/// 上限つきの git の起動は `task_ops::changes::git_with_env` の 1 つの実装を通る（ADR 2026-12-13-tick-git-nfs-stall §19）。
+/// `timeout` を過ぎたら group に SIGKILL を送り、`KILL_GRACE` の後も終わらない git は切り離して打ち切り（`timed_out`）で返る
+/// （同 §16）。切り離した git は回収するまで `changes::detached_in(dir)` に数えられ、repo facts はその repo に probe を起こさない。
+/// `LC_ALL=C` は probe が git の英語の文言（`not a git repository`）を読むため。
+fn git_within(dir: &Path, args: &[&str], timeout: Duration) -> Option<CmdOutput> {
+    changes::git_with_env(dir, args, &[("LC_ALL", "C")], timeout)
 }
 
 /// `<root>/.celeris-worktree.lock` の flock（取れなければ錠なしで進む。止めない）。

@@ -874,3 +874,92 @@ run の開始 HEAD と write-set（`write_set_record.rs`）、run の文脈の `
   `TickReport::wu_prepare_pending`（worker が走っている、または終わったが未回収の答えを初めて報告する tick）の間は静止と数えない。未回収の答えを
   pending と報告するのは 1 回だけ: admission がこの fact より前（slot の待ちなど）で止まり続ける WU の答えは読まれないので、ずっと pending にすると
   drive が論理時計を進めず、`dagbench_overhead` の `ofat_camp_4`・`ofat_load_lo` が 600 s の上限で止まった。本番の判断には使わない。
+
+## 21. dep-wait-offtick: 依存の待ち（依存先の取り込みの読み）の git を tick の外の worker へ（2026-12-14）
+
+task 01M9TKRZ2W0HAVXA635A04YJJK（進捗 `agent-docs/progress/2026-12-14-dep-wait-offtick.md`）。task 01M9T1CGCHWKGSQB93PNDQ4NAR の進捗の「提案」1 の
+(c)（依存の待ち。trace (d) の表の #12）を扱う。3 つの呼び出し元を今の main で確かめ直した表は進捗に置く。
+
+実装前 brief:
+1. 原因: `task_ops::dep_integration::dependency_state`（依存先の branch `celeris/<id>` が repo の既定 branch に入ったかの `rev-parse`・
+   `symbolic-ref`〈`changes::resolve_default_branch`〉・`merge-base --is-ancestor`〈`stranded::ancestor`〉）を、tick の段 `dispatch_ready` の
+   `integration_wait`（root 同士の `depends_on`、ADR 2026-10-17）、`settle_and_tree_units` の `settle_external`（計画の unit の `task:` 依存、
+   ADR 2026-11-11 D2）、木の生存確認の `node_liveness_facts`（同 D3・D5）が tick の thread で同期に呼ぶ。NFS で返らなければ tick が返らない（D1 違反）。
+   3 か所は同じ答え（依存先ごとに「既定 branch に入ったか」）を毎 tick 別々に読んでいた（取り込み済みの記憶 `integrated_deps` だけ共有）。
+2. owner: 取り込みの判定（待ちの理由の組み立て）は `task_ops::dep_integration`（変えない）。読みの答えの持ち場は `ExecutionCoordination`
+   （`integrated_deps` の owner。ADR 2026-11-11 dispatcher-state-ownership D1）。git を走らせる部分は新しい module
+   `task_ops::dep_integration::reads`（task-ops に置くのは、API の一覧・詳細（`task_ops::wait::task_waits`）と task-ops の試験が同じ関数で
+   その場の読みをするため。dispatcher は `ExecutionCoordination` の欄から読む）。
+3. 再利用: §20 の `WuPrepareRuns` の形（仕事ごとの std の thread・`JoinHandle`・`still running` の log・`wait_here`・`pending`）、
+   ADR 2026-10-17 D2 の「取り込み済みは覚える（既定 branch は前にしか進まない）」、`TaskWait::DependsOnIntegration` と
+   `TaskWait::TaskDependency`（理由の型と画面）、§17 の偽の git（`GitGate`・`tick_waited_for_git`）、既存の `dep_integration.rs`・
+   `unit_task_deps.rs` の判定の試験（判定は変えない）。
+4. 選択肢:
+   - **採用**: `dependency_state` を「git で読む部分（`reads::read_git`）」と「store と読みの答えから待ちの理由を組む部分
+     （`dependency_wait`）」に分け、前者を依存先ごとの worker（std の thread、依存先ごとに高々 1 本）で走らせる。答えは
+     `DepIntegrationReads`（`ExecutionCoordination` の欄 `dep_reads`）が持ち、3 つの読み手は `DepReader`（この tick の読み手の手元）で同じ答えを
+     読む。答えが無い間は `IntegrationWaitCause::Reading`（root の `depends_on`）・`TaskDependencyCause::Reading`（unit の `task:` 依存）
+     として待つ。
+   - 答えが無い間を「待ち無し」として黙って見送る（D5 の `repo_facts_pending` と同じ）: root の依存元は `ready` のまま理由が無く、
+     `is_idle` が「進む物が無い」と数え、GUI の待ちの理由が消える。人に見えないので採らない。
+   - 答えを DB に持つ: 再起動を跨げるが、読みは git の状態から作り直せる（冪等）。process 内に持つ（§18・§20 と同じ）。
+   - 読むたびに答えを捨てる（次の読み手は pending）: 同じ tick の 3 つの読み手のうち最初の 1 つだけが答えを使い、残りが pending になって
+     判定が tick ごとに揺れる。採らない。「最後に読めた答え」を残す。
+5. 新しい状態・分岐・fallback・port: process 内の `DepIntegrationReads`（依存先ごとの仕事〈Local repo の一覧〉・開始時刻・`JoinHandle`・
+   最後に読めた答え・最後に読んだ tick、取り込み済みの集合）。task-core の `IntegrationWaitCause::Reading` と `TaskDependencyCause::Reading`
+   （API の schema と GUI の `wait-reason.tsx` の文言に及ぶ。人の操作待ちではない）。`TickReport::wu_prepare_pending` は `offtick_pending`
+   に改名し、依存先の読みの pending も含める（dagbench の drive が静止と数えないため。§15・§20 と同じ）。fallback・port は無し。
+6. 撤去: `ExecutionCoordination::integrated_deps`（`BTreeSet`）とその accessor、`integration_wait`・`dependency_integration`・
+   `resolve_pending_units`・`settle_external` の `integrated: &mut BTreeSet<TaskId>` の引数、`dependency_state` の同期の git、
+   `TickReport::wu_prepare_pending` の名前。
+7. 不変条件: tick の thread は依存先の取り込みの git を待たない（`tick_git_stall_dep_integration_tick_returns_while_merge_base_blocks`・
+   `tick_git_stall_unit_task_dependency_tick_returns_while_merge_base_blocks`）。答えが無い間、依存元は起きず unit は上がらない。答えが
+   揃った後の判定は今までと同じ（`dep_integration.rs`・`unit_task_deps.rs`・`task_waits.rs`・`needed_before_hold.rs` の既存の試験。
+   判定の assert は変えていない）。
+
+決定:
+- **worker は依存先ごとに高々 1 本。** 読み手（`DepReader::state`）は、取り込み済みの依存先なら git も store も読まずに「取り込み済み」、
+  答えが無ければ worker を起こして `None`（`dep_integration_pending; started off the tick`）、走っている間は tick ごとに
+  `dependency integration read still running`（`running_secs`。600 s 未満は debug、以上は warn。§17〜§20 と同じ閾値）を出す。
+- **答えは「最後に読めた答え」として残す。** 取り込み済みの答えは取り込み済みの集合に移して残す（ADR 2026-10-17 D2）。未取り込みの答えは
+  残し、前の tick に読んだ答えを別の tick の読み手が読んだとき次の読みを起こす（読みの回数は今までと同じ tick ごとに 1 回。答えは 1 tick
+  遅れる）。同じ tick の 3 つの読み手は同じ答えを読む。仕事（依存先の Local repo の一覧）が変われば答えを捨てて読み直す。600 s 読まれない
+  答えは捨てる（依存元が終わった・依存を外した後に worker を起こし続けない）。worker の panic は答え無しとし、次の読み手が読み直す。
+- **待ちの理由は `reading`。** root の `depends_on` は `TaskWait::DependsOnIntegration { cause: reading }`、unit の `task:` 依存は
+  `TaskDependencyCause::Reading`（`is_ended` は `false`。木の生存確認では名指しの待ち `task_dependency` で、停滞ではない）。
+  `is_idle` は `reading` の待ちを idle に数えない（次の tick で進みうる）。
+- **API の一覧・詳細はその場で読む。** `task_ops::wait::task_waits` は tick の thread ではないので、`DepReader::inline`（worker を起こさず
+  その場で git を読む。今までと同じ）で読み、1 回の呼び出しの中で取り込み済みの答えを共有する。task-ops の試験も同じ。
+- **`in_flight` に数えない。** draining の instance は新しい task を起こさないので読みの答えを待たない。walking の worker の git の子は
+  process の終わりで切り離される（下の再起動の節）。
+
+**結果を待つ間の状態の見せ方:**
+- root の依存元: task は `ready` のまま。一覧・詳細の待ちの理由（snapshot の `task_waits` → GUI）に「依存先 <id> の取り込みを確かめている」
+  （`depends_on_integration` / `reading`）が出る。答えが出ると今までの `unmerged`・`delivery_skipped`・`held`・`discarded` か、待ち無し（起動）に
+  変わる。
+- 計画の unit の `task:` 依存: unit は `pending` のまま、task の状態も変わらない。dispatcher の生存確認は `task_dependency`（`reading`）の
+  名指しの待ちで、`StallDetected` を出さない。API の一覧・詳細はその場で読むので `unmerged` などの今までの理由を出す（dispatcher の答えが
+  遅れている間も GUI の理由は git の今の状態）。
+- git が返らない間も tick は返り、`slow tick` の段 `dispatch_ready`・`settle_and_tree_units`・`liveness` にその時間は入らない。読みが
+  返った後の tick（答えを読んだ tick の次）が今までと同じ判定で進む。依存元の起動は、依存先が既定 branch に入ってから 2 tick（読み直し
+  の起動・答えの読み）遅れる。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- worker と答えは process 内だけにある。読みの途中で process が終わると答えは失われ、DB には何も書いていない（待ちの理由は snapshot
+  の観測値、unit の昇格は答えを読んだ tick が書く）。次の daemon の最初の読み手が worker を起こし直し、答えが揃うまで `reading` で待つ
+  （今までの `integrated_deps` が再起動で失われるのと同じ）。
+- live handoff では、旧い daemon の worker の git の子（読むだけ。`merge-base`・`rev-parse`）が process の後も残りうるが、repo を書かない
+  ので新しい daemon の読みと干渉しない。
+
+試験:
+- `tick_git_stall_dep_integration_tick_returns_while_merge_base_blocks`（`dispatcher/tests/tick_git_stall_dep_integration.rs`）: root の
+  依存先の `merge-base --is-ancestor <head>` を FIFO で止め、tick が返り依存元が `reading` で待つこと、worker が走っている間の tick も返る
+  こと、gate を開けた後の tick が `unmerged` を出すこと、main に merge した後は最後に読めた答えのまま 1 tick 待ち、読み直しの答えで
+  起きること（取り込み済みの集合に入る）を確かめる。直す前の code では tick が git で止まり、観測の上限（5 s）で見張りが gate を開けて落ちる
+  （exit 100、5.3 s）。
+- `tick_git_stall_unit_task_dependency_tick_returns_while_merge_base_blocks`（同じ file）: 計画の unit の `task:` 依存先の同じ git を止め、
+  tick が返り unit が `pending` のままであること、gate を開けた後も `unmerged` で待つこと、merge の後の読み直しで `task_dependency_met` で
+  上がること、`StallDetected` が出ないことを確かめる。直す前の code では `settle_external` と生存確認の 2 本の git で止まり、見張りが
+  2 回 gate を開けて落ちる（exit 100、10.4 s）。
+- 既存の `dep_integration.rs`・`unit_task_deps.rs`・`task_waits.rs`・`needed_before_hold.rs`・`cron_jobs.rs` の試験は判定を変えていない
+  （既定の `git_off_tick = false` で読み手がその場で git を読む）。

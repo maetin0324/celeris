@@ -176,13 +176,15 @@ impl DepIntegrationReads {
             tracing::debug!(%dep_id, "dependency integration read: the repos changed; reading again");
             inner.flights.remove(&dep_id);
         }
-        if !inner.flights.contains_key(&dep_id) {
-            if let Some(flight) = start(dep_id, repos.to_vec()) {
-                inner.flights.insert(dep_id, flight);
+        let flight = match inner.flights.entry(dep_id) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                if let Some(flight) = start(dep_id, repos.to_vec()) {
+                    slot.insert(flight);
+                }
+                return None;
             }
-            return None;
-        }
-        let flight = inner.flights.get_mut(&dep_id)?;
+            std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
+        };
         flight.collect(dep_id, false);
         if flight.answer == Some(DepGitState::Integrated) {
             inner.flights.remove(&dep_id);

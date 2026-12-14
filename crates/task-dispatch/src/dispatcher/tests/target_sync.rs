@@ -1824,6 +1824,7 @@ async fn integration_repair_exhausted_result_untrusted_rolls_back_before_sha_onc
             &task,
             &repair,
             task_core::IntegrationRepairExhaustReason::ResultUntrusted,
+            None,
         )
         .unwrap();
     assert!(fallback);

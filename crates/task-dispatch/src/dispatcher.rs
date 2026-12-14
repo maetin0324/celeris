@@ -1684,8 +1684,7 @@ impl Dispatcher {
         let cos_parts = self.tick_cos_chat_launch();
         steps.mark_with("tick_cos_chat_launch", cos_parts);
         report.in_flight = self.in_flight();
-        report.offtick_pending =
-            self.coord.wu_prepare_runs().pending() | self.coord.dep_reads().pending();
+        report.offtick_pending = self.coord.offtick_pending();
         report.idle = self.is_idle()?;
         steps.mark("in_flight_and_is_idle");
         // Use the same injected clock as the rest of dispatch; the feed never performs I/O outside the store.

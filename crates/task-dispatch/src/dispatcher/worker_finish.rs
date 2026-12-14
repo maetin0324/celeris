@@ -1,53 +1,11 @@
 //! worker run の終了処理（`finish_worker_result_with` と finalise の失敗の後始末）。同じ transaction の組と `release_quota_if_tracked` はそのまま。ADR-0082 の L3。
 
 use super::*;
+use crate::repair_finish::{RepairFacts, RepairJob, Stage};
 use crate::{run_settlement, sessions};
 // 本番の build の `write_run_end` はこの glob の `task_ops::decision::hold::write_run_end`。試験の build だけ、下の同じ名前の関数
 // （hook つき）が glob を隠す（`finish_worker_result_with` の行を増やさない。repo health の `size.responsibility-growth` の関数の行）。
 use task_ops::decision::hold::*;
-
-fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-/// Only move a repair branch when its original commit is in that branch's reflog and
-/// there is no uncommitted work to discard. A failed abort/reset is a manual stop.
-fn rollback_integration_repair(dir: &Path, branch: &str, before: &str) -> bool {
-    let Some(current_branch) = repair_git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-    else {
-        return false;
-    };
-    if current_branch != branch
-        || repair_git(dir, &["status", "--porcelain"]).as_deref() != Some("")
-    {
-        return false;
-    }
-    let Some(log) = repair_git(dir, &["reflog", "show", "--format=%H", branch]) else {
-        return false;
-    };
-    if !log.lines().any(|sha| sha == before) {
-        return false;
-    }
-    let in_rebase = ["rebase-merge", "rebase-apply"].iter().any(|name| {
-        repair_git(dir, &["rev-parse", "--git-path", name])
-            .is_some_and(|path| Path::new(&path).exists())
-    });
-    if in_rebase && repair_git(dir, &["rebase", "--abort"]).is_none() {
-        return false;
-    }
-    repair_git(dir, &["reset", "--hard", before]).is_some()
-        && repair_git(dir, &["rev-parse", "HEAD"]).as_deref() == Some(before)
-        && repair_git(dir, &["status", "--porcelain"]).as_deref() == Some("")
-}
 
 /// 試験専用の hook の置き場（key の unit を読んだ直後に 1 回だけ呼ぶ処理）。[`run_keyed_hook`] が取り出す。
 #[cfg(test)]
@@ -98,6 +56,7 @@ impl Dispatcher {
         task: &Task,
         wu: &task_core::WorkUnitRow,
         reason: task_core::IntegrationRepairExhaustReason,
+        facts: Option<&RepairFacts>,
     ) -> Result<(bool, Option<Event>), DispatchError> {
         let events = self.store.events_for(task.id)?;
         if let Some(Event::IntegrationRepairExhausted { fallback, .. }) = events.iter().rev().map(|(_, e)| e).find(|e| {
@@ -127,42 +86,8 @@ impl Dispatcher {
                 StoreError::Invalid("integration repair has no scheduled event".into()).into(),
             );
         };
-        let repo_name = task
-            .repos
-            .iter()
-            .find(|r| r.repo_id == repo_id)
-            .map(|r| r.name.as_str());
-        let worktree = self.task_workspaces_for(task).and_then(|ws| {
-            ws.repos
-                .into_iter()
-                .find(|r| Some(r.name.as_str()) == repo_name)
-                .and_then(|r| r.worktree)
-        });
-        let mut rollback_to_sha = None;
-        let fallback = if let Some(wt) = worktree.filter(|w| w.dir.is_dir()) {
-            let head = repair_git(&wt.dir, &["rev-parse", "HEAD"]);
-            let on_task_branch =
-                repair_git(&wt.dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).as_deref()
-                    == Some(wt.branch.as_str());
-            let rebase_in_progress = ["rebase-merge", "rebase-apply"].iter().any(|part| {
-                repair_git(&wt.dir, &["rev-parse", "--git-path", part])
-                    .is_some_and(|path| Path::new(&path).exists())
-            });
-            if head.as_deref() == Some(before_sha.as_str())
-                && on_task_branch
-                && !rebase_in_progress
-                && repair_git(&wt.dir, &["status", "--porcelain"]).as_deref() == Some("")
-            {
-                true
-            } else if rollback_integration_repair(&wt.dir, &wt.branch, &before_sha) {
-                rollback_to_sha = Some(before_sha.clone());
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        // ADR 2026-12-13-tick-git-nfs-stall §22: 作業ツリーの事実は tick の外の worker が読んだ答え（巻き戻しだけはここで走る）。
+        let (fallback, rollback_to_sha) = facts.map_or((false, None), RepairFacts::exhaustion);
         Ok((
             fallback,
             Some(Event::IntegrationRepairExhausted {
@@ -178,58 +103,44 @@ impl Dispatcher {
         ))
     }
 
-    fn integration_repair_result_trusted(
+    /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理が読む作業場所（repair の前と取り込む先の commit）。
+    /// git は使わない。repair の WU でない・予定の記録が無い・手元の worktree が無ければ `None`（結果は信じない。打ち切りは人の確認）。
+    pub(super) fn repair_job(
         &self,
         task: &Task,
         wu: &task_core::WorkUnitRow,
-    ) -> Result<bool, DispatchError> {
+    ) -> Result<Option<RepairJob>, DispatchError> {
+        if !task_core::is_integration_repair_unit(wu.kind, &wu.spec.title) {
+            return Ok(None);
+        }
         let events = self.store.events_for(task.id)?;
-        let Some((repo_id, before, target)) = events.iter().rev().find_map(|(_, e)| {
-            if let Event::IntegrationRepairScheduled {
+        let Some((repo_id, before, target)) = events.iter().rev().find_map(|(_, e)| match e {
+            Event::IntegrationRepairScheduled {
                 work_unit_id,
                 repo_id,
                 before_sha,
                 target_sha,
                 ..
-            } = e
-                && work_unit_id == &wu.id
-            {
-                Some((*repo_id, before_sha.as_str(), target_sha.as_str()))
-            } else {
-                None
-            }
+            } if work_unit_id == &wu.id => Some((*repo_id, before_sha.clone(), target_sha.clone())),
+            _ => None,
         }) else {
-            return Ok(false);
+            return Ok(None);
         };
-        let Some(name) = task
-            .repos
-            .iter()
-            .find(|r| r.repo_id == repo_id)
-            .map(|r| r.name.as_str())
-        else {
-            return Ok(false);
+        let Some(name) = task.repos.iter().find(|r| r.repo_id == repo_id) else {
+            return Ok(None);
         };
-        let Some(wt) = self.task_workspaces_for(task).and_then(|ws| {
+        let worktree = self.task_workspaces_for(task).and_then(|ws| {
             ws.repos
                 .into_iter()
-                .find(|r| r.name == name)
+                .find(|r| r.name == name.name)
                 .and_then(|r| r.worktree)
-        }) else {
-            return Ok(false);
-        };
-        let clean = repair_git(&wt.dir, &["status", "--porcelain"]).as_deref() == Some("");
-        let on_task_branch = repair_git(&wt.dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-            .as_deref()
-            == Some(wt.branch.as_str());
-        let in_rebase = ["rebase-merge", "rebase-apply"].iter().any(|part| {
-            repair_git(&wt.dir, &["rev-parse", "--git-path", part])
-                .is_some_and(|p| Path::new(&p).exists())
         });
-        let preserves_before =
-            repair_git(&wt.dir, &["merge-base", "--is-ancestor", before, "HEAD"]).is_some();
-        let rebased_onto_target =
-            repair_git(&wt.dir, &["merge-base", "--is-ancestor", target, "HEAD"]).is_some();
-        Ok(clean && on_task_branch && !in_rebase && (preserves_before || rebased_onto_target))
+        Ok(worktree.map(|wt| RepairJob {
+            dir: wt.dir,
+            branch: wt.branch,
+            before,
+            target,
+        }))
     }
 
     pub(super) fn on_worker_finished(
@@ -239,6 +150,47 @@ impl Dispatcher {
         provider: ProviderId,
         result: Result<RunOutcome, AdapterError>,
     ) -> Result<(), DispatchError> {
+        let task = self.store.get(task_id)?;
+        let lease_matches = match &task {
+            Some(task) => self.run_holds_lease(task, &run_id)?,
+            None => false,
+        };
+        // ADR-0072 D6（Phase E2）: 計画のある Task で、この run が `running` の WorkUnit のものなら
+        // `Some`（`last_run_id` が一致するもの。無ければ暗黙の WorkUnit = 従来どおり `None`）。
+        let current_wu = match lease_matches {
+            true => self.store.work_units_for(task_id)?.into_iter().find(|u| {
+                u.status == task_core::WorkUnitStatus::Running
+                    && u.last_run_id.as_deref() == Some(run_id.as_str())
+            }),
+            false => None,
+        };
+        // ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run は、作業ツリーの事実を tick の外の worker が読み終えるまで
+        // 確定しない（run は手元の表に残し、何も書かない）。worker は答えを置いた後にこの完了を送り直す。
+        if let (Some(task), Some(wu)) = (&task, &current_wu)
+            && let Some(job) = self.repair_job(task, wu)?
+            && !self
+                .coord
+                .repair_finish_runs()
+                .ready(&run_id, Stage::RunEnd)
+        {
+            if self.coord.git_wait_here() {
+                let finish = self.coord.repair_finish_runs();
+                finish.start(&run_id, task_id, Stage::RunEnd, job, None);
+            } else {
+                let (tx, rid) = (self.coord.completion_sender(), run_id.clone());
+                let resend: Box<dyn FnOnce() + Send> = Box::new(move || {
+                    let _ = tx.send(Completion::Worker {
+                        task_id,
+                        run_id: rid,
+                        provider,
+                        result,
+                    });
+                });
+                let finish = self.coord.repair_finish_runs();
+                finish.start(&run_id, task_id, Stage::RunEnd, job, Some(resend));
+                return Ok(());
+            }
+        }
         // ADR-0024 D2/D4: プールで選んだアカウント（無ければ `None`）。失敗の cooldown をプロバイダかアカウントか
         // どちらに向けるかを後で決める。
         // ADR-0061（Phase 104）: `since`（dispatch した時刻）も一緒に取り出し、run の wall time を計算する。
@@ -246,7 +198,7 @@ impl Dispatcher {
             .take_running_by_run_id(&run_id)
             .map(|e| (e.account, e.account_adapter, Some(e.since)))
             .unwrap_or((None, None, None));
-        let Some(task) = self.store.get(task_id)? else {
+        let Some(task) = task else {
             tracing::warn!(%task_id, %run_id, "worker finished for unknown task");
             self.release_quota_if_tracked(
                 &run_id,
@@ -257,7 +209,6 @@ impl Dispatcher {
             );
             return Ok(());
         };
-        let lease_matches = self.run_holds_lease(&task, &run_id)?;
         if !lease_matches {
             // ADR-0002 D9 / ADR-0005 D4: リース回収済み・cancel 済みの古い結果は捨てる。
             tracing::warn!(%task_id, %run_id, status = ?task.status, "stale worker result discarded");
@@ -270,12 +221,6 @@ impl Dispatcher {
             );
             return Ok(());
         }
-        // ADR-0072 D6（Phase E2）: 計画のある Task で、この run が `running` の WorkUnit のものなら
-        // `Some`（`last_run_id` が一致するもの。無ければ暗黙の WorkUnit = 従来どおり `None`）。
-        let current_wu = self.store.work_units_for(task_id)?.into_iter().find(|u| {
-            u.status == task_core::WorkUnitStatus::Running
-                && u.last_run_id.as_deref() == Some(run_id.as_str())
-        });
         // ADR-0072 D14（Phase E3）: task-local な planner run はここで分岐する（Reviewing への遷移・
         // checkpoint の合成など、通常のワーカー/WU の判定は経由しない）。
         if current_wu.is_none() {
@@ -312,7 +257,7 @@ impl Dispatcher {
                 })
             )
             && !(task_core::is_integration_repair_unit(wu.kind, &wu.spec.title)
-                && !self.integration_repair_result_trusted(&task, wu)?)
+                && !self.coord.repair_finish_runs().trusted(&run_id))
         {
             // ADR-0040 付記（2026-10-04、WU 検査の引き継ぎ）D1: draining の旧 instance は run の終わりで手を離す。
             if !self.coord.accepting_new_work()
@@ -546,12 +491,11 @@ impl Dispatcher {
                 )?),
                 None => None,
             };
+            // ADR 2026-12-13-tick-git-nfs-stall §22: tick の外の worker が読んだ作業ツリーの事実（入口が揃うまで確定を待った）。
+            let repair_facts = self.coord.repair_finish_runs().take(&run_id);
             let integration_repair_trusted =
-                if task_core::is_integration_repair_unit(wu.kind, &wu.spec.title) {
-                    Some(self.integration_repair_result_trusted(&task, wu)?)
-                } else {
-                    None
-                };
+                task_core::is_integration_repair_unit(wu.kind, &wu.spec.title)
+                    .then(|| repair_facts.as_ref().is_some_and(RepairFacts::trusted));
             let mut settled = run_settlement::settle_work_unit(run_settlement::WorkUnitRunInput {
                 end: effective_end,
                 run_id: &run_id,
@@ -655,7 +599,8 @@ impl Dispatcher {
                 tracing::warn!(%task_id, %run_id, error = %e, "failed to record the dependent work unit transitions");
             }
             if let Some(reason) = settled.integration_repair_exhaust {
-                let (fallback, event) = self.integration_repair_exhaustion(&task, wu, reason)?;
+                let (fallback, event) =
+                    self.integration_repair_exhaustion(&task, wu, reason, repair_facts.as_ref())?;
                 integration_exhausted_event = event;
                 (settled.trigger, settled.outcome) =
                     run_settlement::integration_repair_exhausted(&wu.key, fallback);

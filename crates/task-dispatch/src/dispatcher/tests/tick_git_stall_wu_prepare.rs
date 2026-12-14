@@ -40,4 +40,60 @@ async fn tick_git_stall_wu_prepare_tick_returns_while_worktree_add_and_scope_blo
         "tick は WU の worktree の `git worktree add` の終わりを待たない"
     );
     assert_eq!(runs_of_a(), 0, "worktree が揃うまで WU の run は起きない");
+    let wu_id = store
+        .work_units_for(task.id)
+        .unwrap()
+        .into_iter()
+        .find(|u| u.key == "a")
+        .expect("unit a")
+        .id;
+    assert!(d.coord.wu_prepare_runs().is_running(&wu_id));
+    assert!(
+        !tick_waited_for_git(&mut d, &gate),
+        "用意の worker が走っている間の tick も返る"
+    );
+    assert_eq!(runs_of_a(), 0);
+    let wu_tree = root
+        .path()
+        .join(task.id.to_string())
+        .join("wu")
+        .join("a")
+        .join("repos");
+    assert!(!wu_tree.exists(), "git が返るまで WU の worktree は無い");
+
+    gate.release(1);
+    d.coord.wu_prepare_runs().join(&wu_id);
+    assert!(wu_tree.is_dir(), "git が返った後に WU の worktree がある");
+    assert!(
+        !tick_waited_for_git(&mut d, &gate),
+        "tick は範囲の基点の snapshot の git の終わりを待たない"
+    );
+    assert_eq!(runs_of_a(), 0, "範囲の基点が揃うまで WU の run は起きない");
+    assert!(d.coord.wu_prepare_runs().is_running(&wu_id));
+    let base_ref = format!("refs/celeris/wu-base/{wu_id}");
+    assert!(!git_ok(repo.path(), &["rev-parse", "--verify", &base_ref]));
+
+    gate.release(1);
+    d.coord.wu_prepare_runs().join(&wu_id);
+    assert!(
+        git_ok(repo.path(), &["rev-parse", "--verify", &base_ref]),
+        "git が返った後に範囲の基点がある"
+    );
+    drop(gate);
+    let done = run_until_state(&mut d, || {
+        store.get(task.id).unwrap().unwrap().status == Status::Done
+    })
+    .await;
+    assert!(done, "{:?}", store.get(task.id).unwrap());
+    assert_eq!(
+        runs_of_a(),
+        1,
+        "用意が揃った後の tick が WU の run を 1 回起こす"
+    );
+    let branch = format!("celeris-wu/{}/a", task.id);
+    let log = git_out(repo.path(), &["log", "-1", "--format=%an|%s", &branch]);
+    assert_eq!(
+        log, "celeris|wu/a: Work on a",
+        "WU の run は用意した worktree で commit した"
+    );
 }

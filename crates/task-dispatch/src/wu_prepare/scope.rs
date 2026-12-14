@@ -1,4 +1,5 @@
-//! Persistent scope snapshots, separate from the WU's integration ancestry.
+//! Persistent scope snapshots, separate from the WU's integration ancestry (ADR 2026-12-13-tick-git-nfs-stall §20: the
+//! creating call runs on the `crate::wu_prepare` worker, off the tick).
 use std::io;
 use std::path::Path;
 use std::process::Command;
@@ -34,7 +35,7 @@ fn git(cwd: &Path, index: Option<&Path>, args: &[&str]) -> io::Result<String> {
 /// `create` is only true before starting a worker, never when running its checks.
 /// The metadata lives outside the working tree, survives daemon restart, and is keyed
 /// by WU id (not attempt). The real index, HEAD and working files are untouched.
-pub(super) fn scope_env(cwd: &Path, id: &str, create: bool) -> io::Result<Vec<(String, String)>> {
+pub(crate) fn scope_env(cwd: &Path, id: &str, create: bool) -> io::Result<Vec<(String, String)>> {
     // Non-git workspaces (including remote mirrors) may be created by the worker.
     if !cwd.is_dir() {
         return Ok(Vec::new());

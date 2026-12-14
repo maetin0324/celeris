@@ -303,14 +303,25 @@ impl Dispatcher {
                         return admission_contract_broken(task.id, "WorkUnit: work unit or dir");
                     };
                     let place = &mut input.place;
+                    // ADR 2026-12-13-tick-git-nfs-stall §20: 用意の git は worker が走らせ、答えが無ければこの WU を見送る。
+                    #[cfg(test)]
+                    let wait_here = !self.test_hooks.git_off_tick;
+                    #[cfg(not(test))]
+                    let wait_here = false;
                     match step {
                         WorkUnitFact::PrepareBackoff => {
                             let backoff = self.coord.wu_prepare_backoff(&wu.id, self.now_utc());
                             place.wu_prepare_backoff = Some(backoff.map(|f| (f.count, f.retry_at)));
                         }
                         WorkUnitFact::Workspace => {
-                            let prepared =
-                                self.prepare_work_unit_workspace(&task, wu, worktree.as_ref());
+                            let Some(prepared) = self.prepare_work_unit_workspace(
+                                &task,
+                                wu,
+                                worktree.as_ref(),
+                                wait_here,
+                            ) else {
+                                return Ok(false);
+                            };
                             place.wu_workspace_ready = Some(prepared.is_ok());
                             match prepared {
                                 Ok(prepared) => wu_workspace = prepared,
@@ -321,32 +332,15 @@ impl Dispatcher {
                         WorkUnitFact::ScopeEnv => {
                             // WU の worktree を用意したら、その作業場所で確かめる。
                             let ws = wu_workspace.as_ref().map(|w| &w.workspaces);
-                            let ws = ws.or(worktree.as_ref());
-                            let prepared = (|| {
-                                if let Some(ws) = ws {
-                                    for repo in &ws.repos {
-                                        if let Some(wt) = &repo.worktree {
-                                            wt.ensure_blocking().map_err(|e| {
-                                                WuPrepareError::transient(e.to_string())
-                                            })?;
-                                        }
-                                    }
-                                }
-                                // A shared repository's workspace symlink is installed by the
-                                // worker later; its source resolves to the same git directory.
-                                let cwd = ws
-                                    .and_then(|ws| ws.repos.first())
-                                    .map(|repo| {
-                                        if repo.worktree.is_some() {
-                                            repo.dir.as_path()
-                                        } else {
-                                            repo.source.as_path()
-                                        }
-                                    })
-                                    .unwrap_or(dir);
-                                super::wu_base::scope_env(cwd, &wu.id, true)
-                                    .map_err(|e| WuPrepareError::transient(e.to_string()))
-                            })();
+                            let job = crate::wu_prepare::ScopeJob {
+                                wu_id: wu.id.clone(),
+                                workspaces: ws.or(worktree.as_ref()).cloned(),
+                                dir: dir.to_path_buf(),
+                            };
+                            let runs = self.coord.wu_prepare_runs();
+                            let Some(prepared) = runs.scope(&wu.id, job, wait_here) else {
+                                return Ok(false);
+                            };
                             place.wu_scope_env_ready = Some(prepared.is_ok());
                             match prepared {
                                 Ok(env) => {

@@ -11,7 +11,8 @@ struct Fixture {
     repo: std::path::PathBuf,
     store: Arc<SqliteStore>,
     task: Task,
-    d: Dispatcher,
+    /// `prepare_work_unit_workspace` は WU の用意の worker の表（`&mut`）を使う。
+    d: std::cell::RefCell<Dispatcher>,
     ws: task_worker::TaskWorkspaces,
 }
 
@@ -43,7 +44,7 @@ impl Fixture {
             _root: root,
             store,
             task,
-            d,
+            d: std::cell::RefCell::new(d),
             ws,
         }
     }
@@ -84,9 +85,12 @@ impl Fixture {
     /// prepare して、dispatch と同じく行に branch・base_commit を書く。戻りは base。
     fn prepare(&self, key: &str) -> String {
         let row = self.row(key);
+        // 既定の試験の切替（`git_off_tick = false`）では、用意の worker の終わりをその場で待つ。
         let prepared = self
             .d
-            .prepare_work_unit_workspace(&self.task, &row, Some(&self.ws))
+            .borrow_mut()
+            .prepare_work_unit_workspace(&self.task, &row, Some(&self.ws), true)
+            .expect("the prepare worker answered")
             .unwrap_or_else(|e| panic!("prepare {key}: {e:?}"))
             .expect("a work unit worktree");
         let mut row = self.row(key);

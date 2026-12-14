@@ -157,7 +157,8 @@ mod tree_units;
 mod variant_pin;
 use sinks::{ReviewerSink, StoreSink};
 mod work_units;
-mod wu_base;
+use crate::wu_prepare::{WorkUnitWorkspace, WuPrepareError};
+
 #[cfg(test)]
 use work_units::previous_check_failure_lines;
 use work_units::{WorkUnitCheckFailure, WorkUnitCheckRun};
@@ -791,46 +792,6 @@ struct ParallelMode {
     worktrees: bool,
     /// 並列 1 に倒した理由（D1.2。`WorkUnitsSerialized` に残す）。
     fallback: Option<String>,
-}
-
-/// ADR-0074 D1.2: WU の run のために用意した作業場所。
-struct WorkUnitWorkspace {
-    workspaces: task_worker::TaskWorkspaces,
-    branch: String,
-    base: String,
-    artifacts_dir: PathBuf,
-}
-
-/// ADR-0074「Phase F5-fix7 実装時の明確化」: WU の worktree を用意できなかった理由。
-/// `permanent` は時間では直らないもの（依存先の成果が解決できない・Task ブランチが無い）で、1 回目で
-/// WU を blocked にする。それ以外（git の錠・EBUSY・DB の一時的な失敗など）は
-/// [`MAX_WU_PREPARE_ATTEMPTS`] 回までバックオフしてやり直し、使い切ったら blocked にする。
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct WuPrepareError {
-    message: String,
-    permanent: bool,
-}
-
-impl WuPrepareError {
-    fn permanent(message: String) -> Self {
-        WuPrepareError {
-            message,
-            permanent: true,
-        }
-    }
-
-    fn transient(message: String) -> Self {
-        WuPrepareError {
-            message,
-            permanent: false,
-        }
-    }
-}
-
-impl std::fmt::Display for WuPrepareError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
 }
 
 /// ADR-0074「Phase F5-fix7 実装時の明確化」: 一時的な失敗で WU の worktree の用意をやり直す上限

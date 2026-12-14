@@ -42,6 +42,7 @@ use tokio::task::JoinHandle;
 use crate::policy::ProviderId;
 use crate::pre_review_sync::ReviewSyncRuns;
 use crate::run_supervisor::RunKey;
+use crate::wu_prepare::WuPrepareRuns;
 
 /// 連続してこの回数見送られた ready task は、待機開始の古い順に候補の先頭へ移す（ADR-0130 D3）。
 pub(crate) const WRITE_SET_STARVATION_TICKS: u32 = 3;
@@ -242,6 +243,9 @@ pub(crate) struct ExecutionCoordination<S, C> {
     /// ADR-0074「Phase F5-fix7 実装時の明確化」: WU（id）の worktree の用意の一時的な失敗の回数と
     /// 次に試してよい時刻。成功・blocked にしたら消す。プロセス内メモリのみ（再起動で数え直す）。
     wu_prepare_failures: HashMap<String, WuPrepareFailures>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §20: WU の起動の用意（worktree・範囲の基点）の worker と答え（WU ごと。プロセス内メモリのみ、
+    /// 再起動で用意をやり直す）。
+    wu_prepare_runs: WuPrepareRuns,
     /// ADR 2026-10-15-mlsys-min-decision-assisted D4: credential 待ちの検証・再開の thread が走っているか（同時に 1 つまで）。
     credential_busy: Arc<AtomicBool>,
     /// ADR 2026-10-08-browser-prod-enablement D2: 適合台帳の状態の cache（file が変わったときだけ計算し直す）。
@@ -292,6 +296,7 @@ impl<S, C> ExecutionCoordination<S, C> {
             review_resync_halted: BTreeMap::new(),
             integrated_deps: BTreeSet::new(),
             wu_prepare_failures: HashMap::new(),
+            wu_prepare_runs: WuPrepareRuns::default(),
             credential_busy: Arc::new(AtomicBool::new(false)),
             browser_ledger: LedgerWatch::from_process(),
             browser_prereq_rescan: true,
@@ -601,6 +606,11 @@ impl<S, C> ExecutionCoordination<S, C> {
     /// 用意できた・blocked にした WU の記録を消す。
     pub(crate) fn clear_wu_prepare_failures(&mut self, wu_id: &str) {
         self.wu_prepare_failures.remove(wu_id);
+    }
+
+    /// ADR 2026-12-13-tick-git-nfs-stall §20: WU の起動の用意の worker（`crate::wu_prepare`）。
+    pub(crate) fn wu_prepare_runs(&mut self) -> &mut WuPrepareRuns {
+        &mut self.wu_prepare_runs
     }
 
     // ---- credential の待ち（ADR 2026-10-15 D4） ----
@@ -1259,6 +1269,7 @@ mod tests {
                 "write_set_hold_seq",
                 "write_set_waits",
                 "wu_prepare_failures",
+                "wu_prepare_runs",
             ],
             "ExecutionCoordination (with its sub-owners) owns the 13 remaining own-coord-a and 16 own-coord-b fields of ADR D1 (the credential wait lives only in the store)"
         );

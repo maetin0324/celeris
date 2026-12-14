@@ -76,6 +76,8 @@ pub mod target_sweep;
 mod test_support;
 /// ADR-0067 D3: 未申告の成果物（`artifacts/` の外に書かれた `*.md`）を拾う走査。
 pub mod undeclared_artifacts;
+/// ADR 2026-12-13-tick-git-nfs-stall §20: WU の起動の用意（worktree と範囲の基点）の git を tick の外で走らせる worker。
+pub(crate) mod wu_prepare;
 
 pub use accounts::{
     AccountBook, AccountCandidate, AccountCheckRecord, AccountCooldown, AccountCooldownReason,

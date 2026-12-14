@@ -80,7 +80,7 @@ impl Dispatcher {
             .set
             .extend(self.work_unit_scope_env(&task, wu.base_commit.as_deref()));
         let cwd = work_dir.as_deref().filter(|w| w.is_dir()).unwrap_or(&dir);
-        let scope = super::wu_base::scope_env(cwd, &wu.id, false)?;
+        let scope = crate::wu_prepare::scope_env(cwd, &wu.id, false)?;
         if !scope.is_empty() {
             check_env.set.retain(|(k, _)| k != WU_BASE_ENV);
             check_env.set.extend(scope);
@@ -798,123 +798,52 @@ impl Dispatcher {
     }
 
     /// ADR-0074 D1.2（Phase F2b）: WU の run の worktree を用意する（冪等）。
-    /// - 並列 1 に倒した Task（理由を記録）・統合の repair WU（Task の worktree で走る）は `Ok(None)`。
-    /// - 基点は、既にブランチがあればそれを使い回し、無ければ同じ工程の依存先の WU ブランチの HEAD
-    ///   （積み上げ）か Task ブランチの HEAD。依存先の WU ブランチが無ければ
-    ///   `integration::dependency_base`（F5-fix7: 依存先の記録した commit か Task ブランチの HEAD）。
+    /// - 並列 1 に倒した Task（理由を記録）・統合の repair WU（Task の worktree で走る）は `Some(Ok(None))`。
+    /// - それ以外は store から仕事（`WorkspaceJob`）を決め、git（Task と WU の worktree・基点の解決）は
+    ///   ADR 2026-12-13-tick-git-nfs-stall §20 の worker（`crate::wu_prepare`）が走らせる。答えがまだ無ければ `None`
+    ///   （入口はこの WU を見送り、答えが揃った後の入口が同じ判断で進める）。`wait_here` は `WuPrepareRuns::workspace` と同じ。
     pub(super) fn prepare_work_unit_workspace(
-        &self,
+        &mut self,
         task: &Task,
         wu: &task_core::WorkUnitRow,
         task_ws: Option<&task_worker::TaskWorkspaces>,
-    ) -> Result<Option<WorkUnitWorkspace>, WuPrepareError> {
-        let mode = self
-            .parallel_mode(task)
-            .map_err(|e| WuPrepareError::transient(e.to_string()))?;
+        wait_here: bool,
+    ) -> Option<Result<Option<WorkUnitWorkspace>, WuPrepareError>> {
+        let mode = match self.parallel_mode(task) {
+            Ok(mode) => mode,
+            Err(e) => return Some(Err(WuPrepareError::transient(e.to_string()))),
+        };
         if let Some(reason) = &mode.fallback {
             self.record_serialized(task.id, &wu.plan_id, reason);
-            return Ok(None);
+            return Some(Ok(None));
         }
         if !mode.worktrees || wu.kind == task_core::WorkUnitKind::Repair {
-            return Ok(None);
+            return Some(Ok(None));
         }
         let Some(ws) = task_ws else {
-            return Ok(None);
+            return Some(Ok(None));
         };
-        // Task の worktree（基点のブランチ）を先に用意する。
-        for repo in &ws.repos {
-            if let Some(wt) = &repo.worktree {
-                wt.ensure_blocking().map_err(|e| {
-                    WuPrepareError::transient(format!("cannot prepare the task worktree: {e}"))
-                })?;
-            }
-        }
-        let units = self
-            .store
-            .work_units_for(task.id)
-            .map_err(|e| WuPrepareError::transient(e.to_string()))?;
+        let units = match self.store.work_units_for(task.id) {
+            Ok(units) => units,
+            Err(e) => return Some(Err(WuPrepareError::transient(e.to_string()))),
+        };
         let intra_dep = wu.depends_on.iter().find_map(|d| {
             units
                 .iter()
                 .find(|u| &u.key == d && u.phase.is_some() && u.phase == wu.phase)
         });
-        let task_id = task.id.to_string();
-        let branch = crate::integration::wu_branch(&task_id, &wu.key);
-        let wu_dir = crate::integration::wu_dir(&ws.task_dir, &wu.key);
-        let mut repos = Vec::new();
-        let mut first_base: Option<String> = None;
-        for repo in &ws.repos {
-            let Some(task_wt) = &repo.worktree else {
-                continue;
-            };
-            // ADR 2026-10-20-replan-dep-change-wu-rebase D3: replan で同じ段の依存先が変わった WU は、旧い
-            // WU ブランチを退避して worktree を外し、新しい起点（依存先の HEAD / Task ブランチの HEAD）から
-            // 作り直す。範囲検査の snapshot は worktree の git dir の下にあるので一緒に作り直しになる（D4）。
-            if wu.rebase_pending {
-                let wt_dir = wu_dir
-                    .join(task_worker::task_repos::REPOS_DIR_NAME)
-                    .join(&repo.name);
-                let archived =
-                    crate::integration::archive_wu_branch(&repo.source, &wt_dir, &branch)
-                        .map_err(WuPrepareError::transient)?;
-                if let Some((old_head, archived_branch)) = archived {
-                    tracing::info!(task_id = %task.id, work_unit = %wu.key, repo = %repo.name, %old_head, %archived_branch, "dependencies changed by replan; archived the work unit branch and rebuilding from the new base");
-                }
-            }
-            let existing =
-                crate::integration::rev_parse(&repo.source, &format!("refs/heads/{branch}"));
-            let base = match (&existing, intra_dep) {
-                (Some(_), _) => wu
-                    .base_commit
-                    .clone()
-                    .or_else(|| existing.clone())
-                    .unwrap_or_default(),
-                // ADR-0074「Phase F5-fix7 実装時の明確化」: 依存先の WU ブランチが無い（Task の worktree で
-                // 走った repair / 統合 WU、ref が消えた）ときは、依存先の記録した commit か Task ブランチの
-                // HEAD に倒す（`integration::dependency_base`）。解決できなければ時間では直らない。
-                (None, Some(dep_row)) => crate::integration::dependency_base(
-                    &repo.source,
-                    &task_id,
-                    dep_row,
-                    &task_wt.branch,
-                    &self.config.worktree_branch_prefix,
-                )
-                .map_err(WuPrepareError::permanent)?,
-                (None, None) => crate::integration::rev_parse(
-                    &repo.source,
-                    &format!("refs/heads/{}", task_wt.branch),
-                )
-                .ok_or_else(|| {
-                    WuPrepareError::permanent(format!(
-                        "task branch {} does not exist",
-                        task_wt.branch
-                    ))
-                })?,
-            };
-            let lwt = crate::integration::wu_worktree(
-                &ws.task_dir,
-                &task_id,
-                &wu.key,
-                &repo.name,
-                &repo.source,
-                &base,
-            );
-            crate::integration::ensure_wu_worktree(&lwt).map_err(WuPrepareError::transient)?;
-            first_base.get_or_insert(base);
-            repos.push(task_worker::TaskRepo::git(repo.name.clone(), lwt));
-        }
-        if repos.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(WorkUnitWorkspace {
-            workspaces: task_worker::TaskWorkspaces {
-                task_dir: wu_dir.clone(),
-                repos,
-            },
-            branch,
-            base: wu.base_commit.clone().or(first_base).unwrap_or_default(),
-            artifacts_dir: wu_dir.join(task_core::artifacts::ARTIFACTS_DIR_NAME),
-        }))
+        let job = crate::wu_prepare::WorkspaceJob {
+            task_id: task.id.to_string(),
+            wu_key: wu.key.clone(),
+            wu_base_commit: wu.base_commit.clone(),
+            rebase_pending: wu.rebase_pending,
+            intra_dep: intra_dep.cloned(),
+            task_ws: ws.clone(),
+            branch_prefix: self.config.worktree_branch_prefix.clone(),
+        };
+        self.coord
+            .wu_prepare_runs()
+            .workspace(&wu.id, job, wait_here)
     }
 
     /// ADR-0074「Phase F5-fix7 実装時の明確化」: WU の worktree を用意できなかった。黙って tick ごとに

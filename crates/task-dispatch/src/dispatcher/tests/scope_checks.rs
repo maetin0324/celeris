@@ -593,7 +593,7 @@ async fn wu_base_snapshot_prepare_failures_accumulate_and_never_start_worker() {
         .into_iter()
         .find(|w| w.key == "a")
         .unwrap();
-    super::super::wu_base::scope_env(repo.path(), &wu.id, true).unwrap();
+    crate::wu_prepare::scope_env(repo.path(), &wu.id, true).unwrap();
     std::fs::write(
         repo.path()
             .join(".git/celeris-wu-bases")

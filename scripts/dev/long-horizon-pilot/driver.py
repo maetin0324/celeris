@@ -27,6 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import pilot_daemon  # noqa: E402
 import pilot_drain  # noqa: E402
 import pilot_effect  # noqa: E402  （同じ dir。python3 -I では script の dir が sys.path に無い）
+import pilot_route  # noqa: E402
 
 ACTIVE = {"draft", "ready", "running", "blocked", "reviewing"}
 
@@ -559,6 +560,9 @@ max_usd_per_day = {a.max_usd_per_day}
         deadline = self.deadline
         last = None
         quiet_since = time.time()
+        route = pilot_route.RefusalWatch(
+            self.db, self.pid, self.out / "ops" / f"route-refused-{self.a.case}-{self.a.arm}-s{self.a.seed}.json",
+            lambda: self.api("GET", pilot_route.ACCOUNTS_PATH))
         while time.time() < deadline:
             self.serve_approvals()
             self.watch_events()
@@ -572,6 +576,9 @@ max_usd_per_day = {a.max_usd_per_day}
                 quiet_since = time.time()
             if self.proc.poll() is not None:
                 die("the daemon exited during the trial")
+            self.route_refusal = route.poll()  # ADR 2026-12-14-pilot-route-refusal-stop
+            if self.route_refusal:
+                return self.op("route_refused", **self.route_refusal)
             if self.a.arm == "new" and phase in ("achieved", "blocked", "cancelled"):
                 return
             if self.a.arm != "new" and time.time() - quiet_since > self.a.old_quiet_secs and not any(
@@ -869,6 +876,8 @@ def main():
         trial.stop()
         trial.stop_broker()
         shutil.rmtree(trial.secret_dir, ignore_errors=True)
+    if getattr(trial, "route_refusal", None):
+        sys.exit(pilot_route.EXIT_ROUTE_REFUSED)
 
 
 if __name__ == "__main__":

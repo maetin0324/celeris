@@ -33,8 +33,13 @@
 #   上限）を判定し、`<out>/grade/pilot-gate.json` と pc_rollout.py 用の `<out>/grade/pilot-facts.json` を書く。
 #   欠測は合格にしない（verdict unknown）。stub・config-stub の G7 は pending。
 # - 本番の DB・daemon・config・release に触れない（--state-root が本番の dir なら driver が断る）。
+# - 試行の daemon が task の run の route を出せなくなったら（承認の account の枠切れなど）、driver が op route_refused を
+#   `<out>/ops/route-refused-<case>-<arm>-s<seed>.json` と `<out>/ops/<trial>.json` に書いて試行を終え、exit 4 で返す。
+#   この script は残りの試行を起こさず、終わった試行を採点して exit 4（ADR 2026-12-14-pilot-route-refusal-stop）。
+#   試行の log（`<out>/ops/<case>-<arm>.log`）は driver が失敗しても `<out>` に写す。
 # exit: 0 = 全試行が終わり採点できた（--harness config は gate も pass）、1 = 失敗、2 = 使い方の誤り・承認が無い、
-#       3 = --harness config で gate が pass でない（欠測・上限超え・拒否など。pilot-gate.json を読む）。
+#       3 = --harness config で gate が pass でない（欠測・上限超え・拒否など。pilot-gate.json を読む）、
+#       4 = 試行の daemon が route を出せず止めた（op route_refused を読む。gate の結果は pilot-gate.json）。
 set -euo pipefail
 
 usage() { sed -n '3,6p' "$0" >&2; exit 2; }
@@ -177,14 +182,22 @@ if [ -n "$total_wall" ]; then
     deadline_args="--approval-started-at $(date +%s.%N) --approval-wall-secs $total_wall"
     [ -z "$expires_at" ] || deadline_args="$deadline_args --approval-expires-at $expires_at"
 fi
+route_refused=""
 for case in $(printf %s "$cases" | tr , " "); do
     for arm in $(printf %s "$arms" | tr , " "); do
         echo "long-horizon-pilot-llm: case $case arm $arm" >&2
+        rc=0
         python3 -I "$root/scripts/dev/long-horizon-pilot/driver.py" --state "$work/$case-$arm" --out "$out" \
             --fixtures "$root/tests/fixtures/long-horizon" --bundle "$work/bundle" --celeris "$bin/celeris" \
             --script-deploy "$bin/script-deploy" --case "$case" --arm "$arm" --max-wall-secs "$max_wall" $deadline_args "$@" \
-            >"$work/$case-$arm.log" 2>&1 || { tail -40 "$work/$case-$arm.log" >&2; fail "trial $case $arm failed"; }
+            >"$work/$case-$arm.log" 2>&1 || rc=$?
+        mkdir -p "$out/ops"
         cp "$work/$case-$arm.log" "$out/ops/$case-$arm.log"
+        case "$rc" in
+            0) ;;
+            4) route_refused="$case $arm"; break 2 ;;
+            *) tail -40 "$work/$case-$arm.log" >&2; fail "trial $case $arm failed (exit $rc)" ;;
+        esac
     done
 done
 "$bin/celeris-campaign" long-horizon-grade --tier llm_pilot --raw "$out" --fixtures "$root/tests/fixtures/long-horizon" \
@@ -195,6 +208,10 @@ python3 -I "$root/scripts/dev/long-horizon-pilot/pilot_gate.py" judge --raw "$ou
 gate_rc=$?
 set -e
 case "$gate_rc" in 0|1|3) ;; *) fail "pilot_gate.py judge failed (exit $gate_rc)" ;; esac
+if [ -n "$route_refused" ]; then
+    echo "long-horizon-pilot-llm: wrote $out (harness $harness), but trial $route_refused stopped: the trial daemon could not route a run (op route_refused in $out/ops/route-refused-*.json)" >&2
+    exit 4
+fi
 if [ "$harness" = config ] && [ "$gate_rc" -ne 0 ]; then
     echo "long-horizon-pilot-llm: wrote $out (harness $harness), but the measurement gate is not pass: $out/grade/pilot-gate.json" >&2
     exit 3

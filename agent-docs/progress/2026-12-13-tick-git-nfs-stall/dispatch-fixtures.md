@@ -2,7 +2,7 @@
 title: 非同期repo probe後のdispatcher fixture修復
 tasks: [01M9RN5S1F6MTQVJC0ST06BZV8]
 status: done
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 # dispatcher fixture修復
 
@@ -75,7 +75,7 @@ commit件名:
 
 2回目の `test-affected.sh` も試験開始前にexit 1。source-sizeは成功したが、共通判定をDispatcherのmethodにしたため既存超過のmethod数が1件増え、健全性が拒否した。判定をworkspaces内の通常の関数へ変更し、methodを足さない。commit件名: `phase 1: keep workspace readiness outside the dispatcher method interface`。3回目の影響検査を開始した。
 
-3回目の影響検査では健全性pass（新規・悪化0）、検査器自身の試験も成功した。ただしhealth開始後に、確認後のcache無効化をNoneに畳まないためCargo入力をroot固定後・lease取得前にsnapshotする修正を行った。そのため3回目はcargo build途中で中断（exit 130、nextest未実行）。成功扱いにせず、修正後の提出対象HEADで `test-affected-head.log` へ最初から実行する。commit件名: `phase 1: snapshot cargo workspace inputs before acquiring a lease`。共通関数の最終名は `workspaces::workspace_inputs`。
+3回目の影響検査では健全性pass（新規・悪化0）、検査器自身の試験も成功した。ただしhealth開始後に、確認後のcache無効化をNoneに畳まないためCargo入力をroot固定後・lease取得前にsnapshotする修正を行った。そのため3回目はcargo build途中で中断（exit 130、nextest未実行）。成功扱いにせず、修正後の提出対象HEADで `test-affected-head.log` へ最初から実行する。commit件名: `phase 1: snapshot cargo workspace inputs before acquiring a lease`。共通関数の名前は当時 `workspaces::workspace_inputs`（再提出で既存の `cargo_target_fallback` へ統合して消した。下の「再提出」節）。
 
 ## 提出対象HEADの影響試験
 
@@ -100,8 +100,28 @@ commit件名:
 - `phase 1: keep workspace readiness outside the dispatcher method interface`
 - `phase 1: snapshot cargo workspace inputs before acquiring a lease`
 - `phase 1: record dispatcher repair validation and campaign remainder`
+- `phase 1: fold pending workspace readiness into cargo_target_fallback and move its ADR into tick-git-nfs-stall`
+- `phase 1: record dispatch-fixtures resubmission checks`
 
 旧reproのredは[元の記録](repro.md)の件名とexit 100を保持する。今回の失敗分類・owner修復・中間検査はそれぞれ別の記録であり、redを今回の合格へ付け替えない。新たな設計は[ADR §12 回復とCargo入力のpending](../../adr/2026-12-13-tick-git-nfs-stall.md)に記録した。
 
 - `cargo nextest list --workspace -E 'package(=task-dispatch)' --message-format json` → exit 0。task-dispatch本体2133件、policy_close 7件、計2140件・ignored 0を確認。上記の影響試験でこの全件の失敗0、したがって2140件成功。試験の追加実行ではなく、対象一覧の照合である。
 - 最終の文書更新後もdoc links・ADR名・進捗index・scope列挙・diff検査がexit 0。変更49 path、owner/ADR/本WU進捗の範囲外0。fmtも再度exit 0。
+
+## 再提出（WU check の不合格 2 件の修復）
+
+前回の提出は、run の後の WU check 2 件で不合格だった。どちらも試験の失敗ではない。
+
+1. 範囲 check（exit 1）: 別 ADR `agent-docs/adr/2026-12-13-pending-repo-recovery.md` が承認範囲の外だった。内容を [ADR §12](../../adr/2026-12-13-tick-git-nfs-stall.md) へ移し、別 ADR を消した。
+2. `celeris:repo-health/1`（exit 1）: `size.responsibility-growth` の module `crates/task-dispatch/src/dispatcher` の本体の行が `$CELERIS_WU_BASE` の 31994 から 32006 へ増え、worsened だった（前回の test-affected の health は基準が `git merge-base HEAD main` で、この悪化を拾わなかった）。原因は新しい free 関数 `workspaces::workspace_inputs`（16 行）が既存の `cargo_target_fallback` と同じ問い（自分と祖先の repo の事実がそろったか、代わりの checkout は何か）を二重に持っていたこと。
+
+直し方: `Dispatcher::cargo_target_fallback` の戻り値を `CargoTargetInput`（`Result<Option<CargoTargetFallback>, ()>`）に広げ、判定の正本をこの 1 つにした。`Err` は pending、`Ok(None)` は Remote か先頭が git の repo、`Ok(Some)` は従来の代わりの checkout。`workspace_inputs` を消し、`dispatch_one`（入口と lease の前の読み）・`reclaim_expired_leases`・`reconcile_parallel_tasks`・`take_over_handed_off_checks` は `cargo_target_fallback` の成否を見る。`cargo_target_repo` も同じ答えから作る。入口の `repo_facts_pending` の debug log は前回消していたので戻した。Dispatcher の method は増やしていない。判定・assert・試験は変えていない。
+
+守る不変条件: pending を欠落・非 git に畳まない（回収で保存済みの結果を捨てない、祖先の Rust checkout を見落とさない）、Remote と先頭が git の task には代わりの checkout を渡さない（従来の dispatch_one の条件と同じ）。既存の回収・target_env・continuation の試験がこれを検出する（task-dispatch 全件に含まれる）。新しい試験は足していない。
+
+検査（提出時の HEAD、コードの commit `phase 1: fold pending workspace readiness into cargo_target_fallback and move its ADR into tick-git-nfs-stall` の後。main の取り込み・rebase は無い）:
+- `python3 scripts/dev/repo-health/repo_health.py --repo . --base "$CELERIS_WU_BASE" --head HEAD --policy-version 1` → exit 0、verdict pass、new 0・worsened 0。module の本体の行は 31994 → 31990。
+- WU の範囲 check（計画の cmd をそのまま）→ exit 0、49 path、範囲外 0。
+- `cargo nextest run -p task-dispatch --no-fail-fast` → exit 0、2140 passed・0 skipped（184 秒）。
+- `bash scripts/dev/test-affected.sh` → exit 100。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。repo-health pass（worsened 0）、検査器の自己試験も成功。nextest 4196 件中 4195 passed・1 failed・11 skipped（585 秒）。失敗は前回と同じ campaign の `dagbench_process recovery_notice_after_wait_stall_repro`（git shim が発火せず control 1 が exit 0）だけで、`campaign-boundary` unit の担当。task-dispatch の失敗は 0。doc test はこの失敗で未到達。web の型検査・unit は対象外。この exit 100 は合格ではなく、親 task の影響試験全体の合格は campaign-boundary の修復と統合の後の再検査で決まる。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。

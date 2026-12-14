@@ -325,3 +325,112 @@ fn tick_git_stall_base_probe_unknown_main_never_falls_back_to_head() {
     assert!(result.is_err(), "IO error must remain unknown");
     assert!(legacy.is_none(), "unknown main must not select HEAD");
 }
+
+fn git_ok(dir: &Path, args: &[&str]) {
+    let out = git(dir, args).expect("git");
+    assert!(out.ok, "git {args:?}: {}", out.stderr);
+}
+
+// The fake above returns 128, but real git's `rev-parse --verify --quiet` exits 1 (= "missing")
+// when a loose ref is unreadable or broken. Existing base tests only use readable refs, so a probe
+// that trusted exit 1 would pick HEAD (or a plain workspace) for an unknown main.
+#[test]
+fn tick_git_stall_base_probe_unreadable_ref_is_unknown_not_absent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    init_repo(dir.path());
+    git_ok(dir.path(), &["checkout", "-q", "-b", "trunk"]);
+    let trunk = probe_revision(dir.path(), "HEAD")
+        .expect("read")
+        .expect("head");
+    let main_ref = dir.path().join(".git/refs/heads/main");
+    let saved = std::fs::read(&main_ref).expect("loose main ref");
+    std::fs::write(&main_ref, b"broken\n").expect("break main");
+    // Precondition: real git reports this unknown main like an absent one.
+    assert_eq!(probe_revision(dir.path(), "refs/heads/main"), Ok(None));
+    assert!(probe_base(dir.path(), None, None, None).is_err());
+    assert_eq!(resolve_base(dir.path(), None), None, "never HEAD {trunk}");
+
+    // A parent branch that cannot be read is unknown, not a reason to fall back to main.
+    std::fs::write(&main_ref, &saved).expect("restore main");
+    let parent_ref = dir.path().join(".git/refs/heads/celeris/parent");
+    std::fs::create_dir_all(parent_ref.parent().expect("dir")).expect("mkdir");
+    std::fs::write(&parent_ref, b"broken\n").expect("break parent");
+    let missing = "0123456789012345678901234567890123456789";
+    assert!(probe_base(dir.path(), None, Some("celeris/parent"), Some(missing)).is_err());
+
+    // HEAD naming an unreadable branch is unknown even after main is proven absent.
+    std::fs::remove_file(&parent_ref).expect("remove parent");
+    git_ok(dir.path(), &["branch", "-q", "-D", "main"]);
+    std::fs::write(dir.path().join(".git/refs/heads/trunk"), b"broken\n").expect("break trunk");
+    assert!(probe_base(dir.path(), None, None, None).is_err());
+}
+
+// Keeps the known answers of ADR-0041 D1 / ADR-0079 D6 after confirming absence with show-ref.
+#[test]
+fn tick_git_stall_base_probe_proven_absence_keeps_the_existing_rules() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).expect("mkdir");
+    assert_eq!(probe_base(&plain, None, None, None), Ok(None));
+
+    let unborn = dir.path().join("unborn");
+    std::fs::create_dir_all(&unborn).expect("mkdir");
+    git_ok(&unborn, &["init", "-q", "-b", "main"]);
+    assert_eq!(probe_base(&unborn, None, None, None), Ok(None));
+
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
+    let main = probe_revision(&repo, "refs/heads/main")
+        .expect("read")
+        .expect("main");
+    let missing = "0123456789012345678901234567890123456789";
+    // Neither the child's base_commit nor the parent's branch exists: the default rule (main).
+    assert_eq!(
+        probe_base(&repo, None, Some("celeris/parent"), Some(missing)),
+        Ok(Some(BaseRef {
+            kind: BaseKind::Main,
+            sha: main.clone(),
+        }))
+    );
+    git_ok(&repo, &["branch", "-q", "celeris/parent"]);
+    let child = commit(&repo, "child.txt");
+    // The parent's branch when the child's base_commit is absent; the base_commit when present.
+    assert_eq!(
+        probe_base(&repo, None, Some("celeris/parent"), Some(missing)),
+        Ok(Some(BaseRef {
+            kind: BaseKind::Parent,
+            sha: main,
+        }))
+    );
+    assert_eq!(
+        probe_base(&repo, None, Some("celeris/parent"), Some(&child)),
+        Ok(Some(BaseRef {
+            kind: BaseKind::Parent,
+            sha: child.clone(),
+        }))
+    );
+    // A detached HEAD without main.
+    git_ok(&repo, &["checkout", "-q", "--detach"]);
+    git_ok(&repo, &["branch", "-q", "-D", "main"]);
+    assert_eq!(
+        probe_base(&repo, None, None, None),
+        Ok(Some(BaseRef {
+            kind: BaseKind::Head,
+            sha: child,
+        }))
+    );
+}
+
+// git says "not a git repository" for a dangling `.git` too; only an absent `.git` is plain.
+// The existing plain-directory test has no `.git` at all, so it cannot tell the two apart.
+#[test]
+fn tick_git_stall_base_probe_dangling_git_entry_is_unknown_not_plain() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let missing = dir.path().join("gone");
+    std::fs::write(
+        dir.path().join(".git"),
+        format!("gitdir: {}\n", missing.display()),
+    )
+    .expect("gitfile");
+    assert!(probe_base(dir.path(), None, None, None).is_err());
+}

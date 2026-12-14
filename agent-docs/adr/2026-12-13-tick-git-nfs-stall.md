@@ -4,7 +4,7 @@ tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN]
 # ADR 2026-12-13: tick の thread は登録 repo に git を起こさない — 配送の pass と worktree の base の解決を tick の外へ、打ち切りは「不明」として Merging の前で止める
 
 - 日付: 2026-12-13
-- 状態: Accepted（設計）。実装はこの task の後続 unit と §9 の段取りで行う。実装状況は §10 に追記する
+- 状態: Accepted。D2〜D5 は child task 01M9RN5S1F6MTQVJC0ST06BZV8 で実装済み（§10）。D3 の 1 時間後の notice と `is_dirty` の不明化は未実装で §7 の後続に回した
 - 関係: [ADR-0040](0040-self-improvement-deploy.md) D4（ライブ引き継ぎ・draining・heartbeat）、
   [ADR 2026-11-11-scratch-lock-tick-stall](2026-11-11-scratch-lock-tick-stall.md)（tick から待ちを除く先例。handoff の要求元の確認）、
   [ADR 2026-11-05-drain-waits-for-release-prepare](2026-11-05-drain-waits-for-release-prepare.md)（drain と `prepares_in_flight`）、
@@ -86,8 +86,10 @@ tick loop の thread（`Supervisor::step` から `Dispatcher::tick` まで）は
 
 ### D2. 配送の pass は tick の外の SingleFlight の blocking worker
 
-- `delivery::tick` を tick loop から同期で呼ぶ経路を消し、tick loop は `delivery::spawn_pass(store, config, flight)` を呼ぶ。`spawn_pass` は
-  `stranded_sweep::SingleFlight::try_begin` で枠を取り、取れたら `spawn_blocking` で 1 回の pass（今の `tick_with` の本体）を走らせる。
+- `delivery::tick` を tick loop から同期で呼ぶ経路を消し、tick loop は `delivery::spawn_pass(store, config, flight, writes, repo_facts)` を呼ぶ
+  （`writes` は D4 の門、`repo_facts` は D5 の答えの世代を merge の後に進めるため）。`spawn_pass` は `single_flight::SingleFlight::try_begin`
+  （`stranded_sweep` から daemon と配送が一方向に使う module へ移した同じ実装）で枠を取り、取れたら `spawn_blocking` で 1 回の pass を走らせ、
+  その `JoinHandle` を返す。枠が取れなければ `None`。tick loop は handle を待たない（試験だけが await する）。
 - 枠が取れない（前の pass が走っている）間は新しい pass を起こさない。tick は経過秒数を debug で、`[delivery]` の MERGE_TIMEOUT（600 s）を超えたら warn で
   1 行出す（`delivery pass still running`、`running_secs`）。
 - pass を起こすのは役割が `active` の tick だけ（今と同じ）。`draining` の tick は起こさない。
@@ -126,6 +128,9 @@ Merging の後に残す git は、**状態を変える**もの（`merge --ff-onl
 **不明の扱い。** `Claim` の読みのどれかが不明なら、その行は**書かない**。`MergeQueued` のまま次の pass に回し、Merging の行を残さない。pass は
 `task_id`・読みの引数・区別（timed_out／spawn／exit code）を warn に 1 行出す。行の `updated_at` から 1 時間を超えて不明が続く行は、受信箱に notice を 1 件
 （source_key は `delivery-unknown:<task_id>`。重複は source_key で止まる）出す。notice は DB への書き込みなので D4 の門の中で行う。
+**実装の注（2026-12-14）**: この notice は実装していない。`Delivery` に `updated_at` が無く、足すと DB の変更になり、この task の「DB・config の変更なし」の
+範囲を超えるため。不明の行は warn の log だけで MergeQueued のまま残る。`is_dirty` の `None` も今は Blocked「未コミットの変更」のまま（不明に統一していない）。
+どちらも §7 の後続に回した。
 
 **0 と 1 の判定は今のまま。** `Claim` の材料に 不明 が無ければ、今と同じ順で判定する: 作業ツリーが dirty → Blocked「未コミットの変更」。
 `check_candidate` が Stale → 再 review。必須検査の証跡が合わない → 再 review。候補の無い行で target が head の ancestor でない（exit 1）→ 今と同じく Fresh
@@ -186,7 +191,10 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 - 答えが「git repo でない」なら従来どおり共有の workspace に倒す（`task_workspaces_for` の `None` の分岐は変えない）。probe の git が打ち切られた・返らない間は
   答えが無いだけで、`None`（共有に倒す）にも `HEAD` への fallback（`local_worktree.rs:390-395`）にもしない。誤った base から worktree を切らない。
 - `resolve_base` の規則（ADR-0041 D1）と `worktree_base_for` の子の規則（ADR-0079 D6）は probe の中にそのまま移す。判定は変えない。
-- probe の git も `task_ops::changes::run` と同じ上限つきの起動を使う（上限なしの `Command::output()` は消す）。打ち切りは「答え無し」。
+- probe の git は上限つきで起動する（上限なしの `Command::output()` は消す）。打ち切りは「答え無し」。**実装（2026-12-14）**: crate が互いに依存しないので
+  `task_ops::changes::run` ではなく task-worker の `local_worktree::git_within` を使う（probe の読み `probe_read` は 30 s、worktree の作成などの `git()` は 300 s）。
+  二つの上限つき起動を 1 つにする置き場所は §7 の後続。不在は git が不在と証明したときだけ（§13）。pending を欠落・非 git に畳まない規則は回収と Cargo の
+  checkout の選択にも当てた（§12）。`resolve_base` は本番の呼び出し元が無いまま残っている（§7）。
 
 ### D6. dispatcher の `task_ops::delivery::begin` と、変えないもの
 
@@ -228,6 +236,9 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   - `delivery_git_unknown_persisting_unknown_raises_one_notice`: `now` を注入して 1 時間後の pass で notice が 1 件、さらに次の pass でも 1 件のまま。
 - **既存の試験**: 0・1 の判定の試験（`delivery/tests.rs`・`health_*_tests.rs`・`prepare_failure_inbox_tests.rs`）は変えずに通す。「ref を読めない → `[merge-base]`」を
   固定している試験があれば、D3 の契約の変更（128 は不明）として書き換え、理由をこの ADR で示す。
+- **実装の注（2026-12-14）**: 上の `tick_git_stall_pass_after_close_writes_nothing` は `tick_git_stall_handoff_closed_pass_preserves_delivery_and_git` と
+  `tick_git_stall_handoff_reading_pass_cannot_write_after_draining` の名で入れた。`delivery_git_unknown_persisting_unknown_raises_one_notice` は D3 の notice が
+  未実装なので無い。実際の試験と不変条件の対応は §6。
 - **既存の試験が検出できない理由**: 既存の試験はどれも速い local の git を使い、tick の中の git を止めない。handoff の試験（`instance_handoff.rs`）は repo を
   持たない task で handoff を確かめる。
 
@@ -246,12 +257,14 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 
 | 不変条件 | 確かめる試験 |
 |---|---|
-| tick の thread は配送と base の解決で登録 repo に git を起こさない | `tick_git_stall_heartbeat_and_handoff_progress_while_worktree_base_git_blocks`、`tick_git_stall_dispatch_sees_other_repo_while_one_repo_git_blocks` |
+| tick の thread は配送と base の解決で登録 repo に git を起こさない | `tick_git_stall_heartbeat_and_handoff_progress_while_worktree_base_git_blocks`、`tick_git_stall_dispatch_sees_other_repo_while_one_repo_git_blocks`、`tick_git_stall_delivery_read_allows_heartbeat_handoff_and_dispatch`（repro の 3 件。FIFO で git を止める） |
 | 打ち切り・起動失敗・その他の exit は行を書かず Merging を残さない | `delivery_git_unknown_timeout_keeps_merge_queued_and_writes_no_merging_row`、`delivery_git_unknown_exit_128_is_unknown_not_not_ancestor` |
 | 0・1 の判定（on_main・差し戻し・blocked・`[merge-base]` の局所修復）は変わらない | `delivery_git_unknown_exit_1_still_blocks_with_merge_base` と既存の delivery の試験 |
 | Merging の後の打ち切りは局所修復に回らない | `delivery_git_unknown_merge_timeout_blocks_without_local_repair` |
-| draining の後の旧 process は配送の行を書かず merge・push もしない（`lease-single-holder`） | `tick_git_stall_pass_after_close_writes_nothing`、門の単体試験 |
-| 書き込みの段を持つ間は draining を書かず heartbeat だけ打つ | `tick_git_stall_handoff_waits_for_the_write_stage_then_drains` |
+| draining の後の旧 process は配送の行を書かず merge・push もしない（`lease-single-holder`） | `tick_git_stall_handoff_closed_pass_preserves_delivery_and_git`、`tick_git_stall_handoff_reading_pass_cannot_write_after_draining`、門の単体試験 `tick_git_stall_handoff_gate_excludes_writes_and_can_reopen` |
+| 配送の pass は同時に 1 本で、pass が返れば枠を返す（D2） | `tick_git_stall_spawn_pass_admits_one_pass_per_flight_while_git_blocks` |
+| probe の答えが無い・不明な task は誤った base で dispatch しない（D5） | `tick_git_stall_base_probe_unknown_main_never_falls_back_to_head`、`tick_git_stall_base_probe_unreadable_ref_is_unknown_not_absent`、`tick_git_stall_repo_invalidation_rejects_an_inflight_answer`、`tick_git_stall_probe_plan_uses_the_root_selected_when_dispatch_pins` |
+| 書き込みの段を持つ間は draining を書かず heartbeat だけ打つ | `tick_git_stall_handoff_waits_for_the_write_stage_then_drains`、`tick_git_stall_handoff_write_stage_keeps_heartbeat_then_closes_writes` |
 | 配送・task の状態の正本は DB（門と cache は導出値） | 門・cache を失っても（process 再起動）行から再開できる: 既存の `Merging → Blocked（中断）` の試験 |
 
 ## 7. 範囲外・後続（同じ原則で後続の task が当てる）
@@ -268,12 +281,18 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 - `releases.rs:251-280` の `git_status` の `kill` の後の `wait()`（tick の外）。
 - repo の置き場（NFS）と host の設定はこの task の範囲外（task の目的のとおり。進捗の「提案」に書く）。
 - 同時刻に D だった別の `git merge-base`（cwd 不明）の呼び出し元は未確認。
+- D3 の残り（2026-12-14 の closeout で確認）: 不明が 1 時間を超えて続く行の notice（`Delivery` に `updated_at` が要り DB の変更になる）と、`is_dirty` の `None`
+  を不明に統一すること（今は Blocked）。
+- D5 の残り: `resolve_base`（本番の呼び出し元が無く、不明を `None` に畳む）の撤去、`RepoFacts::base_for` の `is_dir()` の stat 失敗を不明にすること、
+  読めない `.git` と中身の空の `.git` を分ける規則（§13 の未解決）、`git_within` と `changes::run` の上限つき起動の統合、merge の後の世代破棄を配送の pass から
+  dispatcher の答えまで通して見る integration 試験（配線はコードで確認済み）。
 
 ## 8. 撤去するもの
 
 - tick loop から `delivery::tick` を同期で呼ぶ経路（D2 の `spawn_pass` に置き換える）。
 - `validate_candidate` の Merging の後の読み（D3 で前に集める。同じ問いを 2 回読む `check_candidate:272` と `validate_candidate:441/465` の重複も 1 つにする）。
 - `rereview_before_merge` の「ref を読めない失敗は merge_reviewed に任せる（`None`）」分岐と、`is_dirty` の `None` を Blocked にする分岐（不明に統一）。
+  前者は撤去した。後者は未撤去（D3 の実装の注、§7）。
 - 既存の worktree に対して `task_workspaces_for` が毎回 `is_git_repo`・`resolve_base` を呼ぶ経路（marker が正本。D5）。
 - `local_worktree.rs` の上限なしの `git()`（`Command::output()`）。probe の git は `changes::run` と同じ上限つきにする。
 - 打ち切り・128 を `[merge-base]` の Blocked として固定している試験（あれば）。
@@ -286,15 +305,16 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   進捗に記録する。fake git の gate は repro が作り、offtick が再利用する。
 - `offtick`（D2・D4・D5）: 配送の pass を SingleFlight の blocking worker へ、書き込みの門、repo の事実の probe と marker を正本にする `task_workspaces_for`。
   repro の試験と `tick_git_stall_*` の残りを通す。
-- 旧leafの計画には D5 の範囲不足があった。新しい child task `01M9RN5S1F6MTQVJC0ST06BZV8` が D5 を明示的に承認範囲へ加え、次の6 pathを scope check に含めた。
-  旧scope checkでの拒否は計画とcheckの不一致であり、実装を別ownerへ移す理由ではない。既存実装の引継ぎと範囲記録を `inherit` unit が行い、fixture修復は後続のowner別unitが行う。
+- D5 の範囲: child task `01M9RN5S1F6MTQVJC0ST06BZV8` の計画が、D5 の実装に要る次の 6 path を expected_write_paths に明記して承認し、子の計画の
+  scope check にも含めた。旧leaf の scope check が拒んだのはこの 6 path で、D5 の owner（`repo_facts`・`local_worktree`）とその配線・計時の撤去・試験である。
+  実装は別の owner に移していない。
   - `crates/task-dispatch/src/dispatcher.rs`
   - `crates/task-dispatch/src/lib.rs`
   - `crates/task-dispatch/src/phase_timing.rs`
   - `crates/task-dispatch/src/repo_facts.rs`
   - `crates/task-worker/src/local_worktree.rs`
   - `crates/task-worker/src/local_worktree/tests.rs`
-- `closeout`: 「本番への移行」に、DB・config の変更が無いこと、昇格後に確かめること（`slow tick` の `dispatch_ready.workspaces.worktree_base` が消えること、
+- `closeout`（2026-12-14 に実施）: 「本番への移行」に、DB・config の変更が無いこと、昇格後に確かめること（`slow tick` の `dispatch_ready.workspaces.worktree_base` が消えること、
   `delivery pass still running` と `handoff deferred` の warn の出方、heartbeat の遅れ、`repo_facts_pending` の見送りの log）、配送の merge 中の promote の
   扱い（D4 の上限）を書く。
 
@@ -309,8 +329,13 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   既存 worktree の marker は source と dir が現在の設定に合うものを採用する。承認済み docs reconciliation の branch も marker を正本とし、
   付属の plan file を消しても branch を再計算しない（D5 の既存 worktree の契約）。
 - 配送の ff の終了時に該当 repo の cache 世代を更新する。以前の世代で開始した probe の答えも捨てる。
-- 受け入れ検査・未解決の試験一覧は [旧offtick記録](../progress/2026-12-13-tick-git-nfs-stall/offtick.md)、引継ぎ後の診断結果とD5範囲記録は [inherit記録](../progress/2026-12-13-tick-git-nfs-stall/inherit.md) に記載する。
-- 引継ぎ後に指定された continuation 試験は exit 0（1 passed）だった。旧leafの一括試験に記録された task-dispatch 244件と campaign 1件は未解消であり、今回の単独 pass をそれらの成功とは扱わない。
+- 2026-12-14 の closeout で確認した最終の状態（基準 `git merge-base HEAD main`）:
+  - 撤去した経路: tick loop の同期の `delivery::tick`、既存 worktree の base の毎回の git 再解決（marker が正本）、`local_worktree` の上限なしの `git()`、
+    fixture の 2 ms の sleep poll（`wait_for_repo_facts`・`handoff_pass_tests`）、continuation の 1 tick 即時起動の仮定、campaign の git shim と `git_probe` の role。
+  - 旧 offtick の一括試験の失敗（task-dispatch 244 件・campaign 1 件）と途中で増えた 11 件は、owner 別の unit（§11〜§14）で直した。
+    closeout の `test-affected.sh` は 6591 件全て成功・失敗 0 で、旧 256 件は全て今の試験一覧にあり ignored でない。件数・分類・owner は
+    [offtick 記録](../progress/2026-12-13-tick-git-nfs-stall/offtick.md) に集約した。
+  - 未実装の残り（D3 の notice・`is_dirty`、D5 の `resolve_base` ほか）は §7。
 
 ## 11. probe-events: 完了の出来事待ち（2026-12-13）
 

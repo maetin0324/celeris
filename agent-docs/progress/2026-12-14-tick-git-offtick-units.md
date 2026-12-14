@@ -1,7 +1,7 @@
 ---
 title: tick の外に残った同期 git を、結果を使う単位ごとに blocking worker へ移す（片付けの単位と review の起動の前の同期）
 tasks: [01M9T1CGCHWKGSQB93PNDQ4NAR]
-status: blocked
+status: done
 updated: 2026-12-14
 ---
 # tick の外に残った同期 git を、結果を使う単位ごとに blocking worker へ移す（片付けの単位と review の起動の前の同期）
@@ -22,7 +22,10 @@ updated: 2026-12-14
   `worker_finish.rs` の `repair_git` は高 risk の path class `worker-finish` に当たる。
 - 設計（待つ間の見せ方・daemon の再起動の扱い・残した単位の共通の理由）は [ADR 2026-12-13-tick-git-nfs-stall §17・§18](../adr/2026-12-13-tick-git-nfs-stall.md)。
 - attempt 3 では code を変えず、範囲（この差分で取り込み残りを別 task に分けるか、この task のまま残り 5 つも移すか）を人の決定
-  （`result.json` の `decisions`、key `remaining-units-scope`）に出した。答えが出るまで status は `blocked`（下の節「attempt 3」）。
+  （`result.json` の `decisions`、key `remaining-units-scope`）に出した（下の節「attempt 3」）。
+- 人（rmaeda）が 2026-12-14T15:31:30Z に `merge-and-split` と決めた。この task は移した 3 単位（片付けの 2 経路と review の起動の前の同期）の
+  範囲で完了とし、名指しの残り 5 つ（`ensure_blocking`・`wu_base.rs`・`integration.rs`・`integration_wait`・`repair_git`）は「提案」1 の
+  (b)〜(e) を別 task の下書き 4 件として起票した（下の節「attempt 3 の続き」）。code・ADR・試験は attempt 2 の提出から変えていない。
 - 01M9R6N4KZH4 の提案 2（`task_ops::delivery::begin` の打ち切り）・提案 4（D3 の notice・`is_dirty`・D5 の残り）・提案 5（登録 repo の置き場・NFS・host の設定）
   には手を入れていない。DB・config・systemd は変えていない。
 
@@ -238,6 +241,26 @@ run の前置きに人の答えは無かった。
 - `cargo clippy --workspace --all-targets -- -D warnings` → **exit 0**。`cargo clippy --workspace -- -D warnings` → **exit 0**。
 - `cargo fmt --all -- --check` → **exit 0**。`sh scripts/dev/progress-index.sh --check` → **exit 0**（`ok`）。
 
+## attempt 3 の続き（人の答えの後の再提出）
+- 人の答え: 決定 `remaining-units-scope` に、人（rmaeda）が 2026-12-14T15:31:30Z に `merge-and-split`（推奨どおり）と答えた（運用者が取り次ぎ）。
+  内容は「task 01M9T1CGCHWK は移した 3 単位（片付けの 2 経路と review の起動の前の同期）の範囲で取り込み、受け入れ条件 6 をその範囲に合わせる。
+  残り 5 つ（`ensure_blocking`・`wu_base.rs`・`integration.rs`・`integration_wait`・`repair_git`）は進捗の提案 1 の (b) WU の起動と段の統合 →
+  (c) `integration_wait` → (d) `repair_git` → (e) その他 の順に別 task で起票する」。
+- この run は code・ADR・試験を変えず、この差分のまま再提出した。変えたのはこの進捗（front matter の status を `done`、「結論」・この節・「提案」1）だけ。
+- 起票: 成果物ディレクトリの `followups.json` に 4 件を書いた（`celerisctl add`。run の終わりに celeris が下書きとして作る。ADR-0098）。
+  4 件とも genre `coding`、priority 10、120 turn・7200 s、`depends_on` はこの task（この差分の `pre_review_sync`・`WorkspaceCleanupFlight`・
+  `GitGate` の上で作るため）。受け入れ条件は元の task と同じ形（対象の行の確かめ直しの表、直す前に落ちる決定的な試験、ADR の付記、進捗の
+  本番への移行、`bash scripts/dev/test-affected.sh`、`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`）。
+  下書きの間の依存は id が無いので書けない。順番は各 objective に「前の task が終わってから着手する」と書いた。
+  | 順 | 題名 | 対象（上の表） |
+  |---|---|---|
+  | (b) | tick の外へ (b): WU の起動と段の統合の同期 git（ensure_blocking・wu_base.rs・integration.rs ほか）を blocking worker へ移す | #5・#6・#7・#9・#18 |
+  | (c) | tick の外へ (c): 依存の待ち（integration_wait・settle_external・unit_task_deps の dependency_state）の同期 git を blocking worker へ移す | #12 |
+  | (d) | tick の外へ (d): run の完了処理の worker_finish::repair_git の同期 git を blocking worker へ移す | #8（高 risk の path class `worker-finish`） |
+  | (e) | tick の外へ (e): 残りの同期 git（root_done の事実・評価 run の起動・doc_gardener）を blocking worker へ移す | #14・#15・#17 |
+- 起票していないもの: 「提案」1 の (a)（review の起動の同期の残り #10b・#11・#16）、「提案」2〜4。人の決定は (b)〜(e) だけを挙げたので、
+  起票するかは人が決める。
+
 ## 未解決
 - 表の「残した」行（#5〜#9、#10b、#11、#12、#14〜#18）は tick の thread で git を待つ。heartbeat・handoff はそこで止まりうる。
 - 再起動の直後、repo facts（D5）が揃う前の review の入口は作業場所を読めず（`task_workspaces_for` が `None`）、同期を省いて review を起こす
@@ -247,7 +270,8 @@ run の前置きに人の答えは無かった。
   `git_within`（300 s、SIGKILL の後は回収まで待つ。ADR §7 の D5 の残り「`git_within` と `changes::run` の統合」）を使う。
 
 ## 提案
-1. 残した単位を 1 単位ずつ別 task で移す（どれも設計 review が要る。推奨の順）:
+1. 残した単位を 1 単位ずつ別 task で移す（どれも設計 review が要る。推奨の順）。(b)〜(e) は人の決定（2026-12-14T15:31:30Z）で
+   下書きとして起票した（節「attempt 3 の続き」）。(a) は起票していない:
    (a) review の起動の同期の残り（#10b・#11・#16。#10 の同期は attempt 2 で移した。入口の後半の `git diff`・`git show` と stale 優先の behind の測定を
        同じ worker の読みに足す）、
    (b) WU の起動と段の統合（#5・#6・#7・#9。D5 の repo facts と同じ「答えが無ければ見送る」形）、

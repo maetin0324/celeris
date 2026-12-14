@@ -95,3 +95,10 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 3. API の `task_waits` のその場の読み（表の 12d）も NFS で止まりうる。dispatcher の `dep_reads` の答えを snapshot に載せ、API はそれを読む形
    （task-api に git を持たせない）にする案。受信箱の `stagnation.rs`・`inbox.rs`・`tree_view.rs`・`view.rs` が同じ `task_waits` を呼ぶ。
 4. 残りの単位（01M9T1CGCHWKGSQB93PNDQ4NAR の進捗の提案 1 の (d) `repair_git`・(e) その他）は別 task（起票済みの下書き）。
+
+## 提出時の HEAD の検査（record の commit『dep-wait-offtick record: 進捗（…）を書く』の時点。この節を足す commit は進捗だけ）
+- `bash scripts/dev/test-affected.sh`: exit 0。対象 celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・e2e・llm-proxy・
+  routing-eval・task-api・task-core・task-dispatch・task-ops・task-worker、nextest 9211 passed（35 skipped）、web tsc と unit 777 passed（108 file）、
+  ts-verify 20 passed、repo-health verdict=pass（new 0・worsened 0）。約 17 分。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。
+- `cargo fmt --all -- --check`: exit 0（差分なし）。

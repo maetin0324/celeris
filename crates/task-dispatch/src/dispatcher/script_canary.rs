@@ -178,6 +178,8 @@ impl Dispatcher {
     /// tick の始め: tick を数え、前の tick の TS の待ちを集計して予算を戻す（S5-8）。失敗した戻しを書き直す（S5-6）。
     pub(in crate::dispatcher) fn begin_tick(&mut self) {
         self.coord.count_tick();
+        #[cfg(test)]
+        self.coord.set_git_wait_here(!self.test_hooks.git_off_tick);
         self.maint.script_compare_mut().tick_wait.end_tick();
         self.retry_pending_rollbacks();
     }

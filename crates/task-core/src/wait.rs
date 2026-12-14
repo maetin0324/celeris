@@ -78,6 +78,17 @@ pub enum IntegrationWaitCause {
     Reading,
 }
 
+impl TaskWait {
+    /// M10 の依存先の取り込み待ちで、人（保留・破棄）か配送が進めるまで dispatcher が何もしないもの。読みの答え待ち
+    /// （`reading`。ADR 2026-12-13-tick-git-nfs-stall §21）は次の tick で進みうるので含まない（dispatcher の idle の判定）。
+    pub fn awaits_integration(&self) -> bool {
+        matches!(
+            self,
+            TaskWait::DependsOnIntegration { cause, .. } if *cause != IntegrationWaitCause::Reading
+        )
+    }
+}
+
 /// 待っている WorkUnit 1 件（D8/D9）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UnitWait {

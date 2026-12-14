@@ -624,9 +624,8 @@ pub struct TickReport {
     pub eval_started: usize,
     /// tick の段ごとの所要時間（µs、実行順。`tick_steps.rs`）。判断には使わない。
     pub step_us: Vec<(&'static str, u64)>,
-    /// ADR 2026-12-13-tick-git-nfs-stall §20・§21: tick の外の worker の答え（WU の起動の用意、依存先の取り込みの読み）を、
-    /// 読み手がまだ読んでいない（走っている・終わったが未読）。この間 dispatch はその WU・task を見送っており、次の tick で
-    /// 進むので、dagbench の drive は静止と数えない。
+    /// ADR 2026-12-13-tick-git-nfs-stall §20・§21: tick の外の worker の答え（WU の起動の用意・依存先の取り込みの読み）を読み手が
+    /// まだ読んでいない。この間 dispatch はその WU・task を見送っており、次の tick で進むので、dagbench の drive は静止と数えない。
     pub offtick_pending: bool,
 }
 
@@ -1686,7 +1685,7 @@ impl Dispatcher {
         steps.mark_with("tick_cos_chat_launch", cos_parts);
         report.in_flight = self.in_flight();
         report.offtick_pending =
-            self.coord.wu_prepare_runs().pending() || self.coord.dep_reads().pending();
+            self.coord.wu_prepare_runs().pending() | self.coord.dep_reads().pending();
         report.idle = self.is_idle()?;
         steps.mark("in_flight_and_is_idle");
         // Use the same injected clock as the rest of dispatch; the feed never performs I/O outside the store.
@@ -1887,15 +1886,7 @@ impl Dispatcher {
                 continue;
             }
             // ADR 2026-10-17-root-dependency-waits-for-integration: root 間の依存先の成果が既定 branch に入るまで待つ。
-            // ADR 2026-12-13-tick-git-nfs-stall §21: 取り込みの読みは worker が走らせ、答えが無ければ `reading` で待つ。
-            #[cfg(test)]
-            let wait_here = !self.test_hooks.git_off_tick;
-            #[cfg(not(test))]
-            let wait_here = false;
-            if let Some(wait) =
-                self.coord
-                    .integration_wait(self.store.as_ref(), &task, wait_here)?
-            {
+            if let Some(wait) = self.coord.integration_wait(self.store.as_ref(), &task)? {
                 self.note_dispatch_wait(task.id, wait);
                 continue;
             }
@@ -1953,17 +1944,13 @@ impl Dispatcher {
             return Ok(false);
         }
         // ADR-0041 D5: 面倒を見ないタスク（verify の非 `smoke`）は、このインスタンスでは決して進まないので
-        // 待ち対象に数えない。
+        // 待ち対象に数えない。取り込みの読みの答え待ち（`reading`）は次の tick で進みうるので数えない（tick-git-nfs-stall §21）。
+        let waits = self.coord.dispatch_waits();
         Ok(ready.iter().all(|t| {
             !self.is_eligible(t)
                 || self.routing.is_unroutable(&t.id)
                 || self.coord.is_cluster_waiting(t.id)
-                // ADR 2026-12-13-tick-git-nfs-stall §21: 取り込みの読みの答えを待つ task は、次の tick で進みうるので idle に数えない。
-                || matches!(
-                    self.coord.dispatch_waits().get(&t.id),
-                    Some(task_core::TaskWait::DependsOnIntegration { cause, .. })
-                        if *cause != task_core::IntegrationWaitCause::Reading
-                )
+                || waits.get(&t.id).is_some_and(|w| w.awaits_integration())
         }))
     }
 }

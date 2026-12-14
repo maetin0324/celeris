@@ -930,7 +930,7 @@ task 01M9TKRZ2W0HAVXA635A04YJJK（進捗 `agent-docs/progress/2026-12-14-dep-wai
   `is_idle` は `reading` の待ちを idle に数えない（次の tick で進みうる）。
 - **API の一覧・詳細はその場で読む。** `task_ops::wait::task_waits` は tick の thread ではないので、`DepReader::inline`（worker を起こさず
   その場で git を読む。今までと同じ）で読み、1 回の呼び出しの中で取り込み済みの答えを共有する。task-ops の試験も同じ。
-- **`in_flight` に数えない。** draining の instance は新しい task を起こさないので読みの答えを待たない。walking の worker の git の子は
+- **`in_flight` に数えない。** draining の instance は新しい task を起こさないので読みの答えを待たない。走っている worker の git の子は
   process の終わりで切り離される（下の再起動の節）。
 
 **結果を待つ間の状態の見せ方:**

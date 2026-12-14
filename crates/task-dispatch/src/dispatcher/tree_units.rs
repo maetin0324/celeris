@@ -74,10 +74,6 @@ impl Dispatcher {
             .map(|t| t.id)
             .collect();
         // ADR 2026-12-13-tick-git-nfs-stall §21: `task:` 依存先の取り込みの読みは dispatch と同じ worker の答え。
-        #[cfg(test)]
-        let wait_here = !self.test_hooks.git_off_tick;
-        #[cfg(not(test))]
-        let wait_here = false;
         let mut facts = Vec::with_capacity(nodes.len());
         for t in &nodes {
             // 節点の replan の余地は D4 wu-failure の `run_settlement::replan_or_ask` と同じ判定（「WU が失敗したら
@@ -91,7 +87,7 @@ impl Dispatcher {
                     eligible.contains(&t.id),
                     replans_left,
                     self.config.execution.limits.tree.max_parallel_child_tasks,
-                    self.coord.dep_reader(wait_here),
+                    self.coord.dep_reader(),
                 )
                 .map_err(ops_to_store)?,
             );

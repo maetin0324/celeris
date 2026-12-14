@@ -163,12 +163,12 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 - これで、新 active が見る `Merging` の行は今と同じく**中断**（旧 process が書き込みの段の途中で死んだ）だけを意味する（`delivery.rs:753` の
   Blocked「取り込み処理が中断しました」は変えない）。handoff の経路で Merging の行が残ることは無い。`lease-single-holder`（active は 1 つ）は、draining を書く
   順序を「門を閉じる → draining」に固定することで保つ。
-- **handoff の遅れの上限。** 書き込みの段の長さは `MERGE_TIMEOUT`（600 s）+ 照合の 20 s + `PUSH_TIMEOUT`（120 s）+ `start_prepare` の起動で、最長およそ
-  740 s。この間 handoff の要求は応えられず、promote.sh（60 s で諦める）は失敗する。本番の運用はこれを前提に「配送の merge が走っている間は promote を
-  待つか、やり直す」とする（closeout の unit が `agent-docs/progress/2026-12-13-tick-git-nfs-stall.md` の「本番への移行」に書く）。heartbeat は
+- **handoff の遅れ（名目の値と、上限が無くなる条件）。** 書き込みの段の長さの名目の値は `MERGE_TIMEOUT`（600 s）+ 照合の 20 s + `PUSH_TIMEOUT`（120 s）+
+  `start_prepare` の起動で、およそ 740 s。この間 handoff の要求は応えられず、promote.sh（60 s で諦める）は失敗する。本番の運用はこれを前提に「配送の merge が
+  走っている間は promote を待つか、やり直す」とする（`agent-docs/progress/2026-12-13-tick-git-nfs-stall.md` の「本番への移行」に書いた）。heartbeat は
   この間も毎 tick 進むので、promote.sh の `poll …/health` は旧 release の `role=active` を見続け、「heartbeat が止まった」とは区別できる。
-  なお `changes::run` の SIGKILL の後の待ちに上限が無い点（trace (c)）は、書き込みの段の中では merge の git が D state のとき上限を超えうる。これは
-  §7 の後続（SIGKILL の後の待ちの上限と、返らない子の切り離し）で扱う。
+  740 s は**保証ではない**。`changes::run` は打ち切りの SIGKILL の後に上限なく待つ（trace (c)）ので、書き込みの段の git が NFS の D state で SIGKILL でも
+  回収できなければ書き込みの段は終わらず、handoff の待ちに厳密な上限は無い。これは §7 の後続（SIGKILL の後の待ちの上限と、返らない子の切り離し）で扱う。
 
 ### D5. worktree の base の解決を tick の外へ（repo の事実の probe）
 
@@ -247,7 +247,7 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 | 経路 | git が返らない間（分単位） | 結果が出た後 |
 |---|---|---|
 | heartbeat（`Supervisor::step`） | 毎 tick 進む（tick の thread は git を待たない） | 変わらない |
-| handoff の要求 | 書き込みの段が無ければ同じ tick で draining。段があれば最長およそ 740 s（D4）遅れ、理由を warn | 段が終わった次の tick で draining |
+| handoff の要求 | 書き込みの段が無ければ同じ tick で draining。段があれば段が終わるまで遅れ（名目およそ 740 s。段の git が D state で回収できなければ上限なし。D4）、理由を warn | 段が終わった次の tick で draining |
 | dispatch（`dispatch_ready`） | base の答えが無い repo の task は見送り（`repo_facts_pending`）。他の repo・repo を持たない task は進む | 答えが届いた次の tick で dispatch |
 | 配送の pass | 走っている pass は返るまで続く。新しい pass は起こさない。行は書かれない（Merging を残さない） | 不明なら行を書かず次の pass。0・1 なら今と同じ判定 |
 | 配送の merge（書き込みの段） | 600 s で打ち切り → `[merge-timeout]` の Blocked（局所修復に回さない）。その間 handoff は遅れる | ff 成功なら Preparing／Ready、exit 0 以外なら `[merge-base]` の Blocked |
@@ -299,7 +299,7 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 
 ## 9. 段取り（この task の計画との対応）
 
-- `claim`（D3）: 読みを Merging の前に集め、3 値に分け、不明は行を書かずに次の pass へ。`[merge-timeout]`。不明の warn と 1 時間後の notice。
+- `claim`（D3）: 読みを Merging の前に集め、3 値に分け、不明は行を書かずに次の pass へ。`[merge-timeout]`。不明の warn と 1 時間後の notice（notice は未実装。D3 の実装の注・§7）。
   試験 `delivery_git_unknown_*`。
 - `repro`（D7）: 直す前の commit で落ちる `tick_git_stall_heartbeat_and_handoff_progress_while_worktree_base_git_blocks` を置き、commit の件名と exit code を
   進捗に記録する。fake git の gate は repro が作り、offtick が再利用する。
@@ -307,7 +307,7 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   repro の試験と `tick_git_stall_*` の残りを通す。
 - D5 の範囲: child task `01M9RN5S1F6MTQVJC0ST06BZV8` の計画が、D5 の実装に要る次の 6 path を expected_write_paths に明記して承認し、子の計画の
   scope check にも含めた。旧leaf の scope check が拒んだのはこの 6 path で、D5 の owner（`repo_facts`・`local_worktree`）とその配線・計時の撤去・試験である。
-  実装は別の owner に移していない。
+  実装は別の owner に移していない。旧 §9 の「D5 を足す replan は人に回す」は、人の決定 replan-both とこの承認で解決し、人の決定を待つ項目は残っていない。
   - `crates/task-dispatch/src/dispatcher.rs`
   - `crates/task-dispatch/src/lib.rs`
   - `crates/task-dispatch/src/phase_timing.rs`
@@ -316,7 +316,8 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   - `crates/task-worker/src/local_worktree/tests.rs`
 - `closeout`（2026-12-14 に実施）: 「本番への移行」に、DB・config の変更が無いこと、昇格後に確かめること（`slow tick` の `dispatch_ready.workspaces.worktree_base` が消えること、
   `delivery pass still running` と `handoff deferred` の warn の出方、heartbeat の遅れ、`repo_facts_pending` の見送りの log）、配送の merge 中の promote の
-  扱い（D4 の上限）を書く。
+  扱い（D4 の名目の値と、上限が無くなる条件）を書く。task 01M9SF7CEZETH07YRME1Q881YS の unit `record` が、人が実行する確認のコマンドと確認方法、
+  740 s が保証でないこと（D4）を進捗の「本番への移行」に書いた。
 
 ## 10. 実装状況
 

@@ -1,97 +1,207 @@
 ---
 title: tick の中の同期の git が NFS で止まると heartbeat・handoff・dispatch が止まるのを直す
-tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN, 01M9RN5S1F6MTQVJC0ST06BZV8]
+tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN, 01M9RN5S1F6MTQVJC0ST06BZV8, 01M9SF7CEZETH07YRME1Q881YS]
 status: done
 updated: 2026-12-14
 ---
 # tick の中の同期の git が NFS で止まると heartbeat・handoff・dispatch が止まるのを直す
 
-完了日: 2026-12-14。配送の pass・書き込みの門・repo の probe（ADR D2〜D5）を child task 01M9RN5S1F6MTQVJC0ST06BZV8 が実装・修復し、提出時の HEAD の
-`test-affected.sh`（基準 `git merge-base HEAD main`）は exit 0、6591 passed・0 failed。失敗の分類・owner の修正・撤去・検査は [offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md)。
+完了日: 2026-12-14。
+
+結論: 2026-12-13 04:43〜04:49Z に heartbeat と handoff を止めたのは、`Dispatcher::tick` の中で worktree の base を解決する上限なしの git（`resolve_base`）だった。
+[ADR 2026-12-13-tick-git-nfs-stall](../adr/2026-12-13-tick-git-nfs-stall.md) の D2〜D5 で、配送の pass と base の解決を tick の thread の外へ出した。
+直す前に落ちた再現の試験 3 件（exit 100）は、直した後に通る。DB・config は変えていない。提出時の HEAD の必須 3 検査（test-affected・clippy・fmt）の結果は unit `verify` が書く。
 
 ## 止まった git 呼び出しの呼び出し元
-詳細と根拠は [trace.md](2026-12-13-tick-git-nfs-stall/trace.md)。
+詳細と根拠は [trace.md](2026-12-13-tick-git-nfs-stall/trace.md)。行番号は trace の base のもので、`crates/` を省く。
 
-- 本番の log では、heartbeat が止まった間の tick は 201.8 s と 131.7 s。そのうち 176.0 s と 126.0 s が `dispatch_ready.workspaces.worktree_base`（`delivery::tick` はこの計時に含まれない）。
-- 経路は `Dispatcher::tick` → `dispatch_ready` → `dispatch_one` → `task_workspaces_for` → `worktree_base`（`crates/task-dispatch/src/dispatcher/workspaces.rs:518-524`）→ `resolve_base`（`crates/task-worker/src/local_worktree.rs:388-415`）。tick の thread で同期に走り、git に時間の上限が無い。
-- 観測した `merge-base --is-ancestor` は `local_worktree.rs:400-403` の形と一致する。第 1 が main の HEAD、第 2 が current release の sha。`delivery.rs` の候補は合わない。
-- `stranded.rs:135` の `release_contains` も同じ command line になるが、spawn_blocking の上なので tick を塞がない。観測した process がどちらのものかは未確認。
-- tick の中のほかの同期の git（dispatcher と配送）の一覧は trace.md の (d)。
+- 止めた経路は `delivery::tick` ではなく `Dispatcher::tick` だった。経路は `Dispatcher::tick` → `dispatch_ready` → `dispatch_one` → `task_workspaces_for` →
+  `worktree_base`（`task-dispatch/src/dispatcher/workspaces.rs:518-524`）→ `resolve_base`（`task-worker/src/local_worktree.rs:388-415`）。
+  tick の thread で同期に走り、spawn_blocking を挟まず、git（`Command::output()`）に時間の上限が無かった。
+- 本番の log（pid 2847866）では、heartbeat が止まった間の tick は 201.8 s と 131.7 s だった。そのうち 176.0 s と 126.0 s が
+  `dispatch_ready.workspaces.worktree_base` だった。`slow tick` の計時は `daemon/tick_loop.rs:631` から始まるので、`delivery::tick` の時間はこの表に含まれない。
+- 観測した `merge-base --is-ancestor <main の HEAD> <current release の sha>` は `local_worktree.rs:400-403` の形と一致する（`-c` が付かない、第 2 引数が 40 桁）。
+  候補だった `delivery.rs` の 272・441・465・1049 行は、引数の順・桁・`-c` の有無が合わない。
+- `task-ops/src/stranded.rs:119-140` の `release_contains` も同じ command line になるが、API の spawn_blocking の上で走り tick を塞がない。
+  観測した process がどちらのものかは未確認。同時刻に D だった別の `git merge-base`（cwd 不明）の呼び出し元も未確認。
+- tick loop の 1 周は `Supervisor::step`（heartbeat と handoff の応答）→ 裏方（`delivery::tick` を含む）→ `Dispatcher::tick` → sleep の直列だった。
+  どれかが戻らなければ次の `step` は来ない。
 
-## 方式（ADR）
-[ADR 2026-12-13-tick-git-nfs-stall](../adr/2026-12-13-tick-git-nfs-stall.md)（unit `adr`。コードは変えていない）。
+### tick の中で登録 repo に同期で git を呼ぶ箇所（trace (d)）
+この task で tick の thread の外へ出したもの:
+- `task-worker/src/local_worktree.rs:389,398,400`（`resolve_base`: rev-parse・merge-base、上限なし）と `:310-311`（`is_git_repo`: rev-parse、上限なし）。
+  `task_workspaces_for` から dispatch_ready・review・完了処理で呼ばれていた。既存の worktree は marker を正本にして git を呼ばず、初回の dispatch は repo の probe
+  （blocking worker）の答えを読む（D5）。
+- `celeris/src/delivery.rs` の配送の pass の git 全て: `maybe_retry_push`（`:144-178`、rev-list・push）、`is_dirty`（`:639`、status）、`check_candidate`
+  （`:249-250,272`、rev-parse・merge-base）、必須検査の照合（`:306,313,324,603`、ls-tree・show ほか）、`validate_candidate`（`:441,456-457,465`）、
+  `merge_reviewed`（`:477` 以降、current_branch・merge）、`has_remote`・`push_merged`（`:702-704`）、`make_repair`（`:529-531`）と `delivery/auto_resolve.rs:258-510`、
+  修復後の再投入（`:826-829`）、`close_promoted_prepare_failure`（`:1047-1051`）。pass ごと tick の外の blocking worker で走る（D2）。
 
-- 原則: tick の thread は登録 repo に git を起こさない（D1）。この task で当てるのは配送の pass（D2〜D4）と worktree の base の解決（D5）。
-- 配送の pass は tick の外の SingleFlight の blocking worker（D2）。読む git は Merging の取得より前に集め、0 成立／1 不成立／不明に分ける。不明は行を書かず
-  MergeQueued のまま次の pass へ（D3）。Merging の後の merge の打ち切りは `[merge-timeout]` の Blocked で局所修復に回さない。
-- 書き込みの門: 書き込みの段を持つ間は draining を書かず heartbeat だけ打つ。持たなければ門を閉じてから draining を書き、その後の pass は行を書かず
-  merge・push もしない（D4）。handoff の遅れの上限は MERGE_TIMEOUT 600 s + 照合 20 s + PUSH_TIMEOUT 120 s。
-- 本番で止まった `resolve_base` は、既存の worktree では marker を正本にし、初回の dispatch は repo ごとの probe（blocking worker）の答えを使う。答えが無い task は
-  見送る（D5）。`task_ops::delivery::begin`・task-api・stranded.rs は変えない（D6）。
-- 比べた案（持ち主の列・draining の instance を見る・上限の短縮・非同期 git）と退けた理由は ADR §3。試験の方針は §4 D7（接頭辞 `tick_git_stall_`・`delivery_git_unknown_`）。
+残り（tick の thread で登録 repo か worktree の git を待つ。ADR §7 と下の「提案」1）:
+- `local_worktree.rs:113-137` の `ensure_blocking`（worktree prune/add ほか、上限なし）: `work_units.rs:827,902`、`phase_integration.rs:345,599` ほか。
+- `dispatcher/workspaces.rs:325,502,504`（symbolic-ref・rev-parse。325 は 30 s 名目、502・504 は上限なし）。
+- `task-ops/src/dep_integration.rs:171`、`stranded.rs:575`、`changes.rs:439-471`（dispatch_ready の `integration_wait`）。
+- `dispatcher/wu_base.rs:25,45`（rev-parse・add・write-tree ほか、上限なし）。
+- `task-dispatch/src/integration.rs:78-105`（rev-parse・merge-base・add・commit・worktree、上限なし。`integrate` 本体は spawn_blocking）。
+- `dispatcher/worker_finish.rs:9-19` の `repair_git`（status・rev-parse・merge-base・reset、drain_completions）。
+- `dispatcher/write_set_record.rs:66,93,143`（run_start_head・diff、30 s 名目）。
+- `dispatcher/review_spawn.rs:502-656,922,1021-1023,1263` と `:535` の `sync_onto_target`（drain_completions・recover_reviews）。
+- `dispatcher/stale_priority.rs:73` → `task-ops/src/behind_target.rs:29,46`（rev-list、30 s 名目）。
+- `task-ops/src/delivery.rs:353-368` の `begin`（`review_spawn.rs:722` から。10 s 名目 × 4 本。D6 で変えないと決めた）。
+- `task-dispatch/src/root_done_probe.rs:276-300`（grep・show、上限なし）、`dispatcher/eval_trials.rs:292,722`（worktree remove/add）。
+- `health_review/policy.rs:239,289`（期限つき）、`host_maintenance.rs:782-` の `cleanup_cancelled_worktrees`、`celeris/src/doc_gardener.rs:162`（30 s 名目）。
 
-## 変更
-- `tick-git-stall trace: 止まった git 呼び出しの呼び出し元と tick の中の同期の git を記録する` — trace.md と進捗の「呼び出し元」節
-- `tick-git-stall adr: git が返らなくても heartbeat・handoff・dispatch を止めない方式を ADR で決める` — ADR の新規作成と進捗の「方式」節
-- `tick-git-stall claim: 配送の照合を Merging の取得の前へ移し、merge-base の打ち切り・起動失敗・128 を不明として行を書かない` — `delivery.rs` の ADR D3（`claim`・`ancestry`・`ff_merge` の `[merge-timeout]`）と試験 `delivery_git_unknown_*` 7 件。記録は [claim.md](2026-12-13-tick-git-nfs-stall/claim.md)
-- `tick-git-stall claim: advance の MergeQueued の段を advance_merge_queued に分け、関数の行の増加を戻す` — repo-health の `size.responsibility-growth` への対応（挙動は同じ）
+`view.rs`・`notify`・`knowledge_*` の間接呼び出しまで網羅したかは未確認（trace (d) の注）。
 
-- `tick-git-stall claim: 元の候補検証 assert を保持して入れ子の結果を平坦化する` — 再提出の assert 削除 check を修正。test-affected は 995 passed、clippy・fmt とも exit 0（詳細は claim.md）。
+## 方式
+[ADR 2026-12-13-tick-git-nfs-stall](../adr/2026-12-13-tick-git-nfs-stall.md)。比べた案（持ち主の列・draining の instance を見る・上限の短縮・非同期 git）と退けた理由は ADR §3。
 
-## 未解決
-- 同時刻に D だった別の `git merge-base` の呼び出し元、NFS で D の git が SIGKILL で終了するかは未確認（ADR §7）。
-- `task_ops::changes::run` の SIGKILL の後の待ちに上限が無いので、書き込みの段の中で merge の git が D state のときは D4 の上限を超えうる（ADR D4・§7）。
-
-- D3 の 1 時間後の notice と `is_dirty` の `None` の不明化は未実装（DB の変更が要る。ADR D3 の実装の注・§7）。D5 の残り（`resolve_base` の撤去ほか）は ADR §7 と offtick.md の 7 節。
-
-## 提案
-- trace (d) の残り（`ensure_blocking`・`integration.rs`・`worker_finish::repair_git`・`review_spawn::sync_onto_target` ほか）を、ADR D1 の原則で結果を使う単位ごとに
-  blocking worker へ移す後続 task。
-- `task_ops::delivery::begin` の打ち切りを `RefsUnresolvable`・`NoCommits` の skip にしない後続 task（ADR D6・§7）。
-- `changes::run` の SIGKILL の後の待ちに上限を足し、返らない子を切り離す後続 task（ADR §7）。
-- repo の置き場（NFS）と host の設定はこの task の範囲外。登録 repo の `.git` を local disk に置く案は別 task で検討する。
+- D1: tick の thread は登録 repo とその worktree に git を起こさない。git は blocking worker で走らせ、tick は結果（DB の行・process 内の答え）だけを読む。
+  結果が無ければその仕事を見送り、次の tick・次の pass に回す。
+- D2: 配送の pass は tick の外の SingleFlight の blocking worker（`delivery::spawn_pass`）で走る。前の pass が走っている間は新しい pass を起こさない。
+- D3: 配送の pass が読む git を `Merging` を保存する CAS の前（`claim`）に集め、0 成立／1 不成立／不明に分ける。不成立は `merge-base --is-ancestor` の
+  打ち切られない exit 1 だけ。打ち切り・起動失敗・128 ほかは不明で、行も events も書かず `MergeQueued` のまま次の pass に回す。
+  取得の後の `merge --ff-only`（と直後の照合）の打ち切りは `[merge-timeout]` の Blocked で、局所修復に回さない。
+- D4: 書き込みの門（`delivery_writes::DeliveryWrites`）で、配送の書き込みの段と handoff の応答（draining の書き込み）を排他にする。
+- D5: worktree の base は、既存の worktree なら marker が正本、初回の dispatch なら repo ごとの probe（`task_dispatch::repo_facts::RepoFacts`）の答え。
+  答えが無い task は見送る。`None`（共有の workspace）にも `HEAD` への fallback にも倒さない。
+- D6: `task_ops::delivery::begin`・task-api・`task-ops/src/stranded.rs` の `release_contains`・`releases.rs` の `on_main` は変えない。
+- D7: 試験は FIFO で止める fake git と出来事待ちで決定的に作る（接頭辞 `tick_git_stall_`・`delivery_git_unknown_`）。実時間の sleep で成否を決めない。
 
 ## 直す前の失敗
-- unit repro は、人の replan-both の決定に従い配送 pass と D5（resolve_base）の両方を対象とした。
-- commit 件名: `tick-git-stall repro: FIFO の git 停止中の heartbeat・handoff・dispatch を再現する`。
-- `cargo nextest run -p celeris -E 'test(tick_git_stall_)'` → exit 100、3 failed。
-  `heartbeat && handed_off && dispatched` が 3 件とも落ち、各観測は false。handoff の要求は DB に残り、gate 開放後の git 終了は確認できた。
-- fake git は対象 repo の merge-base（resolve_base と配送）・rev-parse（resolve_base）を FIFO の read で止める。
-  観測は各 3 秒・合計最大 9 秒（git の 20 秒の上限より短い）の出来事待ち。別 repo の WorkerStarted を dispatch の証拠にする。
-- 不変条件は「git が返らない間も heartbeat・handoff・別 repo の dispatch が進む」。既存の試験は git 停止を作らず検出できない。
-  本体の変更や seam は無い。詳細・対照確認・片付けは [repro.md](2026-12-13-tick-git-nfs-stall/repro.md)。
+- unit `repro` は、人の決定 replan-both に従い、配送の pass と D5（`resolve_base`）の両方を対象にした。
+- commit の件名: `tick-git-stall repro: FIFO の git 停止中の heartbeat・handoff・dispatch を再現する`。この commit の変更は進捗と試験の 4 file だけで、本体のコードは変えていない。
+- `cargo nextest run -p celeris -E 'test(tick_git_stall_)'` → **exit 100、3 failed**。落ちた試験は
+  `tick_git_stall_heartbeat_and_handoff_progress_while_worktree_base_git_blocks`、`tick_git_stall_dispatch_sees_other_repo_while_one_repo_git_blocks`、
+  `tick_git_stall_delivery_read_allows_heartbeat_handoff_and_dispatch`。3 件とも `heartbeat && handed_off && dispatched` の観測が false だった。
+  handoff の要求は DB に残り、gate を開けた後に git が終わることは確かめた。
+- fake git は対象 repo の `merge-base`（`resolve_base` と配送）と `rev-parse`（`resolve_base`）だけを FIFO の `read` で止める。観測は各 3 秒・合計最大 9 秒の出来事待ちで、
+  git の 20 秒の上限より短い。別 repo の `WorkerStarted` を dispatch の証拠にする。
+- 不変条件は「git が返らない間も heartbeat・handoff・別 repo の dispatch が進む」。既存の試験は git を止めないので検出できなかった。
+  対照確認（gate の待ちを外すと 3 passed）と片付けは [repro.md](2026-12-13-tick-git-nfs-stall/repro.md)。
 
-### repro の検査（提出時の HEAD。基準は $CELERIS_WU_BASE）
-- `bash scripts/dev/test-affected.sh` → exit 100、998 tests run、995 passed、3 failed（追加の再現だけ）、2 skipped。repo health は exit 0、new=0・worsened=0。
-- `cargo clippy --workspace --all-targets -- -D warnings`・`cargo fmt --all -- --check` → ともに exit 0。
-- `sh scripts/dev/progress-index.sh --check`・`sh "$CELERIS_WU_SCOPE_PATHS"` → ともに exit 0。変更は進捗と試験の 4 file のみ。本体の差分はゼロ。
-- gate の待ちを外す対照確認 → exit 0、3 passed。最終的な試験は gate を戻して exit 100。
-- 記録 commit: `tick-git-stall repro: 再現の失敗と必須検査の結果を記録する`。
-- repro unit の完了日: 2026-12-13。git を tick の外へ移す修正は後続 offtick unit が行う。
+## 直した後
+- `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_)'` → **exit 0、16 tests run、16 passed、787 skipped**（5.6 秒）。
+  この WorkUnit（`record`）で実行した。この WorkUnit は crates/ を変えていないので、コードは提出時の HEAD と同じ。
+  - 直す前に落ちた 3 件（`celeris::instance_handoff` の `tick_git_stall::*`）は全て通る。
+  - 配送の 3 値: `delivery_git_unknown_ancestry_splits_exit_0_1_and_the_rest`、`delivery_git_unknown_timeout_keeps_merge_queued_and_writes_no_merging_row`、
+    `delivery_git_unknown_exit_128_is_unknown_not_not_ancestor`、`delivery_git_unknown_spawn_failure_keeps_merge_queued`、
+    `delivery_git_unknown_exit_1_still_blocks_with_merge_base`、`delivery_git_unknown_exit_0_without_candidate_still_requests_rereview`、
+    `delivery_git_unknown_merge_timeout_blocks_without_local_repair`。
+  - 書き込みの門と handoff: `tick_git_stall_handoff_waits_for_the_write_stage_then_drains`、`tick_git_stall_handoff_reading_pass_cannot_write_after_draining`、
+    `tick_git_stall_handoff_closed_pass_preserves_delivery_and_git`、`tick_git_stall_handoff_gate_excludes_writes_and_can_reopen`、
+    `tick_git_stall_handoff_write_stage_keeps_heartbeat_then_closes_writes`、`tick_git_stall_spawn_pass_admits_one_pass_per_flight_while_git_blocks`。
+  - task-dispatch・task-worker 側の D5 の試験（`tick_git_stall_base_probe_*`・`tick_git_stall_repo_invalidation_rejects_an_inflight_answer` ほか。ADR §6）は
+    `-p celeris` の filter の外で、`test-affected.sh` が流す。
+- 不明を Merging の取得の前で判定する（ADR D3）: `rereview_before_merge` を `claim`（`Claim::{Merge, Rereview, Block, Unknown}`）に置き換え、
+  `check_candidate` → 必須検査の証跡 → `validate_candidate` を全て取得の前に読む。`ancestry` が `merge-base --is-ancestor` を
+  `Ancestor`（exit 0）・`NotAncestor`（exit 1）・`Unknown`（打ち切り・起動失敗・128 ほか）に分ける。`Claim::Unknown` は `delivery_save` も events も呼ばず、
+  warn（`delivery: git read gave no answer; row left as merge_queued for the next pass`、task_id・repo・reason）を 1 行出して return する。
+  取得の後に残る git は `ff_merge`（`merge --ff-only` と `rev-parse HEAD`）と push だけ。0・1 の判定（`[merge-base]` の Blocked と局所修復、再 review、on_main）は
+  変えていない（`delivery_git_unknown_exit_1_still_blocks_with_merge_base` と既存の delivery の試験）。記録は [claim.md](2026-12-13-tick-git-nfs-stall/claim.md)。
+- 書き込みの段と handoff の排他（ADR D4）: 配送の pass は `MergeQueued → Merging` の CAS から最後の保存までを 1 つの guard で持つ。
+  `Supervisor::step` は `TickDecision::Drain` のとき、draining を書く前に `close_unless_writing` で門を閉じる。書き込みの段が持たれていれば、その tick は
+  draining を書かず heartbeat だけ打ち、warn `handoff deferred: delivery write stage held`（`request_age_secs`・`held_secs`）を出す。
+  draining を書けなかったときは門を開け直す。門を閉じた後の pass は行・events・git を変えない（`lease-single-holder`）。
+- D5 の probe: `RepoFacts` が repo ごとに 1 本の blocking probe を持ち、答えと観測時刻を process 内に持つ。`local_worktree::probe_base` が従来の base の規則
+  （ADR-0041 D1、木の子は ADR-0079 D6）をそのまま使う。probe の読み（`probe_read`）は 30 s、worktree の作成などの `git()` は 300 s の上限つき（`git_within`）。
+  起動失敗・打ち切り・未定義の exit は「答え無し」で、ref の不在は `show-ref --exists` の exit 2 のときだけ（ADR §13）。答えの無い task は
+  `repo_facts_pending; not dispatching yet`（debug）で見送る。自分の配送の ff が終わるとその repo の答えの世代を進め、古い世代の答えを捨てる。
+- 撤去した経路（offtick.md §3）: tick loop の同期の `delivery::tick`、既存の worktree への毎回の `is_git_repo`・`resolve_base`、`local_worktree` の上限なしの
+  `Command::output()`、`rereview_before_merge` の「ref を読めない失敗は merge_reviewed に任せる」分岐、`slow tick phases` の `dispatch_ready.workspaces.worktree_base`
+  の計時。child task の修復（fixture 250 件・製品 5 件・campaign の停止点 1 件）の分類と owner は [offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md)。
 
-## offtick と修復の結果（2026-12-14）
-- 旧leaf offtick の一括試験（2026-12-13）は exit 100、6339 passed・245 failed（task-dispatch 244・campaign 1）だった。これは途中の結果で合格ではない。
-- child task が owner 別の unit（inherit・probe-events・dispatch-fixtures・base-contract・campaign-boundary・delivery-contract）で直した。分類は fixture 250 件・製品 5 件・
-  campaign の停止点 1 件。ADR §11〜§14 に各 unit の設計がある。
-- closeout の検査（提出時の HEAD と同じコード。その後の commit は agent-docs だけ）:
-  - `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 0。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker。
-    repo-health pass（new 0・worsened 0）、nextest 6591 passed・0 failed・32 skipped、doc test 失敗 0。旧 256 件は全て今の一覧にあり ignored 0。
-  - web（`--list` の対象外だが明示で実行）: `tsc -b` → exit 0、`vitest run && node --test server/*.test.mjs` → exit 0（777 passed、110 passed）。
-  - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
-- repro の red（上の「直す前の失敗」の commit と exit 100）は変えていない。今回の green とは別の記録である。
+## 変更
+commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST06BZV8 の修復の commit は各 leaf の記録にある。
+- `tick-git-stall trace: 止まった git 呼び出しの呼び出し元と tick の中の同期の git を記録する` — [trace.md](2026-12-13-tick-git-nfs-stall/trace.md)
+- `tick-git-stall adr: git が返らなくても heartbeat・handoff・dispatch を止めない方式を ADR で決める` — ADR の新規作成
+- `tick-git-stall claim: 配送の照合を Merging の取得の前へ移し、merge-base の打ち切り・起動失敗・128 を不明として行を書かない` ほか claim の 3 件 — ADR D3
+- `tick-git-stall repro: FIFO の git 停止中の heartbeat・handoff・dispatch を再現する` — 直す前に落ちる試験 3 件
+- `tick-git-stall offtick: checkpoint delivery worker and handoff write gate`・`tick-git-stall offtick: implement repo probes and record remaining fixture failures` — ADR D2・D4・D5
+- `phase 1: …`（inherit・probe-events・dispatch-fixtures）、`base-contract: …`、`campaign-boundary: …`、`delivery-contract: …` — child task の修復。
+  記録は [inherit.md](2026-12-13-tick-git-nfs-stall/inherit.md)・[probe-events.md](2026-12-13-tick-git-nfs-stall/probe-events.md)・
+  [dispatch-fixtures.md](2026-12-13-tick-git-nfs-stall/dispatch-fixtures.md)・[base-contract.md](2026-12-13-tick-git-nfs-stall/base-contract.md)・
+  [campaign-boundary.md](2026-12-13-tick-git-nfs-stall/campaign-boundary.md)・[delivery-contract.md](2026-12-13-tick-git-nfs-stall/delivery-contract.md)
+- `closeout: offtick の修復結果を集約し、ADR D2〜D5・§9/§10 を実装に合わせ、本番への移行を書く` — offtick.md の集約
+- `tick-git-stall record: …`（この task 01M9SF7CEZETH07YRME1Q881YS）— この進捗の節を整え、本番への移行を書いた。記録は [record.md](2026-12-13-tick-git-nfs-stall/record.md)
+
+## 解決済みの記載（D5 の扱い・scope の決定）
+途中の記録にあった「D5 は未実装」「D5 の対象化・scope は人の決定待ち」は、次のとおり解決した。
+- D5 を対象にするか: 旧 ADR §9 は「repro・offtick の対象に D5 を足す replan が要る。この判断は人に回す」と書いていた。人は replan-both を選び、
+  repro は配送の pass と D5 の両方を対象にした（上の「直す前の失敗」）。ADR §9 の旧記載は取り除いた（[inherit.md](2026-12-13-tick-git-nfs-stall/inherit.md)）。
+- D5 の scope: 旧leaf offtick の scope check が拒んだ 6 path（`task-dispatch` の `dispatcher.rs`・`lib.rs`・`phase_timing.rs`・`repo_facts.rs`、`task-worker` の
+  `local_worktree.rs`・`local_worktree/tests.rs`）は、child task 01M9RN5S1F6MTQVJC0ST06BZV8 の計画が expected_write_paths と scope check に含めて承認された
+  （ADR §9、[offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md) §4）。人の決定を待つ項目は残っていない。
+- D5 の実装: child task が実装し（ADR §10）、上の「直した後」の試験が通る。未実装の残り（`resolve_base` の撤去ほか）は ADR §7 と下の「未解決」にある。
+- leaf の記録のうち、書いた時点の予定（repro.md の「後続 offtick unit の担当」、claim.md の「D2・D4・D5 は unit offtick が行う」、inherit.md の
+  「fixture 修復は未実施・campaign の停止境界も未修復」、dispatch-fixtures.md の「campaign-boundary の修復と統合後の再検査を待つ」）は、
+  offtick.md §2・§5 のとおり後の unit で済んだ。各 leaf の記録にもその旨を 1 行足した。
 
 ## 本番への移行
-DB・config の変更は無い（migration・config の欄の追加や削除は無い）。昇格は人が GUI の「リリース」画面から行う。昇格の後に運用者が確かめること:
+**DB・config の変更は無い。** migration・config の欄の追加・削除・改名は無い（`git diff --stat $(git merge-base HEAD main) HEAD -- crates/task-core/migrations crates/celeris/src/config`
+が空）。本番の config の書き換えも要らない。昇格は人が GUI の「リリース」画面から行う。
 
-1. slow tick: `journalctl --user -u 'celeris@*' --since '<昇格時刻>' | grep 'slow tick'` で、tick の内訳に `dispatch_ready.workspaces.worktree_base` が出ないこと
-   （この段は消した）。NFS が遅いときも tick が数十秒〜分の単位にならないこと。
-2. heartbeat の遅れ: `sqlite3 <本番 DB> "select id, role, heartbeat_at, handoff_requested_at from daemon_instances order by heartbeat_at desc limit 3"` を
-   数回読み、active の `heartbeat_at` が tick の間隔で進むこと。load が高い・git が D state のときも止まらないこと。
-3. handoff: 次の promote で `promote.sh` が 60 秒以内に handoff すること。配送の merge の書き込みの段の間は handoff が最長およそ 740 秒（MERGE_TIMEOUT 600 s +
-   照合 20 s + PUSH_TIMEOUT 120 s）遅れ、log に `handoff deferred: delivery write stage held`（warn）が出る。このときは heartbeat が進み `role=active` のままなので、
-   merge が終わるのを待ってから promote をやり直す（heartbeat が止まった障害とは区別できる）。
-4. repo_facts_pending: probe の答えが出るまで dispatch は見送られ、`repo_facts_pending; not dispatching yet` が debug で出る。debug の log を有効にしたときだけ見える。
-   同じ task の見送りが数分を超えて続くなら、その repo の git（`ps -eo pid,stat,etime,wchan:24,args | grep '[g]it '`）が D state でないかを見る。
-5. pass の警告: 配送の pass が MERGE_TIMEOUT（600 s）を超えて走ると `delivery pass still running`（warn、`running_secs`）が出る。出たら同じ ps で
-   `merge --ff-only`・`merge-base` などの git が D state でないかを見る。git が答えを返さない（打ち切り・起動失敗・128）配送の行は MergeQueued のまま残り、
-   warn の log だけが出る（1 時間後の受信箱の notice は未実装。未解決を参照）。
+昇格の後に、人（運用者）が次を実行して確かめる。どれも読むだけで、本番 DB には書かない。`<昇格時刻>` は UTC の時刻、`<本番 DB>` は本番の `config.toml` の
+`[db].path`（docs/ops/selfdeploy.md §5b）に置き換える。
+
+1. **`slow tick` の出方。**
+   ```sh
+   journalctl --user -u 'celeris@*' --since '<昇格時刻>' --no-pager | grep -E 'slow tick'
+   ```
+   確認方法: `slow tick`（tick が `max(1 s, tick 間隔 × 2)` 以上）と `slow tick phases`（1 s 以上、`steps_us` に段の内訳）の行に
+   `dispatch_ready.workspaces.worktree_base` が出ないこと（この段の計時は消した）。NFS が遅い・load が高いときも `duration_ms` が数十秒〜分の単位に
+   ならないこと。障害の時は 15535 ms・201.8 s・131.7 s の tick が出た。数十秒以上の tick が出たら、`steps_us` の大きい段を trace (d) の「残り」と照らす。
+2. **`daemon_instances.heartbeat_at` の遅れ。**
+   ```sh
+   sqlite3 -readonly '<本番 DB>' "select instance_id, \"release\", pid, role, heartbeat_at, handoff_requested_at,
+     cast(strftime('%s','now') - strftime('%s', heartbeat_at) as integer) as lag_secs
+     from daemon_instances order by heartbeat_at desc limit 3"
+   ```
+   確認方法: 数分おきに数回読み、`role = 'active'` の行の `lag_secs` が tick の間隔の数倍に収まること（障害の時は 3 分 25 秒と 2 分弱 進まなかった）。
+   load が高い・git が D state のときも進むこと。`handoff_requested_at` が立ったまま `heartbeat_at` が止まる組み合わせが出ないこと。
+3. **配送の pass が重なって起こされなかった log。**
+   ```sh
+   journalctl --user -u 'celeris@*' --since '<昇格時刻>' --no-pager | grep 'delivery pass still running'
+   ```
+   確認方法: 前の pass が走っている間、tick は新しい pass を起こさず、この行を出す。経過が 600 s（`MERGE_TIMEOUT`）未満なら debug、600 s 以上なら warn で、
+   `running_secs` に経過秒数が入る。debug の行は debug の log を有効にしたときだけ見える。warn が出たら、配送の git が D state でないかを
+   `ps -eo pid,stat,etime,wchan:24,args | grep '[g]it '`（STAT が `D`、wchan が `rpc_wait_bit_killable` など）で見る。git が答えを返さない配送の行は
+   `MergeQueued` のまま残り、`delivery: git read gave no answer; row left as merge_queued for the next pass`（warn）だけが出る（受信箱の notice は未実装。「未解決」）。
+4. **書き込みの段のために handoff が待った log と所要。**
+   ```sh
+   journalctl --user -u 'celeris@*' --since '<昇格時刻>' --no-pager | grep -E 'handoff deferred: delivery write stage held|active -> draining'
+   ```
+   確認方法: promote の handoff の要求が配送の書き込みの段と重なると、旧 active は毎 tick `handoff deferred: delivery write stage held`（warn）を出し、
+   draining を書かない。`request_age_secs` は handoff の要求が立ってからの秒数、`held_secs` は書き込みの段が持たれてからの秒数。所要は、最初の
+   `handoff deferred` の行から `active -> draining` の行までの時間で測る。この間も heartbeat は進み、promote.sh の `poll …/health` は旧 release の `role=active` を
+   見続ける（heartbeat が止まった障害とは区別できる）。promote.sh は 60 秒で諦めるので、書き込みの段が終わって `handoff deferred` が出なくなってから
+   promote をやり直す。
+5. **`repo_facts_pending` の見送り（任意）。** probe の答えが出るまで dispatch は見送られ、`repo_facts_pending; not dispatching yet`（debug）が出る。
+   同じ task の見送りが数分を超えて続くなら、3 と同じ `ps` でその repo の git が D state でないかを見る。
+
+**handoff の待ちの上限についての制約（ADR D4・§7）。** 書き込みの段の長さの名目の値は、`MERGE_TIMEOUT` 600 s + 照合 20 s + `PUSH_TIMEOUT` 120 s
+（+ `start_prepare` の起動）で、およそ 740 s である。これは**保証ではない**。上限の実装（`task_ops::changes::run`）は打ち切りの SIGKILL の後に上限なく
+待つ（`rx.recv()`・pipe の `join`）。書き込みの段の git が NFS の D state で SIGKILL でも回収できなければ、書き込みの段は終わらず、handoff の待ちに
+厳密な上限は無い。NFS の D state の git が SIGKILL で終わるかは未確認（trace (c)）。この場合も heartbeat は進み、`handoff deferred` の行が `held_secs` を増やしながら
+出続ける。`held_secs` が 740 を超えて増え続けるときは、3 の `ps` で書き込みの段の git（`merge --ff-only`・`rev-parse HEAD`・`push`）が D state かを確かめ、
+人が判断する（この task は対処の手順を決めていない。上限を足すのは「提案」3）。
+
+## 未解決
+- D3 の残り: 不明が 1 時間を超えて続く配送の行の受信箱の notice は未実装（`Delivery` に `updated_at` が要り、DB の変更になる）。`is_dirty` の `None` は今も
+  Blocked「未コミットの変更」のまま（不明に統一していない）。ADR D3 の実装の注・§7。
+- 必須検査の照合の読み（`ls-tree`・`show`・`rev-parse ^{tree}`）の失敗は今も再 review の理由で、ADR D3 の表の「不明」に入れていない（試験 `required_definition_absence_is_allowed_but_git_and_parse_failures_are_rejected` が今の挙動を固定。[claim.md](2026-12-13-tick-git-nfs-stall/claim.md) の未解決）。
+- D5 の残り: 本番の呼び出し元の無い `resolve_base` の撤去、`RepoFacts::base_for` の `is_dir()` の stat 失敗を不明にすること、読めない `.git` と中身の空の
+  `.git` を分ける規則（ADR §13）、`git_within` と `changes::run` の上限つき起動の統合、merge の後の世代破棄を配送から dispatcher まで通して見る integration 試験。
+- `task_ops::changes::run` の SIGKILL の後の待ちに上限が無い。書き込みの段の git が D state のとき、handoff の待ちは名目の 740 s を超えうる（上の制約）。
+- NFS で D の git が SIGKILL で終わるか、同時刻に D だった別の `git merge-base` の呼び出し元、観測した process が `resolve_base` と `release_contains` の
+  どちらのものかは未確認。
+- trace (d) の「残り」の同期の git は tick の thread に残っている。
+
+## 提案
+1. trace (d) の「残り」（`ensure_blocking`・`integration.rs`・`worker_finish::repair_git`・`review_spawn::sync_onto_target`・`wu_base.rs`・`integration_wait` ほか）を、
+   ADR D1 の原則で結果を使う単位（review の完了処理・段の統合・片付け）ごとに blocking worker へ移す後続 task。
+2. `task_ops::delivery::begin` の打ち切りを `RefsUnresolvable`・`NoCommits` の skip にせず、不明として review の完了を「配送の開始待ち」で止める後続 task（ADR D6・§7）。
+3. `changes::run` の SIGKILL の後の待ちに上限を足し、返らない子を切り離す（thread を detach し pid を log に残す）後続 task。これで handoff の待ちに上限が付く（ADR §7）。
+4. D3 の notice と `is_dirty` の不明化（DB の変更を伴う）、D5 の残り（`resolve_base` の撤去ほか）の後続 task。
+5. 範囲外（この task では扱わない）: 登録 repo の置き場（`/home/rmaeda/workspace/agent-platform` は NFS 上）と host の設定。登録 repo の `.git` を local disk に置く案、
+   NFS の mount の設定、scratch gc と load の重なりは、別 task で検討する。

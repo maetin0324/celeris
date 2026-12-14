@@ -28,6 +28,8 @@ updated: 2026-12-14
 
 dispatcherの残件は無し。campaignの既知1件、base・deliveryの契約確認と統合後の全体検査は各unit担当。D6・task-api・task-ops stranded・DB/configを変更していない。
 
+2026-12-14 追記（task 01M9SF7CEZETH07YRME1Q881YS の record）: 冒頭と上の「campaign-boundary の修復と統合後の再検査を待つ」「各 unit 担当」は済んだ（[campaign-boundary](campaign-boundary.md)・[base-contract](base-contract.md)・[delivery-contract](delivery-contract.md)、closeout の検査は [offtick.md](offtick.md) §6）。
+
 ## 本番への移行
 
 DB/config変更無し。本番操作無し。

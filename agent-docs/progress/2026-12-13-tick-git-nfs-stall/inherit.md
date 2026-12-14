@@ -2,7 +2,7 @@
 title: tick-git-stall offtick 引継ぎとD5範囲記録
 tasks: [01M9RN5S1F6MTQVJC0ST06BZV8]
 status: complete
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 # offtick 引継ぎ
 
@@ -36,6 +36,7 @@ ADR の D5 は実装を要求し、owner も `task-dispatch` / `task-worker::loc
 - 旧leafの一括試験は task-dispatch 244件・campaign 1件が失敗。今回の単独診断は成功したが、244件全体の再分類・fixture修復は未実施。campaign の停止境界も未修復。
 - 次は `probe-events` / `dispatch-fixtures` / `base-contract` / `campaign-boundary` / `delivery-contract` の各 owner が担当する修復と契約確認を行う。D6 の `delivery::begin`、task-api、`task-ops/src/stranded.rs`、DB/configは変更しない。
 - 最終検査（test-affected、workspace clippy、fmt）はこの引継ぎ単位では未実施。各変更単位および closeout で規則どおり実行する。
+- 2026-12-14 追記（task 01M9SF7CEZETH07YRME1Q881YS の record）: 上の「未実施」「未修復」は済んだ。fixture の再分類と修復は [dispatch-fixtures](dispatch-fixtures.md)、campaign の停止境界は [campaign-boundary](campaign-boundary.md)、closeout の検査は [offtick.md](offtick.md) §6。D5 の scope（6 path）について人の決定を待つ項目は無い。
 
 ## 根拠コマンド
 - `git log --all --oneline --decorate --grep='tick-git-stall offtick'` — 3件を特定。

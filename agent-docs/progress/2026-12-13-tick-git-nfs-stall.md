@@ -112,27 +112,28 @@ updated: 2026-12-14
   の計時。child task の修復（fixture 250 件・製品 5 件・campaign の停止点 1 件）の分類と owner は [offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md)。
 
 ## 検査（提出時の HEAD）
-unit `verify` が、この task の全ての unit の内容（`record` まで）を含む HEAD で実行した。基準は `git merge-base HEAD main` で、
-`env -u CELERIS_WU_BASE` により WorkUnit の基準を外し、task 全体の変更 crate を対象にした。子 task の過去の合格は転載していない。
-ログは run の成果物（`artifacts/test-affected.log` ほか）にある。
+unit `resync-config` が、main を取り込んだ後に試験の config の重複を直した HEAD（commit
+`tick-git-stall resync: stalled_git の試験 config から土台と重なる [dispatch]・[maintenance] を消す`）で実行した。基準は `git merge-base HEAD main` で、
+`env -u CELERIS_WU_BASE` により WorkUnit の基準を外し、task 全体の変更 crate を対象にした。子 task と前回の verify の合格は転載していない。
+原因と変えた行は [resync.md](2026-12-13-tick-git-nfs-stall/resync.md)。ログは run の成果物（`artifacts/test-affected.log`・`artifacts/clippy.log`）にある。
 
-- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → **exit 0**（869 秒）。
+- 取り込みで壊れた試験: `tick_git_stall_*` の 3 件。main の commit `inbox-host-disk fix: dispatcher を作る受信箱関連の試験の config で disk guard と disk_watch を止める` が
+  `instance_handoff.rs` の `Env::with_body_and_grace` の土台に足した `[dispatch]`・`[maintenance]` と、`stalled_git` の extra の同じ表が重なり、TOML の duplicate key で
+  daemon が起動しなかった。extra から 2 表を消して直した。ほかに壊れた試験は無かった（下の test-affected）。
+- `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_) or binary(instance_handoff)'` → **exit 0**、24 tests run、24 passed、779 skipped。
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → **exit 0**（872 秒）。
   - 対象 crate: celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker（`--list` と同じ 7 crate）。
     web の型検査と unit 試験は対象外（`--list` に `web:` の行が無い）。
   - repo-health: verdict pass、exit 0、findings 741（new 0・worsened 0・existing 741・fail_grade 0）。`repo_health_gate: all checks passed`。
-  - nextest: 6591 tests run、6591 passed、0 failed、32 skipped（11 slow、527.9 秒）。
-  - doc test: 失敗 0（task_core 3 passed、task_worker 1 ignored、ほかの crate は 0 件）。script bundle の SKIP は 0 件。
+  - nextest: 6591 tests run、6591 passed、0 failed、32 skipped（10 slow、539.6 秒）。
+  - doc test: 失敗 0（task_core 3 passed、ほかの crate は 0 件か ignored）。script bundle の SKIP は 0 件。
   - 出力に `rm: cannot remove '/local/celeris/data/scratch/tr-1001/.trash-*/…/own-eval': Permission denied` が 6 行出た。exit code と試験の結果には
     影響していない。scratch の片付けの警告で、原因は調べていない。
-- `cargo clippy --workspace --all-targets -- -D warnings` → **exit 0**（84 秒）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → **exit 0**。
 - `cargo fmt --all -- --check` → **exit 0**、出力なし。
-- `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_)'` → **exit 0**、16 tests run、16 passed、787 skipped。
 - `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` → **exit 0**
-  （`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`）。
-- 上の結果の後に、commit `tick-git-stall verify: 提出時の HEAD で必須 3 検査・対象試験・文書の検査を実行し、結果を記録する` の HEAD で必須 3 検査を再実行した:
-  `test-affected.sh` exit 0（692 秒、対象 crate は同じ 7 つ、repo-health new 0・worsened 0、nextest 6591 passed・0 failed・32 skipped、doc test の失敗 0）、
-  clippy exit 0、fmt exit 0。その後の commit はこの節と verify.md の文書だけを変える。
-- 記録は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md)。
+  （`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`。resync.md とこの節を書いた後の作業ツリーで実行）。
+- 前回の検査（unit `verify`、main の取り込みの前の HEAD）は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md) にある。取り込みの後の HEAD では上の結果が正。
 
 ## 変更
 commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST06BZV8 の修復の commit は各 leaf の記録にある。
@@ -149,6 +150,10 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
 - `tick-git-stall record: …`（この task 01M9SF7CEZETH07YRME1Q881YS）— この進捗の節を整え、本番への移行を書いた。記録は [record.md](2026-12-13-tick-git-nfs-stall/record.md)
 - `tick-git-stall verify: 提出時の HEAD で必須 3 検査・対象試験・文書の検査を実行し、結果を記録する`（この task）— 「検査（提出時の HEAD）」を書いた。
   記録は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md)
+- `tick-git-stall resync: stalled_git の試験 config から土台と重なる [dispatch]・[maintenance] を消す`（unit `resync-config`）— main の取り込みの後、
+  `crates/celeris/tests/support/tick_git_stall.rs` の `stalled_git` の extra から `[dispatch] min_free_disk_pct = 0` と `[maintenance] disk_watch = []` の 4 行を消し、
+  土台がその値を入れる旨の comment を 3 行足した（`[selfdeploy]` は残した）。製品のコードと ADR は変えていない。記録は [resync.md](2026-12-13-tick-git-nfs-stall/resync.md)
+- `tick-git-stall resync: 原因・変えた行・検査の結果を記録する`（unit `resync-config`）— resync.md を足し、この進捗の「検査（提出時の HEAD）」と「変更」を更新した
 
 ## 解決済みの記載（D5 の扱い・scope の決定）
 途中の記録にあった「D5 は未実装」「D5 の対象化・scope は人の決定待ち」は、次のとおり解決した。
@@ -164,7 +169,7 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
 
 ## 本番への移行
 **DB・config の変更は無い。** migration・config の欄の追加・削除・改名は無い（`git diff --stat $(git merge-base HEAD main) HEAD -- crates/task-core/migrations crates/celeris/src/config`
-が空）。本番の config の書き換えも要らない。昇格は人が GUI の「リリース」画面から行う。
+が空。main の取り込みと unit `resync-config` の後の HEAD でも空であることを確かめた）。本番の config の書き換えも要らない。昇格は人が GUI の「リリース」画面から行う。
 
 昇格の後に、人（運用者）が次を実行して確かめる。どれも読むだけで、本番 DB には書かない。`<昇格時刻>` は UTC の時刻、`<本番 DB>` は本番の `config.toml` の
 `[db].path`（docs/ops/selfdeploy.md §5b）に置き換える。

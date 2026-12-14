@@ -40,7 +40,14 @@ updated: 2026-12-14
 ## 証拠（この WorkUnit で実行。基準は `$CELERIS_WU_BASE`）
 - `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_)'` → exit 0、16 tests run、16 passed、787 skipped（5.6 秒、build 1 分 27 秒）。
 - `git diff --stat $(git merge-base HEAD main) HEAD -- crates/task-core/migrations crates/celeris/src/config` → 出力なし（DB・config の変更なし）。
-- 文書の検査と必須 3 検査の結果は commit 後に下に追記する。
+- `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`（496 files）・`sh scripts/dev/progress-index.sh --check` → いずれも exit 0。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変更は ADR 1 file と進捗 6 file（親の進捗、claim・dispatch-fixtures・inherit・record・repro）だけ。
+- 親の受け入れ条件 1 の grep（`^## 本番への移行`・`tick_git_stall_`・`100`・`heartbeat`）→ exit 0。
+- 記録 commit `tick-git-stall record: 進捗の節を整え、…を書く` の後の HEAD で:
+  - `bash scripts/dev/test-affected.sh` → exit 0。WU の基準では変更が文書だけで「試験対象の変更なし」。repo-health は verdict pass、new 0・worsened 0、repo_health_gate は all checks passed（2 分 42 秒）。
+  - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1 分 30 秒）。
+  - `cargo fmt --all -- --check` → exit 0。
+  - 統合後の提出時の HEAD（基準 `git merge-base HEAD main`）での必須 3 検査は unit `verify` が流して親の進捗に書く。
 
 ## 未解決
 - この unit で新しく見つけた不具合は無い。親の「未解決」にある項目（D3 の notice・`is_dirty`、`check_required_evidence` の失敗の扱い、D5 の残り、

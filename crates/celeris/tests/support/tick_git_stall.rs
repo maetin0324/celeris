@@ -225,12 +225,11 @@ impl Drop for Gate {
 }
 
 async fn stalled_git(subcommand: &str, delivery: bool) {
+    // host の disk を見ない設定（[dispatch] min_free_disk_pct = 0.0、[maintenance] disk_watch = []）は
+    // instance_handoff.rs の Env::with_body_and_grace の土台が入れる。ここで同じ表を書くと TOML の
+    // duplicate key で daemon が起動しないので、extra には [selfdeploy] だけを書く。
     let env = Env::with_extra(
         r#"
-[dispatch]
-min_free_disk_pct = 0
-[maintenance]
-disk_watch = []
 [selfdeploy]
 repo = "not-self"
 releases_dir = "releases"

@@ -341,3 +341,21 @@ D5 の「不明は欠落でも非 git でもない」を、結果の回収と Ca
 - 呼び出し側は成否だけを見る: `dispatch_one` の入口（`repo_facts_pending` の debug log）、root を固定した後・lease を取る前の読み（`Ok` の値をそのまま run の `cargo_target_fallback` に渡す。lease を取った後に読み直して pending を `None` に畳む経路を残さない）、`reclaim_expired_leases`・`reconcile_parallel_tasks`・`take_over_handed_off_checks` の既存の見送り条件。
 - 共通の判定を Dispatcher の新しい method や別の free 関数にしない（Dispatcher の method 数と dispatcher module の本体の行は repo health の既存の超過で、増やすと worsened になる）。既存の method の戻り値を広げ、別の判定の写しを消す。共通 interface に呼び出し元だけの hook を足さない。
 - D6 の `task_ops::delivery::begin`、task-api、`task-ops/src/stranded.rs`、DB・config は変えない。本番の操作は無い。
+
+## 13. base-contract: probe の「不在」は git が不在と証明したときだけ（2026-12-14）
+
+D5 の「不明は `None`（共有）にも `HEAD` への fallback にもしない」を、本物の git の終了コードに合わせる。
+
+実装前 brief:
+1. 原因: 本物の git の `rev-parse --verify --quiet <ref>` は、ref が無いときも、loose ref が読めない（EACCES・EIO）・中身が壊れているときも exit 1 を返す（git 2.48.1 で確かめた。packed-refs が読めないときだけ 128）。`probe_base` は exit 1 を「不在」とみなしていたので、読めない `refs/heads/main` を「main が無い」として `HEAD` に倒し、HEAD も同じ ref を指せば `Ok(None)`（共有の workspace）に倒していた。`.git` が読めない・gitfile の先が無いときも git は「not a git repository」と言い、`Ok(None)` になっていた。既存の試験 `tick_git_stall_base_probe_unknown_main_never_falls_back_to_head` は fake の git が 128 を返す場合だけを見ており、本物の git のこの経路を検出できなかった。
+2. owner: `task_worker::local_worktree::probe_base`（architecture-map の「tick 外の repo base 解決」）。
+3. 再利用: 既存の `probe_read`（30 秒の上限つき）・`probe_revision`・規則の順序（ADR-0041 D1・ADR-0079 D6）。dispatcher 側の `repo_facts` の Err の扱い（答え無し → 見送り）はそのまま使う。
+4. 採用: ref の不在は `git show-ref --exists <ref>` の exit 2 で確かめる（0 = ある、2 = 無い、1 = 引けない）。`rev-parse` が 1 を返したときだけ追加で 1 回起こし、main がある通常の経路の git の本数は変えない。HEAD は `symbolic-ref --quiet HEAD` で指す ref を得て同じ確かめ方をする（detached なら HEAD 自身）。`.git` は `symlink_metadata` が NotFound で、かつ git が「not a git repository」と言うときだけ「git でない」。stderr の文言で IO 失敗を見分ける案は、git の版と locale に依るので採らない。
+5. 追加の状態・分岐・fallback・port・config: 無し。3 値（答え・不在・不明）の判定を正しくしただけ。
+6. 撤去: `refs/heads/main`・親の branch・HEAD の exit 1 をそのまま「不在」とする扱い。
+7. 不変条件: 不在と証明できない ref・`.git` は不明（Err）になり、dispatcher は見送る。不在と証明できたときの答え（main・current・HEAD・Parent・未 commit の `Ok(None)`・plain の `Ok(None)`）は変えない。試験は `local_worktree::tests::tick_git_stall_base_probe_*`。
+
+決定と制約:
+- `show-ref --exists` は git 2.43 以降にある。古い git では exit 129 になり、main が無い repo の base は不明として見送られる（warn の log が出る）。本番 host の git は 2.48.1。
+- 残る制約: commit の peel（`<sha>^{commit}`。木の子の `base_commit` と本番の current）は exit 1 を「この repo に無い」とする規則のまま。git に object の 3 値の問い合わせが無いため。object が読めないときは親の branch・main に倒れうる（以前から同じ）。
+- 範囲外で残すもの（進捗の提案に書く）: `repo_facts::RepoFacts::base_for` の `repo.is_dir()` の前置きは stat の失敗も `Ok(None)` にする。`resolve_base` は本番の呼び出し元が無く、不明を `None` に畳む（`lib.rs` の再 export と `task_repos/tests.rs` が使う）。`git_within` は `task_ops::changes::run` と同じ上限つき起動を別に持つ（crate が互いに依存しない）。

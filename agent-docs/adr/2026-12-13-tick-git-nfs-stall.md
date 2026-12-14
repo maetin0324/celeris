@@ -1010,7 +1010,9 @@ task 01M9TKRZ53Q50CC1CQ03FV1N1Q（進捗 `agent-docs/progress/2026-12-14-repair-
    - 答えを DB に持つ: 読みは冪等で作業ツリーから作り直せるので process 内に持つ（§20 と同じ）。
 5. 新しい状態・分岐・fallback・port: process 内の `RepairFinishRuns`（run ごとに高々 1 本の worker と答え。段 `RunEnd`・`AfterChecks`）。`ProcessTable` の欄
    `repair_finish`。`ExecutionCoordination::offtick_pending`（§20・§21・§22 の pending の和。`TickReport::offtick_pending` の正本）。試験の既定の
-   その場の読みは `RepairFinishRuns` の `wait_here`（`set_git_wait_here` が写す。本番は常に `false`）。fallback・port は無し。
+   その場の読みは `RepairFinishRuns` の `wait_here`（`set_git_wait_here` が写す。本番は常に `false`）。run の単位の「手元にあるか」に読みを足す
+   `ProcessTable::holds_run`（WU の検査 `checking` と `repair_finish` の和。`ownerless_runs::holds_run_or_check`・`Dispatcher::holds_run_in_hand` が
+   `is_checking` の代わりに使う。`is_checking` は試験だけに残した）。fallback・port は無し。
 6. 撤去: `worker_finish.rs` の `repair_git`・`rollback_integration_repair`（`repair_finish` へ移した。写しは残さない）、
    `Dispatcher::integration_repair_result_trusted`（`RepairFacts::trusted` と入口の `repair_wait` に置き換えた）、`integration_repair_exhaustion` の
    worktree の探索と git の読み（引数の答えを使う）、`ExecutionCoordination::dep_reads` の本番の呼び元（`offtick_pending` に寄せ、試験だけが使う）。
@@ -1018,20 +1020,30 @@ task 01M9TKRZ53Q50CC1CQ03FV1N1Q（進捗 `agent-docs/progress/2026-12-14-repair-
    （WU は running、`WorkerFinished`・`IntegrationRepairExhausted` を書かない）、揃った後の確定は今までと同じ判定（`target_sync.rs` の
    `integration_repair_exhausted_*` の 3 件・`needed_before_hold_settle_race.rs` の (6) は判定を変えていない）。完了は今までどおりレビュアーと検査が決め
    （`completion-not-self-reported`）、確定の前に lease を照らす（`lease-single-holder`）。quota の返却は確定のときに 1 回（`budget-unknown-cost-stops`）。
+   読みの間（検査の entry が外れた検査の後の読みを含む）も run は手元にあり、lease の照合・手渡しの検査の引き継ぎ・`result.json` からの確定が同じ run を
+   二重に確定しない（`tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_tick` の `holds_run_or_check`・`finalise_from_result_json`
+   の assert）。確定が取り出さなかった答えは手元に残り続けない（`repair_finish::tests::untaken_answer_is_dropped_after_the_resend_was_drained`）。
 
 **結果を待つ間の状態の見せ方:**
 - run の終わり（`RunEnd`）: 入口は run を `RunSupervisor` の run の表から外さない（`take_running_by_run_id` は答えが揃った後）。run は手元にあり
   （`holds_task_in_hand`）、並列度（`in_flight`）に数え、GUI と API では task・WU とも `running` のまま見える（run の process は終わっている）。
   lease は延ばさない。`WorkerFinished`・WU の遷移・`IntegrationRepairExhausted` は書かない。
 - WU の検査の後（`AfterChecks`）: 検査の entry（`checking`）は `drain_completions` が外す。読みの worker を `ProcessTable` の `repair_finish` に持つので、
-  `ExecutionCoordination::holds_task` が真のまま（孤児の回収の対象にならない）。lease は検査が延ばした期限のまま。
+  `ExecutionCoordination::holds_task` が真のまま（孤児の回収の対象にならない）。lease は検査が延ばした期限のまま。run の単位でも
+  `ProcessTable::holds_run` が真なので（読みが走っている間と、答えを置いて送り直した完了がまだ処理されていない間）、毎 tick の手渡しの検査の引き継ぎ
+  （`take_over_handed_off_checks`）・工程の lease の照合（`reconcile_parallel_tasks`）・`finalise_from_result_json` はこの run を手元に無いものとして
+  `result.json` から確定し直さない（検査の entry を持つ間と同じ扱い）。`result.json` からの確定（手渡しの引き継ぎ・lease の期限）が起こした `RunEnd` の
+  読みも同じで、run は run の表に無いが `holds_run` が真になる。
 - worker が走っている間は tick ごとに `integration repair finish read still running`（`task_id`・`run_id`・`running_secs`。600 s 未満は debug、以上は warn）、
   起こしたときに `integration repair finish read started off the tick`（debug）を出す。`TickReport::offtick_pending` は worker が走っている間と、終わったのを
   初めて見た tick で真（dagbench の drive の静止の判定。本番の判断には使わない）。`TaskWait` は足していない（task は running で待ちの理由を出さない）。
 - git が返った後: worker は答えを置いて完了を送り直し、次の tick の `drain_completions` が確定する。確定は、読みを始めてから少なくとも 1 tick（検査の
   ある run は検査の前後の 2 回の読みで 2 tick）遅れる。
 - 読みの間に lease が切れたら、今までの lease の回収と同じく `ReclaimReason::Expired` で回収する。後で送り直された完了は `run_holds_lease` で古い結果と
-  して捨てる（`stale worker result discarded`）。答えは 600 s で捨てる（次の読みで捨てる）。
+  して捨てる（`stale worker result discarded`）。確定が取り出さなかった答え（古い結果として捨てた run・検査へ進んだ run の `RunEnd` の答え・試験の
+  その場の読みの残り）は、`TickReport::offtick_pending` を作る `RepairFinishRuns::pending`（各 tick の `drain_completions` の後）が、worker が終わったのを
+  見た次の tick に外す（送り直した完了はその間の `drain_completions` で処理済み。`drain_completions` が途中で抜けて未処理のまま外しても、届いた完了は
+  答えが無いので読みを起こし直す）。外した後は `holds_task`・`holds_run` に数えない。
 
 **daemon の再起動（handoff を含む）のときの扱い:**
 - 読みの段は何も書かない（作業ツリーも DB も変えない）。worker と答えは process 内だけにあり、途中で process が終わると失われる。
@@ -1054,3 +1066,8 @@ task 01M9TKRZ53Q50CC1CQ03FV1N1Q（進捗 `agent-docs/progress/2026-12-14-repair-
 - `tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_tick`: 信じられる結果の run は検査を走らせ、検査の後の読みもまた止まる。
   2 回の読みのどちらの間も tick は返り、2 回目が揃うまで確定しない。
 - 直す前の code では 3 件とも tick が git を待ち、観測の上限（5 s）で見張りが gate を開けて「tick は … を待たない」の assert で落ちる（5.7 s・7.6 s・10.7 s）。
+- 3 件目は検査の後の読みが止まった間に、run が手元にあること（`holds_run_or_check`・`holds_task_in_hand`）と、`result.json`（done）を置いても
+  `finalise_from_result_json` が `false` を返すこと（同じ run を二重に確定しない）も確かめる。`holds_run` を足す前の code では、前者が
+  「検査の後の読みの間も run は手元にある」で、前者を外すと後者が「読みの間の run を result.json からもう一度確定しない」で落ちる。
+- `repair_finish::tests::untaken_answer_is_dropped_after_the_resend_was_drained`: 送り直した後に誰も取り出さない答えは、終わったのを見た次の `pending` で
+  外れ、`holds_run`・`holds_task` が偽になる。

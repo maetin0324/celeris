@@ -33,7 +33,8 @@ updated: 2026-12-14
 ## 変えた行
 - `crates/task-dispatch/src/repair_finish.rs`（新規）: `repair_git`・`rollback_integration_repair`（`worker_finish.rs` から移した）、`RepairJob`、
   `RepairFacts`（`read`・`trusted`・`exhaustion`）、`Stage`（`RunEnd`・`AfterChecks`）、`RepairFinishRuns`（`needs_wait`・`ready`・`trusted`・`take`・
-  `start`・`holds_task`・`pending`。worker は std の thread、答えは 600 s で捨てる、`still running` の log）。
+  `start`・`holds_task`・`holds_run`・`pending`。worker は std の thread、`still running` の log。確定が取り出さなかった答えは `pending` が
+  worker の終わりを見た次の tick に外す）。inline の試験 `untaken_answer_is_dropped_after_the_resend_was_drained`。
 - `crates/task-dispatch/src/dispatcher/worker_finish.rs`: `repair_git`・`rollback_integration_repair`・`integration_repair_result_trusted` を消した。
   `repair_wait`（store から仕事を決め、答えを待つなら `Some`）を足した。`on_worker_finished` は lease と WU を先に読み、repair の WU の答えが無ければ
   `Completion::Worker` を送り直す worker を起こして返る（`take_running_by_run_id` はその後）。WU の検査の前の判定は答えの `trusted`。
@@ -42,10 +43,14 @@ updated: 2026-12-14
   無ければ `Completion::WorkUnitChecks` を送り直す worker を起こして返る。
 - `crates/task-dispatch/src/execution_coordination.rs`: `ProcessTable` の欄 `repair_finish` と `repair_finish()`、`holds_task` に読みの worker を足した。
   `offtick_pending`（§20・§21・§22 の pending の和）を足し、`dep_reads()` は試験だけに残した。`set_git_wait_here` が `repair_finish` にも写す。
-  structure guard の field の一覧に `repair_finish` を足した。
+  structure guard の field の一覧に `repair_finish` を足した。`ProcessTable::holds_run`（`checking` と `repair_finish` の和）を足し、`is_checking` は
+  試験だけに残した。
+- `crates/task-dispatch/src/dispatcher/ownerless_runs.rs`（高 risk の path class `lease`）: `holds_run_in_hand` と `holds_run_or_check` が
+  `is_checking` の代わりに `holds_run` を使う（2 行と doc）。
 - `crates/task-dispatch/src/dispatcher.rs`: `report.offtick_pending` を `self.coord.offtick_pending()` にした（2 行 → 1 行）。
 - `crates/task-dispatch/src/lib.rs`: `pub(crate) mod repair_finish;`。
-- 試験: `dispatcher/tests/tick_git_stall_repair_finish.rs`（新規 3 件）、`dispatcher/tests/tick_git_stall_cleanup.rs` の `GitGate` に止めた git の印
+- 試験: `dispatcher/tests/tick_git_stall_repair_finish.rs`（新規 3 件。3 件目は読みの間の `holds_run_or_check`・`holds_task_in_hand`・
+  `finalise_from_result_json` も確かめる）、`dispatcher/tests/tick_git_stall_cleanup.rs` の `GitGate` に止めた git の印
   （`blocked.<pid>`）と `GitGate::blocked` を足した（出来事待ち）、`dispatcher/tests/target_sync.rs` の `integration_repair_exhaustion` の呼び出しに
   答えの引数（`None`。記録済みなので読まない）を足した。
 - ADR: `agent-docs/adr/2026-12-13-tick-git-nfs-stall.md` に §22 を足した。
@@ -55,6 +60,11 @@ commit（件名）:
 - `repair-finish-offtick fix: 統合の repair の WU の run の完了処理の作業ツリーの読みを crate::repair_finish の worker へ移し、読みが揃ってから完了を確定する（巻き戻しは確定の段に残す）`
 - `repair-finish-offtick fix: 完了処理の読みの worker を ProcessTable の欄に置き、入口の待ちの判断を RepairFinishRuns::needs_wait に寄せる（ExecutionCoordination の method と work_units.rs の行を増やさない）`
 - `repair-finish-offtick record: ADR §22 と進捗を書く`
+- `repair-finish-offtick fix: RepairFinishRuns の Default を derive にする（clippy derivable_impls。試験の既定のその場の読みは begin_tick の写しで決まる）`
+- `repair-finish-offtick record: 提出時の HEAD の検査の結果を進捗に書く`
+- `repair-finish-offtick repro: 検査の後の読みの間も run が手元にあり、result.json からもう一度確定しないことを確かめる（直す前は落ちる）`
+- `repair-finish-offtick fix: 完了処理の読みの run を holds_run_or_check・holds_run_in_hand に数え（ProcessTable::holds_run）、確定が取り出さなかった答えを pending で外す（600 s の捨てを置き換える）`
+- `repair-finish-offtick record: attempt 2（読みの間の run の手元・答えの外し方）を ADR §22 と進捗に書く`
 
 ## 試験の結果
 - 直す前の code（repro の commit の上で、fix の src を基準の版に戻して実行）: `cargo nextest run -p task-dispatch tick_git_stall_repair_finish` は
@@ -83,7 +93,7 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 
 ## 範囲の確認
 - 01M9R6N4KZH4 の提案 2・4・5 の file（`task_ops::delivery`・D3 の notice・`is_dirty`・`repo_facts`・登録 repo・host の設定）は変えていない
-  （`git diff $(git merge-base HEAD main) --stat` は `crates/task-dispatch` の 10 file と ADR・この進捗だけ）。
+  （`git diff $(git merge-base HEAD main) --stat` は `crates/task-dispatch` の 11 file と ADR・この進捗だけ）。
 - 本番の DB・config・systemd は変えていない。
 
 ## 未解決事項
@@ -99,6 +109,25 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 2. `repair_git`（上限なし）を §19 の `task_ops::changes::run`（上限つき・切り離し）に揃える。読みは worker の中なので tick は止まらないが、返らない git が
    worker と答えを抱え続ける。巻き戻しを残す間は、巻き戻しだけでも上限つきにすると tick の止まりに上限が付く。
 3. §18・§20 の試験用の切替（`cfg(test)` の `wait_here`）と §21・§22 の `ExecutionCoordination::set_git_wait_here` の写しを 1 つにまとめる（§21 の提案と同じ）。
+
+## 再提出（attempt 2）
+1 回目の review は reviewer の基盤の失敗（`error_during_execution` ×3）で条件 2〜5 が判定されなかった。提出前に差分を読み直し、次の 2 点を直した。
+- 検査の後の読み（`AfterChecks`）の間は検査の entry（`checking`）が外れ、run の単位の「手元にあるか」（`ownerless_runs::holds_run_or_check`・
+  `Dispatcher::holds_run_in_hand`）が偽だった。毎 tick の手渡しの検査の引き継ぎ（`take_over_handed_off_checks`）や工程の lease の照合
+  （`reconcile_parallel_tasks` の lease 切れ）が、読みの間の run を `finalise_from_result_json` でもう一度確定しにいけた（`lease-single-holder`）。
+  `ProcessTable::holds_run`（`checking` と `repair_finish` の和）を足し、2 つの述語が使う。
+- 確定が取り出さなかった答え（古い結果として捨てた run など）は、次の読みの `start` が 600 s を過ぎた物だけを捨てていたので、`holds_task` が真のまま
+  残りえた。`RepairFinishRuns::pending`（各 tick の `drain_completions` の後）が、worker の終わりを見た次の tick に外す（600 s の捨ては消した）。
+- 試験: 3 件目（`tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_tick`）に、検査の後の読みが止まった間の
+  `holds_run_or_check`・`holds_task_in_hand` の assert と、`result.json`（done）を置いても `finalise_from_result_json` が `false` の assert を足した。
+  inline の試験 `repair_finish::tests::untaken_answer_is_dropped_after_the_resend_was_drained` を足した。
+- 直す前の code（repro の commit の上で、`repair_finish.rs`・`execution_coordination.rs`・`ownerless_runs.rs` を 1 つ前の commit の版に戻して実行）:
+  `cargo nextest run -p task-dispatch tick_git_stall_repair_finish` は 3 件目が「検査の後の読みの間も run は手元にある」（`:196`）で落ちた（2 passed・
+  1 failed）。その assert を外した版では「読みの間の run を result.json からもう一度確定しない」（`:208`）で落ちた。
+- 直した後: `cargo nextest run -p task-dispatch tick_git_stall_repair_finish untaken_answer` は 4 passed。
+  `cargo nextest run -p task-dispatch tick_git_stall integration_repair needed_before_hold_settle_race structure_guard execution_coordination ownerless
+  orphan drain_hand_off hands_off repair_finish work_units` は 162 passed。
+- ADR §22 の 5.・7.・「結果を待つ間の状態の見せ方」・試験の節に書き足した。
 
 ## 提出時の HEAD の検査（commit『repair-finish-offtick fix: RepairFinishRuns の Default を derive にする（…）』の時点。この節を足す commit は進捗だけ）
 基準は `git merge-base HEAD main`。

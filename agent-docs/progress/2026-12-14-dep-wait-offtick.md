@@ -144,9 +144,10 @@ attempt 2 で行ったこと:
    （task-api に git を持たせない。dispatcher と API の答えが 1 つになる）にする案。`tree_view.rs`・`view.rs` が同じ `task_waits` を呼ぶ。
 4. 残りの単位（01M9T1CGCHWKGSQB93PNDQ4NAR の進捗の提案 1 の (d) `repair_git`・(e) その他）は別 task（起票済みの下書き）。
 
-## 提出時の HEAD の検査（record の commit『dep-wait-offtick record: 進捗（…）を書く』の時点。この節を足す commit は進捗だけ）
-- `bash scripts/dev/test-affected.sh`: exit 0。対象 celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・e2e・llm-proxy・
-  routing-eval・task-api・task-core・task-dispatch・task-ops・task-worker、nextest 9211 passed（35 skipped）、web tsc と unit 777 passed（108 file）、
-  ts-verify 20 passed、repo-health verdict=pass（new 0・worsened 0）。約 17 分。
-- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。
+## 提出時の HEAD の検査（attempt 2。record の commit『dep-wait-offtick record: 進捗に attempt 2（…）を書く』の時点。この節を足す commit は進捗だけ）
+- `bash scripts/dev/test-affected.sh`: exit 0（約 16 分）。対象 celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・e2e・
+  llm-proxy・routing-eval・task-api・task-core・task-dispatch・task-ops・task-worker、nextest 9212 passed（35 skipped）、web tsc と unit 777 passed
+  （108 file）、ts-verify 20 passed、repo-health verdict=pass（new 0・worsened 0）。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo clippy --workspace -- -D warnings`: exit 0。
 - `cargo fmt --all -- --check`: exit 0（差分なし）。
+- `sh scripts/dev/progress-index.sh --check`: ok。

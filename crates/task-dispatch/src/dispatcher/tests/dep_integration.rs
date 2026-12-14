@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn git(repo: &std::path::Path, args: &[&str]) {
+pub(super) fn git(repo: &std::path::Path, args: &[&str]) {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -18,7 +18,7 @@ fn git(repo: &std::path::Path, args: &[&str]) {
     );
 }
 
-fn slow() -> Arc<InstantAdapter> {
+pub(super) fn slow() -> Arc<InstantAdapter> {
     Arc::new(InstantAdapter {
         terminal: Terminal::Done {
             summary: "ok".into(),
@@ -103,7 +103,7 @@ pub(super) fn setup(
     (store, repo, pred, dependent, branch)
 }
 
-fn publish(d: &mut Dispatcher) -> tokio::sync::watch::Receiver<Option<DaemonSnapshot>> {
+pub(super) fn publish(d: &mut Dispatcher) -> tokio::sync::watch::Receiver<Option<DaemonSnapshot>> {
     let (tx, rx) = tokio::sync::watch::channel(None);
     d.set_snapshot_publisher(SnapshotPublisher {
         tx,
@@ -115,7 +115,7 @@ fn publish(d: &mut Dispatcher) -> tokio::sync::watch::Receiver<Option<DaemonSnap
     rx
 }
 
-fn wait_of(
+pub(super) fn wait_of(
     rx: &tokio::sync::watch::Receiver<Option<DaemonSnapshot>>,
     id: TaskId,
 ) -> Option<TaskWait> {

@@ -3148,6 +3148,7 @@ mod target_env;
 mod target_sync;
 mod tick_and_dispatch;
 mod tick_git_stall_cleanup;
+mod tick_git_stall_dep_integration;
 mod tick_git_stall_review_sync;
 mod tick_git_stall_wu_prepare;
 mod token_budget;

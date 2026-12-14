@@ -24,11 +24,11 @@ pub(super) struct Fixture {
     /// 依存先の案件の repo（依存先の branch `celeris/<id>` を持つ）。
     pub(super) dep_repo: std::path::PathBuf,
     project: ProjectId,
-    dep: Task,
+    pub(super) dep: Task,
     pub(super) branch: String,
     /// 計画を持つ task の repo と workspace の root。
     _owner_repo: tempfile::TempDir,
-    root: tempfile::TempDir,
+    pub(super) root: tempfile::TempDir,
     pub(super) owner: Task,
 }
 
@@ -144,7 +144,7 @@ pub(super) fn fixture(
     }
 }
 
-fn holding(keys: &[&str]) -> Arc<ParallelWuAdapter> {
+pub(super) fn holding(keys: &[&str]) -> Arc<ParallelWuAdapter> {
     let mut adapter = ParallelWuAdapter::new(Duration::ZERO);
     for k in keys {
         adapter = adapter.holding(k);
@@ -152,7 +152,11 @@ fn holding(keys: &[&str]) -> Arc<ParallelWuAdapter> {
     Arc::new(adapter)
 }
 
-fn unit_status(store: &Arc<SqliteStore>, task: TaskId, key: &str) -> task_core::WorkUnitStatus {
+pub(super) fn unit_status(
+    store: &Arc<SqliteStore>,
+    task: TaskId,
+    key: &str,
+) -> task_core::WorkUnitStatus {
     store
         .work_units_for(task)
         .unwrap()

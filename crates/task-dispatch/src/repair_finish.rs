@@ -17,9 +17,6 @@ use task_core::TaskId;
 /// 走っている worker の log を warn に上げるまでの時間（§17・§18・§20 と同じ閾値）。
 const REPAIR_FINISH_WARN_AFTER: Duration = Duration::from_secs(600);
 
-/// 使われなかった答えを捨てるまでの時間（送り直した完了が古い結果として捨てられた run の答えを残さない）。
-const ANSWER_TTL: Duration = Duration::from_secs(600);
-
 /// `git -C dir args` の標準出力（成功したときだけ）。上限なし: tick の外の worker と、確定の段に残した巻き戻しだけが使う。
 pub(crate) fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
@@ -168,7 +165,7 @@ pub(crate) enum Stage {
     AfterChecks,
 }
 
-type Answer = Arc<Mutex<Option<(RepairFacts, Instant)>>>;
+type Answer = Arc<Mutex<Option<RepairFacts>>>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -181,7 +178,7 @@ struct Flight {
     started: Instant,
     worker: Option<JoinHandle<()>>,
     answer: Answer,
-    /// 終わったが未回収の worker を [`RepairFinishRuns::pending`] が 1 回見た。
+    /// 終わった worker を [`RepairFinishRuns::pending`] が 1 回見た（送り直した完了は次の tick の `drain_completions` までに処理される）。
     seen_done: bool,
 }
 
@@ -241,14 +238,14 @@ impl RepairFinishRuns {
     pub(crate) fn trusted(&self, run_id: &str) -> bool {
         self.flights
             .get(run_id)
-            .is_some_and(|f| lock(&f.answer).as_ref().is_some_and(|(a, _)| a.trusted()))
+            .is_some_and(|f| lock(&f.answer).as_ref().is_some_and(RepairFacts::trusted))
     }
 
     /// 確定の段が答えを取り出す（作業場所が無い run は `None`）。
     pub(crate) fn take(&mut self, run_id: &str) -> Option<RepairFacts> {
         let flight = self.flights.remove(run_id)?;
         let mut answer = lock(&flight.answer);
-        answer.take().map(|(facts, _)| facts)
+        answer.take()
     }
 
     /// `job` を読む worker を起こす。`resend` は答えを置いた後に worker が呼ぶ（同じ完了を送り直す）。`None` は試験だけ
@@ -261,12 +258,6 @@ impl RepairFinishRuns {
         job: RepairJob,
         resend: Option<Box<dyn FnOnce() + Send>>,
     ) {
-        self.flights.retain(|_, f| {
-            f.is_running()
-                || lock(&f.answer)
-                    .as_ref()
-                    .is_none_or(|(_, at)| at.elapsed() < ANSWER_TTL)
-        });
         if let Some(f) = self.flights.get(run_id).filter(|f| f.is_running()) {
             tracing::debug!(%task_id, run_id, stage = ?f.stage, "integration repair finish read already running");
             return;
@@ -274,7 +265,7 @@ impl RepairFinishRuns {
         let answer: Answer = Arc::new(Mutex::new(None));
         let worker = match resend {
             None => {
-                *lock(&answer) = Some((RepairFacts::read(job), Instant::now()));
+                *lock(&answer) = Some(RepairFacts::read(job));
                 None
             }
             Some(resend) => {
@@ -283,7 +274,7 @@ impl RepairFinishRuns {
                     .name(format!("repair-finish-{task_id}"))
                     .spawn(move || {
                         let facts = RepairFacts::read(job);
-                        *lock(&slot) = Some((facts, Instant::now()));
+                        *lock(&slot) = Some(facts);
                         resend();
                     });
                 match spawned {
@@ -314,11 +305,19 @@ impl RepairFinishRuns {
         self.flights.values().any(|f| f.task_id == task_id)
     }
 
-    /// 送り直す完了を待っているか（`TickReport::offtick_pending`）: worker が走っている、または終わったのを初めて見た tick。
-    /// 走っている worker は tick ごとに `integration repair finish read still running` を出す（600 s 未満は debug、以上は warn）。
+    /// `run_id` の完了処理の読み（走っている worker、または送り直した完了がまだ処理されていない答え）を手元に持っているか
+    /// （`ProcessTable::holds_run`。lease の照合・手渡しの検査の引き継ぎ・result.json からの確定が同じ run を二重に確定しない）。
+    pub(crate) fn holds_run(&self, run_id: &str) -> bool {
+        self.flights.contains_key(run_id)
+    }
+
+    /// 送り直す完了を待っているか（`TickReport::offtick_pending`。tick ごとに `drain_completions` の後で呼ばれる）: worker が走って
+    /// いる、または終わったのを初めて見た tick。走っている worker は tick ごとに `integration repair finish read still running` を出す
+    /// （600 s 未満は debug、以上は warn）。確定が取り出さなかった答え（古い結果として捨てた run・検査へ進んだ run の `RunEnd` の答え・
+    /// その場の読みの残り）は、送り直した完了を処理した後のここで外す（終わったのを見た次の tick。その場の読みはその tick）。
     pub(crate) fn pending(&mut self) -> bool {
         let mut pending = false;
-        for (run_id, flight) in &mut self.flights {
+        self.flights.retain(|run_id, flight| {
             if flight.is_running() {
                 let running = flight.started.elapsed();
                 if running >= REPAIR_FINISH_WARN_AFTER {
@@ -327,11 +326,58 @@ impl RepairFinishRuns {
                     tracing::debug!(task_id = %flight.task_id, run_id, running_secs = running.as_secs(), "integration repair finish read still running");
                 }
                 pending = true;
-            } else if flight.worker.is_some() && !flight.seen_done {
+                return true;
+            }
+            if flight.worker.is_some() && !flight.seen_done {
                 flight.seen_done = true;
                 pending = true;
+                return true;
             }
-        }
+            false
+        });
         pending
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 確定が取り出さなかった答え（送り直した完了が古い結果として捨てられた run など）は、worker が終わったのを見た次の
+    /// `pending`（送り直した完了を drain した後）で外れ、task と run を手元に持ち続けない（`holds_task` が孤児の回収を、
+    /// `holds_run` が lease の照合を止め続けない）。`tick_git_stall_repair_finish_*` は答えを確定が取り出す経路だけを通るので
+    /// 検出できない。
+    #[test]
+    fn untaken_answer_is_dropped_after_the_resend_was_drained() {
+        let mut runs = RepairFinishRuns::default();
+        let task_id = TaskId::new();
+        let job = RepairJob {
+            dir: PathBuf::from("/nonexistent/repair-finish-test"),
+            branch: "b".into(),
+            before: "a".into(),
+            target: "c".into(),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let resend: Box<dyn FnOnce() + Send> = Box::new(move || {
+            let _ = tx.send(());
+        });
+        runs.start("run-1", task_id, Stage::RunEnd, job, Some(resend));
+        rx.recv().expect("the worker resends the completion");
+        // 送り直しの後に worker の閉包が返る（出来事待ち。1 ms ずつ、上限 5 s）。
+        for _ in 0..5000 {
+            if !runs.flights.get("run-1").is_some_and(Flight::is_running) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(runs.ready("run-1", Stage::RunEnd));
+        assert!(runs.holds_run("run-1") && runs.holds_task(task_id));
+        assert!(
+            runs.pending(),
+            "the tick that first sees the finished worker still waits for the resend"
+        );
+        assert!(runs.holds_run("run-1") && runs.holds_task(task_id));
+        assert!(!runs.pending());
+        assert!(!runs.holds_run("run-1") && !runs.holds_task(task_id));
     }
 }

@@ -907,8 +907,15 @@ impl ProcessTable {
         self.checking.insert(run_id, entry);
     }
 
+    #[cfg(test)]
     pub(crate) fn is_checking(&self, run_id: &str) -> bool {
         self.checking.contains_key(run_id)
+    }
+
+    /// その run の WU の検査、または §22 の repair の完了処理の読み（検査の entry が外れた後の検査の後の読み・result.json からの
+    /// 確定が起こした読みを含む）を手元に持っているか（`ownerless_runs::holds_run_or_check`・`Dispatcher::holds_run_in_hand`）。
+    pub(crate) fn holds_run(&self, run_id: &str) -> bool {
+        self.checking.contains_key(run_id) || self.repair_finish.holds_run(run_id)
     }
 
     pub(crate) fn has_checks(&self) -> bool {

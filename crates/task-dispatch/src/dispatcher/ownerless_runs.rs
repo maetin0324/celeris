@@ -224,10 +224,10 @@ impl Dispatcher {
     }
 
     /// このインスタンスがその run（run id）を手元に持っているか（worker run・レビューの対象 run と
-    /// Reviewer run・WU の検査）。
+    /// Reviewer run・WU の検査と §22 の repair の完了処理の読み）。
     fn holds_run_in_hand(&self, run_id: &str) -> bool {
         self.supervisor.holds_run_or_review(run_id)
-            || self.coord.processes().is_checking(run_id)
+            || self.coord.processes().holds_run(run_id)
             || self.holds_eval_run(run_id)
     }
 
@@ -252,14 +252,15 @@ impl Dispatcher {
 }
 
 /// このインスタンスがその run を worker run（[`RunSupervisor`] の表）か WU の検査（Phase F5-fix2。
-/// [`ExecutionCoordination`] の process の表）として手元に持っているか。lease の回収・手放した検査の引き継ぎ・
+/// [`ExecutionCoordination`] の process の表。ADR 2026-12-13-tick-git-nfs-stall §22 の repair の完了処理の読みを含む）として
+/// 手元に持っているか。lease の回収・手放した検査の引き継ぎ・
 /// result.json からの確定が使う。`Dispatcher::holds_run_in_hand` と違い、レビューと eval を見ない。
 pub(super) fn holds_run_or_check(
     supervisor: &RunSupervisor<ReviewSubject>,
     coord: &Coordination,
     run_id: &str,
 ) -> bool {
-    supervisor.holds_run_id(run_id) || coord.processes().is_checking(run_id)
+    supervisor.holds_run_id(run_id) || coord.processes().holds_run(run_id)
 }
 
 /// run の期限（[`Dispatcher::ownerless_ttl`] の本体。手元の review の期限越えの判断にも渡す）。

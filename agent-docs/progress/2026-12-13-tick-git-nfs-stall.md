@@ -111,6 +111,20 @@ updated: 2026-12-14
   `Command::output()`、`rereview_before_merge` の「ref を読めない失敗は merge_reviewed に任せる」分岐、`slow tick phases` の `dispatch_ready.workspaces.worktree_base`
   の計時。child task の修復（fixture 250 件・製品 5 件・campaign の停止点 1 件）の分類と owner は [offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md)。
 
+### release gate の dagbench_fault の余分な再起動（unit `gate-repro`・`gate-fix`）
+- 配送 prepare（`1cb83697…/prepare.log`）の cargo-test で、`celeris-campaign::dagbench_fault runner_stop_is_distinguished_from_control_stop` が
+  `restarts: 2`（期待は 1）で落ちた。原因は D5 の repo facts の読みによる dispatch の見送りを dagbench の drive の静止判定が数えないことだった
+  （[gate-flake.md](2026-12-13-tick-git-nfs-stall/gate-flake.md)）。
+- 直し（ADR §15）: task-dispatch の `RepoFacts` に読み取り専用の口 `pending_reads`（観測の無い query を読む flight が走っている間 `Some(PendingReads)`）を足した。
+  campaign の `CelerisSide::drive` は、それが `Some` の間は静止と数えず、tick の間の待ちを `PendingReads::wait(TICK_GAP)`（読みの完了の通知で起きる）にした。
+  dispatch の判定・base の解決・cache、`QUIESCENT_TICKS`・`TICK_GAP` は変えていない。
+- 結果（unit `gate-fix` の作業ツリーで実行。結果の詳細は gate-flake.md の「直した後」）:
+  - `cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_) or binary(dagbench_fault) or binary(dagbench_process)'` → **exit 0**、24 passed、970 skipped。
+    直す前に exit 100（`stuck`）で落ちた `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` も通る。
+  - `cargo nextest run -p task-dispatch -E 'test(repo_facts)'` → **exit 0**、6 passed（足した 2 件を含む）。
+  - 静止判定で `pending_reads` を無視する変異を一時に当てると、再現の試験は同じ `stuck` で exit 100 に戻った（変異は戻した）。
+  - 本当に止まった状態の Err: `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach` → exit 0（`stalled:` で落ち、壁時計の上限まで回らない）。
+
 ## 検査（提出時の HEAD）
 unit `resync-config` が、main を取り込んだ後に試験の config の重複を直した HEAD（commit
 `tick-git-stall resync: stalled_git の試験 config から土台と重なる [dispatch]・[maintenance] を消す`）で実行した。基準は `git merge-base HEAD main` で、
@@ -154,6 +168,11 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
   `crates/celeris/tests/support/tick_git_stall.rs` の `stalled_git` の extra から `[dispatch] min_free_disk_pct = 0` と `[maintenance] disk_watch = []` の 4 行を消し、
   土台がその値を入れる旨の comment を 3 行足した（`[selfdeploy]` は残した）。製品のコードと ADR は変えていない。記録は [resync.md](2026-12-13-tick-git-nfs-stall/resync.md)
 - `tick-git-stall resync: 原因・変えた行・検査の結果を記録する`（unit `resync-config`）— resync.md を足し、この進捗の「検査（提出時の HEAD）」と「変更」を更新した
+- `tick-git-stall gate-repro: repo facts の読みを止めて dagbench の drive の stuck を再現する試験と記録を足す`（unit `gate-repro`）— release gate の
+  `dagbench_fault` の `restarts: 2` の原因の記録と、直す前に落ちる試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read`。記録は [gate-flake.md](2026-12-13-tick-git-nfs-stall/gate-flake.md)
+- `tick-git-stall gate-fix: dagbench の drive の静止判定が repo facts の読みの未完了を見るように直す`（unit `gate-fix`）— `crates/task-dispatch/src/repo_facts.rs`
+  （`RepoFacts::pending_reads`・`PendingReads::wait` と単体試験 2 件）、`crates/campaign/src/dagbench/celeris_side.rs`（`quiescent`・`drive`）、ADR §15、gate-flake.md と
+  この進捗の更新
 
 ## 解決済みの記載（D5 の扱い・scope の決定）
 途中の記録にあった「D5 は未実装」「D5 の対象化・scope は人の決定待ち」は、次のとおり解決した。
@@ -209,6 +228,10 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
 5. **`repo_facts_pending` の見送り（任意）。** probe の答えが出るまで dispatch は見送られ、`repo_facts_pending; not dispatching yet`（debug）が出る。
    同じ task の見送りが数分を超えて続くなら、3 と同じ `ps` でその repo の git が D state でないかを見る。
 
+**gate-fix の直し（ADR §15）は本番に影響しない。** DB・config を変えない。`RepoFacts::pending_reads` の呼び出し元は dagbench の drive
+（`crates/campaign/src/dagbench/celeris_side.rs`）だけで、本番の daemon は呼ばない。tick・dispatch・heartbeat・handoff の挙動は変わらず、
+昇格の後に確かめることも増えない（上の 1〜5 のまま）。
+
 **handoff の待ちの上限についての制約（ADR D4・§7）。** 書き込みの段の長さの名目の値は、`MERGE_TIMEOUT` 600 s + 照合 20 s + `PUSH_TIMEOUT` 120 s
 （+ `start_prepare` の起動）で、およそ 740 s である。これは**保証ではない**。上限の実装（`task_ops::changes::run`）は打ち切りの SIGKILL の後に上限なく
 待つ（`rx.recv()`・pipe の `join`）。書き込みの段の git が NFS の D state で SIGKILL でも回収できなければ、書き込みの段は終わらず、handoff の待ちに
@@ -226,6 +249,9 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
 - NFS で D の git が SIGKILL で終わるか、同時刻に D だった別の `git merge-base` の呼び出し元、観測した process が `resolve_base` と `release_contains` の
   どちらのものかは未確認。
 - trace (d) の「残り」の同期の git は tick の thread に残っている。
+- release gate の `dagbench_fault` の失敗（gate-flake.md）: gate の run の中で落ちた系（baseline・celeris）と drive の Err の文は、制御 process の log が残って
+  いないので未確認。直しは決定的な再現の試験で確かめた。gate そのものでの再確認は次の release gate になる（全体の試験は release gate だけで流す）。
+- dagbench の通知主導の drive は、repo facts の読みの完了では起きない（受信の有界の待ちが間隔を兼ねる。ADR §15）。静止と数えないので誤った `stuck` にはならない。
 
 ## 提案
 1. trace (d) の「残り」（`ensure_blocking`・`integration.rs`・`worker_finish::repair_git`・`review_spawn::sync_onto_target`・`wu_base.rs`・`integration_wait` ほか）を、

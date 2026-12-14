@@ -1,13 +1,13 @@
 ---
-title: tick-git-stall gate-repro — release gate の dagbench_fault の restarts 2 の原因と、repo facts の読みを止めて落ちる再現
+title: tick-git-stall gate-repro・gate-fix — release gate の dagbench_fault の restarts 2 の原因、repo facts の読みを止めて落ちる再現、直し
 tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN]
-status: running
+status: done
 updated: 2026-12-14
 ---
 # gate-repro: dagbench_fault の restarts 2 の原因と再現
 
 結論: 仮説どおりだった。D5 で dispatcher の base の解決は repo facts（blocking worker で動く git の読み）に移った。読みが終わるまで dispatcher は dispatch を見送るが、dagbench の drive の静止判定は読みの未完了を見ない。そのため読みが tick 3 回分より長くかかると、drive は `stuck` の Err を返す。制御 process は非 0 で終わり、runner が再起動するので restarts が 1 つ増える。
-再現の試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` を `crates/campaign/tests/dagbench_fault.rs` に足した。この commit では exit 100 で落ちる。製品のコード（`crates/*/src`）は変えていない。直しは gate-fix の unit が受け持つ。
+再現の試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` を `crates/campaign/tests/dagbench_fault.rs` に足した。この commit では exit 100 で落ちる。製品のコード（`crates/*/src`）はこの commit では変えていない。直しは gate-fix の unit が行い、この試験は通るようになった（下の「直した後」）。
 
 ## 症状（release gate）
 - 配送 prepare（`/local/celeris/state/releases/.deliveries/01M9R6N4KZH4GBNCC9F5RAY3WN/1cb83697…/prepare.log`）の cargo-test の log（`/local/celeris/state/releases/.build/tree/.gate-cargo-test.log`）では、nextest の 9244 件のうち `celeris-campaign::dagbench_fault runner_stop_is_distinguished_from_control_stop` の 1 件だけが落ちた（21.347 s）。
@@ -47,6 +47,37 @@ updated: 2026-12-14
 - `cargo clippy -p celeris-campaign --all-targets -- -D warnings` → exit 0。`cargo fmt --all` を当てた。
 - `git diff --stat "$CELERIS_WU_BASE" -- 'crates/*/src'` → 差分なし。
 
+## 直した後（unit gate-fix）
+直しは仮説どおりの形にした。設計と退けた案は [ADR 2026-12-13-tick-git-nfs-stall](../../adr/2026-12-13-tick-git-nfs-stall.md) §15。
+
+- `crates/task-dispatch/src/repo_facts.rs`: 読み取り専用の口 `RepoFacts::pending_reads(self: &Arc<Self>) -> Option<PendingReads>` を足した。ある repo の
+  flight が走っていて（`Entry.running`）、その repo に観測の無い query（`answers` の値が `None`）があるとき `Some` を返す（`Entry::awaiting`）。
+  観測のある query の再読み、不明の観測（probe の `Err`）、flight の無い間に積まれた `requested` は数えない（数えると、答えを持ったまま別の理由で見送られる
+  task や容量で照合されない task がある間、drive の論理時計が進まなくなる）。`PendingReads::wait(timeout)` は、口を読む前に控えた完了の連番から変わるまで
+  （`Flight` の drop の通知）、最大 `timeout` 待つ。flight を起こさず、cache・世代・枠を変えない。`get`・`base_for`・`invalidate` は変えていない。
+- `crates/campaign/src/dagbench/celeris_side.rs`: `drive` は 1 周ごとに `self.dispatcher.repo_facts().pending_reads()` を読む。`quiescent` は `Some` の間
+  静止と数えない（`stable` を 0 に戻す）。tick の間の待ちは、`Some` なら `spawn_blocking` で `PendingReads::wait(TICK_GAP)`、`None` なら今までの
+  `tokio::time::sleep(TICK_GAP)`。通知主導では今までどおり受信の有界の待ちが間隔を兼ねる。`QUIESCENT_TICKS = 3`・`TICK_GAP = 10 ms` は変えていない。
+  doc の壊れた参照 `Self::stall_reason` を `Self::check_stall` に直した。
+- 足した試験（`crates/task-dispatch/src/repo_facts.rs`）:
+  - `tick_git_stall_repo_pending_reads_are_unanswered_running_flights` — 守る不変条件: 観測の無い query の flight だけが「答えを待つ読み」で、口は状態を変えない。
+    確かめた後の完了で `wait` が返る。既存の repo facts の試験は答えと dispatcher 自身の待ち手の起床を見るだけで、dispatcher がどの読みで見送っているかを問わないので検出できない。
+  - `tick_git_stall_repo_pending_reads_wait_wakes_on_completion` — 守る不変条件: 待ちは時間でなく完了の通知で起きる（上限 30 秒の `wait` が別 thread の flight の drop で返る）。
+
+結果（unit gate-fix の作業ツリーで実行。commit の前と後でコードは同じ）:
+- `cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_) or binary(dagbench_fault) or binary(dagbench_process)'` → **exit 0**、
+  `Summary [34.950s] 24 tests run: 24 passed, 970 skipped`。再現の試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` は 4.659 s で通った
+  （判定 1〜3: 読みを止めたまま drive が 40 周し、制御 process は生きていて、gate を開けると exit 0 で完走）。
+- `cargo nextest run -p task-dispatch -E 'test(repo_facts)'` → **exit 0**、`6 tests run: 6 passed, 2136 skipped`（足した 2 件、既存の
+  `tick_git_stall_repo_*` 3 件、`checkpoint::tests::missing_cwd_yields_empty_repo_facts`）。
+- 検出力: `quiescent` の `!reads_pending` を一時に `(reads_pending || true)` に替えると、`cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_)'`
+  は exit 100（`drive failed: stuck: nothing sleeping and campaigns not terminal at logical 0 ([Ready])`）に戻った。変異は戻した。
+- 本当に止まった状態: `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach`（`crates/campaign/tests/dagbench_ipc.rs`）→ exit 0。`stalled:` の
+  Err を返し、壁時計の上限まで回らない。
+- `cargo clippy --workspace --all-targets -- -D warnings` と `cargo fmt --all -- --check` の結果は、この unit の報告（commit の後の作業ツリーで実行）に書く。
+  必須 3 検査（test-affected を含む）は unit gate-verify が提出時の HEAD で流す。
+- DB・config・本番の daemon の挙動は変えていない（`pending_reads` の呼び出し元は dagbench の drive だけ）。
+
 ## 未解決
-- gate の run の中で落ちた系（baseline・celeris）と、Err の文は、log が残っていないので未確認（上の「症状」）。
-- 直しは gate-fix の unit が行う。必須 3 検査（test-affected・workspace clippy・fmt）は gate-verify の unit が提出時の HEAD で流す。この unit では、対象の nextest と campaign の clippy だけを流した。
+- gate の run の中で落ちた系（baseline・celeris）と、Err の文は、log が残っていないので未確認（上の「症状」）。gate での再確認は次の release gate になる。
+- 通知主導の drive は、読みの完了では起きない（受信の有界の待ち、上限 `MAX_RECEIVE_WAIT_MS` が間隔を兼ねる）。静止と数えないので誤った `stuck` にはならない。

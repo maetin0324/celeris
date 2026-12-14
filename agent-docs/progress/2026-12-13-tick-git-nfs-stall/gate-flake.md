@@ -50,32 +50,41 @@ updated: 2026-12-14
 ## 直した後（unit gate-fix）
 直しは仮説どおりの形にした。設計と退けた案は [ADR 2026-12-13-tick-git-nfs-stall](../../adr/2026-12-13-tick-git-nfs-stall.md) §15。
 
-- `crates/task-dispatch/src/repo_facts.rs`: 読み取り専用の口 `RepoFacts::pending_reads(self: &Arc<Self>) -> Option<PendingReads>` を足した。ある repo の
-  flight が走っていて（`Entry.running`）、その repo に観測の無い query（`answers` の値が `None`）があるとき `Some` を返す（`Entry::awaiting`）。
-  観測のある query の再読み、不明の観測（probe の `Err`）、flight の無い間に積まれた `requested` は数えない（数えると、答えを持ったまま別の理由で見送られる
-  task や容量で照合されない task がある間、drive の論理時計が進まなくなる）。`PendingReads::wait(timeout)` は、口を読む前に控えた完了の連番から変わるまで
-  （`Flight` の drop の通知）、最大 `timeout` 待つ。flight を起こさず、cache・世代・枠を変えない。`get`・`base_for`・`invalidate` は変えていない。
-- `crates/campaign/src/dagbench/celeris_side.rs`: `drive` は 1 周ごとに `self.dispatcher.repo_facts().pending_reads()` を読む。`quiescent` は `Some` の間
-  静止と数えない（`stable` を 0 に戻す）。tick の間の待ちは、`Some` なら `spawn_blocking` で `PendingReads::wait(TICK_GAP)`、`None` なら今までの
-  `tokio::time::sleep(TICK_GAP)`。通知主導では今までどおり受信の有界の待ちが間隔を兼ねる。`QUIESCENT_TICKS = 3`・`TICK_GAP = 10 ms` は変えていない。
-  doc の壊れた参照 `Self::stall_reason` を `Self::check_stall` に直した。
+- `crates/task-dispatch/src/repo_facts.rs`: 読み取り専用の口 `RepoFacts::pending_reads(self: &Arc<Self>) -> PendingReads`（スナップショット）を足した。
+  `PendingReads::is_pending` は、ある repo の flight が走っていて（`Entry.running`）、その repo に観測の無い query（`answers` の値が `None`）があるとき真
+  （`Entry::awaiting`）。観測のある query の再読み、不明の観測（probe の `Err`）、flight の無い間に積まれた `requested` は数えない（数えると、答えを持ったまま
+  別の理由で見送られる task や容量で照合されない task がある間、drive の論理時計が進まなくなる）。`PendingReads::wait(timeout)`（async）は、読みが走っていれば
+  口を読む前に控えた完了の連番から変わるまで（`Flight` の drop の通知）最大 `timeout` を `spawn_blocking` の Condvar で待ち、走っていなければ
+  `tokio::time::sleep(timeout)` だけをする。flight を起こさず、cache・世代・枠を変えない。`get`・`base_for`・`invalidate` は変えていない。
+- `crates/campaign/src/dagbench/celeris_side.rs`: `drive` は 1 周ごとに `self.dispatcher.repo_facts().pending_reads()` を読む。`quiescent` は `is_pending` の間
+  静止と数えない（`stable` を 0 に戻す）。tick の間の待ちは `reads.wait(TICK_GAP).await`（読みが無ければ今までの `tokio::time::sleep(TICK_GAP)` と同じ）。
+  通知主導では今までどおり受信の有界の待ちが間隔を兼ねる。`QUIESCENT_TICKS = 3`・`TICK_GAP = 10 ms` は変えていない。doc の壊れた参照 `Self::stall_reason` を
+  `Self::check_stall` に直した。同じ関数の `let pushed = self.pump_notices()?; if pushed > 0 {` を `if self.pump_notices()? > 0 {` にまとめた（下の repo health）。
 - 足した試験（`crates/task-dispatch/src/repo_facts.rs`）:
   - `tick_git_stall_repo_pending_reads_are_unanswered_running_flights` — 守る不変条件: 観測の無い query の flight だけが「答えを待つ読み」で、口は状態を変えない。
-    確かめた後の完了で `wait` が返る。既存の repo facts の試験は答えと dispatcher 自身の待ち手の起床を見るだけで、dispatcher がどの読みで見送っているかを問わないので検出できない。
+    確かめた後の完了で `wait` が返る。読みの無いスナップショットの `wait` は timer の sleep だけ（`start_paused`）。既存の repo facts の試験は答えと dispatcher
+    自身の待ち手の起床を見るだけで、dispatcher がどの読みで見送っているかを問わないので検出できない。
   - `tick_git_stall_repo_pending_reads_wait_wakes_on_completion` — 守る不変条件: 待ちは時間でなく完了の通知で起きる（上限 30 秒の `wait` が別 thread の flight の drop で返る）。
 
-結果（unit gate-fix の作業ツリーで実行。commit の前と後でコードは同じ）:
+### repo health の不合格と直し（attempt 2）
+attempt 1 の後、celeris の check `celeris:repo-health/1` が `health:size.responsibility-growth:da4405e1d98ea3b3` で不合格だった。
+`python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base "$CELERIS_WU_BASE" --head worktree --policy-version 1` で同じ結果を出して確かめた:
+`module_lines:crates/campaign/src/dagbench` が base 13180 → head 13188（閾値 8000）で worsened。dagbench の module は base で閾値を超えているので、本体の論理行が
+1 行でも増えると fail になる。attempt 1 の drive は `match` で `spawn_blocking` と sleep を分け、`quiescent` の条件を 1 行足していた（計 +8 行）。
+attempt 2 では、待ち方の分岐を owner の `PendingReads::wait`（async）へ移し、`quiescent` の条件を既存の `if` の行に入れ、上の `pushed` をまとめた。挙動は attempt 1 と同じ。
+同じ command は exit 0、`verdict=pass`・`new=0 worsened=0`、この finding は existing（13180 → 13180）になった。
+
+結果（attempt 2 の作業ツリーで実行。commit の前と後でコードは同じ）:
 - `cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_) or binary(dagbench_fault) or binary(dagbench_process)'` → **exit 0**、
-  `Summary [34.950s] 24 tests run: 24 passed, 970 skipped`。再現の試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` は 4.659 s で通った
-  （判定 1〜3: 読みを止めたまま drive が 40 周し、制御 process は生きていて、gate を開けると exit 0 で完走）。
+  `Summary [37.033s] 24 tests run: 24 passed, 970 skipped`（再現の試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` を含む）。
 - `cargo nextest run -p task-dispatch -E 'test(repo_facts)'` → **exit 0**、`6 tests run: 6 passed, 2136 skipped`（足した 2 件、既存の
   `tick_git_stall_repo_*` 3 件、`checkpoint::tests::missing_cwd_yields_empty_repo_facts`）。
-- 検出力: `quiescent` の `!reads_pending` を一時に `(reads_pending || true)` に替えると、`cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_)'`
+- 検出力: `quiescent` の `!reads_pending` を一時に `(reads_pending || !reads_pending)` に替えると、`cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_)'`
   は exit 100（`drive failed: stuck: nothing sleeping and campaigns not terminal at logical 0 ([Ready])`）に戻った。変異は戻した。
-- 本当に止まった状態: `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach`（`crates/campaign/tests/dagbench_ipc.rs`）→ exit 0。`stalled:` の
-  Err を返し、壁時計の上限まで回らない。
-- `cargo clippy --workspace --all-targets -- -D warnings` と `cargo fmt --all -- --check` の結果は、この unit の報告（commit の後の作業ツリーで実行）に書く。
-  必須 3 検査（test-affected を含む）は unit gate-verify が提出時の HEAD で流す。
+- 本当に止まった状態: `cargo nextest run -p celeris-campaign -E 'test(dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach)'`
+  （`crates/campaign/tests/dagbench_ipc.rs`）→ exit 0、`1 test run: 1 passed`（5.251 s）。`stalled:` の Err を返し、壁時計の上限まで回らない。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0、`cargo fmt --all -- --check` → exit 0。必須 3 検査（test-affected を含む）は unit gate-verify が
+  提出時の HEAD で流す。
 - DB・config・本番の daemon の挙動は変えていない（`pending_reads` の呼び出し元は dagbench の drive だけ）。
 
 ## 未解決

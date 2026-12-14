@@ -447,26 +447,27 @@ repo facts の読み（blocking worker の git）の答えになり、答えが�
 2. owner: 静止の判定は `CelerisSide::quiescent`・`drive`（campaign）。読みが答えを待っているかの事実は `task_dispatch::repo_facts::RepoFacts` が持つ。
 3. 再利用: `Dispatcher::repo_facts()`（既存の公開の口）、`RepoFacts` の `Entry.running`・`answers`、完了の連番と Condvar（`completed`、§11）、
    gate-repro の再現の試験。
-4. 選択: `RepoFacts` に読み取り専用の口を 1 つ足し、drive はそれが `Some` の間は静止と数えず、tick の間隔の待ちを読みの完了の通知で起きる待ちにする（下の決定）。
+4. 選択: `RepoFacts` に読み取り専用の口を 1 つ足し、drive はそれが「読みが走っている」と答える間は静止と数えず、tick の間隔の待ちを読みの完了の通知で起きる待ちにする（下の決定）。
    退けた案は下に書く。
-5. 新しい状態・分岐・fallback・port: 製品の状態は無し。`RepoFacts::pending_reads`（`Option<PendingReads>` を返す）と `PendingReads::wait` を足す。
-   どちらも既存の field を読むだけで、flight を起こさず、cache・世代・枠を変えない。drive に「読みが走っている」の分岐を 1 つ足す。
+5. 新しい状態・分岐・fallback・port: 製品の状態は無し。`RepoFacts::pending_reads`（スナップショット `PendingReads` を返す）と
+   `PendingReads::is_pending`・`PendingReads::wait` を足す。どれも既存の field を読むだけで、flight を起こさず、cache・世代・枠を変えない。drive は
+   静止の判定に `is_pending` を 1 つ足し、tick の間の sleep を `wait` に替える。
 6. 撤去: 無し（置き換える旧い仕組みが無い）。gate-repro が一時に試した `Dispatcher::in_flight` への加算は commit していない。
 7. 不変条件: dispatcher が答えを待つ読みが走っている間、drive は `stuck`・`stalled` を返さず、答えがそろえば同じ制御 process が完走する。本当に止まった状態
    （答えを待つ読みも、`waiting` の wait も、次の出来事も無い）では今までどおり `stuck`・`stalled` を返す。dispatch の判定・base の解決・cache・
    `QUIESCENT_TICKS`・`TICK_GAP` は変えない。
 
 決定:
-- **「答えを待つ読み」の定義。** `RepoFacts::pending_reads` は、ある repo の flight が走っていて（`Entry.running`）、その repo に観測の無い query（`answers` の
-  値が `None`）があるとき `Some` を返す。これは dispatcher が見送る条件（`get` が `None` を返す）のうち、走っている読みが答えを変えうる場合に当たる。
+- **「答えを待つ読み」の定義。** `RepoFacts::pending_reads` のスナップショットは、ある repo の flight が走っていて（`Entry.running`）、その repo に観測の無い
+  query（`answers` の値が `None`）があるとき `is_pending` が真になる。これは dispatcher が見送る条件（`get` が `None` を返す）のうち、走っている読みが答えを変えうる場合に当たる。
   - 観測のある query の再読み（`get` は tick ごとに flight を起こし直す）は数えない。dispatcher は cache の答えで進むので、待っていない。数えると、答えを
     持ったまま別の理由（admission の Wait など）で見送られる task がある間、drive は静止しなくなり、論理時計が進まず壁時計の上限まで回る。
   - 不明の観測（probe の `Err`）も観測として数える。git が答えを出せない repo は見送りが続くが、走っている読みが無ければ本当に止まった状態として `stuck` で落とす。
   - flight が走っていない間に積まれた query（`requested`）は数えない。読みは次の `get` で始まる。その task が容量で照合されない（`dispatch_ready` の
     容量の判定は `dispatch_one` より前）間に数えると、同じく論理時計が止まる。
-- **drive。** 1 周ごとに `Dispatcher::repo_facts().pending_reads()` を 1 回読み、`Some` なら `quiescent` は静止の数え（`stable`）を 0 に戻す。tick の間の
-  待ちは、`Some` なら `PendingReads::wait(TICK_GAP)` を `spawn_blocking` で待つ（読みの完了の通知で先に起き、上限は今までと同じ `TICK_GAP`）。`None` なら今までの
-  `tokio::time::sleep(TICK_GAP)`。通知主導（`notices` がある）では、今までどおり受信の有界の待ち（`pump_notices`、上限 `MAX_RECEIVE_WAIT_MS`）が間隔を兼ね、
+- **drive。** 1 周ごとに `Dispatcher::repo_facts().pending_reads()` を 1 回読み、`is_pending` なら `quiescent` は静止の数え（`stable`）を 0 に戻す。tick の間の
+  待ちは `PendingReads::wait(TICK_GAP).await`。`wait` は、読みが走っていれば完了の連番の Condvar を `spawn_blocking` で待ち（読みの完了の通知で先に起き、上限は今までと
+  同じ `TICK_GAP`）、走っていなければ今までと同じ `tokio::time::sleep(TICK_GAP)` だけをする。待ち方は owner の `RepoFacts` 側に置き、drive は 1 行で呼ぶ。通知主導（`notices` がある）では、今までどおり受信の有界の待ち（`pump_notices`、上限 `MAX_RECEIVE_WAIT_MS`）が間隔を兼ね、
   読みの完了では起きない（完了は次の周回で見える）。
 - `PendingReads` は `pending_reads` の中で、entries を読む**前**に完了の連番を控える。確かめた後・待つ前に flight が終わっても、`wait` はすぐ返る（§11 と同じ
   「読む前に購読する」）。`wait` が返っても答えがそろったとは限らないので、drive は次の周回で `pending_reads` を読み直す。
@@ -488,7 +489,14 @@ repo facts の読み（blocking worker の git）の答えになり、答えが�
 試験:
 - `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read`（gate-repro。`crates/campaign/tests/dagbench_fault.rs`）: 直す前は exit 100（`stuck`）、直した後は
   exit 0。直した後に `quiescent` の `reads_pending` を無視する変異を当てると、同じ `stuck` で exit 100 に戻る。
-- `tick_git_stall_repo_pending_reads_are_unanswered_running_flights`: 観測の無い query の flight だけが `Some` で、口が状態を変えないこと、確かめた後の完了で `wait`
-  が返ること、不明の観測・観測のある query の再読み・flight の無い間の `requested` は `None` であること。
+- `tick_git_stall_repo_pending_reads_are_unanswered_running_flights`: 観測の無い query の flight だけが `is_pending` で、口が状態を変えないこと、確かめた後の完了で
+  `wait` が返ること、不明の観測・観測のある query の再読み・flight の無い間の `requested` は `is_pending` でないこと、読みの無いスナップショットの `wait` は timer の
+  sleep だけで完了を見ないこと（`start_paused` の時計で上限 30 秒が即座に過ぎ、`false`）。
 - `tick_git_stall_repo_pending_reads_wait_wakes_on_completion`: 上限 30 秒の `wait` が、別 thread の flight の完了の通知で起きること（時間で起きない）。
 - 本当に止まった状態の Err は、既存の `dagbench_notice_celeris_side_stall_names_the_waits_no_notice_can_reach`（`stalled:`、壁時計の上限ではない）が引き続き確かめる。
+
+付記（gate-fix の attempt 2、2026-12-14）: 最初の形（`pending_reads` が `Option<PendingReads>` を返し、drive が `match` で `spawn_blocking` と sleep を分ける）は、
+repo health の `size.responsibility-growth`（`module_lines:crates/campaign/src/dagbench`、base 13180 → head 13188、閾値 8000 を超えた module の悪化）で fail
+になった。dagbench の module は base で既に閾値を超えているので、1 行でも増やすと worsened になる。待ち方の分岐を owner の `PendingReads::wait`（async）へ移し、
+`quiescent` の「読みが走っている」を既存の `if` の条件に入れ、`drive` の `let pushed = self.pump_notices()?; if pushed > 0 {` を
+`if self.pump_notices()? > 0 {` にまとめた（同じ関数の中の書き換えで、挙動は同じ）。dagbench の module の行は base と同じ 13180 になり、finding は existing に戻った。

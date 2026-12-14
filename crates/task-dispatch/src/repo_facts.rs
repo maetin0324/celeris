@@ -109,21 +109,22 @@ impl RepoFacts {
         answer
     }
 
-    /// Read-only (starts no flight, changes no entry): `Some` while a flight reads a query without an
-    /// observation (ADR 2026-12-13-tick-git-nfs-stall 付記「dagbench の drive と repo facts の読み」).
+    /// Read-only snapshot (starts no flight, changes no entry) of whether a flight reads a query without
+    /// an observation (ADR 2026-12-13-tick-git-nfs-stall 付記「dagbench の drive と repo facts の読み」).
     /// The completion sequence is read before the entries, so a completion between this check and
     /// [`PendingReads::wait`] wakes the wait instead of being lost.
-    pub fn pending_reads(self: &Arc<Self>) -> Option<PendingReads> {
+    pub fn pending_reads(self: &Arc<Self>) -> PendingReads {
         let seen = *self
             .completed
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.values().any(Entry::awaiting).then(|| PendingReads {
+        PendingReads {
             facts: Arc::clone(self),
             seen,
-        })
+            pending: entries.values().any(Entry::awaiting),
+        }
     }
 
     /// A local merge invalidates even the results of an older probe still running.
@@ -144,18 +145,39 @@ impl RepoFacts {
 pub struct PendingReads {
     facts: Arc<RepoFacts>,
     seen: u64,
+    pending: bool,
 }
 
 impl PendingReads {
-    /// Blocks until a flight finishes after the snapshot, at most `timeout`; returns whether one did.
-    /// A completion is not an answer: recheck with [`RepoFacts::pending_reads`].
-    pub fn wait(&self, timeout: Duration) -> bool {
-        let (sequence, changed) = &self.facts.completed;
-        let guard = sequence.lock().unwrap_or_else(PoisonError::into_inner);
-        let (current, _) = changed
-            .wait_timeout_while(guard, timeout, |current| *current == self.seen)
-            .unwrap_or_else(PoisonError::into_inner);
-        *current != self.seen
+    /// Whether a flight was reading a query without an observation at the snapshot.
+    pub fn is_pending(&self) -> bool {
+        self.pending
+    }
+
+    /// Waits until a flight finishes after the snapshot, at most `timeout`, and returns whether one did.
+    /// With nothing pending there is no completion to wait for, so it only sleeps `timeout` on the runtime
+    /// timer. A completion is not an answer: take a new snapshot with [`RepoFacts::pending_reads`].
+    pub async fn wait(&self, timeout: Duration) -> bool {
+        if !self.pending {
+            tokio::time::sleep(timeout).await;
+            return false;
+        }
+        let (facts, seen) = (Arc::clone(&self.facts), self.seen);
+        let waited = tokio::task::spawn_blocking(move || {
+            let (sequence, changed) = &facts.completed;
+            let guard = sequence.lock().unwrap_or_else(PoisonError::into_inner);
+            let (current, _) = changed
+                .wait_timeout_while(guard, timeout, |current| *current == seen)
+                .unwrap_or_else(PoisonError::into_inner);
+            *current != seen
+        })
+        .await;
+        match waited {
+            Ok(finished) => finished,
+            Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+            // Cancelled by a runtime shutdown: no completion was seen, and the caller stops as well.
+            Err(_) => false,
+        }
     }
 }
 
@@ -429,10 +451,10 @@ mod tests {
 
     // The dagbench drive counts quiescence from this; the tests above only check answers and wakeups
     // for the dispatcher's own waiters, never which reads it is still deferring on.
-    #[test]
-    fn tick_git_stall_repo_pending_reads_are_unanswered_running_flights() {
+    #[tokio::test(start_paused = true)]
+    async fn tick_git_stall_repo_pending_reads_are_unanswered_running_flights() {
         let cache = Arc::new(RepoFacts::default());
-        assert!(cache.pending_reads().is_none());
+        assert!(!cache.pending_reads().is_pending());
         let repo = PathBuf::from("repo");
         let (first, second) = (
             Query::default(),
@@ -453,9 +475,8 @@ mod tests {
             repo: repo.clone(),
             generation: 0,
         };
-        let pending = cache
-            .pending_reads()
-            .expect("an unanswered flight is pending");
+        let pending = cache.pending_reads();
+        assert!(pending.is_pending(), "an unanswered flight is pending");
         {
             // Read-only: no flight started, no slot released, no completion published.
             let entries = cache.entries.lock().unwrap();
@@ -464,21 +485,27 @@ mod tests {
             assert!(entries[&repo].answers[&first].is_none());
         }
         assert_eq!(*cache.completed.0.lock().unwrap(), 0);
-        assert!(!pending.wait(Duration::ZERO), "nothing has finished yet");
+        assert!(
+            !pending.wait(Duration::ZERO).await,
+            "nothing has finished yet"
+        );
         // The flight finishes after the snapshot; the wait sees it, and nothing is pending any more.
         flight.publish(vec![(first.clone(), Err("unreadable".into()))]);
         drop(flight);
-        assert!(pending.wait(Duration::ZERO));
+        assert!(pending.wait(Duration::ZERO).await);
+        let idle = cache.pending_reads();
         assert!(
-            cache.pending_reads().is_none(),
+            !idle.is_pending(),
             "an unknown observation is still an observation"
         );
+        // With nothing pending the wait is the plain timer (paused here), not a completion watch.
+        assert!(!idle.wait(Duration::from_secs(30)).await);
         let mut entries = cache.entries.lock().unwrap();
         let entry = entries.get_mut(&repo).unwrap();
         // A refresh of an observed query is not deferring dispatch.
         entry.running = true;
         drop(entries);
-        assert!(cache.pending_reads().is_none());
+        assert!(!cache.pending_reads().is_pending());
         // A query queued while no flight runs waits for the next `get`, not for a read.
         let mut entries = cache.entries.lock().unwrap();
         let entry = entries.get_mut(&repo).unwrap();
@@ -486,13 +513,13 @@ mod tests {
         entry.requested.insert(second.clone());
         entry.answers.insert(second, None);
         drop(entries);
-        assert!(cache.pending_reads().is_none());
+        assert!(!cache.pending_reads().is_pending());
     }
 
     // The drive waits on the completion, not on elapsed time: a waiter with a long bound wakes when
     // another thread finishes the flight.
-    #[test]
-    fn tick_git_stall_repo_pending_reads_wait_wakes_on_completion() {
+    #[tokio::test]
+    async fn tick_git_stall_repo_pending_reads_wait_wakes_on_completion() {
         let cache = Arc::new(RepoFacts::default());
         let repo = PathBuf::from("repo");
         let mut entry = Entry {
@@ -506,11 +533,16 @@ mod tests {
             repo,
             generation: 0,
         };
-        let pending = cache.pending_reads().expect("pending");
-        let waiter = std::thread::spawn(move || pending.wait(Duration::from_secs(30)));
-        flight.publish(vec![(Query::default(), Ok(None))]);
-        drop(flight);
-        assert!(waiter.join().unwrap());
-        assert!(cache.pending_reads().is_none());
+        let pending = cache.pending_reads();
+        assert!(pending.is_pending());
+        let waiter = tokio::spawn(async move { pending.wait(Duration::from_secs(30)).await });
+        std::thread::spawn(move || {
+            flight.publish(vec![(Query::default(), Ok(None))]);
+            drop(flight);
+        })
+        .join()
+        .unwrap();
+        assert!(waiter.await.unwrap());
+        assert!(!cache.pending_reads().is_pending());
     }
 }

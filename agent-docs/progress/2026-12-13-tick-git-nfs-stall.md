@@ -115,10 +115,13 @@ updated: 2026-12-14
 - 配送 prepare（`1cb83697…/prepare.log`）の cargo-test で、`celeris-campaign::dagbench_fault runner_stop_is_distinguished_from_control_stop` が
   `restarts: 2`（期待は 1）で落ちた。原因は D5 の repo facts の読みによる dispatch の見送りを dagbench の drive の静止判定が数えないことだった
   （[gate-flake.md](2026-12-13-tick-git-nfs-stall/gate-flake.md)）。
-- 直し（ADR §15）: task-dispatch の `RepoFacts` に読み取り専用の口 `pending_reads`（観測の無い query を読む flight が走っている間 `Some(PendingReads)`）を足した。
-  campaign の `CelerisSide::drive` は、それが `Some` の間は静止と数えず、tick の間の待ちを `PendingReads::wait(TICK_GAP)`（読みの完了の通知で起きる）にした。
-  dispatch の判定・base の解決・cache、`QUIESCENT_TICKS`・`TICK_GAP` は変えていない。
-- 結果（unit `gate-fix` の作業ツリーで実行。結果の詳細は gate-flake.md の「直した後」）:
+- 直し（ADR §15）: task-dispatch の `RepoFacts` に読み取り専用の口 `pending_reads`（スナップショット `PendingReads`。観測の無い query を読む flight が走って
+  いる間 `is_pending` が真）を足した。campaign の `CelerisSide::drive` は、`is_pending` の間は静止と数えず、tick の間の待ちを `PendingReads::wait(TICK_GAP)`
+  （読みが走っていれば完了の通知で起き、走っていなければ今までの sleep）にした。dispatch の判定・base の解決・cache、`QUIESCENT_TICKS`・`TICK_GAP` は変えていない。
+- repo health（attempt 2）: attempt 1 の形は `size.responsibility-growth` の `module_lines:crates/campaign/src/dagbench`（base 13180 → 13188、閾値 8000）で
+  check `celeris:repo-health/1` に落ちた。待ち方の分岐を owner の `PendingReads::wait` へ移し、dagbench の本体の行を base と同じ 13180 にした（gate-flake.md）。
+  `repo_health.py --base "$CELERIS_WU_BASE" --head worktree` → exit 0、`verdict=pass`・`worsened=0`。
+- 結果（unit `gate-fix` の attempt 2 の作業ツリーで実行。結果の詳細は gate-flake.md の「直した後」）:
   - `cargo nextest run -p celeris-campaign -E 'test(dagbench_probe_hold_) or binary(dagbench_fault) or binary(dagbench_process)'` → **exit 0**、24 passed、970 skipped。
     直す前に exit 100（`stuck`）で落ちた `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` も通る。
   - `cargo nextest run -p task-dispatch -E 'test(repo_facts)'` → **exit 0**、6 passed（足した 2 件を含む）。
@@ -171,8 +174,11 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
 - `tick-git-stall gate-repro: repo facts の読みを止めて dagbench の drive の stuck を再現する試験と記録を足す`（unit `gate-repro`）— release gate の
   `dagbench_fault` の `restarts: 2` の原因の記録と、直す前に落ちる試験 `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read`。記録は [gate-flake.md](2026-12-13-tick-git-nfs-stall/gate-flake.md)
 - `tick-git-stall gate-fix: dagbench の drive の静止判定が repo facts の読みの未完了を見るように直す`（unit `gate-fix`）— `crates/task-dispatch/src/repo_facts.rs`
-  （`RepoFacts::pending_reads`・`PendingReads::wait` と単体試験 2 件）、`crates/campaign/src/dagbench/celeris_side.rs`（`quiescent`・`drive`）、ADR §15、gate-flake.md と
-  この進捗の更新
+  （`RepoFacts::pending_reads`・`PendingReads::is_pending`・`PendingReads::wait` と単体試験 2 件）、`crates/campaign/src/dagbench/celeris_side.rs`（`quiescent`・`drive`）、
+  ADR §15、gate-flake.md とこの進捗の更新
+- `tick-git-stall gate-fix: 待ち方を PendingReads::wait へ移し、dagbench の module の行を base から増やさない`（unit `gate-fix` の attempt 2）— repo health の
+  `size.responsibility-growth` の不合格を直した。`PendingReads::wait` を async にして読みの無いときの sleep を含め、drive の `match` を 1 行の `wait` にした。
+  ADR §15 の付記、gate-flake.md とこの進捗の更新
 
 ## 解決済みの記載（D5 の扱い・scope の決定）
 途中の記録にあった「D5 は未実装」「D5 の対象化・scope は人の決定待ち」は、次のとおり解決した。
@@ -228,8 +234,8 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
 5. **`repo_facts_pending` の見送り（任意）。** probe の答えが出るまで dispatch は見送られ、`repo_facts_pending; not dispatching yet`（debug）が出る。
    同じ task の見送りが数分を超えて続くなら、3 と同じ `ps` でその repo の git が D state でないかを見る。
 
-**gate-fix の直し（ADR §15）は本番に影響しない。** DB・config を変えない。`RepoFacts::pending_reads` の呼び出し元は dagbench の drive
-（`crates/campaign/src/dagbench/celeris_side.rs`）だけで、本番の daemon は呼ばない。tick・dispatch・heartbeat・handoff の挙動は変わらず、
+**gate-fix の直し（ADR §15）は本番に影響しない。** DB・config を変えない（migration・config の欄の差分は無い）。`RepoFacts::pending_reads` と
+`PendingReads::wait` の呼び出し元は dagbench の drive（`crates/campaign/src/dagbench/celeris_side.rs`）だけで、本番の daemon は呼ばない。tick・dispatch・heartbeat・handoff の挙動は変わらず、
 昇格の後に確かめることも増えない（上の 1〜5 のまま）。
 
 **handoff の待ちの上限についての制約（ADR D4・§7）。** 書き込みの段の長さの名目の値は、`MERGE_TIMEOUT` 600 s + 照合 20 s + `PUSH_TIMEOUT` 120 s

@@ -564,6 +564,42 @@ async fn eval_run_request_sets_per_trial_cargo_target_dir() {
     }
 }
 
+/// ADR 2026-12-13-tick-git-nfs-stall §17: 試行の終端の `git worktree remove` が返らない間も tick は返り、git が返った後に
+/// worktree が消える。守る不変条件: tick は評価 run の片付けの git を待たない。既存の試験は速い local の git を使い、
+/// git を止めないので検出できない。
+#[tokio::test]
+async fn tick_git_stall_eval_cleanup_tick_returns_while_worktree_remove_blocks() {
+    use super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
+    let gate = GitGate::install("worktree remove");
+    gate.arm();
+    let (temp, store, _sqlite, batch_id, _repo) = eval_fixture("test -f solved.txt");
+    let mut d = eval_dispatcher(
+        &store,
+        ScriptedEvalWorker {
+            fail_with: None,
+            seen: Arc::new(StdMutex::new(Vec::new())),
+            env: Vec::new(),
+        },
+        temp.path(),
+    );
+    let deadline = Instant::now() + STATE_WAIT_GUARD;
+    while !trial_settled(&store, &batch_id) {
+        assert!(
+            !tick_waited_for_git(&mut d, &gate),
+            "tick は評価 run の片付けの git（worktree remove）の終わりを待たない"
+        );
+        assert!(Instant::now() < deadline, "the trial did not settle");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let trial = only_trial(&store, &batch_id);
+    assert_eq!(
+        trial.status,
+        task_core::routing_eval_trial::EvalTrialStatus::Passed,
+        "error: {:?}",
+        trial.error
+    );
+}
+
 /// The run builds into the trial's target; once the hidden check has scored the trial the target
 /// is gone and the lease carries `released_at`.
 #[tokio::test]

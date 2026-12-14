@@ -3,6 +3,7 @@
 //!
 //! 守る不変条件: tick の thread は片付けの git（`worktree remove`・`branch -D`・`status --porcelain`）の終わりを待たない。
 //! 既存の片付けの試験（`git_workspace.rs`）は速い local の git を使い、git を止めないので検出できない。
+//! 評価 run の片付け（`eval_trial_dispatch.rs` の `tick_git_stall_eval_cleanup_*`）も、ここの [`GitGate`] を使う。
 use super::*;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -13,14 +14,14 @@ const OBSERVE: Duration = Duration::from_secs(5);
 
 /// `PATH` の先頭に置く偽の git。`arm` の後、引数に `pattern` を含む呼び出しだけ FIFO から 1 行読むまで止め、
 /// それ以外（と `arm` の前の全て）は本物の git に委ねる。
-struct GitGate {
+pub(super) struct GitGate {
     dir: tempfile::TempDir,
     pipe: std::fs::File,
     saved_path: std::ffi::OsString,
 }
 
 impl GitGate {
-    fn install(pattern: &str) -> Self {
+    pub(super) fn install(pattern: &str) -> Self {
         let saved_path = std::env::var_os("PATH").expect("PATH");
         let real = std::env::split_paths(&saved_path)
             .map(|dir| dir.join("git"))
@@ -57,12 +58,12 @@ impl GitGate {
         }
     }
 
-    fn arm(&self) {
+    pub(super) fn arm(&self) {
         std::fs::write(self.dir.path().join("armed"), b"").unwrap();
     }
 
     /// 止まっている（これから止まる）git を `n` 本通す。
-    fn release(&self, n: usize) {
+    pub(super) fn release(&self, n: usize) {
         let mut pipe = self.pipe.try_clone().unwrap();
         for _ in 0..n {
             writeln!(pipe, "open").unwrap();
@@ -80,7 +81,7 @@ impl Drop for GitGate {
 }
 
 /// `tick` を 1 回呼ぶ。`OBSERVE` を過ぎても返らなければ gate を 1 本開けて tick を返させ、`true`（tick が git を待った）を返す。
-fn tick_waited_for_git(d: &mut Dispatcher, gate: &GitGate) -> bool {
+pub(super) fn tick_waited_for_git(d: &mut Dispatcher, gate: &GitGate) -> bool {
     let mut opener = gate.pipe.try_clone().unwrap();
     let (done, finished) = channel::<()>();
     let watchdog = std::thread::spawn(move || match finished.recv_timeout(OBSERVE) {

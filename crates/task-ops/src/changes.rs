@@ -12,6 +12,7 @@
 //!
 //! ここは **`git` と `gh` を起こすだけ**で、判断も LLM も無い（DESIGN 原則 1）。全ての子プロセスに
 //! 待ち時間の上限があり、超えたら殺して「失敗」を返す（API のハンドラが握りっぱなしにならないように）。
+//! 殺しても終わらない子は、短い猶予の後に切り離して返す（ADR 2026-12-13-tick-git-nfs-stall §16）。
 //!
 //! **押すのは人だけ**（SPEC §3.6 / ADR-0043 D5）。ワーカーのプロトコルにはこの経路を出さない。
 
@@ -71,55 +72,152 @@ impl CmdOutput {
     }
 }
 
+/// SIGKILL の後に、子の終了と pipe の EOF を待つ上限（ADR 2026-12-13-tick-git-nfs-stall §16）。普通の子は SIGKILL で
+/// 数 ms のうちに終わる。過ぎたら（SIGKILL の効かない NFS の D state の git、group を抜けて pipe を握る孫）切り離して返す。
+const KILL_GRACE: Duration = Duration::from_secs(5);
+
+/// 1 回の [`run`] の子の印（終了待ちの thread と `run` の間だけで使う。task の状態ではない）。
+const CHILD_RUNNING: u8 = 0;
+/// `run` が待つのをやめて返った。終了待ちの thread は待ち続け、子が終われば回収して log に出す。
+const CHILD_DETACHED: u8 = 1;
+/// 終了待ちの thread が子を回収した。
+const CHILD_REAPED: u8 = 2;
+
+/// 終了待ちと 2 本の読み切りの thread の結果（1 つの channel で受ける）。
+enum Part {
+    Exit(Option<std::process::ExitStatus>),
+    Stdout(String),
+    Stderr(String),
+}
+
+#[derive(Default)]
+struct Parts {
+    exit: Option<Option<std::process::ExitStatus>>,
+    stdout: Option<String>,
+    stderr: Option<String>,
+}
+
+impl Parts {
+    fn done(&self) -> bool {
+        self.exit.is_some() && self.stdout.is_some() && self.stderr.is_some()
+    }
+
+    /// `deadline` までに終了と 2 本の読み切りがそろえば `true`。
+    fn collect_until(&mut self, rx: &std::sync::mpsc::Receiver<Part>, deadline: Instant) -> bool {
+        while !self.done() {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Part::Exit(status)) => self.exit = Some(status),
+                Ok(Part::Stdout(text)) => self.stdout = Some(text),
+                Ok(Part::Stderr(text)) => self.stderr = Some(text),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return false,
+                // 送り手は全て 1 回送ってから終わるので、ここに来たら待っても何も届かない。
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return true,
+            }
+        }
+        true
+    }
+}
+
+/// log に出す command（program と引数。環境変数と cwd は出さない）。
+fn describe(cmd: &Command) -> String {
+    std::iter::once(cmd.get_program())
+        .chain(cmd.get_args())
+        .map(|a| a.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// 起動して、`timeout` を過ぎたら殺す。パイプは別スレッドで読み切る（詰まらせない）。
 /// 起動そのものに失敗したら `None`（`git` / `gh` が無い）。
 ///
 /// 子は自分のプロセスグループに入れ、時間切れでは**グループごと**殺す。子だけを殺すと、
-/// 孫（`git` の `ssh`、`sh -c` の中のコマンド）がパイプを握ったまま残り、読み切りの join が
-/// 孫の終わりまで待って上限が効かない。
+/// 孫（`git` の `ssh`、`sh -c` の中のコマンド）がパイプを握ったまま残り、読み切りが孫の終わりまで待つ。
+///
+/// ADR 2026-12-13-tick-git-nfs-stall §16: 上限は子の終了と 2 本の pipe の EOF の全てにかかる。`timeout` を過ぎたら
+/// SIGKILL を送り、さらに [`KILL_GRACE`] だけ待つ。それでもそろわなければ（SIGKILL の効かない子、group を抜けて pipe を
+/// 握る孫）、終了待ちと読み切りの thread を切り離して打ち切りで返し、pid と command を warn に出す。切り離した終了待ちは
+/// 子が終われば回収する（zombie を残さない）。呼び出し元を `timeout + KILL_GRACE` を超えて止めない。
 fn run(mut cmd: Command, timeout: Duration) -> Option<CmdOutput> {
+    use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
     let mut child = cmd.spawn().ok()?;
+    let pid = child.id();
+    let command = describe(&cmd);
+    let (tx, rx) = std::sync::mpsc::channel();
     let out_pipe = child.stdout.take();
     let err_pipe = child.stderr.take();
-    let out_thread = std::thread::spawn(move || read_all(out_pipe));
-    let err_thread = std::thread::spawn(move || read_all(err_pipe));
-    // 終了待ちは専用 thread の `wait()`。固定間隔の poll はしない。
-    let pid = child.id();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let wait_thread = std::thread::spawn(move || {
-        let _ = tx.send(child.wait().ok());
+    let out_tx = tx.clone();
+    std::thread::spawn(move || {
+        let _ = out_tx.send(Part::Stdout(read_all(out_pipe)));
     });
-    let mut timed_out = false;
-    let status = match rx.recv_timeout(timeout) {
-        Ok(status) => status,
-        Err(_) => {
-            timed_out = true;
-            kill_group(pid);
-            // グループへの kill が効かなかった場合の保険として子の pid にも送る。
+    let err_tx = tx.clone();
+    std::thread::spawn(move || {
+        let _ = err_tx.send(Part::Stderr(read_all(err_pipe)));
+    });
+    // 終了待ちは専用 thread の `wait()`。固定間隔の poll はしない。
+    let fate = std::sync::Arc::new(AtomicU8::new(CHILD_RUNNING));
+    {
+        let fate = std::sync::Arc::clone(&fate);
+        let command = command.clone();
+        // 切り離した後の回収の log も、呼び出し元の subscriber に届ける。
+        let dispatch = tracing::dispatcher::get_default(Clone::clone);
+        std::thread::spawn(move || {
+            let status = child.wait().ok();
+            if fate
+                .compare_exchange(CHILD_RUNNING, CHILD_REAPED, SeqCst, SeqCst)
+                .is_err()
+            {
+                tracing::dispatcher::with_default(&dispatch, || {
+                    tracing::info!(
+                        pid,
+                        command = %command,
+                        status = ?status,
+                        "detached child exited and was reaped"
+                    );
+                });
+            }
+            let _ = tx.send(Part::Exit(status));
+        });
+    }
+    let mut parts = Parts::default();
+    let timed_out = !parts.collect_until(&rx, Instant::now() + timeout);
+    if timed_out {
+        kill_group(pid);
+        // グループへの kill が効かなかった場合の保険として子の pid にも送る。回収済みの pid には送らない
+        // （番号が再利用されうる。グループの番号は生きた member がいる間は再利用されない）。
+        if fate.load(SeqCst) == CHILD_RUNNING {
             kill_pid(pid);
-            rx.recv().ok().flatten()
         }
-    };
-    let _ = wait_thread.join();
-    let stdout = out_thread.join().unwrap_or_default();
-    let stderr = err_thread.join().unwrap_or_default();
-    let code = status.and_then(|s| s.code());
+        if !parts.collect_until(&rx, Instant::now() + KILL_GRACE) {
+            let exited = fate
+                .compare_exchange(CHILD_RUNNING, CHILD_DETACHED, SeqCst, SeqCst)
+                .is_err();
+            tracing::warn!(
+                pid,
+                command = %command,
+                exited,
+                timeout_secs = timeout.as_secs_f64(),
+                grace_secs = KILL_GRACE.as_secs_f64(),
+                "process did not finish within the grace after SIGKILL; detached"
+            );
+        }
+    }
+    let code = parts.exit.flatten().and_then(|s| s.code());
     Some(CmdOutput {
         ok: !timed_out && code == Some(0),
         code,
-        stdout,
-        stderr,
+        stdout: parts.stdout.unwrap_or_default(),
+        stderr: parts.stderr.unwrap_or_default(),
         timed_out,
     })
 }
 
 /// `process_group(0)` で起こした子のグループ（pgid = 子の pid）へ SIGKILL を送る。
 /// task-ops は signal の crate を持たないので `kill(1)` に頼る。失敗しても呼び出し側が
-/// `child.kill()` で子だけは殺す。
+/// [`kill_pid`] で子だけには送る。
 fn kill_group(pid: u32) {
     let _ = Command::new("kill")
         .args(["-KILL", "--", &format!("-{pid}")])

@@ -528,9 +528,10 @@ task 01M9T1CGC94MFMEJ5EN01Y1N3Q（進捗 `agent-docs/progress/2026-12-14-changes
 7. 不変条件と試験:
    - `run` は `timeout + KILL_GRACE`（と `kill(1)` の起動）を超えて待たない。SIGKILL が効かない子は切り離し、pid と command を warn に出す。
      試験 `kill_grace_unkillable_child_is_detached_with_pid_and_command`（`PATH` の先頭の何もしない `kill` で「SIGKILL が効かない子」を作る）。
-   - group を抜けた孫が pipe を握っても同じ上限で返る。試験 `kill_grace_pipe_held_by_escaped_grandchild_is_detached`（`setsid` の孫）。
-   - 切り離した子は、終わったときに wait の thread が回収する（zombie を残さない）。上の 2 つの試験が、gate を開けた後に子の pid が消えること
-     （`/proc/<pid>` が無くなる）と回収の info の行を確かめる。
+   - 子が終わった後も SIGKILL の効かない孫が pipe を握るときも同じ上限で返る（`exited=true`）。試験 `kill_grace_pipe_held_after_the_child_exits_is_detached`。
+     SIGKILL が効けば、子の終了の後に pipe を握る同じ group の孫も上限で殺し、切り離さずに返る。試験 `kill_grace_group_kill_ends_a_grandchild_holding_the_pipes`。
+   - 切り離した子は、終わったときに wait の thread が回収する（zombie を残さない）。`kill_grace_unkillable_child_is_detached_with_pid_and_command` が、
+     gate を開けた後に回収の info の行が出て、子の pid が消えること（`/proc/<pid>` が無くなる）を確かめる。
    - handoff の待ちに上限が付く。試験 `tick_git_stall_handoff_bounded_when_killed_merge_never_returns`（書き込みの段の `merge --ff-only` が SIGKILL で
      終わらない。上限と grace の後に `[merge-timeout]` の Blocked になり、次の step で draining になる）。
    - 普通に終わる子・SIGKILL で終わる子の結果（exit code・出力・`timed_out`）は今と同じ。既存の `run_wait_tests` と delivery の試験が確かめる。

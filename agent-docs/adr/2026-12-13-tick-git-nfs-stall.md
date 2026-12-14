@@ -759,7 +759,7 @@ task 01M9TK04JT56WR2PND2M4VR6ZX（進捗 `agent-docs/progress/2026-12-14-git-lau
    - 呼び出し元は打ち切りと git の失敗を区別できる。試験 `git_within_tells_a_timeout_from_a_git_failure`（打ち切りは `timed_out`、probe は「答え無し
      (timed out)」。git の失敗は exit 128 と stderr で、probe は答えとして読む）。
    - 切り離した git が残る repo には probe を起こさない。回収の後の tick は probe を起こして答えを得る。試験
-     `tick_git_stall_repo_detached_git_holds_new_probes_until_reaped`（`repo_facts.rs`）。
+     `tick_git_stall_repo_detached_git_holds_new_probes_until_reaped`（`repo_facts/detached_git_tests.rs`）。
    - `changes::run` の他の呼び出し元の結果（exit code・出力・`timed_out`・切り離し）は変えない。既存の `kill_grace_tests`・`run_wait_tests`・配送の試験。
 
 決定:

@@ -26,6 +26,7 @@ updated: 2026-12-14
 - `git-launch-unify repro: SIGKILL でも終わらない git で local_worktree::git_within が上限の後も返らないことを再現する`（試験だけ。本体は変えていない）
 - `git-launch-unify fix: local_worktree の git を task_ops::changes の上限つき起動に通し、切り離した git が残る repo に repo facts の probe を起こさない`
 - `git-launch-unify record: ADR §19 と進捗に、扱いの決定・呼び出し元の差・本番への移行を書く`（ADR とこの file）
+- `git-launch-unify fix: repo facts の切り離しの試験を別の file に移し、inline の試験の行数の上限を守る`（source-size の `inline_test_size`）
 
 ## 呼び出し元の振る舞いの差（前 → 後）
 
@@ -73,7 +74,9 @@ updated: 2026-12-14
   - module の doc に、`local_worktree` も通る唯一の実装であること。
 - `crates/task-ops/src/changes/tests.rs`・`kill_grace_tests.rs`、`changes.rs` の `run_wait_tests`: `run` の呼び出しに `None` を足しただけ（判定は変えていない）。
 - `crates/task-dispatch/src/repo_facts.rs`: `RepoFacts::get` は probe を起こす条件がそろっても、`changes::detached_in(repo) > 0` なら起こさない
-  （debug `repo facts probe held: a detached git still runs in the repo`）。試験 1 件と偽の git の fixture。
+  （debug `repo facts probe held: a detached git still runs in the repo`）。試験 module `detached_git_tests` の宣言。
+- `crates/task-dispatch/src/repo_facts/detached_git_tests.rs`（新規）: 試験 1 件と偽の git（`hang` で止まり、他は本物の git に委ねる）・何もしない `kill` の
+  fixture。`repo_facts.rs` の inline の試験 module に置くと source-size の `inline_test_size`（上限 300 行）を超えるので別の file にした。
 - `agent-docs/adr/2026-12-13-tick-git-nfs-stall.md`: §19 を追加。front matter の tasks、状態の行、D5・§10・§16・§7 の記述を §19 を指すように直した。
 
 ## 試験（守る不変条件と、既存の試験で検出できない理由）
@@ -89,11 +92,11 @@ updated: 2026-12-14
   - 直した後: pass（5.3 s。300 ms + `KILL_GRACE`）。
 - `local_worktree::unkillable_git_tests::git_within_tells_a_timeout_from_a_git_failure`: 引数 `fail` は exit 128 と stderr を返し、`timed_out = false`・
   `code = Some(128)` で、`probe_answer` は答えとして返す。引数 `hang` は `timed_out = true` で、`probe_answer` は `no answer (timed out)` の `Err`。
-- `repo_facts::tests::tick_git_stall_repo_detached_git_holds_new_probes_until_reaped`: `changes::git(repo, ["hang"], 200 ms)` が切り離されて返り
+- `repo_facts::detached_git_tests::tick_git_stall_repo_detached_git_holds_new_probes_until_reaped`: `changes::git(repo, ["hang"], 200 ms)` が切り離されて返り
   `detached_in(repo) = 1`。3 tick の `get` は答え無しで、probe を起こさず（`running = false`、pending でない、`git_spawns_in(repo)` が増えない）。gate を
   開けて git が回収された後（`detached_in = 0`）の `get` が probe を起こし、完了の後の答えが `main` の sha（`BaseKind::Main`）。
 - 対象の試験の実行（fix の commit の後）: `cargo nextest run -p task-ops -p task-worker -p task-dispatch --lib -E 'test(/unkillable_git_tests|local_worktree::|kill_grace|run_wait_tests|repo_facts::tests/)'`
-  → exit 0、26 passed。
+  → exit 0、26 passed（試験を別の file に移す前）。
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 - 下の「検査の結果」に書く。

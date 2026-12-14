@@ -674,7 +674,7 @@ fn child_probe_hold() {
         side.drive(&transport).await
     });
     // Err ならすぐ非 0 で終わる。runtime の drop は blocking worker の読み（止めた git）が返るまで待つので、panic で
-    // 抜けると、git_within の上限（30 秒）で git が殺されるまで process が残る。
+    // 抜けると、probe の読みの上限（30 秒。SIGKILL で終わらなければ `KILL_GRACE` の後に切り離す）まで process が残る。
     let report = report.unwrap_or_else(|e| {
         eprintln!("drive failed: {e}");
         std::process::exit(1)
@@ -694,7 +694,9 @@ struct ProbeHold {
 
 impl ProbeHold {
     /// fake git は、campaign の作業場所（`<dir>/workspaces/repos/*`）への `rev-parse --verify --quiet refs/heads/main`
-    /// （`task_worker::local_worktree::probe_base` の main の読み）の最初の 1 回だけを FIFO の read で止める。
+    /// （`task_worker::local_worktree::probe_base` の main の読み）の最初の 1 回だけを FIFO の read で止める。probe の git は
+    /// `task_ops::changes::git_with_env` を通るので、引数は `-C <repo> -c core.quotePath=false rev-parse …` の 8 個
+    /// （ADR 2026-12-13-tick-git-nfs-stall §19）。
     fn start(dir: &Path) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let shim = dir.join("shim");
@@ -718,7 +720,7 @@ impl ProbeHold {
         let real = String::from_utf8(real.stdout).unwrap();
         let script = format!(
             r#"#!/bin/sh
-if [ "$1" = -C ] && [ "$#" -eq 6 ] && [ "$3 $4 $5 $6" = "rev-parse --verify --quiet refs/heads/main" ]; then
+if [ "$1" = -C ] && [ "$#" -eq 8 ] && [ "$3 $4 $5 $6 $7 $8" = "-c core.quotePath=false rev-parse --verify --quiet refs/heads/main" ]; then
     case "$2" in
       '{repos}'/*)
         if mkdir '{shim}/claimed' 2>/dev/null; then

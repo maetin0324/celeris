@@ -27,6 +27,7 @@ updated: 2026-12-14
 - `git-launch-unify fix: local_worktree の git を task_ops::changes の上限つき起動に通し、切り離した git が残る repo に repo facts の probe を起こさない`
 - `git-launch-unify record: ADR §19 と進捗に、扱いの決定・呼び出し元の差・本番への移行を書く`（ADR とこの file）
 - `git-launch-unify fix: repo facts の切り離しの試験を別の file に移し、inline の試験の行数の上限を守る`（source-size の `inline_test_size`）
+- `git-launch-unify fix: dagbench の probe を止める偽の git を、changes::git_with_env の引数の並びに合わせる`
 
 ## 呼び出し元の振る舞いの差（前 → 後）
 
@@ -77,6 +78,10 @@ updated: 2026-12-14
   （debug `repo facts probe held: a detached git still runs in the repo`）。試験 module `detached_git_tests` の宣言。
 - `crates/task-dispatch/src/repo_facts/detached_git_tests.rs`（新規）: 試験 1 件と偽の git（`hang` で止まり、他は本物の git に委ねる）・何もしない `kill` の
   fixture。`repo_facts.rs` の inline の試験 module に置くと source-size の `inline_test_size`（上限 300 行）を超えるので別の file にした。
+- `crates/campaign/tests/dagbench_fault.rs`: `ProbeHold` の偽の git が止める引数の並びを、`-C <repo> rev-parse --verify --quiet refs/heads/main`（6 個）から
+  `-C <repo> -c core.quotePath=false rev-parse --verify --quiet refs/heads/main`（8 個）に直した。probe の git が `changes::git_with_env` を通るように
+  なったため（test-affected で `dagbench_probe_hold_drive_outlasts_a_held_repo_facts_read` が `the repo facts probe to be held` を待つ間に制御 process が
+  終わって落ちた。偽の git が probe の読みを止めなくなっていた）。判定は変えていない。doc comment の上限の記述も §19 に合わせた。
 - `agent-docs/adr/2026-12-13-tick-git-nfs-stall.md`: §19 を追加。front matter の tasks、状態の行、D5・§10・§16・§7 の記述を §19 を指すように直した。
 
 ## 試験（守る不変条件と、既存の試験で検出できない理由）

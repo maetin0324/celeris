@@ -10,7 +10,7 @@ updated: 2026-12-14
 
 結論: 2026-12-13 04:43〜04:49Z に heartbeat と handoff を止めたのは、`Dispatcher::tick` の中で worktree の base を解決する上限なしの git（`resolve_base`）だった。
 [ADR 2026-12-13-tick-git-nfs-stall](../adr/2026-12-13-tick-git-nfs-stall.md) の D2〜D5 で、配送の pass と base の解決を tick の thread の外へ出した。
-直す前に落ちた再現の試験 3 件（exit 100）は、直した後に通る。DB・config は変えていない。提出時の HEAD の必須 3 検査（test-affected・clippy・fmt）の結果は unit `verify` が書く。
+直す前に落ちた再現の試験 3 件（exit 100）は、直した後に通る。DB・config は変えていない。提出時の HEAD の必須 3 検査（test-affected・clippy・fmt）は全て exit 0（「検査（提出時の HEAD）」）。
 
 ## 止まった git 呼び出しの呼び出し元
 詳細と根拠は [trace.md](2026-12-13-tick-git-nfs-stall/trace.md)。行番号は trace の base のもので、`crates/` を省く。
@@ -111,6 +111,26 @@ updated: 2026-12-14
   `Command::output()`、`rereview_before_merge` の「ref を読めない失敗は merge_reviewed に任せる」分岐、`slow tick phases` の `dispatch_ready.workspaces.worktree_base`
   の計時。child task の修復（fixture 250 件・製品 5 件・campaign の停止点 1 件）の分類と owner は [offtick.md](2026-12-13-tick-git-nfs-stall/offtick.md)。
 
+## 検査（提出時の HEAD）
+unit `verify` が、この task の全ての unit の内容（`record` まで）を含む HEAD で実行した。基準は `git merge-base HEAD main` で、
+`env -u CELERIS_WU_BASE` により WorkUnit の基準を外し、task 全体の変更 crate を対象にした。子 task の過去の合格は転載していない。
+ログは run の成果物（`artifacts/test-affected.log` ほか）にある。
+
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → **exit 0**（869 秒）。
+  - 対象 crate: celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker（`--list` と同じ 7 crate）。
+    web の型検査と unit 試験は対象外（`--list` に `web:` の行が無い）。
+  - repo-health: verdict pass、exit 0、findings 741（new 0・worsened 0・existing 741・fail_grade 0）。`repo_health_gate: all checks passed`。
+  - nextest: 6591 tests run、6591 passed、0 failed、32 skipped（11 slow、527.9 秒）。
+  - doc test: 失敗 0（task_core 3 passed、task_worker 1 ignored、ほかの crate は 0 件）。script bundle の SKIP は 0 件。
+  - 出力に `rm: cannot remove '/local/celeris/data/scratch/tr-1001/.trash-*/…/own-eval': Permission denied` が 6 行出た。exit code と試験の結果には
+    影響していない。scratch の片付けの警告で、原因は調べていない。
+- `cargo clippy --workspace --all-targets -- -D warnings` → **exit 0**（84 秒）。
+- `cargo fmt --all -- --check` → **exit 0**、出力なし。
+- `cargo nextest run -p celeris -E 'test(tick_git_stall_) or test(delivery_git_unknown_)'` → **exit 0**、16 tests run、16 passed、787 skipped。
+- `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` → **exit 0**
+  （`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`）。
+- 記録は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md)。
+
 ## 変更
 commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST06BZV8 の修復の commit は各 leaf の記録にある。
 - `tick-git-stall trace: 止まった git 呼び出しの呼び出し元と tick の中の同期の git を記録する` — [trace.md](2026-12-13-tick-git-nfs-stall/trace.md)
@@ -124,6 +144,8 @@ commit を件名で挙げる（unit ごと）。child task 01M9RN5S1F6MTQVJC0ST0
   [campaign-boundary.md](2026-12-13-tick-git-nfs-stall/campaign-boundary.md)・[delivery-contract.md](2026-12-13-tick-git-nfs-stall/delivery-contract.md)
 - `closeout: offtick の修復結果を集約し、ADR D2〜D5・§9/§10 を実装に合わせ、本番への移行を書く` — offtick.md の集約
 - `tick-git-stall record: …`（この task 01M9SF7CEZETH07YRME1Q881YS）— この進捗の節を整え、本番への移行を書いた。記録は [record.md](2026-12-13-tick-git-nfs-stall/record.md)
+- `tick-git-stall verify: 提出時の HEAD で必須 3 検査・対象試験・文書の検査を実行し、結果を記録する`（この task）— 「検査（提出時の HEAD）」を書いた。
+  記録は [verify.md](2026-12-13-tick-git-nfs-stall/verify.md)
 
 ## 解決済みの記載（D5 の扱い・scope の決定）
 途中の記録にあった「D5 は未実装」「D5 の対象化・scope は人の決定待ち」は、次のとおり解決した。

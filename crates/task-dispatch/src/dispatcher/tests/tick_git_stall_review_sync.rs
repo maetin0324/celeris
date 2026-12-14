@@ -59,7 +59,7 @@ async fn tick_git_stall_review_sync_tick_returns_while_rebase_blocks() {
     let ws = tempfile::tempdir().unwrap();
     let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
     let (mut d, task, tree, before, target) = behind_reviewing_task(repo.path(), ws.path(), &store);
-    d.test_hooks.review_sync_off_tick = true;
+    d.test_hooks.git_off_tick = true;
 
     gate.arm();
     assert!(
@@ -102,7 +102,7 @@ async fn tick_git_stall_review_sync_restart_resyncs_after_the_old_worker() {
     let ws = tempfile::tempdir().unwrap();
     let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
     let (mut d, task, tree, before, target) = behind_reviewing_task(repo.path(), ws.path(), &store);
-    d.test_hooks.review_sync_off_tick = true;
+    d.test_hooks.git_off_tick = true;
     gate.arm();
     assert!(!tick_waited_for_git(&mut d, &gate));
     assert!(d.coord.review_sync_runs().is_running(task.id));
@@ -117,7 +117,7 @@ async fn tick_git_stall_review_sync_restart_resyncs_after_the_old_worker() {
         delay: Duration::ZERO,
     });
     let mut next = worktree_dispatcher(store.clone(), adapter, ws.path(), None);
-    next.test_hooks.review_sync_off_tick = true;
+    next.test_hooks.git_off_tick = true;
     // 新しい dispatcher の repo facts（D5）が揃うまで待つ（揃う前の入口は作業場所を読めず同期を省く。進捗の「未解決」）。
     assert!(next.local_worktree_for(&task).is_some());
     assert!(!tick_waited_for_git(&mut next, &gate));

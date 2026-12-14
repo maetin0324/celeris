@@ -461,7 +461,7 @@ impl Dispatcher {
             pre_review_sync::target_spec(&self.store, prefix, &task, repo_id)
         })?;
         #[cfg(test)]
-        let wait_here = !self.test_hooks.review_sync_off_tick;
+        let wait_here = !self.test_hooks.git_off_tick;
         #[cfg(not(test))]
         let wait_here = false;
         let runs = self.coord.review_sync_runs();

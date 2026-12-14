@@ -80,16 +80,18 @@ impl Drop for GitGate {
     }
 }
 
-/// `tick` を 1 回呼ぶ。`OBSERVE` を過ぎても返らなければ gate を 1 本開けて tick を返させ、`true`（tick が git を待った）を返す。
+/// `tick` を 1 回呼ぶ。`OBSERVE` を過ぎても返らなければ、tick が返るまで `OBSERVE` ごとに gate を 1 本開けて tick を返させ
+/// （同じ tick が止まる git を 2 本以上待っても試験が終わる）、`true`（tick が git を待った）を返す。
 pub(super) fn tick_waited_for_git(d: &mut Dispatcher, gate: &GitGate) -> bool {
     let mut opener = gate.pipe.try_clone().unwrap();
     let (done, finished) = channel::<()>();
-    let watchdog = std::thread::spawn(move || match finished.recv_timeout(OBSERVE) {
-        Err(RecvTimeoutError::Timeout) => {
+    let watchdog = std::thread::spawn(move || {
+        let mut waited = false;
+        while let Err(RecvTimeoutError::Timeout) = finished.recv_timeout(OBSERVE) {
             let _ = writeln!(opener, "open");
-            true
+            waited = true;
         }
-        _ => false,
+        waited
     });
     d.tick().unwrap();
     let _ = done.send(());

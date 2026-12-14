@@ -393,7 +393,7 @@ impl ReviewSyncRuns {
     }
 
     /// 入口が使う `job` の読み（git の仕事が無ければ空）。揃っていれば取り出し、無ければ worker を起こして `None`（入口は見送り、task は reviewing の
-    /// まま）。tick は worker の git を待たない。`wait_here` は試験だけが `true` にする（`TestHooks::review_sync_off_tick` が
+    /// まま）。tick は worker の git を待たない。`wait_here` は試験だけが `true` にする（`TestHooks::git_off_tick` が
     /// `false` のとき。起こした worker の終わりをその場で待ち、review の起動を同じ入口に揃える）。本番は常に `false`。
     pub(crate) fn readings(
         &mut self,

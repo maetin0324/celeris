@@ -48,7 +48,7 @@ trace が確かめた原因:
    `tokio::task::spawn_blocking`（stranded_sweep・phase_integration の `integrate`・worker_task）、`task_ops::changes::run` の `CmdOutput.timed_out`（打ち切りの区別）、
    `store.delivery_save(Some(old), &d)` の CAS、`instance_set_role_if` の transaction 内判定、`task_ops::workspace::read_marker`（worktree の branch・base の記録）、
    `delivery::prepares_in_flight`（process 内の数を drain に足す先例）、`tests/instance_handoff.rs` の handoff の試験、`dagbench_process.rs` の
-   「試験専用の git を PATH の先頭に置き、印で止める」shim。
+   「試験専用の git を PATH の先頭に置き、印で止める」shim（D5 で止める git が消えたので §14 で撤去した。同じ形の fake git は `tick_git_stall` の試験が持つ）。
 4. 選択肢: §3。採用は「tick の thread は登録 repo に git を起こさない」を原則にし、配送の pass を tick の外の SingleFlight の blocking worker へ、worktree の
    base の解決を repo ごとの probe（blocking worker）へ移し、tick は結果を読むだけにする。打ち切りは「不明」として行を書かない。
 5. 新しい状態・分岐・fallback・port:
@@ -286,14 +286,122 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
   進捗に記録する。fake git の gate は repro が作り、offtick が再利用する。
 - `offtick`（D2・D4・D5）: 配送の pass を SingleFlight の blocking worker へ、書き込みの門、repo の事実の probe と marker を正本にする `task_workspaces_for`。
   repro の試験と `tick_git_stall_*` の残りを通す。
-- 計画の `repro`・`offtick` の目的は配送の pass だけを対象にしている（trace の申し送り）。本番で止まった経路は D5 の `resolve_base` なので、この 2 unit の
-  対象に D5 を足す replan が要る。この判断は人に回す（`result.json` の decisions）。D5 を別 task に分けるなら、この task の `repro` は配送の書き込みの段
-  （`tick_git_stall_handoff_waits_for_the_write_stage_then_drains`）で「直す前に落ちる」を示し、`resolve_base` の再現と直しは後続 task の受け入れ条件に
-  そのまま写す。
+- 旧leafの計画には D5 の範囲不足があった。新しい child task `01M9RN5S1F6MTQVJC0ST06BZV8` が D5 を明示的に承認範囲へ加え、次の6 pathを scope check に含めた。
+  旧scope checkでの拒否は計画とcheckの不一致であり、実装を別ownerへ移す理由ではない。既存実装の引継ぎと範囲記録を `inherit` unit が行い、fixture修復は後続のowner別unitが行う。
+  - `crates/task-dispatch/src/dispatcher.rs`
+  - `crates/task-dispatch/src/lib.rs`
+  - `crates/task-dispatch/src/phase_timing.rs`
+  - `crates/task-dispatch/src/repo_facts.rs`
+  - `crates/task-worker/src/local_worktree.rs`
+  - `crates/task-worker/src/local_worktree/tests.rs`
 - `closeout`: 「本番への移行」に、DB・config の変更が無いこと、昇格後に確かめること（`slow tick` の `dispatch_ready.workspaces.worktree_base` が消えること、
   `delivery pass still running` と `handoff deferred` の warn の出方、heartbeat の遅れ、`repo_facts_pending` の見送りの log）、配送の merge 中の promote の
   扱い（D4 の上限）を書く。
 
 ## 10. 実装状況
 
-未実装（2026-12-13、設計のみ）。実装した unit がここに追記する。
+2026-12-13、offtick の実装を旧leafから新child taskへ引き継いだ。
+- 配送は `delivery::spawn_pass`、書き込みの排他は `delivery_writes::DeliveryWrites`。`SingleFlight` は daemon と配送が一方向に使う module へ移した。
+- D5 の cache は `task_dispatch::repo_facts::RepoFacts`。repo ごとに 1 本の blocking probe を持ち、問いと観測時刻を記録する。
+  `local_worktree::probe_base` が従来の base 選択を担い、起動失敗・timeout・未定義の exit を不明にする。読みの上限は 30 秒。
+  kill 後に子が返らない間も probe の枠を保持し、同じ repo に新たな probe を増やさない。
+- `dispatch_one` は通常の worker と統合・最終 review の分岐に入る前に probe の完了を確認する。不明を「worktree なし」として統合を完了させないため。
+  既存 worktree の marker は source と dir が現在の設定に合うものを採用する。承認済み docs reconciliation の branch も marker を正本とし、
+  付属の plan file を消しても branch を再計算しない（D5 の既存 worktree の契約）。
+- 配送の ff の終了時に該当 repo の cache 世代を更新する。以前の世代で開始した probe の答えも捨てる。
+- 受け入れ検査・未解決の試験一覧は [旧offtick記録](../progress/2026-12-13-tick-git-nfs-stall/offtick.md)、引継ぎ後の診断結果とD5範囲記録は [inherit記録](../progress/2026-12-13-tick-git-nfs-stall/inherit.md) に記載する。
+- 引継ぎ後に指定された continuation 試験は exit 0（1 passed）だった。旧leafの一括試験に記録された task-dispatch 244件と campaign 1件は未解消であり、今回の単独 pass をそれらの成功とは扱わない。
+
+## 11. probe-events: 完了の出来事待ち（2026-12-13）
+
+実装前 brief:
+1. 原因: 非同期 probe 後の fixture が sleep poll し、完了と次の query の準備の関係を表せていない。旧244件の全原因は未分類。
+2. owner: `repo_facts::Flight` が publish と drop を管理し、`dispatcher/tests/hooks` が試験の準備を管理する。
+3. 再利用: `try_task_workspaces_for` と `base_for` の既存 query/世代照合を再実行する。新たな base 選択は実装しない。
+4. 採用: RepoFacts に完了の連番と Condvar を持ち、Flight の drop が枠を解放した後に通知する。待機側は読みの前に連番を取得し、読みと待機の間の通知も取り逃さない。同期 fixture は既存の blocking probe を待つだけで、同期 git は実行しない。
+5. 追加: process 内の完了連番と通知。task 状態ではなく、答えの正本にもならない。fallback・port・切替は無し。試験用の待機関数は既存 tests/hooks に置く。
+6. 撤去: `wait_for_repo_facts` の2ms sleep poll。既存の30秒上限は失敗時の診断だけに使い、延長しない。
+7. 不変条件: publish 前は不明、世代破棄で枠を解放しない、drop 後に query と世代を再確認する。完了通知は結果の成功を意味しない。既存の世代試験に加え、読みと待機の間の完了、複数待機者、異なるquery・世代の再確認を決定的に試験する。既存試験は通知を持たず、この競合を検出できない。
+
+## 12. dispatch-fixtures: 回復と Cargo 入力の pending（2026-12-13）
+
+D5 の「不明は欠落でも非 git でもない」を、結果の回収と Cargo target の checkout 選択にも当てる。
+
+実装前 brief:
+1. 原因: 再起動直後の `task_workspaces_for` は probe の pending を `None` へ畳む。lease・WU の回収が誤った plain path から `result.json` を探し、保存済みの結果を欠落とみなして requeue する。祖先の checkout を探す Cargo target の選択も、祖先の pending を「checkout が無い」とみなす。
+2. owner: `dispatcher::leases::reclaim_expired_leases`、`dispatcher::work_units::reconcile_parallel_tasks` と `take_over_handed_off_checks`、`dispatcher::workspaces::cargo_target_fallback` と `dispatch_run::dispatch_one`（architecture-map の dispatcher と作業場所の行）。
+3. 再利用: `try_task_workspaces_for` の pending／`Ok(None)`／worktree の区別、SQLite の lease・WU・run の行、既存の結果 file と祖先の探索。
+4. 選択: pending ならその task の回収・dispatch をこの tick は見送り、次の tick で同じ query を読み直す。同期の git・sleep・timeout の延長、fixture の事前準備だけで製品の欠陥を隠す案は採らない。
+5. 追加: 既存の `cargo_target_fallback` の戻り値を `CargoTargetInput`（`Result<Option<CargoTargetFallback>, ()>`）にする。永続の状態・fallback・port・config は足さない。
+6. 撤去: 回収の候補と祖先の checkout の pending を欠落として進む経路。dispatch_one の中の「Remote でなく先頭が git でない」の判定（`cargo_target_fallback` の `Ok(None)` に移した）。0/1 の base の選択と非 git の `Ok(None)` の意味は変えない。
+7. 不変条件: lease-single-holder、SQLite が正本、events は追記専用、保存済みの結果を回収して run を重ねないこと、祖先の Rust checkout への target の結び付け。生きている run・検査・統合の lease の延長は従来の判断を先にし、回収の書き込みの前で probe を確かめる。既存の回収と target_env の試験が不具合を検出する。probe pending の間に何も変えないことは、既存の回収の試験に「初回の query は必ず pending を返す」性質で決定的に加えた。
+
+決定:
+- dispatch と回収はどちらも「task の repo と、要るなら祖先の Rust checkout の repo の事実がそろっている」を要求する。この条件の正本は `Dispatcher::cargo_target_fallback` 1 つにする。`Err(())` が pending、`Ok(None)` が Remote か先頭が git の repo（その worktree に target を結び付けるので代わりは要らない）、`Ok(Some(_))` が代わりの checkout（`SharedPath`・`Ancestor`・`Missing`・`NotRust`）。`cargo_target_repo` も同じ答えから作る。
+- 呼び出し側は成否だけを見る: `dispatch_one` の入口（`repo_facts_pending` の debug log）、root を固定した後・lease を取る前の読み（`Ok` の値をそのまま run の `cargo_target_fallback` に渡す。lease を取った後に読み直して pending を `None` に畳む経路を残さない）、`reclaim_expired_leases`・`reconcile_parallel_tasks`・`take_over_handed_off_checks` の既存の見送り条件。
+- 共通の判定を Dispatcher の新しい method や別の free 関数にしない（Dispatcher の method 数と dispatcher module の本体の行は repo health の既存の超過で、増やすと worsened になる）。既存の method の戻り値を広げ、別の判定の写しを消す。共通 interface に呼び出し元だけの hook を足さない。
+- D6 の `task_ops::delivery::begin`、task-api、`task-ops/src/stranded.rs`、DB・config は変えない。本番の操作は無い。
+
+## 13. base-contract: probe の「不在」は git が不在と証明したときだけ（2026-12-14）
+
+D5 の「不明は `None`（共有）にも `HEAD` への fallback にもしない」を、本物の git の終了コードに合わせる。
+
+実装前 brief:
+1. 原因: 本物の git の `rev-parse --verify --quiet <ref>` は、ref が無いときも、loose ref が読めない（EACCES・EIO）・中身が壊れているときも exit 1 を返す（git 2.48.1 で確かめた。packed-refs が読めないときだけ 128）。`probe_base` は exit 1 を「不在」とみなしていたので、読めない `refs/heads/main` を「main が無い」として `HEAD` に倒し、HEAD も同じ ref を指せば `Ok(None)`（共有の workspace）に倒していた。既存の試験 `tick_git_stall_base_probe_unknown_main_never_falls_back_to_head` は fake の git が 128 を返す場合だけを見ており、本物の git のこの経路を検出できなかった。
+2. owner: `task_worker::local_worktree::probe_base`（architecture-map の「tick 外の repo base 解決」）。
+3. 再利用: 既存の `probe_read`（30 秒の上限つき）・`probe_revision`・規則の順序（ADR-0041 D1・ADR-0079 D6）。dispatcher 側の `repo_facts` の Err の扱い（答え無し → 見送り）はそのまま使う。
+4. 採用: ref の不在は `git show-ref --exists <ref>` の exit 2 で確かめる（0 = ある、2 = 無い、1 = 引けない）。`rev-parse` が 1 を返したときだけ追加で 1 回起こし、main がある通常の経路の git の本数は変えない。HEAD は `symbolic-ref --quiet HEAD` で指す ref を得て同じ確かめ方をする（detached なら HEAD 自身）。stderr の文言で IO 失敗を見分ける案は、git の版と locale に依るので採らない。
+5. 追加の状態・分岐・fallback・port・config: 無し。3 値（答え・不在・不明）の判定を正しくしただけ。
+6. 撤去: `refs/heads/main`・親の branch・HEAD の exit 1 をそのまま「不在」とする扱い。
+7. 不変条件: 不在と証明できない ref は不明（Err）になり、dispatcher は見送る。不在と証明できたときの答え（main・current・HEAD・Parent・未 commit の `Ok(None)`・plain の `Ok(None)`）は変えない。試験は `local_worktree::tests::tick_git_stall_base_probe_*`。
+
+決定と制約:
+- `show-ref --exists` は git 2.43 以降にある。古い git では exit 129 になり、main が無い repo の base は不明として見送られる（warn の log が出る）。本番 host の git は 2.48.1。
+- 残る制約: commit の peel（`<sha>^{commit}`。木の子の `base_commit` と本番の current）は exit 1 を「この repo に無い」とする規則のまま。git に object の 3 値の問い合わせが無いため。object が読めないときは親の branch・main に倒れうる（以前から同じ）。
+- 残る制約: 読めない `.git`（chmod 000）も git は plain の dir と同じ「not a git repository」と報告し、`Ok(None)`（共有）になる。「`.git` があれば不明」とする案を試したが、中身の空の `.git` の dir（git が repo と認めない。この host の `/tmp/.git`）も不明になり、`/tmp` を workspace に使う dispatcher の fixture が 30 秒待って落ちた。IO の失敗と不正な `.git` を分ける規則は別に決める（進捗の提案）。
+- 範囲外で残すもの（進捗の提案に書く）: `repo_facts::RepoFacts::base_for` の `repo.is_dir()` の前置きは stat の失敗も `Ok(None)` にする。`resolve_base` は本番の呼び出し元が無く、不明を `None` に畳む（`lib.rs` の再 export と `task_repos/tests.rs` が使う）。`git_within` は `task_ops::changes::run` と同じ上限つき起動を別に持つ（crate が互いに依存しない）。
+
+## 14. campaign-boundary: 待ちの run の終わりの停止点を SQLite の更新から取る（2026-12-14）
+
+`crates/campaign/tests/dagbench_process.rs` の `recovery_notice_after_wait_stall_repro`（[ADR 2026-12-12-dagbench-notice-after-wait-stall](2026-12-12-dagbench-notice-after-wait-stall.md)
+の再現）は、待ちの run の終わりの tx 1（`write_run_end`。WU の `blocked(cluster_jobs)` と wait 行）と tx 2（`run_index_finish`。`runs` の行を `waiting` で閉じる）の
+間で control 1 を殺す。停止点は、その間に dispatcher の thread が `task_workspaces_for` から起こしていた `git rev-parse --git-dir` を捕まえる試験専用の
+git（`PATH` の先頭の shim と `git_probe` role）だった。
+
+実装前 brief:
+1. 原因: D5 で既存の worktree は marker が正本になり、tx 1 と tx 2 の間の同期 git が消えた。間に残るのは store の読み書き・marker と台帳の file の読みだけで、
+   campaign の code（stub の adapter・poller・ext の backend）も外部の process も呼ばれない。shim は発火せず、control 1 は最後まで走って exit 0 になる
+   （`the git shim did not fire …; control 1 exited … 0`、nextest exit 100）。
+2. owner: tx 1・tx 2 の順序は `task_dispatch::dispatcher::worker_finish`（高 risk class `worker-finish`）、その狭い試験境界は `TestHooks::halt_after_wu_transition`
+   （`cluster_job_wait::wait_lost_run_end_continuation_carries_the_job_results_without_a_checkpoint` が同じ境界の回復を単体で固定する）。process を越えた再現
+   （control の kill・通知の引き継ぎ・Tripwire の `lost_result_probe`）は campaign の試験 file が持つ。
+3. 再利用: 旧 `git_probe` の SQL の条件（exp-uring の wait 行が `waiting`、その run の `runs` の行が `running`）、Tripwire の `park`（出来事を stdout に出して
+   observer の SIGKILL まで進まない）、`Insurance::line`、`OwnedProc::kill`、SQLite の update hook と自動拡張（rusqlite の `auto_extension` と `ffi`）。
+4. 比べた案:
+   - 別の git の呼び出しを shim で捕まえる: tx 1 と tx 2 の間に git は残っていない。`rev-parse --git-dir` を戻すのは D1・D5 に反する。
+   - `halt_after_wu_transition` を campaign から使う: `#[cfg(test)]` の `TestHooks` を cargo feature か公開の setter で `Dispatcher` と `CelerisSide` に出すことになり、
+     共通 interface に 1 つの試験のための口と切替を足す。採らない。
+   - 別 process から SQLite の lock・WAL の inotify・行の poll で間を捕まえる: tx 1 と tx 2 の間は約 15 ms で、捕まえるかは時刻と負荷で決まる。決定的でない。
+   - marker を FIFO に替えて読みで止める: 製品の正本の file を試験が書き換え、tx 1 より前の読みでも止まる。採らない。
+   - **採用**: control 1 の process の中だけで、SQLite の自動拡張（`sqlite3_auto_extension`）が開く全ての接続に update hook を置く。hook は `runs` の行の
+     UPDATE のたびに、別の読み取り専用の接続で commit 済みの状態を読み、更新された行が「exp-uring の `waiting` の wait 行の run で、まだ `running`」の行なら
+     `CONTROL_RUN_END_HALTED wu=… wait=… run=…` を stdout に出し、その thread を止める。試験はその行を読んでから control 1 を SIGKILL する。
+5. 新しい状態・分岐・fallback・port: 製品には無し。試験の control の設定（`DAGBENCH_TEST_CTL` の JSON）に止める WU の key（`halt_run_end`）を足す。
+   hook は control の role の process の中で、その key があるときだけ登録する。
+6. 撤去: `write_git_shim`、`git_probe_role` と role `git_probe`、`DAGBENCH_GIT_PROBE_DB`、control 1 の `PATH` の書き換え、shim を停止点とする説明と assert の文。
+7. 不変条件: kill の時点で tx 1 は commit 済み（WU は `blocked(cluster_jobs)`、wait 行は `waiting`）、`runs` の行は `running`、tx 2 は commit されていない。
+   control 2 の continuation は job の結果を受け取り、同じ論理 job に新しい wait を開かない（Tripwire の `lost_result_probe`）。全ての通知が ack される。
+
+決定と理由:
+- 停止点は「tx 1 の commit の後に、対象の run の `runs` の行を変える最初の文」。update hook は dispatcher の thread の `sqlite3_step` の中で、文が終わる前・
+  commit の前に同期で呼ばれる。hook が戻らない限り tx 2 は commit されない。hook が読むのは別の接続の commit 済みの状態なので、tx 1 の中の UPDATE では
+  wait 行がまだ見えず止まらない。判定は行と状態だけで決まり、時刻・負荷に依らない。
+- 旧 shim は tx 1 の後の最初の `rev-parse --git-dir`（`kb_use` の前）で止めた。新しい停止点は同じ区間の終わり（`run_index_finish` の UPDATE）にある。どちらも
+  kill の後の DB は「wait 行は `waiting`、`runs` の行は `running`、`WorkerFinished`・`CheckpointSaved` が無い」で同じ。区間の中の他の書き込み（write-set・
+  決定の要求）はこの scenario では無い。
+- 止める run は出来事の行が名指しし、試験は kill の後に DB の wait 行と run の行がその id と一致することを確かめる。
+- 検出力: tx 1 と tx 2 が 1 つの transaction になる（dagbench-notice ADR §2 の A）と、commit 済みの状態に「wait 行は `waiting`、run は `running`」が現れず
+  hook は止めない。control 1 は最後まで走り、試験は「境界に届かずに終わった」で落ちる（旧 shim の「発火しなかった」と同じ）。そのときは停止点が無くなったことを
+  試験の契約として書き直す。
+- 自動拡張は process 全体に効く。control の role は試験 binary を role ごとに起こし直した専用の process なので、他の試験と observer の接続には置かれない。
+- D6 の `task_ops::delivery::begin`、task-api、`task-ops/src/stranded.rs`、DB・config、製品の code は変えない。

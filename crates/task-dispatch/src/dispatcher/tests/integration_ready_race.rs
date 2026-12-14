@@ -55,6 +55,7 @@ fn fixture_with_lease(
         freshness: Duration::from_secs(60),
         pid_alive: Arc::new(crate::orphan::proc_pid_alive),
     });
+    wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(&task));
     (repo, root, store, task, d)
 }
 

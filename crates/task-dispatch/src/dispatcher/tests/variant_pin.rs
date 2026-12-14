@@ -348,7 +348,7 @@ fn capturing(f: &Fx, observe: bool) -> (Dispatcher, Seen) {
 }
 
 async fn start_one(d: &mut Dispatcher, id: TaskId) {
-    d.tick().unwrap();
+    tick_after_repo_facts(d).unwrap();
     if d.supervisor.runs().contains_key(&RunKey {
         task: id,
         work_unit: None,

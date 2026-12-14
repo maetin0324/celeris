@@ -135,7 +135,7 @@ async fn run(
     let mut d = dispatcher(store.clone(), question_adapter(), 1);
     d.set_script_domain_store(sqlite.clone());
     d.set_policy_script(script.clone().map(|s| s as Arc<dyn PolicyScript>));
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     d.wait_script_compares().await;
     let mut records = Vec::new();
     let mut decision = None;
@@ -469,7 +469,7 @@ async fn script_compare_gate_switch_back_to_rust_stops_calling_ts() {
     d.set_policy_script(Some(script.clone() as Arc<dyn PolicyScript>));
     let first = gate_task(ws.path());
     store.insert(&first).unwrap();
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     d.wait_script_compares().await;
     assert_eq!(script.gate_inputs.lock().unwrap().len(), 1);
 
@@ -481,7 +481,7 @@ async fn script_compare_gate_switch_back_to_rust_stops_calling_ts() {
         .unwrap();
     let second = gate_task(ws.path());
     store.insert(&second).unwrap();
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     d.wait_script_compares().await;
     assert_eq!(script.gate_inputs.lock().unwrap().len(), 1);
     let gated = store

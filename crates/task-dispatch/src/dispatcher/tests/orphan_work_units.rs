@@ -147,7 +147,7 @@ impl Fixture {
     }
 
     async fn assert_redispatched(&self, d: &mut Dispatcher) {
-        d.tick().unwrap();
+        tick_after_repo_facts(d).unwrap();
         tokio::time::timeout(Duration::from_secs(10), self.started.notified())
             .await
             .expect("worker started");
@@ -245,7 +245,7 @@ async fn pause_resume_before_and_after_orphan_recovery_preserves_pause_and_redis
         d.reconcile_ownerless_runs();
         assert_eq!(f.unit().status, WorkUnitStatus::Ready);
         if order != "resume_first" {
-            d.tick().unwrap();
+            tick_after_repo_facts(&mut d).unwrap();
             assert!(
                 d.supervisor.runs().is_empty(),
                 "recovery must not resume a paused task"
@@ -392,7 +392,7 @@ async fn local_run_is_not_recovered_and_task_cancel_does_not_requeue() {
     let f = Fixture::new(true);
     f.interrupt();
     let mut d = f.active();
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     tokio::time::timeout(Duration::from_secs(10), f.started.notified())
         .await
         .unwrap();
@@ -415,7 +415,7 @@ async fn local_run_is_not_recovered_and_task_cancel_does_not_requeue() {
     f.store
         .apply_transition(f.task, Trigger::Cancel, None)
         .unwrap();
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(f.unit().status, WorkUnitStatus::Cancelled);
     assert!(d.supervisor.runs().is_empty());
 }

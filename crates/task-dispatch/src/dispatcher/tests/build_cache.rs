@@ -641,7 +641,7 @@ async fn low_disk_runs_emergency_gc_before_pausing_dispatch() {
     let released = lease(&pool, "agent-released");
     task_worker::scratch::release(&pool, &released).unwrap();
     d.config.min_free_disk_pct = 99.9;
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     // 緊急 GC: agent の P3（通常は watermark まで残る）も rename、P0 は残る。
     assert!(!pool.target_dir(&released).exists());
     assert!(pool.target_dir(&live).exists());
@@ -659,7 +659,7 @@ async fn low_disk_runs_emergency_gc_before_pausing_dispatch() {
             .unwrap()
             .emergency
     );
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Ready);
     let notices = store
         .notice_list(&task_core::feed::NoticeQuery::default())
@@ -668,7 +668,7 @@ async fn low_disk_runs_emergency_gc_before_pausing_dispatch() {
     assert!(notices.items[0].title.contains("ディスク不足 (infra)"));
     // 空きが戻れば自動で解除して dispatch する。
     d.config.min_free_disk_pct = 0.0;
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     assert!(!d.maint.disk_low());
     assert!(pool.target_dir(&live).exists());
 
@@ -681,7 +681,7 @@ async fn low_disk_runs_emergency_gc_before_pausing_dispatch() {
     let settings = scratch_on(&mut d, scratch_dir.path());
     let live = lease(&settings.pool(), "agent-live");
     d.config.min_free_disk_pct = 99.9;
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(settings.pool().target_dir(&live).exists());
     let notices = store
         .notice_list(&task_core::feed::NoticeQuery::default())

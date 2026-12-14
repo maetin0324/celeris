@@ -14,8 +14,10 @@
 //! **celeris はコミットしない**（ADR-0019 D2）。ブランチも消さない。元のリポジトリの作業ツリーには触らない
 //! （ADR-0019 D3）。
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::workspace::WorkspaceError;
 
@@ -332,6 +334,7 @@ pub fn git_admin_dirs(dir: &Path) -> Vec<PathBuf> {
         .arg(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("LC_ALL", "C")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_COMMON_DIR")
@@ -385,33 +388,116 @@ pub fn git_admin_dirs(dir: &Path) -> Vec<PathBuf> {
 ///    追いついていない）なら、`current` の sha。本番より古いコードから分岐させない。
 ///
 /// commit が 1 つも無いリポジトリでは `None`（worktree を切れない → 従来どおりの共有に倒す）。
+/// git が答えない（不明）ときも `None` になる。dispatcher は不明を区別する [`probe_base`] を使う。
 pub fn resolve_base(repo: &Path, current_sha: Option<&str>) -> Option<BaseRef> {
-    let main = rev_parse(repo, "refs/heads/main");
-    let Some(main_sha) = main else {
-        let head = rev_parse(repo, "HEAD")?;
-        return Some(BaseRef {
+    probe_base(repo, current_sha, None, None).ok().flatten()
+}
+
+fn probe_read(repo: &Path, args: &[&str]) -> Result<GitOutput, String> {
+    let out = git_within(repo, args, Duration::from_secs(30))
+        .ok_or_else(|| format!("git {args:?}: spawn failed"))?;
+    if out.timed_out || out.code.is_none() {
+        return Err(format!("git {args:?}: no answer"));
+    }
+    Ok(out)
+}
+
+fn probe_revision(repo: &Path, reference: &str) -> Result<Option<String>, String> {
+    let out = probe_read(repo, &["rev-parse", "--verify", "--quiet", reference])?;
+    match out.code {
+        Some(0) => Ok(Some(out.stdout.trim().into())),
+        // --quiet uses 1 for a missing revision, but also for an object it cannot read.
+        Some(1) => Ok(None),
+        _ => Err(out.stderr),
+    }
+}
+
+/// A ref's sha. `Ok(None)` only when `show-ref --exists` proves the ref is absent (exit 2):
+/// `rev-parse --quiet` also exits 1 when a loose ref is unreadable (EACCES, EIO) or broken.
+fn probe_ref(repo: &Path, name: &str) -> Result<Option<String>, String> {
+    if let Some(sha) = probe_revision(repo, name)? {
+        return Ok(Some(sha));
+    }
+    let out = probe_read(repo, &["show-ref", "--exists", name])?;
+    match out.code {
+        Some(2) => Ok(None),
+        _ => Err(format!("{name} is not readable: {}", out.stderr.trim())),
+    }
+}
+
+/// HEAD's commit. `Ok(None)` only for an unborn branch (HEAD names a ref proven absent).
+fn probe_head(repo: &Path) -> Result<Option<String>, String> {
+    let out = probe_read(repo, &["symbolic-ref", "--quiet", "HEAD"])?;
+    match out.code {
+        Some(0) => probe_ref(repo, out.stdout.trim()),
+        Some(1) => probe_ref(repo, "HEAD"), // A detached HEAD.
+        _ => Err(out.stderr),
+    }
+}
+
+/// Resolve a worktree's base with the ADR-0041 / ADR-0079 rules.
+/// `Ok(None)` means a non-git directory or an unborn repository; `Err` means unknown.
+/// Call only on a blocking worker, never on the dispatcher tick.
+pub fn probe_base(
+    repo: &Path,
+    current_sha: Option<&str>,
+    parent_branch: Option<&str>,
+    child_base: Option<&str>,
+) -> Result<Option<BaseRef>, String> {
+    if !repo.is_dir() {
+        return Ok(None);
+    }
+    let is_git = probe_read(repo, &["rev-parse", "--git-dir"])?;
+    if !is_git.ok {
+        // A missing .git is a plain directory; IO failures in a registered checkout are unknown.
+        return if is_git.stderr.contains("not a git repository") {
+            Ok(None)
+        } else {
+            Err(is_git.stderr)
+        };
+    }
+    if let Some(parent) = parent_branch {
+        let child = child_base
+            .map(|sha| probe_revision(repo, &format!("{sha}^{{commit}}")))
+            .transpose()?
+            .flatten();
+        let sha = match child {
+            Some(sha) => Some(sha),
+            None => probe_ref(repo, &format!("refs/heads/{parent}"))?,
+        };
+        if let Some(sha) = sha {
+            return Ok(Some(BaseRef {
+                kind: BaseKind::Parent,
+                sha,
+            }));
+        }
+    }
+    let Some(main) = probe_ref(repo, "refs/heads/main")? else {
+        return Ok(probe_head(repo)?.map(|sha| BaseRef {
             kind: BaseKind::Head,
-            sha: head,
-        });
+            sha,
+        }));
     };
     if let Some(current) = current_sha
-        && let Some(current_full) = rev_parse(repo, &format!("{current}^{{commit}}"))
-        && current_full != main_sha
-        && git(
-            repo,
-            &["merge-base", "--is-ancestor", &main_sha, &current_full],
-        )
-        .is_some_and(|o| o.ok)
+        && let Some(current) = probe_revision(repo, &format!("{current}^{{commit}}"))?
+        && current != main
     {
-        return Some(BaseRef {
-            kind: BaseKind::Current,
-            sha: current_full,
-        });
+        let out = probe_read(repo, &["merge-base", "--is-ancestor", &main, &current])?;
+        match out.code {
+            Some(0) => {
+                return Ok(Some(BaseRef {
+                    kind: BaseKind::Current,
+                    sha: current,
+                }));
+            }
+            Some(1) => {}
+            _ => return Err(out.stderr),
+        }
     }
-    Some(BaseRef {
+    Ok(Some(BaseRef {
         kind: BaseKind::Main,
-        sha: main_sha,
-    })
+        sha: main,
+    }))
 }
 
 /// 本番の `current` リリースの sha（ADR-0040 D6: `current` は `releases_dir` の**親**にある）。
@@ -453,38 +539,53 @@ fn branch_exists(repo: &Path, branch: &str) -> bool {
     .is_some_and(|o| o.ok)
 }
 
-fn rev_parse(repo: &Path, rev: &str) -> Option<String> {
-    let out = git(repo, &["rev-parse", "--verify", "--quiet", rev])?;
-    if !out.ok {
-        return None;
-    }
-    let sha = out.stdout.trim().to_string();
-    if sha.is_empty() { None } else { Some(sha) }
-}
-
 struct GitOutput {
     ok: bool,
     code: Option<i32>,
     stdout: String,
     stderr: String,
+    timed_out: bool,
 }
 
 /// `git -C <dir> <args...>`。git が無い・起動できないときは `None`。
 fn git(dir: &Path, args: &[&str]) -> Option<GitOutput> {
-    let out = Command::new("git")
+    git_within(dir, args, Duration::from_secs(300))
+}
+
+fn git_within(dir: &Path, args: &[&str], timeout: Duration) -> Option<GitOutput> {
+    let child = Command::new("git")
         .arg("-C")
         .arg(dir)
-        // 人の設定（`core.hooksPath`、対話的な認証）に引きずられないようにする。
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("LC_ALL", "C")
         .args(args)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
         .ok()?;
+    let pid = nix::unistd::Pid::from_raw(child.id() as i32);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let (out, timed_out) = match rx.recv_timeout(timeout) {
+        Ok(out) => (out.ok()?, false),
+        Err(_) => {
+            let _ = nix::sys::signal::killpg(pid, nix::sys::signal::Signal::SIGKILL);
+            let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+            // Keep the probe's single-flight slot until the child is reaped, including NFS D state.
+            (rx.recv().ok()?.ok()?, true)
+        }
+    };
     Some(GitOutput {
-        ok: out.status.success(),
+        ok: !timed_out && out.status.success(),
         code: out.status.code(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        timed_out,
     })
 }
 

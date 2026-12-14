@@ -253,7 +253,7 @@ async fn run_once(
     let mut d = dispatcher(store.clone(), question_adapter(), 1);
     d.set_script_domain_store(sqlite.clone());
     d.set_policy_script(script.map(|s| s as Arc<dyn PolicyScript>));
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     d.wait_script_compares().await;
     let records = store
         .events_for(task.id)

@@ -92,14 +92,14 @@ async fn cos_run_bypasses_max_concurrency_but_leaves_do_not() {
 
     let first = leaf(ws.path());
     store.insert(&first).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     assert_eq!(status(&store, first.id), Status::Running);
 
     let chat = cos_chat(ws.path());
     let second = leaf(ws.path());
     store.insert(&chat).unwrap();
     store.insert(&second).unwrap();
-    let report = d.tick().unwrap();
+    let report = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(
         report.dispatched, 1,
         "only the CoS run goes over max_concurrency"
@@ -109,7 +109,7 @@ async fn cos_run_bypasses_max_concurrency_but_leaves_do_not() {
     assert_eq!((d.workers_in_flight(), d.cos_in_flight()), (1, 1));
     // 何 tick 回しても、葉は CoS の走っている間も max_concurrency = 1 を超えない。
     for _ in 0..3 {
-        assert_eq!(d.tick().unwrap().dispatched, 0);
+        assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     }
     assert_eq!(status(&store, second.id), Status::Ready);
 }
@@ -135,10 +135,10 @@ async fn max_cos_runs_zero_disables_the_exemption() {
 
     let first = leaf(ws.path());
     store.insert(&first).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     let chat = cos_chat(ws.path());
     store.insert(&chat).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     assert_eq!(status(&store, chat.id), Status::Ready);
 }
 
@@ -286,13 +286,13 @@ async fn cos_account_usage_does_not_consume_leaf_capacity() {
     d.refresh_max_concurrency();
     let chat = cos_chat(ws.path());
     store.insert(&chat).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     let leaves: Vec<_> = (0..3).map(|_| leaf(ws.path())).collect();
     for task in &leaves {
         store.insert(task).unwrap();
     }
-    assert_eq!(d.tick().unwrap().dispatched, 2);
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 2);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
 }
 
 /// A source without an account pool as in production Qwen: `p1` with a stored implicit
@@ -396,13 +396,17 @@ async fn store_max_concurrency_applies_next_tick_without_stopping_running_runs()
     for t in &leaves {
         store.insert(t).unwrap();
     }
-    assert_eq!(d.tick().unwrap().dispatched, 1, "config value 1");
+    assert_eq!(
+        tick_after_repo_facts(&mut d).unwrap().dispatched,
+        1,
+        "config value 1"
+    );
     assert_eq!(d.max_concurrency(), 1);
 
     set_store_max(Some(3));
     assert_eq!(d.max_concurrency(), 1, "not before the next tick");
     assert_eq!(
-        d.tick().unwrap().dispatched,
+        tick_after_repo_facts(&mut d).unwrap().dispatched,
         2,
         "store value 3 from the next tick"
     );
@@ -411,7 +415,11 @@ async fn store_max_concurrency_applies_next_tick_without_stopping_running_runs()
 
     set_store_max(Some(1));
     for _ in 0..3 {
-        assert_eq!(d.tick().unwrap().dispatched, 0, "over the new limit");
+        assert_eq!(
+            tick_after_repo_facts(&mut d).unwrap().dispatched,
+            0,
+            "over the new limit"
+        );
     }
     assert_eq!(d.max_concurrency(), 1);
     assert_eq!(d.workers_in_flight(), 3, "running runs are not stopped");
@@ -433,5 +441,5 @@ async fn store_max_concurrency_applies_next_tick_without_stopping_running_runs()
     d.config.config_max_concurrency = 4;
     d.refresh_max_concurrency();
     assert_eq!(d.max_concurrency(), 4);
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
 }

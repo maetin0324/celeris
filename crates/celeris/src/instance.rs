@@ -616,7 +616,12 @@ impl Supervisor {
 
     /// 1 tick 進める。`in_flight` は**このインスタンスが抱えている** run とレビューの数
     /// （`Dispatcher::in_flight`）。heartbeat → 役割の判断 → 古い行の掃除、の順に行う。
-    pub fn step(&mut self, now: OffsetDateTime, in_flight: usize) -> Result<Step, StoreError> {
+    pub fn step(
+        &mut self,
+        now: OffsetDateTime,
+        in_flight: usize,
+        writes: &crate::delivery_writes::DeliveryWrites,
+    ) -> Result<Step, StoreError> {
         let self_id = self.identity.instance_id.clone();
         // 1. heartbeat（何かの拍子に行が消えていたら登録し直す）。
         if !self.store.instance_heartbeat(&self_id, now)? {
@@ -674,16 +679,22 @@ impl Supervisor {
                 Step::Stay
             }
             TickDecision::Drain => {
+                if let Err(held) = writes.close_unless_writing() {
+                    tracing::warn!(
+                        ?request_age_secs,
+                        held_secs = held.as_secs(),
+                        "handoff deferred: delivery write stage held"
+                    );
+                    return Ok(Step::Stay);
+                }
                 // 要求元が生きていることを draining を書く transaction の中で確かめ直す。
-                let draining = self.store.instance_set_role_if(
-                    &self_id,
-                    InstanceRole::Draining,
-                    now,
-                    &|rows| {
+                let draining = self
+                    .store
+                    .instance_set_role_if(&self_id, InstanceRole::Draining, now, &|rows| {
                         decide_tick(InstanceRole::Active, &self_id, rows, &pid_alive)
                             == TickDecision::Drain
-                    },
-                )?;
+                    })
+                    .inspect_err(|_| writes.reopen())?;
                 if draining {
                     self.role.set(InstanceRole::Draining);
                     self.drain_started_at = Some(now);
@@ -694,6 +705,7 @@ impl Supervisor {
                     );
                     Step::Draining
                 } else {
+                    writes.reopen();
                     Step::Stay
                 }
             }

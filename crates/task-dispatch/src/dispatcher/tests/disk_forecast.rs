@@ -91,7 +91,7 @@ async fn a_new_target_waits_ready_until_the_forecast_fits_and_the_reason_is_note
     };
     f.inputs.lock().unwrap().samples = vec![sample("task-old", &repo, false, 100 * GB)];
     f.store.insert(&a).unwrap();
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     // target を書いている run が 0 本なので、見込み 100 GB でも 1 本目は通す。
     assert_eq!(status(&f.store, a.id), Status::Running);
     f.store.insert(&b).unwrap();
@@ -101,7 +101,7 @@ async fn a_new_target_waits_ready_until_the_forecast_fits_and_the_reason_is_note
         sample(&format!("task-{}", a.id), &repo, true, 65 * GB),
     ];
     for _ in 0..3 {
-        assert_eq!(f.d.tick().unwrap().dispatched, 0);
+        assert_eq!(tick_after_repo_facts(&mut f.d).unwrap().dispatched, 0);
         assert_eq!(status(&f.store, b.id), Status::Ready);
     }
     assert_eq!(f.store.get(b.id).unwrap().unwrap().attempts, 0);
@@ -121,9 +121,9 @@ async fn a_new_target_waits_ready_until_the_forecast_fits_and_the_reason_is_note
     );
     // 空きが戻れば始まる（記録は次の pass で消える）。
     f.inputs.lock().unwrap().free_bytes = Some(200 * GB);
-    assert_eq!(f.d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut f.d).unwrap().dispatched, 1);
     assert_eq!(status(&f.store, b.id), Status::Running);
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     assert!(f.d.maint.admission().held_views().is_empty());
 }
 
@@ -133,7 +133,7 @@ async fn a_continuation_is_judged_by_its_increment_only() {
     let root = f._root.path().to_path_buf();
     let (running, repo) = rust_task(&root, "r");
     f.store.insert(&running).unwrap();
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     assert_eq!(status(&f.store, running.id), Status::Running);
     let (cont, _) = rust_task(&root, "c");
     let cont = Task {
@@ -154,7 +154,7 @@ async fn a_continuation_is_judged_by_its_increment_only() {
     ];
     f.store.insert(&cont).unwrap();
     f.store.insert(&fresh).unwrap();
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     assert_eq!(status(&f.store, cont.id), Status::Running);
     assert_eq!(status(&f.store, fresh.id), Status::Ready);
     assert_eq!(f.d.maint.admission().notes(), 1);
@@ -168,12 +168,12 @@ async fn the_only_run_is_never_held_and_unknown_repos_are_not_judged() {
     let (a, repo) = rust_task(&root, "a");
     f.inputs.lock().unwrap().samples = vec![sample("task-old", &repo, false, 100 * GB)];
     f.store.insert(&a).unwrap();
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     assert_eq!(status(&f.store, a.id), Status::Running);
     // 測った target の無い repo の task は判定しない（Rust でない・初めての repo）。
     let (other, _) = rust_task(&root, "other");
     f.store.insert(&other).unwrap();
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     assert_eq!(status(&f.store, other.id), Status::Running);
     assert_eq!(f.d.maint.admission().notes(), 0);
 }
@@ -198,14 +198,14 @@ async fn runs_admitted_in_one_tick_keep_their_forecast_until_their_lease_appears
         f.store.insert(&t).unwrap();
     }
     // 250 − 100（1 本目）− 100（2 本目）< 30 + 100: 2 本だけ始まる。
-    assert_eq!(f.d.tick().unwrap().dispatched, 2);
+    assert_eq!(tick_after_repo_facts(&mut f.d).unwrap().dispatched, 2);
     let ready: Vec<TaskId> = (ids.iter().copied())
         .filter(|id| status(&f.store, *id) == Status::Ready)
         .collect();
     assert_eq!(ready.len(), 1);
     // 走査は変わらない（通した 2 本の lease はまだ無い）: 3 本目は待ち続ける。
     for _ in 0..3 {
-        assert_eq!(f.d.tick().unwrap().dispatched, 0);
+        assert_eq!(tick_after_repo_facts(&mut f.d).unwrap().dispatched, 0);
         assert_eq!(status(&f.store, ready[0]), Status::Ready);
     }
     assert_eq!(f.d.maint.admission().notes(), 1);
@@ -216,7 +216,7 @@ async fn runs_admitted_in_one_tick_keep_their_forecast_until_their_lease_appears
         .collect();
     f.inputs.lock().unwrap().samples =
         [vec![sample("task-old", &repo, false, 100 * GB)], started].concat();
-    assert_eq!(f.d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut f.d).unwrap().dispatched, 1);
     assert_eq!(status(&f.store, ready[0]), Status::Running);
 }
 
@@ -237,7 +237,7 @@ async fn a_parent_waiting_in_review_does_not_stall_its_child() {
         sample(&format!("task-{parent}"), &repo, true, 40 * GB),
     ];
     f.store.insert(&child).unwrap();
-    assert_eq!(f.d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut f.d).unwrap().dispatched, 1);
     assert_eq!(status(&f.store, child.id), Status::Running);
     assert_eq!(f.d.maint.admission().notes(), 0);
     // 子が走っている間は、子が書き手: 同じ repo の次の新しい target は待つ。
@@ -252,7 +252,7 @@ async fn a_parent_waiting_in_review_does_not_stall_its_child() {
         .samples
         .push(sample(&format!("task-{}", child.id), &repo, true, GB));
     f.store.insert(&next).unwrap();
-    assert_eq!(f.d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut f.d).unwrap().dispatched, 0);
     assert_eq!(status(&f.store, next.id), Status::Ready);
     assert_eq!(f.d.maint.admission().notes(), 1);
 }
@@ -289,17 +289,17 @@ async fn a_held_run_has_a_wait_reason_and_never_becomes_task_unscheduled() {
     };
     f.inputs.lock().unwrap().samples = vec![sample("task-old", &repo, false, 100 * GB)];
     f.store.insert(&a).unwrap();
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     assert_eq!(status(&f.store, a.id), Status::Running);
     f.inputs.lock().unwrap().samples = vec![
         sample("task-old", &repo, false, 100 * GB),
         sample(&format!("task-{}", a.id), &repo, true, 65 * GB),
     ];
     f.store.insert(&b).unwrap();
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     let later = *clock.lock().unwrap() + time::Duration::hours(2);
     *clock.lock().unwrap() = later;
-    f.d.tick().unwrap();
+    tick_after_repo_facts(&mut f.d).unwrap();
     assert_eq!(status(&f.store, b.id), Status::Ready);
     // task の待ち（snapshot・一覧・詳細と同じ合わせ方）に M12 が出て、走れるとは見えない。
     let memory = task_ops::wait::MemoryWaits::from_waits(
@@ -383,7 +383,7 @@ async fn a_route_refused_run_ahead_does_not_hold_the_next_run() {
     f.inputs.lock().unwrap().samples = vec![sample("task-old", &repo, false, 92 * GB)];
     f.store.insert(&a).unwrap();
     f.store.insert(&b).unwrap();
-    assert_eq!(f.d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut f.d).unwrap().dispatched, 1);
     assert_eq!(status(&f.store, a.id), Status::Ready);
     assert_eq!(status(&f.store, b.id), Status::Running);
     // 起動した b の見込みだけを数え、a は数えない。a の待ちは経路の拒否で、空きの見込みではない。
@@ -399,7 +399,7 @@ async fn a_route_refused_run_ahead_does_not_hold_the_next_run() {
     );
     // a は次の pass でも拒否され続け、b の見込みは残る（a を足さない）。
     for _ in 0..3 {
-        f.d.tick().unwrap();
+        tick_after_repo_facts(&mut f.d).unwrap();
         assert_eq!(status(&f.store, a.id), Status::Ready);
         assert_eq!(f.d.maint.admission().admitted_bytes(), 92 * GB);
     }

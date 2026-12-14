@@ -78,11 +78,12 @@ async fn behind_target_stale_priority_more_commits_syncs_first() {
     // b branches first, so it ends up 2 commits behind main; a is 1 behind.
     d.local_worktree_for(&b).unwrap().ensure_blocking().unwrap();
     commit_file(repo.path(), "m1.txt", "1\n");
+    d.repo_facts.invalidate(repo.path());
     d.local_worktree_for(&a).unwrap().ensure_blocking().unwrap();
     commit_file(repo.path(), "m2.txt", "2\n");
 
     // One fixed tick: both are offered, the staler one first.
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(synced_at(&store, &b) < synced_at(&store, &a));
     let behind = store.behind_targets(b.id).unwrap();
     assert_eq!(behind.len(), 1);
@@ -106,6 +107,7 @@ async fn behind_target_stale_priority_older_age_beats_more_commits() {
     // b is 2 behind, a only 1 behind but has been behind (same target) for 10 minutes.
     d.local_worktree_for(&b).unwrap().ensure_blocking().unwrap();
     commit_file(repo.path(), "m1.txt", "1\n");
+    d.repo_facts.invalidate(repo.path());
     let wt_a = d.local_worktree_for(&a).unwrap();
     wt_a.ensure_blocking().unwrap();
     commit_file(repo.path(), "m2.txt", "2\n");
@@ -123,7 +125,7 @@ async fn behind_target_stale_priority_older_age_beats_more_commits() {
         })
         .unwrap();
 
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(synced_at(&store, &a) < synced_at(&store, &b));
     assert!(run_until_idle(&mut d, 100).await.idle);
     // The stale path did not consume attempts.
@@ -146,7 +148,7 @@ async fn behind_target_stale_priority_up_to_date_keeps_wait_order() {
     // Both at main: behind 0 → the existing wait order (a first).
     d.local_worktree_for(&b).unwrap().ensure_blocking().unwrap();
     d.local_worktree_for(&a).unwrap().ensure_blocking().unwrap();
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(synced_at(&store, &a) < synced_at(&store, &b));
     assert!(run_until_idle(&mut d, 100).await.idle);
 }

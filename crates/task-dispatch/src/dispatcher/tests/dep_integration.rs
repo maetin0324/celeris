@@ -136,7 +136,7 @@ async fn root_dependent_waits_until_dependency_branch_is_integrated() {
     let mut d = dispatcher(store.clone(), slow(), 4);
     let rx = publish(&mut d);
 
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     assert_eq!(
         store.get(dependent.id).unwrap().unwrap().status,
         Status::Ready
@@ -153,10 +153,10 @@ async fn root_dependent_waits_until_dependency_branch_is_integrated() {
         other => panic!("unexpected wait: {other:?}"),
     }
     // 次の tick でも待つ（再起動なしで記憶が誤って「取り込み済み」にならない）。
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
 
     git(&repo, &["merge", "--no-ff", "-m", "merge", &branch]);
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     assert_eq!(
         store.get(dependent.id).unwrap().unwrap().status,
         Status::Running
@@ -181,7 +181,7 @@ async fn root_dependent_wait_names_delivery_skip() {
         .unwrap();
     let mut d = dispatcher(store.clone(), slow(), 4);
     let rx = publish(&mut d);
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     match wait_of(&rx, dependent.id) {
         Some(TaskWait::DependsOnIntegration {
             cause: IntegrationWaitCause::DeliverySkipped,
@@ -207,7 +207,7 @@ async fn tree_child_dependency_is_not_gated_on_integration() {
     });
     let (store, _repo, _pred, dependent, _branch) = setup(dir.path(), Some(tree));
     let mut d = dispatcher(store.clone(), slow(), 4);
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     assert_eq!(
         store.get(dependent.id).unwrap().unwrap().status,
         Status::Running

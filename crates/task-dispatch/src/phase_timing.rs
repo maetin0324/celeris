@@ -17,7 +17,6 @@ thread_local! {
 enum Phase {
     ReadyTasks,
     DispatchOne,
-    WorktreeBase,
 }
 
 impl Phase {
@@ -25,7 +24,6 @@ impl Phase {
         match self {
             Phase::ReadyTasks => "dispatch_ready.ready_tasks",
             Phase::DispatchOne => "dispatch_ready.dispatch_one",
-            Phase::WorktreeBase => "dispatch_ready.workspaces.worktree_base",
         }
     }
 }
@@ -55,10 +53,6 @@ pub(crate) fn ready_tasks<T>(f: impl FnOnce() -> T) -> T {
 
 pub(crate) fn dispatch_one<T>(f: impl FnOnce() -> T) -> T {
     timed(Phase::DispatchOne, f)
-}
-
-pub(crate) fn worktree_base<T>(f: impl FnOnce() -> T) -> T {
-    timed(Phase::WorktreeBase, f)
 }
 
 /// 溜めた段を取り出して空にする。

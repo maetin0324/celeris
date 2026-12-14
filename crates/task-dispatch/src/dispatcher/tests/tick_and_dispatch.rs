@@ -72,7 +72,7 @@ fn tick_feed_sync_is_bounded_and_idle_ticks_do_not_scale_with_events() {
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(0)
         };
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         let first = cursor(&sqlite);
         assert!(
             first <= task_ops::notify_feed::EVENT_BUDGET as u64,
@@ -82,12 +82,12 @@ fn tick_feed_sync_is_bounded_and_idle_ticks_do_not_scale_with_events() {
         while cursor(&sqlite) < latest {
             ticks += 1;
             assert!(ticks < 100, "feed never caught up");
-            d.tick().unwrap();
+            tick_after_repo_facts(&mut d).unwrap();
         }
         let idle = (0..2)
             .map(|_| {
                 let before = sqlite.lock_counts();
-                d.tick().unwrap();
+                tick_after_repo_facts(&mut d).unwrap();
                 sqlite.lock_counts().since(before).writer
             })
             .collect();
@@ -244,10 +244,10 @@ async fn concurrency_limit_is_respected() {
         delay: Duration::from_millis(200),
     });
     let mut d = dispatcher(store.clone(), adapter, 2);
-    let first = d.tick().unwrap();
+    let first = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(first.dispatched, 2);
     assert_eq!(store.list(Some(Status::Running)).unwrap().len(), 2);
-    let second = d.tick().unwrap();
+    let second = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(second.dispatched, 0);
     let report = run_until_idle(&mut d, 200).await;
     assert!(report.idle);
@@ -324,7 +324,7 @@ async fn siblings_sharing_one_workspace_do_not_mix_their_result_files_or_artifac
     });
     let mut d = dispatcher(store.clone(), adapter, 2);
     // 2 件が同じ tick で走り出す（並列度 2）。
-    assert_eq!(d.tick().unwrap().dispatched, 2);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 2);
     let report = run_until_idle(&mut d, 400).await;
     assert!(report.idle);
 
@@ -454,7 +454,7 @@ async fn unroutable_tasks_do_not_starve_or_hide_routable_tasks_outside_the_windo
         delay: Duration::ZERO,
     });
     let mut d = dispatcher(store.clone(), adapter, 1);
-    let first = d.tick().unwrap();
+    let first = tick_after_repo_facts(&mut d).unwrap();
     assert!(
         !first.idle,
         "a routable task is still waiting beyond the window"
@@ -505,7 +505,7 @@ async fn tick_publishes_daemon_snapshot_to_watch() {
         rx.borrow().is_none(),
         "nothing is published before the first tick"
     );
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let snap = rx.borrow().clone().expect("snapshot after the first tick");
     assert_eq!(
         (snap.ticks, snap.instance_id.as_str(), snap.tick_ms),
@@ -572,7 +572,7 @@ async fn mid_run_rate_limit_observation_lands_in_the_book_and_the_snapshot() {
     });
     let report = run_until_idle(&mut d, 200).await;
     assert!(report.idle);
-    d.tick().unwrap(); // 完了後もう 1 tick 回し、最新のスナップショットを送らせる。
+    tick_after_repo_facts(&mut d).unwrap(); // 完了後もう 1 tick 回し、最新のスナップショットを送らせる。
     rx.changed().await.ok();
     let snapshot = rx.borrow().clone().unwrap();
     assert_eq!(
@@ -621,7 +621,7 @@ async fn merge_base_check_merges_main_deterministically_when_there_is_no_conflic
     // tick 回数ではなく状態到達（task が terminal かつ dispatcher が idle）で待つ。git subprocess が
     // 負荷で遅れても回数上限で打ち切られない。保険の上限だけ長く取る。
     let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
-    let mut report = d.tick().unwrap();
+    let mut report = tick_after_repo_facts(&mut d).unwrap();
     while !(report.idle && store.get(task_id).unwrap().unwrap().status.is_terminal()) {
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -629,7 +629,7 @@ async fn merge_base_check_merges_main_deterministically_when_there_is_no_conflic
             store.events_for(task_id).unwrap()
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
-        report = d.tick().unwrap();
+        report = tick_after_repo_facts(&mut d).unwrap();
     }
     let events = store.events_for(task_id).unwrap();
     assert!(report.idle, "{report:?}");
@@ -674,7 +674,7 @@ async fn a_human_comment_interrupts_the_running_run_and_the_next_run_carries_it(
     let mut d = dispatcher(store.clone(), adapter, 1);
 
     // 1 tick で dispatch し、run が**実際に走り出す**まで待つ（spawn されただけでは前置きは組まれない）。
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Running);
     assert_eq!(d.supervisor.runs().len(), 1, "run が手元で走っている");
     for _ in 0..50 {
@@ -706,7 +706,7 @@ async fn a_human_comment_interrupts_the_running_run_and_the_next_run_carries_it(
     );
 
     // 次の tick で走っていた run が止まり、同じ tick で走り直す。
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(
         d.supervisor.runs_for_task(task.id) == 0
             || store.get(task.id).unwrap().unwrap().status == Status::Running,
@@ -717,7 +717,7 @@ async fn a_human_comment_interrupts_the_running_run_and_the_next_run_carries_it(
         if seen.lock().map(|s| s.len() >= 2).unwrap_or(false) {
             break;
         }
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let contexts = seen.lock().unwrap().clone();
@@ -895,7 +895,7 @@ async fn parent_waits_for_unfinished_children_without_counting_continuations() {
     );
     // 子待ちの間は tick を重ねても 2 回目の run を起こさない。
     for _ in 0..60 {
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(
@@ -974,7 +974,7 @@ async fn parent_stays_asleep_for_a_failed_child_while_told_to_wait_for_its_rerun
     )
     .unwrap();
     for _ in 0..60 {
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(

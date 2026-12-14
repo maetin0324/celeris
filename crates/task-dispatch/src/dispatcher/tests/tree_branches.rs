@@ -674,7 +674,16 @@ fn worktree_base_of_a_tree_child_is_the_parent_base() {
     let adapter = Arc::new(GitTreeAdapter::new(Vec::new()));
     let d = git_tree_dispatcher(&store, adapter, ws.path());
     let root = git_root(repo.path());
-    let base = d.worktree_base_for(&root, repo.path()).unwrap();
+    let base = wait_for_repo_facts(&d.repo_facts, || {
+        d.repo_facts.base_for(
+            &root,
+            repo.path(),
+            &d.config.worktree_branch_prefix,
+            d.config.releases_dir.as_deref(),
+            0,
+        )
+    })
+    .unwrap();
     assert_eq!(
         (base.kind, base.sha.as_str()),
         (task_worker::BaseKind::Main, main_sha.as_str())
@@ -709,7 +718,16 @@ fn worktree_base_of_a_tree_child_is_the_parent_base() {
         },
         Some(main_sha.clone()),
     ));
-    let base = d.worktree_base_for(&child, repo.path()).unwrap();
+    let base = wait_for_repo_facts(&d.repo_facts, || {
+        d.repo_facts.base_for(
+            &child,
+            repo.path(),
+            &d.config.worktree_branch_prefix,
+            d.config.releases_dir.as_deref(),
+            0,
+        )
+    })
+    .unwrap();
     assert_eq!(
         (base.kind, base.sha.as_str()),
         (task_worker::BaseKind::Parent, main_sha.as_str())
@@ -717,7 +735,16 @@ fn worktree_base_of_a_tree_child_is_the_parent_base() {
     // 基点がこのリポジトリで解決できない（別のリポジトリの sha）: 親のブランチの HEAD。
     child.tree.as_mut().unwrap().base_commit =
         Some("0123456789abcdef0123456789abcdef01234567".into());
-    let base = d.worktree_base_for(&child, repo.path()).unwrap();
+    let base = wait_for_repo_facts(&d.repo_facts, || {
+        d.repo_facts.base_for(
+            &child,
+            repo.path(),
+            &d.config.worktree_branch_prefix,
+            d.config.releases_dir.as_deref(),
+            0,
+        )
+    })
+    .unwrap();
     assert_eq!(
         (base.kind, base.sha.as_str()),
         (task_worker::BaseKind::Parent, parent_head.as_str())

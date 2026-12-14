@@ -106,7 +106,7 @@ pub(super) fn prerequisite_events(
 
 pub(super) async fn tick_n(d: &mut Dispatcher, n: usize) {
     for _ in 0..n {
-        d.tick().unwrap();
+        tick_after_repo_facts(d).unwrap();
         // infra 再試行のバックオフで隠れないよう毎 tick 外す（繰り返しが起きるなら見えるように）。
         d.supervisor.clear_infra_backoff_for_test();
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -118,7 +118,7 @@ pub(super) async fn tick_n(d: &mut Dispatcher, n: usize) {
 pub(super) async fn tick_until(d: &mut Dispatcher, mut pred: impl FnMut() -> bool) {
     let started = std::time::Instant::now();
     loop {
-        d.tick().unwrap();
+        tick_after_repo_facts(d).unwrap();
         d.supervisor.clear_infra_backoff_for_test();
         if pred() {
             return;
@@ -198,7 +198,7 @@ async fn browser_ledger_gate_stale_release_blocks_and_resumes_after_regeneration
     assert_eq!(adapter.calls.load(Ordering::SeqCst), 0);
 
     write_ledger(&ledger, RELEASE, true);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let events = store.events_for(task.id).unwrap();
     assert!(events.iter().any(|(_, e)| matches!(
         e,

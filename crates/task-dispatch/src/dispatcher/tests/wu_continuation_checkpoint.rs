@@ -267,9 +267,11 @@ impl Fixture {
         unit
     }
 
-    /// 1 tick で unit `a` の run を起こし、その run に渡った `RunContext.continuation` の checkpoint の
+    /// repo probe の完了後に unit `a` の run を起こし、その run に渡った `RunContext.continuation` の checkpoint の
     /// `completed` を返す（前置きが無ければ `None`）。
     async fn dispatch_continuation(&self, d: &mut Dispatcher) -> Option<serde_json::Value> {
+        let task = self.store.get(self.task).unwrap().unwrap();
+        wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(&task));
         d.tick().unwrap();
         tokio::time::timeout(Duration::from_secs(10), self.started.notified())
             .await

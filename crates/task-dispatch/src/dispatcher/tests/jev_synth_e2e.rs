@@ -28,7 +28,7 @@ async fn synth_record(
     if let Some(item) = item {
         d.classification_board().put(&task.id.to_string(), item);
     }
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let run_id = store
         .events_for(task.id)
         .unwrap()
@@ -47,7 +47,7 @@ async fn synth_record(
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
     }
     let run = store.decision_log_run_get(&run_id).unwrap().unwrap();
     let rec = routing_decided(&store, &task);

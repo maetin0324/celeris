@@ -76,9 +76,9 @@ async fn knowledge_ops_counted_at_the_entry_are_stored_on_the_worker_run_metrics
     .unwrap();
     let adapter = Arc::new(KnowledgeUsingAdapter { env: Vec::new() });
     let mut d = dispatcher(store.clone(), adapter, 1);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     await_worker_completion(&mut d, task.id).await;
-    assert_eq!(d.tick().unwrap().finished, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().finished, 1);
 
     let metrics = store
         .events_for(task.id)

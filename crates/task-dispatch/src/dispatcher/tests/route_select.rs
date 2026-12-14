@@ -609,7 +609,7 @@ async fn route_select_dispatch_run_launches_the_selected_harness_model_and_accou
     });
     store.insert(&task).unwrap();
 
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     let run_id = d
         .supervisor
         .runs()
@@ -735,7 +735,7 @@ async fn route_select_dispatch_run_without_a_route_starts_nothing() {
     for t in [&unknown, &coding] {
         store.insert(t).unwrap();
     }
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     for t in [&unknown, &coding] {
         assert_eq!(store.get(t.id).unwrap().unwrap().status, Status::Ready);
         assert!(
@@ -752,13 +752,13 @@ async fn route_select_dispatch_run_without_a_route_starts_nothing() {
     }
     // The refusal is recorded once, not on every tick.
     let before = progress_msgs(&store, coding.id).len();
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     assert_eq!(progress_msgs(&store, coding.id).len(), before);
 
     // claude_oauth admits an account now, but claude_code has no adapter: fail closed.
     d.set_llm_route_registry(r);
     store.insert(&no_adapter).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     assert_eq!(
         store.get(no_adapter.id).unwrap().unwrap().status,
         Status::Ready

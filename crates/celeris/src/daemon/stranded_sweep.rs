@@ -1,12 +1,8 @@
 //! Periodic, deterministic detection of completed task branches.
 
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    process::Command,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, path::PathBuf, process::Command, sync::Arc, time::Duration};
+
+use crate::single_flight::SingleFlight;
 
 use task_core::{InstanceRole, RepoId, SharedRole, SqliteStore, Status, WorkspaceSpec};
 use time::OffsetDateTime;
@@ -219,40 +215,6 @@ fn git_output(repo: &PathBuf, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// ADR 2026-10-12-stranded-sweep-single-flight D1: at most one sweep runs at a time. The slot is
-/// released by [`FlightGuard`]'s drop, so an error or a panic inside the sweep frees it as well.
-#[derive(Default)]
-pub(crate) struct SingleFlight {
-    started: Mutex<Option<Instant>>,
-}
-
-pub(crate) struct FlightGuard(Arc<SingleFlight>);
-
-impl SingleFlight {
-    /// Takes the slot, or returns how long the sweep holding it has been running.
-    pub(crate) fn try_begin(self: &Arc<Self>) -> Result<FlightGuard, Duration> {
-        let mut started = self
-            .started
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(at) = *started {
-            return Err(at.elapsed());
-        }
-        *started = Some(Instant::now());
-        Ok(FlightGuard(Arc::clone(self)))
-    }
-}
-
-impl Drop for FlightGuard {
-    fn drop(&mut self) {
-        *self
-            .0
-            .started
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
-}
-
 pub(crate) fn spawn(store: Arc<SqliteStore>, role: SharedRole) -> tokio::task::JoinHandle<()> {
     let flight = Arc::new(SingleFlight::default());
     tokio::spawn(periodic(INTERVAL, move || {
@@ -283,6 +245,7 @@ pub(crate) fn spawn(store: Arc<SqliteStore>, role: SharedRole) -> tokio::task::J
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test(start_paused = true)]

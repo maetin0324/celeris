@@ -105,7 +105,7 @@ async fn run_lane(canary: bool, ts_side: bool, script: Option<Arc<FakeScript>>) 
     let mut d = dispatcher(store.clone(), question_adapter(), 1);
     d.set_script_domain_store(sqlite.clone());
     d.set_policy_script(script.map(|s| s as Arc<dyn PolicyScript>));
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     d.wait_script_compares().await;
     let records = store
         .events_for(task.id)
@@ -447,7 +447,7 @@ async fn rollback_write_failure_treated_as_rust() {
     );
     let task = task_on_side(ws.path(), &generation, true);
     store.insert(&task).unwrap();
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     d.wait_script_compares().await;
     // TS の側の task でも TS を呼ばず、記録もしない（mode `rust` と同じ）。
     let lane = routing_decided(&store, &task).decision.lane;
@@ -456,7 +456,7 @@ async fn rollback_write_failure_treated_as_rust() {
     assert_eq!(forced_rust(&d), [ScriptDomain::LaneRules]);
     // 書けるようになった次の tick で表を `rust` に戻し、process の中の扱いを外す。
     flaky.fail.store(false, Ordering::SeqCst);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(forced_rust(&d).is_empty());
     let row = sqlite.script_domain_mode("lane_rules").unwrap();
     assert_eq!(row.mode, ScriptMode::Rust);

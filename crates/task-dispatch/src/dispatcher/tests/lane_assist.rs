@@ -73,7 +73,7 @@ fn dispatch_once(
     if let Some(item) = board_entry {
         d.classification_board().put(&task.id.to_string(), item);
     }
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     (routing_decided(&store, &task), task)
 }
 
@@ -305,7 +305,7 @@ fn dispatch_with_override(
     if let Some(item) = board {
         d.classification_board().put(&task.id.to_string(), item);
     }
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     (routing_decided(&store, &task), task)
 }
 
@@ -395,8 +395,8 @@ async fn jev_classification_cost_is_metered_once_per_campaign() {
         let mut d = dispatcher(store.clone(), question_adapter(), 1);
         d.set_routing_mode(RoutingMode::DecisionAssisted);
         d.classification_board().put(&task.id.to_string(), item);
-        d.tick().unwrap();
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         let rows: Vec<_> = sqlite
             .decision_log_usage_list(Some("camp-j"))
             .unwrap()
@@ -459,8 +459,8 @@ async fn jev_calls_are_kept_per_call_and_missing_cost_stays_null() {
     ok.entry.cost_usd = Some(0.0004);
     board.put(&subject, ok);
     board.put(&subject, jev_ok(SpecificityHint::InsufficientInfo));
-    d.tick().unwrap();
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let rows = jev_rows(&sqlite);
     assert_eq!(
         rows.len(),
@@ -546,7 +546,7 @@ async fn task_override_evidence_mode_none_is_recorded_without_a_table_version() 
         .set_task_routing_override(task.id, &o, "2026-10-17")
         .unwrap();
     let mut d = dispatcher(store.clone(), question_adapter(), 1);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let rec = routing_decided(&store, &task);
     let resolved = resolved_of(&rec).expect("解決結果が判断 record に残る");
     assert_eq!(
@@ -665,7 +665,7 @@ async fn normal_tick_provenance_survives_reopen_export_and_reload() {
             tasks.push((name, task));
         }
         for _ in 0..400 {
-            d.tick().unwrap();
+            tick_after_repo_facts(&mut d).unwrap();
             let done = tasks.iter().all(|(_, t)| {
                 store
                     .events_for(t.id)
@@ -679,8 +679,8 @@ async fn normal_tick_provenance_survives_reopen_export_and_reload() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         // 再投影（もう一度 tick）しても二重計上しない。
-        d.tick().unwrap();
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         for (_, t) in &tasks {
             let run_id = store
                 .events_for(t.id)
@@ -830,7 +830,7 @@ async fn unclassified_subject_waits_for_the_classification_then_launches_with_it
         let mut d = dispatcher(store.clone(), question_adapter(), 1);
         d.set_routing_mode(RoutingMode::DecisionAssisted);
         d.set_classification_wait(Some(Duration::from_secs(20)));
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         assert_eq!(
             dispatched_count(&store, &task),
             0,
@@ -839,7 +839,7 @@ async fn unclassified_subject_waits_for_the_classification_then_launches_with_it
         assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Ready);
         let expected = item.entry.status.clone();
         d.classification_board().put(&task.id.to_string(), item);
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         let assist = lane_assist_of(&routing_decided(&store, &task)).unwrap();
         assert_eq!(assist.classifier_status, expected);
     }
@@ -857,12 +857,12 @@ async fn classification_wait_is_bounded_by_the_injected_clock() {
     d.test_hooks.policy_clock = Some(clock.clone());
     d.set_routing_mode(RoutingMode::DecisionAssisted);
     d.set_classification_wait(Some(Duration::from_secs(20)));
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     *clock.lock().unwrap() += Duration::from_secs(19);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(dispatched_count(&store, &task), 0);
     *clock.lock().unwrap() += Duration::from_secs(2);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let assist = lane_assist_of(&routing_decided(&store, &task)).unwrap();
     assert_eq!(assist.classifier_status, ClassifierStatus::NotAttempted);
 }
@@ -881,7 +881,7 @@ async fn no_classification_wait_when_the_stage_is_off_or_mode_is_fixed() {
         let mut d = dispatcher(store.clone(), question_adapter(), 1);
         d.set_routing_mode(mode);
         d.set_classification_wait(wait);
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         assert_eq!(dispatched_count(&store, &task), 1);
     }
 }
@@ -906,7 +906,7 @@ async fn ready_work_unit_launches_only_after_its_own_unit_is_classified() {
     assert_eq!(dispatched_count(&store, &task), 0);
     d.classification_board()
         .put(&a.id, jev_ok(SpecificityHint::NeedsInvestigationDesign));
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(d.dispatch_one(task.clone(), Some(a.clone()), now).unwrap());
     let assist = lane_assist_of(&routing_decided(&store, &task)).unwrap();
     assert_eq!(assist.classifier_status, ClassifierStatus::JevOk);

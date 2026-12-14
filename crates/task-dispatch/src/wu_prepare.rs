@@ -125,6 +125,8 @@ struct Flight {
     worker: Option<JoinHandle<Answer>>,
     /// 回収した答えと回収した時刻。
     answer: Option<(Answer, Instant)>,
+    /// 終わったが未回収の worker を [`WuPrepareRuns::pending`] が 1 回見た。
+    seen_done: bool,
 }
 
 impl Flight {
@@ -261,6 +263,7 @@ impl WuPrepareRuns {
                         started: Instant::now(),
                         worker: Some(worker),
                         answer: None,
+                        seen_done: false,
                     },
                 );
             }
@@ -268,6 +271,22 @@ impl WuPrepareRuns {
                 tracing::warn!(work_unit_id = %key.0, error = %e, "could not start the work unit prepare worker");
             }
         }
+    }
+
+    /// 次の tick の入口が読む答えを待っているか（`TickReport::wu_prepare_pending`）: worker が走っている、または終わったが未回収で、
+    /// それをまだ 1 回も報告していない。未回収の答えを報告するのは 1 回だけにする（admission がこの fact より前で止まり続ける WU の
+    /// 答えは読まれないので、待ちの間ずっと pending にしない）。
+    pub(crate) fn pending(&mut self) -> bool {
+        let mut pending = false;
+        for flight in self.flights.values_mut() {
+            if flight.is_running() {
+                pending = true;
+            } else if flight.worker.is_some() && !flight.seen_done {
+                flight.seen_done = true;
+                pending = true;
+            }
+        }
+        pending
     }
 
     /// 試験用: `wu_id` の worker の終わりを待って回収する（出来事待ち）。

@@ -624,6 +624,9 @@ pub struct TickReport {
     pub eval_started: usize,
     /// tick の段ごとの所要時間（µs、実行順。`tick_steps.rs`）。判断には使わない。
     pub step_us: Vec<(&'static str, u64)>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §20: WU の起動の用意の worker の答えを、入口がまだ読んでいない（走っている・終わったが
+    /// 未読）。この間 dispatch はその WU を見送っており、次の tick で進むので、dagbench の drive は静止と数えない。
+    pub wu_prepare_pending: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1681,6 +1684,7 @@ impl Dispatcher {
         let cos_parts = self.tick_cos_chat_launch();
         steps.mark_with("tick_cos_chat_launch", cos_parts);
         report.in_flight = self.in_flight();
+        report.wu_prepare_pending = self.coord.wu_prepare_runs().pending();
         report.idle = self.is_idle()?;
         steps.mark("in_flight_and_is_idle");
         // Use the same injected clock as the rest of dispatch; the feed never performs I/O outside the store.

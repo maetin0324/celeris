@@ -1140,9 +1140,10 @@ impl CelerisSide {
     }
 
     /// 静止（全ての in-flight が論理時計待ちで、tick を回しても何も起きない）か。`reads_pending` は dispatcher が答えを
-    /// 待つ repo facts の読み（[`task_dispatch::repo_facts::RepoFacts::pending_reads`]）が走っているか。その間 dispatcher は
-    /// dispatch を見送っており、読みが答えれば次の tick で起こすので、静止と数えない（ADR 2026-12-13-tick-git-nfs-stall
-    /// 付記「dagbench の drive と repo facts の読み」）。
+    /// 待つ tick の外の読みが残っているか: repo facts の読み（[`task_dispatch::repo_facts::RepoFacts::pending_reads`]）が
+    /// 走っている、または WU の起動の用意の答えを入口がまだ読んでいない（`TickReport::wu_prepare_pending`）。その間
+    /// dispatcher は dispatch を見送っており、答えが揃えば次の tick で起こすので、静止と数えない（ADR 2026-12-13-tick-git-nfs-stall
+    /// 付記「dagbench の drive と repo facts の読み」・§20）。
     fn quiescent(&self, reads_pending: bool, last_gen: &mut u64, stable: &mut u32) -> bool {
         let st = self.shared.clock.lock();
         let all_sleeping = self.dispatcher.in_flight() == st.worker_sleepers
@@ -1159,10 +1160,9 @@ impl CelerisSide {
     /// 全 campaign を投入し、全 root task が終端になるまで tick を回す。投入は scenario の到着間隔に従い
     /// 論理時計の上で行う。観測上限（論理秒・壁時計）を超えたら Err。静止して次の出来事が無く、来る poll も無い
     /// （`waiting` の wait が無い、または poll が無効）ときも、上限を待たずに理由の文で Err（[`Self::check_stall`]）。
-    /// dispatcher が答えを待つ repo facts の読みが走っている間は静止と数えない（[`Self::quiescent`]）。
+    /// dispatcher が答えを待つ repo facts の読みと WU の起動の用意が残っている間は静止と数えない（[`Self::quiescent`]）。
     pub async fn drive(&mut self, t: &dyn Transport) -> Result<DriveReport, String> {
-        let n = self.shared.spec.point.concurrent_campaigns;
-        let started = Instant::now();
+        let (n, started) = (self.shared.spec.point.concurrent_campaigns, Instant::now());
         let cap_wall = Duration::from_secs(self.shared.spec.caps.max_wall_secs);
         let cap_logical = self.shared.spec.caps.max_logical_secs;
         let (mut last_gen, mut stable, mut ticks) = (u64::MAX, 0u32, 0u64);
@@ -1184,11 +1184,11 @@ impl CelerisSide {
                 self.submit(t, i)?;
                 self.shared.clock.bump();
             }
-            self.dispatcher.tick().map_err(|e| e.to_string())?;
+            let mut report = self.dispatcher.tick().map_err(|e| e.to_string())?;
             ticks += 1;
             // 通知主導: 有界 blocking receive（この待ちが tick の間隔を兼ねる）。完了状態の polling ではない。
             if self.pump_notices()? > 0 {
-                self.dispatcher.tick().map_err(|e| e.to_string())?;
+                report = self.dispatcher.tick().map_err(|e| e.to_string())?;
             }
             // Completion is published only after the WorkUnit's independent check passes.
             for c in &self.submitted {
@@ -1221,7 +1221,8 @@ impl CelerisSide {
                 ));
             }
             let reads = self.dispatcher.repo_facts().pending_reads();
-            if self.quiescent(reads.is_pending(), &mut last_gen, &mut stable) {
+            let pending = reads.is_pending() || report.wu_prepare_pending;
+            if self.quiescent(pending, &mut last_gen, &mut stable) {
                 let next_sleeper = self.shared.clock.lock().sleepers.values().min().copied();
                 let next_arrival = (self.submitted.len() < n)
                     .then(|| self.shared.spec.arrival(self.submitted.len()));

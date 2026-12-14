@@ -675,6 +675,9 @@ task 01M9T1CGCHWKGSQB93PNDQ4NAR の attempt 2（進捗 `agent-docs/progress/2026
 6. 撤去: 入口の中の同期の git の呼び出し（`commit_child_branch`・`rev_parse`・`is_ancestor`・`observe_behind_target`・`sync_onto_target` の tick の
    thread での呼び出し）。`dispatcher/behind_target.rs` の `review_target` は worker が使うので `crate::pre_review_sync::review_target` に移した（写しは
    残さない）。`commit_child_branch` の commit の部分は `crate::integration::commit_child_worktree` に分け、段の統合と worker が同じ関数を使う。
+   仕事を作る関数（`pre_review_sync::job`）・target の材料（`target_spec`。`review_target_ref` も使う）・fallback の HEAD（`fallback_head`。
+   `review_spawn.rs` から移した）・behind の記録（`record_behind`）は `pre_review_sync` に置いた（`Dispatcher` の method と dispatcher module の行を
+   増やさない。repo health の `size.responsibility-growth`）。
 7. 不変条件: tick の thread は review の同期の git を待たない（`tick_git_stall_review_sync_tick_returns_while_rebase_blocks`）。git が返った後の入口は
    今までと同じ snapshot（`ReviewTargetSynced` の target・before・reviewed）で review を起こす（同じ試験と `target_sync.rs` の既存の 30 件余り。読みの判断の
    code は今までの loop と同じ分岐）。同期の途中の再起動の後は、前の worker が錠を手放すまで同期を始めず、やり直す（`…_restart_resyncs_after_the_old_worker`）。

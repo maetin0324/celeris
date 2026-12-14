@@ -48,7 +48,7 @@ trace が確かめた原因:
    `tokio::task::spawn_blocking`（stranded_sweep・phase_integration の `integrate`・worker_task）、`task_ops::changes::run` の `CmdOutput.timed_out`（打ち切りの区別）、
    `store.delivery_save(Some(old), &d)` の CAS、`instance_set_role_if` の transaction 内判定、`task_ops::workspace::read_marker`（worktree の branch・base の記録）、
    `delivery::prepares_in_flight`（process 内の数を drain に足す先例）、`tests/instance_handoff.rs` の handoff の試験、`dagbench_process.rs` の
-   「試験専用の git を PATH の先頭に置き、印で止める」shim。
+   「試験専用の git を PATH の先頭に置き、印で止める」shim（D5 で止める git が消えたので §14 で撤去した。同じ形の fake git は `tick_git_stall` の試験が持つ）。
 4. 選択肢: §3。採用は「tick の thread は登録 repo に git を起こさない」を原則にし、配送の pass を tick の外の SingleFlight の blocking worker へ、worktree の
    base の解決を repo ごとの probe（blocking worker）へ移し、tick は結果を読むだけにする。打ち切りは「不明」として行を書かない。
 5. 新しい状態・分岐・fallback・port:
@@ -360,3 +360,48 @@ D5 の「不明は `None`（共有）にも `HEAD` への fallback にもしな�
 - 残る制約: commit の peel（`<sha>^{commit}`。木の子の `base_commit` と本番の current）は exit 1 を「この repo に無い」とする規則のまま。git に object の 3 値の問い合わせが無いため。object が読めないときは親の branch・main に倒れうる（以前から同じ）。
 - 残る制約: 読めない `.git`（chmod 000）も git は plain の dir と同じ「not a git repository」と報告し、`Ok(None)`（共有）になる。「`.git` があれば不明」とする案を試したが、中身の空の `.git` の dir（git が repo と認めない。この host の `/tmp/.git`）も不明になり、`/tmp` を workspace に使う dispatcher の fixture が 30 秒待って落ちた。IO の失敗と不正な `.git` を分ける規則は別に決める（進捗の提案）。
 - 範囲外で残すもの（進捗の提案に書く）: `repo_facts::RepoFacts::base_for` の `repo.is_dir()` の前置きは stat の失敗も `Ok(None)` にする。`resolve_base` は本番の呼び出し元が無く、不明を `None` に畳む（`lib.rs` の再 export と `task_repos/tests.rs` が使う）。`git_within` は `task_ops::changes::run` と同じ上限つき起動を別に持つ（crate が互いに依存しない）。
+
+## 14. campaign-boundary: 待ちの run の終わりの停止点を SQLite の更新から取る（2026-12-14）
+
+`crates/campaign/tests/dagbench_process.rs` の `recovery_notice_after_wait_stall_repro`（[ADR 2026-12-12-dagbench-notice-after-wait-stall](2026-12-12-dagbench-notice-after-wait-stall.md)
+の再現）は、待ちの run の終わりの tx 1（`write_run_end`。WU の `blocked(cluster_jobs)` と wait 行）と tx 2（`run_index_finish`。`runs` の行を `waiting` で閉じる）の
+間で control 1 を殺す。停止点は、その間に dispatcher の thread が `task_workspaces_for` から起こしていた `git rev-parse --git-dir` を捕まえる試験専用の
+git（`PATH` の先頭の shim と `git_probe` role）だった。
+
+実装前 brief:
+1. 原因: D5 で既存の worktree は marker が正本になり、tx 1 と tx 2 の間の同期 git が消えた。間に残るのは store の読み書き・marker と台帳の file の読みだけで、
+   campaign の code（stub の adapter・poller・ext の backend）も外部の process も呼ばれない。shim は発火せず、control 1 は最後まで走って exit 0 になる
+   （`the git shim did not fire …; control 1 exited … 0`、nextest exit 100）。
+2. owner: tx 1・tx 2 の順序は `task_dispatch::dispatcher::worker_finish`（高 risk class `worker-finish`）、その狭い試験境界は `TestHooks::halt_after_wu_transition`
+   （`cluster_job_wait::wait_lost_run_end_continuation_carries_the_job_results_without_a_checkpoint` が同じ境界の回復を単体で固定する）。process を越えた再現
+   （control の kill・通知の引き継ぎ・Tripwire の `lost_result_probe`）は campaign の試験 file が持つ。
+3. 再利用: 旧 `git_probe` の SQL の条件（exp-uring の wait 行が `waiting`、その run の `runs` の行が `running`）、Tripwire の `park`（出来事を stdout に出して
+   observer の SIGKILL まで進まない）、`Insurance::line`、`OwnedProc::kill`、SQLite の update hook と自動拡張（rusqlite の `auto_extension` と `ffi`）。
+4. 比べた案:
+   - 別の git の呼び出しを shim で捕まえる: tx 1 と tx 2 の間に git は残っていない。`rev-parse --git-dir` を戻すのは D1・D5 に反する。
+   - `halt_after_wu_transition` を campaign から使う: `#[cfg(test)]` の `TestHooks` を cargo feature か公開の setter で `Dispatcher` と `CelerisSide` に出すことになり、
+     共通 interface に 1 つの試験のための口と切替を足す。採らない。
+   - 別 process から SQLite の lock・WAL の inotify・行の poll で間を捕まえる: tx 1 と tx 2 の間は約 15 ms で、捕まえるかは時刻と負荷で決まる。決定的でない。
+   - marker を FIFO に替えて読みで止める: 製品の正本の file を試験が書き換え、tx 1 より前の読みでも止まる。採らない。
+   - **採用**: control 1 の process の中だけで、SQLite の自動拡張（`sqlite3_auto_extension`）が開く全ての接続に update hook を置く。hook は `runs` の行の
+     UPDATE のたびに、別の読み取り専用の接続で commit 済みの状態を読み、更新された行が「exp-uring の `waiting` の wait 行の run で、まだ `running`」の行なら
+     `CONTROL_RUN_END_HALTED wu=… wait=… run=…` を stdout に出し、その thread を止める。試験はその行を読んでから control 1 を SIGKILL する。
+5. 新しい状態・分岐・fallback・port: 製品には無し。試験の control の設定（`DAGBENCH_TEST_CTL` の JSON）に止める WU の key（`halt_run_end`）を足す。
+   hook は control の role の process の中で、その key があるときだけ登録する。
+6. 撤去: `write_git_shim`、`git_probe_role` と role `git_probe`、`DAGBENCH_GIT_PROBE_DB`、control 1 の `PATH` の書き換え、shim を停止点とする説明と assert の文。
+7. 不変条件: kill の時点で tx 1 は commit 済み（WU は `blocked(cluster_jobs)`、wait 行は `waiting`）、`runs` の行は `running`、tx 2 は commit されていない。
+   control 2 の continuation は job の結果を受け取り、同じ論理 job に新しい wait を開かない（Tripwire の `lost_result_probe`）。全ての通知が ack される。
+
+決定と理由:
+- 停止点は「tx 1 の commit の後に、対象の run の `runs` の行を変える最初の文」。update hook は dispatcher の thread の `sqlite3_step` の中で、文が終わる前・
+  commit の前に同期で呼ばれる。hook が戻らない限り tx 2 は commit されない。hook が読むのは別の接続の commit 済みの状態なので、tx 1 の中の UPDATE では
+  wait 行がまだ見えず止まらない。判定は行と状態だけで決まり、時刻・負荷に依らない。
+- 旧 shim は tx 1 の後の最初の `rev-parse --git-dir`（`kb_use` の前）で止めた。新しい停止点は同じ区間の終わり（`run_index_finish` の UPDATE）にある。どちらも
+  kill の後の DB は「wait 行は `waiting`、`runs` の行は `running`、`WorkerFinished`・`CheckpointSaved` が無い」で同じ。区間の中の他の書き込み（write-set・
+  決定の要求）はこの scenario では無い。
+- 止める run は出来事の行が名指しし、試験は kill の後に DB の wait 行と run の行がその id と一致することを確かめる。
+- 検出力: tx 1 と tx 2 が 1 つの transaction になる（dagbench-notice ADR §2 の A）と、commit 済みの状態に「wait 行は `waiting`、run は `running`」が現れず
+  hook は止めない。control 1 は最後まで走り、試験は「境界に届かずに終わった」で落ちる（旧 shim の「発火しなかった」と同じ）。そのときは停止点が無くなったことを
+  試験の契約として書き直す。
+- 自動拡張は process 全体に効く。control の role は試験 binary を role ごとに起こし直した専用の process なので、他の試験と observer の接続には置かれない。
+- D6 の `task_ops::delivery::begin`、task-api、`task-ops/src/stranded.rs`、DB・config、製品の code は変えない。

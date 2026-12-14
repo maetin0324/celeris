@@ -1,7 +1,7 @@
 ---
 title: tick の外に残った同期 git を、結果を使う単位ごとに blocking worker へ移す（片付けの単位と review の起動の前の同期）
 tasks: [01M9T1CGCHWKGSQB93PNDQ4NAR]
-status: done
+status: blocked
 updated: 2026-12-14
 ---
 # tick の外に残った同期 git を、結果を使う単位ごとに blocking worker へ移す（片付けの単位と review の起動の前の同期）
@@ -21,6 +21,8 @@ updated: 2026-12-14
   「git の結果を待つ」状態と、待つ間の見送り・再起動の後のやり直しの規則を単位ごとに決める必要があり、1 回の run の範囲を超える（「提案」1）。
   `worker_finish.rs` の `repair_git` は高 risk の path class `worker-finish` に当たる。
 - 設計（待つ間の見せ方・daemon の再起動の扱い・残した単位の共通の理由）は [ADR 2026-12-13-tick-git-nfs-stall §17・§18](../adr/2026-12-13-tick-git-nfs-stall.md)。
+- attempt 3 では code を変えず、範囲（この差分で取り込み残りを別 task に分けるか、この task のまま残り 5 つも移すか）を人の決定
+  （`result.json` の `decisions`、key `remaining-units-scope`）に出した。答えが出るまで status は `blocked`（下の節「attempt 3」）。
 - 01M9R6N4KZH4 の提案 2（`task_ops::delivery::begin` の打ち切り）・提案 4（D3 の notice・`is_dirty`・D5 の残り）・提案 5（登録 repo の置き場・NFS・host の設定）
   には手を入れていない。DB・config・systemd は変えていない。
 
@@ -211,6 +213,26 @@ attempt 1 の review は、受け入れ条件 0〜5 は合格、条件 6 で「�
    1 tick 以上後に出る。
 5. handoff: draining の instance は走っている同期を `in_flight` に数えて待つ。`handoff deferred` が同期の間続くことがある（上限は §16 のまま）。
 
+## attempt 3（再提出）: 範囲の決定を人に求める
+attempt 2 の review は、受け入れ条件 0〜5・7〜10 を合格とし、条件 6 で attempt 1 と同じ範囲の問いを `[needs-human]` で出した:
+「(1) 片付けと review の起動の前の同期を移した範囲で取り込み、残り（`ensure_blocking`・`wu_base.rs`・`integration.rs`・`integration_wait`・
+`worker_finish::repair_git`）を提案 1 の (b)〜(e) の順に別 task に分けるか、(2) この task のまま残り 5 つも移すか」。
+run の前置きに人の答えは無かった。
+
+- 判断: attempt 3 では code を変えず、この問いを `result.json` の `decisions`（key `remaining-units-scope`、`needed_before: ["self"]`）で人に出した。
+  理由は次の 2 つ。
+  - attempt 2 は答えを待たずに 1 単位（review の同期）を移して再提出したが、review は同じ問いでまた止まった。名指しの 5 つが残る限り、
+    差分を足しても同じ問いが出る。
+  - 残りの 5 つは、どれも単位ごとに「git の結果を待つ」状態と見送りの規則の設計（ADR の節）・再現の試験・修正が要る（表の #5〜#8・#12 の理由）。
+    `repair_git` は高 risk の path class `worker-finish` に当たり、`integration_wait` は task-core の `TaskWait` の原因と画面に及ぶ。
+    1 回の run（7200 s。`test-affected.sh` だけで約 14 分）に 5 つ全ては入らない。
+- 推奨は (1)。答えが (1) なら次の run がこの差分のまま再提出し、提案 1 の (b)〜(e) を別 task の下書きとして起票する。答えが (2) なら次の run が
+  この task を (b)〜(e) の子 task に分ける（1 単位ずつ設計 review と再現の試験を置く）。
+- code・ADR・試験は attempt 2 の提出から変えていない。この節・「結論」の 1 項目・front matter（status `blocked`）・「提案」4 だけを変えた。
+
+### 検査（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
+この節を足した commit の HEAD で再実行した。結果は下の行に書く。
+
 ## 未解決
 - 表の「残した」行（#5〜#9、#10b、#11、#12、#14〜#18）は tick の thread で git を待つ。heartbeat・handoff はそこで止まりうる。
 - 再起動の直後、repo facts（D5）が揃う前の review の入口は作業場所を読めず（`task_workspaces_for` が `None`）、同期を省いて review を起こす
@@ -229,3 +251,6 @@ attempt 1 の review は、受け入れ条件 0〜5 は合格、条件 6 で「�
    (e) CoS の root 完了の要約の事実（#14）、評価 run の起動（#15）、`doc_gardener`（#17）。
 2. #16 の一部と #18 が tick の thread かを確かめ、trace の表に足す。
 3. 再起動の直後の review の入口は、repo facts が揃うまで見送る（同期を省かない）。`task_workspaces_for` の `None` を「答えが無い」と「作業場所が無い」に分ける。
+4. 試験の既定 `TestHooks::review_sync_off_tick = false` では、review の入口が同期の worker の終わりをその場で待つ（本番に無い順序）。本番の順序
+   （入口が見送り、次の tick で読みを使う）を通る試験は `tick_git_stall_review_sync_` の 2 件だけ。review の流れの代表的な試験を off-tick の既定に寄せるか、
+   既定を本番と同じにする（attempt 2 の review の health の advisory `test_change_unjustified`）。

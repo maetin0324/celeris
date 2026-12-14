@@ -26,6 +26,10 @@ pub(in crate::dispatcher) struct TestHooks {
     /// lease の回収を決めた直後（`reclaim_expired_leases` が snapshot の lease で回収の理由を得た後、回収の書き込みの前）
     /// に 1 回だけ呼ぶ一回フック（`take` する）。別の接続（保持者の instance の store）の `renew_lease` の割り込みを再現する。
     pub(in crate::dispatcher) after_reclaim_decision: Option<Box<dyn FnOnce(TaskId) + Send>>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §18: `true` なら review の入口は同期の worker を起こして待たずに見送る（本番と同じ）。
+    /// 既定の `false` では、入口が起こした worker の終わりをその場で待って読みを使う（同じ worker の経路を通り、review の
+    /// 起動の tick を同期を tick の中で走らせていた時と揃える。既存の試験の tick の数を変えない）。
+    pub(in crate::dispatcher) review_sync_off_tick: bool,
 }
 
 /// Prepare through the existing query path, waking on flight completion rather than elapsed sleep.

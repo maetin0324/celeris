@@ -3,6 +3,7 @@
 use super::route_select::{RouteInput, RoutePick, RouteTrace};
 use super::token_budget::run_watch;
 use super::*;
+use crate::pre_review_sync::{self, RepoSyncReading, SyncedRepo};
 use crate::review::{RepoHealth, artifact_candidates, reviewer_run_required};
 use crate::review_decision;
 use task_core::strategy_critic::critic_subjects;
@@ -104,29 +105,6 @@ fn bound_reviewer_pass(
 
 /// ADR-0120 付記（fallback の解除）: fallback を解いて同期へ戻ったことを示す `WorkerProgress` の接頭辞。
 pub(crate) const FALLBACK_RELEASED_PREFIX: &str = "integration repair fallback released for ";
-
-/// ADR-0120 付記（fallback の解除）: `repo_id` の最新の IntegrationRepair 記録が
-/// `IntegrationRepairExhausted{fallback:true}` なら、そのとき review した未同期 HEAD
-/// （rollback したならその SHA、しなければ `before_sha`）。新しい `IntegrationRepairScheduled` が
-/// 後にあれば `None`。
-fn fallback_head(events: &[(u64, Event)], repo_id: task_core::RepoId) -> Option<&str> {
-    events.iter().rev().find_map(|(_, e)| match e {
-        Event::IntegrationRepairExhausted {
-            repo_id: exhausted_repo,
-            fallback,
-            before_sha,
-            rollback_to_sha,
-            ..
-        } if *exhausted_repo == repo_id => {
-            Some(fallback.then(|| rollback_to_sha.as_deref().unwrap_or(before_sha.as_str())))
-        }
-        Event::IntegrationRepairScheduled {
-            repo_id: scheduled_repo,
-            ..
-        } if *scheduled_repo == repo_id => Some(None),
-        _ => None,
-    })?
-}
 
 pub(crate) struct ReviewSync {
     pub(crate) repo_id: task_core::RepoId,
@@ -375,7 +353,11 @@ impl Dispatcher {
             .map_err(|e| StoreError::Invalid(format!("review lock: {e}")))?;
         match lock.try_lock() {
             Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                // ADR 2026-12-13-tick-git-nfs-stall §18: this process's review sync worker may hold the lock.
+                self.coord.review_sync_runs().report_running(task_id);
+                return Ok(false);
+            }
             Err(std::fs::TryLockError::Error(e)) => {
                 return Err(StoreError::Invalid(format!("review lock: {e}")).into());
             }
@@ -456,9 +438,7 @@ impl Dispatcher {
         // Tree children historically commit their remaining run output on completion.
         // Move that same commit before review so the inspected commit is the one merged
         // into the parent stage; a failed commit remains dirty and stops in the sync.
-        if task_core::tree::is_tree_child(&task) {
-            let _ = self.commit_child_branch(&task);
-        }
+        // ADR 2026-12-13-tick-git-nfs-stall §18: the commit and the sync run off the tick (`pre_review_sync`).
         let mut synced = Vec::new();
         let mut sync_guards = Vec::new();
         let remote_workspace = matches!(&task.workspace, task_core::WorkspaceSpec::Remote { .. })
@@ -472,218 +452,212 @@ impl Dispatcher {
                 ),
             )?;
         }
-        // Legacy projectless worktrees have no RepoId for the durable candidate event;
-        // keep their existing review/integration semantics until they are registered.
-        if !remote_workspace
-            && !task.repos.is_empty()
-            && let Some(workspaces) = self.task_workspaces_for(&task)
-        {
-            for repo in &workspaces.repos {
-                let Some(worktree) = &repo.worktree else {
-                    continue;
-                };
-                if !worktree.dir.is_dir() {
+        let (events, ws) = (
+            self.store.events_for(task_id)?,
+            self.task_workspaces_for(&task),
+        );
+        let prefix = &self.config.worktree_branch_prefix;
+        let job = pre_review_sync::job(&task, &run_id, remote_workspace, ws, &events, |repo_id| {
+            pre_review_sync::target_spec(&self.store, prefix, &task, repo_id)
+        })?;
+        #[cfg(test)]
+        let wait_here = !self.test_hooks.review_sync_off_tick;
+        #[cfg(not(test))]
+        let wait_here = false;
+        let runs = self.coord.review_sync_runs();
+        let Some(readings) = runs.readings(task_id, &job, &review_lock, wait_here) else {
+            return Ok(false);
+        };
+        let read = readings.len();
+        for (site, reading) in job.sites.iter().zip(readings) {
+            let SyncedRepo {
+                target_ref,
+                fallback_released,
+                behind_before,
+                behind_after,
+                pre_sync_head,
+                outcome,
+                head_after,
+                target_after,
+            } = match reading {
+                RepoSyncReading::Skipped => continue,
+                // A failed repair deliberately reviews the restored, unsynced HEAD (ADR-0120 付記、判定は worker).
+                RepoSyncReading::FallbackKept => {
+                    self.store.append_event(task_id, &Event::worker_progress(
+                        run_id.clone(), format!("review target sync skipped for {}: integration repair exhausted; reviewing the unsynced HEAD without a merge candidate", site.name)
+                    ))?;
                     continue;
                 }
-                let Some(reference) = task.repos.iter().find(|r| r.name == repo.name) else {
-                    continue;
-                };
-                let Some(target_ref) =
-                    self.review_target_ref(&task, reference.repo_id, &repo.source)?
-                else {
-                    continue;
-                };
-                // A failed repair deliberately reviews the restored, unsynced HEAD.
-                // ADR-0120 付記（fallback の解除）: その HEAD のままで target を含まない間だけ同期を省く。
-                // branch が変われば（HEAD が動いた・target が祖先になった）通常の同期へ戻り、
-                // merge candidate を記録する。判定は events と git だけから毎回作る（daemon 再起動でも同じ）。
-                let events = self.store.events_for(task_id)?;
-                if let Some(fallback_head) = fallback_head(&events, reference.repo_id) {
-                    let head = crate::integration::rev_parse(&worktree.dir, "HEAD");
-                    let target_contained =
-                        crate::integration::rev_parse(&worktree.dir, &target_ref).is_some_and(
-                            |t| crate::integration::is_ancestor(&worktree.dir, &t, "HEAD"),
-                        );
-                    if head.as_deref() == Some(fallback_head) && !target_contained {
-                        self.store.append_event(task_id, &Event::worker_progress(
-                            run_id.clone(), format!("review target sync skipped for {}: integration repair exhausted; reviewing the unsynced HEAD without a merge candidate", repo.name)
-                        ))?;
-                        continue;
-                    }
-                    let why = if target_contained {
-                        format!("{target_ref} is an ancestor of HEAD")
-                    } else {
+                RepoSyncReading::Synced(synced_repo) => *synced_repo,
+            };
+            if let Some(why) = fallback_released {
+                self.store.append_event(
+                    task_id,
+                    &Event::worker_progress(
+                        run_id.clone(),
                         format!(
-                            "HEAD moved from {fallback_head} to {}",
-                            head.as_deref().unwrap_or("?")
+                            "{FALLBACK_RELEASED_PREFIX}{}: {why}; syncing before review",
+                            site.name
+                        ),
+                    ),
+                )?;
+            }
+            // ADR-0130 D4: sync の前と後の behind（stale 優先の材料。取り込めていれば後は 0 で since が消える）。
+            let (store, now) = (self.store.as_ref(), self.now_utc());
+            let measures = [behind_before, behind_after];
+            crate::pre_review_sync::record_behind(
+                store,
+                task_id,
+                site.repo_id,
+                &target_ref,
+                measures,
+                now,
+            );
+            let (target_sha, before_sha, reviewed_sha) = match outcome {
+                task_ops::changes::SyncOutcome::UpToDate {
+                    target_sha,
+                    head_sha,
+                } => (target_sha, head_sha.clone(), head_sha),
+                task_ops::changes::SyncOutcome::Rebased {
+                    target_sha,
+                    before_sha,
+                    head_sha,
+                    ..
+                } => (target_sha, before_sha, head_sha),
+                task_ops::changes::SyncOutcome::Conflict { target_sha, files } => {
+                    let before_sha = head_after.ok_or_else(|| {
+                        StoreError::Invalid(
+                            "integration repair: cannot read HEAD after rebase abort".into(),
                         )
-                    };
+                    })?;
+                    if self.try_integration_repair(
+                        &task,
+                        site.repo_id,
+                        &target_ref,
+                        &target_sha,
+                        &before_sha,
+                        &files,
+                    )? {
+                        // No checks or reviewer run may observe the conflicted SHA.
+                        return Ok(true);
+                    }
+                    self.store.append_event(
+                        task_id,
+                        &Event::IntegrationRepairExhausted {
+                            work_unit_id: None,
+                            repo_id: site.repo_id,
+                            target_sha: target_sha.clone(),
+                            before_sha,
+                            attempt: task_ops::delivery::MAX_INTEGRATION_REPAIRS,
+                            reason: task_core::IntegrationRepairExhaustReason::LimitReached,
+                            rollback_to_sha: None,
+                            fallback: true,
+                        },
+                    )?;
+                    let message = format!(
+                        "review target sync skipped for {}: rebase onto {target_ref} {target_sha} conflicted in [{}] and was aborted; integration repair limit reached, reviewing the unsynced HEAD without a merge candidate",
+                        site.name,
+                        files.join(", ")
+                    );
+                    tracing::warn!(%task_id, %message);
+                    self.store
+                        .append_event(task_id, &Event::worker_progress(run_id.clone(), message))?;
+                    continue;
+                }
+                task_ops::changes::SyncOutcome::Failed { ref detail }
+                    if pre_review_sync::abort_failed(detail) =>
+                {
+                    if let (Some(before_sha), Some(target_sha)) =
+                        (pre_sync_head.as_deref(), target_after)
+                    {
+                        let already_recorded =
+                            self.store.events_for(task_id)?.iter().any(|(_, e)| {
+                                matches!(e, Event::IntegrationRepairExhausted {
+                                target_sha: recorded_target,
+                                before_sha: recorded_before,
+                                reason: task_core::IntegrationRepairExhaustReason::AbortFailed,
+                                ..
+                            } if recorded_target == &target_sha && recorded_before == before_sha)
+                            });
+                        if !already_recorded {
+                            self.store.append_event(
+                                task_id,
+                                &Event::IntegrationRepairExhausted {
+                                    work_unit_id: None,
+                                    repo_id: site.repo_id,
+                                    target_sha,
+                                    before_sha: before_sha.to_string(),
+                                    attempt: 0,
+                                    reason: task_core::IntegrationRepairExhaustReason::AbortFailed,
+                                    rollback_to_sha: None,
+                                    fallback: false,
+                                },
+                            )?;
+                        }
+                    }
                     self.store.append_event(
                         task_id,
                         &Event::worker_progress(
                             run_id.clone(),
-                            format!(
-                                "{FALLBACK_RELEASED_PREFIX}{}: {why}; syncing before review",
-                                repo.name
-                            ),
+                            format!("integration repair halted for {}: {detail}", site.name),
                         ),
-                    )?;
-                }
-                // ADR-0130 D4: sync の前に behind を測る（stale 優先の材料）。
-                self.observe_behind_target(task_id, reference.repo_id, &worktree.dir, &target_ref);
-                let pre_sync_head = crate::integration::rev_parse(&worktree.dir, "HEAD");
-                let outcome = task_ops::changes::sync_onto_target(&worktree.dir, &target_ref);
-                // ADR-0130 D4: sync の後にも測る（取り込めていれば 0 で since が消える）。
-                self.observe_behind_target(task_id, reference.repo_id, &worktree.dir, &target_ref);
-                let (target_sha, before_sha, reviewed_sha) = match outcome {
-                    task_ops::changes::SyncOutcome::UpToDate {
-                        target_sha,
-                        head_sha,
-                    } => (target_sha, head_sha.clone(), head_sha),
-                    task_ops::changes::SyncOutcome::Rebased {
-                        target_sha,
-                        before_sha,
-                        head_sha,
-                        ..
-                    } => (target_sha, before_sha, head_sha),
-                    task_ops::changes::SyncOutcome::Conflict { target_sha, files } => {
-                        let before_sha = crate::integration::rev_parse(&worktree.dir, "HEAD")
-                            .ok_or_else(|| {
-                                StoreError::Invalid(
-                                    "integration repair: cannot read HEAD after rebase abort"
-                                        .into(),
-                                )
-                            })?;
-                        if self.try_integration_repair(
-                            &task,
-                            reference.repo_id,
-                            &target_ref,
-                            &target_sha,
-                            &before_sha,
-                            &files,
-                        )? {
-                            // No checks or reviewer run may observe the conflicted SHA.
-                            return Ok(true);
-                        }
-                        self.store.append_event(
-                            task_id,
-                            &Event::IntegrationRepairExhausted {
-                                work_unit_id: None,
-                                repo_id: reference.repo_id,
-                                target_sha: target_sha.clone(),
-                                before_sha,
-                                attempt: task_ops::delivery::MAX_INTEGRATION_REPAIRS,
-                                reason: task_core::IntegrationRepairExhaustReason::LimitReached,
-                                rollback_to_sha: None,
-                                fallback: true,
-                            },
-                        )?;
-                        let message = format!(
-                            "review target sync skipped for {}: rebase onto {target_ref} {target_sha} conflicted in [{}] and was aborted; integration repair limit reached, reviewing the unsynced HEAD without a merge candidate",
-                            repo.name,
-                            files.join(", ")
-                        );
-                        tracing::warn!(%task_id, %message);
-                        self.store.append_event(
-                            task_id,
-                            &Event::worker_progress(run_id.clone(), message),
-                        )?;
-                        continue;
-                    }
-                    task_ops::changes::SyncOutcome::Failed { ref detail }
-                        if detail.contains("rebase --abort") || detail.contains("元の HEAD") =>
-                    {
-                        if let (Some(before_sha), Some(target_sha)) = (
-                            pre_sync_head.as_deref(),
-                            crate::integration::rev_parse(&worktree.dir, &target_ref),
-                        ) {
-                            let already_recorded = self.store.events_for(task_id)?.iter().any(|(_, e)| {
-                                matches!(e, Event::IntegrationRepairExhausted {
-                                    target_sha: recorded_target,
-                                    before_sha: recorded_before,
-                                    reason: task_core::IntegrationRepairExhaustReason::AbortFailed,
-                                    ..
-                                } if recorded_target == &target_sha && recorded_before == before_sha)
-                            });
-                            if !already_recorded {
-                                self.store.append_event(
-                                    task_id,
-                                    &Event::IntegrationRepairExhausted {
-                                        work_unit_id: None,
-                                        repo_id: reference.repo_id,
-                                        target_sha,
-                                        before_sha: before_sha.to_string(),
-                                        attempt: 0,
-                                        reason:
-                                            task_core::IntegrationRepairExhaustReason::AbortFailed,
-                                        rollback_to_sha: None,
-                                        fallback: false,
-                                    },
-                                )?;
-                            }
-                        }
-                        self.store.append_event(
-                            task_id,
-                            &Event::worker_progress(
-                                run_id.clone(),
-                                format!("integration repair halted for {}: {detail}", repo.name),
-                            ),
-                        )?;
-                        return Ok(false);
-                    }
-                    other => {
-                        // Dirty・一般の Failed は未同期 HEAD で従来どおり checks/reviewer へ進む。
-                        // 衝突は上の IntegrationRepair 経路が扱う。
-                        let why = match other {
-                            task_ops::changes::SyncOutcome::Dirty => {
-                                "the worktree has uncommitted changes".to_string()
-                            }
-                            task_ops::changes::SyncOutcome::Failed { detail } => detail,
-                            _ => String::new(),
-                        };
-                        let message = format!(
-                            "review target sync skipped for {}: {why}; reviewing the unsynced HEAD without a merge candidate",
-                            repo.name
-                        );
-                        tracing::warn!(%task_id, %message);
-                        self.store.append_event(
-                            task_id,
-                            &Event::worker_progress(run_id.clone(), message),
-                        )?;
-                        continue;
-                    }
-                };
-                let current = crate::integration::rev_parse(&worktree.dir, &target_ref);
-                if current.as_deref() != Some(target_sha.as_str()) {
-                    self.defer_stale_review(
-                        task_id,
-                        &run_id,
-                        reviewer_run.as_ref().map_or(&run_id, |r| &r.run_id),
-                        reference.repo_id,
-                        &reviewed_sha,
-                        current.as_deref().unwrap_or(""),
-                        &format!("target {target_ref} advanced during sync from {target_sha}"),
                     )?;
                     return Ok(false);
                 }
-                sync_guards.push((
-                    reference.repo_id,
-                    worktree.dir.clone(),
-                    format!("refs/heads/{}", worktree.branch),
-                    target_ref.clone(),
-                    target_sha.clone(),
-                    reviewed_sha.clone(),
-                ));
-                synced.push(ReviewSync {
-                    repo_id: reference.repo_id,
-                    name: repo.name.clone(),
-                    dir: worktree.dir.clone(),
-                    target_ref,
-                    target_sha,
-                    before_sha,
-                    reviewed_sha,
-                });
+                other => {
+                    // Dirty・一般の Failed は未同期 HEAD で従来どおり checks/reviewer へ進む。
+                    // 衝突は上の IntegrationRepair 経路が扱う。
+                    let why = match other {
+                        task_ops::changes::SyncOutcome::Dirty => {
+                            "the worktree has uncommitted changes".to_string()
+                        }
+                        task_ops::changes::SyncOutcome::Failed { detail } => detail,
+                        _ => String::new(),
+                    };
+                    let message = format!(
+                        "review target sync skipped for {}: {why}; reviewing the unsynced HEAD without a merge candidate",
+                        site.name
+                    );
+                    tracing::warn!(%task_id, %message);
+                    self.store
+                        .append_event(task_id, &Event::worker_progress(run_id.clone(), message))?;
+                    continue;
+                }
+            };
+            let current = target_after;
+            if current.as_deref() != Some(target_sha.as_str()) {
+                self.defer_stale_review(
+                    task_id,
+                    &run_id,
+                    reviewer_run.as_ref().map_or(&run_id, |r| &r.run_id),
+                    site.repo_id,
+                    &reviewed_sha,
+                    current.as_deref().unwrap_or(""),
+                    &format!("target {target_ref} advanced during sync from {target_sha}"),
+                )?;
+                return Ok(false);
             }
+            sync_guards.push((
+                site.repo_id,
+                site.dir.clone(),
+                format!("refs/heads/{}", site.branch),
+                target_ref.clone(),
+                target_sha.clone(),
+                reviewed_sha.clone(),
+            ));
+            synced.push(ReviewSync {
+                repo_id: site.repo_id,
+                name: site.name.clone(),
+                dir: site.dir.clone(),
+                target_ref,
+                target_sha,
+                before_sha,
+                reviewed_sha,
+            });
+        }
+        if read < job.sites.len() {
+            // The worker stopped at a conflict this entry went past (repair limit); sync the rest next time.
+            return Ok(false);
         }
         // ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D2: 同期前の HEAD に束縛された reviewer の
         // 合格があり、target の進みが候補の差分と重ならなければ reviewer run を起こさず、決定的な check だけをやり直す。
@@ -1207,7 +1181,7 @@ impl Dispatcher {
         .ok()
     }
 
-    /// ADR-0118 review sync target of one repo ([`behind_target::review_target`]). The repo's default
+    /// ADR-0118 review sync target of one repo ([`crate::pre_review_sync::review_target`]). The repo's default
     /// branch is read only when the task is not a tree child.
     pub(crate) fn review_target_ref(
         &self,
@@ -1215,12 +1189,13 @@ impl Dispatcher {
         repo_id: task_core::RepoId,
         source: &Path,
     ) -> Result<Option<String>, DispatchError> {
-        let parent = task_core::tree::parent_branch(task, &self.config.worktree_branch_prefix);
-        let configured = match parent {
-            Some(_) => None,
-            None => self.store.repo_get(repo_id)?.and_then(|r| r.default_branch),
-        };
-        let target = behind_target::review_target(parent, configured.as_deref(), source);
+        let (parent, configured) = crate::pre_review_sync::target_spec(
+            &self.store,
+            &self.config.worktree_branch_prefix,
+            task,
+            repo_id,
+        )?;
+        let target = crate::pre_review_sync::review_target(parent, configured.as_deref(), source);
         Ok(target)
     }
 

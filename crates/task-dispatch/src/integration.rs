@@ -268,6 +268,24 @@ pub fn commit_all(dir: &Path, message: &str) -> Result<(String, bool), String> {
     Ok((head, committed))
 }
 
+/// ADR-0079 D6: 木の子 `child` の worktree `dir` に残った変更を commit し、HEAD を返す。commit できなければ warn を出し、
+/// 今の HEAD を返す。tick の段の統合（`commit_child_branch`）と review の同期の worker（`crate::pre_review_sync`。
+/// ADR 2026-12-13-tick-git-nfs-stall §18）が使う。
+pub fn commit_child_worktree(
+    dir: &Path,
+    child: task_core::TaskId,
+    title: &str,
+    repo: &str,
+) -> Option<String> {
+    match commit_all(dir, &format!("task/{child}: {title}")) {
+        Ok((head, _)) => Some(head),
+        Err(e) => {
+            tracing::warn!(child_id = %child, %repo, error = %e, "could not commit the child task's remaining changes (ADR-0079 D6)");
+            rev_parse(dir, "HEAD")
+        }
+    }
+}
+
 /// [`commit_all`] で作った commit の `(作業ツリー, commit)` の列（run の終わりが止めたら [`uncommit`] で取り消す）。
 pub type MadeCommits = Vec<(std::path::PathBuf, String)>;
 

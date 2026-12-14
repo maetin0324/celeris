@@ -75,6 +75,19 @@ pub fn observe_behind_target(
     now: OffsetDateTime,
 ) -> Result<BehindTargetSnapshot, OpsError> {
     let measure = measure_behind_target(worktree, "HEAD", target_ref);
+    record_behind_measure(store, task_id, repo_id, target_ref, measure, now)
+}
+
+/// Store one measurement taken earlier (ADR 2026-12-13-tick-git-nfs-stall §18: the review sync worker
+/// measures off the tick and the review entry records the snapshot at `now`).
+pub fn record_behind_measure(
+    store: &SqliteStore,
+    task_id: TaskId,
+    repo_id: RepoId,
+    target_ref: &str,
+    measure: BehindMeasure,
+    now: OffsetDateTime,
+) -> Result<BehindTargetSnapshot, OpsError> {
     let obs = BehindTargetObservation {
         task_id,
         repo_id,

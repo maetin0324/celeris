@@ -40,6 +40,8 @@ pub(crate) use knowledge_usage::read_site as kb_use;
 pub mod orphan;
 mod phase_timing;
 pub mod policy;
+/// ADR 2026-12-13-tick-git-nfs-stall §18: review の起動の前の target 同期の git を tick の外で走らせる worker。
+pub(crate) mod pre_review_sync;
 /// ADR 2026-11-11 dispatcher-state-ownership D1: 本番の既定を持つ注入 port（壁時計・knowledge の到達性・eval の harness の版）。
 pub(crate) mod probe_ports;
 pub mod project_controller;

@@ -40,6 +40,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::policy::ProviderId;
+use crate::pre_review_sync::ReviewSyncRuns;
 use crate::run_supervisor::RunKey;
 
 /// 連続してこの回数見送られた ready task は、待機開始の古い順に候補の先頭へ移す（ADR-0130 D3）。
@@ -230,6 +231,9 @@ pub(crate) struct ExecutionCoordination<S, C> {
     review_sync_queue: HashMap<TaskId, ReviewSyncWait>,
     /// ADR-0130 D5: 次の待機開始順。
     review_sync_seq: u64,
+    /// ADR 2026-12-13-tick-git-nfs-stall §18: review の起動の前の target 同期の worker と読み（task ごとに高々 1 本。
+    /// プロセス内メモリのみ、再起動で同期をやり直す）。
+    review_sync_runs: ReviewSyncRuns,
     /// ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D3: 再同期の上限で止めている reviewing の task
     /// （snapshot の `review_resync_halted`。受信箱の attention の元）。review 入口で毎回作り直す。
     review_resync_halted: BTreeMap<TaskId, SnapshotReviewResyncHalted>,
@@ -284,6 +288,7 @@ impl<S, C> ExecutionCoordination<S, C> {
             run_write_bases: HashMap::new(),
             review_sync_queue: HashMap::new(),
             review_sync_seq: 0,
+            review_sync_runs: ReviewSyncRuns::default(),
             review_resync_halted: BTreeMap::new(),
             integrated_deps: BTreeSet::new(),
             wu_prepare_failures: HashMap::new(),
@@ -463,6 +468,8 @@ impl<S, C> ExecutionCoordination<S, C> {
     pub(crate) fn enter_review_sync_queue(&mut self, candidates: &[Task]) -> bool {
         self.review_sync_queue
             .retain(|id, _| candidates.iter().any(|t| t.id == *id));
+        self.review_sync_runs
+            .retain(|id| candidates.iter().any(|t| t.id == id));
         for task in candidates {
             if !self.review_sync_queue.contains_key(&task.id) {
                 let seq = self.review_sync_seq;
@@ -477,6 +484,18 @@ impl<S, C> ExecutionCoordination<S, C> {
             }
         }
         candidates.len() >= 2
+    }
+
+    /// ADR 2026-12-13-tick-git-nfs-stall §18: review の同期の worker（`crate::pre_review_sync`）。
+    pub(crate) fn review_sync_runs(&mut self) -> &mut ReviewSyncRuns {
+        &mut self.review_sync_runs
+    }
+
+    /// `Dispatcher::in_flight` の 1 項: 走っている WU の検査・統合の process と、走っている review の target 同期の worker
+    /// （ADR 2026-12-13-tick-git-nfs-stall §18。rebase で worktree を書き換えるので、draining の instance は新しい同期を
+    /// 始めず、走っている同期の終わりを待つ。handoff の待ちの上限は今までどおり）。
+    pub(crate) fn in_flight(&self) -> usize {
+        self.processes.in_flight() + self.review_sync_runs.running()
     }
 
     /// task の待ち（行列に無ければ最後尾の扱い）。
@@ -1178,10 +1197,11 @@ mod tests {
     }
 
     /// 不変条件: ADR 2026-11-11 D2 の 1〜3・7（field が private、dispatcher の本体を受けない・`dispatcher` module を
-    /// 使わない、field は D1 の表の own-coord-a の 14 件と own-coord-b の 16 件で run の集合を持たない。`#[cfg(test)]` の field は
+    /// 使わない、field は D1 の表の own-coord-a の 14 件と own-coord-b の 16 件に ADR 2026-12-13-tick-git-nfs-stall §18 の
+    /// `review_sync_runs` を足した 31 件で run の集合を持たない。`#[cfg(test)]` の field は
     /// `dispatcher/tests/structure_guard.rs` の `OWNER_STRUCTS` が数える）、`crate::review` を使わない（review は
     /// dispatcher に依存し、使うと deps.cycle の循環が広がる）。下位 owner（`ProcessTable`・`LivenessWatch`）は
-    /// `ExecutionCoordination` の field としてだけ置き、その field も private で、3 つの struct の field の和が D1 の表の 30 件になる。
+    /// `ExecutionCoordination` の field としてだけ置き、その field も private で、3 つの struct の field の和が 31 件になる。
     /// 既存の試験は振る舞いだけを見るので、field を `pub` に戻しても、method が dispatcher の本体を引数に受けても、
     /// run の表を field に足しても、下位 owner を `ExecutionCoordination` の外に置いても通る。
     #[test]
@@ -1227,6 +1247,7 @@ mod tests {
                 "pending_subjects",
                 "review_resync_halted",
                 "review_sync_queue",
+                "review_sync_runs",
                 "review_sync_seq",
                 "run_write_bases",
                 "rx",

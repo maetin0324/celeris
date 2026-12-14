@@ -1217,7 +1217,7 @@ impl Dispatcher {
         self.supervisor.worker_run_count()
             + self.cos_in_flight()
             + self.supervisor.reviews().len()
-            + self.coord.processes().in_flight()
+            + self.coord.in_flight()
             + self.routing.eval_run_count()
             + self.maint.health_inventory().in_flight()
     }

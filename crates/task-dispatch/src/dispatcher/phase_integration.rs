@@ -378,16 +378,12 @@ impl Dispatcher {
                 continue;
             };
             let head = if wt.dir.is_dir() {
-                match crate::integration::commit_all(
+                crate::integration::commit_child_worktree(
                     &wt.dir,
-                    &format!("task/{}: {}", child.id, child.title),
-                ) {
-                    Ok((head, _)) => Some(head),
-                    Err(e) => {
-                        tracing::warn!(child_id = %child.id, repo = %repo.name, error = %e, "could not commit the child task's remaining changes (ADR-0079 D6)");
-                        crate::integration::rev_parse(&wt.dir, "HEAD")
-                    }
-                }
+                    child.id,
+                    &child.title,
+                    &repo.name,
+                )
             } else {
                 crate::integration::rev_parse(&wt.repo, &format!("refs/heads/{}", wt.branch))
             };

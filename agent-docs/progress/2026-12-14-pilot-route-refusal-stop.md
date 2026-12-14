@@ -107,4 +107,11 @@ exit 4 を置く。end_line の `end=route_refused` は `cut` に当たらない
   ~~~
 
 ## 検査の結果
-（提出時の HEAD で実行した結果を下に書く）
+提出時の HEAD（基準 `git merge-base HEAD main`、main の同期は無し）で実行:
+- `bash scripts/dev/test-affected.sh`: exit 0（989 秒）。long-horizon-pilot の単体試験 6 本（test_driver_usage 18・test_pilot_gate 33・
+  test_pilot_effect 21・test_pilot_daemon 11・test_pilot_route 15・parent-eval-blind/test_driver 21、すべて OK）、test-runner-tmp の
+  回帰試験、test-ts-verify 20 passed・0 failed、nextest（celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch）
+  4277 passed・11 skipped、script bundle SKIP 0 件。test-affected.sh を変えたので ts-verify と crate の試験も対象になった。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（86 秒）。
+- `cargo fmt --all -- --check`: exit 0。
+- `sh scripts/dev/progress-index.sh --check`: exit 0（ok）。

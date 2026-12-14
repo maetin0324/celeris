@@ -43,6 +43,11 @@ impl Dispatcher {
         forced_wu: Option<task_core::WorkUnitRow>,
         now: Instant,
     ) -> Result<bool, DispatchError> {
+        // ADR 2026-12-13-tick-git-nfs-stall D5・§12: 自分と祖先の repo の事実がそろうまで見送る。
+        if self.cargo_target_fallback(&task).is_err() {
+            tracing::debug!(task_id = %task.id, "repo_facts_pending; not dispatching yet");
+            return Ok(false);
+        }
         // ADR-0074 D1.3（Phase F2b）: 並列 WU の 2 本目以降は `forced_wu` で WU を受ける（Task は既に Running）。
         let second_pass = forced_wu.is_some();
         let mut gate = forced_wu.map(|wu| WuDispatchGate::RunWorkUnit(Box::new(wu)));
@@ -287,13 +292,8 @@ impl Dispatcher {
                 // （`dir` はその親 = `runs/` `artifacts/` の置き場）。足回りの root はここで初めて固定する
                 // （ADR 2026-10-14-local-machine-settings D5。以後の解決は固定された root を見る）。
                 AdmissionFact::TaskDir => {
-                    let dir_started = Instant::now();
-                    self.pin_task_root(&task)?;
-                    worktree = self.task_workspaces_for(&task);
-                    dir = worktree.as_ref().map(|ws| ws.task_dir.clone());
-                    dir = dir.or_else(|| self.task_dir(&task));
-                    if dir.is_some() {
-                        log_slow_step("task_dir", dir_started);
+                    if !self.resolve_dispatch_workspace(&task, &mut worktree, &mut dir)? {
+                        return Ok(false);
                     }
                     input.place.task_dir_resolved = Some(dir.is_some());
                 }
@@ -598,6 +598,9 @@ impl Dispatcher {
         let account = account_adapter.map(|_| pick.account.to_string());
         let wall = Duration::from_secs(task.budget.max_wall_secs);
         let ttl = wall + self.config.lease_grace;
+        let Ok(cargo_target_fallback) = self.cargo_target_fallback(&task) else {
+            return Ok(false);
+        };
         let lease_started = Instant::now();
         // ADR-0074 D1.5（Phase F2b）: v2 の WU は、Task の lease を工程の保持者で取り（1 本目だけ）、
         // 続けて WU の lease を取る（Task の lease の期限は WU の lease の最大値まで延びる）。
@@ -857,14 +860,7 @@ impl Dispatcher {
         extras.cargo_target_work_unit = target_wu.map(|w| (w.id.clone(), w.key.clone()));
         // ADR 2026-10-10-local-disk-growth-paths D1: 作業場所の先頭に git の repo が無い（`repos=[]` の子 task・
         // shared の Rust checkout）なら、代わりの checkout を決めて `run_worker` に渡す（repo 直下 target を防ぐ）。
-        if remote.is_none()
-            && !worktree
-                .as_ref()
-                .and_then(|ws| ws.repos.first())
-                .is_some_and(|r| r.is_git())
-        {
-            extras.cargo_target_fallback = Some(self.cargo_target_fallback(&task));
-        }
+        extras.cargo_target_fallback = cargo_target_fallback;
         if current_wu.is_some() {
             // ADR-0072 D22（Phase E3）: 計画のある Task の WU の run からは delegate.json を
             // 使えない（部をまたぐ委譲は Task 単位。D21）。

@@ -64,7 +64,7 @@ fn classify_delivery_failure(
 }
 
 fn git_text(repo: &Path, args: &[&str]) -> Result<String, String> {
-    git_text_within(repo, args, Duration::from_secs(20))
+    git_text_within(repo, args, PASS_LIMITS.read)
 }
 fn git_text_within(repo: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     let out = git(repo, args, timeout).ok_or("git を起動できません")?;
@@ -82,6 +82,106 @@ fn git_text_within(repo: &Path, args: &[&str], timeout: Duration) -> Result<Stri
 }
 fn sha(repo: &Path, reference: &str) -> Result<String, String> {
     git_text(repo, &["rev-parse", "--verify", reference])
+}
+
+/// ADR 2026-12-13-tick-git-nfs-stall D3: Merging の取得の後の git が打ち切られた・起動できなかったときの
+/// Blocked の接頭辞。[`classify_delivery_failure`] は局所修復に回さない（rebase しても打ち切りは直らない）。
+const MERGE_TIMEOUT_FAILURE: &str = "[merge-timeout] ";
+
+/// ADR 2026-12-13-tick-git-nfs-stall D3: 配送の pass の git の待ち時間。試験は短い値を引数で渡す
+/// （`OnceLock`・env は使わない）。
+#[derive(Debug, Clone, Copy)]
+struct GitLimits {
+    /// Merging の取得の前の読み（`rev-parse`・`merge-base --is-ancestor`）と、取り込み後の照合。
+    read: Duration,
+    /// 承認 SHA の早送り（`merge --ff-only`）。
+    merge: Duration,
+}
+
+/// 本番の pass の待ち時間（[`spawn_pass`] が渡す）。
+const PASS_LIMITS: GitLimits = GitLimits {
+    read: Duration::from_secs(20),
+    merge: MERGE_TIMEOUT,
+};
+
+/// ADR 2026-12-13-tick-git-nfs-stall D3: 答えが得られなかった git の読み（打ち切り・起動失敗・意味の
+/// 定義されていない exit）。行を書かず（Merging にも Blocked にもしない）、events も足さず、log を残して
+/// 次の pass に回す。中身は log に出す 1 行（引数と区別）。
+#[derive(Debug, PartialEq, Eq)]
+struct Unknown(String);
+
+impl Unknown {
+    fn of(args: &[&str], timeout: Duration, out: Option<&task_ops::changes::CmdOutput>) -> Self {
+        let cmd = args.join(" ");
+        Unknown(match out {
+            None => format!("git {cmd}: cannot spawn git"),
+            Some(o) if o.timed_out => format!(
+                "git {cmd}: timed out after {}s (killed)",
+                timeout.as_secs_f64()
+            ),
+            Some(o) => format!(
+                "git {cmd}: exit {:?}; stderr: {}",
+                o.code,
+                o.stderr.trim().chars().take(500).collect::<String>()
+            ),
+        })
+    }
+}
+
+/// `merge-base --is-ancestor` の答え（0 成立・1 不成立。不明は [`Unknown`]）。
+#[derive(Debug, PartialEq, Eq)]
+enum Ancestry {
+    Ancestor,
+    /// git が「ancestor でない」と定義する exit 1。`stderr` は今の Blocked の detail に入れる。
+    NotAncestor {
+        stderr: String,
+    },
+}
+
+/// ADR 2026-12-13-tick-git-nfs-stall D3: `merge-base --is-ancestor` の結果の分け方（配送で唯一の判定）。
+/// 打ち切られず exit 0 → 成立、打ち切られず exit 1 → 不成立、それ以外（打ち切り・起動失敗・128 ほか）→ 不明。
+/// NFS の I/O error（`fatal: unable to read …`）も 128 で出るので、128 を不成立に数えない。
+fn ancestry(
+    out: Option<task_ops::changes::CmdOutput>,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Ancestry, Unknown> {
+    match out {
+        Some(o) if !o.timed_out && o.code == Some(0) => Ok(Ancestry::Ancestor),
+        Some(o) if !o.timed_out && o.code == Some(1) => Ok(Ancestry::NotAncestor {
+            stderr: o.stderr.chars().take(1000).collect(),
+        }),
+        out => Err(Unknown::of(args, timeout, out.as_ref())),
+    }
+}
+
+/// `ancestor` が `descendant` の祖先（または同じ）かを `timeout` までに読む（[`ancestry`] で分ける）。
+fn is_ancestor(
+    repo: &Path,
+    ancestor: &str,
+    descendant: &str,
+    timeout: Duration,
+) -> Result<Ancestry, Unknown> {
+    let args = ["merge-base", "--is-ancestor", ancestor, descendant];
+    ancestry(git(repo, &args, timeout), &args, timeout)
+}
+
+/// 「不成立」を持たない読み（`rev-parse` ほか）。exit 0 以外は全て不明（`rev-parse` の 128 は「ref が無い」と
+/// 「NFS が読めない」を分けられない。ADR 2026-12-13-tick-git-nfs-stall D3）。
+fn read_text(repo: &Path, args: &[&str], timeout: Duration) -> Result<String, Unknown> {
+    match git(repo, args, timeout) {
+        Some(o) if o.ok => Ok(o.stdout.trim().into()),
+        out => Err(Unknown::of(args, timeout, out.as_ref())),
+    }
+}
+
+/// `refs/heads/<branch>` の SHA（[`read_text`]）。
+fn read_branch(repo: &Path, branch: &str, timeout: Duration) -> Result<String, Unknown> {
+    read_text(
+        repo,
+        &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+        timeout,
+    )
 }
 
 fn push_error_display(err: &str) -> &str {
@@ -115,7 +215,7 @@ fn push_already_up_to_date(repo: &Path, remote: &str, branch: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// ADR-0051 Phase 106: `merge_reviewed` が成功した直後、release.sh を起こす前に呼ぶ純粋な git 呼び出し。
+/// ADR-0051 Phase 106: `ff_merge` が成功した直後、release.sh を起こす前に呼ぶ純粋な git 呼び出し。
 /// 非対話（`git()` が既定で `GIT_TERMINAL_PROMPT=0` を設定。ここでは `GIT_SSH_COMMAND` に
 /// `-o BatchMode=yes` を足す）。force push はしない。
 fn push_merged(repo: &Path, remote: &str, branch: &str, timeout: Duration) -> Result<(), String> {
@@ -146,6 +246,7 @@ fn maybe_retry_push(
     config: &Config,
     old: &Delivery,
     now: OffsetDateTime,
+    writes: &crate::delivery_writes::DeliveryWrites,
 ) -> Result<Delivery, StoreError> {
     if !config.selfdeploy.push || old.pushed_at.is_some() {
         return Ok(old.clone());
@@ -156,6 +257,9 @@ fn maybe_retry_push(
     if err.starts_with(PUSH_RETRIED_PREFIX) {
         return Ok(old.clone());
     }
+    let Some(_writing) = writes.try_enter() else {
+        return Ok(old.clone());
+    };
     let mut next = old.clone();
     match push_merged(
         &delivery_repo(store, config, old),
@@ -203,19 +307,87 @@ fn has_remote(repo: &Path, remote: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn tick(store: &SqliteStore, config: &Config, now: OffsetDateTime) -> Result<(), StoreError> {
-    // ADR 2026-11-08-health-enforcement-loop D1.2: 同梱の検査器（process に 1 回設定する OnceLock）を読むのは
-    // ここだけ。以降は引数で渡す（試験は OnceLock を共有せず、引数で同梱の検査器を与える）。
-    let bundled = task_dispatch::health_review::gate::bundled_checker().map(|b| &b.id);
-    tick_with(store, config, now, bundled)
+/// ADR 2026-12-13-tick-git-nfs-stall D2: 枠が空いていれば 1 回の pass を blocking worker で起こし、その handle を返す。
+/// 前の pass が枠を持っていれば何も起こさず `None`（tick loop は handle を待たない）。
+pub(crate) fn spawn_pass(
+    store: std::sync::Arc<SqliteStore>,
+    config: Config,
+    flight: &std::sync::Arc<crate::single_flight::SingleFlight>,
+    writes: std::sync::Arc<crate::delivery_writes::DeliveryWrites>,
+    repo_facts: std::sync::Arc<task_dispatch::repo_facts::RepoFacts>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let guard = match flight.try_begin() {
+        Ok(guard) => guard,
+        Err(running) => {
+            if running >= MERGE_TIMEOUT {
+                tracing::warn!(
+                    running_secs = running.as_secs(),
+                    "delivery pass still running"
+                );
+            } else {
+                tracing::debug!(
+                    running_secs = running.as_secs(),
+                    "delivery pass still running"
+                );
+            }
+            return None;
+        }
+    };
+    Some(tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let bundled = task_dispatch::health_review::gate::bundled_checker().map(|b| &b.id);
+        if let Err(error) = tick_guarded(
+            &store,
+            &config,
+            OffsetDateTime::now_utc(),
+            bundled,
+            Pass {
+                limits: PASS_LIMITS,
+                writes: &writes,
+                repo_facts: Some(&repo_facts),
+            },
+        ) {
+            tracing::warn!(%error, "delivery pass failed");
+        }
+    }))
 }
 
-/// [`tick`] の本体。`bundled` は同梱の検査器（[`check_required_evidence`] の適用判定に使う）。
+#[derive(Clone, Copy)]
+struct Pass<'a> {
+    limits: GitLimits,
+    writes: &'a crate::delivery_writes::DeliveryWrites,
+    repo_facts: Option<&'a task_dispatch::repo_facts::RepoFacts>,
+}
+
+#[cfg(test)]
 fn tick_with(
     store: &SqliteStore,
     config: &Config,
     now: OffsetDateTime,
     bundled: Option<&health::CheckerId>,
+    limits: GitLimits,
+) -> Result<(), StoreError> {
+    tick_guarded(
+        store,
+        config,
+        now,
+        bundled,
+        Pass {
+            limits,
+            writes: &crate::delivery_writes::DeliveryWrites::default(),
+            repo_facts: None,
+        },
+    )
+}
+
+/// 配送 pass の本体。`bundled` は同梱の検査器（[`check_required_evidence`] の適用判定に使う）。
+/// `limits` は git の待ち時間（本番は [`PASS_LIMITS`]。試験は打ち切りを作る短い値）。
+fn tick_guarded(
+    store: &SqliteStore,
+    config: &Config,
+    now: OffsetDateTime,
+    bundled: Option<&health::CheckerId>,
+    pass: Pass<'_>,
 ) -> Result<(), StoreError> {
     for delivery in store.delivery_list()? {
         let Some(task) = store.get(delivery.task_id)? else {
@@ -228,7 +400,7 @@ fn tick_with(
         }
         // ADR 2026-11-14-repo-auto-integrate D1/D3: 自動取り込みは task の repo ごとの属性（DB）。
         if task_ops::delivery::auto_integrates(store, &task)? {
-            advance(store, config, &delivery, now, bundled)?;
+            advance_guarded(store, config, &delivery, now, bundled, pass)?;
         }
     }
     Ok(())
@@ -245,9 +417,10 @@ enum Candidate {
     },
 }
 
-fn check_candidate(repo: &Path, d: &Delivery) -> Result<Candidate, String> {
-    let target = sha(repo, &format!("refs/heads/{}", d.default_branch))?;
-    let head = sha(repo, &format!("refs/heads/{}", d.branch))?;
+/// 読みが答えを得られなければ [`Unknown`]（ADR 2026-12-13-tick-git-nfs-stall D3）。
+fn check_candidate(repo: &Path, d: &Delivery, limit: Duration) -> Result<Candidate, Unknown> {
+    let target = read_branch(repo, &d.default_branch, limit)?;
+    let head = read_branch(repo, &d.branch, limit)?;
     let reason = match (&d.target_sha, &d.reviewed_sha, &d.merge_candidate_sha) {
         (Some(target_sha), Some(reviewed), Some(candidate)) => {
             if target != *target_sha {
@@ -267,9 +440,9 @@ fn check_candidate(repo: &Path, d: &Delivery) -> Result<Candidate, String> {
         // 旧行や未同期の行の NULL は「検査済み」とみなさない。
         _ => {
             // ADR-0118 D6 付記: review 前同期を諦めた行（衝突など）で既定ブランチが HEAD の祖先でなければ、
-            // 再レビューしても同じ衝突に戻るだけ。従来どおり merge_reviewed の [merge-base] 失敗
-            // （局所修復）に任せる。
-            if git_text(repo, &["merge-base", "--is-ancestor", &target, &head]).is_err() {
+            // 再レビューしても同じ衝突に戻るだけ。従来どおり validate_candidate の [merge-base] 失敗
+            // （局所修復）に任せる。不明（打ち切り・128 ほか）は `?` で行を書かずに次の pass へ。
+            if let Ancestry::NotAncestor { .. } = is_ancestor(repo, &target, &head, limit)? {
                 return Ok(Candidate::Fresh);
             }
             "検査済みの merge candidate が記録されていません".into()
@@ -435,66 +608,106 @@ fn request_rereview(
     Ok(())
 }
 
-fn validate_candidate(repo: &Path, d: &Delivery) -> Result<(), String> {
+/// ADR-0118 D4・ADR 2026-12-13-tick-git-nfs-stall D3: Merging の取得の**前**に行う、取り込み対象と既定ブランチの照合。
+/// 取得の後には照合を残さない（取得の後の git は [`ff_merge`] の早送りと直後の照合だけ）。
+/// 内側の `Err` は 0・1 の答えで決まった不合格の理由（今と同じ文。呼び出し側が `[merge-base]` の Blocked にする）、
+/// 外側の `Err` は答えが得られなかった読み（行を書かず次の pass へ）。
+fn validate_candidate(
+    repo: &Path,
+    d: &Delivery,
+    limit: Duration,
+) -> Result<Result<(), String>, Unknown> {
+    let base_in_head = || -> Result<Result<(), String>, Unknown> {
+        Ok(match is_ancestor(repo, &d.base, &d.head, limit)? {
+            Ancestry::Ancestor => Ok(()),
+            Ancestry::NotAncestor { stderr } => Err(format!(
+                "git merge-base --is-ancestor {} {} failed; stderr: {stderr}",
+                d.base, d.head
+            )),
+        })
+    };
     // ADR-0118 D6 付記: 同期を諦めた（候補の無い）行は、まず従来の merge-base の照合で理由を出す。
     if d.merge_candidate_sha.is_none()
-        && let Err(stderr) = git_text(repo, &["merge-base", "--is-ancestor", &d.base, &d.head])
+        && let Err(detail) = base_in_head()?
     {
-        return Err(format!(
-            "git merge-base --is-ancestor {} {} failed; stderr: {stderr}",
-            d.base, d.head
-        ));
+        return Ok(Err(detail));
     }
     // ADR-0118 D4: 取り込むのは reviewer と checks が見た merge candidate だけ。
     if d.merge_candidate_sha.as_deref() != Some(d.head.as_str())
         || d.reviewed_sha.as_deref() != Some(d.head.as_str())
     {
-        return Err(
+        return Ok(Err(
             "検査済みの merge candidate と取り込み対象が一致しません。再レビューが必要です".into(),
-        );
+        ));
     }
-    let target = sha(repo, &format!("refs/heads/{}", d.default_branch))?;
-    if sha(repo, &format!("refs/heads/{}", d.branch))? != d.head
+    let target = read_branch(repo, &d.default_branch, limit)?;
+    if read_branch(repo, &d.branch, limit)? != d.head
         || target != d.base
         || d.target_sha.as_deref() != Some(target.as_str())
     {
-        return Err(
+        return Ok(Err(
             "対象コミットまたは既定ブランチが変わりました。更新して再レビューが必要です".into(),
-        );
-    }
-    if let Err(stderr) = git_text(repo, &["merge-base", "--is-ancestor", &d.base, &d.head]) {
-        return Err(format!(
-            "git merge-base --is-ancestor {} {} failed; stderr: {stderr}",
-            d.base, d.head
         ));
     }
-    Ok(())
+    if let Err(detail) = base_in_head()? {
+        return Ok(Err(detail));
+    }
+    // 早送りは checkout 中の既定ブランチにだけ行う（detached の `HEAD` も不一致）。
+    if read_text(repo, &["rev-parse", "--abbrev-ref", "HEAD"], limit)? != d.default_branch {
+        return Ok(Err(
+            "自己リポジトリが既定ブランチをチェックアウトしていません".into(),
+        ));
+    }
+    Ok(Ok(()))
 }
 
-/// 承認した SHA だけを早送り。git 自身が無関係な未コミット変更を保持する。
-fn merge_reviewed(repo: &Path, d: &Delivery) -> Result<(), String> {
-    validate_candidate(repo, d)?;
-    if task_ops::changes::current_branch(repo).as_deref() != Some(d.default_branch.as_str()) {
-        return Err("自己リポジトリが既定ブランチをチェックアウトしていません".into());
-    }
+/// 承認した SHA だけを早送り。git 自身が無関係な未コミット変更を保持する。Merging の取得の後に呼ぶ
+/// （照合は取得の前の [`validate_candidate`]）。`Err` は Blocked の detail（接頭辞を含む）。
+///
+/// ADR 2026-12-13-tick-git-nfs-stall D3: 早送りが打ち切られた・起動できなかったときと、取り込み後の照合
+/// （`rev-parse HEAD`）が打ち切られた・起動できなかったときは `[merge-timeout]`（局所修復に回さない）。
+/// git が exit 0 以外で返ったとき（ff できない・index.lock・SHA の不一致）は今と同じ `[merge-base]`。
+fn ff_merge(repo: &Path, d: &Delivery, limits: GitLimits) -> Result<(), String> {
     // `--no-progress`: 進捗行（"Updating files: ..."）が stderr を埋めて本当の失敗理由を隠すのを防ぐ。
-    git_text_within(
-        repo,
-        &[
-            "-c",
-            "core.hooksPath=/dev/null",
-            "merge",
-            "--ff-only",
-            "--no-autostash",
-            "--no-progress",
-            &d.head,
-        ],
-        MERGE_TIMEOUT,
-    )?;
-    if sha(repo, "HEAD")? != d.head {
-        return Err("取り込み後のSHAが一致しません".into());
+    let merge = [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "merge",
+        "--ff-only",
+        "--no-autostash",
+        "--no-progress",
+        &d.head,
+    ];
+    match git(repo, &merge, limits.merge) {
+        Some(o) if o.ok => {}
+        Some(o) if !o.timed_out => {
+            return Err(format!(
+                "{MERGE_BASE_FAILURE}{}",
+                o.stderr.chars().take(1000).collect::<String>()
+            ));
+        }
+        out => {
+            let Unknown(why) = Unknown::of(&merge, limits.merge, out.as_ref());
+            return Err(format!("{MERGE_TIMEOUT_FAILURE}{why}"));
+        }
     }
-    Ok(())
+    let verify = ["rev-parse", "--verify", "HEAD"];
+    match git(repo, &verify, limits.read) {
+        Some(o) if o.ok && o.stdout.trim() == d.head => Ok(()),
+        Some(o) if o.ok => Err(format!("{MERGE_BASE_FAILURE}取り込み後のSHAが一致しません")),
+        Some(o) if !o.timed_out => Err(format!(
+            "{MERGE_BASE_FAILURE}{}",
+            o.stderr.chars().take(1000).collect::<String>()
+        )),
+        out => {
+            let Unknown(why) = Unknown::of(&verify, limits.read, out.as_ref());
+            Err(format!(
+                "{MERGE_TIMEOUT_FAILURE}merge は返ったが照合できていません（{why}）。`git -C {} rev-parse HEAD` が {} なら人が再レビューを起こしてください",
+                repo.display(),
+                d.head
+            ))
+        }
+    }
 }
 
 fn make_repair(
@@ -582,47 +795,224 @@ fn make_repair(
     Ok(Some(key))
 }
 
+/// ADR 2026-12-13-tick-git-nfs-stall D3: MergeQueued の行に対する照合の結論（読みは全て Merging の取得の前）。
+#[derive(Debug, PartialEq, Eq)]
+enum Claim {
+    /// 全て成立。Merging を取得して早送りする。
+    Merge,
+    /// ADR-0118 D4: target 再進行・候補の不一致・必須検査の証跡の不足。ff を試みず再 review へ戻す。
+    Rereview { target: String, reason: String },
+    /// 0・1 の答えで決まった不合格。今と同じ detail で `[merge-base]` の Blocked（局所修復の対象）にする。
+    Block(String),
+    /// 答えが得られなかった読み。行を書かず（Merging にも Blocked にもしない）次の pass へ回す。
+    Unknown(Unknown),
+}
+
 /// ADR-0118 D4: ff を試みる前の照合。target 再進行・候補の不一致は ff-only を試みずに再レビューへ戻す。
-/// ref を読めない失敗は従来どおり merge_reviewed の失敗（局所修復の対象）に任せる（`None`）。
-/// 再レビューに戻すなら `(既定ブランチの SHA, 理由)` を返す。
-fn rereview_before_merge(
+/// ADR 2026-12-13-tick-git-nfs-stall D3: 取り込み対象と既定ブランチの照合（[`validate_candidate`]）もここで行い、
+/// Merging の取得の後に照合を残さない。読みが答えを得られなければ [`Claim::Unknown`]。
+fn claim(
     store: &SqliteStore,
     repo: &Path,
     old: &Delivery,
     bundled: Option<&health::CheckerId>,
-) -> Result<Option<(String, String)>, StoreError> {
-    match check_candidate(repo, old) {
-        Ok(Candidate::Stale { target, reason }) => Ok(Some((target, reason))),
+    limit: Duration,
+) -> Result<Claim, StoreError> {
+    match check_candidate(repo, old, limit) {
+        Err(unknown) => return Ok(Claim::Unknown(unknown)),
+        Ok(Candidate::Stale { target, reason }) => return Ok(Claim::Rereview { target, reason }),
         // ADR 2026-10-23-required-checks-bound-to-candidate: 検査済みの候補でも、必須検査の証跡が
         // 現在の基底・候補に束縛されていなければ ff を試みず再 review（再実行は同じ束縛の合格を再利用）。
         Ok(Candidate::Fresh) if old.merge_candidate_sha.is_some() => {
-            let Err(reason) = check_required_evidence(store, repo, old, bundled)? else {
-                return Ok(None);
-            };
-            let target =
-                sha(repo, &format!("refs/heads/{}", old.default_branch)).unwrap_or_default();
-            Ok(Some((target, reason)))
+            if let Err(reason) = check_required_evidence(store, repo, old, bundled)? {
+                let target =
+                    sha(repo, &format!("refs/heads/{}", old.default_branch)).unwrap_or_default();
+                return Ok(Claim::Rereview { target, reason });
+            }
         }
-        _ => Ok(None),
+        Ok(Candidate::Fresh) => {}
     }
+    Ok(match validate_candidate(repo, old, limit) {
+        Ok(Ok(())) => Claim::Merge,
+        Ok(Err(detail)) => Claim::Block(detail),
+        Err(unknown) => Claim::Unknown(unknown),
+    })
 }
 
-/// `bundled` は同梱の検査器（[`tick`] が読んで渡す。[`check_required_evidence`] の適用判定に使う）。
+/// MergeQueued の行を 1 段進める（[`advance`] の一部。task の done と作業ツリーの確認は済んでいる）。
+/// ADR 2026-12-13-tick-git-nfs-stall D3: 読みは全て [`claim`]（Merging の取得の前）。取得の後は早送り・取り込みの記録・push・
+/// release 準備の起動だけ。
+fn advance_merge_queued(
+    store: &SqliteStore,
+    config: &Config,
+    old: &Delivery,
+    repo: &Path,
+    now: OffsetDateTime,
+    bundled: Option<&health::CheckerId>,
+    pass: Pass<'_>,
+) -> Result<(), StoreError> {
+    let mut d = old.clone();
+    let self_repo = is_self_repo(config, repo);
+    let claim = claim(store, repo, old, bundled, pass.limits.read)?;
+    let Some(_writing) = pass.writes.try_enter() else {
+        return Ok(());
+    };
+    match claim {
+        Claim::Merge => {}
+        Claim::Rereview { target, reason } => {
+            return request_rereview(store, old, &target, &reason);
+        }
+        // 取得の前で不成立が決まった: 今の Merging→Blocked と同じ detail を MergeQueued→Blocked で書く。
+        Claim::Block(detail) => {
+            d.state = State::Blocked;
+            d.detail = format!("{MERGE_BASE_FAILURE}{detail}");
+            store.delivery_save(Some(old), &d)?;
+            return Ok(());
+        }
+        // ADR 2026-12-13-tick-git-nfs-stall D3: 答えが無い。行も events も書かず次の pass へ。
+        Claim::Unknown(Unknown(why)) => {
+            tracing::warn!(
+                task_id = %old.task_id,
+                repo = %repo.display(),
+                reason = %why,
+                "delivery: git read gave no answer; row left as merge_queued for the next pass"
+            );
+            return Ok(());
+        }
+    }
+    d.state = State::Merging;
+    if !store.delivery_save(Some(old), &d)? {
+        return Ok(());
+    }
+    let claimed = d.clone();
+    let merged = ff_merge(repo, &d, pass.limits);
+    if let Some(facts) = pass.repo_facts {
+        facts.invalidate(repo);
+    }
+    match merged {
+        Ok(()) => {
+            // ADR parallel integration D4 付記: main が head を含んだので、この配送の未回答の統合依頼は
+            // 統合済み。受信箱から消す（回答の記録だけで、配送の再試行は起こさない）。
+            store.integration_requests_close(
+                d.task_id,
+                task_core::integration_request::DELIVERY_ORIGIN,
+                task_core::integration_request::INTEGRATED_ANSWER,
+                Some(&format!(
+                    "統合済み: {} が {} を取り込んだ",
+                    d.default_branch, d.head
+                )),
+                task_core::DAEMON_ACTOR,
+            )?;
+            if self_repo {
+                d.state = State::Preparing;
+                d.release = Some(d.head[..12].into());
+                d.detail =
+                    "部署内レビュー合格・マージ済み。ビルドとリリース検証を実行中です".into();
+            } else {
+                // ADR 2026-10-16-project-auto-integrate D3: 自己リポジトリ以外は取り込みで止める
+                // （release 準備・promote には進まない）。
+                d.state = State::Ready;
+                d.detail = format!(
+                    "部署内レビュー合格・{} へ取り込み済み（release なし）",
+                    d.default_branch
+                );
+            }
+            // ADR-0051 Phase 106: release.sh（start_prepare）を起こす前にoriginへpush。
+            // 失敗してもrelease準備は止めない（下のstart_prepareはこの結果を待たない）。
+            if config.selfdeploy.push && has_remote(repo, &config.selfdeploy.push_remote) {
+                match push_merged(
+                    repo,
+                    &config.selfdeploy.push_remote,
+                    &d.default_branch,
+                    PUSH_TIMEOUT,
+                ) {
+                    Ok(()) => d.pushed_at = Some(now),
+                    Err(e) => d.push_error = Some(e),
+                }
+            }
+        }
+        Err(detail) => {
+            d.state = State::Blocked;
+            d.detail = detail;
+        }
+    }
+    if !store.delivery_save(Some(&claimed), &d)? {
+        return Ok(());
+    }
+    if matches!(d.state, State::Preparing | State::Ready) {
+        let mut integration = task_core::TaskIntegration::new(
+            d.task_id,
+            Some(d.repo_id),
+            &d.repo,
+            task_core::IntegrationMethod::Merge,
+            task_core::IntegrationState::Done,
+            now,
+        )
+        .with_detail(format!(
+            "部署のレビュアーの承認により {} を取り込み。worktreeとブランチは証跡として保持",
+            d.head
+        ));
+        integration.merged_at = Some(now);
+        store.integration_put(&integration)?;
+        // 2026-11-05 付記 D6: 取り込みの事実は merge をした場所が書く（sweep の 300 秒周期を待たない）。
+        // project controller は IntegrationMerged が出るまで root を取り込み済みと数えない。
+        store.task_integration_upsert(&task_core::TaskRepoIntegrationState {
+            task_id: d.task_id,
+            repo_id: d.repo_id,
+            branch: d.branch.clone(),
+            head_sha: d.head.clone(),
+            state: task_core::TaskRepoIntegrationStatus::Integrated,
+            reason: None,
+            actor: task_core::DAEMON_ACTOR.to_owned(),
+            checked_at: now,
+            updated_at: now,
+        })?;
+        if d.state == State::Preparing {
+            start_prepare(store, config, &d)?;
+        }
+    }
+    Ok(())
+}
+
+/// `bundled` は同梱の検査器（pass が読んで渡す。[`check_required_evidence`] の適用判定に使う）。
+#[cfg(test)]
 fn advance(
     store: &SqliteStore,
     config: &Config,
     old: &Delivery,
     now: OffsetDateTime,
     bundled: Option<&health::CheckerId>,
+    limits: GitLimits,
+) -> Result<(), StoreError> {
+    advance_guarded(
+        store,
+        config,
+        old,
+        now,
+        bundled,
+        Pass {
+            limits,
+            writes: &crate::delivery_writes::DeliveryWrites::default(),
+            repo_facts: None,
+        },
+    )
+}
+
+fn advance_guarded(
+    store: &SqliteStore,
+    config: &Config,
+    old: &Delivery,
+    now: OffsetDateTime,
+    bundled: Option<&health::CheckerId>,
+    pass: Pass<'_>,
 ) -> Result<(), StoreError> {
     // ADR-0051 Phase 106追記: mergeが既に済んでいてpushが未成功・未再試行なら、状態遷移とは独立に
     // 1度だけ再試行する（`old` を最新の永続状態に差し替えてから通常の遷移へ進む）。
-    let retried = maybe_retry_push(store, config, old, now)?;
+    let retried = maybe_retry_push(store, config, old, now, pass.writes)?;
     let old = &retried;
     let mut d = old.clone();
     let repo_buf = delivery_repo(store, config, old);
     let repo = &repo_buf;
-    let self_repo = is_self_repo(config, repo);
     if old.state == State::MergeQueued {
         if !store
             .get(old.task_id)?
@@ -642,12 +1032,18 @@ fn advance(
             d.detail = format!(
                 "{MERGE_BASE_FAILURE}実装の作業ツリーに未コミットの変更があります。コミット後に再レビューしてください"
             );
+            let Some(_writing) = pass.writes.try_enter() else {
+                return Ok(());
+            };
             store.delivery_save(Some(old), &d)?;
             return Ok(());
         }
     }
     match old.state {
         State::Reviewing => {
+            let Some(_writing) = pass.writes.try_enter() else {
+                return Ok(());
+            };
             if store
                 .get(old.task_id)?
                 .is_some_and(|t| t.status.is_terminal())
@@ -658,99 +1054,12 @@ fn advance(
             }
         }
         State::MergeQueued => {
-            if let Some((target, reason)) = rereview_before_merge(store, repo, old, bundled)? {
-                return request_rereview(store, old, &target, &reason);
-            }
-            d.state = State::Merging;
-            if !store.delivery_save(Some(old), &d)? {
-                return Ok(());
-            }
-            let claimed = d.clone();
-            match merge_reviewed(repo, &d) {
-                Ok(()) => {
-                    // ADR parallel integration D4 付記: main が head を含んだので、この配送の未回答の統合依頼は
-                    // 統合済み。受信箱から消す（回答の記録だけで、配送の再試行は起こさない）。
-                    store.integration_requests_close(
-                        d.task_id,
-                        task_core::integration_request::DELIVERY_ORIGIN,
-                        task_core::integration_request::INTEGRATED_ANSWER,
-                        Some(&format!(
-                            "統合済み: {} が {} を取り込んだ",
-                            d.default_branch, d.head
-                        )),
-                        task_core::DAEMON_ACTOR,
-                    )?;
-                    if self_repo {
-                        d.state = State::Preparing;
-                        d.release = Some(d.head[..12].into());
-                        d.detail =
-                            "部署内レビュー合格・マージ済み。ビルドとリリース検証を実行中です"
-                                .into();
-                    } else {
-                        // ADR 2026-10-16-project-auto-integrate D3: 自己リポジトリ以外は取り込みで止める
-                        // （release 準備・promote には進まない）。
-                        d.state = State::Ready;
-                        d.detail = format!(
-                            "部署内レビュー合格・{} へ取り込み済み（release なし）",
-                            d.default_branch
-                        );
-                    }
-                    // ADR-0051 Phase 106: release.sh（start_prepare）を起こす前にoriginへpush。
-                    // 失敗してもrelease準備は止めない（下のstart_prepareはこの結果を待たない）。
-                    if config.selfdeploy.push && has_remote(repo, &config.selfdeploy.push_remote) {
-                        match push_merged(
-                            repo,
-                            &config.selfdeploy.push_remote,
-                            &d.default_branch,
-                            PUSH_TIMEOUT,
-                        ) {
-                            Ok(()) => d.pushed_at = Some(now),
-                            Err(e) => d.push_error = Some(e),
-                        }
-                    }
-                }
-                Err(e) => {
-                    d.state = State::Blocked;
-                    d.detail = format!("{MERGE_BASE_FAILURE}{e}");
-                }
-            }
-            if !store.delivery_save(Some(&claimed), &d)? {
-                return Ok(());
-            }
-            if matches!(d.state, State::Preparing | State::Ready) {
-                let mut integration = task_core::TaskIntegration::new(
-                    d.task_id,
-                    Some(d.repo_id),
-                    &d.repo,
-                    task_core::IntegrationMethod::Merge,
-                    task_core::IntegrationState::Done,
-                    now,
-                )
-                .with_detail(format!(
-                    "部署のレビュアーの承認により {} を取り込み。worktreeとブランチは証跡として保持",
-                    d.head
-                ));
-                integration.merged_at = Some(now);
-                store.integration_put(&integration)?;
-                // 2026-11-05 付記 D6: 取り込みの事実は merge をした場所が書く（sweep の 300 秒周期を待たない）。
-                // project controller は IntegrationMerged が出るまで root を取り込み済みと数えない。
-                store.task_integration_upsert(&task_core::TaskRepoIntegrationState {
-                    task_id: d.task_id,
-                    repo_id: d.repo_id,
-                    branch: d.branch.clone(),
-                    head_sha: d.head.clone(),
-                    state: task_core::TaskRepoIntegrationStatus::Integrated,
-                    reason: None,
-                    actor: task_core::DAEMON_ACTOR.to_owned(),
-                    checked_at: now,
-                    updated_at: now,
-                })?;
-                if d.state == State::Preparing {
-                    start_prepare(store, config, &d)?;
-                }
-            }
+            advance_merge_queued(store, config, old, repo, now, bundled, pass)?;
         }
         State::Merging => {
+            let Some(_writing) = pass.writes.try_enter() else {
+                return Ok(());
+            };
             // 再起動を跨いだ外部操作は自動で再実行しない。
             d.state = State::Blocked;
             d.detail = "取り込み処理が中断しました。gitと承認SHAの照合が必要です".into();
@@ -777,6 +1086,9 @@ fn advance(
                         dir.join("prepare.log").display()
                     );
                 }
+                let Some(_writing) = pass.writes.try_enter() else {
+                    return Ok(());
+                };
                 store.delivery_save(Some(old), &d)?;
             } else if !old.prepare_pid.is_some_and(crate::instance::pid_alive) {
                 d.state = State::Blocked;
@@ -784,174 +1096,198 @@ fn advance(
                     "リリース準備が中断しました。ログ: {}",
                     dir.join("prepare.log").display()
                 );
+                let Some(_writing) = pass.writes.try_enter() else {
+                    return Ok(());
+                };
                 store.delivery_save(Some(old), &d)?;
             }
         }
         State::Ready | State::Blocked => {
-            close_promoted_prepare_failure(store, config, old, repo, now)?;
-            if old.notification.is_some() {
-                return Ok(());
-            }
-            // repair WU とそのレビューが終わったら、新しい ref で配送を再検証する。
-            let latest_repair = store
-                .work_units_for(old.task_id)?
-                .into_iter()
-                .filter(|u| u.kind == WorkUnitKind::Repair)
-                .max_by_key(|u| u.seq);
-            let repaired_and_not_requeued = latest_repair
-                .as_ref()
-                .is_some_and(|u| u.status == WorkUnitStatus::Done)
-                && !store.comments_for(old.task_id)?.iter().any(|c| {
-                    latest_repair
-                        .as_ref()
-                        .is_some_and(|u| c.body == format!("[delivery-repair-requeued] {}", u.key))
-                });
-            if old.state == State::Blocked
-                && old.decision == Some(true)
-                && store
-                    .get(old.task_id)?
-                    .is_some_and(|t| t.status == Status::Done)
-                && repaired_and_not_requeued
-            {
-                d.base = sha(repo, &format!("refs/heads/{}", d.default_branch))
-                    .unwrap_or_else(|_| old.base.clone());
-                d.head = sha(repo, &format!("refs/heads/{}", d.branch))
-                    .unwrap_or_else(|_| old.head.clone());
-                d.state = State::MergeQueued;
-                d.release = None;
-                d.prepare_pid = None;
-                d.detail = "局所修復後の配送を再検証します".into();
-                if store.delivery_save(Some(old), &d)?
-                    && let Some(u) = latest_repair
-                {
-                    store.comment_add(
-                        &task_core::TaskComment {
-                            id: task_core::CommentId::new(),
-                            task_id: old.task_id,
-                            author_kind: task_core::CommentAuthorKind::System,
-                            author: None,
-                            run_id: None,
-                            created_at: now,
-                            body: format!("[delivery-repair-requeued] {}", u.key),
-                        },
-                        None,
-                    )?;
-                }
-                return Ok(());
-            }
-            let needs_user =
-                old.state == State::Ready || old.detail.trim_start().starts_with("[needs-human]");
-            let node = if needs_user {
-                store
-                    .org_list()?
-                    .into_iter()
-                    .find(|n| n.kind == task_core::OrgKind::Secretary)
-            } else {
-                store.org_get(&old.department)?
-            };
-            let Some(node) = node else { return Ok(()) };
-            // 技術的な差し戻しは通常のworker再試行が先。最終失敗/準備失敗だけを部署に戻す。
-            if !needs_user
-                && store
-                    .get(old.task_id)?
-                    .is_some_and(|t| !t.status.is_terminal())
-            {
-                return Ok(());
-            }
-            // マージ/ビルドの技術的な不備は実装担当へ一度だけ戻す。コメントと再開は同一transaction。
-            const REPAIR: &str = "[delivery-repair]";
-            if !needs_user
-                && old.decision == Some(true)
-                && store
-                    .get(old.task_id)?
-                    .is_some_and(|t| t.status == Status::Done)
-            {
-                let rel = config
-                    .selfdeploy
-                    .releases_dir
-                    .join(old.release.as_deref().unwrap_or(""));
-                let gate = read_json(&rel.join("gate.json"));
-                let failed_step = gate
-                    .as_ref()
-                    .filter(|v| v["ok"] == false)
-                    .and_then(|v| v["failed_step"].as_str());
-                if let Some(class) = classify_delivery_failure(old.state, &old.detail, failed_step)
-                {
-                    // ADR 2026-10-02-parallel-integration-auto-resolve D2: merge_base 系は局所修復を作る前に定型衝突の自動解消を試す。
-                    if class == RepairClass::MergeBase {
-                        match auto_resolve::attempt(store, config, old)? {
-                            auto_resolve::Outcome::Resolved {
-                                base,
-                                head,
-                                actions,
-                            } => {
-                                auto_resolve::requeue(store, old, base, head, &actions, now)?;
-                                return Ok(());
-                            }
-                            auto_resolve::Outcome::Fallback(fallback) => {
-                                if auto_resolve::fall_back(store, config, old, &fallback, now)? {
-                                    return Ok(());
-                                }
-                            }
-                        }
-                    }
-                    if let Some(key) = make_repair(store, config, old, class, now)? {
-                        store.comment_add(&task_core::TaskComment {
-                            id: task_core::CommentId::new(), task_id: old.task_id,
-                            author_kind: task_core::CommentAuthorKind::System, author: None,
-                            run_id: None, created_at: now,
-                            body: format!("{REPAIR} {key} class={}。対象ブランチと既定ブランチ、失敗した検査だけを渡して局所修復します。", class.bucket()),
-                        }, None)?;
-                    } else {
-                        let repairs = store.work_units_for(old.task_id)?;
-                        let total = repairs
-                            .iter()
-                            .filter(|u| u.kind == WorkUnitKind::Repair)
-                            .count();
-                        let same_class = repairs
-                            .iter()
-                            .filter(|u| {
-                                u.kind == WorkUnitKind::Repair
-                                    && u.spec
-                                        .title
-                                        .starts_with(&format!("repair ({}):", class.bucket()))
-                            })
-                            .count();
-                        let request = auto_resolve::limit_request(
-                            store,
-                            config,
-                            old,
-                            format!(
-                                "配送の局所修復が上限に達しました: {} (全体 {total}/{} 回、同分類 {same_class}/{} 回)",
-                                class.bucket(),
-                                config.execution.max_repairs,
-                                config.execution.max_repairs_per_class
-                            ),
-                        );
-                        auto_resolve::record_request(store, old, &request)?;
-                    }
-                    return Ok(());
-                }
-            }
-            if !needs_user
-                && old.decision == Some(true)
-                && store
-                    .get(old.task_id)?
-                    .is_some_and(|t| t.status == Status::Done)
-                && !store.comments_for(old.task_id)?.iter().any(|c| {
-                    c.author_kind == task_core::CommentAuthorKind::System
-                        && c.body.starts_with(REPAIR)
-                })
-            {
-                store.comment_add(&task_core::TaskComment {
-                    id:task_core::CommentId::new(),task_id:old.task_id,author_kind:task_core::CommentAuthorKind::System,author:None,run_id:None,created_at:now,
-                    body:format!("{REPAIR} 部署内の取り込み・リリース検証で差し戻し。元の実装依頼を保持し、次の問題を修正してコミットと検証まで行ってください。必要なら自分のworktreeに現在の既定ブランチを取り込んでください。元のチェックアウトや本番サービスは変更せず、デプロイも実行しないでください。\n{}",old.detail)
-                },Some((task_core::Trigger::Reopen,Vec::new())))?;
-                return Ok(());
-            }
-            notify_delivery_result(store, old, &mut d, &node.id, needs_user, now)?;
+            advance_terminal(store, config, old, repo, now, pass.writes)?;
         }
     }
+    Ok(())
+}
+
+/// 完了した配送の局所修復・再配送と結果通知を進める。
+fn advance_terminal(
+    store: &SqliteStore,
+    config: &Config,
+    old: &Delivery,
+    repo: &Path,
+    now: OffsetDateTime,
+    writes: &crate::delivery_writes::DeliveryWrites,
+) -> Result<(), StoreError> {
+    let mut d = old.clone();
+    close_promoted_prepare_failure(store, config, old, repo, now, writes)?;
+    if old.notification.is_some() {
+        return Ok(());
+    }
+    // repair WU とそのレビューが終わったら、新しい ref で配送を再検証する。
+    let latest_repair = store
+        .work_units_for(old.task_id)?
+        .into_iter()
+        .filter(|u| u.kind == WorkUnitKind::Repair)
+        .max_by_key(|u| u.seq);
+    let repaired_and_not_requeued = latest_repair
+        .as_ref()
+        .is_some_and(|u| u.status == WorkUnitStatus::Done)
+        && !store.comments_for(old.task_id)?.iter().any(|c| {
+            latest_repair
+                .as_ref()
+                .is_some_and(|u| c.body == format!("[delivery-repair-requeued] {}", u.key))
+        });
+    if old.state == State::Blocked
+        && old.decision == Some(true)
+        && store
+            .get(old.task_id)?
+            .is_some_and(|t| t.status == Status::Done)
+        && repaired_and_not_requeued
+    {
+        d.base = sha(repo, &format!("refs/heads/{}", d.default_branch))
+            .unwrap_or_else(|_| old.base.clone());
+        d.head =
+            sha(repo, &format!("refs/heads/{}", d.branch)).unwrap_or_else(|_| old.head.clone());
+        d.state = State::MergeQueued;
+        d.release = None;
+        d.prepare_pid = None;
+        d.detail = "局所修復後の配送を再検証します".into();
+        let Some(_writing) = writes.try_enter() else {
+            return Ok(());
+        };
+        if store.delivery_save(Some(old), &d)?
+            && let Some(u) = latest_repair
+        {
+            store.comment_add(
+                &task_core::TaskComment {
+                    id: task_core::CommentId::new(),
+                    task_id: old.task_id,
+                    author_kind: task_core::CommentAuthorKind::System,
+                    author: None,
+                    run_id: None,
+                    created_at: now,
+                    body: format!("[delivery-repair-requeued] {}", u.key),
+                },
+                None,
+            )?;
+        }
+        return Ok(());
+    }
+    let needs_user =
+        old.state == State::Ready || old.detail.trim_start().starts_with("[needs-human]");
+    let node = if needs_user {
+        store
+            .org_list()?
+            .into_iter()
+            .find(|n| n.kind == task_core::OrgKind::Secretary)
+    } else {
+        store.org_get(&old.department)?
+    };
+    let Some(node) = node else { return Ok(()) };
+    // 技術的な差し戻しは通常のworker再試行が先。最終失敗/準備失敗だけを部署に戻す。
+    if !needs_user
+        && store
+            .get(old.task_id)?
+            .is_some_and(|t| !t.status.is_terminal())
+    {
+        return Ok(());
+    }
+    // マージ/ビルドの技術的な不備は実装担当へ一度だけ戻す。コメントと再開は同一transaction。
+    const REPAIR: &str = "[delivery-repair]";
+    if !needs_user
+        && old.decision == Some(true)
+        && store
+            .get(old.task_id)?
+            .is_some_and(|t| t.status == Status::Done)
+    {
+        let rel = config
+            .selfdeploy
+            .releases_dir
+            .join(old.release.as_deref().unwrap_or(""));
+        let gate = read_json(&rel.join("gate.json"));
+        let failed_step = gate
+            .as_ref()
+            .filter(|v| v["ok"] == false)
+            .and_then(|v| v["failed_step"].as_str());
+        if let Some(class) = classify_delivery_failure(old.state, &old.detail, failed_step) {
+            let Some(_writing) = writes.try_enter() else {
+                return Ok(());
+            };
+            // ADR 2026-10-02-parallel-integration-auto-resolve D2: merge_base 系は局所修復を作る前に定型衝突の自動解消を試す。
+            if class == RepairClass::MergeBase {
+                match auto_resolve::attempt(store, config, old)? {
+                    auto_resolve::Outcome::Resolved {
+                        base,
+                        head,
+                        actions,
+                    } => {
+                        auto_resolve::requeue(store, old, base, head, &actions, now)?;
+                        return Ok(());
+                    }
+                    auto_resolve::Outcome::Fallback(fallback) => {
+                        if auto_resolve::fall_back(store, config, old, &fallback, now)? {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            if let Some(key) = make_repair(store, config, old, class, now)? {
+                store.comment_add(&task_core::TaskComment {
+                id: task_core::CommentId::new(), task_id: old.task_id,
+                author_kind: task_core::CommentAuthorKind::System, author: None,
+                run_id: None, created_at: now,
+                body: format!("{REPAIR} {key} class={}。対象ブランチと既定ブランチ、失敗した検査だけを渡して局所修復します。", class.bucket()),
+            }, None)?;
+            } else {
+                let repairs = store.work_units_for(old.task_id)?;
+                let total = repairs
+                    .iter()
+                    .filter(|u| u.kind == WorkUnitKind::Repair)
+                    .count();
+                let same_class = repairs
+                    .iter()
+                    .filter(|u| {
+                        u.kind == WorkUnitKind::Repair
+                            && u.spec
+                                .title
+                                .starts_with(&format!("repair ({}):", class.bucket()))
+                    })
+                    .count();
+                let request = auto_resolve::limit_request(
+                    store,
+                    config,
+                    old,
+                    format!(
+                        "配送の局所修復が上限に達しました: {} (全体 {total}/{} 回、同分類 {same_class}/{} 回)",
+                        class.bucket(),
+                        config.execution.max_repairs,
+                        config.execution.max_repairs_per_class
+                    ),
+                );
+                auto_resolve::record_request(store, old, &request)?;
+            }
+            return Ok(());
+        }
+    }
+    let Some(_writing) = writes.try_enter() else {
+        return Ok(());
+    };
+    if !needs_user
+        && old.decision == Some(true)
+        && store
+            .get(old.task_id)?
+            .is_some_and(|t| t.status == Status::Done)
+        && !store.comments_for(old.task_id)?.iter().any(|c| {
+            c.author_kind == task_core::CommentAuthorKind::System && c.body.starts_with(REPAIR)
+        })
+    {
+        store.comment_add(&task_core::TaskComment {
+        id:task_core::CommentId::new(),task_id:old.task_id,author_kind:task_core::CommentAuthorKind::System,author:None,run_id:None,created_at:now,
+        body:format!("{REPAIR} 部署内の取り込み・リリース検証で差し戻し。元の実装依頼を保持し、次の問題を修正してコミットと検証まで行ってください。必要なら自分のworktreeに現在の既定ブランチを取り込んでください。元のチェックアウトや本番サービスは変更せず、デプロイも実行しないでください。\n{}",old.detail)
+    },Some((task_core::Trigger::Reopen,Vec::new())))?;
+        return Ok(());
+    }
+    notify_delivery_result(store, old, &mut d, &node.id, needs_user, now)?;
     Ok(())
 }
 
@@ -1038,21 +1374,32 @@ fn close_promoted_prepare_failure(
     old: &Delivery,
     repo: &Path,
     now: OffsetDateTime,
+    writes: &crate::delivery_writes::DeliveryWrites,
 ) -> Result<(), StoreError> {
     let Some(failure) = old.open_prepare_failure() else {
         return Ok(());
     };
     for release in crate::releases::scan(&config.selfdeploy.releases_dir, None).items {
-        if release.promoted_at.is_none()
-            || !git(
-                repo,
-                &["merge-base", "--is-ancestor", &old.head, &release.sha12],
-                Duration::from_secs(20),
-            )
-            .is_some_and(|out| out.ok)
-        {
+        if release.promoted_at.is_none() {
             continue;
         }
+        // ADR 2026-12-13-tick-git-nfs-stall D6: 不成立と不明はこの release では何も書かない（不明は log に残す）。
+        match is_ancestor(repo, &old.head, &release.sha12, PASS_LIMITS.read) {
+            Ok(Ancestry::Ancestor) => {}
+            Ok(Ancestry::NotAncestor { .. }) => continue,
+            Err(Unknown(why)) => {
+                tracing::warn!(
+                    task_id = %old.task_id,
+                    release = %release.sha12,
+                    reason = %why,
+                    "delivery: cannot tell whether the promoted release contains the head; left for the next pass"
+                );
+                continue;
+            }
+        }
+        let Some(_writing) = writes.try_enter() else {
+            return Ok(());
+        };
         match task_ops::delivery::close_prepare_failure(
             store,
             old.task_id,
@@ -1145,6 +1492,9 @@ mod auto_resolve;
 #[path = "delivery/tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "delivery/git_unknown_tests.rs"]
+mod git_unknown_tests;
 #[cfg(test)]
 #[path = "delivery/prepare_failure_inbox_tests.rs"]
 mod prepare_failure_inbox_tests;

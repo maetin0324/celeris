@@ -107,7 +107,7 @@ async fn write_set_gate_runs_disjoint_hints_in_parallel() {
     let adapter = HoldAdapter::new();
     let mut d = dispatcher(store.clone(), adapter.clone(), 2);
 
-    let report = d.tick().unwrap();
+    let report = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(report.dispatched, 2);
     assert!(is_running(&d, a.id) && is_running(&d, b.id));
     assert!(d.coord.write_set_waits().is_empty());
@@ -128,7 +128,7 @@ async fn write_set_gate_serializes_strong_overlap_until_the_first_run_finishes()
 
     // 固定 tick: 先行の a だけが走り、b は ready のまま（遷移も attempts もなし）。
     for _ in 0..4 {
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         assert!(is_running(&d, a.id));
         assert!(!is_running(&d, b.id));
         ready_untouched(&store, b.id);
@@ -142,7 +142,7 @@ async fn write_set_gate_serializes_strong_overlap_until_the_first_run_finishes()
 
     // 先行が終わった tick で予約が外れ、同じ tick で後続が起動する。
     finish_one(&mut d, &adapter, a.id).await;
-    let report = d.tick().unwrap();
+    let report = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(report.finished, 1);
     assert!(!is_running(&d, a.id));
     assert!(is_running(&d, b.id));
@@ -168,7 +168,7 @@ async fn write_set_gate_without_hints_keeps_the_previous_parallelism() {
     let mut d = dispatcher(store.clone(), adapter.clone(), 3);
     d.set_account_limit("implicit", "p1", Some(3)).unwrap();
 
-    let report = d.tick().unwrap();
+    let report = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(report.dispatched, 3);
     assert!(is_running(&d, a.id) && is_running(&d, b.id) && is_running(&d, c.id));
     assert!(d.coord.write_set_waits().is_empty());
@@ -187,7 +187,7 @@ async fn write_set_gate_ignores_overlap_in_another_repo() {
     let adapter = HoldAdapter::new();
     let mut d = dispatcher(store.clone(), adapter.clone(), 2);
 
-    assert_eq!(d.tick().unwrap().dispatched, 2);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 2);
     assert!(is_running(&d, a.id) && is_running(&d, b.id));
 
     adapter.release.add_permits(2);
@@ -204,18 +204,18 @@ async fn write_set_gate_wakes_the_longest_waiter_before_a_newer_higher_priority_
     let adapter = HoldAdapter::new();
     let mut d = dispatcher(store.clone(), adapter.clone(), 2);
     for _ in 0..3 {
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
     }
     assert!(is_running(&d, a.id) && !is_running(&d, b.id));
     ready_untouched(&store, b.id);
 
     // 後から来た、優先度の高い（ready_tasks では先頭の）重なる候補。
     let c = hinted_task(&store, dir.path(), Some(&["src/lib.rs"]), 9);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(!is_running(&d, c.id));
 
     finish_one(&mut d, &adapter, a.id).await;
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(is_running(&d, b.id), "the starved waiter goes first");
     assert!(!is_running(&d, c.id));
     ready_untouched(&store, c.id);
@@ -370,7 +370,7 @@ async fn write_set_gate_no_starvation() {
     d.config.execution.limits = tree::tree_limits();
 
     // tick 1: x と a0 が起き、a は x に待たされる。a の後ろの非重複 b は同じ tick に走る（走査が a で止まらない）。
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(d.supervisor.runs().contains_key(&x_key));
     assert!(d.supervisor.runs().contains_key(&a0));
     assert!(
@@ -391,7 +391,7 @@ async fn write_set_gate_no_starvation() {
     let mut newcomers = Vec::new();
     for n in 2..=5u32 {
         newcomers.push(hinted(&["crates/core/"], 9));
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         assert!(!d.supervisor.runs().contains_key(&a));
         let wait = &d.coord.write_set_waits()[&a];
         assert_eq!(
@@ -417,7 +417,7 @@ async fn write_set_gate_no_starvation() {
         .handle)
         .await
         .expect("worker task panicked");
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(!d.supervisor.runs().contains_key(&x_key));
     assert!(
         d.supervisor.runs().contains_key(&a),

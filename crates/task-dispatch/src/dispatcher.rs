@@ -1033,6 +1033,7 @@ pub struct Dispatcher {
     /// ADR 2026-11-11 dispatcher-state-ownership D1: 本番の既定を持つ注入 port（壁時計・knowledge の到達性・
     /// eval の harness の版）。owner はこれを持たず、入口が読んだ値を引数で受ける。
     probes: ProbePorts,
+    repo_facts: Arc<crate::repo_facts::RepoFacts>,
     /// ADR-0041 D5: 面倒を見てよいタスクの述語（`None` なら全部）。`--mode verify` の煙試験でだけ使う。
     eligible: Option<TaskFilter>,
 }
@@ -1105,6 +1106,7 @@ impl Dispatcher {
             routing,
             credential_resumer: None,
             probes: ProbePorts::default(),
+            repo_facts: Arc::default(),
             eligible: None,
         }
     }
@@ -1955,10 +1957,8 @@ impl Dispatcher {
                 .orchestration
                 .launch()
                 .is_some_and(|chat| !chat.running.is_empty())
+            || !self.store.list(Some(Status::Running))?.is_empty()
         {
-            return Ok(false);
-        }
-        if !self.store.list(Some(Status::Running))?.is_empty() {
             return Ok(false);
         }
         // ADR-0010 D8: 人間の承認待ちで延期中の reviewing は、人間が操作しない限り進まないので idle とみなす。

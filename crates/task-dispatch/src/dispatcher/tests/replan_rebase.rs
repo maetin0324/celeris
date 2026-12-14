@@ -36,7 +36,7 @@ impl Fixture {
         );
         let adapter = Arc::new(ParallelWuAdapter::new(Duration::from_millis(20)));
         let d = parallel_dispatcher(store.clone(), adapter, root.path(), 3, 3, 3);
-        let ws = d.task_workspaces_for(&task).expect("task workspaces");
+        let ws = planned_workspaces(&d, &task);
         Fixture {
             repo: repo.path().to_path_buf(),
             _repo: repo,

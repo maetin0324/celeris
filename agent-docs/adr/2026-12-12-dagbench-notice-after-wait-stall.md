@@ -190,3 +190,11 @@ checkpoint・previous_end・cluster_jobs・prior_runs のどれも今と同じ�
 >   試験専用の注入として、通知の窓口を job を 1 件も受けない別の External（試験の中の IPC server）につなぎ、job は in-process の
 >   ExtSim で完了させる。通知は窓口に届かないので、外部 node の wait は `waiting` のまま残る。時刻・負荷・process の kill に
 >   依らずにこの静止になる。直す前は `max_wall_secs`（試験では 120 秒）まで回って `wall cap` の Err で終わる。
+
+> 付記 2026-12-14（再現の停止点の差し替え。task 01M9S13Z7FJ5HBF2QC6137HEMY）: §1 の `recovery_notice_after_wait_stall_repro` の停止点
+> （tx 1 と tx 2 の間で `task_workspaces_for` が起こす `git rev-parse --git-dir` を捕まえる試験専用の git と `git_probe` role）は、
+> [ADR 2026-12-13-tick-git-nfs-stall](2026-12-13-tick-git-nfs-stall.md) D5 でその git が消えたので働かなくなった（control 1 が最後まで走って
+> exit 0）。停止点を control 1 の process の中の SQLite の update hook に替え、shim・role・env を消した（同 ADR §14）。止める境界（tx 1 は
+> commit 済み、`runs` の行は `running`、tx 2 は commit されていない）、control 2 の Tripwire の `lost_result_probe`、試験の assert、D1〜D3 は
+> 変えない。§2 の案 A を採ったときの「再現の試験の停止点が無くなる」は、hook が止めずに control 1 が走り切り、試験が「境界に届かずに終わった」
+> で落ちる形で現れる。

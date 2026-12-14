@@ -157,10 +157,16 @@ drain_timeout_secs = 60
     }
 
     fn ready_task_with(&self, title: &str, genre: Option<&str>, harness: Option<&str>) -> TaskId {
+        let task = self.task_spec_with(title, genre, harness);
+        self.store().insert(&task).expect("insert task");
+        task.id
+    }
+
+    fn task_spec_with(&self, title: &str, genre: Option<&str>, harness: Option<&str>) -> Task {
         let ws = self.root.join("ws").join(title);
         std::fs::create_dir_all(&ws).unwrap_or_else(|e| panic!("ws: {e}"));
         let now = OffsetDateTime::now_utc();
-        let task = Task {
+        Task {
             harness_id: harness.map(task_core::llm_route::HarnessId::from),
             requirements: Default::default(),
             tree: None,
@@ -211,12 +217,7 @@ drain_timeout_secs = 60
             conversation: None,
             labels: Vec::new(),
             category: Default::default(),
-        };
-        let store = self.store();
-        store
-            .insert(&task)
-            .unwrap_or_else(|e| panic!("insert: {e}"));
-        task.id
+        }
     }
 }
 
@@ -868,3 +869,7 @@ async fn two_listeners_bind_the_same_port_with_so_reuseport() {
         "REUSEPORT 無しの bind は既に使われているポートを取れない"
     );
 }
+
+#[cfg(unix)]
+#[path = "support/tick_git_stall.rs"]
+mod tick_git_stall;

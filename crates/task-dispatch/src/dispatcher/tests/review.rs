@@ -22,10 +22,10 @@ async fn draining_worker_completion_leaves_review_to_the_active_dispatcher() {
         delay: Duration::ZERO,
     });
     let mut old = dispatcher(store.clone(), adapter.clone(), 1);
-    assert_eq!(old.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut old).unwrap().dispatched, 1);
     old.set_accepting_new_work(false);
     for _ in 0..100 {
-        old.tick().unwrap();
+        tick_after_repo_facts(&mut old).unwrap();
         if old.in_flight() == 0 {
             break;
         }
@@ -103,7 +103,7 @@ async fn overlapping_dispatchers_share_review_ownership_until_verdict_is_saved()
             .spawn_review(task.id, "subject".into(), &ReviewSubject::default())
             .unwrap()
     );
-    let report = old.tick().unwrap();
+    let report = tick_after_repo_facts(&mut old).unwrap();
     assert_eq!(report.reviewed, 1);
     assert!(report.idle);
     assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Done);
@@ -536,7 +536,7 @@ async fn reviewer_run_shares_concurrency_and_is_deferred_when_at_capacity() {
         delay: Duration::ZERO,
     });
     let mut d = dispatcher(store.clone(), adapter, 1);
-    let first = d.tick().unwrap();
+    let first = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(first.dispatched, 1);
     // ワーカーが終わるのを待ってから、次の tick で reviewing に入る。
     await_worker_completion(&mut d, r.id).await;
@@ -550,7 +550,7 @@ async fn reviewer_run_shares_concurrency_and_is_deferred_when_at_capacity() {
         0,
     );
     store.insert(&other).unwrap();
-    let second = d.tick().unwrap();
+    let second = tick_after_repo_facts(&mut d).unwrap();
     assert_eq!(second.finished, 1);
     assert_eq!(store.get(r.id).unwrap().unwrap().status, Status::Reviewing);
     assert_eq!(second.dispatched, 0, "reviewer run occupies the only slot");
@@ -1243,7 +1243,7 @@ async fn approval_gate_blocks_child_dispatch_and_reject_cancels_it() {
 
     // 承認前: 何 tick 回しても子は dispatch されず Ready のまま。
     for _ in 0..5 {
-        let report = d.tick().unwrap();
+        let report = tick_after_repo_facts(&mut d).unwrap();
         assert_eq!(
             report.dispatched, 0,
             "child must not be dispatched while its Approval parent is pending"
@@ -1272,7 +1272,7 @@ async fn approval_gate_blocks_child_dispatch_and_reject_cancels_it() {
         Status::Cancelled
     );
     for _ in 0..5 {
-        let report = d.tick().unwrap();
+        let report = tick_after_repo_facts(&mut d).unwrap();
         assert_eq!(report.dispatched, 0);
     }
     assert_eq!(
@@ -1614,7 +1614,7 @@ async fn non_aggregate_parent_stays_reviewing_until_children_finish_then_complet
     // 親の run と判定が終わり、子がまだ走っている間に観察する。
     let mut observed_waiting = false;
     for _ in 0..200 {
-        let r = d.tick().unwrap();
+        let r = tick_after_repo_facts(&mut d).unwrap();
         let p = store.get(parent.id).unwrap().unwrap();
         let child_running = store
             .children(parent.id)

@@ -201,7 +201,7 @@ async fn an_orphaned_run_with_an_error_result_is_retried_without_waiting_for_the
     let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
     let (task_id, run_id) = running_orphan(&store, dir.path(), Some(SIGTERM_RESULT), false);
     let mut d = new_active(&store, slow_adapter());
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
 
     assert!(
         took_over(&store, task_id, &run_id),
@@ -282,7 +282,7 @@ async fn a_run_held_by_a_live_draining_instance_is_left_alone() {
         .unwrap();
     let mut d = new_active(&store, slow_adapter());
     for _ in 0..3 {
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
     }
     let t = store.get(task_id).unwrap().unwrap();
     assert_eq!(t.status, Status::Running);
@@ -295,7 +295,7 @@ async fn a_run_held_by_a_live_draining_instance_is_left_alone() {
         .instance_delete("01OLDDAEMON0000000000000000")
         .unwrap();
     d.set_accepting_new_work(false);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(finished_of(&store, task_id, &run_id).is_empty());
     // 孤児の回収の設定が無い dispatcher（verify・テスト・従来の組み立て）も lease を待つ。
     let mut plain = dispatcher(store.clone(), slow_adapter(), 1);
@@ -312,7 +312,7 @@ async fn a_run_held_by_a_live_draining_instance_is_left_alone() {
         ))
         .unwrap();
     d.set_accepting_new_work(true);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(took_over(&store, task_id, &run_id));
     assert_eq!(finished_of(&store, task_id, &run_id).len(), 1);
     d.abort_all_runs();
@@ -328,7 +328,7 @@ async fn an_orphaned_run_without_a_result_is_requeued_as_interrupted() {
     let (task_id, run_id) = running_orphan(&store, dir.path(), None, true);
     let adapter = Arc::new(WuScriptAdapter::new(HashMap::new()));
     let mut d = new_active(&store, adapter);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
 
     assert!(took_over(&store, task_id, &run_id));
     let finished = finished_of(&store, task_id, &run_id);
@@ -389,7 +389,7 @@ async fn a_shutdown_records_the_interrupted_runs_before_exiting() {
     let task_id = task.id;
     store.insert(&task).unwrap();
     let mut d = new_active(&store, slow_adapter());
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let run_id = d
         .supervisor
         .runs()
@@ -455,7 +455,7 @@ async fn an_orphaned_parallel_work_unit_run_is_reconciled_without_waiting_for_it
         freshness: Duration::from_secs(60),
         pid_alive: Arc::new(crate::orphan::proc_pid_alive),
     });
-    active.tick().unwrap();
+    tick_after_repo_facts(&mut active).unwrap();
     assert!(took_over(&store, task.id, &run_id));
     let finished = finished_of(&store, task.id, &run_id);
     assert_eq!(finished.len(), 1, "{finished:?}");

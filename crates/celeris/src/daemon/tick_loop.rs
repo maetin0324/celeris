@@ -114,6 +114,8 @@ pub(crate) async fn tick_loop(
     let mut ticks: u64 = 0;
     // ADR-0040 D4: 手元の run とレビューの数（drain の判定に使う。最後の tick の値）。
     let mut in_flight: usize = 0;
+    let delivery_writes = Arc::new(crate::delivery_writes::DeliveryWrites::default());
+    let delivery_flight = Arc::new(crate::single_flight::SingleFlight::default());
     tracing::info!(db = %config.db.path.display(), workspace_root = %workspace_roots.unpinned_root().display(), max_concurrency = dispatcher.max_concurrency(), tick_ms = config.tick_ms, role = %roles.role.get(), "celeris started");
 
     let mut sigterm =
@@ -126,48 +128,10 @@ pub(crate) async fn tick_loop(
         // ADR-0040 D4: 役割の判断は毎 tick の**いちばん最初**に行う（`active` が引き継ぎを求められたら
         // **同じ tick で** listener を閉じ、dispatch と裏方を止めるため）。DB が一時的に読めなくても
         // デーモンは止めない（次の tick でやり直す）。
-        if let Some(supervisor) = roles.supervisor.as_mut() {
-            match supervisor.step(OffsetDateTime::now_utc(), in_flight) {
-                Ok(instance::Step::Stay) => {}
-                Ok(instance::Step::Promoted) => {
-                    dispatcher.set_accepting_new_work(true);
-                    tracing::info!(
-                        ticks,
-                        "now active: dispatching and the tick background jobs are on"
-                    );
-                }
-                Ok(instance::Step::Draining) => {
-                    // 受け付け済みの要求は完了させてから listener を閉じる（graceful shutdown）。
-                    dispatcher.set_accepting_new_work(false);
-                    if let Some(api) = roles.api.take() {
-                        api.stop().await;
-                    }
-                    if let Some(llm_proxy) = roles.llm_proxy.take() {
-                        llm_proxy.stop().await;
-                    }
-                    if let Some(mcp) = roles.mcp.take() {
-                        mcp.stop().await;
-                    }
-                    tracing::info!(
-                        ticks,
-                        in_flight,
-                        "draining: the API listener is closed; supervising the runs in hand"
-                    );
-                }
-                Ok(instance::Step::Drained) => return Ok(Exit::Drained),
-                Ok(instance::Step::DrainTimedOut) => {
-                    let aborted = dispatcher.abort_all_runs();
-                    tracing::warn!(
-                        ticks,
-                        aborted,
-                        "drain timeout; the remaining runs were aborted"
-                    );
-                    return Ok(Exit::Drained);
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "could not update the instance role this tick")
-                }
-            }
+        if let Some(exit) =
+            supervise_role(dispatcher, roles, in_flight, &delivery_writes, ticks).await?
+        {
+            return Ok(exit);
         }
         let role = roles.role.get();
         // ADR-0040 D3 / D4: tick の裏方（報告の圧縮・途中目標レビュー・通知）を動かすのは `active` だけ。
@@ -241,9 +205,13 @@ pub(crate) async fn tick_loop(
             }
             {
                 let store = dispatcher.store();
-                if let Err(e) = delivery::tick(store.as_ref(), config, OffsetDateTime::now_utc()) {
-                    tracing::warn!(error=%e, "delivery tick failed");
-                }
+                delivery::spawn_pass(
+                    store,
+                    config.clone(),
+                    &delivery_flight,
+                    Arc::clone(&delivery_writes),
+                    dispatcher.repo_facts(),
+                );
             }
             {
                 // ADR 2026-10-11-llm-source-model-routing-evaluation D3: enforce の genre×harness の
@@ -767,6 +735,60 @@ pub(crate) fn log_script_tick_wait(ticks: u64, live: Option<task_ops::daemon::Sc
             "script_tick_wait"
         );
     }
+}
+
+/// Heartbeat と役割変更を観測し、draining では listener と新規受付を閉じる。
+async fn supervise_role(
+    dispatcher: &mut Dispatcher,
+    roles: &mut RoleState,
+    in_flight: usize,
+    delivery_writes: &crate::delivery_writes::DeliveryWrites,
+    ticks: u64,
+) -> Result<Option<Exit>, DaemonError> {
+    if let Some(supervisor) = roles.supervisor.as_mut() {
+        match supervisor.step(OffsetDateTime::now_utc(), in_flight, delivery_writes) {
+            Ok(instance::Step::Stay) => {}
+            Ok(instance::Step::Promoted) => {
+                dispatcher.set_accepting_new_work(true);
+                tracing::info!(
+                    ticks,
+                    "now active: dispatching and the tick background jobs are on"
+                );
+            }
+            Ok(instance::Step::Draining) => {
+                // 受け付け済みの要求は完了させてから listener を閉じる（graceful shutdown）。
+                dispatcher.set_accepting_new_work(false);
+                if let Some(api) = roles.api.take() {
+                    api.stop().await;
+                }
+                if let Some(llm_proxy) = roles.llm_proxy.take() {
+                    llm_proxy.stop().await;
+                }
+                if let Some(mcp) = roles.mcp.take() {
+                    mcp.stop().await;
+                }
+                tracing::info!(
+                    ticks,
+                    in_flight,
+                    "draining: the API listener is closed; supervising the runs in hand"
+                );
+            }
+            Ok(instance::Step::Drained) => return Ok(Some(Exit::Drained)),
+            Ok(instance::Step::DrainTimedOut) => {
+                let aborted = dispatcher.abort_all_runs();
+                tracing::warn!(
+                    ticks,
+                    aborted,
+                    "drain timeout; the remaining runs were aborted"
+                );
+                return Ok(Some(Exit::Drained));
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "could not update the instance role this tick")
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

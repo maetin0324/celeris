@@ -124,18 +124,19 @@ fn is_rust_checkout(dir: &Path) -> bool {
     dir.join("Cargo.toml").is_file()
 }
 
+/// [`Dispatcher::cargo_target_fallback`] の答え。`Err(())` は自分か祖先の repo の事実の probe が未完了（ADR
+/// 2026-12-13-tick-git-nfs-stall D5・§12）で、欠落でも非 git でもない。`Ok(None)` は Remote か、作業場所の先頭が git の repo
+/// （その worktree に target を結び付けるので代わりは要らない）。dispatch と結果の回収はどちらもこの成否で見送る。
+pub(super) type CargoTargetInput = Result<Option<CargoTargetFallback>, ()>;
+
 impl Dispatcher {
     /// ADR 2026-10-10-local-disk-growth-paths D1: run・検査に与える `CARGO_TARGET_DIR` を結び付ける checkout。
     /// 自分の作業場所の先頭が git の repo ならそれ、無ければ [`Self::cargo_target_fallback`]。
     pub(super) fn cargo_target_repo(&self, task: &Task) -> Option<task_worker::TaskRepo> {
-        let own = self
-            .task_workspaces_for(task)
-            .and_then(|ws| ws.repos.into_iter().next())
-            .filter(|r| r.is_git());
-        if own.is_some() {
-            return own;
-        }
-        let fallback = self.cargo_target_fallback(task);
+        let Some(fallback) = self.cargo_target_fallback(task).ok()? else {
+            let own = self.task_workspaces_for(task)?.repos.into_iter().next();
+            return own.filter(|r| r.is_git());
+        };
         if let CargoTargetFallback::Missing { reason } = &fallback {
             tracing::warn!(task_id = %task.id, %reason, "cargo target: CARGO_TARGET_DIR not set (ADR 2026-10-10-local-disk-growth-paths D1)");
         }
@@ -145,30 +146,30 @@ impl Dispatcher {
     /// ADR 2026-10-10-local-disk-growth-paths D1: 自分の作業場所に git の repo が無い task の、決定的な
     /// 代わりの checkout。順に (1) task の Local path・先頭の `kind = dir` repo が Rust の checkout なら
     /// それ（cargo はそこに書く）、(2) 親から祖先へたどり、最初に作業ツリーがある Rust の git checkout
-    /// （`repos=[]` の子 task が親の checkout を使う形）。Remote は対象外（`NotRust`）。
-    pub(super) fn cargo_target_fallback(&self, task: &Task) -> CargoTargetFallback {
+    /// （`repos=[]` の子 task が親の checkout を使う形）。Remote と先頭が git の repo は対象外（`Ok(None)`）。
+    pub(super) fn cargo_target_fallback(&self, task: &Task) -> CargoTargetInput {
+        let first = self
+            .try_task_workspaces_for(task)?
+            .and_then(|ws| ws.repos.into_iter().next());
         let WorkspaceSpec::Local { path, .. } = &task.workspace else {
-            return CargoTargetFallback::NotRust;
+            return Ok(None);
         };
+        match first {
+            Some(repo) if repo.is_git() => return Ok(None),
+            Some(repo) if is_rust_checkout(&repo.dir) => {
+                return Ok(Some(CargoTargetFallback::SharedPath(repo)));
+            }
+            _ => {}
+        }
         let dir = if path.is_absolute() {
             path.clone()
         } else {
             self.task_root(task).join(path)
         };
-        if let Some(repo) = self
-            .task_workspaces_for(task)
-            .and_then(|ws| ws.repos.into_iter().next())
-            .filter(|r| is_rust_checkout(&r.dir))
-        {
-            return CargoTargetFallback::SharedPath(repo);
-        }
         if is_rust_checkout(&dir) {
             let name = task_worker::task_repos::repo_display_name(&dir);
-            return CargoTargetFallback::SharedPath(task_worker::TaskRepo::link(
-                name,
-                dir.clone(),
-                dir,
-            ));
+            let repo = task_worker::TaskRepo::link(name, dir.clone(), dir);
+            return Ok(Some(CargoTargetFallback::SharedPath(repo)));
         }
         let mut missing: Option<String> = None;
         let mut cursor = task.parent_id;
@@ -183,12 +184,12 @@ impl Dispatcher {
                 }
             };
             if let Some(repo) = self
-                .task_workspaces_for(&ancestor)
+                .try_task_workspaces_for(&ancestor)?
                 .and_then(|ws| ws.repos.into_iter().next())
                 .filter(|r| r.is_git())
             {
                 if is_rust_checkout(&repo.dir) {
-                    return CargoTargetFallback::Ancestor { ancestor: id, repo };
+                    return Ok(Some(CargoTargetFallback::Ancestor { ancestor: id, repo }));
                 }
                 if missing.is_none() && !repo.dir.is_dir() && is_rust_checkout(&repo.source) {
                     missing = Some(format!(
@@ -199,10 +200,10 @@ impl Dispatcher {
             }
             cursor = ancestor.parent_id;
         }
-        match missing {
+        Ok(Some(match missing {
             Some(reason) => CargoTargetFallback::Missing { reason },
             None => CargoTargetFallback::NotRust,
-        }
+        }))
     }
 }
 
@@ -270,15 +271,52 @@ impl Dispatcher {
     ///
     /// base の決め方は `task_worker::resolve_base`（`main` / 本番の `current` / `HEAD`。ADR-0041 D1）。
     pub(crate) fn task_workspaces_for(&self, task: &Task) -> Option<task_worker::TaskWorkspaces> {
+        self.try_task_workspaces_for(task).ok().flatten()
+    }
+
+    /// Pinning can change the root selected by the read-only preflight (store override / parent).
+    /// Resolve again after pinning so no worktree is created at the preflight's old root.
+    pub(super) fn resolve_dispatch_workspace(
+        &self,
+        task: &Task,
+        worktree: &mut Option<task_worker::TaskWorkspaces>,
+        dir: &mut Option<PathBuf>,
+    ) -> Result<bool, StoreError> {
+        self.pin_task_root(task)?;
+        let Ok(ws) = self.try_task_workspaces_for(task) else {
+            return Ok(false);
+        };
+        *dir = ws
+            .as_ref()
+            .map(|ws| ws.task_dir.clone())
+            .or_else(|| self.task_dir(task));
+        *worktree = ws;
+        Ok(true)
+    }
+
+    pub(super) fn try_task_workspaces_for(
+        &self,
+        task: &Task,
+    ) -> Result<Option<task_worker::TaskWorkspaces>, ()> {
         let root = self.task_root(task);
         let task_dir = root.join(task.id.to_string());
         if task.repos.is_empty() {
-            let worktree = self.legacy_worktree_for(task, &task_dir)?;
+            let Some(worktree) = self.repo_facts.legacy_worktree_for(
+                task,
+                &task_dir,
+                &root,
+                &self.config.worktree_branch_prefix,
+                self.config.releases_dir.as_deref(),
+                self.coord.ticks(),
+            )?
+            else {
+                return Ok(None);
+            };
             let name = task_worker::task_repos::repo_display_name(&worktree.repo);
-            return Some(task_worker::TaskWorkspaces {
+            return Ok(Some(task_worker::TaskWorkspaces {
                 task_dir,
                 repos: vec![task_worker::TaskRepo::git(name, worktree)],
-            });
+            }));
         }
         let mut repos = Vec::with_capacity(task.repos.len());
         for reference in &task.repos {
@@ -286,16 +324,16 @@ impl Dispatcher {
                 Ok(Some(row)) => row,
                 Ok(None) => {
                     tracing::warn!(task_id = %task.id, repo = %reference.name, "the project repo is gone; falling back to the plain workspace");
-                    return None;
+                    return Ok(None);
                 }
                 Err(e) => {
                     tracing::error!(task_id = %task.id, repo = %reference.name, error = %e, "cannot read the project repo");
-                    return None;
+                    return Ok(None);
                 }
             };
             let task_core::WorkspaceSpec::Local { path, mode } = &row.location else {
                 // ADR-0043 D2 / D7: リモートは従来の経路（手元の写し + rsync）。
-                return None;
+                return Ok(None);
             };
             let source = if path.is_absolute() {
                 path.clone()
@@ -304,41 +342,24 @@ impl Dispatcher {
             };
             let dir = task_dir.join(task_worker::REPOS_DIR_NAME).join(&row.name);
             let wants_worktree = row.kind == task_core::RepoKind::Git
-                && mode.unwrap_or_default() == task_core::WorkspaceMode::Worktree
-                && task_worker::is_git_repo(&source);
+                && mode.unwrap_or_default() == task_core::WorkspaceMode::Worktree;
+            if wants_worktree
+                && let Some(worktree) = crate::repo_facts::marker_worktree(&task_dir, &source, &dir)
+            {
+                repos.push(task_worker::TaskRepo::git(row.name.clone(), worktree));
+                continue;
+            }
             let base = if wants_worktree {
-                crate::phase_timing::worktree_base(|| self.worktree_base_for(task, &source))
+                self.repo_facts.base_for(
+                    task,
+                    &source,
+                    &self.config.worktree_branch_prefix,
+                    self.config.releases_dir.as_deref(),
+                    self.coord.ticks(),
+                )?
             } else {
                 None
             };
-            // A human-approved documentation reconciliation arrives with a committed worktree.
-            // Preserve that exact branch for the subsequent ordinary verification/review task.
-            if task_dir
-                .join("artifacts/reconciliation-plan.json")
-                .is_file()
-                && let Some(marker) = task_ops::workspace::read_marker(&task_dir)
-                && let Some(existing) = marker.repos.iter().find(|r| r.name == row.name)
-                && std::path::Path::new(&existing.source) == source
-                && std::path::Path::new(&existing.dir) == dir
-                && let (Some(branch), Some(sha)) = (&existing.branch, &existing.base)
-                && branch.starts_with("docs-reconcile/")
-                && task_ops::changes::current_branch(&dir).as_ref() == Some(branch)
-            {
-                repos.push(task_worker::TaskRepo::git(
-                    row.name.clone(),
-                    task_worker::LocalWorktree {
-                        dir,
-                        task_dir: task_dir.clone(),
-                        repo: source,
-                        branch: branch.clone(),
-                        base: task_worker::BaseRef {
-                            kind: task_worker::BaseKind::Main,
-                            sha: sha.clone(),
-                        },
-                    },
-                ));
-                continue;
-            }
             match base {
                 Some(base) => repos.push(task_worker::TaskRepo::git(
                     row.name.clone(),
@@ -354,9 +375,9 @@ impl Dispatcher {
             }
         }
         if repos.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(task_worker::TaskWorkspaces { task_dir, repos })
+        Ok(Some(task_worker::TaskWorkspaces { task_dir, repos }))
     }
 
     /// ADR-0043 D3（Phase 56）: **このタスクをコンテナで走らせるか**。ストアと `workspace.toml` を
@@ -454,74 +475,8 @@ impl Dispatcher {
         }))
     }
 
-    /// Phase 49（ADR-0041 D1）の 1 リポジトリだけの worktree（`<task_dir>/tree`）。
-    pub(super) fn legacy_worktree_for(
-        &self,
-        task: &Task,
-        task_dir: &Path,
-    ) -> Option<task_worker::LocalWorktree> {
-        let WorkspaceSpec::Local { path, .. } = &task.workspace else {
-            return None;
-        };
-        if task.workspace.local_mode() != task_core::WorkspaceMode::Worktree {
-            return None;
-        }
-        let repo = if path.is_absolute() {
-            path.clone()
-        } else {
-            self.task_root(task).join(path)
-        };
-        if !task_worker::is_git_repo(&repo) {
-            return None;
-        }
-        let base = self.worktree_base_for(task, &repo)?;
-        Some(task_worker::LocalWorktree {
-            dir: task_dir.join(task_worker::WORKTREE_DIR_NAME),
-            task_dir: task_dir.to_path_buf(),
-            repo,
-            branch: format!("{}{}", self.config.worktree_branch_prefix, task.id),
-            base,
-        })
-    }
-
-    /// ADR-0079 D6（Phase R1c）: task の worktree の base。木の子 task は既定ブランチではなく
-    /// `Task.tree.base_commit`（親の段階の基点、または同じ段階の依存先の HEAD。子を作るときに
-    /// [`Self::child_base_commit`] が決めた値）から切る（`BaseKind::Parent`）。この値が `repo` で解決できない
-    /// （子の repos のうち先頭以外のリポジトリ。基点は先頭のリポジトリの sha だけを持つ）ときは、そのリポジトリの
-    /// 親のブランチ `celeris/<parent_id>` の HEAD（親のブランチは段階の途中では動かない。D6）。どちらも
-    /// 無ければ従来の規則（`main`）に倒す。木の子でない task は従来どおり [`Self::worktree_base`]。
-    pub(super) fn worktree_base_for(
-        &self,
-        task: &Task,
-        repo: &Path,
-    ) -> Option<task_worker::BaseRef> {
-        if let Some(parent_branch) =
-            task_core::tree::parent_branch(task, &self.config.worktree_branch_prefix)
-        {
-            let sha = task_core::tree::child_base_commit(task)
-                .and_then(|sha| crate::integration::commit_in(repo, sha))
-                .or_else(|| {
-                    crate::integration::rev_parse(repo, &format!("refs/heads/{parent_branch}"))
-                });
-            if let Some(sha) = sha {
-                return Some(task_worker::BaseRef {
-                    kind: task_worker::BaseKind::Parent,
-                    sha,
-                });
-            }
-            tracing::warn!(task_id = %task.id, repo = %repo.display(), %parent_branch, "neither the child's base_commit nor the parent's branch exists in this repository; the child's worktree falls back to the default base (ADR-0079 D6)");
-        }
-        self.worktree_base(repo)
-    }
-
-    /// ADR-0041 D1 の base の規則（`main` / 本番の `current` / `HEAD`）。
-    pub(super) fn worktree_base(&self, repo: &Path) -> Option<task_worker::BaseRef> {
-        let current = self
-            .config
-            .releases_dir
-            .as_deref()
-            .and_then(task_worker::current_release_sha);
-        task_worker::resolve_base(repo, current.as_deref())
+    pub fn repo_facts(&self) -> Arc<crate::repo_facts::RepoFacts> {
+        Arc::clone(&self.repo_facts)
     }
 
     /// ADR-0043 D2 / D4 / D8: 前置きの「作業場所」に出すリポジトリ一覧（決定的。`workspace.toml` を
@@ -592,14 +547,6 @@ impl Dispatcher {
                 }
             })
             .collect())
-    }
-
-    /// テスト用: Phase 49 のときの「1 つだけの worktree」の姿（`task_workspaces_for` の先頭）。
-    #[cfg(test)]
-    pub(super) fn local_worktree_for(&self, task: &Task) -> Option<task_worker::LocalWorktree> {
-        self.task_workspaces_for(task)
-            .and_then(|ws| ws.repos.into_iter().next())
-            .and_then(|r| r.worktree)
     }
 
     pub(super) fn work_dir_for(&self, task: &Task) -> Option<PathBuf> {

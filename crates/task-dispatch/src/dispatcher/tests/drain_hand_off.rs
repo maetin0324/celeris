@@ -113,7 +113,7 @@ async fn a_draining_instance_leaves_the_work_unit_checks_to_the_new_active() {
 
     // 新しい active instance が store の状態（印・result.json）から拾って検査を行う。
     let mut active = parallel_dispatcher(store.clone(), adapter, root.path(), 2, 2, 2);
-    active.tick().unwrap();
+    tick_after_repo_facts(&mut active).unwrap();
     assert!(
         active.coord.processes().is_checking(&run_id),
         "{:?}",

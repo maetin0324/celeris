@@ -39,7 +39,8 @@ use task_core::{InstanceRole, SharedRole, SqliteStore, StoreError};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::stranded_sweep::{SingleFlight, periodic};
+use super::stranded_sweep::periodic;
+use crate::single_flight::SingleFlight;
 
 /// 取り込みの間隔（人に知らせる遅れの上限の目安）。
 pub(crate) const INBOX_INTERVAL: Duration = Duration::from_secs(30);

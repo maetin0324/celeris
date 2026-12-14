@@ -170,6 +170,7 @@ async fn health_review_worker_profile_unreadable_policy_stays_out_of_the_run() {
         store.insert(&task).unwrap();
         let adapter = Arc::new(PlannerScriptAdapter::new(Vec::new(), HashMap::new()));
         let mut d = worktree_dispatcher(store.clone(), adapter.clone(), root.path(), None);
+        wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(&task));
         let target = d.review_policy_target(&task);
         assert!(
             matches!(&target, Ok(t) if t.is_some() == has_target),

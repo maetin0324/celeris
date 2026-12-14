@@ -307,7 +307,7 @@ async fn routing_context_is_registered_recorded_once_and_released_at_run_end() {
     });
     let mut d = dispatcher(store.clone(), adapter, 1);
     d.set_routing_context_registry(registry.clone());
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
 
     let events = store.events_for(task.id).unwrap();
     let run_id = events
@@ -354,7 +354,7 @@ async fn routing_context_is_registered_recorded_once_and_released_at_run_end() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
     }
     assert!(registry.released.lock().unwrap().contains(&run_id));
     assert_eq!(

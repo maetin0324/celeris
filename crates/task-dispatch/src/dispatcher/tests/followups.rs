@@ -126,7 +126,7 @@ async fn a_run_declared_followup_is_created_in_the_origin_project_with_provenanc
         seen_env: seen_env.clone(),
     });
     let mut d = dispatcher(store.clone(), adapter, 1);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     await_worker_completion(&mut d, x.id).await;
 
     let run_id = worker_run_id(&store, x.id);
@@ -238,7 +238,7 @@ async fn delegated_children_inherit_the_parent_project_and_primary_repo() {
         write_summary: false,
     });
     let mut d = dispatcher(store.clone(), adapter, 1);
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     await_worker_completion(&mut d, parent.id).await;
     let children = store.children(parent.id).unwrap();
     assert_eq!(children.len(), 1, "{:?}", progress_msgs(&store, parent.id));

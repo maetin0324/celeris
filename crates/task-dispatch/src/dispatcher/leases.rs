@@ -287,6 +287,10 @@ impl Dispatcher {
                     }
                 }
             }
+            // ADR 2026-12-13-tick-git-nfs-stall §12: probe の未完了は result.json の欠落ではない。推した path で止めない・戻さない。
+            if self.cargo_target_fallback(&task).is_err() {
+                continue;
+            }
             // ADR-0061（Phase 104）: `entry` を消費する前に `since`（wall time 計算用）を取っておく。
             let mut run_since: Option<OffsetDateTime> = None;
             for entry in self.supervisor.take_task_runs(task.id) {

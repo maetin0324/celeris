@@ -15,7 +15,15 @@ pub(super) fn deliver(
     let self_repo = tempfile::tempdir().unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let cfg = cfg_for(self_repo.path(), &tmp.path().join("releases"));
-    advance(store, &cfg, d, OffsetDateTime::now_utc(), bundled).unwrap();
+    advance(
+        store,
+        &cfg,
+        d,
+        OffsetDateTime::now_utc(),
+        bundled,
+        PASS_LIMITS,
+    )
+    .unwrap();
     let main = sha(repo, "refs/heads/main").unwrap();
     if main == d.head {
         return None;

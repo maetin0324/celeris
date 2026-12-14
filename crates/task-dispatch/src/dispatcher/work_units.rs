@@ -340,7 +340,7 @@ impl Dispatcher {
                 .filter_map(|u| u.lease_run_id.or(u.last_run_id))
                 .filter(|r| !ownerless_runs::holds_run_or_check(&self.supervisor, &self.coord, r))
                 .collect();
-            if candidates.is_empty() {
+            if candidates.is_empty() || self.cargo_target_fallback(&task).is_err() {
                 continue;
             }
             let events = self.store.events_for(task.id)?;
@@ -1337,7 +1337,7 @@ impl Dispatcher {
                     .as_deref()
                     .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
                     .is_none_or(|t| t <= now);
-                if ours {
+                if ours || self.cargo_target_fallback(&task).is_err() {
                     continue;
                 }
                 if expired {

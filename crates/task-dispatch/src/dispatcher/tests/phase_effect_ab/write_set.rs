@@ -160,7 +160,7 @@ async fn run_on() -> (AbMetric, u64, u64) {
     let done = |id: TaskId| store.get(id).unwrap().unwrap().status == Status::Done;
     let mut first_tick = true;
     for _ in 0..400 {
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         if first_tick {
             first_tick = false;
             assert_eq!(

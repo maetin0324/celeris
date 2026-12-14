@@ -212,7 +212,7 @@ async fn unit_task_dependency_waits_while_the_dependency_is_not_done() {
         2,
         2,
     );
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     assert_eq!(
         unit_status(&fx.store, fx.owner.id, "final"),
         task_core::WorkUnitStatus::Pending
@@ -244,7 +244,7 @@ async fn unit_task_dependency_starts_on_the_tick_after_the_dependency_is_integra
         2,
         2,
     );
-    assert_eq!(d.tick().unwrap().dispatched, 0);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
     match wait_of(&fx.store, fx.owner.id) {
         Some(TaskWait::TaskDependency {
             task_id,
@@ -257,13 +257,17 @@ async fn unit_task_dependency_starts_on_the_tick_after_the_dependency_is_integra
         }
         other => panic!("unexpected wait: {other:?}"),
     }
-    assert_eq!(d.tick().unwrap().dispatched, 0, "still waiting");
+    assert_eq!(
+        tick_after_repo_facts(&mut d).unwrap().dispatched,
+        0,
+        "still waiting"
+    );
 
     git(
         &fx.dep_repo,
         &["merge", "--no-ff", "-m", "merge", &fx.branch],
     );
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     assert_eq!(
         unit_status(&fx.store, fx.owner.id, "final"),
         task_core::WorkUnitStatus::Running
@@ -287,7 +291,7 @@ async fn units_without_a_task_dependency_run_while_another_unit_waits() {
         2,
         2,
     );
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     assert_eq!(
         unit_status(&fx.store, fx.owner.id, "free"),
         task_core::WorkUnitStatus::Running
@@ -316,17 +320,17 @@ async fn ended_task_dependency_keeps_the_unit_and_notifies_once() {
         let t0 = OffsetDateTime::now_utc() + time::Duration::minutes(5);
         let clock = Arc::new(StdMutex::new(t0));
         d.test_hooks.now = Some(clock.clone());
-        assert_eq!(d.tick().unwrap().dispatched, 0);
+        assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 0);
         *clock.lock().unwrap() = t0 + time::Duration::seconds(599);
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         assert!(
             stalls(&fx.store, fx.owner.id).is_empty(),
             "not before 600 s"
         );
         *clock.lock().unwrap() = t0 + time::Duration::seconds(630);
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         *clock.lock().unwrap() = t0 + time::Duration::seconds(1300);
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
         assert_eq!(
             stalls(&fx.store, fx.owner.id),
             vec!["task_dependency_ended".to_string()],
@@ -369,10 +373,10 @@ async fn task_dependency_wait_does_not_raise_human_wait_aging() {
     let t0 = OffsetDateTime::now_utc();
     let clock = Arc::new(StdMutex::new(t0));
     d.test_hooks.now = Some(clock.clone());
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     let later = t0 + time::Duration::hours(15);
     *clock.lock().unwrap() = later;
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(matches!(
         wait_of(&fx.store, fx.owner.id),
         Some(TaskWait::TaskDependency { .. })

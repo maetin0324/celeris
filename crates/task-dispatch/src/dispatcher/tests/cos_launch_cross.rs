@@ -364,7 +364,11 @@ async fn a_worker_holding_the_implicit_slot_makes_cos_wait_then_the_same_run_lau
         },
     );
     store.insert(&leaf).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 1, "the worker holds p1");
+    assert_eq!(
+        tick_after_repo_facts(&mut d).unwrap().dispatched,
+        1,
+        "the worker holds p1"
+    );
     assert_eq!(d.implicit_account_in_use("p1"), 1);
     // 暗黙 account は CoS の +1 が無い（実 account なら載る状況でも待つ）。
     assert_eq!(
@@ -385,7 +389,7 @@ async fn a_worker_holding_the_implicit_slot_makes_cos_wait_then_the_same_run_lau
 
     gates.worker.add_permits(1);
     await_worker_completion(&mut d, leaf.id).await;
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     launch_after_release(&mut d, &t).await;
     join(&mut d, &t).await;
     assert_launched_with_usage(&store, &t, &waiting.id, &d);
@@ -401,10 +405,10 @@ async fn a_reviewer_holding_the_implicit_slot_makes_cos_wait_then_the_same_run_l
     let ws = tempfile::tempdir().unwrap();
     let leaf = command_task(ws.path(), Check::Reviewer);
     store.insert(&leaf).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     gates.worker.add_permits(1);
     await_worker_completion(&mut d, leaf.id).await;
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     assert!(
         d.supervisor
             .reviews()
@@ -432,7 +436,7 @@ async fn a_reviewer_holding_the_implicit_slot_makes_cos_wait_then_the_same_run_l
         .handle)
         .await
         .expect("review task");
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     launch_after_release(&mut d, &t).await;
     join(&mut d, &t).await;
     assert_launched_with_usage(&store, &t, &waiting.id, &d);
@@ -473,7 +477,7 @@ async fn a_real_account_admits_cos_at_the_limit_plus_one_and_waits_beyond_it() {
         leaves.push(leaf);
     }
     for _ in 0..4 {
-        d.tick().unwrap();
+        tick_after_repo_facts(&mut d).unwrap();
     }
     let in_use = |d: &mut Dispatcher| {
         let (_, _, _, items) = d.accounts_snapshot();
@@ -564,7 +568,7 @@ async fn a_restart_while_waiting_closes_before_launch_and_the_input_launches_lat
         },
     );
     store.insert(&leaf).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 1);
+    assert_eq!(tick_after_repo_facts(&mut d).unwrap().dispatched, 1);
     let t = thread(&store, "cross-restart");
     post(&store, &t, "b1");
     d.tick_cos_chat_launch();
@@ -595,7 +599,7 @@ async fn a_restart_while_waiting_closes_before_launch_and_the_input_launches_lat
     // 入力は積み直され、枠が空いたあとで新しい run として起動し usage が予算に載る。
     gates.worker.add_permits(1);
     await_worker_completion(&mut d, leaf.id).await;
-    d.tick().unwrap();
+    tick_after_repo_facts(&mut d).unwrap();
     launch_after_release(&mut d, &t).await;
     let all = runs(&store, &t);
     assert_eq!(all.len(), 2, "one closed run and one relaunch: {all:?}");

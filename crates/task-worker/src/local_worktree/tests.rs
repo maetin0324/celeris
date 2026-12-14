@@ -23,7 +23,7 @@ pub(crate) fn commit(dir: &Path, name: &str) -> String {
         let out = git(dir, &args).expect("git");
         assert!(out.ok, "git {args:?}: {}", out.stderr);
     }
-    rev_parse(dir, "HEAD").expect("head")
+    probe_revision(dir, "HEAD").expect("read").expect("head")
 }
 
 #[test]
@@ -43,7 +43,9 @@ fn the_base_is_main_when_there_is_no_current_release() {
     assert_eq!(base.kind, BaseKind::Main);
     assert_eq!(
         base.sha,
-        rev_parse(dir.path(), "refs/heads/main").expect("main")
+        probe_revision(dir.path(), "refs/heads/main")
+            .expect("read")
+            .expect("main")
     );
 }
 
@@ -65,7 +67,9 @@ fn the_base_is_head_when_there_is_no_main() {
 fn the_base_is_the_current_release_when_it_is_a_descendant_of_main() {
     let dir = tempfile::tempdir().expect("tempdir");
     init_repo(dir.path());
-    let main_sha = rev_parse(dir.path(), "refs/heads/main").expect("main");
+    let main_sha = probe_revision(dir.path(), "refs/heads/main")
+        .expect("read")
+        .expect("main");
     let out = git(dir.path(), &["checkout", "-q", "-b", "ahead"]).expect("git");
     assert!(out.ok, "{}", out.stderr);
     let ahead = commit(dir.path(), "ahead.txt");
@@ -80,7 +84,9 @@ fn the_base_is_the_current_release_when_it_is_a_descendant_of_main() {
 fn the_base_stays_main_when_the_current_release_is_behind() {
     let dir = tempfile::tempdir().expect("tempdir");
     init_repo(dir.path());
-    let first = rev_parse(dir.path(), "HEAD").expect("head");
+    let first = probe_revision(dir.path(), "HEAD")
+        .expect("read")
+        .expect("head");
     let second = commit(dir.path(), "second.txt");
     let base = resolve_base(dir.path(), Some(&first)).expect("base");
     assert_eq!(base.kind, BaseKind::Main);
@@ -271,7 +277,12 @@ async fn a_removed_worktree_is_recreated_on_the_same_branch() {
     assert!(!wt.dir.exists());
     wt.ensure().await.expect("again");
     // ブランチの先端（前の run のコミット）から再開する。base には戻らない。
-    assert_eq!(rev_parse(&wt.dir, "HEAD").expect("head"), committed);
+    assert_eq!(
+        probe_revision(&wt.dir, "HEAD")
+            .expect("read")
+            .expect("head"),
+        committed
+    );
     assert!(wt.dir.join("done.txt").is_file());
 }
 
@@ -295,4 +306,117 @@ fn the_current_release_sha_comes_from_the_manifest_next_to_releases() {
     );
     std::fs::write(current.join("manifest.json"), b"not json").expect("write");
     assert_eq!(current_release_sha(&releases), None);
+}
+
+// Existing base tests cover absent refs and known ancestry, but not IO errors on main.
+#[test]
+fn tick_git_stall_base_probe_unknown_main_never_falls_back_to_head() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake = dir.path().join("git");
+    std::fs::write(&fake, "#!/bin/sh\ncase \"$*\" in *--git-dir*) echo .git;; *refs/heads/main*) exit 128;; *) echo 0123456789012345678901234567890123456789;; esac\n").expect("script");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let saved = std::env::var_os("PATH").expect("PATH");
+    // SAFETY: nextest isolates tests; only the child reads PATH before restoration.
+    unsafe { std::env::set_var("PATH", dir.path()) };
+    let result = probe_base(dir.path(), None, None, None);
+    let legacy = resolve_base(dir.path(), None);
+    unsafe { std::env::set_var("PATH", saved) };
+    assert!(result.is_err(), "IO error must remain unknown");
+    assert!(legacy.is_none(), "unknown main must not select HEAD");
+}
+
+fn git_ok(dir: &Path, args: &[&str]) {
+    let out = git(dir, args).expect("git");
+    assert!(out.ok, "git {args:?}: {}", out.stderr);
+}
+
+// The fake above returns 128, but real git's `rev-parse --verify --quiet` exits 1 (= "missing")
+// when a loose ref is unreadable or broken. Existing base tests only use readable refs, so a probe
+// that trusted exit 1 would pick HEAD (or a plain workspace) for an unknown main.
+#[test]
+fn tick_git_stall_base_probe_unreadable_ref_is_unknown_not_absent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    init_repo(dir.path());
+    git_ok(dir.path(), &["checkout", "-q", "-b", "trunk"]);
+    let trunk = probe_revision(dir.path(), "HEAD")
+        .expect("read")
+        .expect("head");
+    let main_ref = dir.path().join(".git/refs/heads/main");
+    let saved = std::fs::read(&main_ref).expect("loose main ref");
+    std::fs::write(&main_ref, b"broken\n").expect("break main");
+    // Precondition: real git reports this unknown main like an absent one.
+    assert_eq!(probe_revision(dir.path(), "refs/heads/main"), Ok(None));
+    assert!(probe_base(dir.path(), None, None, None).is_err());
+    assert_eq!(resolve_base(dir.path(), None), None, "never HEAD {trunk}");
+
+    // A parent branch that cannot be read is unknown, not a reason to fall back to main.
+    std::fs::write(&main_ref, &saved).expect("restore main");
+    let parent_ref = dir.path().join(".git/refs/heads/celeris/parent");
+    std::fs::create_dir_all(parent_ref.parent().expect("dir")).expect("mkdir");
+    std::fs::write(&parent_ref, b"broken\n").expect("break parent");
+    let missing = "0123456789012345678901234567890123456789";
+    assert!(probe_base(dir.path(), None, Some("celeris/parent"), Some(missing)).is_err());
+
+    // HEAD naming an unreadable branch is unknown even after main is proven absent.
+    std::fs::remove_file(&parent_ref).expect("remove parent");
+    git_ok(dir.path(), &["branch", "-q", "-D", "main"]);
+    std::fs::write(dir.path().join(".git/refs/heads/trunk"), b"broken\n").expect("break trunk");
+    assert!(probe_base(dir.path(), None, None, None).is_err());
+}
+
+// Keeps the known answers of ADR-0041 D1 / ADR-0079 D6 after confirming absence with show-ref.
+#[test]
+fn tick_git_stall_base_probe_proven_absence_keeps_the_existing_rules() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).expect("mkdir");
+    assert_eq!(probe_base(&plain, None, None, None), Ok(None));
+
+    let unborn = dir.path().join("unborn");
+    std::fs::create_dir_all(&unborn).expect("mkdir");
+    git_ok(&unborn, &["init", "-q", "-b", "main"]);
+    assert_eq!(probe_base(&unborn, None, None, None), Ok(None));
+
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
+    let main = probe_revision(&repo, "refs/heads/main")
+        .expect("read")
+        .expect("main");
+    let missing = "0123456789012345678901234567890123456789";
+    // Neither the child's base_commit nor the parent's branch exists: the default rule (main).
+    assert_eq!(
+        probe_base(&repo, None, Some("celeris/parent"), Some(missing)),
+        Ok(Some(BaseRef {
+            kind: BaseKind::Main,
+            sha: main.clone(),
+        }))
+    );
+    git_ok(&repo, &["branch", "-q", "celeris/parent"]);
+    let child = commit(&repo, "child.txt");
+    // The parent's branch when the child's base_commit is absent; the base_commit when present.
+    assert_eq!(
+        probe_base(&repo, None, Some("celeris/parent"), Some(missing)),
+        Ok(Some(BaseRef {
+            kind: BaseKind::Parent,
+            sha: main,
+        }))
+    );
+    assert_eq!(
+        probe_base(&repo, None, Some("celeris/parent"), Some(&child)),
+        Ok(Some(BaseRef {
+            kind: BaseKind::Parent,
+            sha: child.clone(),
+        }))
+    );
+    // A detached HEAD without main.
+    git_ok(&repo, &["checkout", "-q", "--detach"]);
+    git_ok(&repo, &["branch", "-q", "-D", "main"]);
+    assert_eq!(
+        probe_base(&repo, None, None, None),
+        Ok(Some(BaseRef {
+            kind: BaseKind::Head,
+            sha: child,
+        }))
+    );
 }

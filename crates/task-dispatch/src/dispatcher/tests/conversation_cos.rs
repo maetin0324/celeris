@@ -1268,6 +1268,7 @@ fn absorb_console_actions_executes_the_declared_actions_for_the_cos_only() {
     };
     task.conversation = Some(task_core::MessageId::new());
     store.insert(&task).unwrap();
+    wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(&task));
 
     // 結果ファイルが無ければ何もしない。
     assert!(d.absorb_console_actions(&task, "run-1").is_none());
@@ -1379,6 +1380,7 @@ fn absorb_console_actions_executes_actions_recovered_from_the_final_message() {
     };
     task.conversation = Some(task_core::MessageId::new());
     store.insert(&task).unwrap();
+    wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(&task));
 
     // 最終メッセージから回収された `result.json`（codex.rs が `final_message_is_recoverable_result`
     // で判定してそのまま書き込んだものと同じ形）。
@@ -1435,6 +1437,7 @@ fn record_conversation_reply_runs_actions_and_attaches_the_result() {
     };
     task.conversation = Some(task_core::MessageId::new());
     store.insert(&task).unwrap();
+    wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(&task));
 
     std::fs::write(
         ws.join("artifacts/result.json"),

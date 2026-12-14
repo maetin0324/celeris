@@ -121,7 +121,11 @@ async fn leaf_holds_the_slot_b_waits() -> (
         0,
     );
     store.insert(&leaf).unwrap();
-    assert_eq!(d.tick().unwrap().dispatched, 1, "the leaf holds the slot");
+    assert_eq!(
+        tick_after_repo_facts(&mut d).unwrap().dispatched,
+        1,
+        "the leaf holds the slot"
+    );
     assert_eq!(d.implicit_account_in_use("p1"), 1);
     let b = thread(&store, "slot-b");
     make_fifo(dir.path(), &b);
@@ -151,7 +155,7 @@ async fn release_holder(d: &mut Dispatcher, holder: &Holder) {
     .expect("release deadline")
     .expect("release task");
     await_worker_completion(d, holder.task).await;
-    d.tick().unwrap();
+    tick_after_repo_facts(d).unwrap();
 }
 
 /// 受け入れ 0 と 3: 枠だけなら Waiting のまま保持し、次 tick 以降は新しい run も失敗 run も作らない。

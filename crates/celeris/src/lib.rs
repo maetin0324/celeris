@@ -12,6 +12,7 @@ mod daemon;
 /// ADR-0064 D3 / D5（Phase 110a）: 背景チェックポイントと定期バックアップ。
 pub mod db_maintenance;
 pub mod delivery;
+pub mod delivery_writes;
 pub mod doc_gardener;
 /// ADR-0040 D4（Phase 47）: インスタンスの役割（active / standby / draining / verify）とライブ引き継ぎ。
 pub mod instance;
@@ -28,6 +29,7 @@ pub mod release_notes;
 pub mod releases;
 /// ADR-0033 D3（Phase 25）: 報告の圧縮（まとめの run を起こす決定的な判断）。
 pub mod reports;
+mod single_flight;
 
 use std::path::Path;
 use std::sync::Arc;

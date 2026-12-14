@@ -62,7 +62,7 @@ async fn dispatch_project_row_missing_skips_only_that_task() {
     assert!(store.project_get(missing).unwrap().is_none());
     let mut d = dispatcher(store.clone(), slow_adapter(), 4);
 
-    let report = d.tick();
+    let report = tick_after_repo_facts(&mut d);
 
     let report = report.expect("one task with a missing project row must not fail the tick");
     assert_eq!(report.dispatched, 1, "only the plain task is dispatched");
@@ -96,14 +96,13 @@ async fn dispatch_project_row_missing_store_failure_fails_the_tick() {
         .execute_batch("ALTER TABLE projects RENAME COLUMN request TO request_gone;")
         .unwrap();
     let mut d = dispatcher(store.clone(), slow_adapter(), 4);
-    let report = d.tick().expect("no task reads the project row yet");
+    let report = tick_after_repo_facts(&mut d).expect("no task reads the project row yet");
     assert_eq!(report.dispatched, 1, "the plain task is dispatched");
 
     let mut with_project = ready_task(dir.path(), "with-project");
     with_project.project_id = Some(ProjectId::new());
     store.insert(&with_project).unwrap();
-    let err = d
-        .tick()
+    let err = tick_after_repo_facts(&mut d)
         .expect_err("a store failure while reading the project row fails the tick");
 
     let text = err.to_string();
@@ -158,7 +157,7 @@ async fn dispatch_project_row_missing_final_review_skips_before_target_sync() {
     super::target_sync::commit_file(repo.path(), "main.txt", "main\n");
     let events = store.events_for(orphan.id).unwrap().len();
 
-    let report = d.tick();
+    let report = tick_after_repo_facts(&mut d);
 
     let report =
         report.expect("a reviewing task with a missing project row must not fail the tick");
@@ -221,8 +220,7 @@ async fn dispatch_project_row_missing_design_gate_waits_and_retries() {
     d.config.execution.limits = super::tree::tree_limits();
     let events = store.events_for(task.id).unwrap().len();
 
-    d.tick()
-        .expect("the admit gate stops before the design review hold");
+    tick_after_repo_facts(&mut d).expect("the admit gate stops before the design review hold");
     let started = d.start_side_review(
         &task,
         task_worker::ReviewRequest::default(),
@@ -248,7 +246,7 @@ async fn dispatch_project_row_missing_design_gate_waits_and_retries() {
     let mut project = titled_project("restored");
     project.id = missing;
     store.project_create(&project).unwrap();
-    d.tick().expect("tick with the project row back");
+    tick_after_repo_facts(&mut d).expect("tick with the project row back");
     assert_eq!(
         reviewer_started(&store, task.id),
         1,

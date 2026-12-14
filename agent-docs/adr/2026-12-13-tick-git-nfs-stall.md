@@ -1,10 +1,10 @@
 ---
-tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN]
+tasks: [01M9R6N4KZH4GBNCC9F5RAY3WN, 01M9T1CGCHWKGSQB93PNDQ4NAR]
 ---
 # ADR 2026-12-13: tick の thread は登録 repo に git を起こさない — 配送の pass と worktree の base の解決を tick の外へ、打ち切りは「不明」として Merging の前で止める
 
 - 日付: 2026-12-13
-- 状態: Accepted。D2〜D5 は child task 01M9RN5S1F6MTQVJC0ST06BZV8 で実装済み（§10）。§15（dagbench の drive と repo facts の読み）は 2026-12-14 に実装した。D3 の 1 時間後の notice と `is_dirty` の不明化は未実装で §7 の後続に回した
+- 状態: Accepted。D2〜D5 は child task 01M9RN5S1F6MTQVJC0ST06BZV8 で実装済み（§10）。§15（dagbench の drive と repo facts の読み）は 2026-12-14 に実装した。§17（片付けの git を tick の外の worker へ）は 2026-12-14 に実装した。D3 の 1 時間後の notice と `is_dirty` の不明化は未実装で §7 の後続に回した
 - 関係: [ADR-0040](0040-self-improvement-deploy.md) D4（ライブ引き継ぎ・draining・heartbeat）、
   [ADR 2026-11-11-scratch-lock-tick-stall](2026-11-11-scratch-lock-tick-stall.md)（tick から待ちを除く先例。handoff の要求元の確認）、
   [ADR 2026-11-05-drain-waits-for-release-prepare](2026-11-05-drain-waits-for-release-prepare.md)（drain と `prepares_in_flight`）、
@@ -271,7 +271,8 @@ process 内に**書き込みの門**を 1 つ置く（`crates/celeris/src/` の�
 
 ## 7. 範囲外・後続（同じ原則で後続の task が当てる）
 
-- trace (d) の残り: `ensure_blocking`（worktree add/prune）、`dispatcher/workspaces.rs:325,502,504`、`dep_integration.rs:171`・`stranded.rs:575`・
+- trace (d) の残り（2026-12-14、§17 で中止・終端の作業場所の片付けと評価 run の試行の worktree の片付けを移した。残りの表は
+  `agent-docs/progress/2026-12-14-tick-git-offtick-units.md`）: `ensure_blocking`（worktree add/prune）、`dispatcher/workspaces.rs:325,502,504`、`dep_integration.rs:171`・`stranded.rs:575`・
   `changes.rs:439-471`（`integration_wait`）、`wu_base.rs`、`task-dispatch/src/integration.rs`（`rev_parse`・`merge-base`・commit。上限なし）、
   `worker_finish.rs` の `repair_git`、`review_spawn.rs` の `sync_onto_target` ほか、`stale_priority.rs`、`root_done_probe.rs`、`eval_trials.rs`、
   `health_review/policy.rs`、`host_maintenance.rs` の `cleanup_cancelled_worktrees`、`doc_gardener.rs`。どれも tick の thread で登録 repo か worktree の git を
@@ -563,3 +564,80 @@ task 01M9T1CGC94MFMEJ5EN01Y1N3Q（進捗 `agent-docs/progress/2026-12-14-changes
   その後の最初の step で draining になる（D4）。`start_prepare` の `spawn`（`prepare.sh` の exec）は `changes::run` を通らず、この上限の外にある。
 - **範囲外で残すもの**: `releases.rs:251-280` の `git_status` の `kill` の後の `wait()`、`local_worktree::git_within`（task-worker の別の上限つき起動。
   統合は D5 の残り）、`start_prepare` の `spawn`。tick の thread に残る同期の git（§7 の 1 項目目）は後続 task が blocking worker へ移す。
+
+## 17. offtick-units: 片付けの git を tick の外の worker へ、残りの単位の扱い（2026-12-14）
+
+task 01M9T1CGCHWKGSQB93PNDQ4NAR（進捗 `agent-docs/progress/2026-12-14-tick-git-offtick-units.md`）。task 01M9R6N4KZH4 の進捗の「提案」1（§7 の 1 項目目）を扱う。
+trace (d) の「残り」を今の main で確かめ直した表（移したもの・残したものと理由）は進捗に置く。この節は移した単位の設計と、残した単位に共通する扱いを書く。
+
+実装前 brief:
+1. 原因: `Dispatcher::tick` の段 `scratch_and_build_caches` の `cleanup_cancelled_worktrees`（`host_maintenance.rs`）は、中止した task の
+   `git worktree remove`・`git worktree prune`・`git branch -D` と、終端の task の `git status --porcelain` を tick の thread で同期に走らせる。評価 run の
+   試行の終端の片付け（`eval_trials.rs` の `remove_eval_trial_files`）も `git worktree remove --force` を上限なし（`Command::output()`）で走らせる。
+   どちらも登録 repo の `.git` を読み書きするので、NFS で返らなければ tick が返らず、次の `Supervisor::step`（heartbeat・handoff の応答）が来ない（D1 違反）。
+2. owner: 作業場所の片付けの状態は `HostMaintenance`（ADR 2026-11-11 dispatcher-state-ownership D1）。評価 run の試行の後始末の判断（試行の root の
+   下にあるか）は `Dispatcher` の `eval_trials`、git と削除は片付けの owner に渡す。
+3. 再利用: `HostMaintenance` の別 thread の先例（`removing_build_caches` の削除 thread、`prune_one_workspace` の刈り取り thread、`InventoryRuns` の
+   `JoinHandle`）、片付けの判断の純粋関数 `plan_workspace_cleanup`、`task_worker::TaskWorkspaces::remove_for_cancel`・`status_is_clean`、
+   target の錠（`try_lock_target`）、上限つきの起動 `task_ops::changes::git`（`GIT_WRITE_TIMEOUT` 300 s。SIGKILL の後は §16 の `KILL_GRACE`）。試験の偽の git は
+   D7 と同じ形（`PATH` の先頭の台本と FIFO の gate）。
+4. 選択肢:
+   - **採用**: 片付けを「tick が決める部分」と「git を走らせる部分」に分け、後者を `HostMaintenance` の片付けの worker（std の thread、同時に 1 本）に渡す。
+     tick は store を読んで片付ける task を決め、`task_workspaces` の記録を手放し、worker を起こして返る。評価 run の試行の worktree の片付けは
+     同じ worker の待ちに積み、次の片付けの段で起こす。
+   - celeris の `single_flight::SingleFlight` を使う: task-dispatch は celeris に依存しないので使えない。task-dispatch へ移すと配送・stranded の import を
+     変える別の整理になる。この節の worker は `HostMaintenance` の中の `JoinHandle` と開始時刻だけで足りるので採らない。
+   - 片付けごとに thread を起こす（`prune_one_workspace` の形）: 返らない git が続くと thread が溜まる。同時に 1 本の方が上限が明らかなので採らない。
+   - `Dispatcher::in_flight` に worker を数える: draining の instance の drain が片付けの git を待つことになり、git が返らなければ handoff が遅れる（D4 で
+     避けた形）。片付けは失っても作業場所が残るだけ（下の再起動の扱い）なので数えない。
+5. 新しい状態・分岐・fallback・port: process 内の `WorkspaceCleanupFlight`（走っている worker の `JoinHandle` と開始時刻、待ちの片付けの列）。
+   task の状態ではなく、正本は store（task の状態・events）と git。fallback・port は無し。評価 run の git は上限なしの `Command::output()` から
+   上限つきの `task_ops::changes::git` に変えた（worker が返らない git に永く握られないため）。
+6. 撤去: tick の thread の `remove_for_cancel`・`status_is_clean` の同期の呼び出しと、`remove_eval_trial_files` の上限なしの `git worktree remove`
+   と `remove_dir_all`（worker に移した）。
+7. 不変条件: tick の thread は片付けの git を待たない（`tick_git_stall_cancel_cleanup_tick_returns_while_worktree_remove_blocks`、
+   `tick_git_stall_eval_cleanup_tick_returns_while_worktree_remove_blocks`）。走っている run・review の作業場所は消さない（`plan_workspace_cleanup` は
+   変えない。`a_cancelled_task_keeps_its_worktree_while_its_run_is_in_flight`）。中止は worktree とブランチを消し、終端は残して未コミットの行を 1 回だけ
+   積む（`cancelling_a_task_removes_its_worktree_and_branch`、`a_dirty_worktree_is_kept_and_a_progress_line_is_appended`。worker の終わりを待つ形に
+   した）。評価 run の試行の root の外は消さない（`eval_cleanup_refuses_paths_outside_roots`。判断は tick に残した）。
+
+決定:
+- **worker は同時に 1 本。** tick の片付けの段は、前の worker が走っていれば何も決めず（`task_workspaces` の記録を手放さず、待ちの列も触らない）に返る。
+  終わっていれば回収し（panic は warn）、待ちの列と今の tick が決めた片付けをまとめて新しい worker に渡す。片付けが無ければ worker を起こさない。
+- **target の錠は worker が持つ。** 中止の片付けは target の錠（`try_lock_target`）を tick が取り、git が終わるまで worker が持つ。錠を取れなければ
+  今までどおりその task を今回は見送る（記録は手放さない）。作業場所の刈り取り（`prune_one_workspace`）と重ならない。
+- **評価 run の試行。** 試行の root の下かの判断（`eval_path_within`）は tick に残し、root の下の実 path だけを worker の待ちに積む。scratch の target の
+  削除と lease の解放（`remove_eval_target`）は git を使わないので tick に残した。
+
+**結果を待つ間の状態の見せ方:**
+- 片付けの worker が走っている間、tick ごとに `workspace cleanup still running`（`running_secs`）を出す。600 s 未満は debug、600 s 以上は warn
+  （配送の pass の `delivery pass still running` と同じ閾値）。中止した task の作業場所は git が返るまで残り（GUI のファイル閲覧で見える）、task の状態は
+  `cancelled` のまま変わらない。終端の task の「未コミットの変更が残っています」の行は worker が `git status` を終えたときに積まれる。
+- worker が終わると、今までと同じ行（`cancelled: the worktree and its branch are gone`・`could not remove the worktree; leaving it for a human`・
+  `eval trials: could not remove the work tree`）が出る。git が返らない間は tick の `slow tick` の段 `scratch_and_build_caches` にその時間が入らない。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- worker と待ちの列は process 内だけにある。片付けの途中で process が終わると、worker が持っていた作業場所の記録は失われ、残った worktree・ブランチは
+  そのまま残る。これは今までの `task_workspaces` の再起動の扱い（「再起動では失われる。残った worktree は人が `git worktree remove` する」）と同じで、
+  DB には何も書いていないので task の状態・events は変わらない。`git worktree remove` が途中で切れた場合の `.git/worktrees/<name>` の残りは
+  `git worktree prune` で消える（次に同じ repo で worktree を切るとき `ensure_blocking` が prune する）。
+- 評価 run の試行は、終端の行（`eval_trials` の status）を tick が書いた後に worktree の片付けを積むので、再起動で片付けが失われても試行の結果は残る。
+  残った `<workspace_root>/eval/<trial_id>/` は、次の instance の回復（`recover_eval_trial_as_error`。`running`・`scoring` の試行だけ）の対象にならず、
+  `task_worker::workspace_prune` も評価 run の dir を見ない。人が消すまで残る（今までも、tick が `git worktree remove` の途中で process が終わったときは同じ）。
+  終端の試行の作業ツリーを起動時に掃く仕組みは足していない。
+- draining の instance も片付けの段を回すが、worker は `in_flight` に数えないので drain の終わりを延ばさない。
+
+**残した単位（同じ D1 の原則で、結果を使う単位ごとに後続で移す）:** 進捗の表のとおり。共通の理由は、結果をその tick の状態遷移に使う
+（review の起動・差し戻し・統合の結果・WU の起動）ので、移すには「git の結果を待つ」を DB か process 内の状態として持ち、待つ間の見送りと
+再起動の後のやり直しの規則を決める必要があること。D5（repo facts）・D2（配送の pass）と同じ形で 1 単位ずつ設計 review を通して移す。
+`worker_finish.rs` の `repair_git` は高 risk の path class `worker-finish` で、単独の設計 review が要る。
+
+試験:
+- `tick_git_stall_cancel_cleanup_tick_returns_while_worktree_remove_blocks`（`dispatcher/tests/tick_git_stall_cleanup.rs`）: 中止した task の
+  `worktree remove` を FIFO で止め、`Dispatcher::tick` が返ること、worker が走っている間の 2 回目の tick も返り 2 本目を起こさないこと、gate を開けると
+  worktree とブランチが消えることを確かめる。直す前の code では tick が git で止まり、観測の上限（5 s）で見張りが gate を開けて落ちる（exit 100）。
+- `tick_git_stall_eval_cleanup_tick_returns_while_worktree_remove_blocks`（`dispatcher/tests/eval_trial_dispatch.rs`）: 評価 run の試行の終端の
+  `worktree remove` を止め、試行が終わるまでの全ての tick が返ること、片付けの後の tick も返り worktree は git が返るまで残ること、gate を開けると消える
+  ことを確かめる。直す前の code では試行を採点した tick が git で止まって落ちる（exit 100）。
+- 既存の片付けの試験（`git_workspace.rs` の 3 件、`eval_trial_dispatch.rs` の 4 件）は、tick の後に片付けの worker の終わりを待つ（`join_workspace_cleanup`・
+  `settle_workspace_cleanup`。出来事待ち）形にした。判定の assert は変えていない。

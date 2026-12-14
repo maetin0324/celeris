@@ -1,12 +1,12 @@
 ---
 title: tick-git-stall base-contract — task-worker の base 選択と不明の契約
 tasks: [01M9RN5S1F6MTQVJC0ST06BZV8]
-status: running
+status: done
 updated: 2026-12-14
 ---
 # base-contract: probe の base 選択と 0/1/不明
 
-基準は `$CELERIS_WU_BASE`（統合後は `git merge-base HEAD main`）。完了日: 未記入（下の検査の結果を書いてから記入する）。
+基準は `$CELERIS_WU_BASE`（統合後は `git merge-base HEAD main`）。完了日: 2026-12-14。
 
 結論: 既存の base 選択の規則は保たれていた。ただし本物の git では、読めない・壊れた ref の「不明」が「不在」に化け、main が読めないと HEAD・共有の workspace に倒れていた。owner の `probe_base` で直した。読めない `.git` が plain になる経路は直さず、未解決に残した。設計は [ADR §13](../../adr/2026-12-13-tick-git-nfs-stall.md) に先に書いた。
 
@@ -47,11 +47,17 @@ updated: 2026-12-14
 
 ## 検査（提出時の HEAD で実行）
 
-- `cargo nextest run -p task-worker -E 'test(local_worktree)'` → exit 0、14 passed・1341 skipped。
+最後のコードの commit `base-contract: withdraw the .git rule that made an empty .git unknown` の後に実行。以後のコードの変更・main の取り込み・rebase は無い。
+
+- `cargo nextest run -p task-worker -E 'test(local_worktree)'` → exit 0、13 passed・1341 skipped。
+- `cargo nextest run -p task-dispatch -E 'test(tick_feed_sync_is_bounded_and_idle_ticks_do_not_scale_with_events)'` → exit 0、1 passed。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（vendor の deno_core の既存の deprecated warning だけ）。
 - `cargo fmt --all -- --check` → exit 0。
 - `bash scripts/dev/test-affected.sh --list` → celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker。
-- `bash scripts/dev/test-affected.sh` → 未記入（実行中）。
+- `bash scripts/dev/test-affected.sh` → exit 100。repo-health は pass（基準 `git merge-base HEAD main`、new 0・worsened 0）。nextest は 6590 件中 6589 passed・1 failed・32 skipped（535 秒）。失敗は既知の campaign の `dagbench_process recovery_notice_after_wait_stall_repro`（`dagbench_process.rs:1594`、git shim が発火せず control 1 が exit 0）だけで、`campaign-boundary` の担当。doc test と web の型検査・unit はこの失敗で未到達。この exit 100 は合格ではない。
+- `python3 scripts/dev/repo-health/repo_health.py --repo . --base "$CELERIS_WU_BASE" --head HEAD --policy-version 1 --out "$TMPDIR/health-wu"` → exit 0、verdict pass、new 0・worsened 0。
+- 範囲 check（計画の cmd をそのまま）→ exit 0。変更は 4 path（`local_worktree.rs`・`local_worktree/tests.rs`・ADR・この記録）。
+- `sh scripts/dev/progress-index.sh --check` → exit 0。`git diff --check` → exit 0。
 
 ## 失敗の分類
 

@@ -122,6 +122,16 @@ kill_grace_secs = 1
 
 [handoff]
 drain_timeout_secs = 60
+
+# host の disk の空きを見ない（guard の既定 min_free_disk_pct = 10 は host の `/`・workspace root・build cache を、
+# disk_watch の既定は `/`・`/local`・`/tmp` を 80% / 95% で測る）。guard が空き不足と答えると run が dispatch されず、
+# disk_watch の critical は genre の無い task を止める。dispatch の回数と verify の cos_inbox_items 0 行を確かめる
+# この試験が host の空きで落ちる（agent-docs/progress/2026-12-13-inbox-tests-host-disk-config.md）。
+[dispatch]
+min_free_disk_pct = 0.0
+
+[maintenance]
+disk_watch = []
 {body}
 "#
             ),

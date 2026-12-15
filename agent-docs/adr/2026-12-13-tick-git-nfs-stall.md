@@ -1161,9 +1161,9 @@ task 01M9TKRZ7966JJ4ZQZ1GJFY6M6（進捗 `agent-docs/progress/2026-12-15-offtick
   （`Supervisor::step`）は次の tick で打たれる。
 
 **daemon の再起動（handoff を含む）のときの扱い:**
-- worker と答えは process の中だけにあり、DB には何も書いていない。#14: 行は new・queued のまま残り、次の daemon が同じ状態から読み直す。
-  #15: 試行は `queued` のまま残る（claim は用意の答えを使う tick にだけ持つ）。次の daemon の claim が用意をやり直し、worker は前の process が
-  残した worktree の dir を消して作り直す。draining の daemon は評価 run を起こさない（`tick_eval_trials` を呼ばない）ので、用意の途中の答えは
+- worker と答えは process の中だけにある（DB に書くのは #15 の作業ツリーの場所だけ。下の付記）。#14: 行は new・queued のまま残り、次の daemon が
+  同じ状態から読み直す。#15: 試行は `queued` のまま残る（claim は用意の答えを使う tick にだけ持つ）。次の daemon の claim が同じ場所
+  （行の `worktree_path`）で用意をやり直し、worker は前の process が残した worktree の dir を消して作り直す。draining の daemon は評価 run を起こさない（`tick_eval_trials` を呼ばない）ので、用意の途中の答えは
   捨てられる。#17: pass の途中で終わると、`gardener.json` を書く前なら次の daemon の pass が同じ走査をやり直す（task を作った後・書く前に
   終わった場合は、作った task が active なので次の pass は新しい task を作らない。今までと同じ）。
 - live handoff では旧い daemon の worker の git の子が process の後も残りうる（§16 の切り離し）。新しい daemon の評価 run の用意と同じ worktree に
@@ -1189,3 +1189,58 @@ NFS・host の設定）には手を入れていない。表の #16・#18 と、�
   `branch_exists_is_unknown_when_git_is_cut_off_or_gives_no_answer`（`task-worker/src/local_worktree/unkillable_git_tests.rs`）: SIGKILL でも終わらない
   偽の git（§19）で、上限 300 ms と grace の後に打ち切りで返り、`git_admin_dirs` は空、`branch_exists` は `None` になることと、`GIT_DIR` を別の repo に
   向けた process でも `git_admin_dirs` が `-C <dir>` の repo を返すことを確かめる。
+
+### 付記 2026-12-15（attempt 2）: 用意の後に終端になった試行の作業ツリーの片付けと、worker を起こせないときの待ち
+
+2 本目の review（条件 8）の指摘: #15 で作業ツリーを tick の外で用意し試行を `queued` に戻した後、評価 run を起こす前に試行が終端になると
+（API の `cancel`、後の tick の `eval_admit`・route・root・cargo target の失敗）、作業ツリーの dir と試行の repo の `.git/worktrees` の登録が残る。
+行の `worktree_path` は `eval_trial_mark_started` でしか書かれず、`remove_eval_trial_files` は行の場所を見て消すので、消す経路が無かった
+（ADR 2026-10-14-eval-verify-isolation D2 に反する）。1 本目の review の指摘: worker の thread を起こせないとき `OffTickAnswers::take_or_start` が
+`join_all` で他の鍵の worker（git）を待つ（D1 違反。`wait_here` も同じ）。
+
+実装前 brief:
+1. 原因: 作業ツリーの場所を process（`OffTickAnswers` の仕事）と file system だけが知り、SQLite の行は run を起こすまで知らなかった。終端の経路
+   （取り消し・起動の失敗）は行だけを見る。
+2. owner: 場所を行に書くのは `Dispatcher::start_eval_trial`（用意を始める tick）、消すのは `remove_eval_trial_files`（終端の後始末の持ち主）、
+   取り消しの安全網は `reconcile_eval_trials`（再起動の後の回復の走査と同じ場所）。store は `eval_trials` の既存の列 `worktree_path`。
+3. 再利用: §17 の片付けの worker（`queue_eval_worktree_removal`）、`eval_path_within` の root の検査、`fail_and_cleanup_eval_trial`。
+4. 選択肢:
+   - **採用**: claim した tick で worker を起こし、試行を `queued` に戻す更新（`SqliteStore::eval_trial_update_unstarted` の
+     `EvalUnstartedUpdate::Requeue { prepared_worktree }`。claim 済み・run 未記録の行だけ）と同じ UPDATE で場所を書く。run を起こさないまま
+     終端になった試行の作業ツリーは、起動の失敗（`fail_eval_trial`）と回復の走査（`cancelled`・`error` で `run_id` が無く場所がある行）が
+     片付け、片付けを回した印に同じ method の `ForgetWorktree`（run 未記録の行だけ）で場所を消す。
+   - 他 1: 印を process の中（片付けた試行 id の集合）に持つ: 再起動のたびに取り消し済みの試行の数だけ `git worktree remove` が走り、dir が無いので
+     root の検査が warn を出し続ける。採らない。
+   - 他 2: 「片付けた」列を足す（migration）: 列を足すほどの情報ではない。run を起こさないまま終わった試行の場所は `<root>/eval/<trial_id>/tree`
+     から導け、結果（`status`・`error`・`finished_at`・`check_exit`）はそのまま残る。採らない。
+   - 他 3: 用意の答えを捨てるとき（600 s）に worker が消す: 取り消しから 600 s 残り、daemon の入れ替えで知識が消える。採らない。
+   - worker を起こせないとき: その鍵の答え（`Err`）だけをその場で返し、他の鍵の worker を待たない。`wait_here` もその鍵の worker だけ待つ。
+5. 新しい状態・分岐・fallback・port: 行の `worktree_path` が「用意中（`queued` の間も）」から入る。回復の走査の 1 つの腕。試験用の
+   `fail_next_spawn`（`#[cfg(test)]`）。fallback・port は無し。
+6. 撤去: `fail_and_cleanup_eval_trial`（`fail_eval_trial` に 1 つにした。起動・run・採点・回復のどの失敗も作業ツリーと target を消す）。
+   `SqliteStore::eval_trial_unclaim`（`eval_trial_update_unstarted` の `Requeue` に置き換え）と store の `transition_error`（条件つき UPDATE の
+   helper `update_or_transition_error` に統合）。`take_or_start` の `join_all`（試験用に残す）。`score_eval_trial` の `wall_secs` 引数（2 つの呼び出し元が
+   同じ計算をしていたので、採点が自分で `started_at` から計算する）。
+7. 不変条件: 終端の試行の作業ツリーと `.git/worktrees` の登録を残さない（`eval_trial_cancelled_after_its_worktree_was_prepared_is_cleaned_up`・
+   `eval_trial_failing_to_start_after_its_worktree_was_prepared_is_cleaned_up`）。run を記録した行の場所は消えない（store の
+   `prepared_worktree_is_recorded_while_queued_and_forgotten_once_removed`）。tick は別の鍵の worker を待たない
+   （`spawn_failure_answers_its_own_key_without_waiting_for_other_workers`・`wait_here_joins_only_the_started_key`）。
+
+決定:
+- `start_eval_trial` は route・root・scratch の判定の後、行の `worktree_path` が今回の場所（実効の root の `eval/<trial_id>/tree`）と違えば
+  前の場所を先に片付け（root が変わった試行）、今回の場所を試行の値として持って答えを取る。答えが無ければ `Requeue { prepared_worktree }` で
+  `queued` に戻す（同じ UPDATE で場所が行に入る）。答えが失敗なら `fail_eval_trial` が今回の場所で片付ける（本番では前の tick の見送りで行にも
+  入っている）。GUI・API（`GET /routing-eval/trials`）には `queued` のまま `worktree_path` が入って見える。
+- `fail_eval_trial`（起動の失敗・run の失敗・採点の失敗・回復）は `error` にして `remove_eval_trial_files` を呼ぶ。`remove_eval_trial_files` は
+  片付けを worker に回した後、`run_id` の無い試行の場所を `ForgetWorktree` で消す（root の外で消さなかった場所は残す）。
+- `reconcile_eval_trials` は `cancelled`・`error` で `run_id` が無く `worktree_path` がある行を片付ける（API の取り消し、前の daemon が片付ける前に
+  終わった失敗）。場所を消すので同じ行を 2 度片付けない。
+- store（高 risk の class）: 既存の列への条件つき UPDATE を 1 つの method `eval_trial_update_unstarted(trial_id, EvalUnstartedUpdate)` に置き、
+  今までの `eval_trial_unclaim` を置き換える（`SqliteStore` の method の数は増えない）。migration は無い。`Requeue` は claim 済み（`running`）かつ
+  run 未記録の行、`ForgetWorktree` は run 未記録の行だけに効き、run を起こした試行の場所（採点・GUI が読む）は変えない。消すのは run を
+  起こさないまま終わった試行の、導ける場所だけ（`no-data-loss` の結果の行は触らない）。
+- daemon の再起動: 用意の途中で終わった試行は `queued` で場所つきで残り、次の daemon の claim が同じ場所で用意をやり直す（worker が前の dir を消して
+  作り直す）。用意の後に取り消された試行は次の daemon の最初の回復の走査が片付ける。`--mode verify` の dispatcher（instance id 無し）は
+  `remove_eval_trial_files` が何もしないので DB にも書かない（eval-verify-isolation D1）。
+- `OffTickAnswers::take_or_start`: thread を起こせなかった鍵は `Err` の答えをその場で返す（`warn` `could not start the off-tick worker`。#15 は試行が
+  `worktree: eval-worktree worker: …` の `error`、#14 は「読めない」）。`wait_here` はその鍵の worker だけ待つ。

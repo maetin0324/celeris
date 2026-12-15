@@ -1,0 +1,93 @@
+---
+title: tick の外へ (e) — root 完了の要約の事実・評価 run の起動・doc gardener の git を blocking worker へ移す（ADR tick-git-nfs-stall §23）
+tasks: [01M9TKRZ7966JJ4ZQZ1GJFY6M6]
+status: done
+updated: 2026-12-15
+---
+# tick の外へ (e) — root 完了の要約の事実・評価 run の起動・doc gardener の git を blocking worker へ移す（ADR tick-git-nfs-stall §23）
+
+完了日: 2026-12-15
+
+## 結論
+- task 01M9T1CGCHWKGSQB93PNDQ4NAR の進捗の「提案」1 の (e)（trace (d) の表の #14・#15・#17）を扱った。3 行とも今の main（基準 `git merge-base HEAD main`）で
+  確かめ直し、3 行とも **移した**（下の表）。
+- 人の決定（2026-12-15、取り次ぎ 01M9W7ZM8WMX。task 01M9TK04JT56 の進捗 `2026-12-14-git-launch-unify.md` の「提案」1・2）も入れた:
+  `local_worktree::git_admin_dirs` は上限つきの起動（`changes::git_with_env`）を通り、`branch_exists` は打ち切りを不明（`None`）として返す。
+  本番の呼び出し元の無い `is_git_repo` は撤去した。
+- 設計（待つ間の見せ方・daemon の再起動の扱い・`GIT_DIR` などの扱い）は [ADR 2026-12-13-tick-git-nfs-stall §23](../adr/2026-12-13-tick-git-nfs-stall.md)。
+- 01M9R6N4KZH4 の提案 2（`task_ops::delivery::begin` の打ち切り）・提案 4（D3 の notice・`is_dirty`・D5 の残り）・提案 5（登録 repo の置き場・NFS・host の
+  設定）には手を入れていない。DB・config・systemd は変えていない。
+
+## 表の #14・#15・#17 の確かめ直し（基準 `git merge-base HEAD main` の行番号。`crates/` を省く）
+| # | trace (d) の行 → 今の main の位置 | git | 単位（tick の段） | 扱い | 理由・移した先 |
+|---|---|---|---|---|---|
+| 14 | `task-dispatch/src/root_done_probe.rs:276-314`（`progress_markdown`。`:284` の上限なしの `Command::new("git")`）← `facts_with_delivery` ← `facts_unless_delivery_waits`（new の行）・`collect_facts`（queued の行）← `dispatcher/cos_chat/root_done.rs` の `root_done_advance` | grep、show | CoS の root 完了の要約（`tick_cos_chat_launch`） | **移した** | root ごとの worker（`root_done_probe::ProgressReads`、`CosTriageState::root_done_progress`）。答えが無ければ行は new・queued のまま戻り、揃った後の tick が同じ事実で進める。git は上限つき（`GIT_TIMEOUT`） |
+| 15 | `task-dispatch/src/dispatcher/eval_trials.rs:705-728`（`eval_prepare_worktree`。`:714` の上限なしの `Command::new("git")`）← `:601` `start_eval_trial` ← `tick_eval_trials` | worktree add | 評価 run の起動（`tick_eval_trials`） | **移した** | 試行ごとの worker（`crate::eval_prepare`、`HostMaintenance::eval_worktrees`）。答えが無ければ試行を `queued` に戻して起動を見送り、揃った後の tick が claim・admission・route をやり直して起こす。git は上限つき（`GIT_WRITE_TIMEOUT`） |
+| 17 | `celeris/src/doc_gardener.rs:162`（`resolve_default_branch`）と `:164`（`docs_maintenance::audit_with_policy` → `audit`・`run` の `ls-tree`・`show`・`log`。上限つき）← `doc_gardener::tick` ← `daemon/tick_loop.rs` | symbolic-ref、rev-parse（名前の無い repo）、ls-tree・show・log（走査が期限の repo） | `doc_gardener::tick`（tick loop） | **移した** | pass ごと blocking worker（`doc_gardener::spawn_pass`、`SingleFlight`。配送の pass と同じ形）。前の表の「設定されていれば git を呼ばない」は誤りで、監査の git は名前の有無によらず走る（今回の確かめ直しで分かった） |
+
+人の決定の 2 件（表の外）:
+| 対象（基準の行） | 変えたこと | 呼び出し元の扱い |
+|---|---|---|
+| `task-worker/src/local_worktree.rs:335-385`（`git_admin_dirs`。`:339` の上限なしの `Command::output()` と `env_remove`） | `git_within`（`changes::git_with_env`、読み取りの上限 30 s）を通す。打ち切りは空と warn。`GIT_DIR`・`GIT_WORK_TREE`・`GIT_COMMON_DIR`・`GIT_INDEX_FILE` を消す扱いは `git_with_env` に移し、上限つきの起動の全部で呼び出し元の値を引き継がない（理由は ADR §23 の決定） | codex の `git_writable_roots`: 空なら `--add-dir` を足さない（今までの「git でない」と同じ） |
+| `task-worker/src/local_worktree.rs:545-556`（`branch_exists`）、`:319-321`（`is_git_repo`） | `branch_exists` は `Option<bool>`（exit 0 有る・1 無い・他は不明）、上限は読み取りの 30 s。`is_git_repo` は撤去（本番の呼び出し元が無い。再輸出と試験も消した） | `ensure_tree_blocking`（worktree の作成）: 不明なら作らずに `WorkspaceError::Remote`（WU の用意は backoff でやり直す。task の dispatch は今までの「作業場所を用意できない」と同じ）。`remove_with_branch`（中止の片付け）: 不明なら `CleanupOutcome::Unknown`（片付けの log に「不明」と出し、ブランチを残す。今までは「無い」と読んで片付いたと記録しえた） |
+
+## 変えた行
+commit（基準 `git merge-base HEAD main` から）:
+- `offtick-rest repro: root 完了の要約の事実・評価 run の起動・doc gardener の pass の git が偽の git で返らない間も tick（tick loop の入口）が返ることを確かめる試験（直す前は落ちる）`
+- `offtick-rest fix: root 完了の要約の進捗ファイルの読み・評価 run の起動の worktree を結果を使う単位ごとの tick の外の worker（crate::offtick_answers）へ、doc gardener の pass を SingleFlight の blocking worker へ移す`
+- `offtick-rest fix: git_admin_dirs を上限つきの起動（changes::git_with_env）に通し、GIT_DIR などの引き継ぎを git_with_env で消す。branch_exists の打ち切りを不明（None）にし、本番の呼び出し元の無い is_git_repo を消す`
+- `offtick-rest record: ADR §23 と進捗を書く`（この file）
+
+主な変更:
+- `crates/task-dispatch/src/offtick_answers.rs`（新規）: 鍵ごとの worker と答えの表 `OffTickAnswers<K, J: OffTickJob>`（取り出したら捨てる・仕事が
+  変われば捨てる・600 s 使われない答えは捨てる・試験の既定はその場で待つ）。#14 と #15 が使う。
+- `crates/task-dispatch/src/eval_prepare.rs`（新規）: `EvalWorktreeJob`（前の用意の残りを消して `worktree add --detach`）。
+- `crates/task-dispatch/src/root_done_probe.rs`: `ProgressJob`、`facts_*` が答えを待つ間 `None`、`progress_markdown` の git を `changes::git` に。
+- `crates/task-dispatch/src/dispatcher/eval_trials.rs`: `start_eval_trial` が `Result<bool, String>`（`false` は見送り）、予約枠に走っている用意を数える、
+  `eval_prepare_worktree` を消した。
+- `crates/task-dispatch/src/dispatcher/cos_chat/{root_done,triage}.rs`: 答えを待つ間は行の状態のまま戻る、欄 `root_done_progress`。
+- `crates/task-dispatch/src/host_maintenance.rs`: 欄 `eval_worktrees` と accessor（構造の guard の一覧も更新）。
+- `crates/task-dispatch/src/dispatcher/script_canary.rs`: 試験用の `copy_git_off_tick`（`#[cfg(test)]`）。
+- `crates/celeris/src/doc_gardener.rs`・`daemon/tick_loop.rs`: `spawn_pass`、`tick` を private に。
+- `crates/task-ops/src/changes.rs`: `git_with_env` が `GIT_DIR` などを消す。
+- `crates/task-worker/src/local_worktree.rs`・`lib.rs`: `git_admin_dirs_within`、`branch_exists(_within)`、`is_git_repo` の撤去。
+
+## 試験の結果
+- 直す前（commit『offtick-rest repro: …』の時点）: `cargo nextest run -p task-dispatch -p celeris -E 'test(tick_git_stall_eval_start) | test(tick_git_stall_root_done_facts) | test(tick_git_stall_doc_gardener) | test(root_done_row_waiting_on_delivery)'`
+  → 4 件中 1 passed・3 failed（exit 100）。3 件とも最初の「tick（`spawn_pass`）は git を待たない」の assert で落ちた（見張りが 5 s で gate を開けた。
+  eval 5.4 s、root_done 6.1 s、doc_gardener 5.4 s）。通った 1 件は書き換えた既存の `root_done_row_waiting_on_delivery_*`。
+- 直した後: 同じ範囲を広げた `-E '… | test(/root_done/) | test(/eval_trial/) | test(/doc_gardener/) | test(/eval_/)'` → 52 passed。
+  task-worker・task-ops の `local_worktree`・`git_admin_dirs`・`branch_exists`・`changes::`・`f5_fix4` → 52 passed。
+- 提出時の HEAD の検査は下の節。
+
+## 本番への移行（昇格後に運用者が読むだけで確かめる手順）
+DB・config・systemd の変更は無い。昇格の後に次を読む。
+1. `slow tick` の log（`tick_loop.rs`。`?report` の `step_us`）: 段 `tick_cos_chat_launch` の `cos.root_done.facts.progress_us` と、段 `tick_eval_trials` に
+   進捗ファイル・評価 run の worktree の git の時間が入らない。読み・用意が遅い間（NFS の遅れ）は代わりに `off-tick git still running`
+   （`what = root-done-progress` か `eval-worktree`、`key`、`running_secs`。600 s 未満は debug、以上は warn）が tick ごとに出る。doc gardener は
+   `doc gardener pass still running`（300 s 未満は debug、以上は warn）。
+2. active の heartbeat の遅れ（`celeris_instances` の `heartbeat_at`、GUI の instance の表示）: root task が done になった tick・評価 run を起こす tick・
+   doc gardener の走査の tick に、登録 repo の git が返らなくても heartbeat が遅れない。
+3. GUI・API: root 完了の要約の行（`root_done_summaries`）は進捗ファイルの読みの間 new（または queued）のまま、評価 run の試行は worktree の用意の間
+   `queued` のまま見え、ふつう次の tick で今までと同じ遷移（CoS の入力・fallback の通知、`running`）になる。
+4. codex の run（`workspace-write`）: `git_admin_dirs` が 30 s で打ち切られたら `git admin dirs: git timed out; adding none`（warn）が出て、その run は
+   作業ツリーの git 管理領域を `--add-dir` で足さない（commit が read-only で失敗しうる。今までは run の起動そのものが止まっていた）。
+5. 中止の片付けで `branch_exists` が答えなかったら、片付けの log に不明（`Unknown`）が出てブランチが残る（今までは片付いたと記録しえた）。
+
+## 範囲の確認
+- 01M9R6N4KZH4 の提案 2・4・5 の file（`task-ops/src/delivery.rs` の `begin`、D3 の notice・`is_dirty`、host の設定）は差分に無い
+  （`git diff --stat $(git merge-base HEAD main) HEAD` で確かめた）。
+- repo-health の `size.responsibility-growth`: helper は dispatcher の外（`offtick_answers`・`eval_prepare`・`root_done_probe`）に置き、Dispatcher に
+  method・field を足していない（`copy_git_off_tick` は `#[cfg(test)]`）。`bash scripts/dev/check-health.sh` は exit 0。
+
+## 未解決事項
+- 表の #16（review の判定の材料）・#18（run の文脈の `repo_doc_items`）と、§20 が残した段の統合・WU の完了処理の git は tick に残る。
+- live handoff の間に旧い daemon の評価 run の用意の git が残り、新しい daemon の用意と同じ worktree に重なると、試行が `error` になりうる（ADR §23）。
+- `offtick_answers` に寄せたのは #14・#15 だけ。§18・§20〜§22 の表（`ReviewSyncRuns`・`WuPrepareRuns`・`DepIntegrationReads`・`RepairFinishRuns`）は
+  単位ごとの規則を持つので寄せていない。
+
+## 提案
+1. 表の #16・#18 と §20 の残り（段の統合・WU の完了処理）を同じ原則で移す task。
+2. §18・§20〜§22 の worker の表のうち、規則が同じ部分（鍵ごとの worker・答え・捨てる時刻・試験の既定）を `offtick_answers` に寄せる整理。
+3. 評価 run の用意と handoff の重なり（上の未解決事項）: 試行の dir に用意の印（pid と instance id）を置き、別の instance の用意が生きている間は
+   消さずに待つ。

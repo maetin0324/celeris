@@ -1080,3 +1080,112 @@ task 01M9TKRZ53Q50CC1CQ03FV1N1Q（進捗 `agent-docs/progress/2026-12-14-repair-
   「検査の後の読みの間も run は手元にある」で、前者を外すと後者が「読みの間の run を result.json からもう一度確定しない」で落ちる。
 - `repair_finish::tests::untaken_answer_is_dropped_after_the_resend_was_drained`: 送り直した後に誰も取り出さない答えは、終わったのを見た次の `pending` で
   外れ、`holds_run`・`holds_task` が偽になる。
+
+## 23. offtick-rest: root 完了の要約の事実・評価 run の起動・doc gardener の git を tick の外の worker へ、worktree の git の残り（2026-12-15）
+
+task 01M9TKRZ7966JJ4ZQZ1GJFY6M6（進捗 `agent-docs/progress/2026-12-15-offtick-rest.md`）。task 01M9T1CGCHWKGSQB93PNDQ4NAR の進捗の「提案」1 の
+(e)（trace (d) の表の #14・#15・#17）と、人の決定（2026-12-15。task 01M9TK04JT56 の進捗 `2026-12-14-git-launch-unify.md` の「提案」1・2）を扱う。
+表を今の main で確かめ直した結果（移した・残した理由）は進捗に置く。
+
+実装前 brief:
+1. 原因: tick の段 `tick_cos_chat_launch` の root 完了の要約（`CosChatLaunch::root_done_advance`）は、事実を作るときに進捗ファイルを
+   `root_done_probe::progress_markdown`（上限なしの `git grep`・`git show`）で読む。段 `tick_eval_trials` の評価 run の起動
+   （`Dispatcher::start_eval_trial`）は上限なしの `git worktree add --detach` を走らせる。tick loop は `doc_gardener::tick` を同期に呼び、その
+   pass は既定 branch の名前が設定されていない repo で `resolve_default_branch`（`symbolic-ref`・`rev-parse`）、走査が期限に来た repo で
+   監査（`docs_maintenance::audit_with_policy` の `ls-tree`・`show`・`log`。上限つき）を読む。NFS で git が返らなければ tick が返らない（D1 違反）。
+   `local_worktree::git_admin_dirs`（codex の run の用意）は上限なしの `Command::output()`、`branch_exists` は git の打ち切りを「無い」に畳む。
+2. owner: 要約の行の状態遷移（new → queued → notified | fallback）は `CosChatLaunch::root_done_advance`（変えない）。事実を集めるのは
+   `crate::root_done_probe`（git を走らせる部分をここに置く）。評価 run の起動の判断（claim・admission・route）は `Dispatcher::tick_eval_trials`・
+   `start_eval_trial`（変えない）、worktree の git は新しい module `crate::eval_prepare`（`HostMaintenance` の欄。評価 run の worktree の片付け
+   §17 の持ち主と同じ）。doc gardener の pass は `celeris::doc_gardener`。git の上限つきの起動は `task_ops::changes::git_with_env`（§19）。
+3. 再利用: §20・§22 の「答えが無ければ見送り、揃った後の tick が今までと同じ判断で進める」、D2 の配送の pass の `SingleFlight` と
+   `spawn_blocking`、§17 の偽の git（`GitGate`・`tick_waited_for_git`）、`changes::git`・`git_with_env`、§19 の `unkillable_git_tests` の偽の git。
+4. 選択肢:
+   - #14 **採用**: 進捗ファイルの読みを root（task）ごとの worker で走らせ、答えが無ければ行を今の状態（new・queued）のまま戻す。答えは process の
+     中だけ。他: 行の状態（DB の `root_done_summaries.state`）に「事実を集める」段を足す: 再起動を跨げるが、migration・task-core の型の変更になり、
+     答えは git の状態から作り直せる（§20 と同じ理由で採らない）。
+   - #15 **採用**: 試行ごとの worker で worktree を用意し、答えが無ければ試行を `queued` に戻して（`eval_trial_unclaim`。attempts を消費しない）
+     その source を同じ tick で飛ばす（起動の見送り）。答えが揃った後の tick が claim・admission・route をやり直して評価 run を起こす。他: claim した
+     まま（`running`）待つ: admission と起動が別の tick に分かれ、回復（`reconcile_eval_trials`）に「用意中の running」を足す必要がある。採らない。
+   - #17 **採用**: pass ごと blocking worker へ（配送の pass と同じ形。`SingleFlight` で同時に 1 本）。他: `resolve_default_branch` だけを移す:
+     監査の git も tick に残る。採らない。
+   - worker と答えの表は 2 つの単位（#14・#15）で同じ規則なので、1 つの generic（`crate::offtick_answers::OffTickAnswers<K, J>`、仕事は trait
+     `OffTickJob`）にした。§18・§20〜§22 の表（`ReviewSyncRuns` など）は単位ごとの規則（段・錠・送り直し）を持つので、この task では寄せていない。
+5. 新しい状態・分岐・fallback・port: process 内の `OffTickAnswers`（`HostMaintenance::eval_worktrees`、`CosTriageState::root_done_progress`）。
+   `doc_gardener::spawn_pass` の `SingleFlight`（tick loop の局所変数）。試験用の切替は §20 の `TestHooks::git_off_tick` をそのまま使う（`begin_tick`
+   が写す。`OffTickAnswers` の既定は試験だけ「その場で待つ」）。fallback・port は無し。
+6. 撤去: `Dispatcher::eval_prepare_worktree`、`root_done_probe` の `Command::new("git")`、tick loop の `doc_gardener::tick` の同期の呼び出し
+   （`tick` は private にした）、`git_admin_dirs` の自前の `Command::output()` と `env_remove`、本番の呼び出し元の無い `local_worktree::is_git_repo`
+   （と再輸出・試験）。
+7. 不変条件と試験: tick は 3 つの単位の git を待たない（`tick_git_stall_root_done_facts_tick_returns_while_progress_grep_blocks`・
+   `tick_git_stall_eval_start_tick_returns_while_worktree_add_blocks`・`tick_git_stall_doc_gardener_spawn_pass_returns_while_default_branch_git_blocks`）。
+   答えが揃った後は今までと同じ事実・同じ評価 run・同じ task になる（同じ試験の後半と、既存の `cos_chat_root_done.rs`・`eval_trial_dispatch.rs`・
+   `doc_gardener/tests.rs` の試験。判定は変えていない）。
+
+決定:
+- **#14 root 完了の要約の事実。** `facts_unless_delivery_waits`・`collect_facts` は進捗ファイルの読みの答え（`ProgressReads`。root ごと、仕事は
+  delivery の repo・head・task id）を取り、無ければ worker を起こして `None` を返す。`root_done_advance` は `None` で何も書かずに戻る（new の行は
+  new のまま、queued の行は queued のまま。queued で安全網を超えて入力を取り下げた後も、次の tick が同じ判断をやり直す）。head が変われば答えを
+  捨てて読み直す。worker の git は `changes::git` の読み取りの上限（`GIT_TIMEOUT` 30 s）。打ち切り・失敗は今までどおり「読めない」（事実の
+  「本番への移行: 不明」など）。`cos.root_done.facts.progress_us` は tick の thread の時間（答えを取る時間）、`progress_git_calls` は答えを作った
+  worker が起こした git の数（今までと同じ 1 + 候補の数）。
+- **#15 評価 run の起動。** `start_eval_trial` は route と scratch の判定の後、worktree の答え（`EvalWorktreePreps`。試行 id ごと、仕事は repo・
+  base・worktree・artifacts の path）を取る。無ければ worker を起こして試行を `queued` に戻し、`Ok(false)` を返す。`tick_eval_trials` はその source
+  を `full_sources` に入れて同じ tick で後ろの試行を飛ばす（source の中の作成順を保つ）。用意の worker が走っている試行は予約枠（`reserved_runs`）
+  に数え、枠を超えて worktree を作らない。答えの失敗は今までどおり試行を `error`（`worktree: …`）にする。worker は上限つき（`GIT_WRITE_TIMEOUT`）で
+  `git worktree add --detach` を起こし、前の用意が残した worktree（試行はまだ `queued` で評価 run は起きていない）は消して `worktree prune` の後に
+  作り直す。
+- **#17 doc gardener。** tick loop は `doc_gardener::spawn_pass` を呼ぶ。無効なら何もせず、前の pass が `SingleFlight` を持っていれば起こさない
+  （`doc gardener pass still running`。300 s 未満は debug、以上は warn）。pass の中身（期限・task の有無の判定、既定 branch の解決、監査、task の
+  作成、`gardener.json` の更新）は変えない。
+- **worktree の git の残り（人の決定 2026-12-15）。** `git_admin_dirs` は `changes::git_with_env`（読み取りの上限 30 s）を通り、打ち切りは空
+  （何も足さない。warn を出す）。`GIT_DIR`・`GIT_WORK_TREE`・`GIT_COMMON_DIR`・`GIT_INDEX_FILE` の扱いは `git_with_env` に移し、**上限つきの起動は
+  どれも呼び出し元の process のこれらを引き継がない**（`extra_env` で明示したものだけ使う）。理由: どの呼び出しも `git -C <dir>` で「dir の repo」を
+  指す。引き継ぐと git の hook や別の repo の中から起こされた process（試験を含む）が別の repo を読み書きする。`git_admin_dirs` と
+  `required_rules.rs` は既に同じ理由で消していた。`extra_env` で `GIT_INDEX_FILE` を渡す呼び出し元は今は無い（`wu_prepare/scope.rs` は自前の
+  `Command`）。`branch_exists` は `Option<bool>` を返し、exit 0 は有る、exit 1 は無い、打ち切り・起動の失敗・それ以外の exit は不明（`None`）。
+  上限は読み取りの 30 s（今までは書き込みの 300 s を使っていた）。呼び出し元: worktree の作成（`ensure_tree_blocking`）は不明なら作らずに
+  `WorkspaceError::Remote` を返す（WU の用意は §20 の backoff でやり直す）。中止の片付け（`remove_with_branch`）は不明なら `CleanupOutcome::Unknown`
+  を返す（今までは「無い」と読んで `AlreadyGone`・`Removed` にし、ブランチを残したまま片付いたと記録しえた）。`is_git_repo` は撤去した。
+
+**結果を待つ間の状態の見せ方:**
+- #14: `root_done_summaries` の行は new（または queued）のまま。通知・CoS の入力は作らない。GUI と API の見え方は今までの「delivery の待ち」と同じ
+  （行の状態は変わらない）。log は `started off the tick`（debug）と、worker が走っている間の tick ごとの `off-tick git still running`（`what =
+  root-done-progress`・`key`・`running_secs`。600 s 未満は debug、以上は warn）。使われないまま 600 s を過ぎた答えは `off-tick answer unused;
+  dropped`（info）で捨てる。
+- #15: 試行は `queued` のまま（`GET` の一覧・GUI は今までの「予約枠・account を待つ試行」と同じ）。評価 run・`runs` の行・route の記録は作らない。
+  log は #14 と同じ形（`what = eval-worktree`）。用意が終わった後の tick で `started an evaluation run` が出る。起動は用意を始めてから少なくとも
+  1 tick 遅れる。
+- #17: 新しい task は pass の終わりに作る（今までと同じ行・events）。走っている間は tick ごとに `doc gardener pass still running`。
+- どれも git が返らない間も tick は返り、`slow tick` の段（`tick_cos_chat_launch`・`tick_eval_trials`）にその時間は入らない。heartbeat
+  （`Supervisor::step`）は次の tick で打たれる。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- worker と答えは process の中だけにあり、DB には何も書いていない。#14: 行は new・queued のまま残り、次の daemon が同じ状態から読み直す。
+  #15: 試行は `queued` のまま残る（claim は用意の答えを使う tick にだけ持つ）。次の daemon の claim が用意をやり直し、worker は前の process が
+  残した worktree の dir を消して作り直す。draining の daemon は評価 run を起こさない（`tick_eval_trials` を呼ばない）ので、用意の途中の答えは
+  捨てられる。#17: pass の途中で終わると、`gardener.json` を書く前なら次の daemon の pass が同じ走査をやり直す（task を作った後・書く前に
+  終わった場合は、作った task が active なので次の pass は新しい task を作らない。今までと同じ）。
+- live handoff では旧い daemon の worker の git の子が process の後も残りうる（§16 の切り離し）。新しい daemon の評価 run の用意と同じ worktree に
+  重なると git の錠か dir の消去で片方が失敗し、試行は `error`（`worktree: …`）になりうる。用意は数秒で、handoff と重なる窓は今までの「tick の途中で
+  process が終わる」場合と同じ程度に短いので、追加の排他は置かない（後続の提案）。
+
+**範囲外:** 01M9R6N4KZH4 の提案 2（`task_ops::delivery::begin` の打ち切り）・提案 4（D3 の notice・`is_dirty`・D5 の残り）・提案 5（登録 repo の置き場・
+NFS・host の設定）には手を入れていない。表の #16・#18 と、§20 が残した段の統合・WU の完了処理の git は残る（進捗の表）。
+
+試験:
+- `tick_git_stall_root_done_facts_tick_returns_while_progress_grep_blocks`（`dispatcher/tests/cos_chat_root_done.rs`）: delivery が Ready の root の行の
+  `git grep` を FIFO で止め、tick が返ること、worker が走っている間の tick も返り行が new のままで通知が無いこと、gate を開けて worker を待った後の
+  tick が fallback に進み本文に「本番への移行: あり」が載ることを確かめる。
+- `tick_git_stall_eval_start_tick_returns_while_worktree_add_blocks`（`dispatcher/tests/eval_trial_dispatch.rs`）: `git worktree add` を止め、tick が
+  返ること、試行が `queued` のままで評価 run が起きず、2 本目の worker を起こさないこと、gate を開けた後に評価 run が 1 回だけ起きて試行が
+  `passed` になることを確かめる。
+- `tick_git_stall_doc_gardener_spawn_pass_returns_while_default_branch_git_blocks`（`celeris/src/doc_gardener/tests.rs`）: 既定 branch の名前の無い
+  repo の `symbolic-ref` を止め、`spawn_pass` が返ること、2 回目の呼び出しが pass を起こさないこと、gate を開けた後に review の task が 1 件でき、
+  次の pass は間隔の間は作らないことを確かめる。
+- 3 件とも直す前の code では tick（`spawn_pass`）が git で止まり、観測の上限（5 s）で見張りが gate を開けて落ちる（commit『offtick-rest repro: …』の
+  時点。進捗に結果）。
+- `git_admin_dirs_is_cut_off_when_git_does_not_return`・`git_admin_dirs_ignores_the_callers_git_dir`・
+  `branch_exists_is_unknown_when_git_is_cut_off_or_gives_no_answer`（`task-worker/src/local_worktree/unkillable_git_tests.rs`）: SIGKILL でも終わらない
+  偽の git（§19）で、上限 300 ms と grace の後に打ち切りで返り、`git_admin_dirs` は空、`branch_exists` は `None` になることと、`GIT_DIR` を別の repo に
+  向けた process でも `git_admin_dirs` が `-C <dir>` の repo を返すことを確かめる。

@@ -268,3 +268,9 @@ WU を修復しないので解消しなかった。
   再確認する。新 run の開始・replan・Cancel が先行すれば古い回収は何も書かない。LLM は使わない。
 
 具体的な対象・試験は [ADR-0074 の同日付記](0074-parallel-work-units-checkpoints-milestones-quota.md) を参照。
+
+## 付記: reviewer が判定できなかった review_fail は infra（2026-12-15）
+
+D1 の「`review_fail` は work」に例外を 1 つ足した。最後の review の不合格の verdict がすべて `reviewer infra failure ×`（reviewer run が
+`[review] max_reviewer_retries` を使い切っても判定しなかった）なら infra に分け、受信箱の failed の件は同じ worker の出力で 1 回目だけ
+`rereview` を推す。理由・採らなかった案・効き方は [ADR 2026-12-15-reviewer-not-judged-failure](2026-12-15-reviewer-not-judged-failure.md)。

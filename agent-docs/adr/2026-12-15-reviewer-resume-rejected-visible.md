@@ -81,3 +81,11 @@ web・`docs/api/v1`・`web/api/generated` は変わらない。
 config・DB の書き換えは無い。昇格の後、運用者は次の reviewer run が resume を拒否されたときに、その task の events に
 `lead session resume rejected` の `WorkerProgress` があることを読みだけで確かめる（手順は進捗
 `agent-docs/progress/2026-12-15-reviewer-resume-rejected-visible.md` の「本番への移行」）。
+
+## 付記: 分類と推奨（2026-12-15、task 01M9X7EFYWNAQXCYYR54EZSXYH）
+
+D3・D4 の「`classify_task_failure`（`review_fail` は work）は変わらない」「推奨と分類は変えない」は
+[ADR 2026-12-15-reviewer-not-judged-failure](2026-12-15-reviewer-not-judged-failure.md) で改めた。reviewer infra failure ×N で failed になった
+task（resume の拒否の連続を含む）は infra に分け、受信箱の failed の件は rereview を推す。題は
+`失敗: <題>（infra・reviewer の resume の拒否が <本数> 回続いた）` になる。D1〜D3 の印・延期の数え方・上限・verdict の頭・本数と、
+D4 の本数の読み取りと本文の頭の文は変えていない。

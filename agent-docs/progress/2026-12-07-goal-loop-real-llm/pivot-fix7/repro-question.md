@@ -88,6 +88,7 @@ cargo nextest run -p task-dispatch -E 'test(worker_approval_question_)' --no-fai
 ## commit（件名）
 
 - `pivot-fix7 repro-question: ADR 付記と直す前に落ちる worker_approval_question_ 試験`
+- `pivot-fix7 repro-question: 記録から試行の hex の id を外す`
 
 ## 未解決事項
 

@@ -113,6 +113,9 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 2. `repair_git`（上限なし）を §19 の `task_ops::changes::run`（上限つき・切り離し）に揃える。読みは worker の中なので tick は止まらないが、返らない git が
    worker と答えを抱え続ける。巻き戻しを残す間は、巻き戻しだけでも上限つきにすると tick の止まりに上限が付く。
 3. §18・§20 の試験用の切替（`cfg(test)` の `wait_here`）と §21・§22 の `ExecutionCoordination::set_git_wait_here` の写しを 1 つにまとめる（§21 の提案と同じ）。
+4. （attempt 4 で追加）`crates/celeris/tests/support/tick_git_stall.rs` の「daemon の起動から偽の git に届くまで」の待ち（上限 15 s の実時間）は、
+   host の負荷で daemon の起動が遅いと落ちる（attempt 4 の 1 回目の test-affected で 3 件）。起動の出来事（例: instance の行の heartbeat・log の
+   印）を待ってから偽の git の待ちを数える形にすると、負荷に依らず決まる（`agent-docs/guides/testing.md`）。別 task の案。
 
 ## 再提出（attempt 2）
 1 回目の review は reviewer の基盤の失敗（`error_during_execution` ×3）で条件 2〜5 が判定されなかった。提出前に差分を読み直し、次の 2 点を直した。
@@ -165,6 +168,30 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 基準は `git merge-base HEAD main`（main は attempt 1 から動いていない。rebase なし）。
 - `bash scripts/dev/test-affected.sh`: exit 0（754 s）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。nextest 4215 passed・
   11 skipped（479 s）、script bundle の SKIP 0 件。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo clippy --workspace -- -D warnings`: exit 0。
+- `cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`: exit 0、verdict pass、finding 739 件はすべて existing（new 0・worsened 0）。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。
+
+## 再提出（attempt 4。lead-session-open の昇格の後に人が開き直した run）
+3 回目の review も reviewer の基盤の失敗（`error_during_execution` ×3。現役の Lead セッションの行が無い部署の reviewer run が resume で落ちる不具合）で
+条件 2〜5 が判定されなかった（条件 0・1 は pass）。その不具合を直す task（lead-session-open）が main に入り、昇格された後に人がこの task を開き直した。
+- main は lead-session-open の 8 commit だけ進んでいた。この branch を main の上に rebase した（衝突なし。lead-session-open が変えた file はこの差分の
+  file と重ならない。`crates/task-dispatch/src/dispatcher/tests/mod.rs` の module の宣言の行は両方の行が残る）。基準は `git merge-base HEAD main`。
+- code・試験・ADR §22 は attempt 3 から変えていない（この run の commit は進捗のこの節だけ）。表の #8 の扱い・変えた行・本番への移行の手順は上の節の
+  とおり。
+- 1 回目の `bash scripts/dev/test-affected.sh` は exit 100（1257 s）: nextest 4218 件中 4215 passed・3 failed。落ちたのは
+  `celeris::instance_handoff` の `tick_git_stall::tick_git_stall_delivery_read_allows_heartbeat_handoff_and_dispatch`・
+  `tick_git_stall_dispatch_sees_other_repo_while_one_repo_git_blocks`・`tick_git_stall_heartbeat_and_handoff_progress_while_worktree_base_git_blocks`
+  の 3 件で、同じ時刻（試験の 636〜638 件目、host の load average 約 25）にどれも `crates/celeris/tests/support/tick_git_stall.rs:270` の
+  「fake git did not reach the requested subcommand」（daemon の起動から偽の git に届くまでの待ちの上限 15 s）で落ちた。この 3 件はこの差分が変えて
+  いない crate（`celeris`）の試験で、単独の `cargo nextest run -p celeris --test instance_handoff tick_git_stall` は 3 passed（1.7 s）。同じ HEAD で
+  もう一度走らせた `test-affected.sh` は exit 0（下の節）。負荷の下で daemon の起動が 15 s を超えると落ちる待ちは、この task の範囲の外（提案 4）。
+
+## 提出時の HEAD の検査（attempt 4。main の上に rebase した後、commit『repair-finish-offtick record: attempt 3 の提出時の HEAD の検査の結果を進捗に書く』の時点。この節を足す commit は進捗だけ）
+基準は `git merge-base HEAD main`（main の先頭。lead-session-open の 8 commit を含む）。
+- `bash scripts/dev/test-affected.sh`: exit 0（851 s。上の 1 回目の失敗の後の 2 回目）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・
+  task-dispatch。nextest 4218 passed・11 skipped（644 s）、script bundle の SKIP 0 件。
 - `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo clippy --workspace -- -D warnings`: exit 0。
 - `cargo fmt --all -- --check`: exit 0。
 - `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`: exit 0、verdict pass、finding 739 件はすべて existing（new 0・worsened 0）。

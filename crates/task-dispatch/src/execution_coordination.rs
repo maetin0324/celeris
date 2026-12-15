@@ -952,8 +952,11 @@ impl ProcessTable {
     }
 
     /// 走っている check と統合の数（`in_flight` に数える）。
+    /// ADR 2026-12-13-tick-git-nfs-stall §22: repair の完了処理の読みを手元に持つ run も数える（検査の entry が外れた検査の後の読みの
+    /// 間に draining の daemon が `in_flight == 0` で exit しない）。run の表に残した `RunEnd` の run は 2 重に数えるが、使い手は
+    /// drain の 0 の判定・dagbench の静止・log だけなので待つ側に倒れる。
     pub(crate) fn in_flight(&self) -> usize {
-        self.checking.len() + self.integrating.len()
+        self.checking.len() + self.integrating.len() + self.repair_finish.in_flight()
     }
 }
 

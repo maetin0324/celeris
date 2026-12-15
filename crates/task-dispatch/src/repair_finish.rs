@@ -311,6 +311,11 @@ impl RepairFinishRuns {
         self.flights.contains_key(run_id)
     }
 
+    /// 完了処理の読みを手元に持つ run の数（[`RepairFinishRuns::holds_run`] が真の run。`ProcessTable::in_flight`）。
+    pub(crate) fn in_flight(&self) -> usize {
+        self.flights.len()
+    }
+
     /// 送り直す完了を待っているか（`TickReport::offtick_pending`。tick ごとに `drain_completions` の後で呼ばれる）: worker が走って
     /// いる、または終わったのを初めて見た tick。走っている worker は tick ごとに `integration repair finish read still running` を出す
     /// （600 s 未満は debug、以上は warn）。確定が取り出さなかった答え（古い結果として捨てた run・検査へ進んだ run の `RunEnd` の答え・
@@ -377,7 +382,9 @@ mod tests {
             "the tick that first sees the finished worker still waits for the resend"
         );
         assert!(runs.holds_run("run-1") && runs.holds_task(task_id));
+        assert_eq!(runs.in_flight(), 1);
         assert!(!runs.pending());
         assert!(!runs.holds_run("run-1") && !runs.holds_task(task_id));
+        assert_eq!(runs.in_flight(), 0);
     }
 }

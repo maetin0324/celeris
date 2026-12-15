@@ -33,6 +33,7 @@ commit（件名。基準は `git merge-base HEAD main`）:
 - `lead-session-open record: attempt 2 — この task 自身の review が本番の code で同じ形で落ちた事実と、review の通し方の人の決定を進捗に書く`
 - `lead-session-open record: attempt 2 の提出時の HEAD の検査の結果を進捗に書く`
 - `lead-session-open record: attempt 3 — 人の決定 promote-then-review と昇格の事実を進捗に書き、status を done に戻す`
+- `lead-session-open record: attempt 3 の提出時の HEAD の検査の結果を進捗に書く`
 
 変えた行:
 
@@ -93,6 +94,16 @@ commit（件名。基準は `git merge-base HEAD main`）:
 
 test-affected・clippy（2 通り）・fmt・progress-index は attempt 2 の進捗の commit の後の HEAD で再実行した（その後の commit はこの進捗ファイルの検査の結果の追記だけ。main は動いていない）。
 
+attempt 3（code は attempt 2 と同じ。commit `lead-session-open record: attempt 3 — 人の決定 promote-then-review と昇格の事実を進捗に書き、status を done に戻す` の後の HEAD で再実行。main は動いていない）:
+
+- `bash scripts/dev/test-affected.sh` → exit 0（1036 秒。対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch、
+  nextest 4214 passed・11 skipped、repo-health verdict=pass・new 0・worsened 0、repo_health_gate all checks passed）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+
+その後の commit はこの進捗ファイルの検査の結果の追記だけ。
+
 ## 本番への移行
 
 config・DB の書き換えは無い。本番の `node_sessions` は書き換えない（ADR D4）。2026-12-15 に読みだけで確かめた本番の DB では、
@@ -145,7 +156,7 @@ main の先頭の直上の 6 commit、migration・config の変更なし）か�
 attempt 3 は code を変えず、差分のまま再提出する。変えたのはこの進捗ファイル（status を done に戻し、この節と証拠を足した）だけ。
 main は動いていない（基準の `git merge-base HEAD main` は main の先頭と同じ）ので、同期（rebase・merge）はしていない。
 
-読みだけで確かめた事実（12:11Z）:
+読みだけで確かめた事実（12:11Z と 12:32Z）:
 
 - `readlink -f ~/.local/celeris/current` は `/local/celeris/state/releases/` の下の attempt 2 の最後の commit の release を指す。
 - 本番の `node_sessions` の lead・conversation の行は、昇格の後に増えていない。現役の行は engineering（claude-code、turns 1）と

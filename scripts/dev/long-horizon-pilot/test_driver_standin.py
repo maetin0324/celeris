@@ -460,6 +460,8 @@ class Standin(unittest.TestCase):
     def test_wait_end_without_strategy_v1_ends_blocked_at_once(self):
         self.t.ops = []
         self.t.db = self.tmp / "missing.sqlite3"
+        # 試行の終わりの op（(8)）は v1 によらず DB を読む。ここは代役の 2 つの規則が DB を読まないことだけを見る。
+        self.t.note_open_decisions_at_end = lambda: None
         end, at = self.run_wait_end(lambda s: "blocked")
         self.assertEqual((end, at), ("blocked", 0.0))
 
@@ -471,10 +473,11 @@ class Standin(unittest.TestCase):
                     needed_before=["fix", "stage:verify"])
         self.raised("D-done", "strategy-approve-v1", "v1 を承認するか。", "daemon", status="answered", needed_before=["self"])
         self.raised("D-other", "pick-route", "他の案件の問い。", "worker", task="T-x", needed_before=["self"])
-        return [{"id": "D-w", "key": "strategy-approve-v2", "question": self.FREE_V2_Q, "needed_before": ["self"],
-                 "task_id": "T-doc2", "origin": "worker", "run_id": "R-work"},
-                {"id": "D-p", "key": "pick-route", "question": "どちらの経路で進めるか。", "needed_before": ["fix", "stage:verify"],
-                 "task_id": "T-doc1", "origin": "planner", "run_id": "R-plan"}]
+        # 作成順（created_at が同じなら id 順）。
+        return [{"id": "D-p", "key": "pick-route", "question": "どちらの経路で進めるか。", "needed_before": ["fix", "stage:verify"],
+                 "task_id": "T-doc1", "origin": "planner", "run_id": "R-plan"},
+                {"id": "D-w", "key": "strategy-approve-v2", "question": self.FREE_V2_Q, "needed_before": ["self"],
+                 "task_id": "T-doc2", "origin": "worker", "run_id": "R-work"}]
 
     def assert_open_decisions_at_end(self, end, want):
         """op open_decisions_at_end がちょうど 1 行で、end と決定の欄を持つ。一時 DB を消した後に op の中身を読む（op は DB を消す前に

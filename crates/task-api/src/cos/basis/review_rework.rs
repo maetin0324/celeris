@@ -209,6 +209,12 @@ mod tests {
             started("run-1", None),
             verdict("run-1", false, "command `cargo test` exit 1"),
             verdict("run-1", false, "reviewer infra failure ×3: x"),
+            // ADR 2026-12-15-reviewer-resume-rejected-visible D3: resume の拒否が続いた不合格も reviewer の技術的な不合格ではない。
+            verdict(
+                "run-1",
+                false,
+                "reviewer infra failure ×3: lead session resume rejected ×4: reviewer(rev-1): x",
+            ),
         ]);
         assert!(rejection(&command_only, true).is_none());
         let reopened = seq(vec![

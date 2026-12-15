@@ -17,6 +17,10 @@ use task_core::{
     Check, Criterion, Event, FailedCheck, FailedWorkUnitCheck, RepairClass, RepairDecision, RepoId,
     TaskKind, execution::ReviewRepairHint,
 };
+use task_ops::derive::{
+    REVIEWER_INFRA_FAILURE_PREFIX, REVIEWER_REQUEUED_PREFIX, consecutive_reviewer_infra_failures,
+    consecutive_reviewer_requeues, reviewer_infra_failure_message, reviewer_infra_limit_message,
+};
 
 /// ADR-0007 D5 2.: 決定的な条件が 1 つでも落ちて reviewer run を起動しなかったときの、`Check::Reviewer` の項目の
 /// reason。文字列の正本はここ 1 か所（verdict を作る `review::review_task` もこれを使う）。reviewer の判定ではないので、
@@ -323,6 +327,50 @@ pub(crate) fn reviewer_reuse_overlap<'a>(
         .filter(|f| task_files.contains(f))
         .map(String::as_str)
         .collect()
+}
+
+/// reviewer run が判定できなかった失敗（`review::ReviewerProviderFailure`）の fact。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ReviewerFailureFacts<'a> {
+    /// task の events（この reviewer run が残した resume の拒否の印を含む）。
+    pub(crate) events: &'a [(u64, Event)],
+    pub(crate) review_run: &'a str,
+    /// reviewer run 自身のインフラ都合の失敗（分類できなかった失敗）。`false` は分類できた供給側の失敗。
+    pub(crate) infra: bool,
+    pub(crate) message: &'a str,
+    pub(crate) max_reviewer_retries: u32,
+    pub(crate) max_requeues: u32,
+}
+
+/// 延期の数と上限、上限の前に延期するときの `WorkerProgress` の文、上限に達したときの reviewer 条件の不合格の文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReviewerFailure {
+    pub(crate) deferrals: u32,
+    pub(crate) limit: u32,
+    pub(crate) deferral_note: String,
+    pub(crate) limit_message: String,
+}
+
+/// ADR-0054 D2（Phase 113）: インフラ都合の失敗は `[review] max_reviewer_retries` と `REVIEWER_INFRA_FAILURE_PREFIX` で、
+/// 分類できた供給側の失敗は `max_requeues` と `REVIEWER_REQUEUED_PREFIX` で数え、2 つの数を混ぜない（ADR-0011 P-38）。
+/// ADR 2026-12-15-reviewer-resume-rejected-visible D2・D3: インフラ都合の失敗の説明には、resume を拒否された reviewer run
+/// なら拒否の印を付け、拒否だけが上限を使い切ったら不合格の文に拒否の本数を書く（数え方と上限は変えない）。
+pub(crate) fn reviewer_failure(f: ReviewerFailureFacts<'_>) -> ReviewerFailure {
+    if !f.infra {
+        return ReviewerFailure {
+            deferrals: consecutive_reviewer_requeues(f.events),
+            limit: f.max_requeues,
+            deferral_note: format!("{REVIEWER_REQUEUED_PREFIX}{}", f.message),
+            limit_message: format!("requeue limit ({}) reached: {}", f.max_requeues, f.message),
+        };
+    }
+    let message = reviewer_infra_failure_message(f.events, f.review_run, f.message);
+    ReviewerFailure {
+        deferrals: consecutive_reviewer_infra_failures(f.events),
+        limit: f.max_reviewer_retries,
+        deferral_note: format!("{REVIEWER_INFRA_FAILURE_PREFIX}{message}"),
+        limit_message: reviewer_infra_limit_message(f.events, f.max_reviewer_retries, &message),
+    }
 }
 
 #[cfg(test)]

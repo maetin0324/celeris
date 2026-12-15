@@ -6,6 +6,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use task_core::*;
 
+use task_ops::derive::{
+    REVIEWER_INFRA_FAILURE_PREFIX, consecutive_reviewer_infra_failures,
+    consecutive_reviewer_requeues,
+};
 use task_worker::Evidence;
 
 /// 同プロセスで即座に終端を返すテスト用アダプタ（サブプロセスは起動しない）。

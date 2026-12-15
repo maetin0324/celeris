@@ -614,12 +614,11 @@ impl EventSink for ReviewerSink {
         }
     }
 
-    /// ADR-0054 D1 / Phase 67b 追記: `StoreSink::session_resume_failed` と同じ（resume が拒否されたら
-    /// この場で retire し、次の `resolve_node_session` が新しい Lead セッションを作る）。Phase 67 では
-    /// この配線が抜けていて、部門長のレビュー run の resume 拒否が retire されずに残り続けた
-    /// （本番で ULID の session_id が retire されないまま resume され続けた一因）。`session_key` が
-    /// 無ければ no-op。
+    /// ADR-0054 D1 / Phase 67b 追記: resume が拒否されたら Lead セッションをこの場で retire する（`session_key` が無ければ
+    /// retire しない）。ADR 2026-12-15-reviewer-resume-rejected-visible D1: 拒否の印を対象 run の `WorkerProgress` に残す
+    /// （`task_ops::derive::reviewer_resume_rejected_note`。reviewer run の延期と上限の verdict がこの印を読む）。
     fn session_resume_failed(&self, reason: &str) {
+        self.progress(&task_ops::derive::reviewer_resume_rejected_note(reason));
         let Some((node_id, kind, project_id)) = &self.session_key else {
             return;
         };

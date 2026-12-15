@@ -217,11 +217,9 @@ impl Dispatcher {
 
         let mut throttled_events = Vec::new();
         if let Some(pf) = outcome.provider_failure.take() {
-            // ADR-0054 D2（Phase 113）: `pf.outcome = Some(..)` はプロバイダが分類できた供給側失敗
-            // （Throttled/Exhausted/AuthFailed）で、従来どおりプロバイダ/アカウントの cooldown に
-            // 報告する。`None` は「reviewer run 自身のインフラ都合の失敗」（is_error の結果・
-            // プロセス失敗・resume 拒否など）で、こちらは cooldown の対象にしない
-            // （プロバイダ・アカウントの問題ではなく、たまたまこの run が失敗しただけのため）。
+            // ADR-0054 D2（Phase 113）: `pf.outcome = Some(..)` はプロバイダが分類できた供給側失敗（Throttled/Exhausted/
+            // AuthFailed）で、従来どおりプロバイダ/アカウントの cooldown に報告する。`None` は「reviewer run 自身のインフラ都合の
+            // 失敗」（is_error の結果・プロセス失敗・resume 拒否など。この run がたまたま失敗しただけ）で cooldown にしない。
             if let Some(classified) = pf.outcome.clone() {
                 let review_account = entry.as_ref().and_then(|e| e.account.clone());
                 let review_account_adapter = entry.as_ref().and_then(|e| e.account_adapter);
@@ -240,36 +238,29 @@ impl Dispatcher {
                     ));
                 }
             }
-            // ADR-0054 D2（Phase 113）: 分類できた供給側失敗は従来どおり `max_requeues` /
-            // `REVIEWER_REQUEUED_PREFIX` で数える。reviewer run 自身のインフラ都合の失敗は、
-            // 別のカウンタ・別の上限（`[review] max_reviewer_retries`、既定 3。criterion ごとではなく
-            // この reviewing 試行での連続失敗回数だが、Reviewer 条件は同じ run でまとめて判定される
-            // ため実質的に criterion ごとの回数と一致する）で数え、プロバイダの cooldown 回数とは
-            // 混ぜない。
+            // ADR-0054 D2（Phase 113）: 分類できた供給側失敗は従来どおり `max_requeues` / `REVIEWER_REQUEUED_PREFIX` で数える。
+            // reviewer run 自身のインフラ都合の失敗は別のカウンタ・別の上限（`[review] max_reviewer_retries`、既定 3。この
+            // reviewing 試行での連続失敗回数）で数える。延期と上限の文（resume の拒否の印を含む。ADR
+            // 2026-12-15-reviewer-resume-rejected-visible D2・D3）は `review_decision::reviewer_failure` が決める。
             let is_infra_failure = pf.outcome.is_none();
-            let (deferrals, limit, prefix) = if is_infra_failure {
-                (
-                    consecutive_reviewer_infra_failures(&self.store.events_for(task_id)?),
-                    self.config.max_reviewer_retries,
-                    REVIEWER_INFRA_FAILURE_PREFIX,
-                )
-            } else {
-                (
-                    consecutive_reviewer_requeues(&self.store.events_for(task_id)?),
-                    self.config.max_requeues,
-                    REVIEWER_REQUEUED_PREFIX,
-                )
-            };
+            let failure =
+                review_decision::reviewer_failure(review_decision::ReviewerFailureFacts {
+                    events: &self.store.events_for(task_id)?,
+                    review_run: &review_run,
+                    infra: is_infra_failure,
+                    message: &pf.message,
+                    max_reviewer_retries: self.config.max_reviewer_retries,
+                    max_requeues: self.config.max_requeues,
+                });
+            let (deferrals, limit) = (failure.deferrals, failure.limit);
             // ADR 2026-10-17: 認証失敗は reviewer の失敗回数を消費しない（アカウントは routing から外れており、
             // 再ログインか別アカウントを待つ）。
             let auth_failed = matches!(pf.outcome, Some(ProviderOutcome::AuthFailed));
             if auth_failed || deferrals < limit {
                 // ADR-0010 D5（P-29）/ ADR-0054 D2: Reviewer run の供給側・インフラ失敗は判定しない。
                 // reviewing のまま次 tick に回す（attempts を消費しない）。
-                self.store.append_event(
-                    task_id,
-                    &Event::worker_progress(run_id.clone(), format!("{prefix}{}", pf.message)),
-                )?;
+                let deferral = Event::worker_progress(run_id.clone(), failure.deferral_note);
+                self.store.append_event(task_id, &deferral)?;
                 // (k): event 自身の `end` も `HarnessError` に揃える（供給側 = Supply、reviewer run
                 // 自身のインフラ都合 = Infra）。
                 set_worker_finished_end(
@@ -304,11 +295,7 @@ impl Dispatcher {
             // ADR-0011（P-38）/ ADR-0054 D2: 連続延期・連続インフラ失敗が上限に達したら、未判定の
             // Reviewer 条件を fail として通常どおり判定を適用する（人の承認・command・artifact_exists
             // の結果は `outcome.verdicts` に既に入っているのでそのまま残る）。
-            let limit_message = if is_infra_failure {
-                format!("reviewer infra failure ×{limit}: {}", pf.message)
-            } else {
-                format!("requeue limit ({limit}) reached: {}", pf.message)
-            };
+            let limit_message = failure.limit_message;
             tracing::warn!(%task_id, %run_id, reason = %pf.message, limit, infra = is_infra_failure, "reviewer run retry limit reached; failing reviewer criteria");
             if let Some(Event::WorkerFinished {
                 outcome: finished_outcome,

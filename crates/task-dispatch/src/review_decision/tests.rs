@@ -550,3 +550,54 @@ fn review_decision_reviewer_reuse_overlap_table() {
         );
     }
 }
+
+/// ADR-0054 D2・ADR 2026-12-15-reviewer-resume-rejected-visible D2・D3: 供給側の失敗とインフラ都合の失敗は別の数と上限で
+/// 数え、供給側の文は今までと同じ。インフラ都合の失敗の文は、resume を拒否された reviewer run にだけ印が付く。
+#[test]
+fn reviewer_failure_keeps_the_two_counters_apart_and_marks_only_rejected_runs() {
+    let progress = |msg: &str| Event::worker_progress("run-1".to_string(), msg.to_string());
+    let events: Vec<(u64, Event)> = vec![
+        progress("reviewer run requeued: reviewer(R0): throttled"),
+        progress("reviewer run infra failure: reviewer(R1): reviewer run failed: x"),
+        progress("reviewer run R2: lead session resume rejected: No conversation found"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, e)| (i as u64, e))
+    .collect();
+    let facts = |review_run, infra| ReviewerFailureFacts {
+        events: &events,
+        review_run,
+        infra,
+        message: "reviewer(R2): reviewer run failed: x",
+        max_reviewer_retries: 3,
+        max_requeues: 5,
+    };
+    assert_eq!(
+        reviewer_failure(facts("R2", false)),
+        ReviewerFailure {
+            deferrals: 1,
+            limit: 5,
+            deferral_note: "reviewer run requeued: reviewer(R2): reviewer run failed: x".into(),
+            limit_message: "requeue limit (5) reached: reviewer(R2): reviewer run failed: x".into(),
+        }
+    );
+    assert_eq!(
+        reviewer_failure(facts("R2", true)),
+        ReviewerFailure {
+            deferrals: 1,
+            limit: 3,
+            deferral_note: "reviewer run infra failure: lead session resume rejected: reviewer(R2): reviewer run failed: x".into(),
+            limit_message: "reviewer infra failure ×3: lead session resume rejected: reviewer(R2): reviewer run failed: x".into(),
+        }
+    );
+    let other = reviewer_failure(facts("R3", true));
+    assert_eq!(
+        other.deferral_note,
+        "reviewer run infra failure: reviewer(R2): reviewer run failed: x"
+    );
+    assert_eq!(
+        other.limit_message,
+        "reviewer infra failure ×3: reviewer(R2): reviewer run failed: x"
+    );
+}

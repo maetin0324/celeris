@@ -477,6 +477,26 @@ fn clip(s: &str) -> Option<Detail> {
     (!s.is_empty()).then(|| Detail::Clipped(s.to_string()))
 }
 
+/// failed の件の題。ADR 2026-12-15-reviewer-resume-rejected-visible D4: reviewer の resume の拒否が
+/// `[review] max_reviewer_retries` を使い切った失敗（`derive::reviewer_resume_rejection_streak`）は、続いた本数を題に書く。
+fn failed_title(title: &str, class: FailureClass, reason: &str) -> String {
+    let class = class.as_str();
+    match crate::derive::reviewer_resume_rejection_streak(reason) {
+        Some(n) => format!("失敗: {title}（{class}・reviewer の resume の拒否が {n} 回続いた）"),
+        None => format!("失敗: {title}（{class}）"),
+    }
+}
+
+/// failed の件の本文（理由）。D4: resume の拒否が続いた失敗は、判定が出ていないことを頭の 1 文で言う。
+fn failed_detail(reason: &str) -> String {
+    match crate::derive::reviewer_resume_rejection_streak(reason) {
+        Some(n) => format!(
+            "reviewer run が {n} 本続けて部署の Lead session の resume を拒否され、判定できなかった（成果物の不合格ではない）。\n\n{reason}"
+        ),
+        None => reason.to_owned(),
+    }
+}
+
 fn opt(key: &str, label: &str, needs_note: bool, effect: &str) -> InboxOption {
     InboxOption {
         key: key.to_string(),
@@ -1041,8 +1061,8 @@ impl Builder<'_> {
             } => self.finish(Draft {
                 id: format!("failed-{}-{}", task.id, ts_part(at)),
                 kind: InboxKind::Failed,
-                title: format!("失敗: {}（{}）", task.title, class.as_str()),
-                detail: clip(reason),
+                title: failed_title(&task.title, *class, reason),
+                detail: clip(&failed_detail(reason)),
                 options: vec![
                     opt(
                         "retry",

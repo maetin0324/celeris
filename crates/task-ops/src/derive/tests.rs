@@ -642,3 +642,78 @@ fn current_run_seq_counts_worker_runs_only() {
     assert_eq!(current_run_seq(&events), 2);
     assert_eq!(current_run_seq(&[]), 0);
 }
+
+/// ADR 2026-12-15-reviewer-resume-rejected-visible D2・D3: 拒否の印は印のある reviewer run の説明だけに付き、上限の文言が拒否の
+/// 本数を書くのは、この run と数えた延期がすべて resume の拒否のときだけ。印の無い延期（process の失敗など）か `Transitioned`
+/// で数えるのを止める。延期の数（`consecutive_reviewer_infra_failures`）は印の有無で変わらない。dispatcher の試験
+/// （`reviewer_resume_rejected_*`）は全部が拒否の形と全部が拒否でない形だけを通るので、混ざった形はここで見る。
+#[test]
+fn reviewer_resume_rejection_streak_needs_every_counted_failure_to_be_a_rejection() {
+    let progress = |msg: String| Event::worker_progress("run-1".to_string(), msg);
+    let rejected = |r: &str| {
+        progress(format!(
+            "reviewer run {r}: {}",
+            reviewer_resume_rejected_note("No conversation found\nmore")
+        ))
+    };
+    let deferral = |events: &[(u64, Event)], r: &str| {
+        let message = format!("reviewer({r}): reviewer run failed: x");
+        progress(format!(
+            "{REVIEWER_INFRA_FAILURE_PREFIX}{}",
+            reviewer_infra_failure_message(events, r, &message)
+        ))
+    };
+    let mut events: Vec<(u64, Event)> = vec![(0, transitioned("review"))];
+    let push = |events: &mut Vec<(u64, Event)>, e: Event| events.push((events.len() as u64, e));
+    // R1 は拒否されない infra failure、R2・R3 は拒否。
+    let d1 = deferral(&events, "R1");
+    push(&mut events, d1);
+    for r in ["R2", "R3"] {
+        push(&mut events, rejected(r));
+        let d = deferral(&events, r);
+        push(&mut events, d);
+    }
+    assert_eq!(
+        reviewer_resume_rejected_note("No conversation found\nmore"),
+        "lead session resume rejected: No conversation found"
+    );
+    assert_eq!(consecutive_reviewer_infra_failures(&events), 3);
+    assert_eq!(consecutive_reviewer_resume_rejections(&events), 2);
+    push(&mut events, rejected("R4"));
+    let r4 = reviewer_infra_failure_message(&events, "R4", "reviewer(R4): reviewer run failed: x");
+    assert_eq!(
+        r4,
+        "lead session resume rejected: reviewer(R4): reviewer run failed: x"
+    );
+    // 上限 2: 数えた延期 2 回（R2・R3）とこの run（R4）がすべて拒否。
+    let all = reviewer_infra_limit_message(&events, 2, &r4);
+    assert_eq!(
+        all,
+        "reviewer infra failure ×2: lead session resume rejected ×3: reviewer(R4): reviewer run failed: x"
+    );
+    assert_eq!(
+        reviewer_resume_rejection_streak(&format!("done: ok; {all}")),
+        Some(3)
+    );
+    // 上限 3: R1 の延期は拒否でないので、拒否の本数は書かない（この run の印は説明に残る）。
+    let mixed = reviewer_infra_limit_message(&events, 3, &r4);
+    assert_eq!(
+        mixed,
+        "reviewer infra failure ×3: lead session resume rejected: reviewer(R4): reviewer run failed: x"
+    );
+    assert_eq!(reviewer_resume_rejection_streak(&mixed), None);
+    // この run が拒否でなければ、前の延期がすべて拒否でも本数は書かない。
+    let plain = reviewer_infra_limit_message(&events, 2, "reviewer(R5): reviewer run failed: x");
+    assert_eq!(
+        plain,
+        "reviewer infra failure ×2: reviewer(R5): reviewer run failed: x"
+    );
+    assert_eq!(reviewer_resume_rejection_streak(&plain), None);
+    // 別の reviewing（`Transitioned` の後）には数えない。
+    push(&mut events, transitioned("review"));
+    assert_eq!(consecutive_reviewer_resume_rejections(&events), 0);
+    assert_eq!(
+        reviewer_resume_rejection_streak("reviewer(R): lead session resume rejected ×3: x"),
+        None
+    );
+}

@@ -125,6 +125,89 @@ pub fn consecutive_reviewer_infra_failures(events: &[(u64, Event)]) -> u32 {
     n
 }
 
+/// ADR 2026-12-15-reviewer-resume-rejected-visible D1: reviewer run が部署の Lead session の resume を拒否された印。
+/// `ReviewerSink` が対象 run の `WorkerProgress` に `reviewer run <id>: ` を付けて [`reviewer_resume_rejected_note`] を残し、
+/// その reviewer run の infra failure の説明（延期と上限の verdict）の頭にも付ける（D2）。
+pub const REVIEWER_RESUME_REJECTED: &str = "lead session resume rejected";
+
+/// D1: 拒否の印の本文（harness の理由の 1 行目、200 字まで）。
+pub fn reviewer_resume_rejected_note(reason: &str) -> String {
+    let first_line: String = reason
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect();
+    format!("{REVIEWER_RESUME_REJECTED}: {first_line}")
+}
+
+/// D2: reviewer run `review_run` の infra failure の説明。その run に D1 の印があれば頭に [`REVIEWER_RESUME_REJECTED`] を付ける
+/// （延期の `WorkerProgress` は [`REVIEWER_INFRA_FAILURE_PREFIX`] の後にこれを書くので、数え方は変わらない）。
+pub fn reviewer_infra_failure_message(
+    events: &[(u64, Event)],
+    review_run: &str,
+    message: &str,
+) -> String {
+    let mark = format!("reviewer run {review_run}: {REVIEWER_RESUME_REJECTED}: ");
+    let rejected = events
+        .iter()
+        .any(|(_, e)| matches!(e, Event::WorkerProgress { msg, .. } if msg.starts_with(&mark)));
+    match rejected {
+        true => format!("{REVIEWER_RESUME_REJECTED}: {message}"),
+        false => message.to_owned(),
+    }
+}
+
+/// D3: 今の reviewing で、続けて resume の拒否で延期した reviewer run の数（新しい順に D2 の印の付いた延期を数え、印の無い
+/// infra failure の延期か `Transitioned` で止まる。[`consecutive_reviewer_infra_failures`] と同じ範囲）。
+pub fn consecutive_reviewer_resume_rejections(events: &[(u64, Event)]) -> u32 {
+    let mut n = 0;
+    for (_, ev) in events.iter().rev() {
+        match ev {
+            Event::Transitioned { .. } => break,
+            Event::WorkerProgress { msg, .. } => {
+                match msg.strip_prefix(REVIEWER_INFRA_FAILURE_PREFIX) {
+                    Some(rest) if rest.starts_with(REVIEWER_RESUME_REJECTED) => n += 1,
+                    Some(_) => break,
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    n
+}
+
+/// D3: `[review] max_reviewer_retries`（`limit`）を使い切った reviewer 条件の不合格の文言。この run（`message` は D2 の説明）と
+/// 数えた延期がすべて resume の拒否なら `reviewer infra failure ×{limit}: lead session resume rejected ×{本数}: …`、それ以外は
+/// 今までと同じ `reviewer infra failure ×{limit}: {message}`。頭は変えない（[`classify_task_failure`]・CoS の review_rework は
+/// reviewer の技術的な不合格と区別したまま）。
+pub fn reviewer_infra_limit_message(events: &[(u64, Event)], limit: u32, message: &str) -> String {
+    let streak = consecutive_reviewer_resume_rejections(events);
+    let rejected = message
+        .strip_prefix(REVIEWER_RESUME_REJECTED)
+        .and_then(|m| m.strip_prefix(": "));
+    match rejected {
+        Some(rest) if streak >= limit => format!(
+            "reviewer infra failure ×{limit}: {REVIEWER_RESUME_REJECTED} ×{}: {rest}",
+            streak + 1
+        ),
+        _ => format!("reviewer infra failure ×{limit}: {message}"),
+    }
+}
+
+/// D4: failed の理由（verdict の文言を含む）から、D3 の続いた resume の拒否の本数を読む。受信箱の failed の件が使う。
+pub fn reviewer_resume_rejection_streak(reason: &str) -> Option<u32> {
+    let (_, rest) = reason.split_once("reviewer infra failure ×")?;
+    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = rest.strip_prefix(&format!(": {REVIEWER_RESUME_REJECTED} ×"))?;
+    let (digits, tail) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit())?);
+    tail.starts_with(": ")
+        .then(|| digits.parse().ok())
+        .flatten()
+}
+
 /// ADR-0070 D3（Phase 116）: `Trigger::InfraRequeue`（`Event::Transitioned.reason ==
 /// "infra_requeue"`）による、現在の試行での連続再試行回数。`consecutive_requeues` と対称
 /// （新しい順に `infra_requeue` を数え、`dispatch` は読み飛ばし、それ以外の reason で止まる）。

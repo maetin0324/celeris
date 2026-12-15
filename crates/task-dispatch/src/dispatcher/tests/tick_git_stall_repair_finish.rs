@@ -162,7 +162,9 @@ async fn tick_git_stall_repair_finish_untrusted_result_rolls_back_after_the_read
 ///
 /// 検査の entry（`checking`）が外れた検査の後の読みの間も、run は手元にある（`holds_run_or_check`）。lease の照合・手渡しの
 /// 検査の引き継ぎ（毎 tick）が `result.json` から同じ run をもう一度確定しにいかない（`finalise_from_result_json` は `false`）。
-/// 既存の引き継ぎの試験（`work_units.rs` の `draining_dispatcher_hands_off_*`）は repair の WU でなく、読みの間が無いので検出できない。
+/// 読みの間は `in_flight` にも数え、draining の daemon（`in_flight == 0` で exit する）が読みの途中で抜けて次の daemon に検査を
+/// やり直させない。既存の引き継ぎの試験（`work_units.rs` の `draining_dispatcher_hands_off_*`）は repair の WU でなく、読みの間が
+/// 無いので検出できない。
 #[tokio::test]
 async fn tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_tick() {
     let adapter = Arc::new(InstantAdapter {
@@ -198,6 +200,10 @@ async fn tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_
         "検査の後の読みの間も run は手元にある"
     );
     assert!(d.holds_task_in_hand(task.id));
+    assert!(
+        d.in_flight() > 0,
+        "検査の後の読みの間は in_flight に数える（draining の daemon が読みの途中で exit しない）"
+    );
     let run_dir = d
         .task_dir(&task)
         .expect("task dir")

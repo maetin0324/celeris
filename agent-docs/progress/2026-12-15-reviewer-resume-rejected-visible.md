@@ -90,7 +90,19 @@ retire・延期・上限だけを見て、events の印と受信箱の文を見�
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（検査の後に追記する）
+main（repair-finish-offtick の commit）の上に rebase した後の HEAD（commit `reviewer-resume-rejected record: ADR・architecture map・進捗を書く`）で実行した。
+その後の commit はこの節の追記だけ。
+
+- `bash scripts/dev/test-affected.sh` → exit 0（1095 秒。対象 celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
+  task-dispatch・task-ops・task-worker と web の型検査・unit。nextest 7414 passed・33 skipped、web の vitest 108 files・777 tests passed、
+  repo-health verdict=pass・new 0・worsened 0、repo_health_gate all checks passed）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`（rebase の前の fix の後）→ verdict=pass、new 0、worsened 0。
+  size.responsibility-growth: dispatcher module の本体の行 31698 → 31688、`Dispatcher` の method の数 430 → 430、`dispatcher.rs` 2035 → 2033、
+  `on_review_finished` 508 → 495、`human_inbox::Builder::attention` 445 → 445。rebase の後も test-affected の repo-health が pass。
+- `cargo nextest run -p task-dispatch reviewer_resume_rejected`: repro の commit の HEAD（直す前）で 3 件中 2 件 FAIL
+  （`..._leaves_a_mark_on_the_task_events` は印 0 件、`..._streak_is_named_in_the_failed_inbox_item` は印の数 0）、fix の後に 3 件 pass。
 
 ## 本番への移行
 

@@ -18,6 +18,17 @@ pub enum EvalTrialStatus {
     Cancelled,
 }
 
+/// run を起こす前（`run_id` 未記録）の試行の行の更新（`SqliteStore::eval_trial_update_unstarted`。
+/// ADR 2026-12-13-tick-git-nfs-stall §23）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvalUnstartedUpdate<'a> {
+    /// claim したが起こせなかった試行を `queued` に戻す（`running` からだけ）。tick の外で用意している作業ツリーの
+    /// 場所があれば同じ更新で `worktree_path` に書く（試行が `queued` の間に終端になっても片付けられる）。
+    Requeue { prepared_worktree: Option<&'a str> },
+    /// run を起こさないまま片付けた作業ツリーの場所を消す（回復の走査が同じ試行を 2 度片付けないための印。状態は変えない）。
+    ForgetWorktree,
+}
+
 impl EvalTrialStatus {
     pub fn as_str(self) -> &'static str {
         match self {

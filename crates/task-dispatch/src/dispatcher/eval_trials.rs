@@ -25,7 +25,8 @@ use task_core::route_record::{
     FeaturesAux, ROUTE_OPTIONS_SCHEMA, RouteOption, RouteOptionBinds, RouteOptions,
     TASK_FEATURES_SCHEMA, TaskFeatures, task_features_hash,
 };
-use task_core::routing_eval_trial::{EvalTrial, EvalTrialStatus};
+use task_core::routing_eval_trial::EvalTrialStatus::{Failed, Passed};
+use task_core::routing_eval_trial::{EvalTrial, EvalTrialStatus, EvalUnstartedUpdate};
 use task_core::store::StoredRouteDecision;
 use task_core::{Budget, WorkerHint};
 use task_worker::adapter::NullSink;
@@ -138,7 +139,13 @@ impl Dispatcher {
                 }
             };
             if let Err(why) = admitted {
-                if let Err(e) = self.store.eval_trial_unclaim(&trial.trial_id) {
+                let requeue = EvalUnstartedUpdate::Requeue {
+                    prepared_worktree: None,
+                };
+                if let Err(e) = self
+                    .store
+                    .eval_trial_update_unstarted(&trial.trial_id, requeue)
+                {
                     tracing::warn!(trial_id = %trial.trial_id, error = %e, "eval trials: unclaim failed");
                 }
                 tracing::debug!(trial_id = %trial.trial_id, reason = why.as_str(), "eval trial deferred");
@@ -186,9 +193,7 @@ impl Dispatcher {
                         .run_id
                         .as_deref()
                         .and_then(|id| self.store.run_index_get(id).ok().flatten());
-                    let wall_secs = parse_rfc3339(trial.started_at.as_deref())
-                        .map(|start| (OffsetDateTime::now_utc() - start).as_seconds_f64());
-                    self.score_eval_trial(&trial, run.and_then(|r| r.usage), wall_secs);
+                    self.score_eval_trial(&trial, run.and_then(|r| r.usage));
                 }
                 EvalTrialStatus::Running
                     if !trial
@@ -229,6 +234,14 @@ impl Dispatcher {
                     tracing::warn!(trial_id = %trial.trial_id, owner = ?trial.instance_id, why, "eval trials: recovering a running trial as error");
                     self.recover_eval_trial_as_error(&trial, why);
                 }
+                // ADR 2026-12-13-tick-git-nfs-stall §23: run を起こさないまま終端になった試行（用意の後の取り消し、前の daemon が
+                // 片付ける前に終わった起動の失敗）の用意済みの作業ツリーを片付ける。片付けたら `worktree_path` を消すので 1 回だけ。
+                EvalTrialStatus::Cancelled | EvalTrialStatus::Error
+                    if trial.run_id.is_none() && trial.worktree_path.is_some() =>
+                {
+                    tracing::info!(trial_id = %trial.trial_id, status = trial.status.as_str(), "eval trials: removing the prepared work tree of a trial that never ran");
+                    self.remove_eval_trial_files(&trial);
+                }
                 _ => {}
             }
         }
@@ -237,7 +250,7 @@ impl Dispatcher {
     /// 回復で `running` の試行を `error`（`interrupted: eval recovery: <why>`）にし、作業ツリーと target を消し、
     /// `run_id` の `runs` 行を `cancelled` で閉じる（ADR 2026-10-14-eval-verify-isolation D3.5）。
     fn recover_eval_trial_as_error(&self, trial: &EvalTrial, why: &str) {
-        self.fail_and_cleanup_eval_trial(trial, &format!("interrupted: eval recovery: {why}"));
+        self.fail_eval_trial(trial, &format!("interrupted: eval recovery: {why}"));
         let Some(run_id) = trial.run_id.as_deref() else {
             return;
         };
@@ -253,21 +266,12 @@ impl Dispatcher {
         }
     }
 
-    fn fail_and_cleanup_eval_trial(&self, trial: &EvalTrial, reason: &str) {
-        let _ = self.store.eval_trial_finish(
-            &trial.trial_id,
-            EvalTrialStatus::Error,
-            None,
-            false,
-            Some(reason),
-        );
-        self.remove_eval_trial_files(trial);
-    }
-
     /// 試行の終端の後始末: 作業ツリーと scratch の target を消す（lease は解放する）。
     /// 作業ツリーは `<workspace_root>/eval/<trial_id>/` の配下（実 path で比較）のときだけ消し、
     /// `git -C <repo>` も同じときだけ走らせる。外なら消さずに warn だけ（`eval_trials.error` は
-    /// 書き換えない。ADR 2026-10-14-eval-verify-isolation D2）。
+    /// 書き換えない。ADR 2026-10-14-eval-verify-isolation D2）。run を起こさないまま片付ける試行
+    /// （用意の後に終端になった・用意の場所が変わった）は、片付けを回した印に `worktree_path` を消す
+    /// （ADR 2026-12-13-tick-git-nfs-stall §23。run の記録がある行の場所は残す）。
     fn remove_eval_trial_files(&self, trial: &EvalTrial) {
         if !self.owns_eval_trials() {
             return;
@@ -276,15 +280,13 @@ impl Dispatcher {
             // ADR 2026-10-14-local-machine-settings D5: 試行は用意した時点の実効の root に置かれる。
             // 今の実効の root と固定なしの root（CLI か設定ファイル）の `eval/<trial_id>/` を順に見る。
             let roots = &self.config.workspace_roots;
-            let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-            if let Ok(effective) = roots.effective_root_in(self.store.as_ref()) {
-                candidates.push(effective.value);
-            }
-            if !candidates.iter().any(|r| r == roots.unpinned_root()) {
-                candidates.push(roots.unpinned_root().to_path_buf());
-            }
+            let effective = roots.effective_root_in(self.store.as_ref()).ok();
+            let candidates = effective
+                .map(|r| r.value)
+                .into_iter()
+                .chain([roots.unpinned_root().to_path_buf()]);
             let mut within = Err(String::from("no workspace root"));
-            for root in &candidates {
+            for root in candidates {
                 let trial_dir = root.join("eval").join(trial.trial_id.as_str());
                 within = eval_path_within(&trial_dir, &trial.trial_id, Path::new(path));
                 if within.is_ok() {
@@ -294,11 +296,21 @@ impl Dispatcher {
             match within {
                 // ADR 2026-12-13-tick-git-nfs-stall §17: `git worktree remove` と削除は片付けの worker が走らせる
                 // （tick はその終わりを待たない）。
-                Ok(real) => self.maint.queue_eval_worktree_removal(
-                    trial.trial_id.as_str(),
-                    Path::new(trial.repo.as_str()),
-                    real,
-                ),
+                Ok(real) => {
+                    self.maint.queue_eval_worktree_removal(
+                        trial.trial_id.as_str(),
+                        Path::new(trial.repo.as_str()),
+                        real,
+                    );
+                    let forget = EvalUnstartedUpdate::ForgetWorktree;
+                    if trial.run_id.is_none()
+                        && let Err(e) = self
+                            .store
+                            .eval_trial_update_unstarted(&trial.trial_id, forget)
+                    {
+                        tracing::warn!(trial_id = %trial.trial_id, error = %e, "eval trials: could not clear the work tree path of a trial that never ran");
+                    }
+                }
                 Err(why) => {
                     tracing::warn!(trial_id = %trial.trial_id, worktree = %path, %why, "eval trials: refused to remove a work tree outside the trial's root");
                 }
@@ -361,25 +373,22 @@ impl Dispatcher {
         ))
     }
 
-    fn score_eval_trial(
-        &self,
-        trial: &EvalTrial,
-        usage: Option<task_core::Usage>,
-        wall_secs: Option<f64>,
-    ) {
+    fn score_eval_trial(&self, trial: &EvalTrial, usage: Option<task_core::Usage>) {
+        let wall_secs = parse_rfc3339(trial.started_at.as_deref())
+            .map(|start| (OffsetDateTime::now_utc() - start).as_seconds_f64());
         let Some(decision_id) = trial.decision_id.as_deref() else {
-            self.fail_and_cleanup_eval_trial(trial, "scoring trial has no route decision");
+            self.fail_eval_trial(trial, "scoring trial has no route decision");
             return;
         };
         let Some(cwd) = trial.worktree_path.as_deref() else {
-            self.fail_and_cleanup_eval_trial(trial, "scoring trial has no worktree");
+            self.fail_eval_trial(trial, "scoring trial has no worktree");
             return;
         };
         // hidden check も run と同じ試行の target を使う（ADR 2026-10-14-eval-trial-scratch-target D1）。
         let env = match self.eval_cargo_env(&trial.trial_id) {
             Ok(env) => env,
             Err(why) => {
-                self.fail_and_cleanup_eval_trial(trial, &format!("hidden check: {why}"));
+                self.fail_eval_trial(trial, &format!("hidden check: {why}"));
                 return;
             }
         };
@@ -393,7 +402,7 @@ impl Dispatcher {
             Duration::from_secs(trial.check_timeout_secs as u64),
         );
         if scored.exit.is_none() && !scored.timed_out {
-            self.fail_and_cleanup_eval_trial(trial, "hidden check could not be started");
+            self.fail_eval_trial(trial, "hidden check could not be started");
             return;
         }
         let passed = !scored.timed_out && scored.exit == Some(0);
@@ -412,16 +421,9 @@ impl Dispatcher {
                 .format(&time::format_description::well_known::Rfc3339)
                 .unwrap_or_default(),
         };
-        let status = if passed {
-            EvalTrialStatus::Passed
-        } else {
-            EvalTrialStatus::Failed
-        };
+        let status = if passed { Passed } else { Failed };
         if let Err(e) = self.store.insert_route_outcome(&record) {
-            self.fail_and_cleanup_eval_trial(
-                trial,
-                &format!("could not record route outcome: {e}"),
-            );
+            self.fail_eval_trial(trial, &format!("could not record route outcome: {e}"));
             return;
         }
         if let Err(e) = self.store.eval_trial_finish(
@@ -576,7 +578,7 @@ impl Dispatcher {
 
     /// 評価 run を 1 本起こす（worktree → 記録 → adapter の起動）。`Ok(false)` は worktree の用意を tick の外の worker で待つ
     /// 見送りで、試行は `queued` に戻してある（ADR 2026-12-13-tick-git-nfs-stall §23。答えが揃った後の tick が起こす）。
-    fn start_eval_trial(&mut self, trial: EvalTrial) -> Result<bool, String> {
+    fn start_eval_trial(&mut self, mut trial: EvalTrial) -> Result<bool, String> {
         let route = self.eval_route(&trial).map_err(|e| {
             self.fail_eval_trial(&trial, &format!("route: {e}"));
             e
@@ -603,6 +605,13 @@ impl Dispatcher {
             self.fail_eval_trial(&trial, &format!("cargo target: {e}"));
             e
         })?;
+        // 前の用意と場所が違えば（実効の root が変わった）前の場所を先に片付ける。場所は `queued` に戻す更新で行に書く
+        // （§23: 用意の間に終端になった試行も片付けられる）。
+        let path = worktree.to_string_lossy().into_owned();
+        if trial.worktree_path.is_some() && trial.worktree_path.as_deref() != Some(path.as_str()) {
+            self.remove_eval_trial_files(&trial);
+        }
+        trial.worktree_path = Some(path);
         let job = crate::eval_prepare::EvalWorktreeJob {
             repo: trial.repo.as_str().into(),
             base_commit: trial.base_commit.clone(),
@@ -611,7 +620,13 @@ impl Dispatcher {
         };
         let eval_worktrees = self.maint.eval_worktrees();
         let Some(prepared) = eval_worktrees.take_or_start(&trial.trial_id, job) else {
-            if let Err(e) = self.store.eval_trial_unclaim(&trial.trial_id) {
+            let requeue = EvalUnstartedUpdate::Requeue {
+                prepared_worktree: trial.worktree_path.as_deref(),
+            };
+            if let Err(e) = self
+                .store
+                .eval_trial_update_unstarted(&trial.trial_id, requeue)
+            {
                 tracing::warn!(trial_id = %trial.trial_id, error = %e, "eval trials: unclaim failed");
             }
             return Ok(false);
@@ -620,11 +635,6 @@ impl Dispatcher {
             self.fail_eval_trial(&trial, &format!("worktree: {e}"));
             e
         })?;
-        // ここから先の起動の失敗は作業ツリーと target を消す（`fail_eval_trial` だけでは残る）。
-        let started_trial = EvalTrial {
-            worktree_path: Some(worktree.to_string_lossy().into_owned()),
-            ..trial.clone()
-        };
         let owner = eval_target_owner(&trial.trial_id)?;
         let target_dir = self.config.scratch.pool().target_dir(&owner);
         let alloc = (self.config.scratch.clone(), trial.clone(), worktree.clone());
@@ -633,7 +643,7 @@ impl Dispatcher {
                 "cargo target: adapter {} cannot take CARGO_TARGET_DIR",
                 route.adapter.id()
             );
-            self.fail_and_cleanup_eval_trial(&started_trial, &why);
+            self.fail_eval_trial(&trial, &why);
             return Err(why);
         };
         // 記録（route_features / route_options / route_decisions / runs）。失敗したら run を起こさない。
@@ -641,13 +651,13 @@ impl Dispatcher {
             match self.record_eval_decision(&trial, &run_id, harness_version.as_deref()) {
                 Ok(id) => id,
                 Err(e) => {
-                    self.fail_and_cleanup_eval_trial(&started_trial, &format!("route record: {e}"));
+                    self.fail_eval_trial(&trial, &format!("route record: {e}"));
                     return Err(e.to_string());
                 }
             };
         let session_id = ulid::Ulid::new().to_string();
         if let Err(e) = self.record_eval_run_row(&trial, &run_id, &session_id, &route) {
-            self.fail_and_cleanup_eval_trial(&started_trial, &format!("runs index: {e}"));
+            self.fail_eval_trial(&trial, &format!("runs index: {e}"));
             return Err(e.to_string());
         }
         let req = self.eval_run_request(
@@ -665,7 +675,7 @@ impl Dispatcher {
             harness_version.as_deref().unwrap_or("unknown"),
             &worktree.to_string_lossy(),
         ) {
-            self.fail_and_cleanup_eval_trial(&started_trial, &format!("mark started: {e}"));
+            self.fail_eval_trial(&trial, &format!("mark started: {e}"));
             return Err(e.to_string());
         }
         let limits = RunLimits {
@@ -950,7 +960,8 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// 起動に失敗した試行を `error` にする（`running` からだけ。worktree は採点側が消す）。
+    /// 試行を `error` にし（`running`・`scoring` から。取り消し済みなら記録は変わらず warn だけ）、作業ツリーと target を消す
+    /// （`remove_eval_trial_files`。行に場所の無い試行は target だけ）。起動の失敗・run の失敗・採点の失敗・回復のどれも同じ。
     fn fail_eval_trial(&self, trial: &EvalTrial, why: &str) {
         if let Err(e) = self.store.eval_trial_finish(
             &trial.trial_id,
@@ -961,6 +972,7 @@ impl Dispatcher {
         ) {
             tracing::warn!(trial_id = %trial.trial_id, error = %e, "eval trials: could not record the failure");
         }
+        self.remove_eval_trial_files(trial);
     }
 
     /// 評価 run の完了（`Completion::EvalWorker`）。run を閉じて試行を `scoring` にする。
@@ -1002,7 +1014,7 @@ impl Dispatcher {
                 let reason = format!("adapter: {e}");
                 tracing::warn!(trial_id = %entry.trial_id, %run_id, kind = "adapter", %reason, "evaluation run failed");
                 if let Ok(Some(trial)) = self.store.eval_trial_get(&entry.trial_id) {
-                    self.fail_and_cleanup_eval_trial(&trial, &reason);
+                    self.fail_eval_trial(&trial, &reason);
                 }
                 return;
             }
@@ -1019,25 +1031,11 @@ impl Dispatcher {
             Terminal::Done { usage, .. } => {
                 if let Err(e) = self.store.eval_trial_mark_scoring(&entry.trial_id) {
                     tracing::warn!(trial_id = %entry.trial_id, error = %e, "eval trials: could not mark scoring");
-                    self.fail_and_cleanup_eval_trial(
-                        &trial,
-                        &format!("could not mark scoring: {e}"),
-                    );
+                    self.fail_eval_trial(&trial, &format!("could not mark scoring: {e}"));
                 } else if !self.coord.accepting_new_work() {
                     tracing::info!(trial_id = %entry.trial_id, %run_id, "draining: the evaluation run finished; leaving the scoring to the active instance");
                 } else {
-                    let wall_secs = trial
-                        .started_at
-                        .as_deref()
-                        .and_then(|s| {
-                            time::OffsetDateTime::parse(
-                                s,
-                                &time::format_description::well_known::Rfc3339,
-                            )
-                            .ok()
-                        })
-                        .map(|start| (OffsetDateTime::now_utc() - start).as_seconds_f64());
-                    self.score_eval_trial(&trial, *usage, wall_secs);
+                    self.score_eval_trial(&trial, *usage);
                 }
             }
             other => {
@@ -1045,7 +1043,7 @@ impl Dispatcher {
                 let kind = terminal_kind(other);
                 let reason = format!("run ended as {kind}: {}", terminal_reason(other));
                 tracing::warn!(trial_id = %entry.trial_id, %run_id, kind, %reason, "evaluation run did not finish as done");
-                self.fail_and_cleanup_eval_trial(&trial, &reason);
+                self.fail_eval_trial(&trial, &reason);
             }
         }
     }

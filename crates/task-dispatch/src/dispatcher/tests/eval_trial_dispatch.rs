@@ -1544,7 +1544,14 @@ async fn eval_trial_tick_claims_each_trial_at_most_once() {
         assert_eq!(trials[0].status, S::Running);
         assert!(trials[1..].iter().all(|t| t.status == S::Queued));
         // The deferred trial went back to `queued` once; a second unclaim in the tick would fail.
-        assert!(sqlite.eval_trial_unclaim(&trials[1].trial_id).is_err());
+        let requeue = task_core::routing_eval_trial::EvalUnstartedUpdate::Requeue {
+            prepared_worktree: None,
+        };
+        assert!(
+            sqlite
+                .eval_trial_update_unstarted(&trials[1].trial_id, requeue)
+                .is_err()
+        );
         // With `p1` skipped there is nothing left to claim, so the tick stopped there.
         assert!(
             sqlite

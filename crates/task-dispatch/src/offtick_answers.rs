@@ -105,6 +105,7 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
                 )
             }
         };
+        let failed = handle.is_none();
         tracing::debug!(what = J::WHAT, ?key, "started off the tick");
         self.flights.insert(
             key.clone(),
@@ -115,8 +116,11 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
                 answer,
             },
         );
-        if self.wait_here || self.flights.get(key).is_some_and(|f| f.handle.is_none()) {
-            self.join_all();
+        if failed || self.wait_here {
+            // その場で待つのはこの鍵の worker だけ（他の鍵の worker を待たない）。
+            if let Some(flight) = self.flights.get_mut(key) {
+                Self::reap(flight, true);
+            }
             return self.take(key);
         }
         None
@@ -143,7 +147,8 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
             .count()
     }
 
-    /// 走っている worker の終わりを待ち、答えを回収する（出来事待ち。試験と `wait_here`）。
+    /// 試験用: 走っている worker の終わりを待ち、答えを回収する（出来事待ち）。
+    #[cfg(test)]
     pub(crate) fn join_all(&mut self) {
         for flight in self.flights.values_mut() {
             Self::reap(flight, true);

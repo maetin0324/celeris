@@ -5,24 +5,17 @@ use rusqlite::{OptionalExtension, Row, params};
 use time::OffsetDateTime;
 
 use super::{SqliteStore, StoreError, format_rfc3339};
-use crate::routing_eval_trial::{EvalTrial, EvalTrialSpec, EvalTrialStatus};
+use crate::routing_eval_trial::{EvalTrial, EvalTrialSpec, EvalTrialStatus, EvalUnstartedUpdate};
 
 const COLUMNS: &str = "trial_id,batch_id,manifest_sha,problem_id,trial_no,source_id,model_id,\
 harness_id,harness_version,repo,base_commit,objective,check_cmd,check_timeout_secs,status,run_id,\
 decision_id,worktree_path,check_exit,timed_out,error,created_at,started_at,finished_at,instance_id";
 
-fn now() -> Result<String, StoreError> {
-    format_rfc3339(OffsetDateTime::now_utc())
-}
-
 fn read_row(row: &Row<'_>) -> rusqlite::Result<EvalTrial> {
     let status: String = row.get(14)?;
+    let unknown = || format!("unknown eval trial status {status}").into();
     let status = EvalTrialStatus::parse(&status).ok_or_else(|| {
-        rusqlite::Error::FromSqlConversionFailure(
-            14,
-            rusqlite::types::Type::Text,
-            format!("unknown eval trial status {status}").into(),
-        )
+        rusqlite::Error::FromSqlConversionFailure(14, rusqlite::types::Type::Text, unknown())
     })?;
     Ok(EvalTrial {
         trial_id: row.get(0)?,
@@ -58,21 +51,22 @@ fn get_on(conn: &rusqlite::Connection, trial_id: &str) -> Result<Option<EvalTria
     Ok(conn.query_row(&sql, [trial_id], read_row).optional()?)
 }
 
-/// 条件付き UPDATE が 1 行も変えなかったときの誤り（行が無いか、状態が合わない）。
-fn transition_error(
+/// 条件つきの 1 行の UPDATE。1 行も変えなければ誤り（行が無いか、状態が合わない）。
+fn update_or_transition_error(
     conn: &rusqlite::Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
     trial_id: &str,
     action: &str,
 ) -> Result<(), StoreError> {
-    match get_on(conn, trial_id)? {
-        None => Err(StoreError::Invalid(format!(
-            "eval trial {trial_id} not found"
-        ))),
-        Some(t) => Err(StoreError::Invalid(format!(
-            "eval trial {trial_id}: cannot {action} from status {}",
-            t.status.as_str()
-        ))),
+    if conn.execute(sql, params)? > 0 {
+        return Ok(());
     }
+    let status = get_on(conn, trial_id)?.map(|t| t.status.as_str());
+    Err(StoreError::Invalid(match status {
+        None => format!("eval trial {trial_id} not found"),
+        Some(s) => format!("eval trial {trial_id}: cannot {action} from status {s}"),
+    }))
 }
 
 impl SqliteStore {
@@ -83,7 +77,7 @@ impl SqliteStore {
         batch_id: &str,
         specs: &[EvalTrialSpec],
     ) -> Result<Vec<EvalTrial>, StoreError> {
-        let created_at = now()?;
+        let created_at = format_rfc3339(OffsetDateTime::now_utc())?;
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let mut out = Vec::with_capacity(specs.len());
@@ -119,7 +113,7 @@ impl SqliteStore {
                 "SELECT {COLUMNS} FROM eval_trials WHERE manifest_sha=?1 AND problem_id=?2 \
                  AND trial_no=?3 AND source_id=?4 AND model_id=?5 AND harness_id=?6"
             );
-            let row = tx.query_row(
+            out.push(tx.query_row(
                 &sql,
                 params![
                     spec.manifest_sha,
@@ -130,8 +124,7 @@ impl SqliteStore {
                     spec.harness_id
                 ],
                 read_row,
-            )?;
-            out.push(row);
+            )?);
         }
         tx.commit()?;
         Ok(out)
@@ -150,13 +143,11 @@ impl SqliteStore {
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![batch_id, status.map(|s| s.as_str())], read_row)?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn eval_trial_get(&self, trial_id: &str) -> Result<Option<EvalTrial>, StoreError> {
-        let conn = self.lock()?;
-        get_on(&conn, trial_id)
+        get_on(&*self.lock()?, trial_id)
     }
 
     /// `source_id` が `skip_sources` に無い `queued` の最古を `running` にして返す。条件付き UPDATE
@@ -175,24 +166,24 @@ impl SqliteStore {
         let skip = serde_json::to_string(skip_sources)?;
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let candidate: Option<String> = tx
+        let Some(trial_id) = tx
             .query_row(
                 "SELECT trial_id FROM eval_trials WHERE status = 'queued' \
                  AND source_id NOT IN (SELECT value FROM json_each(?1)) \
                  ORDER BY created_at, rowid LIMIT 1",
                 [&skip],
-                |r| r.get(0),
+                |r| r.get::<_, String>(0),
             )
-            .optional()?;
-        let Some(trial_id) = candidate else {
+            .optional()?
+        else {
             return Ok(None);
         };
-        let changed = tx.execute(
+        let claimed = tx.execute(
             "UPDATE eval_trials SET status = 'running', instance_id = ?2 \
              WHERE trial_id = ?1 AND status = 'queued'",
             params![trial_id, instance_id],
         )?;
-        if changed == 0 {
+        if claimed == 0 {
             return Ok(None);
         }
         let trial = get_on(&tx, &trial_id)?;
@@ -200,18 +191,32 @@ impl SqliteStore {
         Ok(trial)
     }
 
-    /// claim したが admission で起こせなかった試行を `queued` に戻す（run がまだ無いときだけ）。
-    pub fn eval_trial_unclaim(&self, trial_id: &str) -> Result<(), StoreError> {
-        let conn = self.lock()?;
-        let changed = conn.execute(
-            "UPDATE eval_trials SET status = 'queued' \
-             WHERE trial_id = ?1 AND status = 'running' AND run_id IS NULL",
-            [trial_id],
-        )?;
-        if changed == 0 {
-            return transition_error(&conn, trial_id, "unclaim");
-        }
-        Ok(())
+    /// run を起こす前（`run_id` 未記録）の行の更新（[`EvalUnstartedUpdate`]）。`Requeue` は `running` からだけ。
+    pub fn eval_trial_update_unstarted(
+        &self,
+        trial_id: &str,
+        update: EvalUnstartedUpdate<'_>,
+    ) -> Result<(), StoreError> {
+        let (sql, worktree_path, action) = match update {
+            EvalUnstartedUpdate::Requeue { prepared_worktree } => (
+                "UPDATE eval_trials SET status = 'queued', worktree_path = COALESCE(?2, worktree_path) \
+                 WHERE trial_id = ?1 AND status = 'running' AND run_id IS NULL",
+                prepared_worktree,
+                "unclaim",
+            ),
+            EvalUnstartedUpdate::ForgetWorktree => (
+                "UPDATE eval_trials SET worktree_path = ?2 WHERE trial_id = ?1 AND run_id IS NULL",
+                None,
+                "forget worktree",
+            ),
+        };
+        update_or_transition_error(
+            &*self.lock()?,
+            sql,
+            params![trial_id, worktree_path],
+            trial_id,
+            action,
+        )
     }
 
     /// 起動した run を記録する（`running` かつ run 未記録のときだけ）。
@@ -223,9 +228,8 @@ impl SqliteStore {
         harness_version: &str,
         worktree_path: &str,
     ) -> Result<(), StoreError> {
-        let started_at = now()?;
-        let conn = self.lock()?;
-        let changed = conn.execute(
+        update_or_transition_error(
+            &*self.lock()?,
             "UPDATE eval_trials SET run_id = ?2, decision_id = ?3, harness_version = ?4, \
              worktree_path = ?5, started_at = ?6 \
              WHERE trial_id = ?1 AND status = 'running' AND run_id IS NULL",
@@ -235,27 +239,23 @@ impl SqliteStore {
                 decision_id,
                 harness_version,
                 worktree_path,
-                started_at
+                format_rfc3339(OffsetDateTime::now_utc())?
             ],
-        )?;
-        if changed == 0 {
-            return transition_error(&conn, trial_id, "mark started");
-        }
-        Ok(())
+            trial_id,
+            "mark started",
+        )
     }
 
     /// worker が終わった試行を採点中にする（`running` かつ run 記録済みのときだけ）。
     pub fn eval_trial_mark_scoring(&self, trial_id: &str) -> Result<(), StoreError> {
-        let conn = self.lock()?;
-        let changed = conn.execute(
+        update_or_transition_error(
+            &*self.lock()?,
             "UPDATE eval_trials SET status = 'scoring' \
              WHERE trial_id = ?1 AND status = 'running' AND run_id IS NOT NULL",
             [trial_id],
-        )?;
-        if changed == 0 {
-            return transition_error(&conn, trial_id, "mark scoring");
-        }
-        Ok(())
+            trial_id,
+            "mark scoring",
+        )
     }
 
     /// 試行を終える。`passed`/`failed` は `scoring` からだけ、`error` は `running`/`scoring` から。
@@ -267,19 +267,19 @@ impl SqliteStore {
         timed_out: bool,
         error: Option<&str>,
     ) -> Result<(), StoreError> {
-        let from: &[&str] = match status {
-            EvalTrialStatus::Passed | EvalTrialStatus::Failed => &["scoring"],
-            EvalTrialStatus::Error => &["running", "scoring"],
+        let (from_a, from_b) = match status {
+            EvalTrialStatus::Passed | EvalTrialStatus::Failed => ("scoring", "scoring"),
+            EvalTrialStatus::Error => ("running", "scoring"),
             other => {
-                return Err(StoreError::Invalid(format!(
-                    "eval trial {trial_id}: finish requires passed|failed|error, got {}",
-                    other.as_str()
-                )));
+                let got = other.as_str();
+                let why = format!(
+                    "eval trial {trial_id}: finish requires passed|failed|error, got {got}"
+                );
+                return Err(StoreError::Invalid(why));
             }
         };
-        let finished_at = now()?;
-        let conn = self.lock()?;
-        let changed = conn.execute(
+        update_or_transition_error(
+            &*self.lock()?,
             "UPDATE eval_trials SET status = ?2, check_exit = ?3, timed_out = ?4, error = ?5, \
              finished_at = ?6 WHERE trial_id = ?1 AND status IN (?7, ?8)",
             params![
@@ -288,29 +288,26 @@ impl SqliteStore {
                 check_exit,
                 timed_out,
                 error,
-                finished_at,
-                from[0],
-                from.get(1).copied().unwrap_or(from[0]),
+                format_rfc3339(OffsetDateTime::now_utc())?,
+                from_a,
+                from_b,
             ],
-        )?;
-        if changed == 0 {
-            return transition_error(&conn, trial_id, "finish");
-        }
-        Ok(())
+            trial_id,
+            "finish",
+        )
     }
 
     /// 試行を取り消す（`queued`/`running` のときだけ）。`running` の run を止めるのは呼び出し側。
     pub fn eval_trial_cancel(&self, trial_id: &str) -> Result<EvalTrial, StoreError> {
-        let finished_at = now()?;
         let conn = self.lock()?;
-        let changed = conn.execute(
+        update_or_transition_error(
+            &conn,
             "UPDATE eval_trials SET status = 'cancelled', finished_at = ?2 \
              WHERE trial_id = ?1 AND status IN ('queued', 'running')",
-            params![trial_id, finished_at],
+            params![trial_id, format_rfc3339(OffsetDateTime::now_utc())?],
+            trial_id,
+            "cancel",
         )?;
-        if changed == 0 {
-            transition_error(&conn, trial_id, "cancel")?;
-        }
         get_on(&conn, trial_id)?
             .ok_or_else(|| StoreError::Invalid(format!("eval trial {trial_id} not found")))
     }
@@ -339,6 +336,10 @@ mod tests {
     fn store() -> SqliteStore {
         SqliteStore::open_in_memory().expect("open store")
     }
+
+    const REQUEUE: EvalUnstartedUpdate<'static> = EvalUnstartedUpdate::Requeue {
+        prepared_worktree: None,
+    };
 
     #[test]
     fn insert_is_idempotent_per_trial_key() {
@@ -392,8 +393,9 @@ mod tests {
                 .expect("claim")
                 .is_none()
         );
-        s.eval_trial_unclaim(&a.trial_id).expect("unclaim");
-        assert!(s.eval_trial_unclaim(&a.trial_id).is_err(), "already queued");
+        s.eval_trial_update_unstarted(&a.trial_id, REQUEUE)
+            .expect("unclaim");
+        assert!(s.eval_trial_update_unstarted(&a.trial_id, REQUEUE).is_err());
         // Unclaiming keeps the record of the last owner.
         assert_eq!(
             s.eval_trial_get(&a.trial_id)
@@ -497,7 +499,7 @@ mod tests {
                 .is_err(),
             "run is recorded once"
         );
-        assert!(s.eval_trial_unclaim(&id).is_err(), "started cannot requeue");
+        assert!(s.eval_trial_update_unstarted(&id, REQUEUE).is_err());
         assert!(
             s.eval_trial_finish(&id, EvalTrialStatus::Passed, Some(0), false, None)
                 .is_err(),
@@ -570,5 +572,42 @@ mod tests {
                 .is_none()
         );
         assert!(s.eval_trial_cancel("missing").is_err());
+    }
+
+    /// ADR 2026-12-13-tick-git-nfs-stall §23: 用意中の作業ツリーの場所は `queued` に戻す更新で書け、run を起こさないまま
+    /// 片付けたら消せる。run を記録した行の場所は `ForgetWorktree` で消えない。
+    #[test]
+    fn prepared_worktree_is_recorded_while_queued_and_forgotten_once_removed() {
+        use EvalUnstartedUpdate::{ForgetWorktree, Requeue};
+        let s = store();
+        let rows = s
+            .insert_eval_trials("b1", &[spec("p1", 0), spec("p1", 1)])
+            .expect("insert");
+        let (first, second) = (&rows[0].trial_id, &rows[1].trial_id);
+        let prepared = Requeue {
+            prepared_worktree: Some("/w/eval/t0/tree"),
+        };
+        s.eval_trial_claim_next("test-instance", &[])
+            .expect("claim");
+        s.eval_trial_update_unstarted(first, prepared)
+            .expect("requeue");
+        let row = s.eval_trial_get(first).expect("get").expect("row");
+        assert_eq!(row.worktree_path.as_deref(), Some("/w/eval/t0/tree"));
+        s.eval_trial_cancel(first).expect("cancel");
+        s.eval_trial_update_unstarted(first, ForgetWorktree)
+            .expect("forget");
+        let row = s.eval_trial_get(first).expect("get").expect("row");
+        assert_eq!(row.worktree_path, None);
+
+        s.eval_trial_claim_next("test-instance", &[])
+            .expect("claim");
+        s.eval_trial_mark_started(second, "run-1", "dec-1", "1.0", "/w/eval/t1/tree")
+            .expect("mark started");
+        assert!(
+            s.eval_trial_update_unstarted(second, ForgetWorktree)
+                .is_err()
+        );
+        let row = s.eval_trial_get(second).expect("get").expect("row");
+        assert_eq!(row.worktree_path.as_deref(), Some("/w/eval/t1/tree"));
     }
 }

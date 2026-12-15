@@ -140,6 +140,8 @@ def hold(*_):
     print("holding", flush=True)
     signal.pause()
 module._run_signal_handlers = hold
+for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):  # a background shell job inherits SIGINT ignored
+    signal.signal(signum, signal.SIG_DFL)
 module.main()
 """
         for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):

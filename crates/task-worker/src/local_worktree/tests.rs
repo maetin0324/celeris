@@ -26,14 +26,6 @@ pub(crate) fn commit(dir: &Path, name: &str) -> String {
     probe_revision(dir, "HEAD").expect("read").expect("head")
 }
 
-#[test]
-fn a_plain_directory_is_not_a_git_repository() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    assert!(!is_git_repo(dir.path()));
-    init_repo(dir.path());
-    assert!(is_git_repo(dir.path()));
-}
-
 /// base の既定は `main`（ADR-0041 D1）。
 #[test]
 fn the_base_is_main_when_there_is_no_current_release() {

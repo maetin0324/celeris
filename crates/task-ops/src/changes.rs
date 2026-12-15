@@ -294,6 +294,10 @@ pub fn git(dir: &Path, args: &[&str], timeout: Duration) -> Option<CmdOutput> {
 
 /// [`git`] に加えて追加の環境変数を渡す版。ADR-0051 Phase 106: `push` の `GIT_SSH_COMMAND`
 /// （`-o BatchMode=yes` を足して対話的な鍵入力を止める）など、呼び出しごとに違う環境が要るとき用。
+///
+/// 呼び出し元の process の `GIT_DIR`・`GIT_WORK_TREE`・`GIT_COMMON_DIR`・`GIT_INDEX_FILE` は引き継がない（`-C <dir>` の repo を
+/// 指すため。git の hook や別の repo の中から起こされた process でも別の repo を読み書きしない。ADR 2026-12-13-tick-git-nfs-stall
+/// §23）。要る呼び出し元は `extra_env` で明示する（`extra_env` は消した後に置く）。
 pub fn git_with_env(
     dir: &Path,
     args: &[&str],
@@ -311,6 +315,14 @@ pub fn git_with_env(
         .env("GIT_PAGER", "cat")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .args(args);
+    for k in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+    ] {
+        cmd.env_remove(k);
+    }
     for (k, v) in extra_env {
         cmd.env(k, v);
     }

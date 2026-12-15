@@ -117,7 +117,7 @@ pub use langmem::{
 pub use local_deep_research::{EvidenceThresholds, LdrAdapter, LdrConfig, LdrMode};
 pub use local_worktree::{
     BaseKind, BaseRef, CleanupOutcome, DEFAULT_BRANCH_PREFIX, LocalWorktree, WORKTREE_DIR_NAME,
-    current_release_sha, is_git_repo, resolve_base, status_is_clean,
+    current_release_sha, resolve_base, status_is_clean,
 };
 pub use memory::{MEMORY_MAX_CHARS, MemoryDir, MemoryUpdate, read_result_memory};
 pub use opencode_account::check_account_opencode_go;

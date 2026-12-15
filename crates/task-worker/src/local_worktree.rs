@@ -15,7 +15,6 @@
 //! （ADR-0019 D3）。
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use task_ops::changes::{self, CmdOutput};
@@ -125,13 +124,20 @@ impl LocalWorktree {
             return Ok(());
         }
         let dir = self.dir.to_string_lossy().into_owned();
-        let out = if branch_exists(&self.repo, &self.branch) {
-            git(&self.repo, &["worktree", "add", &dir, &self.branch])
-        } else {
-            git(
+        // ブランチの有無が分からない（git が答えない）ときは作らない（`-b` で作り直すか既存を使うかを決められない）。
+        let out = match branch_exists(&self.repo, &self.branch) {
+            Some(true) => git(&self.repo, &["worktree", "add", &dir, &self.branch]),
+            Some(false) => git(
                 &self.repo,
                 &["worktree", "add", "-b", &self.branch, &dir, &self.base.sha],
-            )
+            ),
+            None => {
+                return Err(WorkspaceError::Remote(format!(
+                    "cannot tell whether the branch {} exists in {}: git gave no answer (ADR 2026-12-13-tick-git-nfs-stall §23)",
+                    self.branch,
+                    self.repo.display()
+                )));
+            }
         };
         match out {
             Some(o) if o.ok => Ok(()),
@@ -174,8 +180,10 @@ impl LocalWorktree {
                 let _ = git(&self.repo, &["worktree", "prune"]);
             }
         }
-        // ブランチは worktree が無くなってからでないと消せない。
-        let had_branch = branch_exists(&self.repo, &self.branch);
+        // ブランチは worktree が無くなってからでないと消せない。有無が分からなければ残す（不明。次の片付けでやり直す）。
+        let Some(had_branch) = branch_exists(&self.repo, &self.branch) else {
+            return CleanupOutcome::Unknown;
+        };
         if had_branch && !git(&self.repo, &["branch", "-D", &self.branch]).is_some_and(|o| o.ok) {
             return CleanupOutcome::Unknown;
         }
@@ -315,11 +323,6 @@ pub enum CleanupOutcome {
     Unknown,
 }
 
-/// `path` が git リポジトリか（ADR-0019 D3 と同じ判定）。
-pub fn is_git_repo(path: &Path) -> bool {
-    path.is_dir() && git(path, &["rev-parse", "--git-dir"]).is_some_and(|o| o.ok)
-}
-
 /// ADR-0074 Phase F5-fix4: `dir` が git の作業ツリーの**最上位**なら、そこで `git commit` / `git merge`
 /// するのに書き込みが要る git の管理領域を返す（`git rev-parse --absolute-git-dir` と
 /// `--git-common-dir`。重複は 1 つにまとめる。通常のリポジトリなら `<dir>/.git` 1 つ、worktree なら
@@ -331,36 +334,33 @@ pub fn is_git_repo(path: &Path) -> bool {
 ///
 /// 次のときは空（何も足さない）: `dir` が無い・git でない・git が起動できない・`dir` が作業ツリーの
 /// 最上位でない（上位のディレクトリのリポジトリ ― 例えばホームのドットファイル ― の `.git` を
-/// たまたま拾って広げない）。呼び出し元の環境の `GIT_DIR` などには引きずられない。
+/// たまたま拾って広げない）・git が上限（読み取りの `changes::GIT_TIMEOUT` 30 s）までに答えない。呼び出し元の環境の
+/// `GIT_DIR` などには引きずられない（`changes::git_with_env` が消す。ADR 2026-12-13-tick-git-nfs-stall §23）。
 pub fn git_admin_dirs(dir: &Path) -> Vec<PathBuf> {
+    git_admin_dirs_within(dir, changes::GIT_TIMEOUT)
+}
+
+/// [`git_admin_dirs`] の本体（上限を受ける。試験は短い上限で打ち切りを確かめる）。
+fn git_admin_dirs_within(dir: &Path, timeout: Duration) -> Vec<PathBuf> {
     if !dir.is_dir() {
         return Vec::new();
     }
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LC_ALL", "C")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_INDEX_FILE")
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--absolute-git-dir",
-            "--git-common-dir",
-        ])
-        .output();
-    let Ok(out) = out else {
-        return Vec::new();
+    let args = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--show-toplevel",
+        "--absolute-git-dir",
+        "--git-common-dir",
+    ];
+    let out = match git_within(dir, &args, timeout) {
+        Some(out) if out.ok => out,
+        Some(out) if out.timed_out => {
+            tracing::warn!(dir = %dir.display(), timeout_secs = timeout.as_secs(), "git admin dirs: git timed out; adding none");
+            return Vec::new();
+        }
+        _ => return Vec::new(),
     };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stdout = out.stdout;
     let mut lines = stdout.lines().map(str::trim).filter(|l| !l.is_empty());
     let (Some(toplevel), Some(git_dir), Some(common_dir)) =
         (lines.next(), lines.next(), lines.next())
@@ -542,17 +542,20 @@ pub fn status_is_clean(dir: &Path) -> Option<bool> {
     Some(out.stdout.trim().is_empty())
 }
 
-fn branch_exists(repo: &Path, branch: &str) -> bool {
-    git(
-        repo,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ],
-    )
-    .is_some_and(|o| o.ok)
+/// `refs/heads/<branch>` があるか。git が答えない（打ち切り・起動できない・0 と 1 以外の exit）ときは `None`（不明）で、
+/// 「無い」に畳まない（ADR 2026-12-13-tick-git-nfs-stall §23。上限は読み取りの `changes::GIT_TIMEOUT` 30 s）。
+fn branch_exists(repo: &Path, branch: &str) -> Option<bool> {
+    branch_exists_within(repo, branch, changes::GIT_TIMEOUT)
+}
+
+fn branch_exists_within(repo: &Path, branch: &str, timeout: Duration) -> Option<bool> {
+    let name = format!("refs/heads/{branch}");
+    let out = git_within(repo, &["rev-parse", "--verify", "--quiet", &name], timeout)?;
+    match out.code {
+        Some(0) => Some(true),
+        Some(1) if !out.timed_out => Some(false),
+        _ => None,
+    }
 }
 
 /// `git -C <dir> <args...>`（上限は書き込みの `changes::GIT_WRITE_TIMEOUT` 300 s）。git が無い・起動できないときは `None`。

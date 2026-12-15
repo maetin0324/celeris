@@ -42,7 +42,7 @@ impl FakeGit {
         let script = format!(
             "#!/bin/sh\n\
              case \" $* \" in\n\
-             *\" hang \"*) setsid sh -c \"read _ < '{fifo}'\" & read _ < '{fifo}'; exit 0 ;;\n\
+             *\" hang \"*|*\"/hang \"*) setsid sh -c \"read _ < '{fifo}'\" & read _ < '{fifo}'; exit 0 ;;\n\
              *\" fail \"*) echo 'fatal: unable to read the object' >&2; exit 128 ;;\n\
              esac\n\
              exit 2\n",
@@ -141,4 +141,97 @@ fn git_within_tells_a_timeout_from_a_git_failure() {
     );
     let error = probe_answer(&["hang"], hung).expect_err("a timeout is no answer");
     assert!(error.contains("timed out"), "{error}");
+}
+
+/// `<fake.dir>/hang`（偽の git は `-C …/hang` の呼び出しを止める）。`git_admin_dirs` は dir が無ければ git を起こさないので作る。
+fn hanging_dir(fake: &FakeGit) -> std::path::PathBuf {
+    let dir = fake.dir.path().join("hang");
+    std::fs::create_dir_all(&dir).expect("mkdir hang");
+    dir
+}
+
+/// `f` を別の thread で呼び、`LIMIT` までに返ったかと結果を返す（返らなかったときも gate を開けて thread を置き去りにしない）。
+fn returns_within_limit<T: Send + 'static>(
+    fake: &FakeGit,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> (bool, T) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let out = f();
+        let _ = tx.send(());
+        out
+    });
+    let returned = rx.recv_timeout(LIMIT).is_ok();
+    fake.release(2);
+    (returned, worker.join().expect("git thread"))
+}
+
+/// ADR 2026-12-13-tick-git-nfs-stall §23（人の決定 2026-12-15、git-launch-unify の提案 1）: `git_admin_dirs` の git は上限つきの
+/// 起動（`changes::git_with_env`）を通り、git が返らなければ上限と grace の後に打ち切って空（何も足さない）を返す。
+/// 守る不変条件: codex の run の用意（`git_writable_roots`）は返らない git で止まらない。直す前の `git_admin_dirs` は上限の無い
+/// `Command::output()` で、既存の試験（`codex/tests.rs` の `f5_fix4_*`）は速い本物の git しか使わないので検出できない。
+#[test]
+fn git_admin_dirs_is_cut_off_when_git_does_not_return() {
+    let fake = FakeGit::install();
+    let dir = hanging_dir(&fake);
+    let (returned, dirs) =
+        returns_within_limit(&fake, move || git_admin_dirs_within(&dir, TIMEOUT));
+    assert!(
+        returned,
+        "git_admin_dirs must return within the timeout and the kill grace"
+    );
+    assert!(dirs.is_empty(), "no answer adds no git dirs: {dirs:?}");
+}
+
+/// 上限つきの起動は呼び出し元の process の `GIT_DIR` などを引き継がない（`-C <dir>` の repo を読む）。`git_admin_dirs` が
+/// 自前で消していた環境の扱いを `changes::git_with_env` に移したことを、`GIT_DIR` を別の repo に向けた process で確かめる。
+#[test]
+fn git_admin_dirs_ignores_the_callers_git_dir() {
+    let other = tempfile::tempdir().expect("tempdir");
+    let repo = tempfile::tempdir().expect("tempdir");
+    for dir in [other.path(), repo.path()] {
+        let out = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir)
+            .env_remove("GIT_DIR")
+            .output()
+            .expect("git init");
+        assert!(out.status.success());
+    }
+    // SAFETY: nextest は試験ごとに process を分ける。git の子を起こす前に置き、この試験の中だけで使う。
+    unsafe { std::env::set_var("GIT_DIR", other.path().join(".git")) };
+    let dirs = git_admin_dirs(repo.path());
+    unsafe { std::env::remove_var("GIT_DIR") };
+    let own = std::fs::canonicalize(repo.path().join(".git")).expect("own .git");
+    assert_eq!(
+        dirs,
+        vec![own],
+        "the repo at -C <dir>, not the inherited GIT_DIR"
+    );
+}
+
+/// 人の決定 2026-12-15（git-launch-unify の提案 2）: `branch_exists` は git の打ち切りを「無い」（`false`）に畳まず不明（`None`）
+/// にする。0・1 以外の exit（偽の git の exit 2）も不明。守る不変条件: 呼び出し元（worktree の作成・中止の片付け）は不明を
+/// 「無い」と取り違えない（`-b` で作り直さない・ブランチを残したまま片付いたと言わない）。直す前は `bool` で区別できなかった。
+#[test]
+fn branch_exists_is_unknown_when_git_is_cut_off_or_gives_no_answer() {
+    let fake = FakeGit::install();
+    let dir = hanging_dir(&fake);
+    let (returned, answer) = returns_within_limit(&fake, move || {
+        branch_exists_within(&dir, "celeris/task", TIMEOUT)
+    });
+    assert!(
+        returned,
+        "branch_exists must return within the timeout and the kill grace"
+    );
+    assert_eq!(
+        answer, None,
+        "a cut-off git is unknown, not a missing branch"
+    );
+    let other = fake.dir.path().to_path_buf();
+    assert_eq!(
+        branch_exists_within(&other, "celeris/task", LIMIT),
+        None,
+        "an exit other than 0 and 1 is unknown"
+    );
 }

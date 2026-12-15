@@ -204,10 +204,19 @@ impl CosChatLaunch {
         match row.state {
             RootDoneState::New => {
                 // 取り込み・release 準備が動いている間は、事実を作らずに統合 commit・release が出るのを待つ
-                // （上限あり。ADR 2026-11-07-root-done-tick-fix D1）。
-                let within_wait = age < DELIVERY_WAIT_SECS;
-                let Some(facts) =
-                    facts_unless_delivery_waits(&self.store, row.task_id, within_wait, probe)?
+                // （上限あり。ADR 2026-11-07-root-done-tick-fix D1）。進捗ファイルの読みの答え（tick の外の worker）を
+                // 待つ間も同じく new のまま戻る（ADR 2026-12-13-tick-git-nfs-stall §23）。
+                let (within_wait, reads) = (
+                    age < DELIVERY_WAIT_SECS,
+                    &mut self.triage.root_done_progress,
+                );
+                let Some(facts) = facts_unless_delivery_waits(
+                    &self.store,
+                    reads,
+                    row.task_id,
+                    within_wait,
+                    probe,
+                )?
                 else {
                     return Ok(());
                 };
@@ -333,7 +342,11 @@ impl CosChatLaunch {
                         String::new()
                     }
                 };
-                let facts = collect_facts(&self.store, row.task_id, probe)?;
+                // 進捗ファイルの読みの答えを待つ間は queued のまま戻る（§23。次の tick がまた run を見てから事実を取る）。
+                let reads = &mut self.triage.root_done_progress;
+                let Some(facts) = collect_facts(&self.store, reads, row.task_id, probe)? else {
+                    return Ok(());
+                };
                 if text.trim().is_empty() {
                     return self.root_done_fallback(row, &facts, Some(thread_id), now);
                 }

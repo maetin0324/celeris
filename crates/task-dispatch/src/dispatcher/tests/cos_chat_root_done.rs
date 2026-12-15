@@ -679,6 +679,7 @@ async fn tick_git_stall_root_done_facts_tick_returns_while_progress_grep_blocks(
     let mut f = fixture(false);
     f.tick(); // 導入: cursor は現在の末尾から
     root_with_progress(&f, 1, task_core::DeliveryState::Ready);
+    f.d.test_hooks.git_off_tick = true;
     gate.arm();
     f.advance(1);
     assert!(
@@ -703,6 +704,21 @@ async fn tick_git_stall_root_done_facts_tick_returns_while_progress_grep_blocks(
         f.summary_notifications().is_empty(),
         "事実が揃うまで通知しない"
     );
+
+    gate.release(1);
+    let launch = f.d.orchestration.launch_mut().expect("launch");
+    launch.triage.root_done_progress.join_all();
+    f.advance(1);
+    let parts = f.d.tick_cos_chat_launch();
+    assert!(parts.iter().any(|(n, _)| *n == "cos.root_done_tick"));
+    assert_eq!(
+        f.count_text("SELECT state FROM root_done_summaries"),
+        "fallback".to_string(),
+        "答えが揃った後の tick が今までと同じ事実で行を進める"
+    );
+    let bodies = f.summary_notifications();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert!(bodies[0].contains("本番への移行: あり"), "{}", bodies[0]);
 }
 
 /// ADR 2026-11-07-root-done-tick-fix D1/D2/D4: delivery の待ち（Reviewing）の間、new の行は delivery を 1 回

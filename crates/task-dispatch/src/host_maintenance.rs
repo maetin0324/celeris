@@ -127,6 +127,8 @@ pub struct HostMaintenance<C> {
     task_workspaces: HashMap<TaskId, task_worker::TaskWorkspaces>,
     /// ADR 2026-12-13-tick-git-nfs-stall §17: `task_workspaces` から手放した作業場所の git を走らせる blocking worker。
     workspace_cleanup: WorkspaceCleanupFlight,
+    /// 同 §23: 評価 run の起動の worktree の用意（試行ごとの worker と答え）。
+    eval_worktrees: crate::eval_prepare::EvalWorktreePreps,
     /// ADR 2026-11-08-health-enforcement-loop D6: 実行中の全体棚卸し（cron の job ごとの Busy の印）。
     health_inventory: InventoryRuns,
     /// ADR 2026-11-02-ts-control-layer-boundary 付記 S2・S5: TS の比較の状態（mode の表・記録の store・in-flight の比較・
@@ -149,6 +151,7 @@ impl<C: Default> Default for HostMaintenance<C> {
             scratch: ScratchState::default(),
             task_workspaces: HashMap::new(),
             workspace_cleanup: WorkspaceCleanupFlight::default(),
+            eval_worktrees: Default::default(),
             health_inventory: InventoryRuns::default(),
             script_compare: C::default(),
         }
@@ -1047,6 +1050,11 @@ impl<C> HostMaintenance<C> {
             });
     }
 
+    /// §23: 評価 run の起動の worktree の用意（`Dispatcher::start_eval_trial` が試行ごとに答えを取る）。
+    pub(crate) fn eval_worktrees(&mut self) -> &mut crate::eval_prepare::EvalWorktreePreps {
+        &mut self.eval_worktrees
+    }
+
     /// 試験用: 片付けの blocking worker が走っているか。
     #[cfg(test)]
     pub(crate) fn workspace_cleanup_running(&self) -> bool {
@@ -1489,6 +1497,7 @@ mod structure_guard_tests {
                 "scratch",
                 "task_workspaces",
                 "workspace_cleanup",
+                "eval_worktrees",
                 "health_inventory",
                 "script_compare",
             ],

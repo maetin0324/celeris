@@ -113,7 +113,8 @@ impl Dispatcher {
                     return started;
                 }
             };
-            if in_flight >= reserved {
+            // 用意の worker が走っている試行も予約枠に数える（ADR 2026-12-13-tick-git-nfs-stall §23）。
+            if in_flight + self.maint.eval_worktrees().running() >= reserved {
                 return started;
             }
             let trial = match self
@@ -147,8 +148,11 @@ impl Dispatcher {
                 full_sources.push(trial.source_id.clone());
                 continue;
             }
+            // worktree の用意を待つ試行（`Ok(false)`）は `queued` に戻っている。同じ source の後ろの試行を先に起こさない。
+            let source = trial.source_id.clone();
             match self.start_eval_trial(trial) {
-                Ok(()) => started += 1,
+                Ok(true) => started += 1,
+                Ok(false) => full_sources.push(source),
                 Err(e) => {
                     // 起動そのものが失敗した試行は `error`（`queued` に戻すと毎 tick 回ってしまう）。
                     tracing::warn!(error = %e, "eval trial failed to start");
@@ -570,8 +574,9 @@ impl Dispatcher {
         })
     }
 
-    /// 評価 run を 1 本起こす（worktree → 記録 → adapter の起動）。
-    fn start_eval_trial(&mut self, trial: EvalTrial) -> Result<(), String> {
+    /// 評価 run を 1 本起こす（worktree → 記録 → adapter の起動）。`Ok(false)` は worktree の用意を tick の外の worker で待つ
+    /// 見送りで、試行は `queued` に戻してある（ADR 2026-12-13-tick-git-nfs-stall §23。答えが揃った後の tick が起こす）。
+    fn start_eval_trial(&mut self, trial: EvalTrial) -> Result<bool, String> {
         let route = self.eval_route(&trial).map_err(|e| {
             self.fail_eval_trial(&trial, &format!("route: {e}"));
             e
@@ -598,11 +603,23 @@ impl Dispatcher {
             self.fail_eval_trial(&trial, &format!("cargo target: {e}"));
             e
         })?;
-        self.eval_prepare_worktree(&trial, &worktree, &artifacts)
-            .map_err(|e| {
-                self.fail_eval_trial(&trial, &format!("worktree: {e}"));
-                e
-            })?;
+        let job = crate::eval_prepare::EvalWorktreeJob {
+            repo: trial.repo.as_str().into(),
+            base_commit: trial.base_commit.clone(),
+            worktree: worktree.clone(),
+            artifacts: artifacts.clone(),
+        };
+        let eval_worktrees = self.maint.eval_worktrees();
+        let Some(prepared) = eval_worktrees.take_or_start(&trial.trial_id, job) else {
+            if let Err(e) = self.store.eval_trial_unclaim(&trial.trial_id) {
+                tracing::warn!(trial_id = %trial.trial_id, error = %e, "eval trials: unclaim failed");
+            }
+            return Ok(false);
+        };
+        prepared.and_then(|r| r).map_err(|e| {
+            self.fail_eval_trial(&trial, &format!("worktree: {e}"));
+            e
+        })?;
         // ここから先の起動の失敗は作業ツリーと target を消す（`fail_eval_trial` だけでは残る）。
         let started_trial = EvalTrial {
             worktree_path: Some(worktree.to_string_lossy().into_owned()),
@@ -698,36 +715,7 @@ impl Dispatcher {
             account = %route.pick.account,
             "started an evaluation run"
         );
-        Ok(())
-    }
-
-    /// 評価 run 用の新しい worktree（`git worktree add --detach <path> <base_commit>`）。
-    fn eval_prepare_worktree(
-        &self,
-        trial: &EvalTrial,
-        worktree: &Path,
-        artifacts: &Path,
-    ) -> Result<(), String> {
-        if let Err(e) = std::fs::create_dir_all(artifacts) {
-            return Err(format!("artifacts dir: {e}"));
-        }
-        let out = std::process::Command::new("git")
-            .arg("worktree")
-            .arg("add")
-            .arg("--detach")
-            .arg(worktree)
-            .arg(trial.base_commit.as_str())
-            .current_dir(trial.repo.as_str())
-            .output()
-            .map_err(|e| format!("git worktree add: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "git worktree add failed ({}): {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        Ok(())
+        Ok(true)
     }
 
     /// harness の版（実行 file の `--version`）。生の出力と major の両方を返す

@@ -36,7 +36,10 @@ fn due(last: i64, now: i64, hours: u64) -> bool {
     now.saturating_sub(last) >= hours.clamp(1, 87600).saturating_mul(3600) as i64
 }
 
-/// The tick loop's entry point for one gardener pass.
+/// The tick loop's entry point (ADR 2026-12-13-tick-git-nfs-stall §23): runs one pass on a blocking worker and returns
+/// its handle without waiting. The pass reads git (`resolve_default_branch` for a repo without a configured name,
+/// and the audit's `ls-tree`・`show`・`log`), so the tick thread never waits for it. At most one pass runs per
+/// `flight` (the delivery pass's shape, D2); while one holds the slot nothing starts and `None` is returned.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_pass(
     store: std::sync::Arc<SqliteStore>,
@@ -45,23 +48,40 @@ pub(crate) fn spawn_pass(
     roles: Vec<RoleSpec>,
     genres: Vec<GenreSpec>,
     now: OffsetDateTime,
-    _flight: &std::sync::Arc<crate::single_flight::SingleFlight>,
+    flight: &std::sync::Arc<crate::single_flight::SingleFlight>,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    if let Err(e) = tick(
-        store.as_ref(),
-        config,
-        workspace_roots,
-        &roles,
-        &genres,
-        now,
-    ) {
-        tracing::warn!(error = %e, "doc gardener: tick failed; continuing dispatch");
+    if !config.enabled {
+        return None;
     }
-    None
+    let guard = match flight.try_begin() {
+        Ok(guard) => guard,
+        Err(running) => {
+            if running >= task_ops::changes::GIT_WRITE_TIMEOUT {
+                tracing::warn!(
+                    running_secs = running.as_secs(),
+                    "doc gardener pass still running"
+                );
+            } else {
+                tracing::debug!(
+                    running_secs = running.as_secs(),
+                    "doc gardener pass still running"
+                );
+            }
+            return None;
+        }
+    };
+    let (config, roots) = (config.clone(), workspace_roots.clone());
+    Some(tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        if let Err(e) = tick(store.as_ref(), &config, &roots, &roles, &genres, now) {
+            tracing::warn!(error = %e, "doc gardener: tick failed; continuing dispatch");
+        }
+    }))
 }
 
 /// Each repository is independent: a bad policy or inaccessible repo cannot stop dispatch.
-pub fn tick(
+/// One pass, run by [`spawn_pass`]'s blocking worker (never on the tick thread).
+fn tick(
     store: &SqliteStore,
     config: &GardenerConfig,
     workspace_roots: &WorkspaceRoots,

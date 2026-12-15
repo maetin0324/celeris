@@ -23,6 +23,8 @@ pub mod disk_watch;
 /// ADR 2026-11-14 dispatch-admission-order: run を起こすかの順序と組み合わせの純粋関数（`admit`）。
 pub(crate) mod dispatch_admission;
 pub mod dispatcher;
+/// ADR 2026-12-13-tick-git-nfs-stall §23: 評価 run の起動の worktree を tick の外の worker で用意する。
+pub(crate) mod eval_prepare;
 /// ADR 2026-11-11 dispatcher-state-ownership D1: task・WU の実行の調整の状態（write set・review の同期・依存・資格の待ち）の owner。
 pub(crate) mod execution_coordination;
 /// ADR-0072 D6/D11/D12/D15（Phase E2）: WorkUnit の状態遷移の決定（純粋関数）。
@@ -37,6 +39,8 @@ pub mod integration;
 pub(crate) mod knowledge_usage;
 pub(crate) use knowledge_usage::read_site as kb_use;
 /// Phase F5-fix6: 居なくなったデーモンの run（孤児）を lease 失効を待たずに回収する判定。
+/// ADR 2026-12-13-tick-git-nfs-stall §23: 結果を使う単位ごとの tick の外の worker と答え。
+pub(crate) mod offtick_answers;
 pub mod orphan;
 mod phase_timing;
 pub mod policy;

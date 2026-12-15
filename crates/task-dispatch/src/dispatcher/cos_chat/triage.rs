@@ -114,6 +114,9 @@ pub(crate) struct CosTriageState {
     pub(crate) live_runs: HashSet<String>,
     /// Root-done steps that already logged a failure in this process (log once, retry every tick).
     pub(crate) root_done_warned: HashSet<String>,
+    /// The root-done facts' progress-file reads run off the tick; a row waits in its state until the
+    /// answer is in (ADR 2026-12-13-tick-git-nfs-stall §23). Lost on restart: the next process re-reads.
+    pub(crate) root_done_progress: crate::root_done_probe::ProgressReads,
     /// (item, relay) pairs found outside the relay's task scope, or whose wait already closed, in
     /// this process, so the relay re-judging pass does not rebuild the inbox for them every tick
     /// (ADR 2026-10-27-relayed-instructions 付記 A2, ADR 2026-11-06-cos-chat-launch-scaling D3).

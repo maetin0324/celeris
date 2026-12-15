@@ -631,6 +631,7 @@ async fn tick_git_stall_eval_start_tick_returns_while_worktree_add_blocks() {
         },
         temp.path(),
     );
+    d.test_hooks.git_off_tick = true;
     gate.arm();
     assert!(
         !tick_waited_for_git(&mut d, &gate),
@@ -650,6 +651,20 @@ async fn tick_git_stall_eval_start_tick_returns_while_worktree_add_blocks() {
         seen.lock().unwrap().is_empty(),
         "git が返るまで評価 run は起きない"
     );
+    assert_eq!(
+        d.maint.eval_worktrees().running(),
+        1,
+        "走っている間は 2 本目を起こさない（同じ worker が git を待っている）"
+    );
+
+    gate.release(1);
+    d.maint.eval_worktrees().join_all();
+    assert!(run_until_state(&mut d, || trial_settled(&store, &batch_id)).await);
+    let trial = only_trial(&store, &batch_id);
+    assert_eq!(trial.status, S::Passed, "error: {:?}", trial.error);
+    assert_eq!(seen.lock().unwrap().len(), 1, "評価 run は 1 回だけ起きる");
+    let worktree = std::path::PathBuf::from(trial.worktree_path.as_deref().unwrap());
+    assert_eq!(seen.lock().unwrap()[0].0.cwd(), worktree.as_path());
 }
 
 /// The run builds into the trial's target; once the hidden check has scored the trial the target

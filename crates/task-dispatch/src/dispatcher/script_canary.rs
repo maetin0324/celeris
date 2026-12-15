@@ -179,9 +179,21 @@ impl Dispatcher {
     pub(in crate::dispatcher) fn begin_tick(&mut self) {
         self.coord.count_tick();
         #[cfg(test)]
-        self.coord.set_git_wait_here(!self.test_hooks.git_off_tick);
+        self.copy_git_off_tick();
         self.maint.script_compare_mut().tick_wait.end_tick();
         self.retry_pending_rollbacks();
+    }
+
+    /// 試験用: `TestHooks::git_off_tick` を tick の外の worker の持ち主に写す（既定 `false` は起こした worker の終わりを
+    /// その場で待つ。本番には無い）。
+    #[cfg(test)]
+    fn copy_git_off_tick(&mut self) {
+        let wait_here = !self.test_hooks.git_off_tick;
+        self.coord.set_git_wait_here(wait_here);
+        self.maint.eval_worktrees().set_wait_here(wait_here);
+        if let Some(launch) = self.orchestration.launch_mut() {
+            launch.triage.root_done_progress.set_wait_here(wait_here);
+        }
     }
 
     /// 付記 S5-8（P1-C）: snapshot に載せる集計。tick をまだ数えていなければ `None`。

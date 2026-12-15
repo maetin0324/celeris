@@ -8,13 +8,16 @@
 //! 測りながら事実を集める `collect_facts`（root_done の D4）と、そこから呼ぶ `progress_markdown` もここに置く。
 //! new の行の delivery の待ち（`facts_unless_delivery_waits`）と `progress_markdown` の git の起動回数は
 //! ADR 2026-11-07-root-done-tick-fix で決めた（待ちの間は事実を作らない・候補を git grep で絞る）。
+//! `progress_markdown` の git は tick の外の worker（[`ProgressReads`]）で走らせ、答えが揃うまで行は今の状態のまま
+//! 事実を作らない（ADR 2026-12-13-tick-git-nfs-stall §23）。
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use task_core::{Delivery, DeliveryState, SqliteStore, TaskId, WorkspaceSpec};
 use task_ops::root_done::{self, ChildFact, RootDoneFacts, RootDoneInputs};
+
+use crate::offtick_answers::{OffTickAnswers, OffTickJob};
 
 /// これを超えた `root_done_tick` だけ内訳を出す（D3）。`CosChatLaunch::root_done_probe_threshold` の既定値。
 pub(crate) const ROOT_DONE_PROBE_THRESHOLD: Duration = Duration::from_millis(100);
@@ -266,6 +269,29 @@ impl RootDoneProbe {
     }
 }
 
+/// root（task）ごとの進捗ファイルの読みの worker と答え（`CosChatLaunch` の欄。process の中だけ。§23）。
+pub(crate) type ProgressReads = OffTickAnswers<TaskId, ProgressJob>;
+
+/// 1 つの root の進捗ファイルの読みの仕事（delivery の repo と head）。head が変われば答えを捨てて読み直す。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProgressJob {
+    repo: PathBuf,
+    head: String,
+    task_id: TaskId,
+}
+
+impl OffTickJob for ProgressJob {
+    const WHAT: &'static str = "root-done-progress";
+    /// 進捗ファイルの本文（読めなければ `None`）と、起こした git の process の数。
+    type Answer = (Option<String>, u64);
+
+    fn run(&self) -> Self::Answer {
+        let mut calls = 0;
+        let text = progress_markdown(&self.repo, &self.head, self.task_id, &mut calls);
+        (text, calls)
+    }
+}
+
 /// 統合 commit の tree（delivery の head）から、この task を `tasks:` に持つ進捗ファイルを探して本文を返す。
 /// 読めなければ `None`（事実には「不明」と出る）。`git_calls` に起こした git の process の数を足す
 /// （ADR 2026-11-07-root-done-tick-phase-timing D1）。
@@ -279,17 +305,11 @@ fn progress_markdown(
     task_id: TaskId,
     git_calls: &mut u64,
 ) -> Option<String> {
+    // 上限は読み取りの `GIT_TIMEOUT`（30 s）。打ち切り・失敗は「読めない」（事実には「不明」と出る）。
     let mut git = |args: &[&str]| -> Option<String> {
         *git_calls += 1;
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(args)
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        let out = task_ops::changes::git(repo, args, task_ops::changes::GIT_TIMEOUT)?;
+        out.ok.then_some(out.stdout)
     };
     let pattern = format!("^[[:space:]]*tasks:.*{task_id}");
     let listing = git(&[
@@ -322,9 +342,10 @@ fn progress_markdown(
 
 /// ADR 2026-11-07-root-done-tick-fix D1: new の行は先に delivery だけを読む。delivery が待ちの状態
 /// （取り込み・release 準備）で `within_wait`（待ちの上限の前）なら、事実を作らずに `None` を返す。
-/// 待ちでなければ、読んだ delivery をそのまま使って事実を 1 回作る。
+/// 待ちでなければ、読んだ delivery をそのまま使って事実を 1 回作る（進捗ファイルの読みの答えを待つ間も `None`。§23）。
 pub(crate) fn facts_unless_delivery_waits(
     store: &SqliteStore,
+    reads: &mut ProgressReads,
     task_id: TaskId,
     within_wait: bool,
     probe: &mut FactsProbe,
@@ -346,30 +367,34 @@ pub(crate) fn facts_unless_delivery_waits(
         probe.delivery_wait_rows += 1;
         return Ok(None);
     }
-    facts_with_delivery(store, task_id, delivery, probe).map(Some)
+    facts_with_delivery(store, reads, task_id, delivery, probe)
 }
 
 /// D4: DB の行と進捗ファイルだけから事実を集める。段の時間は `probe` に足す
-/// （ADR 2026-11-07-root-done-tick-phase-timing D1）。
+/// （ADR 2026-11-07-root-done-tick-phase-timing D1）。進捗ファイルの読みの答えを待つ間は `None`（§23）。
 pub(crate) fn collect_facts(
     store: &SqliteStore,
+    reads: &mut ProgressReads,
     task_id: TaskId,
     probe: &mut FactsProbe,
-) -> Result<RootDoneFacts, String> {
+) -> Result<Option<RootDoneFacts>, String> {
     let delivery = probe
         .delivery_get
         .time(|| store.delivery_get(task_id))
         .map_err(|e| e.to_string())?;
-    facts_with_delivery(store, task_id, delivery, probe)
+    facts_with_delivery(store, reads, task_id, delivery, probe)
 }
 
-/// `collect_facts` の残り（delivery は呼び出し側が読んだもの）。
+/// `collect_facts` の残り（delivery は呼び出し側が読んだもの）。進捗ファイルは delivery の repo と head を
+/// tick の外の worker が読み、答えが無ければ（worker を起こして）`None` を返す。`progress_us` はこの thread の時間、
+/// `progress_git_calls` は答えを作った worker が起こした git の数（§23）。
 fn facts_with_delivery(
     store: &SqliteStore,
+    reads: &mut ProgressReads,
     task_id: TaskId,
     delivery: Option<Delivery>,
     probe: &mut FactsProbe,
-) -> Result<RootDoneFacts, String> {
+) -> Result<Option<RootDoneFacts>, String> {
     let task = probe
         .get
         .time(|| store.get(task_id))
@@ -390,33 +415,48 @@ fn facts_with_delivery(
             status: c.status,
         })
         .collect();
-    let progress = delivery.as_ref().and_then(|d| {
+    let job = delivery.as_ref().and_then(|d| {
         let repo = probe
             .repo_get
             .time(|| store.repo_get(d.repo_id))
             .ok()
             .flatten()?;
-        let path: PathBuf = match repo.location {
-            WorkspaceSpec::Local { path, .. } => path,
-            _ => return None,
-        };
-        let started = Instant::now();
-        let text = progress_markdown(&path, &d.head, task_id, &mut probe.progress_git_calls);
-        probe.progress_us = probe.progress_us.saturating_add(us(started.elapsed()));
-        text
+        match repo.location {
+            WorkspaceSpec::Local { path, .. } => Some(ProgressJob {
+                repo: path,
+                head: d.head.clone(),
+                task_id,
+            }),
+            _ => None,
+        }
     });
-    Ok(root_done::collect(RootDoneInputs {
+    let progress = match job {
+        Some(job) => {
+            let started = Instant::now();
+            let answer = reads.take_or_start(&task_id, job);
+            probe.progress_us = probe.progress_us.saturating_add(us(started.elapsed()));
+            let Some(answer) = answer else {
+                return Ok(None);
+            };
+            let (text, calls) = answer.unwrap_or((None, 0));
+            probe.progress_git_calls = probe.progress_git_calls.saturating_add(calls);
+            text
+        }
+        None => None,
+    };
+    Ok(Some(root_done::collect(RootDoneInputs {
         task: &task,
         events: &events,
         delivery: delivery.as_ref(),
         children: &children,
         progress_markdown: progress.as_deref(),
-    }))
+    })))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     /// 回数は呼んだ数になる。眠っている間は CPU を使わないので、20 ms 眠る呼び出しは待ちが 10 ms 以上・
     /// 処理が 10 ms 未満になる。眠る時間は下限としてだけ使い、負荷で遅れても結果は変わらない（ADR 付記）。

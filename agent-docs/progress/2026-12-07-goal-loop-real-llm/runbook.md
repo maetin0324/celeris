@@ -143,6 +143,10 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
   その試行の `facts/<trial>.json` の `invocations` の `cost_usd` の既知の和を既知の累計に足す: `real-llm-pivot-stopped-20261210T0557Z` 1.15579 USD（欠けた run 0）、
   `real-llm-pivot-stopped-20261211T0537Z` 2.087546 USD（欠けた run 1。864 秒の run で、費用は未確認）。2026-12-11 の既知の累計は
   13.4151262 + 1.326602（`real-llm-pivot-stopped-20261210T1738Z`）+ 1.15579 + 2.087546 = **17.9850642 USD**、残りは **42.0149358 USD**（12 USD 以上）。
+- 2026-12-15 の既知の累計（7 回目の後。pivot-fix7 の closeout が raw から足した）: 17.9850642 + 5.807968（`real-llm-pivot-stopped-20261212T1149Z`。試行 1 の 3.387342 と、
+  `usd_missing` の試行 2 の `invocations` の既知の和 2.420626。欠けた run 1）+ 3.799387（`real-llm-pivot-done-20261213T0132Z`）+ 2.993968
+  （`real-llm-pivot-done-20261215T1104Z`）= **30.5863872 USD**、残りは **29.4136128 USD**（12 USD 以上）。途中で止めた `real-llm-pivot-stopped-20261213T2340Z` は
+  ledger の `usd` が null で facts も無く、費用は未確認（足していない）。
 - 流し終えた後、既知の累計 + `real-llm-pivot/pilot-budget.json` の `usd_spent` が 60 USD 以下であることを確かめ、引き渡しの note に書く。
 
 ### 実行前の確認
@@ -243,6 +247,15 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
      phase blocked の理由（親の途中評価の escalate、問い `checkpoint:01M9HTD0ZYTH9MZYQJ33T6K0N0`）は v2 の拒否とは別の経路で、pivot-fix4 は変えていない。
      LLM 0 の確かめは同じ `test-strategy-pivot-stub.sh`（pivot-fix4 の closeout の提出時に exit 0。`rejected_by` が文字列の v2 が書き手に返り、検査 exit 1 → 0 で
      同じ版を書き直し、代役が承認して `end=achieved`、end の後の run 0、`usd_missing` 0）。
+   - 2026-12-15 07:04Z の再試行（7 回目。raw `real-llm-pivot-done-20261215T1104Z`、2 試行とも `end=wall_limit`・phase waiting・root failed、launcher exit 3）の止まりは、
+     task pivot-fix7（01M9WPT84ZFPJFX1ZACGX82HNN、記録 [pivot-fix7.md](pivot-fix7.md)、ADR の付記 2026-12-15（pivot-fix7））が次のように扱った:
+     (a) **worker の `strategy-approve-v<n>` は、検証した文書から Celeris が組み立てた問いで開く。** 試行 1 では worker の問いの name と sha256 の間が `、` で、
+     代役の `APPROVAL_SUBJECT` に当たらず、op `strategy_v2_unanswered`（`question_names_no_v2_document`）のまま上限まで待った。直した後は、文書の検査を通った要求の問いが
+     `strategy::approval_question` の形（`strategy/<id>/v<n>.json（sha256:<64hex>）を承認しますか。…`）になる。代役の照合は変えていない。
+     (b) **試行の終わりに開いていた決定が raw に残る。** 試行 2 は何を待っていたかが一時 DB と一緒に消えて読めない（未確認。直していない）。driver は end の種類によらず
+     op `open_decisions_at_end` を op `end` の直前に書く。読み方は下の『流した後に見るもの』。
+     LLM 0 の確かめは同じ `test-strategy-pivot-stub.sh` を、env `LONG_HORIZON_PILOT_STUB_PIVOT=free-question`（書き手が 7 回目の形の問いを出す）でも流す
+     （pivot-fix7 の closeout で exit 0、`end=achieved`）。
    - **返しの上限の質問（付記 D8）にも、運用者の止める条件を足さない。** 書き手が文書 task の `max_retries` を使い切ると、文書 task は `question: ` で始まる
      質問（`max_retries` の値・retry の回数・返した理由・出す前の `celerisctl strategy check`）で `blocked` になる。代役はこの質問に答えない（代役の規則の範囲外）。
      driver はこの質問を op に書かず、facts の `questions` は controller の escalate の問いだけを写すので、運用者は driver の log でこの止まりを知れない。
@@ -254,7 +267,7 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    `test ! -e "$out" && echo "ok: $out は無い"` を流す。有れば消さずに `real-llm-pivot-<state>-<UTC の時刻>` へ退避する。
 3. **承認の期限と範囲。** 手順 3 の command を `--cases C11 --arms new` で流し、exit 0・`"ok": true` を確かめる（期限 `2027-01-31T14:59:59Z`、case C11・arm `new`
    は承認の範囲の内）。期限を過ぎていれば流さない（人の新しい決定が要る）。
-4. **strategy-root・pivot-rule・pivot-fix2・pivot-fix3・pivot-fix4 の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
+4. **strategy-root・pivot-rule・pivot-fix2・pivot-fix3・pivot-fix4・pivot-fix7 の変更が task の branch に入っていること。** 手順 1 の作業 tree は task の branch `celeris/01M985CY47M9DDTT43VJNZPJYG` から作る。
    strategy-root（01M9BP6YRRS6FHTWB8N9HSKEFA）がその branch に取り込まれた後でなければ、root の objective に戦略は入らず、1 回目と同じ試行になる。
    pivot-rule の規則が無ければ、反証の後に v2 の root は起票されない（確認 1）:
    ```
@@ -276,15 +289,20 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    git -C ~/workspace/agent-platform grep -q 'pause_after_end' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot/driver.py && echo "ok: pivot-fix4 pause after end"
    git -C ~/workspace/agent-platform grep -q 'def read_task_runs' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot/pilot_drain.py && echo "ok: pivot-fix4 drain task runs"
    git -C ~/workspace/agent-platform grep -q '返されたかは' celeris/01M985CY47M9DDTT43VJNZPJYG -- config/skills/cos-operator/strategy-review.md && echo "ok: pivot-fix4 skill"
+   git -C ~/workspace/agent-platform grep -q 'pub trait RequestCheck' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-core/src/decision.rs && echo "ok: pivot-fix7 request check"
+   git -C ~/workspace/agent-platform grep -q 'impl RequestCheck for StrategyApprovalCheck' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-ops/src/project_snapshot/strategy_approval.rs && echo "ok: pivot-fix7 approval question"
+   git -C ~/workspace/agent-platform grep -q 'open_decisions_at_end' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot/driver.py && echo "ok: pivot-fix7 driver"
    ```
-   18 行とも `ok` が出ること。11 行目（pivot-fix3 の skill）は、skill の版が pivot-fix4 で 11 に上がったので版の番号でなく `strategy-review.md` の文で確かめる。
+   21 行とも `ok` が出ること。11 行目（pivot-fix3 の skill）は、skill の版が pivot-fix4 で 11 に上がったので版の番号でなく `strategy-review.md` の文で確かめる。
    18 行目（pivot-fix4 の skill）も同じく、版 12 で足した `strategy-review.md` の文「返されたかは」で確かめる（版の番号の行は版が上がると当たらなくなる。版 13 でも当たる）。5〜7 行目は task pivot-fix2（01M9FNCG7NAJV1PSEMR3D7GC60、記録 [pivot-fix2.md](pivot-fix2.md)）の 2 つの直し（確認 1 の (a)(b)）と
    代役の op `rejected_unanswered` が branch にあることを確かめる。無ければ流さない（旧い code の daemon では 2026-12-10 05:57Z の再試行と同じく
    試行 1 の後に `stopped_by=usd_missing` で止まる）。後の 4 行は task pivot-fix3（01M9GYPX19NPZQDVTP1KNT8RF6、記録 [pivot-fix3.md](pivot-fix3.md)）の
    規則 9b の文・案件の CoS の起票の 422・振り分け直し・skill 版 10（確認 1 の 17:38Z の (a)(b)）が branch にあることを確かめる。無ければ流さない（旧い code では
    2026-12-10 17:38Z の再試行と同じく、v2 が承認まで進まず試行の壁時計で止まる）。12〜18 行目は task pivot-fix4（01M9HW5CJNFFKVQNSQNE0C1HJB、記録 [pivot-fix4.md](pivot-fix4.md)）の
    出す前の検査・key と Critic の対象の数え方・書き手への返し・end の後の pause と drain・skill 版 12 以降（確認 1 の 05:37Z の (a)(b)）が branch にあることを確かめる。
-   無ければ流さない（旧い code では 2026-12-11 05:37Z の再試行と同じく、v2 の書き直しが `rejected` で止まり、end の後の run の費用の欠測で止まる）。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる
+   無ければ流さない（旧い code では 2026-12-11 05:37Z の再試行と同じく、v2 の書き直しが `rejected` で止まり、end の後の run の費用の欠測で止まる）。19〜21 行目は task pivot-fix7（01M9WPT84ZFPJFX1ZACGX82HNN、記録 [pivot-fix7.md](pivot-fix7.md)）の
+   承認の問いの組み立てと op `open_decisions_at_end`（確認 1 の 2026-12-15 07:04Z の (a)(b)）が branch にあることを確かめる。無ければ流さない（旧い code では 7 回目の試行 1 と同じく、
+   worker の自由な文の問いに代役が答えられず試行の壁時計で止まりうる）。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる
    （`git -C $HOME/scratch/goal-loop-real-llm rev-parse HEAD` と `git -C ~/workspace/agent-platform rev-parse celeris/01M985CY47M9DDTT43VJNZPJYG` が同じ）。
 5. **本番に触れないこと。** 「守ること」の 1 行目と同じ。本番の `~/.config/celeris`・`~/.local/celeris`・systemd の celeris の unit・本番の DB を使わない。
 
@@ -344,6 +362,13 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
     答えた時刻（`answered_utc`）がある（`counted_in_human_interventions` false）。
   ```
   python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x) for x in o["ops"] if x.get("step") in ("strategy_v1","strategy_v2","strategy_v2_unanswered","no_progress_answer","no_progress_unanswered","rejected_unanswered","reach_record")]; print("standin", o.get("standin"))' <out>/ops/<trial>.json
+  ```
+- **試行の終わりに開いていた決定（付記 2026-12-15（pivot-fix7）D2）**: op `open_decisions_at_end` が 1 行あり、op `end` の直前にある。`decisions` の各行
+  （`id`・`key`・`question`・`needed_before`・`task_id`・`origin`・`run_id`）は end の時点で案件に開いていた決定で、無ければ `[]`。`null` なら一時 DB を読めておらず、
+  理由が `error` にある。`end` が `wall_limit`・`blocked` の試行では、この行を引き渡しの note に写す（何を待っていたかの手がかり）。task の waits（決定でない待ち）は入らない。
+  この op は観察の写しで、合否の条件は足していない（上の `runs_after_end` などの条件は変わらない）。
+  ```
+  python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x) for x in o["ops"] if x.get("step") in ("open_decisions_at_end","end")]' <out>/ops/<trial>.json
   ```
 - **人手の介入の数え方**（付記 2026-12-09（unit standin）の数え方）: 人手の介入は、採点の `<out>/grade/grades.jsonl` の試行の行の
   `metrics.human_intervention.required + avoidable`（facts の `human_ops` の class `required`・`avoidable`）に、運用者が試行の途中で手で行った操作の数

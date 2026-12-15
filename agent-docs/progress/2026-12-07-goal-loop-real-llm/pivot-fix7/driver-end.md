@@ -50,7 +50,7 @@ updated: 2026-12-15
 ### 前回の run の check の不合格と直し
 
 前回の run（同じ WU）は done を返したが、計画の check が 2 つ落ちた。
-- 記録の check（`grep -q '6f27c5afa15bb7cc'`）: exit 1。前回は進捗の索引の検査（`progress-index.sh --check` は 7〜40 桁の hex の語を
+- 記録の check（試行 2 の 16 桁の trial id を `grep -q` で探す）: exit 1。前回は進捗の索引の検査（`progress-index.sh --check` は 7〜40 桁の hex の語を
   commit の hash として読む）を避けるため trial id を 4 文字ごとに空白で区切って書いており、16 桁の文字列が記録に無かった。直し:
   trial id を sha256 の全桁（64 桁。40 桁を超えるので hash と読まれない。`agent-docs/guides/progress-files.md` の「digest を書くなら全桁」）
   で書いた。全桁は 16 桁の trial id をそのまま含む。

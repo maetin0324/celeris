@@ -5089,6 +5089,7 @@
           "type": "array"
         },
         "prior_review": {
+          "description": "worker run: 直前の review の判定（ADR-0006 D2。対象が進んで適用しなかった判定の指摘も印付きで後ろに足す）。\nfinal review の reviewer run: 対象が進んで適用しなかった判定の指摘（ADR 2026-12-15-stale-review-findings-carried D3）。",
           "items": {
             "$ref": "#/$defs/PriorReview"
           },

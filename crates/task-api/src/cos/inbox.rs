@@ -840,6 +840,7 @@ pub(crate) fn reserved(
         title: source.map_or("", |s| s.title.as_str()),
         body,
         project_id: source.and_then(|s| s.project_id.as_deref()),
+        recommended: source.and_then(|s| s.recommended.as_deref()),
     };
     task_ops::triage_match::match_item(store, input, OffsetDateTime::now_utc())
         .map(|m| m.reserved)

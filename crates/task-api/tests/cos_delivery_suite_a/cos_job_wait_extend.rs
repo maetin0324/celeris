@@ -722,6 +722,7 @@ async fn standing_job_wait_grant_from_the_general_thread_answers_the_project_wai
             title: "",
             body: LIMIT_TEXT,
             project_id: Some(&project),
+            recommended: None,
         },
         OffsetDateTime::now_utc(),
     )

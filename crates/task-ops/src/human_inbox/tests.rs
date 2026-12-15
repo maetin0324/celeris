@@ -243,6 +243,7 @@ fn fixture() -> Fixture {
             delivered_release: None,
             integration_repair: None,
             reviewer_not_judged: 0,
+            reviewer_supply_limited: 0,
         },
         AttentionItem::RequeueLimitNear {
             task: tref.clone(),
@@ -879,6 +880,7 @@ fn human_inbox_failed_recommends_retry_only_for_infra() {
         delivered_release: None,
         integration_repair: None,
         reviewer_not_judged: 0,
+        reviewer_supply_limited: 0,
     });
     let out = from_inbox(&inbox, &f.by_id, now());
     assert_eq!(out.items[0].recommended, None);
@@ -912,6 +914,7 @@ fn human_inbox_failed_recommends_rereview_once_when_the_reviewer_could_not_judge
             delivered_release: None,
             integration_repair: None,
             reviewer_not_judged: not_judged,
+            reviewer_supply_limited: 0,
         });
         from_inbox(&inbox, &f.by_id, now()).items.remove(0)
     };
@@ -940,6 +943,78 @@ fn human_inbox_failed_recommends_rereview_once_when_the_reviewer_could_not_judge
     let support = item(1, false);
     assert_eq!(keys(&support), ["retry", "reopen", "cancel"]);
     assert_eq!(support.recommended, None);
+}
+
+/// ADR 2026-12-15-reviewer-not-judged-failure 付記 A2: reviewer の供給側の上限（`requeue limit (N) reached`）で判定できなかった failed の件
+/// （`reviewer_supply_limited` が 1 以上。分類は infra）は、題が `（infra・reviewer の供給側の上限）`、rereview できれば選択肢の先頭に
+/// 「cooldown が明けてから判定だけやり直す」を足し、rereview でつながる未判定の review が 1 回目のときだけ推す。本文の頭は判定が出て
+/// いないことと、rereview の後の reviewer run を routing が cooldown の明けまで待たせることを言う。2 回目からは推奨なし。rereview できない
+/// task は推奨も選択肢も足さない。直す前は推奨なし・題 `（work）` 相当で、この試験は落ちる（分類は `derive` の試験が見る）。
+#[test]
+fn human_inbox_failed_supply_limit_recommends_rereview_after_the_cooldown() {
+    let f = fixture();
+    let reason = "done: ok; requeue limit (3) reached: reviewer(rev-4): provider throttled (retry after 60s)";
+    let item = |supply_limited: u32, rereviewable: bool| {
+        let mut task = view::task_ref(&f.task);
+        task.actions.retain(|a| *a != view::Action::Rereview);
+        if rereviewable {
+            task.actions.push(view::Action::Rereview);
+        }
+        let mut inbox = empty_inbox();
+        inbox.attention.push(AttentionItem::Failed {
+            task,
+            reason: reason.to_string(),
+            at: AT.to_string(),
+            class: FailureClass::Infra,
+            delivered_release: None,
+            integration_repair: None,
+            reviewer_not_judged: 0,
+            reviewer_supply_limited: supply_limited,
+        });
+        from_inbox(&inbox, &f.by_id, now()).items.remove(0)
+    };
+    let keys = |i: &InboxItem| -> Vec<String> { i.options.iter().map(|o| o.key.clone()).collect() };
+    let supply_head = "reviewer run が供給側の失敗（rate limit・枠切れ・起動の失敗）で続けて延期され、上限（max_requeues）に達して判定できなかった（成果物の不合格ではない）。";
+    let wait = "rereview すると、reviewer run は account・source の cooldown が明けるまで起きない（routing が待つ。cooldown の終わりは GUI の LLM の画面か GET /api/v1/llm/accounts で見る）。";
+
+    let first = item(1, true);
+    assert_eq!(
+        first.title,
+        format!("失敗: {}（infra・reviewer の供給側の上限）", f.task.title)
+    );
+    assert_eq!(keys(&first), ["rereview", "retry", "reopen", "cancel"]);
+    assert_eq!(
+        first.options[0].label,
+        "cooldown が明けてから判定だけやり直す（実装 run を起こさない）"
+    );
+    assert_eq!(
+        first.options[0].effect,
+        format!("POST /tasks/{}/rereview", f.task.id)
+    );
+    assert_eq!(first.recommended.as_deref(), Some("rereview"));
+    assert_eq!(
+        first.detail.as_deref(),
+        Some(format!("{supply_head}{wait}\n\n{reason}")).as_deref()
+    );
+
+    let again = item(2, true);
+    assert_eq!(keys(&again), ["rereview", "retry", "reopen", "cancel"]);
+    assert_eq!(again.recommended, None);
+    assert_eq!(
+        again.detail.as_deref(),
+        Some(format!(
+            "rereview の後も reviewer が判定できなかった（2 回続いた）。同じ原因が続いているので推奨を付けない。\n{supply_head}\n\n{reason}"
+        ))
+        .as_deref()
+    );
+
+    let support = item(1, false);
+    assert_eq!(keys(&support), ["retry", "reopen", "cancel"]);
+    assert_eq!(support.recommended, None);
+    assert_eq!(
+        support.detail.as_deref(),
+        Some(format!("{supply_head}\n\n{reason}")).as_deref()
+    );
 }
 
 #[test]

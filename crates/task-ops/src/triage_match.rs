@@ -87,6 +87,12 @@ pub struct MatchInput<'a> {
     pub body: &'a str,
     /// The project of the item's task, when known (a project grant covers only its project).
     pub project_id: Option<&'a str>,
+    /// The option the item recommends (`InboxItem.recommended`), when known. Read for `failed` only:
+    /// an item recommending `rereview` (the reviewer could not judge, ADR
+    /// 2026-12-15-reviewer-not-judged-failure D2 and 付記 A2) is a `task_scope` answer, not a
+    /// review rework (付記 A4). The daemon fills it for `failed` items
+    /// (`human_inbox::failed_item_recommendation`); the resolve API from the derived item.
+    pub recommended: Option<&'a str>,
 }
 
 /// The pure part of the match: `grants` are the live grants the item's project may use.
@@ -129,6 +135,13 @@ pub fn match_with(
                 category: "plan_conforms".into(),
                 grant_id: None,
             }),
+            // 付記 A4: the reviewer did not judge the output, so there is no rejection to rework.
+            Some(InboxKind::Failed) if input.recommended == Some("rereview") => {
+                candidates.push(Candidate {
+                    category: "task_scope".into(),
+                    grant_id: None,
+                })
+            }
             Some(InboxKind::Failed) if text("reviewer(") => candidates.push(Candidate {
                 category: "review_rework".into(),
                 grant_id: None,

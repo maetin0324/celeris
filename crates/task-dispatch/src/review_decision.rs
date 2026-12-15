@@ -18,7 +18,8 @@ use task_core::{
     RepairDecision, RepoId, Task, TaskKind, Trigger, execution::ReviewRepairHint,
 };
 use task_ops::derive::{
-    REVIEWER_INFRA_FAILURE_PREFIX, REVIEWER_REQUEUED_PREFIX, consecutive_reviewer_infra_failures,
+    REQUEUE_LIMIT_MARKER, REVIEWER_INFRA_FAILURE_PREFIX, REVIEWER_REQUEUED_PREFIX,
+    consecutive_reviewer_infra_failures,
     consecutive_reviewer_requeues, reviewer_infra_failure_message, reviewer_infra_limit_message,
 };
 
@@ -437,7 +438,10 @@ pub(crate) fn reviewer_failure(f: ReviewerFailureFacts<'_>) -> ReviewerFailure {
             deferrals: consecutive_reviewer_requeues(f.events),
             limit: f.max_requeues,
             deferral_note: format!("{REVIEWER_REQUEUED_PREFIX}{}", f.message),
-            limit_message: format!("requeue limit ({}) reached: {}", f.max_requeues, f.message),
+            limit_message: format!(
+                "{REQUEUE_LIMIT_MARKER}{}) reached: {}",
+                f.max_requeues, f.message
+            ),
         };
     }
     let message = reviewer_infra_failure_message(f.events, f.review_run, f.message);

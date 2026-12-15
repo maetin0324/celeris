@@ -843,6 +843,7 @@ async fn cos_triage_scope_d_e_credential_and_beyond_budget_go_to_the_person() {
                 title: &found.title,
                 body: found.detail.as_deref().unwrap_or(""),
                 project_id: None,
+                recommended: found.recommended.as_deref(),
             },
             OffsetDateTime::now_utc(),
         )
@@ -1247,6 +1248,7 @@ async fn cos_triage_scope_dependents_reopened_is_observed_without_the_person() {
             title: &found.title,
             body: found.detail.as_deref().unwrap_or(""),
             project_id: None,
+            recommended: found.recommended.as_deref(),
         },
         OffsetDateTime::now_utc(),
     )

@@ -1893,6 +1893,7 @@ mod item_task;
 pub use item_task::item_task_id;
 
 mod failed;
+pub use failed::failed_item_recommendation;
 
 pub mod dependents_reopened;
 

@@ -252,7 +252,9 @@ pub fn cos_run_context(
 
 /// ADR 2026-11-12-cos-triage-scope D4: attach the deterministic match (`task_ops::triage_match`, the
 /// same function the resolve API uses) to each inbox item handed to a CoS run. The project of an
-/// item is its thread's. Reads the store only; no LLM. A store error fails the launch.
+/// item is its thread's; the recommendation of a `failed` item is the derived item's (ADR
+/// 2026-12-15-reviewer-not-judged-failure 付記 A4). Reads the store only; no LLM. A store error
+/// fails the launch.
 pub fn with_triage_match(
     store: &SqliteStore,
     mut items: Vec<CosChatInboxItem>,
@@ -268,11 +270,20 @@ pub fn with_triage_match(
                 .and_then(|t| t.project_id);
             projects.insert(thread.clone(), project);
         }
+        // ADR 2026-12-15-reviewer-not-judged-failure 付記 A4: the match reads the recommendation of `failed` items only.
+        let recommended = match task_ops::human_inbox::InboxKind::from_name(&item.source_kind) {
+            Some(task_ops::human_inbox::InboxKind::Failed) => {
+                task_ops::human_inbox::failed_item_recommendation(store, &item.source_key)
+                    .map_err(|e| format!("CoS triage match unavailable (failed item): {e}"))?
+            }
+            _ => None,
+        };
         let input = task_ops::triage_match::MatchInput {
             source_kind: &item.source_kind,
             title: &item.summary,
             body: &item.detail,
             project_id: projects.get(&thread).and_then(|p| p.as_deref()),
+            recommended: recommended.as_deref(),
         };
         item.triage_match = task_ops::triage_match::match_item(store, input, now)
             .map_err(|e| format!("CoS triage match unavailable (authority ledger): {e}"))?

@@ -40,6 +40,7 @@ fn input<'a>(kind: &'a str, title: &'a str, body: &'a str) -> MatchInput<'a> {
         title,
         body,
         project_id: Some("01PROJ"),
+        recommended: None,
     }
 }
 
@@ -140,4 +141,43 @@ fn triage_match_reserves_credential_and_budget_for_a_person() {
     let m = match_with(input("notice", "知らせ", ""), &[], now);
     assert_eq!(m, TriageMatch::default());
     assert_eq!(m.prompt_line(), None);
+}
+
+/// ADR 2026-12-15-reviewer-not-judged-failure 付記 A4: a failed item that recommends `rereview` (the reviewer could not judge:
+/// `reviewer infra failure ×N` or the reviewer's supply limit) is a `task_scope` answer, even though its body names
+/// `reviewer(<run>)`; a failed item the reviewer judged (no recommendation) stays a review rework. Before 付記 A4 the
+/// match read the body only and offered `review_rework`, which the basis refuses (422) for an unjudged review.
+#[test]
+fn triage_match_failed_rereview_item_is_task_scope_not_review_rework() {
+    let now = at();
+    let bodies = [
+        "error(retryable=false): reviewer infra failure ×3: reviewer(01RUN): is_error",
+        "requeue limit (3) reached: reviewer(01RUN): provider throttled (retry after 60s)",
+    ];
+    for body in bodies {
+        let m = match_with(
+            MatchInput {
+                recommended: Some("rereview"),
+                ..input("failed", "失敗: t（infra）", body)
+            },
+            &[],
+            now,
+        );
+        assert_eq!(m.reserved, None, "{body}");
+        assert_eq!(m.prompt_line().as_deref(), Some("task_scope の候補"), "{body}");
+    }
+    // (c) the reviewer judged the output: no recommendation, the rework candidate as before.
+    let judged = "reviewer(01RUN): テストが足りない";
+    let m = match_with(input("failed", "失敗: t（work）", judged), &[], now);
+    assert_eq!(m.prompt_line().as_deref(), Some("review_rework の候補"));
+    // A failed item that recommends something else (`retry` for a worker infra failure) is not changed.
+    let m = match_with(
+        MatchInput {
+            recommended: Some("retry"),
+            ..input("failed", "失敗: t（infra）", judged)
+        },
+        &[],
+        now,
+    );
+    assert_eq!(m.prompt_line().as_deref(), Some("review_rework の候補"));
 }

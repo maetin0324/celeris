@@ -178,6 +178,11 @@ pub enum AttentionItem {
         #[serde(skip)]
         #[schemars(skip)]
         reviewer_not_judged: u32,
+        /// 同 ADR 付記 A1・A3: 最後の review が reviewer の供給側の上限で不合格なら、rereview でつながる、reviewer が判定できなかった
+        /// review の数（`derive::reviewer_supply_limited_reviews`）。読み手と API での扱いは `reviewer_not_judged` と同じ。
+        #[serde(skip)]
+        #[schemars(skip)]
+        reviewer_supply_limited: u32,
     },
     RequeueLimitNear {
         task: TaskRef,
@@ -1222,7 +1227,7 @@ fn delivery_attention(
 
 /// (a) の 1 件: `failed` の task の理由（worker の outcome と最後の worker run の不合格の verdict）・分類・配送済みの release・
 /// 操作（ADR-0070 D1）と、reviewer が判定できずに続いた review の数（ADR 2026-12-15-reviewer-not-judged-failure D4）。
-fn failed_attention(store: &SqliteStore, t: &Task) -> Result<AttentionItem, OpsError> {
+pub(crate) fn failed_attention(store: &SqliteStore, t: &Task) -> Result<AttentionItem, OpsError> {
     let rows = store.event_rows_for(t.id, None, view::ALL_EVENTS)?;
     let events = view::seq_pairs(&rows);
 
@@ -1266,6 +1271,7 @@ fn failed_attention(store: &SqliteStore, t: &Task) -> Result<AttentionItem, OpsE
         delivered_release,
         integration_repair,
         reviewer_not_judged: derive::reviewer_not_judged_reviews(&events),
+        reviewer_supply_limited: derive::reviewer_supply_limited_reviews(&events),
     })
 }
 

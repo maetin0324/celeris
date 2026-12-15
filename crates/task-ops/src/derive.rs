@@ -277,6 +277,24 @@ pub const REVIEWER_INFRA_LIMIT_PREFIX: &str = "reviewer infra failure ×";
 /// あり、すべて [`REVIEWER_INFRA_LIMIT_PREFIX`] で始まれば数え、その review が `rereview` で始まっていれば前の `review_fail` も同じ規則で
 /// 見る。1 以上なら [`classify_task_failure`] は infra、受信箱は 1 のときだけ rereview を推す（D2）。
 pub fn reviewer_not_judged_reviews(events: &[(u64, Event)]) -> u32 {
+    unjudged_review_chain(events, is_reviewer_infra_limit)
+}
+
+/// 同 ADR 付記 A1: 最後の review が reviewer の供給側の上限（不合格の verdict がすべて [`REQUEUE_LIMIT_MARKER`] で始まる。
+/// `review_decision::reviewer_failure` の `limit_message`）で `review_fail` になったとき、`rereview` でつながる、reviewer が判定できなかった
+/// review（供給側の上限か `reviewer infra failure ×N`）の数。最後の review が供給側の上限でなければ 0。1 以上なら
+/// [`classify_task_failure`] は infra、受信箱は 1 のときだけ rereview を推す（付記 A2）。
+pub fn reviewer_supply_limited_reviews(events: &[(u64, Event)]) -> u32 {
+    let supply = |r: &str| r.starts_with(REQUEUE_LIMIT_MARKER);
+    match unjudged_review_chain(events, supply) {
+        0 => 0,
+        _ => unjudged_review_chain(events, |r| supply(r) || is_reviewer_infra_limit(r)),
+    }
+}
+
+/// D1 と付記 A1 の数え方: 最後の `review_fail` から、`rereview` でつながる review を新しい順に見て、その review の不合格の verdict が
+/// 1 件以上あり、すべて `not_judged` を満たす間だけ数える。
+fn unjudged_review_chain(events: &[(u64, Event)], not_judged: impl Fn(&str) -> bool) -> u32 {
     let transitions: Vec<(usize, &str)> = (events.iter().enumerate())
         .filter_map(|(i, (_, e))| match e {
             Event::Transitioned { reason, .. } => Some((i, reason.as_str())),
@@ -293,7 +311,7 @@ pub fn reviewer_not_judged_reviews(events: &[(u64, Event)]) -> u32 {
             } => Some(reason.as_str()),
             _ => None,
         });
-        if !reviewer_not_judged(failing) {
+        if !all_not_judged(failing, &not_judged) {
             break;
         }
         n += 1;
@@ -306,12 +324,23 @@ pub fn reviewer_not_judged_reviews(events: &[(u64, Event)]) -> u32 {
 }
 
 /// D1 の 1 つの review の述語: 不合格の verdict の理由（`failing`）が 1 件以上あり、すべて [`REVIEWER_INFRA_LIMIT_PREFIX`] で始まる
-/// （reviewer が判定できなかっただけ）。[`reviewer_not_judged_reviews`] と、review の結論の遷移を選ぶ dispatcher
-/// （ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D1 の `review_decision::review_fail_trigger`）が使う。
-pub fn reviewer_not_judged<'a>(mut failing: impl Iterator<Item = &'a str>) -> bool {
+/// （reviewer が判定できなかっただけ）。[`reviewer_not_judged_reviews`] が 1 つの review に当てる条件と同じ。review の結論の遷移を選ぶ
+/// dispatcher（ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D1 の `review_decision::review_fail_trigger`）が使う。
+pub fn reviewer_not_judged<'a>(failing: impl Iterator<Item = &'a str>) -> bool {
+    all_not_judged(failing, is_reviewer_infra_limit)
+}
+
+fn is_reviewer_infra_limit(reason: &str) -> bool {
+    reason.starts_with(REVIEWER_INFRA_LIMIT_PREFIX)
+}
+
+/// 1 つの review の不合格の verdict の理由が 1 件以上あり、すべて `not_judged` を満たすか。
+fn all_not_judged<'a>(
+    mut failing: impl Iterator<Item = &'a str>,
+    not_judged: impl Fn(&str) -> bool,
+) -> bool {
     let first = failing.next();
-    first.is_some_and(|r| r.starts_with(REVIEWER_INFRA_LIMIT_PREFIX))
-        && failing.all(|r| r.starts_with(REVIEWER_INFRA_LIMIT_PREFIX))
+    first.is_some_and(&not_judged) && failing.all(&not_judged)
 }
 
 /// D4: failed の理由（verdict の文言を含む）から、D3 の続いた resume の拒否の本数を読む。受信箱の failed の件が使う。
@@ -541,8 +570,9 @@ impl FailureClass {
 /// （ADR-0054 D2 の reviewer 側 `"reviewer infra failure ×N"` と同じ書式）。
 pub const INFRA_FAILURE_MARKER: &str = "infra failure ×";
 /// 供給側失敗の requeue 上限到達（ADR-0011 P-38）の文言。人の目には「レート制限が続いた」ことを
-/// 意味するので、これも `infra` に分類する。
-const REQUEUE_LIMIT_MARKER: &str = "requeue limit (";
+/// 意味するので、これも `infra` に分類する。worker の outcome は途中に（`error(retryable=…): requeue limit (N) reached: …`）、
+/// reviewer 条件の不合格の verdict は頭に持つ（`review_decision::reviewer_failure`、[`reviewer_supply_limited_reviews`]）。
+pub const REQUEUE_LIMIT_MARKER: &str = "requeue limit (";
 
 /// 文字列の最初の行（前後の空白を落とす）。空なら空文字列のまま。
 fn first_line(s: &str) -> String {
@@ -567,7 +597,7 @@ fn annotate_disk_full(class: FailureClass, reason: String) -> (FailureClass, Str
 
 /// ADR-0070 D1: `failed` に落ちた理由を分類し、人が読む 1 行を作る（純粋関数。`events` は `failed` の
 /// タスクの全イベント、新しい順に走査する）。`review_fail` は work、ただし reviewer が判定できなかった review
-/// （[`reviewer_not_judged_reviews`]）は infra（ADR 2026-12-15-reviewer-not-judged-failure D1）。`Failed` でないタスクに対して呼んでも構わない
+/// （[`reviewer_not_judged_reviews`]・[`reviewer_supply_limited_reviews`]）は infra（ADR 2026-12-15-reviewer-not-judged-failure D1・付記 A1）。`Failed` でないタスクに対して呼んでも構わない
 /// （その場合は最後に見つかった `WorkerFinished`/`ReviewVerdict` から意味のない分類を返すだけ）。
 pub fn classify_task_failure(events: &[(u64, Event)]) -> (FailureClass, String) {
     let last_transition_reason = events.iter().rev().find_map(|(_, e)| match e {
@@ -575,7 +605,7 @@ pub fn classify_task_failure(events: &[(u64, Event)]) -> (FailureClass, String) 
         _ => None,
     });
     if last_transition_reason == Some("review_fail") {
-        let class = match reviewer_not_judged_reviews(events) {
+        let class = match reviewer_not_judged_reviews(events) + reviewer_supply_limited_reviews(events) {
             0 => FailureClass::Work,
             _ => FailureClass::Infra,
         };

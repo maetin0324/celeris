@@ -976,3 +976,11 @@ D2 と §2 の「読み取り道具だけ・書く操作は actions だけ・act
 Phase 68 の adapter 別 read-only/permission 一律拒否も CoS について撤去する。
 D3 の新会話は旧 session を捨てる操作ではなく新 thread の作成となる。streaming・停止・queue は新 ADR D2/D5 の契約に従う。
 部門長の lead session と通常 WU continuation は変更しない。移行と実装状態は新 ADR D6 を参照。
+
+## 付記: 継続セッションの行は run の起動時に書く（2026-12-15）
+
+[ADR 2026-12-15-node-session-open-at-launch](2026-12-15-node-session-open-at-launch.md) により、D1 の「`resolve_node_session` が決める・
+作る・引退させる」のうち、行の作成と引退は run の process を起こす時点に移す（reviewer は `review::run_within_token_budget`、CoS の
+対話 run は lease と `WorkerStarted` の後の `run_extras`）。review を見送った pick・reviewer を起こさなかった review は行を残さない。
+run を 1 回も終えていない行（turns 0）は resume しない。D1 と Phase 67 の未解決に挙げた「resume の失敗の明示検出」は、Phase 67b・113
+の sink による retire（次の決定は新規）で済んでおり、`sessions::decide` の `resume_failed` 入力は消した。

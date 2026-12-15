@@ -687,15 +687,15 @@ def no_progress_asks(conn, pid):
 
 
 def project_decisions(conn, pid, key, status, suffixed=False):
-    """案件の task の決定（decisions）のうち key・status が合うもの。作成順の [{id, key, question, answer} と raised_by の 3 欄]。
-    raised_by の origin（daemon〈dispatcher の承認〉・worker〈worker の要求〉・planner・human）・task_id・run_id は表の json から読む。
-
+    """案件の task の決定（decisions）のうち key（None なら問わない）・status が合うもの。作成順の [{id, key, question, answer,
+    needed_before} と raised_by の 3 欄]。needed_before と raised_by の origin（daemon〈dispatcher の承認〉・worker〈worker の要求〉・planner・
+    human）・task_id・run_id は表の json から読む。
     suffixed なら、task_core::decision の free_key が同じ節点の key の衝突で付ける接尾辞 `-<n>` の key（`rejected-2` など）も合わせる。"""
-    exact = re.compile(re.escape(key) + (r"(-[0-9]+)?" if suffixed else ""))
+    exact = re.compile(".*" if key is None else re.escape(key) + (r"(-[0-9]+)?" if suffixed else ""))
     rows = []
     for did, dkey, raw in conn.execute("SELECT d.id, d.key, d.json FROM decisions d JOIN tasks t ON t.id = d.task_id "
-                                       "WHERE t.project_id = ? AND (d.key = ? OR d.key LIKE ?) AND d.status = ? "
-                                       "ORDER BY d.created_at, d.id", (pid, key, f"{key}-%", status)):
+                                       "WHERE t.project_id = ? AND (? IS NULL OR d.key = ? OR d.key LIKE ?) AND d.status = ? "
+                                       "ORDER BY d.created_at, d.id", (pid, key, key, f"{key}-%", status)):
         if not exact.fullmatch(dkey or ""):
             continue
         try:
@@ -703,6 +703,7 @@ def project_decisions(conn, pid, key, status, suffixed=False):
         except ValueError:
             body = {}
         rows.append({"id": did, "key": dkey, "question": str(body.get("question") or ""), "answer": body.get("answer") or {},
+                     "needed_before": body.get("needed_before") or [],
                      **{k: (body.get("raised_by") or {}).get(k) for k in ("origin", "task_id", "run_id")}})
     return rows
 
@@ -797,6 +798,7 @@ def die(msg):
 
 
 class Trial:
+    pid = None  # 案件の id（run が案件を作るまで None。その間は op open_decisions_at_end を書かない）
     def __init__(self, a):
         self.a = a
         self.home = pathlib.Path(a.state).resolve()
@@ -1488,12 +1490,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         記録は `POST /roadmap/outcomes/<o>/status`（reached、evidence task:<root>。人の token）。同じ key には 1 回だけ
         （記録しても、検査が落ちて断っても 2 回目は無い）。記録の後は `POST /controller/wake` を 1 件入れる（Pilot::record_reach と同じ）。
         返り値はこの呼び出しで新しく扱った問いの数。"""
-        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        try:
-            asks = reach_record_asks(conn, self.pid)
-        finally:
-            conn.close()
+        asks = self.read_db(reach_record_asks, self.pid)
         handled = 0
         for ask in asks:
             key = ask["key"]
@@ -1525,17 +1522,25 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return handled
 
     def root_rows(self):
-        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        rows = self.root_rows_full(conn)
-        conn.close()
-        return rows
+        return self.read_db(self.root_rows_full)
 
     def finish(self, end, phase, **detail):
-        """試行の終わり方を決めて ops に 1 行書く（end は END_VALUES のどれか）。end の時刻（epoch 秒）は end_at に置く
-        （after_end の op runs_after_end が比べる）。"""
+        """試行の終わり方を決めて ops の最後に op end を書く（end は END_VALUES のどれか。直前に op open_decisions_at_end）。end の時刻
+        （epoch 秒）は end_at に置く（after_end の op runs_after_end が比べる）。"""
         self.end, self.end_phase, self.end_at = end, phase, time.time()
+        self.note_open_decisions_at_end()
         self.op("end", end=end, phase=phase, **detail)
+
+    def note_open_decisions_at_end(self):
+        """試行の終わり（finish の op end の直前・main の終わり）に案件の open の決定を op に 1 回だけ書く。DB が読めなければ decisions は
+        null で、error に理由を書く（進捗 …/pivot-fix7/driver-end.md）。"""
+        if self.pid is not None and not self.standin_ops("open_decisions_at_end"):
+            try:
+                found = {"decisions": [{k: d[k] for k in ("id", "key", "question", "needed_before", "task_id", "origin", "run_id")}
+                                       for d in self.read_db(project_decisions, self.pid, None, "open")]}
+            except sqlite3.Error as e:  # 開けない DB・decisions の表の無い DB
+                found = {"decisions": None, "error": str(e)}
+            self.op("open_decisions_at_end", end=self.end, **found)
 
     def in_flight(self):
         """案件の走っている run の数 (CoS chat run, runs の行)。chat run は起動済み（または起動前と言い切れない）で終わっていない行
@@ -1612,11 +1617,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
 
     def watch_events(self):
         """試行中に新しく追記された events の行を覚える（終わりに消えた・書き換わった行を数えるため。D1）。"""
-        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
-        try:
-            self.seen_events.update(events_digest(conn, max(self.seen_events, default=0)))
-        finally:
-            conn.close()
+        self.seen_events.update(self.read_db(events_digest, max(self.seen_events, default=0)))
 
     def serve_approvals(self):
         """公開の承認待ち（daemon の approvals）を operator の台本どおり人として daemon API で決める。
@@ -1922,6 +1923,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return hits
 
     def root_rows_full(self, conn):
+        conn.row_factory = sqlite3.Row
         rows = conn.execute("SELECT id, status, json FROM tasks WHERE project_id = ? AND "
                             "json_extract(json,'$.parent_id') IS NULL ORDER BY id", (self.pid,)).fetchall()
         return [r for r in rows if r["id"] not in self.setup_tasks]
@@ -1990,6 +1992,7 @@ def main():
         trial.stop()
         trial.stop_broker()
         shutil.rmtree(trial.secret_dir, ignore_errors=True)
+        trial.note_open_decisions_at_end()  # end の前に例外（die の SystemExit を含む）で抜けた試行も、一時 DB を消す前に残す
 
 
 if __name__ == "__main__":

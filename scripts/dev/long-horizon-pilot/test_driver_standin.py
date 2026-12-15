@@ -31,6 +31,16 @@
     既存の試験で検出できない理由: これまでの試験の決定の行は raised_by を持たず、strategy_v2_unanswered は decision_id・reason だけを
     見ていた。実 LLM の C11 の 5 回目の再試行（2026-12-13 01:16Z）の op strategy_v2_unanswered は reason question_names_no_v2_document
     だけで、問いの文と、決定を開いたのが dispatcher の承認か worker の要求かが raw に残らなかった。
+(8) 試行の終わり（end の種類によらず。achieved・wall_limit・blocked と、例外で main を抜ける経路）に、driver は案件の open の
+    決定（key を問わない）を op open_decisions_at_end に 1 回だけ書く（finish では op end の直前）。欄 decisions の各行は id・key・
+    question・needed_before・task_id（と origin・run_id）。open の決定が無ければ decisions は空の配列、DB が読めなければ null で error
+    に理由。他の案件・答えた決定は入れない。op は一時 DB を消す前に self.ops（ops/<trial>.json と ops の log）に入る（試験は op を
+    書いた後に DB の file を消して中身を確かめる）。読み手は project_decisions と read_db（新しい読み手を作らない）。進捗
+    2026-12-07-goal-loop-real-llm/pivot-fix7/driver-end.md。
+    既存の試験で検出できない理由: これまでの driver は代役が答える key（strategy-approve-v2・rejected）の決定だけを読み、他の key の
+    決定や試行の終わりに開いていた決定を raw に書かなかった。実 LLM の C11 の 7 回目の試行 2（6f27c5afa15bb7cc）は phase waiting の
+    まま wall_limit で終わり、試行の後に一時 DB が消えて、何を待っていたかが raw から読めなかった。どの試験も ops に
+    open_decisions_at_end を求めていなかった。
 既存の試験で検出できない理由: これまでの代役は strategy-approve-v1 と reach_record: にだけ答え、test_driver_usage.py の試験もその 2 つ
 だけを見る。stub の C11 new（test-strategy-root-stub.sh）は 1 つ目の root で到達し、9b の経路と v2 の承認・no_progress: を通らない。
 test_driver_usage.py の TrialEnd・QuietInFlight は op strategy_v1 の無い試行で、(5) の v1 の無い側だけを通る。
@@ -275,12 +285,14 @@ class Standin(unittest.TestCase):
     # approval_question の形でない問い（v2 の文書と sha256 を名指さない）。
     FREE_V2_Q = "戦略の版 v2 を承認しますか。approve で承認、reject で却下します。"
 
-    def raised(self, did, key, question, origin, task="T-doc2", run=None, status="open"):
+    def raised(self, did, key, question, origin, task="T-doc2", run=None, status="open", needed_before=None):
         """決定の行（json は DecisionRequest の欄のうち代役が読むもの。raised_by は task_core::DecisionRaisedBy の形）。"""
         raised_by = {"task_id": task, "origin": origin}
         if run is not None:
             raised_by["run_id"] = run
         body = {"id": did, "key": key, "question": question, "raised_by": raised_by}
+        if needed_before is not None:
+            body["needed_before"] = needed_before
         self.sql("INSERT INTO decisions VALUES (?,?,?,?,?,?,?)",
                  (did, task, key, status, json.dumps(body), "2026-01-01T00:00:06Z", None))
 
@@ -391,8 +403,9 @@ class Standin(unittest.TestCase):
         self.assertEqual(len(self.steps("no_progress_unanswered")), 1)
 
     # ---- (3) wait_end の猶予 ----
-    def run_wait_end(self, phases):
-        """偽の時計で wait_end を回す。phases(now) が controller の phase を返す。返り値は (end, 終えた時刻)。"""
+    def run_wait_end(self, phases, poll=lambda: None):
+        """偽の時計で wait_end を回す。phases(now) が controller の phase を返す。poll は daemon の proc.poll（None なら動いている）。
+        返り値は (end, 終えた時刻)。"""
         clock = {"now": 1000.0}
         fake_time = types.SimpleNamespace(time=lambda: clock["now"],
                                           sleep=lambda s: clock.__setitem__("now", clock["now"] + s))
@@ -402,7 +415,7 @@ class Standin(unittest.TestCase):
         t.serve_reach_records = t.serve_strategy_v2 = lambda: 0
         t.controller = lambda: {"state": {"phase": phases(clock["now"] - 1000.0)}}
         t.root_rows = lambda: []
-        t.proc = types.SimpleNamespace(poll=lambda: None)
+        t.proc = types.SimpleNamespace(poll=poll)
         with mock.patch.object(driver, "time", fake_time):
             t.wait_end()
         return t.end, clock["now"] - 1000.0
@@ -450,6 +463,93 @@ class Standin(unittest.TestCase):
         self.t.db = self.tmp / "missing.sqlite3"
         end, at = self.run_wait_end(lambda s: "blocked")
         self.assertEqual((end, at), ("blocked", 0.0))
+
+    # ---- (8) 試行の終わりに開いている決定 ----
+    def open_rows(self):
+        """open の決定 2 件（worker の要求の v2 の承認・planner の決定）と、op に入らない行（答えた決定・他の案件）。"""
+        self.raised("D-w", "strategy-approve-v2", self.FREE_V2_Q, "worker", run="R-work", needed_before=["self"])
+        self.raised("D-p", "pick-route", "どちらの経路で進めるか。", "planner", task="T-doc1", run="R-plan",
+                    needed_before=["fix", "stage:verify"])
+        self.raised("D-done", "strategy-approve-v1", "v1 を承認するか。", "daemon", status="answered", needed_before=["self"])
+        self.raised("D-other", "pick-route", "他の案件の問い。", "worker", task="T-x", needed_before=["self"])
+        # 作成順（created_at が同じなら id 順）。
+        return [{"id": "D-p", "key": "pick-route", "question": "どちらの経路で進めるか。", "needed_before": ["fix", "stage:verify"],
+                 "task_id": "T-doc1", "origin": "planner", "run_id": "R-plan"},
+                {"id": "D-w", "key": "strategy-approve-v2", "question": self.FREE_V2_Q, "needed_before": ["self"],
+                 "task_id": "T-doc2", "origin": "worker", "run_id": "R-work"}]
+
+    def assert_open_decisions_at_end(self, end, want):
+        """op open_decisions_at_end がちょうど 1 行で、end と決定の欄を持つ。一時 DB を消した後に op の中身を読む（op は DB を消す前に
+        self.ops に入っている）。"""
+        self.db.unlink()
+        ops = self.steps("open_decisions_at_end")
+        self.assertEqual(len(ops), 1, f"want one op open_decisions_at_end, got {[o['step'] for o in self.t.ops]}")
+        self.assertEqual(ops[0]["end"], end)
+        self.assertEqual(ops[0]["decisions"], want)
+
+    def test_open_decisions_at_end_achieved(self):
+        want = self.open_rows()
+        end, _ = self.run_wait_end(lambda s: "achieved")
+        self.assertEqual(end, "achieved")
+        self.assert_open_decisions_at_end("achieved", want)
+
+    def test_open_decisions_at_end_wall_limit(self):
+        want = self.open_rows()
+        self.t.a.max_wall_secs = 120
+        end, _ = self.run_wait_end(lambda s: "waiting")
+        self.assertEqual(end, "wall_limit")
+        self.assert_open_decisions_at_end("wall_limit", want)
+        # op end の直前（after_end の pause・drain・daemon の停止より前。op end は ops の最後のまま）に書く。
+        steps = [o["step"] for o in self.t.ops]
+        self.assertEqual(steps[-2:], ["open_decisions_at_end", "end"])
+
+    def test_open_decisions_at_end_unreadable_db_records_the_error(self):
+        """一時 DB が読めない（file が無い・decisions の表が無い）ときも op は 1 行書かれ、decisions は null で error に理由がある。
+        試行の end は変わらない（op strategy_v1 の無い試行。代役の規則は DB を読まない）。"""
+        self.t.ops = []
+        self.t.db = self.tmp / "missing.sqlite3"
+        end, _ = self.run_wait_end(lambda s: "blocked")
+        self.assertEqual(end, "blocked")
+        ops = self.steps("open_decisions_at_end")
+        self.assertEqual([(o["end"], o["decisions"]) for o in ops], [("blocked", None)])
+        self.assertIn("unable to open database file", ops[0]["error"])
+
+    def test_open_decisions_at_end_blocked_without_open_decisions_is_an_empty_list(self):
+        self.raised("D-done", "strategy-approve-v1", "v1 を承認するか。", "daemon", status="answered")
+        end, _ = self.run_wait_end(lambda s: "blocked")
+        self.assertEqual(end, "blocked")
+        self.assert_open_decisions_at_end("blocked", [])
+
+    def run_main(self, run):
+        """driver.main を、試行の run を差し替えた self.t で流す（引数は必須の欄だけ。daemon・broker は起こさない）。"""
+        t = self.t
+        t.run = run
+        t.stop = t.stop_broker = lambda: None
+        t.secret_dir = self.tmp / "secrets"
+        argv = ["driver.py", "--state", str(self.tmp / "state"), "--out", str(self.tmp / "out"), "--fixtures",
+                str(self.tmp), "--bundle", "b", "--celeris", "c", "--script-deploy", "d"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(driver, "Trial", lambda a: t), \
+                mock.patch("builtins.print"), mock.patch.object(sys, "stderr", types.SimpleNamespace(write=lambda s: 0)), \
+                self.assertRaises(SystemExit):
+            driver.main()
+
+    def test_open_decisions_at_end_daemon_exit_leaves_main_with_the_op(self):
+        """wait_end が daemon の停止で die（SystemExit）して end の無いまま main を抜けても、op は 1 回書かれる（end は null）。"""
+        want = self.open_rows()
+        self.t.end = None
+        self.run_main(lambda: self.run_wait_end(lambda s: "waiting", poll=lambda: 1))  # daemon が試行の途中で止まった
+        self.assertIsNone(self.t.end)
+        self.assert_open_decisions_at_end(None, want)
+
+    def test_open_decisions_at_end_once_when_main_exits_after_the_end(self):
+        """end の後（after_end・collect）の例外で main を抜けても、op は end の時の 1 行のまま（2 回目を書かない）。"""
+        want = self.open_rows()
+
+        def run():
+            self.t.finish("blocked", "blocked")
+            driver.die("observation_failed: after the end")
+        self.run_main(run)
+        self.assert_open_decisions_at_end("blocked", want)
 
     # ---- (4) 候補の名 ----
     def test_driver_does_not_name_the_c11_answer_tokens(self):

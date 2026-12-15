@@ -117,6 +117,7 @@ daemon を起こす 3 件は、`new` の起動が 3 s を超える host でし�
 commit（件名）:
 - `tick-git-stall-new-start fix: new の daemon の起動を引き継ぎの観測の窓の外で待ち、偽の git を止める時間を 17 s 以内に収める`
 - `tick-git-stall-new-start record: testing.md の例と進捗を書く`
+- `tick-git-stall-new-start record: 提出時の HEAD の検査の結果を進捗に書く`
 
 ## 本番への移行
 
@@ -124,7 +125,17 @@ commit（件名）:
 
 ## 提出時の HEAD の検査
 
-（検査の後に書く）
+commit『tick-git-stall-new-start record: testing.md の例と進捗を書く』の時点で実行した（この節を足す commit は進捗だけ）。
+main は作業の間に動いていない。`git merge-base HEAD main` は main の先頭（commit『stale-review-findings record: 提出時の HEAD
+の検査の結果を進捗に書く』）で、rebase・merge はしていない。main で `tick_git_stall.rs`・`instance_handoff.rs`・`testing.md` は
+変わっていない。
+- `bash scripts/dev/test-affected.sh`: exit 0（608 s）。対象 crate は celeris・celerisctl。nextest 1007 passed・2 skipped
+  （180 s。`tick_git_stall_*` の 5 件を含む）、script bundle の SKIP 0 件。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。
+- `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`: exit 0、verdict pass、finding 739 件はすべて existing
+  （new 0・worsened 0）。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。
 
 ## 未解決事項
 

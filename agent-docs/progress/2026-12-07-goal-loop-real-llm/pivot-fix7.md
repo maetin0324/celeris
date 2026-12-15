@@ -8,7 +8,7 @@ updated: 2026-12-15
 # pivot-fix7 closeout — worker の承認の問いを決まった形で開き、試行の終わりに開いている決定を raw に残す
 
 完了日: 2026-12-15。基準は `$CELERIS_WU_BASE`（task 全体の差分は commit「integrate wu/pivot-fix6 (phase pivot-fix6)」との比較）。closeout と、その後の
-unit adr-d2（計画 v3）は文書だけを変えた。
+unit adr-d2（計画 v3）・unit integ-disk（計画 v4）は文書だけを変えた。
 
 ## 結論
 
@@ -141,6 +141,29 @@ stub で確かめていないこと:
 - 607 秒の CoS run が何をしたか。拒否された CoS の操作 2 件の中身。
 - 試行 1 と同じ原因だったか。試行 2 には op `strategy_v2_unanswered` が無いので、同じとは言えない。
 
+## 段 adr-fix の統合の失敗（integrate-adr-fix）
+
+計画 v3 の段 adr-fix の統合（integrate-adr-fix）は、daemon の検査 `bash scripts/dev/test-affected.sh` で落ちた。原因は host の `/local` の空き容量の不足で、
+この task の差分とは関係しない。統合の対象は unit adr-d2 の文書の変更（ADR と pivot-fix7.md）だけで、この task の code（段 repro・verify で統合済み）は変わっていない。
+同じ統合の文書の 4 検査（doc の link・ADR の番号・進捗の索引・`open_decisions_at_end_` の 6 件）は通った（計画 v4 の記述による。隣の log
+`1797367185336-5.log` で読めたのは前の 3 つの `ok` まで）。
+
+- log: `/local/celeris/data/workspaces/01M9WPT84ZFPJFX1ZACGX82HNN/integration-checks/integrate-adr-fix/1797367185336-4.log`（unit integ-disk が読んだ。数値はこの log から取った）。
+- 対象: 基準が `git merge-base HEAD main` なので全 crate が対象になった（web の tsc・unit、control-ts、ts-verify も走った）。
+- nextest の結果: `Summary [ 921.643s] 9137 tests run: 9116 passed (16 slow), 21 failed, 36 skipped`。
+- 落ちた 21 件はすべて tests/e2e の試験である。内訳は api_scenarios 4・cluster_scenarios 2・codex_account_pool_scenarios 1・delegation_scenarios 5・
+  multi_account_scenarios 3・phase7_scenarios 5・plan_scenarios 1。17 件は 60.47〜60.88 秒、api_scenarios の 3 件は 121.1 秒、1 件は 67.5 秒で落ちた。
+  11 件の失敗の文は「celeris did not reach idle within 60s」である。残りの 10 件も「not all tasks finished (no progress for 60s, …)」
+  「task … did not reach a terminal state」「slow run never appeared in /daemon」など、run が起きずに待ちが切れた失敗である。
+- 原因: 2026-12-15 21:07:32Z〜21:08:40Z（21:07〜21:09Z）に、e2e の一時 daemon が次の警告を 34 回出し、run を起こさなかった。
+  `WARN task_dispatch::host_maintenance: dispatch paused for disk space body=ディスク不足 (infra): <一時 dir>/workspaces: 30.1 GB free (minimum 32.2 GB = 10% of 322.1 GB). 新規 run を保留します。`
+  空きは 21:07:32Z に 30.9 GB（16 回）、21:08:40Z までに 30.1 GB（18 回）だった。同じ時刻に `disk_watch` が `/local` の使用率 90.35〜90.60% を警告した。
+  21:09:31Z の一時 daemon の `/daemon` の snapshot でも、scratch の admission は `free_bytes` 29802496000・`reserve_bytes` 32212254720・`pressure` emergency だった。
+  e2e の一時 daemon も本番と同じ「空きが容量の 10% 未満なら新規 run を保留する」下限を使うので、run が起きずに idle の待ちが 60 秒で切れた。
+- その後: 計画 v4 の作成時に `/local` の空きは 62 GB（80%）に戻った。unit integ-disk の開始時（2026-12-15 22:40Z）は 55 GB（82%）だった。
+- 直し: この task の code・試験・ADR・runbook は変えない。同じ差分を空きのある host で統合し直す（計画 v4 の integrate-adr-fix）。
+  e2e の試験が host の空き容量で落ちる件は「提案」の 3 に書いた。
+
 ## 受け入れ条件ごとの結果
 
 task の受け入れ条件（番号は最終レビューの条件の番号）:
@@ -222,6 +245,10 @@ ADR の D2 の文を `driver.py` の `finish`・`note_open_decisions_at_end`・`
 
 1. 次の試行で `decisions` が `[]` のまま waiting で終わったら、end の時点で API の task の view の `waits` を読んで op に足す。
 2. driver が例外で抜けたときも ops を `ops/<trial>.json` に書く。
+3. 別 task: e2e の試験（tests/e2e）が host の空き容量で落ちないようにする。e2e の一時 daemon は本番と同じ disk の下限（空きが容量の 10% 未満なら
+   `dispatch paused for disk space`）を使うので、`/local` の空きが 32.2 GB を切ると run が起きず、idle の待ち 60 秒で落ちる（上の「段 adr-fix の統合の失敗」、21 件）。
+   e2e の一時 daemon の config で disk の下限を外すか小さくし、空き容量の判定そのものは専用の試験で確かめる。直すまでは、統合の検査が e2e の 60 秒の待ちで
+   まとめて落ちたら、log の `dispatch paused for disk space` を先に見る。
 
 ## 本番への移行
 
@@ -243,6 +270,7 @@ ADR の D2 の文を `driver.py` の `finish`・`note_open_decisions_at_end`・`
 
 ## commit（件名）
 
+- integ-disk: `pivot-fix7 integ-disk: 段 adr-fix の統合の失敗（host の空き容量）を記録する`・`pivot-fix7 integ-disk: 記録に提出時の検査を足す`
 - adr-d2: `pivot-fix7 adr-d2: ADR 付記 D2 の文を driver.py の実装に合わせる`・`pivot-fix7 adr-d2: 記録に提出時の検査を足す`
 - closeout: `pivot-fix7 closeout: 記録と runbook の確認`
 - repro-question: `pivot-fix7 repro-question: ADR 付記と直す前に落ちる worker_approval_question_ 試験`・`pivot-fix7 repro-question: 記録から試行の hex の id を外す`・

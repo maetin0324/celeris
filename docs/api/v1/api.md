@@ -3881,7 +3881,8 @@ browser wait が参照していれば 409 `site_policy_in_use`（`node_ids`・`w
 `harness_version`・`repo`・`base_commit`・`check_timeout_secs`・`status`・`run_id`・`decision_id`・`worktree_path`・`check_exit`・
 `timed_out`・`error`・`created_at`・`started_at`・`finished_at`。`check_cmd` と `objective` は返さない。
 `worktree_path` は daemon が作業ツリーの用意を始めた tick から入る（試行が `queued` のまま用意と予約枠を待つ間も）。run を起こさないまま
-終端（`cancelled` / `error`）になった試行は、daemon が作業ツリーを片付けた後 `null` に戻る（ADR 2026-12-13-tick-git-nfs-stall §23）。
+終端（`cancelled` / `error`）になった試行は、daemon が作業ツリーを片付けた後 `null` に戻る（用意の git が走っている間に終端になった試行は、
+その git が返った後の tick で片付ける。ADR 2026-12-13-tick-git-nfs-stall §23 と付記）。
 未知の `status` は 400 `eval_trial_invalid`、未知の query は 400 `bad_request`。
 
 #### 3.133.3 `POST /routing-eval/trials/{trial_id}/cancel` → 200 `EvalTrialView`

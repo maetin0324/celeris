@@ -18,6 +18,9 @@ updated: 2026-12-15
 - attempt 2（2 本目の review の条件 8 の不合格と、CoS の comment の 2 点）: 評価 run の作業ツリーの場所を用意を始める tick で行に書き、run を
   起こさないまま終端になった試行（取り消し・後の tick の起動の失敗）の作業ツリーと `.git/worktrees` の登録を片付ける（下の「2 本目の review への
   対応」）。worker の thread を起こせないときに tick が他の worker の git を待つ指摘は該当し、直した。「本番への移行」の表の名前を直した。
+- attempt 3（3 本目の review の条件 8 の不合格と CoS の comment の 4 点）: 用意の `git worktree add` が**走っている間**に試行が終端（取り消し・後の
+  tick の起動の失敗）になる場合と実効の root が変わる場合も、作業ツリーと `.git/worktrees` の登録を片付ける（下の「3 本目の review への対応」）。
+  main（596d6b8f）に rebase した。
 - 01M9R6N4KZH4 の提案 2（`task_ops::delivery::begin` の打ち切り）・提案 4（D3 の notice・`is_dirty`・D5 の残り）・提案 5（登録 repo の置き場・NFS・host の
   設定）には手を入れていない。DB・config・systemd は変えていない。
 
@@ -44,6 +47,9 @@ commit（基準 `git merge-base HEAD main` から）:
 - attempt 2: `offtick-rest repro: 評価 run の作業ツリーを tick の外で用意した後に試行が終端（取り消し・後の tick の起動の失敗）になっても作業ツリーと登録が消えること、worker の thread を起こせない鍵が他の鍵の worker を待たないことを確かめる試験（直す前は落ちる）`
 - attempt 2: `offtick-rest fix: 評価 run の作業ツリーの場所を queued に戻す更新で行に書き（EvalUnstartedUpdate::Requeue）、run を起こさないまま終端になった試行の作業ツリーは起動の失敗・回復の走査が片付けて場所を消す（ForgetWorktree）。fail_eval_trial と fail_and_cleanup_eval_trial を 1 つにする。OffTickAnswers は thread を起こせない鍵の答えをその場で返し、他の鍵の worker を待たない`
 - attempt 2: `offtick-rest record: 2 本目の review への対応（ADR §23 付記）・本番への移行の表の名前・API の worktree_path の説明・提出時の HEAD の検査を進捗に書く`
+- attempt 3: `offtick-rest repro: 評価 run の用意（git worktree add）が走っている間に試行が終端（取り消し・後の tick の起動の失敗）になる・実効の root が変わると作業ツリーと登録が残ること、仕事が変わると同じ鍵の worker を 2 本起こすことを確かめる試験（直す前は 4 件落ちる）`
+- attempt 3: `offtick-rest fix: 評価 run の用意の worker（git worktree add）が走っている間は、その場所を片付けず行の場所も消さず（remove_eval_trial_files）、場所を変えない（start_eval_trial は queued に戻すだけ）。worker が終わった後の回復の走査・起動が片付ける。OffTickAnswers は仕事が変わっても同じ鍵の worker が走っている間は新しい worker を起こさない`
+- attempt 3: `offtick-rest record: 3 本目の review への対応（ADR §23 の付記 attempt 3 と文の直し、eval_trial_unclaim の置き換えの付記）と進捗`
 
 主な変更:
 - `crates/task-dispatch/src/offtick_answers.rs`（新規）: 鍵ごとの worker と答えの表 `OffTickAnswers<K, J: OffTickJob>`（取り出したら捨てる・仕事が
@@ -68,6 +74,14 @@ commit（基準 `git merge-base HEAD main` から）:
 - attempt 2: `crates/task-dispatch/src/offtick_answers.rs`: thread を起こせない鍵はその鍵の答えだけをその場で返す（`join_all` を呼ばない）。`wait_here` も
   その鍵の worker だけ待つ。試験用の `fail_next_spawn`。
 - attempt 2: `docs/api/v1/api.md` 3.133.2: `worktree_path` が入る時期と `null` に戻る条件。
+- attempt 3: `crates/task-dispatch/src/offtick_answers.rs`: `take_or_start` は仕事が変わっても同じ鍵の worker が走っている間は起こさない（鍵ごとに
+  worker は高々 1 本）。`is_running`。
+- attempt 3: `crates/task-dispatch/src/host_maintenance.rs`: `eval_worktree_preparing`。`crates/task-dispatch/src/eval_prepare.rs`: `requeue`（`queued` に
+  戻す更新と warn。dispatcher の 3 か所の写しを 1 つに）。
+- attempt 3: `crates/task-dispatch/src/dispatcher/eval_trials.rs`: `remove_eval_trial_files` は用意の worker が走っている間は作業ツリーの片付けと
+  `ForgetWorktree` を見送る。`start_eval_trial` は用意の worker が走っていれば場所を変えずに `queued` に戻す。
+- attempt 3: 試験 `crates/task-dispatch/src/dispatcher/tests/eval_trial_dispatch/prep_terminal.rs`（新規、3 件）と `offtick_answers` の 1 件。
+- attempt 3: ADR `2026-10-14-eval-trial-skip-full-source.md`・`2026-10-11-llm-source-model-routing-evaluation.md` に `eval_trial_unclaim` の置き換えの付記。
 
 ## 試験の結果
 - 直す前（commit『offtick-rest repro: …』の時点）: `cargo nextest run -p task-dispatch -p celeris -E 'test(tick_git_stall_eval_start) | test(tick_git_stall_root_done_facts) | test(tick_git_stall_doc_gardener) | test(root_done_row_waiting_on_delivery)'`
@@ -81,6 +95,13 @@ commit（基準 `git merge-base HEAD main` から）:
 - attempt 2、直した後: 同じ 4 件と store の `prepared_worktree_is_recorded_while_queued_and_forgotten_once_removed` → 5 passed。
   `-p task-dispatch -p task-core -E 'test(/eval_trial/) | test(/eval_/) | test(tick_git_stall_eval) | test(/offtick_answers/) | test(/store::eval_trials/)'`
   → 38 passed（store を 1 つの method にまとめた後も同じ）。
+- attempt 3、直す前（commit『offtick-rest repro: 評価 run の用意（git worktree add）が走っている間に…』の時点）:
+  `cargo nextest run -p task-dispatch --lib -E 'test(prep_terminal) | test(job_change_waits)'` → 4 件とも failed（exit 100）。dispatcher の 3 件は
+  「取り消した試行の作業ツリーは消える」「起動に失敗した試行の作業ツリーは消える」「前の場所の作業ツリーは消える」の assert（各 0.4 s。gate を開けて
+  worker を join した後も作業ツリーが残った）、offtick の 1 件は「a が終わった後に a の答えを捨てて b を起こす」の assert（走っている a を捨てて b を
+  起こしていたので、b の答えが既にあった）。
+- attempt 3、直した後: `-E 'test(prep_terminal) | test(offtick_answers) | test(eval_trial) | test(tick_git_stall_eval) | test(eval_)'` → 34 passed。
+  `-E 'test(root_done) | test(tick_git_stall)'`（`OffTickAnswers` のもう 1 つの使い手と偽の git の試験）→ 38 passed。
 - 提出時の HEAD の検査は下の節。
 
 ## 本番への移行（昇格後に運用者が読むだけで確かめる手順）
@@ -96,7 +117,9 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 3. GUI・API: root 完了の要約の行（`root_done_summaries`）は進捗ファイルの読みの間 new（または queued）のまま、評価 run の試行は worktree の用意の間
    `queued` のまま（`GET /api/v1/routing-eval/trials` の `worktree_path` は用意を始めた tick から入る）見え、ふつう次の tick で今までと同じ遷移
    （CoS の入力・fallback の通知、`running`）になる。用意の後に取り消した試行は次の tick の log `removing the prepared work tree of a trial that never ran`
-   （info）の後に作業ツリーが消え、`worktree_path` が `null` に戻る。
+   （info）の後に作業ツリーが消え、`worktree_path` が `null` に戻る。用意の git が走っている間に取り消した・起動に失敗した試行は、git が返るまで
+   `cancelled`・`error` のまま `worktree_path` が入って見え（debug log `the work tree is still being prepared`）、git が返った後の tick で同じ log の後に
+   消える。
 4. codex の run（`workspace-write`）: `git_admin_dirs` が 30 s で打ち切られたら `git admin dirs: git timed out; adding none`（warn）が出て、その run は
    作業ツリーの git 管理領域を `--add-dir` で足さない（commit が read-only で失敗しうる。今までは run の起動そのものが止まっていた）。
 5. 中止の片付けで `branch_exists` が答えなかったら、片付けの log に不明（`Unknown`）が出てブランチが残る（今までは片付いたと記録しえた）。
@@ -121,10 +144,27 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
   `wait_here_joins_only_the_started_key` で確かめる（受け取った合図まで返らない仕事で、実時間に依らない。5 s の見張りは直す前に落とすためだけ）。
 - 1 本目の reviewer の条件 8 の 1 件目（用意の間の取り消し）は 2 本目の不合格と同じ欠陥で、上で直した。
 
+## 3 本目の review への対応（attempt 3）
+- 条件 8（reviewer run 01M9XF3G4HA0 の不合格）: 用意の `git worktree add` が走っている間の終端で作業ツリーが残った。原因は reviewer の読みどおり
+  （取り消しの直後の走査がまだ無い場所を空振りで片付け、`ForgetWorktree` が行の場所を消した）。直し方と選択肢は ADR §23 の付記 2026-12-15（attempt 3）。
+  要点: 用意の worker が走っている間は、その試行の場所を片付けない・行の場所を消さない・場所を変えない。worker が終わった後の tick の回復の走査
+  （終端の行）か起動（`queued` の行）が片付ける。`OffTickAnswers::take_or_start` は仕事が変わっても同じ鍵の worker が走っている間は起こさない
+  （root の変更で走っている worker を捨てていた）。取り消し・(a) 起動の失敗・(b) root の変更のそれぞれに試験を足し、直す前の commit で落ちることを
+  確かめた（上の「試験の結果」）。(a)・(b) は予約枠 2 で再現する（枠 1 なら用意の worker が枠を埋め、用意の間の tick は同じ試行を claim しない）。
+- 条件 4 の文書の不正確さ 2 点: ADR §23 の attempt 2 の付記の「用意の後に取り消された試行は回復の走査が片付ける」を「用意が終わった後に…（用意の
+  間の取り消しは attempt 3 の付記）」に直した。場所 `<root>/eval/<trial_id>/tree` を `repo`（`EVAL_WORKTREE_DIR`）に直した（2 か所）。
+- advisory（health:removal_missing）: `eval_trial_unclaim` の置き換えの付記を `2026-10-14-eval-trial-skip-full-source.md` と
+  `2026-10-11-llm-source-model-routing-evaluation.md` に足し、§23 の brief の `eval_trial_unclaim` にも置き換えを書いた。
+- advisory（health:duplicate_implementation、`doc_gardener/tests.rs` の偽の git）: 直していない（下の未解決事項）。
+- main の取り込み: main 596d6b8f に rebase した（衝突なし）。
+
 ## 未解決事項
+- `crates/celeris/src/doc_gardener/tests.rs` の偽の git は task-dispatch の `GitGate` と同じ形の写し（reviewer の advisory）。crate が違い、
+  `GitGate` は task-dispatch の `#[cfg(test)]` の中にあるので、共有するには試験用の crate か feature が要る。この task では寄せていない。
 - main の進捗 `2026-12-14-dep-wait-offtick.md:89` と `2026-12-14-repair-finish-offtick.md:92` の「本番への移行」も存在しない表 `celeris_instances` を
   指している（正しくは `daemon_instances`）。別の task の進捗なのでこの task では直していない。
-- 実効の root（local-machine settings）が用意と起動の間に変わった試行は、前の root の作業ツリーを先に片付けてから新しい root に用意し直す。前の root が
+- 実効の root（local-machine settings）が用意と起動の間に変わった試行は、前の root の用意の git が終わるのを待ち、前の場所を片付けてから新しい root に
+  用意し直す。前の root が
   今の実効の root でも固定なしの root でもなければ、今までの終端の片付けと同じく root の外として消さずに warn だけ残す。
 - 表の #16（review の判定の材料）・#18（run の文脈の `repo_doc_items`）と、§20 が残した段の統合・WU の完了処理の git は tick に残る。
 - live handoff の間に旧い daemon の評価 run の用意の git が残り、新しい daemon の用意と同じ worktree に重なると、試行が `error` になりうる（ADR §23）。

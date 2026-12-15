@@ -334,3 +334,10 @@ config reader は lane 列の harness/source/model と互換 route を検査し�
 ## 付記 2026-10-22: 根拠表は lane ごと・完了単位の本番結果から作る
 
 根拠表の作り方（run 単位の評価 trial の合格率・中央値）は、[2026-10-22-harness-balance-and-lane-first-routing](2026-10-22-harness-balance-and-lane-first-routing.md) D5〜D7 で置き換わる。鍵に `lane` が入り、行は task / WU の完了単位の本番結果（propensity 重み付け）から daemon が定期的に書く。`routing-eval aggregate --write-evidence` は撤去した（評価 trial の集計・レポートは残る）。
+
+## 付記 2026-12-15: 試行の unclaim の method と起動の worktree
+
+D1 の受け口の 1. の `eval_trial_unclaim` は `eval_trial_update_unstarted(trial_id, EvalUnstartedUpdate)` に置き換えた（`Requeue` が unclaim、
+`ForgetWorktree` は run を起こさないまま片付けた作業ツリーの場所を消す）。4. の起動の `git worktree add` は tick の外の worker が用意し、用意が
+終わるまで試行は `queued` に戻る（ADR [2026-12-13-tick-git-nfs-stall](2026-12-13-tick-git-nfs-stall.md) §23 と付記。task 01M9TKRZ7966JJ4ZQZ1GJFY6M6）。
+状態遷移（`running → queued` は run 未記録のときだけ）は変わらない。

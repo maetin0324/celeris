@@ -1104,7 +1104,8 @@ task 01M9TKRZ7966JJ4ZQZ1GJFY6M6（進捗 `agent-docs/progress/2026-12-15-offtick
    - #14 **採用**: 進捗ファイルの読みを root（task）ごとの worker で走らせ、答えが無ければ行を今の状態（new・queued）のまま戻す。答えは process の
      中だけ。他: 行の状態（DB の `root_done_summaries.state`）に「事実を集める」段を足す: 再起動を跨げるが、migration・task-core の型の変更になり、
      答えは git の状態から作り直せる（§20 と同じ理由で採らない）。
-   - #15 **採用**: 試行ごとの worker で worktree を用意し、答えが無ければ試行を `queued` に戻して（`eval_trial_unclaim`。attempts を消費しない）
+   - #15 **採用**: 試行ごとの worker で worktree を用意し、答えが無ければ試行を `queued` に戻して（当時の `eval_trial_unclaim`。attempt 2 で
+     `eval_trial_update_unstarted` の `Requeue` に置き換えた。attempts を消費しない）
      その source を同じ tick で飛ばす（起動の見送り）。答えが揃った後の tick が claim・admission・route をやり直して評価 run を起こす。他: claim した
      まま（`running`）待つ: admission と起動が別の tick に分かれ、回復（`reconcile_eval_trials`）に「用意中の running」を足す必要がある。採らない。
    - #17 **採用**: pass ごと blocking worker へ（配送の pass と同じ形。`SingleFlight` で同時に 1 本）。他: `resolve_default_branch` だけを移す:
@@ -1211,8 +1212,8 @@ NFS・host の設定）には手を入れていない。表の #16・#18 と、�
      片付け、片付けを回した印に同じ method の `ForgetWorktree`（run 未記録の行だけ）で場所を消す。
    - 他 1: 印を process の中（片付けた試行 id の集合）に持つ: 再起動のたびに取り消し済みの試行の数だけ `git worktree remove` が走り、dir が無いので
      root の検査が warn を出し続ける。採らない。
-   - 他 2: 「片付けた」列を足す（migration）: 列を足すほどの情報ではない。run を起こさないまま終わった試行の場所は `<root>/eval/<trial_id>/tree`
-     から導け、結果（`status`・`error`・`finished_at`・`check_exit`）はそのまま残る。採らない。
+   - 他 2: 「片付けた」列を足す（migration）: 列を足すほどの情報ではない。run を起こさないまま終わった試行の場所は `<root>/eval/<trial_id>/repo`
+     （`EVAL_WORKTREE_DIR`）から導け、結果（`status`・`error`・`finished_at`・`check_exit`）はそのまま残る。採らない。
    - 他 3: 用意の答えを捨てるとき（600 s）に worker が消す: 取り消しから 600 s 残り、daemon の入れ替えで知識が消える。採らない。
    - worker を起こせないとき: その鍵の答え（`Err`）だけをその場で返し、他の鍵の worker を待たない。`wait_here` もその鍵の worker だけ待つ。
 5. 新しい状態・分岐・fallback・port: 行の `worktree_path` が「用意中（`queued` の間も）」から入る。回復の走査の 1 つの腕。試験用の
@@ -1227,7 +1228,7 @@ NFS・host の設定）には手を入れていない。表の #16・#18 と、�
    （`spawn_failure_answers_its_own_key_without_waiting_for_other_workers`・`wait_here_joins_only_the_started_key`）。
 
 決定:
-- `start_eval_trial` は route・root・scratch の判定の後、行の `worktree_path` が今回の場所（実効の root の `eval/<trial_id>/tree`）と違えば
+- `start_eval_trial` は route・root・scratch の判定の後、行の `worktree_path` が今回の場所（実効の root の `eval/<trial_id>/repo`）と違えば
   前の場所を先に片付け（root が変わった試行）、今回の場所を試行の値として持って答えを取る。答えが無ければ `Requeue { prepared_worktree }` で
   `queued` に戻す（同じ UPDATE で場所が行に入る）。答えが失敗なら `fail_eval_trial` が今回の場所で片付ける（本番では前の tick の見送りで行にも
   入っている）。GUI・API（`GET /routing-eval/trials`）には `queued` のまま `worktree_path` が入って見える。
@@ -1240,7 +1241,54 @@ NFS・host の設定）には手を入れていない。表の #16・#18 と、�
   run 未記録の行、`ForgetWorktree` は run 未記録の行だけに効き、run を起こした試行の場所（採点・GUI が読む）は変えない。消すのは run を
   起こさないまま終わった試行の、導ける場所だけ（`no-data-loss` の結果の行は触らない）。
 - daemon の再起動: 用意の途中で終わった試行は `queued` で場所つきで残り、次の daemon の claim が同じ場所で用意をやり直す（worker が前の dir を消して
-  作り直す）。用意の後に取り消された試行は次の daemon の最初の回復の走査が片付ける。`--mode verify` の dispatcher（instance id 無し）は
+  作り直す）。用意が終わった後に取り消された試行は次の daemon の最初の回復の走査が片付ける（用意の worker が走っている間の取り消しは下の
+  attempt 3 の付記）。`--mode verify` の dispatcher（instance id 無し）は
   `remove_eval_trial_files` が何もしないので DB にも書かない（eval-verify-isolation D1）。
 - `OffTickAnswers::take_or_start`: thread を起こせなかった鍵は `Err` の答えをその場で返す（`warn` `could not start the off-tick worker`。#15 は試行が
   `worktree: eval-worktree worker: …` の `error`、#14 は「読めない」）。`wait_here` はその鍵の worker だけ待つ。
+
+### 付記 2026-12-15（attempt 3）: 用意の worker が走っている間の終端・場所の変更
+
+3 本目の review（条件 8）の指摘: attempt 2 が直したのは用意（`git worktree add`）が終わった後の終端だけで、用意の worker が走っている間に試行が
+終端になると作業ツリーと `.git/worktrees` の登録が残る。(1) 取り消しの直後の回復の走査が `remove_eval_trial_files` を呼ぶと、まだ作られていない
+場所でも `eval_path_within` は親の実 path で `Ok` を返し、片付けの worker は空振りする。(2) 同じ呼び出しの `ForgetWorktree` が行の場所を消すので、
+後で git が作った作業ツリーをどの経路も片付けない。同じ形: 後の tick の起動の失敗（route・root・scratch。予約枠が 2 以上なら用意の間の tick が同じ
+試行をもう一度 claim する）、実効の root の変更（`OffTickAnswers::take_or_start` が仕事の変わった走っている worker を捨て、前の場所をすぐ片付けた）。
+
+実装前 brief:
+1. 原因: 片付け（`remove_eval_trial_files`）と場所の付け替え（`start_eval_trial`）が、その場所をまだ作っている git（用意の worker）の終わりを
+   見ていなかった。`take_or_start` は仕事が変わると走っている worker を表から外し（thread は git を待ち続ける）、同じ鍵の 2 本目を起こした。
+2. owner: 走っている worker を知るのは `crate::offtick_answers::OffTickAnswers`（鍵ごとの flight）。片付けの持ち主は `remove_eval_trial_files`、
+   場所の付け替えは `start_eval_trial`。
+3. 再利用: attempt 2 の行の場所（`Requeue`・`ForgetWorktree`）と回復の走査の腕、§17 の片付けの worker、`GitGate`（`worktree add` を止める）。
+4. 選択肢:
+   - **採用**: 用意の worker が走っている間は、その試行の場所を片付けない・行の場所を消さない・場所を変えない。worker が終わった後の tick の回復の
+     走査（終端の行）か起動（`queued` の行。root が変わっていれば前の場所を片付けてから用意し直す）が片付ける。`take_or_start` は仕事が変わっても
+     同じ鍵の worker が走っている間は起こさない（鍵ごとに worker は高々 1 本。§23 の module の注釈どおり）。
+   - 他 1: worker に取り消しの印を渡し、git が返った後に worker 自身が消す: 片付けの経路（§17 の worker・root の検査）が 2 つになる。採らない。
+   - 他 2: 取り消し・起動の失敗の後に作業ツリーが現れるまで片付けを繰り返す: いつ現れるかを決める出来事が無い（git の終わりを見る以外に無い）。採らない。
+5. 新しい状態・分岐・fallback・port: `OffTickAnswers::is_running`（鍵ごとの問い合わせ）と `HostMaintenance::eval_worktree_preparing`。
+   `remove_eval_trial_files`・`start_eval_trial` の「用意中なら見送る」分岐。状態・fallback・port は無し。
+6. 撤去: `take_or_start` の「仕事が変われば走っている worker も捨てる」挙動。`Requeue` の更新と warn の 3 か所の写しは `eval_prepare::requeue` に
+   1 つにした。
+7. 不変条件と試験（`dispatcher/tests/eval_trial_dispatch/prep_terminal.rs`。どれも `GitGate("worktree add")` で git を止め、`gate.blocked()` を
+   待ってから終端・変更を起こし、gate を開けて worker を join した後に片付けを確かめる）:
+   `eval_trial_cancelled_while_its_worktree_add_runs_is_cleaned_up`（取り消し）・
+   `eval_trial_failing_to_start_while_its_worktree_add_runs_is_cleaned_up`（scratch の無効化による起動の失敗。予約枠 2）・
+   `eval_trial_root_changed_while_its_worktree_add_runs_cleans_the_old_place`（実効の root の変更。前の場所が消え、評価 run は新しい root で 1 回）。
+   `offtick_answers::tests::job_change_waits_for_the_running_worker_of_the_same_key`（同じ鍵の worker は高々 1 本）。4 件とも直す前の code では落ちる
+   （commit『offtick-rest repro: 評価 run の用意（git worktree add）が走っている間に…』の時点）。
+
+決定:
+- `remove_eval_trial_files` は試行の用意の worker が走っていれば作業ツリーの片付けと `ForgetWorktree` を見送る（debug log `the work tree is still
+  being prepared`）。行の場所は残り、worker が終わった後の tick の `reconcile_eval_trials`（`cancelled`・`error` で `run_id` が無く場所がある行）が
+  片付けて場所を消す。scratch の target の片付けはそのまま（用意は target を作らない）。
+- `start_eval_trial` は route・root・scratch の判定の後、用意の worker が走っていれば行の場所を変えずに `queued` に戻して `Ok(false)` を返す。
+  worker が終わった後の tick で、場所が変わっていれば前の場所を片付けてから新しい場所の用意を起こす。
+- `OffTickAnswers::take_or_start` は、仕事が変わっても同じ鍵の worker が走っている間は `None`（見送り）を返し、終わった後に前の答えを捨てて新しい
+  仕事の worker を起こす。#14（root 完了の要約の進捗ファイルの読み）も同じ規則になる（head が変わった読みは前の読みの終わり、最長で読み取りの上限
+  30 s を待つ）。
+- 結果を待つ間の見え方: 終端になった試行は `cancelled`・`error` のまま `worktree_path` が入って見え（GUI・`GET /routing-eval/trials`）、用意の
+  git が返った後の tick で場所が消える。root が変わった試行は前の場所で `queued` のまま見え、git が返った後の tick で新しい場所に変わる。
+- daemon の再起動: worker は process とともに消える。終端の行は場所が残っているので、次の daemon の最初の回復の走査が片付ける（前の process の
+  git の子が後で作り終えた場合は、§16 の切り離しの後の残りで、上の「live handoff」の項と同じ扱い）。

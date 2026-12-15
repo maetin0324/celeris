@@ -33,3 +33,10 @@ tick を終えていた。先頭が claude の試行だと、後ろの codex の
 - 試験（`crates/task-dispatch/src/dispatcher/tests/eval_trial_dispatch.rs`）:
   `eval_trial_full_account_does_not_block_other_source_in_same_tick`（p1 ×3 が先頭・p1 の枠 1、後ろの p2 が同じ tick で起動）、
   `eval_trial_tick_claims_each_trial_at_most_once`（p1 だけ 3 件と 300 件で tick の lock count が同じ、deferred の試行は 1 度だけ戻る）。
+
+### 付記 2026-12-15: `eval_trial_unclaim` の置き換え
+
+`SqliteStore::eval_trial_unclaim` は `eval_trial_update_unstarted(trial_id, EvalUnstartedUpdate::Requeue { prepared_worktree: None })` に置き換えた
+（task 01M9TKRZ7966JJ4ZQZ1GJFY6M6。ADR [2026-12-13-tick-git-nfs-stall](2026-12-13-tick-git-nfs-stall.md) §23 の付記 attempt 2）。dispatcher からは
+`crate::eval_prepare::requeue` を通す。deferred の試行を `queued` に戻す意味（claim 済み・run 未記録の行だけ、attempts を消費しない）と D1・D2 は
+変わらない。

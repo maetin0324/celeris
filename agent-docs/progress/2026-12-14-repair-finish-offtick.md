@@ -2,7 +2,7 @@
 title: 統合の repair の WU の run の完了処理（worker_finish::repair_git）の git を tick の外の worker へ移す（ADR tick-git-nfs-stall §22）
 tasks: [01M9TKRZ53Q50CC1CQ03FV1N1Q]
 status: done
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 # 統合の repair の WU の run の完了処理（worker_finish::repair_git）の git を tick の外の worker へ移す（ADR tick-git-nfs-stall §22）
 
@@ -44,7 +44,7 @@ updated: 2026-12-14
 - `crates/task-dispatch/src/execution_coordination.rs`: `ProcessTable` の欄 `repair_finish` と `repair_finish()`、`holds_task` に読みの worker を足した。
   `offtick_pending`（§20・§21・§22 の pending の和）を足し、`dep_reads()` は試験だけに残した。`set_git_wait_here` が `repair_finish` にも写す。
   structure guard の field の一覧に `repair_finish` を足した。`ProcessTable::holds_run`（`checking` と `repair_finish` の和）を足し、`is_checking` は
-  試験だけに残した。
+  試験だけに残した。`ProcessTable::in_flight` に読みの run の数（`RepairFinishRuns::in_flight`）を足した（attempt 3）。
 - `crates/task-dispatch/src/dispatcher/ownerless_runs.rs`（高 risk の path class `lease`）: `holds_run_in_hand` と `holds_run_or_check` が
   `is_checking` の代わりに `holds_run` を使う（2 行と doc）。
 - `crates/task-dispatch/src/dispatcher.rs`: `report.offtick_pending` を `self.coord.offtick_pending()` にした（2 行 → 1 行）。
@@ -65,6 +65,10 @@ commit（件名）:
 - `repair-finish-offtick repro: 検査の後の読みの間も run が手元にあり、result.json からもう一度確定しないことを確かめる（直す前は落ちる）`
 - `repair-finish-offtick fix: 完了処理の読みの run を holds_run_or_check・holds_run_in_hand に数え（ProcessTable::holds_run）、確定が取り出さなかった答えを pending で外す（600 s の捨てを置き換える）`
 - `repair-finish-offtick record: attempt 2（読みの間の run の手元・答えの外し方）を ADR §22 と進捗に書く`
+- `repair-finish-offtick record: attempt 2 の提出時の HEAD の検査の結果を進捗に書く`
+- `repair-finish-offtick repro: 検査の後の読みの間も in_flight に数えることを確かめる（直す前は落ちる）`
+- `repair-finish-offtick fix: 完了処理の読みを手元に持つ run を ProcessTable::in_flight に数える（検査の後の読みの間に draining の daemon が exit しない）`
+- `repair-finish-offtick record: attempt 3（drain の待ち・停止時の扱いの訂正）を ADR §22 と進捗に書く`
 
 ## 試験の結果
 - 直す前の code（repro の commit の上で、fix の src を基準の版に戻して実行）: `cargo nextest run -p task-dispatch tick_git_stall_repair_finish` は
@@ -137,3 +141,22 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 - `cargo fmt --all -- --check`: exit 0。
 - `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`: exit 0、verdict pass、finding 739 件はすべて existing（new 0・worsened 0）。
 - `sh scripts/dev/progress-index.sh --check`: exit 0。
+
+## 再提出（attempt 3）
+2 回目の review も reviewer の基盤の失敗（`error_during_execution` ×3）で条件 2〜5 が判定されなかった（条件 0・1 は pass）。main は動いていない
+（`git merge-base HEAD main` は main の先頭。rebase なし）。提出前に差分を読み直し、次を直した。
+- draining の daemon は `in_flight == 0` で exit する（`crates/celeris/src/instance.rs` の drain の判定）。検査の後の読み（`AfterChecks`）の間は検査の entry が
+  外れ、`Dispatcher::in_flight` が 0 になりえた。live handoff がこの間に来ると旧い daemon は読みの途中で exit し、次の daemon が孤児の回収で WU の検査を
+  やり直す（直す前は検査の後の読みは `drain_completions` の中で終わっていたので起きなかった）。`ProcessTable::in_flight` に `RepairFinishRuns::in_flight`
+  （`holds_run` が真の run の数）を足した。`RunEnd` の run は run の表と 2 重に数えるが、`in_flight` の使い手は drain の 0 の判定・dagbench の静止・log
+  だけで、待つ側に倒れる。
+- ADR §22 の「daemon の再起動」の SIGTERM の記述を直した: `interrupt_runs_on_shutdown` は error でない終端の `result.json` を書き終えた run の DB を
+  触らず、次の daemon の孤児の回収に任せる（終わった repair の run はふつうこれ）。`interrupted: daemon shutdown` で戻すのは `result.json` が無い・error の
+  run だけ。live handoff の記述に drain の待ちを書いた。
+- 試験: `tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_tick` に、検査の後の読みが止まった間の `d.in_flight() > 0` の assert を
+  足した（守る不変条件: 読みの間の run は drain の 0 に数えない。既存の引き継ぎの試験は repair の WU でなく読みの間が無いので検出できない）。inline の試験
+  `untaken_answer_is_dropped_after_the_resend_was_drained` に `in_flight` の 1 → 0 を足した。
+- 直す前の code（repro の commit の時点）: `cargo nextest run -p task-dispatch tick_git_stall_repair_finish_after_checks` は 1 failed（exit 100）。
+  `tick_git_stall_repair_finish.rs:203` の「検査の後の読みの間は in_flight に数える（draining の daemon が読みの途中で exit しない）」で落ちた。
+- 直した後: `cargo nextest run -p task-dispatch tick_git_stall integration_repair needed_before_hold_settle_race structure_guard execution_coordination
+  ownerless orphan drain_hand_off hands_off repair_finish work_units untaken_answer` は 162 passed。

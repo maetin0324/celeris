@@ -1012,7 +1012,8 @@ task 01M9TKRZ53Q50CC1CQ03FV1N1Q（進捗 `agent-docs/progress/2026-12-14-repair-
    `repair_finish`。`ExecutionCoordination::offtick_pending`（§20・§21・§22 の pending の和。`TickReport::offtick_pending` の正本）。試験の既定の
    その場の読みは `RepairFinishRuns` の `wait_here`（`set_git_wait_here` が写す。本番は常に `false`）。run の単位の「手元にあるか」に読みを足す
    `ProcessTable::holds_run`（WU の検査 `checking` と `repair_finish` の和。`ownerless_runs::holds_run_or_check`・`Dispatcher::holds_run_in_hand` が
-   `is_checking` の代わりに使う。`is_checking` は試験だけに残した）。fallback・port は無し。
+   `is_checking` の代わりに使う。`is_checking` は試験だけに残した）。`ProcessTable::in_flight` に読みの run の数（`RepairFinishRuns::in_flight`）を
+   足した（drain の待ち）。fallback・port は無し。
 6. 撤去: `worker_finish.rs` の `repair_git`・`rollback_integration_repair`（`repair_finish` へ移した。写しは残さない）、
    `Dispatcher::integration_repair_result_trusted`（`RepairFacts::trusted` と入口の `repair_wait` に置き換えた）、`integration_repair_exhaustion` の
    worktree の探索と git の読み（引数の答えを使う）、`ExecutionCoordination::dep_reads` の本番の呼び元（`offtick_pending` に寄せ、試験だけが使う）。
@@ -1029,7 +1030,9 @@ task 01M9TKRZ53Q50CC1CQ03FV1N1Q（進捗 `agent-docs/progress/2026-12-14-repair-
   （`holds_task_in_hand`）、並列度（`in_flight`）に数え、GUI と API では task・WU とも `running` のまま見える（run の process は終わっている）。
   lease は延ばさない。`WorkerFinished`・WU の遷移・`IntegrationRepairExhausted` は書かない。
 - WU の検査の後（`AfterChecks`）: 検査の entry（`checking`）は `drain_completions` が外す。読みの worker を `ProcessTable` の `repair_finish` に持つので、
-  `ExecutionCoordination::holds_task` が真のまま（孤児の回収の対象にならない）。lease は検査が延ばした期限のまま。run の単位でも
+  `ExecutionCoordination::holds_task` が真のまま（孤児の回収の対象にならない）。並列度（`in_flight`）にも `ProcessTable::in_flight` が数える
+  （attempt 3 で足した。run の表に残した `RunEnd` の run は 2 重に数えるが、使い手は drain の 0 の判定・dagbench の静止・log だけ）。
+  lease は検査が延ばした期限のまま。run の単位でも
   `ProcessTable::holds_run` が真なので（読みが走っている間と、答えを置いて送り直した完了がまだ処理されていない間）、毎 tick の手渡しの検査の引き継ぎ
   （`take_over_handed_off_checks`）・工程の lease の照合（`reconcile_parallel_tasks`）・`finalise_from_result_json` はこの run を手元に無いものとして
   `result.json` から確定し直さない（検査の entry を持つ間と同じ扱い）。`result.json` からの確定（手渡しの引き継ぎ・lease の期限）が起こした `RunEnd` の
@@ -1047,11 +1050,16 @@ task 01M9TKRZ53Q50CC1CQ03FV1N1Q（進捗 `agent-docs/progress/2026-12-14-repair-
 
 **daemon の再起動（handoff を含む）のときの扱い:**
 - 読みの段は何も書かない（作業ツリーも DB も変えない）。worker と答えは process 内だけにあり、途中で process が終わると失われる。
-- SIGTERM で止まる daemon は、run の表に残した run（`RunEnd`）を今までの手元の run と同じく `interrupted: daemon shutdown`（`cancelled`）にして InfraRequeue で
-  戻す（F5-fix6 (2)。今までの経路をそのまま通る。この task で試験は足していない）。`AfterChecks` の読みの間に止まった task は lease を持ったまま残り、次の daemon が孤児の回収（`result.json` から確定し、検査を
-  やり直す。2026-10-04 WU 検査の引き継ぎと同じ）か lease の期限で扱う。どちらも読みを最初からやり直すので、前の daemon の途中の読みは判定に入らない。
-- live handoff の draining の daemon は、送り直された完了を今までの完了と同じく処理する（新しい仕事を起こさないだけ）。旧い daemon の worker の git の子は
-  process の後も残りうるが、読みだけなので作業ツリーは変えない。
+- SIGTERM で止まる daemon（`interrupt_runs_on_shutdown`。F5-fix6）は、まず届いた完了を処理する（送り直しが届いていれば答えで確定する）。run の表に
+  残した run（`RunEnd` の読みの間）は今までの手元の run と同じ経路を通る: run が error でない終端の `result.json`（done など。終わった repair の run は
+  ふつうこれ）を書き終えていれば DB は触らず、次の daemon の孤児の回収が `result.json` から確定する。`result.json` が無い・error なら
+  `interrupted: daemon shutdown`（`cancelled`）にして InfraRequeue で戻す（この task で試験は足していない）。`AfterChecks` の読みの間に止まった task は
+  lease を持ったまま残り、次の daemon が孤児の回収（`result.json` から確定し、検査をやり直す。2026-10-04 WU 検査の引き継ぎと同じ）か lease の期限で
+  扱う。どちらも読みを最初からやり直すので、前の daemon の途中の読みは判定に入らない。
+- live handoff の draining の daemon は `in_flight == 0` で exit する。読みの間の run は `in_flight` に数える（`RunEnd` は run の表、`AfterChecks` は
+  `ProcessTable::in_flight`）ので、draining の daemon は読みと送り直された完了の確定を待ってから exit する（送り直された完了は今までの完了と同じく
+  処理する。新しい仕事を起こさないだけ）。`drain_force_abort` の打ち切り（`abort_all_runs`）は読みの worker（std の thread）を止めず、process の
+  終わりで失われる（次の daemon が上と同じく扱う）。旧い daemon の worker の git の子は process の後も残りうるが、読みだけなので作業ツリーは変えない。
 
 **残したもの（理由は進捗の表）:** 打ち切りの巻き戻し（`rollback_integration_repair`: `symbolic-ref`・`status`・`reflog`・`rev-parse --git-path`・
 `rebase --abort`・`reset --hard`・`rev-parse HEAD`。上限なし）は確定の段（tick の thread）に残した。読みの答えで作業ツリーが repair の前の commit の
@@ -1066,7 +1074,8 @@ task 01M9TKRZ53Q50CC1CQ03FV1N1Q（進捗 `agent-docs/progress/2026-12-14-repair-
 - `tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_tick`: 信じられる結果の run は検査を走らせ、検査の後の読みもまた止まる。
   2 回の読みのどちらの間も tick は返り、2 回目が揃うまで確定しない。
 - 直す前の code では 3 件とも tick が git を待ち、観測の上限（5 s）で見張りが gate を開けて「tick は … を待たない」の assert で落ちる（5.7 s・7.6 s・10.7 s）。
-- 3 件目は検査の後の読みが止まった間に、run が手元にあること（`holds_run_or_check`・`holds_task_in_hand`）と、`result.json`（done）を置いても
+- 3 件目は検査の後の読みが止まった間に、run が手元にあること（`holds_run_or_check`・`holds_task_in_hand`）、`in_flight` が 0 でないこと（attempt 3。
+  `ProcessTable::in_flight` に数える前の code では「検査の後の読みの間は in_flight に数える」で落ちる）と、`result.json`（done）を置いても
   `finalise_from_result_json` が `false` を返すこと（同じ run を二重に確定しない）も確かめる。`holds_run` を足す前の code では、前者が
   「検査の後の読みの間も run は手元にある」で、前者を外すと後者が「読みの間の run を result.json からもう一度確定しない」で落ちる。
 - `repair_finish::tests::untaken_answer_is_dropped_after_the_resend_was_drained`: 送り直した後に誰も取り出さない答えは、終わったのを見た次の `pending` で

@@ -164,7 +164,11 @@ fn triage_match_failed_rereview_item_is_task_scope_not_review_rework() {
             now,
         );
         assert_eq!(m.reserved, None, "{body}");
-        assert_eq!(m.prompt_line().as_deref(), Some("task_scope の候補"), "{body}");
+        assert_eq!(
+            m.prompt_line().as_deref(),
+            Some("task_scope の候補"),
+            "{body}"
+        );
     }
     // (c) the reviewer judged the output: no recommendation, the rework candidate as before.
     let judged = "reviewer(01RUN): テストが足りない";

@@ -605,10 +605,11 @@ pub fn classify_task_failure(events: &[(u64, Event)]) -> (FailureClass, String) 
         _ => None,
     });
     if last_transition_reason == Some("review_fail") {
-        let class = match reviewer_not_judged_reviews(events) + reviewer_supply_limited_reviews(events) {
-            0 => FailureClass::Work,
-            _ => FailureClass::Infra,
-        };
+        let class =
+            match reviewer_not_judged_reviews(events) + reviewer_supply_limited_reviews(events) {
+                0 => FailureClass::Work,
+                _ => FailureClass::Infra,
+            };
         if let Some(reason) = events.iter().rev().find_map(|(_, e)| match e {
             Event::ReviewVerdict {
                 pass: false,

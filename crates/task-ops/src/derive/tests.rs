@@ -510,7 +510,11 @@ fn classify_task_failure_marks_a_review_the_reviewer_supply_limit_stopped_as_inf
         false,
         "reviewer(rev-1): テストが足りない",
     )]));
-    assert_eq!(class, FailureClass::Work, "reviewer が判定した不合格は work");
+    assert_eq!(
+        class,
+        FailureClass::Work,
+        "reviewer が判定した不合格は work"
+    );
 }
 
 /// 付記 A1: 最後の review が供給側の上限なら、`rereview` でつながる未判定の review（供給側の上限か reviewer infra failure ×N）を数える。
@@ -552,7 +556,11 @@ fn reviewer_supply_limited_reviews_counts_unjudged_rereviews() {
         &mut events,
         verdict("run-1", 0, false, "reviewer(rev-9): 直っていない"),
     );
-    assert_eq!(reviewer_supply_limited_reviews(&events), 0, "最後は判定した");
+    assert_eq!(
+        reviewer_supply_limited_reviews(&events),
+        0,
+        "最後は判定した"
+    );
     push(&mut events, to(Failed, Reviewing, "rereview"));
     push(&mut events, to(Reviewing, Failed, "review_fail"));
     push(&mut events, verdict("run-1", 0, false, supply));

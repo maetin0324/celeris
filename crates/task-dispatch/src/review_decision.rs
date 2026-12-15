@@ -19,8 +19,8 @@ use task_core::{
 };
 use task_ops::derive::{
     REQUEUE_LIMIT_MARKER, REVIEWER_INFRA_FAILURE_PREFIX, REVIEWER_REQUEUED_PREFIX,
-    consecutive_reviewer_infra_failures,
-    consecutive_reviewer_requeues, reviewer_infra_failure_message, reviewer_infra_limit_message,
+    consecutive_reviewer_infra_failures, consecutive_reviewer_requeues,
+    reviewer_infra_failure_message, reviewer_infra_limit_message,
 };
 
 /// ADR-0007 D5 2.: 決定的な条件が 1 つでも落ちて reviewer run を起動しなかったときの、`Check::Reviewer` の項目の

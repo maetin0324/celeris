@@ -181,7 +181,9 @@ async fn reviewer_not_judged_rereview_item_matches_task_scope_not_review_rework(
     let item = failed_inbox_item(&store, task.id);
     assert_eq!(item.recommended.as_deref(), Some("rereview"));
     assert!(
-        item.detail.as_deref().is_some_and(|d| d.contains("reviewer(")),
+        item.detail
+            .as_deref()
+            .is_some_and(|d| d.contains("reviewer(")),
         "{item:?}"
     );
     assert_eq!(

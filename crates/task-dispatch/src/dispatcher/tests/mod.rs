@@ -3146,6 +3146,7 @@ mod research_deadline;
 mod review;
 mod review_route;
 mod reviewer_not_judged;
+mod reviewer_not_judged_rerun;
 mod reviewer_resume_rejected;
 mod root_review_artifacts;
 mod route_launch;

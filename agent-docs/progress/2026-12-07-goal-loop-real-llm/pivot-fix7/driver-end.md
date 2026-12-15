@@ -43,6 +43,8 @@ updated: 2026-12-15
 - `pivot-fix7 driver-end record: trial 2 of the 7th raw and the before/after commands`
 - `pivot-fix7 driver-end fix: write op open_decisions_at_end before op end, record an unreadable DB, leave test_driver_usage.py unchanged`
 - `pivot-fix7 driver-end record: full trial digest, check fixes and the reruns`
+- `pivot-fix7 driver-end record: do not write the bare trial id outside its digest`
+- `pivot-fix7 driver-end record: checks at the submitted HEAD`
 
 変えた file（`$CELERIS_WU_BASE` との差分）: `driver.py`（`project_decisions`・`Trial.pid`・`finish`・`note_open_decisions_at_end`・
 `root_rows`・`root_rows_full`・`watch_events`・`serve_reach_records`・`main`）、`test_driver_standin.py`（試験 6 件と helper）、この記録。
@@ -86,9 +88,17 @@ self.ops に入っていることの確認）。既存の試験で検出でき�
 | 直した後 | `python3 -I scripts/dev/long-horizon-pilot/test_pilot_gate.py` | exit 0、Ran 44、OK |
 | 直した後 | `python3 -I scripts/dev/long-horizon-pilot/test_copy_goal_grader.py` | exit 0、Ran 7、OK |
 
-提出時の HEAD の検査（`bash scripts/dev/test-affected.sh`・`cargo fmt --all -- --check`・`cargo clippy --workspace -- -D warnings`・
-`sh scripts/dev/progress-index.sh --check`・WU の check 2 つ）の結果は、この記録を commit した後に実行し、run の報告（result.json の
-evidence）に書く。
+提出時の HEAD で実行した検査（この記録の 1 つ前の commit `pivot-fix7 driver-end record: do not write the bare trial id outside its
+digest` の時点。後の commit はこの表を書き足すだけ）:
+
+| command | 結果 |
+|---|---|
+| `bash scripts/dev/test-affected.sh` | exit 0（約 3 分 50 秒。repo-health verdict=pass・new 0・fail_grade 0。worsened 3 は optional の dup.* の warning で、campaign の crate など driver.py 以外の file。long-horizon-pilot の単体試験・test-git-seed・test-stub-reviewer・test-launcher-refusals が OK） |
+| `cargo fmt --all -- --check` | exit 0 |
+| `cargo clippy --workspace -- -D warnings` | exit 0 |
+| `sh scripts/dev/progress-index.sh --check` | exit 0（`progress-index --check: ok`） |
+| WU の check 1（記録に `open_decisions_at_end_`・試行 2 の trial id・`未確認` がある） | exit 0 |
+| WU の check 2（範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の path が driver.py・test_driver_standin.py・pivot-fix7/ だけ） | exit 0（範囲外の path 無し） |
 
 既存の試験の変更とその理由:
 - `test_driver_standin.py` の `test_wait_end_without_strategy_v1_ends_blocked_at_once` は、前回の run で `note_open_decisions_at_end` を

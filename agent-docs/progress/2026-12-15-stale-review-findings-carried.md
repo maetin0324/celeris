@@ -18,16 +18,23 @@ ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse に付記）。
   1 failed、`stale_review_findings.rs:199` の `assert!(carries(&prior_2, FIRST_FINDING))`）。
 - `stale-review-findings fix: 対象が進んで捨てた判定の指摘を ReviewTargetAdvanced に残し、次の reviewer と手直しの worker に渡す`
 - `stale-review-findings record: ADR・付記・architecture map・進捗`
+- `stale-review-findings fix: defer_stale_verdict を Dispatcher の method から free function にし、dispatcher.rs の import を戻す（repo-health の型の method 数・file の行）` —
+  1 回目の test-affected の repo-health が `size.responsibility-growth` の worsened 2 件（`Dispatcher` の method 431、
+  `dispatcher.rs` の本体の行 2033）で落ちたので直した。`defer_stale_verdict` は `review_spawn.rs` の free function。
+- `stale-review-findings fix: worker protocol の schema を再生成（RunContext.prior_review の注釈）` — 2 回目の test-affected で
+  `task-worker protocol::tests::committed_schema_matches_generated` だけが落ちた（9236 件中 1 件）。`UPDATE_SCHEMA=1` で
+  `docs/protocol/worker-protocol.schema.json` の説明 1 行を更新した。
+- `stale-review-findings record: 提出時の HEAD の検査の結果を進捗に書く`
 
 ## 変えた行
 - `crates/task-core/src/model/events.rs`: `Event::ReviewTargetAdvanced` に `discarded: Vec<DiscardedVerdict>`（serde は空なら
   書かない・無ければ空で読む）、型 `DiscardedVerdict { criterion_idx, pass, reason }`。`task-core` の `lib.rs`・`model.rs` で公開。
-- 生成物: `docs/api/v1/event.schema.json`・`docs/api/v1/api-v1.schema.json`（`UPDATE_SCHEMA=1` の試験で再生成）、
+- 生成物: `docs/api/v1/event.schema.json`・`docs/api/v1/api-v1.schema.json`・`docs/protocol/worker-protocol.schema.json`（`UPDATE_SCHEMA=1` の試験で再生成）、
   `web/api/generated/schema.json`・`web/api/generated/types.ts`（`node web/scripts/gen-types.mjs`）。
 - `crates/task-dispatch/src/review_decision.rs`: `discarded_findings`（不合格と advisory を選ぶ。reviewer を起こさなかった
   印と合格は外す）、`HEALTH_ADVISORY_MARKER`、`pre_review_stale_state`（`review_spawn.rs` から移した。中身は同じ）。
 - `crates/task-dispatch/src/dispatcher/review_verdict.rs`: stale の分岐で `defer_stale_verdict(…, discarded_findings(&outcome.verdicts))`。
-- `crates/task-dispatch/src/dispatcher/review_spawn.rs`: `defer_stale_verdict`（event に `discarded` を書く本体）、
+- `crates/task-dispatch/src/dispatcher/review_spawn.rs`: free function `defer_stale_verdict`（event に `discarded` を書く本体）、
   `defer_stale_review`（review の前の stale の口。空で渡す。呼び元 `spawn_review` は変えていない）、`review_human_inputs` が
   `stale_review_findings` を `ReviewHumanInputs.stale_findings` に入れる。
 - `crates/task-dispatch/src/review.rs`: `ReviewHumanInputs.stale_findings`、`run_reviewer` の `RunContext.prior_review`。
@@ -68,7 +75,17 @@ ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse に付記）。
   で、`contains` に直して再実行 → 2 passed。
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
-- 下の「提出時の検査」節に書く。
+提出時の HEAD は commit `stale-review-findings fix: worker protocol の schema を再生成（RunContext.prior_review の注釈）`
+（この後の commit は本節を書く進捗だけ）。main はこの task の間に進まず、同期は無い（`git log HEAD..main` が 0 件）。
+- `bash scripts/dev/test-affected.sh` → exit 0（約 18 分。repo-health verdict=pass new=0 worsened=0、nextest 9236 passed・
+  35 skipped、web の vitest 108 files・777 passed、ts-verify ok）。対象は celeris・celeris-campaign・celeris-credentiald・
+  celeris-mcp・celeris-script・celerisctl・e2e・llm-proxy・routing-eval・task-api・task-core・task-dispatch・task-ops・
+  task-worker・web・ts-verify。
+- `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/progress-index.sh --check` → ok、`python3 scripts/dev/check-architecture-map.py` → exit 0、
+  `bash scripts/dev/check-doc-links.sh` → exit 0
 
 ## 本番への移行
 - DB の migration は無い。config の変更は無い。`events` の JSON の `review_target_advanced` に欄 `discarded` が増えるだけで、

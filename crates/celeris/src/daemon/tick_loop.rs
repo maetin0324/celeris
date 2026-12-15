@@ -116,6 +116,7 @@ pub(crate) async fn tick_loop(
     let mut in_flight: usize = 0;
     let delivery_writes = Arc::new(crate::delivery_writes::DeliveryWrites::default());
     let delivery_flight = Arc::new(crate::single_flight::SingleFlight::default());
+    let gardener_flight = Arc::new(crate::single_flight::SingleFlight::default());
     tracing::info!(db = %config.db.path.display(), workspace_root = %workspace_roots.unpinned_root().display(), max_concurrency = dispatcher.max_concurrency(), tick_ms = config.tick_ms, role = %roles.role.get(), "celeris started");
 
     let mut sigterm =
@@ -281,16 +282,15 @@ pub(crate) async fn tick_loop(
                     .memory
                     .as_ref()
                     .map(|m| task_worker::MemoryDir::new(&m.dir));
-                if let Err(e) = doc_gardener::tick(
-                    store.as_ref(),
+                let _gardener = doc_gardener::spawn_pass(
+                    Arc::clone(&store),
                     &config.docs_maintenance,
                     &workspace_roots,
-                    &config.role_specs(),
-                    &config.genre_specs(),
+                    config.role_specs(),
+                    config.genre_specs(),
                     now,
-                ) {
-                    tracing::warn!(error = %e, "doc gardener: tick failed; continuing dispatch");
-                }
+                    &gardener_flight,
+                );
                 let gc_state = config.db.path.with_extension("knowledge-gc.json");
                 if let Err(e) = knowledge_gc::tick(
                     store.as_ref(),

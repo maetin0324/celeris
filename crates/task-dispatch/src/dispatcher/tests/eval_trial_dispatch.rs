@@ -609,6 +609,49 @@ async fn tick_git_stall_eval_cleanup_tick_returns_while_worktree_remove_blocks()
     assert!(!worktree.exists(), "git が返った後に worktree が消える");
 }
 
+/// ADR 2026-12-13-tick-git-nfs-stall §23（trace (d) の #15）: 評価 run の起動の `git worktree add` が返らない間も tick は返り
+/// （tick loop の次の `Supervisor::step` が heartbeat を打てる）、試行は `queued` のまま評価 run を起こさない。git が返った後の
+/// tick が今までと同じ判断で評価 run を起こし、試行は採点まで進む。
+///
+/// 守る不変条件: tick は評価 run の起動の worktree の git の終わりを待たない。既存の評価 run の試験は速い local の git を使い、
+/// git を止めないので、tick が `worktree add` を待つことを検出できない。
+#[tokio::test]
+async fn tick_git_stall_eval_start_tick_returns_while_worktree_add_blocks() {
+    use super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
+    use task_core::routing_eval_trial::EvalTrialStatus as S;
+    let gate = GitGate::install("worktree add");
+    let (temp, store, _sqlite, batch_id, _repo) = eval_fixture("test -f solved.txt");
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let mut d = eval_dispatcher(
+        &store,
+        ScriptedEvalWorker {
+            fail_with: None,
+            seen: seen.clone(),
+            env: Vec::new(),
+        },
+        temp.path(),
+    );
+    gate.arm();
+    assert!(
+        !tick_waited_for_git(&mut d, &gate),
+        "tick は評価 run の起動の git（worktree add）の終わりを待たない"
+    );
+    assert_eq!(
+        only_trial(&store, &batch_id).status,
+        S::Queued,
+        "worktree が用意できるまで試行は queued のまま"
+    );
+    assert!(
+        !tick_waited_for_git(&mut d, &gate),
+        "用意の worker が走っている間の tick も返る"
+    );
+    assert_eq!(only_trial(&store, &batch_id).status, S::Queued);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "git が返るまで評価 run は起きない"
+    );
+}
+
 /// The run builds into the trial's target; once the hidden check has scored the trial the target
 /// is gone and the lease carries `released_at`.
 #[tokio::test]

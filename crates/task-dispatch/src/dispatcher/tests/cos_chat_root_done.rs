@@ -546,6 +546,44 @@ fn root_done_row_waiting_on_delivery(fillers: usize) -> (Vec<PassParts>, PassPar
         .launch_mut()
         .expect("launch")
         .root_done_probe_threshold = std::time::Duration::ZERO;
+    let delivery = root_with_progress(&f, fillers, task_core::DeliveryState::Reviewing);
+    let mut waiting = Vec::new();
+    for _ in 0..3 {
+        f.advance(1);
+        waiting.push(f.d.tick_cos_chat_launch());
+        assert_eq!(
+            f.count_text("SELECT state FROM root_done_summaries"),
+            "new".to_string()
+        );
+    }
+    let ready = task_core::Delivery {
+        state: task_core::DeliveryState::Ready,
+        ..delivery.clone()
+    };
+    assert!(
+        f.store
+            .delivery_save(Some(&delivery), &ready)
+            .expect("ready")
+    );
+    f.advance(1);
+    let after = f.d.tick_cos_chat_launch();
+    assert_eq!(
+        f.count_text("SELECT state FROM root_done_summaries"),
+        "fallback".to_string()
+    );
+    // 名前順で最後の、この task の進捗ファイルを読んだ（『本番への移行』に中身がある）。
+    let bodies = f.summary_notifications();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert!(bodies[0].contains("本番への移行: あり"), "{}", bodies[0]);
+    (waiting, after)
+}
+
+/// 案件の done の root と、進捗ファイルを `fillers + 2` 件持つ repo、`state` の delivery を作る（返すのは delivery）。
+fn root_with_progress(
+    f: &Fixture,
+    fillers: usize,
+    state: task_core::DeliveryState,
+) -> task_core::Delivery {
     crate::test_support::project_cos_thread(&f.store, "案件A");
     let project: String = f.count_text("SELECT project_id FROM chat_threads WHERE kind='project'");
     let project: task_core::ProjectId = project.parse().expect("project id");
@@ -615,7 +653,7 @@ fn root_done_row_waiting_on_delivery(fillers: usize) -> (Vec<PassParts>, PassPar
         worker_run: "worker".into(),
         criterion_idx: 0,
         decision: None,
-        state: task_core::DeliveryState::Reviewing,
+        state,
         detail: String::new(),
         release: None,
         prepare_failure: None,
@@ -625,36 +663,46 @@ fn root_done_row_waiting_on_delivery(fillers: usize) -> (Vec<PassParts>, PassPar
         push_error: None,
     };
     assert!(f.store.delivery_save(None, &delivery).expect("delivery"));
+    delivery
+}
 
-    let mut waiting = Vec::new();
-    for _ in 0..3 {
-        f.advance(1);
-        waiting.push(f.d.tick_cos_chat_launch());
-        assert_eq!(
-            f.count_text("SELECT state FROM root_done_summaries"),
-            "new".to_string()
-        );
-    }
-    let ready = task_core::Delivery {
-        state: task_core::DeliveryState::Ready,
-        ..delivery.clone()
-    };
-    assert!(
-        f.store
-            .delivery_save(Some(&delivery), &ready)
-            .expect("ready")
-    );
+/// ADR 2026-12-13-tick-git-nfs-stall §23（trace (d) の #14）: root 完了の要約の事実が読む進捗ファイルの git（`git grep`・
+/// `git show`）が返らない間も tick は返り（tick loop の次の `Supervisor::step` が heartbeat を打てる）、行は `new` のまま
+/// 通知を作らない。git が返った後の tick が今までと同じ事実で行を進める。
+///
+/// 守る不変条件: tick は root 完了の要約の事実の git の終わりを待たない。既存の root 完了の試験は速い local の git を使い、
+/// git を止めないので、tick が進捗ファイルの git を待つことを検出できない。
+#[tokio::test]
+async fn tick_git_stall_root_done_facts_tick_returns_while_progress_grep_blocks() {
+    use super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
+    let gate = GitGate::install("grep");
+    let mut f = fixture(false);
+    f.tick(); // 導入: cursor は現在の末尾から
+    root_with_progress(&f, 1, task_core::DeliveryState::Ready);
+    gate.arm();
     f.advance(1);
-    let after = f.d.tick_cos_chat_launch();
+    assert!(
+        !tick_waited_for_git(&mut f.d, &gate),
+        "tick は root 完了の要約の事実（進捗ファイルの git grep）の終わりを待たない"
+    );
     assert_eq!(
         f.count_text("SELECT state FROM root_done_summaries"),
-        "fallback".to_string()
+        "new".to_string(),
+        "事実が揃うまで行は new のまま"
     );
-    // 名前順で最後の、この task の進捗ファイルを読んだ（『本番への移行』に中身がある）。
-    let bodies = f.summary_notifications();
-    assert_eq!(bodies.len(), 1, "{bodies:?}");
-    assert!(bodies[0].contains("本番への移行: あり"), "{}", bodies[0]);
-    (waiting, after)
+    f.advance(1);
+    assert!(
+        !tick_waited_for_git(&mut f.d, &gate),
+        "読みの worker が走っている間の tick も返る"
+    );
+    assert_eq!(
+        f.count_text("SELECT state FROM root_done_summaries"),
+        "new".to_string()
+    );
+    assert!(
+        f.summary_notifications().is_empty(),
+        "事実が揃うまで通知しない"
+    );
 }
 
 /// ADR 2026-11-07-root-done-tick-fix D1/D2/D4: delivery の待ち（Reviewing）の間、new の行は delivery を 1 回

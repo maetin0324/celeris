@@ -36,6 +36,30 @@ fn due(last: i64, now: i64, hours: u64) -> bool {
     now.saturating_sub(last) >= hours.clamp(1, 87600).saturating_mul(3600) as i64
 }
 
+/// The tick loop's entry point for one gardener pass.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_pass(
+    store: std::sync::Arc<SqliteStore>,
+    config: &GardenerConfig,
+    workspace_roots: &WorkspaceRoots,
+    roles: Vec<RoleSpec>,
+    genres: Vec<GenreSpec>,
+    now: OffsetDateTime,
+    _flight: &std::sync::Arc<crate::single_flight::SingleFlight>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if let Err(e) = tick(
+        store.as_ref(),
+        config,
+        workspace_roots,
+        &roles,
+        &genres,
+        now,
+    ) {
+        tracing::warn!(error = %e, "doc gardener: tick failed; continuing dispatch");
+    }
+    None
+}
+
 /// Each repository is independent: a bad policy or inaccessible repo cannot stop dispatch.
 pub fn tick(
     store: &SqliteStore,

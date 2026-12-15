@@ -1624,14 +1624,16 @@ pivot-fix6 の直しの上）の raw と、その形を写した決定的な再�
 
 ### D2 driver は試行の終わりに開いている決定を op `open_decisions_at_end` に書く
 
-- `scripts/dev/long-horizon-pilot/driver.py` は試行の終わり（op `end` を書いた後、end の種類によらず、一時 DB を消す前）に、
-  op `open_decisions_at_end` を 1 行書く。7 回目の試行 2 は 607 秒の CoS run の後に run も代役の op も無く、何を待っていたかが
+- `scripts/dev/long-horizon-pilot/driver.py` は試行の終わり（op `end` の直前、end の種類によらず、一時 DB を消す前）に、
+  op `open_decisions_at_end` を 1 行書く。op `end` を ops の最後に保つため、その前に書く。案件を作った後、op `end` の前に例外で `main` を抜けた
+  試行では、`main` の終わりに書く。7 回目の試行 2 は 607 秒の CoS run の後に run も代役の op も無く、何を待っていたかが
   一時 DB とともに消えて読めなかった。
 - 欄: `decisions` は案件の status `open` の決定の並びで、各要素は `id`・`key`・`question`・`needed_before`・`task_id`
-  （決定を出した task。`raised_by.task_id`）。値は読み取り専用で開いた一時 DB の決定の行をそのまま写し、
+  （決定を出した task。`raised_by.task_id`）と `origin`・`run_id`。値は読み取り専用で開いた一時 DB の決定の行をそのまま写し、
   key や問いから推測して埋めない。読めた決定が 0 件なら空の並びを書く。
-- `waits`: task の待ち（決定でない待ちを含む `TaskWait`）を daemon の既存の読み口で読めたときだけ、終端でない task ごとに
-  `task_id` と waits を足す。読めなければ `waits` を null にして読めなかった理由を書く。待ちを DB の行から推測して作らない。
+  DB を読めなければ `decisions` を null にし、`error` に理由を書く。ほかに欄 `end`（op `end` と同じ終わり方。例外で抜けた試行は null）がある。
+- task の待ち（決定でない待ちを含む `TaskWait`）はこの op に入れない（`waits` の欄は無い）。待ちは DB の表に無く、
+  `task_ops::wait::task_waits` が計算する。Python に写すと同じ計算の二重の実装になる。
 - この op は観察の写しで、正本は一時 DB の記録である。代役の答える条件、`runs_after_end` が `[]` であること、
   `collect_usage`・`pilot_gate.py`・`check_outcome.py` の数え方、介入数の数え方は変えない。新しい永続状態・event・DB 列は足さない。
 - 試験: `open_decisions_at_end_` を名前に含む Python の試験で、end の種類ごとに op が一時 DB を消す前に書かれ、各要素の欄が

@@ -1055,6 +1055,12 @@ impl<C> HostMaintenance<C> {
         &mut self.eval_worktrees
     }
 
+    /// §23 の付記（attempt 3）: 試行の用意の worker（`git worktree add`）が走っているか。走っている間はその場所を片付けない・
+    /// 場所を変えない（git が後で作る作業ツリーと登録を取りこぼさない）。
+    pub(crate) fn eval_worktree_preparing(&self, trial_id: &str) -> bool {
+        self.eval_worktrees.is_running(&trial_id.to_string())
+    }
+
     /// 試験用: 片付けの blocking worker が走っているか。
     #[cfg(test)]
     pub(crate) fn workspace_cleanup_running(&self) -> bool {

@@ -1,8 +1,8 @@
 //! ADR 2026-12-13-tick-git-nfs-stall §23: 結果を使う単位ごとの tick の外の worker（std の thread）と答え（process の中だけ）。
 //!
 //! 入口は鍵（試行・task）ごとに [`OffTickAnswers::take_or_start`] を呼ぶ。答えがあれば取り出して使い（使った答えは捨てる）、
-//! worker が走っていれば見送り、無ければ worker を起こして見送る。仕事が変われば答えを捨ててやり直す。使われないまま
-//! `STALE_ANSWER` を過ぎた答えは捨てる。答えは DB に書かないので、daemon が入れ替わったら次の daemon が最初からやり直す。
+//! worker が走っていれば見送り、無ければ worker を起こして見送る。仕事が変われば答えを捨ててやり直す（走っている worker は
+//! 捨てずに終わりを待つ。鍵ごとに worker は高々 1 本）。使われないまま `STALE_ANSWER` を過ぎた答えは捨てる。答えは DB に書かないので、daemon が入れ替わったら次の daemon が最初からやり直す。
 //! 使い手: 評価 run の起動の worktree（`crate::eval_prepare`）と root 完了の要約の進捗ファイルの読み（`crate::root_done_probe`）。
 //! この module は `dispatcher` を使わない。
 
@@ -64,10 +64,15 @@ impl<K, J: OffTickJob> std::fmt::Debug for OffTickAnswers<K, J> {
 
 impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J> {
     /// 鍵 `key` の答えがあれば取り出して返す（`Some`）。worker が走っていれば `None`、無ければ `job` の worker を起こして `None`
-    /// （試験の既定 `wait_here` はその場で待って答えを返す）。
+    /// （試験の既定 `wait_here` はその場で待って答えを返す）。仕事が変わったら前の答えを捨てて起こし直すが、前の仕事の worker が
+    /// 走っている間は起こさずに `None`（同じ鍵の thread を積み増さない。走っている git の後始末は呼び出し側が終わりを待って行う）。
     pub(crate) fn take_or_start(&mut self, key: &K, job: J) -> Option<Result<J::Answer, String>> {
         self.collect();
-        if self.flights.get(key).is_some_and(|f| f.job != job) {
+        if self
+            .flights
+            .get(key)
+            .is_some_and(|f| f.job != job && f.answer.is_some())
+        {
             self.flights.remove(key);
         }
         if let Some(flight) = self.flights.get(key) {
@@ -141,10 +146,16 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
 
     /// worker が走っている（答えがまだ無い）鍵の数。
     pub(crate) fn running(&self) -> usize {
-        self.flights
-            .values()
-            .filter(|f| f.handle.as_ref().is_some_and(|h| !h.is_finished()))
-            .count()
+        self.flights.values().filter(|f| Self::in_flight(f)).count()
+    }
+
+    /// 鍵 `key` の worker が走っているか（その仕事の git がまだ終わっていない）。
+    pub(crate) fn is_running(&self, key: &K) -> bool {
+        self.flights.get(key).is_some_and(Self::in_flight)
+    }
+
+    fn in_flight(flight: &Flight<J>) -> bool {
+        flight.handle.as_ref().is_some_and(|h| !h.is_finished())
     }
 
     /// 試験用: 走っている worker の終わりを待ち、答えを回収する（出来事待ち）。

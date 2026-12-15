@@ -139,15 +139,7 @@ impl Dispatcher {
                 }
             };
             if let Err(why) = admitted {
-                let requeue = EvalUnstartedUpdate::Requeue {
-                    prepared_worktree: None,
-                };
-                if let Err(e) = self
-                    .store
-                    .eval_trial_update_unstarted(&trial.trial_id, requeue)
-                {
-                    tracing::warn!(trial_id = %trial.trial_id, error = %e, "eval trials: unclaim failed");
-                }
+                crate::eval_prepare::requeue(&self.store, &trial.trial_id, None);
                 tracing::debug!(trial_id = %trial.trial_id, reason = why.as_str(), "eval trial deferred");
                 if matches!(why, EvalDefer::Disabled | EvalDefer::ReservedFull) {
                     return started;
@@ -234,8 +226,9 @@ impl Dispatcher {
                     tracing::warn!(trial_id = %trial.trial_id, owner = ?trial.instance_id, why, "eval trials: recovering a running trial as error");
                     self.recover_eval_trial_as_error(&trial, why);
                 }
-                // ADR 2026-12-13-tick-git-nfs-stall §23: run を起こさないまま終端になった試行（用意の後の取り消し、前の daemon が
-                // 片付ける前に終わった起動の失敗）の用意済みの作業ツリーを片付ける。片付けたら `worktree_path` を消すので 1 回だけ。
+                // ADR 2026-12-13-tick-git-nfs-stall §23: run を起こさないまま終端になった試行（用意の間・後の取り消し、用意の間の
+                // 起動の失敗、前の daemon が片付ける前に終わった起動の失敗）の用意済みの作業ツリーを片付ける。用意の worker が走って
+                // いる間は見送り（`remove_eval_trial_files`）、片付けたら `worktree_path` を消すので 1 回だけ。
                 EvalTrialStatus::Cancelled | EvalTrialStatus::Error
                     if trial.run_id.is_none() && trial.worktree_path.is_some() =>
                 {
@@ -276,7 +269,11 @@ impl Dispatcher {
         if !self.owns_eval_trials() {
             return;
         }
-        if let Some(path) = trial.worktree_path.as_deref() {
+        // §23 の付記（attempt 3）: 用意の worker の `git worktree add` が走っている間は、その git がまだ作る場所を片付けず、行の
+        // 場所も消さない。worker が終わった後の tick の回復の走査（終端の行）か起動（`queued` の行）が片付ける。
+        if self.maint.eval_worktree_preparing(&trial.trial_id) {
+            tracing::debug!(trial_id = %trial.trial_id, "eval trials: the work tree is still being prepared; removed after its git returns");
+        } else if let Some(path) = trial.worktree_path.as_deref() {
             // ADR 2026-10-14-local-machine-settings D5: 試行は用意した時点の実効の root に置かれる。
             // 今の実効の root と固定なしの root（CLI か設定ファイル）の `eval/<trial_id>/` を順に見る。
             let roots = &self.config.workspace_roots;
@@ -605,6 +602,12 @@ impl Dispatcher {
             self.fail_eval_trial(&trial, &format!("cargo target: {e}"));
             e
         })?;
+        // §23 の付記（attempt 3）: 用意の worker が走っている試行は、その git が終わるまで場所を変えない（前の場所を片付けない・
+        // 新しい場所の用意を起こさない）。`queued` に戻すだけで、行の場所は走っている用意の場所のまま。
+        if self.maint.eval_worktree_preparing(&trial.trial_id) {
+            crate::eval_prepare::requeue(&self.store, &trial.trial_id, None);
+            return Ok(false);
+        }
         // 前の用意と場所が違えば（実効の root が変わった）前の場所を先に片付ける。場所は `queued` に戻す更新で行に書く
         // （§23: 用意の間に終端になった試行も片付けられる）。
         let path = worktree.to_string_lossy().into_owned();
@@ -620,15 +623,8 @@ impl Dispatcher {
         };
         let eval_worktrees = self.maint.eval_worktrees();
         let Some(prepared) = eval_worktrees.take_or_start(&trial.trial_id, job) else {
-            let requeue = EvalUnstartedUpdate::Requeue {
-                prepared_worktree: trial.worktree_path.as_deref(),
-            };
-            if let Err(e) = self
-                .store
-                .eval_trial_update_unstarted(&trial.trial_id, requeue)
-            {
-                tracing::warn!(trial_id = %trial.trial_id, error = %e, "eval trials: unclaim failed");
-            }
+            let prepared_worktree = trial.worktree_path.as_deref();
+            crate::eval_prepare::requeue(&self.store, &trial.trial_id, prepared_worktree);
             return Ok(false);
         };
         prepared.and_then(|r| r).map_err(|e| {

@@ -7,12 +7,23 @@
 
 use std::path::PathBuf;
 
+use task_core::routing_eval_trial::EvalUnstartedUpdate;
+use task_core::store::SqliteStore;
 use task_ops::changes;
 
 use crate::offtick_answers::{OffTickAnswers, OffTickJob};
 
 /// 試行（trial id）ごとの worktree の用意の worker と答え。
 pub(crate) type EvalWorktreePreps = OffTickAnswers<String, EvalWorktreeJob>;
+
+/// claim した試行を起こさずに `queued` に戻す（起動の見送り）。`prepared_worktree` は tick の外で用意している作業ツリーの場所で、
+/// 同じ更新で行に書く（`None` は行の場所を変えない）。用意の間に試行が終端になっても、回復の走査が行の場所から片付ける。
+pub(crate) fn requeue(store: &SqliteStore, trial_id: &str, prepared_worktree: Option<&str>) {
+    let update = EvalUnstartedUpdate::Requeue { prepared_worktree };
+    if let Err(e) = store.eval_trial_update_unstarted(trial_id, update) {
+        tracing::warn!(%trial_id, error = %e, "eval trials: unclaim failed");
+    }
+}
 
 /// 1 つの試行の worktree の用意の仕事。仕事が変われば（実効の root が変わったなど）答えを捨ててやり直す。
 #[derive(Debug, Clone, PartialEq, Eq)]

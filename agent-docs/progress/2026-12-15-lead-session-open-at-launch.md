@@ -29,6 +29,7 @@ commit（件名。基準は `git merge-base HEAD main`）:
 - `lead-session-open repro: 見送った review の pick が作った Lead セッションを次の reviewer run が resume=true で起動することを確かめる試験（直す前は落ちる）`
 - `lead-session-open fix: 新規の Lead セッションの行は reviewer の process を起こす直前に書き（SessionOpen）、run を 1 回も終えていない行は resume しない`
 - `lead-session-open record: ADR・ADR-0054 の付記・architecture map・進捗を書く`
+- `lead-session-open record: 提出時の HEAD の検査の結果を進捗に書く`
 
 変えた行:
 
@@ -80,9 +81,13 @@ commit（件名。基準は `git merge-base HEAD main`）:
 - `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)` → verdict=pass、new 0、worsened 0。size.responsibility-growth:
   Dispatcher の method の数 430 → 430、dispatcher module の本体の行 31705 → 31698、dispatcher.rs 2035 → 2035、`pick_reviewer` 210 → 209、
   `run_extras` 412 → 412。
-- `bash scripts/dev/test-affected.sh` → 結果は下の「最終の検査」。
-- `cargo clippy --workspace --all-targets -- -D warnings` → 結果は下の「最終の検査」。
-- `cargo fmt --all -- --check` → 結果は下の「最終の検査」。
+- `bash scripts/dev/test-affected.sh` → exit 0（833 秒。対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch、
+  nextest 4214 passed・11 skipped、repo-health verdict=pass・new 0・worsened 0、repo_health_gate all checks passed）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+
+上の 4 つは record の commit の後の HEAD で実行した（その後の commit はこの進捗ファイルの検査の結果の追記だけ）。
 
 ## 本番への移行
 

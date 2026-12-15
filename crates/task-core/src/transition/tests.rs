@@ -541,6 +541,41 @@ fn interrupt_keeps_attempts_and_reopen_resets_them() {
     }
 }
 
+/// ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D1・D2: `ReviewNotJudged` は reviewing からだけ、attempts が残っていても
+/// failed にし（worker run を起こす ready に戻さない）、attempts は `ReviewFail` と同じく + 1、`Transitioned.reason` は `review_fail`
+/// （failed からの rereview・受信箱・分類の読み手が見る reason を変えない）。続く `Rereview` が 1 戻すので差し引きは 0。
+/// 既存の直積の試験は `ReviewFail` の `retry_or_fail`（残りがあれば ready）だけを見るので、この遷移を検出できない。
+#[test]
+fn review_not_judged_fails_with_attempts_left_and_rereview_gives_the_attempt_back() {
+    for kind in ALL_KINDS {
+        for status in ALL_STATUSES {
+            let s = StateView {
+                kind,
+                status,
+                attempts: 0,
+                max_retries: 2,
+            };
+            let got = transition(&s, &Trigger::ReviewNotJudged);
+            if status != Status::Reviewing {
+                assert_eq!(got.unwrap_err().trigger, "review_not_judged");
+                continue;
+            }
+            let outcome = got.unwrap();
+            assert_eq!(outcome.next, Status::Failed, "{kind:?}");
+            assert_eq!(outcome.attempts, 1);
+            assert_eq!(outcome.reason, "review_fail");
+        }
+    }
+    let failed = StateView {
+        kind: TaskKind::Execute,
+        status: Status::Failed,
+        attempts: 1,
+        max_retries: 2,
+    };
+    let back = transition(&failed, &Trigger::Rereview).unwrap();
+    assert_eq!((back.next, back.attempts), (Status::Reviewing, 0));
+}
+
 /// ADR-0054 Phase 113 D3: `Trigger::Rereview` は `done`/`failed`（`Execute` kind）から `reviewing`
 /// に戻す。`done` からは attempts をそのまま引き継ぎ、`failed` からは 1 戻す（その `failed` を
 /// 作った `ReviewFail` が 1 進めた分を打ち消す。`human_approval_title` の `attempts + 1` と

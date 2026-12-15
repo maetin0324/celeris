@@ -389,11 +389,15 @@ pub fn can_rereview(task: &task_core::Task, events: &[(u64, Event)]) -> bool {
     }
 }
 
-/// Done/Failed からの再判定の対象: reviewer 条件を持つ通常 task（support task は除く）。
-fn rereviewable_kind(task: &task_core::Task) -> bool {
-    task.acceptance
-        .iter()
-        .any(|c| matches!(c.check, task_core::Check::Reviewer))
+/// Done/Failed からの再判定の対象: reviewer 条件を持つ通常 task（execute の kind。support task は除く）。`Trigger::Rereview` は
+/// execute だけを受ける。dispatcher は reviewer が判定できなかった review を failed にするか（ADR
+/// 2026-12-15-reviewer-not-judged-no-worker-rerun D1）をこれで決める。
+pub fn rereviewable_kind(task: &task_core::Task) -> bool {
+    task.kind == task_core::TaskKind::Execute
+        && task
+            .acceptance
+            .iter()
+            .any(|c| matches!(c.check, task_core::Check::Reviewer))
         && task_core::support_kind(task).is_none()
 }
 

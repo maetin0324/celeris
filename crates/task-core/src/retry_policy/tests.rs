@@ -242,6 +242,48 @@ fn history_is_derived_from_events() {
     assert_eq!(attempt_history(&t, &with_plan_reopened), h);
 }
 
+/// ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D2: failed からの rereview は、その failed を作った review の試行を履歴から外す
+/// （状態機械が attempts を 1 戻すのと同じ）。判定だけをやり直した後の reviewer の不合格は 1 回として数え、lane を早く上げない。既存の
+/// `history_is_derived_from_events` は reviewing から ready に戻る review_fail だけを見て、rereview を通らない。
+#[test]
+fn history_drops_the_review_undone_by_a_rereview_from_failed() {
+    use crate::model::{Criterion, Status};
+    let mut t = crate::model_policy::tests::task("x", vec![]);
+    t.acceptance = vec![Criterion {
+        text: "judge".into(),
+        check: Check::Reviewer,
+    }];
+    let tr = |from: Status, to: Status, reason: &str| Event::Transitioned {
+        from,
+        to,
+        reason: reason.into(),
+    };
+    let verdict = Event::ReviewVerdict {
+        run_id: "r".into(),
+        criterion_idx: 0,
+        pass: false,
+        reason: "reviewer infra failure ×3: reviewer(r): x".into(),
+    };
+    let events = vec![
+        verdict.clone(),
+        tr(Status::Reviewing, Status::Failed, "review_fail"),
+        tr(Status::Failed, Status::Reviewing, "rereview"),
+        verdict,
+        tr(Status::Reviewing, Status::Ready, "review_fail"),
+    ];
+    let h = attempt_history(&t, &events);
+    assert_eq!(
+        h.iter().map(|r| r.outcome).collect::<Vec<_>>(),
+        vec![ReviewFailed]
+    );
+    // done からの rereview（配送の再 review）は試行を取り消さない。
+    let from_done = vec![
+        tr(Status::Reviewing, Status::Ready, "review_fail"),
+        tr(Status::Done, Status::Reviewing, "rereview"),
+    ];
+    assert_eq!(attempt_history(&t, &from_done).len(), 1);
+}
+
 #[test]
 fn routing_trajectory_escalates_one_lane_and_respects_caps() {
     use crate::model::Status;

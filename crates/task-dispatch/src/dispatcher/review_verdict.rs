@@ -463,8 +463,8 @@ impl Dispatcher {
                     .apply_transition_with_events(task_id, Trigger::ReviewPass, events)
             }
             (false, _, _) => {
-                self.store
-                    .apply_transition_with_events(task_id, Trigger::ReviewFail, events)
+                let t = review_decision::review_fail_trigger(&task, &outcome.verdicts);
+                self.store.apply_transition_with_events(task_id, t, events)
             }
         };
         match result {

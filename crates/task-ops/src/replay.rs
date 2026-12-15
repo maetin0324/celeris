@@ -48,13 +48,19 @@ fn replay_status_and_attempts(events: &[(u64, Event)]) -> Option<(Status, u32)> 
             Event::Created { task, .. } => {
                 state = Some((task.status, task.attempts));
             }
-            Event::Transitioned { to, reason, .. } => {
+            Event::Transitioned { from, to, reason } => {
                 let (_, attempts) = state.unwrap_or((*to, 0));
                 // ADR-0044 D2（Phase 53）: `reopen` は attempts を **0 に戻す**唯一のトリガ
                 // （`Trigger::Reopen`）。ここに書かないと、再開したタスクは毎回
                 // `attempts: replayed=N stored=0` の不一致として報告され続ける。
                 if reason == "reopen" {
                     state = Some((*to, 0));
+                    continue;
+                }
+                // ADR-0054 Phase 113 D3: failed からの `rereview` は、その failed を作った review の 1 を戻す（状態機械と同じ。
+                // ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D2）。
+                if reason == "rereview" && *from == Status::Failed {
+                    state = Some((*to, attempts.saturating_sub(1)));
                     continue;
                 }
                 let bump = matches!(reason.as_str(), "worker_error" | "lease_expired" | "review_fail")

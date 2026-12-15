@@ -1087,13 +1087,9 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// ADR-0079 D9（Phase R2b）: kind task の unit の子が基盤の分類（`classify_task_failure` の infra: 基盤の再試行
-    /// 〈`InfraRequeue`〉を使い切った harness_error・lease の失効・準備の失敗、供給側の requeue の上限）で `failed`
-    /// になった。人への質問にはしない:
-    /// - この版で作り直した回数が `MAX_CHILD_INFRA_RETRIES`（1）未満なら、同じ unit から新しい子（attempt + 1、同じ
-    ///   基点）を作る。unit は `running` のまま（`WorkUnitTransitioned{child_infra_retry}` と `ChildTaskCreated`）。
-    /// - 使い切っていれば unit を `blocked(infra)`（`child_infra_failed`）にし、障害通知（`TaskFailed`、基盤の分類）を
-    ///   1 件出す。段階は完了しない（親は `ready` のまま待つ）。同じ段階の他の unit・兄弟の子は止めない。
+    /// ADR-0079 D9（Phase R2b）・ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D4: kind task の unit の子が基盤の分類
+    /// （`classify_task_failure` の infra）で `failed` になった。人への質問にはせず、`crate::tree_child_infra::settle` が決着させる
+    /// （reviewer が判定できなかった子は同じ子の rereview か `blocked(infra)`、それ以外は同じ unit からの作り直しか `blocked(infra)`）。
     pub(super) fn handle_child_infra_failure(
         &self,
         parent: &Task,
@@ -1103,126 +1099,17 @@ impl Dispatcher {
         failure: &task_ops::tree::ChildFailure,
         now: OffsetDateTime,
     ) -> Result<(), DispatchError> {
-        let task_id = parent.id;
-        let events = self.store.events_for(task_id)?;
-        let retries = task_ops::tree::child_infra_retries(&events, &u.id);
-        let child_id = child.id.to_string();
-        let mut block_reason = failure.reason.clone();
-        if retries < task_core::tree::MAX_CHILD_INFRA_RETRIES {
-            let decisions = task_ops::tree::answered_decisions(
-                self.store.as_ref(),
-                task_id,
-                &u.needs_decisions,
-            )
-            .map_err(ops_to_store)?
-            .unwrap_or_default();
-            let built = match plan.spec.units.iter().find(|s| s.key == u.key) {
-                None => Err(format!("unit {} is not in the active plan", u.key)),
-                Some(unit_spec) => task_ops::tree::build_child_task(
-                    self.store.as_ref(),
-                    parent,
-                    &plan.id,
-                    unit_spec,
-                    &decisions,
-                    &self.config.roles,
-                    &self.config.genres,
-                    now,
-                ),
-            };
-            match built {
-                Ok((mut next, _downgrades)) => {
-                    let attempt = task_ops::tree::child_attempts(&events, &u.key) + 1;
-                    if let Some(tree) = next.tree.as_mut() {
-                        // 基点は同じ（親のブランチは段階の途中では動かない。ADR-0079 D6）。
-                        tree.base_commit =
-                            task_core::tree::child_base_commit(child).map(str::to_string);
-                        if let Some(pu) = tree.parent_unit.as_mut() {
-                            pu.attempt = attempt;
-                        }
-                    }
-                    let depth = task_core::tree::depth_of(&next);
-                    let mut row = u.clone();
-                    row.child_task_id = Some(next.id.to_string());
-                    row.updated_at = rfc3339(now);
-                    let parent_events = vec![
-                        Event::WorkUnitTransitioned {
-                            work_unit_id: u.id.clone(),
-                            key: u.key.clone(),
-                            from: task_core::WorkUnitStatus::Running,
-                            to: task_core::WorkUnitStatus::Running,
-                            reason: task_ops::tree::CHILD_INFRA_RETRY_REASON.to_string(),
-                            run_id: None,
-                        },
-                        Event::ChildTaskCreated {
-                            plan_id: plan.id.clone(),
-                            unit_key: u.key.clone(),
-                            child_task_id: next.id,
-                            depth,
-                        },
-                        Event::worker_progress(
-                            String::new(),
-                            format!(
-                                "子 task「{}」（{}）が基盤の失敗で終わりました（{}）。質問にはせず、同じ unit {} から子を作り直します（attempt {attempt}。ADR-0079 D9）。",
-                                child.title, child.id, failure.reason, u.key
-                            ),
-                        ),
-                    ];
-                    if self.store.tree_child_create(
-                        task_id,
-                        &next,
-                        row,
-                        parent_events,
-                        Some(&child_id),
-                    )? {
-                        tracing::warn!(%task_id, work_unit = %u.key, failed_child = %child.id, child_id = %next.id, attempt, "the child task failed for an infrastructure reason; recreated it from the same unit (ADR-0079 D9)");
-                    }
-                    return Ok(());
-                }
-                Err(reason) => {
-                    block_reason = format!("{block_reason}（作り直せませんでした: {reason}）");
-                }
-            }
-        }
-        let mut row = u.clone();
-        row.status = task_core::WorkUnitStatus::Blocked;
-        row.blocked_reason = Some(task_core::WorkUnitBlockedReason::Infra);
-        row.clear_lease();
-        row.updated_at = rfc3339(now);
-        let attempts = retries + 1;
-        let body = format!(
-            "障害（infra）: 子 task「{}」が基盤の失敗で終わりました（自動の作り直し {retries} 回の後。計 {attempts} 回）: {block_reason}。unit {} は blocked(infra)、親「{}」の段階 {} は止まり、兄弟は続きます。再試行は人の操作で（ADR-0079 D9）。",
-            child.title,
-            u.key,
-            parent.title,
-            u.phase.as_deref().unwrap_or("-")
-        );
-        self.store.work_units_apply(
-            task_id,
-            Vec::new(),
-            vec![row],
-            vec![
-                Event::WorkUnitTransitioned {
-                    work_unit_id: u.id.clone(),
-                    key: u.key.clone(),
-                    from: u.status,
-                    to: task_core::WorkUnitStatus::Blocked,
-                    reason: task_ops::tree::CHILD_INFRA_FAILED_REASON.to_string(),
-                    run_id: None,
-                },
-                Event::worker_progress(String::new(), body.clone()),
-            ],
-        )?;
-        tracing::error!(%task_id, work_unit = %u.key, %child_id, "the child task failed again for an infrastructure reason; the unit is blocked(infra) and a failure notification is raised (ADR-0079 D9)");
-        if let Err(e) = self.store.notification_upsert_pending(
-            NotificationKind::TaskFailed,
-            &format!("tree-infra:{}:{child_id}", u.id),
-            &body,
-            parent.project_id,
+        let (unit, roles, genres) = (u, &self.config.roles, &self.config.genres);
+        let f = crate::tree_child_infra::ChildInfraFailure {
+            parent,
+            plan,
+            unit,
+            child,
+            failure,
             now,
-        ) {
-            tracing::error!(%task_id, error = %e, "failed to record the infra failure notification");
-        }
-        Ok(())
+            at: rfc3339(now),
+        };
+        crate::tree_child_infra::settle(self.store.as_ref(), roles, genres, f).map_err(ops_to_store)
     }
 
     /// ADR-0079（Phase R1b）: 終端（done / failed）になった親に残った kind task の unit を cancelled にする

@@ -98,7 +98,9 @@ pub enum WorkUnitBlockedReason {
     /// 止めない（工程の失敗にも質問にも数えない）。回答で再開するのは R3a。
     Decision,
     /// ADR-0079 D9（Phase R2b）: kind task の unit の子が基盤の分類で失敗し、自動の作り直し
-    /// （`MAX_CHILD_INFRA_RETRIES`）でも失敗した。障害通知を出し、人の再試行を待つ（質問でも決定でもない）。
+    /// （`MAX_CHILD_INFRA_RETRIES`）でも失敗した。または子が reviewer に判定されずに終わり、同じ子の rereview の後も
+    /// 判定されなかった（ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D4。worker から作り直さない）。
+    /// 障害通知を出し、人の再試行を待つ（質問でも決定でもない）。
     /// `Decision` と同じく工程の失敗に数えず、同じ段階の他の unit・兄弟は止めない（段階は完了しない）。
     Infra,
     /// ADR-0090 D2: この unit の run が `result.json` の `wait` でクラスタ job の終了を待っている。daemon の poll が

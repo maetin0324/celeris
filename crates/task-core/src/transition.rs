@@ -28,6 +28,11 @@ pub enum Trigger {
     LeaseExpired,
     ReviewPass,
     ReviewFail,
+    /// ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D1: 最終 review の不合格が reviewer の判定できなかった
+    /// （`reviewer infra failure ×N`）だけで、task を rereview できる。attempts が残っていても `Reviewing → Failed`
+    /// （worker run を起こさない）、attempts + 1（`ReviewFail` で failed になる値と同じ。rereview が 1 戻す）。
+    /// `Outcome::reason` は `"review_fail"`（`name()` は `"review_not_judged"`）。
+    ReviewNotJudged,
     Answer,
     Approve,
     Reject,
@@ -162,6 +167,7 @@ impl Trigger {
             Trigger::LeaseExpired => "lease_expired",
             Trigger::ReviewPass => "review_pass",
             Trigger::ReviewFail => "review_fail",
+            Trigger::ReviewNotJudged => "review_not_judged",
             Trigger::Answer => "answer",
             Trigger::Approve => "approve",
             Trigger::Reject => "reject",
@@ -205,6 +211,7 @@ impl Trigger {
     pub fn reason(&self) -> &'static str {
         match self {
             Trigger::Interrupt => "comment",
+            Trigger::ReviewNotJudged => "review_fail",
             other => other.name(),
         }
     }
@@ -250,6 +257,23 @@ fn retry_or_fail(s: &StateView, reason: &'static str) -> Outcome {
         attempts,
         reason,
     }
+}
+
+/// 不合格の review（`Reviewing` からだけ）。`ReviewFail` は attempts が残れば ready、使い切れば failed。`ReviewNotJudged`
+/// （ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D1・D2）は reviewer が判定できなかっただけなので、attempts が残っていても
+/// failed（判定だけのやり直し〈`Rereview`〉を待つ）。attempts はどちらも + 1。
+fn review_failed(s: &StateView, t: &Trigger) -> Result<Outcome, InvalidTransition> {
+    if s.status != Status::Reviewing {
+        return Err(invalid(s, t));
+    }
+    Ok(match t {
+        Trigger::ReviewNotJudged => Outcome {
+            next: Status::Failed,
+            attempts: s.attempts + 1,
+            reason: t.reason(),
+        },
+        _ => retry_or_fail(s, t.name()),
+    })
 }
 
 /// タスクの状態機械。DESIGN.md / ADR-0002 D2,D3,D8 の遷移表を実装する純粋関数。
@@ -496,13 +520,7 @@ pub fn transition(s: &StateView, t: &Trigger) -> Result<Outcome, InvalidTransiti
             }
         }
 
-        Trigger::ReviewFail => {
-            if s.status == Status::Reviewing {
-                Ok(retry_or_fail(s, t.name()))
-            } else {
-                Err(invalid(s, t))
-            }
-        }
+        Trigger::ReviewFail | Trigger::ReviewNotJudged => review_failed(s, t),
 
         // ADR-0072 D16（Phase E4）: repair は attempts を消費しない（`ReviewFail` と違い `retry_or_fail` を通さない）。
         // 計画が開き直された review の判定の破棄も同じ形（ADR 2026-11-14-review-verdict-after-plan-reopen D3）。

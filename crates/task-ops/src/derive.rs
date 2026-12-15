@@ -285,18 +285,15 @@ pub fn reviewer_not_judged_reviews(events: &[(u64, Event)]) -> u32 {
         .collect();
     let (mut rest, mut end, mut n) = (transitions.as_slice(), events.len(), 0);
     while let Some((&(at, "review_fail"), before)) = rest.split_last() {
-        let mut failing = (events[at + 1..end].iter()).filter_map(|(_, e)| match e {
+        let failing = (events[at + 1..end].iter()).filter_map(|(_, e)| match e {
             Event::ReviewVerdict {
                 pass: false,
                 reason,
                 ..
-            } => Some(reason),
+            } => Some(reason.as_str()),
             _ => None,
         });
-        let first = failing.next();
-        if !(first.is_some_and(|r| r.starts_with(REVIEWER_INFRA_LIMIT_PREFIX))
-            && failing.all(|r| r.starts_with(REVIEWER_INFRA_LIMIT_PREFIX)))
-        {
+        if !reviewer_not_judged(failing) {
             break;
         }
         n += 1;
@@ -306,6 +303,15 @@ pub fn reviewer_not_judged_reviews(events: &[(u64, Event)]) -> u32 {
         }
     }
     n
+}
+
+/// D1 の 1 つの review の述語: 不合格の verdict の理由（`failing`）が 1 件以上あり、すべて [`REVIEWER_INFRA_LIMIT_PREFIX`] で始まる
+/// （reviewer が判定できなかっただけ）。[`reviewer_not_judged_reviews`] と、review の結論の遷移を選ぶ dispatcher
+/// （ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D1 の `review_decision::review_fail_trigger`）が使う。
+pub fn reviewer_not_judged<'a>(mut failing: impl Iterator<Item = &'a str>) -> bool {
+    let first = failing.next();
+    first.is_some_and(|r| r.starts_with(REVIEWER_INFRA_LIMIT_PREFIX))
+        && failing.all(|r| r.starts_with(REVIEWER_INFRA_LIMIT_PREFIX))
 }
 
 /// D4: failed の理由（verdict の文言を含む）から、D3 の続いた resume の拒否の本数を読む。受信箱の failed の件が使う。

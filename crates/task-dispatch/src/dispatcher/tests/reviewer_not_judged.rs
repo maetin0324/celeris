@@ -139,3 +139,77 @@ async fn reviewer_not_judged_judged_rejection_keeps_work_and_no_recommendation()
     assert_eq!(option_keys(&item), ["retry", "reopen", "cancel"]);
     assert_eq!(item.recommended, None);
 }
+
+/// ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D1: `review_fail_trigger` の表。不合格がすべて reviewer の判定できなかった印で rereview できる task なら `ReviewNotJudged`、
+/// reviewer の判定した不合格が混ざる・印が無い・rereview できない task（reviewer の条件が無い・execute でない）なら `ReviewFail`。
+#[test]
+fn reviewer_not_judged_review_fail_trigger_table() {
+    use crate::review::Verdict;
+    let dir = tempfile::tempdir().unwrap();
+    let verdict = |idx: usize, pass: bool, reason: &str| Verdict {
+        criterion_idx: idx,
+        pass,
+        reason: reason.to_string(),
+        repair_hint: None,
+    };
+    let infra = "reviewer infra failure ×3: claude result: error_during_execution";
+    let reviewed = new_task(dir.path(), Check::Reviewer, 2);
+    let mut plan_kind = reviewed.clone();
+    plan_kind.kind = TaskKind::Plan;
+    let command_only = new_task(
+        dir.path(),
+        Check::Command {
+            cmd: "true".into(),
+            expect_exit: 0,
+        },
+        2,
+    );
+    let cases: Vec<(&str, &Task, Vec<Verdict>, Trigger)> = vec![
+        (
+            "判定できなかっただけ",
+            &reviewed,
+            vec![verdict(0, false, infra)],
+            Trigger::ReviewNotJudged,
+        ),
+        (
+            "合格と判定できなかった印",
+            &reviewed,
+            vec![verdict(0, true, "ok"), verdict(1, false, infra)],
+            Trigger::ReviewNotJudged,
+        ),
+        (
+            "判定した不合格が混ざる",
+            &reviewed,
+            vec![
+                verdict(0, false, infra),
+                verdict(1, false, "テストが足りない"),
+            ],
+            Trigger::ReviewFail,
+        ),
+        (
+            "判定した不合格",
+            &reviewed,
+            vec![verdict(0, false, "テストが足りない")],
+            Trigger::ReviewFail,
+        ),
+        (
+            "execute でない task",
+            &plan_kind,
+            vec![verdict(0, false, infra)],
+            Trigger::ReviewFail,
+        ),
+        (
+            "reviewer の条件が無い task",
+            &command_only,
+            vec![verdict(0, false, infra)],
+            Trigger::ReviewFail,
+        ),
+    ];
+    for (name, task, verdicts, want) in cases {
+        assert_eq!(
+            crate::review_decision::review_fail_trigger(task, &verdicts),
+            want,
+            "{name}"
+        );
+    }
+}

@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Check, Event, Task, Tier, TierSource};
+use crate::model::{Check, Event, Status, Task, Tier, TierSource};
 use crate::model_policy::{LaneCeiling, lane_rank, lane_up};
 
 /// 1 回の試行の終わり方（イベントから決定的に分類する）。
@@ -419,6 +419,15 @@ pub fn attempt_history_with_interval(
                 pass: false,
                 ..
             } => failed_checks.push(*criterion_idx),
+            // ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D2: failed からの rereview は、その failed を作った review の
+            // 試行（直前の記録）を取り消す（状態機械が attempts を 1 戻すのと同じ。判定だけのやり直しは試行に数えない）。
+            Event::Transitioned {
+                from: Status::Failed,
+                reason,
+                ..
+            } if reason == "rereview" => {
+                out.pop();
+            }
             Event::Transitioned { reason, .. } => {
                 let outcome = match reason.as_str() {
                     "review_fail" => {

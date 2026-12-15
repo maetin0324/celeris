@@ -292,6 +292,49 @@ fn replay_follows_reopen_back_to_zero_attempts() {
     assert_eq!(report.mismatches, Vec::new(), "{report:?}");
 }
 
+/// ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D2: failed からの rereview は状態機械が attempts を 1 戻す（ADR-0054 Phase 113 D3）。
+/// replay も同じに数える。直す前は `review_fail` の + 1 だけを数え、`attempts: replayed=2 stored=1` の不一致を報告した。既存の
+/// 試験（`replay_counts_retry_reasons_into_attempts`・`replay_follows_reopen_back_to_zero_attempts`）は rereview を通らない。
+#[test]
+fn replay_gives_back_the_attempt_on_a_rereview_from_failed() {
+    let store = SqliteStore::open_in_memory().expect("open");
+    let mut task = sample_task(Status::Ready);
+    task.acceptance[0].check = Check::Reviewer;
+    store
+        .create_task(
+            &task,
+            vec![Event::Created {
+                created_by: None,
+                task: Box::new(task.clone()),
+                origin: None,
+            }],
+        )
+        .expect("create");
+    for trigger in [
+        Trigger::Dispatch,
+        Trigger::WorkerDone,
+        Trigger::ReviewNotJudged,
+    ] {
+        store
+            .apply_transition(task.id, trigger, None)
+            .expect("transition");
+    }
+    assert_eq!(store.get(task.id).expect("get").expect("some").attempts, 1);
+    crate::comment::rereview(&store, task.id, Some(Status::Failed)).expect("rereview");
+    store
+        .apply_transition(task.id, Trigger::ReviewFail, None)
+        .expect("review_fail");
+    let stored = store.get(task.id).expect("get").expect("some");
+    assert_eq!((stored.status, stored.attempts), (Status::Ready, 1));
+    let events = store.events_for(task.id).expect("events_for");
+    assert_eq!(
+        replay_status_and_attempts(&events),
+        Some((Status::Ready, 1))
+    );
+    let report = replay(&store).expect("replay");
+    assert_eq!(report.mismatches, Vec::new(), "{report:?}");
+}
+
 // -----------------------------------------------------------------------
 // ADR-0072 D5/D15（Phase E2b）: `rebuild_work_units_and_runs` / `diff_execution`
 // -----------------------------------------------------------------------

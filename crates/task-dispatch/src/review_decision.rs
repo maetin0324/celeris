@@ -15,7 +15,7 @@
 
 use task_core::{
     Check, Criterion, DiscardedVerdict, Event, FailedCheck, FailedWorkUnitCheck, RepairClass,
-    RepairDecision, RepoId, TaskKind, execution::ReviewRepairHint,
+    RepairDecision, RepoId, Task, TaskKind, Trigger, execution::ReviewRepairHint,
 };
 use task_ops::derive::{
     REVIEWER_INFRA_FAILURE_PREFIX, REVIEWER_REQUEUED_PREFIX, consecutive_reviewer_infra_failures,
@@ -159,6 +159,20 @@ pub(crate) fn judge_review<V: VerdictView>(facts: ReviewFacts<'_, V>) -> ReviewJ
         passed,
         fail_message,
         discrepancy: facts.discrepancy,
+    }
+}
+
+/// ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D1: 修復も人への停止もしない不合格の review の遷移。不合格の verdict がすべて
+/// reviewer の判定できなかった印（`reviewer infra failure ×N`。`derive::reviewer_not_judged`）で、task を rereview できる
+/// （`comment::rereviewable_kind`）なら `ReviewNotJudged`（attempts が残っていても failed。worker run を起こさない）、それ以外は
+/// `ReviewFail`（reviewer が判定した不合格・混ざった不合格・rereview できない task は今までどおり）。
+pub(crate) fn review_fail_trigger<V: VerdictView>(task: &Task, verdicts: &[V]) -> Trigger {
+    let failing = verdicts.iter().filter(|v| !v.pass()).map(|v| v.reason());
+    match task_ops::comment::rereviewable_kind(task)
+        && task_ops::derive::reviewer_not_judged(failing)
+    {
+        true => Trigger::ReviewNotJudged,
+        false => Trigger::ReviewFail,
     }
 }
 

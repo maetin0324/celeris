@@ -7,7 +7,8 @@ updated: 2026-12-15
 ---
 # pivot-fix7 closeout — worker の承認の問いを決まった形で開き、試行の終わりに開いている決定を raw に残す
 
-完了日: 2026-12-15。基準は `$CELERIS_WU_BASE`（task 全体の差分は commit「integrate wu/pivot-fix6 (phase pivot-fix6)」との比較）。closeout は文書だけを変えた。
+完了日: 2026-12-15。基準は `$CELERIS_WU_BASE`（task 全体の差分は commit「integrate wu/pivot-fix6 (phase pivot-fix6)」との比較）。closeout と、その後の
+unit adr-d2（計画 v3）は文書だけを変えた。
 
 ## 結論
 
@@ -22,7 +23,7 @@ updated: 2026-12-15
 実 LLM の run は起こしていない。本番の config・DB・daemon には触れていない。上位の目標（実 LLM の失敗 → pivot → 独立 grader の達成）は、この task の完了では達成にならない。
 
 各 WorkUnit の記録: [repro-question](pivot-fix7/repro-question.md)・[driver-end](pivot-fix7/driver-end.md)・[fix-question](pivot-fix7/fix-question.md)・
-[stub-e2e](pivot-fix7/stub-e2e.md)。
+[stub-e2e](pivot-fix7/stub-e2e.md)。closeout と adr-d2 の記録はこの file にある。
 
 ## 実装前 brief
 
@@ -90,15 +91,13 @@ sha256("a9-pilot|C11|new|1") の先頭 16 桁で、全桁は eb0e3c7b6e54e246c3f
   試行が止まる。代役の照合（人の決定で固定）を広げずに済む。`approval_subject` を締めると、記録済みの決定の読み方と replay が変わりうる。
 - D1 の options: approve と reject の両方が無い承認の要求は、開かずに書き手へ返す。どの option が承認かを Celeris は推測しない。
 - D2: driver の op は観察の写しで、合否の条件・費用の数え方は変えない。
+- D2 の op の位置: op `end` の直前に書く。op `end` を ops の最後に保つため（既存の試験が最後の op を読む）。
+- D2 の waits: op に入れない。待ちは DB の表に無く、Python に写すと `task_ops::wait::task_waits` の二重の実装になる。人の依頼は waits を
+  「読めるなら足してよい」としており、必須ではない。
 
-ADR の D2 の文と実装は 2 点で違う。実装が今の挙動で、ADR の文は直していない（この WorkUnit の範囲の外。下の「提案」1）。
-
-| 点 | ADR の D2 の文 | 実装（`driver.py`） |
-|---|---|---|
-| op の位置 | op `end` を書いた後 | op `end` の直前。op `end` を ops の最後に保つため（既存の試験が最後の op を読む） |
-| task の waits | 読めなければ `waits` を null にして理由を書く | `waits` の欄は無い。待ちは DB の表に無く、Python に写すと `task_ops::wait::task_waits` の二重の実装になるため |
-
-人の依頼は waits を「読めるなら足してよい」としており、必須ではない。
+ADR の D2 の文は、計画 v3 の unit adr-d2 で `driver.py` の実装に合わせて直した。最終 review（2 回とも）が、D2 の文と実装の食い違いを
+不合格の理由に挙げたためである。直したのは op の位置・例外で `main` を抜けた試行の扱い・欄（`origin`・`run_id`・`error`・`end` を足し、waits を入れない）で、
+code は変えていない。
 
 ## stub の手順（LLM 0）
 
@@ -174,7 +173,7 @@ task の受け入れ条件（番号は最終レビューの条件の番号）:
 
 ### 提出時の検査
 
-提出時の HEAD で実行した。closeout の差分は文書 2 file だけなので、`test-affected.sh` の Rust の対象は無い。
+closeout の提出時の HEAD で実行した。closeout の差分は文書 2 file だけなので、`test-affected.sh` の Rust の対象は無い。
 
 | command | 結果 |
 |---|---|
@@ -185,6 +184,15 @@ task の受け入れ条件（番号は最終レビューの条件の番号）:
 | `sh scripts/dev/check-adr-numbers.sh` | exit 0（`check-adr-numbers: ok (496 files)`） |
 | `sh scripts/dev/progress-index.sh --check` | exit 0（`progress-index --check: ok`） |
 | runbook「pivot の再試行」確認 4 の 21 行（branch の代わりに HEAD を指定） | `ok` 21 行 |
+
+### unit adr-d2 の検査
+
+ADR の D2 の文を `driver.py` の `finish`・`note_open_decisions_at_end`・`main` の終わりと突き合わせ、食い違いが無いことを読んで確かめた。
+変えた file は ADR とこの記録の 2 つだけである。次の検査は unit adr-d2 の提出時の HEAD で実行した。
+
+| command | 結果 |
+|---|---|
+| （実行中） | |
 
 ## runbook の追記
 
@@ -205,9 +213,8 @@ task の受け入れ条件（番号は最終レビューの条件の番号）:
 
 ## 提案
 
-1. ADR の付記 2026-12-15（pivot-fix7）D2 の 2 か所を実装に合わせる。「op `end` を書いた後」を「op `end` の直前」に、`waits` の項を「op に足さない（理由は driver-end の記録）」に替える。
-2. 次の試行で `decisions` が `[]` のまま waiting で終わったら、end の時点で API の task の view の `waits` を読んで op に足す。
-3. driver が例外で抜けたときも ops を `ops/<trial>.json` に書く。
+1. 次の試行で `decisions` が `[]` のまま waiting で終わったら、end の時点で API の task の view の `waits` を読んで op に足す。
+2. driver が例外で抜けたときも ops を `ops/<trial>.json` に書く。
 
 ## 本番への移行
 
@@ -229,6 +236,7 @@ task の受け入れ条件（番号は最終レビューの条件の番号）:
 
 ## commit（件名）
 
+- adr-d2: `pivot-fix7 adr-d2: ADR 付記 D2 の文を driver.py の実装に合わせる`・`pivot-fix7 adr-d2: 記録に提出時の検査を足す`
 - closeout: `pivot-fix7 closeout: 記録と runbook の確認`
 - repro-question: `pivot-fix7 repro-question: ADR 付記と直す前に落ちる worker_approval_question_ 試験`・`pivot-fix7 repro-question: 記録から試行の hex の id を外す`・
   `pivot-fix7 repro-question: 記録の commit の一覧を足す`

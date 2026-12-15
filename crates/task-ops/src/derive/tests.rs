@@ -289,6 +289,57 @@ fn classify_task_failure_marks_review_fail_and_worker_error_as_work() {
     assert_eq!(reason, "error(retryable=false): max_turns exceeded");
 }
 
+/// ADR 2026-12-15-reviewer-not-judged-failure D1: reviewer が判定できずに `[review] max_reviewer_retries` を使い切った review（最後の
+/// review の不合格の verdict がすべて `reviewer infra failure ×`）の failed は infra。reviewer が判定した不合格・command check の不合格と
+/// 混ざれば今までどおり work。既存の `classify_task_failure_marks_review_fail_and_worker_error_as_work` は reviewer が判定した不合格しか
+/// 見ないので、reviewer infra failure ×N の分類を検出できない。
+#[test]
+fn classify_task_failure_marks_a_review_the_reviewer_could_not_judge_as_infra() {
+    let limit = reviewer_infra_limit_message(
+        &[],
+        3,
+        "reviewer(rev-4): reviewer run failed: claude result: error_during_execution",
+    );
+    // `apply_transition_with_events` は遷移の後に同じ transaction で verdict を書く。
+    let review = |verdicts: Vec<Event>| -> Vec<(u64, Event)> {
+        let review_fail = Event::Transitioned {
+            from: task_core::Status::Reviewing,
+            to: task_core::Status::Failed,
+            reason: "review_fail".into(),
+        };
+        [transitioned("finish"), review_fail]
+            .into_iter()
+            .chain(verdicts)
+            .enumerate()
+            .map(|(i, e)| (i as u64, e))
+            .collect()
+    };
+    let (class, reason) = classify_task_failure(&review(vec![
+        verdict("run-1", 0, true, "`true` exit 0"),
+        verdict("run-1", 1, false, &limit),
+    ]));
+    assert_eq!(
+        (class, reason.as_str()),
+        (FailureClass::Infra, limit.as_str())
+    );
+    let (class, _) = classify_task_failure(&review(vec![
+        verdict("run-1", 0, false, "`cargo test` exit 101"),
+        verdict("run-1", 1, false, &limit),
+    ]));
+    assert_eq!(class, FailureClass::Work, "決定的な不合格と混ざれば work");
+    let (class, _) = classify_task_failure(&review(vec![verdict(
+        "run-1",
+        1,
+        false,
+        "reviewer(rev-1): テストが足りない",
+    )]));
+    assert_eq!(
+        class,
+        FailureClass::Work,
+        "reviewer が判定した不合格は work"
+    );
+}
+
 #[test]
 fn retry_backoff_exponential_with_cap() {
     let (base, max) = (Duration::from_secs(10), Duration::from_secs(300));

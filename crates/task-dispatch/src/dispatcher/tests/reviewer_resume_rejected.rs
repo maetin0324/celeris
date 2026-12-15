@@ -138,7 +138,10 @@ fn progress_msgs(events: &[(u64, Event)]) -> Vec<String> {
         .collect()
 }
 
-fn failed_inbox_item(store: &SqliteStore, task: TaskId) -> task_ops::human_inbox::InboxItem {
+pub(super) fn failed_inbox_item(
+    store: &SqliteStore,
+    task: TaskId,
+) -> task_ops::human_inbox::InboxItem {
     let dir = tempfile::tempdir().unwrap();
     let ctx = task_ops::view::ViewContext {
         workspace_roots: task_core::local_machine::WorkspaceRoots::new(

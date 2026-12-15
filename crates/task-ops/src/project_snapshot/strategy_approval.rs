@@ -10,16 +10,22 @@
 //! 付記 2026-12-11（pivot-fix4）D1: 文書の byte 列から照合の文脈を組み立てて検査する部分は [`strategy_document_violations`]
 //! に分けた。dispatcher の承認の要求の検査（記録済みの成果物）と `celerisctl strategy check`（出す前の file）の両方がこれを
 //! 通る（2 つ目の検査を作らない）。
+//!
+//! 付記 2026-12-15（pivot-fix7）D1: 検査を通った承認の要求は、問いが指す文書（検査で照らした name の strategy id・版と
+//! sha256）から [`strategy::approval_question`] で組み立てた問いで開く（[`RequestCheck::question`]。worker の文はそのまま
+//! 決定にしない）。options の key に `approve` と `reject` の両方が無い承認の要求は違反として書き手に返す。
 
 use std::path::Path;
 
 use task_core::StoreError;
-use task_core::decision::{DecisionRecord, DecisionSpec};
+use task_core::decision::{DecisionRecord, DecisionSpec, RequestCheck};
 use task_core::local_machine::WorkspaceRoots;
 use task_core::model::Task;
 use task_core::project_proposal::sha256_hex;
 use task_core::store::SqliteStore;
-use task_core::strategy::{self, ArtifactFacts, Rule, StrategyDocument, Violation};
+use task_core::strategy::{
+    self, ApprovalSubject, ArtifactFacts, Rule, StrategyDocument, Violation,
+};
 use task_core::strategy_ref::strategy_artifact;
 
 use super::artifact_bytes;
@@ -28,16 +34,75 @@ use super::strategy_refs::{RefReader, bare};
 /// 文書の承認の要求の key の接頭辞（`strategy::approval_decision_key` の版の前まで）。
 const APPROVAL_KEY_PREFIX: &str = "strategy-approve-v";
 
-/// `task` の worker の決定の要求の検証（`prepare_worker_decisions_verified` の `verify`）。承認の要求なら問いが指す文書を
-/// 照らし、違反が無ければ `Ok`、あれば違反ごとの rule の code・path・detail を並べた理由。承認の要求でない key は照らさない。
+/// `task` の worker の決定の要求の検査（`prepare_worker_decisions_verified` の `check`）。承認の要求なら問いが指す文書と
+/// options を照らし、違反が無ければ `Ok`、あれば違反ごとの rule の code・path・detail を並べた理由。通った要求は
+/// [`strategy::approval_question`] の問いで開く（付記 2026-12-15（pivot-fix7）D1）。承認の要求でない key は照らさず、問いも替えない。
 pub fn strategy_approval_check<'a>(
     store: &'a SqliteStore,
     roots: &'a WorkspaceRoots,
     knowledge_root: &'a Path,
     task: &'a Task,
-) -> impl FnMut(&DecisionSpec) -> Result<(), String> + 'a {
-    let mut reader = RefReader::new(store, roots, Some(knowledge_root));
-    move |spec| verify(store, roots, &mut reader, task, spec)
+) -> StrategyApprovalCheck<'a> {
+    let reader = RefReader::new(store, roots, Some(knowledge_root));
+    StrategyApprovalCheck {
+        store,
+        roots,
+        reader,
+        task,
+    }
+}
+
+/// [`strategy_approval_check`] の検査（store・workspace を読むだけ）。
+pub struct StrategyApprovalCheck<'a> {
+    store: &'a SqliteStore,
+    roots: &'a WorkspaceRoots,
+    reader: RefReader<'a>,
+    task: &'a Task,
+}
+
+impl RequestCheck for StrategyApprovalCheck<'_> {
+    /// 付記 2026-12-15（pivot-fix7）D1: 承認の要求の問いが指す文書の strategy id・版・sha256（[`subject`]。検査が照らす物と
+    /// 同じ）から組み立てた [`strategy::approval_question`]。file は読まない。
+    fn question(&self, spec: &DecisionSpec) -> Option<String> {
+        let s = subject(spec)?;
+        Some(strategy::approval_question(
+            &s.strategy_id,
+            s.version,
+            &s.sha256,
+        ))
+    }
+
+    fn verify(&mut self, spec: &DecisionSpec) -> Result<(), String> {
+        verify(self.store, self.roots, &mut self.reader, self.task, spec)
+    }
+}
+
+/// 承認の要求の問いが指す文書: key が承認の key で、問いが name と sha256 を 1 回ずつ書き、name の版が key の版と同じとき。
+fn subject(spec: &DecisionSpec) -> Option<ApprovalSubject> {
+    if !spec.key.starts_with(APPROVAL_KEY_PREFIX) {
+        return None;
+    }
+    strategy::approval_subject(&spec.question)
+        .filter(|s| strategy::approval_decision_key(s.version) == spec.key)
+}
+
+/// 付記 2026-12-15（pivot-fix7）D1: 人の承認の照合（`strategy::human_approval`）は最後の回答が `approve` であることを求め、
+/// 回答は options の key に限られる。options の key に `approve` と `reject` の両方が無い承認の要求の違反。
+fn options_violation(spec: &DecisionSpec) -> Option<Violation> {
+    let has = |key: &str| spec.options.iter().any(|o| o.key == key);
+    (!has(strategy::APPROVE_OPTION) || !has(strategy::REJECT_OPTION)).then(|| {
+        violation(
+            Rule::Shape,
+            "options",
+            format!(
+                "承認の要求の options の key に {} と {} の両方が要る（{} で承認、{} で却下。ほかの option は足してよい）",
+                strategy::APPROVE_OPTION,
+                strategy::REJECT_OPTION,
+                strategy::APPROVE_OPTION,
+                strategy::REJECT_OPTION
+            ),
+        )
+    })
 }
 
 fn violation(rule: Rule, path: &str, detail: impl Into<String>) -> Violation {
@@ -58,13 +123,16 @@ fn verify(
     if !spec.key.starts_with(APPROVAL_KEY_PREFIX) {
         return Ok(());
     }
-    let violations = violations(store, roots, reader, task, spec).unwrap_or_else(|e| {
-        vec![violation(
-            Rule::SourceMissing,
-            "",
-            format!("文書を読めない: {e}"),
-        )]
-    });
+    let mut violations: Vec<Violation> = options_violation(spec).into_iter().collect();
+    violations.extend(
+        self::violations(store, roots, reader, task, spec).unwrap_or_else(|e| {
+            vec![violation(
+                Rule::SourceMissing,
+                "",
+                format!("文書を読めない: {e}"),
+            )]
+        }),
+    );
     if violations.is_empty() {
         return Ok(());
     }
@@ -86,9 +154,7 @@ fn violations(
     task: &Task,
     spec: &DecisionSpec,
 ) -> Result<Vec<Violation>, StoreError> {
-    let Some(subject) = strategy::approval_subject(&spec.question)
-        .filter(|s| strategy::approval_decision_key(s.version) == spec.key)
-    else {
+    let Some(subject) = subject(spec) else {
         return Ok(vec![violation(
             Rule::SourceMissing,
             "question",

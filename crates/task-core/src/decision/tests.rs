@@ -548,6 +548,69 @@ fn decision_fail_closed_non_array_decisions_become_one_rejected_decision() {
     }
 }
 
+/// 問いを正規の文 `canonical <key>` に替える検査（`verify` は全て通す）。task-ops の `strategy_approval_check` の代わり。
+struct Canonical;
+
+impl RequestCheck for Canonical {
+    fn question(&self, spec: &DecisionSpec) -> Option<String> {
+        Some(format!("canonical {}", spec.key))
+    }
+    fn verify(&mut self, _: &DecisionSpec) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// 付記 2026-12-15（pivot-fix7）D1: 検査を通った要求は `check` の正規の問いで開き、worker の元の問いの全文は進行の 1 行
+/// （`progress_lines`）に残る。同じ `result.json` の読み直し（`taken` に正規の問いが記録済み）は正規の問いで照合し、
+/// 新しい決定も受け付けなかった要求のまとめ（`escalated`）も作らない。正規の文と違う記録済みの問いの key は今どおり人に出す。
+///
+/// 守る不変条件: 開く問いは検査が返した文で、元の問いは捨てない。読み直しで決定が増えない（ADR-0079 D3）。
+/// 既存の試験で検出できない理由: 既存の batch の試験は全て問いを替えない検査（`Unchecked`）で走り、問いを替える経路と、
+/// 替えた後の記録済みの問いと worker の元の問いを照らす読み直しを通さない。dispatcher の `worker_approval_question_` の試験は
+/// 1 回の読みだけを見る。
+#[test]
+fn worker_approval_question_is_rewritten_and_a_reread_opens_nothing() {
+    let units = BTreeSet::new();
+    let stages = BTreeSet::new();
+    let items = field(&[raw("w1", &["self"])]);
+    let first = prepare_worker_decisions_verified(
+        &items,
+        None,
+        &units,
+        &stages,
+        &BTreeMap::new(),
+        8,
+        Canonical,
+    );
+    assert_eq!(first.accepted.len(), 1, "{first:?}");
+    assert_eq!(first.accepted[0].question, "canonical w1");
+    assert_eq!(
+        first.rewritten,
+        vec![("w1".to_string(), "question w1?".to_string())]
+    );
+    let lines = first.progress_lines(8);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with(REWRITTEN_PREFIX), "{}", lines[0]);
+    assert!(
+        lines[0].contains("worker の元の問い: question w1?"),
+        "{}",
+        lines[0]
+    );
+
+    // 読み直し: 記録済みの問いは正規の文。新しい決定もまとめも作らない。
+    let taken: BTreeMap<String, String> = [("w1".to_string(), "canonical w1".to_string())].into();
+    let again =
+        prepare_worker_decisions_verified(&items, None, &units, &stages, &taken, 8, Canonical);
+    assert!(again.accepted.is_empty(), "{again:?}");
+    assert!(again.escalated.is_none(), "{again:?}");
+    assert!(again.rewritten.is_empty(), "{again:?}");
+    // 対照: 記録済みの問いが正規の文と違えば別の要求として人に出す（今どおり）。
+    let other: BTreeMap<String, String> = [("w1".to_string(), "canonical w0".to_string())].into();
+    let differs =
+        prepare_worker_decisions_verified(&items, None, &units, &stages, &other, 8, Canonical);
+    assert!(differs.escalated.is_some(), "{differs:?}");
+}
+
 /// D7 / R1a (e): `decision.schema.json` の生成スキーマとコミット済みファイルの一致。
 #[test]
 fn decision_committed_schema_matches_generated() {

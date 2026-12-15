@@ -13,7 +13,7 @@
 //! 使わない。
 
 use serde_json::{Value, json};
-use task_core::decision::{CostOfReversal, DecisionOption, DecisionSpec};
+use task_core::decision::{CostOfReversal, DecisionOption, DecisionSpec, RequestCheck};
 use task_core::strategy;
 
 use super::checkpoint_tests::roots;
@@ -152,8 +152,7 @@ impl Pivot {
         };
         let roots = roots(self.w.dir.path());
         let kb = self.w.dir.path().join("kb");
-        let mut verify = strategy_approval_check(&self.w.store, &roots, &kb, &self.v2_task);
-        verify(&spec)
+        strategy_approval_check(&self.w.store, &roots, &kb, &self.v2_task).verify(&spec)
     }
 }
 

@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use task_core::decision::{CostOfReversal, DecisionOption, DecisionSpec};
+use task_core::decision::{CostOfReversal, DecisionOption, DecisionSpec, RequestCheck};
 use task_core::model::{ArtifactRef, Event, Task};
 use task_core::{Project, ProjectId, ProjectStatus, SqliteStore, strategy};
 use task_ops::add::{NewTaskSpec, create_task};
@@ -174,8 +174,7 @@ impl World {
         };
         let roots = self.roots();
         let kb = self.dir.path().join("kb");
-        let mut verify = strategy_approval_check(&self.store, &roots, &kb, &self.task);
-        verify(&spec)
+        strategy_approval_check(&self.store, &roots, &kb, &self.task).verify(&spec)
     }
 }
 

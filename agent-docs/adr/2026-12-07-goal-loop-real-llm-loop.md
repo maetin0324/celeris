@@ -1612,6 +1612,15 @@ pivot-fix6 の直しの上）の raw と、その形を写した決定的な再�
   7 回目の形の問いと記録済みの正しい v2 で、開いた決定の問いが `approval_question(SID, 2, sha)` と一致し、driver.py の
   `APPROVAL_SUBJECT` の行に当たり、元の問いが run の `WorkerProgress` に残ること。approve・reject の無い options の要求が
   承認の決定として開かないこと。直す前は 2 件とも失敗する（記録を参照）。
+- 実装（unit fix-question）: `prepare_worker_decisions_verified` の検査の引数を trait `task_core::decision::RequestCheck`
+  （`question`・`verify`）にした。`task-ops` の `strategy_approval_check` が返す `StrategyApprovalCheck` が実装し、`question` は
+  承認の key の要求の問いから `approval_subject`（版が key と同じもの）で id・版・sha256 を取り `approval_question` を返す。
+  file を読まないので、読み直しの照合（`used.get`）と開く問いの両方に同じ文を使う（正規の問いを作る所は 1 か所）。
+  `verify` は従来の文書の検査に options の検査（`approve` と `reject` の両方。`Rule::Shape`、path `options`）を足したもので、
+  通った要求だけ問いを替え、key と元の問いを `WorkerDecisionBatch::rewritten` に入れる。`progress_lines` がその 1 行
+  （`REWRITTEN_PREFIX` と元の問いの全文）を出す。dispatcher の `worker_decisions` は変えていない。task-core の試験
+  `worker_approval_question_is_rewritten_and_a_reread_opens_nothing` が、問いの置き換え・元の問いの行・読み直しで
+  決定もまとめも作らないことを確かめる。
 
 ### D2 driver は試行の終わりに開いている決定を op `open_decisions_at_end` に書く
 

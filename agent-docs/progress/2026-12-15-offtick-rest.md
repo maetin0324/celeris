@@ -177,16 +177,13 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 3. 評価 run の用意と handoff の重なり（上の未解決事項）: 試行の dir に用意の印（pid と instance id）を置き、別の instance の用意が生きている間は
    消さずに待つ。
 
-## 提出時の HEAD の検査（attempt 2。main 9ac82755 への rebase の後、commit『offtick-rest fix: 評価 run の作業ツリーの場所を queued に戻す更新で…』の
-code で実行。その後の commit は進捗・ADR・docs だけ）
-- `bash scripts/dev/test-affected.sh` → exit 0（1298 s）。対象 crate: celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・
-  e2e・llm-proxy・routing-eval・task-api・task-core・task-dispatch・task-ops・task-worker（task-core の変更で全 crate）。nextest 9235 passed（13 slow）・
-  35 skipped。web の typecheck（tsc -b）と unit 試験、`test-ts-verify.sh` も走った（docs/api と task-core・task-ops の変更のため）。script bundle の
-  SKIP 0 件。
-- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1 分 34 秒）。
+## 提出時の HEAD の検査（attempt 3。main 596d6b8f への rebase の後、commit『offtick-rest record: 3 本目の review への対応…』の HEAD で実行。
+その後の commit はこの節だけ）
+- `bash scripts/dev/test-affected.sh` → exit 0（1300 s）。対象 crate: celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・
+  e2e・llm-proxy・routing-eval・task-api・task-core・task-dispatch・task-ops・task-worker。nextest 9250 passed（12 slow）・35 skipped。web の typecheck
+  （tsc -b）と unit 試験、`test-ts-verify.sh` も走った。script bundle の SKIP 0 件。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（109 s）。`cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
-- `bash scripts/dev/check-health.sh` → exit 0（`repo-health: verdict=pass … new=0 worsened=0`。`size.responsibility-growth` の値: Dispatcher の method
-  430 → 428、dispatcher module の行 31649 → 31640、SqliteStore の method 511 → 511、store module の行 16831 → 16829。source-size の
-  `store/eval_trials.rs` の inline test は 300 以下）。
+- `bash scripts/dev/check-health.sh` → exit 0（`repo-health: verdict=pass … new=0 worsened=0`、base 596d6b8f）。
 - `sh scripts/dev/progress-index.sh --check` → ok。
-- attempt 1 の検査（基準 dc05227b。test-affected 7414 passed・clippy・fmt・check-health exit 0）は前の提出の記録で、上の実行が置き換える。
+- attempt 1・2 の検査（基準 dc05227b・9ac82755）は前の提出の記録で、上の実行が置き換える。

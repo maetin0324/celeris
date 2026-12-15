@@ -224,6 +224,21 @@ ADR の D2 の文を `driver.py` の `finish`・`note_open_decisions_at_end`・`
 | `cargo clippy --workspace -- -D warnings` | exit 0 |
 | `cargo fmt --all -- --check` | exit 0（差分なし） |
 
+### unit integ-disk の検査
+
+変えた file はこの記録だけである（`git diff --name-only` で unit adr-d2 の先端と比べて 1 file、`sh "$CELERIS_WU_SCOPE_PATHS"` は exit 0）。
+次の検査は unit integ-disk の提出時の HEAD で実行した（この表を書き足す commit の直前の HEAD。差は表の行だけである）。
+開始時（2026-12-15 22:42Z）の `/local` の空きは 55 GB（82%）、終了時（22:45Z）は 68 GB（78%）で、空き不足は起きなかった。
+
+| command | 結果 |
+|---|---|
+| `bash scripts/dev/test-affected.sh` | exit 0（202 秒。「試験対象の変更なし（docs のみ等）」、repo-health verdict=pass・new 0・fail_grade 0、検査器の試験 126 件 OK） |
+| `cargo clippy --workspace -- -D warnings` | exit 0（70 秒） |
+| `cargo fmt --all -- --check` | exit 0（差分なし） |
+| `sh scripts/dev/check-doc-links.sh` | exit 0（`check-doc-links: ok`） |
+| `sh scripts/dev/check-adr-numbers.sh` | exit 0（`check-adr-numbers: ok (496 files)`） |
+| `sh scripts/dev/progress-index.sh --check` | exit 0（`progress-index --check: ok`） |
+
 ## runbook の追記
 
 [runbook](runbook.md) の『pivot の再試行』に足した。既存の確認と条件は残している。

@@ -140,7 +140,7 @@ pub(super) fn write_review_json(artifacts_dir: &Path, pass: bool) {
 }
 
 /// 全条件を合格と申告する evidence（`command` の条件は exit 0 と出力を添える）。
-fn claim_all(task: &Task) -> Vec<Evidence> {
+pub(super) fn claim_all(task: &Task) -> Vec<Evidence> {
     task.acceptance
         .iter()
         .enumerate()
@@ -249,7 +249,7 @@ pub(super) fn merge_queued(store: &Arc<SqliteStore>, id: TaskId) -> bool {
 
 /// 30 行の file（1 行目と 30 行目を差し替えられる）。task は 1 行目、target は 30 行目を変えるので rebase は
 /// 衝突しないが、変えた file は重なる（reviewer の合格は再利用されない）。
-fn lines(first: &str, last: &str) -> String {
+pub(super) fn lines(first: &str, last: &str) -> String {
     let mut lines: Vec<String> = (1..=30).map(|n| format!("line{n}")).collect();
     lines[0] = first.to_string();
     lines[29] = last.to_string();

@@ -3331,6 +3331,9 @@ mod script_compare;
 mod session_resume;
 /// ADR-0130 D5: review 前 sync の待ち行列の stale 優先（`src/dispatcher/tests/stale_priority.rs`）。
 mod stale_priority;
+/// ADR 2026-12-15-stale-review-findings-carried: review の途中で対象が進んで捨てた判定の指摘を、次の reviewer と
+/// worker に引き継ぐ（`src/dispatcher/tests/stale_review_findings.rs`）。
+mod stale_review_findings;
 /// D6: `#[cfg(test)]` の field が `test_hooks` 1 個だけであること、owner の struct に無いこと。
 mod structure_guard;
 /// ADR-0130 D3: 同じ repo の expected write-set の重なりで run の起動を待たせる

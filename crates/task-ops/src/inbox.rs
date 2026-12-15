@@ -1220,6 +1220,55 @@ fn delivery_attention(
     Ok(items)
 }
 
+/// (a) の 1 件: `failed` の task の理由（worker の outcome と最後の worker run の不合格の verdict）・分類・配送済みの release・
+/// 操作（ADR-0070 D1）と、reviewer が判定できずに続いた review の数（ADR 2026-12-15-reviewer-not-judged-failure D4）。
+fn failed_attention(store: &SqliteStore, t: &Task) -> Result<AttentionItem, OpsError> {
+    let rows = store.event_rows_for(t.id, None, view::ALL_EVENTS)?;
+    let events = view::seq_pairs(&rows);
+
+    let mut reasons: Vec<String> = Vec::new();
+    if let Some(outcome) = rows.iter().rev().find_map(|r| match &r.event {
+        Event::WorkerFinished { outcome, role, .. } if !derive::is_reviewer(*role) => {
+            Some(outcome.clone())
+        }
+        _ => None,
+    }) {
+        reasons.push(outcome);
+    }
+    if let Some(run_id) = derive::last_run_id(&events) {
+        for r in &rows {
+            if let Event::ReviewVerdict {
+                run_id: rid,
+                pass,
+                reason,
+                ..
+            } = &r.event
+                && rid == &run_id
+                && !*pass
+            {
+                reasons.push(reason.clone());
+            }
+        }
+    }
+
+    // ADR-0070 D1（Phase 116）: 分類・配送済みの release・「再レビュー」操作を足す。
+    let (class, _) = derive::classify_task_failure(&events);
+    let delivered_release = store.delivery_get(t.id)?.and_then(|d| d.release.clone());
+    let integration_repair = view::integration_repair_view(&events);
+    let mut task_ref = view::task_ref(t);
+    task_ref.actions = view::actions_with_events(t, &events);
+
+    Ok(AttentionItem::Failed {
+        task: task_ref,
+        reason: reasons.join("; "),
+        at: view::to_rfc3339(t.updated_at),
+        class,
+        delivered_release,
+        integration_repair,
+        reviewer_not_judged: derive::reviewer_not_judged_reviews(&events),
+    })
+}
+
 /// (a) 24h 以内に `failed`、(b) `ready` で連続 requeue が上限近く、(c) スナップショットの `unroutable`。
 #[allow(clippy::too_many_arguments)]
 fn build_attention(
@@ -1242,50 +1291,7 @@ fn build_attention(
         if t.updated_at < cutoff {
             continue;
         }
-        let rows = store.event_rows_for(t.id, None, view::ALL_EVENTS)?;
-        let events = view::seq_pairs(&rows);
-
-        let mut reasons: Vec<String> = Vec::new();
-        if let Some(outcome) = rows.iter().rev().find_map(|r| match &r.event {
-            Event::WorkerFinished { outcome, role, .. } if !derive::is_reviewer(*role) => {
-                Some(outcome.clone())
-            }
-            _ => None,
-        }) {
-            reasons.push(outcome);
-        }
-        if let Some(run_id) = derive::last_run_id(&events) {
-            for r in &rows {
-                if let Event::ReviewVerdict {
-                    run_id: rid,
-                    pass,
-                    reason,
-                    ..
-                } = &r.event
-                    && rid == &run_id
-                    && !*pass
-                {
-                    reasons.push(reason.clone());
-                }
-            }
-        }
-
-        // ADR-0070 D1（Phase 116）: 分類・配送済みの release・「再レビュー」操作を足す。
-        let (class, _) = derive::classify_task_failure(&events);
-        let delivered_release = store.delivery_get(t.id)?.and_then(|d| d.release.clone());
-        let integration_repair = view::integration_repair_view(&events);
-        let mut task_ref = view::task_ref(t);
-        task_ref.actions = view::actions_with_events(t, &events);
-
-        items.push(AttentionItem::Failed {
-            task: task_ref,
-            reason: reasons.join("; "),
-            at: view::to_rfc3339(t.updated_at),
-            class,
-            delivered_release,
-            integration_repair,
-            reviewer_not_judged: derive::reviewer_not_judged_reviews(&events),
-        });
+        items.push(failed_attention(store, t)?);
     }
 
     // Questions and gates were derived together, one Task's event history at a time.

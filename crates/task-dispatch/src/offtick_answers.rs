@@ -35,6 +35,9 @@ pub(crate) struct OffTickAnswers<K, J: OffTickJob> {
     flights: HashMap<K, Flight<J>>,
     /// 試験の既定（`TestHooks::git_off_tick` が `false`）: 起こした worker の終わりをその場で待つ。本番は常に `false`。
     wait_here: bool,
+    /// 試験用: 次の worker の起動（`thread::spawn`）を失敗させる（thread を起こせない host の再現）。
+    #[cfg(test)]
+    fail_next_spawn: bool,
 }
 
 impl<K, J: OffTickJob> Default for OffTickAnswers<K, J> {
@@ -43,6 +46,8 @@ impl<K, J: OffTickJob> Default for OffTickAnswers<K, J> {
             flights: HashMap::new(),
             // 試験の既定はその場で待つ（tick を通らない試験も今までと同じ判断を見る）。本番は常に `false`。
             wait_here: cfg!(test),
+            #[cfg(test)]
+            fail_next_spawn: false,
         }
     }
 }
@@ -88,15 +93,17 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
             return None;
         }
         let work = job.clone();
-        let spawned = std::thread::Builder::new()
-            .name(format!("offtick-{}", J::WHAT))
-            .spawn(move || work.run());
+        let spawned = self.spawn(move || work.run());
+        // 起こせなかったら答えは失敗（`Err`）。この鍵の答えだけをすぐ返し、他の鍵の worker（git）は待たない。
         let (handle, answer) = match spawned {
             Ok(handle) => (Some(handle), None),
-            Err(e) => (
-                None,
-                Some((Instant::now(), Err(format!("{} worker: {e}", J::WHAT)))),
-            ),
+            Err(e) => {
+                tracing::warn!(what = J::WHAT, ?key, error = %e, "could not start the off-tick worker");
+                (
+                    None,
+                    Some((Instant::now(), Err(format!("{} worker: {e}", J::WHAT)))),
+                )
+            }
         };
         tracing::debug!(what = J::WHAT, ?key, "started off the tick");
         self.flights.insert(
@@ -113,6 +120,19 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
             return self.take(key);
         }
         None
+    }
+
+    fn spawn<F>(&mut self, work: F) -> std::io::Result<JoinHandle<J::Answer>>
+    where
+        F: FnOnce() -> J::Answer + Send + 'static,
+    {
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_next_spawn) {
+            return Err(std::io::Error::other("test: no thread"));
+        }
+        std::thread::Builder::new()
+            .name(format!("offtick-{}", J::WHAT))
+            .spawn(work)
     }
 
     /// worker が走っている（答えがまだ無い）鍵の数。
@@ -134,6 +154,12 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
     #[cfg(test)]
     pub(crate) fn set_wait_here(&mut self, wait_here: bool) {
         self.wait_here = wait_here;
+    }
+
+    /// 試験用: 次の worker の起動を失敗させる。
+    #[cfg(test)]
+    pub(crate) fn fail_next_spawn(&mut self) {
+        self.fail_next_spawn = true;
     }
 
     fn take(&mut self, key: &K) -> Option<Result<J::Answer, String>> {
@@ -170,5 +196,115 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
                 .map_err(|_| format!("{} worker panicked", J::WHAT));
             flight.answer = Some((Instant::now(), answer));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::mpsc;
+
+    /// 受け取った合図まで返らない仕事（偽の git の代わり。実時間に依らない出来事待ち）。
+    #[derive(Clone)]
+    struct Blocking {
+        name: &'static str,
+        gate: Arc<std::sync::Mutex<mpsc::Receiver<()>>>,
+    }
+
+    impl PartialEq for Blocking {
+        fn eq(&self, other: &Self) -> bool {
+            self.name == other.name
+        }
+    }
+
+    impl OffTickJob for Blocking {
+        const WHAT: &'static str = "blocking";
+        type Answer = &'static str;
+        fn run(&self) -> &'static str {
+            let _ = self.gate.lock().expect("gate").recv();
+            self.name
+        }
+    }
+
+    fn blocking(name: &'static str) -> (Blocking, mpsc::Sender<()>) {
+        let (tx, rx) = mpsc::channel();
+        (
+            Blocking {
+                name,
+                gate: Arc::new(std::sync::Mutex::new(rx)),
+            },
+            tx,
+        )
+    }
+
+    /// 見張り: 試験が `done` を送らないまま 5 s 過ぎたら（tick が a の worker を待って返らない）a の gate を開けて、
+    /// 「a の worker はまだ走っている」の assert で落とす（偽の git の試験の見張りと同じ形。直った後は使われない）。
+    fn release_if_stuck(release_a: &mpsc::Sender<()>) -> mpsc::Sender<()> {
+        let (done, stuck) = mpsc::channel::<()>();
+        let release_a = release_a.clone();
+        std::thread::spawn(move || {
+            if stuck.recv_timeout(Duration::from_secs(5)).is_err() {
+                let _ = release_a.send(());
+            }
+        });
+        done
+    }
+
+    /// ADR 2026-12-13-tick-git-nfs-stall §23: worker の thread を起こせなかった鍵は失敗の答えをその場で返し、他の鍵の走っている
+    /// worker（git）を待たない。守る不変条件: tick は別の単位の git の終わりを待たない。他の試験は thread を起こせる host で走るので
+    /// この経路を通らない。直す前は起動の失敗で全部の worker を待った（`join_all`）。
+    #[test]
+    fn spawn_failure_answers_its_own_key_without_waiting_for_other_workers() {
+        let mut table: OffTickAnswers<&'static str, Blocking> = OffTickAnswers::default();
+        table.set_wait_here(false);
+        let (a, release_a) = blocking("a");
+        assert!(
+            table.take_or_start(&"a", a.clone()).is_none(),
+            "a の worker を起こして見送る"
+        );
+        assert_eq!(table.running(), 1);
+
+        let (b, _release_b) = blocking("b");
+        table.fail_next_spawn();
+        let done = release_if_stuck(&release_a);
+        let answer = table
+            .take_or_start(&"b", b)
+            .expect("起こせなかった鍵はその場で答える");
+        assert!(
+            answer
+                .as_ref()
+                .is_err_and(|e| e.contains("blocking worker")),
+            "{answer:?}"
+        );
+        assert_eq!(
+            table.running(),
+            1,
+            "a の worker はまだ走っている（待たなかった）"
+        );
+        done.send(()).expect("stop the guard");
+
+        release_a.send(()).expect("release a");
+        table.join_all();
+        assert_eq!(table.take_or_start(&"a", a), Some(Ok("a")));
+    }
+
+    /// `wait_here`（試験の既定）でその場で待つのは起こした鍵の worker だけで、他の鍵の走っている worker は待たない。
+    #[test]
+    fn wait_here_joins_only_the_started_key() {
+        let mut table: OffTickAnswers<&'static str, Blocking> = OffTickAnswers::default();
+        table.set_wait_here(false);
+        let (a, release_a) = blocking("a");
+        assert!(table.take_or_start(&"a", a.clone()).is_none());
+        table.set_wait_here(true);
+        let (b, release_b) = blocking("b");
+        release_b.send(()).expect("release b before the start");
+        let done = release_if_stuck(&release_a);
+        assert_eq!(table.take_or_start(&"b", b), Some(Ok("b")));
+        assert_eq!(table.running(), 1, "a の worker はまだ走っている");
+        done.send(()).expect("stop the guard");
+        release_a.send(()).expect("release a");
+        table.join_all();
+        assert_eq!(table.take_or_start(&"a", a), Some(Ok("a")));
     }
 }

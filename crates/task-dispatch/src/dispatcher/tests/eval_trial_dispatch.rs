@@ -667,6 +667,108 @@ async fn tick_git_stall_eval_start_tick_returns_while_worktree_add_blocks() {
     assert_eq!(seen.lock().unwrap()[0].0.cwd(), worktree.as_path());
 }
 
+/// 用意の worker を tick の外で起こし、答えを回収した後の状態（試行は `queued`、作業ツリーは用意済みで行に場所がある）。
+fn prepared_but_queued_trial(
+    d: &mut Dispatcher,
+    store: &Arc<SqliteStore>,
+    batch_id: &str,
+) -> (task_core::routing_eval_trial::EvalTrial, std::path::PathBuf) {
+    use task_core::routing_eval_trial::EvalTrialStatus as S;
+    d.maint.eval_worktrees().set_wait_here(false);
+    assert_eq!(d.tick_eval_trials(), 0, "用意の間は起こさない");
+    d.maint.eval_worktrees().join_all();
+    let trial = only_trial(store, batch_id);
+    assert_eq!(trial.status, S::Queued);
+    let worktree = std::path::PathBuf::from(
+        trial
+            .worktree_path
+            .as_deref()
+            .expect("用意中の作業ツリーの場所が行にある"),
+    );
+    assert!(worktree.join(".git").exists(), "作業ツリーは用意済み");
+    (trial, worktree)
+}
+
+fn worktree_registered(repo: &std::path::Path, worktree: &std::path::Path) -> bool {
+    git(repo, &["worktree", "list", "--porcelain"])
+        .contains(&worktree.to_string_lossy().into_owned())
+}
+
+/// ADR 2026-12-13-tick-git-nfs-stall §23: 作業ツリーを tick の外で用意した後、評価 run を起こす前に取り消された試行の作業ツリーと
+/// `.git/worktrees` の登録は、次の tick の回復の走査が片付け、行の `worktree_path` は消える（ADR 2026-10-14-eval-verify-isolation D2:
+/// 終端の試行の作業ツリーは消す）。守る不変条件: 終端の試行の作業ツリーを残さない。既存の試験は用意と起動が同じ tick（`wait_here`）
+/// なので、用意と起動の間の終端を見ない。直す前は用意済みの場所を行に書かず、取り消し後に消す経路が無かった。
+#[tokio::test]
+async fn eval_trial_cancelled_after_its_worktree_was_prepared_is_cleaned_up() {
+    use task_core::routing_eval_trial::EvalTrialStatus as S;
+    let (temp, store, _sqlite, batch_id, repo) = eval_fixture("true");
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let mut d = eval_dispatcher(
+        &store,
+        ScriptedEvalWorker {
+            fail_with: None,
+            seen: seen.clone(),
+            env: Vec::new(),
+        },
+        temp.path(),
+    );
+    let (trial, worktree) = prepared_but_queued_trial(&mut d, &store, &batch_id);
+    assert!(worktree_registered(&repo, &worktree));
+
+    store.eval_trial_cancel(&trial.trial_id).unwrap();
+    assert_eq!(d.tick_eval_trials(), 0);
+    d.settle_workspace_cleanup();
+    let trial = only_trial(&store, &batch_id);
+    assert_eq!(trial.status, S::Cancelled);
+    assert!(!worktree.exists(), "取り消した試行の作業ツリーは消える");
+    assert!(
+        !worktree_registered(&repo, &worktree),
+        "`.git/worktrees` の登録も消える"
+    );
+    assert_eq!(trial.worktree_path, None, "片付けた印に場所を消す");
+    assert!(seen.lock().unwrap().is_empty(), "評価 run は起きない");
+    // 次の tick は同じ試行をもう一度片付けない（片付けの worker を起こさない）。
+    assert_eq!(d.tick_eval_trials(), 0);
+    d.cleanup_cancelled_worktrees().unwrap();
+    assert!(!d.maint.workspace_cleanup_running());
+}
+
+/// 同 §23: 用意した後の tick の起動の失敗（ここでは scratch が無効になった）でも作業ツリーと登録が消える。守る不変条件は上と同じ。
+/// 直す前は `fail_eval_trial` が行の場所を見ずに `error` にするだけだった。
+#[tokio::test]
+async fn eval_trial_failing_to_start_after_its_worktree_was_prepared_is_cleaned_up() {
+    use task_core::routing_eval_trial::EvalTrialStatus as S;
+    let (temp, store, _sqlite, batch_id, repo) = eval_fixture("true");
+    let mut d = eval_dispatcher(
+        &store,
+        ScriptedEvalWorker {
+            fail_with: None,
+            seen: Arc::new(StdMutex::new(Vec::new())),
+            env: Vec::new(),
+        },
+        temp.path(),
+    );
+    let (_trial, worktree) = prepared_but_queued_trial(&mut d, &store, &batch_id);
+
+    d.config.scratch = task_worker::scratch::ScratchSettings::disabled();
+    assert_eq!(d.tick_eval_trials(), 0);
+    d.settle_workspace_cleanup();
+    let trial = only_trial(&store, &batch_id);
+    assert_eq!(trial.status, S::Error, "error: {:?}", trial.error);
+    assert!(
+        trial
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("scratch is disabled"),
+        "{:?}",
+        trial.error
+    );
+    assert!(!worktree.exists(), "起動に失敗した試行の作業ツリーは消える");
+    assert!(!worktree_registered(&repo, &worktree));
+    assert_eq!(trial.worktree_path, None);
+}
+
 /// The run builds into the trial's target; once the hidden check has scored the trial the target
 /// is gone and the lease carries `released_at`.
 #[tokio::test]

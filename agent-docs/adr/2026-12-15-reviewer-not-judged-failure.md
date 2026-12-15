@@ -1,6 +1,6 @@
 # 2026-12-15 reviewer が判定できずに failed になった task を infra に分け、受信箱で rereview を推す
 
-状態: 採用（task 01M9X7EFYWNAQXCYYR54EZSXYH）
+状態: 採用（task 01M9X7EFYWNAQXCYYR54EZSXYH。付記 A1〜A4 は task 01M9XHZM6526J2MBQH07411QF1）
 
 関係: [ADR-0070](0070-task-failure-visibility-and-handoff-safe-runs.md) D1（failed の分類）・D2（rereview の条件）、
 [ADR-0054](0054-stateful-sessions-and-streaming-chat.md) D2・Phase 113 D3（reviewer infra failure の上限、failed からの rereview）、
@@ -104,3 +104,77 @@ D5（変えないもの）: ADR 2026-12-15-reviewer-resume-rejected-visible の 
 
 config・DB の書き換えは無い。昇格の後に読むだけで確かめる手順は進捗 `agent-docs/progress/2026-12-15-reviewer-not-judged-failure.md` の
 「本番への移行」。
+
+## 付記 2026-12-15: reviewer の供給側の上限と、推奨が rereview の件の照合（task 01M9XHZM6526J2MBQH07411QF1）
+
+起点: 進捗 `agent-docs/progress/2026-12-15-reviewer-not-judged-failure.md` の提案 2・3（人の決定 2026-12-15 19:10Z の取り次ぎ）。
+D1〜D5 と、reviewer が判定した不合格（work）の件の形は変えない。CoS の skill（`config/skills/cos-inbox-triage`）の文と
+`policy_version` も変えない（後続の task が変える。文の案は進捗 `agent-docs/progress/2026-12-15-reviewer-supply-limit.md`）。
+
+背景: reviewer run がプロバイダの分類できた供給側の失敗（`ProviderOutcome::Throttled`・`Exhausted`。`AuthFailed` は数えない）で
+`max_requeues` 回続けて延期されると、`review_decision::reviewer_failure` は reviewer 条件を verdict `requeue limit (N) reached: reviewer(<run>): …`
+で不合格にし、attempts を使い切っていれば task は `review_fail` で failed になる。D1 はこの verdict を数えないので、受信箱の件は
+`失敗: <題>（work）`・推奨なしで、reviewer が判定した不合格と同じに見えた。また `triage_match` は failed の件の本文に `reviewer(` があれば
+review_rework の候補を出すので、推奨が `rereview` の件（D2）でも CoS は reopen を試して basis の 422 で断られていた。
+
+A1（分類）: 最後の review の不合格の verdict が 1 件以上あり、すべて `requeue limit (`（`derive::REQUEUE_LIMIT_MARKER`。
+`review_decision::reviewer_failure` の `limit_message` もこの定数で書く）で始まる failed は infra にする。数は
+`derive::reviewer_supply_limited_reviews`（純粋関数）が持つ: 最後の review が供給側の上限なら、`rereview` でつながる、reviewer が判定
+できなかった review（供給側の上限か `reviewer infra failure ×N`）の数。D1 と同じ走査（`unjudged_review_chain` に 1 つにした）を条件だけ
+変えて使う。D1 の数（`reviewer_not_judged_reviews`）は今までどおり `reviewer infra failure ×` だけを数え、供給側の上限の review で止まる。
+`classify_task_failure` は 2 つの数の和が 1 以上なら infra。決定的な不合格と混ざった review、reviewer が判定した不合格は work のまま。
+
+A2（題・選択肢・推奨）: 受信箱の failed の件は次のとおり。`AttentionItem::Failed` に D4 と同じ扱い（serde・schemars の skip）の欄
+`reviewer_supply_limited` を足して運ぶ。
+
+| A1 の数 | rereview できる | 題 | 選択肢 | 推奨 | 本文の頭 |
+|---|---|---|---|---|---|
+| 1 | はい | `失敗: <題>（infra・reviewer の供給側の上限）` | `rereview`（「cooldown が明けてから判定だけやり直す（実装 run を起こさない）」）, `retry`, `reopen`, `cancel` | `rereview` | 「reviewer run が供給側の失敗（rate limit・枠切れ・起動の失敗）で続けて延期され、上限（max_requeues）に達して判定できなかった（成果物の不合格ではない）。rereview すると、reviewer run は account・source の cooldown が明けるまで起きない（routing が待つ。cooldown の終わりは GUI の LLM の画面か GET /api/v1/llm/accounts で見る）。」 |
+| 2 以上 | はい | 同じ | 同じ | なし | D2 の「rereview の後も reviewer が判定できなかった（N 回続いた）。…」の後に、上の 1 文目 |
+| 1 以上 | いいえ | 同じ | `retry`, `reopen`, `cancel` | なし | 上の 1 文目 |
+
+`answer.native`（`POST /api/v1/tasks/{id}/retry`）と `rereview` の答えの経路（`delegated_request` → `comment::rereview`）は D2 と同じ。
+
+A3（いつ推すか・待ちの時刻）: 推奨は failed になった時点から `rereview`（1 回目だけ）にし、時刻で変えない。待ちの時刻は受信箱の件に
+写さない。理由:
+- 「待ってから rereview」は Celeris が行う。rereview の後の reviewer run は `pick_reviewer` → `select_route` で選ばれ、供給側の失敗で
+  cooldown にした account（account の台帳）・source（routing の source cooldown）は選ばれない。選べなければ reviewer run は起きず
+  （`review_spawn.rs` の「reviewer run deferred (no admissible route)」）、延期は `max_requeues` に数えない。すぐ rereview しても、
+  reviewer run が起きるのは cooldown が明けた後になる。
+- 時刻の正本は account の台帳（`task-dispatch::accounts` の file）と routing の source cooldown で、受信箱の件は SQLite の events から
+  作る。写すと正本が 2 つになり、再失敗での延長・再ログインでの解除とずれる。events の `ProviderThrottled.until` は account の pool の
+  無い source でしか書かれない。
+- 時刻まで推奨を出さない形にすると、CoS は件を受け取った時点で推奨なしの件として人に回せてしまい、明けた後に推奨が変わっても
+  一次対応の入口が無い。
+- cooldown が明けた後も供給側の失敗が続けば、rereview は同じ上限に当たる（人が待つ時刻を延ばしても、cooldown より良い時刻を
+  知る手段は無い）。D2 と同じく推すのは 1 回に限り、2 回目からは人か運用者が account・source の状態を確かめる。数は 2 種類の未判定を
+  通して数えるので、reviewer infra failure ×N と供給側の上限が交互に続いても、供給側の上限の件を推すのは 1 回で止まる
+  （D1 の件の推奨は D2 のまま）。
+
+A4（照合）: `triage_match::MatchInput` に `recommended`（件の推奨）を足す。failed の件で推奨が `rereview`（D2・A2）なら、本文に
+`reviewer(` があっても review_rework の候補を出さず、`task_scope` の候補にする。推奨が無い・`rereview` 以外の failed の件は今までどおり
+本文から review_rework の候補を出す（reviewer が判定した不合格の件は変わらない）。埋め方:
+- resolve API（`task-api cos/inbox.rs` の `reserved`）: 派生の受信箱の件の `recommended`。
+- daemon（`cos_context::with_triage_match`）: CoS の受信箱の行（`cos_inbox_items`）は推奨を持たないので、failed の件だけ
+  `human_inbox::failed_item_recommendation`（受信箱の件と同じ `inbox::failed_attention` と推奨の規則。件の task が failed でない、
+  件の id が今の failed の件でなければ `None`）で読む。他の kind は照合が推奨を読まないので `None`。
+
+採らなかった案:
+- 新しい分類（`supply` など）: 上の「採らなかった案」の (a) と同じ理由（`FailureClass` は API の enum で全消費者に効く）。
+- `retry`・`reopen` を推す: worker run の費用が無駄になる（D2 と同じ）。
+- cooldown の終わりまで推奨なし、または `due_at` に時刻を入れる: A3 のとおり時刻の正本は受信箱の外にあり、CoS の一次対応の時点と
+  ずれる。`due_at` は人の期限の欄で、待ちの明けではない。
+- 受信箱の件の作りで account の台帳を読む: task-ops の受信箱に台帳の file を読む口を足すことになり、正本が 2 つになる。
+- 供給側の上限を D1 の数に入れる: D1 の数と D2 の表（`reviewer infra failure ×N` の件の題・本文・推奨）が変わる。D1〜D5 は変えない。
+- daemon の照合で推奨が無い failed の件をすべて review_rework から外す: 推奨の無い reviewer が判定した不合格の件（work）の照合が
+  変わる。範囲は推奨が rereview の件に限った（2 回目以降の未判定の件は今までどおり review_rework の候補が出る。進捗の未解決）。
+- `CosChatInboxItem` に推奨を足す: worker protocol の schema が変わり、CoS の prompt の形が変わる。照合の行で足りる。
+
+試験: `crates/task-ops/src/derive/tests.rs`（`classify_task_failure_marks_a_review_the_reviewer_supply_limit_stopped_as_infra`・
+`reviewer_supply_limited_reviews_counts_unjudged_rereviews`）、`crates/task-ops/src/human_inbox/tests.rs`
+（`human_inbox_failed_supply_limit_recommends_rereview_after_the_cooldown`）、`crates/task-ops/src/triage_match_tests.rs`
+（`triage_match_failed_rereview_item_is_task_scope_not_review_rework`）、`crates/task-dispatch/src/dispatcher/tests/reviewer_not_judged.rs`
+（`reviewer_not_judged_supply_limit_recommends_one_rereview`・`reviewer_not_judged_rereview_item_matches_task_scope_not_review_rework`、
+対照の `reviewer_not_judged_judged_rejection_keeps_work_and_no_recommendation` に照合の確かめを足した）。
+
+本番への移行: config・DB・systemd の書き換えは無い。確かめ方は進捗 `agent-docs/progress/2026-12-15-reviewer-supply-limit.md`。

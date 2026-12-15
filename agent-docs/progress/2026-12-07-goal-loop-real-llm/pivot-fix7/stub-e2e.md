@@ -108,6 +108,17 @@ ops・facts）は成果物 dir の `stub-free-question/` と `stub-default/` に
 開いている決定がある終わり（wall_limit・blocked など）での中身は、unit driver-end の単体試験（`open_decisions_at_end_` の 6 件）が見る。
 stub の手順では開いた決定を残したまま終わる試行を作っていない。
 
+## 提出時の HEAD で実行した検査
+
+| command | 結果 |
+|---|---|
+| `bash scripts/dev/test-affected.sh` | exit 0（約 8 分。Rust の crate の変更は無く nextest は対象なし。long-horizon-pilot の単体試験・parent-eval-blind の試験・test-git-seed・test-stub-reviewer・test-launcher-refusals（7 refusals）が OK。repo-health verdict=pass・new 0・fail_grade 0。基準 `git merge-base HEAD main` の worsened 3 は下の WU の base との比較では 0） |
+| `bash scripts/dev/check-health.sh --base "$CELERIS_WU_BASE"` | exit 0（verdict=pass、new 0、worsened 0） |
+| `cargo fmt --all -- --check` | exit 0 |
+| `cargo clippy --workspace -- -D warnings` | exit 0 |
+| `sh scripts/dev/progress-index.sh --check` | exit 0（`progress-index --check: ok`） |
+| `python3 scripts/dev/check-human-text.py --root .` | exit 0（0 findings） |
+
 ## 守った条件（`$CELERIS_WU_BASE` と比べた）
 
 - `driver.py` の `collect_usage`・`strategy_v2_check` の関数の本体と `APPROVAL_SUBJECT` の行は base と同じ（WU の check 3 の command）。
@@ -129,6 +140,7 @@ stub の手順では開いた決定を残したまま終わる試行を作って
 
 - `pivot-fix7 stub-e2e: stub の書き手が strategy-approve-v2 を 7 回目の形の問いで出す knob free-question と stub の手順の assert`
 - `pivot-fix7 stub-e2e: 記録`
+- `pivot-fix7 stub-e2e: 記録に提出時の検査を足す`
 
 ## 提案
 

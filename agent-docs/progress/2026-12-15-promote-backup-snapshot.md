@@ -1,10 +1,12 @@
 ---
 title: 昇格前・rollback 前の DB の backup を 1 つの読み取り transaction の写しにし、検査してから最終の名前にする
 tasks: [01M9XEQ0MDGSVSC24QGGBCT7DZ]
-status: running
+status: done
 updated: 2026-12-15
 ---
 # 昇格前・rollback 前の DB の backup を 1 つの読み取り transaction の写しにし、検査してから最終の名前にする
+
+完了日: 2026-12-15
 
 起点: 人の決定 2026-12-15T18:13Z。release 9ac82755e996 の昇格で、promote.sh の backup が 17:21:45Z から 45 分を超え、運用者の
 timeout 2700 秒で打ち切られた。決定は [ADR 2026-12-15-promote-backup-read-snapshot](../adr/2026-12-15-promote-backup-read-snapshot.md)。
@@ -113,7 +115,25 @@ grep -E 'backing up|backup (ok|DAMAGED|failed)' "$L"
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（検査の後に書く）
+main の取り込み: 作業の間に main が進んだ（commit『offtick-rest record: 提出時の HEAD の検査の結果を進捗に書く（attempt 3）』まで）。
+重なる file は無く、main の上へ衝突なしで rebase した。下の検査はその後の commit『promote-backup-snapshot record: 進捗を書き、
+signal の試験が無視された SIGINT を継がないようにする』の時点で実行した（この節を足す commit は進捗だけ）。
+- `bash scripts/dev/test-affected.sh`: exit 0（769 秒）。repo-health は verdict pass（new 0・worsened 0）。対象 crate は celeris・celerisctl。
+  nextest 1012 passed・2 skipped、script bundle の SKIP 0 件。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。
+- `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`: exit 0。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。
+- `cargo nextest run -p celeris --test cos_delivery_suite deployment_backup`: 4 passed（rebase の前に実行）。
+- 単体: `python3 scripts/selfdeploy/tests/test_snapshot_db.py` 8 passed。`promote_backup_snapshot.sh`・`promote_backup_retention.sh`・
+  `bundle_includes_verify_helpers.sh`・`promote_authorization_marker.sh`・`promote_live_abort.sh`・`credentiald_switch.sh`・
+  `promote_handoff_settled.sh`・`promote_web_follows_release.sh`・`sync_skills.sh`・`prune_tests_stay_in_tmp.sh` はすべて exit 0
+  （rebase の前に実行。rebase で scripts/selfdeploy は変わっていない）。
+
+負荷による失敗の記録: rebase の前の 1 回目の `test-affected.sh` は exit 100 だった（1011 件のうち 13 件が落ちた。load average 約 29）。
+落ちたのは daemon の tick と run の起動を待つ試験（`celeris` の `tests::a_publickey_cluster_with_a_ready_task_does_not_panic_the_first_tick_phase_81`、
+`cap_probe_real_daemon` 4 件、`evidence_mode_e2e` 1 件、`trial_context_canary_e2e` 3 件、`unmapped_suite variant_propagation` 4 件）で、
+この変更の経路（scripts と新しい試験 module）を通らない。同じ HEAD で 13 件だけを走らせ直すと 13 passed（13 秒）、`test-affected.sh` の
+2 回目は exit 0（1011 passed）だった。
 
 ## 未解決事項
 

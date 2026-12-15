@@ -129,11 +129,11 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
   orphan drain_hand_off hands_off repair_finish work_units` は 162 passed。
 - ADR §22 の 5.・7.・「結果を待つ間の状態の見せ方」・試験の節に書き足した。
 
-## 提出時の HEAD の検査（commit『repair-finish-offtick fix: RepairFinishRuns の Default を derive にする（…）』の時点。この節を足す commit は進捗だけ）
-基準は `git merge-base HEAD main`。
-- `bash scripts/dev/test-affected.sh`: exit 0。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。nextest 4214 passed・11 skipped
-  （482 s）、script bundle の SKIP 0 件。全体で約 12.5 分。
+## 提出時の HEAD の検査（attempt 2。commit『repair-finish-offtick record: attempt 2（読みの間の run の手元・答えの外し方）を ADR §22 と進捗に書く』の時点。この節を直す commit は進捗だけ）
+基準は `git merge-base HEAD main`（main は attempt 1 から動いていない。rebase なし）。
+- `bash scripts/dev/test-affected.sh`: exit 0（745 s）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。nextest 4215 passed・
+  11 skipped（490 s）、script bundle の SKIP 0 件。
 - `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。
-- `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`（受け入れ条件 1）: exit 0。
-- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`: exit 0（`ProcessTable` に移した後の fix の commit の時点。delta が new・worsened の finding 0 件）。
+- `cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`: exit 0、verdict pass、finding 739 件はすべて existing（new 0・worsened 0）。
 - `sh scripts/dev/progress-index.sh --check`: exit 0。

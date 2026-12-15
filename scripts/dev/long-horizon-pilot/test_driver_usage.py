@@ -496,7 +496,7 @@ class TrialEnd(unittest.TestCase):
     def test_deadline_ends_with_wall_limit_and_the_last_phase(self):
         t = self.trial("new", ["active"], deadline_in=-1.0)
         self.assertEqual(self.ends(t), ("wall_limit", None, [("end", "wall_limit", None)]))
-        self.assertEqual(next(o for o in t.ops if o["step"] == "end")["secs"], 300)  # end の後に op open_decisions_at_end が続く
+        self.assertEqual(t.ops[-1]["secs"], 300)
         t = self.trial("old.passive", ["active"], ["running"], deadline_in=0.0)
         self.assertEqual(self.ends(t)[0], "wall_limit")
         self.assertIn(t.end, driver.END_VALUES)
@@ -520,15 +520,8 @@ class TrialEnd(unittest.TestCase):
         self.assertEqual(got, {"o1": {"files": ["result.json"], "check_exit": None, "result": "reached"}})
 
 
-# decisions の列のうち project_decisions が読むもの（migrations の同じ名の表と列）。finish が書く op open_decisions_at_end が読む
-# （進捗 2026-12-07-goal-loop-real-llm/pivot-fix7/driver-end.md）。本物の一時 DB には常にある表で、空なら op の decisions は []。
-DECISIONS_TABLE = ("CREATE TABLE decisions (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, "
-                   "json TEXT NOT NULL, created_at TEXT NOT NULL);")
-
-
 def fake_trial_db(case):
-    """wait_end が読む表（tasks・runs・chat_threads・chat_runs と、finish の op open_decisions_at_end が読む decisions）だけの一時
-    SQLite。path を返す。"""
+    """wait_end が読む表（tasks・runs・chat_threads・chat_runs）だけの一時 SQLite。path を返す。"""
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="driver-quiet-"))
     case.addCleanup(shutil.rmtree, tmp, True)
     c = sqlite3.connect(tmp / "celeris.sqlite3")
@@ -538,7 +531,6 @@ def fake_trial_db(case):
         "CREATE TABLE chat_threads (id TEXT, project_id TEXT);"
         "CREATE TABLE chat_runs (run_id TEXT, thread_id TEXT, state TEXT, reason TEXT, started_at TEXT, finished_at TEXT, "
         "usage_json TEXT, launched_at TEXT, prelaunch_reason TEXT, launch_tracked INTEGER);"
-        f"{DECISIONS_TABLE}"
         f"INSERT INTO chat_threads VALUES ('H1', '{PID}'), ('H2', 'OTHER');")
     c.commit()
     c.close()
@@ -765,7 +757,6 @@ class StrategyRewriteEnd(unittest.TestCase):
             # events は本物の列（migrations/0002_events_global_id.sql）。usage_null_runs が worker_finished の outcome を読む。
             "CREATE TABLE events (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, seq INTEGER NOT NULL, ts TEXT NOT NULL, "
             "json TEXT NOT NULL);"
-            f"{DECISIONS_TABLE}"
             f"INSERT INTO chat_threads VALUES ('H1', '{PID}'), ('H2', 'OTHER');"
             f"INSERT INTO tasks VALUES ('ROOT', '{PID}', 'failed', '{{}}'), ('SETUP', '{PID}', 'done', '{{}}'), "
             "('X', 'OTHER', 'running', '{}');")

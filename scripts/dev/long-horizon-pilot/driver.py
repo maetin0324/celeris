@@ -1490,12 +1490,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         記録は `POST /roadmap/outcomes/<o>/status`（reached、evidence task:<root>。人の token）。同じ key には 1 回だけ
         （記録しても、検査が落ちて断っても 2 回目は無い）。記録の後は `POST /controller/wake` を 1 件入れる（Pilot::record_reach と同じ）。
         返り値はこの呼び出しで新しく扱った問いの数。"""
-        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        try:
-            asks = reach_record_asks(conn, self.pid)
-        finally:
-            conn.close()
+        asks = self.read_db(reach_record_asks, self.pid)
         handled = 0
         for ask in asks:
             key = ask["key"]
@@ -1530,18 +1525,22 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return self.read_db(self.root_rows_full)
 
     def finish(self, end, phase, **detail):
-        """試行の終わり方を決めて ops に 1 行書く（end は END_VALUES のどれか）。end の時刻（epoch 秒）は end_at に置く
-        （after_end の op runs_after_end が比べる）。"""
+        """試行の終わり方を決めて ops の最後に op end を書く（end は END_VALUES のどれか。直前に op open_decisions_at_end）。end の時刻
+        （epoch 秒）は end_at に置く（after_end の op runs_after_end が比べる）。"""
         self.end, self.end_phase, self.end_at = end, phase, time.time()
-        self.op("end", end=end, phase=phase, **detail)
         self.note_open_decisions_at_end()
+        self.op("end", end=end, phase=phase, **detail)
 
     def note_open_decisions_at_end(self):
-        """試行の終わり（finish・main の終わり）に案件の open の決定を op に 1 回だけ書く（進捗 …/pivot-fix7/driver-end.md）。"""
+        """試行の終わり（finish の op end の直前・main の終わり）に案件の open の決定を op に 1 回だけ書く。DB が読めなければ decisions は
+        null で、error に理由を書く（進捗 …/pivot-fix7/driver-end.md）。"""
         if self.pid is not None and not self.standin_ops("open_decisions_at_end"):
-            rows = self.read_db(project_decisions, self.pid, None, "open")
-            self.op("open_decisions_at_end", end=self.end, decisions=[{k: d[k] for k in (
-                "id", "key", "question", "needed_before", "task_id", "origin", "run_id")} for d in rows])
+            try:
+                found = {"decisions": [{k: d[k] for k in ("id", "key", "question", "needed_before", "task_id", "origin", "run_id")}
+                                       for d in self.read_db(project_decisions, self.pid, None, "open")]}
+            except sqlite3.Error as e:  # 開けない DB・decisions の表の無い DB
+                found = {"decisions": None, "error": str(e)}
+            self.op("open_decisions_at_end", end=self.end, **found)
 
     def in_flight(self):
         """案件の走っている run の数 (CoS chat run, runs の行)。chat run は起動済み（または起動前と言い切れない）で終わっていない行

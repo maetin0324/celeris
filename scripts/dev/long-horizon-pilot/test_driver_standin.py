@@ -32,10 +32,11 @@
     見ていた。実 LLM の C11 の 5 回目の再試行（2026-12-13 01:16Z）の op strategy_v2_unanswered は reason question_names_no_v2_document
     だけで、問いの文と、決定を開いたのが dispatcher の承認か worker の要求かが raw に残らなかった。
 (8) 試行の終わり（end の種類によらず。achieved・wall_limit・blocked と、例外で main を抜ける経路）に、driver は案件の open の
-    決定（key を問わない）を op open_decisions_at_end に 1 回だけ書く。欄 decisions の各行は id・key・question・needed_before・
-    task_id（と origin・run_id）。open の決定が無ければ decisions は空の配列。他の案件・答えた決定は入れない。op は一時 DB を消す
-    前に self.ops（ops/<trial>.json と ops の log）に入る（試験は op を書いた後に DB の file を消して中身を確かめる）。読み手は
-    project_decisions と read_db（新しい読み手を作らない）。進捗 2026-12-07-goal-loop-real-llm/pivot-fix7/driver-end.md。
+    決定（key を問わない）を op open_decisions_at_end に 1 回だけ書く（finish では op end の直前）。欄 decisions の各行は id・key・
+    question・needed_before・task_id（と origin・run_id）。open の決定が無ければ decisions は空の配列、DB が読めなければ null で error
+    に理由。他の案件・答えた決定は入れない。op は一時 DB を消す前に self.ops（ops/<trial>.json と ops の log）に入る（試験は op を
+    書いた後に DB の file を消して中身を確かめる）。読み手は project_decisions と read_db（新しい読み手を作らない）。進捗
+    2026-12-07-goal-loop-real-llm/pivot-fix7/driver-end.md。
     既存の試験で検出できない理由: これまでの driver は代役が答える key（strategy-approve-v2・rejected）の決定だけを読み、他の key の
     決定や試行の終わりに開いていた決定を raw に書かなかった。実 LLM の C11 の 7 回目の試行 2（6f27c5afa15bb7cc）は phase waiting の
     まま wall_limit で終わり、試行の後に一時 DB が消えて、何を待っていたかが raw から読めなかった。どの試験も ops に
@@ -460,8 +461,6 @@ class Standin(unittest.TestCase):
     def test_wait_end_without_strategy_v1_ends_blocked_at_once(self):
         self.t.ops = []
         self.t.db = self.tmp / "missing.sqlite3"
-        # 試行の終わりの op（(8)）は v1 によらず DB を読む。ここは代役の 2 つの規則が DB を読まないことだけを見る。
-        self.t.note_open_decisions_at_end = lambda: None
         end, at = self.run_wait_end(lambda s: "blocked")
         self.assertEqual((end, at), ("blocked", 0.0))
 
@@ -500,9 +499,20 @@ class Standin(unittest.TestCase):
         end, _ = self.run_wait_end(lambda s: "waiting")
         self.assertEqual(end, "wall_limit")
         self.assert_open_decisions_at_end("wall_limit", want)
-        # end の行の直後（after_end の pause・drain・daemon の停止より前）に書く。
+        # op end の直前（after_end の pause・drain・daemon の停止より前。op end は ops の最後のまま）に書く。
         steps = [o["step"] for o in self.t.ops]
-        self.assertEqual(steps[steps.index("end") + 1], "open_decisions_at_end")
+        self.assertEqual(steps[-2:], ["open_decisions_at_end", "end"])
+
+    def test_open_decisions_at_end_unreadable_db_records_the_error(self):
+        """一時 DB が読めない（file が無い・decisions の表が無い）ときも op は 1 行書かれ、decisions は null で error に理由がある。
+        試行の end は変わらない（op strategy_v1 の無い試行。代役の規則は DB を読まない）。"""
+        self.t.ops = []
+        self.t.db = self.tmp / "missing.sqlite3"
+        end, _ = self.run_wait_end(lambda s: "blocked")
+        self.assertEqual(end, "blocked")
+        ops = self.steps("open_decisions_at_end")
+        self.assertEqual([(o["end"], o["decisions"]) for o in ops], [("blocked", None)])
+        self.assertIn("unable to open database file", ops[0]["error"])
 
     def test_open_decisions_at_end_blocked_without_open_decisions_is_an_empty_list(self):
         self.raised("D-done", "strategy-approve-v1", "v1 を承認するか。", "daemon", status="answered")

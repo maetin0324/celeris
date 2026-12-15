@@ -28,7 +28,7 @@ taskd 上の「人」に agent-platform 自身を改善させるには、(a) 本
   verify.json          # verify.sh の結果（D3）。無ければ未検証
 ~/taskd/current -> releases/<sha12>   # 昇格済み（symlink。人が読む用。systemd は unit 名で判る）
 ~/taskd/previous -> releases/<sha12>  # 直前の昇格（rollback 先）
-~/taskd/backups/<ts>-pre-<sha12>.sqlite3   # 昇格直前の DB（`sqlite3 .backup`）
+~/taskd/backups/<ts>-pre-<sha12>.sqlite3   # 昇格直前の DB（`snapshot_db.py --backup`。検査済みの写しだけ。ADR 2026-12-15-promote-backup-read-snapshot）
 ~/taskd/staging/      # verify の作業場所（毎回作り直す。DB のスナップショット、staging 用トークン、ログ）
 ```
 
@@ -42,14 +42,15 @@ taskd 上の「人」に agent-platform 自身を改善させるには、(a) 本
 | 段 | 何をする | 誰が実行できる |
 |---|---|---|
 | `release.sh <git-ref>` | ワークツリー → `cargo test --workspace` → `cargo clippy -D warnings` → `cargo build --release` → GUI `pnpm install --frozen-lockfile` → `typecheck` → `test` → `build` → `node_modules` を prod だけ入れ直す → `manifest.json` / `gate.json`。**どれか 1 つでも非 0 ならリリースを作らない**（`.build` に `gate.json` だけ残す） | 人、taskd の「人」（ワーカー）どちらでも。本番に触れない |
-| `verify.sh <sha12>` | D3。本番 DB のスナップショットに対して新リリースを **verify モード**で起こし、API と GUI を叩き、**旧バイナリとの N-1 互換**も確かめて `verify.json` を書く | 同上。本番に触れない（DB は `sqlite3 .backup` で読むだけ） |
+| `verify.sh <sha12>` | D3。本番 DB のスナップショットに対して新リリースを **verify モード**で起こし、API と GUI を叩き、**旧バイナリとの N-1 互換**も確かめて `verify.json` を書く | 同上。本番に触れない（DB は `snapshot_db.py` の読み取り transaction で写すだけ） |
 | `promote.sh <sha12>` | D4。`verify.json` が `ok` でなければ拒否（`--force` は無い）。DB をバックアップし、**ライブ引き継ぎ**（`verify.json.live_ok` が真）か **停止→起動**（偽）で切り替える。`current` / `previous` を更新 | **人だけ**（SPEC §3.6。認可の standing で機械に渡すのは今回やらない） |
 | `rollback.sh` | `previous` へ `promote`。スキーマが新しくなっていて旧バイナリが読めない（`SchemaTooNew`）ときは、`--restore-db` を付けたときだけ `backups/` から復元して停止→起動（復元は昇格以降の仕事を失う。人が選ぶ） | 人だけ |
 | `status.sh` | いまの `current` / `previous`、`daemon_instances`（D4）、リリース一覧と検証状態を JSON で | 誰でも |
 
 ### D3. 検証（staging）は「本番のデータと設定」で、しかし何も動かさずに行う
 
-- `~/taskd/staging/` を作り直し、`sqlite3 ~/taskd/taskd.sqlite3 ".backup staging.sqlite3"`（WAL でも整合するコピー）。
+- `~/taskd/staging/` を作り直し、`python3 snapshot_db.py ~/taskd/taskd.sqlite3 staging.sqlite3` で写す（1 つの読み取り transaction の写し。WAL でも整合し、
+  並行の書き込みでやり直さない。ADR 2026-11-06-verify-snapshot-read-transaction）。
 - 新リリースの `bin/taskd` を **`--mode verify`** と上書きフラグで起こす:
   `taskd --config ~/taskd/taskd.toml --mode verify --db <staging.sqlite3> --listen 127.0.0.1:7711 --workspace-root <staging>/workspaces --token-file <staging>/api.token`。
   設定は本番のものをそのまま読み（役割・分野・プロバイダ・クラスタ・秘密の**設定**が通るかを見るため）、**上書きは CLI だけ**。

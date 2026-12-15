@@ -37,7 +37,7 @@ json_get() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/scripts"
-cp "$SD"/*.sh "$WORK/scripts/"
+cp "$SD"/*.sh "$SD"/*.py "$WORK/scripts/"
 SD="$WORK/scripts"
 cat >"$SD/web-follow.sh" <<'WEB_FOLLOW'
 #!/bin/sh
@@ -124,14 +124,9 @@ printf '%s' "$code"
 exit 0
 EOF
 
-# sqlite3: `.backup '<path>'` だけ真似る（本物の DB は開かない）。
+# sqlite3: schema_version の問い合わせに 36 を答える（backup は本物の snapshot_db.py が一時 DB を写す）。
 cat >"$FAKE_BIN/sqlite3" <<'EOF'
-#!/usr/bin/env bash
-for a in "$@"; do
-  case "$a" in
-    .backup*) p="${a#.backup }"; p="${p#\'}"; p="${p%\'}"; echo fake-db >"$p"; exit 0 ;;
-  esac
-done
+#!/bin/sh
 echo 36
 EOF
 
@@ -160,7 +155,7 @@ setup() {
   unset CELERIS_BACKUPS_DIR CELERIS_LOGS_DIR
   mkdir -p "$CELERIS_CONFIG_DIR" "$CELERIS_STATE_DIR/releases" "$CELERIS_STATE_DIR/backups"
   printf 'db = "%s"\n' "$CELERIS_DB" >"$CELERIS_CONFIG_DIR/config.toml"
-  echo fake-db >"$CELERIS_DB"
+  python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute("CREATE TABLE IF NOT EXISTS t (x)")' "$CELERIS_DB"
   for sha in "$OLD" "$NEW"; do
     mkdir -p "$CELERIS_STATE_DIR/releases/$sha/bin"
     printf '#!/bin/sh\nexit 0\n' >"$CELERIS_STATE_DIR/releases/$sha/bin/celeris"

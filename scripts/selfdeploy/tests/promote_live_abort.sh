@@ -52,7 +52,7 @@ count_calls() { grep -c -- "$1" "$FAKE_STATE/systemctl.log" 2>/dev/null || true;
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/scripts"
-cp "$SD"/*.sh "$WORK/scripts/"
+cp "$SD"/*.sh "$SD"/*.py "$WORK/scripts/"
 SD="$WORK/scripts"
 cat >"$SD/web-follow.sh" <<'WEB_FOLLOW'
 #!/bin/sh
@@ -146,14 +146,13 @@ printf '%s' "$code"
 exit 0
 EOF
 
-# sqlite3: `.backup` は空ファイル。`-json` の SELECT は $FAKE_STATE/db-instances.json の中身
+# sqlite3: `-json` の SELECT は $FAKE_STATE/db-instances.json の中身
 # （無ければ exit 1 = DB が読めない）。それ以外（schema_version の問い合わせ）は 47。
 cat >"$FAKE_BIN/sqlite3" <<'EOF'
 #!/usr/bin/env bash
 json=0
 for a in "$@"; do
   case "$a" in
-    .backup*) p="${a#.backup }"; p="${p#\'}"; p="${p%\'}"; echo fake-db >"$p"; exit 0 ;;
     -json) json=1 ;;
   esac
 done
@@ -203,7 +202,7 @@ setup() {
   mkdir -p "$CELERIS_CONFIG_DIR" "$CELERIS_STATE_DIR/releases" "$CELERIS_STATE_DIR/backups"
   printf 'db = "%s"\n' "$CELERIS_DB" >"$CELERIS_CONFIG_DIR/config.toml"
   printf '%s\n' "$TOKEN" >"$CELERIS_CONFIG_DIR/api.token"
-  echo fake-db >"$CELERIS_DB"
+  python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute("CREATE TABLE IF NOT EXISTS t (x)")' "$CELERIS_DB"
   for sha in "$OLD" "$NEW"; do
     mkdir -p "$CELERIS_STATE_DIR/releases/$sha/bin"
     printf '#!/bin/sh\nexit 0\n' >"$CELERIS_STATE_DIR/releases/$sha/bin/celeris"

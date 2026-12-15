@@ -54,7 +54,7 @@ ADR-0019 がリモートに対して決めたことを、ローカルにも同�
 ### D2. `verify.sh` の件数検査は「同じスナップショットのマイグレーション前後」で比べ、実行は直列化する（Phase 50）
 
 - 検査 2 の目的は「マイグレーションで行が消えたり変わったりしていない」こと。本番 API を数える必要は無い。
-  **スナップショット（`.backup` 直後、マイグレーション前）を `sqlite3` で数え**、staging API（マイグレーション後）と比べる。
+  **スナップショット（写した直後、マイグレーション前）を `sqlite3` で数え**、staging API（マイグレーション後）と比べる。
   対象は従来どおり tasks / projects / milestones / org_nodes / approvals / reports / messages の件数と、`tasks` の `(id, status)` の digest。
   `verify.json.counts` は `{snapshot, staging}` の 2 つになる（`prod` / `prod_after` は消す）。
 - **直列化**: `verify.sh` は `flock` で `~/taskd/staging/.lock` を取る。待ち時間の上限 `SD_VERIFY_LOCK_WAIT`（既定 1800 秒）。

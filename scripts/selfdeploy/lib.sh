@@ -12,7 +12,7 @@
 # 触ってよい場所（ADR-0040 D1、安全規則）:
 #   $SD_RELEASES / $SD_STAGING / $SD_BACKUPS と、昇格のときだけ $SD_CURRENT / $SD_PREVIOUS の symlink。
 # 触ってはいけない場所: $SD_CONFIG（編集は運用セッションのみ）、
-#   $SD_DB（`sqlite3 .backup` と `mode=ro` で読むだけ）、本番のポート 127.0.0.1:7710 と 127.0.0.1:7720（bind しない）。
+#   $SD_DB（`mode=ro` で読むだけ。写しは snapshot_db.py の読み取り transaction）、本番のポート 127.0.0.1:7710 と 127.0.0.1:7720（bind しない）。
 
 # shellcheck shell=bash
 
@@ -110,9 +110,24 @@ sd_die() {
   exit 1
 }
 
+# ---- 本番 DB の backup（昇格前・rollback の書き戻し前）--------------------------------
+# `sd_backup_db <dest> [--keep-damaged]` — $SD_DB を 1 つの読み取り transaction で写し、integrity_check が ok のときだけ
+# <dest> に置く（ADR 2026-12-15-promote-backup-read-snapshot）。失敗・打ち切りでは <dest> も途中の file も残さず 1 を返し、
+# 理由を log に書く。`--keep-damaged` は integrity_check が ok でない写しも <dest> に残す（rollback.sh だけ）。
+sd_backup_db() {
+  local dest="$1" out
+  shift
+  sd_log "backing up the production DB (read-only) to $dest"
+  if ! out="$(python3 "$(dirname "${BASH_SOURCE[0]}")/snapshot_db.py" --backup "$@" "$SD_DB" "$dest" 2>&1)"; then
+    sd_log "backup failed; $dest was not created: $out"
+    return 1
+  fi
+  sd_log "backup $out ($(du -h "$dest" | cut -f1))"
+}
+
 # ---- selfdeploy の道具一式をリリースに同梱する ------------------------------------
 # ADR-0040 D6: release.sh は <src_dir>（scripts/selfdeploy）直下の実行用の file を <dest_dir>（<release>/scripts）へ
-# 平らに写す。対象は *.sh と *.py（verify.sh が `$(dirname "${BASH_SOURCE[0]}")/snapshot_db.py` で起こす helper）。
+# 平らに写す。対象は *.sh と *.py（verify.sh と下の sd_backup_db が `$(dirname "${BASH_SOURCE[0]}")/snapshot_db.py` で起こす helper）。
 # tests/・hooks/ などの下位 directory は写さない。実行ビットは `cp -p` で保つ。
 # 2026-11-06: *.sh だけを写していたため snapshot_db.py が release に入らず、current/scripts/verify.sh が
 # 「can't open file .../scripts/snapshot_db.py」で落ちた。写した後に必須の file を確かめ、無ければ sd_die する。
@@ -128,7 +143,7 @@ sd_bundle_selfdeploy_scripts() {
   [ -x "$dest/promote.sh" ] || sd_die "bundled scripts/promote.sh is missing or not executable"
   [ -f "$dest/lib.sh" ] || sd_die "bundled scripts/lib.sh is missing"
   [ -f "$dest/verify.sh" ] || sd_die "bundled scripts/verify.sh is missing"
-  [ -f "$dest/snapshot_db.py" ] || sd_die "bundled scripts/snapshot_db.py is missing (verify.sh needs it)"
+  [ -f "$dest/snapshot_db.py" ] || sd_die "bundled scripts/snapshot_db.py is missing (verify.sh, promote.sh and rollback.sh need it)"
 }
 
 # ---- repo health の検査器をリリースに同梱する ------------------------------------

@@ -28,7 +28,7 @@ release.sh <ref>  →  verify.sh <sha12>  →  promote.sh <sha12>        （戻�
 ~/.local/celeris/        （状態）
   celeris.sqlite3        既定の DB の場所。本番は `config.toml` の `[db].path` でローカルディスクの
                           `/var/lib/celeris/celeris.sqlite3` を指す（ADR-0064。§5b）。どちらも
-                          `sqlite3 .backup` と `mode=ro` で読むだけ。状態ディレクトリ本体はここのまま。
+                          `mode=ro` で読むだけ（写しは `snapshot_db.py` の読み取り transaction）。状態ディレクトリ本体はここのまま。
   current -> releases/<sha12>     いま動いている版
   previous -> releases/<sha12>    直前の版（rollback 先）
   releases/<sha12>/     bin/{celeris,celerisctl}  web/app/  manifest.json  gate.json  verify.json
@@ -164,7 +164,7 @@ scripts/selfdeploy/release.sh celeris/01M2XXX # 自己改善の案件の実装�
 - 成功時は `bin/` と `web/app/`、web tarball、manifest.json、gate.json を梱包する。
   `web/app` では `pnpm install --prod --offline --frozen-lockfile` を実行し、node_modules の実在と
   server/app.js の import 解決を確認する。梱包が失敗しても release は公開せず、失敗の gate とログを残す。
-- `scripts/` は **その sha の `scripts/selfdeploy/` 直下の `*.sh` と `*.py`（verify.sh の helper `snapshot_db.py`）を
+- `scripts/` は **その sha の `scripts/selfdeploy/` 直下の `*.sh` と `*.py`（verify.sh・promote.sh・rollback.sh の helper `snapshot_db.py`）を
   そのまま写したもの**（実行ビットごと。`tests/` などの下位 directory は写さない。ADR-0040 D6、Phase 48。
   `lib.sh` の `sd_bundle_selfdeploy_scripts` が写し、`promote.sh`・`lib.sh`・`verify.sh`・`snapshot_db.py` が無ければ
   release は落ちる。試験 `scripts/selfdeploy/tests/bundle_includes_verify_helpers.sh`）。`POST /releases/{sha12}/promote` はこの `<release>/scripts/promote.sh` を起こすので、
@@ -231,7 +231,8 @@ SD_VERIFY_LOCK_WAIT=60 scripts/selfdeploy/verify.sh <sha12>   # 他の検証を 
    （既定 1800）待って取れなければ **exit 75** で「他の検証が走っている」と言って終わる
    （何も起こさず、何も消さない）。
 1. `~/.local/celeris/staging/` を作り直し（`.lock` だけ残す）、
-   `sqlite3 "file:~/.local/celeris/celeris.sqlite3?mode=ro" ".backup staging.sqlite3"`。
+   `snapshot_db.py ~/.local/celeris/celeris.sqlite3 staging.sqlite3` で写す（1 つの読み取り transaction の写し。並行の
+   書き込みでやり直さない）。
    **その場（マイグレーション前）で件数を数える**（検査 2 の基準）。
 2. 新リリースの celeris を **verify モード**で `127.0.0.1:7711` に起こす
    （`--mode verify --db <snapshot> --listen … --workspace-root … --token-file … --release <sha12>`。
@@ -241,7 +242,7 @@ SD_VERIFY_LOCK_WAIT=60 scripts/selfdeploy/verify.sh <sha12>   # 他の検証を 
    1. 起動し、`health.schema_version` が新バイナリの `SCHEMA_VERSION` と等しい（＝本番のデータで
       マイグレーションが通った）
    2. **件数一致（ADR-0041 D2 で意味が変わった）**: **同じスナップショットのマイグレーション前後**を比べる。
-      前は `.backup` 直後に `sqlite3` で数えた**生の行数**、後は staging API（＝新バイナリが
+      前は写した直後に `sqlite3` で数えた**生の行数**、後は staging API（＝新バイナリが
       マイグレーションした同じファイル）。対象は `tasks` / `projects` / `milestones` / `org_nodes` /
       `approvals`（全件と決定済み） / `reports` / `messages` の件数と、`tasks` の `{id,status}` の
       ダイジェスト（sha256 の先頭 16 桁。両側**同じ式**で計算する）。
@@ -360,6 +361,12 @@ scripts/selfdeploy/promote.sh <sha12>
   （デーモンが止まっている間に DB を直接触る移行のため。引数は `<sha12> <release dir> <db path> <config path>`）。
   指定すると必ず停止→起動になる。失敗したら DB をバックアップから戻し、旧 unit を起こし直して止まる。
 - ログは `~/.local/celeris/backups/promote-<ts>.log`。DB のコピーは `~/.local/celeris/backups/<ts>-pre-<sha12>.sqlite3`。
+- DB のコピーは `snapshot_db.py --backup`（lib.sh の `sd_backup_db`）が 1 つの読み取り transaction で取り、並行の書き込みで
+  やり直さない。`<名前>.partial` に写して `PRAGMA integrity_check` が `ok` のときだけ最終の名前にする。成功すると log に
+  `backup ok: copied in <秒>s, integrity_check ok in <秒>s (<大きさ>)` が出る。失敗・打ち切り（SIGTERM・SIGINT・SIGHUP）では
+  どちらの file も残さず、`backup failed; …` と理由を log に書いて昇格を始めない（停止→起動では旧 unit を起こし直す。
+  ただし打ち切ったときは起こし直さないので、人が `systemctl --user start celeris@<旧>` で起こす）。SIGKILL で残った `.partial` は
+  次に成功した昇格の `prune-backups.sh` が消す（[ADR 2026-12-15](../../agent-docs/adr/2026-12-15-promote-backup-read-snapshot.md)）。
 - 成功したら `~/.local/celeris/releases/<sha12>/promoted.json` に `{promoted_at, mode, from}` を書く
   （ADR-0041 D3。`GET /releases` の `promoted_at` と `status.sh` はこれを読む）。
 - **失敗したら**（`sd_die` を含め、`set -e` でどこで止まっても）`~/.local/celeris/releases/<sha12>/promote_failed.json`
@@ -520,7 +527,8 @@ scripts/selfdeploy/rollback.sh --restore-db # DB も昇格前に書き戻す（�
   `promote.sh previous` と同じことをする（live か停止→起動かは `previous` の `verify.json.live_ok` 次第）。
 - 旧の方が低い（`SchemaTooNew` で起動できない）ときは**拒否する**。`--restore-db` を付けたときだけ:
   1. `~/.local/celeris/backups/` の直近の `*-pre-*.sqlite3` を選ぶ（`*-pre-rollback.sqlite3` は選ばない）
-  2. いまの DB を `<ts>-pre-rollback.sqlite3` に退避
+  2. いまの DB を `<ts>-pre-rollback.sqlite3` に退避（昇格前と同じ `sd_backup_db`。いまの DB が壊れていて integrity_check が
+     `ok` でないときは、log に `backup DAMAGED: …` と書いて写しを残し、rollback を続ける）
   3. celeris（unit か、完全一致で見つけた pid）を止める
   4. 選んだコピーを `celeris.sqlite3` に上書きし、`-wal` / `-shm` を消す
   5. `celeris@<previous>` / `celeris-web@<previous>` を起こす → symlink を更新
@@ -586,7 +594,7 @@ celeris の上の「人」（ワーカー）が自己改善の案件でやって
 - 通常 worker が `POST /releases/{sha12}/promote` を叩く（人の Web 操作、および §4c の人の指示に基づく CoS の監査経路だけを認める）
 - `systemctl` を叩く（本番の unit を start / stop / restart / enable / disable する）
 - `~/.config/celeris/config.toml` を編集する
-- `~/.local/celeris/*.sqlite3` に書き込む（読むのは `sqlite3 "file:…?mode=ro"` と `.backup` だけ）
+- `~/.local/celeris/*.sqlite3` に書き込む（読むのは `sqlite3 "file:…?mode=ro"` と `snapshot_db.py` だけ）
 - 本番のプロセスに `kill` などのシグナルを送る
 - `127.0.0.1:7710` / `127.0.0.1:7720` に bind する
 - `main` に直接コミットする（実装者は **celeris が用意した worktree とブランチ `celeris/<task-id>`** にコミットする。ADR-0041 D1）

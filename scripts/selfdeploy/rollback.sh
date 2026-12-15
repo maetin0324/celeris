@@ -97,8 +97,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 PRE_ROLLBACK="$SD_BACKUPS/$TS-pre-rollback.sqlite3"
-sd_log "backing up the current DB to $PRE_ROLLBACK"
-sqlite3 "file:$SD_DB?mode=ro" ".backup '$PRE_ROLLBACK'" || sd_die "sqlite3 .backup failed"
+# 壊れた DB から戻すときも止めない（--keep-damaged。ADR 2026-12-15-promote-backup-read-snapshot D4）。
+sd_backup_db "$PRE_ROLLBACK" --keep-damaged \
+  || sd_die "the backup of the current DB failed; nothing was stopped or restored"
 
 stop_unit_or_pid() {
   local sha="$1" pid argv i matched skip

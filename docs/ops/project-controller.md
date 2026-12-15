@@ -237,8 +237,8 @@ archive_dir = "/local/celeris/state/retention-archive"
 - controller が足した migration は 0111（script の領域）・0112（controller の表）・0113（Roadmap）・0114（authority ledger）で、
   どれも表を足すだけで既存の行を変えない。P2-J は migration を足さない。その後 P4-B が 0115（wake `evidence_changed`）、P4-D が 0117（記録の保持）を足し、N5 は 0118（起票時の承認版と最大 ID を保護する trigger）を足し、SCHEMA_VERSION は 118（0116 は予約のまま未使用）。
 - 古い binary は新しい schema の DB を開けない（`StoreError::SchemaTooNew`。何も書かずに起動を止める）。down migration は無い。
-- [ ] promote の前に、`promote.sh` が `sqlite3 .backup` で昇格前の写しを `$CELERIS_BACKUPS_DIR` に作ったことをログの
-  `backup ok:` で確かめる。
+- [ ] promote のとき、`promote.sh` が昇格前の写しを `$CELERIS_BACKUPS_DIR` に作り、integrity_check が通ったことをログの
+  `backup ok: copied in …, integrity_check ok in …` で確かめる（作れなければ昇格は始まらない）。
 - 戻すとき（人）: `scripts/selfdeploy/rollback.sh --restore-db` で昇格前の写しに戻す（写しの後に書かれた行は失われる。
   controller の判断・wake・Roadmap・許可の行も含む）。写しに戻さずに古い release だけ戻すことはできない（`SchemaTooNew`）。
   データを残したいときは、DB を戻さず新しい release のまま controller を `off` にする（下の rollback 1〜2）。

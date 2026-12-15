@@ -8,6 +8,8 @@
 # read-only で `PRAGMA integrity_check` し、出力が厳密に `ok` でない・検査が失敗したら**何も消さず**
 # 理由を stderr に出して非 0 で終える。他の名前（celeris-*.sqlite3・*.json・*.log・*-pre-celeris*・
 # 単独の -wal/-shm 等）には触れない。消す本体と対の -wal/-shm/-journal は一緒に消す。
+# 上の 2 型の名前に `.partial` が付いた file は、SIGKILL・host の停止で残った写しの途中の file（snapshot_db.py --backup）。
+# 最新の backup より名前の時刻が古いものを消す（書いている最中の写しは最新の backup より新しいので消さない）。
 #
 # 実行: sh scripts/selfdeploy/prune-backups.sh <backups_dir>（POSIX sh）
 set -eu
@@ -99,4 +101,20 @@ prune() { # <list> <keep> <label>
 }
 prune "$PROMOTE_LIST" "$PROMOTE_KEEP" promote
 prune "$ROLLBACK_LIST" "$ROLLBACK_KEEP" rollback
+
+NEWEST="$(printf '%s\n%s\n' "$PROMOTE_LIST" "$ROLLBACK_LIST" | LC_ALL=C sort -r | head -n 1 | cut -c1-15)"
+for f in "$DIR"/*.sqlite3.partial*; do
+  [ -f "$f" ] || continue
+  b="${f##*/}"
+  # shellcheck disable=SC2254
+  case "$b" in
+    $STAMP-pre-$HEX12.sqlite3.partial* | $STAMP-pre-rollback.sqlite3.partial*) ;;
+    *) continue ;;
+  esac
+  stamp="$(printf '%s' "$b" | cut -c1-15)"
+  [ "$stamp" != "$NEWEST" ] || continue
+  [ "$(printf '%s\n%s\n' "$stamp" "$NEWEST" | LC_ALL=C sort | head -n 1)" = "$stamp" ] || continue
+  rm -f -- "$f"
+  say "removed the unfinished copy $b"
+done
 say "kept promote=$([ "$PROMOTE_N" -gt "$PROMOTE_KEEP" ] && echo "$PROMOTE_KEEP" || echo "$PROMOTE_N")/$PROMOTE_KEEP rollback=$([ "$ROLLBACK_N" -gt "$ROLLBACK_KEEP" ] && echo "$ROLLBACK_KEEP" || echo "$ROLLBACK_N")/$ROLLBACK_KEEP in $DIR"

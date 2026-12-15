@@ -192,11 +192,6 @@ fi
 # ---- 道具 ------------------------------------------------------------------
 
 BACKUP="$SD_BACKUPS/$TS-pre-$SHA12.sqlite3"
-backup_db() {
-  sd_log "backing up the production DB (read-only) to $BACKUP"
-  sqlite3 "file:$SD_DB?mode=ro" ".backup '$BACKUP'" || sd_die "sqlite3 .backup failed"
-  sd_log "backup ok: $(du -h "$BACKUP" | cut -f1)"
-}
 
 # `poll_release <url> <json-path-of-release> <want> <role-path|-> <want-role|-> <timeout> [samples]` —
 # SO_REUSEPORT で新旧が同じポートを共有するので、1 回の応答では足りない。
@@ -354,7 +349,8 @@ mark_promoting() {
 # ---- ライブ引き継ぎ --------------------------------------------------------
 
 promote_live() {
-  backup_db
+  sd_backup_db "$BACKUP" \
+    || sd_die "the pre-promotion DB backup failed; celeris@$SHA12 was not started (the old celeris is still serving; nothing was changed)"
   mark_promoting
   sd_log "systemctl --user start celeris@$SHA12"
   systemctl --user start "celeris@$SHA12" || sd_die "failed to start celeris@$SHA12"
@@ -444,7 +440,10 @@ promote_stop_start() {
   fi
 
   # 旧が止まってからバックアップを取る（ADR-0040 D4 の順。引き継ぎ中の仕事も入る）。
-  backup_db
+  if ! sd_backup_db "$BACKUP"; then
+    restore_old_daemon
+    sd_die "the pre-promotion DB backup failed; celeris@$SHA12 was not started and the DB was not changed"
+  fi
 
   if [ -n "$PRE_START" ]; then
     sd_log "pre-start hook: $PRE_START $SHA12 $REL $SD_DB $SD_CONFIG"

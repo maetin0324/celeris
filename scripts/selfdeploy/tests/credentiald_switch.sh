@@ -86,7 +86,7 @@ rc="$(FAKE_ENABLE_FAILS=1 run old)"
 # ---- G〜K: promote.sh・rollback.sh を最後まで走らせる ----------------------------------
 # 本番には触れない: HOME / CELERIS_* は一時 dir、systemctl・curl・sqlite3・ss は偽物。
 mkdir -p "$WORK/scripts" "$WORK/fakebin"
-cp "$SD"/*.sh "$WORK/scripts/"
+cp "$SD"/*.sh "$SD"/*.py "$WORK/scripts/"
 printf '#!/bin/sh\nexit 0\n' >"$WORK/scripts/web-follow.sh"
 chmod +x "$WORK/scripts/web-follow.sh"
 OLD=aaaaaaaaaaaa NEW=bbbbbbbbbbbb
@@ -144,10 +144,7 @@ printf '%s' "$code"
 exit 0
 EOF
 cat >"$FB/sqlite3" <<'EOF'
-#!/usr/bin/env bash
-for a in "$@"; do
-  case "$a" in .backup*) p="${a#.backup }"; p="${p#\'}"; p="${p%\'}"; echo fake-db >"$p"; exit 0 ;; esac
-done
+#!/bin/sh
 echo 36
 EOF
 printf '#!/bin/sh\necho "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process"\n' >"$FB/ss"
@@ -162,7 +159,7 @@ setup() {
   unset CELERIS_CONFIG SD_LOG_FILE CELERIS_BACKUPS_DIR CELERIS_LOGS_DIR
   mkdir -p "$CELERIS_CONFIG_DIR" "$CELERIS_STATE_DIR/releases" "$CELERIS_STATE_DIR/backups"
   printf 'db = "%s"\n' "$CELERIS_DB" >"$CELERIS_CONFIG_DIR/config.toml"
-  echo fake-db >"$CELERIS_DB"
+  python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).execute("CREATE TABLE IF NOT EXISTS t (x)")' "$CELERIS_DB"
   for sha in "$OLD" "$NEW"; do
     mkdir -p "$CELERIS_STATE_DIR/releases/$sha/bin"
     printf '#!/bin/sh\nexit 0\n' >"$CELERIS_STATE_DIR/releases/$sha/bin/celeris"

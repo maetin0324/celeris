@@ -98,6 +98,24 @@ notes.txt 20261001-000000-pre-000000abc001.sqlite3.bak"
   assert_eq "other: rollback pruned to 3" 3 "$(count_glob "$d" '*-pre-rollback.sqlite3')"
 }
 
+# ADR 2026-12-15-promote-backup-read-snapshot D2: SIGKILL で残った写しの途中の file だけを片付ける。
+promote_backup_retention_stale_partials_removed() {
+  local d f; d="$(new_dir partial)"
+  make_promote "$d" 3
+  make_rollback "$d" 1 # 最新の backup は 20261002-000001
+  local stale="20261001-000009-pre-000000abc009.sqlite3.partial 20261001-000009-pre-000000abc009.sqlite3.partial-journal
+20261001-000010-pre-rollback.sqlite3.partial"
+  # 最新の backup より新しいもの（書いている最中の写し）と、他の名前（daemon の定期 backup の途中など）は残す。
+  local keep="20261002-000002-pre-000000abc00a.sqlite3.partial 20261002-000002-pre-000000abc00a.sqlite3.partial-journal
+celeris-1790812800-1-2.sqlite3.partial 20261001-000009-pre-abc.sqlite3.partial"
+  for f in $stale $keep; do printf 'x' >"$d/$f"; done
+  sh "$PRUNE" "$d" 2>/dev/null
+  assert_eq "partial: exit 0" 0 "$?"
+  assert_eq "partial: stale ones removed, the one being written and other names kept" \
+    "$(printf '%s\n' $keep | LC_ALL=C sort)" "$(listing "$d" | grep -F .partial)"
+  assert_eq "partial: finished backups untouched" 4 "$(count_glob "$d" '*-pre-*.sqlite3')"
+}
+
 promote_backup_retention_integrity_failure_deletes_nothing() {
   local d before rc
   # promote 型: 最新を壊れた file にする
@@ -138,6 +156,7 @@ promote_backup_retention_default_keeps_10
 promote_backup_retention_env_override
 promote_backup_retention_rollback_separate_3
 promote_backup_retention_other_files_untouched
+promote_backup_retention_stale_partials_removed
 promote_backup_retention_integrity_failure_deletes_nothing
 promote_backup_retention_promote_calls_prune
 

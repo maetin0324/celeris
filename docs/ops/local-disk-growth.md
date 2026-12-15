@@ -64,6 +64,8 @@ sh scripts/selfdeploy/prune-backups.sh "$B"
 find "$B" -maxdepth 1 -type f \( -name '*-pre-????????????.sqlite3' -o -name '*-pre-rollback.sqlite3' \) -printf '%f\n' | sort -r
 ```
 
+`prune-backups.sh` は、この 2 型の名前に `.partial` が付いた file（SIGKILL・host の停止で残った写しの途中の file）のうち、最新の backup より古い時刻のものも消す。
+
 **未対応:** `prune-backups.sh` に dry-run option はない。上の一覧確認は削除予定の予行表示ではなく、実行前の対象確認である。人が候補名・保持数・最新 backup の integrity 結果を確認してから実行する。実行後に保持数と最新ファイルを再確認する。最新の検査が失敗、または候補が想定外なら script を実行しない。定期 backup の retention は daemon の `backup_daily_keep`（7）、`backup_weekly_keep`（4）、`backup_max_total_bytes`（64 GiB）で管理される。`backup_keep`（48）は時間単位の互換保持数。
 
 ## 5. dangling `.cargo-target` symlink

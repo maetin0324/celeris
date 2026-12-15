@@ -81,13 +81,14 @@ commit（件名。基準は `git merge-base HEAD main`）:
 - `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)` → verdict=pass、new 0、worsened 0。size.responsibility-growth:
   Dispatcher の method の数 430 → 430、dispatcher module の本体の行 31705 → 31698、dispatcher.rs 2035 → 2035、`pick_reviewer` 210 → 209、
   `run_extras` 412 → 412。
-- `bash scripts/dev/test-affected.sh` → exit 0（833 秒。対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch、
-  nextest 4214 passed・11 skipped、repo-health verdict=pass・new 0・worsened 0、repo_health_gate all checks passed）。
+- `bash scripts/dev/test-affected.sh` → exit 0（attempt 2 の提出時の HEAD で 638 秒。対象 celeris・celeris-campaign・celerisctl・
+  llm-proxy・task-dispatch、nextest 4214 passed・11 skipped、repo-health verdict=pass・new 0・worsened 0、repo_health_gate all checks
+  passed。attempt 1 は 833 秒で同じ結果）。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 - `sh scripts/dev/progress-index.sh --check` → ok。
 
-上の 4 つは record の commit の後の HEAD で実行した（その後の commit はこの進捗ファイルの検査の結果の追記だけ）。
+test-affected・clippy（2 通り）・fmt・progress-index は attempt 2 の進捗の commit の後の HEAD で再実行した（その後の commit はこの進捗ファイルの検査の結果の追記だけ。main は動いていない）。
 
 ## 本番への移行
 

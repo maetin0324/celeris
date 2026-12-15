@@ -294,6 +294,35 @@ mod tests {
         assert_eq!(table.take_or_start(&"a", a), Some(Ok("a")));
     }
 
+    /// ADR 2026-12-13-tick-git-nfs-stall §23 の付記（attempt 3）: 仕事が変わっても、同じ鍵の worker が走っている間は新しい仕事の
+    /// worker を起こさず（鍵ごとに worker は高々 1 本）、走っている worker が終わった後に前の答えを捨てて起こす。守る不変条件:
+    /// 走っている git（評価 run の `worktree add`）の後始末を、その git が終わる前に始めない・同じ鍵の thread を積み増さない。
+    /// 他の試験は仕事を変えないので検出できない。直す前は走っている worker を捨てて（thread は git を待ち続ける）すぐ起こした。
+    #[test]
+    fn job_change_waits_for_the_running_worker_of_the_same_key() {
+        let mut table: OffTickAnswers<&'static str, Blocking> = OffTickAnswers::default();
+        table.set_wait_here(false);
+        let (a, release_a) = blocking("a");
+        assert!(table.take_or_start(&"k", a).is_none());
+        let (b, release_b) = blocking("b");
+        release_b.send(()).expect("b returns at once when it runs");
+        assert!(
+            table.take_or_start(&"k", b.clone()).is_none(),
+            "a の worker が走っている間は見送る"
+        );
+        assert_eq!(table.running(), 1, "走っているのは a の worker だけ");
+
+        release_a.send(()).expect("release a");
+        table.join_all();
+        assert_eq!(table.running(), 0);
+        assert!(
+            table.take_or_start(&"k", b.clone()).is_none(),
+            "a が終わった後に a の答えを捨てて b を起こす"
+        );
+        table.join_all();
+        assert_eq!(table.take_or_start(&"k", b), Some(Ok("b")));
+    }
+
     /// `wait_here`（試験の既定）でその場で待つのは起こした鍵の worker だけで、他の鍵の走っている worker は待たない。
     #[test]
     fn wait_here_joins_only_the_started_key() {

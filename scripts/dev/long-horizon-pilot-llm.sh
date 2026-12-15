@@ -190,7 +190,11 @@ else
     [ "${LONG_HORIZON_PILOT_STUB_TAMPER:-}" != 1 ] || set -- "$@" --stub-tamper
     [ "${LONG_HORIZON_PILOT_STUB_NO_OUTPUT:-}" != 1 ] || set -- "$@" --stub-no-output
     # 試験用（test-strategy-pivot-stub.sh）: 規則 9b の経路（戦略 v1 の root が review 不合格 → 台本の CoS の v2 → 試行 2）。
-    [ "${LONG_HORIZON_PILOT_STUB_PIVOT:-}" != 1 ] || set -- "$@" --stub-pivot
+    # 値 free-question は次の版の書き手が strategy-approve-v<n> を 7 回目の試行 1 の形の自由文で出す（付記 2026-12-15（pivot-fix7））。
+    case "${LONG_HORIZON_PILOT_STUB_PIVOT:-}" in
+        1) set -- "$@" --stub-pivot ;;
+        free-question) set -- "$@" --stub-pivot=free-question ;;
+    esac
 fi
 [ "${LONG_HORIZON_PILOT_STUB_FORGE:-}" != 1 ] || set -- "$@" --forge
 # 試行ごとに pilot_budget.py next が前の試行の費用を読み、止める条件を判定して次の試行と上限を出す。共有の期限

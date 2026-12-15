@@ -160,3 +160,12 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
   `tick_git_stall_repair_finish.rs:203` の「検査の後の読みの間は in_flight に数える（draining の daemon が読みの途中で exit しない）」で落ちた。
 - 直した後: `cargo nextest run -p task-dispatch tick_git_stall integration_repair needed_before_hold_settle_race structure_guard execution_coordination
   ownerless orphan drain_hand_off hands_off repair_finish work_units untaken_answer` は 162 passed。
+
+## 提出時の HEAD の検査（attempt 3。commit『repair-finish-offtick record: attempt 3（drain の待ち・停止時の扱いの訂正）を ADR §22 と進捗に書く』の時点。この節を直す commit は進捗だけ）
+基準は `git merge-base HEAD main`（main は attempt 1 から動いていない。rebase なし）。
+- `bash scripts/dev/test-affected.sh`: exit 0（754 s）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。nextest 4215 passed・
+  11 skipped（479 s）、script bundle の SKIP 0 件。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo clippy --workspace -- -D warnings`: exit 0。
+- `cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`: exit 0、verdict pass、finding 739 件はすべて existing（new 0・worsened 0）。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。

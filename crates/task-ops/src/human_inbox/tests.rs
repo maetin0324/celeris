@@ -4,6 +4,7 @@ use task_core::{
     Budget, Check, Criterion, SqliteStore, Status, Task, TaskId, TaskKind, Tier, WorkspaceSpec,
 };
 
+use crate::derive::FailureClass;
 use crate::inbox::{ApprovalItem, InboxCounts, PlanApprovalStage, ProjectPlanRef, QuestionItem};
 
 fn view_ctx() -> ViewContext {
@@ -241,6 +242,7 @@ fn fixture() -> Fixture {
             class: FailureClass::Infra,
             delivered_release: None,
             integration_repair: None,
+            reviewer_not_judged: 0,
         },
         AttentionItem::RequeueLimitNear {
             task: tref.clone(),
@@ -876,9 +878,68 @@ fn human_inbox_failed_recommends_retry_only_for_infra() {
         class: FailureClass::Work,
         delivered_release: None,
         integration_repair: None,
+        reviewer_not_judged: 0,
     });
     let out = from_inbox(&inbox, &f.by_id, now());
     assert_eq!(out.items[0].recommended, None);
+    let keys: Vec<&str> = out.items[0]
+        .options
+        .iter()
+        .map(|o| o.key.as_str())
+        .collect();
+    assert_eq!(keys, ["retry", "reopen", "cancel"]);
+}
+
+/// ADR 2026-12-15-reviewer-not-judged-failure D2: reviewer が判定できなかった failed の件（`reviewer_not_judged` が 1 以上）は、rereview
+/// できれば選択肢の先頭に rereview を足し、同じ worker の出力で 1 回目のときだけ推す。2 回目からは推奨なしで、本文の頭が理由を言う。
+/// rereview できない task（`actions` に rereview が無い）は推奨も選択肢も足さない。`reviewer_not_judged = 0` の件は上の試験のとおり。
+#[test]
+fn human_inbox_failed_recommends_rereview_once_when_the_reviewer_could_not_judge() {
+    let f = fixture();
+    let reason = "done: ok; reviewer infra failure ×3: reviewer(rev-4): reviewer run failed: x";
+    let item = |not_judged: u32, rereviewable: bool| {
+        let mut task = view::task_ref(&f.task);
+        task.actions.retain(|a| *a != view::Action::Rereview);
+        if rereviewable {
+            task.actions.push(view::Action::Rereview);
+        }
+        let mut inbox = empty_inbox();
+        inbox.attention.push(AttentionItem::Failed {
+            task,
+            reason: reason.to_string(),
+            at: AT.to_string(),
+            class: FailureClass::Infra,
+            delivered_release: None,
+            integration_repair: None,
+            reviewer_not_judged: not_judged,
+        });
+        from_inbox(&inbox, &f.by_id, now()).items.remove(0)
+    };
+    let keys = |i: &InboxItem| -> Vec<String> { i.options.iter().map(|o| o.key.clone()).collect() };
+    let first = item(1, true);
+    assert_eq!(first.title, format!("失敗: {}（infra）", f.task.title));
+    assert_eq!(keys(&first), ["rereview", "retry", "reopen", "cancel"]);
+    assert_eq!(
+        first.options[0].effect,
+        format!("POST /tasks/{}/rereview", f.task.id)
+    );
+    assert_eq!(first.recommended.as_deref(), Some("rereview"));
+    assert_eq!(first.detail.as_deref(), Some(reason));
+
+    let again = item(2, true);
+    assert_eq!(keys(&again), ["rereview", "retry", "reopen", "cancel"]);
+    assert_eq!(again.recommended, None);
+    assert_eq!(
+        again.detail.as_deref(),
+        Some(format!(
+            "rereview の後も reviewer が判定できなかった（2 回続いた）。同じ原因が続いているので推奨を付けない。\n\n{reason}"
+        ))
+        .as_deref()
+    );
+
+    let support = item(1, false);
+    assert_eq!(keys(&support), ["retry", "reopen", "cancel"]);
+    assert_eq!(support.recommended, None);
 }
 
 #[test]

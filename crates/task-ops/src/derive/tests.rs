@@ -340,6 +340,53 @@ fn classify_task_failure_marks_a_review_the_reviewer_could_not_judge_as_infra() 
     );
 }
 
+/// ADR 2026-12-15-reviewer-not-judged-failure D1・D2: 判定できなかった review は `rereview` でつながる間だけ数え、reviewer が判定した
+/// review・`rereview` 以外で始まった review（worker の新しい出力）で止まる。受信箱はこの数が 1 のときだけ rereview を推す。
+#[test]
+fn reviewer_not_judged_reviews_counts_rereviews_of_the_same_output() {
+    let limit = reviewer_infra_limit_message(&[], 2, "reviewer(rev): reviewer run failed: x");
+    let to = |from, to, reason: &str| Event::Transitioned {
+        from,
+        to,
+        reason: reason.into(),
+    };
+    use task_core::Status::{Failed, Ready, Reviewing, Running};
+    let mut events: Vec<(u64, Event)> = Vec::new();
+    let push = |events: &mut Vec<(u64, Event)>, e: Event| events.push((events.len() as u64, e));
+    push(&mut events, to(Running, Reviewing, "worker_done"));
+    push(&mut events, to(Reviewing, Ready, "review_fail"));
+    push(
+        &mut events,
+        verdict("run-1", 0, false, "reviewer(rev-1): 足りない"),
+    );
+    assert_eq!(reviewer_not_judged_reviews(&events), 0, "判定した review");
+    push(&mut events, to(Ready, Running, "dispatch"));
+    push(&mut events, to(Running, Reviewing, "worker_done"));
+    push(&mut events, to(Reviewing, Failed, "review_fail"));
+    push(&mut events, verdict("run-2", 0, false, &limit));
+    assert_eq!(reviewer_not_judged_reviews(&events), 1);
+    push(&mut events, to(Failed, Reviewing, "rereview"));
+    assert_eq!(reviewer_not_judged_reviews(&events), 0, "review の途中");
+    push(&mut events, to(Reviewing, Failed, "review_fail"));
+    push(&mut events, verdict("run-2", 0, false, &limit));
+    assert_eq!(reviewer_not_judged_reviews(&events), 2);
+    push(&mut events, to(Failed, Reviewing, "rereview"));
+    push(&mut events, to(Reviewing, Failed, "review_fail"));
+    push(
+        &mut events,
+        verdict("run-2", 0, false, "reviewer(rev-9): 直っていない"),
+    );
+    assert_eq!(reviewer_not_judged_reviews(&events), 0, "最後は判定した");
+    push(&mut events, to(Failed, Reviewing, "rereview"));
+    push(&mut events, to(Reviewing, Failed, "review_fail"));
+    push(&mut events, verdict("run-2", 0, false, &limit));
+    assert_eq!(
+        reviewer_not_judged_reviews(&events),
+        1,
+        "前の review は判定したので数え直す"
+    );
+}
+
 #[test]
 fn retry_backoff_exponential_with_cap() {
     let (base, max) = (Duration::from_secs(10), Duration::from_secs(300));

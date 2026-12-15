@@ -18,7 +18,6 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::daemon::DaemonSnapshot;
-use crate::derive::FailureClass;
 use crate::error::OpsError;
 use crate::inbox::{AttentionItem, DraftGroup, EvidenceView, Inbox};
 use crate::view::{self, TaskRef, ViewContext};
@@ -475,26 +474,6 @@ enum Detail {
 fn clip(s: &str) -> Option<Detail> {
     let s = s.trim();
     (!s.is_empty()).then(|| Detail::Clipped(s.to_string()))
-}
-
-/// failed の件の題。ADR 2026-12-15-reviewer-resume-rejected-visible D4: reviewer の resume の拒否が
-/// `[review] max_reviewer_retries` を使い切った失敗（`derive::reviewer_resume_rejection_streak`）は、続いた本数を題に書く。
-fn failed_title(title: &str, class: FailureClass, reason: &str) -> String {
-    let class = class.as_str();
-    match crate::derive::reviewer_resume_rejection_streak(reason) {
-        Some(n) => format!("失敗: {title}（{class}・reviewer の resume の拒否が {n} 回続いた）"),
-        None => format!("失敗: {title}（{class}）"),
-    }
-}
-
-/// failed の件の本文（理由）。D4: resume の拒否が続いた失敗は、判定が出ていないことを頭の 1 文で言う。
-fn failed_detail(reason: &str) -> String {
-    match crate::derive::reviewer_resume_rejection_streak(reason) {
-        Some(n) => format!(
-            "reviewer run が {n} 本続けて部署の Lead session の resume を拒否され、判定できなかった（成果物の不合格ではない）。\n\n{reason}"
-        ),
-        None => reason.to_owned(),
-    }
 }
 
 fn opt(key: &str, label: &str, needs_note: bool, effect: &str) -> InboxOption {
@@ -1052,47 +1031,7 @@ impl Builder<'_> {
         decisions: &[crate::decision::DecisionInboxItem],
     ) -> Option<InboxItem> {
         Some(match a {
-            AttentionItem::Failed {
-                task,
-                reason,
-                at,
-                class,
-                ..
-            } => self.finish(Draft {
-                id: format!("failed-{}-{}", task.id, ts_part(at)),
-                kind: InboxKind::Failed,
-                title: failed_title(&task.title, *class, reason),
-                detail: clip(&failed_detail(reason)),
-                options: vec![
-                    opt(
-                        "retry",
-                        "やり直す（複製）",
-                        false,
-                        &format!("POST /tasks/{}/retry", task.id),
-                    ),
-                    opt(
-                        "reopen",
-                        "同じ task を開き直す",
-                        false,
-                        &format!("POST /tasks/{}/reopen", task.id),
-                    ),
-                    opt(
-                        "cancel",
-                        "諦める",
-                        false,
-                        "failed → cancelled（ADR-0131 D7）",
-                    ),
-                ],
-                recommended: (*class == FailureClass::Infra).then(|| "retry".to_string()),
-                due_at: None,
-                blocking: self.only_task(task),
-                blocked_by: Vec::new(),
-                native: native("POST", format!("/api/v1/tasks/{}/retry", task.id)),
-                project_id: self.project_of(task.id),
-                task: Some(task.clone()),
-                created_at: at.clone(),
-                links: Vec::new(),
-            }),
+            AttentionItem::Failed { .. } => return self.failed(a),
             AttentionItem::RequeueLimitNear { .. } => return None,
             AttentionItem::Unroutable { task, hint, at } => self.finish(Draft {
                 id: format!("unroutable-{}", task.id),
@@ -1952,6 +1891,8 @@ pub(crate) use read::retain_touching;
 
 mod item_task;
 pub use item_task::item_task_id;
+
+mod failed;
 
 pub mod dependents_reopened;
 

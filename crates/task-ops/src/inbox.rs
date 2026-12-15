@@ -173,6 +173,11 @@ pub enum AttentionItem {
         /// 別物（`exhausted` でも task を直接 `failed` にはしない）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         integration_repair: Option<view::IntegrationRepairView>,
+        /// ADR 2026-12-15-reviewer-not-judged-failure D4: reviewer が判定できずに続いた review の数
+        /// （`derive::reviewer_not_judged_reviews`）。受信箱の推奨（`human_inbox`）だけが読み、API には出さない。
+        #[serde(skip)]
+        #[schemars(skip)]
+        reviewer_not_judged: u32,
     },
     RequeueLimitNear {
         task: TaskRef,
@@ -1279,6 +1284,7 @@ fn build_attention(
             class,
             delivered_release,
             integration_repair,
+            reviewer_not_judged: derive::reviewer_not_judged_reviews(&events),
         });
     }
 

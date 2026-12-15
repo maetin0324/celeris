@@ -278,10 +278,12 @@ async fn reviewer_resume_rejected_streak_is_named_in_the_failed_inbox_item() {
         "{reason}"
     );
     let item = failed_inbox_item(&store, task);
+    // ADR 2026-12-15-reviewer-not-judged-failure D1・D2: reviewer が判定できなかった失敗は infra で、rereview を推す（本数は D4 のまま）。
     assert_eq!(
         item.title,
-        "失敗: t（work・reviewer の resume の拒否が 3 回続いた）"
+        "失敗: t（infra・reviewer の resume の拒否が 3 回続いた）"
     );
+    assert_eq!(item.recommended.as_deref(), Some("rereview"));
     let detail = item.detail.expect("本文");
     assert!(
         detail.starts_with(
@@ -293,7 +295,7 @@ async fn reviewer_resume_rejected_streak_is_named_in_the_failed_inbox_item() {
 }
 
 /// D3・D4 の対照: resume の拒否ではない reviewer infra failure（同じ形で落ちるが `session_resume_failed` を報告しない）は、印も
-/// 拒否の本数も付かず、verdict と受信箱の件は今までと同じ形のまま。
+/// 拒否の本数も付かず、verdict と受信箱の件の題は拒否の本数の無い形のまま（分類は ADR 2026-12-15-reviewer-not-judged-failure で infra）。
 #[tokio::test]
 async fn reviewer_resume_rejected_other_infra_failures_keep_the_plain_form() {
     let dir = tempfile::tempdir().unwrap();
@@ -341,7 +343,9 @@ async fn reviewer_resume_rejected_other_infra_failures_keep_the_plain_form() {
         )
     );
     let item = failed_inbox_item(&store, task);
-    assert_eq!(item.title, "失敗: t（work）");
+    // ADR 2026-12-15-reviewer-not-judged-failure D3: 拒否でない reviewer infra failure も infra・推奨 rereview（拒否の本数は書かない）。
+    assert_eq!(item.title, "失敗: t（infra）");
+    assert_eq!(item.recommended.as_deref(), Some("rereview"));
     let detail = item.detail.expect("本文");
     assert!(!detail.contains("resume"), "{detail}");
 }

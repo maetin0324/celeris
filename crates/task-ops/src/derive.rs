@@ -190,16 +190,56 @@ pub fn reviewer_infra_limit_message(events: &[(u64, Event)], limit: u32, message
         .and_then(|m| m.strip_prefix(": "));
     match rejected {
         Some(rest) if streak >= limit => format!(
-            "reviewer infra failure ×{limit}: {REVIEWER_RESUME_REJECTED} ×{}: {rest}",
+            "{REVIEWER_INFRA_LIMIT_PREFIX}{limit}: {REVIEWER_RESUME_REJECTED} ×{}: {rest}",
             streak + 1
         ),
-        _ => format!("reviewer infra failure ×{limit}: {message}"),
+        _ => format!("{REVIEWER_INFRA_LIMIT_PREFIX}{limit}: {message}"),
     }
+}
+
+/// ADR-0054 D2: reviewer run が判定できないまま `[review] max_reviewer_retries` を使い切った reviewer 条件の不合格の verdict の頭
+/// （[`reviewer_infra_limit_message`] が書く）。
+pub const REVIEWER_INFRA_LIMIT_PREFIX: &str = "reviewer infra failure ×";
+
+/// ADR 2026-12-15-reviewer-not-judged-failure D1: reviewer が判定できずに続けて `review_fail` になった review の数。最後の
+/// `Transitioned` が `review_fail` で、その後ろ（遷移の後に同じ transaction で書く、その review の verdict）の不合格の verdict が 1 件以上
+/// あり、すべて [`REVIEWER_INFRA_LIMIT_PREFIX`] で始まれば数え、その review が `rereview` で始まっていれば前の `review_fail` も同じ規則で
+/// 見る。1 以上なら [`classify_task_failure`] は infra、受信箱は 1 のときだけ rereview を推す（D2）。
+pub fn reviewer_not_judged_reviews(events: &[(u64, Event)]) -> u32 {
+    let transitions: Vec<(usize, &str)> = (events.iter().enumerate())
+        .filter_map(|(i, (_, e))| match e {
+            Event::Transitioned { reason, .. } => Some((i, reason.as_str())),
+            _ => None,
+        })
+        .collect();
+    let (mut rest, mut end, mut n) = (transitions.as_slice(), events.len(), 0);
+    while let Some((&(at, "review_fail"), before)) = rest.split_last() {
+        let mut failing = (events[at + 1..end].iter()).filter_map(|(_, e)| match e {
+            Event::ReviewVerdict {
+                pass: false,
+                reason,
+                ..
+            } => Some(reason),
+            _ => None,
+        });
+        let first = failing.next();
+        if !(first.is_some_and(|r| r.starts_with(REVIEWER_INFRA_LIMIT_PREFIX))
+            && failing.all(|r| r.starts_with(REVIEWER_INFRA_LIMIT_PREFIX)))
+        {
+            break;
+        }
+        n += 1;
+        match before.split_last() {
+            Some((&(rereview_at, "rereview"), earlier)) => (rest, end) = (earlier, rereview_at),
+            _ => break,
+        }
+    }
+    n
 }
 
 /// D4: failed の理由（verdict の文言を含む）から、D3 の続いた resume の拒否の本数を読む。受信箱の failed の件が使う。
 pub fn reviewer_resume_rejection_streak(reason: &str) -> Option<u32> {
-    let (_, rest) = reason.split_once("reviewer infra failure ×")?;
+    let (_, rest) = reason.split_once(REVIEWER_INFRA_LIMIT_PREFIX)?;
     let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
     let rest = rest.strip_prefix(&format!(": {REVIEWER_RESUME_REJECTED} ×"))?;
     let (digits, tail) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit())?);
@@ -449,7 +489,8 @@ fn annotate_disk_full(class: FailureClass, reason: String) -> (FailureClass, Str
 }
 
 /// ADR-0070 D1: `failed` に落ちた理由を分類し、人が読む 1 行を作る（純粋関数。`events` は `failed` の
-/// タスクの全イベント、新しい順に走査する）。`Failed` でないタスクに対して呼んでも構わない
+/// タスクの全イベント、新しい順に走査する）。`review_fail` は work、ただし reviewer が判定できなかった review
+/// （[`reviewer_not_judged_reviews`]）は infra（ADR 2026-12-15-reviewer-not-judged-failure D1）。`Failed` でないタスクに対して呼んでも構わない
 /// （その場合は最後に見つかった `WorkerFinished`/`ReviewVerdict` から意味のない分類を返すだけ）。
 pub fn classify_task_failure(events: &[(u64, Event)]) -> (FailureClass, String) {
     let last_transition_reason = events.iter().rev().find_map(|(_, e)| match e {
@@ -457,6 +498,10 @@ pub fn classify_task_failure(events: &[(u64, Event)]) -> (FailureClass, String) 
         _ => None,
     });
     if last_transition_reason == Some("review_fail") {
+        let class = match reviewer_not_judged_reviews(events) {
+            0 => FailureClass::Work,
+            _ => FailureClass::Infra,
+        };
         if let Some(reason) = events.iter().rev().find_map(|(_, e)| match e {
             Event::ReviewVerdict {
                 pass: false,
@@ -465,9 +510,9 @@ pub fn classify_task_failure(events: &[(u64, Event)]) -> (FailureClass, String) 
             } => Some(reason.as_str()),
             _ => None,
         }) {
-            return annotate_disk_full(FailureClass::Work, first_line(reason));
+            return annotate_disk_full(class, first_line(reason));
         }
-        return (FailureClass::Work, "レビュー不合格".to_string());
+        return (class, "レビュー不合格".to_string());
     }
     for (_, e) in events.iter().rev() {
         if let Event::WorkerFinished {

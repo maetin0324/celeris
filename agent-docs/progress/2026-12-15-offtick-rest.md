@@ -158,7 +158,39 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 - advisory（health:duplicate_implementation、`doc_gardener/tests.rs` の偽の git）: 直していない（下の未解決事項）。
 - main の取り込み: main 596d6b8f に rebase した（衝突なし）。
 
+## release gate の差し戻しへの対応（2026-12-15 21:40Z の delivery-repair）
+- 差し戻しの中身: release b6662a972649 の gate の cargo-test で `task-api::browser_h3_injection production_h3_injects_once_without_exposure` だけが
+  落ちた（30.5 s。内側の `inner_h3_injection` が run-login の結果 Question「Browser credential registration requested」で assert に落ちた）。
+- 原因はこの task の変更の外にある（根拠と再現は下の未解決事項の 1 件目）。この task では browser の code と試験を変えていない。直すかは人が決める。
+- main の取り込み: task branch を main f7edb48f（b6662a97 を含む）に fast-forward した。
+- reviewer（attempt 3）が書いた細かい点 (1): `crates/task-dispatch/src/lib.rs` で orphan の doc comment（Phase F5-fix6）が `offtick_answers` の上に
+  移っていたのを、`pub mod orphan;` の上に戻した。細かい点 (2) は未解決事項に書いた。
+
 ## 未解決事項
+- release gate の H3 試験の失敗（上の差し戻し）。原因はこの task の外（browser の trusted login の待ちの上限）で、直していない。
+  - 仕組み: run-login で controller が login page へ `Page.navigate` を送り、応答を `crates/task-worker/src/browser_cdp_sink.rs` の `TIMEOUT`（5 s）まで
+    待つ（`read_response`。controller の command は `AGENT_TIMEOUT` 25 s の対象外で、`begin_login_navigation` の期限 15 s との小さい方）。Chrome は
+    固定の HTTPS server の応答が来るまで `Page.navigate` に答えない。応答が 5 s を超えると `inject_h3` が `navigation_failed` を返し、`browser.rs` の
+    credential_segment の Err の腕が `credential_failure_reentry` を呼ぶ。これが登録済みの credential を無効にして登録の wait を開き、run は
+    Question「Browser credential registration requested」で終わる。login の文書を待つ 15 s の loop（`complete_trusted_login`）の期限切れも
+    同じ `navigation_failed` になる。
+  - 再現（決定的）: 試験の run-login の dispatch の前に固定の server（python）の pid に SIGSTOP を送り、戻った後に SIGCONT を送り、worker の出力の
+    `browser.credential_use` の行を stderr に出す変更（commit しない。task の成果物 `/local/celeris/data/workspaces/01M9TKRZ7966JJ4ZQZ1GJFY6M6/artifacts/h3-fixture-stop-repro.patch`）を当て、
+    `CELERIS_USERNS_TESTS=1 H3_STOP_FIXTURE=1 cargo nextest run -p task-api --test browser_h3_injection -E 'test(production_h3)'` を実行した。
+    結果は FAIL（25.5 s）、run-login は 5.6 s、出力は `browser.credential_use: failure … "summary":"navigation_failed"`、gate と同じ Question と同じ
+    assert（`inner_h3_test` の Done の assert）。
+  - gate で落ちた commit: 1e5d90bab196（12-13 04:13Z、この task の commit を含まない。nextest 1195.5 s）と b6662a972649（12-15 21:40Z、nextest 1237.5 s）。
+    同じ試験が走って通った gate: dc05227b8b35・9ac82755e996・58b330d8c605・596d6b8fb159・1f05dd681220（nextest 705〜986 s）と、b6662a97 を含む
+    main f7edb48fadc7（22:03Z に cargo-test exit 0、9309 passed・failed 0・skipped 28、nextest 745 s）。落ちた 2 回は、nextest の時間が最も長い
+    2 回（host の負荷が高い時）だった。
+  - 手元: 止めない試験は HEAD（main f7edb48f）で通った（123.6 s、load 約 25）。
+  - この task の差分（`git diff 1f05dd681220 b6662a97`）は browser・task-api・celeris-credentiald の file を含まない。H3 の経路の file
+    （`browser.rs`・`browser_auth.rs`・`browser_cdp_sink.rs`・`browser_h3_injection.rs`・`celeris-credentiald/src`）は 1e5d90bab196 と HEAD で同じ
+    （`git diff --stat` が空）。git の起動の変更（`git_with_env`・`git_admin_dirs`・`branch_exists`）は browser の経路から呼ばれていない（grep で 0 件）。
+  - 未確認: gate の log には worker の出力が無い（試験は失敗時に出力を出さない）ので、gate で効いたのが 5 s（`Page.navigate`）か 15 s
+    （login の文書待ち）かは確かめていない。どちらも login page の応答の遅れで `navigation_failed` になる経路である。
+- 評価の試行で、run を起こさないまま終端になった試行の場所が今の実効の root の外（root を 2 度変えた場合など）だと、`ForgetWorktree` されず、
+  回復の走査が tick ごとに warn を出す（reviewer attempt 3 の細かい点 (2)）。root の外の場所は消さない規則なので、記録を残すため直していない。
 - `crates/celeris/src/doc_gardener/tests.rs` の偽の git は task-dispatch の `GitGate` と同じ形の写し（reviewer の advisory）。crate が違い、
   `GitGate` は task-dispatch の `#[cfg(test)]` の中にあるので、共有するには試験用の crate か feature が要る。この task では寄せていない。
 - main の進捗 `2026-12-14-dep-wait-offtick.md:89` と `2026-12-14-repair-finish-offtick.md:92` の「本番への移行」も存在しない表 `celeris_instances` を
@@ -176,6 +208,11 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 2. §18・§20〜§22 の worker の表のうち、規則が同じ部分（鍵ごとの worker・答え・捨てる時刻・試験の既定）を `offtick_answers` に寄せる整理。
 3. 評価 run の用意と handoff の重なり（上の未解決事項）: 試行の dir に用意の印（pid と instance id）を置き、別の instance の用意が生きている間は
    消さずに待つ。
+4. H3 試験の失敗（上の未解決事項）を別の task にするなら、次を人が決める: (a) controller の login の `Page.navigate` の待ちを login navigation の
+   期限（15 s）まで延ばすか。本番の daemon 経路（`browser.rs`）も同じ code を通るので、login page の最初の応答が 5 s を超えるだけで登録済みの credential が無効になり、
+   再登録を求められる（launcher の経路は確かめていない）。
+   (b) 試験が失敗時に worker の出力（`browser.credential_use` の summary）を assert の文に出すようにする（gate の log だけで原因の code が分かる）。
+5. root の外に残った終端の試行（上の未解決事項）の warn を、場所の記録を残したまま 1 回に絞る。
 
 ## 提出時の HEAD の検査（attempt 3。main 596d6b8f への rebase の後、commit『offtick-rest record: 3 本目の review への対応…』の HEAD で実行。
 その後の commit はこの節だけ）

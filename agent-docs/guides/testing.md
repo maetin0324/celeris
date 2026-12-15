@@ -31,7 +31,8 @@ tasks: [01M3Y4AV7801NSXB6FD698QZHW]
   `book_clear_expired_removes_only_past_cooldowns` は `until: 100` と `until: 300` の cooldown を置き、
   `now` を渡すだけで期限切れを判定する。
 - `#[tokio::test(start_paused = true)]` の例: `crates/celeris/src/daemon/script_exhaustive_tests.rs`、
-  `crates/celeris/tests/support/tick_git_stall.rs` の `tick_git_stall_harness_counts_the_fake_git_wait_from_the_daemon_start`
+  `crates/celeris/tests/support/tick_git_stall.rs` の `tick_git_stall_harness_counts_the_fake_git_wait_from_the_daemon_start`・
+  `tick_git_stall_harness_counts_the_handoff_window_from_the_new_daemon_start`
   （待ちの helper `crates/celeris/tests/support/wait.rs` の `wait_until` は期限も `tokio::time::Instant` で測るので、
   止めた時計で上限の切れ方を確かめられる）。最小の擬似例:
 
@@ -59,6 +60,11 @@ async fn timeout_fires_after_deadline() {
   入った）を上限 120 s で待ってから、偽の git に届くのを上限 15 s で待つ。spawn から 15 s を数えていた頃は、
   host の負荷で起動が 15 s を超えると、偽の git の不具合が無くても落ちた。2 つの待ちは失敗の message も分ける
   （「daemon did not start」と「fake git did not reach」）。
+- 止めている時間に上限がある所（試験が止めた git を daemon が打ち切る、など）では、前の出来事の待ちを上限の残りで切り、
+  切れたら別の message で落とす。例: 同じ file の `await_handoff` は、偽の git を止めてから `HOLD_LIMIT`（17 s。delivery の
+  git の読みの打ち切り 20 s より短い）の中で、new の daemon の起動を残りの時間（dispatch と heartbeat の観測が窓を使い切って
+  も 8 s）まで待ってから、引き継ぎを 3 s 見る。new の spawn から 3 s の中で起動と引き継ぎの両方を待っていた頃は、new の
+  起動が 3 s を超えると引き継ぎの不具合が無くても落ちた。
 - 例（web e2e、「何も起きないこと」の確認）: `web/e2e/realtime/refetch-scope.spec.ts` は page の時計を
   Playwright の clock に差し替えて止め、`web/e2e/support/realtime-probe.ts`（試験側の EventSource・fetch の
   観測点）で「app が SSE を処理し終えた件数」を待ってから `clock.runFor` で束ね窓と poll を進める。最後に

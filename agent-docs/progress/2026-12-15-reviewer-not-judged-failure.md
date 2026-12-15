@@ -1,7 +1,7 @@
 ---
 title: reviewer が判定できずに failed になった task を infra に分け、受信箱で rereview を推す
 tasks: [01M9X7EFYWNAQXCYYR54EZSXYH]
-status: running
+status: done
 updated: 2026-12-15
 ---
 # reviewer が判定できずに failed になった task を infra に分け、受信箱で rereview を推す
@@ -123,7 +123,21 @@ commit（件名。基準は `git merge-base HEAD main`）:
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（検査の後に追記する）
+main（tick-git-stall-startup の 3 commit）の上に衝突なしで rebase した後の HEAD（commit `reviewer-not-judged record: 進捗`）で実行した。
+その後の commit はこの節の追記と status だけ。
+
+- `bash scripts/dev/test-affected.sh` → exit 0（1226 秒。対象 celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
+  task-dispatch・task-ops・task-worker と web の型検査（tsc -b）・unit。nextest 7420 passed・33 skipped、web の vitest 108 files・777 tests
+  passed、repo-health verdict=pass・new 0・worsened 0、repo_health_gate all checks passed）。rebase の前の HEAD でも exit 0（7419 passed）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`（rebase の前）: 1 回目は `size.responsibility-growth` が fail
+  （`inbox::build_attention` が 267 行で閾値 200 を 1 行悪化）。`failed_attention` に分けた後は verdict=pass・new 0・worsened 0。
+- 直す前に落ちること（repro の commit の HEAD）: `cargo nextest run -p task-ops classify_task_failure_marks_a_review_the_reviewer_could_not_judge_as_infra`
+  → 1 件 FAIL（`left: (Work, "reviewer infra failure ×3: …")`、`right: (Infra, …)`）。`cargo nextest run -p task-dispatch reviewer_not_judged`
+  → 2 件中 1 件 FAIL（`reviewer_not_judged_failed_item_recommends_one_rereview` が `left: Work`、`right: Infra`）、対照の
+  `reviewer_not_judged_judged_rejection_keeps_work_and_no_recommendation` は pass。fix の後は両方 pass。
+- `docs/api/v1`・`web/api/generated` に差分は無い（`git diff --stat $(git merge-base HEAD main) HEAD` に出ない）。
 
 ## 本番への移行
 

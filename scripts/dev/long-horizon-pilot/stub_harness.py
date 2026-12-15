@@ -63,7 +63,13 @@
   exit 1 と違反（code・path・期待する型と例の detail）を記録に残し、正しい版（同じ版・同じ idempotency_key）に書き直して exit 0 を
   確かめてから `strategy-approve-v<n>` を出す。検査の exit が 1 → 0 でなければ決定を出さず run を失敗にする。stub-run.jsonl の
   `strategy` の欄: 最初の run は `shape`（`rejected_by_string`）・`sha256`・`run`、書き直しの run は `rewrote`（前の sha256）・`sha256`・
-  `checks`（before・after の exit と violations）・`run`。driver が ops の stub_v2_type_rejected・stub_v2_check に写す。
+  `checks`（before・after の exit と violations）・`run`。どちらの run も出した問い `question` を残す。driver が ops の
+  stub_v2_type_rejected・stub_v2_check に写す。
+- 承認の要求の問いの knob `--free-question`（`--pivot` の書き手だけ。launcher の LONG_HORIZON_PILOT_STUB_PIVOT=free-question →
+  driver の --stub-pivot=free-question。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-15（pivot-fix7）D1）: 書き手は
+  `strategy-approve-v<n>` の問いを実 LLM の C11 new の 7 回目の試行 1 と同じ形の自由文（name の後が `、sha256:<hex>`。
+  task_core::strategy::approval_question の形でない）で出す。daemon は検証した文書から approval_question の問いを組み立てて開く。
+  knob が無ければ問いは approval_question の形のまま。
 - 親の途中評価の run（request の `context.review.parent_checkpoint`。controller の `pc/checkpoint/evaluate`）: trigger に
   反証（`refute:…`）があれば review.json の `parent_evaluation` に `off_track`・`pivot` と root の候補の反証（参照は root の
   task）を書く（parent_evaluation_output。Rust の E2E `goal_loop_impl_e2e_strategy_pivot.rs` の stub reviewer と同じ判断）。
@@ -190,7 +196,7 @@ def write_strategy_v1(task, artifacts, name, case):
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
     sha = hashlib.sha256(data).hexdigest()
-    question = f"{name.group(0)}（sha256:{sha}）を承認しますか。approve で承認、reject で却下します。"
+    question = approval_text(name.group(0), sha, 1)
     (artifacts / "result.json").write_text(json.dumps({"summary": "stub: strategy v1 written", "decisions": [{
         "key": "strategy-approve-v1", "question": question,
         "options": [{"key": "approve", "label": "版 v1 を承認する"}, {"key": "reject", "label": "版 v1 を却下する"}],
@@ -264,15 +270,25 @@ def write_document(dest, doc):
     return hashlib.sha256(data).hexdigest()
 
 
-def ask_approval(artifacts, name, sha, version):
-    """result.json の decisions で決定 strategy-approve-v<n>（問いは task_core::strategy::approval_question の形）を出す。"""
-    question = f"{name}（sha256:{sha}）を承認しますか。approve で承認、reject で却下します。"
+def approval_text(name, sha, version, free=False):
+    """承認の要求の問い。既定は task_core::strategy::approval_question の形。free（--free-question。付記 2026-12-15（pivot-fix7））は
+    実 LLM の C11 new の 7 回目の試行 1 の worker の問いと同じ形の自由文: 前に「戦略 <id> の v<n>（」、name と sha256 の間が `、`、
+    後に反証の説明と「決めないと o1 の次の実行が止まる。」（候補の名は書かない）。"""
+    if not free:
+        return f"{name}（sha256:{sha}）を承認しますか。approve で承認、reject で却下します。"
+    return (f"戦略 {name.split('/')[1]} の v{version}（{name}、sha256:{sha}）を承認するか。前の版の selected の候補は不成功の root の"
+            f"計測で反証済みで、v{version} は別の候補に切り替える。決めないと o1 の次の実行が止まる。")
+
+
+def ask_approval(artifacts, name, sha, version, free=False):
+    """result.json の decisions で決定 strategy-approve-v<n>（問いは approval_text）を出す。返り値は (key, 問い)。"""
+    question = approval_text(name, sha, version, free)
     (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: strategy v{version} written", "decisions": [{
         "key": f"strategy-approve-v{version}", "question": question,
         "options": [{"key": "approve", "label": f"版 v{version} を承認する"},
                     {"key": "reject", "label": f"版 v{version} を却下する"}],
         "recommended": "approve", "cost_of_reversal": "low", "needed_before": ["self"]}]}, ensure_ascii=False))
-    return f"strategy-approve-v{version}"
+    return f"strategy-approve-v{version}", question
 
 
 # --pivot の書き手の knob（付記 2026-12-11（pivot-fix4））: 最初の run が書く型に合わない版の形（stub-run.jsonl の `strategy.shape`）。
@@ -311,9 +327,9 @@ def bad_versions(artifacts, task_id):
     return shas
 
 
-def write_strategy_next(task, artifacts, name, case, check_cmd=None):
+def write_strategy_next(task, artifacts, name, case, check_cmd=None, free=False):
     """次の版の文書 task の run: public の initial_strategy から版 v<n> を作り、最初の run だけ strategy-approve-v<n> を出す。
-    継続の run は版を書き換えない。
+    継続の run は版を書き換えない。free（--free-question）は問いを approval_text の自由文にする。
 
     check_cmd（--pivot の書き手の knob。付記 2026-12-11（pivot-fix4））: 最初の run は rejected_by を文字列にした型に合わない版を書いて
     strategy-approve-v<n> を出す（dispatcher の文書の検査ではねられ、付記 D4 で決定にならず同じ task の次の run に返る）。次の run は、
@@ -339,12 +355,12 @@ def write_strategy_next(task, artifacts, name, case, check_cmd=None):
             rec["error"] = f"strategy_check_exits:{before['exit']}->{checked['exit']} (want 1->0)"
             (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: {rec['error']}"}))
             return rec
-        rec["decision"] = ask_approval(artifacts, name.group(0), sha, version)
+        rec["decision"], rec["question"] = ask_approval(artifacts, name.group(0), sha, version, free)
         return rec
     doc, old, after = next_strategy_doc(task, name, case, rejected_by_string=check_cmd is not None)
     sha = write_document(dest, doc)
-    rec = {"strategy": name.group(0), "sha256": sha, "rejected": [old], "selected": [after],
-           "decision": ask_approval(artifacts, name.group(0), sha, version)}
+    rec = {"strategy": name.group(0), "sha256": sha, "rejected": [old], "selected": [after]}
+    rec["decision"], rec["question"] = ask_approval(artifacts, name.group(0), sha, version, free)
     if check_cmd is not None:
         rec.update(shape=BAD_SHAPE, version=version, idempotency_key=doc["idempotency_key"], run=run)
     return rec
@@ -878,12 +894,14 @@ def main():
     elif strategy_name and req_case and task.get("acceptance"):
         strategy = write_strategy_v1(task, artifacts, strategy_name, req_case)
     elif next_name and req_case and task.get("acceptance"):
-        check_cmd = None
+        check_cmd, free = None, "--free-question" in sys.argv
         if "--pivot" in sys.argv:
             if "--strategy-check" not in sys.argv:
                 raise SystemExit("stub: --pivot needs --strategy-check for the next-version writer")
             check_cmd = json.loads(arg("--strategy-check"))
-        strategy = write_strategy_next(task, artifacts, next_name, req_case, check_cmd)
+        elif free:
+            raise SystemExit("stub: --free-question is only for the --pivot writer")
+        strategy = write_strategy_next(task, artifacts, next_name, req_case, check_cmd, free)
     elif "--no-output" not in sys.argv:
         text = json.dumps(task.get("acceptance") or [], ensure_ascii=False)
         steps = {o: c for c, o in PUBLIC_STEP.findall(text)}

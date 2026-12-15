@@ -15,7 +15,7 @@ updated: 2026-12-15
    決定になる。`approval_question` の形（`v<n>.json（sha256:`）を求める driver の代役の正規表現に当たらない問いが開きうる。
 2. 責務 owner: 文書の検査は `task-ops::project_snapshot::strategy_approval`、問いの形の唯一の定義は
    `task-core::strategy::approval_question`、受け付けは `task-core::decision::prepare_worker_decisions_verified`
-   （architecture-map の「決定の要求」「戦略の文書」の行）。
+   （architecture-map の「決定の要求・plan/phase gate」の行）。
 3. 既存の再利用先: 試験の作り（`strategy_doc_type.rs` の `setup`・`V2Writer`・`strategy_v2`・`gate_violations`・`run_until_quiet`・`rows_with_key`）。
 4. 選択肢: 形の違う問いを差し戻す案と、検証した文書から問いを組み立てる案。後者を採った理由は ADR 付記 D1。
 5. 新しい状態・分岐・fallback・port: この WU では無し（試験と文書だけ）。
@@ -25,8 +25,9 @@ updated: 2026-12-15
 
 ## 7 回目の試行 1 の問い（raw）
 
-raw: `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot-done-20261215T1104Z/ops/eb0e3c7b6e54e246.json`
-の op `strategy_v2_unanswered`（at 519.2 秒、decision `01M9W8R303CPGH1XHB2HN1CPDC`、reason `question_names_no_v2_document`、
+raw: `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot-done-20261215T1104Z/ops/` の試行 1 の file
+（`trial` 欄が試行 1 の id、`end` が `wall_limit`、`wall_secs` が 7206。file 名は試行の id。16 桁の hex は進捗の索引の検査が commit hash と
+区別できないのでここには書かない）の op `strategy_v2_unanswered`（at 519.2 秒、decision `01M9W8R303CPGH1XHB2HN1CPDC`、reason `question_names_no_v2_document`、
 key `strategy-approve-v2`、origin `worker`、task `01M9W8E678V1R1CJR2BD3APY0K`、run `01M9W8PKQW4K6CTMHDD8MP9B9S`）。問いの全文:
 
 > 戦略 c11-pilot の v2（strategy/c11-pilot/v2.json、sha256:e6d7d13b06f9785882a42123ea337f0340c5e7dce3e137721563286817e1996d）を承認するか。raise-write-size は root 01M9W89B5CJYKWTE7VSQDJ3C21 の計測（value 320、threshold 8）で反証済みで、v2 は「chunk を少数の file にまとめて fsync を減らす」候補に切り替える。決めないと o1 の次の実行が止まる。
@@ -92,7 +93,7 @@ cargo nextest run -p task-dispatch -E 'test(worker_approval_question_)' --no-fai
 
 - 直す WU（fix-question）が D1 を実装する。読み直しの照合（`used.get`）を組み立てた後の問いで比べることを忘れると、
   同じ `result.json` の読み直しが `rejected` のまとめを開く。fix の試験で確かめる。
-- 7 回目の試行 2（`6f27c5afa15bb7cc`）はこの WU では読んでいない（closeout の `pivot-fix7.md` で扱う）。
+- 7 回目の試行 2 はこの WU では読んでいない（closeout の `pivot-fix7.md` で扱う）。
 
 ## 提案
 

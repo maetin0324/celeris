@@ -162,7 +162,8 @@ impl Dispatcher {
         // せず reviewing のまま再 sync → 再 check → 再 review。指摘は引き継ぐ（ADR 2026-12-15-stale-review-findings-carried）。
         let stale = outcome.target_stale.take().filter(|_| !discarded);
         if let Some(stale) = &stale {
-            self.defer_stale_verdict(
+            super::review_spawn::defer_stale_verdict(
+                &self.store,
                 task_id,
                 &run_id,
                 &review_run,

@@ -64,6 +64,42 @@ fn bound_reviewer_pass(
     None
 }
 
+/// ADR-0118 D4 付記: stale（target 再進行・delivery の base/head 不一致・検査後の snapshot 変化）。
+/// `ReviewTargetAdvanced`（検査した SHA と今の target の両方）と理由を残し、遷移はしない（attempts を
+/// 消費しない）。task は reviewing のまま、次の tick の review 入口が再 sync → 全 checks → reviewer を
+/// やり直す。上限は `Dispatcher::target_resync_exhausted` が見る。ADR 2026-12-15-stale-review-findings-carried D1:
+/// 検査の後の stale は、適用しない判定の指摘（`discarded`）を同じ event に残し、次の reviewer と worker に渡す。
+pub(super) fn defer_stale_verdict(
+    store: &SqliteStore,
+    task_id: TaskId,
+    run_id: &str,
+    review_run: &str,
+    stale: &crate::review::TargetStale,
+    discarded: Vec<task_core::DiscardedVerdict>,
+) -> Result<(), DispatchError> {
+    let events: Vec<Event> = (store.events_for(task_id)?.into_iter())
+        .map(|(_, e)| e)
+        .collect();
+    let (count, _, _) = review_decision::pre_review_stale_state(&events);
+    let reason = &stale.reason;
+    tracing::warn!(%task_id, %reason, findings = discarded.len(), "review snapshot is stale; re-syncing before review (ADR-0118 D4)");
+    store.append_event(
+        task_id,
+        &Event::ReviewTargetAdvanced {
+            review_run: review_run.to_owned(),
+            repo_id: stale.repo_id,
+            reviewed_sha: stale.reviewed_sha.clone(),
+            target_sha: stale.target_sha.clone(),
+            attempt: count + 1,
+            discarded,
+        },
+    )?;
+    let message =
+        format!("review target stale: {reason}; re-syncing, re-checking and re-reviewing");
+    store.append_event(task_id, &Event::worker_progress(run_id.to_owned(), message))?;
+    Ok(())
+}
+
 /// ADR-0120 付記（fallback の解除）: fallback を解いて同期へ戻ったことを示す `WorkerProgress` の接頭辞。
 pub(crate) const FALLBACK_RELEASED_PREFIX: &str = "integration repair fallback released for ";
 
@@ -232,7 +268,8 @@ impl Dispatcher {
             )));
         }
         // ADR 2026-12-15-stale-review-findings-carried D3: 対象が進んで適用しなかった判定の指摘。
-        let stale_findings = stale_review_findings(&self.store.events_for(task.id)?);
+        let stale_findings =
+            task_ops::derive::stale_review_findings(&self.store.events_for(task.id)?);
         Ok(crate::review::ReviewHumanInputs {
             decisions,
             answers,
@@ -1003,7 +1040,7 @@ impl Dispatcher {
     }
 
     /// ADR-0118 D4 付記: review の前の stale（同期中の target 再進行・delivery の base/head 不一致）。判定は無いので
-    /// 引き継ぐ指摘も無い（[`Self::defer_stale_verdict`] に空で渡す）。
+    /// 引き継ぐ指摘も無い（[`defer_stale_verdict`] に空で渡す）。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn defer_stale_review(
         &self,
@@ -1021,50 +1058,7 @@ impl Dispatcher {
             target_sha: target_sha.to_owned(),
             reason: reason.to_owned(),
         };
-        self.defer_stale_verdict(task_id, run_id, review_run, &stale, Vec::new())
-    }
-
-    /// ADR-0118 D4 付記: stale（target 再進行・delivery の base/head 不一致・検査後の snapshot 変化）。
-    /// `ReviewTargetAdvanced`（検査した SHA と今の target の両方）と理由を残し、遷移はしない（attempts を
-    /// 消費しない）。task は reviewing のまま、次の tick の review 入口が再 sync → 全 checks → reviewer を
-    /// やり直す。上限は [`Self::target_resync_exhausted`] が見る。ADR 2026-12-15-stale-review-findings-carried D1:
-    /// 検査の後の stale は、適用しない判定の指摘（`discarded`）を同じ event に残し、次の reviewer と worker に渡す。
-    pub(super) fn defer_stale_verdict(
-        &self,
-        task_id: TaskId,
-        run_id: &str,
-        review_run: &str,
-        stale: &crate::review::TargetStale,
-        discarded: Vec<task_core::DiscardedVerdict>,
-    ) -> Result<(), DispatchError> {
-        let events: Vec<Event> = self
-            .store
-            .events_for(task_id)?
-            .into_iter()
-            .map(|(_, e)| e)
-            .collect();
-        let (count, _, _) = review_decision::pre_review_stale_state(&events);
-        let reason = &stale.reason;
-        tracing::warn!(%task_id, %reason, findings = discarded.len(), "review snapshot is stale; re-syncing before review (ADR-0118 D4)");
-        self.store.append_event(
-            task_id,
-            &Event::ReviewTargetAdvanced {
-                review_run: review_run.to_owned(),
-                repo_id: stale.repo_id,
-                reviewed_sha: stale.reviewed_sha.clone(),
-                target_sha: stale.target_sha.clone(),
-                attempt: count + 1,
-                discarded,
-            },
-        )?;
-        self.store.append_event(
-            task_id,
-            &Event::worker_progress(
-                run_id.to_owned(),
-                format!("review target stale: {reason}; re-syncing, re-checking and re-reviewing"),
-            ),
-        )?;
-        Ok(())
+        defer_stale_verdict(&self.store, task_id, run_id, review_run, &stale, Vec::new())
     }
 
     /// ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D2: 同期した全 repo で、同期前の HEAD に束縛された

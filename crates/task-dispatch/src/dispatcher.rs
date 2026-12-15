@@ -75,7 +75,6 @@ use task_ops::derive::{
     AnswerNote, INFRA_FAILURE_MARKER, ReviewNote, answers_from_events, approval_decision_note,
     consecutive_continuations, consecutive_infra_requeues, current_run_seq, human_approval_title,
     last_run_id, latest_checkpoint, no_progress_streak, prior_review_from_events, retry_backoff,
-    stale_review_findings,
 };
 use task_worker::{
     ActiveProjectContext, AdapterError, Answer, ChildSummary, CommentContext,

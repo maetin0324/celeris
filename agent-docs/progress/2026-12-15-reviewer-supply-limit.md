@@ -28,7 +28,9 @@ commit（件名。基準は `git merge-base HEAD main`）:
 
 - `reviewer-supply-limit repro: requeue limit で failed になった件の分類・題・選択肢・推奨と、推奨が rereview の件の CoS の照合を確かめる試験（直す前は 3 件落ちる）`
 - `reviewer-supply-limit fix: reviewer の供給側の上限で failed になった件を infra に分け、受信箱で cooldown の明けを待つ rereview を 1 回目だけ推し、推奨が rereview の件の照合を task_scope の候補にする`
+- `reviewer-supply-limit fix: cargo fmt`
 - `reviewer-supply-limit record: ADR の付記・architecture map・進捗`
+- `reviewer-supply-limit record: 提出時の HEAD の検査の結果を進捗に書く`
 
 変えた所:
 
@@ -99,7 +101,25 @@ verdict の頭と延期の数（`review.rs` の `reviewer_requeue_limit_fails_re
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
 
-（検査の後に書く）
+main は base から進んでいなかった（`git log HEAD..main` が空）ので、取り込みは無い。次の結果は commit
+`reviewer-supply-limit record: ADR の付記・architecture map・進捗` の HEAD で実行した。その後の commit はこの節の追記だけ。
+
+- `bash scripts/dev/test-affected.sh` → exit 0（1340 秒。対象 celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
+  task-dispatch・task-ops・task-worker と web の型検査（tsc -b）・unit。nextest 7450 passed・33 skipped、web の vitest 108 files・777 tests
+  passed、repo-health verdict=pass・new 0・worsened 0、repo_health_gate all checks passed）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo clippy --workspace -- -D warnings` → exit 0。
+  `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)` → verdict=pass・new 0・worsened 0。
+- 直す前に落ちること（commit `reviewer-supply-limit repro: …` の内容に作業ツリーを戻して実行）:
+  `cargo nextest run -p task-ops -p task-dispatch --no-fail-fast -E 'test(reviewer_not_judged) | test(classify_task_failure)'` → 11 件中 3 件 FAIL:
+  `classify_task_failure_marks_a_review_the_reviewer_supply_limit_stopped_as_infra`（`left: (Work, "requeue limit (3) reached: …")`、`right: (Infra, …)`）、
+  `reviewer_not_judged_supply_limit_recommends_one_rereview`（`left: Work`、`right: Infra`）、
+  `reviewer_not_judged_rereview_item_matches_task_scope_not_review_rework`（`left: Some("review_rework の候補")`、`right: Some("task_scope の候補")`）。
+  対照（c）の `reviewer_not_judged_judged_rejection_keeps_work_and_no_recommendation` を含む残り 8 件は pass。fix の後は全部 pass。
+  `reviewer_supply_limited_reviews_counts_unjudged_rereviews`・`human_inbox_failed_supply_limit_recommends_rereview_after_the_cooldown`・
+  `triage_match_failed_rereview_item_is_task_scope_not_review_rework` は新しい関数・欄を使うので、直す前の commit では build できない（fix の commit で足した）。
+- `docs/api/v1`・`web/api/generated`・`config/skills/`・`docs/protocol` に差分は無い（`git diff --stat $(git merge-base HEAD main) HEAD` に出ない）。
 
 ## 本番への移行
 

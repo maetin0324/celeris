@@ -1,7 +1,7 @@
 ---
 title: reviewer の継続セッション — 作っただけで使っていない行を resume して起動直後に落ちる件を直す
 tasks: [01M9W8GCN4PY4JAHVB6ENSGPQA]
-status: done
+status: blocked
 updated: 2026-12-15
 ---
 # reviewer の継続セッション — 作っただけで使っていない行を resume して起動直後に落ちる件を直す
@@ -107,6 +107,28 @@ turns 0 のまま retire された lead の行は 556 件（2026-12 は operatio
    - review の見送り（target 同期の待ち）の間に新しい行が増えないこと。reviewer run が起動した時刻に行が 1 件でき、判定の後に turns が
      1 進むこと。
 4. task 01M9TKRZ53Q50CC1CQ03FV1N1Q（tick の外へ (d)）は、この変更が本番に入ってから人が開き直す（人の決定 2026-12-15 07:04Z ごろ）。
+
+## attempt 2: この task 自身の review が本番で同じ形で落ちた（人の決定待ち）
+
+attempt 1 の提出の後、この task の review の reviewer run 4 本（seq 1〜4、2026-12-15 08:02:59Z〜08:17:47Z）がすべて起動直後に落ち、
+reviewer infra failure ×3 で attempt 2 になった。本番の daemon はまだ直す前の code で、落ち方は本件と同じ。読みだけで確かめた事実:
+
+- 4 本の `request.json` の `context.session` はすべて `resume: True`。`session_id` は毎回、その reviewer run の 6〜13 秒前に作られた
+  operations の lead の行（turns 0）。例: 行の作成 08:02:46Z → reviewer run の起動 08:02:59Z、08:16:35Z → 08:16:48Z。
+- 4 本の `stderr.log` はすべて `No conversation found with session ID: <id>`。`stdout.jsonl` の `result` は
+  `subtype: error_during_execution`・`num_turns: 0`・`startup_failure_reason: resume_target_not_found`。
+- 4 行とも turns 0 のまま、resume の拒否で retire された（`retired_at` は各 run の終わりの直前）。
+- 現役の lead・conversation の行は engineering（claude-code、turns 1）と research（codex、turns 1）の 2 件だけで、operations には無い。
+  したがって本番の code のままでは、operations の部署の task の review は毎回「作る → 見送る → 作っただけの行を resume して落ちる」を
+  繰り返し、通らない。この task（担当 cluster-hpc、部署 operations）の review も、差分を変えずに再提出すると同じ形で落ちる見込み。
+
+attempt 2 は code を変えていない（main は動いておらず、基準の `git merge-base HEAD main` は main の先頭と同じ）。この task の review を
+どう通すかは人の決定 `self-review-path` に出した（result.json の decisions、needed_before self）。選択肢:
+
+- `promote-then-review`（推奨）: 人がこの branch から release を作って昇格し（`scripts/selfdeploy/release.sh celeris/01M9W8GCN4PY4JAHVB6ENSGPQA`
+  → `verify.sh` → GUI の「リリース」画面）、その後に答える。次の run は差分を変えずに再提出し、review は直した code の reviewer で走る。
+  その reviewer run の `request.json` が上の「本番への移行」の手順 1〜3 の最初の確認になる。main への取り込みは review の合格の後。
+- `human-review-merge`: 人が差分を読んで承認し、運用者が main へ no-ff で取り込み task を閉じる。本番へは次の通常の release で入る。
 
 ## 未解決
 

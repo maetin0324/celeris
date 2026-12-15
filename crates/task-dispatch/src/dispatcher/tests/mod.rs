@@ -3134,6 +3134,7 @@ mod integration_check_progress;
 mod integration_ready_race;
 mod jev_synth_e2e;
 mod knowledge_route;
+mod lead_session_unused;
 mod mlsys_mock_e2e;
 mod planning_and_gate;
 mod project_wake;

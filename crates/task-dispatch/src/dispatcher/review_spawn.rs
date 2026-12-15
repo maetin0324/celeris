@@ -1,5 +1,6 @@
 //! review run の起動（`spawn_review`・`pick_reviewer`・最終レビュー）。per-task file lock は verdict の保存まで持ち続ける。ADR-0082 の L2。
 
+use super::clock::git_wait_here;
 use super::route_select::{RouteInput, RoutePick, RouteTrace};
 use super::token_budget::run_watch;
 use super::*;
@@ -461,11 +462,7 @@ impl Dispatcher {
         let job = pre_review_sync::job(&task, &run_id, remote_workspace, ws, &events, |repo_id| {
             pre_review_sync::target_spec(&self.store, prefix, &task, repo_id)
         })?;
-        #[cfg(test)]
-        let wait_here = !self.test_hooks.git_off_tick;
-        #[cfg(not(test))]
-        let wait_here = false;
-        let runs = self.coord.review_sync_runs();
+        let (wait_here, runs) = (git_wait_here(self), self.coord.review_sync_runs());
         let Some(readings) = runs.readings(task_id, &job, &review_lock, wait_here) else {
             return Ok(false);
         };

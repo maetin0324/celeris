@@ -1,5 +1,6 @@
 //! worker run の終了処理（`finish_worker_result_with` と finalise の失敗の後始末）。同じ transaction の組と `release_quota_if_tracked` はそのまま。ADR-0082 の L3。
 
+use super::clock::git_wait_here;
 use super::*;
 use crate::repair_finish::{RepairFacts, RepairJob, Stage};
 use crate::{run_settlement, sessions};
@@ -117,7 +118,7 @@ impl Dispatcher {
         if !task_core::is_integration_repair_unit(wu.kind, &wu.spec.title) {
             return Ok(None);
         }
-        let events = self.store.events_for(task.id)?;
+        let (events, wait_here) = (self.store.events_for(task.id)?, git_wait_here(self));
         let Some((repo_id, before, target)) = events.iter().rev().find_map(|(_, e)| match e {
             Event::IntegrationRepairScheduled {
                 work_unit_id,
@@ -149,7 +150,7 @@ impl Dispatcher {
             target,
         };
         let finish = self.coord.processes_mut().repair_finish();
-        Ok(finish.needs_wait(run_id, task.id, stage, job))
+        Ok(finish.needs_wait(run_id, task.id, stage, job, wait_here))
     }
 
     pub(super) fn on_worker_finished(

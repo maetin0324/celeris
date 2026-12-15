@@ -674,7 +674,7 @@ fn prepared_but_queued_trial(
     batch_id: &str,
 ) -> (task_core::routing_eval_trial::EvalTrial, std::path::PathBuf) {
     use task_core::routing_eval_trial::EvalTrialStatus as S;
-    d.maint.eval_worktrees().set_wait_here(false);
+    d.test_hooks.git_off_tick = true;
     assert_eq!(d.tick_eval_trials(), 0, "用意の間は起こさない");
     d.maint.eval_worktrees().join_all();
     let trial = only_trial(store, batch_id);

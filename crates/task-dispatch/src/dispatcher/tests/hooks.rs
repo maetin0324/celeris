@@ -26,11 +26,32 @@ pub(in crate::dispatcher) struct TestHooks {
     /// lease の回収を決めた直後（`reclaim_expired_leases` が snapshot の lease で回収の理由を得た後、回収の書き込みの前）
     /// に 1 回だけ呼ぶ一回フック（`take` する）。別の接続（保持者の instance の store）の `renew_lease` の割り込みを再現する。
     pub(in crate::dispatcher) after_reclaim_decision: Option<Box<dyn FnOnce(TaskId) + Send>>,
-    /// ADR 2026-12-13-tick-git-nfs-stall §18・§20: `true` なら、review の入口（§18 の同期）と WU の起動の用意（§20 の worktree と
-    /// 範囲の基点）は worker を起こして待たずに見送る（本番と同じ）。既定の `false` では、起こした worker の終わりをその場で待って
-    /// 答えを使う（同じ worker の経路を通り、review・WU の起動の tick を git を tick の中で走らせていた時と揃える。既存の試験の
-    /// tick の数を変えない）。
+    /// ADR 2026-12-13-tick-git-nfs-stall §18・§20〜§24: `true` なら、tick の外の worker を起こす入口（§18 の review の同期、§20 の
+    /// WU の起動の用意、§21 の依存先の読み、§22 の repair の完了処理の読み、§23 の評価 run の worktree と root 完了の進捗ファイル）
+    /// は worker を起こして待たずに見送る（本番と同じ）。既定の `false` では、起こした worker の終わりをその場で待って答えを使う
+    /// （同じ worker の経路を通り、git を tick の中で走らせていた時と tick の数を揃える）。読み口は `Dispatcher` の
+    /// `clock::git_wait_here` の 1 つ（§24）で、owner の struct に写しは無い。
     pub(in crate::dispatcher) git_off_tick: bool,
+}
+
+/// ADR 2026-12-13-tick-git-nfs-stall §24: tick の外の git の待ち方は `TestHooks::git_off_tick` の 1 つから読む（既定はその場で待つ、
+/// `true` は本番と同じ見送り）。tick の始めの写しを経ずに、hook を変えた直後の入口がその値を見る。守る不変条件: 切替の正本が
+/// 1 つで、owner の struct の欄を別に置かない（structure_guard の D6 と合わせて）。他の試験は tick を回して間接に見るので、写しが
+/// 残っていても気づかない。
+#[test]
+fn git_wait_here_reads_the_single_test_hook_without_a_tick() {
+    let store: Arc<task_core::SqliteStore> =
+        Arc::new(task_core::SqliteStore::open_in_memory().expect("in-memory store"));
+    let mut d = super::dispatcher(store, super::done_adapter(), 1);
+    assert!(
+        crate::dispatcher::clock::git_wait_here(&d),
+        "既定の試験はその場で待つ"
+    );
+    d.test_hooks.git_off_tick = true;
+    assert!(
+        !crate::dispatcher::clock::git_wait_here(&d),
+        "hook を変えた直後に tick を経ずに本番と同じ見送りになる"
+    );
 }
 
 /// Prepare through the existing query path, waking on flight completion rather than elapsed sleep.

@@ -28,6 +28,7 @@ use time::OffsetDateTime;
 use super::fallback::truncate;
 use super::launch::CosChatLaunch;
 use crate::dispatcher::Dispatcher;
+use crate::dispatcher::clock::git_wait_here;
 use crate::root_done_probe::{
     FactsProbe, RootDoneProbe, collect_facts, facts_unless_delivery_waits, us,
 };
@@ -66,14 +67,14 @@ impl CosChatLaunch {
     pub(crate) fn root_done_tick(&mut self, dispatcher: &Dispatcher) -> Vec<(&'static str, u64)> {
         let started = std::time::Instant::now();
         let mut probe = RootDoneProbe::default();
-        let now = dispatcher.now_utc();
+        let (now, wait_here) = (dispatcher.now_utc(), git_wait_here(dispatcher));
         let ingest = self.root_done_ingest(now, &mut probe);
         probe.ingest_us = us(started.elapsed());
         match ingest {
             Err(error) => tracing::warn!(%error, "root-done intake failed"),
             Ok(()) => {
                 let at = std::time::Instant::now();
-                if let Err(error) = self.root_done_advance_all(now, &mut probe) {
+                if let Err(error) = self.root_done_advance_all(now, &mut probe, wait_here) {
                     tracing::warn!(%error, "root-done summary pass failed");
                 }
                 probe.advance_us = us(at.elapsed());
@@ -170,6 +171,7 @@ impl CosChatLaunch {
         &mut self,
         now: OffsetDateTime,
         probe: &mut RootDoneProbe,
+        wait_here: bool,
     ) -> Result<(), String> {
         let store = self.store.clone();
         let rows = probe
@@ -180,7 +182,7 @@ impl CosChatLaunch {
         let row_threshold = us(self.root_done_probe_threshold);
         for row in rows {
             let mut facts = FactsProbe::default();
-            if let Err(error) = self.root_done_advance(&row, now, &mut facts) {
+            if let Err(error) = self.root_done_advance(&row, now, &mut facts, wait_here) {
                 let key = message_key(row.task_id, row.done_seq);
                 if self.triage.root_done_warned.insert(key) {
                     tracing::warn!(%error, task = %row.task_id, "root-done summary step failed (retrying)");
@@ -199,6 +201,7 @@ impl CosChatLaunch {
         row: &RootDoneSummary,
         now: OffsetDateTime,
         probe: &mut FactsProbe,
+        wait_here: bool,
     ) -> Result<(), String> {
         let age = (now - row.created_at).whole_seconds();
         match row.state {
@@ -206,16 +209,13 @@ impl CosChatLaunch {
                 // 取り込み・release 準備が動いている間は、事実を作らずに統合 commit・release が出るのを待つ
                 // （上限あり。ADR 2026-11-07-root-done-tick-fix D1）。進捗ファイルの読みの答え（tick の外の worker）を
                 // 待つ間も同じく new のまま戻る（ADR 2026-12-13-tick-git-nfs-stall §23）。
-                let (within_wait, reads) = (
-                    age < DELIVERY_WAIT_SECS,
-                    &mut self.triage.root_done_progress,
-                );
                 let Some(facts) = facts_unless_delivery_waits(
                     &self.store,
-                    reads,
+                    &mut self.triage.root_done_progress,
                     row.task_id,
-                    within_wait,
+                    age < DELIVERY_WAIT_SECS,
                     probe,
+                    wait_here,
                 )?
                 else {
                     return Ok(());
@@ -344,7 +344,8 @@ impl CosChatLaunch {
                 };
                 // 進捗ファイルの読みの答えを待つ間は queued のまま戻る（§23。次の tick がまた run を見てから事実を取る）。
                 let reads = &mut self.triage.root_done_progress;
-                let Some(facts) = collect_facts(&self.store, reads, row.task_id, probe)? else {
+                let facts = collect_facts(&self.store, reads, row.task_id, probe, wait_here)?;
+                let Some(facts) = facts else {
                     return Ok(());
                 };
                 if text.trim().is_empty() {

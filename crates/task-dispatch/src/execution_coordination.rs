@@ -242,9 +242,6 @@ pub(crate) struct ExecutionCoordination<S, C> {
     /// ADR 2026-10-17-root-dependency-waits-for-integration D2・ADR 2026-12-13-tick-git-nfs-stall §21: 依存先の取り込みの読み
     /// （tick の外の worker と最後に読めた答え。既定 branch の祖先と分かった依存先を含む。プロセス内メモリのみ、再起動で読み直す）。
     dep_reads: task_ops::dep_integration::DepIntegrationReads,
-    /// §21 の読み手がその場で git を読むか。本番は常に `false`（tick の外の worker）。試験では `TestHooks::git_off_tick` の写しを
-    /// tick の始め（`begin_tick`）に置く（既定の `false` の試験はその場で読み、tick の数を変えない）。
-    git_wait_here: bool,
     /// ADR-0074「Phase F5-fix7 実装時の明確化」: WU（id）の worktree の用意の一時的な失敗の回数と
     /// 次に試してよい時刻。成功・blocked にしたら消す。プロセス内メモリのみ（再起動で数え直す）。
     wu_prepare_failures: HashMap<String, WuPrepareFailures>,
@@ -300,7 +297,6 @@ impl<S, C> ExecutionCoordination<S, C> {
             review_sync_runs: ReviewSyncRuns::default(),
             review_resync_halted: BTreeMap::new(),
             dep_reads: task_ops::dep_integration::DepIntegrationReads::default(),
-            git_wait_here: cfg!(test),
             wu_prepare_failures: HashMap::new(),
             wu_prepare_runs: WuPrepareRuns::default(),
             credential_busy: Arc::new(AtomicBool::new(false)),
@@ -560,21 +556,15 @@ impl<S, C> ExecutionCoordination<S, C> {
         &self,
         store: &SqliteStore,
         task: &Task,
+        wait_here: bool,
     ) -> Result<Option<task_core::TaskWait>, StoreError> {
-        task_ops::dep_integration::integration_wait(store, task, self.dep_reader())
+        task_ops::dep_integration::integration_wait(store, task, self.dep_reader(wait_here))
     }
 
     /// ADR 2026-12-13-tick-git-nfs-stall §21: この tick の依存先の取り込みの読み手（本番は worker の答えを読み、答えが無ければ
-    /// `None`。試験の既定はその場で読む。`git_wait_here`）。
-    pub(crate) fn dep_reader(&self) -> task_ops::dep_integration::DepReader<'_> {
-        task_ops::dep_integration::DepReader::new(&self.dep_reads, self.ticks, self.git_wait_here)
-    }
-
-    /// 試験用: `TestHooks::git_off_tick` の写し（tick の始めに置く）。
-    #[cfg(test)]
-    pub(crate) fn set_git_wait_here(&mut self, wait_here: bool) {
-        self.git_wait_here = wait_here;
-        self.processes.repair_finish.set_wait_here(wait_here);
+    /// `None`）。`wait_here` はその場で読む（試験の既定。本番は常に `false`。§24: dispatcher の `git_wait_here` が渡す）。
+    pub(crate) fn dep_reader(&self, wait_here: bool) -> task_ops::dep_integration::DepReader<'_> {
+        task_ops::dep_integration::DepReader::new(&self.dep_reads, self.ticks, wait_here)
     }
 
     /// 試験用: 依存先の取り込みの読み（worker と答え）。
@@ -1296,7 +1286,6 @@ mod tests {
                 "credential_busy",
                 "dep_reads",
                 "dispatch_waits",
-                "git_wait_here",
                 "integrating",
                 "last_tick_gap_ms",
                 "last_tick_started",

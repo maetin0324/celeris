@@ -17,7 +17,7 @@ fn prep_blocked_in_worktree_add(
     gate: &GitGate,
 ) -> std::path::PathBuf {
     use task_core::routing_eval_trial::EvalTrialStatus as S;
-    d.maint.eval_worktrees().set_wait_here(false);
+    d.test_hooks.git_off_tick = true;
     gate.arm();
     assert_eq!(d.tick_eval_trials(), 0, "用意の間は起こさない");
     let deadline = Instant::now() + STATE_WAIT_GUARD;

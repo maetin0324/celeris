@@ -343,12 +343,14 @@ fn progress_markdown(
 /// ADR 2026-11-07-root-done-tick-fix D1: new の行は先に delivery だけを読む。delivery が待ちの状態
 /// （取り込み・release 準備）で `within_wait`（待ちの上限の前）なら、事実を作らずに `None` を返す。
 /// 待ちでなければ、読んだ delivery をそのまま使って事実を 1 回作る（進捗ファイルの読みの答えを待つ間も `None`。§23）。
+/// `wait_here` は [`OffTickAnswers::take_or_start`](crate::offtick_answers::OffTickAnswers::take_or_start) と同じ（§24）。
 pub(crate) fn facts_unless_delivery_waits(
     store: &SqliteStore,
     reads: &mut ProgressReads,
     task_id: TaskId,
     within_wait: bool,
     probe: &mut FactsProbe,
+    wait_here: bool,
 ) -> Result<Option<RootDoneFacts>, String> {
     let delivery = probe
         .delivery_get
@@ -367,7 +369,7 @@ pub(crate) fn facts_unless_delivery_waits(
         probe.delivery_wait_rows += 1;
         return Ok(None);
     }
-    facts_with_delivery(store, reads, task_id, delivery, probe)
+    facts_with_delivery(store, reads, task_id, delivery, probe, wait_here)
 }
 
 /// D4: DB の行と進捗ファイルだけから事実を集める。段の時間は `probe` に足す
@@ -377,12 +379,13 @@ pub(crate) fn collect_facts(
     reads: &mut ProgressReads,
     task_id: TaskId,
     probe: &mut FactsProbe,
+    wait_here: bool,
 ) -> Result<Option<RootDoneFacts>, String> {
     let delivery = probe
         .delivery_get
         .time(|| store.delivery_get(task_id))
         .map_err(|e| e.to_string())?;
-    facts_with_delivery(store, reads, task_id, delivery, probe)
+    facts_with_delivery(store, reads, task_id, delivery, probe, wait_here)
 }
 
 /// `collect_facts` の残り（delivery は呼び出し側が読んだもの）。進捗ファイルは delivery の repo と head を
@@ -394,6 +397,7 @@ fn facts_with_delivery(
     task_id: TaskId,
     delivery: Option<Delivery>,
     probe: &mut FactsProbe,
+    wait_here: bool,
 ) -> Result<Option<RootDoneFacts>, String> {
     let task = probe
         .get
@@ -433,7 +437,7 @@ fn facts_with_delivery(
     let progress = match job {
         Some(job) => {
             let started = Instant::now();
-            let answer = reads.take_or_start(&task_id, job);
+            let answer = reads.take_or_start(&task_id, job, wait_here);
             probe.progress_us = probe.progress_us.saturating_add(us(started.elapsed()));
             let Some(answer) = answer else {
                 return Ok(None);

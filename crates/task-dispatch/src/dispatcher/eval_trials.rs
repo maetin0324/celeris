@@ -14,6 +14,7 @@
 //! 渡し、試行の終端（採点の後・失敗・回復・停止）で target を消して lease を解放する。scratch が無効なら
 //! ルート fs に置かず試行を `error` にする。
 
+use super::clock::git_wait_here;
 use super::*;
 
 use sha2::{Digest, Sha256};
@@ -621,8 +622,8 @@ impl Dispatcher {
             worktree: worktree.clone(),
             artifacts: artifacts.clone(),
         };
-        let eval_worktrees = self.maint.eval_worktrees();
-        let Some(prepared) = eval_worktrees.take_or_start(&trial.trial_id, job) else {
+        let (wait_here, eval_worktrees) = (git_wait_here(self), self.maint.eval_worktrees());
+        let Some(prepared) = eval_worktrees.take_or_start(&trial.trial_id, job, wait_here) else {
             let prepared_worktree = trial.worktree_path.as_deref();
             crate::eval_prepare::requeue(&self.store, &trial.trial_id, prepared_worktree);
             return Ok(false);

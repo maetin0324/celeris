@@ -1292,3 +1292,77 @@ NFS・host の設定）には手を入れていない。表の #16・#18 と、�
   git が返った後の tick で場所が消える。root が変わった試行は前の場所で `queued` のまま見え、git が返った後の tick で新しい場所に変わる。
 - daemon の再起動: worker は process とともに消える。終端の行は場所が残っているので、次の daemon の最初の回復の走査が片付ける（前の process の
   git の子が後で作り終えた場合は、§16 の切り離しの後の残りで、上の「live handoff」の項と同じ扱い）。
+
+## 24. offtick-switch-unify: 試験用の git の待ち方の切替を `TestHooks::git_off_tick` の 1 つにまとめる（2026-12-15）
+
+task 01M9X57WC6NWJZ969649Y7BNWP（§22 の進捗 `2026-12-14-repair-finish-offtick.md` の「提案」3。§21 の提案と同じ内容）。
+進捗: `agent-docs/progress/2026-12-15-offtick-switch-unify.md`。
+
+### 背景（直す前）
+
+tick の外の worker を起こす入口は 5 つあり、試験で「起こした worker の終わりをその場で待つ」切替の持ち方が 2 通りに分かれていた。
+- §18（review の同期 `ReviewSyncRuns::readings`）・§20（WU の用意 `WuPrepareRuns::workspace`/`scope`）: 呼び元（`review_spawn.rs`・
+  `dispatch_run.rs`）が `#[cfg(test)] let wait_here = !self.test_hooks.git_off_tick; #[cfg(not(test))] let wait_here = false;` の対で
+  読んで引数に渡していた（同じ対が 2 か所）。
+- §21（`ExecutionCoordination::git_wait_here` → `DepReader`）・§22（`RepairFinishRuns::wait_here`）・§23（`OffTickAnswers::wait_here`:
+  評価 run の worktree と root 完了の進捗ファイルの読み）: owner の struct が `wait_here: bool` の欄（既定 `cfg!(test)`）を持ち、tick の
+  始め（`Dispatcher::begin_tick` の `copy_git_off_tick`、`#[cfg(test)]`）が `TestHooks::git_off_tick` を `ExecutionCoordination::set_git_wait_here`
+  → `RepairFinishRuns::set_wait_here`、`EvalWorktreePreps::set_wait_here`、`ProgressReads::set_wait_here` に写していた。
+
+欠点: 正本（hook）と写し（4 つの欄）があり、tick を通らずに入口を直接呼ぶ試験（`tick_eval_trials`）は hook でなく写し
+（`eval_worktrees().set_wait_here(false)`）を変える必要があった。本番の struct に試験のためだけの欄が 4 つあった
+（ADR 2026-11-11 dispatcher-state-ownership D6「owner は試験の欄を持たず、`TestHooks` から読んで渡す」に反する形。`#[cfg(test)]` の
+欄ではないので `structure_guard` は見逃した）。
+
+### 実装前 brief
+
+1. 原因: 切替の読み口が入口ごとに別々で、§21〜§23 は owner の欄に写す形を選んだ。症状は写しの経路（`set_git_wait_here` →
+   `set_wait_here`）と cfg の対の重複、試験が写しを直接触ること。
+2. owner: 切替の正本は `TestHooks::git_off_tick`。読む責務は `Dispatcher`（hook を持つ唯一の型）。owner の struct（`OffTickAnswers`・
+   `RepairFinishRuns`・`ExecutionCoordination`）は待ち方を知らず、入口の引数で受ける。
+3. 再利用: §18・§20 の「入口の引数 `wait_here: bool`」の形と、task-ops の `DepReader::new(reads, tick, wait_here)`（API の読み手も同じ
+   引数で `true` を渡す）。`dispatcher/clock.rs` の `now_utc`（`#[cfg(test)] if let … { return … }` の後に本番の値）の形。
+4. 選択肢:
+   - **採用**: 読み口を `dispatcher::clock::git_wait_here(&Dispatcher) -> bool` の 1 つにし（本番は常に `false`、試験は
+     `!test_hooks.git_off_tick`）、全部の入口が引数で渡す。
+   - 共有の handle（`Arc<AtomicBool>`）を owner に配る: 配線が写しと同じ形で残り、本番の struct に試験のための欄が残る。採らない。
+   - `#[cfg(test)]` の thread-local / static: 正本が `Dispatcher` の外に出て D6 に反し、同じ process で複数の dispatcher を持つ試験の
+     分離が切替の置き方に依存する。採らない。
+5. 新しい状態・分岐・fallback・port: 無し（`git_wait_here` は関数 1 つ。`Dispatcher` の method を増やさない。owner の欄と写しの
+   `set_*` を消す）。
+6. 撤去: `OffTickAnswers::wait_here`・`set_wait_here`、`RepairFinishRuns::wait_here`・`set_wait_here`、`ExecutionCoordination::git_wait_here`・
+   `set_git_wait_here`、`Dispatcher::copy_git_off_tick`（`begin_tick` の `#[cfg(test)]` の呼び出し）、`review_spawn.rs`・`dispatch_run.rs` の
+   cfg の対、`execution_coordination` の structure guard の欄の一覧の `git_wait_here`、試験の `eval_worktrees().set_wait_here(false)`。
+7. 不変条件と試験:
+   - 本番の build は tick の中で git を待たない: `git_wait_here` が `false` 固定で、owner に待つ状態が無い。
+   - 切替の正本は 1 つ（`TestHooks::git_off_tick`）で、owner の struct に写しが無い（`structure_guard` の D6 の検査と
+     `execution_coordination::tests` の欄の一覧）。
+   - 切替を使う既存の試験は同じ 2 つの mode を確かめ続ける: `git_off_tick = true` の試験
+     （`tick_git_stall_{review_sync,wu_prepare,dep_integration,repair_finish}`、`cos_chat_root_done::tick_git_stall_root_done_facts_…`、
+     `eval_trial_dispatch` の tick の外の試験と `prep_terminal`、`lead_session_unused`）は見送りの mode、既定の試験（`replan_rebase` など）は
+     その場で待つ mode。`offtick_answers::tests::wait_here_joins_only_the_started_key` は同じ表で両方の引数を使う。
+   - 新規: `dispatcher::tests::hooks::git_wait_here_reads_the_single_test_hook_without_a_tick`（hook を変えた直後に、tick を経ずに読み口が
+     追従する。写しが残っていれば tick の始めまで古い値のままになる）。
+
+### 決定
+
+- 読み口は `crates/task-dispatch/src/dispatcher/clock.rs` の `git_wait_here(dispatcher: &Dispatcher) -> bool` の 1 つ。`clock.rs` は
+  `TestHooks`（時計の差し替え）を読む file で、`TestHooks` を読む口はここに集める。本番: `false`。試験: `!dispatcher.test_hooks.git_off_tick`。
+- 入口の引数: `ReviewSyncRuns::readings(.., wait_here)`（§18、不変）、`WuPrepareRuns::workspace`/`scope(.., wait_here)`（§20、不変）、
+  `ExecutionCoordination::dep_reader(wait_here)`・`integration_wait(store, task, wait_here)`（§21）、`RepairFinishRuns::needs_wait(.., wait_here)`
+  （§22）、`OffTickAnswers::take_or_start(key, job, wait_here)`（§23。評価 run の worktree は `start_eval_trial`、root 完了の進捗ファイルは
+  `CosChatLaunch::root_done_tick` → `root_done_advance_all` → `root_done_advance` → `facts_unless_delivery_waits`/`collect_facts` に引数を通す）。
+- `begin_tick` は切替を写さない。hook を変えた直後の入口がその値を見る。
+- 後続の task（§22 の提案 2・1: 巻き戻しの tick の外への移動など）が新しい入口を足すときは、`git_wait_here(self)` を引数で渡し、
+  owner に欄を置かない。
+- 行数: repo-health（dispatcher module の本体の行・`Dispatcher` の method の数・`dispatcher.rs` の行）を base から増やさない形にした
+  （`git_wait_here` は free function。呼び元は既存の `let` と組にして行を足さない）。
+
+### 本番の挙動
+
+変わらない。本番の build では `git_wait_here` が `false` を返し、各入口は直す前の `wait_here: false`（§18・§20）・欄の `false`（§21〜§23）と
+同じ経路を通る。`cfg(test)` で分かれるのは `git_wait_here` の 1 か所だけ。
+
+### 残り
+
+- §22 の本文（「結果を待つ間の状態」）は `set_git_wait_here` の名前で写しを説明している。§22 は書き換えず、この節が現状。

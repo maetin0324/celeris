@@ -1,6 +1,21 @@
-//! dispatcher の時計（試験は `test_hooks.now` / `test_hooks.policy_clock` で差し替える）。
+//! dispatcher の時計（試験は `test_hooks.now` / `test_hooks.policy_clock` で差し替える）と、tick の外の git の待ち方の
+//! 切替の読み口（`git_wait_here`。試験は `test_hooks.git_off_tick`）。`TestHooks` を読む口はこの file に集める。
 
 use super::*;
+
+/// ADR 2026-12-13-tick-git-nfs-stall §24: tick の外の worker を起こす入口（§18 の review の同期・§20 の WU の用意・§21 の依存先の
+/// 読み・§22 の repair の完了処理の読み・§23 の評価 run の worktree と root 完了の進捗ファイル）が、起こした worker の終わりを
+/// その場で待つか。本番は常に `false`（tick は git を待たない）。試験は `TestHooks::git_off_tick` の 1 つを読む（既定の `false` は
+/// その場で待ち、`true` は本番と同じ）。owner の struct（`OffTickAnswers`・`RepairFinishRuns`・`DepReader` など）はこの値を欄に
+/// 持たず、入口の引数で受ける（ADR 2026-11-11 dispatcher-state-ownership D6）。
+#[cfg_attr(not(test), allow(unused_variables))]
+pub(super) fn git_wait_here(dispatcher: &Dispatcher) -> bool {
+    #[cfg(test)]
+    if !dispatcher.test_hooks.git_off_tick {
+        return true;
+    }
+    false
+}
 
 impl Dispatcher {
     pub(super) fn now_utc(&self) -> OffsetDateTime {

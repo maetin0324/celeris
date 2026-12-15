@@ -1868,7 +1868,7 @@ impl Dispatcher {
         self.coord
             .prune_write_set_state(self.supervisor.run_keys(), self.coord.ticks());
         let candidates = self.coord.order_write_set_starved_first(candidates);
-        let now = self.monotonic_now();
+        let (now, wait_here) = (self.monotonic_now(), clock::git_wait_here(self));
         let mut dispatched = 0;
         // 容量が尽きて照合しなかった候補が残ったか（残れば write-set の待機の数えを引き継ぐ）。
         let mut capacity_cut = false;
@@ -1883,7 +1883,7 @@ impl Dispatcher {
                 continue;
             }
             // ADR 2026-10-17-root-dependency-waits-for-integration: root 間の依存先の成果が既定 branch に入るまで待つ。
-            if let Some(wait) = self.coord.integration_wait(self.store.as_ref(), &task)? {
+            if let Some(wait) = self.coord.integration_wait(&self.store, &task, wait_here)? {
                 self.note_dispatch_wait(task.id, wait);
                 continue;
             }

@@ -1,5 +1,6 @@
 //! run の起動（`dispatch_one`・`spawn_worker`）と、その前段の担当・lane・harness の決定。lease の取得から `running.insert` までは一続きに保つ。ADR-0082 の L4。
 
+use super::clock::git_wait_here;
 use super::*;
 use crate::dispatch_admission::{
     self, AdmissionCluster, AdmissionFact, AdmissionInput, AdmissionProposal, AdmissionStop,
@@ -302,12 +303,8 @@ impl Dispatcher {
                     let (Some(wu), Some(dir)) = (gate_wu(&gate), dir.as_deref()) else {
                         return admission_contract_broken(task.id, "WorkUnit: work unit or dir");
                     };
-                    let place = &mut input.place;
                     // ADR 2026-12-13-tick-git-nfs-stall §20: 用意の git は worker が走らせ、答えが無ければこの WU を見送る。
-                    #[cfg(test)]
-                    let wait_here = !self.test_hooks.git_off_tick;
-                    #[cfg(not(test))]
-                    let wait_here = false;
+                    let (place, wait_here) = (&mut input.place, git_wait_here(self));
                     match step {
                         WorkUnitFact::PrepareBackoff => {
                             let backoff = self.coord.wu_prepare_backoff(&wu.id, self.now_utc());

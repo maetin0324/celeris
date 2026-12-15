@@ -1,5 +1,6 @@
 //! 木の子 task（tree units）の gate・liveness・plan_invalid と一括作成（ADR-0079）。ADR-0082 の L2。
 
+use super::clock::git_wait_here;
 use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
 // 本番の build の `write_child_mirror` はこの glob の `task_ops::decision::hold::write_child_mirror`。試験の build だけ、下の同じ
@@ -87,7 +88,7 @@ impl Dispatcher {
                     eligible.contains(&t.id),
                     replans_left,
                     self.config.execution.limits.tree.max_parallel_child_tasks,
-                    self.coord.dep_reader(),
+                    self.coord.dep_reader(git_wait_here(self)),
                 )
                 .map_err(ops_to_store)?,
             );
@@ -275,7 +276,7 @@ impl Dispatcher {
         // ADR 2026-12-13-tick-git-nfs-stall §21: `task:` 依存の取り込みは tick の外の worker の答えを読む（git を待たない）。
         let memory = task_ops::wait::MemoryWaits::from_waits(waits.map(|w| (w.task_id, w.wait)))
             .with_child_slot_limit(self.config.execution.limits.tree.max_parallel_child_tasks)
-            .with_dep_reader(self.coord.dep_reader());
+            .with_dep_reader(self.coord.dep_reader(git_wait_here(self)));
         let facts = task_ops::stagnation::gather(
             self.store.as_ref(),
             self.config.releases_dir.as_deref(),

@@ -1,5 +1,6 @@
 //! WorkUnit の gate・準備・並列・checks（ADR-0072、ADR-0074）。`ExecutionGated` と routing は同じ transaction のまま。ADR-0082 の L2。
 
+use super::clock::git_wait_here;
 use super::*;
 use crate::repair_finish::Stage;
 use crate::run_settlement::{self, AskReason, ReplanOrAsk};
@@ -710,7 +711,7 @@ impl Dispatcher {
             self.store.as_ref(),
             task_id,
             units,
-            self.coord.dep_reader(),
+            self.coord.dep_reader(git_wait_here(self)),
         )?;
         Ok((settled.changed, settled.waiting_on_children))
     }

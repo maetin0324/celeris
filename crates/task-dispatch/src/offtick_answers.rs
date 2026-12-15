@@ -4,7 +4,8 @@
 //! worker が走っていれば見送り、無ければ worker を起こして見送る。仕事が変われば答えを捨ててやり直す（走っている worker は
 //! 捨てずに終わりを待つ。鍵ごとに worker は高々 1 本）。使われないまま `STALE_ANSWER` を過ぎた答えは捨てる。答えは DB に書かないので、daemon が入れ替わったら次の daemon が最初からやり直す。
 //! 使い手: 評価 run の起動の worktree（`crate::eval_prepare`）と root 完了の要約の進捗ファイルの読み（`crate::root_done_probe`）。
-//! この module は `dispatcher` を使わない。
+//! この module は `dispatcher` を使わない。試験の切替（起こした worker をその場で待つ `wait_here`）は欄に持たず、入口の引数で受ける
+//! （§24: 切替の正本は `TestHooks::git_off_tick` の 1 つ。dispatcher の `git_wait_here` が読んで渡す。本番は常に `false`）。
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -33,8 +34,6 @@ struct Flight<J: OffTickJob> {
 /// 鍵ごとの worker と答え。鍵ごとに worker は高々 1 本。
 pub(crate) struct OffTickAnswers<K, J: OffTickJob> {
     flights: HashMap<K, Flight<J>>,
-    /// 試験の既定（`TestHooks::git_off_tick` が `false`）: 起こした worker の終わりをその場で待つ。本番は常に `false`。
-    wait_here: bool,
     /// 試験用: 次の worker の起動（`thread::spawn`）を失敗させる（thread を起こせない host の再現）。
     #[cfg(test)]
     fail_next_spawn: bool,
@@ -44,8 +43,6 @@ impl<K, J: OffTickJob> Default for OffTickAnswers<K, J> {
     fn default() -> Self {
         Self {
             flights: HashMap::new(),
-            // 試験の既定はその場で待つ（tick を通らない試験も今までと同じ判断を見る）。本番は常に `false`。
-            wait_here: cfg!(test),
             #[cfg(test)]
             fail_next_spawn: false,
         }
@@ -57,16 +54,21 @@ impl<K, J: OffTickJob> std::fmt::Debug for OffTickAnswers<K, J> {
         f.debug_struct("OffTickAnswers")
             .field("what", &J::WHAT)
             .field("flights", &self.flights.len())
-            .field("wait_here", &self.wait_here)
             .finish()
     }
 }
 
 impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J> {
     /// 鍵 `key` の答えがあれば取り出して返す（`Some`）。worker が走っていれば `None`、無ければ `job` の worker を起こして `None`
-    /// （試験の既定 `wait_here` はその場で待って答えを返す）。仕事が変わったら前の答えを捨てて起こし直すが、前の仕事の worker が
-    /// 走っている間は起こさずに `None`（同じ鍵の thread を積み増さない。走っている git の後始末は呼び出し側が終わりを待って行う）。
-    pub(crate) fn take_or_start(&mut self, key: &K, job: J) -> Option<Result<J::Answer, String>> {
+    /// （`wait_here` はその場で待って答えを返す。試験の既定で、本番は常に `false`）。仕事が変わったら前の答えを捨てて起こし直すが、
+    /// 前の仕事の worker が走っている間は起こさずに `None`（同じ鍵の thread を積み増さない。走っている git の後始末は呼び出し側が
+    /// 終わりを待って行う）。
+    pub(crate) fn take_or_start(
+        &mut self,
+        key: &K,
+        job: J,
+        wait_here: bool,
+    ) -> Option<Result<J::Answer, String>> {
         self.collect();
         if self
             .flights
@@ -121,7 +123,7 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
                 answer,
             },
         );
-        if failed || self.wait_here {
+        if failed || wait_here {
             // その場で待つのはこの鍵の worker だけ（他の鍵の worker を待たない）。
             if let Some(flight) = self.flights.get_mut(key) {
                 Self::reap(flight, true);
@@ -164,12 +166,6 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
         for flight in self.flights.values_mut() {
             Self::reap(flight, true);
         }
-    }
-
-    /// 試験用: `TestHooks::git_off_tick` の写し（tick の始めに置く）。
-    #[cfg(test)]
-    pub(crate) fn set_wait_here(&mut self, wait_here: bool) {
-        self.wait_here = wait_here;
     }
 
     /// 試験用: 次の worker の起動を失敗させる。
@@ -273,10 +269,9 @@ mod tests {
     #[test]
     fn spawn_failure_answers_its_own_key_without_waiting_for_other_workers() {
         let mut table: OffTickAnswers<&'static str, Blocking> = OffTickAnswers::default();
-        table.set_wait_here(false);
         let (a, release_a) = blocking("a");
         assert!(
-            table.take_or_start(&"a", a.clone()).is_none(),
+            table.take_or_start(&"a", a.clone(), false).is_none(),
             "a の worker を起こして見送る"
         );
         assert_eq!(table.running(), 1);
@@ -285,7 +280,7 @@ mod tests {
         table.fail_next_spawn();
         let done = release_if_stuck(&release_a);
         let answer = table
-            .take_or_start(&"b", b)
+            .take_or_start(&"b", b, false)
             .expect("起こせなかった鍵はその場で答える");
         assert!(
             answer
@@ -302,7 +297,7 @@ mod tests {
 
         release_a.send(()).expect("release a");
         table.join_all();
-        assert_eq!(table.take_or_start(&"a", a), Some(Ok("a")));
+        assert_eq!(table.take_or_start(&"a", a, false), Some(Ok("a")));
     }
 
     /// ADR 2026-12-13-tick-git-nfs-stall §23 の付記（attempt 3）: 仕事が変わっても、同じ鍵の worker が走っている間は新しい仕事の
@@ -312,13 +307,12 @@ mod tests {
     #[test]
     fn job_change_waits_for_the_running_worker_of_the_same_key() {
         let mut table: OffTickAnswers<&'static str, Blocking> = OffTickAnswers::default();
-        table.set_wait_here(false);
         let (a, release_a) = blocking("a");
-        assert!(table.take_or_start(&"k", a).is_none());
+        assert!(table.take_or_start(&"k", a, false).is_none());
         let (b, release_b) = blocking("b");
         release_b.send(()).expect("b returns at once when it runs");
         assert!(
-            table.take_or_start(&"k", b.clone()).is_none(),
+            table.take_or_start(&"k", b.clone(), false).is_none(),
             "a の worker が走っている間は見送る"
         );
         assert_eq!(table.running(), 1, "走っているのは a の worker だけ");
@@ -327,29 +321,28 @@ mod tests {
         table.join_all();
         assert_eq!(table.running(), 0);
         assert!(
-            table.take_or_start(&"k", b.clone()).is_none(),
+            table.take_or_start(&"k", b.clone(), false).is_none(),
             "a が終わった後に a の答えを捨てて b を起こす"
         );
         table.join_all();
-        assert_eq!(table.take_or_start(&"k", b), Some(Ok("b")));
+        assert_eq!(table.take_or_start(&"k", b, false), Some(Ok("b")));
     }
 
-    /// `wait_here`（試験の既定）でその場で待つのは起こした鍵の worker だけで、他の鍵の走っている worker は待たない。
+    /// `wait_here`（試験の既定）でその場で待つのは起こした鍵の worker だけで、他の鍵の走っている worker は待たない
+    /// （§24: 待ち方は入口の引数。同じ表で tick の外の mode と待つ mode を使い分けられる）。
     #[test]
     fn wait_here_joins_only_the_started_key() {
         let mut table: OffTickAnswers<&'static str, Blocking> = OffTickAnswers::default();
-        table.set_wait_here(false);
         let (a, release_a) = blocking("a");
-        assert!(table.take_or_start(&"a", a.clone()).is_none());
-        table.set_wait_here(true);
+        assert!(table.take_or_start(&"a", a.clone(), false).is_none());
         let (b, release_b) = blocking("b");
         release_b.send(()).expect("release b before the start");
         let done = release_if_stuck(&release_a);
-        assert_eq!(table.take_or_start(&"b", b), Some(Ok("b")));
+        assert_eq!(table.take_or_start(&"b", b, true), Some(Ok("b")));
         assert_eq!(table.running(), 1, "a の worker はまだ走っている");
         done.send(()).expect("stop the guard");
         release_a.send(()).expect("release a");
         table.join_all();
-        assert_eq!(table.take_or_start(&"a", a), Some(Ok("a")));
+        assert_eq!(table.take_or_start(&"a", a, false), Some(Ok("a")));
     }
 }

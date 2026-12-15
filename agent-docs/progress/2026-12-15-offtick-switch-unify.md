@@ -47,7 +47,12 @@ updated: 2026-12-15
 
 ## 試験の結果（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
 
-（下の「提出時の HEAD の検査」に書く）
+- 絞った集合 `cargo nextest run -p task-dispatch -E 'test(tick_git_stall) | test(offtick_answers) | test(eval_trial) | test(repair_finish) |
+  test(root_done) | test(git_wait_here) | test(structure_guard) | test(execution_coordination) | test(lead_session_unused) | test(replan_rebase) |
+  test(dep_integration) | test(hooks)'`: 97 passed（8 s）。tick の外の mode（`git_off_tick = true`）とその場で待つ mode（既定）の両方の試験を含む。
+- 最初の実行（load average 35 の下、compile を含む 84 s）では `tick_git_stall_repair_finish_tick_returns_while_trust_read_blocks` が 60 s の
+  出来事待ち（`ROUNDS` 6000 × 10 ms）の超過で 1 回落ちた。単独（3 passed、0.9 s）と絞った集合の 2 回目（97 passed）、下の test-affected では
+  通った。直しとは独立の負荷の超過と見る（`agent-docs/guides/testing.md` の負荷の項）。
 
 ## 本番への移行
 
@@ -61,4 +66,14 @@ updated: 2026-12-15
 
 - §22 の本文は `set_git_wait_here` の名前で写しを説明したまま（既存の節は書き換えない方針）。§24 が現状の説明。
 
-## 提出時の HEAD の検査
+## 提出時の HEAD の検査（commit『offtick-switch-unify fix: …』の時点。この節を書く commit は進捗だけ）
+
+基準は `git merge-base HEAD main`（main は task の開始から動いていない。rebase なし）。
+
+- `bash scripts/dev/test-affected.sh`: exit 0（1151 s）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
+  nextest 4245 passed・11 skipped（644 s）、script bundle の SKIP 0 件。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。
+- `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`（受け入れ条件 1 の command）: exit 0。
+- `bash scripts/dev/check-health.sh`: exit 0、verdict pass、finding 739 件はすべて existing（new 0・worsened 0）。`Dispatcher` の method の数
+  428、dispatcher module の本体の行 31613、`dispatcher.rs` の行 2032 は base と同じ。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。

@@ -1,7 +1,7 @@
 ---
 title: reviewer の継続セッション — 作っただけで使っていない行を resume して起動直後に落ちる件を直す
 tasks: [01M9W8GCN4PY4JAHVB6ENSGPQA]
-status: blocked
+status: done
 updated: 2026-12-15
 ---
 # reviewer の継続セッション — 作っただけで使っていない行を resume して起動直後に落ちる件を直す
@@ -30,6 +30,9 @@ commit（件名。基準は `git merge-base HEAD main`）:
 - `lead-session-open fix: 新規の Lead セッションの行は reviewer の process を起こす直前に書き（SessionOpen）、run を 1 回も終えていない行は resume しない`
 - `lead-session-open record: ADR・ADR-0054 の付記・architecture map・進捗を書く`
 - `lead-session-open record: 提出時の HEAD の検査の結果を進捗に書く`
+- `lead-session-open record: attempt 2 — この task 自身の review が本番の code で同じ形で落ちた事実と、review の通し方の人の決定を進捗に書く`
+- `lead-session-open record: attempt 2 の提出時の HEAD の検査の結果を進捗に書く`
+- `lead-session-open record: attempt 3 — 人の決定 promote-then-review と昇格の事実を進捗に書き、status を done に戻す`
 
 変えた行:
 
@@ -109,7 +112,7 @@ turns 0 のまま retire された lead の行は 556 件（2026-12 は operatio
      1 進むこと。
 4. task 01M9TKRZ53Q50CC1CQ03FV1N1Q（tick の外へ (d)）は、この変更が本番に入ってから人が開き直す（人の決定 2026-12-15 07:04Z ごろ）。
 
-## attempt 2: この task 自身の review が本番で同じ形で落ちた（人の決定待ち）
+## attempt 2: この task 自身の review が本番で同じ形で落ちた（人の決定を求めた）
 
 attempt 1 の提出の後、この task の review の reviewer run 4 本（seq 1〜4、2026-12-15 08:02:59Z〜08:17:47Z）がすべて起動直後に落ち、
 reviewer infra failure ×3 で attempt 2 になった。本番の daemon はまだ直す前の code で、落ち方は本件と同じ。読みだけで確かめた事実:
@@ -130,6 +133,28 @@ attempt 2 は code を変えていない（main は動いておらず、基準�
   → `verify.sh` → GUI の「リリース」画面）、その後に答える。次の run は差分を変えずに再提出し、review は直した code の reviewer で走る。
   その reviewer run の `request.json` が上の「本番への移行」の手順 1〜3 の最初の確認になる。main への取り込みは review の合格の後。
 - `human-review-merge`: 人が差分を読んで承認し、運用者が main へ no-ff で取り込み task を閉じる。本番へは次の通常の release で入る。
+
+## attempt 3: 人の決定 promote-then-review と昇格
+
+人（rmaeda）が 2026-12-15T11:13Z 直前に `self-review-path` に `promote-then-review` を選び（取り次ぎ seq 5490）、運用者
+（claude-code-ops-session）が 12:10:25Z に答えを取り次いだ。運用者の報告: task の branch の head（attempt 2 の最後の commit。
+main の先頭の直上の 6 commit、migration・config の変更なし）から release を作り（gate ok、飛ばした段 0、schema 128）、`verify.sh`
+（ok=true、live_ok=true）の後、12:09:52Z に `promote.sh` で昇格した（live handoff）。この task が main に入るまで、運用者は main から
+作った release を昇格しない。
+
+attempt 3 は code を変えず、差分のまま再提出する。変えたのはこの進捗ファイル（status を done に戻し、この節と証拠を足した）だけ。
+main は動いていない（基準の `git merge-base HEAD main` は main の先頭と同じ）ので、同期（rebase・merge）はしていない。
+
+読みだけで確かめた事実（12:11Z）:
+
+- `readlink -f ~/.local/celeris/current` は `/local/celeris/state/releases/` の下の attempt 2 の最後の commit の release を指す。
+- 本番の `node_sessions` の lead・conversation の行は、昇格の後に増えていない。現役の行は engineering（claude-code、turns 1）と
+  research（codex、turns 1）の 2 件で、turns 0 の現役の行は無い。operations の lead の行は attempt 2 の 4 行（turns 0、retire 済み）が
+  最後。
+
+この task の review の reviewer run（部署 operations）が、昇格した code の最初の確認になる。運用者は上の「本番への移行」の手順 1〜3 で、
+その reviewer run の `request.json` の `context.session.resume` が `False` であること、`stderr.log` に `No conversation found` が無い
+こと、operations の lead の行が reviewer run の起動の時刻に 1 件でき、判定の後に turns が 1 になることを読みで確かめる。
 
 ## 未解決
 

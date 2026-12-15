@@ -214,6 +214,17 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
    (b) 試験が失敗時に worker の出力（`browser.credential_use` の summary）を assert の文に出すようにする（gate の log だけで原因の code が分かる）。
 5. root の外に残った終端の試行（上の未解決事項）の warn を、場所の記録を残したまま 1 回に絞る。
 
+## 提出時の HEAD の検査（release gate の差し戻しへの対応。main f7edb48f への fast-forward の後、commit『offtick-rest record: release gate の H3 試験の
+失敗の原因と根拠を進捗に書き、…』の HEAD で実行。その後の commit はこの節だけ）
+- `bash scripts/dev/test-affected.sh` → exit 0（960 s）。基準 `git merge-base HEAD main`（差分は `task-dispatch/src/lib.rs` の doc comment と進捗）。
+  対象 crate: celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。nextest 4244 passed（16 slow）・11 skipped。script bundle の SKIP 0 件。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（171 s）。`cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+- H3 の試験（`CELERIS_USERNS_TESTS=1 cargo nextest run -p task-api --test browser_h3_injection`）→ 3 passed（main f7edb48f の HEAD、変更前に実行。
+  この後の変更は doc comment と進捗だけ）。
+- 下の attempt 3 の検査は前の提出の記録で、上の実行が置き換える。
+
 ## 提出時の HEAD の検査（attempt 3。main 596d6b8f への rebase の後、commit『offtick-rest record: 3 本目の review への対応…』の HEAD で実行。
 その後の commit はこの節だけ）
 - `bash scripts/dev/test-affected.sh` → exit 0（1300 s）。対象 crate: celeris・celeris-campaign・celeris-credentiald・celeris-mcp・celeris-script・celerisctl・

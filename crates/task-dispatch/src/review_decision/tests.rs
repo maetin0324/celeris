@@ -455,6 +455,7 @@ fn review_decision_resync_gate_table() {
         reviewed_sha: "c2".into(),
         target_sha: "t2".into(),
         attempt: 3,
+        discarded: Vec::new(),
     };
     let halted_ev = Event::ReviewResyncHalted {
         review_run: "rv-halt".into(),
@@ -600,4 +601,34 @@ fn reviewer_failure_keeps_the_two_counters_apart_and_marks_only_rejected_runs() 
         other.limit_message,
         "reviewer infra failure ×3: reviewer(R2): reviewer run failed: x"
     );
+}
+
+/// 不変条件（ADR 2026-12-15-stale-review-findings-carried D1）: 対象が進んで適用しない判定から引き継ぐのは、不合格の
+/// verdict（reviewer を起こさなかった印を除く）と health の advisory だけ。合格は引き継がない（ADR-0118 D4: 古い対象への
+/// 合格を承認として扱わず、次の reviewer に先入観を渡さない）。
+/// 既存の試験で検出できない理由: 判定を捨てる経路はこれまで判定の中身を何も残さなかった。
+#[test]
+fn discarded_findings_keep_failures_and_advisories_only() {
+    let advisory =
+        format!("reviewer(r1): health:duplicate_implementation{HEALTH_ADVISORY_MARKER}): dup");
+    let verdicts = vec![
+        verdict(0, true, "command passed"),
+        verdict(1, false, "reviewer: the table does not exist"),
+        verdict(1, true, &advisory),
+        verdict(2, false, REVIEWER_NOT_EVALUATED_REASON),
+        verdict(3, false, "command `x` exited 1"),
+    ];
+    let kept: Vec<(usize, bool, String)> = discarded_findings(&verdicts)
+        .into_iter()
+        .map(|v| (v.criterion_idx, v.pass, v.reason))
+        .collect();
+    assert_eq!(
+        kept,
+        vec![
+            (1, false, "reviewer: the table does not exist".to_string()),
+            (1, true, advisory.clone()),
+            (3, false, "command `x` exited 1".to_string()),
+        ]
+    );
+    assert!(discarded_findings(&[verdict(1, true, "looks complete")]).is_empty());
 }

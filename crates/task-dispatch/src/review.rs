@@ -24,8 +24,8 @@ use task_worker::artifact::{ArtifactError, sha256_file};
 use crate::policy::ProviderOutcome;
 use task_worker::protocol::{ReviewCheckResult, ReviewDecision, ReviewPolicyViolation};
 use task_worker::{
-    Answer, EventSink, Evidence, PROTOCOL_VERSION, ReviewRequest, RunContext, RunLimits,
-    RunOutcome, RunRequest, Terminal, WorkerAdapter, Workspace,
+    Answer, EventSink, Evidence, PROTOCOL_VERSION, PriorReview, ReviewRequest, RunContext,
+    RunLimits, RunOutcome, RunRequest, Terminal, WorkerAdapter, Workspace,
 };
 
 /// 条件 1 件の判定結果。`Event::ReviewVerdict` にそのまま写す。
@@ -368,6 +368,9 @@ pub struct ReviewHumanInputs {
     /// objective と受入条件の全文。ADR 2026-11-21-strategy-evidence-contract D5.2: 同じ列の案件の `Project.request`）。
     /// `prompt_ancestors::chain_lineage` が組み、reviewer は子の要約を受け取らない。親も案件も無い task では空。
     pub lineage: task_worker::protocol::TaskLineageContext,
+    /// ADR 2026-12-15-stale-review-findings-carried D3: 対象が進んで適用しなかった判定の指摘（`task_ops::derive::
+    /// stale_review_findings`）。reviewer run の `RunContext.prior_review` に渡す。
+    pub stale_findings: Vec<PriorReview>,
 }
 
 /// ADR-0117 D2: `ReviewCheckResult.reason` に残す末尾の文字数。
@@ -1412,7 +1415,7 @@ async fn run_reviewer_inner(
             node: run.node.clone(),
             profile: run.profile.clone(),
             skills: run.skills.clone(),
-            prior_review: vec![],
+            prior_review: human_context.inputs.stale_findings.clone(),
             lineage: human_context.inputs.lineage.clone(),
             inputs: produced.to_vec(),
             // ADR-0117 D1: `RunContext.answers` は worker run 用。人の回答は `ReviewRequest.answers` に載せる。

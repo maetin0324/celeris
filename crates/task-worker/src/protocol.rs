@@ -503,6 +503,8 @@ pub struct RunContext {
     /// Browser-enabled runs without it are refused (`browser_policy_required`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_policy: Option<task_core::BrowserTaskPolicy>,
+    /// worker run: 直前の review の判定（ADR-0006 D2。対象が進んで適用しなかった判定の指摘も印付きで後ろに足す）。
+    /// final review の reviewer run: 対象が進んで適用しなかった判定の指摘（ADR 2026-12-15-stale-review-findings-carried D3）。
     pub prior_review: Vec<PriorReview>,
     pub inputs: Vec<ArtifactRef>,
     /// `celerisctl answer` で与えられた回答の履歴（時系列）。無ければ省略（ADR-0010 D3）。

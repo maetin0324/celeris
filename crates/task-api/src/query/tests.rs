@@ -241,6 +241,7 @@ fn review_target_event_types_match_their_serde_names() {
             reviewed_sha: "reviewed".into(),
             target_sha: "advanced".into(),
             attempt: 1,
+            discarded: Vec::new(),
         },
     ];
     for event in events {

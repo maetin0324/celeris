@@ -1162,6 +1162,7 @@ fn target_advanced_before_merge_requests_rereview_instead_of_stale_reviewed_sha(
             reviewed_sha: d.head.clone(),
             target_sha: moved,
             attempt: 1,
+            discarded: Vec::new(),
         }]
     );
     // While the task is being re-reviewed the delivery waits; nothing is merged or blocked.

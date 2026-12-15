@@ -27,6 +27,7 @@ use task_worker::protocol::{
 use task_worker::protocol::ReviewRequest;
 
 use crate::review::Verdict;
+use crate::review_decision::HEALTH_ADVISORY_MARKER;
 
 /// I7 の不合格の reason（`{tag}: ` の後ろ）。
 pub(crate) const HEALTH_VERDICT_INVALID: &str = "health verdict missing or invalid in review.json";
@@ -190,11 +191,11 @@ fn with_health(
         let ungrounded = f.severity == HealthSeverity::Blocking && !grounded(f, input);
         let pass = f.severity == HealthSeverity::Advisory || ungrounded;
         let marker = if ungrounded {
-            " (advisory; health:ungrounded)"
+            format!("{HEALTH_ADVISORY_MARKER}; health:ungrounded)")
         } else if pass {
-            " (advisory)"
+            format!("{HEALTH_ADVISORY_MARKER})")
         } else {
-            ""
+            String::new()
         };
         let verdict = Verdict {
             criterion_idx: idx,

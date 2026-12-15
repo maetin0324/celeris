@@ -194,6 +194,7 @@ fn target_advanced_count_resets_only_on_explicit_restart() {
         reviewed_sha: "reviewed".into(),
         target_sha: "target".into(),
         attempt: 1,
+        discarded: Vec::new(),
     };
     let transitioned = |reason: &str| Event::Transitioned {
         from: Status::Done,

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use task_core::{ArtifactRef, Event, RunRole, Status, Task};
+use task_core::{ArtifactRef, DiscardedVerdict, Event, RunRole, Status, Task};
 
 /// `prior_review_from_events` の要素。`task_worker::PriorReview` と同じ形（フィールド名も同じ）。
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -27,28 +27,99 @@ pub struct AnswerNote {
 }
 
 /// 直前のレビュー（最後に `ReviewVerdict` を記録した run の全判定）を `context.prior_review` に写す。
+/// ADR 2026-12-15-stale-review-findings-carried D2: その review の前（1 つ前の review の後）とその後に、対象が進んで
+/// 適用しなかった判定の指摘（`ReviewTargetAdvanced.discarded`）があれば、[`discarded_note`] の印を付けて後ろに足す
+/// （手直しの worker が、次の reviewer が触れなかった指摘も受け取る）。
 pub fn prior_review_from_events(events: &[(u64, Event)]) -> Vec<ReviewNote> {
     let mut by_run: HashMap<&str, Vec<ReviewNote>> = HashMap::new();
     let mut last_run: Option<&str> = None;
+    let mut discarded_before_last = Vec::new();
+    let mut discarded_since_last = Vec::new();
     for (_, ev) in events {
-        if let Event::ReviewVerdict {
-            run_id,
-            criterion_idx,
-            pass,
-            reason,
-        } = ev
-        {
-            by_run.entry(run_id.as_str()).or_default().push(ReviewNote {
-                criterion: *criterion_idx,
-                pass: *pass,
-                reason: reason.clone(),
-            });
-            last_run = Some(run_id.as_str());
+        match ev {
+            Event::ReviewVerdict {
+                run_id,
+                criterion_idx,
+                pass,
+                reason,
+            } => {
+                if last_run != Some(run_id.as_str()) {
+                    discarded_before_last = std::mem::take(&mut discarded_since_last);
+                }
+                by_run.entry(run_id.as_str()).or_default().push(ReviewNote {
+                    criterion: *criterion_idx,
+                    pass: *pass,
+                    reason: reason.clone(),
+                });
+                last_run = Some(run_id.as_str());
+            }
+            Event::ReviewTargetAdvanced { .. } => discarded_since_last.extend(discarded_notes(ev)),
+            _ => {}
         }
     }
     let mut out = last_run.and_then(|r| by_run.remove(r)).unwrap_or_default();
     out.sort_by_key(|p| p.criterion);
+    out.extend(discarded_before_last);
+    out.extend(discarded_since_last);
     out
+}
+
+/// ADR 2026-12-15-stale-review-findings-carried D3: 最後の `ReviewVerdict` の後に、対象が進んで適用しなかった判定の
+/// 指摘（次の reviewer の入力。印は [`discarded_note`]）。適用した review が 1 つでも後にあれば、それより前の指摘は
+/// その review と手直しの worker に渡り済みなので含めない。
+pub fn stale_review_findings(events: &[(u64, Event)]) -> Vec<ReviewNote> {
+    let mut out = Vec::new();
+    for (_, ev) in events {
+        match ev {
+            Event::ReviewVerdict { .. } => out.clear(),
+            Event::ReviewTargetAdvanced { .. } => out.extend(discarded_notes(ev)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `ReviewTargetAdvanced` の `discarded` を [`discarded_note`] にする（他の event は空）。
+fn discarded_notes(ev: &Event) -> Vec<ReviewNote> {
+    let Event::ReviewTargetAdvanced {
+        review_run,
+        reviewed_sha,
+        target_sha,
+        discarded,
+        ..
+    } = ev
+    else {
+        return Vec::new();
+    };
+    discarded
+        .iter()
+        .map(|v| discarded_note(review_run, reviewed_sha, target_sha, v))
+        .collect()
+}
+
+/// ADR 2026-12-15-stale-review-findings-carried D2: 適用しなかった判定の reason の頭の印。
+pub const DISCARDED_REVIEW_NOTE_PREFIX: &str = "[not applied: review run ";
+
+/// 適用しなかった判定 1 件を `ReviewNote` にする。reason の頭に、判定を適用しなかったこと・その review が見た候補・
+/// 進んだ後の target を書く（欄の形は `ReviewVerdict` の写しと同じ）。
+fn discarded_note(
+    review_run: &str,
+    reviewed_sha: &str,
+    target_sha: &str,
+    v: &DiscardedVerdict,
+) -> ReviewNote {
+    let short = |sha: &str| sha.chars().take(12).collect::<String>();
+    ReviewNote {
+        criterion: v.criterion_idx,
+        pass: v.pass,
+        reason: format!(
+            "{DISCARDED_REVIEW_NOTE_PREFIX}{review_run} judged candidate {} but the target advanced to {} before \
+             celeris applied the verdict] {}",
+            short(reviewed_sha),
+            short(target_sha),
+            v.reason
+        ),
+    }
 }
 
 /// そのタスクの全 `Event::Answered` を時系列で `context.answers` に写す（ADR-0010 D3, P-10）。

@@ -947,6 +947,7 @@ async fn delivery_rereview_cycles(cycles: u32) -> (bool, Vec<Event>, Arc<SqliteS
                     reviewed_sha: String::new(),
                     target_sha: "t".repeat(40),
                     attempt,
+                    discarded: Vec::new(),
                 },
             )
             .unwrap();

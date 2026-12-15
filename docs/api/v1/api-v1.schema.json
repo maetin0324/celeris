@@ -9959,6 +9959,28 @@
       ],
       "type": "object"
     },
+    "DiscardedVerdict": {
+      "description": "ADR 2026-12-15-stale-review-findings-carried D1: `Event::ReviewTargetAdvanced` に残す、適用しなかった判定の 1 件\n（`ReviewVerdict` と同じ欄）。",
+      "properties": {
+        "criterion_idx": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pass": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "criterion_idx",
+        "pass",
+        "reason"
+      ],
+      "type": "object"
+    },
     "DiscoverBody": {
       "additionalProperties": false,
       "description": "`POST /llm/models/discover` の本文。",
@@ -11436,6 +11458,13 @@
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
+            },
+            "discarded": {
+              "description": "ADR 2026-12-15-stale-review-findings-carried D1: 判定を適用しなかった review の指摘（不合格の verdict と\nadvisory）。次の reviewer の入力と手直しの worker の `prior_review` に引き継ぐ。review の前の stale・配送の\n再 review・導入前の event は空。",
+              "items": {
+                "$ref": "#/$defs/DiscardedVerdict"
+              },
+              "type": "array"
             },
             "repo_id": {
               "$ref": "#/$defs/RepoId"

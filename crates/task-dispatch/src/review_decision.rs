@@ -2,7 +2,7 @@
 //!
 //! review の結論・repair の選択・再同期の可否・reviewer の合格の再利用の可否を、呼び出し側が集めた fact から決める。
 //! fact は既存の純粋関数の結果をそのまま受ける（写さない）: 判定の食い違いは `review_verdict.rs` の `review_discrepancy`、
-//! stale の数と記録は `review_spawn.rs` の `pre_review_stale_state`、同期前の候補に束縛された reviewer の合格は
+//! stale の数と記録は [`pre_review_stale_state`]、同期前の候補に束縛された reviewer の合格は
 //! `bound_reviewer_pass`、repair の bucket と同じ class の数は `health_review::check_item::repair_count`、health の
 //! 往復は `health_review::limits` の判定（`review_limits` が使う）。
 //! git の読み出し・event の追記・delivery の保存・run の起動は適用側（`dispatcher/review_verdict.rs`・
@@ -14,8 +14,8 @@
 //! check の実行は今の共通実装（`review::exec_check_outcome` など）のまま。
 
 use task_core::{
-    Check, Criterion, Event, FailedCheck, FailedWorkUnitCheck, RepairClass, RepairDecision, RepoId,
-    TaskKind, execution::ReviewRepairHint,
+    Check, Criterion, DiscardedVerdict, Event, FailedCheck, FailedWorkUnitCheck, RepairClass,
+    RepairDecision, RepoId, TaskKind, execution::ReviewRepairHint,
 };
 use task_ops::derive::{
     REVIEWER_INFRA_FAILURE_PREFIX, REVIEWER_REQUEUED_PREFIX, consecutive_reviewer_infra_failures,
@@ -273,7 +273,69 @@ pub(crate) enum ResyncGate {
     Halt { first: bool, halted: HaltedReview },
 }
 
-/// stale の数・最後の stale・止めた記録（`pre_review_stale_state` の結果）と上限から、再同期を続けるかを決める。
+/// ADR-0118 D4 付記 / ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D3・D4: 直近の遷移（自動の
+/// 再レビューの遷移を除く）または再開（`ReviewResyncResumed`）以後の stale（`ReviewTargetAdvanced`）の数、
+/// その最後の記録、上限で止めた記録（`ReviewResyncHalted`）。自動の再レビュー（root delivery の
+/// `request_rereview`）は `Transitioned{rereview}` の直後に同じ transaction で `ReviewTargetAdvanced` を残すので
+/// 数え直さない。
+pub(crate) fn pre_review_stale_state(events: &[Event]) -> (u32, Option<&Event>, Option<&Event>) {
+    let mut count = 0;
+    let mut last = None;
+    let mut halted = None;
+    for (i, event) in events.iter().enumerate() {
+        match event {
+            Event::ReviewTargetAdvanced { .. } => {
+                count += 1;
+                last = Some(event);
+            }
+            // 配送からの再 review は review_pass → done → rereview の循環になる。review_pass は
+            // 「合格を記録した」だけで stale の連鎖を終えないので数え直さない（ADR 2026-11-06-reuse-pass-delivery-review-run）。
+            Event::Transitioned { reason, .. }
+                if reason != "review_pass"
+                    && !matches!(events.get(i + 1), Some(Event::ReviewTargetAdvanced { .. })) =>
+            {
+                count = 0;
+                last = None;
+                halted = None;
+            }
+            Event::ReviewResyncResumed { .. } => {
+                count = 0;
+                last = None;
+                halted = None;
+            }
+            Event::ReviewResyncHalted { .. } => {
+                halted = Some(event);
+            }
+            _ => {}
+        }
+    }
+    (count, last, halted)
+}
+
+/// health の advisory の finding を合格の verdict にしたときの reason の印（`health_review::verdict` が付け、
+/// [`discarded_findings`] が読む。印の正本はここ 1 か所）。
+pub(crate) const HEALTH_ADVISORY_MARKER: &str = " (advisory";
+
+/// ADR 2026-12-15-stale-review-findings-carried D1: 対象が進んで適用しない判定のうち、次の reviewer と worker に
+/// 引き継ぐ指摘（不合格の verdict と health の advisory）。reviewer を起こさなかった印
+/// （[`REVIEWER_NOT_EVALUATED_REASON`]）は reviewer の指摘ではないので外す。合格は引き継がない（ADR-0118 D4: 古い
+/// 対象への合格を承認として扱わない。次の reviewer に先入観を渡さない）。
+pub(crate) fn discarded_findings<V: VerdictView>(verdicts: &[V]) -> Vec<DiscardedVerdict> {
+    verdicts
+        .iter()
+        .filter(|v| match v.pass() {
+            false => v.reason() != REVIEWER_NOT_EVALUATED_REASON,
+            true => v.reason().contains(HEALTH_ADVISORY_MARKER),
+        })
+        .map(|v| DiscardedVerdict {
+            criterion_idx: v.criterion_idx(),
+            pass: v.pass(),
+            reason: v.reason().to_owned(),
+        })
+        .collect()
+}
+
+/// stale の数・最後の stale・止めた記録（[`pre_review_stale_state`] の結果）と上限から、再同期を続けるかを決める。
 pub(crate) fn resync_gate(
     stale: (u32, Option<&Event>, Option<&Event>),
     max_resyncs: u32,

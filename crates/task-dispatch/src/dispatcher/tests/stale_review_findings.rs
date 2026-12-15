@@ -11,6 +11,7 @@ use super::cex_review_authority::{
 };
 use super::target_sync::commit_file;
 use super::*;
+use task_core::DiscardedVerdict;
 
 /// 1 本目の reviewer（対象が進んで判定を捨てられる方）の不合格の理由。(e) 01M9TKRZ7966 の条件 5 の指摘に倣う。
 const FIRST_FINDING: &str =
@@ -201,6 +202,27 @@ async fn stale_failing_review_findings_reach_the_next_reviewer_and_the_worker() 
         "{:?}",
         transitions(&store, id)
     );
+    // 捨てた判定の指摘は `ReviewTargetAdvanced.discarded` に残る（運用者が events で確かめる所）。
+    let discarded: Vec<(String, Vec<DiscardedVerdict>)> = events_of(&store, id)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::ReviewTargetAdvanced {
+                review_run,
+                discarded,
+                ..
+            } => Some((review_run, discarded)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(discarded.len(), 1, "{discarded:?}");
+    assert_eq!(discarded[0].0, run_1);
+    assert!(
+        discarded[0]
+            .1
+            .iter()
+            .any(|v| v.criterion_idx == 1 && !v.pass && v.reason.contains(FIRST_FINDING)),
+        "{discarded:?}"
+    );
     // reviewer 2 は reviewer 1 の指摘を受け取る。
     let (_, prior_2) = adapter.runs_of(true)[1].clone();
     assert!(carries(&prior_2, FIRST_FINDING), "{prior_2:?}");
@@ -218,4 +240,78 @@ async fn stale_failing_review_findings_reach_the_next_reviewer_and_the_worker() 
     let (_, worker_prior) = adapter.runs_of(false)[1].clone();
     assert!(carries(&worker_prior, SECOND_FINDING), "{worker_prior:?}");
     assert!(carries(&worker_prior, FIRST_FINDING), "{worker_prior:?}");
+}
+
+/// 変えないもの（ADR-0118 D4・ADR 2026-12-15-stale-review-findings-carried D1）: reviewer 1 の合格の判定の途中で target が
+/// 進んでも、その合格は承認にならず（reviewing のまま reviewer 2 を起こし、attempts を使わない）、合格は指摘として
+/// 引き継がない（`discarded` は空、reviewer 2 の `prior_review` も空）。reviewer 2 の合格で review を通る。
+/// 既存の試験で検出できない理由: `cex_review_late_pass_on_the_old_candidate_does_not_pass_the_rebased_candidate` は
+/// 古い合格が承認にならないことを見るが、捨てた合格が次の reviewer の入力に入らないことは見ない。
+#[tokio::test]
+async fn stale_passing_review_is_neither_approved_nor_carried() {
+    let repo = tempfile::tempdir().unwrap();
+    init_test_repo(repo.path());
+    commit_file(repo.path(), "shared.txt", &lines("line1", "line30"));
+    let ws = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let mut task = git_review_task(
+        repo.path(),
+        &store,
+        "git merge-base --is-ancestor main HEAD".into(),
+    );
+    deliverable(&store, &mut task);
+    let id = task.id;
+    store.insert(&task).unwrap();
+    let adapter = FindingsAdapter::new(
+        claim_all(&task),
+        &[
+            (true, "reviewer 1: looks complete"),
+            (true, "reviewer 2: looks complete"),
+        ],
+    );
+    let mut d = worktree_dispatcher(store.clone(), adapter.clone(), ws.path(), None);
+    let (s, a) = (store.clone(), adapter.clone());
+    assert!(
+        run_until_state(&mut d, || a.runs_of(true).len() == 1
+            || status_of(&s, id).is_terminal())
+        .await
+    );
+    let attempts = attempts_of(&store, id);
+    commit_file(repo.path(), "shared.txt", &lines("line1", "changed"));
+    adapter.release_one();
+    let (s, a) = (store.clone(), adapter.clone());
+    assert!(
+        run_until_state(&mut d, || a.runs_of(true).len() == 2
+            || status_of(&s, id).is_terminal())
+        .await,
+        "{:?}",
+        events_of(&store, id)
+    );
+    assert_eq!(status_of(&store, id), Status::Reviewing);
+    assert_eq!(attempts_of(&store, id), attempts);
+    assert!(
+        !transitions(&store, id)
+            .iter()
+            .any(|(to, reason)| *to == Status::Done || reason == "review_pass"),
+        "{:?}",
+        transitions(&store, id)
+    );
+    let advanced: Vec<Vec<DiscardedVerdict>> = events_of(&store, id)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::ReviewTargetAdvanced { discarded, .. } => Some(discarded),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(advanced, vec![Vec::new()]);
+    let (_, prior_2) = adapter.runs_of(true)[1].clone();
+    assert!(prior_2.is_empty(), "{prior_2:?}");
+    adapter.release_one();
+    let s = store.clone();
+    assert!(
+        run_until_state(&mut d, || transitions(&s, id)
+            .iter()
+            .any(|(_, r)| r == "review_pass"))
+        .await
+    );
 }

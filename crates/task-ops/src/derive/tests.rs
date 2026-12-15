@@ -69,6 +69,94 @@ fn prior_review_from_events_empty_when_no_verdicts() {
     assert!(prior_review_from_events(&[]).is_empty());
 }
 
+/// `ReviewTargetAdvanced`（対象が進んで適用しなかった判定）。`discarded` は条件 1 の `(合否, 理由)`。
+fn discarded(review_run: &str, findings: &[(bool, &str)]) -> Event {
+    Event::ReviewTargetAdvanced {
+        review_run: review_run.into(),
+        repo_id: task_core::RepoId::new(),
+        reviewed_sha: "c".repeat(40),
+        target_sha: "t".repeat(40),
+        attempt: 1,
+        discarded: findings
+            .iter()
+            .map(|(pass, reason)| DiscardedVerdict {
+                criterion_idx: 1,
+                pass: *pass,
+                reason: (*reason).into(),
+            })
+            .collect(),
+    }
+}
+
+fn numbered(events: Vec<Event>) -> Vec<(u64, Event)> {
+    events
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| (i as u64, e))
+        .collect()
+}
+
+/// 不変条件（ADR 2026-12-15-stale-review-findings-carried D2）: 手直しの worker の `prior_review` は、最後に適用した
+/// review の判定（従来どおり criterion の順）の後ろに、その review の前と後に対象が進んで適用しなかった判定の指摘を
+/// 印付きで持つ。1 つ前の適用した review より前の指摘は、その review と worker に渡り済みなので持たない。
+/// 既存の試験で検出できない理由: 既存の試験は `ReviewVerdict` だけの列で、`ReviewTargetAdvanced` を見ない。
+#[test]
+fn prior_review_from_events_appends_findings_of_discarded_verdicts() {
+    let events = numbered(vec![
+        discarded("rev-0", &[(false, "older finding")]),
+        verdict("rev-1", 1, false, "applied 1"),
+        discarded(
+            "rev-2",
+            &[
+                (false, "first finding"),
+                (true, "health:x (advisory): note"),
+            ],
+        ),
+        verdict("rev-3", 1, false, "applied 3"),
+        verdict("rev-3", 0, true, "applied 3-0"),
+        discarded("rev-4", &[(false, "after the last review")]),
+    ]);
+    let prior = prior_review_from_events(&events);
+    let reasons: Vec<&str> = prior.iter().map(|p| p.reason.as_str()).collect();
+    assert_eq!(reasons[..2], ["applied 3-0", "applied 3"]);
+    assert_eq!(prior.len(), 5, "{reasons:?}");
+    for (note, (pass, tail)) in prior[2..].iter().zip([
+        (false, "] first finding"),
+        (true, "] health:x (advisory): note"),
+        (false, "] after the last review"),
+    ]) {
+        assert_eq!((note.criterion, note.pass), (1, pass));
+        assert!(
+            note.reason.starts_with(DISCARDED_REVIEW_NOTE_PREFIX),
+            "{}",
+            note.reason
+        );
+        assert!(note.reason.ends_with(tail), "{}", note.reason);
+        assert!(note.reason.contains(&"c".repeat(12)), "{}", note.reason);
+    }
+    assert!(!reasons.iter().any(|r| r.contains("older finding")));
+}
+
+/// 不変条件（同 D3）: 次の reviewer の入力は、最後に適用した review の後に適用しなかった判定の指摘だけ（stale が続けば
+/// 全部）。適用した review があれば空に戻る。
+#[test]
+fn stale_review_findings_are_those_after_the_last_applied_review() {
+    let events = numbered(vec![
+        discarded("rev-0", &[(false, "older finding")]),
+        verdict("rev-1", 1, false, "applied 1"),
+        discarded("rev-2", &[(false, "first finding")]),
+        discarded("rev-3", &[]),
+        discarded("rev-4", &[(false, "second finding")]),
+    ]);
+    let findings = stale_review_findings(&events);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings[0].reason.ends_with("] first finding"));
+    assert!(findings[1].reason.ends_with("] second finding"));
+    let mut applied = events.clone();
+    applied.push((5, verdict("rev-5", 1, true, "applied 5")));
+    assert!(stale_review_findings(&applied).is_empty());
+}
+
 #[test]
 fn answers_from_events_collects_in_order() {
     let events: Vec<(u64, Event)> = vec![

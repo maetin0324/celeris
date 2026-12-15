@@ -3,6 +3,7 @@
 use super::*;
 
 mod commit_refs;
+mod stale_findings;
 
 /// ADR-0090 D5: planner の leaf の基準に足す 1 段落（数時間かかるクラスタ job の扱い）。
 pub const CLUSTER_JOB_PLANNER_GUIDANCE: &str = "**Long cluster jobs (PBS / Slurm / NQSV, ADR-0090)**: a unit that \
@@ -1890,6 +1891,7 @@ fn build_review_prompt(task: &Task, context: &RunContext, run_id: &str, artifact
                 ));
             }
             out.push('\n');
+            out.push_str(&stale_findings::section(context));
             out.push_str(&crate::change_rules::review::health_section(review));
             // ADR 2026-11-17-boundary-change-risk-review 付記 (i): final review の `diff_design` は、上の人の決定・
             // check・evidence・health の節を保ったまま差分の設計の節を足す（`None` なら空文字列）。

@@ -2076,6 +2076,12 @@ export type DiffStat = {
   "files": number;
 };
 
+export type DiscardedVerdict = {
+  "criterion_idx": number;
+  "pass": boolean;
+  "reason": string;
+};
+
 export type DiscoverBody = {
   "source"?: string | null;
 };
@@ -2393,6 +2399,7 @@ export type Event = {
   "type": "required_checks_evaluated";
 } | {
   "attempt": number;
+  "discarded"?: Array<DiscardedVerdict>;
   "repo_id": RepoId;
   "review_run": string;
   "reviewed_sha": string;

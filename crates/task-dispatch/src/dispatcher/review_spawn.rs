@@ -9,45 +9,6 @@ use crate::review_decision;
 use task_core::strategy_critic::critic_subjects;
 use task_worker::check_slots::CheckLimits;
 
-/// ADR-0118 D4 付記 / ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D3・D4: 直近の遷移（自動の
-/// 再レビューの遷移を除く）または再開（`ReviewResyncResumed`）以後の stale（`ReviewTargetAdvanced`）の数、
-/// その最後の記録、上限で止めた記録（`ReviewResyncHalted`）。自動の再レビュー（root delivery の
-/// `request_rereview`）は `Transitioned{rereview}` の直後に同じ transaction で `ReviewTargetAdvanced` を残すので
-/// 数え直さない。
-fn pre_review_stale_state(events: &[Event]) -> (u32, Option<&Event>, Option<&Event>) {
-    let mut count = 0;
-    let mut last = None;
-    let mut halted = None;
-    for (i, event) in events.iter().enumerate() {
-        match event {
-            Event::ReviewTargetAdvanced { .. } => {
-                count += 1;
-                last = Some(event);
-            }
-            // 配送からの再 review は review_pass → done → rereview の循環になる。review_pass は
-            // 「合格を記録した」だけで stale の連鎖を終えないので数え直さない（ADR 2026-11-06-reuse-pass-delivery-review-run）。
-            Event::Transitioned { reason, .. }
-                if reason != "review_pass"
-                    && !matches!(events.get(i + 1), Some(Event::ReviewTargetAdvanced { .. })) =>
-            {
-                count = 0;
-                last = None;
-                halted = None;
-            }
-            Event::ReviewResyncResumed { .. } => {
-                count = 0;
-                last = None;
-                halted = None;
-            }
-            Event::ReviewResyncHalted { .. } => {
-                halted = Some(event);
-            }
-            _ => {}
-        }
-    }
-    (count, last, halted)
-}
-
 /// ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D2: `git diff --name-only -z --no-renames a b`。
 /// git が起きない・失敗・path が UTF-8 でないときは `Err`（再利用しない側に倒す）。
 fn changed_files_between(dir: &Path, a: &str, b: &str) -> Result<Vec<String>, String> {
@@ -270,10 +231,13 @@ impl Dispatcher {
                 &self.store.events_for(t.id)?,
             )));
         }
+        // ADR 2026-12-15-stale-review-findings-carried D3: 対象が進んで適用しなかった判定の指摘。
+        let stale_findings = stale_review_findings(&self.store.events_for(task.id)?);
         Ok(crate::review::ReviewHumanInputs {
             decisions,
             answers,
             lineage,
+            stale_findings: to_prior_review(stale_findings),
         })
     }
 
@@ -1038,10 +1002,8 @@ impl Dispatcher {
         Ok(true)
     }
 
-    /// ADR-0118 D4 付記: stale（target 再進行・delivery の base/head 不一致・検査後の snapshot 変化）。
-    /// `ReviewTargetAdvanced`（検査した SHA と今の target の両方）と理由を残し、遷移はしない（attempts を
-    /// 消費しない）。task は reviewing のまま、次の tick の review 入口が再 sync → 全 checks → reviewer を
-    /// やり直す。上限は [`Self::target_resync_exhausted`] が見る。
+    /// ADR-0118 D4 付記: review の前の stale（同期中の target 再進行・delivery の base/head 不一致）。判定は無いので
+    /// 引き継ぐ指摘も無い（[`Self::defer_stale_verdict`] に空で渡す）。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn defer_stale_review(
         &self,
@@ -1053,22 +1015,46 @@ impl Dispatcher {
         target_sha: &str,
         reason: &str,
     ) -> Result<(), DispatchError> {
+        let stale = crate::review::TargetStale {
+            repo_id,
+            reviewed_sha: reviewed_sha.to_owned(),
+            target_sha: target_sha.to_owned(),
+            reason: reason.to_owned(),
+        };
+        self.defer_stale_verdict(task_id, run_id, review_run, &stale, Vec::new())
+    }
+
+    /// ADR-0118 D4 付記: stale（target 再進行・delivery の base/head 不一致・検査後の snapshot 変化）。
+    /// `ReviewTargetAdvanced`（検査した SHA と今の target の両方）と理由を残し、遷移はしない（attempts を
+    /// 消費しない）。task は reviewing のまま、次の tick の review 入口が再 sync → 全 checks → reviewer を
+    /// やり直す。上限は [`Self::target_resync_exhausted`] が見る。ADR 2026-12-15-stale-review-findings-carried D1:
+    /// 検査の後の stale は、適用しない判定の指摘（`discarded`）を同じ event に残し、次の reviewer と worker に渡す。
+    pub(super) fn defer_stale_verdict(
+        &self,
+        task_id: TaskId,
+        run_id: &str,
+        review_run: &str,
+        stale: &crate::review::TargetStale,
+        discarded: Vec<task_core::DiscardedVerdict>,
+    ) -> Result<(), DispatchError> {
         let events: Vec<Event> = self
             .store
             .events_for(task_id)?
             .into_iter()
             .map(|(_, e)| e)
             .collect();
-        let (count, _, _) = pre_review_stale_state(&events);
-        tracing::warn!(%task_id, %reason, "review snapshot is stale; re-syncing before review (ADR-0118 D4)");
+        let (count, _, _) = review_decision::pre_review_stale_state(&events);
+        let reason = &stale.reason;
+        tracing::warn!(%task_id, %reason, findings = discarded.len(), "review snapshot is stale; re-syncing before review (ADR-0118 D4)");
         self.store.append_event(
             task_id,
             &Event::ReviewTargetAdvanced {
                 review_run: review_run.to_owned(),
-                repo_id,
-                reviewed_sha: reviewed_sha.to_owned(),
-                target_sha: target_sha.to_owned(),
+                repo_id: stale.repo_id,
+                reviewed_sha: stale.reviewed_sha.clone(),
+                target_sha: stale.target_sha.clone(),
                 attempt: count + 1,
+                discarded,
             },
         )?;
         self.store.append_event(
@@ -1261,7 +1247,7 @@ impl Dispatcher {
             .map(|(_, e)| e)
             .collect();
         let (first, halted) = match review_decision::resync_gate(
-            pre_review_stale_state(&events),
+            review_decision::pre_review_stale_state(&events),
             task_ops::delivery::MAX_TARGET_RESYNCS,
         ) {
             review_decision::ResyncGate::Proceed { clear_halt } => {

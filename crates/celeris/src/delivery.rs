@@ -579,6 +579,7 @@ fn request_rereview(
         reviewed_sha: reviewed.clone(),
         target_sha: target.into(),
         attempt: restale + 1,
+        discarded: Vec::new(),
     };
     let mut d = old.clone();
     d.decision = None;

@@ -693,6 +693,49 @@ fn change_rules_retire_planner_check_guidance_drops_the_repo_rule_copies() {
     }
 }
 
+/// 不変条件（ADR 2026-12-15-stale-review-findings-carried D3）: final review の reviewer run の `context.prior_review`
+/// （対象が進んで適用しなかった判定の指摘）は、判定の基準を変えない入力の節として prompt に出る。無ければ節は出ない。
+/// 既存の試験で検出できない理由: review の prompt はこれまで `prior_review` を出さず、試験も見ていなかった。
+#[test]
+fn review_prompt_lists_findings_of_a_discarded_verdict() {
+    let mut task = crate::protocol::tests::sample_task();
+    task.kind = task_core::TaskKind::Review;
+    let review = Some(crate::protocol::ReviewRequest::default());
+    let without = RunContext {
+        review: review.clone(),
+        ..RunContext::default()
+    };
+    let heading = "## Findings of an earlier review that celeris did not apply";
+    assert!(!build_prompt(&task, &without, "run-review", "artifacts").contains(heading));
+    let context = RunContext {
+        review,
+        prior_review: vec![
+            crate::protocol::PriorReview {
+                criterion: 5,
+                pass: false,
+                reason: "[not applied: review run r1 ...] table celeris_instances does not exist"
+                    .into(),
+            },
+            crate::protocol::PriorReview {
+                criterion: 5,
+                pass: true,
+                reason: "health:x (advisory): note".into(),
+            },
+        ],
+        ..RunContext::default()
+    };
+    let prompt = build_prompt(&task, &context, "run-review", "artifacts");
+    for expected in [
+        heading,
+        "judge every criterion against the current candidate exactly as usual",
+        "state in the verdict reason of that criterion whether it still holds",
+        "- criterion 5: fail: [not applied: review run r1 ...] table celeris_instances does not exist",
+        "- criterion 5: advisory: health:x (advisory): note",
+    ] {
+        assert!(prompt.contains(expected), "missing {expected:?}: {prompt}");
+    }
+}
+
 #[test]
 fn review_prompt_includes_human_decisions_and_check_results() {
     let mut task = crate::protocol::tests::sample_task();

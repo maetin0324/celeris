@@ -95,6 +95,15 @@ pub struct TargetSweepRootReport {
     pub by_reason: TargetSweepByReason,
 }
 
+/// ADR 2026-12-15-stale-review-findings-carried D1: `Event::ReviewTargetAdvanced` に残す、適用しなかった判定の 1 件
+/// （`ReviewVerdict` と同じ欄）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiscardedVerdict {
+    pub criterion_idx: usize,
+    pub pass: bool,
+    pub reason: String,
+}
+
 /// `Event::TargetSweepRan` の skip 1 件（例: `reason = "build_in_progress"`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TargetSweepSkip {
@@ -206,6 +215,11 @@ pub enum Event {
         reviewed_sha: String,
         target_sha: String,
         attempt: u32,
+        /// ADR 2026-12-15-stale-review-findings-carried D1: 判定を適用しなかった review の指摘（不合格の verdict と
+        /// advisory）。次の reviewer の入力と手直しの worker の `prior_review` に引き継ぐ。review の前の stale・配送の
+        /// 再 review・導入前の event は空。
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        discarded: Vec<DiscardedVerdict>,
     },
     /// ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D1: reviewer 条件（`Check::Reviewer`）を
     /// 全部合格にした review の snapshot（基底 `target_sha`・候補 `reviewed_sha`）。検査後の stale でも残す。

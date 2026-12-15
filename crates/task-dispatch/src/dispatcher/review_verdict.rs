@@ -158,18 +158,16 @@ impl Dispatcher {
                 }
             }
         }
-        // ADR-0118 D4 付記: 検査中に review snapshot が変わった判定は適用しない（stale は不合格ではない）。
-        // attempts を消費せず reviewing のまま、次の tick の review 入口で再 sync → 再 check → 再 review。
+        // ADR-0118 D4 付記: 検査中に review snapshot が変わった判定は適用しない（stale は不合格ではない）。attempts を消費
+        // せず reviewing のまま再 sync → 再 check → 再 review。指摘は引き継ぐ（ADR 2026-12-15-stale-review-findings-carried）。
         let stale = outcome.target_stale.take().filter(|_| !discarded);
         if let Some(stale) = &stale {
-            self.defer_stale_review(
+            self.defer_stale_verdict(
                 task_id,
                 &run_id,
                 &review_run,
-                stale.repo_id,
-                &stale.reviewed_sha,
-                &stale.target_sha,
-                &stale.reason,
+                stale,
+                review_decision::discarded_findings(&outcome.verdicts),
             )?;
         }
         // 判定を適用しない 3 つの場合（reviewing でない・計画が開き直された・stale）は reviewer run を Cancelled で閉じる。

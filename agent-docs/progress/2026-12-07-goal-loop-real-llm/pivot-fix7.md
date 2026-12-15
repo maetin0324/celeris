@@ -188,11 +188,18 @@ closeout の提出時の HEAD で実行した。closeout の差分は文書 2 fi
 ### unit adr-d2 の検査
 
 ADR の D2 の文を `driver.py` の `finish`・`note_open_decisions_at_end`・`main` の終わりと突き合わせ、食い違いが無いことを読んで確かめた。
-変えた file は ADR とこの記録の 2 つだけである。次の検査は unit adr-d2 の提出時の HEAD で実行した。
+変えた file は ADR とこの記録の 2 つだけである。次の検査は unit adr-d2 の提出時の HEAD で実行した
+（`test-affected.sh` と clippy は、この表を書き足す commit の直前の HEAD で実行した。差は表の行だけである）。
 
 | command | 結果 |
 |---|---|
-| （実行中） | |
+| `sh scripts/dev/check-doc-links.sh` | exit 0（`check-doc-links: ok`） |
+| `sh scripts/dev/check-adr-numbers.sh` | exit 0（`check-adr-numbers: ok (496 files)`） |
+| `sh scripts/dev/progress-index.sh --check` | exit 0（`progress-index --check: ok`） |
+| `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py -k open_decisions_at_end` | exit 0（6 件 OK） |
+| `bash scripts/dev/test-affected.sh` | exit 0（226 秒。「試験対象の変更なし（docs のみ等）」、repo-health verdict=pass・new 0・fail_grade 0、検査器の試験 126 件 OK） |
+| `cargo clippy --workspace -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0（差分なし） |
 
 ## runbook の追記
 

@@ -91,3 +91,12 @@ DB・config・systemd の変更は無い。昇格の後に次を読む。
 2. §18・§20〜§22 の worker の表のうち、規則が同じ部分（鍵ごとの worker・答え・捨てる時刻・試験の既定）を `offtick_answers` に寄せる整理。
 3. 評価 run の用意と handoff の重なり（上の未解決事項）: 試行の dir に用意の印（pid と instance id）を置き、別の instance の用意が生きている間は
    消さずに待つ。
+
+## 提出時の HEAD の検査（commit『offtick-rest record: ADR §23 と進捗を書く』の時点。この節を足す commit は進捗だけ）
+- `bash scripts/dev/test-affected.sh` → exit 0（1118 s）。対象 crate: celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・
+  task-ops・task-worker。nextest 7414 passed（22 slow）・33 skipped。web の typecheck（tsc -b）と unit 試験も走った（task-ops の変更のため）。
+  script bundle の SKIP 0 件。終わりの `rm: cannot remove …/own-eval: Permission denied` は scratch の片付けの既存の出力で、exit に影響しない。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（約 2 分。出た警告は vendor の deno_core の deprecated だけ）。
+- `cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/check-health.sh` → exit 0（`repo_health_gate: all checks passed`）。
+- `sh scripts/dev/progress-index.sh --check` → ok。

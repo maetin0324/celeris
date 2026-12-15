@@ -80,3 +80,7 @@ stale の数が `MAX_TARGET_RESYNCS` を超えたら、`WorkerProgress` の印�
 - `crates/task-ops/src/{daemon,inbox,human_inbox}.rs`、`crates/task-api/src/inbox_notifications.rs`、`web/features/inbox/inbox-model.ts`。
 - `crates/task-api/src/handlers/task_actions.rs`・`crates/task-ops/src/comment.rs`: reviewing の停止中の rereview。
 - `crates/celeris/src/delivery.rs`: D5。`crates/celeris/src/config/dispatch.rs`: `[review] resync_quiet_secs`。
+
+## 付記 2026-12-15: 捨てた判定の指摘の引き継ぎ
+
+D1 の stale（検査の後に snapshot が変わった review）で捨てる判定の指摘（不合格の verdict と health の advisory）は `ReviewTargetAdvanced.discarded` に残り、次の reviewer と手直しの worker に渡る（[ADR 2026-12-15-stale-review-findings-carried](2026-12-15-stale-review-findings-carried.md)）。D2 の流用の条件・D3 の停止と再開・D4 の数え方は変えない。不合格を捨てた review は `ReviewerPassed` を残さないので、流用の材料を作らない。

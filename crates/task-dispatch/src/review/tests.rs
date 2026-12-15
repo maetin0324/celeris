@@ -785,8 +785,7 @@ fn reviewer_run(adapter: Arc<dyn WorkerAdapter>) -> ReviewerRun {
         sink: Box::new(RecordingSink::default()),
         hint: reviewer_hint(),
         subject_genre: None,
-        session: None,
-        session_diff: Vec::new(),
+        session: Default::default(),
         token_budget: None,
         material: Default::default(),
     }
@@ -901,8 +900,7 @@ async fn reviewer_provider_failure_is_reported_instead_of_failing_criteria() {
         sink: Box::new(RecordingSink::default()),
         hint: reviewer_hint(),
         subject_genre: None,
-        session: None,
-        session_diff: Vec::new(),
+        session: Default::default(),
         token_budget: None,
         material: Default::default(),
     };

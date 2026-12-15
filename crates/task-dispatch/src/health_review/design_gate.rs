@@ -514,8 +514,8 @@ async fn run_side_reviewer(
             skills: run.skills.clone(),
             review: Some(review),
             subject_genre: run.subject_genre.clone(),
-            session: run.session.clone(),
-            session_diff: run.session_diff.clone(),
+            session: run.session.handle.clone(),
+            session_diff: run.session.diff.clone(),
             // ADR 2026-11-21-ancestor-objective-in-prompts D3: 対象 task の祖先の目的と受入条件の全文。
             lineage,
             ..RunContext::default()

@@ -1815,6 +1815,17 @@ fn cluster_context_is_carried_into_continuing_cos_sessions() {
     assert_eq!(first.clusters[0].id, "pegasus");
 
     // 2 本目（継続 = resume）: brief などの全量前置きは空になるが、クラスタ一覧は毎回渡す。
+    // 1 本目の run が終わった（worker_finish の `node_session_touch`）。run を終えていない行は resume しない
+    // （ADR 2026-12-15-node-session-open-at-launch D2）。
+    store
+        .node_session_touch(
+            task_core::COS_ID,
+            SessionKind::Conversation,
+            None,
+            0,
+            OffsetDateTime::now_utc(),
+        )
+        .unwrap();
     let second = d
         .run_extras_reading_lineage(&to_secretary, None, None, "claude-code")
         .unwrap();

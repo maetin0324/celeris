@@ -956,7 +956,7 @@ async fn resolve_node_session_self_heals_a_non_uuid_claude_code_session_id() {
         .node_session_touch("cos", SessionKind::Conversation, None, 10, now)
         .unwrap();
 
-    let (fresh, _summary) = d
+    let choice = d
         .resolve_node_session(
             "cos",
             SessionKind::Conversation,
@@ -966,7 +966,7 @@ async fn resolve_node_session_self_heals_a_non_uuid_claude_code_session_id() {
             now,
         )
         .unwrap();
-    let fresh = fresh.unwrap();
+    let fresh = choice.handle.unwrap();
     assert!(
         !fresh.resume,
         "an invalid stored session id must never be resumed"
@@ -978,7 +978,18 @@ async fn resolve_node_session_self_heals_a_non_uuid_claude_code_session_id() {
         fresh.session_id
     );
 
-    // 壊れた行は retire され、新しい（0 turns の）行に置き換わっている。
+    // ADR 2026-12-15-node-session-open-at-launch D1: 決めた時点では書かない。run の起動時の apply で壊れた行は retire され、
+    // 新しい（0 turns の）行に置き換わる。
+    let before_launch = store
+        .node_session_active("cos", SessionKind::Conversation, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(before_launch.session_id, "01M323X6TJQSFEP0MKXABWVY78");
+    choice
+        .open
+        .expect("a fresh decision carries its row")
+        .apply()
+        .unwrap();
     let after = store
         .node_session_active("cos", SessionKind::Conversation, None)
         .unwrap()

@@ -67,12 +67,11 @@ pub struct ReviewerRun {
     /// 固定」の規約が出る（`claude_code::harness_artifacts_section_for_review`）。
     pub subject_genre: Option<task_worker::GenreContext>,
     /// ADR-0054 D1（Phase 67）: 部署の根ノード（engineering/research/operations）の**継続セッション**
-    /// （`kind = lead`）。対象タスクに部署が無い、またはアダプタが継続に対応しないときは `None`
-    /// （前置きは Phase 66 までとバイト単位で同じ）。ディスパッチャが `resolve_node_session` で決める。
-    pub session: Option<task_worker::protocol::SessionHandle>,
-    /// ADR-0054 D1: `session` が継続中（`resume = true`）なら前回以降の差分、新規（`resume = false`）で
-    /// 要約が要るときは前セッションの要約。どちらでもなければ空。
-    pub session_diff: Vec<String>,
+    /// （`kind = lead`）の決定（handle・前置きの差分か要約）。対象タスクに部署が無い、またはアダプタが継続に対応しない
+    /// ときは空（前置きは Phase 66 までとバイト単位で同じ）。ディスパッチャが `resolve_node_session` で決める。
+    /// ADR 2026-12-15-node-session-open-at-launch D1: 新規の行（`open`）は reviewer の process を起こす直前
+    /// （[`run_within_token_budget`]）に書く。起こさなかった回（見送り・決定的な条件の不合格）は行を残さない。
+    pub session: crate::sessions::NodeSessionChoice,
     /// ADR 2026-10-20-mlsys-main2-fixes D1-3: 対象 task の木に token 予算があれば、この reviewer run を途中の
     /// 累積 usage で止める watch（sink が同じ watch に `UsageProgress` を渡す）。予算が無ければ `None`。
     pub(crate) token_budget: Option<Arc<crate::dispatcher::token_budget::TokenBudgetWatch>>,
@@ -1340,17 +1339,22 @@ pub(crate) async fn run_within_token_budget(
     req: RunRequest,
     run: &ReviewerRun,
 ) -> Result<RunOutcome, task_worker::AdapterError> {
+    let stopped = |watch: &crate::dispatcher::token_budget::TokenBudgetWatch| RunOutcome {
+        terminal: watch.terminal(),
+        exit_code: None,
+    };
+    if let Some(watch) = run.token_budget.as_ref().filter(|w| w.exceeded()) {
+        return Ok(stopped(watch));
+    }
+    // ADR 2026-12-15-node-session-open-at-launch D1: 新規の Lead セッションの行は process を起こすここで書く。書けなくても
+    // 判定は止めない（行が無ければ次の reviewer run も新規になる）。
+    if let Some(Err(e)) = run.session.open.as_ref().map(|o| o.apply()) {
+        tracing::warn!(run_id = %run.run_id, error = %e, "failed to record the new lead session; reviewing on it anyway");
+    }
     let running = adapter.run(req, &run.run_id, run.limits, run.sink.as_ref());
     let Some(watch) = &run.token_budget else {
         return running.await;
     };
-    let stopped = || RunOutcome {
-        terminal: watch.terminal(),
-        exit_code: None,
-    };
-    if watch.exceeded() {
-        return Ok(stopped());
-    }
     tokio::pin!(running);
     tokio::select! {
         biased;
@@ -1358,7 +1362,7 @@ pub(crate) async fn run_within_token_budget(
             if task_worker::kill_tree_with(&run.run_id, run.limits.kill_grace, None) {
                 tokio::time::sleep(run.limits.kill_grace).await;
             }
-            Ok(stopped())
+            Ok(stopped(watch))
         },
         outcome = &mut running => outcome,
     }
@@ -1422,8 +1426,8 @@ async fn run_reviewer_inner(
             subject_genre: subject_genre.clone(),
             // ADR-0054 D1（Phase 67）: 部署の根ノードの継続セッション（`kind = lead`）。部署が無い・
             // アダプタが対応しない run では `None` / 空（Phase 66 までとバイト単位で同じ）。
-            session: run.session.clone(),
-            session_diff: run.session_diff.clone(),
+            session: run.session.handle.clone(),
+            session_diff: run.session.diff.clone(),
             // ADR-0033 D4 / D6: Reviewer run は「人」ではなく独立した判定なので、役職・記憶・やり取り・
             // 組織図は渡さない（判定は成果物と条件だけで決める）。
             ..RunContext::default()

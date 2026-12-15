@@ -1515,9 +1515,9 @@ impl Dispatcher {
             account_book: account_adapter.and_then(|a| self.account_book(a)),
             session_key,
         };
-        // ADR-0054 D1（Phase 67）: 部署の根ノードはレビュー・切り分け run を継続セッション
-        // （`kind = lead`）で走らせる。store のエラーはレビューそのものを止めない（継続無しで走らせる）。
-        let (session, session_diff) = match &department {
+        // ADR-0054 D1（Phase 67）: 部署の根ノードはレビュー・切り分け run を継続セッション（`kind = lead`）で走らせる（新規の
+        // 行は起動時に書く。ADR 2026-12-15-node-session-open-at-launch D1）。store のエラーは review を止めない（継続無し）。
+        let session = match &department {
             Some(dept_id) => match self.resolve_node_session(
                 dept_id,
                 task_core::SessionKind::Lead,
@@ -1529,10 +1529,10 @@ impl Dispatcher {
                 Ok(v) => v,
                 Err(e) => {
                     tracing::warn!(task_id = %task.id, department = %dept_id, error = %e, "failed to resolve the department lead session; reviewing without one");
-                    (None, Vec::new())
+                    Default::default()
                 }
             },
-            None => (None, Vec::new()),
+            None => Default::default(),
         };
         tracing::info!(task_id = %task.id, %review_run_id, harness = %pick.harness, source = %pick.candidate.source, model = %pick.candidate.model, account = %account, "starting reviewer run");
         // ADR 2026-10-07-build-tmp-hygiene 付記 A1（2026-10-09）: reviewer は反証の self-execution で cargo を
@@ -1564,7 +1564,6 @@ impl Dispatcher {
                     .and_then(|id| GenreSpec::find(&self.config.genres, id))
                     .map(|g| GenreContext::from_spec(g, &self.config.roles)),
                 session,
-                session_diff,
                 token_budget,
                 material: Default::default(),
             },

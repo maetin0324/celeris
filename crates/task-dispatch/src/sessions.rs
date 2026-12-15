@@ -1,10 +1,14 @@
 //! ADR-0054 D1（Phase 67）: ノードごとの継続セッションの**決定的な判断**（純粋関数、I/O 無し）。
 //!
-//! 実際の読み書き（`node_sessions` の作成・引退・前回以降の差分の取り出し）は
-//! `Dispatcher::resolve_node_session`（`dispatcher.rs`）が行う。ここに置くのは、テストしやすい形の
-//! 「続けるか、新しく作るか」の判断と、前置きに出す差分・要約の行の組み立てだけ。
+//! 現役の行と前回以降の差分の読み出しは `Dispatcher::resolve_node_session`（`dispatcher/run_context.rs`）が行う。ここに
+//! 置くのは、テストしやすい形の「続けるか、新しく作るか」の判断、前置きに出す差分・要約の行の組み立て、新規の行を
+//! run の起動時に書く [`SessionOpen`]（ADR 2026-12-15-node-session-open-at-launch D1）。
 
-use task_core::{BudgetKind, Event, MessageRole, NodeSession, RunEnd, WorkUnitSession};
+use std::sync::Arc;
+
+use task_core::{
+    BudgetKind, Event, MessageRole, NodeSession, RunEnd, SqliteStore, StoreError, WorkUnitSession,
+};
 use task_worker::WorkerAdapter;
 use time::OffsetDateTime;
 
@@ -39,8 +43,10 @@ pub enum FreshReason {
     AccountChanged,
     /// `approx_tokens`（run の usage の累計）が `rollover_tokens` を超えた。
     RolloverExceeded,
-    /// 直前の run がこのセッションの resume に失敗した（アダプタがセッション不明・拒否を報告した）。
-    ResumeFailed,
+    /// ADR 2026-12-15-node-session-open-at-launch D2: 現役の行が run を 1 回も終えていない（`turns = 0`）。その会話が
+    /// harness 側に在るとは限らない（作った run が process を起こす前に落ちた・旧い版が見送った pick で作った行）ので
+    /// resume しない。
+    NeverUsed,
     /// ADR-0054 Phase 67b 追記: 保存されている `session_id` がこのアダプタでは使えない形式
     /// （`claude-code` なのに UUID でない。本番で ULID を渡していた Phase 67 の事故の自己修復）。
     /// 壊れた行を retire し、新しく発行し直す。
@@ -55,22 +61,18 @@ impl FreshReason {
     }
 }
 
-/// 決定的な判断（純粋関数）。`active` は今の現役セッション（無ければ `None`）。`resume_failed` は、
-/// 直前の run がこのセッションの resume に失敗した（アダプタがセッション不明/拒否を報告した）ことを
-/// 呼び出し側が検出して渡す。
+/// 決定的な判断（純粋関数）。`active` は今の現役セッション（無ければ `None`）。resume の拒否はここの入力に
+/// しない: run の中で harness が拒否を報告した時点で sink（`EventSink::session_resume_failed`）が行を retire するので、
+/// 次の判断では `active` が無い（ADR 2026-12-15-node-session-open-at-launch D3）。
 pub fn decide(
     active: Option<&NodeSession>,
     adapter_id: &str,
     account: Option<&str>,
     rollover_tokens: u64,
-    resume_failed: bool,
 ) -> SessionAction {
     let Some(active) = active else {
         return SessionAction::Fresh(FreshReason::NoActive);
     };
-    if resume_failed {
-        return SessionAction::Fresh(FreshReason::ResumeFailed);
-    }
     if active.adapter != adapter_id {
         return SessionAction::Fresh(FreshReason::AdapterChanged);
     }
@@ -82,10 +84,70 @@ pub fn decide(
     if active.account_id.as_deref() != account {
         return SessionAction::Fresh(FreshReason::AccountChanged);
     }
+    if active.turns == 0 {
+        return SessionAction::Fresh(FreshReason::NeverUsed);
+    }
     if active.approx_tokens as u64 >= rollover_tokens {
         return SessionAction::Fresh(FreshReason::RolloverExceeded);
     }
     SessionAction::Resume
+}
+
+/// ADR 2026-12-15-node-session-open-at-launch D1: [`SessionAction::Fresh`] の決定で書く `node_sessions` の行。決めた時点
+/// （reviewer の選択・run の文脈の組み立て）では書かず、その session を渡す run の process を起こす直前に
+/// [`SessionOpen::apply`] で書く。決めた後に run を起こさない経路（review の見送り・決定的な条件の不合格・合格の再利用）
+/// は行を残さない。
+pub struct SessionOpen {
+    store: Arc<SqliteStore>,
+    row: NodeSession,
+}
+
+impl SessionOpen {
+    pub fn new(store: Arc<SqliteStore>, row: NodeSession) -> Self {
+        Self { store, row }
+    }
+
+    /// 同じ `(node_id, kind, project_id)` の現役の行を retire し、この行を現役にする（作成・最終使用の時刻は今）。
+    pub fn apply(&self) -> Result<(), StoreError> {
+        let now = OffsetDateTime::now_utc();
+        let row = NodeSession {
+            created_at: now,
+            last_used_at: now,
+            ..self.row.clone()
+        };
+        let (node, kind, project) = (&row.node_id, row.kind, row.project_id);
+        self.store.node_session_retire(node, kind, project, now)?;
+        self.store.node_session_create(&row)
+    }
+}
+
+/// 継続セッションの決定（`Dispatcher::resolve_node_session` の戻り値）。対応しない adapter では全欄が空。
+#[derive(Debug, Default)]
+pub struct NodeSessionChoice {
+    pub handle: Option<task_worker::protocol::SessionHandle>,
+    /// 継続中なら前回以降の差分、新規で要約が要るときは前セッションの要約。どちらでもなければ空。
+    pub diff: Vec<String>,
+    /// 新規の決定なら、run の process を起こす直前に書く行（[`SessionOpen`]）。
+    pub open: Option<SessionOpen>,
+}
+
+impl NodeSessionChoice {
+    /// run が既に確定した呼び出し元（lease と WorkerStarted の後に文脈を組む CoS の対話 run）が、新規の行をその場で書いて
+    /// handle と前置きの行を取り出す。
+    pub fn opened(
+        self,
+    ) -> Result<(Option<task_worker::protocol::SessionHandle>, Vec<String>), StoreError> {
+        self.open.as_ref().map(SessionOpen::apply).transpose()?;
+        Ok((self.handle, self.diff))
+    }
+}
+
+impl std::fmt::Debug for SessionOpen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionOpen")
+            .field("row", &self.row)
+            .finish()
+    }
 }
 
 /// ADR-0054 D1: 継続中セッションの前置きに出す**差分**（前回の run 以降に起きたこと）。純粋関数:

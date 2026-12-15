@@ -71,7 +71,7 @@ impl WorkerAdapter for ConversationLedgerAdapter {
         if req.context.review.is_some() {
             std::fs::write(
                 req.artifacts_dir.join("review.json"),
-                r#"{"verdicts":[{"criterion":0,"pass":true,"reason":"ok"}]}"#,
+                r#"{"verdicts":[{"criterion":0,"pass":true,"reason":"ok"}],"health":{"findings":[]}}"#,
             )
             .unwrap();
         }
@@ -142,7 +142,12 @@ async fn lead_session_unused_review_sync_deferral_does_not_resume_an_unused_sess
         "見送りを挟んだ次の reviewer run は、見送った pick の session（{first_id}）を resume=true で起動しない: {seen:?}"
     );
     assert_eq!(seen.len(), 1, "resume の失敗によるやり直しが無い: {seen:?}");
-    assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Done);
+    let events = store.events_for(task.id).unwrap();
+    assert_eq!(
+        store.get(task.id).unwrap().unwrap().status,
+        Status::Done,
+        "{events:#?}"
+    );
     assert_eq!(
         after_deferral, None,
         "見送った pick は node_sessions に行を残さない"
@@ -201,4 +206,59 @@ async fn lead_session_unused_failed_deterministic_check_leaves_no_session_for_th
         after_failed_review, None,
         "reviewer を起こさなかった review は node_sessions に行を残さない"
     );
+}
+
+/// ADR 2026-12-15-node-session-open-at-launch D2: 旧い版が見送った pick で作り、run を 1 回も終えていない現役の行（本番に残る
+/// `turns = 0` の行）は resume せず、新しい session を決める。行の置き換えは run の起動時（`SessionOpen::apply`）。
+#[tokio::test]
+async fn lead_session_unused_a_leftover_row_without_turns_is_not_resumed() {
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let d = dispatcher(store.clone(), ConversationLedgerAdapter::new(), 1);
+    let now = OffsetDateTime::now_utc();
+    let account = Some("default".to_string());
+    let leftover = task_core::NodeSession::new(
+        "coding",
+        SessionKind::Lead,
+        None,
+        "claude-code",
+        account.clone(),
+        crate::sessions::new_session_id("claude-code"),
+        now,
+    );
+    store.node_session_create(&leftover).unwrap();
+    let resolve = || {
+        d.resolve_node_session(
+            "coding",
+            SessionKind::Lead,
+            None,
+            "claude-code",
+            account.as_deref(),
+            now,
+        )
+        .unwrap()
+    };
+
+    let choice = resolve();
+    let handle = choice.handle.clone().unwrap();
+    assert!(!handle.resume, "turns = 0 の行は resume しない");
+    assert_ne!(handle.session_id, leftover.session_id);
+    assert_eq!(
+        lead_session(&store).map(|s| s.session_id),
+        Some(leftover.session_id.clone()),
+        "決めた時点では行を書かない"
+    );
+    choice.open.expect("新規の決定は行を伴う").apply().unwrap();
+    let active = lead_session(&store).unwrap();
+    assert_eq!(active.session_id, handle.session_id);
+    assert_eq!(active.turns, 0);
+
+    // run を 1 回終えた（`node_session_touch`）行は resume する。
+    store
+        .node_session_touch("coding", SessionKind::Lead, None, 10, now)
+        .unwrap();
+    let resumed = resolve();
+    let handle_after = resumed.handle.unwrap();
+    assert!(handle_after.resume);
+    assert_eq!(handle_after.session_id, handle.session_id);
+    assert!(resumed.open.is_none(), "resume は行を書かない");
 }

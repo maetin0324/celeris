@@ -142,11 +142,10 @@ impl Dispatcher {
         // 分解・委譲できる run（`available_genres` を渡す run と同じ条件）にだけ組織図を渡す。
         // ADR-0046 D6: **CoS の対話 run** にも渡す（誰が何をできるかを見せる。人選はしない）。
         let is_cos_conversation = conversation_addressee == Some(ConversationAddressee::Secretary);
-        // ADR-0054 D1（Phase 67）: CoS の対話は継続セッション（全体で 1 本。`project_id` は常に
-        // `None`。案件を開いているときも前置きに案件の文脈を足すだけでセッションは同じ）。対応しない
-        // アダプタ（claude-code/codex/acp 以外）では継続しない（`None` のまま。前置きは Phase 66 までと
-        // バイト単位で同じ）。organization / node / memory / conversation はこの直後で、継続中
-        // （`resume = true`）なら差分だけにする（毎回流し直さない。D1「前置きは継続中は差分だけ」）。
+        // ADR-0054 D1（Phase 67）: CoS の対話は継続セッション（全体で 1 本。`project_id` は常に `None`。案件を開いていても同じ）。
+        // 対応しないアダプタ（claude-code/codex/acp 以外）では継続しない（前置きは Phase 66 までと同じ）。run は lease と
+        // WorkerStarted で確定済みなので新規の行はここで書く（ADR 2026-12-15-node-session-open-at-launch D1）。organization /
+        // node / memory / conversation はこの直後で、継続中（`resume = true`）なら差分だけにする（D1「前置きは継続中は差分だけ」）。
         let (session, session_diff) = if is_cos_conversation {
             self.resolve_node_session(
                 task_core::COS_ID,
@@ -156,6 +155,7 @@ impl Dispatcher {
                 account,
                 OffsetDateTime::now_utc(),
             )?
+            .opened()?
         } else {
             (None, Vec::new())
         };
@@ -499,9 +499,9 @@ impl Dispatcher {
             .collect()
     }
 
-    /// ADR-0054 D1（Phase 67）: `(node_id, kind, project_id)` の継続セッションを決める・作る・引退させる
-    /// （store の読み書き。判断そのものは `crate::sessions::decide`、純粋・テスト容易）。対応しない
-    /// アダプタでは `(None, vec![])` を返す（このノード・kind は継続セッションを持たない）。
+    /// ADR-0054 D1（Phase 67）: `(node_id, kind, project_id)` の継続セッションを決める（判断は `crate::sessions::decide`）。
+    /// 新規の行は書かず `open` で返す（ADR 2026-12-15-node-session-open-at-launch D1: run の process を起こす直前に書く）。
+    /// 対応しないアダプタでは空を返す（このノード・kind は継続セッションを持たない）。
     pub(super) fn resolve_node_session(
         &self,
         node_id: &str,
@@ -510,59 +510,42 @@ impl Dispatcher {
         adapter_id: &str,
         account: Option<&str>,
         now: OffsetDateTime,
-    ) -> Result<(Option<task_worker::protocol::SessionHandle>, Vec<String>), DispatchError> {
+    ) -> Result<crate::sessions::NodeSessionChoice, DispatchError> {
         if !crate::sessions::adapter_supports_sessions(adapter_id) {
-            return Ok((None, Vec::new()));
+            return Ok(Default::default());
         }
         let active = self.store.node_session_active(node_id, kind, project_id)?;
-        let action = crate::sessions::decide(
-            active.as_ref(),
-            adapter_id,
-            account,
-            self.config.session_rollover_tokens,
-            // ADR-0054 D1: resume の失敗（アダプタがセッション不明/拒否を報告した）の明示検出は
-            // 今回のスコープには含めない（PROGRESS の未解決事項）。供給側失敗として requeue されるだけ。
-            false,
-        );
-        match action {
-            crate::sessions::SessionAction::Resume => {
-                let active = active.expect("SessionAction::Resume implies an active session");
+        let rollover = self.config.session_rollover_tokens;
+        let action = crate::sessions::decide(active.as_ref(), adapter_id, account, rollover);
+        let (session_id, resume, diff, open) = match (action, active) {
+            (crate::sessions::SessionAction::Resume, Some(active)) => {
                 let diff = self.session_diff_since(node_id, active.last_used_at)?;
-                Ok((
-                    Some(task_worker::protocol::SessionHandle {
-                        adapter: adapter_id.to_string(),
-                        session_id: active.session_id.clone(),
-                        resume: true,
-                    }),
-                    diff,
-                ))
+                (active.session_id, true, diff, None)
             }
-            crate::sessions::SessionAction::Fresh(reason) => {
-                if let Some(stale) = &active {
-                    // ADR-0054 Phase 67b 追記: 本番の自己修復（P-67b-1）。`claude-code` の
-                    // `session_id` が UUID でない行（Phase 67 が ULID を渡していた事故）を retire する
-                    // ときは、次の障害調査のためにも必ずログへ残す。
-                    if matches!(reason, crate::sessions::FreshReason::InvalidSessionId) {
-                        tracing::warn!(
-                            node_id,
-                            kind = kind.as_str(),
-                            adapter = adapter_id,
-                            old_session_id = %stale.session_id,
-                            "node_sessions.session_id はこのアダプタでは使えない形式（claude-code は UUID が必要）。\
-                             retire して新しいセッションを作る（ADR-0054 Phase 67b）"
-                        );
-                    }
-                    self.store
-                        .node_session_retire(node_id, kind, project_id, now)?;
+            (crate::sessions::SessionAction::Resume, None) => {
+                return Err(
+                    StoreError::Invalid("session resume without an active row".into()).into(),
+                );
+            }
+            (crate::sessions::SessionAction::Fresh(reason), stale) => {
+                // ADR-0054 Phase 67b 追記: 本番の自己修復（P-67b-1）。`claude-code` の `session_id` が UUID でない行
+                // （Phase 67 が ULID を渡していた事故）を置き換えるときは、次の障害調査のためにも必ずログへ残す。
+                if let (Some(stale), crate::sessions::FreshReason::InvalidSessionId) =
+                    (&stale, reason)
+                {
+                    tracing::warn!(
+                        node_id,
+                        kind = kind.as_str(),
+                        adapter = adapter_id,
+                        old_session_id = %stale.session_id,
+                        "node_sessions.session_id はこのアダプタでは使えない形式（claude-code は UUID が必要）。\
+                         run の起動時に retire して新しいセッションを作る（ADR-0054 Phase 67b）"
+                    );
                 }
-                // claude-code は celeris が id を前もって決める（`--session-id`）。codex / acp は
-                // アダプタが run の途中で初めて確定させるので、確定するまでは空文字（ADR-0054 D1）。
-                // Phase 67b: id の発行は `crate::sessions::new_session_id`（純粋関数、テスト対象）に
-                // 切り出した。Phase 67 まで使っていた `ulid::Ulid::new().to_string()`（ULID）は Claude
-                // Code CLI 2.1.278 が `--session-id`/`--resume` に要求する UUID 形式ではなく、本番の
-                // すべての CoS 対話・部門長レビュー run を壊した（2026-09-21 観測）。
+                // claude-code は celeris が id を前もって決める（`--session-id`）。codex / acp はアダプタが run の途中で
+                // 初めて確定させるので、確定するまでは空文字（ADR-0054 D1。発行は `crate::sessions::new_session_id`）。
                 let session_id = crate::sessions::new_session_id(adapter_id);
-                let new_session = NodeSession::new(
+                let row = NodeSession::new(
                     node_id,
                     kind,
                     project_id,
@@ -571,22 +554,25 @@ impl Dispatcher {
                     session_id.clone(),
                     now,
                 );
-                self.store.node_session_create(&new_session)?;
                 let summary = if reason.needs_summary() {
                     self.session_summary(node_id)?
                 } else {
                     Vec::new()
                 };
-                Ok((
-                    Some(task_worker::protocol::SessionHandle {
-                        adapter: adapter_id.to_string(),
-                        session_id,
-                        resume: false,
-                    }),
-                    summary,
-                ))
+                let open = crate::sessions::SessionOpen::new(self.store.clone(), row);
+                (session_id, false, summary, Some(open))
             }
-        }
+        };
+        let adapter = adapter_id.to_string();
+        Ok(crate::sessions::NodeSessionChoice {
+            handle: Some(task_worker::protocol::SessionHandle {
+                adapter,
+                session_id,
+                resume,
+            }),
+            diff,
+            open,
+        })
     }
 
     /// ADR-0054 D1: 継続中セッションの前置きに出す差分（`since` より後に起きたこと。新しい人の発言・

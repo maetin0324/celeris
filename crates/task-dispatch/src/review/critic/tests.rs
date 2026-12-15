@@ -82,8 +82,7 @@ fn run_with(adapter: Arc<Stub>) -> ReviewerRun {
         sink: Box::new(NullSink),
         hint: reviewer_hint(),
         subject_genre: None,
-        session: None,
-        session_diff: Vec::new(),
+        session: Default::default(),
         token_budget: None,
         material: Default::default(),
     }

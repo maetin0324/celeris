@@ -3,9 +3,11 @@ use super::*;
 /// Phase 67b: `session_id` は `"sess-1"` ではなく有効な UUID を使う（`claude-code` を対象にした
 /// テストが多く、Phase 67b の「`session_id` が UUID でなければ自己修復する」チェックに毎回
 /// 引っかからないようにするため）。id の形式そのものを見るテストは別に用意する。
+/// 前の run が 1 回使った現役の行（`turns = 1`。0 の行は resume しない — [`a_session_no_run_has_finished_on_is_fresh`]）。
 fn session(adapter: &str, account: Option<&str>, tokens: u64) -> NodeSession {
     NodeSession {
         approx_tokens: tokens as i64,
+        turns: 1,
         ..NodeSession::new(
             "cos",
             task_core::SessionKind::Conversation,
@@ -20,7 +22,7 @@ fn session(adapter: &str, account: Option<&str>, tokens: u64) -> NodeSession {
 
 #[test]
 fn no_active_session_is_fresh_without_a_summary() {
-    let action = decide(None, "claude-code", Some("a"), 400_000, false);
+    let action = decide(None, "claude-code", Some("a"), 400_000);
     assert_eq!(action, SessionAction::Fresh(FreshReason::NoActive));
     assert!(!FreshReason::NoActive.needs_summary());
 }
@@ -28,21 +30,21 @@ fn no_active_session_is_fresh_without_a_summary() {
 #[test]
 fn a_matching_session_under_the_rollover_threshold_resumes() {
     let s = session("claude-code", Some("a"), 100);
-    let action = decide(Some(&s), "claude-code", Some("a"), 400_000, false);
+    let action = decide(Some(&s), "claude-code", Some("a"), 400_000);
     assert_eq!(action, SessionAction::Resume);
 }
 
 #[test]
 fn rollover_exceeded_is_fresh_with_summary() {
     let s = session("claude-code", Some("a"), 400_000);
-    let action = decide(Some(&s), "claude-code", Some("a"), 400_000, false);
+    let action = decide(Some(&s), "claude-code", Some("a"), 400_000);
     assert_eq!(action, SessionAction::Fresh(FreshReason::RolloverExceeded));
     assert!(FreshReason::RolloverExceeded.needs_summary());
 
     // 境界のすぐ下は resume。
     let under = session("claude-code", Some("a"), 399_999);
     assert_eq!(
-        decide(Some(&under), "claude-code", Some("a"), 400_000, false),
+        decide(Some(&under), "claude-code", Some("a"), 400_000),
         SessionAction::Resume
     );
 }
@@ -51,12 +53,12 @@ fn rollover_exceeded_is_fresh_with_summary() {
 fn account_change_is_fresh() {
     let s = session("claude-code", Some("acct-a"), 10);
     assert_eq!(
-        decide(Some(&s), "claude-code", Some("acct-b"), 400_000, false),
+        decide(Some(&s), "claude-code", Some("acct-b"), 400_000),
         SessionAction::Fresh(FreshReason::AccountChanged)
     );
     // プールを使わない → 使う（あるいはその逆）も account change 扱い。
     assert_eq!(
-        decide(Some(&s), "claude-code", None, 400_000, false),
+        decide(Some(&s), "claude-code", None, 400_000),
         SessionAction::Fresh(FreshReason::AccountChanged)
     );
 }
@@ -65,17 +67,27 @@ fn account_change_is_fresh() {
 fn adapter_change_is_fresh() {
     let s = session("claude-code", Some("a"), 10);
     assert_eq!(
-        decide(Some(&s), "codex", Some("a"), 400_000, false),
+        decide(Some(&s), "codex", Some("a"), 400_000),
         SessionAction::Fresh(FreshReason::AdapterChanged)
     );
 }
 
+/// ADR 2026-12-15-node-session-open-at-launch D2: run を 1 回も終えていない行（`turns = 0`）は、他の条件が resume 可能でも
+/// resume しない（harness 側に会話が在るとは限らない。2026-12-14 の本番で、見送った review の pick が作った行を次の
+/// reviewer run が resume し `No conversation found` で落ちた）。1 回使った行は resume する。
 #[test]
-fn a_failed_resume_is_fresh_even_if_nothing_else_changed() {
-    let s = session("claude-code", Some("a"), 10);
+fn a_session_no_run_has_finished_on_is_fresh() {
+    let mut s = session("claude-code", Some("a"), 0);
+    s.turns = 0;
     assert_eq!(
-        decide(Some(&s), "claude-code", Some("a"), 400_000, true),
-        SessionAction::Fresh(FreshReason::ResumeFailed)
+        decide(Some(&s), "claude-code", Some("a"), 400_000),
+        SessionAction::Fresh(FreshReason::NeverUsed)
+    );
+    assert!(FreshReason::NeverUsed.needs_summary());
+    s.turns = 1;
+    assert_eq!(
+        decide(Some(&s), "claude-code", Some("a"), 400_000),
+        SessionAction::Resume
     );
 }
 
@@ -85,13 +97,7 @@ fn a_failed_resume_is_fresh_even_if_nothing_else_changed() {
 fn a_claude_code_session_with_a_non_uuid_id_self_heals() {
     let mut s = session("claude-code", Some("claude_max_lab"), 10);
     s.session_id = "01M323X6TJQSFEP0MKXABWVY78".to_string(); // 本番で観測された ULID。
-    let action = decide(
-        Some(&s),
-        "claude-code",
-        Some("claude_max_lab"),
-        400_000,
-        false,
-    );
+    let action = decide(Some(&s), "claude-code", Some("claude_max_lab"), 400_000);
     assert_eq!(action, SessionAction::Fresh(FreshReason::InvalidSessionId));
     assert!(FreshReason::InvalidSessionId.needs_summary());
 }
@@ -103,7 +109,7 @@ fn a_non_uuid_session_id_is_fine_for_non_claude_code_adapters() {
         let mut s = session(adapter, Some("a"), 10);
         s.session_id = "01M323X6TJQSFEP0MKXABWVY78".to_string();
         assert_eq!(
-            decide(Some(&s), adapter, Some("a"), 400_000, false),
+            decide(Some(&s), adapter, Some("a"), 400_000),
             SessionAction::Resume,
             "adapter={adapter}"
         );
@@ -117,7 +123,7 @@ fn an_empty_session_id_self_heals_for_every_adapter() {
     for adapter in ["claude-code", "codex", "acp"] {
         let mut s = session(adapter, Some("a"), 10);
         s.session_id = String::new();
-        let action = decide(Some(&s), adapter, Some("a"), 400_000, false);
+        let action = decide(Some(&s), adapter, Some("a"), 400_000);
         assert_eq!(
             action,
             SessionAction::Fresh(FreshReason::InvalidSessionId),

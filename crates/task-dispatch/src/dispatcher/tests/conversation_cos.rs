@@ -781,6 +781,17 @@ fn a_continuing_cos_session_drops_the_full_preamble_and_a_fresh_one_keeps_it() {
     );
 
     // 2 本目（同じノード）: 続く（resume）。前置きは差分だけになる。
+    // 1 本目の run が終わった（worker_finish の `node_session_touch`）。run を終えていない行は resume しない
+    // （ADR 2026-12-15-node-session-open-at-launch D2）。
+    store
+        .node_session_touch(
+            task_core::COS_ID,
+            SessionKind::Conversation,
+            None,
+            0,
+            OffsetDateTime::now_utc(),
+        )
+        .unwrap();
     let second = d
         .run_extras_reading_lineage(&to_secretary, None, None, "claude-code")
         .unwrap();

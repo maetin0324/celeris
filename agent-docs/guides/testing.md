@@ -30,7 +30,10 @@ tasks: [01M3Y4AV7801NSXB6FD698QZHW]
   `clear_expired(now: i64)`。試験 `crates/task-dispatch/src/accounts/tests.rs` の
   `book_clear_expired_removes_only_past_cooldowns` は `until: 100` と `until: 300` の cooldown を置き、
   `now` を渡すだけで期限切れを判定する。
-- `tokio::time::pause` / `#[tokio::test(start_paused = true)]` はこのリポジトリには例が無い。最小の擬似例:
+- `#[tokio::test(start_paused = true)]` の例: `crates/celeris/src/daemon/script_exhaustive_tests.rs`、
+  `crates/celeris/tests/support/tick_git_stall.rs` の `tick_git_stall_harness_counts_the_fake_git_wait_from_the_daemon_start`
+  （待ちの helper `crates/celeris/tests/support/wait.rs` の `wait_until` は期限も `tokio::time::Instant` で測るので、
+  止めた時計で上限の切れ方を確かめられる）。最小の擬似例:
 
 ```rust
 #[tokio::test(start_paused = true)]
@@ -51,6 +54,11 @@ async fn timeout_fires_after_deadline() {
 - 例: `crates/task-dispatch/src/dispatcher/tests/mod.rs` の `liveness_round` は probe が `probe_inflight` を
   外すまで呼び続け、結果を読み切ってから判定する。ほかに `crates/scratch-cache/src/tests.rs` の `wait_until`、
   `crates/task-dispatch/tests/unified_kill.rs` の `wait_until_gone`。
+- 前の出来事に依る待ちは、前の出来事を見てから数える。例: `crates/celeris/tests/support/tick_git_stall.rs` の
+  `await_fake_git` は、本物の daemon の起動（instance の行の heartbeat が `started_at` より進む = tick の loop に
+  入った）を上限 120 s で待ってから、偽の git に届くのを上限 15 s で待つ。spawn から 15 s を数えていた頃は、
+  host の負荷で起動が 15 s を超えると、偽の git の不具合が無くても落ちた。2 つの待ちは失敗の message も分ける
+  （「daemon did not start」と「fake git did not reach」）。
 - 例（web e2e、「何も起きないこと」の確認）: `web/e2e/realtime/refetch-scope.spec.ts` は page の時計を
   Playwright の clock に差し替えて止め、`web/e2e/support/realtime-probe.ts`（試験側の EventSource・fetch の
   観測点）で「app が SSE を処理し終えた件数」を待ってから `clock.runFor` で束ね窓と poll を進める。最後に

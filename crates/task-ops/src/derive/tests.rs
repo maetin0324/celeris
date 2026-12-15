@@ -475,6 +475,44 @@ fn reviewer_not_judged_reviews_counts_rereviews_of_the_same_output() {
     );
 }
 
+/// ADR 2026-12-15-reviewer-not-judged-failure 付記 A1: reviewer の供給側の上限（`review_decision::reviewer_failure` の verdict
+/// `requeue limit (N) reached: …`）だけで不合格になった review は、reviewer が判定していないので infra（理由は verdict の 1 行目）。
+/// 決定的な不合格と混ざれば work、reviewer が判定した不合格は work のまま。直す前は 1 つ目の確かめで落ちた（`Work`）。
+#[test]
+fn classify_task_failure_marks_a_review_the_reviewer_supply_limit_stopped_as_infra() {
+    let limit = "requeue limit (3) reached: reviewer(rev-4): provider throttled (retry after 60s)";
+    let review = |verdicts: Vec<Event>| -> Vec<(u64, Event)> {
+        let review_fail = Event::Transitioned {
+            from: task_core::Status::Reviewing,
+            to: task_core::Status::Failed,
+            reason: "review_fail".into(),
+        };
+        [transitioned("finish"), review_fail]
+            .into_iter()
+            .chain(verdicts)
+            .enumerate()
+            .map(|(i, e)| (i as u64, e))
+            .collect()
+    };
+    let (class, reason) = classify_task_failure(&review(vec![
+        verdict("run-1", 0, true, "`true` exit 0"),
+        verdict("run-1", 1, false, limit),
+    ]));
+    assert_eq!((class, reason.as_str()), (FailureClass::Infra, limit));
+    let (class, _) = classify_task_failure(&review(vec![
+        verdict("run-1", 0, false, "`cargo test` exit 101"),
+        verdict("run-1", 1, false, limit),
+    ]));
+    assert_eq!(class, FailureClass::Work, "決定的な不合格と混ざれば work");
+    let (class, _) = classify_task_failure(&review(vec![verdict(
+        "run-1",
+        1,
+        false,
+        "reviewer(rev-1): テストが足りない",
+    )]));
+    assert_eq!(class, FailureClass::Work, "reviewer が判定した不合格は work");
+}
+
 #[test]
 fn retry_backoff_exponential_with_cap() {
     let (base, max) = (Duration::from_secs(10), Duration::from_secs(300));

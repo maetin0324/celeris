@@ -226,8 +226,9 @@ async fn review_input_offtick_tick_returns_while_facts_read_blocks() {
     f.assert_verdict_not_applied();
     let attempts = f.attempts();
 
+    // 材料の読みは止まった git の後も続けて git を起こすので、gate（偽の git の dir）は最後の待ちの後まで残す。
+    gate.disarm();
     gate.release(1);
-    drop(gate);
     let (store, id) = (f.store.clone(), f.id);
     let repaired = |s: &Arc<SqliteStore>| {
         (s.work_units_for(id).unwrap().iter()).any(|u| u.kind == task_core::WorkUnitKind::Repair)
@@ -273,8 +274,9 @@ async fn stale_target_discards_verdict_and_facts(advance: Advance) {
             commit_file(&cwd, "extra.txt", "extra\n");
         }
     }
+    // 上の試験と同じく、gate（偽の git の dir）は最後の待ちの後まで残す。
+    gate.disarm();
     gate.release(1);
-    drop(gate);
 
     let (store, id) = (f.store.clone(), f.id);
     let settled = |s: &Arc<SqliteStore>| {

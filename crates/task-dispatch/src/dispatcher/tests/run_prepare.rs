@@ -103,8 +103,10 @@ async fn stopped_run_input(docs: bool) {
     assert!(store.runs_for_task(task.id).unwrap().is_empty());
     assert!(seen.lock().unwrap().is_empty());
     assert!(!tick_waited_for_git(&mut d, &gate));
+    // 止まった git が返った後も、worker は次の git（開始 HEAD の fallback の rev-parse）を起こす。偽の git の dir を消すと、sh が
+    // shim を開けずに exit 2 になり開始 HEAD が `None` になるので、gate は run が終わるまで残す。
+    gate.disarm();
     gate.release(1);
-    drop(gate);
     let report = run_until_idle(&mut d, 600).await;
     assert!(report.idle, "{report:?}");
     assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Done);

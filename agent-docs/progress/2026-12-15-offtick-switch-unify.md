@@ -2,7 +2,7 @@
 title: 試験用の git の待ちの切替（cfg(test) の wait_here と set_git_wait_here の写し）を 1 つにまとめる
 tasks: [01M9X57WC6NWJZ969649Y7BNWP]
 status: done
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 # 試験用の git の待ちの切替（cfg(test) の wait_here と set_git_wait_here の写し）を 1 つにまとめる
 
@@ -76,4 +76,31 @@ updated: 2026-12-15
 - `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`（受け入れ条件 1 の command）: exit 0。
 - `bash scripts/dev/check-health.sh`: exit 0、verdict pass、finding 739 件はすべて existing（new 0・worsened 0）。`Dispatcher` の method の数
   428、dispatcher module の本体の行 31613、`dispatcher.rs` の行 2032 は base と同じ。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。
+
+## release gate の差し戻し（2026-12-16、delivery-repair）
+
+- 落ちた所: この task の提出時の HEAD（commit『offtick-switch-unify record: 提出時の HEAD の検査の結果を進捗に書く』）の release の gate の
+  `web-pnpm-e2e` で、`e2e/parity/gateway.spec.ts` の parity-x「型の再生成差分ゼロ・server/client 境界」1 件だけが落ちた（308 passed・1 failed・
+  8 skipped）。gate の cargo-test は合格。
+- 原因: 先に main に入った task 01M9XHZM5SNR の `web/api/generated/schema.json` の再生成漏れ（`node web/scripts/gen-types.mjs --check` が
+  stale と判定）。この task は `web/`・`docs/api/` を変えていない。CoS の取り次ぎ（人の決定 01M9YAHJ27Y2）の診断と同じ。
+- 直し: main の commit『reviewer-not-judged-no-worker-rerun fix: web/api/generated/schema.json を再生成する…』に入っている。この task では
+  `web/api/generated` を再生成せず、code も変えない。
+- したこと: task branch を main に fast-forward した（衝突なし。この task の 2 件の commit は main に入っている）。
+- 確かめ: `node web/scripts/gen-types.mjs --check` は、差し戻された HEAD の tree（`git archive` で取り出す）で exit 1、取り込んだ後の作業ツリーで exit 0。
+
+### 提出時の HEAD の検査（main への fast-forward の後。この節を書く commit は進捗だけ）
+
+基準は `git merge-base HEAD main`（取り込んだ main と同じ。差分はこの進捗 file だけ）。
+
+- `node web/scripts/gen-types.mjs --check`: exit 0。
+- `cargo nextest run --offline -p task-dispatch -E 'test(tick_git_stall) | test(offtick_answers) | test(eval_trial) | test(repair_finish) |
+  test(root_done) | test(git_wait_here) | test(structure_guard) | test(execution_coordination) | test(lead_session_unused) | test(replan_rebase) |
+  test(dep_integration) | test(hooks) | test(review_sync) | test(wu_prepare) | test(reviewer_not_judged)'`: exit 0、122 passed（9.6 s、build 2m45s）。
+  main で入った reviewer_not_judged の試験と、切替の 2 つの mode の試験を含む。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（136 s）。
+- `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`（受け入れ条件 1 の command）: exit 0。
+- `bash scripts/dev/test-affected.sh`: exit 0（27 s）。差分は進捗 file だけなので「試験対象の変更なし（docs のみ等）」、check-health は
+  verdict pass（new 0・worsened 0）。Rust の試験は上の絞った集合と、main への取り込みの前の提出時の検査（上の節）で走らせた。
 - `sh scripts/dev/progress-index.sh --check`: exit 0。

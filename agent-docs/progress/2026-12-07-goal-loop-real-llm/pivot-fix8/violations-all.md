@@ -88,6 +88,9 @@ updated: 2026-12-16
 - `cargo clippy -p task-core -p task-ops -p celerisctl --all-targets -- -D warnings` → exit 0（変えた crate の試験の target も lint 0）。
 - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。`node web/scripts/gen-types.mjs --check` → exit 0。
 - 範囲の check（check 2 と同じ command）→ exit 0。
+- `bash scripts/dev/test-affected.sh`（commit「violations-all fix: 実行の意図は型の誤りだけを返し、CoS の gate を base に戻す」の HEAD。
+  この後の commit はこの記録だけ）→ exit 0、1164 秒。nextest 9143 件 pass・36 件 skip、test-ts-verify 20 件 pass、
+  web の型検査と unit（777 件）は通った。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 101（範囲外の 13 件。上のとおり）。
 
 ## 試験

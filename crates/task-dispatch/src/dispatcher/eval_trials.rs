@@ -150,7 +150,7 @@ impl Dispatcher {
             }
             // worktree の用意を待つ試行（`Ok(false)`）は `queued` に戻っている。同じ source の後ろの試行を先に起こさない。
             let source = trial.source_id.clone();
-            match self.start_eval_trial(trial) {
+            match self.start_eval_trial(trial, &instance_id) {
                 Ok(true) => started += 1,
                 Ok(false) => full_sources.push(source),
                 Err(e) => {
@@ -575,8 +575,9 @@ impl Dispatcher {
     }
 
     /// 評価 run を 1 本起こす（worktree → 記録 → adapter の起動）。`Ok(false)` は worktree の用意を tick の外の worker で待つ
-    /// 見送りで、試行は `queued` に戻してある（ADR 2026-12-13-tick-git-nfs-stall §23。答えが揃った後の tick が起こす）。
-    fn start_eval_trial(&mut self, mut trial: EvalTrial) -> Result<bool, String> {
+    /// 見送りで、試行は `queued` に戻してある（ADR 2026-12-13-tick-git-nfs-stall §23。答えが揃った後の tick が起こす）。別の
+    /// instance の用意が生きている（§25 の用意の印）ときも同じ見送り。`instance` は自分の instance id（印に書く）。
+    fn start_eval_trial(&mut self, mut trial: EvalTrial, instance: &str) -> Result<bool, String> {
         let route = self.eval_route(&trial).map_err(|e| {
             self.fail_eval_trial(&trial, &format!("route: {e}"));
             e
@@ -621,17 +622,17 @@ impl Dispatcher {
             base_commit: trial.base_commit.clone(),
             worktree: worktree.clone(),
             artifacts: artifacts.clone(),
+            instance_id: instance.to_string(),
         };
         let (wait_here, eval_worktrees) = (git_wait_here(self), self.maint.eval_worktrees());
-        let Some(prepared) = eval_worktrees.take_or_start(&trial.trial_id, job, wait_here) else {
-            let prepared_worktree = trial.worktree_path.as_deref();
-            crate::eval_prepare::requeue(&self.store, &trial.trial_id, prepared_worktree);
-            return Ok(false);
-        };
-        prepared.and_then(|r| r).map_err(|e| {
+        let answer = eval_worktrees.take_or_start(&trial.trial_id, job, wait_here);
+        // §25: 答えが無い・別の instance の用意（印の持ち主）が生きている間は、場所に触らずに `queued` に戻す。
+        if !crate::eval_prepare::settle(&self.store, &trial, answer).map_err(|e| {
             self.fail_eval_trial(&trial, &format!("worktree: {e}"));
             e
-        })?;
+        })? {
+            return Ok(false);
+        }
         let owner = eval_target_owner(&trial.trial_id)?;
         let target_dir = self.config.scratch.pool().target_dir(&owner);
         let alloc = (self.config.scratch.clone(), trial.clone(), worktree.clone());

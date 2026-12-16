@@ -487,13 +487,52 @@ fn stranded_default_branch_unresolvable_is_an_error_with_reason() {
     );
 }
 
+/// ADR 2026-12-13-tick-git-nfs-stall §25: `git_reporting_pid` は git を起こした直後、子を回収する前に pid を 1 回渡す。守る不変
+/// 条件: 渡された pid の `/proc/<pid>` がまだ有る（呼び出し元が starttime を読んで、process の外に git の生死を残せる）。pid は
+/// 子の process group の番号でもある。他の試験は pid を受け取らないので検出できない。
+#[test]
+fn git_reporting_pid_reports_the_child_before_it_is_reaped() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let before = git_spawns_in(dir.path());
+    let mut seen = Vec::new();
+    let out = git_reporting_pid(
+        dir.path(),
+        &["rev-parse", "--git-dir"],
+        GIT_TIMEOUT,
+        &mut |pid| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            // field 5（comm の閉じ括弧の後の 3 番目）が process group。
+            let pgrp = stat
+                .rfind(')')
+                .and_then(|i| stat[i + 1..].split_whitespace().nth(2))
+                .and_then(|v| v.parse::<u32>().ok());
+            seen.push((pid, pgrp));
+        },
+    )
+    .unwrap_or_else(|| panic!("spawn"));
+    assert!(out.ok, "{}", out.why());
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    let (pid, pgrp) = seen[0];
+    assert_eq!(
+        pgrp,
+        Some(pid),
+        "子は自分の process group の長で、まだ回収されていない"
+    );
+    assert_eq!(
+        git_spawns_in(dir.path()),
+        before + 1,
+        "git の起動として数える"
+    );
+}
+
 /// 子プロセスの待ち時間: 終わらないコマンドは殺して `timed_out` を立てる。
 #[test]
 fn a_command_that_never_finishes_is_killed() {
     let mut cmd = Command::new("sh");
     cmd.args(["-c", "sleep 30"]);
     let started = std::time::Instant::now();
-    let out = run(cmd, Duration::from_millis(200), None).unwrap_or_else(|| panic!("spawn"));
+    let out = run(cmd, Duration::from_millis(200), None, None).unwrap_or_else(|| panic!("spawn"));
     // 孫の `sleep` もグループごと殺すので、パイプの読み切りが 30 秒を待たない。
     assert!(
         started.elapsed() < Duration::from_secs(20),

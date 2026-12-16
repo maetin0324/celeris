@@ -14,7 +14,7 @@ thiserror = "2"
 tracing = "0.1"
 time = "0.3"
 ulid = "1"
-nix = { version = "0.30", features = ["fs"] }
+nix = { version = "0.30", features = ["fs", "signal"] }
 rusqlite = "0.32"
 sha2 = "0.10"
 libc = "0.2"

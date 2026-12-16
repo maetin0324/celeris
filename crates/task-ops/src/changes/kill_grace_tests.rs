@@ -163,7 +163,7 @@ fn run_observed(
     let sink = capture.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
-        let out = tracing::subscriber::with_default(sink, || run(cmd, TIMEOUT, None));
+        let out = tracing::subscriber::with_default(sink, || run(cmd, TIMEOUT, None, None));
         let _ = tx.send(());
         out
     });
@@ -305,7 +305,7 @@ fn kill_grace_group_kill_ends_a_grandchild_holding_the_pipes() {
     let sink = capture.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
-        let out = tracing::subscriber::with_default(sink, || run(cmd, TIMEOUT, None));
+        let out = tracing::subscriber::with_default(sink, || run(cmd, TIMEOUT, None, None));
         let _ = tx.send(());
         out
     });

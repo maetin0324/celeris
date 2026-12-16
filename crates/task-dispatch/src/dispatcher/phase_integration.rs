@@ -143,6 +143,21 @@ pub(crate) struct ObservedIntegration {
     pub log_dir: PathBuf,
 }
 
+/// ADR-0074 D1.4: 工程の統合（spawn した git 操作と検査）の結果。
+#[derive(Debug, Clone, Default)]
+pub(super) struct IntegrationRun {
+    pub(super) merged: Vec<crate::integration::Merged>,
+    pub(super) head: String,
+    pub(super) conflict: Option<crate::integration::Conflict>,
+    /// ADR-0118 D5: 子の merge candidate の照合で止まった（そのリポジトリの id と照合の結果）。
+    pub(super) stale: Option<(task_core::RepoId, crate::integration::StaleCandidate)>,
+    /// `(cmd, pass, summary)`。
+    pub(super) checks: Vec<(String, bool, String)>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health: 検査に不合格があるとき、統合の非同期 task が読んだ修復の
+    /// objective の diff_stat（`checkpoint::RepairFactsSite`）。完了の tick は git を起こさない。
+    pub(super) repair_diff_stat: Option<String>,
+}
+
 /// ADR-0079 D5・D6・ADR-0118 D5: 段の統合の merge（blocking）。リポジトリごとに `items` を `seq` 順に merge し、衝突・
 /// merge candidate の照合の止まりで止める。どのリポジトリにも無い子の branch は `Err`。
 fn merge_phase(

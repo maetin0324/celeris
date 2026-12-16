@@ -137,6 +137,7 @@ mod maintenance;
 /// 持ち主の居ない `running` の `runs` 行の照合（lease を持たない reviewer run 等）。
 mod ownerless_runs;
 mod phase_integration;
+use phase_integration::IntegrationRun;
 mod planner_flow;
 mod quota_book;
 pub(crate) mod review_spawn;
@@ -727,21 +728,6 @@ fn recent_work_outcome(task: &Task, events: &[(u64, Event)]) -> Option<String> {
         }),
         _ => None,
     }
-}
-
-/// ADR-0074 D1.4: 工程の統合（spawn した git 操作と検査）の結果。
-#[derive(Debug, Clone, Default)]
-struct IntegrationRun {
-    merged: Vec<crate::integration::Merged>,
-    head: String,
-    conflict: Option<crate::integration::Conflict>,
-    /// ADR-0118 D5: 子の merge candidate の照合で止まった（そのリポジトリの id と照合の結果）。
-    stale: Option<(task_core::RepoId, crate::integration::StaleCandidate)>,
-    /// `(cmd, pass, summary)`。
-    checks: Vec<(String, bool, String)>,
-    /// ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health: 検査に不合格があるとき、統合の非同期 task が読んだ修復の
-    /// objective の diff_stat（`checkpoint::RepairFactsSite`）。完了の tick は git を起こさない。
-    repair_diff_stat: Option<String>,
 }
 
 /// ADR-0074 D1.2（Phase F2b）: v2 の Task を並列でどう走らせるか。

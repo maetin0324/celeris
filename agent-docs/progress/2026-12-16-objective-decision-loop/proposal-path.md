@@ -26,8 +26,9 @@ WU の基準（`$CELERIS_WU_BASE`）でも実行した（この WU の差分は�
 
 - `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh --list` → 対象は celeris・celeris-campaign・celeris-mcp・celerisctl・
   llm-proxy・task-api・task-dispatch・task-ops・task-worker と web（typecheck+unit。理由: web の型の元になる crate の変更 task-api・task-ops）。
-- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → TA_RESULT
-- `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`）→ TA_WU_RESULT
+- `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` → exit 0（1057 s、完走）。nextest 7468 tests run・7468 passed（15 slow）・33 skipped、doc test ok、
+  web の unit 108 file・777 passed、repo-health verdict=pass（new=0・worsened=0・fail_grade=0）。
+- `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`）→ exit 0（192 s）。repo_health_gate の自己試験は all checks passed、「試験対象の変更なし（docs のみ等）」。
 
 ### 1. clippy と fmt が exit 0
 
@@ -36,7 +37,7 @@ WU の基準（`$CELERIS_WU_BASE`）でも実行した（この WU の差分は�
 
 ### 2. `decision_loop_root_done_` の回帰試験が通り、直す前の code で落ちたこと
 
-提出時の HEAD: `cargo nextest run -p task-ops -p task-dispatch -p task-worker -E 'test(decision_loop_root_done_)'` → NX_RESULT
+提出時の HEAD: `cargo nextest run -p task-ops -p task-dispatch -p task-worker -E 'test(decision_loop_root_done_)'` → exit 0（13 tests run: 13 passed）。下の表の 13 件。
 
 repro の commit（直す前の code）と fix の commit の結果（各 WU の進捗の記録。repro の commit は試験と brief だけを足し、code を変えていない）:
 

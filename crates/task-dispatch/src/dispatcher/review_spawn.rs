@@ -985,32 +985,8 @@ impl Dispatcher {
                 extras,
             )
             .await;
-            // ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 修復の材料（diff_stat）はここで読む（判定の適用の tick は
-            // git を起こさない）。下の snapshot の照合の前に読むので、読む間に HEAD か target が動いた材料は判定ごと stale で捨てる。
-            outcome.repair_diff_stat = repair_site.read(outcome.may_need_repair(task.kind)).await;
-            // A command check or reviewer may have changed the branch while the lock was
-            // held. Never persist a passing verdict for a different commit or target.
-            // ADR-0118 D4 付記: snapshot の変化は stale（不合格ではない）として返し、attempts を消費しない。
-            for (repo_id, worktree, branch, target, target_sha, reviewed_sha) in &sync_guards {
-                let head = crate::integration::rev_parse(worktree, "HEAD");
-                let branch_head = crate::integration::rev_parse(worktree, branch);
-                let target_head = crate::integration::rev_parse(worktree, target);
-                if head.as_deref() != Some(reviewed_sha.as_str())
-                    || branch_head != head
-                    || target_head.as_deref() != Some(target_sha.as_str())
-                {
-                    outcome.target_stale = Some(crate::review::TargetStale {
-                        repo_id: *repo_id,
-                        reviewed_sha: reviewed_sha.clone(),
-                        target_sha: target_head.unwrap_or_default(),
-                        reason: format!(
-                            "review snapshot changed: target={target} expected={target_sha} HEAD={} expected={reviewed_sha}",
-                            head.unwrap_or_default()
-                        ),
-                    });
-                    break;
-                }
-            }
+            // 修復の材料を読み、snapshot が動いていれば stale にする（§26 付記 review-repair・ADR-0118 D4 付記）。
+            outcome.settle(task.kind, repair_site, &sync_guards).await;
             // The entry owns the lock through verdict persistence. Release this
             // task's copy before sending completion so it cannot outlive that entry.
             drop(_review_lock);

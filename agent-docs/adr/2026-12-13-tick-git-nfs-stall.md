@@ -1849,7 +1849,9 @@ task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit review-repair。表の #16 checkpo
 
 決定（survey16 の決定 1 を実装の形にしたもの）:
 - `ReviewOutcome` に `repair_diff_stat: Option<String>` を足す。review の非同期 task（`review_spawn.rs` の `spawn_review` の `tokio::spawn`）が
-  `review_task` の戻りの後、ADR-0118 の snapshot の照合の前に `checkpoint::RepairFactsSite::read` で読む。読みは `spawn_blocking` の thread で、
+  `review_task` の戻りの後に `ReviewOutcome::settle` を呼び、その中で ADR-0118 の snapshot の照合の前に `checkpoint::RepairFactsSite::read` で
+  読む。snapshot の照合の loop は `spawn_review` の非同期部分から `settle` へ中身を変えずに移した（巨大関数の `spawn_review` の行を増やさない
+  ため。読みと照合の順序を 1 か所で守る）。読みは `spawn_blocking` の thread で、
   git は今までどおり `gather_repo_facts`（`task_ops::changes` の上限つき起動、各 30 s）。読めない・打ち切りは `None` で、objective に diff_stat を
   載せない（今までと同じ）。
 - 読む作業ツリーと branch（`RepairFactsSite`）は tick の `spawn_review` が `task_workspaces_for` から決める。以前の `try_review_repair` と同じ選び方
@@ -1858,7 +1860,8 @@ task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit review-repair。表の #16 checkpo
   `review_repair_class` と同じ判定を共有する）で、不合格の判定があるか、reviewer が判定できなかった（`provider_failure`。延期の上限に達すると
   適用側が reviewer の条件を不合格にする）。policy の承認の門（`policy_review_gate`）は合格の review にだけ不合格を足し、その不合格は修復できない
   種類（`SUBSTANTIVE_SCOPE`）なので数えない。合格の review は今までどおり材料を読まない。
-- `try_review_repair` は引数の `diff_stat` を使い、git を起こさない。tick の側の `gather_repo_facts` の呼び出しは消した。
+- `try_review_repair` は `&ReviewOutcome` を受け、`repair_diff_stat` を使い、git を起こさない。tick の側の `gather_repo_facts` と
+  `task_workspaces_for` の呼び出しは消した。
 - 新しい表・状態・切替・fallback は無い（材料は判定と同じ便で届く）。試験用の切替も使わない（review は元から非同期 task）。
 
 対象が進んだとき: 材料は snapshot の照合の前に読むので、読む間（git が止まっている間を含む）に HEAD・branch の head・target が動けば、照合が

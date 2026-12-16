@@ -357,8 +357,12 @@ async fn needed_before_hold_review_repair() {
         reason: format!("{FMT}: exit 1 (expected 0): Diff in src/lib.rs"),
         repair_hint: None,
     }];
+    let review = crate::review::ReviewOutcome {
+        verdicts,
+        ..Default::default()
+    };
     let outcome = d
-        .try_review_repair(&task, &verdicts, None, &mut Vec::new())
+        .try_review_repair(&task, &review, &mut Vec::new())
         .unwrap();
     assert!(outcome.is_some(), "a review repair is scheduled");
     assert_eq!(

@@ -124,7 +124,7 @@ fn health_review_policy_no_reviewer_approval_passes_and_rejection_replans() {
     let mut events = Vec::new();
     let repair = rejected
         .d
-        .try_review_repair(&rejected.task, &outcome.verdicts, None, &mut events)
+        .try_review_repair(&rejected.task, &outcome, &mut events)
         .unwrap();
     assert!(repair.is_none() && events.is_empty());
 }

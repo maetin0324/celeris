@@ -45,11 +45,12 @@ updated: 2026-12-16
 - `offtick_answers.rs`: 未消費の完了を一度だけ pending と報告する。
 - review-repair（#16 checkpoint / review）:
   - `checkpoint.rs`: `RepairFactsSite`（読む作業ツリーと branch。`of` は以前の `try_review_repair` と同じ選び方、`read` は `spawn_blocking` で `gather_repo_facts` を読み diff_stat を返す）。
-  - `review.rs`: `ReviewOutcome::repair_diff_stat` と `may_need_repair`（修復できる種類で、不合格か `provider_failure`）。
+  - `review.rs`: `ReviewOutcome::repair_diff_stat`、`may_need_repair`（修復できる種類で、不合格か `provider_failure`）、`settle`（材料の読みと、`spawn_review` から中身を変えずに移した snapshot の照合。読み → 照合の順を 1 か所で守る）、`SnapshotGuard`（照合の組の型名）。`ReviewOutcome` に `Default` を derive し、`review_task` の literal は `..Default::default()` で `target_stale`・`repair_diff_stat` を `None` にする。
   - `review_decision.rs`: `repairable_kind`（`review_repair_class` の種類の判定を共有）。
-  - `dispatcher/review_spawn.rs`: `spawn_review` が `RepairFactsSite` を決め、非同期 task が snapshot の照合の前に読む。
-  - `dispatcher/review_verdict.rs`: `try_review_repair` は引数の `diff_stat` を使う。`gather_repo_facts` と `task_workspaces_for` の呼び出しを消した。
-  - 既存の試験の変更は、`ReviewOutcome` の literal に `repair_diff_stat: None` を足したこと（`boundary_cases.rs`・`tests/review.rs`・`review_check_wins.rs`・`policy_review/tests.rs`・`policy_review/unknown_tests.rs`）と、`try_review_repair` を直接呼ぶ 2 件（`policy_review/no_reviewer_tests.rs`・`tree_decisions/needed_before_hold_writers.rs`）に引数 `None` を足したことだけ。assert は変えていない。どちらも以前は材料の読みが git repo でない場所で `None` になっていた試験で、渡す値は同じ。
+  - `dispatcher/review_spawn.rs`: `spawn_review` が `RepairFactsSite` を決め、非同期 task は `outcome.settle(…)` を呼ぶ。
+  - `dispatcher/review_verdict.rs`: `try_review_repair` は `&ReviewOutcome` を受け、`repair_diff_stat` を使う。`gather_repo_facts` と `task_workspaces_for` の呼び出しを消した。
+  - 巨大関数（`review_task`・`spawn_review`・`on_review_finished`。どれも閾値 200 行を既に超えている）の行を増やさないために、上の `settle`・`Default`・`&ReviewOutcome` の形にした。最初の形では check-health が 3 関数の行の増加（242・722・498 行）を worsened にした。
+  - 既存の試験の変更は、`ReviewOutcome` の literal に `repair_diff_stat: None` を足したこと（`boundary_cases.rs`・`tests/review.rs`・`review_check_wins.rs`・`policy_review/tests.rs`・`policy_review/unknown_tests.rs`）と、`try_review_repair` を直接呼ぶ 2 件の引数の形（`policy_review/no_reviewer_tests.rs` は手元の `outcome` を渡す、`tree_decisions/needed_before_hold_writers.rs` は同じ verdict の `ReviewOutcome { verdicts, ..Default::default() }` を渡す）だけ。assert は変えていない。どちらも以前は材料の読みが git repo でない場所で `None` になっていた試験で、渡す材料は同じ `None`。
 - ADR tick-git-nfs-stall §26: #18・#9a の決定と再起動の扱い。付記「survey16」に #16 の 5 行の呼び出し元・決定（移し方 1〜7）・対象が進んだときの規則・再起動と handoff の扱い・試験の接頭辞。
 
 ## 後の 3 unit の実装前 brief

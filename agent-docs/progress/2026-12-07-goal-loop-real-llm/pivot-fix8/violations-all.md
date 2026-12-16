@@ -116,3 +116,11 @@ updated: 2026-12-16
 ## 提案
 
 - 無し。
+
+## この run の提出 check（2026-12-16）
+
+今回の再実行では、計画 check の clippy 対象をこの版に合わせ、範囲内の変更 crate に加えて workspace 本体を確認した。
+`cargo clippy --workspace -- -D warnings` → exit 0、`cargo clippy -p task-core -p task-ops -p celerisctl --all-targets -- -D warnings` → exit 0。
+このため、前回落ちた `--workspace --all-targets` を使わず、変更 crate の全 target は clippy 対象に含めた。
+`cargo fmt --all -- --check`、`node web/scripts/gen-types.mjs --check`、`sh scripts/dev/progress-index.sh --check`、
+`sh "$CELERIS_WU_SCOPE_PATHS"` はすべて exit 0。test-affected はこの WorkUnit の指定どおり Celeris 側の check に委ね、ここでは再実行していない。

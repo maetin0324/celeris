@@ -6,6 +6,13 @@
 # `skills/<name>/` as a whole (files the release lacks are removed). When the KB is a git work tree,
 # only those paths are committed (`git commit --only`), so nothing else in the KB — pages curation
 # wrote, its uncommitted changes, other skills — is touched. Exit 0 also when nothing changed.
+#
+# 付記 A1 (2026-12-16): the old dir is renamed away instead of removed, because on NFS a file that
+# was removed while open stays as .nfsXXXX and `rm -rf <dir>` fails with "Directory not empty". The
+# new skills are copied first under `skills/.sync/run.<stamp>/new/`; each `skills/<name>` is renamed to
+# `…/old/<name>` and the new dir renamed into place (put back on failure). Leftovers under
+# `skills/.sync/` are removed at the start of the next sync; one that cannot be removed yet is not a
+# failure. `.sync` is no valid skill name, so it is never listed, mounted or committed.
 set -euo pipefail
 [ "$#" -eq 2 ] || { echo "usage: sync-skills.sh <release dir> <knowledge root>" >&2; exit 2; }
 REL="$1"
@@ -17,19 +24,42 @@ if [ ! -d "$SRC" ]; then
   echo "sync-skills: $SRC is missing (release built before the CoS skill bundle); the KB is left as it is"
   exit 0
 fi
-mkdir -p "$KB/skills"
-paths=()
+SKILLS="$KB/skills"
+WORK="$SKILLS/.sync"
+mkdir -p "$WORK"
+# Leftovers of earlier syncs: this script's work dirs and the staging dirs of the pre-付記 script.
+for old in "$WORK"/* "$SKILLS"/.*.sync-tmp; do
+  [ -e "$old" ] || continue
+  rm -rf "$old" 2>/dev/null && continue
+  case "$old" in
+    "$WORK"/*) ;;
+    *) mv "$old" "$WORK/legacy.$(basename "$old").$$" ;;
+  esac
+  echo "sync-skills: could not remove $old yet (open files on NFS?); a later sync removes it"
+done
+RUN="$WORK/run.$(date -u +%Y%m%dT%H%M%SZ).$$"
+mkdir -p "$RUN/new" "$RUN/old"
+names=()
 for dir in "$SRC"/*/; do
   name="$(basename "$dir")"
-  tmp="$KB/skills/.$name.sync-tmp"
-  rm -rf "$tmp"
-  cp -R "$dir" "$tmp"
-  rm -rf "${KB:?}/skills/$name"
-  mv "$tmp" "$KB/skills/$name"
-  paths+=("skills/$name")
-  echo "sync-skills: $name -> $KB/skills/$name"
+  cp -R "$dir" "$RUN/new/$name"
+  names+=("$name")
 done
-[ "${#paths[@]}" -gt 0 ] || { echo "sync-skills: no skill under $SRC" >&2; exit 1; }
+[ "${#names[@]}" -gt 0 ] || { echo "sync-skills: no skill under $SRC" >&2; exit 1; }
+paths=()
+for name in "${names[@]}"; do
+  if [ -e "$SKILLS/$name" ]; then
+    mv "$SKILLS/$name" "$RUN/old/$name"
+  fi
+  if ! mv "$RUN/new/$name" "$SKILLS/$name"; then
+    if [ -e "$RUN/old/$name" ]; then mv "$RUN/old/$name" "$SKILLS/$name"; fi
+    echo "sync-skills: could not move the new $name into $SKILLS; the old one was put back" >&2
+    exit 1
+  fi
+  paths+=("skills/$name")
+  echo "sync-skills: $name -> $SKILLS/$name"
+done
+rm -rf "$RUN" 2>/dev/null || echo "sync-skills: could not remove $RUN yet (open files on NFS?); a later sync removes it"
 if ! git -C "$KB" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "sync-skills: $KB is not a git work tree; copied without a commit"
   exit 0

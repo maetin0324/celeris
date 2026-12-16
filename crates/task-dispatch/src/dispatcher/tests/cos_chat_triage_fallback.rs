@@ -339,6 +339,7 @@ fn cos_chat_triage_fallback_reason_is_deterministic() {
         thread_run_started_at: None,
         thread_idle_since: None,
         route: None,
+        notice_group: None,
         summary: String::new(),
         detail: String::new(),
     };

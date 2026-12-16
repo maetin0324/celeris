@@ -469,6 +469,17 @@ impl SqliteStore {
         tx.commit()?;
         Ok(outcomes)
     }
+    /// The recorded source keys that start with `prefix` (ADR 2026-11-11-cos-skill-sync 付記 A3 numbers
+    /// the CoS holds by them).
+    pub fn notice_source_keys(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.with_read_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT source_key FROM feed_sources WHERE substr(source_key, 1, length(?1)) = ?1",
+            )?;
+            let rows = stmt.query_map(params![prefix], |row| row.get::<_, String>(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+    }
     pub fn notice_get(&self, id: NoticeId) -> Result<Option<Notice>, StoreError> {
         self.with_read_conn(|conn| {
             let row = conn

@@ -1518,10 +1518,16 @@ sd_sync_cos_skills() {
     sd_log "warning: could not resolve the KB root from $SD_CONFIG; the CoS skills were not synced and CoS runs stay held (ADR 2026-11-11-cos-skill-sync D3)"
     return 1
   fi
-  if bash "$(dirname "${BASH_SOURCE[0]}")/sync-skills.sh" "$rel" "$kb" >>"${SD_LOG_FILE:-/dev/stderr}" 2>&1; then
-    sd_log "sync-skills: deployed the CoS skills of $(basename "$rel") to $kb/skills"
-  else
-    sd_log "warning: sync-skills.sh $rel $kb failed; CoS runs stay held until the KB skills fit (ADR 2026-11-11-cos-skill-sync D3)"
-    return 1
-  fi
+  # 付記 A1: up to 3 runs, 5 s apart, for a transient NFS failure (a run leaves nothing a later run trips on).
+  local attempt
+  for attempt in 1 2 3; do
+    if bash "$(dirname "${BASH_SOURCE[0]}")/sync-skills.sh" "$rel" "$kb" >>"${SD_LOG_FILE:-/dev/stderr}" 2>&1; then
+      sd_log "sync-skills: deployed the CoS skills of $(basename "$rel") to $kb/skills (run $attempt)"
+      return 0
+    fi
+    sd_log "warning: sync-skills.sh $rel $kb failed (run $attempt of 3)"
+    [ "$attempt" = 3 ] || sleep "${SD_SYNC_SKILLS_RETRY_SECS:-5}"
+  done
+  sd_log "warning: sync-skills.sh failed 3 times; CoS runs stay held until the KB skills fit (ADR 2026-11-11-cos-skill-sync D3)"
+  return 1
 }

@@ -68,7 +68,11 @@ fn restart(f: &mut Fixture) {
 async fn a_later_hold_of_an_already_noticed_pair_is_noticed_again() {
     let mut f = fake_fixture();
     hold_for(&mut f, 301);
-    assert_eq!(noticed(&f, HOLD_GROUP), 1, "the first 300 s hold is noticed");
+    assert_eq!(
+        noticed(&f, HOLD_GROUP),
+        1,
+        "the first 300 s hold is noticed"
+    );
     fix_skills(&f);
     f.tick();
     hold_for(&mut f, 301);
@@ -79,7 +83,11 @@ async fn a_later_hold_of_an_already_noticed_pair_is_noticed_again() {
     );
     fix_skills(&f);
     f.tick();
-    assert_eq!(noticed(&f, RESOLVED_GROUP), 2, "each noticed hold is resolved");
+    assert_eq!(
+        noticed(&f, RESOLVED_GROUP),
+        2,
+        "each noticed hold is resolved"
+    );
 }
 
 #[tokio::test]
@@ -89,12 +97,20 @@ async fn a_hold_shorter_than_300_s_is_not_noticed() {
     f.post(&t, "one");
     hold_for(&mut f, 290);
     assert!(f.run_ids(&t).is_empty(), "D3 still holds the run");
-    assert_eq!(noticed(&f, HOLD_GROUP), 0, "a promotion-length hold is not noticed");
+    assert_eq!(
+        noticed(&f, HOLD_GROUP),
+        0,
+        "a promotion-length hold is not noticed"
+    );
     fix_skills(&f);
     f.tick();
     assert_eq!(f.run_ids(&t).len(), 1, "the gate opens once the skills fit");
     assert_eq!(noticed(&f, HOLD_GROUP), 0);
-    assert_eq!(noticed(&f, RESOLVED_GROUP), 0, "an unnoticed hold has no resolution");
+    assert_eq!(
+        noticed(&f, RESOLVED_GROUP),
+        0,
+        "an unnoticed hold has no resolution"
+    );
 }
 
 #[tokio::test]
@@ -122,7 +138,11 @@ async fn ticks_and_restarts_notice_one_hold_once() {
     }
     restart(&mut f);
     f.tick();
-    assert_eq!(noticed(&f, RESOLVED_GROUP), 1, "one resolution for one hold");
+    assert_eq!(
+        noticed(&f, RESOLVED_GROUP),
+        1,
+        "one resolution for one hold"
+    );
     assert_eq!(noticed(&f, HOLD_GROUP), 1);
 }
 

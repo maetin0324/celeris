@@ -202,6 +202,7 @@ export const EVENT_INVALIDATION: Record<EventKind, KindSpec> = {
   integration_repair_scheduled: { sets: TLE },
   integration_repair_resolved: { sets: TLE },
   integration_repair_exhausted: { sets: TLE },
+  integration_repair_rollback_pending: { sets: TLE },
   delivery_skipped: { sets: ["T", "L", "N"] },
   delivery_prepare_failed: { sets: ["T", "L", "N"] },
   delivery_prepare_failure_closed: { sets: ["T", "L", "N"] },

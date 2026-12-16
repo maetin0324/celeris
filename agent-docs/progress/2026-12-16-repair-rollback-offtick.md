@@ -40,7 +40,8 @@ updated: 2026-12-16
   `integration_repair_exhaustion` を消した。
 - `crates/task-dispatch/src/dispatcher/completion.rs`（新規）: `Completion` を `dispatcher.rs` から移し、`RepairRollback` を足した。
   `crates/task-dispatch/src/dispatcher.rs`: `drain_completions` の `RepairRollback` の腕。`dispatcher/work_units.rs`: `FinishedRun` で確定を呼ぶ。
-- `crates/task-api/src/query.rs`・`web/api/realtime/event-kinds.ts`: event の語彙に `integration_repair_rollback_pending`。
+- `crates/task-api/src/query.rs`・`web/api/realtime/event-kinds.ts`・`web/api/realtime/invalidation-map.ts`: event の語彙に `integration_repair_rollback_pending`
+  （GUI の再取得は他の `integration_repair_*` と同じ `TLE`）。
   `docs/api/v1/api-v1.schema.json`（`UPDATE_SCHEMA=1`）・`web/api/generated/{schema.json,types.ts}`（`node web/scripts/gen-types.mjs`）を再生成した。
 - 試験: `dispatcher/tests/tick_git_stall_repair_finish/rollback.rs`（新規 3 件）、`repair_finish::tests::restarted_result_rebuilds_a_check_failure_only_from_its_marker`、
   `tick_git_stall_repair_finish/limits.rs` の 2 件の前提（確定の tick が巻き戻す）を §26 の形に直した、`target_sync.rs` の 1 件は消した method の代わりに

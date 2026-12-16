@@ -100,7 +100,7 @@ celeris ◀─stdout── {"type":"progress", ...}\n
 | `context.work_genre` | object | –（省略可。Phase 30, ADR-0033 D4 追記） | 対話 run で、担当ノードが自分の仕事の分野（`node.genre`）を持つときだけ。`GenreContext`（`context.available_genres[]` と同じ形）。対話そのものは常にこの分野ではなく対話用分野（`task.genre`）で走る。前置きに「仕事で使う道具」として 1 行渡すためだけの情報 |
 | `context.milestone_review` | object | –（省略可。Phase 41, ADR-0038 D1） | **途中目標レビューの対話 run**（対話の印 + `task.milestone_id`）にだけ。`{milestone: {id, title, description?, status}, tasks: [{title, status, outcome?, artifacts_excerpt?}]}`。`tasks` はその途中目標に属する仕事（裏方は除く。作られた順、最大 20 件）、`outcome` は `context.recent_work[].outcome` と同じ終端の要約、`artifacts_excerpt` は `answer.md` / `report.md` の先頭 4,000 字（決定的に切る）。集めるのはストアとファイルの読み取りだけ（LLM は使わない） |
 | `context.comments` | array | –（省略可。空なら省略。Phase 53, ADR-0044 D2） | そのタスクのコメントの**最新 20 件**（古い順）。`{author_kind: "human"｜"node"｜"system", author?, body, at}`。前置きの**先頭**に「コメント」節として出る |
-| `context.interrupt` | string | –（省略可。Phase 53, ADR-0044 D2） | **直前の run を人のコメントで止めた**とき、そのコメントの本文。前置きのいちばん先に「**人からの割り込み**: …」として出る。割り込みの直後の run にだけ載る（その run が終わったら消える） |
+| `context.previous_run` | object | –（省略可。空なら省略。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-16（pivot-fix8）D2） | 直前の run の終わりについてこの run が知ること。`{interrupt?, check_failures?, returned?}`。`interrupt`（ADR-0044 D2）は**直前の run を人のコメントで止めた**とき、そのコメントの本文で、前置きのいちばん先に「**人からの割り込み**: …」として出る。`check_failures`（文字列の配列。ADR-0079 付記 R7-5 D3）は、同じ WorkUnit の直前の run の `checks` の不合格（先頭が `cwd: <走らせた所>`、続いて不合格の検査ごとの判定文）。`returned` は、直前の run の承認の要求が戦略の文書の検査で書き手に返された理由（違反の全部）。`check_failures` と `returned` は「前回の run が返された理由」節に出る（WorkUnit の run と計画の無い run の両方）。どれも直前の run の分だけで、次の run の後には残らない |
 | `context.comments_enabled` | bool | –（省略可。既定 false。Phase 53, ADR-0044 D2） | この run は `comment` を書ける。true のときだけ前置きに「短い進捗や判断の記録はコメントに書け」が出る。**仕事の run は true、対話 run（Phase 28 の「返事だけをする」run）とレビュー run は false** |
 | `context.recent_work` | array | –（省略可。空なら省略。Phase 33, ADR-0033 D4 追記） | 対話 run にだけ、担当の直近の仕事（最大 10 件、更新の新しい順。案件を選んでいればその案件のものを先に。対話・まとめ・承認・レビューは除く）。`RecentWork`: `{task_id, title, project_title?, status, finished_at?, outcome?, artifacts: string[]}`。`outcome` は終端の要約（`done` なら summary の 1 行目、`failed` なら理由、`blocked` なら質問）で、ストアのタスクとイベントから決定的に組む（LLM は使わない） |
 | `context.review` | object | –（省略可） | Review run だけ。`ReviewRequest`: `{summary, evidence, criteria, decisions?, answers?, checks?, policy_violations?, health?, design?, diff_design?, strategy_critic?, parent_checkpoint?, goal_grader?}`（§10.2） |
@@ -116,7 +116,7 @@ celeris ◀─stdout── {"type":"progress", ...}\n
 | `context.session_diff` | array | –（省略可。空なら省略） | 継続セッションの前回からの差分（文字列の配列） |
 | `context.skills` | array | –（省略可。空なら省略） | mount された skill。`{name, path, description?}`（`path` は `SKILL.md` を含むディレクトリの絶対パス） |
 | `context.continuation` | object | –（省略可） | 続きの run（yield・予算切れ・wait の後）だけ。`{run_seq, previous_end, checkpoint, prior_runs?, cluster_jobs?}` |
-| `context.work_unit` | object | –（省略可） | WorkUnit の run だけ。`{key, title, objective, done_when?, task_objective, dependency_summaries?, plan_overview?, branch?, parallel_siblings?, human_decisions?, previous_check_failures?}` |
+| `context.work_unit` | object | –（省略可） | WorkUnit の run だけ。`{key, title, objective, done_when?, task_objective, dependency_summaries?, plan_overview?, branch?, parallel_siblings?, human_decisions?}` |
 | `context.execution_planner` | object | –（省略可） | 実行計画を書く planner run だけ。上限・gate の結果・replan の情報（`ExecutionPlannerContext`。欄は schema を参照） |
 | `context.decision_requests` | bool | –（省略可。既定 false） | true なら結果ファイルに人への決定の要求（`decisions`）を書ける |
 | `context.browser` / `context.browser_policy` | object | –（省略可） | browser capability を使う run だけ（`crate::browser::BrowserContext` / `task_core::BrowserTaskPolicy`） |
@@ -142,7 +142,7 @@ Phase 41（ADR-0038 D1）: `context.milestone_review` があるときだけ、�
 **「途中目標『X』のここまで」**（各仕事の status / 終端の要約 / 成果物の抜粋）が入り、いちばん最後に
 **「途中目標の判定をお願いする返事です」**（(a)〜(d) と `milestone_proposal` の書き方）が足される
 （対話専用の指示は消えない）。
-Phase 53（ADR-0044 D2）: `context.comments` か `context.interrupt` があるときだけ、**いちばん先頭**に
+Phase 53（ADR-0044 D2）: `context.comments` か `context.previous_run.interrupt` があるときだけ、**いちばん先頭**に
 「コメント」節が入る（`interrupt` があればその本文が節の先頭に「**人からの割り込み**: …」として置かれ、
 続けてコメントの糸が古い順に並ぶ）。`context.comments_enabled` が true なら、記憶の書き方の直後に
 「コメントの書き方」が入る。どちらも無い run の前置きは Phase 52 までと 1 バイトも変わらない。

@@ -5,18 +5,28 @@
 //! 完了処理は 2 段に分かれる。(1) 完了（run の終わり・WU の検査の後）を受けた入口が store から仕事（[`RepairJob`]）を決めてここに
 //! 渡し、答えが無ければ何も書かずに返る（run は手元に残る）。worker は事実を読み終えて答えを置いた後に、同じ完了を送り直す。
 //! (2) 送り直された完了の入口が答え（[`RepairFacts`]）を使い、今までと同じ判定（結果の信頼・打ち切りの fallback）で run の終わりを
-//! 確定する。打ち切りの巻き戻し（[`rollback_integration_repair`]）は確定の段に残る（§22 の「残したもの」）。
+//! 確定する。
 //!
 //! §25: ここの git は全て上限つきの起動（`task_ops::changes::git`。§16・§19 の切り離し）を通り、上限は [`RepairJob::limits`]
 //! （本番は [`GIT_LIMITS`]）。上限に達した git は失敗として扱う: 読みは「作業ツリーが読めない」答え、巻き戻しは失敗（`false`）。
+//!
+//! §26: 打ち切りの巻き戻し（[`rollback_integration_repair`]）も tick の外の worker で走る。確定の段は打ち切りが決まり作業ツリーが
+//! 動いていれば、巻き戻し待ちの印（`Event::IntegrationRepairRollbackPending`、[`rollback_marker`]）を run の終わりの書き込みの
+//! transaction（他の unit の決定の止めの判定）で残し、WU・task を遷移させずに返る。worker は巻き戻しの答え（[`Stage::Rollback`]）を
+//! 置いて [`Resume`] を送り直し、確定の段が同じ判定でもう一度確定する（印があるので止めの判定はしない）。印は DB にあるので、daemon が
+//! 入れ替わったら孤児の回収（`result.json` からの確定）が印を見て、作業ツリーを読まずに巻き戻しからやり直す（[`pending_rollback`]）。
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use task_core::TaskId;
+use task_core::{Event, IntegrationRepairExhaustReason, StoreError, TaskId};
 use task_ops::changes;
+use task_ops::decision::hold::RunEndForms;
+
+use crate::run_settlement::FinishedRun;
+use task_worker::adapter::{AdapterError, RunOutcome, Terminal};
 
 /// 走っている worker の log を warn に上げるまでの時間（§17・§18・§20 と同じ閾値）。
 const REPAIR_FINISH_WARN_AFTER: Duration = Duration::from_secs(600);
@@ -123,12 +133,25 @@ impl RepairJob {
     }
 }
 
-/// worker が読んだ作業ツリーの事実。判定（[`RepairFacts::trusted`]・[`RepairFacts::exhaustion`]）は巻き戻しの他に git を使わない。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// worker の答え: 読んだ作業ツリーの事実か、巻き戻しの結果（§26）。判定（[`RepairFacts::trusted`]・[`RepairFacts::exhaustion`]）は
+/// git を使わない。
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RepairFacts {
     job: RepairJob,
+    reading: Reading,
+    /// §26: 巻き戻しを待った確定の段が組んだ checkpoint（送り直した確定は作業ツリーから組み直さずにこれを使う。巻き戻した後の作業
+    /// ツリーから組むと、進捗の判定と記録が変わる）。daemon の入れ替えの後のやり直しでは `None`。
+    checkpoint: Option<task_core::Checkpoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Reading {
     /// 作業ツリーが無い、または読みの git が上限までに答えなかった（§25）なら `None`。
-    tree: Option<TreeFacts>,
+    Tree(Option<TreeFacts>),
+    /// §26: 巻き戻しが成功したか（[`rollback_integration_repair`]）。
+    RolledBack(bool),
+    /// §26: 巻き戻し待ちの印が DB にある（daemon の入れ替えの後。作業ツリーは読まない。打ち切りの理由は印のもの）。
+    Pending(IntegrationRepairExhaustReason),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +183,13 @@ impl TreeFacts {
     }
 }
 
+impl TreeFacts {
+    /// 作業ツリーが repair の前の commit のまま（clean・task の branch・rebase の途中でない）か。
+    fn unmoved(&self, before: &str) -> bool {
+        self.head.as_deref() == Some(before) && self.on_task_branch && !self.in_rebase && self.clean
+    }
+}
+
 impl RepairFacts {
     /// 作業ツリーを読む（worker の中で呼ぶ）。読みの git が上限までに答えなければ、作業ツリーが無いのと同じ答え（§25）。
     pub(crate) fn read(job: RepairJob) -> Self {
@@ -168,41 +198,218 @@ impl RepairFacts {
             .is_dir()
             .then(|| TreeFacts::read(&job).ok())
             .flatten();
-        RepairFacts { job, tree }
+        let reading = Reading::Tree(tree);
+        RepairFacts {
+            job,
+            reading,
+            checkpoint: None,
+        }
+    }
+
+    /// §26: 打ち切りの巻き戻しを走らせた答え（worker の中で呼ぶ。上限つき、§25）。
+    fn roll_back(job: RepairJob, checkpoint: Option<task_core::Checkpoint>) -> Self {
+        let reading = Reading::RolledBack(rollback_integration_repair(&job));
+        RepairFacts {
+            job,
+            reading,
+            checkpoint,
+        }
     }
 
     /// repair の結果を信じてよいか（作業ツリーが clean で task の branch にあり、rebase の途中でなく、repair の前の commit か取り込む
-    /// 先を含む）。読めなかった作業ツリーは信じない。
+    /// 先を含む）。読めなかった作業ツリーと、打ち切りが決まって巻き戻した答え（§26）は信じない。
     pub(crate) fn trusted(&self) -> bool {
-        self.tree.as_ref().is_some_and(|t| {
-            t.clean
-                && t.on_task_branch
-                && !t.in_rebase
-                && (t.preserves_before || t.rebased_onto_target)
-        })
+        matches!(&self.reading, Reading::Tree(Some(t)) if t.clean
+            && t.on_task_branch
+            && !t.in_rebase
+            && (t.preserves_before || t.rebased_onto_target))
     }
 
-    /// repair を打ち切るときの fallback と巻き戻した commit。作業ツリーが repair の前の commit のまま（clean・task の branch・rebase の
-    /// 途中でない）なら git を使わずに fallback。そうでなければ確定の段で巻き戻す（[`rollback_integration_repair`]。上限つき、§25）。
-    /// 作業ツリーが無い・読めなかった（§25）なら git を起こさずに人の確認に回す。
-    pub(crate) fn exhaustion(&self) -> (bool, Option<String>) {
-        let Some(tree) = &self.tree else {
-            return (false, None);
-        };
-        let before = self.job.before.as_str();
-        if tree.head.as_deref() == Some(before)
-            && tree.on_task_branch
-            && !tree.in_rebase
-            && tree.clean
-        {
-            return (true, None);
-        }
-        if rollback_integration_repair(&self.job) {
-            (true, Some(before.to_string()))
-        } else {
-            (false, None)
+    /// §26: 打ち切るなら巻き戻しが要るか（作業ツリーを読めて repair の前の commit から動いている、または印が DB にある）。確定の段は
+    /// 巻き戻し待ちにする。
+    pub(crate) fn rollback_needed(&self) -> bool {
+        match &self.reading {
+            Reading::Tree(Some(t)) => !t.unmoved(&self.job.before),
+            Reading::Pending(_) => true,
+            Reading::Tree(None) | Reading::RolledBack(_) => false,
         }
     }
+
+    /// 読んだ（巻き戻す）作業場所。
+    pub(crate) fn job(&self) -> &RepairJob {
+        &self.job
+    }
+
+    /// repair を打ち切るときの fallback と巻き戻した commit。git は使わない。作業ツリーが repair の前の commit のままなら fallback、
+    /// 巻き戻しの答え（§26）が成功なら fallback と `before`。作業ツリーが無い・読めなかった（§25）・巻き戻しに失敗したら人の確認。
+    /// 作業ツリーが動いた読みの答えは確定の段が巻き戻し待ちにするのでここに来ない（来ても tick で git を起こさず人の確認）。
+    pub(crate) fn exhaustion(&self) -> (bool, Option<String>) {
+        let before = self.job.before.as_str();
+        match &self.reading {
+            Reading::Tree(Some(t)) if t.unmoved(before) => (true, None),
+            Reading::RolledBack(true) => (true, Some(before.to_string())),
+            Reading::Tree(_) | Reading::RolledBack(false) | Reading::Pending(_) => (false, None),
+        }
+    }
+}
+
+/// §26: 打ち切りの巻き戻し待ちの印（run の終わりの書き込みの止めない形に積む）。
+pub(crate) fn rollback_marker(
+    work_unit_id: &str,
+    run_id: &str,
+    reason: IntegrationRepairExhaustReason,
+) -> Event {
+    Event::IntegrationRepairRollbackPending {
+        work_unit_id: work_unit_id.to_string(),
+        run_id: run_id.to_string(),
+        reason,
+    }
+}
+
+/// §26: `run_id` の巻き戻し待ちの印の打ち切りの理由（印が無ければ `None`）。呼び元は WU が `running` で `last_run_id` が `run_id`
+/// であること（印を残した確定の後に WU が遷移していないこと）を確かめてから呼ぶ。
+pub(crate) fn pending_rollback<T>(
+    events: &[(T, Event)],
+    work_unit_id: &str,
+    run_id: &str,
+) -> Option<IntegrationRepairExhaustReason> {
+    events.iter().rev().find_map(|(_, e)| match e {
+        Event::IntegrationRepairRollbackPending {
+            work_unit_id: w,
+            run_id: r,
+            reason,
+        } if w == work_unit_id && r == run_id => Some(*reason),
+        _ => None,
+    })
+}
+
+/// `work_unit_id` の repair の予定（`IntegrationRepairScheduled`）の `(repo, target, before, attempt)`。
+pub(crate) fn scheduled<T>(
+    events: &[(T, Event)],
+    work_unit_id: &str,
+) -> Option<(task_core::RepoId, String, String, u32)> {
+    events.iter().rev().find_map(|(_, e)| match e {
+        Event::IntegrationRepairScheduled {
+            work_unit_id: w,
+            repo_id,
+            target_sha,
+            before_sha,
+            attempt,
+            ..
+        } if w == work_unit_id => {
+            Some((*repo_id, target_sha.clone(), before_sha.clone(), *attempt))
+        }
+        _ => None,
+    })
+}
+
+/// 打ち切りの fallback と記録（`IntegrationRepairExhausted`）。同じ WU の記録が既にあればその fallback を返し、記録は足さない。
+/// 作業ツリーの事実は worker の答え（§22。巻き戻しは §26 の worker の答え）。予定の記録が無ければ store の不整合。
+pub(crate) fn exhaustion_record<T>(
+    events: &[(T, Event)],
+    work_unit_id: &str,
+    reason: IntegrationRepairExhaustReason,
+    facts: Option<&RepairFacts>,
+) -> Result<(bool, Option<Event>), StoreError> {
+    if let Some(fallback) = events.iter().rev().find_map(|(_, e)| match e {
+        Event::IntegrationRepairExhausted {
+            work_unit_id: Some(id),
+            fallback,
+            ..
+        } if id == work_unit_id => Some(*fallback),
+        _ => None,
+    }) {
+        return Ok((fallback, None));
+    }
+    let Some((repo_id, target_sha, before_sha, attempt)) = scheduled(events, work_unit_id) else {
+        return Err(StoreError::Invalid(
+            "integration repair has no scheduled event".into(),
+        ));
+    };
+    let (fallback, rollback_to_sha) = facts.map_or((false, None), RepairFacts::exhaustion);
+    Ok((
+        fallback,
+        Some(Event::IntegrationRepairExhausted {
+            work_unit_id: Some(work_unit_id.to_string()),
+            repo_id,
+            target_sha,
+            before_sha,
+            attempt,
+            reason,
+            rollback_to_sha,
+            fallback,
+        }),
+    ))
+}
+
+/// §26: daemon の入れ替えの後に印からやり直す run の結果（`result.json` から読んだもの）。WU の検査の後の不合格で決まった打ち切り
+/// （印の理由が `work_unit_failed` で、`result.json` は done）は、検査をやり直さない（作業ツリーは巻き戻したかもしれない）ので、
+/// 検査の不合格と同じ形（`Terminal::Error{retryable: true}`、`on_work_unit_checks_finished`）にすり替える。それ以外はそのまま。
+fn restarted_result(
+    result: Result<RunOutcome, AdapterError>,
+    reason: IntegrationRepairExhaustReason,
+) -> Result<RunOutcome, AdapterError> {
+    match result {
+        Ok(RunOutcome {
+            terminal: Terminal::Done { .. },
+            exit_code,
+        }) if reason == IntegrationRepairExhaustReason::WorkUnitFailed => Ok(RunOutcome {
+            terminal: Terminal::Error {
+                message: "work unit checks failed before the daemon was replaced (not re-run on the rolled-back tree)".into(),
+                retryable: true,
+                usage: None,
+            },
+            exit_code,
+        }),
+        other => other,
+    }
+}
+
+/// §26: 巻き戻しを待つなら送り直す run の結果（統合の repair の WU の run の `Ok` だけ。打ち切りは `Ok` の run にだけ起こる: adapter の
+/// 失敗〈`Err`〉の run の終わりは状態を戻すだけ〈`reset_only`〉）。
+pub(crate) fn rerun(
+    wu: Option<&task_core::WorkUnitRow>,
+    result: &Result<RunOutcome, AdapterError>,
+) -> Option<RunOutcome> {
+    wu.filter(|w| task_core::is_integration_repair_unit(w.kind, &w.spec.title))?;
+    result.as_ref().ok().cloned()
+}
+
+/// §26: 巻き戻しを待った確定は、待つ前に組んだ checkpoint を使う（巻き戻した作業ツリーから組み直すと、進捗の判定と記録が変わる）。
+pub(crate) fn saved_checkpoint_or(
+    facts: Option<&RepairFacts>,
+    built: task_core::Checkpoint,
+) -> task_core::Checkpoint {
+    facts.and_then(|f| f.checkpoint.clone()).unwrap_or(built)
+}
+
+/// §26: run の終わりの書き込みの 2 つの形（`forms`）と、巻き戻しを待つなら送り直す run の結果。打ち切りが決まり（`exhaust`）、
+/// 巻き戻しが要る（[`RepairFacts::rollback_needed`]）なら、止めない形を「WU を遷移させず巻き戻し待ちの印だけ」に替える（止めの判定は
+/// 同じ transaction）。印が既に DB にある（daemon の入れ替えの後）なら何も書かない。巻き戻しの答えの後の確定は止める形を外す
+/// （止めの判定は印の transaction で済んだ。決定が後から来ても、run の終わりを先に書いたときと同じ扱い）。
+pub(crate) fn rollback_forms(
+    forms: Option<RunEndForms>,
+    (wu, run_id): (&task_core::WorkUnitRow, &str),
+    exhaust: Option<IntegrationRepairExhaustReason>,
+    rerun: Option<RunOutcome>,
+    facts: Option<&RepairFacts>,
+) -> (Option<RunEndForms>, Option<RunOutcome>) {
+    let needed = forms.is_some() && facts.is_some_and(RepairFacts::rollback_needed);
+    let rollback = exhaust.zip(rerun).filter(|_| needed);
+    let forms = match (&rollback, facts.map(|f| &f.reading)) {
+        (Some(_), Some(Reading::Pending(_))) => None,
+        (Some((reason, _)), _) => forms.map(|f| RunEndForms {
+            free: (wu.clone(), vec![rollback_marker(&wu.id, run_id, *reason)]),
+            ..f
+        }),
+        (None, reading) => forms.map(|f| RunEndForms {
+            held: f
+                .held
+                .filter(|_| !matches!(reading, Some(Reading::RolledBack(_)))),
+            ..f
+        }),
+    };
+    (forms, rollback.map(|(_, outcome)| outcome))
 }
 
 /// どの完了の答えか。WU の検査の後の確定は、検査が作業ツリーに残したものも見るため読み直す（今までと同じ）。
@@ -212,7 +419,11 @@ pub(crate) enum Stage {
     RunEnd,
     /// WU の検査の後（`Completion::WorkUnitChecks`）。
     AfterChecks,
+    /// §26: 打ち切りの巻き戻し（答えの後に `Resume` を送り直す）。
+    Rollback,
 }
+
+type Resend = Box<dyn FnOnce() + Send>;
 
 type Answer = Arc<Mutex<Option<RepairFacts>>>;
 
@@ -298,16 +509,93 @@ impl RepairFinishRuns {
         task_id: TaskId,
         stage: Stage,
         job: RepairJob,
-        resend: Option<Box<dyn FnOnce() + Send>>,
+        resend: Option<Resend>,
+    ) {
+        let here = resend.is_none();
+        self.launch(
+            run_id,
+            task_id,
+            stage,
+            move || RepairFacts::read(job),
+            resend,
+            here,
+        );
+    }
+
+    /// §26: 打ち切りの巻き戻しの worker を起こす（段 [`Stage::Rollback`]）。答え（巻き戻しの結果と `checkpoint`）を置いた後に
+    /// `send(resume)`（確定の段への送り直し）を呼ぶ。`wait_here`（試験の既定。本番は常に `false`、§24）はその場で巻き戻して送り直す。
+    pub(crate) fn start_rollback<F: Send + 'static>(
+        &mut self,
+        (job, checkpoint): (RepairJob, Option<task_core::Checkpoint>),
+        resume: FinishedRun<F>,
+        send: impl FnOnce(Box<FinishedRun<F>>) + Send + 'static,
+        wait_here: bool,
+    ) {
+        let (run_id, task_id) = (resume.run_id.clone(), resume.task_id);
+        let work = move || RepairFacts::roll_back(job, checkpoint);
+        let resend: Resend = Box::new(move || send(Box::new(resume)));
+        self.launch(
+            &run_id,
+            task_id,
+            Stage::Rollback,
+            work,
+            Some(resend),
+            wait_here,
+        );
+    }
+
+    /// §26: `run_id` の巻き戻し待ちの印が DB にある（daemon の入れ替えの後）。作業ツリーを読まずに答え（[`Reading::Pending`]）を置き、
+    /// 確定の段はそこから巻き戻しを待つ。
+    pub(crate) fn mark_pending(
+        &mut self,
+        (run_id, task_id): (&str, TaskId),
+        job: RepairJob,
+        reason: IntegrationRepairExhaustReason,
+    ) {
+        let reading = Reading::Pending(reason);
+        let facts = RepairFacts {
+            job,
+            reading,
+            checkpoint: None,
+        };
+        self.launch(run_id, task_id, Stage::RunEnd, move || facts, None, true);
+    }
+
+    /// §26: 印からやり直す run（[`RepairFinishRuns::mark_pending`]）の結果（[`restarted_result`]）。他の run はそのまま。
+    pub(crate) fn restarted(
+        &self,
+        run_id: &str,
+        result: Result<RunOutcome, AdapterError>,
+    ) -> Result<RunOutcome, AdapterError> {
+        let answer = self.flights.get(run_id).map(|f| lock(&f.answer).clone());
+        match answer.flatten().map(|f| f.reading) {
+            Some(Reading::Pending(reason)) => restarted_result(result, reason),
+            _ => result,
+        }
+    }
+
+    fn launch(
+        &mut self,
+        run_id: &str,
+        task_id: TaskId,
+        stage: Stage,
+        work: impl FnOnce() -> RepairFacts + Send + 'static,
+        resend: Option<Resend>,
+        here: bool,
     ) {
         if let Some(f) = self.flights.get(run_id).filter(|f| f.is_running()) {
             tracing::debug!(%task_id, run_id, stage = ?f.stage, "integration repair finish read already running");
             return;
         }
         let answer: Answer = Arc::new(Mutex::new(None));
+        // その場の答え（`here`）でも、巻き戻しは答えを置いた後に送り直す。
+        let (resend, resend_here) = if here { (None, resend) } else { (resend, None) };
         let worker = match resend {
             None => {
-                *lock(&answer) = Some(RepairFacts::read(job));
+                *lock(&answer) = Some(work());
+                if let Some(resend) = resend_here {
+                    resend();
+                }
                 None
             }
             Some(resend) => {
@@ -315,7 +603,7 @@ impl RepairFinishRuns {
                 let spawned = std::thread::Builder::new()
                     .name(format!("repair-finish-{task_id}"))
                     .spawn(move || {
-                        let facts = RepairFacts::read(job);
+                        let facts = work();
                         *lock(&slot) = Some(facts);
                         resend();
                     });
@@ -375,7 +663,7 @@ impl RepairFinishRuns {
                 pending = true;
                 return true;
             }
-            if flight.worker.is_some() && !flight.seen_done {
+            if (flight.worker.is_some() || flight.stage == Stage::Rollback) && !flight.seen_done {
                 flight.seen_done = true;
                 pending = true;
                 return true;
@@ -389,6 +677,56 @@ impl RepairFinishRuns {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// §26: daemon の入れ替えの後に印からやり直す run は、検査の後の不合格で決まった打ち切り（印の理由が `work_unit_failed`、
+    /// `result.json` は done）を検査の不合格と同じ形（`Terminal::Error{retryable: true}`）で確定し直す（検査は巻き戻したかもしれない
+    /// 作業ツリーでやり直さない）。他の理由・done でない結果は変えない。tick の試験は result.json の理由が `result_untrusted` の run
+    /// だけを通るので検出できない。
+    #[test]
+    fn restarted_result_rebuilds_a_check_failure_only_from_its_marker() {
+        let done = || -> Result<RunOutcome, AdapterError> {
+            Ok(RunOutcome {
+                terminal: Terminal::Done {
+                    summary: "ok".into(),
+                    evidence: vec![],
+                    usage: None,
+                },
+                exit_code: None,
+            })
+        };
+        let failed = restarted_result(done(), IntegrationRepairExhaustReason::WorkUnitFailed);
+        assert!(matches!(
+            failed,
+            Ok(RunOutcome {
+                terminal: Terminal::Error {
+                    retryable: true,
+                    ..
+                },
+                ..
+            })
+        ));
+        let untrusted = restarted_result(done(), IntegrationRepairExhaustReason::ResultUntrusted);
+        assert_eq!(untrusted.ok(), done().ok());
+        let error = Ok(RunOutcome {
+            terminal: Terminal::Error {
+                message: "repair failed".into(),
+                retryable: false,
+                usage: None,
+            },
+            exit_code: None,
+        });
+        let kept = restarted_result(error, IntegrationRepairExhaustReason::WorkUnitFailed);
+        assert!(matches!(
+            kept,
+            Ok(RunOutcome {
+                terminal: Terminal::Error {
+                    retryable: false,
+                    ..
+                },
+                ..
+            })
+        ));
+    }
 
     /// 確定が取り出さなかった答え（送り直した完了が古い結果として捨てられた run など）は、worker が終わったのを見た次の
     /// `pending`（送り直した完了を drain した後）で外れ、task と run を手元に持ち続けない（`holds_task` が孤児の回収を、

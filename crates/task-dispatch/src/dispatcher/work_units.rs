@@ -3,7 +3,7 @@
 use super::clock::git_wait_here;
 use super::*;
 use crate::repair_finish::Stage;
-use crate::run_settlement::{self, AskReason, ReplanOrAsk};
+use crate::run_settlement::{self, AskReason, FinishedRun, ReplanOrAsk};
 use task_core::execution_plan::WU_BASE_ENV;
 #[cfg(test)]
 type WriteHook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
@@ -50,17 +50,17 @@ impl Dispatcher {
         let Some(dir) = self.task_dir(&task) else {
             // リモートの workspace は E4 の範囲外（review.rs の Command 実行も同様、remote_review
             // 経由の別経路を持つ。ここでは checks を飛ばして通常どおり `Done` として扱う）。
-            return self.finish_worker_result_with(
-                task,
-                Some(wu),
+            let account = (account, account_adapter);
+            let r = FinishedRun {
+                task_id,
                 run_id,
                 account,
-                account_adapter,
                 run_since,
                 provider,
                 result,
-                None,
-            );
+                check_failure: None,
+            };
+            return self.finish_worker_result_with(task, Some(wu), r);
         };
         // ADR-0074 D1.2（Phase F2b）: v2 の WU の checks は WU の作業ツリーで走らせ、検査の間も WU の lease（と Task の lease）を延ばしておく（検査中に照合で WU を戻さないため）。
         let work_dir = match self.work_unit_trees(&task, &wu)?.into_iter().next() {
@@ -388,10 +388,8 @@ impl Dispatcher {
             tracing::warn!(%task_id, %run_id, status = ?task.status, "stale work unit check result discarded");
             return Ok(());
         }
-        let current_wu = self.store.work_units_for(task_id)?.into_iter().find(|u| {
-            u.status == task_core::WorkUnitStatus::Running
-                && u.last_run_id.as_deref() == Some(run_id.as_str())
-        });
+        let current_wu =
+            task_core::WorkUnitRow::running(self.store.work_units_for(task_id)?, &run_id);
         // ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU は、検査の後の作業ツリーの事実を tick の外の worker が読み終えるまで
         // 確定しない（`on_worker_finished` と同じ。worker は答えを置いた後にこの完了を送り直す）。
         if let Some(wu) = &current_wu
@@ -430,17 +428,17 @@ impl Dispatcher {
                 exit_code: None,
             }),
         };
-        self.finish_worker_result_with(
-            task,
-            current_wu,
+        let (account, check_failure) = ((account, account_adapter), failure);
+        let r = FinishedRun {
+            task_id,
             run_id,
             account,
-            account_adapter,
             run_since,
             provider,
             result,
-            failure,
-        )
+            check_failure,
+        };
+        self.finish_worker_result_with(task, current_wu, r)
     }
 
     /// ADR-0072 D15（Phase E2）: `dispatch_ready` がこの Task について何をすべきか。

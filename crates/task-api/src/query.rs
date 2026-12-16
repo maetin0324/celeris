@@ -166,6 +166,7 @@ pub(crate) const EVENT_TYPES: [&str; 92] = [
     "integration_repair_scheduled",
     "integration_repair_resolved",
     "integration_repair_exhausted",
+    "integration_repair_rollback_pending",
     "approval_requested",
     "approval_decided",
     // Phase F7: 認可元のタスクが終端になり、未決の認可の要求を celeris が取り下げた。
@@ -310,6 +311,7 @@ pub(crate) fn event_type_name(event: &Event) -> &'static str {
         Event::IntegrationRepairScheduled { .. } => "integration_repair_scheduled",
         Event::IntegrationRepairResolved { .. } => "integration_repair_resolved",
         Event::IntegrationRepairExhausted { .. } => "integration_repair_exhausted",
+        Event::IntegrationRepairRollbackPending { .. } => "integration_repair_rollback_pending",
         Event::IntegrationDetected { .. } => "integration_detected",
         Event::IntegrationMerged { .. } => "integration_merged",
         Event::IntegrationDiscarded { .. } => "integration_discarded",

@@ -160,6 +160,9 @@ use crate::wu_prepare::{WorkUnitWorkspace, WuPrepareError};
 #[cfg(test)]
 use work_units::previous_check_failure_lines;
 use work_units::{WorkUnitCheckFailure, WorkUnitCheckRun};
+/// tick の外で終わった仕事の完了（`drain_completions` が受ける）。
+mod completion;
+use completion::Completion;
 #[path = "health_review/design_gate.rs"]
 pub(crate) mod design_gate;
 mod worker_finish;
@@ -632,51 +635,6 @@ pub enum DispatchError {
     Store(#[from] StoreError),
     #[error(transparent)]
     WorkUnitSnapshot(#[from] std::io::Error),
-}
-
-enum Completion {
-    Worker {
-        task_id: TaskId,
-        run_id: String,
-        provider: ProviderId,
-        result: Result<RunOutcome, AdapterError>,
-    },
-    Review {
-        task_id: TaskId,
-        run_id: String,
-        outcome: ReviewOutcome,
-    },
-    /// ADR-0072 D14/D6・E4 (g): WU の決定的な `checks`（`Command`）の実行が終わった。`on_worker_finished`
-    /// が「run は `Terminal::Done` で終わったが、この WU にはまだ確かめていない `checks` がある」と
-    /// 判定したときだけ起きる（`checks` が無ければ従来どおり `Completion::Worker` の経路をそのまま通る）。
-    WorkUnitChecks {
-        task_id: TaskId,
-        run_id: String,
-        account: Option<String>,
-        account_adapter: Option<AccountAdapter>,
-        run_since: Option<OffsetDateTime>,
-        provider: ProviderId,
-        result: Box<Result<RunOutcome, AdapterError>>,
-        /// `(pass, reason)` の 1 件ずつ（`review::exec_check_outcome` の判定）。
-        check_results: Vec<(bool, String)>,
-        /// ADR-0079 付記 R7-5 D1: 走らせた checks（`check_results` と同じ順）と、走らせた所。
-        checks: Vec<task_core::WorkUnitCheck>,
-        check_cwd: PathBuf,
-    },
-    /// ADR-0074 D1.4（Phase F2b）: 工程の統合（葉の merge と検査の再実行）が終わった。
-    Integration {
-        task_id: TaskId,
-        work_unit_id: String,
-        result: Box<Result<IntegrationRun, String>>,
-    },
-    /// ADR 2026-10-11-llm-source-model-routing-evaluation 付記 2026-10-12（eval-dispatch）D4/D5: 評価 run（`eval_trials`）の
-    /// adapter が終わった。tasks 行を持たないので `task_id` は持たない（run id から `eval_trials` の行を引く）。採点（hidden check）は次の段が行う。
-    EvalWorker {
-        run_id: String,
-        result: Result<RunOutcome, AdapterError>,
-    },
-    /// ADR 2026-11-22-parent-checkpoint-evaluator D2.3: side review（設計 review）の run が終わった（判定は種類で振り分け、final review には流さない）。
-    SideReview(Box<design_gate::SideReviewEnd>),
 }
 
 /// Phase 33: `recent_work_of` が `list_page` から読む候補の上限（裏方タスクを除いた後に
@@ -1772,6 +1730,10 @@ impl Dispatcher {
                     self.on_eval_worker_finished(run_id, result);
                 }
                 Completion::SideReview(end) => self.on_side_review_finished(*end)?,
+                Completion::RepairRollback(r) => {
+                    worker_finish::finish_after_rollback(self, *r);
+                    finished += 1;
+                }
             }
         }
         Ok((finished, reviewed))

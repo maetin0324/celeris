@@ -1823,14 +1823,13 @@ async fn integration_repair_exhausted_result_untrusted_rolls_back_before_sha_onc
         .into_iter()
         .find(|u| u.key == "integration-repair-1")
         .unwrap();
-    let (fallback, duplicate) = d
-        .integration_repair_exhaustion(
-            &task,
-            &repair,
-            task_core::IntegrationRepairExhaustReason::ResultUntrusted,
-            None,
-        )
-        .unwrap();
+    let (fallback, duplicate) = crate::repair_finish::exhaustion_record(
+        &store.events_for(task.id).unwrap(),
+        &repair.id,
+        task_core::IntegrationRepairExhaustReason::ResultUntrusted,
+        None,
+    )
+    .unwrap();
     assert!(fallback);
     assert!(duplicate.is_none());
     assert_eq!(store.get(task.id).unwrap().unwrap().attempts, task.attempts);

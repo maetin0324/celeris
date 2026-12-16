@@ -24,8 +24,8 @@ const TABLE_CUT: GitLimits = GitLimits {
 };
 
 /// 結果を信じられない repair の run（作業ツリーが repair の前の commit を含まない）の確定: 巻き戻しの `reset --hard` が SIGKILL でも
-/// 終わらず返らないとき、その確定の tick は上限の内に返り、同じ tick が巻き戻しの失敗（`fallback = false`・`rollback_to_sha` なし）を
-/// 記録して task を人の確認に回す。後の tick は巻き戻しをやり直さない。
+/// 終わらず返らないとき、巻き戻しの worker（§26: 確定の tick は巻き戻しを待たない）は上限の内に失敗の答えを返し、次の確定が巻き戻しの
+/// 失敗（`fallback = false`・`rollback_to_sha` なし）を記録して task を人の確認に回す。後の tick は巻き戻しをやり直さない。
 #[tokio::test]
 async fn tick_git_stall_repair_finish_rollback_that_never_returns_is_cut_off_as_a_failure() {
     let (_repo, _ws, store, task, mut d, wt, before, _) = exhausted_fixture(done_adapter());
@@ -40,12 +40,13 @@ async fn tick_git_stall_repair_finish_rollback_that_never_returns_is_cut_off_as_
     gate.ignore_kill();
     gate.arm();
 
-    // 止まった git の印が出た tick が、巻き戻しを起こした確定の tick。
+    // 止まった git の印が出た後、上限で打ち切った巻き戻しの答えで確定する。
     tick_until(&mut d, &gate, &store, &task, || gate.blocked() > 0).await;
+    tick_until(&mut d, &gate, &store, &task, || !exhaustions(&store, &task).is_empty()).await;
     assert_eq!(
         exhaustions(&store, &task),
         vec![(false, None)],
-        "上限に達した巻き戻しは失敗として、その確定の tick が記録する"
+        "上限に達した巻き戻しは失敗として記録する"
     );
     let run_id = repair_unit(&store, &task)
         .last_run_id
@@ -217,9 +218,9 @@ fn read_git_that_never_answers_is_an_unreadable_tree_at_every_step() {
             "{pattern}: 読めない作業ツリーを巻き戻さない"
         );
     }
-    assert_eq!(
-        RepairFacts::read(job.clone()).exhaustion(),
-        (true, Some(job.before.clone())),
-        "打ち切りが無ければ作業ツリーは読めて、巻き戻す"
+    let facts = RepairFacts::read(job.clone());
+    assert!(
+        facts.trusted() && facts.rollback_needed(),
+        "打ち切りが無ければ作業ツリーは読めて、打ち切るなら巻き戻しを待つ（§26: 巻き戻しは worker の rollback_integration_repair）"
     );
 }

@@ -178,3 +178,47 @@ A4（照合）: `triage_match::MatchInput` に `recommended`（件の推奨）�
 対照の `reviewer_not_judged_judged_rejection_keeps_work_and_no_recommendation` に照合の確かめを足した）。
 
 本番への移行: config・DB・systemd の書き換えは無い。確かめ方は進捗 `agent-docs/progress/2026-12-15-reviewer-supply-limit.md`。
+
+## 付記 2026-12-16 A5: CoS の skill §3 の答え方と policy_version 14（task 01M9XHZM6FSF4K7D09EKBXMF6K）
+
+起点: 進捗 `agent-docs/progress/2026-12-15-reviewer-not-judged-failure.md` の提案 4（人の決定 2026-12-15 19:10Z の取り次ぎ）。文の案は
+進捗 `agent-docs/progress/2026-12-15-reviewer-supply-limit.md` の提案 1。D1〜D5・A1〜A4 と
+[ADR 2026-12-15-reviewer-not-judged-no-worker-rerun](2026-12-15-reviewer-not-judged-no-worker-rerun.md) の D1〜D5 の挙動は変えない。
+code の判定（分類・推奨・照合・basis の検査）も変えない。
+
+決定: `config/skills/cos-inbox-triage/SKILL.md` §3 の answer の箇条に、次の答え方を書く。
+
+- 推奨が `rereview` の failed の件（D2・A2。題 `（infra）`・`（infra・reviewer の resume の拒否が N 回続いた）`・`（infra・reviewer の供給側の上限）`。
+  照合の行は A4 で `task_scope の候補`）は、§0 の人に残す件に当たらなければ `task_scope` で `rereview` を答える。refs にこの ADR
+  （と task）を入れる。`review_rework`（reopen）は basis が 422 で断るので使わない。worker run を起こす `retry`・`reopen` も選ばない。
+  attempts が残る task もこの件になる（no-worker-rerun D1）。
+- 供給側の上限の件も、cooldown を待たずにすぐ `rereview` を答える（A3: 待つのは Celeris の routing。時刻を note に写さない）。
+- 推奨の無い未判定の件（D2・A2 の 2 行目。rereview の後も判定できなかった）は答えず、`operator` へ escalate する。照合の行に
+  `review_rework の候補` が出ても reopen を答えない（A4 の範囲外。supply-limit の進捗の未解決 1）。
+- 木の子は 1 回目を daemon が自動で rereview する（no-worker-rerun D4）。子の件が推奨 `rereview` のまま開いていれば同じく答え、
+  2 回目（unit が `blocked(infra)`）の子の件は推奨が無いので `operator` へ escalate する。
+- 選択肢に `rereview` が無い件（rereview できない task）はこの規則に当たらない。
+
+理由:
+- 今の skill は rereview にも供給側の上限にも触れていない。CoS は照合の行か escalate の 422（`cos_answer_unreserved_recommendation`）から
+  推奨に辿り着くことになり、間違った category を試す run が増える。
+- 2 回目を人でなく `operator` に回すのは、原因が Celeris の外（adapter・account・source・Lead session）にあることが多く、§0 の人に残す件の
+  どれにも当たらないため（§0 の「Celeris の外の操作が要る件」）。推奨が無いので、CoS が rereview を繰り返す経路も作らない（D2・D3）。
+- 人に残す件の列挙（§0）・§2 の表・他の category の条件は変えない。(e) の除外の注記にこの箇条への参照を足しただけで、除外は緩めない。
+
+版: 判定の基準（CoS が何に何を答えるか）が変わるので、ADR 2026-11-11-cos-skill-sync D4 の手順で policy_version を "14" に上げる。同じ commit で
+SKILL.md の `metadata.version`・description・見出し、`[cos.triage]` の既定（`crates/celeris/src/config/cos.rs`）、`config/celeris.example.toml`・
+`docs/ops/cos-chat.md` の例、`SOURCE.md` の変更記録、評価契約（`docs/ops/mlsys-main-4-ops-r1.md` §8）の行、CoS の常設の文脈の方針の要点の見出し
+（`task_worker::cos_chat::standing::TRIAGE_POLICY` の「policy 14 の要点」）、KB の skill を既定の版で作る試験の fixture
+（`credential_wait_notify`・`root_done_summary`・`classify_tick/e2e`）を変える。方針の要点の本文は変えない（800 字の上限に 7 字しか余りが無く、
+この規則は failed の件だけの詳細なので skill §3 に置く）。
+
+採らなかった案:
+- 版を上げない（2026-11-11 の fallback の文の直しと同じ扱い）: 文の直しでなく、CoS の答えの選び方が変わる。操作の記録の `policy_version`
+  （監査）と評価契約の condition は版で判定の基準を分けるので、同じ版のまま基準を変えると区別できない。また昇格の写し（`sync-skills.sh`）が
+  失敗して KB の skill が古いまま残っても、版が同じなので ADR 2026-11-11-cos-skill-sync D3 の門が検出せず、CoS は古い方針で動く。
+- 2 回目を人（`human`）へ回す: §0 の人に残す件に当たらず、人は reviewer の基盤を確かめる操作をしない（運用者の作業）。
+
+本番への移行: 昇格で KB の skill が版 14 になり、運用者が本番 config の `[cos.triage] policy_version` を "14" に書き換えて reload するまで、
+CoS run は止まる（ADR 2026-11-11-cos-skill-sync D3）。手順・止まる間の受信箱・確かめ方は進捗
+`agent-docs/progress/2026-12-16-cos-skill-rereview-answer.md` の「本番への移行」。

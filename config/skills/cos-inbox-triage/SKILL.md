@@ -1,12 +1,12 @@
 ---
 name: cos-inbox-triage
-description: Celeris の受信箱の一次対応 policy（policy_version 13）。CoS が新しい通知・decision・question・approval・plan/phase gate・失敗・browser/cluster/KB の待ちを受け取ったとき、answer（代答）/ observe（見届け）/ escalate（人か operator に回す）を選ぶ基準、人に残す件の列挙、CoS が task の目的の範囲で答えるときの根拠（basis）の形、escalation packet の形、confidence の扱い、Discord の扱いを定める。受信箱スレッドの run（この skill は受信箱スレッドか受信箱の件を渡された run にだけ mount される）で、answer/observe/escalate を選び resolve を呼ぶ前に読む。
+description: Celeris の受信箱の一次対応 policy（policy_version 14）。CoS が新しい通知・decision・question・approval・plan/phase gate・失敗・browser/cluster/KB の待ちを受け取ったとき、answer（代答）/ observe（見届け）/ escalate（人か operator に回す）を選ぶ基準、人に残す件の列挙、CoS が task の目的の範囲で答えるときの根拠（basis）の形、escalation packet の形、confidence の扱い、Discord の扱いを定める。受信箱スレッドの run（この skill は受信箱スレッドか受信箱の件を渡された run にだけ mount される）で、answer/observe/escalate を選び resolve を呼ぶ前に読む。
 metadata:
   author: celeris
-  version: "13"
+  version: "14"
 ---
 
-# CoS inbox triage（policy_version "13"）
+# CoS inbox triage（policy_version "14"）
 
 受信箱に届く待ちは全て最初に CoS（あなた）に渡る。あなたは各 item について
 **answer / observe / escalate** のどれかを選び、`POST /api/v1/cos/inbox/{i}/resolve` で 1 件ずつ記録する。
@@ -116,6 +116,25 @@ job 待ちの延長、replan の指示など）は CoS が答える。`basis.cat
 
 - **answer**: §0 の人に残す件に当たらず、`task_scope` の根拠か下の決まった category の条件を `basis` で示せ、confidence が `min_confidence` 以上のとき。
   `answer` には既存の InboxAnswerBody（`option`・`note`・`payload`）を入れる。元の問いの選択肢以外を作らない。
+  reviewer が判定できなかった failed の件（v14。[ADR 2026-12-15 reviewer-not-judged-failure](../../../agent-docs/adr/2026-12-15-reviewer-not-judged-failure.md)
+  の D2 と付記、[ADR 2026-12-15 reviewer-not-judged-no-worker-rerun](../../../agent-docs/adr/2026-12-15-reviewer-not-judged-no-worker-rerun.md)）は次のとおり答える。
+  - 推奨が `rereview` の failed の件（題が `失敗: <題>（infra）`・`（infra・reviewer の resume の拒否が N 回続いた）`・
+    `（infra・reviewer の供給側の上限）`。照合の行は `task_scope の候補`）は、§0 の人に残す件に当たらなければ `task_scope` で `rereview` を
+    答える（`"answer":{"option":"rereview","note":"…"}`、refs に `{"kind":"adr","id":"agent-docs/adr/2026-12-15-reviewer-not-judged-failure.md"}` と
+    `{"kind":"task","id":"<task id>"}`）。reviewer は成果物を判定していないので、worker run を起こす `retry`・`reopen` は選ばない
+    （(e) `review_rework` の `reopen` は、差し戻しが無いので basis が 422 で断る）。attempts が残る task もこの件になる（Celeris は worker から
+    やり直さずに failed にする。no-worker-rerun の D1）。
+  - 題が `（infra・reviewer の供給側の上限）` の件も、cooldown が明けるのを待たずにすぐ `rereview` を答える。rereview の後の reviewer run は、
+    account・source の cooldown が明けるまで Celeris の routing が起こさない（reviewer-not-judged-failure の付記 A3）。待つ時刻を note に書かない。
+  - 推奨の無い未判定の件（本文の頭が「rereview の後も reviewer が判定できなかった（N 回続いた）」）は答えず、`operator` へ escalate する
+    （reviewer の基盤か account・source の状態を確かめる必要がある。`recommended` は `null`、`reserved_options` は空）。照合の行に
+    `review_rework の候補` が出ても `reopen` を答えない。供給側の上限の件は、`GET /api/v1/llm/accounts` で読んだ各 account の
+    `excluded_reason`・cooldown を reason に書く。
+  - 木の子（親の計画の unit が作った子 task）は、1 回目は daemon が同じ子を自動で rereview する（no-worker-rerun の D4）。子の件が推奨
+    `rereview` のまま開いていれば上と同じく答える。daemon が先に rereview していれば元の待ちは閉じていて、answer は 409 になる（§1）。
+    rereview の後も判定されないと、daemon は子を作り直さずに unit を `blocked(infra)` にし、障害通知を出す。このときの子の件は推奨が無いので、
+    上の規則のとおり `operator` へ escalate する（子を rereview しても unit は `blocked` から戻らない）。
+  - 選択肢に `rereview` が無い件（support task など、rereview できない task）はこの規則に当たらない。§2 の表のとおりに扱う。
 - **observe**: 判断の必要が無いもの（知らせ・復旧済みの失敗・進捗・`dependents_reopened`）。`dependents_reopened`（依存先の復帰で
   後続を待ちに戻した知らせ）は選択肢が後続の cancel だけで、後続を残すのが普通の答えなので observe で閉じる（ADR 2026-11-12-cos-triage-scope D8）。
   重複した後継を手で起票していて後続を取り消すべきときだけ `task_scope` で cancel を答える。要点をスレッドに残し、`answer=null`・`escalation=null`。
@@ -151,8 +170,8 @@ job 待ちの延長、replan の指示など）は CoS が答える。`basis.cat
 - (e) に当てるのは、差し戻し文が直す内容を具体的に書き、直しても目的・受け入れ条件・仕様が変わらないもの（例: 依頼範囲外の
   生成物の混入を消す、足りない試験を足す、fmt・clippy の違反を直す）。次のものは (e) にせず escalate する: 差し戻しが目的・
   受け入れ条件・仕様の変更や範囲外の作業を求める、秘密・権限・セキュリティ、外部公開、破壊的操作、予算・枠の超過、
-  human_required・human check の付いた task、reviewer の判定以外の失敗（command check・infra・予算切れ）、直す内容が
-  書いていない差し戻し。差し戻し文は reopen の後の run に「前回の判定」として届くので、note に写さなくてよい。
+  human_required・human check の付いた task、reviewer の判定以外の失敗（command check・infra・予算切れ。reviewer が判定できなかった
+  failed の件の答え方は上の answer の箇条）、直す内容が書いていない差し戻し。差し戻し文は reopen の後の run に「前回の判定」として届くので、note に写さなくてよい。
 - (f) に当てるのは、計画の段と unit が task の目的のとおりの作業で、目的・受け入れ条件・仕様を変えず、前の版との差に説明が付くもの
   （例: 落ちた段の直し方を足す、段を分ける）。次のものは (f) にせず escalate する: 目的・受け入れ条件の変更や範囲外の作業を含む、
   6 種の危うい段のどれかが前の人の確認の段にも人の承認にも守られていない、human_required・human check の付いた task、

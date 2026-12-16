@@ -249,11 +249,11 @@ code は変えていない（この unit の差分は `agent-docs/` だけ）。
 
 ## 提出時の HEAD の検査（基準は git merge-base HEAD main）
 
-attempt 3（launch-policy）の提出時の HEAD で実行した。main は進んでいない（`git merge-base HEAD main` は main の先頭と同じ。取り込みは不要だった）。test-affected は commit 件名 `launch-policy record: 表・ADR の決定 7 の訂正・監査・本番への移行を直す` の HEAD（と ADR の末尾の空行を消した作業ツリー）で実行した。その後の差分はこの進捗の記録と、その空行だけ。
-- `bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）: exit 0。nextest 4339 件 pass・11 件 skipped（852 s）、doc test は合格、script bundle SKIP 0 件、repo-health は verdict=pass・new=0・worsened=0、全体 1551 s（`artifacts/launch-policy-affected.log`）。
-- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0（上の「launch-policy」。code はその後変えていない）。
-- `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0、exit 0。
-- 文書の検査: `sh scripts/dev/progress-index.sh --check` ok、`bash scripts/dev/check-doc-links.sh` ok、`bash scripts/dev/check-adr-numbers.sh` ok、`sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv` ok、`python3 scripts/dev/check-human-text.py` 0 findings、`git diff --check "$(git merge-base HEAD main)"` exit 0（どれも exit 0）。
+attempt 3（launch-policy）の提出の直前に main が進んだ（main の先頭は件名 `cos-skill-sync-nfs docs: 捨てた dir 入れ替えの説明を selfdeploy.md と ADR A2 から直す`）。`git rebase main` は衝突なしで終わった（main の側も `dispatcher/tests/mod.rs` を変えていたが自動で合わさった）。下の検査は取り込みの後の HEAD（commit 件名 `launch-policy record: 提出時の HEAD の検査の結果を進捗に書く`）で実行した。その後の差分はこの節の記録だけ。
+- `bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）: exit 0。nextest 4343 件 pass・11 件 skipped（639 s）、doc test は合格、script bundle SKIP 0 件、repo-health は verdict=pass・new=0・worsened=0、全体 1133 s（`artifacts/launch-policy-final-affected.log`）。取り込みの前の HEAD でも exit 0（4339 件 pass、`artifacts/launch-policy-affected.log`）。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0（`artifacts/launch-policy-final-clippy.log`・`launch-policy-final-fmt.log`）。
+- `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0、exit 0（`artifacts/launch-policy-final-health.log`）。
+- 文書の検査: `sh scripts/dev/progress-index.sh --check` ok、`bash scripts/dev/check-doc-links.sh` ok、`bash scripts/dev/check-adr-numbers.sh` ok、`sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv` ok、`python3 scripts/dev/check-human-text.py` 0 findings、`git diff --check main` exit 0（どれも exit 0）。
 - `git diff main HEAD -- agent-docs/adr/2026-12-13-tick-git-nfs-stall.md` の削除行は 0（main に元からある節の本文は変えていない）。
 - close-out の時点の結果（test-affected 9369 件 pass ほか）は上の「close-out」にある。
 

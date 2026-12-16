@@ -445,8 +445,8 @@ CoS に直接の `promote.sh` 実行を許可したものではない。202 は�
 写しの段も `current` の `promote.sh` が走らせるので、写しの段を含む release の**最初の**昇格では写らない。
 そのときは昇格の直後に `bash ~/.local/celeris/releases/<sha12>/scripts/sync-skills.sh ~/.local/celeris/releases/<sha12> <knowledge root>`
 を 1 回実行する。KB の skill の版が `[cos.triage] policy_version` と合うまで、daemon は CoS の run を起こさない。
-写しは古い dir を消さずに `skills/.sync/` へ退避して入れ替える（NFS の `.nfs*` の消し残しで落ちない。残りは次の写しが片付ける）。
-落ちると `promote.sh` は 3 回まで写し直す（付記 A1）。止まりが 300 秒続くと、止まりごとに 1 件、CoS を通さずに人へ知らせる
+写しは skill の dir を入れ替えず、file ごとに rename で上書きする（NFS の `.nfs*` の消し残しで落ちない。残りは次の写しが片付ける）。
+落ちると `promote.sh`・`rollback.sh` は最大 3 回、5 秒あけて走らせる（付記 A1）。止まりが 300 秒続くと、止まりごとに 1 件、CoS を通さずに人へ知らせる
 （Discord の「CoS 不在のため直接通知」。解けたら通知に「解けた」が 1 件出る。付記 A2〜A5）。
 
 **安全に関わる変更があるリリース**（`changes.sensitive` が空でない。§2）は、画面が赤いバッジ

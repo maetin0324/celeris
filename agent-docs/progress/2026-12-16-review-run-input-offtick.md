@@ -115,9 +115,12 @@ updated: 2026-12-16
 
 試験 `crates/task-dispatch/src/dispatcher/tests/review_input_offtick.rs`（3 件）。守る条件: (1) 修復の材料の git が止まっている間も tick は返り、判定を適用しない（reviewing のまま、repair WU・`review_repair` の遷移・`ReviewVerdict` が無い）。開けた後の tick は今までと同じ repair WU を作る（objective の `## git diff --stat` が `gather_repo_facts` の今の値 `1 files changed, 1 insertions(+), 1 deletions(-)` と一致、attempts 不変）。(2) 止まっている間に target の `main`（`..._target_advance_...`）か task の branch の head（`..._head_advance_...`）が進むと、判定と材料を使わず `ReviewTargetAdvanced` に format の不合格の指摘を残し、attempts を使わず reviewing のまま。やり直した review が読み直し、repair WU は 1 つだけで、objective の diff_stat は今の作業ツリーの値。既存の review の修復の試験は git repo でない作業場所で材料が空になり git を止めないので、(1) を検出できない。stale の試験は reviewer run を止めて対象を進め、修復の材料の読みを通らないので、(2) を検出できない。止める git は `git diff --numstat --no-renames <分岐点>`（修復の材料の読みだけに当たる型）。
 
-- 直す前の再現: 変更前の code（review-repair の commit の親の `crates/task-dispatch` の 12 file）に新しい試験 file と `tests/mod.rs` の登録だけを載せ、`cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(review_input_offtick_)'` は exit 100。3 件とも `review_input_offtick.rs:124` の `the tick waited for the review repair facts git`（判定の適用の tick が材料の git を待った）で落ちた（`artifacts/review-repair-before.log`）。再現の後に `git checkout HEAD -- crates/task-dispatch` で戻し、作業ツリーは clean。
-- 直した後: 同じ command は 3 件 pass（exit 0）。関係する既存の試験 `cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(review_input_offtick_) | test(/dispatcher::tests::review::/) | test(reviewer_not_judged) | test(stale_review_findings) | test(review_check_wins) | test(policy_review) | test(boundary_case) | test(needed_before_hold) | test(cex_review) | test(target_sync) | test(health_limits_review) | test(review_decision) | test(/checkpoint::/) | test(/review::tests/) | test(review_item)'` は 265 件 pass・exit 0（load 57、`artifacts/review-repair-tests.log`）。`stale_review_findings`・`reviewer_not_judged` の試験は変えていない。
+- 直す前の再現: 変更前の code（review-repair の commit の親の `crates/task-dispatch` の 12 file）に新しい試験 file と `tests/mod.rs` の登録だけを載せ、`cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(review_input_offtick_)'` は exit 100。3 件とも `review_input_offtick.rs:124` の `the tick waited for the review repair facts git`（判定の適用の tick が材料の git を待った）で落ちた（`artifacts/review-repair-before.log`）。再現の後に `git checkout HEAD -- crates/task-dispatch` で戻し、作業ツリーは clean。`settle` にまとめた後（commit 件名 `review-repair fix: 巨大関数の行を増やさないよう、…`）の試験 file で同じ再現をやり直し、同じく exit 100・3 件とも同じ assert で落ちた（log は上書き）。
+- 直した後: 同じ command は 3 件 pass（exit 0）。関係する既存の試験 `cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(review_input_offtick_) | test(/dispatcher::tests::review::/) | test(reviewer_not_judged) | test(stale_review_findings) | test(review_check_wins) | test(policy_review) | test(boundary_case) | test(needed_before_hold) | test(cex_review) | test(target_sync) | test(health_limits_review) | test(review_decision) | test(/checkpoint::/) | test(/review::tests/) | test(review_item)'` は 265 件 pass・exit 0（`settle` にまとめた後に再実行、`artifacts/review-repair-tests.log`）。`stale_review_findings`・`reviewer_not_judged` の試験は変えていない。
 - この unit では main を取り込んでいない（取り込みは close-out）。
+- `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0（`artifacts/review-repair-health.log`）。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/test-affected.sh --list` の対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
 
 ### survey16 の提出時点
 
@@ -129,7 +132,7 @@ code は変えていない（この unit の差分は `agent-docs/` だけ）。
 
 ## 未解決事項
 
-2 unit（phase-health・design-policy）の実装と試験、close-out の全検査（test-affected・clippy・fmt は review-repair の後にはまだ走らせていない）。本番の repos 行の `default_branch` の設定状況は未確認。
+2 unit（phase-health・design-policy）の実装と試験、close-out の全検査。本番の repos 行の `default_branch` の設定状況は未確認。
 
 ## 提案
 

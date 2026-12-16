@@ -1,4 +1,4 @@
-//! ADR 2026-12-13-tick-git-nfs-stall §25: 評価 run の用意の印（試行の dir の `prepare-owner.json`）。
+//! ADR 2026-12-13-tick-git-nfs-stall §26: 評価 run の用意の印（試行の dir の `prepare-owner.json`）。
 //!
 //! 用意の worker（`EvalWorktreeJob::run`。tick の外の thread）だけが読み書きする。印は「この試行の作業ツリーを今作っている者」を
 //! 表し、生死は印に書いた process（用意を始めた daemon と、worker が最後に起こした git の process group）を OS に問い合わせて
@@ -150,7 +150,7 @@ pub(crate) fn judge(
     let waited = now.saturating_sub(since);
     Some(if waited >= WAIT_LIMIT.as_secs() {
         Busy::Expired(format!(
-            "{busy}; gave up after {waited} s (limit {} s, ADR 2026-12-13-tick-git-nfs-stall §25)",
+            "{busy}; gave up after {waited} s (limit {} s, ADR 2026-12-13-tick-git-nfs-stall §26)",
             WAIT_LIMIT.as_secs()
         ))
     } else {

@@ -487,7 +487,7 @@ fn stranded_default_branch_unresolvable_is_an_error_with_reason() {
     );
 }
 
-/// ADR 2026-12-13-tick-git-nfs-stall §25: `git_reporting_pid` は git を起こした直後、子を回収する前に pid を 1 回渡す。守る不変
+/// ADR 2026-12-13-tick-git-nfs-stall §26: `git_reporting_pid` は git を起こした直後、子を回収する前に pid を 1 回渡す。守る不変
 /// 条件: 渡された pid の `/proc/<pid>` がまだ有る（呼び出し元が starttime を読んで、process の外に git の生死を残せる）。pid は
 /// 子の process group の番号でもある。他の試験は pid を受け取らないので検出できない。
 #[test]

@@ -1,4 +1,4 @@
-//! ADR 2026-12-13-tick-git-nfs-stall §25: 別の instance（live handoff の旧い daemon）の評価 run の用意（`git worktree add`）が
+//! ADR 2026-12-13-tick-git-nfs-stall §26: 別の instance（live handoff の旧い daemon）の評価 run の用意（`git worktree add`）が
 //! 生きている間の、新しい instance の用意の待ち。
 //!
 //! 守る不変条件: 試行の dir の用意の印の持ち主（daemon か git の process group）が生きている間は、新しい instance は作業ツリーを

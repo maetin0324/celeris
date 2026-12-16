@@ -320,7 +320,7 @@ pub fn git_with_env(
 
 /// [`git`] と同じ起動（上限・group ごとの打ち切り・切り離し）で、子を起こした直後（終わりを待つ前）に子の pid を `started` に
 /// 1 回渡す。子は自分の process group の長なので、pid は group の番号でもある。子の生死を process の外（file）に残す呼び出し元が
-/// 使う（評価 run の用意の印。ADR 2026-12-13-tick-git-nfs-stall §25）。
+/// 使う（評価 run の用意の印。ADR 2026-12-13-tick-git-nfs-stall §26）。
 pub fn git_reporting_pid(
     dir: &Path,
     args: &[&str],

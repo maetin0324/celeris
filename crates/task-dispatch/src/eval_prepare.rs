@@ -5,7 +5,7 @@
 //! 試行を `queued` に戻し（起動の見送り）、答えが揃った後の tick が今までと同じ admission・route の判断で評価 run を起こす。
 //! worker と答えは `crate::offtick_answers`（process の中だけ。`HostMaintenance` の欄）。この module は `dispatcher` を使わない。
 //!
-//! §25: worker は試行の dir に用意の印（[`owner_mark`]）を置き、別の用意（live handoff の旧い daemon の worker と、その後も残る
+//! §26: worker は試行の dir に用意の印（[`owner_mark`]）を置き、別の用意（live handoff の旧い daemon の worker と、その後も残る
 //! git の子）が生きている間はその場所に触らずに「待つ」（[`Prepared::Waiting`]）と答える。
 
 mod owner_mark;
@@ -31,7 +31,7 @@ pub(crate) fn requeue(store: &SqliteStore, trial_id: &str, prepared_worktree: Op
 }
 
 /// 用意の答え（`OffTickAnswers::take_or_start`）を起動の判断に畳む。答えが無い（worker が走っている）か別の instance の用意が
-/// 生きている（§25 の [`Prepared::Waiting`]）なら、行に場所（`trial.worktree_path`）を書いて試行を `queued` に戻し `Ok(false)`
+/// 生きている（§26 の [`Prepared::Waiting`]）なら、行に場所（`trial.worktree_path`）を書いて試行を `queued` に戻し `Ok(false)`
 /// （attempts を消費しない。後の tick がやり直す）。用意できたら `Ok(true)`、用意の失敗は `Err`（呼び出し元が試行を `error` にする）。
 pub(crate) fn settle(
     store: &SqliteStore,
@@ -56,7 +56,7 @@ pub(crate) struct EvalWorktreeJob {
     pub(crate) base_commit: String,
     pub(crate) worktree: PathBuf,
     pub(crate) artifacts: PathBuf,
-    /// 用意する daemon の instance id（用意の印に書く。§25）。
+    /// 用意する daemon の instance id（用意の印に書く。§26）。
     pub(crate) instance_id: String,
 }
 
@@ -73,7 +73,7 @@ impl OffTickJob for EvalWorktreeJob {
     const WHAT: &'static str = "eval-worktree";
     type Answer = Result<Prepared, String>;
 
-    /// 成果物の dir を作り、試行の dir の用意の印を取ってから（§25。取れなければ `Waiting`、待ちの上限を過ぎたら `Err`）、
+    /// 成果物の dir を作り、試行の dir の用意の印を取ってから（§26。取れなければ `Waiting`、待ちの上限を過ぎたら `Err`）、
     /// `git worktree add --detach <worktree> <base_commit>` を上限つき（`GIT_WRITE_TIMEOUT`）で起こす。
     /// 試行は `queued` のまま（まだ評価 run を起こしていない）なので、前の用意（daemon の入れ替え・捨てた答え）が残した
     /// worktree は消して作り直す（`worktree prune` で登録も掃く）。印には起こした git の pid を書き、git が全て返ったら消す。

@@ -10,7 +10,7 @@ updated: 2026-12-16
 
 起点: [2026-12-15-offtick-rest](2026-12-15-offtick-rest.md) の「提案」3 と、ADR tick-git-nfs-stall §23 の「daemon の再起動（handoff を含む）の
 ときの扱い」。人（rmaeda）が 2026-12-15 22:11Z に起票すると決めた。設計は ADR
-[2026-12-13-tick-git-nfs-stall](../adr/2026-12-13-tick-git-nfs-stall.md) §25（新しい節。既存の節は書き換えていない）。
+[2026-12-13-tick-git-nfs-stall](../adr/2026-12-13-tick-git-nfs-stall.md) §26（新しい節。既存の節は書き換えていない）。
 
 ## 直す前と後
 
@@ -38,7 +38,7 @@ worker は `OffTickAnswers` が知るが、live handoff で旧い daemon の wor
 - `crates/task-dispatch/Cargo.toml`: `nix` の feature に `signal`（`killpg(pgid, 0)`）。Cargo.lock は変わらない。
 - 試験: `dispatcher/tests/eval_trial_dispatch/prep_handoff.rs`（新、4 件）、`eval_prepare/owner_mark/tests.rs`（新、10 件）、
   `task-ops` `changes::tests::git_reporting_pid_reports_the_child_before_it_is_reaped`。`tick_git_stall_cleanup.rs` の `GitGate::disarm`（試験 helper）。
-- 文書: ADR tick-git-nfs-stall §25、`docs/architecture-map.md` の評価 run の試行の行（`eval_prepare.rs`・試験・ADR §23・§25）。
+- 文書: ADR tick-git-nfs-stall §26、`docs/architecture-map.md` の評価 run の試行の行（`eval_prepare.rs`・試験・ADR §23・§26）。
 
 commit（件名）: 『eval-prep-mark adr: …』『eval-prep-mark repro: …』『eval-prep-mark fix: …』『eval-prep-mark record: …』。
 
@@ -86,7 +86,7 @@ config・DB の schema・API は変えない。昇格の後に運用者が読む
 ## 未解決事項
 
 - 別の instance の用意が生きている間に試行が終端になった（API の取り消し・後の tick の起動の失敗）・実効の root が変わった場合の片付け
-  （`remove_eval_trial_files` → §17 の片付けの worker）は印を見ない（ADR §25 の「範囲外・未解決」）。
+  （`remove_eval_trial_files` → §17 の片付けの worker）は印を見ない（ADR §26 の「範囲外・未解決」）。
 - 待つ間は 2 tick に 1 本の worker が印と `/proc` を読む（backoff は置いていない）。
 - zombie の長だけが残る group は、回収されるまで（親の daemon か subreaper が回収する短い間）生きているとみなす。
 - 実機の live handoff での確認はしていない（試験は 1 process の中の 2 つの dispatcher と、FIFO で止めた git で再現した）。

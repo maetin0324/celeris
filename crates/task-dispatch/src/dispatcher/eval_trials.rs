@@ -576,7 +576,7 @@ impl Dispatcher {
 
     /// 評価 run を 1 本起こす（worktree → 記録 → adapter の起動）。`Ok(false)` は worktree の用意を tick の外の worker で待つ
     /// 見送りで、試行は `queued` に戻してある（ADR 2026-12-13-tick-git-nfs-stall §23。答えが揃った後の tick が起こす）。別の
-    /// instance の用意が生きている（§25 の用意の印）ときも同じ見送り。`instance` は自分の instance id（印に書く）。
+    /// instance の用意が生きている（§26 の用意の印）ときも同じ見送り。`instance` は自分の instance id（印に書く）。
     fn start_eval_trial(&mut self, mut trial: EvalTrial, instance: &str) -> Result<bool, String> {
         let route = self.eval_route(&trial).map_err(|e| {
             self.fail_eval_trial(&trial, &format!("route: {e}"));
@@ -626,7 +626,7 @@ impl Dispatcher {
         };
         let (wait_here, eval_worktrees) = (git_wait_here(self), self.maint.eval_worktrees());
         let answer = eval_worktrees.take_or_start(&trial.trial_id, job, wait_here);
-        // §25: 答えが無い・別の instance の用意（印の持ち主）が生きている間は、場所に触らずに `queued` に戻す。
+        // §26: 答えが無い・別の instance の用意（印の持ち主）が生きている間は、場所に触らずに `queued` に戻す。
         if !crate::eval_prepare::settle(&self.store, &trial, answer).map_err(|e| {
             self.fail_eval_trial(&trial, &format!("worktree: {e}"));
             e

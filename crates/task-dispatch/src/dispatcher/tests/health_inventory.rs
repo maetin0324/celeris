@@ -76,6 +76,15 @@ fn setup() -> Setup {
     d.test_hooks.now = Some(clock.clone());
     d.config.execution.max_cos_runs = 0;
     d.config.min_free_disk_pct = 0.0;
+    // The KB's CoS skills fit, so the CoS is not held: an hour-long hold would be handed to the person
+    // (ADR 2026-11-11-cos-skill-sync 付記 A2・A4, two system messages), which is not what these tests guard.
+    d.config.knowledge.root = dir.path().join("knowledge");
+    task_ops::cos_skill_gate::write_fixture(
+        &d.config.knowledge.root.join("skills"),
+        "cos-inbox-triage",
+        "1",
+    )
+    .unwrap();
     d.set_cos_chat_launch(
         store.clone(),
         CosChatLaunchConfig {

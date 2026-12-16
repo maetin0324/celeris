@@ -1127,3 +1127,32 @@ fn cos_chat_attach_handoff_preamble_lists_input_manifest() {
     assert_eq!(json["input_attachments"][1]["delivery"], "unavailable");
     assert!(json["input_attachments"][1].get("path").is_none());
 }
+
+/// ADR 2026-12-16-objective-decision-loop D1: 対話 run の前置きは「次の途中目標の提案」を求めず、結果ファイルの
+/// `milestone_proposal` の書き方も出さない（読む側が無い提案を人の TODO にしない）。旧い daemon が書いた
+/// `context.milestone_review` を持つ文脈を読ませても同じ。既存の試験は前置きが節を出す側の契約しか見ておらず、
+/// 出さないことを検出できない。
+#[test]
+fn decision_loop_root_done_preamble_never_asks_for_milestone_proposal() {
+    let base = RunContext {
+        conversation_addressee: Some(ConversationAddressee::Secretary),
+        ..full_context()
+    };
+    let mut json = serde_json::to_value(&base).expect("json");
+    json["milestone_review"] = serde_json::json!({
+        "milestone": {
+            "id": "01HM",
+            "title": "隣接領域の動向調査",
+            "description": "近い分野の直近 3 年を洗う",
+            "status": "in_progress"
+        },
+        "tasks": [{"title": "web 調査", "status": "done", "outcome": "候補を 3 本に絞った"}]
+    });
+    let context: RunContext = serde_json::from_value(json).expect("context");
+    let out = render(&context, "artifacts");
+    assert!(!out.contains("milestone_proposal"), "{out}");
+    assert!(!out.contains("次の途中目標の提案"), "{out}");
+    assert!(!out.contains("途中目標の判定をお願いする返事です"), "{out}");
+    // 対話の指示は残る（消したのは途中目標の判定だけ）。
+    assert_eq!(out, render(&base, "artifacts"));
+}

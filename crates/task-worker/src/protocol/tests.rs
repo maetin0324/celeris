@@ -279,3 +279,22 @@ fn committed_schema_matches_generated() {
 pub(crate) fn sample_task() -> Task {
     crate::protocol::sample_task_for_tests()
 }
+
+/// ADR 2026-12-16-objective-decision-loop D1: ADR-0038 の「次の途中目標の提案」は起動の経路が無い残骸なので、
+/// protocol に `context.milestone_review`（その材料）も `milestone_proposal`（その宣言）も載せない。
+/// `committed_schema_matches_generated` は生成物とファイルの一致しか見ず、欄が残っていることを検出できない。
+#[test]
+fn decision_loop_root_done_protocol_schema_has_no_milestone_review() {
+    let schema = serde_json::to_string(&schema_value()).expect("schema");
+    for needle in [
+        "milestone_review",
+        "milestone_proposal",
+        "MilestoneReviewContext",
+        "MilestoneProposal",
+    ] {
+        assert!(
+            !schema.contains(needle),
+            "the protocol schema still carries {needle:?}"
+        );
+    }
+}

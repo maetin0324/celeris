@@ -1,13 +1,12 @@
 ---
 title: pivot-fix8 checkpoint-hold — 次の版の文書 task の間と承認の後も、旧 root の途中評価で案件を blocked にしない
 tasks: [01M9Z1XY8X1MKDSJEQMCE2E082]
-status: done
-completed: 2026-12-16
+status: running
 updated: 2026-12-16
 ---
 # pivot-fix8 checkpoint-hold（WU、(d) の修正）
 
-完了日: 2026-12-16。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記 pivot-fix8 D3（と同じ節の「実装の補記」）
+2026-12-16。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記 pivot-fix8 D3（と同じ節の「実装の補記」）
 のとおり、control-ts の規則 6b（`pc/checkpoint/evaluate`）の候補から、review 不合格で終わり規則 9b が次の版を頼んだ
 strategy root を外した。driver.py は変えていない。
 
@@ -75,7 +74,11 @@ strategy root を外した。driver.py は変えていない。
   - `CELERIS_SCRIPT_BUNDLE_DIR=<修正後の bundle> cargo nextest run -p task-dispatch -E 'test(checkpoint_during_next_version) |
     test(goal_loop_strategy_root_pivot) | test(goal_loop_eval_wake) | test(strategy_next) | test(parent_checkpoint) |
     test(project_controller)'`: exit 0、35 passed。
-  - test-affected・clippy・fmt の結果は WU の result.json の evidence に書く。
+  - `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
+    `sh scripts/dev/progress-index.sh --check`・`bash scripts/dev/check-doc-links.sh`: exit 0。
+  - `bash scripts/dev/test-affected.sh`（対象: celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch と
+    control-ts）: 未完走。control-ts の段（型検査・試験）は通り、Rust の段は host の検査の枠（2 本が他の task で使用中）を待ったまま
+    1260 秒で打ち切った（exit 124、nextest は始まっていない）。次の session が流し直す。
 
 ## 未解決事項
 

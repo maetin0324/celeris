@@ -57,8 +57,8 @@ pub struct CriterionFact {
     pub idx: usize,
     /// 条件の文（`Task.acceptance[idx].text`。task に無い番号の判定なら空）。
     pub text: String,
-    /// check の種類（`command`・`reviewer` など。task に無い番号の判定なら `None`）。
-    pub check: Option<&'static str>,
+    /// check の種類（`Check` の serde の `type` の名前。`command`・`reviewer` など。task に無い番号の判定なら `None`）。
+    pub check: Option<String>,
     /// 最後の判定（`review_verdict`）。判定の記録が無ければ `None`。
     pub pass: Option<bool>,
     /// command の check の結果（最後の `review_command_checked`。例「exit 0、期待 0」）。
@@ -137,7 +137,7 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
             let fact = CriterionFact {
                 idx,
                 text: c.text.clone(),
-                check: Some(crate::project_snapshot::check_kind(&c.check)),
+                check: check_type_name(&c.check),
                 pass: None,
                 command: None,
                 verdict: None,
@@ -230,6 +230,15 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
         progress: inputs.progress_markdown.map(progress_sections),
         worker_outcome,
     }
+}
+
+/// check の種類の名前。`Check` の serde の tag（`type`）をそのまま使い、名前の表をここに持たない。
+fn check_type_name(check: &task_core::Check) -> Option<String> {
+    serde_json::to_value(check)
+        .ok()?
+        .get("type")?
+        .as_str()
+        .map(str::to_string)
 }
 
 /// task に無い番号の判定も行にする（条件の文と check の種類は空）。
@@ -451,7 +460,7 @@ fn acceptance_lines(out: &mut String, facts: &RootDoneFacts) {
             excerpt(&c.text, OUTCOME_CHARS)
         };
         out.push_str(&format!("- {} {}: {text}\n", c.idx, verdict_label(c.pass)));
-        let kind = match (c.check, &c.command) {
+        let kind = match (c.check.as_deref(), &c.command) {
             (Some(kind), _) => kind,
             (None, Some(_)) => "command",
             (None, None) => "check 不明",

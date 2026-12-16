@@ -2065,6 +2065,7 @@ async fn review_repair_not_evaluated_only_skips_the_not_evaluated_reason() {
             target_stale: None,
             required_checks: vec![],
             command_checks: vec![],
+            repair_diff_stat: None,
         },
     )
     .unwrap();

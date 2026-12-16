@@ -358,7 +358,7 @@ async fn needed_before_hold_review_repair() {
         repair_hint: None,
     }];
     let outcome = d
-        .try_review_repair(&task, &verdicts, &mut Vec::new())
+        .try_review_repair(&task, &verdicts, None, &mut Vec::new())
         .unwrap();
     assert!(outcome.is_some(), "a review repair is scheduled");
     assert_eq!(

@@ -139,6 +139,9 @@ pub struct ReviewOutcome {
     pub required_checks: Vec<RequiredRepoResult>,
     /// acceptance の `Check::Command` の実行結果。ディスパッチャが `Event::ReviewCommandChecked` に残す。
     pub command_checks: Vec<CommandCheckRecord>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 修復の objective に載せる diff_stat。review の非同期 task が
+    /// snapshot の照合の前に読む（[`crate::checkpoint::RepairFactsSite::read`]）。読まなかった・読めないときは `None`。
+    pub repair_diff_stat: Option<String>,
 }
 
 /// `Check::Command` 1 件の結果（ADR 2026-11-05-phase3-p0e）。出典は `criterion_idx` と `cmd`。
@@ -180,6 +183,14 @@ pub struct ReviewerRunRecord {
 impl ReviewOutcome {
     pub fn all_pass(&self) -> bool {
         self.verdicts.iter().all(|v| v.pass)
+    }
+
+    /// 判定の適用（`try_review_repair`）が修復を試みうるか: 修復できる種類の task で、不合格の判定があるか、reviewer が
+    /// 判定できなかった（延期の上限に達すると適用側が reviewer の条件を不合格にする）。policy の承認の門が足す不合格は
+    /// 修復できない種類なので数えない。
+    pub(crate) fn may_need_repair(&self, kind: task_core::TaskKind) -> bool {
+        crate::review_decision::repairable_kind(kind)
+            && (!self.all_pass() || self.provider_failure.is_some())
     }
 }
 
@@ -1015,6 +1026,7 @@ pub async fn review_task(
         target_stale: None,
         required_checks,
         command_checks,
+        repair_diff_stat: None,
     }
 }
 

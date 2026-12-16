@@ -871,7 +871,10 @@ impl Dispatcher {
         let review_check_env = self.check_cargo_target_env(&task, None);
         let events: Vec<Event> = events.into_iter().map(|(_, e)| e).collect();
         let mut repo_checks = Vec::new();
-        if let Some(workspaces) = self.task_workspaces_for(&task) {
+        let workspaces = self.task_workspaces_for(&task);
+        // ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 修復の材料を読む作業ツリーと branch（git なし）。
+        let repair_site = crate::checkpoint::RepairFactsSite::of(workspaces.as_ref());
+        if let Some(workspaces) = workspaces {
             for (index, repo) in workspaces.repos.iter().enumerate() {
                 let snapshot = task
                     .repos
@@ -982,6 +985,9 @@ impl Dispatcher {
                 extras,
             )
             .await;
+            // ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 修復の材料（diff_stat）はここで読む（判定の適用の tick は
+            // git を起こさない）。下の snapshot の照合の前に読むので、読む間に HEAD か target が動いた材料は判定ごと stale で捨てる。
+            outcome.repair_diff_stat = repair_site.read(outcome.may_need_repair(task.kind)).await;
             // A command check or reviewer may have changed the branch while the lock was
             // held. Never persist a passing verdict for a different commit or target.
             // ADR-0118 D4 付記: snapshot の変化は stale（不合格ではない）として返し、attempts を消費しない。

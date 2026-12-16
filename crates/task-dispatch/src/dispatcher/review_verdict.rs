@@ -439,7 +439,12 @@ impl Dispatcher {
         // それ以外（修復できない種類が混ざる・health でない失敗の上限超え）は `None`（従来どおり `ReviewFail` へ）。
         if !all_pass
             && let Some(repair_outcome) =
-                self.try_review_repair(&task, &outcome.verdicts, &mut events)?
+                self.try_review_repair(
+                    &task,
+                    &outcome.verdicts,
+                    outcome.repair_diff_stat.as_deref(),
+                    &mut events,
+                )?
         {
             tracing::info!(%task_id, %run_id, next = ?repair_outcome.next, reason = repair_outcome.reason, "review failed; repaired locally or blocked for a human");
             return Ok(());
@@ -534,10 +539,14 @@ impl Dispatcher {
     /// - D4.3: 不合格がすべて health の Fail で、`health_review::limits` の範囲 review が往復（`Repeat`）。木の root に
     ///   `HealthFindingsRepeated` を追記する（root の受信箱の `health_repeat` 1 件）。
     /// - D4.4: 不合格がすべて health の Fail で、`max_repairs`・`max_repairs_per_class`（`health:<rule_id>`）を使い切った。
+    ///
+    /// `diff_stat` は review の非同期 task が読んだ修復の材料（`ReviewOutcome::repair_diff_stat`。ADR 2026-12-13-tick-git-nfs-stall
+    /// §26 付記 review-repair）。ここでは git を起こさない。
     pub(super) fn try_review_repair(
         &self,
         task: &Task,
         verdicts: &[Verdict],
+        diff_stat: Option<&str>,
         events: &mut Vec<Event>,
     ) -> Result<Option<task_core::Outcome>, DispatchError> {
         let (task_id, store) = (task.id, self.store.as_ref());
@@ -588,23 +597,13 @@ impl Dispatcher {
             let health = health.then_some(bucket.as_str());
             return review_limits::stop_on_cap(store, task, health, used, &failing_details, events);
         }
-        let workspaces = self.task_workspaces_for(task);
-        let cwd = workspaces.as_ref().and_then(|w| w.cwd());
-        let branch = workspaces
-            .as_ref()
-            .and_then(|w| w.repos.first())
-            .and_then(|r| r.branch())
-            .unwrap_or_default();
-        let diff_stat = crate::checkpoint::gather_repo_facts(cwd, branch)
-            .0
-            .map(|r| r.diff_stat);
         let scope = Self::review_repair_scope(task, &units);
         let objective = task_core::build_repair_objective(
             class,
             &failing_details,
             &task.title,
             &task.objective,
-            diff_stat.as_deref(),
+            diff_stat,
             Some(&scope),
         );
         let n = repairs.len() + 1;

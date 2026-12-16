@@ -45,24 +45,7 @@ pub(super) fn fixture_with(harness: &str, adapter: Arc<dyn WorkerAdapter>) -> Fi
         "1",
     )
     .expect("CoS skills");
-    d.set_cos_chat_launch(
-        store.clone(),
-        CosChatLaunchConfig {
-            enabled: true,
-            worker_reserve_five_hour: 0.90,
-            harness: harness.into(),
-            max_turns: 2,
-            max_wall_secs: 30,
-            inline_read_max_commands: 20,
-            unavailable_reason: None,
-            data_dir: dir.path().to_path_buf(),
-            db_path: db_path.clone(),
-            attachment_limits: Default::default(),
-            api_base_url: "http://127.0.0.1:7700/api/v1".into(),
-            web_base_url: None,
-            triage: Default::default(),
-        },
-    );
+    d.set_cos_chat_launch(store.clone(), launch_config(harness, dir.path(), &db_path));
     d.set_orphan_takeover(crate::orphan::OrphanTakeover {
         instance_id: "this-daemon".into(),
         freshness: std::time::Duration::from_secs(60),
@@ -74,6 +57,26 @@ pub(super) fn fixture_with(harness: &str, adapter: Arc<dyn WorkerAdapter>) -> Fi
         store,
         d,
         _stub: None,
+    }
+}
+
+/// The CoS launch config of [`fixture_with`]; installing it again drops the pipeline's process-local
+/// state (as a daemon restart does) and keeps the database.
+pub(super) fn launch_config(harness: &str, dir: &Path, db_path: &Path) -> CosChatLaunchConfig {
+    CosChatLaunchConfig {
+        enabled: true,
+        worker_reserve_five_hour: 0.90,
+        harness: harness.into(),
+        max_turns: 2,
+        max_wall_secs: 30,
+        inline_read_max_commands: 20,
+        unavailable_reason: None,
+        data_dir: dir.to_path_buf(),
+        db_path: db_path.to_path_buf(),
+        attachment_limits: Default::default(),
+        api_base_url: "http://127.0.0.1:7700/api/v1".into(),
+        web_base_url: None,
+        triage: Default::default(),
     }
 }
 

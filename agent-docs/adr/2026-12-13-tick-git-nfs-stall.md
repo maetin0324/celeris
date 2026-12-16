@@ -1612,3 +1612,106 @@ task 01M9XWG8J7WEV4S24M59CV2T04（§23 の進捗 `2026-12-15-offtick-rest.md` �
 - `task-ops` `changes::tests::git_reporting_pid_reports_the_child_before_it_is_reaped`: pid は子を回収する前に 1 回渡り、子は自分の group の長。
 - §23 付記 attempt 2・3 の試験（`prep_terminal.rs`・`eval_trial_*_after_its_worktree_was_prepared_is_cleaned_up`・
   `tick_git_stall_eval_start_tick_returns_while_worktree_add_blocks`・`offtick_answers::tests`）は変えずに通る。
+
+## 27. repair-rollback-offtick: 統合の repair の打ち切りの巻き戻しを tick の外の worker へ移し、巻き戻し待ちを DB に置く（2026-12-16）
+
+task 01M9X57WCTJP45GXBEXFT73AYB（§22 の進捗 `2026-12-14-repair-finish-offtick.md` の「提案」1。§22 の選択肢の 3 つ目）。
+進捗: `agent-docs/progress/2026-12-16-repair-rollback-offtick.md`。§22・§25 の本文の「巻き戻しは確定の段（tick の thread）に残す」は書き換えず、
+この節が現状を書く。高 risk の path class `worker-finish`（`dispatcher/worker_finish.rs`）と `events`（`task-core/src/model/events.rs`）を変える。
+
+### 実装前 brief
+
+1. 原因: 打ち切りの巻き戻し（`repair_finish::rollback_integration_repair`。§22 の進捗の表の 8e）は、確定の段（`drain_completions` →
+   `finish_worker_result_with` → 打ち切りの記録）で tick の thread から git（読み 7 本・`rebase --abort`・`reset --hard`）を起こしていた。
+   §25 で上限（最悪 815 s）は付いたが、NFS が止まれば確定の tick はその間返らない（D1 の違反が残る）。
+2. owner: 巻き戻しと答えの持ち方は `crate::repair_finish`（`RepairFinishRuns`。dispatcher の外）。確定の判定と書き込みは今までどおり
+   `finish_worker_result_with` と `task_ops::decision::hold::write_run_end`（止めの判定の正本）。待ちの印は events（追記専用）。
+3. 再利用: §22 の「答えを置いて完了を送り直す」worker（`RepairFinishRuns::launch`。§22 の読みと同じ表・`holds_run`・`in_flight`・
+   `pending`）、§25 の上限つきの巻き戻し（`rollback_integration_repair`、`RepairJob::limits`）、§24 の `git_wait_here`、run の終わりの
+   書き込みの 2 つの形（`RunEndForms`。止めない形にだけ積む event）、孤児の回収（`finalise_from_result_json` → `on_worker_finished`）。
+4. 選択肢:
+   - **採用**: 確定の段は WU を遷移させずに「巻き戻し待ちの印」だけを run の終わりの書き込みの transaction（止めの判定と同じ）に書いて返り、
+     巻き戻しは worker で走らせ、答えの後に同じ入力で確定をやり直す。印があるときの確定は止めの判定をしない。
+   - WU の遷移を印と一緒に書き、task の遷移と記録だけを後に回す: 打ち切りの後の task の遷移・`WorkerFinished` の文・質問・quota の記録は
+     fallback に依り、これを後で書くには run の終わりの入力（usage・quota・checkpoint・検査の不合格など）を全部 DB に持つ必要がある。
+     daemon の入れ替えの後に作り直せない（WU が `running` でないので `result.json` からの確定も通らない）。採らない。
+   - 書く前（止めの判定の前）に巻き戻す: 止めた WU の作業ツリーを戻す（§22 の理由）。採らない。
+   - 新しい WU の状態（`blocked(rollback)` など）や表に待ちを置く: store の schema と replay の変更が要り、印 1 件の event で足りる。採らない。
+5. 新しい状態・分岐・fallback・port: event `Event::IntegrationRepairRollbackPending { work_unit_id, run_id, reason }`（追記だけ。DB の
+   schema は変えない。migration なし）。`repair_finish::Stage::Rollback`・`Reading::{RolledBack, Pending}`（答えの種類）。
+   `Completion::RepairRollback(FinishedRun)`（巻き戻しの答えの後の送り直し）と `run_settlement::FinishedRun`（`finish_worker_result_with` の
+   run の終わりの入力の組。7 つの引数を置き換えた）。fallback・切替の flag・config は無し。
+6. 撤去: 確定の段で巻き戻しを走らせる経路（`RepairFacts::exhaustion` の中の `rollback_integration_repair` の呼び出し）、
+   `Dispatcher::integration_repair_exhaustion`（`repair_finish::exhaustion_record` に移した。写しは残さない）、`repair_wait` の予定の event の
+   探索の写し（`repair_finish::scheduled`）。§25 の試験のうち「確定の tick が巻き戻しの失敗を記録する」前提の文と表の最後の確かめは、
+   「worker の巻き戻しの答えの後に記録する」「読めた作業ツリーは巻き戻しを待つ」に直した。
+7. 不変条件と試験: 下の「試験」。
+
+### 決定
+
+- **待ちの置き場（DB）。** 打ち切りが決まり（`settled.integration_repair_exhaust`）、読みの答えで作業ツリーが repair の前の commit から
+  動いている（`RepairFacts::rollback_needed`）run の確定は、`repair_finish::rollback_forms` が run の終わりの書き込みの止めない形を
+  「WU の行は変えず（`running` のまま）、印 `IntegrationRepairRollbackPending` だけ」に替え、止める形はそのまま `write_run_end` に渡す。
+  止めの判定（他の unit の決定の待ち）は同じ IMMEDIATE transaction の中なので、印は「止めなかった」ときだけ残る。止めたときは止める形が
+  書かれ（今までと同じ。打ち切りは消え、巻き戻さない）、それ以降は今までの止めた run の確定と同じに進む。
+- **待ちの導き方。** 待ちは「この run の印があり、WU が `running` で `last_run_id` が印の `run_id`」（`repair_finish::pending_rollback`。呼び元が
+  WU を確かめる）。答えの後の確定が WU を遷移させたら待ちは終わる（印は残るが、WU が `running` でないので待ちと読まない）。
+- **待つ間。** task は `running`、lease は延ばさない、WU は `running`、`WorkerFinished`・`IntegrationRepairExhausted`・task の遷移・memory の追記・
+  quota の精算は書かない。run は `RepairFinishRuns` の段 `Rollback` の flight として手元にあり（`holds_run`・`holds_task`・`in_flight` に数える。
+  §22 と同じ）、draining の daemon は答えの確定を待って exit する。run の表（`RunSupervisor`）からは確定の段の前に外れている。
+- **巻き戻しと答え。** worker（std の thread、`repair-finish-<task>`）は `rollback_integration_repair`（§25 の上限つき）を走らせ、答え
+  （`Reading::RolledBack(成功したか)` と、確定の段が組んだ checkpoint）を置いてから `Completion::RepairRollback(FinishedRun)` を送り直す。
+  試験の既定（`git_wait_here` が真）はその場で巻き戻して送り直す（同じ `drain_completions` の loop が受ける）。
+- **やり直しの規則（同じ daemon）。** `worker_finish::finish_after_rollback` が lease と WU（`WorkUnitRow::running`）を確かめ、外れていれば古い結果
+  として捨てて答えを外し quota を返す（`on_worker_finished` と同じ）。合えば `finish_worker_result_with` を印を残した確定と同じ入力
+  （`FinishedRun`: 結果・account・dispatch の時刻・provider・検査の不合格）で呼ぶ。答えが巻き戻しなので結果は信じず（`trusted` が偽。打ち切りが
+  決まった run は信じても信じなくても同じ判定になる: `failed` は信頼に依らず、`completed` の打ち切りは信じない run だけ）、checkpoint は待つ前に
+  組んだもの（`saved_checkpoint_or`。巻き戻した作業ツリーから組み直すと進捗の判定と記録が変わる）、書き込みは止める形を外す（止めの判定は印の
+  transaction で済んだ。決定が印の後に来ても、run の終わりを先に書いたときと同じ扱い）。打ち切りの記録は `exhaustion_record` が答えから作る:
+  成功なら `(fallback = true, rollback_to_sha = before)`、失敗なら `(false, None)`。今までの確定の段の巻き戻しと同じ中身。
+- **入れ替えの時の扱い（daemon の再起動・handoff）。** 印は DB にあり、worker と答えは process 内だけにある。次の daemon の孤児の回収（手渡しの
+  検査の引き継ぎ・lease の照合・期限の回収が呼ぶ `finalise_from_result_json` → `on_worker_finished`）は、`repair_wait` が印を見て作業ツリーを
+  読まずに答え `Reading::Pending(理由)` を置き（`RepairFinishRuns::mark_pending`）、検査も起こさない（信じない答えなので検査の門を通らない）。
+  確定は `rollback_forms` が「印は DB にある」ので何も書かずに巻き戻しの worker を起こし、上と同じ規則で確定する。巻き戻しの前に入れ替わった
+  なら最初の巻き戻し、巻き戻した後・答えを書く前に入れ替わったならもう一度の巻き戻し（作業ツリーは既に `before` で clean なので `reset --hard`
+  は同じ commit へ戻して成功する。§25 の `reflog` の確かめも通る）になり、どちらも巻き戻した tree を「信じてよい結果」と読まない。
+  `result.json` は done なので、WU の検査の後の不合格で決まった打ち切り（印の理由が `work_unit_failed`）は検査の不合格と同じ形
+  （`Terminal::Error{retryable: true}`）にすり替えて確定する（`repair_finish::restarted_result`。検査は巻き戻したかもしれない作業ツリーでは
+  やり直さない）。前の daemon の worker の git は process の後も残りうる（§16 の切り離し）が、同じ commit への `reset --hard` なので結果は同じ。
+- **入れ替えの後に変わりうるもの（残り）。** 入れ替えの後のやり直しは、待つ前の checkpoint・検査の不合格の記録（`WorkUnitChecksFailed` 相当の
+  event と usage）・account を持たない（process 内だけにあった）。checkpoint は作業ツリーから組み直すので、予算切れ（`budget_exhausted`）で
+  打ち切った run の機械的な欄は巻き戻した tree のものになりうる。`result.json` を書かずに終わった run（adapter が作った終端）は孤児の回収が
+  拾わず、今までどおり lease の回収で requeue になる（印は残るが WU が遷移した後は待ちと読まない）。
+- **理由を印に持つ。** 印の `reason` は打ち切りの理由（記録の `reason` と同じ値）。入れ替えの後のすり替えの規則にだけ使う。
+- **行数。** repo health（dispatcher module の本体の行・`finish_worker_result_with` の関数の行・`dispatcher.rs` の file の行・`Dispatcher` の method の数）を
+  base から増やさない形にした: 判定の部品は `repair_finish` の free function、run の終わりの入力は `FinishedRun` の 1 引数、D15 の完了の要約は
+  free function `plan_complete_summary`、`Completion` は `dispatcher/completion.rs` に移した（同じ module の中の file の移動）。
+
+### 本番の挙動
+
+- 打ち切りが決まり作業ツリーが動いた run（結果を信じられない run など）は、確定が「印を書いた tick」と「巻き戻しの答えの後の tick」の 2 回に分かれ、
+  記録と遷移は巻き戻しの時間だけ遅れる。log: `integration repair exhausted; rolling the worktree back off the tick before recording it`（info）、
+  走っている間は §22 の `integration repair finish read still running`。tick は巻き戻しの git を待たない。
+- 作業ツリーが repair の前の commit のまま・読めない run、止めた run は今までどおり 1 回の確定（git を起こさない）。
+- migration は無い（events の行の json に新しい `type` が増えるだけ）。この版より前の版へ rollback すると、印を持つ task の events を旧い版は読めない
+  （未知の `type`）。運用者は rollback の前に印の数を読むだけで確かめる（進捗の「本番への移行」）。
+
+### 試験（`crates/task-dispatch/src/dispatcher/tests/tick_git_stall_repair_finish/rollback.rs` と `repair_finish::tests`）
+
+- `tick_git_stall_repair_finish_rollback_runs_off_the_tick_and_records_after_the_answer`: 巻き戻しの `reset --hard` を偽の git で止める。確定の tick は
+  git を待たず、印が 1 件、WU と task は `running`、記録・`WorkerFinished` は無く、run は手元にある。gate を開けた後の確定が
+  `(true, Some(before))`・`result_untrusted` を 1 回記録し、HEAD は `before`、WU と task は遷移する。
+- `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_before_the_rollback`: 巻き戻しが止まった所で daemon を入れ替え、新しい dispatcher の
+  `finalise_from_result_json` が印から巻き戻しをやり直し、記録は 1 回、印は増えない。
+- `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_after_the_rollback`: 前の daemon の巻き戻しが答えを置いた後（送り直しは処理しない）に
+  入れ替え、新しい daemon が巻き戻した tree（`before` の clean な tree）を読まずに打ち切りを `(true, Some(before))`・`result_untrusted` で記録し、
+  `IntegrationRepairResolved` を書かない。
+- `repair_finish::tests::restarted_result_rebuilds_a_check_failure_only_from_its_marker`: すり替えの規則。
+- 止めで打ち切りが消える場合: 既存の `tree_decisions/needed_before_hold_settle_race.rs` の (6)（`needed_before_hold_race_run_end_repair_untrusted`）が、
+  印の transaction（止めない形が印、止める形が `blocked(decision)`）を通って、止めた WU の作業ツリーを巻き戻さず記録も書かないことを確かめる
+  （replay も一致）。
+- 記録の中身と遷移先が変わらないこと: 既存の `target_sync.rs` の `integration_repair_exhausted_*`（plan_issue・result_untrusted の巻き戻し・dirty
+  failed）は試験の既定（その場で巻き戻して送り直す）で印と送り直しを通り、変えずに通る。§22・§25 の tick の試験も通る（§25 の 2 件は上の 6. の
+  とおり直した）。
+- 直す前の code で落ちること: 巻き戻しを tick の thread で走らせる変異（`rollback_later` の `wait_here` を真に固定）で上の tick の 3 件が「tick は
+  git を待たない」で落ち、印を読まない変異（`repair_wait` の `pending_rollback` を無視）で入れ替えの 2 件が落ちる（進捗）。

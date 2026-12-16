@@ -2484,6 +2484,11 @@ export type Event = {
   "type": "integration_repair_exhausted";
   "work_unit_id"?: string | null;
 } | {
+  "reason": IntegrationRepairExhaustReason;
+  "run_id": string;
+  "type": "integration_repair_rollback_pending";
+  "work_unit_id": string;
+} | {
   "browser": BrowserRun;
   "type": "browser_updated";
 } | {

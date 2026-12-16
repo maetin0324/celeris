@@ -259,6 +259,153 @@ async fn tick_git_stall_phase_integration_merge_repair_diff_stat_runs_off_the_ti
     drop(gate);
 }
 
+/// 段 build の x が `plan_issue` で止まり、差分の replan が x を外して（superseded）y を足す。task が done になった後の片付けの worker
+/// （§29 の `RemoveIntegrated`）は、統合した a・y の worktree と同じく、外れた x の worktree も消す（base の `finish_phase_integration`
+/// は段の branch を持つ WU の worktree を status を見ずに消していた）。消さずに残すのは、同じ key の終わっていない（終端でない）WU が
+/// 同じ path を使うときだけ。守る不変条件: 段の統合の後の片付けの結果は、tick の外へ移した後も base と同じ。既存の試験は superseded の
+/// WU を含む段の片付けを見ないので、「done でなければ使用中」と判定する退行を検出できない。
+#[tokio::test]
+async fn tick_git_stall_phase_integration_cleanup_removes_a_superseded_unit_worktree() {
+    let repo = tempfile::tempdir().unwrap();
+    init_test_repo(repo.path());
+    let root = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let task = parallel_task(repo.path(), "test -f a.txt && test -f y.txt");
+    store.insert(&task).unwrap();
+    adopt_v2_plan(
+        &store,
+        task.id,
+        &["build"],
+        vec![v2_wu("a", "build", &[]), v2_wu("x", "build", &[])],
+    );
+    let delta = serde_json::json!({
+        "schema": task_core::execution_plan::EXECUTION_PLAN_DELTA_SCHEMA,
+        "base_version": 1,
+        "rationale": "x cannot be done in this scope; replace it with y",
+        "remove": ["x"],
+        "add": [serde_json::to_value(v2_wu("y", "build", &[])).unwrap()]
+    })
+    .to_string();
+    let adapter = Arc::new(
+        ParallelWuAdapter::new(Duration::from_millis(5))
+            .with_file("a", "a.txt", "a")
+            .with_file("y", "y.txt", "y")
+            .with_script(
+                "x",
+                vec![Terminal::Yielded {
+                    checkpoint: serde_json::json!({
+                        "plan_issue": "x is outside this plan's scope",
+                        "next_action": "replace x"
+                    }),
+                    usage: None,
+                }],
+            )
+            .with_planner_output(delta),
+    );
+    let mut d = parallel_dispatcher(store.clone(), adapter.clone(), root.path(), 3, 3, 3);
+    d.test_hooks.git_off_tick = true;
+    let id = task.id;
+    let wu_repos = |key: &str| {
+        root.path()
+            .join(id.to_string())
+            .join("wu")
+            .join(key)
+            .join("repos")
+    };
+    assert!(
+        run_until(&mut d, 700, || {
+            store.work_units_for(id).unwrap().iter().any(|u| {
+                u.key == "x"
+                    && u.status == task_core::WorkUnitStatus::Blocked
+                    && u.blocked_reason == Some(task_core::WorkUnitBlockedReason::PlanIssue)
+            })
+        })
+        .await,
+        "x must first stop with plan_issue"
+    );
+    assert!(wu_repos("x").exists(), "x ran in its own worktree");
+    let report = run_until_idle(&mut d, 1000).await;
+    assert!(report.idle, "{report:?}");
+    assert_eq!(store.get(id).unwrap().unwrap().status, Status::Done);
+    d.settle_workspace_cleanup();
+
+    let units = store.work_units_for(id).unwrap();
+    let x = units.iter().find(|u| u.key == "x").unwrap();
+    assert_eq!(x.status, task_core::WorkUnitStatus::Superseded);
+    assert!(x.branch.is_some(), "x had a stage branch: {x:?}");
+    let merged: Vec<String> = events_of(&store, id)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::PhaseIntegrated { merged, .. } => {
+                Some(merged.into_iter().map(|m| m.key).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(merged, vec!["a".to_string(), "y".to_string()], "{merged:?}");
+    for key in ["a", "y", "x"] {
+        assert!(
+            !wu_repos(key).exists(),
+            "{key}'s worktree is removed after the stage integration"
+        );
+    }
+}
+
+/// 片付けの worker が走る前に replan が同じ key の WU を作り直していれば（終端でない WU が同じ path の worktree を使う）、その
+/// worktree は残す。同じ key の WU が無ければ消す。守る不変条件: 段の統合の後の片付けを遅らせても、次の WU の作業ツリーを消さない。
+/// 片付けを統合の完了と同じ tick で走らせていた base には遅れが無く、既存の試験はこの窓を作らない。
+#[tokio::test]
+async fn tick_git_stall_phase_integration_cleanup_keeps_a_worktree_a_live_unit_uses() {
+    let repo = tempfile::tempdir().unwrap();
+    init_test_repo(repo.path());
+    let root = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let task = parallel_task(repo.path(), "true");
+    store.insert(&task).unwrap();
+    adopt_v2_plan(&store, task.id, &["build"], vec![v2_wu("x", "build", &[])]);
+    let adapter = Arc::new(ParallelWuAdapter::new(Duration::from_millis(5)));
+    let mut d = parallel_dispatcher(store.clone(), adapter, root.path(), 3, 3, 3);
+    let task_dir = root.path().join(task.id.to_string());
+    let worktree = |key: &str| {
+        crate::integration::wu_worktree(
+            &task_dir,
+            &task.id.to_string(),
+            key,
+            "repo",
+            repo.path(),
+            "",
+        )
+    };
+    for key in ["x", "gone"] {
+        std::fs::create_dir_all(&worktree(key).dir).unwrap();
+    }
+    d.maint.queue_integrated_worktree_removal(
+        task.id,
+        ["x", "gone"]
+            .into_iter()
+            .map(|key| crate::host_maintenance::IntegratedWorktree {
+                unit_key: key.to_string(),
+                child_id: None,
+                worktree: worktree(key),
+            })
+            .collect(),
+    );
+    d.settle_workspace_cleanup();
+    assert_eq!(
+        unit(&store.work_units_for(task.id).unwrap(), "x").status,
+        task_core::WorkUnitStatus::Ready
+    );
+    assert!(
+        worktree("x").dir.exists(),
+        "the worktree of a unit that is not terminal stays"
+    );
+    assert!(
+        !worktree("gone").dir.exists(),
+        "the worktree with no live unit of its key is removed"
+    );
+}
+
 /// 子の基点の git が返らない間に親の task を取り消すと、git が返った後の tick も子を作らない（古い答えで書かない）。
 #[tokio::test]
 async fn tick_git_stall_phase_integration_cancel_while_child_base_waits_creates_no_child() {

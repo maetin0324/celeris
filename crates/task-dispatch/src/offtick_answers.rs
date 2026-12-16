@@ -3,7 +3,8 @@
 //! 入口は鍵（試行・task）ごとに [`OffTickAnswers::take_or_start`] を呼ぶ。答えがあれば取り出して使い（使った答えは捨てる）、
 //! worker が走っていれば見送り、無ければ worker を起こして見送る。仕事が変われば答えを捨ててやり直す（走っている worker は
 //! 捨てずに終わりを待つ。鍵ごとに worker は高々 1 本）。使われないまま `STALE_ANSWER` を過ぎた答えは捨てる。答えは DB に書かないので、daemon が入れ替わったら次の daemon が最初からやり直す。
-//! 使い手: 評価 run の起動の worktree（`crate::eval_prepare`）と root 完了の要約の進捗ファイルの読み（`crate::root_done_probe`）。
+//! 使い手: 評価 run の起動の worktree（`crate::eval_prepare`）、root 完了の要約の進捗ファイルの読み（`crate::root_done_probe`）、
+//! run の起動の前の読み（`crate::run_prepare`。§28）、木の子の基点と done の子の commit（`crate::tree_child_git`。§29）。
 //! この module は `dispatcher` を使わない。試験の切替（起こした worker をその場で待つ `wait_here`）は欄に持たず、入口の引数で受ける
 //! （§24: 切替の正本は `TestHooks::git_off_tick` の 1 つ。dispatcher の `git_wait_here` が読んで渡す。本番は常に `false`）。
 

@@ -280,8 +280,8 @@ pub fn commit_all(dir: &Path, message: &str) -> Result<(String, bool), String> {
 }
 
 /// ADR-0079 D6: 木の子 `child` の worktree `dir` に残った変更を commit し、HEAD を返す。commit できなければ warn を出し、
-/// 今の HEAD を返す。tick の段の統合（`commit_child_branch`）と review の同期の worker（`crate::pre_review_sync`。
-/// ADR 2026-12-13-tick-git-nfs-stall §18）が使う。
+/// 今の HEAD を返す。done の子の commit の worker（`crate::tree_child_git` の `ChildCommitJob`。ADR 2026-12-13-tick-git-nfs-stall
+/// §29）と review の同期の worker（`crate::pre_review_sync`。§18）が使う。
 pub fn commit_child_worktree(
     dir: &Path,
     child: task_core::TaskId,
@@ -310,8 +310,8 @@ pub fn uncommit(dir: &Path, head: &str) -> Result<(), String> {
 }
 
 /// ADR-0079 付記（2026-12-10）3. の表の 13: task の作業ツリー（`ws` の git の worktree）の今の HEAD の `(作業ツリー, HEAD)` の列。
-/// 子の done の写しの前に子の branch を commit する（task-dispatch の `commit_child_branch`）ときの基点で、写しの書き込みが done を
-/// 写さなかったら [`uncommit_since`] がここへ戻す。
+/// 子の done の写しの前に子の branch を commit する（`crate::tree_child_git` の `ChildCommitJob`。ADR 2026-12-13-tick-git-nfs-stall
+/// §29）ときの基点で、写しの書き込みが done を写さなかったら [`uncommit_since`] がここへ戻す。
 pub fn worktree_heads(ws: Option<&task_worker::TaskWorkspaces>) -> MadeCommits {
     ws.iter()
         .flat_map(|w| &w.repos)

@@ -414,8 +414,9 @@ fn run_workspace_cleanup(store: &SqliteStore, jobs: Vec<WorkspaceCleanupJob>) {
     }
 }
 
-/// §29: 段の統合が済んだ worktree を消す（片付けの worker の本体）。WU の worktree は、消す時点で同じ key の終わっていない WU
-/// （replan が同じ key で作り直した WU など。同じ path を使う）が task にあれば残す（store を読めなければ残す）。木の子の worktree は
+/// §29: 段の統合が済んだ worktree を消す（片付けの worker の本体）。WU の worktree は、消す時点で同じ key の終端でない WU
+/// （replan が同じ key で作り直した WU など。同じ path を使う）が task にあれば残す（store を読めなければ残す）。done・superseded・
+/// cancelled の WU だけなら消す（replan で外れた WU の worktree も、base と同じく段の統合の後に消える）。木の子の worktree は
 /// 子ごとの path なので確かめずに消す。失敗は今までと同じ warn だけ。
 fn remove_integrated_worktrees(
     store: &SqliteStore,
@@ -428,10 +429,10 @@ fn remove_integrated_worktrees(
             let in_use = units.as_ref().map_or(true, |units| {
                 units
                     .iter()
-                    .any(|u| u.key == w.unit_key && u.status != task_core::WorkUnitStatus::Done)
+                    .any(|u| u.key == w.unit_key && !u.status.is_terminal())
             });
             if in_use {
-                tracing::info!(%task_id, work_unit = %w.unit_key, "kept the work unit worktree: a unit with the same key is not done");
+                tracing::info!(%task_id, work_unit = %w.unit_key, "kept the work unit worktree: a unit with the same key is not terminal");
                 continue;
             }
         }

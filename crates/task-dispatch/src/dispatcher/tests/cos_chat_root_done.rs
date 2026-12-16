@@ -761,3 +761,38 @@ async fn root_done_row_waiting_on_delivery_skips_facts_and_reads_progress_with_t
         }
     }
 }
+
+/// ADR 2026-12-16-objective-decision-loop D1: root の完了で CoS に置く投稿（指示文 + facts）は、達成条件ごとの達成と
+/// 未達・証拠を求め、提案・未解決事項を「人が次にやること」や人への「起票するか」の問いとして書かせない。
+///
+/// 守る不変条件: CoS のまとめの指示が人の TODO を求めず、facts に条件の文が載る。既存の試験は投稿の controller の
+/// 注記だけを見ていて、指示文の (4) が人の TODO を求めることも、facts に条件の文が無いことも検出できない。
+#[tokio::test]
+async fn decision_loop_root_done_instruction_asks_no_human_todo() {
+    let mut f = fixture(true);
+    f.tick(); // 導入: cursor は現在の末尾から
+    let mut task = new_task(f.dir.path(), Check::Human, 0);
+    task.title = "調査の仕事".into();
+    task.acceptance[0].text = "決定ループの条件の文".into();
+    task.status = Status::Reviewing;
+    f.store.create_task(&task, vec![]).expect("task");
+    f.store
+        .apply_transition(task.id, Trigger::ReviewPass, None)
+        .expect("done");
+    f.tick();
+    f.join_all().await;
+    f.tick();
+    let text = f.count_text(
+        "SELECT m.text FROM chat_messages m JOIN root_done_summaries r ON r.input_message_id = m.id",
+    );
+    assert!(text.contains("達成条件"), "{text}");
+    assert!(text.contains("決定ループの条件の文"), "{text}");
+    for word in [
+        "人が次にやること",
+        "起票するか",
+        "提案: あり",
+        "未解決事項: あり",
+    ] {
+        assert!(!text.contains(word), "{word}: {text}");
+    }
+}

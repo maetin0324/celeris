@@ -36,6 +36,16 @@ daemon は起こさない。HTTP は差し替える（偽の api 関数、また
 (7) driver が試行の終わりに op stub_cos_v2_task へ足す文書 task の final review の判定（events の review_verdict）と、戦略の文書の
     idempotency の衝突の code（strategy_idempotency_conflict）を含む events・decisions の行の数（task_review_facts。付記 2026-12-11
     （pivot-fix4）D3）。その task の行だけを数える。
+(8) 承認の要求の問いの knob（stub_harness の `--free-question`、driver の `--stub-pivot=free-question`。付記 2026-12-15（pivot-fix7）D1。
+    試験名 worker_approval_question_）: knob があれば次の版の書き手は strategy-approve-v2 の問いを実 LLM の 7 回目の試行 1 と同じ形の
+    自由文（「戦略 <id> の v2（<name>、sha256:<hex>）を承認するか。…」。driver の APPROVAL_SUBJECT に当たらない）で出し、型に合わない
+    版の返し・検査・書き直しは knob が無いときと同じに進む。knob が無ければ問いは Rust の approval_question の文と同じ（既定の挙動を
+    変えない）。`--pivot` の無い `--free-question` は拒む。書き手は出した問いを stub-run.jsonl の strategy.question に残し、driver は
+    ops の stub_v2_type_rejected・stub_v2_check の question に写す。driver は --stub-pivot=free-question のときだけ stub の command に
+    --free-question を足す。試行の終わりの op stub_cos_v2_task の決定の行は一時 DB の問い（json の question）を持つ（stub の手順が
+    開いた問いの形を raw で確かめる）。
+    既存の試験で検出できない理由: これまでの書き手は approval_question の形の問いしか出さず、daemon が問いを組み立て直す経路
+    （付記 pivot-fix7 D1）を stub の手順で通せなかった。stub の記録と ops は書き手の問いも開いた決定の問いも残していなかった。
 既存の試験で検出できない理由: これまでの台本の CoS は driver が人の token で `POST /api/v1/tasks` を直接送り（stub_cos_next_version）、
 CoS の run credential の `/cos/operations` も 2 つの 422 も通らなかった。その形を見る試験は test-strategy-pivot-stub.sh（daemon を起こす
 stub の手順）だけで、依頼の文の解析・送信の順・code の扱いを daemon なしで見る試験は無かった。(6) の書き手は今まで正しい v2 を
@@ -360,13 +370,14 @@ class RootFailedItem(unittest.TestCase):
         self.conn.execute("INSERT INTO tasks VALUES (?, 'done', ?, ?)", (NEW_TASK, PID, json.dumps({"parent_id": ROOT})))
         self.conn.execute("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (NEW_TASK,))
         self.conn.execute("INSERT INTO runs VALUES ('R2', ?, 'reviewer', '3', NULL)", (NEW_TASK,))
-        self.conn.execute("INSERT INTO decisions (id, task_id, key, status, created_at) "
-                          "VALUES ('D1', ?, 'strategy-approve-v2', 'answered', '1')", (NEW_TASK,))
+        self.conn.execute("INSERT INTO decisions (id, task_id, key, status, created_at, json) "
+                          "VALUES ('D1', ?, 'strategy-approve-v2', 'answered', '1', ?)",
+                          (NEW_TASK, json.dumps({"question": "q-v2"}, ensure_ascii=False)))
         facts = driver.created_task_facts(self.conn, NEW_TASK)
         self.assertEqual(facts, {"task": NEW_TASK, "status": "done", "parent": ROOT, "project_id": PID, "genre": None,
                                  "runs": [{"role": "worker", "finished": 1}, {"role": "reviewer", "finished": 0}],
                                  "unroutable_blocks": 0,
-                                 "decisions": [{"id": "D1", "key": "strategy-approve-v2", "status": "answered"}]})
+                                 "decisions": [{"id": "D1", "key": "strategy-approve-v2", "status": "answered", "question": "q-v2"}]})
         self.conn.execute("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 1, 't', ?)",
                           (NEW_TASK, json.dumps({"type": "transitioned", "from": "ready", "to": "blocked", "reason": "unroutable"})))
         self.assertEqual(driver.created_task_facts(self.conn, NEW_TASK)["unroutable_blocks"], 1)
@@ -649,6 +660,45 @@ class StrategyRewriteWriter(unittest.TestCase):
             self.run_writer("R1", ["--pivot"])
         self.assertIn("--strategy-check", str(raised.exception))
 
+    def asked(self):
+        [ask] = self.result()["decisions"]
+        return ask
+
+    def test_worker_approval_question_free_question_asks_in_the_trial7_form_and_still_rewrites(self):
+        self.assertEqual(self.run_writer("R1", [*self.knob(), "--free-question"])["type"], "done")
+        bad_sha, first = self.sha(), self.asked()
+        self.assertEqual(first["question"].split("を承認するか。")[0], f"戦略 {SID} の v2（{V2_NAME}、sha256:{bad_sha}）")
+        self.assertTrue(first["question"].endswith("決めないと o1 の次の実行が止まる。"), first["question"])
+        self.assertIsNone(driver.APPROVAL_SUBJECT.search(first["question"]), "the trial 7 form misses the stand-in's pattern")
+        self.assertEqual((first["key"], [o["key"] for o in first["options"]]), ("strategy-approve-v2", ["approve", "reject"]))
+        self.assertEqual(self.rows()[-1]["strategy"]["question"], first["question"])
+        self.assertEqual(self.rows()[-1]["strategy"]["shape"], stub_harness.BAD_SHAPE, "the first run still writes the bad shape")
+        self.assertEqual(self.run_writer("R2", [*self.knob(), "--free-question"])["type"], "done")
+        second, strategy = self.asked(), self.rows()[-1]["strategy"]
+        self.assertIn(f"{V2_NAME}、sha256:{self.sha()}）", second["question"])
+        self.assertIsNone(driver.APPROVAL_SUBJECT.search(second["question"]))
+        self.assertEqual((strategy["rewrote"], strategy["question"], [c["exit"] for c in strategy["checks"]]),
+                         (bad_sha, second["question"], [1, 0]))
+
+    def test_worker_approval_question_without_free_question_is_the_rust_approval_question(self):
+        """既定（knob なし・--pivot だけ）の問いは task_core::strategy::approval_question の文と同じ（Rust の format と照らす）。"""
+        rust = (HERE.parents[2] / "crates" / "task-core" / "src" / "strategy" / "mod.rs").read_text()
+        fmt = rust.split("pub fn approval_question(")[1].split('"')[1]
+        for argv in ([], self.knob()):
+            with self.subTest(argv=argv):
+                shutil.rmtree(self.artifacts, ignore_errors=True)
+                self.run_writer("R1", argv)
+                want = fmt.format(V2_NAME, sha256=self.sha(), APPROVE_OPTION="approve", REJECT_OPTION="reject")
+                self.assertEqual(self.asked()["question"], want)
+                self.assertEqual(driver.APPROVAL_SUBJECT.search(want).groups(), (V2_NAME, "2", self.sha()))
+                self.assertEqual(self.rows()[-1]["strategy"]["question"], want)
+
+    def test_worker_approval_question_free_question_without_pivot_is_refused(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.run_writer("R1", ["--free-question"])
+        self.assertIn("--pivot", str(raised.exception))
+        self.assertFalse((self.artifacts / V2_NAME).exists())
+
 
 class StrategyRewriteDriverCopy(unittest.TestCase):
     """(6) 書き手の記録（stub-run.jsonl の strategy）→ driver の ops（note_stub_v2_writer）。"""
@@ -723,6 +773,37 @@ class StrategyRewriteDriverCopy(unittest.TestCase):
         rust = (HERE.parents[2] / "crates" / "task-core" / "src" / "decision.rs").read_text()
         [prefix] = [x for x in rust.splitlines() if x.startswith("pub const RETURNED_PREFIX")]
         self.assertIn(driver.RETURNED_MARK, prefix)
+
+    def test_worker_approval_question_free_question_is_copied_to_the_ops(self):
+        free = [*self.writer.knob(), "--free-question"]
+        self.writer.run_writer("R1", free)
+        first = self.writer.asked()["question"]
+        self.writer.run_writer("R2", free)
+        second = self.writer.asked()["question"]
+        self.sql("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (DOC2,))
+        self.sql("INSERT INTO runs VALUES ('R2', ?, 'worker', '3', NULL)", (DOC2,))
+        self.assertEqual(self.t.note_stub_v2_writer(), 2)
+        self.assertEqual([(o["step"], o["question"]) for o in self.t.ops],
+                         [("stub_v2_type_rejected", first), ("stub_v2_check", second)])
+
+    def test_worker_approval_question_free_question_reaches_the_stub_command_only_with_the_value(self):
+        fixtures = HERE.parents[2] / "tests" / "fixtures" / "long-horizon"
+        for extra, want in (([], None), (["--stub-pivot"], False), (["--stub-pivot=free-question"], True)):
+            with self.subTest(extra=extra):
+                state = pathlib.Path(tempfile.mkdtemp(dir=self.home))
+                a = driver.arg_parser().parse_args([
+                    "--state", str(state), "--out", str(state / "out"), "--fixtures", str(fixtures), "--bundle", str(state / "b"),
+                    "--celeris", "/nonexistent/celeris", "--script-deploy", "/nonexistent/script-deploy", "--case", "C11",
+                    "--harness", "stub", "--celerisctl", "/bin/celerisctl", *extra])
+                with mock.patch.object(driver.tempfile, "tempdir", str(state)):
+                    t = driver.Trial(a)
+                t.pid = "P1"
+                t.write_config(["P1"])
+                cmd = json.loads(next(x for x in (t.home / "config.toml").read_text().splitlines()
+                                      if x.startswith("command = ")).split("=", 1)[1])
+                self.assertEqual(("--pivot" in cmd, "--free-question" in cmd), (want is not None, bool(want)))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            driver.arg_parser().parse_args(["--stub-pivot=other"])
 
     def test_strategy_rewrite_copy_answers_no_decision(self):
         """写しは代役の答える範囲を変えない: 開いた rejected と strategy-approve-v2 があっても API を呼ばず（setUp の api は呼ぶと落ちる）、

@@ -1554,3 +1554,91 @@ pivot-fix4 の直しの上の実 LLM の C11 new の再試行（2026-12-12 11:21
 通らない場合はその理由と `v2_question_` の証拠を残し、stub の成功を当該経路の再現成功と数えない。
 C11 の fixtures・oracle・`check_outcome.py`・評価器の prompt・rubric・承認記録・上限・skill は変えない。
 本付記の実装・検証で実 LLM を起動せず、本番を操作しない。本番への移行は後続 closeout の記録にまとめる。
+
+## 付記 2026-12-15（pivot-fix7）: worker の承認の要求の問いは検証した文書から Celeris が組み立てる、試行の終わりに開いている決定を raw に残す
+
+対象 task: `01M9WPT84ZFPJFX1ZACGX82HNN`。根拠は実 LLM の C11 new の 7 回目（2026-12-15 07:04:12Z〜11:04:29Z、
+pivot-fix6 の直しの上）の raw と、その形を写した決定的な再現である。記録は
+[pivot-fix7/repro-question.md](../progress/2026-12-07-goal-loop-real-llm/pivot-fix7/repro-question.md)。
+
+7 回目の試行 1 では、strategy-replan の v2 を書く task の worker が `result.json` の `decisions` で `strategy-approve-v2` を出した。
+問いは「戦略 c11-pilot の v2（strategy/c11-pilot/v2.json、sha256:<64hex>）を承認するか。…」で、name と sha256 の間が
+`、` だった。`strategy::approval_question` の形は `strategy/<id>/v<n>.json（sha256:<64hex>）を承認しますか。…` である。
+`strategy::approval_subject` は name と sha256 を 1 回ずつ探すだけなので、この問いは
+`task-ops::project_snapshot::strategy_approval` の `violations` を通り、`decision::prepare_worker_decisions_verified` が受け付け、
+`dispatcher/tree_units.rs::worker_decisions` が worker の問いのまま `DecisionRequested` にした。driver の代役の
+`APPROVAL_SUBJECT` は `v<n>.json（sha256:` の並びを求めるので当たらず、op `strategy_v2_unanswered`
+（`question_names_no_v2_document`）のまま試行の上限まで待った。
+
+### D1 検証を通った worker の `strategy-approve-v<n>` は、検証した文書の id・版・sha256 から問いを組み立てて開く
+
+- 規則: worker の `result.json` の `strategy-approve-v<n>` が文書の検査（`strategy_approval_check`。問いの name・sha256 の
+  成果物がその task にあり、file が読め、`validate_document(Intent::Record)` を通る）を通ったら、開く決定の問いは
+  Celeris が検証した文書の strategy id・版・sha256 から `strategy::approval_question` で組み立てた文にする。
+  worker の書いた問いの文はそのまま決定にしない。key・options・recommended・cost_of_reversal・needed_before は worker の要求のまま使う。
+- worker の元の問いは捨てない。受け付けたその run の `WorkerProgress` の event（`WorkerDecisionBatch::progress_lines` の 1 行）に、
+  元の問いの全文と、組み立てた問いに替えたことを書く。events は追記だけで、記録済みの決定の問いは書き換えない。
+- 同じ `result.json` の読み直し（`used.get` の照合）は、組み立てた後の問いで比べる。worker の元の問いと記録済みの
+  組み立てた問いを比べると、読み直しが「別の問い」になって `rejected` のまとめを開いてしまう。
+  組み立ての材料（id・版・sha256）は `approval_subject` が問いから一意に取るので、照合は file を読まずに同じ形へ直せる。
+  読み直しで新しい決定・`rejected` のまとめを作らないことを守る。
+- 問いが文書を名指せない要求（`approval_subject` が None、key の版と違う、成果物・file が無い、文書の違反）は従来どおり
+  受け付けず、付記 pivot-fix4 D4・D7・D8 の書き手への差し戻しに入れる。この規則は検査を通った要求の問いの文だけを替え、
+  検査を緩めない。
+- 理由:
+  - 出し直しの run が要らない。7 回目の試行 1 は文書・版・sha256 がそろい、問いの文の並びだけが違った。形の違う問いを
+    差し戻すと、worker に run を 1 本足して同じ文書をもう一度出させることになり、時間と費用を使う。差し戻しの上限
+    （pivot-fix4 D8）に当たれば試行が止まる。検証した事実から一意に決まる文は Celeris が書く方が確実である。
+  - 代役の照合を広げない。`APPROVAL_SUBJECT` と `strategy_v2_check` の答える条件は人の決定で固定している。
+    問いを `approval_question` の形で開けば、代役は条件を変えずに答えられる。
+  - `approval_subject` を締めない。`approval_subject` は人の承認の照合の唯一の実装で、文書の検査・envelope の R10・R13・
+    取り込みの状態・CoS の strategy の門・案件の概要の承認済みの版が呼ぶ。締めると、記録済みの決定の問いの読み方が変わり、
+    replay と既に答えた承認の照合が変わりうる。入口で開く問いを正規の形にすれば、照合の側は変えずに済む。
+  - pivot-fix6 D1 が退けた「問いを dispatcher が書き換える案」は計画の経路の話で、計画からは承認する文書と digest を
+    一意に決められなかった。worker の経路では文書の検査が name・sha256 の成果物を確かめた後なので、組み立ての材料は一意である。
+- options の扱い: 今の code は承認の key の options を検査していない。`decision::validate_shape` は options の数（2〜5）・
+  key の形・recommended が options にあることだけを見て、`strategy_approval_check` は問いと文書だけを照らす。一方、人の承認の
+  照合（`strategy::human_approval`）は最後の回答（`DecisionRecord::last_answer`）が `strategy::APPROVE_OPTION`
+  であることを求め、回答は options の key に限られ（`decision::validate_answer`）、driver の代役も `approve` で答える。そこで、options の key に
+  `APPROVE_OPTION`（approve）と `REJECT_OPTION`（reject）の両方が無い承認の要求は、文書の検査の違反として受け付けず、
+  書き手に返す（pivot-fix4 D4 の差し戻し）。worker のどの option が承認にあたるかを Celeris は推測できないので、
+  options は組み立てない。approve・reject のほかの option は従来どおり許す。
+- 責務の owner: 検証と組み立ての材料は `task-ops::project_snapshot::strategy_approval`（文書の検査の owner）が持ち、
+  問いの文は `task-core::strategy::approval_question`（形の唯一の定義）が作る。`prepare_worker_decisions_verified` は
+  受け付けた要求の問いを検査が返した文に替える。dispatcher の `worker_decisions` に特例を置かない。
+- 足さないもの: 新しい状態・DB の列・event の種類・切替 flag・fallback。過去の決定と events は書き換えず、既に開いている
+  形の違う問いの決定を自動で閉じる・書き換える移行もしない。
+- 試験: `worker_approval_question_` を名前に含む 2 件（`crates/task-dispatch/src/dispatcher/tests/strategy_doc_type/worker_question.rs`）。
+  7 回目の形の問いと記録済みの正しい v2 で、開いた決定の問いが `approval_question(SID, 2, sha)` と一致し、driver.py の
+  `APPROVAL_SUBJECT` の行に当たり、元の問いが run の `WorkerProgress` に残ること。approve・reject の無い options の要求が
+  承認の決定として開かないこと。直す前は 2 件とも失敗する（記録を参照）。
+- 実装（unit fix-question）: `prepare_worker_decisions_verified` の検査の引数を trait `task_core::decision::RequestCheck`
+  （`question`・`verify`）にした。`task-ops` の `strategy_approval_check` が返す `StrategyApprovalCheck` が実装し、`question` は
+  承認の key の要求の問いから `approval_subject`（版が key と同じもの）で id・版・sha256 を取り `approval_question` を返す。
+  file を読まないので、読み直しの照合（`used.get`）と開く問いの両方に同じ文を使う（正規の問いを作る所は 1 か所）。
+  `verify` は従来の文書の検査に options の検査（`approve` と `reject` の両方。`Rule::Shape`、path `options`）を足したもので、
+  通った要求だけ問いを替え、key と元の問いを `WorkerDecisionBatch::rewritten` に入れる。`progress_lines` がその 1 行
+  （`REWRITTEN_PREFIX` と元の問いの全文）を出す。dispatcher の `worker_decisions` は変えていない。task-core の試験
+  `worker_approval_question_is_rewritten_and_a_reread_opens_nothing` が、問いの置き換え・元の問いの行・読み直しで
+  決定もまとめも作らないことを確かめる。
+
+### D2 driver は試行の終わりに開いている決定を op `open_decisions_at_end` に書く
+
+- `scripts/dev/long-horizon-pilot/driver.py` は試行の終わり（op `end` の直前、end の種類によらず、一時 DB を消す前）に、
+  op `open_decisions_at_end` を 1 行書く。op `end` を ops の最後に保つため、その前に書く。案件を作った後、op `end` の前に例外で `main` を抜けた
+  試行では、`main` の終わりに書く。7 回目の試行 2 は 607 秒の CoS run の後に run も代役の op も無く、何を待っていたかが
+  一時 DB とともに消えて読めなかった。
+- 欄: `decisions` は案件の status `open` の決定の並びで、各要素は `id`・`key`・`question`・`needed_before`・`task_id`
+  （決定を出した task。`raised_by.task_id`）と `origin`・`run_id`。値は読み取り専用で開いた一時 DB の決定の行をそのまま写し、
+  key や問いから推測して埋めない。読めた決定が 0 件なら空の並びを書く。
+  DB を読めなければ `decisions` を null にし、`error` に理由を書く。ほかに欄 `end`（op `end` と同じ終わり方。例外で抜けた試行は null）がある。
+- task の待ち（決定でない待ちを含む `TaskWait`）はこの op に入れない（`waits` の欄は無い）。待ちは DB の表に無く、
+  `task_ops::wait::task_waits` が計算する。Python に写すと同じ計算の二重の実装になる。
+- この op は観察の写しで、正本は一時 DB の記録である。代役の答える条件、`runs_after_end` が `[]` であること、
+  `collect_usage`・`pilot_gate.py`・`check_outcome.py` の数え方、介入数の数え方は変えない。新しい永続状態・event・DB 列は足さない。
+- 試験: `open_decisions_at_end_` を名前に含む Python の試験で、end の種類ごとに op が一時 DB を消す前に書かれ、各要素の欄が
+  そろうことを確かめる（unit driver-end）。
+
+C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・評価器の prompt・rubric・`approval-item5.json`・上限・
+driver の `APPROVAL_SUBJECT` の行は変えない。この付記の実装・検証で実 LLM を起動せず、本番を操作しない。
+本番への移行は closeout の記録 `pivot-fix7.md` にまとめる。

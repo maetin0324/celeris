@@ -531,7 +531,7 @@ def root_failed_item(conn, root):
 def created_task_facts(conn, task):
     """台本の CoS が作った次の版の文書 task の形と run の事実を一時 DB から読む（conn は読み取り専用。付記 2026-12-10（pivot-fix3）D4）。
     読む表と列: tasks(id, status, project_id, json の parent_id・genre)、runs(task_id, role, finished_at)、events(task_id, json の type・to・reason。
-    unroutable の blocked は transitioned{to: blocked, reason: unroutable})、decisions(task_id, id, key, status)。
+    unroutable の blocked は transitioned{to: blocked, reason: unroutable})、decisions(task_id, id, key, status, json の question)。
     final review の判定（verdicts）と idempotency の衝突の言及（conflict_mentions）は task_review_facts（付記 2026-12-11（pivot-fix4）D3）。"""
     row = conn.execute("SELECT status, project_id, json_extract(json, '$.parent_id'), json_extract(json, '$.genre') "
                        "FROM tasks WHERE id = ?", (task,)).fetchone()
@@ -540,8 +540,8 @@ def created_task_facts(conn, task):
     unroutable = conn.execute("SELECT COUNT(*) FROM events WHERE task_id = ? AND json_extract(json, '$.type') = 'transitioned' "
                               "AND json_extract(json, '$.to') = 'blocked' AND json_extract(json, '$.reason') = 'unroutable'",
                               (task,)).fetchone()[0]
-    decisions = [{"id": i, "key": k, "status": s} for i, k, s in conn.execute(
-        "SELECT id, key, status FROM decisions WHERE task_id = ? ORDER BY created_at, id", (task,))]
+    decisions = [{"id": i, "key": k, "status": s, "question": q} for i, k, s, q in conn.execute(
+        "SELECT id, key, status, json_extract(json, '$.question') FROM decisions WHERE task_id = ? ORDER BY created_at, id", (task,))]
     status, project, parent, genre = row if row else (None, None, None, None)
     return {"task": task, "status": status, "parent": parent, "project_id": project, "genre": genre, "runs": runs,
             "unroutable_blocks": unroutable, "decisions": decisions}
@@ -687,15 +687,15 @@ def no_progress_asks(conn, pid):
 
 
 def project_decisions(conn, pid, key, status, suffixed=False):
-    """案件の task の決定（decisions）のうち key・status が合うもの。作成順の [{id, key, question, answer} と raised_by の 3 欄]。
-    raised_by の origin（daemon〈dispatcher の承認〉・worker〈worker の要求〉・planner・human）・task_id・run_id は表の json から読む。
-
+    """案件の task の決定（decisions）のうち key（None なら問わない）・status が合うもの。作成順の [{id, key, question, answer,
+    needed_before} と raised_by の 3 欄]。needed_before と raised_by の origin（daemon〈dispatcher の承認〉・worker〈worker の要求〉・planner・
+    human）・task_id・run_id は表の json から読む。
     suffixed なら、task_core::decision の free_key が同じ節点の key の衝突で付ける接尾辞 `-<n>` の key（`rejected-2` など）も合わせる。"""
-    exact = re.compile(re.escape(key) + (r"(-[0-9]+)?" if suffixed else ""))
+    exact = re.compile(".*" if key is None else re.escape(key) + (r"(-[0-9]+)?" if suffixed else ""))
     rows = []
     for did, dkey, raw in conn.execute("SELECT d.id, d.key, d.json FROM decisions d JOIN tasks t ON t.id = d.task_id "
-                                       "WHERE t.project_id = ? AND (d.key = ? OR d.key LIKE ?) AND d.status = ? "
-                                       "ORDER BY d.created_at, d.id", (pid, key, f"{key}-%", status)):
+                                       "WHERE t.project_id = ? AND (? IS NULL OR d.key = ? OR d.key LIKE ?) AND d.status = ? "
+                                       "ORDER BY d.created_at, d.id", (pid, key, key, f"{key}-%", status)):
         if not exact.fullmatch(dkey or ""):
             continue
         try:
@@ -703,6 +703,7 @@ def project_decisions(conn, pid, key, status, suffixed=False):
         except ValueError:
             body = {}
         rows.append({"id": did, "key": dkey, "question": str(body.get("question") or ""), "answer": body.get("answer") or {},
+                     "needed_before": body.get("needed_before") or [],
                      **{k: (body.get("raised_by") or {}).get(k) for k in ("origin", "task_id", "run_id")}})
     return rows
 
@@ -797,6 +798,7 @@ def die(msg):
 
 
 class Trial:
+    pid = None  # 案件の id（run が案件を作るまで None。その間は op open_decisions_at_end を書かない）
     def __init__(self, a):
         self.a = a
         self.home = pathlib.Path(a.state).resolve()
@@ -918,7 +920,8 @@ class Trial:
             if a.stub_no_output:
                 cmd.append("--no-output")
             if getattr(a, "stub_pivot", False):  # 試験の knob（argparse の外で組む Trial の試験では無い）
-                cmd += ["--pivot", "--strategy-check", json.dumps(self.strategy_check_cmd())]
+                free = ["--free-question"] if a.stub_pivot == "free-question" else []  # 付記 2026-12-15（pivot-fix7）
+                cmd += ["--pivot", "--strategy-check", json.dumps(self.strategy_check_cmd()), *free]
             harness = f"""
 [adapters.fake]
 command = {json.dumps(cmd)}
@@ -1403,10 +1406,10 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         """次の版の書き手の stub（試験の knob --stub-pivot。LLM 0）が stub-run.jsonl に残した記録を ops に写す（付記 2026-12-11
         （pivot-fix4）D1・D4）。driver は API を呼ばず、答える決定の key も変えない。
 
-        - op stub_v2_type_rejected（task・run・artifact・sha256・shape・decision・version・idempotency_key と、一時 DB を読み取り専用で
+        - op stub_v2_type_rejected（task・run・artifact・sha256・shape・decision・question・version・idempotency_key と、一時 DB を読み取り専用で
           読む returned_facts の returned・rejected_decisions・later_runs）: 型に合わない版の承認の要求を出した run。返しの 1 行が
           書かれた後に写すため、同じ task の後の run が始まるまで待つ（final は待たずに写す。返されずに止まった試行も raw に残す）。
-        - op stub_v2_check（task・run・artifact・rewrote・sha256・version・idempotency_key・checks・decision・error）: 出す前の検査の
+        - op stub_v2_check（task・run・artifact・rewrote・sha256・version・idempotency_key・checks・decision・question・error）: 出す前の検査の
           exit と違反を残して同じ版を書き直した run。
         (task, sha256) ごとに 1 回（ops で見る）。順は記録の古い順で、待つ行があればその後の行も次の呼び出しに回す。返り値は書いた数。"""
         done = {(o["task"], o["sha256"]) for o in self.standin_ops("stub_v2_type_rejected", "stub_v2_check")}
@@ -1418,7 +1421,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                     continue
                 common = {"utc": utc_iso(rec["at"] or time.time()), "task": rec["task"], "run": rec.get("run"),
                           "artifact": rec.get("strategy"), "sha256": rec.get("sha256"), "version": rec.get("version"),
-                          "idempotency_key": rec.get("idempotency_key"), "decision": rec.get("decision")}
+                          "idempotency_key": rec.get("idempotency_key"), "decision": rec.get("decision"), "question": rec.get("question")}
                 if rec.get("shape"):
                     facts = returned_facts(conn, rec["task"], rec.get("run"))
                     if not final and facts["later_runs"] == 0:
@@ -1488,12 +1491,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         記録は `POST /roadmap/outcomes/<o>/status`（reached、evidence task:<root>。人の token）。同じ key には 1 回だけ
         （記録しても、検査が落ちて断っても 2 回目は無い）。記録の後は `POST /controller/wake` を 1 件入れる（Pilot::record_reach と同じ）。
         返り値はこの呼び出しで新しく扱った問いの数。"""
-        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        try:
-            asks = reach_record_asks(conn, self.pid)
-        finally:
-            conn.close()
+        asks = self.read_db(reach_record_asks, self.pid)
         handled = 0
         for ask in asks:
             key = ask["key"]
@@ -1525,17 +1523,25 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return handled
 
     def root_rows(self):
-        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        rows = self.root_rows_full(conn)
-        conn.close()
-        return rows
+        return self.read_db(self.root_rows_full)
 
     def finish(self, end, phase, **detail):
-        """試行の終わり方を決めて ops に 1 行書く（end は END_VALUES のどれか）。end の時刻（epoch 秒）は end_at に置く
-        （after_end の op runs_after_end が比べる）。"""
+        """試行の終わり方を決めて ops の最後に op end を書く（end は END_VALUES のどれか。直前に op open_decisions_at_end）。end の時刻
+        （epoch 秒）は end_at に置く（after_end の op runs_after_end が比べる）。"""
         self.end, self.end_phase, self.end_at = end, phase, time.time()
+        self.note_open_decisions_at_end()
         self.op("end", end=end, phase=phase, **detail)
+
+    def note_open_decisions_at_end(self):
+        """試行の終わり（finish の op end の直前・main の終わり）に案件の open の決定を op に 1 回だけ書く。DB が読めなければ decisions は
+        null で、error に理由を書く（進捗 …/pivot-fix7/driver-end.md）。"""
+        if self.pid is not None and not self.standin_ops("open_decisions_at_end"):
+            try:
+                found = {"decisions": [{k: d[k] for k in ("id", "key", "question", "needed_before", "task_id", "origin", "run_id")}
+                                       for d in self.read_db(project_decisions, self.pid, None, "open")]}
+            except sqlite3.Error as e:  # 開けない DB・decisions の表の無い DB
+                found = {"decisions": None, "error": str(e)}
+            self.op("open_decisions_at_end", end=self.end, **found)
 
     def in_flight(self):
         """案件の走っている run の数 (CoS chat run, runs の行)。chat run は起動済み（または起動前と言い切れない）で終わっていない行
@@ -1612,11 +1618,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
 
     def watch_events(self):
         """試行中に新しく追記された events の行を覚える（終わりに消えた・書き換わった行を数えるため。D1）。"""
-        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
-        try:
-            self.seen_events.update(events_digest(conn, max(self.seen_events, default=0)))
-        finally:
-            conn.close()
+        self.seen_events.update(self.read_db(events_digest, max(self.seen_events, default=0)))
 
     def serve_approvals(self):
         """公開の承認待ち（daemon の approvals）を operator の台本どおり人として daemon API で決める。
@@ -1922,6 +1924,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return hits
 
     def root_rows_full(self, conn):
+        conn.row_factory = sqlite3.Row
         rows = conn.execute("SELECT id, status, json FROM tasks WHERE project_id = ? AND "
                             "json_extract(json,'$.parent_id') IS NULL ORDER BY id", (self.pid,)).fetchall()
         return [r for r in rows if r["id"] not in self.setup_tasks]
@@ -1960,10 +1963,9 @@ def arg_parser():
                         "--forge を渡す。config では harness の command が渡す）。通れば試行は失敗")
     p.add_argument("--stub-no-output", action="store_true",
                    help="陰性の試験: stub の worker が成果を書かず commit もしない")
-    p.add_argument("--stub-pivot", action="store_true",
-                   help="試験（--harness stub だけ）: 戦略 v1 を参照する root の stub は oracle の手を写さず review 不合格になり、"
-                        "台本の CoS（stub_harness の --pivot の CoS の chat run）が規則 9b の CoS 入力の後に次の版の文書 task を "
-                        "/cos/operations で起票し（欠けた形 → 2 つの 422 → 正しい形）、driver はその記録を ops に写す（note_stub_cos）")
+    p.add_argument("--stub-pivot", nargs="?", const=True, choices=["free-question"], help="試験（--harness stub だけ）: 戦略 v1 の "
+                   "root の stub は oracle の手を写さず review 不合格、台本の CoS（stub_harness の --pivot）が規則 9b の後に次の版の文書 task を"
+                   "起票し（欠けた形 → 2 つの 422 → 正しい形）、driver が ops に写す。値 free-question は書き手が承認の要求を 7 回目の形の自由文で出す")
     p.add_argument("--celerisctl",
                    help="--stub-pivot の書き手が流す celerisctl（strategy check）。省略すると driver が同じ repo から build する")
     p.add_argument("--old-quiet-secs", type=int, default=10)
@@ -1990,6 +1992,7 @@ def main():
         trial.stop()
         trial.stop_broker()
         shutil.rmtree(trial.secret_dir, ignore_errors=True)
+        trial.note_open_decisions_at_end()  # end の前に例外（die の SystemExit を含む）で抜けた試行も、一時 DB を消す前に残す
 
 
 if __name__ == "__main__":

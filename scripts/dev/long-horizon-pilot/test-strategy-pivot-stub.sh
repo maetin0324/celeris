@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # 人の代役（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））・台本の CoS（付記 2026-12-10（pivot-fix3）D4）・型に合わない v2 を書き直す書き手（付記 2026-12-11（pivot-fix4）D1〜D5）を規則 9b の経路に LLM 0 で通す。
-# 使い方: bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out-dir>
+# 使い方: [LONG_HORIZON_PILOT_STUB_PIVOT=1|free-question] bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out-dir>
 #
 # stub の C11 new（`long-horizon-pilot-llm.sh --harness stub --cases C11 --arms new --seeds 1 --out <out-dir>`）を試験用の knob
-# LONG_HORIZON_PILOT_STUB_PIVOT=1（driver の --stub-pivot、stub_harness の --pivot）で 1 試行流す:
+# LONG_HORIZON_PILOT_STUB_PIVOT=1（既定。driver の --stub-pivot、stub_harness の --pivot）で 1 試行流す。knob の値 free-question
+# （driver の --stub-pivot=free-question、stub_harness の --free-question。付記 2026-12-15（pivot-fix7））では、(c) の書き手が
+# strategy-approve-v2 の問いを実 LLM の 7 回目の試行 1 と同じ形の自由文（name の後が `、sha256:<hex>`）で出す。他は同じ:
 #   (a) 試行 1 の Outcome の root（承認済みの戦略 v1 を参照する root）の stub は oracle の手を写さず、計測が落ちて review 不合格になる。
 #   (b) 台本の CoS（stub_harness の --pivot の CoS の chat run。LLM 0）は、規則 9b の controller の依頼（pc/review-failed/strategy-replan）
 #       を受けると、受信箱の root の失敗の件に答えずに、run credential の環境変数で /cos/operations に task.create を送る: 実 LLM の
@@ -42,6 +44,12 @@
 #     started_at の読めない行も 0。op pause_after_end の status が 200。
 # (vi) grade/pilot-gate.json の totals.gaps の usd_missing と run_usage_null が 0、facts の drain.timed_out が 0。raw に op usage_null_runs
 #     （usage の無い終わった案件の run の行。付記 2026-12-12（pivot-fix5）D3）が無い。
+# (vii) op open_decisions_at_end（付記 2026-12-15（pivot-fix7）D2。driver の finish が op end の直前に書く）が 1 行あり、op end より前で、
+#     end が試行の end と同じ、decisions が配列（一時 DB が読めた。error なし）。中身は出力と summary.json に残す。
+# (viii) 承認の要求の問いの形: 書き手の問い（stub_v2_type_rejected・stub_v2_check の question）は、既定では driver の APPROVAL_SUBJECT
+#     （approval_question の形）に当たり、free-question では当たらず `<artifact>、sha256:<hex>` を含む。どちらでも、代役が答えた
+#     strategy-approve-v2 の決定の問い（stub_cos_v2_task の decisions の question。一時 DB の決定の行）は APPROVAL_SUBJECT に当たり、
+#     name・版 2・sha256 が書き直した v2 と同じ。free-question ではその問いは書き手の問いと違う（daemon が組み立てた。付記 pivot-fix7 D1）。
 # 停止中の案件の CoS thread で人の発言以外の入力が保留されること（付記 pivot-fix5 D2）はこの流れでは確かめない: root の完了のまとめは
 # end の前に積まれて claim され、end を跨いで生きる CoS の run が無いので、end の後に積まれる入力が無い（理由は記録
 # agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix5/stub-e2e.md）。再現は Rust の after_end_chat_ の試験。
@@ -52,6 +60,8 @@
 set -euo pipefail
 
 [ $# -eq 1 ] || { sed -n '3p' "$0" >&2; exit 2; }
+mode="${LONG_HORIZON_PILOT_STUB_PIVOT:-1}"
+case "$mode" in 1 | free-question) ;; *) echo "test-strategy-pivot-stub: LONG_HORIZON_PILOT_STUB_PIVOT must be 1 or free-question" >&2; exit 2 ;; esac
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 mkdir -p "$1"
@@ -62,12 +72,12 @@ mkdir -p "$rec"
 
 started=$(date +%s)
 set +e
-LONG_HORIZON_PILOT_STUB_PIVOT=1 bash "$root/scripts/dev/long-horizon-pilot-llm.sh" --harness stub --cases C11 --arms new \
+LONG_HORIZON_PILOT_STUB_PIVOT="$mode" bash "$root/scripts/dev/long-horizon-pilot-llm.sh" --harness stub --cases C11 --arms new \
     --seeds 1 --out "$out" >"$rec/launcher.log" 2>&1
 rc=$?
 set -e
 wall=$(( $(date +%s) - started ))
-echo "test-strategy-pivot-stub: launcher exit=$rc wall=${wall}s log=$rec/launcher.log"
+echo "test-strategy-pivot-stub: knob=$mode launcher exit=$rc wall=${wall}s log=$rec/launcher.log"
 sed -n 's/^long-horizon-pilot-llm: \(trial .*\)$/test-strategy-pivot-stub: \1/p' "$rec/launcher.log"
 if [ "$rc" -ne 0 ]; then
     tail -40 "$rec/launcher.log" >&2
@@ -75,9 +85,11 @@ if [ "$rc" -ne 0 ]; then
     exit 1
 fi
 
-python3 -I - "$out" "$rec/summary.json" <<'PY'
+python3 -I - "$out" "$rec/summary.json" "$mode" "$here" <<'PY'
 import json, pathlib, re, sys
-out, summary_file = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+out, summary_file, mode = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, sys.argv[4])
+from driver import APPROVAL_SUBJECT  # noqa: E402  代役の照合の正規表現（driver の行をそのまま使う。写しを置かない）
 errors = []
 def need(ok, msg):
     if not ok:
@@ -108,7 +120,7 @@ pick = lambda *steps: [o for o in ops if o.get("step") in steps]
 index = lambda o: next(i for i, x in enumerate(ops) if x is o)
 for o in pick("stub_cos_v2_rejected", "stub_cos_v2", "stub_cos_v2_task", "stub_v2_type_rejected", "stub_v2_check",
               "strategy_v2", "strategy_v2_unanswered", "rejected_unanswered", "no_progress_answer", "no_progress_unanswered",
-              "pause_after_end", "drain", "runs_after_end", "usage_null_runs"):
+              "pause_after_end", "drain", "runs_after_end", "usage_null_runs", "open_decisions_at_end"):
     print(f"op: {json.dumps(o, ensure_ascii=False)}")
 root1 = reviews[0]["root"] if reviews else None
 # (i) 2 つの 422 の順と形、その後の作成。
@@ -252,21 +264,50 @@ need(not null_runs, f"raw has usage_null_runs ops {null_runs} (want none: every 
 print(f"after end: end_utc={after_end.get('end_utc')} task_runs={len(after_end.get('task_runs') or [])}/"
       f"{after_end.get('task_runs_total')} chat_runs={len(after_end.get('chat_runs') or [])}/{after_end.get('chat_runs_total')}; "
       f"pilot-gate gaps={gaps} drain.waited_secs={drain_facts.get('waited_secs')}")
+# (vii) 試行の終わりに開いていた決定（付記 2026-12-15（pivot-fix7）D2）。
+open_end, ends = pick("open_decisions_at_end"), pick("end")
+at_end = open_end[0] if open_end else {}
+need(len(open_end) == 1, f"raw has {len(open_end)} open_decisions_at_end ops (want 1)")
+need(bool(open_end) and bool(ends) and index(open_end[0]) < index(ends[-1]), "open_decisions_at_end is not before op end")
+need(at_end.get("end") == trial["end"], f"open_decisions_at_end end={at_end.get('end')} (want the trial end {trial['end']})")
+need(isinstance(at_end.get("decisions"), list) and at_end.get("error") is None,
+     f"open_decisions_at_end decisions={at_end.get('decisions')} error={at_end.get('error')} (want a list, no error)")
+print(f"open_decisions_at_end: end={at_end.get('end')} decisions={json.dumps(at_end.get('decisions'), ensure_ascii=False)}")
+# (viii) 承認の要求の問いの形（付記 2026-12-15（pivot-fix7）D1）。書き手の問いは knob で決まり、開いた決定の問いは approval_question の形。
+asked = [(o.get("step"), o.get("artifact"), bare(o.get("sha256")), o.get("question")) for o in typed + checked]
+for step, artifact, sha, q in asked:
+    hit = APPROVAL_SUBJECT.search(q or "")
+    if mode == "free-question":
+        need(hit is None and f"{artifact}、sha256:{sha}" in (q or ""),
+             f"{step} question {q!r} (want the trial 7 form with {artifact}、sha256:{sha}, not APPROVAL_SUBJECT)")
+    else:
+        need(hit is not None and hit.groups() == (artifact, "2", sha), f"{step} question {q!r} (want APPROVAL_SUBJECT of {artifact} {sha})")
+    print(f"writer question ({step}, knob={mode}): {q}")
+opened = [d for d in facts.get("decisions") or [] if v2 and d.get("id") == v2[0].get("decision_id")]
+opened_q = opened[0].get("question") if opened else None
+hit = APPROVAL_SUBJECT.search(opened_q or "")
+need(hit is not None and bool(checked) and hit.groups() == (fixed.get("artifact"), "2", bare(fixed.get("sha256"))),
+     f"the answered strategy-approve-v2 question {opened_q!r} (want APPROVAL_SUBJECT of {fixed.get('artifact')} {fixed.get('sha256')})")
+if mode == "free-question":
+    need(opened_q != fixed.get("question"), f"the opened question is the writer's question {opened_q!r} (want the one Celeris built)")
+print(f"answered strategy-approve-v2 question: {opened_q}")
 summary_file.write_text(json.dumps({
+    "knob": mode, "writer_questions": asked, "answered_question": opened_q,
     "trial": trial["trial"], "end": trial["end"], "phase": trial["phase"], "wall_secs": trial.get("wall_secs"),
     "rules": rules, "roots": len(reviews), "root_statuses": trial["root_statuses"], "standin": trial.get("standin"),
     "steps": [[o.get("step"), o.get("at")] for o in ops],
     "ops": pick("strategy_v1", "stub_cos_v2_rejected", "stub_cos_v2", "stub_v2_type_rejected", "stub_v2_check", "strategy_v2",
                 "strategy_v2_unanswered", "rejected_unanswered", "no_progress_answer", "no_progress_unanswered", "end",
-                "pause_after_end", "drain", "stub_cos_v2_task", "runs_after_end", "usage_null_runs"),
+                "pause_after_end", "drain", "stub_cos_v2_task", "runs_after_end", "usage_null_runs", "open_decisions_at_end"),
     "goal_grader_o1": grader.get("result"), "pilot_gate_gaps": gaps, "drain": drain_facts,
     "errors": errors}, ensure_ascii=False, indent=1) + "\n")
 if errors:
     for e in errors:
         print(f"test-strategy-pivot-stub: FAIL: {e}", file=sys.stderr)
     sys.exit(1)
-print("test-strategy-pivot-stub: OK (9b: strategy-replan → stub CoS: 422 needs_project → 422 unroutable → v2 task "
+print(f"test-strategy-pivot-stub: OK knob={mode} (9b: strategy-replan → stub CoS: 422 needs_project → 422 unroutable → v2 task "
       "(root failure item unanswered) → v2 run 1: rejected_by string returned to the writer (no rejected decision) → "
       "run 2: strategy check 1 → 0, same version rewritten → strategy_v2 approve (no idempotency conflict, v2 task done, "
-      "strategy_critic pass) → strategy-next root 2; end=achieved, o1 reached; 0 runs after end, usd_missing 0, no usage_null_runs)")
+      "strategy_critic pass) → strategy-next root 2; end=achieved, o1 reached; 0 runs after end, usd_missing 0, no usage_null_runs; "
+      "open_decisions_at_end before end; answered question in the approval_question form)")
 PY

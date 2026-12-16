@@ -244,7 +244,11 @@ fn returned_reason_next_run_all_violations_cli_prints_each_line_and_exits_1() {
 
     let out = w.check(&path);
     assert_eq!(out.code, EXIT_VIOLATIONS, "{out:?}");
-    assert_eq!(out.stdout.len(), 4, "three violation lines and the summary: {out:?}");
+    assert_eq!(
+        out.stdout.len(),
+        4,
+        "three violation lines and the summary: {out:?}"
+    );
     assert!(
         out.stdout[0].starts_with("strategy_invalid evidence[0].kind: "),
         "{out:?}"

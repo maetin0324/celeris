@@ -43,10 +43,15 @@ fn returned_reason_next_run_all_violations_s2_document_returns_three_paths() {
         "{got:#?}"
     );
     assert!(
-        got[0].detail.contains("celeris.strategy/1 に無い欄なので消す"),
+        got[0]
+            .detail
+            .contains("celeris.strategy/1 に無い欄なので消す"),
         "{got:?}"
     );
-    assert!(got[1].detail.contains("missing field `observed_at`"), "{got:?}");
+    assert!(
+        got[1].detail.contains("missing field `observed_at`"),
+        "{got:?}"
+    );
     assert!(got[1].detail.contains("期待: RFC 3339 の文字列"), "{got:?}");
     assert!(
         got[2].detail.contains("成果物を記録した run と違う"),
@@ -75,7 +80,10 @@ fn returned_reason_next_run_all_violations_replaced_paths_hide_example_violation
         v.as_object_mut().unwrap().remove("acl");
         v["evidence"][2]["stance"] = "maybe".into();
         v["candidates"][1]["rejected_by"] = "ev-a-refute".into();
-        v["hypotheses"][0].as_object_mut().unwrap().remove("statement");
+        v["hypotheses"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("statement");
     });
     let got = check(&bytes, Intent::Record);
     let paths: BTreeSet<(Rule, &str)> = got.iter().map(|x| (x.rule, x.path.as_str())).collect();

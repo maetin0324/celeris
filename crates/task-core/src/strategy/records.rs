@@ -10,13 +10,13 @@
 
 use sha2::{Digest, Sha256};
 
-use super::{ApprovalSubject, approval_decision_key, approval_subject, bare_sha, parse_document};
+use super::{ApprovalSubject, approval_decision_key, approval_subject, bare_sha, fits_type};
 use crate::ArtifactRef;
 use crate::decision::DecisionRecord;
 
 /// 戦略の文書の記録 1 件を数えるか。`bytes` は記録の file の今の byte 列（読めなければ `None`）。
 ///
-/// - byte 列がその記録の sha256 で `celeris.strategy/1` の型に合う（`parse_document` が文書を返す）記録は数える。
+/// - byte 列がその記録の sha256 で `celeris.strategy/1` の型にそのまま合う（`fits_type`。例に置き換えずに serde で読める）記録は数える。
 /// - byte 列がその記録の sha256 で型に合わない記録は数えない（型に合わない文書は記録ではない。raw の 4・5 回目の
 ///   `strategy_idempotency_conflict` は、先に出した型に合わない v2 が key を占めたため）。
 /// - file が読めない記録は数える（読めないことを型に合わないとみなさない。fail closed）。
@@ -27,8 +27,7 @@ pub fn counts_record(record: &ArtifactRef, bytes: Option<&[u8]>) -> bool {
     match bytes {
         None => true,
         Some(bytes) => {
-            format!("{:x}", Sha256::digest(bytes)) == bare_sha(&record.sha256)
-                && parse_document(bytes, &mut Vec::new()).is_some()
+            format!("{:x}", Sha256::digest(bytes)) == bare_sha(&record.sha256) && fits_type(bytes)
         }
     }
 }

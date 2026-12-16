@@ -95,9 +95,9 @@ updated: 2026-12-16
 試験の共通待機関数は main の `tick_until` / `tick_until_blocked`（store・task を渡す形）を使い、巻き戻しの答えの後の記録まで待つ。
 入れ替え後の dispatcher でも `REPAIR_GIT_NEVER_CUT` を使う。試験が gate を開く前の自然な timeout を防ぎ、git を止めても tick が返るという検査は維持する。
 
-### 提出時の HEAD の検査
+### 再試行中の検査（最後の文書のみの main 同期より前）
 
-基準は `git merge-base HEAD main`。main 取り込み後の提出時の HEAD を対象に検査する（結果は完走後に記入）。
+基準は `git merge-base HEAD main`。以下は最初の main 同期後の結果。最後の同期後の検査は末尾に分けて記録する。
 
 - `UPDATE_SCHEMA=1 cargo test -p task-core --lib store::tests::event_row_schema_matches_committed`: exit 0、1 passed。
 - `node web/scripts/gen-types.mjs --check`: exit 0、生成物の差分なし。
@@ -134,4 +134,15 @@ routing_feedback_event_types_match_their_serde_names}` は event の総数を 92
 修正後の schema/API だけの確認:
 `cargo nextest run --workspace --lib -E 'test(/event_row_schema_matches_committed|cluster_job_wait_event_types_match_their_serde_names|routing_feedback_event_types_match_their_serde_names/)'`
 は exit 0、3 passed（0.099 s）。文書リンク・ADR 番号・進捗の形式・`git diff --check` も exit 0。
-最後の main 同期後に実行し、提出前の `git rev-list --count HEAD..main` は 0。提出時の HEAD と main の基準は `git merge-base HEAD main`。
+この確認の直後、main に他 task の進捗更新が 1 件増えたため再度 rebase した（コードの変更なし、衝突なし）。提出時の HEAD と main の基準は `git merge-base HEAD main`。
+
+
+### 最後の main 同期後（提出時の HEAD）の検査
+
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（2m25s）。
+- `cargo fmt --all -- --check`: exit 0。
+- `cargo nextest run --workspace --lib -E 'test(/event_row_schema_matches_committed|cluster_job_wait_event_types_match_their_serde_names|routing_feedback_event_types_match_their_serde_names/)'`: exit 0、3 passed（0.101 s、build 3m06s）。
+- `bash scripts/dev/test-affected.sh`: この同期後は未実行。同期前の修正後再実行も枠待ちで中断しており、受け入れ条件 0 は未達。
+- 巻き戻しの入れ替え前の失敗は未解決。今回の変更を完了とは報告せず、checkpoint と result の yield に引き継ぐ。
+
+- commit: `phase 1: 最後の main 同期後の検査と未完了の引き継ぎを記録する`。

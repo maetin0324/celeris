@@ -8,7 +8,7 @@ use super::*;
 /// planner run には計画の列を順に書く。WU の run は `<key>.txt` を、子 task の run（計画を持たない task の
 /// run = `work_unit` の無い run）は `<題名の Child の後>.txt` を作業ツリーに書く（commit はしない: 子の done で
 /// daemon が決定的に commit する）。`child_actions` は子の run の中で走らせる作業（main を動かすなど）。
-struct GitTreeAdapter {
+pub(super) struct GitTreeAdapter {
     plans: StdMutex<std::collections::VecDeque<String>>,
     /// `(key, cwd)`（WU は unit の key、子は題名の key）。
     seen: StdMutex<Vec<(String, PathBuf)>>,
@@ -16,7 +16,7 @@ struct GitTreeAdapter {
 }
 
 impl GitTreeAdapter {
-    fn new(plans: Vec<String>) -> Self {
+    pub(super) fn new(plans: Vec<String>) -> Self {
         GitTreeAdapter {
             plans: StdMutex::new(plans.into_iter().collect()),
             seen: StdMutex::new(Vec::new()),
@@ -33,7 +33,7 @@ impl GitTreeAdapter {
         self
     }
 
-    fn cwd_of(&self, key: &str) -> PathBuf {
+    pub(super) fn cwd_of(&self, key: &str) -> PathBuf {
         self.seen
             .lock()
             .unwrap()
@@ -94,7 +94,7 @@ impl WorkerAdapter for GitTreeAdapter {
     }
 }
 
-fn leaf(key: &str, stage: &str, deps: &[&str]) -> serde_json::Value {
+pub(super) fn leaf(key: &str, stage: &str, deps: &[&str]) -> serde_json::Value {
     serde_json::json!({
         "key": key,
         "stage": stage,
@@ -107,7 +107,12 @@ fn leaf(key: &str, stage: &str, deps: &[&str]) -> serde_json::Value {
     })
 }
 
-fn task_unit(key: &str, stage: &str, deps: &[&str], acceptance_cmd: &str) -> serde_json::Value {
+pub(super) fn task_unit(
+    key: &str,
+    stage: &str,
+    deps: &[&str],
+    acceptance_cmd: &str,
+) -> serde_json::Value {
     serde_json::json!({
         "key": key,
         "stage": stage,
@@ -143,11 +148,11 @@ fn compound_task_unit(key: &str, stage: &str) -> serde_json::Value {
     unit
 }
 
-fn stage(key: &str) -> serde_json::Value {
+pub(super) fn stage(key: &str) -> serde_json::Value {
     serde_json::json!({"key": key, "kind": "implement", "title": format!("Stage {key}")})
 }
 
-fn v3_plan(stages: Vec<serde_json::Value>, units: Vec<serde_json::Value>) -> String {
+pub(super) fn v3_plan(stages: Vec<serde_json::Value>, units: Vec<serde_json::Value>) -> String {
     serde_json::json!({
         "schema": task_core::EXECUTION_PLAN_SCHEMA_V3,
         "rationale": "the child part is reviewed on its own",
@@ -159,7 +164,7 @@ fn v3_plan(stages: Vec<serde_json::Value>, units: Vec<serde_json::Value>) -> Str
 
 /// 一時 git リポジトリの上の compound の root task（ADR-0041 D1 の 1 リポジトリの worktree
 /// `<workspace_root>/<id>/tree`、ブランチ `celeris/<id>`）。
-fn git_root(repo: &std::path::Path) -> Task {
+pub(super) fn git_root(repo: &std::path::Path) -> Task {
     let mut task = git_task(
         repo,
         None,
@@ -178,7 +183,7 @@ fn git_root(repo: &std::path::Path) -> Task {
     task
 }
 
-fn git_tree_dispatcher(
+pub(super) fn git_tree_dispatcher(
     store: &Arc<SqliteStore>,
     adapter: Arc<dyn WorkerAdapter>,
     workspace_root: &std::path::Path,
@@ -191,14 +196,17 @@ fn git_tree_dispatcher(
     d
 }
 
-fn unit<'a>(units: &'a [task_core::WorkUnitRow], key: &str) -> &'a task_core::WorkUnitRow {
+pub(super) fn unit<'a>(
+    units: &'a [task_core::WorkUnitRow],
+    key: &str,
+) -> &'a task_core::WorkUnitRow {
     units
         .iter()
         .find(|u| u.key == key)
         .unwrap_or_else(|| panic!("no unit {key}: {units:?}"))
 }
 
-fn child_of(store: &Arc<SqliteStore>, parent: TaskId, key: &str) -> Task {
+pub(super) fn child_of(store: &Arc<SqliteStore>, parent: TaskId, key: &str) -> Task {
     let units = store.work_units_for(parent).unwrap();
     let id: TaskId = unit(&units, key)
         .child_task_id
@@ -210,7 +218,11 @@ fn child_of(store: &Arc<SqliteStore>, parent: TaskId, key: &str) -> Task {
 }
 
 /// `PhaseIntegrated{phase}` の `merged`（`(key, commit, skipped)`）。
-fn merged_of(store: &Arc<SqliteStore>, task: TaskId, phase: &str) -> Vec<(String, String, bool)> {
+pub(super) fn merged_of(
+    store: &Arc<SqliteStore>,
+    task: TaskId,
+    phase: &str,
+) -> Vec<(String, String, bool)> {
     store
         .events_for(task)
         .unwrap()
@@ -229,7 +241,7 @@ fn merged_of(store: &Arc<SqliteStore>, task: TaskId, phase: &str) -> Vec<(String
         .unwrap_or_else(|| panic!("{task} never integrated {phase}"))
 }
 
-fn branch_head(repo: &std::path::Path, branch: &str) -> String {
+pub(super) fn branch_head(repo: &std::path::Path, branch: &str) -> String {
     crate::integration::rev_parse(repo, &format!("refs/heads/{branch}"))
         .unwrap_or_else(|| panic!("no branch {branch}"))
 }

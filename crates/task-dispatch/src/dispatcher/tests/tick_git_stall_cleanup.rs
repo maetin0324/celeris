@@ -31,7 +31,7 @@ impl GitGate {
         let fifo = dir.path().join("gate");
         nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
         let script = format!(
-            "#!/bin/sh\ncase \" $* \" in *\" {pattern} \"*) if [ -e '{armed}' ]; then : > '{marks}/blocked.'$$; read _line < '{fifo}'; fi ;; esac\nexec '{real}' \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *\" {pattern} \"*) if [ -e '{armed}' ]; then echo \"$*\" > '{marks}/blocked.'$$; read _line < '{fifo}'; fi ;; esac\nexec '{real}' \"$@\"\n",
             armed = dir.path().join("armed").display(),
             marks = dir.path().display(),
             fifo = fifo.display(),
@@ -77,6 +77,17 @@ impl GitGate {
                     .is_ok_and(|e| e.file_name().to_string_lossy().starts_with("blocked."))
             })
             .count()
+    }
+
+    /// `arm` の後に止まった（止まっている）git の引数（印の file に残した `$*`。どの git が止まったかを確かめる）。
+    pub(super) fn blocked_args(&self) -> Vec<String> {
+        std::fs::read_dir(self.dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("blocked."))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .map(|s| s.trim().to_string())
+            .collect()
     }
 
     /// `kill(1)` を何もしない物に差し替える。上限つきの起動（`task_ops::changes::run`）の SIGKILL が届かず、止まった git は NFS の

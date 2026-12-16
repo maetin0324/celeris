@@ -1,12 +1,12 @@
 ---
 title: objective-decision-loop proposal-path milestone-remnant — ADR-0038 の「次の途中目標の提案」の指示文と読み取りを消す
 tasks: [01M9ZQHKGB3RZC2ZCRK17XGM0V]
-status: running
+status: done
 updated: 2026-12-16
 ---
 # milestone-remnant: ADR-0038 の残骸（次の途中目標の提案）を消す
 
-未完了（attempt 2 で計画の範囲 check の不一致を replan に回した。下の「前回の check の不合格（attempt 2）」）。
+完了日: 2026-12-16（再計画の後の run で全 check を提出時の HEAD で再実行した。下の「再計画の後の検査」）。
 
 ADR 2026-12-16-objective-decision-loop D1 の 1 項目。起動の経路が無い ADR-0038 の「次の途中目標の提案」の指示文
 （worker の前置き）と、結果ファイルの `milestone_proposal` の読み取り、`context.milestone_review` の詰め込みを消す。
@@ -80,17 +80,7 @@ ADR 2026-12-16-objective-decision-loop D1 の 1 項目。起動の経路が無�
 | milestone-remnant repro: 生成した protocol schema と対話 run の前置きに … を示す試験を足す（直す前は落ちる）と実装前 brief | `cargo nextest run -p task-worker -E 'test(decision_loop_root_done_)'` | exit 100。2 件とも FAIL（`the protocol schema still carries "milestone_review"`、前置きに「途中目標の判定をお願いする返事です」と `milestone_proposal` が出る） |
 | milestone-remnant fix: ADR-0038 の次の途中目標の提案の指示文・… を消し、protocol schema を再生成し、ADR-0038 に付記を書く | `UPDATE_SCHEMA=1 cargo nextest run -p task-worker -E 'test(committed_schema_matches_generated)'` の後、`cargo nextest run -p task-worker -E 'test(decision_loop_root_done_) \| test(committed_schema_matches_generated)'` | exit 0。3 passed（schema は 81 行減） |
 
-検査（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）:
-- `bash scripts/dev/test-affected.sh`: exit 0。対象は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
-  task-dispatch・task-ops・task-worker と web（typecheck+unit）。nextest 7457 passed・33 skipped、web 777 passed、
-  repo-health verdict=pass（new=0・worsened=0）。約 22 分。
-- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。
-- `cargo fmt --all -- --check`: exit 0。
-- `grep -rnE "milestone_proposal|MilestoneProposal|milestone_review_instructions|MilestoneReviewContext" crates --include=*.rs`
-  から comment の行を除くと、残りは上の 2 件の試験が「無い」ことを確かめる文字列だけ。残る comment は `worker_finish.rs` の
-  歴史の comment と `task_ops::milestone_review` の module の説明（R5a で外したものの記録）。
-- `sh "$CELERIS_WU_SCOPE_PATHS"`: 変えた path は task-worker・task-dispatch・task-ops（`actions.rs` の comment 1 行）・
-  `docs/protocol/`・ADR-0038・この進捗だけ。
+検査は下の「再計画の後の検査」に書いた（提出時の HEAD で実行）。
 
 ## 前回の check の不合格（attempt 2）
 
@@ -113,10 +103,29 @@ attempt 1 は done を返したが、計画の check 2 件が不合格だった�
    成果をどう直してもこの check と Objective の両方は満たせないので、計画の問題として replan に回した
    （範囲 check の正規表現に `crates/task-dispatch/src/cos_context\.rs` と `crates/task-dispatch/src/dispatcher/worker_task\.rs` を足す）。
 
+## 再計画の後の検査
+
+再計画で Objective に「RunContext を構造体リテラルで作る task-dispatch の cos_context.rs・dispatcher/worker_task.rs の
+milestone_review の行」も消す対象として入った。code は attempt 2 から変えていない（この run の commit は進捗だけ）。
+提出時の HEAD で実行し、基準は `$CELERIS_WU_BASE`。
+
+| 検査 | 結果 |
+|---|---|
+| `! grep -rn 'MilestoneProposal\|milestone_review_instructions\|read_result_milestone_proposal' crates/ docs/protocol/` | exit 0（当たり 0 行） |
+| 範囲 check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path から、計画の許可に `crates/task-dispatch/src/cos_context\.rs` と `crates/task-dispatch/src/dispatcher/worker_task\.rs` を足した正規表現を除く） | exit 0（範囲外 0 件）。変えた path は task-worker（7 file）・task-dispatch（`cos_context.rs`・`dispatcher.rs`・`dispatcher/run_context.rs`・`dispatcher/worker_task.rs`）・task-ops（`actions.rs` の comment 1 行）・`docs/protocol/` の 2 file・ADR-0038・この進捗 |
+| `cargo nextest run -p task-worker -E 'test(decision_loop_root_done_) \| test(committed_schema_matches_generated)'` | exit 0。3 passed（protocol schema の再生成物と code が一致） |
+| `bash scripts/dev/test-affected.sh` | exit 0。対象は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・task-dispatch・task-ops・task-worker と web（typecheck+unit）。nextest 7457 passed・33 skipped、web 108 file・777 passed、repo-health verdict=pass（new=0・worsened=0）。1365 s |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0（222 s） |
+| `cargo fmt --all -- --check` | exit 0 |
+| `sh scripts/dev/progress-index.sh --check` | exit 0 |
+
+crates の `.rs` に残る `milestone_proposal` は、comment を除くと上の 2 件の試験が「無い」ことを確かめる文字列
+（`preamble/tests.rs` の `assert!(!out.contains("milestone_proposal"))` と `protocol/tests.rs` の探す語）だけ。残る comment は
+`worker_finish.rs` の歴史の comment と `task_ops::milestone_review` の module の説明（R5a で外したものの記録）。
+
 ## 未解決事項
 
-- 範囲 check が `crates/task-dispatch/src/cos_context.rs`・`crates/task-dispatch/src/dispatcher/worker_task.rs` を許さない
-  （上の 2）。replan で check を直した後、同じ check を再実行して done にする。
+なし
 
 ## 提案
 

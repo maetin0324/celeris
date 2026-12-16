@@ -95,20 +95,18 @@ want="$OLD:active pid=$DEAD dead $NEW:draining pid=$ALIVE alive drained"
 if [ "$got" = "$want" ]; then ok "summary shows dead/alive/drained"; else ng "summary: want [$want] got [$got]"; fi
 
 # DB の代替読み（本物の sqlite3 で一時 DB を作る。本番の DB には触れない）。
-if command -v sqlite3 >/dev/null 2>&1; then
-  sqlite3 "$TMP/t.sqlite3" "CREATE TABLE daemon_instances (instance_id TEXT PRIMARY KEY, \"release\" TEXT, pid INTEGER, role TEXT, started_at TEXT, heartbeat_at TEXT, handoff_requested_at TEXT, drained_at TEXT);
-    INSERT INTO daemon_instances VALUES ('o','$OLD',$ALIVE,'draining','2026-10-05T03:00:00Z','2026-10-05T03:44:00Z','2026-10-05T03:44:51Z',NULL);
-    INSERT INTO daemon_instances VALUES ('n','$NEW',$ALIVE,'active','2026-10-05T03:44:51Z','2026-10-05T03:44:53Z',NULL,NULL);"
-  if sd_instances_from_db "$TMP/t.sqlite3" "$TMP/db.json" && [ "$(sd_instances_verdict "$TMP/db.json" "$NEW")" = settled ]; then
-    ok "db fallback: daemon_instances read read-only -> settled"
-  else
-    ng "db fallback: could not read the temporary DB or wrong verdict ($(cat "$TMP/db.json" 2>/dev/null))"
-  fi
-  sqlite3 "$TMP/empty.sqlite3" "CREATE TABLE t (x);"
-  if sd_instances_from_db "$TMP/empty.sqlite3" "$TMP/db2.json"; then ng "db fallback: a DB without daemon_instances must fail"; else ok "db fallback: a DB without daemon_instances fails (unreadable)"; fi
+# 道具が無いことを合格にしない（ADR 2026-12-16-selfdeploy-tests-run-from-cargo D3）。
+command -v sqlite3 >/dev/null 2>&1 || { echo "FAIL: promote_handoff_settled needs sqlite3" >&2; exit 1; }
+sqlite3 "$TMP/t.sqlite3" "CREATE TABLE daemon_instances (instance_id TEXT PRIMARY KEY, \"release\" TEXT, pid INTEGER, role TEXT, started_at TEXT, heartbeat_at TEXT, handoff_requested_at TEXT, drained_at TEXT);
+  INSERT INTO daemon_instances VALUES ('o','$OLD',$ALIVE,'draining','2026-10-05T03:00:00Z','2026-10-05T03:44:00Z','2026-10-05T03:44:51Z',NULL);
+  INSERT INTO daemon_instances VALUES ('n','$NEW',$ALIVE,'active','2026-10-05T03:44:51Z','2026-10-05T03:44:53Z',NULL,NULL);"
+if sd_instances_from_db "$TMP/t.sqlite3" "$TMP/db.json" && [ "$(sd_instances_verdict "$TMP/db.json" "$NEW")" = settled ]; then
+  ok "db fallback: daemon_instances read read-only -> settled"
 else
-  echo "skip: sqlite3 not installed (db fallback not checked)"
+  ng "db fallback: could not read the temporary DB or wrong verdict ($(cat "$TMP/db.json" 2>/dev/null))"
 fi
+sqlite3 "$TMP/empty.sqlite3" "CREATE TABLE t (x);"
+if sd_instances_from_db "$TMP/empty.sqlite3" "$TMP/db2.json"; then ng "db fallback: a DB without daemon_instances must fail"; else ok "db fallback: a DB without daemon_instances fails (unreadable)"; fi
 
 if [ "$FAIL" -ne 0 ]; then
   echo "FAILED" >&2

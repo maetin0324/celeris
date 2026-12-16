@@ -40,7 +40,7 @@ SH
 mkfifo "$root/go"
 bash "$root/rel/scripts/release.sh" "$lock" "$root/ready" "$root/go" 8>&- 2>"$root/holder.err" &
 holder_pid=$!
-for _ in $(seq 1 200); do [ -e "$root/ready" ] && break; sleep 0.05; done
+for _ in $(seq 1 600); do [ -e "$root/ready" ] && break; sleep 0.05; done
 [ -e "$root/ready" ] || { cat "$root/holder.err" >&2; fail "holder did not take the lock"; }
 
 # 2 本目（リポジトリ側の起動と同じ lib を使う）: 同梱 script が持つ lock は退けず、exit 75 で諦める。
@@ -62,7 +62,7 @@ lock2="$root/state/lock2"
 mkfifo "$root/go2"
 bash -c 'exec 7>>"$1"; flock -n 7 || exit 1; : >"$3"; read -r _ <"$2"' _ "$lock2" "$root/go2" "$root/ready2" &
 holder_pid=$!
-for _ in $(seq 1 200); do [ -e "$root/ready2" ] && break; sleep 0.05; done
+for _ in $(seq 1 600); do [ -e "$root/ready2" ] && break; sleep 0.05; done
 [ -e "$root/ready2" ] || fail "test setup: non-script holder did not take the lock"
 set +e
 bash -c '. "$1"; SD_PROG=third; sd_lock_or_tempfail 8 "$2" 0 "stub"' _ "$HERE/../lib.sh" "$lock2" 2>"$root/third.err"

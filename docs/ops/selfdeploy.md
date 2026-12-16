@@ -159,6 +159,10 @@ scripts/selfdeploy/release.sh celeris/01M2XXX # 自己改善の案件の実装�
   - `cargo-nextest` が要る（版は `tools/nextest/VERSION` で固定。入れ方は `docs/ops/nextest.md`）。無ければ作業ツリーを作る前に
     入れ方を示して落ちる。非常用に `SD_GATE_TEST_RUNNER=cargo-test` で従来の直列の `cargo test --workspace`（`runner: "cargo-test"`。
     `cargo_test` は `{runner, binaries, passed, failed, ignored}` だけで、nextest と doc-test の内訳の欄を持たない）。
+  - `scripts/selfdeploy/tests/` の試験は、この段の nextest が cargo の試験 `celeris::selfdeploy_scripts`（`release_notes_promote.sh` だけ
+    `celerisctl::unmapped_suite`）として 1 本ずつ走らせる。落ちると `failed_step` が `cargo-test` になり、`.gate-cargo-test.log` に落ちた
+    script の名前が出る。`test-affected.sh` は `scripts/selfdeploy/` の変更でこれらの試験の binary を選ぶ
+    （[ADR 2026-12-16-selfdeploy-tests-run-from-cargo](../../agent-docs/adr/2026-12-16-selfdeploy-tests-run-from-cargo.md)）。
   - 開発・WU・phase 完了では全体の試験を回さない（`scripts/dev/test-affected.sh`。ADR 2026-10-20-full-tests-at-release-only）。並列で絞って回すなら
     `scripts/dev/test-parallel.sh [-p <crate> …]`。
 - 成功時は `bin/` と `web/app/`、web tarball、manifest.json、gate.json を梱包する。

@@ -105,6 +105,9 @@ done
   Rust の event kind や API の型を変えたとき）では web の型検査（typecheck = `tsc -b`）と unit 試験（vitest＋node --test）を先に走らせる。
   `--list` は対象 crate と `web: typecheck+unit (理由: …)` の行を出す。worktree に `web/node_modules` が無ければ
   `pnpm install --offline --frozen-lockfile` を先に行う（ADR 2026-10-23-test-affected-web-typecheck）。
+  `scripts/selfdeploy/` の変更では、crate でなく、path `scripts/selfdeploy` を書く試験の binary（`celeris::selfdeploy_scripts` など）を
+  選ぶ（`--list` の `selfdeploy:` の行。ADR 2026-12-16-selfdeploy-tests-run-from-cargo）。`scripts/selfdeploy/tests/` に試験を足したら
+  `crates/celeris/tests/selfdeploy_scripts.rs` の一覧に名前を書く（書き忘れると `every_script_has_a_cargo_test` が落ちる）。
   e2e・本物の browser・workspace 全体の試験は release gate だけ（ADR 2026-10-20-full-tests-at-release-only）。
 - check に重い負荷の台本（CPU 焼き、`stress-ng`、並走 cargo）を置かない。
 - 高負荷の host で落ちた試験は、単独で再実行して結果を記録し、必要なら上の方法で決定的な回帰試験を足す。

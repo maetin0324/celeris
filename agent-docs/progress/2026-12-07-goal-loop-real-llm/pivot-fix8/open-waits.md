@@ -47,6 +47,7 @@ null にし、`error` に理由を書く。driver は待ちの理由・受信箱
 - `pivot-fix8 open-waits repro: open_waits_at_end_ tests fail before the driver writes the op`
 - `pivot-fix8 open-waits fix: write op open_waits_at_end from the trial daemon API before op end and before trial.stop()`
 - `pivot-fix8 open-waits record: progress and checks`
+- `pivot-fix8 open-waits record: clippy at the submitted HEAD`
 
 変えた file（`$CELERIS_WU_BASE` との差分）: `scripts/dev/long-horizon-pilot/driver.py`（import・`Trial.pid` の注釈・`finish`・
 `note_open_at_end`・`main`）、`scripts/dev/long-horizon-pilot/pilot_end.py`（新規）、`scripts/dev/long-horizon-pilot/test_driver_standin.py`
@@ -89,8 +90,10 @@ op `end` の前にあり op `end` が最後、という元の条件はそのま�
 | `python3 -I scripts/dev/long-horizon-pilot/test_driver_usage.py`（変えていない） | exit 0、48 件 OK |
 | 同じ dir の他の `test_*.py`（copy_goal_grader・pilot_budget・pilot_daemon・pilot_drain・pilot_effect・pilot_gate・stub_cos） | どれも exit 0 |
 | `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`） | exit 0、508 秒。Rust の crate は対象外。long-horizon-pilot の単体試験・test-launcher-refusals.sh・check-no-pattern-kill.sh などが通る |
-
-`cargo clippy --workspace -- -D warnings` と `cargo fmt --all -- --check` の結果は提出時の報告に書く（Rust の変更は無い）。
+| `cargo clippy --workspace -- -D warnings` | exit 0（94 秒。Rust の変更は無い） |
+| `cargo fmt --all -- --check` | exit 0 |
+| `sh scripts/dev/progress-index.sh --check` | exit 0（`progress-index --check: ok`） |
+| `sh "$CELERIS_WU_SCOPE_PATHS"` | 変更 path は上の 4 file だけ |
 
 ## 未解決事項
 

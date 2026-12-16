@@ -1918,3 +1918,59 @@ git を待って `the tick waited for …` の assert で落ちる。merge の�
 打ち切りの試験はこの unit では足していない（前者は段の基点の無い段を作る土台が無い。後者は本番の上限 30 s を実時間で待つことになる）。exit code の
 区別と Unavailable の扱いは既存の `target_base_tests.rs`（評価と assert は変えず、入力の組み立てだけを `TargetSpec`・`before_merge` に合わせた）が
 確かめる。
+
+### 付記 2026-12-16（design-policy）: planner の完了と設計 review の起動の review 方針を tick の外で読む（survey16 の決定 5・6 の実装）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit design-policy。表の #16 policy の tick の 2 行（`design_brief_gate` → `plan_review_policies`、
+`design_review_hold` → `requested_policy`）。path は `crates/task-dispatch/src/` 相対。
+
+決定（survey16 の決定 5・6 を実装の形にしたもの）:
+- 方針を読む base は、tick では DB と作業場所だけで決める `health_review::policy::PolicyBase`（repo の dir と target の入力。案件の repo の無い
+  作業場所は worktree の base の commit、ほかは `pre_review_sync::target_spec` の親 branch と repo の行の既定 branch）にした。target の解決
+  （`pre_review_sync::review_target`。親 branch も既定 branch の設定も無いときだけ `resolve_default_branch` の git 30 s）と方針の読み
+  （`base_review_policy`。`REVIEW_POLICY_TIMEOUT` 20 s）は `PolicyBase::read`（blocking）が行う。`repo_review_base` は design_gate.rs から方針の
+  owner の policy.rs へ移した（dispatcher の module の本体の行の上限のため。違いは git を読まないことだけ）。理由の文（`repo <name> の target
+  branch を解決できない`・`… を読めない: <e>`・remote・Absent）は同じ。
+- planner の完了（決定 5）: §22 の完了の送り直し `repair_finish::RepairFinishRuns` に、仕事の種類 `FinishJob::Policies`（読みの閉包）と答え（repo
+  ごとの方針）を足した。表は増やさない。閉包にしたのは、repair_finish から health_review を使うと既存の循環（dispatcher ↔ health_review::policy）
+  に入るため。`on_worker_finished` の入口（run を supervisor の表から外す前・何も書く前）で、計画の無い task の planner の run が計画の検証に回る
+  終わり方（`plan_file_checked`）なら、`Dispatcher::planner_policy_wait` が task の先頭の repo と作業場所の全ての repo のうち base が決まる repo
+  を仕事にする。答えが無ければ worker を起こして返る（`WorkerFinished`・quota の精算・runs の索引・計画の採用と却下・planner の試行を書かない）。
+  worker は読み終えて答えを置き、`Completion::Worker` を送り直す。次の tick の `design_brief_gate` が答えを取り出し、計画が書く repo の分だけを
+  今までと同じ判定（brief の要否・risk・`DesignReviewRequested`）に使う。
+  - 読む repo を計画の repo に絞らない理由: 計画の file の検証は run を手元から外した後の `on_planner_finished` にあり、入口では計画の repo が
+    決まらない。計画が書きうる repo（作業場所の repo）を全部読み、判定は計画の repo だけを使うので、判定は同じ。読みの数は作業場所の repo の数
+    まで増える（tick の外）。
+  - 答えに無い repo: base が git なしで決まらない repo（remote・git の repo が無い）は今までと同じ状態。base が決まるのに答えが無い repo は
+    入口が全部読むので本番では起きないが、起きたら `Unavailable`（risk unknown。合格にしない）。
+  - 試験の既定（`TestHooks::git_off_tick` が偽）はその場で読む（§24）。
+- 設計 review の起動（決定 6）: side review の共通の起動口 `start_side_review` の文脈を閉包（`FnOnce() -> ReviewRequest`）にし、
+  `run_side_reviewer` が adapter を起こす前に spawn_blocking で組む。設計 review の閉包は tick が決めた base（DB だけ）と計画の write path・
+  `policy_sha256`・risk・brief・計画の要約を持ち、`requested_policy`（方針の sha の照合と owner 地図の `git show`。各 20 s）を呼ぶ。親の途中評価は
+  組み済みの文脈を返す閉包を渡す（中身は変えない）。読めなければ今までどおり方針は `None`、owner 地図の行は空。reviewer の run は今までどおり
+  tick で起きる（`WorkerStarted`・runs の索引・quota の開始）。止まっている間は adapter に文脈が渡らず、`DesignReviewed` も書かれない。
+- 変えないこと: 方針を読めないときの扱い（Unavailable → risk unknown → 設計 review）、`REVIEW_POLICY_TIMEOUT`、検査器の選び方
+  （`gate::with_applicable_checker`）、`DesignReviewRequested` の中身、`requested_policy` の sha の照合、LLM を呼ばないこと。
+
+対象が進んだとき:
+- planner: worker は読みの時点で target を解決する。git が止まっている間に target が進めば、進んだ版の方針で判定する（試験 3）。答えを置いて
+  から送り直した完了を処理するまで（次の tick の drain）の窓は残る（今までの tick の読みと判定の間より最大 1 tick 長い）。判定に使った方針の sha は
+  `DesignReviewRequested.policy_sha256` に残り、設計 review の起動が読み直して照合する。
+- 設計 review の起動: 起動の run の中で target を解決して読むので、`DesignReviewRequested` の後に target が進んで方針の sha が変われば、reviewer に
+  方針を渡さず owner 地図の行も渡さない（既存の照合。試験 4）。
+
+daemon の再起動と handoff:
+- planner: §22 と同じ。読みの間の run は `RepairFinishRuns` にあり、`in_flight`・`holds_run` に数える（draining の daemon は送り直しの確定を
+  待ってから exit する。lease の照合と `finalise_from_result_json` は同じ run を二重に確定しない）。process が途中で終われば答えは失われ、次の
+  daemon の孤児の回収が `result.json` から確定し直すとき、同じ入口で読み直す。
+- 設計 review の起動: run は tick で起きている（`WorkerStarted`）ので、文脈を組む途中で daemon が終われば、今までの reviewer run の中断と同じ扱い
+  になる（孤児の回収が閉じ、`design_review_hold` が判定の無い run として `max_reviewer_retries` まで起こし直す）。前の daemon の読みは残らない。
+
+log: 完了の送り直しの log（`integration repair finish read started off the tick`・`… still running`）に `kind`（`integration-repair` か
+`planner-policy`）を足した。文は変えない。
+
+試験（`dispatcher/tests/policy_input_offtick.rs`。task の repo `code` を持つ compound task。target は `refs/heads/main`）:
+`policy_input_offtick_planner_finish_waits_for_the_policy_read`・`policy_input_offtick_planner_target_advance_uses_the_new_policy`・
+`policy_input_offtick_design_review_target_advance_drops_the_old_policy`（`rev-parse --verify --quiet refs/heads/main^{commit}` を planner の run の
+後に止める）、`policy_input_offtick_design_review_reads_policy_in_the_run`（設計 review の起動だけが読む `show refs/heads/main:OWNERS.md` を止める）。
+止まった印で待つ。直す前の code では 4 件とも、完了か起動の tick が git を待って `the tick waited for the review policy git` の assert で落ちる。

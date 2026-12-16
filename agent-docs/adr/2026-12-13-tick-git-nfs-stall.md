@@ -1818,8 +1818,13 @@ task: 01M9XWG8JJZ4YST6MR6MB9K6BM。表の #18・#9a。
    write path・`policy_sha256`・risk の理由・brief・plan_summary）を side review の run に渡し、`run_side_reviewer` の非同期部分（adapter を起こす前。
    `worker_profile` の `RunWorkspace::into_context` と同じ場所）が target の解決・`base_review_policy`・owner 地図の `git show` を読んで
    `DesignReviewRequest` を組む。読めなければ今までと同じ（policy は `None`、owner_rows は空）。
-7. **残す。** `worker_profile`・`gate` からの呼び出しは既に tick の外（場所も上限も変えない）。`review_target_ref` の `review_sync_targets`・
-   `target_commit_time`・`review_policy_target` からの呼び出しは #10b・#11（review の起動の同期）の行で、この task の対象外。
+7. **残す。** `gate` からの呼び出しは既に tick の外（場所も上限も変えない）。`worker_profile` の読み（`load_review_policy`）も tick の外だが、
+   読む target は tick が決めていた（下の訂正）。`review_target_ref` の `review_sync_targets`・`target_commit_time` からの呼び出しは #10b・#11
+   （review の起動の同期）の行で、この task の対象外。
+   - 訂正（付記 launch-policy）: 最初の版はここに `review_policy_target` からの呼び出しも #10b・#11 として書いたが、誤り。呼び出し元は review の
+     起動ではなく run の起動の tick（`dispatch_one` → `run_context.rs` `run_extras` → `worker_profile.rs` `run_workspace` → `policy.rs`
+     `review_policy_target` → `review_target_ref`）で、repo の行に `default_branch` が無く木の子でない task では `resolve_default_branch` の git
+     （各 30 s）を lease を取った後の tick で起こしていた。#16 policy の 4 つ目の tick の経路として付記 launch-policy で移した。
 
 対象が進んだときの規則:
 - review: 非同期 task が読んだ材料は、同じ task の ADR-0118 の snapshot の照合（HEAD・branch・target の sha）を通った判定にだけ付いて届く。照合に
@@ -1915,7 +1920,8 @@ daemon の再起動と handoff: survey16 の 1〜4 のとおり。読みは統�
 `phase_input_offtick_head_advance_while_facts_read_blocks_uses_the_new_head`（`diff --numstat --no-renames <分岐点>` を止める）。gate は
 `before_integration_start` の hook で入れ（葉の WU の git は止めない）、止まった印で待つ。直す前の code では 3 件とも、統合の開始か完了の tick が
 git を待って `the tick waited for …` の assert で落ちる。merge の前の HEAD の読み（段の基点が無い段だけで走る）を止める試験と、target_base の
-打ち切りの試験はこの unit では足していない（前者は段の基点の無い段を作る土台が無い。後者は本番の上限 30 s を実時間で待つことになる）。exit code の
+打ち切りの試験はこの unit では足していない（前者は段の基点の無い段を作る土台が無い。後者は本番の上限 30 s を実時間で待つことになる）。前者は付記
+launch-policy で足した。exit code の
 区別と Unavailable の扱いは既存の `target_base_tests.rs`（評価と assert は変えず、入力の組み立てだけを `TargetSpec`・`before_merge` に合わせた）が
 確かめる。
 
@@ -1967,7 +1973,7 @@ daemon の再起動と handoff:
   になる（孤児の回収が閉じ、`design_review_hold` が判定の無い run として `max_reviewer_retries` まで起こし直す）。前の daemon の読みは残らない。
 
 log: 完了の送り直しの log（`integration repair finish read started off the tick`・`… still running`）に `kind`（`integration-repair` か
-`planner-policy`）を足した。文は変えない。
+`planner-policy`）を足した。文は変えない。どちらも debug の行（still running は 600 s 以上だけ warn）で、本番の既定の info では出ない。
 
 試験（`dispatcher/tests/policy_input_offtick.rs`。task の repo `code` を持つ compound task。target は `refs/heads/main`）:
 `policy_input_offtick_planner_finish_waits_for_the_policy_read`・`policy_input_offtick_planner_target_advance_uses_the_new_policy`・
@@ -1983,3 +1989,59 @@ log: 完了の送り直しの log（`integration repair finish read started off 
   巻き戻しの結果か、repo ごとの方針）。入口の判断は、巻き戻し待ちの印を見る `needs_wait`（統合の repair の WU の run だけ）と、印の無い仕事の
   `needs_read`（planner の方針の読み。`needs_wait` の残りもここを通る）に分けた。planner の run に巻き戻し待ちの印は付かないので、§27 の判断は
   変わらない。巻き戻しの log の `kind` は `integration-repair-rollback`。
+
+### 付記 2026-12-16（launch-policy）: run の起動の review 方針の target を tick の外で解決する（survey16 の決定 7 の訂正）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit launch-policy。final review が、run の起動の tick に `review_policy_target` の git が残ることを見つけた
+（決定 7 の訂正）。path は `crates/task-dispatch/src/` 相対。
+
+原因: 先頭の repo の review target を決める規則が 2 つあった。`repo_review_base`（DB と作業場所だけ。付記 design-policy）と `review_policy_target`
+（target を `review_target_ref` で解決する。git あり）。design-policy は planner の完了と設計 review の起動を前者に移し、run の起動（`run_extras` →
+`run_workspace`）だけが後者を使い続けた。`run_extras` は lease・`WorkerStarted`・run の行の後に走るので、git が返らないと tick は lease を持ったまま
+返らない。#18 の worker（文書一覧）は同じ `resolve_default_branch` を lease の前に読むが、方針の target は別に tick で読み直していた。
+
+比較した形: (a) tick は `repo_review_base` で `PolicyBase` を決めて `RunWorkspace` に持たせ、run の起動の非同期部分（`RunWorkspace::into_context` の
+spawn_blocking）が `PolicyBase::read`（target の解決と方針の読み）を呼ぶ。(b) #18 の worker の答え（`run_prepare::PreparedRun`）に target を足す。
+
+決定:
+1. **(a)。** 方針の読み（rev-parse・archive・python）は元から run の非同期部分にあり、target の解決を同じ場所へ足すだけで済む。表・状態・切替・
+   fallback は増えない。設計 review の起動（付記 design-policy）と同じ形になる。(b) は答えの欄と照合の条件が増え、`review_policy_target` の規則も
+   残る。
+2. **`review_policy_target` を消し、規則を `repo_review_base` の 1 つにする。** run の起動は `repo_review_base(task, "")`（`""` は作業場所の先頭の
+   repo = worker の cwd）を呼ぶ。消した関数と同じ結果にするため、`repo_review_base` は target を見つけた作業場所の repo の名前で引く（以前は引数の名前
+   で引いていた）。名前を渡す経路（design_gate）は引数と作業場所の repo の名前が同じなので結果は変わらない。task を作った後に repo の行の名前が
+   変わり、task の参照に当たらない repo は、消した関数と同じく worktree の base を target にする。
+3. **変えないこと:** prompt の中身（方針の節）、方針を入れる run の範囲（対話 run には入れない）、`Absent` と `Unavailable` の区別と理由の文
+   （remote は `remote workspace`、作業場所を解決できない、`repo <name> の target branch を解決できない`・`… を読めない: <e>`）、
+   `review policy unavailable` の warn、`REVIEW_POLICY_TIMEOUT`（20 s。target の解決はその前の `resolve_default_branch` で各 30 s）、検査器の選び方。
+
+待つ間: run の行・lease・`WorkerStarted` がある間に、run の非同期部分が target の解決の git を待つ。これは元からある方針の読み（同じ場所・上限つき）
+と同じ扱いで、adapter はまだ起きていない。git の上限（`resolve_default_branch` の 2 回の各 30 s と方針の読みの 20 s）を超えれば `Unavailable` に
+なり、方針の節を出さずに run を続ける（今までの「読めない」と同じ）。run の壁時計（lease の期限）はこの待ちを含む。tick は返り、heartbeat と
+handoff は止まらない。
+
+対象が進んだとき: target は run の非同期部分で解決するので、tick が run を起こしてから解決するまでに既定 branch や親 branch が進めば、解決の時点の
+値を使う（以前は tick の時点の値。差は同じ run の起動の中の数 tick）。worker の prompt に入る方針は解決の時点の base の版で、これは run を起こす
+時点の方針として今までと同じ意味を持つ（判定に使う方針は、planner の完了と final review がそれぞれの時点で読み直す）。
+
+daemon の再起動と handoff: 解決と読みは run の起動の非同期部分（`run_worker`）の中だけで、何も書かない。途中で daemon が終われば、今までの run の
+起動の中断と同じ扱い（lease の切れた run は孤児の回収が閉じ、task は今までの規則で次の run を起こす）。前の daemon の解決は残らず、次の run は
+起動の時点で読み直す。draining の daemon は run を `in_flight` に数えるので、handoff は今までどおり run の終わりを待つ。
+
+監査（同じ取りこぼしを残さないため）: 計測の patch（commit しない。`task_ops::changes` の git の起動と `Command::new("git")` の全ての場所で、
+`Dispatcher::tick`・`dispatch_one` の中なら backtrace を記録する）を当てて、task-dispatch の dispatcher と health_review の試験 1695 件を走らせた。
+`dispatch_one` の中で起きた git は 3 種類だけで、#16・#18・#9a に当たるものは無い: `candidate_required_checks` の `git show`・`cat-file`・
+`ls-tree`（#10b。`start_final_review_from_ready` → `spawn_review`）、`LocalWorktree::ensure_blocking`（#5。`start_integration_from_ready` →
+`start_integration`。段の統合の task (g)）、`DepIntegrationReads::read_now`（§21。試験の既定のその場の読みだけで、本番は tick の外）。
+`Command::new("git")` を直接呼ぶ関数の静的な列挙でも、試験が通らない経路で `dispatch_one` から届く #16・#18・#9a の git は無かった（進捗の
+「launch-policy」の節に一覧）。
+
+試験: `dispatcher/tests/run_prepare.rs` の `run_prepare_default_branch_waits_off_tick_at_both_reads`（`default_branch` の無い repo で
+`symbolic-ref --quiet --short refs/remotes/origin/HEAD` を止める。1 回目の止まり〈#18 の worker〉では task は ready で run の行が無く、2 回目の
+止まり〈run の非同期部分の方針の target〉では run の行があって adapter が起きない。どちらの間も tick は返り、開けた後は同じ文書索引と方針が
+worker に届いて task は done）、`dispatcher/tests/phase_input_offtick.rs` の `phase_input_offtick_merge_start_head_tick_returns_while_head_read_blocks`
+（段の基点の無い段で merge の前の HEAD の読み `rev-parse --verify HEAD^{commit}` を止める。tick は返り、統合の検査を始めず、開けた後の health の
+base は段の始まりの commit）、`dispatcher/tests/health_review_policy.rs` の `health_review_worker_profile_base_follows_the_first_repo_of_the_workspace`
+（run の起動の base の決まり方。repo の行の名前が変わった後も worktree の base）。直す前の形（前者は `policy.rs`・`worker_profile.rs` を修正の
+commit の親の版に戻した形、後者は `head_commit` を `start_integration` の tick で読む形）では、2 件とも `the tick waited for …` の assert で落ちる。
+

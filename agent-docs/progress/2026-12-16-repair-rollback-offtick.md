@@ -101,11 +101,37 @@ updated: 2026-12-16
 
 - `UPDATE_SCHEMA=1 cargo test -p task-core --lib store::tests::event_row_schema_matches_committed`: exit 0、1 passed。
 - `node web/scripts/gen-types.mjs --check`: exit 0、生成物の差分なし。
-- `bash scripts/dev/test-affected.sh`: 実行中。
-- `cargo clippy --workspace --all-targets -- -D warnings`: 未実行。
-- `cargo fmt --all -- --check`: 未実行。
+- `bash scripts/dev/test-affected.sh`: 最初の sandbox 外の実行は exit 100。nextest 9,298 件中 9,296 passed、API の event 件数の期待値 2 件が failed（945.110 s）。その 2 件は修正・commit 済み。修正後の再実行は repo-health・web・TS 検証を通過したが、約 27 分の host 検査枠待ちで Rust 試験未開始のまま終了（exit 143）。完走は未達。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（2m52s）。
+- `cargo fmt --all -- --check`: exit 0。
 
 再試行中の追加修正: task-api の `query::tests::{cluster_job_wait_event_types_match_their_serde_names,
 routing_feedback_event_types_match_their_serde_names}` は event の総数を 92 件と固定していた。
 追加した event を含む 93 件に期待値を更新した。event の serde 名と一覧の一致という検査は変えていない。
 最初の sandbox 内の test-affected は共有 runner cache の書き込みが read-only で exit 2。sandbox 外の再実行はこの問題を解消した。
+
+### 再検査で見つかった未解決の失敗（完了扱いにしない）
+
+- 提出時の HEAD で `cargo nextest run --workspace --lib -E 'test(/event_row_schema_matches_committed|cluster_job_wait_event_types_match_their_serde_names|routing_feedback_event_types_match_their_serde_names|integration_repair_exhausted_|tick_git_stall_repair_finish|needed_before_hold_race_run_end_repair_untrusted|restarted_result_rebuilds/)'` を実行: exit 100、18 件中 17 passed、1 failed（7.021 s）。
+- 失敗したのは `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_before_the_rollback`。
+  `rollback.rs` の巻き戻し結果の検査で、期待 `(true, Some(before))` に対して実際は `(false, None)` だった。
+  前の全対象試験では同じ試験が通っており、失敗は毎回ではない。
+- この試験は古い dispatcher を drop した後も残る worker と、新しい dispatcher の worker の git を `gate.release(2)` で同時に解放する。
+  2 本の `reset --hard` の git lock 競合が原因候補。§26 の「同じ commit だから結果は同じ」だけでは同時実行の排他を保証しない。
+  stderr を保存する git wrapper を PATH に置いた単独再実行は exit 0（1 passed、3.860 s）で、失敗時の stderr はまだ得られていない。
+  **原因は未確定。試験を直列化したり、成功の検査を弱めたりしていない。**
+- 次の作業: git の失敗理由を決定的に採取して原因を確定し、古い git が生きたままの入れ替えを `repair_finish` の owner で扱う。
+  DB の待ちを維持して安全にやり直す規則と排他の寿命を ADR に記録してから直す。単に試験の gate を順番に開く修正では受け入れない。
+- このため受け入れ条件 0（test-affected 完走）と 3・4（入れ替え後のやり直しと結果の維持）は未完了。
+  設計を含む最終 review も未実施。今回の schema/API 期待値の修正だけで task を完了にしない。
+
+### 今回の commit（件名）
+
+- `phase 1: repair rollback の event row schema を再生成し main の試験待機関数に合わせる`
+- `phase 1: 追加した rollback pending event に API 試験の件数を揃える`
+- `phase 1: 巻き戻しの入れ替え試験の失敗と再試行の残件を記録する`
+
+修正後の schema/API だけの確認:
+`cargo nextest run --workspace --lib -E 'test(/event_row_schema_matches_committed|cluster_job_wait_event_types_match_their_serde_names|routing_feedback_event_types_match_their_serde_names/)'`
+は exit 0、3 passed（0.099 s）。文書リンク・ADR 番号・進捗の形式・`git diff --check` も exit 0。
+最後の main 同期後に実行し、提出前の `git rev-list --count HEAD..main` は 0。提出時の HEAD と main の基準は `git merge-base HEAD main`。

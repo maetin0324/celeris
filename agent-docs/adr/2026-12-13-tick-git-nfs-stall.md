@@ -1715,3 +1715,12 @@ task 01M9X57WCTJP45GXBEXFT73AYB（§22 の進捗 `2026-12-14-repair-finish-offti
   とおり直した）。
 - 直す前の code で落ちること: 巻き戻しを tick の thread で走らせる変異（`rollback_later` の `wait_here` を真に固定）で上の tick の 3 件が「tick は
   git を待たない」で落ち、印を読まない変異（`repair_wait` の `pending_rollback` を無視）で入れ替えの 2 件が落ちる（進捗）。
+
+
+### §26 追記（2026-12-16、再試行中の未解決事項）
+
+入れ替え前の試験 `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_before_the_rollback` が、
+新しい daemon の巻き戻しを `(false, None)` として記録して一度失敗した。前の daemon の worker と次の daemon の worker の
+`reset --hard` を同時に解放する試験である。同じ commit への reset の冪等性は、同時実行の排他を意味しない。
+ただし git の失敗時の stderr はまだ採取できておらず、競合は原因候補（単独再実行は合格）。原因の確定と、古い git が残った場合の
+排他・再試行の寿命の扱いが必要。上の設計を受け入れ条件 3・4 まで検証済みとは扱わない。進捗の再試行の節に証拠を記録した。

@@ -602,10 +602,17 @@ pub(super) async fn run_worker(
             run_db.as_deref(),
         )
     });
-    // `CARGO_TARGET_DIR` と同じく local の host の run だけが run の tmp（ADR 2026-10-07-build-tmp-hygiene D2。
-    // この関数を抜ける全経路で消す）と daemon の exe の dir が先頭の PATH
-    // （ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1）を受け取る。
-    let run_tmp = local_run_tmp(local_host, &req.workspace, run_id, task_id);
+    // `CARGO_TARGET_DIR` と同じく local の host の run だけが run の tmp と、daemon の exe の dir が先頭の PATH
+    // （ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1）を受け取る。run の tmp（ADR
+    // 2026-10-07-build-tmp-hygiene D2）は `runs/<run_id>/tmp` で、この関数を抜ける全経路で消す（正常な終端は下の
+    // `remove`、`?` の早期 return と future ごとの中断は `Drop`）。作れなければ警告だけで従来の環境のまま走らせる。
+    let run_tmp = local_host
+        .then(|| task_worker::run_tmpdir::RunTmpDir::create(&req.workspace, run_id))
+        .and_then(|created| {
+            created
+                .inspect_err(|e| tracing::warn!(task_id = %task_id, run_id, error = %e, "run tmpdir: could not create; TMPDIR is left unchanged (ADR 2026-10-07-build-tmp-hygiene D2)"))
+                .ok()
+        });
     let prep = RunAdapterPrep {
         env: target.as_ref().map(|(_, env)| env.clone()),
         followups_env,
@@ -964,28 +971,6 @@ pub(super) struct LeaseRenewal {
     pub(super) ttl: Duration,
     /// 延長の最小間隔（`lease_grace / 2`）。
     pub(super) every: Duration,
-}
-
-/// ADR 2026-10-07-build-tmp-hygiene D2.1: ローカルの host run（`local_host`。Remote・コンテナは範囲外）は run 固有の
-/// `runs/<run_id>/tmp` を作って `TMPDIR`・`TMP`・`TEMP` を向ける。D2.2: `run_worker` を抜ける全経路で消す
-/// （正常な終端は `run_worker` の `remove`、`?` の早期 return と future ごとの中断は `Drop`）。作れなければ警告だけで
-/// run は従来の環境のまま走らせる。
-fn local_run_tmp(
-    local_host: bool,
-    workspace: &Path,
-    run_id: &str,
-    task_id: TaskId,
-) -> Option<task_worker::run_tmpdir::RunTmpDir> {
-    if !local_host {
-        return None;
-    }
-    match task_worker::run_tmpdir::RunTmpDir::create(workspace, run_id) {
-        Ok(tmp) => Some(tmp),
-        Err(e) => {
-            tracing::warn!(task_id = %task_id, run_id, error = %e, "run tmpdir: could not create; TMPDIR is left unchanged (ADR 2026-10-07-build-tmp-hygiene D2)");
-            None
-        }
-    }
 }
 
 /// ADR-0129 (1): scratch の経路（run・daemon が走らせる検査）に与える env。`CARGO_TARGET_DIR` と

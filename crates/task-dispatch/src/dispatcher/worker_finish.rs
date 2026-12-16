@@ -243,18 +243,16 @@ impl Dispatcher {
         }
         // ADR-0072 D14（Phase E3）: task-local な planner run はここで分岐する（Reviewing への遷移・
         // checkpoint の合成など、通常のワーカー/WU の判定は経由しない）。
-        if current_wu.is_none() {
-            if self.started_as_planner(task_id, &run_id)? {
-                return self.on_planner_finished(
-                    task_id,
-                    &task,
-                    run_id,
-                    run_since,
-                    provider,
-                    (account.as_deref(), account_adapter),
-                    result,
-                );
-            }
+        if current_wu.is_none() && self.started_as_planner(task_id, &run_id)? {
+            return self.on_planner_finished(
+                task_id,
+                &task,
+                run_id,
+                run_since,
+                provider,
+                (account.as_deref(), account_adapter),
+                result,
+            );
         }
         // ADR-0072 D14/D6・E4 (g): この WU に決定的な `checks`（`Command`）があり、run が
         // `Terminal::Done` で終わったのなら、WU を `done` にする前にそれらを実行する（`review.rs` の

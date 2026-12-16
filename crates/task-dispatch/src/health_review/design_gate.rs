@@ -39,7 +39,7 @@ use crate::health_review::design::{
     pending_design_review, plan_summary, planner_run_before, write_paths_by_repo,
 };
 use crate::health_review::input::requested_policy;
-use crate::health_review::policy::base_review_policy;
+use crate::health_review::policy::PolicyBase;
 use crate::repair_finish::{FinishJob, PlanPolicies, Stage};
 use crate::review::parent_evaluation as pe;
 use crate::run_settlement::run_end_record;
@@ -77,47 +77,6 @@ pub(super) struct SideReviewEnd {
     pub(super) result: Result<RunOutcome, AdapterError>,
 }
 
-/// review 方針を読む base の target（[`Dispatcher::repo_review_base`] が DB と作業場所だけで決める）。
-enum BaseTarget {
-    /// 案件の repo の無い作業場所: worktree の base の commit。
-    Commit(String),
-    /// review 前の同期と同じ target の入力（`pre_review_sync::target_spec` の親 branch と repo の行の既定 branch）。
-    Spec(Option<String>, Option<String>),
-}
-
-/// review 方針を読む base（repo の dir と target の入力）。target の解決（git）と方針の読みは tick の外で
-/// [`PolicyBase::read`] が行う（ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy）。
-pub(super) struct PolicyBase {
-    name: String,
-    repo: std::path::PathBuf,
-    target: BaseTarget,
-}
-
-impl PolicyBase {
-    /// target を解決する（`pre_review_sync::review_target`。親 branch も既定 branch の設定も無いときだけ git を読む。上限つき）。
-    /// 解決できなければ `Unavailable`。blocking。
-    fn resolve(self) -> Result<(std::path::PathBuf, String), ReviewPolicyState> {
-        let target = match self.target {
-            BaseTarget::Commit(sha) => sha,
-            BaseTarget::Spec(parent, configured) => {
-                crate::pre_review_sync::review_target(parent, configured.as_deref(), &self.repo)
-                    .ok_or_else(|| {
-                        ReviewPolicyState::Unavailable(format!(
-                            "repo {} の target branch を解決できない",
-                            self.name
-                        ))
-                    })?
-            }
-        };
-        Ok((self.repo, target))
-    }
-
-    /// base の review 方針（[`base_review_policy`]。`REVIEW_POLICY_TIMEOUT`）。blocking。
-    fn read(self) -> ReviewPolicyState {
-        self.resolve().map_or_else(|s| s, base_review_policy)
-    }
-}
-
 /// [`Dispatcher::design_brief_gate`] が読んだ repo ごとの review 方針（採用前の判定で使い回す）と planner run の id。
 pub(super) struct DesignPolicies {
     run_id: String,
@@ -125,51 +84,6 @@ pub(super) struct DesignPolicies {
 }
 
 impl Dispatcher {
-    /// task の repo `name`（`""` は案件の repo の無い作業場所）の review 方針を読む base（repo の dir と target の入力）。target は
-    /// review 前の同期と同じ `review_target_ref` の入力（解決は [`PolicyBase::read`]）、案件の repo の無い task は worktree の base。
-    /// 読めなければ方針の状態: remote は `Unavailable`、git の repo が無ければ `Absent`（`policy::review_policy_target` と同じ規則を
-    /// repo ごとに当てる）。DB と作業場所だけを読み、git は読まない（§26 付記 design-policy）。
-    fn repo_review_base(&self, task: &Task, name: &str) -> Result<PolicyBase, ReviewPolicyState> {
-        let unavailable = ReviewPolicyState::Unavailable;
-        if matches!(task.workspace, WorkspaceSpec::Remote { .. }) {
-            return Err(unavailable("remote workspace".into()));
-        }
-        let Some(workspaces) = self.task_workspaces_for(task) else {
-            return Err(match task.repos.is_empty() {
-                true => ReviewPolicyState::Absent,
-                false => unavailable("作業場所の repo を解決できない".into()),
-            });
-        };
-        let repo = workspaces
-            .repos
-            .into_iter()
-            .enumerate()
-            .find(|(i, r)| r.name == name || (name.is_empty() && *i == 0))
-            .map(|(_, r)| r);
-        let Some(worktree) = repo.and_then(|r| r.worktree) else {
-            return Err(ReviewPolicyState::Absent);
-        };
-        let target = match task.repos.iter().find(|r| r.name == name) {
-            Some(reference) => {
-                let prefix = &self.config.worktree_branch_prefix;
-                let spec = crate::pre_review_sync::target_spec(
-                    &self.store,
-                    prefix,
-                    task,
-                    reference.repo_id,
-                );
-                let (parent, configured) = spec.map_err(|e| {
-                    let e = DispatchError::from(e);
-                    unavailable(format!("repo {name} の target branch を読めない: {e}"))
-                })?;
-                BaseTarget::Spec(parent, configured)
-            }
-            None => BaseTarget::Commit(worktree.base.sha.clone()),
-        };
-        let (name, repo) = (name.to_string(), worktree.repo);
-        Ok(PolicyBase { name, repo, target })
-    }
-
     /// 計画が書く repo（と task の先頭の repo）の review 方針。`answer` は完了の入口の tick の外の読み
     /// （[`Self::planner_policy_wait`]）。base が git を読まずに決まる repo（remote・git の repo が無い）はその状態、読みの答えに
     /// 無い repo は `Unavailable`（合格にしない。完了の入口は読む repo を全て読むので、本番では起きない）。

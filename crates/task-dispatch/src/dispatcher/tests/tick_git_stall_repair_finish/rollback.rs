@@ -66,7 +66,7 @@ async fn untrusted_run_waiting_for_rollback() -> (
     d.test_hooks.git_off_tick = true;
     let gate = GitGate::install(&format!("reset --hard {before}"));
     gate.arm();
-    tick_until_blocked(&mut d, &gate, 1).await;
+    tick_until_blocked(&mut d, &gate, &store, &task, 1).await;
     let run_id = repair_unit(&store, &task)
         .last_run_id
         .expect("the repair run started");
@@ -91,6 +91,7 @@ fn write_done_result(d: &Dispatcher, task: &Task, run_id: &str) {
 /// 入れ替わった daemon（同じ store と作業場所の新しい dispatcher。手元の worker・答え・run の表は持たない）。
 fn replacement(store: &Arc<SqliteStore>, ws: &tempfile::TempDir) -> Dispatcher {
     let mut d = worktree_dispatcher(store.clone(), done_adapter(), ws.path(), None);
+    d.test_hooks.repair_git_limits = Some(super::super::hooks::REPAIR_GIT_NEVER_CUT);
     d.test_hooks.git_off_tick = true;
     d
 }
@@ -121,11 +122,14 @@ async fn tick_git_stall_repair_finish_rollback_runs_off_the_tick_and_records_aft
     assert!(holds_run_or_check(&d.supervisor, &d.coord, &run_id));
     assert!(d.holds_task_in_hand(task.id));
     assert!(d.in_flight() > 0, "巻き戻しの間は in_flight に数える");
-    assert!(!tick_waited_for_git(&mut d, &gate));
+    assert!(!tick_waited_longer_than(&mut d, &gate, OUTLAST));
     assert!(exhaustions(&store, &task).is_empty());
 
     gate.release(1);
-    tick_until(&mut d, &gate, || !exhaustions(&store, &task).is_empty()).await;
+    tick_until(&mut d, &gate, &store, &task, || {
+        !exhaustions(&store, &task).is_empty()
+    })
+    .await;
     assert_eq!(
         exhaustions(&store, &task),
         vec![(true, Some(before.clone()))]
@@ -160,13 +164,16 @@ async fn tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_befor
         d2.finalise_from_result_json(&task_now, &run_id),
         "印のある run は孤児の回収が result.json から拾う"
     );
-    tick_until_blocked(&mut d2, &gate, 2).await;
+    tick_until_blocked(&mut d2, &gate, &store, &task, 2).await;
     assert!(
         exhaustions(&store, &task).is_empty(),
         "巻き戻しの答えまで記録しない"
     );
     gate.release(2);
-    tick_until(&mut d2, &gate, || !exhaustions(&store, &task).is_empty()).await;
+    tick_until(&mut d2, &gate, &store, &task, || {
+        !exhaustions(&store, &task).is_empty()
+    })
+    .await;
     assert_eq!(
         exhaustions(&store, &task),
         vec![(true, Some(before.clone()))]
@@ -213,9 +220,12 @@ async fn tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_after
     let mut d2 = replacement(&store, &ws);
     let task_now = store.get(task.id).unwrap().unwrap();
     assert!(d2.finalise_from_result_json(&task_now, &run_id));
-    tick_until_blocked(&mut d2, &gate, 2).await;
+    tick_until_blocked(&mut d2, &gate, &store, &task, 2).await;
     gate.release(1);
-    tick_until(&mut d2, &gate, || !exhaustions(&store, &task).is_empty()).await;
+    tick_until(&mut d2, &gate, &store, &task, || {
+        !exhaustions(&store, &task).is_empty()
+    })
+    .await;
     assert_eq!(
         exhaustions(&store, &task),
         vec![(true, Some(before.clone()))],

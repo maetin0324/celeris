@@ -1,12 +1,12 @@
 ---
 title: 統合の repair の打ち切りの巻き戻しを tick の外の worker へ移し、巻き戻し待ちを DB に置く（ADR tick-git-nfs-stall §26）
 tasks: [01M9X57WCTJP45GXBEXFT73AYB]
-status: done
+status: running
 updated: 2026-12-16
 ---
 # 統合の repair の打ち切りの巻き戻しを tick の外の worker へ移し、巻き戻し待ちを DB に置く（ADR tick-git-nfs-stall §26）
 
-完了日: 2026-12-16
+完了日: 未確定（再検査中）
 
 起点: [2026-12-14-repair-finish-offtick](2026-12-14-repair-finish-offtick.md) の「提案」1（未解決事項「打ち切りの巻き戻し（表の 8e）は tick の thread に
 残っている」）。人（rmaeda）が 2026-12-15 15:25Z に提案 1〜4 を起票すると決めた。提案 3（[2026-12-15-offtick-switch-unify](2026-12-15-offtick-switch-unify.md)）と
@@ -84,3 +84,23 @@ updated: 2026-12-16
 1. 入れ替えの後のやり直しで、WU の検査の不合格の記録（cmd・exit・usage）を印に持たせるか（今は理由だけ）。
 2. `checkpoint::gather_from` と `commit_work_unit` の git も確定の tick で走る（巻き戻し待ちの確定の 2 回目でも読む。結果は待つ前の checkpoint で
    置き換えて使わない）。tick の外へ移す task の候補。
+
+## 再試行（2026-12-16、attempt 2）
+
+前回の受け入れ検査は `store::tests::event_row_schema_matches_committed` の schema 不一致で exit 100。
+`IntegrationRepairRollbackPending` を足したとき、API と web の schema は再生成したが、保存する event row の
+`docs/api/v1/event.schema.json` を再生成していなかった。既存の生成試験でこの file を更新した。実装の状態・分岐・migration は増やしていない。
+
+作業の始めに main を rebase で取り込んだ。ADR §25 の main の付記を全文残し、この task の §26 をその後に置いた。
+試験の共通待機関数は main の `tick_until` / `tick_until_blocked`（store・task を渡す形）を使い、巻き戻しの答えの後の記録まで待つ。
+入れ替え後の dispatcher でも `REPAIR_GIT_NEVER_CUT` を使う。試験が gate を開く前の自然な timeout を防ぎ、git を止めても tick が返るという検査は維持する。
+
+### 提出時の HEAD の検査
+
+基準は `git merge-base HEAD main`。main 取り込み後の提出時の HEAD を対象に検査する（結果は完走後に記入）。
+
+- `UPDATE_SCHEMA=1 cargo test -p task-core --lib store::tests::event_row_schema_matches_committed`: exit 0、1 passed。
+- `node web/scripts/gen-types.mjs --check`: exit 0、生成物の差分なし。
+- `bash scripts/dev/test-affected.sh`: 実行中。
+- `cargo clippy --workspace --all-targets -- -D warnings`: 未実行。
+- `cargo fmt --all -- --check`: 未実行。

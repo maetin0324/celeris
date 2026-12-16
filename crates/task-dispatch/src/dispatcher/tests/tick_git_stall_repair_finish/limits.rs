@@ -42,7 +42,10 @@ async fn tick_git_stall_repair_finish_rollback_that_never_returns_is_cut_off_as_
 
     // 止まった git の印が出た後、上限で打ち切った巻き戻しの答えで確定する。
     tick_until(&mut d, &gate, &store, &task, || gate.blocked() > 0).await;
-    tick_until(&mut d, &gate, &store, &task, || !exhaustions(&store, &task).is_empty()).await;
+    tick_until(&mut d, &gate, &store, &task, || {
+        !exhaustions(&store, &task).is_empty()
+    })
+    .await;
     assert_eq!(
         exhaustions(&store, &task),
         vec![(false, None)],

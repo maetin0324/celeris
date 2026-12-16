@@ -1,13 +1,13 @@
 ---
 title: pivot-fix8 worker-env — worker の run が daemon と同じ build の celerisctl strategy check を流せるようにする
 tasks: [01M9Z1XY8X1MKDSJEQMCE2E082]
-status: blocked
+status: done
 updated: 2026-12-16
+completed: 2026-12-16
 ---
 # pivot-fix8 worker-env（WU、(a) の task-dispatch の部分）
 
-実装は終わった（2026-12-16、run 3）。計画の check 2 つ（clippy の `--all-targets` と範囲）はこの unit の中では通せず、計画の
-修正を待つ（下の「計画の check で通せないもの」）。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記 pivot-fix8 D1 のうち、worker の run の PATH の部分。
+完了（2026-12-16、run 4）。実装は run 3 までに終わり、計画 v2 で直った check を run 4 で流して全部 exit 0 だった（下の「計画 v2 の check」）。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記 pivot-fix8 D1 のうち、worker の run の PATH の部分。
 local の host の worker の run（task の run と WU の run）では、PATH の先頭に daemon の exe の dir を 1 回だけ置く。PATH の組み立ては
 CoS の run（`cos_run_env`）と同じ関数を使う。Remote・コンテナの run には渡さない。launcher の build（celerisctl を同じ build で作る）と
 事前の確認は unit launcher-check、stub の `build_celerisctl` の撤去は unit stub-e2e が受け持つ。行番号は提出時の HEAD の木のもの。
@@ -121,7 +121,7 @@ python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base $CELERI
 直す前: verdict=fail exit=1 fail_grade=1 worsened=1 / 直した後: verdict=pass exit=0 fail_grade=0 worsened=0
 ```
 
-### 計画の check で通せないもの（計画の修正が要る）
+### 計画 v1 の check で通せなかったもの（計画 v2 で直った）
 
 - `cargo clippy --workspace --all-targets -- -D warnings && …` は exit 101。`--keep-going` で出る指摘は全部、この unit が変えていない試験の
   code にある（`crates/campaign` の `src/ops_r1_intake_tests.rs`・`tests/long_horizon_bench.rs`・`tests/support_cases/mod.rs`、`crates/celeris` の
@@ -134,10 +134,26 @@ python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base $CELERI
   run の PATH は adapter の env（`[harness.<id>] env`）を重ねた後の PATH の前に置く必要がある。`WorkerAdapter` は env を外に見せないので、
   dispatcher だけの変更では run 1 の形（adapter の PATH を上書きし、`cap_probe_real_daemon` が落ちる）になる。owner の task-worker で直した。
 
-### 直した後（提出時の HEAD で実行）
+### 計画 v2 の check（run 4。提出時の HEAD で実行。code は run 3 から変えていない）
+
+計画 v2 は上の 2 つの誤りを直した。clippy は `cargo clippy --workspace -- -D warnings` と task-core・task-ops・task-dispatch・celerisctl の
+`--all-targets` に限った（base の試験の code の既存の指摘は main の取り込みで消えるので、親の task に任せる）。範囲の正規表現に
+`crates/task-worker/src/(adapter|adapter_path_tests|lib)\.rs` と `docs/architecture-map\.md` が入った。
+
+- `cargo nextest run -p task-dispatch -p task-worker -E 'test(/worker_strategy_check_/)'` → exit 0、7 passed。
+- `bash scripts/dev/test-affected.sh` → exit 0、18 分 27 秒。nextest は 6560 tests run: 6560 passed、33 skipped。check-health は
+  verdict=pass（fail_grade 0）。
+- `cargo clippy --workspace -- -D warnings && cargo clippy -p task-core -p task-ops -p task-dispatch -p celerisctl --all-targets -- -D warnings && cargo fmt --all -- --check`
+  → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0。
+- 範囲の check（計画 v2 の正規表現、`$CELERIS_WU_SCOPE_PATHS` の変更 path）→ exit 0、範囲外の path は無い。
+- `python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base $CELERIS_WU_BASE --head HEAD --policy-version 1 --out <file>`
+  → exit 0、verdict=pass、worsened 0。dispatcher module の本体は 32092 → 32090 行（`$CELERIS_WU_BASE` から増やしていない）。
+
+### 直した後（run 3 で実行）
 
 - `cargo nextest run -p task-dispatch --lib -E 'test(worker_strategy_check_) | test(cos_chat_run_launch_) | test(cos_run_env_) | test(run_tmpdir_) | test(/build_cache::/) | test(route_launch)' --no-fail-fast`
-  → exit 0、44 passed（`worker_strategy_check_` の 8 本と、CoS の run の env・run の tmp・build cache・route の起動の試験）。
+  → exit 0、44 passed（`worker_strategy_check_` の 7 本と、CoS の run の env・run の tmp・build cache・route の起動の試験）。
 - `cargo nextest run -p task-worker --lib -E 'test(adapter_settings_) | test(path_with_first_) | test(run_tmpdir)'` → exit 0、15 passed。
 - `cargo nextest run -p celeris --test cap_probe_real_daemon --no-fail-fast` → exit 0、6 passed（回帰の試験を含む）。
 - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo clippy -p task-dispatch --all-targets -- -D warnings` → exit 0。

@@ -630,7 +630,8 @@ impl WorkerDecisionBatch {
     pub fn progress_lines(&self, cap: usize) -> Vec<String> {
         let rejected = (self.rejected.iter())
             .map(|r| format!("worker の決定の要求を記録できませんでした（ADR-0079 D7）: {r}"));
-        let returned = (self.returned.iter()).map(|r| format!("{RETURNED_PREFIX}。理由: {r}"));
+        let returned =
+            (self.returned.iter()).map(|r| format!("{RETURNED_PREFIX}{RETURNED_REASON_MARK}{r}"));
         let rewritten = (self.rewritten.iter()).map(|(key, original)| {
             format!("{REWRITTEN_PREFIX}: {key}。worker の元の問い: {original}")
         });
@@ -664,11 +665,26 @@ pub trait RequestCheck {
 /// 付記 2026-12-11（pivot-fix4）D4: 書き手に返した承認の要求の進行の 1 行と outcome の文の頭（後に「。理由: …」が続く）。
 pub const RETURNED_PREFIX: &str = "戦略の文書の検査で承認の要求を受け付けず、決定にせず書き手の次の run に返しました（付記 2026-12-11（pivot-fix4）D4。出す前に `celerisctl strategy check <file>` で直す）";
 
+/// [`RETURNED_PREFIX`] と返した理由の間の文字列。
+const RETURNED_REASON_MARK: &str = "。理由: ";
+
 /// 付記 2026-12-11（pivot-fix4）D4・D7: 書き手に返した承認の要求（`WorkerDecisionBatch::returned`）を run の outcome に足す文
 /// （[`RETURNED_PREFIX`] と理由）。atomic の run（task-dispatch の `run_settlement::settle_task_run_decisions`、D8）と leaf の
 /// run（task-dispatch の `run_settlement::return_to_writer`、D7）が同じ文を使う。返した要求が無ければ `None`。
 pub fn returned_outcome(returned: &[String]) -> Option<String> {
-    (!returned.is_empty()).then(|| format!("{RETURNED_PREFIX}。理由: {}", returned.join("; ")))
+    (!returned.is_empty()).then(|| {
+        format!(
+            "{RETURNED_PREFIX}{RETURNED_REASON_MARK}{}",
+            returned.join("; ")
+        )
+    })
+}
+
+/// 付記 2026-12-16（pivot-fix8）D2: [`returned_outcome`] の逆。run の outcome の文（前に retry の文が付いてもよい）から、書き手に
+/// 返した理由（複数なら `; ` 区切りのまま全部）を返す。返した文が無ければ `None`。返した文を解く関数はこの 1 つだけにする。
+pub fn returned_reasons(outcome: &str) -> Option<&str> {
+    let (_, rest) = outcome.split_once(RETURNED_PREFIX)?;
+    rest.strip_prefix(RETURNED_REASON_MARK)
 }
 
 /// ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けなかった要求 1 件（まとめの問いの 1 行の材料）。

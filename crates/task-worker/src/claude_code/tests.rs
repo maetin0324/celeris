@@ -258,24 +258,22 @@ fn leaf_prompt_carries_the_previous_runs_failed_checks() {
         "run-1",
         "artifacts",
     );
-    assert!(
-        !plain.contains("## 前回の run の check の不合格"),
-        "{plain}"
-    );
+    assert!(!plain.contains("## 前回の run が返された理由"), "{plain}");
     let detail = "cmd=\"bash check_lan.sh http://192.168.1.103:8000/\" exit=Some(1) expected=0 stdout_tail=\"FAIL not listening\" stderr_tail=\"\"";
     let with = build_prompt(
         &task,
         &RunContext {
-            work_unit: Some(crate::protocol::WorkUnitPromptContext {
-                previous_check_failures: vec!["cwd: /ws/01TASK".into(), detail.into()],
-                ..wu
-            }),
+            work_unit: Some(wu),
+            previous_run: crate::protocol::PreviousRunContext {
+                check_failures: vec!["cwd: /ws/01TASK".into(), detail.into()],
+                ..Default::default()
+            },
             ..RunContext::default()
         },
         "run-1",
         "artifacts",
     );
-    assert!(with.contains("## 前回の run の check の不合格\n"), "{with}");
+    assert!(with.contains("## 前回の run が返された理由\n"), "{with}");
     assert!(with.contains("- cwd: /ws/01TASK\n"), "{with}");
     assert!(with.contains(&format!("- {detail}\n")), "{with}");
     assert!(
@@ -284,7 +282,7 @@ fn leaf_prompt_carries_the_previous_runs_failed_checks() {
     );
     // 節は WU の objective の後（目的を読んでから前回の不合格を読む）。
     let objective_at = with.find("verify over the LAN").unwrap_or(usize::MAX);
-    let section_at = with.find("## 前回の run の check の不合格").unwrap_or(0);
+    let section_at = with.find("## 前回の run が返された理由").unwrap_or(0);
     assert!(objective_at < section_at, "{with}");
 }
 
@@ -347,7 +345,6 @@ fn build_prompt_replaces_the_objective_and_acceptance_with_the_work_unit_when_pr
             branch: None,
             parallel_siblings: Vec::new(),
             human_decisions: Vec::new(),
-            previous_check_failures: Vec::new(),
         }),
         ..RunContext::default()
     };

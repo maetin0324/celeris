@@ -6,7 +6,7 @@
 //! 並び（ADR-0033 D4 / Phase 24 の指示。Phase 30 で 1 の直後に「仕事で使う道具」を追加。
 //! Phase 33 で 3 の直後に「あなたの直近の仕事」を追加。Phase 53 / ADR-0044 D2 で**先頭に**
 //! 「コメント」を追加）:
-//! 0. コメント（`context.comments` / `context.interrupt`。ADR-0044 D2: 人がコメントで run を止めたら、
+//! 0. コメント（`context.comments` / `context.previous_run.interrupt`。ADR-0044 D2: 人がコメントで run を止めたら、
 //!    次の run の**先頭**に「**人からの割り込み**: …」として出す。続けてコメントの糸を最新 20 件）
 //! 1. 役職と brief（`context.node`）＋ 対話 run で担当が自分の仕事の分野を持つときは「仕事で使う道具」
 //!    （`context.work_genre`。Phase 30: 対話は常に対話用分野で走るが、その人が自分の得意分野を知って
@@ -41,7 +41,8 @@ pub const HUMAN_DECISIONS_HEADING: &str = task_core::decision::DECISIONS_HEADING
 /// ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける worker の run（`context.decision_requests`。木の
 /// 節点と、計画の無い Execute の非対話の task の run。dispatcher の `accepts_worker_decisions` が決める）にだけ出す、
 /// `result.json` の `decisions` で人への決定の要求を出す方法。付記 2026-12-11（pivot-fix4）D4・D7: 文書の検査だけに落ちた
-/// `strategy-approve-v<n>` は決定にならず書き手の次の run に戻ること（理由は前置きに写さない）と、出す前の `celerisctl strategy check`。
+/// `strategy-approve-v<n>` は決定にならず書き手の次の run に戻ること（理由は「前回の run が返された理由」節に載る。
+/// 付記 2026-12-16（pivot-fix8）D2）と、出す前の `celerisctl strategy check`。
 pub fn decision_requests_section(artifacts: &str) -> String {
     format!(
         "## 人への決定の要求（ADR-0079 D7）\n\
@@ -53,7 +54,7 @@ pub fn decision_requests_section(artifacts: &str) -> String {
          他の unit を指せばその unit だけが待ち、この run の完了は妨げません（integrate の unit は指せません）。数が多すぎると 1 件に束ねられます。\
          受け付けられない要求（形の誤り・計画に無い unit など）は理由を添えた 1 件の決定にまとめて人に出され、この仕事は答えが出るまで止まります。\
          ただし、戦略の文書の承認の要求（key `strategy-approve-v<n>`）が文書の検査（`celerisctl strategy check` と同じ検査）だけに落ちたときは、\
-         決定にならず、この仕事は done にならずに次の run に戻ります。次の run の前置きに理由は載りません。\
+         決定にならず、この仕事は done にならずに次の run に戻ります。返した理由（違反の全部）は次の run の前置きの「前回の run が返された理由」の節に載ります。\
          返されたかは `celerisctl strategy check` の exit 1 で知ることができ、違反は 1 行ずつ `<code> <path>: <detail>` の形で出ます。\
          承認の要求を書く前に `celerisctl strategy check <file>`（`<file>` は文書の path。末尾が `strategy/<id>/v<n>.json`）を流し、exit 0 になるまで文書を直してください。\
          型に合わない文書は記録されないので同じ版で書き直せますが、型に合い他の検査に落ちた文書は記録されて同じ版の key を占めます。\n\
@@ -292,18 +293,18 @@ fn checkpoint_bullets(cp: &serde_json::Value) -> String {
 
 /// ADR-0044 D2（Phase 53）: 「コメント」の節。**前置きの先頭**に出す。
 ///
-/// - 人のコメントで直前の run を止めた（`context.interrupt`）ときは、その本文を
+/// - 人のコメントで直前の run を止めた（`context.previous_run.interrupt`）ときは、その本文を
 ///   「**人からの割り込み**: …」として**いちばん先**に置く（ADR-0044 D2 の表）。
 ///   割り込みの後に人がさらに書き足していれば、その**最新の**人のコメントがここに出る
 ///   （どちらも人が読ませたい文なので先頭に出してよい、という判断。`interrupting_comment`）。
 /// - 続けてコメントの糸（最新 20 件、古い順）を出す。
 /// - コメントが 1 件も無く割り込みも無ければ、この節ごと出さない（既存の出力を変えない）。
 fn comments_section(context: &RunContext) -> String {
-    if context.interrupt.is_none() && context.comments.is_empty() {
+    if context.previous_run.interrupt.is_none() && context.comments.is_empty() {
         return String::new();
     }
     let mut out = String::from("## コメント (comments on this task)\n");
-    if let Some(interrupt) = &context.interrupt {
+    if let Some(interrupt) = &context.previous_run.interrupt {
         out.push_str(&format!(
             "**人からの割り込み**: {}\n（この run はこのコメントで止められた。まずこれに応えること）\n",
             interrupt.trim()

@@ -172,7 +172,10 @@ fn the_tool_launch_policy_rule_is_always_in_the_preamble() {
 #[test]
 fn comments_come_first_and_the_interruption_is_the_very_first_line() {
     let context = RunContext {
-        interrupt: Some("方針を変えたい。まず設計を書いて".into()),
+        previous_run: crate::protocol::PreviousRunContext {
+            interrupt: Some("方針を変えたい。まず設計を書いて".into()),
+            ..Default::default()
+        },
         comments: vec![
             crate::protocol::CommentContext {
                 author_kind: task_core::CommentAuthorKind::Node,
@@ -1129,8 +1132,8 @@ fn cos_chat_attach_handoff_preamble_lists_input_manifest() {
 }
 
 /// 付記 2026-12-11（pivot-fix4）D4・D7（leaf fix-prompt）: 決定を受け付ける run の前置きの決定の要求の節は、文書の検査で
-/// 返った戦略の承認の要求の扱いを書く。決定にならず、この仕事は done にならずに次の run に戻ること、次の run の前置きに
-/// 理由が載らないこと、出す前に `celerisctl strategy check <file>` を exit 0 にすること、返されたかを check の exit 1 で
+/// 返った戦略の承認の要求の扱いを書く。決定にならず、この仕事は done にならずに次の run に戻ること、返した理由が
+/// 次の run の前置きの「前回の run が返された理由」の節に載ること（付記 2026-12-16（pivot-fix8）D2）、出す前に `celerisctl strategy check <file>` を exit 0 にすること、返されたかを check の exit 1 で
 /// 知ること。形の誤りの文（まとめの決定で止まる）は残す。決定を受け付けない run の前置きには節が無い。
 /// 既存の試験（`claude_code::tests::leaf_prompt_carries_human_decisions_and_the_decision_request_contract`）は節の見出しと
 /// `decisions` の書き方だけを見て、戦略の文書の検査の文に触れないので、節が D4 の前の約束（受け付けられない要求は全て
@@ -1164,7 +1167,7 @@ fn strategy_rewrite_prompt_decision_section_tells_how_returned_approval_requests
             "受け付けられない要求（形の誤り・計画に無い unit など）は理由を添えた 1 件の決定にまとめて人に出され、この仕事は答えが出るまで止まります。",
             "`strategy-approve-v<n>`",
             "決定にならず、この仕事は done にならずに次の run に戻ります",
-            "次の run の前置きに理由は載りません",
+            "返した理由（違反の全部）は次の run の前置きの「前回の run が返された理由」の節に載ります",
             "`celerisctl strategy check <file>`",
             "exit 0",
             RETURNED,

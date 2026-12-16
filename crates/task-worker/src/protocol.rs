@@ -608,10 +608,9 @@ pub struct RunContext {
     /// 「コメント」の節も出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<CommentContext>,
-    /// ADR-0044 D2: **直前の run を止めた人のコメント**（次の run の前置きの先頭に
-    /// 「人からの割り込み」として載る）。割り込みの直後の run にだけ入る。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interrupt: Option<String>,
+    /// 直前の run の終わりについてこの run が知ること（人の割り込み・check の不合格・返された理由）。
+    #[serde(default, skip_serializing_if = "PreviousRunContext::is_empty")]
+    pub previous_run: PreviousRunContext,
     /// ADR-0044 D2: この run はコメントを書ける（`{"type":"comment","body":"…"}`）か。
     /// `true` のときだけ前置きに「短い進捗や判断の記録はコメントに書け」の節を出す。
     /// **仕事の run はすべて true** なので、Phase 53 以降、普通の run の前置きにはこの節が必ず入る
@@ -1046,11 +1045,32 @@ pub struct WorkUnitPromptContext {
     /// 「人の決定」節に出す）。無ければ空でプロンプトは変わらない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub human_decisions: Vec<String>,
+}
+
+/// `context.previous_run`（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-16（pivot-fix8）D2）: 直前の run の終わりに
+/// ついて次の run が知ること。`task-dispatch` の `previous_run::context` が events から組み立てる。すべて空なら省略され、
+/// プロンプトは変わらない。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PreviousRunContext {
+    /// ADR-0044 D2: **直前の run を止めた人のコメント**（次の run の前置きの先頭に
+    /// 「人からの割り込み」として載る）。割り込みの直後の run にだけ入る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupt: Option<String>,
     /// ADR-0079 付記 R7-5 D3: この WU の直前の run が `done` を返したのに daemon の `checks` が不合格だったときだけ、
     /// その記録（先頭の行が `cwd: <走らせた所>`、続いて不合格の検査ごとに判定文 1 行）。前置きの
-    /// 「前回の run の check の不合格」節に出す。無ければ空でプロンプトは変わらない。
+    /// 「前回の run が返された理由」節に出す。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub previous_check_failures: Vec<String>,
+    pub check_failures: Vec<String>,
+    /// 直前の run の承認の要求が戦略の文書の検査だけで受け付けられず、書き手に返された理由（違反の全部。
+    /// `task_core::decision::returned_reasons`）。同じ節に出す。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<String>,
+}
+
+impl PreviousRunContext {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// ADR-0072 D9（Phase E1）: 続きの実行に渡す最小限の文脈。前の run の会話・出力の全文は載せない

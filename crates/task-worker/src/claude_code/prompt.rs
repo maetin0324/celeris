@@ -3,6 +3,7 @@
 use super::*;
 
 mod commit_refs;
+mod previous_run;
 
 /// ADR-0090 D5: planner の leaf の基準に足す 1 段落（数時間かかるクラスタ job の扱い）。
 pub const CLUSTER_JOB_PLANNER_GUIDANCE: &str = "**Long cluster jobs (PBS / Slurm / NQSV, ADR-0090)**: a unit that \
@@ -209,14 +210,14 @@ fn prompt_header(task: &Task, context: &RunContext, run_id: &str, artifacts: &st
                 }
                 out.push('\n');
             }
-            // ADR-0079 付記 R7-5 D3: 直前の run が done を返したのに daemon の check が落ちたときだけ（無ければ空）。
-            out.push_str(&previous_check_failures_section(wu, artifacts));
+            out.push_str(&previous_run::section(context, artifacts));
             // ADR-0074 D1.2（Phase F2b）: WU ごとの worktree で走る run だけ（無ければ空）。
             out.push_str(&crate::preamble::work_unit_branch_section(wu));
         }
         None => {
             out.push_str(&format!("## Objective\n{}\n\n", task.objective));
             out.push_str(&lineage_section(context));
+            out.push_str(&previous_run::section(context, artifacts));
         }
     }
     // ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける run（木の節点と、計画の無い Execute の非対話の
@@ -277,32 +278,6 @@ fn ancestors_section(context: &RunContext) -> String {
         }
         out.push('\n');
     }
-    out
-}
-
-/// ADR-0079 付記 R7-5 D3: 「前回の run の check の不合格」節。`previous_check_failures` が空なら空文字列
-/// （プロンプトは 1 バイトも変わらない）。
-fn previous_check_failures_section(
-    wu: &crate::protocol::WorkUnitPromptContext,
-    artifacts: &str,
-) -> String {
-    if wu.previous_check_failures.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from(
-        "## 前回の run の check の不合格\n\
-         この WorkUnit の前回の run は done を返したが、celeris が run の後に走らせた次の check が不合格だった\
-         （check は計画のもので、この run では変えられない）。作業をやり直す前に、まずこの不合格の原因を確かめよ。\
-         成果を直し、同じ場所（下の `cwd`）から同じ check を自分で走らせて期待どおりの exit になるのを確かめてから done を返すこと。\n",
-    );
-    for line in &wu.previous_check_failures {
-        out.push_str(&format!("- {line}\n"));
-    }
-    out.push_str(&format!(
-        "check そのものが誤っていて成果をどう直しても通らない（引数の形が違う、存在しない場所を見ている等）なら、done を返さず \
-         `{artifacts}/result.json` に `{{\"yield\": {{\"plan_issue\": \"<どの check がなぜ通らないか、どう直すべきか>\"}}}}` を書いて終えよ\
-         （計画の問題の申告として replan になる）。\n\n"
-    ));
     out
 }
 

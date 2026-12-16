@@ -4223,6 +4223,33 @@
       ],
       "type": "object"
     },
+    "PreviousRunContext": {
+      "description": "`context.previous_run`（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-16（pivot-fix8）D2）: 直前の run の終わりに\nついて次の run が知ること。`task-dispatch` の `previous_run::context` が events から組み立てる。すべて空なら省略され、\nプロンプトは変わらない。",
+      "properties": {
+        "check_failures": {
+          "description": "ADR-0079 付記 R7-5 D3: この WU の直前の run が `done` を返したのに daemon の `checks` が不合格だったときだけ、\nその記録（先頭の行が `cwd: <走らせた所>`、続いて不合格の検査ごとに判定文 1 行）。前置きの\n「前回の run が返された理由」節に出す。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "interrupt": {
+          "description": "ADR-0044 D2: **直前の run を止めた人のコメント**（次の run の前置きの先頭に\n「人からの割り込み」として載る）。割り込みの直後の run にだけ入る。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "returned": {
+          "description": "直前の run の承認の要求が戦略の文書の検査だけで受け付けられず、書き手に返された理由（違反の全部。\n`task_core::decision::returned_reasons`）。同じ節に出す。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "PriorReview": {
       "description": "直前のレビュー結果（`context.prior_review[]`）。",
       "properties": {
@@ -5080,13 +5107,6 @@
           },
           "type": "array"
         },
-        "interrupt": {
-          "description": "ADR-0044 D2: **直前の run を止めた人のコメント**（次の run の前置きの先頭に\n「人からの割り込み」として載る）。割り込みの直後の run にだけ入る。",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "knowledge": {
           "anyOf": [
             {
@@ -5152,6 +5172,10 @@
             "$ref": "#/$defs/OrgNodeContext"
           },
           "type": "array"
+        },
+        "previous_run": {
+          "$ref": "#/$defs/PreviousRunContext",
+          "description": "直前の run の終わりについてこの run が知ること（人の割り込み・check の不合格・返された理由）。"
         },
         "prior_review": {
           "items": {
@@ -6390,13 +6414,6 @@
         },
         "plan_overview": {
           "description": "D9: 計画の中の WU 一覧（key・title・status を 1 行ずつ）。",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "previous_check_failures": {
-          "description": "ADR-0079 付記 R7-5 D3: この WU の直前の run が `done` を返したのに daemon の `checks` が不合格だったときだけ、\nその記録（先頭の行が `cwd: <走らせた所>`、続いて不合格の検査ごとに判定文 1 行）。前置きの\n「前回の run の check の不合格」節に出す。無ければ空でプロンプトは変わらない。",
           "items": {
             "type": "string"
           },

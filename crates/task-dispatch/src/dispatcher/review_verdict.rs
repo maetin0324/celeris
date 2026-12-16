@@ -438,13 +438,12 @@ impl Dispatcher {
         // Error・往復・修復の上限の使い切りは `ReviewBlocked` で人に聞く（health enforcement loop D3.4・D4.3・D4.4）。
         // それ以外（修復できない種類が混ざる・health でない失敗の上限超え）は `None`（従来どおり `ReviewFail` へ）。
         if !all_pass
-            && let Some(repair_outcome) =
-                self.try_review_repair(
-                    &task,
-                    &outcome.verdicts,
-                    outcome.repair_diff_stat.as_deref(),
-                    &mut events,
-                )?
+            && let Some(repair_outcome) = self.try_review_repair(
+                &task,
+                &outcome.verdicts,
+                outcome.repair_diff_stat.as_deref(),
+                &mut events,
+            )?
         {
             tracing::info!(%task_id, %run_id, next = ?repair_outcome.next, reason = repair_outcome.reason, "review failed; repaired locally or blocked for a human");
             return Ok(());

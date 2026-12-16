@@ -1842,3 +1842,33 @@ daemon の再起動と handoff:
 試験の接頭辞: `review_input_offtick_`（1）、`phase_input_offtick_`（2〜4）、`policy_input_offtick_`（5・6）。どれも `GitGate` の止めた git の印で待ち、
 tick が返ること・判定や起動をしないこと・開けた後の tick で今までと同じ結果になることを確かめる。review は snapshot が進んだときに `target_stale`
 で捨てることも確かめる。
+
+### 付記 2026-12-16（review-repair）: review の修復の材料を review の非同期 task で読む（survey16 の決定 1 の実装）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit review-repair。表の #16 checkpoint / review。
+
+決定（survey16 の決定 1 を実装の形にしたもの）:
+- `ReviewOutcome` に `repair_diff_stat: Option<String>` を足す。review の非同期 task（`review_spawn.rs` の `spawn_review` の `tokio::spawn`）が
+  `review_task` の戻りの後、ADR-0118 の snapshot の照合の前に `checkpoint::RepairFactsSite::read` で読む。読みは `spawn_blocking` の thread で、
+  git は今までどおり `gather_repo_facts`（`task_ops::changes` の上限つき起動、各 30 s）。読めない・打ち切りは `None` で、objective に diff_stat を
+  載せない（今までと同じ）。
+- 読む作業ツリーと branch（`RepairFactsSite`）は tick の `spawn_review` が `task_workspaces_for` から決める。以前の `try_review_repair` と同じ選び方
+  （先頭の repo の作業ツリーと branch）で、git は起こさない（`task_workspaces_for` は `spawn_review` が既に同じ tick で呼んでいる）。
+- 読むのは判定の適用が修復を試みうる review だけ（`ReviewOutcome::may_need_repair`）: 修復できる種類の task（`review_decision::repairable_kind`。
+  `review_repair_class` と同じ判定を共有する）で、不合格の判定があるか、reviewer が判定できなかった（`provider_failure`。延期の上限に達すると
+  適用側が reviewer の条件を不合格にする）。policy の承認の門（`policy_review_gate`）は合格の review にだけ不合格を足し、その不合格は修復できない
+  種類（`SUBSTANTIVE_SCOPE`）なので数えない。合格の review は今までどおり材料を読まない。
+- `try_review_repair` は引数の `diff_stat` を使い、git を起こさない。tick の側の `gather_repo_facts` の呼び出しは消した。
+- 新しい表・状態・切替・fallback は無い（材料は判定と同じ便で届く）。試験用の切替も使わない（review は元から非同期 task）。
+
+対象が進んだとき: 材料は snapshot の照合の前に読むので、読む間（git が止まっている間を含む）に HEAD・branch の head・target が動けば、照合が
+`target_stale` を立て、`on_review_finished` は判定ごと捨てる（`defer_stale_verdict` が指摘を `ReviewTargetAdvanced` に残し、attempts を使わず
+reviewing のまま）。材料は判定と同じ `ReviewOutcome` にしか無いので、古い材料だけが後の判定に使われることはない。やり直した review が読み直す。
+
+daemon の再起動と handoff: survey16 の 1〜4 のとおり。読みは非同期 task の中だけで何も書かない。task が中断されれば review は reviewing のまま次の
+daemon が起こし直し、前の daemon の材料は便ごと失われる。
+
+試験（`crates/task-dispatch/src/dispatcher/tests/review_input_offtick.rs`）: `review_input_offtick_tick_returns_while_facts_read_blocks`、
+`review_input_offtick_target_advance_discards_verdict_and_facts`、`review_input_offtick_head_advance_discards_verdict_and_facts`。どれも
+`GitGate` で `git diff --numstat --no-renames <分岐点>`（修復の材料の読みだけ）を止め、止まった印で待つ。直す前の code では 3 件とも判定の適用の
+tick が材料の git を待ち、`the tick waited for the review repair facts git` の assert で落ちる。

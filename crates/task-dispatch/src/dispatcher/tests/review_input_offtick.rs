@@ -164,7 +164,12 @@ impl Fixture {
     fn assert_verdict_not_applied(&self) {
         assert_eq!(self.status(), Status::Reviewing);
         assert!(self.repairs().is_empty(), "{:?}", self.repairs());
-        assert_eq!(self.review_repairs(), 0, "{:?}", transitions(&self.store, self.id));
+        assert_eq!(
+            self.review_repairs(),
+            0,
+            "{:?}",
+            transitions(&self.store, self.id)
+        );
         assert!(
             !events_of(&self.store, self.id)
                 .iter()
@@ -176,7 +181,13 @@ impl Fixture {
 
     /// 作業ツリーの今の材料（以前の `try_review_repair` が判定の適用の tick で読んでいたものと同じ関数）。
     fn diff_stat_now(&self) -> String {
-        let cwd = self.adapter.cwd.lock().unwrap().clone().expect("worker cwd");
+        let cwd = self
+            .adapter
+            .cwd
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("worker cwd");
         let branch = git_out(&cwd, &["rev-parse", "--abbrev-ref", "HEAD"]);
         crate::checkpoint::gather_repo_facts(Some(&cwd), &branch)
             .0

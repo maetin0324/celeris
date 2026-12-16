@@ -3333,6 +3333,9 @@ mod lane_assist;
 /// 工程の効き目の A/B 試験（off/on の `ab-metric` 行と効き目の assert）
 /// （`src/dispatcher/tests/phase_effect_ab.rs`）。
 pub(super) mod phase_effect_ab;
+/// ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 最終 review の修復の材料を review の非同期 task で読み、判定の
+/// 適用の tick は git を待たない。読む間に対象が進んだ判定と材料は stale で捨てる（`src/dispatcher/tests/review_input_offtick.rs`）。
+mod review_input_offtick;
 /// 多目的 routing Phase 3: run 開始時の RoutingContext（`src/dispatcher/tests/routing_context.rs`）。
 mod routing_context;
 /// ADR-0074 付記 2026-10-05: 範囲 check（`WorkUnitCheck.scope`）は WU の作業時だけ流す
@@ -3349,9 +3352,6 @@ mod stale_priority;
 /// ADR 2026-12-15-stale-review-findings-carried: review の途中で対象が進んで捨てた判定の指摘を、次の reviewer と
 /// worker に引き継ぐ（`src/dispatcher/tests/stale_review_findings.rs`）。
 mod stale_review_findings;
-/// ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 最終 review の修復の材料を review の非同期 task で読み、判定の
-/// 適用の tick は git を待たない。読む間に対象が進んだ判定と材料は stale で捨てる（`src/dispatcher/tests/review_input_offtick.rs`）。
-mod review_input_offtick;
 /// D6: `#[cfg(test)]` の field が `test_hooks` 1 個だけであること、owner の struct に無いこと。
 mod structure_guard;
 /// ADR-0130 D3: 同じ repo の expected write-set の重なりで run の起動を待たせる

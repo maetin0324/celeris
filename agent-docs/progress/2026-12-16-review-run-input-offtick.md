@@ -6,7 +6,7 @@ updated: 2026-12-16
 ---
 # tick の外へ (f)
 
-#18・#9a は実装と検査を終えた。#16 は 5 行の呼び出し元・上限・移す先を今の main で確かめ、決定を ADR tick-git-nfs-stall §26 の付記「survey16」に書いた。実装は後の 3 unit（review-repair・phase-health・design-policy）が行い、close-out が提出時の HEAD で全検査を走らせる。
+#18・#9a は実装と検査を終えた。#16 は 5 行の呼び出し元・上限・移す先を今の main で確かめ、決定を ADR tick-git-nfs-stall §26 の付記「survey16」に書いた。#16 のうち review の修復の材料（checkpoint / review）は review-repair unit が移した（§26 付記「review-repair」）。残りは phase-health・design-policy の 2 unit が移し、close-out が提出時の HEAD で全検査を走らせる。
 基準は `git merge-base HEAD main`。開始時の `git merge main` は Already up to date。継続用の提出前の `git merge main` も Already up to date。survey16 の開始時に `git rebase main`（main の先頭は blocked-infra-unit-retry record）を行い、衝突なし。
 
 ## 対象の表
@@ -20,7 +20,7 @@ updated: 2026-12-16
 | #16 policy（設計 review の起動） | `input.rs:930` `base_review_policy`・`:968` `show_at` ← `requested_policy` :924 ← `design_gate.rs:257` `design_review_hold` :214 ← `dispatch_run.rs:191`（`dispatch_one` の admission）。`repo_review_base` → `review_target_ref` | はい（dispatch の tick） | 方針 20 s + owner 地図の `git show` 20 s。`review_target_ref` は上と同じ条件で 30 s | 移す（design-policy unit、決定 6）。tick は DB だけの入力を side review の run に渡し、`run_side_reviewer` の非同期部分（adapter の前）が読んで `DesignReviewRequest` を組む |
 | #16 check_item | `health_review/check_item.rs:533` `head_commit` ← `phase_target` :512 ← `phase_health` :609 ← `dispatcher/phase_integration.rs:645` `start_integration`。同じ `phase_health` と `work_units.rs:96` `work_unit_health` :551 の `health_review_target` :581 → `review_target_ref`。`HealthTarget` の消費は統合の非同期 task（:726 `at_head` → `run_integration_checks` → `run_item` の spawn_blocking）と WU の検査の非同期 task（`work_units.rs:124`）だけ | はい（統合の開始と WU の検査の開始の tick） | `head_commit` は無し（`Command::output`）。`review_target_ref` は `default_branch` 未設定の repo だけ 30 s | 移す（phase-health unit、決定 2）。tick は DB だけの入力（段の基点・target の spec・source の path）を `HealthTarget` に入れ、HEAD の rev-parse と `resolve_default_branch` は統合の spawn_blocking の先頭（`integrate` の前）と WU の検査の `evaluate` で行う |
 | #16 target_base | `health_review/target_base.rs:40` `git`（merge-base --all・merge-tree --write-tree・show・commit-tree）← `commit_of`・`is_ancestor`・`resolve`・`commit_merge` ← `health_base` :99 ← `check_item.rs:195` `evaluate` ← `run_item` :447 `spawn_blocking` ← `run_integration_checks`（`phase_integration.rs:206`）← 統合の非同期 task :730 と WU の検査の非同期 task `work_units.rs:124`。呼び出し元はこの 1 つ | いいえ（両経路とも spawn_blocking） | 無し（`Command::output`） | 場所は残し、上限を付ける（phase-health unit、決定 3）。`changes::git` に替え、読みは `GIT_TIMEOUT` 30 s、object を書く merge-tree・commit-tree は `GIT_WRITE_TIMEOUT` 300 s。打ち切りは `Err` で今までの「読めない」（Unavailable・Error）と同じ |
-| #16 checkpoint / review | `checkpoint.rs:43` `resolve_default_branch`・`:48` `changes` ← `gather_repo_facts` :24 ← `dispatcher/review_verdict.rs:598` `try_review_repair` :537 ← `on_review_finished` :442 ← `drain_completions`（`dispatcher.rs:1725`） | はい（完了の tick。`WorkerFinished`・quota の精算・supervisor の取り外しの後） | `changes::git` の各 30 s（status・rev-parse・diff・log の各 1 回） | 移す（review-repair unit、決定 1）。review の非同期 task が `review_task` の戻りの後・ADR-0118 の snapshot 照合の前に、不合格があるときだけ読み、`ReviewOutcome` の新しい欄で届ける。照合に落ちた判定は `target_stale` で材料ごと捨てる |
+| #16 checkpoint / review | `checkpoint.rs:43` `resolve_default_branch`・`:48` `changes` ← `gather_repo_facts` :24 ← `dispatcher/review_verdict.rs:598` `try_review_repair` :537 ← `on_review_finished` :442 ← `drain_completions`（`dispatcher.rs:1725`） | はい（完了の tick。`WorkerFinished`・quota の精算・supervisor の取り外しの後） | `changes::git` の各 30 s（status・rev-parse・diff・log の各 1 回） | 移した（review-repair unit、決定 1、§26 付記 review-repair）。review の非同期 task が `review_task` の戻りの後・ADR-0118 の snapshot 照合の前に、修復を試みうる review（修復できる種類の task で、不合格か reviewer 未判定）だけ `spawn_blocking` で読み、`ReviewOutcome::repair_diff_stat` で届ける。`try_review_repair` は git を起こさない。照合に落ちた判定は `target_stale` で材料ごと捨てる |
 | #16 checkpoint / integration | `checkpoint.rs:43`・`:48` ← `gather_repo_facts` ← `dispatcher/phase_integration.rs:1171` `schedule_integration_check_repair` :1097 ← `on_integration_finished` :822 ← `drain_completions` | はい（統合の完了の tick） | `changes::git` の各 30 s | 移す（phase-health unit、決定 4）。統合の非同期 task が検査の後、不合格があれば読み、`IntegrationRun` の新しい欄で届ける。task・WU が running でない結果は既存の規則で捨てる |
 | #18 docs | `dispatcher/run_context.rs:830` の `repo_doc_items` ← mounted_knowledge ← run_extras ← dispatch_one | はい（直す前） | resolve_default_branch・docs::list 各30秒 | `run_prepare::KnowledgeInput::read` へ移動済み。lease 前で待ち、mount 順序を維持 |
 | #9a start HEAD | `dispatcher/write_set_record.rs:66` の run_start_head ← `dispatch_run.rs:971` | はい（直す前） | 各30秒 | `run_prepare::run_write_bases` へ移動済み。#18 と同じ worker が起動前に固定 |
@@ -35,12 +35,21 @@ updated: 2026-12-16
 - commit 件名: `phase 1: 文書一覧の試験 fixture のパスをリンク検査に合わせる`。
 - commit 件名: `phase 1: 統合の衝突で ADR の節を §26 にしたので参照を揃える`。
 - commit 件名: `phase 1: #16 の 5 行の呼び出し元・上限・移し先を確かめ、決定と 3 unit の brief を ADR と進捗に書く`（survey16。crates/ は変えていない）。
+- commit 件名: `review-repair: 最終 review の修復の材料（diff_stat）を review の非同期 task で読み、判定の適用の tick は git を起こさない`（review-repair）。
+- commit 件名: `review-repair record: 試験の結果と直す前の再現を ADR と進捗に書く`（review-repair）。
 
 - `run_prepare.rs`: 入力と結果。既存 OffTickAnswers を使い、task と WU ごとに高々1本。入力が変わった答えは使わない。
 - `dispatcher/run_context.rs`: SQLite から入力を導き、run_extras は用意済みの knowledge を受ける。
 - `dispatcher/dispatch_run.rs`: lease 前に用意を求め、答え待ちは起動を見送る。
 - `execution_coordination.rs`: 起動前の読みの表。開始 HEAD の型は読みの owner に移した。
 - `offtick_answers.rs`: 未消費の完了を一度だけ pending と報告する。
+- review-repair（#16 checkpoint / review）:
+  - `checkpoint.rs`: `RepairFactsSite`（読む作業ツリーと branch。`of` は以前の `try_review_repair` と同じ選び方、`read` は `spawn_blocking` で `gather_repo_facts` を読み diff_stat を返す）。
+  - `review.rs`: `ReviewOutcome::repair_diff_stat` と `may_need_repair`（修復できる種類で、不合格か `provider_failure`）。
+  - `review_decision.rs`: `repairable_kind`（`review_repair_class` の種類の判定を共有）。
+  - `dispatcher/review_spawn.rs`: `spawn_review` が `RepairFactsSite` を決め、非同期 task が snapshot の照合の前に読む。
+  - `dispatcher/review_verdict.rs`: `try_review_repair` は引数の `diff_stat` を使う。`gather_repo_facts` と `task_workspaces_for` の呼び出しを消した。
+  - 既存の試験の変更は、`ReviewOutcome` の literal に `repair_diff_stat: None` を足したこと（`boundary_cases.rs`・`tests/review.rs`・`review_check_wins.rs`・`policy_review/tests.rs`・`policy_review/unknown_tests.rs`）と、`try_review_repair` を直接呼ぶ 2 件（`policy_review/no_reviewer_tests.rs`・`tree_decisions/needed_before_hold_writers.rs`）に引数 `None` を足したことだけ。assert は変えていない。どちらも以前は材料の読みが git repo でない場所で `None` になっていた試験で、渡す値は同じ。
 - ADR tick-git-nfs-stall §26: #18・#9a の決定と再起動の扱い。付記「survey16」に #16 の 5 行の呼び出し元・決定（移し方 1〜7）・対象が進んだときの規則・再起動と handoff の扱い・試験の接頭辞。
 
 ## 後の 3 unit の実装前 brief
@@ -55,7 +64,7 @@ updated: 2026-12-16
 4. 選択肢: (a) 非同期 task で読み便に載せる（採用。表が増えず、照合で古い材料を捨てられる）。(b) `OffTickAnswers` で見送る（完了処理が `WorkerFinished`・quota・supervisor の後なので、完了を保留して送り直す入口が要る。不採用）。
 5. 新しい状態・分岐・fallback・port: `ReviewOutcome` に材料の欄を 1 つ足す。不合格が無い判定では読まない（今も読まない）。fallback・切替は無し。
 6. 撤去対象: `review_verdict.rs:598` の `gather_repo_facts` の呼び出し。
-7. 不変条件: objective の diff_stat は今と同じ内容（照合を通った判定の head で読む）。試験 `review_input_offtick_tick_returns_while_facts_read_blocks`（止めた git の間も tick が返り、判定を適用せず、開けた後に今までと同じ repair WU）と `review_input_offtick_stale_target_discards_facts`（待つ間に target か HEAD が進めば `target_stale` で判定と材料を捨て、repair を作らない）。直す前の code では前者が tick の待ちの assert で落ちる。
+7. 不変条件: objective の diff_stat は今と同じ内容（照合を通った判定の head で読む）。試験 `review_input_offtick_tick_returns_while_facts_read_blocks`（止めた git の間も tick が返り、判定を適用せず、開けた後に今までと同じ repair WU）と `review_input_offtick_target_advance_discards_verdict_and_facts`・`review_input_offtick_head_advance_discards_verdict_and_facts`（待つ間に target か HEAD が進めば `target_stale` で判定と材料を捨て、repair を作らない。実装で 2 件に分けた）。直す前の code では前者が tick の待ちの assert で落ちる。
 
 ### phase-health（試験の接頭辞 `phase_input_offtick_`）
 
@@ -96,10 +105,18 @@ updated: 2026-12-16
 - 条件1: `cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --all -- --check` — いずれも exit 0。
 - 条件2: 上の表に現在位置・tick・上限・扱いを記録。#16 は survey16 で確かめ、3 unit が移す。
 - 条件3: #18・#9a の停止試験2件は変更前に失敗、変更後に合格。#16 の試験は 3 unit が足す（名前は上の brief）。
-- 条件4: review 対象が進んだときの試験は review-repair unit（`review_input_offtick_stale_target_discards_facts`）。既存の review 判定の条件は変更していない。
+- 条件4: review 対象が進んだときの試験は review-repair unit（実装した名前は `review_input_offtick_target_advance_discards_verdict_and_facts`・`review_input_offtick_head_advance_discards_verdict_and_facts`）。既存の review 判定の条件は変更していない。
 - 条件5: ADR §26 は #18・#9a の決定と、付記 survey16 に #16 の決定・再起動と handoff の扱い・対象が進んだときの規則を記録。
 - `sh scripts/dev/progress-index.sh --check`、`git diff --check` — exit 0。
 - 記録 commit 件名: `phase 1: run 入力の検査結果と残る review 材料を記録する`。
+
+### review-repair（#16 checkpoint / review）
+
+試験 `crates/task-dispatch/src/dispatcher/tests/review_input_offtick.rs`（3 件）。守る条件: (1) 修復の材料の git が止まっている間も tick は返り、判定を適用しない（reviewing のまま、repair WU・`review_repair` の遷移・`ReviewVerdict` が無い）。開けた後の tick は今までと同じ repair WU を作る（objective の `## git diff --stat` が `gather_repo_facts` の今の値 `1 files changed, 1 insertions(+), 1 deletions(-)` と一致、attempts 不変）。(2) 止まっている間に target の `main`（`..._target_advance_...`）か task の branch の head（`..._head_advance_...`）が進むと、判定と材料を使わず `ReviewTargetAdvanced` に format の不合格の指摘を残し、attempts を使わず reviewing のまま。やり直した review が読み直し、repair WU は 1 つだけで、objective の diff_stat は今の作業ツリーの値。既存の review の修復の試験は git repo でない作業場所で材料が空になり git を止めないので、(1) を検出できない。stale の試験は reviewer run を止めて対象を進め、修復の材料の読みを通らないので、(2) を検出できない。止める git は `git diff --numstat --no-renames <分岐点>`（修復の材料の読みだけに当たる型）。
+
+- 直す前の再現: 変更前の code（review-repair の commit の親の `crates/task-dispatch` の 12 file）に新しい試験 file と `tests/mod.rs` の登録だけを載せ、`cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(review_input_offtick_)'` は exit 100。3 件とも `review_input_offtick.rs:124` の `the tick waited for the review repair facts git`（判定の適用の tick が材料の git を待った）で落ちた（`artifacts/review-repair-before.log`）。再現の後に `git checkout HEAD -- crates/task-dispatch` で戻し、作業ツリーは clean。
+- 直した後: 同じ command は 3 件 pass（exit 0）。関係する既存の試験 `cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(review_input_offtick_) | test(/dispatcher::tests::review::/) | test(reviewer_not_judged) | test(stale_review_findings) | test(review_check_wins) | test(policy_review) | test(boundary_case) | test(needed_before_hold) | test(cex_review) | test(target_sync) | test(health_limits_review) | test(review_decision) | test(/checkpoint::/) | test(/review::tests/) | test(review_item)'` は 265 件 pass・exit 0（load 57、`artifacts/review-repair-tests.log`）。`stale_review_findings`・`reviewer_not_judged` の試験は変えていない。
+- この unit では main を取り込んでいない（取り込みは close-out）。
 
 ### survey16 の提出時点
 
@@ -107,11 +124,11 @@ code は変えていない（この unit の差分は `agent-docs/` だけ）。
 
 ## 本番への移行
 
-設定・DB migration は無い。昇格は人が行う。昇格後は run の開始前に `started off the tick`（what=run-input）、停止中は `off-tick git still running` が出ること、同時刻の heartbeat が進むことをログの読み取りで確認する。run が始まったら従来の文書索引と write-set の開始 SHA が記録されることを確認する。本番で停止を注入しない。#16 の 3 unit の分は各 unit が同じ形で足す。
+設定・DB migration は無い。昇格は人が行う。昇格後は run の開始前に `started off the tick`（what=run-input）、停止中は `off-tick git still running` が出ること、同時刻の heartbeat が進むことをログの読み取りで確認する。run が始まったら従来の文書索引と write-set の開始 SHA が記録されることを確認する。本番で停止を注入しない。#16 の review の修復の材料（review-repair）は新しいログを足さない。昇格後に review の不合格から修復が起きたら、task 詳細の repair WU の objective に `## git diff --stat` の行が今までどおりあることを読むだけで確かめる。残りの 2 unit の分は各 unit が同じ形で足す。
 
 ## 未解決事項
 
-3 unit（review-repair・phase-health・design-policy）の実装と試験、close-out の全検査。本番の repos 行の `default_branch` の設定状況は未確認。
+2 unit（phase-health・design-policy）の実装と試験、close-out の全検査（test-affected・clippy・fmt は review-repair の後にはまだ走らせていない）。本番の repos 行の `default_branch` の設定状況は未確認。
 
 ## 提案
 

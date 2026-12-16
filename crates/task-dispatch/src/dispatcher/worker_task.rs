@@ -599,30 +599,17 @@ pub(super) async fn run_worker(
             run_db.as_deref(),
         )
     });
-    // ADR 2026-10-07-build-tmp-hygiene D2.1: ローカルの host run（Remote・コンテナは範囲外）は run 固有の
-    // `runs/<run_id>/tmp` を作って `TMPDIR`・`TMP`・`TEMP` を向ける。D2.2: この関数を抜ける全経路で消す
-    // （正常な終端は下の `remove`、`?` の早期 return と future ごとの中断は `Drop`）。作れなければ警告だけで
-    // run は従来の環境のまま走らせる。
-    let run_tmp = if remote.is_none() && container_plan.is_none() {
-        match task_worker::run_tmpdir::RunTmpDir::create(&req.workspace, run_id) {
-            Ok(tmp) => Some(tmp),
-            Err(e) => {
-                tracing::warn!(task_id = %task_id, run_id, error = %e, "run tmpdir: could not create; TMPDIR is left unchanged (ADR 2026-10-07-build-tmp-hygiene D2)");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    // `CARGO_TARGET_DIR` と同じく local の host の run だけが run の tmp（ADR 2026-10-07-build-tmp-hygiene D2。
+    // この関数を抜ける全経路で消す）と daemon の exe の dir が先頭の PATH
+    // （ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1）を受け取る。
+    let run_tmp = local_run_tmp(local_host, &req.workspace, run_id, task_id);
     let prep = RunAdapterPrep {
         env: target.as_ref().map(|(_, env)| env.clone()),
         followups_env,
         work_unit_env,
         run_tmp_env: run_tmp.as_ref().map(|tmp| tmp.env()),
-        // ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: `CARGO_TARGET_DIR`・run の tmp と同じく local の host
-        // の run だけ。
         path_env: local_host
-            .then(super::daemon_path::daemon_first_path_env)
+            .then(daemon_path::daemon_first_path_env)
             .flatten(),
         container: container_plan.clone(),
         permission_mode: planner_permission_mode.clone(),
@@ -976,6 +963,28 @@ pub(super) struct LeaseRenewal {
     pub(super) ttl: Duration,
     /// 延長の最小間隔（`lease_grace / 2`）。
     pub(super) every: Duration,
+}
+
+/// ADR 2026-10-07-build-tmp-hygiene D2.1: ローカルの host run（`local_host`。Remote・コンテナは範囲外）は run 固有の
+/// `runs/<run_id>/tmp` を作って `TMPDIR`・`TMP`・`TEMP` を向ける。D2.2: `run_worker` を抜ける全経路で消す
+/// （正常な終端は `run_worker` の `remove`、`?` の早期 return と future ごとの中断は `Drop`）。作れなければ警告だけで
+/// run は従来の環境のまま走らせる。
+fn local_run_tmp(
+    local_host: bool,
+    workspace: &Path,
+    run_id: &str,
+    task_id: TaskId,
+) -> Option<task_worker::run_tmpdir::RunTmpDir> {
+    if !local_host {
+        return None;
+    }
+    match task_worker::run_tmpdir::RunTmpDir::create(workspace, run_id) {
+        Ok(tmp) => Some(tmp),
+        Err(e) => {
+            tracing::warn!(task_id = %task_id, run_id, error = %e, "run tmpdir: could not create; TMPDIR is left unchanged (ADR 2026-10-07-build-tmp-hygiene D2)");
+            None
+        }
+    }
 }
 
 /// ADR-0129 (1): scratch の経路（run・daemon が走らせる検査）に与える env。`CARGO_TARGET_DIR` と

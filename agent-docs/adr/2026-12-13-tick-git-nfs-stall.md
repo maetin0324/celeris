@@ -2076,8 +2076,8 @@ task 01M9XWG8JX5A033Y8METYJ7ZCV（進捗 `agent-docs/progress/2026-12-16-phase-i
      の順が変わる。採らない。
    - **採用（木の子）**: 子の基点と子の commit を `OffTickAnswers` の仕事（`ChildBaseJob`・`ChildCommitJob`、鍵は unit の id）にし、答えが無ければ
      その unit を見送る。
-5. 新しい状態・分岐・fallback・port: process 内の `TreeChildGit`（`ExecutionCoordination` の欄 `tree_child_git`。基点と commit の
-   `OffTickAnswers`）、片付けの仕事 `WorkspaceCleanupJob::RemoveIntegrated`、`IntegrationRun` の 2 欄。DB・schema・event は足していない。
+5. 新しい状態・分岐・fallback・port: process 内の `TreeChildGit`（`ExecutionCoordination` の下位 owner `ProcessTable` の欄 `tree_child_git`。
+   基点と commit の `OffTickAnswers`。仕事の組み立てと答えの扱いも `crate::tree_child_git` に置き、dispatcher には入口だけを残した）、片付けの仕事 `WorkspaceCleanupJob::RemoveIntegrated`、`IntegrationRun` の 2 欄。DB・schema・event は足していない。
    fallback・port は無し。`integration.rs` の git を上限つきの起動（上限 `GIT_WRITE_TIMEOUT`、上限に達したら `Err`）にした。
 6. 撤去: `start_integration` の tick の `ensure_blocking`、`schedule_merge_repair` の `diff_stat` の呼び出し、`Dispatcher::phase_diff_stat`（上限の無い
    `Command::new("git")`）、`finish_phase_integration` と `remove_integrated_child_worktrees` の tick の `remove_wu_worktree`（関数は

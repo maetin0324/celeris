@@ -44,7 +44,10 @@ updated: 2026-12-16
 - `crates/task-dispatch/src/dispatcher/tree_units.rs`: 答えが無ければ unit を見送る。
 - `crates/task-dispatch/src/integration.rs`: `git` を上限つきの起動に、`phase_diff_stat` を足した。
 - `crates/task-dispatch/src/host_maintenance.rs`: `RemoveIntegrated`・`IntegratedWorktree`・`queue_integrated_worktree_removal`。
-- `crates/task-dispatch/src/execution_coordination.rs`: 欄 `tree_child_git`、`offtick_pending` に含めた。構造の試験の欄の一覧に足した。
+- `crates/task-dispatch/src/execution_coordination.rs`: `ProcessTable` の欄 `tree_child_git`、`offtick_pending` に含めた。構造の試験の欄の一覧に足した。
+- repo health の size（`size.responsibility-growth`）を base より悪くしないため、木の子の仕事の組み立てと答えの扱いを `tree_child_git.rs`
+  （`ChildBaseJob::of`・`TreeChildGit::base`・`commit`）に置き、`ExecutionCoordination` には method を足さず（60 の閾値）、`reconcile_tree_units` の
+  行は base の 247 のまま（子の commit の入口が子の基点も添えて返す）にした。
 - 試験: `dispatcher/tests/tick_git_stall_phase_integration.rs`（新規 5 件）、`tick_git_stall_cleanup.rs` の `GitGate`（印の file に引数を残す・
   `blocked_args`）、`tree_branches.rs` の fixture を `pub(super)` にした。
 - 文書: ADR §29、`docs/architecture-map.md` の木の子 task と工程統合の行。
@@ -65,8 +68,6 @@ updated: 2026-12-16
   - 子の基点の入口だけ `wait_here = true`: tree の試験が round 30 で `rev-parse --verify --quiet refs/heads/celeris/<root>` を待って fail。
   - 子の commit の入口だけ `wait_here = true`: tree の試験が round 45 で fail。
   - 直した形: 5 passed。
-
-## 検査（提出時の HEAD で実行。下の「提出時の HEAD の検査」）
 
 ## 本番への移行（昇格の後に運用者が読むだけで確かめる手順）
 
@@ -95,3 +96,14 @@ config・DB の変更は無い。昇格の後に次を読む（書き込みは�
 2. 統合の後の片付けの待ちを、起動時に `task_workspaces` の無い統合済みの WU の dir を掃く仕組みにする（再起動で残る worktree を人が消さずに済む）。
 
 ## 提出時の HEAD の検査
+基準は `git merge-base HEAD main`（main は作業の間に動かず、取り込みは無い。`git log HEAD..main` が空）。最後の code の commit
+『phase-integration-offtick: 子の commit の答えに子の基点を添え、reconcile_tree_units の行を base より増やさない』の HEAD で実行。その後の commit は
+ADR と進捗の文だけ。
+- `bash scripts/dev/test-affected.sh` → exit 0（1295 s）。対象 crate: celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。nextest 4349 passed
+  （16 slow）・11 skipped。script bundle の SKIP 0 件。中の `check-health` は `repo-health: verdict=pass … new=0 worsened=0`。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（103 s）。`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+- 新しい試験だけ: `cargo nextest run -p task-dispatch -E 'test(tick_git_stall_phase_integration)'` → 5 passed（上の「直す前の形での失敗」の直した形）。
+- `cargo nextest run -p task-dispatch`（構造の試験の欄の一覧を足す前）→ 2249 中 2248 passed、`structure_guard_execution_coordination` だけ fail（欄の一覧に
+  `tree_child_git` を足して直した。上の test-affected に含まれる）。
+

@@ -439,8 +439,6 @@ pub(super) async fn run_worker(
             conversation_addressee: extras.conversation_addressee,
             work_genre: extras.work_genre,
             recent_work: extras.recent_work,
-            // Phase 41（ADR-0038 D1）: 途中目標レビューの対話 run だけに入る。
-            milestone_review: extras.milestone_review,
             // ADR-0039 D3 の作業場所の説明と、base 側の review 方針（付記 B2。ここで読み、tick を止めない）。
             workspace: extras.workspace.into_context(task_id).await,
             knowledge: extras.knowledge,

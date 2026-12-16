@@ -131,16 +131,14 @@ pub use protocol::{
     ConversationTurn, DesignReviewRequest, DesignVerdictOut, DiffStat, Evidence, GenreContext,
     GenreRoleContext, HealthFindingCounts, HealthFindingKind, HealthFindingOut,
     HealthFindingsSummary, HealthPolicyState, HealthRepoInput, HealthReportFinding,
-    HealthReviewInput, HealthSeverity, HealthVerdictOut, MemoryContext, MilestoneBrief,
-    MilestoneReviewContext, MilestoneTaskResult, NodeContext, OrgNodeContext, OwnerRow,
-    PROTOCOL_VERSION, PathStat, PolicyVerdictOut, PriorReview, ProviderFailure, RecentWork,
-    ReviewOutput, ReviewRequest, ReviewVerdictOut, RoleContext, RunContext, RunRequest,
-    SessionHandle, WorkerMessage,
+    HealthReviewInput, HealthSeverity, HealthVerdictOut, MemoryContext, NodeContext,
+    OrgNodeContext, OwnerRow, PROTOCOL_VERSION, PathStat, PolicyVerdictOut, PriorReview,
+    ProviderFailure, RecentWork, ReviewOutput, ReviewRequest, ReviewVerdictOut, RoleContext,
+    RunContext, RunRequest, SessionHandle, WorkerMessage,
 };
 pub use provider::classify_provider_failure;
 pub use result_report::{
-    ConsoleAction, MilestoneProposal, ParsedActions, ReportDeclaration, actions_from_result_json,
-    milestone_proposal_from_result_json, read_result_actions, read_result_milestone_proposal,
+    ConsoleAction, ParsedActions, ReportDeclaration, actions_from_result_json, read_result_actions,
     read_result_report_kind, report_kind_from_result_json,
 };
 pub use ssh::{

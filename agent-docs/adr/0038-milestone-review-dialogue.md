@@ -83,3 +83,20 @@
 新しい仕事では途中目標の行を作らないので、途中目標の判定の対話（秘書のまとめ → ok / 議論 / ng）は、root task（または子 task）の段階の
 `review: human`（ADR-0074 D2 の途中確認: 続ける / replan（指示つき）/ 取り下げ）に移る。ok は「続ける」、議論・ng は「replan」に当たる。
 既存の途中目標の行は凍結し、判定 run（`milestone_review::schedule`）と `MilestoneReady` 通知は止める（ADR-0079 D5・D13）。
+
+## 付記 2026-12-16: 「次の途中目標の提案」の指示文と読み取りを撤去（ADR 2026-12-16-objective-decision-loop D1）
+
+- ADR-0079 D13（Phase R5a）で判定 run の起票（`milestone_review::schedule`）と結果ファイルの `milestone_proposal` の取り込みを
+  止めた後も、worker 側に指示文と読み取りが残っていた。起動の経路が無く、書かれた提案を読む側も無い。提案を人の TODO にする
+  経路に見えるので消す（ADR 2026-12-16-objective-decision-loop D1）。
+- 消したもの: worker の前置きの「途中目標『X』のここまで」の節と「途中目標の判定をお願いする返事です」の指示文
+  （`task_worker::preamble`）、結果ファイルの `milestone_proposal` の読み取り（`task_worker::result_report` の型と関数、
+  `task_worker` の re-export）、run の文脈の `context.milestone_review`（`task_worker::protocol` の型と欄、`task_dispatch` の
+  詰め込み）、`docs/protocol/worker-protocol.schema.json` の欄（再生成）と `docs/protocol/worker-protocol.md` の説明。
+- 残すもの: 凍結した途中目標の行と対話を履歴として読む `task_ops::milestone_review`（`GET /projects/{id}?include_frozen=true`）、
+  既存の行を分類する `task_core::is_milestone_review`・`milestone_review_of`、表・migration・store。データは失わない。
+- D1・D2 の「結果ファイルの `milestone_proposal`」「秘書の返事の新しい `milestone_proposal`」と受け入れ条件 1 の
+  「`milestone_proposal` から `proposed` の途中目標が 1 件できる」は、この付記で無効になる。
+- 確認と試験: `agent-docs/progress/2026-12-16-objective-decision-loop/proposal-path/milestone-remnant.md`
+  （試験 `decision_loop_root_done_protocol_schema_has_no_milestone_review`・
+  `decision_loop_root_done_preamble_never_asks_for_next_milestone`）。

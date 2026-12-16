@@ -469,14 +469,20 @@ impl RepairFinishRuns {
     /// 入口の判断: `run_id` の `stage` の答えが揃っていれば `None`（確定へ進む）。`wait_here`（試験の既定。本番は常に `false`。
     /// §24: dispatcher の `git_wait_here` が `TestHooks::git_off_tick` から読んで渡す）はその場で読んで `None`。
     /// それ以外は `Some(job)` を返し、呼び元が送り直す完了を添えて [`RepairFinishRuns::start`] を呼び、何も書かずに返る。
+    /// §26: `pending`（この run の巻き戻し待ちの印の理由。[`pending_rollback`]）があれば、読まずに印の答えを置いて
+    /// （[`RepairFinishRuns::mark_pending`]）`None`。
     pub(crate) fn needs_wait(
         &mut self,
         run_id: &str,
         task_id: TaskId,
         stage: Stage,
         job: RepairJob,
-        wait_here: bool,
+        (wait_here, pending): (bool, Option<IntegrationRepairExhaustReason>),
     ) -> Option<RepairJob> {
+        if let Some(reason) = pending {
+            self.mark_pending((run_id, task_id), job, reason);
+            return None;
+        }
         if self.ready(run_id, stage) {
             return None;
         }

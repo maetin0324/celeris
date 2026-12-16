@@ -166,12 +166,9 @@ impl Dispatcher {
             return Ok(None);
         };
         let job = RepairJob::new(wt.dir, wt.branch, before, target, repair_git_limits(self));
+        let pending = repair_finish::pending_rollback(&events, &wu.id, run_id);
         let finish = self.coord.processes_mut().repair_finish();
-        if let Some(reason) = repair_finish::pending_rollback(&events, &wu.id, run_id) {
-            finish.mark_pending((run_id, task.id), job, reason);
-            return Ok(None);
-        }
-        Ok(finish.needs_wait(run_id, task.id, stage, job, wait_here))
+        Ok(finish.needs_wait(run_id, task.id, stage, job, (wait_here, pending)))
     }
 
     pub(super) fn on_worker_finished(

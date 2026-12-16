@@ -48,6 +48,7 @@ null にし、`error` に理由を書く。driver は待ちの理由・受信箱
 - `pivot-fix8 open-waits fix: write op open_waits_at_end from the trial daemon API before op end and before trial.stop()`
 - `pivot-fix8 open-waits record: progress and checks`
 - `pivot-fix8 open-waits record: clippy at the submitted HEAD`
+- `pivot-fix8 open-waits record: the plan's scope check now allows pilot_end.py; checks rerun`
 
 変えた file（`$CELERIS_WU_BASE` との差分）: `scripts/dev/long-horizon-pilot/driver.py`（import・`Trial.pid` の注釈・`finish`・
 `note_open_at_end`・`main`）、`scripts/dev/long-horizon-pilot/pilot_end.py`（新規）、`scripts/dev/long-horizon-pilot/test_driver_standin.py`
@@ -94,6 +95,39 @@ op `end` の前にあり op `end` が最後、という元の条件はそのま�
 | `cargo fmt --all -- --check` | exit 0 |
 | `sh scripts/dev/progress-index.sh --check` | exit 0（`progress-index --check: ok`） |
 | `sh "$CELERIS_WU_SCOPE_PATHS"` | 変更 path は上の 4 file だけ |
+
+## 計画の範囲 check の修正と、この版での check の再実行（2026-12-16、run 01MA09PXFYFSY7C6RB2AQKK8YM）
+
+止まった原因: 前の版の計画では、範囲 check（`"scope":true`）が許す path の正規表現に `scripts/dev/long-horizon-pilot/pilot_end.py` が
+無かった。driver.py が 2000 行の閾値に達しているので、試行の終わりの記録の読み手をこの兄弟の module に置いたが、その check は
+`out of scope: scripts/dev/long-horizon-pilot/pilot_end.py`（exit 1）で落ちた。成果の誤りではない。計画のこの版は、許す path に
+`pilot_end.py`・`test_pilot_end.py` を足した（task の計画 `execution-plan.json` の unit open-waits の 4 つ目の check）。この run は成果の code を
+作り直さず、変えたのはこの節と「変更」の commit の件名だけ。
+
+この版の計画の check 4 件を、計画の JSON（unit open-waits の `checks`）から取り出した文字列のまま `sh -c` で流した。code は前の run の
+fix の commit から変えていないので、提出時の HEAD の code で流したことになる。
+
+| check（計画の順） | 結果 |
+|---|---|
+| 1. `python3 -I …/test_driver_standin.py -k open_waits_at_end && python3 -I …/test_driver_standin.py && python3 -I …/test_driver_usage.py` | exit 0（7 件 OK、38 件 OK、48 件 OK） |
+| 2. 件名 `integrate wu/pivot-fix7 (phase pivot-fix7)` の commit と比べて `APPROVAL_SUBJECT =` の行が同じで、保護する file（check_outcome.py・oracle・fixtures・pilot_gate.py・approval-item5.json・test_driver_usage.py・goal-loop-eval）に差分が無い | exit 0（出力なし） |
+| 3. `sh scripts/dev/progress-index.sh --check` | exit 0（`progress-index --check: ok`） |
+| 4. 範囲 check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path を許す正規表現に当てる） | exit 0（出力なし。変更 path は driver.py・pilot_end.py・test_driver_standin.py・この記録の 4 つ） |
+
+あわせて流したもの:
+
+| command | 結果 |
+|---|---|
+| 直す前の再現: `git archive <repro の commit> scripts tests` を `$TMPDIR` に展開し、`cd scripts/dev/long-horizon-pilot && python3 -I test_driver_standin.py` | exit 1。38 件中 8 件 FAIL（`open_waits_at_end_` の 7 件と (8) の `test_open_decisions_at_end_wall_limit`）。どれも op `open_waits_at_end` が無い AssertionError（`want one op open_waits_at_end, got [… 'open_decisions_at_end', 'end']` など）。試験の file は repro の commit と HEAD で同じ |
+| `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`） | exit 0、292 秒。Rust の crate は対象外。check-no-pattern-kill.sh・long-horizon-pilot の単体試験・test-launcher-refusals.sh（7 件の拒否、cargo は起動しない）が通る |
+| `cargo clippy --workspace -- -D warnings` | exit 0（60 秒。Rust の変更は無い） |
+| `cargo fmt --all -- --check` | exit 0 |
+| `wc -l scripts/dev/long-horizon-pilot/driver.py` | 2000 行（2000 を超えていない） |
+| `git diff $CELERIS_WU_BASE HEAD -- scripts/dev/long-horizon-pilot/driver.py` で `collect_usage`・`APPROVAL_SUBJECT` を含む変更行を探す | 該当なし（grep exit 1） |
+
+test-affected のログには `open_waits_at_end {"tasks": null, "inbox": null, "error": "tasks: AttributeError: 'Trial' object has no attribute 'base'; …"}`
+の行が出る。`base`（daemon の URL）を持たない偽の Trial で試行の終わりを通す既存の試験が出す行で、API が読めないときは null と error を
+書く、という想定どおりの動き。試験はどれも通る。
 
 ## 未解決事項
 

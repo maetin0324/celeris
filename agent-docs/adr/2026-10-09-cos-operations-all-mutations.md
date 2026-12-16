@@ -112,6 +112,7 @@ Live View の grant/check/read は owner attestation を入力するため除外
 | POST | `/tasks/{id}/integrations/{repo}/discard` | `integration_human_decision` | discard is an explicit human disposition and requires the admin credential |
 | POST | `/tasks/{id}/integrations/{repo}/hold` | `integration_human_decision` | hold is an explicit human disposition and requires the admin credential |
 | POST | `/tasks/{id}/integrations/{repo}/reopen` | `integration_human_decision` | reopen is an explicit human disposition and requires the admin credential |
+| POST | `/tasks/{id}/work-units/{wu_id}/retry` | `human_only` | ADR 2026-12-16-blocked-infra-unit-retry D1。基盤の失敗で止まった unit のやり直しは画面・API の管理 token の主体だけ。CoS は子の rereview・reopen を使う（unit は子を追う）。 |
 
 `/cos/*` は上の現存 4 route だけでなく subtree 全体を再帰対象として拒否する（method に依らない）。
 checkpoint・resolve は本来の CoS 制御 API として直接使う。人の override を操作 envelope に内包しない。
@@ -180,6 +181,7 @@ R の操作では領域 write は不要だが operation・event・card は同一
 | POST | `/tasks/{id}/resume` | A | `lifecycle.rs` | 共通 |
 | POST | `/tasks/{id}/retry` | A | `handlers.rs` | 共通 |
 | POST | `/tasks/{id}/tree/adopt` | A | `execution.rs` | 共通 |
+| POST | `/tasks/{id}/work-units/{wu_id}/retry` | X: `human_only` | `execution.rs` | 共通 |
 
 ### decisions
 

@@ -46,7 +46,7 @@ A の進捗の提案 2 を実装する）、[ADR-0079](0079-recursive-task-decom
   `rereview`（同じ子の判定だけをやり直した。`child_task_id` は `previous_child_task_id` と同じ）か `recreate`（新しい子を作った）。
 - 断り方: task が無い 404 `task_not_found`、その task にその unit が無い 404 `work_unit_not_found`、子を組み立てられない（unit が有効な計画に
   無い・repos が親の部分集合でないなど）422 `validation`、今の状態では受けられないものはすべて既存の 409 `invalid_transition`
-  （`OpsError::InvalidState`。`detail` に理由）。409 になるのは、親が終端・unit が `blocked(infra)` でない・子が `failed` でない（人が直接
+  （`OpsError::WorkUnitNotRetryable`。`detail` に日本語の理由）。409 になるのは、親が終端・unit が `blocked(infra)` でない・子が `failed` でない（人が直接
   rereview・reopen した）・`expected_child_task_id` が違う・D3 の gate・書き込みの時点で読んだ行が変わっていた、のどれか。
 - 認可: `rereview`・`reopen` と同じ管理系（`require_admin`。config の token の `human:` と `operator:`）。MCP の token は guard が変更系を
   403 で断る。`Principal::Human` の要求は `human_epoch` を同じ transaction で増やす（ADR 2026-11-04 D12 の表に行を足す）。
@@ -55,8 +55,9 @@ A の進捗の提案 2 を実装する）、[ADR-0079](0079-recursive-task-decom
   使えて、D4 で unit が追う。
 
 理由: path は読み手の `…/work-units/{wu_id}/check-log` と同じ資源を指す。操作の対象は子でなく unit なので、どちらのやり直しにするかは
-daemon と同じ規則で server が決め、呼び手に選ばせない。新しい error code を作らないのは、画面と既存の client が 409 の `detail` をそのまま
-見せているため。
+daemon と同じ規則で server が決め、呼び手に選ばせない。新しい error code を 409 に作らないのは、呼び手がすることがどの断りでも
+同じ（最新の状態を読み直し、`detail` の理由を見る）ため。画面は 409 の一般の文に続けて `detail` を出す（`useActionResult` は 409 の本文を
+捨てていたので、`ActionResult.problem` に残すようにした）。
 
 ### D2（中身）: A の規則にそろえる
 
@@ -101,7 +102,7 @@ daemon と同じ規則で server が決め、呼び手に選ばせない。新�
 ### D4: 子の直接の rereview・reopen への追従
 
 `reconcile_tree_units` は unit を読むとき、`blocked(infra)` で子が `failed` でなくなった unit を `running` に戻し（`child_resumed`）、同じ tick の
-今の写しに渡す（`tree_child_infra::units_following_children`）。
+今の写しに渡す（`tree_child_infra::following_units`）。
 
 - 子が非終端: unit は `running`。
 - 子が `done`: `running` に戻した後、今の done の写し（子の branch の commit・決定の待ちの判定・`child_done`）を通る。done の経路は 1 つのまま。

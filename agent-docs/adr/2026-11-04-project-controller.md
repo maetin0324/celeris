@@ -533,6 +533,7 @@ A1 の実装（migration `0112_project_controller.sql`、`SCHEMA_VERSION` 112。
    | `POST /tasks/{id}/cancel` | Human | `task_ops::gate::cancel_with` | `…_each_route_bumps_once`、task-dispatch `project_wake_human_races_cancel` |
    | `POST /tasks/{id}/retry` | Human | `retry_op`（`retry_task_claimed_tx` と routing_override を 1 tx） | `…_each_route_bumps_once` |
    | `POST /tasks/{id}/reopen`・`rereview` | Human | `reopen_op` → `task_ops::comment::reopen_with`、`rereview_via` | `…_each_route_bumps_once`（reopen）、`…_inbox_each_answer_bumps_once`（rereview） |
+   | `POST /tasks/{id}/work-units/{wu_id}/retry`（ADR 2026-12-16-blocked-infra-unit-retry） | Human | `task_ops::unit_retry::retry_blocked_unit` の 1 tx | task-api `unit_retry.rs` の `unit_retry_counts_only_a_human_in_the_same_transaction` |
    | `POST /tasks/{id}/{approve,reject,accept,answer}` | Human | `task_ops::gate::{approve,reject,accept,answer}_via` | `project_wake_api_human_inbox_each_answer_bumps_once` |
    | 案件 thread（kind `project`）への `POST /chat/threads/{t}/messages` | Human | `chat_message_post_as_also`（`crates/task-core/src/chat/human_post.rs`） | `project_wake_api_human_chat_message_bumps_once_and_a_resend_does_not` |
    | `POST /chat/threads/{t}/relays` | Operator（人の指示を運ぶ） | `chat_relay_post_also` | `…_chat_relay_bumps_once_and_a_resend_does_not` |

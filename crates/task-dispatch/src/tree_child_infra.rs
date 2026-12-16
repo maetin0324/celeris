@@ -6,15 +6,21 @@
 //!   判定できなければ unit を `blocked(infra)` にして障害通知を出す（rereview は `MAX_CHILD_INFRA_RETRIES` に数えない）。
 //! - それ以外は D9 のまま: この版で作り直した回数が `MAX_CHILD_INFRA_RETRIES`（1）未満なら同じ unit から新しい子を作り、使い切って
 //!   いれば unit を `blocked(infra)` にして障害通知（`TaskFailed`）を出す。
+//! - この版で 1 回でも `blocked(infra)` になった unit の子は、上の 2 つのどちらも自動ではやり直さず、すぐ `blocked(infra)` に戻す
+//!   （ADR 2026-12-16-blocked-infra-unit-retry D5。やり直すのは人: `task_ops::unit_retry`）。
 //!
-//! store だけを使う（`dispatcher` を使わない。`dispatcher` → ここ の一方向）。`Dispatcher::handle_child_infra_failure` が呼ぶ。
+//! [`following_units`] は、子が直接 rereview・reopen された `blocked(infra)` の unit を子に追わせる（同 ADR D4）。
+//!
+//! store だけを使う（`dispatcher` を使わない。`dispatcher` → ここ の一方向）。`Dispatcher::handle_child_infra_failure` と
+//! `Dispatcher::reconcile_tree_units` が呼ぶ。
 
 use task_core::{
-    Event, ExecutionPlanRow, GenreSpec, NotificationKind, RoleSpec, SqliteStore, StoreError, Task,
-    Trigger, WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus,
+    Event, ExecutionPlanRow, GenreSpec, NotificationKind, RoleSpec, SqliteStore, Status,
+    StoreError, Task, TaskId, Trigger, WorkUnitBlockedReason, WorkUnitRow, WorkUnitStatus,
 };
 use task_ops::OpsError;
 use task_ops::tree::ChildFailure;
+use task_ops::unit_retry::{is_blocked_infra, recreated_child, resume_unit_tx};
 use time::OffsetDateTime;
 
 /// 基盤の分類で failed になった子と、その unit・親・計画。
@@ -29,6 +35,39 @@ pub(crate) struct ChildInfraFailure<'a> {
     pub(crate) at: String,
 }
 
+/// 節点 `node_id` の unit の行（`seq` 昇順）。`blocked(infra)` で、子が `failed` でなくなった（人・CoS が直接 rereview・reopen した）
+/// unit は `running` に戻してから返す（`child_resumed`）。子がもう終端なら、呼び出し側の照合が `running` の unit として写す。
+pub(crate) fn following_units(
+    store: &SqliteStore,
+    node_id: TaskId,
+) -> Result<Vec<WorkUnitRow>, StoreError> {
+    let units = store.work_units_for(node_id)?;
+    let mut resumed = false;
+    for u in units.iter().filter(|u| is_blocked_infra(u)) {
+        let Some(child_id) = (u.child_task_id.as_deref()).and_then(|s| s.parse::<TaskId>().ok())
+        else {
+            continue;
+        };
+        let Some(child) = store.get(child_id)?.filter(|c| c.status != Status::Failed) else {
+            continue;
+        };
+        let note = format!(
+            "子 task「{}」（{child_id}）が直接やり直されたので、unit {} は blocked(infra) から戻り、その子の結果を待ちます（ADR 2026-12-16-blocked-infra-unit-retry D4）。",
+            child.title, u.key
+        );
+        let (reason, now) = (
+            task_ops::tree::CHILD_RESUMED_REASON,
+            OffsetDateTime::now_utc(),
+        );
+        resumed |= store.write_tx(|tx| resume_unit_tx(tx, node_id, u, reason, &note, now))?;
+        tracing::info!(task_id = %node_id, work_unit = %u.key, %child_id, child_status = ?child.status, "the child of a blocked(infra) unit was resumed directly; the unit follows it (ADR 2026-12-16-blocked-infra-unit-retry D4)");
+    }
+    match resumed {
+        true => store.work_units_for(node_id),
+        false => Ok(units),
+    }
+}
+
 /// 子の基盤の失敗を決着させる（上の module の注釈の規則）。`roles`・`genres` は作り直す子の組み立てに使う組織の設定。
 pub(crate) fn settle(
     store: &SqliteStore,
@@ -36,6 +75,15 @@ pub(crate) fn settle(
     genres: &[GenreSpec],
     f: ChildInfraFailure<'_>,
 ) -> Result<(), OpsError> {
+    let parent_events = store.events_for(f.parent.id)?;
+    let blocks = task_ops::tree::child_infra_blocks(&parent_events, &f.unit.id);
+    if blocks > 0 {
+        let what = format!(
+            "やり直しの後も基盤の失敗で終わりました（この計画で unit が止まるのは {} 回目。自動では続けない）",
+            blocks + 1
+        );
+        return block(store, &f, &what, f.failure.reason.clone(), blocks);
+    }
     let child_events = store.events_for(f.child.id)?;
     let not_judged = task_ops::derive::reviewer_not_judged_reviews(&child_events);
     if not_judged > 0 && task_ops::comment::can_rereview(f.child, &child_events) {
@@ -45,9 +93,9 @@ pub(crate) fn settle(
         let what = format!(
             "reviewer に判定されずに終わりました（rereview の後も {not_judged} 回続いた。worker から作り直さない）"
         );
-        return block(store, &f, &what, f.failure.reason.clone());
+        return block(store, &f, &what, f.failure.reason.clone(), blocks);
     }
-    recreate_or_block(store, roles, genres, &f)
+    recreate_or_block(store, roles, genres, &f, &parent_events)
 }
 
 /// D4: 同じ子を判定だけやり直す（子の events に遷移と理由、親の events に理由）。unit は `running` のまま、子も同じ。
@@ -79,37 +127,16 @@ fn recreate_or_block(
     roles: &[RoleSpec],
     genres: &[GenreSpec],
     f: &ChildInfraFailure<'_>,
+    events: &[(u64, Event)],
 ) -> Result<(), OpsError> {
     let (parent, plan, u, child, now) = (f.parent, f.plan, f.unit, f.child, f.now);
     let task_id = parent.id;
-    let events = store.events_for(task_id)?;
-    let retries = task_ops::tree::child_infra_retries(&events, &u.id);
-    let child_id = child.id.to_string();
+    let retries = task_ops::tree::child_infra_retries(events, &u.id);
     let mut block_reason = f.failure.reason.clone();
     if retries < task_core::tree::MAX_CHILD_INFRA_RETRIES {
-        let decisions = task_ops::tree::answered_decisions(store, task_id, &u.needs_decisions)?
-            .unwrap_or_default();
-        let built = match plan.spec.units.iter().find(|s| s.key == u.key) {
-            None => Err(format!("unit {} is not in the active plan", u.key)),
-            Some(unit_spec) => task_ops::tree::build_child_task(
-                store, parent, &plan.id, unit_spec, &decisions, roles, genres, now,
-            ),
-        };
-        match built {
-            Ok((mut next, _downgrades)) => {
-                let attempt = task_ops::tree::child_attempts(&events, &u.key) + 1;
-                if let Some(tree) = next.tree.as_mut() {
-                    // 基点は同じ（親のブランチは段階の途中では動かない。ADR-0079 D6）。
-                    tree.base_commit =
-                        task_core::tree::child_base_commit(child).map(str::to_string);
-                    if let Some(pu) = tree.parent_unit.as_mut() {
-                        pu.attempt = attempt;
-                    }
-                }
-                let depth = task_core::tree::depth_of(&next);
-                let mut row = u.clone();
-                row.child_task_id = Some(next.id.to_string());
-                row.updated_at = f.at.clone();
+        match recreated_child(store, roles, genres, parent, plan, u, child, events, now)? {
+            Ok(next) => {
+                let (attempt, next_id) = (next.attempt, next.child.id);
                 let parent_events = vec![
                     Event::WorkUnitTransitioned {
                         work_unit_id: u.id.clone(),
@@ -119,12 +146,7 @@ fn recreate_or_block(
                         reason: task_ops::tree::CHILD_INFRA_RETRY_REASON.to_string(),
                         run_id: None,
                     },
-                    Event::ChildTaskCreated {
-                        plan_id: plan.id.clone(),
-                        unit_key: u.key.clone(),
-                        child_task_id: next.id,
-                        depth,
-                    },
+                    next.created,
                     Event::worker_progress(
                         String::new(),
                         format!(
@@ -133,8 +155,15 @@ fn recreate_or_block(
                         ),
                     ),
                 ];
-                if store.tree_child_create(task_id, &next, row, parent_events, Some(&child_id))? {
-                    tracing::warn!(%task_id, work_unit = %u.key, failed_child = %child.id, child_id = %next.id, attempt, "the child task failed for an infrastructure reason; recreated it from the same unit (ADR-0079 D9)");
+                let prev = child.id.to_string();
+                if store.tree_child_create(
+                    task_id,
+                    &next.child,
+                    next.unit,
+                    parent_events,
+                    Some(&prev),
+                )? {
+                    tracing::warn!(%task_id, work_unit = %u.key, failed_child = %child.id, child_id = %next_id, attempt, "the child task failed for an infrastructure reason; recreated it from the same unit (ADR-0079 D9)");
                 }
                 return Ok(());
             }
@@ -146,16 +175,19 @@ fn recreate_or_block(
     let attempts = retries + 1;
     let what =
         format!("基盤の失敗で終わりました（自動の作り直し {retries} 回の後。計 {attempts} 回）");
-    block(store, f, &what, block_reason)
+    block(store, f, &what, block_reason, 0)
 }
 
 /// unit を `blocked(infra)`（reason `child_infra_failed`）にし、障害通知（`TaskFailed`、key `tree-infra:<unit id>:<子 id>`）を
-/// 1 件出す。段階は完了しない（親は `ready` のまま待つ）。同じ段階の他の unit・兄弟の子は止めない。`what` は子の終わり方の句。
+/// 1 件出す。段階は完了しない（親は `ready` のまま待つ）。同じ段階の他の unit・兄弟の子は止めない。`what` は子の終わり方の句、`blocks` は
+/// この版でこれまでに `blocked(infra)` になった回数。2 回目からは key の末尾に回数を付ける（通知は同じ key を捨てるので、同じ子の
+/// rereview・reopen がまた失敗したときに出なくなる。ADR 2026-12-16-blocked-infra-unit-retry D5）。
 fn block(
     store: &SqliteStore,
     f: &ChildInfraFailure<'_>,
     what: &str,
     reason: String,
+    blocks: u32,
 ) -> Result<(), OpsError> {
     let (parent, u, child, now) = (f.parent, f.unit, f.child, f.now);
     let task_id = parent.id;
@@ -165,7 +197,7 @@ fn block(
     row.clear_lease();
     row.updated_at = f.at.clone();
     let body = format!(
-        "障害（infra）: 子 task「{}」が{what}: {reason}。unit {} は blocked(infra)、親「{}」の段階 {} は止まり、兄弟は続きます。再試行は人の操作で（ADR-0079 D9）。",
+        "障害（infra）: 子 task「{}」が{what}: {reason}。unit {} は blocked(infra)、親「{}」の段階 {} は止まり、兄弟は続きます。原因を直したら、親の task の画面の「この unit をやり直す」で再開してください（子 task を直接 rereview・reopen しても戻ります）。",
         child.title,
         u.key,
         parent.title,
@@ -189,9 +221,13 @@ fn block(
     )?;
     let child_id = child.id;
     tracing::error!(%task_id, work_unit = %u.key, %child_id, "the child task failed again for an infrastructure reason; the unit is blocked(infra) and a failure notification is raised (ADR-0079 D9)");
+    let key = match blocks {
+        0 => format!("tree-infra:{}:{child_id}", u.id),
+        n => format!("tree-infra:{}:{child_id}:{}", u.id, n + 1),
+    };
     if let Err(e) = store.notification_upsert_pending(
         NotificationKind::TaskFailed,
-        &format!("tree-infra:{}:{child_id}", u.id),
+        &key,
         &body,
         parent.project_id,
         now,

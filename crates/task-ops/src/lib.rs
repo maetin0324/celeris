@@ -91,6 +91,7 @@ pub mod tree_plan;
 pub mod tree_view;
 pub mod triage_match;
 pub mod unblocks;
+pub mod unit_retry;
 pub mod unit_task_deps;
 pub mod view;
 pub mod wait;

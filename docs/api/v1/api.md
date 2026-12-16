@@ -3,6 +3,10 @@
 実行・計画・木・決定の要求のエンドポイントは §3.125 にある。
 
 - 状態: **Accepted**（人間の決定 H1 / H5〜H7。celeris 側の ADR-0013、GUI 側の ADR-GUI-0001）。改訂日 2026-09-14
+- 改訂: 2026-12-16（ADR 2026-12-16-blocked-infra-unit-retry）— **追加。v1 のまま**。エンドポイント 249
+  `POST /tasks/{id}/work-units/{wu_id}/retry`（§3.126.24）と code `work_unit_not_found`（404）を足した。木の子 task の基盤の失敗で
+  `blocked(infra)` になった unit を人がやり直す。子 task が直接 rereview・reopen されたときは、unit は次の tick で `running` に戻る
+  （`work_unit_transitioned` の `reason` に `child_infra_manual_retry` と `child_resumed` を足した）。
 - 改訂: 2026-11-24（ADR 2026-11-23-project-observability-publish）— **追加。v1 のまま**。エンドポイント 246〜248（§3.135）を足した:
   246 `GET /projects/{id}/overview`（`ProjectOverview`。14 項目・印 4 語〈`confirmed`・`estimated`・`needs_decision`・`contradicted`〉・強い警告・
   drill-down の link 7 種 `ProjectOverviewLink`。読むだけ）、247 `POST /chat/threads/{t}/messages/{m}/review`（人の token だけが chat の案を
@@ -312,6 +316,7 @@ token_file = "api.token"
 | `path_forbidden` | 403 | ファイル系: ワークスペース外・symlink 越え・不正な `run_id`（§3.8） |
 | `task_not_found` | 404 | タスクが無い |
 | `run_not_found` / `artifact_not_found` / `file_not_found` | 404 | run ディレクトリ / 成果物の添字 / ファイルが無い |
+| `work_unit_not_found` | 404 | その task に、その id の WorkUnit が無い（§3.126.24） |
 | `not_found` | 404 | 未定義のパス |
 | `org_node_not_found` / `project_not_found` / `milestone_not_found` | 404 | 組織のノード / 案件 / 途中目標が無い（ADR-0033、§3.42〜3.49。ULID でない案件・途中目標の id もここ） |
 | `report_not_found` | 404 | 報告が無い（ADR-0033 D3、§3.50〜3.53。ULID でない id もここ） |
@@ -352,6 +357,8 @@ token_file = "api.token"
 | `Conflict{expected, actual}` | 409 `conflict` | `expected`, `actual` |
 | `ProjectNotFound(id)` / `MilestoneNotFound(id)` | 404 `project_not_found` / `milestone_not_found` | — |
 | `InvalidLifecycle{..}` | 409 `invalid_transition` | `trigger` |
+| `WorkUnitNotFound{task_id, work_unit_id}` | 404 `work_unit_not_found` | — |
+| `WorkUnitNotRetryable{key, reason}` | 409 `invalid_transition` | `detail` に理由（日本語）、`trigger` = `work_unit_retry` |
 | `DecisionNotFound(id)` | 404 `decision_not_found` | — |
 | `DecisionNotOpen{status, ..}` | 409 `decision_not_open` | `decision_status` |
 | `TreeAdopt{conflict, code, ..}` | 409（`conflict`）/ 422 の `adopt_*`（§3.125.4） | — |
@@ -638,6 +645,7 @@ token_file = "api.token"
 | 246 | GET | `/projects/{id}/overview` | 案件の概要（14 項目・印・強い警告・drill-down の link。読むだけで何も書かない。ADR 2026-11-23-project-observability-publish D1。§3.135.1） | `ProjectOverview` | `handlers/project_overview.rs` + `task_ops::project_overview` |
 | 247 | POST | `/chat/threads/{t}/messages/{m}/review` | chat の案を人が採用・却下・コメントする（`adopt`・`reject`・`comment`。人の token だけ、他は 403 `proposal_verdict_requires_human`。D2.1。§3.135.2） | 202 `ChatPostMessageResponse` | `crate::chat::proposal_review` + `task_core::proposal_review` |
 | 248 | GET | `/tasks/{id}/publish/{manifest_id}` | publish manifest の表示（claims → evidence → 再現条件 → limitations・未解決 → 人の署名。検査と署名の状態は読むたびに導く。D3。§3.135.3） | `ManifestView` | `decisions.rs` + `crate::publish` + `task_core::publish` |
+| 249 | POST | `/tasks/{id}/work-units/{wu_id}/retry` | 木の子 task の基盤の失敗で `blocked(infra)` になった unit をやり直す（ADR 2026-12-16-blocked-infra-unit-retry。§3.126.24）（**管理系**。CoS は EXCLUDED `human_only`） | `UnitRetryResult` | `task_ops::unit_retry::retry_blocked_unit` |
 
 browser の制御（`crate::browser_control`）の 6 本は、route を定数 `BASE`（`/api/v1/tasks/{id}/browser/control/{run}/{session}`）と `format!` で組み立てて登録している（`browser_control.rs` の `routes()`）。詳細は `docs/guides/browser-capability.md`。
 
@@ -3468,6 +3476,30 @@ CoS の `local.settings_put` は `cluster.settings_put` と同じ `OperationAudi
 （target は `local` / `local`）。書いた後に `AdminRequest::LocalSettingsChanged` を admin チャネルに送る（返事は待たない）。
 `workspace_root` の変更は新しい task の足回りだけに効き（`apply = "new_tasks"`）、`max_concurrency` は次の tick から
 （`apply = "next_tick"`）。クエリは受け付けない。
+
+#### 3.126.24 `POST /tasks/{id}/work-units/{wu_id}/retry` → 200 `UnitRetryResult`（管理系）
+
+ADR 2026-12-16-blocked-infra-unit-retry。木の子 task が基盤の失敗で終わり、自動のやり直しも終わって `blocked(infra)` になった
+kind task の unit を、人がやり直す。`{id}` は計画を持つ親の task、`{wu_id}` は `ExecutionWorkUnitView.id`。クエリは受け付けない。
+
+- 本文（省略可）`UnitRetryBody`: `expected_child_task_id?`（画面で見た unit の子 task の id。今の子と違えば 409）。未知の欄は 400。
+- 応答 `UnitRetryResult`: `task_id`・`work_unit_id`・`unit_key`・`action`・`child_task_id`（これから走る子）・`previous_child_task_id`
+  （失敗していた子）。unit は `running` になっている。`action` は server が子の events から決める。
+
+| `action` | いつ | すること |
+|---|---|---|
+| `rereview` | 子が reviewer に判定されずに終わり、rereview できる | 同じ子を `reviewing` に戻す。worker の run は起きない。`child_task_id` は `previous_child_task_id` と同じ |
+| `recreate` | それ以外の失敗 | 同じ unit から新しい子 task を 1 つ作る（attempt + 1、同じ基点）。元の子と branch は残る |
+
+- 404: `task_not_found`、`work_unit_not_found`（その task の unit でない id を含む）。
+- 409 `invalid_transition`（何も書かない。`detail` に理由）: unit が `blocked(infra)` でない（もうやり直された・計画が替わった）、
+  `expected_child_task_id` が違う、子が `failed` でない（直接 rereview・reopen された）、親が終端、計画の承認・途中確認・段階の人の
+  review を待っている、計画の作り直しを待っている、unit が待つ決定に答えが無い、読んだ後に状態が変わった。同時に届いた 2 つの要求は
+  片方だけが通り、子は 1 つしか増えない。
+- 422 `validation`: unit の今の定義から子 task を組み立てられない。
+- 自動の上限との関係: 人のやり直しは自動のやり直しの回数に数えない。一度 `blocked(infra)` になった unit の子がまた基盤の失敗で
+  終わると、自動ではやり直さずに `blocked(infra)` に戻し、障害通知を 1 件出す（計画の版が替わると数え直す）。
+- 子 task を直接 rereview・reopen しても、unit は次の tick で `running` に戻り、子が `done` になれば `done` になる。
 
 ### 3.127 モデル catalog（ADR 2026-10-06 D4 / D5）
 

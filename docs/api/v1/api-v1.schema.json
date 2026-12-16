@@ -35695,6 +35695,74 @@
         }
       ]
     },
+    "UnitRetryAction": {
+      "description": "やり直しの形（D2）。",
+      "oneOf": [
+        {
+          "const": "rereview",
+          "description": "同じ子の判定だけをやり直した（worker run は起きない）。",
+          "type": "string"
+        },
+        {
+          "const": "recreate",
+          "description": "同じ unit から新しい子 task を作った。",
+          "type": "string"
+        }
+      ]
+    },
+    "UnitRetryBody": {
+      "additionalProperties": false,
+      "description": "`POST /tasks/{id}/work-units/{wu_id}/retry` の本文（省略可）。",
+      "properties": {
+        "expected_child_task_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "見ている unit の子 task の id。今の子と違えば 409（その間に別のやり直しで子が替わった）。省略すると照合しない。"
+        }
+      },
+      "type": "object"
+    },
+    "UnitRetryResult": {
+      "description": "`POST /tasks/{id}/work-units/{wu_id}/retry` の応答。unit は `running` になっている。",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/UnitRetryAction"
+        },
+        "child_task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "これから走る子 task（`rereview` なら `previous_child_task_id` と同じ）。"
+        },
+        "previous_child_task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "基盤の失敗で終わっていた子 task。"
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "計画を持つ task（親）。"
+        },
+        "unit_key": {
+          "type": "string"
+        },
+        "work_unit_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "work_unit_id",
+        "unit_key",
+        "action",
+        "child_task_id",
+        "previous_child_task_id"
+      ],
+      "type": "object"
+    },
     "UnitWait": {
       "description": "待っている WorkUnit 1 件（D8/D9）。",
       "properties": {
@@ -37335,6 +37403,13 @@
     "trusted_device_verify": {
       "$ref": "#/$defs/TrustedDeviceVerifyBody"
     },
+    "unit_retry": {
+      "$ref": "#/$defs/UnitRetryBody",
+      "description": "ADR 2026-12-16-blocked-infra-unit-retry D1: `POST /tasks/{id}/work-units/{wu_id}/retry` の本文と応答。"
+    },
+    "unit_retry_result": {
+      "$ref": "#/$defs/UnitRetryResult"
+    },
     "work_unit_check_log": {
       "$ref": "#/$defs/WorkUnitCheckLog",
       "description": "2026-10-04 統合の検査の進み具合 D3: `GET /tasks/{id}/work-units/{wu_id}/check-log`。"
@@ -37511,6 +37586,8 @@
     "plan_gate",
     "tree_adopt",
     "tree_adopt_result",
+    "unit_retry",
+    "unit_retry_result",
     "execution_metrics",
     "metrics_scratch",
     "browser_request",

@@ -834,7 +834,8 @@ impl Dispatcher {
     /// ADR-0079 D4 (4)・(5) / D5（Phase R1b）: 木の照合（tick ごと。決定的、LLM なし）。終わっていない
     /// kind task の unit を持つ Task ごとに:
     /// 1. 子の状態を unit に写す（子 done → unit done〈決定の待ちがあれば `blocked(decision)`。付記 2026-12-09 6.〉、
-    ///    子 failed / cancelled → unit failed。非終端は running のまま）。unit が done になったら、それを待っていた unit を ready にする。
+    ///    子 failed / cancelled → unit failed。非終端は running のまま。`blocked(infra)` の unit も、子が直接やり直されたら子を追う
+    ///    〈ADR 2026-12-16-blocked-infra-unit-retry D4〉）。unit が done になったら、それを待っていた unit を ready にする。
     /// 2. ready の kind task の unit（依存は `newly_ready` が満たした、段階は現在の段階）で、`needs_decisions`
     ///    がすべて回答済みで、`max_parallel_child_tasks` に空きがあるものから子 task を 1 トランザクションで作る。
     ///
@@ -872,8 +873,8 @@ impl Dispatcher {
                 let events = self.store.events_for(task_id)?;
                 self.human_gate_hold(&parent, &plan, &events)
             };
-            // 1. 子の状態の写し。
-            let mut units = self.store.work_units_for(task_id)?;
+            // 1. 子の状態の写し（`blocked(infra)` の unit は、子が直接 rereview・reopen されていれば `running` に戻して写す）。
+            let mut units = crate::tree_child_infra::following_units(&self.store, task_id)?;
             let mut changed = false;
             for u in units.iter().filter(|u| {
                 u.kind == task_core::WorkUnitKind::Task

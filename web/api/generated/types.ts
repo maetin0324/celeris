@@ -7048,6 +7048,21 @@ export type UnitDeclared = "leaf" | "task";
 
 export type UnitGateAction = "promoted" | "auto_leaf" | "decision" | "kept_task" | "demoted";
 
+export type UnitRetryAction = "rereview" | "recreate";
+
+export type UnitRetryBody = {
+  "expected_child_task_id"?: TaskId | null;
+};
+
+export type UnitRetryResult = {
+  "action": UnitRetryAction;
+  "child_task_id": TaskId;
+  "previous_child_task_id": TaskId;
+  "task_id": TaskId;
+  "unit_key": string;
+  "work_unit_id": string;
+};
+
 export type UnitWait = {
   "key": string;
   "stage"?: string | null;

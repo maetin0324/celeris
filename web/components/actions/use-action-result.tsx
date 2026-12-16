@@ -18,8 +18,10 @@ function errorMessage(error: unknown): Pick<ActionResult, "message" | "status" |
   if (!(error instanceof ApiError)) return { message: "操作に失敗しました" };
   if (error.kind === "timeout" || error.kind === "network" || error.kind === "aborted")
     return { message: "結果を確認できません。再取得して状態を確認してください。", uncertain: true };
-  if (error.status === 409) return { message: "状態が変わりました。最新の状態を確認してください。", status: 409 };
   const body = error.body;
+  const problem = body && typeof body === "object" ? (body as Record<string, unknown>) : undefined;
+  if (error.status === 409)
+    return { message: "状態が変わりました。最新の状態を確認してください。", status: 409, problem };
   const detail =
     typeof body === "string"
       ? body
@@ -28,7 +30,6 @@ function errorMessage(error: unknown): Pick<ActionResult, "message" | "status" |
           (body as Record<string, unknown>).message ??
           (body as Record<string, unknown>).error)
         : null;
-  const problem = body && typeof body === "object" ? (body as Record<string, unknown>) : undefined;
   return { message: typeof detail === "string" ? detail : "操作に失敗しました", status: error.status, problem };
 }
 

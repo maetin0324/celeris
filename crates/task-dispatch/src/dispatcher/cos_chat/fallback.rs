@@ -39,7 +39,7 @@ use rusqlite::Connection;
 use serde_json::json;
 use task_core::chat::{ChatActor, ChatCard};
 use task_core::{NoticeId, SqliteStore, TaskId};
-use task_ops::cos_first_response::{FirstResponseWait, parse_ts};
+use task_ops::cos_first_response::{FirstResponseWait, at_once, parse_ts};
 use task_ops::human_inbox::{InboxItem, InboxKind};
 use time::OffsetDateTime;
 
@@ -96,14 +96,9 @@ pub(crate) fn unavailable_reason(
     after_secs: u64,
     now: OffsetDateTime,
 ) -> Option<String> {
-    if !enabled {
-        return Some("CoS が無効（cos.enabled=false）".into());
-    }
-    // ADR 2026-11-11-cos-skill-sync 付記 A4: the notice that CoS runs are held never waits on CoS.
-    if c.notice_group.as_deref() == Some(task_ops::cos_skill_gate::HOLD_NOTICE_GROUP) {
-        return Some(
-            "CoS の run が止まっていることの知らせ（止まっている CoS には回さない）".into(),
-        );
+    // CoS disabled, or ADR 2026-11-11-cos-skill-sync 付記 A4: the notice that CoS runs are held.
+    if let Some(reason) = at_once(enabled, c.notice_group.as_deref()) {
+        return Some(reason);
     }
     let arrived = parse_ts(&c.created_at)?;
     let wait = if c.run_id.is_some() {
@@ -165,12 +160,11 @@ pub(crate) fn candidates(db: &Path) -> Result<Vec<FallbackCandidate>, String> {
              (SELECT MIN(COALESCE(t.started_at,i.created_at)) FROM chat_runs t \
               WHERE t.thread_id=i.thread_id AND t.state IN ('queued','running','stopping') \
               AND t.run_id IS NOT i.run_id),\
-             (SELECT MAX(t.finished_at) FROM chat_runs t WHERE t.thread_id=i.thread_id),\
-             f.group_key \
+             (SELECT MAX(t.finished_at) FROM chat_runs t WHERE t.thread_id=i.thread_id),f.group_key \
              FROM cos_inbox_items i \
              LEFT JOIN chat_runs r ON r.run_id=i.run_id \
-             LEFT JOIN cos_notification_routes n ON n.item_id=i.id \
-             LEFT JOIN feed_notices f ON i.source_kind='notice' AND f.id=i.source_key \
+             LEFT JOIN cos_notification_routes n ON n.item_id=i.id LEFT JOIN feed_notices f \
+             ON i.source_kind='notice' AND f.id=i.source_key \
              WHERE i.state IN ('pending','running') AND (n.route IS NULL OR n.route='fallback') \
              ORDER BY i.created_at,i.id",
         )
@@ -510,7 +504,7 @@ impl CosChatLaunch {
     /// One fallback pass. Errors are logged per item and retried next tick;
     /// they never create a new wait.
     pub(crate) fn triage_fallback(&mut self, dispatcher: &Dispatcher, now: OffsetDateTime) {
-        let enabled = self.config.enabled;
+        let (enabled, after_secs) = (self.config.enabled, self.config.triage.fallback_after_secs);
         // D4: CoS writes the summary later, once it runs again (capacity wait, a slow run). Not
         // when CoS is disabled or its launch is known to fail: a request would only fail too.
         let summary_on = enabled && self.config.unavailable_reason.is_none();
@@ -524,7 +518,6 @@ impl CosChatLaunch {
                 return;
             }
         };
-        let after_secs = self.config.triage.fallback_after_secs;
         let due: Vec<(FallbackCandidate, String)> = found
             .into_iter()
             .filter_map(|c| {

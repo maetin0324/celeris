@@ -50,6 +50,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import pilot_daemon  # noqa: E402
 import pilot_drain  # noqa: E402
+import pilot_end  # noqa: E402
 import pilot_effect  # noqa: E402  （同じ dir。python3 -I では script の dir が sys.path に無い）
 
 ACTIVE = {"draft", "ready", "running", "blocked", "reviewing"}
@@ -798,7 +799,7 @@ def die(msg):
 
 
 class Trial:
-    pid = None  # 案件の id（run が案件を作るまで None。その間は op open_decisions_at_end を書かない）
+    pid = None  # 案件の id（run が案件を作るまで None。その間は op open_decisions_at_end・open_waits_at_end を書かない）
     def __init__(self, a):
         self.a = a
         self.home = pathlib.Path(a.state).resolve()
@@ -1526,22 +1527,20 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return self.read_db(self.root_rows_full)
 
     def finish(self, end, phase, **detail):
-        """試行の終わり方を決めて ops の最後に op end を書く（end は END_VALUES のどれか。直前に op open_decisions_at_end）。end の時刻
-        （epoch 秒）は end_at に置く（after_end の op runs_after_end が比べる）。"""
+        """試行の終わり方を決めて ops の最後に op end を書く（end は END_VALUES のどれか。直前に note_open_at_end の 2 つの op）。end の
+        時刻（epoch 秒）は end_at に置く（after_end の op runs_after_end が比べる）。"""
         self.end, self.end_phase, self.end_at = end, phase, time.time()
-        self.note_open_decisions_at_end()
+        self.note_open_at_end()
         self.op("end", end=end, phase=phase, **detail)
 
-    def note_open_decisions_at_end(self):
-        """試行の終わり（finish の op end の直前・main の終わり）に案件の open の決定を op に 1 回だけ書く。DB が読めなければ decisions は
-        null で、error に理由を書く（進捗 …/pivot-fix7/driver-end.md）。"""
+    def note_open_at_end(self):
+        """試行の終わり（finish の op end の前・main の finally の trial.stop() の前。daemon が動き一時 DB がある間）に、op
+        open_decisions_at_end（案件の open の決定。一時 DB）と op open_waits_at_end（終端でない task の待ちと開いている受信箱の件。
+        daemon の API の値の写し。付記 2026-12-16（pivot-fix8）D5）をこの順に 1 回だけ書く。中身は pilot_end。"""
         if self.pid is not None and not self.standin_ops("open_decisions_at_end"):
-            try:
-                found = {"decisions": [{k: d[k] for k in ("id", "key", "question", "needed_before", "task_id", "origin", "run_id")}
-                                       for d in self.read_db(project_decisions, self.pid, None, "open")]}
-            except sqlite3.Error as e:  # 開けない DB・decisions の表の無い DB
-                found = {"decisions": None, "error": str(e)}
-            self.op("open_decisions_at_end", end=self.end, **found)
+            self.op("open_decisions_at_end", end=self.end,
+                    **pilot_end.open_decisions(lambda: self.read_db(project_decisions, self.pid, None, "open")))
+            self.op("open_waits_at_end", end=self.end, **pilot_end.open_waits(self.api, self.pid, RETURNED_MARK))
 
     def in_flight(self):
         """案件の走っている run の数 (CoS chat run, runs の行)。chat run は起動済み（または起動前と言い切れない）で終わっていない行
@@ -1989,10 +1988,12 @@ def main():
     try:
         trial.run()
     finally:
-        trial.stop()
-        trial.stop_broker()
-        shutil.rmtree(trial.secret_dir, ignore_errors=True)
-        trial.note_open_decisions_at_end()  # end の前に例外（die の SystemExit を含む）で抜けた試行も、一時 DB を消す前に残す
+        try:  # end の前に例外（die の SystemExit を含む）で抜けた試行も、daemon を止め一時 DB を消す前に残す
+            trial.note_open_at_end()
+        finally:
+            trial.stop()
+            trial.stop_broker()
+            shutil.rmtree(trial.secret_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

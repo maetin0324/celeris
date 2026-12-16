@@ -189,8 +189,7 @@ code は変えていない（この unit の差分は `agent-docs/` だけ）。
 - `cargo fmt --all -- --check`: exit 0。
 - `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0、exit 0（`artifacts/close-out-health.log`）。
 - 関係する試験 `cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(input_offtick) | test(run_prepare) | test(repair_finish) | test(tick_git_stall) | test(structure_guard) | test(health_review) | test(design) | test(planner) | test(reviewer_backoff) | test(reviewer_not_judged) | test(stale_review_findings) | test(review_check_wins) | test(target_sync) | test(eval_trial) | test(health_base_) | test(health_enforce) | test(health_limits) | test(integration_check) | test(offtick_answers) | test(needed_before_hold) | test(parent_evaluation)'`: 448 件のうち 447 件 pass、1 件 fail（exit 100、`artifacts/close-out-tests.log`）。落ちたのは main から入った `eval_trial_dispatch::prep_handoff::eval_trial_waits_for_another_instance_preparing_the_same_trial`（`git pid in the mark`）。この試験は止めた git が gate に着いた（`blocked`）直後に印を読むが、用意の worker は git を起こした後に `git_reporting_pid` の callback で pid を印に書くので、その間に読むと pid が無い（試験の待ちの競合。この task の変更は eval の用意の経路に触れていない）。`--stress-count 15 -E 'test(prep_handoff)'` は 15 回とも pass。この task の試験（`review_input_offtick_` 3・`phase_input_offtick_` 3・`policy_input_offtick_` 4・`run_prepare_` 2）と §27 の `tick_git_stall_repair_finish` の試験は全て pass。
-- `bash scripts/dev/test-affected.sh`: 下の「提出時の HEAD の検査」。
-- `sh scripts/dev/progress-index.sh --check`・`git diff --check`: 下の「提出時の HEAD の検査」。
+- `bash scripts/dev/test-affected.sh`・`sh scripts/dev/progress-index.sh --check`・`git diff --check`: 下の「提出時の HEAD の検査」。
 
 ## 受け入れ条件と証拠（task 全体。提出時の HEAD。基準は git merge-base HEAD main）
 
@@ -202,7 +201,11 @@ code は変えていない（この unit の差分は `agent-docs/` だけ）。
 
 ## 提出時の HEAD の検査（基準は git merge-base HEAD main）
 
-- `bash scripts/dev/test-affected.sh`: 実行中（結果は次の記録 commit で書く）。
+- `bash scripts/dev/test-affected.sh`（WorkUnit の基準 `$CELERIS_WU_BASE` は取り込みの前の base なので、対象は main の側の変更の crate まで広がった: 14 crate・web・ts-verify・runner-tmp・test-affected-list・selfdeploy の試験）: exit 0。nextest 9369 件 pass・35 件 skipped（953 s。上の「close-out」で 1 回落ちた `prep_handoff` の試験もこの run では pass）、doc test は合格、script bundle SKIP 0 件、web の static・typecheck・unit は合格、repo-health は verdict=pass・new=0・worsened=0、全体 2210 s（`artifacts/close-out-affected.log`）。commit 件名 `close-out record: 進捗を完了の形にし、提出時の HEAD の検査の結果を書く` の HEAD で実行した。その後の差分はこの行の記録だけ。
+- `cargo clippy --workspace --all-targets -- -D warnings`・`cargo fmt --all -- --check`: exit 0（上の「close-out」。code はその後変えていない）。
+- `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0。
+- `sh scripts/dev/progress-index.sh --check`: ok（exit 0）。`git diff --check`: exit 0。
+- `git merge-base --is-ancestor main HEAD`: exit 0（提出の直前に main は進んでいない）。
 
 ## 本番への移行
 

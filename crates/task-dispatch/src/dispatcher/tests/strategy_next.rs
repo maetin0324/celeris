@@ -36,7 +36,7 @@ use super::*;
 /// [`Pilot`] の本物の TS bundle の dir をこの process の `CELERIS_SCRIPT_BUNDLE_DIR` に入れる。既に env があれば何もしない
 /// （`None`）。無ければ control-ts の source から `buildBundle` で一時 dir に作り、その dir（drop で消える）を返す。node か
 /// control-ts の `node_modules` が無ければ落ちる（WU の check は先に `pnpm install --offline` を流す）。
-fn bundle_dir_for_this_process() -> Option<tempfile::TempDir> {
+pub(super) fn bundle_dir_for_this_process() -> Option<tempfile::TempDir> {
     const KEY: &str = "CELERIS_SCRIPT_BUNDLE_DIR";
     if std::env::var_os(KEY).is_some_and(|v| !v.is_empty()) {
         return None;

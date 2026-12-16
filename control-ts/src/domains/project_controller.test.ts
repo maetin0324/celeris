@@ -2075,9 +2075,13 @@ describe("project_controller checkpoint during the next version", () => {
     const q = decide(s);
     expect(q.explanation.rule_id).toBe("pc/review-failed/strategy-next");
     expect(launched(q).key).toBe("outcome:o1:2");
-    // 起票の後も旧 root の due は評価に出さない（R2 を見守る）。
+    // 起票の後も旧 root の due は評価に出さない（R2 を見守る）。判断の履歴の窓（Rust の DECISION_HISTORY）から replan の行が
+    // 外れても、R2 が R1 を続ける root なので同じ。
     push(s, asDecision(q, "l2"));
-    s.roots.push(root("R2", "outcome:o1:2", { status: "running", reviewer_passed: false, integrated: false }));
+    s.roots.push(
+      root("R2", "outcome:o1:2", { status: "running", reviewer_passed: false, integrated: false, continues_root_ids: ["R1"] }),
+    );
+    s.decisions = s.decisions.filter((d) => d.id !== "r1");
     s.checkpoints!.push(v1cp("R2", { strategy_ref: V2_REF, strategy_version: 2, strategy_candidate: "batch-small-writes" }));
     expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
     // 走っている R2 に due が立てば、R2 は今までどおり評価に出す（R1 は出さない）。

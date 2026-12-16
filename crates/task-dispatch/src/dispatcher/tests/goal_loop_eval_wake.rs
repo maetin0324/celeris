@@ -9,11 +9,13 @@
 //!   同じ event の再配送で増えない、mode `off` の案件には入らない、外からの入力として数えない。既存の `project_wake_kind_*`
 //!   は kind ごとに 1 種の event しか流さず、`ArtifactProduced` を流す試験は無い（wake を作らないことも確かめていない）。
 //! - `goal_loop_eval_wake_review_failed_pivot_without_cron_launches_attempt_2`: cron の wake が無い案件（試行の daemon と同じ）で、
-//!   9b の経路（試行 1 の root が review 不合格 → v2 の承認 → 途中評価の side run）の最終の記録の後の tick が
-//!   `pc/checkpoint/act` と `pc/review-failed/strategy-next` を判断し、試行 2 の root を起票する。既存の
-//!   `goal_loop_strategy_root_pivot_review_failed_v1_root_then_v2_root_runs_the_other_candidate` は評価の後を 6 時間ごとの
-//!   cron の wake で進めるので、評価の記録が controller を起こさない不具合（WU standin-e2e-b の stub の試行が `end=wall_limit`
-//!   で切れた原因）を検出しなかった。
+//!   9b の経路（試行 1 の root が review 不合格 → v2 の承認・Critic）の後の event 由来の wake の tick が
+//!   `pc/review-failed/strategy-next` を判断し、試行 2 の root を起票する。付記 2026-12-16（pivot-fix8）D3 で、9b が次の版を
+//!   頼んだ root は途中評価に出さなくなったので、この経路に評価の side run と `pc/checkpoint/act` は無い（評価の記録の wake は
+//!   上の `goal_loop_eval_wake_final_record_wakes_once_and_nothing_else` が wake の作成と controller の判断 1 回を確かめる）。
+//!   既存の `goal_loop_strategy_root_pivot_review_failed_v1_root_then_v2_root_runs_the_other_candidate` は 6 時間ごとの cron の
+//!   wake で進めるので、cron の無い試行の daemon で起票まで進むか（WU standin-e2e-b の stub の試行が `end=wall_limit` で
+//!   切れた種類の止まり）を検出しない。
 
 use super::*;
 use task_core::project_wake::is_external_input;
@@ -168,8 +170,7 @@ async fn goal_loop_eval_wake_final_record_wakes_once_and_nothing_else() {
 
 /// 付記 2026-12-09 (3)(5) の 9b の経路を cron の wake なしで通す: 試行 1 の root が決定的 check の不合格で review に落ちて
 /// failed → `pc/review-failed/strategy-replan` → 台本の CoS の v2（A を反証、B を selected）→ 人の承認・Critic →
-/// `pc/checkpoint/evaluate` → 評価の side run の最終の記録 → wake `evaluation_recorded` → `pc/checkpoint/act` →
-/// `pc/review-failed/strategy-next` で試行 2 の root（B）。
+/// 旧 root の途中評価を挟まず（付記 2026-12-16（pivot-fix8）D3）`pc/review-failed/strategy-next` で試行 2 の root（B）。
 #[tokio::test]
 async fn goal_loop_eval_wake_review_failed_pivot_without_cron_launches_attempt_2() {
     let test = "goal_loop_eval_wake_review_failed_pivot_without_cron_launches_attempt_2";
@@ -213,70 +214,25 @@ async fn goal_loop_eval_wake_review_failed_pivot_without_cron_launches_attempt_2
     let s2 = p
         .approved_v2(&root, v1, "pc/review-failed/strategy-replan", &refute_in)
         .await;
-    let (doc2, v2) = (s2.doc.clone(), &s2.v2);
+    let v2 = &s2.v2;
 
-    // 4. 規則 6b の `pc/checkpoint/evaluate`（v2 の反証の trigger）。
+    // 4. cron の wake も外からの wake も足さずに流す。v2 の承認・Critic の後の event 由来の wake の tick で、規則 6b は旧 root を
+    //    評価に出さず（D3）、9b の `pc/review-failed/strategy-next` が試行 2 の root を起票する。
     let before_v2 = p.decisions().len();
     p.run_without_cron(p.secs() + HOUR);
-    let (evaluate_id, _, _) = p
+    let after_rules: Vec<String> = p
         .decisions_after(before_v2)
         .into_iter()
-        .find(|(_, rule, _)| rule == "pc/checkpoint/evaluate")
-        .unwrap_or_else(|| panic!("規則 6b evaluates the failed root: {:?}", p.rules()));
-    assert_eq!(p.controller_roots(doc1.id).len(), 1);
-
-    // 5. 評価の side run（stub reviewer）。最終の記録が wake `evaluation_recorded` を 1 件作る。
-    let evaluation = json!({
-        "schema": pc::EVALUATION_SCHEMA,
-        "verdict": "off_track", "next": "pivot",
-        "axes": {"execution": "partial", "epistemic": "advanced", "goal": "not_met"},
-        "measured": [], "learned": [],
-        "refuted": [{
-            "hypothesis": "h-cycle-edges",
-            "statement": format!("A（{A}）を実行した root は決定的 check が落ちて review で不合格になり、v2 が反証 {REFUTE} で A を却下した"),
-            "references": [
-                {"kind": "task", "task_id": root.id.to_string()},
-                {"kind": "artifact", "task_id": doc2.id.to_string(), "name": v2.name, "sha256": v2.sha256}
-            ]
-        }],
-        "uncertainty": [],
-        "reason": "v1 の root は決定的 check の不合格で review に落ちた。A の仮説は反証され、v2 が B を選んだ",
-    });
-    let record = p.run_evaluation(&root, &evaluate_id, evaluation).await;
-    assert_eq!(record["status"], "checked", "{record}");
-    let final_name = pc::evaluation_artifact_name(&evaluate_id);
-    let final_event = artifact_event_id(&p.store, root.id, &final_name);
-
-    // 6. cron の wake も外からの wake も入れずに流す。評価の記録の wake の tick で規則 1d の `pc/checkpoint/act`、
-    //    続いて 9b の `pc/review-failed/strategy-next` が試行 2 の root を起票する。
-    let evaluated = p.decisions().len();
-    p.run_without_cron(p.secs() + HOUR);
-    let after_eval = p.decisions_after(evaluated);
-    let after_rules: Vec<String> = after_eval.iter().map(|(_, r, _)| r.clone()).collect();
-    let eval_wakes = p.wakes_of(ProjectWakeKind::EvaluationRecorded);
-    assert_eq!(eval_wakes.len(), 1, "{eval_wakes:?}");
-    assert_eq!(
-        eval_wakes[0].wake_key,
-        format!("evaluation_recorded:{}:{final_event}", root.id)
+        .map(|(_, r, _)| r)
+        .collect();
+    assert!(
+        !after_rules.iter().any(|r| r.starts_with("pc/checkpoint/")),
+        "{after_rules:?}"
     );
-    let act_id = after_eval
-        .iter()
-        .find(|(_, r, _)| r == "pc/checkpoint/act")
-        .map(|(id, _, _)| id.clone())
-        .unwrap_or_else(|| panic!("規則 1d acts on the evaluation: {after_rules:?}"));
-    assert_eq!(
-        eval_wakes[0].consumed_by.as_deref(),
-        Some(act_id.as_str()),
-        "the evaluation record wakes the act: {after_rules:?}"
-    );
-    let pos = |r: &str| {
+    assert!(
         after_rules
             .iter()
-            .position(|x| x == r)
-            .unwrap_or_else(|| panic!("{r}: {after_rules:?}"))
-    };
-    assert!(
-        pos("pc/checkpoint/act") < pos("pc/review-failed/strategy-next"),
+            .any(|r| r == "pc/review-failed/strategy-next"),
         "{after_rules:?}"
     );
     let roots = p.controller_roots(doc1.id);

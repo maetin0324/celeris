@@ -956,13 +956,16 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
   //     付記 2026-12-16（pivot-fix8）D3: review 不合格で終わり、規則 9b が次の版（key strategy_next:<root>）を頼んだ root は
   //     評価に出さない。その失敗への対応は 9b の版の鎖（次の版の文書 → strategy-approve-v<n> → 次の試行）が受け持ち、次の版の
   //     文書 task は root の子なので、その文書が旧 root に立てる due（trigger の種類によらない）の評価は同じ依頼の重複になる。
+  //     snapshot の判断の履歴は直近の件数で切られる（Rust の DECISION_HISTORY）ので、9b が次の版で次の試行を起票した後
+  //     （その root の continues_root_ids に旧 root がある）も、replan の行が窓の外に出たかによらず評価に出さない。
   const nextVersionAsked = (c: SnapshotCheckpoint) => {
     const r = s.roots.find((x) => x.id === c.root_id);
     return (
       r !== undefined &&
       TERMINAL.has(r.status) &&
       r.failure_class === "review_failed" &&
-      replanOf(strategyNextKey(r.id)) !== undefined
+      (replanOf(strategyNextKey(r.id)) !== undefined ||
+        s.roots.some((x) => x.continues_root_ids.includes(r.id)))
     );
   };
   let evalRoot: SnapshotCheckpoint | null = null;

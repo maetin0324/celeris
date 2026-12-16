@@ -20,8 +20,8 @@ updated: 2026-12-16
 
 ## 出典と読み方
 - 本番 DB は直接読まなかった。読んだのは昇格の前の DB の写し
-  `/local/celeris/state/backups/20261216-130728-pre-<release>.sqlite3`（12-16 13:07Z の昇格の前の backup。file 名の release は fixture の `source` に全桁で書いた）を、
-  python の sqlite3 で `mode=ro&immutable=1` で開いたもの。read-only の API は worker の run から token が無く使えなかった（無 token の GET は 401）。
+  `/local/celeris/state/backups/20261216-130728-pre-<release>.sqlite3`（12-16 13:07Z の昇格の前の backup）を、
+  python の sqlite3 で `mode=ro&immutable=1` で開いたもの（file 名の全桁は fixture の最上位の `source_db`）。read-only の API は worker の run から token が無く使えなかった（無 token の GET は 401）。
   運用者の token は使っていない。
 - 使った表: `tasks`・`events`（seq 0 の created、`cos_operation` の reason、`transitioned` の done）・`runs.usage_json`・
   `root_done_summaries`・`chat_messages`（CoS の thread 01M5JJTVPW15CKFRCA0FAYCHK4「CoS: celeris の自己改善」）。
@@ -30,7 +30,17 @@ updated: 2026-12-16
   CoS の返答から書いた要旨で、出典は chat の seq で示す。
 
 ## fixture の schema
-ファイルは JSON の配列。1 要素が 1 件の出来事。実記録 122 件、synthetic 11 件（対照例 8 場合）。並びは `at` の昇順（実記録）、その後に synthetic。
+ファイルは JSON の object で、最上位の欄は次の 4 つ。出来事は `events` の配列に入れ、1 要素が 1 件の出来事。
+実記録 122 件、synthetic 11 件（対照例 8 場合）。並びは `at` の昇順（実記録）、その後に synthetic。
+
+| 最上位の欄 | 型 | 意味 |
+|---|---|---|
+| `schema` | 文字列 | 形の版。今は `decision_loop.timeline/1` |
+| `source_db` | 文字列 | 読んだ DB の写しの path と開き方 |
+| `period` | `{from, to}` | 実記録の `at` の最小と最大 |
+| `events` | 配列 | 出来事（下の表の欄を持つ object） |
+
+`events` の要素の欄:
 
 | 欄 | 型 | 意味 |
 |---|---|---|
@@ -55,7 +65,7 @@ updated: 2026-12-16
 
 | objective | 中身 | 起点 |
 |---|---|---|
-| `obj:nfs-tick-git-stall` | tick の中の同期 git が NFS で止まる件（(b)〜(h)、(d) の提案 1〜4、01M9X57WC6NW を含む） | 12-13 04:44Z の昇格の引き渡しの停止 |
+| `obj:nfs-tick-git-stall` | NFS 上の git を tick が同期で待って止まる件（(b)〜(h)、(d) の提案 1〜4、01M9X57WC6NW を含む） | 12-13 04:44Z の昇格の引き渡しの停止 |
 | `obj:reviewer-infra-failure` | reviewer の基盤の失敗（A・B・C、01M9Y6XH2V5Q を含む） | 12-14 23:23Z からの reviewer の起動失敗 |
 | `obj:review-target-advance` | review の途中で対象が進んだときの指摘の引き継ぎ（01M9X8KD9G8T） | 12-15 15:43Z |
 | `obj:generated-artifact-check` | A の gate の失敗（生成物の作り直し漏れ）から起票した 01M9Y7AAMYAY | 12-16 00:53Z |
@@ -145,8 +155,15 @@ updated: 2026-12-16
 synthetic の値（上限 100 USD など）は試験のための仮の値で、自己改善の累計の上限を決めたものではない（上限の値は人が決める。ADR の unit の範囲）。
 
 ## 検査（提出時の HEAD で実行）
-- fixture の読み込みと受け入れ条件の確認（python の json.load、連鎖の task と 4 組の synthetic の有無、人の発言の本文の不在）: 結果は run の報告に書く。
-- `sh scripts/dev/progress-index.sh --check`: 結果は run の報告に書く。
+- 計画の check（`json.load` した object の文字列に 01M9X57WC6NW・01M9Y6XH2V5Q・01M9XHZM5SNR・01M9XHZM6526・01M9X8KD9G8T・01M9XBY5KV3G が在り、
+  `d['events']` の `synthetic` が 8 件以上）: exit 0（synthetic 11 件）。
+  1 回目の提出は最上位が配列で `d['events']` が TypeError になり不合格だった。最上位を object にして `events` に入れ直した。
+- `events` の全 133 件が 8 欄（`at`・`kind`・`task`・`objective`・`fingerprint`・`scope`・`cost_usd`・`source`）を持ち、`kind` と `scope` が上の値の内: 不一致 0 件。
+- (f)(g)(h) の起票（01M9XWG8JJZ4・01M9XWG8JX5A・01M9XWG8KAMG、指紋 `proposal:01M9TKRZ7966:p1#f`〜`#h`）と、それを決めた取り次ぎ（`relay:01M9XW655JNH0S`）が在る。
+- synthetic の 8 場合（4 組）がすべて在る。
+- 人の発言の本文の不在: 写しの `chat_messages` の `role='user'`（12-13 以降、全 thread の 183 件）の、日本語を 8 字以上含む 20 字の区間が
+  fixture とこの文書に現れないこと: 一致 0 件（技術の言い回しが一致した 2 か所を書き換えた後）。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。
 
 ## 提案
 なし。

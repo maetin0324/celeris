@@ -1,10 +1,12 @@
 ---
 title: objective-decision-loop proposal-path milestone-remnant — ADR-0038 の「次の途中目標の提案」の指示文と読み取りを消す
 tasks: [01M9ZQHKGB3RZC2ZCRK17XGM0V]
-status: running
+status: done
 updated: 2026-12-16
 ---
 # milestone-remnant: ADR-0038 の残骸（次の途中目標の提案）を消す
+
+完了日: 2026-12-16。
 
 ADR 2026-12-16-objective-decision-loop D1 の 1 項目。起動の経路が無い ADR-0038 の「次の途中目標の提案」の指示文
 （worker の前置き）と、結果ファイルの `milestone_proposal` の読み取り、`context.milestone_review` の詰め込みを消す。
@@ -61,7 +63,33 @@ ADR 2026-12-16-objective-decision-loop D1 の 1 項目。起動の経路が無�
 
 ## 試験
 
-（repro と fix の commit の後に書く）
+足した試験（`crates/task-worker`。どちらも `decision_loop_root_done_` で始まる）:
+- `protocol::tests::decision_loop_root_done_protocol_schema_has_no_milestone_review`: 生成した protocol schema に
+  `milestone_review`・`milestone_proposal`・`MilestoneReviewContext`・`MilestoneProposal` が無い。
+- `preamble::tests::decision_loop_root_done_preamble_never_asks_for_next_milestone`: 旧い形の `context.milestone_review` を持つ
+  対話 run の文脈を読ませても、前置きに `milestone_proposal`・「次の途中目標の提案」・「途中目標の判定をお願いする返事です」が
+  出ず、`milestone_review` の無い文脈と同じ前置きになる。
+
+消した試験（契約を廃止したため）: `preamble::tests::a_milestone_review_shows_the_results_and_asks_for_the_next_proposal`
+（節と指示文を出す契約）、`result_report::milestone_proposal_tests` の 2 件（読み取りの契約）。代わりに上の 2 件が
+「出さない・読まない」側を検出する。
+
+| commit（件名） | コマンド | 結果 |
+|---|---|---|
+| milestone-remnant repro: 生成した protocol schema と対話 run の前置きに … を示す試験を足す（直す前は落ちる）と実装前 brief | `cargo nextest run -p task-worker -E 'test(decision_loop_root_done_)'` | exit 100。2 件とも FAIL（`the protocol schema still carries "milestone_review"`、前置きに「途中目標の判定をお願いする返事です」と `milestone_proposal` が出る） |
+| milestone-remnant fix: ADR-0038 の次の途中目標の提案の指示文・… を消し、protocol schema を再生成し、ADR-0038 に付記を書く | `UPDATE_SCHEMA=1 cargo nextest run -p task-worker -E 'test(committed_schema_matches_generated)'` の後、`cargo nextest run -p task-worker -E 'test(decision_loop_root_done_) \| test(committed_schema_matches_generated)'` | exit 0。3 passed（schema は 81 行減） |
+
+検査（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）:
+- `bash scripts/dev/test-affected.sh`: exit 0。対象は celeris・celeris-campaign・celeris-mcp・celerisctl・llm-proxy・task-api・
+  task-dispatch・task-ops・task-worker と web（typecheck+unit）。nextest 7457 passed・33 skipped、web 777 passed、
+  repo-health verdict=pass（new=0・worsened=0）。約 22 分。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。
+- `cargo fmt --all -- --check`: exit 0。
+- `grep -rnE "milestone_proposal|MilestoneProposal|milestone_review_instructions|MilestoneReviewContext" crates --include=*.rs`
+  から comment の行を除くと、残りは上の 2 件の試験が「無い」ことを確かめる文字列だけ。残る comment は `worker_finish.rs` の
+  歴史の comment と `task_ops::milestone_review` の module の説明（R5a で外したものの記録）。
+- `sh "$CELERIS_WU_SCOPE_PATHS"`: 変えた path は task-worker・task-dispatch・task-ops（`actions.rs` の comment 1 行）・
+  `docs/protocol/`・ADR-0038・この進捗だけ。
 
 ## 未解決事項
 

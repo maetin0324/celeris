@@ -618,7 +618,7 @@ impl Dispatcher {
         let reviewing_tasks = self.store.list(Some(Status::Reviewing))?;
         // 承認待ちの記録は、まだ reviewing のタスクだけに保つ（cancel 等で抜けたものをスナップショットに残さない。ADR-0013 D4）。
         self.coord
-            .retain_awaiting_human(|id| reviewing_tasks.iter().any(|t| t.id == id));
+            .begin_review_round(|id| reviewing_tasks.iter().any(|t| t.id == id));
         // ADR-0041 D5: 面倒を見ないタスクのレビューは拾わない（verify は他人のタスクを判定しない）。
         let candidates: Vec<Task> = reviewing_tasks
             .into_iter()

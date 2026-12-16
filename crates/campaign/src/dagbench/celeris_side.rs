@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering::SeqCst;
 use task_core::cluster_job::{ClusterJobWait, status_line};
+use task_core::cluster_job::{ClusterJobWaitLimits, MAX_WAIT_SECS_CEILING};
 use task_core::local_machine::WorkspaceRoots;
 use task_core::{SqliteStore, Status, TaskId};
 use task_dispatch::{
@@ -1523,10 +1524,7 @@ fn build_dispatcher(shared: &Arc<Shared>, paths: &Paths, store: Arc<SqliteStore>
         liveness_probe_secs: 0,
         // ADR 2026-11-25-cluster-scheduler-from-config D1: dagbench の擬似クラスタは PBS の qstat の形で答える。
         scheduler: Some(task_core::cluster_job::ClusterScheduler::Pbs),
-        job_wait: task_core::cluster_job::ClusterJobWaitLimits::new(
-            shared.spec.poll_secs,
-            task_core::cluster_job::MAX_WAIT_SECS_CEILING,
-        ),
+        job_wait: ClusterJobWaitLimits::new(shared.spec.poll_secs, MAX_WAIT_SECS_CEILING),
     };
     let mut d = Dispatcher::new(
         store,
@@ -1552,6 +1550,7 @@ fn build_dispatcher(shared: &Arc<Shared>, paths: &Paths, store: Arc<SqliteStore>
             cluster_cooldown: Duration::from_secs(1),
             max_requeues: 5,
             max_reviewer_retries: 3,
+            reviewer_backoff: task_dispatch::reviewer_backoff::ReviewerBackoff::from_secs(0, 0),
             max_infra_retries: 5,
             min_free_disk_pct: 0.0,
             roles: Vec::new(),

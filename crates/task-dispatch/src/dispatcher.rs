@@ -477,12 +477,11 @@ pub struct DispatchConfig {
     pub cluster_cooldown: Duration,
     /// ADR-0011（P-38）: 同じ試行での連続 requeue の上限。達したら供給側失敗を通常の失敗（attempts 消費）として扱う。
     pub max_requeues: u32,
-    /// ADR-0054 D2（Phase 113）: `[review] max_reviewer_retries`。Reviewer run **自身のインフラ都合の
-    /// 失敗**（`is_error` の結果・プロセス失敗・resume 拒否など。プロバイダが分類できた供給側失敗の
-    /// `max_requeues` とは別軸）で reviewing を延期できる連続回数の上限。達したら「判定できなかった」
-    /// を「reviewer infra failure ×N」として不合格にする（`fail_all` はしない。人の承認・command・
-    /// artifact_exists の結果は保持する）。既定 3。
+    /// ADR-0054 D2: Reviewer run **自身のインフラ都合の失敗**（供給側の失敗の `max_requeues` とは別軸）で reviewing を延期できる連続回数の
+    /// 上限。達したら「reviewer infra failure ×N」の不合格にする（人の承認・command・artifact_exists の結果は保持する）。既定 3。
     pub max_reviewer_retries: u32,
+    /// ADR 2026-12-16-reviewer-infra-backoff D1: その延期の後、次の review を始めるまでの待ち（`[review] reviewer_backoff_*_secs`）。
+    pub reviewer_backoff: crate::reviewer_backoff::ReviewerBackoff,
     /// ADR-0070 D3（Phase 116）: `[dispatch] max_infra_retries`。ワーカー run **自身のインフラ都合の
     /// 失敗**（lease 失効・切替による中断・result.json 不在・セッション再開拒否・レート制限・DB busy。
     /// `provider_failure_outcome` が分類できない `Err`）で `attempts` を消費せず再試行できる連続回数の
@@ -1206,6 +1205,7 @@ impl Dispatcher {
         c.cluster_cooldown = new.cluster_cooldown;
         c.max_requeues = new.max_requeues;
         c.max_reviewer_retries = new.max_reviewer_retries;
+        c.reviewer_backoff = new.reviewer_backoff;
         c.max_infra_retries = new.max_infra_retries;
         c.min_free_disk_pct = new.min_free_disk_pct;
         c.roles = new.roles;

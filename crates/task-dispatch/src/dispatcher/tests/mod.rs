@@ -222,6 +222,7 @@ fn new_test_dispatcher(
             cluster_cooldown: Duration::from_secs(1),
             max_requeues: 5,
             max_reviewer_retries: 3,
+            reviewer_backoff: crate::reviewer_backoff::ReviewerBackoff::from_secs(0, 0),
             max_infra_retries: 5,
             // 空き容量を検証しない試験を host の残量から切り離す。
             // disk gate の試験は u64::MAX 等で閾値を明示する。
@@ -1359,6 +1360,7 @@ fn pool_dispatcher_with_requeues(
             cluster_cooldown: Duration::from_secs(1),
             max_requeues,
             max_reviewer_retries: 3,
+            reviewer_backoff: crate::reviewer_backoff::ReviewerBackoff::from_secs(0, 0),
             max_infra_retries: 5,
             // 空き容量を検証しない試験を host の残量から切り離す。
             // disk gate の試験は u64::MAX 等で閾値を明示する。

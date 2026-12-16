@@ -3,6 +3,8 @@
 実行・計画・木・決定の要求のエンドポイントは §3.125 にある。
 
 - 状態: **Accepted**（人間の決定 H1 / H5〜H7。celeris 側の ADR-0013、GUI 側の ADR-GUI-0001）。改訂日 2026-09-14
+- 改訂: 2026-12-16（ADR 2026-12-16-reviewer-infra-backoff）— **追加。v1 のまま**。`TaskWait` の kind `backoff` の `cause` に `reviewer_infra` を
+  足した（§3.20 の `task_waits[]`）。
 - 改訂: 2026-12-16（ADR 2026-12-16-blocked-infra-unit-retry）— **追加。v1 のまま**。エンドポイント 249
   `POST /tasks/{id}/work-units/{wu_id}/retry`（§3.126.24）と code `work_unit_not_found`（404）を足した。木の子 task の基盤の失敗で
   `blocked(infra)` になった unit を人がやり直す。子 task が直接 rereview・reopen されたときは、unit は次の tick で `running` に戻る
@@ -1136,6 +1138,9 @@ planner が行う（`POST /tasks` で root task を作る。§3.4）。既存の
   `script_tick_wait`（TS 制御層の同期の待ちの直近 1000 tick の集計。daemon の 10 分ごとの `script_tick_wait` の log 行と同じ値。
   境界 ADR 付記 S5-8）も載る（tick を数える前は省略）。
 - `task_waits[]`（ADR 2026-10-11-task-wait-reasons D4）は、この tick に dispatcher のメモリだけで決まった見送りの理由（`{task_id, wait: TaskWait}`）。
+  `{kind: "backoff", cause: "reviewer_infra", until}` は、reviewer run 自身の基盤の失敗で延期した review が `until`（RFC 3339）まで始まらないこと
+  を示す（task は `reviewing` のまま。長さは `[review] reviewer_backoff_base_secs`・`reviewer_backoff_max_secs`。
+  ADR 2026-12-16-reviewer-infra-backoff）。
 - cooldown は source・account 単位で公開する。プールを持たない source は `account_id` が source ID の暗黙 account となる。`until` は RFC 3339、`reason` は `throttled | auth_failed | exhausted`。
 - `last_tick_at` が `now` から `3 × tick_ms` 以上古ければ GUI は「ディスパッチャが遅延」と表示する（API は判定しない）。
 - API に繋がらないこと自体が「celeris 停止」を意味する（GUI 側で表示）。

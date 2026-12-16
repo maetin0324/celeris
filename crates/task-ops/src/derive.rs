@@ -183,17 +183,24 @@ pub const REVIEWER_INFRA_FAILURE_PREFIX: &str = "reviewer run infra failure: ";
 /// [`REVIEWER_INFRA_FAILURE_PREFIX`] 付き `WorkerProgress` を数える。プロバイダの供給側失敗の
 /// カウンタとは別に、`[review] max_reviewer_retries` と組み合わせて使う）。
 pub fn consecutive_reviewer_infra_failures(events: &[(u64, Event)]) -> u32 {
-    let mut n = 0;
-    for (_, ev) in events.iter().rev() {
+    reviewer_infra_deferrals(events).map_or(0, |(n, _)| n)
+}
+
+/// ADR 2026-12-16-reviewer-infra-backoff D2: 現在の reviewing での、Reviewer run 自身のインフラ都合の失敗による連続延期回数と、その
+/// 最後の延期の event の `seq`（次の review までの待ちの起点）。延期が無ければ `None`。上限の数え方
+/// （[`consecutive_reviewer_infra_failures`]）と待ちの回数は、この 1 つの数え方を使う。
+pub fn reviewer_infra_deferrals(events: &[(u64, Event)]) -> Option<(u32, u64)> {
+    let mut found: Option<(u32, u64)> = None;
+    for (seq, ev) in events.iter().rev() {
         match ev {
             Event::Transitioned { .. } => break,
             Event::WorkerProgress { msg, .. } if msg.starts_with(REVIEWER_INFRA_FAILURE_PREFIX) => {
-                n += 1
+                found = Some(found.map_or((1, *seq), |(n, last)| (n + 1, last)));
             }
             _ => {}
         }
     }
-    n
+    found
 }
 
 /// ADR 2026-12-15-reviewer-resume-rejected-visible D1: reviewer run が部署の Lead session の resume を拒否された印。

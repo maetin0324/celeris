@@ -328,12 +328,10 @@ impl Dispatcher {
         if !self.coord.accepting_new_work() || !self.maint.disk_ready() {
             return Ok(false);
         }
-        let Some(task) = self.store.get(task_id)? else {
+        let reviewing = |t: &Task| t.status == Status::Reviewing;
+        let Some(task) = self.store.get(task_id)?.filter(reviewing) else {
             return Ok(true);
         };
-        if task.status != Status::Reviewing {
-            return Ok(true);
-        }
         if self.maint.held_by_disk_critical(&task) {
             return Ok(false);
         }
@@ -366,12 +364,9 @@ impl Dispatcher {
         }
         let review_lock = Arc::new(lock);
         // The previous owner may have committed a verdict after our first read.
-        let Some(mut task) = self.store.get(task_id)? else {
+        let Some(mut task) = self.store.get(task_id)?.filter(reviewing) else {
             return Ok(true);
         };
-        if task.status != Status::Reviewing {
-            return Ok(true);
-        }
         // ADR 2026-10-20-mlsys-main2-fixes D1-4: task 木の消費が `max_tokens` に達していたら reviewer を起こさず
         // failed にする（worker_finish の判定を通らずに reviewing に来た task — 計画の完了・再起動の回収 — も同じ）。
         if let Some((used, max)) = token_budget::exhausted(self.store.as_ref(), &task)? {
@@ -386,20 +381,21 @@ impl Dispatcher {
             )?;
             return Ok(true);
         }
+        // ADR 2026-12-16-reviewer-infra-backoff D2・D3: lock の後で読む（前の持ち主が書いた延期も数える）。
+        let (backoff, now) = (self.config.reviewer_backoff, self.now_utc());
+        let wait = backoff.wait(&self.store, task_id, now)?;
+        if self.coord.hold_review(task_id, wait) {
+            return Ok(false);
+        }
         if self.target_resync_exhausted(&task, &run_id)? {
             return Ok(false);
         }
 
-        let human = match self.resolve_human_approvals(&task)? {
-            Some(h) => {
-                self.coord.set_awaiting_human(task_id, false);
-                h
-            }
-            None => {
-                self.coord.set_awaiting_human(task_id, true);
-                tracing::debug!(%task_id, "review deferred (waiting for human approval)");
-                return Ok(false);
-            }
+        let Some(human) = self.resolve_human_approvals(&task)? else {
+            tracing::debug!(%task_id, "review deferred (waiting for human approval)");
+            let wait = Some(task_core::TaskWait::ReviewAwaitingHuman);
+            self.coord.hold_review(task_id, wait);
+            return Ok(false);
         };
 
         let critic_subjects = critic_subjects(&self.store.events_for(task_id)?);

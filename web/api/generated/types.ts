@@ -394,7 +394,7 @@ export type AttestationClaims = {
 
 export type AutoReplanSource = "integration" | "work_unit";
 
-export type BackoffCause = "retry" | "infra";
+export type BackoffCause = "retry" | "infra" | "reviewer_infra";
 
 export type BasisCategory = "within_approved_frame" | "raise_once" | "task_scope" | "review_rework" | "plan_conforms" | "job_wait_extend";
 

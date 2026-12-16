@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { TaskWait } from "../../api/generated/types";
+import { formatAbsolute } from "../../lib/time";
 import { waitReason, waitTargets } from "./wait-reason";
 
 describe("task wait reasons", () => {
@@ -37,6 +38,12 @@ describe("task wait reasons", () => {
     expect(waitReason({ kind: "human_gate", gate: "stage_review", stage: "edges" })).toBe("段の確認待ち: edges");
     expect(waitReason({ kind: "human_gate", gate: "phase_checkpoint", stage: "remove" })).toBe("途中確認待ち: remove");
     expect(waitReason({ kind: "human_gate", gate: "phase_checkpoint", stage: null })).toBe("途中確認待ち");
+  });
+  test("says when the next reviewer run starts (ADR 2026-12-16-reviewer-infra-backoff)", () => {
+    const until = "2026-12-16T09:00:00Z";
+    const reviewer: TaskWait = { kind: "backoff", cause: "reviewer_infra", until };
+    expect(waitReason(reviewer)).toBe(`reviewer の基盤の失敗の後の再試行待ち（次は ${formatAbsolute(until)}）`);
+    expect(waitReason({ kind: "backoff", cause: "infra", until })).toBe("再試行待ち");
   });
   test("shows the disk forecast hold with the run's need (ADR 2026-11-11-disk-aware-dispatch)", () => {
     expect(

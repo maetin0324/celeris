@@ -64,6 +64,8 @@ pub(crate) mod reports;
 pub mod review;
 /// ADR 2026-11-11 dispatcher-state-ownership D3・D4: review の判定と起動の判断の純粋関数（D4 review-result の `failed_checks`）。
 pub(crate) mod review_decision;
+/// ADR 2026-12-16-reviewer-infra-backoff: reviewer の基盤の失敗で延期した review を次に始めるまでの待ち。
+pub mod reviewer_backoff;
 /// ADR 2026-11-07-root-done-tick-phase-timing: root_done_tick の段別計測と事実の収集。
 pub(crate) mod root_done_probe;
 pub mod routing_runtime;

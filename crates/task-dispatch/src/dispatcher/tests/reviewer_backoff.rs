@@ -78,7 +78,7 @@ impl WorkerAdapter for OutageAdapter {
         }
         std::fs::write(
             req.artifacts_dir.join("review.json"),
-            r#"{"verdicts":[{"criterion":0,"pass":true,"reason":"ok"}]}"#,
+            r#"{"verdicts":[{"criterion":0,"pass":true,"reason":"ok"}],"health":{"findings":[]}}"#,
         )
         .unwrap();
         Ok(done_outcome())
@@ -89,7 +89,8 @@ type Clock = Arc<StdMutex<OffsetDateTime>>;
 
 /// 待ちの設定（秒）。
 fn backoff(d: &mut Dispatcher, base: i64, max: i64) {
-    let _ = (d, base, max); // `[review]` の待ちの設定は次の commit で足す。
+    d.config.reviewer_backoff =
+        crate::reviewer_backoff::ReviewerBackoff::from_secs(base as u64, max as u64);
 }
 
 /// 壁時計を注入した dispatcher（待ちは 60 秒から、上限 600 秒）。

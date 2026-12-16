@@ -1974,11 +1974,20 @@
     },
     "BackoffCause": {
       "description": "バックオフの原因（M5）。",
-      "enum": [
-        "retry",
-        "infra"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "retry",
+            "infra"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "reviewer_infra",
+          "description": "ADR 2026-12-16-reviewer-infra-backoff D4: reviewer run 自身の基盤の失敗で延期した review（task は `reviewing` のまま）。",
+          "type": "string"
+        }
+      ]
     },
     "BasisCategory": {
       "description": "ADR 2026-11-12-cos-triage-scope D3: what kind of judgment a CoS answer without a human\ninstruction is. Anything outside the human-reserved list (D1) may be answered as `task_scope`;\nthe other categories are answer shapes with their own deterministic checks.",

@@ -117,18 +117,22 @@ policy_version を上げる変更は、同じ commit で `config/skills/cos-inbo
 2. 始めに、前回までの残り（`skills/.sync/` の下のすべてと、この付記より前の写しの `skills/.<name>.sync-tmp`）を `rm -rf` する。
    消せなければ log に 1 行書いて続ける（写しの失敗にしない）。消せない `.<name>.sync-tmp` は `skills/.sync/` の下へ rename して退ける。
 3. この回の作業 dir `skills/.sync/run.<時刻>.<pid>/new/` に release の skill をすべて写す。ここで落ちても KB の skill は変わらない。
-4. skill ごとに、`skills/<name>` を `run.…/old/<name>` へ rename し、続けて `new/<name>` を `skills/<name>` へ rename する。
-   2 つ目の rename が落ちたら old を `skills/<name>` へ戻して exit 1 にする。1 つ目が落ちたら `skills/<name>` は元のまま。
-5. KB の commit（D2 のまま）。
+4. skill ごとに、`skills/<name>` が無ければ `new/<name>` を rename で置く。有れば dir は入れ替えず、`new/<name>` の file を 1 つずつ
+   `skills/<name>/<相対 path>` へ rename で上書きする（同じ file system 内の rename なので 1 file ごとに atomic）。release に無い
+   file は、全 file を置いた後に消す（`.nfs*` は消さない。消せない file があっても失敗にしない）。空になった dir は `rmdir` を試す。
+5. KB の commit（D2 のまま）。`git add` の対象から `.nfs*` を除く。
 6. `run.…` を `rm -rf` する。消せなければ log に 1 行書いて exit 0。残りは次の写しの手順 2 が片付ける。
+7. 撤去の条件: 手順 2 の `skills/.<name>.sync-tmp` の分岐は、この付記より前の sync-skills.sh を走らせる release（current と rollback の先）が
+   無くなったら消す。責任者は selfdeploy の担当（cluster-hpc）。
 
 理由と見立て: NFS の client は、開いたまま消された file を `.nfsXXXX` に名前を変えて残す（silly rename）。dir の中の file を消しても
 `.nfs*` が残るので、最後の `rmdir` が `ENOTEMPTY`（Directory not empty）で落ちる。誰がその file を開いていたか（CoS の run の読み、
-daemon の読みなど）は未確認。rename は開いた file を含む dir でも通るので、古い dir は消さずに退避し、消すのは後に回す。
+daemon の読みなど）は未確認。skill の dir を消さずに中の file だけを rename で上書きするので、dir 自体の削除は起きない。
 
-`skills/<name>` が無いのは手順 4 の 2 つの rename の間だけになる（NFS には 2 つの dir を一度に入れ替える rename が無い）。exit で
-落ちる経路は old を戻すので、空や欠けた dir は残らない。2 つの rename の間で process が SIGKILL されたときだけ欠けたまま残るが、
-写しは何度走らせても同じ結果になるので、もう一度走らせれば揃う。その間は D3 が CoS の run を止め、A2 が知らせる。
+`skills/<name>` が空や欠けた状態になる時点が無い（NFS には 2 つの dir を一度に入れ替える rename が無いので、dir の入れ替えは
+やめた）。どこで process が落ちても（SIGKILL を含む）、dir には古い file と新しい file が混ざって残るだけで、全 file が揃っている。
+release に無い file の削除は最後なので、途中で落ちると古い file が余分に残りうる。写しは何度走らせても同じ結果になるので、
+もう一度走らせれば揃う。その間は D3 が CoS の run を止め、A2 が知らせる。
 
 `sd_sync_cos_skills` は `sync-skills.sh` を最大 3 回、5 秒あけて走らせる（NFS の一時的な失敗を拾う。手順 2 が前の回の残りを
 片付けるので、やり直しても結果は同じ）。3 回とも落ちたら従来どおり log に warning を書き、promote.sh は exit 4。

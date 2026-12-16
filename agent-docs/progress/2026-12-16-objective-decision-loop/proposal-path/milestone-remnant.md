@@ -1,12 +1,12 @@
 ---
 title: objective-decision-loop proposal-path milestone-remnant — ADR-0038 の「次の途中目標の提案」の指示文と読み取りを消す
 tasks: [01M9ZQHKGB3RZC2ZCRK17XGM0V]
-status: done
+status: running
 updated: 2026-12-16
 ---
 # milestone-remnant: ADR-0038 の残骸（次の途中目標の提案）を消す
 
-完了日: 2026-12-16。
+未完了（attempt 2 で計画の範囲 check の不一致を replan に回した。下の「前回の check の不合格（attempt 2）」）。
 
 ADR 2026-12-16-objective-decision-loop D1 の 1 項目。起動の経路が無い ADR-0038 の「次の途中目標の提案」の指示文
 （worker の前置き）と、結果ファイルの `milestone_proposal` の読み取り、`context.milestone_review` の詰め込みを消す。
@@ -65,7 +65,8 @@ ADR 2026-12-16-objective-decision-loop D1 の 1 項目。起動の経路が無�
 
 足した試験（`crates/task-worker`。どちらも `decision_loop_root_done_` で始まる）:
 - `protocol::tests::decision_loop_root_done_protocol_schema_has_no_milestone_review`: 生成した protocol schema に
-  `milestone_review`・`milestone_proposal`・`MilestoneReviewContext`・`MilestoneProposal` が無い。
+  `milestone_review`・`milestone_proposal`・`MilestoneReviewContext` が無い（`MilestoneProposal` は base の schema にも
+  載っていないので探す語から外した。attempt 2）。
 - `preamble::tests::decision_loop_root_done_preamble_never_asks_for_next_milestone`: 旧い形の `context.milestone_review` を持つ
   対話 run の文脈を読ませても、前置きに `milestone_proposal`・「次の途中目標の提案」・「途中目標の判定をお願いする返事です」が
   出ず、`milestone_review` の無い文脈と同じ前置きになる。
@@ -91,9 +92,31 @@ ADR 2026-12-16-objective-decision-loop D1 の 1 項目。起動の経路が無�
 - `sh "$CELERIS_WU_SCOPE_PATHS"`: 変えた path は task-worker・task-dispatch・task-ops（`actions.rs` の comment 1 行）・
   `docs/protocol/`・ADR-0038・この進捗だけ。
 
+## 前回の check の不合格（attempt 2）
+
+attempt 1 は done を返したが、計画の check 2 件が不合格だった。
+
+1. `! grep -rn 'MilestoneProposal\|milestone_review_instructions\|read_result_milestone_proposal' crates/ docs/protocol/`（exit 1）:
+   当たったのは自分の試験 `decision_loop_root_done_protocol_schema_has_no_milestone_review` の探す語 `"MilestoneProposal"` の行だけ。
+   `MilestoneProposal` は結果ファイルの読み取り側の型で、base の `docs/protocol/worker-protocol.schema.json` にも載っていない
+   （`git show "$CELERIS_WU_BASE":docs/protocol/worker-protocol.schema.json | grep -n Milestone` に無い）。探す語から外した。
+   - commit「milestone-remnant fix: protocol schema の試験の探す語から MilestoneProposal を外す（…）」
+   - 同じ check: exit 0（当たり 0 行）。
+   - `cargo nextest run -p task-worker -E 'test(decision_loop_root_done_) | test(committed_schema_matches_generated)'`: exit 0、3 passed。
+2. 範囲 check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path から許す正規表現を除く）（exit 1）: 範囲外として
+   `crates/task-dispatch/src/cos_context.rs` と `crates/task-dispatch/src/dispatcher/worker_task.rs` が出る。
+   この 2 file は `task_worker::protocol::RunContext` を構造体リテラルで作る場所で、base の `crates/task-worker/src/protocol.rs`
+   の `pub milestone_review: Option<MilestoneReviewContext>`（566 行）を消すと、`milestone_review: None`（cos_context.rs）と
+   `milestone_review: extras.milestone_review`（worker_task.rs）の行を消さないと compile が通らない。変更はこの 3 行だけ。
+   計画の正規表現は詰め込みの場所として `dispatcher.rs` と `dispatcher/run_context.rs` を挙げたが、この 2 file を落としている。
+   欄を残せば範囲 check は通るが、Objective の「context.milestone_review も同じ変更で消す」と規則 6（`removal_missing`）に反する。
+   成果をどう直してもこの check と Objective の両方は満たせないので、計画の問題として replan に回した
+   （範囲 check の正規表現に `crates/task-dispatch/src/cos_context\.rs` と `crates/task-dispatch/src/dispatcher/worker_task\.rs` を足す）。
+
 ## 未解決事項
 
-なし
+- 範囲 check が `crates/task-dispatch/src/cos_context.rs`・`crates/task-dispatch/src/dispatcher/worker_task.rs` を許さない
+  （上の 2）。replan で check を直した後、同じ check を再実行して done にする。
 
 ## 提案
 

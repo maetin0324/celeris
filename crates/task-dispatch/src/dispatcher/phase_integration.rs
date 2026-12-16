@@ -39,6 +39,12 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// [`Dispatcher::commit_child_branch`] の答え: commit の前の HEAD と `(子のブランチ, HEAD, 子の基点)`。
+pub(super) type ChildCommitAnswer = (
+    crate::integration::MadeCommits,
+    Option<(String, String, Option<String>)>,
+);
+
 /// ADR-0118 D5: 子の unit の key → リポジトリ → その子の review が固定した merge candidate。
 pub(super) type ChildCandidates =
     BTreeMap<String, BTreeMap<task_core::RepoId, crate::integration::MergeCandidate>>;
@@ -432,20 +438,26 @@ impl Dispatcher {
         git.base(unit, job, wait_here)
     }
 
-    /// ADR-0079 D6（Phase R1c）: done（`done`）になった子 task の worktree で残った変更を決定的に commit する（WU の完了時と同じ
+    /// ADR-0079 D6（Phase R1c）: 写す先 `to` が done なら、子 task の worktree で残った変更を決定的に commit する（WU の完了時と同じ
     /// `integration::commit_all`、メッセージ `task/<child_id>: <title>`。変更が無ければ commit しない）。答えは commit の前の各 worktree
-    /// の HEAD と、子のブランチと先頭の git リポジトリのその HEAD（子がブランチを持たない・done でなければ空）。§29: git は tick の外の
-    /// worker が走らせ、答えがまだ無ければ `None`（その unit は `running` のまま写しを見送る）。
+    /// の HEAD と、子のブランチ・先頭の git リポジトリのその HEAD・子の基点（子がブランチを持たない・done でなければ空）。§29: git は
+    /// tick の外の worker が走らせ、答えがまだ無ければ `None`（その unit は `running` のまま写しを見送る）。
     pub(super) fn commit_child_branch(
         &mut self,
         unit: &task_core::WorkUnitRow,
         child: &Task,
-        done: bool,
-    ) -> Option<crate::tree_child_git::ChildCommit> {
+        to: task_core::WorkUnitStatus,
+    ) -> Option<ChildCommitAnswer> {
+        let done = to == task_core::WorkUnitStatus::Done;
         let ws = done.then(|| self.task_workspaces_for(child)).flatten();
         let wait_here = super::clock::git_wait_here(self);
         let git = self.coord.processes_mut().tree_child_git();
-        git.commit(unit, child, ws, wait_here)
+        let made = git.commit(unit, child, ws, wait_here)?;
+        let base = task_core::tree::child_base_commit(child).map(str::to_string);
+        Some((
+            made.before,
+            made.commit.map(|(branch, head)| (branch, head, base)),
+        ))
     }
 
     /// ADR-0079 D6（Phase R1c）: 段階 `phase` の統合が済んだ子 task の worktree（消すもの。ブランチは残す）。

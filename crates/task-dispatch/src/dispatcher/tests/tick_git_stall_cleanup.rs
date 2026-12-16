@@ -63,6 +63,11 @@ impl GitGate {
         std::fs::write(self.dir.path().join("armed"), b"").unwrap();
     }
 
+    /// 以後の git を止めない（止まっている git はそのまま）。
+    pub(super) fn disarm(&self) {
+        std::fs::remove_file(self.dir.path().join("armed")).unwrap();
+    }
+
     /// `arm` の後に止まった（止まっている）git の数（出来事待ちに使う）。
     pub(super) fn blocked(&self) -> usize {
         std::fs::read_dir(self.dir.path())

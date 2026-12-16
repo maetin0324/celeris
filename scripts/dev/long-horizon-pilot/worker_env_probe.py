@@ -47,12 +47,12 @@ PRODUCTION = ("/local/celeris/state", "/local/celeris/data/db", str(pathlib.Path
               str(pathlib.Path.home() / ".config/celeris"))
 
 
-class Refused(Exception):
+class ProbeFailed(Exception):
     """事前の確認が通らない（理由は 1 行）。"""
 
 
 def die(msg):
-    raise Refused(msg)
+    raise ProbeFailed(msg)
 
 
 def config_toml(port, token_file, worker_cmd):
@@ -221,7 +221,7 @@ def main():
         return 0
     try:
         got = probe(a)
-    except Refused as e:
+    except ProbeFailed as e:
         print(f"{LINE} failed (real LLM not started): {e}", file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:  # 起動・API・seed の失敗も 1 行の理由にする

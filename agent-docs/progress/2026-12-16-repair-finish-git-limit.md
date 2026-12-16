@@ -197,3 +197,14 @@ commit（件名）:
 main はこの task の 3 commit を含み、その後に cos-skill-rereview-answer の 3 commit が入っていた。task branch を main に fast-forward し
 （`git merge --ff-only main`）、その上に直しの 2 commit を作った。`git merge-base HEAD main` は main の先頭（commit
 『cos-skill-rereview-answer record: 提出時の HEAD の検査の結果を進捗に書く』）。結果は下に書く。
+
+提出時の HEAD（commit『repair-finish-git-limit record: release gate の差し戻しの原因・直し・提出時の HEAD の検査を ADR §25 の付記と進捗に書く』。
+code はその前の commit『repair-finish-git-limit fix: release gate の差し戻し…』と同じ）で実行:
+- `cargo fmt --all -- --check`: exit 0。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（2 分 13 秒）。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。
+- `bash scripts/dev/test-affected.sh`（対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）: この run の残り時間に合わせて
+  `timeout 3300` で走らせ、3300 s で打ち切られた（exit 124）。最初の repo-health は verdict pass（new 0・worsened 0・existing 739）。その後は
+  host の検査の枠（2 本とも他の task の test-affected と review が使用中）を待ち続け、nextest は始まらなかった。結果は未確認で、celeris の受け入れの
+  検査（条件 0）が同じ command を再実行する。
+- 関係する試験は上の「試験の結果」（54 passed・24 passed、直す前に新しい試験が落ちること、35 s の遅延の注入）。

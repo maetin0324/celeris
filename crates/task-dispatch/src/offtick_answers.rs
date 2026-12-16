@@ -25,6 +25,7 @@ pub(crate) trait OffTickJob: Clone + PartialEq + Send + 'static {
 
 struct Flight<J: OffTickJob> {
     job: J,
+    seen_done: bool,
     started: Instant,
     handle: Option<JoinHandle<J::Answer>>,
     /// 回収した時刻と答え（`Err` は worker の起動の失敗か panic）。
@@ -118,6 +119,7 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
             key.clone(),
             Flight {
                 job,
+                seen_done: false,
                 started: Instant::now(),
                 handle,
                 answer,
@@ -144,6 +146,15 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
         std::thread::Builder::new()
             .name(format!("offtick-{}", J::WHAT))
             .spawn(work)
+    }
+
+    /// 実行中か、未消費の完了をまだ報告していない。候補が別の gate で止まった後も pending を残し続けない。
+    pub(crate) fn pending(&mut self) -> bool {
+        self.flights.values_mut().fold(false, |pending, flight| {
+            let ready = !Self::in_flight(flight);
+            let unseen = ready && !std::mem::replace(&mut flight.seen_done, ready);
+            pending | !ready | unseen
+        })
     }
 
     /// worker が走っている（答えがまだ無い）鍵の数。
@@ -248,6 +259,19 @@ mod tests {
             },
             tx,
         )
+    }
+
+    /// 読みの完了を一度報告し、別の admission gate で止まった候補で待機報告を残し続けない。
+    #[test]
+    fn pending_reports_running_and_unconsumed_completion_once() {
+        let mut table: OffTickAnswers<&str, Blocking> = OffTickAnswers::default();
+        let (job, release) = blocking("read");
+        assert!(table.take_or_start(&"key", job, false).is_none());
+        assert!(table.pending());
+        release.send(()).unwrap();
+        table.join_all();
+        assert!(table.pending());
+        assert!(!table.pending());
     }
 
     /// 見張り: 試験が `done` を送らないまま 5 s 過ぎたら（tick が a の worker を待って返らない）a の gate を開けて、

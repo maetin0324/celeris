@@ -1743,3 +1743,25 @@ daemon が印だけを見て 2 本目の巻き戻しを起こすと指摘した�
 「同じ commit への `reset --hard` なので結果は同じ」は同時実行の排他を含まない誤りだったので、その文を消し、「巻き戻しの持ち主」の決定を足した。
 試験はその決定を確かめる形に直し、新しい試験を 1 件足した（上の「試験」）。直した後は rollback.rs の 3 件と lock の試験を 30 回ずつ回して全て通った。
 lock を外した変異（`hold_worktree` を呼ばず `waiting` を読まない）では、lock の試験と入れ替えの前の試験の 2 件が落ちる（進捗）。
+
+## 28. run-input-offtick: run の文書一覧と開始 HEAD（2026-12-16）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM。表の #18・#9a。
+
+実装前 brief:
+1. 原因: `run_extras` の repo mount の一覧と `run_write_bases` が tick で git を待つ。
+2. owner: run 起動前の入力収集。新しい `run_prepare` は git・ファイルの読みだけを担当する。
+3. 再利用: `OffTickAnswers`・`changes::run_start_head`・`docs::list`・`GitGate`。
+4. 採用: lease 取得前に入力を worker に渡し、答えが無ければ見送る。run の非同期本体で読む案は、開始記録を先に作るので採らない。
+5. 追加: `ExecutionCoordination` に起動前の読みの表。鍵は task と WU、入力の変更は既存の `OffTickAnswers` が破棄する。永続状態・fallback・port・切替は増やさない。
+6. 撤去: `run_extras` の同期の知識一覧生成と `dispatch_one` 終盤の同期の開始 HEAD 採取。
+7. 不変条件: mount の順序・索引の内容・失敗時の空一覧、開始 HEAD を worker 起動前に固定する規則を維持する。停止した git の印で待つ試験で、未起動・lease 未取得と解除後の起動を確かめる。
+
+決定:
+- worker に渡すのは DB から導いた入力の写しだけ。task の更新時刻・worktree・mount・repo 設定が変われば前の答えを使わない。
+- 答えは起動前の tick が一度だけ消費する。失敗した thread は警告を出して起動を見送り、次の tick で読み直す。git の失敗の意味は既存の読み取り関数のまま。
+- 待つ間は lease・WorkerStarted・run の行を作らない。再起動・handoff では表を捨て、SQLite から同じ候補を選んで読み直す。読み取りだけなので前の worker の答えは適用しない。
+- 試験用の同期実行は `git_wait_here(self)` を入口に渡す。表に切替の写しは持たない。
+- #16 の呼び出し元の調査・変更と stale 判定の試験はこの task の残作業。この節は #18・#9a の決定だけを記す。
+- 起動前の読みは `TickReport::offtick_pending` に含める。`OffTickAnswers::pending` は実行中を報告し、未消費の完了は一度だけ報告する。別の admission gate で待つ候補の答えを永続的な進行扱いにしない。
+- KB の `ensure_index` は索引を書き直す場合があるので tick 側で直列に実行し、その一覧を worker の入力にする。既存の KB 自体の git log は今回の repo 文書一覧（#18）の対象外で、その実行場所は変えない。repo mount の resolve_default_branch・ls-tree と開始 HEAD だけを tick 外で読む。dir・memory の読みは書き込みを伴わない。

@@ -65,7 +65,14 @@ impl Dispatcher {
             &mut lineage
         )?);
         let lineage = lineage.expect("lineage_fact returned true");
-        self.run_extras(task, worktree, account, adapter_id, lineage)
+        self.run_extras(
+            task,
+            worktree,
+            account,
+            adapter_id,
+            lineage,
+            self.run_knowledge_input(task)?.read(),
+        )
     }
 }
 
@@ -3155,6 +3162,7 @@ mod reviewer_resume_rejected;
 mod root_review_artifacts;
 mod route_launch;
 mod route_select;
+mod run_prepare;
 mod run_tmpdir;
 mod target_env;
 mod target_sync;

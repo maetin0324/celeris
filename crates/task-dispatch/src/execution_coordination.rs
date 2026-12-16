@@ -25,7 +25,6 @@
 //! store・時計・試験の ablation は引数で受ける。この module は `dispatcher` module を使わない（D2 の 3）。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -155,14 +154,7 @@ pub(crate) enum WriteSetAdmission {
     Hold { blocker: RunKey },
 }
 
-/// run 1 本・repo 1 つ分の actual write-set の採取場所と開始 HEAD（ADR-0130 D2。プロセス内メモリのみ）。
-#[derive(Debug, Clone)]
-pub(crate) struct RunWriteBase {
-    pub(crate) repo_id: task_core::RepoId,
-    pub(crate) dir: PathBuf,
-    /// `None` は開始 HEAD を読めなかった（終了時に `unavailable`）。
-    pub(crate) start_sha: Option<String>,
-}
+pub(crate) use crate::run_prepare::RunWriteBase;
 
 /// review 前 sync の待ち行列の 1 件（ADR-0130 D5。プロセス内メモリのみ、再起動で作り直す）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -629,6 +621,7 @@ impl<S, C> ExecutionCoordination<S, C> {
         self.wu_prepare_runs.pending()
             | self.dep_reads.pending()
             | self.processes.repair_finish.pending()
+            | self.processes.run_prepare.pending()
     }
 
     // ---- credential の待ち（ADR 2026-10-15 D4） ----
@@ -867,9 +860,14 @@ pub(crate) struct ProcessTable {
     /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理の読みの worker と答え（run ごと。プロセス内メモリ
     /// のみ、再起動で読み直す）。
     repair_finish: RepairFinishRuns,
+    run_prepare: crate::run_prepare::RunPreparations,
 }
 
 impl ProcessTable {
+    pub(crate) fn run_prepare(&mut self) -> &mut crate::run_prepare::RunPreparations {
+        &mut self.run_prepare
+    }
+
     /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理の読み（`crate::repair_finish`）。
     pub(crate) fn repair_finish(&mut self) -> &mut RepairFinishRuns {
         &mut self.repair_finish

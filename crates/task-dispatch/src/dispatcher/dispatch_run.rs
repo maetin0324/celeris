@@ -574,6 +574,15 @@ impl Dispatcher {
         };
         let disk = input.place.disk.take().flatten();
         let is_planner_dispatch = admitted.planner_run;
+        let Some(prepared) = run_context::prepare(
+            self,
+            &task,
+            worktree.as_ref().filter(|_| !is_planner_dispatch),
+            current_wu.as_ref(),
+        )?
+        else {
+            return Ok(false);
+        };
         // admit は route を受け、variant の pin を確かめた後でだけ起動へ進む。
         let (Some(route), Some((pick, adapter, llm_route)), Some(Ok(campaign_pin))) =
             (route, launched, campaign_pin)
@@ -723,23 +732,15 @@ impl Dispatcher {
             ContainerDecision::Host | ContainerDecision::Unavailable { .. } => None,
         };
         let workspaces = worktree.as_ref();
-        let mut extras =
-            self.run_extras(&task, workspaces, account.as_deref(), &adapter_id, lineage)?;
-        // ADR 2026-10-20-mlsys-main2-fixes D1-3: task 木に token 予算があれば、この run 以外の消費を前置きに
-        // 途中の累積 usage を監視する（既に上限なら run は adapter を起こさずに `BudgetExhausted{Tokens}`）。
-        extras.token_budget = token_budget::run_watch(self.store.as_ref(), &task, Some(&run_id))?;
-        // ADR-0056 D3（Phase 79）: mount 名にあったが KB に見つからなかった skill を `status` の
-        // 進行イベントで 1 行ずつ報告する（run は落とさない）。
-        for name in &extras.missing_skills {
-            self.store.append_event(
-                task.id,
-                &Event::worker_progress_with(
-                    &run_id,
-                    format!("skill {name} not found"),
-                    task_core::ProgressFields::of(task_core::ProgressKind::Status),
-                ),
-            )?;
-        }
+        let mut extras = self.run_extras(
+            &task,
+            workspaces,
+            account.as_deref(),
+            &adapter_id,
+            lineage,
+            prepared.knowledge,
+        )?;
+        run_context::started_extras(self, &task, &run_id, &mut extras)?;
         // ADR-0072 D6/D9/D15（Phase E2）: 計画のある Task の WU の run。WU の行を `running` にし
         // （`runs`/`last_run_id` を更新）、`runs` 索引に 1 行作り、prompt に載せる文脈を組み立てる。
         // ADR-0140 D1: WU の worker run は、continuation なら同じ Claude Code session を resume するか、
@@ -967,9 +968,7 @@ impl Dispatcher {
         // 無い。`run_worker` は DB から task を読み直すので、実効の予算を必ず渡す（`wall` だけでなく `max_turns` も効かせる）。
         extras.budget = Some(task.budget);
         // ADR-0130 D2: 実装 run の開始 HEAD を worker を起こす前に固定する（planner run は書かない）。
-        let ws = worktree.as_ref().filter(|_| !is_planner_dispatch);
-        let bases = write_set_record::run_write_bases(&task, ws);
-        self.coord.put_run_write_bases(&run_id, bases);
+        self.coord.put_run_write_bases(&run_id, prepared.bases);
         // 多目的 routing Phase 3（ADR 2026-10-04 §3.4・§6）: task / WU / 実効 profile / 履歴から RoutingContext を
         // 組み、features を記録し、registry があれば run に結んで ref を worker の文脈に載せる。
         let routing_events: Vec<Event> = match self.store.events_for(task.id) {
@@ -1082,7 +1081,7 @@ impl Dispatcher {
         let has_local_site = bases.is_none()
             && self
                 .task_workspaces_for(task)
-                .is_some_and(|ws| !write_set_record::git_sites(task, &ws).is_empty());
+                .is_some_and(|ws| !crate::run_prepare::git_sites(task, &ws).is_empty());
         let work_unit_id = wu.map(|w| w.id.clone());
         let records =
             write_set_record::run_records(task, run_id, work_unit_id, bases, has_local_site);

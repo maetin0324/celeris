@@ -1,6 +1,6 @@
 //! ADR-0130 D2: 実装 run の actual write-set（Git の確定差分）を run ごと・WU ごとに残す。
 //!
-//! dispatch の時点で repo ごとの開始 HEAD を固定し（[`run_write_bases`]。置き場は
+//! dispatch の時点で repo ごとの開始 HEAD を固定し（[`crate::run_prepare::run_write_bases`]。置き場は
 //! `ExecutionCoordination`、ADR 2026-11-11 dispatcher-state-ownership D1）、
 //! worker の終了処理（WU の自動 commit の後）で `<開始 HEAD>..HEAD` を採って
 //! `run_write_sets` へ、done になった v2 WU は `base_commit..HEAD` を `work_unit_write_sets` へ書く。
@@ -11,68 +11,17 @@
 //! 開始 HEAD の固定（`dispatch_one`）と記録の書き込み（`record_run_write_sets`）は dispatch の入口 `dispatch_run.rs`
 //! が行う（ADR 2026-11-18 dispatcher-store-access-pilot）。
 
-use std::path::PathBuf;
-
+use crate::run_prepare::git_sites;
 use task_core::write_set::{WriteSetRecord, WriteSetStatus};
 use task_core::{RepoId, Task, WorkUnitRow};
-use task_worker::{LocalWorktree, TaskWorkspaces};
+use task_worker::TaskWorkspaces;
 use time::OffsetDateTime;
 
 use super::rfc3339;
 use crate::execution_coordination::RunWriteBase;
 
-pub(super) struct GitSite {
-    repo_id: RepoId,
-    name: String,
-    dir: PathBuf,
-    worktree: LocalWorktree,
-}
-
 fn now_rfc3339() -> String {
     rfc3339(OffsetDateTime::now_utc())
-}
-
-/// `workspaces` の Git worktree を、task の `repos`（名前 → RepoId）に対応づける。
-/// 案件の repo を選んでいない旧来の 1 worktree は RepoId が無いので数えない。
-pub(super) fn git_sites(task: &Task, workspaces: &TaskWorkspaces) -> Vec<GitSite> {
-    workspaces
-        .repos
-        .iter()
-        .filter_map(|r| {
-            let wt = r.worktree.as_ref()?;
-            let id = task.repos.iter().find(|rr| rr.name == r.name)?.repo_id;
-            Some(GitSite {
-                repo_id: id,
-                name: r.name.clone(),
-                dir: r.dir.clone(),
-                worktree: wt.clone(),
-            })
-        })
-        .collect()
-}
-
-/// dispatch の直前（worker を起こす前）に固定する、この run が書く worktree の開始 HEAD。
-/// 作業場所が無い（planner run・手元に作業場所の無い task）なら空。
-pub(super) fn run_write_bases(
-    task: &Task,
-    workspaces: Option<&TaskWorkspaces>,
-) -> Vec<RunWriteBase> {
-    let Some(workspaces) = workspaces else {
-        return Vec::new();
-    };
-    git_sites(task, workspaces)
-        .into_iter()
-        .map(|site| RunWriteBase {
-            start_sha: task_ops::changes::run_start_head(
-                &site.dir,
-                &site.worktree.repo,
-                &site.worktree.branch,
-                &site.worktree.base.sha,
-            ),
-            repo_id: site.repo_id,
-            dir: site.dir,
-        })
-        .collect()
 }
 
 /// worker run の終了時（WU の自動 commit の後）に残す run の actual write-set。`bases` は dispatch の時点の開始 HEAD

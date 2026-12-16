@@ -35,6 +35,7 @@ impl Dispatcher {
         account: Option<&str>,
         adapter_id: &str,
         mut lineage: task_worker::protocol::TaskLineageContext,
+        knowledge: Option<task_worker::protocol::KnowledgeContext>,
     ) -> Result<RunExtras, DispatchError> {
         let role = task.role.as_deref().map(|id| RoleContext {
             id: id.to_string(),
@@ -328,25 +329,6 @@ impl Dispatcher {
             )
             .map(CommentContext::from)
             .collect();
-        // ADR-0047 D2（Phase 61）/ ADR-0046 D1（Phase 59 追記）: 実効マウント（担当ノードの実効
-        // profile が継いだ知識 ＋ 設定の既定 ＋ 案件の `projects/<slug>`）と、その索引。
-        // 決定的（`index.json` とファイルを読むだけ。LLM も判断も無い）。
-        let profile_knowledge: Vec<task_core::KnowledgeMount> = assigned
-            .map(|n| task_core::resolve_profile(&org, &n.id).knowledge)
-            .unwrap_or_default();
-        // 試行 task は試行の `kb/` だけ（D1）。通常の根・default_mounts・profile・案件・memory の mount は使わない。
-        let knowledge = match &trial {
-            Some(t) => self.mounted_knowledge(
-                task,
-                None,
-                t.kb.iter()
-                    .map(|kb| task_core::KnowledgeMount::dir(kb.clone()))
-                    .collect(),
-            ),
-            None => {
-                self.knowledge_context(task, assigned.map(|n| n.id.as_str()), &profile_knowledge)
-            }
-        };
         // ADR-0056 D3（Phase 79）: 担当ノードの実効 profile が継いだ skills mount を KB から解決する。
         // 決定的（ファイルを読むだけ。LLM は関与しない）。見つからない名前は run を落とさず、呼び出し元
         // （`dispatch_ready`）が `status` の進行イベントを 1 行出す。
@@ -689,104 +671,68 @@ impl Dispatcher {
     /// ADR-0046 D1（Phase 59 追記）: `profile_knowledge` は担当ノードの**実効 profile**が継いだ
     /// マウント（`task_core::resolve_profile(..).knowledge`）。組織の和 → 設定の既定 → 案件の順で
     /// `merge_mounts` に渡す（先に出てきたものが前置きの索引で先頭に来る）。
-    pub(super) fn knowledge_context(
+    pub(super) fn run_knowledge_input(
         &self,
         task: &Task,
-        node_id: Option<&str>,
-        profile_knowledge: &[task_core::KnowledgeMount],
-    ) -> Option<task_worker::protocol::KnowledgeContext> {
-        // 案件は自動で `projects/<slug>` をマウントする（ADR-0047 D2）。
-        let project = task
+    ) -> Result<crate::run_prepare::KnowledgeInput, DispatchError> {
+        let org = self.store.org_list()?;
+        let profile = task
+            .assignee
+            .as_deref()
+            .map(|id| task_core::resolve_profile(&org, id).knowledge)
+            .unwrap_or_default();
+        let mounts = if let Some(trial) = self.trial_scope(task)? {
+            trial
+                .kb
+                .iter()
+                .map(|kb| task_core::KnowledgeMount::dir(kb.clone()))
+                .collect()
+        } else {
+            let project_mounts: Vec<_> = task
+                .project_id
+                .and_then(|id| self.store.project_get(id).ok().flatten())
+                .map(|p| task_core::KnowledgeMount::kb(format!("projects/{}", p.kb_slug())))
+                .into_iter()
+                .collect();
+            task_core::knowledge::merge_mounts(&[
+                &profile,
+                &self.config.knowledge.default_mounts,
+                &project_mounts,
+            ])
+        };
+        let repos = task
             .project_id
-            .and_then(|id| self.store.project_get(id).ok().flatten());
-        let mut project_mounts = Vec::new();
-        if let Some(project) = &project {
-            // Phase K-1: 案件の slug（`projects.slug`。ADR-0044 D7 追記）。
-            let slug = project.kb_slug();
-            project_mounts.push(task_core::KnowledgeMount::kb(format!("projects/{slug}")));
-        }
-        // ADR-0046 D1（Phase 59 追記）: 実効 profile ＋ 設定の既定 ＋ 案件の順で和を取る。
-        let mounts = task_core::knowledge::merge_mounts(&[
-            profile_knowledge,
-            &self.config.knowledge.default_mounts,
-            &project_mounts,
-        ]);
-        self.mounted_knowledge(task, node_id, mounts)
-    }
-
-    /// 実効マウントの索引を組む。`kb` の mount が無ければ通常の KB の根（`index.json`）には触れない
-    /// （ADR 2026-10-17-mlsys-trial-context-isolation D1: 試行 task の `dir:<ws>/kb` だけの文脈）。
-    pub(super) fn mounted_knowledge(
-        &self,
-        task: &Task,
-        node_id: Option<&str>,
-        mounts: Vec<task_core::KnowledgeMount>,
-    ) -> Option<task_worker::protocol::KnowledgeContext> {
-        if mounts.is_empty() {
-            return None;
-        }
+            .and_then(|id| self.store.repo_list(id).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| match r.location {
+                task_core::WorkspaceSpec::Local { path, .. } => Some(crate::run_prepare::DocRepo {
+                    name: r.name,
+                    path,
+                    branch: r.default_branch,
+                }),
+                _ => None,
+            })
+            .collect();
+        // KB 索引の再生成は index.json を書くため、同じ tick の中で直列に保つ。
         let root = &self.config.knowledge.root;
-        let index = if mounts.iter().any(|m| m.kind == task_core::MountKind::Kb)
+        let kb_index = if mounts.iter().any(|m| m.kind == task_core::MountKind::Kb)
             && task_ops::knowledge::exists(root)
         {
             task_ops::knowledge::ensure_index(root).items
         } else {
             Vec::new()
         };
-        let mut items: Vec<task_core::KnowledgeItem> = Vec::new();
-        for mount in &mounts {
-            match mount.kind {
-                task_core::MountKind::Kb => {
-                    items.extend(
-                        index
-                            .iter()
-                            .filter(|i| task_core::knowledge::mount_matches(mount, i))
-                            .cloned(),
-                    );
-                }
-                // `repo` は案件のリポジトリの文書の根のページ（ADR-0043 / ADR-0044 D7）。
-                task_core::MountKind::Repo => {
-                    if let Some(name) = mount.name.as_deref() {
-                        items.extend(self.repo_doc_items(task, name, mount));
-                    }
-                }
-                // `dir` は任意のローカルディレクトリの `*.md`（読み取り）。
-                task_core::MountKind::Dir => {
-                    if let Some(dir) = mount.path.as_deref() {
-                        let label = mount.label();
-                        items.extend(
-                            task_ops::knowledge::list_pages(dir)
-                                .into_iter()
-                                .take(200)
-                                .map(|rel| task_core::KnowledgeItem {
-                                    title: rel.rsplit('/').next().unwrap_or(&rel).to_string(),
-                                    path: dir.join(&rel).display().to_string(),
-                                    scope: Some(label.clone()),
-                                    ..task_core::KnowledgeItem::default()
-                                }),
-                        );
-                    }
-                }
-                // `memory` はそのノードの手帳（ADR-0033 D3。中身は「覚えていること」の節に既に出ている）。
-                task_core::MountKind::Memory => {
-                    let node = mount.name.as_deref().or(node_id);
-                    if let (Some(dir), Some(node)) = (&self.config.memory_dir, node) {
-                        let notes = dir.join(node).join("notes.md");
-                        if notes.exists() {
-                            items.push(task_core::KnowledgeItem {
-                                path: notes.display().to_string(),
-                                title: "あなたの手帳（案件をまたぐ記憶）".to_string(),
-                                scope: Some(format!("memory:{node}")),
-                                ..task_core::KnowledgeItem::default()
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        Some(task_worker::protocol::KnowledgeContext {
+        Ok(crate::run_prepare::KnowledgeInput {
             mounts,
-            index: items,
+            repos,
+            kb_index,
+            memory_dir: self.config.memory_dir.clone(),
+            node_id: task
+                .assignee
+                .as_ref()
+                .filter(|id| org.iter().any(|n| &n.id == *id))
+                .cloned(),
         })
     }
 
@@ -824,45 +770,6 @@ impl Dispatcher {
             }
         }
         (skills, missing)
-    }
-
-    /// `repo` マウント 1 件分（案件のその名前のリポジトリの文書の根のページ）。
-    pub(super) fn repo_doc_items(
-        &self,
-        task: &Task,
-        name: &str,
-        mount: &task_core::KnowledgeMount,
-    ) -> Vec<task_core::KnowledgeItem> {
-        let Some(project_id) = task.project_id else {
-            return Vec::new();
-        };
-        let Ok(repos) = self.store.repo_list(project_id) else {
-            return Vec::new();
-        };
-        let Some(repo) = repos.iter().find(|r| r.name == name) else {
-            return Vec::new();
-        };
-        let task_core::WorkspaceSpec::Local { path, .. } = &repo.location else {
-            return Vec::new();
-        };
-        let (config, _) = task_core::workspace_config::load_or_default(path);
-        let docs_root = mount.docs.clone().unwrap_or(config.outputs.docs);
-        let Ok(branch) =
-            task_ops::changes::resolve_default_branch(path, repo.default_branch.as_deref())
-        else {
-            return Vec::new();
-        };
-        let label = mount.label();
-        task_ops::docs::list(path, &branch, &docs_root)
-            .into_iter()
-            .take(200)
-            .map(|rel| task_core::KnowledgeItem {
-                title: rel.rsplit('/').next().unwrap_or(&rel).to_string(),
-                path: rel,
-                scope: Some(label.clone()),
-                ..task_core::KnowledgeItem::default()
-            })
-            .collect()
     }
 
     /// Phase 41（ADR-0038 D1）: レビューの対話 run に渡す「その途中目標のここまで」。
@@ -1002,4 +909,60 @@ impl Dispatcher {
         }
         Ok(out)
     }
+}
+
+/// lease を取る前に、run の文脈と開始 HEAD の読みを起こす。待機中は run を作らない。
+pub(super) fn prepare(
+    d: &mut Dispatcher,
+    task: &Task,
+    worktree: Option<&task_worker::TaskWorkspaces>,
+    wu: Option<&task_core::WorkUnitRow>,
+) -> Result<Option<crate::run_prepare::PreparedRun>, DispatchError> {
+    let job = crate::run_prepare::RunInput {
+        updated_at: task.updated_at,
+        knowledge: d.run_knowledge_input(task)?,
+        sites: worktree
+            .map(|ws| crate::run_prepare::git_sites(task, ws))
+            .unwrap_or_default(),
+    };
+    let key = (task.id, wu.map(|wu| wu.id.clone()));
+    let wait_here = super::clock::git_wait_here(d);
+    match d
+        .coord
+        .processes_mut()
+        .run_prepare()
+        .take_or_start(&key, job, wait_here)
+    {
+        Some(Ok(answer)) => Ok(Some(answer)),
+        Some(Err(error)) => {
+            tracing::warn!(%error, task_id = %task.id, "run input read failed; deferred");
+            Ok(None)
+        }
+        None => Ok(None),
+    }
+}
+
+/// run 開始後の予算の前置きと、見つからない skill の記録。
+pub(super) fn started_extras(
+    d: &Dispatcher,
+    task: &Task,
+    run_id: &str,
+    extras: &mut RunExtras,
+) -> Result<(), DispatchError> {
+    // ADR 2026-10-20-mlsys-main2-fixes D1-3: task 木に token 予算があれば、この run 以外の消費を前置きに
+    // 途中の累積 usage を監視する（既に上限なら run は adapter を起こさずに `BudgetExhausted{Tokens}`）。
+    extras.token_budget = token_budget::run_watch(d.store.as_ref(), task, Some(run_id))?;
+    // ADR-0056 D3（Phase 79）: mount 名にあったが KB に見つからなかった skill を `status` の
+    // 進行イベントで 1 行ずつ報告する（run は落とさない）。
+    for name in &extras.missing_skills {
+        d.store.append_event(
+            task.id,
+            &Event::worker_progress_with(
+                run_id,
+                format!("skill {name} not found"),
+                task_core::ProgressFields::of(task_core::ProgressKind::Status),
+            ),
+        )?;
+    }
+    Ok(())
 }

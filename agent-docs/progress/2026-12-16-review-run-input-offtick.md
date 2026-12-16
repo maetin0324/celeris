@@ -27,6 +27,7 @@ updated: 2026-12-16
 ## 変更
 
 - commit 件名: `phase 1: run の文書一覧と開始 HEAD を tick 外で用意する`（#16 は継続）。
+- commit 件名: `phase 1: Git を読まない run の起動を同じ tick に保つ` — Git の採取場所も repo mount も無い入力は同じ組み立て関数を即時実行する。
 
 - `run_prepare.rs`: 入力と結果。既存 OffTickAnswers を使い、task と WU ごとに高々1本。入力が変わった答えは使わない。
 - `dispatcher/run_context.rs`: SQLite から入力を導き、run_extras は用意済みの knowledge を受ける。
@@ -41,6 +42,10 @@ updated: 2026-12-16
 守る条件は「待つ間に tick が返り、run を起こさず、解除後に元の内容で起動する」。既存試験は git を止めないので追加した。
 変更前の HEAD に追加試験2件だけを載せた `cargo nextest run -p task-dispatch -E 'test(run_prepare_)'` は exit 100。2件とも `!tick_waited_for_git` の assert で失敗した（`run-prepare-before.log`）。編集内容は自動復元済み。
 変更後の関係試験8件は exit 0（`run-prepare-tests.log`）。その後の健全性検査の指摘2件（巨大関数の増加・owner の method 数）は文脈の組み立てを run_context に、読みの表を ProcessTable に寄せて直した。KB 索引の更新は tick 側に保ち、並行書き込みを増やさない。最新の修正後の clippy（workspace・all-targets）と fmt は exit 0。最初の test-affected は健全性合格後、sandbox の host check slot への書き込み制限で exit 2。権限つき再実行は host の検査枠待ち。健全性の最新修正後の再確認も実行中。
+
+### 影響範囲試験で見つけた不備
+
+権限つき test-affected の Rust 試験で、Git を使わない run にも追加の tick 待ちを入れたため routing の試験12件が失敗した（long_run_soak、tick_scale_baseline、script_compare_lane_rules、script_compare_route_priority）。Git の無い入力だけ同じ関数で即時に組み、既存試験は変えない。修正版の再検証は残作業。
 
 ## 本番への移行
 

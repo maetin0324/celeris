@@ -1765,3 +1765,4 @@ task: 01M9XWG8JJZ4YST6MR6MB9K6BM。表の #18・#9a。
 - #16 の呼び出し元の調査・変更と stale 判定の試験はこの task の残作業。この節は #18・#9a の決定だけを記す。
 - 起動前の読みは `TickReport::offtick_pending` に含める。`OffTickAnswers::pending` は実行中を報告し、未消費の完了は一度だけ報告する。別の admission gate で待つ候補の答えを永続的な進行扱いにしない。
 - KB の `ensure_index` は索引を書き直す場合があるので tick 側で直列に実行し、その一覧を worker の入力にする。既存の KB 自体の git log は今回の repo 文書一覧（#18）の対象外で、その実行場所は変えない。repo mount の resolve_default_branch・ls-tree と開始 HEAD だけを tick 外で読む。dir・memory の読みは書き込みを伴わない。
+- Git の開始 HEAD の採取場所が空で repo mount も無い入力は、worker を起こさず同じ tick で文脈を組む（従来と同じファイルの読みだけ）。新旧を切り替える flag や失敗時の fallback ではなく、今回移す git があるかの区分。Git を使わない run に追加の tick 待ちを入れないことは、既存の `long_run_soak`・`script_compare_lane_rules`・`routing_budget_suite::tick_scale_baseline` が検証する。

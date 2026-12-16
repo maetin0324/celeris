@@ -925,6 +925,16 @@ pub(super) fn prepare(
             .map(|ws| crate::run_prepare::git_sites(task, ws))
             .unwrap_or_default(),
     };
+    // Git を読む入力だけを worker に渡す。dir・memory の読みは従来の起動と同じ tick で足りる。
+    if job.sites.is_empty()
+        && !job
+            .knowledge
+            .mounts
+            .iter()
+            .any(|m| m.kind == task_core::MountKind::Repo)
+    {
+        return Ok(Some(crate::offtick_answers::OffTickJob::run(&job)));
+    }
     let key = (task.id, wu.map(|wu| wu.id.clone()));
     let wait_here = super::clock::git_wait_here(d);
     match d

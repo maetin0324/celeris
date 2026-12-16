@@ -1,13 +1,12 @@
 ---
 title: pivot-fix8 worker-env — worker の run が daemon と同じ build の celerisctl strategy check を流せるようにする
 tasks: [01M9Z1XY8X1MKDSJEQMCE2E082]
-status: done
-completed: 2026-12-16
+status: running
 updated: 2026-12-16
 ---
 # pivot-fix8 worker-env（WU、(a) の task-dispatch の部分）
 
-完了日: 2026-12-16。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記 pivot-fix8 D1 のうち task-dispatch の部分。
+未完了（2026-12-16 の run 1 は下の「未解決事項」の 1 件目で止めた）。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記 pivot-fix8 D1 のうち task-dispatch の部分。
 local の host の worker の run（task の run と WU の run）の env に、daemon の exe の dir を先頭に 1 回置いた `PATH` を渡す。
 組み立ては CoS の run（`cos_run_env`）と同じ関数を使う。Remote・コンテナの run には渡さない。launcher の build（celerisctl を
 同じ build で作る）と事前の確認は unit launcher-check、stub の `build_celerisctl` の撤去は unit stub-e2e が受け持つ。
@@ -79,7 +78,10 @@ PASS remote_run_gets_no_path・container_run_gets_no_path・inner_run_in_release
 - `cargo nextest run -p task-dispatch --lib -E 'test(worker_strategy_check_) | test(cos_chat_run_launch_) | test(cos_run_env_) | test(run_tmpdir_) | test(/build_cache::/)' --no-fail-fast`
   → exit 0、33 passed（CoS の run の env の試験と run の tmp・build cache の試験を含む）。
 - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
-- `bash scripts/dev/test-affected.sh`（対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）→ 下の「test-affected」。
+- `bash scripts/dev/test-affected.sh`（対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）→ exit 100。check-health は
+  pass（1 回目は `run_worker` の行が増えて size.responsibility-growth が fail。run の tmp の作成を `local_run_tmp` に出して解消）。
+  nextest は 4157 件のうち 4156 passed・1 failed: `celeris::cap_probe_real_daemon probe_runs_under_each_real_harness_adapter_env`
+  （`claude-code/worker-env`: worker PATH lacks <adapter_tools>）。この変更が原因（未解決事項の 1 件目）。
 
 ### 試験の変更
 
@@ -91,6 +93,11 @@ PASS remote_run_gets_no_path・container_run_gets_no_path・inner_run_in_release
 
 ## 未解決事項
 
+- **直す必要がある（この変更の回帰）**: run の `path_env` は daemon の process の PATH から組むので、harness の adapter の env
+  （`[harness.<id>] env` の `PATH`）より後に重なって上書きし、adapter が足した道具の dir を落とす。試験
+  `crates/celeris/tests/cap_probe_real_daemon.rs:476` `probe_runs_under_each_real_harness_adapter_env` が落ちる。直し方の案:
+  先頭に置く dir だけを run の設定で渡し、adapter が自分の実効の PATH（adapter の env の PATH、無ければ process の PATH）の先頭に
+  `path_with_first` で置く（`task_worker::AdapterSettings::apply_env` の側。`path_with_first` は task-worker に置き、CoS の run も同じ経路にする）。
 - launcher が `celerisctl` を daemon と同じ cargo build で作ることと、実 LLM の前に試行の daemon の worker の run で確かめることは unit
   launcher-check、stub の `build_celerisctl`・`--celerisctl` の撤去は unit stub-e2e。この WU だけでは実 LLM の試行の (a) は直らない
   （launcher の `$CARGO_TARGET_DIR/debug` に celerisctl がまだ無い）。

@@ -122,3 +122,9 @@ main（blocked-infra-unit-retry record、進捗だけ）に rebase した後に�
    リリース画面（`celeris::releases::read_release`）が「昇格済み・CoS の skill の写しに失敗」と出す。今は promote の log と終了コード 4 にしか残らず、
    API は終了コードを読まない（付記 A6）。credentiald の切り替えの失敗（`credentiald_switch_failed.json`、exit 3）と同じ形にできる。
 2. 止まりの知らせの Discord の見出しは CosFallback の固定の「CoS 不在のため直接通知」になる。止まりの知らせ専用の見出しが要るかは、運用で読みにくければ決める。
+
+## 再 review の検査（提出時の HEAD で実行。基準は git merge-base HEAD main、main は取り込み済み）
+
+- `bash scripts/selfdeploy/tests/sync_skills.sh` → exit 0。
+- `bash scripts/dev/test-affected.sh` → exit 0（selfdeploy_scripts を含む）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。`sh scripts/dev/progress-index.sh --check` → exit 0。

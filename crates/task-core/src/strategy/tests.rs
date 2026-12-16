@@ -11,6 +11,7 @@ use super::*;
 
 mod hint;
 mod review;
+mod violations;
 
 const P: &str = "01M2WTS3DKNZBSZ2JMVB4CZMBW";
 const OTHER: &str = "01M0OTHERPROJECT0000000000";

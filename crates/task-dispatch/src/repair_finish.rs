@@ -17,12 +17,17 @@
 //! 入れ替わったら孤児の回収（`result.json` からの確定）が印を見て、作業ツリーを読まずに巻き戻しからやり直す（[`pending_rollback`]）。
 //! 作業ツリーに書く巻き戻しは作業ツリーの lock を持つ 1 本だけで、持った後に DB の待ちを読み直す（前の daemon の worker と次の daemon の
 //! worker が重ならない。[`rollback_integration_repair`]）。
+//!
+//! §26 付記 design-policy: planner の run の完了処理（採用前の判定）が使う repo ごとの review 方針の読みも、同じ表と送り直しで
+//! 待つ（[`FinishJob::Policies`]）。読み方（target の解決と `--print-review-policy`）は呼び元の dispatcher が閉包で渡し、この
+//! module は `health_review` を使わない。
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use task_core::design_review::ReviewPolicyState;
 use task_core::{Event, IntegrationRepairExhaustReason, StoreError, TaskId};
 use task_ops::changes;
 use task_ops::decision::hold::RunEndForms;
@@ -488,6 +493,47 @@ pub(crate) fn rollback_forms(
     (forms, rollback.map(|(_, outcome)| outcome))
 }
 
+/// planner の計画の採用前の判定が使う repo ごとの review 方針（§26 付記 design-policy）。
+pub(crate) type PlanPolicies = Vec<(String, ReviewPolicyState)>;
+
+/// 完了処理の読みの仕事。
+pub(crate) enum FinishJob {
+    /// 統合の repair の WU の run の作業ツリー（§22）。
+    Repair(RepairJob),
+    /// planner の run の完了処理が使う review 方針（§26 付記 design-policy）。読み（blocking。git は上限つき）は呼び元が組んだ閉包。
+    Policies(Box<dyn FnOnce() -> PlanPolicies + Send>),
+}
+
+impl From<RepairJob> for FinishJob {
+    fn from(job: RepairJob) -> Self {
+        FinishJob::Repair(job)
+    }
+}
+
+impl FinishJob {
+    /// log に出す仕事の種類。
+    fn kind(&self) -> &'static str {
+        match self {
+            FinishJob::Repair(_) => "integration-repair",
+            FinishJob::Policies(_) => "planner-policy",
+        }
+    }
+
+    fn read(self) -> FinishFacts {
+        match self {
+            FinishJob::Repair(job) => FinishFacts::Repair(RepairFacts::read(job)),
+            FinishJob::Policies(read) => FinishFacts::Policies(read()),
+        }
+    }
+}
+
+/// worker が置いた答え（[`FinishJob`] の種類ごと）。
+#[derive(Debug)]
+enum FinishFacts {
+    Repair(RepairFacts),
+    Policies(PlanPolicies),
+}
+
 /// どの完了の答えか。WU の検査の後の確定は、検査が作業ツリーに残したものも見るため読み直す（今までと同じ）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stage {
@@ -501,7 +547,7 @@ pub(crate) enum Stage {
 
 type Resend = Box<dyn FnOnce() + Send>;
 
-type Answer = Arc<Mutex<Option<RepairFacts>>>;
+type Answer = Arc<Mutex<Option<FinishFacts>>>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -511,6 +557,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Flight {
     task_id: TaskId,
     stage: Stage,
+    /// [`FinishJob::kind`]。
+    kind: &'static str,
     started: Instant,
     worker: Option<JoinHandle<()>>,
     answer: Answer,
@@ -554,11 +602,23 @@ impl RepairFinishRuns {
         stage: Stage,
         job: RepairJob,
         (wait_here, pending): (bool, Option<IntegrationRepairExhaustReason>),
-    ) -> Option<RepairJob> {
+    ) -> Option<FinishJob> {
         if let Some(reason) = pending {
             self.mark_pending((run_id, task_id), job, reason);
             return None;
         }
+        self.needs_read(run_id, task_id, stage, job.into(), wait_here)
+    }
+
+    /// [`RepairFinishRuns::needs_wait`] の、巻き戻し待ちの印が無い仕事の判断（planner の review 方針の読みはここを直に呼ぶ）。
+    pub(crate) fn needs_read(
+        &mut self,
+        run_id: &str,
+        task_id: TaskId,
+        stage: Stage,
+        job: FinishJob,
+        wait_here: bool,
+    ) -> Option<FinishJob> {
         if self.ready(run_id, stage) {
             return None;
         }
@@ -573,11 +633,26 @@ impl RepairFinishRuns {
     pub(crate) fn trusted(&self, run_id: &str) -> bool {
         self.flights
             .get(run_id)
-            .is_some_and(|f| lock(&f.answer).as_ref().is_some_and(RepairFacts::trusted))
+            .is_some_and(|f| matches!(lock(&f.answer).as_ref(), Some(FinishFacts::Repair(facts)) if facts.trusted()))
     }
 
     /// 確定の段が答えを取り出す（作業場所が無い run は `None`）。
     pub(crate) fn take(&mut self, run_id: &str) -> Option<RepairFacts> {
+        match self.take_answer(run_id)? {
+            FinishFacts::Repair(facts) => Some(facts),
+            FinishFacts::Policies(_) => None,
+        }
+    }
+
+    /// planner の完了処理が方針の答えを取り出す（§26 付記 design-policy。答えが無ければ `None`）。
+    pub(crate) fn take_policies(&mut self, run_id: &str) -> Option<PlanPolicies> {
+        match self.take_answer(run_id)? {
+            FinishFacts::Policies(states) => Some(states),
+            FinishFacts::Repair(_) => None,
+        }
+    }
+
+    fn take_answer(&mut self, run_id: &str) -> Option<FinishFacts> {
         let flight = self.flights.remove(run_id)?;
         let mut answer = lock(&flight.answer);
         answer.take()
@@ -590,18 +665,12 @@ impl RepairFinishRuns {
         run_id: &str,
         task_id: TaskId,
         stage: Stage,
-        job: RepairJob,
+        job: impl Into<FinishJob>,
         resend: Option<Resend>,
     ) {
-        let here = resend.is_none();
-        self.launch(
-            run_id,
-            task_id,
-            stage,
-            move || RepairFacts::read(job),
-            resend,
-            here,
-        );
+        let (job, here) = (job.into(), resend.is_none());
+        let work = (job.kind(), move || job.read());
+        self.launch(run_id, task_id, stage, work, resend, here);
     }
 
     /// §27: 打ち切りの巻き戻しの worker を起こす（段 [`Stage::Rollback`]）。巻き戻しは作業ツリーの lock を持ってから `waiting`
@@ -615,13 +684,13 @@ impl RepairFinishRuns {
         wait_here: bool,
     ) {
         let (run_id, task_id) = (resume.run_id.clone(), resume.task_id);
-        let work = move || RepairFacts::roll_back(job, checkpoint, &waiting);
+        let work = move || FinishFacts::Repair(RepairFacts::roll_back(job, checkpoint, &waiting));
         let resend: Resend = Box::new(move || send(Box::new(resume)));
         self.launch(
             &run_id,
             task_id,
             Stage::Rollback,
-            work,
+            ("integration-repair-rollback", work),
             Some(resend),
             wait_here,
         );
@@ -636,12 +705,13 @@ impl RepairFinishRuns {
         reason: IntegrationRepairExhaustReason,
     ) {
         let reading = Reading::Pending(reason);
-        let facts = RepairFacts {
+        let facts = FinishFacts::Repair(RepairFacts {
             job,
             reading,
             checkpoint: None,
-        };
-        self.launch(run_id, task_id, Stage::RunEnd, move || facts, None, true);
+        });
+        let work = ("integration-repair", move || facts);
+        self.launch(run_id, task_id, Stage::RunEnd, work, None, true);
     }
 
     /// §27: 印からやり直す run（[`RepairFinishRuns::mark_pending`]）の結果（[`restarted_result`]）。他の run はそのまま。
@@ -650,24 +720,28 @@ impl RepairFinishRuns {
         run_id: &str,
         result: Result<RunOutcome, AdapterError>,
     ) -> Result<RunOutcome, AdapterError> {
-        let answer = self.flights.get(run_id).map(|f| lock(&f.answer).clone());
-        match answer.flatten().map(|f| f.reading) {
-            Some(Reading::Pending(reason)) => restarted_result(result, reason),
+        let answer = self.flights.get(run_id).map(|f| lock(&f.answer));
+        match answer.as_ref().and_then(|a| a.as_ref()) {
+            Some(FinishFacts::Repair(RepairFacts {
+                reading: Reading::Pending(reason),
+                ..
+            })) => restarted_result(result, *reason),
             _ => result,
         }
     }
 
+    /// `work`（仕事の種類と読み・巻き戻し）を worker か、`here` ならその場で走らせて答えを置く。
     fn launch(
         &mut self,
         run_id: &str,
         task_id: TaskId,
         stage: Stage,
-        work: impl FnOnce() -> RepairFacts + Send + 'static,
+        (kind, work): (&'static str, impl FnOnce() -> FinishFacts + Send + 'static),
         resend: Option<Resend>,
         here: bool,
     ) {
         if let Some(f) = self.flights.get(run_id).filter(|f| f.is_running()) {
-            tracing::debug!(%task_id, run_id, stage = ?f.stage, "integration repair finish read already running");
+            tracing::debug!(%task_id, run_id, stage = ?f.stage, kind = f.kind, "integration repair finish read already running");
             return;
         }
         let answer: Answer = Arc::new(Mutex::new(None));
@@ -693,18 +767,19 @@ impl RepairFinishRuns {
                 match spawned {
                     Ok(worker) => Some(worker),
                     Err(e) => {
-                        tracing::warn!(%task_id, run_id, error = %e, "could not start the integration repair finish read; the run stays in hand until its lease expires");
+                        tracing::warn!(%task_id, run_id, kind, error = %e, "could not start the integration repair finish read; the run stays in hand until its lease expires");
                         return;
                     }
                 }
             }
         };
-        tracing::debug!(%task_id, run_id, ?stage, "integration repair finish read started off the tick");
+        tracing::debug!(%task_id, run_id, ?stage, kind, "integration repair finish read started off the tick");
         self.flights.insert(
             run_id.to_string(),
             Flight {
                 task_id,
                 stage,
+                kind,
                 started: Instant::now(),
                 worker,
                 answer,
@@ -739,9 +814,9 @@ impl RepairFinishRuns {
             if flight.is_running() {
                 let running = flight.started.elapsed();
                 if running >= REPAIR_FINISH_WARN_AFTER {
-                    tracing::warn!(task_id = %flight.task_id, run_id, running_secs = running.as_secs(), "integration repair finish read still running");
+                    tracing::warn!(task_id = %flight.task_id, run_id, kind = flight.kind, running_secs = running.as_secs(), "integration repair finish read still running");
                 } else {
-                    tracing::debug!(task_id = %flight.task_id, run_id, running_secs = running.as_secs(), "integration repair finish read still running");
+                    tracing::debug!(task_id = %flight.task_id, run_id, kind = flight.kind, running_secs = running.as_secs(), "integration repair finish read still running");
                 }
                 pending = true;
                 return true;

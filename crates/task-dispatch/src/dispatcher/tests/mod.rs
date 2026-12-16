@@ -3336,6 +3336,9 @@ pub(super) mod phase_effect_ab;
 /// ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health: 段の統合の health の入力と統合の修復の材料を統合の非同期 task で読み、
 /// 統合の開始・完了の tick は git を待たない（`src/dispatcher/tests/phase_input_offtick.rs`）。
 mod phase_input_offtick;
+/// ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy: planner の完了と設計 review の起動が使う review 方針・owner 地図の
+/// git を tick の外で読む（`src/dispatcher/tests/policy_input_offtick.rs`）。
+mod policy_input_offtick;
 /// ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 最終 review の修復の材料を review の非同期 task で読み、判定の
 /// 適用の tick は git を待たない。読む間に対象が進んだ判定と材料は stale で捨てる（`src/dispatcher/tests/review_input_offtick.rs`）。
 mod review_input_offtick;

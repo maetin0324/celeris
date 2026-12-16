@@ -223,7 +223,7 @@ async fn dispatch_project_row_missing_design_gate_waits_and_retries() {
     tick_after_repo_facts(&mut d).expect("the admit gate stops before the design review hold");
     let started = d.start_side_review(
         &task,
-        task_worker::ReviewRequest::default(),
+        task_worker::ReviewRequest::default,
         crate::dispatcher::design_gate::SideReviewKind::Design,
     );
 
@@ -274,7 +274,7 @@ async fn dispatch_project_row_missing_parent_evaluation_counts_no_attempt() {
         },
     );
 
-    let started = d.start_side_review(&root, task_worker::ReviewRequest::default(), kind);
+    let started = d.start_side_review(&root, task_worker::ReviewRequest::default, kind);
 
     let started = started.expect("a missing project row must not fail the side review launcher");
     assert_eq!(

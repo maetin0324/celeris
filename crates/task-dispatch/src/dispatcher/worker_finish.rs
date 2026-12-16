@@ -2,7 +2,7 @@
 
 use super::clock::{git_wait_here, repair_git_limits};
 use super::*;
-use crate::repair_finish::{self, RepairFacts, RepairJob, Stage};
+use crate::repair_finish::{self, FinishJob, RepairFacts, RepairJob, Stage};
 use crate::run_settlement::FinishedRun;
 use crate::{run_settlement, sessions};
 // 本番の build の `write_run_end` はこの glob の `task_ops::decision::hold::write_run_end`。試験の build だけ、下の同じ名前の関数
@@ -146,7 +146,7 @@ impl Dispatcher {
         wu: &task_core::WorkUnitRow,
         run_id: &str,
         stage: Stage,
-    ) -> Result<Option<RepairJob>, DispatchError> {
+    ) -> Result<Option<FinishJob>, DispatchError> {
         if !task_core::is_integration_repair_unit(wu.kind, &wu.spec.title) {
             return Ok(None);
         }
@@ -185,10 +185,16 @@ impl Dispatcher {
             false => None,
         };
         // ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run は、作業ツリーの事実を tick の外の worker が読み終えるまで
-        // 確定しない（run は手元の表に残し、何も書かない）。worker は答えを置いた後にこの完了を送り直す。
-        if let (Some(task), Some(wu)) = (&task, &current_wu)
-            && let Some(job) = self.repair_wait(task, wu, &run_id, Stage::RunEnd)?
-        {
+        // 確定しない（run は手元の表に残し、何も書かない）。worker は答えを置いた後にこの完了を送り直す。§26 付記 design-policy:
+        // planner の run も、採用前の判定が使う review 方針を同じ worker が読み終えるまで確定しない。
+        let finish_job = match (&task, &current_wu) {
+            (Some(task), Some(wu)) => self.repair_wait(task, wu, &run_id, Stage::RunEnd)?,
+            (Some(task), None) if lease_matches => {
+                self.planner_policy_wait(task, &run_id, &result)?
+            }
+            _ => None,
+        };
+        if let Some(job) = finish_job {
             let (tx, rid) = (self.coord.completion_sender(), run_id.clone());
             let resend: Box<dyn FnOnce() + Send> = Box::new(move || {
                 let _ = tx.send(Completion::Worker {
@@ -238,14 +244,7 @@ impl Dispatcher {
         // ADR-0072 D14（Phase E3）: task-local な planner run はここで分岐する（Reviewing への遷移・
         // checkpoint の合成など、通常のワーカー/WU の判定は経由しない）。
         if current_wu.is_none() {
-            let started_as_planner = self.store.events_for(task_id)?.iter().any(|(_, e)| {
-                matches!(
-                    e,
-                    Event::WorkerStarted { run_id: r, role: Some(RunRole::Planner), .. }
-                        if r == &run_id
-                )
-            });
-            if started_as_planner {
+            if self.started_as_planner(task_id, &run_id)? {
                 return self.on_planner_finished(
                     task_id,
                     &task,

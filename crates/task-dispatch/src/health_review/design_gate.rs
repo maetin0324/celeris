@@ -14,9 +14,12 @@
 //! 2. [`Dispatcher::design_gate`]（`tree_plan_gate` の後、`adopt_plan_with_children`・`replan` の前）: repo ごとの
 //!    判定の最も高い level が `none`・`low` なら今までどおり採用する（追加の run なし。D3.6）。`high`・`unknown` なら
 //!    `Event::DesignReviewRequested` を追記し、計画を採用せずに task を `ready` に戻す（D3.5 1.）。
+//!    1・2 が使う repo ごとの review 方針は、planner の run の完了の入口（[`Dispatcher::planner_policy_wait`]）が tick の外の
+//!    worker（§22 の完了の送り直し）で読み、送り直した完了が取り出す（ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy）。
 //! 3. [`Dispatcher::design_review_hold`]（`dispatch_one`）: 待っている設計 review がある task には planner も WU も
 //!    起こさない。まだ reviewer run を起こしていなければ共通の起動口（`SideReviewKind::Design`）で起こす（D3.5 2.）。
 //!    ただし木の run・費用の上限を超えていれば起こさず、`kind: limit` の決定を要求する（`tree_limit_hold_for`。付記 C1）。
+//!    reviewer に渡す方針と owner 地図の行は、run の非同期部分が adapter を起こす前に読む（tick は git を読まない。同付記）。
 //!    待ちは events だけで決まるので、デーモンの再起動の後も同じ判定になる（I9）。
 //! 4. [`Dispatcher::on_side_review_finished`]: side review の run の終わりは `Completion::SideReview` で届き、
 //!    `WorkerFinished`（role reviewer）・quota・runs 索引を記録してから、完了の種類（[`SideReviewKind`]）の判定に渡す。
@@ -30,12 +33,14 @@ use crate::prompt_ancestors::task_lineage;
 #[path = "design_verdict.rs"]
 pub(super) mod design_verdict;
 
+use super::clock::git_wait_here;
 use crate::health_review::design::{
     brief_required_classes, design_review_in_flight, design_review_runs, merge_risk,
     pending_design_review, plan_summary, planner_run_before, write_paths_by_repo,
 };
 use crate::health_review::input::requested_policy;
 use crate::health_review::policy::base_review_policy;
+use crate::repair_finish::{FinishJob, PlanPolicies, Stage};
 use crate::review::parent_evaluation as pe;
 use crate::run_settlement::run_end_record;
 use task_core::ExecutionPlanSpec;
@@ -72,6 +77,47 @@ pub(super) struct SideReviewEnd {
     pub(super) result: Result<RunOutcome, AdapterError>,
 }
 
+/// review 方針を読む base の target（[`Dispatcher::repo_review_base`] が DB と作業場所だけで決める）。
+enum BaseTarget {
+    /// 案件の repo の無い作業場所: worktree の base の commit。
+    Commit(String),
+    /// review 前の同期と同じ target の入力（`pre_review_sync::target_spec` の親 branch と repo の行の既定 branch）。
+    Spec(Option<String>, Option<String>),
+}
+
+/// review 方針を読む base（repo の dir と target の入力）。target の解決（git）と方針の読みは tick の外で
+/// [`PolicyBase::read`] が行う（ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy）。
+pub(super) struct PolicyBase {
+    name: String,
+    repo: std::path::PathBuf,
+    target: BaseTarget,
+}
+
+impl PolicyBase {
+    /// target を解決する（`pre_review_sync::review_target`。親 branch も既定 branch の設定も無いときだけ git を読む。上限つき）。
+    /// 解決できなければ `Unavailable`。blocking。
+    fn resolve(self) -> Result<(std::path::PathBuf, String), ReviewPolicyState> {
+        let target = match self.target {
+            BaseTarget::Commit(sha) => sha,
+            BaseTarget::Spec(parent, configured) => {
+                crate::pre_review_sync::review_target(parent, configured.as_deref(), &self.repo)
+                    .ok_or_else(|| {
+                        ReviewPolicyState::Unavailable(format!(
+                            "repo {} の target branch を解決できない",
+                            self.name
+                        ))
+                    })?
+            }
+        };
+        Ok((self.repo, target))
+    }
+
+    /// base の review 方針（[`base_review_policy`]。`REVIEW_POLICY_TIMEOUT`）。blocking。
+    fn read(self) -> ReviewPolicyState {
+        self.resolve().map_or_else(|s| s, base_review_policy)
+    }
+}
+
 /// [`Dispatcher::design_brief_gate`] が読んだ repo ごとの review 方針（採用前の判定で使い回す）と planner run の id。
 pub(super) struct DesignPolicies {
     run_id: String,
@@ -79,14 +125,11 @@ pub(super) struct DesignPolicies {
 }
 
 impl Dispatcher {
-    /// task の repo `name`（`""` は案件の repo の無い作業場所）の review 方針を読む base（repo の dir と target）。target は
-    /// review 前の同期と同じ `review_target_ref`、案件の repo の無い task は worktree の base。読めなければ方針の状態:
-    /// remote は `Unavailable`、git の repo が無ければ `Absent`（`policy::review_policy_target` と同じ規則を repo ごとに当てる）。
-    fn repo_review_base(
-        &self,
-        task: &Task,
-        name: &str,
-    ) -> Result<(std::path::PathBuf, String), ReviewPolicyState> {
+    /// task の repo `name`（`""` は案件の repo の無い作業場所）の review 方針を読む base（repo の dir と target の入力）。target は
+    /// review 前の同期と同じ `review_target_ref` の入力（解決は [`PolicyBase::read`]）、案件の repo の無い task は worktree の base。
+    /// 読めなければ方針の状態: remote は `Unavailable`、git の repo が無ければ `Absent`（`policy::review_policy_target` と同じ規則を
+    /// repo ごとに当てる）。DB と作業場所だけを読み、git は読まない（§26 付記 design-policy）。
+    fn repo_review_base(&self, task: &Task, name: &str) -> Result<PolicyBase, ReviewPolicyState> {
         let unavailable = ReviewPolicyState::Unavailable;
         if matches!(task.workspace, WorkspaceSpec::Remote { .. }) {
             return Err(unavailable("remote workspace".into()));
@@ -108,49 +151,100 @@ impl Dispatcher {
         };
         let target = match task.repos.iter().find(|r| r.name == name) {
             Some(reference) => {
-                match self.review_target_ref(task, reference.repo_id, &worktree.repo) {
-                    Ok(Some(target)) => target,
-                    Ok(None) => {
-                        return Err(unavailable(format!(
-                            "repo {name} の target branch を解決できない"
-                        )));
-                    }
-                    Err(e) => {
-                        return Err(unavailable(format!(
-                            "repo {name} の target branch を読めない: {e}"
-                        )));
-                    }
-                }
+                let prefix = &self.config.worktree_branch_prefix;
+                let spec = crate::pre_review_sync::target_spec(
+                    &self.store,
+                    prefix,
+                    task,
+                    reference.repo_id,
+                );
+                let (parent, configured) = spec.map_err(|e| {
+                    let e = DispatchError::from(e);
+                    unavailable(format!("repo {name} の target branch を読めない: {e}"))
+                })?;
+                BaseTarget::Spec(parent, configured)
             }
-            None => worktree.base.sha.clone(),
+            None => BaseTarget::Commit(worktree.base.sha.clone()),
         };
-        Ok((worktree.repo, target))
+        let (name, repo) = (name.to_string(), worktree.repo);
+        Ok(PolicyBase { name, repo, target })
     }
 
-    /// 計画が書く repo（と task の先頭の repo）の review 方針（[`Self::repo_review_base`] の base から読む）。
+    /// 計画が書く repo（と task の先頭の repo）の review 方針。`answer` は完了の入口の tick の外の読み
+    /// （[`Self::planner_policy_wait`]）。base が git を読まずに決まる repo（remote・git の repo が無い）はその状態、読みの答えに
+    /// 無い repo は `Unavailable`（合格にしない。完了の入口は読む repo を全て読むので、本番では起きない）。
     fn plan_review_policies(
         &self,
         task: &Task,
         spec: &ExecutionPlanSpec,
+        answer: PlanPolicies,
     ) -> Vec<(String, ReviewPolicyState)> {
         let names = write_paths_by_repo(spec, &primary_repo(task)).into_keys();
         let state = |n: &str| {
-            self.repo_review_base(task, n)
-                .map_or_else(|s| s, base_review_policy)
+            let read = answer.iter().find(|(r, _)| r == n).map(|(_, s)| s.clone());
+            read.unwrap_or_else(|| match self.repo_review_base(task, n) {
+                Err(state) => state,
+                Ok(_) => ReviewPolicyState::Unavailable(format!(
+                    "repo {n} の review 方針の読みの答えが無い"
+                )),
+            })
         };
         names.map(|n| (n.clone(), state(&n))).collect()
+    }
+
+    /// §26 付記 design-policy（survey16 の決定 5）: planner の run の完了の入口（`on_worker_finished`。run を手元に残し何も書く前）。
+    /// 計画の検証に回る planner の run（[`plan_file_checked`]）で、方針を読む repo（task の先頭の repo と作業場所の全ての repo =
+    /// 計画が書きうる repo）のうち git を読むものが 1 つでもあれば、その読みの答えを待つ仕事を返す（呼び元が完了を送り直す worker を
+    /// 起こして返る）。答えが揃っている・git を読む repo が無い・planner の run でなければ `None`（確定へ進む）。計画の repo は
+    /// 計画の検証の後（run を手元から外した後）に決まるので、ここでは決めずに全部を読む（判定は計画の repo の分だけを使う）。
+    pub(super) fn planner_policy_wait(
+        &mut self,
+        task: &Task,
+        run_id: &str,
+        result: &Result<RunOutcome, AdapterError>,
+    ) -> Result<Option<FinishJob>, DispatchError> {
+        if !plan_file_checked(result) || !self.started_as_planner(task.id, run_id)? {
+            return Ok(None);
+        }
+        let mut names = vec![primary_repo(task)];
+        let workspaces = self.task_workspaces_for(task).map(|ws| ws.repos);
+        for repo in workspaces.into_iter().flatten() {
+            if !names.contains(&repo.name) {
+                names.push(repo.name);
+            }
+        }
+        let bases: Vec<(String, Result<PolicyBase, ReviewPolicyState>)> = names
+            .into_iter()
+            .map(|n| (n.clone(), self.repo_review_base(task, &n)))
+            .filter(|(_, base)| base.is_ok())
+            .collect();
+        if bases.is_empty() {
+            return Ok(None);
+        }
+        let read = move || {
+            let read = |base: Result<PolicyBase, ReviewPolicyState>| {
+                base.map_or_else(|s| s, PolicyBase::read)
+            };
+            bases.into_iter().map(|(n, base)| (n, read(base))).collect()
+        };
+        let wait_here = git_wait_here(self);
+        let finish = self.coord.processes_mut().repair_finish();
+        let job = FinishJob::Policies(Box::new(read));
+        Ok(finish.needs_read(run_id, task.id, Stage::RunEnd, job, wait_here))
     }
 
     /// D3.3: 検証を通った planner の計画が高 risk の class の path を書き、brief が無ければ `DesignBriefMissing` を
     /// 検証失敗の理由にする（既存の planner の再試行・諦めの経路）。通った計画には読んだ方針を添えて返す。
     pub(super) fn design_brief_gate(
-        &self,
+        &mut self,
         task: &Task,
         run_id: &str,
         validation: Result<task_core::execution_plan::ValidatedPlan, String>,
     ) -> Result<(task_core::execution_plan::ValidatedPlan, DesignPolicies), String> {
+        let finish = self.coord.processes_mut().repair_finish();
+        let answer = finish.take_policies(run_id).unwrap_or_default();
         let validated = validation?;
-        let states = self.plan_review_policies(task, &validated.spec);
+        let states = self.plan_review_policies(task, &validated.spec, answer);
         let by_repo = write_paths_by_repo(&validated.spec, &primary_repo(task));
         let classes = brief_required_classes(&states, &by_repo);
         task_core::execution_plan::require_design_brief(
@@ -249,21 +343,31 @@ impl Dispatcher {
         else {
             return Ok(true);
         };
-        // ADR 2026-11-17-boundary-change-risk-review D4: 判定に使った方針と、その repo の base の版の owner 地図の行。
+        // ADR 2026-11-17-boundary-change-risk-review D4: 判定に使った方針と、その repo の base の版の owner 地図の行。tick は
+        // base の入力（DB と作業場所）だけを決め、target の解決・方針・owner 地図の git は run の非同期部分が adapter の前に読む
+        // （ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy。読めなければ今までどおり方針は `None`、行は空）。
         let bases = write_paths_by_repo(plan, &primary_repo(task)).into_iter();
-        let bases =
-            bases.filter_map(|(n, paths)| Some((self.repo_review_base(task, &n).ok()?, paths)));
-        let (review_policy, owner_rows) =
-            requested_policy(bases, policy_sha256.as_deref(), &risk.reasons);
-        let review = task_worker::ReviewRequest {
-            design: Some(Box::new(DesignReviewRequest {
-                brief: plan.design_brief.clone(),
-                plan_summary: plan_summary(plan),
-                risk: risk.clone(),
-                review_policy,
-                owner_rows,
-            })),
-            ..Default::default()
+        let bases: Vec<_> = bases
+            .filter_map(|(n, paths)| Some((self.repo_review_base(task, &n).ok()?, paths)))
+            .collect();
+        let (brief, summary) = (plan.design_brief.clone(), plan_summary(plan));
+        let (risk, sha) = (risk.clone(), policy_sha256.clone());
+        let review = move || {
+            let bases = bases
+                .into_iter()
+                .filter_map(|(b, paths)| Some((b.resolve().ok()?, paths)));
+            let (review_policy, owner_rows) =
+                requested_policy(bases, sha.as_deref(), &risk.reasons);
+            task_worker::ReviewRequest {
+                design: Some(Box::new(DesignReviewRequest {
+                    brief,
+                    plan_summary: summary,
+                    risk,
+                    review_policy,
+                    owner_rows,
+                })),
+                ..Default::default()
+            }
         };
         self.start_side_review(task, review, SideReviewKind::Design)?;
         Ok(true)
@@ -286,15 +390,16 @@ impl Dispatcher {
 
     /// 共通の起動口（ADR 2026-11-22-parent-checkpoint-evaluator D2.3）: `pick_reviewer` で reviewer を選び、
     /// `run_reviewer_inner` と同じ形の reviewer run を起こす（新しい run 種別は作らない）。文脈は `review`（呼び出し側が
-    /// 組んだ `ReviewRequest` の節。設計 review は `design` だけ）で、task の review の文脈（summary・evidence・criteria）は
-    /// 渡さない。run は `running` に task の run として入る（並列度・cancel・同じ task の二重 dispatch の抑止）。終わりは
+    /// 組む `ReviewRequest` の節。設計 review は `design` だけ）で、task の review の文脈（summary・evidence・criteria）は
+    /// 渡さない。`review` は run の非同期部分が adapter を起こす前に blocking の thread で呼ぶ（git を読む文脈も tick を
+    /// 止めない。ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy）。run は `running` に task の run として入る（並列度・cancel・同じ task の二重 dispatch の抑止）。終わりは
     /// `kind` を持つ `Completion::SideReview` で [`Self::on_side_review_finished`] に届く。起こした run の id を返し、task の
     /// dir が無い・案件の行が無い（ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05）・reviewer を選べない（routing・
     /// admission・quota・予算）ときは `None`（何も書かない）。
     pub(crate) fn start_side_review(
         &mut self,
         task: &Task,
-        review: task_worker::ReviewRequest,
+        review: impl FnOnce() -> task_worker::ReviewRequest + Send + 'static,
         kind: SideReviewKind,
     ) -> Result<Option<String>, DispatchError> {
         let label = kind.label();
@@ -484,17 +589,21 @@ impl Dispatcher {
 }
 
 /// `run_reviewer_inner` と同じ形で reviewer の adapter を起こす（合成の `Review` task・対象 task の dir・成果物 dir・
-/// run 専用の `TMPDIR`）。文脈は起動口に渡された `ReviewRequest` の節だけ。前の `review.json` は消してから起こす。
+/// run 専用の `TMPDIR`）。文脈は起動口に渡された `ReviewRequest` の節だけで、adapter の前に blocking の thread で組む
+/// （設計 review の方針・owner 地図の git。§26 付記 design-policy）。前の `review.json` は消してから起こす。
 /// `label` は progress の文に入る run の名前（[`SideReviewKind`]）。
 async fn run_side_reviewer(
     task: &Task,
     workspace_dir: &Path,
     artifacts_dir: &Path,
-    review: task_worker::ReviewRequest,
+    review: impl FnOnce() -> task_worker::ReviewRequest + Send + 'static,
     label: &str,
     lineage: task_worker::protocol::TaskLineageContext,
     run: crate::review::ReviewerRun,
 ) -> Result<RunOutcome, AdapterError> {
+    let review = tokio::task::spawn_blocking(review)
+        .await
+        .map_err(|e| AdapterError::Other(format!("{label} の文脈を組めない: {e}")))?;
     let _ = std::fs::remove_file(artifacts_dir.join(crate::review::REVIEW_FILE_NAME));
     let mut review_task = crate::review::synthetic_review_task(task, &run.run_id, &run.hint);
     if let Some(node) = &run.node {

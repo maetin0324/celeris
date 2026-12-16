@@ -28,6 +28,28 @@ pub struct ProjectRunUsage {
     pub known_usage: Option<crate::model::Usage>,
 }
 
+impl ProjectRunUsage {
+    /// 予算に数える task run の条件（`r` は `runs`）: 終わっていて、harness を起動した跡（usage・model・adapter・account・
+    /// session・metrics のどれか）がある。[`SqliteStore::project_run_usage_between`] と
+    /// `objective_decisions::AdoptedLineage::run_usage` が同じ条件で数える。
+    pub(crate) const COUNTED_TASK_RUN_SQL: &'static str = "r.finished_at IS NOT NULL AND r.status <> 'running' \
+         AND (r.usage_json IS NOT NULL OR r.model IS NOT NULL OR r.adapter IS NOT NULL \
+              OR r.account IS NOT NULL OR r.session_id IS NOT NULL OR r.metrics_json IS NOT NULL)";
+
+    /// 行 `(model, usage_json, attempt の usage 欠測の数)` の写し方。
+    pub(crate) fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let known_usage: Option<crate::model::Usage> = r
+            .get::<_, Option<String>>(1)?
+            .and_then(|s| serde_json::from_str(&s).ok());
+        let missing: i64 = r.get(2)?;
+        Ok(Self {
+            model: r.get::<_, Option<String>>(0)?.filter(|m| !m.is_empty()),
+            usage: if missing > 0 { None } else { known_usage },
+            known_usage,
+        })
+    }
+}
+
 /// 起動前に終わった chat run の判定（reason 無しの NULL で `NOT` が NULL にならないよう COALESCE する。`cost_state = not_launched`、`chat::run_store::cost_state_of` と同じ条件）を
 /// 表す SQL の述語。`r` は `chat_runs`。和 [`SqliteStore::project_run_usage_between`] の除外と
 /// 件数 [`SqliteStore::project_not_launched_runs_between`] がこの 1 つを共有する。
@@ -206,13 +228,12 @@ impl SqliteStore {
         until: &str,
     ) -> Result<Vec<ProjectRunUsage>, StoreError> {
         let not_launched = not_launched_sql();
+        let counted = ProjectRunUsage::COUNTED_TASK_RUN_SQL;
         self.with_read_conn(|c| {
             let sql = format!(
                 "SELECT r.model, r.usage_json, 0 FROM runs r JOIN tasks t ON t.id = r.task_id \
                  WHERE t.project_id = ?1 AND r.started_at >= ?2 AND r.started_at < ?3 \
-                   AND r.finished_at IS NOT NULL AND r.status <> 'running' \
-                   AND (r.usage_json IS NOT NULL OR r.model IS NOT NULL OR r.adapter IS NOT NULL \
-                        OR r.account IS NOT NULL OR r.session_id IS NOT NULL OR r.metrics_json IS NOT NULL) \
+                   AND {counted} \
                  UNION ALL SELECT \
                    json_extract(CASE WHEN json_valid(r.resolved_config_json) THEN r.resolved_config_json END, '$.model'), \
                    r.usage_json, r.attempts_usage_missing FROM chat_runs r \
@@ -221,23 +242,8 @@ impl SqliteStore {
                    AND r.finished_at IS NOT NULL AND NOT {not_launched}"
             );
             let mut st = c.prepare(&sql)?;
-            let raw: Vec<(Option<String>, Option<String>, i64)> = st
-                .query_map(params![project_id, since, until], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })?
-                .collect::<Result<_, _>>()?;
-            Ok(raw
-                .into_iter()
-                .map(|(model, usage, missing)| {
-                    let known_usage: Option<crate::model::Usage> =
-                        usage.and_then(|s| serde_json::from_str(&s).ok());
-                    ProjectRunUsage {
-                        model: model.filter(|m| !m.is_empty()),
-                        usage: if missing > 0 { None } else { known_usage },
-                        known_usage,
-                    }
-                })
-                .collect())
+            let rows = st.query_map(params![project_id, since, until], ProjectRunUsage::from_row)?;
+            Ok(rows.collect::<Result<_, _>>()?)
         })
     }
 

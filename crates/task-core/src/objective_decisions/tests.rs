@@ -732,15 +732,19 @@ fn decision_loop_objective_store_lineage_usage_matches_the_project_budget_rows()
         .unwrap();
     let mine = totals(&s, p);
     assert_eq!(tokens(&mine), vec![None, None, Some(10)]);
-    assert_eq!(
-        mine.runs,
-        s.project_run_usage_between(
+    let sorted = |runs: &[ProjectRunUsage]| {
+        let mut v: Vec<String> = runs.iter().map(|r| format!("{r:?}")).collect();
+        v.sort();
+        v
+    };
+    let project = s
+        .project_run_usage_between(
             &p.to_string(),
             "2026-01-01T00:00:00Z",
-            "2027-01-01T00:00:00Z"
+            "2027-01-01T00:00:00Z",
         )
-        .unwrap()
-    );
+        .unwrap();
+    assert_eq!(sorted(&mine.runs), sorted(&project));
 }
 
 /// 集合を導く SQL は索引だけを引く（events・tasks の全件を走査しない）。
@@ -752,7 +756,7 @@ fn decision_loop_objective_store_lineage_uses_the_indexes() {
         .prepare(&format!("EXPLAIN QUERY PLAN {LINEAGE_SQL}"))
         .unwrap();
     let plan: Vec<String> = st
-        .query_map(["objective:p:"], |r| r.get(3))
+        .query_map(["objective:p:", ADOPT_OPERATION], |r| r.get(3))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
@@ -761,7 +765,7 @@ fn decision_loop_objective_store_lineage_uses_the_indexes() {
     }
     for l in &plan {
         assert!(
-            !l.starts_with("SCAN") || l.starts_with("SCAN l"),
+            !l.starts_with("SCAN") || l == "SCAN l",
             "full scan: {l} in {plan:#?}"
         );
     }

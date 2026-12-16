@@ -1707,6 +1707,12 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
 - 試験: `checkpoint_during_next_version_` を名前に含む試験（control-ts の試験と LLM 0 の dispatcher の試験）で、文書 task の v2.json が
   読めて旧 root に due が立っても phase が blocked にならず、文書 task の後に `strategy-approve-v2` が代役の答えられる形で開くことを確かめる
   （unit checkpoint-hold）。control-ts を変えるので、その試験と型検査の command と exit code を記録に書く。
+- 実装の補記（unit checkpoint-hold）: snapshot の判断の履歴は直近 64 件（`project_decider_ts.rs` の `DECISION_HISTORY`）で、
+  試行 2 の起票の後の見守り（`pc/root-in-flight`）が積もると 9b の replan の行が窓の外に出て `replanOf` が偽になり、旧 root が
+  評価に出た（`goal_loop_strategy_root_pivot_review_failed_…` の再起動の手順で確かめた）。条件に「旧 root を `continues_root_ids` に
+  持つ root がある」を足した（既存の snapshot の欄から導く。新しい一覧・状態は足さない）。review 不合格の strategy root を続ける
+  root は 9b の `strategy-next` だけが起票するので、replan を出していない root の評価は変わらない。key `strategy_next:<root>` は
+  規則 9b と 6b が同じ関数 `strategyNextKey` から作る。
 
 ### D4 事前の確認は試行の daemon の LLM 0 の worker の run で行う
 

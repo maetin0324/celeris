@@ -19,17 +19,19 @@ updated: 2026-12-16
   `## 未解決`、コードが探す見出しは `## 未解決事項` で、一致しないため。
 - 起票 API は採否を検査しない。controller が `enabled` でない案件では、CoS の `task.create` は `instructed_by`・許可・採否の記録のどれも無しで通る。
   worker の下書きを始める `task.accept` も、`basis` 無しで通る。
-- `followups.json` は、提案を人の TODO に変える経路である（下書きの root になり、受信箱の「下書きの受け入れ」に出る）。
+- `followups.json` は、提案を人の TODO に変える経路である（下書きの root になり、受信箱の `InboxKind::DraftAccept`「下書きの受け入れ」に出る）。
   `report.kind = proposal` は、直接は変えない（受信箱にも通知にも出ない）。
-- 本番の版は release（main の commit で、件名は `blocked-infra-unit-retry record: release gate の差し戻しの原因（枠の待ちで 7200 秒の上限に達した）と提出時の HEAD の検査を進捗に書く`）、policy_version 14、KB の skill は `cos-inbox-triage` 14 と `cos-operator` 9。表の段の file は、
+- 本番の版は release（main の commit で、件名は `reviewer-infra-backoff record: 進捗と提出時の HEAD の検査の結果を書く`。2026-12-16T11:50:17Z に昇格）、policy_version 14、KB の skill は `cos-inbox-triage` 14 と `cos-operator` 9。表の段の file は、
   この release と main で同じ内容である。
 - C（01M9XHZM6FSF）は main に入り、本番でも有効になっている。次の版は 15 で、C を待つ必要はもう無い。
 
 ## 読んだ版
 
-- 行番号は main の先頭の commit（件名 `selfdeploy-tests-auto record: 進捗（経路一覧・設計の決定・提出時の HEAD の検査）`）のもの。
-  この unit の branch は main より 23 commit 古いので、main の tree を一時 dir に書き出して読んだ。
-- 本番の版は 2026-12-16 11:44Z に確かめた。この run には API の token が無いので、認証の要らない `GET /api/v1/health` と、release の dir・KB・
+- 行番号は main の commit（件名 `selfdeploy-tests-auto record: 進捗（経路一覧・設計の決定・提出時の HEAD の検査）`）で読んだ。
+  この unit の branch は main より古いので、main の tree を一時 dir に書き出して読んだ。
+- 2026-12-16 12:4xZ の main の先頭（件名 `eval-prep-mark record: main の ADR tick-git-nfs-stall §25（repair-finish-git-limit）と節の番号が重なったので、…（rebase の衝突の解消）`）でも同じ行である。
+  その間の 5 commit が変えたのは `crates/task-dispatch` の評価の用意（`eval_prepare`・`eval_trials`）と `crates/task-ops/src/changes.rs` だけで、表の段の file を含まない。
+- 本番の版は 2026-12-16 11:44Z に確かめ、12:42Z に確かめ直した（11:50Z に release が昇格していた）。この run には API の token が無いので、認証の要らない `GET /api/v1/health` と、release の dir・KB・
   config の file の読み取りだけを使った。本番 DB は読んでいない。
 - 注: release と main の commit の hash はこの file に書いていない。どちらも main の commit だが、この unit の branch の base より新しく、
   `progress-index.sh --check`（基準は branch の merge-base）が通さない。hash は `GET /api/v1/health` の `release` か
@@ -39,13 +41,13 @@ updated: 2026-12-16
 
 | 対象 | 本番の値 | 確かめ方と結果 |
 |---|---|---|
-| release | main の commit で、件名は `blocked-infra-unit-retry record: release gate の差し戻しの原因（枠の待ちで 7200 秒の上限に達した）と提出時の HEAD の検査を進捗に書く`（role `active`、build 2026-12-16T10:13:19Z、昇格 2026-12-16T10:19:08Z、含む task は 01M9Y6XH2C7Y と 01M9X57WCH34） | `GET /api/v1/health` の `release`。`current` の link と `promoted.json` も同じ。sha はこの run の `result.json` に書いた（上の注） |
+| release | main の commit で、件名は `reviewer-infra-backoff record: 進捗と提出時の HEAD の検査の結果を書く`（昇格 2026-12-16T11:50:17Z、mode `live`、実行者 `external_operator:claude-code-ops-session`、含む task は 01M9Y6XH2V5Q）。その前の release は件名 `blocked-infra-unit-retry record: release gate の差し戻しの原因（枠の待ちで 7200 秒の上限に達した）と提出時の HEAD の検査を進捗に書く`（昇格 10:19:08Z、含む task は 01M9Y6XH2C7Y と 01M9X57WCH34） | `GET /api/v1/health`（`127.0.0.1:7710`）の `release`。`/local/celeris/state/current` の link と `promoted.json` の `from`・`included` も同じ。sha はこの run の `result.json` に書いた（上の注） |
 | DB の schema | 128（経路 `operator` を足した migration 0124 を含む） | `GET /api/v1/health` の `schema_version` |
 | `[cos.triage] policy_version` | 14 | `GET /api/v1/health` の `cos_policy_version`。`config.toml` の値も `"14"` |
 | KB の skill `cos-inbox-triage` | 14 | KB の `skills/cos-inbox-triage/SKILL.md` の `metadata.version`。release の写し・main と `diff -rq` で差なし |
 | KB の skill `cos-operator` | 9 | 同上。差なし |
 | `fallback_after_secs` | 未設定。`[cos] max_wall_secs` 900 + 300 = 1200 秒になる | `config.toml` に欄が無い。既定の計算は `crates/celeris/src/config/cos.rs:235` |
-| 表の段の code | release と main で同じ | release の commit と main の間の `git diff --stat` で差が出たのは `config/dispatch.rs`・`config/mod.rs`・`config/tests.rs`・`wait.rs`・`docs/ops/selfdeploy.md` だけ（reviewer の backoff）。段の file は含まない |
+| 表の段の code | release と main で同じ | 12:42Z の release の commit と main の先頭の間の `git diff --name-only` は 37 file（評価の用意・selfdeploy の試験など）。段の file（`root_done`・`cos_chat`・`triage`・`goal_guard`・`strategy_gate`・`cos/ops`・`cos/inbox`・`followup`・`human_inbox`・`reports.rs`・`notify`・`standing`・`config/skills/`・`CLAUDE.md`・書式の guide・migration 0124）は含まない |
 | `CLAUDE.md`・書式の guide | release では決まらない。worker は自分の作業ツリーの file を読む（Codex・Pi・ACP には `crates/task-worker/src/required_rules.rs` が写す） | 直しが main に入った後に base を取った task から効く。走っている task には、main を取り込むまで効かない |
 | 案件の controller の mode | 未確認 | token つきで `GET /api/v1/projects/<案件 id>/controller` の `mode` を読む。段 6 の検査が効くかがこの値で決まる |
 | 生きている authority grant | 未確認 | token つきで `GET /api/v1/projects/<案件 id>/authority` を読む |
@@ -62,7 +64,7 @@ updated: 2026-12-16
 | 2. 完了の事実の集約 | root の done で、進捗の節の有無だけを読む。「提案」に中身があれば「提案: あり」と書く | `crates/task-ops/src/root_done.rs:17`（root の判定）、`:199-233`（節の判定、`has_proposal` は `:231`）、`:308-378`（事実の文、提案は `:367-369`）、`crates/task-dispatch/src/root_done_probe.rs:302-340`（進捗の探し方） | 同じ | 提案が完了の成果と並ぶ事実になる。採否・理由・再評価条件の欄は無い。受け入れ判定は番号と合否だけで、条件の文と証拠は出ない |
 | 3. CoS への指示 | 事実を CoS の thread に user message として置き、CoS run を起こす | `crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs:48-51`（`COS_INSTRUCTION`）、`:55-57`（controller が `enabled` のときの追記）、`:235-272`（置く thread と投稿） | 同じ | **人の TODO と「起票するか」の問いに変わる**。(4)「人が次にやること（…提案・follow-up）」を書かせ、「task や組織は変更しないこと」で採否の実行を禁じる |
 | 4. CoS の常設の文脈と skill | CoS が起票・質問を決めるときに読む規則 | `crates/task-worker/src/cos_chat/standing.rs:25-36`（triage の要点）、`:76-77`、`:114`、`config/skills/cos-operator/operations.md:184-210`（起票の形）、`config/skills/cos-operator/production.md:26`、`config/skills/cos-operator/explaining.md:10-14`、`config/skills/cos-inbox-triage/SKILL.md:112-113`・`:230` | policy 14・skill 14/9 で同じ | **問いに変わる**。提案の採否（統合・採用・保留・棄却・終了）の規則が無く、grant が無ければ「任された範囲の件も人に確かめる」（`standing.rs:114`）。**後続 root に変わる**: 運用者の作業があれば「運用者向け task を起票」させる |
-| 5. 受信箱の一次対応（triage） | 新しい待ちと通知を CoS に渡し、代答・見届け・人か運用者への回付を選ばせる | `crates/task-dispatch/src/dispatcher/cos_chat/triage.rs:243-256`（取り込み）、`:287-308`、`crates/task-ops/src/triage_match.rs:99-165`（照合） | 同じ | 段 3 の文はここを通らない。worker の決定・質問・下書きは通る。下書きの受け入れには照合の候補が付かない（`triage_match.rs:158` の `_ => {}`） |
+| 5. 受信箱の一次対応（triage） | 新しい待ちと通知を CoS に渡し、代答・見届け・人か運用者への回付を選ばせる | `crates/task-dispatch/src/dispatcher/cos_chat/triage.rs:243-256`（取り込み）、`:287-308`、`crates/task-ops/src/triage_match.rs:99-165`（照合） | 同じ | 段 3 の文はここを通らない。worker の決定・質問・下書きは通る。下書きの受け入れ（`InboxKind::DraftAccept`、`crates/task-ops/src/human_inbox.rs:36`）には照合の候補が付かない（`triage_match.rs:158` の `_ => {}`） |
 | 6. 起票 API | CoS の `task.create`・`task.accept` を監査つきで実行する | `crates/task-api/src/cos/operations.rs:803-888`（検査の順）、`crates/task-api/src/cos/goal_guard.rs:257-293`（`check`）、`:125-198`（`authority_gate`）、`crates/task-api/src/cos/strategy_gate.rs:44-61`、`crates/task-api/src/cos/ops/tasks.rs:119-132`、`crates/task-api/src/cos/inbox.rs:253-263`（`basis` の要る操作） | 同じ | **後続 root に変わる**。検査は「controller が `enabled` の案件の root」と「`strategy` の欄がある起票」だけ。`task.create` は `action_class_of`（`goal_guard.rs:41-71`）に無く、`authority_gate` を素通りする。`task.accept` は `answers_wait` に無いので `basis` も要らない。起票の関数（`crates/task-api/src/handlers/tasks.rs:538`）の検査は案件・repo の有無と形だけ |
 | 7. 人への質問の作成 | CoS が `escalate` すると、宛先・要点・背景・答えた後の動き・選択肢の packet を作る | `crates/task-api/src/cos/inbox.rs:105-125`（`to`・`background`・`on_answer`）、`:374-450`（検査）、`:638-686`、`crates/task-api/src/cos/inbox/reserved_options.rs:21-70` | 同じ | 受信箱の件だけがこの検査を通る。`background`・`on_answer` は任意。今人が決める理由・期限・無回答時の扱いの欄は無い。段 3 の問いは packet にならず、どの検査も受けない |
 | 8. CoS が答えないときの退避 | 1200 秒以内に CoS が答えない件を、人へ直接送る | `crates/task-dispatch/src/dispatcher/cos_chat/fallback.rs:89-138`（条件）、`:244-282`（文） | 同じ | 下書きの受け入れや決定も、CoS の判断なしに人の問いになる。推奨が無ければ「CoS の推奨なし」と付く |
@@ -89,8 +91,13 @@ updated: 2026-12-16
   確かめない。
 - run の終わりに daemon が読み、1 件ずつ `draft` の独立した root を作る（`crates/task-dispatch/src/dispatcher/followups.rs:81-131`、
   `crates/task-ops/src/followup.rs:221-313`）。`parent` は捨て（`:122-126`）、状態は必ず `draft` にする（`:144-151`）。
-- 下書きは受信箱の「下書きの受け入れ」になり、選択肢は「受け入れて始める」「取り消す」、推奨は無い（`crates/task-ops/src/human_inbox.rs:854-911`、
-  推奨は `:893`）。これは「起票するか」と同じ問いである。
+- 下書きは受信箱の `InboxKind::DraftAccept`（定義 `crates/task-ops/src/human_inbox.rs:36`、件を作るのは `:854-911`、種類は `:878`、件の id は
+  `draft_accept-<親 task の id か root>`（`:877`））になる。題は「下書きの受け入れ: <親の題>（n 件）」で、親ごとに 1 件にまとまる。選択肢は「受け入れて始める」「取り消す」、
+  推奨は無い（`:893`）。これは「起票するか」と同じ問いである。
+- 答えは `POST /api/v1/inbox/items/{id}/answer` で受け、`DraftAccept` の分岐が `POST /api/v1/tasks/{id}/accept` か `/cancel` に写す
+  （`crates/task-api/src/inbox_notifications.rs:220-235`、下書きが複数なら各 task に送る `:473-490`）。受け入れた下書きは `ready` になり、そのまま走る。
+- `DraftAccept` は `InboxKind::HUMAN_WAITS`（`human_inbox.rs:101-114`、`:109`）に入っている。答えずに置くと停滞の判定 `human_wait_aging` の対象になり、
+  「人の待ちが古い」という別の件としても人に届く。
 - この件は段 5 の triage を通る。skill 14 の §0 は人に残す件以外を CoS に任せるので CoS は答えられるが、照合の候補も推奨も無い。
 - 重複の抑止は「同じ案件・同じ題名・終端でない」だけ（`followup.rs:160-171`）。前の task が終わった後に同じ後続が来れば、もう一度下書きになる。
 - 1 run の上限は 20 件（`followup.rs:33`）。目的ごと・累計の上限は無い。
@@ -162,8 +169,11 @@ task の状態（done か reviewing か）は API の token が要るので未�
 
 - 節の集計: main の `agent-docs/progress/2026-12-1[3-6]-*.md` 28 file に、`progress_sections` と同じ規則（見出しの完全一致、「なし」の 1 行を除く）を当てた。
   「提案」に中身があるもの 28、`## 未解決事項` で拾えるもの 8、別の見出し（`## 未解決`）で落ちるもの 18。残る 2 file は未解決が「なし」か空。
-- `GET /api/v1/health`: HTTP 200、`release` は上の release（12 桁の sha）、`cos_policy_version` は `14`、`schema_version` は 128。
-- `diff -rq`（main・release・KB の `cos-inbox-triage` と `cos-operator`）: 差なし。
+- `GET /api/v1/health`: HTTP 200、`release` は上の release（12 桁の sha）、`cos_policy_version` は `14`、`schema_version` は 128。12:42Z の再確認でも
+  policy・schema は同じで、`release` だけが 11:50Z の昇格の後の release に変わっていた。`config.toml` の `[cos.triage] policy_version = "14"`（416 行）。
+- `diff -rq`（main・release・KB の `cos-inbox-triage` と `cos-operator`）: 差なし（12:42Z に新しい release の `skills/` でも確かめ直した）。
+- 計画の check（`test -f` と `grep -q` で `policy_version`・`COS_INSTRUCTION`・`DraftAccept`・`select_routes_batch`・`01M9XHZM6FSF`・`01M9297Q5X48`）: exit 0。
+  前回の提出は `DraftAccept` の語が無く exit 1 だった（「下書きの受け入れ」とだけ書いていた）。
 - `git merge-tree`: 01M985CY47M9 は 19 file、01M9297Q5X48 は 5 file、S は 0 file で衝突。
 - `sh scripts/dev/progress-index.sh --check`: exit 0（`progress-index --check: ok`）
 - 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"`）: exit 0。変えた path はこの file 1 つだけ

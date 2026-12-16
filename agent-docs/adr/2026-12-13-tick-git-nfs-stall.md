@@ -1762,7 +1762,83 @@ task: 01M9XWG8JJZ4YST6MR6MB9K6BM。表の #18・#9a。
 - 答えは起動前の tick が一度だけ消費する。失敗した thread は警告を出して起動を見送り、次の tick で読み直す。git の失敗の意味は既存の読み取り関数のまま。
 - 待つ間は lease・WorkerStarted・run の行を作らない。再起動・handoff では表を捨て、SQLite から同じ候補を選んで読み直す。読み取りだけなので前の worker の答えは適用しない。
 - 試験用の同期実行は `git_wait_here(self)` を入口に渡す。表に切替の写しは持たない。
-- #16 の呼び出し元の調査・変更と stale 判定の試験はこの task の残作業。この節は #18・#9a の決定だけを記す。
+- #16（review の判定の材料）の決定は下の付記「survey16」に記す。
 - 起動前の読みは `TickReport::offtick_pending` に含める。`OffTickAnswers::pending` は実行中を報告し、未消費の完了は一度だけ報告する。別の admission gate で待つ候補の答えを永続的な進行扱いにしない。
 - KB の `ensure_index` は索引を書き直す場合があるので tick 側で直列に実行し、その一覧を worker の入力にする。既存の KB 自体の git log は今回の repo 文書一覧（#18）の対象外で、その実行場所は変えない。repo mount の resolve_default_branch・ls-tree と開始 HEAD だけを tick 外で読む。dir・memory の読みは書き込みを伴わない。
 - Git の開始 HEAD の採取場所が空で repo mount も無い入力は、worker を起こさず同じ tick で文脈を組む（従来と同じファイルの読みだけ）。新旧を切り替える flag や失敗時の fallback ではなく、今回移す git があるかの区分。Git を使わない run に追加の tick 待ちを入れないことは、既存の `long_run_soak`・`script_compare_lane_rules`・`routing_budget_suite::tick_scale_baseline` が検証する。
+
+### 付記 2026-12-16（survey16）: #16 review の判定の材料の決定
+
+対象は main の `81c85ab1`（survey の時点）の行。path は `crates/task-dispatch/src/` 相対。各行の全呼び出し元・上限・tick の thread かは進捗
+`agent-docs/progress/2026-12-16-review-run-input-offtick.md` の表に書いた。要点:
+- `health_review/policy.rs` の git（`with_base_checker` の :219 rev-parse・:260 archive、`git_stdout` :289）の呼び出し元は 4 系統。tick の外:
+  `worker_profile.rs:54`（run の起動の非同期部分の spawn_blocking）、`gate.rs:758`（`with_checker` ← `run_health_check` ← `health_gate`。呼び出し元は
+  `check_item.rs:221` `evaluate_at`〈`run_item` :447 の spawn_blocking〉と `review_item.rs:126`〈`HealthInputJob::attach`。review の非同期 task〉）と
+  `gate.rs` の `git_stdout`（:690・:895・:1065・:1100。同じ経路）。tick: `design_gate.rs:139` `base_review_policy` ← `plan_review_policies` ←
+  `design_brief_gate` ← `planner_flow.rs:121` `on_planner_finished` ← `worker_finish.rs:231` ← `drain_completions`、`input.rs:930`・:968 ←
+  `requested_policy` ← `design_gate.rs:257` `design_review_hold` ← `dispatch_run.rs:191`（`dispatch_one` の admission）。上限: `load_review_policy`
+  は `REVIEW_POLICY_TIMEOUT` 20 s（rev-parse・archive・tar・python の合計。各 git は残り時間）、`requested_policy` の `show_at` はもう 20 s。tick の
+  2 経路は `repo_review_base` → `review_target_ref` も通り、repo の行に `default_branch` が無く木の子でないときだけ `resolve_default_branch`
+  （`changes::git` 30 s）を起こす。
+- `check_item.rs:533` `head_commit`（`Command::output`、上限なし）← `phase_target` ← `phase_health` ← `phase_integration.rs:645` `start_integration`
+  （tick）。同じ `phase_health` と `work_units.rs:96` `work_unit_health` の `health_review_target` → `review_target_ref`（上の条件で git 30 s）。
+  `HealthTarget` を使うのは統合の非同期 task（:726 `at_head` → `run_integration_checks` → `run_item` の spawn_blocking）と WU の検査の非同期 task
+  （`work_units.rs:124`）だけ。
+- `target_base.rs:40` `git`（`Command::output`、上限なし。merge-base・merge-tree --write-tree・show・commit-tree）← `health_base` ← `check_item.rs:195`
+  `evaluate` ← `run_item` :447 の spawn_blocking。呼び出し元はこの 1 つで、どちらの経路（統合・WU の検査）も tick の外。
+- `checkpoint.rs:43` `resolve_default_branch`・:48 `changes`（`changes::git`、各 30 s）← `gather_repo_facts` ← `review_verdict.rs:598`
+  `try_review_repair` ← `on_review_finished` :442 ← `drain_completions`（`dispatcher.rs:1725`、tick）。
+- 同じ `gather_repo_facts` ← `phase_integration.rs:1171` `schedule_integration_check_repair` ← `on_integration_finished` :822 ← `drain_completions`（tick）。
+
+移し方の候補の比較。(a) 既に tick の外で走る task（review の非同期 task・統合の非同期 task・run の非同期部分）で読み、完了の便
+（`Completion::Review`・`Completion::Integration`）か run の入力に載せる。表を増やさず、便が届くまで判定は適用されない。(b) `OffTickAnswers` で答えを
+持ち、副作用の前で見送る。review と統合の完了処理は `WorkerFinished`・quota の精算・supervisor の取り外しの後に材料を読むので、(b) には完了を保留して
+送り直す入口が要る（§22 の `RepairFinishRuns` と同じ仕組み）。
+
+決定:
+1. **review の修復の材料（`try_review_repair` の diff_stat）: (a)。** review の非同期 task（`review_spawn.rs` の `review_task` の戻りの後、ADR-0118 の
+   snapshot の照合の前）で、判定に不合格が 1 つでもあるときだけ `gather_repo_facts` を読み、`ReviewOutcome` の新しい欄に載せる。`on_review_finished`
+   はその欄を使い、tick では git を起こさない。読む cwd・branch は tick が spawn の前に DB と path から決める（git なし）。読めない・打ち切りは今まで
+   どおり `None`（objective に diff_stat を載せない）。
+2. **段の統合の health の head と target（`phase_health`）、WU の検査の target: (a)。** tick は DB だけで決まる入力（段の基点 `phase_base_commit`、
+   target の spec = 木の子の親 branch か repo の行の `default_branch`、source の path）を `HealthTarget` に入れ、git による解決（merge の前の HEAD の
+   rev-parse、`resolve_default_branch`）は統合の非同期 task の spawn_blocking の先頭（`integrate` の前。「merge の前の HEAD」の意味を保つ）と WU の
+   検査の `evaluate`（spawn_blocking）で行う。解決できなければ今までと同じ理由の文で Unavailable（health は Error。合格にしない）。
+3. **`target_base` の git: 場所は変えず（既に spawn_blocking）、`changes::git` の上限つき起動に替える。** 読み（merge-base・rev-parse・show）は
+   `GIT_TIMEOUT` 30 s、object を書く merge-tree --write-tree・commit-tree は `GIT_WRITE_TIMEOUT` 300 s。打ち切りは `Err`（理由）で、今までの
+   「読めない」と同じ扱い（Unavailable・Error）。
+4. **統合後の検査の失敗の repair の材料（diff_stat）: (a)。** 統合の非同期 task が `run_integration_checks` の後、不合格が 1 つでもあれば
+   `gather_repo_facts` を読み、`IntegrationRun` の新しい欄に載せる。`on_integration_finished` はその欄を使う。branch は tick が spawn の前に決めて渡す。
+5. **planner の完了の review 方針（`design_brief_gate`）: (b)。** 計画が書く repo は完了の tick で plan の file から決まる（git なし）ので、run の
+   非同期部分では先読みできない。§22 の完了の送り直し（`RepairFinishRuns` の `RunEnd` の段。run を supervisor の表に残し、`WorkerFinished`・quota の
+   精算を書かない）に、方針の読み（repo ごとの review target の解決と `base_review_policy`）を job の種類として足す。答えが無ければ worker を起こして
+   完了処理から返り、worker が答えを置いて `Completion::Worker` を送り直す。次の tick の `on_planner_finished` は答えを取り、今までと同じ判定（brief
+   の要否・risk・`DesignReviewRequested`）をする。表は増やさない（同じ「完了を答えの後に送り直す」仕組みを 2 つ持たない）。
+6. **設計 review の起動の方針（`design_review_hold` → `requested_policy`）: (a)。** tick は DB だけで決まる入力（repo の path・target の spec・計画の
+   write path・`policy_sha256`・risk の理由・brief・plan_summary）を side review の run に渡し、`run_side_reviewer` の非同期部分（adapter を起こす前。
+   `worker_profile` の `RunWorkspace::into_context` と同じ場所）が target の解決・`base_review_policy`・owner 地図の `git show` を読んで
+   `DesignReviewRequest` を組む。読めなければ今までと同じ（policy は `None`、owner_rows は空）。
+7. **残す。** `worker_profile`・`gate` からの呼び出しは既に tick の外（場所も上限も変えない）。`review_target_ref` の `review_sync_targets`・
+   `target_commit_time`・`review_policy_target` からの呼び出しは #10b・#11（review の起動の同期）の行で、この task の対象外。
+
+対象が進んだときの規則:
+- review: 非同期 task が読んだ材料は、同じ task の ADR-0118 の snapshot の照合（HEAD・branch・target の sha）を通った判定にだけ付いて届く。照合に
+  落ちれば `target_stale` で判定ごと捨て（attempts を消費しない）、材料も使わない。捨てた判定の指摘の引き継ぎ（01M9X8KD9G8T）と reviewer が判定でき
+  なかったときの扱い（01M9X7EFYWNA・01M9XHZM5SNR）は `on_review_finished` の順序を変えないので今までどおり。
+- 統合: 統合の非同期 task は `ProcessTable` の Integration の entry を持ち、task の作業ツリーは統合が持つ。届いた結果は task・WU が running でなければ
+  捨てる（`stale integration result discarded`。既存）。材料は結果と同じ便で届くので、古い材料だけが使われることはない。
+- planner: 答えは run id が鍵で、送り直した完了が一度だけ取る。答えを読んでから判定するまでに base が進む窓は、今までの tick の読みと同じ。判定に使った
+  方針の sha は `DesignReviewRequested` に残り、設計 review の起動（6）は起動時に読み直して sha が合わなければ policy を渡さない（既存の
+  `requested_policy` の照合）。
+- 設計 review の起動: 起動時に読むので、起動の直前の tick で読む今と同じ時点。
+
+daemon の再起動と handoff:
+- 1〜4: 読みは非同期 task の中だけにあり、何も書かない。SIGTERM・handoff の draining で task が中断されれば、review は reviewing のまま次の daemon が
+  review を起こし直し（今までの review の中断と同じ）、統合は `reconcile_integration` が起こし直す。前の daemon の材料は便ごと失われ、古い材料で判定しない。
+- 5: §22 と同じ。読みの間の run は run の表にあり `in_flight` に数える（draining の daemon は送り直しの確定を待ってから exit）。process が途中で終われば
+  答えは失われ、次の daemon の孤児の回収が `result.json` から確定し直すとき、同じ入口で読みをやり直す。
+- 6: side review の run が起きる前に読むので、起きていない run には何も残らない。`design_review_hold` が次の dispatch で起こし直す。
+
+試験の接頭辞: `review_input_offtick_`（1）、`phase_input_offtick_`（2〜4）、`policy_input_offtick_`（5・6）。どれも `GitGate` の止めた git の印で待ち、
+tick が返ること・判定や起動をしないこと・開けた後の tick で今までと同じ結果になることを確かめる。review は snapshot が進んだときに `target_stale`
+で捨てることも確かめる。

@@ -88,3 +88,27 @@ strategy root を外した。driver.py は変えていない。
 ## 提案
 
 - 無し。
+
+## 再検査 2026-12-16（all-targets の不合格、範囲の見直しが必要）
+
+今回の run では実装を変更していない。完了とはせず、範囲外の lint 修復を計画に追加するよう申告する。
+指定の検査自体の引数は正しいが、この WU の許可範囲内の変更では下記の既存のエラーを直せない。
+
+- 条件 4: `cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all -- --check`
+  は exit 101。clippy が次の 4 件で落ち、後続の fmt は起動しなかった。
+  - `crates/task-worker/src/adapter.rs:600`: `type_complexity`。
+  - `crates/task-worker/src/cluster_login/tests.rs:1336`: `manual_contains`。
+  - `crates/celeris/tests/cap_probe_real_daemon.rs:72`: `empty_line_after_doc_comments`。
+  - `crates/campaign/src/ops_r1_intake_tests.rs:336`: `type_complexity`。
+- `git diff --exit-code "$CELERIS_WU_BASE" -- crates/task-worker/src/adapter.rs crates/task-worker/src/cluster_login/tests.rs crates/celeris/tests/cap_probe_real_daemon.rs crates/campaign/src/ops_r1_intake_tests.rs`
+  は exit 0、差分ゼロ。この WU の変更に由来する lint ではない。
+- 条件 3: `corepack pnpm@12.6.0 -C control-ts test` は exit 0（vitest 187 件、node 47 件すべて成功）。
+  `corepack pnpm@12.6.0 -C control-ts typecheck` は exit 0。
+- `cargo fmt --all -- --check` を独立に実行し exit 0。
+- 今回 `test-affected.sh` は再実行していない。前回の未完走は未解決のまま。
+- 上記は提出時の HEAD のコードで実行（今回の変更はこの記録のみ、同期なし）。基準は `$CELERIS_WU_BASE`。
+
+必要な計画変更: 上記 4 file の lint 修復を担当する WU を置くか、この WU の許可範囲を広げる。
+検査コマンドや lint の強さを下げる必要はない。修復後に指定の all-targets 検査と test-affected を再実行する。
+
+今回の commit 件名: `phase 1: checkpoint-hold の範囲外 all-targets lint 不合格を記録する`。

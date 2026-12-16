@@ -6,7 +6,8 @@
 //! running のまま、`PhaseIntegrated` も repair も作らない）。git が返った後は今までと同じ health の証跡（base = 段の基点、
 //! head = 統合の HEAD、Pass）で統合を終える。(2) 統合後の検査の不合格の修復の材料の git が返らない間も tick は返り、repair
 //! WU を作らない。git が返った後は今までと同じ repair WU（同じ diff_stat を載せた objective）を作る。(3) 材料を待つ間に統合の
-//! HEAD が進んだら、検査の時点の古い diff_stat ではなく、読んだ時点の HEAD の diff_stat を objective に載せる。
+//! HEAD が進んだら、検査の時点の古い diff_stat ではなく、読んだ時点の HEAD の diff_stat を objective に載せる。(4) 段の基点が
+//! 無い統合で、merge の前の HEAD の読みが返らない間も tick は返り、検査を始めない。返った後は基点がある統合と同じ base になる。
 //! 既存の試験で検出できない理由: 段の統合の health の試験（`health_enforce.rs`・`health_limits_integration.rs`）と
 //! `target_base_tests.rs` は git を止めないので、tick が git を待っても通る。`integration_check_failure_is_repaired_when_classified`
 //! も材料の git を止めない。
@@ -156,6 +157,72 @@ async fn phase_input_offtick_integration_start_tick_returns_while_target_read_bl
     assert_eq!(evidence.verdict, HealthVerdict::Pass);
     assert_eq!(evidence.head_sha, head);
     assert_eq!(Some(&evidence.base_sha), first.base_commit.as_ref());
+}
+
+/// どの unit も段の基点（`base_commit`）を持たない形に行を書き戻す（統合の開始は hook より前に unit を読むので、葉の run の間に消す）。
+fn clear_unit_bases(store: &Arc<SqliteStore>, id: TaskId) {
+    for mut row in store.work_units_for(id).unwrap() {
+        if row.base_commit.take().is_none() {
+            continue;
+        }
+        let ev = Event::WorkUnitTransitioned {
+            work_unit_id: row.id.clone(),
+            key: row.key.clone(),
+            from: row.status,
+            to: row.status,
+            reason: "fixture: no phase base".into(),
+            run_id: None,
+        };
+        store.work_unit_transition(id, row, ev).unwrap();
+    }
+}
+
+/// (4) 段の基点が無い統合: health の base になる merge の前の HEAD の読み（`head_commit`）が返らない間も tick は返り、統合の
+/// 検査も修復も始めない。返った後は、基点がある統合（(1)）と同じ base（段の始まり = main の commit）と統合の HEAD で評価する。
+#[tokio::test]
+async fn phase_input_offtick_merge_start_head_tick_returns_while_head_read_blocks() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (task, adapter) = scenario(repo.path(), &store, false, None);
+    let start = git_out(repo.path(), &["rev-parse", "main"]);
+    let mut d = parallel_dispatcher(store.clone(), adapter, root.path(), 3, 3, 3);
+    GATE.get_or_init(|| GitGate::install("rev-parse --verify HEAD^{commit}"));
+    d.test_hooks.before_integration_start = Some(arm_at_integration_start);
+
+    let what = "the head read before the merge";
+    let deadline = Instant::now() + STATE_WAIT_GUARD;
+    while gate().blocked() == 0 {
+        assert!(
+            !tick_waited_for_git(&mut d, gate()),
+            "the tick waited for {what}"
+        );
+        clear_unit_bases(&store, task.id);
+        assert!(Instant::now() < deadline, "{what} never ran");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_nothing_happens(&mut d, &store, task.id, what);
+    let started = |e: &Event| matches!(e, Event::IntegrationCheckStarted { .. });
+    assert!(!events_of(&store, task.id).iter().any(started));
+
+    gate().release(8);
+    run_until_idle(&mut d, 800).await;
+    let events = events_of(&store, task.id);
+    let head = events.iter().find_map(|e| match e {
+        Event::PhaseIntegrated { head, .. } => Some(head.clone()),
+        _ => None,
+    });
+    let integ = unit(&store, task.id, "integrate-build");
+    let items = health_items(&events);
+    let (_, pass, evidence) = items
+        .iter()
+        .find(|(id, ..)| *id == integ.id)
+        .unwrap_or_else(|| panic!("no health item for the integration: {items:?}"));
+    assert!(pass, "{evidence:?}");
+    assert_eq!(evidence.verdict, HealthVerdict::Pass);
+    assert_eq!(evidence.base_sha, start);
+    assert_eq!(Some(&evidence.head_sha), head.as_ref());
+    assert_ne!(evidence.head_sha, start);
 }
 
 /// 修復の材料の読み（`task_ops::changes` の `diff --numstat --no-renames <分岐点>`）を止める gate を入れる。

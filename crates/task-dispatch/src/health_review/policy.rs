@@ -16,9 +16,9 @@
 //!   `--print-review-policy` は head を読まないので出ないはずの値）・remote workspace → `Unavailable(理由)`。当てないの
 //!   ではなく合格にしない（risk の判定では `unknown`。G2 D3.3）。
 //!
-//! どれも黙って省かない。worker と planner の run には、tick が [`Dispatcher::review_policy_target`] で repo と target を
-//! 決め、run の起動の非同期部分で 1 回だけ読む（付記 B2。`health_review/worker_profile.rs`）。全体の時間に上限
-//! （[`REVIEW_POLICY_TIMEOUT`]）を置き、tick を止めない。LLM は呼ばない。
+//! どれも黙って省かない。方針を読む base（repo と target の入力）は、どの経路も [`Dispatcher::repo_review_base`] が DB と作業場所
+//! だけで決め、target の解決（git）と読みは tick の外で [`PolicyBase::read`] が行う。worker と planner の run は起動の非同期部分で
+//! 1 回だけ読む（付記 B2。`health_review/worker_profile.rs`）。読みの時間に上限（[`REVIEW_POLICY_TIMEOUT`]）を置く。LLM は呼ばない。
 //!
 //! 検査器を出す口は [`with_base_checker`] の 1 つ（D1.3）。site の写し（`CheckerId` の出どころ → [`CheckerSite`]）は
 //! `health_review::gate` の中だけにあり、ここと G2 の材料（`health_review::input`）は写しを持たない。
@@ -89,6 +89,7 @@ pub(crate) fn base_review_policy(
 }
 
 /// review 方針を読む base の target（[`Dispatcher::repo_review_base`] が DB と作業場所だけで決める）。
+#[derive(Debug)]
 enum BaseTarget {
     /// 案件の repo の無い作業場所: worktree の base の commit。
     Commit(String),
@@ -97,7 +98,8 @@ enum BaseTarget {
 }
 
 /// review 方針を読む base（repo の dir と target の入力）。target の解決（git）と方針の読みは tick の外で
-/// [`PolicyBase::read`] が行う（ADR 2026-12-13-tick-git-nfs-stall §28 付記 design-policy）。
+/// [`PolicyBase::read`] が行う（ADR 2026-12-13-tick-git-nfs-stall §28 付記 design-policy・launch-policy）。
+#[derive(Debug)]
 pub(crate) struct PolicyBase {
     name: String,
     repo: PathBuf,
@@ -372,10 +374,11 @@ impl Drop for Scratch {
 }
 
 impl Dispatcher {
-    /// task の repo `name`（`""` は案件の repo の無い作業場所）の review 方針を読む base（repo の dir と target の入力）。target は
-    /// review 前の同期と同じ `review_target_ref` の入力（解決は [`PolicyBase::read`]）、案件の repo の無い task は worktree の base。
-    /// 読めなければ方針の状態: remote は `Unavailable`、git の repo が無ければ `Absent`（`policy::review_policy_target` と同じ規則を
-    /// repo ごとに当てる）。DB と作業場所だけを読み、git は読まない（§28 付記 design-policy）。
+    /// task の repo `name`（`""` は作業場所の先頭の repo = worker の cwd）の review 方針を読む base（repo の dir と target の入力）。
+    /// WU の run でも target は task の target（WU の base ではない）: review 前の同期と同じ `pre_review_sync::target_spec`（木の子は
+    /// 親の branch、ほかは repo の行の既定 branch。解決は [`PolicyBase::read`]）、案件の repo の参照に当たらない作業場所は worktree の
+    /// base。読めなければ方針の状態: remote は `Unavailable`（D4.4 と同じく読まない）、git の repo が無ければ `Absent`。DB と作業場所
+    /// だけを読み、git は読まない（§28 付記 design-policy・launch-policy）。
     pub(crate) fn repo_review_base(
         &self,
         task: &Task,
@@ -388,7 +391,9 @@ impl Dispatcher {
         let Some(workspaces) = self.task_workspaces_for(task) else {
             return Err(match task.repos.is_empty() {
                 true => ReviewPolicyState::Absent,
-                false => unavailable("作業場所の repo を解決できない".into()),
+                false => unavailable(
+                    "作業場所の repo を解決できない（remote の repo・消えた repo の行）".into(),
+                ),
             });
         };
         let repo = workspaces
@@ -397,7 +402,7 @@ impl Dispatcher {
             .enumerate()
             .find(|(i, r)| r.name == name || (name.is_empty() && *i == 0))
             .map(|(_, r)| r);
-        let Some(worktree) = repo.and_then(|r| r.worktree) else {
+        let Some((name, worktree)) = repo.and_then(|r| Some((r.name, r.worktree?))) else {
             return Err(ReviewPolicyState::Absent);
         };
         let target = match task.repos.iter().find(|r| r.name == name) {
@@ -417,59 +422,8 @@ impl Dispatcher {
             }
             None => BaseTarget::Commit(worktree.base.sha.clone()),
         };
-        let (name, repo) = (name.to_string(), worktree.repo);
+        let repo = worktree.repo;
         Ok(PolicyBase { name, repo, target })
-    }
-
-    /// D2.3・付記 B2: worker と planner の run で review 方針を読む repo と target を、tick の中で決める（読み込みは
-    /// しない。[`load_review_policy`] は run の起動の非同期部分が呼ぶ。`health_review/worker_profile.rs`）。repo は task の
-    /// 先頭の repo（worker の cwd）。WU の run でも target は task の target（WU の base ではない）。
-    ///
-    /// target は review 前の同期と同じ（`review_target_ref`: 木の子は親の branch、ほかは repo の既定 branch）。
-    /// 案件の repo の無い task（作業場所そのものの worktree）は worktree の base。`Ok(None)` は方針を読む repo が無い
-    /// （git の repo が無い task。`Absent`）。`Err` は `Unavailable` の理由（remote は D4.4 と同じく読まない）。
-    pub(crate) fn review_policy_target(
-        &self,
-        task: &Task,
-    ) -> Result<Option<(PathBuf, String)>, String> {
-        if matches!(task.workspace, WorkspaceSpec::Remote { .. }) {
-            return Err("remote workspace".into());
-        }
-        let Some(workspaces) = self.task_workspaces_for(task) else {
-            if task.repos.is_empty() {
-                return Ok(None);
-            }
-            return Err(
-                "作業場所の repo を解決できない（remote の repo・消えた repo の行）".into(),
-            );
-        };
-        let Some(primary) = workspaces.repos.into_iter().next() else {
-            return Ok(None);
-        };
-        let Some(worktree) = primary.worktree else {
-            return Ok(None);
-        };
-        let target = match task.repos.iter().find(|r| r.name == primary.name) {
-            Some(reference) => {
-                match self.review_target_ref(task, reference.repo_id, &worktree.repo) {
-                    Ok(Some(target)) => target,
-                    Ok(None) => {
-                        return Err(format!(
-                            "repo {} の target branch を解決できない",
-                            primary.name
-                        ));
-                    }
-                    Err(e) => {
-                        return Err(format!(
-                            "repo {} の target branch を読めない: {e}",
-                            primary.name
-                        ));
-                    }
-                }
-            }
-            None => worktree.base.sha.clone(),
-        };
-        Ok(Some((worktree.repo, target)))
     }
 }
 

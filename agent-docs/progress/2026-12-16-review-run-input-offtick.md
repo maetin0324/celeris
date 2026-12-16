@@ -45,7 +45,7 @@ updated: 2026-12-16
 
 ### 影響範囲試験で見つけた不備
 
-権限つき test-affected の Rust 試験で、Git を使わない run にも追加の tick 待ちを入れたため routing の試験12件が失敗した（long_run_soak、tick_scale_baseline、script_compare_lane_rules、script_compare_route_priority）。Git の無い入力だけ同じ関数で即時に組み、既存試験は変えない。修正版の再検証は残作業。
+権限つき test-affected の Rust 試験で、Git を使わない run にも追加の tick 待ちを入れたため routing の試験12件が失敗した（long_run_soak、tick_scale_baseline、script_compare_lane_rules、script_compare_route_priority）。Git の無い入力だけ同じ関数で即時に組み、既存試験は変えない。さらに owner の構造検査1件が、新しい `run_prepare` field をまだ期待しておらず失敗した。期待する field の一覧にその1件だけを足した。private・owner・循環の検査と、一覧との完全一致は維持する。修正版の再検証は残作業。
 
 ## 本番への移行
 

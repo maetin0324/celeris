@@ -1277,12 +1277,12 @@ mod tests {
     }
 
     /// 不変条件: ADR 2026-11-11 D2 の 1〜3・7（field が private、dispatcher の本体を受けない・`dispatcher` module を
-    /// 使わない、field は D1 の表の own-coord-a の 14 件と own-coord-b の 16 件（`awaiting_human` は、理由を持つ
-    /// `review_holds` に広げた。ADR 2026-12-16-reviewer-infra-backoff D4）に ADR 2026-12-13-tick-git-nfs-stall §18 の
-    /// `review_sync_runs` を足した 31 件で run の集合を持たない。`#[cfg(test)]` の field は
+    /// 使わない、field は D1 の表（`awaiting_human` は、理由を持つ `review_holds` に広げた。
+    /// ADR 2026-12-16-reviewer-infra-backoff D4）と ADR 2026-12-13-tick-git-nfs-stall §18〜§28 の読みの表だけで
+    /// run の集合を持たない。§28 の `run_prepare` は run 開始前の読みだけを持つ。`#[cfg(test)]` の field は
     /// `dispatcher/tests/structure_guard.rs` の `OWNER_STRUCTS` が数える）、`crate::review` を使わない（review は
     /// dispatcher に依存し、使うと deps.cycle の循環が広がる）。下位 owner（`ProcessTable`・`LivenessWatch`）は
-    /// `ExecutionCoordination` の field としてだけ置き、その field も private で、3 つの struct の field の和が 31 件になる。
+    /// `ExecutionCoordination` の field としてだけ置き、その field も private で、3 つの struct の field の和は下の一覧と完全に一致する。
     /// 既存の試験は振る舞いだけを見るので、field を `pub` に戻しても、method が dispatcher の本体を引数に受けても、
     /// run の表を field に足しても、下位 owner を `ExecutionCoordination` の外に置いても通る。
     #[test]
@@ -1331,6 +1331,7 @@ mod tests {
                 "review_sync_queue",
                 "review_sync_runs",
                 "review_sync_seq",
+                "run_prepare",
                 "run_write_bases",
                 "rx",
                 "stall_watch",
@@ -1343,7 +1344,7 @@ mod tests {
                 "wu_prepare_failures",
                 "wu_prepare_runs",
             ],
-            "ExecutionCoordination (with its sub-owners) owns the 13 remaining own-coord-a and 16 own-coord-b fields of ADR D1 (the credential wait lives only in the store)"
+            "ExecutionCoordination (with its sub-owners) owns only ADR D1 fields and the declared off-tick read tables (credential waits live in the store)"
         );
         let owner = ["Dis", "patcher"].concat();
         for bad in [

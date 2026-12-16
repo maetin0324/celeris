@@ -49,6 +49,7 @@ null にし、`error` に理由を書く。driver は待ちの理由・受信箱
 - `pivot-fix8 open-waits record: progress and checks`
 - `pivot-fix8 open-waits record: clippy at the submitted HEAD`
 - `pivot-fix8 open-waits record: the plan's scope check now allows pilot_end.py; checks rerun`
+- `pivot-fix8 open-waits record: celeris could not start the scope check (spawn ENOENT); checks rerun`
 
 変えた file（`$CELERIS_WU_BASE` との差分）: `scripts/dev/long-horizon-pilot/driver.py`（import・`Trial.pid` の注釈・`finish`・
 `note_open_at_end`・`main`）、`scripts/dev/long-horizon-pilot/pilot_end.py`（新規）、`scripts/dev/long-horizon-pilot/test_driver_standin.py`
@@ -129,6 +130,34 @@ test-affected のログには `open_waits_at_end {"tasks": null, "inbox": null, 
 の行が出る。`base`（daemon の URL）を持たない偽の Trial で試行の終わりを通す既存の試験が出す行で、API が読めないときは null と error を
 書く、という想定どおりの動き。試験はどれも通る。
 
+## celeris の範囲 check が起動できなかった件（run 01MA09PXFYFSY7C6RB2AQKK8YM の後、2026-12-16 20:57Z）
+
+run 01MA09PXFYFSY7C6RB2AQKK8YM の done の後、celeris は check を 5 件走らせた。index 0〜2 と repo-health（index 4）は合格した。
+範囲 check（index 3）だけが 61 ms で `exec failed: io error: No such file or directory (os error 2)`（exit なし）になり、WU は retry（1/2）になった。
+check の中身が落ちたのではなく、`sh -c` の process を起動できなかった。
+
+- 起動の失敗である根拠: `task_worker::LocalWorkspace::exec` は spawn の後に出力ログ（`work-unit-checks/open-waits/<attempt>-<index>.log`）を開く。
+  この試みのログは `-0`〜`-2.log` だけで、`-3.log` が無い。前の版の計画で同じ範囲 check（index 2）が起動したときは
+  `-2.log` に `out of scope:` の 58 バイトが残っている。
+- 同じ cwd・env・`LocalWorkspace` で直前の 3 件は起動している。今の本番の release（`b1f548d4be52`）の WU の check の経路
+  （`dispatcher/work_units.rs::spawn_work_unit_checks` → `phase_integration::run_integration_checks` → `review::exec_check_outcome`）に、
+  範囲 check（`scope: true`）だけの別の扱いは無い。
+- spawn の ENOENT が出うる所は、`db_guard::apply` が掛ける `pre_exec`（`Plan::enter` の bind・tmpfs・read-only の remount・`chdir(cwd)`）と
+  `sh` の exec。`Plan::enter` が ENOENT を許すのは、数えた後に消えた直下の子の bind（`bind_keep`、付記 2026-12-07）だけ。
+  daemon の journal（20:57:15〜30Z）に、準備の失敗（`cannot prepare the read-only namespace`）の error の行は無い。
+  どの system call が ENOENT を返したかは未確認。
+- この WU の範囲（driver.py・pilot_end.py・試験・記録）からは直せない。`crates/task-worker/src/db_guard.rs` は高 risk の path class
+  `sandbox` にあたる。
+
+この run（01MA0BPCF8Q3WWJ9PP451AN2Y9）では code を変えず、同じ check を同じ cwd で流し直した（下の表）。
+
+| command（計画の JSON の文字列のまま、提出時の HEAD） | 結果 |
+|---|---|
+| check 1（standin `-k open_waits_at_end`・standin・usage） | exit 0（7 件 OK、38 件 OK、48 件 OK） |
+| check 2（`APPROVAL_SUBJECT` と保護する file） | exit 0 |
+| check 3（`sh scripts/dev/progress-index.sh --check`） | exit 0（`progress-index --check: ok`） |
+| check 4（範囲 check） | exit 0（出力なし） |
+
 ## 未解決事項
 
 - `test-affected.sh` の long-horizon-pilot の節は `test_driver_standin.py` と `test_stub_cos.py` を走らせない（このWU の範囲外。下の提案 1）。
@@ -139,3 +168,6 @@ test-affected のログには `open_waits_at_end {"tasks": null, "inbox": null, 
 1. `scripts/dev/test-affected.sh` の long-horizon-pilot の節に `test_driver_standin.py` と `test_stub_cos.py` を足す（代役と台本の CoS の
    試験が既定の検査で走らない）。
 2. closeout の runbook の『流した後に見るもの』に、上の「raw の読み方」の表を足す（既存の条件は変えない）。
+3. WU の check の spawn が `pre_exec` の ENOENT で落ちた場合に、どの system call と path かを判定文に残す（今は
+   `exec failed: io error: No such file or directory` だけで、`db_guard::Plan::enter` のどの段か分からない。上の「celeris の範囲 check が
+   起動できなかった件」。`crates/task-worker/src/db_guard.rs` は sandbox の class なので、この WU では触らない）。

@@ -1,13 +1,13 @@
 ---
 title: pivot-fix8 worker-env — worker の run が daemon と同じ build の celerisctl strategy check を流せるようにする
 tasks: [01M9Z1XY8X1MKDSJEQMCE2E082]
-status: done
+status: blocked
 updated: 2026-12-16
-completed: 2026-12-16
 ---
 # pivot-fix8 worker-env（WU、(a) の task-dispatch の部分）
 
-完了（2026-12-16、run 2）。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記 pivot-fix8 D1 のうち、worker の run の PATH の部分。
+実装は終わった（2026-12-16、run 3）。計画の check 2 つ（clippy の `--all-targets` と範囲）はこの unit の中では通せず、計画の
+修正を待つ（下の「計画の check で通せないもの」）。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記 pivot-fix8 D1 のうち、worker の run の PATH の部分。
 local の host の worker の run（task の run と WU の run）では、PATH の先頭に daemon の exe の dir を 1 回だけ置く。PATH の組み立ては
 CoS の run（`cos_run_env`）と同じ関数を使う。Remote・コンテナの run には渡さない。launcher の build（celerisctl を同じ build で作る）と
 事前の確認は unit launcher-check、stub の `build_celerisctl` の撤去は unit stub-e2e が受け持つ。行番号は提出時の HEAD の木のもの。
@@ -52,9 +52,9 @@ CoS の run（`cos_run_env`）と同じ関数を使う。Remote・コンテナ�
   process の PATH に `task_worker::path_with_first` を当てる。値は前と同じ）。`crates/task-dispatch/src/dispatcher.rs:126` で `mod daemon_path`。
 - `crates/task-dispatch/src/dispatcher/cos_chat/launch.rs:66` `cos_run_env` は `daemon_first_path_env` を呼ぶだけ（組み立てを残さない）。
 - `crates/task-dispatch/src/dispatcher/worker_task.rs:31` `RunAdapterPrep.path_first`、`:72` `prepare_run_adapter` が `AdapterSettings` に渡す
-  （`:87` 受けない adapter の debug log の一覧にも出す）、`:614` `run_worker` が `local_host`（`:508`、`container_plan.is_none() && remote.is_none()`）
-  のときだけ埋める。`followups_env` には入れていない。`:973` `local_run_tmp`（run の tmp の作成を出して `run_worker` を伸ばさない。
-  check-health の size.responsibility-growth）。
+  （`:87` 受けない adapter の debug log の一覧にも出す）、`:621` `run_worker` が `local_host`（`:508`、`container_plan.is_none() && remote.is_none()`）
+  のときだけ埋める。`followups_env` には入れていない。`:609` run の tmp の作成は `run_worker` の中で短く書いた（動きは同じ。run 1 で
+  足した helper `local_run_tmp` は消した。下の「run 3」）。
 - `crates/task-dispatch/src/dispatcher/tests/build_cache.rs:546` scratch の run の env の許す key に `PATH` を足した（下の「試験の変更」）。
 - ADR 付記 pivot-fix8 D1 の「PATH の組み立て」の項に、実装で決めた置き場（`path_first` と `apply_env`、`path_with_first` は task-worker）と
   理由を補記した。`docs/architecture-map.md` の行「Adapter 選択・設定」に `daemon_path.rs` と試験を足した。
@@ -108,17 +108,42 @@ FAIL worker_strategy_check_task_run_keeps_the_adapter_env_path
      right: [<exe dir>, …/adapter-tools, /usr/bin, /bin]
 ```
 
+### run 3: 健全性の check の不合格と直し方
+
+run 2 の提出の後、celeris の check `celeris:repo-health/1` が size.responsibility-growth で落ちた。base を `$CELERIS_WU_BASE` にすると
+dispatcher module の本体の行が 32092 → 32101 に増えていた。`test-affected.sh` の中の check-health は base が `git merge-base HEAD main`
+（32158 行）なので pass になり、run 2 では見えなかった。増えた分は run 1 の helper `local_run_tmp` の枠（signature・早期 return）だった。
+helper を消し、run の tmp の作成を `run_worker` の中で `local_host.then(..)` と `inspect_err(..).ok()` で書いた。module は 32090 行、
+`run_worker` は 803 → 800 行になった。
+
+```
+python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base $CELERIS_WU_BASE --head HEAD --policy-version 1 --out <file>
+直す前: verdict=fail exit=1 fail_grade=1 worsened=1 / 直した後: verdict=pass exit=0 fail_grade=0 worsened=0
+```
+
+### 計画の check で通せないもの（計画の修正が要る）
+
+- `cargo clippy --workspace --all-targets -- -D warnings && …` は exit 101。`--keep-going` で出る指摘は全部、この unit が変えていない試験の
+  code にある（`crates/campaign` の `src/ops_r1_intake_tests.rs`・`tests/long_horizon_bench.rs`・`tests/support_cases/mod.rs`、`crates/celeris` の
+  `src/model_discovery/tests.rs`・`tests/cap_probe_real_daemon.rs`・`tests/ops_r1_measure.rs`、`crates/task-api/tests/` の
+  `parent_checkpoint_{live,pivot_chain,shadow}.rs`、`crates/task-worker` の `src/adapter.rs` の `settings_tests`・`src/cluster_login/tests.rs`）。
+  main は commit「clippy-tests fix: cargo clippy --workspace --tests -- -D warnings の 21 件の指摘を直す（#[allow] は使わない）」で直したが、
+  この task の branch はまだ取り込んでいない。この unit が変えた task-dispatch は `cargo clippy -p task-dispatch --all-targets -- -D warnings`
+  が exit 0。
+- 範囲の check は `crates/task-worker/src/{adapter.rs,adapter_path_tests.rs,lib.rs}` と `docs/architecture-map.md` を範囲の外とする。
+  run の PATH は adapter の env（`[harness.<id>] env`）を重ねた後の PATH の前に置く必要がある。`WorkerAdapter` は env を外に見せないので、
+  dispatcher だけの変更では run 1 の形（adapter の PATH を上書きし、`cap_probe_real_daemon` が落ちる）になる。owner の task-worker で直した。
+
 ### 直した後（提出時の HEAD で実行）
 
 - `cargo nextest run -p task-dispatch --lib -E 'test(worker_strategy_check_) | test(cos_chat_run_launch_) | test(cos_run_env_) | test(run_tmpdir_) | test(/build_cache::/) | test(route_launch)' --no-fail-fast`
   → exit 0、44 passed（`worker_strategy_check_` の 8 本と、CoS の run の env・run の tmp・build cache・route の起動の試験）。
-- `cargo nextest run -p task-worker --lib -E 'test(adapter_settings_) | test(path_with_first_)'` → exit 0、8 passed。
+- `cargo nextest run -p task-worker --lib -E 'test(adapter_settings_) | test(path_with_first_) | test(run_tmpdir)'` → exit 0、15 passed。
 - `cargo nextest run -p celeris --test cap_probe_real_daemon --no-fail-fast` → exit 0、6 passed（回帰の試験を含む）。
-- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
-- `bash scripts/dev/test-affected.sh`（対象 celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker）→ exit 0、
-  20 分 23 秒。check-health は verdict=pass（fail_grade 0。1 回目は `adapter.rs` の inline 試験 `settings_tests` が 350 行で source-size が
-  fail。試験を `adapter_path_tests.rs` に分けて解消）。nextest は 6560 tests run: 6560 passed、33 skipped。web の型検査と unit 試験は
-  script の対象に入らなかった。
+- `cargo clippy --workspace -- -D warnings` → exit 0。`cargo clippy -p task-dispatch --all-targets -- -D warnings` → exit 0。
+  `cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/test-affected.sh` → exit 0、15 分 40 秒。nextest は 6560 tests run: 6560 passed、33 skipped。check-health は
+  verdict=pass（fail_grade 0）。web の型検査と unit 試験は script の対象に入らなかった。
 
 ### 試験の変更
 

@@ -1,0 +1,104 @@
+---
+title: pivot-fix8 open-waits — driver が試行の終わりに終端でない task の待ちと開いている受信箱の件を op open_waits_at_end に残す
+tasks: [01M9Z1XY8X1MKDSJEQMCE2E082]
+status: done
+completed: 2026-12-16
+updated: 2026-12-16
+---
+# pivot-fix8 open-waits（WU、付記 pivot-fix8 D5）
+
+結論: `scripts/dev/long-horizon-pilot/driver.py` は、試行の終わり（end の種類によらず、例外で `main` を抜けるときも）に op
+`open_waits_at_end` を 1 回だけ書く。`finish` では op `open_decisions_at_end` の後・op `end` の前（op `end` は ops の最後のまま）、
+例外の経路では `main` の `finally` の `trial.stop()` の前（daemon が動き、一時 DB がある間）に書く。中身は試行の daemon の API の
+値の写しで、案件の終端でない task ごとの `id`・`title`・`status`・`attempts`・`waits`（`GET /api/v1/tasks/{id}` の `TaskDetail.waits`）・
+`latest_question`（同じ詳細の欄。`question:` の blocked を含む）・`last_returned`（同じ詳細の `runs` のうち返しの印を持つ最後の run の
+`run_id`・理由・`outcome_text`）と、`inbox`（`GET /api/v1/inbox/items?project=<案件>` の `items` のまま）。API が答えなければその欄を
+null にし、`error` に理由を書く。driver は待ちの理由・受信箱の件を一時 DB から組み立てない。
+新しい試験 7 件（`open_waits_at_end_`）は直す前に落ち（exit 1）、直した後は通る（exit 0）。`APPROVAL_SUBJECT` の行・代役の答える条件・
+`collect_usage`・`test_driver_usage.py`・`pilot_gate.py`・`check_outcome.py`・C11 の fixtures は変えていない。実 LLM の run は起こしていない。
+本番には触れていない。基準は `$CELERIS_WU_BASE`。
+
+## 実装前 brief
+
+1. 根本原因: 試行の終わりの raw は op `open_decisions_at_end`（一時 DB の決定の行）だけで、決定でない待ち（子・枠・依存・backoff・
+   memory の M1〜M8）・最後の問い・返した理由・受信箱の件は残らなかった。8 回目の s1 は「書き直しを続けるか」の問いで上限まで待ったが、
+   raw からは読めなかった。さらに例外の経路の記録は `main` の `finally` の `trial.stop()` の後にあり、daemon の API を読めなかった。
+2. 責務 owner: 試行の終わりを決める `Trial.finish`（`wait_end` の全ての end が通る）と、例外で抜ける経路の `main` の `finally`。
+   値の正本は daemon（`task_ops::wait::task_waits` が計算する `TaskDetail.waits`、`task_ops::human_inbox` の受信箱の一覧）。
+3. 既存の再利用先: `Trial.api`（試行の daemon の人の token）、`Trial.op`・`standin_ops`（1 回だけの判定）、`project_decisions`・`read_db`
+   （op `open_decisions_at_end` の読み手。変えていない）、`RETURNED_MARK`（`returned_facts` と同じ返しの印）。API の
+   `TaskDetail.latest_question`（`task_ops::derive::latest_question`。`question:` の outcome と dispatcher の問い）と
+   `RunSummary.outcome_text`（error の outcome は全文）をそのまま使う。
+4. 選択肢: (a) daemon の API を `finish` の op `end` の前と `main` の `trial.stop()` の前で読む — 採用（付記 D5）。(b) 一時 DB から待ちを
+   組み立てる — memory の待ちを読めず、`task_core::wait` と 2 つ目の実装になる（規約 2・4）。(c) `trial.stop()` の後で読む — API が無い。
+   driver.py は 1999 行で repo-health の `size.responsibility-growth` の file の行の閾値 2000 にほぼ達していたので、試行の終わりの記録の
+   読み手を兄弟の module `pilot_end.py` に置いた（`pilot_drain.py`・`pilot_daemon.py` と同じ形）。op `open_decisions_at_end` の行の写しと
+   sqlite の誤りの扱いも同じ module の `open_decisions` に移した（挙動は同じ。driver.py は 2000 行）。
+5. 新しい状態・分岐・fallback・port: 欄ごとの `error`（API が読めなければ null と理由。open の待ちが 0 件の `[]` と区別する）。
+   例外の型を絞らないのは、この記録が試行の end と daemon の停止より前に走り、ここで投げると試行の本来の終わり方（`die` の理由）と
+   daemon の停止を妨げるため。理由は op に残る。`main` の `finally` は記録を入れ子の `try`/`finally` で包み、`trial.stop()` を必ず呼ぶ。
+   切替 flag・互換分岐は無し。
+6. 撤去対象: `Trial.note_open_decisions_at_end`（`note_open_at_end` に置き換え、2 つの op をこの順に書く）と、`main` の `trial.stop()` の後の
+   呼び出し。
+7. 不変条件と試験: 下の「試験」。既存の `open_decisions_at_end_` の 6 件と `test_driver_usage.py` も通る。
+
+## 変更（commit の件名）
+
+- `pivot-fix8 open-waits repro: open_waits_at_end_ tests fail before the driver writes the op`
+- `pivot-fix8 open-waits fix: write op open_waits_at_end from the trial daemon API before op end and before trial.stop()`
+- `pivot-fix8 open-waits record: progress and checks`
+
+変えた file（`$CELERIS_WU_BASE` との差分）: `scripts/dev/long-horizon-pilot/driver.py`（import・`Trial.pid` の注釈・`finish`・
+`note_open_at_end`・`main`）、`scripts/dev/long-horizon-pilot/pilot_end.py`（新規）、`scripts/dev/long-horizon-pilot/test_driver_standin.py`
+（(9) の試験 7 件と helper、`run_main` の `on_stop`、(8) の wall_limit の順の検査）、この記録。
+
+## raw の読み方（op `open_waits_at_end`）
+
+| 欄 | 値 |
+|---|---|
+| `end` | 試行の end（例外で end の前に抜けたら null） |
+| `tasks` | 終端でない task（`status` が draft・ready・running・blocked・reviewing）の行。`waits` は `TaskWait` の配列（`kind` と欄。API の値のまま）、`latest_question` は最後の問い、`last_returned` は `{run_id, reason, outcome_text}` か null |
+| `inbox` | `GET /api/v1/inbox/items?project=<案件>` の `items`（id・kind・title・task・links など、API の値のまま） |
+| `error` | 読めなかった欄と理由（`tasks: <例外の型>: <理由>`）。読めたときは欄が無い |
+
+## 試験（LLM 0。提出時の HEAD で実行）
+
+守る不変条件: 試行の終わりに op `open_waits_at_end` がちょうど 1 行あり、`finish` では op `open_decisions_at_end` と op `end` の間、
+例外の経路では `trial.stop()` の前に書かれる。値は偽の daemon の API の値と一致し（memory にしかない待ちも）、終端の task・他の案件の
+task・他の案件の受信箱の件は入らない。API が答えなければ null と error。既存の試験で検出できない理由: どの試験も ops に
+`open_waits_at_end` を求めず、(8) の op は一時 DB の決定の行だけを見ていた。例外の経路の記録は `trial.stop()` の後だった。
+
+| 試験 | 場面 |
+|---|---|
+| `test_open_waits_at_end_achieved` | achieved。終端でない 4 件・受信箱 1 件（終端・他の案件は入らない。一覧は 2 件ずつの頁） |
+| `test_open_waits_at_end_blocked_with_a_question_blocked_task` | blocked。問いで blocked の task の `latest_question` と返した理由、その問いの受信箱の件 |
+| `test_open_waits_at_end_wall_limit_is_one_op_between_open_decisions_and_end` | wall_limit。op が 1 行で、ops の最後の 3 行が `open_decisions_at_end`・`open_waits_at_end`・`end` |
+| `test_open_waits_at_end_memory_only_waits_are_the_api_values` | memory にしかない待ち（`capacity`・`review_awaiting_human`）を偽の API が返し、一時 DB が無くても写る |
+| `test_open_waits_at_end_api_not_answering_records_null_and_the_error` | API が接続を拒む。`tasks`・`inbox` は null、`error` に理由、op `end` が最後 |
+| `test_open_waits_at_end_exception_exit_writes_before_trial_stop` | end の前に `die` で `main` を抜ける。`trial.stop()` の時点で op があり、値は停止の前に読んだもの |
+| `test_open_waits_at_end_once_and_end_last_when_main_exits_after_the_end` | blocked の後に `die` で `main` を抜けても 1 行のまま、op `end` が最後 |
+
+(8) の `test_open_decisions_at_end_wall_limit` の順の検査は `steps[-2:] == [open_decisions_at_end, end]` から
+`steps[-3:] == [open_decisions_at_end, open_waits_at_end, end]` に変えた（付記 D5 が間に新しい op を置く。op `open_decisions_at_end` が
+op `end` の前にあり op `end` が最後、という元の条件はそのまま含む）。
+
+| command | 結果 |
+|---|---|
+| 直す前（repro の commit）: `cd scripts/dev/long-horizon-pilot && python3 -I test_driver_standin.py` | exit 1。38 件中 8 件 FAIL（新しい 7 件と (8) の順の検査。どれも op `open_waits_at_end` が無い AssertionError） |
+| 直した後: `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py` | exit 0、38 件 OK |
+| `python3 -I scripts/dev/long-horizon-pilot/test_driver_usage.py`（変えていない） | exit 0、48 件 OK |
+| 同じ dir の他の `test_*.py`（copy_goal_grader・pilot_budget・pilot_daemon・pilot_drain・pilot_effect・pilot_gate・stub_cos） | どれも exit 0 |
+| `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`） | exit 0、508 秒。Rust の crate は対象外。long-horizon-pilot の単体試験・test-launcher-refusals.sh・check-no-pattern-kill.sh などが通る |
+
+`cargo clippy --workspace -- -D warnings` と `cargo fmt --all -- --check` の結果は提出時の報告に書く（Rust の変更は無い）。
+
+## 未解決事項
+
+- `test-affected.sh` の long-horizon-pilot の節は `test_driver_standin.py` と `test_stub_cos.py` を走らせない（このWU の範囲外。下の提案 1）。
+- 実 daemon の API の応答で op を確かめた試行はまだ無い（stub の手順は unit stub-e2e、runbook の読み方は closeout が足す）。
+
+## 提案
+
+1. `scripts/dev/test-affected.sh` の long-horizon-pilot の節に `test_driver_standin.py` と `test_stub_cos.py` を足す（代役と台本の CoS の
+   試験が既定の検査で走らない）。
+2. closeout の runbook の『流した後に見るもの』に、上の「raw の読み方」の表を足す（既存の条件は変えない）。

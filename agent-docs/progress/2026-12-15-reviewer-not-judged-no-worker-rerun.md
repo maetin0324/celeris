@@ -2,7 +2,7 @@
 title: reviewer infra failure の後に worker run を起こさない（attempts が残る間〈提案 5〉と木の子〈提案 1〉を判定のやり直しにそろえる）
 tasks: [01M9XHZM5SNRHHR5EEKJDF533M]
 status: done
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 # reviewer infra failure の後に worker run を起こさない（attempts が残る間〈提案 5〉と木の子〈提案 1〉を判定のやり直しにそろえる）
 
@@ -38,6 +38,22 @@ updated: 2026-12-15
   - `docs/architecture-map.md`: 木の子の行に `tree_child_infra.rs` と ADR D4、review の判断の行に `review_fail_trigger` と試験。
   - 試験: `review_fail_trigger` の表を `dispatcher/tests/reviewer_not_judged.rs` に、`transition/tests.rs`・`retry_policy/tests.rs`・`replay/tests.rs` に 1 件ずつ。
 - `reviewer-not-judged-no-worker-rerun record: 進捗と提出時の HEAD の検査の結果を書く`
+- `reviewer-not-judged-no-worker-rerun fix: web/api/generated/schema.json を再生成する（WorkUnitBlockedReason::Infra の説明文の変更が release gate の web e2e の parity-x で stale と判定された）`
+  （下の「release gate の差し戻し（2026-12-16）」）
+- `reviewer-not-judged-no-worker-rerun record: release gate の差し戻しの原因・直し・提出時の HEAD の検査を進捗に書く`
+
+## release gate の差し戻し（2026-12-16）
+- 症状: この task の 4 commit を含む main の release 準備（`scripts/selfdeploy/release.sh`）が web e2e の段 `web-pnpm-e2e` で落ちた。
+  落ちたのは `e2e/parity/gateway.spec.ts` の `parity-x: 型の再生成差分ゼロ・server/client 境界` の 1 件（308 passed・8 skipped・1 failed）。
+  `node scripts/gen-types.mjs --check` が `gen-types: stale …/web/api/generated/schema.json` を出した。それより前の段（cargo-test・clippy・
+  cargo-build・web の typecheck・unit）は exit 0。
+- 原因: fix の commit で `WorkUnitBlockedReason::Infra` の注釈を変え `docs/api/v1/api-v1.schema.json` を再生成したが、その写しの
+  `web/api/generated/schema.json` を `node web/scripts/gen-types.mjs` で作り直さなかった。変わったのは説明文だけなので `types.ts` は同じで、
+  `test-affected.sh` の web の型検査（tsc -b）と unit 試験では検出できない。写しの一致を見るのは e2e の parity-x だけで、e2e は release gate だけで走る。
+- 直し: `node web/scripts/gen-types.mjs` で再生成した（差分は schema.json の説明文 1 行。`types.ts` は変わらない）。code の変更は無い。
+- 確かめたこと（提出時の HEAD で実行）: `node web/scripts/gen-types.mjs --check` → exit 0、`node web/scripts/check-boundaries.mjs` → exit 0
+  （parity-x が実行する 2 command。e2e は走らせていない）。
+- 再発の防ぎ: 下の提案 5（`test-affected.sh` の web の段に `gen-types.mjs --check` を足す）。
 
 ## 振る舞いの前後
 
@@ -83,6 +99,7 @@ updated: 2026-12-15
   - fix の commit では 5 件とも pass。確かめ直す手順: repro の commit を `git worktree add --detach <一時の場所> <repro の commit>` で開き、上の command を実行する。
 
 ## 証拠（提出時の HEAD で実行。基準は `git merge-base HEAD main`。最後の main の取り込みの後）
+（この節は 2026-12-15 の提出時の結果。release gate の差し戻しへの直しの後の結果は末尾の「差し戻しの後の検査」。）
 - `bash scripts/dev/test-affected.sh` → exit 0。対象は task-core とその逆依存の crate（celeris・celeris-campaign・celeris-credentiald・celeris-mcp・
   celeris-script・celerisctl・e2e・llm-proxy・routing-eval・task-api・task-core・task-dispatch・task-ops・task-worker など）と web の型検査（tsc -b）・unit・
   ts-verify。nextest 9264 passed・35 skipped、web の vitest 108 files・777 tests passed、test-ts-verify 20 passed、doc test 失敗なし、
@@ -148,3 +165,21 @@ config・DB・systemd の変更は無い。新しい event の種類・API の�
   明けた後に当たる見込みを上げる。
 - 提案 4（not-judged の進捗の提案 3 と同じ）: `triage_match` の failed の件で、推奨が `rereview` の件には review_rework の候補を出さず `task_scope` にする。
   この task で件の数が増えるので優先を上げたい。
+- 提案 5: `scripts/dev/test-affected.sh` の web の段（web/・docs/api/ の変更で走る）に `node web/scripts/gen-types.mjs --check` を足す。
+  今は `web/api/generated/schema.json` の説明文だけのずれを release gate の e2e（parity-x）でしか検出できず、release の準備 1 回（約 40 分）を使って
+  差し戻しになる（この task の 2026-12-16 の実例）。
+- 提案 6（final review の advisory）: 木の子の rereview（`tree_child_infra` の `rereview_child`）は `store.apply_transition_with_events` を直接呼び、
+  人・CoS の rereview の操作 `task_ops::comment::rereview_via` を通らない。今は条件も遷移も同じで不具合は無いが、rereview の操作に手順が増えたときに
+  自動の経路だけが取りこぼす。`rereview_via` に `OpWrites` で `worker_progress` を渡す形にそろえるとよい。
+- 提案 7（final review の advisory）: ADR-0021 の委譲の子は、attempts が残っていても判定されないと failed になるので、親の `Trigger::ChildFailed`
+  （親の worker run か人への質問）が子の rereview を待たずに走りうる。attempts を使い切った子では前の ADR でも同じ経路を通る。本番 DB では
+  delegated の event の最後が 2026-11-10、child_failed の遷移の最後が 2026-09-19（reviewer の読み）。委譲の子の failed が推奨 rereview のときは
+  `ChildFailed` を待たせるかを決める。
+
+## 差し戻しの後の検査（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
+- 基準の main はこの task の 4 commit を含む。最後の同期で main の offtick-switch-unify の 2 commit（fix・record）を rebase で取り込み、以下はその後の HEAD で実行した。
+- `bash scripts/dev/test-affected.sh` → exit 0（約 3 分 40 秒）。対象は web の型検査（tsc -b）と unit（理由: web/ の変更）。vitest 108 files・777 tests passed、
+  `node --test server/*.test.mjs` 110 pass・0 fail。Rust の crate は対象外（変えた file は `web/api/generated/schema.json` と進捗だけ）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0。
+- `node web/scripts/gen-types.mjs --check` → exit 0、`node web/scripts/check-boundaries.mjs` → exit 0（release gate で落ちた parity-x の 2 command）。
+- `sh scripts/dev/progress-index.sh --check` → 結果は報告に書く（この file を含む commit の後に実行）。

@@ -1,6 +1,6 @@
 //! worker run の終了処理（`finish_worker_result_with` と finalise の失敗の後始末）。同じ transaction の組と `release_quota_if_tracked` はそのまま。ADR-0082 の L3。
 
-use super::clock::git_wait_here;
+use super::clock::{git_wait_here, repair_git_limits};
 use super::*;
 use crate::repair_finish::{RepairFacts, RepairJob, Stage};
 use crate::{run_settlement, sessions};
@@ -143,12 +143,7 @@ impl Dispatcher {
         let Some(wt) = worktree else {
             return Ok(None);
         };
-        let job = RepairJob {
-            dir: wt.dir,
-            branch: wt.branch,
-            before,
-            target,
-        };
+        let job = RepairJob::new(wt.dir, wt.branch, before, target, repair_git_limits(self));
         let finish = self.coord.processes_mut().repair_finish();
         Ok(finish.needs_wait(run_id, task.id, stage, job, wait_here))
     }

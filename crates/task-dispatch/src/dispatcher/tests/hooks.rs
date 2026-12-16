@@ -32,6 +32,9 @@ pub(in crate::dispatcher) struct TestHooks {
     /// （同じ worker の経路を通り、git を tick の中で走らせていた時と tick の数を揃える）。読み口は `Dispatcher` の
     /// `clock::git_wait_here` の 1 つ（§24）で、owner の struct に写しは無い。
     pub(in crate::dispatcher) git_off_tick: bool,
+    /// ADR 2026-12-13-tick-git-nfs-stall §25: 統合の repair の完了処理の git の上限（`None` は本番の
+    /// `repair_finish::GIT_LIMITS`）。読み口は `clock::repair_git_limits` の 1 つ。
+    pub(in crate::dispatcher) repair_git_limits: Option<crate::repair_finish::GitLimits>,
 }
 
 /// ADR 2026-12-13-tick-git-nfs-stall §24: tick の外の git の待ち方は `TestHooks::git_off_tick` の 1 つから読む（既定はその場で待つ、

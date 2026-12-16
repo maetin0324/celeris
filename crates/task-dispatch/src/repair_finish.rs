@@ -6,6 +6,9 @@
 //! 渡し、答えが無ければ何も書かずに返る（run は手元に残る）。worker は事実を読み終えて答えを置いた後に、同じ完了を送り直す。
 //! (2) 送り直された完了の入口が答え（[`RepairFacts`]）を使い、今までと同じ判定（結果の信頼・打ち切りの fallback）で run の終わりを
 //! 確定する。打ち切りの巻き戻し（[`rollback_integration_repair`]）は確定の段に残る（§22 の「残したもの」）。
+//!
+//! §25: ここの git は全て上限つきの起動（`task_ops::changes::git`。§16・§19 の切り離し）を通り、上限は [`RepairJob::limits`]
+//! （本番は [`GIT_LIMITS`]）。上限に達した git は失敗として扱う: 読みは「作業ツリーが読めない」答え、巻き戻しは失敗（`false`）。
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,54 +16,80 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use task_core::TaskId;
+use task_ops::changes;
 
 /// 走っている worker の log を warn に上げるまでの時間（§17・§18・§20 と同じ閾値）。
 const REPAIR_FINISH_WARN_AFTER: Duration = Duration::from_secs(600);
 
-/// `git -C dir args` の標準出力（成功したときだけ）。上限なし: tick の外の worker と、確定の段に残した巻き戻しだけが使う。
-pub(crate) fn repair_git(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+/// 完了処理の git の待ち時間の上限（ADR §25）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GitLimits {
+    /// 読み（`symbolic-ref`・`rev-parse`・`status`・`reflog`・`merge-base --is-ancestor`）。worker の読みと巻き戻しの前後の確かめ。
+    pub(crate) read: Duration,
+    /// 巻き戻しの書き込み（`rebase --abort`・`reset --hard`）。
+    pub(crate) write: Duration,
 }
 
-fn in_rebase(dir: &Path) -> bool {
-    ["rebase-merge", "rebase-apply"].iter().any(|part| {
-        repair_git(dir, &["rev-parse", "--git-path", part]).is_some_and(|p| Path::new(&p).exists())
-    })
+/// 本番の上限: §19 の値（読みは `changes::GIT_TIMEOUT` 30 s、書き込みは `changes::GIT_WRITE_TIMEOUT` 300 s）。試験だけが
+/// `TestHooks::repair_git_limits` で短い値を渡す（dispatcher の `clock::repair_git_limits`）。
+pub(crate) const GIT_LIMITS: GitLimits = GitLimits {
+    read: changes::GIT_TIMEOUT,
+    write: changes::GIT_WRITE_TIMEOUT,
+};
+
+/// git が上限までに答えなかった（打ち切って SIGKILL を送り、返らなければ切り離した）か、起動できなかった。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NoAnswer;
+
+/// `git -C dir args` を上限 `limit` で起こす。答えた git の標準出力（成功したときだけ `Some`。失敗の exit は `None`）か、答えが無い
+/// （[`NoAnswer`]）。
+fn repair_git(dir: &Path, args: &[&str], limit: Duration) -> Result<Option<String>, NoAnswer> {
+    match changes::git(dir, args, limit) {
+        Some(out) if !out.timed_out => Ok(out.ok.then(|| out.stdout.trim().to_string())),
+        out => {
+            tracing::warn!(dir = %dir.display(), command = %args.join(" "), limit_secs = limit.as_secs_f64(), started = out.is_some(), "integration repair git gave no answer within its limit; treated as a failure");
+            Err(NoAnswer)
+        }
+    }
+}
+
+fn in_rebase(dir: &Path, limit: Duration) -> Result<bool, NoAnswer> {
+    for part in ["rebase-merge", "rebase-apply"] {
+        let path = repair_git(dir, &["rev-parse", "--git-path", part], limit)?;
+        if path.is_some_and(|p| Path::new(&p).exists()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Only move a repair branch when its original commit is in that branch's reflog and
-/// there is no uncommitted work to discard. A failed abort/reset is a manual stop.
-pub(crate) fn rollback_integration_repair(dir: &Path, branch: &str, before: &str) -> bool {
-    let Some(current_branch) = repair_git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-    else {
-        return false;
-    };
-    if current_branch != branch
-        || repair_git(dir, &["status", "--porcelain"]).as_deref() != Some("")
-    {
-        return false;
+/// there is no uncommitted work to discard. A failed abort/reset is a manual stop, and so is
+/// any git that gave no answer within `job.limits` (§25).
+pub(crate) fn rollback_integration_repair(job: &RepairJob) -> bool {
+    roll_back(job) == Ok(true)
+}
+
+fn roll_back(job: &RepairJob) -> Result<bool, NoAnswer> {
+    let (dir, before, GitLimits { read, write }) =
+        (job.dir.as_path(), job.before.as_str(), job.limits);
+    let clean = || Ok(repair_git(dir, &["status", "--porcelain"], read)?.as_deref() == Some(""));
+    let current_branch = repair_git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], read)?;
+    if current_branch.as_deref() != Some(job.branch.as_str()) || !clean()? {
+        return Ok(false);
     }
-    let Some(log) = repair_git(dir, &["reflog", "show", "--format=%H", branch]) else {
-        return false;
-    };
-    if !log.lines().any(|sha| sha == before) {
-        return false;
+    let log = repair_git(dir, &["reflog", "show", "--format=%H", &job.branch], read)?;
+    if !log.is_some_and(|log| log.lines().any(|sha| sha == before)) {
+        return Ok(false);
     }
-    if in_rebase(dir) && repair_git(dir, &["rebase", "--abort"]).is_none() {
-        return false;
+    if in_rebase(dir, read)? && repair_git(dir, &["rebase", "--abort"], write)?.is_none() {
+        return Ok(false);
     }
-    repair_git(dir, &["reset", "--hard", before]).is_some()
-        && repair_git(dir, &["rev-parse", "HEAD"]).as_deref() == Some(before)
-        && repair_git(dir, &["status", "--porcelain"]).as_deref() == Some("")
+    Ok(
+        repair_git(dir, &["reset", "--hard", before], write)?.is_some()
+            && repair_git(dir, &["rev-parse", "HEAD"], read)?.as_deref() == Some(before)
+            && clean()?,
+    )
 }
 
 /// 統合の repair の WU の run の完了処理が読む作業場所（`Dispatcher::repair_job` が store と作業場所から決める。git は使わない）。
@@ -72,13 +101,38 @@ pub(crate) struct RepairJob {
     pub(crate) before: String,
     /// 取り込む先の commit（`IntegrationRepairScheduled.target_sha`）。
     pub(crate) target: String,
+    /// 読みと巻き戻しの git の上限（§25。本番は [`GIT_LIMITS`]）。
+    pub(crate) limits: GitLimits,
 }
 
-/// worker が読んだ作業ツリーの事実。判定（[`RepairFacts::trusted`]・[`RepairFacts::exhaustion`]）は git を使わない。
+impl RepairJob {
+    pub(crate) fn new(
+        dir: PathBuf,
+        branch: String,
+        before: String,
+        target: String,
+        limits: GitLimits,
+    ) -> Self {
+        RepairJob {
+            dir,
+            branch,
+            before,
+            target,
+            limits,
+        }
+    }
+}
+
+/// worker が読んだ作業ツリーの事実。判定（[`RepairFacts::trusted`]・[`RepairFacts::exhaustion`]）は巻き戻しの他に git を使わない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RepairFacts {
     job: RepairJob,
-    present: bool,
+    /// 作業ツリーが無い、または読みの git が上限までに答えなかった（§25）なら `None`。
+    tree: Option<TreeFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TreeFacts {
     head: Option<String>,
     on_task_branch: bool,
     in_rebase: bool,
@@ -87,68 +141,63 @@ pub(crate) struct RepairFacts {
     rebased_onto_target: bool,
 }
 
-impl RepairFacts {
-    /// 作業ツリーを読む（worker の中で呼ぶ）。
-    pub(crate) fn read(job: RepairJob) -> Self {
-        let dir = job.dir.as_path();
-        if !dir.is_dir() {
-            return RepairFacts {
-                job,
-                present: false,
-                head: None,
-                on_task_branch: false,
-                in_rebase: false,
-                clean: false,
-                preserves_before: false,
-                rebased_onto_target: false,
-            };
-        }
-        let symbolic = repair_git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
-        RepairFacts {
-            present: true,
-            head: repair_git(dir, &["rev-parse", "HEAD"]),
+impl TreeFacts {
+    /// 作業ツリーを読む。どれか 1 本の git が上限までに答えなければ、残りの git を起こさずに [`NoAnswer`]。
+    fn read(job: &RepairJob) -> Result<Self, NoAnswer> {
+        let (dir, limit) = (job.dir.as_path(), job.limits.read);
+        let is_ancestor = |sha: &str| {
+            Ok(repair_git(dir, &["merge-base", "--is-ancestor", sha, "HEAD"], limit)?.is_some())
+        };
+        let symbolic = repair_git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], limit)?;
+        Ok(TreeFacts {
+            head: repair_git(dir, &["rev-parse", "HEAD"], limit)?,
             on_task_branch: symbolic.as_deref() == Some(job.branch.as_str()),
-            in_rebase: in_rebase(dir),
-            clean: repair_git(dir, &["status", "--porcelain"]).as_deref() == Some(""),
-            preserves_before: repair_git(
-                dir,
-                &["merge-base", "--is-ancestor", &job.before, "HEAD"],
-            )
-            .is_some(),
-            rebased_onto_target: repair_git(
-                dir,
-                &["merge-base", "--is-ancestor", &job.target, "HEAD"],
-            )
-            .is_some(),
-            job,
-        }
+            in_rebase: in_rebase(dir, limit)?,
+            clean: repair_git(dir, &["status", "--porcelain"], limit)?.as_deref() == Some(""),
+            preserves_before: is_ancestor(&job.before)?,
+            rebased_onto_target: is_ancestor(&job.target)?,
+        })
+    }
+}
+
+impl RepairFacts {
+    /// 作業ツリーを読む（worker の中で呼ぶ）。読みの git が上限までに答えなければ、作業ツリーが無いのと同じ答え（§25）。
+    pub(crate) fn read(job: RepairJob) -> Self {
+        let tree = job
+            .dir
+            .is_dir()
+            .then(|| TreeFacts::read(&job).ok())
+            .flatten();
+        RepairFacts { job, tree }
     }
 
     /// repair の結果を信じてよいか（作業ツリーが clean で task の branch にあり、rebase の途中でなく、repair の前の commit か取り込む
-    /// 先を含む）。
+    /// 先を含む）。読めなかった作業ツリーは信じない。
     pub(crate) fn trusted(&self) -> bool {
-        self.clean
-            && self.on_task_branch
-            && !self.in_rebase
-            && (self.preserves_before || self.rebased_onto_target)
+        self.tree.as_ref().is_some_and(|t| {
+            t.clean
+                && t.on_task_branch
+                && !t.in_rebase
+                && (t.preserves_before || t.rebased_onto_target)
+        })
     }
 
     /// repair を打ち切るときの fallback と巻き戻した commit。作業ツリーが repair の前の commit のまま（clean・task の branch・rebase の
-    /// 途中でない）なら git を使わずに fallback。そうでなければ確定の段で巻き戻す（[`rollback_integration_repair`]。上限なし）。
-    /// 作業ツリーが無ければ人の確認に回す。
+    /// 途中でない）なら git を使わずに fallback。そうでなければ確定の段で巻き戻す（[`rollback_integration_repair`]。上限つき、§25）。
+    /// 作業ツリーが無い・読めなかった（§25）なら git を起こさずに人の確認に回す。
     pub(crate) fn exhaustion(&self) -> (bool, Option<String>) {
-        if !self.present {
+        let Some(tree) = &self.tree else {
             return (false, None);
-        }
+        };
         let before = self.job.before.as_str();
-        if self.head.as_deref() == Some(before)
-            && self.on_task_branch
-            && !self.in_rebase
-            && self.clean
+        if tree.head.as_deref() == Some(before)
+            && tree.on_task_branch
+            && !tree.in_rebase
+            && tree.clean
         {
             return (true, None);
         }
-        if rollback_integration_repair(&self.job.dir, &self.job.branch, before) {
+        if rollback_integration_repair(&self.job) {
             (true, Some(before.to_string()))
         } else {
             (false, None)
@@ -354,6 +403,7 @@ mod tests {
             branch: "b".into(),
             before: "a".into(),
             target: "c".into(),
+            limits: GIT_LIMITS,
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let resend: Box<dyn FnOnce() + Send> = Box::new(move || {

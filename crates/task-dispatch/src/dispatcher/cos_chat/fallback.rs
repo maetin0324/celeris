@@ -160,11 +160,12 @@ pub(crate) fn candidates(db: &Path) -> Result<Vec<FallbackCandidate>, String> {
              (SELECT MIN(COALESCE(t.started_at,i.created_at)) FROM chat_runs t \
               WHERE t.thread_id=i.thread_id AND t.state IN ('queued','running','stopping') \
               AND t.run_id IS NOT i.run_id),\
-             (SELECT MAX(t.finished_at) FROM chat_runs t WHERE t.thread_id=i.thread_id),f.group_key \
+             (SELECT MAX(t.finished_at) FROM chat_runs t WHERE t.thread_id=i.thread_id),\
+             f.group_key \
              FROM cos_inbox_items i \
              LEFT JOIN chat_runs r ON r.run_id=i.run_id \
-             LEFT JOIN cos_notification_routes n ON n.item_id=i.id LEFT JOIN feed_notices f \
-             ON i.source_kind='notice' AND f.id=i.source_key \
+             LEFT JOIN cos_notification_routes n ON n.item_id=i.id \
+             LEFT JOIN feed_notices f ON i.source_kind='notice' AND f.id=i.source_key \
              WHERE i.state IN ('pending','running') AND (n.route IS NULL OR n.route='fallback') \
              ORDER BY i.created_at,i.id",
         )
@@ -190,8 +191,7 @@ pub(crate) fn candidates(db: &Path) -> Result<Vec<FallbackCandidate>, String> {
             })
         })
         .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
 /// What the fixed text says about the original wait.

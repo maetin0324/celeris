@@ -37,7 +37,7 @@ async fn stopped_run_input(docs: bool) {
     let repo = tempfile::tempdir().unwrap();
     init_test_repo(repo.path());
     std::fs::create_dir_all(repo.path().join("docs")).unwrap();
-    std::fs::write(repo.path().join("docs/a.md"), "# A\n").unwrap();
+    std::fs::write(repo.path().join("docs/README.md"), "# A\n").unwrap();
     git_out(repo.path(), &["add", "."]);
     git_out(repo.path(), &["commit", "-qm", "docs"]);
     let root = tempfile::tempdir().unwrap();
@@ -86,7 +86,7 @@ async fn stopped_run_input(docs: bool) {
     let report = run_until_idle(&mut d, 600).await;
     assert!(report.idle, "{report:?}");
     assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Done);
-    assert!(seen.lock().unwrap().contains(&"docs/a.md".to_string()));
+    assert!(seen.lock().unwrap().contains(&"docs/README.md".to_string()));
     let runs = store.runs_for_task(task.id).unwrap();
     assert_eq!(runs.len(), 1);
     let records = store.run_write_sets(&runs[0].run_id).unwrap();

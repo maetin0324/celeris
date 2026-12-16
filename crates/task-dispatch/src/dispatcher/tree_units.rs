@@ -908,26 +908,18 @@ impl Dispatcher {
                 // し（WU の完了時と同じ規則）、決定の待ちは `hold::write_child_mirror` が写しの書き込みの transaction の中で 1 回だけ
                 // 判定する（待ちがあれば done を写さずに `running` から止め、`head_commit`・`WorkUnitCommitted` を書かない）。done を写さ
                 // なかったら（止めた・読みの後に他の writer が unit を書き換えた）、作った commit を `integration::uncommit_since` で取り消す。
-                // ADR 2026-12-13-tick-git-nfs-stall §29: commit の前の HEAD の読みと commit は tick の外の worker が走らせる。答えが
-                // まだ無ければこの unit の写しは見送る（unit は `running` のまま。答えが揃った後の tick が同じ判断で写す）。
                 let done = to == task_core::WorkUnitStatus::Done;
-                let (before, commit) = if done {
-                    let ws = self.task_workspaces_for(&child);
-                    let Some(made) = self.commit_child_branch(u, &child, ws) else {
-                        continue;
-                    };
-                    (made.before, made.commit)
-                } else {
-                    (Vec::new(), None)
+                let Some(made) = self.commit_child_branch(u, &child, done) else {
+                    continue;
                 };
                 let base = task_core::tree::child_base_commit(&child).map(str::to_string);
-                let commit = commit.map(|(branch, head)| (branch, head, base));
+                let commit = made.commit.map(|(branch, head)| (branch, head, base));
                 let now = rfc3339(now);
                 let mirror =
                     |cur: &_| task_ops::tree::mirror_row(cur, (to, reason), commit.clone(), &now);
                 let held = write_child_mirror(&self.store, task_id, u, &mirror, &now)?;
                 if held != Some(false)
-                    && let Err(e) = crate::integration::uncommit_since(&before)
+                    && let Err(e) = crate::integration::uncommit_since(&made.before)
                 {
                     tracing::error!(%task_id, work_unit = %u.key, %child_id, error = %e, "could not undo the commit of a child task whose unit was not mirrored done");
                 }
@@ -1004,8 +996,6 @@ impl Dispatcher {
                 };
                 // ADR-0079 D6（Phase R1c）: 子の worktree の基点（段階の基点か、同じ段階の依存先の HEAD）を
                 // 子の `tree.base_commit` に書く（`Created` の Task の JSON に入るので replay で同じ値になる）。
-                // ADR 2026-12-13-tick-git-nfs-stall §29: 基点の git は tick の外の worker が読む。答えがまだ無ければこの unit は見送る
-                // （`ready` のまま、子を作らない。答えが揃った後の tick が同じ判断で子を作る）。
                 let Some(base) = self.child_base_commit(&parent, u, &units) else {
                     continue;
                 };

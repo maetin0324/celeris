@@ -240,9 +240,6 @@ pub(crate) struct ExecutionCoordination<S, C> {
     /// ADR 2026-12-13-tick-git-nfs-stall §20: WU の起動の用意（worktree・範囲の基点）の worker と答え（WU ごと。プロセス内メモリのみ、
     /// 再起動で用意をやり直す）。
     wu_prepare_runs: WuPrepareRuns,
-    /// ADR 2026-12-13-tick-git-nfs-stall §29: 木の子の基点と done の子の commit の worker と答え（unit ごと。プロセス内メモリのみ、
-    /// 再起動で読み直す）。
-    tree_child_git: crate::tree_child_git::TreeChildGit,
     /// ADR 2026-10-15-mlsys-min-decision-assisted D4: credential 待ちの検証・再開の thread が走っているか（同時に 1 つまで）。
     credential_busy: Arc<AtomicBool>,
     /// ADR 2026-10-08-browser-prod-enablement D2: 適合台帳の状態の cache（file が変わったときだけ計算し直す）。
@@ -295,7 +292,6 @@ impl<S, C> ExecutionCoordination<S, C> {
             dep_reads: task_ops::dep_integration::DepIntegrationReads::default(),
             wu_prepare_failures: HashMap::new(),
             wu_prepare_runs: WuPrepareRuns::default(),
-            tree_child_git: Default::default(),
             credential_busy: Arc::new(AtomicBool::new(false)),
             browser_ledger: LedgerWatch::from_process(),
             browser_prereq_rescan: true,
@@ -619,16 +615,11 @@ impl<S, C> ExecutionCoordination<S, C> {
         &mut self.wu_prepare_runs
     }
 
-    /// ADR 2026-12-13-tick-git-nfs-stall §29: 木の子の基点と done の子の commit の worker（`crate::tree_child_git`）。
-    pub(crate) fn tree_child_git(&mut self) -> &mut crate::tree_child_git::TreeChildGit {
-        &mut self.tree_child_git
-    }
-
     /// tick の外の worker の答えを待っているか（`TickReport::offtick_pending`。§20 の WU の起動の用意・§21 の依存先の取り込みの
     /// 読み・§22 の repair の完了処理の読み・§29 の木の子の git）。
     pub(crate) fn offtick_pending(&mut self) -> bool {
         self.wu_prepare_runs.pending()
-            | self.tree_child_git.pending()
+            | self.processes.tree_child_git.pending()
             | self.dep_reads.pending()
             | self.processes.repair_finish.pending()
             | self.processes.run_prepare.pending()
@@ -871,9 +862,17 @@ pub(crate) struct ProcessTable {
     /// のみ、再起動で読み直す）。
     repair_finish: RepairFinishRuns,
     run_prepare: crate::run_prepare::RunPreparations,
+    /// ADR 2026-12-13-tick-git-nfs-stall §29: 木の子の基点と done の子の commit の worker と答え（unit ごと。プロセス内メモリのみ、
+    /// 再起動で読み直す）。
+    tree_child_git: crate::tree_child_git::TreeChildGit,
 }
 
 impl ProcessTable {
+    /// §29: 木の子の git の worker（`crate::tree_child_git`）。
+    pub(crate) fn tree_child_git(&mut self) -> &mut crate::tree_child_git::TreeChildGit {
+        &mut self.tree_child_git
+    }
+
     pub(crate) fn run_prepare(&mut self) -> &mut crate::run_prepare::RunPreparations {
         &mut self.run_prepare
     }

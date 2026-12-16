@@ -293,7 +293,11 @@ async fn tick_git_stall_phase_integration_cancel_while_child_base_waits_creates_
         let blocked = gate.blocked();
         assert!(!tick_waited_for_git(&mut d, &gate), "round {round}");
         if let Some(c) = unit_c()
-            && d.coord.tree_child_git().bases.is_running(&c.id)
+            && d.coord
+                .processes_mut()
+                .tree_child_git()
+                .bases
+                .is_running(&c.id)
         {
             break;
         }
@@ -304,14 +308,20 @@ async fn tick_git_stall_phase_integration_cancel_while_child_base_waits_creates_
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let c = unit_c().expect("unit c");
-    assert!(d.coord.tree_child_git().bases.is_running(&c.id));
+    assert!(
+        d.coord
+            .processes_mut()
+            .tree_child_git()
+            .bases
+            .is_running(&c.id)
+    );
     assert_eq!(c.child_task_id, None, "no child while the base is read");
     store
         .apply_transition(root_id, task_core::Trigger::Cancel, None)
         .unwrap();
     gate.disarm();
     gate.release(gate.blocked() - released + 4);
-    d.coord.tree_child_git().bases.join_all();
+    d.coord.processes_mut().tree_child_git().bases.join_all();
     for _ in 0..5 {
         assert!(!tick_waited_for_git(&mut d, &gate));
     }

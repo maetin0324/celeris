@@ -407,10 +407,8 @@ impl Dispatcher {
     /// `integration::dependency_base`（依存先が子 task ならその子のブランチの HEAD）、無ければ親の task
     /// ブランチの HEAD（= 段階の基点。親のブランチは段階の途中では動かない）。親が WU の worktree を持たない
     /// （並列 1 に倒した: remote / shared / git でない）なら `Ok(None)`（子もブランチを持たず、統合は子を merge しない。D5）。
-    /// `Err` は子を作れない理由（unit を `failed` にする）。
-    ///
-    /// ADR 2026-12-13-tick-git-nfs-stall §29: git（親の worktree の用意と基点の読み）は tick の外の worker
-    /// （`crate::tree_child_git::ChildBaseJob`）で走らせる。答えがまだ無ければ `None`（その unit は見送り、子を作らない）。
+    /// `Err` は子を作れない理由（unit を `failed` にする）。ADR 2026-12-13-tick-git-nfs-stall §29: git は tick の外の worker
+    /// （`crate::tree_child_git`）が走らせ、答えがまだ無ければ `None`（その unit は `ready` のまま見送り、子を作らない）。
     pub(super) fn child_base_commit(
         &mut self,
         parent: &Task,
@@ -421,92 +419,33 @@ impl Dispatcher {
             Ok(mode) => mode,
             Err(e) => return Some(Err(e.to_string())),
         };
-        if !mode.worktrees || mode.fallback.is_some() {
-            return Some(Ok(None));
-        }
-        let Some(ws) = self.task_workspaces_for(parent) else {
-            return Some(Ok(None));
-        };
-        let Some((source, task_worktree)) = ws
-            .repos
-            .into_iter()
-            .find_map(|r| r.worktree.map(|wt| (r.source, wt)))
+        let ws = (mode.worktrees && mode.fallback.is_none())
+            .then(|| self.task_workspaces_for(parent))
+            .flatten();
+        let prefix = &self.config.worktree_branch_prefix;
+        let Some(job) = crate::tree_child_git::ChildBaseJob::of(parent.id, ws, unit, units, prefix)
         else {
             return Some(Ok(None));
         };
-        let intra_dep = unit
-            .depends_on
-            .iter()
-            .find_map(|d| {
-                units
-                    .iter()
-                    .find(|u| &u.key == d && u.phase.is_some() && u.phase == unit.phase)
-            })
-            .cloned();
-        let job = crate::tree_child_git::ChildBaseJob {
-            parent_id: parent.id,
-            source,
-            task_worktree,
-            intra_dep,
-            branch_prefix: self.config.worktree_branch_prefix.clone(),
-            plan_id: unit.plan_id.clone(),
-            integrations: crate::tree_child_git::ChildBaseJob::integrations_of(units),
-        };
         let wait_here = super::clock::git_wait_here(self);
-        match self
-            .coord
-            .tree_child_git()
-            .bases
-            .take_or_start(&unit.id, job, wait_here)
-        {
-            Some(Ok(base)) => Some(base.map(Some)),
-            Some(Err(e)) => {
-                tracing::warn!(task_id = %parent.id, work_unit = %unit.key, error = %e, "could not read the child task's base off the tick; retrying on a later tick");
-                None
-            }
-            None => None,
-        }
+        let git = self.coord.processes_mut().tree_child_git();
+        git.base(unit, job, wait_here)
     }
 
-    /// ADR-0079 D6（Phase R1c）: done になった子 task の worktree で、残った変更を決定的に commit する
-    /// （WU の完了時と同じ `integration::commit_all`、メッセージ `task/<child_id>: <title>`。変更が無ければ
-    /// commit しない）。答えは commit の前の各 worktree の HEAD と、子のブランチと先頭の git リポジトリのその HEAD
-    /// （子がブランチを持たない〈shared / remote〉なら `None`）。子の worktree が既に無ければブランチの HEAD を元のリポジトリで引く。
-    ///
-    /// ADR 2026-12-13-tick-git-nfs-stall §29: git は tick の外の worker（`crate::tree_child_git::ChildCommitJob`）で走らせる。
-    /// 答えがまだ無ければ `None`（その unit の写しは見送り）。子の作業場所が無ければ git を起こさずに空の答え。
+    /// ADR-0079 D6（Phase R1c）: done（`done`）になった子 task の worktree で残った変更を決定的に commit する（WU の完了時と同じ
+    /// `integration::commit_all`、メッセージ `task/<child_id>: <title>`。変更が無ければ commit しない）。答えは commit の前の各 worktree
+    /// の HEAD と、子のブランチと先頭の git リポジトリのその HEAD（子がブランチを持たない・done でなければ空）。§29: git は tick の外の
+    /// worker が走らせ、答えがまだ無ければ `None`（その unit は `running` のまま写しを見送る）。
     pub(super) fn commit_child_branch(
         &mut self,
         unit: &task_core::WorkUnitRow,
         child: &Task,
-        workspaces: Option<task_worker::TaskWorkspaces>,
+        done: bool,
     ) -> Option<crate::tree_child_git::ChildCommit> {
-        let Some(workspaces) = workspaces else {
-            return Some(crate::tree_child_git::ChildCommit {
-                before: Vec::new(),
-                commit: None,
-            });
-        };
-        let job = crate::tree_child_git::ChildCommitJob {
-            child_id: child.id,
-            title: child.title.clone(),
-            child_updated_at: child.updated_at,
-            workspaces,
-        };
+        let ws = done.then(|| self.task_workspaces_for(child)).flatten();
         let wait_here = super::clock::git_wait_here(self);
-        match self
-            .coord
-            .tree_child_git()
-            .commits
-            .take_or_start(&unit.id, job, wait_here)
-        {
-            Some(Ok(answer)) => Some(answer),
-            Some(Err(e)) => {
-                tracing::warn!(child_id = %child.id, work_unit = %unit.key, error = %e, "could not commit the child task's changes off the tick; retrying on a later tick");
-                None
-            }
-            None => None,
-        }
+        let git = self.coord.processes_mut().tree_child_git();
+        git.commit(unit, child, ws, wait_here)
     }
 
     /// ADR-0079 D6（Phase R1c）: 段階 `phase` の統合が済んだ子 task の worktree（消すもの。ブランチは残す）。

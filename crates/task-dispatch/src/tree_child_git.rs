@@ -31,6 +31,50 @@ impl TreeChildGit {
     pub(crate) fn pending(&mut self) -> bool {
         self.bases.pending() | self.commits.pending()
     }
+
+    /// unit `unit` の子の基点の答え。`None` は答えがまだ無い（worker が走っている・起こした。その unit は見送る）。worker の起動の
+    /// 失敗・panic は warn を出して `None`（次の tick に起こし直す）。`wait_here` は §24（本番は常に `false`）。
+    pub(crate) fn base(
+        &mut self,
+        unit: &task_core::WorkUnitRow,
+        job: ChildBaseJob,
+        wait_here: bool,
+    ) -> Option<Result<Option<String>, String>> {
+        match self.bases.take_or_start(&unit.id, job, wait_here)? {
+            Ok(base) => Some(base.map(Some)),
+            Err(e) => {
+                tracing::warn!(work_unit = %unit.key, error = %e, "could not read the child task's base off the tick; retrying on a later tick");
+                None
+            }
+        }
+    }
+
+    /// unit `unit` の done の子 `child` の commit の答え。子の作業場所 `workspaces` が無ければ git を起こさずに空の答え。`None` と
+    /// `wait_here` は [`Self::base`] と同じ。
+    pub(crate) fn commit(
+        &mut self,
+        unit: &task_core::WorkUnitRow,
+        child: &task_core::Task,
+        workspaces: Option<task_worker::TaskWorkspaces>,
+        wait_here: bool,
+    ) -> Option<ChildCommit> {
+        let Some(workspaces) = workspaces else {
+            return Some(ChildCommit::default());
+        };
+        let job = ChildCommitJob {
+            child_id: child.id,
+            title: child.title.clone(),
+            child_updated_at: child.updated_at,
+            workspaces,
+        };
+        match self.commits.take_or_start(&unit.id, job, wait_here)? {
+            Ok(answer) => Some(answer),
+            Err(e) => {
+                tracing::warn!(child_id = %child.id, work_unit = %unit.key, error = %e, "could not commit the child task's changes off the tick; retrying on a later tick");
+                None
+            }
+        }
+    }
 }
 
 /// ADR-0079 D6: kind task の unit から作る子の worktree の基点を読む仕事。親の Task の worktree を用意してから、同じ段階の
@@ -52,15 +96,37 @@ pub(crate) struct ChildBaseJob {
 }
 
 impl ChildBaseJob {
-    /// 計画の行から鮮度の欄を詰める。
-    pub(crate) fn integrations_of(
+    /// 親 `parent_id` の作業場所 `workspaces`（WU の worktree を持たない親は `None`）の先頭の git リポジトリで、unit `unit` の子の
+    /// 基点を読む仕事。同じ段階の依存先は `units` から引く。親が git の worktree を持たなければ `None`（子もブランチを持たない。D5）。
+    pub(crate) fn of(
+        parent_id: TaskId,
+        workspaces: Option<task_worker::TaskWorkspaces>,
+        unit: &task_core::WorkUnitRow,
         units: &[task_core::WorkUnitRow],
-    ) -> Vec<(String, task_core::WorkUnitStatus, Option<String>)> {
-        units
-            .iter()
-            .filter(|u| u.kind == task_core::WorkUnitKind::Integrate)
-            .map(|u| (u.id.clone(), u.status, u.integrated_commit.clone()))
-            .collect()
+        branch_prefix: &str,
+    ) -> Option<Self> {
+        let (source, task_worktree) = workspaces?
+            .repos
+            .into_iter()
+            .find_map(|r| r.worktree.map(|wt| (r.source, wt)))?;
+        let intra_dep = unit.depends_on.iter().find_map(|d| {
+            units
+                .iter()
+                .find(|u| &u.key == d && u.phase.is_some() && u.phase == unit.phase)
+        });
+        Some(Self {
+            parent_id,
+            source,
+            task_worktree,
+            intra_dep: intra_dep.cloned(),
+            branch_prefix: branch_prefix.to_string(),
+            plan_id: unit.plan_id.clone(),
+            integrations: units
+                .iter()
+                .filter(|u| u.kind == task_core::WorkUnitKind::Integrate)
+                .map(|u| (u.id.clone(), u.status, u.integrated_commit.clone()))
+                .collect(),
+        })
     }
 }
 
@@ -100,8 +166,8 @@ pub(crate) struct ChildCommitJob {
     pub(crate) workspaces: task_worker::TaskWorkspaces,
 }
 
-/// [`ChildCommitJob`] の答え。
-#[derive(Debug, Clone)]
+/// [`ChildCommitJob`] の答え（子の作業場所が無ければ空）。
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ChildCommit {
     /// commit の前の各 worktree の HEAD（`integration::uncommit_since` に渡す）。
     pub(crate) before: crate::integration::MadeCommits,

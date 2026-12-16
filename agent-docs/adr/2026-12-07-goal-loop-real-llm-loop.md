@@ -1664,7 +1664,13 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
   値は daemon の `std::env::current_exe()` の dir を継いだ PATH の先頭に 1 回だけ置いたもの。`followups_env` には入れない
   （followups の宣言先と意味が違い、followups の無効な run にも PATH は要る）。
 - PATH の組み立ては `cos_chat/launch.rs` の `path_with_first` を共有する（CoS の `cos_run_env` と worker の両方が同じ関数を呼ぶ。
-  同じ処理を 2 つ書かない）。置き場は dispatcher の中で両方から呼べる module にし、`cos_run_env` の挙動は変えない。
+  同じ処理を 2 つ書かない）。`cos_run_env` の挙動は変えない。実装で決めた置き場（unit worker-env）: worker の run が継ぐ PATH は
+  harness の adapter の env（`[harness.<id>] env`）を重ねた後の実効の PATH で、dispatcher からは見えない。daemon の process の PATH から
+  組んで env に重ねると adapter の PATH を上書きし、adapter が足した道具の dir を落とす（`crates/celeris/tests/cap_probe_real_daemon.rs` の
+  `probe_runs_under_each_real_harness_adapter_env` が検出）。そこで `RunAdapterPrep` は dir だけ（`path_first`）を持ち、
+  `task_worker::AdapterSettings::path_first` として渡し、各 adapter の `apply_env` が実効の PATH（最後の `PATH`、無ければ process の
+  PATH）の前に置く。`path_with_first` は task-worker（`adapter.rs`）に置き、`apply_env` と CoS の `dispatcher/daemon_path.rs` の
+  `daemon_first_path_env`（daemon の process の PATH に当てる。今までと同じ値）の両方が呼ぶ。
 - Remote とコンテナの run には渡さない（daemon の exe の dir はその host・file system に無い）。
 - stub も同じ経路を通す: stub の書き手は PATH の `celerisctl` を使い、driver の `build_celerisctl` と `--celerisctl` は撤去する
   （同じ build の celerisctl は D1 の build で daemon の隣にある。旧い直の path の経路を残さない）。撤去は unit stub-e2e が行う。

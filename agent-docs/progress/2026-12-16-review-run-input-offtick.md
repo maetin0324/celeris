@@ -121,6 +121,7 @@ updated: 2026-12-16
 - `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0（`artifacts/review-repair-health.log`）。
 - `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
 - `bash scripts/dev/test-affected.sh --list` の対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
+- `bash scripts/dev/test-affected.sh`（commit 件名 `review-repair record: 健全性・clippy・fmt の結果を進捗に書く` の HEAD で実行。その後の差分はこの進捗の記録だけ）: exit 0。nextest 4269 件 pass・11 件 skipped（707 s）、repo-health は verdict=pass・new=0・worsened=0、全体 2399 s（`artifacts/review-repair-affected.log`）。
 
 ### survey16 の提出時点
 

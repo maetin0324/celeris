@@ -2090,8 +2090,9 @@ task 01M9XWG8JX5A033Y8METYJ7ZCV（進捗 `agent-docs/progress/2026-12-16-phase-i
   ときだけ（`diff --stat HEAD...<衝突したブランチ>`。衝突の後の `merge --abort` で HEAD は衝突の前の merge のまま、今までの tick の読みと同じ）、
   `phase_diff_stat` は merge が通ったときだけ（基点は計画で最初の WU の `base_commit`。今までと同じ規則の `phase_report_base`）読む。途中報告は
   停止点の段でだけ使うが、どの段でも読む（停止点かどうかは完了の tick で events から決めるので、開始で同じ判定を二重に持たない）。
-- **完了の片付けは §17 の worker に積む。** 消す前に worker が store を読み、同じ key の終わっていない WU（replan が同じ key で作り直した WU など。
-  同じ path を使う）があれば WU の worktree を残す（store を読めなければ残す）。木の子の worktree は子ごとの path なので確かめない。
+- **完了の片付けは §17 の worker に積む。** 消す前に worker が store を読み、同じ key の終端でない WU（replan が同じ key で作り直した WU など。
+  同じ path を使う）があれば WU の worktree を残す（store を読めなければ残す）。同じ key の WU が done・superseded・cancelled だけなら消す（replan で
+  外れた WU の worktree も、段の branch を持つ WU を status を見ずに消していた今までと同じく消える）。木の子の worktree は子ごとの path なので確かめない。
 - **木の子の答えの鮮度。** `ChildBaseJob` は unit の計画の id と、統合 WU の `(id, 状態, 統合の HEAD)` の列を持つ。計画の差し替えと、親の
   ブランチを進める段の統合の記録で仕事が変わり、答えを捨てて読み直す（古い基点で子を作らない）。`ChildCommitJob` は子の `updated_at` を持ち、
   reopen の後にまた done になった子は commit をやり直す。答えを使うのは今までと同じ書き込み（`tree_child_create`・`write_child_mirror`。どちらも

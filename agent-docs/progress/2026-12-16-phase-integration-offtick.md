@@ -30,7 +30,7 @@ updated: 2026-12-16
 | 5b | `dispatcher/phase_integration.rs:667`（`start_integration` の `ensure_blocking`） | worktree prune・add | **移した** | 統合の非同期 task の blocking の thread で merge の前に走らせる。失敗は今までと同じ文の `Err` で、完了の tick の `on_integration_finished` が `integration_gives_up` にする。統合 WU は今までも用意の前に `running` にしていたので、2 段（用意を待つ・始める）に分けずに済んだ（ADR §29 の選択肢） |
 | 5c | `phase_integration.rs:417`（`child_base_commit` の `ensure_blocking`）、`:425`（`dependency_base`）、`:432`（`rev_parse`） ← `tree_units.rs:1010` | worktree add、rev-parse、merge-base | **移した** | `tree_child_git::ChildBaseJob`（`OffTickAnswers`）。答えが無ければ unit は `ready` のまま子を作らない |
 | 7b | `phase_integration.rs:453`・`:460`（`commit_child_branch` の `commit_child_worktree`・`rev_parse`） ← `tree_units.rs:915`、同じ流れの `tree_units.rs:913`（`worktree_heads`） | add、commit、rev-parse | **移した** | `tree_child_git::ChildCommitJob`。commit の前の HEAD の読みも同じ仕事に入れた。答えが無ければ unit は `running` のまま写さない |
-| 7b | `phase_integration.rs:511`（`remove_integrated_child_worktrees` の `remove_wu_worktree`）、`:1540`（`finish_phase_integration` の `remove_wu_worktree`） | worktree remove・prune | **移した** | §17 の片付けの worker（`WorkspaceCleanupJob::RemoveIntegrated`）。同じ key の終わっていない WU があれば WU の worktree を残す |
+| 7b | `phase_integration.rs:511`（`remove_integrated_child_worktrees` の `remove_wu_worktree`）、`:1540`（`finish_phase_integration` の `remove_wu_worktree`） | worktree remove・prune | **移した** | §17 の片付けの worker（`WorkspaceCleanupJob::RemoveIntegrated`）。同じ key の終端でない WU があれば WU の worktree を残す（superseded・cancelled・done だけなら消す） |
 | 7b | `phase_integration.rs:923`（`schedule_merge_repair` の `diff_stat`） | diff | **移した** | 統合の blocking の thread が衝突の直後に読み、`IntegrationRun.conflict_diff_stat` で渡す |
 | （表に無い） | `phase_integration.rs:1777`（`phase_diff_stat`。上限の無い `Command::new("git")`） ← `finish_phase_integration` の途中報告 | diff | **移した** | 段の統合の完了の tick の git。統合の blocking の thread が merge の直後に読み、`IntegrationRun.phase_diff_stat` で渡す。関数は消した |
 | （残した） | `tree_units.rs:922`（`uncommit_since`。写しを止めたときの取り消し） | rev-parse、reset | 残した | 表の #7c（WU の完了処理）の行で、(h) の範囲。止めたときだけ走る |
@@ -48,7 +48,7 @@ updated: 2026-12-16
 - repo health の size（`size.responsibility-growth`）を base より悪くしないため、木の子の仕事の組み立てと答えの扱いを `tree_child_git.rs`
   （`ChildBaseJob::of`・`TreeChildGit::base`・`commit`）に置き、`ExecutionCoordination` には method を足さず（60 の閾値）、`reconcile_tree_units` の
   行は base の 247 のまま（子の commit の入口が子の基点も添えて返す）にした。
-- 試験: `dispatcher/tests/tick_git_stall_phase_integration.rs`（新規 5 件）、`tick_git_stall_cleanup.rs` の `GitGate`（印の file に引数を残す・
+- 試験: `dispatcher/tests/tick_git_stall_phase_integration.rs`（新規 7 件）、`tick_git_stall_cleanup.rs` の `GitGate`（印の file に引数を残す・
   `blocked_args`）、`tree_branches.rs` の fixture を `pub(super)` にした。
 - 文書: ADR §29、`docs/architecture-map.md` の木の子 task と工程統合の行。
 
@@ -69,6 +69,21 @@ updated: 2026-12-16
   - 子の commit の入口だけ `wait_here = true`: tree の試験が round 45 で fail。
   - 直した形: 5 passed。
 
+## 差し戻しの後（attempt 2）
+
+reviewer の指摘: 片付けの worker（`host_maintenance.rs` の `remove_integrated_worktrees`）は、同じ key の WU が `done` 以外なら worktree を
+「使用中」として残していた。replan で外れた `superseded` の WU（終端）も使用中になり、その worktree が task の終わりまで残った。base の
+`finish_phase_integration` は段の branch を持つ WU の worktree を status を見ずに消していたので、統合の結果が変わる退行だった。
+- 直し方: 使用中の判定を `!u.status.is_terminal()`（done・superseded・cancelled を除く）にした。ADR §29 の「完了の片付け」の文も同じに直した。
+- 試験（`tick_git_stall_phase_integration.rs` に 2 件）:
+  - `..._cleanup_removes_a_superseded_unit_worktree`: 段 build の x が `plan_issue` で止まり、差分の replan が x を外して y を足す。task が done
+    になり片付けを回した後、a・y・x の worktree がどれも無いことを確かめる。直す前の code では `x's worktree is removed after the stage integration`
+    で fail、直した後は pass（どちらも `cargo nextest run -p task-dispatch --lib -E 'test(cleanup_removes_a_superseded_unit_worktree)'`）。
+  - `..._cleanup_keeps_a_worktree_a_live_unit_uses`: 同じ key の `ready` の WU があれば worktree を残し、同じ key の WU が無ければ消す（残す側の分岐）。
+- advisory の doc の食い違いを直した: `lib.rs` の §20 の doc を `wu_prepare` に戻し、`tree_child_git` に §29 の doc を付けた。`integration.rs` の
+  `commit_child_worktree`・`worktree_heads` の doc を `tree_child_git` の `ChildCommitJob` に直した。`offtick_answers.rs` の使い手に
+  `run_prepare`（§28）と `tree_child_git`（§29）を足した。
+
 ## 本番への移行（昇格の後に運用者が読むだけで確かめる手順）
 
 config・DB の変更は無い。昇格の後に次を読む（書き込みはしない）。
@@ -85,7 +100,7 @@ config・DB の変更は無い。昇格の後に次を読む（書き込みは�
 - `tree_units.rs` の `uncommit_since`（写しを止めたときの取り消し）は tick に残した。表の #7c（WU の完了処理）の行で、(h) が扱う。
 - 統合の後の片付けは process の中の待ちの列だけにあり、完了を書いた後・片付けの前に daemon が入れ替わると統合済みの worktree が残る
   （§17 と同じ扱い。起動時に掃く仕組みは足していない）。
-- 片付けの worker の「同じ key の終わっていない WU があれば残す」は、store を読んだ後・`worktree remove` の前に同じ key の WU が用意される窓を
+- 片付けの worker の「同じ key の終端でない WU があれば残す」は、store を読んだ後・`worktree remove` の前に同じ key の WU が用意される窓を
   閉じていない（replan の後に同じ key の WU が、片付けが止まっている間に用意されたときだけ。試験はしていない）。
 - 途中報告の差分の要約は停止点でない段でも統合の thread で読む（git が 1 本増える）。
 - 統合の merge の後・記録の前の daemon の入れ替えは経路を変えていないので、新しい試験は足していない（既存の照合と `integrate` の冪等性に頼る）。
@@ -96,14 +111,11 @@ config・DB の変更は無い。昇格の後に次を読む（書き込みは�
 2. 統合の後の片付けの待ちを、起動時に `task_workspaces` の無い統合済みの WU の dir を掃く仕組みにする（再起動で残る worktree を人が消さずに済む）。
 
 ## 提出時の HEAD の検査
-基準は `git merge-base HEAD main`（main は作業の間に動かず、取り込みは無い。`git log HEAD..main` が空）。最後の code の commit
-『phase-integration-offtick: 子の commit の答えに子の基点を添え、reconcile_tree_units の行を base より増やさない』の HEAD で実行。その後の commit は
-ADR と進捗の文だけ。
-- `bash scripts/dev/test-affected.sh` → exit 0（1295 s）。対象 crate: celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。nextest 4349 passed
-  （16 slow）・11 skipped。script bundle の SKIP 0 件。中の `check-health` は `repo-health: verdict=pass … new=0 worsened=0`。
-- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（103 s）。`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0。
+基準は `git merge-base HEAD main`（main は作業の間に動かず、取り込みは無い。`git log HEAD..main` が空）。attempt 2 の code の commit
+『phase-integration-offtick: 統合の後の片付けは同じ key の終端でない WU だけを使用中とし、replan で外れた WU の worktree を消す』の HEAD で実行。
+その後の commit は進捗の文だけ。
+- `bash scripts/dev/test-affected.sh` → exit 0（1120 s）。対象 crate: celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。nextest 4351 passed
+  （12 slow）・11 skipped。script bundle の SKIP 0 件。中の `check-health` は `repo-health: verdict=pass … new=0 worsened=0`。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` → exit 0。
 - `sh scripts/dev/progress-index.sh --check` → ok。
-- 新しい試験だけ: `cargo nextest run -p task-dispatch -E 'test(tick_git_stall_phase_integration)'` → 5 passed（上の「直す前の形での失敗」の直した形）。
-- `cargo nextest run -p task-dispatch`（構造の試験の欄の一覧を足す前）→ 2249 中 2248 passed、`structure_guard_execution_coordination` だけ fail（欄の一覧に
-  `tree_child_git` を足して直した。上の test-affected に含まれる）。
-
+- 新しい片付けの試験 2 件: `cargo nextest run -p task-dispatch --lib -E 'test(tick_git_stall_phase_integration_cleanup)'` → 2 passed。

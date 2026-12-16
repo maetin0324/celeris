@@ -162,6 +162,7 @@ brief の見直し（実装の前）: survey16 の brief（上の「design-polic
 - 直した後: 同じ command は 4 件 pass（exit 0）。関係する既存の試験 `cargo nextest run -p task-dispatch --lib -E 'test(policy_input_offtick_) | test(health_review) | test(design) | test(side_review) | test(side_run) | test(parent_evaluation) | test(parent_checkpoint) | test(repair_finish) | test(tick_git_stall) | test(planner) | test(planning) | test(project_row_missing) | test(review_policy) | test(worker_profile) | test(policy) | test(input_offtick) | test(plan_)'` は 352 件 pass・exit 0（policy.rs へ移した後に再実行、`artifacts/design-policy-tests.log`）。設計 review・brief の判定・review 方針の既存の試験の assert は変えていない。
 - `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: 最初の形は dispatcher の module の本体の行（31550 > 基準 31504）で exit 1。`PolicyBase`・`repo_review_base` を policy.rs へ移した後は verdict=pass、new=0・worsened=0、exit 0（`artifacts/design-policy-health.log`）。
 - `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（`artifacts/design-policy-clippy.log`。最初の形は collapsible_if 1 件で落ち、直した）。`cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/test-affected.sh`（commit 件名 `design-policy record: 決定・変えた行・…` の HEAD で実行。その後の差分はこの進捗の記録だけ）: 対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。exit 0。nextest 4276 件 pass・11 件 skipped（731 s）、repo-health は verdict=pass・new=0・worsened=0、script bundle SKIP 0 件、全体 3485 s（host の検査の枠の待ちを含む。`artifacts/design-policy-affected.log`）。
 - この unit では main を取り込んでいない（取り込みは close-out）。
 
 ### survey16 の提出時点

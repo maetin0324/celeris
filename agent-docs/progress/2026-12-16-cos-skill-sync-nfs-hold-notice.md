@@ -111,7 +111,7 @@ main（blocked-infra-unit-retry record、進捗だけ）に rebase した後に�
 ## 未解決
 
 - rm が落ちたときに `.nfs*` の file を開いていた process は未確認（本番の log に記録が無い）。
-- 写しの途中で落ちると、古い file と新しい file が混ざった状態で残る（dir は欠けない。もう一度走らせれば揃う。その間は A2 の知らせが出る）。
+- 写しの途中で落ちると、古い file と新しい file が混ざった状態で残る（dir は欠けない。もう一度走らせれば揃う）。混ざった状態は D3 の照合を通りうるので、その間は止まらず A2 の知らせも出ない（ADR 付記 A1 に書いた制約）。`.nfs*` は開いた process が閉じるまで skill の dir に見える（commit からは除く）。提案: 照合を cos-operator の file の中身（版）まで広げる（D3 の条件を変えるので人の判断）。
 - 旧い `.<name>.sync-tmp` を退ける分岐の撤去: 旧い sync-skills.sh を走らせる release（current と rollback の先）が無くなったら selfdeploy の担当（cluster-hpc）が消す（ADR A1 手順 7）。
 - 300 秒の数えは process の中の値なので、止まりの間に daemon が入れ替わるたびに最大 300 秒遅れる（重ねて知らせることは無い）。
 - 止まりの間に、どの daemon も「合った」を見ないまま別の止まりが始まると、同じ止まりとして数える（知らせは前の 1 件のまま）。

@@ -132,7 +132,16 @@ daemon の読みなど）は未確認。skill の dir を消さずに中の file
 `skills/<name>` が空や欠けた状態になる時点が無い（NFS には 2 つの dir を一度に入れ替える rename が無いので、dir の入れ替えは
 やめた）。どこで process が落ちても（SIGKILL を含む）、dir には古い file と新しい file が混ざって残るだけで、全 file が揃っている。
 release に無い file の削除は最後なので、途中で落ちると古い file が余分に残りうる。写しは何度走らせても同じ結果になるので、
-もう一度走らせれば揃う。その間は D3 が CoS の run を止め、A2 が知らせる。
+もう一度走らせれば揃う。
+
+ただし、混ざった状態は D3 の照合を通りうる（試行で確認済み）。`task_ops::cos_skill_gate::check` は cos-operator について core file と
+link 先が有るかだけを見て、版は policy skill の `SKILL.md` だけで見る。そのため途中で落ちて新旧が混ざった cos-operator は D3 が止めず、
+A2 も知らせない。CoS は次の写しまで新旧混在の skill で動く。これは受け入れた制約である。理由: 入れ替えの atomic さを file 単位より
+広げる手段が NFS に無い。落ちたのが promote.sh なら exit 4 と log に残り、運用者の手順（進捗の「本番への移行」）で写し直す。
+照合を file の中身まで広げるのは D3 の条件を変えるので、この付記では行わず、進捗の提案に書く。
+
+`.nfs*` は、上書きされた file を開いていた process がある間、`skills/<name>/` の中に残る。`skills_get` の file 一覧と mount には見える。
+開いた process が閉じれば NFS が消す一時的なもので、KB の commit からは除く（`git add` の除外）。skill の中身ではないので run は読まない。
 
 `sd_sync_cos_skills` は `sync-skills.sh` を最大 3 回、5 秒あけて走らせる（NFS の一時的な失敗を拾う。手順 2 が前の回の残りを
 片付けるので、やり直しても結果は同じ）。3 回とも落ちたら従来どおり log に warning を書き、promote.sh は exit 4。

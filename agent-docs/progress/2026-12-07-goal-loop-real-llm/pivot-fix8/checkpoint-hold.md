@@ -89,26 +89,39 @@ strategy root を外した。driver.py は変えていない。
 
 - 無し。
 
-## 再検査 2026-12-16（all-targets の不合格、範囲の見直しが必要）
+## 再検査 2026-12-16（all-targets の check と範囲の check が両立しない。計画の問題として申告）
 
-今回の run では実装を変更していない。完了とはせず、範囲外の lint 修復を計画に追加するよう申告する。
-指定の検査自体の引数は正しいが、この WU の許可範囲内の変更では下記の既存のエラーを直せない。
+結論: この WU の check 2（`cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all -- --check`）は、
+範囲の check 3（許可 path の正規表現）を守ったままでは通せない。落ちる lint はすべて範囲外の 4 crate の既存の code にある。
+この WU の実装は変えていない。done を返さず、計画の問題（plan_issue）として申告する。
 
-- 条件 4: `cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all -- --check`
-  は exit 101。clippy が次の 4 件で落ち、後続の fmt は起動しなかった。
-  - `crates/task-worker/src/adapter.rs:600`: `type_complexity`。
-  - `crates/task-worker/src/cluster_login/tests.rs:1336`: `manual_contains`。
-  - `crates/celeris/tests/cap_probe_real_daemon.rs:72`: `empty_line_after_doc_comments`。
-  - `crates/campaign/src/ops_r1_intake_tests.rs:336`: `type_complexity`。
-- `git diff --exit-code "$CELERIS_WU_BASE" -- crates/task-worker/src/adapter.rs crates/task-worker/src/cluster_login/tests.rs crates/celeris/tests/cap_probe_real_daemon.rs crates/campaign/src/ops_r1_intake_tests.rs`
-  は exit 0、差分ゼロ。この WU の変更に由来する lint ではない。
-- 条件 3: `corepack pnpm@12.6.0 -C control-ts test` は exit 0（vitest 187 件、node 47 件すべて成功）。
-  `corepack pnpm@12.6.0 -C control-ts typecheck` は exit 0。
-- `cargo fmt --all -- --check` を独立に実行し exit 0。
-- 今回 `test-affected.sh` は再実行していない。前回の未完走は未解決のまま。
-- 上記は提出時の HEAD のコードで実行（今回の変更はこの記録のみ、同期なし）。基準は `$CELERIS_WU_BASE`。
+- `cargo clippy --workspace --all-targets --keep-going --message-format=short -- -D warnings`: exit 101（39 秒）。
+  エラーは次の 13 件で、task-dispatch・control-ts・この WU の変えた file には 0 件。
+  - `crates/campaign/src/ops_r1_intake_tests.rs:336`（`type_complexity`）
+  - `crates/campaign/tests/long_horizon_bench.rs:222`（`explicit_counter_loop`）
+  - `crates/campaign/tests/support_cases/mod.rs`（`duplicate_mod`。test `cap_probe`・`lock_cli`・`lock_execution`・`lock_grading` が落ちる）
+  - `crates/celeris/src/model_discovery/tests.rs:67`、`crates/celeris/tests/cap_probe_real_daemon.rs:72`、
+    `crates/celeris/tests/ops_r1_measure.rs:38`（`empty_line_after_doc_comments`）
+  - `crates/task-api/tests/parent_checkpoint_live.rs:664`、`parent_checkpoint_pivot_chain.rs:415`、
+    `parent_checkpoint_shadow.rs:574`（`double_ended_iterator_last`）、`parent_checkpoint_shadow.rs:772`・`:978`（`needless_borrows_for_generic_args`）
+  - `crates/task-worker/src/adapter.rs:600`（`type_complexity`）、`crates/task-worker/src/cluster_login/tests.rs:1336`（`manual_contains`）
+- `git diff --exit-code "$CELERIS_WU_BASE" -- crates/campaign crates/celeris crates/task-api crates/task-worker`: exit 0（4 crate とも差分ゼロ）。
+  lint は base からある。repo の標準の検査（`cargo clippy --workspace -- -D warnings`）は test の target を見ないので base でも通る。
+- check 3 の許可 path は `crates/task-core/src/parent_checkpoint`・`crates/task-ops/src/(project_snapshot|project_controller_view)`・
+  `crates/task-dispatch/src/(checkpoint|project_controller|dispatcher/(project_decider_ts|project_wake|tests/))`・control-ts の
+  project_controller・ADR・この進捗だけで、上の 4 crate を含まない。lint を直すと check 3 が落ちる。
+- この WU の範囲の検査（提出時の HEAD で実行）:
+  - `cargo clippy -p task-dispatch --all-targets -- -D warnings`: exit 0（新しい試験 `checkpoint_during_next_version.rs` を含む）。
+  - `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
+  - `sh "$CELERIS_WU_SCOPE_PATHS"`: 変更 path は 8 件で、すべて check 3 の許可 path の中。
+  - celeris が前回の run の後に流した WU の check（同じ HEAD の実装）: index 0 `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/checkpoint_during_next_version_/)'`
+    exit 0、index 1 `bash scripts/dev/test-affected.sh` exit 0（1090 秒）、index 3（範囲）exit 0、index 4（repo-health）exit 0。
+    上の「test-affected は未完走」はこの結果で解消した（この run では test-affected を流していない）。
 
-必要な計画変更: 上記 4 file の lint 修復を担当する WU を置くか、この WU の許可範囲を広げる。
-検査コマンドや lint の強さを下げる必要はない。修復後に指定の all-targets 検査と test-affected を再実行する。
+計画への提案（どれか 1 つ）:
+1. check 2 を repo の標準の `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` にする。試験の lint まで見るなら
+   `cargo clippy -p task-dispatch --all-targets -- -D warnings` のように変えた crate だけにする（この WU では exit 0）。
+2. 上の 13 件を直す WU（範囲は上の file）を置き、この WU の check 2 をその後に回す。
+3. この WU の check 3 の許可 path に上の file を足す。
 
-今回の commit 件名: `phase 1: checkpoint-hold の範囲外 all-targets lint 不合格を記録する`。
+今回の commit 件名: `phase 1: checkpoint-hold の all-targets の check と範囲の check が両立しないことを記録する`。

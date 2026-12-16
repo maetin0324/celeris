@@ -99,6 +99,29 @@ fn returned_reason_next_run_all_violations_replaced_paths_hide_example_violation
     );
 }
 
+/// 実行の意図（CoS の `task.create` の gate）は型の誤りを 1 回で全部返し、意味の検査は走らせない。gate は文脈（鎖・参照・
+/// 承認）を型にそのまま合う文書からだけ組むので、空の文脈で走らせると「参照が引けない」「承認が無い」のような、文書の
+/// 誤りでない違反が並ぶ。
+#[test]
+fn returned_reason_next_run_all_violations_execute_returns_only_the_shape_ones() {
+    let bytes = s2_shaped_v2();
+    let mut ctx = s2_ctx(&bytes);
+    ctx.intent = Intent::Execute;
+    ctx.chain.clear();
+    ctx.references.clear();
+    ctx.approval = None;
+    let got = validate_document(&bytes, &ctx);
+    let paths: Vec<(Rule, &str)> = got.iter().map(|x| (x.rule, x.path.as_str())).collect();
+    assert_eq!(
+        paths,
+        vec![
+            (Rule::Shape, "evidence[0].kind"),
+            (Rule::Shape, "evidence[0].observed_at"),
+        ],
+        "{got:#?}"
+    );
+}
+
 /// 表の正しい例はどれも JSON として読め、置き換えの値になる（例を値に読めない行があると繰り返しが止まる）。
 #[test]
 fn returned_reason_next_run_all_violations_hint_examples_parse() {

@@ -197,9 +197,7 @@ fn violations(
         latest_approved_version: None,
         references: Vec::new(),
     };
-    // 付記 2026-12-16（pivot-fix8）D2: 文脈は検査が意味の検査に使う文書（型の誤りの欄を例に置き換えた文書）から組む
-    // （承認の要求の検査と同じ）。実行の事実（`check_execution`）は型にそのまま合う文書だけで見る。
-    if let Some(doc) = &strategy::document_as_checked(&bytes) {
+    if let Some(doc) = &doc {
         reader
             .fill_context(&project, doc, &mut ctx)
             .map_err(store_problem)?;

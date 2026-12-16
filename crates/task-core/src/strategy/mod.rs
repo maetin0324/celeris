@@ -650,14 +650,15 @@ pub fn lookup_references(
 ///
 /// 付記 2026-12-16（pivot-fix8）D2: 型の誤り（[`Rule::Required`]・[`Rule::Shape`]）を全部返した後、型の誤りの欄を表の
 /// 例に置き換えた文書（[`document_as_checked`]）で意味の検査（`CHECKS`）も走らせる。置き換えた path の下の違反は返さない
-/// （例の値への違反を返さない）。
+/// （例の値への違反を返さない）。実行の意図（[`Intent::Execute`]）で型の誤りがあれば、型の誤りの全部だけを返す: CoS の
+/// gate は文脈（鎖・参照・承認）を型にそのまま合う文書からだけ組むので、意味の検査は空の文脈への違反を返してしまう。
 pub fn validate_document(bytes: &[u8], ctx: &CheckContext) -> Vec<Violation> {
     validate_with(bytes, ctx, |_| true)
 }
 
 /// [`validate_document`] が意味の検査に使う文書（型の誤りの欄を `hint` の表の例に置き換え、型に無い欄を消して読んだもの）。
-/// 型の誤りが無ければ serde で読んだ文書そのもの。読めなければ `None`。検査の文脈（鎖・参照）を文書から組む呼び出し側
-/// （承認の要求の検査・`celerisctl strategy check`・CoS の gate）はこの文書で組む（意味の検査と同じ文書を見る）。
+/// 型の誤りが無ければ serde で読んだ文書そのもの。読めなければ `None`。記録の意図の文脈（鎖・参照）を文書から組む
+/// 呼び出し側（承認の要求の検査と `celerisctl strategy check`）はこの文書で組む（意味の検査と同じ文書を見る）。
 pub fn document_as_checked(bytes: &[u8]) -> Option<StrategyDocument> {
     read_document(bytes, &mut Vec::new()).map(|read| read.doc)
 }
@@ -678,6 +679,9 @@ fn validate_with(
     let Some(read) = read_document(bytes, &mut out) else {
         return out;
     };
+    if ctx.intent == Intent::Execute && !read.strict {
+        return out;
+    }
     let input = Input::new(read.text, &read.doc, ctx);
     let mut semantic = Vec::new();
     for (rule, check) in CHECKS {

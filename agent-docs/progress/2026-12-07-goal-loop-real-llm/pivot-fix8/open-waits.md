@@ -139,7 +139,7 @@ check の中身が落ちたのではなく、`sh -c` の process を起動でき
 - 起動の失敗である根拠: `task_worker::LocalWorkspace::exec` は spawn の後に出力ログ（`work-unit-checks/open-waits/<attempt>-<index>.log`）を開く。
   この試みのログは `-0`〜`-2.log` だけで、`-3.log` が無い。前の版の計画で同じ範囲 check（index 2）が起動したときは
   `-2.log` に `out of scope:` の 58 バイトが残っている。
-- 同じ cwd・env・`LocalWorkspace` で直前の 3 件は起動している。今の本番の release（`b1f548d4be52`）の WU の check の経路
+- 同じ cwd・env・`LocalWorkspace` で直前の 3 件は起動している。今の本番の current release（`~/.local/celeris/current` が指す release）の WU の check の経路
   （`dispatcher/work_units.rs::spawn_work_unit_checks` → `phase_integration::run_integration_checks` → `review::exec_check_outcome`）に、
   範囲 check（`scope: true`）だけの別の扱いは無い。
 - spawn の ENOENT が出うる所は、`db_guard::apply` が掛ける `pre_exec`（`Plan::enter` の bind・tmpfs・read-only の remount・`chdir(cwd)`）と

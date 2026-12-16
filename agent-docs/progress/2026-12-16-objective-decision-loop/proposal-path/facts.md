@@ -1,10 +1,12 @@
 ---
 title: objective-decision-loop proposal-path facts — root の完了に達成条件・証拠・未達点を出し、指示文から人の TODO を消す
 tasks: [01M9ZQHKGB3RZC2ZCRK17XGM0V]
-status: running
+status: done
 updated: 2026-12-16
 ---
 # facts: root_done の facts に達成条件・証拠・未達点を出し、指示文から人の TODO を消す
+
+完了日: 2026-12-16
 
 ADR [2026-12-16-objective-decision-loop](../../../adr/2026-12-16-objective-decision-loop.md) D1 の facts と指示文の部分。
 followups.json・ADR-0038 の残骸・CLAUDE.md と書式 guide の文は兄弟の unit（followups・milestone-remnant・docs）が持つ。
@@ -50,3 +52,67 @@ followups.json・ADR-0038 の残骸・CLAUDE.md と書式 guide の文は兄弟�
      （task-dispatch `decision_loop_root_done_instruction_asks_no_human_todo`）。
    既存の試験はどれも facts の文の「あり」の行と (4) の文をそのまま固定していたので、条件の文・証拠・未達点が無いことも
    指示文が人の TODO を求めることも検出できない。
+
+## 変更（commit は件名で挙げる。基準は `$CELERIS_WU_BASE`）
+
+- `objective-decision-loop facts repro: root の完了の facts に条件の文・証拠・未達点が無く、指示文が人の TODO を求めることを示す試験と実装前 brief`
+  — 新しい試験 4 件（下の表）と、この文書の実装前 brief だけを足した。code は変えていない。
+- `objective-decision-loop facts fix: root の完了の facts に達成条件・証拠・未達点と提案の本文を出し、CoS の指示文から人の TODO を消す`
+  - `crates/task-ops/src/root_done.rs`: `CriterionFact`（番号・条件の文・check の種類・合否・command の結果・verdict の 1 行目）と
+    `ProposalFact`（番号と 1 行目）を足し、`RootDoneFacts.acceptance` を `Vec<CriterionFact>` にした。`collect` は
+    `Task.acceptance` の全件を行にし、`review_verdict`・`review_command_checked` を条件の行に載せる。`ProgressSections` の
+    `has_unresolved`・`has_proposal` を消し、`unresolved`（未解決事項の行）と `proposals`（提案の項目）にした。`facts_block` は
+    「受け入れ判定: i:合否」「未解決事項: あり」「提案: あり」の行を消し、「達成条件（受け入れ条件ごと）」「未達点」「提案」
+    （無ければ「提案: なし」）を書く。見出しは今までどおり「## 未解決事項」「## 提案」だけを探す。`fallback_body` は項目を変えない。
+  - `crates/task-ops/src/project_snapshot.rs`: `check_kind` を `pub(crate)` にして `root_done` から使う（check の種類名の写しを増やさない）。
+  - `crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs`: `COS_INSTRUCTION` の (4) を「達成条件ごとの達成と未達・証拠・未達点」に
+    替え、「提案と未達点は目的ごとの判断の材料として扱い、人の TODO にせず、起票の要否を人に問わないこと（提案が無いのは正常）」を足した。
+    本番への移行の有無は (3) に入れた。「task や組織は変更しないこと」は残した（下の引き継ぎ）。
+  - `agent-docs/adr/2026-10-15-root-done-cos-summary.md` に付記 2026-12-16 を足した（同じ commit）。
+  - 既存の試験の期待を新しい書式に替えた（契約の変更。旧い行を固定していた期待だけを替え、検査は弱めていない）:
+    `root_done::tests::collect_reads_integration_release_artifacts_and_verdicts`（条件の行・提案の本文・「未達点: なし」）、
+    `collect_falls_back_to_ready_delivery_head_and_reports_skips`（「達成条件: 記録なし」「提案: 不明（進捗ファイルなし）」）、
+    `progress_sections_and_task_front_matter`（未解決事項の行と提案の項目）、task-dispatch の
+    `general_cos_consult_done_summary_returns_to_the_origin_thread`（「- 0 判定の記録なし: c」「- 0 合格: c」）。
+
+指示文の文言の注記: Objective の (4) の文例は『起票するか』の問いを書かない、だが、同じ Objective が「指示文に『起票するか』が
+無い」ことを試験に求めるので、指示文では「起票の要否を人に問わない」と書いた（意味は同じ。試験は字句の不在で確かめる）。
+
+## 回帰試験（repro → fix）
+
+| 試験 | crate | repro の commit（直す前の code） | fix の commit |
+|---|---|---|---|
+| `root_done::tests::decision_loop_root_done_facts_show_condition_text_and_evidence` | task-ops | FAIL | PASS |
+| `root_done::tests::decision_loop_root_done_zero_proposals_is_normal` | task-ops | FAIL | PASS |
+| `root_done::tests::decision_loop_root_done_unmet_points_and_proposal_lines` | task-ops | FAIL | PASS |
+| `dispatcher::tests::cos_chat_triage::root_done::decision_loop_root_done_instruction_asks_no_human_todo` | task-dispatch | FAIL（投稿に「人が次にやること」） | PASS |
+
+- repro の commit で `cargo nextest run -p task-ops -E 'test(decision_loop_root_done_)' --no-fail-fast` → exit 100（3 tests run: 0 passed, 3 failed）。
+- repro の commit で `cargo nextest run -p task-dispatch -E 'test(decision_loop_root_done_)' --no-fail-fast` → exit 100（1 test run: 0 passed, 1 failed）。
+- fix の commit で `cargo nextest run -p task-ops -E 'test(root_done)' --no-fail-fast` → exit 0（9 passed。新しい 3 件を含む）。
+- fix の commit で `cargo nextest run -p task-dispatch -E 'test(root_done)' --no-fail-fast` → exit 0（18 passed。新しい 1 件を含む）。
+
+## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `bash scripts/dev/test-affected.sh` はこの unit では走らせていない（unit close が工程の統合の後に走らせる）。
+
+## 引き継ぎ
+
+- unit objective-ledger: `COS_INSTRUCTION` の「task や組織は変更しないこと」は、`objective.decide` が入る同じ変更で
+  「変更は `objective.decide` と、その記録を `basis` に持つ操作だけ」に替える（ADR 2026-12-16-objective-decision-loop D1・D2・D4）。
+  facts に「案件の待ち」「同じ署名の失敗の回数」「判断済み: <鍵> <種類> <理由>」を足すのも同じ unit（D2・D3）。
+- unit followups: `followups.json` の件名を facts の提案に写すときは `ProgressSections.proposals`（`ProposalFact`）か
+  `RootDoneFacts` に同じ形の項目を足し、`facts_block` の `proposal_lines` が書く（別の書き方を作らない）。
+- `config/skills/cos-operator/consult.md` の「事実ブロックの受け入れ判定（`review_verdict`）にある『合格』だけを合格と書く」は、
+  facts の見出しが「達成条件（受け入れ条件ごと）」に変わった。合否の語（「合格」「判定の記録なし」）は同じなので意味は保たれるが、
+  語の揃えは skill を変える unit（policy の版を上げる側）で行う。この unit は `config/skills/` を変えていない。
+
+## 未解決事項
+
+- なし
+
+## 提案
+
+- なし

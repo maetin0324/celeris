@@ -245,7 +245,9 @@ fn collect_reads_integration_release_artifacts_and_verdicts() {
     assert_eq!(facts.release.as_deref(), Some("333333333333"));
     assert_eq!(facts.delivery_state, Some(DeliveryState::Ready));
     assert_eq!(facts.artifacts, vec!["artifacts/report.md", "out/x.md"]);
-    assert_eq!(facts.acceptance, vec![(0, true), (1, true)]);
+    let judged: Vec<(usize, Option<bool>)> =
+        facts.acceptance.iter().map(|c| (c.idx, c.pass)).collect();
+    assert_eq!(judged, vec![(0, Some(true)), (1, Some(true))]);
     assert_eq!(
         facts.phases,
         vec![PhaseFact {
@@ -259,8 +261,11 @@ fn collect_reads_integration_release_artifacts_and_verdicts() {
         facts.progress,
         Some(ProgressSections {
             migration_required: true,
-            has_unresolved: false,
-            has_proposal: true,
+            unresolved: vec![],
+            proposals: vec![ProposalFact {
+                number: 1,
+                first_line: "X を足す".into(),
+            }],
         })
     );
 
@@ -280,10 +285,12 @@ fn collect_reads_integration_release_artifacts_and_verdicts() {
         "{block}"
     );
     assert!(block.contains("- artifacts/report.md"), "{block}");
-    assert!(block.contains("受け入れ判定: 0:合格 1:合格"), "{block}");
+    // task に無い番号の判定も条件の文なしで行になる
+    assert!(block.contains("- 0 合格: （条件の文なし）"), "{block}");
+    assert!(block.contains("- 1 合格: （条件の文なし）"), "{block}");
     assert!(block.contains("本番への移行: あり"), "{block}");
-    assert!(block.contains("提案: あり"), "{block}");
-    assert!(!block.contains("未解決事項: あり"), "{block}");
+    assert!(block.contains("提案:\n- 1. X を足す\n"), "{block}");
+    assert!(block.contains("未達点: なし"), "{block}");
     assert!(
         block.contains("（参考・worker の申告）全部やった"),
         "{block}"
@@ -345,7 +352,8 @@ fn collect_falls_back_to_ready_delivery_head_and_reports_skips() {
         "{block}"
     );
     assert!(block.contains("成果物: なし"), "{block}");
-    assert!(block.contains("受け入れ判定: 記録なし"), "{block}");
+    assert!(block.contains("達成条件: 記録なし"), "{block}");
+    assert!(block.contains("提案: 不明（進捗ファイルなし）"), "{block}");
     assert!(
         block.contains("本番への移行: 不明（進捗ファイルなし）"),
         "{block}"
@@ -374,8 +382,8 @@ fn progress_sections_and_task_front_matter() {
         progress_sections(some),
         ProgressSections {
             migration_required: true,
-            has_unresolved: true,
-            has_proposal: false,
+            unresolved: vec!["- flaky".into()],
+            proposals: vec![],
         }
     );
 }

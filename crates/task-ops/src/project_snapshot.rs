@@ -120,7 +120,7 @@ impl LaunchRootMeta {
     }
 }
 
-fn check_kind(c: &Check) -> &'static str {
+pub(crate) fn check_kind(c: &Check) -> &'static str {
     match c {
         Check::Command { .. } => "command",
         Check::ArtifactExists { .. } => "artifact_exists",

@@ -137,3 +137,21 @@ release があれば事実ブロックの release 項目に入る。notice の `
 - migration が 1 本（0080: `root_done_summaries` と旧 `task_ready` 行の移行）。`chat_threads` は変えない。
 
 付記 2026-11-11（[2026-11-11-cos-fallback-timing](2026-11-11-cos-fallback-timing.md) D4）: 待ち時間は `unavailable_after_secs` でなく `fallback_after_secs` を使い、root 完了の時刻でなく run の開始か入力を拾えるようになった時刻から数える。
+
+付記 2026-12-16（[2026-12-16-objective-decision-loop](2026-12-16-objective-decision-loop.md) D1。提案ゼロを正常とし、root の完了に
+達成条件・証拠・未達点を残す）:
+
+- D4 の事実は、受け入れ条件ごとに番号・条件の文（`Task.acceptance[i].text`）・合否（最後の `review_verdict`。無ければ
+  「判定の記録なし」）・証拠（check の種類、最後の `review_command_checked` の exit と期待値、reviewer の verdict の 1 行目）を
+  出す（`RootDoneFacts.acceptance` は `CriterionFact` の列。task に無い番号の判定も「条件の文なし」で行にする）。
+- 未達点として、不合格の条件・判定の記録が無い条件・進捗の「## 未解決事項」の行（12 行まで、残りは行数）を出す。どれも無ければ
+  「未達点: なし」。進捗ファイルが読めなければ「未解決事項: 不明」。
+- 「未解決事項: あり」「提案: あり」の行と、真偽だけの `ProgressSections::has_unresolved`・`has_proposal` は消した。提案は
+  「## 提案」の項目の番号と 1 行目で出し、無ければ「提案: なし」（提案ゼロは正常）。探す見出しは「## 未解決事項」「## 提案」の
+  1 つずつだけ（別名を探す分岐は置かない）。
+- D3 の指示文の (4)「人が次にやること（本番への移行・未解決事項・提案・follow-up）」は「達成条件ごとの達成と未達・証拠・未達点」に
+  替え、提案と未達点は目的ごとの判断の材料として扱い、人の TODO にせず、起票の要否を人に問わない、と書く。本番への移行の有無は
+  (3)「何が出たか」に入れる。「task や組織は変更しないこと」は、目的ごとの判断の操作（D2 の `objective.decide`）が入るまで残す
+  （差し替えは unit objective-ledger）。
+- D6 の決定的な短文は項目を変えない（題名・統合 commit・成果物・本番への移行の有無・リンク）。提案・未解決事項・人の TODO の文は
+  入れない（試験 `decision_loop_root_done_zero_proposals_is_normal` が固定する）。

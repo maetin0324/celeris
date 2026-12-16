@@ -389,12 +389,12 @@ async fn general_cos_consult_done_summary_returns_to_the_origin_thread() {
     };
     let delegated_facts = facts(&delegated);
     assert!(
-        delegated_facts.contains("受け入れ判定: 記録なし"),
+        delegated_facts.contains("- 0 判定の記録なし: c"),
         "{delegated_facts}"
     );
     assert!(!delegated_facts.contains("合格"), "{delegated_facts}");
     let reviewed_facts = facts(&reviewed);
-    assert!(reviewed_facts.contains("0:合格"), "{reviewed_facts}");
+    assert!(reviewed_facts.contains("- 0 合格: c"), "{reviewed_facts}");
     // The summary run answered in the general thread (one reply per delegated root).
     let replies = f.count(&format!(
         "SELECT COUNT(*) FROM chat_messages WHERE thread_id='{general}' AND role='assistant'"

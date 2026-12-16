@@ -13,6 +13,12 @@
 - hash を書いてよいのは main に入った commit（他 task の修正など。rebase で変わらない）だけ。
   `sh scripts/dev/progress-index.sh --check` は、この branch が変えた進捗ファイルの 7〜40 桁の hex が main の祖先の commit で
   なければ失敗する。digest を書くなら全桁で書く。
+- 見出しは `## 未解決事項` と `## 提案` にする（root の完了のまとめ `task_ops::root_done` が探す見出しと同じ。`## 未解決` だけにしない）。
+  未解決事項は、この task で残った不合格の条件・未確認の事項・未実行の検査を書く。無ければ `なし`。
+- 提案は無くてよい（無ければ `## 提案` に `なし` と書く）。提案は CoS が目的ごとに採否・継続・終了を判断する材料で、人の TODO ではない
+  （後続 root にも、人への「起票するか」の問いにもならない）。仕様・設計の変更の提案もここに書く。書くときは 1 件ごとに 1 行目に
+  対象の目的（`objective_key`。無ければ元の障害か受け入れ条件の番号）を書く（ADR-0128 D3 の付記、
+  [ADR 2026-12-16-objective-decision-loop](../adr/2026-12-16-objective-decision-loop.md) D1）。
 
 ## テンプレート
 
@@ -36,7 +42,9 @@ updated: YYYY-MM-DD
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
 
-## 未解決
+## 未解決事項
+なし
 
 ## 提案
+なし
 ```

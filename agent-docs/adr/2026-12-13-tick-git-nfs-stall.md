@@ -1640,7 +1640,8 @@ task 01M9X57WCTJP45GXBEXFT73AYB（§22 の進捗 `2026-12-14-repair-finish-offti
 5. 新しい状態・分岐・fallback・port: event `Event::IntegrationRepairRollbackPending { work_unit_id, run_id, reason }`（追記だけ。DB の
    schema は変えない。migration なし）。`repair_finish::Stage::Rollback`・`Reading::{RolledBack, Pending}`（答えの種類）。
    `Completion::RepairRollback(FinishedRun)`（巻き戻しの答えの後の送り直し）と `run_settlement::FinishedRun`（`finish_worker_result_with` の
-   run の終わりの入力の組。7 つの引数を置き換えた）。fallback・切替の flag・config は無し。
+   run の終わりの入力の組。7 つの引数を置き換えた）。作業ツリーの lock の file（`<task_dir>/.repair-rollback-<作業ツリーの dir の名>.lock`、
+   `RepairJob::lock`。下の「巻き戻しの持ち主」）。fallback・切替の flag・config は無し。
 6. 撤去: 確定の段で巻き戻しを走らせる経路（`RepairFacts::exhaustion` の中の `rollback_integration_repair` の呼び出し）、
    `Dispatcher::integration_repair_exhaustion`（`repair_finish::exhaustion_record` に移した。写しは残さない）、`repair_wait` の予定の event の
    探索の写し（`repair_finish::scheduled`）。§25 の試験のうち「確定の tick が巻き戻しの失敗を記録する」前提の文と表の最後の確かめは、
@@ -1677,7 +1678,20 @@ task 01M9X57WCTJP45GXBEXFT73AYB（§22 の進捗 `2026-12-14-repair-finish-offti
   は同じ commit へ戻して成功する。§25 の `reflog` の確かめも通る）になり、どちらも巻き戻した tree を「信じてよい結果」と読まない。
   `result.json` は done なので、WU の検査の後の不合格で決まった打ち切り（印の理由が `work_unit_failed`）は検査の不合格と同じ形
   （`Terminal::Error{retryable: true}`）にすり替えて確定する（`repair_finish::restarted_result`。検査は巻き戻したかもしれない作業ツリーでは
-  やり直さない）。前の daemon の worker の git は process の後も残りうる（§16 の切り離し）が、同じ commit への `reset --hard` なので結果は同じ。
+  やり直さない）。前の daemon の巻き戻しの worker や git がまだ生きていても、次の daemon の巻き戻しは重ならない（次の「巻き戻しの持ち主」）。
+- **巻き戻しの持ち主（作業ツリーの lock と DB の待ち）。** 「この run を確定するのは誰か」の正本は今までどおり DB（lease と、WU が `running` で
+  `last_run_id` がこの run であること）。「作業ツリーに今書いてよいのは誰か」は作業ツリーの lock（`RepairJob::lock` の排他 `flock`。作業ツリーの外の
+  task dir に置き、`status` を汚さない）の持ち主 1 本だけにする（`repair_finish::rollback_integration_repair`）。巻き戻しの worker は (1) lock を
+  持てるまで待ち（tick の外の thread。前の持ち主の git は §25 の上限つきなので、上限と §16 の `KILL_GRACE` の内に必ず手放す）、(2) 持った後に DB の
+  待ちを読み直し（`repair_finish::wait_reader`: WU が `running` で `last_run_id` がこの run か。読めなければ今までどおり進む）、待ちが既に終わって
+  いれば（もう一方の daemon が巻き戻して確定した）git を起こさず「巻き戻していない」答えを置く（確定は WU が遷移した古い結果として捨てる）、
+  (3) 待ちが立っていれば §25 の巻き戻しを走らせる。lock を開けない・持てない（`EINTR` など）ときは書かずに失敗（人の確認）。
+  lock は `flock` なので、持つ process が終われば外れる。そのとき process の git の子は同じ unit の control group にあり、process と一緒に
+  止められる（`celeris@.service` は既定の `KillMode=control-group`。ADR-0070）。SIGKILL を受けて返らない（D state の）git は userspace に戻らずに
+  終わる。残った `index.lock` は次の巻き戻しの `reset --hard` を失敗させ、打ち切りは人の確認になる（作業ツリーを 2 本で書かない側に倒す）。
+  入れ替えの前後で 2 本の巻き戻しが続けて走るとき（巻き戻しの前の入れ替え）、後の 1 本は前の 1 本が `before` へ戻した clean な tree を §25 の
+  確かめ（branch・clean・`reflog`）の後に同じ commit へ戻し、成功する。記録は今までと同じ `(true, Some(before))`。DB の印に持ち主を書く案は採らない:
+  持ち主の process が死んでも印は残り、生きている git の有無を DB からは判定できない（`flock` は持ち主の寿命そのもの）。
 - **入れ替えの後に変わりうるもの（残り）。** 入れ替えの後のやり直しは、待つ前の checkpoint・検査の不合格の記録（`WorkUnitChecksFailed` 相当の
   event と usage）・account を持たない（process 内だけにあった）。checkpoint は作業ツリーから組み直すので、予算切れ（`budget_exhausted`）で
   打ち切った run の機械的な欄は巻き戻した tree のものになりうる。`result.json` を書かずに終わった run（adapter が作った終端）は孤児の回収が
@@ -1702,7 +1716,11 @@ task 01M9X57WCTJP45GXBEXFT73AYB（§22 の進捗 `2026-12-14-repair-finish-offti
   git を待たず、印が 1 件、WU と task は `running`、記録・`WorkerFinished` は無く、run は手元にある。gate を開けた後の確定が
   `(true, Some(before))`・`result_untrusted` を 1 回記録し、HEAD は `before`、WU と task は遷移する。
 - `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_before_the_rollback`: 巻き戻しが止まった所で daemon を入れ替え、新しい dispatcher の
-  `finalise_from_result_json` が印から巻き戻しをやり直し、記録は 1 回、印は増えない。
+  `finalise_from_result_json` が印から巻き戻しをやり直す。前の daemon の worker が作業ツリーの lock を持つ間（20 tick）、新しい daemon の巻き戻しは
+  git を起こさない（`gate.blocked()` が 1 のまま）。前の git を返した後に新しい daemon の `reset --hard` が走り、記録は `(true, Some(before))` で 1 回、
+  印は増えない。
+- `tick_git_stall_repair_finish::limits::rollback_reads_its_wait_after_holding_the_worktree_lock`: 試験が lock を持つ間、巻き戻しは終わらない。lock を
+  持ったまま待ちを終わらせて（`waiting` を偽に）lock を放すと、巻き戻しは git を起こさず作業ツリーを動かさない。待ちが立っていれば `before` へ戻す。
 - `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_after_the_rollback`: 前の daemon の巻き戻しが答えを置いた後（送り直しは処理しない）に
   入れ替え、新しい daemon が巻き戻した tree（`before` の clean な tree）を読まずに打ち切りを `(true, Some(before))`・`result_untrusted` で記録し、
   `IntegrationRepairResolved` を書かない。
@@ -1717,10 +1735,11 @@ task 01M9X57WCTJP45GXBEXFT73AYB（§22 の進捗 `2026-12-14-repair-finish-offti
   git を待たない」で落ち、印を読まない変異（`repair_wait` の `pending_rollback` を無視）で入れ替えの 2 件が落ちる（進捗）。
 
 
-### §26 追記（2026-12-16、再試行中の未解決事項）
+### 付記 2026-12-16: 入れ替えの前の巻き戻しが 2 本重なった（設計 review の差し戻し）
 
-入れ替え前の試験 `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_before_the_rollback` が、
-新しい daemon の巻き戻しを `(false, None)` として記録して一度失敗した。前の daemon の worker と次の daemon の worker の
-`reset --hard` を同時に解放する試験である。同じ commit への reset の冪等性は、同時実行の排他を意味しない。
-ただし git の失敗時の stderr はまだ採取できておらず、競合は原因候補（単独再実行は合格）。原因の確定と、古い git が残った場合の
-排他・再試行の寿命の扱いが必要。上の設計を受け入れ条件 3・4 まで検証済みとは扱わない。進捗の再試行の節に証拠を記録した。
+設計 review（review run 01M9Z3DQ4JXRQK4AK2A920250P）が、巻き戻しを今だれが走らせているかが各 daemon の process 内の flight にしか無く、次の
+daemon が印だけを見て 2 本目の巻き戻しを起こすと指摘した。入れ替えの前の試験は 30 回中 11 回、新しい daemon の巻き戻しを `(false, None)` と記録して
+落ちていた（前の daemon の worker と新しい daemon の worker の `reset --hard` を同時に解放し、片方が `index.lock` で落ちる）。上の「入れ替えの時の扱い」の
+「同じ commit への `reset --hard` なので結果は同じ」は同時実行の排他を含まない誤りだったので、その文を消し、「巻き戻しの持ち主」の決定を足した。
+試験はその決定を確かめる形に直し、新しい試験を 1 件足した（上の「試験」）。直した後は rollback.rs の 3 件と lock の試験を 30 回ずつ回して全て通った。
+lock を外した変異（`hold_worktree` を呼ばず `waiting` を読まない）では、lock の試験と入れ替えの前の試験の 2 件が落ちる（進捗）。

@@ -23,13 +23,18 @@ updated: 2026-12-16
   遷移はこの確定が書く。中身は今までと同じ（巻き戻せたら `(true, Some(before))`、できなければ `(false, None)`）。
 - 印は DB にあるので、daemon が入れ替わったら（巻き戻しの前・巻き戻した後で答えを書く前）、次の daemon の孤児の回収（`finalise_from_result_json`）が
   印を見て作業ツリーを読まずに巻き戻しからやり直す。巻き戻した tree を「信じてよい結果」と読まない。
+- 作業ツリーに書く巻き戻しは作業ツリーの lock（`<task_dir>/.repair-rollback-<repo>.lock` の `flock`）を持つ 1 本だけ。持った後に DB の待ち
+  （WU が `running` で `last_run_id` がこの run）を読み直し、終わっていれば git を起こさない。前の daemon の worker と次の daemon の worker は重ならない
+  （ADR §26「巻き戻しの持ち主」）。
 - DB の schema は変えていない（migration なし。events の json に新しい `type` が 1 つ増えるだけ）。
 
 ## 変えた行（基準 `git merge-base HEAD main`）
 
 - `crates/task-core/src/model/events.rs`: `Event::IntegrationRepairRollbackPending` を足した。
 - `crates/task-core/src/execution_plan/scheduling.rs`: `WorkUnitRow::running(units, run_id)`（run を走らせている unit。3 か所の同じ探索を 1 つにした）。
-- `crates/task-dispatch/src/repair_finish.rs`: 答えを `Reading::{Tree, RolledBack, Pending}` にした。`RepairFacts::exhaustion` は git を起こさない
+- `crates/task-dispatch/src/repair_finish.rs`: 答えを `Reading::{Tree, RolledBack, Pending}` にした。`rollback_integration_repair` は作業ツリーの lock
+  （`hold_worktree`、排他 `flock`）を持ってから `waiting`（`wait_reader`: DB の WU を読む閉包）を読む。`RepairJob::lock`・`RepairJob::in_workspace`
+  （task の作業場所から仕事を決める。`repair_wait` から移した）。`RepairFacts::exhaustion` は git を起こさない
   （巻き戻しの答えを読むだけ）。`rollback_needed`・`rollback_forms`（印の形）・`pending_rollback`（印の読み）・`rollback_marker`・`scheduled`・
   `exhaustion_record`（`Dispatcher::integration_repair_exhaustion` から移した）・`rerun`・`saved_checkpoint_or`・`restarted_result`、
   `RepairFinishRuns::{start_rollback, mark_pending, restarted, launch}`、`pending` は段 `Rollback` の答えを 1 tick 残す。
@@ -43,7 +48,8 @@ updated: 2026-12-16
 - `crates/task-api/src/query.rs`・`web/api/realtime/event-kinds.ts`・`web/api/realtime/invalidation-map.ts`: event の語彙に `integration_repair_rollback_pending`
   （GUI の再取得は他の `integration_repair_*` と同じ `TLE`）。
   `docs/api/v1/api-v1.schema.json`（`UPDATE_SCHEMA=1`）・`web/api/generated/{schema.json,types.ts}`（`node web/scripts/gen-types.mjs`）を再生成した。
-- 試験: `dispatcher/tests/tick_git_stall_repair_finish/rollback.rs`（新規 3 件）、`repair_finish::tests::restarted_result_rebuilds_a_check_failure_only_from_its_marker`、
+- 試験: `dispatcher/tests/tick_git_stall_repair_finish/rollback.rs`（新規 3 件）、`limits.rs` の
+  `rollback_reads_its_wait_after_holding_the_worktree_lock`（新規）、`repair_finish::tests::restarted_result_rebuilds_a_check_failure_only_from_its_marker`、
   `tick_git_stall_repair_finish/limits.rs` の 2 件の前提（確定の tick が巻き戻す）を §26 の形に直した、`target_sync.rs` の 1 件は消した method の代わりに
   `exhaustion_record` を呼ぶ。
 
@@ -85,64 +91,44 @@ updated: 2026-12-16
 2. `checkpoint::gather_from` と `commit_work_unit` の git も確定の tick で走る（巻き戻し待ちの確定の 2 回目でも読む。結果は待つ前の checkpoint で
    置き換えて使わない）。tick の外へ移す task の候補。
 
-## 再試行（2026-12-16、attempt 2）
+## 再試行の経過
 
-前回の受け入れ検査は `store::tests::event_row_schema_matches_committed` の schema 不一致で exit 100。
-`IntegrationRepairRollbackPending` を足したとき、API と web の schema は再生成したが、保存する event row の
-`docs/api/v1/event.schema.json` を再生成していなかった。既存の生成試験でこの file を更新した。実装の状態・分岐・migration は増やしていない。
+### attempt 2（2026-12-16）
 
-作業の始めに main を rebase で取り込んだ。ADR §25 の main の付記を全文残し、この task の §26 をその後に置いた。
-試験の共通待機関数は main の `tick_until` / `tick_until_blocked`（store・task を渡す形）を使い、巻き戻しの答えの後の記録まで待つ。
-入れ替え後の dispatcher でも `REPAIR_GIT_NEVER_CUT` を使う。試験が gate を開く前の自然な timeout を防ぎ、git を止めても tick が返るという検査は維持する。
+受け入れ検査が `store::tests::event_row_schema_matches_committed` で落ちた（`docs/api/v1/event.schema.json` の再生成漏れ）。再生成し、task-api の
+`query::tests::{cluster_job_wait_event_types_match_their_serde_names, routing_feedback_event_types_match_their_serde_names}` の event の総数の期待値を
+92 から 93 にした。main の試験の待機関数（`tick_until`・`tick_until_blocked`）に合わせ、入れ替えの後の dispatcher も `REPAIR_GIT_NEVER_CUT` を使う。
+commit: `phase 1: repair rollback の event row schema を再生成し main の試験待機関数に合わせる`・`phase 1: 追加した rollback pending event に API 試験の件数を揃える`・
+`phase 1: 巻き戻しの入れ替え試験の失敗と再試行の残件を記録する`・`phase 1: 最後の main 同期後の検査と未完了の引き継ぎを記録する`。
 
-### 再試行中の検査（最後の文書のみの main 同期より前）
+### attempt 3（2026-12-16）: 巻き戻しの持ち主
 
-基準は `git merge-base HEAD main`。以下は最初の main 同期後の結果。最後の同期後の検査は末尾に分けて記録する。
+- 差し戻しの理由: test-affected で `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_before_the_rollback` が落ちた（記録が
+  `(false, None)`）。設計 review は「巻き戻しを今だれが走らせているかが process 内の flight にしか無く、次の daemon が 2 本目の巻き戻しを起こす。
+  同じ作業ツリーに 2 つの holder が書く（lease-single-holder）。持ち主を 1 つの正本から決める設計が要る」と判定した。
+- 原因: 入れ替えの前の試験は、前の daemon の worker（drop した後も生きている）と新しい daemon の worker の `reset --hard` を `gate.release(2)` で同時に
+  通していた。同じ作業ツリーの 2 本の git が `index.lock` を取り合い、片方が失敗する。§26 の「同じ commit への reset なので結果は同じ」は誤り。
+- 直し方（ADR §26「巻き戻しの持ち主」と付記）: 巻き戻しは作業ツリーの lock（排他 `flock`）を持つ 1 本だけが書き、持った後に DB の待ちを読み直す。
+  lock は持つ process の寿命と一緒に外れ、その process の git の子は `KillMode=control-group` で一緒に止まる。DB の印に持ち主を書く案は、死んだ
+  持ち主と生きた git を DB から見分けられないので採らなかった。
+- 試験: 入れ替えの前の試験は「前の worker が lock を持つ間（20 tick）、新しい daemon の巻き戻しは git を起こさない」「前の git の後に新しい daemon が
+  巻き戻し、記録は `(true, Some(before))`」を確かめる形にした（成否を時刻に依らせない。前の git は gate が開くまで返らない）。lock の単体の試験
+  `rollback_reads_its_wait_after_holding_the_worktree_lock` を足した（守る不変条件: lock を持てるまで書かない・持った後に読んだ待ちが終わっていれば
+  書かない。§25 の表の試験は lock を持つ者が居ない経路だけを通るので検出できない）。
+- 確かめ（作業中、この run の中）:
+  - `cargo nextest run -p task-dispatch --lib --stress-count 30 -E 'test(/tick_git_stall_repair_finish::rollback::|rollback_reads_its_wait_after_holding/)'`:
+    30/30 iterations passed（4 件 × 30 回）。直す前は入れ替えの前の試験が 30 回中 11 回落ちていた（設計 review の記録）。
+  - 変異（`rollback_integration_repair` で `hold_worktree` を呼ばず `waiting` を読まない）: `rollback_reads_its_wait_after_holding_the_worktree_lock`
+    （`limits.rs:197`、作業ツリーが `before` に動いた）と入れ替えの前の試験（lock を持つ者が居ない）の 2 件が落ちた。戻した後は通る。
+  - `cargo nextest run -p task-dispatch --lib -E 'test(/tick_git_stall_repair_finish|needed_before_hold_race_run_end_repair_untrusted|integration_repair_exhausted_|restarted_result_rebuilds|untaken_answer_is_dropped/)'`:
+    17 passed。
+- dispatcher module の行: `repair_wait` の作業場所の探索を `RepairJob::in_workspace` に移し、`worker_finish.rs` はこの attempt で 4 行足して 9 行消した。
+- commit: `repair-rollback-offtick fix: 巻き戻しの持ち主を作業ツリーの lock（flock）にし、持った後に DB の待ちを読み直す。入れ替えの前後の 2 本の巻き戻しが同じ作業ツリーに重ならない`、
+  `repair-rollback-offtick record: 巻き戻しの持ち主の決定と再試行の結果を ADR §26 と進捗に書く`。
 
-- `UPDATE_SCHEMA=1 cargo test -p task-core --lib store::tests::event_row_schema_matches_committed`: exit 0、1 passed。
-- `node web/scripts/gen-types.mjs --check`: exit 0、生成物の差分なし。
-- `bash scripts/dev/test-affected.sh`: 最初の sandbox 外の実行は exit 100。nextest 9,298 件中 9,296 passed、API の event 件数の期待値 2 件が failed（945.110 s）。その 2 件は修正・commit 済み。修正後の再実行は repo-health・web・TS 検証を通過したが、約 27 分の host 検査枠待ちで Rust 試験未開始のまま終了（exit 143）。完走は未達。
-- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（2m52s）。
-- `cargo fmt --all -- --check`: exit 0。
+## 提出時の HEAD の検査
 
-再試行中の追加修正: task-api の `query::tests::{cluster_job_wait_event_types_match_their_serde_names,
-routing_feedback_event_types_match_their_serde_names}` は event の総数を 92 件と固定していた。
-追加した event を含む 93 件に期待値を更新した。event の serde 名と一覧の一致という検査は変えていない。
-最初の sandbox 内の test-affected は共有 runner cache の書き込みが read-only で exit 2。sandbox 外の再実行はこの問題を解消した。
+作業の始めに main（`selfdeploy-tests-auto record: 進捗（経路一覧・設計の決定・提出時の HEAD の検査）`）を rebase で取り込んだ（衝突なし）。
+基準は `git merge-base HEAD main`（提出時の main の先頭と同じ。下の検査の後に再確認する）。
 
-### 再検査で見つかった未解決の失敗（完了扱いにしない）
-
-- 提出時の HEAD で `cargo nextest run --workspace --lib -E 'test(/event_row_schema_matches_committed|cluster_job_wait_event_types_match_their_serde_names|routing_feedback_event_types_match_their_serde_names|integration_repair_exhausted_|tick_git_stall_repair_finish|needed_before_hold_race_run_end_repair_untrusted|restarted_result_rebuilds/)'` を実行: exit 100、18 件中 17 passed、1 failed（7.021 s）。
-- 失敗したのは `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_before_the_rollback`。
-  `rollback.rs` の巻き戻し結果の検査で、期待 `(true, Some(before))` に対して実際は `(false, None)` だった。
-  前の全対象試験では同じ試験が通っており、失敗は毎回ではない。
-- この試験は古い dispatcher を drop した後も残る worker と、新しい dispatcher の worker の git を `gate.release(2)` で同時に解放する。
-  2 本の `reset --hard` の git lock 競合が原因候補。§26 の「同じ commit だから結果は同じ」だけでは同時実行の排他を保証しない。
-  stderr を保存する git wrapper を PATH に置いた単独再実行は exit 0（1 passed、3.860 s）で、失敗時の stderr はまだ得られていない。
-  **原因は未確定。試験を直列化したり、成功の検査を弱めたりしていない。**
-- 次の作業: git の失敗理由を決定的に採取して原因を確定し、古い git が生きたままの入れ替えを `repair_finish` の owner で扱う。
-  DB の待ちを維持して安全にやり直す規則と排他の寿命を ADR に記録してから直す。単に試験の gate を順番に開く修正では受け入れない。
-- このため受け入れ条件 0（test-affected 完走）と 3・4（入れ替え後のやり直しと結果の維持）は未完了。
-  設計を含む最終 review も未実施。今回の schema/API 期待値の修正だけで task を完了にしない。
-
-### 今回の commit（件名）
-
-- `phase 1: repair rollback の event row schema を再生成し main の試験待機関数に合わせる`
-- `phase 1: 追加した rollback pending event に API 試験の件数を揃える`
-- `phase 1: 巻き戻しの入れ替え試験の失敗と再試行の残件を記録する`
-
-修正後の schema/API だけの確認:
-`cargo nextest run --workspace --lib -E 'test(/event_row_schema_matches_committed|cluster_job_wait_event_types_match_their_serde_names|routing_feedback_event_types_match_their_serde_names/)'`
-は exit 0、3 passed（0.099 s）。文書リンク・ADR 番号・進捗の形式・`git diff --check` も exit 0。
-この確認の直後、main に他 task の進捗更新が 1 件増えたため再度 rebase した（コードの変更なし、衝突なし）。提出時の HEAD と main の基準は `git merge-base HEAD main`。
-
-
-### 最後の main 同期後（提出時の HEAD）の検査
-
-- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（2m25s）。
-- `cargo fmt --all -- --check`: exit 0。
-- `cargo nextest run --workspace --lib -E 'test(/event_row_schema_matches_committed|cluster_job_wait_event_types_match_their_serde_names|routing_feedback_event_types_match_their_serde_names/)'`: exit 0、3 passed（0.101 s、build 3m06s）。
-- `bash scripts/dev/test-affected.sh`: この同期後は未実行。同期前の修正後再実行も枠待ちで中断しており、受け入れ条件 0 は未達。
-- 巻き戻しの入れ替え前の失敗は未解決。今回の変更を完了とは報告せず、checkpoint と result の yield に引き継ぐ。
-
-- commit: `phase 1: 最後の main 同期後の検査と未完了の引き継ぎを記録する`。
+（提出の直前に記入する）

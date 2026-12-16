@@ -1875,3 +1875,46 @@ daemon が起こし直し、前の daemon の材料は便ごと失われる。
 `review_input_offtick_target_advance_discards_verdict_and_facts`、`review_input_offtick_head_advance_discards_verdict_and_facts`。どれも
 `GitGate` で `git diff --numstat --no-renames <分岐点>`（修復の材料の読みだけ）を止め、止まった印で待つ。直す前の code では 3 件とも判定の適用の
 tick が材料の git を待ち、`the tick waited for the review repair facts git` の assert で落ちる。
+
+### 付記 2026-12-16（phase-health）: 段の統合の health の入力と統合の修復の材料を統合の非同期 task で読み、target_base の git に上限を付ける（survey16 の決定 2・3・4 の実装）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit phase-health。表の #16 check_item・target_base・checkpoint / integration。
+
+決定（survey16 の決定 2〜4 を実装の形にしたもの）:
+- health の review target は、tick では DB だけで決まる入力 `check_item::TargetSpec`（`pre_review_sync::target_spec` の親 branch・repo の行の
+  既定 branch と、source の path）にして `HealthTarget.target` に持つ。解決（`pre_review_sync::review_target`。親 branch も既定 branch の設定も
+  無いときだけ `resolve_default_branch` の git）は `check_item::evaluate`（`run_item` の spawn_blocking）が行う。WU の検査（`work_unit_health`）と
+  段の統合（`phase_health`）の両方が同じ形になる。survey16 の決定 2 は段の統合の解決を merge の前に置いていたが、解決するのは branch の名前で
+  merge に依らないので、WU の検査と同じ評価の thread で解決する。解決できないときの文（`repo <name> の review target を解決できない`）、store を
+  読めないときの文（`repo <name> の review target を読めない: <e>`）、Unavailable → Error（合格にしない）は今までと同じ。
+- 段の統合の取り込みが無いときの base は、tick では `check_item::PhaseHealth`（段の基点。無ければ merge の前の HEAD を読む印）にする。統合の
+  非同期 task の spawn_blocking の先頭で `PhaseHealth::before_merge` が `integrate` の前に HEAD を読む（「merge の前の HEAD」の意味は変えない）。
+  `head_commit` は `task_ops::changes::git`（`GIT_TIMEOUT` 30 s）にした。merge の loop は `start_integration` から free function `merge_phase` へ
+  中身を変えずに移した（巨大関数の行を増やさない）。
+- 統合後の検査に不合格があれば、統合の非同期 task が `checkpoint::RepairFactsSite::read` で diff_stat を読み、`IntegrationRun::repair_diff_stat`
+  で届ける。読む作業ツリーと branch は `RepairFactsSite::of_first_git_repo`（以前の `schedule_integration_check_repair` と同じ、先頭の git の
+  repo の作業ツリーと branch）で、統合の開始の tick が決める（git なし）。`schedule_integration_check_repair` はその欄を使い、git を起こさない。
+  `IntegrationRun` は統合の owner の `phase_integration.rs` へ移した（dispatcher.rs の本体の行の上限のため）。
+- `target_base` の git は `task_ops::changes::git_with_env`（上限つき）にした。読み（rev-parse・merge-base・show）は `GIT_TIMEOUT` 30 s、object を
+  書く merge-tree --write-tree・commit-tree は `GIT_WRITE_TIMEOUT` 300 s。exit code の区別（呼び出しごとに許す code の集合）は同じで、起動の
+  失敗・打ち切り・許さない code は `Err`（Unavailable → Error。合格にしない）。`changes::git` は `core.quotePath=false` を付けるので、merge-tree の
+  衝突の path は引用されない形で返る（検査器の file の照合は引用の無い path で行う）。
+- 新しい表・状態・切替・fallback は無い（入力と材料は統合・WU の検査の結果と同じ便で届く）。試験用の切替も使わない（統合と WU の検査は元から
+  非同期 task）。
+
+対象が進んだとき: merge の前の HEAD は merge と同じ thread で直前に読むので、tick で読んでから merge するまでの窓が無くなった。修復の材料は検査の
+後に読むので、待つ間に統合の HEAD が進めば、読んだ時点の HEAD の diff_stat が objective に載る（検査の時点の古い値は使わない）。届いた結果は
+task・統合 WU が running でなければ捨てる（既存の `stale integration result discarded`）。review target は評価の時点で解決し、その ref の sha は
+`health_base` が評価の時点で読む。
+
+daemon の再起動と handoff: survey16 の 1〜4 のとおり。読みは統合・WU の検査の非同期 task の中だけで、何も書かない。中断された統合は
+`reconcile_integration` が起こし直して読み直し、WU の検査は今までの検査の中断と同じ扱いになる。前の daemon の入力と材料は便ごと失われる。
+
+試験（`crates/task-dispatch/src/dispatcher/tests/phase_input_offtick.rs`）: `phase_input_offtick_integration_start_tick_returns_while_target_read_blocks`
+（`symbolic-ref --quiet --short refs/remotes/origin/HEAD` を止める）、`phase_input_offtick_check_repair_tick_returns_while_facts_read_blocks`・
+`phase_input_offtick_head_advance_while_facts_read_blocks_uses_the_new_head`（`diff --numstat --no-renames <分岐点>` を止める）。gate は
+`before_integration_start` の hook で入れ（葉の WU の git は止めない）、止まった印で待つ。直す前の code では 3 件とも、統合の開始か完了の tick が
+git を待って `the tick waited for …` の assert で落ちる。merge の前の HEAD の読み（段の基点が無い段だけで走る）を止める試験と、target_base の
+打ち切りの試験はこの unit では足していない（前者は段の基点の無い段を作る土台が無い。後者は本番の上限 30 s を実時間で待つことになる）。exit code の
+区別と Unavailable の扱いは既存の `target_base_tests.rs`（評価と assert は変えず、入力の組み立てだけを `TargetSpec`・`before_merge` に合わせた）が
+確かめる。

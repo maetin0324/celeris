@@ -1461,3 +1461,42 @@ SIGKILL の効かない git（NFS の D state）を作る。`GitGate` の gate �
   畳む変異で表の 2 件が落ちる（進捗）。
 - 既存の §22 の 3 件・`repair_finish::tests::untaken_answer_is_dropped_after_the_resend_was_drained`・`target_sync.rs` の `integration_repair_exhausted_*`
   （巻き戻しの成功を含む）・`needed_before_hold_settle_race.rs` は変えずに通る。
+
+### 付記 2026-12-16: release gate の差し戻し（試験の上限と、§20 の用意の worker の 2 本目）
+
+release 901214270ceb の gate（cargo-test）で `tick_git_stall_repair_finish_untrusted_result_rolls_back_after_the_read`（§22 の試験）が
+83.7 s で「the integration repair finish read never reached git」で落ちた。単独では 0.7 s で通り、load 60 の下で 120 回続けて走らせても再現しない。
+`PATH` の先頭に置いた偽の git で 1 本ずつ 35 s 遅らせて調べ、2 つの原因を分けた。
+
+- **原因 1（この節の変更が崩した試験の前提）。** §22 の試験は本番の上限（読み 30 s）で走る。止める `merge-base --is-ancestor <before> HEAD` より前の
+  読み 5 本（`symbolic-ref`・`rev-parse HEAD`・`rev-parse --git-path` ×2・`status`）のどれかが 30 s を超えると、読みは「作業ツリーが読めない」と
+  確定し、止める git は起きない。5 本のどれを遅らせても、81〜82 s で gate と同じ message で落ちた。gate の log には git ごとの時間が無いので、どの git が
+  30 s を超えたか（起動の失敗も同じ形になる）は未確認。
+- **原因 2（§20 の既存の競合）。** `WuPrepareRuns::answer` は仕事（`WorkspaceJob`・`ScopeJob`）が変わると、走っている worker を表から外して 2 本目を
+  起こしていた。登録 repo の main が進むと `BaseRef.sha` が変わるので、用意の途中で仕事が変わる（試験では fixture の main への commit）。範囲の基点の
+  2 本は同じ一時 index（`<git dir>/celeris-wu-bases/<wu id>/index`）を使うので `index.lock` を取り合って片方が失敗し、失敗が続くと WU は
+  `prepare_failed` で止まる（同じ試験の実行で 1 回観測した。WU の run が起きず、gate と同じ「git に届かない」形になる）。2 本目の `write-tree` が
+  空の tree を返し、範囲の基点の full が空の tree になった実例も、偽の git の log にある。
+
+決定:
+
+- **試験の上限。** 完了処理の git が最後に返る試験（gate を試験が開ける §22 の 3 件、速い local の git の `target_sync.rs` の
+  `integration_repair_exhausted_*`・`needed_before_hold_settle_race.rs`）は、共通の `exhausted_fixture` が `TestHooks::repair_git_limits` に
+  `REPAIR_GIT_NEVER_CUT`（読み・書き込みとも 3600 s。nextest は 1 件を 600 s で止める）を渡す。上限を確かめるこの節の試験は、確かめる段だけを短い
+  上限にし、他の段は切れない上限にする。本番の上限（§19 の値）は変えない。
+- **試験の待ち。** §22・§25 の tick の待ちは 1 つ（`tick_until`）にし、「tick が gate を待った」の観測を 120 s にした（tick は止めない本物の git も
+  走らせるので、host の停滞で遅れただけの tick を「git を待った」と読まない）。回数の上限は 24000 回（約 5 分）で、切れたら task・repair の WU・
+  最後の events を添えて落とす。止める git に届く前に打ち切りが記録されたら、待たずにその場で落とす。
+- **用意の worker は WU と種類ごとに高々 1 本。** 仕事が変わっても、同じ WU と種類の worker が走っている間は入口を見送る（`None`）。その worker が
+  終わった後の入口が、今の仕事で用意をやり直す（古い仕事の答えは今までどおり使わない）。範囲の基点の snapshot は WU id ごとなので、やり直しは
+  1 本目が作った snapshot を読む（今までの「retries load the same WU-id snapshot」と同じ）。
+
+本番の挙動: 用意の途中で仕事が変わると、新しい仕事の用意は走っている worker が終わるまで遅れる（NFS で止まれば §19 の上限の間）。2 本の worker が
+同じ一時 index・同じ WU の worktree に同時に書くことは無くなる。完了処理の git の上限と失敗の扱いは変わらない。
+
+試験: `tick_git_stall_wu_prepare.rs` の `tick_git_stall_wu_prepare_job_change_waits_for_the_running_worker`（範囲の基点の最初の git を止めた
+worker が走っている間に仕事を変え、入口が見送ること、表の仕事が走っている worker のものであること、終わった後に今の仕事でやり直すことを確かめる。
+直す前の code では表の仕事が変わった後の仕事になって落ちる）。
+
+残り: 本番でも、host の負荷で読みの git が 30 s を超えると、信じてよい repair の結果を捨てて人の確認になる（gate はその負荷を示した）。読みは tick の
+外の worker なので、読みの上限を書き込みと同じ 300 s にするか、答え無しの読みを 1 回だけ読み直すかを、進捗の提案に書いた。

@@ -37,7 +37,7 @@ pub(crate) use crate::execution_scheduler::ContinuationInputs;
 
 /// worker run の終わりの確定（dispatcher の `finish_worker_result_with`）の入力。`account` はプールで選んだアカウントと adapter、
 /// `run_since` は dispatch した時刻、`check_failure` は WU の検査の不合格の記録（`F` は dispatcher の型）。ADR 2026-12-13-tick-git-nfs-stall
-/// §26: 統合の repair の打ち切りの巻き戻しを待つ確定は、これをそのまま巻き戻しの worker に預け、答えの後に送り直す。
+/// §27: 統合の repair の打ち切りの巻き戻しを待つ確定は、これをそのまま巻き戻しの worker に預け、答えの後に送り直す。
 pub(crate) struct FinishedRun<F> {
     pub(crate) task_id: task_core::TaskId,
     pub(crate) run_id: String,

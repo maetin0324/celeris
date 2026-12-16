@@ -1,4 +1,4 @@
-//! ADR 2026-12-13-tick-git-nfs-stall §26: 統合の repair の打ち切りの巻き戻し（`rollback_integration_repair`）を tick の外の worker で
+//! ADR 2026-12-13-tick-git-nfs-stall §27: 統合の repair の打ち切りの巻き戻し（`rollback_integration_repair`）を tick の外の worker で
 //! 走らせ、巻き戻し待ちを DB（`Event::IntegrationRepairRollbackPending`）に置く。
 //!
 //! 守る不変条件:

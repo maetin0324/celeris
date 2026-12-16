@@ -24,7 +24,7 @@ const TABLE_CUT: GitLimits = GitLimits {
 };
 
 /// 結果を信じられない repair の run（作業ツリーが repair の前の commit を含まない）の確定: 巻き戻しの `reset --hard` が SIGKILL でも
-/// 終わらず返らないとき、巻き戻しの worker（§26: 確定の tick は巻き戻しを待たない）は上限の内に失敗の答えを返し、次の確定が巻き戻しの
+/// 終わらず返らないとき、巻き戻しの worker（§27: 確定の tick は巻き戻しを待たない）は上限の内に失敗の答えを返し、次の確定が巻き戻しの
 /// 失敗（`fallback = false`・`rollback_to_sha` なし）を記録して task を人の確認に回す。後の tick は巻き戻しをやり直さない。
 #[tokio::test]
 async fn tick_git_stall_repair_finish_rollback_that_never_returns_is_cut_off_as_a_failure() {
@@ -176,7 +176,7 @@ fn rollback_git_that_never_answers_is_a_failure_at_every_step() {
     assert_eq!(git_out(&job.dir, &["rev-parse", "HEAD"]), job.before);
 }
 
-/// §26 巻き戻しの持ち主: 巻き戻しは作業ツリーの lock を持てるまで git を起こさず、持った後に DB の待ち（`waiting`）を読む。lock を
+/// §27 巻き戻しの持ち主: 巻き戻しは作業ツリーの lock を持てるまで git を起こさず、持った後に DB の待ち（`waiting`）を読む。lock を
 /// 持つ別の持ち主（入れ替えの前後のもう一方の daemon）が待ちを終わらせた（巻き戻して確定した）なら、lock を待っていた巻き戻しは git を
 /// 起こさず作業ツリーを動かさない（確定した後の作業を `reset --hard` で消さない）。待ちが立っていれば巻き戻す。lock の無い巻き戻しは
 /// lock を待たずに終わり、待ちを読まずに `before` へ戻すので、どちらの assert でも落ちる。§25 の表の試験は lock を持つ者が居ない
@@ -254,6 +254,6 @@ fn read_git_that_never_answers_is_an_unreadable_tree_at_every_step() {
     let facts = RepairFacts::read(job.clone());
     assert!(
         facts.trusted() && facts.rollback_needed(),
-        "打ち切りが無ければ作業ツリーは読めて、打ち切るなら巻き戻しを待つ（§26: 巻き戻しは worker の rollback_integration_repair）"
+        "打ち切りが無ければ作業ツリーは読めて、打ち切るなら巻き戻しを待つ（§27: 巻き戻しは worker の rollback_integration_repair）"
     );
 }

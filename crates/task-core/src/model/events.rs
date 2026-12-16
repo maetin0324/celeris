@@ -334,7 +334,7 @@ pub enum Event {
         rollback_to_sha: Option<String>,
         fallback: bool,
     },
-    /// ADR 2026-12-13-tick-git-nfs-stall §26: 統合の repair の打ち切りが決まり、作業ツリーの巻き戻しを tick の外で待つ（巻き戻し待ち）。
+    /// ADR 2026-12-13-tick-git-nfs-stall §27: 統合の repair の打ち切りが決まり、作業ツリーの巻き戻しを tick の外で待つ（巻き戻し待ち）。
     /// run の終わりの書き込みの transaction（他の unit の決定の止めの判定と同じ）で、止めなかったときだけ 1 回残す。WU は `running`
     /// のまま（遷移は巻き戻しの答えの後）。待ちは「この印があり、WU が `running` で `last_run_id` が `run_id`」から導く
     /// （task-dispatch の `repair_finish::pending_rollback`）。状態・attempts は変えない。

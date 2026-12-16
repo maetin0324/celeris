@@ -46,6 +46,6 @@ pub(super) enum Completion {
     },
     /// ADR 2026-11-22-parent-checkpoint-evaluator D2.3: side review（設計 review）の run が終わった（判定は種類で振り分け、final review には流さない）。
     SideReview(Box<design_gate::SideReviewEnd>),
-    /// ADR 2026-12-13-tick-git-nfs-stall §26: 統合の repair の打ち切りの巻き戻しの答えが揃った（確定の段へ送り直した run の終わり）。
+    /// ADR 2026-12-13-tick-git-nfs-stall §27: 統合の repair の打ち切りの巻き戻しの答えが揃った（確定の段へ送り直した run の終わり）。
     RepairRollback(Box<crate::run_settlement::FinishedRun<WorkUnitCheckFailure>>),
 }

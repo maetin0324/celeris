@@ -87,7 +87,7 @@ fn plan_complete_summary(
     paragraphs.join("\n")
 }
 
-/// ADR 2026-12-13-tick-git-nfs-stall §26: 巻き戻し待ちの印を残した確定の段。巻き戻しの worker を起こし、答えの後に同じ run の終わりを
+/// ADR 2026-12-13-tick-git-nfs-stall §27: 巻き戻し待ちの印を残した確定の段。巻き戻しの worker を起こし、答えの後に同じ run の終わりを
 /// 送り直す（`Completion::RepairRollback`）。
 fn rollback_later(d: &mut Dispatcher, r: FinishedRun<WorkUnitCheckFailure>, job: RollbackJob) {
     let (tx, wait_here) = (d.coord.completion_sender(), git_wait_here(d));
@@ -102,7 +102,7 @@ fn rollback_later(d: &mut Dispatcher, r: FinishedRun<WorkUnitCheckFailure>, job:
 
 type RollbackJob = (RepairJob, Option<task_core::Checkpoint>);
 
-/// §26: 巻き戻しの答えの後に送り直された run の終わりを確定する（`Completion::RepairRollback`）。印を残した確定の段と同じ入力で
+/// §27: 巻き戻しの答えの後に送り直された run の終わりを確定する（`Completion::RepairRollback`）。印を残した確定の段と同じ入力で
 /// `finish_worker_result_with` を呼び、答え（巻き戻しの結果）で打ち切りを記録する。巻き戻しの間に lease が外れた・WU が遷移した run は
 /// 古い結果として捨て（`on_worker_finished` と同じ）、答えを外す。確定に失敗しても残りの完了の処理は続ける（`drain_completions`）。
 pub(super) fn finish_after_rollback(d: &mut Dispatcher, r: FinishedRun<WorkUnitCheckFailure>) {
@@ -138,7 +138,7 @@ impl Dispatcher {
     /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理が読む作業場所（repair の前と取り込む先の commit）を
     /// store から決め（git は使わない）、`stage` の読みの答えを待つなら `Some`（呼び元が完了を送り直す worker を起こして返る）。
     /// repair の WU でない・予定の記録が無い・手元の worktree が無い・答えが揃っていれば `None`（確定へ進む。作業場所が無ければ
-    /// 結果は信じず、打ち切りは人の確認）。§26: この run の巻き戻し待ちの印があれば（daemon の入れ替えの後の孤児の回収）、読まずに
+    /// 結果は信じず、打ち切りは人の確認）。§27: この run の巻き戻し待ちの印があれば（daemon の入れ替えの後の孤児の回収）、読まずに
     /// 印の答えを置いて `None`（確定の段がそこから巻き戻しを待つ）。
     pub(super) fn repair_wait(
         &mut self,
@@ -202,7 +202,7 @@ impl Dispatcher {
             finish.start(&run_id, task_id, Stage::RunEnd, job, Some(resend));
             return Ok(());
         }
-        // §26: 巻き戻し待ちの印からやり直す run（daemon の入れ替えの後）は、検査の不合格で決まった打ち切りを `result.json` から作り直す。
+        // §27: 巻き戻し待ちの印からやり直す run（daemon の入れ替えの後）は、検査の不合格で決まった打ち切りを `result.json` から作り直す。
         let finish = self.coord.processes_mut().repair_finish();
         let result = finish.restarted(&run_id, result);
         // ADR-0024 D2/D4: プールで選んだアカウント（無ければ `None`）。失敗の cooldown をプロバイダかアカウントか
@@ -332,7 +332,7 @@ impl Dispatcher {
         let terminal_report = crate::reports::terminal_report(&r.result);
         let adapter_error_text = r.result.as_ref().err().map(|e| e.to_string());
         let current_wu_id = current_wu.as_ref().map(|w| w.id.clone());
-        let rerun = crate::repair_finish::rerun(current_wu.as_ref(), &r.result); // §26: 巻き戻しを待つなら送り直す結果
+        let rerun = crate::repair_finish::rerun(current_wu.as_ref(), &r.result); // §27: 巻き戻しを待つなら送り直す結果
         // ADR 2026-11-11 dispatcher-state-ownership D3: run の終わり方は `run_settlement::settle` が決める。ここでは
         // events（部をまたぐ質問・連続 requeue 数）・供給側の失敗の分類・cluster job の wait の検証を読んで渡す。
         let cluster_wait_checked = match &r.result {
@@ -469,7 +469,7 @@ impl Dispatcher {
                     created_at: rfc3339(OffsetDateTime::now_utc()),
                 };
                 let checkpoint = task_core::merge_checkpoint(worker_checkpoint, mechanical, ctx);
-                let checkpoint = repair_finish::saved_checkpoint_or(facts.as_ref(), checkpoint); // §26
+                let checkpoint = repair_finish::saved_checkpoint_or(facts.as_ref(), checkpoint); // §27
                 prev_checkpoint_opt =
                     task_ops::derive::latest_progress_checkpoint(&events_so_far, Some(&wu.id));
                 no_progress_before = no_progress_streak(&events_so_far, Some(&wu.id));
@@ -583,7 +583,7 @@ impl Dispatcher {
                 &run_id,
                 extra,
             );
-            // ADR 2026-12-13-tick-git-nfs-stall §26: 打ち切りが決まり巻き戻しが要れば、WU を遷移させずに巻き戻し待ちの印だけを残す。
+            // ADR 2026-12-13-tick-git-nfs-stall §27: 打ち切りが決まり巻き戻しが要れば、WU を遷移させずに巻き戻し待ちの印だけを残す。
             let exhaust = settled.integration_repair_exhaust;
             let (forms, rollback) =
                 repair_finish::rollback_forms(forms, (wu, &run_id), exhaust, rerun, facts.as_ref());
@@ -706,7 +706,7 @@ impl Dispatcher {
             }
         }
         // ADR-0033 D6（Phase 24）: 結果ファイルの `memory` を、この run の担当の記憶に追記する（run の終わり方に依らず。ファイル I/O
-        // だけ）。§26 の巻き戻し待ち（送り直して確定し直す）で 2 回追記しないよう、確定した run の終わりでだけ追記する。
+        // だけ）。§27 の巻き戻し待ち（送り直して確定し直す）で 2 回追記しないよう、確定した run の終わりでだけ追記する。
         self.absorb_memory(&task);
         // ADR-0079 D7（Phase R3a）・付記（2026-12-05）・ADR 2026-11-21-worker-decisions-fail-closed 付記「atomic の規則」:
         // 決定を受け付ける atomic の run（木の節点と、計画の無い Execute の非対話の task の run。範囲は `accepts_worker_decisions` が

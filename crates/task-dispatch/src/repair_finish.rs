@@ -10,7 +10,7 @@
 //! §25: ここの git は全て上限つきの起動（`task_ops::changes::git`。§16・§19 の切り離し）を通り、上限は [`RepairJob::limits`]
 //! （本番は [`GIT_LIMITS`]）。上限に達した git は失敗として扱う: 読みは「作業ツリーが読めない」答え、巻き戻しは失敗（`false`）。
 //!
-//! §26: 打ち切りの巻き戻し（[`rollback_integration_repair`]）も tick の外の worker で走る。確定の段は打ち切りが決まり作業ツリーが
+//! §27: 打ち切りの巻き戻し（[`rollback_integration_repair`]）も tick の外の worker で走る。確定の段は打ち切りが決まり作業ツリーが
 //! 動いていれば、巻き戻し待ちの印（`Event::IntegrationRepairRollbackPending`、[`rollback_marker`]）を run の終わりの書き込みの
 //! transaction（他の unit の決定の止めの判定）で残し、WU・task を遷移させずに返る。worker は巻き戻しの答え（[`Stage::Rollback`]）を
 //! 置いて [`Resume`] を送り直し、確定の段が同じ判定でもう一度確定する（印があるので止めの判定はしない）。印は DB にあるので、daemon が
@@ -79,7 +79,7 @@ fn in_rebase(dir: &Path, limit: Duration) -> Result<bool, NoAnswer> {
 /// there is no uncommitted work to discard. A failed abort/reset is a manual stop, and so is
 /// any git that gave no answer within `job.limits` (§25).
 ///
-/// §26「巻き戻しの持ち主」: 作業ツリーに書くのは作業ツリーの lock（[`RepairJob::lock`] の `flock`）を持つ 1 本だけ。lock を待ち
+/// §27「巻き戻しの持ち主」: 作業ツリーに書くのは作業ツリーの lock（[`RepairJob::lock`] の `flock`）を持つ 1 本だけ。lock を待ち
 /// （tick の外の worker の中。前の持ち主の git は上限つきなので必ず手放す）、持った後に `waiting`（DB の正本: WU が `running` で
 /// `last_run_id` がこの run）を読み、待ちが既に終わっていれば（別の daemon が巻き戻して確定した）git を起こさず `false`。lock を
 /// 取れなければ書かずに `false`（人の確認）。
@@ -109,7 +109,7 @@ fn hold_worktree(lock: &Path) -> Option<nix::fcntl::Flock<std::fs::File>> {
     held.inspect_err(|error| tracing::warn!(lock = %lock.display(), %error, "could not hold the integration repair worktree lock; the rollback is not run (manual check)")).ok()
 }
 
-/// §26: `run_id` の巻き戻しの待ちが今も立っているかを読む閉包（巻き戻しの worker が作業ツリーの lock を持った後に呼ぶ）。
+/// §27: `run_id` の巻き戻しの待ちが今も立っているかを読む閉包（巻き戻しの worker が作業ツリーの lock を持った後に呼ぶ）。
 pub(crate) fn wait_reader(
     store: Arc<task_core::SqliteStore>,
     task_id: TaskId,
@@ -163,7 +163,7 @@ pub(crate) struct RepairJob {
     pub(crate) target: String,
     /// 読みと巻き戻しの git の上限（§25。本番は [`GIT_LIMITS`]）。
     pub(crate) limits: GitLimits,
-    /// §26: 作業ツリーの lock の file（作業ツリーの外。巻き戻しの持ち主を決める）。
+    /// §27: 作業ツリーの lock の file（作業ツリーの外。巻き戻しの持ち主を決める）。
     pub(crate) lock: PathBuf,
 }
 
@@ -205,13 +205,13 @@ impl RepairJob {
     }
 }
 
-/// worker の答え: 読んだ作業ツリーの事実か、巻き戻しの結果（§26）。判定（[`RepairFacts::trusted`]・[`RepairFacts::exhaustion`]）は
+/// worker の答え: 読んだ作業ツリーの事実か、巻き戻しの結果（§27）。判定（[`RepairFacts::trusted`]・[`RepairFacts::exhaustion`]）は
 /// git を使わない。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RepairFacts {
     job: RepairJob,
     reading: Reading,
-    /// §26: 巻き戻しを待った確定の段が組んだ checkpoint（送り直した確定は作業ツリーから組み直さずにこれを使う。巻き戻した後の作業
+    /// §27: 巻き戻しを待った確定の段が組んだ checkpoint（送り直した確定は作業ツリーから組み直さずにこれを使う。巻き戻した後の作業
     /// ツリーから組むと、進捗の判定と記録が変わる）。daemon の入れ替えの後のやり直しでは `None`。
     checkpoint: Option<task_core::Checkpoint>,
 }
@@ -220,9 +220,9 @@ pub(crate) struct RepairFacts {
 enum Reading {
     /// 作業ツリーが無い、または読みの git が上限までに答えなかった（§25）なら `None`。
     Tree(Option<TreeFacts>),
-    /// §26: 巻き戻しが成功したか（[`rollback_integration_repair`]）。
+    /// §27: 巻き戻しが成功したか（[`rollback_integration_repair`]）。
     RolledBack(bool),
-    /// §26: 巻き戻し待ちの印が DB にある（daemon の入れ替えの後。作業ツリーは読まない。打ち切りの理由は印のもの）。
+    /// §27: 巻き戻し待ちの印が DB にある（daemon の入れ替えの後。作業ツリーは読まない。打ち切りの理由は印のもの）。
     Pending(IntegrationRepairExhaustReason),
 }
 
@@ -278,7 +278,7 @@ impl RepairFacts {
         }
     }
 
-    /// §26: 打ち切りの巻き戻しを走らせた答え（worker の中で呼ぶ。上限つき、§25。作業ツリーの lock を持ってから `waiting` を読む）。
+    /// §27: 打ち切りの巻き戻しを走らせた答え（worker の中で呼ぶ。上限つき、§25。作業ツリーの lock を持ってから `waiting` を読む）。
     fn roll_back(
         job: RepairJob,
         checkpoint: Option<task_core::Checkpoint>,
@@ -293,7 +293,7 @@ impl RepairFacts {
     }
 
     /// repair の結果を信じてよいか（作業ツリーが clean で task の branch にあり、rebase の途中でなく、repair の前の commit か取り込む
-    /// 先を含む）。読めなかった作業ツリーと、打ち切りが決まって巻き戻した答え（§26）は信じない。
+    /// 先を含む）。読めなかった作業ツリーと、打ち切りが決まって巻き戻した答え（§27）は信じない。
     pub(crate) fn trusted(&self) -> bool {
         matches!(&self.reading, Reading::Tree(Some(t)) if t.clean
             && t.on_task_branch
@@ -301,7 +301,7 @@ impl RepairFacts {
             && (t.preserves_before || t.rebased_onto_target))
     }
 
-    /// §26: 打ち切るなら巻き戻しが要るか（作業ツリーを読めて repair の前の commit から動いている、または印が DB にある）。確定の段は
+    /// §27: 打ち切るなら巻き戻しが要るか（作業ツリーを読めて repair の前の commit から動いている、または印が DB にある）。確定の段は
     /// 巻き戻し待ちにする。
     pub(crate) fn rollback_needed(&self) -> bool {
         match &self.reading {
@@ -317,7 +317,7 @@ impl RepairFacts {
     }
 
     /// repair を打ち切るときの fallback と巻き戻した commit。git は使わない。作業ツリーが repair の前の commit のままなら fallback、
-    /// 巻き戻しの答え（§26）が成功なら fallback と `before`。作業ツリーが無い・読めなかった（§25）・巻き戻しに失敗したら人の確認。
+    /// 巻き戻しの答え（§27）が成功なら fallback と `before`。作業ツリーが無い・読めなかった（§25）・巻き戻しに失敗したら人の確認。
     /// 作業ツリーが動いた読みの答えは確定の段が巻き戻し待ちにするのでここに来ない（来ても tick で git を起こさず人の確認）。
     pub(crate) fn exhaustion(&self) -> (bool, Option<String>) {
         let before = self.job.before.as_str();
@@ -329,7 +329,7 @@ impl RepairFacts {
     }
 }
 
-/// §26: 打ち切りの巻き戻し待ちの印（run の終わりの書き込みの止めない形に積む）。
+/// §27: 打ち切りの巻き戻し待ちの印（run の終わりの書き込みの止めない形に積む）。
 pub(crate) fn rollback_marker(
     work_unit_id: &str,
     run_id: &str,
@@ -342,7 +342,7 @@ pub(crate) fn rollback_marker(
     }
 }
 
-/// §26: `run_id` の巻き戻し待ちの印の打ち切りの理由（印が無ければ `None`）。呼び元は WU が `running` で `last_run_id` が `run_id`
+/// §27: `run_id` の巻き戻し待ちの印の打ち切りの理由（印が無ければ `None`）。呼び元は WU が `running` で `last_run_id` が `run_id`
 /// であること（印を残した確定の後に WU が遷移していないこと）を確かめてから呼ぶ。
 pub(crate) fn pending_rollback<T>(
     events: &[(T, Event)],
@@ -380,7 +380,7 @@ pub(crate) fn scheduled<T>(
 }
 
 /// 打ち切りの fallback と記録（`IntegrationRepairExhausted`）。同じ WU の記録が既にあればその fallback を返し、記録は足さない。
-/// 作業ツリーの事実は worker の答え（§22。巻き戻しは §26 の worker の答え）。予定の記録が無ければ store の不整合。
+/// 作業ツリーの事実は worker の答え（§22。巻き戻しは §27 の worker の答え）。予定の記録が無ければ store の不整合。
 pub(crate) fn exhaustion_record<T>(
     events: &[(T, Event)],
     work_unit_id: &str,
@@ -418,7 +418,7 @@ pub(crate) fn exhaustion_record<T>(
     ))
 }
 
-/// §26: daemon の入れ替えの後に印からやり直す run の結果（`result.json` から読んだもの）。WU の検査の後の不合格で決まった打ち切り
+/// §27: daemon の入れ替えの後に印からやり直す run の結果（`result.json` から読んだもの）。WU の検査の後の不合格で決まった打ち切り
 /// （印の理由が `work_unit_failed` で、`result.json` は done）は、検査をやり直さない（作業ツリーは巻き戻したかもしれない）ので、
 /// 検査の不合格と同じ形（`Terminal::Error{retryable: true}`、`on_work_unit_checks_finished`）にすり替える。それ以外はそのまま。
 fn restarted_result(
@@ -441,7 +441,7 @@ fn restarted_result(
     }
 }
 
-/// §26: 巻き戻しを待つなら送り直す run の結果（統合の repair の WU の run の `Ok` だけ。打ち切りは `Ok` の run にだけ起こる: adapter の
+/// §27: 巻き戻しを待つなら送り直す run の結果（統合の repair の WU の run の `Ok` だけ。打ち切りは `Ok` の run にだけ起こる: adapter の
 /// 失敗〈`Err`〉の run の終わりは状態を戻すだけ〈`reset_only`〉）。
 pub(crate) fn rerun(
     wu: Option<&task_core::WorkUnitRow>,
@@ -451,7 +451,7 @@ pub(crate) fn rerun(
     result.as_ref().ok().cloned()
 }
 
-/// §26: 巻き戻しを待った確定は、待つ前に組んだ checkpoint を使う（巻き戻した作業ツリーから組み直すと、進捗の判定と記録が変わる）。
+/// §27: 巻き戻しを待った確定は、待つ前に組んだ checkpoint を使う（巻き戻した作業ツリーから組み直すと、進捗の判定と記録が変わる）。
 pub(crate) fn saved_checkpoint_or(
     facts: Option<&RepairFacts>,
     built: task_core::Checkpoint,
@@ -459,7 +459,7 @@ pub(crate) fn saved_checkpoint_or(
     facts.and_then(|f| f.checkpoint.clone()).unwrap_or(built)
 }
 
-/// §26: run の終わりの書き込みの 2 つの形（`forms`）と、巻き戻しを待つなら送り直す run の結果。打ち切りが決まり（`exhaust`）、
+/// §27: run の終わりの書き込みの 2 つの形（`forms`）と、巻き戻しを待つなら送り直す run の結果。打ち切りが決まり（`exhaust`）、
 /// 巻き戻しが要る（[`RepairFacts::rollback_needed`]）なら、止めない形を「WU を遷移させず巻き戻し待ちの印だけ」に替える（止めの判定は
 /// 同じ transaction）。印が既に DB にある（daemon の入れ替えの後）なら何も書かない。巻き戻しの答えの後の確定は止める形を外す
 /// （止めの判定は印の transaction で済んだ。決定が後から来ても、run の終わりを先に書いたときと同じ扱い）。
@@ -495,7 +495,7 @@ pub(crate) enum Stage {
     RunEnd,
     /// WU の検査の後（`Completion::WorkUnitChecks`）。
     AfterChecks,
-    /// §26: 打ち切りの巻き戻し（答えの後に `Resume` を送り直す）。
+    /// §27: 打ち切りの巻き戻し（答えの後に `Resume` を送り直す）。
     Rollback,
 }
 
@@ -545,7 +545,7 @@ impl RepairFinishRuns {
     /// 入口の判断: `run_id` の `stage` の答えが揃っていれば `None`（確定へ進む）。`wait_here`（試験の既定。本番は常に `false`。
     /// §24: dispatcher の `git_wait_here` が `TestHooks::git_off_tick` から読んで渡す）はその場で読んで `None`。
     /// それ以外は `Some(job)` を返し、呼び元が送り直す完了を添えて [`RepairFinishRuns::start`] を呼び、何も書かずに返る。
-    /// §26: `pending`（この run の巻き戻し待ちの印の理由。[`pending_rollback`]）があれば、読まずに印の答えを置いて
+    /// §27: `pending`（この run の巻き戻し待ちの印の理由。[`pending_rollback`]）があれば、読まずに印の答えを置いて
     /// （[`RepairFinishRuns::mark_pending`]）`None`。
     pub(crate) fn needs_wait(
         &mut self,
@@ -604,7 +604,7 @@ impl RepairFinishRuns {
         );
     }
 
-    /// §26: 打ち切りの巻き戻しの worker を起こす（段 [`Stage::Rollback`]）。巻き戻しは作業ツリーの lock を持ってから `waiting`
+    /// §27: 打ち切りの巻き戻しの worker を起こす（段 [`Stage::Rollback`]）。巻き戻しは作業ツリーの lock を持ってから `waiting`
     /// （待ちが DB で今も立っているか、[`wait_reader`]）を読む（[`rollback_integration_repair`]）。答え（巻き戻しの結果と
     /// `checkpoint`）を置いた後に `send(resume)`（確定の段への送り直し）を呼ぶ。`wait_here`（試験の既定。本番は常に `false`、§24）はその場で巻き戻して送り直す。
     pub(crate) fn start_rollback<F: Send + 'static>(
@@ -627,7 +627,7 @@ impl RepairFinishRuns {
         );
     }
 
-    /// §26: `run_id` の巻き戻し待ちの印が DB にある（daemon の入れ替えの後）。作業ツリーを読まずに答え（[`Reading::Pending`]）を置き、
+    /// §27: `run_id` の巻き戻し待ちの印が DB にある（daemon の入れ替えの後）。作業ツリーを読まずに答え（[`Reading::Pending`]）を置き、
     /// 確定の段はそこから巻き戻しを待つ。
     pub(crate) fn mark_pending(
         &mut self,
@@ -644,7 +644,7 @@ impl RepairFinishRuns {
         self.launch(run_id, task_id, Stage::RunEnd, move || facts, None, true);
     }
 
-    /// §26: 印からやり直す run（[`RepairFinishRuns::mark_pending`]）の結果（[`restarted_result`]）。他の run はそのまま。
+    /// §27: 印からやり直す run（[`RepairFinishRuns::mark_pending`]）の結果（[`restarted_result`]）。他の run はそのまま。
     pub(crate) fn restarted(
         &self,
         run_id: &str,
@@ -761,7 +761,7 @@ impl RepairFinishRuns {
 mod tests {
     use super::*;
 
-    /// §26: daemon の入れ替えの後に印からやり直す run は、検査の後の不合格で決まった打ち切り（印の理由が `work_unit_failed`、
+    /// §27: daemon の入れ替えの後に印からやり直す run は、検査の後の不合格で決まった打ち切り（印の理由が `work_unit_failed`、
     /// `result.json` は done）を検査の不合格と同じ形（`Terminal::Error{retryable: true}`）で確定し直す（検査は巻き戻したかもしれない
     /// 作業ツリーでやり直さない）。他の理由・done でない結果は変えない。tick の試験は result.json の理由が `result_untrusted` の run
     /// だけを通るので検出できない。

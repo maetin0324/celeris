@@ -13,7 +13,7 @@ use super::*;
 
 /// §25: 完了処理の git の上限と、上限に達した git の失敗の扱い。
 mod limits;
-/// §26: 打ち切りの巻き戻しを tick の外で待ち、待ちを DB に置く。
+/// §27: 打ち切りの巻き戻しを tick の外で待ち、待ちを DB に置く。
 mod rollback;
 
 fn repair_unit(store: &Arc<SqliteStore>, task: &Task) -> task_core::WorkUnitRow {

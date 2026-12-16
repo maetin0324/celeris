@@ -27,8 +27,8 @@ updated: 2026-12-16
 
 ## 決めたこと（ADR 付記 A の要約）
 
-- A1 入れ替え: `skills/.sync/run.<時刻>.<pid>/new/` に全 skill を写してから、skill ごとに `skills/<name>` を `…/old/<name>` へ rename し、
-  new を `skills/<name>` へ rename する（2 つ目が落ちたら old を戻して exit 1）。前回までの残り（`skills/.sync/*` と旧い `.<name>.sync-tmp`）は
+- A1 入れ替え: `skills/.sync/run.<時刻>.<pid>/new/` に全 skill を写してから、既存の `skills/<name>` は dir ごとは入れ替えず、
+  file を 1 つずつ rename で上書きし、release に無い file は最後に消す（どこで落ちても dir は空・欠けにならない。`.nfs*` は commit に入れない）。前回までの残り（`skills/.sync/*` と旧い `.<name>.sync-tmp`）は
   始めに消し、消せなくても失敗にしない。`sd_sync_cos_skills` は最大 3 回、5 秒あけて写し直す。
 - A2 知らせるまでの時間: その daemon の process が 300 秒続けて合わないと見たら知らせる。
 - A3 数え方: source key は止まりの通し番号 `cos:skill-hold:<n>`。n は notice store の既存の key から決める（最大の n に `:resolved` が無ければ同じ n）。
@@ -44,7 +44,7 @@ updated: 2026-12-16
 - `cos-skill-sync-nfs adr: 付記 A（…）` — ADR 2026-11-11-cos-skill-sync に付記 A1〜A6 を足した（実装より先に commit）。
 - `cos-skill-sync-nfs repro: …` — 直す前の code で落ちる試験を足した。
   - `scripts/selfdeploy/tests/sync_skills.sh`: `.nfs*` を消せない偽の `rm`（NFS の silly rename と同じ振る舞い）を PATH に置いた写し、
-    入れ替えの 2 つ目の rename が落ちる偽の `mv`、1 回だけ落ちる `mv` での `sd_sync_cos_skills` のやり直し。
+    写しの途中で script を SIGKILL する偽の `mv`（kill 後も全 file が残り、もう一度走らせると揃う）、1 回だけ落ちる `mv` での `sd_sync_cos_skills` のやり直し。
   - `crates/task-dispatch/src/dispatcher/tests/cos_skill_hold.rs`（4 件）: 同じ組の 2 回目の止まり・300 秒未満の止まり・tick と再起動・CoS を通さない届け先。
   - `cos_launch_wire.rs` の CoS launch の config を `launch_config` に出した（再起動の模擬で同じ config を入れ直すため）。
 - `cos-skill-sync-nfs fix: …`
@@ -104,10 +104,15 @@ main（blocked-infra-unit-retry record、進捗だけ）に rebase した後に�
     Discord に「CoS 不在のため直接通知」が 1 件ずつ出る。解けたら GUI の通知に「…CoS の run を再開しました」が 1 件出る。
   - `skills/.sync/` に残りがあっても不具合ではない（次の写しが消す）。
 
+## 再 review（2026-12-16 attempt 2）
+
+条件 3 の不備（dir の 2 つの rename の間の SIGKILL で dir が欠ける）を、file ごとの rename に改めて直した（ADR A1 手順 4・7）。`bash scripts/selfdeploy/tests/sync_skills.sh` は exit 0（SIGKILL・`.nfs*`・1 回だけ失敗の 3 経路）。提出時の HEAD の test-affected・clippy・fmt は下の「再 review の検査」に書く。
+
 ## 未解決
 
 - rm が落ちたときに `.nfs*` の file を開いていた process は未確認（本番の log に記録が無い）。
-- 2 つの rename の間に promote.sh が SIGKILL されたときだけ `skills/<name>` が欠けたまま残る（もう一度走らせれば揃う。その間は A2 の知らせが出る）。
+- 写しの途中で落ちると、古い file と新しい file が混ざった状態で残る（dir は欠けない。もう一度走らせれば揃う。その間は A2 の知らせが出る）。
+- 旧い `.<name>.sync-tmp` を退ける分岐の撤去: 旧い sync-skills.sh を走らせる release（current と rollback の先）が無くなったら selfdeploy の担当（cluster-hpc）が消す（ADR A1 手順 7）。
 - 300 秒の数えは process の中の値なので、止まりの間に daemon が入れ替わるたびに最大 300 秒遅れる（重ねて知らせることは無い）。
 - 止まりの間に、どの daemon も「合った」を見ないまま別の止まりが始まると、同じ止まりとして数える（知らせは前の 1 件のまま）。
 

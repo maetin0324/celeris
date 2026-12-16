@@ -3114,6 +3114,7 @@ pub(super) fn promote_cos_digest_to_ts(
 }
 
 mod account_auth_failure;
+mod blocked_infra_retry;
 mod build_cache;
 mod class_route;
 mod cleanup_and_disk;

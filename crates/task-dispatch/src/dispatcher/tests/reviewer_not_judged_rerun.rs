@@ -120,7 +120,7 @@ impl WorkerAdapter for NotJudgedAdapter {
 }
 
 /// worker run（reviewer でない run）の数。
-fn worker_runs(store: &SqliteStore, task: TaskId) -> usize {
+pub(super) fn worker_runs(store: &SqliteStore, task: TaskId) -> usize {
     store
         .events_for(task)
         .unwrap()
@@ -129,7 +129,10 @@ fn worker_runs(store: &SqliteStore, task: TaskId) -> usize {
         .count()
 }
 
-fn transition_triggers(store: &SqliteStore, task: TaskId) -> Vec<(Status, Status, String)> {
+pub(super) fn transition_triggers(
+    store: &SqliteStore,
+    task: TaskId,
+) -> Vec<(Status, Status, String)> {
     store
         .events_for(task)
         .unwrap()
@@ -142,14 +145,14 @@ fn transition_triggers(store: &SqliteStore, task: TaskId) -> Vec<(Status, Status
 }
 
 /// 木の試験の root（compound、`max_retries = 0`。子は親の `max_retries` を継ぐので、子は reviewer の 1 回の不合格で failed になる）。
-fn tree_root(dir: &std::path::Path, max_retries: u32) -> Task {
+pub(super) fn tree_root(dir: &std::path::Path, max_retries: u32) -> Task {
     let mut root = compound_task(dir);
     root.budget.max_retries = max_retries;
     root
 }
 
 /// reviewer の条件を受け入れに持つ kind task の unit（子 task `Child <key>`、gate atomic）。
-fn reviewed_task_unit(key: &str, stage: &str) -> serde_json::Value {
+pub(super) fn reviewed_task_unit(key: &str, stage: &str) -> serde_json::Value {
     let mut u = super::tree::task_unit(key, stage, &[], "true");
     u["acceptance"] = serde_json::json!([serde_json::to_value(task_core::Criterion {
         text: format!("{key} の成果物を reviewer が確かめる"),
@@ -161,7 +164,11 @@ fn reviewed_task_unit(key: &str, stage: &str) -> serde_json::Value {
 
 /// 決定を待って止めた仕事がある木は `ready` の task を残すので `idle` にならない。run・判定が 50 tick 続けて無ければ落ち着いたと
 /// みなす（`tree_replan.rs` と同じ。tick の間の待ちは `start_paused` の仮想の時計）。
-async fn run_until_quiet(d: &mut Dispatcher, store: &Arc<SqliteStore>, max_ticks: usize) {
+pub(super) async fn run_until_quiet(
+    d: &mut Dispatcher,
+    store: &Arc<SqliteStore>,
+    max_ticks: usize,
+) {
     let mut quiet = 0;
     for _ in 0..max_ticks {
         let r = d.tick().unwrap();
@@ -183,7 +190,7 @@ async fn run_until_quiet(d: &mut Dispatcher, store: &Arc<SqliteStore>, max_ticks
     panic!("the dispatcher never settled");
 }
 
-fn children_titled(store: &SqliteStore, root: TaskId, key: &str) -> Vec<Task> {
+pub(super) fn children_titled(store: &SqliteStore, root: TaskId, key: &str) -> Vec<Task> {
     let mut out: Vec<Task> = store
         .children(root)
         .unwrap()
@@ -194,7 +201,7 @@ fn children_titled(store: &SqliteStore, root: TaskId, key: &str) -> Vec<Task> {
     out
 }
 
-fn tree_infra_notes(store: &SqliteStore) -> Vec<task_core::Notification> {
+pub(super) fn tree_infra_notes(store: &SqliteStore) -> Vec<task_core::Notification> {
     store
         .notification_recent(50)
         .unwrap()

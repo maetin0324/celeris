@@ -142,6 +142,7 @@ updated: 2026-12-16
 - 直した後: 同じ command は 3 件 pass（exit 0、2.7 s）。関係する既存の試験 `cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(phase_input_offtick_) | test(health_base_) | test(/health_review::check_item/) | test(health_enforce) | test(health_limits) | test(integration_check) | test(/dispatcher::tests::work_units::/) | test(stage_reopen) | test(stalled_replan) | test(tree_branches) | test(integration_ready_race) | test(drain_hand_off) | test(review_input_offtick_) | test(/checkpoint::/) | test(target_sync) | test(scope_checks)'` は 244 件 pass・exit 0（`artifacts/phase-health-related.log`）。`target_base_tests.rs`（health_base_ の 9 件）・`health_enforce`・`health_limits_integration` の assert は変えていない。
 - `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: 最初の形は dispatcher.rs の本体の行（2035 > 許容 2032）で exit 1。`IntegrationRun` を `phase_integration.rs` へ移した後は verdict=pass、new=0・worsened=0、exit 0（`artifacts/phase-health-health.log`）。
 - `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（`artifacts/phase-health-clippy.log`）。`cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/test-affected.sh`（commit 件名 `phase-health record: 決定・試験の結果・直す前の再現を ADR と進捗に書く` の HEAD で実行。その後の差分はこの進捗の記録だけ）: 対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。exit 0。nextest 4272 件 pass・11 件 skipped（811 s）、repo-health は verdict=pass・new=0・worsened=0、script bundle SKIP 0 件、全体 1252 s（`artifacts/phase-health-affected.log`）。
 - この unit では main を取り込んでいない（取り込みは close-out）。
 
 ### survey16 の提出時点

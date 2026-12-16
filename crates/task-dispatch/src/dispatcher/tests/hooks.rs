@@ -37,6 +37,15 @@ pub(in crate::dispatcher) struct TestHooks {
     pub(in crate::dispatcher) repair_git_limits: Option<crate::repair_finish::GitLimits>,
 }
 
+/// ADR 2026-12-13-tick-git-nfs-stall §25: 試験の中では切れない上限（nextest は 1 件を 600 s で止める）。repair の完了処理の git が最後に
+/// 返る試験（試験が gate を開けて返させる・速い local の git）が [`TestHooks::repair_git_limits`] に渡す。本番の読みの上限 30 s の
+/// ままだと、host の I/O の停滞で 1 本の git が 30 s を超えたときに「作業ツリーが読めない」と確定し、試験が待つ git は起きない。
+pub(in crate::dispatcher) const REPAIR_GIT_NEVER_CUT: crate::repair_finish::GitLimits =
+    crate::repair_finish::GitLimits {
+        read: Duration::from_secs(3600),
+        write: Duration::from_secs(3600),
+    };
+
 /// ADR 2026-12-13-tick-git-nfs-stall §24: tick の外の git の待ち方は `TestHooks::git_off_tick` の 1 つから読む（既定はその場で待つ、
 /// `true` は本番と同じ見送り）。tick の始めの写しを経ずに、hook を変えた直後の入口がその値を見る。守る不変条件: 切替の正本が
 /// 1 つで、owner の struct の欄を別に置かない（structure_guard の D6 と合わせて）。他の試験は tick を回して間接に見るので、写しが

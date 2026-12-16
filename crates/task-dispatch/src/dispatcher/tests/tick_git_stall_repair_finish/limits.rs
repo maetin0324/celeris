@@ -7,45 +7,21 @@
 //! `integration_repair_exhausted_*` は速い local の git を使うので、git が最後まで返らない場合を検出できない。
 //!
 //! 偽の git は gate が開くまで返らないので、上限に達することと結果は時刻に依らない。`OUTLAST` は「返らない」を失敗として報告する
-//! ための観測の上限で、成否を経過時間で決めない。
+//! ための観測の上限で、成否を経過時間で決めない。短い上限は確かめる段だけに当て、他の段は試験の中で切れない上限
+//! （`REPAIR_GIT_NEVER_CUT`）で走らせる。止める git より前の本物の git が host の停滞で先に打ち切られ、止める git が起きないことを避ける。
+use super::super::hooks::REPAIR_GIT_NEVER_CUT;
 use super::super::target_sync::commit_file;
-use super::super::tick_git_stall_cleanup::tick_waited_longer_than;
 use super::*;
-use crate::repair_finish::{
-    GIT_LIMITS, GitLimits, RepairFacts, RepairJob, rollback_integration_repair,
-};
-
-/// 「tick が返らない」を失敗として報告するまでの観測の上限（上限つきの git は、短い上限 + `KILL_GRACE` 5 s で返る）。
-const OUTLAST: Duration = Duration::from_secs(30);
+use crate::repair_finish::{GitLimits, RepairFacts, RepairJob, rollback_integration_repair};
 
 /// tick の試験で上限に達させる git の上限（偽の git は gate が開くまで返らないので、必ずこの上限で打ち切られる）。短い上限を当てる
-/// 段（読み・書き込み）では、止める git をその段の最初の git か、前の git が本番の上限（30 s）で走る git にする。止める git より前の
-/// 本物の git が負荷で先に打ち切られ、止めた git の印が出ないことを避ける。
+/// 段（読み・書き込み）では、止める git をその段の最初の git にする。
 const CUT: Duration = Duration::from_millis(500);
 /// 表の試験の上限（表の各行だけに当てる。止める git の前の本物の git が先に打ち切られても結果は同じ失敗）。
 const TABLE_CUT: GitLimits = GitLimits {
     read: Duration::from_millis(300),
     write: Duration::from_millis(300),
 };
-
-/// tick を回し、`done` が真になるまで待つ（出来事待ち）。どの tick も `OUTLAST` の内に、gate を開けずに返る。
-async fn tick_within_limit_until(
-    d: &mut Dispatcher,
-    gate: &GitGate,
-    mut done: impl FnMut() -> bool,
-) {
-    for _ in 0..ROUNDS {
-        assert!(
-            !tick_waited_longer_than(d, gate, OUTLAST),
-            "返らない git でも tick は git の上限の内に返る"
-        );
-        if done() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the condition never held");
-}
 
 /// 結果を信じられない repair の run（作業ツリーが repair の前の commit を含まない）の確定: 巻き戻しの `reset --hard` が SIGKILL でも
 /// 終わらず返らないとき、その確定の tick は上限の内に返り、同じ tick が巻き戻しの失敗（`fallback = false`・`rollback_to_sha` なし）を
@@ -58,14 +34,14 @@ async fn tick_git_stall_repair_finish_rollback_that_never_returns_is_cut_off_as_
     d.test_hooks.git_off_tick = true;
     d.test_hooks.repair_git_limits = Some(GitLimits {
         write: CUT,
-        ..GIT_LIMITS
+        ..REPAIR_GIT_NEVER_CUT
     });
     let gate = GitGate::install(&format!("reset --hard {before}"));
     gate.ignore_kill();
     gate.arm();
 
     // 止まった git の印が出た tick が、巻き戻しを起こした確定の tick。
-    tick_within_limit_until(&mut d, &gate, || gate.blocked() > 0).await;
+    tick_until(&mut d, &gate, &store, &task, || gate.blocked() > 0).await;
     assert_eq!(
         exhaustions(&store, &task),
         vec![(false, None)],
@@ -79,7 +55,7 @@ async fn tick_git_stall_repair_finish_rollback_that_never_returns_is_cut_off_as_
     assert_eq!(store.get(task.id).unwrap().unwrap().attempts, task.attempts);
     assert_eq!(git_out(&wt, &["rev-parse", "HEAD"]), moved);
 
-    assert!(!tick_waited_for_git(&mut d, &gate));
+    tick_until(&mut d, &gate, &store, &task, || true).await;
     assert_eq!(gate.blocked(), 1, "巻き戻しをやり直さない");
     assert_eq!(exhaustions(&store, &task), vec![(false, None)]);
     gate.release(1);
@@ -96,15 +72,18 @@ async fn tick_git_stall_repair_finish_read_that_never_returns_is_cut_off_as_a_fa
     d.test_hooks.git_off_tick = true;
     d.test_hooks.repair_git_limits = Some(GitLimits {
         read: CUT,
-        ..GIT_LIMITS
+        ..REPAIR_GIT_NEVER_CUT
     });
     // 読みの最初の git（作業ツリーの branch）を止める。
     let gate = GitGate::install("symbolic-ref --quiet --short HEAD");
     gate.ignore_kill();
     gate.arm();
 
-    tick_until_blocked(&mut d, &gate, 1).await;
-    tick_until(&mut d, &gate, || !exhaustions(&store, &task).is_empty()).await;
+    // `kill` を無効にしたので、打ち切られた後も止まった git の印は必ず出る（印が出る前に上限が切れても結果は同じ）。
+    tick_until(&mut d, &gate, &store, &task, || {
+        gate.blocked() > 0 && !exhaustions(&store, &task).is_empty()
+    })
+    .await;
     assert_eq!(exhaustions(&store, &task), vec![(false, None)]);
     let run_id = repair_unit(&store, &task)
         .last_run_id
@@ -124,8 +103,8 @@ async fn tick_git_stall_repair_finish_read_that_never_returns_is_cut_off_as_a_fa
 }
 
 /// 表の試験の repo: branch の上に `before` と、その後の commit を積む（作業ツリーは clean・branch の上・rebase の途中でない）。
-/// 打ち切りが無ければ、巻き戻しは `before` へ戻して成功し、読みは結果を信じる。job の上限は本番の値（前提の確かめに使う）で、
-/// 表の各行は [`TABLE_CUT`] にした写しを使う。
+/// 打ち切りが無ければ、巻き戻しは `before` へ戻して成功し、読みは結果を信じる。job の上限は試験の中で切れない値（前提の確かめに
+/// 使う）で、表の各行は [`TABLE_CUT`] にした写しを使う。
 fn table_job() -> (tempfile::TempDir, RepairJob, String) {
     let repo = tempfile::tempdir().unwrap();
     init_test_repo(repo.path());
@@ -137,7 +116,7 @@ fn table_job() -> (tempfile::TempDir, RepairJob, String) {
         branch,
         before,
         moved.clone(),
-        GIT_LIMITS,
+        REPAIR_GIT_NEVER_CUT,
     );
     (repo, job, moved)
 }

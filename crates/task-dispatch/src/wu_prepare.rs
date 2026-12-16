@@ -203,7 +203,19 @@ impl WuPrepareRuns {
             Job::Scope(_) => Kind::Scope,
         };
         let key = (wu_id.to_string(), kind);
-        if self.flights.get(&key).is_some_and(|f| f.job != job) {
+        if let Some(flight) = self.flights.get_mut(&key).filter(|f| f.job != job) {
+            // 同じ WU の用意は同じ場所に書く（WU の worktree、範囲の基点の一時 index `celeris-wu-bases/<wu>/index`）。走っている
+            // worker を表から外して 2 本目を起こすと、2 本が同じ index の `index.lock` を取り合って失敗し、続けば WU は
+            // `prepare_failed` で止まる。走っている間は見送り、終わった後の入口が今の仕事でやり直す（ADR tick-git-nfs-stall §25 付記）。
+            flight.collect(wu_id, wait_here);
+            if flight.is_running() {
+                tracing::debug!(
+                    work_unit_id = wu_id,
+                    ?kind,
+                    "work unit prepare: the job changed; waiting for the running worker before preparing again"
+                );
+                return None;
+            }
             tracing::debug!(
                 work_unit_id = wu_id,
                 ?kind,
@@ -296,6 +308,15 @@ impl WuPrepareRuns {
             if key.0 == wu_id {
                 flight.collect(wu_id, true);
             }
+        }
+    }
+
+    /// 試験用: `wu_id` の範囲の基点の worker が用意している仕事（表にあるもの）。
+    #[cfg(test)]
+    pub(crate) fn scope_job(&self, wu_id: &str) -> Option<&ScopeJob> {
+        match &self.flights.get(&(wu_id.to_string(), Kind::Scope))?.job {
+            Job::Scope(job) => Some(job),
+            Job::Workspace(_) => None,
         }
     }
 

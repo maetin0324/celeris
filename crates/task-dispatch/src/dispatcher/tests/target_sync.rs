@@ -1708,6 +1708,8 @@ async fn target_sync_pre_review_sync_remote_records_skip_without_local_git() {
     );
 }
 
+/// 同期の衝突で統合の repair の WU を起こした task。完了処理の git は試験の中で切れない上限で走る（§25 の `limits.rs` だけが、
+/// 確かめる段の上限を短くする）。
 pub(super) fn exhausted_fixture(
     adapter: Arc<dyn WorkerAdapter>,
 ) -> (
@@ -1728,6 +1730,7 @@ pub(super) fn exhausted_fixture(
     set_check(&mut task, ":".into());
     store.insert(&task).unwrap();
     let mut d = worktree_dispatcher(store.clone(), adapter, ws.path(), None);
+    d.test_hooks.repair_git_limits = Some(super::hooks::REPAIR_GIT_NEVER_CUT);
     let wt = d.local_worktree_for(&task).unwrap();
     wt.ensure_blocking().unwrap();
     let before = commit_file(&wt.dir, "README.md", "task\n");

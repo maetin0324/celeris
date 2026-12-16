@@ -113,7 +113,7 @@ pub(super) async fn inject_h3(
             let mut c = controller.lock().map_err(|_| "cdp_unavailable")?;
             c.controller_command("Network.enable", json!({}), Some(&own))
                 .map_err(|_| "navigation_failed")?;
-            c.begin_login_navigation(&own, Duration::from_secs(15))
+            c.begin_login_navigation(&own, crate::browser_cdp_sink::LOGIN_NAVIGATION_TIMEOUT)
                 .map_err(|_| "navigation_failed")?;
             let nav = c
                 .controller_command(

@@ -74,7 +74,7 @@ commit（件名）:
     tick の読みは「the condition never held」）。既存の 4 件は pass。
   - `in_rebase` の答え無しを「rebase の途中でない」に畳む変異（`.ok().flatten()`）: 表の 2 件が `rev-parse --git-path rebase-merge` の行で落ちた。
 - 作成の途中の版では、tick の読みの試験が読みの 6 本目（`merge-base --is-ancestor`）を止め、読みの上限を 2 s にしていた。load average 52 の下で
-  1 回、止める git より前の本物の git が先に打ち切られ、止めた git の印が出ずに落ちた（3 回中 1 回）。止める git を読みの最初の git（`symbolic-ref`）に替え、前の
+  1 回、止める git より前の本物の git が先に打ち切られ、止めた git の印が出ずに落ちた（その版の 5 回の実行のうち 2 回）。止める git を読みの最初の git（`symbolic-ref`）に替え、前の
   git が短い上限で打ち切られる余地を無くした。表の試験も、打ち切りが無い前提の確かめは本番の上限で走らせる形にした。
 - `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`: exit 0、verdict pass、finding 739 件はすべて existing（new 0・worsened 0）。
 - 受け入れ条件の検査（test-affected・clippy・fmt）の結果は下の「提出時の HEAD の検査」。
@@ -113,3 +113,24 @@ DB・config・systemd の変更は無い。git が答える間の挙動は変わ
    設計 review で扱う。
 
 ## 提出時の HEAD の検査
+
+この task の 3 commit は、作業の途中で main が進んだ（reviewer-supply-limit の 6 commit と offtick-switch-unify の記録）ので main の先頭に rebase した
+（衝突なし）。提出時の HEAD は commit『repair-finish-git-limit record: 提出時の HEAD の検査の結果を進捗に書く』（この節を書く commit。code は
+その前の commit『repair-finish-git-limit record: ADR §25 と進捗を書く』と同じ）。main との merge-base は cdde83714512fb05d3fe81dd81e8c95a5a02114e
+（main の先頭、commit『offtick-switch-unify record: release gate の差し戻し…』）。
+
+rebase の前の HEAD（基準は当時の main の先頭 74d8ba83293e1e8abcbfcaf26063d0902b300ad5。code の差分は rebase の後と同じ）で実行:
+- `bash scripts/dev/test-affected.sh`: exit 0（2717 s、load average 30〜45）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
+  nextest 4255 passed・11 skipped（730 s）、script bundle の SKIP 0 件、repo health は new 0・worsened 0。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/check-health.sh --base $(git merge-base HEAD main)`: exit 0、verdict pass、finding 739 件はすべて existing（new 0・worsened 0）。
+- `cargo nextest run -p task-dispatch -E 'test(tick_git_stall_repair_finish) | test(integration_repair) | test(untaken_answer) | test(git_wait_here) |
+  test(structure_guard) | test(needed_before_hold_settle_race)'`: 54 passed。
+- `sh scripts/dev/progress-index.sh --check`: exit 0。
+
+rebase の後の HEAD で実行:
+- `bash scripts/dev/test-affected.sh`: この run の壁時計の残りに合わせて `timeout 1150` で走らせ、1150 s で打ち切られた（exit 124。load average 62、
+  build の後の nextest の途中。打ち切りまでに出た試験の失敗の行は 0）。結果は未確認。celeris の受け入れの検査（条件 0）が同じ command を再実行する。
+- `cargo fmt --all -- --check`: exit 0。clippy は rebase の後には走らせていない（rebase は main の task-ops・task-api・task-dispatch の他の file の
+  変更を取り込んだだけで、この task の差分の file と重ならない）。
+

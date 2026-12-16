@@ -61,7 +61,7 @@ fn child_commits(repo: &std::path::Path, branch: &str, child: TaskId) -> usize {
 }
 
 /// 段階 s1 = leaf a、段階 s2 = leaf b + 子 c（`tree_branches.rs` の `integration_merges_child_task_branch` と同じ木）で、
-/// 段の統合の開始の `worktree add`・子の基点の `rev-parse`・子の commit・統合の後の `worktree remove` を止める。どの tick も返り、
+/// 段の統合の開始の `worktree add`・子の基点の `rev-parse`・子の commit の仕事の最初の git・統合の後の `worktree remove` を止める。どの tick も返り、
 /// git が返った後の tick が止めない場合と同じ結果（子の基点 = s1 の統合の HEAD、s2 の merged = b・c、子の commit は 1 つ、worktree は
 /// 消える）になる。直す前の code では開始・基点・commit の git を tick が待ち、観測の上限（5 s）で見張りが gate を開けて落ちる。
 #[tokio::test]
@@ -86,9 +86,13 @@ async fn tick_git_stall_phase_integration_tree_git_runs_off_the_tick() {
     d.test_hooks.git_off_tick = true;
     d.test_hooks.before_integration_start = Some(remove_task_worktree);
     let root_tree = ws.path().join(root_id.to_string()).join("tree");
+    // 止める git: 段の統合の開始の `worktree add`、子の基点の `rev-parse`、done の子の commit の仕事の最初の git（commit の前の
+    // HEAD の読み。子の作業ツリー `<ws>/<child>/tree` で daemon の固定の作者で読む）、統合の後の `worktree remove`。
     let gate = GitGate::install(&format!(
-        "add {tree} celeris/{root_id} \"*|*\" rev-parse --verify --quiet refs/heads/celeris/{root_id} \"*|*\" -m task/\"*\": Child c \"*|*\" worktree remove --force",
+        "add {tree} celeris/{root_id} \"*|*\" rev-parse --verify --quiet refs/heads/celeris/{root_id} \"*|*\" -C {ws}/\"*\"/tree {author} rev-parse --verify --quiet HEAD \"*|*\" worktree remove --force",
         tree = root_tree.display(),
+        ws = ws.path().display(),
+        author = "-c core.quotePath=false -c user.name=celeris -c user.email=celeris@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null",
     ));
     gate.arm();
     let mut released = 0;
@@ -104,13 +108,15 @@ async fn tick_git_stall_phase_integration_tree_git_runs_off_the_tick() {
     d.settle_workspace_cleanup();
 
     let blocked = gate.blocked_args();
+    let child = child_of(&store, root_id, "c");
+    let child_tree = ws.path().join(child.id.to_string()).join("tree");
     for (what, needle) in [
         (
             "the integration start",
             format!("add {}", root_tree.display()),
         ),
         ("the child base", format!("refs/heads/celeris/{root_id}")),
-        ("the child commit", "-m task/".to_string()),
+        ("the child commit", format!("-C {} ", child_tree.display())),
         (
             "the cleanup after the integration",
             "worktree remove --force".to_string(),
@@ -126,7 +132,6 @@ async fn tick_git_stall_phase_integration_tree_git_runs_off_the_tick() {
         .integrated_commit
         .clone()
         .expect("s1 integrated");
-    let child = child_of(&store, root_id, "c");
     assert_eq!(
         child.tree.as_ref().and_then(|t| t.base_commit.as_deref()),
         Some(s1_head.as_str()),

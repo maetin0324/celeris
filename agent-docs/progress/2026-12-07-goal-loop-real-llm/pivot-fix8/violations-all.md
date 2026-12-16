@@ -62,7 +62,8 @@ updated: 2026-12-16
   - `cargo nextest run -p task-core -E 'test(strategy)'` → exit 0、69 件 pass。
   - `cargo nextest run -p celerisctl -p task-ops -p task-api -E 'test(returned_reason_next_run_all_violations_) or test(strategy)'` → exit 0、67 件 pass。
   - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
-  - `bash scripts/dev/test-affected.sh` → 結果は下の「test-affected」に書く。
+  - `bash scripts/dev/test-affected.sh`（commit「violations-all record: 」の HEAD）→ exit 0、2077 秒。nextest 9142 件 pass・36 件 skip、
+    test-ts-verify 20 件 pass、web の型検査と unit は通った（task-core の変更でほぼ全 crate が対象）。
 
 ## 試験
 

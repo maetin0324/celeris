@@ -1,10 +1,12 @@
 ---
 title: pivot-fix8 checkpoint-hold — 次の版の文書 task の間と承認の後も、旧 root の途中評価で案件を blocked にしない
 tasks: [01M9Z1XY8X1MKDSJEQMCE2E082]
-status: running
+status: done
 updated: 2026-12-16
 ---
 # pivot-fix8 checkpoint-hold（WU、(d) の修正）
+
+完了日: 2026-12-16
 
 2026-12-16。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記 pivot-fix8 D3（と同じ節の「実装の補記」）
 のとおり、control-ts の規則 6b（`pc/checkpoint/evaluate`）の候補から、review 不合格で終わり規則 9b が次の版を頼んだ
@@ -89,39 +91,32 @@ strategy root を外した。driver.py は変えていない。
 
 - 無し。
 
-## 再検査 2026-12-16（all-targets の check と範囲の check が両立しない。計画の問題として申告）
+## 再検査 2026-12-16（前の版の check 2 が範囲の check と両立しなかった件。計画の版で解消）
 
-結論: この WU の check 2（`cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all -- --check`）は、
-範囲の check 3（許可 path の正規表現）を守ったままでは通せない。落ちる lint はすべて範囲外の 4 crate の既存の code にある。
-この WU の実装は変えていない。done を返さず、計画の問題（plan_issue）として申告する。
+前の版の check 2（`cargo clippy --workspace --all-targets -- -D warnings`）は、範囲外の 4 crate（campaign・celeris・task-api・
+task-worker）の試験の code にある既存の lint 13 件（base と差分ゼロ）で exit 101 になり、範囲の check と両立しなかった。
+この WU は計画の問題として申告し、実装は変えなかった。13 件は main の取り込みと一緒に親の task が扱い、この task では直さない。
 
-- `cargo clippy --workspace --all-targets --keep-going --message-format=short -- -D warnings`: exit 101（39 秒）。
-  エラーは次の 13 件で、task-dispatch・control-ts・この WU の変えた file には 0 件。
-  - `crates/campaign/src/ops_r1_intake_tests.rs:336`（`type_complexity`）
-  - `crates/campaign/tests/long_horizon_bench.rs:222`（`explicit_counter_loop`）
-  - `crates/campaign/tests/support_cases/mod.rs`（`duplicate_mod`。test `cap_probe`・`lock_cli`・`lock_execution`・`lock_grading` が落ちる）
-  - `crates/celeris/src/model_discovery/tests.rs:67`、`crates/celeris/tests/cap_probe_real_daemon.rs:72`、
-    `crates/celeris/tests/ops_r1_measure.rs:38`（`empty_line_after_doc_comments`）
-  - `crates/task-api/tests/parent_checkpoint_live.rs:664`、`parent_checkpoint_pivot_chain.rs:415`、
-    `parent_checkpoint_shadow.rs:574`（`double_ended_iterator_last`）、`parent_checkpoint_shadow.rs:772`・`:978`（`needless_borrows_for_generic_args`）
-  - `crates/task-worker/src/adapter.rs:600`（`type_complexity`）、`crates/task-worker/src/cluster_login/tests.rs:1336`（`manual_contains`）
-- `git diff --exit-code "$CELERIS_WU_BASE" -- crates/campaign crates/celeris crates/task-api crates/task-worker`: exit 0（4 crate とも差分ゼロ）。
-  lint は base からある。repo の標準の検査（`cargo clippy --workspace -- -D warnings`）は test の target を見ないので base でも通る。
-- check 3 の許可 path は `crates/task-core/src/parent_checkpoint`・`crates/task-ops/src/(project_snapshot|project_controller_view)`・
-  `crates/task-dispatch/src/(checkpoint|project_controller|dispatcher/(project_decider_ts|project_wake|tests/))`・control-ts の
-  project_controller・ADR・この進捗だけで、上の 4 crate を含まない。lint を直すと check 3 が落ちる。
-- この WU の範囲の検査（提出時の HEAD で実行）:
-  - `cargo clippy -p task-dispatch --all-targets -- -D warnings`: exit 0（新しい試験 `checkpoint_during_next_version.rs` を含む）。
-  - `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
-  - `sh "$CELERIS_WU_SCOPE_PATHS"`: 変更 path は 8 件で、すべて check 3 の許可 path の中。
-  - celeris が前回の run の後に流した WU の check（同じ HEAD の実装）: index 0 `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/checkpoint_during_next_version_/)'`
-    exit 0、index 1 `bash scripts/dev/test-affected.sh` exit 0（1090 秒）、index 3（範囲）exit 0、index 4（repo-health）exit 0。
-    上の「test-affected は未完走」はこの結果で解消した（この run では test-affected を流していない）。
+この版の計画で check 2 は次に直った（本体は workspace、全 target は task-core・task-ops・task-dispatch・celerisctl だけ）:
+`cargo clippy --workspace -- -D warnings && cargo clippy -p task-core -p task-ops -p task-dispatch -p celerisctl --all-targets -- -D warnings && cargo fmt --all -- --check`
 
-計画への提案（どれか 1 つ）:
-1. check 2 を repo の標準の `cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check` にする。試験の lint まで見るなら
-   `cargo clippy -p task-dispatch --all-targets -- -D warnings` のように変えた crate だけにする（この WU では exit 0）。
-2. 上の 13 件を直す WU（範囲は上の file）を置き、この WU の check 2 をその後に回す。
-3. この WU の check 3 の許可 path に上の file を足す。
+この run では code を作り直していない（実装の commit は前の run のまま）。
 
-今回の commit 件名: `phase 1: checkpoint-hold の all-targets の check と範囲の check が両立しないことを記録する`。
+## この版の check の結果（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+
+- check 0 `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(/checkpoint_during_next_version_/)'`: exit 0（1 passed、4355 skipped）。
+- check 1 `bash scripts/dev/test-affected.sh`: この run では流していない（objective のとおり celeris の WU の check に任せる）。
+  前の版の同じ実装の HEAD では celeris の check で exit 0（1090 秒）。
+- check 2:
+  - `cargo clippy --workspace -- -D warnings`: exit 0。
+  - `cargo clippy -p task-core -p task-ops -p task-dispatch -p celerisctl --all-targets -- -D warnings`: exit 0。
+  - `cargo fmt --all -- --check`: exit 0。
+- check 3 `sh scripts/dev/progress-index.sh --check`: exit 0。
+- check 4（範囲）: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は 8 件で、すべて許可 path の中（exit 0）。
+- 変えない動きの確認（done_when 1）: `cargo nextest run -p task-core -p task-ops -p task-dispatch -E 'test(checkpoint_during_next_version) |
+  test(goal_loop_strategy_root_pivot) | test(goal_loop_eval_wake) | test(strategy_next) | test(parent_checkpoint) | test(project_controller)'`:
+  exit 0（79 passed）。
+- control-ts（done_when 2）: `corepack pnpm@12.6.0 -C control-ts typecheck`: exit 0。`corepack pnpm@12.6.0 -C control-ts test`: exit 0
+  （vitest 6 file・187 passed、node --test 47 pass）。版 12.6.0 は `control-ts/package.json` の `packageManager`。
+
+今回の commit 件名: `checkpoint-hold close: 計画の check の clippy の直りとこの版の check の結果を記録し、進捗を done にする`。

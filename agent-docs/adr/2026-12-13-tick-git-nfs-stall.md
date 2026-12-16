@@ -1366,3 +1366,98 @@ tick の外の worker を起こす入口は 5 つあり、試験で「起こし�
 ### 残り
 
 - §22 の本文（「結果を待つ間の状態」）は `set_git_wait_here` の名前で写しを説明している。§22 は書き換えず、この節が現状。
+
+## 25. repair-finish-git-limit: 統合の repair の完了処理の git を上限つきの起動に揃え、確定の tick に残る巻き戻しの止まりに上限を付ける（2026-12-16）
+
+task 01M9X57WCH344JV18FQ006PXA2（§22 の進捗 `2026-12-14-repair-finish-offtick.md` の「提案」2）。進捗: `agent-docs/progress/2026-12-16-repair-finish-git-limit.md`。
+巻き戻しを tick の外へ移すこと（同じ進捗の「提案」1）はこの節の範囲の外で、ここでは巻き戻しの git に上限を付ける所までを扱う。§22 の本文の
+「上限なし」の記述は書き換えず、この節が現状を書く。
+
+### 実装前 brief
+
+1. 原因: `crate::repair_finish::repair_git` は `std::process::Command::output()` で git を上限なく起こしていた。§22 で読みは worker に移ったが、
+   (a) 確定の段に残した打ち切りの巻き戻し（`rollback_integration_repair`。§22 の進捗の表の 8e）は tick の thread（`drain_completions`）で走り、
+   `reset --hard` などが NFS で返らなければ tick が返らない（heartbeat・handoff の応答が止まる。D1 の違反が残る）。(b) worker の読みが返らなければ、
+   worker と答え（`RepairFinishRuns` の flight）を抱え続け、run は lease の期限まで手元に残る。
+2. owner: `crate::repair_finish`（`repair_git`・`rollback_integration_repair`・`RepairFacts::read`）。上限つきの子の起動は §16・§19 の
+   `task_ops::changes::run`（入口は `changes::git`）。
+3. 再利用: `changes::git`（上限・process group への SIGKILL・`KILL_GRACE` 5 s の後の切り離し・`changes::detached_in` の数え方）、§19 の上限の値
+   `changes::GIT_TIMEOUT`・`changes::GIT_WRITE_TIMEOUT`、今の失敗の経路（`rollback_integration_repair` が `false` →
+   `IntegrationRepairExhausted { fallback: false, rollback_to_sha: None }` → `question: integration repair <key> needs manual inspection`）と、
+   作業ツリーが無いときの答え（結果を信じない・打ち切りは `(false, None)`）。試験は §22 の `GitGate`、§24 の `TestHooks` と `dispatcher/clock.rs` の読み口。
+4. 選択肢:
+   - **採用**: `repair_git` を `changes::git` に置き換え、上限は読み 30 s・書き込み 300 s（§19 の値）。上限に達した git（と起動の失敗）は「答え無し」とし、
+     その後の git は起こさない。巻き戻しは失敗（`false`）、読みは「作業ツリーが読めない」答え（作業ツリーが無いときと同じ）。
+   - 上限に達した読みを「結果を信じない」だけにして、確定の段で巻き戻しへ進める: 読めなかった作業ツリーに tick の thread からまた git（最大 9 本）を
+     起こす。NFS が止まったままなら tick がもう一度上限まで止まり、NFS が戻っていれば信じてよかった repair の結果を `reset --hard` で捨てうる。採らない。
+   - 上限に達した読みを次の tick でやり直す（配送の D3 の「不明」と同じ扱い）: task は worker が上限の内に失敗の答えを返すことを求める。やり直しは
+     返らない git ごとに切り離した git を 1 本ずつ増やす（§16 の「件数の上限は置かない」）。採らない。
+   - 巻き戻し全体に 1 つの期限を置く: `changes::run` の 1 本ずつの上限と別の時計が要り、上限の付け方の写しになる。採らない（下の「tick が止まりうる
+     時間」に 1 本ずつの上限の和を書く）。
+   - 巻き戻しの書き込みの上限を短くする（30 s）: NFS が遅いだけの `reset --hard` を打ち切ると `index.lock` と途中の作業ツリーが残り、人の確認になる。
+     §19 の書き込みの値（worktree の作成・片付けと同じ 300 s）のままにする。上限の値は変えない。
+5. 新しい状態・分岐・fallback・port: `repair_finish::GitLimits`（読み・書き込みの上限の組）と本番の値 `GIT_LIMITS`、`RepairJob::limits`（入口の
+   `Dispatcher::repair_wait` が `clock::repair_git_limits` から決めて job に入れる引数。owner の欄ではない）、`TestHooks::repair_git_limits`（試験だけ）。
+   答え無しの印 `NoAnswer`（module の中だけ）。`RepairFacts` の作業ツリーの事実を `Option<TreeFacts>` にした（`present: bool` と読めないときの既定値の
+   組を置き換えた。`None` は作業ツリーが無いか読めない）。fallback・切替の flag・config は無し。
+6. 撤去: `repair_git` の上限なしの `Command::output()`、`RepairFacts::present` と読めない作業ツリーの既定値の組、`repair_finish.rs` の doc の「上限なし」。
+7. 不変条件と試験: 下の「試験」。
+
+### 決定
+
+- **上限つきの起動。** `repair_git(dir, args, limit)` は `changes::git` を通す。§19 の組の環境（`-c core.quotePath=false`・`GIT_TERMINAL_PROMPT=0`・
+  `GIT_OPTIONAL_LOCKS=0`・`GIT_PAGER=cat`・`GIT_CONFIG_NOSYSTEM=1`、呼び出し元の `GIT_DIR` などを消す、stdin は null）も同じになる。答えた git の
+  読み方（成功の標準出力の trim、失敗の exit は「無い」）は変えない。
+- **上限の値（§19 のまま）。** 読み（`symbolic-ref`・`rev-parse`・`status`・`reflog`・`merge-base --is-ancestor`）は `changes::GIT_TIMEOUT` 30 s、
+  巻き戻しの書き込み（`rebase --abort`・`reset --hard`）は `changes::GIT_WRITE_TIMEOUT` 300 s。
+- **答え無し。** `changes::git` が起動できなかった（`None`）か打ち切った（`timed_out`）git は答え無しとし、warn
+  `integration repair git gave no answer within its limit; treated as a failure`（`dir`・`command`・`limit_secs`・`started`）を出す。SIGKILL で
+  終わらなかった git は §16 の warn `process did not finish within the grace after SIGKILL; detached` も出る。答え無しの後は同じ作業ツリーに git を起こさない。
+- **上限に達した巻き戻しは失敗。** 巻き戻しのどの git が答えなくても `rollback_integration_repair` は `false` を返し、今の失敗の経路に乗る
+  （`IntegrationRepairExhausted { fallback: false, rollback_to_sha: None }`、task は人の確認）。`rev-parse --git-path` が答えなければ「rebase の途中でない」と
+  読まず、`rebase --abort`・`reset --hard` へ進まない。`reset --hard` が成功した後の確かめ（`rev-parse HEAD`・`status`）が答えなければ、作業ツリーが
+  戻っていても失敗として記録する（今の「確かめが合わない」と同じ）。
+- **上限に達した読みは「作業ツリーが読めない」答え。** 読みのどの git が答えなくても、worker は残りの git を起こさずに答えを置き、完了を送り直す。
+  確定は作業ツリーが無いときと同じ扱い: 結果を信じない（run が done でも `ResultUntrusted` の打ち切り）、打ち切りは git を起こさずに `(false, None)`
+  （巻き戻さず人の確認）。答えを置いた worker は §22 のとおり次の `pending` で外れ、run と task を手元に持ち続けない。
+- **tick が止まりうる時間。** 確定の tick で走る git は巻き戻しの最大 9 本（読み 7 本・書き込み 2 本）。1 本の git は上限 + `KILL_GRACE` 5 s を超えて
+  止めず、答え無しの後は起こさないので、返らない git があるときの止まりは「それより前の git の時間 + その git の上限 + 5 s」。上から
+  7 × 30 + 2 × 300 + 5 = 815 s で抑えられる（全部が上限の直前に答える最悪の場合）。返らない git が巻き戻しの 1 本目なら 35 s、`reset --hard` なら前の読みの
+  時間 + 305 s。§16 の配送の書き込みの段（約 780 s）と同じ程度で、巻き戻しを tick の外へ移す task（§22 の進捗の提案 1）までの上限。
+- **worker の読みの時間。** 最大 7 本 × 30 s + 5 s。返らない git が 1 本なら、それより前の読みの時間 + 35 s で答えを置く。
+- **上限の外に残るもの。** `in_rebase` の `Path::exists`（`rebase-merge`・`rebase-apply` の stat。確定の tick の巻き戻しと worker の読み）と worker の
+  `is_dir`。git の後の同じ作業ツリーの stat で、NFS が止まれば返らない（git の上限は効かない）。巻き戻しが tick の外へ出れば tick からは外れる。
+- **打ち切った書き込みの残り。** SIGKILL で打ち切った `reset --hard`・`rebase --abort` は、作業ツリーの git dir の `index.lock` や途中まで書いた作業ツリーを
+  残しうる（SIGKILL の効かない D state の git は、D state を抜けた時点で SIGKILL で終わり、書き込みを続けない）。打ち切りは人の確認になるので、人は
+  作業ツリーの `git status` と `index.lock` を見てから続ける。
+- **試験の上限の渡し方。** `TestHooks::repair_git_limits`（`None` は `GIT_LIMITS`）を `dispatcher/clock.rs` の `repair_git_limits(&Dispatcher)`（本番は
+  常に `GIT_LIMITS`）が読み、`Dispatcher::repair_wait` が `RepairJob::new(.., repair_git_limits(self))` で job に入れる。§24 の「`TestHooks` を読む口は
+  `clock.rs`」「owner に欄を置かない」に従い、`git_off_tick` の写しは増やしていない。
+
+### 本番の挙動
+
+- git が答える間は変わらない（同じ git を同じ順で起こし、同じ判定）。違いは上の環境の組と stdin。
+- 返らない git: 巻き戻しは上限の後に失敗として人の確認、読みは上限の後に「作業ツリーが読めない」として人の確認。どちらも warn が出る。
+
+### 試験（`crates/task-dispatch/src/dispatcher/tests/tick_git_stall_repair_finish/limits.rs`）
+
+偽の git は §22 の `GitGate`（FIFO の gate で止め、止めた git の印 `blocked.<pid>` を置く）。`GitGate::ignore_kill` は `PATH` の先頭に何もしない `kill` を置き、
+SIGKILL の効かない git（NFS の D state）を作る。`GitGate` の gate は試験が開けないので、上限で打ち切られることと結果は時刻に依らない。
+`tick_waited_longer_than`（`tick_waited_for_git` の観測の上限を引数にした形）は 30 s の観測で「tick が返らない」を失敗として報告する。
+
+- `tick_git_stall_repair_finish_rollback_that_never_returns_is_cut_off_as_a_failure`: 結果を信じられない run の確定の巻き戻しの `reset --hard` を
+  SIGKILL の効かない偽の git で止める（書き込みの上限 0.5 s、読みは本番の 30 s）。止めた git の印が出た tick が観測の内に返り、同じ tick が
+  `(false, None)` を記録する。task は blocked、HEAD は動かない。次の tick は巻き戻しをやり直さない。
+- `tick_git_stall_repair_finish_read_that_never_returns_is_cut_off_as_a_failure`: run の終わりの読みの最初の git（`symbolic-ref --quiet --short HEAD`）を
+  SIGKILL の効かない偽の git で止める（読みの上限 0.5 s）。止めた git の印を待ち、その後の tick が `(false, None)` を記録する。作業ツリーは動かず
+  （巻き戻さない）、`holds_run_or_check`・`holds_task_in_hand` は偽、`in_flight` は 0。
+- `rollback_git_that_never_answers_is_a_failure_at_every_step`: 巻き戻しの 6 本の git（`symbolic-ref`・`status`・`reflog`・`rev-parse --git-path` ×2・
+  `reset --hard`）のどれを止めても `false` で返り、HEAD は動かない。
+- `read_git_that_never_answers_is_an_unreadable_tree_at_every_step`: 読みの 7 本の git のどれを止めても、結果を信じず、打ち切りは `(false, None)` で
+  `reset --hard` を起こさない。
+- 表の 2 件は、打ち切りが無ければ巻き戻す・結果を信じることも同じ repo で確かめる（本番の上限）。
+- 直す前の code では tick の 2 件が落ちる（巻き戻し: 見張りが gate を開けるまで tick が返らず「返らない git でも tick は git の上限の内に返る」、読み: 答えが
+  出ず「the condition never held」）。`repair_git` の上限を効かなくした変異で 4 件とも落ち、`rev-parse --git-path` の答え無しを「rebase の途中でない」に
+  畳む変異で表の 2 件が落ちる（進捗）。
+- 既存の §22 の 3 件・`repair_finish::tests::untaken_answer_is_dropped_after_the_resend_was_drained`・`target_sync.rs` の `integration_repair_exhausted_*`
+  （巻き戻しの成功を含む）・`needed_before_hold_settle_race.rs` は変えずに通る。

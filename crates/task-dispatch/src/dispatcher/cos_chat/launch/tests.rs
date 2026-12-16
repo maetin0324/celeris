@@ -1,10 +1,8 @@
 //! The env every CoS chat/triage run gets (`cos_run_env`, passed as the `env` of the
 //! `AdapterSettings` that `configure` applies at launch).
 
-use super::{
-    COS_API_URL_ENV, COS_POLICY_VERSION_ENV, COS_RUN_CREDENTIAL_ENV, cos_run_env, path_with_first,
-};
-use std::path::{Path, PathBuf};
+use super::{COS_API_URL_ENV, COS_POLICY_VERSION_ENV, COS_RUN_CREDENTIAL_ENV, cos_run_env};
+use std::path::PathBuf;
 
 fn value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
     env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
@@ -52,13 +50,6 @@ fn cos_chat_run_launch_sets_api_url_env_and_path() {
         value(&env, COS_RUN_CREDENTIAL_ENV),
         Some("celeris-cos-run.x")
     );
-
-    let already = path_with_first(
-        Some(Path::new("/rel/bin")),
-        Some("/rel/bin:/usr/bin:/rel/bin".into()),
-    );
-    assert_eq!(already.as_deref(), Some("/rel/bin:/usr/bin"));
-    assert_eq!(path_with_first(None, Some("/usr/bin".into())), None);
 }
 
 mod resume_delta {

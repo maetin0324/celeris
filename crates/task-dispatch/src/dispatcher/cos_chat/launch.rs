@@ -32,6 +32,7 @@ use super::sink::{ChatClock, ChatRunSink, chat_finish_for};
 use super::slot_wait::{self, SlotWaitStep};
 use super::triage::TriageSkip as Skip;
 use crate::dispatcher::Dispatcher;
+use crate::dispatcher::daemon_path::daemon_first_path_env;
 use crate::dispatcher::route_select::RoutePick;
 
 /// `task-api::cos::COS_BEARER_PREFIX` wire form. The store issues only the
@@ -45,8 +46,9 @@ pub const COS_POLICY_VERSION_ENV: &str = "CELERIS_COS_POLICY_VERSION";
 
 /// Environment for a CoS chat or triage run: the run credential, the daemon's own API
 /// base (only when `[api] listen` is set) and a `PATH` that finds the daemon's own
-/// release of `celerisctl` first. Without these the worker's `celerisctl` would read the
-/// default `~/.config/celeris` and talk to a different daemon.
+/// release of `celerisctl` first (`daemon_path`, shared with local-host worker runs).
+/// Without these the worker's `celerisctl` would read the default `~/.config/celeris`
+/// and talk to a different daemon.
 /// ADR 2026-10-28-cos-session-policy-key D2: `celerisctl`'s CoS path sends this as `policy_version`.
 pub(crate) fn cos_run_env(
     api_base_url: &str,
@@ -61,29 +63,11 @@ pub(crate) fn cos_run_env(
     if !api_base_url.is_empty() {
         env.push((COS_API_URL_ENV.to_owned(), api_base_url.to_owned()));
     }
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
-    if let Some(path) = path_with_first(exe_dir.as_deref(), std::env::var_os("PATH")) {
-        env.push(("PATH".to_owned(), path));
-    }
+    env.extend(daemon_first_path_env());
     if let Some(tmp) = run_tmp {
         env.extend(tmp.env());
     }
     env
-}
-
-/// `dir` prepended to `inherited`, once. `None` when there is no dir or the result is not UTF-8.
-pub(crate) fn path_with_first(
-    dir: Option<&std::path::Path>,
-    inherited: Option<std::ffi::OsString>,
-) -> Option<String> {
-    let dir = dir?;
-    let mut entries = vec![dir.to_path_buf()];
-    if let Some(inherited) = inherited {
-        entries.extend(std::env::split_paths(&inherited).filter(|p| p != dir));
-    }
-    std::env::join_paths(entries).ok()?.into_string().ok()
 }
 
 /// Open inbox items handed to a run of the inbox thread (newest first).

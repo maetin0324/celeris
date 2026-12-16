@@ -122,6 +122,8 @@ mod cluster;
 mod continuation_session;
 pub mod cos_chat;
 mod cron_tick;
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: run の PATH の先頭に daemon の exe の dir（CoS と local の worker の run）。
+mod daemon_path;
 mod decision_log_wire;
 mod dispatch_run;
 mod eval_trials;

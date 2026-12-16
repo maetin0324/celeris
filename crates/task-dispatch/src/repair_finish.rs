@@ -521,7 +521,7 @@ impl FinishJob {
 
     fn read(self) -> FinishFacts {
         match self {
-            FinishJob::Repair(job) => FinishFacts::Repair(RepairFacts::read(job)),
+            FinishJob::Repair(job) => RepairFacts::read(job).into(),
             FinishJob::Policies(read) => FinishFacts::Policies(read()),
         }
     }
@@ -530,8 +530,14 @@ impl FinishJob {
 /// worker が置いた答え（[`FinishJob`] の種類ごと）。
 #[derive(Debug)]
 enum FinishFacts {
-    Repair(RepairFacts),
+    Repair(Box<RepairFacts>),
     Policies(PlanPolicies),
+}
+
+impl From<RepairFacts> for FinishFacts {
+    fn from(facts: RepairFacts) -> Self {
+        FinishFacts::Repair(Box::new(facts))
+    }
 }
 
 /// どの完了の答えか。WU の検査の後の確定は、検査が作業ツリーに残したものも見るため読み直す（今までと同じ）。
@@ -639,7 +645,7 @@ impl RepairFinishRuns {
     /// 確定の段が答えを取り出す（作業場所が無い run は `None`）。
     pub(crate) fn take(&mut self, run_id: &str) -> Option<RepairFacts> {
         match self.take_answer(run_id)? {
-            FinishFacts::Repair(facts) => Some(facts),
+            FinishFacts::Repair(facts) => Some(*facts),
             FinishFacts::Policies(_) => None,
         }
     }
@@ -684,7 +690,7 @@ impl RepairFinishRuns {
         wait_here: bool,
     ) {
         let (run_id, task_id) = (resume.run_id.clone(), resume.task_id);
-        let work = move || FinishFacts::Repair(RepairFacts::roll_back(job, checkpoint, &waiting));
+        let work = move || RepairFacts::roll_back(job, checkpoint, &waiting).into();
         let resend: Resend = Box::new(move || send(Box::new(resume)));
         self.launch(
             &run_id,
@@ -705,12 +711,12 @@ impl RepairFinishRuns {
         reason: IntegrationRepairExhaustReason,
     ) {
         let reading = Reading::Pending(reason);
-        let facts = FinishFacts::Repair(RepairFacts {
+        let facts = RepairFacts {
             job,
             reading,
             checkpoint: None,
-        });
-        let work = ("integration-repair", move || facts);
+        };
+        let work = ("integration-repair", move || facts.into());
         self.launch(run_id, task_id, Stage::RunEnd, work, None, true);
     }
 
@@ -721,11 +727,12 @@ impl RepairFinishRuns {
         result: Result<RunOutcome, AdapterError>,
     ) -> Result<RunOutcome, AdapterError> {
         let answer = self.flights.get(run_id).map(|f| lock(&f.answer));
-        match answer.as_ref().and_then(|a| a.as_ref()) {
-            Some(FinishFacts::Repair(RepairFacts {
-                reading: Reading::Pending(reason),
-                ..
-            })) => restarted_result(result, *reason),
+        let reading = match answer.as_ref().and_then(|a| a.as_ref()) {
+            Some(FinishFacts::Repair(facts)) => Some(&facts.reading),
+            _ => None,
+        };
+        match reading {
+            Some(Reading::Pending(reason)) => restarted_result(result, *reason),
             _ => result,
         }
     }

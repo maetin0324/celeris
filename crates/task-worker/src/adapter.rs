@@ -2,7 +2,7 @@
 //! アダプタはワーカー固有の事情を閉じ込め、結果を `RunOutcome` に正規化して返す。
 //! 状態遷移の判断はアダプタでは行わない（task-dispatch の責務）。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -364,6 +364,11 @@ pub struct AdapterSettings {
     /// 環境の末尾に重ねる env（ADR-0024 D2: celeris の環境 < adapter の環境 < プロバイダの環境 < アカウント）。
     /// 同名は後勝ちなので、呼び出し側は重ねる順に並べる。
     pub env: Vec<(String, String)>,
+    /// run の `PATH` の先頭に 1 回だけ置く dir（ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1。local の host の
+    /// worker の run が daemon と同じ build の `celerisctl` に解決するための daemon の exe の dir）。`env` を重ねた後の
+    /// adapter の実効の `PATH`（最後の `PATH`、無ければ process の `PATH`）の前に置くので、adapter の env が足した道具の
+    /// dir を落とさない。[`AdapterSetting::Env`] の一部として受ける。
+    pub path_first: Option<PathBuf>,
     /// ADR-0043 D3: adapter が起こすコマンドをコンテナの中で走らせる計画（差し込み点は `container::wrap`）。
     pub container: Option<crate::container::SharedPlan>,
 }
@@ -403,7 +408,10 @@ impl AdapterSettings {
                 self.permission_mode.is_some(),
                 AdapterSetting::PermissionMode,
             ),
-            (!self.env.is_empty(), AdapterSetting::Env),
+            (
+                !self.env.is_empty() || self.path_first.is_some(),
+                AdapterSetting::Env,
+            ),
             (self.container.is_some(), AdapterSetting::Container),
         ]
         .into_iter()
@@ -435,9 +443,22 @@ impl AdapterSettings {
         }
     }
 
-    /// `env` を `env` の末尾に足す。同名は後勝ちなので、足した値が既存の同名キーに勝つ。
+    /// `env` を `env` の末尾に足す。同名は後勝ちなので、足した値が既存の同名キーに勝つ。`path_first` があれば、その後の
+    /// 実効の `PATH`（`env` の最後の `PATH`、無ければ process の `PATH`）の先頭にそれを置いた `PATH` を最後に足す。
     pub fn apply_env(&self, env: &mut Vec<(String, String)>) {
         env.extend(self.env.iter().cloned());
+        let Some(dir) = &self.path_first else {
+            return;
+        };
+        let inherited = env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "PATH")
+            .map(|(_, value)| std::ffi::OsString::from(value))
+            .or_else(|| std::env::var_os("PATH"));
+        if let Some(path) = path_with_first(dir, inherited) {
+            env.push(("PATH".to_owned(), path));
+        }
     }
 
     /// `container` が指定されていれば `slot` を置き換える（空の欄は変えない）。
@@ -446,6 +467,18 @@ impl AdapterSettings {
             *slot = Some(Arc::clone(plan));
         }
     }
+}
+
+/// `dir` を `inherited` の先頭に 1 回だけ置いた `PATH`（`inherited` の中の同じ dir は落とす）。結果が UTF-8 でなければ
+/// `None`（run は継いだ `PATH` のまま）。run の `PATH` の組み立ての唯一の実装（ADR 2026-12-07-goal-loop-real-llm-loop
+/// 付記 pivot-fix8 D1。local の host の worker の run は [`AdapterSettings::apply_env`]、CoS の run は
+/// task-dispatch の `daemon_path` が呼ぶ）。
+pub fn path_with_first(dir: &Path, inherited: Option<std::ffi::OsString>) -> Option<String> {
+    let mut entries = vec![dir.to_path_buf()];
+    if let Some(inherited) = inherited {
+        entries.extend(std::env::split_paths(&inherited).filter(|p| p != dir));
+    }
+    std::env::join_paths(entries).ok()?.into_string().ok()
 }
 
 /// [`WorkerAdapter::configure`] の結果。
@@ -554,6 +587,7 @@ mod settings_tests {
             } else {
                 Vec::new()
             },
+            path_first: None,
             container: has(S::Container).then(|| {
                 Arc::new(ContainerPlan {
                     runtime: Runtime::Podman,
@@ -752,6 +786,61 @@ mod settings_tests {
         settings.apply_container(&mut container);
         assert!(container.is_none());
         assert_eq!(settings.requested(), [S::Env]);
+    }
+
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: `path_first` は env を重ねた後の実効の `PATH`
+    /// （adapter の env の最後の `PATH`）の前に置き、adapter の道具の dir を落とさない。`PATH` が無ければ process の
+    /// `PATH` の前に置く。`path_first` だけでも [`AdapterSetting::Env`] の指定になる（受けない adapter は `unsupported`
+    /// に出す）。run の設定の `PATH` を process の `PATH` から組んで末尾に重ねると adapter の `PATH` を上書きし、
+    /// `celeris` の `cap_probe_real_daemon` が実 daemon でだけ検出した。この試験は同じ不変条件を adapter の設定の単位で見る。
+    #[test]
+    fn adapter_settings_path_first_goes_before_the_effective_path() {
+        let settings = AdapterSettings {
+            env: vec![kv("PATH", "/adapter/tools:/usr/bin:/rel/bin")],
+            path_first: Some(PathBuf::from("/rel/bin")),
+            ..AdapterSettings::default()
+        };
+        assert_eq!(settings.requested(), [S::Env]);
+        let mut env = vec![kv("PATH", "/harness/bin:/usr/bin"), kv("B", "x")];
+        settings.apply_env(&mut env);
+        assert_eq!(
+            env.last(),
+            Some(&kv("PATH", "/rel/bin:/adapter/tools:/usr/bin"))
+        );
+
+        let only_dir = AdapterSettings {
+            path_first: Some(PathBuf::from("/rel/bin")),
+            ..AdapterSettings::default()
+        };
+        assert_eq!(only_dir.requested(), [S::Env]);
+        let mut env = vec![kv("PATH", "/harness/bin:/usr/bin")];
+        only_dir.apply_env(&mut env);
+        assert_eq!(
+            env.last(),
+            Some(&kv("PATH", "/rel/bin:/harness/bin:/usr/bin"))
+        );
+
+        let mut env = Vec::new();
+        only_dir.apply_env(&mut env);
+        let expected = path_with_first(Path::new("/rel/bin"), std::env::var_os("PATH"));
+        assert_eq!(env, [("PATH".to_owned(), expected.expect("utf-8 PATH"))]);
+    }
+
+    /// `path_with_first`: dir を先頭に 1 回だけ置き、継いだ `PATH` の同じ dir を落とす。継いだ `PATH` が無ければ dir だけ。
+    #[test]
+    fn path_with_first_puts_the_dir_first_once() {
+        assert_eq!(
+            path_with_first(
+                Path::new("/rel/bin"),
+                Some("/rel/bin:/usr/bin:/rel/bin".into())
+            )
+            .as_deref(),
+            Some("/rel/bin:/usr/bin")
+        );
+        assert_eq!(
+            path_with_first(Path::new("/rel/bin"), None).as_deref(),
+            Some("/rel/bin")
+        );
     }
 
     /// browser の task で `adapter` を 1 回走らせる（`Probe` は run の時点の env を log に残す）。

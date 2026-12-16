@@ -24,10 +24,11 @@ pub(super) struct RunAdapterPrep {
     /// ADR 2026-10-07-build-tmp-hygiene D2.1: ローカルの host run の `TMPDIR`・`TMP`・`TEMP`
     /// （`runs/<run_id>/tmp`。WU の env の後、コンテナの前）。
     pub(super) run_tmp_env: Option<Vec<(String, String)>>,
-    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: ローカルの host run の `PATH`（daemon の exe の dir を
-    /// 先頭に 1 回。run の中の `celerisctl` が daemon と同じ build に解決する。`daemon_path` を CoS の run と共有）。
-    /// Remote・コンテナの run は `None`（その dir はその host・file system に無い）。run の tmp の後、コンテナの前。
-    pub(super) path_env: Option<(String, String)>,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: ローカルの host run の `PATH` の先頭に 1 回置く daemon の
+    /// exe の dir（run の中の `celerisctl` が daemon と同じ build に解決する）。adapter が env を重ねた後の実効の `PATH` の
+    /// 前に置く（`AdapterSettings::path_first`。adapter の env の `PATH` を落とさない）。Remote・コンテナの run は `None`
+    /// （その dir はその host・file system に無い）。
+    pub(super) path_first: Option<PathBuf>,
     /// ADR-0043 D3: コンテナで走らせる run のプラン。
     pub(super) container: Option<task_worker::SharedPlan>,
     /// ADR-0072 D14: planner run の `[execution.planner].permission_mode`。
@@ -37,8 +38,8 @@ pub(super) struct RunAdapterPrep {
 /// ADR-0107（agent-docs/adr/0107-browser-fallback-candidate-preparation.md）D1: 主 adapter と browser
 /// fallback 候補の run ごとの準備を 1 か所にまとめる。ADR 2026-11-10-worker-capability-ports D3: env を
 /// cargo（ADR-0075・ADR-0129 (1)）→ followups（ADR-0098 D6）→ WU（ADR-0074 付記 2026-10-05）→ run の tmp
-/// （ADR 2026-10-07-build-tmp-hygiene D2）→ PATH（ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1）の順に
-/// 1 度組み立て、コンテナ（ADR-0043 D3）と planner の
+/// （ADR 2026-10-07-build-tmp-hygiene D2）の順に 1 度組み立て、PATH の先頭の dir（ADR 2026-12-07-goal-loop-real-llm-loop
+/// 付記 pivot-fix8 D1）・コンテナ（ADR-0043 D3）・planner の
 /// permission mode（ADR-0072 D14）と合わせて 1 回の `configure` で適用する。モデルは選んだ route の model を
 /// `route_adapter` が載せ済み（lane から model を引かない）。
 /// 戻り値の `bool` は env（`CARGO_TARGET_DIR`）が実際に適用されたかどうか。
@@ -60,10 +61,6 @@ pub(super) fn prepare_run_adapter(
             "CELERIS_WU_BASE / CELERIS_WU_TARGET",
         ),
         (prep.run_tmp_env.as_deref(), "the run TMPDIR"),
-        (
-            prep.path_env.as_ref().map(std::slice::from_ref),
-            "PATH (the daemon's exe dir first)",
-        ),
     ];
     let settings = task_worker::AdapterSettings {
         env: env_parts
@@ -72,6 +69,7 @@ pub(super) fn prepare_run_adapter(
             .flatten()
             .cloned()
             .collect(),
+        path_first: prep.path_first.clone(),
         container: prep.container.clone(),
         // planner run だけが `Some`。空の mode は渡さない。
         permission_mode: prep.permission_mode.clone().filter(|mode| !mode.is_empty()),
@@ -85,6 +83,11 @@ pub(super) fn prepare_run_adapter(
                     .iter()
                     .filter(|(env, _)| env.is_some())
                     .map(|(_, what)| *what)
+                    .chain(
+                        prep.path_first
+                            .is_some()
+                            .then_some("PATH (the daemon's exe dir first)"),
+                    )
                     .collect();
                 tracing::debug!(task_id = %task_id, adapter = %adapter.id(), not_applied = %skipped.join(", "), "adapter does not take env (ADR-0066 D1, ADR-0098 D6, ADR-0074 appendix 2026-10-05, ADR 2026-10-07-build-tmp-hygiene D2, ADR 2026-12-07-goal-loop-real-llm-loop appendix pivot-fix8 D1)");
             }
@@ -608,9 +611,7 @@ pub(super) async fn run_worker(
         followups_env,
         work_unit_env,
         run_tmp_env: run_tmp.as_ref().map(|tmp| tmp.env()),
-        path_env: local_host
-            .then(daemon_path::daemon_first_path_env)
-            .flatten(),
+        path_first: local_host.then(daemon_path::daemon_exe_dir).flatten(),
         container: container_plan.clone(),
         permission_mode: planner_permission_mode.clone(),
     };

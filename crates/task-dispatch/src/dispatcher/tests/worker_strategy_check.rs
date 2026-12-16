@@ -72,9 +72,17 @@ impl WorkerAdapter for PathProbeAdapter {
 }
 
 fn probe(shell: Option<&str>) -> (Arc<PathProbeAdapter>, Arc<StdMutex<Vec<Seen>>>) {
+    probe_with_env(shell, Vec::new())
+}
+
+/// `env` は adapter 自身の env（`[harness.<id>] env` の代わり）。run の設定はその後に重なる。
+fn probe_with_env(
+    shell: Option<&str>,
+    env: Vec<(String, String)>,
+) -> (Arc<PathProbeAdapter>, Arc<StdMutex<Vec<Seen>>>) {
     let seen = Arc::new(StdMutex::new(Vec::new()));
     let adapter = Arc::new(PathProbeAdapter {
-        env: Vec::new(),
+        env,
         shell: shell.map(str::to_string),
         seen: seen.clone(),
     });
@@ -117,6 +125,13 @@ fn assert_daemon_exe_dir_first(seen: &Seen) {
 
 /// `dir` の dir workspace の task を 1 本 dispatcher で走らせ（local の host の task の run）、done まで tick する。
 async fn run_task_run(dir: &Path, shell: Option<&str>) -> Vec<Seen> {
+    run_task_run_with(dir, probe(shell)).await
+}
+
+async fn run_task_run_with(
+    dir: &Path,
+    (adapter, seen): (Arc<PathProbeAdapter>, Arc<StdMutex<Vec<Seen>>>),
+) -> Vec<Seen> {
     let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
     let task = new_task(
         dir,
@@ -127,7 +142,6 @@ async fn run_task_run(dir: &Path, shell: Option<&str>) -> Vec<Seen> {
         0,
     );
     store.insert(&task).unwrap();
-    let (adapter, seen) = probe(shell);
     let mut d = dispatcher(store.clone(), adapter, 1);
     run_until_task_terminal(&mut d, &store, task.id).await;
     let runs = seen.lock().unwrap().clone();
@@ -142,6 +156,34 @@ async fn worker_strategy_check_task_run_path_starts_with_daemon_exe_dir() {
     let runs = run_task_run(dir.path(), None).await;
     assert_eq!(runs[0].work_unit, None, "{runs:?}");
     assert_daemon_exe_dir_first(&runs[0]);
+}
+
+/// (1) adapter 自身の env が `PATH` を持つ（harness の env が道具の dir を足す）とき、run の `PATH` はその `PATH` の先頭に
+/// daemon の exe の dir を置いたもので、adapter の道具の dir を落とさない。run の設定の `PATH` を daemon の process の
+/// `PATH` から組んで重ねると adapter の `PATH` を上書きする（`celeris` の `cap_probe_real_daemon` の
+/// `probe_runs_under_each_real_harness_adapter_env` が実 daemon で検出した回帰。この試験は同じ不変条件を dispatcher の
+/// run で確かめる）。
+#[tokio::test]
+async fn worker_strategy_check_task_run_keeps_the_adapter_env_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let tools = dir.path().join("adapter-tools");
+    let adapter_path = format!("{}:/usr/bin:/bin", tools.display());
+    let runs = run_task_run_with(
+        dir.path(),
+        probe_with_env(None, vec![("PATH".into(), adapter_path)]),
+    )
+    .await;
+    let entries = path_entries(&runs[0].env).expect("the run env has a PATH");
+    assert_eq!(
+        entries,
+        [
+            daemon_exe_dir(),
+            tools,
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin")
+        ],
+        "{runs:?}"
+    );
 }
 
 /// (1) local の host の WU の run（v2 の計画の WU、自分の worktree）の env の PATH の先頭が daemon の exe の dir。
@@ -391,21 +433,4 @@ async fn worker_strategy_check_container_run_gets_no_path() {
     let runs = seen.lock().unwrap().clone();
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert_eq!(path_entries(&runs[0].env), None, "{runs:?}");
-}
-
-/// 共有の組み立て（`daemon_path::path_with_first`。`cos_chat/launch/tests.rs` から移した）: dir を先頭に 1 回だけ置き、
-/// 継いだ PATH の重複を落とす。dir が無ければ PATH を作らない（run は継いだ PATH のまま）。
-#[test]
-fn worker_strategy_check_path_with_first_puts_the_dir_first_once() {
-    use super::daemon_path::path_with_first;
-    let already = path_with_first(
-        Some(Path::new("/rel/bin")),
-        Some("/rel/bin:/usr/bin:/rel/bin".into()),
-    );
-    assert_eq!(already.as_deref(), Some("/rel/bin:/usr/bin"));
-    assert_eq!(
-        path_with_first(Some(Path::new("/rel/bin")), None).as_deref(),
-        Some("/rel/bin")
-    );
-    assert_eq!(path_with_first(None, Some("/usr/bin".into())), None);
 }

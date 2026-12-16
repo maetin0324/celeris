@@ -1347,6 +1347,7 @@ mod tests {
                 "stall_watch",
                 "stalled_tasks",
                 "ticks",
+                "tree_child_git",
                 "tx",
                 "write_reservations",
                 "write_set_hold_seq",

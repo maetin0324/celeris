@@ -2044,3 +2044,100 @@ worker に届いて task は done）、`dispatcher/tests/phase_input_offtick.rs`
 base は段の始まりの commit）、`dispatcher/tests/health_review_policy.rs` の `health_review_worker_profile_base_follows_the_first_repo_of_the_workspace`
 （run の起動の base の決まり方。repo の行の名前が変わった後も worktree の base）。直す前の形（前者は `policy.rs`・`worker_profile.rs` を修正の
 commit の親の版に戻した形、後者は `head_commit` を `start_integration` の tick で読む形）では、2 件とも `the tick waited for …` の assert で落ちる。
+
+## 29. phase-integration-offtick: 段の統合の開始・完了・修理と木の子の基点・commit の git を tick の外へ（2026-12-16）
+
+task 01M9XWG8JX5A033Y8METYJ7ZCV（進捗 `agent-docs/progress/2026-12-16-phase-integration-offtick.md`）。task 01M9TKRZ7966 の進捗の「提案」1 のうち
+段の統合（CoS が分けた (g)）を扱う。§20 の進捗の表の #5b・#5c・#7b を今の main で確かめ直した表（位置・移した理由）は進捗に置く。
+
+実装前 brief:
+1. 原因: 段の統合の開始（`start_integration` の Task の worktree の `ensure_blocking`）、修理（`schedule_merge_repair` の `diff_stat`）、完了
+   （`finish_phase_integration` の WU と取り込んだ子の worktree の `remove_wu_worktree`、停止点の段の途中報告の `phase_diff_stat`）と、木の子の
+   生成（`child_base_commit` の `ensure_blocking`・`rev_parse`・`dependency_base`）・子の done の写し（`worktree_heads` と `commit_child_branch`）が
+   登録 repo の git を tick の thread で同期に走らせる。`integration.rs` の git は上限の無い `Command::output()` だった。NFS で返らなければ tick が
+   返らない（D1 違反）。
+2. owner: 統合の判断（衝突・照合・検査・完了の書き込み）は `Dispatcher::on_integration_finished` 以下（変えない）。統合の git の実行は統合の
+   非同期 task（`start_integration` が spawn する `IntegrationEntry`。既に merge と検査を走らせる）。片付けの git は `HostMaintenance` の片付けの
+   worker（§17）。木の子の判断は `Dispatcher::reconcile_tree_units`（変えない）、その git は新しい module `crate::tree_child_git`（`dispatcher` を使わない。
+   `dispatcher` → ここ の一方向）。
+3. 再利用: 統合の非同期 task の blocking の thread（§28 付記 phase-health と同じく、git をその thread に寄せる）、§17 の片付けの worker の待ちの列、
+   §23 の `OffTickAnswers`（鍵ごとの worker・答え・捨てる時刻）、§24 の `git_wait_here`、`integration` の関数（中身は変えない）、§19 の上限つきの起動
+   `task_ops::changes::git_with_env`、試験の `GitGate`（印の file に引数を残すようにした）。
+4. 選択肢:
+   - **採用（開始・修理・途中報告）**: 用意の git と差分の要約を、統合の非同期 task の blocking の thread で merge の前後に走らせる。用意の失敗は
+     今までと同じ文の `Err` になり、完了の tick の `on_integration_finished` が今までと同じ判断（`integration_gives_up`）をする。統合 WU は今までも
+     用意の前に `running` にしていた（`try_start_work_unit_integration` が先）ので、WU と task の状態の並びは変わらない。差分の要約は
+     `IntegrationRun` の欄（`conflict_diff_stat`・`phase_diff_stat`）で完了の tick に渡す。
+   - 開始を「用意を待つ」「始める」の 2 段に分け、用意の答えを `OffTickAnswers` に持つ（§20 の進捗が想定した形）: 用意の失敗で統合 WU を
+     `running` にしない形になり、今の結果（`running` の後の `integration_gives_up`）が変わる。統合の非同期 task は既に `in_flight`・再起動の照合
+     （D1.7）・取り消しの扱いを持つので、それに載せる方が新しい状態が要らない。採らない。
+   - **採用（完了の片付け）**: 統合の完了を書いた後の worktree の削除を §17 の片付けの worker の待ちの列に積む（次の片付けの段で起こす）。
+   - 片付けも統合の非同期 task で完了の前に走らせる: 完了を書けなかった（Task の遷移が通らない）ときにも消えてしまい、「完了を書いた後の副作用」
+     の順が変わる。採らない。
+   - **採用（木の子）**: 子の基点と子の commit を `OffTickAnswers` の仕事（`ChildBaseJob`・`ChildCommitJob`、鍵は unit の id）にし、答えが無ければ
+     その unit を見送る。
+5. 新しい状態・分岐・fallback・port: process 内の `TreeChildGit`（`ExecutionCoordination` の欄 `tree_child_git`。基点と commit の
+   `OffTickAnswers`）、片付けの仕事 `WorkspaceCleanupJob::RemoveIntegrated`、`IntegrationRun` の 2 欄。DB・schema・event は足していない。
+   fallback・port は無し。`integration.rs` の git を上限つきの起動（上限 `GIT_WRITE_TIMEOUT`、上限に達したら `Err`）にした。
+6. 撤去: `start_integration` の tick の `ensure_blocking`、`schedule_merge_repair` の `diff_stat` の呼び出し、`Dispatcher::phase_diff_stat`（上限の無い
+   `Command::new("git")`）、`finish_phase_integration` と `remove_integrated_child_worktrees` の tick の `remove_wu_worktree`（関数は
+   `integrated_child_worktrees` に替えた）、`child_base_commit`・`commit_child_branch` の tick の git（git は `tree_child_git` の仕事へ移した。写しは
+   残さない）、`tree_units.rs` の tick の `worktree_heads`、`integration.rs` の上限の無い `Command::output()`。
+7. 不変条件と試験: 下の「試験」。
+
+決定:
+- **統合の開始の用意と差分の要約は、統合の非同期 task が走らせる。** 開始の tick は git を起こさない。`IntegrationRun.conflict_diff_stat` は衝突の
+  ときだけ（`diff --stat HEAD...<衝突したブランチ>`。衝突の後の `merge --abort` で HEAD は衝突の前の merge のまま、今までの tick の読みと同じ）、
+  `phase_diff_stat` は merge が通ったときだけ（基点は計画で最初の WU の `base_commit`。今までと同じ規則の `phase_report_base`）読む。途中報告は
+  停止点の段でだけ使うが、どの段でも読む（停止点かどうかは完了の tick で events から決めるので、開始で同じ判定を二重に持たない）。
+- **完了の片付けは §17 の worker に積む。** 消す前に worker が store を読み、同じ key の終わっていない WU（replan が同じ key で作り直した WU など。
+  同じ path を使う）があれば WU の worktree を残す（store を読めなければ残す）。木の子の worktree は子ごとの path なので確かめない。
+- **木の子の答えの鮮度。** `ChildBaseJob` は unit の計画の id と、統合 WU の `(id, 状態, 統合の HEAD)` の列を持つ。計画の差し替えと、親の
+  ブランチを進める段の統合の記録で仕事が変わり、答えを捨てて読み直す（古い基点で子を作らない）。`ChildCommitJob` は子の `updated_at` を持ち、
+  reopen の後にまた done になった子は commit をやり直す。答えを使うのは今までと同じ書き込み（`tree_child_create`・`write_child_mirror`。どちらも
+  transaction の中で行を確かめる）だけで、取り消した task・子を作らない unit の答えは使われずに 600 s で捨てる。
+- **`in_flight` に数えるもの。** 統合の非同期 task は今までどおり数える（draining の instance は統合の終わりを待つ。用意の git が増えたが、
+  上限は `GIT_WRITE_TIMEOUT` ＋ `KILL_GRACE`）。木の子の worker と片付けの worker は数えない（§17・§20 と同じ）。
+- **`integration.rs` の git の上限。** merge・commit・rev-parse を含む全ての git が 300 s の上限で打ち切られ、打ち切りは `Err`（merge の打ち切りを
+  衝突と読まない）。merge の打ち切りは統合の `Err` として `integration_gives_up`（人に聞く）になる。
+
+**結果を待つ間の状態の見せ方:**
+- 統合: 統合 WU は今までどおり開始の tick で `running`、task は `running`。用意・merge・検査が終わるまで完了の tick は来ない。GUI は今までの
+  「統合中」と同じ。
+- 木の子: 基点を待つ unit は `ready` のまま子を作らず、done の子の写しを待つ unit は `running` のまま（子は done）。入口は `started off the tick`
+  （debug）、worker が走っている間は `off-tick git still running`（`what = tree child base`・`tree child commit`。600 s 未満は debug、以上は warn）を出す。
+  `TickReport::offtick_pending` に含めた（dagbench の drive が静止と数えない）。`TaskWait` は足していない（§20 と同じ）。
+- 片付け: 統合の後の worktree は git が返るまで残る（`workspace cleanup still running` は §17 のまま）。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- 統合: 開始の用意・merge・検査は今までどおり統合の非同期 task の中だけにある。merge の commit の後・完了の記録の前に process が終わると、
+  次の daemon の照合（D1.7）が `running` の統合 WU を pending に戻し、統合をやり直す。`integrate` は既に入った branch を飛ばす
+  （`merge-base --is-ancestor`）ので二重に merge せず、入った commit は Task のブランチに残る。用意は既にある worktree を使い回す。
+- 木の子: 答えは process の中だけで、DB には何も書いていない。基点の読みは読むだけなので、次の daemon が読み直す。子の commit の後・写しの
+  記録の前に process が終わると、次の daemon の入口は commit をやり直すが、残った変更は既に commit 済みなので `commit_all` は commit を作らず
+  今の HEAD（前の daemon の commit）を返し、写しがそれを `head_commit` に書く（二重の commit にならず、成果も失わない）。写しが止められた
+  ときの `uncommit_since` は、この場合は前の daemon の commit を基点に読むので取り消さない（今までの code で commit と写しの間に process が
+  終わったときと同じ）。
+- 片付け: 待ちの列と worker は process の中だけ（§17 と同じ）。完了を書いた後・片付けの前に process が終わると、統合の済んだ WU と子の
+  worktree は残る（ブランチは残る）。task の状態・events は変わらない。人が `git worktree remove` するまで残る。
+- live handoff では、旧い daemon の worker の git が process の後も残りうる（上限の後に切り離される。§16）。新しい daemon の同じ仕事と重なれば
+  git の錠で片方が失敗し、子の基点は unit の `failed`（今までの「git が失敗した」と同じ）、commit は warn の後に今の HEAD、統合は `Err` に
+  なる。
+
+試験（`crates/task-dispatch/src/dispatcher/tests/tick_git_stall_phase_integration.rs`。どれも止まった git の印で待ち、実時間の sleep に頼らない）:
+- `tick_git_stall_phase_integration_tree_git_runs_off_the_tick`: 段階 s1 = 葉 a、s2 = 葉 b ＋ 子 c の木で、統合の開始の `worktree add`（試験用の
+  hook で親の worktree を消して用意させる）、子の基点の `rev-parse refs/heads/celeris/<root>`、done の子の commit の仕事の最初の git、統合の後の
+  `worktree remove` を止める。各 tick は返り、止まった git は止まったまま 1 回 tick が返った後に通す。終わった後の結果は止めない場合と同じ
+  （子の基点 = s1 の統合の HEAD、s2 の merged = b・c、子の commit は 1 つ、統合 WU の HEAD = 親のブランチ、worktree は消える）。
+- `tick_git_stall_phase_integration_merge_repair_diff_stat_runs_off_the_tick`: 衝突した統合の `diff --stat HEAD...<branch>` を止め、tick が返り、
+  修理の WU の objective に差分の要約が入り、統合が最後まで進むことを確かめる。
+- `tick_git_stall_phase_integration_cancel_while_child_base_waits_creates_no_child`: 子の基点の git を待つ間に親を取り消すと、git が返った後の
+  tick も子を作らない。
+- `tick_git_stall_phase_integration_child_base_answer_is_dropped_when_the_parent_advances`: 答えが揃った後・使う前に親のブランチが進んで統合の
+  HEAD が記録されたら、答えを捨てて新しい HEAD を読む。計画の id が変わっても読み直す。
+- `tick_git_stall_phase_integration_child_commit_survives_a_lost_answer`: commit の後に答えが失われても（daemon の入れ替え）、次の読みは commit を
+  作らず同じ HEAD を返す。
+- 直す前の形（開始の `ensure_blocking` と `schedule_merge_repair` の `diff_stat` を tick に戻し、子の基点・commit の入口を `wait_here = true` に
+  した形）では、前の 3 件が `the tick waited for a blocked git` の assert で落ちる。基点だけ・commit だけを戻した形でも 1 件目が落ちる。
+- 既存の木・統合の試験（`tree_branches.rs`・`work_units.rs` など）は判定を変えていない（既定の `git_off_tick = false` で入口が worker の終わりを
+  その場で待つ）。

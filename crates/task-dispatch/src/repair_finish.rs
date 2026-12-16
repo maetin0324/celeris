@@ -15,6 +15,8 @@
 //! transaction（他の unit の決定の止めの判定）で残し、WU・task を遷移させずに返る。worker は巻き戻しの答え（[`Stage::Rollback`]）を
 //! 置いて [`Resume`] を送り直し、確定の段が同じ判定でもう一度確定する（印があるので止めの判定はしない）。印は DB にあるので、daemon が
 //! 入れ替わったら孤児の回収（`result.json` からの確定）が印を見て、作業ツリーを読まずに巻き戻しからやり直す（[`pending_rollback`]）。
+//! 作業ツリーに書く巻き戻しは作業ツリーの lock を持つ 1 本だけで、持った後に DB の待ちを読み直す（前の daemon の worker と次の daemon の
+//! worker が重ならない。[`rollback_integration_repair`]）。
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -76,8 +78,56 @@ fn in_rebase(dir: &Path, limit: Duration) -> Result<bool, NoAnswer> {
 /// Only move a repair branch when its original commit is in that branch's reflog and
 /// there is no uncommitted work to discard. A failed abort/reset is a manual stop, and so is
 /// any git that gave no answer within `job.limits` (§25).
-pub(crate) fn rollback_integration_repair(job: &RepairJob) -> bool {
+///
+/// §26「巻き戻しの持ち主」: 作業ツリーに書くのは作業ツリーの lock（[`RepairJob::lock`] の `flock`）を持つ 1 本だけ。lock を待ち
+/// （tick の外の worker の中。前の持ち主の git は上限つきなので必ず手放す）、持った後に `waiting`（DB の正本: WU が `running` で
+/// `last_run_id` がこの run）を読み、待ちが既に終わっていれば（別の daemon が巻き戻して確定した）git を起こさず `false`。lock を
+/// 取れなければ書かずに `false`（人の確認）。
+pub(crate) fn rollback_integration_repair(job: &RepairJob, waiting: &dyn Fn() -> bool) -> bool {
+    let Some(_held) = hold_worktree(&job.lock) else {
+        return false;
+    };
+    if !waiting() {
+        tracing::info!(dir = %job.dir.display(), "integration repair rollback skipped: its wait was settled while it waited for the worktree lock");
+        return false;
+    }
     roll_back(job) == Ok(true)
+}
+
+/// 作業ツリーの lock（排他の `flock`。持てるまで待つ）。lock は process が終われば外れる。その process の git の子は同じ unit の
+/// control group にあり、process と一緒に止められる（`celeris@.service` の既定の `KillMode=control-group`。ADR-0070）。
+fn hold_worktree(lock: &Path) -> Option<nix::fcntl::Flock<std::fs::File>> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock);
+    let held = file.map_err(|e| e.to_string()).and_then(|f| {
+        nix::fcntl::Flock::lock(f, nix::fcntl::FlockArg::LockExclusive)
+            .map_err(|(_, errno)| errno.to_string())
+    });
+    held.inspect_err(|error| tracing::warn!(lock = %lock.display(), %error, "could not hold the integration repair worktree lock; the rollback is not run (manual check)")).ok()
+}
+
+/// §26: `run_id` の巻き戻しの待ちが今も立っているかを読む閉包（巻き戻しの worker が作業ツリーの lock を持った後に呼ぶ）。
+pub(crate) fn wait_reader(
+    store: Arc<task_core::SqliteStore>,
+    task_id: TaskId,
+    run_id: String,
+) -> impl Fn() -> bool + Send + 'static {
+    move || wait_stands(store.work_units_for(task_id), &run_id)
+}
+
+/// 巻き戻しの待ちが今も立っているか（DB の正本: `run_id` の WU が `running`）。読めなければ立っているとみなす（今までの
+/// 巻き戻しと同じに進む。作業ツリーの検査は `roll_back` が持つ）。
+fn wait_stands(units: Result<Vec<task_core::WorkUnitRow>, StoreError>, run_id: &str) -> bool {
+    match units {
+        Ok(units) => task_core::WorkUnitRow::running(units, run_id).is_some(),
+        Err(error) => {
+            tracing::warn!(run_id, %error, "could not read the work units before the integration repair rollback; rolling back");
+            true
+        }
+    }
 }
 
 fn roll_back(job: &RepairJob) -> Result<bool, NoAnswer> {
@@ -113,22 +163,44 @@ pub(crate) struct RepairJob {
     pub(crate) target: String,
     /// 読みと巻き戻しの git の上限（§25。本番は [`GIT_LIMITS`]）。
     pub(crate) limits: GitLimits,
+    /// §26: 作業ツリーの lock の file（作業ツリーの外。巻き戻しの持ち主を決める）。
+    pub(crate) lock: PathBuf,
 }
 
 impl RepairJob {
+    /// task の作業場所 `ws` の `repo` の手元の worktree の仕事（作業場所・repo・worktree が無ければ `None`）。git は使わない。
+    pub(crate) fn in_workspace(
+        ws: Option<task_worker::TaskWorkspaces>,
+        repo: &str,
+        shas: (String, String),
+        limits: GitLimits,
+    ) -> Option<Self> {
+        let ws = ws?;
+        let wt = ws.repos.into_iter().find(|r| r.name == repo)?.worktree?;
+        Some(RepairJob::new(
+            &ws.task_dir,
+            (wt.dir, wt.branch),
+            shas,
+            limits,
+        ))
+    }
+
+    /// 作業ツリーの lock は `task_dir` の下の `.repair-rollback-<作業ツリーの dir の名>.lock`（作業ツリーの外。`status` を汚さない）。
     pub(crate) fn new(
-        dir: PathBuf,
-        branch: String,
-        before: String,
-        target: String,
+        task_dir: &Path,
+        (dir, branch): (PathBuf, String),
+        (before, target): (String, String),
         limits: GitLimits,
     ) -> Self {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        let lock = task_dir.join(format!(".repair-rollback-{name}.lock"));
         RepairJob {
             dir,
             branch,
             before,
             target,
             limits,
+            lock,
         }
     }
 }
@@ -206,9 +278,13 @@ impl RepairFacts {
         }
     }
 
-    /// §26: 打ち切りの巻き戻しを走らせた答え（worker の中で呼ぶ。上限つき、§25）。
-    fn roll_back(job: RepairJob, checkpoint: Option<task_core::Checkpoint>) -> Self {
-        let reading = Reading::RolledBack(rollback_integration_repair(&job));
+    /// §26: 打ち切りの巻き戻しを走らせた答え（worker の中で呼ぶ。上限つき、§25。作業ツリーの lock を持ってから `waiting` を読む）。
+    fn roll_back(
+        job: RepairJob,
+        checkpoint: Option<task_core::Checkpoint>,
+        waiting: &dyn Fn() -> bool,
+    ) -> Self {
+        let reading = Reading::RolledBack(rollback_integration_repair(&job, waiting));
         RepairFacts {
             job,
             reading,
@@ -528,17 +604,18 @@ impl RepairFinishRuns {
         );
     }
 
-    /// §26: 打ち切りの巻き戻しの worker を起こす（段 [`Stage::Rollback`]）。答え（巻き戻しの結果と `checkpoint`）を置いた後に
-    /// `send(resume)`（確定の段への送り直し）を呼ぶ。`wait_here`（試験の既定。本番は常に `false`、§24）はその場で巻き戻して送り直す。
+    /// §26: 打ち切りの巻き戻しの worker を起こす（段 [`Stage::Rollback`]）。巻き戻しは作業ツリーの lock を持ってから `waiting`
+    /// （待ちが DB で今も立っているか、[`wait_reader`]）を読む（[`rollback_integration_repair`]）。答え（巻き戻しの結果と
+    /// `checkpoint`）を置いた後に `send(resume)`（確定の段への送り直し）を呼ぶ。`wait_here`（試験の既定。本番は常に `false`、§24）はその場で巻き戻して送り直す。
     pub(crate) fn start_rollback<F: Send + 'static>(
         &mut self,
         (job, checkpoint): (RepairJob, Option<task_core::Checkpoint>),
-        resume: FinishedRun<F>,
+        (resume, waiting): (FinishedRun<F>, impl Fn() -> bool + Send + 'static),
         send: impl FnOnce(Box<FinishedRun<F>>) + Send + 'static,
         wait_here: bool,
     ) {
         let (run_id, task_id) = (resume.run_id.clone(), resume.task_id);
-        let work = move || RepairFacts::roll_back(job, checkpoint);
+        let work = move || RepairFacts::roll_back(job, checkpoint, &waiting);
         let resend: Resend = Box::new(move || send(Box::new(resume)));
         self.launch(
             &run_id,
@@ -748,6 +825,7 @@ mod tests {
             before: "a".into(),
             target: "c".into(),
             limits: GIT_LIMITS,
+            lock: PathBuf::from("/nonexistent/repair-finish-test.lock"),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let resend: Box<dyn FnOnce() + Send> = Box::new(move || {

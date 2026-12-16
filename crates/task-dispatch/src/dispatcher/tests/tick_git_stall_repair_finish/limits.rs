@@ -115,11 +115,11 @@ fn table_job() -> (tempfile::TempDir, RepairJob, String) {
     let before = commit_file(repo.path(), "README.md", "before\n");
     let moved = commit_file(repo.path(), "README.md", "repaired\n");
     let branch = git_out(repo.path(), &["symbolic-ref", "--short", "HEAD"]);
+    // lock は作業ツリーの外（`.git` の下）に置く。
     let job = RepairJob::new(
-        repo.path().to_path_buf(),
-        branch,
-        before,
-        moved.clone(),
+        &repo.path().join(".git"),
+        (repo.path().to_path_buf(), branch),
+        (before, moved.clone()),
         REPAIR_GIT_NEVER_CUT,
     );
     (repo, job, moved)
@@ -152,7 +152,7 @@ fn rollback_git_that_never_answers_is_a_failure_at_every_step() {
                 ..job.clone()
             };
             std::thread::spawn(move || {
-                let _ = tx.send(rollback_integration_repair(&job));
+                let _ = tx.send(rollback_integration_repair(&job, &|| true));
             })
         };
         let rolled_back = rx.recv_timeout(OUTLAST);
@@ -170,9 +170,39 @@ fn rollback_git_that_never_answers_is_a_failure_at_every_step() {
         );
     }
     assert!(
-        rollback_integration_repair(&job),
+        rollback_integration_repair(&job, &|| true),
         "打ち切りが無ければ巻き戻す"
     );
+    assert_eq!(git_out(&job.dir, &["rev-parse", "HEAD"]), job.before);
+}
+
+/// §26 巻き戻しの持ち主: 巻き戻しは作業ツリーの lock を持てるまで git を起こさず、持った後に DB の待ち（`waiting`）を読む。lock を
+/// 持つ別の持ち主（入れ替えの前後のもう一方の daemon）が待ちを終わらせた（巻き戻して確定した）なら、lock を待っていた巻き戻しは git を
+/// 起こさず作業ツリーを動かさない（確定した後の作業を `reset --hard` で消さない）。待ちが立っていれば巻き戻す。lock の無い巻き戻しは
+/// lock を待たずに終わり、待ちを読まずに `before` へ戻すので、どちらの assert でも落ちる。§25 の表の試験は lock を持つ者が居ない
+/// 経路だけを通るので検出できない。
+#[test]
+fn rollback_reads_its_wait_after_holding_the_worktree_lock() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let (_repo, job, moved) = table_job();
+    let lock = std::fs::File::create(&job.lock).unwrap();
+    let held = nix::fcntl::Flock::lock(lock, nix::fcntl::FlockArg::LockExclusive).unwrap();
+    let stands = Arc::new(AtomicBool::new(true));
+    let worker = {
+        let (job, stands) = (job.clone(), Arc::clone(&stands));
+        std::thread::spawn(move || rollback_integration_repair(&job, &|| stands.load(SeqCst)))
+    };
+    // 巻き戻しが lock の待ちに着くまでの猶予（成否はこれに依らない: lock を持つ間は終われない）。
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!worker.is_finished(), "lock を持てるまで巻き戻さない");
+    stands.store(false, SeqCst);
+    drop(held);
+    assert!(
+        !worker.join().unwrap(),
+        "待ちが終わった後の巻き戻しは書かない"
+    );
+    assert_eq!(git_out(&job.dir, &["rev-parse", "HEAD"]), moved);
+    assert!(rollback_integration_repair(&job, &|| true));
     assert_eq!(git_out(&job.dir, &["rev-parse", "HEAD"]), job.before);
 }
 

@@ -11,6 +11,8 @@
 //!
 //! §22・§25 の試験は確定の tick が巻き戻しを走らせる前提（巻き戻しの git を止めると tick が止まる、またはその tick が記録する）で、
 //! `target_sync.rs` の `integration_repair_exhausted_*` は試験の既定（その場で待つ）の経路しか通らないので、どれも検出できない。
+//! - 作業ツリーに書く巻き戻しは作業ツリーの lock を持つ 1 本だけ（入れ替えの前の daemon の worker と次の daemon の worker が重ならない）。
+//!
 //! 偽の git（`GitGate`）は gate が開くまで返らないので、成否は時刻に依らない。
 use super::*;
 use crate::repair_finish::Stage;
@@ -150,8 +152,26 @@ async fn tick_git_stall_repair_finish_rollback_runs_off_the_tick_and_records_aft
     assert_eq!(store.get(task.id).unwrap().unwrap().attempts, task.attempts);
 }
 
-/// 巻き戻しの前に daemon が入れ替わる: 前の daemon の巻き戻しの worker は止まったまま失われ、次の daemon の孤児の回収
-/// （`result.json` からの確定）は印を見て作業ツリーを読まずに巻き戻しからやり直し、打ち切りを 1 回記録する。
+/// 作業ツリー `wt` の lock（巻き戻しの持ち主。`<task_dir>/.repair-rollback-<作業ツリーの dir の名>.lock`）を誰かが持っているか。
+fn worktree_lock_held(d: &Dispatcher, task: &Task, wt: &std::path::Path) -> bool {
+    let name = wt.file_name().expect("worktree name").to_string_lossy();
+    let lock = d
+        .task_dir(task)
+        .expect("task dir")
+        .join(format!(".repair-rollback-{name}.lock"));
+    std::fs::File::open(&lock).is_ok_and(|file| {
+        nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusiveNonblock).is_err()
+    })
+}
+
+/// 前の daemon の巻き戻しの worker が作業ツリーの lock を持つ間に、次の daemon の巻き戻しが git を起こさないことを見る tick の数。
+const HOLD_ROUNDS: usize = 20;
+
+/// 巻き戻しの前に daemon が入れ替わる: 次の daemon の孤児の回収（`result.json` からの確定）は印を見て作業ツリーを読まずに巻き戻しから
+/// やり直す。前の daemon の巻き戻しの worker（process の後も残りうる git を待つ）が作業ツリーの lock を持つ間、次の daemon の巻き戻しは
+/// git を起こさない（同じ作業ツリーに 2 本の巻き戻しが同時に書かない。重なると片方の `reset --hard` が `index.lock` で落ち、打ち切りが
+/// 人の確認 `(false, None)` に変わる）。前の git が返って lock が外れた後に次の daemon が巻き戻し、打ち切りを今までと同じ中身で 1 回記録する。
+/// 直す前の code（lock なし）では次の daemon の `reset --hard` が前の git と並んで止まり、`gate.blocked()` が 2 になって落ちる。
 #[tokio::test]
 async fn tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_before_the_rollback() {
     let (_repo, ws, store, task, d, wt, before, run_id, gate) =
@@ -164,12 +184,33 @@ async fn tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_befor
         d2.finalise_from_result_json(&task_now, &run_id),
         "印のある run は孤児の回収が result.json から拾う"
     );
-    tick_until_blocked(&mut d2, &gate, &store, &task, 2).await;
     assert!(
-        exhaustions(&store, &task).is_empty(),
-        "巻き戻しの答えまで記録しない"
+        worktree_lock_held(&d2, &task, &wt),
+        "前の daemon の巻き戻しが作業ツリーの lock を持つ"
     );
-    gate.release(2);
+    for _ in 0..HOLD_ROUNDS {
+        assert!(!tick_waited_longer_than(&mut d2, &gate, OUTLAST));
+        assert_eq!(
+            gate.blocked(),
+            1,
+            "前の巻き戻しが lock を持つ間、次の daemon の巻き戻しは git を起こさない"
+        );
+        assert!(
+            exhaustions(&store, &task).is_empty(),
+            "巻き戻しの答えまで記録しない"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(d2.holds_task_in_hand(task.id) && d2.in_flight() > 0);
+    gate.release(1);
+    tick_until_blocked(&mut d2, &gate, &store, &task, 2).await;
+    assert_eq!(
+        git_out(&wt, &["rev-parse", "HEAD"]),
+        before,
+        "次の daemon の巻き戻しは前の巻き戻しが終わってから git を起こす"
+    );
+    assert!(exhaustions(&store, &task).is_empty());
+    gate.release(1);
     tick_until(&mut d2, &gate, &store, &task, || {
         !exhaustions(&store, &task).is_empty()
     })

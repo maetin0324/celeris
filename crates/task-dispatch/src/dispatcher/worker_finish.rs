@@ -93,10 +93,11 @@ fn rollback_later(d: &mut Dispatcher, r: FinishedRun<WorkUnitCheckFailure>, job:
     let (tx, wait_here) = (d.coord.completion_sender(), git_wait_here(d));
     tracing::info!(task_id = %r.task_id, run_id = %r.run_id, "integration repair exhausted; rolling the worktree back off the tick before recording it");
     let send = move |r| drop(tx.send(Completion::RepairRollback(r)));
+    let waiting = repair_finish::wait_reader(d.store.clone(), r.task_id, r.run_id.clone());
     d.coord
         .processes_mut()
         .repair_finish()
-        .start_rollback(job, r, send, wait_here);
+        .start_rollback(job, (r, waiting), send, wait_here);
 }
 
 type RollbackJob = (RepairJob, Option<task_core::Checkpoint>);
@@ -156,16 +157,10 @@ impl Dispatcher {
         let Some(name) = task.repos.iter().find(|r| r.repo_id == repo_id) else {
             return Ok(None);
         };
-        let worktree = self.task_workspaces_for(task).and_then(|ws| {
-            ws.repos
-                .into_iter()
-                .find(|r| r.name == name.name)
-                .and_then(|r| r.worktree)
-        });
-        let Some(wt) = worktree else {
+        let (ws, limits) = (self.task_workspaces_for(task), repair_git_limits(self));
+        let Some(job) = RepairJob::in_workspace(ws, &name.name, (before, target), limits) else {
             return Ok(None);
         };
-        let job = RepairJob::new(wt.dir, wt.branch, before, target, repair_git_limits(self));
         let pending = repair_finish::pending_rollback(&events, &wu.id, run_id);
         let finish = self.coord.processes_mut().repair_finish();
         Ok(finish.needs_wait(run_id, task.id, stage, job, (wait_here, pending)))

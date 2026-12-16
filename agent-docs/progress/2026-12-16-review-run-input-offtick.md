@@ -1,31 +1,31 @@
 ---
 title: tick の外へ (f) — review 材料と run の文書一覧
 tasks: [01M9XWG8JJZ4YST6MR6MB9K6BM]
-status: running
+status: done
 updated: 2026-12-16
 ---
 # tick の外へ (f)
 
-#18・#9a は実装と検査を終えた。#16 は 5 行の呼び出し元・上限・移す先を今の main で確かめ、決定を ADR tick-git-nfs-stall §28 の付記「survey16」に書いた。#16 のうち review の修復の材料（checkpoint / review）は review-repair unit が移した（§28 付記「review-repair」）。check_item・target_base・checkpoint / integration は phase-health unit が移した（§28 付記「phase-health」）。policy の tick の 2 行（planner の完了・設計 review の起動）は design-policy unit が移した（§28 付記「design-policy」）。残りは close-out（main の取り込みと提出時の HEAD での全検査）。
-基準は `git merge-base HEAD main`。開始時の `git merge main` は Already up to date。継続用の提出前の `git merge main` も Already up to date。survey16 の開始時に `git rebase main`（main の先頭は blocked-infra-unit-retry record）を行い、衝突なし。
+完了（2026-12-16）。表の #16（5 行。policy は tick の外の呼び出しと tick の 2 行に分けて 3 行で書いた）・#18・#9a の git を、全て tick の thread から外した（#16 policy の tick の外の呼び出しと target_base は元から tick の外で、target_base には上限を付けた）。決定は ADR tick-git-nfs-stall §28（main が §26・§27 を先に使ったので close-out で付け替えた）と付記「survey16」「review-repair」「phase-health」「design-policy」「close-out」にある。
+基準は `git merge-base HEAD main`。close-out で `git rebase main`（main の先頭は件名 `repair-rollback-offtick record: 提出時の HEAD の検査の結果を書く`）を行い、衝突は main の側を残して解いた（下の「close-out」）。
 
 ## 対象の表
 
-位置は survey16 の時点の main。path は `crates/task-dispatch/src/` 相対。「tick 上か」は全呼び出し元を列挙した結果。
+位置は survey16 の時点の main の行（関数の定義か呼び出しの行。直す前の code）。path は `crates/task-dispatch/src/` 相対。「tick 上か」は全呼び出し元を列挙した結果（直す前）。close-out の取り込みの後の main に当てて、関数名と呼び出しの関係を `git grep` で確かめ直した。main の側で動いたのは `worker_finish.rs`（main の repair-rollback-offtick の変更で `on_worker_finished` は :169、planner の分岐は :249）と `review_spawn.rs` の `review_target_ref`（:1159）だけで、下の表はその値に直した。他の関数と呼び出しの関係は変わっていない。
 
 | 対象 | 位置・呼び出し | tick 上か | 上限 | 今回の扱い |
 |---|---|---|---|---|
 | #16 policy（tick の外の呼び出し） | `health_review/policy.rs:219`（rev-parse）・`:260`（archive）・`:289`（`git_stdout`）。`with_base_checker` :210、`load_review_policy` :60。呼び出し元 (1) `worker_profile.rs:54` `RunWorkspace::into_context`、(2) `gate.rs:758` `with_checker` ← `run_health_check` ← `health_gate`（← `check_item.rs:221` `evaluate_at`、`review_item.rs:126` `HealthInputJob::attach`）と `gate.rs` の `git_stdout` :690・:895・:1065・:1100 | いいえ。(1) は run の起動の非同期部分の spawn_blocking、(2) は `run_item` :447 の spawn_blocking と review の非同期 task | `REVIEW_POLICY_TIMEOUT` 20 s（rev-parse・archive・tar・python の合計。各 git は残り時間）。health_gate は `HEALTH_INPUT_TIMEOUT` 600 s を `test_timeout::cap` で切った deadline | 残す。既に tick の外で上限がある。場所も上限も変えない |
-| #16 policy（planner の完了） | `design_gate.rs:139` `base_review_policy` ← `plan_review_policies` :131 ← `design_brief_gate` :146 ← `planner_flow.rs:121` `on_planner_finished` ← `worker_finish.rs:231` `on_worker_finished` ← `drain_completions`。`repo_review_base` :85 → `review_target_ref`（`review_spawn.rs:1163`） | はい（完了の tick） | 方針は repo ごとに 20 s。`review_target_ref` は repo の行に `default_branch` が無く木の子でないときだけ `resolve_default_branch`（`changes::git` 30 s） | 移した（design-policy unit、決定 5、§28 付記 design-policy）。`on_worker_finished` の入口（run を手元から外す前）で `planner_policy_wait` が base（`PolicyBase`。DB と作業場所だけ）を決め、§22 の完了の送り直し（`RepairFinishRuns` の `RunEnd` の段）の仕事 `FinishJob::Policies` として worker が target の解決と方針を読む。答えが無い tick は何も書かずに返り、送り直した完了で `design_brief_gate` が答えを取り出して今までと同じ判定をする。読むのは作業場所の全 repo（計画の repo は入口で決まらない）で、判定は計画の repo の分だけを使う |
+| #16 policy（planner の完了） | `design_gate.rs:139` `base_review_policy` ← `plan_review_policies` :131 ← `design_brief_gate` :146 ← `planner_flow.rs:121` `on_planner_finished` ← `worker_finish.rs:249` `on_worker_finished` :169 ← `drain_completions`。`repo_review_base` :85 → `review_target_ref`（`review_spawn.rs:1159`） | はい（完了の tick） | 方針は repo ごとに 20 s。`review_target_ref` は repo の行に `default_branch` が無く木の子でないときだけ `resolve_default_branch`（`changes::git` 30 s） | 移した（design-policy unit、決定 5、§28 付記 design-policy）。`on_worker_finished` の入口（run を手元から外す前）で `planner_policy_wait` が base（`PolicyBase`。DB と作業場所だけ）を決め、§22 の完了の送り直し（`RepairFinishRuns` の `RunEnd` の段）の仕事 `FinishJob::Policies` として worker が target の解決と方針を読む。答えが無い tick は何も書かずに返り、送り直した完了で `design_brief_gate` が答えを取り出して今までと同じ判定をする。読むのは作業場所の全 repo（計画の repo は入口で決まらない）で、判定は計画の repo の分だけを使う |
 | #16 policy（設計 review の起動） | `input.rs:930` `base_review_policy`・`:968` `show_at` ← `requested_policy` :924 ← `design_gate.rs:257` `design_review_hold` :214 ← `dispatch_run.rs:191`（`dispatch_one` の admission）。`repo_review_base` → `review_target_ref` | はい（dispatch の tick） | 方針 20 s + owner 地図の `git show` 20 s。`review_target_ref` は上と同じ条件で 30 s | 移した（design-policy unit、決定 6、§28 付記 design-policy）。`start_side_review` の文脈を閉包にし、`run_side_reviewer` が adapter の前に spawn_blocking で組む。設計 review の閉包は tick が決めた base（DB だけ）・write path・`policy_sha256`・risk・brief・要約を持ち、target の解決・方針・owner 地図の `git show` を読む |
 | #16 check_item | `health_review/check_item.rs:533` `head_commit` ← `phase_target` :512 ← `phase_health` :609 ← `dispatcher/phase_integration.rs:645` `start_integration`。同じ `phase_health` と `work_units.rs:96` `work_unit_health` :551 の `health_review_target` :581 → `review_target_ref`。`HealthTarget` の消費は統合の非同期 task（:726 `at_head` → `run_integration_checks` → `run_item` の spawn_blocking）と WU の検査の非同期 task（`work_units.rs:124`）だけ | はい（統合の開始と WU の検査の開始の tick） | `head_commit` は無し（`Command::output`）。`review_target_ref` は `default_branch` 未設定の repo だけ 30 s | 移した（phase-health unit、決定 2、§28 付記 phase-health）。tick は DB だけの入力を組む: review target は `TargetSpec`（`target_spec` の親 branch・既定 branch の設定・source の path）、段の統合の base は `PhaseHealth`（段の基点。無ければ HEAD を読む印）。HEAD の rev-parse（`changes::git` 30 s）は統合の spawn_blocking の先頭で `integrate` の前に `PhaseHealth::before_merge` が読み、target の解決（`review_target`）は WU の検査と段の統合の両方で `evaluate`（`run_item` の spawn_blocking）が行う |
 | #16 target_base | `health_review/target_base.rs:40` `git`（merge-base --all・merge-tree --write-tree・show・commit-tree）← `commit_of`・`is_ancestor`・`resolve`・`commit_merge` ← `health_base` :99 ← `check_item.rs:195` `evaluate` ← `run_item` :447 `spawn_blocking` ← `run_integration_checks`（`phase_integration.rs:206`）← 統合の非同期 task :730 と WU の検査の非同期 task `work_units.rs:124`。呼び出し元はこの 1 つ | いいえ（両経路とも spawn_blocking） | 無し（`Command::output`） | 場所は残し、上限を付けた（phase-health unit、決定 3）。`changes::git_with_env` に替え、読み（rev-parse・merge-base・show）は `GIT_TIMEOUT` 30 s、object を書く merge-tree・commit-tree は `GIT_WRITE_TIMEOUT` 300 s。許す exit code の集合は同じ。起動失敗・打ち切り・それ以外の code は `Err` で、今までの「読めない」（Unavailable → Error。合格にしない）と同じ |
 | #16 checkpoint / review | `checkpoint.rs:43` `resolve_default_branch`・`:48` `changes` ← `gather_repo_facts` :24 ← `dispatcher/review_verdict.rs:598` `try_review_repair` :537 ← `on_review_finished` :442 ← `drain_completions`（`dispatcher.rs:1725`） | はい（完了の tick。`WorkerFinished`・quota の精算・supervisor の取り外しの後） | `changes::git` の各 30 s（status・rev-parse・diff・log の各 1 回） | 移した（review-repair unit、決定 1、§28 付記 review-repair）。review の非同期 task が `review_task` の戻りの後・ADR-0118 の snapshot 照合の前に、修復を試みうる review（修復できる種類の task で、不合格か reviewer 未判定）だけ `spawn_blocking` で読み、`ReviewOutcome::repair_diff_stat` で届ける。`try_review_repair` は git を起こさない。照合に落ちた判定は `target_stale` で材料ごと捨てる |
 | #16 checkpoint / integration | `checkpoint.rs:43`・`:48` ← `gather_repo_facts` ← `dispatcher/phase_integration.rs:1171` `schedule_integration_check_repair` :1097 ← `on_integration_finished` :822 ← `drain_completions` | はい（統合の完了の tick） | `changes::git` の各 30 s | 移した（phase-health unit、決定 4、§28 付記 phase-health）。統合の非同期 task が検査の後、不合格があれば `RepairFactsSite::of_first_git_repo`（以前と同じ先頭の git の repo の作業ツリーと branch）で読み、`IntegrationRun::repair_diff_stat` で届ける。`schedule_integration_check_repair` は git を起こさない。task・WU が running でない結果は既存の規則で捨てる |
-| #18 docs | `dispatcher/run_context.rs:830` の `repo_doc_items` ← mounted_knowledge ← run_extras ← dispatch_one | はい（直す前） | resolve_default_branch・docs::list 各30秒 | `run_prepare::KnowledgeInput::read` へ移動済み。lease 前で待ち、mount 順序を維持 |
-| #9a start HEAD | `dispatcher/write_set_record.rs:66` の run_start_head ← `dispatch_run.rs:971` | はい（直す前） | 各30秒 | `run_prepare::run_write_bases` へ移動済み。#18 と同じ worker が起動前に固定 |
+| #18 docs | `dispatcher/run_context.rs:830` の `repo_doc_items`（:750 から）← `mounted_knowledge` :719 ← `run_extras` :29（:339）← `dispatch_one` | はい（直す前。dispatch の tick） | resolve_default_branch・docs::list 各 30 s | 移した。`run_prepare::KnowledgeInput::read`（tick の外の worker、`OffTickAnswers`）。lease の前で待ち、mount の順序と索引の中身は同じ（§28） |
+| #9a start HEAD | `dispatcher/write_set_record.rs:66` の `run_start_head` ← `run_write_bases` :56 ← `dispatch_run.rs:971` | はい（直す前。dispatch の tick） | 各 30 s | 移した。`run_prepare::run_write_bases`。#18 と同じ worker が worker を起こす前（lease の前）に開始 HEAD を固定する（ADR-0130 D2 を守る。§28） |
 
-`review_target_ref` の他の呼び出し元（`review_spawn.rs:1194` `review_sync_targets`・`:1207` `target_commit_time`・`policy.rs:364` `review_policy_target`）は表の #10b・#11（review の起動の同期）の行で、この task の対象外。本番の repos 行の `default_branch` が全件設定されているかは未確認（設定されていれば `review_target_ref` は git を起こさない）。
+`review_target_ref` の他の呼び出し元（取り込みの後の main で `review_spawn.rs:1190` `review_sync_targets`・`:1203` `target_commit_time`・`policy.rs:341` `review_policy_target`）は表の #10b・#11（review の起動の同期）の行で、この task の対象外。本番の repos 行の `default_branch` が全件設定されているかは未確認（設定されていれば `review_target_ref` は git を起こさない）。
 
 ## 変更
 
@@ -42,6 +42,13 @@ updated: 2026-12-16
 
 - commit 件名: `phase-health: 段の統合の health の入力（merge の前の HEAD・review target の解決）と統合の修復の材料（diff_stat）を統合の非同期 task で読み、target_base の git に上限を付ける`（phase-health）。
 - commit 件名: `phase-health fix: dispatcher.rs の本体の行を増やさないよう、統合の結果の型 IntegrationRun を統合の owner の phase_integration.rs へ移す`（phase-health）。
+- commit 件名: `phase-health record: 決定・試験の結果・直す前の再現を ADR と進捗に書く`、`phase-health record: test-affected の結果を進捗に書く`（phase-health。文書だけ）。
+- commit 件名: `design-policy: planner の完了の review 方針を完了の送り直しの worker で読み、設計 review の起動の方針と owner 地図を side review の run の非同期部分で読む`（design-policy）。
+- commit 件名: `design-policy fix: dispatcher の module の本体の行を増やさないよう、review 方針の base（PolicyBase・repo_review_base）を方針の owner の policy.rs へ移す`（design-policy）。
+- commit 件名: `design-policy record: 決定・変えた行・試験の結果・直す前の再現を ADR と進捗と owner 地図に書く`、`design-policy record: test-affected の結果を進捗に書く`（design-policy。文書だけ）。
+- commit 件名: `close-out: main の ADR §26・§27 と番号が重なったので、この task の節と参照を §28 にし、取り込みで決めたことを付記する`（close-out）。
+- commit 件名: `close-out fix: main の §27 で RepairFacts が大きくなり large_enum_variant で clippy が落ちるので、完了の答え FinishFacts の作業ツリーの事実を箱に入れる`（close-out）。
+- commit 件名: `close-out record: 進捗を完了の形にし、提出時の HEAD の検査の結果を書く`（close-out。文書だけ）。
 
 - `run_prepare.rs`: 入力と結果。既存 OffTickAnswers を使い、task と WU ごとに高々1本。入力が変わった答えは使わない。
 - `dispatcher/run_context.rs`: SQLite から入力を導き、run_extras は用意済みの knowledge を受ける。
@@ -62,7 +69,7 @@ updated: 2026-12-16
   - `dispatcher/phase_integration.rs`: `start_integration` の merge の loop を free function `merge_phase` へ中身を変えずに移し、統合の spawn_blocking の先頭で `before_merge`、検査の後に不合格があれば `RepairFactsSite::read`。`schedule_integration_check_repair` は `run.repair_diff_stat` を使い、`task_workspaces_for`・`gather_repo_facts` の呼び出しを消した。`IntegrationRun`（`repair_diff_stat` を足した）を `dispatcher.rs` から移した。
   - `checkpoint.rs`: `RepairFactsSite::of_first_git_repo`。
   - 既存の試験の変更は `health_review/target_base_tests.rs` の入力の組み立てだけ（`health()` と段の統合の 2 か所。解決済みの target `refs/heads/<b>` を同じ ref に解決される `TargetSpec`〈親 branch `<b>`、git を読まない〉にする `spec()` を足し、段の統合は `phase_target(…)` の直後〈merge の前〉に `before_merge()` を呼ぶ）。評価と assert は変えていない。
-- ADR tick-git-nfs-stall §26: #18・#9a の決定と再起動の扱い。付記「survey16」に #16 の 5 行の呼び出し元・決定（移し方 1〜7）・対象が進んだときの規則・再起動と handoff の扱い・試験の接頭辞。
+- ADR tick-git-nfs-stall §28（作った時は §26。close-out で付け替えた）: #18・#9a の決定と再起動の扱い。付記「survey16」に #16 の 5 行の呼び出し元・決定（移し方 1〜7）・対象が進んだときの規則・再起動と handoff の扱い・試験の接頭辞。
 
 ## 後の 3 unit の実装前 brief
 
@@ -118,7 +125,7 @@ updated: 2026-12-16
 - 条件2: 上の表に現在位置・tick・上限・扱いを記録。#16 は survey16 で確かめ、3 unit が移す。
 - 条件3: #18・#9a の停止試験2件は変更前に失敗、変更後に合格。#16 の試験は 3 unit が足す（名前は上の brief）。
 - 条件4: review 対象が進んだときの試験は review-repair unit（実装した名前は `review_input_offtick_target_advance_discards_verdict_and_facts`・`review_input_offtick_head_advance_discards_verdict_and_facts`）。既存の review 判定の条件は変更していない。
-- 条件5: ADR §26 は #18・#9a の決定と、付記 survey16 に #16 の決定・再起動と handoff の扱い・対象が進んだときの規則を記録。
+- 条件5: ADR §28（当時は §26）は #18・#9a の決定と、付記 survey16 に #16 の決定・再起動と handoff の扱い・対象が進んだときの規則を記録。
 - `sh scripts/dev/progress-index.sh --check`、`git diff --check` — exit 0。
 - 記録 commit 件名: `phase 1: run 入力の検査結果と残る review 材料を記録する`。
 
@@ -150,7 +157,7 @@ updated: 2026-12-16
 brief の見直し（実装の前）: survey16 の brief（上の「design-policy」節）のとおりに進め、次の 3 点を足した。(a) `RepairFinishRuns` に足す仕事は読みの閉包にした（repair_finish から health_review::policy を使うと、既存の循環 dispatcher ↔ health_review::policy に repair_finish が入り deps.cycle が fail になる）。(b) 読む repo は作業場所の全 repo にした（計画の file の検証は run を手元から外した後にあり、入口では計画の repo が決まらない。判定は計画の repo の分だけを使うので同じ）。(c) side review の文脈の閉包は共通の起動口の引数の型だけを変え、設計 review だけの分岐を共通口に足さない（親の途中評価は組み済みの文脈を返す閉包を渡す）。新しい状態は `FinishJob::Policies` と答えの型（`PlanPolicies`）だけで、fallback・切替は無い。撤去したのは `design_gate.rs` の `plan_review_policies` の tick での読みと `design_review_hold` の tick での `requested_policy`・`review_target_ref` の呼び出し。
 
 変えた行（commit 件名 `design-policy: planner の完了の review 方針を…`・`design-policy fix: dispatcher の module の本体の行を増やさないよう…`）:
-- `repair_finish.rs`: `FinishJob`（`Repair`・`Policies`）・`FinishFacts`・`PlanPolicies`・`take_policies` を足し、`needs_wait`・`start` は `impl Into<FinishJob>` を受ける。log に `kind` を足した。
+- `repair_finish.rs`: `FinishJob`（`Repair`・`Policies`）・`FinishFacts`・`PlanPolicies`・`take_policies` を足し、`start` は `impl Into<FinishJob>` を受ける。log に `kind` を足した（close-out で main の §27 と合わせた形は下の「close-out」）。
 - `dispatcher/worker_finish.rs`（高 risk の class worker-finish）: `on_worker_finished` の入口で、repair の WU の run は `repair_wait`、計画の無い task の run は `planner_policy_wait` が仕事を返し、同じ送り直しで返る。`repair_wait` の戻りの型を `FinishJob` にした。planner の振り分けは `started_as_planner`（`planner_flow.rs` に移した同じ判定）を使う。
 - `health_review/design_gate.rs`（高 risk の class review-gate）: `planner_policy_wait` を足し、`design_brief_gate` は答えを取り出して `plan_review_policies` に渡す。`design_review_hold` は base（DB だけ）を集めて閉包を作る。`start_side_review`・`run_side_reviewer` は文脈の閉包を受け、adapter の前に spawn_blocking で組む。
 - `health_review/policy.rs`: `PolicyBase`（`resolve`・`read`）と `Dispatcher::repo_review_base`（DB と作業場所だけ）を design_gate.rs から移した。
@@ -169,14 +176,45 @@ brief の見直し（実装の前）: survey16 の brief（上の「design-polic
 
 code は変えていない（この unit の差分は `agent-docs/` だけ）。`sh scripts/dev/progress-index.sh --check`・`git diff --check` は exit 0。`git rebase main` は衝突なし。
 
+### close-out（main の取り込みと提出時の HEAD の検査）
+
+取り込み: `git rebase main`（21 commit）。衝突と解き方（どれも main の側の変更を残した）:
+- ADR tick-git-nfs-stall: main が §26（eval-prep-mark）と §27（repair-rollback-offtick）を先に使っていた。main の file をそのまま取り、この task の節（`run-input-offtick` から末尾まで）を §28 にして末尾に足した。既存の節の本文は変えていない（`git diff main HEAD -- agent-docs/adr/2026-12-13-tick-git-nfs-stall.md` の削除行は 0）。code の注釈・試験の doc・`docs/architecture-map.md`・この進捗の「§26 付記 …」「§26」（この task の節を指すもの）を §28 に揃えた。main の §26・§27 を指す注釈は変えていない。
+- `execution_coordination.rs` の構造検査の doc: main の文（`awaiting_human` を `review_holds` に広げた D4）を残し、この task の `run_prepare` を足した。件数（main の「31 件」）は field の一覧と既に合っていなかったので数を書かず、一覧と完全に一致することを書いた。一覧そのものは main の一覧に `run_prepare` を 1 件足しただけ。
+- `repair_finish.rs`・`dispatcher/worker_finish.rs`: main の §27（巻き戻し待ちの印 `mark_pending`・巻き戻しの worker `start_rollback`・`restarted`）と、この task の付記 design-policy（`FinishJob::Policies`）が同じ表 `RepairFinishRuns` を変えていた。§27 の起動口 `launch` を 1 つのまま使い、答えの型を `FinishFacts`（作業ツリーの事実か巻き戻しの結果 / repo ごとの方針）にした。入口は、印を見る `needs_wait`（統合の repair の WU の run）と印の無い仕事の `needs_read`（planner の方針。`needs_wait` の残りも通る）に分けた。planner の `planner_policy_wait` は `needs_read` を呼ぶ。決定は ADR §28 付記 close-out。
+- clippy: main の §27 で `RepairFacts` に checkpoint が入り、`FinishFacts` が `large_enum_variant` で落ちた。作業ツリーの事実を `Box` に入れた（commit 件名 `close-out fix: …`）。
+
+検査（提出時の HEAD で実行。基準は `git merge-base HEAD main`）:
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（`artifacts/close-out-clippy.log`）。
+- `cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0、exit 0（`artifacts/close-out-health.log`）。
+- 関係する試験 `cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(input_offtick) | test(run_prepare) | test(repair_finish) | test(tick_git_stall) | test(structure_guard) | test(health_review) | test(design) | test(planner) | test(reviewer_backoff) | test(reviewer_not_judged) | test(stale_review_findings) | test(review_check_wins) | test(target_sync) | test(eval_trial) | test(health_base_) | test(health_enforce) | test(health_limits) | test(integration_check) | test(offtick_answers) | test(needed_before_hold) | test(parent_evaluation)'`: 448 件のうち 447 件 pass、1 件 fail（exit 100、`artifacts/close-out-tests.log`）。落ちたのは main から入った `eval_trial_dispatch::prep_handoff::eval_trial_waits_for_another_instance_preparing_the_same_trial`（`git pid in the mark`）。この試験は止めた git が gate に着いた（`blocked`）直後に印を読むが、用意の worker は git を起こした後に `git_reporting_pid` の callback で pid を印に書くので、その間に読むと pid が無い（試験の待ちの競合。この task の変更は eval の用意の経路に触れていない）。`--stress-count 15 -E 'test(prep_handoff)'` は 15 回とも pass。この task の試験（`review_input_offtick_` 3・`phase_input_offtick_` 3・`policy_input_offtick_` 4・`run_prepare_` 2）と §27 の `tick_git_stall_repair_finish` の試験は全て pass。
+- `bash scripts/dev/test-affected.sh`: 下の「提出時の HEAD の検査」。
+- `sh scripts/dev/progress-index.sh --check`・`git diff --check`: 下の「提出時の HEAD の検査」。
+
+## 受け入れ条件と証拠（task 全体。提出時の HEAD。基準は git merge-base HEAD main）
+
+- 条件 0・1（test-affected・clippy・fmt）: 下の「提出時の HEAD の検査」。
+- 条件 2（表）: 上の「対象の表」に #16 の 6 行（policy を tick の外の呼び出し・planner の完了・設計 review の起動に分けた）・#18・#9a の位置・tick 上か・上限・扱いがある。全ての行で「移した」か「残した理由」を書いた。
+- 条件 3（止まった git の試験。直す前に落ちる）: #18・#9a は `run_prepare_repo_docs_wait_off_tick`・`run_prepare_start_head_wait_off_tick`（直す前 exit 100）。#16 checkpoint / review は `review_input_offtick_*` 3 件、check_item・checkpoint / integration は `phase_input_offtick_*` 3 件、policy の tick の 2 行は `policy_input_offtick_*` 4 件（どれも直す前 exit 100）。target_base（元から tick の外）と policy の tick の外の呼び出しは移していないので、tick の試験は無い。どの試験も `GitGate` の止まった印で待ち、実時間の sleep に頼らない。
+- 条件 4（対象が進んだとき）: `review_input_offtick_target_advance_discards_verdict_and_facts`・`review_input_offtick_head_advance_discards_verdict_and_facts`（判定と材料を捨て `ReviewTargetAdvanced`）、`phase_input_offtick_*`（読んだ時点の HEAD の材料）、`policy_input_offtick_planner_target_advance_uses_the_new_policy`・`policy_input_offtick_design_review_target_advance_drops_the_old_policy`。review の判定の条件・health の検査・捨てた判定の指摘の引き継ぎ（`stale_review_findings`）・reviewer 未判定（`reviewer_not_judged`）の既存の試験の assert は変えていない（変えた既存の試験は literal の欄の追加と入力の組み立てだけ。上の各 unit の節）。
+- 条件 5（ADR と進捗）: ADR tick-git-nfs-stall §28 と付記に決定・再起動と handoff の扱いがある。この進捗に変えた行・試験の結果・本番への移行・未解決事項・提出時の HEAD の検査がある。
+
+## 提出時の HEAD の検査（基準は git merge-base HEAD main）
+
+- `bash scripts/dev/test-affected.sh`: 実行中（結果は次の記録 commit で書く）。
+
 ## 本番への移行
 
-設定・DB migration は無い。昇格は人が行う。昇格後は run の開始前に `started off the tick`（what=run-input）、停止中は `off-tick git still running` が出ること、同時刻の heartbeat が進むことをログの読み取りで確認する。run が始まったら従来の文書索引と write-set の開始 SHA が記録されることを確認する。本番で停止を注入しない。#16 の review の修復の材料（review-repair）は新しいログを足さない。昇格後に review の不合格から修復が起きたら、task 詳細の repair WU の objective に `## git diff --stat` の行が今までどおりあることを読むだけで確かめる。phase-health も新しいログを足さない。昇格後に段の統合が走ったら、task 詳細の統合の検査の `IntegrationCheckFinished` の health の証跡（base・head）が今までどおりあること、統合後の検査の不合格から修復が起きたら repair WU の objective に `## git diff --stat` の行があることを読むだけで確かめる。design-policy は完了の送り直しの log に `kind=planner-policy` が付く。昇格後に高 risk の class の path を書く計画が出たら、task 詳細の `DesignReviewRequested`（risk・理由・`policy_sha256`）と設計 review の run の文脈の方針・owner 地図の行が今までどおりあること、planner の完了の時刻のログに `kind=planner-policy` の `started off the tick` があることを読むだけで確かめる。
+設定・DB migration は無い。昇格は人が行う。昇格後は run の開始前に `started off the tick`（what=run-input）、停止中は `off-tick git still running` が出ること、同時刻の heartbeat が進むことをログの読み取りで確認する。run が始まったら従来の文書索引と write-set の開始 SHA が記録されることを確認する。本番で停止を注入しない。#16 の review の修復の材料（review-repair）は新しいログを足さない。昇格後に review の不合格から修復が起きたら、task 詳細の repair WU の objective に `## git diff --stat` の行が今までどおりあることを読むだけで確かめる。phase-health も新しいログを足さない。昇格後に段の統合が走ったら、task 詳細の統合の検査の `IntegrationCheckFinished` の health の証跡（base・head）が今までどおりあること、統合後の検査の不合格から修復が起きたら repair WU の objective に `## git diff --stat` の行があることを読むだけで確かめる。design-policy は完了の送り直しの log に `kind=planner-policy` が付く。昇格後に高 risk の class の path を書く計画が出たら、task 詳細の `DesignReviewRequested`（risk・理由・`policy_sha256`）と設計 review の run の文脈の方針・owner 地図の行が今までどおりあること、planner の完了の時刻のログに `kind=planner-policy` の `started off the tick` があることを読むだけで確かめる。close-out の取り込みで、完了の送り直しの log の `kind` に `integration-repair-rollback`（main の §27 の巻き戻しの worker）が加わった。昇格後に統合の repair の打ち切りが起きたら、`integration repair finish read started off the tick` の行の `kind` を読むだけで確かめる。
 
 ## 未解決事項
 
-close-out の全検査（main の取り込みの後）。phase-health の未試験の 2 点: merge の前の HEAD の読み（段の基点が無い段だけで走る）を止める試験と、target_base の打ち切りの試験は足していない（前者は段の基点の無い段を作る試験の土台が無い。後者は本番の上限 30 s を実時間で待つことになる）。本番の repos 行の `default_branch` の設定状況は未確認。
+- phase-health の未試験の 2 点: merge の前の HEAD の読み（段の基点が無い段だけで走る）を止める試験と、target_base の打ち切りの試験は足していない（前者は段の基点の無い段を作る試験の土台が無い。後者は本番の上限 30 s を実時間で待つことになる）。
+- 本番の repos 行の `default_branch` の設定状況は未確認（設定されていれば `review_target_ref` は git を起こさない）。
+- main から入った試験 `eval_trial_waits_for_another_instance_preparing_the_same_trial` が負荷の下で 1 回落ちた（上の「close-out」。この task の変更とは関係しない）。
 
 ## 提案
 
 - `phase_integration.rs:1753` `phase_diff_stat`（`finish_phase_integration` :1651 → `build_phase_report`。tick、上限なしの `git diff --stat`）は #16 の表に無い行。段の統合の (g) の task で同じ原則で扱う。
+- `eval_trial_dispatch::prep_handoff::eval_trial_waits_for_another_instance_preparing_the_same_trial` は、gate に着いた後に印の `git.pid` が書かれるまで待つ（出来事待ち）形に直す。直さないと release gate と各 task の test-affected が、負荷の下でまれに落ちる。eval-prep-mark の owner の task で扱う。

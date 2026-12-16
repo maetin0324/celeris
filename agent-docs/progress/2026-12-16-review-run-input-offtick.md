@@ -232,7 +232,12 @@ code は変えていない（この unit の差分は `agent-docs/` だけ）。
   | 依存先の読み（`DepIntegrationReads::read_now`。`stranded.rs` の祖先の判定を含む） | `resolve_child_dependencies` → `external_deps::settle_external` → `unit_task_deps::resolve_pending_units` → `DepReader::state` | #12・§21。試験の既定（その場で読む）だけ。本番は `read_off_tick` |
 - 静的な列挙（試験が通らない経路の補い）: 上の 3 crate の試験以外の code で git を起こす関数の呼び出し元を全部たどった。`dispatch_one` から届くのは、上の 3 種類と、同じ `spawn_review` の中の `reviewer_reuse` の diff（#10b）・`delivery::begin`（#13。人が起票しないと決めた）だけ。`wu_prepare`（#5・#6。§20 の worker）・`run_prepare`（#18・#9a）・`eval_prepare`（#15）の git は worker の thread で走る。
 - `dispatch_one` の外の tick で #16 の関数が走るのは、試験の既定（`git_off_tick = false`）でその場で読む planner の方針（`planner_policy_wait`）だけだった。同じ `checkpoint.rs` の `gather_from`（`gather_repo_facts_from` を呼ぶ）は run の完了の tick（`worker_finish.rs:452`。run が中断・打ち切りで終わったときの checkpoint）で git を起こす。#16 の行の呼び出し元（`try_review_repair`・`schedule_integration_check_repair`）とは別の経路で、WU の完了処理（task (h)）の行。進捗 `2026-12-16-repair-rollback-offtick.md` の提案にも書かれている。
-- `git diff --name-only "$(git merge-base HEAD main)"` は手順書の範囲（`crates/task-dispatch/`・`agent-docs/progress/`・`agent-docs/adr/`・`docs/architecture-map.md`）に収まる。
+- `git diff --name-only "$(git merge-base HEAD main)"` は手順書の範囲（`crates/task-dispatch/`・`agent-docs/progress/`・`agent-docs/adr/`・`docs/architecture-map.md`）に収まる（crates/task-dispatch 40 file・ADR 1・進捗 1・owner 地図 1）。
+
+検査（下の「提出時の HEAD の検査」と同じ HEAD）:
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（`artifacts/launch-policy-clippy.log`）。`cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: 最初は文書の 2 か所で exit 1（owner 地図の 72 行目に足した括弧書きの ADR の名前で、同じ行の相対 path の解決が切れて `arch-map.wrong_path` 5 件。進捗に書いた方針の sha の 12 文字を `progress.index` が commit の hash と読んだ 1 件）。括弧書きと sha を消した後は verdict=pass、new=0・worsened=0、exit 0。
+- 監査の後、計測の patch は `git checkout -- crates` で外した（`git status --short` は空）。
 
 ## 受け入れ条件と証拠（task 全体。提出時の HEAD。基準は git merge-base HEAD main）
 
@@ -244,11 +249,13 @@ code は変えていない（この unit の差分は `agent-docs/` だけ）。
 
 ## 提出時の HEAD の検査（基準は git merge-base HEAD main）
 
-- `bash scripts/dev/test-affected.sh`（WorkUnit の基準 `$CELERIS_WU_BASE` は取り込みの前の base なので、対象は main の側の変更の crate まで広がった: 14 crate・web・ts-verify・runner-tmp・test-affected-list・selfdeploy の試験）: exit 0。nextest 9369 件 pass・35 件 skipped（953 s。上の「close-out」で 1 回落ちた `prep_handoff` の試験もこの run では pass）、doc test は合格、script bundle SKIP 0 件、web の static・typecheck・unit は合格、repo-health は verdict=pass・new=0・worsened=0、全体 2210 s（`artifacts/close-out-affected.log`）。commit 件名 `close-out record: 進捗を完了の形にし、提出時の HEAD の検査の結果を書く` の HEAD で実行した。その後の差分はこの行の記録だけ。
-- `cargo clippy --workspace --all-targets -- -D warnings`・`cargo fmt --all -- --check`: exit 0（上の「close-out」。code はその後変えていない）。
-- `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0。
-- `sh scripts/dev/progress-index.sh --check`: ok（exit 0）。`git diff --check`: exit 0。
-- `git merge-base --is-ancestor main HEAD`: exit 0（提出の直前に main は進んでいない）。
+attempt 3（launch-policy）の提出時の HEAD で実行した。main は進んでいない（`git merge-base HEAD main` は main の先頭と同じ。取り込みは不要だった）。test-affected は commit 件名 `launch-policy record: 表・ADR の決定 7 の訂正・監査・本番への移行を直す` の HEAD（と ADR の末尾の空行を消した作業ツリー）で実行した。その後の差分はこの進捗の記録と、その空行だけ。
+- `bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）: exit 0。nextest 4339 件 pass・11 件 skipped（852 s）、doc test は合格、script bundle SKIP 0 件、repo-health は verdict=pass・new=0・worsened=0、全体 1551 s（`artifacts/launch-policy-affected.log`）。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0（上の「launch-policy」。code はその後変えていない）。
+- `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0、exit 0。
+- 文書の検査: `sh scripts/dev/progress-index.sh --check` ok、`bash scripts/dev/check-doc-links.sh` ok、`bash scripts/dev/check-adr-numbers.sh` ok、`sh scripts/dev/check-doc-layout.sh scripts/dev/docs-layout.tsv` ok、`python3 scripts/dev/check-human-text.py` 0 findings、`git diff --check "$(git merge-base HEAD main)"` exit 0（どれも exit 0）。
+- `git diff main HEAD -- agent-docs/adr/2026-12-13-tick-git-nfs-stall.md` の削除行は 0（main に元からある節の本文は変えていない）。
+- close-out の時点の結果（test-affected 9369 件 pass ほか）は上の「close-out」にある。
 
 ## 本番への移行
 

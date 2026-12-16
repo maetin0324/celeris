@@ -2044,4 +2044,3 @@ worker に届いて task は done）、`dispatcher/tests/phase_input_offtick.rs`
 base は段の始まりの commit）、`dispatcher/tests/health_review_policy.rs` の `health_review_worker_profile_base_follows_the_first_repo_of_the_workspace`
 （run の起動の base の決まり方。repo の行の名前が変わった後も worktree の base）。直す前の形（前者は `policy.rs`・`worker_profile.rs` を修正の
 commit の親の版に戻した形、後者は `head_commit` を `start_integration` の tick で読む形）では、2 件とも `the tick waited for …` の assert で落ちる。
-

@@ -37,7 +37,7 @@ updated: 2026-12-16
 - `dispatcher/dispatch_run.rs`: lease 前に用意を求め、答え待ちは起動を見送る。
 - `execution_coordination.rs`: 起動前の読みの表。開始 HEAD の型は読みの owner に移した。
 - `offtick_answers.rs`: 未消費の完了を一度だけ pending と報告する。
-- ADR tick-git-nfs-stall の新しい §25 に #18・#9a の決定と再起動の扱い。
+- ADR tick-git-nfs-stall の新しい §26 に #18・#9a の決定と再起動の扱い。
 
 ## 検証
 
@@ -59,7 +59,7 @@ updated: 2026-12-16
 - 条件2: 上の表に現在位置・tick・上限・移動状況を記録。#16 は未移動。
 - 条件3: #18・#9a の停止試験2件は変更前に失敗、変更後に合格。#16 は未実装。
 - 条件4: review 対象進行中の古い答えの試験は未実装。既存の review 判定の条件は変更していない。
-- 条件5: ADR §25 と進捗は #18・#9a を記録。#16 の決定は未記載。
+- 条件5: ADR §26 と進捗は #18・#9a を記録。#16 の決定は未記載。
 - `sh scripts/dev/progress-index.sh --check`、`git diff --check` — exit 0。
 - 記録 commit 件名: `phase 1: run 入力の検査結果と残る review 材料を記録する`。
 

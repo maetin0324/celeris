@@ -1,4 +1,4 @@
-//! Run 起動前の読み取り。ADR tick-git-nfs-stall §25。状態の正本は DB、答えは一度だけ使う。
+//! Run 起動前の読み取り。ADR tick-git-nfs-stall §26。状態の正本は DB、答えは一度だけ使う。
 use crate::offtick_answers::{OffTickAnswers, OffTickJob};
 use std::path::PathBuf;
 use task_core::{KnowledgeMount, TaskId};

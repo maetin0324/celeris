@@ -97,7 +97,7 @@ enum BaseTarget {
 }
 
 /// review 方針を読む base（repo の dir と target の入力）。target の解決（git）と方針の読みは tick の外で
-/// [`PolicyBase::read`] が行う（ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy）。
+/// [`PolicyBase::read`] が行う（ADR 2026-12-13-tick-git-nfs-stall §28 付記 design-policy）。
 pub(crate) struct PolicyBase {
     name: String,
     repo: PathBuf,
@@ -375,7 +375,7 @@ impl Dispatcher {
     /// task の repo `name`（`""` は案件の repo の無い作業場所）の review 方針を読む base（repo の dir と target の入力）。target は
     /// review 前の同期と同じ `review_target_ref` の入力（解決は [`PolicyBase::read`]）、案件の repo の無い task は worktree の base。
     /// 読めなければ方針の状態: remote は `Unavailable`、git の repo が無ければ `Absent`（`policy::review_policy_target` と同じ規則を
-    /// repo ごとに当てる）。DB と作業場所だけを読み、git は読まない（§26 付記 design-policy）。
+    /// repo ごとに当てる）。DB と作業場所だけを読み、git は読まない（§28 付記 design-policy）。
     pub(crate) fn repo_review_base(
         &self,
         task: &Task,

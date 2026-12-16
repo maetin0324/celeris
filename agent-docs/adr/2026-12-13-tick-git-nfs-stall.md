@@ -1974,3 +1974,12 @@ log: 完了の送り直しの log（`integration repair finish read started off 
 `policy_input_offtick_design_review_target_advance_drops_the_old_policy`（`rev-parse --verify --quiet refs/heads/main^{commit}` を planner の run の
 後に止める）、`policy_input_offtick_design_review_reads_policy_in_the_run`（設計 review の起動だけが読む `show refs/heads/main:OWNERS.md` を止める）。
 止まった印で待つ。直す前の code では 4 件とも、完了か起動の tick が git を待って `the tick waited for the review policy git` の assert で落ちる。
+
+### 付記 2026-12-16（close-out）: main の §26・§27 との取り込みで決めたこと
+
+- 節の番号: main が §26（eval-prep-mark）と §27（repair-rollback-offtick）を先に使っていたので、この task の節を §28 にした。
+- 完了の送り直しの表 `repair_finish::RepairFinishRuns` は 1 つのまま、§27 の仕事（巻き戻し待ちの印の答え・巻き戻しの worker）と付記 design-policy
+  の仕事（planner の review 方針の読み）の両方を載せる。worker を起こす口は §27 の `launch` の 1 つで、答えの型は `FinishFacts`（作業ツリーの事実・
+  巻き戻しの結果か、repo ごとの方針）。入口の判断は、巻き戻し待ちの印を見る `needs_wait`（統合の repair の WU の run だけ）と、印の無い仕事の
+  `needs_read`（planner の方針の読み。`needs_wait` の残りもここを通る）に分けた。planner の run に巻き戻し待ちの印は付かないので、§27 の判断は
+  変わらない。巻き戻しの log の `kind` は `integration-repair-rollback`。

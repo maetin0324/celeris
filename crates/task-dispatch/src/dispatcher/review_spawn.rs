@@ -872,7 +872,7 @@ impl Dispatcher {
         let events: Vec<Event> = events.into_iter().map(|(_, e)| e).collect();
         let mut repo_checks = Vec::new();
         let workspaces = self.task_workspaces_for(&task);
-        // ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 修復の材料を読む作業ツリーと branch（git なし）。
+        // ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair: 修復の材料を読む作業ツリーと branch（git なし）。
         let repair_site = crate::checkpoint::RepairFactsSite::of(workspaces.as_ref());
         if let Some(workspaces) = workspaces {
             for (index, repo) in workspaces.repos.iter().enumerate() {
@@ -985,7 +985,7 @@ impl Dispatcher {
                 extras,
             )
             .await;
-            // 修復の材料を読み、snapshot が動いていれば stale にする（§26 付記 review-repair・ADR-0118 D4 付記）。
+            // 修復の材料を読み、snapshot が動いていれば stale にする（§28 付記 review-repair・ADR-0118 D4 付記）。
             outcome.settle(task.kind, repair_site, &sync_guards).await;
             // The entry owns the lock through verdict persistence. Release this
             // task's copy before sending completion so it cannot outlive that entry.

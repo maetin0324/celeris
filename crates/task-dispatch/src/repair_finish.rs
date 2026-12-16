@@ -18,7 +18,7 @@
 //! 作業ツリーに書く巻き戻しは作業ツリーの lock を持つ 1 本だけで、持った後に DB の待ちを読み直す（前の daemon の worker と次の daemon の
 //! worker が重ならない。[`rollback_integration_repair`]）。
 //!
-//! §26 付記 design-policy: planner の run の完了処理（採用前の判定）が使う repo ごとの review 方針の読みも、同じ表と送り直しで
+//! §28 付記 design-policy: planner の run の完了処理（採用前の判定）が使う repo ごとの review 方針の読みも、同じ表と送り直しで
 //! 待つ（[`FinishJob::Policies`]）。読み方（target の解決と `--print-review-policy`）は呼び元の dispatcher が閉包で渡し、この
 //! module は `health_review` を使わない。
 use std::collections::HashMap;
@@ -493,14 +493,14 @@ pub(crate) fn rollback_forms(
     (forms, rollback.map(|(_, outcome)| outcome))
 }
 
-/// planner の計画の採用前の判定が使う repo ごとの review 方針（§26 付記 design-policy）。
+/// planner の計画の採用前の判定が使う repo ごとの review 方針（§28 付記 design-policy）。
 pub(crate) type PlanPolicies = Vec<(String, ReviewPolicyState)>;
 
 /// 完了処理の読みの仕事。
 pub(crate) enum FinishJob {
     /// 統合の repair の WU の run の作業ツリー（§22）。
     Repair(RepairJob),
-    /// planner の run の完了処理が使う review 方針（§26 付記 design-policy）。読み（blocking。git は上限つき）は呼び元が組んだ閉包。
+    /// planner の run の完了処理が使う review 方針（§28 付記 design-policy）。読み（blocking。git は上限つき）は呼び元が組んだ閉包。
     Policies(Box<dyn FnOnce() -> PlanPolicies + Send>),
 }
 
@@ -644,7 +644,7 @@ impl RepairFinishRuns {
         }
     }
 
-    /// planner の完了処理が方針の答えを取り出す（§26 付記 design-policy。答えが無ければ `None`）。
+    /// planner の完了処理が方針の答えを取り出す（§28 付記 design-policy。答えが無ければ `None`）。
     pub(crate) fn take_policies(&mut self, run_id: &str) -> Option<PlanPolicies> {
         match self.take_answer(run_id)? {
             FinishFacts::Policies(states) => Some(states),

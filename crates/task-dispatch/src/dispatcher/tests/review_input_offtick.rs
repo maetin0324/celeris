@@ -1,4 +1,4 @@
-//! ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair（表の #16 checkpoint / review）: 最終 review の不合格の修復の
+//! ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair（表の #16 checkpoint / review）: 最終 review の不合格の修復の
 //! 材料（`checkpoint::gather_repo_facts` の diff_stat）は review の非同期 task が読み、判定の適用の tick は git を待たない。
 //!
 //! 守る不変条件: (1) 材料の git が返らない間も tick は返り、判定を適用しない（reviewing のまま。repair WU・遷移・

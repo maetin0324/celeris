@@ -185,7 +185,7 @@ impl Dispatcher {
             false => None,
         };
         // ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run は、作業ツリーの事実を tick の外の worker が読み終えるまで
-        // 確定しない（run は手元の表に残し、何も書かない）。worker は答えを置いた後にこの完了を送り直す。§26 付記 design-policy:
+        // 確定しない（run は手元の表に残し、何も書かない）。worker は答えを置いた後にこの完了を送り直す。§28 付記 design-policy:
         // planner の run も、採用前の判定が使う review 方針を同じ worker が読み終えるまで確定しない。
         let finish_job = match (&task, &current_wu) {
             (Some(task), Some(wu)) => self.repair_wait(task, wu, &run_id, Stage::RunEnd)?,

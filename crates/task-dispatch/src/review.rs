@@ -139,7 +139,7 @@ pub struct ReviewOutcome {
     pub required_checks: Vec<RequiredRepoResult>,
     /// acceptance の `Check::Command` の実行結果。ディスパッチャが `Event::ReviewCommandChecked` に残す。
     pub command_checks: Vec<CommandCheckRecord>,
-    /// ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 修復の objective に載せる diff_stat。review の非同期 task が
+    /// ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair: 修復の objective に載せる diff_stat。review の非同期 task が
     /// snapshot の照合の前に読む（[`crate::checkpoint::RepairFactsSite::read`]）。読まなかった・読めないときは `None`。
     pub repair_diff_stat: Option<String>,
 }
@@ -193,7 +193,7 @@ impl ReviewOutcome {
             && (!self.all_pass() || self.provider_failure.is_some())
     }
 
-    /// review の非同期 task の終わり（`review_task` の後、判定を送る前）。ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair:
+    /// review の非同期 task の終わり（`review_task` の後、判定を送る前）。ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair:
     /// 修復の材料（diff_stat）をここで読む（判定の適用の tick は git を起こさない）。ADR-0118 D4 付記: その後で snapshot を照合し、
     /// HEAD か target が動いていれば stale（不合格ではない。attempts を消費しない）にする。材料は照合の前に読むので、読む間に
     /// 動いた材料は判定ごと捨てられる。

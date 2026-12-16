@@ -15,7 +15,7 @@
 //!    判定の最も高い level が `none`・`low` なら今までどおり採用する（追加の run なし。D3.6）。`high`・`unknown` なら
 //!    `Event::DesignReviewRequested` を追記し、計画を採用せずに task を `ready` に戻す（D3.5 1.）。
 //!    1・2 が使う repo ごとの review 方針は、planner の run の完了の入口（[`Dispatcher::planner_policy_wait`]）が tick の外の
-//!    worker（§22 の完了の送り直し）で読み、送り直した完了が取り出す（ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy）。
+//!    worker（§22 の完了の送り直し）で読み、送り直した完了が取り出す（ADR 2026-12-13-tick-git-nfs-stall §28 付記 design-policy）。
 //! 3. [`Dispatcher::design_review_hold`]（`dispatch_one`）: 待っている設計 review がある task には planner も WU も
 //!    起こさない。まだ reviewer run を起こしていなければ共通の起動口（`SideReviewKind::Design`）で起こす（D3.5 2.）。
 //!    ただし木の run・費用の上限を超えていれば起こさず、`kind: limit` の決定を要求する（`tree_limit_hold_for`。付記 C1）。
@@ -106,7 +106,7 @@ impl Dispatcher {
         names.map(|n| (n.clone(), state(&n))).collect()
     }
 
-    /// §26 付記 design-policy（survey16 の決定 5）: planner の run の完了の入口（`on_worker_finished`。run を手元に残し何も書く前）。
+    /// §28 付記 design-policy（survey16 の決定 5）: planner の run の完了の入口（`on_worker_finished`。run を手元に残し何も書く前）。
     /// 計画の検証に回る planner の run（[`plan_file_checked`]）で、方針を読む repo（task の先頭の repo と作業場所の全ての repo =
     /// 計画が書きうる repo）のうち git を読むものが 1 つでもあれば、その読みの答えを待つ仕事を返す（呼び元が完了を送り直す worker を
     /// 起こして返る）。答えが揃っている・git を読む repo が無い・planner の run でなければ `None`（確定へ進む）。計画の repo は
@@ -259,7 +259,7 @@ impl Dispatcher {
         };
         // ADR 2026-11-17-boundary-change-risk-review D4: 判定に使った方針と、その repo の base の版の owner 地図の行。tick は
         // base の入力（DB と作業場所）だけを決め、target の解決・方針・owner 地図の git は run の非同期部分が adapter の前に読む
-        // （ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy。読めなければ今までどおり方針は `None`、行は空）。
+        // （ADR 2026-12-13-tick-git-nfs-stall §28 付記 design-policy。読めなければ今までどおり方針は `None`、行は空）。
         let bases = write_paths_by_repo(plan, &primary_repo(task)).into_iter();
         let bases: Vec<_> = bases
             .filter_map(|(n, paths)| Some((self.repo_review_base(task, &n).ok()?, paths)))
@@ -306,7 +306,7 @@ impl Dispatcher {
     /// `run_reviewer_inner` と同じ形の reviewer run を起こす（新しい run 種別は作らない）。文脈は `review`（呼び出し側が
     /// 組む `ReviewRequest` の節。設計 review は `design` だけ）で、task の review の文脈（summary・evidence・criteria）は
     /// 渡さない。`review` は run の非同期部分が adapter を起こす前に blocking の thread で呼ぶ（git を読む文脈も tick を
-    /// 止めない。ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy）。run は `running` に task の run として入る（並列度・cancel・同じ task の二重 dispatch の抑止）。終わりは
+    /// 止めない。ADR 2026-12-13-tick-git-nfs-stall §28 付記 design-policy）。run は `running` に task の run として入る（並列度・cancel・同じ task の二重 dispatch の抑止）。終わりは
     /// `kind` を持つ `Completion::SideReview` で [`Self::on_side_review_finished`] に届く。起こした run の id を返し、task の
     /// dir が無い・案件の行が無い（ADR 2026-11-21-strategy-evidence-contract 付記 2026-12-05）・reviewer を選べない（routing・
     /// admission・quota・予算）ときは `None`（何も書かない）。
@@ -504,7 +504,7 @@ impl Dispatcher {
 
 /// `run_reviewer_inner` と同じ形で reviewer の adapter を起こす（合成の `Review` task・対象 task の dir・成果物 dir・
 /// run 専用の `TMPDIR`）。文脈は起動口に渡された `ReviewRequest` の節だけで、adapter の前に blocking の thread で組む
-/// （設計 review の方針・owner 地図の git。§26 付記 design-policy）。前の `review.json` は消してから起こす。
+/// （設計 review の方針・owner 地図の git。§28 付記 design-policy）。前の `review.json` は消してから起こす。
 /// `label` は progress の文に入る run の名前（[`SideReviewKind`]）。
 async fn run_side_reviewer(
     task: &Task,

@@ -1,4 +1,4 @@
-//! ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health（表の #16 check_item・checkpoint / integration）: 段の統合の
+//! ADR 2026-12-13-tick-git-nfs-stall §28 付記 phase-health（表の #16 check_item・checkpoint / integration）: 段の統合の
 //! health の入力（merge の前の HEAD・review target の解決）と、統合後の検査の不合格の修復の材料（`checkpoint::gather_repo_facts`
 //! の diff_stat）は、統合の非同期 task が読む。統合の開始の tick と統合の完了の tick は git を待たない。
 //!

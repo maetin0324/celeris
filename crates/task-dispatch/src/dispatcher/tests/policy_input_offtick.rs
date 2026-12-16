@@ -1,4 +1,4 @@
-//! ADR 2026-12-13-tick-git-nfs-stall §26 付記 design-policy（表の #16 policy の tick の 2 行）: planner の完了（採用前の判定）が
+//! ADR 2026-12-13-tick-git-nfs-stall §28 付記 design-policy（表の #16 policy の tick の 2 行）: planner の完了（採用前の判定）が
 //! 使う review 方針は完了の送り直しの worker が、設計 review の起動が reviewer に渡す方針と owner 地図の行は side review の run
 //! の非同期部分が読み、tick は git を待たない。
 //!

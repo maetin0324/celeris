@@ -154,7 +154,7 @@ pub(in super::super) struct HealthTarget {
     start: Result<String, String>,
     /// review 前の同期と同じ target の入力（[`Dispatcher::health_target_spec`]。tick が DB だけで決める）。`Ok(None)` は案件の
     /// repo の参照が無い作業場所。git による解決は [`evaluate`]（blocking の thread）が行う（ADR 2026-12-13-tick-git-nfs-stall
-    /// §26 付記 phase-health）。
+    /// §28 付記 phase-health）。
     target: Result<Option<TargetSpec>, String>,
     /// WU は WU の HEAD、段の統合は統合の HEAD（証跡には解決した sha が残る）。
     head: String,
@@ -634,7 +634,7 @@ impl Dispatcher {
     /// D1.2: WU の check と段の統合の health の review target の入力。作業場所 `ws` の先頭の git の repo の、review 前の
     /// 同期と同じ target の spec（[`crate::pre_review_sync::target_spec`]: 木の子は親の branch、ほかは repo の行の既定
     /// branch）。DB だけを読み、git は読まない（解決は [`evaluate`] の blocking の thread。ADR 2026-12-13-tick-git-nfs-stall
-    /// §26 付記 phase-health）。案件の repo の参照が無い作業場所（review 前の同期の対象でない）は `Ok(None)`。store を読め
+    /// §28 付記 phase-health）。案件の repo の参照が無い作業場所（review 前の同期の対象でない）は `Ok(None)`。store を読め
     /// ないときは `Err`（health を合格にしない）。
     fn health_target_spec(
         &self,

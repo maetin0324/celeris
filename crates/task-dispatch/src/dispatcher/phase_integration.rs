@@ -153,7 +153,7 @@ pub(super) struct IntegrationRun {
     pub(super) stale: Option<(task_core::RepoId, crate::integration::StaleCandidate)>,
     /// `(cmd, pass, summary)`。
     pub(super) checks: Vec<(String, bool, String)>,
-    /// ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health: 検査に不合格があるとき、統合の非同期 task が読んだ修復の
+    /// ADR 2026-12-13-tick-git-nfs-stall §28 付記 phase-health: 検査に不合格があるとき、統合の非同期 task が読んだ修復の
     /// objective の diff_stat（`checkpoint::RepairFactsSite`）。完了の tick は git を起こさない。
     pub(super) repair_diff_stat: Option<String>,
 }
@@ -735,7 +735,7 @@ impl Dispatcher {
                 .join(&integ.key),
         };
         let handle = tokio::spawn(async move {
-            // ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health: merge の前の HEAD（段の基点が無いときの health の
+            // ADR 2026-12-13-tick-git-nfs-stall §28 付記 phase-health: merge の前の HEAD（段の基点が無いときの health の
             // base）は tick ではなく、同じ blocking の thread で `integrate` の前に読む。
             let merged = tokio::task::spawn_blocking(move || {
                 let health = health.map(check_item::PhaseHealth::before_merge);
@@ -765,7 +765,7 @@ impl Dispatcher {
                     )
                     .await;
                     check_item::put_rows(&mut run.checks, &checks, results);
-                    // §26 付記 phase-health: 修復の objective の diff_stat は不合格があるときだけ、この task で読む。
+                    // §28 付記 phase-health: 修復の objective の diff_stat は不合格があるときだけ、この task で読む。
                     let failed = run.checks.iter().any(|(_, pass, _)| !pass);
                     run.repair_diff_stat = repair_site.read(failed).await;
                     Ok(run)

@@ -28,7 +28,7 @@ pub fn gather_repo_facts(
     gather_repo_facts_from(cwd, branch, None)
 }
 
-/// ADR 2026-12-13-tick-git-nfs-stall §26 付記 review-repair: 最終 review の不合格の修復の objective に載せる diff_stat を
+/// ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair: 最終 review の不合格の修復の objective に載せる diff_stat を
 /// 読む作業ツリーと branch。tick（`spawn_review`）が DB と path から決め（git なし）、review の非同期 task が
 /// [`RepairFactsSite::read`] で読む（判定の適用の tick は git を起こさない）。
 #[derive(Debug, Clone, Default)]
@@ -49,7 +49,7 @@ impl RepairFactsSite {
         }
     }
 
-    /// 段の統合の検査の修復の材料（ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health）。以前の
+    /// 段の統合の検査の修復の材料（ADR 2026-12-13-tick-git-nfs-stall §28 付記 phase-health）。以前の
     /// `schedule_integration_check_repair` と同じ選び方（先頭の git の repo の作業ツリーと branch。無ければ空で、読みは `None`）。
     /// 統合の開始の tick が決め、統合の非同期 task が [`RepairFactsSite::read`] で読む。
     pub fn of_first_git_repo(workspaces: &task_worker::TaskWorkspaces) -> Self {

@@ -6,7 +6,7 @@
 //! （K1・I3）。target・git・merge を確かめられなければ `Err`（呼び出し側が Unavailable の Error にし、合格にしない。K4）。
 //! 衝突した merge は [`HealthBase::against_target`] に T を返し、呼び出し側が base = T の 2 回目の検査を足す（D3）。
 //! git を起こすだけで、ref・index・作業ツリーは変えない。LLM は呼ばない。
-//! git は `task_ops::changes` の上限つき起動（ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health）。読みは `GIT_TIMEOUT`、
+//! git は `task_ops::changes` の上限つき起動（ADR 2026-12-13-tick-git-nfs-stall §28 付記 phase-health）。読みは `GIT_TIMEOUT`、
 //! object を書く merge-tree・commit-tree は `GIT_WRITE_TIMEOUT`。打ち切りは `Err`（確かめられない。合格にしない）。
 
 use std::path::Path;

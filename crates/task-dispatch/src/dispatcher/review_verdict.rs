@@ -535,7 +535,7 @@ impl Dispatcher {
     /// - D4.4: 不合格がすべて health の Fail で、`max_repairs`・`max_repairs_per_class`（`health:<rule_id>`）を使い切った。
     ///
     /// 修復の材料（diff_stat）は review の非同期 task が読んだ `ReviewOutcome::repair_diff_stat`（ADR 2026-12-13-tick-git-nfs-stall
-    /// §26 付記 review-repair）。ここでは git を起こさない。
+    /// §28 付記 review-repair）。ここでは git を起こさない。
     pub(super) fn try_review_repair(
         &self,
         task: &Task,

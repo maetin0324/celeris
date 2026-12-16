@@ -8,10 +8,13 @@
 //! WU を作らない。git が返った後は今までと同じ repair WU（同じ diff_stat を載せた objective）を作る。(3) 材料を待つ間に統合の
 //! HEAD が進んだら、検査の時点の古い diff_stat ではなく、読んだ時点の HEAD の diff_stat を objective に載せる。(4) 段の基点が
 //! 無い統合で、merge の前の HEAD の読みが返らない間も tick は返り、検査を始めない。返った後は基点がある統合と同じ base になる。
+//! (5) WU の検査の開始で review target の解決の git が返らない間も tick は返り、WU は done にならず段の統合も始まらない。
+//! 返った後は今までと同じ health の証跡（base = WU の `base_commit`、head = WU の HEAD、Pass）で WU を done にして統合へ進む。
 //! 既存の試験で検出できない理由: 段の統合の health の試験（`health_enforce.rs`・`health_limits_integration.rs`）と
 //! `target_base_tests.rs` は git を止めないので、tick が git を待っても通る。`integration_check_failure_is_repaired_when_classified`
-//! も材料の git を止めない。
-use super::health_enforce::{commit_base_checker, health_items, unit};
+//! も材料の git を止めない。WU の検査の health の試験（`health_enforce_work_unit_check_records_evidence` など）は案件の repo の
+//! 参照が無い task で走るので、WU の検査の target の解決そのものを通らない。
+use super::health_enforce::{commit_base_checker, health_items, unit, with_check};
 use super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
 use super::*;
 use task_core::required_checks::health::{HEALTH_CHECK_ID, HealthVerdict};
@@ -41,14 +44,7 @@ fn scenario(
     if let Some(exit) = checker_exit {
         commit_base_checker(repo, exit);
     }
-    let mut task = parallel_task(repo, "true");
-    if with_repo_ref {
-        let (project, repos) =
-            project_with_repos_integrating(store, &[("code", repo, RepoKind::Git)], false);
-        task.project_id = Some(project);
-        task.repos = repos.iter().map(RepoRef::of).collect();
-    }
-    store.insert(&task).unwrap();
+    let task = insert_task(repo, store, with_repo_ref);
     adopt_v2_plan(
         store,
         task.id,
@@ -62,6 +58,19 @@ fn scenario(
             .with_file("repair-build-1", "FIXED", "fixed\n"),
     );
     (task, adapter)
+}
+
+/// 並列の WU を持つ task を入れる。`with_repo_ref` は案件の repo の参照を付ける（既定 branch の設定は無い）。
+fn insert_task(repo: &Path, store: &Arc<SqliteStore>, with_repo_ref: bool) -> Task {
+    let mut task = parallel_task(repo, "true");
+    if with_repo_ref {
+        let (project, repos) =
+            project_with_repos_integrating(store, &[("code", repo, RepoKind::Git)], false);
+        task.project_id = Some(project);
+        task.repos = repos.iter().map(RepoRef::of).collect();
+    }
+    store.insert(&task).unwrap();
+    task
 }
 
 /// tick が git を待たないことを毎回確かめながら、gate の型の git が止まるまで tick を回す（出来事待ち）。
@@ -309,4 +318,100 @@ async fn phase_input_offtick_head_advance_while_facts_read_blocks_uses_the_new_h
         !objective.contains("2 files changed"),
         "the diff_stat of the HEAD before the wait was used: {objective}"
     );
+}
+
+/// (5) WU の検査の開始: health の review target の解決（repo の既定 branch の `symbolic-ref … refs/remotes/origin/HEAD`）が
+/// 返らない間も tick は返り、WU は running のまま（検査の command は終わり、health の項目だけが終わらない）で、段の統合も始まらない。
+/// 返った後は今までと同じ health の証跡（base = WU の `base_commit`、head = WU の HEAD、Pass）で WU を done にし、段の統合と
+/// task の完了まで進む。gate は WU の run の中で構える（run の起動の review 方針の target の読みは止めない）。
+#[tokio::test]
+async fn phase_input_offtick_wu_checks_target_read_off_tick() {
+    let repo = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    init_test_repo(repo.path());
+    let start = git_out(repo.path(), &["rev-parse", "main"]);
+    let task = insert_task(repo.path(), &store, true);
+    let a = with_check(v2_wu("a", "build", &[]));
+    adopt_v2_plan(&store, task.id, &["build"], vec![a]);
+    let adapter = ParallelWuAdapter::new(Duration::from_millis(5))
+        .with_file("a", "a.txt", "a\n")
+        .with_action("a", |tree| {
+            // 実際の worker と同じく run の中で commit する（WU の自動 commit は検査の後なので、検査の HEAD に入らない）。
+            git_out(tree, &["add", "a.txt"]);
+            git_out(tree, &["commit", "-q", "-m", "work on a"]);
+            gate().arm();
+        });
+    let mut d = parallel_dispatcher(store.clone(), Arc::new(adapter), root.path(), 3, 3, 3);
+    GATE.get_or_init(|| GitGate::install("symbolic-ref --quiet --short refs/remotes/origin/HEAD"));
+
+    let what = "the review target read of the work unit checks";
+    tick_until_blocked(&mut d, what).await;
+    for _ in 0..2 {
+        assert!(
+            !tick_waited_for_git(&mut d, gate()),
+            "the tick waited for {what}"
+        );
+    }
+    assert_eq!(gate().blocked(), 1, "{what} is still blocked");
+    let running = unit(&store, task.id, "a");
+    assert_eq!(running.status, task_core::WorkUnitStatus::Running);
+    assert_eq!(
+        unit(&store, task.id, "integrate-build").status,
+        task_core::WorkUnitStatus::Pending
+    );
+    assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Running);
+    let events = events_of(&store, task.id);
+    let of_a = |id: &String| *id == running.id;
+    let started: Vec<&str> = (events.iter())
+        .filter_map(|e| match e {
+            Event::WorkUnitCheckStarted {
+                work_unit_id, cmd, ..
+            } if of_a(work_unit_id) => Some(cmd.as_str()),
+            _ => None,
+        })
+        .collect();
+    let finished: Vec<(&str, bool)> = (events.iter())
+        .filter_map(|e| match e {
+            Event::WorkUnitCheckFinished {
+                work_unit_id,
+                cmd,
+                pass,
+                ..
+            } if of_a(work_unit_id) => Some((cmd.as_str(), *pass)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started, ["true", HEALTH_CHECK_ID]);
+    assert_eq!(finished, [("true", true)], "the health item is not judged");
+
+    gate().disarm();
+    gate().release(1);
+    let report = run_until_idle(&mut d, 800).await;
+    assert!(report.idle, "{report:?}");
+    assert_eq!(gate().blocked(), 1);
+    let events = events_of(&store, task.id);
+    let done = unit(&store, task.id, "a");
+    assert_eq!(done.status, task_core::WorkUnitStatus::Done);
+    assert_eq!(done.runs, 1, "the work unit is not run again");
+    let items = health_items(&events);
+    let of_unit: Vec<_> = items.iter().filter(|(id, ..)| of_a(id)).collect();
+    let [(_, pass, evidence)] = of_unit[..] else {
+        panic!("one health item for the work unit: {items:?}");
+    };
+    assert!(pass, "{evidence:?}");
+    assert_eq!(evidence.verdict, HealthVerdict::Pass);
+    assert_eq!(Some(&evidence.base_sha), done.base_commit.as_ref());
+    assert_eq!(evidence.base_sha, start);
+    let head = git_out(
+        repo.path(),
+        &["rev-parse", &format!("celeris-wu/{}/a", task.id)],
+    );
+    assert_eq!(evidence.head_sha, head);
+    assert_ne!(head, start);
+    assert!(
+        (events.iter()).any(|e| matches!(e, Event::PhaseIntegrated { .. })),
+        "the phase is integrated after the work unit is done"
+    );
+    assert_eq!(store.get(task.id).unwrap().unwrap().status, Status::Done);
 }

@@ -1500,3 +1500,115 @@ worker が走っている間に仕事を変え、入口が見送ること、表�
 
 残り: 本番でも、host の負荷で読みの git が 30 s を超えると、信じてよい repair の結果を捨てて人の確認になる（gate はその負荷を示した）。読みは tick の
 外の worker なので、読みの上限を書き込みと同じ 300 s にするか、答え無しの読みを 1 回だけ読み直すかを、進捗の提案に書いた。
+
+## 26. eval-prep-mark: 評価 run の用意の印で、別の instance の用意（と残った git）が生きている間は待つ（2026-12-16）
+
+task 01M9XWG8J7WEV4S24M59CV2T04（§23 の進捗 `2026-12-15-offtick-rest.md` の「提案」3 と、§23 の「daemon の再起動（handoff を含む）のときの扱い」の
+「追加の排他は置かない（後続の提案）」の項。人（rmaeda）が 2026-12-15 22:11Z に起票を決めた）。進捗: `agent-docs/progress/2026-12-16-eval-prep-mark.md`。
+§23 の本文と付記は書き換えない。§23 の「live handoff」の項の「追加の排他は置かない」は、この節の決定で置き換わる。
+
+### 実装前 brief
+
+1. 原因: §23 の用意の worker（`EvalWorktreeJob::run`）は「前の用意が残した作業ツリーは消して作り直す」。同じ process の中では
+   `OffTickAnswers` が走っている worker を知る（§23 付記 attempt 3）が、process の外は知らない。live handoff では旧い daemon の worker が
+   起こした `git worktree add` の子が process の後も残りうる（§16 の切り離し。systemd の停止でも NFS の D state の git は残る）。新しい
+   daemon が同じ試行を claim すると、その場所を消して `worktree add` をやり直し、git の錠か dir の消去が重なって片方が失敗し、試行は
+   `error`（`worktree: …`）になりうる。症状は新しい daemon の用意の答え（`start_eval_trial` の `fail_eval_trial`）に出る。
+2. owner: 用意の場所に触る前の判断は用意の worker（`crate::eval_prepare` の `EvalWorktreeJob::run`）。git の pid を知るのは子を起こす
+   `task_ops::changes::run` だけ。
+3. 再利用: §19 の上限つきの起動（`changes::run`。process group・打ち切り・切り離し）、`task_worker::browser_runtime` の
+   `process_starttime`・`same_process_alive`（ADR-0105 D4 の starttime の照合）、§23 の答えの表（`OffTickAnswers`）と見送り
+   （`eval_prepare::requeue`）、§23 の偽の git（`GitGate`）。
+4. 選択肢:
+   - **採用**: 試行の dir（`<root>/eval/<trial_id>/`）に用意の印 `prepare-owner.json` を置く。worker が場所に触る前に排他に作り
+     （`create_new`）、印の持ち主（daemon と git の process group）が生きている間は「待つ」と答える。
+   - 他 1: daemon の pid と instance id だけを印に書く（または `eval_trials.instance_id` と `daemon_instances` で判断する）: daemon が終わった
+     後に残る git を見落とす（この task の欠陥そのもの）。採らない。
+   - 他 2: 印の file を `flock` し、その fd を git の子に継がせる（git が生きている間は錠が残る）: pid の再利用を考えずに済むが、
+     `changes::run` の `Command` に fd を継がせる口（`pre_exec`）が要り、`flock` は NFS で返らないことがある。採らない。
+   - 他 3: `/proc/*/environ` に印の env を探す: process の数だけ読み、D state の process の `environ` の読みは止まりうる。採らない。
+   - 他 4: DB に用意の持ち主の列を足す（migration）: git の pid は worker の thread（DB に書かない）だけが知り、行の更新は tick に戻る
+     まで遅れる。印はそれが守る場所と同じ file system にあり、どの instance からも読める。採らない。
+5. 新しい状態・分岐・fallback・port: 試行の dir の印 file（状態の正本は OS の process。印はその pid と starttime を指すだけ）。
+   `changes::git_reporting_pid`（子を起こした直後に pid を呼び出し元に渡す起動。`run` の引数 `started`）。用意の答え
+   `eval_prepare::Prepared::{Ready, Waiting}`。`EvalWorktreeJob::instance_id`。fallback・切替 flag は無し。
+6. 撤去: `EvalWorktreeJob::run` の「`worktree` が有れば無条件に消す」（印を取った後だけ消す）。答えの型 `Result<(), String>`
+   （`Result<Prepared, String>` に置き換え）。
+7. 不変条件と試験: 下の「試験」。
+
+### 決定
+
+- **印の中身**（JSON）: `instance_id`（用意を始めた daemon）、`daemon`（その daemon の `{pid, starttime}`）、`git`（worker が最後に起こした
+  git の `{pid, starttime}`。起こす前は `null`）、`started_at`（用意を始めた UNIX 秒）。starttime は `/proc/<pid>/stat` の field 22。
+- **何の pid を見るか**: git は process group として見る。`changes::run` は子を `process_group(0)` で起こすので、git の pid は group の番号でも
+  あり、`git worktree add` が起こす `git` の子（checkout）や hook も同じ group に入る。生死は (1) 長が pid と starttime の一致で生きて
+  いて zombie でなければ生きている、(2) その pid に starttime の違う process が居れば死んでいる（Linux は group の番号を、member が
+  1 つでも居る間は pid に再利用しない）、(3) 長が居ない・zombie なら group に signal 0（`killpg(pgid, 0)`）を送り、`ESRCH` なら死んで
+  いる、成功なら member が残っている、それ以外の失敗は生死不明。daemon は pid と starttime の一致（zombie は死んでいる）だけを見る
+  （git を起こす前の段、前の作業ツリーの削除を守る）。
+- **判定**（`owner_mark::judge`、純粋関数）: 印が無い → 用意する。自分の instance の印は daemon を見ない（同じ process の worker の生死は
+  `OffTickAnswers` が知り、走っていればこの判定まで来ない）。git は誰の印でも見る（打ち切りで切り離した自分の git も残りうる）。見る
+  持ち主のどれかが生きている・生死不明 → 待つ。全て死んでいる → 印を退けて（rename。1 者だけが成功する）自分の印を `create_new` で作り、
+  今までどおり前の作業ツリーを消して用意し直す。
+- **pid の再利用**: starttime で見分ける（上の (2)）。daemon の pid が別の process に再利用されていれば daemon は死んでいる。
+- **印が壊れている・読めない**: JSON の形が違う・pid が 0 か 1・読みが `NotFound` 以外で失敗 → 持ち主が分からないので待ち、待ちの起点は
+  file の mtime。mtime も読めなければ待たずに試行を `error`（`worktree: preparation mark unreadable and its age unknown: …`）。
+  印を作れない（`create_new` が `AlreadyExists` 以外で失敗）・自分の starttime を読めないときも `error`（今までの「成果物の dir を作れない」
+  と同じ扱い）。
+- **待ちの上限** `owner_mark::WAIT_LIMIT` = 900 s。起点は印の `started_at`（読めない印は mtime）。持ち主の worker は git を高々 2 本
+  （`worktree prune` と `worktree add`、それぞれ `GIT_WRITE_TIMEOUT` 300 s と打ち切りの grace 5 s）起こすので、持ち主が生きていれば用意は約
+  610 s で終わる。上限を過ぎても生きている印は返らない git（NFS の D state）か持ち主の居ない git とみなし、試行を `error`
+  （`worktree: preparation by instance <id> still running: git pid <n> alive; gave up after <s> s (limit 900 s, …)`）にする。持ち主の
+  daemon が自分の git を打ち切ったときの `error`（§23）と同じ扱いで、作業ツリーの片付け（`fail_eval_trial` → `remove_eval_trial_files`）も
+  今までどおり。上限を過ぎた git の印は壊さない（その git がまだ書く場所に新しい用意を重ねない）。
+- **待つ間**: worker は場所（作業ツリー・`.git/worktrees`）に触らず、git を起こさずに `Prepared::Waiting(理由)` を答える。`start_eval_trial`
+  は答えが無いときと同じく、行の場所を書いて試行を `queued` に戻す（attempts を消費しない、`full_sources` に入れて同じ source の後ろを
+  飛ばす）。後の tick が claim し直し、新しい worker が印を読み直す（`OffTickAnswers` は答えを使うと捨てるので、待つ間は 2 tick に 1 本の
+  worker が印と `/proc` を読む。印の読みと生死の確認は worker の thread だけで行い、tick は印の file・`/proc`・git を待たない）。
+- **印を書く時点と消す時点**: 書くのは worker が場所に触る前（成果物の dir を作った直後、`create_new`）と、git を起こした直後
+  （`git_reporting_pid` の `started`。子の終了待ちの thread を起こす前なので子はまだ回収されておらず、starttime を読める。tmp に書いて
+  rename）。消すのは worker の git が全て返った後（成功・失敗とも）。git を打ち切った（`timed_out`。切り離した git が残りうる）ときは
+  消さない（後の判定が git の生死を見る）。途中で process が落ちて印だけが残った場合は、持ち主が全て死んでいれば次の用意が退けて
+  作り直す（片付けの専用の経路は置かない）。印は試行の dir に残っても害が無い（作業ツリーの片付けは `repo` の dir だけを消す）。
+- **`eval_trials.instance_id`（migration 0078）との重なり**: 行の `instance_id` は試行を claim した instance で、claim のたびに書き換わる
+  （待つ間の新しい instance の claim でも変わる）。評価 run の回復（`reconcile_eval_trials` の `running` の持ち主の生死）に使う。印の
+  `instance_id` は用意を始めた instance で、自分の印を見分けることと log・試行の `error` の文に使うだけ。生死は印の pid と starttime で
+  決め、行の `instance_id` からは導けない（git は instance より長く生きる）ので、二重の正本ではない。schema は変えない。
+- **同じ process の中の規則（§23 付記 attempt 2・3）は変えない**: 用意の worker が走っている試行の片付けと場所の変更の見送り
+  （`eval_worktree_preparing`）、`OffTickAnswers` の鍵ごとに worker 1 本、行の場所の `Requeue`・`ForgetWorktree` はそのまま。印は worker の
+  中の判断だけに使う。
+- **tick**: 印の確認・待ちは worker の thread の中だけで、tick は答えを取って `queued` に戻すだけ（§23 と同じ）。
+
+**範囲外・未解決**（進捗の提案に置く）: 別の instance の用意が生きている間に試行が終端になった（取り消し・後の tick の起動の失敗）・
+実効の root が変わった場合の片付け（`remove_eval_trial_files` → §17 の片付けの worker）は印を見ない。片付けの worker が印を見て見送るには、
+行の場所を消す（`ForgetWorktree`）時点を片付けの答えの後に移す必要がある。
+
+### 結果を待つ間の見え方
+
+- 試行は `queued` のまま、行の `worktree_path` に待っている場所が入る（GUI・`GET /routing-eval/trials` は今までの「用意中」と同じ）。
+- log: 待つ tick ごとに debug `eval trial: waiting for its work tree`（`why` に `preparation by instance <id> still running: git pid <n>
+  alive` など）。持ち主の居ない印を退けたら info `eval trials: removed a preparation mark whose owner is gone`、打ち切った git の印を残すと
+  info `eval trials: keeping the preparation mark of a git that was cut off`。上限を過ぎたら試行の `error` に上の文。
+
+### 試験
+
+- `dispatcher/tests/eval_trial_dispatch/prep_handoff.rs`（どれも `GitGate` の FIFO で止めた本物の git の shim を「旧い daemon が残した git」に
+  使い、実時間の sleep に頼らない）:
+  - `eval_trial_waits_for_the_worktree_add_the_old_daemon_left`: 旧い daemon は居ない（starttime の違う pid）が、その `git worktree add`
+    （自分の group の長）が生きている印。新しい instance は 2 tick とも途中まで作られた作業ツリー（sentinel）を消さず、repo に git を
+    起こさず（`git_spawns_in`）、試行は `queued`、評価 run は起きない。git を通して回収した後の tick で用意し直し、評価 run は 1 回、
+    印は消える。
+  - `eval_trial_waits_for_another_instance_preparing_the_same_trial`: 2 つの dispatcher（旧い instance と新しい instance）。旧い worker が
+    書いた印の instance id と git の pid・starttime（止まっている `worktree add`）を確かめ、新しい instance は場所に git を重ねずに待つ。
+    旧い git が返り旧い worker が印を消した後に、新しい instance が評価 run を 1 回だけ起こし、旧い instance は起こさない。
+  - `eval_trial_prepares_at_once_when_the_mark_owner_is_gone`: daemon も git も死んだ印だけが残る。新しい instance は待たずに用意し、印を
+    取り替えてから消す。
+  - `eval_trial_gives_up_on_a_live_or_unreadable_mark_after_the_limit`: `started_at` が 900 s 前で git が生きている印は試行を `error` に
+    する。壊れた印は待ち、mtime を 900 s 前にすると `error` になる。
+  - 4 件とも直す前の code（`eval_prepare.rs`・`eval_trials.rs` を main に戻した状態）では落ちる（進捗に結果）。
+- `eval_prepare/owner_mark/tests.rs`: 判定（git だけが残る・git の前の段・持ち主が全て居ない・自分の印・生死不明・上限・壊れた印の
+  mtime）、file の読み、印の取得・git の記録・退け・解放、OS の生死（長が終わっても group の member が残れば生きている、回収した子と
+  starttime の違う pid は死んでいる。member は FIFO で止める）。
+- `task-ops` `changes::tests::git_reporting_pid_reports_the_child_before_it_is_reaped`: pid は子を回収する前に 1 回渡り、子は自分の group の長。
+- §23 付記 attempt 2・3 の試験（`prep_terminal.rs`・`eval_trial_*_after_its_worktree_was_prepared_is_cleaned_up`・
+  `tick_git_stall_eval_start_tick_returns_while_worktree_add_blocks`・`offtick_answers::tests`）は変えずに通る。

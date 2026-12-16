@@ -74,9 +74,15 @@ fn minimal(title: &str) -> serde_json::Value {
     json!({"title": title, "objective": "o", "acceptance": [{"type": "command", "cmd": "true"}]})
 }
 
-/// 元の task（人が作った、案件 `project` の `repos`）。
+/// 元の task（案件 `project` の `repos`）。
 fn origin(store: &SqliteStore, project: Option<ProjectId>, repos: &[&str]) -> Task {
+    unasked_origin(store, project, repos)
+}
+
+/// 元の task。後続の起票を頼む人の文はどこにも無い。
+fn unasked_origin(store: &SqliteStore, project: Option<ProjectId>, repos: &[&str]) -> Task {
     let mut body = minimal("origin");
+    body["status"] = json!("ready");
     if let Some(p) = project {
         body["project_id"] = json!(p.to_string());
         body["repos"] = json!(repos);
@@ -384,4 +390,275 @@ fn append_to_file_keeps_earlier_declarations() {
     std::fs::write(&path, "garbage").expect("write");
     assert!(append_to_file(&path, &spec(minimal("c"))).is_err());
     assert_eq!(std::fs::read_to_string(&path).expect("read"), "garbage");
+}
+
+// ADR 2026-12-16-objective-decision-loop D1: 人が後続の起票を頼んだ run の宣言だけが下書きになる。
+
+/// `author_kind`・`author` の comment（GUI・CoS・worker の comment と同じ `task_comments` の行）。
+fn comment(
+    store: &SqliteStore,
+    task: &Task,
+    kind: task_core::CommentAuthorKind,
+    author: Option<&str>,
+    body: &str,
+) {
+    let comment = task_core::TaskComment::new(
+        task.id,
+        kind,
+        author.map(str::to_string),
+        body.into(),
+        None,
+        OffsetDateTime::now_utc(),
+    );
+    store.comment_add(&comment, None).expect("comment");
+}
+
+/// CoS の `/cos/operations` が書くのと同じ監査つきの comment。`instructed` なら人の発言の引用を持つ。
+fn cos_comment(store: &SqliteStore, task: &Task, body: &str, instructed: bool) {
+    let comment = task_core::TaskComment::new(
+        task.id,
+        task_core::CommentAuthorKind::Cos,
+        Some("cos:t".into()),
+        body.into(),
+        None,
+        OffsetDateTime::now_utc(),
+    );
+    let comment_id = comment.id.to_string();
+    cos_operation(store, task, "comment.create", instructed, |tx| {
+        SqliteStore::comment_add_tx(tx, &comment, None)?;
+        Ok(json!({"task_id": task.id.to_string(), "comment_id": comment_id}))
+    });
+}
+
+fn cos_operation(
+    store: &SqliteStore,
+    task: &Task,
+    action: &str,
+    instructed: bool,
+    apply: impl FnOnce(&rusqlite::Connection) -> Result<serde_json::Value, task_core::chat::ChatError>,
+) {
+    let payload = if instructed {
+        json!({"instructed_by": {"message_id": "m1", "seq": 3}})
+    } else {
+        json!({"basis": {"category": "task_scope"}})
+    };
+    let operation_id = TaskId::new().to_string();
+    store
+        .cos_operation_apply(
+            &task_core::chat::AuditContext {
+                actor: task_core::chat::ChatActor::Cos,
+                thread_id: "t".into(),
+                run_id: "cos-run".into(),
+                operation_id: operation_id.clone(),
+                reason: "r".into(),
+                policy_version: "14".into(),
+            },
+            &operation_id,
+            "hash",
+            "task",
+            &task.id.to_string(),
+            None,
+            action,
+            &payload,
+            |tx, _| apply(tx),
+        )
+        .expect("operation");
+}
+
+/// `parent` の計画の unit から daemon が作った木の子。
+fn tree_child(store: &SqliteStore, parent: &Task, objective: &str) -> Task {
+    let mut child = parent.clone();
+    child.id = TaskId::new();
+    child.parent_id = Some(parent.id);
+    child.objective = objective.into();
+    child.tree = Some(task_core::TreeInfo::child_of(
+        parent,
+        task_core::ParentUnit {
+            task_id: parent.id,
+            plan_id: "p".into(),
+            unit_key: "u".into(),
+            stage: "s".into(),
+            attempt: 1,
+        },
+        None,
+    ));
+    store.create_task(&child, vec![]).expect("child");
+    child
+}
+
+/// root の完了の facts（CoS への投稿の材料）。
+fn root_facts(store: &SqliteStore, root: &Task, progress: Option<&str>) -> String {
+    let events = store.events_for(root.id).expect("events");
+    let facts = crate::root_done::collect(crate::root_done::RootDoneInputs {
+        task: root,
+        events: &events,
+        delivery: None,
+        children: &[],
+        progress_markdown: progress,
+    });
+    crate::root_done::facts_block(&facts, None)
+}
+
+/// 受信箱の「下書きの受け入れ」の件が挙げる題名。
+fn draft_accepts(store: &SqliteStore) -> Vec<String> {
+    let ctx = crate::view::ViewContext {
+        workspace_roots: task_core::local_machine::WorkspaceRoots::new(
+            PathBuf::from("/tmp/workspaces"),
+            None,
+        ),
+        retry_backoff_base: std::time::Duration::from_secs(10),
+        retry_backoff_max: std::time::Duration::from_secs(300),
+        max_requeues: 5,
+        clusters: Default::default(),
+    };
+    crate::human_inbox::human_inbox(store, None, &ctx, OffsetDateTime::now_utc(), &|_, _| vec![])
+        .expect("inbox")
+        .items
+        .into_iter()
+        .filter(|i| i.kind == crate::human_inbox::InboxKind::DraftAccept)
+        .flat_map(|i| i.blocking.tasks.into_iter().map(|t| t.title))
+        .collect()
+}
+
+/// 人の依頼の無い宣言は task にならず「下書きの受け入れ」も出ない。件名は root の完了の facts の「提案」に
+/// 1 回だけ出て（retry の再宣言で増えない）、宣言の本文は適用済みの file に残る。
+#[test]
+fn decision_loop_root_done_followups_without_a_human_request_become_proposals() {
+    let f = fixture();
+    let x = unasked_origin(&f.store, Some(f.project), &["agent-platform"]);
+    let before = f.store.list(None).expect("list").len();
+    write_followups(
+        f.dir.path(),
+        json!([minimal("next step"), minimal("cleanup")]),
+    );
+    let outcome = absorb(&f, &x, "run-1").expect("file present");
+    assert!(outcome.created.is_empty(), "{:?}", outcome.notes);
+    write_followups(f.dir.path(), json!([minimal("next step")]));
+    assert!(absorb(&f, &x, "run-2").expect("file").created.is_empty());
+
+    assert_eq!(f.store.list(None).expect("list").len(), before);
+    assert_eq!(draft_accepts(&f.store), Vec::<String>::new());
+    let applied = std::fs::read_to_string(f.dir.path().join(applied_file_name("run-1")))
+        .expect("applied file");
+    assert!(applied.contains("next step"), "{applied}");
+
+    let facts = root_facts(&f.store, &x, Some("# t\n\n## 提案\n\n1. 進捗の提案\n"));
+    assert!(
+        facts.contains(
+            "提案:\n- 1. 進捗の提案\n- followups.json 1. next step\n- followups.json 2. cleanup\n"
+        ),
+        "{facts}"
+    );
+    assert_eq!(facts.matches("next step").count(), 1, "{facts}");
+    // 進捗に提案が無くても、進捗ファイルが読めなくても、件名は落ちない。
+    let facts = root_facts(&f.store, &x, Some("# t\n\n## 提案\n\n- なし\n"));
+    assert!(
+        facts.contains("提案:\n- followups.json 1. next step\n"),
+        "{facts}"
+    );
+    let facts = root_facts(&f.store, &x, None);
+    assert!(facts.contains("- followups.json 1. next step\n"), "{facts}");
+}
+
+/// 木の子の run の宣言は root の完了の facts に出る。計画から作られた子の objective は planner の文なので、
+/// 「後続を起票」と書いてあっても人の依頼に数えない。
+#[test]
+fn decision_loop_root_done_followups_of_a_tree_child_reach_the_root_facts() {
+    let f = fixture();
+    let root = unasked_origin(&f.store, Some(f.project), &["agent-platform"]);
+    let child = tree_child(&f.store, &root, "残りは後続を起票する");
+    write_followups(f.dir.path(), json!([minimal("from the child")]));
+    let outcome = absorb(&f, &child, "run-c").expect("file");
+    assert!(outcome.created.is_empty(), "{:?}", outcome.notes);
+    assert_eq!(draft_accepts(&f.store), Vec::<String>::new());
+    let facts = root_facts(&f.store, &root, None);
+    assert!(
+        facts.contains("- followups.json 1. from the child\n"),
+        "{facts}"
+    );
+}
+
+/// 宣言した run の task に `setup` をした後の、宣言の行き先（できた task の数, 「下書きの受け入れ」の題名）。
+fn declared_after(setup: impl FnOnce(&SqliteStore, &Task)) -> (usize, Vec<String>) {
+    let f = fixture();
+    let x = unasked_origin(&f.store, Some(f.project), &["agent-platform"]);
+    setup(&f.store, &x);
+    write_followups(f.dir.path(), json!([minimal("declared")]));
+    let outcome = absorb(&f, &x, "run-1").expect("file");
+    (outcome.created.len(), draft_accepts(&f.store))
+}
+
+/// 人の依頼（人の comment・人の発言の引用を持つ CoS の comment）があれば今までどおり下書きになり、
+/// 「下書きの受け入れ」が出る。
+#[test]
+fn decision_loop_root_done_followups_a_person_asked_for_are_drafted() {
+    use task_core::CommentAuthorKind::Human;
+    for text in [
+        "残りは後続を起票して",
+        "直すのはここまで。\n残りは後続 task を起票してください。本番には触らない",
+        "見つけた問題は後続のタスクとして起票する",
+        "Please file follow-up tasks for the rest.",
+    ] {
+        let got = declared_after(|s, x| comment(s, x, Human, Some("human:owner"), text));
+        assert_eq!(got, (1, vec!["declared".to_string()]), "{text}");
+    }
+    let got = declared_after(|s, x| cos_comment(s, x, "残りは後続を起票して", true));
+    assert_eq!(got, (1, vec!["declared".to_string()]), "instructed CoS");
+}
+
+/// 親（root）の objective の「後続を起票」は、人か、人の発言を引いた CoS が作った root のときだけ人の依頼になる。
+#[test]
+fn decision_loop_root_done_followups_asked_in_the_root_objective() {
+    for (by, instructed, asked) in [
+        ("human:owner", None, true),
+        ("cos:t", Some(true), true),
+        ("cos:t", Some(false), false),
+        ("operator:claude-code", None, false),
+    ] {
+        let f = fixture();
+        let mut body = minimal("root");
+        body["project_id"] = json!(f.project.to_string());
+        body["objective"] = json!("直す。範囲の外の問題は後続を起票する。");
+        let root = build_task_with_roles(&f.store, spec(body), &[], &[], OffsetDateTime::now_utc())
+            .expect("root");
+        let create =
+            |tx: &rusqlite::Connection| SqliteStore::create_task_tx(tx, &root, None, by, vec![]);
+        match instructed {
+            Some(instructed) => cos_operation(&f.store, &root, "task.create", instructed, |tx| {
+                create(tx)?;
+                Ok(json!({"task_id": root.id.to_string()}))
+            }),
+            None => f.store.create_task_by(&root, by, vec![]).expect("root"),
+        }
+        let child = tree_child(&f.store, &root, "o");
+        write_followups(f.dir.path(), json!([minimal("declared")]));
+        let outcome = absorb(&f, &child, "run-1").expect("file");
+        assert_eq!(
+            outcome.created.len(),
+            usize::from(asked),
+            "{by} {instructed:?}: {:?}",
+            outcome.notes
+        );
+    }
+}
+
+/// 人の依頼でないもの（打ち消し・問い・関係の無い comment、CoS だけの判断、worker・外部 operator・daemon の comment）では
+/// 下書きにならない。
+#[test]
+fn decision_loop_root_done_followups_are_not_drafted_on_other_words() {
+    use task_core::CommentAuthorKind::{Human, Node, Operator, System};
+    for (kind, author, text) in [
+        (Human, "human:owner", "この方針で進めてよい"),
+        (Human, "human:owner", "後続を起票しないこと"),
+        (Human, "human:owner", "後続の起票は不要"),
+        (Human, "human:owner", "後続を起票するかは CoS が決める"),
+        (Node, "cluster-hpc", "残りは後続を起票して"),
+        (System, "daemon", "残りは後続を起票して"),
+        (Operator, "operator:claude-code", "残りは後続を起票して"),
+    ] {
+        let got = declared_after(|s, x| comment(s, x, kind, Some(author), text));
+        assert_eq!(got, (0, vec![]), "{author}: {text}");
+    }
+    let got = declared_after(|s, x| cos_comment(s, x, "残りは後続を起票して", false));
+    assert_eq!(got, (0, vec![]), "CoS on its own");
 }

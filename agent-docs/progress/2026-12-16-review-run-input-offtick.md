@@ -297,6 +297,14 @@ code は変えていない（この unit の差分は `agent-docs/` だけ）。
 
 ## 提出時の HEAD の検査（基準は git merge-base HEAD main）
 
+f-closeout（task 01MA060EJFAG99FYHPCEZG7VSQ）: main の先頭は件名 `cos-skill-sync-nfs docs: 捨てた dir 入れ替えの説明を selfdeploy.md と ADR A2 から直す` のままで、`git merge-base HEAD main` はその commit（`git merge-base --is-ancestor main HEAD` は検査の前後とも exit 0。取り込む差分は無い）。下の検査は commit 件名 `f-closeout record: 後始末の競合の原因・窓での確認・並行の負荷の結果・他の試験の調べを進捗に書く` の HEAD で実行した。その後の差分はこの段落の記録だけ。
+- `bash scripts/dev/test-affected.sh`: exit 0。nextest 4344 件 pass・11 件 skipped（551 s）、doc test は合格、script bundle SKIP 0 件、repo-health は verdict=pass・new=0・worsened=0、全体 942 s（`artifacts/affected.log`）。
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0（`artifacts/clippy.log`）。`cargo fmt --all -- --check`: exit 0。
+- `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: verdict=pass、new=0・worsened=0、exit 0（`artifacts/health.log`）。
+- 文書の検査（`progress-index.sh --check`・`check-doc-links.sh`・`check-adr-numbers.sh`・`check-doc-layout.sh`・`check-human-text.py`・`git diff --check main`）: どれも exit 0。
+
+以下は (f) の attempt 3（launch-policy）の提出の時点の記録。
+
 attempt 3（launch-policy）の提出の直前に main が進んだ（main の先頭は件名 `cos-skill-sync-nfs docs: 捨てた dir 入れ替えの説明を selfdeploy.md と ADR A2 から直す`）。`git rebase main` は衝突なしで終わった（main の側も `dispatcher/tests/mod.rs` を変えていたが自動で合わさった）。下の検査は取り込みの後の HEAD（commit 件名 `launch-policy record: 提出時の HEAD の検査の結果を進捗に書く`）で実行した。その後の差分はこの節の記録だけ。
 - `bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch）: exit 0。nextest 4343 件 pass・11 件 skipped（639 s）、doc test は合格、script bundle SKIP 0 件、repo-health は verdict=pass・new=0・worsened=0、全体 1133 s（`artifacts/launch-policy-final-affected.log`）。取り込みの前の HEAD でも exit 0（4339 件 pass、`artifacts/launch-policy-affected.log`）。
 - `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0（`artifacts/launch-policy-final-clippy.log`・`launch-policy-final-fmt.log`）。

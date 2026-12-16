@@ -12,6 +12,12 @@
 # 書く試験の binary（単独の target・束・支援 file を #[path] で取り込む target）を選ぶ。文書だけ（docs/ops/selfdeploy.md）の
 # 変更では選ばない。実行では nextest の filter が binary_id(=…) になり、nextest が落ちれば test-affected.sh も落ちる
 # （偽の cargo。cargo metadata だけ本物）。起こす試験が 1 つも無ければ失敗。
+# (i) 生成物の作り直し漏れ（ADR 2026-10-23-test-affected-web-typecheck 付記 2026-12-16。task 01M9XHZM5SNR の再現）: fixture に本物の
+# web/scripts/gen-types.mjs・check-boundaries.mjs と本物の web/package.json の check:static を写し、docs/api/v1 の schema の説明文だけを
+# 変えて web/api/generated を作り直さないと test-affected.sh が非 0 で終わり、古い file の名前と作り直す command を出し、install・
+# typecheck・cargo へ進まない。作り直すと exit 0 に戻る。web/api/generated・docs/api/v1・生成 script の変更（control-ts/src の TS と
+# 混ぜた変更を含む）で web の段が選ばれる。web に関係しない変更で選ばれないことは (c)(e)(g) が見る。
+# (j) 生成 schema（docs/protocol/*.schema.json）だけの変更で、その path を書く crate（一致を見る試験）と逆依存を選ぶ。
 # cargo の試験は走らせない（--list と、web の偽 toolchain・docs のみの実行）。
 # 必須の health gate（scripts/dev/check-health.sh）は fixture に最小版を置き、test-affected.sh が
 # 実行時に必ず呼ぶこと（--list では呼ばないこと）を記録 file で確かめる。本物の gate は repo 自身の
@@ -68,7 +74,18 @@ mkdir -p "$api"/script-host
 echo '{}' >"$api"/script-host/host-v1.schema.json
 # c は task-api の dev 依存（schema の型には入らない）。
 printf '\n[dev-dependencies]\nc = { path = "../c" }\n' >>crates/task-api/Cargo.toml
-echo '{"scripts":{"typecheck":"tsc -b","test":"vitest run"},"packageManager":"pnpm@1.0.0"}' >web/package.json
+# web の静的検査（check:static）は本物の package.json の script と本物の 2 つの script を使う（e2e の parity-x と同じ 2 command）。
+static="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["scripts"]["check:static"])' "$here/web/package.json")"
+case "$static" in *"gen-types.mjs --check"*check-boundaries.mjs*) ;; *) echo "FAIL: web check:static must run the parity-x commands: $static" >&2; exit 1 ;; esac
+python3 -I -c 'import json,sys;json.dump({"scripts":{"check:static":sys.argv[1],"typecheck":"tsc -b","test":"vitest run"},"packageManager":"pnpm@1.0.0"},open("web/package.json","w"))' "$static"
+mkdir -p web/scripts web/api/generated "$api"/v1 "$d"/protocol
+cp "$here/web/scripts/gen-types.mjs" "$here/web/scripts/check-boundaries.mjs" web/scripts/
+printf '{\n  "$defs": {\n    "WorkUnitBlockedReason": {\n      "description": "infra failure",\n      "type": "string",\n      "enum": ["infra"]\n    }\n  }\n}\n' >"$api"/v1/api-v1.schema.json
+node web/scripts/gen-types.mjs
+# (j) の生成 schema と、それを読む試験（c の試験。逆依存は c を dev 依存に持つ task-api）。
+echo '{}' >"$d"/protocol/p.schema.json
+echo x >"$d"/protocol/p.md
+printf '// compares %s\n' "$d/protocol/p.schema.json" >crates/c/tests/schema.rs
 echo '{}' >"$api"/schema.json
 printf 'node_modules\nerr\n' >.gitignore
 echo x >"$d"/x.md
@@ -109,13 +126,13 @@ celeris-script
 task-api
 task-core" ] || fail "(b) all: got [$(run)]"
 run | grep -qx 'ts-verify: test-ts-verify (理由: runner の cache key の入力の変更)' || fail "(b) Cargo.lock must select test-ts-verify: got [$(run)]"
-run | grep -q '^web: typecheck+unit (理由: .*workspace 共通 file' || fail "(b) all must select web typecheck: got [$(run)]"
+run | grep -q '^web: static+typecheck+unit (理由: .*workspace 共通 file' || fail "(b) all must select web typecheck: got [$(run)]"
 grep -q '全 crate' "$work/err" || fail "(b) no warning"
 rm Cargo.lock
 
 # (c) web のみ → crate は無く web の検査だけ。docs のみ → 空
 echo "// w" >web/a.ts
-[ "$(run)" = "web: typecheck+unit (理由: web/ の変更)" ] || fail "(c) web only: got [$(run)]"
+[ "$(run)" = "web: static+typecheck+unit (理由: web/ の変更)" ] || fail "(c) web only: got [$(run)]"
 rm web/a.ts
 echo y >>"$d"/x.md
 [ -z "$(run)" ] || fail "(c) docs only not empty"
@@ -143,14 +160,14 @@ git checkout -q main
 echo "// new event kind" >>crates/task-core/src/lib.rs
 [ "$(run)" = "task-api
 task-core
-web: typecheck+unit (理由: web の型の元になる crate の変更: task-core)
+web: static+typecheck+unit (理由: web の型の元になる crate の変更: task-core)
 ts-verify: test-ts-verify (理由: runner の cache key の入力の変更)" ] || fail "(e) task-core event kind: got [$(run)]"
 git checkout -q -- .
 echo "// route" >>crates/task-api/src/lib.rs
-run | grep -qx 'web: typecheck+unit (理由: web の型の元になる crate の変更: task-api)' || fail "(e) task-api: got [$(run)]"
+run | grep -qx 'web: static+typecheck+unit (理由: web の型の元になる crate の変更: task-api)' || fail "(e) task-api: got [$(run)]"
 git checkout -q -- .
 echo '{"x":1}' >"$api"/schema.json
-[ "$(run)" = "web: typecheck+unit (理由: docs/api/ の変更（生成型の元の schema）)" ] || fail "(e) docs/api: got [$(run)]"
+[ "$(run)" = "web: static+typecheck+unit (理由: docs/api/ の変更（生成型の元の schema）)" ] || fail "(e) docs/api: got [$(run)]"
 git checkout -q -- .
 # 無関係な crate（a・b）と task-api の dev 依存（c。逆依存の task-api は試験対象になるが型は変わらない）では選ばない。
 echo "// x" >>crates/a/src/lib.rs
@@ -288,6 +305,51 @@ if FAKE_NEXTEST_RC=100 sd_run; then fail "(h) a failing selfdeploy test must fai
 rm crates/a/tests/sd.rs crates/c/tests/suite/m.rs crates/b/tests/support/run.rs
 if run >/dev/null; then fail "(h) a selfdeploy change without tests must fail"; fi
 grep -q '起こす試験' "$work/err" || fail "(h) no reason for the missing tests: $(cat "$work/err")"
+git checkout -q -- .
+
+# (i) 生成物の作り直し漏れ。node_modules を消し、静的検査が install より前に走ることも見る。
+git checkout -q main
+git reset -q --hard "$base"
+rm -rf web/node_modules "$calls"
+sed -i 's/infra failure/infra failure (reviewer)/' "$api"/v1/api-v1.schema.json
+[ "$(run)" = "web: static+typecheck+unit (理由: docs/api/ の変更（生成型の元の schema）)" ] || fail "(i) schema description: got [$(run)]"
+if exec_run; then fail "(i) a stale web/api/generated must fail test-affected"; fi
+grep -q 'gen-types: stale web/api/generated/schema.json' "$work/err" || fail "(i) no stale file name: $(cat "$work/err")"
+grep -q 'stale web/api/generated/types.ts' "$work/err" && fail "(i) only schema.json is stale (types.ts has no descriptions): $(cat "$work/err")"
+grep -q 'pnpm -C web gen:types' "$work/err" || fail "(i) no regenerate command: $(cat "$work/err")"
+grep -q 'web check:static が失敗した (exit 1)' "$work/err" || fail "(i) no failure message: $(cat "$work/err")"
+[ ! -e "$calls" ] || fail "(i) check:static must stop before install/typecheck/unit: got [$(cat "$calls")]"
+grep -q 'crates:' "$work/err" && fail "(i) cargo must not run after check:static failure"
+(cd web && node scripts/gen-types.mjs)
+git diff --quiet -- web/api/generated/types.ts || fail "(i) types.ts must not change"
+exec_run || fail "(i) regenerated web/api/generated must pass: $(cat "$work/err")"
+[ "$(cat "$calls")" = "pnpm install --offline --frozen-lockfile
+tsc -b
+vitest run" ] || fail "(i) install+typecheck+unit after check:static: got [$(cat "$calls")]"
+git checkout -q -- .
+# 写しだけを手で変えた変更・生成 script の変更でも web の段が選ばれる。写しの手編集は check:static が落とす。
+echo ' ' >>web/api/generated/schema.json
+[ "$(run)" = "web: static+typecheck+unit (理由: web/ の変更)" ] || fail "(i) generated copy: got [$(run)]"
+if exec_run; then fail "(i) a hand-edited web/api/generated must fail test-affected"; fi
+git checkout -q -- .
+echo '// x' >>web/scripts/gen-types.mjs
+[ "$(run)" = "web: static+typecheck+unit (理由: web/ の変更)" ] || fail "(i) generator: got [$(run)]"
+git checkout -q -- .
+# control-ts/src の業務 TS と混ぜても TS だけの経路（ts-verify に委ねて抜ける）に入らず、web の段を選ぶ。
+echo '// y' >>control-ts/src/domains/x.ts
+echo ' ' >>web/api/generated/schema.json
+out="$(run)"
+printf '%s\n' "$out" | grep -qx 'web: static+typecheck+unit (理由: web/ の変更)' || fail "(i) mixed TS+generated must select web: got [$out]"
+printf '%s\n' "$out" | grep -q '^control-ts: ts-verify ' && fail "(i) mixed TS+generated must not be ts-only: got [$out]"
+git checkout -q -- .
+
+# (j) 生成 schema だけの変更は、その path を書く crate（c）と逆依存（task-api）を選ぶ。文書（p.md）だけでは選ばない。
+echo '{"x":1}' >"$d"/protocol/p.schema.json
+[ "$(run)" = "c
+task-api" ] || fail "(j) generated schema: got [$(run)]"
+git checkout -q -- .
+echo y >>"$d"/protocol/p.md
+[ -z "$(run)" ] || fail "(j) docs-only change must select nothing: got [$(run)]"
 git checkout -q -- .
 
 echo "test-affected-list: ok"

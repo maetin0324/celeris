@@ -102,9 +102,15 @@ done
 
 - 差分の試験は `bash scripts/dev/test-affected.sh`。変更 crate と逆依存 crate の nextest・doc test に加え、
   web の型に届きうる変更（`web/`・`docs/api/`・workspace 共通 file・`task-api` とその通常依存の crate。
-  Rust の event kind や API の型を変えたとき）では web の型検査（typecheck = `tsc -b`）と unit 試験（vitest＋node --test）を先に走らせる。
-  `--list` は対象 crate と `web: typecheck+unit (理由: …)` の行を出す。worktree に `web/node_modules` が無ければ
-  `pnpm install --offline --frozen-lockfile` を先に行う（ADR 2026-10-23-test-affected-web-typecheck）。
+  Rust の event kind や API の型を変えたとき）では、cargo より先に web の静的検査（`check:static` = 生成物 `web/api/generated` の一致を
+  見る `gen-types.mjs --check` と server/client 境界の `check-boundaries.mjs`。e2e の parity-x と同じ 2 command で 1 秒未満）、
+  型検査（typecheck = `tsc -b`）、unit 試験（vitest＋node --test）をこの順に走らせる。
+  `--list` は対象 crate と `web: static+typecheck+unit (理由: …)` の行を出す。worktree に `web/node_modules` が無ければ
+  静的検査の後に `pnpm install --offline --frozen-lockfile` を行う（ADR 2026-10-23-test-affected-web-typecheck と付記 2026-12-16）。
+  静的検査が `gen-types: stale web/api/generated/…` で落ちたら `pnpm -C web gen:types` で作り直し、元の schema
+  （`docs/api/v1/api-v1.schema.json`）の変更と同じ変更に含める。手元では `pnpm -C web check:static` で同じ検査ができる。
+  生成 schema（`docs/api/v1/*.schema.json`・`docs/protocol/*.schema.json`）だけを変えた変更では、その path を書く crate
+  （`UPDATE_SCHEMA=1` で作り直す一致の試験を持つ task-api・task-core・task-worker など）も対象に入る。
   `scripts/selfdeploy/` の変更では、crate でなく、path `scripts/selfdeploy` を書く試験の binary（`celeris::selfdeploy_scripts` など）を
   選ぶ（`--list` の `selfdeploy:` の行。ADR 2026-12-16-selfdeploy-tests-run-from-cargo）。`scripts/selfdeploy/tests/` に試験を足したら
   `crates/celeris/tests/selfdeploy_scripts.rs` の一覧に名前を書く（書き忘れると `every_script_has_a_cargo_test` が落ちる）。

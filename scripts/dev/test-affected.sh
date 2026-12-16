@@ -4,13 +4,15 @@
 #   bash scripts/dev/test-affected.sh          nextest を対象 crate に走らせ、doc test を全 crate に走らせる
 #                                              （build は --workspace の features。下の「cargo の呼び方」）
 #   bash scripts/dev/test-affected.sh --list   対象 crate 名を 1 行ずつ出し、web の検査が対象なら
-#                                              `web: typecheck+unit (理由: …)`・`control-ts: typecheck+test (理由: …)`
+#                                              `web: static+typecheck+unit (理由: …)`・`control-ts: typecheck+test (理由: …)`
 #                                              の行を足す（何も走らせない）
 # 基準は ${CELERIS_WU_BASE:-$(git merge-base HEAD main)}。差分は基準との git diff と未追跡 file。
 # Cargo.lock・ルート Cargo.toml・.config/nextest.toml・rust-toolchain の変更は全 crate 扱い（stderr に警告）。
-# web の型検査（typecheck script = tsc -b）と unit 試験（e2e でない test script）は、web の型に届きうる変更で走る
-# （ADR 2026-10-23-test-affected-web-typecheck）: web/・docs/api/（生成型の元の schema）・workspace 共通 file・
-# task-api とその通常依存の crate（schema の型と event kind の元）。e2e・browser は release gate だけ。
+# web の静的検査（check:static script = 生成物 web/api/generated の一致と server/client 境界。e2e の parity-x と同じ 2 command）・
+# 型検査（typecheck script = tsc -b）・unit 試験（e2e でない test script）は、この順で web の型に届きうる変更で走る
+# （ADR 2026-10-23-test-affected-web-typecheck と付記 2026-12-16）: web/（生成物と生成 script を含む）・docs/api/（生成型の元の
+# schema）・workspace 共通 file・task-api とその通常依存の crate（schema の型と event kind の元）。e2e・browser は release gate だけ。
+# 生成 schema（docs/api/v1/*.schema.json・docs/protocol/*.schema.json）の変更は、その path を書く crate（一致を見る試験）も足す。
 # control-ts の型検査と試験は control-ts/ と docs/api/script-host/（生成型の元の schema）の変更で走る。
 # TS だけの変更（中立の agent-docs/・docs/ を除く変更がすべて control-ts/src/ の業務 TS）は、control-ts の検査を
 # scripts/dev/ts-verify.sh に委ね、cargo を起動しない（ADR 2026-11-02-ts-fast-verify (5)(6)）。判定はこの script が
@@ -107,6 +109,8 @@ control_ts_reason=""
 # 変わった path から足す crate（Host API・検証の道具・golden の変更。名前は workspace に在るものだけ使う）。
 extra_crates=""
 fixtures=0
+# 試験が読む path（その path を書く crate を足す）。control-ts の fixture と生成 schema。
+read_paths=""
 selfdeploy=0
 tsv_reason=""
 # bundle を読む試験に届く変更（bundle を作れないことを失敗にする）。
@@ -123,6 +127,8 @@ while IFS= read -r f; do
                             extra_crates="celeris-script" ;;
   esac
   case "$f" in control-ts/fixtures/*) fixtures=1 ;; esac
+  # 生成 schema（auto_resolve の DEFAULT_GLOBS と同じ範囲）。一致を見る試験はその path を書く crate にある（付記 2026-12-16 G7）。
+  case "$f" in docs/api/v1/*.schema.json|docs/protocol/*.schema.json) read_paths="$read_paths $f" ;; esac
   case "$f" in scripts/selfdeploy/*) selfdeploy=1 ;; esac
   case "$f" in
     control-ts/*|docs/api/script-host/*|crates/script-runtime/*|crates/celeris/tests/script_*|crates/celeris/tests/support/*|crates/celeris/src/daemon/script_*|scripts/dev/test-affected.sh)
@@ -135,15 +141,16 @@ while IFS= read -r f; do
       [ -n "$tsv_reason" ] || tsv_reason="runner の cache key の入力の変更" ;;
   esac
 done <"$changed"
-if [ "$fixtures" -eq 1 ]; then
-  # fixture を書く・読む crate（crates/*/{src,examples,tests} で path control-ts/fixtures/ を参照する crate）の dir 名。
-  fx="$(git grep -l -F 'control-ts/fixtures/' -- ':(glob)crates/*/src/**' ':(glob)crates/*/examples/**' ':(glob)crates/*/tests/**' |
+[ "$fixtures" -eq 0 ] || read_paths="control-ts/fixtures/ $read_paths"
+for p in $read_paths; do
+  # p を書く・読む crate（crates/*/{src,examples,tests} で path p を参照する crate）の dir 名。
+  fx="$(git grep -l --untracked -F "$p" -- ':(glob)crates/*/src/**' ':(glob)crates/*/examples/**' ':(glob)crates/*/tests/**' |
     cut -d/ -f2 | sort -u || true)"
   for d in $fx; do
     n="$(sed -n 's/^name *= *"\([^"]*\)".*/\1/p' "crates/$d/Cargo.toml" | head -1)"
     extra_crates="$extra_crates ${n:-$d}"
   done
-fi
+done
 # scripts/selfdeploy を起こす・読む試験の file（D4）。下の cargo metadata の python が試験の binary に直す。
 selfdeploy_files=""
 if [ "$selfdeploy" -eq 1 ]; then
@@ -262,7 +269,7 @@ add_reason() { web_reason="${web_reason:+$web_reason; }$1"; }
 
 if [ "$list_only" -eq 1 ]; then
   [ -z "$crates" ] || printf '%s\n' "$crates"
-  [ -z "$web_reason" ] || printf 'web: typecheck+unit (理由: %s)\n' "$web_reason"
+  [ -z "$web_reason" ] || printf 'web: static+typecheck+unit (理由: %s)\n' "$web_reason"
   [ -z "$control_ts_reason" ] || printf 'control-ts: typecheck+test (理由: %s)\n' "$control_ts_reason"
   [ -z "$grade_reason" ] || printf 'control-ts: ts-verify-grade (理由: %s)\n' "$grade_reason"
   [ -z "$tsv_reason" ] || printf 'ts-verify: test-ts-verify (理由: %s)\n' "$tsv_reason"
@@ -309,7 +316,8 @@ pnpm_cmd() {
 }
 
 run_js_package() { # dir（web か control-ts）
-  local pkg="$1" typecheck test pm
+  local pkg="$1" static typecheck test pm
+  static="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("scripts",{}).get("check:static",""))' "$pkg/package.json")"
   typecheck="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("scripts",{}).get("typecheck",""))' "$pkg/package.json")"
   test="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("scripts",{}).get("test",""))' "$pkg/package.json")"
   case "$test" in
@@ -318,6 +326,9 @@ run_js_package() { # dir（web か control-ts）
   web_timeout="${TEST_AFFECTED_WEB_TIMEOUT:-300}"
   (
     cd "$pkg"
+    # 静的検査（生成物の一致・境界。node だけで動き node_modules は要らない）を最初に走らせる。古い生成物では tsc が
+    # 原因でなく使う側の型の誤りを出すので、先に古い file の名前と作り直す command を出して止まる（付記 2026-12-16 G2）。
+    [ -z "$static" ] || js_step "$pkg" check:static "$static"
     # worktree（WU を含む）には node_modules が無い。依存は pnpm の store（host 共有）から offline で入れる。
     # store に無い版（依存を足した直後）だけ network を許して入れ直す。lockfile 固定は release gate と同じ。
     if [ ! -f node_modules/.modules.yaml ] || grep -qx "$pkg/\(pnpm-lock.yaml\|package.json\)" "$changed"; then
@@ -367,7 +378,7 @@ build_script_bundle() { # out
 
 ran=0
 if [ -n "$web_reason" ]; then
-  echo "test-affected: web typecheck+unit を走らせる（理由: $web_reason）" >&2
+  echo "test-affected: web static+typecheck+unit を走らせる（理由: $web_reason）" >&2
   run_js_package web
   ran=1
 fi

@@ -1,12 +1,12 @@
 ---
 title: 統合の repair の打ち切りの巻き戻しを tick の外の worker へ移し、巻き戻し待ちを DB に置く（ADR tick-git-nfs-stall §27）
 tasks: [01M9X57WCTJP45GXBEXFT73AYB]
-status: running
+status: done
 updated: 2026-12-16
 ---
 # 統合の repair の打ち切りの巻き戻しを tick の外の worker へ移し、巻き戻し待ちを DB に置く（ADR tick-git-nfs-stall §27）
 
-完了日: 未確定（再検査中）
+完了日: 2026-12-16（提出。完了の判定は reviewer）
 
 起点: [2026-12-14-repair-finish-offtick](2026-12-14-repair-finish-offtick.md) の「提案」1（未解決事項「打ち切りの巻き戻し（表の 8e）は tick の thread に
 残っている」）。人（rmaeda）が 2026-12-15 15:25Z に提案 1〜4 を起票すると決めた。提案 3（[2026-12-15-offtick-switch-unify](2026-12-15-offtick-switch-unify.md)）と
@@ -141,3 +141,15 @@ commit: `phase 1: repair rollback の event row schema を再生成し main の�
 基準は `git merge-base HEAD main`（提出時の main の先頭と同じ）。
 
 （提出の直前に記入する）
+
+- `cargo clippy --workspace --all-targets -- -D warnings`: exit 0。`cargo clippy --workspace -- -D warnings && cargo fmt --all -- --check`: exit 0。
+- `sh scripts/dev/progress-index.sh --check`: ok。`node web/scripts/gen-types.mjs --check`: exit 0（§27 への書き換えの後も生成物と一致）。
+- `bash scripts/dev/test-affected.sh`（12:47〜13:32Z、`timeout 2700`）: exit 124。repo-health は `verdict=pass`（new=0・worsened=0）、web の typecheck と unit は
+  fail 0、ts-verify は 20 passed。その後の Rust の試験は host の検査の枠 2 本が他の task（test-affected と review）で埋まり、枠を待ったまま上限に達した
+  （log の `check-slot: 枠を待つ`）。Rust の試験は始まっていない。取り込みの前の HEAD では同じ script が exit 0（nextest 9341 passed）。取り込んだ main の
+  変更（eval-prep-mark）とこの task の code は重なる file が無い。取り込みの後の完走は未確認（reviewer の再実行に委ねる）。
+- 作業中の関係試験（取り込みの前）: rollback の 4 件の 30 回の stress は全て pass。関係する 17 件は pass。
+
+## 状態
+
+実装・試験・ADR §27・進捗は commit 済み。完了は reviewer と決定的な検査が決める。

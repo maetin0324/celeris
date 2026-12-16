@@ -74,9 +74,17 @@ fn minimal(title: &str) -> serde_json::Value {
     json!({"title": title, "objective": "o", "acceptance": [{"type": "command", "cmd": "true"}]})
 }
 
-/// 元の task（案件 `project` の `repos`）。
+/// 元の task（案件 `project` の `repos`）。人が comment で後続の起票を頼んでいる。
 fn origin(store: &SqliteStore, project: Option<ProjectId>, repos: &[&str]) -> Task {
-    unasked_origin(store, project, repos)
+    let task = unasked_origin(store, project, repos);
+    comment(
+        store,
+        &task,
+        task_core::CommentAuthorKind::Human,
+        Some("human:owner"),
+        "残りは後続を起票して",
+    );
+    task
 }
 
 /// 元の task。後続の起票を頼む人の文はどこにも無い。
@@ -99,9 +107,13 @@ fn write_followups(dir: &Path, tasks: serde_json::Value) {
 }
 
 fn absorb(f: &Fixture, origin: &Task, run_id: &str) -> Option<AbsorbOutcome> {
+    let root = origin
+        .parent_id
+        .map(|id| f.store.get(id).expect("get").expect("root"));
+    let lineage: Vec<Task> = [Some(origin.clone()), root].into_iter().flatten().collect();
     absorb_followups_file(
         &f.store,
-        origin.id,
+        &lineage,
         run_id,
         f.dir.path(),
         &[],
@@ -575,6 +587,14 @@ fn decision_loop_root_done_followups_of_a_tree_child_reach_the_root_facts() {
     assert!(
         facts.contains("- followups.json 1. from the child\n"),
         "{facts}"
+    );
+    // 子の進行からは、残した先の root と本文の在りかが辿れる。
+    let notes = progress(&f.store, child.id);
+    assert!(
+        notes
+            .iter()
+            .any(|m| m.contains(&root.id.to_string()) && m.contains(&applied_file_name("run-c"))),
+        "{notes:?}"
     );
 }
 

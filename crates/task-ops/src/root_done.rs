@@ -118,6 +118,8 @@ pub struct RootDoneFacts {
     pub acceptance: Vec<CriterionFact>,
     /// 進捗ファイルの節（`None` は進捗ファイルが読めなかった）。
     pub progress: Option<ProgressSections>,
+    /// 人の依頼が無いので task にしなかった `followups.json` の宣言の件名（出現順・同じ件名は 1 回。ADR-0098 付記）。
+    pub followup_proposals: Vec<ProposalFact>,
     /// 参考: worker の最後の完了申告（`done: ` を外したもの）。単独の根拠にしない。
     pub worker_outcome: Option<String>,
 }
@@ -146,7 +148,16 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
         })
         .collect();
     let mut worker_outcome = None;
+    let mut followup_proposals: Vec<ProposalFact> = Vec::new();
     for (_, event) in inputs.events {
+        if let Some(title) = crate::followup::proposed_title(event).map(str::trim)
+            && !followup_proposals.iter().any(|p| p.first_line == title)
+        {
+            followup_proposals.push(ProposalFact {
+                number: followup_proposals.len() + 1,
+                first_line: title.to_string(),
+            });
+        }
         match event {
             Event::PhaseIntegrated { phase, head, .. } => phases.push(PhaseFact {
                 phase: phase.clone(),
@@ -228,6 +239,7 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
         artifacts,
         acceptance: criteria.into_values().collect(),
         progress: inputs.progress_markdown.map(progress_sections),
+        followup_proposals,
         worker_outcome,
     }
 }
@@ -525,20 +537,33 @@ fn unmet_lines(out: &mut String, facts: &RootDoneFacts) {
     }
 }
 
-/// D1: 進捗の提案（番号と 1 行目）。提案ゼロは「提案: なし」（正常）。CoS が目的ごとに判断する材料で、人の TODO ではない。
+/// D1: 進捗の提案（番号と 1 行目）と、task にしなかった `followups.json` の件名。提案ゼロは「提案: なし」（正常）。
+/// CoS が目的ごとに判断する材料で、人の TODO ではない。
 fn proposal_lines(out: &mut String, facts: &RootDoneFacts) {
-    match &facts.progress {
-        None => out.push_str("提案: 不明（進捗ファイルなし）\n"),
-        Some(p) if p.proposals.is_empty() => out.push_str("提案: なし\n"),
-        Some(p) => {
-            out.push_str("提案:\n");
-            for item in p.proposals.iter().take(LIST_MAX) {
-                out.push_str(&format!(
-                    "- {}. {}\n",
-                    item.number,
-                    excerpt(&item.first_line, OUTCOME_CHARS)
-                ));
-            }
+    let progress = facts.progress.as_ref().map(|p| p.proposals.as_slice());
+    let followups = facts.followup_proposals.as_slice();
+    match progress {
+        None if followups.is_empty() => {
+            out.push_str("提案: 不明（進捗ファイルなし）\n");
+            return;
+        }
+        Some([]) if followups.is_empty() => {
+            out.push_str("提案: なし\n");
+            return;
+        }
+        None => out.push_str("提案（進捗の提案は不明。進捗ファイルなし）:\n"),
+        Some(_) => out.push_str("提案:\n"),
+    }
+    for (source, items) in [
+        ("", progress.unwrap_or_default()),
+        ("followups.json ", followups),
+    ] {
+        for item in items.iter().take(LIST_MAX) {
+            out.push_str(&format!(
+                "- {source}{}. {}\n",
+                item.number,
+                excerpt(&item.first_line, OUTCOME_CHARS)
+            ));
         }
     }
 }

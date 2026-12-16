@@ -1642,3 +1642,106 @@ pivot-fix6 の直しの上）の raw と、その形を写した決定的な再�
 C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・評価器の prompt・rubric・`approval-item5.json`・上限・
 driver の `APPROVAL_SUBJECT` の行は変えない。この付記の実装・検証で実 LLM を起動せず、本番を操作しない。
 本番への移行は closeout の記録 `pivot-fix7.md` にまとめる。
+
+## 付記 2026-12-16（pivot-fix8）: 書き手が daemon と同じ build の strategy check を流せ、返した理由と違反の全部が次の run に届き、次の版の文書 task の間に旧 root の途中評価で止まらない。試行の終わりに決定でない待ちも raw に残す
+
+人の決定（rmaeda、2026-12-16、運用者の取り次ぎ 01M9Z1JWT455「直してから流し直す」）による。実 LLM の C11 new の 8 回目
+（exit 3、raw `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot-done-20261216T0842Z`）の止まりの原因
+(a)〜(d) の code の位置と、(d) の trigger・escalate の理由の調査は進捗
+`agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix8/adr.md` にある。要点: (a) worker の run の PATH に daemon と同じ build の
+celerisctl が無い（本番 release の celerisctl で `unrecognized subcommand`、exit 2）。(b) 返した理由は run の outcome の文にだけ残り、
+文書の検査は serde の最初の誤りで止まる。(c) retry の上限で認可の問いになり、代役は答えない。(d) 次の版の文書 task は失敗した
+root の子に起票され（規則 9 の依頼文）、その v2.json が旧 root の subtree の文書として読めた時点で途中評価の trigger になり
+（`refute` と推定。判断の行の triggers は未確認）、規則 6b が規則 9 の待ちより先に評価を出し、評価が escalate だけを許した
+（next `ask_human`、または verdict `off_track`・`unknown` と next `continue`。どちらかは未確認）。
+
+### D1 launcher が celerisctl も同じ cargo build で作り、worker の run の PATH の先頭に daemon の exe の dir を置く
+
+- `scripts/dev/long-horizon-pilot-llm.sh` の daemon の `cargo build`（`-p celeris --bin celeris …`）に `-p celerisctl --bin celerisctl` を
+  足す。1 回の build なので、`$CARGO_TARGET_DIR/debug` の celeris と celerisctl は同じ木の同じ build になる。
+- worker の run の PATH は `RunAdapterPrep`（`crates/task-dispatch/src/dispatcher/worker_task.rs`）の別の部分（例 `path_env`）にし、
+  local の host の run（`container_plan.is_none() && remote.is_none()`、`CARGO_TARGET_DIR` と run の tmp と同じ判定）だけに渡す。
+  値は daemon の `std::env::current_exe()` の dir を継いだ PATH の先頭に 1 回だけ置いたもの。`followups_env` には入れない
+  （followups の宣言先と意味が違い、followups の無効な run にも PATH は要る）。
+- PATH の組み立ては `cos_chat/launch.rs` の `path_with_first` を共有する（CoS の `cos_run_env` と worker の両方が同じ関数を呼ぶ。
+  同じ処理を 2 つ書かない）。置き場は dispatcher の中で両方から呼べる module にし、`cos_run_env` の挙動は変えない。
+- Remote とコンテナの run には渡さない（daemon の exe の dir はその host・file system に無い）。
+- stub も同じ経路を通す: stub の書き手は PATH の `celerisctl` を使い、driver の `build_celerisctl` と `--celerisctl` は撤去する
+  （同じ build の celerisctl は D1 の build で daemon の隣にある。旧い直の path の経路を残さない）。撤去は unit stub-e2e が行う。
+- 本番でも local の host の worker の run の PATH の先頭が release の bin の dir になる（CoS の run と同じ）。config の変更は無い。
+- 試験: `worker_strategy_check_` を名前に含む試験で、local の host の worker の run の env の PATH の先頭が daemon の exe の dir に
+  なり、Remote・コンテナの run には PATH の部分が渡らないことを確かめる（unit worker-env）。直す前は PATH の部分が無く落ちる。
+
+### D2 返した理由を前回の run の節で次の run に渡し、分かる違反を 1 回で全部返す
+
+- 返した理由の正本は前回の run の `Event::WorkerFinished.outcome`（atomic の `settle_task_run_decisions` も leaf の `return_to_writer`
+  も `task_core::decision::returned_outcome` の文を書く）。新しい event・欄・状態は足さない。文の読み戻しは書式の owner の
+  `task_core::decision` に `returned_outcome` の逆の関数を 1 つ置き（`RETURNED_PREFIX` と「。理由: 」の後ろを返す）、他で文を解かない。
+- 既存の前回の run の節を広げる: `previous_check_failure_lines`（`dispatcher/work_units.rs`）を、WU の check の不合格に加えて前回の
+  run が返された理由も行にする関数に広げ、WU の run は WU の id、atomic の run は task の前回の run を見る。欄は
+  `WorkUnitPromptContext.previous_check_failures` から run の context の 1 欄に移し（atomic の run にも節を出すため。WU の欄は消す）、
+  prompt の節（`claude_code/prompt.rs` の「前回の run の check の不合格」）の見出しを「前回の run が返された理由」に広げる。
+  `run_settlement` には持ち込まない（run の終わりの処理は今の outcome の文を書くだけのまま）。
+- 違反の全部: `task_core::strategy::parse_document` の serde の検査を繰り返しの走査にする。誤りの path を `locate::field_path` で
+  求めて違反に入れ、その path の値を `hint::FIELDS` の正しい例に置き換える（型に無い欄は消す）。値を直して serde をやり直し、
+  読めるまで続ける（回数は欄の数で上限を置く）。読めたら意味の検査（`CHECKS`）も走らせ、置き換えた path の下の違反は捨てる
+  （例の値への違反を返さない）。必須の欄の一覧は今の `REQUIRED` と serde の型だけから導き、新しい一覧を手で書かない。
+- 付記 2026-12-11（pivot-fix4）D4 を変える: D4 は「書き手は出す前に check で直す」前提で、返した理由を outcome の文にだけ書いた。
+  8 回目は (a) で check が流せず、outcome は prompt に入らないので、書き手は同じ誤りを繰り返した。D4 の返し方（決定にせず書き手の
+  次の run に返す・retry の数え方・上限の問い）は変えず、理由の届け先に前回の run の節を足す。
+- 試験: `returned_reason_next_run_` を名前に含む試験で、atomic と leaf の返された run の次の run の prompt に理由の行が載ることと、
+  欠けた欄・型に無い欄・意味の誤りを持つ文書の 1 回の検査がその全部を返すことを確かめる（unit retry-reason・violations-all）。
+
+### D3 次の版を頼んだ旧 root の途中評価を出さない
+
+- 規則 6b（`control-ts/src/domains/project_controller.ts`、`pc/checkpoint/evaluate`）の候補から、root が終端（failure_class
+  `review_failed`）で、controller が規則 9 の strategy-replan（key `strategy_next:<root>`）を既に出した strategy root を外す。判定は規則 9 と
+  同じ `replanOf`（決定の記録）から導き、新しい一覧・状態は足さない。trigger の種類（`refute`・`budget`・`child_failed`・`children`）に
+  よらず外す（調査で種類を確かめきれず、どれも次の版の文書 task が旧 root の子であることから立つ）。
+- 理由: その root の失敗への対応は規則 9 の版の鎖（次の版の文書 → `strategy-approve-v<n>` → 承認済みの版で次の試行）が受け持つ。旧 root の
+  評価の pivot は同じ依頼の重複、ask_human は代役の答えない問いで phase を blocked にする。条件は replan を出した後ずっと真なので、
+  文書 task が終端になり `strategy-approve-v2` が開いた後も、次の試行の root を起票した後も旧 root の評価は出ない。
+- 変えないもの: 走っている root・replan を出していない終端の root の評価、規則 1d の写し（評価済みの記録の replan・escalate・continue）、
+  `allowed_actions` の表、trigger の計算（`parent_checkpoint::triggers`）、規則 9 の依頼文（文書 task を root の子にする）。
+  実装の unit は、Rust の照合（`project_decider_ts`）が due を残した行動を落とさないことを試験で確かめる。
+- 試験: `checkpoint_during_next_version_` を名前に含む試験（control-ts の試験と LLM 0 の dispatcher の試験）で、文書 task の v2.json が
+  読めて旧 root に due が立っても phase が blocked にならず、文書 task の後に `strategy-approve-v2` が代役の答えられる形で開くことを確かめる
+  （unit checkpoint-hold）。control-ts を変えるので、その試験と型検査の command と exit code を記録に書く。
+
+### D4 事前の確認は試行の daemon の LLM 0 の worker の run で行う
+
+- launcher は実 LLM の試行の前に、試行と同じ build の一時 daemon（試行と同じ起動の形）で harness stub（LLM 0）の worker の run を 1 本
+  起こし、その run の中で `celerisctl strategy check` を C11 の承認済みの v1 の文書に当て、`command -v celerisctl` の実の path と
+  exit code を run の結果に残させる。launcher は API でその run の結果を読み、exit 0 で、path が daemon の exe の dir
+  （`$CARGO_TARGET_DIR/debug`）の celerisctl のときだけ実 LLM の試行を始める。違えば理由を出して非 0 で終わる。
+- bash で PATH を組んで確かめない（worker の run の env は D1 の `RunAdapterPrep` が組む。写しで確かめると (a) を見逃す）。
+- 試験: `worker_strategy_check_` を名前に含む launcher の試験で、celerisctl が worker の PATH に無い（または strategy を知らない）とき
+  実 LLM の試行を起こさずに非 0 で終わることを確かめる（unit launcher-check）。
+
+### D5 試行の終わりに決定でない待ちと開いている受信箱の件を op `open_waits_at_end` に書く
+
+- 読み方: driver は試行の daemon の API から読む。`GET /api/v1/tasks?project=<案件>` の行の `status`・`attempts`・`waits`
+  （`task_ops::view` の一覧の欄）、終端でない task ごとの `GET /api/v1/tasks/{id}` の最後の問い（`question:` の blocked を含む）と最後の run の
+  outcome から最後に返した理由（D2 の逆の関数と同じ規則で `RETURNED_PREFIX` の後ろ）、`GET /api/v1/inbox/items?project=<案件>` の
+  開いている件（id・kind・題・source）。待ちは API が `task_ops::wait::task_waits` で計算した値をそのまま写し、Python で計算し直さない。
+- 位置: `Trial.finish` の op `open_decisions_at_end` の隣（op `end` の前）と、`main` の `finally` の `trial.stop()` の前。今の `main` は
+  `trial.stop()` の後で `note_open_decisions_at_end` を呼ぶので、終わりの記録の呼び出しを `trial.stop()` の前に移す（daemon が止まると
+  API は読めない）。一時 DB は生の記録の写し（`open_decisions_at_end` の決定の行）にだけ使う。API が読めなければ `tasks` と `inbox` を
+  null にし、`error` に理由を書く。
+- 代役の照合（`APPROVAL_SUBJECT` と答える条件）と認可の問いへの扱い（答えない）は変えない。`collect_usage`・`pilot_gate.py`・
+  `check_outcome.py` の数え方と、runbook の既存の『流した後に見るもの』の条件は変えない（新しい op の読み方を足すだけ）。
+- 試験: `open_waits_at_end_` を名前に含む Python の試験で、end の種類ごと（例外で抜ける試行を含む）に op が daemon の停止と一時 DB の
+  削除の前に書かれ、欄がそろうことを確かめる（unit open-waits）。
+
+### 却下した案
+
+- worker の run の PATH を `followups_env` に入れる: followups の無効な run に PATH が渡らず、意味の違う env を 1 つにまとめる。
+- launcher が bash で PATH を組んで strategy check を流す: worker の run の env を通らないので (a) を検出できない。
+- 返した理由を `run_settlement` で次の run の入力に書く: run の終わりの処理に次の run の prompt の責務を持ち込む。正本は既存の event にある。
+- 違反の必須の一覧を `hint` に手で書き足す: serde の型と 2 つの正本になる。
+- 旧 root の trigger の計算（`parent_checkpoint::triggers`・`project_snapshot::checkpoints`）から次の版の文書を外す: 走っている root の
+  反証の trigger（D1.2）まで変わる。規則 9 の依頼文で文書 task を root の外に起票する: 文書の task の木の位置（子 task の予算・
+  受信箱の辿り方）が変わり、他の場面に効く。
+
+C11 の fixtures・oracle・`check_outcome.py`・`pilot_gate.py`・評価器の prompt・rubric・`approval-item5.json`・上限・driver の `APPROVAL_SUBJECT`
+の行は変えない。この付記の実装・検証で実 LLM を起動せず、本番を操作しない。本番への移行は closeout の記録 `pivot-fix8.md` にまとめる。

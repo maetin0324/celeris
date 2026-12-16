@@ -37,6 +37,8 @@ updated: 2026-12-16
 - commit 件名: `phase 1: #16 の 5 行の呼び出し元・上限・移し先を確かめ、決定と 3 unit の brief を ADR と進捗に書く`（survey16。crates/ は変えていない）。
 - commit 件名: `review-repair: 最終 review の修復の材料（diff_stat）を review の非同期 task で読み、判定の適用の tick は git を起こさない`（review-repair）。
 - commit 件名: `review-repair record: 試験の結果と直す前の再現を ADR と進捗に書く`（review-repair）。
+- commit 件名: `review-repair fix: 巨大関数の行を増やさないよう、材料の読みと snapshot の照合を ReviewOutcome::settle にまとめる`（review-repair）。
+- commit 件名: `review-repair record: 健全性・clippy・fmt の結果を進捗に書く`、`review-repair record: test-affected の結果を進捗に書く`（review-repair。進捗だけ）。
 
 - `run_prepare.rs`: 入力と結果。既存 OffTickAnswers を使い、task と WU ごとに高々1本。入力が変わった答えは使わない。
 - `dispatcher/run_context.rs`: SQLite から入力を導き、run_extras は用意済みの knowledge を受ける。

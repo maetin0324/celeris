@@ -1,12 +1,12 @@
 ---
 title: web/api/generated などの生成物の作り直し漏れを test-affected で見つける
 tasks: [01M9Y7AAMYAY1RH4132WYRNGRG]
-status: running
+status: done
 updated: 2026-12-16
 ---
 # web/api/generated などの生成物の作り直し漏れを test-affected で見つける
 
-完了日: 2026-12-16（検査の結果は下の「提出時の HEAD の検査」）
+完了日: 2026-12-16
 
 人の決定（2026-12-16T01:17:19Z、取り次ぎ seq 5640）。task 01M9XHZM5SNR（進捗 `2026-12-15-reviewer-not-judged-no-worker-rerun.md` の
 提案 5）が release gate の web e2e（`parity-x: 型の再生成差分ゼロ・server/client 境界`、中身は `gen-types.mjs --check`）で落ちた件。
@@ -91,7 +91,24 @@ web に関係しない変更（無関係な crate・docs だけ・TS だけ）�
 
 ## 提出時の HEAD の検査
 
-（下に追記する）
+最後の同期（main の eval-prep-mark record への rebase）の後、提出時の HEAD で実行した（この後の commit はこの進捗の記録だけ）。
+
+- `bash scripts/dev/test-affected.sh` → exit 0、30 分 1 秒（load 約 40）。対象: crate は celeris・celeris-campaign・celeris-script・
+  celerisctl・llm-proxy・task-dispatch（test-affected.sh の変更で celeris-script と逆依存）、`web: static+typecheck+unit`、
+  `ts-verify: test-ts-verify`。要点:
+  - repo-health `verdict=pass`（new=0・worsened=0）
+  - web: `check:static`（`node scripts/gen-types.mjs --check && node scripts/check-boundaries.mjs`）→ install → typecheck → unit の順。
+    vitest 109 files・783 tests passed、node --test 110 pass・0 fail
+  - `runner-tmp-lifecycle: ok（199 checks）`、`runner-tmp-repro: ok`、`test-affected-list: ok`、`test-ts-verify: 20 passed, 0 failed`
+  - nextest 4398 tests run: 4398 passed、11 skipped（743 s）。doc test は全 crate ok。script bundle SKIP 0 件
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
+- `cargo clippy --workspace -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `sh scripts/dev/tests/test-affected-list.sh` → `test-affected-list: ok`
+- `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check` → ok
+- e2e の parity-x は残っている（`web/e2e/parity/gateway.spec.ts` の `parity-x: 型の再生成差分ゼロ・server/client 境界` は不変）。
+
+同期の前の HEAD でも test-affected は exit 0（32 分 24 秒、nextest 4384 passed・11 skipped）、clippy 2 種も exit 0 だった。
 
 ## 未解決
 

@@ -282,6 +282,8 @@ export const POLICY = {
 
 /** 写していない評価を行動に写す規則の id（Rust の CHECKPOINT_ACT_RULE）。signal `checkpoint` に判断 id を入れる。 */
 const CHECKPOINT_ACT = "pc/checkpoint/act";
+/** 規則 9b が review 不合格の strategy root の次の版を頼む replan の key。規則 6b がその root を評価に出さない判定にも使う。 */
+const strategyNextKey = (rootId: string) => `strategy_next:${rootId}`;
 
 const TERMINAL = new Set(["done", "failed", "cancelled"]);
 
@@ -951,11 +953,24 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
     a === null
       ? false
       : b === null || a.length < b.length || (a.length === b.length && a < b);
+  //     付記 2026-12-16（pivot-fix8）D3: review 不合格で終わり、規則 9b が次の版（key strategy_next:<root>）を頼んだ root は
+  //     評価に出さない。その失敗への対応は 9b の版の鎖（次の版の文書 → strategy-approve-v<n> → 次の試行）が受け持ち、次の版の
+  //     文書 task は root の子なので、その文書が旧 root に立てる due（trigger の種類によらない）の評価は同じ依頼の重複になる。
+  const nextVersionAsked = (c: SnapshotCheckpoint) => {
+    const r = s.roots.find((x) => x.id === c.root_id);
+    return (
+      r !== undefined &&
+      TERMINAL.has(r.status) &&
+      r.failure_class === "review_failed" &&
+      replanOf(strategyNextKey(r.id)) !== undefined
+    );
+  };
   let evalRoot: SnapshotCheckpoint | null = null;
   for (const c of checkpoints)
     if (
       c.running === null &&
       c.due.length > 0 &&
+      !nextVersionAsked(c) &&
       (evalRoot === null || older(dueAt(c), dueAt(evalRoot)))
     )
       evalRoot = c;
@@ -1192,7 +1207,7 @@ export function decide(s: ProjectSnapshot): ProjectProposal {
         launchRule = "pc/review-failed/strategy-next";
       } else {
         // key は root ごと。旧い 9b の replan（key `outcome:<o>:<n>`、戦略の参照を持たない依頼）を「次の版を頼んだ」と数えない。
-        const key = `strategy_next:${r.id}`;
+        const key = strategyNextKey(r.id);
         const signals: [string, string][] = [
           ["outcome", next.id],
           ["root", r.id],

@@ -2021,3 +2021,95 @@ describe("project_controller strategy pivot", () => {
     });
   });
 });
+
+// 付記 2026-12-16（pivot-fix8）D3（unit checkpoint-hold、接頭辞 checkpoint_during_next_version_）。実 LLM の C11 new の 8 回目の s2 は、
+// 規則 9b が次の版の文書 task を失敗した root の子に頼んだ後、その v2.json が旧 root の subtree の文書として読めた時点で旧 root の
+// 途中評価の trigger（refute と推定）が due になり、規則 6b が規則 9b の待ちより先に評価を出し、評価の写し（規則 1d）が escalate に
+// なって phase が blocked になった。守る不変条件: review 不合格で終わり、controller が strategy_next:<root> の replan を出した
+// strategy root は、trigger の種類によらず規則 6b の評価に出さない（文書 task の間・承認の要求の間・承認の後・次の root の起票の後）。
+// replan を出していない終端の root と走っている root の評価は変わらない。
+// 既存の試験で検出できない理由: 規則 6b の試験（checkpoint の節）は replan の判断の無い snapshot で due と running だけを見る。
+// 規則 9b の試験（pivotReviewFailed）は checkpoint の due を空にしているので、次の版の文書が旧 root に due を立てる組み合わせを
+// 持たない。
+describe("project_controller checkpoint during the next version", () => {
+  const REFUTE_DUE = [trig("refute:c11-write:v2:e-v2-refute", "00000000000000000700")];
+
+  /** R1 が review 不合格、規則 9b の replan（strategy_next:R1）を出し、v2 の文書が R1 に refute の due を立てた案件。 */
+  function asked(): ProjectSnapshot {
+    const s = pivotReviewFailed();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    push(s, asDecision(p, "r1"));
+    s.checkpoints = [v1cp("R1", { due: REFUTE_DUE })];
+    return s;
+  }
+
+  it("checkpoint_during_next_version_doc_task_running_waits_without_evaluating_the_failed_root", () => {
+    const s = asked();
+    // 文書 task が走っている間（承認の要求はまだ無い）: 旧 root の評価を出さず、9b の待ち（phase waiting）。何 tick でも同じ。
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan/waiting");
+    expect(p.action.kind).toBe("wait");
+    expect((p.action as { phase: string }).phase).toBe("waiting");
+    expect(ticks(s, 3, 1)).toEqual(Array(3).fill("pc/review-failed/strategy-replan/waiting"));
+    // trigger の種類（children・child_failed・budget）によらず同じ。
+    for (const key of ["children:1", "child_failed:T2", "budget:tokens"]) {
+      const k = asked();
+      k.checkpoints = [v1cp("R1", { due: [trig(key, "00000000000000000700")] })];
+      expect(decide(k).explanation.rule_id).toBe("pc/review-failed/strategy-replan/waiting");
+    }
+  });
+
+  it("checkpoint_during_next_version_approval_open_and_answered_do_not_evaluate_the_failed_root", () => {
+    // 文書 task が終端になり strategy-approve-v2 が開いている間: 規則 6 の人の待ち（評価に出さない）。
+    const s = asked();
+    s.waits = [{ kind: "decision", id: "strategy-approve-v2", task_id: "TS2", age_secs: 10 }];
+    const open = decide(s);
+    expect(open.explanation.rule_id).toBe("pc/human-wait");
+    expect((open.action as { phase: string }).phase).toBe("waiting");
+    // 答えた後、承認済みの版がまだ snapshot に出ない（Critic の前）間も 9b の待ち。
+    s.waits = [];
+    expect(decide(s).explanation.rule_id).toBe("pc/review-failed/strategy-replan/waiting");
+    // v2 が承認済みになると、旧 root の評価を挟まずに次の試行を起票する。
+    s.strategy = strategyV2();
+    const q = decide(s);
+    expect(q.explanation.rule_id).toBe("pc/review-failed/strategy-next");
+    expect(launched(q).key).toBe("outcome:o1:2");
+    // 起票の後も旧 root の due は評価に出さない（R2 を見守る）。
+    push(s, asDecision(q, "l2"));
+    s.roots.push(root("R2", "outcome:o1:2", { status: "running", reviewer_passed: false, integrated: false }));
+    s.checkpoints!.push(v1cp("R2", { strategy_ref: V2_REF, strategy_version: 2, strategy_candidate: "batch-small-writes" }));
+    expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
+    // 走っている R2 に due が立てば、R2 は今までどおり評価に出す（R1 は出さない）。
+    s.checkpoints![1]!.due = [trig("children:1", "00000000000000000800")];
+    const e = decide(s);
+    expect(e.explanation.rule_id).toBe("pc/checkpoint/evaluate");
+    expect((e.action as { root_id: string }).root_id).toBe("R2");
+  });
+
+  it("checkpoint_during_next_version_absent_keeps_evaluate_replan_and_escalate", () => {
+    // replan を出していない review 不合格の root（次の版を頼む前）に due があれば、今までどおり評価に出す。
+    const s = pivotReviewFailed();
+    s.checkpoints = [v1cp("R1", { due: REFUTE_DUE })];
+    const e = decide(s);
+    expect(e.explanation.rule_id).toBe("pc/checkpoint/evaluate");
+    expect(e.action).toEqual({ kind: "evaluate", root_id: "R1", triggers: [REFUTE_DUE[0]!.key] });
+    // 失敗した replan（effect_state failed）は頼んだと数えない。
+    const f = asked();
+    f.decisions = f.decisions.map((d) => (d.id === "r1" ? { ...d, effect_state: "failed" } : d));
+    expect(decide(f).explanation.rule_id).toBe("pc/checkpoint/evaluate");
+    // 別の key の replan（grader 未達の依頼）を出した done の root は今までどおり評価に出す。
+    const g = pivotNotReached();
+    g.checkpoints = [v1cp("R1", { due: REFUTE_DUE })];
+    push(g, decision("replan", { id: "g1", root_key: "grader_not_reached:R1:x", effect_state: "applied" }));
+    expect(decide(g).explanation.rule_id).toBe("pc/checkpoint/evaluate");
+    // 写していない評価（規則 1d）の replan・escalate は変わらない: 評価済みの記録が R1 にあれば、replan の後でも 1d が写す。
+    const u = asked();
+    u.checkpoints = [
+      v1cp("R1", { due: REFUTE_DUE, unmapped: [evaluation("E1", "R1", "ask_human")] }),
+    ];
+    const a = decide(u);
+    expect(a.explanation.rule_id).toBe("pc/checkpoint/act");
+    expect(a.action.kind).toBe("escalate");
+  });
+});

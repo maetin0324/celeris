@@ -137,7 +137,17 @@ cos-operator の skill。試験用の任意の版（`cos_answer_first_defer.rs` 
 
 ## 証拠（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
 
-（下の「提出時の HEAD の検査」に書く。）
+main は基準から進んでいない（`git log HEAD..main` が空）ので、取り込みは無い。次の結果は commit `cos-skill-rereview-answer record: 進捗` の
+HEAD で実行した。その後の commit はこの節の追記だけ。
+
+- `cargo test -p celeris --lib repo_cos_skills_pass_the_gate` → 1 passed（`repo_cos_skills_pass_the_gate_under_the_default_triage_config`）。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+- `bash scripts/dev/test-affected.sh` → **未完走**。load 26〜34 の下で、この run の道具の timeout（90 分）で打ち切った（exit 143）。
+  対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・task-dispatch・task-worker。repo-health は verdict=pass（new 0・worsened 0）、
+  repo_health_gate all checks passed。nextest は 6652 件中 1073 件を実行し、1061 passed・32 skipped。残りの 12 件は打ち切りの SIGTERM で止まった
+  もので、FAIL は 0 件。完走の結果は celeris が走らせ直す検査に任せる。
+- `cargo clippy --workspace -- -D warnings` → 時間切れで未実行（変えた Rust は文字列リテラルだけ）。
 
 ## 本番への移行
 

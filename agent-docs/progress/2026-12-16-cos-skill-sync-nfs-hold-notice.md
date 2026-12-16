@@ -77,7 +77,13 @@ updated: 2026-12-16
 
 ### 提出時の HEAD で実行（基準は git merge-base HEAD main）
 
-- 検査の結果は record の commit に書く。
+main（blocked-infra-unit-retry record、進捗だけ）に rebase した後に実行。
+- `bash scripts/dev/test-affected.sh` → exit 0。repo-health verdict=pass（fail_grade 0、worsened 0）、nextest 9299 passed・35 skipped（932 s、全体 36 分、load 35〜60）、web・ts-verify も通過。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。`sh scripts/dev/progress-index.sh --check` → ok。
+- 途中の 1 回目の test-affected で `health_inventory_does_not_call_llm` が落ちた（fixture の KB に CoS の skill が無く、1 時間の止まりの知らせが
+  fallback に回って chat_messages が 2 件増えた）。fixture に CoS の skill を置いて直した（commit『… health_inventory の試験の KB に CoS の skill を置き…』）。
+  dispatcher module の行は `at_once` を task-ops に置き、base と同じ 31504 にした。
 
 ## 本番への移行
 

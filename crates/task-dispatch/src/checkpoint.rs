@@ -49,6 +49,20 @@ impl RepairFactsSite {
         }
     }
 
+    /// 段の統合の検査の修復の材料（ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health）。以前の
+    /// `schedule_integration_check_repair` と同じ選び方（先頭の git の repo の作業ツリーと branch。無ければ空で、読みは `None`）。
+    /// 統合の開始の tick が決め、統合の非同期 task が [`RepairFactsSite::read`] で読む。
+    pub fn of_first_git_repo(workspaces: &task_worker::TaskWorkspaces) -> Self {
+        let repo = workspaces.repos.iter().find(|r| r.is_git());
+        RepairFactsSite {
+            cwd: repo.map(|r| r.dir.clone()),
+            branch: repo
+                .and_then(|r| r.branch())
+                .unwrap_or_default()
+                .to_string(),
+        }
+    }
+
     /// 判定の適用が修復を試みうる review（`needed`。修復できる種類の task で、不合格の判定があるか reviewer が判定
     /// できなかった）だけ [`gather_repo_facts`] を読み、diff_stat を返す。git は `task_ops::changes` の上限つき起動で、
     /// 読めない・打ち切りは `None`（以前と同じく objective に diff_stat を載せない）。読みは blocking の thread で行う。

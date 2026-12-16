@@ -152,12 +152,66 @@ pub(in super::super) struct HealthTarget {
     /// 理由（評価せず Unavailable の Error にする。合格にしない）。実際の base は [`target_base::health_base`] が head と
     /// target から決める。
     start: Result<String, String>,
-    /// review 前の同期と同じ target（[`Dispatcher::health_review_target`]）。`Ok(None)` は案件の repo の参照が無い作業場所。
-    target: Result<Option<String>, String>,
+    /// review 前の同期と同じ target の入力（[`Dispatcher::health_target_spec`]。tick が DB だけで決める）。`Ok(None)` は案件の
+    /// repo の参照が無い作業場所。git による解決は [`evaluate`]（blocking の thread）が行う（ADR 2026-12-13-tick-git-nfs-stall
+    /// §26 付記 phase-health）。
+    target: Result<Option<TargetSpec>, String>,
     /// WU は WU の HEAD、段の統合は統合の HEAD（証跡には解決した sha が残る）。
     head: String,
     /// release に同梱した検査器（経路の外側で読んだ値）。
     bundled: Option<BundledChecker>,
+}
+
+/// review target の解決の入力（[`crate::pre_review_sync::target_spec`] と同じ。木の子の親 branch か repo の行の既定
+/// branch と、source の path）。git は読まない。
+#[derive(Debug, Clone)]
+pub(in super::super) struct TargetSpec {
+    repo: String,
+    parent: Option<String>,
+    configured: Option<String>,
+    source: PathBuf,
+}
+
+impl TargetSpec {
+    /// review 前の同期と同じ解決（[`crate::pre_review_sync::review_target`]。親 branch も既定 branch の設定も無いときだけ
+    /// git を読む）。解決できなければ理由（health を合格にしない）。blocking。
+    fn resolve(&self) -> Result<String, String> {
+        crate::pre_review_sync::review_target(
+            self.parent.clone(),
+            self.configured.as_deref(),
+            &self.source,
+        )
+        .ok_or_else(|| format!("repo {} の review target を解決できない", self.repo))
+    }
+}
+
+/// D1.2: 段の統合の health の対象の、merge の前に読む前の形（tick が DB と path だけで組む。git を読まない）。
+#[derive(Debug, Clone)]
+pub(in super::super) struct PhaseHealth {
+    repo_id: RepoId,
+    worktree: PathBuf,
+    /// 段の基点（[`phase_base_commit`]）。`None` なら merge の前の HEAD を [`PhaseHealth::before_merge`] が読む。
+    base: Option<String>,
+    target: Result<Option<TargetSpec>, String>,
+    bundled: Option<BundledChecker>,
+}
+
+impl PhaseHealth {
+    /// 統合の blocking の thread で、`integrate` の前に呼ぶ（取り込みが無いときの base は段の基点か merge の前の HEAD）。
+    pub(in super::super) fn before_merge(self) -> HealthTarget {
+        let start = match self.base {
+            Some(base) => Ok(base),
+            None => head_commit(&self.worktree),
+        };
+        HealthTarget {
+            repo_id: self.repo_id,
+            worktree: self.worktree,
+            start,
+            target: self.target,
+            head: "HEAD".to_string(),
+            bundled: self.bundled,
+        }
+    }
 }
 
 impl HealthTarget {
@@ -192,7 +246,12 @@ fn evaluate(target: &HealthTarget) -> HealthItem {
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|start| {
-            target_base::health_base(&target.worktree, &target.head, start, &target.target)
+            let review_target = match &target.target {
+                Ok(Some(spec)) => spec.resolve().map(Some),
+                Ok(None) => Ok(None),
+                Err(why) => Err(why.clone()),
+            };
+            target_base::health_base(&target.worktree, &target.head, start, &review_target)
         });
     let base = match resolved {
         Ok(base) => base,
@@ -506,47 +565,43 @@ fn health_repo_id(repo_id: Option<RepoId>) -> RepoId {
 }
 
 /// D1.2: 段の統合の health の対象。統合後の作業ツリー（検査と同じ先頭の git の repo `repo_items[0]`）で、取り込みが無い
-/// ときの base `start`（段の基点〈[`phase_base_commit`]〉。無ければ merge の前の HEAD）と review target `target`
-/// （[`Dispatcher::health_review_target`]）を merge の前に読む。実際の base は head が決まった後（[`HealthTarget::at_head`]
-/// の統合の HEAD）に [`target_base::health_base`] が決める。git の repo が無ければ `None`。
+/// ときの base（段の基点 `start`〈[`phase_base_commit`]〉。無ければ merge の前の HEAD を [`PhaseHealth::before_merge`] が
+/// 統合の blocking の thread で読む）と review target の入力 `target`（[`Dispatcher::health_target_spec`]）を持つ。git は読まない。
+/// 実際の base は head が決まった後（[`HealthTarget::at_head`] の統合の HEAD）に [`target_base::health_base`] が決める。git の
+/// repo が無ければ `None`。
 fn phase_target<T>(
     start: Option<String>,
     repo_items: &[(PathBuf, Option<RepoId>, T)],
-    target: Result<Option<String>, String>,
-) -> Option<HealthTarget> {
+    target: Result<Option<TargetSpec>, String>,
+) -> Option<PhaseHealth> {
     let (dir, repo_id, _) = repo_items.first()?;
-    let start = match start {
-        Some(start) => Ok(start),
-        None => head_commit(dir),
-    };
-    Some(HealthTarget {
+    Some(PhaseHealth {
         repo_id: health_repo_id(*repo_id),
         worktree: dir.clone(),
-        start,
+        base: start,
         target,
-        head: "HEAD".to_string(),
         bundled: gate::bundled_checker().cloned(),
     })
 }
 
-/// `dir` の HEAD の commit の sha。読めなければ理由（評価せず Unavailable にする）。
+/// `dir` の HEAD の commit の sha（`task_ops::changes` の上限つき起動）。読めなければ理由（評価せず Unavailable にする）。
 fn head_commit(dir: &Path) -> Result<String, String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--verify", "HEAD^{commit}"])
-        .output()
-        .map_err(|e| format!("統合の前の HEAD を読めない: {e}"))?;
-    let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if out.status.success() && !sha.is_empty() {
+    let out = task_ops::changes::git(
+        dir,
+        &["rev-parse", "--verify", "HEAD^{commit}"],
+        task_ops::changes::GIT_TIMEOUT,
+    )
+    .ok_or_else(|| "統合の前の HEAD を読めない: git を起動できない".to_string())?;
+    let sha = out.stdout.trim().to_string();
+    if out.ok && !sha.is_empty() {
         Ok(sha)
     } else {
-        Err("統合の前の HEAD を読めない".to_string())
+        Err(format!("統合の前の HEAD を読めない: {}", out.why()))
     }
 }
 
 impl Dispatcher {
-    /// D1.2: WU の check の health の対象（取り込みが無いときの base は `wu.base_commit`、target は [`Self::health_review_target`]、
+    /// D1.2: WU の check の health の対象（取り込みが無いときの base は `wu.base_commit`、target は [`Self::health_target_spec`]、
     /// head は WU の作業ツリー `worktree` の HEAD）。基点の無い WU（Task の作業ツリーで走る repair など）は `None`（段の統合で評価する）。repo の id は作業場所の先頭の git の
     /// repo の参照。
     pub(in super::super) fn work_unit_health(
@@ -563,7 +618,7 @@ impl Dispatcher {
             Some(reference.repo_id)
         });
         let target = match &ws {
-            Some(ws) => self.health_review_target(task, ws),
+            Some(ws) => self.health_target_spec(task, ws),
             None => Ok(None),
         };
         Some(HealthTarget {
@@ -576,36 +631,40 @@ impl Dispatcher {
         })
     }
 
-    /// D1.2: WU の check と段の統合の health の review target。作業場所 `ws` の先頭の git の repo の、review
-    /// 前の同期と同じ target（[`Dispatcher::review_target_ref`]: 木の子は親の branch、ほかは repo の既定 branch）。案件の
-    /// repo の参照が無い作業場所（review 前の同期の対象でない）は `Ok(None)`。参照があるのに target を解決できない・
-    /// 読めないときは `Err`（health を合格にしない）。
-    fn health_review_target(
+    /// D1.2: WU の check と段の統合の health の review target の入力。作業場所 `ws` の先頭の git の repo の、review 前の
+    /// 同期と同じ target の spec（[`crate::pre_review_sync::target_spec`]: 木の子は親の branch、ほかは repo の行の既定
+    /// branch）。DB だけを読み、git は読まない（解決は [`evaluate`] の blocking の thread。ADR 2026-12-13-tick-git-nfs-stall
+    /// §26 付記 phase-health）。案件の repo の参照が無い作業場所（review 前の同期の対象でない）は `Ok(None)`。store を読め
+    /// ないときは `Err`（health を合格にしない）。
+    fn health_target_spec(
         &self,
         task: &Task,
         ws: &task_worker::TaskWorkspaces,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<TargetSpec>, String> {
         let Some(repo) = ws.repos.iter().find(|r| r.is_git()) else {
             return Ok(None);
         };
         let Some(reference) = task.repos.iter().find(|r| r.name == repo.name) else {
             return Ok(None);
         };
-        match self.review_target_ref(task, reference.repo_id, &repo.source) {
-            Ok(Some(target)) => Ok(Some(target)),
-            Ok(None) => Err(format!(
-                "repo {} の review target を解決できない",
-                repo.name
-            )),
-            Err(e) => Err(format!(
-                "repo {} の review target を読めない: {e}",
-                repo.name
-            )),
-        }
+        let (parent, configured) = crate::pre_review_sync::target_spec(
+            &self.store,
+            &self.config.worktree_branch_prefix,
+            task,
+            reference.repo_id,
+        )
+        .map_err(|e| format!("repo {} の review target を読めない: {e}", repo.name))?;
+        Ok(Some(TargetSpec {
+            repo: repo.name.clone(),
+            parent,
+            configured,
+            source: repo.source.clone(),
+        }))
     }
 
     /// D1.2: 段 `phase` の統合の health の対象（[`phase_target`]）。統合の作業場所 `ws`・merge の前の `repo_items` で、段の
-    /// 基点（[`phase_base_commit`]）と review target（[`Self::health_review_target`]）を merge の前に読む。
+    /// 基点（[`phase_base_commit`]）と review target の入力（[`Self::health_target_spec`]）を DB だけから組む（tick は git を
+    /// 読まない）。
     pub(super) fn phase_health<T>(
         &self,
         task: &Task,
@@ -613,8 +672,8 @@ impl Dispatcher {
         units: &[task_core::WorkUnitRow],
         phase: &str,
         repo_items: &[(PathBuf, Option<RepoId>, T)],
-    ) -> Option<HealthTarget> {
-        let target = self.health_review_target(task, ws);
+    ) -> Option<PhaseHealth> {
+        let target = self.health_target_spec(task, ws);
         phase_target(phase_base_commit(units, phase), repo_items, target)
     }
 

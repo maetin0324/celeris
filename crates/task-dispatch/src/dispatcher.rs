@@ -739,6 +739,9 @@ struct IntegrationRun {
     stale: Option<(task_core::RepoId, crate::integration::StaleCandidate)>,
     /// `(cmd, pass, summary)`。
     checks: Vec<(String, bool, String)>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health: 検査に不合格があるとき、統合の非同期 task が読んだ修復の
+    /// objective の diff_stat（`checkpoint::RepairFactsSite`）。完了の tick は git を起こさない。
+    repair_diff_stat: Option<String>,
 }
 
 /// ADR-0074 D1.2（Phase F2b）: v2 の Task を並列でどう走らせるか。

@@ -143,6 +143,63 @@ pub(crate) struct ObservedIntegration {
     pub log_dir: PathBuf,
 }
 
+/// ADR-0079 D5・D6・ADR-0118 D5: 段の統合の merge（blocking）。リポジトリごとに `items` を `seq` 順に merge し、衝突・
+/// merge candidate の照合の止まりで止める。どのリポジトリにも無い子の branch は `Err`。
+fn merge_phase(
+    repo_items: &[(
+        PathBuf,
+        Option<task_core::RepoId>,
+        Vec<crate::integration::MergeItem>,
+    )],
+    expected_children: &[(String, String)],
+    phase: &str,
+) -> Result<IntegrationRun, String> {
+    let mut run = IntegrationRun::default();
+    for (i, (dir, repo_id, items)) in repo_items.iter().enumerate() {
+        let out = crate::integration::integrate(dir, items, phase)?;
+        // Preserve auto-resolve actions alongside each reviewed candidate.
+        run.checks.extend(out.actions.iter().map(|action| {
+            let summary = serde_json::to_string(action).unwrap_or_else(|_| format!("{action:?}"));
+            (AUTO_RESOLVE_CHECK.to_string(), true, summary)
+        }));
+        if i == 0 {
+            run.merged = out.merged.clone();
+            run.head = out.head.clone();
+        } else {
+            // ADR-0079 D6: 子のブランチは子の repos（親の部分集合）にだけある。先頭の
+            // リポジトリに無かった子の merge も `merged` に残す（1 件目の commit）。
+            for m in &out.merged {
+                if !run.merged.iter().any(|x| x.key == m.key) {
+                    run.merged.push(m.clone());
+                }
+            }
+        }
+        if out.conflict.is_some() {
+            run.conflict = out.conflict;
+            break;
+        }
+        if let Some(stale) = out.stale {
+            // candidate は repo_id のあるリポジトリにだけ付くので、ここでは必ず `Some`。
+            let repo_id = repo_id
+                .ok_or_else(|| format!("merge candidate of {} has no repository id", stale.key))?;
+            run.stale = Some((repo_id, stale));
+            break;
+        }
+    }
+    if run.conflict.is_none()
+        && run.stale.is_none()
+        && let Some((key, branch)) = expected_children
+            .iter()
+            .find(|(key, _)| !run.merged.iter().any(|m| &m.key == key))
+    {
+        return Err(format!(
+            "child task unit {key}: its branch {branch} exists in none of the task's repositories \
+             (ADR-0079 D6)"
+        ));
+    }
+    Ok(run)
+}
+
 /// 2026-10-04 統合の検査の進み具合 D1/D2: 統合の検査を順に走らせ、1 件ごとに `IntegrationCheckStarted` /
 /// `IntegrationCheckFinished` を追記し、出力をログファイルへ逐次書く。判定は `exec_check_outcome` と同じ
 /// （再実行・merge-base の修復を含む）。event を書けなくても検査は続ける（見るための記録で、判定には使わない）。
@@ -643,6 +700,7 @@ impl Dispatcher {
         let checks = integration_checks_for_phase(&units, &phase, self.default_checks(task));
         // ADR 2026-11-08-health-enforcement-loop D1.2: base は段の基点（取り込んだ target の分は進める）、head は統合の HEAD。
         let health = self.phase_health(task, &ws, &units, &phase, &repo_items);
+        let repair_site = crate::checkpoint::RepairFactsSite::of_first_git_repo(&ws);
         let task_dir = ws.task_dir.clone();
         // ADR-0074 F5-fix: 統合 WU の検査は Task の worktree で走るので `<repo-key>`。
         let check_env = self.check_cargo_target_env(task, None);
@@ -662,60 +720,17 @@ impl Dispatcher {
                 .join(&integ.key),
         };
         let handle = tokio::spawn(async move {
-            let phase_for_merge = phase.clone();
-            let merged = tokio::task::spawn_blocking(move || -> Result<IntegrationRun, String> {
-                let mut run = IntegrationRun::default();
-                for (i, (dir, repo_id, items)) in repo_items.iter().enumerate() {
-                    let out = crate::integration::integrate(dir, items, &phase_for_merge)?;
-                    // Preserve auto-resolve actions alongside each reviewed candidate.
-                    run.checks.extend(out.actions.iter().map(|action| {
-                        let summary = serde_json::to_string(action)
-                            .unwrap_or_else(|_| format!("{action:?}"));
-                        (AUTO_RESOLVE_CHECK.to_string(), true, summary)
-                    }));
-                    if i == 0 {
-                        run.merged = out.merged.clone();
-                        run.head = out.head.clone();
-                    } else {
-                        // ADR-0079 D6: 子のブランチは子の repos（親の部分集合）にだけある。先頭の
-                        // リポジトリに無かった子の merge も `merged` に残す（1 件目の commit）。
-                        for m in &out.merged {
-                            if !run.merged.iter().any(|x| x.key == m.key) {
-                                run.merged.push(m.clone());
-                            }
-                        }
-                    }
-                    if out.conflict.is_some() {
-                        run.conflict = out.conflict;
-                        break;
-                    }
-                    if let Some(stale) = out.stale {
-                        // candidate は repo_id のあるリポジトリにだけ付くので、ここでは必ず `Some`。
-                        let repo_id = repo_id.ok_or_else(|| {
-                            format!("merge candidate of {} has no repository id", stale.key)
-                        })?;
-                        run.stale = Some((repo_id, stale));
-                        break;
-                    }
-                }
-                if run.conflict.is_none()
-                    && run.stale.is_none()
-                    && let Some((key, branch)) = expected_children
-                        .iter()
-                        .find(|(key, _)| !run.merged.iter().any(|m| &m.key == key))
-                {
-                    return Err(format!(
-                        "child task unit {key}: its branch {branch} exists in none of the task's repositories \
-                         (ADR-0079 D6)"
-                    ));
-                }
-                Ok(run)
+            // ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health: merge の前の HEAD（段の基点が無いときの health の
+            // base）は tick ではなく、同じ blocking の thread で `integrate` の前に読む。
+            let merged = tokio::task::spawn_blocking(move || {
+                let health = health.map(check_item::PhaseHealth::before_merge);
+                merge_phase(&repo_items, &expected_children, &phase).map(|run| (run, health))
             })
             .await
             .map_err(|e| format!("integration task: {e}"))
             .and_then(|r| r);
             let result = match merged {
-                Ok(mut run) if run.conflict.is_none() && run.stale.is_none() => {
+                Ok((mut run, health)) if run.conflict.is_none() && run.stale.is_none() => {
                     let ws = match repos.first() {
                         Some(w) if w.is_dir() => {
                             task_worker::LocalWorkspace::new(&task_dir).with_work_dir(w)
@@ -735,9 +750,12 @@ impl Dispatcher {
                     )
                     .await;
                     check_item::put_rows(&mut run.checks, &checks, results);
+                    // §26 付記 phase-health: 修復の objective の diff_stat は不合格があるときだけ、この task で読む。
+                    let failed = run.checks.iter().any(|(_, pass, _)| !pass);
+                    run.repair_diff_stat = repair_site.read(failed).await;
                     Ok(run)
                 }
-                other => other,
+                other => other.map(|(run, _)| run),
             };
             let _ = tx.send(Completion::Integration {
                 task_id,
@@ -1163,15 +1181,6 @@ impl Dispatcher {
         }
         let prefix = format!("repair-{phase}-");
         let n = units.iter().filter(|u| u.key.starts_with(&prefix)).count() + 1;
-        let diff_stat = self
-            .task_workspaces_for(task)
-            .and_then(|ws| ws.repos.into_iter().find(|r| r.is_git()))
-            .and_then(|r| {
-                let branch = r.branch().map(str::to_string).unwrap_or_default();
-                crate::checkpoint::gather_repo_facts(Some(&r.dir), &branch)
-                    .0
-                    .map(|s| s.diff_stat)
-            });
         let scope = repair_scope_from_units(units.iter().filter(|unit| {
             unit.phase.as_deref() == Some(phase.as_str())
                 && !matches!(
@@ -1184,7 +1193,7 @@ impl Dispatcher {
             &summary,
             &task.title,
             &task.objective,
-            diff_stat.as_deref(),
+            run.repair_diff_stat.as_deref(),
             Some(&scope),
         );
         let spec = task_core::WorkUnitSpec {

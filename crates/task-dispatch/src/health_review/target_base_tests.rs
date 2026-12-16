@@ -198,7 +198,7 @@ impl Fx {
             repo_id: health_repo_id(None),
             worktree: self.repo.clone(),
             start: Ok(self.start.clone()),
-            target,
+            target: spec(target),
             head: "HEAD".to_string(),
             bundled: None,
         }
@@ -217,7 +217,9 @@ impl Fx {
         }
         git(&self.repo, &["checkout", "-q", "task"]);
         let items = [(self.repo.clone(), None::<RepoId>, ())];
-        let health = phase_target(Some(self.start.clone()), &items, target).expect("git repo");
+        let health = phase_target(Some(self.start.clone()), &items, spec(target))
+            .expect("git repo")
+            .before_merge();
         git(
             &self.repo,
             &["merge", "-q", "--no-ff", "-m", "integrate", "wu"],
@@ -229,6 +231,18 @@ impl Fx {
 
 fn main_target() -> Result<Option<String>, String> {
     Ok(Some("refs/heads/main".to_string()))
+}
+
+/// 解決した review target（`refs/heads/<b>`）を、同じ ref に解決される入力（木の子の親 branch `<b>`。git を読まない）にする。
+fn spec(target: Result<Option<String>, String>) -> Result<Option<TargetSpec>, String> {
+    target.map(|t| {
+        t.map(|r| TargetSpec {
+            repo: "r".to_string(),
+            parent: Some(r.trim_start_matches("refs/heads/").to_string()),
+            configured: None,
+            source: PathBuf::new(),
+        })
+    })
 }
 
 fn parents(repo: &Path, sha: &str) -> Vec<String> {
@@ -471,7 +485,9 @@ fn health_base_phase_fast_forward_intake_and_worker_policy_change() {
         git(&repo, &["merge", "-q", "--ff-only", "main"]);
 
         let items = [(repo.clone(), None::<RepoId>, ())];
-        let health = phase_target(Some(start.clone()), &items, main_target()).unwrap();
+        let health = phase_target(Some(start.clone()), &items, spec(main_target()))
+            .unwrap()
+            .before_merge();
         git(&repo, &["merge", "-q", "--no-ff", "-m", "integrate", "wu"]);
         let head = git(&repo, &["rev-parse", "HEAD"]);
         let item = evaluate(&health.at_head(&head));

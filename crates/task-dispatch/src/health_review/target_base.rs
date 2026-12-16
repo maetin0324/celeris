@@ -6,11 +6,14 @@
 //! （K1・I3）。target・git・merge を確かめられなければ `Err`（呼び出し側が Unavailable の Error にし、合格にしない。K4）。
 //! 衝突した merge は [`HealthBase::against_target`] に T を返し、呼び出し側が base = T の 2 回目の検査を足す（D3）。
 //! git を起こすだけで、ref・index・作業ツリーは変えない。LLM は呼ばない。
+//! git は `task_ops::changes` の上限つき起動（ADR 2026-12-13-tick-git-nfs-stall §26 付記 phase-health）。読みは `GIT_TIMEOUT`、
+//! object を書く merge-tree・commit-tree は `GIT_WRITE_TIMEOUT`。打ち切りは `Err`（確かめられない。合格にしない）。
 
 use std::path::Path;
-use std::process::Command;
+use std::time::Duration;
 
 use task_core::required_checks::health::{CHECKER_DIR, CHECKER_SIDE_FILES};
+use task_ops::changes::{GIT_TIMEOUT, GIT_WRITE_TIMEOUT};
 
 /// [`health_base`] の結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,29 +33,30 @@ impl HealthBase {
     }
 }
 
-/// `dir` で git を実行する。`ok` に含まれる exit code なら `(code, stdout の trim)`、それ以外・起動失敗は `Err`。
+/// `dir` で git を上限 `timeout` で実行する。`ok` に含まれる exit code なら `(code, stdout の trim)`、それ以外・起動失敗・
+/// 打ち切りは `Err`。
 fn git(
     dir: &Path,
     args: &[&str],
-    envs: &[(&str, String)],
+    envs: &[(&str, &str)],
     ok: &[i32],
+    timeout: Duration,
 ) -> Result<(i32, String), String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .envs(envs.iter().map(|(k, v)| (*k, v.as_str())))
-        .output()
-        .map_err(|e| format!("git {} を起動できない: {e}", args.join(" ")))?;
-    match out.status.code() {
-        Some(code) if ok.contains(&code) => Ok((
-            code,
-            String::from_utf8_lossy(&out.stdout).trim().to_string(),
-        )),
+    let out = task_ops::changes::git_with_env(dir, args, envs, timeout)
+        .ok_or_else(|| format!("git {} を起動できない", args.join(" ")))?;
+    if out.timed_out {
+        return Err(format!(
+            "git {} が {} 秒の上限までに終わらない",
+            args.join(" "),
+            timeout.as_secs()
+        ));
+    }
+    match out.code {
+        Some(code) if ok.contains(&code) => Ok((code, out.stdout.trim().to_string())),
         code => Err(format!(
             "git {} が失敗した（exit {code:?}）: {}",
             args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
+            out.stderr.trim()
         )),
     }
 }
@@ -63,7 +67,13 @@ fn is_sha(s: &str) -> bool {
 
 fn commit_of(dir: &Path, rev: &str) -> Result<String, String> {
     let spec = format!("{rev}^{{commit}}");
-    let (_, sha) = git(dir, &["rev-parse", "--verify", &spec], &[], &[0])?;
+    let (_, sha) = git(
+        dir,
+        &["rev-parse", "--verify", &spec],
+        &[],
+        &[0],
+        GIT_TIMEOUT,
+    )?;
     if is_sha(&sha) {
         Ok(sha)
     } else {
@@ -77,6 +87,7 @@ fn is_ancestor(dir: &Path, ancestor: &str, of: &str) -> Result<bool, String> {
         &["merge-base", "--is-ancestor", ancestor, of],
         &[],
         &[0, 1],
+        GIT_TIMEOUT,
     )?;
     Ok(code == 0)
 }
@@ -114,7 +125,13 @@ pub(crate) fn health_base(
 fn resolve(dir: &Path, head: &str, start: &str, target: &str) -> Result<HealthBase, String> {
     let head = commit_of(dir, head)?;
     let start = commit_of(dir, start)?;
-    let (code, bases) = git(dir, &["merge-base", "--all", &head, target], &[], &[0, 1])?;
+    let (code, bases) = git(
+        dir,
+        &["merge-base", "--all", &head, target],
+        &[],
+        &[0, 1],
+        GIT_TIMEOUT,
+    )?;
     if code == 1 {
         return Ok(HealthBase::plain(start));
     }
@@ -144,6 +161,7 @@ fn resolve(dir: &Path, head: &str, start: &str, target: &str) -> Result<HealthBa
         ],
         &[],
         &[0, 1],
+        GIT_WRITE_TIMEOUT,
     )?;
     let mut lines = out.lines().filter(|l| !l.is_empty());
     let tree = lines
@@ -174,7 +192,13 @@ fn resolve(dir: &Path, head: &str, start: &str, target: &str) -> Result<HealthBa
 fn commit_merge(dir: &Path, tree: &str, start: &str, t: &str) -> Result<String, String> {
     let mut date = 0u64;
     for sha in [start, t] {
-        let (_, ct) = git(dir, &["show", "-s", "--format=%ct", sha], &[], &[0])?;
+        let (_, ct) = git(
+            dir,
+            &["show", "-s", "--format=%ct", sha],
+            &[],
+            &[0],
+            GIT_TIMEOUT,
+        )?;
         date = date.max(
             ct.parse::<u64>()
                 .map_err(|e| format!("committer date を読めない: {e}"))?,
@@ -182,18 +206,12 @@ fn commit_merge(dir: &Path, tree: &str, start: &str, t: &str) -> Result<String, 
     }
     let when = format!("{date} +0000");
     let envs = [
-        ("GIT_AUTHOR_NAME", "celeris-health-base".to_string()),
-        (
-            "GIT_AUTHOR_EMAIL",
-            "health-base@celeris.invalid".to_string(),
-        ),
-        ("GIT_AUTHOR_DATE", when.clone()),
-        ("GIT_COMMITTER_NAME", "celeris-health-base".to_string()),
-        (
-            "GIT_COMMITTER_EMAIL",
-            "health-base@celeris.invalid".to_string(),
-        ),
-        ("GIT_COMMITTER_DATE", when),
+        ("GIT_AUTHOR_NAME", "celeris-health-base"),
+        ("GIT_AUTHOR_EMAIL", "health-base@celeris.invalid"),
+        ("GIT_AUTHOR_DATE", when.as_str()),
+        ("GIT_COMMITTER_NAME", "celeris-health-base"),
+        ("GIT_COMMITTER_EMAIL", "health-base@celeris.invalid"),
+        ("GIT_COMMITTER_DATE", when.as_str()),
     ];
     let message = format!("celeris health base\nstart {start}\ntarget {t}");
     let (_, sha) = git(
@@ -211,6 +229,7 @@ fn commit_merge(dir: &Path, tree: &str, start: &str, t: &str) -> Result<String, 
         ],
         &envs,
         &[0],
+        GIT_WRITE_TIMEOUT,
     )?;
     if is_sha(&sha) {
         Ok(sha)

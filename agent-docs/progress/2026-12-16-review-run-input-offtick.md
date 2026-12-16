@@ -1,6 +1,6 @@
 ---
 title: tick の外へ (f) — review 材料と run の文書一覧
-tasks: [01M9XWG8JJZ4YST6MR6MB9K6BM]
+tasks: [01M9XWG8JJZ4YST6MR6MB9K6BM, 01MA060EJFAG99FYHPCEZG7VSQ]
 status: done
 updated: 2026-12-16
 ---
@@ -8,6 +8,7 @@ updated: 2026-12-16
 
 完了（2026-12-16）。表の #16（5 行。policy は tick の外の呼び出しと tick の 2 行に分けて 3 行で書いた）・#18・#9a の git を、全て tick の thread から外した（#16 policy の tick の外の呼び出しと target_base は元から tick の外で、target_base には上限を付けた）。決定は ADR tick-git-nfs-stall §28（main が §26・§27 を先に使ったので close-out で付け替えた）と付記「survey16」「review-repair」「phase-health」「design-policy」「close-out」「launch-policy」にある。
 final review（attempt 2）は、run の起動の tick に review 方針の target の git（`review_policy_target` → `resolve_default_branch`）が残ることを見つけた（survey16 は呼び出し元を取り違えて #10b・#11 の行とした）。attempt 3 の WorkUnit launch-policy がそれを移し、`head_commit` を止める試験を足し、表・ADR・本番への移行を直した（下の「launch-policy」）。
+その次の final review（attempt 3）は、足した試験 2 件が後始末の競合で並行の負荷の下でまれに落ちることだけを不合格にした。残りは task 01MA060EJFAG99FYHPCEZG7VSQ が引き取り、後始末を直し、計画にあって無かった試験 1 件を足した（下の「f-closeout」。本体の code は変えていない）。
 基準は `git merge-base HEAD main`。close-out で `git rebase main`（main の先頭は件名 `repair-rollback-offtick record: 提出時の HEAD の検査の結果を書く`）を行い、衝突は main の側を残して解いた（下の「close-out」）。
 
 ## 対象の表
@@ -239,11 +240,58 @@ code は変えていない（この unit の差分は `agent-docs/` だけ）。
 - `bash scripts/dev/check-health.sh --base "$(git merge-base HEAD main)"`: 最初は文書の 2 か所で exit 1（owner 地図の 72 行目に足した括弧書きの ADR の名前で、同じ行の相対 path の解決が切れて `arch-map.wrong_path` 5 件。進捗に書いた方針の sha の 12 文字を `progress.index` が commit の hash と読んだ 1 件）。括弧書きと sha を消した後は verdict=pass、new=0・worsened=0、exit 0。
 - 監査の後、計測の patch は `git checkout -- crates` で外した（`git status --short` は空）。
 
+### f-closeout（試験の後始末の競合。task 01MA060EJFAG99FYHPCEZG7VSQ）
+
+(f) の branch（先頭の件名 `launch-policy record: 取り込みの後の HEAD の検査の結果を進捗に書く`）を `git merge --ff-only` で取り込み、`crates/task-dispatch/src/dispatcher/tests/` の試験 3 file だけを変えた。
+
+実装前 brief:
+1. 根本原因: 試験が `gate.release(1)` の直後に `drop(gate)` し、`GitGate` が偽の git の dir を消す。worker は止まった git の後も次の git を起こすので、kernel が shim の shebang を読んだ後・sh が shim を開く前に消えると、sh が `cannot open` で exit 2 になる。開始 HEAD の読みがこれに当たると `None` になり、`run_prepare.rs` の `base_sha` の assert で落ちる。
+2. 責務 owner: 3 か所の試験。`GitGate` と本体は正しい。
+3. 再利用: `GitGate::disarm`、`run_prepare_default_branch_waits_off_tick_at_both_reads` の終わり方。
+4. 選択肢: (a) `disarm` してから `release` し、gate を最後の待ちの後まで残す（採用）。(b) `GitGate::drop` で worker の終わりを待つ（gate は worker を知らないので、待ち時間で隠す形になる。不採用）。
+5. 新しい状態・分岐・fallback・port: 無し。
+6. 撤去対象: 3 か所の `drop(gate)`。
+7. 不変条件: 止まっている間の assert と、開けた後の assert は 1 つも変えない。
+
+変えた行:
+- commit 件名 `f-closeout fix: 止まった git を開けた後も偽の git の dir を最後の待ちの後まで残す（run_prepare 1 か所・review_input_offtick 2 か所）`: `stopped_run_input`・`review_input_offtick_tick_returns_while_facts_read_blocks`・`stale_target_discards_verdict_and_facts` の `gate.release(1); drop(gate);` を `gate.disarm(); gate.release(1);` にした。assert は変えていない。
+- commit 件名 `f-closeout test: WU の検査の開始の tick が health の target の読みを待たないことを示す phase_input_offtick_wu_checks_target_read_off_tick を足す`: 下の「足した試験」。`scenario` の task を入れる部分を `insert_task` に分けた（中身は同じ）。
+
+競合の窓での確認（決定的。一時の patch `artifacts/window.patch` は commit しない）: `GitGate` の shim の shebang を、`release` の後の指定した型の最初の git を「shim が消えるか 2 s 経つまで」止めてから `exec /bin/sh <shim>` する script に替え、`drop` はその git が窓に入るまで（最大 5 s）消すのを待つ。窓で shim が消えた git は記録に残る。command は `GATE_WINDOW_MATCH='<型>' GATE_WINDOW_LOG=<file> cargo nextest run -p task-dispatch --lib --no-fail-fast --no-capture -E '<試験>'`。log は `artifacts/window-old-*.log`・`window-new-*.log`。
+
+| 場所（試験） | 窓に入れた git | 直す前の形 | 直した形 |
+|---|---|---|---|
+| `run_prepare.rs`（`run_prepare_repo_docs_wait_off_tick`） | 開始 HEAD の fallback `rev-parse --verify <sha>^{commit}` | exit 100。`run_prepare.rs:117` の `left: None` | exit 0 |
+| 同上 | 開始 HEAD の 1 本目 `rev-parse --verify --quiet refs/heads/celeris/<id>^{commit}` | exit 0（元から branch が無く、失敗しても fallback に進む） | exit 0 |
+| `run_prepare.rs`（`run_prepare_start_head_wait_off_tick`） | 開始 HEAD の fallback | exit 100。同じ assert | exit 0 |
+| `review_input_offtick.rs` の 2 か所（3 試験） | `diff --name-status`・`ls-files --others`・`rev-list --count`（材料の読みで、止めた `diff --numstat` の後に走る 3 本の全部。1 本ずつ） | 3 回とも exit 0。git は窓で失敗したが試験は落ちない | 3 回とも exit 0 |
+
+`review_input_offtick.rs` の 2 か所は、窓はあるが旧い形でも落ちない。後の 3 本の失敗は「状態を M とみなす・追跡外の file を 0 件とみなす・ahead を 0 とみなす」になり、試験が見る diff_stat（file 数と行数。追跡外の file は無い）を変えないため。材料の読みに git が増えれば落ちうるので、同じ形に直した。直した形では、窓で shim が消えた git の記録は 1 件も無い。
+
+並行の負荷（試験の binary を `nice -n 10 xargs -P 32` で 1 process 1 試験ずつ。24 core の host、load 20〜58）:
+- 直す前の形: 2 試験を 300 回ずつ（600 回）で失敗 7 回（`repo_docs` 3・`start_head` 4、どれも `run_prepare.rs:117`）。
+- 直した形: 2 試験を 600 回ずつ（1200 回）で失敗 0 回。`review_input_offtick_*` 3 件・`phase_input_offtick_wu_checks_target_read_off_tick`・`run_prepare_default_branch_waits_off_tick_at_both_reads` を 200 回ずつ（1000 回）で失敗 0 回。
+
+足した試験 `phase_input_offtick_wu_checks_target_read_off_tick`: 既定 branch の設定の無い repo の参照を持つ task の WU（検査 `true` あり）で、run の中で gate を構え、WU の検査の health の target の解決（`symbolic-ref --quiet --short refs/remotes/origin/HEAD`）を止める。守る条件は、止まっている間も tick が返り、検査の command は終わって health の項目だけが終わらず、WU は running・段の統合は pending のまま。開けた後は health の証跡（base = WU の `base_commit` = `main`、head = WU の HEAD、Pass）で WU が 1 回の run で done になり、段の統合と task の完了まで進む。既存の WU の検査の health の試験（`health_enforce_work_unit_check_*`）は案件の repo の参照が無い task で走り、target の解決を通らないので検出できない。
+- 呼び出し口だけを戻した再現: `work_unit_health` の `health_target_spec` の直後に target を tick で解決する変異（`artifacts/wu-checks-mutation.patch`。commit しない）を当て、`cargo nextest run -p task-dispatch --lib --no-fail-fast -E 'test(phase_input_offtick) or test(health_enforce) or test(health_base_)'` は exit 100。58 件のうちこの試験だけが `the tick waited for the review target read of the work unit checks` で落ちた。変異を外すと 58 件 pass・exit 0（`artifacts/wu-checks-mutation.log`・`wu-checks-fixed.log`）。
+
+他の試験に同じ窓があるか（main の 2 file は調べただけで、変えていない）:
+
+| 試験 | gate が消える時 | 窓 |
+|---|---|---|
+| `policy_input_offtick_*` 4 件 | fixture と adapter が持つ `Arc`。最後の assert の後 | 無し |
+| `phase_input_offtick_*` 5 件 | static。試験の process の終わりまで残る | 無し |
+| `run_prepare_default_branch_waits_off_tick_at_both_reads` | `disarm`・`release` の後、関数の終わり | 無し |
+| `tick_git_stall_dep_integration.rs`（main）の `drop(gate)` 3 か所 | 止めた worker を `join` した後 | 止めた worker の git には無し。`unit_task_dependency`・`stagnation` の 2 件は、直前の tick が起こした repo facts の読み（別の thread）が残りうる。その git（`rev-parse --git-dir`・`rev-parse --verify --quiet refs/heads/main`）を窓で失敗させても落ちない |
+| `tick_git_stall_wu_prepare.rs`（main）の `drop(gate)` 1 か所 | 止めた worker を `join` した後 | 止めた worker の git には無し。repo facts の読みには有り。`refs/heads/main` の読みを窓で失敗させると 3 回のうち 2 回落ちた（`:87`、task が blocked）。`--git-dir` の読みでは 1 回流して落ちなかった |
+
+`wu_prepare` の窓は、最後の tick が起こした repo facts の読みが、範囲の基点の用意（git 十数本）より長く残ったときだけ開く。窓の外で落ちた記録は見つけていない（この task の試験では負荷の下で流していない）。command は `GATE_WINDOW_FROM_ARM=1` を足した同じ形（`artifacts/window-survey.patch`・`window-survey-*.log`）。
+
 ## 受け入れ条件と証拠（task 全体。提出時の HEAD。基準は git merge-base HEAD main）
 
 - 条件 0・1（test-affected・clippy・fmt）: 下の「提出時の HEAD の検査」。
 - 条件 2（表）: 上の「対象の表」に #16 の 7 行（policy を tick の外の呼び出し・run の起動の target・planner の完了・設計 review の起動に分けた）・#18・#9a の位置・tick 上か・上限・扱いがある。全ての行で「移した」か「残した理由」を書いた。
-- 条件 3（止まった git の試験。直す前に落ちる）: #18・#9a は `run_prepare_repo_docs_wait_off_tick`・`run_prepare_start_head_wait_off_tick`（直す前 exit 100）。#16 checkpoint / review は `review_input_offtick_*` 3 件、check_item・checkpoint / integration は `phase_input_offtick_*` 3 件、policy の tick の行は、planner の完了と設計 review の起動が `policy_input_offtick_*` 4 件、run の起動の target が `run_prepare_default_branch_waits_off_tick_at_both_reads`（#18 の `resolve_default_branch` も同じ試験で止める）。merge の前の HEAD（`head_commit`）は `phase_input_offtick_merge_start_head_tick_returns_while_head_read_blocks`。どれも直す前 exit 100。target_base（元から tick の外）と policy の tick の外の呼び出しは移していないので、tick の試験は無い。どの試験も `GitGate` の止まった印で待ち、実時間の sleep に頼らない。
+- 条件 3（止まった git の試験。直す前に落ちる）: #18・#9a は `run_prepare_repo_docs_wait_off_tick`・`run_prepare_start_head_wait_off_tick`（直す前 exit 100）。#16 checkpoint / review は `review_input_offtick_*` 3 件、check_item・checkpoint / integration は `phase_input_offtick_*` 3 件と、WU の検査の開始の `phase_input_offtick_wu_checks_target_read_off_tick`（f-closeout）、policy の tick の行は、planner の完了と設計 review の起動が `policy_input_offtick_*` 4 件、run の起動の target が `run_prepare_default_branch_waits_off_tick_at_both_reads`（#18 の `resolve_default_branch` も同じ試験で止める）。merge の前の HEAD（`head_commit`）は `phase_input_offtick_merge_start_head_tick_returns_while_head_read_blocks`。どれも直す前 exit 100。target_base（元から tick の外）と policy の tick の外の呼び出しは移していないので、tick の試験は無い。どの試験も `GitGate` の止まった印で待ち、実時間の sleep に頼らない。開けた後の後始末の競合（gate を早く消す）は f-closeout で直した。
 - 条件 4（対象が進んだとき）: `review_input_offtick_target_advance_discards_verdict_and_facts`・`review_input_offtick_head_advance_discards_verdict_and_facts`（判定と材料を捨て `ReviewTargetAdvanced`）、`phase_input_offtick_*`（読んだ時点の HEAD の材料）、`policy_input_offtick_planner_target_advance_uses_the_new_policy`・`policy_input_offtick_design_review_target_advance_drops_the_old_policy`。review の判定の条件・health の検査・捨てた判定の指摘の引き継ぎ（`stale_review_findings`）・reviewer 未判定（`reviewer_not_judged`）の既存の試験の assert は変えていない（変えた既存の試験は literal の欄の追加と入力の組み立てだけ。上の各 unit の節）。
 - 条件 5（ADR と進捗）: ADR tick-git-nfs-stall §28 と付記（survey16 の決定 7 は訂正した）に決定・再起動と handoff の扱いがある。この進捗に変えた行・試験の結果・本番への移行・未解決事項・提出時の HEAD の検査がある。
 
@@ -284,7 +332,12 @@ python3 -c 'import json,sys,collections; c=json.load(open(sys.argv[1]))["context
 - target_base の git の打ち切りの試験は足していない。本番の上限（30 s・300 s）を実時間で待つことになり、時計の差し替えは別 process の git に効かない。exit code の区別と `Err` の扱い（Unavailable → Error）は既存の `target_base_tests.rs` が確かめる。
 - main から入った試験 `eval_trial_waits_for_another_instance_preparing_the_same_trial` が負荷の下で 1 回落ちた（上の「close-out」。この task の変更とは関係しない）。
 
+- main の `tick_git_stall_wu_prepare_tick_returns_while_worktree_add_and_scope_block` に、repo facts の読みが `drop(gate)` と重なると落ちる窓がある（上の「f-closeout」の表）。この task は調べるだけの範囲なので直していない。
+
 ## 提案
 
+- `tick_git_stall_wu_prepare.rs` の 1 か所と `tick_git_stall_dep_integration.rs` の 3 か所の `drop(gate)` も、`gate.disarm()` にして gate を試験の最後まで残す。
+- 上の `wu_prepare` の窓で落ちたとき、WU は commit されずに done になり、段の統合は `merged: []` で終わった。repo facts の読みが失敗した tick の `task_workspaces_for` は `None`（作業場所が無い）を返し、`work_unit_trees` が空になるため。本番では run が Task の作業ツリーを用意すると目印（`worktree.json`）ができ、repo facts を読まない。目印がまだ無い task（計画が planner の run 無しで入ったもの）で起きるかは未確認。`2026-12-14-tick-git-offtick-units.md` の提案（`None` を「答えが無い」と「作業場所が無い」に分ける）に、WU の完了と段の統合の入口を足す。
+- final review の advisory: `health_review::check_item::TargetSpec` と `health_review::policy` の `BaseTarget::Spec` は、どちらも `pre_review_sync::target_spec` の答え（親 branch・既定 branch の設定）を持ち `review_target` で解決する同じ入力の型。1 つの型にまとめる（この task は本体を変えないので直していない）。
 - `phase_integration.rs:1753` `phase_diff_stat`（`finish_phase_integration` :1651 → `build_phase_report`。tick、上限なしの `git diff --stat`）は #16 の表に無い行。段の統合の (g) の task で同じ原則で扱う。
 - `eval_trial_dispatch::prep_handoff::eval_trial_waits_for_another_instance_preparing_the_same_trial` は、gate に着いた後に印の `git.pid` が書かれるまで待つ（出来事待ち）形に直す。直さないと release gate と各 task の test-affected が、負荷の下でまれに落ちる。eval-prep-mark の owner の task で扱う。

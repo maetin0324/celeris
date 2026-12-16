@@ -104,3 +104,8 @@ updated: 2026-12-16
 - `bash scripts/dev/test-affected.sh`: 実行中。
 - `cargo clippy --workspace --all-targets -- -D warnings`: 未実行。
 - `cargo fmt --all -- --check`: 未実行。
+
+再試行中の追加修正: task-api の `query::tests::{cluster_job_wait_event_types_match_their_serde_names,
+routing_feedback_event_types_match_their_serde_names}` は event の総数を 92 件と固定していた。
+追加した event を含む 93 件に期待値を更新した。event の serde 名と一覧の一致という検査は変えていない。
+最初の sandbox 内の test-affected は共有 runner cache の書き込みが read-only で exit 2。sandbox 外の再実行はこの問題を解消した。

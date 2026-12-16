@@ -74,6 +74,14 @@ impl GitGate {
             .count()
     }
 
+    /// `kill(1)` を何もしない物に差し替える。上限つきの起動（`task_ops::changes::run`）の SIGKILL が届かず、止まった git は NFS の
+    /// D state の git と同じく `KILL_GRACE` の後に切り離される（§16）。
+    pub(super) fn ignore_kill(&self) {
+        let kill = self.dir.path().join("kill");
+        std::fs::write(&kill, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&kill, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     /// 止まっている（これから止まる）git を `n` 本通す。
     pub(super) fn release(&self, n: usize) {
         let mut pipe = self.pipe.try_clone().unwrap();
@@ -95,11 +103,20 @@ impl Drop for GitGate {
 /// `tick` を 1 回呼ぶ。`OBSERVE` を過ぎても返らなければ、tick が返るまで `OBSERVE` ごとに gate を 1 本開けて tick を返させ
 /// （同じ tick が止まる git を 2 本以上待っても試験が終わる）、`true`（tick が git を待った）を返す。
 pub(super) fn tick_waited_for_git(d: &mut Dispatcher, gate: &GitGate) -> bool {
+    tick_waited_longer_than(d, gate, OBSERVE)
+}
+
+/// [`tick_waited_for_git`] の観測の上限を `observe` にした形（上限つきの git を tick が待つ所は、その上限より長く観測する）。
+pub(super) fn tick_waited_longer_than(
+    d: &mut Dispatcher,
+    gate: &GitGate,
+    observe: Duration,
+) -> bool {
     let mut opener = gate.pipe.try_clone().unwrap();
     let (done, finished) = channel::<()>();
     let watchdog = std::thread::spawn(move || {
         let mut waited = false;
-        while let Err(RecvTimeoutError::Timeout) = finished.recv_timeout(OBSERVE) {
+        while let Err(RecvTimeoutError::Timeout) = finished.recv_timeout(observe) {
             let _ = writeln!(opener, "open");
             waited = true;
         }

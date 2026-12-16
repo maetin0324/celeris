@@ -11,6 +11,9 @@ use super::target_sync::exhausted_fixture;
 use super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
 use super::*;
 
+/// §25: 完了処理の git の上限と、上限に達した git の失敗の扱い。
+mod limits;
+
 fn repair_unit(store: &Arc<SqliteStore>, task: &Task) -> task_core::WorkUnitRow {
     store
         .work_units_for(task.id)

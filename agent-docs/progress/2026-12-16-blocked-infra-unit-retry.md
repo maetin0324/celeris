@@ -120,7 +120,38 @@ task 01M9XHZM5SNRHHR5EEKJDF533M（ADR 2026-12-15-reviewer-not-judged-no-worker-r
     → 106 passed（cos-skill-rereview-answer の取り込みの後。task-worker の standing を含む）。trusted-login-reply-wait の取り込みの後に
     `cargo nextest run -p task-dispatch -p task-api -E 'test(blocked_infra_) | binary(unit_retry) | test(committed_schema)'` → 13 passed。`vitest run features/tasks/unit-retry.test.tsx` → 5 passed。
   - `sh scripts/dev/progress-index.sh --check` → ok。
-- test-affected の全体は main の取り込みの後には再実行していない（期限内に 44 分を取れなかった）。
+- この run では、test-affected の全体を main の取り込みの後に再実行していない（期限内に 44 分を取れなかった）。その後、celeris の review の検査が
+  record の commit の HEAD で `bash scripts/dev/test-affected.sh` を実行し、exit 0 だった。
+
+## release gate の差し戻し（2026-12-16）
+
+結論: 落ちた試験は無い。release の準備が 7200 秒の上限で切られた。この task の code は変えていない。
+
+原因:
+- `prepare.sh` は `release.sh` の全体に `timeout 7200` を掛ける。この 7200 秒には、`test-parallel.sh` が host の検査の枠（2 本）を待つ時間も入る。
+- この gate は 06:59:17Z に枠を待ち始め、08:46 頃に枠を取った（約 1 時間 47 分の待ち）。試験の build に 3 分 49 秒かかり、nextest（9344 件）は
+  08:50:20Z に始まった。08:55:57Z に開始から 7200 秒になり、`timeout` が止めた。それまでの log に FAIL・SLOW の行は無い。`cargo-test` 段の exit の行も無い。
+- 枠には順番が無い。gate より後に待ち始めた review の検査（07:22・07:29・07:47・07:54Z）が、gate より先に枠を取った。待つ側は
+  どちらも 10 秒ごとに空きを見るだけで、先に待った順には渡らない。
+- 同じ時間帯に `repair-finish-git-limit` の release の準備も、この gate の `.lock-release` を 1800 秒待って exit 75（busy）で終わった。
+
+したこと:
+- task branch を main に fast-forward した（`repair-finish-git-limit fix: release gate の差し戻し…` など 3 件。前の gate で落ちた §22 の試験の直しを含む）。
+- この節と提案 4 を足した（commit `blocked-infra-unit-retry record: release gate の差し戻しの原因（枠の待ちで 7200 秒の上限に達した）と提出時の HEAD の検査を進捗に書く`）。
+- `prepare.sh` は直していない。`selfdeploy` は高 risk の path で、この task の範囲の外にある。準備を走らせるのは昇格済みの release の
+  `current/scripts/prepare.sh` なので、ここで直しても次の準備には効かない。
+
+提出時の HEAD の検査（main の取り込みの後）:
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- `cargo nextest run -p task-dispatch -p task-api -p task-ops -p task-core --no-fail-fast -E 'test(blocked_infra_) | binary(unit_retry) | test(committed_schema) | test(matches_committed) | test(reviewer_not_judged) | test(tree_replan) | test(child_infra) | test(tick_git_stall_repair_finish) | test(tick_git_stall_wu_prepare) | test(exclude)'`
+  → exit 0、80 passed。
+- web: `tsc -b`・`node scripts/gen-types.mjs --check`（差分ゼロ）・`node scripts/check-boundaries.mjs`・`vite build`・`node scripts/check-secrets.mjs` → すべて
+  exit 0。`vitest run features/tasks/unit-retry.test.tsx` → 5 passed。`biome check` はこの task が変えた file で指摘なし。
+- `bash scripts/dev/test-affected.sh` → exit 0（main との差分が進捗だけなので repo-health だけが走り、verdict=pass・new 0・worsened 0。試験の対象は無い）。
+- `sh scripts/dev/progress-index.sh --check` → ok。
+
+残る危険: 次の gate も、枠が長く埋まれば同じ理由で切られうる。切られたら、枠が空いてから release の準備をやり直す（code の直しは要らない）。
+web の e2e は release gate だけで走るので、この task の変更ではまだ一度も走っていない。
 
 ## 本番への移行
 
@@ -153,3 +184,7 @@ config・DB（migration）・systemd の変更は無い。新しい event の種
 - 提案 2: `celerisctl` に同じ操作の command（例: `celerisctl task unit-retry <task> <unit>`）を足す。今は API と画面だけ。
 - 提案 3: task 一覧の待ちの理由「WU 停止中」（`units_blocked`、reason `infra`）の「詳細」の link を `#task-tree` から `#execution-panel` に向ける。
   やり直しの操作はその区画にある。
+- 提案 4（release gate の差し戻しから）: `prepare.sh` の 7200 秒に host の検査の枠の待ちを数えない。ADR 2026-11-12-host-check-slots は「枠の待ちは
+  timeout に数えない」と決めたが、release の準備だけがそうなっていない。案は 2 つある。(1) 枠を取ってから時間を数える。(2) 枠に順番（先に待った検査が
+  先に取る）を付ける。どちらも `scripts/selfdeploy/` か `check_slots`（Rust と shell の両方）を変えるので、別の task で設計 review を通す。
+  効くのは、その release を昇格した後の準備から。

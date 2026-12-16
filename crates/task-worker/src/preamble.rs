@@ -16,8 +16,6 @@
 //! 3. 記憶（`context.memory`）
 //! 4. あなたの直近の仕事（`context.recent_work`。Phase 33: 実機で対話 run の担当が自分の直近の失敗を
 //!    知らずに「対象タスク ID が必要です」と聞き返した事故の再発防止。対話 run にだけ出す）
-//! 5. 途中目標のここまでの結果（`context.milestone_review`。Phase 41 / ADR-0038 D1: 途中目標レビューの
-//!    対話 run にだけ出す。その途中目標と、属する仕事の終わり方・成果物の抜粋。以下は 1 つずつ繰り下がる）
 //! 5. 直近のやり取り（`context.conversation`）
 //! 6. 役割の指示文（`context.role`。ADR-0016 D1 からある既存の節）
 //! 7. 記憶の書き方の指示（記憶が有効な run にだけ）と、コメントの書き方
@@ -33,7 +31,7 @@
 
 use task_core::MessageRole;
 
-use crate::protocol::{ConversationAddressee, MilestoneReviewContext, RunContext};
+use crate::protocol::{ConversationAddressee, RunContext};
 
 /// ADR-0079 D7（Phase R3a）: leaf の前置きの「人の決定」節の見出し（子 task の objective の末尾と同じ）。
 pub const HUMAN_DECISIONS_HEADING: &str = task_core::decision::DECISIONS_HEADING;
@@ -171,11 +169,6 @@ fn render_parts(context: &RunContext, artifacts: &str, with_fixed_notes: bool) -
     // ADR-0044 D2（Phase 53）: コメントの書き方（`comments_enabled` の run にだけ）。
     out.push_str(&comment_instructions(context));
     out.push_str(&conversation_instructions(context));
-    // Phase 41（ADR-0038 D1）: 途中目標レビューの対話 run には、対話の指示のさらに後ろに
-    // 「結果 → 達成の可否 → 次の提案」の指示を足す（対話の指示は消さない）。
-    if let Some(review) = &context.milestone_review {
-        out.push_str(&milestone_review_instructions(review));
-    }
     out
 }
 
@@ -438,7 +431,6 @@ fn person_sections(context: &RunContext) -> String {
         }
         out.push('\n');
     }
-    out.push_str(&milestone_review_section(context));
     if !context.conversation.is_empty() {
         out.push_str("## 直近のやり取り (this is a continuing conversation)\n");
         for turn in &context.conversation {
@@ -1194,56 +1186,6 @@ fn actions_instructions() -> String {
      それは文献検索ではなく比較先の設計条件との照合による判断で、必ず『公平比較可能』か『背景比較のみ』\
      のどちらかを確度付きで出させてください。分類の欠落は不合格の理由になります（ADR-0063 Phase 109g）。\n\n"
         .to_string()
-}
-
-/// 節 4.5: 途中目標のここまでの結果（Phase 41 / ADR-0038 D1）。レビューの対話 run にだけ出す。
-/// 中身は決定的に集めたものをそのまま並べるだけ（要約は run の仕事）。
-fn milestone_review_section(context: &RunContext) -> String {
-    let Some(review) = &context.milestone_review else {
-        return String::new();
-    };
-    let mut out = String::new();
-    out.push_str(&format!(
-        "## 途中目標『{}』のここまで ({})\n",
-        review.milestone.title, review.milestone.status
-    ));
-    if !review.milestone.description.is_empty() {
-        out.push_str(&format!("{}\n", one_line(&review.milestone.description)));
-    }
-    for task in &review.tasks {
-        out.push_str(&format!(
-            "\n### [{}] {}\n",
-            status_label(task.status),
-            one_line(&task.title)
-        ));
-        if let Some(outcome) = &task.outcome {
-            out.push_str(&format!("要約: {}\n", one_line(outcome)));
-        }
-        if !task.artifacts_excerpt.is_empty() {
-            out.push_str("成果物の抜粋:\n");
-            out.push_str(task.artifacts_excerpt.trim_end());
-            out.push('\n');
-        }
-    }
-    out.push('\n');
-    out
-}
-
-/// 節 7 の追記（Phase 41 / ADR-0038 D1）: 途中目標レビューの対話 run にだけ足す指示。
-/// 「結果 → 達成の可否 → 次の提案 → 判断を仰ぎたい点」を書かせ、次の途中目標は結果ファイルの
-/// `milestone_proposal` にも書かせる（celeris はそこだけを決定的に読む）。
-fn milestone_review_instructions(review: &MilestoneReviewContext) -> String {
-    format!(
-        "## 途中目標の判定をお願いする返事です (milestone review)\n\
-         途中目標『{}』の仕事が止まりました。人に向けて、数十秒で読める分量で次を書いてください: \
-         (a) この途中目標までで**得られた結果**の要約（数字・候補・出典）(b) 達成と言えるか\
-         （言えないなら何が足りないか）(c) **次の途中目標の提案**（1 つ。題名と説明）\
-         (d) 判断を仰ぎたい点。\
-         次の途中目標は結果ファイルの `milestone_proposal` にも \
-         `{{\"milestone_proposal\": {{\"title\": \"…\", \"description\": \"…\"}}}}` の形で書いてください\
-         （人が「ok」を押すと、これが次の途中目標になります）。達成の可否を決めるのは人です。\n\n",
-        review.milestone.title
-    )
 }
 
 /// やり取りの 1 行化（前置きの箇条書きを崩さないため。中身は削らない）。

@@ -714,68 +714,6 @@ fn recent_work_is_shown_right_after_memory_and_before_conversation() {
     );
 }
 
-/// Phase 41（ADR-0038 D1）: レビューの対話 run にだけ、途中目標とそこまでの成果の節が出て、
-/// 末尾に「結果 → 達成の可否 → 次の提案」の指示が足される（対話の指示は消えない）。
-#[test]
-fn a_milestone_review_shows_the_results_and_asks_for_the_next_proposal() {
-    use crate::protocol::{MilestoneBrief, MilestoneReviewContext, MilestoneTaskResult};
-    let context = RunContext {
-        conversation_addressee: Some(ConversationAddressee::Secretary),
-        milestone_review: Some(MilestoneReviewContext {
-            milestone: MilestoneBrief {
-                id: "01HM".into(),
-                title: "隣接領域の動向調査".into(),
-                description: "近い分野の直近 3 年を洗う".into(),
-                status: "in_progress".into(),
-            },
-            tasks: vec![MilestoneTaskResult {
-                title: "web 調査".into(),
-                status: Status::Done,
-                outcome: Some("候補を 3 本に絞った".into()),
-                artifacts_excerpt: "# answer.md\n候補 A / 候補 B / 候補 C".into(),
-            }],
-        }),
-        ..full_context()
-    };
-    let out = render(&context, "artifacts");
-    let at = |needle: &str| {
-        out.find(needle)
-            .unwrap_or_else(|| panic!("missing {needle:?} in:\n{out}"))
-    };
-    // 節は「あなたの直近の仕事」の後、直近のやり取りの前。
-    assert!(
-        at("## 覚えていること") < at("## 途中目標『隣接領域の動向調査』のここまで"),
-        "{out}"
-    );
-    assert!(
-        at("## 途中目標『隣接領域の動向調査』のここまで") < at("## 直近のやり取り"),
-        "{out}"
-    );
-    assert!(out.contains("(in_progress)"), "{out}");
-    assert!(out.contains("### [done] web 調査"), "{out}");
-    assert!(out.contains("要約: 候補を 3 本に絞った"), "{out}");
-    assert!(out.contains("候補 A / 候補 B / 候補 C"), "{out}");
-    // 指示は対話の指示の後ろ。
-    assert!(
-        at("CoS の対話と仕事の開始") < at("## 途中目標の判定をお願いする返事です"),
-        "{out}"
-    );
-    assert!(out.contains("(c) **次の途中目標の提案**"), "{out}");
-    assert!(out.contains("milestone_proposal"), "{out}");
-
-    // レビューでない run には何も出ない（通常の対話 run の前置きは 1 バイトも変わらない）。
-    let plain = RunContext {
-        milestone_review: None,
-        ..context.clone()
-    };
-    let plain_out = render(&plain, "artifacts");
-    assert!(
-        !plain_out.contains("途中目標の判定をお願いする返事です"),
-        "{plain_out}"
-    );
-    assert!(!plain_out.contains("のここまで"), "{plain_out}");
-}
-
 /// ADR-0044 D7（Phase 57）: 「作業場所」に文書の書き方が 1 行出る（題名は 1 行目、紐付けは
 /// front matter の `tasks:`、既定のブランチには直接コミットしない）。
 #[test]
@@ -1133,7 +1071,7 @@ fn cos_chat_attach_handoff_preamble_lists_input_manifest() {
 /// `context.milestone_review` を持つ文脈を読ませても同じ。既存の試験は前置きが節を出す側の契約しか見ておらず、
 /// 出さないことを検出できない。
 #[test]
-fn decision_loop_root_done_preamble_never_asks_for_milestone_proposal() {
+fn decision_loop_root_done_preamble_never_asks_for_next_milestone() {
     let base = RunContext {
         conversation_addressee: Some(ConversationAddressee::Secretary),
         ..full_context()

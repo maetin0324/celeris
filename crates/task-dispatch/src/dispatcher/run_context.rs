@@ -216,12 +216,6 @@ impl Dispatcher {
         } else {
             Vec::new()
         };
-        // Phase 41（ADR-0038 D1）: 途中目標レビューの対話 run にだけ、その途中目標とそこまでの仕事の成果を
-        // 渡す（集めるのは決定的: ストアのタスク・イベントと成果物ファイルを読むだけ）。
-        let milestone_review = match task_core::milestone_review_of(task) {
-            Some(milestone_id) => self.milestone_review_of(task.project_id, milestone_id)?,
-            None => None,
-        };
         // Phase 43（ADR-0039 D3）: 案件が作業場所を決めていれば、その場所を前置きに出す（決定的:
         // `projects.workspace` を引いて 1 行にするだけ）。対話 run（秘書との会話・途中目標のレビュー）には
         // 出さない（会話は編集をしないので、人のリポジトリの中で走らせる理由が無い。ADR-0039 D2）。
@@ -389,7 +383,6 @@ impl Dispatcher {
             conversation_addressee,
             work_genre,
             recent_work,
-            milestone_review,
             workspace: self.run_workspace(task, workspace_note, conversation_addressee.is_none()),
             profile,
             mode,
@@ -863,80 +856,6 @@ impl Dispatcher {
                 ..task_core::KnowledgeItem::default()
             })
             .collect()
-    }
-
-    /// Phase 41（ADR-0038 D1）: レビューの対話 run に渡す「その途中目標のここまで」。
-    /// その途中目標に属する仕事（裏方は除く。作られた順に最大 20 件）の title / status / 終端の要約 /
-    /// 主な成果物（`answer.md` / `report.md` の先頭 4,000 字）を集める。LLM は使わない（DESIGN 原則 1）。
-    pub(super) fn milestone_review_of(
-        &self,
-        project_id: Option<ProjectId>,
-        milestone_id: task_core::MilestoneId,
-    ) -> Result<Option<MilestoneReviewContext>, DispatchError> {
-        let Some(project_id) = project_id else {
-            return Ok(None);
-        };
-        let Some(milestone) = self
-            .store
-            .milestone_list(project_id)?
-            .into_iter()
-            .find(|m| m.id == milestone_id)
-        else {
-            return Ok(None);
-        };
-        let filter = ListFilter {
-            project_id: Some(project_id),
-            ..ListFilter::default()
-        };
-        let page = self.store.list_page(
-            &filter,
-            ListOrder::CreatedDesc,
-            None,
-            MILESTONE_REVIEW_TASK_SCAN,
-        )?;
-        let mut subjects: Vec<Task> = page
-            .items
-            .into_iter()
-            .filter(|t| t.milestone_id == Some(milestone_id) && support_kind(t).is_none())
-            .collect();
-        subjects.sort_by_key(|t| (t.created_at, t.id));
-        let mut tasks = Vec::new();
-        for task in subjects.into_iter().take(MILESTONE_REVIEW_TASK_LIMIT) {
-            let events = self.store.events_for(task.id)?;
-            tasks.push(MilestoneTaskResult {
-                title: task.title.clone(),
-                status: task.status,
-                outcome: recent_work_outcome(&task, &events),
-                artifacts_excerpt: self.milestone_artifacts_excerpt(&task),
-            });
-        }
-        Ok(Some(MilestoneReviewContext {
-            milestone: MilestoneBrief {
-                id: milestone.id.to_string(),
-                title: milestone.title.clone(),
-                description: milestone.description.clone(),
-                status: milestone.status.as_str().to_string(),
-            },
-            tasks,
-        }))
-    }
-
-    /// Phase 41（ADR-0038 D1）: その仕事が残した `answer.md` / `report.md` の先頭 4,000 字
-    /// （両方あれば名前を見出しに付けて繋ぎ、全体を 4,000 字で切る。読めなければ空文字）。
-    pub(super) fn milestone_artifacts_excerpt(&self, task: &Task) -> String {
-        let Some(workspace) = self.task_dir(task) else {
-            return String::new();
-        };
-        let dir = self.artifacts_dir(task, &workspace);
-        let mut out = String::new();
-        for name in MILESTONE_REVIEW_ARTIFACTS {
-            if let Ok(text) = std::fs::read_to_string(dir.join(name)) {
-                out.push_str(&format!("#### {name}\n"));
-                out.push_str(text.trim_end());
-                out.push('\n');
-            }
-        }
-        truncate_chars(&out, MILESTONE_REVIEW_EXCERPT_CHARS)
     }
 
     /// Phase 33（ADR-0033 D4 追記）: `node_id` の直近の仕事（対話・まとめ・承認・レビューは除く）を

@@ -221,7 +221,6 @@ pub fn cos_run_context(
         conversation_addressee: None,
         work_genre: None,
         recent_work: Vec::new(),
-        milestone_review: None,
         subject_genre: None,
         workspace: None,
         comments: Vec::new(),

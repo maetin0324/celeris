@@ -84,3 +84,8 @@ tick の thread に残る git（WU の run の完了処理の中。この task �
 ## 提出時の HEAD の検査
 
 基準: `git merge-base HEAD main`（提出時の HEAD と main の merge-base。この task の branch は作業の始めの main の上にあり、取り込む変更は無かった）。
+
+- `bash scripts/dev/test-affected.sh` → exit 0（repo-health verdict=pass、new=0・worsened=0。nextest 4356 tests run: 4356 passed、11 skipped。18 分）。
+  実行したのは clippy の直し（`return Ok(commit_later(..))` を 2 行に分けた）の 1 つ前の commit。直しは関数の中の 1 文を 2 行にしただけ。
+- `cargo clippy --workspace -- -D warnings` → exit 0、`cargo fmt --all -- --check` → exit 0、`cargo clippy -p task-dispatch --all-targets -- -D warnings` → exit 0（提出時の HEAD）。
+- `cargo clippy --workspace --all-targets -- -D warnings` は走らせていない（base の既存の指摘で落ちる。受け入れ条件は `--all-targets` なし）。

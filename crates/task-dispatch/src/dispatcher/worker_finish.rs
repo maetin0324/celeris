@@ -697,7 +697,8 @@ impl Dispatcher {
                             result: Ok(outcome),
                             ..r
                         };
-                        return Ok(commit_later(self, r, (job, facts)));
+                        commit_later(self, r, (job, facts));
+                        return Ok(());
                     }
                 };
             wu_parked_on_cluster_jobs = settled.parks_on_cluster_jobs();

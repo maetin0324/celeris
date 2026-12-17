@@ -6,7 +6,7 @@ updated: 2026-12-17
 ---
 # goal-loop 親 branch の main への取り込み（衝突 31 file の解消と migration 0129）
 
-完了日: 未（WU merge-resolve まで。build・試験の直しは WU merge-build・migration-test・test-fix、仕上げは record）
+完了日: 未（WU merge-resolve・merge-build まで。試験の直しは WU migration-test・test-fix、仕上げは record）
 
 ## 何を取り込んだか
 - 取り込み先: この task の branch（main 起点）。親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` には push・rebase・commit していない。
@@ -66,21 +66,49 @@ updated: 2026-12-17
 - 試験の `SCHEMA_VERSION`・`schema_version()` の期待値 128 を 129 にした（task-core の 9 file）。
   `store/project_wake_migration_tests.rs` は WU migration-test が schema 128 の DB に 0129 を当てる試験に書き直すので、この WU では変えていない。
 
-## 証拠（この WU の提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+## merge 後の build の修正（WU merge-build）
+merge-resolve の merge commit の上で `cargo clippy --workspace --all-targets -- -D warnings` が 3 つの compile 単位（task-core の lib と lib test、
+task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）で順に落ちた。直した file と、どちらの側の API に合わせたかを下に書く。
+直したのは build・lint だけで、試験の期待値は変えていない。
+
+| file | 誤り | 直し方 | 合わせた側 |
+|---|---|---|---|
+| `crates/task-core/src/decision.rs` | `prepare_worker_decisions_verified` の引数が 8 個になり clippy の `too_many_arguments`（表の 5: main の `waiting` と親の `check` の両方を取る） | 関数に `#[allow(clippy::too_many_arguments)]` を付けた（`delegate.rs`・`plan.rs`・`quota.rs` などと同じ書き方）。引数はどちらも残した。他は `cargo fmt` の折り返しだけ | 両側（引数を減らすと main の出し直しの待ちか親の文書の検査のどちらかが落ちる） |
+| `crates/task-core/src/decision/tests.rs` | 親の試験 `worker_approval_question_is_rewritten_and_a_reread_opens_nothing` の 3 か所の呼び出しが 7 引数（`waiting` が無い） | `waiting` に空の集合 `&BTreeSet::new()` を渡した。この試験は答え待ちを扱わず、空の集合は親の branch での振る舞いと同じ | 合わせた後の API（両側） |
+| `crates/task-dispatch/src/dispatcher/tests/hooks.rs` | 親はこの file を `dispatcher.rs` の `#[cfg(any(test, feature = "test-clock"))] pub mod test_hooks` にし、feature `test-clock` で有効なのは `now` と `e2e` だけ、他は `#[cfg(test)]` とした。main が足した欄 `git_off_tick`・`repair_git_limits`、定数 `REPAIR_GIT_NEVER_CUT`、関数 `wait_for_repo_facts`・`tick_after_repo_facts` は cfg が無く（main ではこの file 全体が試験専用だった）、feature `test-clock` の build で `Duration`・`Instant` が無いと落ちた | 5 つに `#[cfg(test)]` を付けた。読み口の `clock::git_wait_here`・`clock::repair_git_limits` は main のとおり `#[cfg(test)]` の中で読むので、本番の振る舞いは変わらない。main の試験 `git_wait_here_reads_the_single_test_hook_without_a_tick` の `super::dispatcher`・`super::done_adapter` は、module の親が `tests` から `dispatcher` に変わったので `super::tests::…` にした | 親（module の置き場所と feature の規則）。main の hook の中身はそのまま |
+| `crates/task-dispatch/src/dispatcher/tests/mod.rs` | main の `use hooks::{tick_after_repo_facts, wait_for_repo_facts}` の `hooks`（main の `pub(super) mod hooks`）が親の移動で無い | `use super::test_hooks::{…}` にした。`mod parent_review_wait` の並びは `cargo fmt` の並べ替え | 親（`dispatcher::test_hooks`） |
+| `crates/task-dispatch/src/dispatcher/tests/target_sync.rs`・`tests/tick_git_stall_repair_finish/limits.rs`・`…/rollback.rs` | main の試験が `super::hooks::REPAIR_GIT_NEVER_CUT`・`super::super::hooks::…` を指す | `crate::dispatcher::test_hooks::REPAIR_GIT_NEVER_CUT` にした | 親（`dispatcher::test_hooks`） |
+| `crates/task-dispatch/src/dispatcher/tests/tree_decisions/reask.rs` | main の試験（worker-decision-reask）が `work_unit_prompt_context(root_id, &units, &y, "run-reask")` を 4 引数で呼ぶ。親は `run_id` を消した（表の 17。前の run の情報は `previous_run` へ） | `run_id` の引数を消した | 親 |
+| `crates/task-worker/src/claude_code/prompt.rs` | `cargo fmt --check` の差分（`mod previous_run` と `mod stale_findings` の並び） | `cargo fmt --all` | なし（並びだけ） |
+
+生成物: `UPDATE_SCHEMA=1 cargo nextest run -p task-api -E 'test(committed_schema_matches_generated)'`（1 passed）と
+`node web/scripts/gen-types.mjs`（exit 0）の後、`docs/api` と `web/api/generated` に差分は無かった（merge-resolve の自動の merge の結果が
+生成した schema と一致していた）。task-core・task-worker の committed schema の試験 7 件も差分なしで通った。
+
+## 証拠（WU merge-resolve。提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
 - 衝突の印: 31 file に `<<<<<<<`・`|||||||`・`>>>>>>>` の行が無い（grep の該当 0 件）。
 - `python3 scripts/dev/check-architecture-map.py` → exit 0。
 - long-horizon-pilot の python の試験（`test-affected.sh` の並びと同じ）: `test_driver_usage.py` 48・`test_pilot_gate.py` 44・
   `test_pilot_budget.py` 27・`test_pilot_effect.py` 21・`test_pilot_daemon.py` 11・`test_pilot_drain.py` 15・`test_pilot_route.py` 16
   件がすべて OK（exit 0）。parent-eval-blind の `test_driver.py` 21・`test_pilot_compare.py` 20・`test_pilot_score.py` 26・
   `test_research.py` 16 件も OK。
-- cargo の build・clippy・fmt・`test-affected.sh` は未実行（WU merge-build・test-fix が行う）。
+- cargo の build・clippy・fmt は WU merge-build で実行（下）。`test-affected.sh` は未実行（WU test-fix が行う）。
+
+## 証拠（WU merge-build。提出時の HEAD で実行）
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけで、
+  workspace の lint の外）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `UPDATE_SCHEMA=1 cargo nextest run -p task-api -E 'test(committed_schema_matches_generated)'` → 1 passed、`docs/api` の差分なし。
+- `node web/scripts/gen-types.mjs` → exit 0、`git status --porcelain -- web/api/generated docs/api` は空。
+- `cargo nextest run -p task-core -p task-worker -E 'test(/committed_schema/)'` → 7 passed。
+- web の型検査（`web/` で `pnpm install --offline --frozen-lockfile` の後 `tsc -b`）→ exit 0。
 
 ## 未解決（後の WU に渡すもの）
-- Rust の build: 両側の API の食い違いは WU merge-build で直す。分かっている所: `decision/tests.rs` の `prepare_worker_decisions_verified`
-  の呼び出しに `waiting` が無い。`tree_units.rs` の `strategy_approval_check(&self.store, …)` と main の `self.store.as_ref()` の型。
-  `execution_coordination.rs` の import の過不足。fmt は未実行。
+- Rust の build・clippy・fmt と生成物は WU merge-build で済んだ（上の節）。merge-resolve で挙げた `tree_units.rs` の型と
+  `execution_coordination.rs` の import は build の誤りにならなかった。
 - `store/project_wake_migration_tests.rs` の期待値（128）は WU migration-test が直す。
-- API の schema と web の生成型の作り直しは WU merge-build。
+- 試験の実行（`test-affected.sh`）と、merge で落ちた試験の直しは WU test-fix。merge-build は試験を走らせていない（committed schema の 8 件を除く）。
 
 ## 本番への移行
 - schema が 128 から 129 に上がる（migration 0129 が `project_wakes` を作り直す。行・index・trigger は写す）。昇格の後に前の release に

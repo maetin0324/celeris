@@ -417,14 +417,7 @@ pub(crate) async fn tick_loop(
                             // Legacy rows are retired by the cos_v1 cutover transaction.
                             let legacy: Vec<_> = pending
                                 .iter()
-                                .filter(|n| {
-                                    !matches!(
-                                        n.kind,
-                                        task_core::NotificationKind::CosEscalation
-                                            | task_core::NotificationKind::CosFallback
-                                            | task_core::NotificationKind::RootDoneSummary
-                                    )
-                                })
+                                .filter(|n| !notify::reaches_webhook(n.kind))
                                 .cloned()
                                 .collect();
                             if triage_ready
@@ -445,102 +438,52 @@ pub(crate) async fn tick_loop(
                                 })
                                 .cloned()
                                 .collect();
-                            if triage_ready
-                                && let Some(mut batch) = notify::select_routes_batch(&available)
-                                && let Some(row) =
-                                    available.iter().find(|n| batch.ids.contains(&n.id))
-                            {
-                                match &triage_store {
-                                    Ok(outbox) => {
-                                        // The root-done summary has no source wait to re-check: its body
-                                        // was fixed when the row was created (ADR 2026-10-15 D5).
-                                        let sendable = if row.kind
-                                            == task_core::NotificationKind::RootDoneSummary
-                                        {
-                                            Ok(notify::triage::Sendable::Send)
-                                        } else {
-                                            notify::triage::withdraw_if_resolved(
-                                                outbox,
-                                                &config.db.path,
-                                                &view,
-                                                stagnation.as_ref(),
-                                                row,
-                                                now,
-                                            )
-                                        };
-                                        match sendable {
-                                            Ok(notify::triage::Sendable::Send) => {
-                                                match notify::triage::render(row, &config.notify) {
-                                                    Ok(content) => {
-                                                        batch.content = content;
-                                                        match (
-                                                            notify::webhook_url(
-                                                                notify_secrets_dir.as_deref(),
-                                                                &config
-                                                                    .notify
-                                                                    .discord_webhook_secret,
-                                                            ),
-                                                            notify_client.as_ref(),
-                                                        ) {
-                                                            (Some(url), Some(client)) => {
-                                                                notify_in_flight.insert(row.id);
-                                                                notify::spawn_send(
-                                                                    client.clone(),
-                                                                    url,
-                                                                    &batch,
-                                                                    notify_tx.clone(),
-                                                                );
-                                                            }
-                                                            _ => {
-                                                                let failure = notify::SendResult {
-                                                                    ids: batch.ids,
-                                                                    outcome:
-                                                                        notify::SendOutcome::Failed(
-                                                                            notify::NOT_CONFIGURED
-                                                                                .into(),
-                                                                        ),
-                                                                };
-                                                                if let Err(error) = notify::record(
-                                                                    store.as_ref(),
-                                                                    &pending,
-                                                                    &failure,
-                                                                    now,
-                                                                ) {
-                                                                    tracing::warn!(%error, "notify: could not record missing webhook");
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    Err(error) => {
-                                                        let failure = notify::SendResult {
-                                                            ids: batch.ids,
-                                                            outcome: notify::SendOutcome::Failed(
-                                                                error.into(),
-                                                            ),
-                                                        };
-                                                        if let Err(error) = notify::record(
-                                                            store.as_ref(),
-                                                            &pending,
-                                                            &failure,
-                                                            now,
-                                                        ) {
-                                                            tracing::warn!(%error, "notify: could not record invalid CoS outbound configuration");
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            Ok(notify::triage::Sendable::Withdrawn) => {}
-                                            Ok(notify::triage::Sendable::Held) => {
-                                                tracing::warn!(notification = %row.id, "notify: CoS wait held, stagnation check unknown");
-                                                notify_held.insert(row.id);
-                                            }
-                                            Err(error) => {
-                                                tracing::warn!(%error, "notify: could not recheck CoS wait")
-                                            }
-                                        }
+                            if triage_ready && let Ok(outbox) = &triage_store {
+                                let recheck = notify::triage::SourceRecheck::new(
+                                    outbox,
+                                    &config.db.path,
+                                    &view,
+                                    stagnation.as_ref(),
+                                    now,
+                                );
+                                let next = notify::outbound::next_message(
+                                    &recheck,
+                                    &config.notify,
+                                    &available,
+                                )
+                                .unwrap_or_else(|error| {
+                                    tracing::warn!(%error, "notify: could not select the next message");
+                                    Default::default()
+                                });
+                                notify_held.extend(next.held);
+                                let mut failed = next.failed;
+                                if let Some(batch) = next.batch {
+                                    let url = notify::webhook_url(
+                                        notify_secrets_dir.as_deref(),
+                                        &config.notify.discord_webhook_secret,
+                                    );
+                                    if let (Some(url), Some(client)) = (url, &notify_client) {
+                                        notify_in_flight.extend(&batch.ids);
+                                        notify::spawn_send(
+                                            client.clone(),
+                                            url,
+                                            &batch,
+                                            notify_tx.clone(),
+                                        );
+                                    } else {
+                                        failed.push(notify::SendResult {
+                                            ids: batch.ids,
+                                            outcome: notify::SendOutcome::Failed(
+                                                notify::NOT_CONFIGURED.into(),
+                                            ),
+                                        });
                                     }
-                                    Err(error) => {
-                                        tracing::warn!(%error, "notify: CoS outbox store unavailable")
+                                }
+                                for failure in &failed {
+                                    if let Err(error) =
+                                        notify::record(store.as_ref(), &pending, failure, now)
+                                    {
+                                        tracing::warn!(%error, "notify: could not record an unsent message");
                                     }
                                 }
                             }

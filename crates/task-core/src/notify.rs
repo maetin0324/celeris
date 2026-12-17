@@ -221,6 +221,104 @@ impl Notification {
     }
 }
 
+// ---- ADR 2026-12-16-objective-decision-loop A12: 人への質問の即時と日次の集約 ----
+
+/// 人への質問を届ける速さ（A12-1）。CoS の packet の `urgency` と outbox の本文 JSON の `urgency` で同じ綴り。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Urgency {
+    /// 日次の集約で届ける（`[notify] digest_schedule`）。
+    Daily,
+    /// 次の tick で 1 件ずつ届ける（重大障害と期限切迫だけ。A12-3）。
+    Immediate,
+}
+
+impl Urgency {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Urgency::Daily => "daily",
+            Urgency::Immediate => "immediate",
+        }
+    }
+}
+
+/// 期限がこれ以内なら kind によらず即時を許す（A12-3 の 1）。
+pub const IMMEDIATE_DEADLINE_WINDOW: time::Duration = time::Duration::hours(24);
+
+/// 即時を許す元の待ちの kind（`task_ops::human_inbox::InboxKind::as_str` の綴り。A12-3 の 2）。
+/// disk の critical・宛先の無い task・lease と計画と案件の停滞・review の停止・cluster の鍵切れ。
+/// どれも放置すると他の task が止まる障害。質問・決定・失敗などの通常の件は入れない（日次）。
+pub const IMMEDIATE_SOURCE_KINDS: &[&str] = &[
+    "disk_full",
+    "unroutable",
+    "stalled",
+    "project_stalled",
+    "review_resync_halted",
+    "cluster_login",
+];
+
+/// outbox の 1 行を即時に送るか日次の集約に入れるか（A12-1）。即時は `CosEscalation`・`CosFallback` の
+/// 本文 JSON の `urgency` が `"immediate"` のときだけ。root の完了の要約（平文）・欄の無い行・JSON で
+/// ない行は日次（欄が無い = 日次が定義で、旧い行の互換分岐ではない）。本文 JSON を読むのはこの関数だけ。
+pub fn urgency_of(row: &Notification) -> Urgency {
+    if !matches!(
+        row.kind,
+        NotificationKind::CosEscalation | NotificationKind::CosFallback
+    ) {
+        return Urgency::Daily;
+    }
+    let immediate = serde_json::from_str::<serde_json::Value>(&row.body)
+        .ok()
+        .and_then(|body| {
+            body.get("urgency")
+                .and_then(serde_json::Value::as_str)
+                .map(|u| u == Urgency::Immediate.as_str())
+        })
+        .unwrap_or(false);
+    if immediate {
+        Urgency::Immediate
+    } else {
+        Urgency::Daily
+    }
+}
+
+/// 即時を許すか（A12-3）。API の packet の検査と fallback の行（[`fallback_urgency`]）が共に使う。
+/// 期限（packet の `deadline_at`、fallback では元の待ちの `due_at`）まで 24 時間以内（過ぎた件を含む）か、
+/// `source_kind` が [`IMMEDIATE_SOURCE_KINDS`] に入るときだけ真。
+pub fn immediate_allowed(
+    source_kind: &str,
+    deadline: Option<OffsetDateTime>,
+    now: OffsetDateTime,
+) -> bool {
+    deadline.is_some_and(|d| d - now <= IMMEDIATE_DEADLINE_WINDOW)
+        || IMMEDIATE_SOURCE_KINDS.contains(&source_kind)
+}
+
+/// CoS が判断しない行（fallback）の urgency（A12-1）: [`immediate_allowed`] の件は即時、他は日次。
+pub fn fallback_urgency(
+    source_kind: &str,
+    deadline: Option<OffsetDateTime>,
+    now: OffsetDateTime,
+) -> Urgency {
+    if immediate_allowed(source_kind, deadline, now) {
+        Urgency::Immediate
+    } else {
+        Urgency::Daily
+    }
+}
+
+/// `created_at` に作られた日次の行を送る集約の時刻（A12-2。純関数）: `created_at` の後の最初の発火（UTC）。
+/// 送信の選択は行ごとに `now >= 戻り値` の行だけを集約に入れる。発火の後に来た行は次の発火を待ち、daemon が止まっていて
+/// 発火を跨いだ行と送信に失敗して残った行は過去の時刻になり、最初の tick で送られる。
+pub fn next_digest_at(
+    schedule: &crate::cron::CronSchedule,
+    created_at: OffsetDateTime,
+) -> Result<Option<OffsetDateTime>, crate::cron::CronError> {
+    // host の zoneinfo に依らない UTC（`[notify] digest_schedule` は UTC 固定）。
+    let utc = crate::cron::CronTz::posix("UTC0")?;
+    crate::cron::next_after(schedule, &utc, created_at)
+}
+
 const SELECT_NOTIFICATION: &str = "SELECT id, kind, key, body, created_at, sent_at, attempts, ok, error, project_id FROM notifications";
 
 fn row_to_notification(
@@ -555,5 +653,167 @@ mod tests {
         let pending = store.notification_pending().expect("pending");
         assert_eq!(pending.len(), 1);
         assert!(pending[0].exhausted());
+    }
+}
+
+/// ADR 2026-12-16-objective-decision-loop A12（question-digest の送信側の部品）。時計はすべて引数で受ける。
+#[cfg(test)]
+mod decision_loop_question_tests {
+    use super::*;
+    use crate::cron::CronSchedule;
+    use serde_json::json;
+    use time::Duration;
+
+    fn utc(s: &str) -> OffsetDateTime {
+        parse_rfc3339(s).expect("rfc3339")
+    }
+
+    fn row(kind: NotificationKind, body: &str, created_at: &str) -> Notification {
+        Notification {
+            id: NotificationId::new(),
+            kind,
+            key: "k".into(),
+            body: body.into(),
+            project_id: None,
+            created_at: utc(created_at),
+            sent_at: None,
+            attempts: 0,
+            ok: None,
+            error: None,
+        }
+    }
+
+    fn schedule(expr: &str) -> CronSchedule {
+        expr.parse().expect("cron expression")
+    }
+
+    /// 守る不変条件（A12-1）: 即時になるのは CoS の 2 つの kind の本文 JSON が `urgency = "immediate"` のときだけで、
+    /// root の完了の要約・欄の無い行・JSON でない行・他の値は日次。既存の試験は本文 JSON の欄を読まないので検出できない。
+    #[test]
+    fn decision_loop_question_urgency_of_reads_only_cos_bodies() {
+        use NotificationKind::*;
+        let at = "2026-12-17T00:00:00Z";
+        let immediate = r#"{"route":"escalation","urgency":"immediate"}"#;
+        assert_eq!(
+            urgency_of(&row(CosEscalation, immediate, at)),
+            Urgency::Immediate
+        );
+        assert_eq!(
+            urgency_of(&row(
+                CosFallback,
+                r#"{"route":"fallback","urgency":"immediate"}"#,
+                at
+            )),
+            Urgency::Immediate
+        );
+        for (kind, body) in [
+            (CosEscalation, r#"{"route":"escalation","urgency":"daily"}"#),
+            (CosFallback, r#"{"route":"fallback"}"#),
+            (CosEscalation, "not json"),
+            (CosEscalation, r#"{"urgency":"IMMEDIATE"}"#),
+            (CosEscalation, r#"["immediate"]"#),
+            // 平文の root の要約・送らない kind は本文に語があっても日次。
+            (RootDoneSummary, immediate),
+            (TaskFailed, immediate),
+        ] {
+            assert_eq!(
+                urgency_of(&row(kind, body, at)),
+                Urgency::Daily,
+                "{kind} {body}"
+            );
+        }
+        // serde の綴りは packet と共用の snake_case。
+        assert_eq!(
+            serde_json::to_value(Urgency::Immediate).expect("ser"),
+            json!("immediate")
+        );
+        assert_eq!(
+            serde_json::from_value::<Urgency>(json!("daily")).expect("de"),
+            Urgency::Daily
+        );
+        assert_eq!(Urgency::Daily.as_str(), "daily");
+        assert_eq!(Urgency::Immediate.as_str(), "immediate");
+    }
+
+    /// 守る不変条件（A12-3）: 即時を許すのは障害の一覧の kind か、期限まで 24 時間以内の件だけ。
+    #[test]
+    fn decision_loop_question_immediate_allowed_by_kind_or_deadline() {
+        let now = utc("2026-12-17T00:00:00Z");
+        assert_eq!(
+            IMMEDIATE_SOURCE_KINDS,
+            &[
+                "disk_full",
+                "unroutable",
+                "stalled",
+                "project_stalled",
+                "review_resync_halted",
+                "cluster_login",
+            ]
+        );
+        for kind in IMMEDIATE_SOURCE_KINDS {
+            assert!(immediate_allowed(kind, None, now), "{kind}");
+            assert!(
+                immediate_allowed(kind, Some(now + Duration::days(7)), now),
+                "{kind}"
+            );
+        }
+        for kind in [
+            "failed",
+            "question",
+            "decision",
+            "draft_accept",
+            "release_unpromoted",
+            "notice",
+        ] {
+            assert!(!immediate_allowed(kind, None, now), "{kind}");
+            assert!(immediate_allowed(
+                kind,
+                Some(now + Duration::hours(24)),
+                now
+            ));
+            assert!(immediate_allowed(kind, Some(now + Duration::hours(1)), now));
+            // 期限を過ぎた件も切迫として即時。
+            assert!(immediate_allowed(kind, Some(now - Duration::hours(1)), now));
+            assert!(!immediate_allowed(
+                kind,
+                Some(now + Duration::hours(24) + Duration::seconds(1)),
+                now
+            ));
+        }
+    }
+
+    /// 守る不変条件（A12-2）: 日次の行の集約の時刻は、その行の `created_at` の後の最初の発火（UTC）。
+    /// 発火の後に来た行は次の発火を待ち、発火を跨いで残った行は過去の時刻になって最初の tick で送られる。
+    #[test]
+    fn decision_loop_question_next_digest_at_is_first_fire_after_created_at() {
+        let next = |expr: &str, created: &str| {
+            next_digest_at(&schedule(expr), utc(created))
+                .expect("next")
+                .expect("fires")
+        };
+        let daily = "0 0 * * *";
+        assert_eq!(
+            next(daily, "2026-12-17T00:00:01Z"),
+            utc("2026-12-18T00:00:00Z")
+        );
+        // 発火の時刻ちょうどに作られた行は次の発火（next_after は厳密に後）。
+        assert_eq!(
+            next(daily, "2026-12-17T00:00:00Z"),
+            utc("2026-12-18T00:00:00Z")
+        );
+        // host の zoneinfo に依らず UTC で読む（+09:00 の 8 時は UTC の前日 23 時なので、次は UTC の 0 時）。
+        assert_eq!(
+            next(daily, "2026-12-17T08:00:00+09:00"),
+            utc("2026-12-17T00:00:00Z")
+        );
+        assert_eq!(
+            next("0 */6 * * *", "2026-12-17T07:30:00Z"),
+            utc("2026-12-17T12:00:00Z")
+        );
+        // daemon が止まっていて発火を跨いだ: 集約の時刻は過去になり、再開後の最初の tick で送る。
+        let missed = next(daily, "2026-12-16T03:00:00Z");
+        assert_eq!(missed, utc("2026-12-17T00:00:00Z"));
+        assert!(utc("2026-12-17T09:00:00Z") >= missed);
+        assert!(utc("2026-12-16T23:59:59Z") < missed);
     }
 }

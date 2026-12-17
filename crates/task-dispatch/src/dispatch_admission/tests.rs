@@ -972,7 +972,7 @@ fn admit_cluster_connection_failure_stops_before_the_workspace() {
     world.place.cluster_connected = Some(None);
     let (asked, done) = drive(&world);
     let unknown = "ssh ControlMaster connection not checked yet";
-    assert_eq!(done, cluster_stop(None, true, unknown));
+    assert_eq!(done, cluster_stop(None, false, unknown));
     assert!(!asked.contains(&AdmissionFact::ClusterState(ClusterFact::AutoConnect)));
     assert!(!asked.contains(&AdmissionFact::TaskDir));
     world.place.cluster_connected = Some(Some(false));

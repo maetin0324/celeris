@@ -2176,14 +2176,17 @@ WU の完了処理（CoS が分けた (h)。§20 の進捗の表の #6b・#7c・
    - **採用（取り消し・write-set）**: run の終わりの書き込みの後に 1 本の worker（`AfterRecordJob`）が、止めた commit の取り消し → write-set の
      読みと書き込み → 控えの削除の順に行う（今までの tick と同じ順。止めた run の write-set は取り消しの後の作業ツリーを読む）。
    - **採用（検査の前の基点）**: `scope_env` の読みを検査の非同期 task の `spawn_blocking` に移す（`wu_prepare::check_scope_env`）。検査の entry
-     は今までどおり tick で立つので、run は手元にある。
+     は今までどおり tick で立つので、run は手元にある。`wu_prepare/scope.rs` の git（読みと §20 の作る側の両方）は上限つきの起動
+     （`task_ops::changes::git_with_env`、上限 `GIT_WRITE_TIMEOUT`。§29 の `integration` と同じ）に替える（attempt 2。下の「設計 review の結果」）。
 5. 新しい状態・分岐・fallback・port: `repair_finish::Stage::Commit` と答え `FinishFacts::Commit`（commit の答えと、待つ前に取り出した repair の
    読みの答え）、`Completion::Resume`（改名）、`wu_finish_git::{CommitJob, CommitAnswer, AfterRecordJob, AfterRecordRuns, record_path}`、
-   `ProcessTable::wu_finish_git`、commit の前の HEAD の控え `<task_dir>/.wu-commit-<run_id>.json`、`WorkUnitCheckRun.results` と
+   `ProcessTable::wu_finish_git`、commit の前の HEAD の控え `<task_dir>/.wu-commit-<run_id>.json` と `AfterRecordJob.keep`（commit を採った run か）、
+   `WorkUnitCheckRun.results` と
    `Completion::WorkUnitChecks.check_results` の `io::Result`（基点の読みの失敗を運ぶ）。DB・schema・event・config・切替の flag は無し。
 6. 撤去: `Dispatcher::commit_work_unit`、`Dispatcher::record_run_write_sets`、`dispatcher/write_set_record.rs`（`wu_finish_git/write_set.rs` へ移した。
    写しは残さない）、確定の段の `integration::uncommit` の呼び出し、`tree_units.rs` の tick の `uncommit_since`、`spawn_work_unit_checks` の
-   tick の `scope_env`、`Completion::RepairRollback` と `finish_after_rollback` の名前。
+   tick の `scope_env`、`Completion::RepairRollback` と `finish_after_rollback` の名前。（attempt 2）`wu_prepare/scope.rs` の上限なしの
+   `Command::new("git")`（上限つきの起動に替えた。写しは残さない）。
 7. 不変条件と試験: 下の「試験」。
 
 ### 決定
@@ -2198,13 +2201,19 @@ WU の完了処理（CoS が分けた (h)。§20 の進捗の表の #6b・#7c・
   拾う）。repair の WU の読みの答え（§22）は commit の flight が運び、送り直しの確定の `take` に返す。送り直しの確定が done にしなかった run
   （判定が変わった）の commit の答えは、記録の後の worker が取り消す。
 - **commit の前の HEAD の控え。** commit の worker は作業ツリーごとの HEAD を `<task_dir>/.wu-commit-<run_id>.json`（rename で置く。task dir は
-  作業ツリーの外のローカルの disk）に控えてから commit し、控えが既にあればその HEAD を基点にする。答えの基点（`before`）は止めたときに
-  `uncommit_since` が戻す先で、記録の後の worker が控えを消す。
-- **記録の後の worker。** `AfterRecordJob` は (1) 取り消し（`uncommit_since(before)`。止めた run、done にしなかった run、古い結果として捨てた
-  run、写しを止めた子）、(2) write-set の読みと store への書き込み（今までと同じ組み立て・同じ warn）、(3) 控えの削除を順に行う。worker は
+  作業ツリーの外のローカルの disk）に控えてから commit し、控えが既にあればその HEAD を基点にする（控え直さない）。控えは「この run の commit を
+  作ったかもしれず、run の終わりの扱いがまだ決まっていない」印で、run の終わりを記録した後と、古い結果として捨てた後のどちらでも、記録の後の
+  worker が消す（`after_record` と `undo_commits` の両方が控えを渡す。attempt 2）。commit を採らない run の取り消しの基点は、控えがあれば控えの
+  基点、無ければ答えの基点（`before`。控えを置けなかったとき）。
+- **記録の後の worker。** `AfterRecordJob` は (1) 取り消し（`uncommit_since`。commit を採った run〈`keep`。WU を done と記録した〉は何も戻さず、
+  止めた run・done にしなかった run・古い結果として捨てた run は控えの基点〈無ければ答えの基点〉まで、写しを止めた子は子の基点まで戻す）、
+  (2) write-set の読みと store への書き込み（今までと同じ組み立て・同じ warn）、(3) 控えの削除を順に行う。worker は
   `in_flight` に数え（走っている間だけ）、draining の daemon は待つ。`TickReport::offtick_pending` に含めた（dagbench の drive）。
 - **検査の前の基点。** 読みの失敗は今までと同じく完了処理の失敗（`record_finalisation_failure`）にする（検査の完了の入口が lease の照合の後に
-  `Err` を返す）。
+  `Err` を返す）。git は上限つきの起動で、上限に達した git も `Err`（「snapshot が無い」と読まない。範囲の check を弱めない）。上限が無いと、
+  返らない git は検査の task を `in_flight` に残し、draining の daemon は `[handoff] drain_timeout_secs` まで待つ（§20 の作る側と同じ扱い
+  だった）。上限 `GIT_WRITE_TIMEOUT`（300 s）で検査の task は終わり、drain も待ち切れる。基点の untracked の一覧
+  （`CELERIS_WU_BASE_UNTRACKED`）は、起動の `core.quotePath=false` を `-c core.quotePath=true` で打ち消し、今までと同じ引用の形で書く。
 
 **結果を待つ間の状態の見せ方:**
 - commit: 上の「commit を待つ間」。GUI と API では WU・task とも `running`（run の process は終わっている）。確定は commit を始めてから
@@ -2223,10 +2232,15 @@ WU の完了処理（CoS が分けた (h)。§20 の進捗の表の #6b・#7c・
   同じ確定をやり直し、commit の worker を起こし直す。控えがあれば前の daemon の HEAD を基点にする。
 - commit の後・記録の前に process が終わる: 次の daemon の commit の worker は控えの基点を使い、`commit_all` は既に commit 済みの変更に commit を
   作らずに今の HEAD（前の daemon の commit）を返す。done なら記録はその commit を `head_commit`・`WorkUnitCommitted` に書き（成果を失わない、
-  二重の commit にならない）、止めたなら `uncommit_since` が控えの基点まで戻す（取り消すはずの commit を採らない）。
+  二重の commit にならない）、止めた・done にしなかったなら記録の後の worker が控えの基点まで戻す（取り消すはずの commit を採らない）。どちらも
+  控えは消える。
+- 入れ替えの間に task が取り消された run: 孤児の回収（`finalise_from_result_json`）は running の task の run だけを確定し直すので、この run は
+  確定し直されず、前の daemon の commit と控えが WU のブランチと task dir に残る（`WorkUnitCommitted`・`head_commit` には書かれない）。task を
+  開き直して WU が走り直すと、run は同じ変更を含む HEAD から始まる（未 commit の変更が残るときと同じ中身）。未解決事項として進捗に書いた。
 - 記録の後・取り消しの前に process が終わる: live handoff の draining の daemon は記録の後の worker を `in_flight` で待つので失わない。SIGKILL・
   停電では取り消しと write-set の行は失われ、止めた WU のブランチに commit が残る（今までの code で記録と取り消しの間に process が終わったとき
-  と同じ。WU は `blocked(decision)` で `head_commit` を書いていない。答えの後の run は同じ変更を含む HEAD から始まる）。控えは残る（害はない）。
+  と同じ。WU は `blocked(decision)` で `head_commit` を書いていない。答えの後の run は同じ変更を含む HEAD から始まる）。控えは残る（その run は
+  確定し直されないので消えない。次の run は別の run id の控えを使うので読まれない。task dir と一緒に消える）。
 - live handoff では、旧い daemon の worker の git が process の後も残りうる（§16 の上限の後に切り離される）。新しい daemon の同じ commit と
   重なれば git の錠で片方が失敗し、commit は warn の後に今の HEAD（§29 の子の commit と同じ）になる。
 
@@ -2244,8 +2258,36 @@ WU の完了処理（CoS が分けた (h)。§20 の進捗の表の #6b・#7c・
 - `tree_decisions/needed_before_hold_settle_race.rs` の `needed_before_hold_off_tick_commit_is_undone_after_a_decision_during_the_wait`: commit を待つ間に
   x を指す決定が来ると、送り直しの確定は x を `blocked(decision)` にして `WorkUnitCommitted` を書かず、記録の後の worker が commit を取り消す。
   答えた後は x が done になり、replay が一致する。
+- （attempt 2）`tick_git_stall_wu_finish_hold_after_a_replacement_undoes_the_earlier_commit`: commit の答えの後に dispatcher を入れ替え、その間に a を
+  指す決定を commit する。次の daemon の孤児の回収の確定は a を `blocked(decision)` にし、記録の後の worker が前の daemon の commit を取り消す
+  （HEAD は run の前、変更は未 commit、daemon の commit は 0、`WorkUnitCommitted` は無い、控えは消える）。答えると a は done になり、commit は 1 つ。
+  3 件目には「古い結果として捨てた run の控えも消える」を足した。
+- （attempt 2）unit 試験 `wu_finish_git::tests::after_record_undoes_to_the_record_unless_kept_and_removes_it`（採らない run は答えの基点が控えより
+  新しくても控えの基点まで戻し、採った run は戻さず、どちらも控えを消す）と `wu_prepare::scope::tests::wu_base_untracked_list_keeps_quoted_paths`
+  （上限つきの起動でも untracked の一覧は引用の形）。
 - 直す前の形（commit と記録の後の git をその場で走らせる変異: `commit_step` の待ちを無くし、記録の後の worker を `wait_here = true` に固定）では、
-  1 件目・3 件目・5 件目が「tick は git を待たない」で落ちる（進捗）。検査の前の基点は直す前の code が tick で読んでいたので、4 件目が同じ assert で落ちる。
+  1 件目・2 件目・3 件目・5 件目が落ちる（1・3・5 件目は「tick は git を待たない」の assert。2 件目も落ちることは attempt 1 の review が確かめた）。
+  記録の後の git だけをその場で走らせる形では 1・3・5 件目が落ちる。検査の前の基点は直す前の code が tick で読んでいたので、4 件目が同じ assert で
+  落ちる。attempt 2 の 3 つの変異は進捗の「試験の結果」に書いた（控えを読まない → 入れ替えの後の止めの試験、`undo_commits` に控えを渡さない →
+  3 件目、控えの基点を使わない → unit 試験が落ちる）。
 - 既存の試験（`write_set_record.rs`・`work_units.rs`・`needed_before_hold_settle_race.rs`・`target_sync.rs`・§22〜§29 の tick の試験）は判定を変えていない
   （既定の `git_off_tick = false` で commit と記録の後の worker をその場で走らせる）。§22 の `limits.rs` の 1 件は、記録の後の worker を `in_flight` に
   数えるので、終わりを待ってから `in_flight == 0` を確かめる形にした。
+
+### 設計 review の結果と反映（attempt 2）
+
+高 risk の path class `worker-finish` を変えるので、この節の設計は既定の規則の設計 review を受けた。direct route の task なので計画の段の
+review は無く、attempt 1 の final review（reviewer run 01MA0T97H6QP2GQEQYYHFYBNQT。受け入れ条件 4・5・6 が不合格）を設計 review とし、指摘を
+次のとおり反映した。
+
+| 指摘 | 反映 |
+|---|---|
+| 入れ替えの後に run を止める・捨てる場面で、取り消すはずの commit を採らないことを示す試験が無い（控えの読みを外す変異でも全部通る） | 試験 `tick_git_stall_wu_finish_hold_after_a_replacement_undoes_the_earlier_commit` を足した。控えを読まない変異で落ちる |
+| 控えの記述が実装と違う: `undo_commits` は控えを渡さず、送り直しで done でなくなった run と古い結果として捨てた run の控えが消えない | 実装を記述に合わせた: `undo_commits` も控えを受け取り、記録の後の worker が消す。採らない run は控えの基点を取り消しの基点にする（`AfterRecordJob.keep`） |
+| 設計 review の結果が §30 に無い | この節 |
+| 検査の前の基点の `scope_env` が上限なしの `Command::new("git")` のままで、「git は上限つきの起動を使う」と合わない。理由も書かれていない | `wu_prepare/scope.rs` の git を上限つきの起動に替えた（上の「決定」の「検査の前の基点」） |
+| §30 の変異の記述の誤差（(a) で 2 件目も落ちる） | 「試験」の記述を直した |
+
+review で問題とされず、そのまま残した決定: 待ちを DB に置かず task dir の控えで足りるとしたこと（event・migration を足さない）、commit を
+`repair_finish` の段 `Commit` に載せて送り直すこと、取り消し・write-set を記録の後の 1 本の worker で今までと同じ順に行うこと、検査の前の
+基点を検査の非同期 task の blocking の thread で読むこと、止めの判定を `write_run_end` の transaction の中の 1 回だけに保つこと。

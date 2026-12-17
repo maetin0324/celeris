@@ -100,8 +100,14 @@ updated: 2026-12-17
   - 試行 2（`01MA1Z3JS4SPMJX8JPTC9Q9Y52`、attempts 2）: 同じ形の違反（actor.id と idempotency_key の衝突）。最後に書き手に返した理由は `strategy_source_missing`。受信箱に認可の件
     `authorization-01MA1ZD0A5QCWGEZFN4DFDB6QS` が残った。
 
-## check の結果（提出時の HEAD で実行）
-結果は result.json と報告に書く（この file の後の commit で検査した）。
+## check の結果（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
+- `bash scripts/dev/test-affected.sh`: exit 0（約 3 分。「試験対象の変更なし（docs のみ等）」。scripts の unittest 126 件 OK、repo_health_gate all checks passed）。`--list` は空。
+- `cargo clippy --workspace -- -D warnings`: exit 0。
+- `cargo fmt --all -- --check`: exit 0。
+- `sh scripts/dev/progress-index.sh --check`: exit 0（初めは試行の id と sha256 の hex で落ちたので、summary.json の欄の参照に置き換えた）。
+- 受け入れ条件 0: summary.json の usd_total 3.854948・wall_secs_total 7835・pilot_gate の verdict unknown と g7 fail・usd_missing 0 が `pivot-rerun/raw/grade/pilot-gate.json` と一致（python で照合して True）。
+- `cd pivot-rerun/raw && sha256sum -c SHA256SUMS --quiet`: exit 0。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の path は全て `agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun.md` と `pivot-rerun/` の下。
 
 ## 未解決
 - 試行 2 の grader の判定は、束の出典 s2 が kind `artifact` で path `repos/trial-repo/out/o1.txt`（workspace の根からの path）だったため読めず、rejected になった。

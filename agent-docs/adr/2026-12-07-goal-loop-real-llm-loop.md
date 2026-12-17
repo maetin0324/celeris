@@ -1674,6 +1674,8 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
 - Remote とコンテナの run には渡さない（daemon の exe の dir はその host・file system に無い）。
 - stub も同じ経路を通す: stub の書き手は PATH の `celerisctl` を使い、driver の `build_celerisctl` と `--celerisctl` は撤去する
   （同じ build の celerisctl は D1 の build で daemon の隣にある。旧い直の path の経路を残さない）。撤去は unit stub-e2e が行う。
+  実装（unit stub-e2e）: stub の引数 `--strategy-check` も消した。stub の書き手は検査ごとに PATH で解決した path を記録に残し、
+  `test-strategy-pivot-stub.sh` がそれを `$CARGO_TARGET_DIR/debug/celerisctl` と同じ file かで確かめる（どの knob でも）。
 - 本番でも local の host の worker の run の PATH の先頭が release の bin の dir になる（CoS の run と同じ）。config の変更は無い。
 - 試験: `worker_strategy_check_` を名前に含む試験で、local の host の worker の run の env の PATH の先頭が daemon の exe の dir に
   なり、Remote・コンテナの run には PATH の部分が渡らないことを確かめる（unit worker-env）。直す前は PATH の部分が無く落ちる。
@@ -1729,6 +1731,12 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
   持つ root がある」を足した（既存の snapshot の欄から導く。新しい一覧・状態は足さない）。review 不合格の strategy root を続ける
   root は 9b の `strategy-next` だけが起票するので、replan を出していない root の評価は変わらない。key `strategy_next:<root>` は
   規則 9b と 6b が同じ関数 `strategyNextKey` から作る。
+- stub の手順（unit stub-e2e）: knob `LONG_HORIZON_PILOT_STUB_PIVOT` の値 `returned-reasons`。書き手の 1 回目の v2 は serde では読めるが
+  意味の検査の 3 欄（`change_reason`・`source`・反証の証拠の `references`）が欠ける。欠けを serde の必須の欄にしないのは、読めない文書は
+  trigger に数えられず（`parent_checkpoint::read_document`）、返されている間の旧 root の due が立たないため（serde の欠けの全部を返す
+  ことは D2 の `returned_reason_next_run_all_violations_*` が見る）。driver は返しの 1 行を見てから controller を 1 回起こし、その判断を
+  op `stub_old_root_checkpoint` に写す。2 回目の run は返した理由（run の文脈 `previous_run.returned`）が名指した欄だけを埋め、その判断を
+  待ってから出す。途中評価が起きれば stub の reviewer は `ask_human` を書き、案件は blocked で終わる（規則 6b の条件を外すとそうなる）。
 
 ### D4 事前の確認は試行の daemon の LLM 0 の worker の run で行う
 

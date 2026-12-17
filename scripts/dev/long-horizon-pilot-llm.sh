@@ -204,9 +204,12 @@ else
     [ "${LONG_HORIZON_PILOT_STUB_NO_OUTPUT:-}" != 1 ] || set -- "$@" --stub-no-output
     # 試験用（test-strategy-pivot-stub.sh）: 規則 9b の経路（戦略 v1 の root が review 不合格 → 台本の CoS の v2 → 試行 2）。
     # 値 free-question は次の版の書き手が strategy-approve-v<n> を 7 回目の試行 1 の形の自由文で出す（付記 2026-12-15（pivot-fix7））。
+    # 値 returned-reasons は書き手が欠けた欄が 3 つある版を出し、次の run が返された理由を読んで直す（付記 2026-12-16（pivot-fix8））。
     case "${LONG_HORIZON_PILOT_STUB_PIVOT:-}" in
+        "") ;;
         1) set -- "$@" --stub-pivot ;;
-        free-question) set -- "$@" --stub-pivot=free-question ;;
+        free-question | returned-reasons) set -- "$@" "--stub-pivot=$LONG_HORIZON_PILOT_STUB_PIVOT" ;;
+        *) fail "LONG_HORIZON_PILOT_STUB_PIVOT must be 1, free-question or returned-reasons" ;;
     esac
 fi
 [ "${LONG_HORIZON_PILOT_STUB_FORGE:-}" != 1 ] || set -- "$@" --forge

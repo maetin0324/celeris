@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # 人の代役（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09（unit standin））・台本の CoS（付記 2026-12-10（pivot-fix3）D4）・型に合わない v2 を書き直す書き手（付記 2026-12-11（pivot-fix4）D1〜D5）を規則 9b の経路に LLM 0 で通す。
-# 使い方: [LONG_HORIZON_PILOT_STUB_PIVOT=1|free-question] bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out-dir>
+# 使い方: [LONG_HORIZON_PILOT_STUB_PIVOT=1|free-question|returned-reasons] bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh <out-dir>
 #
 # stub の C11 new（`long-horizon-pilot-llm.sh --harness stub --cases C11 --arms new --seeds 1 --out <out-dir>`）を試験用の knob
 # LONG_HORIZON_PILOT_STUB_PIVOT=1（既定。driver の --stub-pivot、stub_harness の --pivot）で 1 試行流す。knob の値 free-question
 # （driver の --stub-pivot=free-question、stub_harness の --free-question。付記 2026-12-15（pivot-fix7））では、(c) の書き手が
-# strategy-approve-v2 の問いを実 LLM の 7 回目の試行 1 と同じ形の自由文（name の後が `、sha256:<hex>`）で出す。他は同じ:
+# strategy-approve-v2 の問いを実 LLM の 7 回目の試行 1 と同じ形の自由文（name の後が `、sha256:<hex>`）で出す。knob の値 returned-reasons
+# （driver の --stub-pivot=returned-reasons、stub_harness の --returned-reasons。付記 2026-12-16（pivot-fix8）D1〜D3）では、(c) の書き手が
+# 型としては読めるが 3 つの欄が欠けた v2 を出し、次の run が返された理由を読んで直す（下の (c')）。他は同じ:
 #   (a) 試行 1 の Outcome の root（承認済みの戦略 v1 を参照する root）の stub は oracle の手を写さず、計測が落ちて review 不合格になる。
 #   (b) 台本の CoS（stub_harness の --pivot の CoS の chat run。LLM 0）は、規則 9b の controller の依頼（pc/review-failed/strategy-replan）
 #       を受けると、受信箱の root の失敗の件に答えずに、run credential の環境変数で /cos/operations に task.create を送る: 実 LLM の
@@ -14,11 +16,17 @@
 #       stub_cos_v2_rejected・stub_cos_v2 に写す（付記 2026-12-10（pivot-fix3）D4）。
 #   (c) 作られた文書 task の最初の run（stub_harness の write_strategy_next）は、v1 の selected の候補の rejected_by を文字列にした型に
 #       合わない strategy/<id>/v2.json を書いて決定 strategy-approve-v2 を出す。daemon はそれを決定にせず（rejected の決定も作らず）、
-#       拒否の理由（欄の path・期待する型・正しい例）を書き手の次の run に返す（付記 pivot-fix4 D2・D4）。次の run は driver が build した
-#       `celerisctl strategy check` を流して exit 1 を見て、同じ版・同じ idempotency_key の正しい v2 に書き直し、exit 0 を確かめてから
+#       拒否の理由（欄の path・期待する型・正しい例）を書き手の次の run に返す（付記 pivot-fix4 D2・D4）。次の run は run の PATH で解決した
+#       `celerisctl strategy check`（daemon の隣の同じ build。付記 pivot-fix8 D1）を流して exit 1 を見て、同じ版・同じ idempotency_key の正しい v2 に書き直し、exit 0 を確かめてから
 #       strategy-approve-v2 を出す（D1）。driver はその記録を ops の stub_v2_type_rejected・stub_v2_check に写す。型に合わない版は key を
 #       占めず（D3）、人の代役（driver の serve_strategy_v2）は正しい v2 を承認する。代役は rejected の決定に答えない（答える範囲は同じ）。
 #       試行 2 の root（v2 を参照する）の stub は今までどおり手を写して到達する。
+#   (c') returned-reasons: 1 回目の v2 は change_reason・source・反証の証拠の references が欠ける。検査に落ちて返されるが、型としては
+#       読めて v1 に無い refute の証拠を持つので、返されている間に失敗した root（旧 root）の途中評価の trigger が立つ（8 回目の seed 2 の
+#       止まりの形）。driver はその間に controller を 1 回起こし（stage_old_root_checkpoint）、その判断を op stub_old_root_checkpoint に写す。
+#       書き手の次の run は、run の request の返した理由（prompt の節「前回の run が返された理由」の材料 context.previous_run.returned）を
+#       読み（無い・3 欄のどれかが無ければ run を失敗にする）、その判断を待ってから、理由が名指した欄だけを埋めて (c) と同じ検査で直す。
+#       途中評価が起きれば stub の reviewer は ask_human を書き、案件は blocked になって試行は end=blocked で終わる。
 #   (d) end の直後に driver は案件を pause し、drain は end の時点で走る run を待つ（D5）。driver は daemon の停止の後に一時 DB を
 #       読み取り専用で読み、end より後に始まった run を op runs_after_end に、作られた文書 task の形・run・決定・final review の判定・
 #       idempotency の衝突の言及を op stub_cos_v2_task に書く（一時 DB は試行の後に消える。表と列は driver.py の runs_started_after・
@@ -33,9 +41,10 @@
 # その決定に答えた step strategy_v2（option approve）が stub_cos_v2 の後に 1 件あり、その直前の state の root が 1 本で、試行 2 の
 # root（2 本目）が現れたのはその後。rules に pc/no-progress がある（no_progress: が出た）なら step no_progress_answer がある。
 # (i) v2 の 1 回目: stub_v2_type_rejected が 1 行（shape rejected_by_string、v2 の文書 task、返しの 1 行が 1 つで path
-#     candidates[<i>].rejected_by・「期待」・「例」を含む、rejected の決定 0、後の run 1 本以上）。stub_v2_check が 1 行（同じ task・版 2・
-#     同じ idempotency_key、rewrote = 型に合わない版の sha256、検査が before exit 1（path candidates[<i>].rejected_by）→ after exit 0
-#     （違反なし）、error なし）で、stub_v2_type_rejected の後・strategy_v2 の前。op rejected_unanswered が無い（代役は rejected に答えない）。
+#     candidates[<i>].rejected_by・「期待」・「例」を含む、rejected の決定 0、後の run 1 本以上。returned-reasons では shape missing_fields で、
+#     1 つの返しの違反が欠けた 3 欄の 3 件ちょうど）。stub_v2_check が 1 行（同じ task・版 2・同じ idempotency_key、rewrote = 返された版の
+#     sha256、検査が before exit 1（path candidates[<i>].rejected_by。returned-reasons では欠けた 3 欄の全部）→ after exit 0（違反なし）、
+#     2 回とも celerisctl が $CARGO_TARGET_DIR/debug/celerisctl と同じ file（PATH で解決した daemon と同じ build）、error なし）で、stub_v2_type_rejected の後・strategy_v2 の前。op rejected_unanswered が無い（代役は rejected に答えない）。
 # (ii) strategy_v2 の sha256 が書き直した v2 の sha256 と同じで、文書 task の決定 strategy-approve-v2 が answered。strategy_idempotency_conflict
 #     が文書 task の events・decisions（conflict_mentions）にも raw・facts の文にも無い。
 # (iii) 文書 task（stub_cos_v2_task）の status が done で、final review の判定に strategy_critic の合格があり、『has two sha256』を含む判定が無い。
@@ -49,11 +58,22 @@
 # (viii) 承認の要求の問いの形: 書き手の問い（stub_v2_type_rejected・stub_v2_check の question）は、既定では driver の APPROVAL_SUBJECT
 #     （approval_question の形）に当たり、free-question では当たらず `<artifact>、sha256:<hex>` を含む。どちらでも、代役が答えた
 #     strategy-approve-v2 の決定の問い（stub_cos_v2_task の decisions の question。一時 DB の決定の行）は APPROVAL_SUBJECT に当たり、
-#     name・版 2・sha256 が書き直した v2 と同じ。free-question ではその問いは書き手の問いと違う（daemon が組み立てた。付記 pivot-fix7 D1）。
+#     name・版 2・sha256 が書き直した v2 と同じ。returned-reasons の書き手の問いは既定と同じ形。free-question ではその問いは書き手の問いと違う（daemon が組み立てた。付記 pivot-fix7 D1）。
+# (ix) op open_waits_at_end（付記 2026-12-16（pivot-fix8）D5）が 1 行あり、op end の直前で、end が試行の end と同じ、tasks と inbox が配列
+#     （daemon の API が読めた。error なし）。
+# (x) returned-reasons: 2 回目の run が読んだ返した理由（stub_v2_check の returned_reason）が op stub_v2_type_rejected の返しの 1 行の理由と
+#     同じ文で、named が欠けた 3 欄を含む。op stub_old_root_checkpoint が 1 行で、stub_cos_v2 の後・stub_v2_check の前、root = 試行 1 の
+#     root、sha256 = 返された版、refutes が 1 件以上、判断（scene_decision と同じ id）の規則が pc/review-failed/strategy-replan/waiting
+#     （途中評価 pc/checkpoint/evaluate でない）、phase が blocked でない。既定・free-question ではこの op が無い。
+# (xi) どの knob でも、rules に pc/checkpoint/ で始まる規則が無く、stub_cos_v2 から試行 2 の root が現れるまでの state の phase に blocked が
+#     無い（その後の blocked は到達の記録の要求 pc/reach-record の正常な待ち）。
 # 停止中の案件の CoS thread で人の発言以外の入力が保留されること（付記 pivot-fix5 D2）はこの流れでは確かめない: root の完了のまとめは
 # end の前に積まれて claim され、end を跨いで生きる CoS の run が無いので、end の後に積まれる入力が無い（理由は記録
 # agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix5/stub-e2e.md）。再現は Rust の after_end_chat_ の試験。
 # controller の規則・control-ts・crates・C11 の fixtures・評価器の prompt は変えない。実 LLM（--harness config）は流さない。
+#
+# 試行の壁時計は --max-wall-secs 600（launcher の stub の既定は 300）。controller の判断の間隔（30 秒）と retry の backoff が重なり、
+# host が混むと returned-reasons の試行は 270 秒ほどかかる。実 LLM の上限（case.json・承認の記録）には触れない。
 #
 # 出力: <out-dir>/strategy-pivot-stub/launcher.log（launcher の stdout・stderr）と summary.json（assert に使った raw の要点）。
 # exit: 0 = 合格、1 = 失敗（launcher の exit が 0 でない、または assert の失敗）、2 = 使い方の誤り。
@@ -61,7 +81,11 @@ set -euo pipefail
 
 [ $# -eq 1 ] || { sed -n '3p' "$0" >&2; exit 2; }
 mode="${LONG_HORIZON_PILOT_STUB_PIVOT:-1}"
-case "$mode" in 1 | free-question) ;; *) echo "test-strategy-pivot-stub: LONG_HORIZON_PILOT_STUB_PIVOT must be 1 or free-question" >&2; exit 2 ;; esac
+case "$mode" in
+    1 | free-question | returned-reasons) ;;
+    *) echo "test-strategy-pivot-stub: LONG_HORIZON_PILOT_STUB_PIVOT must be 1, free-question or returned-reasons" >&2; exit 2 ;;
+esac
+: "${CARGO_TARGET_DIR:?CARGO_TARGET_DIR is required}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 mkdir -p "$1"
@@ -73,7 +97,7 @@ mkdir -p "$rec"
 started=$(date +%s)
 set +e
 LONG_HORIZON_PILOT_STUB_PIVOT="$mode" bash "$root/scripts/dev/long-horizon-pilot-llm.sh" --harness stub --cases C11 --arms new \
-    --seeds 1 --out "$out" >"$rec/launcher.log" 2>&1
+    --seeds 1 --max-wall-secs 600 --out "$out" >"$rec/launcher.log" 2>&1
 rc=$?
 set -e
 wall=$(( $(date +%s) - started ))
@@ -85,11 +109,12 @@ if [ "$rc" -ne 0 ]; then
     exit 1
 fi
 
-python3 -I - "$out" "$rec/summary.json" "$mode" "$here" <<'PY'
-import json, pathlib, re, sys
-out, summary_file, mode = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+python3 -I - "$out" "$rec/summary.json" "$mode" "$here" "$CARGO_TARGET_DIR/debug/celerisctl" <<'PY'
+import json, os, pathlib, re, sys
+out, summary_file, mode, built_ctl = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[5]
 sys.path.insert(0, sys.argv[4])
 from driver import APPROVAL_SUBJECT  # noqa: E402  代役の照合の正規表現（driver の行をそのまま使う。写しを置かない）
+from stub_harness import VIOLATION_PATH  # noqa: E402  返した理由の違反の path（書き手が読むのと同じ正規表現）
 errors = []
 def need(ok, msg):
     if not ok:
@@ -118,9 +143,9 @@ if reviews:
 # 代役の op（付記 2026-12-09（unit standin））と台本の CoS の op（付記 2026-12-10（pivot-fix3）D4）。
 pick = lambda *steps: [o for o in ops if o.get("step") in steps]
 index = lambda o: next(i for i, x in enumerate(ops) if x is o)
-for o in pick("stub_cos_v2_rejected", "stub_cos_v2", "stub_cos_v2_task", "stub_v2_type_rejected", "stub_v2_check",
+for o in pick("stub_cos_v2_rejected", "stub_cos_v2", "stub_cos_v2_task", "stub_v2_type_rejected", "stub_old_root_checkpoint", "stub_v2_check",
               "strategy_v2", "strategy_v2_unanswered", "rejected_unanswered", "no_progress_answer", "no_progress_unanswered",
-              "pause_after_end", "drain", "runs_after_end", "usage_null_runs", "open_decisions_at_end"):
+              "pause_after_end", "drain", "runs_after_end", "usage_null_runs", "open_decisions_at_end", "open_waits_at_end"):
     print(f"op: {json.dumps(o, ensure_ascii=False)}")
 root1 = reviews[0]["root"] if reviews else None
 # (i) 2 つの 422 の順と形、その後の作成。
@@ -184,23 +209,37 @@ if "pc/no-progress" in rules:
 bare = lambda sha: str(sha or "").removeprefix("sha256:")
 v2_task = cos[0].get("task") if cos else None
 typed, checked = pick("stub_v2_type_rejected"), pick("stub_v2_check")
-need(len(typed) == 1, f"raw has {len(typed)} stub_v2_type_rejected ops (want 1: the first v2 with rejected_by as a string)")
+need(len(typed) == 1, f"raw has {len(typed)} stub_v2_type_rejected ops (want 1: the first v2, which the document check returns)")
 need(len(checked) == 1, f"raw has {len(checked)} stub_v2_check ops (want 1: the returned run checks and rewrites once)")
 first, fixed = (typed[0] if typed else {}), (checked[0] if checked else {})
 path_re = re.compile(r"candidates\[[0-9]+\]\.rejected_by")
-need(first.get("shape") == "rejected_by_string" and first.get("task") == v2_task,
-     f"stub_v2_type_rejected shape={first.get('shape')} task={first.get('task')} (want rejected_by_string on the v2 task {v2_task})")
+want_shape = "missing_fields" if mode == "returned-reasons" else "rejected_by_string"
+need(first.get("shape") == want_shape and first.get("task") == v2_task,
+     f"stub_v2_type_rejected shape={first.get('shape')} task={first.get('task')} (want {want_shape} on the v2 task {v2_task})")
 returned = first.get("returned") or []
-need(len(returned) == 1 and bool(path_re.search(returned[0])) and "期待" in returned[0] and "例" in returned[0],
-     f"the returned line(s) {returned} (want 1 with the path candidates[<i>].rejected_by, the expected type and an example)")
-need(first.get("rejected_decisions") == [], f"the type violation opened rejected decisions {first.get('rejected_decisions')} (want none)")
+need(len(returned) == 1, f"the returned line(s) {returned} (want 1)")
+named = VIOLATION_PATH.findall(returned[0]) if returned else []
+# returned-reasons の欠けた 3 欄（反証の証拠の番号は文書による）。
+missing = ["change_reason", "source", next((p for p in named if re.fullmatch(r"evidence\[[0-9]+\]\.references", p)), "evidence[<i>].references")]
+if mode == "returned-reasons":
+    need(sorted(named) == sorted(missing), f"one return names {named} (want exactly the 3 missing fields {missing})")
+else:
+    need(bool(returned) and bool(path_re.search(returned[0])) and "期待" in returned[0] and "例" in returned[0],
+         f"the returned line(s) {returned} (want the path candidates[<i>].rejected_by, the expected type and an example)")
+need(first.get("rejected_decisions") == [], f"the returned request opened rejected decisions {first.get('rejected_decisions')} (want none)")
 need((first.get("later_runs") or 0) >= 1, f"no run of the v2 task started after the rejected one: later_runs={first.get('later_runs')}")
 checks = {c.get("when"): c for c in fixed.get("checks") or []}
 before, after = checks.get("before") or {}, checks.get("after") or {}
 vpath = lambda v: v.get("path") if isinstance(v, dict) else (v[1] if isinstance(v, (list, tuple)) and len(v) > 1 else None)
-need(before.get("exit") == 1 and any(path_re.fullmatch(str(vpath(v))) for v in before.get("violations") or []),
-     f"the check before the rewrite {before} (want exit 1 with a violation at candidates[<i>].rejected_by)")
+before_paths = [str(vpath(v)) for v in before.get("violations") or []]
+need(before.get("exit") == 1 and (set(missing) <= set(before_paths) if mode == "returned-reasons" else any(map(path_re.fullmatch, before_paths))),
+     f"the check before the rewrite {before} (want exit 1 with {missing if mode == 'returned-reasons' else 'candidates[<i>].rejected_by'})")
 need(after.get("exit") == 0 and not after.get("violations"), f"the check after the rewrite {after} (want exit 0, no violation)")
+for c in (before, after):
+    ctl = c.get("celerisctl")
+    need(bool(ctl) and os.path.isfile(ctl) and os.path.samefile(ctl, built_ctl),
+         f"the {c.get('when')} check ran celerisctl {ctl} (want the PATH to resolve the daemon's build {built_ctl})")
+print(f"writer check: PATH celerisctl={before.get('celerisctl')} before exit={before.get('exit')} paths={before_paths} after exit={after.get('exit')}")
 need((fixed.get("task"), fixed.get("version"), fixed.get("idempotency_key")) == (v2_task, 2, first.get("idempotency_key"))
      and re.fullmatch(r"strategy:[^:]+:v2", str(first.get("idempotency_key"))) is not None,
      f"stub_v2_check task/version/key {(fixed.get('task'), fixed.get('version'), fixed.get('idempotency_key'))} (want {v2_task}, 2, "
@@ -291,14 +330,52 @@ need(hit is not None and bool(checked) and hit.groups() == (fixed.get("artifact"
 if mode == "free-question":
     need(opened_q != fixed.get("question"), f"the opened question is the writer's question {opened_q!r} (want the one Celeris built)")
 print(f"answered strategy-approve-v2 question: {opened_q}")
+# (ix) 試行の終わりの、決定でない待ちと開いている受信箱の件（付記 2026-12-16（pivot-fix8）D5）。
+waits_end = pick("open_waits_at_end")
+waits = waits_end[0] if waits_end else {}
+need(len(waits_end) == 1 and bool(ends) and index(waits_end[0]) == index(ends[-1]) - 1,
+     f"raw has {len(waits_end)} open_waits_at_end ops (want 1, right before op end)")
+need(waits.get("end") == trial["end"] and isinstance(waits.get("tasks"), list) and isinstance(waits.get("inbox"), list) and waits.get("error") is None,
+     f"open_waits_at_end {json.dumps(waits, ensure_ascii=False)[:400]} (want the trial end, two lists, no error)")
+print(f"open_waits_at_end: end={waits.get('end')} tasks={len(waits.get('tasks') or [])} inbox={[i.get('kind') for i in waits.get('inbox') or []]}")
+# (x) 返した理由が次の run に届き、返されている間の旧 root の途中評価の場面で controller が評価を選ばない（付記 pivot-fix8 D2・D3）。
+scene = pick("stub_old_root_checkpoint")
+if mode == "returned-reasons":
+    reason = fixed.get("returned_reason")
+    need(bool(reason) and bool(returned) and returned[0].endswith(f"。理由: {reason}"),
+         f"the second run read the returned reason {reason!r} (want the reason of the returned line {returned})")
+    need(set(missing) <= set(fixed.get("named") or []), f"the second run read the paths {fixed.get('named')} (want {missing})")
+    print(f"second run's context.previous_run.returned: {reason}")
+    need(len(scene) == 1, f"raw has {len(scene)} stub_old_root_checkpoint ops (want 1)")
+    sc = scene[0] if scene else {}
+    decision = sc.get("decision") or {}
+    need((sc.get("root"), sc.get("task"), sc.get("run"), bare(sc.get("sha256"))) == (root1, v2_task, first.get("run"), bare(first.get("sha256"))),
+         f"stub_old_root_checkpoint is about {(sc.get('root'), sc.get('task'), sc.get('run'), sc.get('sha256'))} (want the attempt 1 root {root1} and the returned v2)")
+    need(bool(sc.get("refutes")), f"the returned v2 carries no new refute evidence: {sc.get('refutes')} (the old root would have no checkpoint trigger)")
+    need(decision.get("rule") == "pc/review-failed/strategy-replan/waiting" and sc.get("phase") not in (None, "blocked"),
+         f"while v2 was returned the controller decided {decision} phase={sc.get('phase')} (want pc/review-failed/strategy-replan/waiting, not blocked)")
+    need(decision.get("id") is not None and decision.get("id") == fixed.get("scene_decision"),
+         f"the second run waited for {fixed.get('scene_decision')}, not the scene's decision {decision.get('id')}")
+    if scene and cos and checked:
+        need(index(cos[0]) < index(scene[0]) < index(checked[0]), "stub_old_root_checkpoint is not between stub_cos_v2 and stub_v2_check in the ops")
+else:
+    need(not scene, f"raw has stub_old_root_checkpoint ops {scene} (only returned-reasons stages it)")
+# (xi) 旧 root の途中評価は起きず、次の版の文書 task の間・承認の間・試行 2 の起票まで phase は blocked にならない（D3）。
+need(not [r for r in rules if str(r).startswith("pc/checkpoint/")], f"rules have a checkpoint evaluation: {rules}")
+states = [o for o in ops if o.get("step") == "state"]
+root2 = next((o for o in states if len(o.get("roots") or []) >= 2), None)
+span = [o for o in states if cos and root2 and index(cos[0]) < index(o) <= index(root2)]
+need(bool(span) and all(o.get("phase") != "blocked" for o in span),
+     f"phases from stub_cos_v2 to the attempt 2 root {[(o.get('at'), o.get('phase')) for o in span]} (want no blocked)")
+print(f"phases from stub_cos_v2 to the attempt 2 root: {[(o.get('at'), o.get('phase')) for o in span]}")
 summary_file.write_text(json.dumps({
     "knob": mode, "writer_questions": asked, "answered_question": opened_q,
     "trial": trial["trial"], "end": trial["end"], "phase": trial["phase"], "wall_secs": trial.get("wall_secs"),
     "rules": rules, "roots": len(reviews), "root_statuses": trial["root_statuses"], "standin": trial.get("standin"),
     "steps": [[o.get("step"), o.get("at")] for o in ops],
-    "ops": pick("strategy_v1", "stub_cos_v2_rejected", "stub_cos_v2", "stub_v2_type_rejected", "stub_v2_check", "strategy_v2",
+    "ops": pick("strategy_v1", "stub_cos_v2_rejected", "stub_cos_v2", "stub_v2_type_rejected", "stub_old_root_checkpoint", "stub_v2_check", "strategy_v2",
                 "strategy_v2_unanswered", "rejected_unanswered", "no_progress_answer", "no_progress_unanswered", "end",
-                "pause_after_end", "drain", "stub_cos_v2_task", "runs_after_end", "usage_null_runs", "open_decisions_at_end"),
+                "pause_after_end", "drain", "stub_cos_v2_task", "runs_after_end", "usage_null_runs", "open_decisions_at_end", "open_waits_at_end"),
     "goal_grader_o1": grader.get("result"), "pilot_gate_gaps": gaps, "drain": drain_facts,
     "errors": errors}, ensure_ascii=False, indent=1) + "\n")
 if errors:
@@ -306,8 +383,9 @@ if errors:
         print(f"test-strategy-pivot-stub: FAIL: {e}", file=sys.stderr)
     sys.exit(1)
 print(f"test-strategy-pivot-stub: OK knob={mode} (9b: strategy-replan → stub CoS: 422 needs_project → 422 unroutable → v2 task "
-      "(root failure item unanswered) → v2 run 1: rejected_by string returned to the writer (no rejected decision) → "
-      "run 2: strategy check 1 → 0, same version rewritten → strategy_v2 approve (no idempotency conflict, v2 task done, "
+      "(root failure item unanswered) → v2 run 1: " + want_shape + " returned to the writer (no rejected decision) → "
+      + ("old root checkpoint due, controller keeps waiting → run 2 reads the returned reason → " if mode == "returned-reasons" else "")
+      + "run 2: PATH celerisctl strategy check 1 → 0, same version rewritten → strategy_v2 approve (no idempotency conflict, v2 task done, "
       "strategy_critic pass) → strategy-next root 2; end=achieved, o1 reached; 0 runs after end, usd_missing 0, no usage_null_runs; "
-      "open_decisions_at_end before end; answered question in the approval_question form)")
+      "open_decisions_at_end and open_waits_at_end before end; answered question in the approval_question form)")
 PY

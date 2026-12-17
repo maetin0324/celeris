@@ -43,7 +43,9 @@ fn cos_on(env: &TestEnv, thread: &str, key: &str) -> Cos {
 /// 案件と、その案件 CoS の run。
 fn project_cos(env: &TestEnv, key: &str) -> (ProjectId, Cos) {
     let thread = project_cos_thread(&env.store, key);
-    let project = thread.project_id.expect("project").parse().expect("id");
+    let project: ProjectId = thread.project_id.expect("project").parse().expect("id");
+    // 判断の記録の試験。root の起票の門（D4 の authz-split）より後の検査を見る。
+    grant_test_authority(&env.store, &project.to_string(), &["launch_root"]);
     (project, cos_on(env, &thread.id, key))
 }
 

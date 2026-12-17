@@ -57,8 +57,8 @@ case $input in
     *) want=0 ;;
 esac
 if [ "$want" = 1 ] && mkdir "$d/created" 2>/dev/null; then
-    printf '{"idempotency_key":"ops-r1-e2e-create","expected_revision":null,"reason":"人の依頼を起票する","policy_version":"%s","request":{"method":"POST","path":"/api/v1/tasks","body":%s}}' \
-        "$CELERIS_COS_POLICY_VERSION" "$(cat "$d/task.json")" >"$d/created/request.json"
+    printf '{"idempotency_key":"ops-r1-e2e-create","expected_revision":null,"reason":"人の依頼を起票する","policy_version":"%s","request":{"method":"POST","path":"/api/v1/tasks","body":%s},"basis":%s}' \
+        "$CELERIS_COS_POLICY_VERSION" "$(cat "$d/task.json")" "$(cat "$d/basis.json")" >"$d/created/request.json"
     curl -sS -o "$d/created/response.json" -w '%{http_code}' \
         -H "Authorization: Bearer $CELERIS_COS_RUN_CREDENTIAL" -H 'Content-Type: application/json' \
         --data-binary @"$d/created/request.json" "$CELERIS_API_URL/cos/operations" >"$d/created/status" 2>"$d/created/stderr"
@@ -319,13 +319,15 @@ fn start_daemon() -> Daemon {
         .and_then(|l| l.strip_suffix('"'))
         .expect("loopback listen")
         .to_owned();
-    // 試験だけの追加: 人の token。
+    // 試験だけの追加: 人の token と、採否の門（ADR 2026-12-16-objective-decision-loop D4）の自己改善の累計の上限。
     let human = "ops-r1-e2e-human-token".to_owned();
     fs::write(root.join("human.token"), format!("{human}\n")).expect("human token");
     fs::write(
         &config,
         format!(
-            "{generated}\n[[api.tokens]]\nprincipal = \"human:ops-r1-e2e\"\ntoken_file = {:?}\n",
+            "{generated}\n[[api.tokens]]\nprincipal = \"human:ops-r1-e2e\"\ntoken_file = {:?}\n\
+             \n[project_controller.budget]\nself_improvement_max_usd_total = 1000.0\n\
+             self_improvement_max_attempts = 100\nself_improvement_max_concurrent = 10\n",
             root.join("human.token").display().to_string()
         ),
     )
@@ -448,6 +450,52 @@ fn ops_r1_measure_cos_path_with_stub_harness() {
         .to_string(),
     )
     .expect("task body");
+
+    // 人の message に答える起票は root の起票（`launch_root`）で、CoS は authority の許可を要する（ADR
+    // 2026-12-16-objective-decision-loop D4）。この試験は起票より後の経路を見るので、試験用の許可を案件に置く。
+    {
+        let conn = rusqlite::Connection::open(d.state().join("celeris.db")).expect("db rw");
+        let now = time::OffsetDateTime::now_utc();
+        let fmt = &time::format_description::well_known::Rfc3339;
+        conn.execute(
+            "INSERT INTO authority_grants (id, project_id, scope_kind, scope_ref, action_class, \
+             source_kind, source_ref, granted_by, note, expires_at, budget, created_at) \
+             VALUES ('test-grant-launch-root', ?1, 'project', ?1, 'launch_root', 'human_operation', ?2, \
+             'human:test', 'test fixture', ?3, 10, ?4)",
+            rusqlite::params![
+                project_id,
+                format!("project.controller_put:{project_id}:test-fixture"),
+                (now + time::Duration::days(7)).format(fmt).expect("expiry"),
+                now.format(fmt).expect("now"),
+            ],
+        )
+        .expect("test grant");
+        // 採否の門（D4）: CoS の root の起票は案件の `adopt` の判断を `basis` に引く。この試験は起票より後の経路を見るので、
+        // 試験用の `adopt` を 1 行書き、stub がそれを引く。
+        let adopt = task_core::objective_decisions::append_tx(
+            &conn,
+            &task_core::objective_decisions::ObjectiveEntry {
+                project_id: project_id.clone(),
+                objective_key: "goal:ops-r1-e2e".into(),
+                kind: task_core::objective_decisions::ObjectiveDecisionKind::Adopt,
+                reason: "test fixture: the adopt gate is not the subject of this test".into(),
+                reevaluate_when: None,
+                refs: vec![],
+                fingerprints: vec![],
+                decided_by: "human:test".into(),
+                thread_id: None,
+                run_id: None,
+            },
+            now,
+        )
+        .expect("test adopt");
+        fs::write(
+            d.stub_dir().join("basis.json"),
+            json!({"category": "task_scope", "refs": [{"kind": "decision", "id": adopt.id}]})
+                .to_string(),
+        )
+        .expect("basis");
+    }
 
     // 人の message。
     let (s, posted) = d.call(

@@ -253,17 +253,15 @@ async fn project_cos_controller_owns_launch() {
 #[tokio::test]
 async fn project_cos_refuses_production() {
     let c = project_cos().await;
-    // 自律運営の中（controller が off でない案件）の案件 CoS。
-    c.env
-        .store
-        .project_controller_set_mode(
-            &c.project,
-            ControllerMode::Shadow,
-            None,
-            "human:web",
-            OffsetDateTime::now_utc(),
-        )
-        .expect("mode");
+    // 門の対象の案件は操作の対象から決まる（ADR 2026-12-16-objective-decision-loop D4・I13 の付記）。controller の
+    // 状態行が無い案件の案件 CoS でも同じく断られる（旧い試験は `shadow` の案件だけを見ていた）。
+    assert!(
+        c.env
+            .store
+            .project_controller_state(&c.project)
+            .expect("state")
+            .is_none()
+    );
     let promote = c
         .op(
             "prod-1",
@@ -358,10 +356,20 @@ async fn project_cos_refuses_production() {
     );
 }
 
-/// controller が `off` の案件では、外部公開・不可逆の門は当たらない（I13: 従来の gate のまま）。
+/// controller が `off` の案件でも、外部公開・不可逆の門は当たる（I13 の付記: 対象の案件が決まる操作は mode によらず門を通る）。
 #[tokio::test]
-async fn project_cos_irreversible_gate_only_in_autonomy() {
+async fn project_cos_irreversible_gate_regardless_of_mode() {
     let c = project_cos().await;
+    c.env
+        .store
+        .project_controller_set_mode(
+            &c.project,
+            ControllerMode::Off,
+            None,
+            "human:web",
+            OffsetDateTime::now_utc(),
+        )
+        .expect("mode");
     let resp = c
         .op(
             "off-1",
@@ -371,11 +379,11 @@ async fn project_cos_irreversible_gate_only_in_autonomy() {
             false,
         )
         .await;
-    assert_ne!(
-        resp.json()["code"].as_str(),
-        Some("irreversible_requires_human"),
-        "{}",
-        resp.text()
+    assert_problem(&resp, 422, "irreversible_requires_human");
+    raw(
+        "project_cos_irreversible_gate_regardless_of_mode",
+        "irreversible_requires_human",
+        422,
     );
 }
 

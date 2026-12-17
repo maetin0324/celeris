@@ -416,3 +416,34 @@ WU store・budget・ledger-read・decide-op・facts・review-due の進捗と ma
   （`config/skills/cos-operator/operations.md`）に行が入るまで、`cos/operations.rs` の `AWAITING_SKILL_VERSION` に載る（skills-v15 が行を
   足して消す）。
 - 3 欄が未設定なら `CapUnset`（D3 のとおり）。D3 の案 (c)「費用の上限を置かない」は欄を省いては表せず、大きな値を書く。
+
+### A11 authz-split で実装で決まった細部（WU close の照合、2026-12-17）
+
+WU gate-class・gate-adopt・human-table の進捗と段 impl の統合後の code を照合し、D4 と付記 A9 に無い細部と、D4 の文を改めた所をここに書く
+（記録は `agent-docs/progress/2026-12-16-objective-decision-loop/authz-split.md`）。
+
+- 門は `task_api::cos::goal_guard` の 1 か所のまま。採否は `check`（`launch_adopted`）、実行認可は `authority_gate` が持ち、両方を通らないと
+  実行しない。検査の順（`EXCLUDED` → human_only → `check` → strategy → `authority_gate` → 実行）は変えていない。
+- 拒否の code を 4 つ足した: `root_launch_requires_human`（`launch_root` の許可も `instructed_by` も無い root の起票・accept。取り消せる操作なので
+  `irreversible_requires_human` を使わない）、`root_launch_needs_adopt`（`basis.refs` の `kind = decision` が対象の案件の `adopt` をちょうど 1 つ
+  指さない）、`self_improvement_budget_exceeded`（述語が `Exceeded`。detail に上限の名前 `cap_unset`・`attempts` などを書く）、
+  `human_decision_required`（`ActionClass::HumanRequired`）。
+- `adopt` の参照は既存の `BasisRefKind::Decision`（判断の id）で表す。新しい種類は足していない（docs/api/v1 と web の生成物は変わらない）。
+- 採否の門に入る操作（`instructed_by` の無い CoS の要求）: 本文に `project_id` のある root の `task.create`、案件の task の `task.accept`、
+  付記 A2 の集合に入る案件の root の `task.retry`（A9）。`task.accept` は結び付きを書かない（A1 の書き手は `task.create` だけ）。
+  本文に `project_id` の無い root と案件の無い task の accept は、どの案件の累計にも入らないので採否の門の外にした（`authority_gate` の許可の門は通る）。
+- 結び付きは `handlers::tasks::create_task_adopted_op` が root の保存と同じ transaction で `bind_adopted_root_tx` を呼ぶ。同じ判断に先に結ばれた
+  root があれば 409 `idempotency_key_conflict` で 2 つ目の root を作らない。`create_task_linked_op` の引数は変えていない（`adopted = None`）。
+- `DispatchEnv` に `budget_rates`（`usage` と同じ `[budget_rates]` の単価）と `adopted`（`check` が通した判断の id）を足した。
+  `task_ops::objective_ledger::adopted_lineage_contains` は task-core に公開の読みの口が無いので `write_tx` の中で読む。
+- D4 の「対象の案件が決まらない操作は今までどおり門の外」と ADR 2026-11-04-project-controller の付記（WU gate-class）の同じ文は、
+  人限定の区分について改める: 対象の案件が決まらない操作のうち、分類が `production`（`script_domain.mode_set`・`script_generation.register`・
+  `script_generation.retire` を除く。ADR 2026-11-02-ts-control-layer-boundary 付記 S5-1・S5-4）・`api_authorization`・`external_publish`・
+  `human_required` のものは global の台帳（`task_core::authority::GLOBAL_LEDGER`）で判定する（`goal_guard::gated_without_project`。分類ごとの
+  網羅の `match`）。global の台帳は定型の代答の分類しか許可を持てないので、これらは人の発言の引用（`instructed_by`）だけで通る。
+  `destructive`・`opaque_external_effect`・`launch_root`・`job_wait_extend` の組織の操作は門の外のまま。
+- `standing_rule.create`（人の「今後ずっと」の決定の記録）を `action_class_of` に `HumanRequired` で足した。案件・統括のどちらの thread の
+  CoS も許可では通らず、人の発言の引用だけで通る。
+- `basis` は `cos_operations` の要求の hash にも監査の payload にも入らない（待ちに答える要求だけが payload に写す）。判断と root の対応は
+  結び付きの行が記録する。
+- `handlers/authority.rs` の `AUTHORITY_HUMAN_ONLY` と `task_core::authority` は変えていない（grant の追加・拡張なし）。

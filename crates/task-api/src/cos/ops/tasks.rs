@@ -113,7 +113,7 @@ pub(crate) fn dispatch(
     match matched.action {
         "task.create" => {
             let input = serde_json::from_value(body).map_err(decode)?;
-            audited(crate::handlers::tasks::create_task_op(
+            audited(crate::handlers::tasks::create_task_adopted_op(
                 store,
                 &env.roles,
                 &env.genres,
@@ -122,6 +122,9 @@ pub(crate) fn dispatch(
                 &audit.by(),
                 HumanEpoch::NotCounted,
                 Some(audit),
+                "task.create",
+                None,
+                env.adopted.as_deref(),
             )?)
         }
         "task.accept" | "task.approve" | "task.reject" | "task.cancel" => {

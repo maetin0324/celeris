@@ -114,3 +114,6 @@ config の書き換えは無い。DB の migration も無い（`SCHEMA_VERSION` 
   `cargo nextest run -p task-dispatch -E 'test(admit) | test(tick_cluster_liveness_offtick)'` pass、`cargo fmt --all -- --check` exit 0、
   `cargo clippy --workspace -- -D warnings` exit 0。
 
+- 提出時の HEAD（commit 3 の時点）の `timeout 1260 bash scripts/dev/test-affected.sh`: exit 124（自分で付けた timeout で打ち切り）。repo-health は
+  verdict=pass。nextest は 9390 件中 6559 件の時点で止まり、6547 pass、12 件は打ち切りの SIGTERM（本当の失敗は 0）。完走は reviewer の再実行で
+  確かめる（未確認）。

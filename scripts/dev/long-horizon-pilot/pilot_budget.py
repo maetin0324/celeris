@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """pilot の試行の計画・予算・止める条件（ADR 2026-12-07-goal-loop-real-llm-loop D2・D3 と付記 2026-12-07 unit pilot-loop）。
 
-long-horizon-pilot-llm.sh は判定をせず、この 2 つの subcommand を呼ぶだけ。daemon を使わない（試験は test_pilot_budget.py）。
+long-horizon-pilot-llm.sh は判定をせず、この 3 つの subcommand を呼ぶだけ。daemon を使わない（試験は test_pilot_budget.py）。
 
     python3 -I pilot_budget.py init --ledger <out>/pilot-budget.json --fixtures <dir> --harness stub|config-stub|config \\
         --cases C11,C06 --arms new,old.passive [--seeds 1,2] [--approval <json>] [--max-wall-secs N] [--total-wall-secs N]
     python3 -I pilot_budget.py next --ledger <out>/pilot-budget.json --out <out>
+    python3 -I pilot_budget.py stop --ledger <out>/pilot-budget.json --out <out> --reason route_refused
 
 init: 試行の計画（seed → case → arm）と上限を ledger（`celeris.long-horizon-pilot-budget/1`）に書く。--harness config は
   承認を pilot_gate.check_approval に通し、--total-wall-secs が承認の max_wall_secs を超えれば断る（既定は承認の値。上書きしない）。
@@ -13,6 +14,9 @@ init: 試行の計画（seed → case → arm）と上限を ledger（`celeris.l
 next: 走っていた試行の費用を facts から読む（後の判定: 費用の欠測）→ 次の試行の前の判定（承認の期限、壁時計、累計の USD）→
   次の試行を 1 行 `<case> <arm> <seed> <max_usd_per_day|-> <max_wall_secs> <started_at> <total_wall_secs|-> <expires_at|->` で出す。
   全試行が終われば何も出さない。exit 0 = 次の試行か終わり、3 = 止めた（ledger の stopped_by に理由）、1 = facts が読めない。
+stop: 試行の外で止めた理由（STOP_REASONS。route_refused = driver の exit 4、ADR 2026-12-14-pilot-route-refusal-stop）を書く。
+  走っている試行を next と同じく facts で settle し（費用を usd_spent に足す。欠測は行の missing と stop_detail に残す）、
+  stopped_by に理由を書く。残りの試行は起こさない（以後の next は exit 3）。exit 0 = 書いた、2 = 使い方の誤り・ledger が終わっている。
 stub・config-stub は USD の上限を使わない（max_usd_per_day は `-`、費用は記録だけ）。
 """
 import argparse
@@ -30,7 +34,9 @@ SCHEMA = "celeris.long-horizon-pilot-budget/1"
 HARNESSES = ("stub", "config-stub", "config")
 # 試行の開始の締切は、承認の壁時計の総量から採点と取り込みの余裕を引いた時刻（86400 なら 82800）。
 WALL_MARGIN_SECS = 3600
-STOPS = ("usd_missing", "usd_cap", "wall_cap", "approval_expired", "approval_invalid")
+STOPS = ("usd_missing", "usd_cap", "wall_cap", "approval_expired", "approval_invalid", "route_refused")
+# stop の subcommand が書く理由（試行の外で止めたとき）。route_refused は driver の exit 4（launcher が呼ぶ）。
+STOP_REASONS = ("route_refused",)
 
 
 class UsageError(Exception):
@@ -184,25 +190,48 @@ def stop(ledger, reason, detail, now):
     return 3
 
 
-def advance(ledger, out, now, approval=None):
-    """next の本体。ledger を書き換え、(exit, 出す行) を返す。"""
-    if ledger["stopped_by"] or ledger["ended_at"]:
-        return (3 if ledger["stopped_by"] else 0), None
-    running = [t for t in ledger["trials"] if t["state"] == "running"]
-    for row in running:
+def settle(ledger, out, now):
+    """走っていた試行の費用を facts から読み、行を settled にして usd_spent に足す。後の判定（費用の欠測）に当たれば
+    (理由, 詳細) を返す（無ければ None）。facts が無い試行は、USD の上限を使う harness では欠測、使わない harness では
+    FileNotFoundError（行は facts_missing にしてから投げる）。"""
+    for row in [t for t in ledger["trials"] if t["state"] == "running"]:
         trial = find_trial(out, row)
         facts_path = pathlib.Path(out) / "facts" / f"{trial}.json" if trial else None
         if facts_path is None or not facts_path.is_file():
+            row.update(state="settled", trial=trial, usd=None, missing="facts_missing")
             if ledger["usd_capped"]:
-                row.update(state="settled", trial=trial, usd=None, missing="facts_missing")
-                return stop(ledger, "usd_missing", f"{row['case']} {row['arm']} s{row['seed']}: facts_missing", now), None
+                return "usd_missing", f"{row['case']} {row['arm']} s{row['seed']}: facts_missing"
             raise FileNotFoundError(f"no facts for {row['case']} {row['arm']} seed {row['seed']}")
         usd, missing, hit = stop_after(ledger, json.loads(facts_path.read_text()))
         row.update(state="settled", trial=trial, ended_at=now, usd=usd, missing=missing)
         if hit:
-            return stop(ledger, hit[0], f"{row['case']} {row['arm']} s{row['seed']} ({trial}): {hit[1]}", now), None
+            return hit[0], f"{row['case']} {row['arm']} s{row['seed']} ({trial}): {hit[1]}"
         if usd is not None:
             ledger["usd_spent"] = round(ledger["usd_spent"] + usd, 6)
+    return None
+
+
+def stop_running(ledger, out, now, reason):
+    """stop の本体: 走っている試行を settle し、stopped_by に reason を書く。費用の欠測（後の判定に当たった・facts が無い）も
+    reason で止め、欠測は行の missing と stop_detail に残す。終わった ledger は UsageError。"""
+    if ledger["stopped_by"] or ledger["ended_at"]:
+        raise UsageError(f"the ledger has already ended (stopped_by={ledger['stopped_by']}, ended_at={ledger['ended_at']})")
+    running = [f"{t['case']} {t['arm']} s{t['seed']}" for t in ledger["trials"] if t["state"] == "running"]
+    try:
+        hit = settle(ledger, out, now)
+    except FileNotFoundError as e:
+        hit = ("facts_missing", str(e))
+    detail = f"running: {', '.join(running) or '-'}" + (f"; {hit[0]}: {hit[1]}" if hit else "")
+    stop(ledger, reason, detail, now)
+
+
+def advance(ledger, out, now, approval=None):
+    """next の本体。ledger を書き換え、(exit, 出す行) を返す。"""
+    if ledger["stopped_by"] or ledger["ended_at"]:
+        return (3 if ledger["stopped_by"] else 0), None
+    hit = settle(ledger, out, now)
+    if hit:
+        return stop(ledger, hit[0], hit[1], now), None
     done = len(ledger["trials"])
     if done >= len(ledger["plan"]):
         ledger["ended_at"] = now
@@ -242,6 +271,10 @@ def main(argv=None, clock=time.time):
     n = sub.add_parser("next")
     n.add_argument("--ledger", required=True)
     n.add_argument("--out", required=True)
+    s = sub.add_parser("stop")
+    s.add_argument("--ledger", required=True)
+    s.add_argument("--out", required=True)
+    s.add_argument("--reason", required=True, choices=STOP_REASONS)
     a = p.parse_args(argv)
     now = clock()
     if a.cmd == "init":
@@ -265,6 +298,16 @@ def main(argv=None, clock=time.time):
               f"start_cutoff_secs={ledger['start_cutoff_secs']}", file=sys.stderr)
         return 0
     ledger = json.loads(pathlib.Path(a.ledger).read_text())
+    if a.cmd == "stop":
+        try:
+            stop_running(ledger, a.out, now, a.reason)
+        except UsageError as e:
+            print(f"pilot-budget: {e}", file=sys.stderr)
+            return 2
+        write(a.ledger, ledger)
+        print(f"pilot-budget: stopped_by={ledger['stopped_by']} ({ledger['stop_detail']}) "
+              f"usd_spent={ledger['usd_spent']}", file=sys.stderr)
+        return 0
     approval = None
     if ledger["approval"] is not None:
         try:

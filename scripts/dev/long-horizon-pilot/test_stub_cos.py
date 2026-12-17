@@ -83,6 +83,14 @@ import stub_harness  # noqa: E402
 ROOT = "01ROOTAAAAAAAAAAAAAAAAAAAA"
 DOC1 = "01DOCVAAAAAAAAAAAAAAAAAAAA"
 PID = "P1"
+
+
+def no_route_refusal():
+    """wait_end の route の見張り（pilot_route.watch）を止めない偽物に替える。この試験の偽の DB は events の表を持たない。
+    route を出せない試行の止め方は test_pilot_route.py が全 migration の DB で試す。"""
+    return mock.patch.object(driver.pilot_route, "watch", lambda trial: types.SimpleNamespace(poll=lambda: None))
+
+
 SID = "cx-pilot"
 V1_NAME = f"strategy/{SID}/v1.json"
 OLD_SHA = "a" * 64
@@ -490,7 +498,7 @@ class DriverCopy(unittest.TestCase):
         t.controller = lambda: {"state": {"phase": "waiting" if clock["now"] < 1003 else "achieved"}}
         fake_time = types.SimpleNamespace(time=lambda: clock["now"],
                                           sleep=lambda s: clock.__setitem__("now", clock["now"] + s))
-        with mock.patch.object(driver, "time", fake_time):
+        with mock.patch.object(driver, "time", fake_time), no_route_refusal():
             t.wait_end()
         self.assertEqual(t.end, "achieved")
         self.assertEqual(len(self.steps("stub_cos_v2")), 1)

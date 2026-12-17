@@ -48,15 +48,20 @@
 #   exit 0 のときだけ試行を起こす。違えば実 LLM を起こさず、理由を stderr に 1 行出して exit 1（ADR 2026-12-07-goal-loop-real-llm-loop
 #   の付記 2026-12-16（pivot-fix8）D4。試験は long-horizon-pilot/test_worker_env_probe.py）。`--harness stub` では流さない。
 # - 本番の DB・daemon・config・release に触れない（--state-root が本番の dir なら driver が断る）。
+# - 試行の daemon が task の run の route を出せなくなったら（承認の account の枠切れなど）、driver が op route_refused を
+#   `<out>/ops/route-refused-<case>-<arm>-s<seed>.json` と `<out>/ops/<trial>.json` に書いて試行を end=route_refused で終え、
+#   exit 4 で返す。この script は pilot_budget.py stop --reason route_refused で ledger に止めた理由を書き（その試行の費用は
+#   facts から usd_spent に足す）、残りの試行を起こさず、終わった試行を採点して exit 4（ADR 2026-12-14-pilot-route-refusal-stop）。
 # - 試行ごとに stderr へ 1 行 `long-horizon-pilot-llm: trial <case> <arm> s<seed> end=<end> phase=<phase> roots=<statuses>
-#   wall=<秒> goal_grader=<o>:<result>,...` を出す（driver.py の end_line。end は achieved・cancelled・blocked・quiet・wall_limit）。
+#   wall=<秒> goal_grader=<o>:<result>,...` を出す（driver.py の end_line。end は driver の END_VALUES）。
 #   stub・config-stub で end=wall_limit の試行があれば、全試行の raw を書いて採点した後に exit 1（切られた模擬の試行を確認の
 #   合格にしない。ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 trial-cut）。--harness config の壁時計の停止は
 #   承認の上限で止まることなので、この判定はしない（exit は下の 3 の意味のまま）。
 # exit: 0 = 全試行が終わり採点できた（--harness config は gate も pass）、1 = 失敗（stub・config-stub の試行が壁時計で
 #       切られたとき、事前の確認が通らないときを含む）、2 = 使い方の誤り・承認が無い・
 #       case.json に上限が無い、3 = 止める条件で止めた（pilot-budget.json の stopped_by）か、--harness config で gate が
-#       pass でない（欠測・上限超え・拒否など。pilot-gate.json を読む）。
+#       pass でない（欠測・上限超え・拒否など。pilot-gate.json を読む）、4 = 試行の daemon が route を出せず止めた（op route_refused
+#       を読む。gate の結果は pilot-gate.json）。判定の順は exit 1（stub・config-stub の end=wall_limit）→ 4 → 3。
 set -euo pipefail
 
 usage() { sed -n '3,6p' "$0" >&2; exit 2; }
@@ -217,6 +222,7 @@ fi
 # （ADR 2026-11-06-cos-run-launch-accounting-and-drain D3）は最初の試行の開始から数え、全試行が同じ総量を分け合う。
 stopped=0
 cut=""
+route_refused=""
 while :; do
     set +e
     line="$(python3 -I "$budget" next --ledger "$ledger" --out "$out")"
@@ -236,18 +242,28 @@ EOF
     [ "$expires" = - ] || trial_args="$trial_args --approval-expires-at $expires"
     name="$case-$arm-s$seed"
     echo "long-horizon-pilot-llm: seed $seed case $case arm $arm (max_usd_per_day=$trial_usd max_wall_secs=$trial_wall)" >&2
+    rc=0
     python3 -I "$root/scripts/dev/long-horizon-pilot/driver.py" --state "$work/$name" --out "$out" \
         --fixtures "$root/tests/fixtures/long-horizon" --bundle "$work/bundle" --celeris "$bin/celeris" \
         --script-deploy "$bin/script-deploy" --case "$case" --arm "$arm" --seed "$seed" --max-wall-secs "$trial_wall" \
-        $trial_args "$@" >"$work/$name.log" 2>&1 || {
-        # 落ちた試行も log を raw に写す（$work は終わりに消える。ops の全文は driver が $out/ops/$name.at-exit.json に書く）
-        mkdir -p "$out/ops"; cp "$work/$name.log" "$out/ops/$name.log"; tail -40 "$work/$name.log" >&2
-        fail "trial $case $arm seed $seed failed (log and ops: $out/ops/$name.log, $out/ops/$name.at-exit.json)"; }
-    cp "$work/$name.log" "$out/ops/$name.log"
+        $trial_args "$@" >"$work/$name.log" 2>&1 || rc=$?
+    # 試行の log は driver の exit によらず raw に写す（$work は終わりに消える。落ちた試行の ops の全文は driver が
+    # $out/ops/$name.at-exit.json に書く）。exit 4 は route を出せず止めた試行で、facts と summary の行は書かれている。
+    mkdir -p "$out/ops"; cp "$work/$name.log" "$out/ops/$name.log"
+    case "$rc" in
+        0|4) ;;
+        *) tail -40 "$work/$name.log" >&2
+           fail "trial $case $arm seed $seed failed (exit $rc; log and ops: $out/ops/$name.log, $out/ops/$name.at-exit.json)" ;;
+    esac
     summary="$(sed -n 's/^pilot: summary //p' "$work/$name.log")"
     [ -n "$summary" ] || fail "trial $case $arm seed $seed wrote no summary line (see $out/ops/$name.log)"
     echo "long-horizon-pilot-llm: $summary" >&2
     case "$summary" in *" end=wall_limit "*) cut="$cut $name" ;; esac
+    if [ "$rc" -eq 4 ]; then
+        python3 -I "$budget" stop --ledger "$ledger" --out "$out" --reason route_refused || fail "pilot_budget.py stop failed"
+        route_refused="$name"
+        break
+    fi
 done
 if ! ls "$out"/facts/*.json >/dev/null 2>&1; then
     [ "$stopped" -eq 0 ] || { echo "long-horizon-pilot-llm: stopped before any trial finished: $ledger" >&2; exit 3; }
@@ -263,6 +279,11 @@ set -e
 case "$gate_rc" in 0|1|3) ;; *) fail "pilot_gate.py judge failed (exit $gate_rc)" ;; esac
 if [ "$harness" != config ] && [ -n "$cut" ]; then
     fail "wrote $out (harness $harness), but trials were cut by the wall limit (end=wall_limit):$cut"
+fi
+if [ -n "$route_refused" ]; then
+    echo "long-horizon-pilot-llm: wrote $out (harness $harness), but trial $route_refused stopped: the trial daemon could not" \
+        "route a run (op route_refused in $out/ops/route-refused-$route_refused.json; stopped_by=route_refused in $ledger)" >&2
+    exit 4
 fi
 if [ "$stopped" -eq 1 ]; then
     echo "long-horizon-pilot-llm: wrote $out (harness $harness), but stopped before the remaining trials: $ledger" >&2

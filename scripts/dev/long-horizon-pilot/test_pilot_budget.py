@@ -9,6 +9,10 @@
 (5) --total-wall-secs が承認の max_wall_secs を超えれば断り、承認の値で上書きしない。前の script は承認の max_usd を
 試行ごとの上限にそのまま渡し、試行の間で費用・期限を見なかったので、既存の試験（test_pilot_gate.py は終わった後の judge だけ、
 test-pilot-drain.sh は試行の中の期限だけ）ではこれらを検出できない。
+(6) stop --reason route_refused（ADR 2026-12-14-pilot-route-refusal-stop。launcher が driver の exit 4 で呼ぶ）は、走っている試行を
+facts で settle して費用を usd_spent に足し、stopped_by に理由を書き、以後の next は試行を起こさない（exit 3）。費用の欠測は
+0 として足さず行の missing と stop_detail に残す。STOPS は理由を含む。これまでの launcher は exit 4 で next を呼ばずに抜け、
+試行の行が running のまま usd_spent にその費用が入らなかった（進捗 2026-12-14-pilot-route-refusal-stop の未解決 1）。
 """
 import contextlib
 import io
@@ -82,6 +86,13 @@ class Pilot:
                                                                     "cost_usd": usd}}]
         (self.out / "facts" / f"{trial}.json").write_text(json.dumps(
             {"case": case, "seed": int(seed), "usage": usage, "invocations": invocations}))
+
+    def stop(self, now, reason="route_refused"):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = b.main(["stop", "--ledger", str(self.ledger), "--out", str(self.out), "--reason", reason],
+                        clock=lambda: now)
+        return rc, err.getvalue()
 
     def state(self):
         return json.loads(self.ledger.read_text())
@@ -248,6 +259,60 @@ class Stops(Base):
         self.assertEqual(p.next(T0 + 1)[0], 3)
         self.assertEqual(p.next(T0 + 2), (3, ""))
         self.assertEqual(len(p.state()["trials"]), 1)
+
+
+class StopRouteRefused(Base):
+    def test_stop_settles_the_running_trial_and_starts_no_more(self):
+        p = Pilot(self.tmp.name)
+        p.init(cases="C11,C06", arms="new")
+        _, line = p.next(T0)
+        p.finish(line, usd=1.5)
+        _, line = p.next(T0 + 10)  # C06 new が走る。driver が route を出せず止めた（exit 4）
+        p.finish(line, usd=0.25)
+        rc, err = p.stop(T0 + 20)
+        self.assertEqual(rc, 0, err)
+        s = p.state()
+        self.assertIn("route_refused", b.STOPS)
+        self.assertEqual((s["stopped_by"], s["stop_detail"], s["ended_at"]), ("route_refused", "running: C06 new s1", T0 + 20))
+        self.assertEqual(s["usd_spent"], 1.75)
+        self.assertEqual([(t["state"], t["usd"]) for t in s["trials"]], [("settled", 1.5), ("settled", 0.25)])
+        self.assertEqual(p.next(T0 + 30), (3, ""))
+        self.assertEqual(len(p.state()["trials"]), 2)
+
+    def test_stop_keeps_an_unknown_cost_out_of_the_sum(self):
+        p = Pilot(self.tmp.name)
+        p.init(cases="C11", arms="new")
+        _, line = p.next(T0)
+        p.finish(line, usd=None, missing="worker=1")
+        self.assertEqual(p.stop(T0 + 5)[0], 0)
+        s = p.state()
+        self.assertEqual((s["stopped_by"], s["usd_spent"], s["trials"][0]["usd"]), ("route_refused", 0.0, None))
+        self.assertIn("collect_usage=worker=1", s["trials"][0]["missing"])
+        self.assertIn("usd_missing", s["stop_detail"])
+
+    def test_stop_without_facts_records_facts_missing(self):
+        for harness in ("config", "stub"):
+            with self.subTest(harness=harness):
+                p = Pilot(pathlib.Path(self.tmp.name) / harness)
+                p.init("--max-wall-secs", "300", harness=harness, cases="C11", arms="new")
+                p.next(T0)
+                self.assertEqual(p.stop(T0 + 5)[0], 0)
+                s = p.state()
+                self.assertEqual((s["stopped_by"], s["trials"][0]["missing"]), ("route_refused", "facts_missing"))
+
+    def test_stop_refuses_an_ended_ledger_and_unknown_reasons(self):
+        p = Pilot(self.tmp.name)
+        p.init(cases="C11,C06", arms="new")
+        _, line = p.next(T0)
+        p.finish(line, usd=60.0)
+        self.assertEqual(p.next(T0 + 1)[0], 3)  # usd_cap
+        rc, err = p.stop(T0 + 2)
+        self.assertEqual(rc, 2)
+        self.assertIn("already ended", err)
+        self.assertEqual(p.state()["stopped_by"], "usd_cap")
+        with self.assertRaises(SystemExit) as cm:
+            p.stop(T0 + 3, reason="usd_cap")  # 理由は STOP_REASONS だけ
+        self.assertEqual(cm.exception.code, 2)
 
 
 class Init(Base):

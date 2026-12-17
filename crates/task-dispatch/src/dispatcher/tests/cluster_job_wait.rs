@@ -167,7 +167,8 @@ fn setup(
     let adapter = Arc::new(ScriptedAdapter::new(script));
     let mut d = dispatcher_with_test_clock(store.clone(), adapter.clone(), 1, true);
     // 試験の組織では実 ssh を打たない（クラスタの接続確認も偽物）。
-    d.set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
+    d.cluster()
+        .set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
     d.config.clusters.insert(
         "sirius".into(),
         cluster(task_core::cluster_job::ClusterJobWaitLimits::new(30, 3600)),
@@ -734,7 +735,8 @@ async fn a_leaf_unit_waits_alone_and_liveness_names_the_wait() {
         seen: Arc::new(StdMutex::new(Vec::new())),
     });
     let mut d = tree_dispatcher(&store, adapter.clone());
-    d.set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
+    d.cluster()
+        .set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
     d.config.clusters.insert(
         "sirius".into(),
         cluster(task_core::cluster_job::ClusterJobWaitLimits::new(30, 7200)),
@@ -1375,7 +1377,8 @@ async fn queued_job_wakes_once_across_rewait_with_scheduling_evidence() {
             poll_failure_wake_secs: task_core::cluster_job::default_poll_failure_wake_secs(),
         }),
     );
-    d.set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
+    d.cluster()
+        .set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
     d.set_cluster_job_poller(poller);
     advance(&d, 59);
     d.tick().unwrap();
@@ -1438,7 +1441,8 @@ async fn partial_failure_resumes_v2_and_v3_work_units() {
             seen: Arc::new(StdMutex::new(Vec::new())),
         });
         let mut d = tree_dispatcher(&store, adapter.clone());
-        d.set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
+        d.cluster()
+            .set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
         d.config
             .clusters
             .insert("sirius".into(), cluster(Default::default()));
@@ -1611,7 +1615,8 @@ fn wait_decision_setup<A: WorkerAdapter + 'static>(
     let root_id = root.id;
     store.create_task(&root, vec![]).unwrap();
     let mut d = tree_dispatcher(&store, adapter.clone());
-    d.set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
+    d.cluster()
+        .set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
     d.config.clusters.insert(
         "sirius".into(),
         cluster(task_core::cluster_job::ClusterJobWaitLimits::new(30, 7200)),

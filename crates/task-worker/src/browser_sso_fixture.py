@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import ssl
 import threading
+import time
 from urllib.parse import parse_qs
 
 class Handler(BaseHTTPRequestHandler):
@@ -29,6 +30,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send('', 302, other_origin + '/bounce')
         elif self.path == '/bounce':
             self.send('', 302, idp_origin + '/relay?execution=e1s1')
+        elif self.path.startswith('/slow?s='):
+            # A login page whose first response is late (ADR 2026-12-16-trusted-login-navigation-reply-wait).
+            time.sleep(float(self.path.split('=', 1)[1]))
+            self.send('''<body><form method=post action=/submit><input name=j_password type=password><button name=_eventId_proceed>Login</button></form>''')
         else:
             self.send('<body>Loading Session Information')
 

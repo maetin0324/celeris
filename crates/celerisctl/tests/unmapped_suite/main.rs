@@ -4,4 +4,5 @@
 mod common;
 
 mod pipe;
+mod release_notes_script;
 mod skills_import;

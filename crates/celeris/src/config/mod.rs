@@ -744,6 +744,17 @@ impl Config {
                 "retry_backoff_max_secs must be >= retry_backoff_base_secs".into(),
             ));
         }
+        // ADR 2026-12-16-reviewer-infra-backoff D1: 0 は「待ちなし」の切替にしない（障害の間に reviewer run を使い切る）。
+        let (base, max) = (
+            self.review.reviewer_backoff_base_secs,
+            self.review.reviewer_backoff_max_secs,
+        );
+        if base == 0 || max < base {
+            return Err(ConfigError::Invalid(
+                "[review] reviewer_backoff_base_secs must be >= 1 and <= reviewer_backoff_max_secs"
+                    .into(),
+            ));
+        }
         proxy::validate(&self.llm_proxy)?;
         // ADR-0056 D1（Phase 78）: `auth = "none"` は loopback だけ、`client` は `none` のときだけ。
         self.mcp

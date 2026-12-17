@@ -1708,6 +1708,8 @@ async fn target_sync_pre_review_sync_remote_records_skip_without_local_git() {
     );
 }
 
+/// 同期の衝突で統合の repair の WU を起こした task。完了処理の git は試験の中で切れない上限で走る（§25 の `limits.rs` だけが、
+/// 確かめる段の上限を短くする）。
 pub(super) fn exhausted_fixture(
     adapter: Arc<dyn WorkerAdapter>,
 ) -> (
@@ -1728,6 +1730,7 @@ pub(super) fn exhausted_fixture(
     set_check(&mut task, ":".into());
     store.insert(&task).unwrap();
     let mut d = worktree_dispatcher(store.clone(), adapter, ws.path(), None);
+    d.test_hooks.repair_git_limits = Some(super::hooks::REPAIR_GIT_NEVER_CUT);
     let wt = d.local_worktree_for(&task).unwrap();
     wt.ensure_blocking().unwrap();
     let before = commit_file(&wt.dir, "README.md", "task\n");
@@ -1820,14 +1823,13 @@ async fn integration_repair_exhausted_result_untrusted_rolls_back_before_sha_onc
         .into_iter()
         .find(|u| u.key == "integration-repair-1")
         .unwrap();
-    let (fallback, duplicate) = d
-        .integration_repair_exhaustion(
-            &task,
-            &repair,
-            task_core::IntegrationRepairExhaustReason::ResultUntrusted,
-            None,
-        )
-        .unwrap();
+    let (fallback, duplicate) = crate::repair_finish::exhaustion_record(
+        &store.events_for(task.id).unwrap(),
+        &repair.id,
+        task_core::IntegrationRepairExhaustReason::ResultUntrusted,
+        None,
+    )
+    .unwrap();
     assert!(fallback);
     assert!(duplicate.is_none());
     assert_eq!(store.get(task.id).unwrap().unwrap().attempts, task.attempts);

@@ -252,6 +252,22 @@ enum WorkspaceCleanupJob {
         repo: PathBuf,
         worktree: PathBuf,
     },
+    /// ADR 2026-12-13-tick-git-nfs-stall §29: 段の統合が済んだ WU と木の子の worktree を消す（ブランチは残す）。統合の完了を
+    /// 書いた tick が積む。
+    RemoveIntegrated {
+        task_id: TaskId,
+        worktrees: Vec<IntegratedWorktree>,
+    },
+}
+
+/// §29: 段の統合の後に消す worktree（WU のものか、取り込んだ木の子のもの）。
+#[derive(Debug, Clone)]
+pub(crate) struct IntegratedWorktree {
+    /// その worktree を使った unit の key。
+    pub(crate) unit_key: String,
+    /// 木の子の worktree なら子の id（`None` は WU の worktree）。
+    pub(crate) child_id: Option<TaskId>,
+    pub(crate) worktree: task_worker::local_worktree::LocalWorktree,
 }
 
 /// §17: 片付けの blocking worker（同時に 1 本）。process 内の導出値で、状態の正本は store と git。再起動で失われる
@@ -372,6 +388,9 @@ fn run_workspace_cleanup(store: &SqliteStore, jobs: Vec<WorkspaceCleanupJob>) {
                     tracing::warn!(%task_id, error = %e, "workspace cleanup: could not record the uncommitted changes");
                 }
             }
+            WorkspaceCleanupJob::RemoveIntegrated { task_id, worktrees } => {
+                remove_integrated_worktrees(store, task_id, &worktrees);
+            }
             WorkspaceCleanupJob::RemoveEvalWorktree {
                 trial_id,
                 repo,
@@ -389,6 +408,41 @@ fn run_workspace_cleanup(store: &SqliteStore, jobs: Vec<WorkspaceCleanupJob>) {
                     Err(e) => {
                         tracing::warn!(%trial_id, worktree = %worktree.display(), error = %e, "eval trials: could not remove the work tree");
                     }
+                }
+            }
+        }
+    }
+}
+
+/// §29: 段の統合が済んだ worktree を消す（片付けの worker の本体）。WU の worktree は、消す時点で同じ key の終端でない WU
+/// （replan が同じ key で作り直した WU など。同じ path を使う）が task にあれば残す（store を読めなければ残す）。done・superseded・
+/// cancelled の WU だけなら消す（replan で外れた WU の worktree も、base と同じく段の統合の後に消える）。木の子の worktree は
+/// 子ごとの path なので確かめずに消す。失敗は今までと同じ warn だけ。
+fn remove_integrated_worktrees(
+    store: &SqliteStore,
+    task_id: TaskId,
+    worktrees: &[IntegratedWorktree],
+) {
+    let units = store.work_units_for(task_id);
+    for w in worktrees {
+        if w.child_id.is_none() {
+            let in_use = units.as_ref().map_or(true, |units| {
+                units
+                    .iter()
+                    .any(|u| u.key == w.unit_key && !u.status.is_terminal())
+            });
+            if in_use {
+                tracing::info!(%task_id, work_unit = %w.unit_key, "kept the work unit worktree: a unit with the same key is not terminal");
+                continue;
+            }
+        }
+        if let Err(e) = crate::integration::remove_wu_worktree(&w.worktree) {
+            match w.child_id {
+                Some(child_id) => {
+                    tracing::warn!(%task_id, work_unit = %w.unit_key, %child_id, error = %e, "could not remove the child task's worktree after integration (ADR-0079 D6)");
+                }
+                None => {
+                    tracing::warn!(%task_id, work_unit = %w.unit_key, error = %e, "could not remove the work unit worktree after integration");
                 }
             }
         }
@@ -1048,6 +1102,19 @@ impl<C> HostMaintenance<C> {
                 repo: repo.to_path_buf(),
                 worktree,
             });
+    }
+
+    /// §29: 段の統合が済んだ worktree の片付けを片付けの worker に回す（次の片付けの段で起こす。空なら何もしない）。
+    pub(crate) fn queue_integrated_worktree_removal(
+        &self,
+        task_id: TaskId,
+        worktrees: Vec<IntegratedWorktree>,
+    ) {
+        if worktrees.is_empty() {
+            return;
+        }
+        self.workspace_cleanup
+            .queue(WorkspaceCleanupJob::RemoveIntegrated { task_id, worktrees });
     }
 
     /// §23: 評価 run の起動の worktree の用意（`Dispatcher::start_eval_trial` が試行ごとに答えを取る）。

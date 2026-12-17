@@ -162,7 +162,15 @@ fn describe(cmd: &Command) -> String {
 /// 子が終われば回収する（zombie を残さない）。呼び出し元を `timeout + KILL_GRACE` を超えて止めない。
 ///
 /// `scope` は `git -C <dir>` の dir。子を回収する前に切り離したら、回収するまで [`detached_in`] に数える（ADR §19）。
-fn run(mut cmd: Command, timeout: Duration, scope: Option<&Path>) -> Option<CmdOutput> {
+///
+/// `started` は子を起こした直後（終了待ちの thread を起こす前なので、子はまだ回収されていない）に子の pid で 1 回呼ぶ
+/// （[`git_reporting_pid`]）。
+fn run(
+    mut cmd: Command,
+    timeout: Duration,
+    scope: Option<&Path>,
+    started: Option<&mut dyn FnMut(u32)>,
+) -> Option<CmdOutput> {
     use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -182,6 +190,9 @@ fn run(mut cmd: Command, timeout: Duration, scope: Option<&Path>) -> Option<CmdO
     std::thread::spawn(move || {
         let _ = err_tx.send(Part::Stderr(read_all(err_pipe)));
     });
+    if let Some(started) = started {
+        started(pid);
+    }
     // 終了待ちは専用 thread の `wait()`。固定間隔の poll はしない。
     let fate = std::sync::Arc::new(AtomicU8::new(CHILD_RUNNING));
     let scope = scope.map(Path::to_path_buf);
@@ -304,6 +315,28 @@ pub fn git_with_env(
     extra_env: &[(&str, &str)],
     timeout: Duration,
 ) -> Option<CmdOutput> {
+    run(git_command(dir, args, extra_env), timeout, Some(dir), None)
+}
+
+/// [`git`] と同じ起動（上限・group ごとの打ち切り・切り離し）で、子を起こした直後（終わりを待つ前）に子の pid を `started` に
+/// 1 回渡す。子は自分の process group の長なので、pid は group の番号でもある。子の生死を process の外（file）に残す呼び出し元が
+/// 使う（評価 run の用意の印。ADR 2026-12-13-tick-git-nfs-stall §26）。
+pub fn git_reporting_pid(
+    dir: &Path,
+    args: &[&str],
+    timeout: Duration,
+    started: &mut dyn FnMut(u32),
+) -> Option<CmdOutput> {
+    run(
+        git_command(dir, args, &[]),
+        timeout,
+        Some(dir),
+        Some(started),
+    )
+}
+
+/// `git -C <dir>` の command（[`git_with_env`] の環境の規則）。起こした回数を dir ごとに数える。
+fn git_command(dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Command {
     count_git_spawn(dir);
     let mut cmd = Command::new("git");
     cmd.arg("-C")
@@ -326,7 +359,7 @@ pub fn git_with_env(
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
-    run(cmd, timeout, Some(dir))
+    cmd
 }
 
 /// 試験用の注入点（ADR 2026-10-21-task-list-opt-in-integrations D4）: `git -C <dir>` を起こした回数を
@@ -363,7 +396,7 @@ pub fn run_with_timeout(
 ) -> Option<CmdOutput> {
     let mut cmd = Command::new(program);
     cmd.current_dir(dir).args(args);
-    run(cmd, timeout, None)
+    run(cmd, timeout, None, None)
 }
 
 fn git_ok(dir: &Path, args: &[&str]) -> bool {
@@ -1433,7 +1466,7 @@ fn gh(gh_path: &str, repo: &Path, args: &[&str], timeout: Duration) -> Option<Cm
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("NO_COLOR", "1")
         .args(args);
-    run(cmd, timeout, None)
+    run(cmd, timeout, None, None)
 }
 
 static GH_AUTH: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
@@ -1699,7 +1732,7 @@ mod run_wait_tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "echo out; echo err >&2; exit 3"]);
         let started = std::time::Instant::now();
-        let out = run(cmd, Duration::from_secs(60), None).unwrap_or_else(|| panic!("spawn"));
+        let out = run(cmd, Duration::from_secs(60), None, None).unwrap_or_else(|| panic!("spawn"));
         assert!(started.elapsed() < Duration::from_secs(30));
         assert!(!out.timed_out);
         assert!(!out.ok);
@@ -1716,7 +1749,7 @@ mod run_wait_tests {
             "-c",
             "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2",
         ]);
-        let out = run(cmd, Duration::from_secs(60), None).unwrap_or_else(|| panic!("spawn"));
+        let out = run(cmd, Duration::from_secs(60), None, None).unwrap_or_else(|| panic!("spawn"));
         assert!(out.ok, "{}", out.why());
         assert_eq!(out.stdout.len(), 1 << 20);
         assert_eq!(out.stderr.len(), 1 << 20);

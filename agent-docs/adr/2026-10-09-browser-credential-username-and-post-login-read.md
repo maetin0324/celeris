@@ -535,7 +535,8 @@ manaba の link のどの dialog かは本番の頁を見ていないので確�
 決定:
 
 1. agent の command（とその gate の検査）は Chrome の返事を最大 25 秒待つ（`AGENT_TIMEOUT`。agent-browser 自身の command
-   timeout より短い）。controller 自身の操作は従来の 5 秒のまま。待つ間は controller の lock を持つので、Live View の frame は
+   timeout より短い）。controller 自身の操作は従来の 5 秒のまま
+   （trusted login が文書を待つ間だけは、login の期限 15 秒まで。ADR 2026-12-16-trusted-login-navigation-reply-wait D1）。待つ間は controller の lock を持つので、Live View の frame は
    その間止まる。
 2. 待ちが期限を越えたら固定 token を記録する: `Controller.reply!cdp_reply_timeout`、agent の頁の document の応答が来ていなければ
    `Controller.seenWhileWaiting!document_response_pending`、待つ間に Chrome が告げたもの（`navigation_requested`・

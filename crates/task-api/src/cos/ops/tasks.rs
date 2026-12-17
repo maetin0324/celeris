@@ -99,6 +99,11 @@ pub(crate) const EXCLUDED: &[(&str, &str, &str)] = &[
         "/api/v1/tasks/{id}/integrations/{repo}/reopen",
         "integration_human_decision: reopen is an explicit human disposition and requires the admin credential",
     ),
+    (
+        "POST",
+        "/api/v1/tasks/{id}/work-units/{wu_id}/retry",
+        "human_only: ADR 2026-12-16-blocked-infra-unit-retry D1。基盤の失敗で止まった unit のやり直しは画面・API の管理 token の主体だけ。CoS は子の rereview・reopen を使う（unit は子を追う）。",
+    ),
 ];
 
 pub(crate) fn dispatch(

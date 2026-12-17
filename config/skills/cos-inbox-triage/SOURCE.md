@@ -52,3 +52,8 @@ license: このリポジトリと同じ（外部の license は無い）
 - 2026-11-12（ADR 2026-11-12-discord-person-or-operator）: 推奨が人に残す選択肢でなければ人に回さず、CoS が推奨を答えて人の部分を
   `answer.note` で後の問いにする規則（§0・§3）、escalation packet の `reserved_options`（§6）、送る直前の再確認と古い revision の
   閉じ方（§7）を足した。policy_version を 13 に上げた。config の `[cos.triage] policy_version` の既定も "13"。
+- 2026-12-16（ADR 2026-12-15-reviewer-not-judged-failure 付記 A5）: §3 の answer の箇条に、reviewer が判定できなかった failed の件の
+  答え方を足した（推奨が `rereview` の件は `task_scope` で `rereview` を答え、refs に同 ADR を入れる。`review_rework` の `reopen`・`retry` は
+  使わない。供給側の上限の件も cooldown を待たずに答える。推奨の無い未判定の件は `operator` へ escalate する。attempts が残る task と
+  木の子の扱いは ADR 2026-12-15-reviewer-not-judged-no-worker-rerun の D1・D4 に合わせた）。(e) の除外の注記からこの箇条を指した。
+  policy_version を 14 に上げた。config の `[cos.triage] policy_version` の既定も "14"。

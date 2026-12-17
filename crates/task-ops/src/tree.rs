@@ -545,9 +545,29 @@ pub const CHILD_INFRA_RETRY_REASON: &str = "child_infra_retry";
 /// D9（Phase R2b）: 基盤の失敗の作り直しも失敗して unit を `blocked(infra)` にしたときの reason。
 pub const CHILD_INFRA_FAILED_REASON: &str = "child_infra_failed";
 
+/// ADR 2026-12-16-blocked-infra-unit-retry D2: 人が `blocked(infra)` の unit をやり直したときの reason（`blocked → running`）。
+pub const CHILD_INFRA_MANUAL_RETRY_REASON: &str = "child_infra_manual_retry";
+/// 同 ADR D4: `blocked(infra)` の unit の子が直接 rereview・reopen され、unit が子を追ったときの reason（`blocked → running`）。
+pub const CHILD_RESUMED_REASON: &str = "child_resumed";
+
 /// D9（Phase R2b）: 直近の `ExecutionPlanned`（replan の版）より後で、この unit の子を基盤の失敗で作り直した回数
 /// （`WorkUnitTransitioned{reason: child_infra_retry}`）。replan で窓を作り直す（ADR-0072 D17 と同じ考え方）。
 pub fn child_infra_retries(events: &[(u64, task_core::Event)], work_unit_id: &str) -> u32 {
+    transitions_in_plan(events, work_unit_id, CHILD_INFRA_RETRY_REASON)
+}
+
+/// ADR 2026-12-16-blocked-infra-unit-retry D5: 同じ窓で、この unit が `blocked(infra)` になった回数。1 以上なら自動の上限は使い切って
+/// いて、その後の子の基盤の失敗は自動でやり直さない。
+pub fn child_infra_blocks(events: &[(u64, task_core::Event)], work_unit_id: &str) -> u32 {
+    transitions_in_plan(events, work_unit_id, CHILD_INFRA_FAILED_REASON)
+}
+
+/// 直近の `ExecutionPlanned` より後の、この unit の `reason` の遷移の数。
+fn transitions_in_plan(
+    events: &[(u64, task_core::Event)],
+    work_unit_id: &str,
+    reason: &str,
+) -> u32 {
     let since = events
         .iter()
         .rposition(|(_, e)| matches!(e, task_core::Event::ExecutionPlanned { .. }))
@@ -556,8 +576,8 @@ pub fn child_infra_retries(events: &[(u64, task_core::Event)], work_unit_id: &st
     events[since..]
         .iter()
         .filter(|(_, e)| {
-            matches!(e, task_core::Event::WorkUnitTransitioned { work_unit_id: id, reason, .. }
-                if id == work_unit_id && reason == CHILD_INFRA_RETRY_REASON)
+            matches!(e, task_core::Event::WorkUnitTransitioned { work_unit_id: id, reason: r, .. }
+                if id == work_unit_id && r == reason)
         })
         .count() as u32
 }

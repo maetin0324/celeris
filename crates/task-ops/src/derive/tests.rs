@@ -925,6 +925,24 @@ fn current_run_seq_counts_worker_runs_only() {
     assert_eq!(current_run_seq(&[]), 0);
 }
 
+/// ADR 2026-12-16-reviewer-infra-backoff D2: 待ちの起点は最後の延期の event で、後から来た他の event では動かない。回数は上限の数え方と
+/// 同じで、最後の `Transitioned` より前の延期を数えない。上限の数だけを見る試験は、起点が最初の延期や最後の event になっても通る。
+#[test]
+fn reviewer_infra_deferrals_start_from_the_last_deferral_after_the_last_transition() {
+    let progress = |msg: &str| Event::worker_progress("run-1".to_string(), msg.to_string());
+    let deferral = || progress(&format!("{REVIEWER_INFRA_FAILURE_PREFIX}reviewer(R): x"));
+    let mut events: Vec<(u64, Event)> = vec![(0, deferral()), (1, transitioned("rereview"))];
+    assert_eq!(reviewer_infra_deferrals(&events), None);
+    events.push((4, deferral()));
+    events.push((5, progress("reviewer run R2: started")));
+    events.push((7, deferral()));
+    events.push((9, progress("review target advanced")));
+    assert_eq!(reviewer_infra_deferrals(&events), Some((2, 7)));
+    assert_eq!(consecutive_reviewer_infra_failures(&events), 2);
+    events.push((10, transitioned("reopen")));
+    assert_eq!(reviewer_infra_deferrals(&events), None);
+}
+
 /// ADR 2026-12-15-reviewer-resume-rejected-visible D2・D3: 拒否の印は印のある reviewer run の説明だけに付き、上限の文言が拒否の
 /// 本数を書くのは、この run と数えた延期がすべて resume の拒否のときだけ。印の無い延期（process の失敗など）か `Transitioned`
 /// で数えるのを止める。延期の数（`consecutive_reviewer_infra_failures`）は印の有無で変わらない。dispatcher の試験

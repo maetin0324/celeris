@@ -45,24 +45,7 @@ pub(super) fn fixture_with(harness: &str, adapter: Arc<dyn WorkerAdapter>) -> Fi
         "1",
     )
     .expect("CoS skills");
-    d.set_cos_chat_launch(
-        store.clone(),
-        CosChatLaunchConfig {
-            enabled: true,
-            worker_reserve_five_hour: 0.90,
-            harness: harness.into(),
-            max_turns: 2,
-            max_wall_secs: 30,
-            inline_read_max_commands: 20,
-            unavailable_reason: None,
-            data_dir: dir.path().to_path_buf(),
-            db_path: db_path.clone(),
-            attachment_limits: Default::default(),
-            api_base_url: "http://127.0.0.1:7700/api/v1".into(),
-            web_base_url: None,
-            triage: Default::default(),
-        },
-    );
+    d.set_cos_chat_launch(store.clone(), launch_config(harness, dir.path(), &db_path));
     d.set_orphan_takeover(crate::orphan::OrphanTakeover {
         instance_id: "this-daemon".into(),
         freshness: std::time::Duration::from_secs(60),
@@ -74,6 +57,26 @@ pub(super) fn fixture_with(harness: &str, adapter: Arc<dyn WorkerAdapter>) -> Fi
         store,
         d,
         _stub: None,
+    }
+}
+
+/// The CoS launch config of [`fixture_with`]; installing it again drops the pipeline's process-local
+/// state (as a daemon restart does) and keeps the database.
+pub(super) fn launch_config(harness: &str, dir: &Path, db_path: &Path) -> CosChatLaunchConfig {
+    CosChatLaunchConfig {
+        enabled: true,
+        worker_reserve_five_hour: 0.90,
+        harness: harness.into(),
+        max_turns: 2,
+        max_wall_secs: 30,
+        inline_read_max_commands: 20,
+        unavailable_reason: None,
+        data_dir: dir.to_path_buf(),
+        db_path: db_path.to_path_buf(),
+        attachment_limits: Default::default(),
+        api_base_url: "http://127.0.0.1:7700/api/v1".into(),
+        web_base_url: None,
+        triage: Default::default(),
     }
 }
 
@@ -294,11 +297,12 @@ async fn route_failure_closes_prelaunch_and_counts_as_not_launched() {
 }
 
 /// ADR 2026-11-11-cos-skill-sync D3: the KB's skills that do not fit `[cos.triage]` (version or
-/// a file the Core names) keep every CoS run unclaimed, with one notice per drift; fixed, the
-/// queued message starts. Replaces the prelaunch `SkillsUnavailable` close of a missing SKILL.md:
-/// the gate is before the claim, so no run row is created at all.
+/// a file the Core names) keep every CoS run unclaimed; fixed, the queued message starts. Replaces
+/// the prelaunch `SkillsUnavailable` close of a missing SKILL.md: the gate is before the claim, so no
+/// run row is created at all. The notices of a hold (付記 A2–A5: per hold after 300 s, replacing
+/// "once per drift pair" at once) are pinned by `cos_skill_hold`; these few seconds notice nothing.
 #[tokio::test]
-async fn skill_drift_holds_the_claim_and_notices_once() {
+async fn skill_drift_holds_the_claim() {
     let mut f = fake_fixture();
     let skills = f.d.config.knowledge.root.join("skills");
     task_ops::cos_skill_gate::write_fixture(&skills, "cos-inbox-triage", "10").expect("v10");
@@ -308,9 +312,8 @@ async fn skill_drift_holds_the_claim_and_notices_once() {
         f.tick();
     }
     assert!(f.run_ids(&t).is_empty(), "no run while the version drifts");
-    assert_eq!(drift_notices(&f), 1, "one notice for the same pair");
 
-    // A missing file the Core names is another drift: one more notice, still no run.
+    // A missing file the Core names is another drift: still no run.
     task_ops::cos_skill_gate::write_fixture(&skills, "cos-inbox-triage", "1").expect("v1");
     std::fs::remove_file(skills.join("cos-operator/consult.md")).expect("rm consult");
     for _ in 0..3 {
@@ -320,24 +323,21 @@ async fn skill_drift_holds_the_claim_and_notices_once() {
         f.run_ids(&t).is_empty(),
         "no run while consult.md is missing"
     );
-    assert_eq!(drift_notices(&f), 2);
 
     task_ops::cos_skill_gate::write_fixture(&skills, "cos-inbox-triage", "1").expect("fixed");
     f.tick();
     assert_eq!(f.run_ids(&t).len(), 1, "the gate opens once the skills fit");
-    assert_eq!(drift_notices(&f), 2);
-}
-
-fn drift_notices(f: &Fixture) -> usize {
-    let page = f
+    let notices = f
         .store
         .notice_list(&task_core::feed::NoticeQuery::default())
         .expect("notices");
-    page.items
-        .iter()
-        .filter(|n| n.group_key == "bad_news:cos:skill_drift")
-        .map(|n| n.count as usize)
-        .sum()
+    assert!(
+        notices
+            .items
+            .iter()
+            .all(|n| !n.group_key.ends_with(":cos:skill_drift")),
+        "a hold of a few seconds is not noticed"
+    );
 }
 
 /// A harness that launches (sends the pre-spawn notice) and then ends with the given usage.

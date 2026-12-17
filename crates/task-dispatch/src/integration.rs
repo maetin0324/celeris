@@ -13,7 +13,6 @@
 //!   して止める（呼び出し側が repair WU を作る）。
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use task_worker::local_worktree::{BaseKind, BaseRef, LocalWorktree};
 
@@ -75,32 +74,44 @@ struct GitOut {
     stderr: String,
 }
 
+/// ADR 2026-12-13-tick-git-nfs-stall §29: 上限つきの起動（`task_ops::changes::git_with_env`、上限 `GIT_WRITE_TIMEOUT`。§19 と同じ
+/// 1 つの実装。返らない子は SIGKILL の後 `KILL_GRACE` で切り離す）。上限に達した git は失敗の出力ではなく `Err` にする（merge の
+/// 打ち切りを衝突と読まない。呼び出し側は今までの「git を起こせない」と同じ扱いをする）。
 fn git(dir: &Path, args: &[&str]) -> Result<GitOut, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            &format!("user.name={CELERIS_GIT_NAME}"),
-            "-c",
-            &format!("user.email={CELERIS_GIT_EMAIL}"),
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ])
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", CELERIS_GIT_NAME)
-        .env("GIT_AUTHOR_EMAIL", CELERIS_GIT_EMAIL)
-        .env("GIT_COMMITTER_NAME", CELERIS_GIT_NAME)
-        .env("GIT_COMMITTER_EMAIL", CELERIS_GIT_EMAIL)
-        .output()
-        .map_err(|e| format!("cannot run git in {}: {e}", dir.display()))?;
+    let name = format!("user.name={CELERIS_GIT_NAME}");
+    let email = format!("user.email={CELERIS_GIT_EMAIL}");
+    let mut full: Vec<&str> = vec![
+        "-c",
+        &name,
+        "-c",
+        &email,
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ];
+    full.extend_from_slice(args);
+    let env = [
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_AUTHOR_NAME", CELERIS_GIT_NAME),
+        ("GIT_AUTHOR_EMAIL", CELERIS_GIT_EMAIL),
+        ("GIT_COMMITTER_NAME", CELERIS_GIT_NAME),
+        ("GIT_COMMITTER_EMAIL", CELERIS_GIT_EMAIL),
+    ];
+    let out =
+        task_ops::changes::git_with_env(dir, &full, &env, task_ops::changes::GIT_WRITE_TIMEOUT)
+            .ok_or_else(|| format!("cannot run git in {}", dir.display()))?;
+    if out.timed_out {
+        return Err(format!(
+            "git {} in {} did not finish in time",
+            args.join(" "),
+            dir.display()
+        ));
+    }
     Ok(GitOut {
-        ok: out.status.success(),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        ok: out.ok,
+        stdout: out.stdout,
+        stderr: out.stderr,
     })
 }
 
@@ -269,8 +280,8 @@ pub fn commit_all(dir: &Path, message: &str) -> Result<(String, bool), String> {
 }
 
 /// ADR-0079 D6: 木の子 `child` の worktree `dir` に残った変更を commit し、HEAD を返す。commit できなければ warn を出し、
-/// 今の HEAD を返す。tick の段の統合（`commit_child_branch`）と review の同期の worker（`crate::pre_review_sync`。
-/// ADR 2026-12-13-tick-git-nfs-stall §18）が使う。
+/// 今の HEAD を返す。done の子の commit の worker（`crate::tree_child_git` の `ChildCommitJob`。ADR 2026-12-13-tick-git-nfs-stall
+/// §29）と review の同期の worker（`crate::pre_review_sync`。§18）が使う。
 pub fn commit_child_worktree(
     dir: &Path,
     child: task_core::TaskId,
@@ -299,8 +310,8 @@ pub fn uncommit(dir: &Path, head: &str) -> Result<(), String> {
 }
 
 /// ADR-0079 付記（2026-12-10）3. の表の 13: task の作業ツリー（`ws` の git の worktree）の今の HEAD の `(作業ツリー, HEAD)` の列。
-/// 子の done の写しの前に子の branch を commit する（task-dispatch の `commit_child_branch`）ときの基点で、写しの書き込みが done を
-/// 写さなかったら [`uncommit_since`] がここへ戻す。
+/// 子の done の写しの前に子の branch を commit する（`crate::tree_child_git` の `ChildCommitJob`。ADR 2026-12-13-tick-git-nfs-stall
+/// §29）ときの基点で、写しの書き込みが done を写さなかったら [`uncommit_since`] がここへ戻す。
 pub fn worktree_heads(ws: Option<&task_worker::TaskWorkspaces>) -> MadeCommits {
     ws.iter()
         .flat_map(|w| &w.repos)
@@ -616,6 +627,19 @@ pub fn diff_stat(dir: &Path, base: &str, branch: &str) -> String {
     git(dir, &["diff", "--stat", &format!("{base}...{branch}")])
         .map(|o| o.stdout.trim().to_string())
         .unwrap_or_default()
+}
+
+/// ADR-0074 D2.3: 段の途中報告の差分の要約（`git diff --stat <base>..<head>` の先頭 30 行）。`head` が空・git が失敗したら空
+/// （決定的な組み立ての一部として、失敗を報告に混ぜない）。ADR 2026-12-13-tick-git-nfs-stall §29: 段の統合の blocking の thread が
+/// merge の直後に読む（完了の tick は git を起こさない）。
+pub fn phase_diff_stat(dir: &Path, base: &str, head: &str) -> Vec<String> {
+    if head.is_empty() {
+        return Vec::new();
+    }
+    match git(dir, &["diff", "--stat", &format!("{base}..{head}")]) {
+        Ok(out) if out.ok => out.stdout.lines().take(30).map(str::to_string).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// 統合が済んだ WU の worktree を消す（ADR-0074 D1.2。ブランチは Task の終端まで残す）。

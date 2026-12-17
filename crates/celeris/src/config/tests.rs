@@ -1861,6 +1861,33 @@ source_kinds = ["claude_oauth"]
     assert_eq!(d.reviewer_hint, WorkerHint { tier: Tier::Cheap });
 }
 
+/// ADR 2026-12-16-reviewer-infra-backoff D1: `[review] reviewer_backoff_*_secs` は書かなければ 60・600 秒で、書いた値が `DispatchConfig` に
+/// 写る。base 0（待ちなし）と max < base は読み込みエラー。worker の `retry_backoff_*_secs`（0 を許す）とは別の欄なので、その試験では
+/// 検出できない。
+#[test]
+fn reviewer_backoff_defaults_apply_and_a_zero_base_is_rejected() {
+    let load = |text: &str| -> Config { toml::from_str(text).unwrap() };
+    let backoff = |cfg: &Config| {
+        assert!(cfg.validate().is_ok());
+        let b = cfg.dispatch_config().reviewer_backoff;
+        (b.base.as_secs(), b.max.as_secs())
+    };
+    assert_eq!(backoff(&load("")), (60, 600));
+    assert_eq!(
+        backoff(&load("[review]\nmax_reviewer_retries = 5\n")),
+        (60, 600)
+    );
+    let both = "[review]\nreviewer_backoff_base_secs = 5\nreviewer_backoff_max_secs = 5\n";
+    assert_eq!(backoff(&load(both)), (5, 5));
+    for bad in [
+        "[review]\nreviewer_backoff_base_secs = 0\n",
+        "[review]\nreviewer_backoff_base_secs = 601\n",
+        "[review]\nreviewer_backoff_max_secs = 59\n",
+    ] {
+        assert!(load(bad).validate().is_err(), "{bad}");
+    }
+}
+
 /// `[scratch.cargo]` は従来どおり有効。廃止された cache 設定は worker に渡さない。
 #[test]
 fn scratch_cargo_defaults_disable_incremental() {

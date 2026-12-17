@@ -14,6 +14,7 @@ fn outcome(verdicts: Vec<Verdict>) -> ReviewOutcome {
         target_stale: None,
         required_checks: vec![],
         command_checks: vec![],
+        repair_diff_stat: None,
     }
 }
 

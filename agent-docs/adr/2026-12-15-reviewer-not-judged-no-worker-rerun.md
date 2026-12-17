@@ -78,6 +78,9 @@ worker からの作り直しだけを数え、rereview は数えない。rerevie
 すると、worker の基盤の失敗で作り直した後の子が reviewer の障害で初めて落ちたとき rereview できず止まる（逆の順では、rereview の後の worker の
 基盤の失敗で作り直せない）。分けても、rereview は同じ worker の出力につき 1 回、作り直しは版ごとに 1 回で、どちらも上限がある。
 
+`blocked(infra)` になった後に人がやり直す入口と、子の直接の rereview・reopen への追従、その後の基盤の失敗の扱いは
+[ADR 2026-12-16-blocked-infra-unit-retry](2026-12-16-blocked-infra-unit-retry.md)（D1〜D5）。
+
 D5（変えないもの）: reviewer が判定した不合格（work）の扱い（`ReviewFail`、attempts が残れば worker からやり直す）。ADR
 2026-12-15-reviewer-not-judged-failure の D1〜D5（分類・推奨・範囲・運び方・変えないもの）。ADR 2026-12-15-reviewer-resume-rejected-visible の
 D1〜D4（印・延期の数え方・上限の verdict・受信箱の本数）。ADR-0118 D4（stale の判定は適用しない。rereview も review の入口の同期・check を

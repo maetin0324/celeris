@@ -7,8 +7,9 @@ unset CELERIS_BACKUPS_DIR CELERIS_LOGS_DIR
 here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
-command -v sqlite3 >/dev/null 2>&1 || { echo "verify_web_app_start: skipped (no sqlite3)"; exit 0; }
-[ -x /usr/bin/node ] || { echo "verify_web_app_start: skipped (no /usr/bin/node)"; exit 0; }
+# 道具が無いことを合格にしない（自動の経路では「走らなかった」が見えない。ADR 2026-12-16-selfdeploy-tests-run-from-cargo D3）。
+command -v sqlite3 >/dev/null 2>&1 || { echo "FAIL: verify_web_app_start needs sqlite3" >&2; exit 1; }
+[ -x /usr/bin/node ] || { echo "FAIL: verify_web_app_start needs /usr/bin/node" >&2; exit 1; }
 
 fail() { echo "FAIL: $*" >&2; [ -f "$root/verify.out" ] && tail -n 50 "$root/verify.out" >&2; exit 1; }
 free_ports() {
@@ -100,7 +101,7 @@ run_verify() {
   CELERIS_STATE_DIR="$root/state" CELERIS_CONFIG_DIR="$root/config" CELERIS_CONFIG="$root/config/config.toml" \
     CELERIS_DB="$root/prod.sqlite3" SD_REPO="$root/no-repo" SD_PNPM_SHIM_DIR="$root/bin" \
     SD_STAGING_API_PORT="$api_port" SD_STAGING_OLD_API_PORT="$old_port" \
-    SD_VERIFY_WEB_PROBE_PORT="$web_port" SD_WEB_NODE="$root/bin/node" SD_WEB_PROBE_TIMEOUT=2 \
+    SD_VERIFY_WEB_PROBE_PORT="$web_port" SD_WEB_NODE="$root/bin/node" SD_WEB_PROBE_TIMEOUT=30 \
     PATH="$root/bin:$PATH" bash "$here/verify.sh" aaaaaaaaaaaa >"$root/verify.out" 2>&1
 }
 

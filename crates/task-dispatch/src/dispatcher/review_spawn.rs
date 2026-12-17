@@ -328,12 +328,10 @@ impl Dispatcher {
         if !self.coord.accepting_new_work() || !self.maint.disk_ready() {
             return Ok(false);
         }
-        let Some(task) = self.store.get(task_id)? else {
+        let reviewing = |t: &Task| t.status == Status::Reviewing;
+        let Some(task) = self.store.get(task_id)?.filter(reviewing) else {
             return Ok(true);
         };
-        if task.status != Status::Reviewing {
-            return Ok(true);
-        }
         if self.maint.held_by_disk_critical(&task) {
             return Ok(false);
         }
@@ -366,12 +364,9 @@ impl Dispatcher {
         }
         let review_lock = Arc::new(lock);
         // The previous owner may have committed a verdict after our first read.
-        let Some(mut task) = self.store.get(task_id)? else {
+        let Some(mut task) = self.store.get(task_id)?.filter(reviewing) else {
             return Ok(true);
         };
-        if task.status != Status::Reviewing {
-            return Ok(true);
-        }
         // ADR 2026-10-20-mlsys-main2-fixes D1-4: task 木の消費が `max_tokens` に達していたら reviewer を起こさず
         // failed にする（worker_finish の判定を通らずに reviewing に来た task — 計画の完了・再起動の回収 — も同じ）。
         if let Some((used, max)) = token_budget::exhausted(self.store.as_ref(), &task)? {
@@ -386,20 +381,21 @@ impl Dispatcher {
             )?;
             return Ok(true);
         }
+        // ADR 2026-12-16-reviewer-infra-backoff D2・D3: lock の後で読む（前の持ち主が書いた延期も数える）。
+        let (backoff, now) = (self.config.reviewer_backoff, self.now_utc());
+        let wait = backoff.wait(&self.store, task_id, now)?;
+        if self.coord.hold_review(task_id, wait) {
+            return Ok(false);
+        }
         if self.target_resync_exhausted(&task, &run_id)? {
             return Ok(false);
         }
 
-        let human = match self.resolve_human_approvals(&task)? {
-            Some(h) => {
-                self.coord.set_awaiting_human(task_id, false);
-                h
-            }
-            None => {
-                self.coord.set_awaiting_human(task_id, true);
-                tracing::debug!(%task_id, "review deferred (waiting for human approval)");
-                return Ok(false);
-            }
+        let Some(human) = self.resolve_human_approvals(&task)? else {
+            tracing::debug!(%task_id, "review deferred (waiting for human approval)");
+            let wait = Some(task_core::TaskWait::ReviewAwaitingHuman);
+            self.coord.hold_review(task_id, wait);
+            return Ok(false);
         };
 
         let critic_subjects = critic_subjects(&self.store.events_for(task_id)?);
@@ -875,7 +871,10 @@ impl Dispatcher {
         let review_check_env = self.check_cargo_target_env(&task, None);
         let events: Vec<Event> = events.into_iter().map(|(_, e)| e).collect();
         let mut repo_checks = Vec::new();
-        if let Some(workspaces) = self.task_workspaces_for(&task) {
+        let workspaces = self.task_workspaces_for(&task);
+        // ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair: 修復の材料を読む作業ツリーと branch（git なし）。
+        let repair_site = crate::checkpoint::RepairFactsSite::of(workspaces.as_ref());
+        if let Some(workspaces) = workspaces {
             for (index, repo) in workspaces.repos.iter().enumerate() {
                 let snapshot = task
                     .repos
@@ -986,29 +985,8 @@ impl Dispatcher {
                 extras,
             )
             .await;
-            // A command check or reviewer may have changed the branch while the lock was
-            // held. Never persist a passing verdict for a different commit or target.
-            // ADR-0118 D4 付記: snapshot の変化は stale（不合格ではない）として返し、attempts を消費しない。
-            for (repo_id, worktree, branch, target, target_sha, reviewed_sha) in &sync_guards {
-                let head = crate::integration::rev_parse(worktree, "HEAD");
-                let branch_head = crate::integration::rev_parse(worktree, branch);
-                let target_head = crate::integration::rev_parse(worktree, target);
-                if head.as_deref() != Some(reviewed_sha.as_str())
-                    || branch_head != head
-                    || target_head.as_deref() != Some(target_sha.as_str())
-                {
-                    outcome.target_stale = Some(crate::review::TargetStale {
-                        repo_id: *repo_id,
-                        reviewed_sha: reviewed_sha.clone(),
-                        target_sha: target_head.unwrap_or_default(),
-                        reason: format!(
-                            "review snapshot changed: target={target} expected={target_sha} HEAD={} expected={reviewed_sha}",
-                            head.unwrap_or_default()
-                        ),
-                    });
-                    break;
-                }
-            }
+            // 修復の材料を読み、snapshot が動いていれば stale にする（§28 付記 review-repair・ADR-0118 D4 付記）。
+            outcome.settle(task.kind, repair_site, &sync_guards).await;
             // The entry owns the lock through verdict persistence. Release this
             // task's copy before sending completion so it cannot outlive that entry.
             drop(_review_lock);

@@ -64,9 +64,12 @@ pub(crate) mod reports;
 pub mod review;
 /// ADR 2026-11-11 dispatcher-state-ownership D3・D4: review の判定と起動の判断の純粋関数（D4 review-result の `failed_checks`）。
 pub(crate) mod review_decision;
+/// ADR 2026-12-16-reviewer-infra-backoff: reviewer の基盤の失敗で延期した review を次に始めるまでの待ち。
+pub mod reviewer_backoff;
 /// ADR 2026-11-07-root-done-tick-phase-timing: root_done_tick の段別計測と事実の収集。
 pub(crate) mod root_done_probe;
 pub mod routing_runtime;
+pub(crate) mod run_prepare;
 /// ADR 2026-11-11 dispatcher-state-ownership D3・D4: run の終わりの判断の純粋関数（D4 wu-failure の `replan_or_ask`）。
 pub(crate) mod run_settlement;
 pub(crate) mod run_supervisor;
@@ -80,11 +83,15 @@ pub mod sessions;
 pub mod target_sweep;
 #[cfg(test)]
 mod test_support;
+/// ADR 2026-12-13-tick-git-nfs-stall §29: 木の子の git（子の作業場所の基点と done の子の commit）を tick の外で走らせる worker。
+pub(crate) mod tree_child_git;
 /// ADR-0079 D9・ADR 2026-12-15-reviewer-not-judged-no-worker-rerun D4: 木の子の基盤の失敗の決着（同じ子の rereview・作り直し・
 /// `blocked(infra)`）。`dispatcher` を使わない。
 pub(crate) mod tree_child_infra;
 /// ADR-0067 D3: 未申告の成果物（`artifacts/` の外に書かれた `*.md`）を拾う走査。
 pub mod undeclared_artifacts;
+/// ADR 2026-12-13-tick-git-nfs-stall §30: WU の run の完了処理の git（commit・取り消し・write-set）を tick の外で走らせる worker。
+pub(crate) mod wu_finish_git;
 /// ADR 2026-12-13-tick-git-nfs-stall §20: WU の起動の用意（worktree と範囲の基点）の git を tick の外で走らせる worker。
 pub(crate) mod wu_prepare;
 

@@ -122,7 +122,7 @@ pub struct ReviewerProviderFailure {
 /// `review_task` の結果。
 /// ADR-0061（Phase 104）: `ReviewerRunRecord` が `Eq` を落とした（`Usage.cost_usd: Option<f64>`）
 /// ので、それを含むこの構造体も `Eq` を落とした。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReviewOutcome {
     pub verdicts: Vec<Verdict>,
     /// `Plan` kind で検証に通った場合の出力（子タスクの生成に使う）。
@@ -139,6 +139,9 @@ pub struct ReviewOutcome {
     pub required_checks: Vec<RequiredRepoResult>,
     /// acceptance の `Check::Command` の実行結果。ディスパッチャが `Event::ReviewCommandChecked` に残す。
     pub command_checks: Vec<CommandCheckRecord>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair: 修復の objective に載せる diff_stat。review の非同期 task が
+    /// snapshot の照合の前に読む（[`crate::checkpoint::RepairFactsSite::read`]）。読まなかった・読めないときは `None`。
+    pub repair_diff_stat: Option<String>,
 }
 
 /// `Check::Command` 1 件の結果（ADR 2026-11-05-phase3-p0e）。出典は `criterion_idx` と `cmd`。
@@ -181,7 +184,61 @@ impl ReviewOutcome {
     pub fn all_pass(&self) -> bool {
         self.verdicts.iter().all(|v| v.pass)
     }
+
+    /// 判定の適用（`try_review_repair`）が修復を試みうるか: 修復できる種類の task で、不合格の判定があるか、reviewer が
+    /// 判定できなかった（延期の上限に達すると適用側が reviewer の条件を不合格にする）。policy の承認の門が足す不合格は
+    /// 修復できない種類なので数えない。
+    pub(crate) fn may_need_repair(&self, kind: task_core::TaskKind) -> bool {
+        crate::review_decision::repairable_kind(kind)
+            && (!self.all_pass() || self.provider_failure.is_some())
+    }
+
+    /// review の非同期 task の終わり（`review_task` の後、判定を送る前）。ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair:
+    /// 修復の材料（diff_stat）をここで読む（判定の適用の tick は git を起こさない）。ADR-0118 D4 付記: その後で snapshot を照合し、
+    /// HEAD か target が動いていれば stale（不合格ではない。attempts を消費しない）にする。材料は照合の前に読むので、読む間に
+    /// 動いた材料は判定ごと捨てられる。
+    pub(crate) async fn settle(
+        &mut self,
+        kind: task_core::TaskKind,
+        repair_site: crate::checkpoint::RepairFactsSite,
+        guards: &[SnapshotGuard],
+    ) {
+        self.repair_diff_stat = repair_site.read(self.may_need_repair(kind)).await;
+        // A command check or reviewer may have changed the branch while the lock was
+        // held. Never persist a passing verdict for a different commit or target.
+        for (repo_id, worktree, branch, target, target_sha, reviewed_sha) in guards {
+            let head = crate::integration::rev_parse(worktree, "HEAD");
+            let branch_head = crate::integration::rev_parse(worktree, branch);
+            let target_head = crate::integration::rev_parse(worktree, target);
+            if head.as_deref() != Some(reviewed_sha.as_str())
+                || branch_head != head
+                || target_head.as_deref() != Some(target_sha.as_str())
+            {
+                self.target_stale = Some(TargetStale {
+                    repo_id: *repo_id,
+                    reviewed_sha: reviewed_sha.clone(),
+                    target_sha: target_head.unwrap_or_default(),
+                    reason: format!(
+                        "review snapshot changed: target={target} expected={target_sha} HEAD={} expected={reviewed_sha}",
+                        head.unwrap_or_default()
+                    ),
+                });
+                break;
+            }
+        }
+    }
 }
+
+/// ADR-0118: review 前同期が固定した snapshot（`(repo_id, 作業ツリー, branch の ref, target の ref, target の sha, 候補の sha)`）。
+/// [`ReviewOutcome::settle`] が照合する。
+pub(crate) type SnapshotGuard = (
+    task_core::RepoId,
+    std::path::PathBuf,
+    String,
+    String,
+    String,
+    String,
+);
 
 /// `Check::Human` の criterion idx ごとに解決した `(pass, reason)`（ADR-0008 D2）。
 pub type HumanVerdicts = HashMap<usize, (bool, String)>;
@@ -1012,9 +1069,9 @@ pub async fn review_task(
         plan: plan_output,
         provider_failure,
         reviewer_run,
-        target_stale: None,
         required_checks,
         command_checks,
+        ..Default::default()
     }
 }
 

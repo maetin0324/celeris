@@ -1,10 +1,11 @@
 //! ADR 2026-11-07-health-review-integration 付記 (b) B1〜B5: worker と planner の run に repo の review 方針
 //! （base 側の profile の `[review]` 節）を `RunContext.workspace.review_policy` として届ける。
 //!
-//! - tick の中（`run_extras`。同期）は [`Dispatcher::run_workspace`] で作業場所の説明と、方針を読む repo と target
-//!   （[`Dispatcher::review_policy_target`]）を決めるだけにする。
-//! - 読み込み（`git archive` と python。上限 [`REVIEW_POLICY_TIMEOUT`]）は run の起動の非同期部分（`run_worker`）が
-//!   [`RunWorkspace::into_context`] で `spawn_blocking` を使って 1 回だけ行う。tick を止めない。cache は置かない。
+//! - tick の中（`run_extras`。同期）は [`Dispatcher::run_workspace`] で作業場所の説明と、方針を読む base（repo と target の
+//!   入力。[`Dispatcher::repo_review_base`]。DB と作業場所だけを読み、git は起こさない）を決めるだけにする。
+//! - target の解決（git。既定 branch が repo の行に無いときだけ）と読み込み（`git archive` と python。上限
+//!   `REVIEW_POLICY_TIMEOUT`）は、run の起動の非同期部分（`run_worker`）が [`RunWorkspace::into_context`] で `spawn_blocking` を
+//!   使って 1 回だけ行う（[`PolicyBase::read`]）。tick を止めない。cache は置かない。
 //! - 方針を入れるのは worker の run（atomic task・WU・repair・integration_repair）と planner の run（/1・/2・/3・replan）。
 //!   `run_extras` を通らない reviewer の run（設計 review・final review は別の欄で方針を受け取る）と CoS chat、対話 run
 //!   には入れない（B3）。
@@ -16,30 +17,28 @@
 //! `dispatcher::run_context` の子 module として `#[path]` で読む（`run_context.rs` の `mod worker_profile`）。file を
 //! `health_review/` に置くのは、`dispatcher/` の module が size の閾値を超えているため（`health_review` の module 注釈）。
 
-use std::path::PathBuf;
-
 use task_core::design_review::ReviewPolicyState;
 use task_core::{Task, TaskId};
 use task_worker::protocol::RunWorkspaceContext;
 
 use crate::dispatcher::Dispatcher;
-use crate::health_review::policy::{REVIEW_POLICY_TIMEOUT, load_review_policy};
+use crate::health_review::policy::PolicyBase;
 
 /// tick が決めた、この run の作業場所の情報（`RunExtras.workspace`）。
 #[derive(Debug)]
 pub(crate) struct RunWorkspace {
     /// ADR-0039 D3: 作業場所の説明（`RunWorkspaceContext.note` にそのまま入る）。
     pub(crate) note: Option<String>,
-    /// 方針を読む repo と target。`Ok(None)` は読まない（方針の無い repo・方針を入れない run）、`Err` は
-    /// `Unavailable` の理由。
-    pub(crate) policy_target: Result<Option<(PathBuf, String)>, String>,
+    /// 方針を読む base（target はまだ解決していない）。`Err` は読まずに決まる状態: `Absent`（方針を読む repo が無い・方針を
+    /// 入れない run）と `Unavailable`（remote など）。
+    pub(crate) policy_target: Result<PolicyBase, ReviewPolicyState>,
 }
 
 impl Default for RunWorkspace {
     fn default() -> Self {
         Self {
             note: None,
-            policy_target: Ok(None),
+            policy_target: Err(ReviewPolicyState::Absent),
         }
     }
 }
@@ -48,18 +47,12 @@ impl RunWorkspace {
     /// run の起動の非同期部分で方針を読み、`RunContext.workspace` を組む。説明も方針も無ければ `None`。
     pub(crate) async fn into_context(self, task_id: TaskId) -> Option<RunWorkspaceContext> {
         let state = match self.policy_target {
-            Ok(None) => ReviewPolicyState::Absent,
-            Err(why) => ReviewPolicyState::Unavailable(why),
-            Ok(Some((repo, target))) => tokio::task::spawn_blocking(move || {
-                load_review_policy(
-                    &repo,
-                    &target,
-                    crate::health_review::gate::bundled_checker(),
-                    REVIEW_POLICY_TIMEOUT,
-                )
-            })
-            .await
-            .unwrap_or_else(|e| ReviewPolicyState::Unavailable(format!("読み込みの task: {e}"))),
+            Err(state) => state,
+            Ok(base) => tokio::task::spawn_blocking(move || base.read())
+                .await
+                .unwrap_or_else(|e| {
+                    ReviewPolicyState::Unavailable(format!("読み込みの task: {e}"))
+                }),
         };
         if let ReviewPolicyState::Unavailable(why) = &state {
             tracing::warn!(task_id = %task_id, reason = %why, "review policy unavailable");
@@ -84,9 +77,9 @@ impl Dispatcher {
         with_policy: bool,
     ) -> RunWorkspace {
         let policy_target = if with_policy {
-            self.review_policy_target(task)
+            self.repo_review_base(task, "")
         } else {
-            Ok(None)
+            Err(ReviewPolicyState::Absent)
         };
         RunWorkspace {
             note,

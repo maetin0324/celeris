@@ -601,6 +601,7 @@ async fn department_reviewer_runs_share_and_continue_one_lead_session() {
             cluster_cooldown: Duration::from_secs(1),
             max_requeues: 5,
             max_reviewer_retries: 3,
+            reviewer_backoff: crate::reviewer_backoff::ReviewerBackoff::from_secs(0, 0),
             max_infra_retries: 5,
             min_free_disk_pct: 10.0,
             roles: Vec::new(),
@@ -721,6 +722,7 @@ async fn a_rejected_lead_session_resume_retires_it_and_the_next_review_starts_fr
             cluster_cooldown: Duration::from_secs(1),
             max_requeues: 5,
             max_reviewer_retries: 3,
+            reviewer_backoff: crate::reviewer_backoff::ReviewerBackoff::from_secs(0, 0),
             max_infra_retries: 5,
             min_free_disk_pct: 10.0,
             roles: Vec::new(),
@@ -844,6 +846,7 @@ async fn a_resume_rejection_that_still_produced_a_result_self_heals_and_the_retr
             cluster_cooldown: Duration::from_secs(1),
             max_requeues: 5,
             max_reviewer_retries: 3,
+            reviewer_backoff: crate::reviewer_backoff::ReviewerBackoff::from_secs(0, 0),
             max_infra_retries: 5,
             min_free_disk_pct: 10.0,
             roles: Vec::new(),
@@ -2062,6 +2065,7 @@ async fn review_repair_not_evaluated_only_skips_the_not_evaluated_reason() {
             target_stale: None,
             required_checks: vec![],
             command_checks: vec![],
+            repair_diff_stat: None,
         },
     )
     .unwrap();

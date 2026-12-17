@@ -65,7 +65,14 @@ impl Dispatcher {
             &mut lineage
         )?);
         let lineage = lineage.expect("lineage_fact returned true");
-        self.run_extras(task, worktree, account, adapter_id, lineage)
+        self.run_extras(
+            task,
+            worktree,
+            account,
+            adapter_id,
+            lineage,
+            self.run_knowledge_input(task)?.read(),
+        )
     }
 }
 
@@ -222,6 +229,7 @@ fn new_test_dispatcher(
             cluster_cooldown: Duration::from_secs(1),
             max_requeues: 5,
             max_reviewer_retries: 3,
+            reviewer_backoff: crate::reviewer_backoff::ReviewerBackoff::from_secs(0, 0),
             max_infra_retries: 5,
             // 空き容量を検証しない試験を host の残量から切り離す。
             // disk gate の試験は u64::MAX 等で閾値を明示する。
@@ -1359,6 +1367,7 @@ fn pool_dispatcher_with_requeues(
             cluster_cooldown: Duration::from_secs(1),
             max_requeues,
             max_reviewer_retries: 3,
+            reviewer_backoff: crate::reviewer_backoff::ReviewerBackoff::from_secs(0, 0),
             max_infra_retries: 5,
             // 空き容量を検証しない試験を host の残量から切り離す。
             // disk gate の試験は u64::MAX 等で閾値を明示する。
@@ -3114,6 +3123,7 @@ pub(super) fn promote_cos_digest_to_ts(
 }
 
 mod account_auth_failure;
+mod blocked_infra_retry;
 mod build_cache;
 mod class_route;
 mod cleanup_and_disk;
@@ -3145,20 +3155,25 @@ mod project_wake;
 mod research_deadline;
 mod review;
 mod review_route;
+mod reviewer_backoff;
 mod reviewer_not_judged;
 mod reviewer_not_judged_rerun;
 mod reviewer_resume_rejected;
 mod root_review_artifacts;
 mod route_launch;
 mod route_select;
+mod run_prepare;
 mod run_tmpdir;
 mod target_env;
 mod target_sync;
 mod tick_and_dispatch;
+mod tick_cluster_liveness_offtick;
 mod tick_git_stall_cleanup;
 mod tick_git_stall_dep_integration;
+mod tick_git_stall_phase_integration;
 mod tick_git_stall_repair_finish;
 mod tick_git_stall_review_sync;
+mod tick_git_stall_wu_finish;
 mod tick_git_stall_wu_prepare;
 mod token_budget;
 mod trial_context;
@@ -3252,6 +3267,8 @@ mod cos_launch_wire;
 mod cos_live_fix_d4;
 /// ADR 2026-11-24-planner-supply-failure-cooldown D5: CoS の代替経路は失敗した account を cooldown にして選び直す。
 mod cos_route_failover;
+/// ADR 2026-11-11-cos-skill-sync 付記 A2–A5: 止まりごとの知らせ（300 秒・通し番号・CoS を通さない届け先）。
+mod cos_skill_hold;
 mod cos_slot_wait;
 /// ADR 2026-10-11-task-wait-reasons: 見送りの理由（snapshot の task_waits と共有の待ち判定）。
 mod dep_integration;
@@ -3319,6 +3336,15 @@ mod lane_assist;
 /// 工程の効き目の A/B 試験（off/on の `ab-metric` 行と効き目の assert）
 /// （`src/dispatcher/tests/phase_effect_ab.rs`）。
 pub(super) mod phase_effect_ab;
+/// ADR 2026-12-13-tick-git-nfs-stall §28 付記 phase-health: 段の統合の health の入力と統合の修復の材料を統合の非同期 task で読み、
+/// 統合の開始・完了の tick は git を待たない（`src/dispatcher/tests/phase_input_offtick.rs`）。
+mod phase_input_offtick;
+/// ADR 2026-12-13-tick-git-nfs-stall §28 付記 design-policy: planner の完了と設計 review の起動が使う review 方針・owner 地図の
+/// git を tick の外で読む（`src/dispatcher/tests/policy_input_offtick.rs`）。
+mod policy_input_offtick;
+/// ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair: 最終 review の修復の材料を review の非同期 task で読み、判定の
+/// 適用の tick は git を待たない。読む間に対象が進んだ判定と材料は stale で捨てる（`src/dispatcher/tests/review_input_offtick.rs`）。
+mod review_input_offtick;
 /// 多目的 routing Phase 3: run 開始時の RoutingContext（`src/dispatcher/tests/routing_context.rs`）。
 mod routing_context;
 /// ADR-0074 付記 2026-10-05: 範囲 check（`WorkUnitCheck.scope`）は WU の作業時だけ流す

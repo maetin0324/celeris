@@ -159,6 +159,10 @@ scripts/selfdeploy/release.sh celeris/01M2XXX # 自己改善の案件の実装�
   - `cargo-nextest` が要る（版は `tools/nextest/VERSION` で固定。入れ方は `docs/ops/nextest.md`）。無ければ作業ツリーを作る前に
     入れ方を示して落ちる。非常用に `SD_GATE_TEST_RUNNER=cargo-test` で従来の直列の `cargo test --workspace`（`runner: "cargo-test"`。
     `cargo_test` は `{runner, binaries, passed, failed, ignored}` だけで、nextest と doc-test の内訳の欄を持たない）。
+  - `scripts/selfdeploy/tests/` の試験は、この段の nextest が cargo の試験 `celeris::selfdeploy_scripts`（`release_notes_promote.sh` だけ
+    `celerisctl::unmapped_suite`）として 1 本ずつ走らせる。落ちると `failed_step` が `cargo-test` になり、`.gate-cargo-test.log` に落ちた
+    script の名前が出る。`test-affected.sh` は `scripts/selfdeploy/` の変更でこれらの試験の binary を選ぶ
+    （[ADR 2026-12-16-selfdeploy-tests-run-from-cargo](../../agent-docs/adr/2026-12-16-selfdeploy-tests-run-from-cargo.md)）。
   - 開発・WU・phase 完了では全体の試験を回さない（`scripts/dev/test-affected.sh`。ADR 2026-10-20-full-tests-at-release-only）。並列で絞って回すなら
     `scripts/dev/test-parallel.sh [-p <crate> …]`。
 - 成功時は `bin/` と `web/app/`、web tarball、manifest.json、gate.json を梱包する。
@@ -440,7 +444,10 @@ CoS に直接の `promote.sh` 実行を許可したものではない。202 は�
 `[knowledge] root` の `skills/` に写し、KB の git に commit する（失敗は exit 4。config が読めないときも写さず exit 4）。
 写しの段も `current` の `promote.sh` が走らせるので、写しの段を含む release の**最初の**昇格では写らない。
 そのときは昇格の直後に `bash ~/.local/celeris/releases/<sha12>/scripts/sync-skills.sh ~/.local/celeris/releases/<sha12> <knowledge root>`
-を 1 回実行する。KB の skill の版が `[cos.triage] policy_version` と合うまで、daemon は CoS の run を起こさず受信箱に 1 件知らせる。
+を 1 回実行する。KB の skill の版が `[cos.triage] policy_version` と合うまで、daemon は CoS の run を起こさない。
+写しは skill の dir を入れ替えず、file ごとに rename で上書きする（NFS の `.nfs*` の消し残しで落ちない。残りは次の写しが片付ける）。
+落ちると `promote.sh`・`rollback.sh` は最大 3 回、5 秒あけて走らせる（付記 A1）。止まりが 300 秒続くと、止まりごとに 1 件、CoS を通さずに人へ知らせる
+（Discord の「CoS 不在のため直接通知」。解けたら通知に「解けた」が 1 件出る。付記 A2〜A5）。
 
 **安全に関わる変更があるリリース**（`changes.sensitive` が空でない。§2）は、画面が赤いバッジ
 「安全に関わる変更 N 件」とパス一覧を**最初から開いて**出し、「昇格」ボタンは**押す前に sha12 を

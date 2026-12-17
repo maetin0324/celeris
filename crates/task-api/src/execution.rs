@@ -11,6 +11,8 @@
 //! （`[execution.tree]` は `ApiSettings.tree_limits`）で、/3 は planner の計画と同じ経路（unit の gate・決定の要求・
 //! 木の上限・unit の `adopt`）を 1 トランザクションで通す（`task_ops::execution::adopt_human_plan`。承認〈PlanGate〉は
 //! 挟まない）。`POST /tasks/{id}/tree/adopt`（管理系）は採用済みの計画への後からの採用（ADR-0079 D15）。
+//! `POST /tasks/{id}/work-units/{wu_id}/retry`（管理系）は基盤の失敗で止まった unit（`blocked(infra)`）のやり直し
+//! （ADR 2026-12-16-blocked-infra-unit-retry）。
 //!
 //! ADR-0072 D19（Phase E5）: `GET /tasks/{id}/execution`（計画・WU 一覧・run 一覧・metrics・
 //! ExecutionPhase を 1 つにまとめた深掘りビュー）と `GET /metrics/execution`（期間で集計した gate の
@@ -40,6 +42,10 @@ pub(crate) fn routes() -> axum::Router<ApiState> {
         .route(
             "/api/v1/tasks/{id}/tree/adopt",
             axum::routing::post(post_tree_adopt),
+        )
+        .route(
+            "/api/v1/tasks/{id}/work-units/{wu_id}/retry",
+            axum::routing::post(post_unit_retry),
         )
         .route(
             "/api/v1/tasks/{id}/execution",
@@ -518,6 +524,41 @@ pub(crate) fn tree_adopt_op(
         }
         Ok(crate::cos::operations::Applied::Direct(prepared.outcome))
     }
+}
+
+/// ADR 2026-12-16-blocked-infra-unit-retry D1: `POST /tasks/{id}/work-units/{wu_id}/retry`（管理系。CoS の操作には登録しない）。
+/// 規則と断り方は `task_ops::unit_retry::retry_blocked_unit`。人の要求は `human_epoch` を同じ transaction で増やす。
+async fn post_unit_retry(
+    axum::extract::State(state): axum::extract::State<ApiState>,
+    caller: crate::principal::Caller,
+    headers: HeaderMap,
+    Params((id, wu_id)): Params<(String, String)>,
+    axum::extract::RawQuery(raw): axum::extract::RawQuery,
+    body: Body,
+) -> ApiResult {
+    no_query(&raw)?;
+    require_admin(&state, &headers)?;
+    let task_id = parse_task_id(&id)?;
+    let req: task_ops::unit_retry::UnitRetryBody = read_json(body, true).await?;
+    let by = caller.actor();
+    let human = crate::human_epoch::HumanEpoch::of(&caller);
+    let (roles, genres) = (state.inner.roles.clone(), state.inner.genres.clone());
+    let result = state
+        .blocking(move |store| {
+            let req = task_ops::unit_retry::UnitRetryRequest {
+                task_id,
+                work_unit_id: &wu_id,
+                expected_child_task_id: req.expected_child_task_id,
+                by: &by,
+            };
+            let now = OffsetDateTime::now_utc();
+            let bump = |tx: &_| human.bump_task_tx(tx, task_id);
+            task_ops::unit_retry::retry_blocked_unit(store, &roles, &genres, &req, now, bump)
+                .map_err(|e| ops_problem(store, e, Some("work_unit_retry")))
+        })
+        .await?;
+    tracing::info!(who = "admin", op = "work_unit_retry", task_id = %task_id, unit = %result.unit_key, action = ?result.action, child_id = %result.child_task_id, "admin: blocked(infra) unit retried");
+    Ok(json_response(StatusCode::OK, &result))
 }
 
 /// ADR-0072 D19（Phase E5）: `GET /tasks/{id}/execution`。`TaskDetail.execution`（D20 の要約）と

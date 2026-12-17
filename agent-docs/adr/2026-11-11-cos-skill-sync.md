@@ -1,5 +1,5 @@
 ---
-tasks: [01M75722RHE7ZQ6KS09FMSXD3V]
+tasks: [01M75722RHE7ZQ6KS09FMSXD3V, 01M9Y7AAFFDEA4TSP03BF2A0PV]
 ---
 # ADR 2026-11-11: CoS の skill の正本は repo、KB は配備先。昇格で写し、版が合わなければ CoS run を起こさない
 
@@ -96,3 +96,99 @@ policy_version を上げる変更は、同じ commit で `config/skills/cos-inbo
   終わりの遅い方）から `[cos.triage] fallback_after_secs`（未設定なら `[cos] max_wall_secs + 300`、既定 1200 秒）の安全網を
   超えたときに人に回る。
 - 研究評価の記録は変えない。CoS の判断の根拠と実行者は従来どおり operation と resolve に残る。
+
+## 付記 A（2026-12-16、task 01M9Y7AAFFDEA4TSP03BF2A0PV）: 写しを NFS の消し残しで落とさない・止まりごとに CoS を通さず知らせる
+
+記録: [進捗](../progress/2026-12-16-cos-skill-sync-nfs-hold-notice.md)。
+
+### 起きたこと
+
+2026-12-15T23:13:48Z の release f7edb48fadc7 の昇格で、`sync-skills.sh` の `rm -rf skills/cos-operator` が
+`Directory not empty` で落ち、promote.sh は exit 4 で終わった。KB の `skills/cos-operator` は空のまま残り、新しい中身は
+`skills/.cos-operator.sync-tmp` に残った。D3 が CoS の run を止めたが、知らせは記録されなかった。D3 の source key は
+「版と無い file の組」で、同じ組（cos-operator の 4 file が無い）は 2026-12-09 の昇格で記録済みだったからである。
+止まりは運用者が手で写し直すまで約 1 時間 44 分続き、その間の受信箱の 3 件は CoS を通らずに `fallback_after_secs` の後で人に届いた。
+
+### A1: 入れ替えの手順（`sync-skills.sh`）
+
+1. 作業 dir は `skills/.sync/`。名前が `.` で始まるので skill の名前の規則（`task_core::knowledge::is_valid_skill_name`）に合わず、
+   skill の一覧（`skills_list`）に出ない。run への mount は skill の名前で `skills/<name>` を引くので、ここは mount されない。
+   KB の commit は従来どおり `skills/<name>` だけを `git add` するので、作業 dir は commit に入らない。
+2. 始めに、前回までの残り（`skills/.sync/` の下のすべてと、この付記より前の写しの `skills/.<name>.sync-tmp`）を `rm -rf` する。
+   消せなければ log に 1 行書いて続ける（写しの失敗にしない）。消せない `.<name>.sync-tmp` は `skills/.sync/` の下へ rename して退ける。
+3. この回の作業 dir `skills/.sync/run.<時刻>.<pid>/new/` に release の skill をすべて写す。ここで落ちても KB の skill は変わらない。
+4. skill ごとに、`skills/<name>` が無ければ `new/<name>` を rename で置く。有れば dir は入れ替えず、`new/<name>` の file を 1 つずつ
+   `skills/<name>/<相対 path>` へ rename で上書きする（同じ file system 内の rename なので 1 file ごとに atomic）。release に無い
+   file は、全 file を置いた後に消す（`.nfs*` は消さない。消せない file があっても失敗にしない）。空になった dir は `rmdir` を試す。
+5. KB の commit（D2 のまま）。`git add` の対象から `.nfs*` を除く。
+6. `run.…` を `rm -rf` する。消せなければ log に 1 行書いて exit 0。残りは次の写しの手順 2 が片付ける。
+7. 撤去の条件: 手順 2 の `skills/.<name>.sync-tmp` の分岐は、この付記より前の sync-skills.sh を走らせる release（current と rollback の先）が
+   無くなったら消す。責任者は selfdeploy の担当（cluster-hpc）。
+
+理由と見立て: NFS の client は、開いたまま消された file を `.nfsXXXX` に名前を変えて残す（silly rename）。dir の中の file を消しても
+`.nfs*` が残るので、最後の `rmdir` が `ENOTEMPTY`（Directory not empty）で落ちる。誰がその file を開いていたか（CoS の run の読み、
+daemon の読みなど）は未確認。skill の dir を消さずに中の file だけを rename で上書きするので、dir 自体の削除は起きない。
+
+`skills/<name>` が空や欠けた状態になる時点が無い（NFS には 2 つの dir を一度に入れ替える rename が無いので、dir の入れ替えは
+やめた）。どこで process が落ちても（SIGKILL を含む）、dir には古い file と新しい file が混ざって残るだけで、全 file が揃っている。
+release に無い file の削除は最後なので、途中で落ちると古い file が余分に残りうる。写しは何度走らせても同じ結果になるので、
+もう一度走らせれば揃う。
+
+ただし、混ざった状態は D3 の照合を通りうる（試行で確認済み）。`task_ops::cos_skill_gate::check` は cos-operator について core file と
+link 先が有るかだけを見て、版は policy skill の `SKILL.md` だけで見る。そのため途中で落ちて新旧が混ざった cos-operator は D3 が止めず、
+A2 も知らせない。CoS は次の写しまで新旧混在の skill で動く。これは受け入れた制約である。理由: 入れ替えの atomic さを file 単位より
+広げる手段が NFS に無い。落ちたのが promote.sh なら exit 4 と log に残り、運用者の手順（進捗の「本番への移行」）で写し直す。
+照合を file の中身まで広げるのは D3 の条件を変えるので、この付記では行わず、進捗の提案に書く。
+
+`.nfs*` は、上書きされた file を開いていた process がある間、`skills/<name>/` の中に残る。`skills_get` の file 一覧と mount には見える。
+開いた process が閉じれば NFS が消す一時的なもので、KB の commit からは除く（`git add` の除外）。skill の中身ではないので run は読まない。
+
+`sd_sync_cos_skills` は `sync-skills.sh` を最大 3 回、5 秒あけて走らせる（NFS の一時的な失敗を拾う。手順 2 が前の回の残りを
+片付けるので、やり直しても結果は同じ）。3 回とも落ちたら従来どおり log に warning を書き、promote.sh は exit 4。
+
+### A2: 知らせるまでの時間（300 秒）
+
+D3 の「合わない間は CoS の run を起こさない」は変えない。変えるのは知らせ方だけである。止まりが 300 秒
+（`task_ops::cos_skill_gate::HOLD_NOTICE_AFTER_SECS`）続いたら知らせる。数えるのは、その daemon の process が初めて合わないと見た
+tick から（`SkillGate` の process の中の値）。daemon が入れ替わると数え直すので、知らせは最大で 300 秒遅れる。重ねて知らせることは無い（A3）。
+
+理由: 昇格の止まりは、新しい daemon が起きてから同じ promote.sh が写し終えるまでの間（昇格の記録・backup の整理の後）と、A1 の
+file ごとの rename の途中（新旧が混ざった状態）で、数秒から数十秒である。300 秒はこれより十分長く、`fallback_after_secs`（本番は 1200 秒）より短い。受信箱の件が
+CoS を通らずに人に届くより先に、原因（CoS が止まっていること）が届く。
+
+### A3: 止まりの 1 回の数え方（source key）
+
+止まりの 1 回を通し番号 n で数え、source key を `cos:skill-hold:<n>` にする。知らせた止まりが解けたら `cos:skill-hold:<n>:resolved` を記録する。
+n は notice store の `cos:skill-hold:` で始まる source key から決める（`task_ops::cos_skill_gate::hold_episode`）。最大の n に
+`:resolved` が無ければ、その止まりがまだ続いている。そのときは同じ key になるので、notice store は 2 回目を数えない。
+`:resolved` があれば n+1 にする。
+
+- tick を重ねても、daemon を再起動・入れ替えても、並んで動く 2 つの daemon が同時に見ても、同じ止まりは同じ key になり 1 件だけになる。
+- 版と無い file は key に入れない。同じ止まりの中で中身が変わっても知らせは 1 件で、中身は本文に書く。log（`CoS runs held`）は従来どおり
+  中身が変わるたびに 1 行書く。
+- 旧い key `cos:skill-drift:<組>` はもう書かない。記録済みの行はそのまま残す（通知の記録は消さない）。
+- 知らせる前に解けた短い止まりは、何も記録しない。
+
+### A4: 届け先（CoS の一次対応を待たない）
+
+止まりの知らせは従来どおり notice（`NoticeKind::BadNews`、group `bad_news:cos:skill_drift`）で、GUI の通知に出て、triage の取り込みで
+`cos_inbox_items`（source_kind `notice`）に入る。そのうえで、fallback（`cos_chat/fallback.rs` の `unavailable_reason`）は、この group の
+notice の件を `fallback_after_secs` を待たずに、取り込んだ同じ pass で人に回す（`route=fallback`、`NotificationKind::CosFallback`、
+Discord の webhook。受信箱の thread にも引き渡しの行が残る）。
+
+理由: 確かめると、従来の知らせは CoS の一次対応に回り、その CoS は止まっているので、人に届くのは fallback の安全網（1200 秒）の後だった。
+CoS が止まっていることの知らせを、止まっている CoS に待たせる理由は無い。新しい通知の種類や送り先は作らず、「CoS が答えられない件を
+人に直接回す」既存の経路を使う。本番の config は `[notify] discord_webhook_secret` と `web_base_url` を持つ（2026-12-16 に読み取りで確認）。
+
+### A5: 止まりが解けたとき
+
+知らせた止まりが解けたら（合った最初の tick）、`NoticeKind::AutoRecovered`、group `auto_recovered:cos:skill_drift`、source key
+`cos:skill-hold:<n>:resolved` の notice を 1 件記録する。本文には止まっていた時間を書く。この件は通常どおり CoS の一次対応に回し、Discord には直接送らない。
+理由: 解けた時点で CoS は動いており、人の作業は無い。GUI の通知では止まりの知らせと並んで見える。止まりを知らせた process と別の process
+（入れ替え後の daemon）が解けたのを見ても、A3 の番号から同じ止まりと分かるので記録できる。
+
+### A6: exit 4 の昇格の見え方（確認）
+
+API（`POST /releases/{sha12}/promote`）は promote.sh を detached で起こして 202 を返し、終了コードを読まない。`promoted.json` と監査は
+写しの前に「昇格済み」で閉じる。写しの失敗が残るのは promote の log の warning と終了コード 4 だけで、リリース画面と昇格の記録には出ない。
+この付記の後は、写しが落ちて CoS が止まり続けると A2・A4 の知らせが 300 秒後に人に届く。画面と記録に出すことは進捗の提案に書く。

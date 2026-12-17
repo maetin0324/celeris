@@ -39,6 +39,12 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// [`Dispatcher::commit_child_branch`] の答え: commit の前の HEAD と `(子のブランチ, HEAD, 子の基点)`。
+pub(super) type ChildCommitAnswer = (
+    crate::integration::MadeCommits,
+    Option<(String, String, Option<String>)>,
+);
+
 /// ADR-0118 D5: 子の unit の key → リポジトリ → その子の review が固定した merge candidate。
 pub(super) type ChildCandidates =
     BTreeMap<String, BTreeMap<task_core::RepoId, crate::integration::MergeCandidate>>;
@@ -141,6 +147,94 @@ pub(crate) struct ObservedIntegration {
     pub run_id: Option<String>,
     /// `<check_log_root>/integration-checks/<wu_key>` か `<check_log_root>/work-unit-checks/<wu_key>`。検査 1 件ごとに `<started_ms>-<index>.log` を作る。
     pub log_dir: PathBuf,
+}
+
+/// ADR-0074 D1.4: 工程の統合（spawn した git 操作と検査）の結果。
+#[derive(Debug, Clone, Default)]
+pub(super) struct IntegrationRun {
+    pub(super) merged: Vec<crate::integration::Merged>,
+    pub(super) head: String,
+    pub(super) conflict: Option<crate::integration::Conflict>,
+    /// ADR-0118 D5: 子の merge candidate の照合で止まった（そのリポジトリの id と照合の結果）。
+    pub(super) stale: Option<(task_core::RepoId, crate::integration::StaleCandidate)>,
+    /// `(cmd, pass, summary)`。
+    pub(super) checks: Vec<(String, bool, String)>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §28 付記 phase-health: 検査に不合格があるとき、統合の非同期 task が読んだ修復の
+    /// objective の diff_stat（`checkpoint::RepairFactsSite`）。完了の tick は git を起こさない。
+    pub(super) repair_diff_stat: Option<String>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §29: 衝突したとき、統合の blocking の thread が merge の直後に読んだ
+    /// `git diff --stat HEAD...<衝突したブランチ>`（merge の repair WU の objective に入れる。読めなければ空）。
+    pub(super) conflict_diff_stat: String,
+    /// §29: merge が通ったとき、同じ thread が読んだ段の途中報告の差分の要約（`git diff --stat <最初の WU の基点>..<HEAD>` の
+    /// 先頭 30 行。基点か HEAD が無い・読めなければ空）。
+    pub(super) phase_diff_stat: Vec<String>,
+}
+
+/// ADR-0074 D2.3: 段の途中報告の差分の基点。この Task の計画で最初に走った WU（統合 WU を除く `seq` の最小）の
+/// `base_commit`（工程をまたいだ全体の差分）。無ければ `None`（差分の要約は空）。
+fn phase_report_base(units: &[task_core::WorkUnitRow]) -> Option<String> {
+    units
+        .iter()
+        .filter(|u| u.kind != task_core::WorkUnitKind::Integrate)
+        .min_by_key(|u| u.seq)
+        .and_then(|u| u.base_commit.clone())
+}
+
+/// ADR-0079 D5・D6・ADR-0118 D5: 段の統合の merge（blocking）。リポジトリごとに `items` を `seq` 順に merge し、衝突・
+/// merge candidate の照合の止まりで止める。どのリポジトリにも無い子の branch は `Err`。
+fn merge_phase(
+    repo_items: &[(
+        PathBuf,
+        Option<task_core::RepoId>,
+        Vec<crate::integration::MergeItem>,
+    )],
+    expected_children: &[(String, String)],
+    phase: &str,
+) -> Result<IntegrationRun, String> {
+    let mut run = IntegrationRun::default();
+    for (i, (dir, repo_id, items)) in repo_items.iter().enumerate() {
+        let out = crate::integration::integrate(dir, items, phase)?;
+        // Preserve auto-resolve actions alongside each reviewed candidate.
+        run.checks.extend(out.actions.iter().map(|action| {
+            let summary = serde_json::to_string(action).unwrap_or_else(|_| format!("{action:?}"));
+            (AUTO_RESOLVE_CHECK.to_string(), true, summary)
+        }));
+        if i == 0 {
+            run.merged = out.merged.clone();
+            run.head = out.head.clone();
+        } else {
+            // ADR-0079 D6: 子のブランチは子の repos（親の部分集合）にだけある。先頭の
+            // リポジトリに無かった子の merge も `merged` に残す（1 件目の commit）。
+            for m in &out.merged {
+                if !run.merged.iter().any(|x| x.key == m.key) {
+                    run.merged.push(m.clone());
+                }
+            }
+        }
+        if out.conflict.is_some() {
+            run.conflict = out.conflict;
+            break;
+        }
+        if let Some(stale) = out.stale {
+            // candidate は repo_id のあるリポジトリにだけ付くので、ここでは必ず `Some`。
+            let repo_id = repo_id
+                .ok_or_else(|| format!("merge candidate of {} has no repository id", stale.key))?;
+            run.stale = Some((repo_id, stale));
+            break;
+        }
+    }
+    if run.conflict.is_none()
+        && run.stale.is_none()
+        && let Some((key, branch)) = expected_children
+            .iter()
+            .find(|(key, _)| !run.merged.iter().any(|m| &m.key == key))
+    {
+        return Err(format!(
+            "child task unit {key}: its branch {branch} exists in none of the task's repositories \
+             (ADR-0079 D6)"
+        ));
+    }
+    Ok(run)
 }
 
 /// 2026-10-04 統合の検査の進み具合 D1/D2: 統合の検査を順に走らせ、1 件ごとに `IntegrationCheckStarted` /
@@ -318,90 +412,63 @@ impl Dispatcher {
     /// リポジトリの sha）。葉の WU と同じ規則（`prepare_work_unit_workspace`）: 同じ段階の依存先があれば
     /// `integration::dependency_base`（依存先が子 task ならその子のブランチの HEAD）、無ければ親の task
     /// ブランチの HEAD（= 段階の基点。親のブランチは段階の途中では動かない）。親が WU の worktree を持たない
-    /// （並列 1 に倒した: remote / shared / git でない）なら `None`（子もブランチを持たず、統合は子を merge しない。D5）。
-    /// `Err` は子を作れない理由（unit を `failed` にする）。
+    /// （並列 1 に倒した: remote / shared / git でない）なら `Ok(None)`（子もブランチを持たず、統合は子を merge しない。D5）。
+    /// `Err` は子を作れない理由（unit を `failed` にする）。ADR 2026-12-13-tick-git-nfs-stall §29: git は tick の外の worker
+    /// （`crate::tree_child_git`）が走らせ、答えがまだ無ければ `None`（その unit は `ready` のまま見送り、子を作らない）。
     pub(super) fn child_base_commit(
-        &self,
+        &mut self,
         parent: &Task,
         unit: &task_core::WorkUnitRow,
         units: &[task_core::WorkUnitRow],
-    ) -> Result<Option<String>, String> {
-        let mode = self.parallel_mode(parent).map_err(|e| e.to_string())?;
-        if !mode.worktrees || mode.fallback.is_some() {
-            return Ok(None);
-        }
-        let Some(ws) = self.task_workspaces_for(parent) else {
-            return Ok(None);
+    ) -> Option<Result<Option<String>, String>> {
+        let mode = match self.parallel_mode(parent) {
+            Ok(mode) => mode,
+            Err(e) => return Some(Err(e.to_string())),
         };
-        let Some((repo, task_wt)) = ws
-            .repos
-            .iter()
-            .find_map(|r| r.worktree.as_ref().map(|wt| (r, wt)))
+        let ws = (mode.worktrees && mode.fallback.is_none())
+            .then(|| self.task_workspaces_for(parent))
+            .flatten();
+        let prefix = &self.config.worktree_branch_prefix;
+        let Some(job) = crate::tree_child_git::ChildBaseJob::of(parent.id, ws, unit, units, prefix)
         else {
-            return Ok(None);
+            return Some(Ok(None));
         };
-        // 親の task ブランチ（段階の基点）を先に用意する（段階の unit が子だけのときはまだ無い）。
-        task_wt
-            .ensure_blocking()
-            .map_err(|e| format!("cannot prepare the parent's worktree: {e}"))?;
-        let intra_dep = unit.depends_on.iter().find_map(|d| {
-            units
-                .iter()
-                .find(|u| &u.key == d && u.phase.is_some() && u.phase == unit.phase)
-        });
-        let base = match intra_dep {
-            Some(dep) => crate::integration::dependency_base(
-                &repo.source,
-                &parent.id.to_string(),
-                dep,
-                &task_wt.branch,
-                &self.config.worktree_branch_prefix,
-            )?,
-            None => crate::integration::rev_parse(
-                &repo.source,
-                &format!("refs/heads/{}", task_wt.branch),
-            )
-            .ok_or_else(|| format!("the parent's task branch {} does not exist", task_wt.branch))?,
-        };
-        Ok(Some(base))
+        let wait_here = super::clock::git_wait_here(self);
+        let git = self.coord.processes_mut().tree_child_git();
+        git.base(unit, job, wait_here)
     }
 
-    /// ADR-0079 D6（Phase R1c）: done になった子 task の worktree で、残った変更を決定的に commit する
-    /// （WU の完了時と同じ `integration::commit_all`、メッセージ `task/<child_id>: <title>`。変更が無ければ
-    /// commit しない）。戻り値は子のブランチと、先頭の git リポジトリのその HEAD。子の worktree が既に無ければ
-    /// ブランチの HEAD を元のリポジトリで引く。子がブランチを持たない（shared / remote）なら `None`。
-    pub(super) fn commit_child_branch(&self, child: &Task) -> Option<(String, String)> {
-        let ws = self.task_workspaces_for(child)?;
-        let mut first: Option<(String, String)> = None;
-        for repo in &ws.repos {
-            let Some(wt) = &repo.worktree else {
-                continue;
-            };
-            let head = if wt.dir.is_dir() {
-                crate::integration::commit_child_worktree(
-                    &wt.dir,
-                    child.id,
-                    &child.title,
-                    &repo.name,
-                )
-            } else {
-                crate::integration::rev_parse(&wt.repo, &format!("refs/heads/{}", wt.branch))
-            };
-            if let Some(head) = head {
-                first.get_or_insert((wt.branch.clone(), head));
-            }
-        }
-        first
+    /// ADR-0079 D6（Phase R1c）: 写す先 `to` が done なら、子 task の worktree で残った変更を決定的に commit する（WU の完了時と同じ
+    /// `integration::commit_all`、メッセージ `task/<child_id>: <title>`。変更が無ければ commit しない）。答えは commit の前の各 worktree
+    /// の HEAD と、子のブランチ・先頭の git リポジトリのその HEAD・子の基点（子がブランチを持たない・done でなければ空）。§29: git は
+    /// tick の外の worker が走らせ、答えがまだ無ければ `None`（その unit は `running` のまま写しを見送る）。
+    pub(super) fn commit_child_branch(
+        &mut self,
+        unit: &task_core::WorkUnitRow,
+        child: &Task,
+        to: task_core::WorkUnitStatus,
+    ) -> Option<ChildCommitAnswer> {
+        let done = to == task_core::WorkUnitStatus::Done;
+        let ws = done.then(|| self.task_workspaces_for(child)).flatten();
+        let wait_here = super::clock::git_wait_here(self);
+        let git = self.coord.processes_mut().tree_child_git();
+        let made = git.commit(unit, child, ws, wait_here)?;
+        let base = task_core::tree::child_base_commit(child).map(str::to_string);
+        Some((
+            made.before,
+            made.commit.map(|(branch, head)| (branch, head, base)),
+        ))
     }
 
-    /// ADR-0079 D6（Phase R1c）: 段階 `phase` の統合が済んだ子 task の worktree を消す（ブランチは残す）。
-    /// 失敗は警告だけ（取り込みは済んでいる。後片付けで段階を止めない）。
-    pub(super) fn remove_integrated_child_worktrees(
+    /// ADR-0079 D6（Phase R1c）: 段階 `phase` の統合が済んだ子 task の worktree（消すもの。ブランチは残す）。
+    /// ADR 2026-12-13-tick-git-nfs-stall §29: 消す git は片付けの worker（§17）が走らせる。失敗は警告だけ（取り込みは済んでいる。
+    /// 後片付けで段階を止めない）。
+    pub(super) fn integrated_child_worktrees(
         &self,
         task_id: TaskId,
         units: &[task_core::WorkUnitRow],
         phase: &str,
-    ) {
+    ) -> Vec<crate::host_maintenance::IntegratedWorktree> {
         // ADR-0079 D15（Phase R5b-prep）: 採用（`adopt`）した task の worktree は木が作ったものではないので消さない
         // （採用しても対象の履歴・作業場所は変えない）。
         let adopted: std::collections::BTreeSet<String> = self
@@ -418,6 +485,7 @@ impl Dispatcher {
                     .collect()
             })
             .unwrap_or_default();
+        let mut out = Vec::new();
         for u in units.iter().filter(|u| {
             u.kind == task_core::WorkUnitKind::Task
                 && u.status == task_core::WorkUnitStatus::Done
@@ -435,12 +503,18 @@ impl Dispatcher {
             let Some(ws) = self.task_workspaces_for(&child) else {
                 continue;
             };
-            for wt in ws.repos.iter().filter_map(|r| r.worktree.as_ref()) {
-                if let Err(e) = crate::integration::remove_wu_worktree(wt) {
-                    tracing::warn!(%task_id, work_unit = %u.key, child_id = %child.id, error = %e, "could not remove the child task's worktree after integration (ADR-0079 D6)");
-                }
-            }
+            out.extend(
+                ws.repos
+                    .into_iter()
+                    .filter_map(|r| r.worktree)
+                    .map(|worktree| crate::host_maintenance::IntegratedWorktree {
+                        unit_key: u.key.clone(),
+                        child_id: Some(child.id),
+                        worktree,
+                    }),
+            );
         }
+        out
     }
 
     /// ADR-0074 D1.4 / ADR-0079 D5・D6（Phase R1c）: 段階 `phase` の統合で merge するブランチ（`seq` 順）と、
@@ -590,18 +664,11 @@ impl Dispatcher {
         };
         // ADR-0079 D15（Phase R5b-prep）: 段階の unit が採用（adopt）した task だけのとき、この段階では leaf も子も
         // 走っていないので Task の worktree（段階の基点のブランチ）がまだ無い。統合の前に用意する（子の生成の前に
-        // 親の worktree を用意する `child_base_commit` と同じ。既にあれば何もしない）。
-        for wt in ws.repos.iter().filter_map(|r| r.worktree.as_ref()) {
-            if let Err(e) = wt.ensure_blocking() {
-                return self.on_integration_finished(
-                    task.id,
-                    &integ.id,
-                    Err(format!(
-                        "cannot prepare the task's worktree for the integration: {e}"
-                    )),
-                );
-            }
-        }
+        // 親の worktree を用意する `child_base_commit` と同じ。既にあれば何もしない）。ADR 2026-12-13-tick-git-nfs-stall §29:
+        // 用意の git（`worktree prune`・`add`）は tick ではなく、merge と同じ blocking の thread で merge の前に走らせる。
+        // 失敗は今までと同じ文で統合の結果（`Err`）になり、完了の tick の `on_integration_finished` が同じ判断をする。
+        let worktrees: Vec<task_worker::local_worktree::LocalWorktree> =
+            ws.repos.iter().filter_map(|r| r.worktree.clone()).collect();
         // ADR-0079 D5 / D6（Phase R1c）: 葉の WU のブランチに、この段階の done の kind task の unit の
         // 子 task のブランチ `celeris/<child_id>` を足し、`seq` 順に merge する（子に依存する同じ段階の葉は
         // 子の HEAD から切られているので、どちらが先でも子の commit は 1 度だけ入る。既に入っていれば飛ばす）。
@@ -612,6 +679,9 @@ impl Dispatcher {
             .filter(|r| r.is_git())
             .map(|r| r.dir.clone())
             .collect();
+        // §29: 衝突の差分の要約と段の途中報告の差分の要約は、先頭の git リポジトリの作業ツリーで merge の直後に読む。
+        let diff_dir = repos.first().cloned();
+        let report_base = phase_report_base(&units);
         // ADR-0118 D5: リポジトリごとに、子の item へその子の review が固定した merge candidate を付ける。
         let repo_items: Vec<(
             PathBuf,
@@ -643,6 +713,7 @@ impl Dispatcher {
         let checks = integration_checks_for_phase(&units, &phase, self.default_checks(task));
         // ADR 2026-11-08-health-enforcement-loop D1.2: base は段の基点（取り込んだ target の分は進める）、head は統合の HEAD。
         let health = self.phase_health(task, &ws, &units, &phase, &repo_items);
+        let repair_site = crate::checkpoint::RepairFactsSite::of_first_git_repo(&ws);
         let task_dir = ws.task_dir.clone();
         // ADR-0074 F5-fix: 統合 WU の検査は Task の worktree で走るので `<repo-key>`。
         let check_env = self.check_cargo_target_env(task, None);
@@ -662,60 +733,40 @@ impl Dispatcher {
                 .join(&integ.key),
         };
         let handle = tokio::spawn(async move {
-            let phase_for_merge = phase.clone();
-            let merged = tokio::task::spawn_blocking(move || -> Result<IntegrationRun, String> {
-                let mut run = IntegrationRun::default();
-                for (i, (dir, repo_id, items)) in repo_items.iter().enumerate() {
-                    let out = crate::integration::integrate(dir, items, &phase_for_merge)?;
-                    // Preserve auto-resolve actions alongside each reviewed candidate.
-                    run.checks.extend(out.actions.iter().map(|action| {
-                        let summary = serde_json::to_string(action)
-                            .unwrap_or_else(|_| format!("{action:?}"));
-                        (AUTO_RESOLVE_CHECK.to_string(), true, summary)
-                    }));
-                    if i == 0 {
-                        run.merged = out.merged.clone();
-                        run.head = out.head.clone();
-                    } else {
-                        // ADR-0079 D6: 子のブランチは子の repos（親の部分集合）にだけある。先頭の
-                        // リポジトリに無かった子の merge も `merged` に残す（1 件目の commit）。
-                        for m in &out.merged {
-                            if !run.merged.iter().any(|x| x.key == m.key) {
-                                run.merged.push(m.clone());
-                            }
+            // ADR 2026-12-13-tick-git-nfs-stall §28 付記 phase-health: merge の前の HEAD（段の基点が無いときの health の
+            // base）は tick ではなく、同じ blocking の thread で `integrate` の前に読む。
+            let merged = tokio::task::spawn_blocking(move || {
+                for wt in &worktrees {
+                    wt.ensure_blocking().map_err(|e| {
+                        format!("cannot prepare the task's worktree for the integration: {e}")
+                    })?;
+                }
+                let health = health.map(check_item::PhaseHealth::before_merge);
+                let mut run = merge_phase(&repo_items, &expected_children, &phase)?;
+                if let Some(dir) = &diff_dir {
+                    match &run.conflict {
+                        Some(conflict) => {
+                            run.conflict_diff_stat =
+                                crate::integration::diff_stat(dir, "HEAD", &conflict.branch);
                         }
-                    }
-                    if out.conflict.is_some() {
-                        run.conflict = out.conflict;
-                        break;
-                    }
-                    if let Some(stale) = out.stale {
-                        // candidate は repo_id のあるリポジトリにだけ付くので、ここでは必ず `Some`。
-                        let repo_id = repo_id.ok_or_else(|| {
-                            format!("merge candidate of {} has no repository id", stale.key)
-                        })?;
-                        run.stale = Some((repo_id, stale));
-                        break;
+                        None if run.stale.is_none() => {
+                            run.phase_diff_stat = report_base
+                                .as_deref()
+                                .map(|base| {
+                                    crate::integration::phase_diff_stat(dir, base, &run.head)
+                                })
+                                .unwrap_or_default();
+                        }
+                        None => {}
                     }
                 }
-                if run.conflict.is_none()
-                    && run.stale.is_none()
-                    && let Some((key, branch)) = expected_children
-                        .iter()
-                        .find(|(key, _)| !run.merged.iter().any(|m| &m.key == key))
-                {
-                    return Err(format!(
-                        "child task unit {key}: its branch {branch} exists in none of the task's repositories \
-                         (ADR-0079 D6)"
-                    ));
-                }
-                Ok(run)
+                Ok((run, health))
             })
             .await
             .map_err(|e| format!("integration task: {e}"))
             .and_then(|r| r);
             let result = match merged {
-                Ok(mut run) if run.conflict.is_none() && run.stale.is_none() => {
+                Ok((mut run, health)) if run.conflict.is_none() && run.stale.is_none() => {
                     let ws = match repos.first() {
                         Some(w) if w.is_dir() => {
                             task_worker::LocalWorkspace::new(&task_dir).with_work_dir(w)
@@ -735,9 +786,12 @@ impl Dispatcher {
                     )
                     .await;
                     check_item::put_rows(&mut run.checks, &checks, results);
+                    // §28 付記 phase-health: 修復の objective の diff_stat は不合格があるときだけ、この task で読む。
+                    let failed = run.checks.iter().any(|(_, pass, _)| !pass);
+                    run.repair_diff_stat = repair_site.read(failed).await;
                     Ok(run)
                 }
-                other => other,
+                other => other.map(|(run, _)| run),
             };
             let _ = tx.send(Completion::Integration {
                 task_id,
@@ -793,7 +847,13 @@ impl Dispatcher {
         if let Some(conflict) = run.conflict.clone() {
             // ADR 2026-10-29-phase-integration-auto-repair D1: auto_resolve で解けない衝突も、人に回す前に
             // merge の repair WU に解かせる。上限を超えたときだけ統合の依頼にする（D2）。
-            return self.schedule_merge_repair(&task, &integ, &units, &conflict);
+            return self.schedule_merge_repair(
+                &task,
+                &integ,
+                &units,
+                &conflict,
+                &run.conflict_diff_stat,
+            );
         }
         // D4 付記: merge が衝突なしで通った（人が手で統合した後の再実行で source が既に祖先、または merge
         // 成功）ので、この統合 WU が出した未回答の依頼は統合済み。検査の成否にかかわらず受信箱から消す。
@@ -833,6 +893,7 @@ impl Dispatcher {
         integ: &task_core::WorkUnitRow,
         units: &[task_core::WorkUnitRow],
         conflict: &crate::integration::Conflict,
+        diff_stat: &str,
     ) -> Result<(), DispatchError> {
         let phase = integ.phase.clone().unwrap_or_default();
         let prefix = format!("merge-{phase}-");
@@ -884,11 +945,6 @@ impl Dispatcher {
                 })
                 .unwrap_or_default()
         };
-        let diff_stat = self
-            .task_workspaces_for(task)
-            .and_then(|ws| ws.repos.into_iter().find(|r| r.is_git()))
-            .map(|r| crate::integration::diff_stat(&r.dir, "HEAD", &conflict.branch))
-            .unwrap_or_default();
         let mut objective = format!(
             "工程 {phase} の統合で、WorkUnit {} のブランチ `{}` を Task のブランチへ merge したところ衝突しました。\n\
              Task の作業ツリーで `git merge --no-ff {}` を実行し、**衝突だけを解消して** commit してください。\
@@ -1163,15 +1219,6 @@ impl Dispatcher {
         }
         let prefix = format!("repair-{phase}-");
         let n = units.iter().filter(|u| u.key.starts_with(&prefix)).count() + 1;
-        let diff_stat = self
-            .task_workspaces_for(task)
-            .and_then(|ws| ws.repos.into_iter().find(|r| r.is_git()))
-            .and_then(|r| {
-                let branch = r.branch().map(str::to_string).unwrap_or_default();
-                crate::checkpoint::gather_repo_facts(Some(&r.dir), &branch)
-                    .0
-                    .map(|s| s.diff_stat)
-            });
         let scope = repair_scope_from_units(units.iter().filter(|unit| {
             unit.phase.as_deref() == Some(phase.as_str())
                 && !matches!(
@@ -1184,7 +1231,7 @@ impl Dispatcher {
             &summary,
             &task.title,
             &task.objective,
-            diff_stat.as_deref(),
+            run.repair_diff_stat.as_deref(),
             Some(&scope),
         );
         let spec = task_core::WorkUnitSpec {
@@ -1498,30 +1545,35 @@ impl Dispatcher {
         };
         tracing::info!(%task_id, %phase, next = ?outcome.next, "phase integrated");
         // D1.2: 統合が済んだ WU の worktree を消す（ブランチは Task の終端まで残す）。統合の完了を書いた後の
-        // 冪等な副作用で、失敗は log だけ。
+        // 冪等な副作用で、失敗は log だけ。ADR 2026-12-13-tick-git-nfs-stall §29: 消す git（`worktree remove`・`prune`）は
+        // tick ではなく片付けの worker（§17）が次の片付けの段で走らせる。
+        let mut removals = Vec::new();
         if let Some(ws) = self.task_workspaces_for(task) {
             for u in units
                 .iter()
                 .filter(|u| u.phase.as_deref() == Some(phase.as_str()) && u.branch.is_some())
             {
                 for repo in ws.repos.iter().filter(|r| r.is_git()) {
-                    let lwt = crate::integration::wu_worktree(
-                        &ws.task_dir,
-                        &task_id.to_string(),
-                        &u.key,
-                        &repo.name,
-                        &repo.source,
-                        u.base_commit.as_deref().unwrap_or_default(),
-                    );
-                    if let Err(e) = crate::integration::remove_wu_worktree(&lwt) {
-                        tracing::warn!(%task_id, work_unit = %u.key, error = %e, "could not remove the work unit worktree after integration");
-                    }
+                    removals.push(crate::host_maintenance::IntegratedWorktree {
+                        unit_key: u.key.clone(),
+                        child_id: None,
+                        worktree: crate::integration::wu_worktree(
+                            &ws.task_dir,
+                            &task_id.to_string(),
+                            &u.key,
+                            &repo.name,
+                            &repo.source,
+                            u.base_commit.as_deref().unwrap_or_default(),
+                        ),
+                    });
                 }
             }
         }
         // ADR-0079 D6（Phase R1c）: 取り込んだ子 task の worktree を消す（ブランチ `celeris/<child_id>` は
         // root の終端まで残す。監査のため）。
-        self.remove_integrated_child_worktrees(task_id, &units, &phase);
+        removals.extend(self.integrated_child_worktrees(task_id, &units, &phase));
+        self.maint
+            .queue_integrated_worktree_removal(task_id, removals);
         let units = self.store.work_units_for(task_id)?;
         if outcome.next == Status::Reviewing {
             let subject = ReviewSubject {
@@ -1648,7 +1700,7 @@ impl Dispatcher {
             ));
         }
 
-        let diff_stat = self.phase_diff_stat(task, units, &run.head);
+        let diff_stat = run.phase_diff_stat.clone();
 
         let next_key = phase_order.get(current_idx + 1).copied();
         let next_phase_work_units: Vec<String> = next_key
@@ -1722,46 +1774,6 @@ impl Dispatcher {
         };
         task_core::truncate_phase_report(&mut report);
         report
-    }
-
-    /// D2.3: `git diff --stat <base>..<head>` の要約（最大 30 行）。base はこの Task の v2 計画で
-    /// 最初に走った WU の `base_commit`（工程をまたいだ全体の差分）。git が使えない・base が無い・
-    /// コマンドが失敗した場合は空（決定的な組み立ての一部として、失敗を報告に混ぜない）。
-    pub(super) fn phase_diff_stat(
-        &self,
-        task: &Task,
-        units: &[task_core::WorkUnitRow],
-        head: &str,
-    ) -> Vec<String> {
-        if head.is_empty() {
-            return Vec::new();
-        }
-        let Some(ws) = self.task_workspaces_for(task) else {
-            return Vec::new();
-        };
-        let Some(repo) = ws.repos.iter().find(|r| r.is_git()) else {
-            return Vec::new();
-        };
-        let Some(base) = units
-            .iter()
-            .filter(|u| u.kind != task_core::WorkUnitKind::Integrate)
-            .min_by_key(|u| u.seq)
-            .and_then(|u| u.base_commit.clone())
-        else {
-            return Vec::new();
-        };
-        let output = std::process::Command::new("git")
-            .current_dir(&repo.dir)
-            .args(["diff", "--stat", &format!("{base}..{head}")])
-            .output();
-        match output {
-            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .take(30)
-                .map(|s| s.to_string())
-                .collect(),
-            _ => Vec::new(),
-        }
     }
 
     /// D2.3: 途中報告を `artifacts/phase-reports/<n>-<phase>.md`（人が読める形。ADR-0067）として書き、

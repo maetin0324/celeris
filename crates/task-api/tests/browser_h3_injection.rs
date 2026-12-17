@@ -763,7 +763,79 @@ fn dns_server(listener: std::net::TcpListener) {
     }
 }
 
-fn start_fixture(root: &Path, password: &str) -> std::process::Child {
+/// How late the fixture answers the trusted login page (ADR 2026-12-16-trusted-login-navigation-reply-wait).
+/// The delay is the server's own sleep before the response, so the page is late however busy the host.
+#[derive(Clone, Copy, Debug)]
+enum LoginPage {
+    /// At once.
+    Prompt,
+    /// After the 5 s CDP reply bound, inside the 15 s login deadline: the login completes.
+    Slow,
+    /// After the login deadline: the login fails before any injection.
+    Late,
+}
+
+impl LoginPage {
+    const ALL: [Self; 3] = [Self::Prompt, Self::Slow, Self::Late];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Prompt => "prompt",
+            Self::Slow => "slow",
+            Self::Late => "late",
+        }
+    }
+
+    fn delay(self) -> Duration {
+        match self {
+            Self::Prompt => Duration::ZERO,
+            Self::Slow => Duration::from_secs(6),
+            Self::Late => {
+                task_worker::browser_cdp_sink::LOGIN_NAVIGATION_TIMEOUT + Duration::from_secs(2)
+            }
+        }
+    }
+}
+
+/// The `browser.credential_use` summaries in the worker output, for failure messages (ADR
+/// 2026-12-16-trusted-login-navigation-reply-wait D4). Only fixed codes (`[a-z0-9_]`) are shown, so
+/// a gate log names the failure code and never a credential value.
+fn credential_use_summaries(world: &World) -> Vec<String> {
+    world
+        .worker_output
+        .lock()
+        .expect("worker output")
+        .iter()
+        .filter_map(|line| line.strip_prefix("browser.credential_use: "))
+        .map(|rest| {
+            rest.split_once(' ')
+                .and_then(|(_, fields)| serde_json::from_str::<Value>(fields).ok())
+                .and_then(|fields| fields["summary"].as_str().map(str::to_owned))
+                .filter(|code| {
+                    !code.is_empty()
+                        && code
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                })
+                .unwrap_or_else(|| "<not a fixed code>".into())
+        })
+        .collect()
+}
+
+/// Whether credentiald still holds the credential `wait` refers to.
+fn credential_held(world: &World, wait: &BrowserWait) -> bool {
+    let (Some(reference), Some(runtime)) = (&wait.credential, &world.supervisor.runtime_dir) else {
+        return false;
+    };
+    let request = serde_json::to_vec(
+        &json!({"op":"describe_policy", "reference":reference, "origin":wait.origin}),
+    )
+    .expect("describe request");
+    celeris_credentiald::ipc::call(&runtime.join("celeris-credentiald/control.sock"), &request)
+        .is_ok_and(|reply| reply.success)
+}
+
+fn start_fixture(root: &Path, password: &str, page: LoginPage) -> std::process::Child {
     use std::net::TcpStream;
     use std::process::{Command, Stdio};
     let cert = Command::new(tool("openssl"))
@@ -790,11 +862,12 @@ fn start_fixture(root: &Path, password: &str) -> std::process::Child {
         .status()
         .expect("fixture certificate");
     assert!(cert.success());
-    let script = r#"import http.server, os, ssl, urllib.parse
+    let script = r#"import http.server, os, ssl, time, urllib.parse
 from pathlib import Path
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def do_GET(self):
+        if self.path == '/login': time.sleep(float(os.environ['LOGIN_DELAY']))
         page = b'<html><body><form action="/accept" method="POST"><input id="password" name="password" type="password"><button id="submit" type="submit">Sign in</button></form></body></html>'
         self.send_response(200); self.end_headers(); self.wfile.write(page)
     def do_POST(self):
@@ -815,6 +888,7 @@ server.serve_forever()
     let child = Command::new("python3")
         .arg("fixture.py")
         .env("EXPECTED", password)
+        .env("LOGIN_DELAY", page.delay().as_secs_f64().to_string())
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -887,7 +961,9 @@ fn check_surface(label: &str, bytes: &[u8], sentinel: &str) -> Result<(), String
     Ok(())
 }
 
-fn scan_observations(world: &World) -> Result<(), String> {
+/// `harness_ran`: whether the harness (the scripted LLM) ran after the login. A failed login must
+/// not start it, so an empty LLM input is a scanned surface there, not a missing one.
+fn scan_observations(world: &World, harness_ran: bool) -> Result<(), String> {
     let events = serde_json::to_vec(&world.env.store.events_for(world.task.id).expect("events"))
         .expect("serialize events");
     let llm = world.llm_input.lock().expect("LLM inputs");
@@ -936,12 +1012,17 @@ fn scan_observations(world: &World) -> Result<(), String> {
             )?;
         }
     }
-    assert!(!llm.is_empty(), "scripted LLM received no input");
+    assert_eq!(
+        !llm.is_empty(),
+        harness_ran,
+        "scripted LLM inputs: {}",
+        llm.len()
+    );
     assert!(!paths.is_empty(), "run files not scanned");
     Ok(())
 }
 
-async fn inner_h3_test() {
+async fn inner_h3_test(page: LoginPage) {
     use std::net::TcpListener;
     use std::process::Command;
     let status = Command::new(tool("ip"))
@@ -959,7 +1040,7 @@ async fn inner_h3_test() {
     let world = world();
     let fixture_dir = world.env.dir.path().join("https-fixture");
     std::fs::create_dir(&fixture_dir).expect("fixture directory");
-    let mut fixture = start_fixture(&fixture_dir, &world.password);
+    let mut fixture = start_fixture(&fixture_dir, &world.password, page);
     let isolation = task_worker::browser::IsolatedBrowserConfig {
         resolver: Some("127.0.0.1".parse().expect("resolver")),
         record_dir: world.env.dir.path().join("isolation-records"),
@@ -972,32 +1053,59 @@ async fn inner_h3_test() {
     task_worker::browser::configure_isolated_runtime(isolation);
     let approval = world.until_approval().await;
     world.decide(&approval, "approve_once").await;
+    let approved = world
+        .env
+        .store
+        .browser_waits_for_task(world.task.id)
+        .expect("browser waits")
+        .into_iter()
+        .rev()
+        .find(|w| w.credential.is_some())
+        .expect("approved credential wait");
+    assert!(credential_held(&world, &approved), "registered credential");
     let (outcome, _) = world.dispatch("run-login").await;
+    let summaries = credential_use_summaries(&world);
     let outcome = outcome.expect("H3 run result");
-    assert!(
-        matches!(outcome.terminal, task_worker::Terminal::Done { .. }),
-        "{outcome:?}"
-    );
-    assert!(
-        fixture_dir.join("accepted").is_file(),
-        "fixture did not accept the injected sentinel"
-    );
+    let accepted = fixture_dir.join("accepted").is_file();
+    match page {
+        LoginPage::Prompt | LoginPage::Slow => {
+            assert!(
+                matches!(outcome.terminal, task_worker::Terminal::Done { .. }),
+                "{outcome:?}; browser.credential_use summaries: {summaries:?}"
+            );
+            assert_eq!(summaries, ["success"]);
+            assert!(accepted, "fixture did not accept the injected sentinel");
+            assert!(credential_held(&world, &approved), "credential kept");
+        }
+        LoginPage::Late => {
+            // ADR 2026-12-16-trusted-login-navigation-reply-wait D3: unchanged handling past the
+            // deadline: navigation_failed before any injection, the credential is retired and the
+            // registration wait reopens.
+            assert!(
+                matches!(&outcome.terminal, task_worker::Terminal::Question { text, .. }
+                    if text == "Browser credential registration requested"),
+                "{outcome:?}; browser.credential_use summaries: {summaries:?}"
+            );
+            assert_eq!(summaries, ["navigation_failed"]);
+            assert!(!accepted, "fixture received a password");
+            assert!(!credential_held(&world, &approved), "credential retired");
+            assert_eq!(world.pending().await["reason"], "waiting_for_auth");
+        }
+    }
     let calls = world.auth_calls.lock().expect("auth calls");
     assert_eq!(
         calls.iter().map(|c| c.0).collect::<Vec<_>>(),
         vec![true, false]
     );
     drop(calls);
-    scan_observations(&world).expect("six-surface sentinel scan");
+    let harness_ran = !matches!(page, LoginPage::Late);
+    scan_observations(&world, harness_ran).expect("six-surface sentinel scan");
     let _ = fixture.kill();
     let _ = fixture.wait();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn production_h3_injects_once_without_exposure() {
-    if userns_gate::skip_unless_userns_tests() {
-        return;
-    }
+/// Runs `inner_h3_injection` for `page` in a fresh user and network namespace.
+fn isolated_h3(page: LoginPage) {
     for name in ["unshare", "ip", "openssl", "bwrap"] {
         tool(name);
     }
@@ -1010,7 +1118,7 @@ async fn production_h3_injects_once_without_exposure() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env("CELERIS_H3_INNER", "1")
+        .env("CELERIS_H3_INNER", page.name())
         .output()
         .expect("isolated test process");
     assert!(
@@ -1023,9 +1131,41 @@ async fn production_h3_injects_once_without_exposure() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn production_h3_injects_once_without_exposure() {
+    if userns_gate::skip_unless_userns_tests() {
+        return;
+    }
+    isolated_h3(LoginPage::Prompt);
+}
+
+/// The login page answers after the 5 s CDP reply bound (inside the 15 s login deadline): the
+/// login completes with the same single injection and six-surface scan, and the credential stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn production_h3_slow_login_page_injects_once_without_exposure() {
+    if userns_gate::skip_unless_userns_tests() {
+        return;
+    }
+    isolated_h3(LoginPage::Slow);
+}
+
+/// The login page answers after the login deadline: `navigation_failed` with nothing injected,
+/// the credential retired, the registration wait reopened, and the six-surface scan still passes.
+#[tokio::test(flavor = "multi_thread")]
+async fn production_h3_login_page_past_deadline_reopens_registration() {
+    if userns_gate::skip_unless_userns_tests() {
+        return;
+    }
+    isolated_h3(LoginPage::Late);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn inner_h3_injection() {
-    if std::env::var_os("CELERIS_H3_INNER").is_some() {
-        inner_h3_test().await;
+    if let Some(name) = std::env::var_os("CELERIS_H3_INNER") {
+        let page = LoginPage::ALL
+            .into_iter()
+            .find(|p| name == p.name())
+            .expect("CELERIS_H3_INNER names a login page");
+        inner_h3_test(page).await;
         eprintln!("H3 six-surface scan passed");
     }
 }

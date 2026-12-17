@@ -552,7 +552,10 @@ pub(crate) fn ops_problem(store: &SqliteStore, err: OpsError, trigger: Option<&s
         // ADR-0044 D6（Phase 55）: 案件・途中目標の中止・一時停止・アーカイブ。
         OpsError::ProjectNotFound(id) => ApiProblem::project_not_found(&id.to_string()),
         OpsError::MilestoneNotFound(id) => ApiProblem::milestone_not_found(&id.to_string()),
-        OpsError::InvalidLifecycle { .. } => {
+        OpsError::WorkUnitNotFound { .. } => {
+            ApiProblem::new(StatusCode::NOT_FOUND, "work_unit_not_found", detail)
+        }
+        OpsError::InvalidLifecycle { .. } | OpsError::WorkUnitNotRetryable { .. } => {
             let mut problem = ApiProblem::new(StatusCode::CONFLICT, "invalid_transition", detail);
             if let Some(trigger) = trigger {
                 problem = problem.with_extra("trigger", trigger);

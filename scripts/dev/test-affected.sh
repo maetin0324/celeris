@@ -4,13 +4,15 @@
 #   bash scripts/dev/test-affected.sh          nextest を対象 crate に走らせ、doc test を全 crate に走らせる
 #                                              （build は --workspace の features。下の「cargo の呼び方」）
 #   bash scripts/dev/test-affected.sh --list   対象 crate 名を 1 行ずつ出し、web の検査が対象なら
-#                                              `web: typecheck+unit (理由: …)`・`control-ts: typecheck+test (理由: …)`
+#                                              `web: static+typecheck+unit (理由: …)`・`control-ts: typecheck+test (理由: …)`
 #                                              の行を足す（何も走らせない）
 # 基準は ${CELERIS_WU_BASE:-$(git merge-base HEAD main)}。差分は基準との git diff と未追跡 file。
 # Cargo.lock・ルート Cargo.toml・.config/nextest.toml・rust-toolchain の変更は全 crate 扱い（stderr に警告）。
-# web の型検査（typecheck script = tsc -b）と unit 試験（e2e でない test script）は、web の型に届きうる変更で走る
-# （ADR 2026-10-23-test-affected-web-typecheck）: web/・docs/api/（生成型の元の schema）・workspace 共通 file・
-# task-api とその通常依存の crate（schema の型と event kind の元）。e2e・browser は release gate だけ。
+# web の静的検査（check:static script = 生成物 web/api/generated の一致と server/client 境界。e2e の parity-x と同じ 2 command）・
+# 型検査（typecheck script = tsc -b）・unit 試験（e2e でない test script）は、この順で web の型に届きうる変更で走る
+# （ADR 2026-10-23-test-affected-web-typecheck と付記 2026-12-16）: web/（生成物と生成 script を含む）・docs/api/（生成型の元の
+# schema）・workspace 共通 file・task-api とその通常依存の crate（schema の型と event kind の元）。e2e・browser は release gate だけ。
+# 生成 schema（docs/api/v1/*.schema.json・docs/protocol/*.schema.json）の変更は、その path を書く crate（一致を見る試験）も足す。
 # control-ts の型検査と試験は control-ts/ と docs/api/script-host/（生成型の元の schema）の変更で走る。
 # TS だけの変更（中立の agent-docs/・docs/ を除く変更がすべて control-ts/src/ の業務 TS）は、control-ts の検査を
 # scripts/dev/ts-verify.sh に委ね、cargo を起動しない（ADR 2026-11-02-ts-fast-verify (5)(6)）。判定はこの script が
@@ -33,6 +35,10 @@
 # `cargo test --doc --workspace`。build は release gate（test-parallel.sh）と同じ --workspace の features で行い、走らせる
 # nextest の試験は対象 crate に filter で絞る。`-p` の組で build すると Cargo（resolver 2）は組の中だけで features を統合し、
 # 組ごとに共有 crate の別の版を作り直す。agent-docs/progress/2026-11-10-health-v2-r5/rebuild-check.sh がこの呼び方を確かめる。
+# scripts/selfdeploy/ の変更（ADR 2026-12-16-selfdeploy-tests-run-from-cargo D4）: crate の code は変わらないので crate は足さず、
+# crates/*/tests/ で path scripts/selfdeploy を書く試験の binary（`cargo metadata` の test target で決める。束の dir の file は
+# その束、複数の binary が取り込む支援 file はその package の全試験 binary）を nextest の filter に `binary_id(=…)` で足す。
+# 1 つも見つからなければ失敗にする。--list では `selfdeploy: <binary id …> (理由: …)` の行。
 # 何も対象が無ければ（docs だけ等）何もせず exit 0。
 set -euo pipefail
 
@@ -103,6 +109,9 @@ control_ts_reason=""
 # 変わった path から足す crate（Host API・検証の道具・golden の変更。名前は workspace に在るものだけ使う）。
 extra_crates=""
 fixtures=0
+# 試験が読む path（その path を書く crate を足す）。control-ts の fixture と生成 schema。
+read_paths=""
+selfdeploy=0
 tsv_reason=""
 # bundle を読む試験に届く変更（bundle を作れないことを失敗にする）。
 bundle_need=""
@@ -118,6 +127,9 @@ while IFS= read -r f; do
                             extra_crates="celeris-script" ;;
   esac
   case "$f" in control-ts/fixtures/*) fixtures=1 ;; esac
+  # 生成 schema（auto_resolve の DEFAULT_GLOBS と同じ範囲）。一致を見る試験はその path を書く crate にある（付記 2026-12-16 G7）。
+  case "$f" in docs/api/v1/*.schema.json|docs/protocol/*.schema.json) read_paths="$read_paths $f" ;; esac
+  case "$f" in scripts/selfdeploy/*) selfdeploy=1 ;; esac
   case "$f" in
     control-ts/*|docs/api/script-host/*|crates/script-runtime/*|crates/celeris/tests/script_*|crates/celeris/tests/support/*|crates/celeris/src/daemon/script_*|scripts/dev/test-affected.sh)
       bundle_need="$f" ;;
@@ -129,14 +141,20 @@ while IFS= read -r f; do
       [ -n "$tsv_reason" ] || tsv_reason="runner の cache key の入力の変更" ;;
   esac
 done <"$changed"
-if [ "$fixtures" -eq 1 ]; then
-  # fixture を書く・読む crate（crates/*/{src,examples,tests} で path control-ts/fixtures/ を参照する crate）の dir 名。
-  fx="$(git grep -l -F 'control-ts/fixtures/' -- ':(glob)crates/*/src/**' ':(glob)crates/*/examples/**' ':(glob)crates/*/tests/**' |
+[ "$fixtures" -eq 0 ] || read_paths="control-ts/fixtures/ $read_paths"
+for p in $read_paths; do
+  # p を書く・読む crate（crates/*/{src,examples,tests} で path p を参照する crate）の dir 名。
+  fx="$(git grep -l --untracked -F "$p" -- ':(glob)crates/*/src/**' ':(glob)crates/*/examples/**' ':(glob)crates/*/tests/**' |
     cut -d/ -f2 | sort -u || true)"
   for d in $fx; do
     n="$(sed -n 's/^name *= *"\([^"]*\)".*/\1/p' "crates/$d/Cargo.toml" | head -1)"
     extra_crates="$extra_crates ${n:-$d}"
   done
+done
+# scripts/selfdeploy を起こす・読む試験の file（D4）。下の cargo metadata の python が試験の binary に直す。
+selfdeploy_files=""
+if [ "$selfdeploy" -eq 1 ]; then
+  selfdeploy_files="$(git grep -l --untracked -F 'scripts/selfdeploy' -- ':(glob)crates/*/tests/**/*.rs' || true)"
 fi
 
 if [ "$all" -eq 1 ]; then
@@ -149,8 +167,9 @@ web_api_roots="task-api"
 
 # 変更 file → crate（manifest dir の最長一致）→ 逆依存閉包。workspace 内の依存（dev 含む）だけを辿る。
 # 出力: 対象 crate を 1 行ずつ。web の型の元になる crate が直接変わったら最後に `@api <crate…>` の 1 行。
+# scripts/selfdeploy の試験の file（第 5 引数）があれば、その binary id を `@selfdeploy <id…>` の 1 行で出す。
 picked="$(cargo metadata --format-version 1 --no-deps | python3 -I -c '
-import json, sys
+import json, os, sys
 meta = json.load(sys.stdin)
 all_crates = sys.argv[1] == "1"
 api_roots = sys.argv[3].split()
@@ -201,10 +220,39 @@ out = sorted(hit)
 api_hit = sorted(direct & api_src)
 if api_hit:
     out.append("@api " + " ".join(api_hit))
+# 試験の file → 試験の binary id（<package>::<test target>）。target の src_path がその file か、束の main.rs と同じ dir に
+# ある file ならその target。どれでもない支援 file は、その file 名を書く（#[path]・mod で取り込む）試験の file の binary
+# （他の package の試験も含む）。それも無ければその package の全試験。
+targets = [(p["name"], t) for p in pk for t in p["targets"] if "test" in t["kind"]]
+def owners(path):
+    return {n + "::" + t["name"] for n, t in targets
+            if t["src_path"] == path or (t["src_path"].endswith("/main.rs") and path.startswith(t["src_path"][: -len("main.rs")]))}
+test_files = [os.path.join(d, f) for n in names for d, _, fs in os.walk(root + dirs[n] + "tests") for f in fs if f.endswith(".rs")]
+sd_bins = set()
+for f in sys.argv[5].split():
+    path = root + f
+    hit = owners(path)
+    if not hit:
+        base = os.path.basename(path)
+        for other in test_files:
+            if other != path and base in open(other, encoding="utf-8", errors="replace").read():
+                hit |= owners(other)
+    if not hit:
+        hit = {n + "::" + t["name"] for n, t in targets if path.startswith(root + dirs[n] + "tests/")}
+    sd_bins |= hit
+if sd_bins:
+    out.append("@selfdeploy " + " ".join(sorted(sd_bins)))
 print("\n".join(out))
-' "$all" "$changed" "$web_api_roots" "$extra_crates")"
-crates="$(printf '%s\n' "$picked" | grep -v '^@api ' || true)"
+' "$all" "$changed" "$web_api_roots" "$extra_crates" "$selfdeploy_files")"
+crates="$(printf '%s\n' "$picked" | grep -v '^@' || true)"
 api_hit="$(printf '%s\n' "$picked" | sed -n 's/^@api //p')"
+selfdeploy_bins="$(printf '%s\n' "$picked" | sed -n 's/^@selfdeploy //p')"
+if [ "$selfdeploy" -eq 1 ] && [ -z "$selfdeploy_bins" ]; then
+  echo "test-affected: scripts/selfdeploy/ が変わったが、それを起こす試験（crates/*/tests/ で path scripts/selfdeploy を書く file）が無い" >&2
+  exit 1
+fi
+selfdeploy_reason=""
+[ -z "$selfdeploy_bins" ] || selfdeploy_reason="scripts/selfdeploy/ の変更。それを起こす・読む試験の binary"
 
 # ts-only でない control-ts/・docs/api/script-host/ の変更（ts-only はこの前で ts-verify.sh に委ねて抜けている）。
 # control-ts の試験・compare.mjs は候補が書き換えうるので、候補の tree を Rust の runner と cache の golden で採点する。
@@ -221,10 +269,11 @@ add_reason() { web_reason="${web_reason:+$web_reason; }$1"; }
 
 if [ "$list_only" -eq 1 ]; then
   [ -z "$crates" ] || printf '%s\n' "$crates"
-  [ -z "$web_reason" ] || printf 'web: typecheck+unit (理由: %s)\n' "$web_reason"
+  [ -z "$web_reason" ] || printf 'web: static+typecheck+unit (理由: %s)\n' "$web_reason"
   [ -z "$control_ts_reason" ] || printf 'control-ts: typecheck+test (理由: %s)\n' "$control_ts_reason"
   [ -z "$grade_reason" ] || printf 'control-ts: ts-verify-grade (理由: %s)\n' "$grade_reason"
   [ -z "$tsv_reason" ] || printf 'ts-verify: test-ts-verify (理由: %s)\n' "$tsv_reason"
+  [ -z "$selfdeploy_reason" ] || printf 'selfdeploy: %s (理由: %s)\n' "$selfdeploy_bins" "$selfdeploy_reason"
   exit 0
 fi
 
@@ -267,7 +316,8 @@ pnpm_cmd() {
 }
 
 run_js_package() { # dir（web か control-ts）
-  local pkg="$1" typecheck test pm
+  local pkg="$1" static typecheck test pm
+  static="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("scripts",{}).get("check:static",""))' "$pkg/package.json")"
   typecheck="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("scripts",{}).get("typecheck",""))' "$pkg/package.json")"
   test="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("scripts",{}).get("test",""))' "$pkg/package.json")"
   case "$test" in
@@ -276,6 +326,9 @@ run_js_package() { # dir（web か control-ts）
   web_timeout="${TEST_AFFECTED_WEB_TIMEOUT:-300}"
   (
     cd "$pkg"
+    # 静的検査（生成物の一致・境界。node だけで動き node_modules は要らない）を最初に走らせる。古い生成物では tsc が
+    # 原因でなく使う側の型の誤りを出すので、先に古い file の名前と作り直す command を出して止まる（付記 2026-12-16 G2）。
+    [ -z "$static" ] || js_step "$pkg" check:static "$static"
     # worktree（WU を含む）には node_modules が無い。依存は pnpm の store（host 共有）から offline で入れる。
     # store に無い版（依存を足した直後）だけ network を許して入れ直す。lockfile 固定は release gate と同じ。
     if [ ! -f node_modules/.modules.yaml ] || grep -qx "$pkg/\(pnpm-lock.yaml\|package.json\)" "$changed"; then
@@ -325,7 +378,7 @@ build_script_bundle() { # out
 
 ran=0
 if [ -n "$web_reason" ]; then
-  echo "test-affected: web typecheck+unit を走らせる（理由: $web_reason）" >&2
+  echo "test-affected: web static+typecheck+unit を走らせる（理由: $web_reason）" >&2
   run_js_package web
   ran=1
 fi
@@ -404,6 +457,15 @@ if [ -z "${CELERIS_RUNNER_TMP_TEST:-}" ] &&
   ran=1
 fi
 
+# test-affected.sh の選び方の試験（小さな git fixture と偽の cargo。実 cargo の試験は走らせない）。CELERIS_RUNNER_TMP_TEST は
+# 上と同じく、fixture の中でこの script の写しを動かす試験からの再入を防ぐ。
+if [ -z "${CELERIS_RUNNER_TMP_TEST:-}" ] &&
+  grep -q -E '^scripts/dev/(test-affected\.sh|tests/test-affected-list\.sh)$' "$changed"; then
+  echo "test-affected: sh scripts/dev/tests/test-affected-list.sh を走らせる（理由: 試験の選び方の変更）" >&2
+  sh scripts/dev/tests/test-affected-list.sh
+  ran=1
+fi
+
 if [ -n "$tsv_reason" ]; then
   # runner を作り直し（cargo を使う）、$TMPDIR の写しで ts-only の経路と意図的な破壊の検出を確かめる。
   echo "test-affected: bash scripts/dev/test-ts-verify.sh を走らせる（理由: $tsv_reason）" >&2
@@ -411,11 +473,15 @@ if [ -n "$tsv_reason" ]; then
   ran=1
 fi
 
-if [ -n "$crates" ]; then
+if [ -n "$crates$selfdeploy_bins" ]; then
   # 対象 crate だけを選ぶ nextest の filter（build の features は --workspace。上の「cargo の呼び方」）。
+  # scripts/selfdeploy の試験の binary は crate と別に足す（D4）。
   filter=""
+  [ -z "$crates" ] ||
   while IFS= read -r c; do filter="${filter:+$filter | }package(=$c)"; done <<<"$crates"
-  echo "test-affected: crates: $(echo "$crates" | tr '\n' ' ')" >&2
+  for b in $selfdeploy_bins; do filter="${filter:+$filter | }binary_id(=$b)"; done
+  [ -z "$crates" ] || echo "test-affected: crates: $(echo "$crates" | tr '\n' ' ')" >&2
+  [ -z "$selfdeploy_bins" ] || echo "test-affected: selfdeploy の試験: $selfdeploy_bins（理由: $selfdeploy_reason）" >&2
   # 試験の一時 dir は共通 helper（lib/test-tmp-lifecycle.sh、ADR 2026-11-06-test-runner-tmp-lifecycle）が短い path の
   # root（scratch か /tmp）に作る。Unix socket の sun_path は短く、深い TMPDIR の下では credentiald・browser の IPC 試験が
   # socket を bind できない。cargo は setsid の別 session で起こし、TERM・INT・HUP は転送して子の終了後に消す（128+N で終わる）。

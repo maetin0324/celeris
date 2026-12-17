@@ -67,7 +67,8 @@ exit 0
 SH
 chmod +x "$root/bin/fake-node" "$root/bin/systemctl"
 export PATH="$root/bin:$PATH" HOME="$root/home" CELERIS_CONFIG_DIR="$root/config" CELERIS_STATE_DIR="$root/state"
-export SD_WEB_NODE="$root/bin/fake-node" SD_WEB_PROBE_PORT="$probe_port" SD_WEB_PROBE_TIMEOUT=2 SD_WEB_HEALTH_TIMEOUT=2
+export SD_WEB_NODE="$root/bin/fake-node" SD_WEB_PROBE_PORT="$probe_port" SD_WEB_PROBE_TIMEOUT=30 SD_WEB_HEALTH_TIMEOUT=30
+# 成功を待つ上限は長くする（応答した時点で終わるので、負荷の無い host では延びない）。失敗を期待する (b)・(c) だけ短い上限で待つ。
 export FAKE_PROBE_PORT="$probe_port" FAKE_PROD_PORT="$prod_port" FAKE_SYSTEMCTL_LOG="$root/calls.log" FAKE_WEB_PID="$root/web.pid"
 export OLD=aaaaaaaaaaaa NEW=bbbbbbbbbbbb
 printf 'CELERIS_WEB_BIND=127.0.0.1:%s\n' "$prod_port" >"$root/config/web.env"
@@ -115,24 +116,26 @@ no_old_stop
 : >"$root/state/releases/$NEW/web/app/server/index.js"
 
 # (b) 一時起動の失敗では旧 web を保持。
-export FAKE_PROBE_FAIL=1
+export FAKE_PROBE_FAIL=1 SD_WEB_PROBE_TIMEOUT=2
 run_follow
 no_old_stop
 ! grep -q -- "--user start celeris-web@$NEW" "$root/calls.log" || fail 'failed probe accepted'
 unset FAKE_PROBE_FAIL
+export SD_WEB_PROBE_TIMEOUT=30
 # 旧 unit の停止自体が失敗した場合も新 unit を起動しない。
 export FAKE_STOP_FAIL=1
 run_follow
 ! grep -q -- "--user start celeris-web@$NEW" "$root/calls.log" || fail 'new web started while old stop failed'
 unset FAKE_STOP_FAIL
 # (c) 切替後の応答が別 release なら旧へ戻す。
-export FAKE_POST_FAIL=1
+export FAKE_POST_FAIL=1 SD_WEB_HEALTH_TIMEOUT=2
 run_follow
 grep -q -- "--user stop celeris-web@$NEW" "$root/calls.log" || fail 'new web not stopped'
 grep -q -- "--user disable celeris-web@$NEW" "$root/calls.log" || fail 'new web not disabled'
 grep -q -- "--user start celeris-web@$OLD" "$root/calls.log" || fail 'old web not restarted'
 grep -q -- "--user enable celeris-web@$OLD" "$root/calls.log" || fail 'old web not enabled'
 unset FAKE_POST_FAIL
+export SD_WEB_HEALTH_TIMEOUT=30
 wait_probe_port
 # (d) 成功時は切替と LAN unit の復旧を記録。
 run_follow 0

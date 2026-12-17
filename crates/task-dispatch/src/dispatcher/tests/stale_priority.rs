@@ -221,7 +221,8 @@ async fn behind_target_stale_priority_counts_unselected_ticks() {
         d.coord.note_review_sync_offer(b.id, false);
     }
     // A human-gate deferral is not an eligible tick.
-    d.coord.set_awaiting_human(a.id, true);
+    d.coord
+        .hold_review(a.id, Some(task_core::TaskWait::ReviewAwaitingHuman));
     d.coord.note_review_sync_offer(a.id, false);
     assert_eq!(d.coord.review_sync_queue()[&a.id].skipped_ticks, 0);
     assert_eq!(

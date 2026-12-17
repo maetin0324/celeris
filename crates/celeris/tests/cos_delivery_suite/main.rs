@@ -14,8 +14,6 @@ mod cos_chat_triage_notify;
 mod cos_chat_triage_scenarios;
 mod decision_loop_question_digest;
 mod decision_loop_question_inbox_route;
-mod deployment_audit;
-mod deployment_backup;
 mod releases_api;
 mod stranded_default_branch;
 mod stranded_integration;

@@ -42,9 +42,9 @@ pub(crate) fn map_ops_err(e: OpsError) -> ToolError {
         }
         // ADR-0074 D3.3（Phase F4a (c)）: 案件計画の decide は MCP からは呼べない（celerisctl / API だけ）
         // が、`OpsError` は共有なので網羅性のために分類だけ足す。
-        OpsError::ProjectPlanProposalNotFound { .. } | OpsError::DecisionNotFound(_) => {
-            ToolError::not_found(e.to_string())
-        }
+        OpsError::ProjectPlanProposalNotFound { .. }
+        | OpsError::DecisionNotFound(_)
+        | OpsError::WorkUnitNotFound { .. } => ToolError::not_found(e.to_string()),
         OpsError::DecisionNotOpen { .. } => ToolError::invalid_params(e.to_string()),
         OpsError::ProjectPlanAlreadyDecided { .. }
         | OpsError::ProjectPlanInFlight { .. }
@@ -53,6 +53,7 @@ pub(crate) fn map_ops_err(e: OpsError) -> ToolError {
         | OpsError::Validation(_)
         | OpsError::Conflict { .. }
         | OpsError::InvalidLifecycle { .. }
+        | OpsError::WorkUnitNotRetryable { .. }
         | OpsError::TreeAdopt { .. } => ToolError::invalid_params(e.to_string()),
         // ADR 2026-11-23-project-observability-publish D3.3: 署名の決定は人だけ。message は
         // `publication_requires_human` で始まる（`OpsError` の文言）。

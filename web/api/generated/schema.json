@@ -1974,11 +1974,20 @@
     },
     "BackoffCause": {
       "description": "バックオフの原因（M5）。",
-      "enum": [
-        "retry",
-        "infra"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "retry",
+            "infra"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "reviewer_infra",
+          "description": "ADR 2026-12-16-reviewer-infra-backoff D4: reviewer run 自身の基盤の失敗で延期した review（task は `reviewing` のまま）。",
+          "type": "string"
+        }
+      ]
     },
     "BasisCategory": {
       "description": "ADR 2026-11-12-cos-triage-scope D3: what kind of judgment a CoS answer without a human\ninstruction is. Anything outside the human-reserved list (D1) may be answered as `task_scope`;\nthe other categories are answer shapes with their own deterministic checks.",
@@ -11943,6 +11952,31 @@
             "attempt",
             "reason",
             "fallback"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "ADR 2026-12-13-tick-git-nfs-stall §27: 統合の repair の打ち切りが決まり、作業ツリーの巻き戻しを tick の外で待つ（巻き戻し待ち）。\nrun の終わりの書き込みの transaction（他の unit の決定の止めの判定と同じ）で、止めなかったときだけ 1 回残す。WU は `running`\nのまま（遷移は巻き戻しの答えの後）。待ちは「この印があり、WU が `running` で `last_run_id` が `run_id`」から導く\n（task-dispatch の `repair_finish::pending_rollback`）。状態・attempts は変えない。",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/IntegrationRepairExhaustReason"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "integration_repair_rollback_pending",
+              "type": "string"
+            },
+            "work_unit_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "work_unit_id",
+            "run_id",
+            "reason"
           ],
           "type": "object"
         },
@@ -35791,6 +35825,74 @@
         }
       ]
     },
+    "UnitRetryAction": {
+      "description": "やり直しの形（D2）。",
+      "oneOf": [
+        {
+          "const": "rereview",
+          "description": "同じ子の判定だけをやり直した（worker run は起きない）。",
+          "type": "string"
+        },
+        {
+          "const": "recreate",
+          "description": "同じ unit から新しい子 task を作った。",
+          "type": "string"
+        }
+      ]
+    },
+    "UnitRetryBody": {
+      "additionalProperties": false,
+      "description": "`POST /tasks/{id}/work-units/{wu_id}/retry` の本文（省略可）。",
+      "properties": {
+        "expected_child_task_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "見ている unit の子 task の id。今の子と違えば 409（その間に別のやり直しで子が替わった）。省略すると照合しない。"
+        }
+      },
+      "type": "object"
+    },
+    "UnitRetryResult": {
+      "description": "`POST /tasks/{id}/work-units/{wu_id}/retry` の応答。unit は `running` になっている。",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/UnitRetryAction"
+        },
+        "child_task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "これから走る子 task（`rereview` なら `previous_child_task_id` と同じ）。"
+        },
+        "previous_child_task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "基盤の失敗で終わっていた子 task。"
+        },
+        "task_id": {
+          "$ref": "#/$defs/TaskId",
+          "description": "計画を持つ task（親）。"
+        },
+        "unit_key": {
+          "type": "string"
+        },
+        "work_unit_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id",
+        "work_unit_id",
+        "unit_key",
+        "action",
+        "child_task_id",
+        "previous_child_task_id"
+      ],
+      "type": "object"
+    },
     "UnitWait": {
       "description": "待っている WorkUnit 1 件（D8/D9）。",
       "properties": {
@@ -37446,6 +37548,13 @@
     "trusted_device_verify": {
       "$ref": "#/$defs/TrustedDeviceVerifyBody"
     },
+    "unit_retry": {
+      "$ref": "#/$defs/UnitRetryBody",
+      "description": "ADR 2026-12-16-blocked-infra-unit-retry D1: `POST /tasks/{id}/work-units/{wu_id}/retry` の本文と応答。"
+    },
+    "unit_retry_result": {
+      "$ref": "#/$defs/UnitRetryResult"
+    },
     "work_unit_check_log": {
       "$ref": "#/$defs/WorkUnitCheckLog",
       "description": "2026-10-04 統合の検査の進み具合 D3: `GET /tasks/{id}/work-units/{wu_id}/check-log`。"
@@ -37622,6 +37731,8 @@
     "plan_gate",
     "tree_adopt",
     "tree_adopt_result",
+    "unit_retry",
+    "unit_retry_result",
     "execution_metrics",
     "metrics_scratch",
     "browser_request",

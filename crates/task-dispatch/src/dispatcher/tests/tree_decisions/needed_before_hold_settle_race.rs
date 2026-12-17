@@ -72,7 +72,12 @@ fn moves_after(
 /// （`hold::write_raised`。raiser は [`API_RAISER`]）。API の採用・replan（付記 3. の表の 16）は、決定の行と、それが指す
 /// `pending`・`ready`・`needs_continuation` の unit の止めを同じ transaction で書く。その効果を、計画の版と行の置き換え
 /// （`superseded`・持ち越し）を伴わずに作る。走っている unit（(1)(3)(5)(6)）には触れない。
-fn commit_decision(store: &Arc<SqliteStore>, node_id: TaskId, key: &str, targets: &[&str]) {
+pub(in crate::dispatcher::tests) fn commit_decision(
+    store: &Arc<SqliteStore>,
+    node_id: TaskId,
+    key: &str,
+    targets: &[&str],
+) {
     let node = store.get(node_id).unwrap().unwrap();
     let spec: task_core::decision::DecisionSpec =
         serde_json::from_value(decision_spec(key, targets)).unwrap();
@@ -494,5 +499,90 @@ async fn needed_before_hold_race_run_end_repair_untrusted() {
     );
     assert_eq!(git_out(&wt, &["status", "--porcelain"]), status);
     // replay（task・work unit・計画・run の行・決定）は DB と一致する（repair の行の止めと解放も replay と同じ）。
+    assert_replay_is_clean(&store);
+}
+
+/// ADR 2026-12-13-tick-git-nfs-stall §30: (4) の WU の commit を tick の外の worker が作る形で、commit の git（`add -A`）が返らない間に
+/// x を指す決定 w が commit される（待つ間の決定の止め）。git が返った後の確定は x を `blocked(decision)` にし、`WorkUnitCommitted` と
+/// `head_commit` を書かず、記録の後の worker が作った commit を取り消す（その `reset --mixed` が返らない間も tick は返る）。取り消した後は
+/// (4) と同じ（HEAD は run の前、変更は未 commit）で、取り消すはずの commit を採らない。答えると x が走り直して done になる。直す前の
+/// code では確定の tick が `add -A` と `reset --mixed` を待ち、見張りが gate を開けて落ちる。
+#[tokio::test]
+async fn needed_before_hold_off_tick_commit_is_undone_after_a_decision_during_the_wait() {
+    use super::super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
+    const AUTHOR: &str = "-c core.quotePath=false -c user.name=celeris -c user.email=celeris@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null";
+    let (dirs, run_gate, store, root_id, mut d) = gated_tree(
+        vec![leaf("x", "s1", &[])],
+        DecisionAdapter::new(Vec::new()),
+        "x",
+        false,
+    )
+    .await;
+    d.test_hooks.git_off_tick = true;
+    let tree = wu_tree(dirs[0].path(), root_id, "x");
+    let head_before = git_out(&tree, &["rev-parse", "HEAD"]);
+    let commit_before = unit(&store.work_units_for(root_id).unwrap(), "x")
+        .head_commit
+        .clone();
+    std::fs::write(tree.join("draft.txt"), "draft\n").unwrap();
+    let git = GitGate::install(&format!(
+        "{AUTHOR} add -A \"*|*\" {AUTHOR} reset --mixed -q"
+    ));
+    git.arm();
+    run_gate.open("x", 1);
+    let until_blocked = async |d: &mut Dispatcher, n: usize| {
+        for round in 0..12_000 {
+            assert!(
+                !tick_waited_for_git(d, &git),
+                "round {round}: the tick waited for git"
+            );
+            if git.blocked() >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("git never blocked {n} times: {:?}", git.blocked_args());
+    };
+    until_blocked(&mut d, 1).await;
+    assert_eq!(
+        unit_status(&store, root_id, "x"),
+        Some(Running),
+        "commit の答えまで run の終わりを書かない"
+    );
+    commit_decision(&store, root_id, "w", &["x"]);
+    git.release(1);
+    until_blocked(&mut d, 2).await;
+    let units = store.work_units_for(root_id).unwrap();
+    assert!(blocked_by_decision(&units, "x"), "{:?}", unit(&units, "x"));
+    assert_eq!(unit(&units, "x").head_commit, commit_before);
+    let committed = |store: &Arc<SqliteStore>| {
+        store
+            .events_for(root_id)
+            .unwrap()
+            .iter()
+            .any(|(_, e)| matches!(e, Event::WorkUnitCommitted { key, .. } if key == "x"))
+    };
+    assert!(!committed(&store));
+    assert_ne!(
+        git_out(&tree, &["rev-parse", "HEAD"]),
+        head_before,
+        "取り消しの git が返るまで commit は残る"
+    );
+    git.release(1);
+    d.coord.processes_mut().wu_finish_git().settle();
+    assert_eq!(git_out(&tree, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(git_out(&tree, &["status", "--porcelain"]), "?? draft.txt");
+    git.disarm();
+    drop(git);
+
+    answer_w(&store, root_id, "x");
+    d.test_hooks.git_off_tick = false;
+    d.set_accepting_new_work(true);
+    run_until_quiet(&mut d, &store, 1500).await;
+    assert_eq!(
+        unit(&store.work_units_for(root_id).unwrap(), "x").status,
+        Done
+    );
+    assert!(committed(&store));
     assert_replay_is_clean(&store);
 }

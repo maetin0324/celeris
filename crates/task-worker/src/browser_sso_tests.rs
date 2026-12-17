@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Instant;
 
-const SECRET: &str = "sso-test-password-394ea91";
+pub(super) const SECRET: &str = "sso-test-password-394ea91";
 
 pub(crate) struct Children(Vec<Child>);
 impl Drop for Children {
@@ -26,14 +26,14 @@ impl Drop for Children {
     }
 }
 
-struct Fixture {
-    controller: Arc<Mutex<CdpController>>,
+pub(super) struct Fixture {
+    pub(super) controller: Arc<Mutex<CdpController>>,
     target: String,
     session: String,
     origin: String,
     // Stop fixture/browser before deleting the profile and HTTPS files.
     _children: Children,
-    directory: tempfile::TempDir,
+    pub(super) directory: tempfile::TempDir,
 }
 
 /// The Shibboleth-shaped HTTPS fixture and a real Chromium on a CDP pipe, with a bare controller
@@ -166,7 +166,7 @@ impl ChromeFixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let ChromeFixture {
             controller,
             origin,
@@ -205,7 +205,7 @@ impl Fixture {
         }
     }
 
-    async fn login(
+    pub(super) async fn login(
         &self,
         path: &str,
         timeout: Duration,
@@ -252,8 +252,8 @@ impl Fixture {
 }
 
 #[derive(Default)]
-struct TestBroker {
-    requests: Vec<Value>,
+pub(super) struct TestBroker {
+    pub(super) requests: Vec<Value>,
 }
 struct Pending(thread::JoinHandle<Result<Value, InjectionError>>);
 impl PendingInjection for Pending {

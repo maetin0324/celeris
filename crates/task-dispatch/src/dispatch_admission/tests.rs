@@ -798,7 +798,7 @@ fn admit_place_facts_follow_the_dispatch_order() {
     let mut world = open_world();
     world.unit = Some(work_unit(true));
     world.place.cluster = Some(remote());
-    world.place.cluster_connected = Some(None);
+    world.place.cluster_connected = Some(Some(false));
     let (asked, done) = drive(&world);
     let at = asked
         .iter()
@@ -952,7 +952,7 @@ fn admit_cluster_cooldown_beats_concurrency_and_connection() {
 fn admit_cluster_connection_failure_stops_before_the_workspace() {
     let mut world = open_world();
     world.place.cluster = Some(remote());
-    world.place.cluster_connected = Some(None);
+    world.place.cluster_connected = Some(Some(false));
     world.place.cluster_auto_connect = Some(Some(Err("boom".to_string())));
     let (asked, done) = drive(&world);
     let detail = "auto-connect failed: boom";
@@ -967,6 +967,15 @@ fn admit_cluster_connection_failure_stops_before_the_workspace() {
         done,
         cluster_stop(Some(reason), true, "no ssh ControlMaster connection")
     );
+
+    // §31: 生存確認の答えがまだ無いクラスタは、切れたと読まずに（自動接続も使えないという記録もせずに）待たせる。
+    world.place.cluster_connected = Some(None);
+    let (asked, done) = drive(&world);
+    let unknown = "ssh ControlMaster connection not checked yet";
+    assert_eq!(done, cluster_stop(None, false, unknown));
+    assert!(!asked.contains(&AdmissionFact::ClusterState(ClusterFact::AutoConnect)));
+    assert!(!asked.contains(&AdmissionFact::TaskDir));
+    world.place.cluster_connected = Some(Some(false));
 
     world.place.cluster_auto_connect = Some(Some(Ok(())));
     world.place.task_dir_resolved = Some(false);

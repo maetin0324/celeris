@@ -1,8 +1,9 @@
 //! Persistent scope snapshots, separate from the WU's integration ancestry (ADR 2026-12-13-tick-git-nfs-stall §20: the
-//! creating call runs on the `crate::wu_prepare` worker, off the tick).
+//! creating call runs on the `crate::wu_prepare` worker, off the tick; §30: the reading call runs on the check task's
+//! blocking thread). Every git goes through the bounded launcher (`task_ops::changes::git_with_env`, limit
+//! `GIT_WRITE_TIMEOUT`, the same as `crate::integration` §29); a git that hits the limit is an `Err`, never "no snapshot".
 use std::io;
 use std::path::Path;
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,24 +13,43 @@ struct Snapshot {
     full: String,
 }
 
-fn git(cwd: &Path, index: Option<&Path>, args: &[&str]) -> io::Result<String> {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(cwd).args(args);
-    if let Some(index) = index {
-        cmd.env("GIT_INDEX_FILE", index);
-    }
+/// `git -C <cwd> <args>` through the bounded launcher. Spawn failures and the time limit are `Err`.
+fn run_git(
+    cwd: &Path,
+    index: Option<&Path>,
+    args: &[&str],
+) -> io::Result<task_ops::changes::CmdOutput> {
+    let index = index.map(|i| i.to_string_lossy().into_owned());
     // Synthetic commits need no configured identity and must not run hooks.
-    cmd.env("GIT_AUTHOR_NAME", "Celeris WU snapshot")
-        .env("GIT_AUTHOR_EMAIL", "wu@celeris.invalid")
-        .env("GIT_COMMITTER_NAME", "Celeris WU snapshot")
-        .env("GIT_COMMITTER_EMAIL", "wu@celeris.invalid");
-    let out = cmd.output()?;
-    if !out.status.success() {
-        return Err(io::Error::other(
-            String::from_utf8_lossy(&out.stderr).into_owned(),
+    let mut env = vec![
+        ("GIT_AUTHOR_NAME", "Celeris WU snapshot"),
+        ("GIT_AUTHOR_EMAIL", "wu@celeris.invalid"),
+        ("GIT_COMMITTER_NAME", "Celeris WU snapshot"),
+        ("GIT_COMMITTER_EMAIL", "wu@celeris.invalid"),
+    ];
+    env.extend(index.as_deref().map(|i| ("GIT_INDEX_FILE", i)));
+    let limit = task_ops::changes::GIT_WRITE_TIMEOUT;
+    let out = task_ops::changes::git_with_env(cwd, args, &env, limit)
+        .ok_or_else(|| io::Error::other(format!("cannot run git in {}", cwd.display())))?;
+    if out.timed_out {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "git {} in {} did not finish in time",
+                args.join(" "),
+                cwd.display()
+            ),
         ));
     }
-    String::from_utf8(out.stdout).map_err(io::Error::other)
+    Ok(out)
+}
+
+fn git(cwd: &Path, index: Option<&Path>, args: &[&str]) -> io::Result<String> {
+    let out = run_git(cwd, index, args)?;
+    if !out.ok {
+        return Err(io::Error::other(out.stderr));
+    }
+    Ok(out.stdout)
 }
 
 /// `create` is only true before starting a worker, never when running its checks.
@@ -40,11 +60,8 @@ pub(crate) fn scope_env(cwd: &Path, id: &str, create: bool) -> io::Result<Vec<(S
     if !cwd.is_dir() {
         return Ok(Vec::new());
     }
-    let probe = Command::new("git")
-        .current_dir(cwd)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()?;
-    if !probe.status.success() || probe.stdout != b"true\n" {
+    let probe = run_git(cwd, None, &["rev-parse", "--is-inside-work-tree"])?;
+    if !probe.ok || probe.stdout != "true\n" {
         return Ok(Vec::new());
     }
     if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
@@ -92,7 +109,18 @@ pub(crate) fn scope_env(cwd: &Path, id: &str, create: bool) -> io::Result<Vec<(S
                     "WU tracked scope base",
                 ],
             )?;
-            let untracked = git(root, None, &["ls-files", "--others", "--exclude-standard"])?;
+            // Git's usual quoted path format (the launcher's `core.quotePath=false` is overridden), like `paths.sh`.
+            let untracked = git(
+                root,
+                None,
+                &[
+                    "-c",
+                    "core.quotePath=true",
+                    "ls-files",
+                    "--others",
+                    "--exclude-standard",
+                ],
+            )?;
             std::fs::write(dir.join("untracked"), untracked)?;
             git(root, Some(&index), &["add", "-A", "--", "."])?;
             let tree = git(root, Some(&index), &["write-tree"])?;
@@ -170,6 +198,7 @@ git diff --cached --name-only @BASE@
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn init(cwd: &Path) {
         git(cwd, None, &["init", "-q", "-b", "main"]).unwrap();
@@ -234,6 +263,26 @@ mod tests {
         git(cwd, None, &["add", "-A"]).unwrap();
         git(cwd, None, &["commit", "-qm", "unit commit"]).unwrap();
         assert_eq!(paths(cwd, &env), "deleted\nlink\nnew\nprior untracked\n");
+    }
+
+    /// ADR 2026-12-13-tick-git-nfs-stall §30: the bounded launcher sets `core.quotePath=false`, but the baseline untracked list
+    /// (`CELERIS_WU_BASE_UNTRACKED`) keeps Git's usual quoted format, the same as `paths.sh` and the list before §30, so check
+    /// scripts comparing the two still agree. The other tests use ASCII paths only and cannot see the quoting.
+    #[test]
+    fn wu_base_untracked_list_keeps_quoted_paths() {
+        let repo = tempfile::tempdir().unwrap();
+        init(repo.path());
+        std::fs::write(repo.path().join("日本"), "x\n").unwrap();
+        let env = scope_env(repo.path(), "unit-q", true).unwrap();
+        let list = &env
+            .iter()
+            .find(|(k, _)| k == "CELERIS_WU_BASE_UNTRACKED")
+            .unwrap()
+            .1;
+        assert_eq!(
+            std::fs::read_to_string(list).unwrap(),
+            "\"\\346\\227\\245\\346\\234\\254\"\n"
+        );
     }
 
     #[test]

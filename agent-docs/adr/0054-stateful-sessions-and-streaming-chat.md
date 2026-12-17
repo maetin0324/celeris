@@ -871,6 +871,9 @@ failure ×N: …"}`（`N` = `max_reviewer_retries`）を足して、従来どお
 （`adapter`/`tier`。判定 run 自体の設定）とは別のテーブル。名前を分けた理由: `[reviewer]` は
 「どの adapter/tier で判定するか」、`[review]` は「判定の失敗をどう扱うか」で役割が違うため。
 
+**付記（2026-12-16）**: 延期の後は次 tick ですぐにやり直さず、延期の event の時刻と連続数から導いた待ちを置く
+（[ADR 2026-12-16-reviewer-infra-backoff](2026-12-16-reviewer-infra-backoff.md)）。上限の数え方は変わらない。
+
 ### D3: `failed` からの `rereview` を、review 判定だけが原因のときに限って許す
 
 **現状確認**: `POST /api/v1/tasks/{id}/rereview`（`crates/task-api/src/handlers.rs::rereview`）は

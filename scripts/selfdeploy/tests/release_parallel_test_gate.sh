@@ -7,6 +7,9 @@
 #   (2) nextest のテストが 1 つでも落ちたら gate が `cargo-test` で落ち、リリースを作らず、`.build/<sha12>/gate.json`
 #       の `cargo_test.failed` に数が残る（後の段は回らない）
 #   (3) doc-test が落ちても同じく落ちる
+#   (2b) scripts/selfdeploy/tests/ の試験（cargo の試験 celeris::selfdeploy_scripts。ADR 2026-12-16-selfdeploy-tests-run-from-cargo D1）
+#       が落ちても (2) と同じく gate が cargo-test で落ち、gate.json の段に exit と秒、`.build/<sha12>/.gate-cargo-test.log` に
+#       落ちた script の名前が残る
 #   (4) nextest が exit 0 でも Starting / Summary の行が無い（＝全部走った証拠が無い）なら落ちる
 #   (5) cargo-nextest が無ければ、作業ツリーを作る前に入れ方を示して落ちる
 #   (6) `SD_GATE_TEST_RUNNER=cargo-test` なら従来の `cargo test --workspace` を回し、runner = cargo-test
@@ -83,6 +86,19 @@ gate_is "$g" "{k: g['cargo_test'][k] for k in ('passed', 'failed', 'ignored', 'n
 gate_is "$g" "'cargo-clippy' not in steps" || fail "a step after cargo-test ran"
 # doc-test は nextest が落ちても回す（全部の失敗を 1 回で出す）。
 grep -qx 'test --doc --workspace --color never' "$root/cargo.log" || fail "doc-tests were not run after a nextest failure"
+
+# ---- 2b. selfdeploy の script の試験が落ちる → gate が cargo-test で落ち、段の記録と落ちた script の名前が残る ----
+c="$(new_commit)"
+c12="${c:0:12}"
+if FAKE_NEXTEST_FAIL=1 FAKE_NEXTEST_FAIL_NAME='celeris::selfdeploy_scripts promote_live_abort' run_release "$c"; then
+  fail "release succeeded although a selfdeploy script test failed"
+fi
+[ ! -e "$root/state/releases/$c12" ] || fail "a release was created although a selfdeploy script test failed"
+g="$root/state/releases/.build/$c12/gate.json"
+gate_is "$g" "not g['ok'] and g['failed_step'] == 'cargo-test' and steps['cargo-test']['exit'] == 100 and steps['cargo-test']['secs'] >= 0 and not steps['cargo-test']['skipped'] and g['cargo_test']['failed'] == 1" \
+  || fail "selfdeploy script failure was not recorded in gate.json: $(cat "$g")"
+grep -qx 'test-parallel: failed: celeris::selfdeploy_scripts promote_live_abort' "$root/state/releases/.build/$c12/.gate-cargo-test.log" \
+  || fail "the failed selfdeploy script is not named in .gate-cargo-test.log"
 
 # ---- 3. doc-test が落ちる → 落ちる ----
 c="$(new_commit)"

@@ -679,6 +679,7 @@ async fn boundary_case_5_policy_self_approval_impossible() {
             health_note: None,
         }],
         command_checks: vec![],
+        repair_diff_stat: None,
     };
     d.policy_review_gate(&task, Some("r1"), &mut outcome)
         .unwrap();

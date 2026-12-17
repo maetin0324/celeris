@@ -5,6 +5,7 @@ import type {
   TaskSummary,
   TaskWait,
 } from "../../api/generated/types";
+import { formatAbsolute } from "../../lib/time";
 
 function humanGateReason(gate: HumanGateKind, stage: string | null | undefined): string {
   switch (gate) {
@@ -58,7 +59,9 @@ export function waitReason(wait: TaskWait): string {
     case "write_set":
       return "同じファイルの作業待ち";
     case "backoff":
-      return "再試行待ち";
+      return wait.cause === "reviewer_infra"
+        ? `reviewer の基盤の失敗の後の再試行待ち（次は ${formatAbsolute(wait.until)}）`
+        : "再試行待ち";
     case "disk_critical":
       return "空き容量の回復待ち";
     case "disk_forecast":

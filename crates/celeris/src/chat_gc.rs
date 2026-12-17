@@ -41,6 +41,11 @@ pub struct ChatGcSettings {
 pub struct ChatGcReport {
     pub attachments_deleted: usize,
     pub events_removed: usize,
+    /// ADR 2026-12-13-tick-git-nfs-stall §31: the retention's write transactions and the longest write lock of one.
+    pub events_transactions: usize,
+    pub events_lock_max: Duration,
+    /// The whole pass (attachments and retention).
+    pub duration: Duration,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -80,13 +85,17 @@ impl ChatGc {
 
     /// 1 回の pass。添付と予約を先に回し、続けて chat_events の retention を回す。
     pub fn run_once(&self, now: OffsetDateTime) -> Result<ChatGcReport, ChatGcError> {
+        let started = std::time::Instant::now();
         let attachments_deleted = self.attachments.gc(now)?;
-        let events_removed = self
+        let events = self
             .store
             .chat_events_retention(now, self.stream_retention)?;
         Ok(ChatGcReport {
             attachments_deleted,
-            events_removed,
+            events_removed: events.removed,
+            events_transactions: events.transactions,
+            events_lock_max: events.lock_max,
+            duration: started.elapsed(),
         })
     }
 }
@@ -106,13 +115,16 @@ pub fn spawn_chat_gc_task(
         gate,
         stop_rx,
         |report| {
-            if report != ChatGcReport::default() {
-                tracing::info!(
-                    attachments_deleted = report.attachments_deleted,
-                    events_removed = report.events_removed,
-                    "chat gc pass"
-                );
-            }
+            // ADR 2026-12-13-tick-git-nfs-stall §31: every pass, with its duration and the write lock it held.
+            tracing::info!(
+                attachments_deleted = report.attachments_deleted,
+                events_removed = report.events_removed,
+                duration_ms = u64::try_from(report.duration.as_millis()).unwrap_or(u64::MAX),
+                events_transactions = report.events_transactions,
+                events_lock_max_ms =
+                    u64::try_from(report.events_lock_max.as_millis()).unwrap_or(u64::MAX),
+                "chat gc pass"
+            );
         },
     ));
     RunningDbMaintenance::from_task(stop_tx, handle, "chat_gc")

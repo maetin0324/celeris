@@ -1366,3 +1366,1023 @@ tick の外の worker を起こす入口は 5 つあり、試験で「起こし�
 ### 残り
 
 - §22 の本文（「結果を待つ間の状態」）は `set_git_wait_here` の名前で写しを説明している。§22 は書き換えず、この節が現状。
+
+## 25. repair-finish-git-limit: 統合の repair の完了処理の git を上限つきの起動に揃え、確定の tick に残る巻き戻しの止まりに上限を付ける（2026-12-16）
+
+task 01M9X57WCH344JV18FQ006PXA2（§22 の進捗 `2026-12-14-repair-finish-offtick.md` の「提案」2）。進捗: `agent-docs/progress/2026-12-16-repair-finish-git-limit.md`。
+巻き戻しを tick の外へ移すこと（同じ進捗の「提案」1）はこの節の範囲の外で、ここでは巻き戻しの git に上限を付ける所までを扱う。§22 の本文の
+「上限なし」の記述は書き換えず、この節が現状を書く。
+
+### 実装前 brief
+
+1. 原因: `crate::repair_finish::repair_git` は `std::process::Command::output()` で git を上限なく起こしていた。§22 で読みは worker に移ったが、
+   (a) 確定の段に残した打ち切りの巻き戻し（`rollback_integration_repair`。§22 の進捗の表の 8e）は tick の thread（`drain_completions`）で走り、
+   `reset --hard` などが NFS で返らなければ tick が返らない（heartbeat・handoff の応答が止まる。D1 の違反が残る）。(b) worker の読みが返らなければ、
+   worker と答え（`RepairFinishRuns` の flight）を抱え続け、run は lease の期限まで手元に残る。
+2. owner: `crate::repair_finish`（`repair_git`・`rollback_integration_repair`・`RepairFacts::read`）。上限つきの子の起動は §16・§19 の
+   `task_ops::changes::run`（入口は `changes::git`）。
+3. 再利用: `changes::git`（上限・process group への SIGKILL・`KILL_GRACE` 5 s の後の切り離し・`changes::detached_in` の数え方）、§19 の上限の値
+   `changes::GIT_TIMEOUT`・`changes::GIT_WRITE_TIMEOUT`、今の失敗の経路（`rollback_integration_repair` が `false` →
+   `IntegrationRepairExhausted { fallback: false, rollback_to_sha: None }` → `question: integration repair <key> needs manual inspection`）と、
+   作業ツリーが無いときの答え（結果を信じない・打ち切りは `(false, None)`）。試験は §22 の `GitGate`、§24 の `TestHooks` と `dispatcher/clock.rs` の読み口。
+4. 選択肢:
+   - **採用**: `repair_git` を `changes::git` に置き換え、上限は読み 30 s・書き込み 300 s（§19 の値）。上限に達した git（と起動の失敗）は「答え無し」とし、
+     その後の git は起こさない。巻き戻しは失敗（`false`）、読みは「作業ツリーが読めない」答え（作業ツリーが無いときと同じ）。
+   - 上限に達した読みを「結果を信じない」だけにして、確定の段で巻き戻しへ進める: 読めなかった作業ツリーに tick の thread からまた git（最大 9 本）を
+     起こす。NFS が止まったままなら tick がもう一度上限まで止まり、NFS が戻っていれば信じてよかった repair の結果を `reset --hard` で捨てうる。採らない。
+   - 上限に達した読みを次の tick でやり直す（配送の D3 の「不明」と同じ扱い）: task は worker が上限の内に失敗の答えを返すことを求める。やり直しは
+     返らない git ごとに切り離した git を 1 本ずつ増やす（§16 の「件数の上限は置かない」）。採らない。
+   - 巻き戻し全体に 1 つの期限を置く: `changes::run` の 1 本ずつの上限と別の時計が要り、上限の付け方の写しになる。採らない（下の「tick が止まりうる
+     時間」に 1 本ずつの上限の和を書く）。
+   - 巻き戻しの書き込みの上限を短くする（30 s）: NFS が遅いだけの `reset --hard` を打ち切ると `index.lock` と途中の作業ツリーが残り、人の確認になる。
+     §19 の書き込みの値（worktree の作成・片付けと同じ 300 s）のままにする。上限の値は変えない。
+5. 新しい状態・分岐・fallback・port: `repair_finish::GitLimits`（読み・書き込みの上限の組）と本番の値 `GIT_LIMITS`、`RepairJob::limits`（入口の
+   `Dispatcher::repair_wait` が `clock::repair_git_limits` から決めて job に入れる引数。owner の欄ではない）、`TestHooks::repair_git_limits`（試験だけ）。
+   答え無しの印 `NoAnswer`（module の中だけ）。`RepairFacts` の作業ツリーの事実を `Option<TreeFacts>` にした（`present: bool` と読めないときの既定値の
+   組を置き換えた。`None` は作業ツリーが無いか読めない）。fallback・切替の flag・config は無し。
+6. 撤去: `repair_git` の上限なしの `Command::output()`、`RepairFacts::present` と読めない作業ツリーの既定値の組、`repair_finish.rs` の doc の「上限なし」。
+7. 不変条件と試験: 下の「試験」。
+
+### 決定
+
+- **上限つきの起動。** `repair_git(dir, args, limit)` は `changes::git` を通す。§19 の組の環境（`-c core.quotePath=false`・`GIT_TERMINAL_PROMPT=0`・
+  `GIT_OPTIONAL_LOCKS=0`・`GIT_PAGER=cat`・`GIT_CONFIG_NOSYSTEM=1`、呼び出し元の `GIT_DIR` などを消す、stdin は null）も同じになる。答えた git の
+  読み方（成功の標準出力の trim、失敗の exit は「無い」）は変えない。
+- **上限の値（§19 のまま）。** 読み（`symbolic-ref`・`rev-parse`・`status`・`reflog`・`merge-base --is-ancestor`）は `changes::GIT_TIMEOUT` 30 s、
+  巻き戻しの書き込み（`rebase --abort`・`reset --hard`）は `changes::GIT_WRITE_TIMEOUT` 300 s。
+- **答え無し。** `changes::git` が起動できなかった（`None`）か打ち切った（`timed_out`）git は答え無しとし、warn
+  `integration repair git gave no answer within its limit; treated as a failure`（`dir`・`command`・`limit_secs`・`started`）を出す。SIGKILL で
+  終わらなかった git は §16 の warn `process did not finish within the grace after SIGKILL; detached` も出る。答え無しの後は同じ作業ツリーに git を起こさない。
+- **上限に達した巻き戻しは失敗。** 巻き戻しのどの git が答えなくても `rollback_integration_repair` は `false` を返し、今の失敗の経路に乗る
+  （`IntegrationRepairExhausted { fallback: false, rollback_to_sha: None }`、task は人の確認）。`rev-parse --git-path` が答えなければ「rebase の途中でない」と
+  読まず、`rebase --abort`・`reset --hard` へ進まない。`reset --hard` が成功した後の確かめ（`rev-parse HEAD`・`status`）が答えなければ、作業ツリーが
+  戻っていても失敗として記録する（今の「確かめが合わない」と同じ）。
+- **上限に達した読みは「作業ツリーが読めない」答え。** 読みのどの git が答えなくても、worker は残りの git を起こさずに答えを置き、完了を送り直す。
+  確定は作業ツリーが無いときと同じ扱い: 結果を信じない（run が done でも `ResultUntrusted` の打ち切り）、打ち切りは git を起こさずに `(false, None)`
+  （巻き戻さず人の確認）。答えを置いた worker は §22 のとおり次の `pending` で外れ、run と task を手元に持ち続けない。
+- **tick が止まりうる時間。** 確定の tick で走る git は巻き戻しの最大 9 本（読み 7 本・書き込み 2 本）。1 本の git は上限 + `KILL_GRACE` 5 s を超えて
+  止めず、答え無しの後は起こさないので、返らない git があるときの止まりは「それより前の git の時間 + その git の上限 + 5 s」。上から
+  7 × 30 + 2 × 300 + 5 = 815 s で抑えられる（全部が上限の直前に答える最悪の場合）。返らない git が巻き戻しの 1 本目なら 35 s、`reset --hard` なら前の読みの
+  時間 + 305 s。§16 の配送の書き込みの段（約 780 s）と同じ程度で、巻き戻しを tick の外へ移す task（§22 の進捗の提案 1）までの上限。
+- **worker の読みの時間。** 最大 7 本 × 30 s + 5 s。返らない git が 1 本なら、それより前の読みの時間 + 35 s で答えを置く。
+- **上限の外に残るもの。** `in_rebase` の `Path::exists`（`rebase-merge`・`rebase-apply` の stat。確定の tick の巻き戻しと worker の読み）と worker の
+  `is_dir`。git の後の同じ作業ツリーの stat で、NFS が止まれば返らない（git の上限は効かない）。巻き戻しが tick の外へ出れば tick からは外れる。
+- **打ち切った書き込みの残り。** SIGKILL で打ち切った `reset --hard`・`rebase --abort` は、作業ツリーの git dir の `index.lock` や途中まで書いた作業ツリーを
+  残しうる（SIGKILL の効かない D state の git は、D state を抜けた時点で SIGKILL で終わり、書き込みを続けない）。打ち切りは人の確認になるので、人は
+  作業ツリーの `git status` と `index.lock` を見てから続ける。
+- **試験の上限の渡し方。** `TestHooks::repair_git_limits`（`None` は `GIT_LIMITS`）を `dispatcher/clock.rs` の `repair_git_limits(&Dispatcher)`（本番は
+  常に `GIT_LIMITS`）が読み、`Dispatcher::repair_wait` が `RepairJob::new(.., repair_git_limits(self))` で job に入れる。§24 の「`TestHooks` を読む口は
+  `clock.rs`」「owner に欄を置かない」に従い、`git_off_tick` の写しは増やしていない。
+
+### 本番の挙動
+
+- git が答える間は変わらない（同じ git を同じ順で起こし、同じ判定）。違いは上の環境の組と stdin。
+- 返らない git: 巻き戻しは上限の後に失敗として人の確認、読みは上限の後に「作業ツリーが読めない」として人の確認。どちらも warn が出る。
+
+### 試験（`crates/task-dispatch/src/dispatcher/tests/tick_git_stall_repair_finish/limits.rs`）
+
+偽の git は §22 の `GitGate`（FIFO の gate で止め、止めた git の印 `blocked.<pid>` を置く）。`GitGate::ignore_kill` は `PATH` の先頭に何もしない `kill` を置き、
+SIGKILL の効かない git（NFS の D state）を作る。`GitGate` の gate は試験が開けないので、上限で打ち切られることと結果は時刻に依らない。
+`tick_waited_longer_than`（`tick_waited_for_git` の観測の上限を引数にした形）は 30 s の観測で「tick が返らない」を失敗として報告する。
+
+- `tick_git_stall_repair_finish_rollback_that_never_returns_is_cut_off_as_a_failure`: 結果を信じられない run の確定の巻き戻しの `reset --hard` を
+  SIGKILL の効かない偽の git で止める（書き込みの上限 0.5 s、読みは本番の 30 s）。止めた git の印が出た tick が観測の内に返り、同じ tick が
+  `(false, None)` を記録する。task は blocked、HEAD は動かない。次の tick は巻き戻しをやり直さない。
+- `tick_git_stall_repair_finish_read_that_never_returns_is_cut_off_as_a_failure`: run の終わりの読みの最初の git（`symbolic-ref --quiet --short HEAD`）を
+  SIGKILL の効かない偽の git で止める（読みの上限 0.5 s）。止めた git の印を待ち、その後の tick が `(false, None)` を記録する。作業ツリーは動かず
+  （巻き戻さない）、`holds_run_or_check`・`holds_task_in_hand` は偽、`in_flight` は 0。
+- `rollback_git_that_never_answers_is_a_failure_at_every_step`: 巻き戻しの 6 本の git（`symbolic-ref`・`status`・`reflog`・`rev-parse --git-path` ×2・
+  `reset --hard`）のどれを止めても `false` で返り、HEAD は動かない。
+- `read_git_that_never_answers_is_an_unreadable_tree_at_every_step`: 読みの 7 本の git のどれを止めても、結果を信じず、打ち切りは `(false, None)` で
+  `reset --hard` を起こさない。
+- 表の 2 件は、打ち切りが無ければ巻き戻す・結果を信じることも同じ repo で確かめる（本番の上限）。
+- 直す前の code では tick の 2 件が落ちる（巻き戻し: 見張りが gate を開けるまで tick が返らず「返らない git でも tick は git の上限の内に返る」、読み: 答えが
+  出ず「the condition never held」）。`repair_git` の上限を効かなくした変異で 4 件とも落ち、`rev-parse --git-path` の答え無しを「rebase の途中でない」に
+  畳む変異で表の 2 件が落ちる（進捗）。
+- 既存の §22 の 3 件・`repair_finish::tests::untaken_answer_is_dropped_after_the_resend_was_drained`・`target_sync.rs` の `integration_repair_exhausted_*`
+  （巻き戻しの成功を含む）・`needed_before_hold_settle_race.rs` は変えずに通る。
+
+### 付記 2026-12-16: release gate の差し戻し（試験の上限と、§20 の用意の worker の 2 本目）
+
+release 901214270ceb の gate（cargo-test）で `tick_git_stall_repair_finish_untrusted_result_rolls_back_after_the_read`（§22 の試験）が
+83.7 s で「the integration repair finish read never reached git」で落ちた。単独では 0.7 s で通り、load 60 の下で 120 回続けて走らせても再現しない。
+`PATH` の先頭に置いた偽の git で 1 本ずつ 35 s 遅らせて調べ、2 つの原因を分けた。
+
+- **原因 1（この節の変更が崩した試験の前提）。** §22 の試験は本番の上限（読み 30 s）で走る。止める `merge-base --is-ancestor <before> HEAD` より前の
+  読み 5 本（`symbolic-ref`・`rev-parse HEAD`・`rev-parse --git-path` ×2・`status`）のどれかが 30 s を超えると、読みは「作業ツリーが読めない」と
+  確定し、止める git は起きない。5 本のどれを遅らせても、81〜82 s で gate と同じ message で落ちた。gate の log には git ごとの時間が無いので、どの git が
+  30 s を超えたか（起動の失敗も同じ形になる）は未確認。
+- **原因 2（§20 の既存の競合）。** `WuPrepareRuns::answer` は仕事（`WorkspaceJob`・`ScopeJob`）が変わると、走っている worker を表から外して 2 本目を
+  起こしていた。登録 repo の main が進むと `BaseRef.sha` が変わるので、用意の途中で仕事が変わる（試験では fixture の main への commit）。範囲の基点の
+  2 本は同じ一時 index（`<git dir>/celeris-wu-bases/<wu id>/index`）を使うので `index.lock` を取り合って片方が失敗し、失敗が続くと WU は
+  `prepare_failed` で止まる（同じ試験の実行で 1 回観測した。WU の run が起きず、gate と同じ「git に届かない」形になる）。2 本目の `write-tree` が
+  空の tree を返し、範囲の基点の full が空の tree になった実例も、偽の git の log にある。
+
+決定:
+
+- **試験の上限。** 完了処理の git が最後に返る試験（gate を試験が開ける §22 の 3 件、速い local の git の `target_sync.rs` の
+  `integration_repair_exhausted_*`・`needed_before_hold_settle_race.rs`）は、共通の `exhausted_fixture` が `TestHooks::repair_git_limits` に
+  `REPAIR_GIT_NEVER_CUT`（読み・書き込みとも 3600 s。nextest は 1 件を 600 s で止める）を渡す。上限を確かめるこの節の試験は、確かめる段だけを短い
+  上限にし、他の段は切れない上限にする。本番の上限（§19 の値）は変えない。
+- **試験の待ち。** §22・§25 の tick の待ちは 1 つ（`tick_until`）にし、「tick が gate を待った」の観測を 120 s にした（tick は止めない本物の git も
+  走らせるので、host の停滞で遅れただけの tick を「git を待った」と読まない）。回数の上限は 24000 回（約 5 分）で、切れたら task・repair の WU・
+  最後の events を添えて落とす。止める git に届く前に打ち切りが記録されたら、待たずにその場で落とす。
+- **用意の worker は WU と種類ごとに高々 1 本。** 仕事が変わっても、同じ WU と種類の worker が走っている間は入口を見送る（`None`）。その worker が
+  終わった後の入口が、今の仕事で用意をやり直す（古い仕事の答えは今までどおり使わない）。範囲の基点の snapshot は WU id ごとなので、やり直しは
+  1 本目が作った snapshot を読む（今までの「retries load the same WU-id snapshot」と同じ）。
+
+本番の挙動: 用意の途中で仕事が変わると、新しい仕事の用意は走っている worker が終わるまで遅れる（NFS で止まれば §19 の上限の間）。2 本の worker が
+同じ一時 index・同じ WU の worktree に同時に書くことは無くなる。完了処理の git の上限と失敗の扱いは変わらない。
+
+試験: `tick_git_stall_wu_prepare.rs` の `tick_git_stall_wu_prepare_job_change_waits_for_the_running_worker`（範囲の基点の最初の git を止めた
+worker が走っている間に仕事を変え、入口が見送ること、表の仕事が走っている worker のものであること、終わった後に今の仕事でやり直すことを確かめる。
+直す前の code では表の仕事が変わった後の仕事になって落ちる）。
+
+残り: 本番でも、host の負荷で読みの git が 30 s を超えると、信じてよい repair の結果を捨てて人の確認になる（gate はその負荷を示した）。読みは tick の
+外の worker なので、読みの上限を書き込みと同じ 300 s にするか、答え無しの読みを 1 回だけ読み直すかを、進捗の提案に書いた。
+
+## 26. eval-prep-mark: 評価 run の用意の印で、別の instance の用意（と残った git）が生きている間は待つ（2026-12-16）
+
+task 01M9XWG8J7WEV4S24M59CV2T04（§23 の進捗 `2026-12-15-offtick-rest.md` の「提案」3 と、§23 の「daemon の再起動（handoff を含む）のときの扱い」の
+「追加の排他は置かない（後続の提案）」の項。人（rmaeda）が 2026-12-15 22:11Z に起票を決めた）。進捗: `agent-docs/progress/2026-12-16-eval-prep-mark.md`。
+§23 の本文と付記は書き換えない。§23 の「live handoff」の項の「追加の排他は置かない」は、この節の決定で置き換わる。
+
+### 実装前 brief
+
+1. 原因: §23 の用意の worker（`EvalWorktreeJob::run`）は「前の用意が残した作業ツリーは消して作り直す」。同じ process の中では
+   `OffTickAnswers` が走っている worker を知る（§23 付記 attempt 3）が、process の外は知らない。live handoff では旧い daemon の worker が
+   起こした `git worktree add` の子が process の後も残りうる（§16 の切り離し。systemd の停止でも NFS の D state の git は残る）。新しい
+   daemon が同じ試行を claim すると、その場所を消して `worktree add` をやり直し、git の錠か dir の消去が重なって片方が失敗し、試行は
+   `error`（`worktree: …`）になりうる。症状は新しい daemon の用意の答え（`start_eval_trial` の `fail_eval_trial`）に出る。
+2. owner: 用意の場所に触る前の判断は用意の worker（`crate::eval_prepare` の `EvalWorktreeJob::run`）。git の pid を知るのは子を起こす
+   `task_ops::changes::run` だけ。
+3. 再利用: §19 の上限つきの起動（`changes::run`。process group・打ち切り・切り離し）、`task_worker::browser_runtime` の
+   `process_starttime`・`same_process_alive`（ADR-0105 D4 の starttime の照合）、§23 の答えの表（`OffTickAnswers`）と見送り
+   （`eval_prepare::requeue`）、§23 の偽の git（`GitGate`）。
+4. 選択肢:
+   - **採用**: 試行の dir（`<root>/eval/<trial_id>/`）に用意の印 `prepare-owner.json` を置く。worker が場所に触る前に排他に作り
+     （`create_new`）、印の持ち主（daemon と git の process group）が生きている間は「待つ」と答える。
+   - 他 1: daemon の pid と instance id だけを印に書く（または `eval_trials.instance_id` と `daemon_instances` で判断する）: daemon が終わった
+     後に残る git を見落とす（この task の欠陥そのもの）。採らない。
+   - 他 2: 印の file を `flock` し、その fd を git の子に継がせる（git が生きている間は錠が残る）: pid の再利用を考えずに済むが、
+     `changes::run` の `Command` に fd を継がせる口（`pre_exec`）が要り、`flock` は NFS で返らないことがある。採らない。
+   - 他 3: `/proc/*/environ` に印の env を探す: process の数だけ読み、D state の process の `environ` の読みは止まりうる。採らない。
+   - 他 4: DB に用意の持ち主の列を足す（migration）: git の pid は worker の thread（DB に書かない）だけが知り、行の更新は tick に戻る
+     まで遅れる。印はそれが守る場所と同じ file system にあり、どの instance からも読める。採らない。
+5. 新しい状態・分岐・fallback・port: 試行の dir の印 file（状態の正本は OS の process。印はその pid と starttime を指すだけ）。
+   `changes::git_reporting_pid`（子を起こした直後に pid を呼び出し元に渡す起動。`run` の引数 `started`）。用意の答え
+   `eval_prepare::Prepared::{Ready, Waiting}`。`EvalWorktreeJob::instance_id`。fallback・切替 flag は無し。
+6. 撤去: `EvalWorktreeJob::run` の「`worktree` が有れば無条件に消す」（印を取った後だけ消す）。答えの型 `Result<(), String>`
+   （`Result<Prepared, String>` に置き換え）。
+7. 不変条件と試験: 下の「試験」。
+
+### 決定
+
+- **印の中身**（JSON）: `instance_id`（用意を始めた daemon）、`daemon`（その daemon の `{pid, starttime}`）、`git`（worker が最後に起こした
+  git の `{pid, starttime}`。起こす前は `null`）、`started_at`（用意を始めた UNIX 秒）。starttime は `/proc/<pid>/stat` の field 22。
+- **何の pid を見るか**: git は process group として見る。`changes::run` は子を `process_group(0)` で起こすので、git の pid は group の番号でも
+  あり、`git worktree add` が起こす `git` の子（checkout）や hook も同じ group に入る。生死は (1) 長が pid と starttime の一致で生きて
+  いて zombie でなければ生きている、(2) その pid に starttime の違う process が居れば死んでいる（Linux は group の番号を、member が
+  1 つでも居る間は pid に再利用しない）、(3) 長が居ない・zombie なら group に signal 0（`killpg(pgid, 0)`）を送り、`ESRCH` なら死んで
+  いる、成功なら member が残っている、それ以外の失敗は生死不明。daemon は pid と starttime の一致（zombie は死んでいる）だけを見る
+  （git を起こす前の段、前の作業ツリーの削除を守る）。
+- **判定**（`owner_mark::judge`、純粋関数）: 印が無い → 用意する。自分の instance の印は daemon を見ない（同じ process の worker の生死は
+  `OffTickAnswers` が知り、走っていればこの判定まで来ない）。git は誰の印でも見る（打ち切りで切り離した自分の git も残りうる）。見る
+  持ち主のどれかが生きている・生死不明 → 待つ。全て死んでいる → 印を退けて（rename。1 者だけが成功する）自分の印を `create_new` で作り、
+  今までどおり前の作業ツリーを消して用意し直す。
+- **pid の再利用**: starttime で見分ける（上の (2)）。daemon の pid が別の process に再利用されていれば daemon は死んでいる。
+- **印が壊れている・読めない**: JSON の形が違う・pid が 0 か 1・読みが `NotFound` 以外で失敗 → 持ち主が分からないので待ち、待ちの起点は
+  file の mtime。mtime も読めなければ待たずに試行を `error`（`worktree: preparation mark unreadable and its age unknown: …`）。
+  印を作れない（`create_new` が `AlreadyExists` 以外で失敗）・自分の starttime を読めないときも `error`（今までの「成果物の dir を作れない」
+  と同じ扱い）。
+- **待ちの上限** `owner_mark::WAIT_LIMIT` = 900 s。起点は印の `started_at`（読めない印は mtime）。持ち主の worker は git を高々 2 本
+  （`worktree prune` と `worktree add`、それぞれ `GIT_WRITE_TIMEOUT` 300 s と打ち切りの grace 5 s）起こすので、持ち主が生きていれば用意は約
+  610 s で終わる。上限を過ぎても生きている印は返らない git（NFS の D state）か持ち主の居ない git とみなし、試行を `error`
+  （`worktree: preparation by instance <id> still running: git pid <n> alive; gave up after <s> s (limit 900 s, …)`）にする。持ち主の
+  daemon が自分の git を打ち切ったときの `error`（§23）と同じ扱いで、作業ツリーの片付け（`fail_eval_trial` → `remove_eval_trial_files`）も
+  今までどおり。上限を過ぎた git の印は壊さない（その git がまだ書く場所に新しい用意を重ねない）。
+- **待つ間**: worker は場所（作業ツリー・`.git/worktrees`）に触らず、git を起こさずに `Prepared::Waiting(理由)` を答える。`start_eval_trial`
+  は答えが無いときと同じく、行の場所を書いて試行を `queued` に戻す（attempts を消費しない、`full_sources` に入れて同じ source の後ろを
+  飛ばす）。後の tick が claim し直し、新しい worker が印を読み直す（`OffTickAnswers` は答えを使うと捨てるので、待つ間は 2 tick に 1 本の
+  worker が印と `/proc` を読む。印の読みと生死の確認は worker の thread だけで行い、tick は印の file・`/proc`・git を待たない）。
+- **印を書く時点と消す時点**: 書くのは worker が場所に触る前（成果物の dir を作った直後、`create_new`）と、git を起こした直後
+  （`git_reporting_pid` の `started`。子の終了待ちの thread を起こす前なので子はまだ回収されておらず、starttime を読める。tmp に書いて
+  rename）。消すのは worker の git が全て返った後（成功・失敗とも）。git を打ち切った（`timed_out`。切り離した git が残りうる）ときは
+  消さない（後の判定が git の生死を見る）。途中で process が落ちて印だけが残った場合は、持ち主が全て死んでいれば次の用意が退けて
+  作り直す（片付けの専用の経路は置かない）。印は試行の dir に残っても害が無い（作業ツリーの片付けは `repo` の dir だけを消す）。
+- **`eval_trials.instance_id`（migration 0078）との重なり**: 行の `instance_id` は試行を claim した instance で、claim のたびに書き換わる
+  （待つ間の新しい instance の claim でも変わる）。評価 run の回復（`reconcile_eval_trials` の `running` の持ち主の生死）に使う。印の
+  `instance_id` は用意を始めた instance で、自分の印を見分けることと log・試行の `error` の文に使うだけ。生死は印の pid と starttime で
+  決め、行の `instance_id` からは導けない（git は instance より長く生きる）ので、二重の正本ではない。schema は変えない。
+- **同じ process の中の規則（§23 付記 attempt 2・3）は変えない**: 用意の worker が走っている試行の片付けと場所の変更の見送り
+  （`eval_worktree_preparing`）、`OffTickAnswers` の鍵ごとに worker 1 本、行の場所の `Requeue`・`ForgetWorktree` はそのまま。印は worker の
+  中の判断だけに使う。
+- **tick**: 印の確認・待ちは worker の thread の中だけで、tick は答えを取って `queued` に戻すだけ（§23 と同じ）。
+
+**範囲外・未解決**（進捗の提案に置く）: 別の instance の用意が生きている間に試行が終端になった（取り消し・後の tick の起動の失敗）・
+実効の root が変わった場合の片付け（`remove_eval_trial_files` → §17 の片付けの worker）は印を見ない。片付けの worker が印を見て見送るには、
+行の場所を消す（`ForgetWorktree`）時点を片付けの答えの後に移す必要がある。
+
+### 結果を待つ間の見え方
+
+- 試行は `queued` のまま、行の `worktree_path` に待っている場所が入る（GUI・`GET /routing-eval/trials` は今までの「用意中」と同じ）。
+- log: 待つ tick ごとに debug `eval trial: waiting for its work tree`（`why` に `preparation by instance <id> still running: git pid <n>
+  alive` など）。持ち主の居ない印を退けたら info `eval trials: removed a preparation mark whose owner is gone`、打ち切った git の印を残すと
+  info `eval trials: keeping the preparation mark of a git that was cut off`。上限を過ぎたら試行の `error` に上の文。
+
+### 試験
+
+- `dispatcher/tests/eval_trial_dispatch/prep_handoff.rs`（どれも `GitGate` の FIFO で止めた本物の git の shim を「旧い daemon が残した git」に
+  使い、実時間の sleep に頼らない）:
+  - `eval_trial_waits_for_the_worktree_add_the_old_daemon_left`: 旧い daemon は居ない（starttime の違う pid）が、その `git worktree add`
+    （自分の group の長）が生きている印。新しい instance は 2 tick とも途中まで作られた作業ツリー（sentinel）を消さず、repo に git を
+    起こさず（`git_spawns_in`）、試行は `queued`、評価 run は起きない。git を通して回収した後の tick で用意し直し、評価 run は 1 回、
+    印は消える。
+  - `eval_trial_waits_for_another_instance_preparing_the_same_trial`: 2 つの dispatcher（旧い instance と新しい instance）。旧い worker が
+    書いた印の instance id と git の pid・starttime（止まっている `worktree add`）を確かめ、新しい instance は場所に git を重ねずに待つ。
+    旧い git が返り旧い worker が印を消した後に、新しい instance が評価 run を 1 回だけ起こし、旧い instance は起こさない。
+  - `eval_trial_prepares_at_once_when_the_mark_owner_is_gone`: daemon も git も死んだ印だけが残る。新しい instance は待たずに用意し、印を
+    取り替えてから消す。
+  - `eval_trial_gives_up_on_a_live_or_unreadable_mark_after_the_limit`: `started_at` が 900 s 前で git が生きている印は試行を `error` に
+    する。壊れた印は待ち、mtime を 900 s 前にすると `error` になる。
+  - 4 件とも直す前の code（`eval_prepare.rs`・`eval_trials.rs` を main に戻した状態）では落ちる（進捗に結果）。
+- `eval_prepare/owner_mark/tests.rs`: 判定（git だけが残る・git の前の段・持ち主が全て居ない・自分の印・生死不明・上限・壊れた印の
+  mtime）、file の読み、印の取得・git の記録・退け・解放、OS の生死（長が終わっても group の member が残れば生きている、回収した子と
+  starttime の違う pid は死んでいる。member は FIFO で止める）。
+- `task-ops` `changes::tests::git_reporting_pid_reports_the_child_before_it_is_reaped`: pid は子を回収する前に 1 回渡り、子は自分の group の長。
+- §23 付記 attempt 2・3 の試験（`prep_terminal.rs`・`eval_trial_*_after_its_worktree_was_prepared_is_cleaned_up`・
+  `tick_git_stall_eval_start_tick_returns_while_worktree_add_blocks`・`offtick_answers::tests`）は変えずに通る。
+
+## 27. repair-rollback-offtick: 統合の repair の打ち切りの巻き戻しを tick の外の worker へ移し、巻き戻し待ちを DB に置く（2026-12-16）
+
+task 01M9X57WCTJP45GXBEXFT73AYB（§22 の進捗 `2026-12-14-repair-finish-offtick.md` の「提案」1。§22 の選択肢の 3 つ目）。
+進捗: `agent-docs/progress/2026-12-16-repair-rollback-offtick.md`。§22・§25 の本文の「巻き戻しは確定の段（tick の thread）に残す」は書き換えず、
+この節が現状を書く。高 risk の path class `worker-finish`（`dispatcher/worker_finish.rs`）と `events`（`task-core/src/model/events.rs`）を変える。
+
+### 実装前 brief
+
+1. 原因: 打ち切りの巻き戻し（`repair_finish::rollback_integration_repair`。§22 の進捗の表の 8e）は、確定の段（`drain_completions` →
+   `finish_worker_result_with` → 打ち切りの記録）で tick の thread から git（読み 7 本・`rebase --abort`・`reset --hard`）を起こしていた。
+   §25 で上限（最悪 815 s）は付いたが、NFS が止まれば確定の tick はその間返らない（D1 の違反が残る）。
+2. owner: 巻き戻しと答えの持ち方は `crate::repair_finish`（`RepairFinishRuns`。dispatcher の外）。確定の判定と書き込みは今までどおり
+   `finish_worker_result_with` と `task_ops::decision::hold::write_run_end`（止めの判定の正本）。待ちの印は events（追記専用）。
+3. 再利用: §22 の「答えを置いて完了を送り直す」worker（`RepairFinishRuns::launch`。§22 の読みと同じ表・`holds_run`・`in_flight`・
+   `pending`）、§25 の上限つきの巻き戻し（`rollback_integration_repair`、`RepairJob::limits`）、§24 の `git_wait_here`、run の終わりの
+   書き込みの 2 つの形（`RunEndForms`。止めない形にだけ積む event）、孤児の回収（`finalise_from_result_json` → `on_worker_finished`）。
+4. 選択肢:
+   - **採用**: 確定の段は WU を遷移させずに「巻き戻し待ちの印」だけを run の終わりの書き込みの transaction（止めの判定と同じ）に書いて返り、
+     巻き戻しは worker で走らせ、答えの後に同じ入力で確定をやり直す。印があるときの確定は止めの判定をしない。
+   - WU の遷移を印と一緒に書き、task の遷移と記録だけを後に回す: 打ち切りの後の task の遷移・`WorkerFinished` の文・質問・quota の記録は
+     fallback に依り、これを後で書くには run の終わりの入力（usage・quota・checkpoint・検査の不合格など）を全部 DB に持つ必要がある。
+     daemon の入れ替えの後に作り直せない（WU が `running` でないので `result.json` からの確定も通らない）。採らない。
+   - 書く前（止めの判定の前）に巻き戻す: 止めた WU の作業ツリーを戻す（§22 の理由）。採らない。
+   - 新しい WU の状態（`blocked(rollback)` など）や表に待ちを置く: store の schema と replay の変更が要り、印 1 件の event で足りる。採らない。
+5. 新しい状態・分岐・fallback・port: event `Event::IntegrationRepairRollbackPending { work_unit_id, run_id, reason }`（追記だけ。DB の
+   schema は変えない。migration なし）。`repair_finish::Stage::Rollback`・`Reading::{RolledBack, Pending}`（答えの種類）。
+   `Completion::RepairRollback(FinishedRun)`（巻き戻しの答えの後の送り直し）と `run_settlement::FinishedRun`（`finish_worker_result_with` の
+   run の終わりの入力の組。7 つの引数を置き換えた）。作業ツリーの lock の file（`<task_dir>/.repair-rollback-<作業ツリーの dir の名>.lock`、
+   `RepairJob::lock`。下の「巻き戻しの持ち主」）。fallback・切替の flag・config は無し。
+6. 撤去: 確定の段で巻き戻しを走らせる経路（`RepairFacts::exhaustion` の中の `rollback_integration_repair` の呼び出し）、
+   `Dispatcher::integration_repair_exhaustion`（`repair_finish::exhaustion_record` に移した。写しは残さない）、`repair_wait` の予定の event の
+   探索の写し（`repair_finish::scheduled`）。§25 の試験のうち「確定の tick が巻き戻しの失敗を記録する」前提の文と表の最後の確かめは、
+   「worker の巻き戻しの答えの後に記録する」「読めた作業ツリーは巻き戻しを待つ」に直した。
+7. 不変条件と試験: 下の「試験」。
+
+### 決定
+
+- **待ちの置き場（DB）。** 打ち切りが決まり（`settled.integration_repair_exhaust`）、読みの答えで作業ツリーが repair の前の commit から
+  動いている（`RepairFacts::rollback_needed`）run の確定は、`repair_finish::rollback_forms` が run の終わりの書き込みの止めない形を
+  「WU の行は変えず（`running` のまま）、印 `IntegrationRepairRollbackPending` だけ」に替え、止める形はそのまま `write_run_end` に渡す。
+  止めの判定（他の unit の決定の待ち）は同じ IMMEDIATE transaction の中なので、印は「止めなかった」ときだけ残る。止めたときは止める形が
+  書かれ（今までと同じ。打ち切りは消え、巻き戻さない）、それ以降は今までの止めた run の確定と同じに進む。
+- **待ちの導き方。** 待ちは「この run の印があり、WU が `running` で `last_run_id` が印の `run_id`」（`repair_finish::pending_rollback`。呼び元が
+  WU を確かめる）。答えの後の確定が WU を遷移させたら待ちは終わる（印は残るが、WU が `running` でないので待ちと読まない）。
+- **待つ間。** task は `running`、lease は延ばさない、WU は `running`、`WorkerFinished`・`IntegrationRepairExhausted`・task の遷移・memory の追記・
+  quota の精算は書かない。run は `RepairFinishRuns` の段 `Rollback` の flight として手元にあり（`holds_run`・`holds_task`・`in_flight` に数える。
+  §22 と同じ）、draining の daemon は答えの確定を待って exit する。run の表（`RunSupervisor`）からは確定の段の前に外れている。
+- **巻き戻しと答え。** worker（std の thread、`repair-finish-<task>`）は `rollback_integration_repair`（§25 の上限つき）を走らせ、答え
+  （`Reading::RolledBack(成功したか)` と、確定の段が組んだ checkpoint）を置いてから `Completion::RepairRollback(FinishedRun)` を送り直す。
+  試験の既定（`git_wait_here` が真）はその場で巻き戻して送り直す（同じ `drain_completions` の loop が受ける）。
+- **やり直しの規則（同じ daemon）。** `worker_finish::finish_after_rollback` が lease と WU（`WorkUnitRow::running`）を確かめ、外れていれば古い結果
+  として捨てて答えを外し quota を返す（`on_worker_finished` と同じ）。合えば `finish_worker_result_with` を印を残した確定と同じ入力
+  （`FinishedRun`: 結果・account・dispatch の時刻・provider・検査の不合格）で呼ぶ。答えが巻き戻しなので結果は信じず（`trusted` が偽。打ち切りが
+  決まった run は信じても信じなくても同じ判定になる: `failed` は信頼に依らず、`completed` の打ち切りは信じない run だけ）、checkpoint は待つ前に
+  組んだもの（`saved_checkpoint_or`。巻き戻した作業ツリーから組み直すと進捗の判定と記録が変わる）、書き込みは止める形を外す（止めの判定は印の
+  transaction で済んだ。決定が印の後に来ても、run の終わりを先に書いたときと同じ扱い）。打ち切りの記録は `exhaustion_record` が答えから作る:
+  成功なら `(fallback = true, rollback_to_sha = before)`、失敗なら `(false, None)`。今までの確定の段の巻き戻しと同じ中身。
+- **入れ替えの時の扱い（daemon の再起動・handoff）。** 印は DB にあり、worker と答えは process 内だけにある。次の daemon の孤児の回収（手渡しの
+  検査の引き継ぎ・lease の照合・期限の回収が呼ぶ `finalise_from_result_json` → `on_worker_finished`）は、`repair_wait` が印を見て作業ツリーを
+  読まずに答え `Reading::Pending(理由)` を置き（`RepairFinishRuns::mark_pending`）、検査も起こさない（信じない答えなので検査の門を通らない）。
+  確定は `rollback_forms` が「印は DB にある」ので何も書かずに巻き戻しの worker を起こし、上と同じ規則で確定する。巻き戻しの前に入れ替わった
+  なら最初の巻き戻し、巻き戻した後・答えを書く前に入れ替わったならもう一度の巻き戻し（作業ツリーは既に `before` で clean なので `reset --hard`
+  は同じ commit へ戻して成功する。§25 の `reflog` の確かめも通る）になり、どちらも巻き戻した tree を「信じてよい結果」と読まない。
+  `result.json` は done なので、WU の検査の後の不合格で決まった打ち切り（印の理由が `work_unit_failed`）は検査の不合格と同じ形
+  （`Terminal::Error{retryable: true}`）にすり替えて確定する（`repair_finish::restarted_result`。検査は巻き戻したかもしれない作業ツリーでは
+  やり直さない）。前の daemon の巻き戻しの worker や git がまだ生きていても、次の daemon の巻き戻しは重ならない（次の「巻き戻しの持ち主」）。
+- **巻き戻しの持ち主（作業ツリーの lock と DB の待ち）。** 「この run を確定するのは誰か」の正本は今までどおり DB（lease と、WU が `running` で
+  `last_run_id` がこの run であること）。「作業ツリーに今書いてよいのは誰か」は作業ツリーの lock（`RepairJob::lock` の排他 `flock`。作業ツリーの外の
+  task dir に置き、`status` を汚さない）の持ち主 1 本だけにする（`repair_finish::rollback_integration_repair`）。巻き戻しの worker は (1) lock を
+  持てるまで待ち（tick の外の thread。前の持ち主の git は §25 の上限つきなので、上限と §16 の `KILL_GRACE` の内に必ず手放す）、(2) 持った後に DB の
+  待ちを読み直し（`repair_finish::wait_reader`: WU が `running` で `last_run_id` がこの run か。読めなければ今までどおり進む）、待ちが既に終わって
+  いれば（もう一方の daemon が巻き戻して確定した）git を起こさず「巻き戻していない」答えを置く（確定は WU が遷移した古い結果として捨てる）、
+  (3) 待ちが立っていれば §25 の巻き戻しを走らせる。lock を開けない・持てない（`EINTR` など）ときは書かずに失敗（人の確認）。
+  lock は `flock` なので、持つ process が終われば外れる。そのとき process の git の子は同じ unit の control group にあり、process と一緒に
+  止められる（`celeris@.service` は既定の `KillMode=control-group`。ADR-0070）。SIGKILL を受けて返らない（D state の）git は userspace に戻らずに
+  終わる。残った `index.lock` は次の巻き戻しの `reset --hard` を失敗させ、打ち切りは人の確認になる（作業ツリーを 2 本で書かない側に倒す）。
+  入れ替えの前後で 2 本の巻き戻しが続けて走るとき（巻き戻しの前の入れ替え）、後の 1 本は前の 1 本が `before` へ戻した clean な tree を §25 の
+  確かめ（branch・clean・`reflog`）の後に同じ commit へ戻し、成功する。記録は今までと同じ `(true, Some(before))`。DB の印に持ち主を書く案は採らない:
+  持ち主の process が死んでも印は残り、生きている git の有無を DB からは判定できない（`flock` は持ち主の寿命そのもの）。
+- **入れ替えの後に変わりうるもの（残り）。** 入れ替えの後のやり直しは、待つ前の checkpoint・検査の不合格の記録（`WorkUnitChecksFailed` 相当の
+  event と usage）・account を持たない（process 内だけにあった）。checkpoint は作業ツリーから組み直すので、予算切れ（`budget_exhausted`）で
+  打ち切った run の機械的な欄は巻き戻した tree のものになりうる。`result.json` を書かずに終わった run（adapter が作った終端）は孤児の回収が
+  拾わず、今までどおり lease の回収で requeue になる（印は残るが WU が遷移した後は待ちと読まない）。
+- **理由を印に持つ。** 印の `reason` は打ち切りの理由（記録の `reason` と同じ値）。入れ替えの後のすり替えの規則にだけ使う。
+- **行数。** repo health（dispatcher module の本体の行・`finish_worker_result_with` の関数の行・`dispatcher.rs` の file の行・`Dispatcher` の method の数）を
+  base から増やさない形にした: 判定の部品は `repair_finish` の free function、run の終わりの入力は `FinishedRun` の 1 引数、D15 の完了の要約は
+  free function `plan_complete_summary`、`Completion` は `dispatcher/completion.rs` に移した（同じ module の中の file の移動）。
+
+### 本番の挙動
+
+- 打ち切りが決まり作業ツリーが動いた run（結果を信じられない run など）は、確定が「印を書いた tick」と「巻き戻しの答えの後の tick」の 2 回に分かれ、
+  記録と遷移は巻き戻しの時間だけ遅れる。log: `integration repair exhausted; rolling the worktree back off the tick before recording it`（info）、
+  走っている間は §22 の `integration repair finish read still running`。tick は巻き戻しの git を待たない。
+- 作業ツリーが repair の前の commit のまま・読めない run、止めた run は今までどおり 1 回の確定（git を起こさない）。
+- migration は無い（events の行の json に新しい `type` が増えるだけ）。この版より前の版へ rollback すると、印を持つ task の events を旧い版は読めない
+  （未知の `type`）。運用者は rollback の前に印の数を読むだけで確かめる（進捗の「本番への移行」）。
+
+### 試験（`crates/task-dispatch/src/dispatcher/tests/tick_git_stall_repair_finish/rollback.rs` と `repair_finish::tests`）
+
+- `tick_git_stall_repair_finish_rollback_runs_off_the_tick_and_records_after_the_answer`: 巻き戻しの `reset --hard` を偽の git で止める。確定の tick は
+  git を待たず、印が 1 件、WU と task は `running`、記録・`WorkerFinished` は無く、run は手元にある。gate を開けた後の確定が
+  `(true, Some(before))`・`result_untrusted` を 1 回記録し、HEAD は `before`、WU と task は遷移する。
+- `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_before_the_rollback`: 巻き戻しが止まった所で daemon を入れ替え、新しい dispatcher の
+  `finalise_from_result_json` が印から巻き戻しをやり直す。前の daemon の worker が作業ツリーの lock を持つ間（20 tick）、新しい daemon の巻き戻しは
+  git を起こさない（`gate.blocked()` が 1 のまま）。前の git を返した後に新しい daemon の `reset --hard` が走り、記録は `(true, Some(before))` で 1 回、
+  印は増えない。
+- `tick_git_stall_repair_finish::limits::rollback_reads_its_wait_after_holding_the_worktree_lock`: 試験が lock を持つ間、巻き戻しは終わらない。lock を
+  持ったまま待ちを終わらせて（`waiting` を偽に）lock を放すと、巻き戻しは git を起こさず作業ツリーを動かさない。待ちが立っていれば `before` へ戻す。
+- `tick_git_stall_repair_finish_rollback_wait_survives_a_replacement_after_the_rollback`: 前の daemon の巻き戻しが答えを置いた後（送り直しは処理しない）に
+  入れ替え、新しい daemon が巻き戻した tree（`before` の clean な tree）を読まずに打ち切りを `(true, Some(before))`・`result_untrusted` で記録し、
+  `IntegrationRepairResolved` を書かない。
+- `repair_finish::tests::restarted_result_rebuilds_a_check_failure_only_from_its_marker`: すり替えの規則。
+- 止めで打ち切りが消える場合: 既存の `tree_decisions/needed_before_hold_settle_race.rs` の (6)（`needed_before_hold_race_run_end_repair_untrusted`）が、
+  印の transaction（止めない形が印、止める形が `blocked(decision)`）を通って、止めた WU の作業ツリーを巻き戻さず記録も書かないことを確かめる
+  （replay も一致）。
+- 記録の中身と遷移先が変わらないこと: 既存の `target_sync.rs` の `integration_repair_exhausted_*`（plan_issue・result_untrusted の巻き戻し・dirty
+  failed）は試験の既定（その場で巻き戻して送り直す）で印と送り直しを通り、変えずに通る。§22・§25 の tick の試験も通る（§25 の 2 件は上の 6. の
+  とおり直した）。
+- 直す前の code で落ちること: 巻き戻しを tick の thread で走らせる変異（`rollback_later` の `wait_here` を真に固定）で上の tick の 3 件が「tick は
+  git を待たない」で落ち、印を読まない変異（`repair_wait` の `pending_rollback` を無視）で入れ替えの 2 件が落ちる（進捗）。
+
+
+### 付記 2026-12-16: 入れ替えの前の巻き戻しが 2 本重なった（設計 review の差し戻し）
+
+設計 review（review run 01M9Z3DQ4JXRQK4AK2A920250P）が、巻き戻しを今だれが走らせているかが各 daemon の process 内の flight にしか無く、次の
+daemon が印だけを見て 2 本目の巻き戻しを起こすと指摘した。入れ替えの前の試験は 30 回中 11 回、新しい daemon の巻き戻しを `(false, None)` と記録して
+落ちていた（前の daemon の worker と新しい daemon の worker の `reset --hard` を同時に解放し、片方が `index.lock` で落ちる）。上の「入れ替えの時の扱い」の
+「同じ commit への `reset --hard` なので結果は同じ」は同時実行の排他を含まない誤りだったので、その文を消し、「巻き戻しの持ち主」の決定を足した。
+試験はその決定を確かめる形に直し、新しい試験を 1 件足した（上の「試験」）。直した後は rollback.rs の 3 件と lock の試験を 30 回ずつ回して全て通った。
+lock を外した変異（`hold_worktree` を呼ばず `waiting` を読まない）では、lock の試験と入れ替えの前の試験の 2 件が落ちる（進捗）。
+
+## 28. run-input-offtick: run の文書一覧と開始 HEAD（2026-12-16）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM。表の #18・#9a。
+
+実装前 brief:
+1. 原因: `run_extras` の repo mount の一覧と `run_write_bases` が tick で git を待つ。
+2. owner: run 起動前の入力収集。新しい `run_prepare` は git・ファイルの読みだけを担当する。
+3. 再利用: `OffTickAnswers`・`changes::run_start_head`・`docs::list`・`GitGate`。
+4. 採用: lease 取得前に入力を worker に渡し、答えが無ければ見送る。run の非同期本体で読む案は、開始記録を先に作るので採らない。
+5. 追加: `ExecutionCoordination` に起動前の読みの表。鍵は task と WU、入力の変更は既存の `OffTickAnswers` が破棄する。永続状態・fallback・port・切替は増やさない。
+6. 撤去: `run_extras` の同期の知識一覧生成と `dispatch_one` 終盤の同期の開始 HEAD 採取。
+7. 不変条件: mount の順序・索引の内容・失敗時の空一覧、開始 HEAD を worker 起動前に固定する規則を維持する。停止した git の印で待つ試験で、未起動・lease 未取得と解除後の起動を確かめる。
+
+決定:
+- worker に渡すのは DB から導いた入力の写しだけ。task の更新時刻・worktree・mount・repo 設定が変われば前の答えを使わない。
+- 答えは起動前の tick が一度だけ消費する。失敗した thread は警告を出して起動を見送り、次の tick で読み直す。git の失敗の意味は既存の読み取り関数のまま。
+- 待つ間は lease・WorkerStarted・run の行を作らない。再起動・handoff では表を捨て、SQLite から同じ候補を選んで読み直す。読み取りだけなので前の worker の答えは適用しない。
+- 試験用の同期実行は `git_wait_here(self)` を入口に渡す。表に切替の写しは持たない。
+- #16（review の判定の材料）の決定は下の付記「survey16」に記す。
+- 起動前の読みは `TickReport::offtick_pending` に含める。`OffTickAnswers::pending` は実行中を報告し、未消費の完了は一度だけ報告する。別の admission gate で待つ候補の答えを永続的な進行扱いにしない。
+- KB の `ensure_index` は索引を書き直す場合があるので tick 側で直列に実行し、その一覧を worker の入力にする。既存の KB 自体の git log は今回の repo 文書一覧（#18）の対象外で、その実行場所は変えない。repo mount の resolve_default_branch・ls-tree と開始 HEAD だけを tick 外で読む。dir・memory の読みは書き込みを伴わない。
+- Git の開始 HEAD の採取場所が空で repo mount も無い入力は、worker を起こさず同じ tick で文脈を組む（従来と同じファイルの読みだけ）。新旧を切り替える flag や失敗時の fallback ではなく、今回移す git があるかの区分。Git を使わない run に追加の tick 待ちを入れないことは、既存の `long_run_soak`・`script_compare_lane_rules`・`routing_budget_suite::tick_scale_baseline` が検証する。
+
+### 付記 2026-12-16（survey16）: #16 review の判定の材料の決定
+
+対象は main の `81c85ab1`（survey の時点）の行。path は `crates/task-dispatch/src/` 相対。各行の全呼び出し元・上限・tick の thread かは進捗
+`agent-docs/progress/2026-12-16-review-run-input-offtick.md` の表に書いた。要点:
+- `health_review/policy.rs` の git（`with_base_checker` の :219 rev-parse・:260 archive、`git_stdout` :289）の呼び出し元は 4 系統。tick の外:
+  `worker_profile.rs:54`（run の起動の非同期部分の spawn_blocking）、`gate.rs:758`（`with_checker` ← `run_health_check` ← `health_gate`。呼び出し元は
+  `check_item.rs:221` `evaluate_at`〈`run_item` :447 の spawn_blocking〉と `review_item.rs:126`〈`HealthInputJob::attach`。review の非同期 task〉）と
+  `gate.rs` の `git_stdout`（:690・:895・:1065・:1100。同じ経路）。tick: `design_gate.rs:139` `base_review_policy` ← `plan_review_policies` ←
+  `design_brief_gate` ← `planner_flow.rs:121` `on_planner_finished` ← `worker_finish.rs:231` ← `drain_completions`、`input.rs:930`・:968 ←
+  `requested_policy` ← `design_gate.rs:257` `design_review_hold` ← `dispatch_run.rs:191`（`dispatch_one` の admission）。上限: `load_review_policy`
+  は `REVIEW_POLICY_TIMEOUT` 20 s（rev-parse・archive・tar・python の合計。各 git は残り時間）、`requested_policy` の `show_at` はもう 20 s。tick の
+  2 経路は `repo_review_base` → `review_target_ref` も通り、repo の行に `default_branch` が無く木の子でないときだけ `resolve_default_branch`
+  （`changes::git` 30 s）を起こす。
+- `check_item.rs:533` `head_commit`（`Command::output`、上限なし）← `phase_target` ← `phase_health` ← `phase_integration.rs:645` `start_integration`
+  （tick）。同じ `phase_health` と `work_units.rs:96` `work_unit_health` の `health_review_target` → `review_target_ref`（上の条件で git 30 s）。
+  `HealthTarget` を使うのは統合の非同期 task（:726 `at_head` → `run_integration_checks` → `run_item` の spawn_blocking）と WU の検査の非同期 task
+  （`work_units.rs:124`）だけ。
+- `target_base.rs:40` `git`（`Command::output`、上限なし。merge-base・merge-tree --write-tree・show・commit-tree）← `health_base` ← `check_item.rs:195`
+  `evaluate` ← `run_item` :447 の spawn_blocking。呼び出し元はこの 1 つで、どちらの経路（統合・WU の検査）も tick の外。
+- `checkpoint.rs:43` `resolve_default_branch`・:48 `changes`（`changes::git`、各 30 s）← `gather_repo_facts` ← `review_verdict.rs:598`
+  `try_review_repair` ← `on_review_finished` :442 ← `drain_completions`（`dispatcher.rs:1725`、tick）。
+- 同じ `gather_repo_facts` ← `phase_integration.rs:1171` `schedule_integration_check_repair` ← `on_integration_finished` :822 ← `drain_completions`（tick）。
+
+移し方の候補の比較。(a) 既に tick の外で走る task（review の非同期 task・統合の非同期 task・run の非同期部分）で読み、完了の便
+（`Completion::Review`・`Completion::Integration`）か run の入力に載せる。表を増やさず、便が届くまで判定は適用されない。(b) `OffTickAnswers` で答えを
+持ち、副作用の前で見送る。review と統合の完了処理は `WorkerFinished`・quota の精算・supervisor の取り外しの後に材料を読むので、(b) には完了を保留して
+送り直す入口が要る（§22 の `RepairFinishRuns` と同じ仕組み）。
+
+決定:
+1. **review の修復の材料（`try_review_repair` の diff_stat）: (a)。** review の非同期 task（`review_spawn.rs` の `review_task` の戻りの後、ADR-0118 の
+   snapshot の照合の前）で、判定に不合格が 1 つでもあるときだけ `gather_repo_facts` を読み、`ReviewOutcome` の新しい欄に載せる。`on_review_finished`
+   はその欄を使い、tick では git を起こさない。読む cwd・branch は tick が spawn の前に DB と path から決める（git なし）。読めない・打ち切りは今まで
+   どおり `None`（objective に diff_stat を載せない）。
+2. **段の統合の health の head と target（`phase_health`）、WU の検査の target: (a)。** tick は DB だけで決まる入力（段の基点 `phase_base_commit`、
+   target の spec = 木の子の親 branch か repo の行の `default_branch`、source の path）を `HealthTarget` に入れ、git による解決（merge の前の HEAD の
+   rev-parse、`resolve_default_branch`）は統合の非同期 task の spawn_blocking の先頭（`integrate` の前。「merge の前の HEAD」の意味を保つ）と WU の
+   検査の `evaluate`（spawn_blocking）で行う。解決できなければ今までと同じ理由の文で Unavailable（health は Error。合格にしない）。
+3. **`target_base` の git: 場所は変えず（既に spawn_blocking）、`changes::git` の上限つき起動に替える。** 読み（merge-base・rev-parse・show）は
+   `GIT_TIMEOUT` 30 s、object を書く merge-tree --write-tree・commit-tree は `GIT_WRITE_TIMEOUT` 300 s。打ち切りは `Err`（理由）で、今までの
+   「読めない」と同じ扱い（Unavailable・Error）。
+4. **統合後の検査の失敗の repair の材料（diff_stat）: (a)。** 統合の非同期 task が `run_integration_checks` の後、不合格が 1 つでもあれば
+   `gather_repo_facts` を読み、`IntegrationRun` の新しい欄に載せる。`on_integration_finished` はその欄を使う。branch は tick が spawn の前に決めて渡す。
+5. **planner の完了の review 方針（`design_brief_gate`）: (b)。** 計画が書く repo は完了の tick で plan の file から決まる（git なし）ので、run の
+   非同期部分では先読みできない。§22 の完了の送り直し（`RepairFinishRuns` の `RunEnd` の段。run を supervisor の表に残し、`WorkerFinished`・quota の
+   精算を書かない）に、方針の読み（repo ごとの review target の解決と `base_review_policy`）を job の種類として足す。答えが無ければ worker を起こして
+   完了処理から返り、worker が答えを置いて `Completion::Worker` を送り直す。次の tick の `on_planner_finished` は答えを取り、今までと同じ判定（brief
+   の要否・risk・`DesignReviewRequested`）をする。表は増やさない（同じ「完了を答えの後に送り直す」仕組みを 2 つ持たない）。
+6. **設計 review の起動の方針（`design_review_hold` → `requested_policy`）: (a)。** tick は DB だけで決まる入力（repo の path・target の spec・計画の
+   write path・`policy_sha256`・risk の理由・brief・plan_summary）を side review の run に渡し、`run_side_reviewer` の非同期部分（adapter を起こす前。
+   `worker_profile` の `RunWorkspace::into_context` と同じ場所）が target の解決・`base_review_policy`・owner 地図の `git show` を読んで
+   `DesignReviewRequest` を組む。読めなければ今までと同じ（policy は `None`、owner_rows は空）。
+7. **残す。** `gate` からの呼び出しは既に tick の外（場所も上限も変えない）。`worker_profile` の読み（`load_review_policy`）も tick の外だが、
+   読む target は tick が決めていた（下の訂正）。`review_target_ref` の `review_sync_targets`・`target_commit_time` からの呼び出しは #10b・#11
+   （review の起動の同期）の行で、この task の対象外。
+   - 訂正（付記 launch-policy）: 最初の版はここに `review_policy_target` からの呼び出しも #10b・#11 として書いたが、誤り。呼び出し元は review の
+     起動ではなく run の起動の tick（`dispatch_one` → `run_context.rs` `run_extras` → `worker_profile.rs` `run_workspace` → `policy.rs`
+     `review_policy_target` → `review_target_ref`）で、repo の行に `default_branch` が無く木の子でない task では `resolve_default_branch` の git
+     （各 30 s）を lease を取った後の tick で起こしていた。#16 policy の 4 つ目の tick の経路として付記 launch-policy で移した。
+
+対象が進んだときの規則:
+- review: 非同期 task が読んだ材料は、同じ task の ADR-0118 の snapshot の照合（HEAD・branch・target の sha）を通った判定にだけ付いて届く。照合に
+  落ちれば `target_stale` で判定ごと捨て（attempts を消費しない）、材料も使わない。捨てた判定の指摘の引き継ぎ（01M9X8KD9G8T）と reviewer が判定でき
+  なかったときの扱い（01M9X7EFYWNA・01M9XHZM5SNR）は `on_review_finished` の順序を変えないので今までどおり。
+- 統合: 統合の非同期 task は `ProcessTable` の Integration の entry を持ち、task の作業ツリーは統合が持つ。届いた結果は task・WU が running でなければ
+  捨てる（`stale integration result discarded`。既存）。材料は結果と同じ便で届くので、古い材料だけが使われることはない。
+- planner: 答えは run id が鍵で、送り直した完了が一度だけ取る。答えを読んでから判定するまでに base が進む窓は、今までの tick の読みと同じ。判定に使った
+  方針の sha は `DesignReviewRequested` に残り、設計 review の起動（6）は起動時に読み直して sha が合わなければ policy を渡さない（既存の
+  `requested_policy` の照合）。
+- 設計 review の起動: 起動時に読むので、起動の直前の tick で読む今と同じ時点。
+
+daemon の再起動と handoff:
+- 1〜4: 読みは非同期 task の中だけにあり、何も書かない。SIGTERM・handoff の draining で task が中断されれば、review は reviewing のまま次の daemon が
+  review を起こし直し（今までの review の中断と同じ）、統合は `reconcile_integration` が起こし直す。前の daemon の材料は便ごと失われ、古い材料で判定しない。
+- 5: §22 と同じ。読みの間の run は run の表にあり `in_flight` に数える（draining の daemon は送り直しの確定を待ってから exit）。process が途中で終われば
+  答えは失われ、次の daemon の孤児の回収が `result.json` から確定し直すとき、同じ入口で読みをやり直す。
+- 6: side review の run が起きる前に読むので、起きていない run には何も残らない。`design_review_hold` が次の dispatch で起こし直す。
+
+試験の接頭辞: `review_input_offtick_`（1）、`phase_input_offtick_`（2〜4）、`policy_input_offtick_`（5・6）。どれも `GitGate` の止めた git の印で待ち、
+tick が返ること・判定や起動をしないこと・開けた後の tick で今までと同じ結果になることを確かめる。review は snapshot が進んだときに `target_stale`
+で捨てることも確かめる。
+
+### 付記 2026-12-16（review-repair）: review の修復の材料を review の非同期 task で読む（survey16 の決定 1 の実装）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit review-repair。表の #16 checkpoint / review。
+
+決定（survey16 の決定 1 を実装の形にしたもの）:
+- `ReviewOutcome` に `repair_diff_stat: Option<String>` を足す。review の非同期 task（`review_spawn.rs` の `spawn_review` の `tokio::spawn`）が
+  `review_task` の戻りの後に `ReviewOutcome::settle` を呼び、その中で ADR-0118 の snapshot の照合の前に `checkpoint::RepairFactsSite::read` で
+  読む。snapshot の照合の loop は `spawn_review` の非同期部分から `settle` へ中身を変えずに移した（巨大関数の `spawn_review` の行を増やさない
+  ため。読みと照合の順序を 1 か所で守る）。読みは `spawn_blocking` の thread で、
+  git は今までどおり `gather_repo_facts`（`task_ops::changes` の上限つき起動、各 30 s）。読めない・打ち切りは `None` で、objective に diff_stat を
+  載せない（今までと同じ）。
+- 読む作業ツリーと branch（`RepairFactsSite`）は tick の `spawn_review` が `task_workspaces_for` から決める。以前の `try_review_repair` と同じ選び方
+  （先頭の repo の作業ツリーと branch）で、git は起こさない（`task_workspaces_for` は `spawn_review` が既に同じ tick で呼んでいる）。
+- 読むのは判定の適用が修復を試みうる review だけ（`ReviewOutcome::may_need_repair`）: 修復できる種類の task（`review_decision::repairable_kind`。
+  `review_repair_class` と同じ判定を共有する）で、不合格の判定があるか、reviewer が判定できなかった（`provider_failure`。延期の上限に達すると
+  適用側が reviewer の条件を不合格にする）。policy の承認の門（`policy_review_gate`）は合格の review にだけ不合格を足し、その不合格は修復できない
+  種類（`SUBSTANTIVE_SCOPE`）なので数えない。合格の review は今までどおり材料を読まない。
+- `try_review_repair` は `&ReviewOutcome` を受け、`repair_diff_stat` を使い、git を起こさない。tick の側の `gather_repo_facts` と
+  `task_workspaces_for` の呼び出しは消した。
+- 新しい表・状態・切替・fallback は無い（材料は判定と同じ便で届く）。試験用の切替も使わない（review は元から非同期 task）。
+
+対象が進んだとき: 材料は snapshot の照合の前に読むので、読む間（git が止まっている間を含む）に HEAD・branch の head・target が動けば、照合が
+`target_stale` を立て、`on_review_finished` は判定ごと捨てる（`defer_stale_verdict` が指摘を `ReviewTargetAdvanced` に残し、attempts を使わず
+reviewing のまま）。材料は判定と同じ `ReviewOutcome` にしか無いので、古い材料だけが後の判定に使われることはない。やり直した review が読み直す。
+
+daemon の再起動と handoff: survey16 の 1〜4 のとおり。読みは非同期 task の中だけで何も書かない。task が中断されれば review は reviewing のまま次の
+daemon が起こし直し、前の daemon の材料は便ごと失われる。
+
+試験（`crates/task-dispatch/src/dispatcher/tests/review_input_offtick.rs`）: `review_input_offtick_tick_returns_while_facts_read_blocks`、
+`review_input_offtick_target_advance_discards_verdict_and_facts`、`review_input_offtick_head_advance_discards_verdict_and_facts`。どれも
+`GitGate` で `git diff --numstat --no-renames <分岐点>`（修復の材料の読みだけ）を止め、止まった印で待つ。直す前の code では 3 件とも判定の適用の
+tick が材料の git を待ち、`the tick waited for the review repair facts git` の assert で落ちる。
+
+### 付記 2026-12-16（phase-health）: 段の統合の health の入力と統合の修復の材料を統合の非同期 task で読み、target_base の git に上限を付ける（survey16 の決定 2・3・4 の実装）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit phase-health。表の #16 check_item・target_base・checkpoint / integration。
+
+決定（survey16 の決定 2〜4 を実装の形にしたもの）:
+- health の review target は、tick では DB だけで決まる入力 `check_item::TargetSpec`（`pre_review_sync::target_spec` の親 branch・repo の行の
+  既定 branch と、source の path）にして `HealthTarget.target` に持つ。解決（`pre_review_sync::review_target`。親 branch も既定 branch の設定も
+  無いときだけ `resolve_default_branch` の git）は `check_item::evaluate`（`run_item` の spawn_blocking）が行う。WU の検査（`work_unit_health`）と
+  段の統合（`phase_health`）の両方が同じ形になる。survey16 の決定 2 は段の統合の解決を merge の前に置いていたが、解決するのは branch の名前で
+  merge に依らないので、WU の検査と同じ評価の thread で解決する。解決できないときの文（`repo <name> の review target を解決できない`）、store を
+  読めないときの文（`repo <name> の review target を読めない: <e>`）、Unavailable → Error（合格にしない）は今までと同じ。
+- 段の統合の取り込みが無いときの base は、tick では `check_item::PhaseHealth`（段の基点。無ければ merge の前の HEAD を読む印）にする。統合の
+  非同期 task の spawn_blocking の先頭で `PhaseHealth::before_merge` が `integrate` の前に HEAD を読む（「merge の前の HEAD」の意味は変えない）。
+  `head_commit` は `task_ops::changes::git`（`GIT_TIMEOUT` 30 s）にした。merge の loop は `start_integration` から free function `merge_phase` へ
+  中身を変えずに移した（巨大関数の行を増やさない）。
+- 統合後の検査に不合格があれば、統合の非同期 task が `checkpoint::RepairFactsSite::read` で diff_stat を読み、`IntegrationRun::repair_diff_stat`
+  で届ける。読む作業ツリーと branch は `RepairFactsSite::of_first_git_repo`（以前の `schedule_integration_check_repair` と同じ、先頭の git の
+  repo の作業ツリーと branch）で、統合の開始の tick が決める（git なし）。`schedule_integration_check_repair` はその欄を使い、git を起こさない。
+  `IntegrationRun` は統合の owner の `phase_integration.rs` へ移した（dispatcher.rs の本体の行の上限のため）。
+- `target_base` の git は `task_ops::changes::git_with_env`（上限つき）にした。読み（rev-parse・merge-base・show）は `GIT_TIMEOUT` 30 s、object を
+  書く merge-tree --write-tree・commit-tree は `GIT_WRITE_TIMEOUT` 300 s。exit code の区別（呼び出しごとに許す code の集合）は同じで、起動の
+  失敗・打ち切り・許さない code は `Err`（Unavailable → Error。合格にしない）。`changes::git` は `core.quotePath=false` を付けるので、merge-tree の
+  衝突の path は引用されない形で返る（検査器の file の照合は引用の無い path で行う）。
+- 新しい表・状態・切替・fallback は無い（入力と材料は統合・WU の検査の結果と同じ便で届く）。試験用の切替も使わない（統合と WU の検査は元から
+  非同期 task）。
+
+対象が進んだとき: merge の前の HEAD は merge と同じ thread で直前に読むので、tick で読んでから merge するまでの窓が無くなった。修復の材料は検査の
+後に読むので、待つ間に統合の HEAD が進めば、読んだ時点の HEAD の diff_stat が objective に載る（検査の時点の古い値は使わない）。届いた結果は
+task・統合 WU が running でなければ捨てる（既存の `stale integration result discarded`）。review target は評価の時点で解決し、その ref の sha は
+`health_base` が評価の時点で読む。
+
+daemon の再起動と handoff: survey16 の 1〜4 のとおり。読みは統合・WU の検査の非同期 task の中だけで、何も書かない。中断された統合は
+`reconcile_integration` が起こし直して読み直し、WU の検査は今までの検査の中断と同じ扱いになる。前の daemon の入力と材料は便ごと失われる。
+
+試験（`crates/task-dispatch/src/dispatcher/tests/phase_input_offtick.rs`）: `phase_input_offtick_integration_start_tick_returns_while_target_read_blocks`
+（`symbolic-ref --quiet --short refs/remotes/origin/HEAD` を止める）、`phase_input_offtick_check_repair_tick_returns_while_facts_read_blocks`・
+`phase_input_offtick_head_advance_while_facts_read_blocks_uses_the_new_head`（`diff --numstat --no-renames <分岐点>` を止める）。gate は
+`before_integration_start` の hook で入れ（葉の WU の git は止めない）、止まった印で待つ。直す前の code では 3 件とも、統合の開始か完了の tick が
+git を待って `the tick waited for …` の assert で落ちる。merge の前の HEAD の読み（段の基点が無い段だけで走る）を止める試験と、target_base の
+打ち切りの試験はこの unit では足していない（前者は段の基点の無い段を作る土台が無い。後者は本番の上限 30 s を実時間で待つことになる）。前者は付記
+launch-policy で足した。exit code の
+区別と Unavailable の扱いは既存の `target_base_tests.rs`（評価と assert は変えず、入力の組み立てだけを `TargetSpec`・`before_merge` に合わせた）が
+確かめる。
+
+### 付記 2026-12-16（design-policy）: planner の完了と設計 review の起動の review 方針を tick の外で読む（survey16 の決定 5・6 の実装）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit design-policy。表の #16 policy の tick の 2 行（`design_brief_gate` → `plan_review_policies`、
+`design_review_hold` → `requested_policy`）。path は `crates/task-dispatch/src/` 相対。
+
+決定（survey16 の決定 5・6 を実装の形にしたもの）:
+- 方針を読む base は、tick では DB と作業場所だけで決める `health_review::policy::PolicyBase`（repo の dir と target の入力。案件の repo の無い
+  作業場所は worktree の base の commit、ほかは `pre_review_sync::target_spec` の親 branch と repo の行の既定 branch）にした。target の解決
+  （`pre_review_sync::review_target`。親 branch も既定 branch の設定も無いときだけ `resolve_default_branch` の git 30 s）と方針の読み
+  （`base_review_policy`。`REVIEW_POLICY_TIMEOUT` 20 s）は `PolicyBase::read`（blocking）が行う。`repo_review_base` は design_gate.rs から方針の
+  owner の policy.rs へ移した（dispatcher の module の本体の行の上限のため。違いは git を読まないことだけ）。理由の文（`repo <name> の target
+  branch を解決できない`・`… を読めない: <e>`・remote・Absent）は同じ。
+- planner の完了（決定 5）: §22 の完了の送り直し `repair_finish::RepairFinishRuns` に、仕事の種類 `FinishJob::Policies`（読みの閉包）と答え（repo
+  ごとの方針）を足した。表は増やさない。閉包にしたのは、repair_finish から health_review を使うと既存の循環（dispatcher ↔ health_review::policy）
+  に入るため。`on_worker_finished` の入口（run を supervisor の表から外す前・何も書く前）で、計画の無い task の planner の run が計画の検証に回る
+  終わり方（`plan_file_checked`）なら、`Dispatcher::planner_policy_wait` が task の先頭の repo と作業場所の全ての repo のうち base が決まる repo
+  を仕事にする。答えが無ければ worker を起こして返る（`WorkerFinished`・quota の精算・runs の索引・計画の採用と却下・planner の試行を書かない）。
+  worker は読み終えて答えを置き、`Completion::Worker` を送り直す。次の tick の `design_brief_gate` が答えを取り出し、計画が書く repo の分だけを
+  今までと同じ判定（brief の要否・risk・`DesignReviewRequested`）に使う。
+  - 読む repo を計画の repo に絞らない理由: 計画の file の検証は run を手元から外した後の `on_planner_finished` にあり、入口では計画の repo が
+    決まらない。計画が書きうる repo（作業場所の repo）を全部読み、判定は計画の repo だけを使うので、判定は同じ。読みの数は作業場所の repo の数
+    まで増える（tick の外）。
+  - 答えに無い repo: base が git なしで決まらない repo（remote・git の repo が無い）は今までと同じ状態。base が決まるのに答えが無い repo は
+    入口が全部読むので本番では起きないが、起きたら `Unavailable`（risk unknown。合格にしない）。
+  - 試験の既定（`TestHooks::git_off_tick` が偽）はその場で読む（§24）。
+- 設計 review の起動（決定 6）: side review の共通の起動口 `start_side_review` の文脈を閉包（`FnOnce() -> ReviewRequest`）にし、
+  `run_side_reviewer` が adapter を起こす前に spawn_blocking で組む。設計 review の閉包は tick が決めた base（DB だけ）と計画の write path・
+  `policy_sha256`・risk・brief・計画の要約を持ち、`requested_policy`（方針の sha の照合と owner 地図の `git show`。各 20 s）を呼ぶ。親の途中評価は
+  組み済みの文脈を返す閉包を渡す（中身は変えない）。読めなければ今までどおり方針は `None`、owner 地図の行は空。reviewer の run は今までどおり
+  tick で起きる（`WorkerStarted`・runs の索引・quota の開始）。止まっている間は adapter に文脈が渡らず、`DesignReviewed` も書かれない。
+- 変えないこと: 方針を読めないときの扱い（Unavailable → risk unknown → 設計 review）、`REVIEW_POLICY_TIMEOUT`、検査器の選び方
+  （`gate::with_applicable_checker`）、`DesignReviewRequested` の中身、`requested_policy` の sha の照合、LLM を呼ばないこと。
+
+対象が進んだとき:
+- planner: worker は読みの時点で target を解決する。git が止まっている間に target が進めば、進んだ版の方針で判定する（試験 3）。答えを置いて
+  から送り直した完了を処理するまで（次の tick の drain）の窓は残る（今までの tick の読みと判定の間より最大 1 tick 長い）。判定に使った方針の sha は
+  `DesignReviewRequested.policy_sha256` に残り、設計 review の起動が読み直して照合する。
+- 設計 review の起動: 起動の run の中で target を解決して読むので、`DesignReviewRequested` の後に target が進んで方針の sha が変われば、reviewer に
+  方針を渡さず owner 地図の行も渡さない（既存の照合。試験 4）。
+
+daemon の再起動と handoff:
+- planner: §22 と同じ。読みの間の run は `RepairFinishRuns` にあり、`in_flight`・`holds_run` に数える（draining の daemon は送り直しの確定を
+  待ってから exit する。lease の照合と `finalise_from_result_json` は同じ run を二重に確定しない）。process が途中で終われば答えは失われ、次の
+  daemon の孤児の回収が `result.json` から確定し直すとき、同じ入口で読み直す。
+- 設計 review の起動: run は tick で起きている（`WorkerStarted`）ので、文脈を組む途中で daemon が終われば、今までの reviewer run の中断と同じ扱い
+  になる（孤児の回収が閉じ、`design_review_hold` が判定の無い run として `max_reviewer_retries` まで起こし直す）。前の daemon の読みは残らない。
+
+log: 完了の送り直しの log（`integration repair finish read started off the tick`・`… still running`）に `kind`（`integration-repair` か
+`planner-policy`）を足した。文は変えない。どちらも debug の行（still running は 600 s 以上だけ warn）で、本番の既定の info では出ない。
+
+試験（`dispatcher/tests/policy_input_offtick.rs`。task の repo `code` を持つ compound task。target は `refs/heads/main`）:
+`policy_input_offtick_planner_finish_waits_for_the_policy_read`・`policy_input_offtick_planner_target_advance_uses_the_new_policy`・
+`policy_input_offtick_design_review_target_advance_drops_the_old_policy`（`rev-parse --verify --quiet refs/heads/main^{commit}` を planner の run の
+後に止める）、`policy_input_offtick_design_review_reads_policy_in_the_run`（設計 review の起動だけが読む `show refs/heads/main:OWNERS.md` を止める）。
+止まった印で待つ。直す前の code では 4 件とも、完了か起動の tick が git を待って `the tick waited for the review policy git` の assert で落ちる。
+
+### 付記 2026-12-16（close-out）: main の §26・§27 との取り込みで決めたこと
+
+- 節の番号: main が §26（eval-prep-mark）と §27（repair-rollback-offtick）を先に使っていたので、この task の節を §28 にした。
+- 完了の送り直しの表 `repair_finish::RepairFinishRuns` は 1 つのまま、§27 の仕事（巻き戻し待ちの印の答え・巻き戻しの worker）と付記 design-policy
+  の仕事（planner の review 方針の読み）の両方を載せる。worker を起こす口は §27 の `launch` の 1 つで、答えの型は `FinishFacts`（作業ツリーの事実・
+  巻き戻しの結果か、repo ごとの方針）。入口の判断は、巻き戻し待ちの印を見る `needs_wait`（統合の repair の WU の run だけ）と、印の無い仕事の
+  `needs_read`（planner の方針の読み。`needs_wait` の残りもここを通る）に分けた。planner の run に巻き戻し待ちの印は付かないので、§27 の判断は
+  変わらない。巻き戻しの log の `kind` は `integration-repair-rollback`。
+
+### 付記 2026-12-16（launch-policy）: run の起動の review 方針の target を tick の外で解決する（survey16 の決定 7 の訂正）
+
+task: 01M9XWG8JJZ4YST6MR6MB9K6BM の WorkUnit launch-policy。final review が、run の起動の tick に `review_policy_target` の git が残ることを見つけた
+（決定 7 の訂正）。path は `crates/task-dispatch/src/` 相対。
+
+原因: 先頭の repo の review target を決める規則が 2 つあった。`repo_review_base`（DB と作業場所だけ。付記 design-policy）と `review_policy_target`
+（target を `review_target_ref` で解決する。git あり）。design-policy は planner の完了と設計 review の起動を前者に移し、run の起動（`run_extras` →
+`run_workspace`）だけが後者を使い続けた。`run_extras` は lease・`WorkerStarted`・run の行の後に走るので、git が返らないと tick は lease を持ったまま
+返らない。#18 の worker（文書一覧）は同じ `resolve_default_branch` を lease の前に読むが、方針の target は別に tick で読み直していた。
+
+比較した形: (a) tick は `repo_review_base` で `PolicyBase` を決めて `RunWorkspace` に持たせ、run の起動の非同期部分（`RunWorkspace::into_context` の
+spawn_blocking）が `PolicyBase::read`（target の解決と方針の読み）を呼ぶ。(b) #18 の worker の答え（`run_prepare::PreparedRun`）に target を足す。
+
+決定:
+1. **(a)。** 方針の読み（rev-parse・archive・python）は元から run の非同期部分にあり、target の解決を同じ場所へ足すだけで済む。表・状態・切替・
+   fallback は増えない。設計 review の起動（付記 design-policy）と同じ形になる。(b) は答えの欄と照合の条件が増え、`review_policy_target` の規則も
+   残る。
+2. **`review_policy_target` を消し、規則を `repo_review_base` の 1 つにする。** run の起動は `repo_review_base(task, "")`（`""` は作業場所の先頭の
+   repo = worker の cwd）を呼ぶ。消した関数と同じ結果にするため、`repo_review_base` は target を見つけた作業場所の repo の名前で引く（以前は引数の名前
+   で引いていた）。名前を渡す経路（design_gate）は引数と作業場所の repo の名前が同じなので結果は変わらない。task を作った後に repo の行の名前が
+   変わり、task の参照に当たらない repo は、消した関数と同じく worktree の base を target にする。
+3. **変えないこと:** prompt の中身（方針の節）、方針を入れる run の範囲（対話 run には入れない）、`Absent` と `Unavailable` の区別と理由の文
+   （remote は `remote workspace`、作業場所を解決できない、`repo <name> の target branch を解決できない`・`… を読めない: <e>`）、
+   `review policy unavailable` の warn、`REVIEW_POLICY_TIMEOUT`（20 s。target の解決はその前の `resolve_default_branch` で各 30 s）、検査器の選び方。
+
+待つ間: run の行・lease・`WorkerStarted` がある間に、run の非同期部分が target の解決の git を待つ。これは元からある方針の読み（同じ場所・上限つき）
+と同じ扱いで、adapter はまだ起きていない。git の上限（`resolve_default_branch` の 2 回の各 30 s と方針の読みの 20 s）を超えれば `Unavailable` に
+なり、方針の節を出さずに run を続ける（今までの「読めない」と同じ）。run の壁時計（lease の期限）はこの待ちを含む。tick は返り、heartbeat と
+handoff は止まらない。
+
+対象が進んだとき: target は run の非同期部分で解決するので、tick が run を起こしてから解決するまでに既定 branch や親 branch が進めば、解決の時点の
+値を使う（以前は tick の時点の値。差は同じ run の起動の中の数 tick）。worker の prompt に入る方針は解決の時点の base の版で、これは run を起こす
+時点の方針として今までと同じ意味を持つ（判定に使う方針は、planner の完了と final review がそれぞれの時点で読み直す）。
+
+daemon の再起動と handoff: 解決と読みは run の起動の非同期部分（`run_worker`）の中だけで、何も書かない。途中で daemon が終われば、今までの run の
+起動の中断と同じ扱い（lease の切れた run は孤児の回収が閉じ、task は今までの規則で次の run を起こす）。前の daemon の解決は残らず、次の run は
+起動の時点で読み直す。draining の daemon は run を `in_flight` に数えるので、handoff は今までどおり run の終わりを待つ。
+
+監査（同じ取りこぼしを残さないため）: 計測の patch（commit しない。`task_ops::changes` の git の起動と `Command::new("git")` の全ての場所で、
+`Dispatcher::tick`・`dispatch_one` の中なら backtrace を記録する）を当てて、task-dispatch の dispatcher と health_review の試験 1695 件を走らせた。
+`dispatch_one` の中で起きた git は 3 種類だけで、#16・#18・#9a に当たるものは無い: `candidate_required_checks` の `git show`・`cat-file`・
+`ls-tree`（#10b。`start_final_review_from_ready` → `spawn_review`）、`LocalWorktree::ensure_blocking`（#5。`start_integration_from_ready` →
+`start_integration`。段の統合の task (g)）、`DepIntegrationReads::read_now`（§21。試験の既定のその場の読みだけで、本番は tick の外）。
+`Command::new("git")` を直接呼ぶ関数の静的な列挙でも、試験が通らない経路で `dispatch_one` から届く #16・#18・#9a の git は無かった（進捗の
+「launch-policy」の節に一覧）。
+
+試験: `dispatcher/tests/run_prepare.rs` の `run_prepare_default_branch_waits_off_tick_at_both_reads`（`default_branch` の無い repo で
+`symbolic-ref --quiet --short refs/remotes/origin/HEAD` を止める。1 回目の止まり〈#18 の worker〉では task は ready で run の行が無く、2 回目の
+止まり〈run の非同期部分の方針の target〉では run の行があって adapter が起きない。どちらの間も tick は返り、開けた後は同じ文書索引と方針が
+worker に届いて task は done）、`dispatcher/tests/phase_input_offtick.rs` の `phase_input_offtick_merge_start_head_tick_returns_while_head_read_blocks`
+（段の基点の無い段で merge の前の HEAD の読み `rev-parse --verify HEAD^{commit}` を止める。tick は返り、統合の検査を始めず、開けた後の health の
+base は段の始まりの commit）、`dispatcher/tests/health_review_policy.rs` の `health_review_worker_profile_base_follows_the_first_repo_of_the_workspace`
+（run の起動の base の決まり方。repo の行の名前が変わった後も worktree の base）。直す前の形（前者は `policy.rs`・`worker_profile.rs` を修正の
+commit の親の版に戻した形、後者は `head_commit` を `start_integration` の tick で読む形）では、2 件とも `the tick waited for …` の assert で落ちる。
+
+## 29. phase-integration-offtick: 段の統合の開始・完了・修理と木の子の基点・commit の git を tick の外へ（2026-12-16）
+
+task 01M9XWG8JX5A033Y8METYJ7ZCV（進捗 `agent-docs/progress/2026-12-16-phase-integration-offtick.md`）。task 01M9TKRZ7966 の進捗の「提案」1 のうち
+段の統合（CoS が分けた (g)）を扱う。§20 の進捗の表の #5b・#5c・#7b を今の main で確かめ直した表（位置・移した理由）は進捗に置く。
+
+実装前 brief:
+1. 原因: 段の統合の開始（`start_integration` の Task の worktree の `ensure_blocking`）、修理（`schedule_merge_repair` の `diff_stat`）、完了
+   （`finish_phase_integration` の WU と取り込んだ子の worktree の `remove_wu_worktree`、停止点の段の途中報告の `phase_diff_stat`）と、木の子の
+   生成（`child_base_commit` の `ensure_blocking`・`rev_parse`・`dependency_base`）・子の done の写し（`worktree_heads` と `commit_child_branch`）が
+   登録 repo の git を tick の thread で同期に走らせる。`integration.rs` の git は上限の無い `Command::output()` だった。NFS で返らなければ tick が
+   返らない（D1 違反）。
+2. owner: 統合の判断（衝突・照合・検査・完了の書き込み）は `Dispatcher::on_integration_finished` 以下（変えない）。統合の git の実行は統合の
+   非同期 task（`start_integration` が spawn する `IntegrationEntry`。既に merge と検査を走らせる）。片付けの git は `HostMaintenance` の片付けの
+   worker（§17）。木の子の判断は `Dispatcher::reconcile_tree_units`（変えない）、その git は新しい module `crate::tree_child_git`（`dispatcher` を使わない。
+   `dispatcher` → ここ の一方向）。
+3. 再利用: 統合の非同期 task の blocking の thread（§28 付記 phase-health と同じく、git をその thread に寄せる）、§17 の片付けの worker の待ちの列、
+   §23 の `OffTickAnswers`（鍵ごとの worker・答え・捨てる時刻）、§24 の `git_wait_here`、`integration` の関数（中身は変えない）、§19 の上限つきの起動
+   `task_ops::changes::git_with_env`、試験の `GitGate`（印の file に引数を残すようにした）。
+4. 選択肢:
+   - **採用（開始・修理・途中報告）**: 用意の git と差分の要約を、統合の非同期 task の blocking の thread で merge の前後に走らせる。用意の失敗は
+     今までと同じ文の `Err` になり、完了の tick の `on_integration_finished` が今までと同じ判断（`integration_gives_up`）をする。統合 WU は今までも
+     用意の前に `running` にしていた（`try_start_work_unit_integration` が先）ので、WU と task の状態の並びは変わらない。差分の要約は
+     `IntegrationRun` の欄（`conflict_diff_stat`・`phase_diff_stat`）で完了の tick に渡す。
+   - 開始を「用意を待つ」「始める」の 2 段に分け、用意の答えを `OffTickAnswers` に持つ（§20 の進捗が想定した形）: 用意の失敗で統合 WU を
+     `running` にしない形になり、今の結果（`running` の後の `integration_gives_up`）が変わる。統合の非同期 task は既に `in_flight`・再起動の照合
+     （D1.7）・取り消しの扱いを持つので、それに載せる方が新しい状態が要らない。採らない。
+   - **採用（完了の片付け）**: 統合の完了を書いた後の worktree の削除を §17 の片付けの worker の待ちの列に積む（次の片付けの段で起こす）。
+   - 片付けも統合の非同期 task で完了の前に走らせる: 完了を書けなかった（Task の遷移が通らない）ときにも消えてしまい、「完了を書いた後の副作用」
+     の順が変わる。採らない。
+   - **採用（木の子）**: 子の基点と子の commit を `OffTickAnswers` の仕事（`ChildBaseJob`・`ChildCommitJob`、鍵は unit の id）にし、答えが無ければ
+     その unit を見送る。
+5. 新しい状態・分岐・fallback・port: process 内の `TreeChildGit`（`ExecutionCoordination` の下位 owner `ProcessTable` の欄 `tree_child_git`。
+   基点と commit の `OffTickAnswers`。仕事の組み立てと答えの扱いも `crate::tree_child_git` に置き、dispatcher には入口だけを残した）、片付けの仕事 `WorkspaceCleanupJob::RemoveIntegrated`、`IntegrationRun` の 2 欄。DB・schema・event は足していない。
+   fallback・port は無し。`integration.rs` の git を上限つきの起動（上限 `GIT_WRITE_TIMEOUT`、上限に達したら `Err`）にした。
+6. 撤去: `start_integration` の tick の `ensure_blocking`、`schedule_merge_repair` の `diff_stat` の呼び出し、`Dispatcher::phase_diff_stat`（上限の無い
+   `Command::new("git")`）、`finish_phase_integration` と `remove_integrated_child_worktrees` の tick の `remove_wu_worktree`（関数は
+   `integrated_child_worktrees` に替えた）、`child_base_commit`・`commit_child_branch` の tick の git（git は `tree_child_git` の仕事へ移した。写しは
+   残さない）、`tree_units.rs` の tick の `worktree_heads`、`integration.rs` の上限の無い `Command::output()`。
+7. 不変条件と試験: 下の「試験」。
+
+決定:
+- **統合の開始の用意と差分の要約は、統合の非同期 task が走らせる。** 開始の tick は git を起こさない。`IntegrationRun.conflict_diff_stat` は衝突の
+  ときだけ（`diff --stat HEAD...<衝突したブランチ>`。衝突の後の `merge --abort` で HEAD は衝突の前の merge のまま、今までの tick の読みと同じ）、
+  `phase_diff_stat` は merge が通ったときだけ（基点は計画で最初の WU の `base_commit`。今までと同じ規則の `phase_report_base`）読む。途中報告は
+  停止点の段でだけ使うが、どの段でも読む（停止点かどうかは完了の tick で events から決めるので、開始で同じ判定を二重に持たない）。
+- **完了の片付けは §17 の worker に積む。** 消す前に worker が store を読み、同じ key の終端でない WU（replan が同じ key で作り直した WU など。
+  同じ path を使う）があれば WU の worktree を残す（store を読めなければ残す）。同じ key の WU が done・superseded・cancelled だけなら消す（replan で
+  外れた WU の worktree も、段の branch を持つ WU を status を見ずに消していた今までと同じく消える）。木の子の worktree は子ごとの path なので確かめない。
+- **木の子の答えの鮮度。** `ChildBaseJob` は unit の計画の id と、統合 WU の `(id, 状態, 統合の HEAD)` の列を持つ。計画の差し替えと、親の
+  ブランチを進める段の統合の記録で仕事が変わり、答えを捨てて読み直す（古い基点で子を作らない）。`ChildCommitJob` は子の `updated_at` を持ち、
+  reopen の後にまた done になった子は commit をやり直す。答えを使うのは今までと同じ書き込み（`tree_child_create`・`write_child_mirror`。どちらも
+  transaction の中で行を確かめる）だけで、取り消した task・子を作らない unit の答えは使われずに 600 s で捨てる。
+- **`in_flight` に数えるもの。** 統合の非同期 task は今までどおり数える（draining の instance は統合の終わりを待つ。用意の git が増えたが、
+  上限は `GIT_WRITE_TIMEOUT` ＋ `KILL_GRACE`）。木の子の worker と片付けの worker は数えない（§17・§20 と同じ）。
+- **`integration.rs` の git の上限。** merge・commit・rev-parse を含む全ての git が 300 s の上限で打ち切られ、打ち切りは `Err`（merge の打ち切りを
+  衝突と読まない）。merge の打ち切りは統合の `Err` として `integration_gives_up`（人に聞く）になる。
+
+**結果を待つ間の状態の見せ方:**
+- 統合: 統合 WU は今までどおり開始の tick で `running`、task は `running`。用意・merge・検査が終わるまで完了の tick は来ない。GUI は今までの
+  「統合中」と同じ。
+- 木の子: 基点を待つ unit は `ready` のまま子を作らず、done の子の写しを待つ unit は `running` のまま（子は done）。入口は `started off the tick`
+  （debug）、worker が走っている間は `off-tick git still running`（`what = tree child base`・`tree child commit`。600 s 未満は debug、以上は warn）を出す。
+  `TickReport::offtick_pending` に含めた（dagbench の drive が静止と数えない）。`TaskWait` は足していない（§20 と同じ）。
+- 片付け: 統合の後の worktree は git が返るまで残る（`workspace cleanup still running` は §17 のまま）。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- 統合: 開始の用意・merge・検査は今までどおり統合の非同期 task の中だけにある。merge の commit の後・完了の記録の前に process が終わると、
+  次の daemon の照合（D1.7）が `running` の統合 WU を pending に戻し、統合をやり直す。`integrate` は既に入った branch を飛ばす
+  （`merge-base --is-ancestor`）ので二重に merge せず、入った commit は Task のブランチに残る。用意は既にある worktree を使い回す。
+- 木の子: 答えは process の中だけで、DB には何も書いていない。基点の読みは読むだけなので、次の daemon が読み直す。子の commit の後・写しの
+  記録の前に process が終わると、次の daemon の入口は commit をやり直すが、残った変更は既に commit 済みなので `commit_all` は commit を作らず
+  今の HEAD（前の daemon の commit）を返し、写しがそれを `head_commit` に書く（二重の commit にならず、成果も失わない）。写しが止められた
+  ときの `uncommit_since` は、この場合は前の daemon の commit を基点に読むので取り消さない（今までの code で commit と写しの間に process が
+  終わったときと同じ）。
+- 片付け: 待ちの列と worker は process の中だけ（§17 と同じ）。完了を書いた後・片付けの前に process が終わると、統合の済んだ WU と子の
+  worktree は残る（ブランチは残る）。task の状態・events は変わらない。人が `git worktree remove` するまで残る。
+- live handoff では、旧い daemon の worker の git が process の後も残りうる（上限の後に切り離される。§16）。新しい daemon の同じ仕事と重なれば
+  git の錠で片方が失敗し、子の基点は unit の `failed`（今までの「git が失敗した」と同じ）、commit は warn の後に今の HEAD、統合は `Err` に
+  なる。
+
+試験（`crates/task-dispatch/src/dispatcher/tests/tick_git_stall_phase_integration.rs`。どれも止まった git の印で待ち、実時間の sleep に頼らない）:
+- `tick_git_stall_phase_integration_tree_git_runs_off_the_tick`: 段階 s1 = 葉 a、s2 = 葉 b ＋ 子 c の木で、統合の開始の `worktree add`（試験用の
+  hook で親の worktree を消して用意させる）、子の基点の `rev-parse refs/heads/celeris/<root>`、done の子の commit の仕事の最初の git、統合の後の
+  `worktree remove` を止める。各 tick は返り、止まった git は止まったまま 1 回 tick が返った後に通す。終わった後の結果は止めない場合と同じ
+  （子の基点 = s1 の統合の HEAD、s2 の merged = b・c、子の commit は 1 つ、統合 WU の HEAD = 親のブランチ、worktree は消える）。
+- `tick_git_stall_phase_integration_merge_repair_diff_stat_runs_off_the_tick`: 衝突した統合の `diff --stat HEAD...<branch>` を止め、tick が返り、
+  修理の WU の objective に差分の要約が入り、統合が最後まで進むことを確かめる。
+- `tick_git_stall_phase_integration_cancel_while_child_base_waits_creates_no_child`: 子の基点の git を待つ間に親を取り消すと、git が返った後の
+  tick も子を作らない。
+- `tick_git_stall_phase_integration_child_base_answer_is_dropped_when_the_parent_advances`: 答えが揃った後・使う前に親のブランチが進んで統合の
+  HEAD が記録されたら、答えを捨てて新しい HEAD を読む。計画の id が変わっても読み直す。
+- `tick_git_stall_phase_integration_child_commit_survives_a_lost_answer`: commit の後に答えが失われても（daemon の入れ替え）、次の読みは commit を
+  作らず同じ HEAD を返す。
+- 直す前の形（開始の `ensure_blocking` と `schedule_merge_repair` の `diff_stat` を tick に戻し、子の基点・commit の入口を `wait_here = true` に
+  した形）では、前の 3 件が `the tick waited for a blocked git` の assert で落ちる。基点だけ・commit だけを戻した形でも 1 件目が落ちる。
+- 既存の木・統合の試験（`tree_branches.rs`・`work_units.rs` など）は判定を変えていない（既定の `git_off_tick = false` で入口が worker の終わりを
+  その場で待つ）。
+
+## 30. wu-finish-offtick: WU の完了処理の commit・取り消し・検査の前の基点・write-set の git を tick の外へ（2026-12-17）
+
+task 01M9XWG8KAMGRJYKKA1124WN9A（進捗 `agent-docs/progress/2026-12-17-wu-finish-offtick.md`）。task 01M9TKRZ7966 の進捗の「提案」1 のうち
+WU の完了処理（CoS が分けた (h)。§20 の進捗の表の #6b・#7c・#9b）を扱う。今の main の位置と移した理由の表は進捗に置く。高 risk の path class
+`worker-finish`（`dispatcher/worker_finish.rs`）を変える。`events`（`task-core/src/model/events.rs`）は変えていない（event を足さない）。
+
+### 実装前 brief
+
+1. 原因: WU の run の完了処理（tick の段 `drain_completions` の `finish_worker_result_with`）は、done の WU の作業ツリーの commit
+   （`commit_work_unit` → `integration::commit_all`: `rev-parse`・`add -A`・`diff --cached`・`commit`）、止めたときの取り消し
+   （`integration::uncommit`: `rev-parse`・`reset --mixed`）、run と WU の write-set（`record_run_write_sets` → `changes::committed_write_set`:
+   `rev-parse`・`diff`・`status`）を tick の thread で走らせ、WU の検査の起動（`spawn_work_unit_checks`）は範囲の基点（`wu_prepare::scope_env`、
+   上限なしの `rev-parse` ×3）を tick で読んでいた。子の done の写しを止めたときの取り消し（`tree_units.rs` の `uncommit_since`）も同じ。
+   NFS で返らなければ tick が返らない（D1 違反）。
+2. owner: 判定と書き込み（`finish_worker_result_with`・`write_run_end`・`write_child_mirror`）は変えない。commit の待ちは §22・§27 の
+   `repair_finish::RepairFinishRuns`（run ごとの worker・答え・送り直し。`holds_run`・`holds_task`・`in_flight`・`pending`）に段
+   `Stage::Commit` として載せる。git を走らせる部分は新しい module `crate::wu_finish_git`（`dispatcher` を使わない。`dispatcher` → ここ の
+   一方向）。記録の後の worker は `ProcessTable` の欄 `wu_finish_git`（`AfterRecordRuns`）。write-set の記録の組み立て（`write_set_record.rs`）は
+   `wu_finish_git/write_set.rs` へ移した（store には触らない。書き込みは worker）。
+3. 再利用: §27 の「待つ前の確定の段は何も書かず worker を起こし、答えの後に同じ run の終わり（`FinishedRun`）を送り直す」形と送り直しの
+   確定（`Completion::RepairRollback` を `Completion::Resume` に改名して共有。lease と `WorkUnitRow::running` を確かめ、外れていれば古い結果として
+   捨てる）、§29 の「commit の前の HEAD を控え、記録が done を書かなければ 1 つ進んだ HEAD だけを戻す」`integration::uncommit_since`、§24 の
+   `git_wait_here`、上限つきの `integration` の git（§29）、検査の非同期 task（§29 の統合の blocking の thread と同じ扱い）。
+4. 選択肢:
+   - **採用（commit）**: 確定の段は WU の done が決まった所（`settled.decision` が `completed`）で commit の答えを探し、無ければ何も書かずに
+     commit の worker を起こして返る（`commit_later`）。worker は答えを置いた後に同じ run の終わりを送り直し、送り直しの確定が答えを使う。
+   - commit を run の終わりの入口（`on_worker_finished`）で先に走らせる: done にならない run（決定の止め・auto-leaf など）にも commit を作り、
+     後で取り消すことになり、git の操作と index が今と変わる。採らない。
+   - 待ちを DB に置く（§27 の印）: commit の前は DB に何も書いていないので、入れ替えの後は孤児の回収が `result.json` から同じ確定をやり直せる。
+     失うのは commit の前の HEAD だけで、これは task dir の控え（下）で足りる。event も migration も足さない。
+   - **採用（取り消し・write-set）**: run の終わりの書き込みの後に 1 本の worker（`AfterRecordJob`）が、止めた commit の取り消し → write-set の
+     読みと書き込み → 控えの削除の順に行う（今までの tick と同じ順。止めた run の write-set は取り消しの後の作業ツリーを読む）。
+   - **採用（検査の前の基点）**: `scope_env` の読みを検査の非同期 task の `spawn_blocking` に移す（`wu_prepare::check_scope_env`）。検査の entry
+     は今までどおり tick で立つので、run は手元にある。`wu_prepare/scope.rs` の git（読みと §20 の作る側の両方）は上限つきの起動
+     （`task_ops::changes::git_with_env`、上限 `GIT_WRITE_TIMEOUT`。§29 の `integration` と同じ）に替える（attempt 2。下の「設計 review の結果」）。
+5. 新しい状態・分岐・fallback・port: `repair_finish::Stage::Commit` と答え `FinishFacts::Commit`（commit の答えと、待つ前に取り出した repair の
+   読みの答え）、`Completion::Resume`（改名）、`wu_finish_git::{CommitJob, CommitAnswer, AfterRecordJob, AfterRecordRuns, record_path}`、
+   `ProcessTable::wu_finish_git`、commit の前の HEAD の控え `<task_dir>/.wu-commit-<run_id>.json` と `AfterRecordJob.keep`（commit を採った run か）、
+   `WorkUnitCheckRun.results` と
+   `Completion::WorkUnitChecks.check_results` の `io::Result`（基点の読みの失敗を運ぶ）。DB・schema・event・config・切替の flag は無し。
+6. 撤去: `Dispatcher::commit_work_unit`、`Dispatcher::record_run_write_sets`、`dispatcher/write_set_record.rs`（`wu_finish_git/write_set.rs` へ移した。
+   写しは残さない）、確定の段の `integration::uncommit` の呼び出し、`tree_units.rs` の tick の `uncommit_since`、`spawn_work_unit_checks` の
+   tick の `scope_env`、`Completion::RepairRollback` と `finish_after_rollback` の名前。（attempt 2）`wu_prepare/scope.rs` の上限なしの
+   `Command::new("git")`（上限つきの起動に替えた。写しは残さない）。
+7. 不変条件と試験: 下の「試験」。
+
+### 決定
+
+- **commit を待つ間。** WU は `running`、task も今の状態のまま。`WorkerFinished`・WU の遷移・`WorkUnitCommitted`・`head_commit`・write-set の行・
+  memory の追記・quota の精算は書かない。lease は延ばさない。run は `repair_finish` の表の段 `Commit` の flight として手元にあり（`holds_run`・
+  `holds_task`・`in_flight` に数える）、孤児の回収・lease の照合・手渡しの検査の引き継ぎはこの run を `result.json` から確定し直さない。
+  draining の daemon は答えの確定を待って exit する。log は `work unit done; committing its worktree off the tick before recording it`（info）と
+  §22 の `integration repair finish read still running`（`kind = work-unit-commit`）。
+- **送り直しの確定。** `finish_resumed`（§27 の `finish_after_rollback` を改名して共有）が lease と WU を確かめ、合えば待つ前と同じ入力で
+  `finish_worker_result_with` を呼ぶ。判定は今までと同じ規則でやり直す（待つ間に来た決定は `write_run_end` の transaction の中の止めの判定が
+  拾う）。repair の WU の読みの答え（§22）は commit の flight が運び、送り直しの確定の `take` に返す。送り直しの確定が done にしなかった run
+  （判定が変わった）の commit の答えは、記録の後の worker が取り消す。
+- **commit の前の HEAD の控え。** commit の worker は作業ツリーごとの HEAD を `<task_dir>/.wu-commit-<run_id>.json`（rename で置く。task dir は
+  作業ツリーの外のローカルの disk）に控えてから commit し、控えが既にあればその HEAD を基点にする（控え直さない）。控えは「この run の commit を
+  作ったかもしれず、run の終わりの扱いがまだ決まっていない」印で、run の終わりを記録した後と、古い結果として捨てた後のどちらでも、記録の後の
+  worker が消す（`after_record` と `undo_commits` の両方が控えを渡す。attempt 2）。commit を採らない run の取り消しの基点は、控えがあれば控えの
+  基点、無ければ答えの基点（`before`。控えを置けなかったとき）。
+- **記録の後の worker。** `AfterRecordJob` は (1) 取り消し（`uncommit_since`。commit を採った run〈`keep`。WU を done と記録した〉は何も戻さず、
+  止めた run・done にしなかった run・古い結果として捨てた run は控えの基点〈無ければ答えの基点〉まで、写しを止めた子は子の基点まで戻す）、
+  (2) write-set の読みと store への書き込み（今までと同じ組み立て・同じ warn）、(3) 控えの削除を順に行う。worker は
+  `in_flight` に数え（走っている間だけ）、draining の daemon は待つ。`TickReport::offtick_pending` に含めた（dagbench の drive）。
+- **検査の前の基点。** 読みの失敗は今までと同じく完了処理の失敗（`record_finalisation_failure`）にする（検査の完了の入口が lease の照合の後に
+  `Err` を返す）。git は上限つきの起動で、上限に達した git も `Err`（「snapshot が無い」と読まない。範囲の check を弱めない）。上限が無いと、
+  返らない git は検査の task を `in_flight` に残し、draining の daemon は `[handoff] drain_timeout_secs` まで待つ（§20 の作る側と同じ扱い
+  だった）。上限 `GIT_WRITE_TIMEOUT`（300 s）で検査の task は終わり、drain も待ち切れる。基点の untracked の一覧
+  （`CELERIS_WU_BASE_UNTRACKED`）は、起動の `core.quotePath=false` を `-c core.quotePath=true` で打ち消し、今までと同じ引用の形で書く。
+
+**結果を待つ間の状態の見せ方:**
+- commit: 上の「commit を待つ間」。GUI と API では WU・task とも `running`（run の process は終わっている）。確定は commit を始めてから
+  少なくとも 1 tick 遅れる。
+- 取り消し・write-set: run の終わりは今までどおり記録され、WU は遷移する。取り消しが返るまで WU のブランチには止めた run の commit が残り、
+  write-set の行は git が返った後に書かれる（読み手は routing の特徴量と画面だけで、確定の判断に使わない）。log は
+  `work unit after-record git still running`（600 s 未満は debug、以上は warn）。
+- 検査の前の基点: 検査の entry が立ち、検査は基点が揃ってから始まる（`WorkUnitCheckStarted` はその後）。
+
+**決定（`needs_decisions`・他の unit の決定の止め）と取り消しの順:** 止めの判定は今までどおり run の終わりの書き込みの transaction の中の 1 回だけ
+（`write_run_end`）。commit を待つ間に来た決定は、送り直しの確定の transaction が読み、止める形を書く（`head_commit`・`WorkUnitCommitted` は
+書かない）。取り消しはその後の worker が行う。止めた後の作業ツリーは今までと同じ（HEAD は run の前、変更は未 commit）。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- commit の前・途中に process が終わる: DB には何も書いていない。次の daemon の孤児の回収（`finalise_from_result_json` → `on_worker_finished`）が
+  同じ確定をやり直し、commit の worker を起こし直す。控えがあれば前の daemon の HEAD を基点にする。
+- commit の後・記録の前に process が終わる: 次の daemon の commit の worker は控えの基点を使い、`commit_all` は既に commit 済みの変更に commit を
+  作らずに今の HEAD（前の daemon の commit）を返す。done なら記録はその commit を `head_commit`・`WorkUnitCommitted` に書き（成果を失わない、
+  二重の commit にならない）、止めた・done にしなかったなら記録の後の worker が控えの基点まで戻す（取り消すはずの commit を採らない）。どちらも
+  控えは消える。
+- 入れ替えの間に task が取り消された run: 孤児の回収（`finalise_from_result_json`）は running の task の run だけを確定し直すので、この run は
+  確定し直されず、前の daemon の commit と控えが WU のブランチと task dir に残る（`WorkUnitCommitted`・`head_commit` には書かれない）。task を
+  開き直して WU が走り直すと、run は同じ変更を含む HEAD から始まる（未 commit の変更が残るときと同じ中身）。未解決事項として進捗に書いた。
+- 記録の後・取り消しの前に process が終わる: live handoff の draining の daemon は記録の後の worker を `in_flight` で待つので失わない。SIGKILL・
+  停電では取り消しと write-set の行は失われ、止めた WU のブランチに commit が残る（今までの code で記録と取り消しの間に process が終わったとき
+  と同じ。WU は `blocked(decision)` で `head_commit` を書いていない。答えの後の run は同じ変更を含む HEAD から始まる）。控えは残る（その run は
+  確定し直されないので消えない。次の run は別の run id の控えを使うので読まれない。task dir と一緒に消える）。
+- live handoff では、旧い daemon の worker の git が process の後も残りうる（§16 の上限の後に切り離される）。新しい daemon の同じ commit と
+  重なれば git の錠で片方が失敗し、commit は warn の後に今の HEAD（§29 の子の commit と同じ）になる。
+
+### 試験（どれも止まった git の印で待ち、実時間の sleep に成否を頼らない）
+
+- `tick_git_stall_wu_finish_commit_and_write_set_run_off_the_tick`（`dispatcher/tests/tick_git_stall_wu_finish.rs`）: `add -A` を止めた間の tick は返り、
+  WU は `running`、`WorkUnitCommitted` は無く、run は手元にある。gate を開けた後の確定が今までと同じ `WorkUnitCommitted`・`head_commit` で WU を
+  done にし、write-set の `diff` を止めた間も tick は返り、git が返った後に a.txt・`complete` の行が残る。
+- `tick_git_stall_wu_finish_commit_survives_a_replacement_before_the_record`: commit の答えの後・送り直しの確定の前に dispatcher を入れ替え、次の
+  daemon の孤児の回収が前の daemon の commit を 1 回だけ記録する（daemon の commit は 1 つ、控えは記録の後に消える）。
+- `tick_git_stall_wu_finish_cancel_during_the_commit_wait_keeps_no_commit`: commit を待つ間に task を取り消すと、送り直しの確定は古い結果として
+  捨て、記録の後の worker（`reset --mixed` を止めた間も tick は返る）が commit を取り消す。変更は作業ツリーに未 commit で残る。
+- `tick_git_stall_wu_finish_check_base_read_runs_off_the_tick`: 検査の前の範囲の基点の読みを止めた間も tick は返り、検査は始まらず、git が返った後に
+  検査が走って task が done になる。
+- `tree_decisions/needed_before_hold_settle_race.rs` の `needed_before_hold_off_tick_commit_is_undone_after_a_decision_during_the_wait`: commit を待つ間に
+  x を指す決定が来ると、送り直しの確定は x を `blocked(decision)` にして `WorkUnitCommitted` を書かず、記録の後の worker が commit を取り消す。
+  答えた後は x が done になり、replay が一致する。
+- （attempt 2）`tick_git_stall_wu_finish_hold_after_a_replacement_undoes_the_earlier_commit`: commit の答えの後に dispatcher を入れ替え、その間に a を
+  指す決定を commit する。次の daemon の孤児の回収の確定は a を `blocked(decision)` にし、記録の後の worker が前の daemon の commit を取り消す
+  （HEAD は run の前、変更は未 commit、daemon の commit は 0、`WorkUnitCommitted` は無い、控えは消える）。答えると a は done になり、commit は 1 つ。
+  3 件目には「古い結果として捨てた run の控えも消える」を足した。
+- （attempt 2）unit 試験 `wu_finish_git::tests::after_record_undoes_to_the_record_unless_kept_and_removes_it`（採らない run は答えの基点が控えより
+  新しくても控えの基点まで戻し、採った run は戻さず、どちらも控えを消す）と `wu_prepare::scope::tests::wu_base_untracked_list_keeps_quoted_paths`
+  （上限つきの起動でも untracked の一覧は引用の形）。
+- 直す前の形（commit と記録の後の git をその場で走らせる変異: `commit_step` の待ちを無くし、記録の後の worker を `wait_here = true` に固定）では、
+  1 件目・2 件目・3 件目・5 件目が落ちる（1・3・5 件目は「tick は git を待たない」の assert。2 件目も落ちることは attempt 1 の review が確かめた）。
+  記録の後の git だけをその場で走らせる形では 1・3・5 件目が落ちる。検査の前の基点は直す前の code が tick で読んでいたので、4 件目が同じ assert で
+  落ちる。attempt 2 の 3 つの変異は進捗の「試験の結果」に書いた（控えを読まない → 入れ替えの後の止めの試験、`undo_commits` に控えを渡さない →
+  3 件目、控えの基点を使わない → unit 試験が落ちる）。
+- 既存の試験（`write_set_record.rs`・`work_units.rs`・`needed_before_hold_settle_race.rs`・`target_sync.rs`・§22〜§29 の tick の試験）は判定を変えていない
+  （既定の `git_off_tick = false` で commit と記録の後の worker をその場で走らせる）。§22 の `limits.rs` の 1 件は、記録の後の worker を `in_flight` に
+  数えるので、終わりを待ってから `in_flight == 0` を確かめる形にした。
+
+### 設計 review の結果と反映（attempt 2）
+
+高 risk の path class `worker-finish` を変えるので、この節の設計は既定の規則の設計 review を受けた。direct route の task なので計画の段の
+review は無く、attempt 1 の final review（reviewer run 01MA0T97H6QP2GQEQYYHFYBNQT。受け入れ条件 4・5・6 が不合格）を設計 review とし、指摘を
+次のとおり反映した。
+
+| 指摘 | 反映 |
+|---|---|
+| 入れ替えの後に run を止める・捨てる場面で、取り消すはずの commit を採らないことを示す試験が無い（控えの読みを外す変異でも全部通る） | 試験 `tick_git_stall_wu_finish_hold_after_a_replacement_undoes_the_earlier_commit` を足した。控えを読まない変異で落ちる |
+| 控えの記述が実装と違う: `undo_commits` は控えを渡さず、送り直しで done でなくなった run と古い結果として捨てた run の控えが消えない | 実装を記述に合わせた: `undo_commits` も控えを受け取り、記録の後の worker が消す。採らない run は控えの基点を取り消しの基点にする（`AfterRecordJob.keep`） |
+| 設計 review の結果が §30 に無い | この節 |
+| 検査の前の基点の `scope_env` が上限なしの `Command::new("git")` のままで、「git は上限つきの起動を使う」と合わない。理由も書かれていない | `wu_prepare/scope.rs` の git を上限つきの起動に替えた（上の「決定」の「検査の前の基点」） |
+| §30 の変異の記述の誤差（(a) で 2 件目も落ちる） | 「試験」の記述を直した |
+
+review で問題とされず、そのまま残した決定: 待ちを DB に置かず task dir の控えで足りるとしたこと（event・migration を足さない）、commit を
+`repair_finish` の段 `Commit` に載せて送り直すこと、取り消し・write-set を記録の後の 1 本の worker で今までと同じ順に行うこと、検査の前の
+基点を検査の非同期 task の blocking の thread で読むこと、止めの判定を `write_run_end` の transaction の中の 1 回だけに保つこと。
+
+## 31. cluster-liveness-offtick: cluster の生存確認を tick の外の worker へ、chat gc の書き込みロックを短く（2026-12-17）
+
+task 01MA10ES0XR2W8V0X16TRZ5X3A（進捗 `agent-docs/progress/2026-12-17-cluster-liveness-chat-gc-lock.md`）。人の決定（2026-12-17T03:20:51Z、
+取り次ぎ 01MA108N6SBSQV4ZSXSNZ2WSNC、選択 (a)）による。§30 の番号は走行中の task (h)（01M9XWG8KAMG）の branch が使うので、この節は 31 とした。
+
+実装前 brief:
+1. 原因: (1) 12-17 03:11:36Z の tick（30184 ms）の段 `cluster`（14191 ms）と 02:11:28Z の tick（21142 ms、`cluster` 20408 ms）は、tick の
+   thread が `refresh_cluster_liveness` の中で `ssh -O check`（`task_worker::control_master_alive_blocking`、上限なし）をクラスタごとに同期で
+   待ったもの。master が固まると check は返らない。(2) 同じ tick の段 `approvals_and_credential_waits`（15109 ms）の `database is locked` は、
+   0.8 s 後に終わった chat gc の `chat_events_retention` が BEGIN IMMEDIATE の中で chat_events を 2 回全走査（候補の SELECT と DELETE）する間、
+   書き込みロックを持ち続けたもの。chat_events の index は `(thread_id,id)` だけ。試験用 DB（100 万行・640 MB）で 2251 ms、300 万行で 7267 ms
+   ロックを持った（page cache が温まった状態。本番はこれより遅くなりうる）。
+2. owner: 生存確認の判断と記録は `ClusterRuntime::refresh_cluster_liveness`（`cluster_runtime.rs`）。確認の実行は新しい仕事
+   `LivenessCheck`（同じ file。§23 の `OffTickAnswers` の仕事）。retention は新しい module `task_core::chat_retention`（`chat` を一方向に使う）。
+3. 再利用: §23 の `OffTickAnswers`（鍵ごとの worker・答え・捨てる時刻。鍵はクラスタ id。`holds` を足した）、§24 の切替
+   `TestHooks::git_off_tick`（`git_wait_here`）、`read_tx`（読みの接続の transaction）・`writer`・`immediate`、既存の記録の経路
+   `set_cluster_connected`。
+4. 選択肢（chat gc）:
+   - **採用**: 候補（id）を読みの transaction で集め（WAL なので書き込みロックを持たない）、id の昇順に 1 回の書き込み transaction で
+     `CHAT_EVENTS_RETENTION_BATCH`（500）行まで消す。各行は書き込みの transaction の中で条件を確かめ直し（run は主キーで引く）、thread ごとの
+     watermark を `max(前の値, その batch で消した最大の id)` に上げる。batch の間は 100 ms 空ける（SQLite の busy handler の 1 回の眠りは最長
+     100 ms なので、待っている書き手が必ず 1 回は試せる）。途中の commit ごとに「消した行は watermark 以下」が成り立ち、最後の結果（消す行・
+     残す行・watermark）は直す前と同じ（試験で直す前の SQL と比べる）。
+   - index（`chat_events(run_id,type)`）を足す migration: 候補の読みは run の数に比例して速くなるが、(a) `SCHEMA_VERSION` が上がり、昇格の後の
+     rollback が `--restore-db` なしでは拒否される（`docs/ops/selfdeploy.md` §5）、(b) 昇格の時の migration が表全体（本番の行数は未確認）を読んで
+     index を作る間、書き込みロックを持つ（直したい症状を昇格の時に起こす）。採らない。読みは今も表全体を走査するが、書き込みロックは持たない。
+   - 1 回の transaction の行数の上限だけ（読みは書き込みの transaction の中のまま）: 各 batch が表を全走査し直すので、ロックの時間が batch の数
+     倍になる。採らない。
+5. 選択肢（cluster）:
+   - **採用**: `ssh -O check` を `OffTickAnswers<String, LivenessCheck>`（`ClusterRuntime` の欄 `liveness_checks`）の worker で走らせる。tick は
+     間隔（`CLUSTER_LIVENESS_INTERVAL` 5 s）ごとに確認を起こし、毎 tick 終わった確認の答えを拾って、今までと同じ本体（実通信 probe の結果の
+     取り込み・`set_cluster_connected` の記録と遷移・cooldown の解除）に渡す。確認が走っているクラスタには新しい確認を起こさない。
+   - `ssh -O check` に上限（timeout）を付けて tick の中に残す: 上限の間は tick が止まり、上限を越えた確認を「切れた」と読むかどうかの新しい
+     判断が要る（totp のクラスタでは人への通知になる）。採らない。
+   - daemon 全体の背景 task にする（chat gc と同じ形）: `cluster_connected` と記録の owner が `ClusterRuntime` から離れ、状態の正本が 2 つになる。
+     採らない。
+6. 新しい状態・分岐・fallback・port: `ClusterRuntime.liveness_checks`（process の中だけ）、`ClusterInputs` の `start_checks`（新しい仕事を受ける
+   instance か）と `wait_here`、`LivenessCheck`。分岐は 2 つ: 生存確認の答えがまだ無いクラスタ（起動の直後）を、dispatch の admission は
+   「まだ確かめていない」として待たせ（使えないという記録・cooldown・自動接続をしない）、tunnel の確認は見送る。retention の
+   `ChatRetentionReport`（消した数・transaction の数・1 回に触った最大の行数・ロックの最長と合計）。DB・schema・event・config は足していない。
+   fallback は無し。
+7. 撤去: tick の `run_cluster_hooks_off_async(|| self.refresh_cluster_liveness())`（tick の中の同期の `ssh -O check`）、`Dispatcher::set_cluster_liveness_probe`
+   （`ClusterRuntime::set_cluster_liveness_probe` と同じ入口の重複。呼び出し元は `Dispatcher::cluster()` から owner を呼ぶ）、`run_store.rs` の
+   `chat_events_retention`（1 回の BEGIN IMMEDIATE で全てを選んで消す形）と `chat` の中の private な `PURGED_PREFIX`（`chat::store` の
+   `CHAT_EVENTS_PURGED_PREFIX` に移した）、`chat gc pass` を何か消したときだけ出す条件。
+
+決定:
+- **cluster の確認は tick の外。** tick の段 `cluster` に `ssh -O check` の時間は入らない。確認が返らない間、そのクラスタの `connected` は前の答えの
+  まま（一度も答えが無ければ `None`）で、tick は返る。答えが返った後の最初の tick が、今までと同じ記録（`cluster_connection_log` の
+  `connected`/`lost` と `method`・`cause`）・遷移・報告を作る。確認を起こしてから記録までに少なくとも 1 tick の遅れが入る。
+- **答えの無いクラスタ。** daemon の起動の直後、最初の答えが届くまで（普段は次の tick）、そのクラスタを使う remote task は「ssh ControlMaster
+  connection not checked yet」で待つ（cooldown・`ClusterUnavailable` の報告・自動接続は起こさない）。次の tick で進みうるので、クラスタの待ち
+  （`is_idle` が idle に数える `TaskWait::Cluster`）にはしない（`--until-idle` は最初の答えまで tick を続ける。e2e の
+  `missing_control_master_records_cluster_unavailable_and_does_not_block_idle` が守る）。tunnel の確認は答えの
+  あるクラスタだけを見る（答えの無いクラスタを「切れた」と読んで鍵認証の再接続や「ログインが要る」を起こさない）。スナップショットの `connected`
+  はその間 `false` と表示される（今までの `unwrap_or(false)` のまま）。
+- **in_flight に数えない。** 生存確認は読むだけで記録は答えを拾う tick が書くので、draining の instance は確認の終わりを待たない（返らない確認で
+  handoff を止めない）。`offtick_pending` にも数えない（dagbench の drive の静止の判定に周期の確認を入れない）。
+- **draining の instance。** 新しい確認を起こさない（`start_checks` が偽）。走っていた確認の答えは draining の tick が拾い、今までと同じ記録を書く。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- 確認の worker と答えは process の中だけにある。live handoff では、旧い daemon が draining になった後は旧い daemon は確認を起こさず、新しい active
+  だけが起こす（2 つの daemon が周期の確認を並べて走らせない）。旧い daemon で走っていた確認が draining の間に返れば、旧い daemon が記録する
+  （その観測を失わない）。新しい daemon の状態は答えが無い（`None`）から始まるので、旧い daemon が記録した切断を新しい daemon がもう一度
+  記録することは無い（`was` が偽のまま偽）。
+- 旧い daemon が確認の返る前に終わったときは答えが process とともに消えるが、DB には何も書いていない。新しい daemon の最初の tick が自分の確認を
+  起こす（今までの再起動と同じく、状態は新しい daemon の確認から作り直す）。旧い daemon の返らない `ssh -O check` は旧い unit の control group と
+  ともに止められる。新しい daemon の最初の確認は旧い daemon の残りの確認と時間が重なりうるが、`ssh -O check` は読むだけで、記録は各 daemon の
+  自分の状態の遷移だけなので重ならない。
+- 見つけた既存の挙動（変えていない）: 新しい daemon は最初の確認で「接続」（`method = borrowed`）を必ず 1 件記録する（状態が空から始まるため）。
+
+**chat gc のロックの扱い:**
+- 書き込みロックを持つのは batch（最大 500 行の主キーでの削除と watermark の更新）の間だけ。試験用 DB で 100 万行のとき 111 ms、300 万行のとき
+  40 ms（100 行を消す pass。直す前は 2251 ms・7267 ms）。候補の読み（100 万行で約 0.9 s、300 万行で約 3 s）は書き込みロックを持たない。
+- `chat gc pass` の log を pass ごとに出し、`duration_ms`（pass 全体）・`events_transactions`・`events_lock_max_ms` を足した。
+- busy_timeout の既定値・本番 config は変えていない。
+
+試験（`crates/task-dispatch/src/dispatcher/tests/tick_cluster_liveness_offtick.rs`、`crates/task-core/src/chat_retention_tests.rs`）:
+- `cluster_liveness_check_that_does_not_return_keeps_the_tick_returning`: 止めた確認（`ProbeGate`）の間も tick が返り、間隔が過ぎても 2 本目を起こさない。
+  返った後の記録・遷移・報告の数が、その場で待つ確認（直す前と同じ形）と同じ。
+- `cluster_liveness_check_running_at_handoff_is_recorded_once_and_not_doubled`: 確認が走っている間に draining になった旧い instance は確認を起こさず、
+  返った答えを記録し、新しい instance は確認を 1 本だけ起こして切断を 2 回記録しない。
+- `remote_task_waits_without_cooldown_until_the_first_liveness_answer`: 答えの無いクラスタの remote task は cooldown・報告・自動接続なしで待つ。
+- 3 件とも、確認をその場で待たせる変異（`ClusterInputs.wait_here` を常に真）で落ちる（保険の上限 60 s まで tick が返らない）。
+- `chat_events_retention_caps_rows_per_write_transaction_with_the_old_result`・`chat_events_retention_small_batches_keep_removed_rows_under_the_watermark`:
+  書き込み transaction の数と 1 回に触る行数が上限以下で、消す行・残す行・watermark が直す前の SQL（試験に写した）と同じ。直す前の code は
+  1 回の transaction で全てを消し、transaction の数を返さない（試験は compile できない）。
+- 既存の試験の前提を変えたもの: `cluster_tunnel.rs` の 2 件は tunnel の確認の前に「切れている」答えを置く（tick では直前の生存確認が置く）。
+  `dispatch_admission/tests.rs` の接続の試験は「切れている」を `Some(Some(false))` で表し、答えの無い場合の待ちを足した。`crates/celeris/src/lib/tests.rs`
+  の 3 件は答えが届く tick まで回す（本番と同じく後の tick が拾う）。
+
+**設計 review の結果:** この節の設計は直行経路（planner なし）の task で決めたため、設計 review の run はまだ受けていない（final review の
+設計の判定を待つ）。high-risk の path class では `budget`（`crates/task-dispatch/src/dispatch_admission.rs` の接続の判定の条件 1 か所）に触れた。
+`budget-unknown-cost-stops` は、変えた分岐が費用の判定を通らない（クラスタの接続の判定で、待つ側に倒すだけ）ので保たれる。

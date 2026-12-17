@@ -137,6 +137,7 @@ mod maintenance;
 /// 持ち主の居ない `running` の `runs` 行の照合（lease を持たない reviewer run 等）。
 mod ownerless_runs;
 mod phase_integration;
+use phase_integration::IntegrationRun;
 mod planner_flow;
 mod quota_book;
 pub(crate) mod review_spawn;
@@ -160,14 +161,15 @@ use crate::wu_prepare::{WorkUnitWorkspace, WuPrepareError};
 #[cfg(test)]
 use work_units::previous_check_failure_lines;
 use work_units::{WorkUnitCheckFailure, WorkUnitCheckRun};
+/// tick の外で終わった仕事の完了（`drain_completions` が受ける）。
+mod completion;
+use completion::Completion;
 #[path = "health_review/design_gate.rs"]
 pub(crate) mod design_gate;
 mod worker_finish;
 mod worker_task;
 mod workspaces;
 mod write_set_gate;
-/// ADR-0130 D2: run / WU の actual write-set の採取と保存。
-mod write_set_record;
 
 pub use crate::cluster_runtime::{
     ClusterCommandProbe, ClusterConnector, ClusterForwardSpec, ClusterLivenessProbe,
@@ -477,12 +479,11 @@ pub struct DispatchConfig {
     pub cluster_cooldown: Duration,
     /// ADR-0011（P-38）: 同じ試行での連続 requeue の上限。達したら供給側失敗を通常の失敗（attempts 消費）として扱う。
     pub max_requeues: u32,
-    /// ADR-0054 D2（Phase 113）: `[review] max_reviewer_retries`。Reviewer run **自身のインフラ都合の
-    /// 失敗**（`is_error` の結果・プロセス失敗・resume 拒否など。プロバイダが分類できた供給側失敗の
-    /// `max_requeues` とは別軸）で reviewing を延期できる連続回数の上限。達したら「判定できなかった」
-    /// を「reviewer infra failure ×N」として不合格にする（`fail_all` はしない。人の承認・command・
-    /// artifact_exists の結果は保持する）。既定 3。
+    /// ADR-0054 D2: Reviewer run **自身のインフラ都合の失敗**（供給側の失敗の `max_requeues` とは別軸）で reviewing を延期できる連続回数の
+    /// 上限。達したら「reviewer infra failure ×N」の不合格にする（人の承認・command・artifact_exists の結果は保持する）。既定 3。
     pub max_reviewer_retries: u32,
+    /// ADR 2026-12-16-reviewer-infra-backoff D1: その延期の後、次の review を始めるまでの待ち（`[review] reviewer_backoff_*_secs`）。
+    pub reviewer_backoff: crate::reviewer_backoff::ReviewerBackoff,
     /// ADR-0070 D3（Phase 116）: `[dispatch] max_infra_retries`。ワーカー run **自身のインフラ都合の
     /// 失敗**（lease 失効・切替による中断・result.json 不在・セッション再開拒否・レート制限・DB busy。
     /// `provider_failure_outcome` が分類できない `Err`）で `attempts` を消費せず再試行できる連続回数の
@@ -635,51 +636,6 @@ pub enum DispatchError {
     WorkUnitSnapshot(#[from] std::io::Error),
 }
 
-enum Completion {
-    Worker {
-        task_id: TaskId,
-        run_id: String,
-        provider: ProviderId,
-        result: Result<RunOutcome, AdapterError>,
-    },
-    Review {
-        task_id: TaskId,
-        run_id: String,
-        outcome: ReviewOutcome,
-    },
-    /// ADR-0072 D14/D6・E4 (g): WU の決定的な `checks`（`Command`）の実行が終わった。`on_worker_finished`
-    /// が「run は `Terminal::Done` で終わったが、この WU にはまだ確かめていない `checks` がある」と
-    /// 判定したときだけ起きる（`checks` が無ければ従来どおり `Completion::Worker` の経路をそのまま通る）。
-    WorkUnitChecks {
-        task_id: TaskId,
-        run_id: String,
-        account: Option<String>,
-        account_adapter: Option<AccountAdapter>,
-        run_since: Option<OffsetDateTime>,
-        provider: ProviderId,
-        result: Box<Result<RunOutcome, AdapterError>>,
-        /// `(pass, reason)` の 1 件ずつ（`review::exec_check_outcome` の判定）。
-        check_results: Vec<(bool, String)>,
-        /// ADR-0079 付記 R7-5 D1: 走らせた checks（`check_results` と同じ順）と、走らせた所。
-        checks: Vec<task_core::WorkUnitCheck>,
-        check_cwd: PathBuf,
-    },
-    /// ADR-0074 D1.4（Phase F2b）: 工程の統合（葉の merge と検査の再実行）が終わった。
-    Integration {
-        task_id: TaskId,
-        work_unit_id: String,
-        result: Box<Result<IntegrationRun, String>>,
-    },
-    /// ADR 2026-10-11-llm-source-model-routing-evaluation 付記 2026-10-12（eval-dispatch）D4/D5: 評価 run（`eval_trials`）の
-    /// adapter が終わった。tasks 行を持たないので `task_id` は持たない（run id から `eval_trials` の行を引く）。採点（hidden check）は次の段が行う。
-    EvalWorker {
-        run_id: String,
-        result: Result<RunOutcome, AdapterError>,
-    },
-    /// ADR 2026-11-22-parent-checkpoint-evaluator D2.3: side review（設計 review）の run が終わった（判定は種類で振り分け、final review には流さない）。
-    SideReview(Box<design_gate::SideReviewEnd>),
-}
-
 /// Phase 33: `recent_work_of` が `list_page` から読む候補の上限（裏方タスクを除いた後に
 /// `RECENT_WORK_LIMIT` 件へ絞るための余裕）。
 const RECENT_WORK_SCAN: usize = 100;
@@ -761,18 +717,6 @@ fn recent_work_outcome(task: &Task, events: &[(u64, Event)]) -> Option<String> {
         }),
         _ => None,
     }
-}
-
-/// ADR-0074 D1.4: 工程の統合（spawn した git 操作と検査）の結果。
-#[derive(Debug, Clone, Default)]
-struct IntegrationRun {
-    merged: Vec<crate::integration::Merged>,
-    head: String,
-    conflict: Option<crate::integration::Conflict>,
-    /// ADR-0118 D5: 子の merge candidate の照合で止まった（そのリポジトリの id と照合の結果）。
-    stale: Option<(task_core::RepoId, crate::integration::StaleCandidate)>,
-    /// `(cmd, pass, summary)`。
-    checks: Vec<(String, bool, String)>,
 }
 
 /// ADR-0074 D1.2（Phase F2b）: v2 の Task を並列でどう走らせるか。
@@ -1195,6 +1139,7 @@ impl Dispatcher {
         c.cluster_cooldown = new.cluster_cooldown;
         c.max_requeues = new.max_requeues;
         c.max_reviewer_retries = new.max_reviewer_retries;
+        c.reviewer_backoff = new.reviewer_backoff;
         c.max_infra_retries = new.max_infra_retries;
         c.min_free_disk_pct = new.min_free_disk_pct;
         c.roles = new.roles;
@@ -1638,9 +1583,8 @@ impl Dispatcher {
             self.recover_reviews()?;
         }
         steps.mark("recover_reviews");
-        // Phase 66b: `ssh` を呼ぶ・ネストしたランタイムを `block_on` しうるので、async ワーカーから逃がす
-        // （`run_cluster_hooks_off_async` の説明を参照）。
-        run_cluster_hooks_off_async(|| self.refresh_cluster_liveness());
+        // ADR 2026-12-13-tick-git-nfs-stall §31: `ssh -O check` は tick の外の worker が走らせ、ここは起こして答えを拾うだけ。
+        self.refresh_cluster_liveness();
         // ADR-0062 A: `try_wait` は非ブロッキングなので、他のフックと違いスレッドを逃がす必要は無い。
         self.refresh_cluster_master_exits();
         // ADR-0090 D2: クラスタ job の durable wait の poll（ssh は OS スレッドに逃がし、終わった結果だけを拾う）。
@@ -1761,6 +1705,10 @@ impl Dispatcher {
                     self.on_eval_worker_finished(run_id, result);
                 }
                 Completion::SideReview(end) => self.on_side_review_finished(*end)?,
+                Completion::Resume(r) => {
+                    worker_finish::finish_resumed(self, *r);
+                    finished += 1;
+                }
             }
         }
         Ok((finished, reviewed))

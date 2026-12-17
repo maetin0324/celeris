@@ -85,6 +85,16 @@ impl FirstResponseWait {
     }
 }
 
+/// Why an item goes to the person at once, without waiting for CoS: CoS is disabled, or the item is
+/// the notice that CoS runs are held (ADR 2026-11-11-cos-skill-sync 付記 A4; the held CoS cannot answer it).
+pub fn at_once(cos_enabled: bool, notice_group: Option<&str>) -> Option<String> {
+    if !cos_enabled {
+        return Some("CoS が無効（cos.enabled=false）".into());
+    }
+    (notice_group == Some(crate::cos_skill_gate::HOLD_NOTICE_GROUP))
+        .then(|| "CoS の run が止まっていることの知らせ（止まっている CoS には回さない）".into())
+}
+
 /// Why the daemon did not start a CoS run for a thread with pending items (D3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriageSkip {

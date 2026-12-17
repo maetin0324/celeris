@@ -74,7 +74,7 @@ controller は event（root の終了・失敗・人の操作など）で起き�
 
 | guard | 止まる条件（設定 `[project_controller.budget]`、既定） | 人の通知の key |
 |---|---|---|
-| 同じ失敗 | root が同じ理由で `max_same_failure_repeats`（3）回失敗した（最後の人の操作の後で数える） | `same_failure:<署名>` |
+| 同じ失敗 | root が同じ理由で `max_same_failure_repeats`（3）回失敗した（root の失敗の event を、最後の人の操作か同じ失敗からの再開の後で数える。controller が `off` の間の失敗も数える） | `same_failure:<署名>` |
 | TS の案の検証落ち | 判定の案が `max_invalid_decisions`（3）回続けて検証に落ちた | `invalid_proposals:<判断 id>` |
 | 1 日の予算（UTC） | CoS 入力 `max_cos_inputs_per_day`（10）、起票 `max_roots_per_day`（5）、換算費用 `max_usd_per_day`（100.0。USD 相当） | `budget:<種類>:<日>` |
 | TTL | phase `waiting` で外からの応答（cron 以外の wake）が `ttl_secs`（259200 秒＝3 日）来ない | `ttl:<最後の入力の時刻>` |
@@ -95,6 +95,28 @@ controller は event（root の終了・失敗・人の操作など）で起き�
   daemon は起動しない。
 - 測った値（`agent-docs/progress/2026-11-04-long-horizon/a6/resource.jsonl`）: 本物の TS の判定 1 回の p50 は約 1.5 ms、100 案件を 1 周する時間は約
   0.19 秒で、isolate は 1 個のまま増えない。複数日の実稼働の確認は A9 の pilot で行う。
+
+## 自己改善の累計の上限（ADR 2026-12-16-objective-decision-loop D3）
+
+CoS の自己改善の起票が「予算の内か」は `task_ops::project_budget::self_improvement_within` だけが決める。上の 1 日の予算とは別の量で、
+日で切らない。数える範囲は案件の adopt 由来の集合（`task_core::objective_decisions::adopted_lineage`）で、CoS の `adopt` の判断から作った root、
+その木の子、`task.retry` の後継（CoS の retry も人の retry も。後継の木も）を含む。結び付きの無い root（過去の起票・人の起票）は数えない。
+
+| 欄（`[project_controller.budget]`） | 数える量 | 止まる条件 |
+|---|---|---|
+| `self_improvement_max_usd_total`（USD 相当） | 集合の task の終わった run の換算費用の和（1 日の予算と同じ単価表と `[budget_rates]`） | 和が上限以上。費用不明の run が 1 件でもあれば `usd_unknown` で止まる |
+| `self_improvement_max_attempts`（回） | 集合の root の数（retry の後継 1 つが 1 試行） | 数が上限以上 |
+| `self_improvement_max_concurrent`（件） | 集合の root のうち終端でないもの（draft・ready の後継も含む） | 数が上限以上 |
+
+- 3 量がどれも上限未満のときだけ予算の内。上限ちょうどは内ではない（次の起票で上限を超えるため）。
+- 3 欄は既定値を持たない。どれか 1 つでも書いていなければ `cap_unset` で止まる（費用の上限を置かない選び方は無く、置かないなら
+  大きな値を書く）。0・負・非有限の値は設定エラーで daemon が起きない。値は人が決める（ADR D3 の案 (a)〜(c)。この文書では決めない）。
+- root を `task.retry` で替えても、日が変わっても、費用・試行数は減らない。枠は root が終端（done・failed・cancelled）になると空く。
+- 述語は判定だけで、予算の内でも task・wake・通知・提案・CoS run を作らない（空き枠を埋める仕事は作らない）。起票の門
+  （`task.create`・`task.retry` の CoS の操作）からの呼び出しは unit authz-split が足す。
+- 値を書く・変えるときは、本番 config の `[project_controller.budget]` を人が書き換え、daemon を再起動する。release を戻すときは
+  先に 3 欄を消す（戻した release は知らない欄を読み込みエラーにする）。
+- 今の量を見る画面と API は無い（controller の要約 `budget_limits`・`budget_today` は 1 日の予算だけを出す）。
 
 ## 親の途中評価の checkpoint（ADR 2026-11-22-parent-checkpoint-evaluator）
 
@@ -194,7 +216,7 @@ mode `shadow` の案件では `evaluate` の判断は `suppressed` で記録さ�
 
 | 表 | 消す行 | 必ず残す行 |
 |---|---|---|
-| `project_wakes` | 消費済みの `cron` の wake で `wake_keep_secs`（既定 7 日）より古いもの | 未消費の wake、`cron` 以外の wake（同じ失敗の数え・人の変更・TTL が読む） |
+| `project_wakes` | 消費済みの `cron` の wake で `wake_keep_secs`（既定 7 日）より古いもの | 未消費の wake、`cron` 以外の wake（同じ失敗の数え始め・人の変更・TTL が読む） |
 | `project_controller_decisions` | 効果 `none` で `decision_keep_secs`（既定 30 日）より古く、案件ごとの新しい `decision_keep_latest`（既定 256）件の外にあるもの | pending・applied・suppressed・failed の判断、案件の最後の判断（`last_decision_id`）、案件の最初の判断、`pc/resume/%`・`pc/authority-required` の判断 |
 | `script_compare_log` | TS が適用していない行（`applied_by` ≠ `ts`）で `compare_keep_secs`（既定 30 日）より古いもの | TS が適用した行（見回りの違反の根拠） |
 

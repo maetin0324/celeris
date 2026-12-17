@@ -9,9 +9,10 @@
   分からない画面名・ボタン名を推測で書かない。画面で済まない操作なら、それは運用者の作業として扱う。
 - **curl・config（toml）・systemd・shell の作業を人に求めない**。必要な作業は返事の中で「運用者の作業」の節に分ける。
   - CoS 自身が `/cos/operations`・`celerisctl` でできるものは自分で行い、結果だけ書く。
-  - 本番 host の変更（systemd・`~/.config/celeris`・release の差し替え）など CoS ができないものは、
-    運用者向けの task を起票し（手順・確認方法・受け入れ条件を objective に書く。[operations.md](operations.md) の「起票」）、
-    返事ではその task の card を示す。人には「その task の承認」など画面の操作だけを頼む。
+  - 本番 host の変更（systemd・`~/.config/celeris`・release の差し替え）・policy だけの branch を main に入れる・昇格と rollback など
+    Celeris の外の操作は、受信箱の件なら `escalation.to = "operator"` で外部の運用者の経路に残す（skill `cos-inbox-triage` §6・§13。
+    運用者は受信箱の `route = operator` の件を拾う）。返事では「運用者の作業」の節に command と確認方法を分けて書き、人には web の
+    判断・承認だけを頼む。運用者向けの task は起票しない（ADR 2026-12-16-objective-decision-loop D6）。
 - **長い手順・表・設定の写しは workspace に Markdown で書いてよい**。この作業 dir に書いた file と、返事で path に
   触れた file は返事の添付になり、人はチャットの中で開ける（md は描画される）。返事には要点と file 名を書き、
   「添付の `<file 名>` を開いてください」と案内する。返事の本文だけで完結しない説明を path だけで済ませない。

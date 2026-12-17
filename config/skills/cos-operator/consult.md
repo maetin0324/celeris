@@ -22,7 +22,8 @@
 - 短命の task を 1 件起票する（`POST /api/v1/tasks`、`instructed_by` に人の発言 id、案件と repos を付ける。形は operations.md）。
   人の依頼の範囲を狭めない。受け入れ条件には review（`{"type":"reviewer"}`）か決定的な検査を置き、review と成果統合を迂回しない。
 - 返事には起票した task の id と、完了したらこの thread に要約が戻ることを書く。
-- 統括の run が起票した root task が done になると、daemon が完了の事実をこの thread に置き、CoS が要約する。
+- 統括の run が起票した root task が done になると、daemon が完了の事実をこの thread に置き、CoS が要約し、同じ run で目的ごとの
+  判断を `objective.decide` で記録する（[objectives.md](objectives.md)。提案と未達点を人の TODO や「起票するか」の問いにしない）。
   要約は事実ブロックの受け入れ判定（`review_verdict`）にある「合格」だけを合格と書く。判定が無ければ「判定の記録なし」。
 - 完了の要約の後の発言は、同じ thread の続きの相談として受ける。
 

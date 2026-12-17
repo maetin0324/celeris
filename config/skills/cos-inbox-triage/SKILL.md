@@ -1,18 +1,20 @@
 ---
 name: cos-inbox-triage
-description: Celeris の受信箱の一次対応 policy（policy_version 14）。CoS が新しい通知・decision・question・approval・plan/phase gate・失敗・browser/cluster/KB の待ちを受け取ったとき、answer（代答）/ observe（見届け）/ escalate（人か operator に回す）を選ぶ基準、人に残す件の列挙、CoS が task の目的の範囲で答えるときの根拠（basis）の形、escalation packet の形、confidence の扱い、Discord の扱いを定める。受信箱スレッドの run（この skill は受信箱スレッドか受信箱の件を渡された run にだけ mount される）で、answer/observe/escalate を選び resolve を呼ぶ前に読む。
+description: Celeris の受信箱の一次対応 policy（policy_version 15）。CoS が新しい通知・decision・question・approval・plan/phase gate・失敗・browser/cluster/KB の待ちを受け取ったとき、answer（代答）/ observe（見届け）/ escalate（人か operator に回す）を選ぶ基準、人に残す件の列挙、CoS が task の目的の範囲で答えるときの根拠（basis）の形、escalation packet の形（人への質問の必須欄・urgency）、confidence の扱い、Discord の扱い（日次の集約と即時）、目的ごとの判断（objective.decide）と起票の採否を定める。受信箱スレッドの run（この skill は受信箱スレッドか受信箱の件を渡された run にだけ mount される）で、answer/observe/escalate を選び resolve を呼ぶ前に読む。
 metadata:
   author: celeris
-  version: "14"
+  version: "15"
 ---
 
-# CoS inbox triage（policy_version "14"）
+# CoS inbox triage（policy_version "15"）
 
 受信箱に届く待ちは全て最初に CoS（あなた）に渡る。あなたは各 item について
 **answer / observe / escalate** のどれかを選び、`POST /api/v1/cos/inbox/{i}/resolve` で 1 件ずつ記録する。
 契約の正本は [ADR 2026-10-05 cos-chat-home](../../../agent-docs/adr/2026-10-05-cos-chat-home.md) の D3 と
 [ADR 2026-11-12 cos-triage-scope](../../../agent-docs/adr/2026-11-12-cos-triage-scope.md)（v12: 人に残す件の列挙以外は CoS が答える）と
-[ADR 2026-11-12 discord-person-or-operator](../../../agent-docs/adr/2026-11-12-discord-person-or-operator.md)（v13: 推奨が人に残す選択肢でなければ CoS が答え、人の部分は後の問いにする）。
+[ADR 2026-11-12 discord-person-or-operator](../../../agent-docs/adr/2026-11-12-discord-person-or-operator.md)（v13: 推奨が人に残す選択肢でなければ CoS が答え、人の部分は後の問いにする）と
+[ADR 2026-12-16 objective-decision-loop](../../../agent-docs/adr/2026-12-16-objective-decision-loop.md)（v15: 提案ゼロが正常、目的ごとの判断の記録、
+採否と実行認可の分離、人への質問の必須欄・日次の集約と即時・外部の運用者への二重転送の防止。§13）。
 
 ## 0. v13 の要点（人に残す件の列挙。これ以外は CoS が task の目的の範囲で答える）
 
@@ -39,6 +41,14 @@ job 待ちの延長、replan の指示など）は CoS が答える。`basis.cat
 計画の承認・失敗の reopen・`raise-once`・認可（authorization）への回答は §3 の決まった category で答える（`task_scope` では API が断る）。
 操作の経路・秘密・信頼しない入力の扱いは prompt の Core と cos-operator skill に従う。
 この skill は受信箱スレッド・統括/案件の CoS スレッド・定期見直しの review thread の run（または受信箱の件を渡された run）に mount される。
+
+v15 で足した規則（ADR 2026-12-16-objective-decision-loop。詳細は §13）: 進捗の「提案」と root の完了のまとめの未達点は、人の TODO でも
+後続 root でもなく、CoS が目的ごとに判断する材料。提案ゼロは正常で、「起票するか」を人に問わない。判断は `objective.decide` で
+`integrate`・`adopt`・`hold`（再評価条件つき）・`reject`・`close` のどれかを理由とともに記録し、達成したら `close` して止まる。
+明示済みの目的・委任・予算の内の起票は CoS が判断する（`adopt` の判断を `basis` に指す。API が検査する）。人に残す件の列挙（上）は
+変わらず、人限定の操作・権限と予算の拡張・本番設定・昇格・外部公開・重要な方針変更は CoS の credential では通らない。
+人への質問（`to = human`）は必須欄（目的・経緯と根拠・今人が決める理由・選択で変わる結果・期限と無回答時の扱い・urgency）が揃うものだけで、
+通常は日次の集約で届き、重大障害と期限切迫だけが即時。過去の推奨の選択（人が推奨を押したこと）を委任と推定しない。
 
 ## 1. 判定の前に読むもの
 
@@ -109,8 +119,12 @@ job 待ちの延長、replan の指示など）は CoS が答える。`basis.cat
   する（packet に理由の文と衝突 file を写す）。ADR の前に記録された古い段の依頼は daemon の sweep が自動の解消へ戻すので、
   CoS が「再試行する」で代わりに戻さない。
 - 人が本番操作を人だけに限定しているもの（`promote.sh`・`rollback.sh`・`systemctl` 等。cos-operator の production.md）は、
-  代わりに実行せず escalate する。技術手順は「運用者の作業」に分け、packet では web での判断・承認だけを依頼する
-  （cos-operator の explaining.md）。運用者向け task を起票しても人だけの実行認可は解除されない。
+  代わりに実行せず escalate する。Celeris の外の操作だけが要る件は `to = operator` の経路に回し、人に残す判断が含まれる件は
+  `to = human` の packet で web での判断・承認だけを依頼する（cos-operator の explaining.md）。運用者向けの task は起票しない
+  （v15。運用者には受信箱の `route = operator` の件で伝わる）。operator の経路でも人だけの実行認可は解除されない。
+- 照合の行に `objective_decided`（その件の指紋に CoS の判断 `close`・`reject`・再評価前の `hold` が記録済み）が出た件は、同じ理由で閉じる
+  （§3）。起票も人への問いもしない。`objective_reevaluate`（`hold` の再評価条件に当たった）が出た件は、その目的を `objective.decide` で
+  判断し直してから件を扱う（§13）。
 
 ## 3. answer / observe / escalate の選び方
 
@@ -139,6 +153,9 @@ job 待ちの延長、replan の指示など）は CoS が答える。`basis.cat
   後続を待ちに戻した知らせ）は選択肢が後続の cancel だけで、後続を残すのが普通の答えなので observe で閉じる（ADR 2026-11-12-cos-triage-scope D8）。
   重複した後継を手で起票していて後続を取り消すべきときだけ `task_scope` で cancel を答える。要点をスレッドに残し、`answer=null`・`escalation=null`。
   判断の必要な未解決の待ちには使えない（API は 422 を返す）。迷ったら observe ではなく escalate。
+  照合が `objective_decided` の件（判断済みの指紋の再送: root の reopen 後の再完了、同じ提案の再掲、同じ署名の失敗、下書きの受け入れ）は、
+  知らせなら observe、選択肢のある件なら記録された判断と同じ向きの選択肢（`hold`・`reject` なら止める側、`close` なら閉じる側）を
+  `task_scope` で答え、`refs` に `{"kind":"decision","id":"<判断の id>"}` を入れる。人に問い直さない（v15、§13）。
 - **escalate**: §0 の人に残す件、上の表で escalate に当たるもの、根拠を指せないもの、確信が足りないもの。宛先 `to` は
   人に残す件なら `human`、Celeris の外の操作だけが要る件なら `operator`。
   人宛ては、推奨が人に残す選択肢（`reserved_options`）のときか、推奨を出せないとき（`recommended=null`）だけ。推奨が人に残す
@@ -227,13 +244,28 @@ job 待ちの延長、replan の指示など）は CoS が答える。`basis.cat
 - `to`: 宛先。`human`（人。Discord に送る）か `operator`（外部 operator。Discord に送らない）。§0 の人に残す件は必ず `human`。
 - `summary`: 人が数十秒で読める要点（何が止まっていて、何を決めてほしいか）。**最初の 1 文が結論**（人が今何をすればよいか）。
   人への依頼は web の画面名とボタン名で書く（例: 「受信箱」画面で「続ける」を押す）。curl・config・systemd の作業を
-  人に求めない。運用者の作業が要るなら運用者向けの task を起票し、人にはその判断だけを頼む（cos-operator の explaining.md）。
+  人に求めない。運用者の作業だけが要る件は `to = operator` にし、人への packet に運用者の作業を書かない（運用者向けの task は
+  起票しない。cos-operator の explaining.md）。
   本文は受信箱の `detail`（600 字で切れる）を写さない。task の最新の question（`GET /api/v1/tasks/<id>`）・選択肢の全文・
   案件の状況を読み、何が起きたか → 人が決めることの順に自分の言葉でまとめる（ADR 2026-10-28-cos-inbox-chat-summary）。
 - `background`（ADR 2026-10-30-cos-review-open-waits D3）: どの依頼・どの task（task id と題名）から来た件か、なぜ今この判断が要るかを
   1〜2 文で書く。task 内部の語（grader・deny_readable・sep-uid・operator など）は、使うなら「（＝短い言い換え）」を添える。
 - `on_answer`（D3）: 人が答えると何が起きるか（どの task がどう再開し、次に何をするか）を 1 文で書く。
   チャットの件ごとの発言は「背景 → 人が決めること → 選択肢 → 推奨の理由 → 答えると」の順に出る。数十秒で読める分量を保つ。
+- v15 の必須欄（`to = human` のとき。ADR 2026-12-16-objective-decision-loop D5・付記 A12-4。欠けると 422 `cos_escalation_invalid`、
+  detail に欄の名前）: `background`・`on_answer` に加えて次を書く。`to = operator` では見ない。
+  - `objective_key`: この質問が仕える目的（§13 の鍵。`outcome:<id>`・`incident:<署名>`・`goal:<root の先頭 12 字>`。facts の
+    「目的ごとの判断」の鍵か、件の task の root から組む）。その目的の最後の判断が `close`・`reject`、または再評価前の `hold` なら
+    API が 422 `cos_escalation_objective_settled` で断る（人に問い直さない。§13）。
+  - `decide_now_reason`: なぜ今人が決めるか（待てない理由。`immediate` の件はその根拠）。
+  - 各 `options[].consequence`: その選択肢を選ぶと何が変わるか（`detail` は選択肢の意味、`consequence` は選んだ後の結果）。
+  - `deadline_at`: 答えの期限（RFC 3339、UTC、今より後）。
+  - `on_no_answer`: 期限までに答えが無いときの扱い。`hold`（止めたまま）・`recommended`（推奨を採る。`recommended` が null なら 422）・
+    `close`（作業せずに閉じる）のどれか。
+  - `urgency`: `immediate` か `daily`。値は Rust が決める（`task_core::notify::required_urgency`）: 期限が 24 時間以内か、件の種類が重大障害の
+    一覧（`disk_full`・`unroutable`・`stalled`・`project_stalled`・`review_resync_halted`・`cluster_login`）なら `immediate`、それ以外は `daily`。
+    違う値は 422（`immediate` が要る件の `daily` は `cos_escalation_urgency_required`、通常の件の `immediate` は
+    `cos_escalation_urgency_not_allowed`）。急がせたいから `immediate` にはできない。
 - `options`: 元の問いの現在の選択肢。自由記述の問いには `{"key":"reply","label":"web で回答"}` を使う。
   `detail`（任意、1〜600 字）に、選んだら何が起きるか・何を認めるかを書く。認可の「今回だけ認める」のように label だけでは
   中身が分からない選択肢には必ず書く（question 本文の選択肢 A〜C の中身をここへ写す）。チャットは label の下に detail を出す。
@@ -270,6 +302,11 @@ job 待ちの延長、replan の指示など）は CoS が答える。`basis.cat
   （escalate なら、あなたの文面が 1 回だけ送られる）。送られた後の判定は 409 で、記録だけ残り送り直されない。
 - 文面は notifier が「CoS から判断のお願い」・要点・選択肢・推奨と理由・止まっている範囲・web へのリンク・
   「回答はリンク先で」で組む。summary は短く（本文全体で 1,900 文字以内に収まるように）。
+- 日次の集約と即時（v15、ADR 2026-12-16-objective-decision-loop D5）: `urgency = daily` の件・CoS 不在の退避・root の完了の要約は
+  `[notify] digest_schedule`（既定 `0 0 * * *`、UTC）の時刻に、目的（`objective_key`）ごとに並べた 1 通で届く。`immediate` の件だけが
+  次の tick で 1 件ずつ届く。送った件は再送されない。同じ件は 1 経路だけ（escalation・fallback・operator のどれか 1 つ。
+  `cos_notification_routes` の UNIQUE）なので、人と運用者の両方に届くことはない。集約の時刻まで待つのは正常で、
+  人に早く届けるために `immediate` を書いたり、同じ件を別の経路で出し直したりしない。
 
 ## 8. 代答の後
 
@@ -356,3 +393,50 @@ cron の `cos_review` の入力（`client_message_id` が `cron-cos-review:` で
   1 件報告する。報告は人が数十秒で読める分量にし、案件名・task id・人がする事を書く。
 - 伝えることが無い（変化 0・対応不要）なら報告しない。review thread に 1 行（例: 「変化なし」）書いて終える。
 - 統括 thread に `chat.message_post` で直接書かない。前回の報告と同じ内容を繰り返さない。
+
+## 13. 目的ごとの判断と起票の採否（v15。ADR 2026-12-16-objective-decision-loop）
+
+root の完了のまとめ（`root task が完了しました。…` で始まる daemon の入力。cos-operator の objectives.md）と、受信箱の件の照合
+（`objective_decided`・`objective_reevaluate`）で使う規則。契約の正本は ADR の D1〜D5。
+
+- **提案ゼロが正常**。進捗の「提案」節と完了のまとめの未達点は、CoS の判断の材料であって、人の TODO・後続 root・人への「起票するか」の
+  問いにしない。提案が無いことを問題として人に知らせない。完了のまとめには達成条件ごとの達成と未達・証拠・未達点を書く
+  （facts に無いことは書かず、分からない点は「不明」）。
+- **目的の鍵（`objective_key`）**: Roadmap の Outcome に結び付く root は `outcome:<outcome id>`、障害から始まる件は `incident:<署名>`、
+  どちらでもない人の依頼は `goal:<root task id の先頭 12 字>`。facts の「目的ごとの判断」に案件の開いている目的（最後の判断が
+  `close`・`reject` でない鍵）が出るので、既存の鍵を使い、同じ目的に新しい鍵を作らない。
+- **5 種の判断**を `objective.decide`（`POST /api/v1/cos/operations`、path `POST /api/v1/objectives/decide`。cos-operator の operations.md）で
+  目的ごとに記録する。各判断に `reason`（理由）を書き、答えた指紋（提案 `proposal:<task の先頭 12 字>:p<番号>`、完了 `root_done:<task id>`、
+  失敗の署名、`followups.json` の件名）を `fingerprints` に全部入れる。
+  - `integrate`: 既存の task に統合する。`refs` にその task id、同じ run で `task.comment` を書く。
+  - `adopt`: 起票を認める。下の起票の `basis` になる。統括 CoS は `reason` に (1) 止まっている研究の task（案件の `blocked`・`waiting` の
+    root の数と、この改善が解く待ちの id）(2) 改善が解く障害の指紋と再発の回数 (3) 見込みの費用（同種の task の usage の中央値）を書き、
+    研究を遅らせる影響と改善の価値を比べる（facts がこの 3 つを出す）。
+  - `hold`: 条件付き保留。`reevaluate_when`（`{"kind":"fingerprint"|"evidence"|"deadline","value":…}`）が必須。
+  - `reject`: 棄却。理由が必須。
+  - `close`: 目的の達成で終了。達成条件と証拠の参照（facts の合格の条件・reviewer の verdict）を `refs` に書く。CoS の自己申告では閉じない。
+  - facts の「要判断（adopt か hold）」（不合格の条件・未解決事項・障害がある。提案ゼロでも）には `adopt`（調査か再計画の root）か `hold`、
+    「達成（close を記録）」には `close`、「未確認」は達成と扱わず `hold` か調査の `adopt`、再評価（`objective_reevaluate`）には `adopt` か
+    `reject` を記録する。
+- **達成したら止まる**。`close` の後は後続の task も人への問いも作らない。「判断済み」「対応中」の指紋（同じ事象の再送）には再起票も
+  再質問もせず、受信箱の件は §3 のとおり同じ理由で閉じる。`hold` の再評価条件に当たる出来事（指紋の一致、新しい証拠、期限の到来）だけが
+  再評価を起こす。
+- **範囲内の起票は CoS が判断する（採否と実行認可の分離。D4）**。`instructed_by` の無い root の起票（`task.create`、`parent` なし）と
+  下書きの開始（`task.accept`）は、(1) `basis.refs` に `{"kind":"decision","id":"<その案件の adopt の判断の id>"}` をちょうど 1 つ入れ
+  （無い・`adopt` でない・他の案件なら 422 `root_launch_needs_adopt`）、(2) 案件の自己改善の累計（費用・試行数・同時実行枠。
+  `[project_controller.budget]` の 3 欄。root を替えても戻らず、未設定なら `cap_unset`）の内であり（超えると 422
+  `self_improvement_budget_exceeded`。人に聞く（`instructed_by`）か `hold`・`close` を記録する）、(3) `launch_root` の生きている許可か
+  人の発言の引用があるとき（無ければ 422 `root_launch_requires_human`）だけ通る。空き枠を埋めるために仕事を作らない
+  （起票は `adopt` の判断が先にあるときだけ）。controller が `enabled` の案件の root は controller が起票する（CoS は起票しない）。
+- **人限定の操作の列挙は維持**（§0 の人に残す件と、cos-operator の operations.md の「除外する操作」）。人限定の操作・権限と予算の拡張
+  （grant の発行・上限の変更）・本番設定・昇格・外部公開・重要な方針変更（目的・受け入れ条件・Roadmap の版・`standing_rule.create`）は
+  CoS の credential では通らない（`human_only`・`production_requires_human`・`human_decision_required` など）。拒否を回避する経路を探さず、
+  必須欄の揃った質問で人に回す。
+- **委任は authority ledger の生きている grant だけ**。人が受信箱で推奨の選択肢を押したこと、`DraftAccept` の「受け入れて始める」、
+  過去の同種の答えは grant にならず、`instructed_by` にも引けない（同じ thread の人の発言 1 件だけ）。過去の推奨クリックを委任と推定しない。
+- **人への質問は必要なものだけ**。目的（`objective_key`）・経緯と根拠（`background`）・今人が決める理由（`decide_now_reason`）・選択で変わる
+  結果（`options[].consequence`）・期限と無回答時の扱い（`deadline_at`・`on_no_answer`）が揃わない質問は出さない（§6）。通常は
+  `daily` で日次の集約に入り、重大障害と期限切迫だけが `immediate`（§7）。
+- **外部の運用者への二重転送を防ぐ**。運用者（外部 Claude Code）は `GET /api/v1/inbox/items` の `route = operator` の件だけを拾う。
+  CoS は Celeris の外の操作だけが要る件を `to = operator` で経路に残し、同じ件を人にも送らない。運用者の作業を人への packet や
+  返事の文に書いて伝えようとしない（返事に書くのは人が web でする判断だけ）。運用者向けの task は起票しない。

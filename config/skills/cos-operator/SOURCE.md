@@ -42,3 +42,9 @@ license: このリポジトリと同じ（外部の license は無い）
 - 2026-11-22（version 8、ADR 2026-11-22-strategy-review-critic D6）: strategy-review.md（Strategy Review の使いどころ・手順 (1)〜(6)・`task.create` の `strategy` の欄 `{task_id, name, sha256, candidate}`・子 2 と子 5 の 422 の code ごとの次の手・人の承認に数えない回答・新しい `strategy_id` で却下を避けない規則）を足し、SKILL.md の表に 1 行足した。operations.md の登録表は変えていない。本番 KB への取り込みは人が行う。
 - 2026-11-22（ADR 2026-11-22-strategy-review-critic 付記「gate が保証する範囲の訂正」）: strategy-review.md の `compound` が通る条件の文を、gate が保証する範囲（`task.create` の時点で前の版の実験 task がすべて終端で、すべて版の証拠に参照されている）に直し、選ぶ版を実験の結果より先に書くことは gate では止めないこと、結果を読んでから次の版を書くのは CoS の責任であることを書いた。手順の意味は変わらないので metadata.version は変えない。本番 KB への取り込みは人が行う。
 - 2026-11-23（version 9、ADR 2026-11-22-parent-checkpoint-evaluator D5・D7・D11）: strategy-review.md に「案件の controller から checkpoint の replan を受けたとき」の節を足した。`checkpoint_experiment`・`checkpoint_pivot` の入力の見分け方、評価の記録 `parent-evaluation/<判断 id>.json` の `effective` だけを判断に使うこと、記録を証拠に引いた新しい版（候補・識別実験・却下・反証の保存は子 5 の規則のまま）、controller が `enabled` の案件では文書と実験の task を strategy root の子として起票すること、人の決定にするもの（大きな戦略の変更・root の停止・高額な実験・外部公開）、Project.request と承認済み Roadmap を変えないこと、no-progress guard で止まったときの扱い、負の研究結果（実行は成功・知見は前進・当初の目標は未達）の書き方を書いた。SKILL.md の表の strategy-review.md の行に checkpoint の replan の場面を足した。operations.md の登録表は変えていない。本番 KB への取り込みは人が行う。
+- 2026-12-17（version 14、ADR 2026-12-16-objective-decision-loop D6。10〜13 は task 01M985CY47M9 の branch が使うので飛ばした）: objectives.md
+  （提案ゼロが正常、root の完了のまとめで目的ごとに `objective.decide` を記録する 5 種と必須の欄、`adopt` を `basis` に root を起票する
+  3 条件と 422 の code、人限定の操作の列挙と「推奨クリックを委任と推定しない」）を足し、SKILL.md の表に 1 行足した。operations.md の
+  projects 表に `objective.decide` の行と、起票の節に `basis` の adopt の条件を足した。explaining.md と production.md の「運用者向けの task を
+  起票」の文を `escalation.to = "operator"` の経路に替えた。consult.md の完了の要約の行に判断の記録を足した。本番 KB への取り込みは昇格の
+  `promote.sh` が写す（昇格は人）。

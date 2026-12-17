@@ -1,0 +1,25 @@
+{
+ "schema": "celeris.goal-loop-grader-verdict/1",
+ "bundle_sha256": "44eca42be95775ed668823f7e12512728d1ee35ba9cf25f9b0eeef6555cc7086",
+ "grader": {
+  "kind": "stub",
+  "model": null,
+  "run_id": null,
+  "usd": 0,
+  "wall_secs": null,
+  "actor": "stub:goal-loop-eval-closeout"
+ },
+ "items": [
+  {
+   "acceptance_id": "a1",
+   "verdict": "reached",
+   "citations": [
+    {
+     "source": "art-report",
+     "locator": "L4"
+    }
+   ],
+   "note": "合成の stub の判定。artifact-report.txt の 4 行目の計測値が受け入れ条件を満たす"
+  }
+ ]
+}

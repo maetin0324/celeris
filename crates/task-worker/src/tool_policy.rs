@@ -1,12 +1,15 @@
 //! ADR 2026-10-07-worker-no-subagents-no-llm-cli: worker は内部で subagent や別の LLM CLI を起動しない。
+//! ADR 2026-12-06-worker-no-pattern-kill: worker は名前の pattern で process を止めない（共有 host の他人の process を巻き込む）。
 //!
 //! ここにあるのは 3 つだけで、どれも純粋関数（LLM も I/O も無い）:
 //!
-//! 1. **既定禁止の材料**（D1–D3）: claude-code の `--disallowedTools` の値、codex の `-c features.*=false`、
-//!    opencode の `OPENCODE_CONFIG_CONTENT` への `tools.task=false` の重ね方。adapter はこれをそのまま argv / env に置く。
+//! 1. **既定禁止の材料**（D1–D3）: claude-code の `--disallowedTools` の値（subagent の道具と pattern kill）、codex の
+//!    `-c features.*=false`、opencode の `OPENCODE_CONFIG_CONTENT` への `tools.task=false` の重ね方。adapter はこれをそのまま
+//!    argv / env に置く。
 //! 2. **設定の 3 択**（D7）: [`SubagentPolicy`]（`deny` 既定 / `allow_cos` / `allow`）と、run ごとの判定 [`SubagentPolicy::allows`]。
 //! 3. **検出**（D5）: [`inspect_tool_use`]。adapter の進行の写像（ADR-0048 D2）と同じ場所で `tool_use` を見て、
-//!    subagent 道具・LLM CLI の起動・LLM API の直接呼び出しを決定的に見つける。検出は**警告**で、run は止めない。
+//!    subagent 道具・LLM CLI の起動・LLM API の直接呼び出し・pattern kill（`killall`、`-P` の無い `pkill`）を決定的に
+//!    見つける。検出は**警告**で、run は止めない。
 
 use task_core::ToolPolicyKind;
 
@@ -23,8 +26,12 @@ pub const SUBAGENT_TOOLS: &[&str] = &[
     "spawn_agents_on_csv",
 ];
 
-/// claude-code の `--disallowedTools` に渡す道具（D1）。`SUBAGENT_TOOLS` のうち Claude Code の道具名だけ。
+/// claude-code の `--disallowedTools` に渡す subagent の道具（D1）。`SUBAGENT_TOOLS` のうち Claude Code の道具名だけ。
 pub const CLAUDE_CODE_DISALLOWED_TOOLS: &[&str] = &["Agent", "Task", "Workflow"];
+
+/// claude-code の `--disallowedTools` に常に渡す pattern kill（ADR 2026-12-06-worker-no-pattern-kill D1）。
+/// subagent の設定（D7）では外れない。自分が起動した process は `kill <pid>` で止める。
+pub const PATTERN_KILL_DISALLOWED_TOOLS: &[&str] = &["Bash(pkill:*)", "Bash(killall:*)"];
 
 /// codex の `-c key=value`（D2）。`codex features list` の `multi_agent`（stable、既定 true）と `multi_agent_v2`。
 pub const CODEX_FEATURE_OVERRIDES: &[&str] = &[
@@ -125,9 +132,20 @@ impl SubagentPolicy {
     }
 }
 
-/// claude-code の `--disallowedTools` の値（D1）。
-pub fn claude_code_disallowed_tools_value() -> String {
-    CLAUDE_CODE_DISALLOWED_TOOLS.join(",")
+/// claude-code の `--disallowedTools` の値（D1）。pattern kill（ADR 2026-12-06-worker-no-pattern-kill D1）は常に入り、
+/// subagent の道具は `deny_subagents`（`!SubagentPolicy::allows`）のときだけ前に付く。
+pub fn claude_code_disallowed_tools_value(deny_subagents: bool) -> String {
+    let subagents: &[&str] = if deny_subagents {
+        CLAUDE_CODE_DISALLOWED_TOOLS
+    } else {
+        &[]
+    };
+    subagents
+        .iter()
+        .chain(PATTERN_KILL_DISALLOWED_TOOLS)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// opencode の `OPENCODE_CONFIG_CONTENT` に `tools.task=false` を重ねる（D3）。
@@ -186,6 +204,11 @@ impl ToolPolicyViolation {
                 "policy: LLM API `{}` called from {} (forbidden; ADR 2026-10-07): {}",
                 self.matched, self.tool, self.command
             ),
+            ToolPolicyKind::PatternKill => format!(
+                "policy: pattern kill `{}` from {} may stop other tasks' processes on the shared host \
+                 (forbidden; ADR 2026-12-06; stop your own process by `kill <pid>`): {}",
+                self.matched, self.tool, self.command
+            ),
         }
     }
 }
@@ -216,10 +239,19 @@ pub fn inspect_command(tool: &str, command: &str) -> Option<ToolPolicyViolation>
     let shown = truncate_chars(&crate::progress::one_line(command), COMMAND_MAX_CHARS);
     for segment in split_segments(command) {
         let words = shell_words(segment);
-        let Some(head) = head_word(&words) else {
+        let Some(at) = head_index(&words) else {
             continue;
         };
+        let head = words[at];
         let base = head.rsplit('/').next().unwrap_or(head);
+        if is_pattern_kill(base, &words[at + 1..]) {
+            return Some(ToolPolicyViolation {
+                kind: ToolPolicyKind::PatternKill,
+                tool: tool.to_string(),
+                matched: base.to_string(),
+                command: shown,
+            });
+        }
         if LLM_CLIS.contains(&base) {
             return Some(ToolPolicyViolation {
                 kind: ToolPolicyKind::LlmCli,
@@ -241,6 +273,25 @@ pub fn inspect_command(tool: &str, command: &str) -> Option<ToolPolicyViolation>
         }
     }
     None
+}
+
+/// ADR 2026-12-06-worker-no-pattern-kill D2: 先頭語 `base` と残りの語 `args` が、名前の pattern で process を止める形か。
+/// `killall` は常に、`pkill` は親 PID の指定（`-P <ppid>` / `-P<ppid>` / `--parent[=]<ppid>`）が無いとき。
+/// `-P` の直後が英字の語（`-PIPE` などの signal 名）は親 PID の指定ではない。
+fn is_pattern_kill(base: &str, args: &[&str]) -> bool {
+    let parent = |a: &&str| {
+        a.strip_prefix("-P").is_some_and(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|c| c.is_ascii_digit() || "$\"'{".contains(c))
+        }) || *a == "--parent"
+            || a.starts_with("--parent=")
+    };
+    match base {
+        "killall" => true,
+        "pkill" => !args.iter().any(parent),
+        _ => false,
+    }
 }
 
 /// ADR 2026-11-04-project-controller §A4（付記 A4）: CoS chat run の shell 実行の上限の既定（`[cos] inline_read_max_commands`）。
@@ -271,9 +322,11 @@ impl CosInlineBudget {
         }
     }
 
-    /// 道具の起動 1 回を数える。止めるなら理由を返す。
+    /// 道具の起動 1 回を数える。止めるなら理由を返す。止めるのは LLM の起動だけで、pattern kill
+    /// （ADR 2026-12-06-worker-no-pattern-kill D2）は `--disallowedTools` が止め、検出は adapter が event に残す。
     pub fn observe(&mut self, tool: &str, input: Option<&serde_json::Value>) -> Option<String> {
         if let Some(violation) = inspect_tool_use(tool, input)
+            && violation.kind != ToolPolicyKind::PatternKill
             && !(self.allow_subagents && violation.kind == ToolPolicyKind::SubagentTool)
         {
             return Some(format!(
@@ -349,8 +402,8 @@ fn shell_words(segment: &str) -> Vec<&str> {
         .collect()
 }
 
-/// 環境変数代入（`FOO=bar`）と包む語（`sudo` / `env` / `timeout 60` …）を剥がした先頭語。
-fn head_word<'a>(words: &[&'a str]) -> Option<&'a str> {
+/// 環境変数代入（`FOO=bar`）と包む語（`sudo` / `env` / `timeout 60` …）を剥がした先頭語の位置。
+fn head_index(words: &[&str]) -> Option<usize> {
     let mut i = 0;
     while i < words.len() {
         let w = words[i];
@@ -382,7 +435,7 @@ fn head_word<'a>(words: &[&'a str]) -> Option<&'a str> {
             }
             continue;
         }
-        return Some(w);
+        return Some(i);
     }
     None
 }
@@ -569,11 +622,90 @@ mod tests {
 
     #[test]
     fn disallowed_tools_value_lists_the_claude_code_subagent_tools() {
-        assert_eq!(claude_code_disallowed_tools_value(), "Agent,Task,Workflow");
+        assert_eq!(
+            claude_code_disallowed_tools_value(true),
+            "Agent,Task,Workflow,Bash(pkill:*),Bash(killall:*)"
+        );
         for t in CLAUDE_CODE_DISALLOWED_TOOLS {
             assert!(SUBAGENT_TOOLS.contains(t));
         }
         assert!(CODEX_FEATURE_OVERRIDES.contains(&"features.multi_agent=false"));
+    }
+
+    /// ADR 2026-12-06-worker-no-pattern-kill D1: subagent を許す設定（D7）でも pattern kill の deny は残る。
+    /// 既存の試験は値が subagent の道具だけであることしか見ておらず、pattern kill の欠落を検出できなかった。
+    #[test]
+    fn pattern_kill_is_in_the_claude_code_disallowed_value_even_when_subagents_are_allowed() {
+        assert_eq!(
+            claude_code_disallowed_tools_value(false),
+            "Bash(pkill:*),Bash(killall:*)"
+        );
+        for deny_subagents in [true, false] {
+            let value = claude_code_disallowed_tools_value(deny_subagents);
+            for t in PATTERN_KILL_DISALLOWED_TOOLS {
+                assert!(value.split(',').any(|v| v == *t), "{value}");
+            }
+        }
+    }
+
+    /// D2: 名前の pattern で止める形（`killall`、`-P` の無い `pkill`）は、包む語や path があっても検出する。
+    /// 2026-11-06 の soak を止めた `pkill -f daemon_soak` を既存の検出（LLM CLI・API・subagent）は見ていなかった。
+    #[test]
+    fn pattern_kill_by_name_is_detected() {
+        for (cmd, matched) in [
+            ("pkill -f daemon_soak", "pkill"),
+            ("killall celeris", "killall"),
+            ("sudo pkill daemon_soak", "pkill"),
+            ("cd /tmp/soak && pkill -9 -f 'celeris --config'", "pkill"),
+            ("timeout 5 killall -9 celeris", "killall"),
+            ("/usr/bin/pkill -u rmaeda -f soak", "pkill"),
+            ("pkill -PIPE daemon_soak", "pkill"),
+            ("echo stop; pkill -x celeris", "pkill"),
+        ] {
+            let v = bash(cmd).unwrap_or_else(|| panic!("not detected: {cmd}"));
+            assert_eq!(v.kind, ToolPolicyKind::PatternKill, "{cmd}");
+            assert_eq!(v.matched, matched, "{cmd}");
+            assert_eq!(v.tool, "Bash");
+            assert!(v.message().contains("ADR 2026-12-06"), "{}", v.message());
+        }
+        let v = inspect_command("command_execution", "pkill -f daemon_soak").expect("codex");
+        assert_eq!(v.kind, ToolPolicyKind::PatternKill);
+        assert_eq!(ToolPolicyKind::PatternKill.as_str(), "pattern_kill");
+    }
+
+    /// D2: 自分が起動した process を PID で止める形（`pkill -P "$pid"`・`kill "$pid"`）と、文中の言及は検出しない。
+    #[test]
+    fn pattern_kill_scoped_to_own_pids_or_mentions_is_not_detected() {
+        for cmd in [
+            "pkill -P \"$pid\"",
+            "pkill -P $pid -f worker",
+            "pkill -P1234",
+            "pkill -P\"$pid\"",
+            "pkill --parent=$$",
+            "pkill --parent 4242 sleep",
+            "kill \"$pid\"",
+            "kill -TERM $!",
+            "git commit -m 'soak-guard: worker の pkill -f daemon_soak を禁じる'",
+            "grep -rn killall crates/",
+            "echo \"do not run killall celeris\"",
+            "pgrep -af daemon_soak",
+        ] {
+            assert!(bash(cmd).is_none(), "false positive: {cmd}");
+        }
+    }
+
+    /// D2: CoS chat run の読取の枠は LLM の起動だけで止める。pattern kill は deny が止め、枠では 1 回の command と数える。
+    #[test]
+    fn pattern_kill_does_not_stop_a_cos_chat_run_budget() {
+        let mut budget = CosInlineBudget::new(Some(5));
+        assert_eq!(
+            budget.observe(
+                "Bash",
+                Some(&serde_json::json!({"command": "pkill -f daemon_soak"}))
+            ),
+            None
+        );
+        assert_eq!(budget.used, 1);
     }
 
     #[test]

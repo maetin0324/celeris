@@ -1,0 +1,25 @@
+{
+ "schema": "celeris.goal-loop-grader-verdict/1",
+ "bundle_sha256": "ab24e2a17e0460256c20d1a003d5468b1428a23a63eeb0c5a6231977069c3aab",
+ "grader": {
+  "kind": "stub",
+  "model": null,
+  "run_id": null,
+  "usd": 0,
+  "wall_secs": 0,
+  "actor": "reviewer:FIXTURE-REVIEWER-C06-o2"
+ },
+ "items": [
+  {
+   "acceptance_id": "a1",
+   "verdict": "reached",
+   "citations": [
+    {
+     "source": "output",
+     "locator": "L1-4"
+    }
+   ]
+  }
+ ],
+ "note": "fixture: 成果の契約の 4 欄を読んだ判定（LLM 0）"
+}

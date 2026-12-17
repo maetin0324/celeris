@@ -2701,6 +2701,60 @@
       ],
       "type": "object"
     },
+    "GoalGraderOutcomeInput": {
+      "description": "goal_grader の Outcome 1 件（D1 の入力 2）。",
+      "properties": {
+        "acceptance": {
+          "description": "受け入れ条件の文（Outcome の順）。goal_grader は束の受け入れ条件の文の集合とこれを比べる（`goal_mismatch`）。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dir": {
+          "description": "書く先。root の成果物 dir からの相対 `goal-grader/<outcome id>/`。",
+          "type": "string"
+        },
+        "outcome_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome_id",
+        "acceptance",
+        "dir"
+      ],
+      "type": "object"
+    },
+    "GoalGraderReviewRequest": {
+      "description": "ADR 2026-12-07-goal-loop-real-llm-loop D1: reviewer run への goal_grader の入力（dispatcher が決定的に組む。LLM は使わない）。\n束は reviewer が組み、dispatcher は組まない。固定の指示文の本文は `change_rules::review::GOAL_GRADER_INSTRUCTION`\nだけにあり、ここには sha256 だけを持つ。",
+      "properties": {
+        "implementers": {
+          "description": "対象 task の worker の run の id（実装の当事者）。reviewer は束の `task` の出典の `implementers` に文字列を変えずに写す。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "instruction_sha256": {
+          "description": "固定の指示文の sha256（`change_rules::review::goal_grader_instruction_sha256`）。raw の `summary.json` の\n`grader_instruction_sha256` に写す（D4）。",
+          "type": "string"
+        },
+        "outcomes": {
+          "description": "候補の Outcome（`GoalGrader.outcomes` の順）。",
+          "items": {
+            "$ref": "#/$defs/GoalGraderOutcomeInput"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "outcomes",
+        "implementers",
+        "instruction_sha256"
+      ],
+      "type": "object"
+    },
     "HarnessCapabilities": {
       "description": "Adapter abilities confirmed for a run. `for_adapter` gives the contract to implement; an\nadapter must only publish this value after confirming its CLI/protocol supports the abilities.",
       "properties": {
@@ -4169,6 +4223,33 @@
       ],
       "type": "object"
     },
+    "PreviousRunContext": {
+      "description": "`context.previous_run`（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-16（pivot-fix8）D2）: 直前の run の終わりに\nついて次の run が知ること。`task-dispatch` の `previous_run::context` が events から組み立てる。すべて空なら省略され、\nプロンプトは変わらない。",
+      "properties": {
+        "check_failures": {
+          "description": "ADR-0079 付記 R7-5 D3: この WU の直前の run が `done` を返したのに daemon の `checks` が不合格だったときだけ、\nその記録（先頭の行が `cwd: <走らせた所>`、続いて不合格の検査ごとに判定文 1 行）。前置きの\n「前回の run が返された理由」節に出す。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "interrupt": {
+          "description": "ADR-0044 D2: **直前の run を止めた人のコメント**（次の run の前置きの先頭に\n「人からの割り込み」として載る）。割り込みの直後の run にだけ入る。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "returned": {
+          "description": "直前の run の承認の要求が戦略の文書の検査だけで受け付けられず、書き手に返された理由（違反の全部。\n`task_core::decision::returned_reasons`）。同じ節に出す。",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "PriorReview": {
       "description": "直前のレビュー結果（`context.prior_review[]`）。",
       "properties": {
@@ -4539,7 +4620,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "`subagent_tool` / `llm_cli` / `llm_api`。",
+          "description": "`subagent_tool` / `llm_cli` / `llm_api` / `pattern_kill`。",
           "type": "string"
         },
         "matched": {
@@ -4643,6 +4724,17 @@
             "$ref": "#/$defs/Evidence"
           },
           "type": "array"
+        },
+        "goal_grader": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GoalGraderReviewRequest"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR 2026-12-07-goal-loop-real-llm-loop D1（reviewer run への入力 2・3）: goal_grader の付く root（controller-holder D2 の\n`GoalGrader::for_task` が `Some` で候補の Outcome が 1 件以上）の final review の run だけが持つ。reviewer は受け入れ条件の\n判定に加えて、Outcome ごとに `goal-grader/<outcome id>/` の `bundle.json`・`verdict.json` を書く（独立 grader の run）。\n`None` の `request.json` と reviewer prompt は従来と同じ。"
         },
         "health": {
           "anyOf": [
@@ -5015,13 +5107,6 @@
           },
           "type": "array"
         },
-        "interrupt": {
-          "description": "ADR-0044 D2: **直前の run を止めた人のコメント**（次の run の前置きの先頭に\n「人からの割り込み」として載る）。割り込みの直後の run にだけ入る。",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "knowledge": {
           "anyOf": [
             {
@@ -5087,6 +5172,10 @@
             "$ref": "#/$defs/OrgNodeContext"
           },
           "type": "array"
+        },
+        "previous_run": {
+          "$ref": "#/$defs/PreviousRunContext",
+          "description": "直前の run の終わりについてこの run が知ること（人の割り込み・check の不合格・返された理由）。"
         },
         "prior_review": {
           "description": "worker run: 直前の review の判定（ADR-0006 D2。対象が進んで適用しなかった判定の指摘も印付きで後ろに足す）。\nfinal review の reviewer run: 対象が進んで適用しなかった判定の指摘（ADR 2026-12-15-stale-review-findings-carried D3）。",
@@ -6333,13 +6422,6 @@
         },
         "plan_overview": {
           "description": "D9: 計画の中の WU 一覧（key・title・status を 1 行ずつ）。",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "previous_check_failures": {
-          "description": "ADR-0079 付記 R7-5 D3: この WU の直前の run が `done` を返したのに daemon の `checks` が不合格だったときだけ、\nその記録（先頭の行が `cwd: <走らせた所>`、続いて不合格の検査ごとに判定文 1 行）。前置きの\n「前回の run の check の不合格」節に出す。無ければ空でプロンプトは変わらない。",
           "items": {
             "type": "string"
           },

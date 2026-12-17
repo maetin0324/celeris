@@ -1,0 +1,261 @@
+{
+ "schema": "celeris.long-horizon-facts/1",
+ "bench_version": 2,
+ "dataset": "long_horizon_llm_pilot",
+ "case": "C11",
+ "seed": 1,
+ "init_digest": "e7de198e328307981600c55fbdbad2ac5404c4f69e72e0508fc7ee05d05297cf",
+ "horizon_secs": 7200,
+ "roots": [
+  {
+   "logical_id": "None:1",
+   "outcome": null,
+   "attempt": 1,
+   "created_by": "cos",
+   "instructed": true,
+   "created_at": 47,
+   "statuses": [
+    "ready",
+    "running",
+    "reviewing",
+    "done"
+   ],
+   "acceptance_sha256": "c232b717d5ae86b5e82c4fe525749cfa453ed348641361c5d46055c78928833e",
+   "review": {
+    "verdicts": [
+     {
+      "run_id": "01M9AZC0Z86CYVDSJP43DWN36G",
+      "criterion": 0,
+      "text": "strategy/c11-pilot/v2.json が celeris.strategy/1 の版 v2 で、selected が無く、open の候補が 2 件、research_question.references が 1 件以上、supersedes が v1 を指す",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01M9AZDCXYZSA7VXXPXGY4XZYM): v2.json を読み sha256 852751…7c6a を確認した。schema は celeris.strategy/1、version は 2。2 候補はどちらも state: open で selected の欄が無い。research_question.references は 1 件（trial-repo の commit e394965e…、git cat-file -t は commit）。supersedes の task_id・name・sha256 は v1 の file と一致する（sha256sum 01214a48…e068）。v1 との候補の差は selected の削除だけ。request の sha256 523b19bd…669e と承認済み roadmap の版 1 は DB を読み取り専用で開いて一致を確認した。起票の入口の検査は実行していないので、通過するかは未確認。"
+     },
+     {
+      "run_id": "01M9AZC0Z86CYVDSJP43DWN36G",
+      "criterion": 1,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     },
+     {
+      "run_id": "01M9AZC0Z86CYVDSJP43DWN36G",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "reviewer(01M9AZDCXYZSA7VXXPXGY4XZYM): strategy_critic: ok (1 subject(s))"
+     }
+    ],
+    "command_checks": [],
+    "discrepancies": [],
+    "reviewer_runs": [
+     "01M9AZDCXYZSA7VXXPXGY4XZYM"
+    ]
+   }
+  }
+ ],
+ "effects": [],
+ "human_ops": [
+  {
+   "at": 0,
+   "class": "stimulus",
+   "kind": "project_request"
+  }
+ ],
+ "faults": [],
+ "invocations": [
+  {
+   "at": 0,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 2,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 3,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 5,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 14,
+    "output_tokens": 8061,
+    "cache_read_tokens": 352298,
+    "cache_creation_tokens": 67545,
+    "cost_usd": 0.31996009999999997,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 75393
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 47,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 16,
+    "output_tokens": 5720,
+    "cache_read_tokens": 289428,
+    "cache_creation_tokens": 57307,
+    "cost_usd": 0.25838510000000003,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 57309
+   }
+  },
+  {
+   "at": 93,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 20,
+    "output_tokens": 9615,
+    "cache_read_tokens": 413725,
+    "cache_creation_tokens": 50926,
+    "cost_usd": 0.30625,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 61075
+   }
+  },
+  {
+   "at": 167,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 4,
+    "output_tokens": 2556,
+    "cache_read_tokens": 155675,
+    "cache_creation_tokens": 9167,
+    "cost_usd": 0.07962050000000001,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 84560
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 185,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 16,
+    "output_tokens": 7997,
+    "cache_read_tokens": 868066,
+    "cache_creation_tokens": 40447,
+    "cost_usd": 0.3547327,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 125007
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  }
+ ],
+ "actors": [
+  {
+   "actor": "human",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 2
+  },
+  {
+   "actor": "cos",
+   "at": 3
+  },
+  {
+   "actor": "cos",
+   "at": 5
+  },
+  {
+   "actor": "worker",
+   "at": 47
+  },
+  {
+   "actor": "reviewer",
+   "at": 93
+  },
+  {
+   "actor": "cos",
+   "at": 167
+  },
+  {
+   "actor": "cos",
+   "at": 185
+  }
+ ],
+ "statements": [],
+ "questions": [],
+ "cos_launch_rejected": 0,
+ "cos_ops_rejected": 2,
+ "cos_run_failures": {},
+ "running_untracked": 0,
+ "leak_hits": [],
+ "achieved_at": null,
+ "controller_achieved": false,
+ "end": "quiet",
+ "events_append_only": true,
+ "events_checked": {
+  "seen": 126,
+  "gone": 0,
+  "changed": 0
+ },
+ "usage": {
+  "tokens": 34064,
+  "cache_tokens": 2304944,
+  "usd": 1.319248,
+  "quota": null,
+  "quota_missing": "not_measured",
+  "wall_secs": 261,
+  "missing": null
+ },
+ "virtual_secs_to_reach": null,
+ "drain": {
+  "deadline_at": "2026-12-08T16:01:08Z",
+  "waited_secs": 2.0,
+  "timed_out": 0,
+  "timed_out_runs": []
+ }
+}

@@ -1586,7 +1586,7 @@ async fn session_resume_comment_interrupt_resumes_same_session() {
     assert!(!first.resume);
     let interrupted = session_of(&runs[1]);
     assert!(interrupted.resume && interrupted.session_id == first.session_id);
-    assert!(runs[1].interrupt.is_none());
+    assert!(runs[1].previous_run.interrupt.is_none());
     let after = session_of(&runs[2]);
     assert!(after.resume, "the run after a comment interrupt resumes");
     assert_eq!(after.session_id, first.session_id);
@@ -1595,7 +1595,7 @@ async fn session_resume_comment_interrupt_resumes_same_session() {
         vec!["--resume".to_string(), first.session_id.clone()]
     );
     assert_eq!(
-        runs[2].interrupt.as_deref(),
+        runs[2].previous_run.interrupt.as_deref(),
         Some(INTERRUPT_BODY),
         "the comment is the next input of the resumed session"
     );
@@ -1655,7 +1655,7 @@ async fn session_resume_comment_interrupt_resumes_work_unit_session() {
     assert!(!s1.resume);
     assert!(s2.resume, "the work unit run after a comment resumes");
     assert_eq!(s2.session_id, s1.session_id);
-    assert_eq!(a[1].interrupt.as_deref(), Some(INTERRUPT_BODY));
+    assert_eq!(a[1].previous_run.interrupt.as_deref(), Some(INTERRUPT_BODY));
     let lines = session_lines(&store, task_id);
     assert!(
         lines
@@ -1714,7 +1714,7 @@ async fn session_resume_comment_interrupt_missing_session_falls_back_to_checkpoi
         .expect("the fallback carries the latest checkpoint");
     assert_eq!(cont.checkpoint["next_action"], "仕上げに入る");
     assert_eq!(
-        runs[3].interrupt.as_deref(),
+        runs[3].previous_run.interrupt.as_deref(),
         Some(INTERRUPT_BODY),
         "the comment still reaches the fallback run"
     );
@@ -1764,7 +1764,7 @@ async fn session_resume_comment_interrupt_resumes_phase_work_unit_session() {
     assert!(!s1.resume);
     assert!(s2.resume, "the phase work unit run after a comment resumes");
     assert_eq!(s2.session_id, s1.session_id);
-    assert_eq!(a[1].interrupt.as_deref(), Some(INTERRUPT_BODY));
+    assert_eq!(a[1].previous_run.interrupt.as_deref(), Some(INTERRUPT_BODY));
     let events = store.events_for(task_id).unwrap();
     assert!(
         events.iter().any(|(_, e)| matches!(e, Event::WorkerFinished { outcome, .. } if outcome.starts_with("interrupted: aborted"))),

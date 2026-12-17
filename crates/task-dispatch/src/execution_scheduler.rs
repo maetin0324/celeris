@@ -114,6 +114,16 @@ pub fn no_progress_question(key: Option<&str>, no_progress: u32, continuations: 
     )
 }
 
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D8: atomic task の run が戦略の文書の検査で承認の
+/// 要求を返され、task の retry（`max_retries`）を使い切ったときの質問文。`attempts` は task の retry の回数（返しの run は
+/// それぞれ 1 つ使う。他の retryable の失敗も同じ数えに入る）、`returned` は返した理由。
+pub fn returned_cap_question(attempts: u32, max_retries: u32, returned: &[String]) -> String {
+    format!(
+        "question: 戦略の文書の検査で承認の要求が受け付けられず、書き手に返した run が task の retry の上限（max_retries = {max_retries} 回）を使い切りました（retry {attempts} 回）。返した理由: {}。書き手は出す前に `celerisctl strategy check <file>` を exit 0 まで通してください。書き直しを続ける（答えると次の run が同じ版を書き直し、また返されれば再び聞きます）／分割し直す（replan）／中止のいずれかを選んでください。",
+        returned.join("; ")
+    )
+}
+
 /// D6: この WU の run が `end` で終わったとき、WU と Task がどうなるかを決める。
 ///
 /// - `wu` は「いま `running` の WU」の現在の行（呼び出し側が `status = Running` であることを保証する）。
@@ -144,7 +154,7 @@ pub fn decide(
             continuation(wu, continuation_inputs, limits)
         }
         RunEnd::Question => blocked(wu, WorkUnitBlockedReason::Question),
-        RunEnd::Failed { retryable } => failed(wu, all_units, retryable, limits),
+        RunEnd::Failed { retryable } => failed(wu, all_units, retryable, limits.max_retries),
         // ADR-0072 D6 表: harness_error は「ready、checkpoint があれば needs_continuation」。
         // checkpoint はこの分類では合成していない（`end.is_continuable()` が false のため）ので、
         // E2 では単純に ready へ戻す（`retries` は数えない。既存の Requeue/InfraRequeue の
@@ -339,14 +349,16 @@ pub(crate) fn retries_remain(wu: &WorkUnitRow, max_retries: u32) -> bool {
 
 /// D12 の 3 / D11 の retry: WU が失敗したとき、retry の余地があれば `ready` に戻し（retries+1）、
 /// 無ければ `failed` にして依存先を `blocked(dependency_failed)` にする（E2 に planner は無いので
-/// replan できず、Task は `WorkerError{retryable:false}` で `failed` にする。D12）。
-fn failed(
+/// replan できず、Task は `WorkerError{retryable:false}` で `failed` にする。D12）。`max_retries` は [`WuLimits::max_retries`]。
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D7 の leaf の返し（`run_settlement::return_to_writer`）も
+/// `retryable = true` で同じ数えに乗る。
+pub(crate) fn failed(
     wu: &WorkUnitRow,
     all_units: &[WorkUnitRow],
     retryable: bool,
-    limits: WuLimits,
+    max_retries: u32,
 ) -> WuDecision {
-    if retryable && retries_remain(wu, limits.max_retries) {
+    if retryable && retries_remain(wu, max_retries) {
         let mut updated = now_wu(wu.clone(), WorkUnitStatus::Ready);
         updated.retries += 1;
         return WuDecision {

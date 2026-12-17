@@ -729,3 +729,169 @@ fn decision_fail_closed_hold_clears_failure_side_effects() {
     );
     assert_eq!(s.trigger, advance);
 }
+
+/// 付記 2026-12-11（pivot-fix4）D7: leaf の run が文書の検査で返した承認の要求（`returned`）の決着。
+///
+/// 守る不変条件: WU を done にする決着（`completed`。依存先を ready にする・`plan_complete`）だけを `execution_scheduler::failed`
+/// の retry（`retries` +1・`ready`・lease を外す。`max_retries` を使い切れば `failed` と依存先の `blocked(dependency_failed)`、
+/// WU の失敗の replan・質問の材料、integration repair の WU は打ち切り）に置き換え、他の決着は遷移を変えず outcome に返した
+/// 理由を足し、auto-leaf の上限の止めと空の `returned` は何も変えない。
+/// 既存の試験で検出できない理由: dispatcher の経路の試験 `strategy_rewrite_approve_leaf_returned_request_retries_the_unit_then_valid_v2_holds_it`
+/// は retry の余地がある 1 つの組み合わせだけを通し、使い切り・依存先・integration repair・他の決着・auto-leaf を通さない。
+#[test]
+fn strategy_rewrite_approve_leaf_settlement_replaces_only_the_completion() {
+    let why = |r: &str| format!("{}。理由: {r}", task_core::decision::RETURNED_PREFIX);
+    let returned = vec!["decision strategy-approve-v2: bad".to_string()];
+    let mut a = row("a", WorkUnitKind::Implement, WorkUnitStatus::Running);
+    a.lease_run_id = Some("run-1".into());
+    let mut b = row("b", WorkUnitKind::Implement, WorkUnitStatus::Pending);
+    b.depends_on = vec!["a".into()];
+    b.spec.depends_on = vec!["a".into()];
+    let units = [a.clone(), b.clone()];
+    let done = |wu: &WorkUnitRow, units: &[WorkUnitRow]| {
+        let ci = ContinuationInputs::default();
+        let mut i = input(RunEnd::Completed, wu, units, ci, "done: ok");
+        i.max_retries = 1;
+        settle_work_unit(i)
+    };
+
+    // retry の余地がある: `completed`（b を ready にする）を retry に置き換え、lease を外し、b は pending のまま。
+    let mut s = done(&a, &units);
+    assert_eq!(s.decision.as_ref().map(|d| d.newly_ready.len()), Some(1));
+    return_to_writer(&mut s, &a, &units, 1, &returned);
+    let d = s.decision.as_ref().unwrap();
+    assert_eq!(d.reason, "retry");
+    assert_eq!(d.updated.status, WorkUnitStatus::Ready);
+    assert_eq!(
+        (d.updated.retries, d.updated.lease_run_id.as_deref()),
+        (1, None)
+    );
+    assert!(d.newly_ready.is_empty() && !d.plan_complete);
+    let retry = ContinueWhy::WorkUnitRetry;
+    assert_eq!(s.trigger, Trigger::Continue { why: retry });
+    assert_eq!(
+        s.outcome,
+        format!(
+            "work_unit_retry: WorkUnit a を最初からやり直します（1/1）。{}",
+            why(&returned[0])
+        )
+    );
+    assert!(s.failure.is_none());
+
+    // 最後の unit の `plan_complete`（WorkerDone）も retry に置き換える。
+    let only = [a.clone()];
+    let mut s = done(&a, &only);
+    assert!(s.decision.as_ref().unwrap().plan_complete);
+    return_to_writer(&mut s, &a, &only, 1, &returned);
+    assert!(!s.decision.as_ref().unwrap().plan_complete);
+    assert_ne!(s.trigger, Trigger::WorkerDone);
+
+    // retry を使い切った: `failed`、b は blocked(dependency_failed)、WU の失敗の replan・質問の材料が立つ。
+    let mut spent = a.clone();
+    spent.retries = 1;
+    let mut s = done(&spent, &units);
+    return_to_writer(&mut s, &spent, &units, 1, &returned);
+    let d = s.decision.as_ref().unwrap();
+    assert_eq!(
+        (d.reason, d.updated.status),
+        ("failed", WorkUnitStatus::Failed)
+    );
+    assert_eq!(
+        d.newly_blocked
+            .iter()
+            .map(|r| r.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["b"]
+    );
+    assert_eq!(s.trigger, Trigger::WorkerError { retryable: false });
+    assert_eq!(
+        s.outcome,
+        format!(
+            "error(retryable=false): work unit a failed: {}",
+            why(&returned[0])
+        )
+    );
+    assert_eq!(s.failure.as_ref().map(|f| f.reason), Some("failed"));
+
+    // integration repair の WU: 信頼できない完了の打ち切りは retry で消え、使い切りは打ち切り（replan しない）。
+    let mut repair = row(
+        "repair (integration) s1",
+        WorkUnitKind::Repair,
+        WorkUnitStatus::Running,
+    );
+    repair.spec.title = format!("repair ({}) s1", task_core::INTEGRATION_REPAIR_BUCKET);
+    let ci = ContinuationInputs::default();
+    let mut i = input(
+        RunEnd::Completed,
+        &repair,
+        std::slice::from_ref(&repair),
+        ci,
+        "done",
+    );
+    (i.max_retries, i.integration_repair_trusted) = (1, Some(false));
+    let mut s = settle_work_unit(i);
+    assert_eq!(
+        s.integration_repair_exhaust,
+        Some(IntegrationRepairExhaustReason::ResultUntrusted)
+    );
+    return_to_writer(&mut s, &repair, std::slice::from_ref(&repair), 1, &returned);
+    assert_eq!(
+        (
+            s.decision.as_ref().unwrap().reason,
+            s.integration_repair_exhaust
+        ),
+        ("retry", None)
+    );
+    repair.retries = 1;
+    let mut i = input(
+        RunEnd::Completed,
+        &repair,
+        std::slice::from_ref(&repair),
+        ci,
+        "done",
+    );
+    (i.max_retries, i.integration_repair_trusted) = (1, Some(true));
+    let mut s = settle_work_unit(i);
+    return_to_writer(&mut s, &repair, std::slice::from_ref(&repair), 1, &returned);
+    assert_eq!(
+        s.integration_repair_exhaust,
+        Some(IntegrationRepairExhaustReason::WorkUnitFailed)
+    );
+    assert!(s.failure.is_none());
+
+    // 他の決着（ここでは check の不合格の retry）は遷移を変えず、outcome に理由を足すだけ。
+    let ci = ContinuationInputs::default();
+    let mut i = input(
+        RunEnd::Failed { retryable: true },
+        &a,
+        &units,
+        ci,
+        "error(retryable=true): check",
+    );
+    i.max_retries = 2;
+    let mut s = settle_work_unit(i);
+    let before = (s.decision.clone(), s.trigger.clone(), s.outcome.clone());
+    return_to_writer(&mut s, &a, &units, 2, &returned);
+    assert_eq!(
+        (s.decision.clone(), s.trigger.clone()),
+        (before.0, before.1)
+    );
+    assert_eq!(s.outcome, format!("{}。{}", before.2, why(&returned[0])));
+
+    // auto-leaf の上限の止めと、返した要求が無い run は何も変えない。
+    let cp = checkpoint(1, None);
+    let ci = ContinuationInputs {
+        checkpoint: Some(&cp),
+        ..ContinuationInputs::default()
+    };
+    let mut i = input(budget(), &a, &units, ci, "error(retryable=true): b");
+    i.auto_leaf_request = Some(request());
+    let mut s = settle_work_unit(i);
+    let before = format!("{s:?}");
+    return_to_writer(&mut s, &a, &units, 1, &returned);
+    assert_eq!(format!("{s:?}"), before);
+    let mut s = done(&a, &units);
+    let before = format!("{s:?}");
+    return_to_writer(&mut s, &a, &units, 1, &[]);
+    assert_eq!(format!("{s:?}"), before);
+}

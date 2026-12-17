@@ -608,6 +608,14 @@ pub struct WorkerDecisionBatch {
     pub rejected: Vec<String>,
     /// 束ねた決定の元の key（束ねなければ空）。
     pub bundled: Vec<String>,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D4: 指す物の検査（`verify`。戦略の承認の
+    /// 要求の文書の検査）だけで受け付けなかった要求の理由。決定にせず（`escalated` に入れない）、要求を出した書き手の
+    /// 次の run に返す（task-dispatch の `run_settlement` が retry にし、上限を使い切れば人に聞く。D7・D8）。形・指す先・key の
+    /// 誤りは今どおり `rejected` と `escalated`。
+    pub returned: Vec<String>,
+    /// 付記 2026-12-15（pivot-fix7）D1: 検査が返した正規の問い（[`RequestCheck::question`]）に替えて受け付けた要求の
+    /// key と worker の元の問いの全文（進行の 1 行に残す。決定の問いは替えた後の文）。
+    pub rewritten: Vec<(String, String)>,
     /// ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けられなかった要求を 1 件にまとめた決定
     /// （key [`REJECTED_KEY`]、`needed_before` は `self`〈leaf の run なら leaf の key〉）。人に出すものが無ければ `None`
     /// （拒否が無い・key の重複が同じ問いの読み直しだけ・同じ問いのまとめが記録済み。D3）。上限 `cap` は数えない。
@@ -646,6 +654,63 @@ impl WorkerDecisionBatch {
             })
             .collect()
     }
+
+    /// run の進行の 1 行（人に見える）: 受け付けなかった要求・書き手に返した要求（付記 2026-12-11（pivot-fix4）D4）・
+    /// 問いを替えて受け付けた要求と元の問い（付記 2026-12-15（pivot-fix7）D1）・上限 `cap` を超えて束ねた旨。
+    pub fn progress_lines(&self, cap: usize) -> Vec<String> {
+        let rejected = (self.rejected.iter())
+            .map(|r| format!("worker の決定の要求を記録できませんでした（ADR-0079 D7）: {r}"));
+        let returned = (self.returned.iter()).map(|r| returned_text(r));
+        let rewritten = (self.rewritten.iter()).map(|(key, original)| {
+            format!("{REWRITTEN_PREFIX}: {key}。worker の元の問い: {original}")
+        });
+        let bundled = (!self.bundled.is_empty()).then(|| {
+            format!(
+                "未回答の決定の上限（残り {cap} 件）を超えたので、worker の決定 {} を 1 件にまとめました（ADR-0079 D7）",
+                self.bundled.join(", ")
+            )
+        });
+        rejected
+            .chain(returned)
+            .chain(rewritten)
+            .chain(bundled)
+            .collect()
+    }
+}
+
+/// 付記 2026-12-15（pivot-fix7）D1: 問いを替えて受け付けた要求の進行の 1 行の頭（後に「: <key>。worker の元の問い: …」）。
+pub const REWRITTEN_PREFIX: &str = "worker の決定の要求の問いを、検査した文書から Celeris が組み立てた問いに替えて開きました（付記 2026-12-15（pivot-fix7）D1）";
+
+/// 付記 2026-12-15（pivot-fix7）D1: worker の要求の指す物の検査（[`prepare_worker_decisions_verified`] の `check`）。
+/// 呼び出し側（task-ops の `strategy_approval_check`）が実装する。
+pub trait RequestCheck {
+    /// 要求を開く問い: 指す物から一意に決まる正規の文があればそれ、無ければ `None`（worker の問いのまま）。問いの文だけから
+    /// 決め、file を読まない（同じ `result.json` の読み直しの照合もこの文で比べる）。[`RequestCheck::verify`] を通った要求だけに使う。
+    fn question(&self, spec: &DecisionSpec) -> Option<String>;
+    /// 要求の指す物を照らす。`Err(理由)` の要求は決定にせず書き手に返す（付記 2026-12-11（pivot-fix4）D4）。
+    fn verify(&mut self, spec: &DecisionSpec) -> Result<(), String>;
+}
+
+/// 付記 2026-12-11（pivot-fix4）D4: 書き手に返した承認の要求の進行の 1 行と outcome の文の頭（後に「。理由: …」が続く）。
+pub const RETURNED_PREFIX: &str = "戦略の文書の検査で承認の要求を受け付けず、決定にせず書き手の次の run に返しました（付記 2026-12-11（pivot-fix4）D4。出す前に `celerisctl strategy check <file>` で直す）";
+
+/// 返した文の書式（[`RETURNED_PREFIX`] と理由）。書く側と読み戻し（[`returned_reasons`]）がこの 1 つを使う。
+fn returned_text(reasons: &str) -> String {
+    format!("{RETURNED_PREFIX}。理由: {reasons}")
+}
+
+/// 付記 2026-12-11（pivot-fix4）D4・D7: 書き手に返した承認の要求（`WorkerDecisionBatch::returned`）を run の outcome に足す文
+/// （[`RETURNED_PREFIX`] と理由）。atomic の run（task-dispatch の `run_settlement::settle_task_run_decisions`、D8）と leaf の
+/// run（task-dispatch の `run_settlement::return_to_writer`、D7）が同じ文を使う。返した要求が無ければ `None`。
+pub fn returned_outcome(returned: &[String]) -> Option<String> {
+    (!returned.is_empty()).then(|| returned_text(&returned.join("; ")))
+}
+
+/// 付記 2026-12-16（pivot-fix8）D2: [`returned_outcome`] の逆。run の outcome の文（前に retry の文が付いてもよい）から、書き手に
+/// 返した理由（複数なら `; ` 区切りのまま全部）を返す。返した文が無ければ `None`。返した文を解く関数はこの 1 つだけにする。
+pub fn returned_reasons(outcome: &str) -> Option<&str> {
+    let (_, reasons) = outcome.split_once(&returned_text(""))?;
+    Some(reasons)
 }
 
 /// ADR 2026-11-18-rejected-worker-decisions-reach-human D1: 受け付けなかった要求 1 件（まとめの問いの 1 行の材料）。
@@ -668,8 +733,11 @@ struct RejectedRequest {
 /// 受け付けなかった要求は `rejected`（進行の 1 行の理由）に入れ、人に出すものを 1 件の決定 `escalated` にまとめる
 /// （ADR 2026-11-18-rejected-worker-decisions-reach-human）。`waiting` は run の unit が答えを待っている決定の key
 /// （`task_ops::decision::hold::waiting_decisions`。atomic の run は空）: その key を `taken` と同じ問いで書いた要求は
-/// `waits` に入れる（ADR 2026-12-09-worker-decision-reask D4）。
-pub fn prepare_worker_decisions(
+/// `waits` に入れる（ADR 2026-12-09-worker-decision-reask D4）。`verify` は形・指す先・key の検査を通った要求ごとに呼び出し側が
+/// 要求の指す物を照らす（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit pivot-fix2）: 戦略の承認の要求の
+/// 文書の検査）。`Err(理由)` の要求は決定にせず `returned` に入れる（付記 2026-12-11（pivot-fix4）D4: 書き手に返す）。
+/// 通った要求は `check` の正規の問いがあればその文で開き、元の問いを `rewritten` に残す（付記 2026-12-15（pivot-fix7）D1）。
+pub fn prepare_worker_decisions_verified(
     field: &serde_json::Value,
     self_key: Option<&str>,
     units: &BTreeSet<String>,
@@ -677,6 +745,7 @@ pub fn prepare_worker_decisions(
     taken: &BTreeMap<String, String>,
     waiting: &BTreeSet<String>,
     cap: usize,
+    mut check: impl RequestCheck,
 ) -> WorkerDecisionBatch {
     let mut out = WorkerDecisionBatch::default();
     // key → 問い（記録済みと、この run で受け付けたもの）。
@@ -728,9 +797,11 @@ pub fn prepare_worker_decisions(
             out.rejected.push(reason);
             continue;
         }
+        let asked = check.question(&spec);
         if let Some(question) = used.get(&spec.key) {
             // ADR 2026-12-09-worker-decision-reask D4: 答えを待っている決定の出し直し（key と問いが同じ）は、その答えを待つ。
-            if *question == spec.question && waiting.contains(&spec.key) {
+            // 付記 2026-12-15（pivot-fix7）D1: 記録済みの問いは正規の文なので、正規の文で比べる。
+            if *question == *asked.as_ref().unwrap_or(&spec.question) && waiting.contains(&spec.key) {
                 if !out.waits.contains(&spec.key) {
                     out.waits.push(spec.key.clone());
                 }
@@ -741,7 +812,8 @@ pub fn prepare_worker_decisions(
                 spec.key
             );
             // D3: 同じ key・同じ問いは同じ要求の読み直し（記録済み）。問いが違えば別の要求なので人に出す。
-            if *question != spec.question {
+            // 付記 2026-12-15（pivot-fix7）D1: 記録済みの問いは正規の文なので、正規の文で比べる。
+            if *question != *asked.as_ref().unwrap_or(&spec.question) {
                 lost.push(RejectedRequest {
                     summary: spec_summary(&spec),
                     reason: reason.clone(),
@@ -786,6 +858,14 @@ pub fn prepare_worker_decisions(
             out.rejected.push(reason);
             continue;
         }
+        if let Err(why) = check.verify(&spec) {
+            out.returned.push(format!("decision {}: {why}", spec.key));
+            continue;
+        }
+        if let Some(question) = asked.filter(|q| *q != spec.question) {
+            let original = std::mem::replace(&mut spec.question, question);
+            out.rewritten.push((spec.key.clone(), original));
+        }
         spec.needed_before = targets;
         used.insert(spec.key.clone(), spec.question.clone());
         out.accepted.push(spec);
@@ -813,6 +893,51 @@ pub fn prepare_worker_decisions(
         }
     }
     out
+}
+
+/// R3a: 節点 `task` の worker の要求で新しく開ける決定の数（[`prepare_worker_decisions_verified`] の `cap`）。`rows` は
+/// 木の決定の行で、節点の未回答の残り（`per_plan` から節点の未回答を引く）と木の未回答の残り（`per_tree` から木の
+/// 未回答を引く）の小さい方（ADR-0079 D7。dispatcher の `worker_decisions` から移した同じ計算）。
+pub fn open_decision_room(
+    rows: &[DecisionRow],
+    task: TaskId,
+    per_plan: usize,
+    per_tree: usize,
+) -> usize {
+    let open = rows.iter().filter(|r| r.status == DecisionStatus::Open);
+    let open_node = open.clone().filter(|r| r.task_id == task).count();
+    per_plan
+        .saturating_sub(open_node)
+        .min(per_tree.saturating_sub(open.count()))
+}
+
+/// 照らす物の無い検査（全て通し、問いを替えない）。
+#[cfg(test)]
+struct Unchecked;
+
+#[cfg(test)]
+impl RequestCheck for Unchecked {
+    fn question(&self, _: &DecisionSpec) -> Option<String> {
+        None
+    }
+    fn verify(&mut self, _: &DecisionSpec) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// 照らす物の無い要求の検証（`check` が全て通す [`prepare_worker_decisions_verified`]）。形・指す先・key・上限の
+/// 規則の単体試験の入口。
+#[cfg(test)]
+fn prepare_worker_decisions(
+    field: &serde_json::Value,
+    self_key: Option<&str>,
+    units: &BTreeSet<String>,
+    stages: &BTreeSet<String>,
+    taken: &BTreeMap<String, String>,
+    waiting: &BTreeSet<String>,
+    cap: usize,
+) -> WorkerDecisionBatch {
+    prepare_worker_decisions_verified(field, self_key, units, stages, taken, waiting, cap, Unchecked)
 }
 
 /// `base`、衝突すれば `base-2`, `base-3`, … のうち `used` に無い最初の key。
@@ -991,7 +1116,7 @@ fn bundle_decisions(key: &str, rest: &[DecisionSpec], cap: usize) -> DecisionSpe
 }
 
 /// R3a: worker の `result.json` の本文から `decisions` の欄の値を取り出す。要求が無い（欄が無い・`null`・空の配列・
-/// 本文が JSON でない）ときは `None`。配列でない値もそのまま返す: 型の誤りは [`prepare_worker_decisions`] が受け付けなかった
+/// 本文が JSON でない）ときは `None`。配列でない値もそのまま返す: 型の誤りは [`prepare_worker_decisions_verified`] が受け付けなかった
 /// 要求 1 件にする（ADR 2026-11-21-worker-decisions-fail-closed D2。空にして要求を消さない）。
 pub fn worker_decisions_from_json(text: &str) -> Option<serde_json::Value> {
     let mut value = serde_json::from_str::<serde_json::Value>(text).ok()?;

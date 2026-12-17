@@ -10,8 +10,9 @@
 //! 居ないと判断する:
 //!
 //! 1. **このインスタンスが抱えていない**: `Dispatcher` の `running` / `checking` / `integrating` /
-//!    `reviewing` / `awaiting_children` のどれにもその Task（v2 の WU ならその run）が無い
-//!    （呼び出し側が見る）。
+//!    `reviewing` のどれにもその Task（v2 の WU ならその run）が無い（呼び出し側が見る）。委譲した子を待つ親
+//!    （ADR-0016 M5）は lease も run も持たず、待ちは events から導くので、ここには数えない
+//!    （ADR 2026-12-06-review-children-wait-from-events D5）。
 //! 2. **run を抱えうる他のインスタンスが 1 つも生きていない**（[`holder_gone`]）: `daemon_instances`
 //!    の自分以外の行のうち、`role` が `active` / `draining` で、`drained_at` が無く、`heartbeat_at` が
 //!    `freshness`（ADR-0040 D4 の `3 × tick + lease_grace`）以内で、かつ `pid` のプロセスが生きている

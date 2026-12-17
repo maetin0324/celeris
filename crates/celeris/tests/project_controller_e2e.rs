@@ -15,13 +15,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use support::human_ops::{approve_roadmap, outcome, project_row, reached_grader};
 use support::script_compare::{LONG_DEADLINE, dist_bundle, start_code, start_policy};
 use task_core::project_proposal::{
     self as pp, ProjectAction, ProjectSnapshot, ProposalViolation, SnapshotController,
     SnapshotDecision, SnapshotLimits,
 };
 use task_core::store::{IdempotencyLookup, SqliteStore};
-use task_core::{Event, Project, ProjectId, ProjectStatus, RepoId, StoreError, TaskId, Trigger};
+use task_core::{Event, ProjectId, ProjectStatus, RepoId, StoreError, TaskId, Trigger};
 use task_dispatch::script_policy::PolicyScript;
 use task_ops::project_snapshot::{self as ps, SnapshotContext};
 use time::OffsetDateTime;
@@ -62,23 +63,6 @@ enum Applied {
     Recorded(String),
 }
 
-fn project_row(request: &str, title: &str) -> Project {
-    let now = OffsetDateTime::now_utc();
-    Project {
-        auto_advance: false,
-        slug: None,
-        archived_at: None,
-        paused_from: None,
-        id: ProjectId::new(),
-        title: title.into(),
-        request: request.into(),
-        status: ProjectStatus::Active,
-        workspace: None,
-        created_at: now,
-        updated_at: now,
-    }
-}
-
 impl Harness {
     fn new(test: &'static str, request: &str) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -111,40 +95,17 @@ impl Harness {
 
     /// root の Outcome に、check-verdict を通った grader の判定（`reached`）を置く。
     fn grade(&mut self, root: TaskId, outcome: &str) {
-        self.graders.push((
-            root,
-            pp::SnapshotGrader {
-                outcome_id: outcome.into(),
-                result: pp::GRADER_REACHED.into(),
-                reason_code: None,
-                verdict_sha256: pp::sha256_hex(&format!("{root}:{outcome}")),
-                verdict_ref: format!("artifact:{root}/goal-grader/{outcome}/verdict.json"),
-                not_reached: Vec::new(),
-            },
-        ));
+        self.graders.push((root, reached_grader(root, outcome)));
     }
 
     /// 人が依頼文の block と同じ Outcome の Roadmap を承認する（人の到達の記録は Roadmap の Outcome にだけ書ける）。
     fn approve_roadmap(&self) {
-        let pid = self.project.to_string();
-        let now = OffsetDateTime::now_utc();
-        let spec = |id: &str, acceptance: &[&str], depends_on: &[&str]| {
-            task_core::roadmap::RoadmapOutcomeSpec {
-                id: id.into(),
-                title: id.into(),
-                acceptance: acceptance.iter().map(|a| (*a).to_owned()).collect(),
-                priority: 0,
-                depends_on: depends_on.iter().map(|d| (*d).to_owned()).collect(),
-                dropped: false,
-                checks: Vec::new(),
-            }
-        };
-        let input = task_core::roadmap::RoadmapProposalInput {
-            base_version: None,
-            change_reason: "e2e".into(),
-            outcomes: vec![
-                spec("o1", &["計測 script が 3 回の反復で同じ値を出す"], &[]),
-                spec(
+        approve_roadmap(
+            &self.store,
+            self.project,
+            vec![
+                outcome("o1", &["計測 script が 3 回の反復で同じ値を出す"], &[]),
+                outcome(
                     "o2",
                     &[
                         "報告に p50 と p95 の表がある",
@@ -153,14 +114,9 @@ impl Harness {
                     &["o1"],
                 ),
             ],
-        };
-        self.store
-            .write_tx::<_, task_core::store::RoadmapWriteError, _>(|tx| {
-                let v = SqliteStore::roadmap_propose_tx(tx, &pid, &input, "sha", "human:e2e", now)?;
-                SqliteStore::roadmap_decide_tx(tx, &pid, v.version, true, None, "human:e2e", now)?;
-                Ok(())
-            })
-            .expect("roadmap");
+            "human:e2e",
+            OffsetDateTime::now_utc(),
+        );
     }
 
     /// 人の到達の記録（`POST …/roadmap/outcomes/{oid}/status` と同じ `check_status` → `record_status_tx`）。
@@ -251,7 +207,6 @@ impl Harness {
             effect_state: "applied".into(),
             root_key: None,
             reason_code: None,
-            outcome_id: None,
             request_sha256: snapshot.project.request_sha256.clone(),
             progress_epoch: proposal.gap.progress_epoch,
             at: snapshot.now.clone(),
@@ -264,6 +219,7 @@ impl Harness {
                     self.project,
                     root,
                     &snapshot.outcomes,
+                    snapshot.strategy.as_ref(),
                     self.with_repo,
                 )
                 .expect("launch");
@@ -390,11 +346,12 @@ fn launch(
     project: ProjectId,
     root: &pp::RootSpec,
     outcomes: &[pp::Outcome],
+    strategy: Option<&pp::SnapshotStrategy>,
     repo: Option<RepoId>,
 ) -> Result<(TaskId, bool), String> {
     let store = SqliteStore::open(path).map_err(|e| e.to_string())?;
     let (claim, meta) =
-        ps::launch_root_claim(project, root, outcomes).map_err(|e| e.to_string())?;
+        ps::launch_root_claim(project, root, outcomes, strategy).map_err(|e| e.to_string())?;
     let existing = |found: IdempotencyLookup| match found {
         IdempotencyLookup::Same { task_id, .. } => task_id.parse().map_err(|_| "id".to_owned()),
         IdempotencyLookup::Conflict { task_id } => Err(format!("conflict with {task_id}")),
@@ -623,8 +580,9 @@ async fn project_controller_core_s4_concurrent_events_create_one_root() {
         let path = h.path.clone();
         let project = h.project;
         let outcomes = snapshot.outcomes.clone();
+        let strategy = snapshot.strategy.clone();
         joins.push(std::thread::spawn(move || {
-            launch(&path, project, &root, &outcomes, None)
+            launch(&path, project, &root, &outcomes, strategy.as_ref(), None)
         }));
     }
     let results: Vec<(TaskId, bool)> = joins
@@ -751,7 +709,11 @@ async fn project_controller_core_s6_review_failed_replans_once() {
     handle.shutdown();
 }
 
-/// s7: 基盤の失敗（worker の再試行不可の失敗）→ `wait`（backoff）、起票 0。
+/// s7: 基盤の失敗（worker の再試行不可の失敗。snapshot の `failure_class` は `infra`）で failed の root → 取消と同じ
+/// `root_failed:<root>` の問いを 1 回（規則 `pc/root-ended`）、聞いた後は人の答えを待つ（`pc/root-ended/waiting`）。
+/// 起票 0、CoS 入力 0。failed は終端で dispatcher は再試行しないので、来ない retry を待たない
+/// （ADR 2026-12-06-goal-loop-controller-holder の付記 R1。旧い期待値の `wait`・1800 秒の backoff を置き換えた）。
+/// 名前は raw を読む `scripts/dev/test-project-controller-e2e.sh` が引くので変えない。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn project_controller_core_s7_infra_failure_waits() {
     let test = "project_controller_core_s7_infra_failure_waits";
@@ -775,8 +737,22 @@ async fn project_controller_core_s7_infra_failure_waits() {
     );
     let (snap, raw, _) = h.step(policy.as_ref()).await;
     assert_eq!(snap.roots[0].failure_class.as_deref(), Some("infra"));
-    assert_eq!(kind(&raw), "wait", "{raw}");
-    assert_eq!(raw["action"]["next_wake_after_secs"], 1800);
+    assert_eq!(kind(&raw), "escalate", "{raw}");
+    assert_eq!(raw["explanation"]["rule_id"], "pc/root-ended", "{raw}");
+    assert_eq!(
+        raw["action"]["question_key"],
+        format!("root_failed:{root1}"),
+        "{raw}"
+    );
+    for _ in 0..2 {
+        let (_, raw, _) = h.step(policy.as_ref()).await;
+        assert_eq!(kind(&raw), "wait", "{raw}");
+        assert_eq!(
+            raw["explanation"]["rule_id"], "pc/root-ended/waiting",
+            "{raw}"
+        );
+    }
+    assert_eq!(h.escalations, 1);
     assert_eq!(h.roots().len(), 1);
     assert_eq!(h.cos_inputs, 0);
     handle.shutdown();

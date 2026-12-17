@@ -257,41 +257,56 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// ADR-0016 M5: 子待ちの親を毎 tick 数え直し、全て終端になったら集約 run（M4）か `ReviewPass`（Plan なら `complete_plan`）。
+    /// ADR-0016 M5: 子待ちの親（events から導く。D2）を毎 tick 数え直し、全て終端になったら集約 run（M4）か `ReviewPass`
+    /// （Plan なら `plan.json` を読み直して `complete_plan`。D4）。
     pub(super) fn settle_awaiting_children(&mut self) -> Result<(), DispatchError> {
-        let ids: Vec<TaskId> = self.coord.awaiting_children_tasks();
-        for task_id in ids {
-            let Some(task) = self.store.get(task_id)? else {
-                self.coord.take_awaiting_children(task_id);
+        for task in self.store.list(Some(Status::Reviewing))? {
+            let task_id = task.id;
+            let Some(run_id) =
+                crate::children_wait::review_children_wait(self.store.as_ref(), &task)
+                    .map_err(ops_to_store)?
+            else {
                 continue;
             };
-            if task.status != Status::Reviewing {
-                self.coord.take_awaiting_children(task_id);
-                continue;
-            }
             let pending = pending_children(self.store.as_ref(), task_id).map_err(ops_to_store)?;
             if pending > 0 {
                 continue;
             }
-            let Some(waiting) = self.coord.take_awaiting_children(task_id) else {
-                continue;
-            };
             // ADR-0021 D1: 子が失敗していたら、集約・完了より先に「やり直す or 人に聞く」。health D6.4: policy の
-            // 変更の承認を待った task は review をやり直す（`policy_review`）。
+            // 変更の承認を待った task は review をやり直す（`policy_review`。子待ちでなくなるので `recover_reviews` が拾う）。
             if self.policy_rereview(&task)?
-                || self.escalate_failed_children(&task, &waiting.run_id, &mut Vec::new())?
+                || self.escalate_failed_children(&task, &run_id, &mut Vec::new())?
             {
                 continue;
             }
             if self.needs_aggregate_run(&task)? {
-                self.schedule_aggregate_run(task_id, &waiting.run_id, Vec::new())?;
+                self.schedule_aggregate_run(task_id, &run_id, Vec::new())?;
                 continue;
             }
-            let result = match (task.kind, waiting.plan) {
-                (TaskKind::Plan, Some(plan)) => {
-                    self.complete_plan_with_children(&task, plan, Vec::new())?
+            let plan_check =
+                crate::review::plan_check(self.store.as_ref(), &task, &self.config.genres)
+                    .map_err(ops_to_store)?;
+            let result = match plan_check {
+                Some(check) => {
+                    match crate::review::reread_plan(&task, self.task_dir(&task), &check) {
+                        Ok(plan) => self.complete_plan_with_children(&task, plan, Vec::new())?,
+                        // review 直後の `(true, Plan, None)` と同じく計画をやり直す（D4）。
+                        Err(why) => {
+                            tracing::error!(%task_id, %run_id, %why, "plan of a parent that waited for children is no longer valid; treating as failure");
+                            self.store.apply_transition_with_events(
+                                task_id,
+                                Trigger::ReviewFail,
+                                vec![Event::worker_progress(
+                                    run_id.clone(),
+                                    format!(
+                                        "plan re-check after delegated children finished: {why}"
+                                    ),
+                                )],
+                            )
+                        }
+                    }
                 }
-                _ => self.store.apply_transition_with_events(
+                None => self.store.apply_transition_with_events(
                     task_id,
                     Trigger::ReviewPass,
                     Vec::new(),
@@ -299,7 +314,7 @@ impl Dispatcher {
             };
             match result {
                 Ok(outcome) => {
-                    tracing::info!(%task_id, run_id = %waiting.run_id, next = ?outcome.next, "delegated children finished; parent completed");
+                    tracing::info!(%task_id, %run_id, next = ?outcome.next, "delegated children finished; parent completed");
                 }
                 Err(StoreError::InvalidTransition(e)) => {
                     tracing::warn!(%task_id, error = %e, "parent completion could not be applied");

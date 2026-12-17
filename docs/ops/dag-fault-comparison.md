@@ -176,7 +176,7 @@ DAG の祖先でない node を待たせると scenario に無い依存を足す
 （`celeris-campaign grade`: 評価テストの実行・scheduler 記録との突き合わせ・raw からの数値再計算）が判定する。
 
 - 最初の試行は speedup を捏造した成果物。grader の `recompute` が不合格にする（負の対照を試験で固定）。
-- Celeris: WorkUnit の `checks` が grader。不合格 → 既存の check 不合格の経路（`previous_check_failures` を次の run へ）→
+- Celeris: WorkUnit の `checks` が grader。不合格 → 既存の check 不合格の経路（run の文脈の `previous_run.check_failures` を次の run の prompt の節「前回の run が返された理由」へ）→
   2 回目の run が正しい成果物 → 合格 → task Done。baseline: 同じ成果物の列を同じ grader で検査し、不合格なら同じ node を
   最初から再実行（`Baseline::set_verifier`）。試行上限も同じ（`Grading::max_attempts`）。上限で合格しなければ完遂にしない。
 - 既存の実 case: `real_k3_case_is_graded_independently_on_both_arms` が K3（`k3-locusta-ab-analysis`）の固定 grade-case

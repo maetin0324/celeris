@@ -780,6 +780,12 @@ CoS の `/cos/operations` 経由では、coding または objective・acceptance
 案件と非空 repos が無ければ 422 `repository_required`（task は作成されない）。人の直接 POST は同じ検査で
 `celeris-warning: repository_required: ...` 応答ヘッダを返し、作成は許す。後付けまで実行を待つには `status: "draft"` を指定する。
 
+案件の thread（kind `project`）の CoS の `/cos/operations` 経由の作成は、さらに次を 422 で返す（task は作成されず、`rejected` の監査が残る。
+ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D2。`instructed_by` があっても同じ）。`parent` も `project_id` も無い本文は
+`project_cos_task_needs_project`（detail は `"parent":"<root of this project>"` と案件の `"project_id"` を求める）。組み立てた task が
+dispatcher と同じ matching で振り分け不能なら `project_cos_task_unroutable`（detail は matching の質問の文と、`genre` を外す指示）。
+前者を先に判定する。人の直接 POST と統括 CoS の作成は変わらない。
+
 
 `token_file` 未設定でも 401（`require_admin`。認可は本文の検証より先）。クエリは受けない。
 要求本文は `task_ops::add::NewTaskSpec`（`celerisctl add` の引数と 1:1。`deny_unknown_fields`。§6.2）:
@@ -944,7 +950,8 @@ CoS の `/cos/operations` 経由では、coding または objective・acceptance
 `truncated` / `error` を**あれば**持つ（**追加のみ**。付けないワーカー・導入前のイベントには無い。ADR-0048 D2）。
 
 `worker_policy_violation` は `{run_id, kind, tool, matched, command}`（ADR 2026-10-07-worker-no-subagents-no-llm-cli D5）: worker が
-subagent の道具（`kind = subagent_tool`）・別の LLM CLI（`llm_cli`）・LLM API（`llm_api`）を起動しようとした決定的な検出。警告で
+subagent の道具（`kind = subagent_tool`）・別の LLM CLI（`llm_cli`）・LLM API（`llm_api`）を起動しようとした、または名前の pattern で
+process を止めた（`pattern_kill`。`killall`、`-P` の無い `pkill`。ADR 2026-12-06-worker-no-pattern-kill D2）決定的な検出。警告で
 run は止めない。同じ内容は `worker_progress`（`kind = status`・`error = true`・`msg` が `policy: ` で始まる）にも出る。reviewer には
 `ReviewRequest.policy_violations` として渡る（D6）。
 
@@ -1751,9 +1758,12 @@ mode は `off`（既定）・`dry_run`・`shadow`・`enabled`。`off` の案件�
   - `outcomes[]`: `{id, title, source, recorded, evidence_root_ids[], reached}`。`reached` は人の到達の記録（承認済みの Roadmap の
     `reached`。`POST …/roadmap/outcomes/{oid}/status` だけが書く。controller は記録しない）と条件を満たす root（done・合格・取り込み済み）の
     両方があるときだけ真（判定の I1 と同じ規則）。`outcomes_invalid` は依頼文の block の誤り。
-  - `waiting`: phase が `waiting`・`blocked`・`paused`・`cancelled` のときだけ `{phase, kind, rule_id, details[], decision_id, decided_at}`。
+  - `waiting`: phase が `waiting`・`blocked`・`paused`・`cancelled` のときだけ `{phase, kind, rule_id, details[], decision_id, decided_at, resume_note}`。
     `kind` は `guard`・`authority`・`achievement_unverified`・`script_unavailable`・`invalid_proposal`・`escalation`・`wait`・`paused`・
-    `cancelled`・`other`（最後の判断の規則と効果から）。
+    `cancelled`・`other`（最後の判断の規則と効果から）。`resume_note` は再開の条件の文（問いの通知の本文の末尾と同じ文。正本は
+    `task_core::project_wake::resume_note`）で、最後の判断の効果が `open_escalation` のときだけその `category` から入る。`category` が空・
+    文が空（`guard_budget`。期限は通知の要約が書く）・他の効果（TS の `wait` など）は `null`
+    （[ADR](../../../agent-docs/adr/2026-12-07-controller-wait-resume-note.md)）。画面はこの文を出すだけで判定しない。
   - `authority`: `{launch_root_allowed, launch_root_reason, grants[{id, action_class, scope_kind, scope_ref, expires_at, budget_remaining}]}`
     （生きている許可だけ）。
   - `next_wake`: `{at, backoff_until, pending_kinds[]}`。`budget_limits`: `[project_controller.budget]` の起動時の値。

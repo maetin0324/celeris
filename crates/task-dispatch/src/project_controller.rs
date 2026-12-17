@@ -134,6 +134,17 @@ impl ProjectDecision {
             rule_id: rule_id.into(),
         }
     }
+
+    /// 判断の記録の `next_wake_at` に使う秒。ADR 2026-12-10-evaluation-record-wake D7: 途中評価を行動に写した
+    /// 判断（規則 1d の `pc/checkpoint/act`）は、timer が無ければ 0 秒にして次の tick で判定する。写し済みは記録した
+    /// 判断から導く（`project_snapshot` の D5.3）ので、写しを待っていた規則（9a の cp の枝・9b の次の版の起票）の入力は
+    /// この判断の commit で変わるが、event を残さないので wake が来ない。次の判断は別の規則になり、繰り返さない。
+    pub(crate) fn next_wake_after(&self) -> Option<u64> {
+        if self.rule_id == task_core::project_proposal::CHECKPOINT_ACT_RULE {
+            return Some(self.next_wake_after_secs.unwrap_or(0));
+        }
+        self.next_wake_after_secs
+    }
 }
 
 /// 判定の口（A1）。A3 が TS の `PolicyScript::project_controller` と接続する。`Err` は再試行（backoff）。
@@ -247,6 +258,13 @@ pub(crate) fn wakes_for_event(
         Event::ClusterJobWaitFinished { .. }
         | Event::BrowserWaitResolved { .. }
         | Event::BrowserPrerequisiteResumed { .. } => Some(ProjectWakeKind::ExternalReleased),
+        // ADR 2026-12-10-evaluation-record-wake: 親の途中評価の最終の記録（`parent-evaluation/<判断の id>.json`）。
+        // 試行の記録・他の成果物は起こさない（評価を書く tick が自分を起こし続けない）。
+        Event::ArtifactProduced { artifact, .. }
+            if task_core::parent_checkpoint::evaluation_decision_id(&artifact.name).is_some() =>
+        {
+            Some(ProjectWakeKind::EvaluationRecorded)
+        }
         _ => return Ok(Vec::new()),
     };
     let Some(task) = store.get(task_id).map_err(|e| e.to_string())? else {
@@ -278,7 +296,8 @@ pub(crate) fn wakes_for_event(
         Some(
             k @ (ProjectWakeKind::RootFailed
             | ProjectWakeKind::ReviewFailed
-            | ProjectWakeKind::EvidenceChanged),
+            | ProjectWakeKind::EvidenceChanged
+            | ProjectWakeKind::EvaluationRecorded),
         ) => {
             if task_core::is_root_task(&task) {
                 push(k, task.id);

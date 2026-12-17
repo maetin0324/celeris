@@ -93,6 +93,36 @@ pub struct ReviewRequest {
     /// `ReviewOutput.parent_evaluation` を書く。`None` の `request.json` と reviewer prompt は従来と同じ。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_checkpoint: Option<Box<ParentCheckpointRequest>>,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop D1（reviewer run への入力 2・3）: goal_grader の付く root（controller-holder D2 の
+    /// `GoalGrader::for_task` が `Some` で候補の Outcome が 1 件以上）の final review の run だけが持つ。reviewer は受け入れ条件の
+    /// 判定に加えて、Outcome ごとに `goal-grader/<outcome id>/` の `bundle.json`・`verdict.json` を書く（独立 grader の run）。
+    /// `None` の `request.json` と reviewer prompt は従来と同じ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_grader: Option<Box<GoalGraderReviewRequest>>,
+}
+
+/// ADR 2026-12-07-goal-loop-real-llm-loop D1: reviewer run への goal_grader の入力（dispatcher が決定的に組む。LLM は使わない）。
+/// 束は reviewer が組み、dispatcher は組まない。固定の指示文の本文は `change_rules::review::GOAL_GRADER_INSTRUCTION`
+/// だけにあり、ここには sha256 だけを持つ。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GoalGraderReviewRequest {
+    /// 候補の Outcome（`GoalGrader.outcomes` の順）。
+    pub outcomes: Vec<GoalGraderOutcomeInput>,
+    /// 対象 task の worker の run の id（実装の当事者）。reviewer は束の `task` の出典の `implementers` に文字列を変えずに写す。
+    pub implementers: Vec<String>,
+    /// 固定の指示文の sha256（`change_rules::review::goal_grader_instruction_sha256`）。raw の `summary.json` の
+    /// `grader_instruction_sha256` に写す（D4）。
+    pub instruction_sha256: String,
+}
+
+/// goal_grader の Outcome 1 件（D1 の入力 2）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GoalGraderOutcomeInput {
+    pub outcome_id: String,
+    /// 受け入れ条件の文（Outcome の順）。goal_grader は束の受け入れ条件の文の集合とこれを比べる（`goal_mismatch`）。
+    pub acceptance: Vec<String>,
+    /// 書く先。root の成果物 dir からの相対 `goal-grader/<outcome id>/`。
+    pub dir: String,
 }
 
 /// ADR 2026-11-22-strategy-review-critic D3.4: reviewer への Critic の入力。
@@ -147,7 +177,7 @@ impl RubricItem {
 /// ADR 2026-10-07-worker-no-subagents-no-llm-cli D6: reviewer に見せる検出 1 件（`Event::WorkerPolicyViolation` の写し）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ReviewPolicyViolation {
-    /// `subagent_tool` / `llm_cli` / `llm_api`。
+    /// `subagent_tool` / `llm_cli` / `llm_api` / `pattern_kill`。
     pub kind: String,
     /// 道具名（`Bash` / `command_execution` / `Agent` …）。
     pub tool: String,
@@ -580,10 +610,9 @@ pub struct RunContext {
     /// 「コメント」の節も出ない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<CommentContext>,
-    /// ADR-0044 D2: **直前の run を止めた人のコメント**（次の run の前置きの先頭に
-    /// 「人からの割り込み」として載る）。割り込みの直後の run にだけ入る。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interrupt: Option<String>,
+    /// 直前の run の終わりについてこの run が知ること（人の割り込み・check の不合格・返された理由）。
+    #[serde(default, skip_serializing_if = "PreviousRunContext::is_empty")]
+    pub previous_run: PreviousRunContext,
     /// ADR-0044 D2: この run はコメントを書ける（`{"type":"comment","body":"…"}`）か。
     /// `true` のときだけ前置きに「短い進捗や判断の記録はコメントに書け」の節を出す。
     /// **仕事の run はすべて true** なので、Phase 53 以降、普通の run の前置きにはこの節が必ず入る
@@ -1024,11 +1053,32 @@ pub struct WorkUnitPromptContext {
     /// 無ければ空でプロンプトは変わらない。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_decisions: Vec<String>,
+}
+
+/// `context.previous_run`（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-16（pivot-fix8）D2）: 直前の run の終わりに
+/// ついて次の run が知ること。`task-dispatch` の `previous_run::context` が events から組み立てる。すべて空なら省略され、
+/// プロンプトは変わらない。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PreviousRunContext {
+    /// ADR-0044 D2: **直前の run を止めた人のコメント**（次の run の前置きの先頭に
+    /// 「人からの割り込み」として載る）。割り込みの直後の run にだけ入る。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupt: Option<String>,
     /// ADR-0079 付記 R7-5 D3: この WU の直前の run が `done` を返したのに daemon の `checks` が不合格だったときだけ、
     /// その記録（先頭の行が `cwd: <走らせた所>`、続いて不合格の検査ごとに判定文 1 行）。前置きの
-    /// 「前回の run の check の不合格」節に出す。無ければ空でプロンプトは変わらない。
+    /// 「前回の run が返された理由」節に出す。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub previous_check_failures: Vec<String>,
+    pub check_failures: Vec<String>,
+    /// 直前の run の承認の要求が戦略の文書の検査だけで受け付けられず、書き手に返された理由（違反の全部。
+    /// `task_core::decision::returned_reasons`）。同じ節に出す。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<String>,
+}
+
+impl PreviousRunContext {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// ADR-0072 D9（Phase E1）: 続きの実行に渡す最小限の文脈。前の run の会話・出力の全文は載せない

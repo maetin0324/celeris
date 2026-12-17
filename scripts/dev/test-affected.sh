@@ -432,17 +432,50 @@ if grep -q -E '^scripts/dev/daemon-soak/' "$changed"; then
   ran=1
 fi
 
+# 試験の後片付けと長時間の計測の pattern kill（pkill の -P 以外・killall）の lint（agent-docs/guides/testing.md）。
+# git と awk だけ。lint とその自己試験が変われば自己試験（$TMPDIR の一時 repo）も走らせる。
+if grep -q -E '^(scripts|crates|web)/.*\.(sh|py)$' "$changed"; then
+  echo "test-affected: sh scripts/dev/check-no-pattern-kill.sh を走らせる（理由: scripts/・crates/・web/ の *.sh・*.py の変更）" >&2
+  sh scripts/dev/check-no-pattern-kill.sh
+  if grep -q -E '^scripts/dev/(test-)?check-no-pattern-kill\.sh$' "$changed"; then
+    sh scripts/dev/test-check-no-pattern-kill.sh
+  fi
+  ran=1
+fi
+
 # 長時間 pilot の driver・測定の契約の判定（N1。ADR 2026-11-06-phase5-n1-pilot-measurement-contract）の単体試験。
-# daemon も cargo も使わない（実 daemon の経路は scripts/dev/test-long-horizon-pilot.sh）。
+# daemon も cargo も使わない（実 daemon の経路は scripts/dev/test-long-horizon-pilot.sh。実 daemon と cargo の build が要る
+# long-horizon-pilot/test-pilot-drain.sh もそこで走る）。
 # 一時 daemon の手順（pilot_daemon.py）は 2 つの driver（long-horizon-pilot と parent-eval-blind の対照 pilot）が
 # 共有するので、どちらの driver の変更でも helper と両 driver の試験を走らせる。
 if grep -q -E '^scripts/dev/(long-horizon-pilot|parent-eval-blind)/' "$changed"; then
   echo "test-affected: long-horizon-pilot の単体試験を走らせる（理由: pilot の driver・判定の変更）" >&2
-  for t in test_driver_usage.py test_pilot_gate.py test_pilot_effect.py test_pilot_daemon.py test_pilot_route.py; do
+  for t in test_driver_usage.py test_pilot_gate.py test_pilot_budget.py test_pilot_effect.py test_pilot_daemon.py test_pilot_drain.py test_pilot_route.py; do
     python3 -I -W ignore::ResourceWarning "scripts/dev/long-horizon-pilot/$t"
   done
-  python3 -I -W ignore::ResourceWarning scripts/dev/parent-eval-blind/test_driver.py
+  for t in test_driver.py test_pilot_compare.py test_pilot_score.py test_research.py; do
+    python3 -I -W ignore::ResourceWarning "scripts/dev/parent-eval-blind/$t"
+  done
   sh scripts/dev/long-horizon-pilot/test-git-seed.sh
+  sh scripts/dev/long-horizon-pilot/test-stub-reviewer.sh
+  ran=1
+fi
+
+# 実 LLM の pilot の launcher の拒否の順（承認の門が --llm-config・--cos-route の検査と cargo build より先）。daemon も
+# cargo build も起こさず数秒で終わる。launcher の順の回帰は以前は test-long-horizon-pilot.sh（一時 daemon・約 1050 秒。
+# test-affected も release gate も走らせない）でしか見つからなかった。
+if grep -q -E '^scripts/dev/(long-horizon-pilot-llm\.sh|long-horizon-pilot/)' "$changed"; then
+  echo "test-affected: bash scripts/dev/long-horizon-pilot/test-launcher-refusals.sh を走らせる（理由: 実 LLM の pilot の launcher の変更）" >&2
+  bash scripts/dev/long-horizon-pilot/test-launcher-refusals.sh
+  ran=1
+fi
+
+# launcher の事前の確認（ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D4）: 本物の daemon の LLM 0 の worker の run が
+# daemon と同じ build の celerisctl で strategy check を流せないとき、試行を起こさずに終わる。launcher と同じ cargo build（4 つの
+# bin）と一時 daemon を使い、10 秒ほどで終わる（build が済んでいれば）。test-launcher-refusals.sh は build より前の拒否だけを見る。
+if grep -q -E '^scripts/dev/(long-horizon-pilot-llm\.sh|long-horizon-pilot/(worker_env_probe|test_worker_env_probe|pilot_daemon|stub_harness)\.py)$' "$changed"; then
+  echo "test-affected: python3 -I scripts/dev/long-horizon-pilot/test_worker_env_probe.py を走らせる（理由: launcher の事前の確認の変更）" >&2
+  python3 -I -W ignore::ResourceWarning scripts/dev/long-horizon-pilot/test_worker_env_probe.py
   ran=1
 fi
 

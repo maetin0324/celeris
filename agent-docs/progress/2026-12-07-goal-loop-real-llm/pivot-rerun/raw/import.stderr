@@ -1,0 +1,5 @@
+import.sh: driver copy agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/bundle.json s1: sha256 ok
+import.sh: not copied agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/bundle.json s2: artifact の出典（repos/trial-repo/out/o1.txt）は --out に無い
+import.sh: driver copy agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/bundle.json s_code: sha256 ok
+import.sh: driver copy agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/bundle.json s_out: sha256 ok
+import.sh: driver copy agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/bundle.json s_raw: sha256 ok

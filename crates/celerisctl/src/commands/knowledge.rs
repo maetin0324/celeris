@@ -172,13 +172,18 @@ pub(crate) fn root_of(args: &RootArgs) -> PathBuf {
 }
 
 fn configured_root(explicit: Option<&Path>) -> Option<PathBuf> {
+    load_config(explicit).map(|c| c.knowledge.root)
+}
+
+/// 設定ファイル（`explicit` > `CELERIS_CONFIG` > 既定の path）。読めない・壊れている設定は「無い」と同じ（コンテナの中には
+/// 設定が無い）。`strategy check` も足回りの root をここから読む。
+pub(crate) fn load_config(explicit: Option<&Path>) -> Option<celeris::Config> {
     let path = explicit
         .map(Path::to_path_buf)
         .or_else(|| std::env::var_os("CELERIS_CONFIG").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG));
     let path = task_core::expand_home(&path, task_core::home_dir().as_deref());
-    // 読めない・壊れている設定は「無い」と同じ（コンテナの中には設定が無い）。
-    celeris::Config::load(&path).ok().map(|c| c.knowledge.root)
+    celeris::Config::load(&path).ok()
 }
 
 /// ADR 2026-11-12-knowledge-usage-per-run D1: KB の操作の入口で 1 回を数える（env

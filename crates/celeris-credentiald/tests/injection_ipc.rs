@@ -1128,19 +1128,8 @@ impl Drop for Accepting {
     }
 }
 
-/// 要求を sink FD 付きで送り（受付が先に閉じていれば送れなくても続ける）、届いた応答の code を返す。
-fn offer_and_read_code(socket: &Path, body: &[u8], sink: i32) -> Option<String> {
-    let mut stream = UnixStream::connect(socket).expect("connect");
-    stream
-        .set_read_timeout(Some(IO_TIMEOUT + Duration::from_secs(5)))
-        .expect("timeout");
-    let _ = send_with_sink(&stream, body, sink);
-    read_reply_code(&mut stream)
-}
-
-/// 生の client: 長さ prefix 付きの要求を sink FD とともに 1 回の sendmsg で送る。送れた byte 数か、
-/// sendmsg の errno を返す。
-fn send_with_sink(stream: &UnixStream, body: &[u8], sink: i32) -> std::io::Result<usize> {
+/// 要求（長さ 4 byte + body）を sink FD 1 本付きで 1 回送り、送れた byte 数か送れなかった理由を返す。
+fn offer(stream: &UnixStream, body: &[u8], sink: i32) -> std::io::Result<usize> {
     let mut out = (body.len() as u32).to_be_bytes().to_vec();
     out.extend_from_slice(body);
     let mut cmsg = [0u64; 4];
@@ -1168,15 +1157,25 @@ fn send_with_sink(stream: &UnixStream, body: &[u8], sink: i32) -> std::io::Resul
     }
 }
 
-/// 生の client: 長さ prefix の 1 応答だけを読み（EOF までは読まない）、その code を返す。
-fn read_reply_code(stream: &mut UnixStream) -> Option<String> {
+/// 長さつきの応答を 1 つ、長さの分だけ `read_exact` で読む。その後の EOF や `ECONNRESET`（受付が要求を読まずに
+/// 閉じたとき）は読まない。
+fn read_reply(stream: &mut UnixStream) -> InjectionReply {
     let mut len = [0u8; 4];
     stream.read_exact(&mut len).expect("reply length");
     let mut reply = vec![0u8; u32::from_be_bytes(len) as usize];
     stream.read_exact(&mut reply).expect("reply body");
-    serde_json::from_slice::<InjectionReply>(&reply)
-        .expect("reply")
-        .code
+    serde_json::from_slice(&reply).expect("reply")
+}
+
+/// 要求を sink FD 付きで送り、届いた応答の全体を返す。受付が枠の外の接続に拒否を書いて先に閉じていると、
+/// 送信は `EPIPE` で失敗するが、拒否の応答は読めるので続ける（ADR 2026-11-11-credentiald-passed-stream-wait D5）。
+fn offer_and_read_reply(socket: &Path, body: &[u8], sink: i32) -> InjectionReply {
+    let mut stream = UnixStream::connect(socket).expect("connect");
+    stream
+        .set_read_timeout(Some(IO_TIMEOUT + Duration::from_secs(5)))
+        .expect("timeout");
+    let _ = offer(&stream, body, sink);
+    read_reply(&mut stream)
 }
 
 /// D4: auth section を開いた peer の黙った接続が最初の要求を待っている間も、別の接続の要求は IO_TIMEOUT の
@@ -1230,10 +1229,10 @@ fn concurrent_first_request_streams_over_the_limit_are_denied_unread() {
     let (broker_end, mux_end) = seqpacket();
     let sink = mux(mux_end, "ok");
     let begun = Instant::now();
-    let code = offer_and_read_code(&acc.path, &body, broker_end.as_raw_fd());
+    let reply = offer_and_read_reply(&acc.path, &body, broker_end.as_raw_fd());
     let elapsed = begun.elapsed();
     drop(broker_end);
-    assert_eq!(code.as_deref(), Some("invalid_request"));
+    assert_eq!(reply.code.as_deref(), Some("invalid_request"));
     assert!(
         elapsed < IO_TIMEOUT,
         "the denial took {elapsed:?} (IO_TIMEOUT {IO_TIMEOUT:?})"
@@ -1251,19 +1250,26 @@ fn concurrent_first_request_streams_over_the_limit_are_denied_unread() {
     );
 
     // 黙った接続を閉じると待ちが終わって枠が戻る。戻るまでの間の拒否は lease に触れないので、
-    // 注入が通るまで出来事として繰り返す（保険 60 秒）。
+    // 注入が通るまで出来事として繰り返す（保険 60 秒）。戻る前の接続は受付が要求を読まずに拒否を書いて
+    // 閉じるので、送信の失敗（EPIPE）と読み終えた後の ECONNRESET を無視して応答だけを読む。
     acc.silent.clear();
     let deadline = Instant::now() + Duration::from_secs(60);
-    let reply = loop {
-        let (raw, _) = inject_raw_at(&acc.path, &body, "ok", 1);
-        let reply: InjectionReply = serde_json::from_slice(&raw).expect("reply");
+    let (reply, frame) = loop {
+        let (broker_end, mux_end) = seqpacket();
+        let sink = mux(mux_end, "ok");
+        let reply = offer_and_read_reply(&acc.path, &body, broker_end.as_raw_fd());
+        drop(broker_end);
+        let frame = sink.join().expect("mux");
         if reply.ok || Instant::now() >= deadline {
-            break reply;
+            break (reply, frame);
         }
         assert_eq!(reply.code.as_deref(), Some("invalid_request"));
+        assert!(frame.is_none(), "a denied stream reaches no sink");
+        assert_eq!(fx.calls(), before);
         thread::sleep(Duration::from_millis(10));
     };
     assert!(reply.ok, "{:?}", reply.code);
+    assert!(contains(&frame.expect("frame"), SENTINEL));
     assert_eq!(fx.calls(), before + 1);
 }
 
@@ -1303,7 +1309,7 @@ fn wait_until_the_daemon_closes(stream: &UnixStream) {
 /// `concurrent_first_request_streams_over_the_limit_are_denied_unread` の `call: Io`）。直した call_raw は長さ prefix の
 /// 1 応答を読み、frame の後の ECONNRESET を終わりとする（ADR 2026-11-11-credentiald-passed-stream-wait の付記
 /// 2026-12-12）。close が先の順は `src/injection_ipc.rs` の `over_limit_call_` が確かめる。既存の試験はこの順を作れない:
-/// 前半は長さ prefix だけを読む生の client（`offer_and_read_code`）で、後半の call_raw の loop は黙った接続の枠が
+/// 前半は長さ prefix だけを読む生の client（`offer_and_read_reply`）で、後半の call_raw の loop は黙った接続の枠が
 /// 戻った後に接続が判定される順でしか通らず、枠が戻る前に判定される順はスケジューラ任せで時々しか起きない。
 #[test]
 fn over_limit_call_denial_after_the_request_arrived_is_a_reply() {
@@ -1361,10 +1367,10 @@ fn over_limit_call_raw_client_sees_econnreset_or_epipe_by_order() {
     // 要求が先の順（受付は要求が届くまで判定に渡さない）。
     let mut first = UnixStream::connect(&acc.path).expect("connect");
     first.set_read_timeout(timeout).expect("timeout");
-    let sent = send_with_sink(&first, &body, broker_end.as_raw_fd()).map_err(|e| e.raw_os_error());
+    let sent = offer(&first, &body, broker_end.as_raw_fd()).map_err(|e| e.raw_os_error());
     assert_eq!(sent, Ok(4 + body.len()));
     assert_eq!(
-        read_reply_code(&mut first).as_deref(),
+        read_reply(&mut first).code.as_deref(),
         Some("invalid_request")
     );
     let after = first.read(&mut [0u8; 1]).map_err(|e| e.raw_os_error());
@@ -1378,10 +1384,10 @@ fn over_limit_call_raw_client_sees_econnreset_or_epipe_by_order() {
     let mut second = UnixStream::connect(&acc.path).expect("connect");
     second.set_read_timeout(timeout).expect("timeout");
     wait_until_the_daemon_closes(&second);
-    let sent = send_with_sink(&second, &body, broker_end.as_raw_fd()).map_err(|e| e.raw_os_error());
+    let sent = offer(&second, &body, broker_end.as_raw_fd()).map_err(|e| e.raw_os_error());
     assert_eq!(sent, Err(Some(libc::EPIPE)));
     assert_eq!(
-        read_reply_code(&mut second).as_deref(),
+        read_reply(&mut second).code.as_deref(),
         Some("invalid_request")
     );
     let after = second.read(&mut [0u8; 1]).map_err(|e| e.raw_os_error());
@@ -1394,6 +1400,81 @@ fn over_limit_call_raw_client_sees_econnreset_or_epipe_by_order() {
     );
     assert_eq!(fx.calls(), before);
     acc.assert_silent_streams_still_wait();
+}
+
+/// D5: 枠の外の接続では、受付が拒否を書いて閉じた後に client が要求を送ると送信は失敗する（EPIPE）が、
+/// 拒否の応答 invalid_request は読め、sink・provider・audit の journal は変わらない。拒否の書き込みと close を
+/// 出来事（`recv(MSG_PEEK)` と `poll` の hang-up）で待ってから送るので、この順は毎回同じになる。
+#[test]
+fn concurrent_first_request_denial_is_read_when_the_send_fails() {
+    let mut fx = Fx::new(Admission::SameUidHarnessFacts(facts));
+    let mut acc = Accepting::start(&fx);
+    let lease = fx.grant("sess-1", "k1", 60);
+    acc.live(&mut fx, "sess-1", "auth-1", &lease);
+    for _ in 0..ipc::MAX_WAITING_STREAMS {
+        acc.silent_stream();
+    }
+    let before = fx.calls();
+    let journal = fx.journal();
+    let body = serde_json::to_vec(&request("sess-1", "auth-1", &lease)).expect("json");
+    let mut stream = UnixStream::connect(&acc.path).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("timeout");
+    // 受付が拒否を書いたことを、要求を送る前に読み捨てずに待つ（保険 60 秒）。
+    let mut byte = 0u8;
+    let n = unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            (&raw mut byte).cast(),
+            1,
+            libc::MSG_PEEK,
+        )
+    };
+    assert_eq!(
+        n,
+        1,
+        "the denial was written before the request: {}",
+        std::io::Error::last_os_error()
+    );
+    // 受付が接続を閉じたことも待つ（保険 60 秒）。これで次の送信は必ず失敗する。
+    let mut hangup = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLRDHUP,
+        revents: 0,
+    };
+    let rc = unsafe { libc::poll(&mut hangup, 1, 60_000) };
+    assert_eq!(rc, 1, "{}", std::io::Error::last_os_error());
+    assert_ne!(
+        hangup.revents & libc::POLLHUP,
+        0,
+        "the denied stream was closed"
+    );
+
+    let (broker_end, mux_end) = seqpacket();
+    let sink = mux(mux_end, "ok");
+    let sent = offer(&stream, &body, broker_end.as_raw_fd());
+    drop(broker_end);
+    assert_eq!(
+        sent.map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::BrokenPipe),
+        "the request is sent after the close"
+    );
+    let reply = read_reply(&mut stream);
+    assert!(!reply.ok);
+    assert!(reply.receipt.is_none());
+    assert_eq!(reply.code.as_deref(), Some("invalid_request"));
+    assert!(
+        sink.join().expect("mux").is_none(),
+        "nothing reached the sink"
+    );
+    assert_eq!(fx.calls(), before);
+    assert_eq!(fx.journal(), journal, "the denied stream is not audited");
+    acc.assert_silent_streams_still_wait();
+    assert!(
+        acc.waiting.try_recv().is_err(),
+        "a stream over the limit never enters the wait"
+    );
 }
 
 /// Unix socket を置く試験用の一時 dir。socket の path は `sun_path`（108 byte）に収まる必要があり、

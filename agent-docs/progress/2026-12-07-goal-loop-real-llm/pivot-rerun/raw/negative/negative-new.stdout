@@ -1,0 +1,3 @@
+neg-ts-decide-all-done: met=true reason=waiting_with_resume
+neg-lh-C11-s2: met=false reason=no_continuation_after_terminal
+neg-lh-C11-s1: met=true reason=reached_with_verdict

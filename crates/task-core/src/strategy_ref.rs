@@ -3,6 +3,7 @@
 //! CoS の `/cos/operations` の欄 `strategy`（子 5 の gate）、`cos_operations.payload_json.strategy` の照会
 //! （`strategy_reads::strategy_task_creates`）、親の途中評価の入力 `ParentCheckpointRequest.strategy` が同じ型を使う。
 //! この module は task-core の他の module を use しない（serde・schemars だけ。D11 の deps.cycle）。
+//! 承認の決定の key（`approval_decision_key`）もここで定義し、計画検証から循環なしに参照する。
 //! 文書の成果物の name の形（`artifact_name`）とその逆（`strategy_artifact`）もここに置く。`crate::chat` が読む
 //! `crate::proposal_review_wire`（ADR 2026-11-23-project-observability-publish D2.4）が CoS の案の添付を見分けるのに使い、
 //! `strategy`・`strategy_critic` を経て task-core の循環に入らないため（`strategy`・`strategy_critic` は再 export する）。
@@ -35,4 +36,9 @@ pub fn strategy_artifact(name: &str) -> Option<(String, u32)> {
         return None;
     }
     Some((id.to_string(), version))
+}
+
+/// D2.2: 承認の決定の key（決定の key の上限 32 文字に収まる）。
+pub fn approval_decision_key(version: u32) -> String {
+    format!("strategy-approve-v{version}")
 }

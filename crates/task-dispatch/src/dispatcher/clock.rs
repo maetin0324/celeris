@@ -1,6 +1,6 @@
-//! dispatcher の時計（試験は `test_hooks.now` / `test_hooks.policy_clock` で差し替える）と、tick の外の git の待ち方の
-//! 切替の読み口（`git_wait_here`。試験は `test_hooks.git_off_tick`）、repair の完了処理の git の上限の読み口（`repair_git_limits`。
-//! 試験は `test_hooks.repair_git_limits`）。`TestHooks` を読む口はこの file に集める。
+//! dispatcher の時計（試験は `test_hooks.now` / `test_hooks.policy_clock` で差し替える。`now` は feature `test-clock` でも有効）と、
+//! tick の外の git の待ち方の切替の読み口（`git_wait_here`。試験は `test_hooks.git_off_tick`）、repair の完了処理の git の上限の読み口
+//! （`repair_git_limits`。試験は `test_hooks.repair_git_limits`）。`TestHooks` を読む口はこの file に集める。
 
 use super::*;
 use crate::repair_finish::{GIT_LIMITS, GitLimits};
@@ -32,9 +32,9 @@ pub(super) fn repair_git_limits(dispatcher: &Dispatcher) -> GitLimits {
 
 impl Dispatcher {
     pub(super) fn now_utc(&self) -> OffsetDateTime {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-clock"))]
         if let Some(clock) = &self.test_hooks.now {
-            return *clock.lock().expect("test clock mutex");
+            return *clock.lock().unwrap_or_else(|e| e.into_inner());
         }
         OffsetDateTime::now_utc()
     }

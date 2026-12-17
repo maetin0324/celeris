@@ -182,6 +182,9 @@ async fn unblocks_cos_task_create_writes_the_link_in_the_audited_transaction() {
     env.store
         .chat_run_record_policy("run-unblocks", "1", "test")
         .expect("policy");
+    // The project CoS names its project (pivot-fix3 D2(i)).
+    let mut fix_body = body("the fix", &[waiting.to_string()]);
+    fix_body["project_id"] = json!(common::thread_project(&env.store, &thread));
     let created = send(
         &app,
         post_json_with(
@@ -194,7 +197,7 @@ async fn unblocks_cos_task_create_writes_the_link_in_the_audited_transaction() {
                 "request": {
                     "method": "POST",
                     "path": "/api/v1/tasks",
-                    "body": body("the fix", &[waiting.to_string()]),
+                    "body": fix_body,
                 },
             }),
             &[("authorization", bearer.as_str())],

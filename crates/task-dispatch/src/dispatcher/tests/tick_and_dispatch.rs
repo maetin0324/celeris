@@ -728,7 +728,7 @@ async fn a_human_comment_interrupts_the_running_run_and_the_next_run_carries_it(
     );
     let second = &contexts[1];
     assert_eq!(
-        second.interrupt.as_deref(),
+        second.previous_run.interrupt.as_deref(),
         Some("方針を変えたい。まず設計を書いて"),
         "次の run に割り込みが渡る"
     );
@@ -738,7 +738,10 @@ async fn a_human_comment_interrupts_the_running_run_and_the_next_run_carries_it(
         task_core::CommentAuthorKind::Human
     );
     assert!(second.comments_enabled, "ワーカー run はコメントを書ける");
-    assert!(contexts[0].interrupt.is_none(), "1 回目には割り込みが無い");
+    assert!(
+        contexts[0].previous_run.interrupt.is_none(),
+        "1 回目には割り込みが無い"
+    );
 
     // 前置きの先頭に「人からの割り込み」として出る。
     let preamble = task_worker::preamble::render(second, "artifacts");

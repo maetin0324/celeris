@@ -1,0 +1,11 @@
+{
+ "schema": "celeris.long-horizon-pilot-gate/1",
+ "g7": "fail",
+ "verdict": "unknown",
+ "cos_runs": 49,
+ "cos_usage_null": 0,
+ "cos_not_launched": 0,
+ "cos_drain_timeout": 0,
+ "missing": [],
+ "approval_id": "item5-real-llm"
+}

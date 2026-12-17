@@ -7,6 +7,7 @@ P1-I（`crates/celeris/tests/long_run_soak.rs`）は `build_dispatcher` の disp
   run      1 条件を走らせ、`samples.jsonl`（schema celeris.daemon-soak/1）と `ops.jsonl` を書く。
   summary  1 つ以上の run の dir を集計し、`summary.json`・`summary.md` を書く（本番の観測と同じ式・同じ経過秒）。
   plan     24/72 時間の実施の範囲（時間・条件・host・停止条件・承認の雛形）を出す。何も起こさない。
+  stop     `--out`（またはその親の dir）の下の pid file（`driver.pid`）に記録した driver だけに SIGTERM を送り、終わるまで待つ。
 
 境界（ADR 2026-11-05-phase4-p4f-daemon-soak）:
 - LLM を呼ばない（fake harness は `soak_harness.py`）。外部ネットワークに出ない（API は 127.0.0.1）。
@@ -14,8 +15,11 @@ P1-I（`crates/celeris/tests/long_run_soak.rs`）は `build_dispatcher` の disp
 - `--secs` が [SHORT_LIMIT_SECS]（1 時間）を超える run は、人の承認の file（`--approval`）が要る。Celeris の worker の
   run の中（`CELERIS_RUN_ID` がある）では、承認があっても 1 時間を超える run を起こさない。
 - 自動停止: 壁時計・RSS の上限・disk の空き・DB の大きさ・daemon の終了・API の連続の失敗。止めた理由は `ops.jsonl` の
-  最後の行（`step = "stop"`）と summary に残る。driver が SIGTERM を受けたとき（`pkill` など）も止まる理由
+  最後の行（`step = "stop"`）と summary に残る。driver が SIGTERM を受けたとき（`daemon-soak.sh stop`）も止まる理由
   `terminated` を書き、daemon を止め、daemon の log を `--out` に写してから終わる。
+- 止めるのは記録した PID だけ: run は起動の直後に自分の PID・/proc の開始時刻・boot id を `--out/driver.pid` に書き、
+  stop はその 3 つが一致する process にだけ pidfd で SIGTERM を送る。名前・pattern で process を探して止めない
+  （2026-11-06 の 24 時間 soak は別 task の worker の pattern kill で 9.6 時間で切れた。N2）。
 - CPU を焼かない: 負荷は task の投入（既定 10 秒に 1 件）と chat（既定 5 分に 1 通）で決め、tick は 100 ms。
 """
 import argparse
@@ -91,6 +95,94 @@ class Terminated(Exception):
 
 def raise_terminated(signum, frame):
     raise Terminated()
+
+
+PID_FILE = "driver.pid"
+
+
+def boot_id():
+    return pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def proc_identity(pid):
+    """(/proc の開始時刻 [clock tick], 状態の 1 文字)。process が無ければ None。"""
+    try:
+        text = pathlib.Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    # comm は括弧の中で空白・括弧を含みうるので最後の ')' の後から数える（field 3 = state、field 22 = starttime）。
+    rest = text[text.rindex(")") + 2:].split()
+    return int(rest[19]), rest[0]
+
+
+def write_pid_file(path, pid):
+    """pid の process を同定する PID・開始時刻・boot id を path に書く（stop が照合する）。"""
+    ident = proc_identity(pid)
+    if ident is None:
+        raise RuntimeError(f"process {pid} is not running")
+    cmdline = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    doc = {"pid": pid, "start_ticks": ident[0], "boot_id": boot_id(),
+           "cmdline": [c.decode(errors="replace") for c in cmdline if c]}
+    path = pathlib.Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
+
+
+def recorded_alive(doc):
+    """pid file の process が今も同じ process として動いているか（PID の再利用と再起動を開始時刻と boot id で除く。zombie は終わった扱い）。"""
+    if doc.get("boot_id") != boot_id():
+        return False
+    ident = proc_identity(doc["pid"])
+    return ident is not None and ident[0] == doc["start_ticks"] and ident[1] != "Z"
+
+
+def read_pid_file(path):
+    doc = json.loads(pathlib.Path(path).read_text())
+    if not isinstance(doc.get("pid"), int) or not isinstance(doc.get("start_ticks"), int):
+        raise ValueError("pid and start_ticks must be integers")
+    return doc
+
+
+def stop_recorded(out, wait_secs=120.0, poll=0.2):
+    """out（run の dir か、daemon-soak.sh の --out）の下の pid file の driver だけに SIGTERM を送り、終わるまで待つ。
+
+    返り値は (pid file, pid, 結果) の list。結果は signalled→stopped・still running・not running・unreadable。
+    """
+    out = pathlib.Path(out)
+    results = []
+    for f in sorted({*out.glob(PID_FILE), *out.glob(f"*/{PID_FILE}")}):
+        try:
+            doc = read_pid_file(f)
+        except (OSError, ValueError) as e:
+            results.append([f, None, f"unreadable ({e})", None])
+            continue
+        try:
+            # pidfd を先に開き、開いた後で同定する。以後の signal は PID が再利用されても別の process に届かない。
+            fd = os.pidfd_open(doc["pid"])
+        except ProcessLookupError:
+            results.append([f, doc["pid"], "not running", None])
+            continue
+        try:
+            if not recorded_alive(doc):
+                results.append([f, doc["pid"], "not running", None])
+                continue
+            signal.pidfd_send_signal(fd, signal.SIGTERM)
+        finally:
+            os.close(fd)
+        results.append([f, doc["pid"], "signalled", doc])
+    deadline = time.monotonic() + wait_secs
+    while True:
+        waiting = [r for r in results if r[2] == "signalled" and recorded_alive(r[3])]
+        for r in results:
+            if r[2] == "signalled" and r not in waiting:
+                r[2] = "stopped"
+        if not waiting or time.monotonic() >= deadline:
+            break
+        time.sleep(poll)
+    for r in waiting:
+        r[2] = "still running"
+    return [tuple(r[:3]) for r in results]
 
 
 def production_path(path):
@@ -548,9 +640,6 @@ rules = [{{ harness = "claude_code", required_capabilities = [] }}]
         failures = 0
         killed = a.kill_at <= 0
         reason = None
-        # SIGTERM の既定の動作は process を即座に終わらせ、stop の記録と daemon の log の回収が残らない
-        # （N2: 2026-11-06 の 24 時間 soak は別 task の pkill で 9.6 時間で切れ、log を失った）。
-        signal.signal(signal.SIGTERM, raise_terminated)
         try:
             while True:
                 now = time.time()
@@ -806,14 +895,42 @@ def cmd_run(a):
     if production_path(a.state) or production_path(a.out):
         print("daemon-soak: refused: --state/--out must not be under production paths", file=sys.stderr)
         return 2
+    pid_file = pathlib.Path(a.out) / PID_FILE
+    if pid_file.exists():
+        try:
+            live = recorded_alive(read_pid_file(pid_file))
+        except (OSError, ValueError):
+            live = False
+        if live:
+            print(f"daemon-soak: refused: a driver recorded in {pid_file} is still running", file=sys.stderr)
+            return 2
+    # SIGTERM の既定の動作は process を即座に終わらせ、stop の記録と daemon の log の回収が残らない
+    # （N2: 2026-11-06 の 24 時間 soak は別 task の pkill で 9.6 時間で切れ、log を失った）。PID を記録する前に受ける。
+    signal.signal(signal.SIGTERM, raise_terminated)
     soak = Soak(a)
+    write_pid_file(pid_file, os.getpid())
     soak.op("gate", ok=ok, reason=why, approval=approval)
     try:
         reason = soak.run()
+    except Terminated:  # 標本の loop の前（setup の途中）に止められた
+        reason = "terminated"
+        soak.op("stop", reason=reason, phase="setup")
     finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         soak.stop()
         shutil.rmtree(soak.secret_dir, ignore_errors=True)
+        pid_file.unlink(missing_ok=True)
     return 0 if reason in ("wall", "interrupted") else 1
+
+
+def cmd_stop(a):
+    results = stop_recorded(a.out, a.wait)
+    if not results:
+        print(f"daemon-soak: stop: no {PID_FILE} under {a.out}", file=sys.stderr)
+        return 2
+    for f, pid, state in results:
+        print(f"daemon-soak: stop: {f}: pid {pid}: {state}")
+    return 1 if any(s == "still running" or s.startswith("unreadable") for _, _, s in results) else 0
 
 
 def main(argv=None):
@@ -849,8 +966,11 @@ def main(argv=None):
     s.add_argument("--markdown", required=True)
     pl = sub.add_parser("plan")
     pl.add_argument("--hours", type=float, default=24)
+    st = sub.add_parser("stop")
+    st.add_argument("out", help="run の --out か、daemon-soak.sh の --out（その下の <label>-<cond>/driver.pid を読む）")
+    st.add_argument("--wait", type=float, default=120.0, help="SIGTERM の後に driver の終了を待つ秒数")
     a = p.parse_args(argv)
-    return {"run": cmd_run, "summary": cmd_summary, "plan": cmd_plan}[a.cmd](a)
+    return {"run": cmd_run, "summary": cmd_summary, "plan": cmd_plan, "stop": cmd_stop}[a.cmd](a)
 
 
 if __name__ == "__main__":

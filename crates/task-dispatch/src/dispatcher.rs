@@ -58,7 +58,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use task_core::plan::{PlanLimits, PlanOutput, materialize_logging};
+use task_core::plan::{PlanOutput, materialize_logging};
 use task_core::report::{HEADLINE_MAX_CHARS, first_line, truncate_chars};
 use task_core::{
     AccountAdapter, ArtifactRef, Check, DelegateTask, DelegationLimits, Event, GenreSpec,
@@ -93,9 +93,7 @@ use crate::accounts::{
     AccountBook, AccountCandidate, AccountCheckRecord, AccountCooldownReason, ExcludedReason,
     ObservationSource, account_cooldown_for_failure, cooldown_for_failure, evaluate,
 };
-use crate::execution_coordination::{
-    AwaitingChildren, CheckingEntry, ExecutionCoordination, IntegrationEntry,
-};
+use crate::execution_coordination::{CheckingEntry, ExecutionCoordination, IntegrationEntry};
 use crate::policy::{ProviderId, ProviderOutcome};
 use crate::routing_runtime::RoutingRuntime;
 use crate::run_supervisor::{
@@ -109,6 +107,9 @@ mod clock;
 mod cluster_job_wait;
 mod credential_gate;
 mod lane_assist;
+#[cfg(any(test, feature = "test-clock"))]
+#[path = "dispatcher/tests/hooks.rs"]
+pub mod test_hooks;
 mod tick_steps;
 pub use crate::cluster_runtime::{ClusterJobPollRequest, ClusterJobPoller, ssh_cluster_job_poller};
 pub use cluster_job_wait::{ClusterJobNotice, ClusterJobNoticeOutcome};
@@ -122,6 +123,8 @@ mod cluster;
 mod continuation_session;
 pub mod cos_chat;
 mod cron_tick;
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: run の PATH の先頭に daemon の exe の dir（CoS と local の worker の run）。
+mod daemon_path;
 mod decision_log_wire;
 mod dispatch_run;
 mod eval_trials;
@@ -157,9 +160,6 @@ mod variant_pin;
 use sinks::{ReviewerSink, StoreSink};
 mod work_units;
 use crate::wu_prepare::{WorkUnitWorkspace, WuPrepareError};
-
-#[cfg(test)]
-use work_units::previous_check_failure_lines;
 use work_units::{WorkUnitCheckFailure, WorkUnitCheckRun};
 /// tick の外で終わった仕事の完了（`drain_completions` が受ける）。
 mod completion;
@@ -231,18 +231,7 @@ const LIVENESS_CHECK_INTERVAL_SECS: i64 = 30;
 const MAX_PLANNER_ATTEMPTS: usize = 2;
 
 use task_ops::tree_plan::{TreePlanOutcome, is_tree_plan_limit_error, relaxed_tree_plan_limits};
-
-/// ADR-0079 D7（Phase R3a）: worker が `result.json` の `decisions` で出した決定の要求を記録する材料
-/// （`Dispatcher::worker_decisions`）。
-struct WorkerDecisions {
-    /// `DecisionRequested`（path 付き）と、捨てた要素・束ねた旨の進行の 1 行。決定が指した他の unit の止めは含めない
-    /// （書き込みの `task_ops::decision::hold::write_raised` が transaction の中で読んだ unit から組む）。
-    events: Vec<Event>,
-    /// `needed_before: self` の決定か答え待ちの決定の出し直し（ADR 2026-12-09 D4）がある（leaf は止め、atomic は節点を止める）。
-    self_hold: bool,
-    /// 待つ決定の数: 記録する決定（束ねた後。受け付けなかった要求のまとめを含む）と、出し直しで待つ既にある決定。
-    count: usize,
-}
+use tree_units::WorkerDecisions;
 
 /// tick の中の 1 段階がこれを超えたら `warn`（ADR-0015 D2。遅いのが DB かファイルかを切り分ける）。
 const SLOW_STEP: Duration = Duration::from_millis(500);
@@ -381,8 +370,8 @@ fn parse_rfc3339(s: &str) -> Option<OffsetDateTime> {
 }
 
 use crate::review::{
-    HumanVerdicts, PLAN_FILE_NAME, PlanCheck, ReviewExtras, ReviewOutcome, ReviewSubject,
-    ReviewerRun, Verdict, review_task,
+    HumanVerdicts, PLAN_FILE_NAME, ReviewExtras, ReviewOutcome, ReviewSubject, ReviewerRun,
+    Verdict, review_task,
 };
 
 /// `task_ops::derive::ReviewNote` をワーカープロトコルの `task_worker::PriorReview` に写す
@@ -907,8 +896,8 @@ pub struct Dispatcher {
     /// ADR 2026-11-11 dispatcher-state-ownership D1: disk・scratch・build cache・repo target の掃除と、中止された
     /// task の作業場所の片付けの状態の owner（`crate::host_maintenance`。入口は `housekeeping.rs`・`maintenance.rs`）。
     maint: Maintenance,
-    #[cfg(test)]
-    test_hooks: tests::hooks::TestHooks,
+    #[cfg(any(test, feature = "test-clock"))]
+    test_hooks: test_hooks::TestHooks,
     /// ADR 2026-11-11 dispatcher-state-ownership D1: 実行中の run の表（run の集合の正本）・review run の表・
     /// infra backoff・lease の照合の状態の owner（`crate::run_supervisor`。入口は `leases.rs`・`ownerless_runs.rs`）。
     pub(crate) supervisor: RunSupervisor<ReviewSubject>,
@@ -999,7 +988,7 @@ impl Dispatcher {
             store,
             config,
             maint: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-clock"))]
             test_hooks: Default::default(),
             supervisor: RunSupervisor::new(),
             coord: ExecutionCoordination::new(max_concurrency),
@@ -1873,13 +1862,14 @@ impl Dispatcher {
             return Ok(false);
         }
         // ADR-0010 D8: 人間の承認待ちで延期中の reviewing は、人間が操作しない限り進まないので idle とみなす。
-        if self
-            .store
-            .list(Some(Status::Reviewing))?
-            .iter()
-            .any(|t| !self.coord.is_awaiting_human(t.id) && !self.coord.is_awaiting_children(t.id))
-        {
-            return Ok(false);
+        // ADR-0016 M5: 子待ちの親も（events から導く。ADR 2026-12-06-review-children-wait-from-events D2）。
+        for t in self.store.list(Some(Status::Reviewing))? {
+            if !self.coord.is_awaiting_human(t.id)
+                && !crate::children_wait::awaits_children_after_review(self.store.as_ref(), &t)
+                    .map_err(ops_to_store)?
+            {
+                return Ok(false);
+            }
         }
         // ADR-0012 D2（P-33）: 設定に合うプロバイダが無い ready タスクは、設定を直さない限り進まないので待ち対象から外す。
         // 窓いっぱいに返ってきた場合は窓の外に実行可能なタスクが残りうるので idle にしない（次 tick で窓が広がる）。

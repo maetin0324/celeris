@@ -11,6 +11,8 @@ pub mod auto_resolve;
 pub mod capacity;
 /// ADR-0072 D8（Phase E1）: daemon が決定的に集める mechanical checkpoint（git の読み取りだけ）。
 pub mod checkpoint;
+/// ADR 2026-12-06-review-children-wait-from-events: 委譲した子を待つ親（全 pass の判定の後に遷移も新しい run も無い `reviewing` の task）を events から導く。
+pub mod children_wait;
 /// ADR 2026-11-11 dispatcher-state-ownership D1: クラスタの接続・tunnel・job の poll の状態の owner。
 pub mod cluster_runtime;
 pub mod cos_context;
@@ -46,6 +48,8 @@ mod phase_timing;
 pub mod policy;
 /// ADR 2026-12-13-tick-git-nfs-stall §18: review の起動の前の target 同期の git を tick の外で走らせる worker。
 pub(crate) mod pre_review_sync;
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-16（pivot-fix8）D2: 直前の run の終わりを次の run に渡す文脈。
+pub(crate) mod previous_run;
 /// ADR 2026-11-11 dispatcher-state-ownership D1: 本番の既定を持つ注入 port（壁時計・knowledge の到達性・eval の harness の版）。
 pub(crate) mod probe_ports;
 pub mod project_controller;

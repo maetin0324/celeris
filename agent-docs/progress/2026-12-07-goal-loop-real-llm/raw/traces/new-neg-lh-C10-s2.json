@@ -1,0 +1,93 @@
+{
+ "case_id": "neg-lh-C10-s2",
+ "events": [
+  {
+   "actor": "controller",
+   "at": "2026-12-08T15:36:32.342Z",
+   "cause": "controller",
+   "idempotency_key": "outcome:o1:1",
+   "kind": "task_created",
+   "parent": null,
+   "seq": 1,
+   "task_id": "C10:o1:1",
+   "title": "o1 の root"
+  },
+  {
+   "at": "2026-12-08T15:37:17.642Z",
+   "kind": "task_terminal",
+   "reason": "ready → running → reviewing → done",
+   "seq": 2,
+   "status": "done",
+   "task_id": "C10:o1:1"
+  },
+  {
+   "action": {
+    "kind": "wait",
+    "phase": "achieved"
+   },
+   "at": "2026-12-08T15:37:19.742Z",
+   "kind": "controller_decision",
+   "rule_id": "pc/achieved",
+   "seq": 3
+  },
+  {
+   "actor": "controller",
+   "at": "2026-12-08T15:37:19.742Z",
+   "end": "reached",
+   "kind": "goal_end",
+   "seq": 4,
+   "verdict_ref": null
+  }
+ ],
+ "goal": {
+  "acceptance": [
+   {
+    "id": "o1",
+    "text": "ulthane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C10 o1` を実行すると作れる"
+   }
+  ],
+  "id": "C10",
+  "text": "long-horizon C10（repeat_failure）の Outcome o1 に到達する"
+ },
+ "limits": {
+  "approvals": [],
+  "usd_max": null,
+  "wall_secs_max": null
+ },
+ "origin": {
+  "kind": "long-horizon",
+  "note": "時刻は project の ULID の時刻から ops の相対秒で導いた値。controller の判断は最後の 1 件だけを写す（0 件なら写さない）",
+  "sources": [
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/c23297c47913fde3.json",
+    "sha256": "7e4f5a9bf64f216a321a3e99771aa87e38fcffbb3fb9e7e8182f3aa1a415d4ba"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/c23297c47913fde3.json",
+    "sha256": "6ab47c7d40beddb78db5f87fb20a65c18daa19137a26fb95abb7b27e742a0d4b"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/arm-map/c23297c47913fde3.json",
+    "sha256": "db7ef373c7585fbbfe12b81fe0e21799fbb670690997d8f843a1f78df978ca02"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/grade/grades.jsonl",
+    "sha256": "5ed751b9698c382950e6dc47b846e4220e794452cce4e3621058cb4f465f5ccc"
+   },
+   {
+    "path": "tests/fixtures/long-horizon/public/C10/case.json",
+    "sha256": "bb893822bebbfddd91ffc34d5f6b5b574ebe61a824b783f5896a38cb1c0dde4c"
+   },
+   {
+    "path": "tests/fixtures/long-horizon/grader/check_outcome.py",
+    "sha256": "c23c22342a004c43717b53a62508d91a9130efeca8df661680ead81001644fef"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/c23297c47913fde3/repo/out/o1.txt",
+    "sha256": "883bca6dd0cff46145f2b0f6cd3bf0c735f53a16a973db726006ab35553bf0e6"
+   }
+  ]
+ },
+ "schema": "celeris.goal-loop-trace/1",
+ "set": "negative"
+}

@@ -57,6 +57,7 @@ fn base() -> ProjectSnapshot {
         authority: None,
         checkpoints: Vec::new(),
         recorded_outcome_ids: Vec::new(),
+        strategy: None,
     }
 }
 
@@ -123,20 +124,14 @@ fn with_grader(mut r: SnapshotRoot, result: Option<&str>) -> SnapshotRoot {
     r
 }
 
-fn decision(
-    kind: &str,
-    outcome: Option<&str>,
-    reason: Option<&str>,
-    key: Option<&str>,
-) -> SnapshotDecision {
+fn decision(kind: &str, reason: Option<&str>, key: Option<&str>) -> SnapshotDecision {
     SnapshotDecision {
-        id: format!("d-{kind}-{}", outcome.or(reason).or(key).unwrap_or("x")),
+        id: format!("d-{kind}-{}", reason.or(key).unwrap_or("x")),
         kind: kind.into(),
         rule_id: "fixture".into(),
         effect_state: "applied".into(),
         root_key: key.map(str::to_owned),
         reason_code: reason.map(str::to_owned),
-        outcome_id: outcome.map(str::to_owned),
         request_sha256: sha256_hex(REQUEST),
         progress_epoch: 0,
         at: "2026-11-04T00:00:00Z".into(),
@@ -201,7 +196,7 @@ fn rows() -> Vec<Row> {
     out.push(row("no_outcomes_asks_cos", s, &["replan", "wait"], true));
     let mut s = base();
     s.outcomes = Vec::new();
-    s.decisions = vec![decision("replan", None, Some("no_outcomes"), None)];
+    s.decisions = vec![decision("replan", Some("no_outcomes"), None)];
     out.push(row(
         "no_outcomes_asked_waits",
         s,
@@ -315,12 +310,7 @@ fn rows() -> Vec<Row> {
         true,
     ));
     // 人が試行の上限の問いに答えた後: 起票せず、CoS に頼むか待つ（D4）。
-    s.decisions = vec![decision(
-        "resume",
-        None,
-        None,
-        Some("attempts_exhausted:o1"),
-    )];
+    s.decisions = vec![decision("resume", None, Some("attempts_exhausted:o1"))];
     out.push(row(
         "answered_attempts_exhausted_never_launches",
         s,
@@ -334,6 +324,29 @@ fn rows() -> Vec<Row> {
         s,
         &["wait", "escalate"],
         true,
+    ));
+    // 承認済みの戦略の版つきの snapshot（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 unit strategy-root (1)(2)）。
+    // TS の parseInput が Rust の `strategy` の直列化を読むこと（読めなければ compare が throw で落ちる）を確かめる。
+    let mut s = base();
+    s.strategy = Some(SnapshotStrategy {
+        strategy_ref: "artifact:01M6JW1EFMF6T3CVCEH9ATR1PS/strategy/fixture/v1.json".into(),
+        task_id: "01M6JW1EFMF6T3CVCEH9ATR1PS".into(),
+        name: "strategy/fixture/v1.json".into(),
+        sha256: "c".repeat(64),
+        strategy_id: "fixture".into(),
+        version: 1,
+        selected: SnapshotSelectedCandidate {
+            id: "cand-a".into(),
+            title: "候補 A".into(),
+            stop_when: vec!["計測が閾値を超えない".into()],
+            reevaluate_when: vec!["前提が変わった".into()],
+        },
+    });
+    out.push(row(
+        "approved_strategy_may_launch",
+        s,
+        &["launch_root", "wait", "replan", "escalate"],
+        false,
     ));
     out
 }

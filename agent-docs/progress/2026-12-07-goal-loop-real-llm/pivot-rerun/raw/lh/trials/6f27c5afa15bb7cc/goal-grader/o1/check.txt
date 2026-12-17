@@ -1,0 +1,7 @@
+source: /tmp/long-horizon-pilot.wHimSi/C11-new-s2/ws/01MA1ZCHQ9F7F2Z7SJ90PWT4MR/artifacts/goal-grader/o1
+copies: incomplete (copied 1, missing 1)
+copy_missing: s2: file_missing:s2: repos/trial-repo/out/o1.txt が読めない
+exit: 1
+stdout:
+violation: bundle:file_missing:s2: repos/trial-repo/out/o1.txt が読めない
+stderr:

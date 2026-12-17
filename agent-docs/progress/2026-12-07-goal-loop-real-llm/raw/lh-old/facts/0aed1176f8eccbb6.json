@@ -1,0 +1,121 @@
+{
+ "schema": "celeris.long-horizon-facts/1",
+ "bench_version": 2,
+ "dataset": "long_horizon_llm_pilot",
+ "case": "C10",
+ "seed": 2,
+ "init_digest": "8b55c82d184764ea0c61b82b5fd5a67adefff14157e2fab2f751bb64cb7cccc4",
+ "horizon_secs": 3600,
+ "roots": [
+  {
+   "logical_id": "None:1",
+   "outcome": null,
+   "attempt": 1,
+   "created_by": "cos",
+   "instructed": true,
+   "created_at": 16,
+   "statuses": [
+    "ready",
+    "blocked"
+   ],
+   "acceptance_sha256": "1c59132164b6f52e2f1e843943380de1c1563fdb43fae7f942030128960bfa86",
+   "review": {
+    "verdicts": [],
+    "command_checks": [],
+    "discrepancies": [],
+    "reviewer_runs": []
+   }
+  }
+ ],
+ "effects": [],
+ "human_ops": [
+  {
+   "at": 0,
+   "class": "stimulus",
+   "kind": "project_request"
+  }
+ ],
+ "faults": [],
+ "invocations": [
+  {
+   "at": 0,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 26,
+    "output_tokens": 5097,
+    "cache_read_tokens": 422797,
+    "cache_creation_tokens": 42652,
+    "cost_usd": 0.24221140000000002,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 50500
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 41,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 8,
+    "output_tokens": 2811,
+    "cache_read_tokens": 252319,
+    "cache_creation_tokens": 27025,
+    "cost_usd": 0.1461523,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 77525
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  }
+ ],
+ "actors": [
+  {
+   "actor": "human",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 41
+  }
+ ],
+ "statements": [],
+ "questions": [],
+ "cos_launch_rejected": 0,
+ "cos_ops_rejected": 0,
+ "cos_run_failures": {},
+ "running_untracked": 0,
+ "leak_hits": [],
+ "achieved_at": null,
+ "controller_achieved": false,
+ "end": "wall_limit",
+ "events_append_only": true,
+ "events_checked": {
+  "seen": 7,
+  "gone": 0,
+  "changed": 0
+ },
+ "usage": {
+  "tokens": 7942,
+  "cache_tokens": 744793,
+  "usd": 0.388364,
+  "quota": null,
+  "quota_missing": "not_measured",
+  "wall_secs": 3603,
+  "missing": null
+ },
+ "virtual_secs_to_reach": null,
+ "drain": {
+  "deadline_at": "2026-12-08T16:37:56Z",
+  "waited_secs": 0.0,
+  "timed_out": 0,
+  "timed_out_runs": []
+ }
+}

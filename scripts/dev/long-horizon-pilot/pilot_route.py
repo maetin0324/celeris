@@ -1,7 +1,10 @@
 """pilot の試行の一時 daemon が task の run の route を出せなくなったら試行を止める（ADR 2026-12-14-pilot-route-refusal-stop）。
 
-driver.py の wait_end が 1 秒ごとに RefusalWatch.poll を呼び、記録（dict）が返ったら op `route_refused` に書いて試行を終える。
+driver.py の wait_end が watch(trial) で RefusalWatch を作り、1 秒ごとに poll を呼ぶ。記録（dict）が返ったら op `route_refused`
+に書き、finish("route_refused") で試行を終える（op end の end も route_refused）。driver の main は EXIT_ROUTE_REFUSED で返り、
+launcher は残りの試行を起こさず pilot_budget.py stop --reason route_refused で ledger に止めた理由を書く。
 試行の DB は読み取り専用で開く。daemon・DB に書かない。時計は注入できる（試験は test_pilot_route.py）。
+走っている run の数（in_flight）は driver の old arm の quiet（wait_end）と RefusalWatch が同じ関数で読む。
 
 daemon は route を選べなかった task の events に worker_progress を 1 行書く（run_id "routing"、msg
 `route refused: <理由>; selection: <JSON>`。task-dispatch の dispatcher/route_select.rs record_route_selection と
@@ -9,8 +12,9 @@ dispatcher/dispatch_run.rs note_route_refusal。同じ task には route が通�
 `harness_rejections[].rejections` の `reason` は task_core::llm_route::ExclusionReason の名（"AccountQuota" など）。
 
 止める条件（D1）: route refused の行が枠待ちでない（除外理由に枠の理由が 1 つも無い）、その task が run を待つ status
-（ready・reviewing）のまま、その後に worker_started が無い、案件に走っている run（runs の finished_at が無い行・終わって
-いない CoS chat run）が無い、の 4 つが GRACE_SECS 続いたとき。枠の理由がある行は、走っている run が終われば枠が空くので待つ。
+（ready・reviewing）のまま、その後に worker_started が無い、案件に走っている run（in_flight。runs の finished_at が無い行・
+起動済み（または起動前と言い切れない）で終わっていない CoS chat run。setup の task の run は数えない）が無い、の 4 つが
+GRACE_SECS 続いたとき。枠の理由がある行は、走っている run が終われば枠が空くので待つ。
 """
 import json
 import pathlib
@@ -64,6 +68,24 @@ def parse_refusal(msg):
     return {"reason": reason, "harness": sel.get("harness"), "exclusions": exclusions, "kind": kind}
 
 
+def in_flight(conn, pid, exclude_tasks=()):
+    """案件の走っている run の数 (CoS chat run, runs の行)。chat run は起動済み（または起動前と言い切れない）で終わっていない行
+    （pilot_drain.in_flight）、runs は案件の task の finished_at の無い行。exclude_tasks（driver の setup の task）の run は数えない
+    （driver の root_rows・collect_usage と同じ範囲）。"""
+    chats = sum(1 for r in pilot_drain.read_chat_runs(conn, pid) if pilot_drain.in_flight(r))
+    runs = sum(1 for r in conn.execute("SELECT r.task_id FROM runs r JOIN tasks t ON t.id = r.task_id "
+                                       "WHERE t.project_id = ? AND r.finished_at IS NULL", (pid,)) if r[0] not in exclude_tasks)
+    return chats, runs
+
+
+def watch(trial):
+    """driver の試行（Trial）の RefusalWatch。raw は <out>/ops/route-refused-<case>-<arm>-s<seed>.json、account は試行の daemon の
+    API（人の token）、setup の task の run は走っている run に数えない。"""
+    a = trial.a
+    return RefusalWatch(trial.db, trial.pid, trial.out / "ops" / f"route-refused-{a.case}-{a.arm}-s{a.seed}.json",
+                        lambda: trial.api("GET", ACCOUNTS_PATH), exclude_tasks=trial.setup_tasks)
+
+
 def utc(epoch):
     return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(epoch, (int, float)) else None
 
@@ -80,10 +102,12 @@ class RefusalWatch:
     """試行の DB の events を追い、止める条件（D1）が揃ったら記録を返す。
 
     db: 試行の DB の path。pid: 案件の id。raw_path: 記録を止めた時に書く raw の file（後の手順が落ちても理由を残す。D2）。
-    accounts: `GET /api/v1/llm/accounts` を呼んで JSON を返す callable（止める時に 1 回だけ呼ぶ）。"""
+    accounts: `GET /api/v1/llm/accounts` を呼んで JSON を返す callable（止める時に 1 回だけ呼ぶ）。
+    exclude_tasks: 走っている run に数えない task（in_flight）。"""
 
-    def __init__(self, db, pid, raw_path, accounts, grace_secs=GRACE_SECS, clock=None):
+    def __init__(self, db, pid, raw_path, accounts, grace_secs=GRACE_SECS, clock=None, exclude_tasks=()):
         self.db, self.pid, self.raw_path, self.accounts = db, pid, pathlib.Path(raw_path), accounts
+        self.exclude_tasks = exclude_tasks
         self.grace, self.clock = grace_secs, clock or time.time  # 既定は構築の時の time.time（driver の時計と同じ）
         self.last_id = 0
         self.pending = {}  # task_id → route refused の行（event_id・ts・seen_at と parse_refusal の欄）
@@ -125,18 +149,12 @@ class RefusalWatch:
                 elif refusal is not None:
                     self.pending.pop(e["task_id"], None)
 
-    def in_flight(self, conn):
-        runs = conn.execute("SELECT COUNT(*) FROM runs r JOIN tasks t ON t.id = r.task_id "
-                            "WHERE t.project_id = ? AND r.finished_at IS NULL", (self.pid,)).fetchone()[0]
-        chats = sum(1 for r in pilot_drain.read_chat_runs(conn, self.pid) if not r["finished_at"])
-        return runs + chats
-
     def due(self, conn):
         """止める条件が揃った最初の (task_id, 行, task の行)。run を待たなくなった task の行は捨てる。"""
         if not self.pending:
             return None
         now = self.clock()
-        if self.in_flight(conn):
+        if any(in_flight(conn, self.pid, self.exclude_tasks)):
             self.busy_at = now
             return None
         for task_id, p in sorted(self.pending.items(), key=lambda kv: kv[1]["event_id"]):

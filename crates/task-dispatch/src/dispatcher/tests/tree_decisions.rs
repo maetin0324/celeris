@@ -91,10 +91,13 @@ impl DecisionAdapter {
     }
 
     fn work_unit_contexts(&self, key: &str) -> Vec<task_worker::protocol::WorkUnitPromptContext> {
-        self.contexts()
-            .into_iter()
+        (self.work_unit_runs(key).into_iter())
             .filter_map(|c| c.work_unit)
-            .filter(|w| w.key == key)
+            .collect()
+    }
+    fn work_unit_runs(&self, key: &str) -> Vec<task_worker::RunContext> {
+        (self.contexts().into_iter())
+            .filter(|c| c.work_unit.as_ref().is_some_and(|w| w.key == key))
             .collect()
     }
 }
@@ -1543,13 +1546,10 @@ async fn decision_fail_closed_check_failed_leaf_records_decisions() {
     assert_eq!(unit(&units, "a").retries, 1);
     let a_contexts = adapter.work_unit_contexts("a");
     assert_eq!(a_contexts.len(), 3);
+    let previous = &adapter.work_unit_runs("a")[2].previous_run;
     assert!(
-        a_contexts[2]
-            .previous_check_failures
-            .iter()
-            .any(|l| l.contains("test -f")),
-        "{:?}",
-        a_contexts[2].previous_check_failures
+        (previous.check_failures.iter()).any(|l| l.contains("test -f")),
+        "{previous:?}"
     );
     assert_eq!(a_contexts[2].human_decisions.len(), 1);
     assert_eq!(store.get(root_id).unwrap().unwrap().status, Status::Done);

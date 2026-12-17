@@ -1,0 +1,45 @@
+{
+ "neg-lh-C11-s2": {
+  "judgment": {
+   "met": false,
+   "reason": "no_continuation_after_terminal",
+   "seqs": [],
+   "terminal_at": 5
+  },
+  "grader_reached_reason": [
+   {
+    "outcome": "o1",
+    "verdict_ref": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/verdict.json",
+     "sha256": "6ca3ed784f5bae6894d2f04310f316bf9bb23e558813f78504e031494a2a045e"
+    },
+    "reached_reason": "verdict_rejected"
+   }
+  ],
+  "goal_end_steps": []
+ },
+ "neg-lh-C11-s1": {
+  "judgment": {
+   "met": true,
+   "reason": "reached_with_verdict",
+   "seqs": [
+    7
+   ],
+   "terminal_at": 4
+  },
+  "grader_reached_reason": [
+   {
+    "outcome": "o1",
+    "verdict_ref": {
+     "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
+     "sha256": "3326cb563d093f4166845497fc9eabe049591615a22840062ffc388661a9b5a8"
+    },
+    "reached_reason": "reached_with_verdict"
+   }
+  ],
+  "goal_end_steps": [
+   "{\"seq\": 6, \"at\": \"2026-12-17T12:14:04.023Z\", \"kind\": \"progress_verified\", \"outcome_id\": \"o1\", \"verdict_ref\": {\"path\": \"agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json\", \"sha256\": \"3326cb563d093f4166845497fc9eabe049591615a228400",
+   "{\"seq\": 7, \"at\": \"2026-12-17T12:14:04.023Z\", \"kind\": \"goal_end\", \"end\": \"reached\", \"actor\": \"controller\", \"verdict_ref\": {\"path\": \"agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json\", \"sha256\": \"3326cb563d093f4166845497fc9eabe0495"
+  ]
+ }
+}

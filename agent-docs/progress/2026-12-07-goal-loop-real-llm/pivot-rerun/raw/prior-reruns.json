@@ -1,0 +1,205 @@
+{
+ "source_dir": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts",
+ "rule": "試行の usd、null なら facts の invocations の cost_usd の既知の和。欠測は 0 として足さず unknown に書く",
+ "reruns": [
+  {
+   "dir": "real-llm-pivot-stopped-20261210T0557Z",
+   "pilot_budget_sha256": "2cb427eda81aabb9aeb211641ccb1f4ed3c7d90451b51024da35381c54b6768e",
+   "usd_spent": 0.0,
+   "stopped_by": "usd_missing",
+   "known_usd": 1.15579,
+   "trials": [
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 1,
+     "ledger_usd": null,
+     "known_usd": 1.15579,
+     "wall_secs": 7208.0,
+     "unknown": null,
+     "facts_sha256": "b3f4ff2c49022dfb97d84a00e12afc165f78a499a655bbb5c35f9f90dc77a755"
+    }
+   ]
+  },
+  {
+   "dir": "real-llm-pivot-stopped-20261210T1738Z",
+   "pilot_budget_sha256": "1749df5a95582014d409ee32b7ba57968bf9761642195e019c2d2bc495a93f2f",
+   "usd_spent": 1.326602,
+   "stopped_by": null,
+   "known_usd": 1.326602,
+   "trials": [
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 1,
+     "ledger_usd": 0.642266,
+     "known_usd": 0.642266,
+     "wall_secs": 7207.6,
+     "unknown": null
+    },
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 2,
+     "ledger_usd": 0.684336,
+     "known_usd": 0.684336,
+     "wall_secs": 7207.8,
+     "unknown": null
+    }
+   ]
+  },
+  {
+   "dir": "real-llm-pivot-stopped-20261211T0537Z",
+   "pilot_budget_sha256": "dfc362ee5414eff717b891c4007641cc17877681c9207df9ffe592819e492a2b",
+   "usd_spent": 0.0,
+   "stopped_by": "usd_missing",
+   "known_usd": 2.087546,
+   "trials": [
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 1,
+     "ledger_usd": null,
+     "known_usd": 2.087546,
+     "wall_secs": 882.8,
+     "unknown": "費用の無い run 1 件",
+     "facts_sha256": "93e72e8945231072585fd548f865d062e8c647525d1580962476637bbce05d66"
+    }
+   ]
+  },
+  {
+   "dir": "real-llm-pivot-stopped-20261212T1149Z",
+   "pilot_budget_sha256": "70cc2eaa3cb4c6fbbb0272334455884308e4b8ade14aa547635b9cb0a30d2cd5",
+   "usd_spent": 3.387342,
+   "stopped_by": "usd_missing",
+   "known_usd": 5.807968,
+   "trials": [
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 1,
+     "ledger_usd": 3.387342,
+     "known_usd": 3.387342,
+     "wall_secs": 962.7,
+     "unknown": null
+    },
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 2,
+     "ledger_usd": null,
+     "known_usd": 2.420626,
+     "wall_secs": 675.5,
+     "unknown": "費用の無い run 1 件",
+     "facts_sha256": "23c5e4cadeaa5628e32632073231424e4a4ea930d1021a7d70735c33a33c1a97"
+    }
+   ]
+  },
+  {
+   "dir": "real-llm-pivot-done-20261213T0132Z",
+   "pilot_budget_sha256": "f9e3d7f5f027c32ae9c7093fd96af03379b6ec79cf607bba21d921ad17d9a3a7",
+   "usd_spent": 3.799387,
+   "stopped_by": null,
+   "known_usd": 3.799387,
+   "trials": [
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 1,
+     "ledger_usd": 1.491683,
+     "known_usd": 1.491683,
+     "wall_secs": 479.3,
+     "unknown": null
+    },
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 2,
+     "ledger_usd": 2.307704,
+     "known_usd": 2.307704,
+     "wall_secs": 453.4,
+     "unknown": null
+    }
+   ]
+  },
+  {
+   "dir": "real-llm-pivot-stopped-20261213T2340Z",
+   "pilot_budget_sha256": "3476a8222cda198b653ba4c8b516eac409e984e6c4a815c89267a39a558563bd",
+   "usd_spent": 0.0,
+   "stopped_by": null,
+   "known_usd": 0,
+   "trials": [
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 1,
+     "ledger_usd": null,
+     "known_usd": null,
+     "wall_secs": null,
+     "unknown": "facts が無く、試行の費用の記録が無い"
+    }
+   ]
+  },
+  {
+   "dir": "real-llm-pivot-done-20261215T1104Z",
+   "pilot_budget_sha256": "bf1a92fc059d3527ee9ae60de507c3572d594584f443a4e5a98d864769a46b4a",
+   "usd_spent": 2.993968,
+   "stopped_by": null,
+   "known_usd": 2.993968,
+   "trials": [
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 1,
+     "ledger_usd": 1.350428,
+     "known_usd": 1.350428,
+     "wall_secs": 7207.1,
+     "unknown": null
+    },
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 2,
+     "ledger_usd": 1.64354,
+     "known_usd": 1.64354,
+     "wall_secs": 7208.0,
+     "unknown": null
+    }
+   ]
+  },
+  {
+   "dir": "real-llm-pivot-done-20261216T0842Z",
+   "pilot_budget_sha256": "f37baf0ba2c89e1e39894d5fb8ce0221631bd569cffdba791a7f841028684a6c",
+   "usd_spent": 3.84051,
+   "stopped_by": null,
+   "known_usd": 3.84051,
+   "trials": [
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 1,
+     "ledger_usd": 1.68585,
+     "known_usd": 1.68585,
+     "wall_secs": 7207.8,
+     "unknown": null
+    },
+    {
+     "case": "C11",
+     "arm": "new",
+     "seed": 2,
+     "ledger_usd": 2.15466,
+     "known_usd": 2.15466,
+     "wall_secs": 768.6,
+     "unknown": null
+    }
+   ]
+  }
+ ],
+ "known_usd": 21.011771,
+ "wall_secs_known": 47468.6,
+ "unknown": [
+  "real-llm-pivot-stopped-20261211T0537Z の C11 new s1: 費用の無い run 1 件",
+  "real-llm-pivot-stopped-20261212T1149Z の C11 new s2: 費用の無い run 1 件",
+  "real-llm-pivot-stopped-20261213T2340Z の C11 new s1: facts が無く、試行の費用の記録が無い"
+ ]
+}

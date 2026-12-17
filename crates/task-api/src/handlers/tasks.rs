@@ -525,6 +525,7 @@ pub(crate) fn create_task_op(
         audit,
         "task.create",
         None,
+        None,
     )
 }
 
@@ -533,7 +534,9 @@ pub(crate) fn create_task_op(
 pub(crate) type CreationLink<'a> =
     &'a dyn Fn(task_core::TaskId) -> (task_core::TaskId, task_core::Event);
 
-/// [`create_task_op`] with the CoS action name of the operation and an optional [`CreationLink`].
+/// [`create_task_op`] with the CoS action name of the operation, an optional [`CreationLink`] and
+/// the `adopt` decision a CoS root launch cites (ADR 2026-12-16-objective-decision-loop A1: bound
+/// to the new root in the creation transaction by `bind_adopted_root_tx`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn create_task_linked_op(
     store: &task_core::store::SqliteStore,
@@ -546,6 +549,7 @@ pub(crate) fn create_task_linked_op(
     audit: Option<&OperationAudit>,
     action: &str,
     link: Option<CreationLink<'_>>,
+    adopted: Option<&str>,
 ) -> Result<Applied<Task>, ApiProblem> {
     let NewTaskBody {
         mut task,
@@ -681,6 +685,13 @@ pub(crate) fn create_task_linked_op(
             let (other, event) = link(built.id);
             task_core::store::SqliteStore::append_event_tx(tx, other, &event)?;
         }
+        if let Some(decision) = adopted {
+            let hash = audit.map_or("", |audit| audit.request_hash.as_str());
+            if let Err(problem) = bind_adopted_root(tx, decision, &built, hash)? {
+                failure = Some(problem);
+                return Err(StoreError::Invalid("adopt binding refused".into()));
+            }
+        }
         Ok(())
     };
     let Some(audit) = audit else {
@@ -706,6 +717,33 @@ pub(crate) fn create_task_linked_op(
     });
     let operation = outcome.map_err(|problem| failure.take().unwrap_or(problem))?;
     Ok(Applied::Audited(Box::new(operation)))
+}
+
+/// ADR 2026-12-16-objective-decision-loop A1: bind the new root to the `adopt` decision in its
+/// creation transaction (after the root is stored). A refusal (another project's decision, not an
+/// adopt, not a root) is 422 `validation`; an adopt that already has a root is 409
+/// `idempotency_key_conflict` and no second root is created.
+fn bind_adopted_root(
+    tx: &rusqlite::Transaction<'_>,
+    decision: &str,
+    root: &Task,
+    request_hash: &str,
+) -> Result<Result<(), ApiProblem>, StoreError> {
+    use task_core::objective_decisions::{
+        AdoptedRootBinding, ObjectiveError, bind_adopted_root_tx,
+    };
+    Ok(
+        match bind_adopted_root_tx(tx, decision, root, request_hash, OffsetDateTime::now_utc()) {
+            Ok(AdoptedRootBinding::Bound) => Ok(()),
+            Ok(AdoptedRootBinding::Taken(found)) => Err(idempotency::taken(found)),
+            Err(ObjectiveError::Refused(why)) => Err(ApiProblem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation",
+                why.to_string(),
+            )),
+            Err(ObjectiveError::Store(e)) => return Err(e),
+        },
+    )
 }
 
 /// Pin `ids` to the task being created inside its creation transaction (ADR 2026-10-07

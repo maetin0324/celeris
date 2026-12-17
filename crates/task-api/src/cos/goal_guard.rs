@@ -5,6 +5,12 @@
 //! - `task.update` で draft でない task の `objective`・`acceptance` を変える → 422 `task_goal_human_only`。
 //! - controller が `enabled` の案件に root（`parent` なし）を `task.create` で起こす → 422
 //!   `project_controller_owns_launch`（続きの root は controller が起票する）。
+//! - root の起票（`parent` なし）・`task.accept`・`adopt` 由来の root（`adopted_lineage` の root）の `task.retry` は、
+//!   `basis` が対象の案件の `adopt` の判断をちょうど 1 つ指し（422 `root_launch_needs_adopt`）、
+//!   `task_ops::project_budget::self_improvement_within` が `Within`（422 `self_improvement_budget_exceeded`）であることを要る
+//!   （ADR 2026-12-16-objective-decision-loop D4・付記 A9）。累計を数えるのは述語だけで、ここは呼ぶだけ。日ごとの予算では代えない。
+//!   通った起票は判断の id を返し、`task.create` が起票と同じ transaction で `bind_adopted_root_tx` を呼ぶ（付記 A1）。
+//!   採否（この 2 条件）と実行認可（[`authority_gate`] の `launch_root` の許可）は別の軸で、どちらも要る。
 //!
 //! - [`action_class_of`] が分類する操作（本番の変更・外部公開・不可逆な操作・API の認可・結果を確かめられない外部の効果、
 //!   root の起票（`parent` の無い `task.create`）と下書きの開始（`task.accept`）の `launch_root`）を CoS が行う（A3・A7 の
@@ -25,10 +31,13 @@ use task_core::authority::{
     ActionClass, AuthorityVerdict, GrantScope, NewAuthorityAudit, ScopeKind,
 };
 use task_core::chat::CosOperation;
+use task_core::objective_decisions::{self, ObjectiveDecisionKind};
 use task_core::project_wake::ControllerMode;
 use task_core::store::SqliteStore;
+use task_ops::project_budget::{SelfImprovementBudget, self_improvement_within};
 
-use super::operations::{Matched, OperationAudit, unprocessable};
+use super::basis::BasisRefKind;
+use super::operations::{DispatchEnv, Matched, OperationAudit, OperationBody, unprocessable};
 use crate::problem::ApiProblem;
 
 pub(crate) const PROJECT_REQUEST_HUMAN_ONLY: &str = "project_request_human_only";
@@ -42,6 +51,10 @@ pub(crate) const API_AUTHORIZATION_REQUIRES_HUMAN: &str = "api_authorization_req
 pub(crate) const OPAQUE_EFFECT_REQUIRES_HUMAN: &str = "opaque_effect_requires_human";
 /// `launch_root`（CoS の root の起票・下書きの開始）の拒否。取り消せる操作なので不可逆の code を使わない。
 pub(crate) const ROOT_LAUNCH_REQUIRES_HUMAN: &str = "root_launch_requires_human";
+/// D4（採否）: CoS の root の起票・下書きの開始・`adopt` 由来の root の retry の `basis` が、案件の `adopt` の判断を指さない。
+pub(crate) const ROOT_LAUNCH_NEEDS_ADOPT: &str = "root_launch_needs_adopt";
+/// D3・D4・付記 A9: 案件の自己改善の累計（費用・試行数・同時実行枠。`project_budget::self_improvement_within`）が上限の外。
+pub(crate) const SELF_IMPROVEMENT_BUDGET_EXCEEDED: &str = "self_improvement_budget_exceeded";
 
 /// `/cos/operations` の操作の許可の分類（正本はこの 1 か所）。無い操作はこの門を通らない（既存の gate のまま）。
 /// `body` は要求の本文で、`task.create` が root（`parent` なし）かを決める（ADR 2026-12-16-objective-decision-loop D4）。
@@ -285,42 +298,142 @@ fn present(body: &Value, field: &str) -> bool {
     body.get(field).is_some_and(|v| !v.is_null())
 }
 
-/// 断る理由があれば problem を返す。
+/// 断る理由があれば problem を返す。CoS の root の起票が案件の `adopt` の判断を指して通るときは、その判断の id を返す
+/// （起票と同じ transaction で結ぶ。ADR 2026-12-16-objective-decision-loop 付記 A1）。
 pub(crate) fn check(
     store: &SqliteStore,
+    env: &DispatchEnv,
     matched: Option<&Matched>,
-    body: &Value,
-) -> Option<ApiProblem> {
-    let m = matched?;
+    req: &OperationBody,
+) -> Result<Option<String>, ApiProblem> {
+    let Some(m) = matched else {
+        return Ok(None);
+    };
+    let body = &req.request.body;
+    let basis = req.basis.as_ref();
     match m.action {
-        "project.update" if present(body, "request") => Some(unprocessable(
+        "project.update" if present(body, "request") => Err(unprocessable(
             PROJECT_REQUEST_HUMAN_ONLY,
             "the project request is the person's own text; CoS may change it only when relaying \
              the person's message (instructed_by)",
         )),
         "task.update" if present(body, "objective") || present(body, "acceptance") => {
-            let id: task_core::TaskId = m.id.as_deref()?.parse().ok()?;
-            let task = store.get(id).ok()??;
-            (task.status != task_core::Status::Draft).then(|| {
-                unprocessable(
+            match target_task(store, m) {
+                Some(task) if task.status != task_core::Status::Draft => Err(unprocessable(
                     TASK_GOAL_HUMAN_ONLY,
                     "the objective and acceptance of a task that is not a draft are the giver's; \
                      CoS may change them only when relaying the person's message (instructed_by)",
-                )
-            })
+                )),
+                _ => Ok(None),
+            }
         }
         "task.create" if !present(body, "parent") => {
-            let project = body.get("project_id")?.as_str()?;
-            let state = store.project_controller_state(project).ok()??;
-            (state.mode == ControllerMode::Enabled).then(|| {
-                unprocessable(
+            let project = body.get("project_id").and_then(Value::as_str);
+            let enabled = project
+                .and_then(|p| store.project_controller_state(p).ok().flatten())
+                .is_some_and(|state| state.mode == ControllerMode::Enabled);
+            if enabled {
+                return Err(unprocessable(
                     PROJECT_CONTROLLER_OWNS_LAUNCH,
                     "the project controller is enabled for this project and launches its next \
                      root; record the reasoning in the brief with project.status_put or relay the \
                      person's message (instructed_by)",
-                )
-            })
+                ));
+            }
+            launch_adopted(store, env, project, basis).map(Some)
         }
-        _ => None,
+        "task.accept" => {
+            let project = target_task(store, m).and_then(|task| task.project_id);
+            let project = project.map(|p| p.to_string());
+            launch_adopted(store, env, project.as_deref(), basis).map(|_| None)
+        }
+        // 付記 A9: `adopt` 由来の root を替える retry も同じ 2 条件。集合の外の task の retry はこの門の外。
+        "task.retry" => {
+            let Some(task) = target_task(store, m) else {
+                return Ok(None);
+            };
+            let Some(project) = task.project_id.map(|p| p.to_string()) else {
+                return Ok(None);
+            };
+            let adopted = task_core::org::is_root_task(&task)
+                && task_ops::objective_ledger::adopted_lineage_contains(store, &project, task.id)
+                    .map_err(crate::problem::store_problem)?;
+            if !adopted {
+                return Ok(None);
+            }
+            launch_adopted(store, env, Some(&project), basis).map(|_| None)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// path の id の task（無い・読めなければ `None`）。
+fn target_task(store: &SqliteStore, m: &Matched) -> Option<task_core::Task> {
+    let id: task_core::TaskId = m.id.as_deref()?.parse().ok()?;
+    store.get(id).ok()?
+}
+
+/// D4 の採否の 2 条件: (1) `basis` が案件 `project` の `adopt` の判断をちょうど 1 つ指す（判断の記録を読むだけ）、
+/// (2) `project_budget::self_improvement_within` が `Within`（累計を数えるのは述語だけ。ここでは数えない）。
+/// 通れば判断の id を返す。案件が決まらない root は `adopt` に結べないので断る。
+fn launch_adopted(
+    store: &SqliteStore,
+    env: &DispatchEnv,
+    project: Option<&str>,
+    basis: Option<&super::basis::DelegatedBasis>,
+) -> Result<String, ApiProblem> {
+    let needs = |why: String| {
+        unprocessable(
+            ROOT_LAUNCH_NEEDS_ADOPT,
+            format!(
+                "{why}; a CoS root launch cites the project's adopt decision (objective.decide) in \
+                 basis.refs with kind decision, or relays the person's message (instructed_by)"
+            ),
+        )
+    };
+    let Some(project) = project else {
+        return Err(needs("the root has no project_id".into()));
+    };
+    let cited: Vec<&str> = basis
+        .iter()
+        .flat_map(|b| &b.refs)
+        .filter(|r| r.kind == BasisRefKind::Decision)
+        .map(|r| r.id.trim())
+        .collect();
+    if cited.is_empty() {
+        return Err(needs("basis cites no decision".into()));
+    }
+    let decisions = objective_decisions::list_for_project(store, project)
+        .map_err(crate::problem::store_problem)?;
+    let adopts: Vec<&str> = decisions
+        .iter()
+        .filter(|d| d.entry.kind == ObjectiveDecisionKind::Adopt && cited.contains(&d.id.as_str()))
+        .map(|d| d.id.as_str())
+        .collect();
+    let [decision] = adopts.as_slice() else {
+        return Err(needs(format!(
+            "basis must cite exactly one adopt decision of project {project} (cited {cited:?}, adopt {adopts:?})"
+        )));
+    };
+    let limits = &env.api.project_controller.budget;
+    let now = time::OffsetDateTime::now_utc();
+    match self_improvement_within(store, limits, project, now, &env.budget_rates)
+        .map_err(crate::problem::store_problem)?
+    {
+        SelfImprovementBudget::Within => Ok((*decision).to_owned()),
+        SelfImprovementBudget::Exceeded(cap) => {
+            let cap = serde_json::to_value(cap)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| format!("{cap:?}"));
+            Err(unprocessable(
+                SELF_IMPROVEMENT_BUDGET_EXCEEDED,
+                format!(
+                    "the cumulative self-improvement budget of project {project} is exceeded \
+                     ({cap}); changing or retrying the root does not reset it. Ask the person \
+                     (instructed_by) or record hold/close with objective.decide"
+                ),
+            ))
+        }
     }
 }

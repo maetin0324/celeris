@@ -393,3 +393,26 @@ task 01MA0AD5A8CJNY7HST91Y91X4N（unit objective-ledger、WU adr-addendum）。D
   から `project_budget::self_improvement_within` を呼ぶ）を通す。`Exceeded` なら 422。人の token の retry は今までどおり通すが、
   A2 のとおり後継は集合に入り、数えられる。
 - `task.create` で `basis` が `adopt` を指す起票は、A1 の `bind_adopted_root_tx` を起票と同じ transaction で呼ぶ。
+
+### A10 実装で決まった細部（WU close の照合、2026-12-17）
+
+WU store・budget・ledger-read・decide-op・facts・review-due の進捗と main の code を照合し、付記 A1〜A9 に無い細部と、署名が付記と
+違う所をここに書く（記録は `agent-docs/progress/2026-12-16-objective-decision-loop/objective-ledger.md`）。
+
+- migration は `crates/task-core/migrations/0129_objective_decisions.sql`（main の 0128 の次）。表 `objective_decisions`、UPDATE・DELETE を
+  無条件に拒む trigger、events の部分 index `idx_events_retried_from`（`Event::Retried` の `from` を引く）を足すだけで、既存の行は変えない。
+  DB の版は 129（`campaign` の `SUPPORTED_SCHEMA_VERSIONS` も 129）。版 128 の release は版 129 の DB を開けない。
+- 結び付きの鍵と operation は A1 のとおり: 鍵 `objective:<project id>:<decision id>`（`adopted_root_key`、接頭辞 `ADOPTED_ROOT_KEY_PREFIX`）、
+  operation `objective_adopt`（`ADOPT_OPERATION`）。
+- 数え上げ: `self_improvement_within` は `task_core::objective_decisions::adopted_totals`（`adopted_lineage` の集合から root の数・終端でない
+  root の数・run の usage を 1 回で読む口）を呼ぶ。`cos_operations` の `basis` は読まない（結び付きの行だけが始点）。
+- 署名の改め: `self_improvement_within(store, limits, project_id, now, rates)` は D3 に `rates`（`[budget_rates]` の単価。`usage` と同じ換算）を
+  足した。`now` は日で切らないので使わない。`item_fingerprints(store, source_kind, source_key)` は A3 の `project_id` を取らない（案件は
+  件の仕事の task から決める。統括 CoS の thread には案件が無い）。`due_reevaluations(decisions, occurrences, now)` は A5 の `store` を取らない
+  純粋関数で、材料は facts（`task_ops::root_done::objectives`）と定期の見直し（`task_ops::cos_review`）が読んで渡す。
+- 失敗の種類の対応（`reason == "review_fail"` なら `review_failed`）と署名は `project_budget::failure_event_signature` の 1 か所。
+  `same_failure_count` と `objective_ledger::fingerprint_of` の失敗の腕はこれを呼ぶ。
+- `objective.decide` の断る code: 欄の誤りは 422 `validation`、他の案件の案件 CoS は 403 `objective_decision_forbidden`。skill の表
+  （`config/skills/cos-operator/operations.md`）に行が入るまで、`cos/operations.rs` の `AWAITING_SKILL_VERSION` に載る（skills-v15 が行を
+  足して消す）。
+- 3 欄が未設定なら `CapUnset`（D3 のとおり）。D3 の案 (c)「費用の上限を置かない」は欄を省いては表せず、大きな値を書く。

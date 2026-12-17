@@ -193,9 +193,25 @@ task の受け入れ条件（最終レビューの番号）:
 
 ## 提出時の検査
 
-closeout の提出時の HEAD で実行した。closeout の差分は文書 3 file だけで、`test-affected.sh`（基準 `$CELERIS_WU_BASE`）の Rust の対象は無い。
+closeout の提出時の HEAD で実行した（この表を書き足す commit の直前の HEAD。差はこの表の行だけで、文書の 3 検査と範囲の check は表を足した後にも流し直した）。
+closeout の差分は文書 3 file だけで、`test-affected.sh`（基準 `$CELERIS_WU_BASE`）の Rust の対象は無い。計画の check の順に並べる。
 
-（検査の後に書く）
+| command | 結果 |
+|---|---|
+| `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` | exit 0（`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`） |
+| 記録と runbook の grep（`本番への移行`・4 つの試験の接頭辞・runbook の `open_waits_at_end`） | exit 0 |
+| 保護する file の検査（commit「integrate wu/pivot-fix7 (phase pivot-fix7)」と比べて `APPROVAL_SUBJECT =` の行が同じ、check_outcome.py・oracle・fixtures・pilot_gate.py・approval-item5.json・test_driver_usage.py・goal-loop-eval に差分が無い） | exit 0（出力なし） |
+| 同じ基準で `tests/fixtures/` の差分と、driver.py の差分の `def collect_usage`・`APPROVAL_SUBJECT` の行 | どちらも該当なし（grep exit 1） |
+| `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py -k open_waits_at_end` | exit 0（7 件 OK） |
+| `bash scripts/dev/test-affected.sh` | exit 0（186 秒。「試験対象の変更なし（docs のみ等）」、repo-health verdict=pass・fail_grade 0・new 0（worsened 3 は optional の警告）、検査器の試験 126 件 OK） |
+| `cargo clippy --workspace -- -D warnings` | exit 0（73 秒） |
+| `cargo clippy -p task-core -p task-ops -p task-dispatch -p celerisctl --all-targets -- -D warnings` | exit 0（104 秒） |
+| `cargo fmt --all -- --check` | exit 0（差分なし） |
+| 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path を計画の正規表現に当てる） | exit 0（変更 path は ADR・この記録・runbook の 3 つ） |
+| `corepack pnpm@12.6.0 -C control-ts install --offline --frozen-lockfile` の後、`corepack pnpm@12.6.0 -C control-ts typecheck` | exit 0（`tsc --noEmit`。この worktree に node_modules が無く、install の前は `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` で exit 1） |
+| `corepack pnpm@12.6.0 -C control-ts test` | exit 0（vitest 6 file・187 passed、node --test 47 pass・0 fail） |
+
+runbook の op `open_waits_at_end` の読み方の one-liner は、欄をそろえた手書きの ops の JSON に当てて exit 0 で行が出ることを確かめた（実 daemon の raw ではない）。
 
 ## runbook の追記
 

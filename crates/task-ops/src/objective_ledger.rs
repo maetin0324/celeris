@@ -585,6 +585,9 @@ pub fn evidence_scopes(store: &SqliteStore, task: &Task) -> Result<BTreeSet<Stri
     Ok(scopes)
 }
 
+mod review_due;
+pub use review_due::review_due_lines;
+
 #[cfg(test)]
 #[path = "objective_ledger/tests.rs"]
 mod tests;

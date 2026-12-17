@@ -659,6 +659,7 @@ fn review_text_lists_open_waits_apart_from_closed_ones() {
         at("2026-10-30T12:00:00Z"),
         previous,
         &[],
+        at("2026-10-30T12:00:00Z"),
     )
     .unwrap();
     let (open, closed) = text
@@ -679,7 +680,228 @@ fn review_text_lists_open_waits_apart_from_closed_ones() {
         at("2026-10-30T12:00:00Z"),
         previous,
         &[],
+        at("2026-10-30T12:00:00Z"),
     )
     .unwrap();
     assert_eq!(text, again);
+}
+
+// ---- ADR 2026-12-16-objective-decision-loop 付記 A5 (3): 再評価の来た保留 ----
+//
+// 守る不変条件: root が完了しない間に期限か新しい証拠が来た保留は、見直しの入力に出て、同じ鍵の新しい判断が
+// 記録されるまで出続ける（見直しの run が記録せずに落ちても消えない）。既存の見直しの試験は判断の記録を読まない。
+
+use task_core::objective_decisions::{
+    ObjectiveDecisionKind, ObjectiveEntry, ReevaluateWhen, append_tx,
+};
+
+fn decide(
+    store: &SqliteStore,
+    project: &Project,
+    key: &str,
+    kind: ObjectiveDecisionKind,
+    when: Option<ReevaluateWhen>,
+    now: &str,
+) {
+    let entry = ObjectiveEntry {
+        project_id: project.id.to_string(),
+        objective_key: key.into(),
+        kind,
+        reason: "原因の調査は済んだ。再発を待つ".into(),
+        reevaluate_when: when,
+        refs: vec![],
+        fingerprints: vec![],
+        decided_by: "cos:t".into(),
+        thread_id: None,
+        run_id: None,
+    };
+    store.write_tx(|tx| append_tx(tx, &entry, at(now))).unwrap();
+}
+
+fn hold_until(store: &SqliteStore, project: &Project, key: &str, deadline: &str, now: &str) {
+    let when = Some(ReevaluateWhen::Deadline(at(deadline)));
+    decide(store, project, key, ObjectiveDecisionKind::Hold, when, now);
+}
+
+/// 案件の task が `now` に失敗した。
+fn project_failure(store: &SqliteStore, project: &Project, reason: &str, now: &str) {
+    let check = Check::Command {
+        cmd: "true".into(),
+        expect_exit: 0,
+    };
+    let mut task = new_task(std::path::Path::new("/nonexistent"), check, 0);
+    task.project_id = Some(project.id);
+    task.status = Status::Failed;
+    store.create_task(&task, vec![]).unwrap();
+    let event = Event::Transitioned {
+        from: Status::Running,
+        to: Status::Failed,
+        reason: reason.into(),
+    };
+    store
+        .write_tx(|tx| SqliteStore::append_event_tx_at(tx, task.id, &event, at(now)))
+        .unwrap();
+}
+
+/// 入力の節「再評価の来た保留」（次の節の見出しの前まで）。
+fn due_section(text: &str) -> &str {
+    let (_, rest) = text
+        .split_once("\n再評価の来た保留（")
+        .unwrap_or_else(|| panic!("no section: {text}"));
+    rest.split("\n\n").next().unwrap()
+}
+
+fn text_at(store: &SqliteStore, job: &CronJob, previous: &str, now: &str) -> String {
+    crate::dispatcher::cos_chat::review::review_text(
+        store,
+        job,
+        at(now),
+        Some(at(previous)),
+        &[],
+        at(now),
+    )
+    .unwrap()
+}
+
+#[test]
+fn decision_loop_objective_review_input_lists_the_due_holds() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let job = review_job(&store);
+    let a = project_with_brief(&store, "案件A", at("2026-12-16T00:00:00Z"));
+    let hour = |h: u32| format!("2026-12-16T{h:02}:00:00Z");
+    hold_until(&store, &a, "goal:A1", &hour(5), &hour(1));
+    let scope = Some(ReevaluateWhen::Evidence(a.id.to_string()));
+    let hold = ObjectiveDecisionKind::Hold;
+    decide(&store, &a, "incident:A2", hold, scope, &hour(1));
+
+    // 期限前で、証拠も無い。
+    let text = text_at(&store, &job, &hour(3), &hour(4));
+    assert!(due_section(&text).contains("（0 件）\n- なし"), "{text}");
+
+    project_failure(&store, &a, "build failed", &hour(5));
+    let text = text_at(&store, &job, &hour(4), &hour(6));
+    let section = due_section(&text);
+    assert!(section.contains("（2 件）"), "{text}");
+    for part in [
+        &format!("案件A ({})", a.id),
+        "再評価: goal:A1 期限 2026-12-16T05:00:00Z の到来",
+        "再評価: incident:A2 新しい証拠 root_failed:",
+        "保留の理由: 原因の調査は済んだ。再発を待つ",
+    ] {
+        assert!(section.contains(part), "{part}: {text}");
+    }
+    // 同じ store・同じ時刻の入力は同じ文。
+    assert_eq!(text, text_at(&store, &job, &hour(4), &hour(6)));
+}
+
+/// 扱い済みかは判断の記録だけで決まる: 当たりの後の時刻を「前回の見直し」に渡しても出続け、adopt・reject・
+/// 新しい hold のどれかを記録すると出ない。
+#[test]
+fn decision_loop_objective_review_repeats_until_a_newer_decision() {
+    let hour = |h: u32| format!("2026-12-16T{h:02}:00:00Z");
+    for kind in [
+        ObjectiveDecisionKind::Adopt,
+        ObjectiveDecisionKind::Reject,
+        ObjectiveDecisionKind::Hold,
+    ] {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let job = review_job(&store);
+        let a = project_with_brief(&store, "案件A", at("2026-12-16T00:00:00Z"));
+        hold_until(&store, &a, "goal:A1", &hour(2), &hour(1));
+        for h in 3..6 {
+            let text = text_at(&store, &job, &hour(h - 1), &hour(h));
+            assert!(due_section(&text).contains("goal:A1"), "{h}: {text}");
+        }
+        // ほかの目的の判断では扱い済みにならない。
+        decide(&store, &a, "goal:A9", kind, deadline_of(kind), &hour(6));
+        let text = text_at(&store, &job, &hour(6), &hour(7));
+        assert!(due_section(&text).contains("goal:A1"), "{text}");
+        decide(&store, &a, "goal:A1", kind, deadline_of(kind), &hour(7));
+        let text = text_at(&store, &job, &hour(7), &hour(8));
+        assert!(due_section(&text).contains("（0 件）"), "{kind:?}: {text}");
+    }
+}
+
+fn deadline_of(kind: ObjectiveDecisionKind) -> Option<ReevaluateWhen> {
+    (kind == ObjectiveDecisionKind::Hold)
+        .then(|| ReevaluateWhen::Deadline(at("2026-12-17T00:00:00Z")))
+}
+
+/// cron から: 見直しの run が記録せずに落ちても、次の見直しの入力に同じ保留が出る。判断が記録されると出ない。人の
+/// thread には何も積まず、dispatcher が足すのは見直しの入力だけ。
+#[tokio::test]
+async fn decision_loop_objective_review_survives_a_run_that_recorded_nothing() {
+    let dir = crate::test_support::WritableTempDir::new();
+    let store = Arc::new(SqliteStore::open(&dir.path().join("celeris.db")).unwrap());
+    let clock = Arc::new(StdMutex::new(at("2026-10-27T00:59:00Z")));
+    review_job(&store);
+    let a = project_with_brief(&store, "案件A", at("2026-10-27T00:30:00Z"));
+    let (deadline, held) = ("2026-10-27T00:50:00Z", "2026-10-27T00:40:00Z");
+    hold_until(&store, &a, "goal:A1", deadline, held);
+    let adapter: Arc<dyn WorkerAdapter> = Arc::new(FakeAdapter::new(vec!["false".into()]));
+    let mut d = daemon_with(&dir, &store, &clock, adapter, 2);
+    d.config.execution.max_cos_runs = 1;
+
+    tick_at(&mut d, &clock, "2026-10-27T01:00:00Z");
+    tick_at(&mut d, &clock, "2026-10-27T01:00:01Z");
+    let thread = review_thread(&store);
+    let run = d
+        .orchestration
+        .launch_mut()
+        .unwrap()
+        .running
+        .remove(&thread);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        run.expect("review run launched"),
+    )
+    .await
+    .expect("review run deadline")
+    .unwrap();
+    let runs = store.chat_run_list(&thread, None, None).unwrap().items;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].state, ChatRunState::Failed, "{runs:?}");
+
+    // 次の見直しからは run を起こさない（入力だけを見る）。
+    d.config.execution.max_cos_runs = 0;
+    tick_at(&mut d, &clock, "2026-10-27T02:00:00Z");
+    let second = inputs(&store);
+    assert_eq!(second.len(), 2, "{second:?}");
+    for (_, text, _) in &second {
+        assert!(due_section(text).contains("再評価: goal:A1"), "{text}");
+    }
+
+    let reject = ObjectiveDecisionKind::Reject;
+    decide(&store, &a, "goal:A1", reject, None, "2026-10-27T02:10:00Z");
+    let waiting = store
+        .chat_message_by_client_id(&thread, &second[1].0)
+        .unwrap()
+        .unwrap();
+    store
+        .chat_message_cancel(&thread, &waiting.id, at("2026-10-27T02:20:00Z"))
+        .unwrap();
+    tick_at(&mut d, &clock, "2026-10-27T03:00:00Z");
+    let third = inputs(&store);
+    assert_eq!(third.len(), 3, "{third:?}");
+    assert!(due_section(&third[2].1).contains("（0 件）"), "{third:?}");
+    assert_eq!(general_messages(&store), 0);
+}
+
+#[test]
+fn decision_loop_objective_review_instruction_asks_for_a_decision_not_a_question() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let job = review_job(&store);
+    let hour = "2026-12-16T01:00:00Z";
+    let text = text_at(&store, &job, hour, hour);
+    let sentence = text
+        .split('。')
+        .find(|s| s.contains("objective.decide"))
+        .unwrap_or_else(|| panic!("no sentence on objective.decide: {text}"));
+    for part in [
+        "再評価の来た保留",
+        "adopt か reject を記録",
+        "人に問い直さない",
+    ] {
+        assert!(sentence.contains(part), "{part}: {sentence}");
+    }
 }

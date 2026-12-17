@@ -123,7 +123,7 @@ impl CronInputSink for CosReviewSink<'_> {
                 thread.id, thread.queued_count
             )));
         }
-        let text = review_text(store, job, scheduled_for, previous, self.findings)?;
+        let text = review_text(store, job, scheduled_for, previous, self.findings, self.now)?;
         let posted = store
             .cos_review_input_post(&key, &text, self.now)
             .map_err(|e| e.to_string())?;
@@ -208,6 +208,7 @@ pub(crate) fn review_text(
     scheduled_for: OffsetDateTime,
     previous: Option<OffsetDateTime>,
     findings: &[StagnationFinding],
+    _now: OffsetDateTime,
 ) -> Result<String, String> {
     let instruction = match job.template.objective.trim() {
         "" => COS_REVIEW_INSTRUCTION,

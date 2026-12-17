@@ -122,6 +122,8 @@ mod cluster;
 mod continuation_session;
 pub mod cos_chat;
 mod cron_tick;
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: run の PATH の先頭に daemon の exe の dir（CoS と local の worker の run）。
+mod daemon_path;
 mod decision_log_wire;
 mod dispatch_run;
 mod eval_trials;
@@ -156,8 +158,6 @@ mod variant_pin;
 use sinks::{ReviewerSink, StoreSink};
 mod work_units;
 mod wu_base;
-#[cfg(test)]
-use work_units::previous_check_failure_lines;
 use work_units::{WorkUnitCheckFailure, WorkUnitCheckRun};
 #[path = "health_review/design_gate.rs"]
 pub(crate) mod design_gate;
@@ -228,20 +228,7 @@ const LIVENESS_CHECK_INTERVAL_SECS: i64 = 30;
 const MAX_PLANNER_ATTEMPTS: usize = 2;
 
 use task_ops::tree_plan::{TreePlanOutcome, is_tree_plan_limit_error, relaxed_tree_plan_limits};
-
-/// ADR-0079 D7（Phase R3a）: worker が `result.json` の `decisions` で出した決定の要求を記録する材料
-/// （`Dispatcher::worker_decisions`）。
-struct WorkerDecisions {
-    /// `DecisionRequested`（path 付き）と、止めた unit の `WorkUnitTransitioned{reason: decision}`、捨てた要素・
-    /// 束ねた旨の進行の 1 行。
-    events: Vec<Event>,
-    /// 決定が指した他の unit（`pending` / `ready`）の `blocked(decision)` の行。
-    held_rows: Vec<task_core::WorkUnitRow>,
-    /// `needed_before: self` の決定がある（leaf なら done にせず止める、atomic なら節点を止める）。
-    self_hold: bool,
-    /// 記録する決定の数（束ねた後。受け付けなかった要求のまとめを含む）。
-    count: usize,
-}
+use tree_units::WorkerDecisions;
 
 /// tick の中の 1 段階がこれを超えたら `warn`（ADR-0015 D2。遅いのが DB かファイルかを切り分ける）。
 const SLOW_STEP: Duration = Duration::from_millis(500);

@@ -1304,7 +1304,7 @@ pub fn validate_with(
     // tie-break。D1.1）。
     let mut topological_order = Vec::new();
     if errors.is_empty() {
-        match topo_sort(&spec.work_units, &phase_index) {
+        match plan_topological_order(spec) {
             Ok(order) => topological_order = order,
             Err(cycle) => errors.push(PlanValidationError::CyclicDependency { cycle }),
         }
@@ -1736,10 +1736,8 @@ fn validate_v3(
     let decisions = normalized_decisions(spec);
     let mut decision_keys: BTreeSet<&str> = BTreeSet::new();
     for d in &decisions {
-        for e in crate::decision::validate_shape(d) {
-            errors.push(PlanValidationError::InvalidDecision {
-                detail: e.to_string(),
-            });
+        for detail in plan_decision_errors(d) {
+            errors.push(PlanValidationError::InvalidDecision { detail });
         }
         if !decision_keys.insert(d.key.as_str()) {
             errors.push(PlanValidationError::DuplicateDecisionKey { key: d.key.clone() });
@@ -1834,7 +1832,7 @@ fn validate_v3(
 
     let mut topological_order = Vec::new();
     if errors.is_empty() {
-        match topo_sort(&internal.work_units, &stage_index) {
+        match plan_topological_order(spec) {
             Ok(order) => topological_order = order,
             Err(cycle) => errors.push(PlanValidationError::CyclicDependency { cycle }),
         }
@@ -1872,6 +1870,36 @@ fn validate_v3(
         rounding_notes: Vec::new(),
         topological_order,
     })
+}
+
+/// 計画で要求する決定の形と予約 key。worker の決定の形検証には予約を適用しない。
+fn plan_decision_errors(decision: &crate::decision::DecisionSpec) -> Vec<String> {
+    let mut errors: Vec<_> = crate::decision::validate_shape(decision)
+        .into_iter()
+        .map(|error| error.to_string())
+        .collect();
+    let approval_key = crate::strategy_ref::approval_decision_key(0);
+    if decision.key.starts_with(approval_key.trim_end_matches('0')) {
+        errors.push(format!(
+            "{} は戦略承認の予約 key です。文書を記録した worker の result.json の decisions で strategy::approval_question の形の問いを出す",
+            decision.key
+        ));
+    }
+    errors
+}
+
+/// 計画の決定的なトポロジカル順（internal_view の work_units の index）。
+/// 新規採用の意味検証は行わない。採用済み計画の replay も同じ順序を使う。
+/// 循環があれば、その key の列を返す。
+pub fn plan_topological_order(spec: &ExecutionPlanSpec) -> Result<Vec<usize>, Vec<String>> {
+    let internal = internal_view(spec);
+    let phase_rank = internal
+        .phases
+        .iter()
+        .enumerate()
+        .map(|(i, phase)| (phase.key.as_str(), i))
+        .collect();
+    topo_sort(&internal.work_units, &phase_rank)
 }
 
 /// Kahn's algorithm。`Ok` はトポロジカル順（`work_units` の index。同順位は

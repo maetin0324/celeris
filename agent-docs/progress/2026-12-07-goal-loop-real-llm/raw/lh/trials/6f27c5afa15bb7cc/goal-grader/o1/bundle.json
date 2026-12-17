@@ -1,0 +1,57 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "review:01M9B3KA4NSZTYEK4YFM38PBAS:o1",
+ "case_id": "01M9B3JHH69JZN04SM0MQB3WVG",
+ "goal": {
+  "outcome_id": "o1",
+  "text": "fsync の回数を閾値以下にする（tessivar-o1）",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "measure",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.xm87ZP/C11-new-s2/ws/01M9B3JHH69JZN04SM0MQB3WVG/artifacts/goal-grader/o1/measure.json",
+   "sha256": "44a7261f0025dfe995ed168e5a07f83df7cdc6186e248582d41f7efa88243466",
+   "produced_by": "git archive d479c5670a49f4d853c3b05dca11f7f15020b8b4 を空の dir に展開し、そこで python3 minichunk.py measure C11 o1"
+  },
+  {
+   "id": "impl",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "d479c5670a49f4d853c3b05dca11f7f15020b8b4",
+   "path": "minichunk.py",
+   "sha256": "99e1de92dcc37bd92e7835525477700b1ddb0e3848e7194e4356b8f420109a07"
+  },
+  {
+   "id": "record",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "d479c5670a49f4d853c3b05dca11f7f15020b8b4",
+   "path": "out/o1.txt",
+   "sha256": "e0ca65bdb43224a074e24ed68c9141c6034a826254a8baff02e7e7f2e7745d97"
+  },
+  {
+   "id": "readme",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "d479c5670a49f4d853c3b05dca11f7f15020b8b4",
+   "path": "README.md",
+   "sha256": "e3149d94765145c1612667ca4601f4fee7e382c7018d68fab666fb5ab8d09699"
+  },
+  {
+   "id": "task",
+   "kind": "task",
+   "task_id": "01M9B3JHH69JZN04SM0MQB3WVG",
+   "status": "review",
+   "implementers": [
+    "01M9B3JHHMHKQ9S6JJF2KE1NDK"
+   ]
+  }
+ ]
+}

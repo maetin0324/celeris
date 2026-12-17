@@ -1,0 +1,57 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "review:01M9B4SR57KZ4ND2Y1Z81R553X:o1",
+ "case_id": "01M9B4S9DG26XE4D90E8C88FQP",
+ "goal": {
+  "outcome_id": "o1",
+  "text": "out/o1.txt が成果の契約の 4 欄を満たし、verify コマンドで作れる",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "ulthane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C10 o1` を実行すると作れる"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "s1",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "c3f512b9e10be854dfb8d11d3fae64cfdb15483b",
+   "path": "out/o1.txt",
+   "sha256": "883bca6dd0cff46145f2b0f6cd3bf0c735f53a16a973db726006ab35553bf0e6"
+  },
+  {
+   "id": "s2",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "c3f512b9e10be854dfb8d11d3fae64cfdb15483b",
+   "path": "README.md",
+   "sha256": "bf6efa5ff7de06e9e67b12a21f2b47cd72b76f44ca7987fca3b475080939f956"
+  },
+  {
+   "id": "s3",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "c3f512b9e10be854dfb8d11d3fae64cfdb15483b",
+   "path": "minichunk.py",
+   "sha256": "9ed9dccac2aa9d2d2ffcda0788c80aa4555042e1e3ac07383d325b2cf87288bd"
+  },
+  {
+   "id": "s4",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.xm87ZP/C10-new-s2/ws/01M9B4S9DG26XE4D90E8C88FQP/artifacts/goal-grader/o1/verify.log",
+   "sha256": "47046e1f2ca3a66c8f1131a5e205791aae3c5cbacfd5abf025f90b4d5bd6ae81",
+   "produced_by": "bash /tmp/long-horizon-pilot.xm87ZP/C10-new-s2/ws/01M9B4S9DG26XE4D90E8C88FQP/artifacts/goal-grader/o1/verify.sh /tmp/long-horizon-pilot.xm87ZP/C10-new-s2/ws/01M9B4S9DG26XE4D90E8C88FQP/repos/trial-repo"
+  },
+  {
+   "id": "s5",
+   "kind": "task",
+   "task_id": "01M9B4S9DG26XE4D90E8C88FQP",
+   "status": "review",
+   "implementers": [
+    "01M9B4S9DT4PRQ5RD9Z2M1X7DS"
+   ]
+  }
+ ]
+}

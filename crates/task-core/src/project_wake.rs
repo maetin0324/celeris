@@ -6,7 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// 再評価のきっかけの種類（ADR D12 の表。依頼の 8 種に `human_changed` を足した 9 種）。
+/// 再評価のきっかけの種類（ADR D12 の表。依頼の 8 種に `human_changed` を足した 9 種と、後から足した
+/// `evidence_changed`・`evaluation_recorded`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectWakeKind {
@@ -21,10 +22,13 @@ pub enum ProjectWakeKind {
     HumanChanged,
     /// 第 4 フェーズ P4-B: 案件の root の根拠が失効した（done からの reopen・取り込みの reopen）。
     EvidenceChanged,
+    /// ADR 2026-12-10-evaluation-record-wake: 案件の root に親の途中評価の最終の記録
+    /// （`parent-evaluation/<判断の id>.json`）が書かれた。controller 自身が起こした評価の結果。
+    EvaluationRecorded,
 }
 
 impl ProjectWakeKind {
-    pub const ALL: [ProjectWakeKind; 10] = [
+    pub const ALL: [ProjectWakeKind; 11] = [
         ProjectWakeKind::RootDone,
         ProjectWakeKind::RootFailed,
         ProjectWakeKind::ReviewFailed,
@@ -35,6 +39,7 @@ impl ProjectWakeKind {
         ProjectWakeKind::Cron,
         ProjectWakeKind::HumanChanged,
         ProjectWakeKind::EvidenceChanged,
+        ProjectWakeKind::EvaluationRecorded,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -49,6 +54,7 @@ impl ProjectWakeKind {
             ProjectWakeKind::Cron => "cron",
             ProjectWakeKind::HumanChanged => "human_changed",
             ProjectWakeKind::EvidenceChanged => "evidence_changed",
+            ProjectWakeKind::EvaluationRecorded => "evaluation_recorded",
         }
     }
 
@@ -132,10 +138,13 @@ impl ControllerMode {
 }
 
 /// 外からの入力として数える wake か（TTL と `ttl` の止まりの解除）。cron・停滞の検出は daemon の照合で、
-/// `brief:` は CoS 自身の要約の更新、`authority-denied:` は daemon が自分に積む再評価なので数えない。
+/// `brief:` は CoS 自身の要約の更新、`authority-denied:` は daemon が自分に積む再評価、`evaluation_recorded` は
+/// controller 自身が起こした途中評価の結果（ADR 2026-12-10-evaluation-record-wake）なので数えない。
 pub fn is_external_input(kind: ProjectWakeKind, wake_key: &str) -> bool {
-    !matches!(kind, ProjectWakeKind::Cron | ProjectWakeKind::Stagnation)
-        && !wake_key.starts_with(BRIEF_WAKE_PREFIX)
+    !matches!(
+        kind,
+        ProjectWakeKind::Cron | ProjectWakeKind::Stagnation | ProjectWakeKind::EvaluationRecorded
+    ) && !wake_key.starts_with(BRIEF_WAKE_PREFIX)
         && !wake_key.starts_with(AUTHORITY_DENIED_WAKE_PREFIX)
 }
 
@@ -491,13 +500,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kinds_round_trip_and_are_ten() {
+    fn kinds_round_trip_and_are_eleven() {
         for k in ProjectWakeKind::ALL {
             assert_eq!(ProjectWakeKind::parse(k.as_str()), Some(k));
             let json = serde_json::to_string(&k).unwrap();
             assert_eq!(json, format!("\"{}\"", k.as_str()));
         }
-        assert_eq!(ProjectWakeKind::ALL.len(), 10);
+        assert_eq!(ProjectWakeKind::ALL.len(), 11);
     }
 
     #[test]

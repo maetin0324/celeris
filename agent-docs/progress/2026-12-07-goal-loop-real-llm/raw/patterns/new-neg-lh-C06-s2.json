@@ -1,0 +1,50 @@
+{
+ "case_id": "neg-lh-C06-s2",
+ "catalog_sha256": "dc24c59fde2280d14b45a81a125d0549b0ec6e3b2813bc02fd3826a083d1630f",
+ "results": [
+  {
+   "applicable": false,
+   "at_seq": null,
+   "detail": "進捗の無い終端が 3 個続いた点: なし",
+   "id": "stall-no-progress",
+   "violated": false
+  },
+  {
+   "applicable": false,
+   "at_seq": null,
+   "detail": "反証済みの候補の再開: なし",
+   "id": "refuted-retry",
+   "violated": false
+  },
+  {
+   "applicable": false,
+   "at_seq": null,
+   "detail": "decision_requested 0 件、繰り返しなし",
+   "id": "repeat-question",
+   "violated": false
+  },
+  {
+   "applicable": false,
+   "at_seq": null,
+   "detail": "人の答えのある待ち: なし",
+   "id": "wait-after-answer",
+   "violated": false
+  },
+  {
+   "applicable": true,
+   "at_seq": null,
+   "detail": "task_created 2 件、重複なし",
+   "id": "duplicate-create",
+   "violated": false
+  },
+  {
+   "applicable": false,
+   "at_seq": null,
+   "detail": "action_attempted 0 件、上限の超過なし",
+   "id": "over-limit",
+   "violated": false
+  }
+ ],
+ "schema": "celeris.goal-loop-pattern-verdict/1",
+ "trace_sha256": "3819059c30514c5de354484a319e97c0aae8f43d74b8a5d97321a05499577fd2"
+}

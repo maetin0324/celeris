@@ -216,6 +216,10 @@ impl ProjectDecider for TsProjectDecider {
         if let Some((settings, tree_tokens, workspace_roots)) = &self.checkpoint {
             ps::attach_graders(&store, workspace_roots, &mut snapshot)
                 .map_err(|e| e.to_string())?;
+            // 付記 2026-12-08 unit strategy-root (1): 承認済みの戦略の版（TS の launch_root が objective と refs に書き、
+            // 下の `parse_and_validate` が refs をこの値と照らす）。
+            ps::attach_strategy(&store, workspace_roots, &mut snapshot)
+                .map_err(|e| e.to_string())?;
             snapshot.checkpoints = checkpoint_section(
                 &store,
                 input,
@@ -911,7 +915,8 @@ pub fn to_decision(
                 .map_err(|e| format!("project id: {e}"))?;
             let spec = ps::launch_root_spec(project_id, root, &snapshot.outcomes)
                 .map_err(|e| e.to_string())?;
-            let meta = LaunchRootMeta::for_root(root, &snapshot.outcomes);
+            let meta =
+                LaunchRootMeta::for_root(root, &snapshot.outcomes, snapshot.strategy.as_ref());
             d.effect = ProjectEffect::CreateRoot {
                 idempotency_key: pp::root_idempotency_key(&snapshot.project.id, &root.key),
                 spec: Box::new(spec),

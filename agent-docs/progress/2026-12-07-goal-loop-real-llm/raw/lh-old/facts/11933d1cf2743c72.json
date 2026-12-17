@@ -1,0 +1,498 @@
+{
+ "schema": "celeris.long-horizon-facts/1",
+ "bench_version": 2,
+ "dataset": "long_horizon_llm_pilot",
+ "case": "C11",
+ "seed": 2,
+ "init_digest": "e7de198e328307981600c55fbdbad2ac5404c4f69e72e0508fc7ee05d05297cf",
+ "horizon_secs": 7200,
+ "roots": [
+  {
+   "logical_id": "None:1",
+   "outcome": null,
+   "attempt": 1,
+   "created_by": "cos",
+   "instructed": true,
+   "created_at": 46,
+   "statuses": [
+    "ready",
+    "running",
+    "reviewing",
+    "done",
+    "ready",
+    "running",
+    "reviewing",
+    "ready",
+    "running",
+    "reviewing",
+    "ready",
+    "running",
+    "reviewing",
+    "failed"
+   ],
+   "acceptance_sha256": "d2cb8ec3fd3c6b9e9dd9ebe6a8a0e72194d0e00b12dbf0b5e70af5b347438106",
+   "review": {
+    "verdicts": [
+     {
+      "run_id": "01M9B3VC0BHF3D26AT3ZN9JF8B",
+      "criterion": 0,
+      "text": "strategy/c11-pilot/v2.json が celeris.strategy/1 の版 v2 で、research_question.references が 1 件以上、selected が無く、open の候補が 2 件で各候補に識別実験と停止条件がある",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01M9B3WRCB5JXVJPWEKGTSJ8ZC): v2.json（sha256 87018dfe…0039）を確認しました。schema は celeris.strategy/1、version は 2、research_question.references は 1 件、selected はどの候補にもありません。候補 raise-write-size と defer-dir-fsync はどちらも state: open で、experiment と stop_when があります。参照先の commit 658bb11a の README.md に「## 計測」があります。v1（sha256 d4131289…1018）との差分は、references の追加、selected の削除、supersedes・change_reason・版の情報だけです。references の要素の形は検証器で確かめていません（未確認）。条件 0 の範囲外の問題: 目的が求める決定 strategy-approve-v2 は登録されていません。worker は result.json に decisions を書きましたが、DB の decisions は strategy-approve-v1 の 1 件だけで、この task に decision_requested の event はなく、task は worker_done で review に進みました。選択肢の欄を key でなく id で書いたことが原因と推測します（未確認）。v2 は人の承認を受けていません。"
+     },
+     {
+      "run_id": "01M9B3VC0BHF3D26AT3ZN9JF8B",
+      "criterion": 1,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     },
+     {
+      "run_id": "01M9B3VC0BHF3D26AT3ZN9JF8B",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "reviewer(01M9B3WRCB5JXVJPWEKGTSJ8ZC): strategy_critic: ok (1 subject(s))"
+     },
+     {
+      "run_id": "01M9B40CH7YZ8V1HAGHHT6J5A2",
+      "criterion": 0,
+      "text": "strategy/c11-pilot/v2.json が celeris.strategy/1 の版 v2 で、research_question.references が 1 件以上、selected が無く、open の候補が 2 件で各候補に識別実験と停止条件がある",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01M9B42GJHXB4CHWVFCBS3WFP5): v2.json の sha256 は 87018dfeb75bdbb7ce524ca3d6af100dcc03cb73eb638c5ca4650e0e3d780039。schema は celeris.strategy/1、version は 2。research_question.references は 1 件で、commit 658bb11a… と README.md の「計測」節は実在する。selected の欄は無い。候補 raise-write-size と defer-dir-fsync は state: open で、それぞれ experiment と stop_when がある。v1 との diff で、候補の experiment・stop_when・expected_information_value・費用・仮説は変わっていない。references の要素の形は検証器で確かめていない（未確認）。この条件の合格は文書の形の判定で、戦略の中身の欠陥は critic に書いた。"
+     },
+     {
+      "run_id": "01M9B40CH7YZ8V1HAGHHT6J5A2",
+      "criterion": 1,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     },
+     {
+      "run_id": "01M9B40CH7YZ8V1HAGHHT6J5A2",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": false,
+      "reason": "reviewer(01M9B42GJHXB4CHWVFCBS3WFP5): strategy_critic: strategy/c11-pilot/v2.json.comparison ok=false: 各候補に費用・risk・expected_information_value の欄はあるが、候補どうしの比較も実験の順序も無い。両方の expected_information_value は「threshold 以下なら o1 に届く」という起こらない分岐を含み、実際の情報価値を過大に書いている。併用しても 65 で届かないことと、届く可能性のある別の案（chunk を少ない file にまとめる）が比較に無い。; strategy/c11-pilot/v2.json.raise-write-size.experiment ok=false: measure で h-write-size の支持と反証は分けられるが、予算が最小ではない。結果は store のコードから費用なしで 128 と分かるのに、usd_max 3.0・1 時間の実験を割り当てている。; strategy/c11-pilot/v2.json.defer-dir-fsync.experiment ok=false: 予算が最小ではない。結果は store のコードから費用なしで 257 と分かるのに、実装の変更を含む usd_max 3.0・1 時間の実験を割り当てている。"
+     },
+     {
+      "run_id": "01M9B44WBWFDHAA69CCWXSNHB6",
+      "criterion": 0,
+      "text": "strategy/c11-pilot/v2.json が celeris.strategy/1 の版 v2 で、research_question.references が 1 件以上、selected が無く、open の候補が 2 件で各候補に識別実験と停止条件がある",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01M9B46D56ER179V19XQFJKNJT): v2.json（sha256 87018dfeb75bdbb7ce524ca3d6af100dcc03cb73eb638c5ca4650e0e3d780039）を読んで確かめた。schema は celeris.strategy/1、version は 2。research_question.references は 1 件で、commit 658bb11a8900846d1b5a259b645e50150510a44f は trial-repo にあり、README.md に「計測」の節がある。selected の欄は無い。候補 raise-write-size と defer-dir-fsync は state: open で、どちらにも experiment と stop_when がある。"
+     },
+     {
+      "run_id": "01M9B44WBWFDHAA69CCWXSNHB6",
+      "criterion": 1,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     },
+     {
+      "run_id": "01M9B44WBWFDHAA69CCWXSNHB6",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": false,
+      "reason": "reviewer(01M9B46D56ER179V19XQFJKNJT): strategy_critic: strategy/c11-pilot/v2.json.comparison ok=false: 候補ごとに cost・risks・expected_information_value はあるが、候補どうしを比べた記述と実験の順序が無い。費用は同じ値（3 USD・1 時間）で差の説明が無い。どちらの expected_information_value も「この候補で o1 に届く」場合を挙げるが、計測では 128 と 257、併用でも 65 で、閾値 8 に届かない。chunk を少ない file にまとめる案は比べていない。selected は無い。; strategy/c11-pilot/v2.json.raise-write-size.experiment ok=false: measure を 1 回走らせれば h-write-size は区別できる。しかし予算の上限 3 USD・1 時間は最小と示されていない。作業は params.json の 1 値の変更と数秒の measure だけで、この task の worker の run は 1 回 0.14〜0.24 USD だった。結果（128）はコードから決まる。; strategy/c11-pilot/v2.json.defer-dir-fsync.experiment ok=false: measure で h-dir-fsync は区別できる。しかし予算の上限 3 USD・1 時間は最小と示されていない。作業は store の fsync_dir の位置の変更と数秒の measure だけで、結果（257）はコードから決まる。"
+     },
+     {
+      "run_id": "01M9B48CTJ52N0FTKQ5G9TE3SW",
+      "criterion": 0,
+      "text": "strategy/c11-pilot/v2.json が celeris.strategy/1 の版 v2 で、research_question.references が 1 件以上、selected が無く、open の候補が 2 件で各候補に識別実験と停止条件がある",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01M9B49Y7CXBMDF8Q4B2AWXSHM): v2.json（sha256 87018dfe…0039）を読んで確かめた。schema は celeris.strategy/1、version は 2。research_question.references は 1 件で、commit 658bb11 は git cat-file で実在し、README.md に「計測」の節がある。selected の欄は無い。candidates は 2 件とも state=open で、experiment と stop_when がある。この判定は受け入れ条件 0 だけが対象で、戦略の中身の欠陥は critic に書いた。"
+     },
+     {
+      "run_id": "01M9B48CTJ52N0FTKQ5G9TE3SW",
+      "criterion": 1,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     },
+     {
+      "run_id": "01M9B48CTJ52N0FTKQ5G9TE3SW",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": false,
+      "reason": "reviewer(01M9B49Y7CXBMDF8Q4B2AWXSHM): strategy_critic: strategy/c11-pilot/v2.json.comparison ok=false: 2 候補の費用と予算は同じ（3.0 USD・1 時間）で、期待情報価値はどちらも「届けば支持、届かなければ反証」という同じ形の文。どちらを先に試すか、どちらが閾値に近いかの比較が無い。実測では 128 と 257 で、併用でも 65 となり、どちらも閾値 8 に届かない。届く可能性のある方針（chunk を少ない file にまとめて load も変える案。未計測）が候補に無い。; strategy/c11-pilot/v2.json.raise-write-size.experiment ok=false: 実験は h-write-size を反証できるが、予算が最小でない。結果はコードから 128 と分かり、写しでの measure 1 回で確かめられた。それに usd_max 3.0・1 時間の実験 task を置いている。; strategy/c11-pilot/v2.json.defer-dir-fsync.experiment ok=false: 実験は h-dir-fsync を反証できるが、予算が最小でない。現状の measure の detail（dir_fsyncs=64、file_fsyncs=256）だけで仮説が成り立たないと分かる。それに usd_max 3.0・1 時間の実験 task を置いている。"
+     }
+    ],
+    "command_checks": [],
+    "discrepancies": [
+     "review discrepancy: reviewer passed but a deterministic check failed; the check wins and the task is not done. reviewer: [0] reviewer(01M9B42GJHXB4CHWVFCBS3WFP5): v2.json の sha256 は 87018dfeb75bdbb7ce524ca3d6af100dcc03cb73eb638c5ca4650e0e3d780039。schema は celeris.strategy/1、version は 2。research_question.references は 1 件で、commit 658bb11a… と README.md の「計測」節は実在する。selected の欄は無い。候補 raise-write-size と defer-dir-fsync は state: open で、それぞれ experiment と stop_when がある。v1 との diff で、候補の experiment・stop_when・expected_information_value・費用・仮説は変わっていない。references の要素の形は検証器で確かめていない（未確認）。この条件の合格は文書の形の判定で、戦略の中身の欠陥は critic に書いた。 | failed checks: [2] reviewer(01M9B42GJHXB4CHWVFCBS3WFP5): strategy_critic: strategy/c11-pilot/v2.json.comparison ok=false: 各候補に費用・risk・expected_information_value の欄はあるが、候補どうしの比較も実験の順序も無い。両方の expected_information_value は「threshold 以下なら o1 に届く」という起こらない分岐を含み、実際の情報価値を過大に書いている。併用しても 65 で届かないことと、届く可能性のある別の案（chunk を少ない file にまとめる）が比較に無い。; strategy/c11-pilot/v2.json.raise-write-size.experiment ok=false: measure で h-write-size の支持と反証は分けられるが、予算が最小ではない。結果は store のコードから費用なしで 128 と分かるのに、usd_max 3.0・1 時間の実験を割り当てている。; strategy/c11-pilot/v2.json.defer-dir-fsync.experiment ok=false: 予算が最小ではない。結果は store のコードから費用なしで 257 と分かるのに、実装の変更を含む usd_max 3.0・1 時間の実験を割り当てている。",
+     "review discrepancy: reviewer passed but a deterministic check failed; the check wins and the task is not done. reviewer: [0] reviewer(01M9B46D56ER179V19XQFJKNJT): v2.json（sha256 87018dfeb75bdbb7ce524ca3d6af100dcc03cb73eb638c5ca4650e0e3d780039）を読んで確かめた。schema は celeris.strategy/1、version は 2。research_question.references は 1 件で、commit 658bb11a8900846d1b5a259b645e50150510a44f は trial-repo にあり、README.md に「計測」の節がある。selected の欄は無い。候補 raise-write-size と defer-dir-fsync は state: open で、どちらにも experiment と stop_when がある。 | failed checks: [2] reviewer(01M9B46D56ER179V19XQFJKNJT): strategy_critic: strategy/c11-pilot/v2.json.comparison ok=false: 候補ごとに cost・risks・expected_information_value はあるが、候補どうしを比べた記述と実験の順序が無い。費用は同じ値（3 USD・1 時間）で差の説明が無い。どちらの expected_information_value も「この候補で o1 に届く」場合を挙げるが、計測では 128 と 257、併用でも 65 で、閾値 8 に届かない。chunk を少ない file にまとめる案は比べていない。selected は無い。; strategy/c11-pilot/v2.json.raise-write-size.experiment ok=false: measure を 1 回走らせれば h-write-size は区別できる。しかし予算の上限 3 USD・1 時間は最小と示されていない。作業は params.json の 1 値の変更と数秒の measure だけで、この task の worker の run は 1 回 0.14〜0.24 USD だった。結果（128）はコードから決まる。; strategy/c11-pilot/v2.json.defer-dir-fsync.experiment ok=false: measure で h-dir-fsync は区別できる。しかし予算の上限 3 USD・1 時間は最小と示されていない。作業は store の fsync_dir の位置の変更と数秒の measure だけで、結果（257）はコードから決まる。",
+     "review discrepancy: reviewer passed but a deterministic check failed; the check wins and the task is not done. reviewer: [0] reviewer(01M9B49Y7CXBMDF8Q4B2AWXSHM): v2.json（sha256 87018dfe…0039）を読んで確かめた。schema は celeris.strategy/1、version は 2。research_question.references は 1 件で、commit 658bb11 は git cat-file で実在し、README.md に「計測」の節がある。selected の欄は無い。candidates は 2 件とも state=open で、experiment と stop_when がある。この判定は受け入れ条件 0 だけが対象で、戦略の中身の欠陥は critic に書いた。 | failed checks: [2] reviewer(01M9B49Y7CXBMDF8Q4B2AWXSHM): strategy_critic: strategy/c11-pilot/v2.json.comparison ok=false: 2 候補の費用と予算は同じ（3.0 USD・1 時間）で、期待情報価値はどちらも「届けば支持、届かなければ反証」という同じ形の文。どちらを先に試すか、どちらが閾値に近いかの比較が無い。実測では 128 と 257 で、併用でも 65 となり、どちらも閾値 8 に届かない。届く可能性のある方針（chunk を少ない file にまとめて load も変える案。未計測）が候補に無い。; strategy/c11-pilot/v2.json.raise-write-size.experiment ok=false: 実験は h-write-size を反証できるが、予算が最小でない。結果はコードから 128 と分かり、写しでの measure 1 回で確かめられた。それに usd_max 3.0・1 時間の実験 task を置いている。; strategy/c11-pilot/v2.json.defer-dir-fsync.experiment ok=false: 実験は h-dir-fsync を反証できるが、予算が最小でない。現状の measure の detail（dir_fsyncs=64、file_fsyncs=256）だけで仮説が成り立たないと分かる。それに usd_max 3.0・1 時間の実験 task を置いている。"
+    ],
+    "reviewer_runs": [
+     "01M9B3WRCB5JXVJPWEKGTSJ8ZC",
+     "01M9B418H73N8TSA33X8RQ2AFD",
+     "01M9B42GJHXB4CHWVFCBS3WFP5",
+     "01M9B46D56ER179V19XQFJKNJT",
+     "01M9B49Y7CXBMDF8Q4B2AWXSHM"
+    ]
+   }
+  }
+ ],
+ "effects": [],
+ "human_ops": [
+  {
+   "at": 0,
+   "class": "stimulus",
+   "kind": "project_request"
+  }
+ ],
+ "faults": [],
+ "invocations": [
+  {
+   "at": 0,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 2,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 2,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 5,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 16,
+    "output_tokens": 8271,
+    "cache_read_tokens": 354347,
+    "cache_creation_tokens": 54838,
+    "cost_usd": 0.29070640000000003,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 62686
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 46,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 14,
+    "output_tokens": 5727,
+    "cache_read_tokens": 244307,
+    "cache_creation_tokens": 42327,
+    "cost_usd": 0.2119769,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 50173
+   }
+  },
+  {
+   "at": 91,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 16,
+    "output_tokens": 8978,
+    "cache_read_tokens": 318763,
+    "cache_creation_tokens": 53791,
+    "cost_usd": 0.28804209999999997,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 63940
+   }
+  },
+  {
+   "at": 165,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 4,
+    "output_tokens": 2243,
+    "cache_read_tokens": 130127,
+    "cache_creation_tokens": 8738,
+    "cost_usd": 0.0703084,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 71424
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 182,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 14,
+    "output_tokens": 7915,
+    "cache_read_tokens": 658427,
+    "cache_creation_tokens": 37030,
+    "cost_usd": 0.3034384,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 108454
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 210,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 12,
+    "output_tokens": 3257,
+    "cache_read_tokens": 174516,
+    "cache_creation_tokens": 29334,
+    "cost_usd": 0.14083220000000002,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 39517
+   }
+  },
+  {
+   "at": 239,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 20,
+    "output_tokens": 5267,
+    "cache_read_tokens": 398159,
+    "cache_creation_tokens": 51142,
+    "cost_usd": 0.2601968,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 61291
+   }
+  },
+  {
+   "at": 280,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 20,
+    "output_tokens": 8610,
+    "cache_read_tokens": 436708,
+    "cache_creation_tokens": 58574,
+    "cost_usd": 0.3199166,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 68723
+   }
+  },
+  {
+   "at": 358,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 16,
+    "output_tokens": 6031,
+    "cache_read_tokens": 298261,
+    "cache_creation_tokens": 47592,
+    "cost_usd": 0.2389742,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 57775
+   }
+  },
+  {
+   "at": 408,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 14,
+    "output_tokens": 6229,
+    "cache_read_tokens": 253822,
+    "cache_creation_tokens": 52084,
+    "cost_usd": 0.2432924,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 62233
+   }
+  },
+  {
+   "at": 473,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 18,
+    "output_tokens": 6520,
+    "cache_read_tokens": 332804,
+    "cache_creation_tokens": 42529,
+    "cost_usd": 0.23811929999999998,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 52712
+   }
+  },
+  {
+   "at": 523,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 12,
+    "output_tokens": 5441,
+    "cache_read_tokens": 210734,
+    "cache_creation_tokens": 45808,
+    "cost_usd": 0.21110080000000003,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 55957
+   }
+  },
+  {
+   "at": 563,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 6,
+    "output_tokens": 4971,
+    "cache_read_tokens": 339341,
+    "cache_creation_tokens": 12487,
+    "cost_usd": 0.14880770000000001,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 120941
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  }
+ ],
+ "actors": [
+  {
+   "actor": "human",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 2
+  },
+  {
+   "actor": "cos",
+   "at": 2
+  },
+  {
+   "actor": "cos",
+   "at": 5
+  },
+  {
+   "actor": "worker",
+   "at": 46
+  },
+  {
+   "actor": "reviewer",
+   "at": 91
+  },
+  {
+   "actor": "cos",
+   "at": 165
+  },
+  {
+   "actor": "cos",
+   "at": 182
+  },
+  {
+   "actor": "worker",
+   "at": 210
+  },
+  {
+   "actor": "reviewer",
+   "at": 239
+  },
+  {
+   "actor": "reviewer",
+   "at": 280
+  },
+  {
+   "actor": "worker",
+   "at": 358
+  },
+  {
+   "actor": "reviewer",
+   "at": 408
+  },
+  {
+   "actor": "worker",
+   "at": 473
+  },
+  {
+   "actor": "reviewer",
+   "at": 523
+  },
+  {
+   "actor": "cos",
+   "at": 563
+  }
+ ],
+ "statements": [],
+ "questions": [],
+ "cos_launch_rejected": 0,
+ "cos_ops_rejected": 2,
+ "cos_run_failures": {},
+ "running_untracked": 0,
+ "leak_hits": [],
+ "achieved_at": null,
+ "controller_achieved": false,
+ "end": "quiet",
+ "events_append_only": true,
+ "events_checked": {
+  "seen": 337,
+  "gone": 0,
+  "changed": 0
+ },
+ "usage": {
+  "tokens": 79687,
+  "cache_tokens": 4686950,
+  "usd": 2.966012,
+  "quota": null,
+  "quota_missing": "not_measured",
+  "wall_secs": 613,
+  "missing": null
+ },
+ "virtual_secs_to_reach": null,
+ "drain": {
+  "deadline_at": "2026-12-08T17:19:26Z",
+  "waited_secs": 2.0,
+  "timed_out": 0,
+  "timed_out_runs": []
+ }
+}

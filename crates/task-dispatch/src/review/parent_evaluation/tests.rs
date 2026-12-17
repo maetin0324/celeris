@@ -237,6 +237,41 @@ impl Case {
             .unwrap();
     }
 
+    /// controller が `root` を起票した記録（冪等キー `pc:<project>:<key>` の行。`result_json` は
+    /// `launch_root_claim` の `LaunchRootMeta`。`strategy` は起票を決めた snapshot の承認済みの戦略）。
+    fn controller_launch(&self, root: &Task, key: &str, strategy: Option<&pp::SnapshotStrategy>) {
+        let spec = pp::RootSpec {
+            key: key.into(),
+            title: root.title.clone(),
+            objective: "o".into(),
+            acceptance: vec![pp::RootCriterion {
+                text: "A".into(),
+                check: pp::RootCheck::Reviewer,
+            }],
+            stages_hint: vec![],
+            continues_root_ids: vec![],
+            outcome_ids: vec!["o1".into()],
+            refs: strategy
+                .map(|s| s.strategy_ref.clone())
+                .into_iter()
+                .collect(),
+        };
+        let (claim, meta) =
+            task_ops::project_snapshot::launch_root_claim(self.p.id, &spec, &[], strategy).unwrap();
+        let now = OffsetDateTime::now_utc().to_string();
+        self.store
+            .write_tx(|tx| {
+                SqliteStore::idempotency_record_tx(
+                    tx,
+                    &claim,
+                    &root.id.to_string(),
+                    Some(&meta),
+                    &now,
+                )
+            })
+            .unwrap();
+    }
+
     /// D6 の読み口の画面の値（`summary` の Outcome ごとの `reached`）。
     fn d6(&self) -> Vec<(String, bool)> {
         let state = self
@@ -412,4 +447,45 @@ fn parent_evaluation_input_no_outcomes_is_not_reached() {
     assert_eq!(req.children[0].criteria.len(), 1);
     assert_eq!(req.children[0].criteria[0].result, "unknown");
     assert!(!facts(&c.store, &root, None).unwrap().goal_reached);
+}
+
+/// 付記 2026-12-08 unit strategy-root (4): 戦略つきで起票した controller の root（`cos_operations` の行は無い）は strategy root
+/// で、D3.1 の入力の `strategy` は起票の記録の版（`task_ops::project_snapshot::root_strategy_ref`）。戦略なしで起票した
+/// root は今までどおり `None`（run を起こさない）。既存の `parent_evaluation_input_` は CoS の root だけで、冪等キーの行
+/// だけを持つ root が入力を作らない（base の挙動）ことも、作ることも検出しない。
+#[test]
+fn goal_loop_strategy_root_parent_evaluation_reads_the_controller_root_meta() {
+    let c = Case::new();
+    let doc = c.task(None, "strategy document", Vec::new());
+    let strategy = pp::SnapshotStrategy {
+        strategy_ref: format!("artifact:{}/strategy/c11-write/v1.json", doc.id),
+        task_id: doc.id.to_string(),
+        name: "strategy/c11-write/v1.json".into(),
+        sha256: "c".repeat(64),
+        strategy_id: "c11-write".into(),
+        version: 1,
+        selected: pp::SnapshotSelectedCandidate {
+            id: "raise-write-size".into(),
+            title: "書き込みを大きくする".into(),
+            stop_when: vec!["計測で閾値を超える".into()],
+            reevaluate_when: vec![],
+        },
+    };
+    let root = c.task(None, "controller root", Vec::new());
+    c.controller_launch(&root, "outcome:o1:1", Some(&strategy));
+    let req = request(&c.store, &root, &decision(), no_tokens)
+        .unwrap()
+        .expect("controller root launched with a strategy is a strategy root");
+    assert_eq!(req.strategy.task_id, doc.id.to_string());
+    assert_eq!(req.strategy.name, "strategy/c11-write/v1.json");
+    assert_eq!(req.strategy.sha256, "c".repeat(64));
+    assert_eq!(req.strategy.candidate.as_deref(), Some("raise-write-size"));
+
+    let bare = c.task(None, "controller root without strategy", Vec::new());
+    c.controller_launch(&bare, "outcome:o1:2", None);
+    assert!(
+        request(&c.store, &bare, &decision(), no_tokens)
+            .unwrap()
+            .is_none()
+    );
 }

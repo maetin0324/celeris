@@ -768,7 +768,7 @@ fn test_llm_route() -> task_worker::protocol::SelectedLlmRoute {
     }
 }
 
-fn reviewer_run(adapter: Arc<dyn WorkerAdapter>) -> ReviewerRun {
+pub(crate) fn reviewer_run(adapter: Arc<dyn WorkerAdapter>) -> ReviewerRun {
     ReviewerRun {
         cargo_target_dir: None,
         node: None,
@@ -1962,6 +1962,7 @@ fn review_risk_final_review_sets_diff_design_not_design() {
         checks: Vec::new(),
         policy_violations: Vec::new(),
         critic: None,
+        goal_grader: None,
     };
     let material = FinalReviewMaterial {
         health: None,

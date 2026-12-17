@@ -1,0 +1,126 @@
+{
+ "schema": "celeris.long-horizon-pilot-trial/1",
+ "trial": "0aed1176f8eccbb6",
+ "harness": "config",
+ "harness_label": "config",
+ "arm": "old.passive",
+ "case": "C10",
+ "seed": 2,
+ "end": "wall_limit",
+ "phase": "active",
+ "project": "01M9B4VT77KHTBJS9875PC5NAV",
+ "wall_secs": 3603,
+ "rules": [],
+ "root_statuses": [
+  "blocked"
+ ],
+ "reviews": [
+  {
+   "root": "01M9B4WAHFEQEC9GCPP0Z5CX98",
+   "outcome": null,
+   "verdicts": [],
+   "command_checks": [],
+   "discrepancies": [],
+   "reviewer_runs": []
+  }
+ ],
+ "ops": [
+  {
+   "step": "roadmap_approved",
+   "at": 0.0,
+   "version": 1,
+   "outcomes": [
+    "o1"
+   ]
+  },
+  {
+   "step": "deploy_ts",
+   "at": 0.1,
+   "bundle_sha256": "3ca25502318541e07ee05cf92359691da7d960724c31a16a2d5e63e0b94ffa6f",
+   "mode_seed": "synthetic: temp DB only"
+  },
+  {
+   "step": "project_created",
+   "at": 0.5,
+   "project": "01M9B4VT77KHTBJS9875PC5NAV",
+   "arm": "old.passive"
+  },
+  {
+   "step": "public_checks",
+   "at": 0.5,
+   "outcomes": [
+    {
+     "outcome": "o1",
+     "checks": [
+      {
+       "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C10 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\"",
+       "expect_exit": 0
+      }
+     ],
+     "source": "public/C10/case.json#o1.acceptance"
+    }
+   ]
+  },
+  {
+   "step": "operator_cannot_raise_mode",
+   "at": 0.5,
+   "status": 403,
+   "code": null
+  },
+  {
+   "step": "human_message",
+   "at": 0.5,
+   "thread": "01M9B4VTPQHP373SE0T59M7B0W"
+  },
+  {
+   "step": "state",
+   "at": 0.5,
+   "phase": "active",
+   "roots": []
+  },
+  {
+   "step": "in_flight",
+   "at": 1.5,
+   "chat_runs": 1,
+   "runs": 0
+  },
+  {
+   "step": "state",
+   "at": 17.7,
+   "phase": "active",
+   "roots": [
+    "blocked"
+   ]
+  },
+  {
+   "step": "in_flight",
+   "at": 63.2,
+   "chat_runs": 0,
+   "runs": 0
+  },
+  {
+   "step": "end",
+   "at": 3600.1,
+   "end": "wall_limit",
+   "phase": "active",
+   "secs": 3600,
+   "deadline_in": -0.1
+  },
+  {
+   "step": "wake_after_end",
+   "at": 3603.1,
+   "new_roots": 0
+  },
+  {
+   "step": "drain",
+   "at": 3603.1,
+   "waited_secs": 0.0,
+   "timed_out": []
+  }
+ ],
+ "roadmap_version": 1,
+ "reach_records": [],
+ "approvals": [],
+ "effect_audit": [],
+ "goal_grader": {}
+}

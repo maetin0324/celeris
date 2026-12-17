@@ -264,12 +264,14 @@ impl Fixture {
             .expect("rows")
     }
 
-    /// 走っている CoS run の bearer（案件 thread）。
+    /// 走っている CoS run の bearer（案件 thread）。run の入力は人の発言（author あり）: `Route::Resume` は案件を止めてから
+    /// 呼ぶので、author の無い入力は claim されない（付記 2026-12-12（pivot-fix5）D2）。`chat_message_post_as` は `human_epoch` を
+    /// 数えない（数えるのは API の handler の `also`）。
     fn cos_bearer(&self, key: &str) -> String {
         let now = OffsetDateTime::now_utc();
         let store = &self.env.store;
         store
-            .chat_message_post(
+            .chat_message_post_as(
                 &self.thread.id,
                 &ChatPostMessageRequest {
                     client_message_id: format!("message-{key}"),
@@ -280,6 +282,7 @@ impl Fixture {
                     resume_queue: false,
                     discussion_mode: None,
                 },
+                "human:web",
                 now,
             )
             .expect("message");

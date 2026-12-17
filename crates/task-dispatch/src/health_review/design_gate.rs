@@ -559,55 +559,50 @@ pub(super) fn plan_file_checked(result: &Result<RunOutcome, AdapterError>) -> bo
 /// planner run と side review の run の終わり方（`RunEnd`・`WorkerFinished.outcome` の文・usage）。どちらの run も
 /// 続き（continuation）にも job の待ちにもならないので、yield と job の待ち（ADR-0090）は不正な試行として扱う。
 /// `role` は文に入る run の名前（`planner` など）。
+///
+/// usage（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-12（pivot-fix5）D1）: 終端は worker の run と同じく
+/// [`Terminal::usage`] から取る（`Error`・`Question` で終わった run も adapter が観測した usage を残す）。
+/// `Err(AdapterError)` は prompt を送る前に終わったことが variant で決まる失敗（[`AdapterError::ended_before_prompt`]）
+/// だけを費用 0 の既知の usage にし、それ以外は `None`（費用不明のまま止める。`budget-unknown-cost-stops`）。
 pub(super) fn run_end_of(
     result: &Result<RunOutcome, AdapterError>,
     role: &str,
 ) -> (Option<task_core::RunEnd>, String, Option<task_core::Usage>) {
     use task_core::RunEnd;
-    let Ok(RunOutcome { terminal, .. }) = result else {
-        let e = result
-            .as_ref()
-            .err()
-            .map(|e| e.to_string())
-            .unwrap_or_default();
-        return (None, format!("infra error: {e}"), None);
+    let terminal = match result {
+        Ok(RunOutcome { terminal, .. }) => terminal,
+        Err(e) => {
+            let usage = e
+                .ended_before_prompt()
+                .then(task_core::Usage::before_prompt);
+            return (None, format!("infra error: {e}"), usage);
+        }
     };
-    match terminal {
-        Terminal::Done { summary, usage, .. } => {
-            (Some(RunEnd::Completed), format!("done: {summary}"), *usage)
-        }
-        Terminal::Question { text, .. } => {
-            (Some(RunEnd::Question), format!("question: {text}"), None)
-        }
+    let (end, describe) = match terminal {
+        Terminal::Done { summary, .. } => (RunEnd::Completed, format!("done: {summary}")),
+        Terminal::Question { text, .. } => (RunEnd::Question, format!("question: {text}")),
         Terminal::Error {
             message, retryable, ..
         } => (
-            Some(RunEnd::Failed {
+            RunEnd::Failed {
                 retryable: *retryable,
-            }),
+            },
             format!("error(retryable={retryable}): {message}"),
-            None,
         ),
-        Terminal::Yielded { usage, .. } => (
-            Some(RunEnd::Yielded),
+        Terminal::Yielded { .. } => (
+            RunEnd::Yielded,
             format!("yielded ({role} runs are not continued; treated as an invalid attempt)"),
-            *usage,
         ),
-        Terminal::Waiting { usage, .. } => (
-            Some(RunEnd::Failed { retryable: true }),
+        Terminal::Waiting { .. } => (
+            RunEnd::Failed { retryable: true },
             format!(
                 "error(retryable=true): {role} runs cannot wait for cluster jobs; treated as an invalid attempt"
             ),
-            *usage,
         ),
-        Terminal::BudgetExhausted {
-            kind,
-            message,
-            usage,
-        } => (
-            Some(RunEnd::BudgetExhausted { kind: *kind }),
+        Terminal::BudgetExhausted { kind, message, .. } => (
+            RunEnd::BudgetExhausted { kind: *kind },
             format!("budget_exhausted({kind:?}): {message}"),
-            *usage,
         ),
-    }
+    };
+    (Some(end), describe, terminal.usage())
 }

@@ -1,6 +1,6 @@
 //! ADR-0079 付記 R7-5: WU の run が `done` を返したのに WU の `checks` が不合格だったとき、daemon はその理由を
 //! `WorkUnitChecksFailed`（cmd・期待する exit・判定文・走らせた所）と outcome の要約に残し、次の run
-//! （`WorkUnitPromptContext.previous_check_failures`）と replan の planner（`replan_reason`）に渡し、run の usage を落とさない。
+//! （`RunContext.previous_run.check_failures`）と replan の planner（`replan_reason`）に渡し、run の usage を落とさない。
 //! 本番（2026-09-30 14:14Z、task 01M3SAHFRK8HA2AM7NYHKF1PD0）では check のスクリプトの引数の誤りで 3 run が同じ check で落ち、
 //! 理由がどの event にも残らず `usage: null` だった。作業場所は git でない（worktree 無し）ので、check は task のディレクトリで
 //! 走る（相対の `artifacts/…` はそこで解ける）。すべて偽のアダプタと一時ディレクトリだけで、外部ネットワークに出ない。
@@ -17,7 +17,7 @@ fn some_usage() -> task_core::Usage {
 }
 
 /// WU の run は毎回 `artifacts/report.md` を書いて usage 付きの `Done` を返す。前の run の check の不合格
-/// （`previous_check_failures`）を受け取った run だけ、cwd に `.fixed` を作る（理由を読んで成果を直す worker を模す）。
+/// （`previous_run.check_failures`）を受け取った run だけ、cwd に `.fixed` を作る（理由を読んで成果を直す worker を模す）。
 /// 見た文脈を記録する。
 struct FixOnFeedbackAdapter {
     seen: StdMutex<Vec<(String, task_worker::RunContext, std::path::PathBuf)>>,
@@ -56,11 +56,7 @@ impl WorkerAdapter for FixOnFeedbackAdapter {
             "LAN: http://192.168.1.103:8000/\n",
         )
         .expect("write report.md");
-        let told = req
-            .context
-            .work_unit
-            .as_ref()
-            .is_some_and(|w| !w.previous_check_failures.is_empty());
+        let told = !req.context.previous_run.check_failures.is_empty();
         if told {
             std::fs::write(cwd.join(".fixed"), "x").expect("write .fixed");
         }
@@ -236,17 +232,17 @@ async fn a_failed_work_unit_check_is_recorded_and_handed_to_the_next_run() {
     assert_eq!(finished.1, Some(some_usage()), "usage は落とさない");
 
     // D3: 1 回目の run の文脈は空、2 回目の run の文脈に前の run の不合格（cwd と判定文）。
-    let first = seen[0].1.work_unit.as_ref().unwrap();
-    assert!(first.previous_check_failures.is_empty(), "{first:?}");
-    let second = seen[1].1.work_unit.as_ref().unwrap();
+    let first = &seen[0].1.previous_run;
+    assert!(first.check_failures.is_empty(), "{first:?}");
+    let second = &seen[1].1.previous_run;
     assert_eq!(
-        second.previous_check_failures.first().map(String::as_str),
+        second.check_failures.first().map(String::as_str),
         Some(format!("cwd: {failed_cwd}").as_str()),
         "{second:?}"
     );
-    assert_eq!(second.previous_check_failures.len(), 2, "{second:?}");
+    assert_eq!(second.check_failures.len(), 2, "{second:?}");
     assert!(
-        second.previous_check_failures[1].contains("test -f .fixed"),
+        second.check_failures[1].contains("test -f .fixed"),
         "{second:?}"
     );
     drop(seen);
@@ -351,18 +347,14 @@ async fn a_work_unit_whose_check_keeps_failing_replans_with_the_failed_check_as_
     // retry の run（b の 2 回目）の文脈に 1 回目の不合格が載る。
     let b_runs: Vec<_> = seen
         .iter()
-        .filter_map(|c| c.work_unit.as_ref())
-        .filter(|w| w.key == "b")
+        .filter(|c| c.work_unit.as_ref().is_some_and(|w| w.key == "b"))
+        .map(|c| &c.previous_run)
         .collect();
     assert!(b_runs.len() >= 2, "{b_runs:?}");
-    assert!(
-        b_runs[0].previous_check_failures.is_empty(),
-        "{:?}",
-        b_runs[0]
-    );
+    assert!(b_runs[0].check_failures.is_empty(), "{:?}", b_runs[0]);
     assert!(
         b_runs[1]
-            .previous_check_failures
+            .check_failures
             .iter()
             .any(|l| l.contains("FAIL not listening")),
         "{:?}",
@@ -370,87 +362,149 @@ async fn a_work_unit_whose_check_keeps_failing_replans_with_the_failed_check_as_
     );
 }
 
-/// D3 の導出: 直前の run（今の run を除く）が checks で落ちたときだけ行を返す。初回・直前の run が checks で落ちて
-/// いない（別の run の `running` への遷移の方が新しい）・別の WU の不合格は空。
+/// D3 と付記 2026-12-16（pivot-fix8）D2 の導出: 直前の run（今の run を除く）が checks で落ちたか、文書の検査で書き手に返された
+/// ときだけ理由を返す。初回・その前の run の理由・別の WU（と WU に属さない run）の理由・planner の run は空。
+///
+/// 既存の試験で検出できない理由: `returned_reason_next_run_` の試験は dispatcher で 2 本の run だけを回すので、2 本前の run・別の
+/// WU・planner の run に古い理由や他の系列の理由を出す誤りを見ない。
 #[test]
 fn previous_check_failure_lines_only_describe_the_immediately_preceding_run() {
-    let running = |run: &str, wu: &str| Event::WorkUnitTransitioned {
-        work_unit_id: wu.into(),
-        key: "k".into(),
-        from: task_core::WorkUnitStatus::Ready,
-        to: task_core::WorkUnitStatus::Running,
-        reason: "dispatch".into(),
-        run_id: Some(run.into()),
-    };
-    let failed = |run: &str, wu: &str| Event::WorkUnitChecksFailed {
+    use crate::previous_run::context;
+    use task_core::decision::returned_outcome;
+    let started = |run: &str, role: Option<RunRole>| Event::WorkerStarted {
         run_id: run.into(),
-        work_unit_id: wu.into(),
-        key: "k".into(),
-        cwd: "/ws/t".into(),
-        failed: vec![
-            task_core::FailedWorkUnitCheck {
-                cmd: "test -f x".into(),
-                expect_exit: 0,
-                detail: "cmd=\"test -f x\" exit=Some(1) expected=0".into(),
-            },
-            task_core::FailedWorkUnitCheck {
-                cmd: "slow".into(),
-                expect_exit: 0,
-                detail: "exec failed: no such file".into(),
-            },
-        ],
+        adapter: "instant".into(),
+        model: "m".into(),
+        provider: None,
+        account: None,
+        role,
+        task_role: None,
     };
-    let seq = |evs: Vec<Event>| -> Vec<(u64, Event)> {
-        evs.into_iter()
-            .enumerate()
-            .map(|(i, e)| (i as u64 + 1, e))
-            .collect()
+    let running = |run: &str, wu: &str| {
+        let to_running = Event::WorkUnitTransitioned {
+            work_unit_id: wu.into(),
+            key: "k".into(),
+            from: task_core::WorkUnitStatus::Ready,
+            to: task_core::WorkUnitStatus::Running,
+            reason: "dispatch".into(),
+            run_id: Some(run.into()),
+        };
+        vec![to_running, started(run, None)]
+    };
+    let failed = |run: &str, wu: &str| {
+        vec![Event::WorkUnitChecksFailed {
+            run_id: run.into(),
+            work_unit_id: wu.into(),
+            key: "k".into(),
+            cwd: "/ws/t".into(),
+            failed: vec![
+                task_core::FailedWorkUnitCheck {
+                    cmd: "test -f x".into(),
+                    expect_exit: 0,
+                    detail: "cmd=\"test -f x\" exit=Some(1) expected=0".into(),
+                },
+                task_core::FailedWorkUnitCheck {
+                    cmd: "slow".into(),
+                    expect_exit: 0,
+                    detail: "exec failed: no such file".into(),
+                },
+            ],
+        }]
+    };
+    let finished = |run: &str, outcome: String| {
+        vec![Event::WorkerFinished {
+            run_id: run.into(),
+            outcome,
+            usage: None,
+            role: None,
+            metrics: None,
+            end: None,
+        }]
+    };
+    let why = "missing evidence[0].kind; missing actor.id";
+    let returned = |run: &str, head: &str| {
+        let reasons = [
+            "missing evidence[0].kind".to_string(),
+            "missing actor.id".into(),
+        ];
+        finished(
+            run,
+            format!("{head}{}", returned_outcome(&reasons).unwrap()),
+        )
+    };
+    let seq = |parts: Vec<Vec<Event>>| -> Vec<(u64, Event)> {
+        (1u64..).zip(parts.into_iter().flatten()).collect()
     };
     // 初回の run。
-    assert!(previous_check_failure_lines(&seq(vec![running("r1", "w")]), "w", "r1").is_empty());
+    assert!(context(&seq(vec![running("r1", "w")]), "r1", None).is_empty());
     // r1 が checks で落ち、r2 が始まった。
-    let lines = previous_check_failure_lines(
+    let next = context(
         &seq(vec![
             running("r1", "w"),
             failed("r1", "w"),
             running("r2", "w"),
         ]),
-        "w",
         "r2",
+        None,
     );
     assert_eq!(
-        lines,
+        next.check_failures,
         vec![
             "cwd: /ws/t".to_string(),
             "cmd=\"test -f x\" exit=Some(1) expected=0".to_string(),
             "cmd=\"slow\" expected=0: exec failed: no such file".to_string(),
         ]
     );
-    // r1 は落ちたが、r2 は checks で落ちずに終わり（yield など）、r3 が始まった。
-    assert!(
-        previous_check_failure_lines(
-            &seq(vec![
-                running("r1", "w"),
-                failed("r1", "w"),
-                running("r2", "w"),
-                running("r3", "w"),
-            ]),
-            "w",
-            "r3",
-        )
-        .is_empty()
+    assert_eq!(next.returned, None);
+    // r1 の承認の要求が返され（retry の文の後ろに理由が付く）、並行する別の WU の run をはさんで r2 が始まった。
+    let next = context(
+        &seq(vec![
+            running("r1", "w"),
+            running("v1", "v"),
+            returned(
+                "r1",
+                "work_unit_retry: WorkUnit k を最初からやり直します（1/2）。",
+            ),
+            finished("v1", "done".into()),
+            running("r2", "w"),
+        ]),
+        "r2",
+        None,
     );
-    // 別の WU の不合格。
-    assert!(
-        previous_check_failure_lines(
-            &seq(vec![
-                running("r1", "v"),
-                failed("r1", "v"),
-                running("r2", "w")
-            ]),
-            "w",
-            "r2",
-        )
-        .is_empty()
-    );
+    assert_eq!(next.returned.as_deref(), Some(why));
+    assert!(next.check_failures.is_empty(), "{next:?}");
+    // r1 は落ちて返されたが、r2 は何も返されずに終わり（yield など）、r3 が始まった。
+    let stale = seq(vec![
+        running("r1", "w"),
+        failed("r1", "w"),
+        returned("r1", ""),
+        running("r2", "w"),
+        finished("r2", "yielded".into()),
+        running("r3", "w"),
+    ]);
+    assert!(context(&stale, "r3", None).is_empty());
+    // 別の WU の不合格と返し。
+    let other = seq(vec![
+        running("r1", "v"),
+        failed("r1", "v"),
+        returned("r1", ""),
+        running("r2", "w"),
+    ]);
+    assert!(context(&other, "r2", None).is_empty());
+    // atomic の run は WU に属さない直前の worker の run（reviewer と planner の run は数えない）を見る。planner の run には渡さない。
+    let atomic = seq(vec![
+        vec![started("a1", None)],
+        returned("a1", "error(retryable=true): "),
+        vec![started("rev", Some(RunRole::Reviewer))],
+        vec![started("p1", Some(RunRole::Planner))],
+        vec![started("a2", None)],
+        running("r1", "w"),
+    ]);
+    assert_eq!(context(&atomic, "a2", None).returned.as_deref(), Some(why));
+    assert!(context(&atomic, "p1", None).is_empty());
+    assert!(context(&atomic, "r1", None).is_empty());
+    // 人の割り込みはそのまま載る。
+    let interrupted = context(&atomic, "a1", Some("stop".into()));
+    assert_eq!(interrupted.interrupt.as_deref(), Some("stop"));
+    assert!(interrupted.returned.is_none());
 }

@@ -42,6 +42,8 @@ pub(crate) use knowledge_usage::read_site as kb_use;
 pub mod orphan;
 mod phase_timing;
 pub mod policy;
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-16（pivot-fix8）D2: 直前の run の終わりを次の run に渡す文脈。
+pub(crate) mod previous_run;
 /// ADR 2026-11-11 dispatcher-state-ownership D1: 本番の既定を持つ注入 port（壁時計・knowledge の到達性・eval の harness の版）。
 pub(crate) mod probe_ports;
 pub mod project_controller;

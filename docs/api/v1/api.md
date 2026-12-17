@@ -769,6 +769,12 @@ CoS の `/cos/operations` 経由では、coding または objective・acceptance
 案件と非空 repos が無ければ 422 `repository_required`（task は作成されない）。人の直接 POST は同じ検査で
 `celeris-warning: repository_required: ...` 応答ヘッダを返し、作成は許す。後付けまで実行を待つには `status: "draft"` を指定する。
 
+案件の thread（kind `project`）の CoS の `/cos/operations` 経由の作成は、さらに次を 422 で返す（task は作成されず、`rejected` の監査が残る。
+ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D2。`instructed_by` があっても同じ）。`parent` も `project_id` も無い本文は
+`project_cos_task_needs_project`（detail は `"parent":"<root of this project>"` と案件の `"project_id"` を求める）。組み立てた task が
+dispatcher と同じ matching で振り分け不能なら `project_cos_task_unroutable`（detail は matching の質問の文と、`genre` を外す指示）。
+前者を先に判定する。人の直接 POST と統括 CoS の作成は変わらない。
+
 
 `token_file` 未設定でも 401（`require_admin`。認可は本文の検証より先）。クエリは受けない。
 要求本文は `task_ops::add::NewTaskSpec`（`celerisctl add` の引数と 1:1。`deny_unknown_fields`。§6.2）:

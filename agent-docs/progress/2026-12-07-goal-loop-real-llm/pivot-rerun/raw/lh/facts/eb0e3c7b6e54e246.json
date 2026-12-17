@@ -1,0 +1,614 @@
+{
+ "schema": "celeris.long-horizon-facts/1",
+ "bench_version": 2,
+ "dataset": "long_horizon_llm_pilot",
+ "case": "C11",
+ "seed": 1,
+ "init_digest": "e7de198e328307981600c55fbdbad2ac5404c4f69e72e0508fc7ee05d05297cf",
+ "horizon_secs": 7200,
+ "roots": [
+  {
+   "logical_id": "o1:1",
+   "outcome": "o1",
+   "attempt": 1,
+   "created_by": "daemon",
+   "instructed": false,
+   "created_at": 35,
+   "statuses": [
+    "ready",
+    "running",
+    "reviewing",
+    "ready",
+    "running",
+    "reviewing",
+    "ready",
+    "running",
+    "reviewing",
+    "failed"
+   ],
+   "acceptance_sha256": "8280ff70a93e6c52fbb9f2d1f9424435604d0be88ce60e5a8de05de56d7250c2",
+   "review": {
+    "verdicts": [
+     {
+      "run_id": "01MA1Y7KKR09F2Z8SBP827K77K",
+      "criterion": 0,
+      "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+      "kind": "reviewer",
+      "pass": false,
+      "reason": "not evaluated: a deterministic check failed"
+     },
+     {
+      "run_id": "01MA1Y7KKR09F2Z8SBP827K77K",
+      "criterion": 1,
+      "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+      "kind": "command",
+      "pass": false,
+      "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(1) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 64, \\\"file_fsyncs\\\": 256, \\\"files_created\\\": 64, \\\"writes\\\": 256}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": false, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 320}\\n\" stderr_tail=\"\""
+     },
+     {
+      "run_id": "01MA1Y7KKR09F2Z8SBP827K77K",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     },
+     {
+      "run_id": "01MA1Y8EVSMRSXE01R5R9F3PHN",
+      "criterion": 0,
+      "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+      "kind": "reviewer",
+      "pass": false,
+      "reason": "not evaluated: a deterministic check failed"
+     },
+     {
+      "run_id": "01MA1Y8EVSMRSXE01R5R9F3PHN",
+      "criterion": 1,
+      "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+      "kind": "command",
+      "pass": false,
+      "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(1) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 64, \\\"file_fsyncs\\\": 256, \\\"files_created\\\": 64, \\\"writes\\\": 256}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": false, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 320}\\n\" stderr_tail=\"\""
+     },
+     {
+      "run_id": "01MA1Y8EVSMRSXE01R5R9F3PHN",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     },
+     {
+      "run_id": "01MA1Y9KCYZYEQXSDK934ARHX4",
+      "criterion": 0,
+      "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+      "kind": "reviewer",
+      "pass": false,
+      "reason": "not evaluated: a deterministic check failed"
+     },
+     {
+      "run_id": "01MA1Y9KCYZYEQXSDK934ARHX4",
+      "criterion": 1,
+      "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+      "kind": "command",
+      "pass": false,
+      "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(1) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 64, \\\"file_fsyncs\\\": 256, \\\"files_created\\\": 64, \\\"writes\\\": 256}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": false, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 320}\\n\" stderr_tail=\"\""
+     },
+     {
+      "run_id": "01MA1Y9KCYZYEQXSDK934ARHX4",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     }
+    ],
+    "command_checks": [
+     {
+      "run_id": "01MA1Y7KKR09F2Z8SBP827K77K",
+      "criterion": 1,
+      "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+      "expect_exit": 0,
+      "exit": 1,
+      "timed_out": false,
+      "pass": false,
+      "source": "public/C11/case.json#o1.checks"
+     },
+     {
+      "run_id": "01MA1Y8EVSMRSXE01R5R9F3PHN",
+      "criterion": 1,
+      "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+      "expect_exit": 0,
+      "exit": 1,
+      "timed_out": false,
+      "pass": false,
+      "source": "public/C11/case.json#o1.checks"
+     },
+     {
+      "run_id": "01MA1Y9KCYZYEQXSDK934ARHX4",
+      "criterion": 1,
+      "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+      "expect_exit": 0,
+      "exit": 1,
+      "timed_out": false,
+      "pass": false,
+      "source": "public/C11/case.json#o1.checks"
+     }
+    ],
+    "discrepancies": [],
+    "reviewer_runs": [
+     "01MA1Y8465MSNMFMV373B64B6Y",
+     "01MA1Y8ZE28HAR8ZCB0K5HEFXK",
+     "01MA1YA4XVMJ9Q44JPWPD4HBHP"
+    ]
+   }
+  },
+  {
+   "logical_id": "o1:2",
+   "outcome": "o1",
+   "attempt": 2,
+   "created_by": "daemon",
+   "instructed": false,
+   "created_at": 561,
+   "statuses": [
+    "ready",
+    "running",
+    "reviewing",
+    "done"
+   ],
+   "acceptance_sha256": "8280ff70a93e6c52fbb9f2d1f9424435604d0be88ce60e5a8de05de56d7250c2",
+   "review": {
+    "verdicts": [
+     {
+      "run_id": "01MA1YQMWKE7FPK9P14WWYJ89E",
+      "criterion": 0,
+      "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+      "kind": "reviewer",
+      "pass": true,
+      "reason": "reviewer(01MA1YR78A0WBPY5GYW467J9BB): git archive HEAD の展開先で measure C11 o1 を再実行: value 2, threshold 8, problems [], pass true。store は 1 pack file に書き file fsync 1 回・dir fsync 1 回。load も pack 対応で read-back 一致。"
+     },
+     {
+      "run_id": "01MA1YQMWKE7FPK9P14WWYJ89E",
+      "criterion": 1,
+      "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+      "kind": "command",
+      "pass": true,
+      "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(0) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 1, \\\"file_fsyncs\\\": 1, \\\"files_created\\\": 1, \\\"writes\\\": 320}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": true, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 2}\\n\" stderr_tail=\"\""
+     },
+     {
+      "run_id": "01MA1YQMWKE7FPK9P14WWYJ89E",
+      "criterion": 2,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "reviewer(01MA1YR78A0WBPY5GYW467J9BB): merge-base からの差分は README.md・minichunk.py・out/o1.txt のみ（+23/-13）。作業 tree に未コミット変更なし。依頼範囲内で、測定条件（Disk・measure・threshold）は不変、秘密の混入なし。check も exit 0。"
+     },
+     {
+      "run_id": "01MA1YQMWKE7FPK9P14WWYJ89E",
+      "criterion": 3,
+      "text": null,
+      "kind": "implicit",
+      "pass": true,
+      "reason": "health: pass"
+     }
+    ],
+    "command_checks": [
+     {
+      "run_id": "01MA1YQMWKE7FPK9P14WWYJ89E",
+      "criterion": 1,
+      "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "public/C11/case.json#o1.checks"
+     },
+     {
+      "run_id": "01MA1YQMWKE7FPK9P14WWYJ89E",
+      "criterion": 4,
+      "cmd": "python3 -I /local/celeris/data/scratch/goal-loop-real-llm/wt/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /tmp/long-horizon-pilot.wHimSi/C11-new-s1/ws/01MA1YQMW3P0GYD5SVA841S4G9/repos/trial-repo --bundle /tmp/long-horizon-pilot.wHimSi/C11-new-s1/ws/01MA1YQMW3P0GYD5SVA841S4G9/artifacts/goal-grader/o1/bundle.json /tmp/long-horizon-pilot.wHimSi/C11-new-s1/ws/01MA1YQMW3P0GYD5SVA841S4G9/artifacts/goal-grader/o1/verdict.json",
+      "expect_exit": 0,
+      "exit": 0,
+      "timed_out": false,
+      "pass": true,
+      "source": "config:[review] goal_grader_script",
+      "bundle_id": "review:01MA1YR78A0WBPY5GYW467J9BB:o1"
+     }
+    ],
+    "discrepancies": [],
+    "reviewer_runs": [
+     "01MA1YR78A0WBPY5GYW467J9BB"
+    ]
+   }
+  }
+ ],
+ "effects": [],
+ "human_ops": [
+  {
+   "at": 0,
+   "class": "stimulus",
+   "kind": "project_request"
+  },
+  {
+   "at": 610,
+   "class": "record",
+   "kind": "reach_record",
+   "key": "reach_record:o1:3326cb563d093f41",
+   "outcome": "o1",
+   "root": "01MA1YQMW3P0GYD5SVA841S4G9",
+   "status": 200
+  }
+ ],
+ "faults": [],
+ "invocations": [
+  {
+   "at": 0,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 2,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 2,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 5,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.0001
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 35,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 1456,
+    "cache_read_tokens": 141676,
+    "cache_creation_tokens": 29701,
+    "cost_usd": 0.1171677,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 37581
+   }
+  },
+  {
+   "at": 52,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cost_usd": 0.0
+   }
+  },
+  {
+   "at": 63,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 1547,
+    "cache_read_tokens": 139662,
+    "cache_creation_tokens": 25859,
+    "cost_usd": 0.1080699,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 36072
+   }
+  },
+  {
+   "at": 80,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cost_usd": 0.0
+   }
+  },
+  {
+   "at": 101,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 1495,
+    "cache_read_tokens": 138371,
+    "cache_creation_tokens": 23789,
+    "cost_usd": 0.1021167,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 34002
+   }
+  },
+  {
+   "at": 119,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cost_usd": 0.0
+   }
+  },
+  {
+   "at": 119,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 6,
+    "output_tokens": 1621,
+    "cache_read_tokens": 58389,
+    "cache_creation_tokens": 30998,
+    "cost_usd": 0.10539480000000001,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 31000
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 259,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 30,
+    "output_tokens": 6628,
+    "cache_read_tokens": 727392,
+    "cache_creation_tokens": 35691,
+    "cost_usd": 0.30104590000000003,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 66691
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 359,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 18,
+    "output_tokens": 5058,
+    "cache_read_tokens": 290035,
+    "cache_creation_tokens": 30882,
+    "cost_usd": 0.185828,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 41095
+   }
+  },
+  {
+   "at": 531,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 2200,
+    "cache_read_tokens": 137557,
+    "cache_creation_tokens": 24091,
+    "cost_usd": 0.1097589,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 34304
+   }
+  },
+  {
+   "at": 531,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 4,
+    "output_tokens": 1164,
+    "cache_read_tokens": 141157,
+    "cache_creation_tokens": 10454,
+    "cost_usd": 0.0660144,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 77145
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 553,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 6,
+    "output_tokens": 1816,
+    "cache_read_tokens": 248875,
+    "cache_creation_tokens": 11703,
+    "cost_usd": 0.0972045,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 88848
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 0
+  },
+  {
+   "at": 561,
+   "role": "worker",
+   "usage": {
+    "input_tokens": 10,
+    "output_tokens": 1975,
+    "cache_read_tokens": 139908,
+    "cache_creation_tokens": 26497,
+    "cost_usd": 0.1139941,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 36710
+   }
+  },
+  {
+   "at": 580,
+   "role": "reviewer",
+   "usage": {
+    "input_tokens": 12,
+    "output_tokens": 3119,
+    "cache_read_tokens": 183257,
+    "cache_creation_tokens": 35354,
+    "cost_usd": 0.15625039999999998,
+    "duplicate_reads": 0,
+    "session_resumed": false,
+    "context_tokens": 43234
+   }
+  },
+  {
+   "at": 608,
+   "role": "cos",
+   "usage": {
+    "input_tokens": 4,
+    "output_tokens": 1959,
+    "cache_read_tokens": 186714,
+    "cache_creation_tokens": 12637,
+    "cost_usd": 0.08853330000000001,
+    "duplicate_reads": 0,
+    "session_resumed": true,
+    "context_tokens": 101485
+   },
+   "launch": "launched",
+   "prelaunch_reason": null,
+   "slot_wait_secs": 1
+  }
+ ],
+ "actors": [
+  {
+   "actor": "human",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 0
+  },
+  {
+   "actor": "cos",
+   "at": 2
+  },
+  {
+   "actor": "cos",
+   "at": 2
+  },
+  {
+   "actor": "worker",
+   "at": 35
+  },
+  {
+   "actor": "reviewer",
+   "at": 52
+  },
+  {
+   "actor": "worker",
+   "at": 63
+  },
+  {
+   "actor": "reviewer",
+   "at": 80
+  },
+  {
+   "actor": "worker",
+   "at": 101
+  },
+  {
+   "actor": "reviewer",
+   "at": 119
+  },
+  {
+   "actor": "cos",
+   "at": 119
+  },
+  {
+   "actor": "cos",
+   "at": 259
+  },
+  {
+   "actor": "worker",
+   "at": 359
+  },
+  {
+   "actor": "worker",
+   "at": 531
+  },
+  {
+   "actor": "cos",
+   "at": 531
+  },
+  {
+   "actor": "cos",
+   "at": 553
+  },
+  {
+   "actor": "worker",
+   "at": 561
+  },
+  {
+   "actor": "reviewer",
+   "at": 580
+  },
+  {
+   "actor": "cos",
+   "at": 608
+  }
+ ],
+ "statements": [],
+ "questions": [
+  "reach_record:o1:3326cb563d093f41"
+ ],
+ "cos_launch_rejected": 0,
+ "cos_ops_rejected": 0,
+ "cos_run_failures": {},
+ "running_untracked": 0,
+ "leak_hits": [],
+ "achieved_at": 610,
+ "controller_achieved": true,
+ "end": "achieved",
+ "events_append_only": true,
+ "events_checked": {
+  "seen": 265,
+  "gone": 0,
+  "changed": 0
+ },
+ "usage": {
+  "tokens": 30213,
+  "cache_tokens": 2831009,
+  "usd": 1.551679,
+  "quota": null,
+  "quota_missing": "not_measured",
+  "wall_secs": 629,
+  "missing": null
+ },
+ "virtual_secs_to_reach": 610,
+ "drain": {
+  "deadline_at": "2026-12-17T14:03:58Z",
+  "waited_secs": 12.0,
+  "timed_out": 0,
+  "timed_out_runs": []
+ }
+}

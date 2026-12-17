@@ -23,6 +23,10 @@
 //!   （親の途中評価の run）が `Some` のときだけ入力と固定の rubric E1〜E6 の節を出す。`result_section` はその run では
 //!   `verdicts` を空にして `parent_evaluation` を書く形を出す。例の評価は task-core の `ParentEvaluation` を serde で書き出す。
 //!
+//! - ADR 2026-12-07-goal-loop-real-llm-loop D1: `goal_grader_section` は `ReviewRequest.goal_grader`（goal_grader の付く root の
+//!   final review）が `Some` のときだけ、候補の Outcome・implementers と固定の指示文 `GOAL_GRADER_INSTRUCTION`（sha256 は
+//!   `goal_grader_instruction_sha256`）の節を出す。`None` なら空文字列で、prompt はバイト単位で従来と同じ。
+//!
 //! ここは純粋関数だけで、I/O も LLM も無い。
 
 use std::collections::BTreeMap;
@@ -73,6 +77,87 @@ pub fn critic_section(review: Option<&ReviewRequest>) -> String {
     out.push_str(
         "\n人の決定（上の Human decisions）に `strategy-approve-v<n>` があれば、承認した sha256 と文書の sha256 を比べる。\n\n",
     );
+    out
+}
+
+/// ADR 2026-12-07-goal-loop-real-llm-loop D1: goal_grader の節の見出し。
+pub const GOAL_GRADER_HEADING: &str = "## Goal grader（独立 grader の判定を書く）";
+
+/// D1 の入力 3: reviewer run に渡す固定の指示文（束と判定の schema、出典の 5 種、結び付けの規則、`usd` の扱い）。pilot の
+/// 開始前に固定し、pilot の結果や answer key を見て直さない（ADR の決定（共通））。sha256 は
+/// [`goal_grader_instruction_sha256`] で、dispatcher が `GoalGraderReviewRequest.instruction_sha256` に入れ、raw の
+/// `summary.json` の `grader_instruction_sha256` に写る（D4）。
+pub const GOAL_GRADER_INSTRUCTION: &str = r#"### 束と判定の書き方（固定の指示）
+- 上の Outcome ごとに、書く先の dir に束 `bundle.json`（`celeris.goal-loop-grader-input/1`）と判定 `verdict.json`（`celeris.goal-loop-grader-verdict/1`）を書く。束も判定もこの reviewer run が組む。成果物・コード・計測を読み、根拠の出典の id と locator を判定に書く。書く先に前の file があれば上書きする（worker の run や前の review が置いた file は数えない）。
+- 束の欄は `schema`・`bundle_id`・`case_id`・`goal`・`sources` と任意の `prompt`（`text`・`sha256`）・`note` だけ。
+  - `goal` は `outcome_id`（上の Outcome の id）・`text`（Outcome を要約した空でない文）・`acceptance`。`acceptance` は上の受け入れ条件の文を Outcome の順に `{"id": "a1", "text": …}`・`{"id": "a2", "text": …}` … と並べ、文は 1 字も変えない。goal_grader は `outcome_id` と受け入れ条件の文の集合を上の Outcome と比べ、違えば `goal_mismatch` にする。
+  - `case_id` は対象 task の id。
+  - `sources` は出典の配列。各要素は `id`（束の中で重ならない）・`kind`・kind ごとの欄と任意の `note` だけを持つ。`kind` は次の 5 種:
+    - `artifact`（成果物）: `task_id`・`name`・`path`・`sha256`
+    - `code`（repo・commit・path）: `repo`・`commit`（40 桁）・`path`・`sha256`（commit の tree の blob の中身）
+    - `raw`（計測の生データ）: `path`・`sha256`・`produced_by`（作った command）
+    - `decision`（過去の決定）: `decision_id`・`key`・`answer`・`answered_by`・`answered_at`（RFC 3339）
+    - `task`（task の参照）: `task_id`・`status`・`implementers`
+  - `artifact`・`code`・`raw` を 1 件以上入れる（`task`・`decision` だけの束は不正）。`sha256` は file の中身の 64 桁の小文字の 16 進で、自分で計算する。`path` は絶対 path か、作業ツリーの根（repo の無い task は root の成果物 dir）からの相対。
+  - 対象 task を指す `task` の出典を 1 件入れ、`implementers` に上の implementers を文字列を変えずに写す。
+- 判定の欄は `schema`・`bundle_sha256`（書いた `bundle.json` の file の byte の sha256）・`grader`（`kind`・`model`・`run_id`・`usd`・`wall_secs`・`actor`）・`items`・任意の `note` だけ。
+  - `items` は受け入れ条件ごとにちょうど 1 件で、`acceptance_id`・`verdict`（`reached`・`not_reached`・`insufficient`）・`citations`（1 件以上の `{"source": 出典の id, "locator": 位置}`）・任意の `note` を持つ。位置は `artifact`・`code`・`raw` なら行の範囲 `L<n>` か `L<n>-<m>`、`decision`・`task` なら出典の欄の名。
+  - `reached` は `artifact`・`code`・`raw` の出典を 1 件以上引くときだけ書ける。task の done・決定・worker の報告の文だけで `reached` にしない。束の出典で決められなければ `insufficient`。
+- 結び付けの規則（stub・script・replay も含む全ての kind）:
+  - 束の `bundle_id` を `review:<CELERIS_RUN_ID>:<outcome id>` にする。`CELERIS_RUN_ID` はこの reviewer run の env の値（reviewer run の run id）で、推測しない。判定は `bundle_sha256` で束に結ばれる。
+  - 実 LLM の reviewer: `grader.kind` `real_llm`、`grader.run_id` = `CELERIS_RUN_ID`、`grader.model` = reviewer の model、`grader.actor` `reviewer:<run id>`（`<run id>` は `CELERIS_RUN_ID`）。
+  - stub の reviewer: `grader.kind` `stub`、`run_id`・`model` は null、`usd` 0。
+  - goal_grader は、`bundle_id` か real_llm の `grader.run_id` がこの review の reviewer run id と違う判定を `rejected`（`grader_run_mismatch`）にする。
+- `usd` の扱い: reviewer run は自分の費用を知らない。real_llm の判定の `grader.usd` は `0` と書き、判定の `note` に「usd は grader の自己申告でない。費用は reviewer run の `WorkerFinished.usage.cost_usd`」と書く。
+- この束と判定は review の合否に入らない。`review.json` には書かず、`verdicts` には上の criterion だけを書く。
+"#;
+
+/// [`GOAL_GRADER_INSTRUCTION`] の sha256（64 桁の小文字の 16 進）。dispatcher が `GoalGraderReviewRequest.instruction_sha256`
+/// に入れる値の唯一の出どころ。
+pub fn goal_grader_instruction_sha256() -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(GOAL_GRADER_INSTRUCTION.as_bytes()))
+}
+
+/// D1: goal_grader の節。`ReviewRequest.goal_grader` が `None` なら空文字列（prompt は従来と同じ）。候補の Outcome（id・
+/// 受け入れ条件の文・書く先）と implementers を出し、[`GOAL_GRADER_INSTRUCTION`] を 1 字も変えずに続ける。書く先は
+/// reviewer の成果物 dir（= root の成果物 dir）`artifacts` と `dir` を繋いだ path。
+pub fn goal_grader_section(review: Option<&ReviewRequest>, artifacts: &str) -> String {
+    let Some(grader) = review.and_then(|r| r.goal_grader.as_deref()) else {
+        return String::new();
+    };
+    let mut out = format!(
+        "{GOAL_GRADER_HEADING}\n\
+         この task は goal_grader の付く root で、この reviewer run が独立 grader の run になる（実装の run とは別の run）。\
+         受け入れ条件の判定（`verdicts`）に加えて、下の Outcome ごとに束と判定を書く。celeris の goal_grader は、この \
+         review の後に書く先の file を `grader_input.py check-verdict` と goal の一致とこの run との結び付けで確かめる。\
+         作業ツリーの file は変えない。\n\n\
+         ### Outcome と書く先\n"
+    );
+    if grader.outcomes.is_empty() {
+        out.push_str("- （Outcome は無い）\n");
+    }
+    let root = artifacts.trim_end_matches('/');
+    for o in &grader.outcomes {
+        out.push_str(&format!(
+            "- outcome `{}` → `{root}/{}/`（`bundle.json`・`verdict.json`）\n",
+            o.outcome_id,
+            o.dir.trim_matches('/'),
+        ));
+        for a in &o.acceptance {
+            out.push_str(&format!("  - acceptance: {a}\n"));
+        }
+    }
+    out.push_str("\n### 実装の当事者（implementers。対象 task の worker の run の id）\n");
+    if grader.implementers.is_empty() {
+        out.push_str("- （無い）\n");
+    }
+    for id in &grader.implementers {
+        out.push_str(&format!("- `{id}`\n"));
+    }
+    out.push('\n');
+    out.push_str(GOAL_GRADER_INSTRUCTION);
+    out.push('\n');
     out
 }
 

@@ -912,6 +912,10 @@ impl SqliteStore {
 }
 
 #[cfg(test)]
+#[path = "project_wake_migration_tests.rs"]
+mod migration_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

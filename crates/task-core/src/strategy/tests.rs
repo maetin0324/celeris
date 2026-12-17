@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use super::*;
 
+mod hint;
 mod review;
+mod violations;
 
 const P: &str = "01M2WTS3DKNZBSZ2JMVB4CZMBW";
 const OTHER: &str = "01M0OTHERPROJECT0000000000";
@@ -139,15 +141,7 @@ fn check(bytes: &[u8], intent: Intent) -> Vec<Violation> {
 
 /// 1 つの規則を表から外して走らせる（ablation）。
 fn validate_without(bytes: &[u8], ctx: &CheckContext, skip: Rule) -> Vec<Violation> {
-    let mut out = Vec::new();
-    let Some((text, doc)) = parse_document(bytes, &mut out) else {
-        return out;
-    };
-    let input = Input::new(text, &doc, ctx);
-    for (_, f) in CHECKS.iter().filter(|(r, _)| *r != skip) {
-        f(&input, &mut out);
-    }
-    out
+    validate_with(bytes, ctx, |r| r != skip)
 }
 
 #[test]
@@ -353,7 +347,8 @@ fn strategy_contract_supersedes_mismatch_rejected() {
 
 #[test]
 fn strategy_contract_input_limits_rejected() {
-    let cases: [(&str, Box<dyn Fn(&mut Value)>); 5] = [
+    type Mutation = Box<dyn Fn(&mut Value)>;
+    let cases: [(&str, Mutation); 5] = [
         (
             "question",
             Box::new(|v| {
@@ -711,7 +706,8 @@ fn strategy_contract_chat_ref_requires_revision_and_sha256() {
             .find(|r| r["kind"] == "chat")
             .unwrap()
     }
-    let cases: [(&str, fn(&mut Value)); 5] = [
+    type Mutation = fn(&mut Value);
+    let cases: [(&str, Mutation); 5] = [
         ("no revision", |r| {
             r.as_object_mut().unwrap().remove("revision");
         }),

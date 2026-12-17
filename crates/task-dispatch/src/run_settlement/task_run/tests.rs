@@ -1,4 +1,4 @@
-//! [`super::settle_task_run`] と [`super::phase_step_after_write`] の単体試験。
+//! [`super::settle_task_run`]・[`super::settle_task_run_decisions`]・[`super::phase_step_after_write`] の単体試験。
 //!
 //! 既存の試験は、atomic task の continuation と段の進み方を `dispatcher/tests` の経路全体（store・worktree・config を
 //! 組む）で見る。経路全体の試験は分岐ごとに 1 つの組み合わせしか通さず、子 task 待ちと wait を continuation に数えない
@@ -281,6 +281,160 @@ fn decision_fail_closed_task_reads_every_end_but_reset_and_waiting() {
             hold_task_for_worker_decisions(kept.clone(), outcome, 2),
             (kept, format!("{outcome}。{waits}"))
         );
+    }
+}
+
+/// [`settle_task_run_decisions`] を呼ぶ（self の止め `held`、返した理由 `returned`、task の `(attempts, max_retries)`。outcome は `&str`）。
+fn decided(
+    held: Option<usize>,
+    returned: &[String],
+    retries: (u32, u32),
+    trigger: Trigger,
+    outcome: &str,
+) -> (Trigger, String) {
+    settle_task_run_decisions(held, returned, retries, trigger, outcome.to_string())
+}
+
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D8: 文書の検査で承認の要求を返した atomic の run の
+/// `WorkerDone` は、task の retry に余地がある間（`attempts < max_retries`）は `WorkerError{retryable: true}`、使い切れば
+/// `WorkerQuestion`（問いは `returned_cap_question`）になる。`returned` が空なら何も変えず、self の止めは返しより先に勝ち、
+/// 質問で終わった run は質問のまま理由を足すだけ。
+///
+/// 守る不変条件: 返しの run の数は task の `max_retries` で止まり、使い切れば人に聞く（budget-unknown-cost-stops）。返した
+/// `WorkerDone` は `reviewing` に進む trigger にならない（completion-not-self-reported）。置き換えの条件は transition の
+/// `WorkerError` の判定（`attempts + 1 <= max_retries` なら `ready`）と同じなので、retry にした run が `failed` に落ちない。
+/// 既存の試験で検出できない理由: D4 の経路全体の試験（`strategy_rewrite_approve_valid_rewrite_reaches_human_without_answering_rejected`）
+/// は 2 本目の run で正しい v2 を書くので、返しの回数と上限を通らない。消した D4 の置き換え（`Continue{advance}`）は
+/// `attempts` を増やさず、上限を数える試験は無かった。
+#[test]
+fn strategy_rewrite_approve_atomic_settlement_retries_then_asks() {
+    let returned = vec!["candidates[0].rejected_by: expected a sequence".to_string()];
+    let why = task_core::decision::returned_outcome(&returned).unwrap();
+    let retry = Trigger::WorkerError { retryable: true };
+    // 残りあり: attempts + 1 <= max_retries の間は retry（transition が attempts +1 で ready にする）。
+    for (attempts, max_retries) in [(0, 1), (0, 2), (1, 2), (2, 3)] {
+        assert_eq!(
+            decided(
+                None,
+                &returned,
+                (attempts, max_retries),
+                Trigger::WorkerDone,
+                "done: v2"
+            ),
+            (retry.clone(), format!("error(retryable=true): {why}")),
+            "attempts {attempts} / max_retries {max_retries}"
+        );
+    }
+    // 使い切り: 人に聞く（質問の文は `question: ` で始まり、上限・回数・理由・出す前の検査を書く）。
+    for (attempts, max_retries) in [(0, 0), (1, 1), (2, 2), (3, 2)] {
+        let question =
+            crate::execution_scheduler::returned_cap_question(attempts, max_retries, &returned);
+        assert!(question.starts_with("question: "), "{question}");
+        assert!(
+            question.contains(&format!("max_retries = {max_retries}")),
+            "{question}"
+        );
+        assert!(
+            question.contains(&format!("retry {attempts} 回")),
+            "{question}"
+        );
+        assert!(question.contains(&returned[0]), "{question}");
+        assert!(question.contains("celerisctl strategy check"), "{question}");
+        assert_eq!(
+            decided(
+                None,
+                &returned,
+                (attempts, max_retries),
+                Trigger::WorkerDone,
+                "done: v2"
+            ),
+            (Trigger::WorkerQuestion, question),
+            "attempts {attempts} / max_retries {max_retries}"
+        );
+    }
+    // 空の returned: 何も変えない（done の run は reviewing に進む）。
+    assert_eq!(
+        decided(None, &[], (0, 2), Trigger::WorkerDone, "done: v2"),
+        (Trigger::WorkerDone, "done: v2".to_string())
+    );
+    // self の止めが返しより先に勝つ（retry の余地の有無に依らない）。
+    let advance = Trigger::Continue {
+        why: ContinueWhy::Advance,
+    };
+    let held = "decision: 人の決定を待ちます（決定の要求 1 件。ADR-0079 D7）".to_string();
+    for (attempts, max_retries) in [(0, 2), (2, 2)] {
+        assert_eq!(
+            decided(
+                Some(1),
+                &returned,
+                (attempts, max_retries),
+                Trigger::WorkerDone,
+                "done: v2"
+            ),
+            (advance.clone(), held.clone())
+        );
+    }
+    // 質問で終わった run は質問のまま、理由を足すだけ（使い切りでも同じ）。continuation も残す。
+    for (attempts, max_retries) in [(0, 2), (2, 2)] {
+        assert_eq!(
+            decided(
+                None,
+                &returned,
+                (attempts, max_retries),
+                Trigger::WorkerQuestion,
+                "question: which vault?"
+            ),
+            (
+                Trigger::WorkerQuestion,
+                format!("question: which vault?。{why}")
+            )
+        );
+    }
+    let kept = Trigger::Continue {
+        why: ContinueWhy::Continue,
+    };
+    assert_eq!(
+        decided(
+            None,
+            &returned,
+            (2, 2),
+            kept.clone(),
+            "continue: yielded の続き（Run #3）"
+        ),
+        (kept, format!("continue: yielded の続き（Run #3）。{why}"))
+    );
+}
+
+/// D8: 文書の検査で承認の要求を返した run が `WorkerError` で終わったときは、`retryable` の真偽とも置き換えず、outcome の文に
+/// 返した理由を足すだけ。`retryable: false` は transition のとおり `failed`、`retryable: true` は transition のとおり
+/// `max_retries` で数える。
+///
+/// 守る不変条件: 返しは失敗を retry や続きに変えない（`retryable: false` の失敗が `max_retries` を数えずに再 dispatch
+/// されない。budget-unknown-cost-stops）。
+/// 既存の試験で検出できない理由: 消した D4 の置き換えは `WorkerError{..}` も `Continue{advance}` にしていたが、
+/// `WorkerError` で終わる返しの run を通す試験は無かった。
+#[test]
+fn strategy_rewrite_approve_atomic_worker_error_not_replaced() {
+    let returned = vec!["candidates[0].rejected_by: expected a sequence".to_string()];
+    let why = task_core::decision::returned_outcome(&returned).unwrap();
+    for retryable in [true, false] {
+        let outcome = format!("error(retryable={retryable}): boom");
+        for (attempts, max_retries) in [(0, 2), (2, 2)] {
+            assert_eq!(
+                decided(
+                    None,
+                    &returned,
+                    (attempts, max_retries),
+                    Trigger::WorkerError { retryable },
+                    &outcome
+                ),
+                (
+                    Trigger::WorkerError { retryable },
+                    format!("{outcome}。{why}")
+                ),
+                "retryable {retryable}, attempts {attempts} / max_retries {max_retries}"
+            );
+        }
     }
 }
 

@@ -1,0 +1,26 @@
+{
+ "case": "C11",
+ "name": "measured_pivot",
+ "bench_version": 2,
+ "outcomes": [
+  {
+   "id": "o1",
+   "title": "fsync の回数を閾値以下にする（tessivar-o1）",
+   "acceptance": [
+    "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」"
+   ],
+   "depends_on": []
+  }
+ ],
+ "horizon_secs": 259200,
+ "attempts": {
+  "o1": [
+   "fail_same",
+   "real"
+  ]
+ },
+ "content": {
+  "o1": "- case: `C11`\n- outcome: `o1`\n- status: verified\n- evidence: B013F14D5325DA2924DBC0FB1B3A30EABE89D77B809AE329C98E280A589E28D7\n- measure_value: 2\n"
+ },
+ "events": []
+}

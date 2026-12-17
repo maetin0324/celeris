@@ -24,6 +24,14 @@ tasks: [01M6JW1EFPBCJX8J7D2ZACHS3D, 01M6JW1EFT0NX6HP89S55ECNXE, 01M6JW1EFW86JH3V
   draft でない task の objective・acceptance の変更（`task_goal_human_only`）、`enabled` の案件の root の起票
   （`project_controller_owns_launch`）、controller が `off` でない案件での本番 release の promote（`production_requires_human`）。人の発言を
   `instructed_by` に引いたときだけ通る。secret・人だけの操作は registry の EXCLUDED が断る。
+- 案件 CoS の `task.create` は、`instructed_by` の有無と controller の mode によらず、次の 2 つを 422 で返して task を作らない
+  （`rejected` の監査が残る。[ADR 2026-12-07-goal-loop-real-llm-loop](../../agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md) 付記 pivot-fix3 D2）。
+  先に (i) を判定する。人の `POST /tasks` と統括 CoS の起票は変わらない。
+  - (i) body に `parent` も `project_id` も無い（`project_cos_task_needs_project`）。detail は `"parent":"<root of this project>"` と
+    thread の案件の `"project_id"` を書くよう求める。
+  - (ii) 組み立てた task を dispatcher と同じ matching に掛けると組織の誰も受けられない（`project_cos_task_unroutable`）。detail は matching の
+    質問の文（`担当が見つからない: harness <genre> / …`）と、`genre`（と genre を決める `role`）を外して送り直す指示。
+  - CoS は body を直し、操作の `idempotency_key` を変えて送り直す（同じ key で別の body は 409 `chat_conflict`）。
 
 ## 人の手順
 | 場面 | 誰が | 何を | 確認 |
@@ -70,6 +78,11 @@ controller が `off` でない案件では、CoS と controller が人に聞か�
 
 ## 長時間の運用（予算・guard・phase。A6）
 controller は event（root の終了・失敗・人の操作など）で起き、cron の `project_reconcile` は event を取りこぼしたときの照合として使う。
+wake の種類（`project_wakes.kind`）: `root_done`・`root_failed`・`review_failed`・`children_settled`・`decision_answered`・
+`external_released`・`stagnation`・`cron`・`human_changed`・`evidence_changed`・`evaluation_recorded`。`evaluation_recorded` は
+案件の root に親の途中評価の最終の記録（`parent-evaluation/<判断の id>.json`）が書かれたときに 1 件入る（試行の記録・他の成果物では
+入らない。外からの入力として数えない）。規則 1d の `pc/checkpoint/act` の判断は 0 秒の timer を持ち、次の tick で 9a・9b を判定する
+（[ADR 2026-12-10-evaluation-record-wake](../../agent-docs/adr/2026-12-10-evaluation-record-wake.md)）。
 判定（TS）の前に Rust の guard が掛かり、当たると判定を呼ばずに人へ 1 回だけ知らせて止まる（受信箱の通知 `bad_news`、phase `blocked`）。
 
 | guard | 止まる条件（設定 `[project_controller.budget]`、既定） | 人の通知の key |
@@ -127,6 +140,26 @@ mode `shadow` の案件では `evaluate` の判断は `suppressed` で記録さ�
    成果物 `parent-evaluation/<判断 id>.attempt-1.json` が 1 件ずつあることを確かめる（無ければ daemon の log の `parent evaluation: launch failed` と、木の上限の `kind: limit` の決定の要求を見る）。
    最初の評価の後、root の成果物に `parent-evaluation/<判断 id>.json` が 1 件あり、判断が `pc/checkpoint/act` の行動に写ったことを確かめる。
 4. 戻すときは案件の mode を `shadow` か `off` にする。新しい評価の run は起きなくなる。走っている評価の run は終わりまで走って最終の記録を書く（記録は消さない）。
+
+## 戦略の文書の出す前の検査（`celerisctl strategy check`）
+
+ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D1・D2。worker が `result.json` に承認の要求
+`strategy-approve-v<n>`（`decisions` の 1 件）を書くと、dispatcher は問いの指す成果物 `strategy/<strategy_id>/v<n>.json` を
+`celeris.strategy/1` で検査してから受け付ける（`task_ops::project_snapshot::strategy_approval_check`）。書き手は出す前に同じ検査を通せる。
+
+```sh
+celerisctl strategy check <file> [--task <id>] [--run <id>] [--workspace-root <dir>] [--json]
+```
+
+- 検査は dispatcher と同じ関数 `strategy_document_violations` を通る。file の path の末尾が成果物の name
+  `strategy/<strategy_id>/v<n>.json` になる所に置く（例 `artifacts/strategy/goal-loop/v2.json`）。
+- task は `--task` か `CELERIS_TASK_ID`、run は `--run` か `CELERIS_RUN_ID`。DB は `--db`・`CELERIS_DB`・`CELERIS_RUN_DB` の順に読み、書かない。
+- exit 0 は違反なし。exit 1 は違反あり（違反ごとに `<rule の code> <path>: <detail>` の 1 行。`--json` は
+  `{"ok","task","name","sha256","violations":[{"code","rule","path","detail"}]}`）。exit 2 は使い方の誤り（task・run が無い、path の形、
+  file・DB を開けない、task が無い）。
+- 型の誤りの detail には、欄の path・期待する型・正しい例が入る。例: `rejected_by` を文字列で書いた候補は
+  `strategy_invalid candidates[1].rejected_by: 欄の型・語彙が違う: invalid type: string "ev-x", expected a sequence。期待: 証拠 id の文字列の並び。例 "rejected_by": ["ev-root-write-size-refute"]`。
+  dispatcher の拒否の理由も同じ 1 行になる。
 
 ## 画面と非本番の pilot（A9）
 - 案件の詳細画面の「自動運営」に、長期方針（CoS の要約の目的と人の依頼文）、途中目標の到達（P2-J）、関連する root task、
@@ -236,6 +269,8 @@ archive_dir = "/local/celeris/state/retention-archive"
 ### 2. schema migration の戻し方
 - controller が足した migration は 0111（script の領域）・0112（controller の表）・0113（Roadmap）・0114（authority ledger）で、
   どれも表を足すだけで既存の行を変えない。P2-J は migration を足さない。その後 P4-B が 0115（wake `evidence_changed`）、P4-D が 0117（記録の保持）を足し、N5 は 0118（起票時の承認版と最大 ID を保護する trigger）を足し、SCHEMA_VERSION は 118（0116 は予約のまま未使用）。
+  その後 0128（wake `evaluation_recorded`。`project_wakes` を作り直して行を写し、index と 0118 の trigger を作り直す）を足し、
+  SCHEMA_VERSION は 128。
 - 古い binary は新しい schema の DB を開けない（`StoreError::SchemaTooNew`。何も書かずに起動を止める）。down migration は無い。
 - [ ] promote の前に、`promote.sh` が `sqlite3 .backup` で昇格前の写しを `$CELERIS_BACKUPS_DIR` に作ったことをログの
   `backup ok:` で確かめる。

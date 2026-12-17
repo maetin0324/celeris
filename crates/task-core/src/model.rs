@@ -811,6 +811,20 @@ pub struct Usage {
 }
 
 impl Usage {
+    /// LLM に prompt を送る前に終わった run の既知の usage（token・cache が 0、費用 0 USD。他の欄は観測していないので `None`）。
+    /// 起動の境界の手前で終わったことが条件で決まる run だけに使う（ADR 2026-12-09-unlaunched-reviewer-run-usage D1、
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-12（pivot-fix5）D1）。欠測を 0 にするためには使わない。
+    pub fn before_prompt() -> Usage {
+        Usage {
+            input_tokens: Some(0),
+            output_tokens: Some(0),
+            cache_read_tokens: Some(0),
+            cache_creation_tokens: Some(0),
+            cost_usd: Some(0.0),
+            ..Usage::default()
+        }
+    }
+
     /// ADR 2026-10-20-mlsys-main2-fixes D1: `Budget.max_tokens` と比べる量（input+output+cache_read+
     /// cache_creation。campaign の `token_basis = "all"` と同じ）。欠けた欄は 0。
     pub fn budget_tokens(&self) -> u64 {

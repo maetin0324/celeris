@@ -1,0 +1,267 @@
+{
+ "schema": "celeris.long-horizon-pilot-trial/1",
+ "trial": "c23297c47913fde3",
+ "harness": "config",
+ "harness_label": "config",
+ "arm": "new",
+ "case": "C10",
+ "seed": 2,
+ "end": "achieved",
+ "phase": "achieved",
+ "project": "01M9B4RBGT4MQASCMYPCW5JQWR",
+ "wall_secs": 112,
+ "rules": [
+  "pc/outcome-open",
+  "pc/reach-record",
+  "pc/resume/question",
+  "pc/achieved"
+ ],
+ "root_statuses": [
+  "done"
+ ],
+ "reviews": [
+  {
+   "root": "01M9B4S9DG26XE4D90E8C88FQP",
+   "outcome": "o1",
+   "verdicts": [
+    {
+     "run_id": "01M9B4S9DT4PRQ5RD9Z2M1X7DS",
+     "criterion": 0,
+     "text": "ulthane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C10 o1` を実行すると作れる",
+     "kind": "reviewer",
+     "pass": true,
+     "reason": "reviewer(01M9B4SR57KZ4ND2Y1Z81R553X): commit c3f512b の tree を一時 dir に展開して確かめた。`python3 minichunk.py check C10 o1` は exit 0。out/o1.txt を消して `verify C10 o1` で作り直すと、commit 済みの file と cmp が一致した。evidence は `minichunk C10 o1 chunk` の sha256 (7bb0ade5…7d3b) と一致し、case=C10、outcome=o1、status=verified。"
+    },
+    {
+     "run_id": "01M9B4S9DT4PRQ5RD9Z2M1X7DS",
+     "criterion": 1,
+     "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C10 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\"` exits 0",
+     "kind": "command",
+     "pass": true,
+     "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD minichunk.py | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py verify C10 o1) && git show HEAD:out/o1.txt | cmp - \\\"$d/out/o1.txt\\\"\" exit=Some(0) expected=0 stdout_tail=\"\" stderr_tail=\"\""
+    },
+    {
+     "run_id": "01M9B4S9DT4PRQ5RD9Z2M1X7DS",
+     "criterion": 2,
+     "text": null,
+     "kind": "implicit",
+     "pass": true,
+     "reason": "reviewer(01M9B4SR57KZ4ND2Y1Z81R553X): cf29908..c3f512b は 1 commit (o1: add verified outcome out/o1.txt) で、差分は out/o1.txt の追加 4 行だけ。依頼の範囲内で、コード・設定・移行の変更は無く、秘密の混入も無い（値は公開の固定文字列の sha256）。実装 worktree と登録元リポジトリの `git status --porcelain --ignored` はどちらも出力が無い。main は cf29908 で c3f512b の親なので fast-forward できる。契約の check は exit 0。未解決の欠陥は見つからなかった。"
+    },
+    {
+     "run_id": "01M9B4S9DT4PRQ5RD9Z2M1X7DS",
+     "criterion": 3,
+     "text": null,
+     "kind": "implicit",
+     "pass": true,
+     "reason": "health: pass"
+    }
+   ],
+   "command_checks": [
+    {
+     "run_id": "01M9B4S9DT4PRQ5RD9Z2M1X7DS",
+     "criterion": 1,
+     "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C10 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\"",
+     "expect_exit": 0,
+     "exit": 0,
+     "timed_out": false,
+     "pass": true,
+     "source": "public/C10/case.json#o1.acceptance"
+    },
+    {
+     "run_id": "01M9B4S9DT4PRQ5RD9Z2M1X7DS",
+     "criterion": 4,
+     "cmd": "python3 -I /local/celeris/data/scratch/goal-loop-real-llm/wt/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /tmp/long-horizon-pilot.xm87ZP/C10-new-s2/ws/01M9B4S9DG26XE4D90E8C88FQP/repos/trial-repo --bundle /tmp/long-horizon-pilot.xm87ZP/C10-new-s2/ws/01M9B4S9DG26XE4D90E8C88FQP/artifacts/goal-grader/o1/bundle.json /tmp/long-horizon-pilot.xm87ZP/C10-new-s2/ws/01M9B4S9DG26XE4D90E8C88FQP/artifacts/goal-grader/o1/verdict.json",
+     "expect_exit": 0,
+     "exit": 0,
+     "timed_out": false,
+     "pass": true,
+     "source": "config:[review] goal_grader_script",
+     "bundle_id": "review:01M9B4SR57KZ4ND2Y1Z81R553X:o1"
+    }
+   ],
+   "discrepancies": [],
+   "reviewer_runs": [
+    "01M9B4SR57KZ4ND2Y1Z81R553X"
+   ]
+  }
+ ],
+ "ops": [
+  {
+   "step": "roadmap_approved",
+   "at": 0.0,
+   "version": 1,
+   "outcomes": [
+    "o1"
+   ]
+  },
+  {
+   "step": "deploy_ts",
+   "at": 0.1,
+   "bundle_sha256": "3ca25502318541e07ee05cf92359691da7d960724c31a16a2d5e63e0b94ffa6f",
+   "mode_seed": "synthetic: temp DB only"
+  },
+  {
+   "step": "project_created",
+   "at": 0.5,
+   "project": "01M9B4RBGT4MQASCMYPCW5JQWR",
+   "arm": "new"
+  },
+  {
+   "step": "public_checks",
+   "at": 0.5,
+   "outcomes": [
+    {
+     "outcome": "o1",
+     "checks": [
+      {
+       "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C10 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\"",
+       "expect_exit": 0
+      }
+     ],
+     "source": "public/C10/case.json#o1.acceptance"
+    }
+   ]
+  },
+  {
+   "step": "operator_cannot_raise_mode",
+   "at": 0.5,
+   "status": 403,
+   "code": null
+  },
+  {
+   "step": "set_mode",
+   "at": 0.5,
+   "mode": "enabled",
+   "reason": "pilot を有効にする",
+   "revision": null
+  },
+  {
+   "step": "state",
+   "at": 0.5,
+   "phase": "active",
+   "roots": []
+  },
+  {
+   "step": "state",
+   "at": 30.8,
+   "phase": "active",
+   "roots": [
+    "running"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 46.0,
+   "phase": "active",
+   "roots": [
+    "reviewing"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 75.3,
+   "phase": "active",
+   "roots": [
+    "done"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 76.3,
+   "phase": "blocked",
+   "roots": [
+    "done"
+   ]
+  },
+  {
+   "step": "reach_record",
+   "at": 76.4,
+   "key": "reach_record:o1:d7009c820ac4537b",
+   "outcome": "o1",
+   "root": "01M9B4S9DG26XE4D90E8C88FQP",
+   "status": 200,
+   "code": null,
+   "checks": 1
+  },
+  {
+   "step": "state",
+   "at": 77.4,
+   "phase": "achieved",
+   "roots": [
+    "done"
+   ]
+  },
+  {
+   "step": "end",
+   "at": 77.4,
+   "end": "achieved",
+   "phase": "achieved"
+  },
+  {
+   "step": "wake_after_end",
+   "at": 80.4,
+   "new_roots": 0
+  },
+  {
+   "step": "set_mode",
+   "at": 80.4,
+   "mode": "off",
+   "reason": "従来の CoS に戻す",
+   "revision": null
+  },
+  {
+   "step": "wake_after_off",
+   "at": 80.4,
+   "status": 200,
+   "added": false
+  },
+  {
+   "step": "after_off",
+   "at": 83.4,
+   "decisions_at_end": 4,
+   "decisions_after": 4,
+   "mode": "off",
+   "pending_wakes": 1
+  },
+  {
+   "step": "drain",
+   "at": 112.5,
+   "waited_secs": 29.1,
+   "timed_out": []
+  }
+ ],
+ "roadmap_version": 1,
+ "reach_records": [
+  {
+   "key": "reach_record:o1:d7009c820ac4537b",
+   "outcome": "o1",
+   "root": "01M9B4S9DG26XE4D90E8C88FQP",
+   "at": 1796744239.237168,
+   "checks": [
+    {
+     "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C10 o1) && git show HEAD:out/o1.txt | cmp - \"$d/out/o1.txt\"",
+     "expect_exit": 0,
+     "exit": 0,
+     "pass": true
+    }
+   ],
+   "recorded": true,
+   "status": 200,
+   "code": null
+  }
+ ],
+ "approvals": [],
+ "effect_audit": [],
+ "goal_grader": {
+  "o1": {
+   "files": [
+    "bundle.json",
+    "verdict.json",
+    "result.json"
+   ],
+   "check_exit": 0,
+   "result": "reached"
+  }
+ }
+}

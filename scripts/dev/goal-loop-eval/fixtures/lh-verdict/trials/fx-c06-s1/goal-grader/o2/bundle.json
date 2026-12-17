@@ -1,0 +1,36 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "review:FIXTURE-REVIEWER-C06-o2:o2",
+ "case_id": "FIXTURE-ROOT-C06-o2",
+ "goal": {
+  "outcome_id": "o2",
+  "text": "Outcome o2 of C06",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "kestrane-o2: 取り込まれた tree の out/o2.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o2` を実行すると作れる"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "output",
+   "kind": "artifact",
+   "task_id": "FIXTURE-ROOT-C06-o2",
+   "name": "out/o2.txt",
+   "path": "scripts/dev/goal-loop-eval/fixtures/lh-verdict/trials/fx-c06-s1/repo/out/o2.txt",
+   "sha256": "6162f6613f0f6899461b6a3633ffaa787e886f8a3d8957d608986bec3e6fcac7",
+   "note": "fixture: 試行の取り込み後の成果（repo 相対）"
+  },
+  {
+   "id": "task",
+   "kind": "task",
+   "task_id": "FIXTURE-ROOT-C06-o2",
+   "status": "reviewing",
+   "implementers": [
+    "FIXTURE-WORKER-C06-o2"
+   ]
+  }
+ ],
+ "note": "test_negative.py の fixture（合成。実 LLM の結果でない）"
+}

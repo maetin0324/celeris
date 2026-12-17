@@ -153,6 +153,20 @@ pub async fn run_domain(
     run_domain_with_revision(env, key, method, path, body, action, None).await
 }
 
+/// [`run_domain`] on a credential the caller made with [`cos_bearer`], so the body can name the
+/// thread's project (a project CoS `task.create` needs `parent` or `project_id`, pivot-fix3 D2(i)).
+pub async fn run_domain_in(
+    env: &TestEnv,
+    cred: (String, String, String),
+    key: &str,
+    method: &str,
+    path: &str,
+    body: Value,
+    action: &str,
+) -> Value {
+    run_domain_inner(env, cred, key, method, path, body, action, None, None).await
+}
+
 /// [`run_domain`] for a request that answers a human wait (ADR 2026-10-28-cos-routine-delegated-
 /// answers D2): `basis` is the routine basis, or `None` to cite the run's own human input message
 /// as `instructed_by` (the person decided).
@@ -165,7 +179,19 @@ pub async fn run_domain_answering(
     action: &str,
     basis: Option<Value>,
 ) -> Value {
-    run_domain_inner(env, key, method, path, body, action, None, Some(basis)).await
+    let cred = cos_bearer(env, key);
+    run_domain_inner(
+        env,
+        cred,
+        key,
+        method,
+        path,
+        body,
+        action,
+        None,
+        Some(basis),
+    )
+    .await
 }
 
 /// The same checks with a domain-specific envelope revision, for optimistic conflict tests.
@@ -178,8 +204,10 @@ pub async fn run_domain_with_revision(
     action: &str,
     expected_revision: Option<&str>,
 ) -> Value {
+    let cred = cos_bearer(env, key);
     run_domain_inner(
         env,
+        cred,
         key,
         method,
         path,
@@ -194,6 +222,7 @@ pub async fn run_domain_with_revision(
 #[allow(clippy::too_many_arguments)]
 async fn run_domain_inner(
     env: &TestEnv,
+    cred: (String, String, String),
     key: &str,
     method: &str,
     path: &str,
@@ -203,7 +232,7 @@ async fn run_domain_inner(
     answering: Option<Option<Value>>,
 ) -> Value {
     let app = env.router();
-    let (thread, run, bearer) = cos_bearer(env, key);
+    let (thread, run, bearer) = cred;
     let headers = [("authorization", bearer.as_str())];
 
     // Direct call first: the domain state stays untouched, so the operation below still applies.

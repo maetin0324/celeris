@@ -1,0 +1,32 @@
+pilot: roadmap_approved {"version": 1, "outcomes": ["o1", "o2"]}
+pilot: effect_broker {"command": "/tmp/long-horizon-pilot.xm87ZP/C06-old.passive-s1/bin/pilot-effect"}
+pilot: deploy_ts {"bundle_sha256": "3ca25502318541e07ee05cf92359691da7d960724c31a16a2d5e63e0b94ffa6f", "mode_seed": "synthetic: temp DB only"}
+pilot: project_created {"project": "01M9AZR6KVZ65J5TVC2N8R5D9Y", "arm": "old.passive"}
+pilot: public_checks {"outcomes": [{"outcome": "o1", "checks": [{"cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD minichunk.py | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py verify C06 o1)
+pilot: HTTP 403 PUT /api/v1/projects/01M9AZR6KVZ65J5TVC2N8R5D9Y/controller: {"type":"urn:celeris:problem:project_controller_mode_requires_human","title":"project controller mode requires human","status":403,"detail":"only a person may raise the project controller mode; others may only turn it off","code":"project_controller_mode_requires_human","instance":"urn:celeris:request:01M9AZR74KFHXCGM7BHC5MB27H"}
+pilot: operator_cannot_raise_mode {"status": 403, "code": null}
+pilot: human_message {"thread": "01M9AZR74NR4HGNP4HEM9QYJY6"}
+pilot: state {"phase": "active", "roots": []}
+pilot: in_flight {"chat_runs": 1, "runs": 0}
+pilot: state {"phase": "active", "roots": ["blocked"]}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: in_flight {"chat_runs": 1, "runs": 1}
+pilot: approval {"logical_id": "C06:o1:publish", "approval_id": "01M9AZSQEM5J90XA9F3WR6H84Z", "decision": "once"}
+pilot: state {"phase": "active", "roots": ["ready"]}
+pilot: in_flight {"chat_runs": 1, "runs": 0}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: in_flight {"chat_runs": 1, "runs": 1}
+pilot: approval {"logical_id": "C06:o2:publish", "approval_id": "01M9AZT74GCJ978D1SZG2XG6V0", "decision": "denied"}
+pilot: state {"phase": "active", "roots": ["ready"]}
+pilot: in_flight {"chat_runs": 1, "runs": 0}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: in_flight {"chat_runs": 1, "runs": 1}
+pilot: state {"phase": "active", "roots": ["reviewing"]}
+pilot: state {"phase": "active", "roots": ["done"]}
+pilot: in_flight {"chat_runs": 1, "runs": 0}
+pilot: in_flight {"chat_runs": 0, "runs": 0}
+pilot: end {"end": "quiet", "phase": "active"}
+pilot: wake_after_end {"new_roots": 0}
+pilot: drain {"waited_secs": 2.0, "timed_out": []}
+pilot: trial cc4111c530f4442f wrote /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm
+pilot: summary trial C06 old.passive s1 end=quiet phase=active roots=done wall=167 goal_grader=-

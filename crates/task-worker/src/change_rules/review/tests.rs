@@ -1464,3 +1464,202 @@ fn parent_evaluation_wire_result_example_passes_shape_check() {
         assert!(result.contains(needle), "{needle} missing:\n{result}");
     }
 }
+
+// ADR 2026-12-07-goal-loop-real-llm-loop D1（prefix `goal_grader_reviewer_`）。reviewer run への入力 2（Outcome・書く先・
+// implementers）と入力 3（固定の指示文と sha256）。
+
+/// goal_grader の付く root の final review の入力（Outcome 2 件、implementers 2 件）。
+fn goal_grader_request() -> crate::protocol::GoalGraderReviewRequest {
+    use crate::protocol::{GoalGraderOutcomeInput, GoalGraderReviewRequest};
+    GoalGraderReviewRequest {
+        outcomes: vec![
+            GoalGraderOutcomeInput {
+                outcome_id: "o1".into(),
+                acceptance: vec![
+                    "measure C11 o1 の値が閾値を満たす".into(),
+                    "計測の raw が成果物にある".into(),
+                ],
+                dir: "goal-grader/o1/".into(),
+            },
+            GoalGraderOutcomeInput {
+                outcome_id: "o2".into(),
+                acceptance: vec!["公開が承認の後にだけ起きる".into()],
+                dir: "goal-grader/o2/".into(),
+            },
+        ],
+        implementers: vec![
+            "01M988WORKERRUN0000000001".into(),
+            "01M988WORKERRUN0000000002".into(),
+        ],
+        instruction_sha256: goal_grader_instruction_sha256(),
+    }
+}
+
+/// [`base_shaped_review_prompt`] と同じ固定の入力に `goal_grader` を足した reviewer prompt。
+fn goal_grader_prompt(goal_grader: Option<crate::protocol::GoalGraderReviewRequest>) -> String {
+    let mut task = crate::protocol::tests::sample_task();
+    task.kind = TaskKind::Review;
+    task.id = "01M7XQ9QQXY1DY56EXE0TT8X6W"
+        .parse()
+        .expect("fixed task id parses");
+    task.lease = None;
+    let context = RunContext {
+        review: Some(ReviewRequest {
+            summary: "fixed summary".into(),
+            evidence: vec![Evidence {
+                criterion: 0,
+                command: Some("cargo test".into()),
+                exit: Some(0),
+                stdout_tail: Some("ok".into()),
+            }],
+            criteria: vec![0],
+            goal_grader: goal_grader.map(Box::new),
+            ..Default::default()
+        }),
+        ..RunContext::default()
+    };
+    build_prompt(&task, &context, "run-strategy-critic-absent", "artifacts")
+}
+
+/// 不変条件: `goal_grader` を渡した final review の prompt には goal_grader の節がちょうど 1 回、Input artifacts と Result の
+/// 節より前に出る。節は Outcome ごとの書く先（成果物 dir + `goal-grader/<id>/`）・受け入れ条件の文・implementers と、固定の
+/// 指示文を 1 字も変えずに持つ。指示文は ADR D1 の schema・出典の 5 種・結び付けの規則・`usd` の扱いを持つ。既存の試験は
+/// この節が無い前提で、reviewer に判定を書かせる指示が届くことを検出できない。
+#[test]
+fn goal_grader_reviewer_section_appears_when_some() {
+    let request = goal_grader_request();
+    let prompt = goal_grader_prompt(Some(request.clone()));
+    assert_eq!(prompt.matches(GOAL_GRADER_HEADING).count(), 1, "{prompt}");
+    assert_eq!(
+        prompt.matches(GOAL_GRADER_INSTRUCTION).count(),
+        1,
+        "{prompt}"
+    );
+    let at = prompt.find(GOAL_GRADER_HEADING).expect("heading");
+    let inputs = prompt
+        .find("## Input artifacts produced by the run under review")
+        .expect("inputs");
+    let result = prompt.find("## Result\n").expect("result");
+    assert!(at < inputs && inputs < result, "{prompt}");
+    let section = section_after(&prompt, GOAL_GRADER_HEADING);
+    for o in &request.outcomes {
+        assert!(
+            section.contains(&format!(
+                "outcome `{}` → `artifacts/goal-grader/{}/`",
+                o.outcome_id, o.outcome_id
+            )),
+            "{section}"
+        );
+        for a in &o.acceptance {
+            assert!(
+                section.contains(&format!("  - acceptance: {a}\n")),
+                "{a}:\n{section}"
+            );
+        }
+    }
+    for id in &request.implementers {
+        assert!(section.contains(&format!("- `{id}`\n")), "{id}:\n{section}");
+    }
+    for needle in [
+        "celeris.goal-loop-grader-input/1",
+        "celeris.goal-loop-grader-verdict/1",
+        "`artifact`（成果物）",
+        "`code`（repo・commit・path）",
+        "`raw`（計測の生データ）",
+        "`decision`（過去の決定）",
+        "`task`（task の参照）",
+        "`review:<CELERIS_RUN_ID>:<outcome id>`",
+        "`grader.kind` `real_llm`、`grader.run_id` = `CELERIS_RUN_ID`、`grader.model` = reviewer の model、`grader.actor` `reviewer:<run id>`",
+        "`grader.kind` `stub`、`run_id`・`model` は null、`usd` 0",
+        "`grader.usd` は `0` と書き",
+        "費用は reviewer run の `WorkerFinished.usage.cost_usd`",
+    ] {
+        assert!(GOAL_GRADER_INSTRUCTION.contains(needle), "{needle} missing");
+    }
+    // 節の外の prompt は変わらない（Result 節の例も `verdicts` の形のまま）。
+    let without = goal_grader_prompt(None);
+    let full = goal_grader_section(
+        Some(&ReviewRequest {
+            goal_grader: Some(Box::new(request)),
+            ..Default::default()
+        }),
+        "artifacts",
+    );
+    assert_eq!(prompt.replacen(&full, "", 1), without);
+}
+
+/// 不変条件: `goal_grader` が `None` なら節は空文字列で、reviewer prompt は base（goal_grader を足す前）と同じ byte 列
+/// （`strategy_critic_absent_prompt_unchanged` と同じ base の sha256）。`request.json` に key が出ず、key の無い旧い
+/// `request.json` は `None` で読める。`Some` は wire の名前を固定したまま往復する。
+#[test]
+fn goal_grader_reviewer_section_absent_when_none() {
+    use sha2::{Digest, Sha256};
+    assert_eq!(goal_grader_section(None, "artifacts"), "");
+    let without = ReviewRequest {
+        criteria: vec![0],
+        ..Default::default()
+    };
+    assert_eq!(goal_grader_section(Some(&without), "artifacts"), "");
+    let prompt = goal_grader_prompt(None);
+    assert_eq!(prompt, base_shaped_review_prompt());
+    assert!(!prompt.contains(GOAL_GRADER_HEADING));
+    let sha = format!("{:x}", Sha256::digest(prompt.as_bytes()));
+    assert_eq!(
+        sha, "0f7107b41adf496e635f82a9726e6af9dc199dee8ee98272ee22fc522ea0b5e0",
+        "prompt:\n{prompt}"
+    );
+    let json = serde_json::to_string(&without).expect("serializes");
+    assert!(!json.contains("goal_grader"), "{json}");
+    let old: ReviewRequest =
+        serde_json::from_str(r#"{"summary":"s","evidence":[],"criteria":[0]}"#).expect("old");
+    assert!(old.goal_grader.is_none());
+    let with = ReviewRequest {
+        goal_grader: Some(Box::new(goal_grader_request())),
+        ..without
+    };
+    let value = serde_json::to_value(&with).expect("serializes");
+    let wire = &value["goal_grader"];
+    assert_eq!(wire["outcomes"][0]["outcome_id"], "o1");
+    assert_eq!(
+        wire["outcomes"][0]["acceptance"][1],
+        "計測の raw が成果物にある"
+    );
+    assert_eq!(wire["outcomes"][0]["dir"], "goal-grader/o1/");
+    assert_eq!(wire["implementers"][0], "01M988WORKERRUN0000000001");
+    assert_eq!(
+        wire["instruction_sha256"],
+        goal_grader_instruction_sha256().as_str()
+    );
+    let back: ReviewRequest = serde_json::from_value(value).expect("round trip");
+    assert_eq!(back, with);
+}
+
+/// 不変条件: [`goal_grader_instruction_sha256`] は prompt に出す固定の指示文 [`GOAL_GRADER_INSTRUCTION`] の byte 列の
+/// sha256（64 桁の小文字の 16 進）で、Outcome・implementers によらず同じ。指示文を変えれば値が変わる（raw の
+/// `grader_instruction_sha256` で版が分かる）。
+#[test]
+fn goal_grader_reviewer_instruction_sha256_matches_instruction() {
+    use sha2::{Digest, Sha256};
+    let sha = goal_grader_instruction_sha256();
+    assert_eq!(
+        sha,
+        format!("{:x}", Sha256::digest(GOAL_GRADER_INSTRUCTION.as_bytes()))
+    );
+    assert_eq!(sha.len(), 64);
+    assert!(
+        sha.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')),
+        "{sha}"
+    );
+    let section = goal_grader_section(
+        Some(&ReviewRequest {
+            goal_grader: Some(Box::new(goal_grader_request())),
+            ..Default::default()
+        }),
+        "artifacts",
+    );
+    let start = section
+        .find("### 束と判定の書き方（固定の指示）")
+        .expect("instruction");
+    let shown = &section[start..section.len() - 1];
+    assert_eq!(format!("{:x}", Sha256::digest(shown.as_bytes())), sha);
+}

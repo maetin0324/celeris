@@ -101,6 +101,9 @@ impl SqliteStore {
     /// A2 R1/R2: bind the still-escalated items of `rejudge` in `thread_id` to one system message and
     /// one chat run, as a triage claim does. `None` while a run of the thread is live (the running
     /// triage run finishes first) or when no item is still escalated.
+    ///
+    /// 付記 2026-12-12（pivot-fix5）D2: also `None` while the thread's project is paused. The relay message itself is a
+    /// person's message and is answered through `chat_run_claim_next`; the re-judgment waits for the resume.
     pub fn cos_triage_relay_claim(
         &self,
         thread_id: &str,
@@ -116,7 +119,7 @@ impl SqliteStore {
             [thread_id],
             |r| r.get(0),
         )?;
-        if active {
+        if active || super::run_store::thread_project_paused_tx(&tx, thread_id)? {
             return Ok(None);
         }
         let mut items = Vec::new();

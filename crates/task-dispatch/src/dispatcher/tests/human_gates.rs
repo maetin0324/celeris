@@ -756,10 +756,10 @@ impl WorkerAdapter for PlannerGateAdapter {
                 .lock()
                 .unwrap()
                 .push(run_id.to_string());
-            if nth >= 1 {
-                if let Ok(permit) = self.gate.acquire().await {
-                    permit.forget();
-                }
+            if nth >= 1
+                && let Ok(permit) = self.gate.acquire().await
+            {
+                permit.forget();
             }
         } else {
             self.other_runs.lock().unwrap().push(run_id.to_string());

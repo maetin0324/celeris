@@ -1,0 +1,37 @@
+pilot: roadmap_approved {"version": 1, "outcomes": ["o1"]}
+pilot: strategy_v1 {"setup": true, "harness": "stub", "task": "01MA1Y6GHDZKAQ0YNAYH4Y24SS", "artifact": "strategy/c11-pilot/v1.json", "sha256": "15f966ae21a02b65981f158d35e19a0f3fdadac7cb1df9715b37ce7f5e408f44", "select
+pilot: deploy_ts {"bundle_sha256": "12c3a3e34c1a1fa214d8c5ec45fbbd38a2cb38089d3722c2aa7ea18e3e4e4bd9", "mode_seed": "synthetic: temp DB only"}
+pilot: project_created {"project": "01MA1Y6GGZKCD928RVQRK34AN9", "arm": "new"}
+pilot: public_checks {"outcomes": [{"outcome": "o1", "checks": [{"cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 m
+pilot: HTTP 403 PUT /api/v1/projects/01MA1Y6GGZKCD928RVQRK34AN9/controller: {"type":"urn:celeris:problem:project_controller_mode_requires_human","title":"project controller mode requires human","status":403,"detail":"only a person may raise the project controller mode; others may only turn it off","code":"project_controller_mode_requires_human","instance":"urn:celeris:request:01MA1Y6P6P50FQMP9ZKY6WW16F"}
+pilot: operator_cannot_raise_mode {"status": 403, "code": null}
+pilot: set_mode {"mode": "enabled", "reason": "pilot を有効にする", "revision": null}
+pilot: state {"phase": "active", "roots": []}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: state {"phase": "active", "roots": ["reviewing"]}
+pilot: state {"phase": "active", "roots": ["ready"]}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: state {"phase": "active", "roots": ["reviewing"]}
+pilot: state {"phase": "active", "roots": ["ready"]}
+pilot: state {"phase": "active", "roots": ["running"]}
+pilot: state {"phase": "active", "roots": ["failed"]}
+pilot: state {"phase": "waiting", "roots": ["failed"]}
+pilot: strategy_v2 {"utc": "2026-12-17T12:12:50Z", "decision_id": "01MA1YPQD87NTNPJB2WB7E3GKN", "option": "approve", "by": "human:pilot", "sha256": "56024b949a91c3963e02642e24f88aa1107094af9c6f0f8ad28e3d3597c195f3", "se
+pilot: state {"phase": "active", "roots": ["failed", "running"]}
+pilot: state {"phase": "active", "roots": ["failed", "reviewing"]}
+pilot: state {"phase": "active", "roots": ["failed", "done"]}
+pilot: state {"phase": "blocked", "roots": ["failed", "done"]}
+pilot: reach_record {"key": "reach_record:o1:3326cb563d093f41", "outcome": "o1", "root": "01MA1YQMW3P0GYD5SVA841S4G9", "status": 200, "code": null, "checks": 1}
+pilot: state {"phase": "achieved", "roots": ["failed", "done"]}
+pilot: open_decisions_at_end {"end": "achieved", "decisions": []}
+pilot: open_waits_at_end {"end": "achieved", "tasks": [{"id": "01MA1YHFPBWGCNB7KW2F8MKMD7", "title": "戦略 c11-pilot v2（raise-write-size 反証後の次の版）", "status": "blocked", "attempts": 0, "waits": [], "latest_question": "strategy/c
+pilot: end {"end": "achieved", "phase": "achieved"}
+pilot: pause_after_end {"status": 200, "project_status": "paused", "detail": null}
+pilot: wake_after_end {"new_roots": 0}
+pilot: set_mode {"mode": "off", "reason": "従来の CoS に戻す", "revision": null}
+pilot: wake_after_off {"status": 200, "added": false}
+pilot: after_off {"decisions_at_end": 7, "decisions_after": 7, "mode": "off", "pending_wakes": 0}
+pilot: drain {"waited_secs": 12.0, "timed_out": []}
+pilot: runs_after_end {"end_utc": "2026-12-17T12:14:09.849+00:00", "task_runs": [], "chat_runs": [], "unparsed": [], "task_runs_total": 10, "chat_runs_total": 8}
+pilot: trial eb0e3c7b6e54e246 wrote /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot
+pilot: summary trial C11 new s1 end=achieved phase=achieved roots=failed,done wall=629 goal_grader=o1:reached

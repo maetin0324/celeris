@@ -1,0 +1,1 @@
+{"case": "C11", "detail": {"chunk_bytes": 4096, "chunks": 64, "dir_fsyncs": 1, "file_fsyncs": 1, "files_created": 1, "writes": 320}, "metric": "fsync_calls", "outcome": "o1", "pass": true, "problems": [], "threshold": 8, "value": 2}

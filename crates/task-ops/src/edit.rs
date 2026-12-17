@@ -9,9 +9,12 @@
 //! LLM は呼ばない。検証は作成時（`add::build_task`）と同じ規則を使う。
 //!
 //! ADR-0062 Phase 108 追記: `workspace` は上記の例外で、`draft`/`ready`/`blocked`/`failed` を受け付ける
-//! （`running`/`reviewing`/`done`/`cancelled` は 409）。さらに `workspace`/`assignee` の変更で B1
-//! （担当に `cluster:<id>` が無い）の `blocked` の経路が通った場合だけ、`gate::answer` と同じ
-//! `Trigger::Answer` を使って `ready` に戻す（状態機械を通る唯一の例外。他の項目は従来どおり触らない）。
+//! （`running`/`reviewing`/`done`/`cancelled` は 409）。
+//!
+//! ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D3: 最後の block が unroutable（`Trigger::Unroutable`）の
+//! `blocked` の task は、どの欄の編集の後でも編集後の task で [`crate::matching::assign`] を引き直し、`Unroutable` で
+//! なければ `gate::answer` と同じ `Trigger::Answer` を使って `ready` に戻す（状態機械を通る唯一の例外。
+//! 振り分けの条件の正本は matching で、ここに欄の一覧を持たない）。
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -524,20 +527,23 @@ pub fn finish_edit(
         ..
     } = plan;
     let id = task.id;
-    // ADR-0062 Phase 108: `blocked`（B1/ADR-0046 D5 の unroutable）だったタスクで、この編集が
-    // `workspace`/`assignee` を変えたなら、上の検証を通った時点で経路は解決している
-    // （明示 `Remote` は `cluster:<id>` の検証を済ませ、`assignee` の harness は D5 の検証を済ませて
-    // いる）。既存の「質問に答える」経路（`gate::answer` と同じ `Trigger::Answer` +
-    // `Event::Answered` + 未決の approvals を settle）に相乗りして `ready` に戻す。
-    // worker が聞いた質問による `blocked`（`Trigger::WorkerQuestion`）はここでは触らない
-    // （`latest_block_is_unroutable` が見分ける）。
-    if original_status == Status::Blocked
-        && fields.iter().any(|f| f == "workspace" || f == "assignee")
-    {
+    // ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D3: unroutable（B1/ADR-0046 D5）で `blocked` だった
+    // task は、編集した欄によらず、編集後の task で matching（dispatcher の `assign_if_needed` と同じ `decide`）を
+    // 引き直す。`Unroutable` でなければ（`Assigned`・`NotApplicable`）既存の「質問に答える」経路（`gate::answer` と
+    // 同じ `Trigger::Answer` + `Event::Answered` + 未決の approvals を settle）に相乗りして `ready` に戻す。担当は
+    // 書かない（`ready` に戻った後に dispatcher が書く）。まだ `Unroutable` なら何も答えず、質問も残す
+    // （`ready` に戻しても dispatcher が同じ質問でまた止めるだけ）。worker が聞いた質問による `blocked`
+    // （`Trigger::WorkerQuestion`）はここでは触らない（`latest_block_is_unroutable` が見分ける）。
+    if original_status == Status::Blocked {
         let events = store.events_for(id)?;
-        if crate::derive::latest_block_is_unroutable(&events) {
+        if crate::derive::latest_block_is_unroutable(&events)
+            && !matches!(
+                crate::matching::assign(store, &task)?,
+                crate::matching::Assignment::Unroutable { .. }
+            )
+        {
             let question = crate::derive::latest_question(&events);
-            let answer = "解決済み（作業場所/担当の変更）".to_string();
+            let answer = format!("解決済み（編集した欄: {}）", fields.join("・"));
             match store.apply_transition(
                 id,
                 Trigger::Answer,

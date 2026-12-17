@@ -2,7 +2,7 @@
 //! アダプタはワーカー固有の事情を閉じ込め、結果を `RunOutcome` に正規化して返す。
 //! 状態遷移の判断はアダプタでは行わない（task-dispatch の責務）。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -58,6 +58,36 @@ pub enum Terminal {
         checkpoint: Option<serde_json::Value>,
         usage: Option<Usage>,
     },
+}
+
+/// 全 variant の `usage` 欄を取り出す match。`&Terminal` からは `&Option<Usage>`、`&mut Terminal` からは
+/// `&mut Option<Usage>` を返す（[`Terminal::usage`] と [`Terminal::usage_mut`] が同じ 1 つの match を使う）。
+macro_rules! terminal_usage_field {
+    ($terminal:expr) => {
+        match $terminal {
+            Terminal::Done { usage, .. }
+            | Terminal::Question { usage, .. }
+            | Terminal::Error { usage, .. }
+            | Terminal::Yielded { usage, .. }
+            | Terminal::BudgetExhausted { usage, .. }
+            | Terminal::Waiting { usage, .. } => usage,
+        }
+    };
+}
+
+/// 終端が運ぶ usage の受け渡しの正本（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-12（pivot-fix5）D1）。
+/// adapter（観測した usage を終端に載せる）と dispatcher（worker・reviewer・planner・chat の run の閉じ方）は
+/// variant ごとに `usage` を取り出さず、ここを使う。
+impl Terminal {
+    /// この終端が運ぶ usage（どの variant でも。adapter が観測できなかった run は `None`。欠測を 0 にしない）。
+    pub fn usage(&self) -> Option<Usage> {
+        *terminal_usage_field!(self)
+    }
+
+    /// この終端の usage の欄（`None` の欄も含む）。adapter が観測した usage を後から載せる・直すときに使う。
+    pub fn usage_mut(&mut self) -> &mut Option<Usage> {
+        terminal_usage_field!(self)
+    }
 }
 
 /// ADR-0090 D1: `result.json` の値が wait の申告なら、その終端（不正なら `Error{retryable: true}`）。
@@ -117,6 +147,15 @@ pub enum AdapterError {
 }
 
 impl AdapterError {
+    /// LLM に prompt を送る前に終わったことが variant だけで決まる失敗か（ADR 2026-12-07-goal-loop-real-llm-loop
+    /// 付記 2026-12-12（pivot-fix5）D1）。`Spawn` だけが真: 作るのは `subprocess::spawn_after_notice` の
+    /// `command.spawn()` の失敗、dispatcher の `workspace_error_to_adapter` の到達不能（run の前の準備）、`acp` の
+    /// `kill_and_classify`（Phase A の初期化の失敗）で、どれも prompt を送っていない（`From` を持たず `?` では作られない）。
+    /// 他の variant は起動の後にも起きるので偽（費用不明のまま止める。`budget-unknown-cost-stops`）。
+    pub fn ended_before_prompt(&self) -> bool {
+        matches!(self, AdapterError::Spawn(_))
+    }
+
     /// `error.provider_failure`（プロトコル）や、CLI 系アダプタのエラー文面の分類結果を `AdapterError` に写す
     /// （ADR-0010 D5）。遷移の判断はディスパッチャが行う。
     pub fn from_provider_failure(failure: ProviderFailure, message: &str) -> Self {
@@ -325,6 +364,11 @@ pub struct AdapterSettings {
     /// 環境の末尾に重ねる env（ADR-0024 D2: celeris の環境 < adapter の環境 < プロバイダの環境 < アカウント）。
     /// 同名は後勝ちなので、呼び出し側は重ねる順に並べる。
     pub env: Vec<(String, String)>,
+    /// run の `PATH` の先頭に 1 回だけ置く dir（ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1。local の host の
+    /// worker の run が daemon と同じ build の `celerisctl` に解決するための daemon の exe の dir）。`env` を重ねた後の
+    /// adapter の実効の `PATH`（最後の `PATH`、無ければ process の `PATH`）の前に置くので、adapter の env が足した道具の
+    /// dir を落とさない。[`AdapterSetting::Env`] の一部として受ける。
+    pub path_first: Option<PathBuf>,
     /// ADR-0043 D3: adapter が起こすコマンドをコンテナの中で走らせる計画（差し込み点は `container::wrap`）。
     pub container: Option<crate::container::SharedPlan>,
 }
@@ -364,7 +408,10 @@ impl AdapterSettings {
                 self.permission_mode.is_some(),
                 AdapterSetting::PermissionMode,
             ),
-            (!self.env.is_empty(), AdapterSetting::Env),
+            (
+                !self.env.is_empty() || self.path_first.is_some(),
+                AdapterSetting::Env,
+            ),
             (self.container.is_some(), AdapterSetting::Container),
         ]
         .into_iter()
@@ -396,9 +443,22 @@ impl AdapterSettings {
         }
     }
 
-    /// `env` を `env` の末尾に足す。同名は後勝ちなので、足した値が既存の同名キーに勝つ。
+    /// `env` を `env` の末尾に足す。同名は後勝ちなので、足した値が既存の同名キーに勝つ。`path_first` があれば、その後の
+    /// 実効の `PATH`（`env` の最後の `PATH`、無ければ process の `PATH`）の先頭にそれを置いた `PATH` を最後に足す。
     pub fn apply_env(&self, env: &mut Vec<(String, String)>) {
         env.extend(self.env.iter().cloned());
+        let Some(dir) = &self.path_first else {
+            return;
+        };
+        let inherited = env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "PATH")
+            .map(|(_, value)| std::ffi::OsString::from(value))
+            .or_else(|| std::env::var_os("PATH"));
+        if let Some(path) = path_with_first(dir, inherited) {
+            env.push(("PATH".to_owned(), path));
+        }
     }
 
     /// `container` が指定されていれば `slot` を置き換える（空の欄は変えない）。
@@ -407,6 +467,18 @@ impl AdapterSettings {
             *slot = Some(Arc::clone(plan));
         }
     }
+}
+
+/// `dir` を `inherited` の先頭に 1 回だけ置いた `PATH`（`inherited` の中の同じ dir は落とす）。結果が UTF-8 でなければ
+/// `None`（run は継いだ `PATH` のまま）。run の `PATH` の組み立ての唯一の実装（ADR 2026-12-07-goal-loop-real-llm-loop
+/// 付記 pivot-fix8 D1。local の host の worker の run は [`AdapterSettings::apply_env`]、CoS の run は
+/// task-dispatch の `daemon_path` が呼ぶ）。
+pub fn path_with_first(dir: &Path, inherited: Option<std::ffi::OsString>) -> Option<String> {
+    let mut entries = vec![dir.to_path_buf()];
+    if let Some(inherited) = inherited {
+        entries.extend(std::env::split_paths(&inherited).filter(|p| p != dir));
+    }
+    std::env::join_paths(entries).ok()?.into_string().ok()
 }
 
 /// [`WorkerAdapter::configure`] の結果。
@@ -475,6 +547,10 @@ pub fn configure_env(
 #[path = "adapter_tests.rs"]
 mod run_common_tests;
 
+#[cfg(test)]
+#[path = "adapter_path_tests.rs"]
+mod path_tests;
+
 /// ADR 2026-11-10-worker-capability-ports D3・D5 5b: `configure` の unsupported の報告と browser-specialist
 /// の転送（名前は `adapter_settings_` で始める）。守る不変条件: 受けられない項目は必ず `unsupported` に
 /// 出て（呼び出し側の fail closed・log の根拠）、受けた項目は 1 回の適用で複製に載る。既存の試験は
@@ -515,6 +591,7 @@ mod settings_tests {
             } else {
                 Vec::new()
             },
+            path_first: None,
             container: has(S::Container).then(|| {
                 Arc::new(ContainerPlan {
                     runtime: Runtime::Podman,

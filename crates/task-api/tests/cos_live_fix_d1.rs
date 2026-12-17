@@ -183,13 +183,17 @@ async fn cos_live_fix_d1_cos_task_create_pins_and_audits() {
     let attachment = upload(&app, &own, "up-own").await;
     let foreign = upload(&app, &other, "up-foreign").await;
     let bearer = cos_bearer(&env, &own);
+    // The project CoS names its project (pivot-fix3 D2(i)).
+    let project = common::thread_project(&env.store, &own);
     let op = |key: &str, ids: &[&str]| {
+        let mut body = task_body(ids);
+        body["project_id"] = json!(project);
         json!({
             "idempotency_key": key,
             "expected_revision": null,
             "reason": "人がチャットで添付つきで依頼した",
             "policy_version": "1",
-            "request": {"method": "POST", "path": "/api/v1/tasks", "body": task_body(ids)},
+            "request": {"method": "POST", "path": "/api/v1/tasks", "body": body},
         })
     };
 

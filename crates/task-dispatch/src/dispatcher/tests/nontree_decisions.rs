@@ -75,10 +75,12 @@ impl WorkerAdapter for NontreeDecisionAdapter {
     }
 }
 
-/// 決定 `strategy-approve-v1`（戦略の文書の人の承認。`needed_before: [self]`）。
+/// 決定 `plan-approve-v1`（人の承認。`needed_before: [self]`）。key は `strategy-approve-v<n>` にしない: その key の要求は
+/// 問いが指す戦略の文書の検査を通るものだけが決定になる（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit
+/// pivot-fix2）。文書の無い承認の要求は `strategy_doc_type.rs` と下の (e) が扱う）。
 fn strategy_approve() -> serde_json::Value {
     serde_json::json!([{
-        "key": "strategy-approve-v1",
+        "key": "plan-approve-v1",
         "question": "戦略の文書 v1 を承認するか",
         "options": [
             {"key": "approve", "label": "承認して識別実験に進む"},
@@ -116,7 +118,7 @@ async fn run_until_quiet(d: &mut Dispatcher, store: &Arc<SqliteStore>) {
 }
 
 /// 非木の atomic な task（`parent` があれば親の子として起票。親は `blocked` で走らない）の worker が
-/// `strategy-approve-v1` を書いて run を終えたときの流れを確かめる。
+/// `plan-approve-v1` を書いて run を終えたときの流れを確かめる。
 async fn nontree_atomic_decision_flow(with_parent: bool) {
     let dir = tempfile::tempdir().unwrap();
     let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
@@ -168,7 +170,7 @@ async fn nontree_atomic_decision_flow(with_parent: bool) {
         rows.iter()
             .map(|r| (r.task_id, r.key.as_str()))
             .collect::<Vec<_>>(),
-        vec![(id, "strategy-approve-v1")],
+        vec![(id, "plan-approve-v1")],
         "decision rows (task status {:?}, runs {})",
         stored.status,
         runs.len()
@@ -223,7 +225,7 @@ async fn nontree_atomic_decision_flow(with_parent: bool) {
             e,
             Event::Answered { question, .. }
                 if question.starts_with(task_ops::decision::ANSWERED_QUESTION_PREFIX)
-                    && question.contains("strategy-approve-v1")
+                    && question.contains("plan-approve-v1")
         )),
         "Answered with the D7 prefix"
     );
@@ -233,7 +235,7 @@ async fn nontree_atomic_decision_flow(with_parent: bool) {
         contexts[1].answers.iter().any(|a| a
             .question
             .starts_with(task_ops::decision::ANSWERED_QUESTION_PREFIX)
-            && a.question.contains("strategy-approve-v1")),
+            && a.question.contains("plan-approve-v1")),
         "{:?}",
         contexts[1].answers
     );
@@ -370,8 +372,8 @@ fn has_answer(context: &task_worker::RunContext, key: &str) -> bool {
         .any(|a| a.question.starts_with(&head))
 }
 
-/// (a) ADR-0079 D3（`task_core::decision::prepare_worker_decisions` の `taken`）: 非木の task の次の run が、記録済みの
-/// 決定と同じ key（`strategy-approve-v1`）・同じ問いの要求をもう一度書いても、決定の行は増えず、受け付けなかった要求の
+/// (a) ADR-0079 D3（`task_core::decision::prepare_worker_decisions_verified` の `taken`）: 非木の task の次の run が、記録済みの
+/// 決定と同じ key（`plan-approve-v1`）・同じ問いの要求をもう一度書いても、決定の行は増えず、受け付けなかった要求の
 /// まとめ（`rejected`）も出ず、task は止まらずに終わる（同じ要求の読み直しとして扱う既存の挙動。理由は進行の 1 行に残る）。
 ///
 /// 守る不変条件: 非木の task でも同じ key・同じ問いの再提出で決定の行が重複せず、人への問いも増えない。`taken` は
@@ -390,7 +392,7 @@ async fn nontree_resubmitted_same_key_and_question_adds_no_row() {
     let mut d = tree_dispatcher(&store, adapter.clone());
     run_until_quiet(&mut d, &store).await;
     assert_nontree(&store, id);
-    let row = assert_open_self_decision(&store, id, "strategy-approve-v1");
+    let row = assert_open_self_decision(&store, id, "plan-approve-v1");
     let first_run = row.request.raised_by.run_id.clone().unwrap();
     assert_eq!(store.get(id).unwrap().unwrap().status, Status::Ready);
     assert_held_for_ticks(&mut d, &store, id, 10).await;
@@ -407,7 +409,7 @@ async fn nontree_resubmitted_same_key_and_question_adds_no_row() {
         decision_rows(&store),
         vec![(
             id,
-            "strategy-approve-v1".to_string(),
+            "plan-approve-v1".to_string(),
             task_core::DecisionStatus::Answered
         )]
     );
@@ -419,7 +421,7 @@ async fn nontree_resubmitted_same_key_and_question_adds_no_row() {
             e,
             Event::WorkerProgress { run_id, msg, .. }
                 if *run_id != first_run
-                    && msg.contains("decision strategy-approve-v1: the key is already used on this node")
+                    && msg.contains("decision plan-approve-v1: the key is already used on this node")
         )),
         "the re-read is noted on the second run"
     );
@@ -560,7 +562,7 @@ async fn nontree_malformed_decisions_hold_the_task(decisions: serde_json::Value,
 #[tokio::test]
 async fn nontree_non_array_decisions_hold_the_task() {
     nontree_malformed_decisions_hold_the_task(
-        self_decision("strategy-approve-v1"),
+        self_decision("plan-approve-v1"),
         "decisions must be an array of decision objects (got object)",
     )
     .await;
@@ -689,34 +691,19 @@ async fn nontree_cluster_wait_decisions_answer_first() {
     nontree_waits_for_job_and_answer(false).await;
 }
 
-/// 戦略の文書 `strategy/goal-loop/v1.json`（sha256 `sha`）の承認の決定 `strategy-approve-v1`。問いは
-/// `task_core::strategy::approval_question` の形（`approval_subject` が名前と sha256 を読める）。
-fn strategy_approve_for(sha: &str) -> serde_json::Value {
-    serde_json::json!([{
-        "key": task_core::strategy::approval_decision_key(1),
-        "question": task_core::strategy::approval_question("goal-loop", 1, sha),
-        "options": [
-            {"key": task_core::strategy::APPROVE_OPTION, "label": "承認して識別実験に進む"},
-            {"key": task_core::strategy::REJECT_OPTION, "label": "却下して文書を直す"}
-        ],
-        "recommended": task_core::strategy::APPROVE_OPTION,
-        "cost_of_reversal": "medium",
-        "needed_before": ["self"],
-    }])
-}
-
-/// 非木の task の run が `strategy-approve-v1` を書き、`by` が `approve` で答えた後、`decisions_list(None)` から task と
-/// key で選んだ行の `DecisionRecord` を `envelope::human_approved` が承認と読むか。
+/// worker の run が型の合う戦略の文書 v2 を成果物にして `strategy-approve-v2` を書き（`strategy_doc_type` の作り。案件の
+/// 計画の無い Execute の非対話の task）、`by` が `approve` で答えた後、`decisions_list(None)` から task と key で選んだ行の
+/// `DecisionRecord` を `envelope::human_approved` が承認と読むか。
 async fn recorded_strategy_approval_is_human_approved(by: &str) -> bool {
-    let sha = "c3".repeat(32);
-    let dir = tempfile::tempdir().unwrap();
-    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
-    let id = nontree_task(dir.path(), &store);
-    let adapter = Arc::new(NontreeDecisionAdapter::new(strategy_approve_for(&sha)));
-    let mut d = tree_dispatcher(&store, adapter.clone());
-    run_until_quiet(&mut d, &store).await;
-    assert_nontree(&store, id);
-    let key = task_core::strategy::approval_decision_key(1);
+    let (setup, _run_id, bytes) =
+        super::strategy_doc_type::run_v2_writer(super::strategy_doc_type::RejectedBy::List).await;
+    let store = &setup.store;
+    let id = setup.v2_task.id;
+    assert_nontree(store, id);
+    let sha = task_core::script_compare::sha256_digest(&bytes)
+        .trim_start_matches("sha256:")
+        .to_owned();
+    let key = task_core::strategy::approval_decision_key(2);
     let open = store.decisions_list(Some(id)).unwrap();
     let row = open.iter().find(|r| r.key == key).expect("approval row");
     // 未回答の間は承認にならない。
@@ -724,7 +711,7 @@ async fn recorded_strategy_approval_is_human_approved(by: &str) -> bool {
         Some(&DecisionRecord::from_row(row)),
         &format!("sha256:{sha}")
     ));
-    answer_as(&store, &row.id, task_core::strategy::APPROVE_OPTION, by);
+    answer_as(store, &row.id, task_core::strategy::APPROVE_OPTION, by);
 
     let rows = store.decisions_list(None).unwrap();
     let row = rows
@@ -747,13 +734,13 @@ async fn recorded_strategy_approval_is_human_approved(by: &str) -> bool {
             subject.version,
             subject.sha256.as_str()
         ),
-        ("goal-loop", 1, sha.as_str())
+        ("c11-pilot", 2, sha.as_str())
     );
     task_core::strategy::envelope::human_approved(Some(&record), &format!("sha256:{sha}"))
 }
 
 /// (e) 承認の照合（`task_core::strategy::envelope::human_approved`。ADR 2026-11-21-strategy-evidence-contract D2.2・R10）:
-/// 非木の task の worker が書いて記録された `strategy-approve-v1`（問いは `approval_question` の形）に `human:test` が
+/// 非木の task の worker が書いて記録された `strategy-approve-v2`（問いは `approval_question` の形、文書は型の合う v2）に `human:test` が
 /// `approve` で答えると、`decisions_list(None)` から task と key で選んだ行の `DecisionRecord::from_row` が承認になり、
 /// `cos:`・`operator:` の答えでは承認にならない（未回答の間も承認にならない）。子 2 の照合の変更は main に入っていない
 /// （この WU の起点の main で `crates/task-core/src/strategy/envelope.rs` は変わっていない）ので、今の照合で確かめる。

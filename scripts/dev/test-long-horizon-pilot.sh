@@ -13,7 +13,8 @@
 #    Roadmap を承認し、問いごとに公開の検査の後で人の API で記録する。pc/reach-record の数と人の記録の数が Outcome の数と
 #    一致し、その後に pc/achieved が出ることを確かめる。
 #    成果を書かない stub では command check が落ち、達成にならない（ADR 2026-11-05-phase3-p0e）。
-# 3. 実 LLM の script が承認なしで起動を断ること、controller の module が task の遷移を import しないこと。
+# 3. 実 LLM の script が承認なし・期限切れなどで起動を断ること（long-horizon-pilot/test-launcher-refusals.sh）、controller の
+#    module が task の遷移を import しないこと。
 #
 # 本番の DB・daemon に触れない（一時 DB と $TMPDIR だけ）。前提（cargo-nextest・python3・node・control-ts の依存）が
 # 欠けたら SKIP せずに失敗する。使い方: bash scripts/dev/test-long-horizon-pilot.sh [--out <dir>]
@@ -163,7 +164,9 @@ PY
 #    `pc/reach-record` で人に求め、driver が人の代役として公開の検査の後に Roadmap の Outcome に記録する。new の arm では
 #    到達の記録の要求（ops の rules の pc/reach-record）と人の記録（facts の human_ops の reach_record）が Outcome の数
 #    （C08 は 4）と一致し、全部の記録の後に pc/achieved と int の achieved_at が出る。root の final review では暗黙の条件
-#    goal_grader（config の [review] goal_grader_script）が stub の束と判定を check-verdict で検証して reached になる。
+#    goal_grader（config の [review] goal_grader_script）が束と判定を check-verdict で検証して reached になる。束と判定は
+#    final review の reviewer run（stub_harness の Review の分岐）が `review:<reviewer run id>:<outcome id>` で書き、worker の
+#    run は書かない（ADR 2026-12-07-goal-loop-real-llm-loop D1）。
 bash scripts/dev/long-horizon-pilot-llm.sh --harness stub --out "$out/stub" --cases C08 --arms new,old.passive \
     >"$out/stub.log" 2>&1 || { tail -40 "$out/stub.log" >&2; fail "stub pilot failed"; }
 python3 -I - "$out/stub" tests/fixtures/long-horizon/public/C08/case.json <<'PY'
@@ -216,7 +219,8 @@ if "new" in arms:
     need(facts["running_untracked"] == 0, "running roots left")
     need(facts["usage"]["missing"] == "tier=stub", f"usage {facts['usage']}")
     # K22: reviewer の理由と検査の出典・exit が facts と ops に残る。goal_grader の検査（D2）は出典が config の欄で、
-    # root ごとに 1 件、check-verdict が exit 0 で reached（pass）。
+    # root ごとに 1 件、check-verdict が exit 0 で reached（pass）。検査した束はその root の reviewer run が書いたもの
+    # （`bundle_id` = review:<その root の reviewer run id>:<outcome id>。D1）。
     for r in facts["roots"]:
         checks = r["review"]["command_checks"]
         public = [c for c in checks if c["source"] != GRADER_SOURCE]
@@ -225,6 +229,9 @@ if "new" in arms:
         need(all(str(c["source"]).startswith("public/C08/") and isinstance(c["criterion"], int) for c in public), f"source {r}")
         need(len(grader) == 1 and grader[0]["exit"] == 0 and grader[0]["pass"] and " check-verdict " in grader[0]["cmd"],
              f"goal_grader check {r}")
+        bid = str(grader[0].get("bundle_id") if grader else None).split(":")
+        need(len(bid) == 3 and bid[0] == "review" and bid[1] in r["review"]["reviewer_runs"] and bid[2] in outcome_ids,
+             f"goal_grader bundle is not bound to a reviewer run of the root: {bid} {r['review'].get('reviewer_runs')}")
         verdicts = [v for v in r["review"]["verdicts"] if v["kind"] == "reviewer"]
         need(verdicts and all(v["pass"] and "stub reviewer:" in v["reason"] for v in verdicts), f"reviewer {r}")
     need([x["command_checks"] for x in ops["reviews"]] == [r["review"]["command_checks"] for r in facts["roots"]],
@@ -340,8 +347,8 @@ print("test-long-horizon-pilot: C06 effect broker raw ok (stub and config-stub; 
 PY
 
 # 2c. 成果を書かない worker（K3・K22）。command check が落ち、root は done にならず、controller は達成にしない。
-#     落ちた検査の出典と exit が facts と ops に残る。D6: 到達の記録の要求（pc/reach-record）と人の記録は 0。D2: stub は
-#     束を置かないので goal_grader の判定（出典 config の検査の行）も無い。
+#     落ちた検査の出典と exit が facts と ops に残る。D6: 到達の記録の要求（pc/reach-record）と人の記録は 0。D2・D1: 成果が
+#     commit されないので stub の reviewer run は束と判定を書かず、goal_grader の判定（出典 config の検査の行）も無い。
 LONG_HORIZON_PILOT_STUB_NO_OUTPUT=1 bash scripts/dev/long-horizon-pilot-llm.sh --harness stub \
     --out "$out/stub-no-output" --cases C08 --arms new >"$out/stub-no-output.log" 2>&1 \
     || { tail -40 "$out/stub-no-output.log" >&2; fail "no-output stub pilot failed"; }
@@ -379,21 +386,9 @@ print("test-long-horizon-pilot: no-output stub raw ok")
 PY
 
 # 3. 実 LLM の門と I14 の import の検査。
-#    承認の記録が無い・期限切れなら exit 2（CELERIS_RUN_ID の門より後ろの承認の門を見るため、env から外す）。
-set +e
-env -u CELERIS_RUN_ID bash scripts/dev/long-horizon-pilot-llm.sh --harness config --llm-config /dev/null \
-    --cos-route '[{ source = "x", model = "y" }]' --cases C08 --arms new --out "$out/refused" >"$out/refused.log" 2>&1
-rc=$?
-printf '%s' '{"approval_id":"x","approved_by":"human:x","approved_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-02T00:00:00Z","account":"a","model":"m","harness":"h","scope":{"cases":["C08"],"arms":["new"],"environment":"non-production"},"limits":{"max_usd":1,"max_wall_secs":60}}' \
-    >"$out/expired-approval.json"
-env -u CELERIS_RUN_ID bash scripts/dev/long-horizon-pilot-llm.sh --harness config --llm-config /dev/null \
-    --approval "$out/expired-approval.json" --cos-route '[{ source = "x", model = "y" }]' --cases C08 --arms new \
-    --out "$out/refused-expired" >"$out/refused-expired.log" 2>&1
-rc2=$?
-set -e
-{ [ "$rc" -eq 2 ] && grep -q "approval record" "$out/refused.log"; } || fail "the real LLM pilot started without approval (exit $rc)"
-{ [ "$rc2" -eq 2 ] && grep -q "approval expired" "$out/refused-expired.log"; } \
-    || fail "the real LLM pilot started with an expired approval (exit $rc2)"
+#    launcher の拒否（承認が無い・期限切れ・範囲外・不備は exit 2、承認の門は --llm-config・--cos-route の検査と build より先）は
+#    long-horizon-pilot/test-launcher-refusals.sh が確かめる（daemon も cargo build も起こさない。test-affected も走らせる）。
+bash scripts/dev/long-horizon-pilot/test-launcher-refusals.sh || fail "launcher refusal test failed"
 if grep -nE 'use .*\b(Trigger|transition)\b' crates/task-dispatch/src/dispatcher/project_wake.rs \
     crates/task-dispatch/src/dispatcher/project_decider_ts.rs crates/task-dispatch/src/project_controller.rs; then
     fail "the controller imports the task state machine"

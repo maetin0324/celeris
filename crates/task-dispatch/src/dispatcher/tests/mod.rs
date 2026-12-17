@@ -3145,6 +3145,8 @@ mod token_budget;
 mod trial_context;
 mod ui_ux_skills;
 mod work_units;
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: worker の run の PATH（daemon の exe の dir が先頭）。
+mod worker_strategy_check;
 mod workspace_roots;
 
 /// Phase F5-fix6: 再起動直後の孤児 run の回収（`src/dispatcher/tests/orphan_takeover.rs`）。
@@ -3158,6 +3160,8 @@ mod ownerless_runs;
 mod parent_review_wait;
 /// ADR 2026-11-05-a9-llm-pilot-findings D4: 決定的な検査の fail は reviewer の合格に勝つ。
 mod review_check_wins;
+/// ADR 2026-12-09-unlaunched-reviewer-run-usage: 起動しなかった reviewer run だけを費用 0 の既知の usage で閉じる。
+mod review_unlaunched_reviewer;
 
 mod eval_trial_dispatch;
 
@@ -3196,6 +3200,19 @@ mod tree_decisions;
 /// ADR-0079 付記（2026-12-05）: 木の節点でない atomic な task（親あり・なし）の worker の決定の記録・止め・答えの
 /// 注入（`src/dispatcher/tests/nontree_decisions.rs`）。
 mod nontree_decisions;
+
+/// 再現（pivot-fix2 の unit repro-rs）: 型に合わない戦略の文書（`rejected_by` が文字列）を成果物にした worker の run の
+/// `strategy-approve-v<n>` の決定と、型の合う文書の決定（`src/dispatcher/tests/strategy_doc_type.rs`）。
+mod strategy_doc_type;
+/// 再現（pivot-fix4 の unit repro-doc）: 型に合わない v2 の承認の要求の後、同じ文書 task の次の run が正しい v2 で
+/// `strategy-approve-v2` を出すと、開いた `rejected` に答えなくても決定が人に出る（`src/dispatcher/tests/strategy_rewrite_approve.rs`）。
+mod strategy_rewrite_approve;
+/// 付記 2026-12-11（pivot-fix4）D7（unit fix-leaf）: leaf（WU）の run が文書の検査で返した承認の要求は WU を done にせず retry にし、
+/// 次の run の正しい v2 で `strategy-approve-v2` が開く（`src/dispatcher/tests/strategy_rewrite_approve_leaf.rs`）。
+mod strategy_rewrite_approve_leaf;
+/// 付記 2026-12-11（pivot-fix4）D5（unit repair-2）: 案件の pause の後に worker の run が終わっても reviewer の run を起こさず、
+/// 再開の後に同じ review を起こす（`src/dispatcher/tests/strategy_rewrite_end.rs`）。
+mod strategy_rewrite_end;
 
 /// ADR-0079 §7 R3b: root の計画の承認（決定・`review: human`・上限に近い）・承認不要の報告・生存確認
 /// （`StallDetected`）・人の replan の 2 回目の試行（`src/dispatcher/tests/tree_approval.rs`）。

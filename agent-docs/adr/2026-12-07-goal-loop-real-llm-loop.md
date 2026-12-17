@@ -1804,6 +1804,13 @@ repair-1 は出典の欠けだけを置き換えた欄の下と上に狭めた�
   欄だけを null にして `error` に「欄: 例外の型: 理由」を書く。controller の escalate の問い（`dispatcher/project_wake.rs` の `open_escalation` が書く
   notice `project_controller:escalate:<案件>:<問いの key>`）は通知（`GET /api/v1/notifications`）に出る notice で受信箱の件ではないので、`inbox` に入らない。
   controller の問いは今までどおり facts の `questions` と ops の `rules` で読む（runbook の『流した後に見るもの』）。
+- 実装の補記（repair-2）: 例外で `main` を抜けた試行の op が raw に残らなかった（review の差し戻し）。ops の file `<out>/ops/<trial>.json` を書くのは
+  `Trial.run()` の最後の `collect()` だけで、stdout の op の行は 200 字で切れ、driver の log を置く launcher の作業 dir は launcher の終わりに消える
+  （pivot-fix7 の `open_decisions_at_end` も同じ形だった）。`main` は `trial.run()` が例外で抜けたときだけ、daemon の停止と一時 DB の削除の前に
+  `pilot_end.save_ops_at_exit` を呼ぶ。これは `Trial.note_open_at_end` の後に ops の全文を `<out>/ops/<case>-<arm>-s<seed>.at-exit.json`
+  （schema `celeris.long-horizon-pilot-ops-at-exit/1`）に書き、`note_open_at_end` が投げても書く。`run()` が最後まで走った試行は今までどおり `finish` が
+  2 つの op を書き、`collect` が `<out>/ops/<trial>.json` を書く（`wait_end` の出口は全て `finish` か `die`）。launcher（`long-horizon-pilot-llm.sh`）は
+  落ちた試行の driver の log も `<out>/ops/<case>-<arm>-s<seed>.log` に写してから止まる。collect の file の形・採点・`pilot_gate.py` は変えない。
 
 ### 却下した案
 

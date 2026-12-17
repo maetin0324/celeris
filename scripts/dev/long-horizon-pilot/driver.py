@@ -1536,7 +1536,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         self.op("end", end=end, phase=phase, **detail)
 
     def note_open_at_end(self):
-        """試行の終わり（finish の op end の前・main の finally の trial.stop() の前。daemon が動き一時 DB がある間）に、op
+        """試行の終わり（finish の op end の前・例外の main の trial.stop() の前。daemon が動き一時 DB がある間）に、op
         open_decisions_at_end（案件の open の決定。一時 DB）と op open_waits_at_end（終端でない task の待ちと開いている受信箱の件。
         daemon の API の値の写し。付記 2026-12-16（pivot-fix8）D5）をこの順に 1 回だけ書く。中身は pilot_end。"""
         if self.pid is not None and not self.standin_ops("open_decisions_at_end"):
@@ -1987,13 +1987,13 @@ def main():
     trial = Trial(a)
     try:
         trial.run()
+    except BaseException:  # end・collect の前に例外（die の SystemExit を含む）で抜けた試行も、daemon を止め一時 DB を消す前に raw に残す
+        pilot_end.save_ops_at_exit(trial.note_open_at_end, a.out, a, trial.ops)
+        raise
     finally:
-        try:  # end の前に例外（die の SystemExit を含む）で抜けた試行も、daemon を止め一時 DB を消す前に残す
-            trial.note_open_at_end()
-        finally:
-            trial.stop()
-            trial.stop_broker()
-            shutil.rmtree(trial.secret_dir, ignore_errors=True)
+        trial.stop()
+        trial.stop_broker()
+        shutil.rmtree(trial.secret_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

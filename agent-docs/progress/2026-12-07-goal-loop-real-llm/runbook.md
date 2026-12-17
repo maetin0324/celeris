@@ -424,7 +424,10 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
   python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x) for x in o["ops"] if x.get("step") in ("open_decisions_at_end","end")]' <out>/ops/<trial>.json
   ```
 - **試行の終わりの決定でない待ちと受信箱の件（付記 2026-12-16（pivot-fix8）D5）**: op `open_waits_at_end` が 1 行あり、op `open_decisions_at_end` と op `end` の間にある
-  （例外で `main` を抜けた試行では、op は daemon の停止の前に driver の log に出る）。中身は試行の daemon の API の値の写しで、driver は計算し直していない。欄:
+  （例外で `main` を抜けた試行では collect の `<out>/ops/<trial>.json` は書かれない。driver は daemon の停止の前に、この op を含む ops の全文を
+  `<out>/ops/<case>-<arm>-s<seed>.at-exit.json` に書き、launcher は落ちた試行の driver の log を `<out>/ops/<case>-<arm>-s<seed>.log` に写す。log の op の行は
+  200 字で切れるので、欄は at-exit の file で読む。下の command の `<out>/ops/<trial>.json` をその file に置き換える）。中身は試行の daemon の API の値の写しで、
+  driver は計算し直していない。欄:
   - `end`: 試行の end（例外で end の前に抜けたら null）。
   - `tasks`: 案件の終端でない task（`status` が draft・ready・running・blocked・reviewing）ごとの行。終端でない task が無ければ `[]`。行の欄:
     - `id`・`title`・`status`・`attempts`（task の試みの数。書き手への返しの retry で 1 増える）。

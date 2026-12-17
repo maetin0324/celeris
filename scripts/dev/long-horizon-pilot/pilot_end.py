@@ -1,7 +1,8 @@
 """試行の終わりの記録（driver の op open_decisions_at_end・open_waits_at_end の中身）。
 
 driver.py の Trial.note_open_at_end が、試行の終わり（finish の op end の前と、例外で main を抜けるときの trial.stop() の前）に
-ここの 2 つの関数を 1 回ずつ呼ぶ。
+ここの 2 つの関数を 1 回ずつ呼ぶ。例外で main を抜けた試行では、save_ops_at_exit がその後に ops の全文を raw の
+<out>/ops/<case>-<arm>-s<seed>.at-exit.json に書く（collect の <out>/ops/<trial>.json は collect が最後まで走ったときだけ書かれる）。
 - open_decisions: 案件の open の決定の行の写し（一時 DB。進捗 2026-12-07-goal-loop-real-llm/pivot-fix7/driver-end.md）。
 - open_waits: 案件の終端でない task の待ちと開いている受信箱の件の写し（試行の daemon の API。ADR
   2026-12-07-goal-loop-real-llm-loop の付記 2026-12-16（pivot-fix8）D5）。待ちの正本は daemon（task_core::wait の DB の待ちと
@@ -9,6 +10,8 @@ driver.py の Trial.note_open_at_end が、試行の終わり（finish の op en
   そのまま写す。待ちの理由・受信箱の件を一時 DB から組み立てない。
 どちらも読めなければ値を null にし、error に理由を書く（試行の end と main の後始末を止めない）。
 """
+import json
+import pathlib
 import sqlite3
 import urllib.parse
 
@@ -88,3 +91,19 @@ def open_waits(api, pid, mark):
     if errors:
         out["error"] = "; ".join(errors)
     return out
+
+
+def save_ops_at_exit(note_open_at_end, out, a, ops):
+    """end か collect の前に例外（die の SystemExit を含む）で main を抜けた試行の記録。driver の main が daemon の停止・一時 DB の
+    削除の前に呼ぶ。note_open_at_end（Trial.note_open_at_end。op open_decisions_at_end・open_waits_at_end を ops に足す）の後に、
+    ops（Trial.ops）の全文を <out>/ops/<a.case>-<a.arm>-s<a.seed>.at-exit.json に書き、その path を返す。note_open_at_end が投げても
+    書く。ここに書くのは、collect の <out>/ops/<trial>.json が collect の最後でしか書かれず、stdout の op の行は 200 字で切れ、driver の
+    log のある launcher の作業 dir は launcher の終わりに消えるから（付記 2026-12-16（pivot-fix8）D5 の repair-2）。"""
+    try:
+        note_open_at_end()
+    finally:
+        path = pathlib.Path(out) / "ops" / f"{a.case}-{a.arm}-s{a.seed}.at-exit.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rec = {"schema": "celeris.long-horizon-pilot-ops-at-exit/1", "case": a.case, "arm": a.arm, "seed": a.seed, "ops": ops}
+        path.write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")
+    return path

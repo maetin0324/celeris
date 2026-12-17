@@ -239,7 +239,10 @@ EOF
     python3 -I "$root/scripts/dev/long-horizon-pilot/driver.py" --state "$work/$name" --out "$out" \
         --fixtures "$root/tests/fixtures/long-horizon" --bundle "$work/bundle" --celeris "$bin/celeris" \
         --script-deploy "$bin/script-deploy" --case "$case" --arm "$arm" --seed "$seed" --max-wall-secs "$trial_wall" \
-        $trial_args "$@" >"$work/$name.log" 2>&1 || { tail -40 "$work/$name.log" >&2; fail "trial $case $arm seed $seed failed"; }
+        $trial_args "$@" >"$work/$name.log" 2>&1 || {
+        # 落ちた試行も log を raw に写す（$work は終わりに消える。ops の全文は driver が $out/ops/$name.at-exit.json に書く）
+        mkdir -p "$out/ops"; cp "$work/$name.log" "$out/ops/$name.log"; tail -40 "$work/$name.log" >&2
+        fail "trial $case $arm seed $seed failed (log and ops: $out/ops/$name.log, $out/ops/$name.at-exit.json)"; }
     cp "$work/$name.log" "$out/ops/$name.log"
     summary="$(sed -n 's/^pilot: summary //p' "$work/$name.log")"
     [ -n "$summary" ] || fail "trial $case $arm seed $seed wrote no summary line (see $out/ops/$name.log)"

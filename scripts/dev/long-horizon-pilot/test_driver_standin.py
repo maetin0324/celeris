@@ -708,18 +708,60 @@ class Standin(unittest.TestCase):
         self.assertIn("Connection refused", ops[0]["error"])
         self.assertEqual(self.t.ops[-1]["step"], "end")
 
+    def at_exit_file(self):
+        """run_main の引数（--out・--case・--arm・--seed の既定）で pilot_end.save_ops_at_exit が書く raw の file。"""
+        return self.tmp / "out" / "ops" / "C08-new-s1.at-exit.json"
+
+    def read_at_exit(self):
+        f = self.at_exit_file()
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
     def test_open_waits_at_end_exception_exit_writes_before_trial_stop(self):
-        """end の前に例外（die の SystemExit）で main を抜けても、op は trial.stop() の前に daemon の API から読んで 1 回書かれる
-        （stop の後は API が答えず、一時 DB も消える）。"""
-        state = {"alive": True, "at_stop": None}
+        """end の前に例外（die の SystemExit）で main を抜けても、op は trial.stop() の前に daemon の API から読んで 1 回書かれ、
+        ops の全文が trial.stop() の前に raw の <out>/ops/<case>-<arm>-s<seed>.at-exit.json に載る（stop の後は API が答えず、一時 DB
+        も launcher の作業 dir の driver の log も消える。collect の ops/<trial>.json は書かれず、stdout の行は 200 字で切れる）。
+        memory の ops の順だけを見る試験では、file に書かない退行（repair-2 の前の形）を検出できない。"""
+        state = {"alive": True, "at_stop": None, "file_at_stop": None}
         tasks, inbox = self.waits_rows(alive=lambda: state["alive"])
         self.t.end = None
 
         def die_mid_trial():
             driver.die("observation_failed: mid trial")
-        self.run_main(die_mid_trial, on_stop=lambda: state.update(alive=False, at_stop=[o["step"] for o in self.t.ops]))
+
+        def on_stop():
+            state.update(alive=False, at_stop=[o["step"] for o in self.t.ops], file_at_stop=self.read_at_exit())
+        self.run_main(die_mid_trial, on_stop=on_stop)
         self.assertIn("open_waits_at_end", state["at_stop"])
         self.assert_open_waits_at_end(None, tasks, inbox)
+        rec = state["file_at_stop"]
+        self.assertIsNotNone(rec, "the at-exit raw file was not written before trial.stop()")
+        self.assertEqual((rec["case"], rec["arm"], rec["seed"]), ("C08", "new", 1))
+        self.assertEqual(rec["ops"], json.loads(json.dumps(self.t.ops, ensure_ascii=False)))
+        waits = [o for o in rec["ops"] if o["step"] == "open_waits_at_end"]
+        self.assertEqual([(o["end"], o["tasks"], o["inbox"]) for o in waits], [(None, tasks, inbox)])
+        self.assertGreater(len(json.dumps(waits[0], ensure_ascii=False)), 200)  # stdout の行なら切れる長さ
+        self.assertEqual([o["step"] for o in rec["ops"]][-2:], ["open_decisions_at_end", "open_waits_at_end"])
+
+    def test_open_waits_at_end_exception_exit_writes_the_file_when_the_api_read_raises(self):
+        """note_open_at_end 自体が投げても（例: 一時 DB の読みの外の例外）、それまでの ops は raw の file に書かれ、main は落ちる。"""
+        def boom():
+            raise RuntimeError("note failed")
+        self.t.note_open_at_end = boom
+        with self.assertRaises(RuntimeError):  # run_main の assertRaises(SystemExit) は別の型の例外を素通しする
+            self.run_main(lambda: driver.die("observation_failed: mid trial"))
+        rec = self.read_at_exit()
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["ops"], json.loads(json.dumps(self.t.ops, ensure_ascii=False)))
+
+    def test_open_waits_at_end_normal_exit_writes_no_at_exit_file(self):
+        """run が最後まで走った試行（collect が ops/<trial>.json を書く）は at-exit の file を書かない。"""
+        t = self.t
+        t.run, t.stop, t.stop_broker, t.secret_dir = (lambda: None), (lambda: None), (lambda: None), self.tmp / "secrets"
+        argv = ["driver.py", "--state", str(self.tmp / "state"), "--out", str(self.tmp / "out"), "--fixtures",
+                str(self.tmp), "--bundle", "b", "--celeris", "c", "--script-deploy", "d"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(driver, "Trial", lambda a: t):
+            driver.main()
+        self.assertFalse(self.at_exit_file().exists())
 
     def test_open_waits_at_end_once_and_end_last_when_main_exits_after_the_end(self):
         tasks, inbox = self.waits_rows()

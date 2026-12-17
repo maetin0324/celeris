@@ -570,7 +570,13 @@ class Standin(unittest.TestCase):
     RETURNED = ("error(retryable=true): 戦略の文書の検査で承認の要求を受け付けず、決定にせず書き手の次の run に返しました"
                 "（付記 2026-12-11（pivot-fix4）D4。出す前に `celerisctl strategy check <file>` で直す）。理由: "
                 "strategy/cx-pilot/v2.json: evidence[0].kind が無い")
-    CAP_Q = "書き直しの上限（3 回）に達しました。書き直しを続けますか。"
+    # retry の上限の問い（task_dispatch::execution_scheduler::returned_cap_question の文。API の latest_question と runs[].outcome_text
+    # は接頭辞 question: を除く）。返しの印 RETURNED_MARK を含まず、理由は「返した理由: 」の後ろにある。
+    CAP_REASON = "strategy/cx-pilot/v2.json: actor.id が成果物を記録した run と違う"
+    CAP_Q = ("戦略の文書の検査で承認の要求が受け付けられず、書き手に返した run が task の retry の上限（max_retries = 2 回）を"
+             f"使い切りました（retry 2 回）。返した理由: {CAP_REASON}。書き手は出す前に `celerisctl strategy check <file>` を"
+             " exit 0 まで通してください。書き直しを続ける（答えると次の run が同じ版を書き直し、また返されれば再び聞きます）／"
+             "分割し直す（replan）／中止のいずれかを選んでください。")
 
     def detail(self, tid, status, attempts, waits, question=None, runs=(), project=PID):
         """GET /api/v1/tasks/{id} の TaskDetail の形（driver が読む欄と、読まない欄を 1 つずつ）。"""
@@ -629,7 +635,8 @@ class Standin(unittest.TestCase):
         self.fake_api([doc, retry, root, done, mem, other], inbox, alive)
         reason = "strategy/cx-pilot/v2.json: evidence[0].kind が無い"
         want = [{"id": "T-doc2", "title": "task T-doc2", "status": "blocked", "attempts": 3, "waits": doc["waits"],
-                 "latest_question": self.CAP_Q, "last_returned": {"run_id": "R2", "reason": reason, "outcome_text": self.RETURNED}},
+                 "latest_question": self.CAP_Q,
+                 "last_returned": {"run_id": "R3", "reason": self.CAP_REASON, "outcome_text": self.CAP_Q}},
                 {"id": "T-retry", "title": "task T-retry", "status": "ready", "attempts": 1, "waits": retry["waits"],
                  "latest_question": None, "last_returned": {"run_id": "R4", "reason": reason, "outcome_text": self.RETURNED}},
                 {"id": "T-root", "title": "task T-root", "status": "running", "attempts": 0, "waits": root["waits"],
@@ -653,12 +660,18 @@ class Standin(unittest.TestCase):
         self.assert_open_waits_at_end("achieved", tasks, inbox)
 
     def test_open_waits_at_end_blocked_with_a_question_blocked_task(self):
-        """問いで blocked の task（retry の上限の問い）の latest_question・返した理由と、その問いの受信箱の件が op に入る。"""
+        """問いで blocked の task（retry の上限の問い）の latest_question・返した理由と、その問いの受信箱の件が op に入る。最後に
+        返した理由は上限の問いの run（R3）の理由で、その 1 つ前に返された run（R2）の理由ではない。"""
         tasks, inbox = self.waits_rows()
         end, _ = self.run_wait_end(lambda s: "blocked")
         self.assertEqual(end, "blocked")
         self.assert_open_waits_at_end("blocked", tasks, inbox)
         self.assertEqual((tasks[0]["status"], tasks[0]["latest_question"]), ("blocked", self.CAP_Q))
+
+    def test_open_waits_at_end_last_returned_cap_question_without_an_earlier_return(self):
+        """max_retries = 0 の task（返した run が上限の問いの run だけ）でも、最後に返した理由は null でなくその問いの理由。"""
+        got = driver.pilot_end.last_returned([self.run_row("R1", self.CAP_Q)], driver.RETURNED_MARK)
+        self.assertEqual(got, {"run_id": "R1", "reason": self.CAP_REASON, "outcome_text": self.CAP_Q})
 
     def test_open_waits_at_end_wall_limit_is_one_op_between_open_decisions_and_end(self):
         tasks, inbox = self.waits_rows()

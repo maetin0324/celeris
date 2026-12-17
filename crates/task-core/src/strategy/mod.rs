@@ -692,16 +692,24 @@ fn validate_with(
     out.extend(
         semantic
             .into_iter()
-            .filter(|v| !read.replaced.iter().any(|r| hidden_by(&v.path, r))),
+            .filter(|v| !read.replaced.iter().any(|r| hidden_by(v, r))),
     );
     out
 }
 
-/// 例に置き換えた欄 `replaced` が隠す意味の違反の path か: 置き換えた欄を含む並びの要素（無ければ置き換えた欄）の下と、
+/// 例に置き換えた欄 `replaced` が隠す意味の違反か: 置き換えた欄を含む並びの要素（無ければ置き換えた欄）の下と、
 /// 置き換えた欄の上の欄（根を除く）。例の値は同じ要素の他の欄の検査（例 `state` の例 `rejected` と `rejected_by` の件数）と
 /// 上の欄の件数の検査（例 open の候補の数）を変えるので、それらも例の値への違反として返さない。
-fn hidden_by(path: &str, replaced: &str) -> bool {
-    let element = replaced.rfind(']').map_or(replaced, |i| &replaced[..=i]);
+///
+/// 出典の欠け（[`Rule::SourceMissing`]、`check_sources`）は違反の path の欄そのものの有無と参照が引けるかだけを読み、同じ
+/// 要素の他の欄の値を読まないので、置き換えた欄の下と上だけを隠す（要素には広げない）。例 証拠の要素で `observed_at` と
+/// `source`・`references` が一緒に欠けた文書は、1 回の検査で 3 件とも返る（付記 2026-12-16（pivot-fix8）D2）。
+fn hidden_by(v: &Violation, replaced: &str) -> bool {
+    let path = v.path.as_str();
+    let element = match v.rule {
+        Rule::SourceMissing => replaced,
+        _ => replaced.rfind(']').map_or(replaced, |i| &replaced[..=i]),
+    };
     under(path, element) || (!path.is_empty() && under(replaced, path))
 }
 

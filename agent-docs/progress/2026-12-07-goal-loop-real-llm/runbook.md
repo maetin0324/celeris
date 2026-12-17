@@ -278,8 +278,9 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
      driver はこの質問を op に書かず、facts の `questions` は controller の escalate の問いだけを写すので、運用者は driver の log でこの止まりを知れない。
      試行は人の答えが無いと進まず、試行の上限の 7200 秒で `end` `wall_limit` になる（controller がこの `blocked` の子をどう扱うかは未確認）。そのときは
      手順 7 の引き渡しに進む。運用者は質問に手で答えず、代役の規則も広げない（広げるのは人の決定）。
-     pivot-fix8 の後は、試行の終わりの op `open_waits_at_end` で、この止まりを読める: 文書 task の行の `status` が `blocked`、`latest_question` が `question: ` で始まり、
-     `last_returned` に最後に返した理由がある。受信箱の `inbox` にもその問いの件が出る。試行の途中の driver の log には出ない。
+     pivot-fix8 の後は、試行の終わりの op `open_waits_at_end` で、この止まりを読める: 文書 task の行の `status` が `blocked`、`latest_question` がこの質問の文
+     （API は接頭辞 `question: ` を除くので「戦略の文書の検査で承認の要求が受け付けられず、書き手に返した run が task の retry の上限…」で始まる）、
+     `last_returned` が上限の質問の run（`reason` はその質問の「返した理由: 」の後ろ）。受信箱の `inbox` にもその問いの件が出る。試行の途中の driver の log には出ない。
    - **end の後の run と drain の期限切れには、運用者の止める条件を足さない。** pivot-fix4 の後は end の後に run が起きない。drain の期限を過ぎて切られた task の run は
      `collect_usage` が `usd_missing` に数え、launcher が `stopped_by=usd_missing` で exit 3 になる（`pilot_budget.py` の `stop_after`）。そのときは手順 7 の引き渡しに進む。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
@@ -428,8 +429,9 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
   - `tasks`: 案件の終端でない task（`status` が draft・ready・running・blocked・reviewing）ごとの行。終端でない task が無ければ `[]`。行の欄:
     - `id`・`title`・`status`・`attempts`（task の試みの数。書き手への返しの retry で 1 増える）。
     - `waits`: なぜ今走らないか（`GET /api/v1/tasks/{id}` の `waits`。`kind` と欄。子・枠・依存・backoff・人の判断待ちなど、memory にしかない待ちも入る）。
-    - `latest_question`: 最後の問い。`question: ` で始まる blocked（返しの上限の質問など）と dispatcher の問いを含む。無ければ null。
-    - `last_returned`: 文書の検査で最後に返された run の `run_id`・`reason`（返した理由。違反の全部）・`outcome_text`。返された run が無ければ null。
+    - `latest_question`: 最後の問い。worker・dispatcher の問いで blocked になった文（返しの上限の質問など）を含む。API の値のままで、接頭辞 `question: ` は付かない。無ければ null。
+    - `last_returned`: 書き手に最後に返した run の `run_id`・`reason`（返した理由。違反の全部）・`outcome_text`。返した run は、返しの印を持つ run と、retry の上限の
+      質問の run（`reason` は質問の「返した理由: 」の後ろ）の 2 つの形。返した run が無ければ null。
   - `inbox`: `GET /api/v1/inbox/items?project=<案件>` の `items`（id・kind・title・task・links など、API の値のまま）。開いている件が無ければ `[]`。
     controller の escalate の問い（`checkpoint:<判断 id>`・`no_progress:` など）は通知（notice）で受信箱の件ではないので、ここには入らない。controller の問いは
     `<out>/facts/<trial>.json` の `questions` と ops の `rules` で読む。

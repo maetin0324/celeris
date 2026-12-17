@@ -1704,6 +1704,9 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
   実装（unit violations-all）で 2 点を足した: 例の値が同じ並びの要素の他の欄と上の欄の件数の検査を変えるので、隠す範囲を
   置き換えた欄を含む要素の下と置き換えた欄の上の欄（根を除く）に広げた。実行の意図（CoS の `task.create` の gate）は文脈を
   型にそのまま合う文書からだけ組むので、型の誤りがあれば型の誤りの全部だけを返し、意味の検査を走らせない（gate は変えない）。
+  repair-1（review の差し戻し）: 出典の欠け（`Rule::SourceMissing`）は違反の path の欄の有無と参照が引けるかだけを読み、同じ要素の他の欄の値を
+  読まないので、置き換えた欄の下と上だけを隠す（要素に広げない）。要素に広げたままだと、同じ証拠の要素で `observed_at` と `source`・`references` が
+  一緒に欠けた文書の出典の欠けが次の返しに回った。
 - 付記 2026-12-11（pivot-fix4）D4 を変える: D4 は「書き手は出す前に check で直す」前提で、返した理由を outcome の文にだけ書いた。
   8 回目は (a) で check が流せず、outcome は prompt に入らないので、書き手は同じ誤りを繰り返した。D4 の返し方（決定にせず書き手の
   次の run に返す・retry の数え方・上限の問い）は変えず、理由の届け先に前回の run の節を足す。
@@ -1766,7 +1769,8 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
   兄弟の module に置いた）の違いを次に書く。一覧 `GET /api/v1/tasks?project=<案件>&status=<終端でない status>` は task の id を得るだけに使い、
   `status`・`attempts`・`waits`・最後の問い（`latest_question`）は task ごとの `GET /api/v1/tasks/{id}`（`TaskDetail`）から写す。最後に返した理由は、
   `TaskDetail.runs` のうち返しの印を持つ最後の run（最後の run とは限らない）の `outcome_text` の「。理由: 」の後ろ（`last_returned` の `run_id`・`reason`・
-  `outcome_text`）。受信箱は `GET /api/v1/inbox/items?project=<案件>` の `items` を欄を選ばずにそのまま写す。`tasks` と `inbox` は欄ごとに読み、読めなかった
+  `outcome_text`）。retry の上限の質問の run（`execution_scheduler::returned_cap_question`。返しの印を含まない）も書き手に返した run として読み、理由は
+  その文の「返した理由: 」の後ろ（repair-1）。API の `latest_question`・`runs[].outcome_text` は接頭辞 `question: ` を除く。受信箱は `GET /api/v1/inbox/items?project=<案件>` の `items` を欄を選ばずにそのまま写す。`tasks` と `inbox` は欄ごとに読み、読めなかった
   欄だけを null にして `error` に「欄: 例外の型: 理由」を書く。controller の escalate の問い（`dispatcher/project_wake.rs` の `open_escalation` が書く
   notice `project_controller:escalate:<案件>:<問いの key>`）は通知（`GET /api/v1/notifications`）に出る notice で受信箱の件ではないので、`inbox` に入らない。
   controller の問いは今までどおり facts の `questions` と ops の `rules` で読む（runbook の『流した後に見るもの』）。

@@ -263,6 +263,36 @@ D1〜D4 は各 unit が実装の補記を書き足しており、実装との食
 - pilot（非本番）の launcher・driver・stub の変更は本番の経路に無い。
 - 昇格の判断は人が行う。この task は昇格していない。
 
+## repair-1（review の差し戻しの修復）
+
+review（reviewer の run 01MA127PH22N2FKHF7RVAJW0MZ）の不合格の 2 点を直した。
+
+1. 同じ要素で serde の必須の欄と意味の検査だけが見る欄が一緒に欠けると、意味の違反が次の返しに回った（例 `evidence[0]` の `observed_at`・`source`・
+   `references`。1 回目は `observed_at` だけ）。原因は `task_core::strategy::hidden_by` が、例に置き換えた欄を含む要素の下の意味の違反を規則によらず全部
+   隠したこと。出典の欠け（`Rule::SourceMissing`、`check_sources`）は違反の path の欄の有無と参照が引けるかだけを読み、同じ要素の他の欄の値を読まない。
+   そこで出典の欠けだけは置き換えた欄の下と上だけを隠すようにした（他の規則は今までどおり要素の下を隠す）。試験
+   `returned_reason_next_run_all_violations_same_element_serde_and_source_missing`（task-core、`strategy/tests/violations.rs`）が、1 回の検査で
+   `evidence[0].observed_at`（Shape）・`evidence[0].source`・`evidence[0].references`（SourceMissing）の 3 件を確かめる。直す前の code では
+   reviewer の確かめたとおり `observed_at` の 1 件だけになる（直す前の code でこの試験を build して流してはいない）。
+2. op `open_waits_at_end` の `last_returned` が、retry の上限の質問で止まった文書 task で 1 つ前に返された run の理由を返した（上限の質問
+   `execution_scheduler::returned_cap_question` は返しの印を含まない）。`pilot_end.last_returned` は上限の質問の run も返した run として読み、
+   理由を「返した理由: 」と「。書き手は出す前に」の間から取る。試験 `test_open_waits_at_end_blocked_with_a_question_blocked_task` などの問いの文を実物の
+   書式（接頭辞 `question: ` を除いた API の値）に直し、期待を R3（上限の質問の run）にした。`max_retries = 0`（返した run が上限の質問だけ）の試験
+   `test_open_waits_at_end_last_returned_cap_question_without_an_earlier_return` を足した。直す前の `pilot_end.py`（HEAD の版）では 39 件中 6 件が落ちる
+   （上の 2 件と、同じ行を見る open_waits_at_end の 4 件）。
+3. runbook の 281・431 行と、この記録の未解決事項の「`latest_question` が `question: ` で始まる」を直した（API の `latest_question` と `runs[].outcome_text`
+   は接頭辞を除く）。ADR の付記 pivot-fix8 の D2 と D5 の実装の補記にも 1・2 を書き足した。
+
+| command（提出時の HEAD で実行） | 結果 |
+|---|---|
+| `cargo nextest run -p task-core -E 'test(/strategy/)'` | exit 0（71 passed） |
+| `python3 -m unittest test_driver_standin`（`scripts/dev/long-horizon-pilot` で） | exit 0（39 件 OK）。HEAD の `pilot_end.py` では 6 件 FAIL |
+| `python3 -m unittest test_stub_cos`（同上） | exit 0（OK） |
+| `cargo clippy -p task-core --all-targets -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 |
+| `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` | exit 0 |
+| `bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings` | この run では流していない（run の壁時計 1800 秒に収まらない。final review の criterion 0 が流す） |
+
 ## 未解決事項
 
 - task の branch は main を取り込んでいない。`cargo clippy --workspace --all-targets -- -D warnings` は、この task が変えていない試験の code の既存の指摘
@@ -272,7 +302,7 @@ D1〜D4 は各 unit が実装の補記を書き足しており、実装との食
   `--all-targets` にした。
 - (d) の trigger の種類と評価の next は未確認のまま（上の「(d) の調査」）。
 - (c) の上限の問いで止まる動きは残る。書き手が 1 回の返しで直せない文書を出し続ければ、9 回目でも上限まで待つ。そのときは op `open_waits_at_end` の
-  文書 task の行（`status` blocked、`latest_question` が `question: ` で始まる、`last_returned`）で読める。
+  文書 task の行（`status` blocked、`latest_question` が上限の質問の文（API は接頭辞 `question: ` を除く）、`last_returned` が上限の質問の run とその理由）で読める。
 - 実 LLM の harness（claude_code の adapter）の worker の run で PATH の先頭を確かめたことは無い（事前の確認は fake の harness の run。PATH を置くのは
   全 adapter で同じ `AdapterSettings::apply_env`）。
 - 実 daemon の API の応答で op `open_waits_at_end` の `tasks` が空でない試行はまだ無い（stub は achieved まで進むので 0 件）。

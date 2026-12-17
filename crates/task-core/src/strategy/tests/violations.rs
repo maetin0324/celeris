@@ -99,6 +99,35 @@ fn returned_reason_next_run_all_violations_replaced_paths_hide_example_violation
     );
 }
 
+/// 同じ証拠の要素で serde の必須の欄（`observed_at`）と意味の検査だけが見る欄（`source`・`references`）が一緒に欠けても、
+/// 1 回の検査で 3 件とも返る。出典の欠けは置き換えた欄 `observed_at` の例の値を読まないので、要素の下でも隠さない。
+/// 既存の試験で検出できない理由: 上の試験は違反ごとに別の要素を欠かし、stub の knob `returned-reasons` も意味の検査の欄を
+/// 別々の要素で欠かすので、要素の下を全部隠す `hidden_by` が出典の欠けを次の返しに回すことを検出できない。
+#[test]
+fn returned_reason_next_run_all_violations_same_element_serde_and_source_missing() {
+    let mut v: Value = serde_json::from_str(V2_KEEPS).unwrap();
+    let ev = v["evidence"][0].as_object_mut().unwrap();
+    for field in ["observed_at", "source", "references"] {
+        ev.remove(field);
+    }
+    let bytes = serde_json::to_vec_pretty(&v).unwrap();
+    let got = validate_document(&bytes, &s2_ctx(&bytes));
+    let ev0: BTreeSet<(Rule, &str)> = got
+        .iter()
+        .filter(|x| x.path.starts_with("evidence[0]"))
+        .map(|x| (x.rule, x.path.as_str()))
+        .collect();
+    assert_eq!(
+        ev0,
+        BTreeSet::from([
+            (Rule::Shape, "evidence[0].observed_at"),
+            (Rule::SourceMissing, "evidence[0].references"),
+            (Rule::SourceMissing, "evidence[0].source"),
+        ]),
+        "{got:#?}"
+    );
+}
+
 /// 実行の意図（CoS の `task.create` の gate）は型の誤りを 1 回で全部返し、意味の検査は走らせない。gate は文脈（鎖・参照・
 /// 承認）を型にそのまま合う文書からだけ組むので、空の文脈で走らせると「参照が引けない」「承認が無い」のような、文書の
 /// 誤りでない違反が並ぶ。

@@ -16,6 +16,12 @@ import urllib.parse
 OPEN_STATUSES = ("draft", "ready", "running", "blocked", "reviewing")
 # 返した理由の前の区切り（task_core::decision::returned_outcome の「<RETURNED_PREFIX>。理由: <理由>」）。
 REASON_SEP = "。理由: "
+# retry の上限で返した run の問い（task_dispatch::execution_scheduler::returned_cap_question の「…書き手に返した run が task の
+# retry の上限…返した理由: <理由>。書き手は出す前に…」。run の outcome_text は接頭辞 question: を除いた文）の印と理由の前後の区切り。
+# この問いは返しの印 RETURNED_MARK を含まないが、その run も書き手に返した run で、理由はこの区切りの間にある。
+CAP_MARK = "書き手に返した run が task の retry の上限"
+CAP_REASON_SEP = "返した理由: "
+CAP_REASON_END = "。書き手は出す前に"
 DECISION_FIELDS = ("id", "key", "question", "needed_before", "task_id", "origin", "run_id")
 
 
@@ -28,13 +34,22 @@ def open_decisions(read_open):
 
 
 def last_returned(runs, mark):
-    """TaskDetail.runs のうち outcome_text に返しの印 mark（task_core::decision::RETURNED_PREFIX の中の語）を持つ最後の run の
-    run_id・理由（印の後の REASON_SEP の後ろ。無ければ null）・outcome_text。返した run が無ければ None。"""
+    """TaskDetail.runs のうち書き手に返した最後の run の run_id・理由・outcome_text。返した run が無ければ None。
+
+    返した run は 2 つの形: outcome_text に返しの印 mark（task_core::decision::RETURNED_PREFIX の中の語）を持つ run（理由は印の後の
+    REASON_SEP の後ろ）と、retry の上限の問いの run（CAP_MARK を持つ。理由は CAP_REASON_SEP と CAP_REASON_END の間）。理由の
+    区切りが無ければ理由は null。"""
     for run in reversed(runs):
         text = run.get("outcome_text") or ""
         if mark in text:
             _, sep, reason = text[text.index(mark):].partition(REASON_SEP)
-            return {"run_id": run.get("run_id"), "reason": reason if sep else None, "outcome_text": text}
+        elif CAP_MARK in text:
+            _, sep, rest = text[text.index(CAP_MARK):].partition(CAP_REASON_SEP)
+            reason, end, _ = rest.rpartition(CAP_REASON_END)
+            sep = sep and end
+        else:
+            continue
+        return {"run_id": run.get("run_id"), "reason": reason if sep else None, "outcome_text": text}
     return None
 
 

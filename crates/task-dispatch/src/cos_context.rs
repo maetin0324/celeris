@@ -225,7 +225,7 @@ pub fn cos_run_context(
         subject_genre: None,
         workspace: None,
         comments: Vec::new(),
-        interrupt: None,
+        previous_run: Default::default(),
         comments_enabled: false,
         profile: None,
         mode: None,

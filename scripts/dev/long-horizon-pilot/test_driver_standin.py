@@ -41,6 +41,21 @@
     決定や試行の終わりに開いていた決定を raw に書かなかった。実 LLM の C11 の 7 回目の試行 2（6f27c5afa15bb7cc）は phase waiting の
     まま wall_limit で終わり、試行の後に一時 DB が消えて、何を待っていたかが raw から読めなかった。どの試験も ops に
     open_decisions_at_end を求めていなかった。
+(9) 試行の終わり（end の種類によらず。achieved・blocked・wall_limit と、例外で main を抜ける経路）に、driver は op
+    open_waits_at_end を 1 回だけ書く（finish では op open_decisions_at_end の後・op end の前。op end は ops の最後のまま。例外の経路
+    では main の finally の trial.stop() の前）。値は試行の daemon が動いている間に API から読んだ写し: 案件の終端でない task ごとの
+    id・title・status・attempts・waits（GET /api/v1/tasks/{id} の TaskDetail.waits。memory にしかない待ちも API の値のまま）・
+    latest_question（question: の blocked を含む）・last_returned（返しの印を持つ最後の run の run_id・理由・outcome_text）と、
+    開いている受信箱の件（GET /api/v1/inbox/items?project=<案件> の items のまま）。終端の task・他の案件の task は入れない。
+    API が答えなければ tasks と inbox は null で error に理由。一時 DB の待ちの行は読まない（付記 2026-12-16（pivot-fix8）D5）。
+    既存の試験で検出できない理由: (8) の op は一時 DB の決定の行だけを写し、決定でない待ち（子・枠・依存・memory の M1〜M8）・
+    最後の問い・返した理由・受信箱の件は raw に残らなかった。例外の経路の op は trial.stop() の後に書かれ、daemon の API を読む op を
+    置けなかった。どの試験も ops に open_waits_at_end を求めていなかった。
+(10) pilot_end.last_returned が読む印（pilot_end の CAP_MARK・CAP_REASON_SEP・CAP_REASON_END・REASON_SEP と driver の
+    RETURNED_MARK）は daemon の出す文の正本と同じ: task_dispatch::execution_scheduler::returned_cap_question の format の文と、
+    task_core::decision の RETURNED_PREFIX と returned_outcome の文（returned_text の format）。試験は Rust の file の関数の本文と
+    const の文字列を切り出して照合する（file 全体への部分一致にしない）。
+    既存の試験で検出できない理由: (9) の試験は手で写した文（CAP_Q・RETURNED）を使うので、Rust の文が変わっても落ちない。
 既存の試験で検出できない理由: これまでの代役は strategy-approve-v1 と reach_record: にだけ答え、test_driver_usage.py の試験もその 2 つ
 だけを見る。stub の C11 new（test-strategy-root-stub.sh）は 1 つ目の root で到達し、9b の経路と v2 の承認・no_progress: を通らない。
 test_driver_usage.py の TrialEnd・QuietInFlight は op strategy_v1 の無い試行で、(5) の v1 の無い側だけを通る。
@@ -48,12 +63,15 @@ test_driver_usage.py の TrialEnd・QuietInFlight は op strategy_v1 の無い�
 import hashlib
 import json
 import pathlib
+import re
 import shutil
 import sqlite3
 import sys
 import tempfile
 import types
 import unittest
+import urllib.error
+import urllib.parse
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -499,9 +517,10 @@ class Standin(unittest.TestCase):
         end, _ = self.run_wait_end(lambda s: "waiting")
         self.assertEqual(end, "wall_limit")
         self.assert_open_decisions_at_end("wall_limit", want)
-        # op end の直前（after_end の pause・drain・daemon の停止より前。op end は ops の最後のまま）に書く。
+        # op end の前（after_end の pause・drain・daemon の停止より前。op end は ops の最後のまま）に書く。間に入るのは (9) の
+        # op open_waits_at_end だけ（付記 2026-12-16（pivot-fix8）D5）。
         steps = [o["step"] for o in self.t.ops]
-        self.assertEqual(steps[-2:], ["open_decisions_at_end", "end"])
+        self.assertEqual(steps[-3:], ["open_decisions_at_end", "open_waits_at_end", "end"])
 
     def test_open_decisions_at_end_unreadable_db_records_the_error(self):
         """一時 DB が読めない（file が無い・decisions の表が無い）ときも op は 1 行書かれ、decisions は null で error に理由がある。
@@ -520,11 +539,13 @@ class Standin(unittest.TestCase):
         self.assertEqual(end, "blocked")
         self.assert_open_decisions_at_end("blocked", [])
 
-    def run_main(self, run):
-        """driver.main を、試行の run を差し替えた self.t で流す（引数は必須の欄だけ。daemon・broker は起こさない）。"""
+    def run_main(self, run, on_stop=lambda: None):
+        """driver.main を、試行の run を差し替えた self.t で流す（引数は必須の欄だけ。daemon・broker は起こさない）。on_stop は
+        trial.stop()（daemon の停止）の時に呼ぶ。"""
         t = self.t
         t.run = run
-        t.stop = t.stop_broker = lambda: None
+        t.stop = on_stop
+        t.stop_broker = lambda: None
         t.secret_dir = self.tmp / "secrets"
         argv = ["driver.py", "--state", str(self.tmp / "state"), "--out", str(self.tmp / "out"), "--fixtures",
                 str(self.tmp), "--bundle", "b", "--celeris", "c", "--script-deploy", "d"]
@@ -551,6 +572,207 @@ class Standin(unittest.TestCase):
         self.run_main(run)
         self.assert_open_decisions_at_end("blocked", want)
 
+    # ---- (9) 試行の終わりに決定でない待ちと開いている受信箱の件 ----
+    RETURNED = ("error(retryable=true): 戦略の文書の検査で承認の要求を受け付けず、決定にせず書き手の次の run に返しました"
+                "（付記 2026-12-11（pivot-fix4）D4。出す前に `celerisctl strategy check <file>` で直す）。理由: "
+                "strategy/cx-pilot/v2.json: evidence[0].kind が無い")
+    # retry の上限の問い（task_dispatch::execution_scheduler::returned_cap_question の文。API の latest_question と runs[].outcome_text
+    # は接頭辞 question: を除く）。返しの印 RETURNED_MARK を含まず、理由は「返した理由: 」の後ろにある。
+    CAP_REASON = "strategy/cx-pilot/v2.json: actor.id が成果物を記録した run と違う"
+    CAP_Q = ("戦略の文書の検査で承認の要求が受け付けられず、書き手に返した run が task の retry の上限（max_retries = 2 回）を"
+             f"使い切りました（retry 2 回）。返した理由: {CAP_REASON}。書き手は出す前に `celerisctl strategy check <file>` を"
+             " exit 0 まで通してください。書き直しを続ける（答えると次の run が同じ版を書き直し、また返されれば再び聞きます）／"
+             "分割し直す（replan）／中止のいずれかを選んでください。")
+
+    def detail(self, tid, status, attempts, waits, question=None, runs=(), project=PID):
+        """GET /api/v1/tasks/{id} の TaskDetail の形（driver が読む欄と、読まない欄を 1 つずつ）。"""
+        return {"task": {"id": tid, "title": f"task {tid}", "status": status, "attempts": attempts, "project_id": project},
+                "waits": waits, "latest_question": question, "runs": list(runs), "runnable": False}
+
+    def run_row(self, rid, text, role="worker"):
+        return {"run_id": rid, "role": role, "outcome": "error", "outcome_text": text, "started_at": "2026-01-01T00:00:01Z"}
+
+    def fake_api(self, details, inbox, alive=lambda: True):
+        """偽の試行の daemon の API（GET の task の一覧・詳細・受信箱だけ）。一覧は project・status の絞り込みと cursor の頁（2 件ずつ）を
+        持つ。alive() が偽（daemon の停止の後）なら接続の拒否で落ちる。返り値は呼び出しの path の列。"""
+        calls = []
+        by_id = {d["task"]["id"]: d for d in details}
+
+        def api(method, path, body=None, token=None):
+            calls.append(path)
+            if not alive():
+                raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+            route, _, query = path.partition("?")
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+            self.assertEqual(method, "GET")
+            if route == "/api/v1/tasks":
+                want = set(q["status"].split(",")) if "status" in q else None
+                rows = [{"id": d["task"]["id"], "status": d["task"]["status"]} for d in details
+                        if d["task"]["project_id"] == q.get("project") and (want is None or d["task"]["status"] in want)]
+                at = int(q.get("cursor", "0"))
+                return {"items": rows[at:at + 2], "next_cursor": str(at + 2) if at + 2 < len(rows) else None,
+                        "total": len(rows), "counts_by_status": {}}
+            if route.startswith("/api/v1/tasks/"):
+                return by_id[route.rsplit("/", 1)[1]]
+            if route == "/api/v1/inbox/items":
+                items = [x for x in inbox if x["project_id"] == q.get("project")]
+                return {"items": items, "counts": {"total": len(items), "by_kind": {}}, "suppressed": {}}
+            raise AssertionError(f"unexpected API call {method} {path}")
+        self.t.api = api
+        return calls
+
+    def waits_rows(self, alive=lambda: True):
+        """終端でない task 4 件（question: の blocked・返された後の ready・子を待つ root・memory の待ちの ready）と、op に入らない
+        task（終端の task・他の案件の task）、受信箱の件（この案件の 1 件・他の案件の 1 件）。返り値は (op の tasks, op の inbox)。"""
+        doc = self.detail("T-doc2", "blocked", 3, [{"kind": "human_decision", "decision_keys": []}], question=self.CAP_Q,
+                          runs=[self.run_row("R1", self.RETURNED.replace("kind", "observed_at")), self.run_row("R2", self.RETURNED),
+                                {**self.run_row("R3", self.CAP_Q), "outcome": "question"},
+                                self.run_row("RV", "fail: 不合格", role="reviewer")])
+        retry = self.detail("T-retry", "ready", 1, [{"kind": "backoff", "until": "2026-01-01T00:10:00Z", "cause": "retry"}],
+                            runs=[self.run_row("R4", self.RETURNED)])
+        root = self.detail("T-root", "running", 0, [{"kind": "children", "task_ids": ["T-doc2"], "unit_keys": []}])
+        mem = self.detail("T-mem", "ready", 0, [{"kind": "review_awaiting_human"},
+                                                {"kind": "unroutable", "detail": "担当の候補が無い"}])
+        done = self.detail("T-done", "done", 1, [])
+        other = self.detail("T-x", "blocked", 0, [{"kind": "paused", "by": "T-x"}], question="他の案件の問い", project="OTHER")
+        inbox = [{"id": "decision-D-cap", "kind": "decision", "title": self.CAP_Q, "project_id": PID,
+                  "task": {"id": "T-doc2", "status": "blocked"}, "links": []},
+                 {"id": "decision-D-x", "kind": "decision", "title": "他の案件", "project_id": "OTHER", "links": []}]
+        self.fake_api([doc, retry, root, done, mem, other], inbox, alive)
+        reason = "strategy/cx-pilot/v2.json: evidence[0].kind が無い"
+        want = [{"id": "T-doc2", "title": "task T-doc2", "status": "blocked", "attempts": 3, "waits": doc["waits"],
+                 "latest_question": self.CAP_Q,
+                 "last_returned": {"run_id": "R3", "reason": self.CAP_REASON, "outcome_text": self.CAP_Q}},
+                {"id": "T-retry", "title": "task T-retry", "status": "ready", "attempts": 1, "waits": retry["waits"],
+                 "latest_question": None, "last_returned": {"run_id": "R4", "reason": reason, "outcome_text": self.RETURNED}},
+                {"id": "T-root", "title": "task T-root", "status": "running", "attempts": 0, "waits": root["waits"],
+                 "latest_question": None, "last_returned": None},
+                {"id": "T-mem", "title": "task T-mem", "status": "ready", "attempts": 0, "waits": mem["waits"],
+                 "latest_question": None, "last_returned": None}]
+        return want, inbox[:1]
+
+    def assert_open_waits_at_end(self, end, tasks, inbox):
+        """op open_waits_at_end がちょうど 1 行で、end・tasks・inbox を持ち、error が無い。一時 DB を消した後に op の中身を読む。"""
+        self.db.unlink(missing_ok=True)
+        ops = self.steps("open_waits_at_end")
+        self.assertEqual(len(ops), 1, f"want one op open_waits_at_end, got {[o['step'] for o in self.t.ops]}")
+        self.assertEqual({k: ops[0].get(k) for k in ("end", "tasks", "inbox", "error")},
+                         {"end": end, "tasks": tasks, "inbox": inbox, "error": None})
+
+    def test_open_waits_at_end_achieved(self):
+        tasks, inbox = self.waits_rows()
+        end, _ = self.run_wait_end(lambda s: "achieved")
+        self.assertEqual(end, "achieved")
+        self.assert_open_waits_at_end("achieved", tasks, inbox)
+
+    def test_open_waits_at_end_blocked_with_a_question_blocked_task(self):
+        """問いで blocked の task（retry の上限の問い）の latest_question・返した理由と、その問いの受信箱の件が op に入る。最後に
+        返した理由は上限の問いの run（R3）の理由で、その 1 つ前に返された run（R2）の理由ではない。"""
+        tasks, inbox = self.waits_rows()
+        end, _ = self.run_wait_end(lambda s: "blocked")
+        self.assertEqual(end, "blocked")
+        self.assert_open_waits_at_end("blocked", tasks, inbox)
+        self.assertEqual((tasks[0]["status"], tasks[0]["latest_question"]), ("blocked", self.CAP_Q))
+
+    def test_open_waits_at_end_last_returned_cap_question_without_an_earlier_return(self):
+        """max_retries = 0 の task（返した run が上限の問いの run だけ）でも、最後に返した理由は null でなくその問いの理由。"""
+        got = driver.pilot_end.last_returned([self.run_row("R1", self.CAP_Q)], driver.RETURNED_MARK)
+        self.assertEqual(got, {"run_id": "R1", "reason": self.CAP_REASON, "outcome_text": self.CAP_Q})
+
+    def test_open_waits_at_end_wall_limit_is_one_op_between_open_decisions_and_end(self):
+        tasks, inbox = self.waits_rows()
+        self.t.a.max_wall_secs = 120
+        end, _ = self.run_wait_end(lambda s: "waiting")
+        self.assertEqual(end, "wall_limit")
+        self.assert_open_waits_at_end("wall_limit", tasks, inbox)
+        steps = [o["step"] for o in self.t.ops]
+        self.assertEqual(steps[-3:], ["open_decisions_at_end", "open_waits_at_end", "end"])
+
+    def test_open_waits_at_end_memory_only_waits_are_the_api_values(self):
+        """memory にしかない待ち（M1〜M8。一時 DB に行が無い）も API の値のまま写す。一時 DB が無くても waits は読める（DB から
+        待ちを組み立てない）。"""
+        waits = [{"kind": "capacity", "scope": "host", "detail": "host の枠 2/2"}, {"kind": "review_awaiting_human"}]
+        self.fake_api([self.detail("T-mem", "ready", 0, waits)], [])
+        self.t.ops, self.t.db = [], self.tmp / "missing.sqlite3"
+        end, _ = self.run_wait_end(lambda s: "blocked")
+        self.assertEqual(end, "blocked")
+        self.assert_open_waits_at_end("blocked", [{"id": "T-mem", "title": "task T-mem", "status": "ready", "attempts": 0,
+                                                   "waits": waits, "latest_question": None, "last_returned": None}], [])
+
+    def test_open_waits_at_end_api_not_answering_records_null_and_the_error(self):
+        self.fake_api([self.detail("T-mem", "ready", 0, [])], [], alive=lambda: False)
+        end, _ = self.run_wait_end(lambda s: "achieved")
+        self.assertEqual(end, "achieved")
+        ops = self.steps("open_waits_at_end")
+        self.assertEqual([(o["end"], o["tasks"], o["inbox"]) for o in ops], [("achieved", None, None)])
+        self.assertIn("Connection refused", ops[0]["error"])
+        self.assertEqual(self.t.ops[-1]["step"], "end")
+
+    def at_exit_file(self):
+        """run_main の引数（--out・--case・--arm・--seed の既定）で pilot_end.save_ops_at_exit が書く raw の file。"""
+        return self.tmp / "out" / "ops" / "C08-new-s1.at-exit.json"
+
+    def read_at_exit(self):
+        f = self.at_exit_file()
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
+    def test_open_waits_at_end_exception_exit_writes_before_trial_stop(self):
+        """end の前に例外（die の SystemExit）で main を抜けても、op は trial.stop() の前に daemon の API から読んで 1 回書かれ、
+        ops の全文が trial.stop() の前に raw の <out>/ops/<case>-<arm>-s<seed>.at-exit.json に載る（stop の後は API が答えず、一時 DB
+        も launcher の作業 dir の driver の log も消える。collect の ops/<trial>.json は書かれず、stdout の行は 200 字で切れる）。
+        memory の ops の順だけを見る試験では、file に書かない退行（repair-2 の前の形）を検出できない。"""
+        state = {"alive": True, "at_stop": None, "file_at_stop": None}
+        tasks, inbox = self.waits_rows(alive=lambda: state["alive"])
+        self.t.end = None
+
+        def die_mid_trial():
+            driver.die("observation_failed: mid trial")
+
+        def on_stop():
+            state.update(alive=False, at_stop=[o["step"] for o in self.t.ops], file_at_stop=self.read_at_exit())
+        self.run_main(die_mid_trial, on_stop=on_stop)
+        self.assertIn("open_waits_at_end", state["at_stop"])
+        self.assert_open_waits_at_end(None, tasks, inbox)
+        rec = state["file_at_stop"]
+        self.assertIsNotNone(rec, "the at-exit raw file was not written before trial.stop()")
+        self.assertEqual((rec["case"], rec["arm"], rec["seed"]), ("C08", "new", 1))
+        self.assertEqual(rec["ops"], json.loads(json.dumps(self.t.ops, ensure_ascii=False)))
+        waits = [o for o in rec["ops"] if o["step"] == "open_waits_at_end"]
+        self.assertEqual([(o["end"], o["tasks"], o["inbox"]) for o in waits], [(None, tasks, inbox)])
+        self.assertGreater(len(json.dumps(waits[0], ensure_ascii=False)), 200)  # stdout の行なら切れる長さ
+        self.assertEqual([o["step"] for o in rec["ops"]][-2:], ["open_decisions_at_end", "open_waits_at_end"])
+
+    def test_open_waits_at_end_exception_exit_writes_the_file_when_the_api_read_raises(self):
+        """note_open_at_end 自体が投げても（例: 一時 DB の読みの外の例外）、それまでの ops は raw の file に書かれ、main は落ちる。"""
+        def boom():
+            raise RuntimeError("note failed")
+        self.t.note_open_at_end = boom
+        with self.assertRaises(RuntimeError):  # run_main の assertRaises(SystemExit) は別の型の例外を素通しする
+            self.run_main(lambda: driver.die("observation_failed: mid trial"))
+        rec = self.read_at_exit()
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["ops"], json.loads(json.dumps(self.t.ops, ensure_ascii=False)))
+
+    def test_open_waits_at_end_normal_exit_writes_no_at_exit_file(self):
+        """run が最後まで走った試行（collect が ops/<trial>.json を書く）は at-exit の file を書かない。"""
+        t = self.t
+        t.run, t.stop, t.stop_broker, t.secret_dir = (lambda: None), (lambda: None), (lambda: None), self.tmp / "secrets"
+        argv = ["driver.py", "--state", str(self.tmp / "state"), "--out", str(self.tmp / "out"), "--fixtures",
+                str(self.tmp), "--bundle", "b", "--celeris", "c", "--script-deploy", "d"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(driver, "Trial", lambda a: t):
+            driver.main()
+        self.assertFalse(self.at_exit_file().exists())
+
+    def test_open_waits_at_end_once_and_end_last_when_main_exits_after_the_end(self):
+        tasks, inbox = self.waits_rows()
+
+        def run():
+            self.t.finish("blocked", "blocked")
+            driver.die("observation_failed: after the end")
+        self.run_main(run)
+        self.assert_open_waits_at_end("blocked", tasks, inbox)
+        self.assertEqual(self.t.ops[-1]["step"], "end")
+
     # ---- (4) 候補の名 ----
     def test_driver_does_not_name_the_c11_answer_tokens(self):
         fx = HERE.parents[2] / "tests" / "fixtures" / "long-horizon"
@@ -558,6 +780,55 @@ class Standin(unittest.TestCase):
         text = (HERE / "driver.py").read_text(encoding="utf-8").lower()
         self.assertTrue(tokens)
         self.assertEqual([x for x in tokens if x in text], [])
+
+
+# Rust の文字列のリテラル（"…"。\ の escape を含んでよい）。
+RUST_STR = r'"((?:[^"\\]|\\.)*)"'
+
+
+def rust_fn_body(path, name):
+    """repo の Rust の file path の top level の関数 name の本文（行頭の `[pub ]fn name` から行頭の `}` まで。rustfmt の形）。"""
+    text = (HERE.parents[2] / path).read_text(encoding="utf-8")
+    m = re.search(rf"^(?:pub(?:\([^)]*\))? )?fn {name}\b.*?^}}$", text, re.S | re.M)
+    if m is None:
+        raise AssertionError(f"fn {name} not found in {path}")
+    return m.group(0)
+
+
+def rust_format_literal(path, name):
+    """関数 name の本文の最初の format! の文字列のリテラルの中身。"""
+    m = re.search(r"format!\(\s*" + RUST_STR, rust_fn_body(path, name))
+    if m is None:
+        raise AssertionError(f"no format! literal in fn {name} of {path}")
+    return m.group(1)
+
+
+class RustSourceMarks(unittest.TestCase):
+    """(10) pilot_end.last_returned が読む印が daemon の出す文の正本（Rust の format の文と const）と同じ。"""
+
+    SCHEDULER = "crates/task-dispatch/src/execution_scheduler.rs"
+    DECISION = "crates/task-core/src/decision.rs"
+
+    def test_open_waits_at_end_marks_match_rust_sources(self):
+        end = driver.pilot_end
+        # retry の上限の問い: 印は理由の区切りより前にあり、理由の placeholder は CAP_REASON_SEP と CAP_REASON_END のちょうど間。
+        # 返しの印 RETURNED_MARK を含まない（含めば last_returned は REASON_SEP の側で読む）。
+        cap = rust_format_literal(self.SCHEDULER, "returned_cap_question")
+        self.assertIn(end.CAP_MARK, cap)
+        self.assertRegex(cap, re.escape(end.CAP_REASON_SEP) + r"\{[^{}]*\}" + re.escape(end.CAP_REASON_END))
+        self.assertLess(cap.index(end.CAP_MARK), cap.index(end.CAP_REASON_SEP))
+        self.assertNotIn(driver.RETURNED_MARK, cap)
+        # 返した文: RETURNED_PREFIX が返しの印を含み、印の後に REASON_SEP を持たない（last_returned は印の後の最初の REASON_SEP で
+        # 切る）。returned_outcome は returned_text の format（RETURNED_PREFIX・REASON_SEP・理由の placeholder の順）で文を作る。
+        m = re.search(r"^pub const RETURNED_PREFIX: &str = " + RUST_STR + ";$",
+                      (HERE.parents[2] / self.DECISION).read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(m, f"RETURNED_PREFIX not found in {self.DECISION}")
+        prefix = m.group(1)
+        self.assertIn(driver.RETURNED_MARK, prefix)
+        self.assertNotIn(end.REASON_SEP, prefix)
+        self.assertIn("returned_text(", rust_fn_body(self.DECISION, "returned_outcome"))
+        self.assertRegex(rust_format_literal(self.DECISION, "returned_text"),
+                         r"^\{RETURNED_PREFIX\}" + re.escape(end.REASON_SEP) + r"\{[^{}]*\}$")
 
 
 if __name__ == "__main__":

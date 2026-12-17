@@ -3145,6 +3145,8 @@ mod token_budget;
 mod trial_context;
 mod ui_ux_skills;
 mod work_units;
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: worker の run の PATH（daemon の exe の dir が先頭）。
+mod worker_strategy_check;
 mod workspace_roots;
 
 /// Phase F5-fix6: 再起動直後の孤児 run の回収（`src/dispatcher/tests/orphan_takeover.rs`）。

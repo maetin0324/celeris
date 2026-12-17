@@ -647,16 +647,106 @@ pub fn lookup_references(
 }
 
 /// 文書の file の byte 列を検査する。違反が無ければ空の `Vec`。
+///
+/// 付記 2026-12-16（pivot-fix8）D2: 型の誤り（[`Rule::Required`]・[`Rule::Shape`]）を全部返した後、型の誤りの欄を表の
+/// 例に置き換えた文書（[`document_as_checked`]）で意味の検査（`CHECKS`）も走らせる。置き換えた path の下の違反は返さない
+/// （例の値への違反を返さない）。実行の意図（[`Intent::Execute`]）で型の誤りがあれば、型の誤りの全部だけを返す: CoS の
+/// gate は文脈（鎖・参照・承認）を型にそのまま合う文書からだけ組むので、意味の検査は空の文脈への違反を返してしまう。
 pub fn validate_document(bytes: &[u8], ctx: &CheckContext) -> Vec<Violation> {
+    validate_with(bytes, ctx, |_| true)
+}
+
+/// [`validate_document`] が意味の検査に使う文書（型の誤りの欄を `hint` の表の例に置き換え、型に無い欄を消して読んだもの）。
+/// 型の誤りが無ければ serde で読んだ文書そのもの。読めなければ `None`。記録の意図の文脈（鎖・参照）を文書から組む
+/// 呼び出し側（承認の要求の検査と `celerisctl strategy check`）はこの文書で組む（意味の検査と同じ文書を見る）。
+pub fn document_as_checked(bytes: &[u8]) -> Option<StrategyDocument> {
+    read_document(bytes, &mut Vec::new()).map(|read| read.doc)
+}
+
+/// byte 列が `celeris.strategy/1` の型にそのまま合う（例に置き換えずに serde で読める）か。記録を数えるか
+/// （[`records::counts_record`]）の判定。
+fn fits_type(bytes: &[u8]) -> bool {
+    read_document(bytes, &mut Vec::new()).is_some_and(|read| read.strict)
+}
+
+/// `include` が真を返す規則の検査だけを走らせる（試験の ablation が 1 規則ずつ外す）。
+fn validate_with(
+    bytes: &[u8],
+    ctx: &CheckContext,
+    include: impl Fn(Rule) -> bool,
+) -> Vec<Violation> {
     let mut out = Vec::new();
-    let Some((text, doc)) = parse_document(bytes, &mut out) else {
+    let Some(read) = read_document(bytes, &mut out) else {
         return out;
     };
-    let input = Input::new(text, &doc, ctx);
-    for (_, check) in CHECKS {
-        check(&input, &mut out);
+    if ctx.intent == Intent::Execute && !read.strict {
+        return out;
     }
+    let input = Input::new(read.text, &read.doc, ctx);
+    let mut semantic = Vec::new();
+    for (rule, check) in CHECKS {
+        if include(rule) {
+            check(&input, &mut semantic);
+        }
+    }
+    out.extend(
+        semantic
+            .into_iter()
+            .filter(|v| !read.replaced.iter().any(|r| hidden_by(v, r))),
+    );
     out
+}
+
+/// 例に置き換えた欄 `replaced` が隠す意味の違反か: 置き換えた欄を含む並びの要素（無ければ置き換えた欄）の下と、
+/// 置き換えた欄の上の欄（根を除く）。例の値は同じ要素の他の欄の検査（例 `state` の例 `rejected` と `rejected_by` の件数）と
+/// 上の欄の件数の検査（例 open の候補の数）を変えるので、それらも例の値への違反として返さない。
+///
+/// 要素の下まで隠すのは、判定が同じ要素の他の欄を読む規則（[`reads_element`]）だけ。読まない規則は置き換えた欄の下と上だけを
+/// 隠すので、同じ要素の別の欄の違反は型の誤りと同じ 1 回の検査で返る（付記 2026-12-16（pivot-fix8）D2 の補記）。
+fn hidden_by(v: &Violation, replaced: &str) -> bool {
+    let path = v.path.as_str();
+    let element = if reads_element(v.rule) {
+        replaced.rfind(']').map_or(replaced, |i| &replaced[..=i])
+    } else {
+        replaced
+    };
+    under(path, element) || (!path.is_empty() && under(replaced, path))
+}
+
+/// 規則の検査に、並びの要素の違反を同じ要素の他の欄の値から決めるものがあるか（規則ごとの根拠の表は付記 2026-12-16
+/// （pivot-fix8）D2 の補記）。規則を足すときは検査の関数を読んで、どちらかに置く。
+fn reads_element(rule: Rule) -> bool {
+    match rule {
+        // 仮説の `evidence` は `id` を、候補の `rejected_by` は `state`・`hypotheses` を、`experiment` は `hypotheses`・`cost` を読む。
+        Rule::Shape
+        // 候補の `rejected_by` の件数は `state` が `rejected` のときだけ見る。
+        | Rule::Limit
+        // 仮説の `confidence` は `id` を指す証拠を読む。
+        | Rule::UnsupportedClaim
+        // 前の版の反証の証拠・却下した候補と要素の全部の欄を比べ、候補の `selected` は `state` を読む。
+        | Rule::RefuteRemoved
+        | Rule::RevisitRejected => true,
+        // 要素の中の違反は、出典の欄の有無か参照 1 件だけを読む。
+        Rule::SourceMissing | Rule::Stale | Rule::OtherProject => false,
+        // 違反の path が並びの要素の中に無い（根の欄・根の object の欄・file の全体・鎖）。
+        Rule::Secret
+        | Rule::ContentHash
+        | Rule::StateNotWritable
+        | Rule::Actor
+        | Rule::Consent
+        | Rule::Unapproved
+        | Rule::Outbound
+        | Rule::Supersedes
+        | Rule::Idempotency => false,
+        // 例に置き換えた文書の意味の検査（`CHECKS`）が返さない（型の読みと実行の入口の検査の規則）。
+        Rule::Required | Rule::ExperimentPhase | Rule::Uncritiqued | Rule::FailureUnread => false,
+    }
+}
+
+/// `path` が `base` の欄そのものか、その下の欄か。
+fn under(path: &str, base: &str) -> bool {
+    path.strip_prefix(base)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.') || rest.starts_with('['))
 }
 
 fn push(out: &mut Vec<Violation>, rule: Rule, path: impl Into<String>, detail: impl Into<String>) {
@@ -687,10 +777,22 @@ const REQUIRED: [&str; 16] = [
     "evidence",
 ];
 
-fn parse_document<'b>(
-    bytes: &'b [u8],
-    out: &mut Vec<Violation>,
-) -> Option<(&'b str, StrategyDocument)> {
+/// 読めた文書。`text` は file の文（content hash・秘密の検査はこの文を見る）、`replaced` は例に置き換えた欄の path、
+/// `strict` は置き換えも消しもせずに読めたこと。
+struct ReadDocument<'b> {
+    text: &'b str,
+    doc: StrategyDocument,
+    replaced: Vec<String>,
+    strict: bool,
+}
+
+/// 文書を読み、型の誤りを全部 `out` に足す。付記 2026-12-16（pivot-fix8）D2: serde の検査を繰り返しの走査にする。
+/// 根の必須の欄（[`REQUIRED`]）の欠けは全部返して表の例を入れる。serde の誤りの欄の path を `locate::field_path` で求めて
+/// 違反にし、その欄を `hint` の表の正しい例に置き換える（型に無い欄は消す）。直した文書で serde をやり直し、読めるまで
+/// 続ける。入れ子の必須の欄は serde の型（`missing field`）から分かるので、欄の一覧を別に持たない。回数の上限は文書の
+/// 欄の数と表の行の数の和（1 回に 1 つの欄を消すか置き換え、同じ path は 2 回置き換えない）。例に置き換えた欄の下で
+/// 出た誤り（例が持ち込んだ欄）は違反にしない。path を決められない誤り・直せない誤りで止まり、`None`。
+fn read_document<'b>(bytes: &'b [u8], out: &mut Vec<Violation>) -> Option<ReadDocument<'b>> {
     if bytes.len() > DOCUMENT_MAX_BYTES {
         push(
             out,
@@ -707,47 +809,170 @@ fn parse_document<'b>(
         push(out, Rule::Shape, "", "文書が UTF-8 でない");
         return None;
     };
-    let value: serde_json::Value = match serde_json::from_str(text) {
+    let mut value: serde_json::Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => {
             push(out, Rule::Shape, "", format!("JSON でない: {e}"));
             return None;
         }
     };
-    let Some(obj) = value.as_object() else {
+    let Some(obj) = value.as_object_mut() else {
         push(out, Rule::Shape, "", "文書が JSON の object でない");
         return None;
     };
+    let mut replaced: Vec<String> = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
     let missing: Vec<&str> = REQUIRED
         .iter()
         .copied()
         .filter(|k| !obj.contains_key(*k))
         .collect();
-    for key in &missing {
+    for key in missing {
         push(
             out,
             Rule::Required,
-            *key,
+            key,
             format!("必須の欄が無い。{}", hint::expectation(key)),
         );
+        let (_, example) = hint::replacement(key)?;
+        obj.insert(key.to_string(), example);
+        replaced.push(key.to_string());
     }
-    // 付記 2026-12-11（pivot-fix4）D2: serde の誤りの位置を欄の path にし、期待する型と正しい例を足す。
-    match serde_json::from_value::<StrategyDocument>(value) {
-        Ok(doc) => Some((text, doc)),
-        Err(e) => {
-            if missing.is_empty() {
-                let message = e.to_string();
-                let path = locate::field_path::<StrategyDocument>(text, &message);
-                let expectation = hint::expectation(&path);
-                push(
-                    out,
-                    Rule::Shape,
-                    path,
-                    format!("欄の型・語彙が違う: {message}。{expectation}"),
-                );
+    let limit = field_count(&value) + hint::rows();
+    let mut repaired: Option<String> = (!replaced.is_empty())
+        .then(|| serde_json::to_string_pretty(&value).ok())
+        .flatten();
+    for _ in 0..=limit {
+        let current = repaired.as_deref().unwrap_or(text);
+        let err = match serde_json::from_str::<StrategyDocument>(current) {
+            Ok(doc) => {
+                return Some(ReadDocument {
+                    text,
+                    doc,
+                    strict: replaced.is_empty() && removed.is_empty(),
+                    replaced,
+                });
             }
-            None
+            Err(e) => e,
+        };
+        // 付記 2026-12-11（pivot-fix4）D2: serde の誤りの位置を欄の path にし、期待する型と正しい例を足す。
+        let message = error_message(&err);
+        let path = locate::field_path::<StrategyDocument>(current, &message);
+        if !replaced.iter().any(|r| under(&path, r)) {
+            let expectation = hint::expectation(&path);
+            push(
+                out,
+                Rule::Shape,
+                path.as_str(),
+                format!("欄の型・語彙が違う: {message}。{expectation}"),
+            );
         }
+        if path.is_empty() || !repair(&mut value, &path, &mut replaced, &mut removed) {
+            return None;
+        }
+        repaired = Some(serde_json::to_string_pretty(&value).ok()?);
+    }
+    None
+}
+
+/// serde_json の誤りの文から位置（` at line L column C`）を除いた文。
+fn error_message(err: &serde_json::Error) -> String {
+    let full = err.to_string();
+    if err.line() == 0 {
+        return full;
+    }
+    let suffix = format!(" at line {} column {}", err.line(), err.column());
+    full.strip_suffix(&suffix).unwrap_or(&full).to_string()
+}
+
+/// 型の誤りの欄 `path` を直す: 表に行があれば行の欄を正しい例に置き換え、無ければ（型に無い欄）消す。直した path を
+/// `replaced`（置き換え）か `removed`（消した欄）に足す。同じ path をもう一度置き換える・欄を辿れないときは `false`
+/// （直せない）。
+fn repair(
+    value: &mut serde_json::Value,
+    path: &str,
+    replaced: &mut Vec<String>,
+    removed: &mut Vec<String>,
+) -> bool {
+    let (target, example) = match hint::replacement(path) {
+        Some((target, example)) => (target, Some(example)),
+        None => (path.to_string(), None),
+    };
+    if replaced.contains(&target) {
+        return false;
+    }
+    let Some((parent, last)) = split_last(&target) else {
+        return false;
+    };
+    let Some(slot) = pointer_mut(value, &parent) else {
+        return false;
+    };
+    let replacing = example.is_some();
+    let done = match (slot, last, example) {
+        (serde_json::Value::Object(map), Segment::Key(k), Some(example)) => {
+            map.insert(k, example);
+            true
+        }
+        (serde_json::Value::Object(map), Segment::Key(k), None) => map.remove(&k).is_some(),
+        (serde_json::Value::Array(items), Segment::Index(i), Some(example)) => {
+            items.get_mut(i).map(|item| *item = example).is_some()
+        }
+        _ => false,
+    };
+    if done && replacing {
+        replaced.push(target);
+    } else if done {
+        removed.push(target);
+    }
+    done
+}
+
+/// 欄の path の 1 段（`a.b[2]` は `a`・`b`・`[2]`）。
+enum Segment {
+    Key(String),
+    Index(usize),
+}
+
+/// path を段に分ける。根は空の並び。
+fn segments(path: &str) -> Option<Vec<Segment>> {
+    let mut out = Vec::new();
+    for part in path.split('.').filter(|p| !p.is_empty()) {
+        let (key, mut rest) = part.split_once('[').map_or((part, ""), |(k, r)| (k, r));
+        if !key.is_empty() {
+            out.push(Segment::Key(key.to_string()));
+        }
+        while !rest.is_empty() {
+            let (index, after) = rest.split_once(']')?;
+            out.push(Segment::Index(index.parse().ok()?));
+            rest = after.strip_prefix('[').unwrap_or(after);
+        }
+    }
+    Some(out)
+}
+
+/// path の親の段と最後の段。
+fn split_last(path: &str) -> Option<(Vec<Segment>, Segment)> {
+    let mut all = segments(path)?;
+    let last = all.pop()?;
+    Some((all, last))
+}
+
+fn pointer_mut<'v>(
+    value: &'v mut serde_json::Value,
+    segments: &[Segment],
+) -> Option<&'v mut serde_json::Value> {
+    segments.iter().try_fold(value, |v, s| match s {
+        Segment::Key(k) => v.get_mut(k.as_str()),
+        Segment::Index(i) => v.get_mut(*i),
+    })
+}
+
+/// 文書の欄の数（object の欄と並びの要素、入れ子を含む）。
+fn field_count(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::Object(map) => map.values().map(|v| 1 + field_count(v)).sum(),
+        serde_json::Value::Array(items) => items.iter().map(|v| 1 + field_count(v)).sum(),
+        _ => 0,
     }
 }
 

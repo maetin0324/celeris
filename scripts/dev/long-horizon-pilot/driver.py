@@ -21,8 +21,9 @@ ADR 2026-12-07-goal-loop-real-llm-loop D1）、待ちの loop で controller の
 代役は受信箱の root の失敗の件には答えない。試験の knob `--stub-pivot` では、次の版の文書 task の起票は台本の CoS（stub_harness の
 `--pivot` の CoS の chat run。run credential で `/cos/operations`）が行い、driver はその記録を ops に写すだけ（note_stub_cos。付記
 2026-12-10（pivot-fix3）D4）。同じ knob で、次の版の文書 task の stub（書き手）は型に合わない v2（rejected_by が文字列）を出し、返された
-次の run で `celerisctl strategy check`（driver が build して stub に `--strategy-check` で渡す）を流して同じ版を書き直す。driver は
-その記録を ops の stub_v2_type_rejected・stub_v2_check に写すだけ（note_stub_v2_writer。付記 2026-12-11（pivot-fix4）D1・D4）。
+次の run で `celerisctl strategy check`（run の PATH で解決する。付記 2026-12-16（pivot-fix8）D1）を流して同じ版を書き直す。driver は
+その記録を ops の stub_v2_type_rejected・stub_v2_check に写すだけ（note_stub_v2_writer。付記 2026-12-11（pivot-fix4）D1・D4）。値
+`returned-reasons` では、v2 が返されている間に controller を 1 回起こし、旧 root の途中評価の場面を作る（stage_old_root_checkpoint。D3）。
 op usage_null_runs（付記 2026-12-12（pivot-fix5）D3）: note_runs_after_end が、usage の無い終わった run が 1 本以上のときだけ書く（欄 runs）:
 | runs の欄 | task の run（kind task。runs の finished_at があり usage_json が NULL の行） | chat の run（kind chat。cos_usage_null に数える行） |
 |---|---|---|
@@ -50,6 +51,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import pilot_daemon  # noqa: E402
 import pilot_drain  # noqa: E402
+import pilot_end  # noqa: E402
 import pilot_effect  # noqa: E402  （同じ dir。python3 -I では script の dir が sys.path に無い）
 
 ACTIVE = {"draft", "ready", "running", "blocked", "reviewing"}
@@ -647,23 +649,15 @@ def returned_facts(conn, task, run):
     return {"returned": returned, "rejected_decisions": rejected, "later_runs": later}
 
 
-def build_celerisctl():
-    """--stub-pivot の書き手の出す前の検査（`celerisctl strategy check`。dispatcher と同じ関数。付記 2026-12-11（pivot-fix4）D1）に使う
-    celerisctl を driver と同じ repo から build し、実行 file の path を返す（launcher は daemon の binary だけを build する。
-    CARGO_TARGET_DIR は呼び出し元の環境のまま）。path は cargo の compiler-artifact の `executable` から読む。"""
-    proc = subprocess.run(["cargo", "build", "-q", "-p", "celerisctl", "--bin", "celerisctl", "--message-format=json"],
-                          cwd=REPO_ROOT, capture_output=True, text=True)
-    if proc.returncode != 0:
-        die(f"cargo build -p celerisctl failed (exit {proc.returncode}): {proc.stderr[-1500:]}")
-    for line in proc.stdout.splitlines():
-        try:
-            msg = json.loads(line)
-        except ValueError:
-            continue
-        if msg.get("reason") == "compiler-artifact" and (msg.get("target") or {}).get("name") == "celerisctl" \
-                and msg.get("executable"):
-            return msg["executable"]
-    die("cargo build -p celerisctl reported no celerisctl executable")
+# --stub-pivot=returned-reasons の場面の wake の external_ref（stub_harness の SCENE_WAKE_REF。書き手の次の run がこの wake を待つ）。
+SCENE_WAKE_REF = "pilot-stub-returned"
+
+
+def scene_decision(conn, pid):
+    """場面の wake（SCENE_WAKE_REF）を評価した controller の判断 {id, rule, created_at}。まだ評価されていなければ None。conn は読み取り専用。"""
+    row = conn.execute("SELECT d.id, d.proposal_json, d.created_at FROM project_wakes w JOIN project_controller_decisions d "
+                       "ON d.id = w.consumed_by WHERE w.project_id = ? AND w.source_ref = ?", (pid, SCENE_WAKE_REF)).fetchone()
+    return {"id": row[0], "rule": rule_of(json.loads(row[1])), "created_at": row[2]} if row else None
 
 
 def no_progress_asks(conn, pid):
@@ -798,7 +792,7 @@ def die(msg):
 
 
 class Trial:
-    pid = None  # 案件の id（run が案件を作るまで None。その間は op open_decisions_at_end を書かない）
+    pid = None  # 案件の id（run が案件を作るまで None。その間は op open_decisions_at_end・open_waits_at_end を書かない）
     def __init__(self, a):
         self.a = a
         self.home = pathlib.Path(a.state).resolve()
@@ -920,8 +914,7 @@ class Trial:
             if a.stub_no_output:
                 cmd.append("--no-output")
             if getattr(a, "stub_pivot", False):  # 試験の knob（argparse の外で組む Trial の試験では無い）
-                free = ["--free-question"] if a.stub_pivot == "free-question" else []  # 付記 2026-12-15（pivot-fix7）
-                cmd += ["--pivot", "--strategy-check", json.dumps(self.strategy_check_cmd()), *free]
+                cmd += ["--pivot", *([f"--{a.stub_pivot}"] if isinstance(a.stub_pivot, str) else [])]  # 値は stub の knob の名
             harness = f"""
 [adapters.fake]
 command = {json.dumps(cmd)}
@@ -1396,11 +1389,21 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                 wrote += 1
         return wrote
 
-    def strategy_check_cmd(self):
-        """--stub-pivot の書き手が出す前に流す `celerisctl strategy check` の前半（stub が `<file> --json` を足す。付記 2026-12-11
-        （pivot-fix4）D1）。DB は試行の一時 DB（読み取り専用で開く）、足回りの root と KB の根は config の workspace_root・[knowledge]。"""
-        return [str(self.a.celerisctl), "--db", str(self.db), "strategy", "check",
-                "--workspace-root", str(self.home / "ws"), "--root", str(self.home / "knowledge")]
+    def stage_old_root_checkpoint(self):
+        """--stub-pivot=returned-reasons の場面（付記 2026-12-16（pivot-fix8）D3）: 型としては読め、v1 に無い refute の証拠を持つ v2 が
+        返されている間、旧 root に途中評価の trigger が立つ。返しの 1 行を見たら controller を 1 回起こし（同じ wake は 2 回足されない）、
+        その wake を評価した判断（評価を選べば rule が pc/checkpoint/evaluate）を op stub_old_root_checkpoint に 1 回書く。書き手の次の
+        run はこの判断を待ってから直す（stub_harness の wait_wake）ので、判断の時点で v2 は返されたままで承認の要求は無い。"""
+        rec = next((r for r in stub_v2_writer_records(self.home) if r.get("shape")), None)
+        if self.a.stub_pivot != "returned-reasons" or rec is None or self.standin_ops("stub_old_root_checkpoint") \
+                or not self.read_db(returned_facts, rec["task"], rec["run"])["returned"]:
+            return
+        self.api("POST", f"/api/v1/projects/{self.pid}/controller/wake",
+                 {"external_ref": SCENE_WAKE_REF, "note": "v2 が返されている間の評価", "idempotency_key": rec["run"]})
+        decision = self.read_db(scene_decision, self.pid)
+        if decision is not None:
+            self.op("stub_old_root_checkpoint", root=self.standin_ops("stub_cos_v2")[-1]["root"], decision=decision,
+                    phase=self.controller()["state"]["phase"], **{k: rec[k] for k in ("task", "run", "sha256", "refutes")})
 
     def note_stub_v2_writer(self, final=False):
         """次の版の書き手の stub（試験の knob --stub-pivot。LLM 0）が stub-run.jsonl に残した記録を ops に写す（付記 2026-12-11
@@ -1410,7 +1413,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
           読む returned_facts の returned・rejected_decisions・later_runs）: 型に合わない版の承認の要求を出した run。返しの 1 行が
           書かれた後に写すため、同じ task の後の run が始まるまで待つ（final は待たずに写す。返されずに止まった試行も raw に残す）。
         - op stub_v2_check（task・run・artifact・rewrote・sha256・version・idempotency_key・checks・decision・question・error）: 出す前の検査の
-          exit と違反を残して同じ版を書き直した run。
+          exit と違反を残して同じ版を書き直した run（--stub-pivot=returned-reasons では returned_reason・named・scene_decision も）。
         (task, sha256) ごとに 1 回（ops で見る）。順は記録の古い順で、待つ行があればその後の行も次の呼び出しに回す。返り値は書いた数。"""
         done = {(o["task"], o["sha256"]) for o in self.standin_ops("stub_v2_type_rejected", "stub_v2_check")}
         wrote = 0
@@ -1428,8 +1431,8 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                         break
                     self.op("stub_v2_type_rejected", **common, shape=rec["shape"], **facts)
                 else:
-                    self.op("stub_v2_check", **common, rewrote=rec.get("rewrote"), checks=rec.get("checks"),
-                            error=rec.get("error"))
+                    self.op("stub_v2_check", **common, rewrote=rec.get("rewrote"), checks=rec.get("checks"), error=rec.get("error"),
+                            **{k: rec[k] for k in ("returned_reason", "named", "scene_decision") if k in rec})
                 done.add((rec["task"], rec.get("sha256")))
                 wrote += 1
         finally:
@@ -1526,22 +1529,20 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         return self.read_db(self.root_rows_full)
 
     def finish(self, end, phase, **detail):
-        """試行の終わり方を決めて ops の最後に op end を書く（end は END_VALUES のどれか。直前に op open_decisions_at_end）。end の時刻
-        （epoch 秒）は end_at に置く（after_end の op runs_after_end が比べる）。"""
+        """試行の終わり方を決めて ops の最後に op end を書く（end は END_VALUES のどれか。直前に note_open_at_end の 2 つの op）。end の
+        時刻（epoch 秒）は end_at に置く（after_end の op runs_after_end が比べる）。"""
         self.end, self.end_phase, self.end_at = end, phase, time.time()
-        self.note_open_decisions_at_end()
+        self.note_open_at_end()
         self.op("end", end=end, phase=phase, **detail)
 
-    def note_open_decisions_at_end(self):
-        """試行の終わり（finish の op end の直前・main の終わり）に案件の open の決定を op に 1 回だけ書く。DB が読めなければ decisions は
-        null で、error に理由を書く（進捗 …/pivot-fix7/driver-end.md）。"""
+    def note_open_at_end(self):
+        """試行の終わり（finish の op end の前・例外の main の trial.stop() の前。daemon が動き一時 DB がある間）に、op
+        open_decisions_at_end（案件の open の決定。一時 DB）と op open_waits_at_end（終端でない task の待ちと開いている受信箱の件。
+        daemon の API の値の写し。付記 2026-12-16（pivot-fix8）D5）をこの順に 1 回だけ書く。中身は pilot_end。"""
         if self.pid is not None and not self.standin_ops("open_decisions_at_end"):
-            try:
-                found = {"decisions": [{k: d[k] for k in ("id", "key", "question", "needed_before", "task_id", "origin", "run_id")}
-                                       for d in self.read_db(project_decisions, self.pid, None, "open")]}
-            except sqlite3.Error as e:  # 開けない DB・decisions の表の無い DB
-                found = {"decisions": None, "error": str(e)}
-            self.op("open_decisions_at_end", end=self.end, **found)
+            self.op("open_decisions_at_end", end=self.end,
+                    **pilot_end.open_decisions(lambda: self.read_db(project_decisions, self.pid, None, "open")))
+            self.op("open_waits_at_end", end=self.end, **pilot_end.open_waits(self.api, self.pid, RETURNED_MARK))
 
     def in_flight(self):
         """案件の走っている run の数 (CoS chat run, runs の行)。chat run は起動済み（または起動前と言い切れない）で終わっていない行
@@ -1588,6 +1589,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
             if getattr(self.a, "stub_pivot", False) and self.note_stub_cos():
                 quiet_since = time.time()
             if getattr(self.a, "stub_pivot", False):
+                self.stage_old_root_checkpoint()
                 self.note_stub_v2_writer()  # 写すだけ。quiet_since は戻さない
             if self.serve_strategy_v2():
                 quiet_since = time.time()
@@ -1963,11 +1965,10 @@ def arg_parser():
                         "--forge を渡す。config では harness の command が渡す）。通れば試行は失敗")
     p.add_argument("--stub-no-output", action="store_true",
                    help="陰性の試験: stub の worker が成果を書かず commit もしない")
-    p.add_argument("--stub-pivot", nargs="?", const=True, choices=["free-question"], help="試験（--harness stub だけ）: 戦略 v1 の "
+    p.add_argument("--stub-pivot", nargs="?", const=True, choices=["free-question", "returned-reasons"], help="試験（--harness stub だけ）: 戦略 v1 の "
                    "root の stub は oracle の手を写さず review 不合格、台本の CoS（stub_harness の --pivot）が規則 9b の後に次の版の文書 task を"
-                   "起票し（欠けた形 → 2 つの 422 → 正しい形）、driver が ops に写す。値 free-question は書き手が承認の要求を 7 回目の形の自由文で出す")
-    p.add_argument("--celerisctl",
-                   help="--stub-pivot の書き手が流す celerisctl（strategy check）。省略すると driver が同じ repo から build する")
+                   "起票し（欠けた形 → 2 つの 422 → 正しい形）、driver が ops に写す。値 free-question は書き手が承認の要求を 7 回目の形の自由文で出し、"
+                   "returned-reasons は欠けた欄が 3 つある v2 を出して、返された理由を読んで直す")
     p.add_argument("--old-quiet-secs", type=int, default=10)
     p.add_argument("--approval-started-at", type=float,
                    help="承認の最初の試行を始めた時刻（epoch 秒。runner が渡す）。承認の wall の総量は試行ごとにリセットしない")
@@ -1983,16 +1984,16 @@ def main():
     a = p.parse_args()
     if a.stub_pivot and a.harness != "stub":
         p.error("--stub-pivot is only for --harness stub")
-    if a.stub_pivot and not a.celerisctl:
-        a.celerisctl = build_celerisctl()
     trial = Trial(a)
     try:
         trial.run()
+    except BaseException:  # end・collect の前に例外（die の SystemExit を含む）で抜けた試行も、daemon を止め一時 DB を消す前に raw に残す
+        pilot_end.save_ops_at_exit(trial.note_open_at_end, a.out, a, trial.ops)
+        raise
     finally:
         trial.stop()
         trial.stop_broker()
         shutil.rmtree(trial.secret_dir, ignore_errors=True)
-        trial.note_open_decisions_at_end()  # end の前に例外（die の SystemExit を含む）で抜けた試行も、一時 DB を消す前に残す
 
 
 if __name__ == "__main__":

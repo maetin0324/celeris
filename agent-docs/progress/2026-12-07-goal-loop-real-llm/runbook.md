@@ -147,10 +147,13 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
   `usd_missing` の試行 2 の `invocations` の既知の和 2.420626。欠けた run 1）+ 3.799387（`real-llm-pivot-done-20261213T0132Z`）+ 2.993968
   （`real-llm-pivot-done-20261215T1104Z`）= **30.5863872 USD**、残りは **29.4136128 USD**（12 USD 以上）。途中で止めた `real-llm-pivot-stopped-20261213T2340Z` は
   ledger の `usd` が null で facts も無く、費用は未確認（足していない）。
+- 2026-12-17 の既知の累計（8 回目の後。pivot-fix8 の closeout が raw から足した）: 30.5863872 + 3.84051（`real-llm-pivot-done-20261216T0842Z` の
+  `pilot-budget.json` の `usd_spent`。試行 1 の 1.68585 と試行 2 の 2.15466、`stopped_by` は null、費用の欠けた試行は無い）= **34.4268972 USD**、
+  残りは **25.5731028 USD**（12 USD 以上）。
 - 流し終えた後、既知の累計 + `real-llm-pivot/pilot-budget.json` の `usd_spent` が 60 USD 以下であることを確かめ、引き渡しの note に書く。
 
 ### 実行前の確認
-人が次の 5 つを確かめてから流す。1 つでも満たさなければ流さない。
+人が次の 7 つを確かめてから流す。1 つでも満たさなければ流さない。
 
 1. 実行前の確認 1 は (a) で満たした。(a) は「controller の規則を足す task が task の branch に入る」。子 task pivot-rule（01M9D19SPCQ01B3PPFSSABER87、
    記録 [pivot-rule.md](pivot-rule.md)）の controller の規則 9b と 9a の cp の枝（[ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の
@@ -253,14 +256,31 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
      代役の `APPROVAL_SUBJECT` に当たらず、op `strategy_v2_unanswered`（`question_names_no_v2_document`）のまま上限まで待った。直した後は、文書の検査を通った要求の問いが
      `strategy::approval_question` の形（`strategy/<id>/v<n>.json（sha256:<64hex>）を承認しますか。…`）になる。代役の照合は変えていない。
      (b) **試行の終わりに開いていた決定が raw に残る。** 試行 2 は何を待っていたかが一時 DB と一緒に消えて読めない（未確認。直していない）。driver は end の種類によらず
-     op `open_decisions_at_end` を op `end` の直前に書く。読み方は下の『流した後に見るもの』。
+     op `open_decisions_at_end` を op `end` の直前に書く（pivot-fix8 の後は、間に op `open_waits_at_end` が入る）。読み方は下の『流した後に見るもの』。
      LLM 0 の確かめは同じ `test-strategy-pivot-stub.sh` を、env `LONG_HORIZON_PILOT_STUB_PIVOT=free-question`（書き手が 7 回目の形の問いを出す）でも流す
      （pivot-fix7 の closeout で exit 0、`end=achieved`）。
+   - 2026-12-16 06:29Z の再試行（8 回目。raw `real-llm-pivot-done-20261216T0842Z`、試行 1 は `end=wall_limit`・phase waiting・7206 秒、試行 2 は `end=blocked`・767 秒、
+     3.84051 USD、launcher exit 3）の止まりは、task pivot-fix8（01M9Z1XY8X1MKDSJEQMCE2E082、記録 [pivot-fix8.md](pivot-fix8.md)、ADR の付記 2026-12-16（pivot-fix8））が
+     次のように扱った:
+     (a) **書き手の run は daemon と同じ build の `celerisctl strategy check` を流せる。** 8 回目の書き手はどの run も本番 release の celerisctl に解決し、
+     `unrecognized subcommand 'strategy'`（exit 2）だった。直した後は、launcher が 1 回の cargo build で daemon と celerisctl を作り、local の host の worker の run の
+     PATH の先頭に daemon の exe の dir（`$CARGO_TARGET_DIR/debug`）が入る。launcher は実 LLM の試行の前に LLM 0 の worker の run でこれを確かめる（確認 6）。
+     (b) **返した理由と違反の全部が次の run に届く。** 返された run の次の run の prompt に節「前回の run が返された理由」が載り、戦略の文書の検査は分かる違反を
+     1 回で全部返す（8 回目の試行 2 は 1 件ずつ 3 回返された）。
+     (c) **返しの上限の問いは変えていない。** 代役は答えない（下の「返しの上限の質問」の項）。(a)(b) で、書き手が 1 回の返しで直せるようにした。
+     (d) **次の版の文書 task の間に旧 root の途中評価で blocked にならない。** 試行 2 は 708 秒に旧 root の途中評価（`pc/checkpoint/evaluate`）が起き、
+     `pc/checkpoint/act` が人に聞いて phase blocked で終わった（trigger は `refute` と推定。判断の行の triggers は未確認）。直した後の規則 6b は、規則 9b が
+     次の版を頼んだ review 不合格の root を評価に出さない。
+     (2) **試行の終わりに決定でない待ちと受信箱の件が raw に残る。** driver は op `open_waits_at_end` を書く。読み方は下の『流した後に見るもの』。
+     LLM 0 の確かめは同じ `test-strategy-pivot-stub.sh` を、env `LONG_HORIZON_PILOT_STUB_PIVOT=returned-reasons` でも流す（確認 7）。
    - **返しの上限の質問（付記 D8）にも、運用者の止める条件を足さない。** 書き手が文書 task の `max_retries` を使い切ると、文書 task は `question: ` で始まる
      質問（`max_retries` の値・retry の回数・返した理由・出す前の `celerisctl strategy check`）で `blocked` になる。代役はこの質問に答えない（代役の規則の範囲外）。
      driver はこの質問を op に書かず、facts の `questions` は controller の escalate の問いだけを写すので、運用者は driver の log でこの止まりを知れない。
      試行は人の答えが無いと進まず、試行の上限の 7200 秒で `end` `wall_limit` になる（controller がこの `blocked` の子をどう扱うかは未確認）。そのときは
      手順 7 の引き渡しに進む。運用者は質問に手で答えず、代役の規則も広げない（広げるのは人の決定）。
+     pivot-fix8 の後は、試行の終わりの op `open_waits_at_end` で、この止まりを読める: 文書 task の行の `status` が `blocked`、`latest_question` がこの質問の文
+     （API は接頭辞 `question: ` を除くので「戦略の文書の検査で承認の要求が受け付けられず、書き手に返した run が task の retry の上限…」で始まる）、
+     `last_returned` が上限の質問の run（`reason` はその質問の「返した理由: 」の後ろ）。受信箱の `inbox` にもその問いの件が出る。試行の途中の driver の log には出ない。
    - **end の後の run と drain の期限切れには、運用者の止める条件を足さない。** pivot-fix4 の後は end の後に run が起きない。drain の期限を過ぎて切られた task の run は
      `collect_usage` が `usd_missing` に数え、launcher が `stopped_by=usd_missing` で exit 3 になる（`pilot_budget.py` の `stop_after`）。そのときは手順 7 の引き渡しに進む。
 2. **`--out` の dir が無いこと。** 手順 5 の前の確認の 1 と同じ形で、`out=/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot` に対して
@@ -292,8 +312,15 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    git -C ~/workspace/agent-platform grep -q 'pub trait RequestCheck' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-core/src/decision.rs && echo "ok: pivot-fix7 request check"
    git -C ~/workspace/agent-platform grep -q 'impl RequestCheck for StrategyApprovalCheck' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-ops/src/project_snapshot/strategy_approval.rs && echo "ok: pivot-fix7 approval question"
    git -C ~/workspace/agent-platform grep -q 'open_decisions_at_end' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot/driver.py && echo "ok: pivot-fix7 driver"
+   git -C ~/workspace/agent-platform grep -q -e '-p celerisctl --bin celerisctl' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot-llm.sh && echo "ok: pivot-fix8 launcher build"
+   git -C ~/workspace/agent-platform cat-file -e celeris/01M985CY47M9DDTT43VJNZPJYG:scripts/dev/long-horizon-pilot/worker_env_probe.py && echo "ok: pivot-fix8 launcher probe"
+   git -C ~/workspace/agent-platform grep -q 'path_first' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-dispatch/src/dispatcher/worker_task.rs && echo "ok: pivot-fix8 worker PATH"
+   git -C ~/workspace/agent-platform grep -q 'pub fn returned_reasons' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-core/src/decision.rs && git -C ~/workspace/agent-platform cat-file -e celeris/01M985CY47M9DDTT43VJNZPJYG:crates/task-dispatch/src/previous_run.rs && echo "ok: pivot-fix8 returned reason"
+   git -C ~/workspace/agent-platform grep -q 'fn read_document' celeris/01M985CY47M9DDTT43VJNZPJYG -- crates/task-core/src/strategy/mod.rs && echo "ok: pivot-fix8 all violations"
+   git -C ~/workspace/agent-platform grep -q 'nextVersionAsked' celeris/01M985CY47M9DDTT43VJNZPJYG -- control-ts/src/domains/project_controller.ts && echo "ok: pivot-fix8 rule 6b"
+   git -C ~/workspace/agent-platform grep -q 'open_waits_at_end' celeris/01M985CY47M9DDTT43VJNZPJYG -- scripts/dev/long-horizon-pilot/driver.py && echo "ok: pivot-fix8 driver"
    ```
-   21 行とも `ok` が出ること。11 行目（pivot-fix3 の skill）は、skill の版が pivot-fix4 で 11 に上がったので版の番号でなく `strategy-review.md` の文で確かめる。
+   28 行とも `ok` が出ること。11 行目（pivot-fix3 の skill）は、skill の版が pivot-fix4 で 11 に上がったので版の番号でなく `strategy-review.md` の文で確かめる。
    18 行目（pivot-fix4 の skill）も同じく、版 12 で足した `strategy-review.md` の文「返されたかは」で確かめる（版の番号の行は版が上がると当たらなくなる。版 13 でも当たる）。5〜7 行目は task pivot-fix2（01M9FNCG7NAJV1PSEMR3D7GC60、記録 [pivot-fix2.md](pivot-fix2.md)）の 2 つの直し（確認 1 の (a)(b)）と
    代役の op `rejected_unanswered` が branch にあることを確かめる。無ければ流さない（旧い code の daemon では 2026-12-10 05:57Z の再試行と同じく
    試行 1 の後に `stopped_by=usd_missing` で止まる）。後の 4 行は task pivot-fix3（01M9GYPX19NPZQDVTP1KNT8RF6、記録 [pivot-fix3.md](pivot-fix3.md)）の
@@ -302,9 +329,34 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    出す前の検査・key と Critic の対象の数え方・書き手への返し・end の後の pause と drain・skill 版 12 以降（確認 1 の 05:37Z の (a)(b)）が branch にあることを確かめる。
    無ければ流さない（旧い code では 2026-12-11 05:37Z の再試行と同じく、v2 の書き直しが `rejected` で止まり、end の後の run の費用の欠測で止まる）。19〜21 行目は task pivot-fix7（01M9WPT84ZFPJFX1ZACGX82HNN、記録 [pivot-fix7.md](pivot-fix7.md)）の
    承認の問いの組み立てと op `open_decisions_at_end`（確認 1 の 2026-12-15 07:04Z の (a)(b)）が branch にあることを確かめる。無ければ流さない（旧い code では 7 回目の試行 1 と同じく、
-   worker の自由な文の問いに代役が答えられず試行の壁時計で止まりうる）。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる
+   worker の自由な文の問いに代役が答えられず試行の壁時計で止まりうる）。22〜28 行目は task pivot-fix8（01M9Z1XY8X1MKDSJEQMCE2E082、記録 [pivot-fix8.md](pivot-fix8.md)）の
+   launcher の build と事前の確認・worker の run の PATH・返した理由と違反の全部・規則 6b・op `open_waits_at_end`（確認 1 の 2026-12-16 06:29Z の (a)(b)(d)(2)）が
+   branch にあることを確かめる。無ければ流さない（旧い code では 8 回目と同じく、書き手が検査を流せず返しが続き、旧 root の途中評価で blocked になりうる）。作業 tree が既にあれば、その HEAD が上の branch の先端と同じであることも確かめる
    （`git -C $HOME/scratch/goal-loop-real-llm rev-parse HEAD` と `git -C ~/workspace/agent-platform rev-parse celeris/01M985CY47M9DDTT43VJNZPJYG` が同じ）。
 5. **本番に触れないこと。** 「守ること」の 1 行目と同じ。本番の `~/.config/celeris`・`~/.local/celeris`・systemd の celeris の unit・本番の DB を使わない。
+6. **launcher の事前の確認（付記 2026-12-16（pivot-fix8）D1・D4）。** launcher（`--harness config`・`config-stub`）は、試行の前に同じ cargo build の celeris で
+   一時 daemon を試行と同じ起動の形で起こし、harness stub（LLM 0）の worker の run を 1 本流す。その run は run の環境のまま `command -v celerisctl` と、C11 の開始時の
+   戦略 v1 への `celerisctl strategy check` を流す。launcher は API でその結果を読み、解決した celerisctl が `$CARGO_TARGET_DIR/debug/celerisctl`（daemon と同じ build）と
+   同じ file で、検査が exit 0 のときだけ実 LLM の試行を始める（`scripts/dev/long-horizon-pilot/worker_env_probe.py`）。運用者は流す前に LLM 0 で 1 回確かめる:
+   ```
+   env -u CELERIS_RUN_ID bash scripts/dev/long-horizon-pilot-llm.sh --harness config-stub --out "$(mktemp -d "${TMPDIR:-/var/tmp}/cs-out.XXXXXX")" --cases C11 --arms new --state-root "${TMPDIR:-/var/tmp}"
+   ```
+   期待: exit 0（unit launcher-check の記録では 52 秒）。stderr の `long-horizon-pilot-llm: worker strategy check: ok (task … run … resolved <path>, exit 0)` の `<path>` が
+   `$CARGO_TARGET_DIR/debug/celerisctl` で、この行が `seed 1 case C11 arm new` の行より前に出ること。費用は 0 で、出力は実 LLM の raw の dir に書かない。
+   手順 5 の実 LLM の起動でも、同じ `worker strategy check: ok` の行が試行の行より前に出ることを確かめる。`long-horizon-pilot-llm: worker strategy check failed
+   (real LLM not started): <理由>` が出て exit 1 なら、試行は始まっていない（費用 0）。理由（解決した path・同じ file か・検査の exit と出力の頭）を引き渡しの note に写し、
+   流さずに人に返す。PATH を手で組み替えて回避しない。
+7. **stub の knob `returned-reasons` の確かめ（付記 2026-12-16（pivot-fix8）D2・D3）。** stub の手順（LLM 0）を 3 つの knob で流し、どれも exit 0 であること:
+   ```
+   d=$(mktemp -d "${TMPDIR:-/var/tmp}/pf8-stub.XXXXXX")
+   LONG_HORIZON_PILOT_STUB_PIVOT=returned-reasons bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$d/rr"
+   bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$d/default"
+   LONG_HORIZON_PILOT_STUB_PIVOT=free-question bash scripts/dev/long-horizon-pilot/test-strategy-pivot-stub.sh "$d/fq"
+   ```
+   期待: 3 つとも exit 0（pivot-fix8 の段 verify の統合では returned-reasons 184 秒・既定 175 秒）。1 つ目は最後に `test-strategy-pivot-stub: OK knob=returned-reasons` を出す。
+   この knob では、書き手の 1 回目の v2 が意味の検査の違反 3 件で 1 回に返され、2 回目の run が返した理由（run の文脈 `previous_run.returned`）の名指した欄だけを埋め、
+   PATH の celerisctl（`$CARGO_TARGET_DIR/debug/celerisctl`）で検査 exit 0 にする。返されている間に controller が判断しても旧 root を評価に出さず（rules に
+   `pc/checkpoint/*` が無い）、試行 2 の root まで phase は blocked にならない。stub の結果は simulated で、実 LLM の有効性に数えない。
 
 ### 流した後に見るもの
 `<out>` は `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot`、`<trial>` は `<out>/ops/` の file 名（拡張子なし）。
@@ -363,12 +415,35 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
   ```
   python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x) for x in o["ops"] if x.get("step") in ("strategy_v1","strategy_v2","strategy_v2_unanswered","no_progress_answer","no_progress_unanswered","rejected_unanswered","reach_record")]; print("standin", o.get("standin"))' <out>/ops/<trial>.json
   ```
-- **試行の終わりに開いていた決定（付記 2026-12-15（pivot-fix7）D2）**: op `open_decisions_at_end` が 1 行あり、op `end` の直前にある。`decisions` の各行
+- **試行の終わりに開いていた決定（付記 2026-12-15（pivot-fix7）D2）**: op `open_decisions_at_end` が 1 行あり、op `end` の前にあり、間には op `open_waits_at_end` だけがある
+  （付記 2026-12-16（pivot-fix8）D5 の後。pivot-fix8 より前の raw では op `end` の直前）。`decisions` の各行
   （`id`・`key`・`question`・`needed_before`・`task_id`・`origin`・`run_id`）は end の時点で案件に開いていた決定で、無ければ `[]`。`null` なら一時 DB を読めておらず、
   理由が `error` にある。`end` が `wall_limit`・`blocked` の試行では、この行を引き渡しの note に写す（何を待っていたかの手がかり）。task の waits（決定でない待ち）は入らない。
   この op は観察の写しで、合否の条件は足していない（上の `runs_after_end` などの条件は変わらない）。
   ```
   python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x) for x in o["ops"] if x.get("step") in ("open_decisions_at_end","end")]' <out>/ops/<trial>.json
+  ```
+- **試行の終わりの決定でない待ちと受信箱の件（付記 2026-12-16（pivot-fix8）D5）**: op `open_waits_at_end` が 1 行あり、op `open_decisions_at_end` と op `end` の間にある
+  （例外で `main` を抜けた試行では collect の `<out>/ops/<trial>.json` は書かれない。driver は daemon の停止の前に、この op を含む ops の全文を
+  `<out>/ops/<case>-<arm>-s<seed>.at-exit.json` に書き、launcher は落ちた試行の driver の log を `<out>/ops/<case>-<arm>-s<seed>.log` に写す。log の op の行は
+  200 字で切れるので、欄は at-exit の file で読む。下の command の `<out>/ops/<trial>.json` をその file に置き換える）。中身は試行の daemon の API の値の写しで、
+  driver は計算し直していない。欄:
+  - `end`: 試行の end（例外で end の前に抜けたら null）。
+  - `tasks`: 案件の終端でない task（`status` が draft・ready・running・blocked・reviewing）ごとの行。終端でない task が無ければ `[]`。行の欄:
+    - `id`・`title`・`status`・`attempts`（task の試みの数。書き手への返しの retry で 1 増える）。
+    - `waits`: なぜ今走らないか（`GET /api/v1/tasks/{id}` の `waits`。`kind` と欄。子・枠・依存・backoff・人の判断待ちなど、memory にしかない待ちも入る）。
+    - `latest_question`: 最後の問い。worker・dispatcher の問いで blocked になった文（返しの上限の質問など）を含む。API の値のままで、接頭辞 `question: ` は付かない。無ければ null。
+    - `last_returned`: 書き手に最後に返した run の `run_id`・`reason`（返した理由。違反の全部）・`outcome_text`。返した run は、返しの印を持つ run と、retry の上限の
+      質問の run（`reason` は質問の「返した理由: 」の後ろ）の 2 つの形。返した run が無ければ null。
+  - `inbox`: `GET /api/v1/inbox/items?project=<案件>` の `items`（id・kind・title・task・links など、API の値のまま）。開いている件が無ければ `[]`。
+    controller の escalate の問い（`checkpoint:<判断 id>`・`no_progress:` など）は通知（notice）で受信箱の件ではないので、ここには入らない。controller の問いは
+    `<out>/facts/<trial>.json` の `questions` と ops の `rules` で読む。
+  - `error`: 読めなかった欄と理由（`tasks: <例外の型>: <理由>` など）。読めた試行では欄が無い。`tasks`・`inbox` が null なら API を読めていない。`[]`（待ちが 0 件）と区別する。
+  読み方: `end` が `wall_limit`・`blocked` の試行では、この行（とくに `status` が `blocked` の task の `latest_question`・`last_returned`・`waits`、`inbox` の件の kind と title）を
+  引き渡しの note に写す（何を待っていたかの手がかり）。`end` が `achieved` の試行では `tasks` は通常 `[]` で、`inbox` に試行 1 の root の失敗の件（kind `failed`）が残る
+  （stub の手順で確かめた。代役はこの件に答えない）。この op は観察の写しで、合否の条件は足していない（上の `runs_after_end`・`open_decisions_at_end` などの条件は変わらない）。
+  ```
+  python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x.get("end"), x.get("error"), "\n tasks", *[(t["id"], t["status"], t["attempts"], [w.get("kind") for w in t["waits"]], t["latest_question"], (t["last_returned"] or {}).get("reason")) for t in (x.get("tasks") or [])], "\n inbox", *[(i.get("id"), i.get("kind"), i.get("title")) for i in (x.get("inbox") or [])], sep="\n") for x in o["ops"] if x.get("step")=="open_waits_at_end"]' <out>/ops/<trial>.json
   ```
 - **人手の介入の数え方**（付記 2026-12-09（unit standin）の数え方）: 人手の介入は、採点の `<out>/grade/grades.jsonl` の試行の行の
   `metrics.human_intervention.required + avoidable`（facts の `human_ops` の class `required`・`avoidable`）に、運用者が試行の途中で手で行った操作の数

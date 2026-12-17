@@ -42,6 +42,11 @@
 # - 採点の後に pilot_gate.py judge が測定の契約（usage・cache・USD の欠測、CoS の run、追記専用、拒否・漏洩・二重作用、
 #   上限）を判定し、`<out>/grade/pilot-gate.json` と pc_rollout.py 用の `<out>/grade/pilot-facts.json` を書く。
 #   欠測は合格にしない（verdict unknown）。stub・config-stub の G7 は pending。
+# - `--harness config`・`config-stub` は試行の前に事前の確認（long-horizon-pilot/worker_env_probe.py）を流す: 同じ build の
+#   daemon を試行と同じ起動の形で起こし、LLM 0 の worker の run が run の環境のまま `command -v celerisctl` と C11 の開始時の
+#   戦略 v1 への `celerisctl strategy check` を流す。結果は API で読み、path が `$CARGO_TARGET_DIR/debug/celerisctl` と同じ file で
+#   exit 0 のときだけ試行を起こす。違えば実 LLM を起こさず、理由を stderr に 1 行出して exit 1（ADR 2026-12-07-goal-loop-real-llm-loop
+#   の付記 2026-12-16（pivot-fix8）D4。試験は long-horizon-pilot/test_worker_env_probe.py）。`--harness stub` では流さない。
 # - 本番の DB・daemon・config・release に触れない（--state-root が本番の dir なら driver が断る）。
 # - 試行ごとに stderr へ 1 行 `long-horizon-pilot-llm: trial <case> <arm> s<seed> end=<end> phase=<phase> roots=<statuses>
 #   wall=<秒> goal_grader=<o>:<result>,...` を出す（driver.py の end_line。end は achieved・cancelled・blocked・quiet・wall_limit）。
@@ -49,7 +54,7 @@
 #   合格にしない。ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 trial-cut）。--harness config の壁時計の停止は
 #   承認の上限で止まることなので、この判定はしない（exit は下の 3 の意味のまま）。
 # exit: 0 = 全試行が終わり採点できた（--harness config は gate も pass）、1 = 失敗（stub・config-stub の試行が壁時計で
-#       切られたときを含む）、2 = 使い方の誤り・承認が無い・
+#       切られたとき、事前の確認が通らないときを含む）、2 = 使い方の誤り・承認が無い・
 #       case.json に上限が無い、3 = 止める条件で止めた（pilot-budget.json の stopped_by）か、--harness config で gate が
 #       pass でない（欠測・上限超え・拒否など。pilot-gate.json を読む）。
 set -euo pipefail
@@ -121,12 +126,20 @@ command -v node >/dev/null || fail "node is missing"
 unset CELERIS_RUN_DB CELERIS_DB CELERIS_FOLLOWUPS_FILE CELERIS_TASK_ID CELERIS_CONFIG CELERIS_HOME \
     CELERIS_COS_RUN_CREDENTIAL CELERIS_API_PRINCIPAL CELERIS_API_TOKEN CELERIS_API_URL CELERIS_SCRIPT_BUNDLE_DIR || true
 
+# daemon と celerisctl を 1 回の build で作る（同じ木の同じ build。worker の run の PATH の先頭は daemon の exe の dir。
+# ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-16（pivot-fix8）D1）。
 (cd "$root" && cargo build -q -p celeris --bin celeris -p celeris-script --bin script-deploy \
-    -p celeris-campaign --bin celeris-campaign) || fail "build failed"
+    -p celeris-campaign --bin celeris-campaign -p celerisctl --bin celerisctl) || fail "build failed"
 bin="$CARGO_TARGET_DIR/debug"
 work="$(mktemp -d "${state_root:-${TMPDIR:-/tmp}}/long-horizon-pilot.XXXXXX")"
 cleanup() { chmod -R u+w "${work:?}" 2>/dev/null || true; rm -rf "${work:?}"; }
 trap cleanup EXIT
+if [ "$harness" != stub ]; then
+    # 付記 pivot-fix8 D4: 試行の前に、同じ daemon の binary の LLM 0 の worker の run で `celerisctl strategy check` が
+    # この build の celerisctl で exit 0 になることを確かめる（判定は worker_env_probe.py。通らなければ理由を 1 行出して exit 1）。
+    python3 -I "$root/scripts/dev/long-horizon-pilot/worker_env_probe.py" probe --celeris "$bin/celeris" \
+        --celerisctl "$bin/celerisctl" --fixtures "$root/tests/fixtures/long-horizon" --state "$work/worker-env-probe" || exit 1
+fi
 if [ ! -d "$root/control-ts/node_modules" ]; then
     (cd "$root/control-ts" && pnpm install --offline --frozen-lockfile >/dev/null) || fail "control-ts dependencies are missing"
 fi
@@ -191,9 +204,12 @@ else
     [ "${LONG_HORIZON_PILOT_STUB_NO_OUTPUT:-}" != 1 ] || set -- "$@" --stub-no-output
     # 試験用（test-strategy-pivot-stub.sh）: 規則 9b の経路（戦略 v1 の root が review 不合格 → 台本の CoS の v2 → 試行 2）。
     # 値 free-question は次の版の書き手が strategy-approve-v<n> を 7 回目の試行 1 の形の自由文で出す（付記 2026-12-15（pivot-fix7））。
+    # 値 returned-reasons は書き手が欠けた欄が 3 つある版を出し、次の run が返された理由を読んで直す（付記 2026-12-16（pivot-fix8））。
     case "${LONG_HORIZON_PILOT_STUB_PIVOT:-}" in
+        "") ;;
         1) set -- "$@" --stub-pivot ;;
-        free-question) set -- "$@" --stub-pivot=free-question ;;
+        free-question | returned-reasons) set -- "$@" "--stub-pivot=$LONG_HORIZON_PILOT_STUB_PIVOT" ;;
+        *) fail "LONG_HORIZON_PILOT_STUB_PIVOT must be 1, free-question or returned-reasons" ;;
     esac
 fi
 [ "${LONG_HORIZON_PILOT_STUB_FORGE:-}" != 1 ] || set -- "$@" --forge
@@ -223,7 +239,10 @@ EOF
     python3 -I "$root/scripts/dev/long-horizon-pilot/driver.py" --state "$work/$name" --out "$out" \
         --fixtures "$root/tests/fixtures/long-horizon" --bundle "$work/bundle" --celeris "$bin/celeris" \
         --script-deploy "$bin/script-deploy" --case "$case" --arm "$arm" --seed "$seed" --max-wall-secs "$trial_wall" \
-        $trial_args "$@" >"$work/$name.log" 2>&1 || { tail -40 "$work/$name.log" >&2; fail "trial $case $arm seed $seed failed"; }
+        $trial_args "$@" >"$work/$name.log" 2>&1 || {
+        # 落ちた試行も log を raw に写す（$work は終わりに消える。ops の全文は driver が $out/ops/$name.at-exit.json に書く）
+        mkdir -p "$out/ops"; cp "$work/$name.log" "$out/ops/$name.log"; tail -40 "$work/$name.log" >&2
+        fail "trial $case $arm seed $seed failed (log and ops: $out/ops/$name.log, $out/ops/$name.at-exit.json)"; }
     cp "$work/$name.log" "$out/ops/$name.log"
     summary="$(sed -n 's/^pilot: summary //p' "$work/$name.log")"
     [ -n "$summary" ] || fail "trial $case $arm seed $seed wrote no summary line (see $out/ops/$name.log)"

@@ -410,16 +410,16 @@ pub(super) fn pattern(path: &str) -> String {
     out
 }
 
-/// path の欄の（期待する型、例）。表に無い並びの要素は、並びの欄の行を使う（`candidates[0].rejected_by[1]` は
+/// path の欄の行（行の path、期待する型、例）。表に無い並びの要素は、並びの欄の行を使う（`candidates[0].rejected_by[1]` は
 /// `candidates[].rejected_by`）。参照の要素の中の欄（kind で欄が変わるので表に行が無い。例 欠けた
 /// `references[0].sha`）は、参照の要素の行を使う。
-pub(super) fn lookup(path: &str) -> Option<(&'static str, &'static str)> {
+fn row_of(path: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
     let pattern = pattern(path);
     let row = |key: &str| {
         let mut key = key.to_string();
         loop {
-            if let Some((_, expected, example)) = FIELDS.iter().find(|(p, _, _)| *p == key) {
-                return Some((*expected, *example));
+            if let Some(row) = FIELDS.iter().find(|(p, _, _)| *p == key) {
+                return Some(row);
             }
             key = key.strip_suffix("[]")?.to_string();
         }
@@ -431,6 +431,53 @@ pub(super) fn lookup(path: &str) -> Option<(&'static str, &'static str)> {
             .then(|| row(element))
             .flatten()
     })
+}
+
+/// path の欄の（期待する型、例）。
+pub(super) fn lookup(path: &str) -> Option<(&'static str, &'static str)> {
+    row_of(path).map(|(_, expected, example)| (*expected, *example))
+}
+
+/// 付記 2026-12-16（pivot-fix8）D2: 型の誤りの欄 `path` を置き換える（置き換える path、表の正しい例の値）。置き換える path は
+/// 引いた行の欄（並びの要素の誤りは並びの欄、参照の中の欄は参照の要素）。表に無い欄（型に無い欄）は `None`（消す）。
+pub(super) fn replacement(path: &str) -> Option<(String, serde_json::Value)> {
+    let (key, _, _) = row_of(path)?;
+    let target = prefix_of(path, key)?;
+    Some((target, example_value(key)?))
+}
+
+/// `path` の前の部分のうち、添字を `[]` にした形が `key` になるもの。
+fn prefix_of(path: &str, key: &str) -> Option<String> {
+    let cuts = path
+        .char_indices()
+        .filter_map(|(i, c)| match c {
+            '.' | '[' => Some(i),
+            ']' => Some(i + 1),
+            _ => None,
+        })
+        .chain(std::iter::once(path.len()));
+    cuts.map(|i| &path[..i])
+        .find(|prefix| pattern(prefix) == key)
+        .map(str::to_string)
+}
+
+/// 行の例（`"欄": 値` か値そのもの）の値。
+pub(super) fn example_value(path: &str) -> Option<serde_json::Value> {
+    let (_, _, example) = FIELDS.iter().find(|(p, _, _)| *p == path)?;
+    serde_json::from_str(example).ok().or_else(|| {
+        let wrapped: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&format!("{{{example}}}")).ok()?;
+        let mut values = wrapped.into_iter();
+        match (values.next(), values.next()) {
+            (Some((_, value)), None) => Some(value),
+            _ => None,
+        }
+    })
+}
+
+/// 表の行の数（繰り返しの上限に足す。例の値が持ち込む欄の分）。
+pub(super) fn rows() -> usize {
+    FIELDS.len()
 }
 
 /// detail の末尾に足す文（`期待: <型>。例 <例>`）。表に無い欄（`celeris.strategy/1` に無い欄）は消すことを書く。

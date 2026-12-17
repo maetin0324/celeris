@@ -616,3 +616,29 @@ fn worker_approval_question_is_rewritten_and_a_reread_opens_nothing() {
 fn decision_committed_schema_matches_generated() {
     crate::assert_committed_schema("protocol/decision.schema.json", &schema_value());
 }
+
+/// 付記 2026-12-16（pivot-fix8）D2: `returned_reasons` は `returned_outcome` の逆で、retry の文の後ろに付いた文からも、進行の 1 行
+/// （`progress_lines`）からも返した理由の全部を読む。返した文が無い outcome（理由を別の形で書く上限の問いを含む）は `None`。
+/// 既存の試験は返した文が outcome に含まれることだけを見て、読み戻しの書式のずれを検出しない。
+#[test]
+fn returned_reason_next_run_reads_back_every_returned_reason() {
+    let reasons = [
+        "missing evidence[0].kind; missing actor.id".to_string(),
+        "options: approve と reject の両方が要る".to_string(),
+    ];
+    let outcome = returned_outcome(&reasons).expect("outcome");
+    let joined = reasons.join("; ");
+    assert_eq!(returned_reasons(&outcome), Some(joined.as_str()));
+    let retried = format!("work_unit_retry: WorkUnit doc を最初からやり直します（1/2）。{outcome}");
+    assert_eq!(returned_reasons(&retried), Some(joined.as_str()));
+    let batch = WorkerDecisionBatch {
+        returned: vec![reasons[0].clone()],
+        ..Default::default()
+    };
+    let lines = batch.progress_lines(1);
+    assert_eq!(returned_reasons(&lines[0]), Some(reasons[0].as_str()));
+    assert_eq!(returned_outcome(&[]), None);
+    for other in ["done", "error(retryable=true): timeout", RETURNED_PREFIX] {
+        assert_eq!(returned_reasons(other), None, "{other}");
+    }
+}

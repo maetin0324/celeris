@@ -25,13 +25,13 @@ daemon は起こさない。HTTP は差し替える（偽の api 関数、また
     試行の終わりの op stub_cos_v2_task（created_task_facts）は、作られた task の parent・project_id・genre・run・unroutable の blocked・
     決定を数える。stub の手順だけでは、読み手がどの答えも見落とす誤り（いつも unanswered）を検出できない（stub の代役は答えない）。
 (6) 次の版の書き手の knob（`--pivot`。付記 2026-12-11（pivot-fix4）D1・D4。試験名 strategy_rewrite_）: 最初の run は候補の rejected_by を
-    文字列にした型に合わない v2 を書いて strategy-approve-v2 を出し、検査は流さない。返された次の run は出す前の検査（driver が渡す
-    `--strategy-check` の command に `<file> --json` を足す）を流して exit 1 と違反の path・detail を記録に残し、同じ版・同じ
+    文字列にした型に合わない v2 を書いて strategy-approve-v2 を出し、検査は流さない。返された次の run は出す前の検査（run の
+    PATH で解決した `celerisctl strategy check <file> --json`。付記 2026-12-16（pivot-fix8）D1）を流して exit 1 と違反の path・detail を記録に残し、同じ版・同じ
     idempotency_key・その run の actor.id の正しい v2 に書き直し、exit 0 を確かめてから strategy-approve-v2 を出す。検査が 1 → 0 で
     なければ決定を出さず run を失敗にする。その後の run は版を書き換えず検査も流さない。knob が無ければ今までどおり正しい v2 を 1 回書く。
     driver は記録を ops の stub_v2_type_rejected（一時 DB の返しの 1 行・rejected の決定。同じ task の後の run が始まってから）と
     stub_v2_check に (task, sha256) ごとに 1 回写し、API は呼ばない。返しの 1 行の印は Rust の RETURNED_PREFIX と照らす。
-    この試験の検査の command は celerisctl の --json の出力の形を写した代わりの script で、本物の CLI の出力は Rust の
+    この試験の celerisctl は --json の出力の形を写した代わりの script（PATH の先頭の dir に置く）で、本物の CLI の出力は Rust の
     strategy_rewrite_detail_cli_* が、本物を通す流れは test-strategy-pivot-stub.sh が見る。
 (7) driver が試行の終わりに op stub_cos_v2_task へ足す文書 task の final review の判定（events の review_verdict）と、戦略の文書の
     idempotency の衝突の code（strategy_idempotency_conflict）を含む events・decisions の行の数（task_review_facts。付記 2026-12-11
@@ -46,6 +46,14 @@ daemon は起こさない。HTTP は差し替える（偽の api 関数、また
     開いた問いの形を raw で確かめる）。
     既存の試験で検出できない理由: これまでの書き手は approval_question の形の問いしか出さず、daemon が問いを組み立て直す経路
     （付記 pivot-fix7 D1）を stub の手順で通せなかった。stub の記録と ops は書き手の問いも開いた決定の問いも残していなかった。
+(9) 返した理由で直す書き手の knob（stub_harness の `--returned-reasons`、driver の `--stub-pivot=returned-reasons`。付記 2026-12-16
+    （pivot-fix8）D1〜D3。試験名 returned_reasons_）: 最初の run は 3 つの欄（change_reason・source・反証の証拠の references）だけが
+    欠けた版を出す。次の run は request の context.previous_run.returned が名指した欄だけを埋め、場面の wake を評価した判断を DB で
+    待ってから検査 1 → 0 で出す。理由が無い・3 欄のどれかを名指さない・判断が来ない・PATH に celerisctl が無いときは決定を出さず
+    run を失敗にする。途中評価の run には ask_human を書く。driver は返しの 1 行を見てから wake を 1 種類だけ送り（key は返された run
+    の id）、その判断を op stub_old_root_checkpoint に 1 回写す。他の knob では wake を送らない。
+    既存の試験で検出できない理由: (6) の書き手は返した理由を読まず、正しい版を自分で知っていて書き直すので、理由が次の run に
+    届かなくても・違反が 1 件ずつしか返らなくても通る。返されている間に controller が判断する場面も無かった。
 既存の試験で検出できない理由: これまでの台本の CoS は driver が人の token で `POST /api/v1/tasks` を直接送り（stub_cos_next_version）、
 CoS の run credential の `/cos/operations` も 2 つの 422 も通らなかった。その形を見る試験は test-strategy-pivot-stub.sh（daemon を起こす
 stub の手順）だけで、依頼の文の解析・送信の順・code の扱いを daemon なしで見る試験は無かった。(6) の書き手は今まで正しい v2 を
@@ -60,6 +68,7 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import time
 import sqlite3
 import types
 import unittest
@@ -507,10 +516,13 @@ class DriverCopy(unittest.TestCase):
 
 
 # 出す前の検査（celerisctl strategy check <path> --json）の代わり。出力の形は crates/celerisctl/src/commands/strategy.rs の report の --json。
-# argv: <log> <mode> <path> --json。mode type: rejected_by が文字列の候補があれば exit 1、無ければ 0。always0: いつも 0。usage: exit 2。
-FAKE_CHECK = r"""
+# PATH の先頭の dir に celerisctl の名で置く。mode type: rejected_by が文字列の候補か、欠けた 3 欄があれば exit 1、無ければ 0。
+# always0: いつも 0。usage: exit 2。
+FAKE_CHECK = r"""#!{python}
 import hashlib, json, pathlib, sys
-log, mode, path = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
+log, mode = pathlib.Path({log!r}), {mode!r}
+assert sys.argv[1:3] == ["strategy", "check"], sys.argv
+path = pathlib.Path(sys.argv[3])
 with open(log, "a", encoding="utf-8") as f:
     f.write(json.dumps(sys.argv[3:]) + "\n")
 if mode == "usage":
@@ -518,14 +530,16 @@ if mode == "usage":
     sys.exit(2)
 data = path.read_bytes()
 doc = json.loads(data)
-bad = [i for i, c in enumerate(doc["candidates"]) if isinstance(c.get("rejected_by"), str)]
-if mode == "always0":
-    bad = []
-violations = [{"code": "strategy_invalid", "rule": "shape", "path": f"candidates[{i}].rejected_by",
-               "detail": "欄の型・語彙が違う: invalid type: string, expected a sequence。期待: 証拠 id の文字列の並び。"
-                         "例 \"rejected_by\": [\"ev-root-write-size-refute\"]"} for i in bad]
-print(json.dumps({"ok": not violations, "task": "T", "name": "/".join(path.parts[-3:]),
-                  "sha256": hashlib.sha256(data).hexdigest(), "violations": violations}))
+found = [("strategy_invalid", f"candidates[{{i}}].rejected_by", "欄の型・語彙が違う: invalid type: string, expected a sequence。"
+          "期待: 証拠 id の文字列の並び。例 \"rejected_by\": [\"ev-root-write-size-refute\"]")
+         for i, c in enumerate(doc["candidates"]) if isinstance(c.get("rejected_by"), str)]
+found += [] if "source" in doc else [("strategy_source_missing", "source", "文書の source が無い")]
+found += [("strategy_source_missing", f"evidence[{{i}}].references", "証拠の参照が無い")
+          for i, e in enumerate(doc["evidence"]) if not e.get("references")]
+found += [] if "change_reason" in doc else [("strategy_invalid", "change_reason", "version > 1 は change_reason が要る")]
+violations = [] if mode == "always0" else [{{"code": c, "rule": "r", "path": p, "detail": d}} for c, p, d in found]
+print(json.dumps({{"ok": not violations, "task": "T", "name": "/".join(path.parts[-3:]),
+                  "sha256": hashlib.sha256(data).hexdigest(), "violations": violations}}))
 sys.exit(1 if violations else 0)
 """
 DOC2 = "01DOC2AAAAAAAAAAAAAAAAAAAA"
@@ -547,25 +561,34 @@ class StrategyRewriteWriter(unittest.TestCase):
         self.home = pathlib.Path(tempfile.mkdtemp(prefix="stub-writer-"))
         self.addCleanup(shutil.rmtree, self.home, True)
         self.artifacts = self.home / "ws" / DOC2 / "artifacts"
-        self.script = self.home / "fake_check.py"
-        self.script.write_text(FAKE_CHECK)
+        self.bin = self.home / "bin"
+        self.ctl = self.bin / "celerisctl"
         self.log = self.home / "check.jsonl"
+        self.path = f"{self.bin}{os.pathsep}{os.environ['PATH']}"
+        self.install_ctl()
 
-    def check_cmd(self, mode="type"):
-        return [sys.executable, "-I", str(self.script), str(self.log), mode]
+    def install_ctl(self, mode="type"):
+        """PATH の先頭の dir に celerisctl の代わりを置く。"""
+        self.bin.mkdir(exist_ok=True)
+        self.ctl.write_text(FAKE_CHECK.format(python=sys.executable, log=str(self.log), mode=mode))
+        self.ctl.chmod(0o755)
 
-    def run_writer(self, run, argv):
-        """stub_harness の main を次の版の文書 task の worker の run の request で 1 回走らせ、最後の出力の行を返す。"""
-        req = {"task": v2_task(), "workspace": str(self.home / "ws" / DOC2), "artifacts_dir": str(self.artifacts)}
+    def run_writer(self, run, argv, returned=None):
+        """stub_harness の main を次の版の文書 task の worker の run の request で 1 回走らせ、最後の出力の行を返す。returned は
+        request の context.previous_run.returned（daemon が前の run の返した理由を入れる欄）。"""
+        req = {"task": v2_task(), "workspace": str(self.home / "ws" / DOC2), "artifacts_dir": str(self.artifacts),
+               "context": {"previous_run": {"returned": returned}} if returned is not None else {}}
         out = io.StringIO()
         with mock.patch.object(sys, "argv", ["stub_harness.py", "--case", "C11", *argv]), \
                 mock.patch.object(sys, "stdin", io.StringIO(json.dumps(req))), \
-                mock.patch.dict(os.environ, {"CELERIS_RUN_ID": run}), contextlib.redirect_stdout(out):
+                mock.patch.dict(os.environ, {"CELERIS_RUN_ID": run, "PATH": self.path,
+                                             "CELERIS_RUN_DB": str(self.home / "celeris.sqlite3")}), \
+                contextlib.redirect_stdout(out):
             stub_harness.main()
         return json.loads(out.getvalue().splitlines()[-1])
 
-    def knob(self, mode="type"):
-        return ["--pivot", "--strategy-check", json.dumps(self.check_cmd(mode))]
+    def knob(self):
+        return ["--pivot"]
 
     def doc(self):
         return json.loads((self.artifacts / V2_NAME).read_bytes())
@@ -624,6 +647,7 @@ class StrategyRewriteWriter(unittest.TestCase):
         self.assertEqual((v["code"], v["path"]), ("strategy_invalid", "candidates[0].rejected_by"))
         self.assertIn("期待: 証拠 id の文字列の並び", v["detail"])
         self.assertEqual((after["when"], after["exit"], after["sha256"], after["violations"]), ("after", 0, self.sha(), []))
+        self.assertEqual([before["celerisctl"], after["celerisctl"]], [str(self.ctl)] * 2, "celerisctl comes from the PATH of the run")
 
     def test_strategy_rewrite_later_runs_keep_the_rewritten_version_and_do_not_check(self):
         self.run_writer("R1", self.knob())
@@ -639,9 +663,10 @@ class StrategyRewriteWriter(unittest.TestCase):
         for mode, exits in (("always0", "0->0"), ("usage", "2->2")):
             with self.subTest(mode):
                 shutil.rmtree(self.artifacts, ignore_errors=True)
-                self.run_writer("R1", self.knob(mode))
+                self.install_ctl(mode)
+                self.run_writer("R1", self.knob())
                 with self.assertRaises(SystemExit) as raised:
-                    self.run_writer("R2", self.knob(mode))
+                    self.run_writer("R2", self.knob())
                 self.assertIn(f"strategy_check_exits:{exits}", str(raised.exception))
                 self.assertNotIn("decisions", self.result())
                 self.assertEqual(self.rows()[-1]["strategy"]["error"], f"strategy_check_exits:{exits} (want 1->0)")
@@ -655,10 +680,15 @@ class StrategyRewriteWriter(unittest.TestCase):
         self.assertNotIn("decisions", self.result())
         self.assertEqual(self.checks(), [])
 
-    def test_strategy_rewrite_pivot_without_the_check_command_is_refused(self):
+    def test_strategy_rewrite_without_celerisctl_on_the_path_fails_the_run(self):
+        """書き手は PATH の celerisctl だけを使う（別の経路で渡された path に落ちない）。無ければ決定を出さず run を失敗にする。"""
+        self.run_writer("R1", self.knob())
+        self.ctl.unlink()
+        self.path = str(self.bin)
         with self.assertRaises(SystemExit) as raised:
-            self.run_writer("R1", ["--pivot"])
-        self.assertIn("--strategy-check", str(raised.exception))
+            self.run_writer("R2", self.knob())
+        self.assertIn("strategy_check_exits:None->None", str(raised.exception))
+        self.assertNotIn("decisions", self.result())
 
     def asked(self):
         [ask] = self.result()["decisions"]
@@ -700,6 +730,86 @@ class StrategyRewriteWriter(unittest.TestCase):
         self.assertFalse((self.artifacts / V2_NAME).exists())
 
 
+    MISSING = ["source", "evidence[0].references", "change_reason"]
+
+    def returned(self, paths=None):
+        """daemon が次の run の request に入れる返した理由（task_core::decision::returned_reasons の値の形）。"""
+        lines = {"source": "strategy_source_missing source: 文書の source が無い",
+                 "evidence[0].references": "strategy_source_missing evidence[0].references: 証拠の参照が無い",
+                 "change_reason": "strategy_invalid change_reason: version > 1 は change_reason が要る"}
+        return ("decision strategy-approve-v2: the strategy document fails celeris.strategy/1 (validate_document, Intent::Record; "
+                "n violation(s)): " + "; ".join(lines[p] for p in (self.MISSING if paths is None else paths)))
+
+    def scene_db(self, consumed_by="DEC1"):
+        """run の DB（CELERIS_RUN_DB）の project_wakes に場面の wake を置く。"""
+        conn = sqlite3.connect(str(self.home / "celeris.sqlite3"))
+        conn.execute("CREATE TABLE IF NOT EXISTS project_wakes (project_id TEXT, source_ref TEXT, consumed_by TEXT)")
+        conn.execute("INSERT INTO project_wakes VALUES (?, ?, ?)", (PID, stub_harness.SCENE_WAKE_REF, consumed_by))
+        conn.commit()
+        conn.close()
+
+    RETURNED = ["--pivot", "--returned-reasons"]
+
+    def test_returned_reasons_first_run_omits_three_fields_and_asks(self):
+        self.assertEqual(self.run_writer("R1", self.RETURNED)["type"], "done")
+        doc, strategy = self.doc(), self.rows()[-1]["strategy"]
+        self.assertNotIn("change_reason", doc)
+        self.assertNotIn("source", doc)
+        self.assertNotIn("references", doc["evidence"][-1])
+        self.assertEqual(doc["evidence"][-1]["stance"], "refute", "the returned version still refutes the old root's candidate")
+        self.assertIsInstance(self.rejected(doc)["rejected_by"], list)
+        self.assertEqual((strategy["shape"], strategy["refutes"]), (stub_harness.MISSING_SHAPE, [doc["evidence"][-1]["id"]]))
+        self.assertEqual((self.asked()["key"], self.checks()), ("strategy-approve-v2", []))
+
+    def test_returned_reasons_second_run_fills_the_named_fields_after_the_scene(self):
+        self.run_writer("R1", self.RETURNED)
+        bad_sha = self.sha()
+        self.scene_db()
+        self.assertEqual(self.run_writer("R2", self.RETURNED, self.returned())["type"], "done")
+        doc, strategy = self.doc(), self.rows()[-1]["strategy"]
+        self.assertTrue(doc["change_reason"] and doc["source"] and doc["evidence"][-1]["references"])
+        self.assertEqual((strategy["returned_reason"], strategy["named"], strategy["scene_decision"], strategy["rewrote"], strategy["error"]),
+                         (self.returned(), self.MISSING, "DEC1", bad_sha, None))
+        before, after = strategy["checks"]
+        self.assertEqual((before["exit"], sorted(v["path"] for v in before["violations"]), after["exit"]), (1, sorted(self.MISSING), 0))
+        self.assertIn(f"（sha256:{self.sha()}）", self.asked()["question"])
+
+    def test_returned_reasons_unreadable_or_partial_reason_fails_the_run(self):
+        self.scene_db()
+        for returned, error in ((None, "no_returned_reason_in_the_run_context"), (self.returned(["source"]), "returned_reason_lacks:"),
+                                ("読めない文", "returned_reason_lacks:")):
+            with self.subTest(error=error, returned=returned):
+                shutil.rmtree(self.artifacts, ignore_errors=True)
+                self.run_writer("R1", self.RETURNED)
+                with self.assertRaises(SystemExit) as raised:
+                    self.run_writer("R2", self.RETURNED, returned)
+                self.assertIn(error, str(raised.exception))
+                self.assertNotIn("decisions", self.result())
+                self.assertNotIn("change_reason", self.doc(), "a field the reason does not name stays missing")
+
+    def test_returned_reasons_waits_for_the_scene_decision(self):
+        self.run_writer("R1", self.RETURNED)
+        self.scene_db(consumed_by=None)
+        clock = {"now": 1000.0}
+        fake_time = types.SimpleNamespace(time=lambda: clock["now"], sleep=lambda s: clock.__setitem__("now", clock["now"] + s),
+                                          strftime=time.strftime, gmtime=time.gmtime)
+        with mock.patch.object(stub_harness, "time", fake_time), self.assertRaises(SystemExit) as raised:
+            self.run_writer("R2", self.RETURNED, self.returned())
+        self.assertIn(f"no_controller_decision_for_the_wake:{stub_harness.SCENE_WAKE_REF}", str(raised.exception))
+        self.assertGreaterEqual(clock["now"], 1000.0 + stub_harness.SCENE_WAKE_SECS)
+
+    def test_returned_reasons_without_pivot_is_refused(self):
+        with self.assertRaises(SystemExit) as raised:
+            self.run_writer("R1", ["--returned-reasons"])
+        self.assertIn("--pivot", str(raised.exception))
+
+    def test_returned_reasons_checkpoint_evaluation_asks_a_human(self):
+        req = {"context": {"review": {"parent_checkpoint": {"root_id": ROOT, "triggers": [f"refute:{SID}:v2:e1"]}}}}
+        for argv, want in ((["--pivot"], "pivot"), (self.RETURNED, "ask_human")):
+            with self.subTest(argv=argv), mock.patch.object(sys, "argv", ["stub_harness.py", *argv]):
+                self.assertEqual(stub_harness.review_output({**req, "task": {}}, self.home)["parent_evaluation"]["next"], want)
+
+
 class StrategyRewriteDriverCopy(unittest.TestCase):
     """(6) 書き手の記録（stub-run.jsonl の strategy）→ driver の ops（note_stub_v2_writer）。"""
 
@@ -709,7 +819,7 @@ class StrategyRewriteDriverCopy(unittest.TestCase):
         self.addCleanup(self.writer.doCleanups)
         self.home = self.writer.home
         self.t = driver.Trial.__new__(driver.Trial)
-        self.t.a = types.SimpleNamespace(arm="new", coalesce_secs=1, stub_pivot=True, celerisctl="/bin/celerisctl")
+        self.t.a = types.SimpleNamespace(arm="new", coalesce_secs=1, stub_pivot=True)
         self.t.home, self.t.t0, self.t.ops = self.home, 0.0, []
         self.t.db = self.home / "celeris.sqlite3"
         self.t.api = self.t.api_status = mock.Mock(side_effect=AssertionError("the driver calls no API"))
@@ -764,10 +874,58 @@ class StrategyRewriteDriverCopy(unittest.TestCase):
                          ([], [{"id": "D9", "key": "rejected", "status": "open"}], 0))
         self.assertEqual(self.steps("stub_v2_check"), [])
 
-    def test_strategy_rewrite_check_command_reads_the_trial_db_and_roots(self):
-        self.assertEqual(self.t.strategy_check_cmd(),
-                         ["/bin/celerisctl", "--db", str(self.t.db), "strategy", "check",
-                          "--workspace-root", str(self.home / "ws"), "--root", str(self.home / "knowledge")])
+    def stage(self, knob="returned-reasons"):
+        """返された版（run R1）と、返しの 1 行の前の一時 DB。controller の wake を受ける api を差し、送った body の並びを返す。"""
+        self.writer.run_writer("R1", self.writer.RETURNED)
+        self.sql("INSERT INTO runs VALUES ('R1', ?, 'worker', '1', '2')", (DOC2,))
+        self.sql("CREATE TABLE IF NOT EXISTS project_wakes (project_id TEXT, source_ref TEXT, consumed_by TEXT)")
+        self.sql("CREATE TABLE IF NOT EXISTS project_controller_decisions (id TEXT, project_id TEXT, proposal_json TEXT, "
+                 "effect_state TEXT, created_at TEXT)")
+        self.t.a.stub_pivot, self.t.pid = knob, PID
+        self.t.ops.append({"step": "stub_cos_v2", "root": ROOT, "task": DOC2})
+        sent = []
+        self.t.api = lambda method, path, body: sent.append((method, path, body))
+        self.t.controller = lambda: {"state": {"phase": "waiting"}}
+        return sent
+
+    def return_line(self):
+        self.sql("INSERT INTO events (task_id, seq, ts, json) VALUES (?, 1, 't', ?)",
+                 (DOC2, json.dumps({"type": "worker_progress", "run_id": "R1", "msg": f"{driver.RETURNED_MARK}。理由: x"}, ensure_ascii=False)))
+
+    def test_returned_reasons_driver_wakes_the_controller_while_returned_and_copies_the_decision_once(self):
+        sent = self.stage()
+        self.t.stage_old_root_checkpoint()
+        self.assertEqual(sent, [], "no wake before the returned line is written")
+        self.return_line()
+        self.t.stage_old_root_checkpoint()
+        self.assertEqual([(m, p, b["external_ref"], b["idempotency_key"]) for m, p, b in sent],
+                         [("POST", f"/api/v1/projects/{PID}/controller/wake", stub_harness.SCENE_WAKE_REF, "R1")])
+        self.assertEqual(self.steps("stub_old_root_checkpoint"), [], "wait for the decision of the wake")
+        self.sql("INSERT INTO project_controller_decisions VALUES ('DEC1', ?, ?, 'none', '3')",
+                 (PID, json.dumps({"proposal": {"explanation": {"rule_id": "pc/review-failed/strategy-replan/waiting"}}})))
+        self.sql("INSERT INTO project_wakes VALUES (?, ?, 'DEC1')", (PID, driver.SCENE_WAKE_REF))
+        self.t.stage_old_root_checkpoint()
+        self.t.stage_old_root_checkpoint()
+        [op] = self.steps("stub_old_root_checkpoint")
+        self.assertEqual((op["root"], op["task"], op["run"], op["sha256"], op["phase"], op["decision"]),
+                         (ROOT, DOC2, "R1", self.writer.sha(), "waiting",
+                          {"id": "DEC1", "rule": "pc/review-failed/strategy-replan/waiting", "created_at": "3"}))
+        self.assertEqual(op["refutes"], [self.writer.doc()["evidence"][-1]["id"]])
+        self.assertEqual(len({b["idempotency_key"] for _, _, b in sent}), 1, "the daemon adds one wake per key")
+
+    def test_returned_reasons_driver_stages_nothing_for_other_knobs(self):
+        for knob in (True, "free-question"):
+            with self.subTest(knob=knob):
+                sent = self.stage(knob)
+                self.return_line()
+                self.t.stage_old_root_checkpoint()
+                self.assertEqual((sent, self.steps("stub_old_root_checkpoint")), ([], []))
+                shutil.rmtree(self.writer.artifacts)
+                self.sql("DELETE FROM runs")
+                self.sql("DELETE FROM events")
+
+    def test_returned_reasons_wake_ref_is_shared_with_the_writer(self):
+        self.assertEqual(driver.SCENE_WAKE_REF, stub_harness.SCENE_WAKE_REF)
 
     def test_strategy_rewrite_returned_mark_is_the_rust_prefix(self):
         rust = (HERE.parents[2] / "crates" / "task-core" / "src" / "decision.rs").read_text()
@@ -788,20 +946,21 @@ class StrategyRewriteDriverCopy(unittest.TestCase):
 
     def test_worker_approval_question_free_question_reaches_the_stub_command_only_with_the_value(self):
         fixtures = HERE.parents[2] / "tests" / "fixtures" / "long-horizon"
-        for extra, want in (([], None), (["--stub-pivot"], False), (["--stub-pivot=free-question"], True)):
+        for extra, want in (([], []), (["--stub-pivot"], ["--pivot"]), (["--stub-pivot=free-question"], ["--pivot", "--free-question"]),
+                            (["--stub-pivot=returned-reasons"], ["--pivot", "--returned-reasons"])):
             with self.subTest(extra=extra):
                 state = pathlib.Path(tempfile.mkdtemp(dir=self.home))
                 a = driver.arg_parser().parse_args([
                     "--state", str(state), "--out", str(state / "out"), "--fixtures", str(fixtures), "--bundle", str(state / "b"),
                     "--celeris", "/nonexistent/celeris", "--script-deploy", "/nonexistent/script-deploy", "--case", "C11",
-                    "--harness", "stub", "--celerisctl", "/bin/celerisctl", *extra])
+                    "--harness", "stub", *extra])
                 with mock.patch.object(driver.tempfile, "tempdir", str(state)):
                     t = driver.Trial(a)
                 t.pid = "P1"
                 t.write_config(["P1"])
                 cmd = json.loads(next(x for x in (t.home / "config.toml").read_text().splitlines()
                                       if x.startswith("command = ")).split("=", 1)[1])
-                self.assertEqual(("--pivot" in cmd, "--free-question" in cmd), (want is not None, bool(want)))
+                self.assertEqual(cmd[cmd.index("--case") + 2:], want, "the knob is the only thing the driver passes to the writer")
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             driver.arg_parser().parse_args(["--stub-pivot=other"])
 

@@ -579,5 +579,6 @@ async fn strategy_doc_type_valid_v2_still_makes_approval_decision() {
     );
 }
 
+mod returned_reason;
 mod v2_question;
 mod worker_question;

@@ -58,20 +58,29 @@
   `strategy-approve-v<n>` を出す。継続の run は版を書き換えない。
 - 次の版の書き手の knob（`--pivot` で有効。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D1・D4）: 最初の run は
   候補の `rejected_by` を文字列にした型に合わない版を書いて `strategy-approve-v<n>` を出す（dispatcher の文書の検査ではねられ、決定に
-  ならず同じ task の次の run に返る）。次の run は、前の run が書いた型に合わない版が残っていれば、driver が `--strategy-check`
-  （JSON の配列。celerisctl・一時 DB・`strategy check`・足回りの root と KB の根）で渡す出す前の検査に `<file> --json` を足して流し、
-  exit 1 と違反（code・path・期待する型と例の detail）を記録に残し、正しい版（同じ版・同じ idempotency_key）に書き直して exit 0 を
-  確かめてから `strategy-approve-v<n>` を出す。検査の exit が 1 → 0 でなければ決定を出さず run を失敗にする。stub-run.jsonl の
-  `strategy` の欄: 最初の run は `shape`（`rejected_by_string`）・`sha256`・`run`、書き直しの run は `rewrote`（前の sha256）・`sha256`・
-  `checks`（before・after の exit と violations）・`run`。どちらの run も出した問い `question` を残す。driver が ops の
-  stub_v2_type_rejected・stub_v2_check に写す。
+  ならず同じ task の次の run に返る）。次の run は、前の run が書いた検査に通らない版が残っていれば、出す前の検査
+  `celerisctl strategy check <file> --json` を run の環境のまま流し（celerisctl は PATH で解決する。daemon が run の PATH の先頭に置く
+  自分と同じ build のもの。付記 2026-12-16（pivot-fix8）D1）、exit 1 と違反（code・path・期待する型と例の detail）を記録に残し、
+  正しい版（同じ版・同じ idempotency_key）に書き直して exit 0 を確かめてから `strategy-approve-v<n>` を出す。検査の exit が 1 → 0 で
+  なければ決定を出さず run を失敗にする。stub-run.jsonl の `strategy` の欄: 最初の run は `shape`（`rejected_by_string`）・`sha256`・
+  `run`、書き直しの run は `rewrote`（前の sha256）・`sha256`・`checks`（before・after の exit と violations と、PATH で解決した
+  celerisctl の path）・`run`。どちらの run も出した問い `question` を残す。driver が ops の stub_v2_type_rejected・stub_v2_check に写す。
+- 返した理由で直す書き手の knob `--returned-reasons`（`--pivot` の書き手だけ。launcher の LONG_HORIZON_PILOT_STUB_PIVOT=returned-reasons →
+  driver の --stub-pivot=returned-reasons。付記 2026-12-16（pivot-fix8）D1〜D3）: 最初の run は型としては読めるが 3 つの欄
+  （missing_paths: change_reason・source・反証の証拠の references）が欠けた版を出す（`shape` は `missing_fields`）。その文書は失敗した
+  root の子の成果物で、v1 に無い refute の証拠を持つので、返されている間に旧 root の途中評価の trigger が立つ（8 回目の s2 と同じ）。
+  次の run は (1) request の `context.previous_run.returned`（prompt の節「前回の run が返された理由」の材料。fake の harness は prompt で
+  なく request を受ける）から違反の欄の path を読み、無い・3 つのどれかが無いなら run を失敗にし、(2) driver がその間に起こした
+  controller の wake が評価されるまで待ち（wait_wake）、(3) 理由が名指した欄だけを埋めて、上と同じ検査で 1 → 0 を確かめてから出す。
+  記録の `returned_reason`（理由の全文）・`named`（読んだ path）・`scene_decision`（wake を評価した判断の id）も残す。途中評価の run に
+  なれば parent_evaluation は `ask_human` を書く（8 回目の s2 と同じく人に聞く判定。評価が起きれば案件は blocked になる）。
 - 承認の要求の問いの knob `--free-question`（`--pivot` の書き手だけ。launcher の LONG_HORIZON_PILOT_STUB_PIVOT=free-question →
   driver の --stub-pivot=free-question。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-15（pivot-fix7）D1）: 書き手は
   `strategy-approve-v<n>` の問いを実 LLM の C11 new の 7 回目の試行 1 と同じ形の自由文（name の後が `、sha256:<hex>`。
   task_core::strategy::approval_question の形でない）で出す。daemon は検証した文書から approval_question の問いを組み立てて開く。
   knob が無ければ問いは approval_question の形のまま。
 - 親の途中評価の run（request の `context.review.parent_checkpoint`。controller の `pc/checkpoint/evaluate`）: trigger に
-  反証（`refute:…`）があれば review.json の `parent_evaluation` に `off_track`・`pivot` と root の候補の反証（参照は root の
+  反証（`refute:…`）があれば review.json の `parent_evaluation` に `off_track`・`pivot`（`--returned-reasons` では `ask_human`）と root の候補の反証（参照は root の
   task）を書く（parent_evaluation_output。Rust の E2E `goal_loop_impl_e2e_strategy_pivot.rs` の stub reviewer と同じ判断）。
   反証の trigger の無い評価には書かない。
 - CoS の chat run（台本の CoS の送信の後）と planner はそのまま done を返す。起動ごとに 1 行を artifacts/stub-run.jsonl に書く。
@@ -84,6 +93,8 @@ import json
 import os
 import pathlib
 import re
+import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -291,16 +302,41 @@ def ask_approval(artifacts, name, sha, version, free=False):
     return f"strategy-approve-v{version}", question
 
 
-# --pivot の書き手の knob（付記 2026-12-11（pivot-fix4））: 最初の run が書く型に合わない版の形（stub-run.jsonl の `strategy.shape`）。
+# --pivot の書き手の knob（付記 2026-12-11（pivot-fix4）・2026-12-16（pivot-fix8））: 最初の run が書く、文書の検査で返される版の形
+# （stub-run.jsonl の `strategy.shape`）。
 BAD_SHAPE = "rejected_by_string"
+MISSING_SHAPE = "missing_fields"
+# --returned-reasons の場面で driver が controller を起こす wake の external_ref（driver の stage_old_root_checkpoint）。
+SCENE_WAKE_REF = "pilot-stub-returned"
+SCENE_WAKE_SECS = 60
+# 返した理由の違反 1 件（task_core::strategy の Violation の Display「<rule の code> <path>: <detail>」）の path。
+VIOLATION_PATH = re.compile(r"\bstrategy_[a-z_]+ ([A-Za-z_][\w.\[\]]*): ")
 
 
-def strategy_check(cmd, path):
-    """出す前の検査 `celerisctl strategy check <path> --json`（付記 pivot-fix4 D1。dispatcher と同じ関数）を流す。cmd は driver が
-    渡す前半（celerisctl・--db・`strategy check`・足回りの root と KB の根）。返り値 {exit, sha256, violations[{code, path, detail}]}。
-    出力が JSON でなければ violations は None で、stdout・stderr の末尾を残す。"""
-    proc = subprocess.run([*cmd, str(path), "--json"], capture_output=True, text=True, timeout=120)
-    rec = {"exit": proc.returncode, "sha256": None, "violations": None}
+def missing_paths(doc):
+    """--returned-reasons の最初の run が欠かす欄の path（検査の違反の path と同じ形）。どれも serde では省ける欄なので、文書は型として
+    読めて意味の検査だけに落ちる。末尾の証拠は next_strategy_doc が足した不成功の root の反証（stance refute）。"""
+    return ["change_reason", "source", f"evidence[{len(doc['evidence']) - 1}].references"]
+
+
+def drop_fields(doc, paths):
+    """文書から paths（`欄` か `並びの欄[i].欄`）の欄を消す。"""
+    for path in paths:
+        holder, _, key = path.rpartition(".")
+        m = re.fullmatch(r"(\w+)\[(\d+)\]", holder)
+        del (doc[m.group(1)][int(m.group(2))] if m else doc)[key]
+
+
+def strategy_check(path):
+    """出す前の検査 `celerisctl strategy check <path> --json`（付記 pivot-fix4 D1。dispatcher と同じ関数）を run の環境のまま流す。
+    celerisctl は PATH で解決し（付記 pivot-fix8 D1）、その path を `celerisctl` に残す。返り値 {celerisctl, exit, sha256,
+    violations[{code, path, detail}]}。PATH に無ければ exit は None。出力が JSON でなければ violations は None で、stdout・stderr の
+    末尾を残す。"""
+    rec = {"celerisctl": shutil.which("celerisctl"), "exit": None, "sha256": None, "violations": None}
+    if rec["celerisctl"] is None:
+        return rec
+    proc = subprocess.run(["celerisctl", "strategy", "check", str(path), "--json"], capture_output=True, text=True, timeout=120)
+    rec["exit"] = proc.returncode
     try:
         out = json.loads(proc.stdout.strip().splitlines()[-1])
         rec["sha256"] = out.get("sha256")
@@ -312,57 +348,101 @@ def strategy_check(cmd, path):
     return rec
 
 
-def bad_versions(artifacts, task_id):
-    """この task の前の run が型に合わない版（BAD_SHAPE）として書いた文書の sha256（同じ artifacts の stub-run.jsonl から読む）。"""
+def returned_versions(artifacts, task_id):
+    """この task の前の run が検査に通らない版（`shape`）として書いた文書の sha256 → shape（同じ artifacts の stub-run.jsonl から読む）。"""
     log = artifacts / "stub-run.jsonl"
-    shas = set()
+    shas = {}
     for line in (log.read_text(encoding="utf-8").splitlines() if log.is_file() else []):
         try:
             row = json.loads(line)
         except ValueError:
             continue
         s = row.get("strategy") if isinstance(row, dict) else None
-        if row.get("task") == task_id and isinstance(s, dict) and s.get("shape") == BAD_SHAPE:
-            shas.add(s.get("sha256"))
+        if row.get("task") == task_id and isinstance(s, dict) and s.get("shape"):
+            shas[s.get("sha256")] = s["shape"]
     return shas
 
 
-def write_strategy_next(task, artifacts, name, case, check_cmd=None, free=False):
+def wait_wake(project_id, secs=SCENE_WAKE_SECS):
+    """driver が --returned-reasons の場面で入れた controller の wake（SCENE_WAKE_REF）が評価されるまで待ち、評価した判断の id を返す
+    （run の DB `CELERIS_RUN_DB` を読み取り専用で読む。出来事を待つだけで、負荷は掛けない）。secs を過ぎたら None。"""
+    until = time.time() + secs
+    while time.time() < until:
+        conn = sqlite3.connect(f"file:{os.environ.get('CELERIS_RUN_DB')}?mode=ro", uri=True)
+        try:
+            row = conn.execute("SELECT consumed_by FROM project_wakes WHERE project_id = ? AND source_ref = ? "
+                               "AND consumed_by IS NOT NULL", (project_id, SCENE_WAKE_REF)).fetchone()
+        finally:
+            conn.close()
+        if row is not None:
+            return row[0]
+        time.sleep(0.5)
+    return None
+
+
+def returned_fix(task, doc, returned):
+    """--returned-reasons の書き直し: 返した理由が名指した欄だけを埋めた文書にする（doc は正しい版。名指されなかった欄は欠けたまま）。
+    返り値は記録の欄 {returned_reason, named, scene_decision, error}。理由が無い・3 つの欄のどれかを名指さない・場面の wake が評価されない
+    ときは error を持つ（書き手は決定を出さず run を失敗にする）。"""
+    want = missing_paths(doc)
+    named = VIOLATION_PATH.findall(returned or "")
+    drop_fields(doc, [p for p in want if p not in named])
+    rec = {"returned_reason": returned, "named": named, "scene_decision": None, "error": None}
+    if not returned:
+        rec["error"] = "no_returned_reason_in_the_run_context"
+    elif any(p not in named for p in want):
+        rec["error"] = f"returned_reason_lacks:{[p for p in want if p not in named]}"
+    else:
+        rec["scene_decision"] = wait_wake(task.get("project_id"))
+        if rec["scene_decision"] is None:
+            rec["error"] = f"no_controller_decision_for_the_wake:{SCENE_WAKE_REF}"
+    return rec
+
+
+def write_strategy_next(task, artifacts, name, case, shape=None, free=False, returned=None):
     """次の版の文書 task の run: public の initial_strategy から版 v<n> を作り、最初の run だけ strategy-approve-v<n> を出す。
     継続の run は版を書き換えない。free（--free-question）は問いを approval_text の自由文にする。
 
-    check_cmd（--pivot の書き手の knob。付記 2026-12-11（pivot-fix4））: 最初の run は rejected_by を文字列にした型に合わない版を書いて
-    strategy-approve-v<n> を出す（dispatcher の文書の検査ではねられ、付記 D4 で決定にならず同じ task の次の run に返る）。次の run は、
-    前の run が書いた型に合わない版（bad_versions）が残っていれば、`celerisctl strategy check` を流して exit 1 と違反を記録に残し、
-    正しい版（同じ版・同じ idempotency_key）に書き直して exit 0 を確かめてから strategy-approve-v<n> を出す。検査の exit が
-    1 → 0 でなければ決定を出さず `error` を返す（main が run を失敗にする）。"""
+    shape（--pivot の書き手の knob。付記 2026-12-11（pivot-fix4）・2026-12-16（pivot-fix8））: 最初の run は検査に通らない版（BAD_SHAPE は
+    rejected_by が文字列、MISSING_SHAPE は missing_paths の 3 欄が欠ける）を書いて strategy-approve-v<n> を出す（dispatcher の文書の検査
+    ではねられ、付記 D4 で決定にならず同じ task の次の run に返る）。次の run は、その版（returned_versions）が残っていれば、
+    `celerisctl strategy check` を流して exit 1 と違反を記録に残し、正しい版（同じ版・同じ idempotency_key。MISSING_SHAPE では
+    request の返した理由 returned が名指した欄だけを埋める。returned_fix）に書き直して exit 0 を確かめてから strategy-approve-v<n> を
+    出す。検査の exit が 1 → 0 でない・理由を読めないときは決定を出さず `error` を返す（main が run を失敗にする）。"""
     dest = artifacts / name.group(0)
     version = int(name.group(2))
     run = os.environ.get("CELERIS_RUN_ID")
     if dest.is_file():
         old_sha = hashlib.sha256(dest.read_bytes()).hexdigest()
-        if check_cmd is None or old_sha not in bad_versions(artifacts, task.get("id")):
+        wrote_shape = returned_versions(artifacts, task.get("id")).get(old_sha)
+        if shape is None or wrote_shape is None:
             (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: strategy {name.group(0)} is already written"}))
             return {"strategy": name.group(0), "continued": True}
-        before = dict(strategy_check(check_cmd, dest), when="before")
         doc, old, after = next_strategy_doc(task, name, case)
+        fix = returned_fix(task, doc, returned) if wrote_shape == MISSING_SHAPE else {"error": None}
+        before = dict(strategy_check(dest), when="before")
         sha = write_document(dest, doc)
-        checked = dict(strategy_check(check_cmd, dest), when="after")
+        checked = dict(strategy_check(dest), when="after")
         rec = {"strategy": name.group(0), "sha256": sha, "rewrote": old_sha, "version": version,
                "idempotency_key": doc["idempotency_key"], "run": run, "checks": [before, checked],
-               "rejected": [old], "selected": [after]}
-        if before["exit"] != 1 or checked["exit"] != 0:
+               "rejected": [old], "selected": [after], **fix}
+        if rec["error"] is None and (before["exit"] != 1 or checked["exit"] != 0):
             rec["error"] = f"strategy_check_exits:{before['exit']}->{checked['exit']} (want 1->0)"
+        if rec["error"] is not None:
             (artifacts / "result.json").write_text(json.dumps({"summary": f"stub: {rec['error']}"}))
             return rec
         rec["decision"], rec["question"] = ask_approval(artifacts, name.group(0), sha, version, free)
         return rec
-    doc, old, after = next_strategy_doc(task, name, case, rejected_by_string=check_cmd is not None)
+    doc, old, after = next_strategy_doc(task, name, case, rejected_by_string=shape == BAD_SHAPE)
+    if shape == MISSING_SHAPE:
+        drop_fields(doc, missing_paths(doc))
     sha = write_document(dest, doc)
     rec = {"strategy": name.group(0), "sha256": sha, "rejected": [old], "selected": [after]}
     rec["decision"], rec["question"] = ask_approval(artifacts, name.group(0), sha, version, free)
-    if check_cmd is not None:
-        rec.update(shape=BAD_SHAPE, version=version, idempotency_key=doc["idempotency_key"], run=run)
+    if shape is not None:
+        rec.update(shape=shape, version=version, idempotency_key=doc["idempotency_key"], run=run)
+    if shape == MISSING_SHAPE:  # 旧 root の途中評価の trigger `refute:<strategy>:v<n>:<id>` の証拠（next_strategy_doc が足した反証）
+        rec["refutes"] = [doc["evidence"][-1]["id"]]
     return rec
 
 
@@ -578,10 +658,11 @@ def critic_output(req):
 EVALUATION_SCHEMA = "celeris.parent-evaluation/1"
 
 
-def parent_evaluation_output(req):
+def parent_evaluation_output(req, next_step="pivot"):
     """親の途中評価の run（request の `context.review.parent_checkpoint`。ADR 2026-11-22-parent-checkpoint-evaluator D3）の
     `parent_evaluation`。stub が書くのは反証の trigger（`refute:<strategy_id>:v<n>:<証拠>`。戦略の次の版が root の候補を
-    rejected にした）を持つ評価だけで、`off_track`・`pivot` と、root が実行した候補の反証（参照は root の task）を書く。
+    rejected にした）を持つ評価だけで、`off_track`・next_step（既定 `pivot`。--returned-reasons では `ask_human`）と、root が実行した
+    候補の反証（参照は root の task）を書く。
     axes は request の事実から決める: execution は root の直下の子の終端の状態（dispatcher の D4 R5 と同じ数え方）、goal は
     goal.outcomes が全部 reached なら met、それ以外は not_met、epistemic は反証が 1 件あるので advanced。反証の trigger の
     無い評価には書かない（節が無いので dispatcher は invalid の記録を書き、controller は人に聞く）。時刻を書かない。"""
@@ -609,7 +690,7 @@ def parent_evaluation_output(req):
     return {
         "schema": EVALUATION_SCHEMA,
         "verdict": "off_track",
-        "next": "pivot",
+        "next": next_step,
         "axes": {"execution": execution, "epistemic": "advanced", "goal": goal},
         "measured": [],
         "learned": [],
@@ -621,7 +702,7 @@ def parent_evaluation_output(req):
         }],
         "uncertainty": [],
         "reason": f"stub の評価（LLM 0）: 反証の trigger {refutes[0]} がある。root {root} の候補は反証されたので、"
-                  "承認済みの次の版の候補へ pivot する",
+                  + ("続け方を人に聞く" if next_step == "ask_human" else "承認済みの次の版の候補へ pivot する"),
     }
 
 
@@ -847,7 +928,7 @@ def review_output(req, cwd):
     critic = critic_output(req)
     if critic is not None:
         out["critic"] = critic
-    evaluation = parent_evaluation_output(req)
+    evaluation = parent_evaluation_output(req, "ask_human" if "--returned-reasons" in sys.argv else "pivot")
     if evaluation is not None:
         out["parent_evaluation"] = evaluation
     health = health_verdict(review)
@@ -894,14 +975,13 @@ def main():
     elif strategy_name and req_case and task.get("acceptance"):
         strategy = write_strategy_v1(task, artifacts, strategy_name, req_case)
     elif next_name and req_case and task.get("acceptance"):
-        check_cmd, free = None, "--free-question" in sys.argv
+        shape, free, missing = None, "--free-question" in sys.argv, "--returned-reasons" in sys.argv
         if "--pivot" in sys.argv:
-            if "--strategy-check" not in sys.argv:
-                raise SystemExit("stub: --pivot needs --strategy-check for the next-version writer")
-            check_cmd = json.loads(arg("--strategy-check"))
-        elif free:
-            raise SystemExit("stub: --free-question is only for the --pivot writer")
-        strategy = write_strategy_next(task, artifacts, next_name, req_case, check_cmd, free)
+            shape = MISSING_SHAPE if missing else BAD_SHAPE
+        elif free or missing:
+            raise SystemExit("stub: --free-question and --returned-reasons are only for the --pivot writer")
+        returned = ((req.get("context") or {}).get("previous_run") or {}).get("returned")
+        strategy = write_strategy_next(task, artifacts, next_name, req_case, shape, free, returned)
     elif "--no-output" not in sys.argv:
         text = json.dumps(task.get("acceptance") or [], ensure_ascii=False)
         steps = {o: c for c, o in PUBLIC_STEP.findall(text)}

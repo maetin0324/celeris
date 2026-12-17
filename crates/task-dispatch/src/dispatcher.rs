@@ -122,6 +122,8 @@ mod cluster;
 mod continuation_session;
 pub mod cos_chat;
 mod cron_tick;
+/// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: run の PATH の先頭に daemon の exe の dir（CoS と local の worker の run）。
+mod daemon_path;
 mod decision_log_wire;
 mod dispatch_run;
 mod eval_trials;
@@ -156,8 +158,6 @@ mod variant_pin;
 use sinks::{ReviewerSink, StoreSink};
 mod work_units;
 mod wu_base;
-#[cfg(test)]
-use work_units::previous_check_failure_lines;
 use work_units::{WorkUnitCheckFailure, WorkUnitCheckRun};
 #[path = "health_review/design_gate.rs"]
 pub(crate) mod design_gate;

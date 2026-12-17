@@ -2343,7 +2343,9 @@ task 01MA10ES0XR2W8V0X16TRZ5X3A（進捗 `agent-docs/progress/2026-12-17-cluster
   まま（一度も答えが無ければ `None`）で、tick は返る。答えが返った後の最初の tick が、今までと同じ記録（`cluster_connection_log` の
   `connected`/`lost` と `method`・`cause`）・遷移・報告を作る。確認を起こしてから記録までに少なくとも 1 tick の遅れが入る。
 - **答えの無いクラスタ。** daemon の起動の直後、最初の答えが届くまで（普段は次の tick）、そのクラスタを使う remote task は「ssh ControlMaster
-  connection not checked yet」で待つ（`TaskWait::Cluster`。cooldown・`ClusterUnavailable` の報告・自動接続は起こさない）。tunnel の確認は答えの
+  connection not checked yet」で待つ（cooldown・`ClusterUnavailable` の報告・自動接続は起こさない）。次の tick で進みうるので、クラスタの待ち
+  （`is_idle` が idle に数える `TaskWait::Cluster`）にはしない（`--until-idle` は最初の答えまで tick を続ける。e2e の
+  `missing_control_master_records_cluster_unavailable_and_does_not_block_idle` が守る）。tunnel の確認は答えの
   あるクラスタだけを見る（答えの無いクラスタを「切れた」と読んで鍵認証の再接続や「ログインが要る」を起こさない）。スナップショットの `connected`
   はその間 `false` と表示される（今までの `unwrap_or(false)` のまま）。
 - **in_flight に数えない。** 生存確認は読むだけで記録は答えを拾う tick が書くので、draining の instance は確認の終わりを待たない（返らない確認で

@@ -52,7 +52,8 @@ DB は作った直後で page cache が温まっている。本番の冷えた c
 - `crates/task-dispatch/src/cluster_runtime.rs`: `LivenessCheck`（`OffTickJob`）、欄 `liveness_checks`、`ClusterInputs` の `start_checks`・`wait_here`、
   `refresh_cluster_liveness` の起こす・拾う形、`refresh_cluster_tunnels` が答えの無いクラスタを見送る。構造の試験の欄の数を 26 に。
 - `crates/task-dispatch/src/offtick_answers.rs`: `holds`。
-- `crates/task-dispatch/src/dispatch_admission.rs`: 接続の答えが無い（`None`）ときは待たせる（cooldown・報告・自動接続なし）。
+- `crates/task-dispatch/src/dispatch_admission.rs`: 接続の答えが無い（`None`）ときは待たせる（cooldown・報告・自動接続なし。idle に数える
+  クラスタの待ちにはしない）。
 - `crates/task-dispatch/src/dispatcher.rs`: tick の `run_cluster_hooks_off_async(|| self.refresh_cluster_liveness())` を `self.refresh_cluster_liveness()` に。
 - `crates/task-dispatch/src/dispatcher/cluster.rs`: `cluster_parts` が `start_checks`・`wait_here` を渡す。`Dispatcher::set_cluster_liveness_probe`
   （owner の同名の入口の重複）を消し、呼び出し元（試験・dagbench）は `cluster()` から owner を呼ぶ。
@@ -100,4 +101,16 @@ config の書き換えは無い。DB の migration も無い（`SCHEMA_VERSION` 
 
 ## 提出時の HEAD の検査
 
-基準: `git merge-base HEAD main`（提出時の HEAD は commit の件名で下に挙げる）。結果は下に追記する。
+基準: `git merge-base HEAD main`（この branch の base は main の「phase-integration-offtick record: 差し戻しの直しと提出時の HEAD の検査の結果を
+進捗と ADR §29 に書く」。提出までに main の取り込みはしていない）。commit（件名）:
+1. `cluster-liveness-chat-gc-lock: chat gc の書き込みロックを batch に分け、cluster の生存確認を tick の外の worker へ移す`
+2. `cluster-liveness-chat-gc-lock: 答えの無いクラスタの待ちを idle に数えない（--until-idle が最初の答えを待つ）`
+3. この進捗の結果の追記（record）
+
+- 1 回目の `bash scripts/dev/test-affected.sh`（commit 1 の時点）: exit 100。9390 件中 9389 pass・1 fail
+  （e2e `missing_control_master_records_cluster_unavailable_and_does_not_block_idle`: 答えの無いクラスタの待ちを idle に数え、`--until-idle` が
+  最初の tick で終わって `ClusterUnavailable` を残さなかった）。commit 2 で直した。
+- commit 2 の後: `cargo nextest run -p e2e -E 'binary(cluster_scenarios)'`（celeris の binary を build し直して）6 pass、
+  `cargo nextest run -p task-dispatch -E 'test(admit) | test(tick_cluster_liveness_offtick)'` pass、`cargo fmt --all -- --check` exit 0、
+  `cargo clippy --workspace -- -D warnings` exit 0。
+

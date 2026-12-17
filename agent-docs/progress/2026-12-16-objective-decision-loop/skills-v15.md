@@ -115,6 +115,38 @@ repo-health の `new=3 worsened=1` は fail 級ではない（`fail_grade=0`。q
 `consult.md`・`objectives.md`・`cos-inbox-triage` はその branch が触っていない。解き方: 版は "14" を採り、SOURCE.md は両方の行を残す。
 そのほかの衝突（`goal_guard.rs`・`ops_r1_trace.rs` など）はその branch が main より古いことによるもので、この unit の変更ではない。
 
+## repair-2（reviewer_local、2026-12-17）
+
+完了日: 2026-12-17。文書の誤記だけを修正し、設計・Rust・設定値は変更しない。
+commit: `phase 1: align CoS skill evidence and digest wording with existing contracts`。
+
+実装前 brief:
+1. 根本原因: `evidence.value` を自由文と教える例と、退避通知を無条件に日次・集約を常に 1 通とする説明が、既存契約と食い違っていた。
+2. owner: `config/skills/cos-operator/objectives.md` と `config/skills/cos-inbox-triage/SKILL.md`。
+   owner 地図の CoS チャット・受信箱一次対応（76 行）と Discord 通知（175 行）の実装を参照した。
+3. 再利用: ADR 付記 A6・A12-9・A12-10、`ReevaluateWhen::Evidence`・`append_tx`、`fallback_body` の `required_urgency`、既存の skill 回帰試験。
+4. 選択肢: store を変える案は既存契約を崩すため採らず、文書を契約に合わせる。新しい設計判断はない。
+5. 新しい状態・分岐・fallback・port: 無し。
+6. 撤去対象: evidence の自由文の例、「再評価条件に不足の記録」、退避は常に日次・集約は常に 1 通という説明。
+7. 不変条件: evidence は判断の project_id か同じ案件の root task id。退避にも即時条件が適用され、長い集約は分割される。
+   C の文・版・認可規則を保つ。既存試験と ADR・実装との文面照合で確認する。文書のみの修正なので試験の追加・変更はない。
+
+修正内容:
+- hold の evidence の例を ID に直し、案件全体／root の木と retry の後継という範囲を明記した。不足する証拠の説明は `reason` に書く。
+- CoS 不在の退避にも §6 の即時条件を適用すること、集約が 1,900 文字を超える場合は分割し 1 tick に 1 通ずつ送ることを明記した。
+- レビュー指摘の再照合: ADR A6 と `crates/task-core/src/objective_decisions.rs` の型・`append_tx`、ADR A12 と
+  `crates/task-dispatch/src/dispatcher/cos_chat/fallback.rs` の `required_urgency` を読み、上記の文が一致することを確認した。
+  reviewer_local はコマンドの指定が無いため、この照合と既存試験で確認する。独立 reviewer の再判定自体はこの run では実行していない。
+
+検査（提出時の HEAD で実行。WU の基準は `$CELERIS_WU_BASE`）:
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（vendor の既存の deprecated 警告のみ）。
+- `cargo fmt --all -- --check` → exit 0。
+- `cargo nextest run -p celeris -E 'test(decision_loop_question_skills_v15_carry_the_objective_rules)'` → exit 0、1 passed・856 skipped。
+- 受け入れ条件 2 の版一致コマンド（上記）→ exit 0、triage と example は 15。
+- `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check` → 各 exit 0。
+- `git diff --check` → exit 0。差分は skill 2 file と本記録だけ。C の箇条・metadata.version・policy_version は変更していない。
+- `bash scripts/dev/test-affected.sh` → exit 0。repo-health pass・fail_grade=0。WU 差分に変更 crate が無いため crate 試験は対象なし（skill の既存試験は上記で別途実行）。
+
 ## 未解決事項
 
 - `docs/ops/project-controller.md` §3 の checklist は `cos-operator` 7・`cos-inbox-triage` 11 の時点の文のまま（この unit の範囲外。版の正本は

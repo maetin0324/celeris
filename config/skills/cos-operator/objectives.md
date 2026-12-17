@@ -2,7 +2,7 @@
 
 root の完了のまとめの入力（daemon の `root task が完了しました。下は DB と進捗ファイルから決定的に集めた事実です。…`）を受けたとき、
 受信箱の照合に `objective_decided`・`objective_reevaluate` が出たとき、CoS が root を起票するときに読む。
-契約の正本は [ADR 2026-12-16-objective-decision-loop](../../../agent-docs/adr/2026-12-16-objective-decision-loop.md) の D1〜D4 と付記 A1・A10・A11。
+契約の正本は [ADR 2026-12-16-objective-decision-loop](../../../agent-docs/adr/2026-12-16-objective-decision-loop.md) の D1〜D4 と付記 A1・A6・A10・A11。
 食い違えば ADR が優先する。受信箱の件の側の規則は skill `cos-inbox-triage` §13。
 
 ## 提案ゼロが正常（D1）
@@ -29,13 +29,14 @@ root の完了のまとめの入力（daemon の `root task が完了しまし�
 |---|---|---|
 | `integrate` | 既存の task に統合する | `refs` にその task id（同じ案件の task。他の案件は 422）。同じ run で `task.comment` に何を統合したかを書く |
 | `adopt` | 起票を認める（調査・再計画・修正の root） | `reason` に判断の材料（下）。この判断の id が起票の `basis` になる |
-| `hold` | 条件付き保留 | `reevaluate_when`（`{"kind":"fingerprint","value":"<指紋>"}`・`{"kind":"evidence","value":"<何が出たら>"}`・`{"kind":"deadline","value":"<RFC 3339>"}`） |
+| `hold` | 条件付き保留 | `reevaluate_when`（`{"kind":"fingerprint","value":"<指紋>"}`・`{"kind":"evidence","value":"<判断の project_id または同じ案件の root の task id>"}`・`{"kind":"deadline","value":"<RFC 3339>"}`） |
 | `reject` | 棄却 | `reason` |
 | `close` | 目的の達成で終了 | `refs` に達成条件と証拠の参照（facts の合格の条件の番号・reviewer の verdict・成果物）。CoS の自己申告では閉じない |
 
+- `evidence.value` は証拠を見る範囲の ID。判断の `project_id` なら案件全体、同じ案件の root の task id ならその木と retry の後継の新しい証拠を見る（付記 A6）。自由文・他案件の ID・子 task の ID は使わない。足りない証拠の説明は `reason` に書く。
 - facts の求めに対応する: 「要判断（adopt か hold）」（不合格の条件・未解決事項・障害がある。提案ゼロでも）→ `adopt` か `hold`。
   「達成（close を記録）」（全条件が合格で未解決事項なし）→ `close`。「未確認（達成とも未達とも決められない）」→ 達成と扱わず、
-  `hold`（再評価条件に不足の記録）か調査の `adopt`。「再評価」（`hold` の `reevaluate_when` に当たった）→ `adopt` か `reject`。
+  `hold`（不足している証拠を `reason` に書き、`reevaluate_when` に上の形式で再評価条件を指定）か調査の `adopt`。「再評価」（`hold` の `reevaluate_when` に当たった）→ `adopt` か `reject`。
 - `fingerprints` に、この判断が答えた指紋を全部入れる: 提案 `proposal:<task の先頭 12 字>:p<番号>`、完了 `root_done:<task id>`、失敗の署名、
   `followups.json` の件名。facts の「この root の指紋」の行をそのまま写す。
 - `reason` は人が読む文。統括 CoS が `adopt` を記録するときは、研究を遅らせる影響と改善の価値を比べた根拠として (1) 止まっている研究の

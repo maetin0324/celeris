@@ -302,8 +302,9 @@ v15 で足した規則（ADR 2026-12-16-objective-decision-loop。詳細は §13
   （escalate なら、あなたの文面が 1 回だけ送られる）。送られた後の判定は 409 で、記録だけ残り送り直されない。
 - 文面は notifier が「CoS から判断のお願い」・要点・選択肢・推奨と理由・止まっている範囲・web へのリンク・
   「回答はリンク先で」で組む。summary は短く（本文全体で 1,900 文字以内に収まるように）。
-- 日次の集約と即時（v15、ADR 2026-12-16-objective-decision-loop D5）: `urgency = daily` の件・CoS 不在の退避・root の完了の要約は
-  `[notify] digest_schedule`（既定 `0 0 * * *`、UTC）の時刻に、目的（`objective_key`）ごとに並べた 1 通で届く。`immediate` の件だけが
+- 日次の集約と即時（v15、ADR 2026-12-16-objective-decision-loop D5）: `urgency = daily` の件（CoS 不在の退避も含む）・root の完了の要約は
+  `[notify] digest_schedule`（既定 `0 0 * * *`、UTC）の時刻に、目的（`objective_key`）ごとに並べて届く。1,900 文字を超える場合は分割し、1 tick に 1 通ずつ送る（付記 A12-9）。
+  CoS 不在の退避にも §6 と同じ即時条件を適用する（重大障害の指定種別・期限まで 24 時間以内）。`immediate` の件は日次の時刻を待たず、
   次の tick で 1 件ずつ届く。送った件は再送されない。同じ件は 1 経路だけ（escalation・fallback・operator のどれか 1 つ。
   `cos_notification_routes` の UNIQUE）なので、人と運用者の両方に届くことはない。集約の時刻まで待つのは正常で、
   人に早く届けるために `immediate` を書いたり、同じ件を別の経路で出し直したりしない。

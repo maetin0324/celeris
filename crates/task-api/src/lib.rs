@@ -53,6 +53,7 @@ mod http_io;
 /// ADR-0044 D6（Phase 55）: 案件・途中目標の中止・一時停止・アーカイブ。
 mod human_epoch;
 mod inbox_notifications;
+mod inbox_route;
 mod integrate_task;
 mod integrations;
 /// ADR-0047（Phase 61）: 知識ベース（`~/.local/share/celeris/knowledge` の Markdown が正本）。ツリー・ページ・`_inbox`。
@@ -244,6 +245,10 @@ pub struct ApiSettings {
     pub notify_secret_id: String,
     /// ADR-0037 D3: `[notify] web_base_url`（文面のリンクの根。無ければリンク無し）。
     pub notify_web_base_url: Option<String>,
+    /// ADR 2026-12-16-objective-decision-loop 付記 A12-6: `[notify] digest_schedule`（5 欄の cron 式、UTC）。受信箱の各件の
+    /// `digest_at` を `task_core::notify::next_digest_at` で求める。形の検査（毎日発火）は celeris の config の読み込みが済ませ、
+    /// `ApiState::new` は式を読むだけ（読めなければ `ApiError::DigestSchedule`）。
+    pub notify_digest_schedule: String,
     /// ADR-0040 D6（Phase 48）: `[selfdeploy] releases_dir` を読む係（celeris が渡す。task-api は
     /// リリースのファイル規約を知らない）。`None` なら `GET /releases` は空、昇格は 409。
     pub releases: Option<SharedReleaseSource>,
@@ -354,6 +359,7 @@ impl std::fmt::Debug for ApiSettings {
             .field("memory_dir", &self.memory_dir)
             .field("notify_secret_id", &self.notify_secret_id)
             .field("notify_web_base_url", &self.notify_web_base_url)
+            .field("notify_digest_schedule", &self.notify_digest_schedule)
             .field("releases", &self.releases.as_ref().map(|_| "<source>"))
             .field("release", &self.release)
             .field("mode", &self.mode)
@@ -388,6 +394,9 @@ pub enum ApiError {
     Serve(#[source] std::io::Error),
     #[error("API startup task failed: {0}")]
     Startup(String),
+    /// A12-6: `[notify] digest_schedule` が cron 式として読めない。
+    #[error("[notify] digest_schedule: {0}")]
+    DigestSchedule(String),
 }
 
 /// `/api/v1` の全エンドポイントと共通の検査（Host / 認証 / Origin / Content-Type / 本文サイズ）を持つルータ。

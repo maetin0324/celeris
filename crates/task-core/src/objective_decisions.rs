@@ -189,8 +189,9 @@ pub fn adopted_root_key(project_id: &str, decision_id: &str) -> String {
     format!("{ADOPTED_ROOT_KEY_PREFIX}{project_id}:{decision_id}")
 }
 
-/// `^(outcome|incident|goal):[A-Za-z0-9-]{1,64}$`
-fn is_objective_key(key: &str) -> bool {
+/// `^(outcome|incident|goal):[A-Za-z0-9-]{1,64}$`。台帳の行の検証と、人への質問の packet の `objective_key` の検査
+/// （`task_api::cos::inbox::human_packet`、ADR 付記 A12-4）が共に使う。
+pub fn is_objective_key(key: &str) -> bool {
     let Some((prefix, rest)) = key.split_once(':') else {
         return false;
     };

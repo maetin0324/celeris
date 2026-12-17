@@ -5,19 +5,19 @@
 //! 2026-10-30-cos-review-open-waits D3); no second packet type. `to = operator` is never checked here
 //! (D5: the operator route takes the route row only).
 //!
-//! Temporary copies (A12-1・A12-3・A12-4 place them in `task_core`, outside this WorkUnit's paths):
-//! [`Urgency`] and [`immediate_allowed`] are `task_core::notify::{Urgency, immediate_allowed}` of the
-//! digest-core WorkUnit, and [`is_objective_key`] is `task_core::objective_decisions::is_objective_key`
-//! (private there). Removal: the inbox-route WorkUnit of the same task (it depends on packet and
-//! digest-core and owns `crates/task-api`) replaces them with the `task_core` items and deletes these.
+//! The urgency and its condition are `task_core::notify::{Urgency, immediate_allowed}` (A12-1・A12-3) and
+//! the objective key's shape is `task_core::objective_decisions::is_objective_key` (A12-4); this module
+//! only applies them to the packet.
 
 use serde::{Deserialize, Serialize};
 use task_core::cos_inbox::CosInboxItem;
+use task_core::notify::{Urgency, immediate_allowed};
+use task_core::objective_decisions::is_objective_key;
 use task_core::store::SqliteStore;
 use task_ops::human_inbox::InboxItem;
 use task_ops::objective_ledger::{SettledObjective, question_settled};
+use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use time::{Duration, OffsetDateTime};
 
 use super::{EscalationPacket, unprocessable};
 use crate::problem::{ApiProblem, store_problem};
@@ -34,50 +34,9 @@ pub enum OnNoAnswer {
     Close,
 }
 
-/// A12-1: `daily` waits for the digest; `immediate` is sent at once (only under A12-3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Urgency {
-    Daily,
-    Immediate,
-}
-
-/// A12-3: `InboxKind::as_str` of the failures whose neglect stops other tasks.
-pub(crate) const IMMEDIATE_SOURCE_KINDS: &[&str] = &[
-    "disk_full",
-    "unroutable",
-    "stalled",
-    "project_stalled",
-    "review_resync_halted",
-    "cluster_login",
-];
-
-/// A12-3: how close a deadline makes a question imminent.
-const IMMEDIATE_WINDOW: Duration = Duration::hours(24);
-
-/// A12-3: `immediate` is allowed for a listed failure or a deadline within 24 hours.
-pub(crate) fn immediate_allowed(
-    source_kind: &str,
-    deadline: Option<OffsetDateTime>,
-    now: OffsetDateTime,
-) -> bool {
-    deadline.is_some_and(|d| d - now <= IMMEDIATE_WINDOW)
-        || IMMEDIATE_SOURCE_KINDS.contains(&source_kind)
-}
-
 /// Present and not only blanks.
 fn text(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
-}
-
-/// D2: `^(outcome|incident|goal):[A-Za-z0-9-]{1,64}$`.
-fn is_objective_key(key: &str) -> bool {
-    let Some((prefix, rest)) = key.split_once(':') else {
-        return false;
-    };
-    matches!(prefix, "outcome" | "incident" | "goal")
-        && (1..=64).contains(&rest.len())
-        && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// A12-4: the `to = human` checks, after the shared ones of `validate_packet`. `source` gives the
@@ -178,45 +137,5 @@ pub(super) fn check(
             serde_json::to_string(&d.entry.reevaluate_when).unwrap_or_default(),
             d.entry.reason
         ))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(hours: i64) -> OffsetDateTime {
-        OffsetDateTime::from_unix_timestamp(1_790_000_000).expect("time") + Duration::hours(hours)
-    }
-
-    /// A12-3: the listed failures go out at once without a deadline; other kinds need one within 24 h.
-    #[test]
-    fn decision_loop_question_immediate_allowed_by_kind_or_deadline() {
-        for kind in IMMEDIATE_SOURCE_KINDS {
-            assert!(immediate_allowed(kind, None, at(0)), "{kind}");
-        }
-        for kind in [
-            "decision",
-            "question",
-            "failed",
-            "draft_accept",
-            "release_unpromoted",
-        ] {
-            assert!(!immediate_allowed(kind, None, at(0)), "{kind}");
-            assert!(!immediate_allowed(kind, Some(at(25)), at(0)), "{kind}");
-            assert!(immediate_allowed(kind, Some(at(24)), at(0)), "{kind}");
-            assert!(immediate_allowed(kind, Some(at(1)), at(0)), "{kind}");
-        }
-    }
-
-    #[test]
-    fn decision_loop_question_objective_key_shape() {
-        for ok in ["goal:a", "incident:nfs-git-stall", "outcome:01MA0AD5A8CJ"] {
-            assert!(is_objective_key(ok), "{ok}");
-        }
-        let long = format!("goal:{}", "a".repeat(65));
-        for bad in ["goal:", "task:01ABC", "goal:a b", "goal", long.as_str()] {
-            assert!(!is_objective_key(bad), "{bad}");
-        }
     }
 }

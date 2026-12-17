@@ -2234,6 +2234,7 @@ export type EscalationAudit = {
 };
 
 export type EscalationOption = {
+  "consequence"?: string | null;
   "detail"?: string | null;
   "key": string;
   "label": string;
@@ -2241,13 +2242,18 @@ export type EscalationOption = {
 
 export type EscalationPacket = {
   "background"?: string | null;
+  "deadline_at"?: string | null;
+  "decide_now_reason"?: string | null;
+  "objective_key"?: string | null;
   "on_answer"?: string | null;
+  "on_no_answer"?: OnNoAnswer | null;
   "options": Array<EscalationOption>;
   "recommendation_reason": string;
   "recommended"?: string | null;
   "reserved_options"?: Array<string>;
   "summary": string;
   "to": Addressee;
+  "urgency"?: Urgency | null;
   "web_path": string;
 };
 
@@ -3608,6 +3614,7 @@ export type InboxItem = {
   "blocking": InboxBlocking;
   "created_at": string;
   "detail"?: string | null;
+  "digest_at"?: string | null;
   "due_at"?: string | null;
   "id": string;
   "kind": InboxKind;
@@ -3615,8 +3622,10 @@ export type InboxItem = {
   "options": Array<InboxOption>;
   "project_id"?: string | null;
   "recommended"?: string | null;
+  "route"?: string | null;
   "task"?: TaskRef | null;
   "title": string;
+  "urgency"?: Urgency | null;
 };
 
 export type InboxKind = "decision" | "plan_gate" | "phase_gate" | "authorization" | "browser_wait" | "question" | "acceptance_check" | "draft_accept" | "project_plan" | "failed" | "unroutable" | "cluster_login" | "credential_wait" | "disk_full" | "delivery_skipped" | "delivery_prepare_failed" | "integration_request" | "unintegrated" | "stalled" | "project_stalled" | "human_wait_aging" | "release_unpromoted" | "task_unscheduled" | "review_resync_halted" | "health_repeat" | "dependents_reopened" | "script_control";
@@ -4437,6 +4446,8 @@ export type NotifyView = {
 };
 
 export type OnChildFailure = "retry_then_ask" | "ignore";
+
+export type OnNoAnswer = "hold" | "recommended" | "close";
 
 export type OperationBody = {
   "basis"?: DelegatedBasis | null;
@@ -7062,6 +7073,8 @@ export type UnreadCountView = {
   "events": number;
   "unread": number;
 };
+
+export type Urgency = "daily" | "immediate";
 
 export type Usage = {
   "cache_creation_tokens"?: number | null;

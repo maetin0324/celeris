@@ -223,6 +223,15 @@ impl Notification {
 
 // ---- ADR 2026-12-16-objective-decision-loop A12: 人への質問の即時と日次の集約 ----
 
+/// A12-6: 受信箱の 1 件の `cos_notification_routes` の行（[`SqliteStore::notification_routes_of`]）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotificationRoute {
+    /// `escalation` | `fallback` | `operator`（migration 0124 の CHECK）。
+    pub route: String,
+    /// その経路の outbox の行。`operator` は行を作らないので `None`。
+    pub notification: Option<Notification>,
+}
+
 /// 人への質問を届ける速さ（A12-1）。CoS の packet の `urgency` と outbox の本文 JSON の `urgency` で同じ綴り。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -485,6 +494,49 @@ impl SqliteStore {
         ).optional()?;
         raw.map(|value| parse_rfc3339(&value)).transpose()
     }
+    /// ADR 2026-12-16-objective-decision-loop 付記 A12-6: 受信箱の件 `(source_kind, source_key, source_revision)`
+    /// （dispatcher の取り込みの鍵。`InboxKind::as_str`・`InboxItem.id`・`InboxItem.created_at`）ごとの
+    /// `cos_notification_routes.route` と、その outbox の行（`operator` の経路は行を作らないので `None`）。
+    /// triage の item が無い件と経路がまだ無い件は `None`。戻り値は `sources` と同じ順。read の接続で読むだけ。
+    pub fn notification_routes_of(
+        &self,
+        sources: &[(&str, &str, &str)],
+    ) -> Result<Vec<Option<NotificationRoute>>, StoreError> {
+        self.with_read_conn(|conn| {
+            let mut route = conn.prepare(
+                "SELECT r.route,r.notification_id FROM cos_inbox_items i \
+                 JOIN cos_notification_routes r ON r.item_id=i.id \
+                 WHERE i.source_kind=?1 AND i.source_key=?2 AND i.source_revision=?3 \
+                 ORDER BY i.created_at DESC,i.id DESC LIMIT 1",
+            )?;
+            let mut row = conn.prepare(&format!("{SELECT_NOTIFICATION} WHERE id=?1"))?;
+            let mut out = Vec::with_capacity(sources.len());
+            for (kind, key, revision) in sources {
+                let found = route
+                    .query_row(params![kind, key, revision], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                    })
+                    .optional()?;
+                let Some((name, notification_id)) = found else {
+                    out.push(None);
+                    continue;
+                };
+                let notification = match notification_id {
+                    Some(id) => row
+                        .query_row([id], row_to_notification)
+                        .optional()?
+                        .transpose()?,
+                    None => None,
+                };
+                out.push(Some(NotificationRoute {
+                    route: name,
+                    notification,
+                }));
+            }
+            Ok(out)
+        })
+    }
+
     /// まだ決着していない行（`ok IS NULL`）を古い順に返す（次に送る対象）。
     pub fn notification_pending(&self) -> Result<Vec<Notification>, StoreError> {
         let conn = self.lock()?;

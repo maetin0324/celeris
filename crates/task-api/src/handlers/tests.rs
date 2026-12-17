@@ -108,6 +108,7 @@ fn state_rx(
         memory_dir: None,
         notify_secret_id: task_core::DEFAULT_WEBHOOK_SECRET_ID.to_string(),
         notify_web_base_url: None,
+        notify_digest_schedule: "0 0 * * *".into(),
         releases: None,
         integration_releases_dir: None,
         release: "dev".to_string(),

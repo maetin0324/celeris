@@ -367,6 +367,7 @@ pub fn settings(
         memory_dir: options.memory_dir,
         notify_secret_id: options.notify_secret_id,
         notify_web_base_url: options.notify_web_base_url,
+        notify_digest_schedule: "0 0 * * *".into(),
         releases: options.releases,
         integration_releases_dir: options.integration_releases_dir,
         release: options.release,

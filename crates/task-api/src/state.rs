@@ -119,6 +119,8 @@ pub(crate) struct Inner {
     pub(crate) notify_secret_id: String,
     /// ADR-0037 D3: `[notify] web_base_url`。
     pub(crate) notify_web_base_url: Option<String>,
+    /// A12-6: `[notify] digest_schedule` を読んだ式（受信箱の `digest_at`）。
+    pub(crate) notify_digest_schedule: task_core::cron::CronSchedule,
     /// ADR-0040 D6（Phase 48）: `[selfdeploy] releases_dir` を読む係（celeris が渡す）。`None` なら
     /// `GET /releases` は空、`POST /releases/{sha12}/promote` は 409。
     pub(crate) releases: Option<crate::releases::SharedReleaseSource>,
@@ -164,6 +166,12 @@ impl ApiState {
         settings: ApiSettings,
         daemon: watch::Receiver<Option<DaemonSnapshot>>,
     ) -> Result<Self, ApiError> {
+        let notify_digest_schedule = settings
+            .notify_digest_schedule
+            .parse::<task_core::cron::CronSchedule>()
+            .map_err(|e| {
+                ApiError::DigestSchedule(format!("{:?}: {e}", settings.notify_digest_schedule))
+            })?;
         let store = SqliteStore::open_with(
             &settings.db_path,
             StoreOptions {
@@ -203,6 +211,7 @@ impl ApiState {
             memory_dir: settings.memory_dir,
             notify_secret_id: settings.notify_secret_id,
             notify_web_base_url: settings.notify_web_base_url,
+            notify_digest_schedule,
             releases: settings.releases,
             integration_releases_dir: settings.integration_releases_dir,
             release: settings.release,

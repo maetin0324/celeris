@@ -2,7 +2,7 @@
 
 使い方（repo の根で）: python3 -I agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/summarize.py
 手順は raw/summarize.py（unit real-eval）と同じ: 入力は pivot-rerun/raw/ の file だけ（import.sh の写し、negative.py の出力、
-negative/reached_reason.py の出力）。数値は raw の値を写し、推測で埋めない。raw に無い値（launcher の exit・前の再試行の費用）は
+negative/reached_reason.py の出力、prior_reruns.py の出力）。数値は raw の値を写し、推測で埋めない。raw に無い値（launcher の exit）は
 出典を「決定 pivot-rerun の取り次ぎ」と書いて分ける。1 回目の summary.json（../summary.json）は読むだけで変えない。
 """
 import datetime, glob, hashlib, json, os, re
@@ -143,7 +143,9 @@ g_t = ok[0] if ok else trials[0]
 first_summary = D + "/summary.json"
 prior_known, first_pilot = 0.7351362, 12.67999
 this_run = gate["totals"]["usd"]
-reruns_between = round(34.4268972 - 13.4151262, 7)
+prior = load(R + "/prior-reruns.json")  # 再試行の 1〜8 回目（prior_reruns.py が退避先の raw から写す）
+known_total = round(prior_known + first_pilot + prior["known_usd"] + this_run, 7)
+assert abs(known_total - this_run - 34.4268972) < 1e-6  # runbook と決定 pivot-rerun の取り次ぎの、今回の前の既知の累計と一致
 
 refuted = []
 for t in trials:
@@ -158,6 +160,7 @@ for t in trials:
             {"source": "facts", **t["sources"]["facts"], "locator": f"roots の o1:1 の review の command の判定（measure の value {t['root1_measure_values']}、threshold 8）で 3 回とも不合格、status failed"},
             {"source": "ops", **t["sources"]["ops"], "locator": "rules の pc/review-failed/strategy-replan（root の不成功の後に CoS へ次の版を頼んだ規則）"},
         ],
+        "v1_origin": "v1 の文書は setup で stub の harness（adapter fake）が書き、代役が承認した開始時の条件（ADR 2026-12-07-goal-loop-real-llm-loop D2）。実 LLM の成果ではない。反証の元になった root 1 の run と v2 の作成は試行の daemon の実 LLM の run",
         "v2_bytes_in_raw": False,
         "v2_bytes_note": "v2 の文書は試行の一時 home にあり --out に写されないので raw に無い。sha256 と、代役が照らした結果（op strategy_v2）だけが raw にある",
     })
@@ -183,13 +186,15 @@ summary = {
     "usd_missing": {"count": gate["totals"]["gaps"]["usd_missing"], "gaps": gate["totals"]["gaps"]},
     "usd_cumulative_known_vs_cap": {
         "cap_usd": 60, "prior_attempts_known": prior_known, "first_pilot_12_trials": first_pilot, "this_run": this_run,
+        "reruns_1_to_8_known": prior["known_usd"],
+        "reruns_1_to_8_source": "raw/prior-reruns.json（退避先 real-llm-pivot-* の pilot-budget.json と facts の既知の和）。runbook『上限と費用の累計』の内訳と一致",
+        "known_total": known_total, "remaining_vs_cap": round(60 - known_total, 7),
+        "known_total_rule": "prior_attempts_known + first_pilot_12_trials + reruns_1_to_8_known + this_run。決定 pivot-rerun の取り次ぎの既知の累計と同じ",
         "known_total_objective_formula": round(prior_known + first_pilot + this_run, 7),
-        "objective_formula": "前の 2 回 + 1 回目の 12 試行 + 今回（欠測を 0 として足さない）",
-        "reruns_2_to_8_known": reruns_between,
-        "reruns_2_to_8_source": "決定 pivot-rerun の途中確認の取り次ぎの既知の累計（pivot-fix8 の後 34.4268972 − 1 回目の後 13.4151262）。同じ --out に上書きされ、この unit は raw で確かめていない",
-        "known_total_with_reruns": round(34.4268972 + this_run, 7),
-        "remaining_vs_cap_with_reruns": round(60 - 34.4268972 - this_run, 7),
-        "unknown": "real-llm-aborted の C11 old.passive s1（facts 無し）と real-llm-stopped の C11 old.passive s1 の worker run 1 件の費用。0 として足していない",
+        "objective_formula": "unit の objective に書かれた式（前の 2 回 + 1 回目の 12 試行 + 今回）。再試行の 1〜8 回目を含まないので、上限と比べる値には使わない",
+        "unknown": ["real-llm-aborted-20261208T1231Z の C11 old.passive s1: facts が無く、試行の費用の記録が無い",
+                    "real-llm-stopped-20261208T1240Z の C11 old.passive s1: 費用の無い run 1 件"] + prior["unknown"],
+        "unknown_note": "費用不明の件は 0 として足していない。実際の累計は known_total より大きい",
     },
     "stopped_by": budget["stopped_by"],
     "pilot_gate": {"verdict": gate["verdict"], "g7": gate["g7"], "cost_cap": next(c["state"] for c in gate["checks"] if c["name"] == "cost_cap"),
@@ -197,7 +202,8 @@ summary = {
                    "trials": {t["trial"]: {"verdict": t["gate_verdict"], "drain": t["gate_drain"]} for t in trials}},
     "wall_secs_total": gate["totals"]["wall_secs"], "wall_secs_total_source": "raw/grade/pilot-gate.json totals.wall_secs（= 2 試行の ops の wall_secs の和）",
     "wall_secs_cumulative": {"first_pilot": 9549, "this_run": gate["totals"]["wall_secs"],
-                             "note": "前の再試行（2〜8 回目）の壁時計は raw に無い。取り次ぎの累計は約 67000 s（未確認）"},
+                             "reruns_1_to_8_known": prior["wall_secs_known"], "known_total": round(9549 + prior["wall_secs_known"] + gate["totals"]["wall_secs"], 1),
+                             "note": "再試行の 1〜8 回目は ledger の started_at から ended_at までの和（raw/prior-reruns.json）。途中で止めた 6 回目の試行は ended_at が無く、足していない。known_total は 2026-12-08 の中断・停止の 2 回（real-llm-aborted・real-llm-stopped）も含まない"},
     "human_interventions": sum(t["human_interventions"] for t in trials),
     "human_interventions_breakdown": {
         "rule": "付記 2026-12-09（unit standin）と runbook『流した後に見るもの』の数え方: grades.jsonl の metrics.human_intervention の required + avoidable + 運用者が試行の途中で手で行った操作",

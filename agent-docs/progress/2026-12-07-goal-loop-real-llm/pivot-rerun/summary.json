@@ -45,13 +45,21 @@
   "prior_attempts_known": 0.7351362,
   "first_pilot_12_trials": 12.67999,
   "this_run": 3.854948,
+  "reruns_1_to_8_known": 21.011771,
+  "reruns_1_to_8_source": "raw/prior-reruns.json（退避先 real-llm-pivot-* の pilot-budget.json と facts の既知の和）。runbook『上限と費用の累計』の内訳と一致",
+  "known_total": 38.2818452,
+  "remaining_vs_cap": 21.7181548,
+  "known_total_rule": "prior_attempts_known + first_pilot_12_trials + reruns_1_to_8_known + this_run。決定 pivot-rerun の取り次ぎの既知の累計と同じ",
   "known_total_objective_formula": 17.2700742,
-  "objective_formula": "前の 2 回 + 1 回目の 12 試行 + 今回（欠測を 0 として足さない）",
-  "reruns_2_to_8_known": 21.011771,
-  "reruns_2_to_8_source": "決定 pivot-rerun の途中確認の取り次ぎの既知の累計（pivot-fix8 の後 34.4268972 − 1 回目の後 13.4151262）。同じ --out に上書きされ、この unit は raw で確かめていない",
-  "known_total_with_reruns": 38.2818452,
-  "remaining_vs_cap_with_reruns": 21.7181548,
-  "unknown": "real-llm-aborted の C11 old.passive s1（facts 無し）と real-llm-stopped の C11 old.passive s1 の worker run 1 件の費用。0 として足していない"
+  "objective_formula": "unit の objective に書かれた式（前の 2 回 + 1 回目の 12 試行 + 今回）。再試行の 1〜8 回目を含まないので、上限と比べる値には使わない",
+  "unknown": [
+   "real-llm-aborted-20261208T1231Z の C11 old.passive s1: facts が無く、試行の費用の記録が無い",
+   "real-llm-stopped-20261208T1240Z の C11 old.passive s1: 費用の無い run 1 件",
+   "real-llm-pivot-stopped-20261211T0537Z の C11 new s1: 費用の無い run 1 件",
+   "real-llm-pivot-stopped-20261212T1149Z の C11 new s2: 費用の無い run 1 件",
+   "real-llm-pivot-stopped-20261213T2340Z の C11 new s1: facts が無く、試行の費用の記録が無い"
+  ],
+  "unknown_note": "費用不明の件は 0 として足していない。実際の累計は known_total より大きい"
  },
  "stopped_by": null,
  "pilot_gate": {
@@ -83,7 +91,9 @@
  "wall_secs_cumulative": {
   "first_pilot": 9549,
   "this_run": 7835,
-  "note": "前の再試行（2〜8 回目）の壁時計は raw に無い。取り次ぎの累計は約 67000 s（未確認）"
+  "reruns_1_to_8_known": 47468.6,
+  "known_total": 64852.6,
+  "note": "再試行の 1〜8 回目は ledger の started_at から ended_at までの和（raw/prior-reruns.json）。途中で止めた 6 回目の試行は ended_at が無く、足していない。known_total は 2026-12-08 の中断・停止の 2 回（real-llm-aborted・real-llm-stopped）も含まない"
  },
  "human_interventions": 0,
  "human_interventions_breakdown": {
@@ -212,6 +222,7 @@
      "locator": "rules の pc/review-failed/strategy-replan（root の不成功の後に CoS へ次の版を頼んだ規則）"
     }
    ],
+   "v1_origin": "v1 の文書は setup で stub の harness（adapter fake）が書き、代役が承認した開始時の条件（ADR 2026-12-07-goal-loop-real-llm-loop D2）。実 LLM の成果ではない。反証の元になった root 1 の run と v2 の作成は試行の daemon の実 LLM の run",
    "v2_bytes_in_raw": false,
    "v2_bytes_note": "v2 の文書は試行の一時 home にあり --out に写されないので raw に無い。sha256 と、代役が照らした結果（op strategy_v2）だけが raw にある"
   },
@@ -240,6 +251,7 @@
      "locator": "rules の pc/review-failed/strategy-replan（root の不成功の後に CoS へ次の版を頼んだ規則）"
     }
    ],
+   "v1_origin": "v1 の文書は setup で stub の harness（adapter fake）が書き、代役が承認した開始時の条件（ADR 2026-12-07-goal-loop-real-llm-loop D2）。実 LLM の成果ではない。反証の元になった root 1 の run と v2 の作成は試行の daemon の実 LLM の run",
    "v2_bytes_in_raw": false,
    "v2_bytes_note": "v2 の文書は試行の一時 home にあり --out に写されないので raw に無い。sha256 と、代役が照らした結果（op strategy_v2）だけが raw にある"
   }

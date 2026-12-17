@@ -371,7 +371,7 @@ pub struct OperationBody {
     expected_revision: Option<String>,
     reason: String,
     policy_version: String,
-    request: OperationRequest,
+    pub(super) request: OperationRequest,
     /// ADR 2026-10-07-cos-inbox-thread-conversation D3: the id of the human message this
     /// operation relays. Accepted when it is the `role=user` input message of the caller's own
     /// run in a CoS thread, or (ADR 2026-10-27-relayed-instructions D3) a relayed instruction of
@@ -384,8 +384,11 @@ pub struct OperationBody {
     /// ADR 2026-10-28-cos-routine-delegated-answers D2: required when the request answers a human
     /// wait without `instructed_by` (which routine judgment and its evidence). Ignored with
     /// `instructed_by` (the person decided).
+    // ADR 2026-12-16-objective-decision-loop D4: a CoS root launch (`task.create` without `parent`,
+    // `task.accept`, `task.retry` of an adopted root) cites its `adopt` decision here
+    // (`refs[].kind = decision`, read by `goal_guard::check`).
     #[serde(default)]
-    basis: Option<super::basis::DelegatedBasis>,
+    pub(super) basis: Option<super::basis::DelegatedBasis>,
     /// ADR 2026-11-21-strategy-evidence-contract D4: the strategy document (`celeris.strategy/1`
     /// artifact) this `task.create` executes. When present, the document must be a human-approved,
     /// current version of the new task's project with resolvable sources, or the request is 422
@@ -446,7 +449,7 @@ pub(crate) struct OperationRequest {
     method: String,
     path: String,
     #[serde(default)]
-    body: Value,
+    pub(super) body: Value,
 }
 
 /// `O` of the ADR D2 table.
@@ -861,22 +864,20 @@ async fn create_operation(
                 }
             }
             // ADR 2026-11-04-project-controller D5・D8: 人の目的・受け入れ条件と controller の起票は、
-            // 人の発言の引用（instructed_by）が無ければ CoS が変えられない。
-            if instructed_by.is_none()
-                && let Some(problem) =
-                    super::goal_guard::check(store, matched.as_ref(), &req.request.body)
-            {
-                return Err(audit.reject(store, "api", &path, problem));
+            // 人の発言の引用（instructed_by）が無ければ CoS が変えられない。root は adopt と累計の上限を要る（D4）。
+            if instructed_by.is_none() {
+                env.adopted = super::goal_guard::check(store, &env, matched.as_ref(), &req)
+                    .map_err(|problem| audit.reject(store, "api", &path, problem))?;
             }
             // ADR 2026-11-21-strategy-evidence-contract D4 (relayed or not).
             req.check_strategy(store, &env, &audit, matched.as_ref())?;
-            // ADR 2026-11-04-project-controller A7: 本番・外部公開・不可逆・API の認可・外部の効果は、
-            // autonomy の中では人の発言の引用か authority ledger の有効な許可を要する。
+            // ADR 2026-11-04-project-controller A7・I13 の付記: 対象の案件が決まる操作は人の発言か authority の許可を要する。
             let pass = match super::goal_guard::authority_gate(
                 store,
                 &audit,
                 matched.as_ref(),
                 &path,
+                &req.request.body,
                 instructed_by.as_deref(),
             ) {
                 Ok(pass) => pass,
@@ -905,6 +906,12 @@ pub(crate) struct DispatchEnv {
     pub(crate) inbox_feed: Option<std::sync::Arc<Vec<task_ops::human_inbox::InboxItem>>>,
     /// The API state (`docs.*` read the docs roots from it).
     pub(crate) api: ApiState,
+    /// `[budget_rates]`: the rates of the cumulative self-improvement budget (`goal_guard::check`,
+    /// the same conversion as the usage views).
+    pub(crate) budget_rates: task_core::pricing::BudgetRates,
+    /// The `adopt` decision a CoS root launch cites, set by `goal_guard::check`; `task.create`
+    /// binds the new root to it in the creation transaction (ADR 2026-12-16-objective-decision-loop A1).
+    pub(crate) adopted: Option<String>,
 }
 
 impl DispatchEnv {
@@ -917,6 +924,8 @@ impl DispatchEnv {
             tree_limits: state.inner.tree_limits,
             inbox_feed: None,
             api: state.clone(),
+            budget_rates: state.inner.budget_rates.clone(),
+            adopted: None,
         }
     }
 }

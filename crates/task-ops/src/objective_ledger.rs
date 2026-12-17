@@ -5,13 +5,15 @@
 //! - 保留が扱い済みかは、同じ鍵の新しい判断があるかだけで決める（前回の見直しの時刻などの外の時刻を持たない。付記 A5）。
 //! - 指紋を組み立てるのは [`fingerprint_of`] だけ。鍵は既存のもの（D2）で、ここで新しい識別子を作らない。
 //! - store を読むのは [`item_fingerprints`]・[`item_objectives`]（受信箱の件の照合。`triage_match` が呼ぶ）と
-//!   [`review_due_lines`]（定期の見直しの節。`cos_chat::review` が呼ぶ）、両方が使う [`evidence_scopes`] だけ。
+//!   [`review_due_lines`]（定期の見直しの節。`cos_chat::review` が呼ぶ）、両方が使う [`evidence_scopes`]、
+//!   CoS の retry の門（`task_api::cos::goal_guard`。付記 A9）が呼ぶ [`adopted_lineage_contains`] だけ。
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 use task_core::objective_decisions::{
-    ObjectiveDecision, ObjectiveDecisionKind as Kind, ReevaluateWhen, list_for_project,
+    ObjectiveDecision, ObjectiveDecisionKind as Kind, ReevaluateWhen, adopted_lineage,
+    list_for_project,
 };
 use task_core::store::{SqliteStore, StoreError};
 use task_core::{CreatedOrigin, Event, Status, Task, TaskId};
@@ -580,3 +582,14 @@ pub use review_due::review_due_lines;
 #[cfg(test)]
 #[path = "objective_ledger/tests.rs"]
 mod tests;
+
+/// 付記 A9: task `id` が案件の `adopt` 由来の集合（付記 A2。[`adopted_lineage`] が導く）に入るか。読むだけで何も書かない。
+/// task-core は crate の外に読みの接続を公開しないので、公開の transaction の helper（`write_tx`）の中で読む（付記 A2 の
+/// 「既存の公開の transaction の helper と読みの接続を使う」）。
+pub fn adopted_lineage_contains(
+    store: &SqliteStore,
+    project_id: &str,
+    id: TaskId,
+) -> Result<bool, StoreError> {
+    store.write_tx(|tx| Ok(adopted_lineage(tx, project_id)?.contains(id)))
+}

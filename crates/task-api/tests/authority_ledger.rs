@@ -1184,16 +1184,26 @@ async fn authority_ledger_changes_go_through_cos_operations() {
     );
 }
 
-/// 状態行が無い・`off` の案件はこの機構が無い時と同じ（I13）。ledger に行は増えない。
+/// I13 の付記（ADR 2026-12-16-objective-decision-loop D4）: 状態行が無い・`off` の案件でも、対象の案件が決まる操作は
+/// 門を通る。許可が無ければ断られ、`destructive` の許可で通り、監査が残る（旧い試験は「門の外のまま」を確かめていた）。
 #[tokio::test]
-async fn authority_ledger_off_project_is_unchanged() {
+async fn authority_ledger_off_project_is_gated_too() {
     for mode in [None, Some(ControllerMode::Off)] {
         let c = cos_with(mode, "pilot:a7").await;
         let cancel = format!("/api/v1/projects/{}/cancel", c.project);
-        let ok = c.op("off-1", "POST", &cancel, json!(null)).await;
+        let refused = c.op("off-1", "POST", &cancel, json!(null)).await;
+        assert_problem(&refused, 422, "irreversible_requires_human");
+        let grant = c.grant("destructive", 1).await;
+        let ok = c.op("off-2", "POST", &cancel, json!(null)).await;
         assert_eq!(ok.status.as_u16(), 200, "{}", ok.text());
         assert_eq!(ok.json()["operation"]["state"], "applied");
-        assert_eq!(c.view().await["audit"], json!([]));
+        let audit = c.env.store.authority_audit(&c.project, 10).expect("audit");
+        assert!(
+            audit
+                .iter()
+                .any(|row| row.allow && row.grant_id.as_deref() == Some(grant.as_str())),
+            "{audit:?}"
+        );
     }
 }
 

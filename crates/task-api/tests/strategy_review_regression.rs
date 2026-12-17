@@ -78,6 +78,7 @@ impl World {
             )
             .expect("thread")
             .thread;
+        grant_test_authority(&env.store, &project.id.to_string(), &["launch_root"]);
         let bearer = cos_run_bearer(&env, &thread.id, "regression");
         Self {
             env,

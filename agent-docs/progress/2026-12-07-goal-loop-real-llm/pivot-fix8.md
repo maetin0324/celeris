@@ -327,7 +327,24 @@ repair-1 の後の最終 review は条件 2 の判定 command の spawn の失�
 
 ### 提出時の検査（closeout2）
 
-CLOSEOUT2_CHECKS
+closeout2 の提出時の HEAD（commit「pivot-fix8 closeout2: 旧い欄名 previous_check_failures の文書を直し、記録に repair-1・段 fix2・未解決事項を書く」）で
+実行した。この表を書き足す commit の差はこの記録だけで、文書の 3 検査と範囲の check は表を足した後にも流し直した。基準は `$CELERIS_WU_BASE`。
+
+| command | 結果 |
+|---|---|
+| `bash scripts/dev/test-affected.sh` | exit 0（213 秒。「試験対象の変更なし（docs のみ等）」、repo-health verdict=pass・fail_grade 0・new 0（worsened 3 は optional の警告）、検査器の試験 126 件 OK） |
+| `cargo clippy --workspace -- -D warnings` | exit 0（66 秒） |
+| `cargo fmt --all -- --check` | exit 0（差分なし） |
+| `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` | exit 0（`check-doc-links: ok`、`check-adr-numbers: ok (496 files)`、`progress-index --check: ok`） |
+| `grep -rn previous_check_failures docs/` | 0 件（grep exit 1） |
+| この記録の grep（`本番への移行`・4 つの試験の接頭辞・`exec failed: io error: No such file or directory (os error 2)`・`hide-narrow.md`・`cap-marks.md`・`repair-1`） | exit 0 |
+| 4 つの接頭辞の grep（`crates/`・`control-ts/`・`scripts/dev/long-horizon-pilot/`。final review の条件 1 と同じ形） | exit 0（4 つとも見つかる） |
+| 保護する file の検査（commit「integrate wu/pivot-fix7 (phase pivot-fix7)」と比べて `check_outcome.py`・`pilot_gate.py`・`tests/fixtures/`・`approval-item5.json`・`test_driver_usage.py`・`scripts/dev/goal-loop-eval/` の `git diff --exit-code`） | exit 0（差分なし） |
+| driver.py の `^APPROVAL_SUBJECT` の行を同じ基準と比べる（`diff`） | exit 0（文は同じ。行番号は 477 → 479 に動いた） |
+| `python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py` | exit 0（40 件 OK、26 秒）。1 回目は他の検査と同じ Bash の呼び出しの中で、その呼び出しの 2 分の打ち切りで止まった（どこで時間を使ったかは未確認）。単独で流し直した結果がこの行 |
+| 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"`） | 変更 path は `agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-fix8.md` と `docs/ops/dag-fault-comparison.md` の 2 つ |
+
+`cargo nextest run --workspace` などの全体の試験は release gate だけで流す規則なので流していない。code を変えていないので、test-affected の Rust の対象は無い。
 
 ## 未解決事項
 

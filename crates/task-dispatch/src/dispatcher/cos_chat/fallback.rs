@@ -49,7 +49,7 @@ use task_core::chat::triage::{
     COS_FALLBACK_SUMMARY_PREFIX, CosTriageItemReport,
 };
 use task_core::feed::notice_revision_open;
-use task_core::notify::{Urgency, immediate_allowed};
+use task_core::notify::fallback_urgency;
 
 /// Fixed headline of every fallback (D6).
 pub const COS_FALLBACK_HEADLINE: &str = "CoS 不在のため直接通知";
@@ -246,7 +246,7 @@ pub(super) fn truncate(text: &str, max: usize) -> String {
 }
 
 /// The fixed fallback text and the outbox body (JSON, same envelope as escalation). CoS does not
-/// judge a fallback, so its `urgency` is the deterministic `immediate_allowed` (ADR
+/// judge a fallback, so its `urgency` is the deterministic `fallback_urgency` (ADR
 /// 2026-12-16-objective-decision-loop A12-1 / A12-3): the outage kinds and a wait due within 24 hours
 /// are `immediate`, every other row waits for the daily digest.
 pub(crate) fn fallback_body(
@@ -255,11 +255,6 @@ pub(crate) fn fallback_body(
     source: &FallbackSource,
     now: OffsetDateTime,
 ) -> (String, String) {
-    let urgency = if immediate_allowed(&c.source_kind, source.due_at, now) {
-        Urgency::Immediate
-    } else {
-        Urgency::Daily
-    };
     let options = if source.options.is_empty() {
         "（選択肢なし。web で回答）".to_owned()
     } else {
@@ -278,7 +273,7 @@ pub(crate) fn fallback_body(
     );
     let body = json!({
         "route": "fallback",
-        "urgency": urgency,
+        "urgency": fallback_urgency(&c.source_kind, source.due_at, now),
         "headline": COS_FALLBACK_HEADLINE,
         "item_id": c.item_id,
         "source_kind": c.source_kind,
@@ -491,13 +486,9 @@ impl CosChatLaunch {
             .touching
             .as_ref()
             .and_then(|items| items.get(&c.source_key))
-            .filter(matches)
-            .is_some();
-        if found {
-            return Ok(inbox
-                .touching
-                .as_ref()
-                .and_then(|items| items.get(&c.source_key)));
+            .filter(matches);
+        if found.is_some() {
+            return Ok(found);
         }
         if inbox.full.is_none() {
             inbox.full = Some(by_item_id(self.human_inbox_items(dispatcher, now)?));
@@ -628,10 +619,8 @@ impl CosChatLaunch {
         FallbackSource {
             title: c.summary.clone(),
             summary: notice_text(c, self.store.as_ref()),
-            options: Vec::new(),
-            recommended: None,
             web_path: "/notifications".into(),
-            due_at: None,
+            ..FallbackSource::default()
         }
     }
 

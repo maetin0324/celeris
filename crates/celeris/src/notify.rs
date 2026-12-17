@@ -44,7 +44,7 @@ pub struct NotifyConfig {
     #[serde(default)]
     pub web_base_url: Option<String>,
     /// 通常の質問を 1 通に集約して送る時刻（5 欄の cron 式、UTC 固定。ADR
-    /// 2026-12-16-objective-decision-loop A12-2）。発火の間隔が 24 時間を超える式は読み込みエラー。
+    /// 2026-12-16-objective-decision-loop A12-2）。日・月・曜日が `*` でない式（間隔が 24 時間を超えうる）は読み込みエラー。
     #[serde(default = "default_digest_schedule")]
     pub digest_schedule: String,
 }
@@ -76,16 +76,18 @@ impl Default for NotifyConfig {
 }
 
 impl NotifyConfig {
-    /// `digest_schedule` を読んだ cron 式。読めない式と、日・月・曜日のどれかを絞った式（発火の間隔が
-    /// 24 時間を超える）は誤り。`Config::validate` が読み込みエラーにし、集約の時刻を求める側もこの関数だけで式を読む。
+    /// `digest_schedule` を読んだ cron 式。読めない式と、5 欄の日・月・曜日のどれかが `*` でない式は誤り。3 欄が `*` なら
+    /// 毎日同じ時刻の集合で発火し、連続する発火の間隔は 24 時間以下になる（別名 `@daily` と `1-31` の形も断り、欄の形だけで
+    /// 決める）。`Config::validate` が読み込みエラーにし、集約の時刻を求める側もこの関数だけで式を読む。
     pub fn digest_cron(&self) -> Result<task_core::cron::CronSchedule, String> {
         let schedule: task_core::cron::CronSchedule = self
             .digest_schedule
             .parse()
             .map_err(|e| format!("[notify] digest_schedule: {e}"))?;
-        if !schedule.fires_every_day() {
+        let days = schedule.expr().split_whitespace().skip(2);
+        if !days.eq(["*", "*", "*"]) {
             return Err(format!(
-                "[notify] digest_schedule must fire at least once every day (day, month and weekday must be *): {:?}",
+                "[notify] digest_schedule must fire at least once every day (write 5 fields with * for day, month and weekday): {:?}",
                 self.digest_schedule
             ));
         }

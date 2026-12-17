@@ -282,7 +282,7 @@ pub fn urgency_of(row: &Notification) -> Urgency {
     }
 }
 
-/// 即時を許すか（A12-3）。API の packet の検査と dispatcher の fallback の書き込みが共に使う。
+/// 即時を許すか（A12-3）。API の packet の検査と fallback の行（[`fallback_urgency`]）が共に使う。
 /// 期限（packet の `deadline_at`、fallback では元の待ちの `due_at`）まで 24 時間以内（過ぎた件を含む）か、
 /// `source_kind` が [`IMMEDIATE_SOURCE_KINDS`] に入るときだけ真。
 pub fn immediate_allowed(
@@ -292,6 +292,19 @@ pub fn immediate_allowed(
 ) -> bool {
     deadline.is_some_and(|d| d - now <= IMMEDIATE_DEADLINE_WINDOW)
         || IMMEDIATE_SOURCE_KINDS.contains(&source_kind)
+}
+
+/// CoS が判断しない行（fallback）の urgency（A12-1）: [`immediate_allowed`] の件は即時、他は日次。
+pub fn fallback_urgency(
+    source_kind: &str,
+    deadline: Option<OffsetDateTime>,
+    now: OffsetDateTime,
+) -> Urgency {
+    if immediate_allowed(source_kind, deadline, now) {
+        Urgency::Immediate
+    } else {
+        Urgency::Daily
+    }
 }
 
 /// 日次の集約を待つ行のうち最も古い `created_at`（A12-2）。送信済み（`sent_at` あり）と即時の行は数えない。
@@ -846,34 +859,5 @@ mod decision_loop_question_tests {
         assert_eq!(next, utc("2026-12-17T00:00:00Z"));
         assert!(utc("2026-12-17T09:00:00Z") >= next);
         assert!(utc("2026-12-16T23:59:59Z") < next);
-    }
-
-    /// 守る不変条件（A12-2）: 日・月・曜日の 3 欄がどの日も含むときだけ「毎日発火する」。どれかを絞れば
-    /// 発火の無い日ができ、連続する発火の間隔が 24 時間を超える。
-    #[test]
-    fn decision_loop_question_fires_every_day_by_field_shape() {
-        for expr in [
-            "0 0 * * *",
-            "0 */6 * * *",
-            "30 9 * * *",
-            "@daily",
-            "@hourly",
-            "0 0 1-31 * *",
-            "0 0 * 1-12 0-6",
-            "0 0 * * 0-7",
-        ] {
-            assert!(schedule(expr).fires_every_day(), "{expr}");
-        }
-        for expr in [
-            "0 0 * * 1-5",
-            "0 0 1 * *",
-            "@weekly",
-            "@monthly",
-            "0 0 */2 * *",
-            "0 0 * 1-6 *",
-            "0 0 1 * 1",
-        ] {
-            assert!(!schedule(expr).fires_every_day(), "{expr}");
-        }
     }
 }

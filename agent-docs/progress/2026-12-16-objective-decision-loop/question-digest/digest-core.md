@@ -66,6 +66,7 @@ updated: 2026-12-17
 - `digest-core repro（欄の形）: digest_schedule は 5 欄で日・月・曜日が * の式だけを通すことを確かめる（直す前の code は 1-31 と別名を通して落ちる）`
 - `digest-core fix（範囲と責務）: cron.rs の fires_every_day を消して digest_cron の欄の形の検査に置き換え、fallback の urgency の判定を task_core::notify::fallback_urgency に移して dispatcher module の行を増やさない`
 - `digest-core record: 前回の check の不合格 2 件の原因と直し方・検査の結果を digest-core.md に書く`
+- `digest-core record: test-affected の結果を digest-core.md に書く`
 
 ## 前回の check の不合格と直し方（run 2）
 
@@ -107,7 +108,8 @@ repro の後に試験を変えた所は次の 3 つ。他の試験は repro の�
 - 計画の範囲 check（`CELERIS_WU_SCOPE_PATHS`）→ exit 0
 - `python3 scripts/dev/repo-health/repo_health.py --repo . --base "$CELERIS_WU_BASE" --head worktree --policy-version 1` → exit 0、
   verdict=pass、fail_grade=0・new=0・worsened=0
-- `bash scripts/dev/test-affected.sh` → 実行中
+- `bash scripts/dev/test-affected.sh` → exit 0、9375 tests run: 9375 passed・35 skipped（web の型検査と unit 試験、ts-verify、repo-health の
+  verdict=pass を含む。21 分 22 秒）。この行を書いた record の commit だけが後にあり、code は同じ
 
 ## 本番への移行
 

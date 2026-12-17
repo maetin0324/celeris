@@ -212,7 +212,11 @@ stub・台本・replay・holdout の結果はこの節に入れない（次の�
       → exit 0（`0 failure(s), 2 debt warning(s), 1 reasoned exception(s)`。直す前は exit 1）。
     - `bash scripts/dev/check-health.sh` → exit 0（`repo-health: verdict=pass`、fail_grade 0）。
     - `bash scripts/dev/test-affected.sh` → exit 0（celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch、nextest 4161 passed・11 skipped）。
-    - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。`sh scripts/dev/progress-index.sh --check` → exit 0。
+    - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo clippy -p task-dispatch --all-targets -- -D warnings` → exit 0。
+      `cargo fmt --all -- --check` → exit 0。
+    - `sh scripts/dev/progress-index.sh --check` → exit 0。`bash scripts/dev/check-doc-links.sh` → exit 0。`bash scripts/dev/check-adr-numbers.sh` → exit 0。
+    - workspace 全体の `cargo clippy --workspace --all-targets -- -D warnings` は、範囲の外の既存の test の lint 13 件で exit 101（下の『未解決』）。
+      この直しの範囲（`dispatcher.rs`・`tree_units.rs`）には lint が無い。
 
 ### この WU の受け入れ条件
 - 0（受け入れ条件 0〜2 の各々に条件・command・出力の要点）: 上の 3 つの小節。
@@ -277,6 +281,9 @@ stub・台本・replay・holdout の結果はこの節に入れない（次の�
 - 9 回目の人手介入 0 は、試行中の手の操作の記載が取り次ぎに無いことによる（未確認）。
 - 失敗パターン `duplicate-create`（C07）は実 LLM で流していない（再起動・再配送の重複は LLM 0 の E2E で確かめた）。
 - 子 task pilot-loop の記録の front matter は status running のまま（その子 task の記録で、この WU の範囲外）。
+- `cargo clippy --workspace --all-targets -- -D warnings` は、範囲の外の既存の test の lint 13 件（celeris-campaign 6・task-api 3・celeris 3・task-worker 1 の test target）で
+  exit 101。main の commit『clippy-tests fix: cargo clippy --workspace --tests -- -D warnings の 21 件の指摘を直す（#[allow] は使わない）』が直していて、この task の branch には
+  未取り込み。この task では直さない（計画 v21。main との同期で branch に入る）。
 
 ## 提案
 - **親の closeout に渡す材料（承認 item5-real-llm の残り）**: USD は既知の累計 38.2818452 に対し残り 21.7181548 USD（費用不明 5 件を含めると残りはこれより少ない）。

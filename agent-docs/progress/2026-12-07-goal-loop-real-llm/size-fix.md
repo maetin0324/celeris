@@ -50,11 +50,15 @@ updated: 2026-12-17
   `size.responsibility-growth` は pass。new 1・worsened 3 は optional の `dup.contract`・`dup.public-surface` の warning で、path
   （`scripts/dev/long-horizon-pilot/pilot_budget.py`・`crates/campaign/`・`scripts/dev/daemon-soak/` など）はこの WU が変えていない。
   repo_health_gate の自己試験 7 件も OK。
-- `bash scripts/dev/test-affected.sh` → **exit 0**（約 15 分）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
-  nextest `4161 tests run: 4161 passed (11 slow), 11 skipped`、doc test は ok、script bundle の SKIP 0 件。
+- `bash scripts/dev/test-affected.sh` → **exit 0**（745 s）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
+  nextest `4161 tests run: 4161 passed (12 slow), 11 skipped`、doc test は ok、script bundle の SKIP 0 件。
 - `cargo clippy --workspace -- -D warnings` → **exit 0**。
+- `cargo clippy -p task-dispatch --all-targets -- -D warnings` → **exit 0**（変えた crate の試験の target を含む）。
 - `cargo fmt --all -- --check` → **exit 0**。
-- `sh scripts/dev/progress-index.sh --check` → **exit 0**。
+- `sh scripts/dev/progress-index.sh --check` → **exit 0**。`bash scripts/dev/check-doc-links.sh` → **exit 0**。`bash scripts/dev/check-adr-numbers.sh` → **exit 0**。
+- 1 回目の run の後の計画の check（`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings`）は exit 101 だった。
+  落ちたのは範囲の外の既存の test の lint 13 件で、この WU の差分（上の 4 file）には lint が無い（下の『未解決』）。計画 v21 がこの check を
+  `cargo clippy --workspace -- -D warnings` と `cargo clippy -p task-dispatch --all-targets -- -D warnings` に替えた。
 - 範囲 `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変えた path は `crates/task-dispatch/src/dispatcher.rs`・`crates/task-dispatch/src/dispatcher/tree_units.rs`・
   この file・`agent-docs/progress/2026-12-07-goal-loop-real-llm.md` の 4 件。
 
@@ -62,7 +66,11 @@ updated: 2026-12-17
 - 無い。型の定義の置き場所を移しただけで、挙動・config・DB は変わらない。
 
 ## 未解決
-- 無い。task 全体の範囲の検査は段の統合（integrate-size-fix）と最終 review が流す。
+- `cargo clippy --workspace --all-targets -- -D warnings` は、範囲の外の既存の test の lint 13 件で exit 101（celeris-campaign 6・task-api 3・celeris 3・
+  task-worker 1 の test target。例 `crates/task-api/tests/parent_checkpoint_pivot_chain.rs:415` の `double_ended_iterator_last`、
+  `crates/campaign/src/ops_r1_intake_tests.rs:336` の `type_complexity`）。main の commit『clippy-tests fix: cargo clippy --workspace --tests -- -D warnings の
+  21 件の指摘を直す（#[allow] は使わない）』が直していて、この task の branch には未取り込み。この WU では直さない（計画 v21）。main との同期で branch に入る。
+- task 全体の範囲の検査は段の統合（integrate-size-fix）と最終 review が流す。
 
 ## 提案
 - 無い。

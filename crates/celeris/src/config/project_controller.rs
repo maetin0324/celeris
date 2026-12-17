@@ -343,6 +343,9 @@ impl ProjectBudgetConfig {
             max_invalid_decisions: self.max_invalid_decisions,
             max_usd_per_day_micros: usd_to_micros(self.max_usd_per_day),
             ttl_secs: self.ttl_secs,
+            self_improvement_max_usd_total_micros: None,
+            self_improvement_max_attempts: None,
+            self_improvement_max_concurrent: None,
         }
     }
 
@@ -575,6 +578,76 @@ mod tests {
                 toml::from_str(&format!("[budget]\nmax_usd_per_day = {bad}")).unwrap();
             let err = c.validate().unwrap_err().to_string();
             assert!(err.contains("max_usd_per_day"), "{bad}: {err}");
+        }
+    }
+
+    /// ADR 2026-12-16-objective-decision-loop D3: 自己改善の累計の上限 3 欄は `BudgetLimits` に写り、書かなければ未設定の
+    /// まま（既定値を持たない）。ほかの欄の値は変えない。3 欄は新しく、既存の試験は見ていない。
+    #[test]
+    fn decision_loop_budget_config_reads_the_three_caps_and_keeps_them_unset_by_default() {
+        let unset: ProjectControllerConfig = toml::from_str("").unwrap();
+        unset.validate().unwrap();
+        assert_eq!(unset.settings().budget, b());
+        let l = unset.settings().budget;
+        assert_eq!(
+            (
+                l.self_improvement_max_usd_total_micros,
+                l.self_improvement_max_attempts,
+                l.self_improvement_max_concurrent
+            ),
+            (None, None, None)
+        );
+        let set: ProjectControllerConfig = toml::from_str(
+            "[budget]\nself_improvement_max_usd_total = 12.34\n\
+             self_improvement_max_attempts = 7\nself_improvement_max_concurrent = 1",
+        )
+        .unwrap();
+        set.validate().unwrap();
+        assert_eq!(
+            set.settings().budget,
+            task_ops::project_budget::BudgetLimits {
+                self_improvement_max_usd_total_micros: Some(12_340_000),
+                self_improvement_max_attempts: Some(7),
+                self_improvement_max_concurrent: Some(1),
+                ..b()
+            }
+        );
+        // 1 欄だけ書いてもよい（残りは未設定で、述語が CapUnset で止める）。
+        let one: ProjectControllerConfig =
+            toml::from_str("[budget]\nself_improvement_max_attempts = 7").unwrap();
+        one.validate().unwrap();
+        assert_eq!(
+            one.settings().budget.self_improvement_max_usd_total_micros,
+            None
+        );
+    }
+
+    #[test]
+    fn decision_loop_budget_config_rejects_zero_and_non_finite_caps() {
+        for (name, values) in [
+            (
+                "self_improvement_max_usd_total",
+                &["0", "0.0", "-1.0", "nan", "inf", "-inf"][..],
+            ),
+            ("self_improvement_max_attempts", &["0"][..]),
+            ("self_improvement_max_concurrent", &["0"][..]),
+        ] {
+            for bad in values {
+                let c: ProjectControllerConfig =
+                    toml::from_str(&format!("[budget]\n{name} = {bad}"))
+                        .unwrap_or_else(|e| panic!("{name} = {bad}: {e}"));
+                let err = c.validate().unwrap_err().to_string();
+                assert!(err.contains(name), "{name} = {bad}: {err}");
+            }
+        }
+        for name in [
+            "self_improvement_max_attempts",
+            "self_improvement_max_concurrent",
+        ] {
+            let err = toml::from_str::<ProjectControllerConfig>(&format!("[budget]\n{name} = -1"))
+                .unwrap_err()
+                .to_string();
+            assert!(!err.contains("unknown field"), "{err}");
         }
     }
 

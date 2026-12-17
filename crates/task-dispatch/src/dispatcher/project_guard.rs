@@ -290,3 +290,153 @@ fn same_failure_since(store: &SqliteStore, project: &str) -> Result<Option<Strin
         .map(|d| d.created_at);
     Ok(human.max(resumed))
 }
+
+#[cfg(test)]
+mod tests {
+    //! ADR 2026-12-16-objective-decision-loop 付記 A4: 同じ失敗の guard は root の失敗の event を数え始めの時刻
+    //! （最後の人の変更）の後から数える。controller が wake を積まない間（mode `off`・状態の行なし）の失敗も数える。
+    //! 既存の `project_recovery_k32_*` は event を実時刻で書き、数え始め（仮想時刻）との前後を確かめられない。
+    use super::*;
+    use task_core::project_wake::{ControllerMode, NewProjectWake};
+    use task_core::{ProjectId, Task};
+    use time::format_description::well_known::Rfc3339;
+
+    const REASON: &str = "check failed: cargo test exit 101 after 12s";
+
+    fn at(value: &str) -> OffsetDateTime {
+        OffsetDateTime::parse(value, &Rfc3339).unwrap()
+    }
+
+    /// 案件の root を作り、`ts` の時刻に失敗させる。controller が wake を受けるなら失敗の wake も積む。
+    fn fail_root(store: &SqliteStore, project: ProjectId, ts: &str) -> Task {
+        let spec = serde_json::from_value(serde_json::json!({
+            "title": "t", "objective": "o", "acceptance": [{"type": "command", "cmd": "true"}]
+        }))
+        .unwrap();
+        let mut t = task_ops::add::build_task_with_roles(store, spec, &[], &[], at(ts)).unwrap();
+        t.project_id = Some(project);
+        store.create_task(&t, vec![]).unwrap();
+        let event = Event::Transitioned {
+            from: Status::Running,
+            to: Status::Failed,
+            reason: REASON.into(),
+        };
+        store
+            .write_tx::<_, task_core::StoreError, _>(|tx| {
+                SqliteStore::append_event_tx_at(tx, t.id, &event, at(ts))
+            })
+            .unwrap();
+        let id = store.latest_event_id().unwrap();
+        store
+            .project_wake_ingest(
+                &[NewProjectWake {
+                    project_id: project.to_string(),
+                    wake_key: format!("root_failed:{}:{id}", t.id),
+                    kind: ProjectWakeKind::RootFailed,
+                    source_event_id: Some(id as i64),
+                    source_ref: Some(t.id.to_string()),
+                }],
+                None,
+                0,
+                at(ts),
+            )
+            .unwrap();
+        t
+    }
+
+    /// この評価の材料の wake（未消費の失敗の wake）で guard を掛け、評価したことにして消費する。
+    fn guard(store: &SqliteStore, project: ProjectId, now: &str) -> PreGuard {
+        let id = project.to_string();
+        let state = store.project_controller_state(&id).unwrap().unwrap();
+        let wakes = store.project_wakes_pending(&id).unwrap();
+        let pre = pre_decide(
+            store,
+            &BudgetLimits::default(),
+            &task_core::pricing::BudgetRates::default(),
+            &state,
+            &wakes,
+            None,
+            at(now),
+        )
+        .unwrap();
+        store
+            .write_tx::<_, task_core::StoreError, _>(|tx| {
+                tx.execute(
+                    "UPDATE project_wakes SET consumed_by = 'test' WHERE project_id = ?1",
+                    [&id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        pre
+    }
+
+    fn same_failure(pre: &PreGuard) -> Option<(u64, String)> {
+        match pre {
+            PreGuard::Guarded { decision, record }
+                if decision.rule_id == "pc/guard/same-failure" =>
+            {
+                let detail = &record["detail"];
+                Some((
+                    detail["count"].as_u64().unwrap(),
+                    detail["failed_roots"].to_string(),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn decision_loop_budget_guard_counts_root_failures_from_events() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let p = ProjectId::new();
+        // controller の状態の行が無い間の失敗（wake は積まれない）。
+        let early: Vec<Task> = ["2026-12-14T00:00:00Z", "2026-12-15T00:00:00Z"]
+            .into_iter()
+            .map(|ts| fail_root(&store, p, ts))
+            .collect();
+        assert!(store.project_wakes_all(&p.to_string()).unwrap().is_empty());
+        store
+            .project_controller_set_mode(
+                &p.to_string(),
+                ControllerMode::Enabled,
+                None,
+                "human:test",
+                at("2026-12-16T00:00:00Z"),
+            )
+            .unwrap();
+        let third = fail_root(&store, p, "2026-12-16T01:00:00Z");
+        let pre = guard(&store, p, "2026-12-16T01:00:01Z");
+        let (count, roots) = same_failure(&pre).expect("the third failure stops");
+        assert_eq!(count, 3);
+        for t in early.iter().chain([&third]) {
+            assert!(roots.contains(&t.id.to_string()), "{roots}");
+        }
+
+        // 人の変更の後は数え直す: 前の失敗は数えない。
+        store
+            .write_tx::<_, task_core::StoreError, _>(|tx| {
+                SqliteStore::project_controller_human_bump_tx(
+                    tx,
+                    &p.to_string(),
+                    at("2026-12-16T02:00:00Z"),
+                    0,
+                )
+            })
+            .unwrap();
+        guard(&store, p, "2026-12-16T02:00:01Z");
+        fail_root(&store, p, "2026-12-16T03:00:00Z");
+        assert!(matches!(
+            guard(&store, p, "2026-12-16T03:00:01Z"),
+            PreGuard::Decide
+        ));
+        fail_root(&store, p, "2026-12-16T04:00:00Z");
+        assert!(matches!(
+            guard(&store, p, "2026-12-16T04:00:01Z"),
+            PreGuard::Decide
+        ));
+        fail_root(&store, p, "2026-12-16T05:00:00Z");
+        let pre = guard(&store, p, "2026-12-16T05:00:01Z");
+        assert_eq!(same_failure(&pre).map(|(c, _)| c), Some(3));
+    }
+}

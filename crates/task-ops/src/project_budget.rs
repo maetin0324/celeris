@@ -11,10 +11,10 @@
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use task_core::StoreError;
 use task_core::pricing::{BudgetRates, budget_cost};
 use task_core::project_wake::EffectState;
 use task_core::store::SqliteStore;
+use task_core::{StoreError, TaskId};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -38,6 +38,13 @@ pub struct BudgetLimits {
     pub max_usd_per_day_micros: u64,
     /// 外からの入力（cron 以外の wake）が無いまま `waiting` でいられる秒。過ぎたら人に 1 回聞いて止まる。
     pub ttl_secs: u64,
+    /// 自己改善の累計の上限（[`self_improvement_within`] だけが読む。日で切らない）。`None` は未設定で、3 つのどれかが
+    /// 未設定なら起票は予算の内にならない。累計費用（micro-USD）。
+    pub self_improvement_max_usd_total_micros: Option<u64>,
+    /// 試行数（`adopt` 由来の集合の root の数）。
+    pub self_improvement_max_attempts: Option<u32>,
+    /// 同時実行枠（集合の root のうち終端でないものの数）。
+    pub self_improvement_max_concurrent: Option<u32>,
 }
 
 impl Default for BudgetLimits {
@@ -51,6 +58,9 @@ impl Default for BudgetLimits {
             max_invalid_decisions: 3,
             max_usd_per_day_micros: 100_000_000,
             ttl_secs: 3 * 24 * 3600,
+            self_improvement_max_usd_total_micros: None,
+            self_improvement_max_attempts: None,
+            self_improvement_max_concurrent: None,
         }
     }
 }
@@ -266,6 +276,59 @@ pub fn failure_signature(kind: &str, reason: &str) -> String {
     hex[..16].to_owned()
 }
 
+/// 自己改善の累計の上限に当たった理由。1 日の予算の [`BudgetKind`] とは数える範囲が違う（日で切らない `adopt` 由来の集合）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfImprovementCap {
+    /// 上限の 3 欄のどれかが未設定。
+    CapUnset,
+    /// 費用不明の run がある。
+    UsdUnknown,
+    Usd,
+    Attempts,
+    Concurrent,
+}
+
+/// [`self_improvement_within`] の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfImprovementBudget {
+    Within,
+    Exceeded(SelfImprovementCap),
+}
+
+pub fn self_improvement_within(
+    _store: &SqliteStore,
+    _limits: &BudgetLimits,
+    _project_id: &str,
+    _now: OffsetDateTime,
+    _rates: &BudgetRates,
+) -> Result<SelfImprovementBudget, StoreError> {
+    Err(StoreError::Invalid(
+        "self_improvement_within: not implemented".into(),
+    ))
+}
+
+/// [`same_failure_count`] の結果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SameFailures {
+    /// 失敗の回数（同じ root の 2 回の失敗は 2 回）。
+    pub count: u32,
+    /// 失敗した root（1 つの root は 1 回だけ）。
+    pub failed_roots: Vec<TaskId>,
+}
+
+pub fn same_failure_count(
+    _store: &SqliteStore,
+    _project_id: &str,
+    _signature: &str,
+    _since: Option<&str>,
+) -> Result<SameFailures, StoreError> {
+    Err(StoreError::Invalid(
+        "same_failure_count: not implemented".into(),
+    ))
+}
+
 /// `at` から `ttl_secs` 以上たったか（`at` が読めなければ `false`）。
 pub fn ttl_expired(at: &str, ttl_secs: u64, now: OffsetDateTime) -> bool {
     OffsetDateTime::parse(at, &Rfc3339)
@@ -276,3 +339,7 @@ pub fn ttl_expired(at: &str, ttl_secs: u64, now: OffsetDateTime) -> bool {
 #[cfg(test)]
 #[path = "project_budget_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "project_budget/decision_loop_tests.rs"]
+mod decision_loop_tests;

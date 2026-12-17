@@ -557,3 +557,214 @@ mod tests {
         assert!(pending[0].exhausted());
     }
 }
+
+/// ADR 2026-12-16-objective-decision-loop A12（question-digest の送信側の部品）。時計はすべて引数で受ける。
+#[cfg(test)]
+mod decision_loop_question_tests {
+    use super::*;
+    use crate::cron::CronSchedule;
+    use serde_json::json;
+    use time::Duration;
+
+    fn utc(s: &str) -> OffsetDateTime {
+        parse_rfc3339(s).expect("rfc3339")
+    }
+
+    fn row(kind: NotificationKind, body: &str, created_at: &str) -> Notification {
+        Notification {
+            id: NotificationId::new(),
+            kind,
+            key: "k".into(),
+            body: body.into(),
+            project_id: None,
+            created_at: utc(created_at),
+            sent_at: None,
+            attempts: 0,
+            ok: None,
+            error: None,
+        }
+    }
+
+    fn schedule(expr: &str) -> CronSchedule {
+        expr.parse().expect("cron expression")
+    }
+
+    /// 守る不変条件（A12-1）: 即時になるのは CoS の 2 つの kind の本文 JSON が `urgency = "immediate"` のときだけで、
+    /// root の完了の要約・欄の無い行・JSON でない行・他の値は日次。既存の試験は本文 JSON の欄を読まないので検出できない。
+    #[test]
+    fn decision_loop_question_urgency_of_reads_only_cos_bodies() {
+        use NotificationKind::*;
+        let at = "2026-12-17T00:00:00Z";
+        let immediate = r#"{"route":"escalation","urgency":"immediate"}"#;
+        assert_eq!(
+            urgency_of(&row(CosEscalation, immediate, at)),
+            Urgency::Immediate
+        );
+        assert_eq!(
+            urgency_of(&row(
+                CosFallback,
+                r#"{"route":"fallback","urgency":"immediate"}"#,
+                at
+            )),
+            Urgency::Immediate
+        );
+        for (kind, body) in [
+            (CosEscalation, r#"{"route":"escalation","urgency":"daily"}"#),
+            (CosFallback, r#"{"route":"fallback"}"#),
+            (CosEscalation, "not json"),
+            (CosEscalation, r#"{"urgency":"IMMEDIATE"}"#),
+            (CosEscalation, r#"["immediate"]"#),
+            // 平文の root の要約・送らない kind は本文に語があっても日次。
+            (RootDoneSummary, immediate),
+            (TaskFailed, immediate),
+        ] {
+            assert_eq!(urgency_of(&row(kind, body, at)), Urgency::Daily, "{kind} {body}");
+        }
+        // serde の綴りは packet と共用の snake_case。
+        assert_eq!(
+            serde_json::to_value(Urgency::Immediate).expect("ser"),
+            json!("immediate")
+        );
+        assert_eq!(
+            serde_json::from_value::<Urgency>(json!("daily")).expect("de"),
+            Urgency::Daily
+        );
+        assert_eq!(Urgency::Daily.as_str(), "daily");
+        assert_eq!(Urgency::Immediate.as_str(), "immediate");
+    }
+
+    /// 守る不変条件（A12-3）: 即時を許すのは障害の一覧の kind か、期限まで 24 時間以内の件だけ。
+    #[test]
+    fn decision_loop_question_immediate_allowed_by_kind_or_deadline() {
+        let now = utc("2026-12-17T00:00:00Z");
+        assert_eq!(
+            IMMEDIATE_SOURCE_KINDS,
+            &[
+                "disk_full",
+                "unroutable",
+                "stalled",
+                "project_stalled",
+                "review_resync_halted",
+                "cluster_login",
+            ]
+        );
+        for kind in IMMEDIATE_SOURCE_KINDS {
+            assert!(immediate_allowed(kind, None, now), "{kind}");
+            assert!(
+                immediate_allowed(kind, Some(now + Duration::days(7)), now),
+                "{kind}"
+            );
+        }
+        for kind in [
+            "failed",
+            "question",
+            "decision",
+            "draft_accept",
+            "release_unpromoted",
+            "notice",
+        ] {
+            assert!(!immediate_allowed(kind, None, now), "{kind}");
+            assert!(immediate_allowed(kind, Some(now + Duration::hours(24)), now));
+            assert!(immediate_allowed(kind, Some(now + Duration::hours(1)), now));
+            // 期限を過ぎた件も切迫として即時。
+            assert!(immediate_allowed(kind, Some(now - Duration::hours(1)), now));
+            assert!(!immediate_allowed(
+                kind,
+                Some(now + Duration::hours(24) + Duration::seconds(1)),
+                now
+            ));
+        }
+    }
+
+    /// 守る不変条件（A12-2）: 次の集約は未送信の日次の行の最古の `created_at` の後の最初の発火（UTC）。
+    /// 発火の後に来た行は次の発火を待ち、発火を跨いで残った行は過去の時刻になって最初の tick で送られる。
+    #[test]
+    fn decision_loop_question_next_digest_at_from_oldest_unsent_daily() {
+        let daily = schedule("0 0 * * *");
+        assert_eq!(next_digest_at(&daily, None).expect("next"), None);
+        assert_eq!(
+            next_digest_at(&daily, Some(utc("2026-12-17T00:00:01Z"))).expect("next"),
+            Some(utc("2026-12-18T00:00:00Z"))
+        );
+        // 発火の時刻ちょうどに作られた行は次の発火（next_after は厳密に後）。
+        assert_eq!(
+            next_digest_at(&daily, Some(utc("2026-12-17T00:00:00Z"))).expect("next"),
+            Some(utc("2026-12-18T00:00:00Z"))
+        );
+        // host の zoneinfo に依らず UTC で読む（+09:00 の時刻も UTC の 0 時に揃う）。
+        assert_eq!(
+            next_digest_at(&daily, Some(utc("2026-12-17T08:00:00+09:00"))).expect("next"),
+            Some(utc("2026-12-18T00:00:00Z"))
+        );
+        assert_eq!(
+            next_digest_at(&schedule("0 */6 * * *"), Some(utc("2026-12-17T07:30:00Z")))
+                .expect("next"),
+            Some(utc("2026-12-17T12:00:00Z"))
+        );
+
+        let mut sent = row(
+            NotificationKind::CosEscalation,
+            r#"{"urgency":"daily"}"#,
+            "2026-12-16T02:00:00Z",
+        );
+        sent.sent_at = Some(utc("2026-12-16T02:00:05Z"));
+        sent.ok = Some(true);
+        let rows = vec![
+            row(
+                NotificationKind::CosEscalation,
+                r#"{"urgency":"immediate"}"#,
+                "2026-12-16T01:00:00Z",
+            ),
+            sent,
+            row(
+                NotificationKind::RootDoneSummary,
+                "root done",
+                "2026-12-16T05:00:00Z",
+            ),
+            row(
+                NotificationKind::CosFallback,
+                r#"{"route":"fallback","urgency":"daily"}"#,
+                "2026-12-16T03:00:00Z",
+            ),
+        ];
+        // 即時の行と送信済みの行は数えない。
+        let oldest = oldest_unsent_daily(&rows);
+        assert_eq!(oldest, Some(utc("2026-12-16T03:00:00Z")));
+        assert_eq!(oldest_unsent_daily(&rows[..2]), None);
+        assert_eq!(oldest_unsent_daily(&[]), None);
+        // daemon が止まっていて発火を跨いだ: 次の集約は過去になり、再開後の最初の tick で送る。
+        let next = next_digest_at(&daily, oldest).expect("next").expect("fires");
+        assert_eq!(next, utc("2026-12-17T00:00:00Z"));
+        assert!(utc("2026-12-17T09:00:00Z") >= next);
+        assert!(utc("2026-12-16T23:59:59Z") < next);
+    }
+
+    /// 守る不変条件（A12-2）: 日・月・曜日の 3 欄がどの日も含むときだけ「毎日発火する」。どれかを絞れば
+    /// 発火の無い日ができ、連続する発火の間隔が 24 時間を超える。
+    #[test]
+    fn decision_loop_question_fires_every_day_by_field_shape() {
+        for expr in [
+            "0 0 * * *",
+            "0 */6 * * *",
+            "30 9 * * *",
+            "@daily",
+            "@hourly",
+            "0 0 1-31 * *",
+            "0 0 * 1-12 0-6",
+            "0 0 * * 0-7",
+        ] {
+            assert!(schedule(expr).fires_every_day(), "{expr}");
+        }
+        for expr in [
+            "0 0 * * 1-5",
+            "0 0 1 * *",
+            "@weekly",
+            "@monthly",
+            "0 0 */2 * *",
+            "0 0 * 1-6 *",
+            "0 0 1 * 1",
+        ] {
+            assert!(!schedule(expr).fires_every_day(), "{expr}");
+        }
+    }
+}

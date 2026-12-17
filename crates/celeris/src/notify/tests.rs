@@ -97,3 +97,39 @@ fn root_done_summary_is_selected_and_rendered_as_is() {
             .is_none()
     );
 }
+
+fn load_notify(schedule: &str) -> Result<crate::config::Config, crate::config::ConfigError> {
+    let text = format!("[notify]\ndigest_schedule = \"{schedule}\"\n");
+    crate::config::Config::load_text(std::path::Path::new("config.toml"), &text)
+}
+
+/// ADR 2026-12-16-objective-decision-loop A12-2: `[notify] digest_schedule` は既定 `0 0 * * *`（UTC）で、
+/// 読めない式と発火の間隔が 24 時間を超える式（日・月・曜日のどれかを絞った式）は config の読み込みエラー。
+/// 守る不変条件: 通常の質問は日次以内に集約される。既存の `[notify]` の試験は未知の欄を断ることしか見ない。
+#[test]
+fn decision_loop_question_digest_schedule_rejects_gap_over_24h() {
+    assert_eq!(NotifyConfig::default().digest_schedule, "0 0 * * *");
+    let absent = crate::config::Config::load_text(std::path::Path::new("config.toml"), "")
+        .expect("no [notify]");
+    assert_eq!(absent.notify.digest_schedule, "0 0 * * *");
+    assert_eq!(
+        absent.notify.digest_cron().expect("default").expr(),
+        "0 0 * * *"
+    );
+    for ok in ["0 0 * * *", "0 */6 * * *", "30 9 * * *", "@daily"] {
+        let cfg = load_notify(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        assert_eq!(cfg.notify.digest_schedule, ok);
+    }
+    for gap in ["0 0 * * 1-5", "0 0 1 * *", "@weekly", "0 0 */2 * *"] {
+        let err = load_notify(gap).expect_err(gap).to_string();
+        assert!(
+            err.contains("[notify] digest_schedule must fire at least once every day"),
+            "{gap}: {err}"
+        );
+    }
+    for bad in ["not cron", "0 0 * *", "61 0 * * *"] {
+        let err = load_notify(bad).expect_err(bad).to_string();
+        assert!(err.contains("[notify] digest_schedule"), "{bad}: {err}");
+        assert!(err.contains("invalid cron expression"), "{bad}: {err}");
+    }
+}

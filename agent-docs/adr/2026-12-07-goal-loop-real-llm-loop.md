@@ -1713,6 +1713,36 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
 - 試験: `returned_reason_next_run_` を名前に含む試験で、atomic と leaf の返された run の次の run の prompt に理由の行が載ることと、
   欠けた欄・型に無い欄・意味の誤りを持つ文書の 1 回の検査がその全部を返すことを確かめる（unit retry-reason・violations-all）。
 
+#### D2 の補記（hide-narrow）
+
+repair-1 は出典の欠けだけを置き換えた欄の下と上に狭めた。unit hide-narrow で、意味の検査（`CHECKS`）の規則ごとに、並びの要素の中の違反を
+同じ要素の他の欄の値や件数から決める検査があるかを code で確かめ、`task_core::strategy::reads_element`（`crates/task-core/src/strategy/mod.rs`。
+`Rule` の全部を書く match）に写した。`hidden_by` は、`reads_element` が真の規則だけ置き換えた欄を含む要素の下まで隠し、偽の規則は置き換えた欄の
+下と上だけを隠す。新しい状態・欄・分岐は足していない。
+
+| 規則 | 扱い | 理由（読む欄。検査の関数） |
+|---|---|---|
+| `Shape` | 要素ごと隠す | 仮説の `evidence` は同じ仮説の `id` を、候補の `rejected_by` は `state`・`hypotheses` を、`experiment.discriminates` は `hypotheses` を、`experiment.budget` は `cost` を読む（`check_shape`・`review::check_candidate_shape`） |
+| `Limit` | 要素ごと隠す | 候補の `rejected_by` の件数は `state` が `rejected` のときだけ見る（`review::check_candidate_limits`）。他の文の長さ・件数の検査は違反の欄だけを読むが、規則の単位で分けるので要素ごと |
+| `UnsupportedClaim` | 要素ごと隠す | 仮説の `confidence` は、同じ仮説の `id` を指す証拠の stance と参照を読む（`check_claims`） |
+| `RefuteRemoved` | 要素ごと隠す | 前の版の反証の証拠と要素の全部の欄を比べる（`check_refute`）。違反の path は `evidence.<id>` で並びの添字を持たないので、実際は置き換えた欄の上（並び `evidence` を置き換えたとき）だけで隠れる |
+| `RevisitRejected` | 要素ごと隠す | 候補の `selected` は同じ候補の `state` を読み、前の版の却下した候補と要素の全部の欄を比べる（`review::check_revisit`。`candidates.<id>` の path は `RefuteRemoved` と同じ） |
+| `SourceMissing` | 狭めた（repair-1） | 違反の欄（`source`・`references`・`hypotheses`）の有無と、参照 1 件が引けるかだけを読む（`check_sources`） |
+| `Stale` | 狭めた | 要素の中の違反は参照 1 件（引いた後に編集された chat の発言）だけを読む。他の違反の path（`source_revision.*`・`version`）は並びの要素の外（`check_stale`） |
+| `OtherProject` | 狭めた | 要素の中の違反は参照 1 件を引いた案件だけを読む。`project_id`・`chain[i]` は並びの要素の外（`check_project`） |
+| `Secret`・`ContentHash` | 狭めた（効果なし） | file の文の全体を読み、違反の path は根 `""`。根は隠さない（`check_secret`・`check_content_hash`） |
+| `StateNotWritable`・`Actor`・`Consent`・`Unapproved`・`Outbound`・`Supersedes`・`Idempotency` | 狭めた（効果なし） | 違反の path（`decision_state`・`actor.*`・`consent`・`""`・`acl.outbound`・`supersedes`・`change_reason`・`chain[i]`・`idempotency_key`）が並びの要素の中に無いので、要素ごとでも置き換えた欄の下と上だけでも隠れる違反は同じ。`Unapproved` は実行の意図だけで、実行の意図は型の誤りがあれば意味の検査を走らせない |
+| `Required`・`ExperimentPhase`・`Uncritiqued`・`FailureUnread` | 対象外 | 意味の検査（`CHECKS`）が返さない（`Required` は型の読み、残りは実行の入口の `check_execution`）。match を全部の規則で書くため偽に置いた |
+
+- 試験: `returned_reason_next_run_same_element_serde_stale_and_other_project`（`crates/task-core/src/strategy/tests/violations.rs`）は、v2-keeps-refute の
+  `evidence[0]` で `observed_at` と `source` を消し、参照 0（artifact）を別の案件、参照 2（chat）を引いた後に編集された発言として、`record_context` に
+  `document_as_checked` から引いた鎖と参照を足した文脈で 1 回検査し、Shape・SourceMissing・OtherProject・Stale の 4 件が返ることを確かめる。直す前は
+  OtherProject と Stale の 2 件が隠れて落ちた。`returned_reason_next_run_all_violations_rules_reading_the_element_stay_hidden` は、要素ごと隠す規則の
+  例の値への違反（候補 0 の `state` の例 `rejected` による `Limit`・`RevisitRejected`、仮説 0 の `id` の例による `Shape`・`UnsupportedClaim`）が返らない
+  ことを確かめる。
+- 残る範囲: `Limit`・`Shape` は規則の中に要素の他の欄を読まない検査（例 証拠の `statement` の長さ、`observed_at` の形）も持つので、同じ要素で
+  serde の欠けと並ぶとその違反は次の返しに回る。規則より細かく（違反ごとに）分けるのはこの補記の範囲の外とした。
+
 ### D3 次の版を頼んだ旧 root の途中評価を出さない
 
 - 規則 6b（`control-ts/src/domains/project_controller.ts`、`pc/checkpoint/evaluate`）の候補から、root が終端（failure_class

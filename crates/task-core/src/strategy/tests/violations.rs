@@ -128,6 +128,118 @@ fn returned_reason_next_run_all_violations_same_element_serde_and_source_missing
     );
 }
 
+/// 書き手の文書の記録の文脈（dispatcher の承認の要求の検査と `celerisctl strategy check` と同じ組み方: [`record_context`] に、
+/// 検査が見る文書（[`document_as_checked`]）から引いた鎖と参照を足す）。`status` は参照を引いた結果。
+fn recorded_ctx(bytes: &[u8], status: impl Fn(&Reference) -> RefStatus) -> CheckContext {
+    let doc = document_as_checked(bytes).unwrap();
+    let sha256 = sha(bytes);
+    let mut ctx = record_context(
+        P,
+        &sha256_hex(REQUEST),
+        Some(3),
+        ArtifactFacts {
+            name: artifact_name(&doc.strategy_id, doc.version),
+            sha256: sha256.clone(),
+            run_id: doc.actor.id.clone(),
+        },
+        vec![sha256],
+        None,
+    );
+    ctx.chain = previous_versions(&doc, &mut |p| {
+        (p.sha256 == sha(V1.as_bytes())).then(|| (Some(P.to_string()), V1.as_bytes().to_vec()))
+    });
+    ctx.references = lookup_references(&doc, &mut |r| status(r));
+    ctx
+}
+
+/// 違反の（規則、path）の組。
+fn rule_paths(got: &[Violation]) -> BTreeSet<(Rule, &str)> {
+    got.iter().map(|x| (x.rule, x.path.as_str())).collect()
+}
+
+/// 同じ証拠の要素で serde の必須の欄（`observed_at`）が欠け、参照の 1 つが別の案件の成果物（`Rule::OtherProject`）、1 つが
+/// 引いた後に編集された chat の発言（`Rule::Stale`）、出典（`source`）が欠けても、1 回の検査で 4 件とも返る。参照の規則は
+/// 参照の要素だけを読み、置き換えた欄 `observed_at` の例の値を読まないので、証拠の要素の下でも隠さない。
+/// 既存の試験で検出できない理由: 上の試験が同じ要素に並べるのは出典の欠け（`Rule::SourceMissing`）だけで、別の案件・編集
+/// された発言の試験（`strategy_contract_*`）は型の誤りの無い文書しか見ないので、要素の下を隠すことを検出できない。
+#[test]
+fn returned_reason_next_run_same_element_serde_stale_and_other_project() {
+    let mut v: Value = serde_json::from_str(V2_KEEPS).unwrap();
+    let ev = v["evidence"][0].as_object_mut().unwrap();
+    for field in ["observed_at", "source"] {
+        ev.remove(field);
+    }
+    let bytes = serde_json::to_vec_pretty(&v).unwrap();
+    let ctx = recorded_ctx(&bytes, |r| match r {
+        Reference::Artifact { .. } => RefStatus::Found {
+            project_id: Some(OTHER.into()),
+        },
+        Reference::Chat(c) => match cited_now(c, Some(P)) {
+            RefStatus::Cited(m) => RefStatus::Cited(CitedMessage {
+                revision: m.revision + 1,
+                ..m
+            }),
+            other => other,
+        },
+        _ => RefStatus::Found {
+            project_id: Some(P.into()),
+        },
+    });
+    let got = validate_document(&bytes, &ctx);
+    assert_eq!(
+        rule_paths(&got),
+        BTreeSet::from([
+            (Rule::Shape, "evidence[0].observed_at"),
+            (Rule::SourceMissing, "evidence[0].source"),
+            (Rule::OtherProject, "evidence[0].references[0]"),
+            (Rule::Stale, "evidence[0].references[2]"),
+        ]),
+        "{got:#?}"
+    );
+}
+
+/// 同じ要素の他の欄を読む規則の、例の値への違反は返さない。候補 0 の `state` の例 `rejected` は `rejected_by` の件数
+/// （`Rule::Limit`）と `selected`（`Rule::RevisitRejected`）の判定を変え、仮説 0 の `id` の例は `evidence`（`Rule::Shape`）と
+/// `confidence`（`Rule::UnsupportedClaim`）の判定を変える。既存の試験で検出できない理由: 候補の `state` を欠かす試験
+/// （`strategy_review_contract_missing_fields_rejected`）の候補は選ばれておらず、仮説の `id` を欠かす試験は無いので、
+/// `Rule::Limit` のほかの 3 規則を置き換えた欄だけに狭める誤りを検出できない。
+#[test]
+fn returned_reason_next_run_all_violations_rules_reading_the_element_stay_hidden() {
+    let found = |_: &Reference| RefStatus::Found {
+        project_id: Some(P.into()),
+    };
+    let mut v: Value = serde_json::from_str(V2_KEEPS).unwrap();
+    v["candidates"][0].as_object_mut().unwrap().remove("state");
+    let bytes = serde_json::to_vec_pretty(&v).unwrap();
+    let got = validate_document(&bytes, &recorded_ctx(&bytes, found));
+    let candidate: Vec<_> = rule_paths(&got)
+        .into_iter()
+        .filter(|(_, p)| p.starts_with("candidates"))
+        .collect();
+    assert_eq!(
+        candidate,
+        vec![(Rule::Shape, "candidates[0].state")],
+        "{got:#?}"
+    );
+
+    // 仮説 0 の id は例と違う `h-few-edges` だった（証拠 0 がその id を指す）。`id` を欠かすと例の id を指す証拠は無い。
+    let mut v: Value = serde_json::from_str(V2_KEEPS).unwrap();
+    v["evidence"][0]["hypothesis"] = "h-few-edges".into();
+    v["hypotheses"][0]["confidence"] = "confirmed".into();
+    v["hypotheses"][0].as_object_mut().unwrap().remove("id");
+    let bytes = serde_json::to_vec_pretty(&v).unwrap();
+    let got = validate_document(&bytes, &recorded_ctx(&bytes, found));
+    let hypothesis: Vec<_> = rule_paths(&got)
+        .into_iter()
+        .filter(|(_, p)| p.starts_with("hypotheses[0]"))
+        .collect();
+    assert_eq!(
+        hypothesis,
+        vec![(Rule::Shape, "hypotheses[0].id")],
+        "{got:#?}"
+    );
+}
+
 /// 実行の意図（CoS の `task.create` の gate）は型の誤りを 1 回で全部返し、意味の検査は走らせない。gate は文脈（鎖・参照・
 /// 承認）を型にそのまま合う文書からだけ組むので、空の文脈で走らせると「参照が引けない」「承認が無い」のような、文書の
 /// 誤りでない違反が並ぶ。

@@ -7,13 +7,14 @@ Discord への送り出しを設定する人向けの手順。2026-10-05 から�
 
 ## 設定値
 
-本番の `~/.config/celeris/config.toml` の `[notify]` で効く欄は次の 3 つ。
+本番の `~/.config/celeris/config.toml` の `[notify]` で効く欄は次の 4 つ。
 
 | キー | 既定値 | 動作 |
 |---|---:|---|
 | `discord_webhook_secret` | `discord-webhook` | webhook URL を登録した secret の id。secret が無ければ何も送らない |
 | `interval_secs` | `30` | 送り出しを行う間隔（秒） |
 | `web_base_url` | なし | 文面に入れる GUI のリンクの根（例: `http://192.168.1.103:7720`） |
+| `digest_schedule` | `0 0 * * *` | 通常の質問を 1 通に集約して送る時刻（5 欄の cron 式、UTC 固定）。日・月・曜日のどれかを絞った式（発火の間隔が 24 時間を超える）と読めない式は設定の読み込みエラー（ADR 2026-12-16-objective-decision-loop A12-2） |
 
 `inbox_batch_secs`・`inbox_reminder_secs`・`digest_interval_secs`・`digest_max_lines` は ADR-0133 D6 の受信箱の新着と通知の要約の 2 経路の設定だった。この 2 経路は 2026-10-05 に CoS へ置き換わり、2026-11-17 に 4 欄を消した（task 01M7J3NKVC2KQ4NGJ4GESHJV0B）。`[notify]` にこの 4 欄を書くと設定の読み込みエラーになる。`GET /api/v1/notify` もこの 4 値を返さない。
 

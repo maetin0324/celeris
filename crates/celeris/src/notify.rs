@@ -43,6 +43,17 @@ pub struct NotifyConfig {
     /// 例: `"http://192.168.1.103:7720"`。無ければ文面にリンクを入れない。
     #[serde(default)]
     pub web_base_url: Option<String>,
+    /// 通常の質問を 1 通に集約して送る時刻（5 欄の cron 式、UTC 固定。ADR
+    /// 2026-12-16-objective-decision-loop A12-2）。発火の間隔が 24 時間を超える式は読み込みエラー。
+    #[serde(default = "default_digest_schedule")]
+    pub digest_schedule: String,
+}
+
+/// `[notify] digest_schedule` の既定（毎日 0 時 UTC）。
+pub const DEFAULT_DIGEST_SCHEDULE: &str = "0 0 * * *";
+
+fn default_digest_schedule() -> String {
+    DEFAULT_DIGEST_SCHEDULE.to_string()
 }
 
 fn default_webhook_secret() -> String {
@@ -59,11 +70,35 @@ impl Default for NotifyConfig {
             discord_webhook_secret: default_webhook_secret(),
             interval_secs: default_interval_secs(),
             web_base_url: None,
+            digest_schedule: default_digest_schedule(),
         }
     }
 }
 
 impl NotifyConfig {
+    /// `digest_schedule` を読んだ cron 式。読めない式と、日・月・曜日のどれかを絞った式（発火の間隔が
+    /// 24 時間を超える）は誤り。集約の時刻を求める側はこの関数だけで式を読む。
+    pub fn digest_cron(&self) -> Result<task_core::cron::CronSchedule, String> {
+        let schedule: task_core::cron::CronSchedule = self
+            .digest_schedule
+            .parse()
+            .map_err(|e| format!("[notify] digest_schedule: {e}"))?;
+        if !schedule.fires_every_day() {
+            return Err(format!(
+                "[notify] digest_schedule must fire at least once every day (day, month and weekday must be *): {:?}",
+                self.digest_schedule
+            ));
+        }
+        Ok(schedule)
+    }
+
+    /// config の読み込みの検査（`Config::validate`）。
+    pub fn validate(&self) -> Result<(), crate::config::ConfigError> {
+        self.digest_cron()
+            .map(|_| ())
+            .map_err(crate::config::ConfigError::Invalid)
+    }
+
     /// 末尾の `/` を落とした GUI の根（空文字列は「無い」とみなす）。
     pub fn base_url(&self) -> Option<&str> {
         self.web_base_url

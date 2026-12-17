@@ -689,6 +689,7 @@ impl Config {
                 )));
             }
         }
+        self.notify.validate()?;
         self.selfdeploy.validate()?;
         self.selfdeploy.delivery.validate()?;
         self.browser.validate()?;

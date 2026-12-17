@@ -530,6 +530,18 @@ impl FromStr for CronSchedule {
 }
 
 impl CronSchedule {
+    /// 日・月・曜日の 3 欄がどれも全ての値を含む（`*` 相当）。真なら毎日同じ時刻の集合で発火し、連続する発火の
+    /// 間隔は 24 時間以下。どれかを絞れば発火の無い日ができて間隔が 24 時間を超える（ADR
+    /// 2026-12-16-objective-decision-loop A12-2 の `[notify] digest_schedule` の検査）。
+    pub fn fires_every_day(&self) -> bool {
+        const DOM_ALL: u64 = ((1 << 32) - 1) & !1; // 1..=31
+        const MONTH_ALL: u64 = ((1 << 13) - 1) & !1; // 1..=12
+        const DOW_ALL: u64 = (1 << 7) - 1; // 0..=6（7 は 0 に寄せてある）
+        self.dom.bits & DOM_ALL == DOM_ALL
+            && self.month.bits & MONTH_ALL == MONTH_ALL
+            && self.dow.bits & DOW_ALL == DOW_ALL
+    }
+
     /// 日と月の組み合わせが暦の上で存在するか（例 `0 0 31 2 *` は存在しない）。曜日で発火しうるなら真。
     fn can_fire(&self) -> bool {
         if !self.dow.star {

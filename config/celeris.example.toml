@@ -441,6 +441,7 @@ compress_after_secs = 7200  # 件数に満たなくても、最古の報告が�
 discord_webhook_secret = "discord-webhook"        # [secrets] の中の id（既定値。書かなくてよい）
 interval_secs = 30                                # 判定と送信の間隔（秒）
 # web_base_url = "http://192.168.1.103:7720"      # 文面に付けるリンクの根（省略するとリンク無し）
+# digest_schedule = "0 0 * * *"                   # 通常の質問の日次の集約の時刻（cron 式、UTC。日・月・曜日を絞る式は読み込みエラー）
 
 # 昇格のライブ引き継ぎ（ADR-0040 D4、Phase 47）。新しいリリースを同じ DB・同じポート（`SO_REUSEPORT`）に
 # 起こすと、新しい方が `standby` になって古い方に引き継ぎを求め、古い方は `draining` になって

@@ -49,6 +49,7 @@ use task_core::chat::triage::{
     COS_FALLBACK_SUMMARY_PREFIX, CosTriageItemReport,
 };
 use task_core::feed::notice_revision_open;
+use task_core::notify::{Urgency, immediate_allowed};
 
 /// Fixed headline of every fallback (D6).
 pub const COS_FALLBACK_HEADLINE: &str = "CoS 不在のため直接通知";
@@ -196,6 +197,9 @@ pub(crate) struct FallbackSource {
     pub options: Vec<String>,
     pub recommended: Option<String>,
     pub web_path: String,
+    /// The wait's deadline (`InboxItem.due_at`); within 24 hours the row is `immediate` (ADR
+    /// 2026-12-16-objective-decision-loop A12-3).
+    pub due_at: Option<OffsetDateTime>,
 }
 
 impl FallbackSource {
@@ -227,6 +231,7 @@ impl FallbackSource {
                 Some(task) => format!("/tasks/{}", task.id),
                 None => "/inbox".into(),
             },
+            due_at: item.due_at.as_deref().and_then(parse_ts),
         }
     }
 }
@@ -240,12 +245,21 @@ pub(super) fn truncate(text: &str, max: usize) -> String {
     out
 }
 
-/// The fixed fallback text and the outbox body (JSON, same envelope as escalation).
+/// The fixed fallback text and the outbox body (JSON, same envelope as escalation). CoS does not
+/// judge a fallback, so its `urgency` is the deterministic `immediate_allowed` (ADR
+/// 2026-12-16-objective-decision-loop A12-1 / A12-3): the outage kinds and a wait due within 24 hours
+/// are `immediate`, every other row waits for the daily digest.
 pub(crate) fn fallback_body(
     c: &FallbackCandidate,
     reason: &str,
     source: &FallbackSource,
+    now: OffsetDateTime,
 ) -> (String, String) {
+    let urgency = if immediate_allowed(&c.source_kind, source.due_at, now) {
+        Urgency::Immediate
+    } else {
+        Urgency::Daily
+    };
     let options = if source.options.is_empty() {
         "（選択肢なし。web で回答）".to_owned()
     } else {
@@ -264,6 +278,7 @@ pub(crate) fn fallback_body(
     );
     let body = json!({
         "route": "fallback",
+        "urgency": urgency,
         "headline": COS_FALLBACK_HEADLINE,
         "item_id": c.item_id,
         "source_kind": c.source_kind,
@@ -593,7 +608,7 @@ impl CosChatLaunch {
                     .map_err(|e| e.to_string())?;
                 return Ok(None);
             };
-            let (_, body) = fallback_body(c, reason, &source);
+            let (_, body) = fallback_body(c, reason, &source, now);
             let claimed = self
                 .store
                 .cos_triage_outbox_claim(&c.item_id, "fallback", &body, now)
@@ -616,6 +631,7 @@ impl CosChatLaunch {
             options: Vec::new(),
             recommended: None,
             web_path: "/notifications".into(),
+            due_at: None,
         }
     }
 

@@ -70,11 +70,16 @@ file を元の bytes に戻した。終わった後の `git status --short` は�
 ## commit
 
 - `pivot-fix8 cap-marks: pilot_end の印を Rust の文の正本に結ぶ試験を足す`
+- `pivot-fix8 cap-marks: 記録に test-affected が standin の試験を流さないことを書く`
 
 ## 未解決事項
 
-- 無し。
+- `test_driver_standin.py` は `scripts/dev/test-affected.sh` の long-horizon-pilot の単体試験の一覧（`test_driver_usage.py` ほか 6 件）に
+  無く、`scripts/` の下の他の台本からも呼ばれていない（`grep -rln test_driver_standin scripts/` で本人以外 0 件。提出時の HEAD で確認）。
+  新しい試験も、WU・task の check で名指しで流さない限り走らない。この WU の範囲（試験の file と記録）の外なので直していない。
 
 ## 提案
 
-- 無し。
+- `scripts/dev/test-affected.sh` の `for t in test_driver_usage.py …` の一覧に `test_driver_standin.py` を足す（約 20〜45 秒）。
+  pilot の driver・`pilot_end.py` の変更で (1)〜(10) の試験が走るようになり、Rust の文の変更（`execution_scheduler.rs`・
+  `decision.rs`）でも走らせるなら、同じ台本の条件に 2 つの path を足す。

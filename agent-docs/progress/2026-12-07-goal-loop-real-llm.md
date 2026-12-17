@@ -201,6 +201,18 @@ stub・台本・replay・holdout の結果はこの節に入れない（次の�
 ### Task の受け入れ条件 2（repo の検査）
 - 判定: **満たす（この unit の範囲）**。test-affected exit 0・clippy exit 0・fmt exit 0・progress-index --check exit 0（下の「証拠」）。test-affected はこの unit の範囲
   （`$CELERIS_WU_BASE`）で流した。task 全体の範囲は段の統合（integrate-close）と最終 review が流す。
+- 最終 review の不合格（source-size）の直し（段 size-fix の WU size-move、記録 [size-fix.md](2026-12-07-goal-loop-real-llm/size-fix.md)）:
+  - 原因: 最終 review の `check-source-size.py` が `crates/task-dispatch/src/dispatcher.rs` の `production_size` 2080 を許される上限 2074
+    （比較の基点 `git merge-base HEAD main` での値）を超えたとして exit 1 にした。repo health の `source-size`・`size.responsibility-growth` も fail。
+  - 直し: commit `size-move: WorkerDecisions の定義を dispatcher.rs から tree_units.rs へ移す`。`struct WorkerDecisions` を、それを組み立てる
+    `Dispatcher::worker_decisions` のある `dispatcher/tree_units.rs` へそのまま移した（`pub(super)`）。`dispatcher.rs` には `use` の 1 行だけ。
+    `worker_finish.rs` は変えていない。`dispatcher.rs` の `production_size` は **2080 → 2062**、`tree_units.rs` は 1349 → 1368（閾値 2000 未満）。
+  - 検査（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）:
+    - `python3 scripts/dev/check-source-size.py --root . --base "$(git merge-base HEAD main)" --baseline scripts/dev/source-size-baseline.json`
+      → exit 0（`0 failure(s), 2 debt warning(s), 1 reasoned exception(s)`。直す前は exit 1）。
+    - `bash scripts/dev/check-health.sh` → exit 0（`repo-health: verdict=pass`、fail_grade 0）。
+    - `bash scripts/dev/test-affected.sh` → exit 0（celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch、nextest 4161 passed・11 skipped）。
+    - `cargo clippy --workspace -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。`sh scripts/dev/progress-index.sh --check` → exit 0。
 
 ### この WU の受け入れ条件
 - 0（受け入れ条件 0〜2 の各々に条件・command・出力の要点）: 上の 3 つの小節。

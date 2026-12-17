@@ -447,3 +447,152 @@ WU gate-class・gate-adopt・human-table の進捗と段 impl の統合後の co
 - `basis` は `cos_operations` の要求の hash にも監査の payload にも入らない（待ちに答える要求だけが payload に写す）。判断と root の対応は
   結び付きの行が記録する。
 - `handlers/authority.rs` の `AUTHORITY_HUMAN_ONLY` と `task_core::authority` は変えていない（grant の追加・拡張なし）。
+
+### A12 question-digest の実装の細部（WU addendum、2026-12-17）
+
+D5 を 4 つの WU（packet・digest-core・digest-send・inbox-route）が同じ前提で実装できるよう、D5 に無い細部と、D5 の文を改めた所をここに
+固定する（記録は `agent-docs/progress/2026-12-16-objective-decision-loop/question-digest/addendum.md`。code は変えていない）。
+行番号は base（`$CELERIS_WU_BASE`、段 close の統合後の main）のもの。
+
+#### A12-1 `urgency` の置き場所と読み手
+
+- `urgency` は outbox の行（`notifications`）の **本文 JSON の欄 `urgency`**（値は `"daily"` | `"immediate"`）。`notifications` に列も新しい表も
+  足さない（未送信の正本は `sent_at IS NULL` の行のまま。D5）。書き手は 3 つの kind で別:
+  - `CosEscalation`: CoS の packet の `urgency`（A12-4 で必須）を `task_api::cos::inbox::outbox_body`（`inbox.rs:768-791`）がそのまま写す。
+  - `CosFallback`: dispatcher の `cos_chat::fallback::fallback_body`（`fallback.rs:244-283`）が A12-3 の判定で書く（`route: "fallback"` の隣）。
+  - `RootDoneSummary`: 本文は固定の平文で JSON ではない（`root_done.rs`、ADR 2026-10-15 D5）。欄は持たず **常に `daily`**。
+- 読む関数は **`task_core::notify` に 1 つ**: `pub fn urgency_of(row: &Notification) -> Urgency`（`pub enum Urgency { Daily, Immediate }` も同じ
+  module。serde は `snake_case` で packet の型と共用する）。規則は 1 つ: kind が `CosEscalation` か `CosFallback` で本文 JSON の `urgency` が
+  `"immediate"` のときだけ `Immediate`、それ以外（`RootDoneSummary`、欄が無い、JSON でない）は `Daily`。「欄が無い = daily」は旧い行の互換分岐
+  ではなく定義そのもの（`RootDoneSummary` と同じ読み）で、この変更の前に作られた未送信の行も最初の集約で送られて尽きる。celeris・task-api・
+  task-dispatch は本文 JSON を自分で読まず、この関数だけを使う。
+
+#### A12-2 集約の時刻（D5 の「cron の job 1 件」を改める）
+
+- config は `[notify] digest_schedule`（文字列。5 欄の cron 式、**UTC 固定**、既定 `"0 0 * * *"`）の 1 欄。`celeris::notify::NotifyConfig` に
+  `digest_schedule: String` を足し、`Config::validate`（`config/mod.rs:621`）から呼ぶ `NotifyConfig::validate` が `task_core::cron::CronSchedule`
+  で読み、失敗は `ConfigError::Invalid`（config の読み込みエラー。daemon は起動しない）。tz は `CronTz::posix("UTC0")`（host の zoneinfo に依存しない。
+  digest-core が unit 試験で確かめる）。
+- **24 時間を超える間隔の式は読み込みエラー**。判定は式の走査ではなく欄の形で決める: `CronSchedule` に `fires_every_day()`（日・月・曜日の 3 欄が
+  すべて `*` 相当）を足し、false なら `ConfigError::Invalid("[notify] digest_schedule must fire at least once every day")`。
+  理由: 3 欄が `*` なら毎日同じ時刻の集合で発火し連続する発火の間隔は 24 時間以下、どれかを絞れば発火の無い日ができて間隔が 24 時間を超える。
+  この同値で「間隔 24 時間以下」を欄の形だけで決定的に検査できる（`0 */6 * * *`・`30 9 * * *` は通り、`0 0 * * 1-5`・`0 0 1 * *` は落ちる）。
+- 次の集約の時刻は純関数 `task_core::notify::next_digest_at(schedule: &CronSchedule, oldest_unsent_daily: Option<OffsetDateTime>)
+  -> Result<Option<OffsetDateTime>, CronError>`: 未送信（`sent_at IS NULL`）で `urgency_of == Daily` の行のうち **最も古い `created_at`** を
+  `after` にして `cron::next_after(schedule, &UTC, after)`（`cron.rs:636`）を返す。daily の未送信の行が無ければ `None`。
+  送るのは tick の `now >= next_digest_at` のとき。この定義で、(a) 発火の後に来た行は次の発火まで待つ、(b) daemon が止まっていて発火を跨いだ行は
+  `next_after(oldest)` が過去になり最初の tick で送られる、(c) 送信に失敗して残った行も同じ式で次の発火を待たず再送の対象になる、が式 1 つで決まる。
+- **`cron_jobs` の行（表 0046、`task_core::cron::store`）は使わない。D5 の「`task_core::cron` の job 1 件（`cos_digest`）」の文はここで改める**。
+  理由: cron_jobs は発火で task を作る仕組み（`CronJob` → `cron_job_record` → task の起票。`agent-docs/adr/cron-jobs.md`）で、`next_run_at` を
+  通知の時刻として読むには「この job だけ task を作らない」分岐を job の実行の共通経路に足すことになり、共通の仕組みへの局所の hook
+  （`local_hook_in_shared_interface`）になる。さらに job の行は DB の状態で config の `digest_schedule` と二重の正本になる（`dual_source_of_truth`）。
+  cron 式の読みと `next_after` は `task_core::cron` の純関数をそのまま再利用するので、「集約の時刻の正本は `task_core::cron`」という D5 の意図は
+  保たれる。`fallback_after_secs` と `interval_secs` の意味は変えない（D5）。
+
+#### A12-3 `urgency = immediate` を許す決定的な条件
+
+- 判定は **`task_core::notify::immediate_allowed(source_kind: &str, deadline: Option<OffsetDateTime>, now: OffsetDateTime) -> bool`** の 1 つで、
+  API の packet の検査（A12-4）と dispatcher の fallback の書き込み（A12-1）が同じ関数を呼ぶ。真になるのは次のどちらか:
+  1. `deadline` があり `deadline - now <= 24h`（`deadline` は packet の `deadline_at`。fallback では元の待ちの `InboxItem.due_at`）。
+  2. `source_kind` が Rust の定数 `task_core::notify::IMMEDIATE_SOURCE_KINDS: &[&str]` に入る。初期値は `InboxKind::as_str` の
+     `"disk_full"`（disk の `critical`。ADR 2026-10-07-build-tmp-hygiene D4.3）・`"unroutable"`・`"stalled"`・`"project_stalled"`・
+     `"review_resync_halted"`・`"cluster_login"`（lease・計画・案件の停滞、review の停止、cluster の鍵切れ。どれも放置が他の task を止める障害）。
+     `"failed"`・`"question"`・`"decision"`・`"draft_accept"`・`"release_unpromoted"` などは入れない（daily）。
+- packet で `urgency = immediate` なのに `immediate_allowed` が偽なら 422（A12-4 の code）。CoS は `decide_now_reason` に即時の理由を書く（D5）。
+  fallback は CoS が判断しないので、`immediate_allowed` の結果をそのまま書く。
+- **CoS の停止の知らせ（task 01M9Y7AAFFDE、`cos:skill-hold`）は base の main に入っていない**。確認:
+  `git log --oneline $CELERIS_WU_BASE --grep='01M9Y7AAFFDE' | wc -l` → 0、`git log --oneline $CELERIS_WU_BASE -i --grep='skill.hold\|停止の知らせ' | wc -l`
+  → 0、`grep -rln 'skill-hold\|skill_hold' crates/ config/ docs/` → 該当なし（この ADR だけが語を持つ。`path-table.md` の S の行とも一致）。
+  したがって digest-core の定数にはこの知らせの source kind を入れられず、試験 `decision_loop_question_cos_hold_immediate` も書けない。
+  入った後の経路: S が足す知らせの `source_kind`（S の `fallback.rs` の候補の kind）を `IMMEDIATE_SOURCE_KINDS` に 1 行足し、同名の試験を
+  `crates/task-dispatch` の fallback の試験に足す。S の「CoS の停止を待たずに人へ送る」経路は fallback の行なので、A12-1 の書き手で
+  `immediate` になれば日次の集約に入らない（`path-table.md` の S の行の注意と同じ）。これは unit record の未解決事項に書く。
+
+#### A12-4 `to = human` の必須欄と 422
+
+- `EscalationPacket`（`inbox.rs:105-125`）に足す欄: `objective_key: Option<String>`、`decide_now_reason: Option<String>`、
+  `deadline_at: Option<String>`（RFC 3339、UTC）、`on_no_answer: Option<OnNoAnswer>`（`hold` | `recommended` | `close`）、
+  `urgency: Option<Urgency>`（A12-1 の型）。`EscalationOption`（`inbox.rs:82-89`）に `consequence: Option<String>` を足す（`detail` は残す。
+  `detail` は選択肢の意味、`consequence` は選んだ後に何が変わるか）。既存の `background`・`on_answer` は型を変えず「`to = human` で必須」に
+  延ばす（D5。別の必須欄の型は作らない）。`#[serde(deny_unknown_fields)]` の `ResolveBody` の中なので、欄の名前の誤りは今までどおり 400。
+- `validate_packet`（`inbox.rs:372-450`）に足す検査（`to == Addressee::Human` のとき。`Operator` では見ない。D5「経路の行だけ」）:
+  - 欠け・空白だけ: `background`・`on_answer`・`objective_key`・`decide_now_reason`・`deadline_at`・`on_no_answer`・`urgency`・各 `options[].consequence`
+    → 422 `cos_escalation_invalid`（既存の code。detail に `escalation.<欄> is required for to = human` と欄の名前を 1 つ書く。最初に見つかった欠けで止める）。
+  - `objective_key` は D2 の形 `^(outcome|incident|goal):[A-Za-z0-9-]{1,64}$`。検査は `task_core::objective_decisions::is_objective_key`
+    （`objective_decisions.rs:193`。今は private なので `pub` にする）を使い、新しい正規表現を書かない → 違反は 422 `cos_escalation_invalid`。
+  - `deadline_at` は RFC 3339 で読め、`now` より後 → 違反は 422 `cos_escalation_invalid`。
+  - `on_no_answer = recommended` は `recommended` が null でないこと → 違反は 422 `cos_escalation_invalid`。
+  - `urgency = immediate` で `immediate_allowed(item.source_kind, deadline_at, now)` が偽 → 422 **`cos_escalation_urgency_not_allowed`**
+    （新しい code。detail に `deadline_at` と `source_kind` を書く）。
+  - objective-ledger の照合: item の案件（`source.project_id`）の `objective_decisions` を読み、`task_ops::objective_ledger::latest_by_key` の
+    `objective_key` の最後の判断が `close`・`reject` なら 422 **`cos_escalation_objective_settled`**（detail に判断の種類と理由）。
+    `hold` なら `task_ops::objective_ledger::due_reevaluations` がその鍵の再評価を返すときだけ通し、返さなければ同じ 422（detail に `hold until
+    reevaluation` と `reevaluate_when`）。判断の無い鍵・`integrate`・`adopt` は通す。案件の無い item（統括の件）は台帳が無いので照合しない。
+  - 検査の順は既存の順（summary → options → recommended → recommendation_reason → web_path）の後、`reserved_options::check` の前。
+- `operator` 向けの packet は欄があっても無くても今までどおり通り、経路の行だけを取る（`escalate_to_operator`。何も保存しない）。
+- `outbox_body` は足した欄を全部写す（`objective_key`・`decide_now_reason`・`deadline_at`・`on_no_answer`・`urgency`・`options[].consequence`）。
+  集約の文面（A12-5）と inbox の `urgency`（A12-6）はこの本文から読む。
+- skill `config/skills/cos-inbox-triage` の escalate の説明に必須欄を足す commit は D6 の規則（C の後の main の上、版は C の次）に従い、
+  unit skills-v15 が持つ。packet の WU は Rust と `docs/api/v1` の生成物だけを変える。
+
+#### A12-5 集約の文面（digest-send）
+
+- 新しい module `celeris::notify::digest`（`notify/digest.rs`）の純関数 `render(rows: &[&Notification], config: &NotifyConfig) -> Vec<SendBatch>`。
+  入力は `urgency_of == Daily` で送ってよい行（A12-5 の確認の後）。文面は `objective_key` ごとに並べる: 鍵の昇順、各鍵に見出し `## <objective_key>`、
+  鍵の無い行（`CosFallback`・`RootDoneSummary`）は最後に `## （目的なし）`。各件は必須欄を全部出す: `summary`（`headline` があればそれを先頭）・
+  `background`・`decide_now_reason`・`options[]`（`key: label — consequence`。`detail` は出さない。8 件まで）・`recommended` と
+  `recommendation_reason`（推奨なしは `推奨なし` と理由。`triage::render` と同じ D3 の扱い）・`deadline_at`・`on_no_answer`・`web_base_url` + `web_path` の
+  リンク（`triage::render` の URL の検査をそのまま使う。`NO_WEB_URL` は失敗）。`RootDoneSummary` は本文の平文をそのまま 1 件として入れる。
+  各欄は `excerpt`（`notify.rs:99`）で切る。
+- **分割**: 全体が `CONTENT_MAX_CHARS`（1900）を超えたら件の境目で分け、1 通を 1 つの `SendBatch`（`ids` はその通に入った行）にする。件を跨いで
+  切らない。1 件だけで超える件は欄ごとの `excerpt` の上限を半分にして収め、それでも超えれば `clamp_content`。1 通の先頭に `日次の集約 <k>/<n>` を置く。
+  **1 tick に送るのは 1 通**（`SendBatch` 1 つ。Discord の rate limit と `notify_in_flight` の扱いは今のまま）。残りは次の tick が同じ式で選び直す
+  （送った行は `sent_at` が入るので入らない）。
+- **送信直前の確認**: 集約に入れる各行に `triage::withdraw_if_resolved`（`triage.rs:215`）を当て、`Withdrawn`・`Held` の行は外す
+  （`Held` は次の tick で見直す）。`RootDoneSummary` の行には当てない（`cos_inbox_items` の行が無く `source_unresolved` が `Resolved` を返して
+  取り下げてしまう。元の待ちが無いので確認は不要。tick_loop:455-462 の今の例外と同じ理由）。
+- tick の選択（`select_routes_batch` の置き換え）: `celeris::notify::select_send(now, schedule, available) -> Option<Selection>` の 1 関数。
+  順は (1) `urgency_of == Immediate` の行があれば最も古い 1 件（`Selection::Immediate(row)`。文面は `triage::render` のまま）、
+  (2) 無ければ `next_digest_at(schedule, oldest daily) <= now` のとき `Selection::Digest(rows)`、(3) どちらでもなければ `None`。
+  `legacy` の kind の破棄（tick_loop:420-434 の `discard_pending`）と `notify_held`・`notify_in_flight` の扱いは変えない。
+
+#### A12-6 `GET /api/v1/inbox` の各件の `route`・`urgency`・`digest_at`（inbox-route）
+
+- `task_ops::human_inbox::InboxItem`（`human_inbox.rs:221`）に `route: Option<String>`（`"escalation"` | `"fallback"` | `"operator"`、未判定は null）・
+  `urgency: Option<Urgency>`（outbox の行があるときだけ。`urgency_of` の値）・`digest_at: Option<String>`（RFC 3339。`urgency = daily` で未送信の
+  行があるときだけ `next_digest_at`。`immediate`・送信済み・経路なしは null）を足す。
+- 読み方: item の `kind.as_str()`・`id`・`created_at` を `cos_inbox_items.(source_kind, source_key, source_revision)` に当てて `cos_notification_routes`
+  の `route` と `notification_id` を引き、行があれば `notifications` を読む。読みは `task_core::chat::triage` に 1 つの store 関数
+  `cos_notification_routes_for(sources) -> Vec<(source, route, Option<Notification>)>` を足して handler（`handlers.rs:61` の `inbox`）が呼ぶ。
+  `human_inbox()` の純関数の部分は変えない（経路は人の受信箱の判定に影響しない）。
+- `digest_at` の計算に要る `CronSchedule` は celeris が config から `ApiState` に 1 欄（`notify_digest_schedule`）渡す。試験の `ApiState` は既定の
+  `0 0 * * *`。`docs/api/v1` の生成物と `web/` の型を再生成し、`bash scripts/dev/test-affected.sh` の web の型検査を通す。
+- 運用者の台本（本番 host の `inbox_watch_6h.sh`・`inbox_diff.py`。Celeris の外）の変更手順は unit record が D8 の「運用者の作業」として書く:
+  `route = "operator"` の件と、`route` が null のまま `created_at + fallback_after_secs` を過ぎた件だけを拾い、`route = "escalation"` または
+  `"fallback"` の件（人に届く件）は拾わない。これで同じ件が人と外部の運用者の両方に届かない。
+
+#### A12-7 撤去の名指し（digest-send が同じ変更で消す）
+
+- `celeris::notify::select_routes_batch`（`notify.rs:117-134`）と、その直接の試験: `notify/tests.rs:82` の試験、`crates/celeris/tests/notify.rs`
+  の 214・274・355 行の呼び出しを持つ試験、`tests/cos_delivery_suite/cos_chat_triage_notify.rs:35-37`。
+- 試験 harness の写し（tick と同じ順を手で並べている所。新しい `select_send` に置き換える）: `crates/celeris/tests/credential_wait_notify.rs:324`、
+  `crates/celeris/src/daemon/classify_tick/e2e.rs:375`、`tests/cos_delivery_suite/cos_chat_triage_scenarios.rs:59`、`crates/celeris/tests/root_done_summary.rs:273`
+  （root の完了の要約は集約で届く。即時に 1 通届くことを前提にした assertion は、集約の時刻を跨いだ tick で届く形に書き直す）。
+- `tick_loop.rs:449-462` の、`RootDoneSummary` を 1 root ごとに即時に送る近道（`select_routes_batch` が拾い、`Ok(Sendable::Send)` で確認を飛ばす分岐）。
+  確認を飛ばす理由（元の待ちが無い）は A12-5 の集約の側に移る。
+- `notify/triage.rs::render` を daily の行に 1 件ごとに当てる経路（tick_loop の `render(row, …)` を daily に使う所）。`render` 自体は immediate の
+  行の文面として残す（D5「文面の固定はそのまま」）。
+- config の欄で消すものは無い。`fallback_after_secs`・`interval_secs` は残す（D5）。
+
+#### A12-8 WU の分担と試験の名前
+
+- digest-core: `Urgency`・`urgency_of`・`IMMEDIATE_SOURCE_KINDS`・`immediate_allowed`・`next_digest_at`（`task_core::notify`）、`CronSchedule::fires_every_day`、
+  `NotifyConfig.digest_schedule` と `validate`、`fallback_body` の `urgency`。試験 `decision_loop_question_urgency_of_*`・`_immediate_allowed_*`・
+  `_next_digest_at_*`・`_digest_schedule_rejects_gap_over_24h`・`_fallback_urgency_*`。
+- packet: A12-4 の欄と検査、`outbox_body`、`docs/api/v1`。試験 `decision_loop_question_packet_requires_*`（欄ごと）・`_urgency_not_allowed`・
+  `_objective_settled`・`_operator_skips_fields`。repro の commit で落ち fix の commit で通ったことを記録に書く。
+- digest-send: `notify::digest::render`・`select_send`、tick_loop の置き換え、A12-7 の撤去。試験 `decision_loop_question_digest_waits_until_schedule`・
+  `_digest_one_message_per_tick`・`_digest_splits_at_content_max`・`_digest_withdraws_resolved_items`・`_immediate_sent_before_digest`・
+  `_same_item_not_sent_twice`（fallback と escalation の行が 1 件に 2 つできない。既存の UNIQUE を確かめる）。
+- inbox-route: A12-6 と、API から送信までの通しの試験 `decision_loop_question_inbox_route_fields`・`_end_to_end_daily`・`_end_to_end_immediate`・
+  `_operator_route_not_sent`（operator の件が outbox に出ず、inbox の `route = operator` だけになる）。

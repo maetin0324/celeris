@@ -59,7 +59,8 @@ const MAX_OPTION_DETAIL_CHARS: usize = 600;
 mod human_packet;
 mod reserved_options;
 
-pub use human_packet::{OnNoAnswer, Urgency};
+pub use human_packet::OnNoAnswer;
+use task_core::notify::Urgency;
 
 pub(crate) fn routes() -> axum::Router<ApiState> {
     axum::Router::new()

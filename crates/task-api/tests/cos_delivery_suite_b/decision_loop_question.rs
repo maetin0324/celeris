@@ -373,3 +373,158 @@ async fn decision_loop_question_operator_skips_fields() {
         .expect("route");
     assert_eq!(route, "operator");
 }
+
+/// ADR 2026-12-16-objective-decision-loop 付記 A12-6: every item of `GET /api/v1/inbox/items` (the
+/// successor of `GET /api/v1/inbox`) carries `route` (the `cos_notification_routes` row of its current
+/// revision: `escalation` | `fallback` | `operator`, else null), `urgency` (of its outbox row) and
+/// `digest_at` (the next digest time of an unsent `daily` row). The external operator's script reads
+/// these to skip the items that reach the person (D5: no double forwarding). Before A12-6 the items had
+/// none of these keys, so no existing test can see a matter sent both ways.
+#[tokio::test]
+async fn decision_loop_question_inbox_route_fields() {
+    let f = fixture();
+    let ids = ["d-route-daily", "d-route-now", "d-route-op", "d-route-none"];
+    let mut web = Vec::new();
+    for id in ids {
+        let mut task = new_task(TaskKind::Execute, Status::Ready);
+        task.project_id = Some(f.project);
+        f.env.seed(&task);
+        raise_decision(&f.env, &task, id);
+        web.push(format!("/tasks/{}", task.id));
+    }
+    let listed = send(&f.app, get_admin("/api/v1/inbox/items")).await.json();
+    // The dispatcher's intake keys an item by `(kind, id, created_at)` (`cos_chat::triage::inbox_source`).
+    let revision = |key: &str| -> String {
+        listed["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|i| i["id"] == key)
+            .and_then(|i| i["created_at"].as_str())
+            .expect("listed item")
+            .to_owned()
+    };
+    let mut items = Vec::new();
+    for id in ids {
+        let key = format!("decision-{id}");
+        let source = CosTriageSource {
+            source_kind: "decision".into(),
+            source_key: key.clone(),
+            source_revision: revision(&key),
+            source_event_id: None,
+            operation_id: None,
+            summary: format!("decision {id}"),
+            detail: String::new(),
+            policy_version: "1".into(),
+            task_id: None,
+        };
+        f.env
+            .store
+            .cos_triage_ingest_batch("inbox", id, &[source], OffsetDateTime::now_utc())
+            .expect("ingest");
+        let item: String = db(&f.env)
+            .query_row(
+                "SELECT id FROM cos_inbox_items WHERE source_key=?1",
+                [&key],
+                |r| r.get(0),
+            )
+            .expect("ingested row");
+        items.push((item, revision(&key)));
+    }
+    let resolve = |n: usize, escalation: Value| {
+        let (item, rev) = items[n].clone();
+        let app = f.app.clone();
+        let bearer = f.bearer.clone();
+        async move {
+            let body = json!({
+                "idempotency_key": format!("route-{n}"),
+                "expected_revision": rev,
+                "outcome": "escalate",
+                "reason": "人が決める件",
+                "policy_version": "1",
+                "escalation": escalation,
+            });
+            send(
+                &app,
+                post_json_with(
+                    &format!("/api/v1/cos/inbox/{item}/resolve"),
+                    &body,
+                    &[("authorization", bearer.as_str())],
+                ),
+            )
+            .await
+        }
+    };
+    let daily = human_packet(&web[0]);
+    let mut now_packet = human_packet(&web[1]);
+    now_packet["urgency"] = json!("immediate");
+    now_packet["deadline_at"] = json!(rfc3339(OffsetDateTime::now_utc() + Duration::hours(2)));
+    let mut operator = human_packet(&web[2]);
+    operator["to"] = json!("operator");
+    operator
+        .as_object_mut()
+        .expect("object")
+        .remove("reserved_options");
+    for (n, packet) in [(0, daily), (1, now_packet), (2, operator)] {
+        let resp = resolve(n, packet).await;
+        assert_eq!(resp.status.as_u16(), 200, "{n}: {}", resp.text());
+    }
+    let listed = send(&f.app, get_admin("/api/v1/inbox/items")).await.json();
+    let item = |id: &str| -> Value {
+        listed["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|i| i["id"] == format!("decision-{id}"))
+            .cloned()
+            .expect("item")
+    };
+    for id in ids {
+        let it = item(id);
+        for field in ["route", "urgency", "digest_at"] {
+            assert!(it.get(field).is_some(), "{id}: {field} missing in {it}");
+        }
+    }
+    let created: String = db(&f.env)
+        .query_row(
+            "SELECT n.created_at FROM notifications n JOIN cos_notification_routes r \
+             ON r.notification_id=n.id WHERE r.item_id=?1",
+            [&items[0].0],
+            |r| r.get(0),
+        )
+        .expect("daily row");
+    let created = OffsetDateTime::parse(&created, &Rfc3339).expect("created_at");
+    let schedule: task_core::cron::CronSchedule = "0 0 * * *".parse().expect("default schedule");
+    let fire = task_core::notify::next_digest_at(&schedule, created)
+        .expect("next")
+        .expect("fires");
+    let daily = item(ids[0]);
+    assert_eq!(daily["route"], "escalation", "{daily}");
+    assert_eq!(daily["urgency"], "daily", "{daily}");
+    assert_eq!(daily["digest_at"], rfc3339(fire), "{daily}");
+    let urgent = item(ids[1]);
+    assert_eq!(urgent["route"], "escalation", "{urgent}");
+    assert_eq!(urgent["urgency"], "immediate", "{urgent}");
+    assert!(urgent["digest_at"].is_null(), "{urgent}");
+    let op = item(ids[2]);
+    assert_eq!(op["route"], "operator", "{op}");
+    assert!(op["urgency"].is_null(), "{op}");
+    assert!(op["digest_at"].is_null(), "{op}");
+    let none = item(ids[3]);
+    for field in ["route", "urgency", "digest_at"] {
+        assert!(none[field].is_null(), "{field}: {none}");
+    }
+    let operator_rows: i64 = db(&f.env)
+        .query_row(
+            "SELECT COUNT(*) FROM cos_notification_routes WHERE item_id=?1 AND notification_id IS NOT NULL",
+            [&items[2].0],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(operator_rows, 0, "an operator matter has no outbox row");
+    // The single item endpoint carries the same fields.
+    let one = send(&f.app, get_admin("/api/v1/inbox/items/decision-d-route-op"))
+        .await
+        .json();
+    assert_eq!(one["route"], "operator", "{one}");
+}

@@ -365,8 +365,11 @@ pub fn settings(
         secrets_dir: options.secrets_dir,
         secret_usage: options.secret_usage,
         memory_dir: options.memory_dir,
-        notify_secret_id: options.notify_secret_id,
-        notify_web_base_url: options.notify_web_base_url,
+        notify: task_api::NotifySettings {
+            secret_id: options.notify_secret_id,
+            web_base_url: options.notify_web_base_url,
+            digest_schedule: "0 0 * * *".into(),
+        },
         releases: options.releases,
         integration_releases_dir: options.integration_releases_dir,
         release: options.release,

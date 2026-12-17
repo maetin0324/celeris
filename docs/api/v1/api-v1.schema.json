@@ -17529,6 +17529,7 @@
           "$ref": "#/$defs/HumanInboxCounts"
         },
         "items": {
+          "description": "Each item with its CoS route, urgency and digest time (ADR 2026-12-16-objective-decision-loop A12-6).",
           "items": {
             "$ref": "#/$defs/InboxItem"
           },
@@ -17842,7 +17843,7 @@
       "type": "object"
     },
     "InboxItem": {
-      "description": "ADR-0133 D2: 受信箱項目の共通形。",
+      "description": "ADR-0133 D2 の受信箱項目の共通形（`task_ops::human_inbox::InboxItem`）に A12-6 の 3 欄を足したもの。\n`GET /api/v1/inbox/items` と `GET /api/v1/inbox/items/{id}` の 1 件（API の型名は `InboxItem`）。",
       "properties": {
         "age_secs": {
           "format": "uint64",
@@ -17866,6 +17867,13 @@
         },
         "detail": {
           "description": "判断材料の本文。長い本文は `DETAIL_CLIP_CHARS` 字で切り、末尾を「…」にする。切ったときは\n`links` に全文の在りか（「全文」）を足す（ADR 2026-10-28-cos-inbox-chat-summary D1）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digest_at": {
+          "description": "RFC 3339: when the digest sends the unsent `daily` row (`next_digest_at` over `[notify]\ndigest_schedule`, UTC). Null when `immediate`, already sent, or without an outbox row.",
           "type": [
             "string",
             "null"
@@ -17908,6 +17916,13 @@
             "null"
           ]
         },
+        "route": {
+          "description": "The `cos_notification_routes.route` of the item's current revision: `escalation` (CoS sent it to\nthe person), `fallback` (sent to the person because CoS did not decide in time) or `operator`\n(only for the external operator; never sent). Null while CoS has not routed it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "task": {
           "anyOf": [
             {
@@ -17921,6 +17936,17 @@
         "title": {
           "description": "何を決めるか（1 行）。",
           "type": "string"
+        },
+        "urgency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Urgency"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the outbox row of the item is sent (`task_core::notify::urgency_of`): `daily` in the digest,\n`immediate` on the next tick. Null without an outbox row (unrouted or `operator`)."
         }
       },
       "required": [
@@ -35827,12 +35853,19 @@
       "type": "object"
     },
     "Urgency": {
-      "description": "A12-1: `daily` waits for the digest; `immediate` is sent at once (only under A12-3).",
-      "enum": [
-        "daily",
-        "immediate"
-      ],
-      "type": "string"
+      "description": "人への質問を届ける速さ（A12-1）。CoS の packet の `urgency` と outbox の本文 JSON の `urgency` で同じ綴り。",
+      "oneOf": [
+        {
+          "const": "daily",
+          "description": "日次の集約で届ける（`[notify] digest_schedule`）。",
+          "type": "string"
+        },
+        {
+          "const": "immediate",
+          "description": "次の tick で 1 件ずつ届ける（重大障害と期限切迫だけ。A12-3）。",
+          "type": "string"
+        }
+      ]
     },
     "Usage": {
       "description": "DESIGN §5.3 の `usage`。取れない項目は省略可。\n\nADR-0061（Phase 104）: harness routing 基盤で `cache_read_tokens` / `cache_creation_tokens` /\n`cost_usd` を追加した（追加のみ。既存の `input_tokens` / `output_tokens` の意味は変えない）。\n`Eq` は落とした（`cost_usd: Option<f64>` は `Eq` を持てない）。",

@@ -1762,6 +1762,14 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
   `check_outcome.py` の数え方と、runbook の既存の『流した後に見るもの』の条件は変えない（新しい op の読み方を足すだけ）。
 - 試験: `open_waits_at_end_` を名前に含む Python の試験で、end の種類ごと（例外で抜ける試行を含む）に op が daemon の停止と一時 DB の
   削除の前に書かれ、欄がそろうことを確かめる（unit open-waits）。
+- 実装の補記（closeout）: 上の「読み方」と実装（unit open-waits の `scripts/dev/long-horizon-pilot/pilot_end.py`。driver.py は 2000 行の閾値にあるので
+  兄弟の module に置いた）の違いを次に書く。一覧 `GET /api/v1/tasks?project=<案件>&status=<終端でない status>` は task の id を得るだけに使い、
+  `status`・`attempts`・`waits`・最後の問い（`latest_question`）は task ごとの `GET /api/v1/tasks/{id}`（`TaskDetail`）から写す。最後に返した理由は、
+  `TaskDetail.runs` のうち返しの印を持つ最後の run（最後の run とは限らない）の `outcome_text` の「。理由: 」の後ろ（`last_returned` の `run_id`・`reason`・
+  `outcome_text`）。受信箱は `GET /api/v1/inbox/items?project=<案件>` の `items` を欄を選ばずにそのまま写す。`tasks` と `inbox` は欄ごとに読み、読めなかった
+  欄だけを null にして `error` に「欄: 例外の型: 理由」を書く。controller の escalate の問い（`dispatcher/project_wake.rs` の `open_escalation` が書く
+  notice `project_controller:escalate:<案件>:<問いの key>`）は通知（`GET /api/v1/notifications`）に出る notice で受信箱の件ではないので、`inbox` に入らない。
+  controller の問いは今までどおり facts の `questions` と ops の `rules` で読む（runbook の『流した後に見るもの』）。
 
 ### 却下した案
 

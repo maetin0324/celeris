@@ -623,6 +623,7 @@ impl<S, C> ExecutionCoordination<S, C> {
             | self.dep_reads.pending()
             | self.processes.repair_finish.pending()
             | self.processes.run_prepare.pending()
+            | self.processes.wu_finish_git.pending()
     }
 
     // ---- credential の待ち（ADR 2026-10-15 D4） ----
@@ -865,9 +866,16 @@ pub(crate) struct ProcessTable {
     /// ADR 2026-12-13-tick-git-nfs-stall §29: 木の子の基点と done の子の commit の worker と答え（unit ごと。プロセス内メモリのみ、
     /// 再起動で読み直す）。
     tree_child_git: crate::tree_child_git::TreeChildGit,
+    /// §30: WU の run の終わりの記録の後の git（取り消し・write-set）の worker（プロセス内メモリのみ）。
+    wu_finish_git: crate::wu_finish_git::AfterRecordRuns,
 }
 
 impl ProcessTable {
+    /// §30: WU の run の終わりの記録の後の git の worker（`crate::wu_finish_git`）。
+    pub(crate) fn wu_finish_git(&mut self) -> &mut crate::wu_finish_git::AfterRecordRuns {
+        &mut self.wu_finish_git
+    }
+
     /// §29: 木の子の git の worker（`crate::tree_child_git`）。
     pub(crate) fn tree_child_git(&mut self) -> &mut crate::tree_child_git::TreeChildGit {
         &mut self.tree_child_git
@@ -957,7 +965,10 @@ impl ProcessTable {
     /// 間に draining の daemon が `in_flight == 0` で exit しない）。run の表に残した `RunEnd` の run は 2 重に数えるが、使い手は
     /// drain の 0 の判定・dagbench の静止・log だけなので待つ側に倒れる。
     pub(crate) fn in_flight(&self) -> usize {
-        self.checking.len() + self.integrating.len() + self.repair_finish.in_flight()
+        self.checking.len()
+            + self.integrating.len()
+            + self.repair_finish.in_flight()
+            + self.wu_finish_git.in_flight()
     }
 }
 
@@ -1351,6 +1362,7 @@ mod tests {
                 "write_reservations",
                 "write_set_hold_seq",
                 "write_set_waits",
+                "wu_finish_git",
                 "wu_prepare_failures",
                 "wu_prepare_runs",
             ],

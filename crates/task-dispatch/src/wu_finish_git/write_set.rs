@@ -7,9 +7,9 @@
 //! git が読めない・開始 HEAD が分からない（daemon の再起動）・手元に Git worktree が無い
 //! （remote / shared）ときは `unavailable` と理由を残す。どの失敗も run の遷移を変えない。
 //!
-//! この file は記録の組み立て（git の読み取りは `task_ops::changes`）だけを持ち、store にも設定にも触らない。
-//! 開始 HEAD の固定（`dispatch_one`）と記録の書き込み（`record_run_write_sets`）は dispatch の入口 `dispatch_run.rs`
-//! が行う（ADR 2026-11-18 dispatcher-store-access-pilot）。
+//! この file は記録の組み立て（git の読み取りは `task_ops::changes`）だけを持ち、設定に触らない。開始 HEAD の固定は dispatch の入口
+//! （`dispatch_one`）が行う。git の読みと store への書き込みは、run の終わりの記録の後に tick の外の worker（[`super::AfterRecordJob`]。
+//! ADR 2026-12-13-tick-git-nfs-stall §30）が行う。
 
 use crate::run_prepare::git_sites;
 use task_core::write_set::{WriteSetRecord, WriteSetStatus};
@@ -17,17 +17,49 @@ use task_core::{RepoId, Task, WorkUnitRow};
 use task_worker::TaskWorkspaces;
 use time::OffsetDateTime;
 
-use super::rfc3339;
 use crate::execution_coordination::RunWriteBase;
 
+/// run の終わりの記録の後に残す write-set の仕事（dispatcher が tick で組み、[`super::AfterRecordJob`] の worker が git を読んで書く）。
+#[derive(Debug)]
+pub(crate) struct WriteSetJob {
+    pub(crate) task: Task,
+    pub(crate) work_unit_id: Option<String>,
+    /// dispatch の時点の開始 HEAD（`ExecutionCoordination::take_run_write_bases`）。
+    pub(crate) bases: Option<Vec<RunWriteBase>>,
+    /// 開始 HEAD が無いときだけ意味を持つ: 手元に Git worktree があるか（`unavailable` の理由を分ける）。
+    pub(crate) has_local_site: bool,
+    /// done になった v2 WU の最終 snapshot（`base_commit..HEAD`）を残すなら、その WU の行と作業場所。
+    pub(crate) work_unit: Option<(WorkUnitRow, TaskWorkspaces)>,
+}
+
+impl WriteSetJob {
+    /// run の記録と WU の最終 snapshot の記録（git を読む。書き込みは呼び元）。
+    pub(crate) fn records(self, run_id: &str) -> (Vec<WriteSetRecord>, Vec<WriteSetRecord>) {
+        let task = &self.task;
+        let runs = run_records(
+            task,
+            run_id,
+            self.work_unit_id,
+            self.bases,
+            self.has_local_site,
+        );
+        let units = (self.work_unit.as_ref())
+            .map(|(wu, ws)| work_unit_records(task, wu, ws))
+            .unwrap_or_default();
+        (runs, units)
+    }
+}
+
 fn now_rfc3339() -> String {
-    rfc3339(OffsetDateTime::now_utc())
+    OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
 }
 
 /// worker run の終了時（WU の自動 commit の後）に残す run の actual write-set。`bases` は dispatch の時点の開始 HEAD
 /// （`ExecutionCoordination::take_run_write_bases`）。`has_local_site` は開始 HEAD が無いときだけ意味を持ち、
 /// 手元に Git worktree があるか（`unavailable` の理由を分ける）。
-pub(super) fn run_records(
+pub(crate) fn run_records(
     task: &Task,
     run_id: &str,
     work_unit_id: Option<String>,
@@ -70,7 +102,7 @@ pub(super) fn run_records(
 }
 
 /// ADR-0130 D2: done になった v2 WU の `base_commit..HEAD`（WU の最終 snapshot）。`owner_id` は WU の id。
-pub(super) fn work_unit_records(
+pub(crate) fn work_unit_records(
     task: &Task,
     wu: &WorkUnitRow,
     workspaces: &TaskWorkspaces,

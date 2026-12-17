@@ -8,6 +8,22 @@ mod scope;
 
 pub(crate) use scope::scope_env;
 
+/// ADR 2026-12-13-tick-git-nfs-stall §30: WU の検査の環境 `env` に範囲の基点（WU の snapshot。作らずに読む）を足す。検査の task の
+/// blocking の thread が呼ぶ（tick の thread では呼ばない）。`(作業ツリー, Task の作業場所, WU id)` の作業ツリーが無ければ Task の
+/// 作業場所で読む。snapshot があれば `CELERIS_WU_BASE` を snapshot の基点に置き換える（今までの tick の読みと同じ）。
+pub(crate) fn check_scope_env(
+    mut env: task_worker::scratch::CargoEnv,
+    (work_dir, task_dir, wu_id): (Option<std::path::PathBuf>, std::path::PathBuf, String),
+) -> std::io::Result<task_worker::scratch::CargoEnv> {
+    let scope = scope_env(work_dir.as_deref().unwrap_or(&task_dir), &wu_id, false)?;
+    if !scope.is_empty() {
+        env.set
+            .retain(|(k, _)| k != task_core::execution_plan::WU_BASE_ENV);
+        env.set.extend(scope);
+    }
+    Ok(env)
+}
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::thread::JoinHandle;

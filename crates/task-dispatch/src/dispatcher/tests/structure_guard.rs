@@ -178,8 +178,8 @@ fn store_access_guard_work_units() {
         ("auto_leaf.rs", include_str!("../auto_leaf.rs")),
         ("write_set_gate.rs", include_str!("../write_set_gate.rs")),
         (
-            "write_set_record.rs",
-            include_str!("../write_set_record.rs"),
+            "../wu_finish_git/write_set.rs",
+            include_str!("../../wu_finish_git/write_set.rs"),
         ),
     ];
     for (file, src) in files {

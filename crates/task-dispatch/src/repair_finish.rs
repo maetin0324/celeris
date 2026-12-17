@@ -33,6 +33,7 @@ use task_ops::changes;
 use task_ops::decision::hold::RunEndForms;
 
 use crate::run_settlement::FinishedRun;
+use crate::wu_finish_git::{CommitAnswer, CommitJob};
 use task_worker::adapter::{AdapterError, RunOutcome, Terminal};
 
 /// 走っている worker の log を warn に上げるまでの時間（§17・§18・§20 と同じ閾値）。
@@ -446,13 +447,13 @@ fn restarted_result(
     }
 }
 
-/// §27: 巻き戻しを待つなら送り直す run の結果（統合の repair の WU の run の `Ok` だけ。打ち切りは `Ok` の run にだけ起こる: adapter の
-/// 失敗〈`Err`〉の run の終わりは状態を戻すだけ〈`reset_only`〉）。
+/// §27・§30: 巻き戻し・commit を待つなら送り直す run の結果（WU の run の `Ok` だけ。打ち切りは `Ok` の統合の repair の run にだけ、
+/// commit は done の run にだけ起こる: adapter の失敗〈`Err`〉の run の終わりは状態を戻すだけ〈`reset_only`〉）。
 pub(crate) fn rerun(
     wu: Option<&task_core::WorkUnitRow>,
     result: &Result<RunOutcome, AdapterError>,
 ) -> Option<RunOutcome> {
-    wu.filter(|w| task_core::is_integration_repair_unit(w.kind, &w.spec.title))?;
+    wu?;
     result.as_ref().ok().cloned()
 }
 
@@ -532,6 +533,8 @@ impl FinishJob {
 enum FinishFacts {
     Repair(Box<RepairFacts>),
     Policies(PlanPolicies),
+    /// §30: WU の完了の commit の答えと、commit を待つ前に確定の段が取り出した repair の読みの答え（送り直しの確定に返す）。
+    Commit(Box<(CommitAnswer, Option<RepairFacts>)>),
 }
 
 impl From<RepairFacts> for FinishFacts {
@@ -549,6 +552,8 @@ pub(crate) enum Stage {
     AfterChecks,
     /// §27: 打ち切りの巻き戻し（答えの後に `Resume` を送り直す）。
     Rollback,
+    /// §30: WU の完了の commit（答えの後に `Resume` を送り直す）。
+    Commit,
 }
 
 type Resend = Box<dyn FnOnce() + Send>;
@@ -642,11 +647,34 @@ impl RepairFinishRuns {
             .is_some_and(|f| matches!(lock(&f.answer).as_ref(), Some(FinishFacts::Repair(facts)) if facts.trusted()))
     }
 
-    /// 確定の段が答えを取り出す（作業場所が無い run は `None`）。
+    /// 確定の段が答えを取り出す（作業場所が無い run は `None`）。§30: commit の答えの flight からは、commit を待つ前に取り出した
+    /// repair の答えだけを返し、commit の答えは [`RepairFinishRuns::take_commit`] まで残す。
     pub(crate) fn take(&mut self, run_id: &str) -> Option<RepairFacts> {
+        if let Some(f) = self.flights.get(run_id)
+            && let Some(FinishFacts::Commit(answer)) = lock(&f.answer).as_mut()
+        {
+            return answer.1.take();
+        }
         match self.take_answer(run_id)? {
             FinishFacts::Repair(facts) => Some(*facts),
-            FinishFacts::Policies(_) => None,
+            FinishFacts::Policies(_) | FinishFacts::Commit(_) => None,
+        }
+    }
+
+    /// §30: 確定の段が WU の完了の commit の答えを取り出す（無ければ `None`。他の答えは残す）。
+    pub(crate) fn take_commit(&mut self, run_id: &str) -> Option<CommitAnswer> {
+        let f = self.flights.get(run_id)?;
+        if !matches!(lock(&f.answer).as_ref(), Some(FinishFacts::Commit(_))) {
+            return None;
+        }
+        self.forget(run_id)
+    }
+
+    /// 古い結果として捨てた run の答えを外す（§30: commit の答えがあれば返す。呼び元が取り消す）。
+    pub(crate) fn forget(&mut self, run_id: &str) -> Option<CommitAnswer> {
+        match self.take_answer(run_id)? {
+            FinishFacts::Commit(answer) => Some(answer.0),
+            _ => None,
         }
     }
 
@@ -654,7 +682,7 @@ impl RepairFinishRuns {
     pub(crate) fn take_policies(&mut self, run_id: &str) -> Option<PlanPolicies> {
         match self.take_answer(run_id)? {
             FinishFacts::Policies(states) => Some(states),
-            FinishFacts::Repair(_) => None,
+            FinishFacts::Repair(_) | FinishFacts::Commit(_) => None,
         }
     }
 
@@ -700,6 +728,21 @@ impl RepairFinishRuns {
             Some(resend),
             wait_here,
         );
+    }
+
+    /// §30: WU の完了の commit の worker を起こす（段 [`Stage::Commit`]）。`carried` は確定の段が commit を待つ前に取り出した repair の
+    /// 読みの答え（送り直しの確定の [`RepairFinishRuns::take`] に返す）。答えを置いた後に `send(resume)` を呼ぶ。
+    pub(crate) fn start_commit<F: Send + 'static>(
+        &mut self,
+        (job, carried): (CommitJob, Option<RepairFacts>),
+        resume: FinishedRun<F>,
+        send: impl FnOnce(Box<FinishedRun<F>>) + Send + 'static,
+    ) {
+        let (run_id, task_id) = (resume.run_id.clone(), resume.task_id);
+        let work = move || FinishFacts::Commit(Box::new((job.run(), carried)));
+        let resend: Resend = Box::new(move || send(Box::new(resume)));
+        let work = ("work-unit-commit", work);
+        self.launch(&run_id, task_id, Stage::Commit, work, Some(resend), false);
     }
 
     /// §27: `run_id` の巻き戻し待ちの印が DB にある（daemon の入れ替えの後）。作業ツリーを読まずに答え（[`Reading::Pending`]）を置き、

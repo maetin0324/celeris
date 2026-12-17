@@ -691,14 +691,19 @@ impl Dispatcher {
         result: Result<RunOutcome, AdapterError>,
         mut check_run: WorkUnitCheckRun,
     ) -> Result<(Result<RunOutcome, AdapterError>, WorkUnitCheckRun), DispatchError> {
-        if check_run.results.len() > check_run.checks.len() {
+        if check_run.results.as_ref().map_or(0, Vec::len) > check_run.checks.len() {
             check_run.checks.push(task_core::WorkUnitCheck {
                 cmd: HEALTH_CHECK_ID.to_string(),
                 expect_exit: 0,
                 scope: false,
             });
         }
-        let rows = || check_run.checks.iter().zip(&check_run.results);
+        let rows = || {
+            check_run
+                .checks
+                .iter()
+                .zip(check_run.results.iter().flatten())
+        };
         let error = rows().find_map(|(c, (pass, reason))| check_error(&c.cmd, *pass, reason));
         let repeat = match (error, wu) {
             (Some(text), _) => Some(text.to_string()),
@@ -745,7 +750,7 @@ impl Dispatcher {
         });
         let cleared = WorkUnitCheckRun {
             checks: Vec::new(),
-            results: Vec::new(),
+            results: Ok(Vec::new()),
             cwd: check_run.cwd,
         };
         Ok((question, cleared))

@@ -170,8 +170,6 @@ mod worker_finish;
 mod worker_task;
 mod workspaces;
 mod write_set_gate;
-/// ADR-0130 D2: run / WU の actual write-set の採取と保存。
-mod write_set_record;
 
 pub use crate::cluster_runtime::{
     ClusterCommandProbe, ClusterConnector, ClusterForwardSpec, ClusterLivenessProbe,
@@ -1719,8 +1717,8 @@ impl Dispatcher {
                     self.on_eval_worker_finished(run_id, result);
                 }
                 Completion::SideReview(end) => self.on_side_review_finished(*end)?,
-                Completion::RepairRollback(r) => {
-                    worker_finish::finish_after_rollback(self, *r);
+                Completion::Resume(r) => {
+                    worker_finish::finish_resumed(self, *r);
                     finished += 1;
                 }
             }

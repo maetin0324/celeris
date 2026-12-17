@@ -907,7 +907,8 @@ impl Dispatcher {
                 // ADR-0079 D6・付記（2026-12-09）6.・付記（2026-12-10）3. の表の 13: 子の done なら子の worktree に残った変更を commit
                 // し（WU の完了時と同じ規則）、決定の待ちは `hold::write_child_mirror` が写しの書き込みの transaction の中で 1 回だけ
                 // 判定する（待ちがあれば done を写さずに `running` から止め、`head_commit`・`WorkUnitCommitted` を書かない）。done を写さ
-                // なかったら（止めた・読みの後に他の writer が unit を書き換えた）、作った commit を `integration::uncommit_since` で取り消す。
+                // なかったら（止めた・読みの後に他の writer が unit を書き換えた）、作った commit を `integration::uncommit_since` で取り消す
+                // （ADR 2026-12-13-tick-git-nfs-stall §30: 記録の後の worker が走らせる）。
                 let Some((before, commit)) = self.commit_child_branch(u, &child, to) else {
                     continue;
                 };
@@ -915,10 +916,8 @@ impl Dispatcher {
                 let mirror =
                     |cur: &_| task_ops::tree::mirror_row(cur, (to, reason), commit.clone(), &now);
                 let held = write_child_mirror(&self.store, task_id, u, &mirror, &now)?;
-                if held != Some(false)
-                    && let Err(e) = crate::integration::uncommit_since(&before)
-                {
-                    tracing::error!(%task_id, work_unit = %u.key, %child_id, error = %e, "could not undo the commit of a child task whose unit was not mirrored done");
+                if held != Some(false) {
+                    super::worker_finish::undo_commits(self, task_id, &u.key, before);
                 }
                 tracing::info!(%task_id, work_unit = %u.key, %child_id, child_status = ?child.status, to = ?to, held = ?held, "task unit mirrors its child task (ADR-0079 D4 (5))");
                 changed = true;

@@ -3172,6 +3172,7 @@ mod tick_git_stall_dep_integration;
 mod tick_git_stall_phase_integration;
 mod tick_git_stall_repair_finish;
 mod tick_git_stall_review_sync;
+mod tick_git_stall_wu_finish;
 mod tick_git_stall_wu_prepare;
 mod token_budget;
 mod trial_context;

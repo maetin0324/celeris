@@ -1066,41 +1066,6 @@ impl Dispatcher {
         Ok(admission)
     }
 
-    /// ADR-0130 D2: worker run の終了時（WU の自動 commit の後）に actual write-set を残す。失敗は warn だけ。
-    /// 記録は `write_set_record` の関数が組み立て、ここは開始 HEAD（`dispatch_one` が固定したもの）の取り出しと
-    /// store への書き込みだけを行う。done になった v2 WU は、続けて `base_commit..HEAD` を WU の最終 snapshot として残す。
-    pub(super) fn record_run_write_sets(
-        &mut self,
-        task: &Task,
-        run_id: &str,
-        wu: Option<&task_core::WorkUnitRow>,
-        wu_completed: bool,
-    ) {
-        let bases = self.coord.take_run_write_bases(run_id);
-        // 開始 HEAD が無いときだけ、手元に Git worktree があるか（`unavailable` の理由）を見る。
-        let has_local_site = bases.is_none()
-            && self
-                .task_workspaces_for(task)
-                .is_some_and(|ws| !crate::run_prepare::git_sites(task, &ws).is_empty());
-        let work_unit_id = wu.map(|w| w.id.clone());
-        let records =
-            write_set_record::run_records(task, run_id, work_unit_id, bases, has_local_site);
-        for record in &records {
-            if let Err(e) = self.store.record_run_write_set(record) {
-                tracing::warn!(task_id = %task.id, %run_id, repo = %record.repo_id, error = %e, "failed to record the run's write-set");
-            }
-        }
-        if let Some(wu) = wu.filter(|w| wu_completed && w.phase.is_some())
-            && let Some(ws) = self.task_workspaces_for(task)
-        {
-            for record in write_set_record::work_unit_records(task, wu, &ws) {
-                if let Err(e) = self.store.record_work_unit_write_set(&record) {
-                    tracing::warn!(task_id = %task.id, work_unit = %wu.key, repo = %record.repo_id, error = %e, "failed to record the work unit's write-set");
-                }
-            }
-        }
-    }
-
     /// Phase 38（ADR-0028 追記。実機のレビュー不合格から）: 計画が**ハーネスで動く分野**の担当に
     /// 「自分で決めた名前のファイルを書け」と要求していたら、その `artifact_exists` の条件を落として
     /// `objective` に本当の成果物の名前を注記する（`task_core::plan::fix_harness_artifacts`）。

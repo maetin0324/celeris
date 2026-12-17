@@ -55,9 +55,9 @@ pub(crate) use task_run::{
 };
 mod work_unit;
 pub(crate) use work_unit::{
-    WorkUnitFailureStep, WorkUnitRunInput, held_form, hold_for_worker_decisions,
-    integration_repair_exhausted, run_end_forms, settle_work_unit, settle_work_unit_failure,
-    work_unit_run_end, work_unit_saves_checkpoint,
+    WorkUnitFailureStep, WorkUnitRunInput, WorkUnitSettlement, held_form,
+    hold_for_worker_decisions, integration_repair_exhausted, run_end_forms, settle_work_unit,
+    settle_work_unit_failure, work_unit_run_end, work_unit_saves_checkpoint,
 };
 
 /// [`replan_or_ask`] の入力。各経路が読んだ値を詰める。

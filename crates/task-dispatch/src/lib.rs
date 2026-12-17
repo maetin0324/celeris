@@ -90,6 +90,8 @@ pub(crate) mod tree_child_git;
 pub(crate) mod tree_child_infra;
 /// ADR-0067 D3: 未申告の成果物（`artifacts/` の外に書かれた `*.md`）を拾う走査。
 pub mod undeclared_artifacts;
+/// ADR 2026-12-13-tick-git-nfs-stall §30: WU の run の完了処理の git（commit・取り消し・write-set）を tick の外で走らせる worker。
+pub(crate) mod wu_finish_git;
 /// ADR 2026-12-13-tick-git-nfs-stall §20: WU の起動の用意（worktree と範囲の基点）の git を tick の外で走らせる worker。
 pub(crate) mod wu_prepare;
 

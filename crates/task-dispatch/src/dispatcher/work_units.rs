@@ -77,21 +77,20 @@ impl Dispatcher {
         // ADR-0074 F5-fix（不具合 1）: 検査も run と同じ `CARGO_TARGET_DIR` で走らせる（自分の worktree の WU は `<repo-key>/wu-<id>`、それ以外は `<repo-key>`）。
         let own_tree = !self.work_unit_trees(&task, &wu)?.is_empty();
         let mut check_env = self.check_cargo_target_env(&task, own_tree.then_some(wu.id.as_str()));
-        // ADR-0074 付記 2026-10-05 D3: 範囲 check が基点・統合先を知れるように。
+        // ADR-0074 付記 2026-10-05 D3: 範囲 check が基点・統合先を知れるように。範囲の基点（WU の snapshot）の git の読みは
+        // ADR 2026-12-13-tick-git-nfs-stall §30 で検査の task の blocking の thread に移した（`wu_prepare::check_scope_env`）。
         check_env
             .set
             .extend(self.work_unit_scope_env(&task, wu.base_commit.as_deref()));
-        let cwd = work_dir.as_deref().filter(|w| w.is_dir()).unwrap_or(&dir);
-        let scope = crate::wu_prepare::scope_env(cwd, &wu.id, false)?;
-        if !scope.is_empty() {
-            check_env.set.retain(|(k, _)| k != WU_BASE_ENV);
-            check_env.set.extend(scope);
-        }
+        let scope_site = (
+            work_dir.clone().filter(|w| w.is_dir()),
+            dir.clone(),
+            wu.id.clone(),
+        );
         let ws: task_worker::LocalWorkspace = match work_dir {
             Some(w) if w.is_dir() => task_worker::LocalWorkspace::new(&dir).with_work_dir(w),
             _ => task_worker::LocalWorkspace::new(&dir),
-        }
-        .with_cargo_env(check_env);
+        };
         let checks = wu.spec.checks.clone();
         let health = self.work_unit_health(&task, &wu, ws.work_dir());
         let timeout = CheckLimits::new(self.config.review_timeout, &self.config.check_slots);
@@ -120,16 +119,22 @@ impl Dispatcher {
             provider.clone(),
         );
         let handle = tokio::spawn(async move {
-            let check_results = super::phase_integration::run_integration_checks(
-                store.as_ref(),
-                task_id,
-                &observed,
-                &ws,
-                &checks,
-                timeout,
-                health,
-            )
-            .await;
+            let scope = tokio::task::spawn_blocking(move || {
+                crate::wu_prepare::check_scope_env(check_env, scope_site)
+            });
+            let check_results = match scope.await.map_err(std::io::Error::other) {
+                Ok(Ok(env)) => Ok(super::phase_integration::run_integration_checks(
+                    store.as_ref(),
+                    task_id,
+                    &observed,
+                    &ws.with_cargo_env(env),
+                    &checks,
+                    timeout,
+                    health,
+                )
+                .await),
+                Ok(Err(e)) | Err(e) => Err(e),
+            };
             let _ = tx.send(Completion::WorkUnitChecks {
                 task_id,
                 run_id,
@@ -387,6 +392,10 @@ impl Dispatcher {
         if !lease_matches {
             tracing::warn!(%task_id, %run_id, status = ?task.status, "stale work unit check result discarded");
             return Ok(());
+        }
+        // §30: 検査の前の範囲の基点の読みの失敗は、今までの tick の読みの失敗と同じく完了処理の失敗にする。
+        if let Err(e) = &check_run.results {
+            return Err(std::io::Error::new(e.kind(), e.to_string()).into());
         }
         let current_wu =
             task_core::WorkUnitRow::running(self.store.work_units_for(task_id)?, &run_id);
@@ -999,44 +1008,6 @@ impl Dispatcher {
             .iter()
             .filter_map(|r| r.branch().map(|b| (r.dir.clone(), b.to_string())))
             .collect())
-    }
-
-    /// ADR-0074 D1.2（Phase F2b）: WU の run が done になったら、その作業ツリーで決定的に commit する
-    /// （作者は celeris の固定値。変更が無ければ commit しない）。`WorkUnitCommitted`（ツリーが無ければ〈並列 1・v1〉`None`）と、
-    /// 作った commit の `(作業ツリー, commit)`（run の終わりが止めたら `integration::uncommit` で取り消す）を返し、`wu.head_commit` を書き換える。
-    pub(super) fn commit_work_unit(
-        &self,
-        task: &Task,
-        wu: &mut task_core::WorkUnitRow,
-    ) -> Result<(Option<Event>, crate::integration::MadeCommits), DispatchError> {
-        let trees = self.work_unit_trees(task, wu)?;
-        let (mut first, mut made) = (None::<(String, String)>, Vec::new());
-        for (dir, branch) in trees.into_iter().filter(|(dir, _)| dir.is_dir()) {
-            match crate::integration::commit_all(
-                &dir,
-                &crate::integration::commit_message(&wu.key, &wu.spec.title),
-            ) {
-                Ok((head, committed)) => {
-                    made.extend(committed.then(|| (dir.clone(), head.clone())));
-                    first.get_or_insert((head, branch));
-                }
-                Err(e) => {
-                    tracing::warn!(task_id = %task.id, work_unit = %wu.key, error = %e, "could not commit the work unit's changes");
-                }
-            }
-        }
-        let Some((head, branch)) = first else {
-            return Ok((None, made));
-        };
-        wu.head_commit = Some(head.clone());
-        let commit = Event::WorkUnitCommitted {
-            work_unit_id: wu.id.clone(),
-            key: wu.key.clone(),
-            branch,
-            base: wu.base_commit.clone(),
-            commit: head,
-        };
-        Ok((Some(commit), made))
     }
 
     /// ADR-0074 D1.6（Phase F2b）: checkpoint の mechanical な欄を取る場所（`(artifacts_dir, cwd,
@@ -1918,8 +1889,8 @@ const CHECK_FAILURE_SUMMARY_MAX_CHARS: usize = 1500;
 pub(super) struct WorkUnitCheckRun {
     /// 走らせた checks（`results` と同じ順）。
     pub(super) checks: Vec<task_core::WorkUnitCheck>,
-    /// `(pass, reason)` の 1 件ずつ（`review::exec_check_outcome` の判定）。
-    pub(super) results: Vec<(bool, String)>,
+    /// `(pass, reason)` の 1 件ずつ（`review::exec_check_outcome` の判定）。検査の前の範囲の基点を読めなければ `Err`（§30）。
+    pub(super) results: std::io::Result<Vec<(bool, String)>>,
     /// check を実際に走らせた所。
     pub(super) cwd: PathBuf,
 }
@@ -1931,13 +1902,18 @@ impl WorkUnitCheckRun {
         result: &Result<RunOutcome, AdapterError>,
     ) -> Option<WorkUnitCheckFailure> {
         // D4 review-result: 失敗一覧は最終 review・段の統合と同じ `review_decision::failed_checks` で作る。
-        let results = self.results.iter().enumerate().map(|(i, (pass, detail))| {
-            let (cmd, expect_exit, scope) = (self.checks.get(i))
-                .map(|c| (c.cmd.clone(), c.expect_exit, c.scope))
-                .unwrap_or_default();
-            let reason = scope_check_detail(scope, detail);
-            crate::review_decision::CheckResult::command(cmd, expect_exit, *pass, reason)
-        });
+        let results = self
+            .results
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(i, (pass, detail))| {
+                let (cmd, expect_exit, scope) = (self.checks.get(i))
+                    .map(|c| (c.cmd.clone(), c.expect_exit, c.scope))
+                    .unwrap_or_default();
+                let reason = scope_check_detail(scope, detail);
+                crate::review_decision::CheckResult::command(cmd, expect_exit, *pass, reason)
+            });
         let failed = crate::review_decision::failed_work_unit_checks(results);
         if failed.is_empty() {
             return None;

@@ -2,8 +2,10 @@
 
 use super::clock::{git_wait_here, repair_git_limits};
 use super::*;
+use crate::integration::MadeCommits;
 use crate::repair_finish::{self, FinishJob, RepairFacts, RepairJob, Stage};
 use crate::run_settlement::FinishedRun;
+use crate::wu_finish_git::{self, AfterRecordJob, CommitJob, write_set::WriteSetJob};
 use crate::{run_settlement, sessions};
 // 本番の build の `write_run_end` はこの glob の `task_ops::decision::hold::write_run_end`。試験の build だけ、下の同じ名前の関数
 // （hook つき）が glob を隠す（`finish_worker_result_with` の行を増やさない。repo health の `size.responsibility-growth` の関数の行）。
@@ -92,7 +94,7 @@ fn plan_complete_summary(
 fn rollback_later(d: &mut Dispatcher, r: FinishedRun<WorkUnitCheckFailure>, job: RollbackJob) {
     let (tx, wait_here) = (d.coord.completion_sender(), git_wait_here(d));
     tracing::info!(task_id = %r.task_id, run_id = %r.run_id, "integration repair exhausted; rolling the worktree back off the tick before recording it");
-    let send = move |r| drop(tx.send(Completion::RepairRollback(r)));
+    let send = move |r| drop(tx.send(Completion::Resume(r)));
     let waiting = repair_finish::wait_reader(d.store.clone(), r.task_id, r.run_id.clone());
     d.coord
         .processes_mut()
@@ -102,18 +104,141 @@ fn rollback_later(d: &mut Dispatcher, r: FinishedRun<WorkUnitCheckFailure>, job:
 
 type RollbackJob = (RepairJob, Option<task_core::Checkpoint>);
 
-/// §27: 巻き戻しの答えの後に送り直された run の終わりを確定する（`Completion::RepairRollback`）。印を残した確定の段と同じ入力で
-/// `finish_worker_result_with` を呼び、答え（巻き戻しの結果）で打ち切りを記録する。巻き戻しの間に lease が外れた・WU が遷移した run は
-/// 古い結果として捨て（`on_worker_finished` と同じ）、答えを外す。確定に失敗しても残りの完了の処理は続ける（`drain_completions`）。
-pub(super) fn finish_after_rollback(d: &mut Dispatcher, r: FinishedRun<WorkUnitCheckFailure>) {
+/// ADR 2026-12-13-tick-git-nfs-stall §30: WU の完了の commit の答え（止めない形に積む `WorkUnitCommitted` と、止めたら取り消す基点）。
+/// 答えが無ければ commit の worker の仕事と送り直す結果を内側の `Err` で返す（試験の既定〈`git_wait_here`〉はその場で commit する。
+/// done の run は結果を持つ）。送り直しの確定が done にしなかった run に残った答えは、記録の後の worker が取り消す。
+type CommitStep = Result<(Vec<Event>, MadeCommits), (CommitJob, RunOutcome)>;
+
+fn commit_step(
+    d: &mut Dispatcher,
+    task: &Task,
+    settled: &mut run_settlement::WorkUnitSettlement,
+    (run_id, rerun): (&str, Option<&RunOutcome>),
+) -> Result<CommitStep, DispatchError> {
+    let answer = d.coord.processes_mut().repair_finish().take_commit(run_id);
+    let decision = (settled.decision.as_mut())
+        .filter(|x| x.updated.phase.is_some() && x.reason == "completed");
+    let Some(wu) = decision.map(|x| &mut x.updated) else {
+        let undo = answer.map(|a| a.before).unwrap_or_default();
+        undo_commits(d, task.id, run_id, undo);
+        return Ok(Ok((Vec::new(), Vec::new())));
+    };
+    let answer = match answer {
+        Some(answer) => answer,
+        None => {
+            let trees = d.work_unit_trees(task, wu)?;
+            let (Some(dir), true) = (d.task_dir(task), trees.iter().any(|(t, _)| t.is_dir()))
+            else {
+                return Ok(Ok((Vec::new(), Vec::new())));
+            };
+            let message = crate::integration::commit_message(&wu.key, &wu.spec.title);
+            let record = wu_finish_git::record_path(&dir, run_id);
+            let job = CommitJob {
+                trees,
+                message,
+                record,
+            };
+            match rerun.filter(|_| !git_wait_here(d)) {
+                Some(outcome) => return Ok(Err((job, outcome.clone()))),
+                None => job.run(),
+            }
+        }
+    };
+    Ok(Ok(answer.apply(wu)))
+}
+
+/// §30: commit を待つ確定の段。何も書かずに commit の worker を起こし（run は `repair_finish` の表の段 `Commit` として手元にある）、
+/// 答えの後に同じ run の終わりを送り直す（`Completion::Resume`）。`carried` の repair の読みの答えは送り直しの確定に返す。
+fn commit_later(
+    d: &mut Dispatcher,
+    r: FinishedRun<WorkUnitCheckFailure>,
+    carried: (CommitJob, Option<RepairFacts>),
+) {
+    let tx = d.coord.completion_sender();
+    tracing::info!(task_id = %r.task_id, run_id = %r.run_id, "work unit done; committing its worktree off the tick before recording it");
+    let send = move |r| drop(tx.send(Completion::Resume(r)));
+    d.coord
+        .processes_mut()
+        .repair_finish()
+        .start_commit(carried, r, send);
+}
+
+/// §30: run の終わりの記録の後の git（止めた commit の取り消し・write-set の読みと書き込み・commit の控えの削除）を worker に渡す。
+/// `(wu, completed, undo)` は write-set を採る WU の行（自動 commit の後）と、done になったか、取り消す commit の基点。
+fn after_record(
+    d: &mut Dispatcher,
+    task: &Task,
+    run_id: &str,
+    (wu, completed, undo): (Option<task_core::WorkUnitRow>, bool, MadeCommits),
+) {
+    let bases = d.coord.take_run_write_bases(run_id);
+    let workspaces = d.task_workspaces_for(task);
+    // 開始 HEAD が無いときだけ、手元に Git worktree があるか（`unavailable` の理由）を見る。
+    let has_local_site = bases.is_none()
+        && (workspaces.as_ref())
+            .is_some_and(|ws| !crate::run_prepare::git_sites(task, ws).is_empty());
+    let work_unit = (wu.clone())
+        .filter(|w| completed && w.phase.is_some())
+        .zip(workspaces);
+    let (task_c, work_unit_id) = (task.clone(), wu.map(|w| w.id));
+    let write_sets = WriteSetJob {
+        task: task_c,
+        work_unit_id,
+        bases,
+        has_local_site,
+        work_unit,
+    };
+    let record = d
+        .task_dir(task)
+        .map(|dir| wu_finish_git::record_path(&dir, run_id));
+    let (write_sets, run_id) = (Some(write_sets), run_id.to_string());
+    let job = AfterRecordJob {
+        task_id: task.id,
+        run_id,
+        undo,
+        write_sets,
+        record,
+    };
+    start_after_record(d, job);
+}
+
+/// §30: `undo` の基点から 1 つ進んだ commit を記録の後の worker で取り消す（何も進んでいなければ何もしない）。`label` は log の run id。
+pub(super) fn undo_commits(d: &mut Dispatcher, task_id: TaskId, label: &str, undo: MadeCommits) {
+    if undo.is_empty() {
+        return;
+    }
+    let run_id = label.to_string();
+    start_after_record(
+        d,
+        AfterRecordJob {
+            task_id,
+            run_id,
+            undo,
+            ..Default::default()
+        },
+    );
+}
+
+fn start_after_record(d: &mut Dispatcher, job: AfterRecordJob) {
+    let (store, wait_here) = (d.store.clone(), git_wait_here(d));
+    d.coord
+        .processes_mut()
+        .wu_finish_git()
+        .start(job, store, wait_here);
+}
+
+/// §27・§30: 巻き戻しまたは commit の答えの後に送り直された run の終わりを確定する（`Completion::Resume`）。待つ前の確定の段と同じ入力で
+/// `finish_worker_result_with` を呼ぶ。待つ間に lease が外れた・WU が遷移した run は古い結果として捨て（`on_worker_finished` と同じ）、
+/// 答えを外し、作った commit を取り消す。確定に失敗しても残りの完了の処理は続ける（`drain_completions`）。
+pub(super) fn finish_resumed(d: &mut Dispatcher, r: FinishedRun<WorkUnitCheckFailure>) {
     let (task_id, run_id) = (r.task_id, r.run_id.clone());
-    if let Err(e) = finish_rolled_back(d, r) {
+    if let Err(e) = finish_resumed_run(d, r) {
         d.record_finalisation_failure(task_id, &run_id, &e);
     }
     d.record_routing_outcomes(task_id);
 }
 
-fn finish_rolled_back(
+fn finish_resumed_run(
     d: &mut Dispatcher,
     r: FinishedRun<WorkUnitCheckFailure>,
 ) -> Result<(), DispatchError> {
@@ -125,8 +250,14 @@ fn finish_rolled_back(
         _ => None,
     };
     let (Some(task), Some(wu)) = (task, wu) else {
-        tracing::warn!(task_id = %r.task_id, run_id = %r.run_id, "stale worker result discarded after the integration repair rollback");
-        d.coord.processes_mut().repair_finish().take(&r.run_id);
+        tracing::warn!(task_id = %r.task_id, run_id = %r.run_id, "stale worker result discarded after the off-tick rollback or commit");
+        let made = d.coord.processes_mut().repair_finish().forget(&r.run_id);
+        undo_commits(
+            d,
+            r.task_id,
+            &r.run_id,
+            made.map(|a| a.before).unwrap_or_default(),
+        );
         let (account, adapter) = (r.account.0.as_deref(), r.account.1);
         d.release_quota_if_tracked(&r.run_id, account, adapter, &r.provider, r.task_id);
         return Ok(());
@@ -405,7 +536,7 @@ impl Dispatcher {
         // 書く）。
         let mut checkpoint_for_index: Option<task_core::Checkpoint> = None;
         // ADR-0130 D2: actual write-set を採る WU の行（自動 commit 後）と、done になったか。
-        let mut write_set_wu: Option<(task_core::WorkUnitRow, bool)> = None;
+        let mut write_set_wu: Option<(task_core::WorkUnitRow, bool, MadeCommits)> = None;
         let mut integration_exhausted_event: Option<Event> = None;
         // ADR 2026-10-22-stalled-auto-replan D1: WU の失敗から起こす自動 replan の記録。
         let mut auto_replan_event: Option<Event> = None;
@@ -557,15 +688,18 @@ impl Dispatcher {
                 Some(f) => Some(self.replan_limits(task_id, Some((&wu.key, &f.failure)), None)?),
                 None => None,
             };
-            let (mut extra, mut made) = (Vec::new(), Vec::new());
-            if let Some(d) = settled
-                .decision
-                .as_mut()
-                .filter(|d| d.updated.phase.is_some() && d.reason == "completed")
-            {
-                let (event, commits) = self.commit_work_unit(&task, &mut d.updated)?;
-                (extra, made) = (event.into_iter().collect(), commits);
-            }
+            // ADR 2026-12-13-tick-git-nfs-stall §30: commit は tick の外の worker が作る（答えが無ければ起こし、答えの後に送り直す）。
+            let (mut extra, made) =
+                match commit_step(self, &task, &mut settled, (&run_id, rerun.as_ref()))? {
+                    Ok(done) => done,
+                    Err((job, outcome)) => {
+                        let r = FinishedRun {
+                            result: Ok(outcome),
+                            ..r
+                        };
+                        return Ok(commit_later(self, r, (job, facts)));
+                    }
+                };
             wu_parked_on_cluster_jobs = settled.parks_on_cluster_jobs();
             // ADR-0090 D2: `blocked(cluster_jobs)` への遷移と wait 行の作成は同じトランザクションにする。
             if let Some(wait) = cluster_wait.take_if(|_| wu_parked_on_cluster_jobs) {
@@ -588,11 +722,6 @@ impl Dispatcher {
                 tracing::warn!(%task_id, %run_id, error = %e, "failed to record the work unit transition");
                 None
             }) == Some(true);
-            for (dir, head) in made.iter().filter(|_| held) {
-                if let Err(e) = crate::integration::uncommit(dir, head) {
-                    tracing::error!(%task_id, %run_id, work_unit = %wu.key, error = %e, "could not undo the commit of a work unit held by a decision");
-                }
-            }
             if let (Some(outcome), Some(f), false) = (rollback, &facts, held) {
                 let r = FinishedRun {
                     result: Ok(outcome),
@@ -645,9 +774,10 @@ impl Dispatcher {
             }
             trigger = settled.trigger;
             outcome_str = settled.outcome;
+            let undo = if held { made } else { Vec::new() }; // §30: 止めたら記録の後の worker が commit を取り消す
             write_set_wu = settled
                 .decision
-                .map(|d| (d.updated, !held && d.reason == "completed"));
+                .map(|d| (d.updated, !held && d.reason == "completed", undo));
         } else if let Some(end) = run_end
             && end.saves_checkpoint()
         {
@@ -773,15 +903,15 @@ impl Dispatcher {
             knowledge: crate::kb_use(self.work_unit_checkpoint_site(&task, current_wu.as_ref())),
             ..Default::default()
         });
-        // ADR-0130 D2: WU の自動 commit の後に、この run（と done になった WU）の確定差分を残す。
-        // git が読めなくても `unavailable` を残すだけで、run の遷移は変えない。
-        {
-            let (wu_row, wu_completed) = match &write_set_wu {
-                Some((row, completed)) => (Some(row), *completed),
-                None => (current_wu.as_ref(), false),
-            };
-            self.record_run_write_sets(&task, &run_id, wu_row, wu_completed);
-        }
+        // ADR-0130 D2・§30: WU の自動 commit の後に、この run（と done になった WU）の確定差分を記録の後の worker が残す（止めた commit の
+        // 取り消しの後）。git が読めなくても `unavailable` を残すだけで、run の遷移は変えない。
+        let write_set_wu = write_set_wu.map(|(w, done, undo)| (Some(w), done, undo));
+        after_record(
+            self,
+            &task,
+            &run_id,
+            write_set_wu.unwrap_or((current_wu.clone(), false, vec![])),
+        );
         // ADR-0079 D7（Phase R3a）・付記（2026-12-10）3. の表の 15: worker の決定の要求（`DecisionRequested`、path 付き）と、それが
         // 指した他の unit の `blocked(decision)`（同じ transaction の中で読んだ unit から組む）を 1 トランザクションで残す（工程の
         // 判定〈下の `settle_phase`〉より前）。

@@ -26,8 +26,8 @@ pub(super) enum Completion {
         run_since: Option<OffsetDateTime>,
         provider: ProviderId,
         result: Box<Result<RunOutcome, AdapterError>>,
-        /// `(pass, reason)` の 1 件ずつ（`review::exec_check_outcome` の判定）。
-        check_results: Vec<(bool, String)>,
+        /// `(pass, reason)` の 1 件ずつ（`review::exec_check_outcome` の判定）。検査の前の範囲の基点を読めなければ `Err`（§30）。
+        check_results: std::io::Result<Vec<(bool, String)>>,
         /// ADR-0079 付記 R7-5 D1: 走らせた checks（`check_results` と同じ順）と、走らせた所。
         checks: Vec<task_core::WorkUnitCheck>,
         check_cwd: PathBuf,
@@ -46,6 +46,7 @@ pub(super) enum Completion {
     },
     /// ADR 2026-11-22-parent-checkpoint-evaluator D2.3: side review（設計 review）の run が終わった（判定は種類で振り分け、final review には流さない）。
     SideReview(Box<design_gate::SideReviewEnd>),
-    /// ADR 2026-12-13-tick-git-nfs-stall §27: 統合の repair の打ち切りの巻き戻しの答えが揃った（確定の段へ送り直した run の終わり）。
-    RepairRollback(Box<crate::run_settlement::FinishedRun<WorkUnitCheckFailure>>),
+    /// ADR 2026-12-13-tick-git-nfs-stall §27・§30: 統合の repair の打ち切りの巻き戻し、または WU の完了の commit の答えが揃った（確定の段へ
+    /// 送り直した run の終わり）。
+    Resume(Box<crate::run_settlement::FinishedRun<WorkUnitCheckFailure>>),
 }

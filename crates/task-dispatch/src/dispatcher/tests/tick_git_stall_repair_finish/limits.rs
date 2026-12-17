@@ -102,6 +102,8 @@ async fn tick_git_stall_repair_finish_read_that_never_returns_is_cut_off_as_a_fa
     );
     assert!(!holds_run_or_check(&d.supervisor, &d.coord, &run_id));
     assert!(!d.holds_task_in_hand(task.id));
+    // §30: 記録の後の write-set の worker は `in_flight` に数える（draining の daemon が待つ）。終わりを待ってから読みの残りを確かめる。
+    d.coord.processes_mut().wu_finish_git().settle();
     assert_eq!(d.in_flight(), 0, "読みの worker と答えは手元に残らない");
     gate.release(1);
 }

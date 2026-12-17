@@ -365,7 +365,7 @@ fn decision_loop_objective_facts_waiting_roots_and_same_failure_counts() {
         &t,
         &format!("incident:{s}"),
         Kind::Reject,
-        &[s.clone()],
+        std::slice::from_ref(&s),
     );
     let b = block(&store, &t, Some(NONE_LEFT));
     assert!(

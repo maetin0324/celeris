@@ -12,7 +12,6 @@ use sha2::{Digest, Sha256};
 use task_core::objective_decisions::{
     ObjectiveDecision, ObjectiveDecisionKind as Kind, ReevaluateWhen, list_for_project,
 };
-use task_core::project_wake::ProjectWakeKind;
 use task_core::store::{SqliteStore, StoreError};
 use task_core::{CreatedOrigin, Event, Status, Task, TaskId};
 use time::OffsetDateTime;
@@ -20,7 +19,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::health_debt::DEBT_KEY_PREFIX;
 use crate::human_inbox::{InboxKind, item_task_id};
-use crate::project_budget::failure_signature;
+use crate::project_budget::failure_event_signature;
 
 /// 指紋に入れる task id の先頭の字数（`proposal:`・`followup:`）。
 const TASK_PREFIX_CHARS: usize = 12;
@@ -32,7 +31,7 @@ const REASON_CHARS: usize = 200;
 pub enum FingerprintSource<'a> {
     /// task の冪等キー（ADR 2026-10-27-task-idempotency-keys）。
     IdempotencyKey(&'a str),
-    /// 失敗への遷移の event。種類と署名の規則は付記 A4（理由が `review_fail` なら `review_failed`、ほかは `root_failed`）。
+    /// 失敗への遷移の event。種類と署名は `project_budget::failure_event_signature`（付記 A4）。
     Failure(&'a Event),
     /// repo health の finding の fingerprint（`health_debt`）。
     HealthDebt(&'a str),
@@ -48,18 +47,7 @@ pub enum FingerprintSource<'a> {
 pub fn fingerprint_of(source: FingerprintSource<'_>) -> Option<String> {
     Some(match source {
         FingerprintSource::IdempotencyKey(key) => key.to_owned(),
-        FingerprintSource::Failure(Event::Transitioned {
-            to: Status::Failed,
-            reason,
-            ..
-        }) => {
-            let kind = match reason.as_str() {
-                "review_fail" => ProjectWakeKind::ReviewFailed,
-                _ => ProjectWakeKind::RootFailed,
-            };
-            failure_signature(kind.as_str(), reason)
-        }
-        FingerprintSource::Failure(_) => return None,
+        FingerprintSource::Failure(event) => return failure_event_signature(event),
         FingerprintSource::HealthDebt(fingerprint) => fingerprint.to_owned(),
         FingerprintSource::RootDone(root) => format!("root_done:{root}"),
         FingerprintSource::Proposal { root, number } => {
@@ -72,7 +60,7 @@ pub fn fingerprint_of(source: FingerprintSource<'_>) -> Option<String> {
     })
 }
 
-fn task_prefix(id: TaskId) -> String {
+pub(crate) fn task_prefix(id: TaskId) -> String {
     id.to_string().chars().take(TASK_PREFIX_CHARS).collect()
 }
 

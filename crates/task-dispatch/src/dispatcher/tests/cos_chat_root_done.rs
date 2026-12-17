@@ -796,3 +796,151 @@ async fn decision_loop_root_done_instruction_asks_no_human_todo() {
         assert!(!text.contains(word), "{word}: {text}");
     }
 }
+
+/// ADR 2026-12-16-objective-decision-loop D2: root の完了で CoS に置く投稿の指示文は、変更を `objective.decide` と、その記録を
+/// `basis` に持つ操作だけに限り、判断済みの指紋の起票と人への問いを禁じる。旧い「task や組織は変更しないこと」は無い。
+///
+/// 守る不変条件: CoS が目的ごとの判断を記録でき、記録の無い変更をしない。既存の試験は人の TODO の文だけを見ていて、変更の
+/// 範囲の文を見ない。
+#[tokio::test]
+async fn decision_loop_objective_facts_instruction_allows_only_recorded_decisions() {
+    let mut f = fixture(true);
+    f.tick(); // 導入: cursor は現在の末尾から
+    f.done_task(None);
+    f.tick();
+    f.join_all().await;
+    let text = f.count_text(
+        "SELECT m.text FROM chat_messages m JOIN root_done_summaries r ON r.input_message_id = m.id",
+    );
+    assert!(!text.contains("task や組織は変更しないこと"), "{text}");
+    for words in [
+        "変更は objective.decide と、その記録を basis に持つ操作だけ。",
+        "「判断済み」「対応中」の指紋には、起票も人への問いもしないこと。",
+        "目的ごとの判断: 記録先なし（案件の無い root）",
+    ] {
+        assert!(text.contains(words), "{words}: {text}");
+    }
+}
+
+/// ADR 2026-12-16-objective-decision-loop D2: 達成した root の完了は close を求め、close の記録の後に同じ root が reopen されて
+/// もう一度完了しても、投稿は「判断済み」で close も adopt も求めず、dispatcher は task・受信箱の件・escalation・通知の経路・
+/// controller の wake を新しく作らない（増えるのは完了 1 回ごとのまとめの投稿と、その通知の 1 行だけ）。
+///
+/// 守る不変条件: 同一事象（`root_done:<task id>`）の再送で再起票も再質問もしない。既存の再起動の試験は同じ完了の event の
+/// 読み直しだけを見ていて、新しい完了の event（reopen の後）と判断の記録を見ない。
+#[tokio::test]
+async fn decision_loop_objective_facts_resend_after_close_makes_no_task_or_question() {
+    use task_core::objective_decisions::{ObjectiveDecisionKind, ObjectiveEntry, append_tx};
+    let mut f = fixture(true);
+    f.tick(); // 導入: cursor は現在の末尾から
+    let delivery = root_with_progress(&f, 1, task_core::DeliveryState::Ready);
+    let root = delivery.task_id;
+    f.store
+        .append_event(
+            root,
+            &task_core::Event::ReviewVerdict {
+                run_id: "review-1".into(),
+                criterion_idx: 0,
+                pass: true,
+                reason: "ok".into(),
+            },
+        )
+        .expect("verdict");
+    let texts = |f: &Fixture| -> Vec<String> {
+        let conn = rusqlite::Connection::open(&f.db_path).expect("db");
+        let mut stmt = conn
+            .prepare(
+                "SELECT m.text FROM chat_messages m JOIN root_done_summaries r \
+                 ON r.input_message_id = m.id ORDER BY r.done_seq",
+            )
+            .expect("prepare");
+        stmt.query_map([], |r| r.get(0))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("rows")
+    };
+    for _ in 0..3 {
+        f.tick();
+        f.join_all().await;
+    }
+    let first = texts(&f);
+    assert_eq!(first.len(), 1, "{first:?}");
+    let key = format!("goal:{}", &root.to_string()[..12]);
+    assert!(
+        first[0].contains(&format!(
+            "- 達成（close を記録）: 全条件が合格で未解決事項なし。鍵 {key}、指紋 root_done:{root}"
+        )),
+        "{}",
+        first[0]
+    );
+
+    // CoS が close を記録した（`objective.decide` と同じ書き込み）。
+    let entry = ObjectiveEntry {
+        project_id: delivery.project_id.to_string(),
+        objective_key: key.clone(),
+        kind: ObjectiveDecisionKind::Close,
+        reason: "受け入れ条件 0 が合格".into(),
+        reevaluate_when: None,
+        refs: vec![format!("root_done:{root}")],
+        fingerprints: vec![format!("root_done:{root}")],
+        decided_by: "cos:thread".into(),
+        thread_id: None,
+        run_id: None,
+    };
+    f.store
+        .write_tx(|tx| append_tx(tx, &entry, OffsetDateTime::now_utc()))
+        .expect("close");
+    let made = |f: &Fixture| -> Vec<i64> {
+        [
+            "SELECT COUNT(*) FROM tasks",
+            "SELECT COUNT(*) FROM cos_inbox_items",
+            "SELECT COUNT(*) FROM cos_notification_routes",
+            "SELECT COUNT(*) FROM notifications WHERE kind <> 'root_done_summary'",
+            "SELECT COUNT(*) FROM project_wakes",
+            "SELECT COUNT(*) FROM objective_decisions",
+            "SELECT COUNT(*) FROM events WHERE json_extract(json,'$.type') IN \
+             ('decision_requested', 'question_raised', 'created')",
+        ]
+        .into_iter()
+        .map(|sql| f.count(sql))
+        .collect()
+    };
+    let before = made(&f);
+    for trigger in [
+        Trigger::Reopen,
+        Trigger::Dispatch,
+        Trigger::WorkerDone,
+        Trigger::ReviewPass,
+    ] {
+        f.store
+            .apply_transition(root, trigger, None)
+            .expect("transition");
+    }
+    for _ in 0..3 {
+        f.tick();
+        f.join_all().await;
+    }
+    let second = texts(&f);
+    assert_eq!(second.len(), 2, "{second:?}");
+    assert!(
+        second[1].contains(&format!(
+            "  - root_done:{root}（完了）: 判断済み: {key} close 受け入れ条件 0 が合格"
+        )),
+        "{}",
+        second[1]
+    );
+    for word in [
+        "- 達成（close を記録）",
+        "- 要判断（",
+        "- 未確認（",
+        "- 再評価: ",
+    ] {
+        assert!(!second[1].contains(word), "{word}: {}", second[1]);
+    }
+    assert_eq!(made(&f), before, "再送で作ったもの");
+    assert_eq!(
+        f.summary_notifications().len(),
+        2,
+        "まとめの通知は完了ごとに 1 行"
+    );
+}

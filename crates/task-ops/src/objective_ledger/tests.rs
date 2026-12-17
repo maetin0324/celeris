@@ -15,6 +15,7 @@ use task_core::store::IdempotencyClaim;
 use task_core::tree::{ParentUnit, TreeInfo};
 
 use super::*;
+use crate::project_budget::failure_signature;
 use crate::triage_match::{MatchInput, OBJECTIVE_DECIDED, OBJECTIVE_REEVALUATE, match_item};
 
 const KEY: &str = "goal:01MA0AD5A8CJ";

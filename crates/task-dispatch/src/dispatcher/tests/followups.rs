@@ -223,6 +223,7 @@ async fn decision_loop_root_done_run_followups_without_a_request_stay_proposals(
         delivery: None,
         children: &[],
         progress_markdown: None,
+        objectives: None,
     });
     let block = task_ops::root_done::facts_block(&facts, None);
     assert!(

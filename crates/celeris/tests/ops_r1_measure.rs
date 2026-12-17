@@ -449,6 +449,27 @@ fn ops_r1_measure_cos_path_with_stub_harness() {
     )
     .expect("task body");
 
+    // 人の message に答える起票は root の起票（`launch_root`）で、CoS は authority の許可を要する（ADR
+    // 2026-12-16-objective-decision-loop D4）。この試験は起票より後の経路を見るので、試験用の許可を案件に置く。
+    {
+        let conn = rusqlite::Connection::open(d.state().join("celeris.db")).expect("db rw");
+        let now = time::OffsetDateTime::now_utc();
+        let fmt = &time::format_description::well_known::Rfc3339;
+        conn.execute(
+            "INSERT INTO authority_grants (id, project_id, scope_kind, scope_ref, action_class, \
+             source_kind, source_ref, granted_by, note, expires_at, budget, created_at) \
+             VALUES ('test-grant-launch-root', ?1, 'project', ?1, 'launch_root', 'human_operation', ?2, \
+             'human:test', 'test fixture', ?3, 10, ?4)",
+            rusqlite::params![
+                project_id,
+                format!("project.controller_put:{project_id}:test-fixture"),
+                (now + time::Duration::days(7)).format(fmt).expect("expiry"),
+                now.format(fmt).expect("now"),
+            ],
+        )
+        .expect("test grant");
+    }
+
     // 人の message。
     let (s, posted) = d.call(
         &d.human,

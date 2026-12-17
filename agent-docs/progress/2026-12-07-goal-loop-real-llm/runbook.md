@@ -90,13 +90,15 @@ raw は消していない。費用は各 dir の `pilot-budget.json` の値。
      `stopped_by` の値: `usd_missing`（終わった試行の費用の欠測。0 として足さない）・`usd_cap`（承認の 60 USD − 実測の和が 0 以下）・`wall_cap`（最初の試行の開始から
      82800 秒を過ぎた）・`approval_expired`（期限切れ）・`approval_invalid`（承認の file が読めない・範囲が変わった等）。`stopped_by` が null で exit 3 なら gate の
      unknown・fail。どの場合も終わった試行の raw は残り、採点済み。上限を上げて流し直さない。
+   - exit 4: 試行の daemon が task の run の route を出せず、driver が試行を止めた（`stopped_by` `route_refused`）。残りの試行は起こしていない。
+     読み方は『pivot の再試行』の『流した後に見るもの』の route を出せずに止めた試行。上限を上げて流し直さない。
    - exit 2: 使い方の誤り・承認の拒否・`case.json` に上限が無い。試行は始まっていない（費用 0）。stderr を読んで command を直す。
    - exit 1: build・試行の失敗。stderr の末尾と `<out>/ops/` の log を読む。
    - 人が途中で止めた（Ctrl-C 等）: script は `stopped_by` を書かず、ledger の最後の試行は `state` `running` のまま残る。引き渡しでは `stopped`（理由 `operator`）と書く。
    - 費用の合計は `<out>/pilot-budget.json` の `usd_spent`、試行ごとは同じ file の試行の `usd`。
 7. 引き渡し: 決定 `real-llm-pilot-run`（`needed_before: ["real-eval"]`）に人が答える。unit real-eval はこの答えの後に始まる。
    - `ran`: 流し終えた（exit 0）。`--out` に raw がある。
-   - `stopped`: 止める条件（exit 3）か人の中断で止まった。raw は途中まで。答えの note に `stopped_by`（人の中断なら `operator`）を書く。
+   - `stopped`: 止める条件（exit 3）か route を出せない停止（exit 4）か人の中断で止まった。raw は途中まで。答えの note に `stopped_by`（人の中断なら `operator`）を書く。
    - `not-run`: 流さない。unit real-eval は親の受け入れ条件 1 を未達として記録する。
    答えの note には exit code、`--out`、`stopped_by`、`pilot-gate.json` の verdict、`usd_spent`、前の試みを含めた費用の累計、開始と終了の時刻を書く。答えは GUI の受信箱か
    `POST /api/v1/decisions/{id}/answer` で出す。
@@ -153,7 +155,7 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
 - 流し終えた後、既知の累計 + `real-llm-pivot/pilot-budget.json` の `usd_spent` が 60 USD 以下であることを確かめ、引き渡しの note に書く。
 
 ### 実行前の確認
-人が次の 7 つを確かめてから流す。1 つでも満たさなければ流さない。
+人が次の 8 つを確かめてから流す。1 つでも満たさなければ流さない。
 
 1. 実行前の確認 1 は (a) で満たした。(a) は「controller の規則を足す task が task の branch に入る」。子 task pivot-rule（01M9D19SPCQ01B3PPFSSABER87、
    記録 [pivot-rule.md](pivot-rule.md)）の controller の規則 9b と 9a の cp の枝（[ADR 2026-12-07-goal-loop-real-llm-loop](../../adr/2026-12-07-goal-loop-real-llm-loop.md) の
@@ -357,6 +359,15 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
    この knob では、書き手の 1 回目の v2 が意味の検査の違反 3 件で 1 回に返され、2 回目の run が返した理由（run の文脈 `previous_run.returned`）の名指した欄だけを埋め、
    PATH の celerisctl（`$CARGO_TARGET_DIR/debug/celerisctl`）で検査 exit 0 にする。返されている間に controller が判断しても旧 root を評価に出さず（rules に
    `pc/checkpoint/*` が無い）、試行 2 の root まで phase は blocked にならない。stub の結果は simulated で、実 LLM の有効性に数えない。
+8. **承認の account の週次枠（ADR 2026-12-14-pilot-route-refusal-stop、unit route-stop-port）。** 承認の account（`claude_max_personal`）の
+   `seven_day` の `utilization` が 0.97 未満であること。0.97 は account を route の候補から外す週次枠の閾値で、2026-12-13 の 6 回目の再試行では
+   0.84→0.97 になった直後に reviewer の run の route が出なくなった。運用者は `GET /api/v1/llm/accounts` の応答（`{"items": [...]}`）を読む（書き込まない）:
+   ```
+   python3 -I -c 'import json,sys; [print(a["account_id"], a.get("excluded_reason"), (a.get("usage") or {}).get("seven_day"), (a.get("usage") or {}).get("five_hour")) for a in json.load(sys.stdin)["items"]]' < <accounts の応答の file>
+   ```
+   期待: `claude_max_personal` の行の `seven_day` の `utilization` が 0.97 未満で、`excluded_reason` が null。0.97 以上なら流さず、`resets_at`（UTC）と値を
+   人に返す（流す時刻は人が決める。承認の account・上限は変えない）。流している間に枠が尽きて route が出なくなったら、driver が試行を止め、launcher は exit 4 で
+   終わる（下の『流した後に見るもの』の route を出せずに止めた試行）。
 
 ### 流した後に見るもの
 `<out>` は `/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot`、`<trial>` は `<out>/ops/` の file 名（拡張子なし）。
@@ -445,6 +456,24 @@ bash scripts/dev/long-horizon-pilot-llm.sh --harness config --approval <repo>/ag
   ```
   python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(x.get("end"), x.get("error"), "\n tasks", *[(t["id"], t["status"], t["attempts"], [w.get("kind") for w in t["waits"]], t["latest_question"], (t["last_returned"] or {}).get("reason")) for t in (x.get("tasks") or [])], "\n inbox", *[(i.get("id"), i.get("kind"), i.get("title")) for i in (x.get("inbox") or [])], sep="\n") for x in o["ops"] if x.get("step")=="open_waits_at_end"]' <out>/ops/<trial>.json
   ```
+- **route を出せずに止めた試行（ADR 2026-12-14-pilot-route-refusal-stop、unit route-stop-port）**: launcher が exit 4 で終わったら、試行の daemon が
+  task の run の route を出せず（承認の account の枠切れなど）、driver が試行を `end=route_refused` で止め、残りの試行を起こしていない。
+  `<out>/ops/route-refused-<case>-<arm>-s<seed>.json`（止めた時点の写し）か `<out>/ops/<trial>.json` の op `route_refused` を読む。
+  欄: `task`・`role`（起こせなかった run。`reviewer` か `worker`）・`reason`・`kind`（`quota` = 枠切れ・cooldown・認証、
+  `config` = 宣言の不一致など、`unknown` = 理由が読めない）・`exclusions`・`accounts`（各 account の `excluded_reason`、
+  `usage.seven_day`・`usage.five_hour` の `utilization` と `resets_at`、`cooldown`）・`quota_estimated`（最後の推定の `before`・`after`・
+  `resets_at_utc`）・`refused_ts`・`waited_secs`。`accounts_error` があれば account の状態は読めていない。
+  ```
+  python3 -I -c 'import json,sys; o=json.load(open(sys.argv[1])); [print(k, o.get(k)) for k in ("task","role","reason","kind","exclusions","refused_ts","waited_secs","accounts_error")]; [print(a["account_id"], a["excluded_reason"], (a.get("usage") or {}).get("seven_day"), (a.get("usage") or {}).get("five_hour"), a.get("cooldown")) for a in o["accounts"]]; [print(q["account"], q["windows"]) for q in o["quota_estimated"]]' <out>/ops/route-refused-<case>-<arm>-s<seed>.json
+  ```
+  人に返すこと: 止まった時刻（`refused_ts`）、起こせなかった run（`task`・`role`）、account と `excluded_reason`・utilization・
+  `resets_at`、止めた試行と起こさなかった残りの試行。流し直すかどうか・いつ流すか（`resets_at` の後か、別の account か）は人が決める
+  （運用者は承認の account や上限を変えない）。`kind` が `config` か `unknown` なら枠切れではないので、`reason` と `exclusions` を
+  そのまま写し、流し直す前に原因を確かめる。費用: launcher は exit 4 の前に `pilot_budget.py stop --reason route_refused` を呼び、止めた試行を facts で
+  settle する。`<out>/pilot-budget.json` の `stopped_by` は `route_refused`、`stop_detail` は止めた試行（`running: <case> <arm> s<seed>`）で、その試行の
+  費用は `usd_spent` と試行の行の `usd` に入る。費用が欠けた試行は `usd` が null で、行の `missing` と `stop_detail` の `usd_missing`（facts が無ければ
+  `facts_missing`）に出て、`usd_spent` に足されない（手順 6 の exit 3 の `usd_missing` と同じく 0 として足さない。欠けた試行は引き渡しの note に書く）。
+  引き渡し（手順 7）では `stopped`（理由 `route_refused`）と書く。
 - **人手の介入の数え方**（付記 2026-12-09（unit standin）の数え方）: 人手の介入は、採点の `<out>/grade/grades.jsonl` の試行の行の
   `metrics.human_intervention.required + avoidable`（facts の `human_ops` の class `required`・`avoidable`）に、運用者が試行の途中で手で行った操作の数
   （CoS の chat への指示、代役が答えなかった問いへの手の答えなど）を足したもの。後者は raw に残らないので、回数・時刻（UTC）・決定の id を引き渡しの note に書く。

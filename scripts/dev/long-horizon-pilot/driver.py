@@ -53,6 +53,7 @@ import pilot_daemon  # noqa: E402
 import pilot_drain  # noqa: E402
 import pilot_end  # noqa: E402
 import pilot_effect  # noqa: E402  （同じ dir。python3 -I では script の dir が sys.path に無い）
+import pilot_route  # noqa: E402
 
 ACTIVE = {"draft", "ready", "running", "blocked", "reviewing"}
 
@@ -368,9 +369,9 @@ def copy_goal_grader(reviews, dest, root):
     return out
 
 
-# 試行の終わり方（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 trial-cut）。new の arm は controller の phase
-# （achieved・cancelled・blocked）、old.passive は活動の無い root のまま静か（quiet）、どちらも共有の期限に当たれば wall_limit。
-END_VALUES = ("achieved", "cancelled", "blocked", "quiet", "wall_limit")
+# 試行の終わり方（付記 2026-12-08 trial-cut）。new の arm は controller の phase（achieved・cancelled・blocked）、old.passive は活動の
+# 無い root のまま静か（quiet）、両 arm とも共有の期限で wall_limit、route を出せず止めたら route_refused（ADR 2026-12-14-pilot-route-refusal-stop）。
+END_VALUES = ("achieved", "cancelled", "blocked", "quiet", "wall_limit", "route_refused")
 
 
 def end_line(rec):
@@ -1544,25 +1545,10 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                     **pilot_end.open_decisions(lambda: self.read_db(project_decisions, self.pid, None, "open")))
             self.op("open_waits_at_end", end=self.end, **pilot_end.open_waits(self.api, self.pid, RETURNED_MARK))
 
-    def in_flight(self):
-        """案件の走っている run の数 (CoS chat run, runs の行)。chat run は起動済み（または起動前と言い切れない）で終わっていない行
-        （pilot_drain.in_flight）、runs は案件の task の finished_at の無い行。setup の task の run は数えない（root_rows・
-        collect_usage と同じ範囲）。"""
-        conn = sqlite3.connect(f"file:{self.db}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        try:
-            chats = sum(1 for r in pilot_drain.read_chat_runs(conn, self.pid) if pilot_drain.in_flight(r))
-            runs = sum(1 for r in conn.execute("SELECT r.task_id FROM runs r JOIN tasks t ON t.id = r.task_id "
-                                               "WHERE t.project_id = ? AND r.finished_at IS NULL", (self.pid,))
-                       if r["task_id"] not in self.setup_tasks)
-        finally:
-            conn.close()
-        return chats, runs
-
     def wait_end(self):
-        """到達・停止・上限のどれかまで待ち、終わり方を self.end に置く（出来事を DB と API で読む。負荷は掛けない）。
+        """到達・停止・上限・route を出せない（pilot_route）のどれかまで待ち、終わり方を self.end に置く（DB と API を読む。負荷なし）。
 
-        old arm の quiet は、状態が old_quiet_secs 変わらず、活動中の root が無く、走っている run（in_flight）も無いときだけ出す。
+        old arm の quiet は、状態が old_quiet_secs 変わらず、活動中の root が無く、走っている run（pilot_route.in_flight）も無いときだけ出す。
         run が走っている間は quiet_since を今に戻す。CoS chat run の途中で quiet にすると、後始末の間に CoS が root を作り、
         daemon の停止で worker run が切られて費用が欠ける（進捗 2026-12-07-goal-loop-real-llm/pilot-fix/quiet-inflight.md、facts a39e59dabc954363）。"""
         deadline = self.deadline
@@ -1571,6 +1557,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
         phase = None
         quiet_since = time.time()
         answered_at = None  # 代役が no_progress: に最後に答えた時刻（付記 2026-12-09（unit standin）。猶予の起点）
+        route = pilot_route.watch(self)  # ADR 2026-12-14-pilot-route-refusal-stop
         while time.time() < deadline:
             self.serve_approvals()
             self.watch_events()
@@ -1584,6 +1571,10 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                 quiet_since = time.time()
             if self.proc.poll() is not None:
                 die("the daemon exited during the trial")
+            self.route_refusal = route.poll()
+            if self.route_refusal:
+                self.op("route_refused", **self.route_refusal)
+                return self.finish("route_refused", phase)
             if self.serve_reach_records():
                 quiet_since = time.time()
             if getattr(self.a, "stub_pivot", False) and self.note_stub_cos():
@@ -1607,7 +1598,7 @@ max_cos_inputs_per_day = {a.max_cos_inputs_per_day}
                 if not answered or time.time() - max(answered) > grace:
                     return self.finish("blocked", phase)
             if self.a.arm != "new":
-                flight = self.in_flight()
+                flight = self.read_db(pilot_route.in_flight, self.pid, self.setup_tasks)
                 if flight != last_flight:
                     self.op("in_flight", chat_runs=flight[0], runs=flight[1])
                     last_flight = flight
@@ -1994,6 +1985,8 @@ def main():
         trial.stop()
         trial.stop_broker()
         shutil.rmtree(trial.secret_dir, ignore_errors=True)
+    if getattr(trial, "route_refusal", None):
+        sys.exit(pilot_route.EXIT_ROUTE_REFUSED)
 
 
 if __name__ == "__main__":

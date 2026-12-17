@@ -79,6 +79,14 @@ sys.path.insert(0, str(HERE))
 import driver  # noqa: E402
 
 PID = "P1"
+
+
+def no_route_refusal():
+    """wait_end の route の見張り（pilot_route.watch）を止めない偽物に替える。この試験の偽の DB は events の表を持たない。
+    route を出せない試行の止め方は test_pilot_route.py が全 migration の DB で試す。"""
+    return mock.patch.object(driver.pilot_route, "watch", lambda trial: types.SimpleNamespace(poll=lambda: None))
+
+
 SID = "cx-pilot"
 OTHER_SHA = "0" * 64
 
@@ -434,7 +442,7 @@ class Standin(unittest.TestCase):
         t.controller = lambda: {"state": {"phase": phases(clock["now"] - 1000.0)}}
         t.root_rows = lambda: []
         t.proc = types.SimpleNamespace(poll=poll)
-        with mock.patch.object(driver, "time", fake_time):
+        with mock.patch.object(driver, "time", fake_time), no_route_refusal():
             t.wait_end()
         return t.end, clock["now"] - 1000.0
 

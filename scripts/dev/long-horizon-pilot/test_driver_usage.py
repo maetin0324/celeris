@@ -28,6 +28,12 @@ import driver  # noqa: E402
 PID = "P1"
 
 
+def no_route_refusal():
+    """wait_end の route の見張り（pilot_route.watch）を止めない偽物に替える。この試験の偽の DB は events の表を持たない。
+    route を出せない試行の止め方は test_pilot_route.py が全 migration の DB で試す。"""
+    return mock.patch.object(driver.pilot_route, "watch", lambda trial: types.SimpleNamespace(poll=lambda: None))
+
+
 def db():
     c = sqlite3.connect(":memory:")
     c.row_factory = sqlite3.Row
@@ -477,7 +483,7 @@ class TrialEnd(unittest.TestCase):
         return t
 
     def ends(self, t):
-        with mock.patch.object(driver.time, "sleep", lambda _s: None):
+        with mock.patch.object(driver.time, "sleep", lambda _s: None), no_route_refusal():
             t.wait_end()
         return t.end, t.end_phase, [(o["step"], o.get("end"), o.get("phase")) for o in t.ops if o["step"] == "end"]
 
@@ -589,7 +595,7 @@ class QuietInFlight(unittest.TestCase):
     def run_wait_end(self):
         self.timeline.sort(key=lambda x: x[0])
         clock = types.SimpleNamespace(time=lambda: self.now, sleep=self.sleep)
-        with mock.patch.object(driver, "time", clock), mock.patch("builtins.print"):
+        with mock.patch.object(driver, "time", clock), mock.patch("builtins.print"), no_route_refusal():
             self.t.wait_end()
         end = [o for o in self.t.ops if o["step"] == "end"]
         self.assertEqual(len(end), 1)

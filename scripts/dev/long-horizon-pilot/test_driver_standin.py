@@ -51,6 +51,11 @@
     既存の試験で検出できない理由: (8) の op は一時 DB の決定の行だけを写し、決定でない待ち（子・枠・依存・memory の M1〜M8）・
     最後の問い・返した理由・受信箱の件は raw に残らなかった。例外の経路の op は trial.stop() の後に書かれ、daemon の API を読む op を
     置けなかった。どの試験も ops に open_waits_at_end を求めていなかった。
+(10) pilot_end.last_returned が読む印（pilot_end の CAP_MARK・CAP_REASON_SEP・CAP_REASON_END・REASON_SEP と driver の
+    RETURNED_MARK）は daemon の出す文の正本と同じ: task_dispatch::execution_scheduler::returned_cap_question の format の文と、
+    task_core::decision の RETURNED_PREFIX と returned_outcome の文（returned_text の format）。試験は Rust の file の関数の本文と
+    const の文字列を切り出して照合する（file 全体への部分一致にしない）。
+    既存の試験で検出できない理由: (9) の試験は手で写した文（CAP_Q・RETURNED）を使うので、Rust の文が変わっても落ちない。
 既存の試験で検出できない理由: これまでの代役は strategy-approve-v1 と reach_record: にだけ答え、test_driver_usage.py の試験もその 2 つ
 だけを見る。stub の C11 new（test-strategy-root-stub.sh）は 1 つ目の root で到達し、9b の経路と v2 の承認・no_progress: を通らない。
 test_driver_usage.py の TrialEnd・QuietInFlight は op strategy_v1 の無い試行で、(5) の v1 の無い側だけを通る。
@@ -58,6 +63,7 @@ test_driver_usage.py の TrialEnd・QuietInFlight は op strategy_v1 の無い�
 import hashlib
 import json
 import pathlib
+import re
 import shutil
 import sqlite3
 import sys
@@ -732,6 +738,55 @@ class Standin(unittest.TestCase):
         text = (HERE / "driver.py").read_text(encoding="utf-8").lower()
         self.assertTrue(tokens)
         self.assertEqual([x for x in tokens if x in text], [])
+
+
+# Rust の文字列のリテラル（"…"。\ の escape を含んでよい）。
+RUST_STR = r'"((?:[^"\\]|\\.)*)"'
+
+
+def rust_fn_body(path, name):
+    """repo の Rust の file path の top level の関数 name の本文（行頭の `[pub ]fn name` から行頭の `}` まで。rustfmt の形）。"""
+    text = (HERE.parents[2] / path).read_text(encoding="utf-8")
+    m = re.search(rf"^(?:pub(?:\([^)]*\))? )?fn {name}\b.*?^}}$", text, re.S | re.M)
+    if m is None:
+        raise AssertionError(f"fn {name} not found in {path}")
+    return m.group(0)
+
+
+def rust_format_literal(path, name):
+    """関数 name の本文の最初の format! の文字列のリテラルの中身。"""
+    m = re.search(r"format!\(\s*" + RUST_STR, rust_fn_body(path, name))
+    if m is None:
+        raise AssertionError(f"no format! literal in fn {name} of {path}")
+    return m.group(1)
+
+
+class RustSourceMarks(unittest.TestCase):
+    """(10) pilot_end.last_returned が読む印が daemon の出す文の正本（Rust の format の文と const）と同じ。"""
+
+    SCHEDULER = "crates/task-dispatch/src/execution_scheduler.rs"
+    DECISION = "crates/task-core/src/decision.rs"
+
+    def test_open_waits_at_end_marks_match_rust_sources(self):
+        end = driver.pilot_end
+        # retry の上限の問い: 印は理由の区切りより前にあり、理由の placeholder は CAP_REASON_SEP と CAP_REASON_END のちょうど間。
+        # 返しの印 RETURNED_MARK を含まない（含めば last_returned は REASON_SEP の側で読む）。
+        cap = rust_format_literal(self.SCHEDULER, "returned_cap_question")
+        self.assertIn(end.CAP_MARK, cap)
+        self.assertRegex(cap, re.escape(end.CAP_REASON_SEP) + r"\{[^{}]*\}" + re.escape(end.CAP_REASON_END))
+        self.assertLess(cap.index(end.CAP_MARK), cap.index(end.CAP_REASON_SEP))
+        self.assertNotIn(driver.RETURNED_MARK, cap)
+        # 返した文: RETURNED_PREFIX が返しの印を含み、印の後に REASON_SEP を持たない（last_returned は印の後の最初の REASON_SEP で
+        # 切る）。returned_outcome は returned_text の format（RETURNED_PREFIX・REASON_SEP・理由の placeholder の順）で文を作る。
+        m = re.search(r"^pub const RETURNED_PREFIX: &str = " + RUST_STR + ";$",
+                      (HERE.parents[2] / self.DECISION).read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(m, f"RETURNED_PREFIX not found in {self.DECISION}")
+        prefix = m.group(1)
+        self.assertIn(driver.RETURNED_MARK, prefix)
+        self.assertNotIn(end.REASON_SEP, prefix)
+        self.assertIn("returned_text(", rust_fn_body(self.DECISION, "returned_outcome"))
+        self.assertRegex(rust_format_literal(self.DECISION, "returned_text"),
+                         r"^\{RETURNED_PREFIX\}" + re.escape(end.REASON_SEP) + r"\{[^{}]*\}$")
 
 
 if __name__ == "__main__":

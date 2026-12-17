@@ -118,4 +118,17 @@ main の記録 2026-12-14-pilot-route-refusal-stop.md と ADR 2026-12-14-pilot-r
 本番の daemon・config・DB は変わらない（pilot の driver・launcher・pilot_budget と runbook だけ）。運用者は次の再試行の前に runbook の実行前の確認 8 を見る。
 
 ## 検査の結果
-（提出時の HEAD で実行。下に追記する）
+提出時の HEAD（基準 `$CELERIS_WU_BASE`、main の同期は無し。この節を足した commit の前の commit で実行し、その後に変えたのはこの記録だけ）で実行:
+- `bash scripts/dev/test-affected.sh`: exit 0（1163 秒）。long-horizon-pilot の単体試験（test_driver_usage 48・test_pilot_gate・test_pilot_budget 27・
+  test_pilot_effect・test_pilot_daemon・test_pilot_drain 15・test_pilot_route 16、すべて OK）、parent-eval-blind の試験、test-git-seed・test-stub-reviewer、
+  `test-launcher-refusals.sh`、`test_worker_env_probe.py`（4 tests OK、78 秒）、test-runner-tmp の回帰試験、test-ts-verify 20 passed・0 failed、
+  nextest（celeris・celeris-campaign・celeris-script・celerisctl・llm-proxy・task-dispatch）4241 passed・11 skipped、script bundle SKIP 0 件。
+  test-affected.sh を変えたので ts-verify と crate の試験も対象になった。
+- `cargo clippy --workspace -- -D warnings`: exit 0（57 秒）。
+- `cargo fmt --all -- --check`: exit 0。
+- `sh scripts/dev/progress-index.sh --check`: exit 0（ok）。
+- 範囲: `git diff --name-only $CELERIS_WU_BASE HEAD` と `sh $CELERIS_WU_SCOPE_PATHS` は同じ 12 path（scripts/dev/long-horizon-pilot/ の 8 file、
+  launcher、test-affected.sh、runbook、この記録）。
+- 変えていないもの: `git diff --stat $CELERIS_WU_BASE HEAD -- agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json scripts/dev/long-horizon-pilot/pilot_gate.py scripts/dev/goal-loop-eval tests/fixtures/long-horizon`
+  が空（C11 の fixtures と check_outcome.py を含む）。crates の変更は無い（評価器の prompt・controller の規則・代役の規則は変えていない）。driver.py の
+  差分は上の 4 か所と `Trial.in_flight` の移動だけで、`serve_*`（代役）と `runs_after_end` の行に触れていない。

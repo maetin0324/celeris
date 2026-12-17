@@ -346,6 +346,38 @@ closeout2 の提出時の HEAD（commit「pivot-fix8 closeout2: 旧い欄名 pre
 
 `cargo nextest run --workspace` などの全体の試験は release gate だけで流す規則なので流していない。code を変えていないので、test-affected の Rust の対象は無い。
 
+## repair-2（review の差し戻しの修復）
+
+review（reviewer の run 01MA1GG242BQ41XFD7WNF2S2W9）の不合格: 試行が op `end` の前に例外で抜けると、op `open_waits_at_end` が raw に残らなかった。
+`main` の `finally` の `note_open_at_end()` は op を memory の ops に足し、200 字で切った行を stdout に出すだけで、`<out>/ops/<trial>.json` を書く
+`collect()` は `Trial.run()` の最後でしか呼ばれない。launcher は落ちた試行の log（`$work/$name.log`）を写さずに止まり、`$work` は終わりに消える。
+pivot-fix7 の `open_decisions_at_end` も同じ形だった。
+
+- `driver.py` の `main`: `trial.run()` が例外（`die` の `SystemExit` を含む）で抜けたときだけ、daemon の停止・一時 DB の削除の前に
+  `pilot_end.save_ops_at_exit` を呼ぶ。`run()` が最後まで走った試行は今までどおり `finish` が 2 つの op を書き、`collect` が `<out>/ops/<trial>.json` を書く
+  （`wait_end` の出口は全て `finish` か `die`）。driver.py は 2000 行のまま（閾値）。
+- `pilot_end.save_ops_at_exit`: `Trial.note_open_at_end` の後に ops の全文を `<out>/ops/<case>-<arm>-s<seed>.at-exit.json`（schema
+  `celeris.long-horizon-pilot-ops-at-exit/1`）に書く。`note_open_at_end` が投げても書く。
+- `long-horizon-pilot-llm.sh`: 落ちた試行の driver の log も `<out>/ops/<case>-<arm>-s<seed>.log` に写してから止まる。
+- runbook の op `open_waits_at_end` の節の「例外で `main` を抜けた試行では、op は daemon の停止の前に driver の log に出る」を、at-exit の file で読む
+  書き方に直した。ADR の付記 pivot-fix8 D5 に「実装の補記（repair-2）」を足した。
+- 試験（`test_driver_standin.py`）: `test_open_waits_at_end_exception_exit_writes_before_trial_stop` に、`trial.stop()` の時点で at-exit の file があり、
+  ops の全文（200 字を超える `open_waits_at_end` の行を含む）が載ることの確認を足した（memory の順だけを見る形では、file に書かない退行を検出できない）。
+  `test_open_waits_at_end_exception_exit_writes_the_file_when_the_api_read_raises`（`note_open_at_end` が投げても書く）と
+  `test_open_waits_at_end_normal_exit_writes_no_at_exit_file`（最後まで走った試行は書かない）を足した。直す前の `driver.py`（repair-2 の前の HEAD の版）と
+  新しい試験では 42 件中 3 件が落ちる（FAIL 2・ERROR 1）。
+
+| command（repair-2 の commit の HEAD で実行） | 結果 |
+|---|---|
+| `python3 -m unittest test_driver_standin test_stub_cos`（`scripts/dev/long-horizon-pilot` で） | exit 0（90 件 OK） |
+| `bash scripts/dev/long-horizon-pilot/test-launcher-refusals.sh` | exit 0（7 refusals, cargo not started） |
+| `bash scripts/dev/test-affected.sh` | exit 0（368 秒。repo_health_gate all checks passed。Rust の crate の変更は無い） |
+| `cargo clippy --workspace -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 |
+| `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` | exit 0 |
+| 保護の検査 2 件（pivot-fix7 の統合の commit を基点・`git merge-base HEAD celeris/01M985CY47M9DDTT43VJNZPJYG` を基点） | 両方 exit 0 |
+| 範囲の検査（WU ごとの正規表現） | どれか 1 つで全 file を覆うものは無い。stub-e2e の正規表現は runbook.md だけが外れ、closeout の正規表現は script 4 件が外れる。変えた 6 file は全て repair-2 の変更してよい範囲の中 |
+
 ## 未解決事項
 
 - task の branch は main を取り込んでいない。`cargo clippy --workspace --all-targets -- -D warnings` は、この task が変えていない試験の code の既存の指摘
@@ -363,6 +395,8 @@ closeout2 の提出時の HEAD（commit「pivot-fix8 closeout2: 旧い欄名 pre
   cap-marks の試験 `test_open_waits_at_end_marks_match_rust_sources` も、名指しで流さない限り走らない（unit cap-marks の未解決事項）。
 - `Limit` と `Shape` の、要素の他の欄を読まない検査（例 証拠の `statement` の長さ、`observed_at` の形）の違反は、同じ要素で serde の必須の欄が
   欠けると次の返しに回る（hide-narrow は規則の単位で分けた。unit hide-narrow の未解決事項）。
+- Ctrl-C（SIGINT）で止めた試行の at-exit の file は試験していない。driver は `KeyboardInterrupt` でも `save_ops_at_exit` を通るが、daemon も同じ
+  SIGINT を受けるので `open_waits_at_end` の `tasks`・`inbox` は null になりうる。launcher も log を写さずに止まる（runbook の手順どおり手で写す）。
 - repair-1 の後の最終 review で、task の条件 2 の command が `exec failed: io error: No such file or directory (os error 2)` で落ちた。同じ command は
   worktree の HEAD で exit 0、04:42 の review でも pass。daemon が spawn した時点の失敗で、原因は未確認。
 
@@ -382,6 +416,10 @@ closeout2 の提出時の HEAD（commit「pivot-fix8 closeout2: 旧い欄名 pre
 6. op `open_waits_at_end` に、案件の controller の notice（`project_controller:escalate:*` の開いている件）も写すかを決める。今は facts の `questions` で読める。
 
 ## commit（件名）
+
+repair-2:
+- `pivot-fix8 repair-2: 例外で抜けた試行の ops を daemon の停止の前に out/ops の at-exit の file に全文で書き、launcher は落ちた試行の log も写す`
+- `pivot-fix8 repair-2: 記録に repair-2 と提出時の検査を書く`
 
 closeout:
 - `pivot-fix8 closeout: 記録 pivot-fix8.md、runbook の事前の確認と op open_waits_at_end の読み方、ADR 付記 D5 の実装の補記`

@@ -49,7 +49,7 @@ use task_core::chat::triage::{
     COS_FALLBACK_SUMMARY_PREFIX, CosTriageItemReport,
 };
 use task_core::feed::notice_revision_open;
-use task_core::notify::fallback_urgency;
+use task_core::notify::required_urgency;
 
 /// Fixed headline of every fallback (D6).
 pub const COS_FALLBACK_HEADLINE: &str = "CoS 不在のため直接通知";
@@ -246,7 +246,7 @@ pub(super) fn truncate(text: &str, max: usize) -> String {
 }
 
 /// The fixed fallback text and the outbox body (JSON, same envelope as escalation). CoS does not
-/// judge a fallback, so its `urgency` is the deterministic `fallback_urgency` (ADR
+/// judge a fallback, so its `urgency` is the deterministic `required_urgency` (ADR
 /// 2026-12-16-objective-decision-loop A12-1 / A12-3): the outage kinds and a wait due within 24 hours
 /// are `immediate`, every other row waits for the daily digest.
 pub(crate) fn fallback_body(
@@ -273,7 +273,7 @@ pub(crate) fn fallback_body(
     );
     let body = json!({
         "route": "fallback",
-        "urgency": fallback_urgency(&c.source_kind, source.due_at, now),
+        "urgency": required_urgency(&c.source_kind, source.due_at, now),
         "headline": COS_FALLBACK_HEADLINE,
         "item_id": c.item_id,
         "source_kind": c.source_kind,

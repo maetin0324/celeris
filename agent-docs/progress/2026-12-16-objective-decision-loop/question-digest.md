@@ -63,7 +63,7 @@ repo-health の `new=3 worsened=1` は fail 級ではない（`fail_grade=0`。�
     `…_end_to_end_daily_immediate_operator`。外部側の手順は下の「運用者の作業」。
 
 WU record 自身の受け入れ条件: (0) 検査は上の表。(1) 「本番への移行」（人の作業と運用者の作業を分ける）と「切り戻し」の節がある。
-(2) 運用者の台本の変更手順（route と `fallback_after_secs` の読み方、確かめる command）は「運用者の作業」。(3) commit は件名で挙げ、hash を書いていない。
+(2) 運用者の台本の変更手順（`route == "operator"` の件だけを拾う。確かめる command）は「運用者の作業」。(3) commit は件名で挙げ、hash を書いていない。
 
 ## 試験の一覧（`decision_loop_question_`、24 件）
 
@@ -154,34 +154,45 @@ DB の migration は無い。消した config の欄は無いので、本番 con
 
 1. 今の台本を写して残す: `cp ~/.local/celeris/inbox_diff.py ~/.local/celeris/inbox_diff.py.pre-digest` と `inbox_watch_6h.sh` も同じ。
 2. `inbox_watch_6h.sh` の読む API を `/api/v1/inbox` から `/api/v1/inbox/items` に替える（旧来の `GET /inbox` には `route` が無い）。
-3. `inbox_diff.py` が拾う件を次の 2 つに限る。鍵は `<kind>:<id>@<created_at>`（件の版）にする。
-   - `route == "operator"` の件（CoS が外部の運用者に回した件。Discord には送られない）。
-   - `route` が null のままで、`now >= created_at + fallback_after_secs` の件（CoS が期限までに判断していない件）。
-     `fallback_after_secs` は本番 config の `[cos.triage] fallback_after_secs`。未設定なら `[cos] max_wall_secs + 300`（既定 1200 秒）。
-   `route` が `"escalation"`・`"fallback"` の件は拾わない（Celeris が Discord で人に届ける。`urgency = "daily"` の件は `digest_at` に、
+3. `inbox_diff.py` が拾う件を `route == "operator"` の件（CoS が外部の運用者に回した件。Discord には送られない）だけに限る。鍵は
+   `<kind>:<id>@<created_at>`（件の版）にする。時間の条件は置かない（repair-1、ADR 付記 A12-10）。
+   `route` が null の件は拾わない。daemon が CoS の判定（escalation）か fallback で必ず人への経路を書き、fallback の時計は `created_at` ではなく
+   到着・件の run の開始・thread の直前の run の終わりの遅い時刻から数える。`created_at + fallback_after_secs` で拾うと、前の run の後ろで待った件を
+   運用者が拾った後に CoS か fallback が人にも送る（二重転送）。
+   `route` が `"escalation"`・`"fallback"` の件も拾わない（Celeris が Discord で人に届ける。`urgency = "daily"` の件は `digest_at` に、
    `"immediate"` の件は次の tick に届く）。
    ```python
    # inbox_diff.py の判定の核（stdin は GET /api/v1/inbox/items の JSON）
-   import json, sys, datetime as dt
-   FALLBACK_AFTER = int(sys.argv[2]) if len(sys.argv) > 2 else 1200
-   now = dt.datetime.now(dt.timezone.utc)
+   import json, sys
    for it in json.load(sys.stdin).get("items") or []:
-       created = dt.datetime.fromisoformat(it["created_at"].replace("Z", "+00:00"))
-       pick = it.get("route") == "operator" or (
-           it.get("route") is None and now >= created + dt.timedelta(seconds=FALLBACK_AFTER))
-       if pick:
+       if it.get("route") == "operator":
            print(f'{it["kind"]}:{it["id"]}@{it["created_at"]}')
    ```
 4. 確かめる command（昇格の後、read-only）:
    - 全件に 3 つの鍵があること:
      `curl -s -H "Authorization: Bearer $(cat ~/.config/celeris/api.token)" http://127.0.0.1:7710/api/v1/inbox/items | jq '[.items[] | has("route") and has("urgency") and has("digest_at")] | all'` → `true`
    - 拾う件の一覧と経路: `… /api/v1/inbox/items | jq -c '.items[] | {kind, id, created_at, route, urgency, digest_at}'`。台本が出した件が
-     `route == "operator"` か、`route == null` で `fallback_after_secs` を過ぎた件だけであることを照らし合わせる。
+     `route == "operator"` の件だけであることを照らし合わせる。
    - operator 宛ての件が送られていないこと: `GET /api/v1/cos/inbox?state=escalated` の `addressee == "operator"` の件が、上の一覧で
      `route == "operator"`・`urgency == null` であること。
    - 集約の時刻（既定 00:00Z）の後に同じ一覧を読み、その前に `urgency == "daily"` で `digest_at` を持っていた件の `digest_at` が null
      （送信済み）になったこと、Discord に集約の 1 通（1900 字を超えるときは続きの通）が届いたことを確かめる。ADR D8 が挙げた `GET /api/v1/notify`
      は提出時の HEAD に無い（outbox を読む API は `GET /api/v1/inbox/items` の 3 欄だけ。`GET /api/v1/notifications` は notice の一覧で outbox ではない）。
+
+## repair-1（最終 review の不合格 2 点、2026-12-17）
+
+- (1) 期限切迫と一覧の障害の即時を Rust が決めるようにした。`task_core::notify::fallback_urgency` を `required_urgency` に改名し、API の packet の
+  検査（`human_packet.rs`）が packet の `urgency` をこの値と照らす。`daily` で期限 24 時間以内か一覧の障害の件は 422 `cos_escalation_urgency_required`
+  （経路の行と outbox の行を作らない）。fallback の行は前と同じ関数の値。ADR 付記 A12-10。
+- (2) 運用者の台本は `route == "operator"` の件だけを拾う（「運用者の作業」3 を書き換えた）。`route` が null で `created_at + fallback_after_secs` を
+  過ぎた件を拾う規則は、daemon の fallback の時計（到着・件の run の開始・直前の run の終わりの遅い時刻）とずれて二重転送になるので消した。
+  `docs/api/v1/api.md`・`docs/api/v1/inbox-notifications.md`・`question-digest/inbox-route.md` も同じ規則に直した。
+- 足した試験: `decision_loop_question_urgency_required_when_deadline_near`・`decision_loop_question_operator_picks_only_operator_route`（task-api）、
+  `decision_loop_question_required_urgency_imminent_or_failure_is_immediate`（task-core）。直す前の code での実行はしていない（未実行）。
+  直す前は 422 の code `cos_escalation_urgency_required` が無く、期限 2 時間の `daily` は 200 で通るので、前者は落ちる。
+- 実行（提出時の HEAD）: `cargo nextest run -p task-core -p task-dispatch -p task-api -p celeris --no-fail-fast -E 'test(/decision_loop_question_/) | test(committed_schema_matches_generated)'`
+  → 34 tests run: 34 passed。`docs/api/v1/api-v1.schema.json` と `web/api/generated/schema.json` は `UPDATE_SCHEMA=1` と `node web/scripts/gen-types.mjs` で
+  作り直した（`EscalationPacket.urgency` の説明の 1 行）。全体の `bash scripts/dev/test-affected.sh` はこの repair の壁時計（1800 秒）では流していない。
 
 ## 切り戻し
 
@@ -191,7 +202,7 @@ DB の migration は無い。消した config の欄は無いので、本番 con
    daemon が起動しない）。書いていなければ何もしない。
 3. `policy_version` を 15 に上げていたら 14 に戻す（ADR D8）。
 4. 外部の台本を旧版に戻す（運用者の作業）: `cp ~/.local/celeris/inbox_diff.py.pre-digest ~/.local/celeris/inbox_diff.py`、`inbox_watch_6h.sh` も同じ。
-   戻した release の `GET /api/v1/inbox/items` には `route` が無く、新しい台本は全件を「route が null」と読むので、戻さないと全件が `fallback_after_secs` の後に拾われる。
+   戻した release の `GET /api/v1/inbox/items` には `route` が無く、新しい台本は 1 件も拾わない（旧い release では operator 宛ての件も旧い台本で拾う）。
 
 ## 未解決事項
 

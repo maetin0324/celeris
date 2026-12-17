@@ -81,9 +81,8 @@ updated: 2026-12-17
 外部の運用者の台本（本番 host の `~/.local/celeris/inbox_watch_6h.sh` と `inbox_diff.py`）を、release の昇格の前に次の手順へ変える。台本が今も動いているかは未確認。
 
 1. 読む API を `GET /api/v1/inbox` から `GET /api/v1/inbox/items` に変える（各件の `id`・`kind`・`created_at`・`route`・`urgency`・`digest_at` を読む）。
-2. 拾う件を次の 2 つに限る。
-   - `route == "operator"` の件（CoS が外部の運用者に回した件。Discord には送られない）。
-   - `route` が null のまま `created_at + fallback_after_secs`（`[cos.triage]` の値）を過ぎた件（CoS が判断していない件）。
+2. 拾う件を `route == "operator"` の件（CoS が外部の運用者に回した件。Discord には送られない）だけに限る。`route` が null の件は
+   拾わない（repair-1 で変えた。ADR 付記 A12-10。daemon の fallback の時計は `created_at` より後から数えるので、時間で拾うと人にも届く）。
 3. `route` が `"escalation"` または `"fallback"` の件は拾わない（Celeris が Discord で人に届ける。`urgency = daily` の件は `digest_at` に届く）。
 4. 確認方法: 昇格の後に `curl -s -H "authorization: Bearer <token>" <base>/api/v1/inbox/items | jq '[.items[] | {id, route, urgency, digest_at}]'` を見る。全件に 3 つの鍵があり、台本が拾った件が手順 2 の件だけであることを確かめる。
 

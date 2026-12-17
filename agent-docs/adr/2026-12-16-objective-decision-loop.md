@@ -193,7 +193,7 @@ question-digest・skills-v15 が行う。設計の review の advisory 5 件（2
 - `[cos.triage]` を変える commit は C の後の main の上で作る（C は main と本番に入っている。D6）。
 - 外部の運用者への二重転送: Celeris の側は `GET /api/v1/inbox` の各件に `route`（`cos_notification_routes` の `escalation` | `fallback` |
   `operator` | 未判定）と `urgency`・`digest_at`（次の集約の時刻）を出す。運用者の台本（本番 host の `inbox_watch_6h.sh`・`inbox_diff.py`。
-  Celeris の外）は、`route = operator` の件と、未判定のまま `fallback_after_secs` を過ぎた件だけを拾う手順に変える（D8 の運用者の作業）。
+  Celeris の外）は、`route = operator` の件だけを拾う手順に変える（D8 の運用者の作業。未判定の件を時間で拾う規則は A12-10 で消した）。
   `to = operator` の件の「運用者の作業」は、CoS の返事の文ではなく `operator` の経路の行から読む。
 - owner: `task_api::cos::inbox`（packet と検査）、`celeris::notify`（集約の選択）、`task_core::cos_fallback`・`task_dispatch::dispatcher::cos_chat::fallback`
   （fallback の urgency）、`task_core::cron`（集約の時刻）、`task_api::handlers`（inbox の `route`）。
@@ -568,7 +568,7 @@ D5 を 4 つの WU（packet・digest-core・digest-send・inbox-route）が同�
 - `digest_at` の計算に要る `CronSchedule` は celeris が config から `ApiState` に 1 欄（`notify_digest_schedule`）渡す。試験の `ApiState` は既定の
   `0 0 * * *`。`docs/api/v1` の生成物と `web/` の型を再生成し、`bash scripts/dev/test-affected.sh` の web の型検査を通す。
 - 運用者の台本（本番 host の `inbox_watch_6h.sh`・`inbox_diff.py`。Celeris の外）の変更手順は unit record が D8 の「運用者の作業」として書く:
-  `route = "operator"` の件と、`route` が null のまま `created_at + fallback_after_secs` を過ぎた件だけを拾い、`route = "escalation"` または
+  `route = "operator"` の件だけを拾い（A12-10）、`route` が null の件と `route = "escalation"` または
   `"fallback"` の件（人に届く件）は拾わない。これで同じ件が人と外部の運用者の両方に届かない。
 
 #### A12-7 撤去の名指し（digest-send が同じ変更で消す）
@@ -629,3 +629,21 @@ D5 を 4 つの WU（packet・digest-core・digest-send・inbox-route）が同�
   `_cos_hold_immediate` は CoS の停止の知らせ（task 01M9Y7AAFFDE）が main に無いので無い（A12-3 の経路のまま）。
 - D8 の確認の API: D8 が挙げた `GET /api/v1/notify` は無い。昇格の後の確認は `GET /api/v1/inbox/items` の `route`・`urgency`・`digest_at`
   （送信済みの daily は `digest_at` が null）で行う（記録の「運用者の作業」）。
+
+#### A12-10 urgency は Rust が決める・運用者は operator の経路だけ（repair-1、2026-12-17）
+
+最終 review の不合格（2 点）を受けて次のとおり直した。A12-3・A12-4・A12-6 の該当の文より優先する。
+
+- escalation の urgency は `task_core::notify::required_urgency(source_kind, deadline_at, now)`（旧名 `fallback_urgency`）が決める。
+  `immediate_allowed` が真（期限まで 24 時間以内か、`IMMEDIATE_SOURCE_KINDS` の件）なら `immediate`、偽なら `daily`。packet の `urgency` は
+  この値と同じでなければならず、`immediate` が要る件の `daily` は 422 `cos_escalation_urgency_required`、`daily` の件の `immediate` は従来どおり
+  422 `cos_escalation_urgency_not_allowed`。fallback の行も同じ関数の値を書く。これで期限切迫と一覧の障害の質問が集約の時刻まで待つことはない。
+  packet の `urgency` の欄は残す（欄を消すと CoS の skill・celeris-mcp と control-ts の fixture まで変わり、この repair の範囲を超える。
+  値は Rust の判定と一致するものしか通らないので、判定の正本は Rust の 1 つ）。
+- 外部の運用者の台本は `route = "operator"` の件だけを拾う。`route` が null で `created_at + fallback_after_secs` を過ぎた件を拾う規則は消した。
+  daemon の fallback の時計（`fallback.rs` の candidates・unavailable_reason、`cos_first_response.rs`）は到着・件の run の開始・thread の直前の
+  run の終わりの遅い時刻から数え、`created_at` より遅い。時間で拾うと、運用者が拾った件を後で CoS か fallback が人にも送る。null の件は daemon が
+  CoS の判定か fallback で必ず経路を書く（daemon が止まっている間は誰にも届かないが、それは daemon の監視の範囲で、この規則では補わない）。
+- 試験: `decision_loop_question_urgency_required_when_deadline_near`（task-api。期限 2 時間の `daily` が 422 で経路の行を作らない）、
+  `decision_loop_question_required_urgency_imminent_or_failure_is_immediate`（task-core。一覧の kind と期限切迫は必ず `immediate`）、
+  `decision_loop_question_operator_picks_only_operator_route`（task-api。運用者の規則で拾う件と人に送る件が重ならず、未判定の件はどちらにも入らない）。

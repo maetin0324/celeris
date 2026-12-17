@@ -5,13 +5,14 @@
 //! 2026-10-30-cos-review-open-waits D3); no second packet type. `to = operator` is never checked here
 //! (D5: the operator route takes the route row only).
 //!
-//! The urgency and its condition are `task_core::notify::{Urgency, immediate_allowed}` (A12-1・A12-3) and
+//! The urgency is decided by `task_core::notify::required_urgency` (A12-1・A12-3・A12-10; the packet's value must
+//! equal it) and
 //! the objective key's shape is `task_core::objective_decisions::is_objective_key` (A12-4); this module
 //! only applies them to the packet.
 
 use serde::{Deserialize, Serialize};
 use task_core::cos_inbox::CosInboxItem;
-use task_core::notify::{Urgency, immediate_allowed};
+use task_core::notify::{Urgency, required_urgency};
 use task_core::objective_decisions::is_objective_key;
 use task_core::store::SqliteStore;
 use task_ops::human_inbox::InboxItem;
@@ -99,16 +100,32 @@ pub(super) fn check(
         ));
     }
     let source_kind = source.map_or(item.source_kind.as_str(), |s| s.kind.as_str());
-    if packet.urgency == Some(Urgency::Immediate)
-        && !immediate_allowed(source_kind, Some(deadline), now)
-    {
-        return Err(unprocessable(
-            "cos_escalation_urgency_not_allowed",
-            format!(
-                "urgency = immediate needs a deadline within 24 hours or a listed failure \
-                 (deadline_at {raw_deadline}, source_kind {source_kind}); use daily"
-            ),
-        ));
+    // A12-10: Rust decides the urgency; the packet must carry the same value. A deadline within 24 hours or a
+    // listed failure cannot wait for the digest, and an ordinary question cannot go out at once.
+    match (
+        packet.urgency,
+        required_urgency(source_kind, Some(deadline), now),
+    ) {
+        (Some(Urgency::Immediate), Urgency::Daily) => {
+            return Err(unprocessable(
+                "cos_escalation_urgency_not_allowed",
+                format!(
+                    "urgency = immediate needs a deadline within 24 hours or a listed failure \
+                     (deadline_at {raw_deadline}, source_kind {source_kind}); use daily"
+                ),
+            ));
+        }
+        (Some(Urgency::Daily), Urgency::Immediate) => {
+            return Err(unprocessable(
+                "cos_escalation_urgency_required",
+                format!(
+                    "urgency = daily would hold the question until the digest, but the deadline is within \
+                     24 hours or the item is a listed failure (deadline_at {raw_deadline}, source_kind \
+                     {source_kind}); use immediate"
+                ),
+            ));
+        }
+        _ => {}
     }
     let Some((project_id, found)) = source.and_then(|s| Some((s.project_id.as_deref()?, s))) else {
         // The general CoS's matters have no project and no objective ledger.

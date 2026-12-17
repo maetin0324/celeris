@@ -135,8 +135,9 @@ pub struct EscalationPacket {
     /// D5: what happens without an answer by `deadline_at` (`recommended` needs `recommended`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_no_answer: Option<OnNoAnswer>,
-    /// A12-1・A12-3: `daily` waits for the digest; `immediate` only for a listed failure or a deadline
-    /// within 24 hours (else 422 `cos_escalation_urgency_not_allowed`).
+    /// A12-1・A12-3・A12-10: must equal `task_core::notify::required_urgency`: `immediate` exactly for a
+    /// listed failure or a deadline within 24 hours (else 422 `cos_escalation_urgency_required`), `daily`
+    /// (waits for the digest) otherwise (else 422 `cos_escalation_urgency_not_allowed`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub urgency: Option<Urgency>,
     pub options: Vec<EscalationOption>,

@@ -291,7 +291,7 @@ pub fn urgency_of(row: &Notification) -> Urgency {
     }
 }
 
-/// 即時を許すか（A12-3）。API の packet の検査と fallback の行（[`fallback_urgency`]）が共に使う。
+/// 即時にするか（A12-3）。[`required_urgency`] の条件で、API の packet の検査と fallback の行が共に使う。
 /// 期限（packet の `deadline_at`、fallback では元の待ちの `due_at`）まで 24 時間以内（過ぎた件を含む）か、
 /// `source_kind` が [`IMMEDIATE_SOURCE_KINDS`] に入るときだけ真。
 pub fn immediate_allowed(
@@ -303,8 +303,10 @@ pub fn immediate_allowed(
         || IMMEDIATE_SOURCE_KINDS.contains(&source_kind)
 }
 
-/// CoS が判断しない行（fallback）の urgency（A12-1）: [`immediate_allowed`] の件は即時、他は日次。
-pub fn fallback_urgency(
+/// 人への質問の urgency（A12-1・A12-3。付記 A12-10）: [`immediate_allowed`] の件（期限切迫・重大障害）は即時、他は日次。
+/// Rust だけが決める。fallback の行はこの値を書き、escalation の packet の `urgency` はこの値と違えば API が 422 で断る
+/// （即時の件を日次にして集約の時刻まで遅らせることも、通常の件を即時にすることもできない）。
+pub fn required_urgency(
     source_kind: &str,
     deadline: Option<OffsetDateTime>,
     now: OffsetDateTime,
@@ -785,6 +787,30 @@ mod decision_loop_question_tests {
         );
         assert_eq!(Urgency::Daily.as_str(), "daily");
         assert_eq!(Urgency::Immediate.as_str(), "immediate");
+    }
+
+    /// 守る不変条件（A12-10）: escalation と fallback の urgency は同じ [`required_urgency`] が決める。期限切迫と
+    /// 一覧の障害は必ず即時で、日次（集約の時刻まで待つ）にならない。それ以外は必ず日次。A12-10 の前は escalation の
+    /// urgency を CoS の packet が決め、即時を断る向きだけの検査だったので、この向きを確かめる試験が無かった。
+    #[test]
+    fn decision_loop_question_required_urgency_imminent_or_failure_is_immediate() {
+        let now = utc("2026-12-17T00:00:00Z");
+        for kind in IMMEDIATE_SOURCE_KINDS {
+            assert_eq!(
+                required_urgency(kind, Some(now + Duration::days(7)), now),
+                Urgency::Immediate,
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            required_urgency("decision", Some(now + Duration::hours(2)), now),
+            Urgency::Immediate
+        );
+        assert_eq!(
+            required_urgency("decision", Some(now + Duration::days(3)), now),
+            Urgency::Daily
+        );
+        assert_eq!(required_urgency("question", None, now), Urgency::Daily);
     }
 
     /// 守る不変条件（A12-3）: 即時を許すのは障害の一覧の kind か、期限まで 24 時間以内の件だけ。

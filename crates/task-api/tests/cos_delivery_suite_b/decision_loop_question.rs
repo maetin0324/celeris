@@ -380,9 +380,10 @@ async fn decision_loop_question_operator_skips_fields() {
 /// `digest_at` (the next digest time of an unsent `daily` row). The external operator's script reads
 /// these to skip the items that reach the person (D5: no double forwarding). Before A12-6 the items had
 /// none of these keys, so no existing test can see a matter sent both ways.
-#[tokio::test]
-async fn decision_loop_question_inbox_route_fields() {
-    let f = fixture();
+/// The four routed items of [`decision_loop_question_inbox_route_fields`]: `d-route-daily` (to = human,
+/// daily), `d-route-now` (to = human, immediate), `d-route-op` (to = operator) and `d-route-none` (not
+/// routed). Returns `(ids, [(item, revision)], GET /api/v1/inbox/items)`.
+async fn routed_items(f: &Fixture) -> ([&'static str; 4], Vec<(String, String)>, Value) {
     let ids = ["d-route-daily", "d-route-now", "d-route-op", "d-route-none"];
     let mut web = Vec::new();
     for id in ids {
@@ -470,6 +471,13 @@ async fn decision_loop_question_inbox_route_fields() {
         assert_eq!(resp.status.as_u16(), 200, "{n}: {}", resp.text());
     }
     let listed = send(&f.app, get_admin("/api/v1/inbox/items")).await.json();
+    (ids, items, listed)
+}
+
+#[tokio::test]
+async fn decision_loop_question_inbox_route_fields() {
+    let f = fixture();
+    let (ids, items, listed) = routed_items(&f).await;
     let item = |id: &str| -> Value {
         listed["items"]
             .as_array()
@@ -527,4 +535,88 @@ async fn decision_loop_question_inbox_route_fields() {
         .await
         .json();
     assert_eq!(one["route"], "operator", "{one}");
+}
+
+/// A12-10: Rust decides the urgency of a question to the person. A deadline within 24 hours cannot be
+/// sent as `daily` (it would wait for the digest, up to a day, and arrive after the deadline); the API
+/// refuses it with 422 `cos_escalation_urgency_required` and writes no outbox row. Before A12-10 only the
+/// `immediate` direction was checked (`decision_loop_question_urgency_not_allowed`), so a `daily` packet
+/// with a 2-hour deadline passed and no test saw it.
+#[tokio::test]
+async fn decision_loop_question_urgency_required_when_deadline_near() {
+    let f = fixture();
+    let (item, web) = f.decision_item("d-required");
+    let mut packet = human_packet(&web);
+    packet["deadline_at"] = json!(rfc3339(OffsetDateTime::now_utc() + Duration::hours(2)));
+    let resp = f.resolve(&item, "k-daily-near", packet).await;
+    assert_problem(&resp, 422, "cos_escalation_urgency_required");
+    assert!(
+        problem_detail(&resp).contains("use immediate"),
+        "{}",
+        resp.text()
+    );
+    let rows: i64 = db(&f.env)
+        .query_row(
+            "SELECT COUNT(*) FROM cos_notification_routes WHERE item_id=?1",
+            [&item],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(rows, 0, "a refused packet routes nothing");
+}
+
+/// D5・A12-10: the external operator's script picks `route == "operator"` only, and an item reaches the
+/// person only through an outbox row of the `escalation` or `fallback` route. An unrouted item (route null)
+/// is picked by neither, however old it is: the daemon's fallback clock starts at the later of the
+/// arrival, the item's run start and the previous run's end, not at `created_at`, so a time rule on
+/// `created_at` would pick items that the fallback or CoS later sends to the person. The two sets stay
+/// disjoint. The earlier tests only saw that `operator` items have no outbox row.
+#[tokio::test]
+async fn decision_loop_question_operator_picks_only_operator_route() {
+    let f = fixture();
+    let (ids, items, listed) = routed_items(&f).await;
+    let all = listed["items"].as_array().expect("items");
+    // The operator's rule (docs/api/v1/inbox-notifications.md): no time condition.
+    let picked: Vec<&str> = all
+        .iter()
+        .filter(|i| i["route"] == "operator")
+        .filter_map(|i| i["id"].as_str())
+        .collect();
+    assert_eq!(picked, vec!["decision-d-route-op"], "{listed}");
+    let sent_to_person = |item: &str| -> bool {
+        db(&f.env)
+            .query_row(
+                "SELECT COUNT(*) FROM cos_notification_routes WHERE item_id=?1 \
+                 AND route IN ('escalation','fallback') AND notification_id IS NOT NULL",
+                [item],
+                |r| r.get::<_, i64>(0),
+            )
+            .expect("count")
+            > 0
+    };
+    for (n, id) in ids.iter().enumerate() {
+        let key = format!("decision-{id}");
+        let by_operator = picked.contains(&key.as_str());
+        let by_person = sent_to_person(&items[n].0);
+        assert!(!(by_operator && by_person), "{id} goes both ways");
+    }
+    assert!(sent_to_person(&items[0].0) && sent_to_person(&items[1].0));
+    let unrouted = all
+        .iter()
+        .find(|i| i["id"] == "decision-d-route-none")
+        .expect("unrouted item");
+    assert!(unrouted["route"].is_null(), "{unrouted}");
+    assert!(!sent_to_person(&items[3].0), "an unrouted item is not sent");
+    let operator_sent: i64 = db(&f.env)
+        .query_row(
+            "SELECT COUNT(*) FROM cos_notification_routes WHERE route='operator' \
+             AND notification_id IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(
+        operator_sent, 0,
+        "an operator route never has an outbox row"
+    );
 }

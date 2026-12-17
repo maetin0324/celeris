@@ -111,9 +111,14 @@ tick の thread に残る git（WU の run の完了処理の中。この task �
 
 ## 提出時の HEAD の検査
 
-基準: `git merge-base HEAD main`（提出時の HEAD と main の merge-base。この task の branch は作業の始めの main の上にあり、取り込む変更は無かった）。
+基準: `git merge-base HEAD main`（提出時の HEAD と main の merge-base。この task の branch は作業の始めの main の上にあり、attempt 2 の始めと
+提出の直前に main を確かめたが、取り込む変更は無かった。merge-base は main の先頭と同じ）。
 
-- `bash scripts/dev/test-affected.sh` → exit 0（repo-health verdict=pass、new=0・worsened=0。nextest 4356 tests run: 4356 passed、11 skipped。18 分）。
-  実行したのは clippy の直し（`return Ok(commit_later(..))` を 2 行に分けた）の 1 つ前の commit。直しは関数の中の 1 文を 2 行にしただけ。
-- `cargo clippy --workspace -- -D warnings` → exit 0、`cargo fmt --all -- --check` → exit 0、`cargo clippy -p task-dispatch --all-targets -- -D warnings` → exit 0（提出時の HEAD）。
+attempt 2 の検査は commit「wu-finish-offtick record: ADR §30 に設計 review の結果と反映・…」の上で実行した。その後の commit はこの節を書いた
+進捗 file の変更だけ（code・試験・ADR は同じ）。
+
+- `bash scripts/dev/test-affected.sh` → exit 0（repo-health verdict=pass、new=0・worsened=0。対象 crate は celeris・celeris-campaign・celerisctl・
+  llm-proxy・task-dispatch。nextest 4359 tests run: 4359 passed（9 slow）、11 skipped。script bundle SKIP 0 件）。
+- `cargo clippy --workspace -- -D warnings` → exit 0、`cargo fmt --all -- --check` → exit 0、`cargo clippy -p task-dispatch --all-targets -- -D warnings` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。
 - `cargo clippy --workspace --all-targets -- -D warnings` は走らせていない（base の既存の指摘で落ちる。受け入れ条件は `--all-targets` なし）。

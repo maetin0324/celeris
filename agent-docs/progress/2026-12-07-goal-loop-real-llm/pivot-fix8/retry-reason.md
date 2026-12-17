@@ -85,16 +85,16 @@ run 1 は再現の試験だけを commit して終わったので、celeris の 
 ## 検査（提出時の HEAD。この記録だけを後から足した）
 
 - 計画の check 1: `cargo nextest run -p task-dispatch -E 'test(/returned_reason_next_run_/)' && cargo nextest run -p task-core -p task-dispatch -p task-worker -E 'test(/returned_reason_next_run_/) | test(/strategy_rewrite_approve/) | test(/previous_check_failure/)'`
-  → exit 0。@@C1@@
+  → exit 0。1 本目 2 tests run: 2 passed、2 本目 10 tests run: 10 passed。
 - 直す前（run 1、WU の base の上に試験だけを足した木）: `cargo nextest run -p task-dispatch -E 'test(/returned_reason_next_run_/)'` → exit 100、
   2 tests run: 0 passed, 2 failed（2 件とも次の run の prompt に見出しが無い assert で落ちた）。
 - 広めの絞った試験（変えた試験 file と task-worker の prompt・前置き・protocol の試験）: 323 tests run: 323 passed、exit 0。
 - `bash scripts/dev/test-affected.sh` → exit 0。9149 tests run: 9149 passed、36 skipped。中の check-health は verdict=pass、fail_grade=0、new=0。
   末尾の `rm: cannot remove …/own-eval: Permission denied` は scratch の片付けの警告で、exit には効かない。
 - `cargo clippy --workspace -- -D warnings && cargo clippy -p task-core -p task-ops -p task-dispatch -p celerisctl --all-targets -- -D warnings && cargo fmt --all -- --check` → exit 0。
-- `node web/scripts/gen-types.mjs --check && sh scripts/dev/progress-index.sh --check` → @@C4@@
+- `node web/scripts/gen-types.mjs --check && sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
 - `python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base $CELERIS_WU_BASE --head HEAD --policy-version 1 --out "$TMPDIR/health.json"`
-  → @@C5@@
+  → exit 0、verdict=pass、fail_grade=0、new=0、worsened=0、existing=709（size.responsibility-growth は悪化なし）。
 - 範囲の check（計画の `scope` の command）→ exit 0、範囲の外の path なし。
 - `wc -l crates/task-worker/src/claude_code/prompt.rs` → 1974 行（1999 から減った）。
 

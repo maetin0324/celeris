@@ -109,6 +109,8 @@ updated: 2026-12-17
   `task-dispatch dispatcher::tests::conversation_cos::a_delegation_inside_the_same_department_still_creates_children`（子の数 0 ≠ 1）。
   この WU は task-dispatch と task-core を変えていない。同じ試験を単独で 3 回流すと 3 回とも passed（並走の負荷の下だけで落ちる。
   原因は未確認）。repo-health verdict=pass（fail_grade=0、new=2・worsened=1 は fail の等級でない）。2 回目の結果は下の行。
+- `bash scripts/dev/test-affected.sh`（2 回目、同じコード）→ exit 0。nextest 7536 run: 7536 passed（33 skipped）。repo-health verdict=pass
+  （fail_grade=0）。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 

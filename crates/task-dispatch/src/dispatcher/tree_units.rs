@@ -4,6 +4,25 @@ use super::*;
 use crate::run_settlement::{self, ReplanLimits, ReplanOrAsk};
 use task_ops::project_snapshot::strategy_approval_check;
 
+/// ADR-0079 D7（Phase R3a）: worker が `result.json` の `decisions` で出した決定の要求を記録する材料
+/// （`Dispatcher::worker_decisions`）。
+#[derive(Default)]
+pub(super) struct WorkerDecisions {
+    /// `DecisionRequested`（path 付き）と、止めた unit の `WorkUnitTransitioned{reason: decision}`、捨てた要素・
+    /// 束ねた旨の進行の 1 行。
+    pub(super) events: Vec<Event>,
+    /// 決定が指した他の unit（`pending` / `ready`）の `blocked(decision)` の行。
+    pub(super) held_rows: Vec<task_core::WorkUnitRow>,
+    /// `needed_before: self` の決定がある（leaf なら done にせず止める、atomic なら節点を止める）。
+    pub(super) self_hold: bool,
+    /// 記録する決定の数（束ねた後。受け付けなかった要求のまとめを含む）。
+    pub(super) count: usize,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D4・D7: 文書の検査だけで受け付けず書き手に返した
+    /// 承認の要求の理由（`WorkerDecisionBatch::returned`。決定の行にしない）。atomic の run は
+    /// `run_settlement::settle_task_run_decisions`（D8）、leaf の run は `run_settlement::return_to_writer` が読む。
+    pub(super) returned: Vec<String>,
+}
+
 impl Dispatcher {
     /// ADR-0079 D4 (3) / D3（Phase R2a）: 採用する /3 の計画に unit の gate をかけ（上げる・下げるを spec に
     /// 当てる）、採用の直後に止める unit（子 task にできない compound な leaf、上限を超える unit）を決める。

@@ -79,11 +79,11 @@ use task_ops::derive::{
 use task_worker::{
     ActiveProjectContext, AdapterError, Answer, ChildSummary, CommentContext,
     ConversationAddressee, ConversationTurn, EventSink, GenreContext, LocalWorkspace,
-    MemoryContext, MemoryDir, MilestoneBrief, MilestoneReviewContext, MilestoneTaskResult,
-    NodeContext, OrgNodeContext, PROTOCOL_VERSION, PriorReview, Reachability, RecentWork,
-    RoleContext, RunContext, RunLimits, RunOutcome, RunRequest, SshSettings, SshWorkspace,
-    SyncMode, Terminal, WorkerAdapter, WorkerMessage, Workspace, WorkspaceError,
-    check_slots::CheckLimits, remote_dir_is_resolved, remote_exec_instructions, resolve_remote_dir,
+    MemoryContext, MemoryDir, NodeContext, OrgNodeContext, PROTOCOL_VERSION, PriorReview,
+    Reachability, RecentWork, RoleContext, RunContext, RunLimits, RunOutcome, RunRequest,
+    SshSettings, SshWorkspace, SyncMode, Terminal, WorkerAdapter, WorkerMessage, Workspace,
+    WorkspaceError, check_slots::CheckLimits, remote_dir_is_resolved, remote_exec_instructions,
+    resolve_remote_dir,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -689,15 +689,6 @@ const RECENT_WORK_LIMIT: usize = 10;
 /// ADR-0048 D3（Phase 60b）: CoS の対話 run に渡す進行中の案件の件数の上限。
 const ACTIVE_PROJECTS_SCAN: usize = 200;
 
-/// Phase 41（ADR-0038 D1）: レビューの前置きに載せる、その途中目標の仕事の件数の上限。
-const MILESTONE_REVIEW_TASK_LIMIT: usize = 20;
-/// Phase 41: 途中目標の仕事を探すときに `list_page` から読む候補の上限。
-const MILESTONE_REVIEW_TASK_SCAN: usize = 500;
-/// Phase 41（ADR-0038 D1）: 1 件の仕事から載せる成果物の抜粋の字数（決定的に切る）。
-const MILESTONE_REVIEW_EXCERPT_CHARS: usize = 4_000;
-/// Phase 41（ADR-0038 D1）: 抜粋する成果物の名前（この順に見る）。
-const MILESTONE_REVIEW_ARTIFACTS: [&str; 2] = ["answer.md", "report.md"];
-
 /// Phase 33: その run が残した成果物の名前（`ArtifactProduced` から。重複は除く、順は登場順）。
 fn artifact_names_of(events: &[(u64, Event)]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -856,8 +847,6 @@ struct RunExtras {
     /// Phase 33（ADR-0033 D4 追記。実機の事故の再発防止）: 対話 run にだけ、担当の直近の仕事
     /// （最大 10 件、更新の新しい順。案件を選んでいる対話ならその案件のものを先に）。
     recent_work: Vec<RecentWork>,
-    /// Phase 41（ADR-0038 D1）: **途中目標レビューの対話 run** にだけ、その途中目標とそこまでの成果。
-    milestone_review: Option<MilestoneReviewContext>,
     /// ADR-0039 D3 の作業場所の説明と、review 方針を読む target（付記 B2。`health_review/worker_profile.rs`）。
     workspace: run_context::worker_profile::RunWorkspace,
     /// ADR-0044 D2（Phase 53）: そのタスクのコメント（最新 20 件、古い順）。

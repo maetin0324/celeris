@@ -1,5 +1,7 @@
-//! ADR-0098（Phase R7-10）: worker の run が宣言した後続 task（`<artifacts_dir>/followups.json`）を作る。
+//! ADR-0098（Phase R7-10）: worker の run が宣言した後続 task（`<artifacts_dir>/followups.json`）を取り込む。
 //!
+//! - 人が後続の起票を頼んだ run の宣言だけを下書きの task にする。頼まれていない宣言は task にせず、件名を root の
+//!   events に提案として残す（ADR 2026-12-16-objective-decision-loop D1。[`person_asked_for_followups`]）。
 //! - 出自（元の task X と run R）は呼び出し側（daemon）が**自分で R に割り当てた成果物ディレクトリ**から決める。
 //!   ファイルの中身の task id / project id は信じない（D2）。
 //! - 案件は X のもの。違う案件を書いた 1 件は拒否する。`repos` の省略は X の repos → 案件の primary（D3）。
@@ -12,7 +14,10 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use task_core::{CreatedOrigin, Event, GenreSpec, RoleSpec, SqliteStore, Status, Task, TaskId};
+use task_core::{
+    CommentAuthorKind, CreatedOrigin, Event, GenreSpec, RoleSpec, SqliteStore, Status, StoreError,
+    Task, TaskId,
+};
 use time::OffsetDateTime;
 
 use crate::add::{NewTaskSpec, SpecOrigin, SpecProvenance, build_task_with_roles};
@@ -204,29 +209,211 @@ pub fn create_followup(
     Ok((FollowupResult::Created(Box::new(task)), notes))
 }
 
+/// 「後続を起票」の指示と読む語: `REQUEST_SUBJECTS` の直後に `REQUEST_VERBS` が続くもの、または英語の `REQUEST_PHRASES`。
+/// 空白を除いて小文字にした 1 文に当てる。決定的な文字列照合で、意味の解釈はしない（`child_wait::is_wait_instruction` と同じ）。
+const REQUEST_SUBJECTS: &[&str] = &[
+    "後続",
+    "後続task",
+    "後続のtask",
+    "後続タスク",
+    "後続のタスク",
+    "follow-up",
+    "followup",
+    "フォローアップ",
+];
+const REQUEST_VERBS: &[&str] = &["を起票", "の起票", "として起票", "は起票", "も起票"];
+const REQUEST_PHRASES: &[&str] = &[
+    "filefollow-up",
+    "fileafollow-up",
+    "filethefollow-up",
+    "createfollow-up",
+    "createafollow-up",
+];
+/// 打ち消し・問い。同じ文にどれかがあれば指示とは読まない。
+const NO_REQUEST_PHRASES: &[&str] = &[
+    "起票しない",
+    "起票しなく",
+    "起票しません",
+    "起票せず",
+    "起票するな",
+    "起票をしない",
+    "起票はしない",
+    "起票を行わない",
+    "起票は行わない",
+    "起票は不要",
+    "起票不要",
+    "起票を禁",
+    "起票は禁",
+    "起票するか",
+    "起票しますか",
+    "起票すべきか",
+    "donotfile",
+    "don'tfile",
+    "donotcreate",
+    "don'tcreate",
+];
+
+/// 本文に「後続を起票」の指示があるか（1 文ずつ見る）。
+fn asks_for_followups(text: &str) -> bool {
+    text.split(['\n', '。', '！', '？', '!', '?']).any(|s| {
+        let s: String = s
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect();
+        let asked = REQUEST_PHRASES.iter().any(|p| s.contains(p))
+            || REQUEST_SUBJECTS
+                .iter()
+                .any(|n| REQUEST_VERBS.iter().any(|v| s.contains(&format!("{n}{v}"))));
+        asked && !NO_REQUEST_PHRASES.iter().any(|p| s.contains(p))
+    })
+}
+
+/// CoS が `task` に行った操作 `action` のうち `result` が合うものに、人の発言の引用（`instructed_by`。
+/// `/cos/operations` が確かめて `cos_operations` に書いた値）があるか。
+fn cos_relayed_a_person(
+    store: &SqliteStore,
+    task: TaskId,
+    action: &str,
+    result: (&str, &str),
+) -> Result<bool, OpsError> {
+    for (_, event) in store.events_for(task)? {
+        let Event::CosOperation {
+            operation_id,
+            state,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        if state != "applied" {
+            continue;
+        }
+        let op = store.cos_operation_get(&operation_id).map_err(|e| {
+            OpsError::Store(StoreError::Invalid(format!(
+                "cannot read operation {operation_id}: {e}"
+            )))
+        })?;
+        let Some(op) = op.filter(|op| op.action == action) else {
+            continue;
+        };
+        let matches = op
+            .result
+            .as_ref()
+            .and_then(|r| r.get(result.0))
+            .and_then(|v| v.as_str())
+            == Some(result.1);
+        if matches
+            && op
+                .payload
+                .get("instructed_by")
+                .is_some_and(|v| !v.is_null())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// ADR 2026-12-16-objective-decision-loop D1: run の task（`lineage` の先頭）に、人が後続の起票を頼んだ記録があるか。
+///
+/// - その task の comment: 人が書いたもの、または人の発言を引用した CoS の comment。
+/// - その task と祖先（`lineage`。末尾が root）の objective: 人が作った task、または人の発言を引用して CoS が起票した
+///   task のもの。計画から daemon が作った子の objective は planner の文なので数えない。
+///
+/// CoS だけの判断・外部 operator・MCP・worker・daemon の文は人の依頼ではない。
+fn person_asked_for_followups(store: &SqliteStore, lineage: &[Task]) -> Result<bool, OpsError> {
+    if let Some(task) = lineage.first() {
+        for comment in store.comments_for(task.id)? {
+            if !asks_for_followups(&comment.body) {
+                continue;
+            }
+            let from_person = match comment.author_kind {
+                CommentAuthorKind::Human => true,
+                CommentAuthorKind::Cos => cos_relayed_a_person(
+                    store,
+                    task.id,
+                    "comment.create",
+                    ("comment_id", &comment.id.to_string()),
+                )?,
+                _ => false,
+            };
+            if from_person {
+                return Ok(true);
+            }
+        }
+    }
+    for task in lineage.iter().filter(|t| asks_for_followups(&t.objective)) {
+        let created_by = store
+            .events_for(task.id)?
+            .into_iter()
+            .find_map(|(_, e)| match e {
+                Event::Created { created_by, .. } => created_by,
+                _ => None,
+            });
+        let from_person = match created_by.as_deref() {
+            Some(by) if by.starts_with("human:") => true,
+            Some(by) if task_core::is_cos_actor(by) => cos_relayed_a_person(
+                store,
+                task.id,
+                "task.create",
+                ("task_id", &task.id.to_string()),
+            )?,
+            _ => false,
+        };
+        if from_person {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// 人の依頼の無い宣言の件名を root の `WorkerProgress` に残す行の先頭（この後ろが件名）。
+const PROPOSAL_PREFIX: &str =
+    "follow-up kept as a proposal (no person asked to file follow-ups; ADR-0098): ";
+
+/// root の event が、task にしなかった後続の宣言の件名なら返す（root の完了の facts の「提案」が読む）。
+pub(crate) fn proposed_title(event: &Event) -> Option<&str> {
+    match event {
+        Event::WorkerProgress {
+            msg, kind: None, ..
+        } => msg.strip_prefix(PROPOSAL_PREFIX),
+        _ => None,
+    }
+}
+
 /// `absorb_followups_file` の結果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AbsorbOutcome {
     pub created: Vec<TaskId>,
+    /// 人の依頼が無いので task にせず、root に提案として残した宣言の件名。
+    pub proposed: Vec<String>,
     /// 元の task の `WorkerProgress` に残した行（同じ文面）。
     pub notes: Vec<String>,
     /// 改名した先（適用済みの記録）。改名できなければ `None`。
     pub applied_path: Option<PathBuf>,
 }
 
-/// ADR-0098 D1: `<artifacts_dir>/followups.json` があれば読んで、task `origin_id` の run `run_id` の後続として
-/// 1 件ずつ作る。ファイルは先に `followups.<run_id>.applied.json` へ改名する（二度目の適用を防ぐ）。
+/// ADR-0098 D1: `<artifacts_dir>/followups.json` があれば読んで、run `run_id` の宣言を 1 件ずつ取り込む。
+/// `lineage` は run の task から root までの列（先頭が run の task、末尾が root）。人が後続の起票を頼んでいれば
+/// （[`person_asked_for_followups`]）下書きの task を作り、頼んでいなければ件名を root の events に提案として残す。
+/// ファイルは先に `followups.<run_id>.applied.json` へ改名する（二度目の適用を防ぎ、宣言の本文を残す）。
 /// **lease の確認は呼び出し側**（daemon の `run_holds_lease` と同じ規則）。ファイルが無ければ `Ok(None)`。
-/// 1 件の失敗は他を止めず、理由は `origin_id` の `WorkerProgress` に残す。
+/// 1 件の失敗は他を止めず、理由は run の task の `WorkerProgress` に残す。
 pub fn absorb_followups_file(
     store: &SqliteStore,
-    origin_id: TaskId,
+    lineage: &[Task],
     run_id: &str,
     artifacts_dir: &Path,
     roles: &[RoleSpec],
     genres: &[GenreSpec],
     now: OffsetDateTime,
 ) -> Result<Option<AbsorbOutcome>, OpsError> {
+    let (Some(origin), Some(root)) = (lineage.first(), lineage.last()) else {
+        return Err(OpsError::Validation(
+            "follow-ups: the task of the run is missing".to_string(),
+        ));
+    };
     let path = artifacts_dir.join(FOLLOWUPS_FILE_NAME);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -238,6 +425,8 @@ pub fn absorb_followups_file(
             )));
         }
     };
+    // 改名の前に読む（読めなければ宣言の file をそのまま残す）。
+    let asked = person_asked_for_followups(store, lineage)?;
     let mut outcome = AbsorbOutcome::default();
     let applied = artifacts_dir.join(applied_file_name(run_id));
     match std::fs::rename(&path, &applied) {
@@ -247,9 +436,6 @@ pub fn absorb_followups_file(
             path.display()
         )),
     }
-    let Some(origin) = store.get(origin_id)? else {
-        return Err(OpsError::NotFound(origin_id));
-    };
     match serde_json::from_str::<FollowupsFile>(&text) {
         Err(e) => outcome.notes.push(format!(
             "follow-ups: {FOLLOWUPS_FILE_NAME} ignored ({e}); expected {{\"tasks\": [<POST /tasks body>, …]}}"
@@ -258,7 +444,7 @@ pub fn absorb_followups_file(
             for (i, value) in file.tasks.into_iter().enumerate() {
                 if i >= MAX_FOLLOWUPS_PER_RUN {
                     outcome.notes.push(format!(
-                        "follow-ups: only the first {MAX_FOLLOWUPS_PER_RUN} are created per run; the rest were dropped"
+                        "follow-ups: only the first {MAX_FOLLOWUPS_PER_RUN} are taken per run; the rest were dropped"
                     ));
                     break;
                 }
@@ -272,7 +458,11 @@ pub fn absorb_followups_file(
                     }
                 };
                 let title = spec.title.clone();
-                match create_followup(store, &origin, run_id, spec, roles, genres, now) {
+                if !asked {
+                    outcome.proposed.push(title);
+                    continue;
+                }
+                match create_followup(store, origin, run_id, spec, roles, genres, now) {
                     Ok((result, notes)) => {
                         for note in notes {
                             outcome.notes.push(format!("follow-up [{i}] {title:?}: {note}"));
@@ -306,8 +496,23 @@ pub fn absorb_followups_file(
             }
         }
     }
+    if !outcome.proposed.is_empty() {
+        outcome.notes.push(format!(
+            "follow-ups: {} not created because no person asked to file follow-ups; kept as proposals of {} \
+             (the specs stay in {}; ADR-0098)",
+            outcome.proposed.len(),
+            root.id,
+            applied_file_name(run_id)
+        ));
+    }
+    for title in &outcome.proposed {
+        store.append_event(
+            root.id,
+            &Event::worker_progress(run_id, format!("{PROPOSAL_PREFIX}{title}")),
+        )?;
+    }
     for note in &outcome.notes {
-        store.append_event(origin_id, &Event::worker_progress(run_id, note.clone()))?;
+        store.append_event(origin.id, &Event::worker_progress(run_id, note.clone()))?;
     }
     Ok(Some(outcome))
 }

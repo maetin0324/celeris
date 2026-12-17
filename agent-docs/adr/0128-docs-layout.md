@@ -71,6 +71,11 @@ tasks: [01M3YBGM64RYPEY9NZANF79A0M]
   付記（2026-10-23）: commit は件名で列挙し hash を書かない。基準は `git merge-base HEAD main`（WU は `$CELERIS_WU_BASE`）と式で書き、
   検査結果は提出時の HEAD（最後の同期の後）で実行したものを書く。`--check` は変えた進捗ファイルの main の祖先でない hash で失敗する
   （[ADR 2026-10-23-commit-refs-by-subject](2026-10-23-commit-refs-by-subject.md)、書式とテンプレートは [`guides/progress-files.md`](../guides/progress-files.md)）。
+  付記（2026-12-16、task 01M9ZQHKGB3RZC2ZCRK17XGM0V、[ADR 2026-12-16-objective-decision-loop](2026-12-16-objective-decision-loop.md) D1）:
+  見出しは `## 未解決事項` と `## 提案` にする（root の完了のまとめ `task_ops::root_done` が探す見出し。上の「未解決」は `## 未解決事項` と読む）。
+  提案は無くてよい（無ければ `なし`）。`## 提案`（仕様変更の提案を含む）は CoS が目的ごとに採否・継続・終了を判断する材料で、
+  人の TODO ではない（後続 root・人への「起票するか」の問いにしない）。書くときは 1 件ごとに 1 行目に対象の目的（`objective_key`。
+  無ければ元の障害か受け入れ条件の番号）を書く。`CLAUDE.md` の 2 か所と書式 guide を同じ文に置き換えた（提案を書く場所だけを示し、無くてよいと言わない旧い文は消した）。
 - **そのファイルは持ち主の task だけが書く。** 同じ段で並列に走る WorkUnit は
   `agent-docs/progress/YYYY-MM-DD-<slug>/<wu-key>.md` に分けて書き、親ファイルは段が直列のときだけ書く。
 - 既存の `phase-*.md` などの旧ファイルは名前を変えずに `agent-docs/progress/` へ移し、履歴として残す。新しい追記先にはしない。

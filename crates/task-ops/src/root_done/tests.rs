@@ -245,7 +245,9 @@ fn collect_reads_integration_release_artifacts_and_verdicts() {
     assert_eq!(facts.release.as_deref(), Some("333333333333"));
     assert_eq!(facts.delivery_state, Some(DeliveryState::Ready));
     assert_eq!(facts.artifacts, vec!["artifacts/report.md", "out/x.md"]);
-    assert_eq!(facts.acceptance, vec![(0, true), (1, true)]);
+    let judged: Vec<(usize, Option<bool>)> =
+        facts.acceptance.iter().map(|c| (c.idx, c.pass)).collect();
+    assert_eq!(judged, vec![(0, Some(true)), (1, Some(true))]);
     assert_eq!(
         facts.phases,
         vec![PhaseFact {
@@ -259,8 +261,11 @@ fn collect_reads_integration_release_artifacts_and_verdicts() {
         facts.progress,
         Some(ProgressSections {
             migration_required: true,
-            has_unresolved: false,
-            has_proposal: true,
+            unresolved: vec![],
+            proposals: vec![ProposalFact {
+                number: 1,
+                first_line: "X を足す".into(),
+            }],
         })
     );
 
@@ -280,10 +285,12 @@ fn collect_reads_integration_release_artifacts_and_verdicts() {
         "{block}"
     );
     assert!(block.contains("- artifacts/report.md"), "{block}");
-    assert!(block.contains("受け入れ判定: 0:合格 1:合格"), "{block}");
+    // task に無い番号の判定も条件の文なしで行になる
+    assert!(block.contains("- 0 合格: （条件の文なし）"), "{block}");
+    assert!(block.contains("- 1 合格: （条件の文なし）"), "{block}");
     assert!(block.contains("本番への移行: あり"), "{block}");
-    assert!(block.contains("提案: あり"), "{block}");
-    assert!(!block.contains("未解決事項: あり"), "{block}");
+    assert!(block.contains("提案:\n- 1. X を足す\n"), "{block}");
+    assert!(block.contains("未達点: なし"), "{block}");
     assert!(
         block.contains("（参考・worker の申告）全部やった"),
         "{block}"
@@ -345,7 +352,8 @@ fn collect_falls_back_to_ready_delivery_head_and_reports_skips() {
         "{block}"
     );
     assert!(block.contains("成果物: なし"), "{block}");
-    assert!(block.contains("受け入れ判定: 記録なし"), "{block}");
+    assert!(block.contains("達成条件: 記録なし"), "{block}");
+    assert!(block.contains("提案: 不明（進捗ファイルなし）"), "{block}");
     assert!(
         block.contains("本番への移行: 不明（進捗ファイルなし）"),
         "{block}"
@@ -374,8 +382,8 @@ fn progress_sections_and_task_front_matter() {
         progress_sections(some),
         ProgressSections {
             migration_required: true,
-            has_unresolved: true,
-            has_proposal: false,
+            unresolved: vec!["- flaky".into()],
+            proposals: vec![],
         }
     );
 }
@@ -420,4 +428,194 @@ fn fallback_body_is_short_deterministic_and_needs_a_web_url() {
     let no_thread = fallback_body(&facts, "https://c.example", None).expect("body");
     assert!(!no_thread.contains("?thread="), "{no_thread}");
     assert!(no_thread.ends_with(&format!("https://c.example/tasks/{}", t.id)));
+}
+
+// ADR 2026-12-16-objective-decision-loop D1: root の完了の facts に達成条件・証拠・未達点を出し、提案ゼロを正常とし、
+// 提案を人の TODO にしない。既存の試験は「受け入れ判定: i:合否」「提案: あり」「未解決事項: あり」の行を固定していたので、
+// 条件の文・証拠・未達の中身が facts に無いことを検出できない。
+
+fn criterion(text: &str, check: task_core::Check) -> task_core::Criterion {
+    task_core::Criterion {
+        text: text.into(),
+        check,
+    }
+}
+
+fn verdict(idx: usize, pass: bool, reason: &str) -> Event {
+    Event::ReviewVerdict {
+        run_id: "rv".into(),
+        criterion_idx: idx,
+        pass,
+        reason: reason.into(),
+    }
+}
+
+/// 人の TODO・「起票するか」の問いの文（facts と決定的な短文のどちらにも出さない）。
+const HUMAN_TODO_WORDS: [&str; 4] = [
+    "人が次にやること",
+    "起票するか",
+    "提案: あり",
+    "未解決事項: あり",
+];
+
+#[test]
+fn decision_loop_root_done_facts_show_condition_text_and_evidence() {
+    let mut t = task("root", Status::Done, None);
+    t.acceptance = vec![
+        criterion(
+            "cargo test が exit 0",
+            task_core::Check::Command {
+                cmd: "cargo test".into(),
+                expect_exit: 0,
+            },
+        ),
+        criterion("ADR に付記がある", task_core::Check::Reviewer),
+    ];
+    let events = vec![
+        (
+            1,
+            Event::ReviewCommandChecked {
+                run_id: "rv".into(),
+                criterion_idx: 0,
+                cmd: "cargo test".into(),
+                expect_exit: 0,
+                exit: Some(0),
+                timed_out: false,
+                pass: true,
+            },
+        ),
+        (2, verdict(0, true, "exit 0 で合格\n二行目の詳細")),
+        (3, verdict(1, true, "付記 A1 がある")),
+        (4, transitioned(Status::Done)),
+    ];
+    let facts = collect(RootDoneInputs {
+        task: &t,
+        events: &events,
+        delivery: None,
+        children: &[],
+        progress_markdown: None,
+    });
+    let block = facts_block(&facts, None);
+    assert!(block.contains("達成条件（受け入れ条件ごと）:"), "{block}");
+    assert!(block.contains("- 0 合格: cargo test が exit 0"), "{block}");
+    assert!(
+        block.contains("証拠: command（exit 0、期待 0）。判定: exit 0 で合格"),
+        "{block}"
+    );
+    assert!(block.contains("- 1 合格: ADR に付記がある"), "{block}");
+    assert!(
+        block.contains("証拠: reviewer。判定: 付記 A1 がある"),
+        "{block}"
+    );
+    // verdict は 1 行目だけ
+    assert!(!block.contains("二行目の詳細"), "{block}");
+    assert!(!block.contains("受け入れ判定: 0:合格"), "{block}");
+}
+
+#[test]
+fn decision_loop_root_done_zero_proposals_is_normal() {
+    let mut t = task("root", Status::Done, None);
+    t.acceptance = vec![criterion("文書がある", task_core::Check::Reviewer)];
+    let events = vec![
+        (1, verdict(0, true, "ある")),
+        (2, transitioned(Status::Done)),
+    ];
+    let zero = format!(
+        "---\ntasks: [{}]\n---\n# 進捗\n\n## 未解決事項\n\n無し。\n\n## 提案\n\n- なし\n\n## 本番への移行\n\nなし\n",
+        t.id
+    );
+    // 「## 提案」の見出しが無い進捗も提案ゼロ
+    let no_heading = format!(
+        "---\ntasks: [{}]\n---\n# 進捗\n\n## 未解決事項\n\nなし\n",
+        t.id
+    );
+    for progress in [zero.as_str(), no_heading.as_str()] {
+        let facts = collect(RootDoneInputs {
+            task: &t,
+            events: &events,
+            delivery: None,
+            children: &[],
+            progress_markdown: Some(progress),
+        });
+        let block = facts_block(&facts, Some("https://c.example"));
+        assert!(block.contains("提案: なし"), "{block}");
+        assert!(block.contains("未達点: なし"), "{block}");
+        let fallback = fallback_body(&facts, "https://c.example", Some("TH")).expect("body");
+        for word in HUMAN_TODO_WORDS {
+            assert!(!block.contains(word), "{word}: {block}");
+            assert!(!fallback.contains(word), "{word}: {fallback}");
+        }
+        assert!(!fallback.contains("提案"), "{fallback}");
+    }
+}
+
+#[test]
+fn decision_loop_root_done_unmet_points_and_proposal_lines() {
+    let mut t = task("root", Status::Done, None);
+    t.acceptance = vec![
+        criterion(
+            "fmt が通る",
+            task_core::Check::Command {
+                cmd: "cargo fmt --check".into(),
+                expect_exit: 0,
+            },
+        ),
+        criterion("文書がある", task_core::Check::Reviewer),
+        criterion("人が確認する", task_core::Check::Human),
+    ];
+    let events = vec![
+        (
+            1,
+            Event::ReviewCommandChecked {
+                run_id: "rv".into(),
+                criterion_idx: 0,
+                cmd: "cargo fmt --check".into(),
+                expect_exit: 0,
+                exit: None,
+                timed_out: true,
+                pass: false,
+            },
+        ),
+        (2, verdict(0, false, "時間切れ")),
+        (3, verdict(1, false, "節が足りない\n詳しい理由")),
+        (4, transitioned(Status::Done)),
+    ];
+    let progress = format!(
+        "---\ntasks: [{}]\n---\n# 進捗\n\n## 未解決事項\n\n- flaky な試験が残る\n- 枠の待ちで test-affected 未完走\n\n\
+         ## 提案\n\n1. 目的 D2: X を足す\n   詳しい説明\n2. Y を消す\n",
+        t.id
+    );
+    let facts = collect(RootDoneInputs {
+        task: &t,
+        events: &events,
+        delivery: None,
+        children: &[],
+        progress_markdown: Some(&progress),
+    });
+    let block = facts_block(&facts, None);
+    assert!(block.contains("- 0 不合格: fmt が通る"), "{block}");
+    assert!(
+        block.contains("証拠: command（timeout、期待 0）。判定: 時間切れ"),
+        "{block}"
+    );
+    assert!(block.contains("- 1 不合格: 文書がある"), "{block}");
+    assert!(
+        block.contains("- 2 判定の記録なし: 人が確認する"),
+        "{block}"
+    );
+    assert!(block.contains("未達点:"), "{block}");
+    assert!(block.contains("- 不合格の条件: 0, 1"), "{block}");
+    assert!(block.contains("- 判定の記録が無い条件: 2"), "{block}");
+    assert!(block.contains("- 未解決事項（進捗の抜粋）:"), "{block}");
+    assert!(block.contains("flaky な試験が残る"), "{block}");
+    assert!(block.contains("枠の待ちで test-affected 未完走"), "{block}");
+    assert!(
+        block.contains("提案:\n- 1. 目的 D2: X を足す\n- 2. Y を消す\n"),
+        "{block}"
+    );
+    assert!(!block.contains("詳しい説明"), "{block}");
+    assert!(!block.contains("詳しい理由"), "{block}");
+    for word in HUMAN_TODO_WORDS {
+        assert!(!block.contains(word), "{word}: {block}");
+    }
 }

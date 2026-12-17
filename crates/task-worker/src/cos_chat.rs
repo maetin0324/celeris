@@ -81,11 +81,10 @@ fn variable_part(
     out.push_str(&run_parameters_section(chat, run_id, task));
     // ADR 2026-11-11-cos-standing-context: role, grants, user, memory and the KB entry.
     out.push_str(&standing::standing_section(chat));
-    // The legacy conversation and milestone instructions are cleared: they ask for
+    // The legacy conversation instructions are cleared: they ask for
     // `result.actions`, which a CoS chat run must not use.
     let mut shared = context.clone();
     shared.conversation_addressee = None;
-    shared.milestone_review = None;
     shared.cos_chat = None;
     out.push_str(&crate::preamble::render_without_fixed_notes(
         &shared, artifacts,

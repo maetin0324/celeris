@@ -596,3 +596,36 @@ D5 を 4 つの WU（packet・digest-core・digest-send・inbox-route）が同�
   `_same_item_not_sent_twice`（fallback と escalation の行が 1 件に 2 つできない。既存の UNIQUE を確かめる）。
 - inbox-route: A12-6 と、API から送信までの通しの試験 `decision_loop_question_inbox_route_fields`・`_end_to_end_daily`・`_end_to_end_immediate`・
   `_operator_route_not_sent`（operator の件が outbox に出ず、inbox の `route = operator` だけになる）。
+
+#### A12-9 実装で変わった細部（WU record の照合、2026-12-17）
+
+段 api の統合の後の HEAD と各 WU の記録（`agent-docs/progress/2026-12-16-objective-decision-loop/question-digest/*.md`）を照らし、A12-1〜A12-8 の文と
+違う所をここに固定する。D5・A12 の意味（必須欄・即時の条件・集約の時刻の決め方・1 件 1 経路・撤去の対象）は変わっていない。まとめは
+`agent-docs/progress/2026-12-16-objective-decision-loop/question-digest.md`。
+
+- A12-2 の config の検査: `NotifyConfig::validate` と `CronSchedule::fires_every_day` は置いていない。式を読むのは `celeris::notify::NotifyConfig::digest_cron()`
+  の 1 つで、`Config::validate` がその誤りを `ConfigError::Invalid` にする（`notify` から `config` を参照すると `deps.cycle` になるため）。毎日発火するかは
+  5 欄の日・月・曜日が `*` そのものかで決め、`@daily` などの別名と `1-31` の形も断る（`cron.rs` は変えていない）。
+- A12-2・A12-5 の集約の時刻: `next_digest_at(schedule, created_at)` は行ごとの作成の時刻を受け、`select_send` は「自分の集約の時刻を過ぎた daily の行」を
+  束ねる（最も古い行の時刻で全部を束ねると、続きの通を送る間に来た行が次の集約を待たずに届くため）。`oldest_unsent_daily` は消した。1 件目が届く時刻は同じ。
+- A12-1・A12-3 の fallback の urgency: 判定は `task_core::notify::fallback_urgency(source_kind, deadline, now)`（`immediate_allowed` を使う）に置き、
+  `fallback_body` は `now` を受けてその値を書く。
+- A12-4: 書いたとおりに実装した。packet の WU が `crates/task-api/src/cos/inbox/human_packet.rs` に置いた一時の写し（`Urgency`・`immediate_allowed`・
+  `IMMEDIATE_SOURCE_KINDS`・`is_objective_key`）は inbox-route が消し、`task_core::objective_decisions::is_objective_key` を `pub` にした。
+- A12-5 の文面と選択: `select_send(now, schedule, available) -> Result<Option<Selection>, CronError>`。選択 → 送信の直前の確認 → 文面は
+  `celeris::notify::outbound::next_message` の 1 関数で、tick と試験の harness（`crates/celeris/tests/support/notifier.rs`）が同じ関数を呼ぶ。
+  `digest::render` は `Vec<SendBatch>` ではなく次の 1 通と文面を作れなかった行を返し、先頭の行は `日次の集約: N 件（続きの M 件は次の通で送る）`
+  （`k/n` は状態を持たないと数えられないため）。`withdraw_if_resolved` は `triage::SourceRecheck` の method（受信箱の組み立てを 1 通に 1 回にする）。
+  1 件で上限を超える件は欄の上限を半分にし、それでも超えれば link を残して切る。fallback の行は `options`（文字列の列）・`unavailable_reason`・
+  `recommendation_text` を読む。
+- A12-6 の置き場所: 欄は `task_ops::human_inbox::InboxItem` ではなく `task_api::inbox_route::InboxItemView`（`InboxItem` を flatten で包み、schema の型名は
+  `InboxItem`）に足した。経路の読みは `task_core::notify` の `SqliteStore::notification_routes_of`。欄を出すのは後継の `GET /api/v1/inbox/items` と
+  `GET /api/v1/inbox/items/{id}` で、旧来の `GET /api/v1/inbox`（`handlers.rs` の `inbox`。件に取り込みの鍵が無い）には足していない。
+  `ApiState` には `ApiSettings.notify: NotifySettings { secret_id, web_base_url, digest_schedule }` の 1 欄で渡す（型の field の数を base より増やさない）。
+- A12-7: 名指しのとおり消した。harness の写し 4 か所は `tests/support/notifier.rs` の 1 つに替え、`triage::render` の `RootDoneSummary` の分岐も消した。
+- A12-8 の試験の名前: 実際の名前は 24 件（記録の「試験の一覧」）。`_digest_one_message_per_tick`・`_digest_splits_at_content_max` は
+  `_digest_splits_one_message_per_tick` の 1 件、`_end_to_end_daily`・`_end_to_end_immediate`・`_operator_route_not_sent` は
+  `_end_to_end_daily_immediate_operator` の 1 件、`_next_digest_at_*` は `_next_digest_at_is_first_fire_after_created_at`。
+  `_cos_hold_immediate` は CoS の停止の知らせ（task 01M9Y7AAFFDE）が main に無いので無い（A12-3 の経路のまま）。
+- D8 の確認の API: D8 が挙げた `GET /api/v1/notify` は無い。昇格の後の確認は `GET /api/v1/inbox/items` の `route`・`urgency`・`digest_at`
+  （送信済みの daily は `digest_at` が null）で行う（記録の「運用者の作業」）。

@@ -111,7 +111,9 @@ repro の後に試験を変えた所: harness の中身を `next_message` に替
 - 計画の範囲 check（`CELERIS_WU_SCOPE_PATHS`）→ exit 0
 - `python3 scripts/dev/repo-health/repo_health.py --repo . --base "$CELERIS_WU_BASE" --head worktree --policy-version 1 --out <file>` → exit 0、
   verdict=pass、fail_grade=0・new=0・worsened=0
-- `bash scripts/dev/test-affected.sh` → 実行中
+- `bash scripts/dev/test-affected.sh` → exit 0、19 分 39 秒。nextest 9384 tests run: 9384 passed・35 skipped、web の unit 777 passed（108 files）、
+  repo-health verdict=pass（基準は `git merge-base HEAD main` で、前の WU の分を含めて new=2・worsened=1、fail_grade=0。WU の基準では上の行のとおり
+  new=0・worsened=0）。この結果を書いた record の commit だけが後にあり、code は同じ
 
 ## 本番への移行
 

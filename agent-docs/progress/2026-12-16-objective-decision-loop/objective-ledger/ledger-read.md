@@ -48,7 +48,9 @@ updated: 2026-12-17
 | `hold` を判断済みに数える項 | `a_due_hold_is_not_also_decided`・`settles_a_resend_only_by_close_reject_hold`・`triage_reevaluates_a_due_hold`・`triage_marks_a_decided_failure` |
 
 ## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- `bash scripts/dev/test-affected.sh` → exit 0（`7483 tests run: 7483 passed (10 slow), 33 skipped`）。repo health は `verdict=pass`、`fail_grade=0 new=0 worsened=0`。
+- 前回の run の後、celeris の check `bash scripts/dev/test-affected.sh` は `exec failed: io error: No such file or directory (os error 2)` で不合格になった。これは command を起動できなかった失敗で（`review.rs` の `exec_check_once` が `Workspace::exec` の `Err` をそう書く）、試験の結果ではない。起動の何が無かったか（作業場所・check の枠の置き場所など）は、この run からは未確認。成果は変えず、同じ cwd から同じ command を走らせ直した（下の結果）。
+- `bash scripts/dev/test-affected.sh` → exit 0（`7483 tests run: 7483 passed (8 slow), 33 skipped`、web の tsc と unit 試験も通過）。repo health は `verdict=pass`、`fail_grade=0 new=0 worsened=0`。
+- `cargo nextest run -p task-ops -p task-dispatch -p task-api -E 'test(/decision_loop_objective_ledger_/)'` → exit 0、`15 tests run: 15 passed`
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
 - `sh "$CELERIS_WU_SCOPE_PATHS"` → 範囲（`objective_ledger`・`triage_match`・`lib.rs`・`cos_context`・`cos/inbox.rs`・試験・この記録）の外の path は無い。`crates/task-core/src/store` と `crates/task-dispatch/src/dispatcher` の本体は変えていない。

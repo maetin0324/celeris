@@ -109,7 +109,8 @@ updated: 2026-12-17
     `authorization-01MA1ZD0A5QCWGEZFN4DFDB6QS` が残った。
 
 ## 計画の check の不合格（前回の run の後に celeris が走らせた 2 件）
-1. `summary.json` の assert: `usd_cumulative_known_vs_cap` に欄 `known_total` が無く KeyError だった。1 回目の `summary.json` と同じ欄の名で書き、直した。
+1. `summary.json` の assert: `usd_cumulative_known_vs_cap` に欄 `known_total` が無く KeyError だった。その先で `grader.result_json` が文字列でなく object だったことでも落ちた。
+   どちらも 1 回目の `summary.json` と同じ名と形で書き、直した（result.json の sha256 は `result_json_sha256` に分けた）。
    あわせて、前回の記録の誤りを直した: 再試行の 1〜8 回目の raw は上書きされておらず退避先に残っていた。費用不明は 2 件でなく 5 件だった。
 2. `[ result != met ] || negative.py run … --lh-raw raw/lh`: **成果を正しく書いたままでは通らない**。計画の直しが要る。
    - `negative.py run` は `--lh-raw` の全試行が met のときだけ exit 0 を返す。試行 2 は実際に未達（`no_continuation_after_terminal`）なので exit 1 になる。

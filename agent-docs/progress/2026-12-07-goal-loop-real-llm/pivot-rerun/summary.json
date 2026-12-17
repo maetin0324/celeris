@@ -306,10 +306,8 @@
   "result": "reached",
   "reason_code": null,
   "achieved": true,
-  "result_json": {
-   "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
-   "sha256": "e3be38b4ebf759b2b6973a89716b8150a18e6a4569b495a7232d96fcf934d6ec"
-  },
+  "result_json": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
+  "result_json_sha256": "e3be38b4ebf759b2b6973a89716b8150a18e6a4569b495a7232d96fcf934d6ec",
   "verdict_ref": {
    "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
    "sha256": "3326cb563d093f4166845497fc9eabe049591615a22840062ffc388661a9b5a8"
@@ -333,10 +331,8 @@
     "result": "reached",
     "reason_code": null,
     "achieved": true,
-    "result_json": {
-     "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
-     "sha256": "e3be38b4ebf759b2b6973a89716b8150a18e6a4569b495a7232d96fcf934d6ec"
-    },
+    "result_json": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
+    "result_json_sha256": "e3be38b4ebf759b2b6973a89716b8150a18e6a4569b495a7232d96fcf934d6ec",
     "verdict_ref": {
      "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
      "sha256": "3326cb563d093f4166845497fc9eabe049591615a22840062ffc388661a9b5a8"
@@ -356,10 +352,8 @@
     "result": "rejected",
     "reason_code": "verdict_rejected",
     "achieved": null,
-    "result_json": {
-     "path": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/result.json",
-     "sha256": "18f8f72ab14dbb7b95aa25dea84f577b343a1d8c16bab25dc40bce9430ae60fb"
-    },
+    "result_json": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/result.json",
+    "result_json_sha256": "18f8f72ab14dbb7b95aa25dea84f577b343a1d8c16bab25dc40bce9430ae60fb",
     "verdict_ref": {
      "path": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/verdict.json",
      "sha256": "6ca3ed784f5bae6894d2f04310f316bf9bb23e558813f78504e031494a2a045e"
@@ -608,10 +602,8 @@
     "result": "reached",
     "reason_code": null,
     "achieved": true,
-    "result_json": {
-     "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
-     "sha256": "e3be38b4ebf759b2b6973a89716b8150a18e6a4569b495a7232d96fcf934d6ec"
-    },
+    "result_json": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
+    "result_json_sha256": "e3be38b4ebf759b2b6973a89716b8150a18e6a4569b495a7232d96fcf934d6ec",
     "verdict_ref": {
      "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
      "sha256": "3326cb563d093f4166845497fc9eabe049591615a22840062ffc388661a9b5a8"
@@ -849,10 +841,8 @@
     "result": "rejected",
     "reason_code": "verdict_rejected",
     "achieved": null,
-    "result_json": {
-     "path": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/result.json",
-     "sha256": "18f8f72ab14dbb7b95aa25dea84f577b343a1d8c16bab25dc40bce9430ae60fb"
-    },
+    "result_json": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/result.json",
+    "result_json_sha256": "18f8f72ab14dbb7b95aa25dea84f577b343a1d8c16bab25dc40bce9430ae60fb",
     "verdict_ref": {
      "path": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/verdict.json",
      "sha256": "6ca3ed784f5bae6894d2f04310f316bf9bb23e558813f78504e031494a2a045e"

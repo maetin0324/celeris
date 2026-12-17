@@ -1688,6 +1688,13 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
   `WorkUnitPromptContext.previous_check_failures` から run の context の 1 欄に移し（atomic の run にも節を出すため。WU の欄は消す）、
   prompt の節（`claude_code/prompt.rs` の「前回の run の check の不合格」）の見出しを「前回の run が返された理由」に広げる。
   `run_settlement` には持ち込まない（run の終わりの処理は今の outcome の文を書くだけのまま）。
+- 欄の形（unit retry-reason の実装で決めた）: run の context の 1 欄は `RunContext.previous_run`
+  （`PreviousRunContext { interrupt, check_failures, returned }`）で、既存の `RunContext.interrupt`（ADR-0044 D2、直前の run を止めた人の
+  コメント）もここに移し、元の欄は消す。どれも「直前の run の終わりについて次の run が知ること」で意味が同じ。`RunContext` は 40 欄で、
+  欄を足すと `size.responsibility-growth`（型の欄の閾値 40）の新しい指摘になる。組み立ては純粋関数 `task-dispatch` の
+  `previous_run::context`（events だけを読む）、節は `claude_code/prompt/previous_run.rs`。直前の run は同じ系列（同じ WU の run、または WU に
+  属さない worker の run）の 1 つ前だけを指し、planner の run には渡さない（replan の理由は `replan_reason` が運ぶ）。上の
+  「`previous_check_failure_lines` を広げる」は、この関数に置き換えて元の関数を消す形で行った。
 - 違反の全部: `task_core::strategy::parse_document` の serde の検査を繰り返しの走査にする。誤りの path を `locate::field_path` で
   求めて違反に入れ、その path の値を `hint::FIELDS` の正しい例に置き換える（型に無い欄は消す）。値を直して serde をやり直し、
   読めるまで続ける（回数は欄の数で上限を置く）。読めたら意味の検査（`CHECKS`）も走らせ、置き換えた path の下の違反は捨てる
@@ -1753,6 +1760,8 @@ root の子に起票され（規則 9 の依頼文）、その v2.json が旧 ro
 - worker の run の PATH を `followups_env` に入れる: followups の無効な run に PATH が渡らず、意味の違う env を 1 つにまとめる。
 - launcher が bash で PATH を組んで strategy check を流す: worker の run の env を通らないので (a) を検出できない。
 - 返した理由を `run_settlement` で次の run の入力に書く: run の終わりの処理に次の run の prompt の責務を持ち込む。正本は既存の event にある。
+- `RunContext` に返した理由の欄を足し `interrupt` を別に残す: 欄の数の閾値を超え、直前の run についての欄が 2 か所に分かれる。
+  `RunExtras` に WU の id を足して渡す: `RunExtras` も閾値を超えていて欄を足せず、WU は events の `running` への遷移から分かる。
 - 違反の必須の一覧を `hint` に手で書き足す: serde の型と 2 つの正本になる。
 - 旧 root の trigger の計算（`parent_checkpoint::triggers`・`project_snapshot::checkpoints`）から次の版の文書を外す: 走っている root の
   反証の trigger（D1.2）まで変わる。規則 9 の依頼文で文書 task を root の外に起票する: 文書の task の木の位置（子 task の予算・

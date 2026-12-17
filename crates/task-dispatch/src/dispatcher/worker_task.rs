@@ -458,7 +458,7 @@ pub(super) async fn run_worker(
             knowledge: extras.knowledge,
             // ADR-0044 D2（Phase 53）: コメントの糸と、直前の run を止めた人のコメント。
             comments: extras.comments,
-            interrupt: extras.interrupt,
+            previous_run: crate::previous_run::context(&events, run_id, extras.interrupt),
             // ADR-0046 D1 / D4（Phase 59）: 実効 profile と進め方（どちらも既定なら `None`）。
             profile: extras.profile,
             mode: extras.mode,

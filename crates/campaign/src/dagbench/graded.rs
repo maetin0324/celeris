@@ -4,7 +4,7 @@
 //! する。成果物は固定入力から作った固定の dir（`good_artifact`）で、最初の試行だけ `first_attempt_overrides` で
 //! 改竄（数値の捏造など）してある。grader は成果物を実際に検査する（成功宣言・常に true の check では通らない）。
 //! - Celeris: 台本 worker が成果物を `artifact_dir` に書き、WorkUnit の `checks` に grader を置く。不合格は既存の
-//!   check 不合格 → 次の run へ `previous_check_failures`（既存の repair）。直した run は `previous_check_failures`
+//!   check 不合格 → 次の run へ `previous_run.check_failures`（既存の repair）。直した run は `previous_run.check_failures`
 //!   を受け取ったときの試行（2 回目）。
 //! - baseline: 同じ成果物の列を同じ grader で検査し、不合格なら同じ node を最初から再実行する
 //!   （[`super::baseline::Baseline::set_verifier`]）。試行上限は同じ `max_attempts`。

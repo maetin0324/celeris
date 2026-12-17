@@ -158,8 +158,6 @@ mod variant_pin;
 use sinks::{ReviewerSink, StoreSink};
 mod work_units;
 mod wu_base;
-#[cfg(test)]
-use work_units::previous_check_failure_lines;
 use work_units::{WorkUnitCheckFailure, WorkUnitCheckRun};
 #[path = "health_review/design_gate.rs"]
 pub(crate) mod design_gate;

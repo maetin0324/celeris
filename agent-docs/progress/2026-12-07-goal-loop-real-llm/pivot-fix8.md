@@ -295,6 +295,7 @@ D1〜D4 は各 unit が実装の補記を書き足しており、実装との食
 
 closeout:
 - `pivot-fix8 closeout: 記録 pivot-fix8.md、runbook の事前の確認と op open_waits_at_end の読み方、ADR 付記 D5 の実装の補記`
+- `pivot-fix8 closeout: 記録に提出時の検査の結果を書く`・`pivot-fix8 closeout: 記録の commit の一覧を足す`
 
 adr:
 - `pivot-fix8 adr: (a)〜(d) の code の位置と (d) の trigger の調査を記録し、ADR に付記 pivot-fix8 の D1〜D5 を書く`

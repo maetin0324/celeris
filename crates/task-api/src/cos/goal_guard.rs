@@ -21,7 +21,12 @@
 //! - 門の対象の案件は [`target_project`] が操作の対象から決める（ADR 2026-12-16-objective-decision-loop D4 の I13 の改め）:
 //!   `task.create` は本文の `project_id`、task の操作は task の案件、案件の操作は path の id、どれも無ければ thread の案件。
 //!   thread の種類（統括・案件）と controller の mode（状態行なし・`off` を含む）は読まない。対象の案件が決まらない操作
-//!   （案件を持たない thread からの組織の操作など）は門の外。
+//!   （案件を持たない thread からの path に案件の無い操作）のうち、本番設定・昇格・権限の拡張・外部公開・人の決定の記録は
+//!   global の台帳（[`GLOBAL_LEDGER`]）で判定する。global の台帳は定型の代答の分類しか持てないので、人の発言の引用だけが通す
+//!   （WU human-table の付記）。組織の操作・外部の効果・案件の無い root の起票と、S5-1・S5-4 が CoS に許す script の操作は門の外
+//!   （[`gated_without_project`]）。
+//! - `standing_rule.create`（人の「今後ずっと」の決定の記録）は `human_required` に分類し、許可では通らない
+//!   （人の発言の引用だけ。422 `human_decision_required`）。
 //!
 //! 断った要求は呼び出し側が `audit.reject` で `rejected` の監査を残す。secret の書き込み（`PUT /secrets/…`）は
 //! registry の EXCLUDED が、routing の段の変更は human_only が断る（試験 `project_cos_refuses_production`）。
@@ -29,7 +34,7 @@
 use serde_json::Value;
 
 use task_core::authority::{
-    ActionClass, AuthorityVerdict, GrantScope, NewAuthorityAudit, ScopeKind,
+    ActionClass, AuthorityVerdict, GLOBAL_LEDGER, GrantScope, NewAuthorityAudit, ScopeKind,
 };
 use task_core::chat::CosOperation;
 use task_core::objective_decisions::{self, ObjectiveDecisionKind};
@@ -56,6 +61,8 @@ pub(crate) const ROOT_LAUNCH_REQUIRES_HUMAN: &str = "root_launch_requires_human"
 pub(crate) const ROOT_LAUNCH_NEEDS_ADOPT: &str = "root_launch_needs_adopt";
 /// D3・D4・付記 A9: 案件の自己改善の累計（費用・試行数・同時実行枠。`project_budget::self_improvement_within`）が上限の外。
 pub(crate) const SELF_IMPROVEMENT_BUDGET_EXCEEDED: &str = "self_improvement_budget_exceeded";
+/// `human_required`（standing rule の追加）の拒否。許可では通らず、人の発言の引用だけが通す。
+pub(crate) const HUMAN_DECISION_REQUIRED: &str = "human_decision_required";
 
 /// `/cos/operations` の操作の許可の分類（正本はこの 1 か所）。無い操作はこの門を通らない（既存の gate のまま）。
 /// `body` は要求の本文で、`task.create` が root（`parent` なし）かを決める（ADR 2026-12-16-objective-decision-loop D4）。
@@ -89,6 +96,7 @@ pub(crate) fn action_class_of(action: &str, body: &Value) -> Option<ActionClass>
         "notify.test" | "browser.request_open" | "browser.control" | "browser.agent_begin" => {
             ActionClass::OpaqueExternalEffect
         }
+        "standing_rule.create" => ActionClass::HumanRequired,
         _ => return None,
     })
 }
@@ -116,9 +124,13 @@ fn class_refusal(class: ActionClass) -> (&'static str, &'static str) {
             ROOT_LAUNCH_REQUIRES_HUMAN,
             "a CoS does not launch a root or start a draft without the person's authority",
         ),
-        ActionClass::Destructive | ActionClass::HumanRequired => (
+        ActionClass::Destructive => (
             IRREVERSIBLE_REQUIRES_HUMAN,
             "this operation cannot be undone",
+        ),
+        ActionClass::HumanRequired => (
+            HUMAN_DECISION_REQUIRED,
+            "this records the person's own standing decision; a grant does not cover it",
         ),
         // No operation is classified as a routine answer (`job_wait_extend` grants are checked by the
         // basis of the inbox answer, ADR 2026-11-11-cos-standing-context D4); keep the safe refusal.
@@ -132,7 +144,7 @@ fn class_refusal(class: ActionClass) -> (&'static str, &'static str) {
 /// 門の対象の案件（ADR 2026-12-16-objective-decision-loop D4、ADR 2026-11-04-project-controller I13 の付記）:
 /// `task.create` は本文の `project_id`、task の操作（`/api/v1/tasks/{id}/…`）は task の案件、案件の操作
 /// （`/api/v1/projects/{id}/…`）は path の id、どれも無ければ thread の案件。controller の mode と thread の種類は読まない。
-/// 決まらなければ `None`（門の外）。
+/// 決まらなければ `None`（[`authority_gate`] は global の台帳で判定する）。
 fn target_project(
     store: &SqliteStore,
     thread_id: &str,
@@ -164,6 +176,26 @@ pub(crate) struct AuthorityPass {
     audit_id: String,
 }
 
+/// 対象の案件が決まらない操作のうち、global の台帳で判定するもの（WU human-table の付記）: D4 の人限定の区分（本番設定・昇格・
+/// 権限の拡張・外部公開・人の決定の記録）。他は D4 のとおり門の外: 組織の操作（`destructive`）、結果を確かめられない外部の効果、
+/// 案件の無い root の起票・accept（`check` の adopt の判断が断る）、ADR 2026-11-02-ts-control-layer-boundary 付記 S5-1・S5-4 が
+/// CoS に許す script の generation の登録・退役と mode の `compare`・`rust`（`canary`・`ts` は操作の human_only が 403 で断る）。
+fn gated_without_project(class: ActionClass, action: &str) -> bool {
+    match class {
+        ActionClass::Production => !matches!(
+            action,
+            "script_domain.mode_set" | "script_generation.register" | "script_generation.retire"
+        ),
+        ActionClass::ApiAuthorization
+        | ActionClass::ExternalPublish
+        | ActionClass::HumanRequired => true,
+        ActionClass::Destructive
+        | ActionClass::OpaqueExternalEffect
+        | ActionClass::LaunchRoot
+        | ActionClass::JobWaitExtend => false,
+    }
+}
+
 /// A7: 分類のある操作を対象の案件の中で通してよいか。`instruction` は確かめ済みの人の発言の id。
 /// 許可があれば予算を消費し、監査の行を `unknown` で書く（結果は [`settle`] が閉じる。閉じる前に落ちれば `unknown` のままで、
 /// 同じ分類の次の判定は `prior_outcome_unknown` で拒否する）。
@@ -181,8 +213,12 @@ pub(crate) fn authority_gate(
     let Some(class) = action_class_of(m.action, body) else {
         return Ok(None);
     };
-    let Some(project) = target_project(store, &audit.ctx.thread_id, m, path, body) else {
-        return Ok(None);
+    // 対象の案件が決まらなければ、D4 の人限定の区分だけを global の台帳（定型の代答の分類しか持てない）で判定する
+    // （[`gated_without_project`]。WU human-table の付記）。
+    let project = match target_project(store, &audit.ctx.thread_id, m, path, body) {
+        Some(project) => project,
+        None if gated_without_project(class, m.action) => GLOBAL_LEDGER.to_owned(),
+        None => return Ok(None),
     };
     // task の操作は task の範囲、それ以外は案件の範囲（他の案件の task は範囲不明で拒否される）。
     let scope = match m.id.as_deref() {

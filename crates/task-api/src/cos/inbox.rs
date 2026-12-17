@@ -401,7 +401,6 @@ fn validate_packet(
     packet: &EscalationPacket,
     item: &CosInboxItem,
     source: Option<&InboxItem>,
-    now: OffsetDateTime,
 ) -> Result<(), ApiProblem> {
     let invalid = |detail: String| unprocessable("cos_escalation_invalid", detail);
     let summary = packet.summary.trim();
@@ -473,7 +472,7 @@ fn validate_packet(
     }
     // ADR 2026-12-16-objective-decision-loop D5・付記 A12-4 (the operator route takes the route only).
     if packet.to == Addressee::Human {
-        human_packet::check(store, packet, item, source, now)?;
+        human_packet::check(store, packet, item, source, OffsetDateTime::now_utc())?;
     }
     // ADR 2026-11-12-discord-person-or-operator D2.
     reserved_options::check(store, packet, item, source)
@@ -683,8 +682,7 @@ async fn resolve(
                             "the source wait of {i} is no longer open (answered or changed)"
                         ))));
                     }
-                    validate_packet(store, packet, &item, source, OffsetDateTime::now_utc())
-                        .map_err(&reject)?;
+                    validate_packet(store, packet, &item, source).map_err(&reject)?;
                     if packet.to == Addressee::Operator {
                         let op = escalate_to_operator(store, &mut audit, &item, source, action)
                             .map_err(&reject)?;

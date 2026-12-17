@@ -93,10 +93,10 @@ body の読み込みで 422 `validation` になる。また outbox の比較が 
 
 | command | 結果 |
 | --- | --- |
-| `cargo nextest run -p task-api --no-fail-fast` | exit 0、`1092 tests run: 1092 passed, 6 skipped` |
-| `cargo nextest run -p celeris-script -p celeris-mcp -p celerisctl --no-fail-fast` | exit 0、`376 tests run: 376 passed` |
+| `cargo nextest run -p task-api --no-fail-fast -E 'test(/decision_loop_question_/)'` | exit 0、`7 tests run: 7 passed` |
+| `cargo nextest run -p task-api -p celeris-script -p celeris-mcp --no-fail-fast`（WU の check 2 の前半の package 名を直した形） | exit 0、`1265 tests run: 1265 passed, 6 skipped` |
 | `cargo nextest run -p celeris --no-fail-fast -E 'test(/actor_trace\|cos_/)'` | exit 0、`50 tests run: 50 passed` |
-| `cargo nextest run -p task-ops --no-fail-fast -E 'test(/objective_ledger\|decision_loop/)'` | exit 0、`40 tests run: 40 passed` |
+| `python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base $CELERIS_WU_BASE --head HEAD --policy-version 1 --out <file>` | exit 0、`verdict=pass`、fail_grade 0、worsened 0 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | exit 0 |
 | `cargo fmt --all -- --check` | exit 0 |
 | 範囲の check（`sh "$CELERIS_WU_SCOPE_PATHS"` と WU の正規表現） | 変更 17 path（この記録を含む）、範囲外 0 |
@@ -104,7 +104,17 @@ body の読み込みで 422 `validation` になる。また outbox の比較が 
 
 WU の check 2 の `cargo nextest run -p task-api -p script-runtime -p celeris-mcp …` は package 名の誤りで、code によらず exit 101
 （`package ID specification script-runtime did not match any packages`）になる。crate `crates/script-runtime` の package 名は `celeris-script`。
-上の表は正しい名前で流した結果。`bash scripts/dev/test-affected.sh` はこの WU では流していない（段の統合と record の WU が流す）。
+成果では直せないので、計画の問題として申告した（直し方: `-p script-runtime` を `-p celeris-script` にする）。上の表は正しい名前で流した結果。
+提出前の最後の変更より前に流して通り、その後は流していないもの: `cargo nextest run -p celerisctl`、
+`cargo nextest run -p task-ops --no-fail-fast -E 'test(/objective_ledger|decision_loop/)'`（`40 tests run: 40 passed`）。最後の変更はこの 2 つの crate に触れていない。
+`bash scripts/dev/test-affected.sh` はこの WU では流していない（段の統合と record の WU が流す）。
+
+## 前回の run の check の不合格と直し
+
+- `celeris:repo-health/1` の `size.responsibility-growth`（`crates/task-api/src/cos/inbox.rs` の `fn resolve`）: `validate_packet` に今の時刻の引数を
+  足したので呼び出しが 2 行に折り返し、`resolve` が base の 242 行から 243 行になっていた（閾値 200 を超えた関数は 1 行増えても落ちる）。
+  時刻を使うのは `to = human` の検査だけなので、`validate_packet` の中で `human_packet::check` に渡し、`resolve` を base と同じ行に戻した。挙動は同じ。
+- check 2（`-p script-runtime`）: package 名の誤り。上の「検査の結果」のとおり計画の側の直しが要る。
 
 ## 未解決事項
 

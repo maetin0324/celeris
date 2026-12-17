@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod adopt_fixture;
 pub mod browser;
 pub mod cos_ops;
 pub mod plan_conforms;
@@ -185,8 +186,15 @@ impl TestEnv {
         }
     }
 
+    /// 既定の API。採否の門（ADR 2026-12-16-objective-decision-loop D4）より後の検査を見る fixture のため、累計の上限に
+    /// [`within_test_budget`] を置き、[`adopt_fixture::cite_test_adopt`] の層を挟む。門そのものの試験
+    /// （`decision_loop_authz_adopt`）は `task_api::router` を直に使い、この層を通らない。
     pub fn router(&self) -> Router {
-        task_api::router(self.state.clone())
+        let state = self
+            .state
+            .clone()
+            .with_project_controller_budget(within_test_budget());
+        adopt_fixture::layer(task_api::router(state), &self.db_path)
     }
 
     pub fn view_context(&self) -> ViewContext {
@@ -999,3 +1007,13 @@ pub const GATED_CLASSES: [&str; 6] = [
     "opaque_external_effect",
     "launch_root",
 ];
+
+/// 試験用の自己改善の累計の上限（D3 の 3 欄。既定の値はそのまま）。採否の門の「予算の内」を満たすだけの大きさ。
+pub fn within_test_budget() -> task_ops::project_budget::BudgetLimits {
+    task_ops::project_budget::BudgetLimits {
+        self_improvement_max_usd_total_micros: Some(1_000_000_000_000),
+        self_improvement_max_attempts: Some(10_000),
+        self_improvement_max_concurrent: Some(10_000),
+        ..task_ops::project_budget::BudgetLimits::default()
+    }
+}

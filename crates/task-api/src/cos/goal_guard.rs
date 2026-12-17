@@ -5,7 +5,8 @@
 //! - `task.update` で draft でない task の `objective`・`acceptance` を変える → 422 `task_goal_human_only`。
 //! - controller が `enabled` の案件に root（`parent` なし）を `task.create` で起こす → 422
 //!   `project_controller_owns_launch`（続きの root は controller が起票する）。
-//! - root の起票（`parent` なし）・`task.accept`・`adopt` 由来の root（`adopted_lineage` の root）の `task.retry` は、
+//! - 案件の root の起票（`parent` なし、`project_id` あり）・案件の task の `task.accept`・`adopt` 由来の root
+//!   （`adopted_lineage` の root）の `task.retry` は、
 //!   `basis` が対象の案件の `adopt` の判断をちょうど 1 つ指し（422 `root_launch_needs_adopt`）、
 //!   `task_ops::project_budget::self_improvement_within` が `Within`（422 `self_improvement_budget_exceeded`）であることを要る
 //!   （ADR 2026-12-16-objective-decision-loop D4・付記 A9）。累計を数えるのは述語だけで、ここは呼ぶだけ。日ごとの予算では代えない。
@@ -340,13 +341,15 @@ pub(crate) fn check(
                      person's message (instructed_by)",
                 ));
             }
-            launch_adopted(store, env, project, basis).map(Some)
+            match project {
+                Some(project) => launch_adopted(store, env, project, basis).map(Some),
+                None => Ok(None),
+            }
         }
-        "task.accept" => {
-            let project = target_task(store, m).and_then(|task| task.project_id);
-            let project = project.map(|p| p.to_string());
-            launch_adopted(store, env, project.as_deref(), basis).map(|_| None)
-        }
+        "task.accept" => match target_task(store, m).and_then(|task| task.project_id) {
+            Some(project) => launch_adopted(store, env, &project.to_string(), basis).map(|_| None),
+            None => Ok(None),
+        },
         // 付記 A9: `adopt` 由来の root を替える retry も同じ 2 条件。集合の外の task の retry はこの門の外。
         "task.retry" => {
             let Some(task) = target_task(store, m) else {
@@ -361,7 +364,7 @@ pub(crate) fn check(
             if !adopted {
                 return Ok(None);
             }
-            launch_adopted(store, env, Some(&project), basis).map(|_| None)
+            launch_adopted(store, env, &project, basis).map(|_| None)
         }
         _ => Ok(None),
     }
@@ -375,11 +378,12 @@ fn target_task(store: &SqliteStore, m: &Matched) -> Option<task_core::Task> {
 
 /// D4 の採否の 2 条件: (1) `basis` が案件 `project` の `adopt` の判断をちょうど 1 つ指す（判断の記録を読むだけ）、
 /// (2) `project_budget::self_improvement_within` が `Within`（累計を数えるのは述語だけ。ここでは数えない）。
-/// 通れば判断の id を返す。案件が決まらない root は `adopt` に結べないので断る。
+/// 通れば判断の id を返す。案件を持たない root（本文に `project_id` の無い起票・案件の無い task の accept）はどの案件の
+/// 累計にも入らないので、この 2 条件の外（[`authority_gate`] の許可の門だけ。記録の未解決事項）。
 fn launch_adopted(
     store: &SqliteStore,
     env: &DispatchEnv,
-    project: Option<&str>,
+    project: &str,
     basis: Option<&super::basis::DelegatedBasis>,
 ) -> Result<String, ApiProblem> {
     let needs = |why: String| {
@@ -390,9 +394,6 @@ fn launch_adopted(
                  basis.refs with kind decision, or relays the person's message (instructed_by)"
             ),
         )
-    };
-    let Some(project) = project else {
-        return Err(needs("the root has no project_id".into()));
     };
     let cited: Vec<&str> = basis
         .iter()

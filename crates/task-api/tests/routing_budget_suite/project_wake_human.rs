@@ -78,10 +78,15 @@ impl Fixture {
             .expect("project thread")
             .parse()
             .expect("id");
-        let app = task_api::router(
-            env.state
-                .clone()
-                .with_project_controller(true, vec![project.to_string()]),
+        // 採否の門（ADR 2026-12-16-objective-decision-loop D4）は主題でないので、試験用の adopt と上限を置く。
+        let app = crate::common::adopt_fixture::layer(
+            task_api::router(
+                env.state
+                    .clone()
+                    .with_project_controller(true, vec![project.to_string()])
+                    .with_project_controller_budget(crate::common::within_test_budget()),
+            ),
+            &env.db_path,
         );
         Self {
             env,

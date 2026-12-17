@@ -309,7 +309,15 @@ pub(super) fn world() -> World {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path().to_path_buf();
     let state = api_state(&root);
-    let app = crate::router(state);
+    // 採否の門（ADR 2026-12-16-objective-decision-loop D4）の「予算の内」を満たす上限。`adopt` は [`post`] が引く。
+    let app = crate::router(state.with_project_controller_budget(
+        task_ops::project_budget::BudgetLimits {
+            self_improvement_max_usd_total_micros: Some(1_000_000_000_000),
+            self_improvement_max_attempts: Some(10_000),
+            self_improvement_max_concurrent: Some(10_000),
+            ..Default::default()
+        },
+    ));
     let store = SqliteStore::open(&root.join("celeris.db")).expect("store");
     let project = project("agent-platform", "人の依頼 v1: 戦略層を作る");
     let other = project_other();
@@ -528,7 +536,42 @@ pub(super) fn op(key: &str, path: &str, body: Value, strategy: Option<&Value>) -
     op
 }
 
+/// 採否の門（ADR 2026-12-16-objective-decision-loop D4）は strategy の門より後にあり、この試験の主題ではない。`instructed_by`
+/// の無い root の起票には、本文の案件に試験用の `adopt` の判断を 1 行書いて `basis` に引く（1 つの `adopt` に root は 1 つ）。
+/// 門の試験は `tests/decision_loop_authz_adopt.rs`。
+fn cite_test_adopt(store: &SqliteStore, body: &Value) -> Value {
+    use task_core::objective_decisions::{ObjectiveDecisionKind, ObjectiveEntry, append_tx};
+    let mut body = body.clone();
+    let request = &body["request"];
+    let root = request["path"] == "/api/v1/tasks" && request["body"]["parent"].is_null();
+    let project = request["body"]["project_id"].as_str().map(str::to_owned);
+    let (true, Some(project), true) = (root, project, body["instructed_by"].is_null()) else {
+        return body;
+    };
+    let entry = ObjectiveEntry {
+        project_id: project,
+        objective_key: "goal:test-fixture".into(),
+        kind: ObjectiveDecisionKind::Adopt,
+        reason: "test fixture: the adopt gate is not the subject of this test".into(),
+        reevaluate_when: None,
+        refs: vec![],
+        fingerprints: vec![],
+        decided_by: "human:test".into(),
+        thread_id: None,
+        run_id: None,
+    };
+    let decision = store
+        .write_tx::<_, task_core::objective_decisions::ObjectiveError, _>(|tx| {
+            append_tx(tx, &entry, OffsetDateTime::now_utc())
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    body["basis"] =
+        json!({"category": "task_scope", "refs": [{"kind": "decision", "id": decision.id}]});
+    body
+}
+
 pub(super) async fn post(w: &World, body: &Value) -> (StatusCode, Value) {
+    let body = cite_test_adopt(&w.store, body);
     let request = Request::post(OPS)
         .header("host", "127.0.0.1:7710")
         .header("content-type", "application/json")

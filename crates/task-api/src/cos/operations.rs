@@ -383,9 +383,10 @@ pub struct OperationBody {
     instructed_by: Option<String>,
     /// ADR 2026-10-28-cos-routine-delegated-answers D2: required when the request answers a human
     /// wait without `instructed_by` (which routine judgment and its evidence). Ignored with
-    /// `instructed_by` (the person decided). A CoS root launch (`task.create` without `parent`,
-    /// `task.accept`, `task.retry` of an adopted root) cites its `adopt` decision here
-    /// (ADR 2026-12-16-objective-decision-loop D4, `refs[].kind = decision`).
+    /// `instructed_by` (the person decided).
+    // ADR 2026-12-16-objective-decision-loop D4: a CoS root launch (`task.create` without `parent`,
+    // `task.accept`, `task.retry` of an adopted root) cites its `adopt` decision here
+    // (`refs[].kind = decision`, read by `goal_guard::check`).
     #[serde(default)]
     pub(super) basis: Option<super::basis::DelegatedBasis>,
     /// ADR 2026-11-21-strategy-evidence-contract D4: the strategy document (`celeris.strategy/1`

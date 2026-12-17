@@ -214,7 +214,7 @@ impl CosChatLaunch {
                 let Some(facts) = facts_unless_delivery_waits(
                     &self.store,
                     &mut self.triage.root_done_progress,
-                    row.task_id,
+                    (row.task_id, now),
                     age < DELIVERY_WAIT_SECS,
                     probe,
                     wait_here,
@@ -415,7 +415,7 @@ impl CosChatLaunch {
             .saturating_sub(head.chars().count())
             .min(SUMMARY_MAX_CHARS);
         let body = format!("{head}{}{tail}", truncate(flat, room));
-        self.root_done_finish(row, body, RootDoneState::Notified, facts, now)
+        self.root_done_finish(row, body, RootDoneState::Notified, now)
     }
 
     /// D6: CoS が使えない・失敗したときの決定的な短文。スレッドがあれば system message も残す。
@@ -452,7 +452,6 @@ impl CosChatLaunch {
             row,
             truncate(&body, TEXT_MAX_CHARS),
             RootDoneState::Fallback,
-            facts,
             now,
         )
     }
@@ -464,7 +463,6 @@ impl CosChatLaunch {
         row: &RootDoneSummary,
         body: String,
         to: RootDoneState,
-        _facts: &RootDoneFacts,
         now: OffsetDateTime,
     ) -> Result<(), String> {
         let project = self

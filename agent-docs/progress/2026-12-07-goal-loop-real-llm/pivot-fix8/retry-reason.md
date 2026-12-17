@@ -1,12 +1,12 @@
 ---
 title: pivot-fix8 retry-reason — 書き直しの retry で返した理由を次の run の prompt に載せる
 tasks: [01M9Z1XY8X1MKDSJEQMCE2E082]
-status: running
+status: done
 updated: 2026-12-16
 ---
 # pivot-fix8 retry-reason（WU、(b) の前半）
 
-進行中（2026-12-16、run 1 で止めて次の run に引き継ぐ）。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記
+完了（2026-12-16、run 2）。文書の検査で返された run の次の run の prompt に、返した理由（違反の全部）が載るようにした。ADR `agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md` の付記
 pivot-fix8 D2 の前半: 返した理由を前回の run の節で次の run に渡す。違反の全部を 1 回で返す部分は unit violations-all が持つ。
 
 ## run 1 でしたこと
@@ -59,14 +59,66 @@ pivot-fix8 D2 の前半: 返した理由を前回の run の節で次の run に
    今どおり次の run に載る（`work_unit_check_failures` の試験）。返した文を解く関数は `task_core::decision` の 1 つ。
    `run_settlement`・`max_retries`・認可の問いは変えない。
 
-## 残り（run 2）
+## run 2 でしたこと
 
-- `task_core::decision` に `returned_outcome` の逆の関数を置く。`previous_run.rs` と prompt の節（`claude_code/prompt/` の下）を作り、
-  上の撤去をする。schema（`UPDATE_SCHEMA=1`）と web の生成物（`node web/scripts/gen-types.mjs`）を作り直し、
-  `docs/protocol/worker-protocol.md` を直す。ADR の付記 D2 に欄のまとめ方と理由を書く。
-- 提出の前に repo_health.py（base は `$CELERIS_WU_BASE`）、-E で絞った試験、clippy、fmt、範囲の check を流す。
+run 1 は再現の試験だけを commit して終わったので、celeris の check（再現の試験と test-affected）がその試験で落ちた。run 2 で直した。
+
+- 返した文の読み戻し: `task_core::decision::returned_reasons`（`returned_outcome` の逆）。書く側（`returned_outcome`・
+  `progress_lines`）と読み戻しは同じ書式の関数 `returned_text` を使う。返した文を解く関数はこの 1 つだけ。
+- 前回の run の文脈: `crates/task-dispatch/src/previous_run.rs` の純粋関数 `context(events, run_id, interrupt)`。同じ系列（同じ WU の run、
+  または WU に属さない worker の run）の 1 つ前の run について、check の不合格の行と返した理由を作る。planner の run は空。
+- 欄: `RunContext.previous_run`（`PreviousRunContext { interrupt, check_failures, returned }`）。brief では行の一覧 1 つにまとめる案だったが、
+  check の不合格と返された理由で書き手への指示が違う（check の節だけが `plan_issue` の申告を案内する）ので欄を分けた。
+- 節: `crates/task-worker/src/claude_code/prompt/previous_run.rs` の「## 前回の run が返された理由」を、WU の run と atomic の run の両方で
+  目的の後に出す。どちらの理由も無い run の prompt は変わらない。
+- 前置き: 決定の要求の節の「次の run の前置きに理由は載りません」を「返した理由（違反の全部）は次の run の前置きの「前回の run が
+  返された理由」の節に載ります」に変えた。
+- 消したもの: `WorkUnitPromptContext.previous_check_failures`、`dispatcher/work_units.rs` の `previous_check_failure_lines`、
+  `RunContext.interrupt`（`previous_run.interrupt` に移した）、`claude_code/prompt.rs` の `previous_check_failures_section`。
+- 試験: `previous_check_failure_lines_only_describe_the_immediately_preceding_run` に返した理由・atomic・planner・別の WU の場合を足した。
+  task-core に `returned_reason_next_run_reads_back_every_returned_reason`（書式の往復）を足した。既存の試験は欄の移動に合わせて
+  読む場所だけを変え、確かめる内容は減らしていない。
+- 変えていないもの: `run_settlement`、`max_retries`、認可の問い（`returned_cap_question`）、DB の列、event の種類。新旧の切替は無い。
+- 生成物: `docs/protocol/worker-protocol.schema.json` を `UPDATE_SCHEMA=1` で作り直した。`node web/scripts/gen-types.mjs` は差分なし
+  （`RunContext` は API の型に出ない）。
+
+## 検査（提出時の HEAD。この記録だけを後から足した）
+
+- 計画の check 1: `cargo nextest run -p task-dispatch -E 'test(/returned_reason_next_run_/)' && cargo nextest run -p task-core -p task-dispatch -p task-worker -E 'test(/returned_reason_next_run_/) | test(/strategy_rewrite_approve/) | test(/previous_check_failure/)'`
+  → exit 0。@@C1@@
+- 直す前（run 1、WU の base の上に試験だけを足した木）: `cargo nextest run -p task-dispatch -E 'test(/returned_reason_next_run_/)'` → exit 100、
+  2 tests run: 0 passed, 2 failed（2 件とも次の run の prompt に見出しが無い assert で落ちた）。
+- 広めの絞った試験（変えた試験 file と task-worker の prompt・前置き・protocol の試験）: 323 tests run: 323 passed、exit 0。
+- `bash scripts/dev/test-affected.sh` → exit 0。9149 tests run: 9149 passed、36 skipped。中の check-health は verdict=pass、fail_grade=0、new=0。
+  末尾の `rm: cannot remove …/own-eval: Permission denied` は scratch の片付けの警告で、exit には効かない。
+- `cargo clippy --workspace -- -D warnings && cargo clippy -p task-core -p task-ops -p task-dispatch -p celerisctl --all-targets -- -D warnings && cargo fmt --all -- --check` → exit 0。
+- `node web/scripts/gen-types.mjs --check && sh scripts/dev/progress-index.sh --check` → @@C4@@
+- `python3 scripts/dev/repo-health/repo_health.py --repo scripts/dev --base $CELERIS_WU_BASE --head HEAD --policy-version 1 --out "$TMPDIR/health.json"`
+  → @@C5@@
+- 範囲の check（計画の `scope` の command）→ exit 0、範囲の外の path なし。
+- `wc -l crates/task-worker/src/claude_code/prompt.rs` → 1974 行（1999 から減った）。
+
+## commit（件名）
+
+- pivot-fix8 retry-reason: 返した理由が次の run の prompt に載らない再現の試験（atomic と leaf）と記録の run 1
+- pivot-fix8 retry-reason: 前回の run が返された理由（check の不合格と文書の検査）を 1 つの節で次の run の prompt に載せ、WU だけの欄と旧い節を消す
+- pivot-fix8 retry-reason: 返した文の書式を 1 つの関数にまとめ、protocol・地図・ADR 付記 D2 に前回の run の欄の形を書く
+- pivot-fix8 retry-reason: 記録を done にし、直し方と提出時の検査の結果を書く
+
+## 本番への移行
+
+無し（config・DB の変更は無い）。`RunContext` は run ごとに組み立てて渡す値で、保存した旧い形を読み直さない。
 
 ## 未解決事項
 
-- `docs/ops/dag-fault-comparison.md:179` が旧い欄名 `previous_check_failures` を書いている。この WU の範囲の check の外なので
-  直せない（closeout か後続で直す）。
+- `docs/ops/dag-fault-comparison.md:179` が旧い欄名 `previous_check_failures` を書いている（今は `previous_run.check_failures`）。この WU の
+  範囲の check の外なので直していない。closeout か後続で直す。
+- 確かめたこと: atomic の task が retry を使い切って上限の問い（`returned_cap_question`。理由を含む）で止まった後は、人が答えても
+  コメントで再開しても（`task_ops::comment` は blocked の task へのコメントを問いへの回答 `Event::Answered` にする）、問いの文が
+  `context.answers` で次の run に載る。この経路は変えていない。
+- 返された run の次の run が供給側の失敗などで何もせずに終わると、その次の run には理由が載らない（直前の run だけを見る。check の
+  不合格の今までの動きと同じ）。
+
+## 提案
+
+- 無し。

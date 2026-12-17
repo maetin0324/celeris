@@ -57,9 +57,7 @@ fn open_keys(store: &Arc<SqliteStore>) -> Vec<String> {
 fn y_prompt(d: &Dispatcher, store: &Arc<SqliteStore>, root_id: TaskId) -> String {
     let units = store.work_units_for(root_id).unwrap();
     let y = unit(&units, "y").clone();
-    let wu = d
-        .work_unit_prompt_context(root_id, &units, &y, "run-reask")
-        .unwrap();
+    let wu = d.work_unit_prompt_context(root_id, &units, &y).unwrap();
     let task = store.get(root_id).unwrap().unwrap();
     let context = task_worker::RunContext {
         work_unit: Some(wu),

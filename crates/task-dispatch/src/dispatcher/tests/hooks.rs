@@ -45,15 +45,18 @@ pub(in crate::dispatcher) struct TestHooks {
     /// は worker を起こして待たずに見送る（本番と同じ）。既定の `false` では、起こした worker の終わりをその場で待って答えを使う
     /// （同じ worker の経路を通り、git を tick の中で走らせていた時と tick の数を揃える）。読み口は `Dispatcher` の
     /// `clock::git_wait_here` の 1 つ（§24）で、owner の struct に写しは無い。
+    #[cfg(test)]
     pub(in crate::dispatcher) git_off_tick: bool,
     /// ADR 2026-12-13-tick-git-nfs-stall §25: 統合の repair の完了処理の git の上限（`None` は本番の
     /// `repair_finish::GIT_LIMITS`）。読み口は `clock::repair_git_limits` の 1 つ。
+    #[cfg(test)]
     pub(in crate::dispatcher) repair_git_limits: Option<crate::repair_finish::GitLimits>,
 }
 
 /// ADR 2026-12-13-tick-git-nfs-stall §25: 試験の中では切れない上限（nextest は 1 件を 600 s で止める）。repair の完了処理の git が最後に
 /// 返る試験（試験が gate を開けて返させる・速い local の git）が [`TestHooks::repair_git_limits`] に渡す。本番の読みの上限 30 s の
 /// ままだと、host の I/O の停滞で 1 本の git が 30 s を超えたときに「作業ツリーが読めない」と確定し、試験が待つ git は起きない。
+#[cfg(test)]
 pub(in crate::dispatcher) const REPAIR_GIT_NEVER_CUT: crate::repair_finish::GitLimits =
     crate::repair_finish::GitLimits {
         read: Duration::from_secs(3600),
@@ -68,7 +71,7 @@ pub(in crate::dispatcher) const REPAIR_GIT_NEVER_CUT: crate::repair_finish::GitL
 fn git_wait_here_reads_the_single_test_hook_without_a_tick() {
     let store: Arc<task_core::SqliteStore> =
         Arc::new(task_core::SqliteStore::open_in_memory().expect("in-memory store"));
-    let mut d = super::dispatcher(store, super::done_adapter(), 1);
+    let mut d = super::tests::dispatcher(store, super::tests::done_adapter(), 1);
     assert!(
         crate::dispatcher::clock::git_wait_here(&d),
         "既定の試験はその場で待つ"
@@ -82,6 +85,7 @@ fn git_wait_here_reads_the_single_test_hook_without_a_tick() {
 
 /// Prepare through the existing query path, waking on flight completion rather than elapsed sleep.
 /// Subscribe before reading so completion between the read and wait cannot be lost.
+#[cfg(test)]
 pub(super) fn wait_for_repo_facts<T>(
     facts: &crate::repo_facts::RepoFacts,
     mut read: impl FnMut() -> Result<T, ()>,
@@ -174,6 +178,7 @@ fn tick_git_stall_repo_completion_wakes_all_preparation_waiters() {
 
 /// One dispatch round with settled repository inputs. This prepares facts only; it does
 /// not retry the tick, start a worker, or alter the assertions about the round's effects.
+#[cfg(test)]
 pub(super) fn tick_after_repo_facts(
     d: &mut Dispatcher,
 ) -> Result<super::TickReport, super::DispatchError> {

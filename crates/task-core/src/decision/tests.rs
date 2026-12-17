@@ -616,6 +616,7 @@ fn worker_approval_question_is_rewritten_and_a_reread_opens_nothing() {
         &units,
         &stages,
         &BTreeMap::new(),
+        &BTreeSet::new(),
         8,
         Canonical,
     );
@@ -636,15 +637,31 @@ fn worker_approval_question_is_rewritten_and_a_reread_opens_nothing() {
 
     // 読み直し: 記録済みの問いは正規の文。新しい決定もまとめも作らない。
     let taken: BTreeMap<String, String> = [("w1".to_string(), "canonical w1".to_string())].into();
-    let again =
-        prepare_worker_decisions_verified(&items, None, &units, &stages, &taken, 8, Canonical);
+    let again = prepare_worker_decisions_verified(
+        &items,
+        None,
+        &units,
+        &stages,
+        &taken,
+        &BTreeSet::new(),
+        8,
+        Canonical,
+    );
     assert!(again.accepted.is_empty(), "{again:?}");
     assert!(again.escalated.is_none(), "{again:?}");
     assert!(again.rewritten.is_empty(), "{again:?}");
     // 対照: 記録済みの問いが正規の文と違えば別の要求として人に出す（今どおり）。
     let other: BTreeMap<String, String> = [("w1".to_string(), "canonical w0".to_string())].into();
-    let differs =
-        prepare_worker_decisions_verified(&items, None, &units, &stages, &other, 8, Canonical);
+    let differs = prepare_worker_decisions_verified(
+        &items,
+        None,
+        &units,
+        &stages,
+        &other,
+        &BTreeSet::new(),
+        8,
+        Canonical,
+    );
     assert!(differs.escalated.is_some(), "{differs:?}");
 }
 

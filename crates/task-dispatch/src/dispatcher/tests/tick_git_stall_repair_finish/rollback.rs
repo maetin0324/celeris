@@ -93,7 +93,7 @@ fn write_done_result(d: &Dispatcher, task: &Task, run_id: &str) {
 /// 入れ替わった daemon（同じ store と作業場所の新しい dispatcher。手元の worker・答え・run の表は持たない）。
 fn replacement(store: &Arc<SqliteStore>, ws: &tempfile::TempDir) -> Dispatcher {
     let mut d = worktree_dispatcher(store.clone(), done_adapter(), ws.path(), None);
-    d.test_hooks.repair_git_limits = Some(super::super::hooks::REPAIR_GIT_NEVER_CUT);
+    d.test_hooks.repair_git_limits = Some(crate::dispatcher::test_hooks::REPAIR_GIT_NEVER_CUT);
     d.test_hooks.git_off_tick = true;
     d
 }

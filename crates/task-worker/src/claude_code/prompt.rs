@@ -3,8 +3,8 @@
 use super::*;
 
 mod commit_refs;
-mod stale_findings;
 mod previous_run;
+mod stale_findings;
 
 /// ADR-0090 D5: planner の leaf の基準に足す 1 段落（数時間かかるクラスタ job の扱い）。
 pub const CLUSTER_JOB_PLANNER_GUIDANCE: &str = "**Long cluster jobs (PBS / Slurm / NQSV, ADR-0090)**: a unit that \

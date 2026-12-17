@@ -3189,6 +3189,9 @@ mod orphan_takeover;
 /// 持ち主の居ない `running` の `runs` 行（lease を持たない reviewer run 等）の取り残しと照合
 /// （`src/dispatcher/tests/ownerless_runs.rs`）。
 mod ownerless_runs;
+/// ADR 2026-12-06-review-children-wait-from-events: 子待ちの親は再起動で reviewer run を増やさない
+/// （`src/dispatcher/tests/parent_review_wait.rs`）。
+mod parent_review_wait;
 /// replay が WU に属さない run（planner・計画を持たない task の worker）の行を DB と同じに作り、WU の run の行の `seq` は lease の
 /// run 番号（`src/dispatcher/tests/replay_nonwu_runs.rs`）。
 mod replay_nonwu_runs;
@@ -3198,9 +3201,6 @@ mod replay_parallel_wu_runs;
 /// ADR-0074 付記（2026-12-12）: replay が daemon の足した repair の行と run を作り直す
 /// （`src/dispatcher/tests/replay_repair_rows.rs`）。
 mod replay_repair_rows;
-/// ADR 2026-12-06-review-children-wait-from-events: 子待ちの親は再起動で reviewer run を増やさない
-/// （`src/dispatcher/tests/parent_review_wait.rs`）。
-mod parent_review_wait;
 /// ADR 2026-11-05-a9-llm-pilot-findings D4: 決定的な検査の fail は reviewer の合格に勝つ。
 mod review_check_wins;
 /// ADR 2026-12-09-unlaunched-reviewer-run-usage: 起動しなかった reviewer run だけを費用 0 の既知の usage で閉じる。
@@ -3433,7 +3433,7 @@ mod variant_pin;
 /// （`src/dispatcher/tests/wu_continuation_checkpoint.rs`）。
 mod wu_continuation_checkpoint;
 
-use hooks::{tick_after_repo_facts, wait_for_repo_facts};
+use super::test_hooks::{tick_after_repo_facts, wait_for_repo_facts};
 
 fn planned_workspaces(d: &Dispatcher, task: &Task) -> task_worker::TaskWorkspaces {
     wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(task)).expect("workspaces")

@@ -737,6 +737,7 @@ struct RejectedRequest {
 /// 要求の指す物を照らす（ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-10（unit pivot-fix2）: 戦略の承認の要求の
 /// 文書の検査）。`Err(理由)` の要求は決定にせず `returned` に入れる（付記 2026-12-11（pivot-fix4）D4: 書き手に返す）。
 /// 通った要求は `check` の正規の問いがあればその文で開き、元の問いを `rewritten` に残す（付記 2026-12-15（pivot-fix7）D1）。
+#[allow(clippy::too_many_arguments)]
 pub fn prepare_worker_decisions_verified(
     field: &serde_json::Value,
     self_key: Option<&str>,
@@ -801,7 +802,8 @@ pub fn prepare_worker_decisions_verified(
         if let Some(question) = used.get(&spec.key) {
             // ADR 2026-12-09-worker-decision-reask D4: 答えを待っている決定の出し直し（key と問いが同じ）は、その答えを待つ。
             // 付記 2026-12-15（pivot-fix7）D1: 記録済みの問いは正規の文なので、正規の文で比べる。
-            if *question == *asked.as_ref().unwrap_or(&spec.question) && waiting.contains(&spec.key) {
+            if *question == *asked.as_ref().unwrap_or(&spec.question) && waiting.contains(&spec.key)
+            {
                 if !out.waits.contains(&spec.key) {
                     out.waits.push(spec.key.clone());
                 }
@@ -937,7 +939,9 @@ fn prepare_worker_decisions(
     waiting: &BTreeSet<String>,
     cap: usize,
 ) -> WorkerDecisionBatch {
-    prepare_worker_decisions_verified(field, self_key, units, stages, taken, waiting, cap, Unchecked)
+    prepare_worker_decisions_verified(
+        field, self_key, units, stages, taken, waiting, cap, Unchecked,
+    )
 }
 
 /// `base`、衝突すれば `base-2`, `base-3`, … のうち `used` に無い最初の key。

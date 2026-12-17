@@ -1010,8 +1010,14 @@ async fn get_operation(
 mod skill_table_tests {
     use std::collections::BTreeSet;
 
+    /// Registered operations whose row the skill gets with its next version, with the unit that adds
+    /// it: `objective.decide` — skills-v15 (ADR 2026-12-16-objective-decision-loop D6). The test
+    /// fails once the row exists, so that unit removes the entry here.
+    const AWAITING_SKILL_VERSION: &[&str] = &["objective.decide"];
+
     /// ADR 2026-10-08-cos-chat-prompt-cache D1.7/T5: the cos-operator skill's table of registered
-    /// operations (`config/skills/cos-operator/operations.md`) lists exactly [`super::allowed`].
+    /// operations (`config/skills/cos-operator/operations.md`) lists exactly [`super::allowed`],
+    /// except [`AWAITING_SKILL_VERSION`].
     #[test]
     fn cos_operator_skill_table_matches_allowed() {
         let path = concat!(
@@ -1051,6 +1057,10 @@ mod skill_table_tests {
         let allowed: BTreeSet<_> = super::allowed()
             .map(|(_, (m, p, a))| (m.to_string(), p.to_string(), a.to_string()))
             .collect();
-        assert_eq!(listed, allowed);
+        let (awaiting, expected): (BTreeSet<_>, BTreeSet<_>) = allowed
+            .into_iter()
+            .partition(|(_, _, action)| AWAITING_SKILL_VERSION.contains(&action.as_str()));
+        assert_eq!(awaiting.len(), AWAITING_SKILL_VERSION.len());
+        assert_eq!(listed, expected);
     }
 }

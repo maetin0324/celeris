@@ -51,6 +51,7 @@ pub(crate) const ALLOWED: &[(&str, &str, &str)] = &[
         "/api/v1/projects/{id}/authority/proposals",
         "authority.grant_propose",
     ),
+    ("POST", "/api/v1/objectives/decide", "objective.decide"),
     ("POST", "/api/v1/standing-rules", "standing_rule.create"),
     (
         "DELETE",
@@ -220,6 +221,10 @@ pub(crate) fn dispatch(
                     crate::handlers::authority::cos_propose(store, id, input, audit)
                 }
             }
+        }
+        "objective.decide" => {
+            let input = serde_json::from_value(body).map_err(decode)?;
+            super::objectives::decide(store, input, audit)
         }
         "project.cancel" | "project.pause" | "project.resume" | "project.archive"
         | "project.unarchive" => {

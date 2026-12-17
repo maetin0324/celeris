@@ -208,6 +208,7 @@ pub(crate) fn routes() -> axum::Router<ApiState> {
         .merge(inbox::routes())
         .merge(override_op::routes())
         .merge(review::routes())
+        .merge(ops::routes())
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

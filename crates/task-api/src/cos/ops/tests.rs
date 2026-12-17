@@ -261,6 +261,17 @@ fn cos_ops_every_allowed_row_is_reachable_through_match_operation() {
     }
 }
 
+/// Operations whose domain a later ADR decided in its text instead of a row in the table below:
+/// `(method, path, action, domain, that ADR)`. The ADR must name the owner module and the action. A row
+/// added to the table makes the entry here a duplicate, so one place assigns each operation.
+const ASSIGNED_BY_LATER_ADR: &[(&str, &str, &str, &str, &str)] = &[(
+    "POST",
+    "/api/v1/objectives/decide",
+    "objective.decide",
+    "projects",
+    include_str!("../../../../../agent-docs/adr/2026-12-16-objective-decision-loop.md"),
+)];
+
 #[test]
 fn cos_ops_registry_matches_adr_domain_assignment_and_exclusions() {
     let text =
@@ -289,6 +300,22 @@ fn cos_ops_registry_matches_adr_domain_assignment_and_exclusions() {
         }
     }
     assert!(!assignments.is_empty());
+    for (method, path, action, domain, adr) in ASSIGNED_BY_LATER_ADR {
+        assert!(
+            adr.contains(&format!("`task_api::cos::ops::{domain}`（操作 `{action}`")),
+            "the ADR does not assign {action} to {domain}"
+        );
+        assert!(
+            REGISTRIES
+                .iter()
+                .any(|r| r.allowed.contains(&(method, path, action))),
+            "{action} is not registered at {method} {path}"
+        );
+        assert!(
+            assignments.insert(route(method, path), domain).is_none(),
+            "duplicate ADR assignment"
+        );
+    }
     let mut actual = BTreeMap::new();
     let mut exclusions = BTreeMap::new();
     for registry in REGISTRIES {

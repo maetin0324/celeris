@@ -26,6 +26,10 @@ fixture `crates/task-api/tests/fixtures/decision_loop/timeline-2026-12-13-15.jso
 - `cargo nextest run -p task-api --test decision_loop_replay --no-capture` → exit 0、5 tests run: 5 passed。比較表は stdout に出る
   （run の成果物 `artifacts/replay-output.txt` に写した）。
 - `cargo clippy -p task-api --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`。対象は task-api とその逆依存の crate と web）→ exit 0、
+  nextest 6720 tests run: 6720 passed・32 skipped、web 108 files・777 tests passed。最後の commit（この行を足すだけ）の前の HEAD で実行。
+- repo health（`repo_health.py --base <段 impl の統合> --head worktree`）→ verdict=pass、new 0・worsened 0。
+- `sh scripts/dev/progress-index.sh --check` → exit 0。`sh scripts/dev/check-doc-links.sh` → exit 0。
 
 | 試験 | 確かめること |
 |---|---|

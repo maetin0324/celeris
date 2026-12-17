@@ -72,7 +72,19 @@ repro の commit での実行: `cargo nextest run -p celeris -p task-api -p task
 
 ## 受け入れ条件ごとの証拠（提出時の HEAD で実行。基準は `git merge-base HEAD main`）
 
-TEST_AFFECTED_PLACEHOLDER
+| 検査 | 結果 |
+|---|---|
+| `bash scripts/dev/test-affected.sh` | exit 0（22:19〜22:41 UTC、約 1270 秒、load 約 20。対象は全 crate + web + test-ts-verify）。nextest `9522 tests run: 9522 passed (11 slow), 36 skipped`。doc test は全 crate `test result: ok`。web の tsc と unit `109 files / 783 tests passed`。`test-ts-verify: 20 passed, 0 failed`。repo-health `verdict=pass exit=0 fail_grade=0 new=3 worsened=1`、`repo_health_gate: all checks passed` |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 |
+| `cargo nextest run -p celeris -p task-api -p task-worker -p task-ops -E '<上の repro→fix の 4 件 + cos_standing + cos_skill_gate + gate の試験>'` | exit 0。`13 tests run: 13 passed` |
+| `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/progress-index.sh --check` | `check-doc-links: ok`、`progress-index --check: ok` |
+
+repo-health の `new=3 worsened=1` は fail 級ではない（`fail_grade=0`。question-digest の record の時点と同じ数）。record の commit（この file だけ）が
+検査の後にあり、code は同じ。
+
+- 0 `bash scripts/dev/test-affected.sh` が exit 0: 上の表の 1 行目。
+- 1 clippy と fmt が exit 0: 上の表の 2・3 行目。
 
 - 2 `v=$(sed -n 's/^  version: "\([0-9]*\)"$/\1/p' config/skills/cos-inbox-triage/SKILL.md | head -1); [ -n "$v" ] && [ "$v" -ge 15 ] && grep -q "policy_version = \"$v\"" config/celeris.example.toml` → exit 0（v=15）。
 - 3 C の文が残る・「起票するか」人に聞く扱いが消えた・ADR の規則が skill にある: 試験 `decision_loop_question_skills_v15_carry_the_objective_rules`

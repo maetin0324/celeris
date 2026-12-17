@@ -208,7 +208,14 @@ async fn chat_gc_loop_runs_each_interval_with_injected_clock() {
     ));
     // The first pass runs at start-up.
     let first = report_rx.recv().await.expect("first pass");
-    assert_eq!(first, ChatGcReport::default());
+    assert_eq!(
+        (
+            first.attachments_deleted,
+            first.events_removed,
+            first.events_transactions
+        ),
+        (0, 0, 0)
+    );
     *now.lock().expect("clock") = at(25 * HOUR);
     let second = report_rx.recv().await.expect("second pass");
     assert_eq!(second.attachments_deleted, 1);

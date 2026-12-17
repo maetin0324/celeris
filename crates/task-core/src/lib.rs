@@ -44,6 +44,7 @@ pub mod behind_target;
 pub mod chat;
 /// ADR 2026-11-21-chat-discussion-mode D6: chat の引用の型と検査・失効の導出（純粋関数、葉）。
 pub mod chat_citation;
+pub mod chat_retention;
 pub mod chat_revision;
 pub mod chat_revision_wire;
 /// ADR 2026-10-08 D1・ADR 2026-11-21-chat-discussion-mode D6: CoS の返事に workspace file と引用を付ける。

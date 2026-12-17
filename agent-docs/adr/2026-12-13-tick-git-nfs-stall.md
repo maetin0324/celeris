@@ -2291,3 +2291,96 @@ review は無く、attempt 1 の final review（reviewer run 01MA0T97H6QP2GQEQYY
 review で問題とされず、そのまま残した決定: 待ちを DB に置かず task dir の控えで足りるとしたこと（event・migration を足さない）、commit を
 `repair_finish` の段 `Commit` に載せて送り直すこと、取り消し・write-set を記録の後の 1 本の worker で今までと同じ順に行うこと、検査の前の
 基点を検査の非同期 task の blocking の thread で読むこと、止めの判定を `write_run_end` の transaction の中の 1 回だけに保つこと。
+
+## 31. cluster-liveness-offtick: cluster の生存確認を tick の外の worker へ、chat gc の書き込みロックを短く（2026-12-17）
+
+task 01MA10ES0XR2W8V0X16TRZ5X3A（進捗 `agent-docs/progress/2026-12-17-cluster-liveness-chat-gc-lock.md`）。人の決定（2026-12-17T03:20:51Z、
+取り次ぎ 01MA108N6SBSQV4ZSXSNZ2WSNC、選択 (a)）による。§30 の番号は走行中の task (h)（01M9XWG8KAMG）の branch が使うので、この節は 31 とした。
+
+実装前 brief:
+1. 原因: (1) 12-17 03:11:36Z の tick（30184 ms）の段 `cluster`（14191 ms）と 02:11:28Z の tick（21142 ms、`cluster` 20408 ms）は、tick の
+   thread が `refresh_cluster_liveness` の中で `ssh -O check`（`task_worker::control_master_alive_blocking`、上限なし）をクラスタごとに同期で
+   待ったもの。master が固まると check は返らない。(2) 同じ tick の段 `approvals_and_credential_waits`（15109 ms）の `database is locked` は、
+   0.8 s 後に終わった chat gc の `chat_events_retention` が BEGIN IMMEDIATE の中で chat_events を 2 回全走査（候補の SELECT と DELETE）する間、
+   書き込みロックを持ち続けたもの。chat_events の index は `(thread_id,id)` だけ。試験用 DB（100 万行・640 MB）で 2251 ms、300 万行で 7267 ms
+   ロックを持った（page cache が温まった状態。本番はこれより遅くなりうる）。
+2. owner: 生存確認の判断と記録は `ClusterRuntime::refresh_cluster_liveness`（`cluster_runtime.rs`）。確認の実行は新しい仕事
+   `LivenessCheck`（同じ file。§23 の `OffTickAnswers` の仕事）。retention は新しい module `task_core::chat_retention`（`chat` を一方向に使う）。
+3. 再利用: §23 の `OffTickAnswers`（鍵ごとの worker・答え・捨てる時刻。鍵はクラスタ id。`holds` を足した）、§24 の切替
+   `TestHooks::git_off_tick`（`git_wait_here`）、`read_tx`（読みの接続の transaction）・`writer`・`immediate`、既存の記録の経路
+   `set_cluster_connected`。
+4. 選択肢（chat gc）:
+   - **採用**: 候補（id）を読みの transaction で集め（WAL なので書き込みロックを持たない）、id の昇順に 1 回の書き込み transaction で
+     `CHAT_EVENTS_RETENTION_BATCH`（500）行まで消す。各行は書き込みの transaction の中で条件を確かめ直し（run は主キーで引く）、thread ごとの
+     watermark を `max(前の値, その batch で消した最大の id)` に上げる。batch の間は 100 ms 空ける（SQLite の busy handler の 1 回の眠りは最長
+     100 ms なので、待っている書き手が必ず 1 回は試せる）。途中の commit ごとに「消した行は watermark 以下」が成り立ち、最後の結果（消す行・
+     残す行・watermark）は直す前と同じ（試験で直す前の SQL と比べる）。
+   - index（`chat_events(run_id,type)`）を足す migration: 候補の読みは run の数に比例して速くなるが、(a) `SCHEMA_VERSION` が上がり、昇格の後の
+     rollback が `--restore-db` なしでは拒否される（`docs/ops/selfdeploy.md` §5）、(b) 昇格の時の migration が表全体（本番の行数は未確認）を読んで
+     index を作る間、書き込みロックを持つ（直したい症状を昇格の時に起こす）。採らない。読みは今も表全体を走査するが、書き込みロックは持たない。
+   - 1 回の transaction の行数の上限だけ（読みは書き込みの transaction の中のまま）: 各 batch が表を全走査し直すので、ロックの時間が batch の数
+     倍になる。採らない。
+5. 選択肢（cluster）:
+   - **採用**: `ssh -O check` を `OffTickAnswers<String, LivenessCheck>`（`ClusterRuntime` の欄 `liveness_checks`）の worker で走らせる。tick は
+     間隔（`CLUSTER_LIVENESS_INTERVAL` 5 s）ごとに確認を起こし、毎 tick 終わった確認の答えを拾って、今までと同じ本体（実通信 probe の結果の
+     取り込み・`set_cluster_connected` の記録と遷移・cooldown の解除）に渡す。確認が走っているクラスタには新しい確認を起こさない。
+   - `ssh -O check` に上限（timeout）を付けて tick の中に残す: 上限の間は tick が止まり、上限を越えた確認を「切れた」と読むかどうかの新しい
+     判断が要る（totp のクラスタでは人への通知になる）。採らない。
+   - daemon 全体の背景 task にする（chat gc と同じ形）: `cluster_connected` と記録の owner が `ClusterRuntime` から離れ、状態の正本が 2 つになる。
+     採らない。
+6. 新しい状態・分岐・fallback・port: `ClusterRuntime.liveness_checks`（process の中だけ）、`ClusterInputs` の `start_checks`（新しい仕事を受ける
+   instance か）と `wait_here`、`LivenessCheck`。分岐は 2 つ: 生存確認の答えがまだ無いクラスタ（起動の直後）を、dispatch の admission は
+   「まだ確かめていない」として待たせ（使えないという記録・cooldown・自動接続をしない）、tunnel の確認は見送る。retention の
+   `ChatRetentionReport`（消した数・transaction の数・1 回に触った最大の行数・ロックの最長と合計）。DB・schema・event・config は足していない。
+   fallback は無し。
+7. 撤去: tick の `run_cluster_hooks_off_async(|| self.refresh_cluster_liveness())`（tick の中の同期の `ssh -O check`）、`Dispatcher::set_cluster_liveness_probe`
+   （`ClusterRuntime::set_cluster_liveness_probe` と同じ入口の重複。呼び出し元は `Dispatcher::cluster()` から owner を呼ぶ）、`run_store.rs` の
+   `chat_events_retention`（1 回の BEGIN IMMEDIATE で全てを選んで消す形）と `chat` の中の private な `PURGED_PREFIX`（`chat::store` の
+   `CHAT_EVENTS_PURGED_PREFIX` に移した）、`chat gc pass` を何か消したときだけ出す条件。
+
+決定:
+- **cluster の確認は tick の外。** tick の段 `cluster` に `ssh -O check` の時間は入らない。確認が返らない間、そのクラスタの `connected` は前の答えの
+  まま（一度も答えが無ければ `None`）で、tick は返る。答えが返った後の最初の tick が、今までと同じ記録（`cluster_connection_log` の
+  `connected`/`lost` と `method`・`cause`）・遷移・報告を作る。確認を起こしてから記録までに少なくとも 1 tick の遅れが入る。
+- **答えの無いクラスタ。** daemon の起動の直後、最初の答えが届くまで（普段は次の tick）、そのクラスタを使う remote task は「ssh ControlMaster
+  connection not checked yet」で待つ（`TaskWait::Cluster`。cooldown・`ClusterUnavailable` の報告・自動接続は起こさない）。tunnel の確認は答えの
+  あるクラスタだけを見る（答えの無いクラスタを「切れた」と読んで鍵認証の再接続や「ログインが要る」を起こさない）。スナップショットの `connected`
+  はその間 `false` と表示される（今までの `unwrap_or(false)` のまま）。
+- **in_flight に数えない。** 生存確認は読むだけで記録は答えを拾う tick が書くので、draining の instance は確認の終わりを待たない（返らない確認で
+  handoff を止めない）。`offtick_pending` にも数えない（dagbench の drive の静止の判定に周期の確認を入れない）。
+- **draining の instance。** 新しい確認を起こさない（`start_checks` が偽）。走っていた確認の答えは draining の tick が拾い、今までと同じ記録を書く。
+
+**daemon の再起動（handoff を含む）のときの扱い:**
+- 確認の worker と答えは process の中だけにある。live handoff では、旧い daemon が draining になった後は旧い daemon は確認を起こさず、新しい active
+  だけが起こす（2 つの daemon が周期の確認を並べて走らせない）。旧い daemon で走っていた確認が draining の間に返れば、旧い daemon が記録する
+  （その観測を失わない）。新しい daemon の状態は答えが無い（`None`）から始まるので、旧い daemon が記録した切断を新しい daemon がもう一度
+  記録することは無い（`was` が偽のまま偽）。
+- 旧い daemon が確認の返る前に終わったときは答えが process とともに消えるが、DB には何も書いていない。新しい daemon の最初の tick が自分の確認を
+  起こす（今までの再起動と同じく、状態は新しい daemon の確認から作り直す）。旧い daemon の返らない `ssh -O check` は旧い unit の control group と
+  ともに止められる。新しい daemon の最初の確認は旧い daemon の残りの確認と時間が重なりうるが、`ssh -O check` は読むだけで、記録は各 daemon の
+  自分の状態の遷移だけなので重ならない。
+- 見つけた既存の挙動（変えていない）: 新しい daemon は最初の確認で「接続」（`method = borrowed`）を必ず 1 件記録する（状態が空から始まるため）。
+
+**chat gc のロックの扱い:**
+- 書き込みロックを持つのは batch（最大 500 行の主キーでの削除と watermark の更新）の間だけ。試験用 DB で 100 万行のとき 111 ms、300 万行のとき
+  40 ms（100 行を消す pass。直す前は 2251 ms・7267 ms）。候補の読み（100 万行で約 0.9 s、300 万行で約 3 s）は書き込みロックを持たない。
+- `chat gc pass` の log を pass ごとに出し、`duration_ms`（pass 全体）・`events_transactions`・`events_lock_max_ms` を足した。
+- busy_timeout の既定値・本番 config は変えていない。
+
+試験（`crates/task-dispatch/src/dispatcher/tests/tick_cluster_liveness_offtick.rs`、`crates/task-core/src/chat_retention_tests.rs`）:
+- `cluster_liveness_check_that_does_not_return_keeps_the_tick_returning`: 止めた確認（`ProbeGate`）の間も tick が返り、間隔が過ぎても 2 本目を起こさない。
+  返った後の記録・遷移・報告の数が、その場で待つ確認（直す前と同じ形）と同じ。
+- `cluster_liveness_check_running_at_handoff_is_recorded_once_and_not_doubled`: 確認が走っている間に draining になった旧い instance は確認を起こさず、
+  返った答えを記録し、新しい instance は確認を 1 本だけ起こして切断を 2 回記録しない。
+- `remote_task_waits_without_cooldown_until_the_first_liveness_answer`: 答えの無いクラスタの remote task は cooldown・報告・自動接続なしで待つ。
+- 3 件とも、確認をその場で待たせる変異（`ClusterInputs.wait_here` を常に真）で落ちる（保険の上限 60 s まで tick が返らない）。
+- `chat_events_retention_caps_rows_per_write_transaction_with_the_old_result`・`chat_events_retention_small_batches_keep_removed_rows_under_the_watermark`:
+  書き込み transaction の数と 1 回に触る行数が上限以下で、消す行・残す行・watermark が直す前の SQL（試験に写した）と同じ。直す前の code は
+  1 回の transaction で全てを消し、transaction の数を返さない（試験は compile できない）。
+- 既存の試験の前提を変えたもの: `cluster_tunnel.rs` の 2 件は tunnel の確認の前に「切れている」答えを置く（tick では直前の生存確認が置く）。
+  `dispatch_admission/tests.rs` の接続の試験は「切れている」を `Some(Some(false))` で表し、答えの無い場合の待ちを足した。`crates/celeris/src/lib/tests.rs`
+  の 3 件は答えが届く tick まで回す（本番と同じく後の tick が拾う）。
+
+**設計 review の結果:** この節の設計は直行経路（planner なし）の task で決めたため、設計 review の run はまだ受けていない（final review の
+設計の判定を待つ）。high-risk の path class では `budget`（`crates/task-dispatch/src/dispatch_admission.rs` の接続の判定の条件 1 か所）に触れた。
+`budget-unknown-cost-stops` は、変えた分岐が費用の判定を通らない（クラスタの接続の判定で、待つ側に倒すだけ）ので保たれる。

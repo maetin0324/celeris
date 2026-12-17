@@ -4,7 +4,8 @@
 //! worker が走っていれば見送り、無ければ worker を起こして見送る。仕事が変われば答えを捨ててやり直す（走っている worker は
 //! 捨てずに終わりを待つ。鍵ごとに worker は高々 1 本）。使われないまま `STALE_ANSWER` を過ぎた答えは捨てる。答えは DB に書かないので、daemon が入れ替わったら次の daemon が最初からやり直す。
 //! 使い手: 評価 run の起動の worktree（`crate::eval_prepare`）、root 完了の要約の進捗ファイルの読み（`crate::root_done_probe`）、
-//! run の起動の前の読み（`crate::run_prepare`。§28）、木の子の基点と done の子の commit（`crate::tree_child_git`。§29）。
+//! run の起動の前の読み（`crate::run_prepare`。§28）、木の子の基点と done の子の commit（`crate::tree_child_git`。§29）、
+//! クラスタの master の生存確認（`crate::cluster_runtime::LivenessCheck`。§31。git ではなく `ssh -O check`）。
 //! この module は `dispatcher` を使わない。試験の切替（起こした worker をその場で待つ `wait_here`）は欄に持たず、入口の引数で受ける
 //! （§24: 切替の正本は `TestHooks::git_off_tick` の 1 つ。dispatcher の `git_wait_here` が読んで渡す。本番は常に `false`）。
 
@@ -161,6 +162,11 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
     /// worker が走っている（答えがまだ無い）鍵の数。
     pub(crate) fn running(&self) -> usize {
         self.flights.values().filter(|f| Self::in_flight(f)).count()
+    }
+
+    /// 鍵 `key` の worker か、まだ取り出していない答えがあるか（§31: 次の `take_or_start` が新しい worker を起こさない）。
+    pub(crate) fn holds(&self, key: &K) -> bool {
+        self.flights.contains_key(key)
     }
 
     /// 鍵 `key` の worker が走っているか（その仕事の git がまだ終わっていない）。

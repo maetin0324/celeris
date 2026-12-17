@@ -828,8 +828,12 @@ fn cluster_link(
     if fact(&place.cluster_in_use, state(ClusterFact::Load))? >= concurrency {
         return hold(None, false, "concurrency full");
     }
-    if fact(&place.cluster_connected, state(ClusterFact::Connected))?.unwrap_or(false) {
-        return Ok(());
+    match fact(&place.cluster_connected, state(ClusterFact::Connected))? {
+        Some(true) => return Ok(()),
+        // ADR 2026-12-13-tick-git-nfs-stall §31: 生存確認の答えがまだ無い（起動の直後。確認は tick の外の worker）。
+        // 切れたと読まず（自動接続も、使えないという記録と cooldown もしない）、答えが届く次の tick まで待たせる。
+        None => return hold(None, true, "ssh ControlMaster connection not checked yet"),
+        Some(false) => {}
     }
     // 自動接続は cooldown の中では試さない（失敗すれば cooldown が立つので、同じ tick の 2 本目は試さない）。
     match fact_ref(&place.cluster_auto_connect, state(ClusterFact::AutoConnect))? {

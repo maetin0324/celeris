@@ -165,6 +165,10 @@ pub struct ChatMessagePosted {
 // ---- shared helpers ----
 
 /// Fixed-width RFC3339 UTC with milliseconds, so string order equals time order.
+/// D2 retention: the `feed_cursor` name prefix of a thread's watermark (the largest removed chat_events id); see
+/// `crate::chat_retention`.
+pub(crate) const CHAT_EVENTS_PURGED_PREFIX: &str = "chat_events_purged:";
+
 pub(crate) fn chat_ts(now: OffsetDateTime) -> String {
     let t = now.to_offset(time::UtcOffset::UTC);
     format!(

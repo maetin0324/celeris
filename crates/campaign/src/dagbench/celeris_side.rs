@@ -44,6 +44,7 @@ use task_core::cluster_job::{ClusterJobWait, status_line};
 use task_core::cluster_job::{ClusterJobWaitLimits, MAX_WAIT_SECS_CEILING};
 use task_core::local_machine::WorkspaceRoots;
 use task_core::{SqliteStore, Status, TaskId};
+use task_dispatch::cluster_runtime::ClusterRuntime;
 use task_dispatch::{
     ClusterSpec, ContainersRuntimeConfig, DispatchConfig, Dispatcher, ExecutionConfig,
     KnowledgeRuntimeConfig,
@@ -1614,7 +1615,7 @@ fn build_dispatcher(shared: &Arc<Shared>, paths: &Paths, store: Arc<SqliteStore>
         shared: Arc::clone(shared),
     });
     d.set_harness_adapters(HashMap::from([(HARNESS.into(), worker)]));
-    d.set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
+    ClusterRuntime::set_cluster_liveness_probe(d.cluster(), Arc::new(|_: &[String], _: &str| true));
     d.set_cluster_job_poller(ext_poller(Arc::clone(shared)));
     d
 }

@@ -1144,7 +1144,8 @@ fn chat_store_event_retention_and_cursor_expiry_use_injected_clock() {
     // 1 second before the boundary: nothing is removed.
     let removed = s
         .chat_events_retention(at(5) + retention - Duration::seconds(1), retention)
-        .expect("retention early");
+        .expect("retention early")
+        .removed;
     assert_eq!(removed, 0);
     let early = (first_delta - 1).to_string();
     s.chat_event_cursor_check(&t.id, &early)
@@ -1152,7 +1153,8 @@ fn chat_store_event_retention_and_cursor_expiry_use_injected_clock() {
 
     let removed = s
         .chat_events_retention(at(5) + retention, retention)
-        .expect("retention at boundary");
+        .expect("retention at boundary")
+        .removed;
     assert_eq!(removed, 2);
     let expired = s
         .chat_event_cursor_check(&t.id, &early)
@@ -1203,7 +1205,8 @@ fn chat_store_event_retention_and_cursor_expiry_use_injected_clock() {
     // Re-running retention is a no-op.
     assert_eq!(
         s.chat_events_retention(at(5) + retention * 2, retention)
-            .expect("again"),
+            .expect("again")
+            .removed,
         0
     );
 }

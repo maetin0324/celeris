@@ -1594,9 +1594,8 @@ impl Dispatcher {
             self.recover_reviews()?;
         }
         steps.mark("recover_reviews");
-        // Phase 66b: `ssh` を呼ぶ・ネストしたランタイムを `block_on` しうるので、async ワーカーから逃がす
-        // （`run_cluster_hooks_off_async` の説明を参照）。
-        run_cluster_hooks_off_async(|| self.refresh_cluster_liveness());
+        // ADR 2026-12-13-tick-git-nfs-stall §31: `ssh -O check` は tick の外の worker が走らせ、ここは起こして答えを拾うだけ。
+        self.refresh_cluster_liveness();
         // ADR-0062 A: `try_wait` は非ブロッキングなので、他のフックと違いスレッドを逃がす必要は無い。
         self.refresh_cluster_master_exits();
         // ADR-0090 D2: クラスタ job の durable wait の poll（ssh は OS スレッドに逃がし、終わった結果だけを拾う）。

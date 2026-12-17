@@ -305,7 +305,8 @@ async fn chat_stream_expired_cursor_is_410_and_future_is_400() {
     let removed = env
         .store
         .chat_events_retention(now() + time::Duration::days(31), time::Duration::days(30))
-        .expect("retention");
+        .expect("retention")
+        .removed;
     assert!(removed > 0);
     let expired = send(
         &app,

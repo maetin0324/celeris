@@ -344,7 +344,8 @@ async fn a_master_that_exited_on_its_own_is_reported_once_with_its_stderr_tail()
         "sirius".into(),
         cluster_spec_with_auth("sirius", "celeris-no-such-host-for-tests", "manual"),
     );
-    d.set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| false));
+    d.cluster()
+        .set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| false));
     let watcher_calls = Arc::new(AtomicUsize::new(0));
     let calls = watcher_calls.clone();
     d.cluster.set_cluster_master_watcher(Arc::new(move || {
@@ -407,7 +408,8 @@ fn probe_failures_keep_the_master_until_three_in_a_row() {
     let mut spec = cluster_spec_with_auth("sirius", "sirius", "manual");
     spec.liveness_probe_secs = 30;
     d.config.clusters.insert("sirius".into(), spec);
-    d.set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| true));
+    d.cluster()
+        .set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| true));
     let probe_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let probe_calls = Arc::new(AtomicUsize::new(0));
     let (ok_hook, calls_hook) = (probe_ok.clone(), probe_calls.clone());
@@ -472,7 +474,8 @@ fn a_slow_probe_does_not_block_the_liveness_refresh() {
     let mut spec = cluster_spec_with_auth("sirius", "sirius", "manual");
     spec.liveness_probe_secs = 30;
     d.config.clusters.insert("sirius".into(), spec);
-    d.set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| true));
+    d.cluster()
+        .set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| true));
     let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let release_hook = release.clone();
     d.cluster.set_cluster_command_probe(Arc::new(
@@ -523,9 +526,11 @@ fn totp_key_auth_reconnect_is_tried_once_per_outage() {
     );
     let master_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let up_hook = master_up.clone();
-    d.set_cluster_liveness_probe(Arc::new(move |_ssh_command: &[String], _host: &str| {
-        up_hook.load(std::sync::atomic::Ordering::SeqCst)
-    }));
+    d.cluster().set_cluster_liveness_probe(Arc::new(
+        move |_ssh_command: &[String], _host: &str| {
+            up_hook.load(std::sync::atomic::Ordering::SeqCst)
+        },
+    ));
     let connector_calls = Arc::new(AtomicUsize::new(0));
     let calls_hook = connector_calls.clone();
     d.cluster
@@ -613,7 +618,8 @@ fn publickey_key_auth_reconnect_backs_off_up_to_five_minutes() {
         "localhost:8000",
     );
     d.config.clusters.insert("fern03".into(), spec.clone());
-    d.set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| false));
+    d.cluster()
+        .set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| false));
     let connector_calls = Arc::new(AtomicUsize::new(0));
     let calls_hook = connector_calls.clone();
     d.cluster
@@ -665,9 +671,11 @@ fn a_lost_master_is_recorded_and_notified_once_per_transition() {
     );
     let master_up = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let up_hook = master_up.clone();
-    d.set_cluster_liveness_probe(Arc::new(move |_ssh_command: &[String], _host: &str| {
-        up_hook.load(std::sync::atomic::Ordering::SeqCst)
-    }));
+    d.cluster().set_cluster_liveness_probe(Arc::new(
+        move |_ssh_command: &[String], _host: &str| {
+            up_hook.load(std::sync::atomic::Ordering::SeqCst)
+        },
+    ));
     let tick_liveness = |d: &mut Dispatcher| {
         *d.cluster.last_liveness_mut() = None;
         d.refresh_cluster_liveness();
@@ -736,7 +744,8 @@ fn a_restarted_dispatcher_borrows_the_surviving_master_and_keeps_the_counts() {
             ),
         );
         // master は生き続けている（ControlPersist=yes。celeris の停止と無関係）。
-        d.set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| true));
+        d.cluster()
+            .set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| true));
         d.cluster
             .set_cluster_connector(Arc::new(move |_id: &str, _host: &str| {
                 calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -974,6 +983,9 @@ async fn tunnel_down_then_key_auth_ok_brings_the_forward_up() {
         }
     }));
 
+    // §31: tunnel の確認は生存確認の答え（ここでは「切れている」）がある cluster だけを見る（tick では直前の
+    // `refresh_cluster_liveness` が入れる）。
+    d.cluster.connected_mut().insert("pegasus".into(), false);
     d.refresh_cluster_tunnels();
 
     assert_eq!(d.cluster.connected_mut().get("pegasus"), Some(&true));
@@ -1018,6 +1030,9 @@ async fn tunnel_down_and_key_auth_fails_marks_login_needed_once() {
             Err("permission denied (keyboard-interactive)".to_string())
         }));
 
+    // §31: tunnel の確認は生存確認の答え（ここでは「切れている」）がある cluster だけを見る（tick では直前の
+    // `refresh_cluster_liveness` が入れる）。
+    d.cluster.connected_mut().insert("pegasus".into(), false);
     d.refresh_cluster_tunnels();
     assert_eq!(
         d.cluster.clusters_needing_login(),

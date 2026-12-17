@@ -3167,6 +3167,7 @@ mod run_tmpdir;
 mod target_env;
 mod target_sync;
 mod tick_and_dispatch;
+mod tick_cluster_liveness_offtick;
 mod tick_git_stall_cleanup;
 mod tick_git_stall_dep_integration;
 mod tick_git_stall_phase_integration;

@@ -29,6 +29,7 @@ updated: 2026-12-17
 
 - `gate-class repro: root の起票・accept が統括 thread・状態行なし・off の案件でも門を通ることを確かめる decision_loop_authz_ の試験（直す前の code で 5 件とも落ちる）`
 - `gate-class fix（途中）: action_class_of に root の起票と accept を LaunchRoot で足し、autonomous_project を target_project に替える`
+- `gate-class fix（途中 2）: 案件の取り消しの契約の試験 2 件に対象の案件の試験用の許可を置く`
 
 ## repro（直す前の code、提出時の HEAD の repro commit で実行）
 
@@ -41,7 +42,8 @@ updated: 2026-12-17
 
 - `cargo nextest run -p task-api --test decision_loop_authz_target --test project_cos_guard` → exit 0、14 passed
   （`decision_loop_authz_general_thread_without_target_stays_outside` を足して 6 件）。
-- `cargo nextest run -p task-api --no-fail-fast` → 1076 run、1069 passed、7 failed（下の「残り」）。
+- `cargo nextest run -p task-api --no-fail-fast` → 1076 run、1069 passed、7 failed。その後、案件の取り消しの 2 件に destructive の
+  試験用の許可を置き、`cargo nextest run -p task-api --test cos_delivery_suite` → exit 0、50 passed。task-api の残りは 5 件（下の「残り」）。
 
 ## 既存の試験の直し方
 
@@ -52,8 +54,7 @@ updated: 2026-12-17
 
 ## 残り（attempt 2 で直す）
 
-- task-api の 7 件: `cos_ops_projects_cron_project_lifecycle_is_audited`・`cos_project_cancel_writes_audit_and_cascade_in_one_transaction`
-  （案件の取り消しの対象が fixture と別の案件 → その案件に destructive の試験用の許可を置く）、`cos_ops_mutations_task_gate_actions`
+- task-api の 5 件: `cos_ops_mutations_task_gate_actions`
   （案件の無い draft の accept）・`cos_ops_projects_cron_changes_pr_create_and_merge_call_gh_once`（案件の無い task の PR merge）・
   `cos_ops_ops_surface_browser_*` 2 件・`cos_ops_projects_cron_docs_page_put_delete_are_external_once`（`unknown_scope`: 案件の無い task の操作は
   thread の案件に落ち、task の範囲が案件に属さないので許可でも通らない → task を fixture の案件に置くか `instructed_by` を引く）。

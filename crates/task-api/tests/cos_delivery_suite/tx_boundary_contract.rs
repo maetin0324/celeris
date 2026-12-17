@@ -731,6 +731,8 @@ async fn cos_project_cancel_writes_audit_and_cascade_in_one_transaction() {
     let env = contract_env(admin_options, None);
     let app = env.router();
     let project = seed_project(&env, "l3");
+    // 案件の操作の門（I13 の付記: path の id の案件）より後の transaction 境界を見る。
+    grant_test_authority(&env.store, &project.to_string(), &["destructive"]);
     let open_milestone = milestone(&env, project);
     let ready = seed_task(&env, project, Status::Ready);
     let done = seed_task(&env, project, Status::Done);

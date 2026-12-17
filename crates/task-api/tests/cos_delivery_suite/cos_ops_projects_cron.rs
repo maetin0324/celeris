@@ -213,6 +213,8 @@ async fn cos_ops_projects_cron_project_lifecycle_is_audited() {
     use task_core::{ProjectStatus, Status, TaskKind};
     let env = admin_env();
     let id = seed_project(&env, ProjectStatus::Active);
+    // 案件の操作の門（I13 の付記: path の id の案件）より後の監査の契約を見る。
+    grant_test_authority(&env.store, &id.to_string(), &["destructive"]);
     let mut open = new_task(TaskKind::Execute, Status::Ready);
     open.project_id = Some(id);
     env.seed(&open);

@@ -2610,13 +2610,13 @@ fn notify_defaults_are_used_when_the_section_is_absent() {
     }
 }
 
-fn load_notify(schedule: &str) -> Result<Config, ConfigError> {
+fn load_digest_schedule(schedule: &str) -> Result<String, ConfigError> {
     let text = format!("[notify]\ndigest_schedule = \"{schedule}\"\n");
-    Config::load_text(std::path::Path::new("config.toml"), &text)
+    Config::load_text(std::path::Path::new("config.toml"), &text).map(|c| c.notify.digest_schedule)
 }
 
 /// ADR 2026-12-16-objective-decision-loop A12-2: `[notify] digest_schedule` は既定 `0 0 * * *`（UTC）で、
-/// 読めない式と発火の間隔が 24 時間を超える式（日・月・曜日のどれかを絞った式）は config の読み込みエラー。
+/// 読めない式と、発火の間隔が 24 時間を超えうる式（日・月・曜日のどれかが `*` でない式）は config の読み込みエラー。
 /// 守る不変条件: 通常の質問は日次以内に集約される。既存の `[notify]` の試験は未知の欄を断ることしか見ない。
 #[test]
 fn decision_loop_question_digest_schedule_rejects_gap_over_24h() {
@@ -2630,19 +2630,29 @@ fn decision_loop_question_digest_schedule_rejects_gap_over_24h() {
         absent.notify.digest_cron().expect("default").expr(),
         "0 0 * * *"
     );
-    for ok in ["0 0 * * *", "0 */6 * * *", "30 9 * * *", "@daily"] {
-        let cfg = load_notify(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
-        assert_eq!(cfg.notify.digest_schedule, ok);
+    for ok in ["0 0 * * *", "0 */6 * * *", "30 9 * * *", "0,30 * * * *"] {
+        let loaded = load_digest_schedule(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        assert_eq!(loaded, ok);
     }
-    for gap in ["0 0 * * 1-5", "0 0 1 * *", "@weekly", "0 0 */2 * *"] {
-        let err = load_notify(gap).expect_err(gap).to_string();
+    // 欄の形だけで決める: 5 欄で日・月・曜日が `*` の式だけを通す（別名と `1-31` の形も断る）。
+    for gap in [
+        "0 0 * * 1-5",
+        "0 0 1 * *",
+        "0 0 */2 * *",
+        "0 0 * 1-6 *",
+        "0 0 1 * 1",
+        "0 0 1-31 * *",
+        "@weekly",
+        "@daily",
+    ] {
+        let err = load_digest_schedule(gap).expect_err(gap).to_string();
         assert!(
             err.contains("[notify] digest_schedule must fire at least once every day"),
             "{gap}: {err}"
         );
     }
     for bad in ["not cron", "0 0 * *", "61 0 * * *"] {
-        let err = load_notify(bad).expect_err(bad).to_string();
+        let err = load_digest_schedule(bad).expect_err(bad).to_string();
         assert!(err.contains("[notify] digest_schedule"), "{bad}: {err}");
         assert!(err.contains("invalid cron expression"), "{bad}: {err}");
     }

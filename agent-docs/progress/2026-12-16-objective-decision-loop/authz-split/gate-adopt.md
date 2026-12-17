@@ -14,7 +14,8 @@ updated: 2026-12-17
    通り、採否（目的の `adopt` の判断）と累計の上限（D3 の述語）を見ていなかった。`adopt` から起こした root は結び付きの行
    （付記 A1）を書かれず、`adopted_lineage` の集合に入らないので、累計が数えられなかった。CoS の retry で `adopt` 由来の root を
    替えても上限を見なかった（付記 A9）。
-2. 責務 owner: `task_api::cos::goal_guard::check`（門の 1 か所）。結び付きは `create_task_linked_op` の起票の transaction。
+2. 責務 owner: `task_api::cos::goal_guard::check`（門の 1 か所）。結び付きは CoS の `task.create` の起票の transaction
+   （`handlers::tasks::create_task_adopted_op`）。
 3. 再利用: 述語 `task_ops::project_budget::self_improvement_within`（数えない。呼ぶだけ）、判断の記録の読み口
    `task_core::objective_decisions::list_for_project`、結び付き `bind_adopted_root_tx`、`basis` の形 `DelegatedBasis` と既存の
    `BasisRefKind::Decision`（判断の id。検証は自由形式で意味が合うので種類を足さず、docs/api/v1 と web の生成物は変えない）、
@@ -41,7 +42,8 @@ updated: 2026-12-17
   - `launch_adopted`: `basis.refs` の `kind = decision` の id のうち、対象の案件の `kind = adopt` の判断がちょうど 1 つ（無い・他の案件・
     adopt でない・2 つ以上は 422 `root_launch_needs_adopt`）。その後 `self_improvement_within(store, [project_controller.budget], project,
     now, [budget_rates])` が `Exceeded(cap)` なら 422 `self_improvement_budget_exceeded`（detail に `cap_unset`・`attempts` などを書く）。
-- `create_task_linked_op(…, adopted)`: CoS の `task.create` は `env.adopted` を渡し、root を保存した同じ transaction で
+- `create_task_adopted_op(…, adopted)`（`create_task_linked_op` の本体を移し、`create_task_linked_op` は引数を変えずに `adopted = None`
+  で呼ぶ。`integrate_task.rs` の呼び出しは変えない）: CoS の `task.create` は `env.adopted` を渡し、root を保存した同じ transaction で
   `bind_adopted_root_tx(tx, decision, root, audit.request_hash, now)` を呼ぶ。`ObjectiveRefusal` は 422 `validation`、先に結ばれた root が
   ある（`Taken`）なら 409 `idempotency_key_conflict` で 2 つ目の root を作らない。同じ `idempotency_key` の再送は `cos_operations` の
   既存の照合が先の操作を返す。
@@ -54,6 +56,10 @@ updated: 2026-12-17
 - `gate-adopt fix（途中 2）: 案件を持たない root は採否の門の外にし、門を主題にしない試験の API に試験用の adopt と累計の上限を置く`
 - `gate-adopt fix（途中 3）: ops_r1_measure の stub の CoS の起票に試験用の adopt の basis と daemon.toml の自己改善の累計の上限を置く`
 - `gate-adopt record: …`（この記録）
+- `gate-adopt fix（範囲）: create_task_linked_op の引数を元に戻し、adopt を結ぶ起票を create_task_adopted_op に分ける（integrate_task.rs を変えない）`
+
+前回の run の後の範囲の check は `crates/task-api/src/integrate_task.rs` を範囲外として exit 1 だった（`create_task_linked_op` に引数を
+足したので、呼び出しに `None` を足していた）。範囲の fix の commit で `integrate_task.rs` を base に戻し、同じ check が exit 0 になった。
 
 ## repro（直す前の code = repro の commit で実行）
 
@@ -95,14 +101,15 @@ updated: 2026-12-17
 - `cos::strategy_gate::tests`（crate 内の試験）: `post` が root の起票に試験用の adopt を引き、API に同じ上限を置く。
 - `celeris::ops_r1_measure`: stub の起票に `basis`（試験用の adopt）を足し、daemon.toml に `[project_controller.budget]` の 3 欄を足す。
 
-## 検査（提出時の HEAD で実行。record の commit の前のコードの HEAD と同じコード）
+## 検査（提出時の HEAD で実行。範囲の fix の commit の後のコード）
 
-- `cargo nextest run -p task-api --no-fail-fast` → 1081 run、1081 passed（6 skipped）。
-- `cargo nextest run -p celeris --test ops_r1_measure` → 1 passed。
-- `bash scripts/dev/test-affected.sh` → exit 0。nextest 7536 run、7536 passed（33 skipped）。repo-health verdict=pass
-  （fail_grade=0、new=2・worsened=1 は fail の等級でない）。web の tsc -b も実行。
-- `cargo clippy -p task-api -p task-ops -p celeris --all-targets -- -D warnings` → exit 0（警告は vendor の deno_core の deprecated だけ）。
-  workspace 全体の clippy は未実行（main の取り込み前の branch では base の既存の指摘で落ちる。統合・close の unit で流す）。
+- 範囲の check（計画の check と同じ command、`CELERIS_WU_SCOPE_PATHS` あり）→ exit 0。
+- `cargo nextest run -p task-api --test decision_loop_authz_adopt` → 5 tests run: 5 passed。
+- `bash scripts/dev/test-affected.sh`（1 回目）→ exit 100。nextest 7536 run: 7535 passed、1 failed（33 skipped）。落ちたのは
+  `task-dispatch dispatcher::tests::conversation_cos::a_delegation_inside_the_same_department_still_creates_children`（子の数 0 ≠ 1）。
+  この WU は task-dispatch と task-core を変えていない。同じ試験を単独で 3 回流すと 3 回とも passed（並走の負荷の下だけで落ちる。
+  原因は未確認）。repo-health verdict=pass（fail_grade=0、new=2・worsened=1 は fail の等級でない）。2 回目の結果は下の行。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
 - `cargo fmt --all -- --check` → exit 0。
 
 ## 未解決事項

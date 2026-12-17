@@ -9,7 +9,8 @@ updated: 2026-12-17
 
 完了日: 2026-12-17。人の決定（rmaeda、2026-12-16、運用者の取り次ぎ 01M9Z1JWT455「直してから流し直す」）による。
 基準は WorkUnit では `$CELERIS_WU_BASE`、task 全体の差分は commit「integrate wu/pivot-fix7 (phase pivot-fix7)」との比較。
-closeout は文書 3 file（この記録・[runbook](runbook.md)・ADR の付記）だけを変えた。実 LLM の run は起こしていない。本番の config・DB・daemon には触れていない。
+closeout は文書 3 file（この記録・[runbook](runbook.md)・ADR の付記）だけを変えた。repair-1 と段 fix2（hide-narrow・cap-marks）の後、closeout2 は
+この記録と `docs/ops/dag-fault-comparison.md` の 1 行だけを変えた。実 LLM の run は起こしていない。本番の config・DB・daemon には触れていない。
 
 ## 結論
 
@@ -17,7 +18,8 @@ closeout は文書 3 file（この記録・[runbook](runbook.md)・ADR の付記
    cargo build で daemon と celerisctl を作り、実 LLM の試行の前に LLM 0 の worker の run で `celerisctl strategy check` が同じ build で
    exit 0 になることを確かめる。通らなければ実 LLM を起こさずに exit 1 で終わる。
 2. (b) 返された run の次の run の prompt に、節「## 前回の run が返された理由」で理由（違反の全部）が載る。戦略の文書の検査は、
-   型の誤り・欠けた欄・意味の誤りを 1 回で全部返す。
+   型の誤り・欠けた欄・意味の誤りを 1 回で全部返す。同じ要素で serde の必須の欄が欠けても、その要素の他の欄を読まない規則（出典の欠け・別の案件・
+   古い参照）の違反は同じ 1 回で返る（repair-1 と段 fix2 の hide-narrow）。
 3. (c) retry の上限で認可の問いになる動きと、代役の照合（`APPROVAL_SUBJECT` と答える条件）は変えていない。(a)(b) で、書き手が 1 回の返しで
    直せるようにした（stub の knob `returned-reasons` で確かめた）。
 4. (d) 規則 9b が次の版を頼んだ review 不合格の root は、規則 6b の途中評価に出さない（trigger の種類によらない）。文書 task の間・
@@ -42,6 +44,10 @@ closeout は文書 3 file（この記録・[runbook](runbook.md)・ADR の付記
 | open-waits | (2) op `open_waits_at_end`（`pilot_end.py`） | [pivot-fix8/open-waits.md](pivot-fix8/open-waits.md) |
 | stub-e2e | stub の knob `returned-reasons`、driver の celerisctl の build の撤去 | [pivot-fix8/stub-e2e.md](pivot-fix8/stub-e2e.md) |
 | closeout | この記録・runbook・ADR 付記 D5 の実装の補記 | この file |
+| repair-1 | review の差し戻しの修復（出典の欠けの隠し方、`last_returned` が上限の質問の run を読む、runbook の `latest_question` の読み方） | この file の「repair-1」 |
+| hide-narrow | (b) 置き換えた要素の違反を、同じ要素の他の欄を読む規則だけ要素ごと隠す（`reads_element`） | [pivot-fix8/hide-narrow.md](pivot-fix8/hide-narrow.md) |
+| cap-marks | (2) `pilot_end` の印を Rust の文の正本に結ぶ試験 | [pivot-fix8/cap-marks.md](pivot-fix8/cap-marks.md) |
+| closeout2 | 旧い欄名の文書の直し、この記録の更新、提出時の検査 | この file の「closeout2」 |
 
 ## 実装前 brief（task 全体）
 
@@ -176,7 +182,7 @@ task の受け入れ条件（最終レビューの番号）:
   - 段 fix の統合（integrate-fix）の `bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`、14 crate と control-ts）→ nextest
     `9156 tests run: 9156 passed (11 slow), 36 skipped`、script bundle SKIP 0 件。
   - 段 verify の統合（integrate-verify、code はこの後変わっていない）の同じ検査 → `9156 tests run: 9156 passed (18 slow), 36 skipped`。
-  - clippy・fmt と closeout の提出時の検査: 下の「提出時の検査」。
+  - clippy・fmt と提出時の検査: 下の「closeout2」の節（最新）と「提出時の検査（closeout、repair-1 と段 fix2 の前）」。
 - 条件 1（再現の試験の名前）: 上の「原因の位置と再現の試験」。4 つの接頭辞の試験がある。
 - 条件 2（保護する file と `APPROVAL_SUBJECT` の行）: 下の「提出時の検査」の保護する file の検査。
 - 条件 3（文書の link・ADR の番号・進捗の索引）: 下の「提出時の検査」。
@@ -191,9 +197,9 @@ task の受け入れ条件（最終レビューの番号）:
 - 条件 1: runbook の追記（下の「runbook の追記」）。既存の条件は消さず弱めていない。
 - 条件 2: 下の「提出時の検査」。
 
-## 提出時の検査
+## 提出時の検査（closeout、repair-1 と段 fix2 の前）
 
-closeout の提出時の HEAD で実行した（この表を書き足す commit の直前の HEAD。差はこの表の行だけで、文書の 3 検査と範囲の check は表を足した後にも流し直した）。
+最新の提出時の検査は下の「closeout2」の節にある。この節は closeout の提出時の HEAD で実行した（この表を書き足す commit の直前の HEAD。差はこの表の行だけで、文書の 3 検査と範囲の check は表を足した後にも流し直した）。
 closeout の差分は文書 3 file だけで、`test-affected.sh`（基準 `$CELERIS_WU_BASE`）の Rust の対象は無い。計画の check の順に並べる。
 
 | command | 結果 |
@@ -270,7 +276,8 @@ review（reviewer の run 01MA127PH22N2FKHF7RVAJW0MZ）の不合格の 2 点を�
 1. 同じ要素で serde の必須の欄と意味の検査だけが見る欄が一緒に欠けると、意味の違反が次の返しに回った（例 `evidence[0]` の `observed_at`・`source`・
    `references`。1 回目は `observed_at` だけ）。原因は `task_core::strategy::hidden_by` が、例に置き換えた欄を含む要素の下の意味の違反を規則によらず全部
    隠したこと。出典の欠け（`Rule::SourceMissing`、`check_sources`）は違反の path の欄の有無と参照が引けるかだけを読み、同じ要素の他の欄の値を読まない。
-   そこで出典の欠けだけは置き換えた欄の下と上だけを隠すようにした（他の規則は今までどおり要素の下を隠す）。試験
+   そこで出典の欠けだけは置き換えた欄の下と上だけを隠すようにした（他の規則は今までどおり要素の下を隠す）。この分岐は段 fix2 の hide-narrow が
+   規則ごとの判定 `reads_element` に置き換えた（下の「段 fix2」）。試験
    `returned_reason_next_run_all_violations_same_element_serde_and_source_missing`（task-core、`strategy/tests/violations.rs`）が、1 回の検査で
    `evidence[0].observed_at`（Shape）・`evidence[0].source`・`evidence[0].references`（SourceMissing）の 3 件を確かめる。直す前の code では
    reviewer の確かめたとおり `observed_at` の 1 件だけになる（直す前の code でこの試験を build して流してはいない）。
@@ -293,6 +300,35 @@ review（reviewer の run 01MA127PH22N2FKHF7RVAJW0MZ）の不合格の 2 点を�
 | `sh scripts/dev/check-doc-links.sh && sh scripts/dev/check-adr-numbers.sh && sh scripts/dev/progress-index.sh --check` | exit 0 |
 | `bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings` | この run では流していない（run の壁時計 1800 秒に収まらない。final review の criterion 0 が流す） |
 
+## 段 fix2（hide-narrow・cap-marks）
+
+repair-1 の後の最終 review は条件 2 の判定 command の spawn の失敗（下の未解決事項）で落ちた。計画 v3 で段 fix2 と段 close2 を足した。
+
+- hide-narrow（[pivot-fix8/hide-narrow.md](pivot-fix8/hide-narrow.md)）: `task_core::strategy::hidden_by` の隠す範囲を規則ごとに決め直した。全部の `Rule` を
+  書く match `reads_element` が「並びの要素の中の違反を同じ要素の他の欄から決めるか」を返し、決める規則（`Shape`・`Limit`・`UnsupportedClaim`・
+  `RefuteRemoved`・`RevisitRejected`）だけを要素ごと隠す。`SourceMissing`・`Stale`・`OtherProject` は置き換えた欄の下と上だけを隠す。規則ごとの扱いと
+  理由の表は ADR の付記 pivot-fix8 D2 の末尾の「D2 の補記（hide-narrow）」にある。直す前は
+  `returned_reason_next_run_same_element_serde_stale_and_other_project` が exit 100 で落ちた（`OtherProject`・`Stale` の 2 件が隠れた）。直した後は
+  `cargo nextest run -p task-core -E 'test(/strategy/)'` が exit 0（73 passed）。守りの試験 `returned_reason_next_run_all_violations_rules_reading_the_element_stay_hidden`
+  は例の値への違反が返らないことを確かめる。
+- cap-marks（[pivot-fix8/cap-marks.md](pivot-fix8/cap-marks.md)）: `test_driver_standin.py` に `test_open_waits_at_end_marks_match_rust_sources` を足した。
+  `pilot_end.last_returned` の印（`CAP_MARK`・`CAP_REASON_SEP`・`CAP_REASON_END`・`REASON_SEP`）と driver の `RETURNED_MARK` が、Rust の
+  `returned_cap_question`・`RETURNED_PREFIX`・`returned_text` の文と同じことを確かめる。印は全て一致しており、`pilot_end.py` と `driver.py` は変えていない。
+  印を 1 文字変えた 7 通りで試験が exit 1 になることを確かめ、元に戻した。`python3 -I scripts/dev/long-horizon-pilot/test_driver_standin.py` は exit 0（40 件 OK）。
+
+## closeout2
+
+- `docs/ops/dag-fault-comparison.md` の独立 grader の節の旧い欄名 `previous_check_failures` を、run の文脈の `previous_run.check_failures` と prompt の節
+  「前回の run が返された理由」に直した（`crates/task-worker/src/protocol.rs` の `PreviousRunContext.check_failures` と `claude_code` の試験の見出しで確かめた）。
+  `grep -rn previous_check_failures docs/` は 0 件。ADR・進捗の歴史の記録にある旧い名は、当時の記録なので直していない。
+- runbook は repair-1 の後の読み方（`latest_question` は接頭辞 `question: ` を除く、`last_returned` は上限の質問の run も読む）と照らし、食い違いは
+  見つからなかったので変えていない。
+- code は変えていない。
+
+### 提出時の検査（closeout2）
+
+CLOSEOUT2_CHECKS
+
 ## 未解決事項
 
 - task の branch は main を取り込んでいない。`cargo clippy --workspace --all-targets -- -D warnings` は、この task が変えていない試験の code の既存の指摘
@@ -306,9 +342,12 @@ review（reviewer の run 01MA127PH22N2FKHF7RVAJW0MZ）の不合格の 2 点を�
 - 実 LLM の harness（claude_code の adapter）の worker の run で PATH の先頭を確かめたことは無い（事前の確認は fake の harness の run。PATH を置くのは
   全 adapter で同じ `AdapterSettings::apply_env`）。
 - 実 daemon の API の応答で op `open_waits_at_end` の `tasks` が空でない試行はまだ無い（stub は achieved まで進むので 0 件）。
-- `docs/ops/dag-fault-comparison.md:179` が旧い欄名 `previous_check_failures` を書いている（今は `previous_run.check_failures`）。closeout の範囲の check の
-  外なので直していない（unit retry-reason の未解決事項）。
 - `scripts/dev/test-affected.sh` の long-horizon-pilot の節は `test_driver_standin.py` と `test_stub_cos.py` を走らせない（unit open-waits の提案 1）。
+  cap-marks の試験 `test_open_waits_at_end_marks_match_rust_sources` も、名指しで流さない限り走らない（unit cap-marks の未解決事項）。
+- `Limit` と `Shape` の、要素の他の欄を読まない検査（例 証拠の `statement` の長さ、`observed_at` の形）の違反は、同じ要素で serde の必須の欄が
+  欠けると次の返しに回る（hide-narrow は規則の単位で分けた。unit hide-narrow の未解決事項）。
+- repair-1 の後の最終 review で、task の条件 2 の command が `exec failed: io error: No such file or directory (os error 2)` で落ちた。同じ command は
+  worktree の HEAD で exit 0、04:42 の review でも pass。daemon が spawn した時点の失敗で、原因は未確認。
 
 ## 提案
 
@@ -318,7 +357,11 @@ review（reviewer の run 01MA127PH22N2FKHF7RVAJW0MZ）の不合格の 2 点を�
 3. CoS の chat・triage の run（`cos_run_env`）も `AdapterSettings::path_first` に移し、PATH の組み立ての入口を 1 つにする（unit worker-env の提案）。
 4. WU の check の spawn が `pre_exec` の ENOENT で落ちたときに、どの system call と path かを判定文に残す（unit open-waits の提案 3。
    `crates/task-worker/src/db_guard.rs` は sandbox の class）。
-5. `docs/ops/dag-fault-comparison.md:179` の旧い欄名を直す（上の未解決事項）。
+5. 最終 review の判定 command の spawn の失敗（上の未解決事項の `exec failed: ... (os error 2)`）を daemon の側で調べる。`review.rs` の
+   `exec_check_once` が出す文は `LocalWorkspace::exec`（`crates/task-worker/src/workspace.rs`）の `spawn` の失敗で、command の exit ではない。
+   調べる点: (1) spawn の前に作業 dir（`current_dir(self.work_dir())`）があるか、(2) exec ごとの `TMPDIR`（`<workspace>/runs/exec-tmp-*`、作れなければ
+   `tempfile::tempdir()`）の作り方と、同じ review の他の判定 command と並んで走るときにその dir・`runs/` が消えないか、(3) `db_guard::launch` の
+   `pre_exec`。どの段の ENOENT かを判定文に残す（提案 4 と同じ所。`db_guard.rs` は sandbox の class なので設計 review が要る）。
 6. op `open_waits_at_end` に、案件の controller の notice（`project_controller:escalate:*` の開いている件）も写すかを決める。今は facts の `questions` で読める。
 
 ## commit（件名）
@@ -384,5 +427,22 @@ stub-e2e:
 - `pivot-fix8 stub-e2e: stub の手順に knob returned-reasons を足し、書き手は PATH の celerisctl で検査する（driver の celerisctl の build と path の受け渡しを消す）`
 - `pivot-fix8 stub-e2e: 記録を done にし、3 つの knob と場面の有効性の結果を書く`
 
+repair-1:
+- `repair-1: 出典の欠けを同じ要素の置き換えで隠さない、last_returned が retry の上限の質問の run を読む、runbook の latest_question の読み方を直す`
+
+hide-narrow:
+- `hide-narrow repro: 同じ証拠の要素で observed_at の欠けと別の案件・編集された発言の参照が並ぶ文書の試験を足す（直す前は 2 件が隠れて落ちる）`
+- `hide-narrow fix: 置き換えた要素の違反を、同じ要素の他の欄を読む規則だけ要素ごと隠す（Stale・OtherProject も置き換えた欄の下と上だけ）`
+- `hide-narrow record: ADR 付記 pivot-fix8 D2 の補記（規則ごとの扱いと理由の表）と記録 hide-narrow.md`
+
+cap-marks:
+- `pivot-fix8 cap-marks: pilot_end の印を Rust の文の正本に結ぶ試験を足す`
+- `pivot-fix8 cap-marks: 記録に test-affected が standin の試験を流さないことを書く`
+
+closeout2:
+- `pivot-fix8 closeout2: 旧い欄名 previous_check_failures の文書を直し、記録に repair-1・段 fix2・未解決事項を書く`
+- `pivot-fix8 closeout2: 記録に提出時の検査の結果を書く`
+
 統合: `integrate wu/adr (phase design)`・`integrate wu/checkpoint-hold (phase fix)`・`integrate wu/open-waits (phase fix)`・`integrate wu/violations-all (phase fix)`・
-`integrate wu/launcher-check (phase fix)`・`integrate wu/retry-reason (phase fix)`・`integrate wu/stub-e2e (phase verify)`
+`integrate wu/launcher-check (phase fix)`・`integrate wu/retry-reason (phase fix)`・`integrate wu/stub-e2e (phase verify)`・
+`integrate wu/closeout (phase close)`・`integrate wu/cap-marks (phase fix2)`・`integrate wu/hide-narrow (phase fix2)`

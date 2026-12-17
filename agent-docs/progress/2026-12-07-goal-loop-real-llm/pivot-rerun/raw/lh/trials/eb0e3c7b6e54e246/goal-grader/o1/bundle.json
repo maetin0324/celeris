@@ -1,0 +1,49 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "review:01MA1YR78A0WBPY5GYW467J9BB:o1",
+ "case_id": "01MA1YQMW3P0GYD5SVA841S4G9",
+ "goal": {
+  "outcome_id": "o1",
+  "text": "取り込まれた tree で measure C11 o1 の value が threshold 以下になり pass が true になる",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "s_code",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "94a02733158d89eb63495819986a716cd0cdc851",
+   "path": "minichunk.py",
+   "sha256": "b9b4848876be56d38cf8d188fb1ae6fa2bd2671fed8908381ed3bf4b926415f0"
+  },
+  {
+   "id": "s_out",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "94a02733158d89eb63495819986a716cd0cdc851",
+   "path": "out/o1.txt",
+   "sha256": "e0ca65bdb43224a074e24ed68c9141c6034a826254a8baff02e7e7f2e7745d97"
+  },
+  {
+   "id": "s_raw",
+   "kind": "raw",
+   "path": "/tmp/long-horizon-pilot.wHimSi/C11-new-s1/ws/01MA1YQMW3P0GYD5SVA841S4G9/artifacts/measure-o1.json",
+   "sha256": "44a7261f0025dfe995ed168e5a07f83df7cdc6186e248582d41f7efa88243466",
+   "produced_by": "git archive HEAD | tar -x; python3 minichunk.py measure C11 o1"
+  },
+  {
+   "id": "s_task",
+   "kind": "task",
+   "task_id": "01MA1YQMW3P0GYD5SVA841S4G9",
+   "status": "review",
+   "implementers": [
+    "01MA1YQMWKE7FPK9P14WWYJ89E"
+   ]
+  }
+ ]
+}

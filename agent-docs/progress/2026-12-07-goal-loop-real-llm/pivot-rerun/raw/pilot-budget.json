@@ -1,0 +1,76 @@
+{
+ "schema": "celeris.long-horizon-pilot-budget/1",
+ "harness": "config",
+ "usd_capped": true,
+ "approval": {
+  "path": "/local/celeris/data/scratch/goal-loop-real-llm/wt/agent-docs/progress/2026-12-07-goal-loop-real-llm/approval-item5.json",
+  "approval_id": "item5-real-llm",
+  "max_usd": 60,
+  "max_wall_secs": 86400,
+  "expires_at": "2027-01-31T14:59:59Z"
+ },
+ "cases": [
+  "C11"
+ ],
+ "arms": [
+  "new"
+ ],
+ "seeds": [
+  1,
+  2
+ ],
+ "max_wall_secs": null,
+ "total_wall_secs": 86400,
+ "start_cutoff_secs": 82800,
+ "case_budgets": {
+  "C11": {
+   "usd_per_trial": 6.0,
+   "wall_secs_per_trial": 7200
+  }
+ },
+ "plan": [
+  {
+   "case": "C11",
+   "arm": "new",
+   "seed": 1
+  },
+  {
+   "case": "C11",
+   "arm": "new",
+   "seed": 2
+  }
+ ],
+ "started_at": 1797509037.8913107,
+ "trials": [
+  {
+   "case": "C11",
+   "arm": "new",
+   "seed": 1,
+   "state": "settled",
+   "max_usd_per_day": 6.0,
+   "max_wall_secs": 7200,
+   "started_at": 1797509037.8913107,
+   "trial": "eb0e3c7b6e54e246",
+   "ended_at": 1797509668.1313908,
+   "usd": 1.551679,
+   "missing": null
+  },
+  {
+   "case": "C11",
+   "arm": "new",
+   "seed": 2,
+   "state": "settled",
+   "max_usd_per_day": 6.0,
+   "max_wall_secs": 7200,
+   "started_at": 1797509668.1313908,
+   "trial": "6f27c5afa15bb7cc",
+   "ended_at": 1797516878.0109494,
+   "usd": 2.303269,
+   "missing": null
+  }
+ ],
+ "usd_spent": 3.854948,
+ "stopped_by": null,
+ "stop_detail": null,
+ "ended_at": 1797516878.0109494
+}

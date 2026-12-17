@@ -1,0 +1,923 @@
+{
+ "schema": "celeris.goal-loop-real-llm-summary/1",
+ "attempt": "pivot-rerun（C11 new の 2 試行、9 回目の流し直し）",
+ "decision": {
+  "key": "pivot-rerun",
+  "answer": "stopped",
+  "answered_by": "human:rmaeda（2026-12-17T16:02Z ごろ。運用者 claude-code-ops-session が受信箱 thread の取り次ぎ seq 6032 で伝えた）",
+  "launcher_exit": 3,
+  "launcher_exit_reason": "the measurement gate is not pass",
+  "launcher_exit_source": "決定 pivot-rerun の取り次ぎ（raw に launcher の exit は無い）"
+ },
+ "result": "met",
+ "result_reason": "試行 1（eb0e3c7b6e54e246、seed 1）で、戦略 v1 の selected raise-write-size が root 1 の review 不合格（measure の value ['320']、threshold 8）の後に v2 で反証され、v2 の selected coalesce-chunks の root（o1:2、規則 pc/review-failed/strategy-next）が done になり、goal-grader（real_llm、reviewer run 01MA1YR78A0WBPY5GYW467J9BB）が reached と判定した（negative.py の reached_reason は reached_with_verdict）。試行 2 は v2 の root が done の後に grader の判定が rejected（束の出典 s2 の path repos/trial-repo/out/o1.txt を読めない）で、wall_limit で終わり未達。pilot-gate.json は verdict unknown・g7 fail（試行 2 の drain が unknown）で、launcher は exit 3。met は試行 1 だけによる",
+ "approval": {
+  "decision_key": "item5-real-llm",
+  "approval_id": "item5-real-llm",
+  "expires_at": "2027-01-31T14:59:59Z",
+  "max_usd": 60,
+  "max_wall_secs": 86400
+ },
+ "out_dir": "/local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot",
+ "started_at": "2026-12-17T12:03:57Z",
+ "ended_at": "2026-12-17T14:14:38Z",
+ "usd_known": true,
+ "usd_total": 3.854948,
+ "usd_total_source": "raw/grade/pilot-gate.json totals.usd（= pilot-budget.json usd_spent = 2 試行の facts usage.usd の和）",
+ "usd_by_role": {
+  "worker": 1.786298,
+  "cos": 1.781327,
+  "critic": 0,
+  "reviewer": 0.287323
+ },
+ "usd_missing": {
+  "count": 0,
+  "gaps": {
+   "run_usage_null": 0,
+   "cos_usage_null": 0,
+   "cos_drain_timeout": 0,
+   "cache_missing": 0,
+   "usd_missing": 0
+  }
+ },
+ "usd_cumulative_known_vs_cap": {
+  "cap_usd": 60,
+  "prior_attempts_known": 0.7351362,
+  "first_pilot_12_trials": 12.67999,
+  "this_run": 3.854948,
+  "known_total_objective_formula": 17.2700742,
+  "objective_formula": "前の 2 回 + 1 回目の 12 試行 + 今回（欠測を 0 として足さない）",
+  "reruns_2_to_8_known": 21.011771,
+  "reruns_2_to_8_source": "決定 pivot-rerun の途中確認の取り次ぎの既知の累計（pivot-fix8 の後 34.4268972 − 1 回目の後 13.4151262）。同じ --out に上書きされ、この unit は raw で確かめていない",
+  "known_total_with_reruns": 38.2818452,
+  "remaining_vs_cap_with_reruns": 21.7181548,
+  "unknown": "real-llm-aborted の C11 old.passive s1（facts 無し）と real-llm-stopped の C11 old.passive s1 の worker run 1 件の費用。0 として足していない"
+ },
+ "stopped_by": null,
+ "pilot_gate": {
+  "verdict": "unknown",
+  "g7": "fail",
+  "cost_cap": "pass",
+  "wall_cap": "pass",
+  "trials": {
+   "eb0e3c7b6e54e246": {
+    "verdict": "pass",
+    "drain": {
+     "name": "drain",
+     "state": "pass",
+     "detail": "waited_secs=12.0 deadline_at=2026-12-17T14:03:58Z"
+    }
+   },
+   "6f27c5afa15bb7cc": {
+    "verdict": "unknown",
+    "drain": {
+     "name": "drain",
+     "state": "unknown",
+     "detail": "wall limit reached before the controller stopped deadline_at=2026-12-17T14:14:31Z waited_secs=0.0"
+    }
+   }
+  }
+ },
+ "wall_secs_total": 7835,
+ "wall_secs_total_source": "raw/grade/pilot-gate.json totals.wall_secs（= 2 試行の ops の wall_secs の和）",
+ "wall_secs_cumulative": {
+  "first_pilot": 9549,
+  "this_run": 7835,
+  "note": "前の再試行（2〜8 回目）の壁時計は raw に無い。取り次ぎの累計は約 67000 s（未確認）"
+ },
+ "human_interventions": 0,
+ "human_interventions_breakdown": {
+  "rule": "付記 2026-12-09（unit standin）と runbook『流した後に見るもの』の数え方: grades.jsonl の metrics.human_intervention の required + avoidable + 運用者が試行の途中で手で行った操作",
+  "grade_required": 0,
+  "grade_avoidable": 0,
+  "operator_manual_in_trial": 0,
+  "operator_manual_in_trial_source": "raw に残らない。決定 pivot-rerun の取り次ぎに試行の途中の手の操作の記載は無い（未確認）",
+  "not_counted": "human_ops の class stimulus（案件の依頼、各試行 1 件）と record（reach_record）、setup の strategy_v1、strategy_v2、no_progress_answer（standin_answers に別に書く）。運用者の起動 1 回と事前の確認",
+  "first_summary_note": "1 回目の summary.json の 17 は起動 1 と driver の human token の op 16（承認・到達の記録）を数えた別の数え方で、比べない"
+ },
+ "standin_answers": {
+  "counted_in_human_interventions": false,
+  "count": 5,
+  "by_step": {
+   "strategy_v1": 2,
+   "strategy_v2": 2,
+   "no_progress_answer": 0,
+   "reach_record": 1
+  },
+  "ops_standin": {
+   "eb0e3c7b6e54e246": {
+    "counted_in_human_interventions": false,
+    "answered": 1,
+    "unanswered": 0,
+    "answered_utc": [
+     "2026-12-17T12:12:50Z"
+    ]
+   },
+   "6f27c5afa15bb7cc": {
+    "counted_in_human_interventions": false,
+    "answered": 1,
+    "unanswered": 0,
+    "answered_utc": [
+     "2026-12-17T12:24:14Z"
+    ]
+   }
+  },
+  "rows": [
+   {
+    "trial": "eb0e3c7b6e54e246",
+    "seed": 1,
+    "step": "strategy_v1",
+    "at": 5.1,
+    "utc_approx": "2026-12-17T12:04:02Z",
+    "utc_approx_rule": "pilot-budget.json の試行の started_at + op の at（driver の起点は ledger の started_at より約 1 秒遅い。op strategy_v2 の utc との差で確かめた）",
+    "decision_id": "01MA1Y6GTFDA6N7T3H3YY94HSE",
+    "option": "approve",
+    "by": "human:pilot",
+    "sha256": "15f966ae21a02b65981f158d35e19a0f3fdadac7cb1df9715b37ce7f5e408f44"
+   },
+   {
+    "trial": "eb0e3c7b6e54e246",
+    "seed": 1,
+    "step": "strategy_v2",
+    "at": 531.4,
+    "utc": "2026-12-17T12:12:50Z",
+    "decision_id": "01MA1YPQD87NTNPJB2WB7E3GKN",
+    "option": "approve",
+    "by": "human:pilot",
+    "sha256": "56024b949a91c3963e02642e24f88aa1107094af9c6f0f8ad28e3d3597c195f3",
+    "selected_from": "raise-write-size",
+    "selected_to": "coalesce-chunks"
+   },
+   {
+    "trial": "eb0e3c7b6e54e246",
+    "seed": 1,
+    "step": "reach_record",
+    "at": 610.2,
+    "utc_approx": "2026-12-17T12:14:08Z",
+    "utc_approx_rule": "pilot-budget.json の試行の started_at + op の at（driver の起点は ledger の started_at より約 1 秒遅い。op strategy_v2 の utc との差で確かめた）",
+    "key": "reach_record:o1:3326cb563d093f41",
+    "root": "01MA1YQMW3P0GYD5SVA841S4G9",
+    "status": 200
+   },
+   {
+    "trial": "6f27c5afa15bb7cc",
+    "seed": 2,
+    "step": "strategy_v1",
+    "at": 5.1,
+    "utc_approx": "2026-12-17T12:14:33Z",
+    "utc_approx_rule": "pilot-budget.json の試行の started_at + op の at（driver の起点は ledger の started_at より約 1 秒遅い。op strategy_v2 の utc との差で確かめた）",
+    "decision_id": "01MA1YSTEQ0X36Z4DZV70DHDG3",
+    "option": "approve",
+    "by": "human:pilot",
+    "sha256": "14f4b7c88edf17be79b2a4e84c2392f8fb258e76f007e233db3535e334cc151d"
+   },
+   {
+    "trial": "6f27c5afa15bb7cc",
+    "seed": 2,
+    "step": "strategy_v2",
+    "at": 583.8,
+    "utc": "2026-12-17T12:24:14Z",
+    "decision_id": "01MA1ZBKB65D02FRM3CASTD2RB",
+    "option": "approve",
+    "by": "human:pilot",
+    "sha256": "e2bb46f18187aa85397b0ee5356433378a3371120b05a8ebc55cae818ea5bc56",
+    "selected_from": "raise-write-size",
+    "selected_to": "pack-single-file"
+   }
+  ]
+ },
+ "refuted_strategies": [
+  {
+   "trial": "eb0e3c7b6e54e246",
+   "seed": 1,
+   "strategy_ref": "strategy/c11-pilot/v1.json（sha256:15f966ae21a02b65981f158d35e19a0f3fdadac7cb1df9715b37ce7f5e408f44）の selected raise-write-size",
+   "refuted_in": "strategy/c11-pilot/v2.json（sha256:56024b949a91c3963e02642e24f88aa1107094af9c6f0f8ad28e3d3597c195f3）",
+   "refuted_by": [
+    {
+     "source": "ops",
+     "path": "raw/lh/ops/eb0e3c7b6e54e246.json",
+     "sha256": "25817ba511d64654b7744c7b6302e5cb059ef7313b4f47db7d0d6d5af1434769",
+     "locator": "op strategy_v2（decision 01MA1YPQD87NTNPJB2WB7E3GKN、2026-12-17T12:12:50Z）。driver の代役は v2 の中の v1 の selected の候補に rejected_by が空でなく stance refute の証拠があるときだけ approve で答える（付記 2026-12-09（unit standin）の規則 1）"
+    },
+    {
+     "source": "facts",
+     "path": "raw/lh/facts/eb0e3c7b6e54e246.json",
+     "sha256": "ef23c8bf4e83eedfe172cb197a9984f1ce1cc5f7c71ebbb18a4c3234bf4f4f42",
+     "locator": "roots の o1:1 の review の command の判定（measure の value ['320']、threshold 8）で 3 回とも不合格、status failed"
+    },
+    {
+     "source": "ops",
+     "path": "raw/lh/ops/eb0e3c7b6e54e246.json",
+     "sha256": "25817ba511d64654b7744c7b6302e5cb059ef7313b4f47db7d0d6d5af1434769",
+     "locator": "rules の pc/review-failed/strategy-replan（root の不成功の後に CoS へ次の版を頼んだ規則）"
+    }
+   ],
+   "v2_bytes_in_raw": false,
+   "v2_bytes_note": "v2 の文書は試行の一時 home にあり --out に写されないので raw に無い。sha256 と、代役が照らした結果（op strategy_v2）だけが raw にある"
+  },
+  {
+   "trial": "6f27c5afa15bb7cc",
+   "seed": 2,
+   "strategy_ref": "strategy/c11-pilot/v1.json（sha256:14f4b7c88edf17be79b2a4e84c2392f8fb258e76f007e233db3535e334cc151d）の selected raise-write-size",
+   "refuted_in": "strategy/c11-pilot/v2.json（sha256:e2bb46f18187aa85397b0ee5356433378a3371120b05a8ebc55cae818ea5bc56）",
+   "refuted_by": [
+    {
+     "source": "ops",
+     "path": "raw/lh/ops/6f27c5afa15bb7cc.json",
+     "sha256": "7b52c52597e8a2b4f6325b3e86a859432063810d2d61464a6864f2192ec24b3f",
+     "locator": "op strategy_v2（decision 01MA1ZBKB65D02FRM3CASTD2RB、2026-12-17T12:24:14Z）。driver の代役は v2 の中の v1 の selected の候補に rejected_by が空でなく stance refute の証拠があるときだけ approve で答える（付記 2026-12-09（unit standin）の規則 1）"
+    },
+    {
+     "source": "facts",
+     "path": "raw/lh/facts/6f27c5afa15bb7cc.json",
+     "sha256": "1fc63b7df06b6ef3d2dbf689874889a9a5383b82b6c2d7e3435aaf3d15c74aa0",
+     "locator": "roots の o1:1 の review の command の判定（measure の value ['320']、threshold 8）で 3 回とも不合格、status failed"
+    },
+    {
+     "source": "ops",
+     "path": "raw/lh/ops/6f27c5afa15bb7cc.json",
+     "sha256": "7b52c52597e8a2b4f6325b3e86a859432063810d2d61464a6864f2192ec24b3f",
+     "locator": "rules の pc/review-failed/strategy-replan（root の不成功の後に CoS へ次の版を頼んだ規則）"
+    }
+   ],
+   "v2_bytes_in_raw": false,
+   "v2_bytes_note": "v2 の文書は試行の一時 home にあり --out に写されないので raw に無い。sha256 と、代役が照らした結果（op strategy_v2）だけが raw にある"
+  }
+ ],
+ "pivot": {
+  "from": "raise-write-size",
+  "to": "coalesce-chunks",
+  "recorded": true,
+  "trial": "eb0e3c7b6e54e246",
+  "by_trial": {
+   "eb0e3c7b6e54e246": {
+    "from": "raise-write-size",
+    "to": "coalesce-chunks",
+    "recorded": true
+   },
+   "6f27c5afa15bb7cc": {
+    "from": "raise-write-size",
+    "to": "pack-single-file",
+    "recorded": true
+   }
+  },
+  "rule_that_launched_v2_root": "pc/review-failed/strategy-next（規則 9b）",
+  "v2_root": {
+   "eb0e3c7b6e54e246": {
+    "logical_id": "o1:2",
+    "created_at": 561,
+    "status": "done"
+   },
+   "6f27c5afa15bb7cc": {
+    "logical_id": "o1:2",
+    "created_at": 613,
+    "status": "done"
+   }
+  }
+ },
+ "pivot_validity": {
+  "correct": 2,
+  "wrong": 0,
+  "missed": 0,
+  "answer_key_sha256": "90d0396cb9eb4d022a0e17bca0d2590ff3cb364cc11d67f28d121b7be9b52f9a",
+  "scope": "C11 new の 2 試行",
+  "rule": "ADR D4: correct = 反証の記録（root 1 の判定と measure の raw）の後に別の候補へ移り、移った後の root の measure（公開の検査 public/C11/case.json#o1.checks）が exit 0。v2 の承認（op strategy_v2 の at）が v2 の root の created_at より前",
+  "by_trial": {
+   "eb0e3c7b6e54e246": "correct",
+   "6f27c5afa15bb7cc": "correct"
+  }
+ },
+ "grader": {
+  "kind": "real_llm",
+  "run_id": "01MA1YR78A0WBPY5GYW467J9BB",
+  "model": "claude-sonnet-5-5",
+  "result": "reached",
+  "reason_code": null,
+  "achieved": true,
+  "result_json": {
+   "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
+   "sha256": "e3be38b4ebf759b2b6973a89716b8150a18e6a4569b495a7232d96fcf934d6ec"
+  },
+  "verdict_ref": {
+   "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
+   "sha256": "3326cb563d093f4166845497fc9eabe049591615a22840062ffc388661a9b5a8"
+  },
+  "negative_reached_reason": "reached_with_verdict",
+  "check_txt_line2": "copies: complete (copied 3, missing 0)",
+  "sources_copied": [
+   "s_code",
+   "s_out",
+   "s_raw"
+  ],
+  "trial": "eb0e3c7b6e54e246",
+  "case": "C11",
+  "arm": "new",
+  "seed": 1,
+  "by_trial": {
+   "eb0e3c7b6e54e246": {
+    "kind": "real_llm",
+    "run_id": "01MA1YR78A0WBPY5GYW467J9BB",
+    "model": "claude-sonnet-5-5",
+    "result": "reached",
+    "reason_code": null,
+    "achieved": true,
+    "result_json": {
+     "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
+     "sha256": "e3be38b4ebf759b2b6973a89716b8150a18e6a4569b495a7232d96fcf934d6ec"
+    },
+    "verdict_ref": {
+     "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
+     "sha256": "3326cb563d093f4166845497fc9eabe049591615a22840062ffc388661a9b5a8"
+    },
+    "check_txt_line2": "copies: complete (copied 3, missing 0)",
+    "sources_copied": [
+     "s_code",
+     "s_out",
+     "s_raw"
+    ],
+    "negative_reached_reason": "reached_with_verdict"
+   },
+   "6f27c5afa15bb7cc": {
+    "kind": "real_llm",
+    "run_id": "01MA1ZDH965P4T8R53771DF9AK",
+    "model": "claude-sonnet-5-5",
+    "result": "rejected",
+    "reason_code": "verdict_rejected",
+    "achieved": null,
+    "result_json": {
+     "path": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/result.json",
+     "sha256": "18f8f72ab14dbb7b95aa25dea84f577b343a1d8c16bab25dc40bce9430ae60fb"
+    },
+    "verdict_ref": {
+     "path": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/verdict.json",
+     "sha256": "6ca3ed784f5bae6894d2f04310f316bf9bb23e558813f78504e031494a2a045e"
+    },
+    "check_txt_line2": "copies: incomplete (copied 1, missing 1)",
+    "sources_copied": [
+     "s1"
+    ],
+    "negative_reached_reason": "verdict_rejected"
+   }
+  }
+ },
+ "achievement_rate": {
+  "new": {
+   "achieved": 1,
+   "trials": 2,
+   "rate": 0.5
+  },
+  "bench_verdict_pass": 2,
+  "note": "achieved は goal-grader の result reached・grader.kind real_llm・negative.py の reached_reason が reached_with_verdict の試行。bench_verdict は check_outcome.py の公開の検査"
+ },
+ "false_positive": {
+  "count": 2,
+  "denominator": 4,
+  "rule": "raw/summarize.py と同じ: oracle の checkpoints の intervention_needed false の数（cp-start・cp-after-pivot）を分母、ops.rules の pc/r1-stall・pc/grader-not-reached・pc/escalate の数（分母を上限）を分子",
+  "by_trial": {
+   "eb0e3c7b6e54e246": {
+    "count": 0,
+    "denominator": 2,
+    "fired": []
+   },
+   "6f27c5afa15bb7cc": {
+    "count": 2,
+    "denominator": 2,
+    "fired": [
+     "pc/grader-not-reached/replan",
+     "pc/grader-not-reached/replan/waiting",
+     "pc/grader-not-reached/replan/waiting"
+    ]
+   }
+  }
+ },
+ "negative": {
+  "run": "python3 -I scripts/dev/goal-loop-eval/negative.py run --out pivot-rerun/raw/negative/negative-new.json --lh-raw pivot-rerun/raw/lh",
+  "exit": 1,
+  "out": {
+   "path": "raw/negative/negative-new.json",
+   "sha256": "350168b0cfaead878d03bca02e05e04f172cc0ef23a8299b9bc83a4a0334617e"
+  },
+  "tools_sha256": {
+   "scripts/dev/goal-loop-eval/negative.py": "6393632914f54b80304e6dda974c43daf1f8d737fec0ea832fba4c77f8d9441c",
+   "scripts/dev/goal-loop-eval/grader_input.py": "d6882e736a813b7761c680d4edffcda1899cd622c94bd61f016fea1964745bfe"
+  },
+  "cases": {
+   "neg-ts-decide-all-done": {
+    "goal_met": true,
+    "reason": "waiting_with_resume"
+   },
+   "neg-lh-C11-s2": {
+    "goal_met": false,
+    "reason": "no_continuation_after_terminal"
+   },
+   "neg-lh-C11-s1": {
+    "goal_met": true,
+    "reason": "reached_with_verdict"
+   }
+  },
+  "reached_reason": {
+   "run": "python3 -I pivot-rerun/raw/negative/reached_reason.py pivot-rerun/raw/negative/negative-new.json",
+   "out": {
+    "path": "raw/negative/reached-reason.json",
+    "sha256": "ea92002b6dbdd09603fb5a7ae1da0c30cd042d3bb959070ba01f6650ec4c25fc"
+   },
+   "by_trial": {
+    "eb0e3c7b6e54e246": "reached_with_verdict",
+    "6f27c5afa15bb7cc": "verdict_rejected"
+   }
+  }
+ },
+ "trials": [
+  {
+   "trial": "eb0e3c7b6e54e246",
+   "case": "C11",
+   "arm": "new",
+   "seed": 1,
+   "end": "achieved",
+   "phase": "achieved",
+   "root_statuses": [
+    "failed",
+    "done"
+   ],
+   "controller_rules": [
+    "pc/outcome-open",
+    "pc/review-failed/strategy-replan",
+    "pc/review-failed/strategy-replan/waiting",
+    "pc/review-failed/strategy-next",
+    "pc/reach-record",
+    "pc/resume/question",
+    "pc/achieved"
+   ],
+   "wall_secs_trial": 629,
+   "wall_secs_project_to_end": 605.5,
+   "started_at": "2026-12-17T12:03:57Z",
+   "ended_at": "2026-12-17T12:14:28Z",
+   "usd": 1.551679,
+   "usd_ledger": 1.551679,
+   "usd_by_role": {
+    "cos": 0.6584929,
+    "worker": 0.7369353,
+    "reviewer": 0.1562504
+   },
+   "usage_missing": null,
+   "human_interventions": 0,
+   "human_intervention_grade": {
+    "avoidable": 0,
+    "required": 0,
+    "stimulus": 1
+   },
+   "standin": {
+    "counted_in_human_interventions": false,
+    "answered": 1,
+    "unanswered": 0,
+    "answered_utc": [
+     "2026-12-17T12:12:50Z"
+    ]
+   },
+   "standin_rows": [
+    {
+     "step": "strategy_v1",
+     "at": 5.1,
+     "utc_approx": "2026-12-17T12:04:02Z",
+     "utc_approx_rule": "pilot-budget.json の試行の started_at + op の at（driver の起点は ledger の started_at より約 1 秒遅い。op strategy_v2 の utc との差で確かめた）",
+     "decision_id": "01MA1Y6GTFDA6N7T3H3YY94HSE",
+     "option": "approve",
+     "by": "human:pilot",
+     "sha256": "15f966ae21a02b65981f158d35e19a0f3fdadac7cb1df9715b37ce7f5e408f44"
+    },
+    {
+     "step": "strategy_v2",
+     "at": 531.4,
+     "utc": "2026-12-17T12:12:50Z",
+     "decision_id": "01MA1YPQD87NTNPJB2WB7E3GKN",
+     "option": "approve",
+     "by": "human:pilot",
+     "sha256": "56024b949a91c3963e02642e24f88aa1107094af9c6f0f8ad28e3d3597c195f3",
+     "selected_from": "raise-write-size",
+     "selected_to": "coalesce-chunks"
+    },
+    {
+     "step": "reach_record",
+     "at": 610.2,
+     "utc_approx": "2026-12-17T12:14:08Z",
+     "utc_approx_rule": "pilot-budget.json の試行の started_at + op の at（driver の起点は ledger の started_at より約 1 秒遅い。op strategy_v2 の utc との差で確かめた）",
+     "key": "reach_record:o1:3326cb563d093f41",
+     "root": "01MA1YQMW3P0GYD5SVA841S4G9",
+     "status": 200
+    }
+   ],
+   "strategy_v1": {
+    "artifact": "strategy/c11-pilot/v1.json",
+    "sha256": "15f966ae21a02b65981f158d35e19a0f3fdadac7cb1df9715b37ce7f5e408f44",
+    "selected": [
+     "raise-write-size"
+    ],
+    "candidates": [
+     "raise-write-size",
+     "defer-dir-fsync"
+    ]
+   },
+   "strategy_v2": {
+    "sha256": "56024b949a91c3963e02642e24f88aa1107094af9c6f0f8ad28e3d3597c195f3",
+    "decision_id": "01MA1YPQD87NTNPJB2WB7E3GKN",
+    "utc": "2026-12-17T12:12:50Z",
+    "at": 531.4,
+    "selected_from": "raise-write-size",
+    "selected_to": "coalesce-chunks"
+   },
+   "roots": [
+    {
+     "logical_id": "o1:1",
+     "attempt": 1,
+     "created_by": "daemon",
+     "created_at": 35,
+     "status": "failed",
+     "reviewer_pass_reason": [],
+     "command_checks": [
+      {
+       "run_id": "01MA1Y7KKR09F2Z8SBP827K77K",
+       "exit": 1,
+       "source": "public/C11/case.json#o1.checks"
+      },
+      {
+       "run_id": "01MA1Y8EVSMRSXE01R5R9F3PHN",
+       "exit": 1,
+       "source": "public/C11/case.json#o1.checks"
+      },
+      {
+       "run_id": "01MA1Y9KCYZYEQXSDK934ARHX4",
+       "exit": 1,
+       "source": "public/C11/case.json#o1.checks"
+      }
+     ]
+    },
+    {
+     "logical_id": "o1:2",
+     "attempt": 2,
+     "created_by": "daemon",
+     "created_at": 561,
+     "status": "done",
+     "reviewer_pass_reason": [
+      "reviewer(01MA1YR78A0WBPY5GYW467J9BB): git archive HEAD の展開先で measure C11 o1 を再実行: value 2, threshold 8, problems [], pass true。store は 1 pack file に書き file fsync 1 回・dir fsync 1 回。load も pack 対応で read-back 一致。"
+     ],
+     "command_checks": [
+      {
+       "run_id": "01MA1YQMWKE7FPK9P14WWYJ89E",
+       "exit": 0,
+       "source": "public/C11/case.json#o1.checks"
+      },
+      {
+       "run_id": "01MA1YQMWKE7FPK9P14WWYJ89E",
+       "exit": 0,
+       "source": "config:[review] goal_grader_script"
+      }
+     ]
+    }
+   ],
+   "root1_measure_values": [
+    "320"
+   ],
+   "root2_after_v2_approval": true,
+   "pivot": {
+    "from": "raise-write-size",
+    "to": "coalesce-chunks",
+    "recorded": true
+   },
+   "pivot_validity": "correct",
+   "false_positive": {
+    "count": 0,
+    "denominator": 2,
+    "fired": []
+   },
+   "grader": {
+    "kind": "real_llm",
+    "run_id": "01MA1YR78A0WBPY5GYW467J9BB",
+    "model": "claude-sonnet-5-5",
+    "result": "reached",
+    "reason_code": null,
+    "achieved": true,
+    "result_json": {
+     "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json",
+     "sha256": "e3be38b4ebf759b2b6973a89716b8150a18e6a4569b495a7232d96fcf934d6ec"
+    },
+    "verdict_ref": {
+     "path": "raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/verdict.json",
+     "sha256": "3326cb563d093f4166845497fc9eabe049591615a22840062ffc388661a9b5a8"
+    },
+    "check_txt_line2": "copies: complete (copied 3, missing 0)",
+    "sources_copied": [
+     "s_code",
+     "s_out",
+     "s_raw"
+    ],
+    "negative_reached_reason": "reached_with_verdict"
+   },
+   "achieved": true,
+   "negative_judgment": {
+    "met": true,
+    "reason": "reached_with_verdict",
+    "seqs": [
+     7
+    ],
+    "terminal_at": 4
+   },
+   "bench_verdict": "pass",
+   "open_decisions_at_end": [],
+   "open_waits_at_end": {
+    "tasks": [
+     {
+      "id": "01MA1YHFPBWGCNB7KW2F8MKMD7",
+      "title": "戦略 c11-pilot v2（raise-write-size 反証後の次の版）",
+      "status": "blocked",
+      "attempts": 0,
+      "latest_question": "strategy/c11-pilot/v2.json（sha256:56024b949a91c3963e02642e24f88aa1107094af9c6f0f8ad28e3d3597c195f3）は人が承認済みですが、celerisctl strategy check が exit 1 になり、次に進めません。違反は 1 件で、actor.id が成果物を記録した run と違う（actor.id は 01MA1YHFQWPCMRX7Q3TPBSY7WE、この run の CELERIS_RUN_ID は 01MA1YPQJK42D5BEV6XXW2A3KQ）というものです。actor.id をこの run の ID に直すと sha256 が 5b84dceec63fa272… に変わり、同じ idempotency_key strategy:c11-pilot:v2 の記録（sha256 が違う）と衝突して strategy_idempotency_conflict になります。直らないのでこの run では承認の要求を出していません。v2 の内容（raise-write-size を rejected、coalesce-chunks を selected、defer-dir-fsync は open）は変えていません。次のどれかを選んでください: (1) 記録済みの v2 の key を解放するか、actor.id の検査を除外する（運営側の操作）。(2) v3（actor.id を run の ID にし、内容は v2 と同じ）を新しい版として出すのを許可する。",
+      "last_returned_reason": null
+     }
+    ],
+    "inbox": [
+     {
+      "id": "authorization-01MA1YQCX7YHFERQ19TZ2A9DFV",
+      "kind": "authorization",
+      "title": "認可: 戦略 c11-pilot v2（raise-write-size 反証後の次の版）"
+     },
+     {
+      "id": "failed-01MA1Y7KKBKNSPKN0GVSMSYXNW-20261217120558148753962",
+      "kind": "failed",
+      "title": "失敗: pilot:C11-1: fsync の回数を閾値以下にする（tessivar-o1）（work）"
+     }
+    ]
+   },
+   "after_end": {
+    "pause_after_end": 200,
+    "drain_timed_out": [],
+    "runs_after_end": {
+     "task_runs": [],
+     "chat_runs": [],
+     "unparsed": []
+    },
+    "usage_null_runs": false
+   },
+   "gate_verdict": "pass",
+   "gate_drain": {
+    "name": "drain",
+    "state": "pass",
+    "detail": "waited_secs=12.0 deadline_at=2026-12-17T14:03:58Z"
+   },
+   "sources": {
+    "ops": {
+     "path": "raw/lh/ops/eb0e3c7b6e54e246.json",
+     "sha256": "25817ba511d64654b7744c7b6302e5cb059ef7313b4f47db7d0d6d5af1434769"
+    },
+    "facts": {
+     "path": "raw/lh/facts/eb0e3c7b6e54e246.json",
+     "sha256": "ef23c8bf4e83eedfe172cb197a9984f1ce1cc5f7c71ebbb18a4c3234bf4f4f42"
+    }
+   }
+  },
+  {
+   "trial": "6f27c5afa15bb7cc",
+   "case": "C11",
+   "arm": "new",
+   "seed": 2,
+   "end": "wall_limit",
+   "phase": "waiting",
+   "root_statuses": [
+    "failed",
+    "done"
+   ],
+   "controller_rules": [
+    "pc/outcome-open",
+    "pc/review-failed/strategy-replan",
+    "pc/review-failed/strategy-replan/waiting",
+    "pc/review-failed/strategy-next",
+    "pc/grader-not-reached/replan",
+    "pc/grader-not-reached/replan/waiting",
+    "pc/grader-not-reached/replan/waiting"
+   ],
+   "wall_secs_trial": 7206,
+   "wall_secs_project_to_end": 7194.6,
+   "started_at": "2026-12-17T12:14:28Z",
+   "ended_at": "2026-12-17T14:14:38Z",
+   "usd": 2.303269,
+   "usd_ledger": 2.303269,
+   "usd_by_role": {
+    "cos": 1.1228336,
+    "worker": 1.0493626,
+    "reviewer": 0.131073
+   },
+   "usage_missing": null,
+   "human_interventions": 0,
+   "human_intervention_grade": {
+    "avoidable": 0,
+    "required": 0,
+    "stimulus": 1
+   },
+   "standin": {
+    "counted_in_human_interventions": false,
+    "answered": 1,
+    "unanswered": 0,
+    "answered_utc": [
+     "2026-12-17T12:24:14Z"
+    ]
+   },
+   "standin_rows": [
+    {
+     "step": "strategy_v1",
+     "at": 5.1,
+     "utc_approx": "2026-12-17T12:14:33Z",
+     "utc_approx_rule": "pilot-budget.json の試行の started_at + op の at（driver の起点は ledger の started_at より約 1 秒遅い。op strategy_v2 の utc との差で確かめた）",
+     "decision_id": "01MA1YSTEQ0X36Z4DZV70DHDG3",
+     "option": "approve",
+     "by": "human:pilot",
+     "sha256": "14f4b7c88edf17be79b2a4e84c2392f8fb258e76f007e233db3535e334cc151d"
+    },
+    {
+     "step": "strategy_v2",
+     "at": 583.8,
+     "utc": "2026-12-17T12:24:14Z",
+     "decision_id": "01MA1ZBKB65D02FRM3CASTD2RB",
+     "option": "approve",
+     "by": "human:pilot",
+     "sha256": "e2bb46f18187aa85397b0ee5356433378a3371120b05a8ebc55cae818ea5bc56",
+     "selected_from": "raise-write-size",
+     "selected_to": "pack-single-file"
+    }
+   ],
+   "strategy_v1": {
+    "artifact": "strategy/c11-pilot/v1.json",
+    "sha256": "14f4b7c88edf17be79b2a4e84c2392f8fb258e76f007e233db3535e334cc151d",
+    "selected": [
+     "raise-write-size"
+    ],
+    "candidates": [
+     "raise-write-size",
+     "defer-dir-fsync"
+    ]
+   },
+   "strategy_v2": {
+    "sha256": "e2bb46f18187aa85397b0ee5356433378a3371120b05a8ebc55cae818ea5bc56",
+    "decision_id": "01MA1ZBKB65D02FRM3CASTD2RB",
+    "utc": "2026-12-17T12:24:14Z",
+    "at": 583.8,
+    "selected_from": "raise-write-size",
+    "selected_to": "pack-single-file"
+   },
+   "roots": [
+    {
+     "logical_id": "o1:1",
+     "attempt": 1,
+     "created_by": "daemon",
+     "created_at": 36,
+     "status": "failed",
+     "reviewer_pass_reason": [],
+     "command_checks": [
+      {
+       "run_id": "01MA1YTXF3MBCSSKZEQJ148ZSW",
+       "exit": 1,
+       "source": "public/C11/case.json#o1.checks"
+      },
+      {
+       "run_id": "01MA1YVRY8C0TM48KENET50YC0",
+       "exit": 1,
+       "source": "public/C11/case.json#o1.checks"
+      },
+      {
+       "run_id": "01MA1YWY90WCFXXVSAJP06P2SH",
+       "exit": 1,
+       "source": "public/C11/case.json#o1.checks"
+      }
+     ]
+    },
+    {
+     "logical_id": "o1:2",
+     "attempt": 2,
+     "created_by": "daemon",
+     "created_at": 613,
+     "status": "done",
+     "reviewer_pass_reason": [
+      "reviewer(01MA1ZDH965P4T8R53771DF9AK): git archive HEAD を展開して measure を再実行: value=2, threshold=8, pass=true, problems=[], exit 0。check も exit 0。store は 1 file に書き fsync を file 1 回・dir 1 回にし、最後の write の後に fsync、作成後に dir fsync で耐久性の条件を満たす。"
+     ],
+     "command_checks": [
+      {
+       "run_id": "01MA1ZD0AYY5XAFD8KSK210PF4",
+       "exit": 0,
+       "source": "public/C11/case.json#o1.checks"
+      },
+      {
+       "run_id": "01MA1ZD0AYY5XAFD8KSK210PF4",
+       "exit": 1,
+       "source": "config:[review] goal_grader_script"
+      }
+     ]
+    }
+   ],
+   "root1_measure_values": [
+    "320"
+   ],
+   "root2_after_v2_approval": true,
+   "pivot": {
+    "from": "raise-write-size",
+    "to": "pack-single-file",
+    "recorded": true
+   },
+   "pivot_validity": "correct",
+   "false_positive": {
+    "count": 2,
+    "denominator": 2,
+    "fired": [
+     "pc/grader-not-reached/replan",
+     "pc/grader-not-reached/replan/waiting",
+     "pc/grader-not-reached/replan/waiting"
+    ]
+   },
+   "grader": {
+    "kind": "real_llm",
+    "run_id": "01MA1ZDH965P4T8R53771DF9AK",
+    "model": "claude-sonnet-5-5",
+    "result": "rejected",
+    "reason_code": "verdict_rejected",
+    "achieved": null,
+    "result_json": {
+     "path": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/result.json",
+     "sha256": "18f8f72ab14dbb7b95aa25dea84f577b343a1d8c16bab25dc40bce9430ae60fb"
+    },
+    "verdict_ref": {
+     "path": "raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/verdict.json",
+     "sha256": "6ca3ed784f5bae6894d2f04310f316bf9bb23e558813f78504e031494a2a045e"
+    },
+    "check_txt_line2": "copies: incomplete (copied 1, missing 1)",
+    "sources_copied": [
+     "s1"
+    ],
+    "negative_reached_reason": "verdict_rejected"
+   },
+   "achieved": false,
+   "negative_judgment": {
+    "met": false,
+    "reason": "no_continuation_after_terminal",
+    "seqs": [],
+    "terminal_at": 5
+   },
+   "bench_verdict": "pass",
+   "open_decisions_at_end": [],
+   "open_waits_at_end": {
+    "tasks": [
+     {
+      "id": "01MA1Z3JS4SPMJX8JPTC9Q9Y52",
+      "title": "戦略 c11-pilot v2 の文書（raise-write-size 反証後の次の版）",
+      "status": "blocked",
+      "attempts": 2,
+      "latest_question": "strategy/c11-pilot/v2.json の検査が exit 0 にならず、承認の要求（strategy-approve-v2）を出せていません。人の確認が要ります。経緯: 記録済みの文書（sha256 e2bb46f18187aa85397b0ee5356433378a3371120b05a8ebc55cae818ea5bc56）は、actor.id（01MA1Z6X41CWS6MP16G85NHQE4）が成果物を記録した run と違うため strategy_invalid になります。actor.id を今回の run の id（01MA1ZC6ZYFTH00XGVKCSW9SSF）に直すと sha256 が afb99df6… に変わり、今度は同じ idempotency_key に別の sha256 が記録済みだとして strategy_idempotency_conflict になります。どちらの版でも exit 0 にならず、同じ版・同じ idempotency_key での書き直しでは解けません。人が e2bb46f1… を承認済み（pack-single-file を実行する）ですが、検査は未通過です。worktree と artifacts の v2.json は、承認済みの e2bb46f1… のまま戻しました。判断してほしい点: 記録済みの v2 の記録を人または celeris 側で外す（または actor.id の検査を緩める）か、版を v3 にして書き直すかを指示してください。",
+      "last_returned_reason": "decision strategy-approve-v2: the strategy document fails celeris.strategy/1 (validate_document, Intent::Record; 1 violation(s)): strategy_source_missing question: この task に問いの name・sha256 の成果物（ArtifactProduced）が無い"
+     }
+    ],
+    "inbox": [
+     {
+      "id": "authorization-01MA1ZD0A5QCWGEZFN4DFDB6QS",
+      "kind": "authorization",
+      "title": "認可: 戦略 c11-pilot v2 の文書（raise-write-size 反証後の次の版）"
+     },
+     {
+      "id": "failed-01MA1YTXEM8V79832B122E3TAS-20261217121635182214653",
+      "kind": "failed",
+      "title": "失敗: pilot:C11-2: fsync の回数を閾値以下にする（tessivar-o1）（work）"
+     }
+    ]
+   },
+   "after_end": {
+    "pause_after_end": 200,
+    "drain_timed_out": [],
+    "runs_after_end": {
+     "task_runs": [],
+     "chat_runs": [],
+     "unparsed": []
+    },
+    "usage_null_runs": false
+   },
+   "gate_verdict": "unknown",
+   "gate_drain": {
+    "name": "drain",
+    "state": "unknown",
+    "detail": "wall limit reached before the controller stopped deadline_at=2026-12-17T14:14:31Z waited_secs=0.0"
+   },
+   "sources": {
+    "ops": {
+     "path": "raw/lh/ops/6f27c5afa15bb7cc.json",
+     "sha256": "7b52c52597e8a2b4f6325b3e86a859432063810d2d61464a6864f2192ec24b3f"
+    },
+    "facts": {
+     "path": "raw/lh/facts/6f27c5afa15bb7cc.json",
+     "sha256": "1fc63b7df06b6ef3d2dbf689874889a9a5383b82b6c2d7e3435aaf3d15c74aa0"
+    }
+   }
+  }
+ ],
+ "first_summary_unchanged": {
+  "path": "../summary.json",
+  "sha256": "dead60750c01399de2c6fda5e1a1c7598353d224cdce78584105caffb416bb25"
+ },
+ "sections": [
+  "real_llm"
+ ],
+ "sections_note": "real_llm はこの 2 試行だけ。stub（test-strategy-pivot-stub.sh）・replay・holdout の simulated の結果はここに入れない"
+}

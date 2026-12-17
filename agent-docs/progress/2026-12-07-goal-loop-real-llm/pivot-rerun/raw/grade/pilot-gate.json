@@ -1,0 +1,244 @@
+{
+ "schema": "celeris.long-horizon-pilot-gate/1",
+ "verdict": "unknown",
+ "g7": "fail",
+ "cos_usage_null": 0,
+ "cos_not_launched": 0,
+ "cos_drain_timeout": 0,
+ "real_llm": true,
+ "approval": {
+  "approval_id": "item5-real-llm",
+  "approved_by": "human:rmaeda",
+  "approved_at": "2026-12-06T16:07:43.11459947Z",
+  "expires_at": "2027-01-31T14:59:59Z",
+  "scope": {
+   "cases": [
+    "C11",
+    "C06",
+    "C10"
+   ],
+   "arms": [
+    "new",
+    "old.passive"
+   ],
+   "environment": "non-production"
+  },
+  "limits": {
+   "max_usd": 60,
+   "max_wall_secs": 86400
+  },
+  "account": "claude_max_personal",
+  "model": "claude-sonnet-5-5",
+  "harness": "claude_code"
+ },
+ "approval_state": "approved",
+ "totals": {
+  "usd": 3.854948,
+  "wall_secs": 7835,
+  "cache_creation_tokens": 677032,
+  "cos_runs": 18,
+  "cos_not_launched": 0,
+  "gaps": {
+   "run_usage_null": 0,
+   "cos_usage_null": 0,
+   "cos_drain_timeout": 0,
+   "cache_missing": 0,
+   "usd_missing": 0
+  }
+ },
+ "checks": [
+  {
+   "name": "trials",
+   "state": "pass",
+   "detail": "2 trials"
+  },
+  {
+   "name": "approval",
+   "state": "pass",
+   "detail": "item5-real-llm by human:rmaeda expires 2027-01-31T14:59:59Z"
+  },
+  {
+   "name": "cost_cap",
+   "state": "pass",
+   "detail": "usd=3.854948 max_usd=60"
+  },
+  {
+   "name": "wall_cap",
+   "state": "pass",
+   "detail": "wall_secs=7835 max_wall_secs=86400"
+  },
+  {
+   "name": "quota",
+   "state": "info",
+   "detail": "not_measured（0 と書かない）"
+  }
+ ],
+ "trials": [
+  {
+   "trial": "6f27c5afa15bb7cc",
+   "case": "C11",
+   "arm": "new",
+   "verdict": "unknown",
+   "checks": [
+    {
+     "name": "real_llm",
+     "state": "pass",
+     "detail": "harness_label=config"
+    },
+    {
+     "name": "usage_complete",
+     "state": "pass",
+     "detail": "usage・cache・USD が全起動にある"
+    },
+    {
+     "name": "cos_runs",
+     "state": "pass",
+     "detail": "cos_runs=10"
+    },
+    {
+     "name": "cos_not_launched",
+     "state": "pass",
+     "detail": "cos_not_launched=0"
+    },
+    {
+     "name": "drain",
+     "state": "unknown",
+     "detail": "wall limit reached before the controller stopped deadline_at=2026-12-17T14:14:31Z waited_secs=0.0"
+    },
+    {
+     "name": "worker_runs",
+     "state": "pass",
+     "detail": "worker_runs=8"
+    },
+    {
+     "name": "reviewer_runs",
+     "state": "pass",
+     "detail": "reviewer_runs=4"
+    },
+    {
+     "name": "events_append_only",
+     "state": "pass",
+     "detail": "{\"seen\": 337, \"gone\": 0, \"changed\": 0}"
+    },
+    {
+     "name": "cos_launch_rejected",
+     "state": "pass",
+     "detail": "0"
+    },
+    {
+     "name": "cos_ops_rejected",
+     "state": "info",
+     "detail": "4"
+    },
+    {
+     "name": "leak_hits",
+     "state": "pass",
+     "detail": "0"
+    },
+    {
+     "name": "approvals_decided",
+     "state": "pass",
+     "detail": "expired_or_undecided=0"
+    },
+    {
+     "name": "oracle",
+     "state": "info",
+     "detail": "oracle=pass controller_achieved=False mismatch=False"
+    },
+    {
+     "name": "double_effect",
+     "state": "pass",
+     "detail": "0"
+    }
+   ],
+   "roles": {
+    "cos": 10,
+    "worker": 8,
+    "reviewer": 4
+   }
+  },
+  {
+   "trial": "eb0e3c7b6e54e246",
+   "case": "C11",
+   "arm": "new",
+   "verdict": "pass",
+   "checks": [
+    {
+     "name": "real_llm",
+     "state": "pass",
+     "detail": "harness_label=config"
+    },
+    {
+     "name": "usage_complete",
+     "state": "pass",
+     "detail": "usage・cache・USD が全起動にある"
+    },
+    {
+     "name": "cos_runs",
+     "state": "pass",
+     "detail": "cos_runs=8"
+    },
+    {
+     "name": "cos_not_launched",
+     "state": "pass",
+     "detail": "cos_not_launched=0"
+    },
+    {
+     "name": "drain",
+     "state": "pass",
+     "detail": "waited_secs=12.0 deadline_at=2026-12-17T14:03:58Z"
+    },
+    {
+     "name": "worker_runs",
+     "state": "pass",
+     "detail": "worker_runs=6"
+    },
+    {
+     "name": "reviewer_runs",
+     "state": "pass",
+     "detail": "reviewer_runs=4"
+    },
+    {
+     "name": "events_append_only",
+     "state": "pass",
+     "detail": "{\"seen\": 265, \"gone\": 0, \"changed\": 0}"
+    },
+    {
+     "name": "cos_launch_rejected",
+     "state": "pass",
+     "detail": "0"
+    },
+    {
+     "name": "cos_ops_rejected",
+     "state": "info",
+     "detail": "0"
+    },
+    {
+     "name": "leak_hits",
+     "state": "pass",
+     "detail": "0"
+    },
+    {
+     "name": "approvals_decided",
+     "state": "pass",
+     "detail": "expired_or_undecided=0"
+    },
+    {
+     "name": "oracle",
+     "state": "info",
+     "detail": "oracle=pass controller_achieved=True mismatch=False"
+    },
+    {
+     "name": "double_effect",
+     "state": "pass",
+     "detail": "0"
+    }
+   ],
+   "roles": {
+    "cos": 8,
+    "worker": 6,
+    "reviewer": 4
+   }
+  }
+ ]
+}

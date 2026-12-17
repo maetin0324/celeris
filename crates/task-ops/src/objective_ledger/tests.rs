@@ -650,7 +650,10 @@ fn decision_loop_objective_ledger_triage_marks_a_decided_failure() {
             ),
         );
         for key in [&first, &second] {
-            assert_eq!(candidates(&s, "failed", key, 30), [expected.clone()]);
+            assert_eq!(
+                candidates(&s, "failed", key, 30),
+                std::slice::from_ref(&expected)
+            );
         }
         // 違う失敗と、ほかの案件の同じ失敗は判断済みでない。
         let (_, new) = failed(&s, new_task(p, Status::Failed, "t3"), "build failed", 20);

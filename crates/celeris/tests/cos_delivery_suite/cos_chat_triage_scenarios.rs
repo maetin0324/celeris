@@ -11,11 +11,11 @@ use time::OffsetDateTime;
 
 use crate::webhook::{Hook, hook};
 
-fn at() -> OffsetDateTime {
+pub(crate) fn at() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("clock")
 }
 
-fn config() -> NotifyConfig {
+pub(crate) fn config() -> NotifyConfig {
     NotifyConfig {
         web_base_url: Some("http://127.0.0.1:7720/".into()),
         ..Default::default()
@@ -38,7 +38,7 @@ const LEGACY: [NotificationKind; 12] = [
     NotificationKind::PlanApproval,
 ];
 
-fn view(dir: &std::path::Path) -> task_ops::view::ViewContext {
+pub(crate) fn view(dir: &std::path::Path) -> task_ops::view::ViewContext {
     task_ops::view::ViewContext {
         workspace_roots: task_core::local_machine::WorkspaceRoots::new(dir.into(), None),
         retry_backoff_base: std::time::Duration::from_secs(1),
@@ -90,7 +90,7 @@ async fn tick(
     true
 }
 
-fn question_task(store: &SqliteStore, title: &str) -> Task {
+pub(crate) fn question_task(store: &SqliteStore, title: &str) -> Task {
     let id = TaskId::new();
     let now = OffsetDateTime::now_utc();
     let task = Task {
@@ -154,8 +154,13 @@ fn question_task(store: &SqliteStore, title: &str) -> Task {
     task
 }
 
-/// Ingest the derived `question-<task>` wait and claim its escalation outbox row.
-fn escalate(store: &SqliteStore, db: &std::path::Path, task: &Task, summary: &str) -> String {
+/// Ingest the derived `question-<task>` wait; returns the CoS inbox item.
+pub(crate) fn ingest(
+    store: &SqliteStore,
+    db: &std::path::Path,
+    task: &Task,
+    summary: &str,
+) -> String {
     // The revision is the derived item's `created_at`, as the dispatcher's intake keys it.
     let dir = db.parent().expect("dir");
     let derived =
@@ -179,14 +184,19 @@ fn escalate(store: &SqliteStore, db: &std::path::Path, task: &Task, summary: &st
     store
         .cos_triage_ingest_batch("events", &task.id.to_string(), &[source], at())
         .expect("ingest");
-    let item: String = rusqlite::Connection::open(db)
+    rusqlite::Connection::open(db)
         .expect("db")
         .query_row(
             "SELECT id FROM cos_inbox_items WHERE source_key=?1",
             [format!("question-{}", task.id)],
             |r| r.get(0),
         )
-        .expect("item");
+        .expect("item")
+}
+
+/// Ingest the wait of `task` and claim its escalation outbox row.
+fn escalate(store: &SqliteStore, db: &std::path::Path, task: &Task, summary: &str) -> String {
+    let item = ingest(store, db, task, summary);
     let packet = serde_json::json!({
         "summary": summary,
         "options": [{"key": "reply", "label": "web で回答"}],

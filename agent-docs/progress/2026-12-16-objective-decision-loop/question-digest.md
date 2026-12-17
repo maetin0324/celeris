@@ -32,13 +32,16 @@ WU record は code を変えず、段 api の統合の後の HEAD で検査を�
 
 | 検査 | 結果 |
 |---|---|
-| `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` | RESULT_TEST_AFFECTED |
-| `cargo clippy --workspace --all-targets -- -D warnings` | RESULT_CLIPPY |
-| `cargo fmt --all -- --check` | RESULT_FMT |
-| `cargo nextest run -p task-api -p celeris -p task-core -p task-dispatch --no-fail-fast -E 'test(/decision_loop_question_/)'` | RESULT_QUESTION |
-| `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check`（文書の検査 3 本） | RESULT_DOCS |
-| `! grep -rn 'select_routes_batch' crates/ config/ docs/` | RESULT_GREP |
-| 範囲 check `sh "$CELERIS_WU_SCOPE_PATHS"` | RESULT_SCOPE |
+| `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` | exit 0（19:15〜19:34 UTC、1150 秒、load 約 14）。nextest `9391 tests run: 9391 passed (17 slow), 35 skipped`。doc test 14 crate とも `test result: ok`。repo-health `verdict=pass exit=0 fail_grade=0 new=3 worsened=1`、`repo_health_gate: all checks passed`。web の tsc と unit `108 files / 777 tests passed`。`test-ts-verify: 20 passed, 0 failed`。末尾に scratch の `.trash-*` を消せない `rm: Permission denied` が 3 行出たが exit は 0 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0（107 秒） |
+| `cargo fmt --all -- --check` | exit 0 |
+| `cargo nextest run -p task-api -p celeris -p task-core -p task-dispatch --no-fail-fast -E 'test(/decision_loop_question_/)'` | exit 0。`24 tests run: 24 passed, 5677 skipped` |
+| `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check`（文書の検査 3 本） | 3 本とも exit 0（`check-doc-links: ok`、`check-adr-numbers: ok (504 files)`、`progress-index --check: ok`）。`check-doc-layout.sh scripts/dev/docs-layout.tsv`（`ok`）と `check-architecture-map.py`（`OK: 1201 件`）も通った |
+| `! grep -rn 'select_routes_batch' crates/ config/ docs/` | exit 0（該当なし）。`grep -rn oldest_unsent_daily crates/` も 0 件 |
+| 範囲 check `sh "$CELERIS_WU_SCOPE_PATHS"` | exit 0。変更 path は ADR とこの記録の 2 file だけ |
+
+repo-health の `new=3 worsened=1` は fail 級ではない（`fail_grade=0`。中身は調べていない。authz-split の close の時点は `new=2 worsened=1`）。
+この表を書いた record の commit だけが検査の後にあり、変えたのはこの記録だけ（code は同じ）。
 
 ## 受け入れ条件ごとの証拠（task の受け入れ条件 0〜3）
 

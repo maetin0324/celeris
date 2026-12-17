@@ -363,6 +363,7 @@ name = "celeris"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "celeris-campaign",
  "celeris-credentiald",
  "celeris-mcp",
@@ -389,6 +390,7 @@ dependencies = [
  "tokio",
  "toml",
  "toml_edit",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "ulid",

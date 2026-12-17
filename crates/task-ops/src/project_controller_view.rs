@@ -201,6 +201,18 @@ pub fn wait_details(decision: &ProjectControllerDecision) -> Vec<String> {
     out
 }
 
+/// 最後の判断の効果が `open_escalation` なら、その category の再開の条件の文（task-core の
+/// [`task_core::project_wake::resume_note`]。dispatcher の問いの通知と同じ文）。category か文が空なら `None`、
+/// 他の効果（TS の `wait` など）も `None`。画面はこの文を出すだけで判定しない（ADR 2026-11-04-project-controller D8）。
+pub fn wait_resume_note(decision: &ProjectControllerDecision) -> Option<String> {
+    if json_kind(&decision.effect_json, "/kind").as_deref() != Some("open_escalation") {
+        return None;
+    }
+    let category = json_kind(&decision.effect_json, "/category").filter(|c| !c.is_empty())?;
+    let note = task_core::project_wake::resume_note(&category);
+    (!note.is_empty()).then(|| note.to_owned())
+}
+
 fn authority(store: &SqliteStore, project: &str, now: OffsetDateTime) -> ControllerAuthority {
     let verdict = store.authority_check(
         project,
@@ -278,6 +290,7 @@ pub fn summary(
             details: last.map(wait_details).unwrap_or_default(),
             decision_id: last.map(|d| d.id.clone()),
             decided_at: last.map(|d| d.created_at.clone()),
+            resume_note: last.and_then(wait_resume_note),
         }),
         ControllerPhase::Active | ControllerPhase::Achieved => None,
     };
@@ -310,4 +323,159 @@ pub fn summary(
         }),
         retention: store.retention_project_counts(&snapshot.project.id)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    //! `summary.waiting.resume_note`（ADR 2026-12-07-controller-wait-resume-note）。再開の条件の文は dispatcher の
+    //! 問いの通知の本文にしか無く、`GET …/controller` の試験（task-api の `project_controller.rs`）は `kind`・
+    //! `details` しか見ないので、文が task-core の 1 つの関数から写ること・問いでない判断に文が付かないことをここで固定する。
+    use super::*;
+    use serde_json::json;
+    use task_core::project_wake::{ControllerMode, EffectState};
+    use task_core::{Project, ProjectStatus};
+
+    fn store_with_project() -> (SqliteStore, ProjectId) {
+        let store = SqliteStore::open_in_memory().expect("store");
+        let now = OffsetDateTime::now_utc();
+        let project = Project {
+            auto_advance: false,
+            slug: None,
+            archived_at: None,
+            paused_from: None,
+            id: ProjectId::new(),
+            title: "p".into(),
+            request: "r".into(),
+            status: ProjectStatus::Active,
+            workspace: None,
+            created_at: now,
+            updated_at: now,
+        };
+        store.project_create(&project).expect("project");
+        (store, project.id)
+    }
+
+    fn decision(
+        project: ProjectId,
+        rule: &str,
+        record: Value,
+        effect: Value,
+    ) -> ProjectControllerDecision {
+        ProjectControllerDecision {
+            id: "pcd-1".into(),
+            project_id: project.to_string(),
+            based_on_revision: 1,
+            human_epoch: 0,
+            snapshot_sha256: String::new(),
+            request_sha256: String::new(),
+            generation_id: None,
+            mode: ControllerMode::Enabled,
+            proposal_json: record.to_string(),
+            validation: rule.into(),
+            effect_json: effect.to_string(),
+            effect_state: EffectState::Applied,
+            effect_ref: None,
+            progress_epoch: 0,
+            created_at: "2026-12-07T00:00:00Z".into(),
+            applied_at: None,
+        }
+    }
+
+    fn escalation(category: &str) -> Value {
+        json!({"kind": "open_escalation", "question_key": "q1", "category": category, "summary": "s"})
+    }
+
+    /// `summary()` が組んだ `waiting`（phase は `phase`、最後の判断は `last`）。
+    fn waiting(
+        store: &SqliteStore,
+        project: ProjectId,
+        phase: ControllerPhase,
+        last: &ProjectControllerDecision,
+    ) -> ControllerWaitReason {
+        let mut state = task_core::store::project_controller_default_state(
+            &project.to_string(),
+            "2026-12-07T00:00:00Z",
+        );
+        state.phase = phase;
+        summary(
+            store,
+            project,
+            &state,
+            Some(last),
+            &[],
+            &BudgetLimits::default(),
+            OffsetDateTime::now_utc(),
+        )
+        .expect("summary")
+        .waiting
+        .expect("waiting")
+    }
+
+    #[test]
+    fn waiting_resume_note_open_escalation_is_the_task_core_text() {
+        let (store, project) = store_with_project();
+        for (rule, category) in [
+            ("pc/ts/escalate", "root_failed"),
+            ("pc/ts/escalate", "objective_change"),
+            ("pc/guard/ttl", "guard_ttl"),
+            ("pc/guard/same-failure", "guard_same-failure"),
+            ("pc/guard/invalid-proposals", "guard_invalid-proposals"),
+        ] {
+            let last = decision(project, rule, json!({}), escalation(category));
+            let w = waiting(&store, project, ControllerPhase::Blocked, &last);
+            let expected = task_core::project_wake::resume_note(category);
+            assert!(!expected.is_empty(), "{category}");
+            assert_eq!(w.resume_note.as_deref(), Some(expected), "{category}");
+        }
+        // 人への問いの文は通知の本文と同じ（task-dispatch の goal_loop の試験が同じ文を受信箱の行で読む）。
+        let last = decision(
+            project,
+            "pc/ts/escalate",
+            json!({}),
+            escalation("root_failed"),
+        );
+        assert_eq!(
+            waiting(&store, project, ControllerPhase::Blocked, &last)
+                .resume_note
+                .as_deref(),
+            Some(
+                "人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。"
+            )
+        );
+    }
+
+    #[test]
+    fn waiting_resume_note_is_none_for_wait_guard_budget_and_empty_category() {
+        let (store, project) = store_with_project();
+        // TS の `wait`（効果なし）。
+        let wait = decision(
+            project,
+            "pc/ts/wait",
+            json!({"proposal": {"action": {"kind": "wait", "waiting_on": [{"kind": "task", "note": "n"}]}}}),
+            json!({"kind": "none"}),
+        );
+        let w = waiting(&store, project, ControllerPhase::Waiting, &wait);
+        assert_eq!(w.kind, "wait");
+        assert_eq!(w.resume_note, None);
+        // 日次予算の guard は問いを開くが、期限は通知の要約が書くので文は空 → `None`。
+        let budget = decision(
+            project,
+            "pc/guard/budget",
+            json!({"guard": "budget", "detail": {"kind": "tokens"}}),
+            escalation("guard_budget"),
+        );
+        let w = waiting(&store, project, ControllerPhase::Waiting, &budget);
+        assert_eq!(w.kind, "guard");
+        assert_eq!(w.resume_note, None);
+        // category が空の問いは文を決めない。
+        let empty = decision(project, "pc/ts/escalate", json!({}), escalation(""));
+        assert_eq!(
+            waiting(&store, project, ControllerPhase::Blocked, &empty).resume_note,
+            None
+        );
+        // 人の pause も最後の判断の効果だけで決まる（問いでなければ `None`）。
+        let w = waiting(&store, project, ControllerPhase::Paused, &wait);
+        assert_eq!(w.kind, "paused");
+        assert_eq!(w.resume_note, None);
+    }
 }

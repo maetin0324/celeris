@@ -44,6 +44,12 @@ toml_edit = "0.22"
 
 [dev-dependencies]
 celeris-campaign = { path = "../campaign" }
+# ADR 2026-12-07-goal-loop-human-ops-e2e-harness: the human-ops E2E drives the dispatcher's
+# wall clock and controller tick (`task_dispatch::dispatcher::test_hooks::e2e`) and calls the
+# API router in-process (`oneshot`).
+task-dispatch = { path = "../task-dispatch", features = ["test-clock"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
 routing-eval = { path = "../routing-eval" }
 serde_json = "1"
 tempfile = "3"

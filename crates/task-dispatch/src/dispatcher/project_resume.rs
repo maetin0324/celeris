@@ -120,23 +120,6 @@ fn classify(
     }
 }
 
-/// 止まった案件の notice の末尾: 何で再開するか。
-pub(crate) fn resume_note(category: &str) -> &'static str {
-    match category {
-        "guard_budget" => "",
-        "guard_ttl" => {
-            "外からの応答が来ると自動で再評価します。人が controller の mode を置き直しても再開します。"
-        }
-        "guard_same-failure" => {
-            "人が案件を操作するか、失敗した root が完了すると自動で再評価します。"
-        }
-        _ if category.starts_with("guard_") => {
-            "人が controller の mode を置き直すまで判断しません。"
-        }
-        _ => "人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。",
-    }
-}
-
 fn wake_keys(wakes: &[&ProjectWake]) -> Value {
     json!(
         wakes

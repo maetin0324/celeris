@@ -15,13 +15,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use support::human_ops::{approve_roadmap, outcome, project_row, reached_grader};
 use support::script_compare::{LONG_DEADLINE, dist_bundle, start_code, start_policy};
 use task_core::project_proposal::{
     self as pp, ProjectAction, ProjectSnapshot, ProposalViolation, SnapshotController,
     SnapshotDecision, SnapshotLimits,
 };
 use task_core::store::{IdempotencyLookup, SqliteStore};
-use task_core::{Event, Project, ProjectId, ProjectStatus, RepoId, StoreError, TaskId, Trigger};
+use task_core::{Event, ProjectId, ProjectStatus, RepoId, StoreError, TaskId, Trigger};
 use task_dispatch::script_policy::PolicyScript;
 use task_ops::project_snapshot::{self as ps, SnapshotContext};
 use time::OffsetDateTime;
@@ -62,23 +63,6 @@ enum Applied {
     Recorded(String),
 }
 
-fn project_row(request: &str, title: &str) -> Project {
-    let now = OffsetDateTime::now_utc();
-    Project {
-        auto_advance: false,
-        slug: None,
-        archived_at: None,
-        paused_from: None,
-        id: ProjectId::new(),
-        title: title.into(),
-        request: request.into(),
-        status: ProjectStatus::Active,
-        workspace: None,
-        created_at: now,
-        updated_at: now,
-    }
-}
-
 impl Harness {
     fn new(test: &'static str, request: &str) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -111,40 +95,17 @@ impl Harness {
 
     /// root の Outcome に、check-verdict を通った grader の判定（`reached`）を置く。
     fn grade(&mut self, root: TaskId, outcome: &str) {
-        self.graders.push((
-            root,
-            pp::SnapshotGrader {
-                outcome_id: outcome.into(),
-                result: pp::GRADER_REACHED.into(),
-                reason_code: None,
-                verdict_sha256: pp::sha256_hex(&format!("{root}:{outcome}")),
-                verdict_ref: format!("artifact:{root}/goal-grader/{outcome}/verdict.json"),
-                not_reached: Vec::new(),
-            },
-        ));
+        self.graders.push((root, reached_grader(root, outcome)));
     }
 
     /// 人が依頼文の block と同じ Outcome の Roadmap を承認する（人の到達の記録は Roadmap の Outcome にだけ書ける）。
     fn approve_roadmap(&self) {
-        let pid = self.project.to_string();
-        let now = OffsetDateTime::now_utc();
-        let spec = |id: &str, acceptance: &[&str], depends_on: &[&str]| {
-            task_core::roadmap::RoadmapOutcomeSpec {
-                id: id.into(),
-                title: id.into(),
-                acceptance: acceptance.iter().map(|a| (*a).to_owned()).collect(),
-                priority: 0,
-                depends_on: depends_on.iter().map(|d| (*d).to_owned()).collect(),
-                dropped: false,
-                checks: Vec::new(),
-            }
-        };
-        let input = task_core::roadmap::RoadmapProposalInput {
-            base_version: None,
-            change_reason: "e2e".into(),
-            outcomes: vec![
-                spec("o1", &["計測 script が 3 回の反復で同じ値を出す"], &[]),
-                spec(
+        approve_roadmap(
+            &self.store,
+            self.project,
+            vec![
+                outcome("o1", &["計測 script が 3 回の反復で同じ値を出す"], &[]),
+                outcome(
                     "o2",
                     &[
                         "報告に p50 と p95 の表がある",
@@ -153,14 +114,9 @@ impl Harness {
                     &["o1"],
                 ),
             ],
-        };
-        self.store
-            .write_tx::<_, task_core::store::RoadmapWriteError, _>(|tx| {
-                let v = SqliteStore::roadmap_propose_tx(tx, &pid, &input, "sha", "human:e2e", now)?;
-                SqliteStore::roadmap_decide_tx(tx, &pid, v.version, true, None, "human:e2e", now)?;
-                Ok(())
-            })
-            .expect("roadmap");
+            "human:e2e",
+            OffsetDateTime::now_utc(),
+        );
     }
 
     /// 人の到達の記録（`POST …/roadmap/outcomes/{oid}/status` と同じ `check_status` → `record_status_tx`）。

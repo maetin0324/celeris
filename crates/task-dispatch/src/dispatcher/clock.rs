@@ -1,12 +1,12 @@
-//! dispatcher の時計（試験は `test_hooks.now` / `test_hooks.policy_clock` で差し替える）。
+//! dispatcher の時計（試験は `test_hooks.now` / `test_hooks.policy_clock` で差し替える。`now` は feature `test-clock` でも有効）。
 
 use super::*;
 
 impl Dispatcher {
     pub(super) fn now_utc(&self) -> OffsetDateTime {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-clock"))]
         if let Some(clock) = &self.test_hooks.now {
-            return *clock.lock().expect("test clock mutex");
+            return *clock.lock().unwrap_or_else(|e| e.into_inner());
         }
         OffsetDateTime::now_utc()
     }

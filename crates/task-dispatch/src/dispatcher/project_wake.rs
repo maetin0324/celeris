@@ -863,7 +863,7 @@ impl Pass<'_> {
         let title = format!("案件 {project} の controller が人の判断を待っています（{category}）");
         let body = format!(
             "{summary}。controller の phase は blocked です。{}問いの key: {question_key}",
-            super::project_resume::resume_note(category)
+            task_core::project_wake::resume_note(category)
         );
         self.store
             .project_controller_escalate(

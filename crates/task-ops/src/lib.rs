@@ -54,6 +54,8 @@ pub mod matching;
 pub mod memory;
 pub mod milestone_review;
 pub mod notify_feed;
+/// ADR 2026-12-16-objective-decision-loop D2・付記 A3・A5: 目的ごとの CoS の判断の読み取りと、受信箱の件との照合。
+pub mod objective_ledger;
 pub mod op_writes;
 /// ADR-0074 D2（Phase F3 途中確認）: 工程の後の途中確認（`awaiting_human`）の判定と人の操作。
 pub mod phase_gate;

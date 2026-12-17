@@ -837,6 +837,7 @@ pub(crate) fn reserved(
         .unwrap_or("");
     let input = task_ops::triage_match::MatchInput {
         source_kind,
+        source_key: source.map_or("", |s| s.id.as_str()),
         title: source.map_or("", |s| s.title.as_str()),
         body,
         project_id: source.and_then(|s| s.project_id.as_deref()),

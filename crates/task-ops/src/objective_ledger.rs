@@ -6,7 +6,8 @@
 //! - 指紋を組み立てるのは [`fingerprint_of`] だけ。鍵は既存のもの（D2）で、ここで新しい識別子を作らない。
 //! - store を読むのは [`item_fingerprints`]・[`item_objectives`]（受信箱の件の照合。`triage_match` が呼ぶ）と
 //!   [`review_due_lines`]（定期の見直しの節。`cos_chat::review` が呼ぶ）、両方が使う [`evidence_scopes`]、
-//!   CoS の retry の門（`task_api::cos::goal_guard`。付記 A9）が呼ぶ [`adopted_lineage_contains`] だけ。
+//!   CoS の retry の門（`task_api::cos::goal_guard`。付記 A9）が呼ぶ [`adopted_lineage_contains`]、人への質問の門
+//!   （`task_api::cos::inbox` の escalate。付記 A12-4）が呼ぶ [`question_settled`] だけ。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -240,6 +241,59 @@ pub struct ItemObjectives {
     pub decided: Vec<ObjectiveDecision>,
     /// 件の出来事が当たった、または件の出来事に答えていて期限の来た保留。
     pub due: Vec<DueReevaluation>,
+}
+
+/// 付記 A12-4: 人への質問を断る、目的の今の判断。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettledObjective {
+    /// 今の判断が `close`・`reject`。
+    Decided(ObjectiveDecision),
+    /// 今の判断が `hold` で、その再評価がまだ来ていない（[`due_reevaluations`] が返さない）。
+    Held(ObjectiveDecision),
+}
+
+/// 付記 A12-4 の純粋な部分: `objective_key` への人への質問を断るか。今の判断が `close`・`reject` なら断り、`hold` なら
+/// 再評価が来ているとき（[`due_reevaluations`] がその鍵を返すとき）だけ通す。判断の無い鍵・`integrate`・`adopt` は通す。
+pub fn settled_objective(
+    decisions: &[ObjectiveDecision],
+    objective_key: &str,
+    occurrences: &[Occurrence],
+    now: OffsetDateTime,
+) -> Option<SettledObjective> {
+    let current = latest_by_key(decisions).get(objective_key).copied()?;
+    match current.entry.kind {
+        Kind::Close | Kind::Reject => Some(SettledObjective::Decided(current.clone())),
+        Kind::Hold => {
+            let due = due_reevaluations(decisions, occurrences, now);
+            let reevaluated = due.iter().any(|d| d.hold.id == current.id);
+            (!reevaluated).then(|| SettledObjective::Held(current.clone()))
+        }
+        Kind::Integrate | Kind::Adopt => None,
+    }
+}
+
+/// 付記 A12-4: 案件 `project_id` の判断を読み、受信箱の件（[`item_fingerprints`] と同じ `source_kind`・`source_key`）の
+/// 出来事を再評価の材料にして [`settled_objective`] を返す。読むだけで何も書かない。
+pub fn question_settled(
+    store: &SqliteStore,
+    project_id: &str,
+    objective_key: &str,
+    source_kind: &str,
+    source_key: &str,
+    now: OffsetDateTime,
+) -> Result<Option<SettledObjective>, StoreError> {
+    let decisions = list_for_project(store, project_id)?;
+    let occurrences: Vec<Occurrence> = item_fingerprints(store, source_kind, source_key)?
+        .into_iter()
+        .filter(|o| o.project_id == project_id)
+        .map(|o| o.occurrence)
+        .collect();
+    Ok(settled_objective(
+        &decisions,
+        objective_key,
+        &occurrences,
+        now,
+    ))
 }
 
 /// 付記 A3 の純粋な部分: 件の出来事を、案件ごとの判断（書いた順）と照合する。

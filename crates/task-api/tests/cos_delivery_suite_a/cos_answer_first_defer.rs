@@ -107,14 +107,14 @@ fn escalate(key: &str, task: &task_core::Task, recommended: &str, reserved: &[&s
         "reason": "欠測のまま閉じるかは研究上の判断、案 3 は枠を超える",
         "policy_version": "1",
         "confidence": 0.9,
-        "escalation": {
+        "escalation": common::cos_ops::for_human(json!({
             "to": "human", "summary": "測り直しの終え方を決めてください",
             "options": options(),
             "recommended": recommended,
             "reserved_options": reserved,
             "recommendation_reason": "予約 0.167 node-h で上限 20 の内側に収まる",
             "web_path": format!("/tasks/{}", task.id),
-        },
+        })),
     })
 }
 

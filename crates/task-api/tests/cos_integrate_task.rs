@@ -492,7 +492,7 @@ async fn cos_integrate_task_failure_escalates_the_request_to_a_person() {
                 "k-esc-2",
                 "r2",
                 "escalate",
-                json!({"escalation": {
+                json!({"escalation": common::cos_ops::for_human(json!({
                     "to": "human", "summary": "integrate task が失敗した統合の依頼",
                     "reserved_options": item["options"].as_array().expect("options").iter()
                         .map(|o| o["key"].clone()).collect::<Vec<_>>(),
@@ -501,7 +501,7 @@ async fn cos_integrate_task_failure_escalates_the_request_to_a_person() {
                     "recommended": null,
                     "recommendation_reason": "衝突の解き方を人が決める",
                     "web_path": format!("/tasks/{}", fx.original.id),
-                }}),
+                }))}),
             ),
             &headers,
         ),

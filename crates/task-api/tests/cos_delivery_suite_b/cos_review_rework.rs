@@ -335,7 +335,7 @@ async fn review_rework_stops_at_the_limit_and_on_a_repeated_rejection() {
                 "reason": "自動の開き直しが上限の 2 回に達した",
                 "policy_version": "1",
                 "confidence": 0.9,
-                "escalation": {
+                "escalation": common::cos_ops::for_human(json!({
                     "to": "human", "summary": "reviewer の差し戻しで 3 回目の失敗。自動の開き直しは上限",
                     "options": [{"key": "reopen", "label": "開き直す", "detail": "同じ task をもう一度実行する"},
                                 {"key": "cancel", "label": "諦める", "detail": "task を取り消す"}],
@@ -343,7 +343,7 @@ async fn review_rework_stops_at_the_limit_and_on_a_repeated_rejection() {
                     "reserved_options": ["reopen", "cancel"],
                     "recommendation_reason": "上限を超えたので人が決める",
                     "web_path": format!("/tasks/{}", task.id)
-                }
+                }))
             }),
         )
         .await;

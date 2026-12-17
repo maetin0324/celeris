@@ -27,6 +27,9 @@ const HUMAN_FIELDS: [&str; 7] = [
     "urgency",
 ];
 
+/// The fields typed as enums (`OnNoAnswer`・`Urgency`): an unknown value is a body error.
+const ENUM_FIELDS: [&str; 2] = ["on_no_answer", "urgency"];
+
 struct Fixture {
     env: TestEnv,
     app: axum::Router,
@@ -175,6 +178,11 @@ async fn decision_loop_question_packet_requires_every_human_field() {
                 Some(blank) => packet[*field] = blank.clone(),
             }
             let resp = f.resolve(&item, &format!("k-{n}-{m}"), packet).await;
+            if value.is_some() && ENUM_FIELDS.contains(field) {
+                // A blank is not one of the values; the body itself is refused.
+                assert_problem(&resp, 422, "validation");
+                continue;
+            }
             assert_problem(&resp, 422, "cos_escalation_invalid");
             assert!(
                 problem_detail(&resp).contains(&format!("escalation.{field}")),
@@ -196,7 +204,8 @@ async fn decision_loop_question_packet_requires_every_human_field() {
         resp.text()
     );
     // Refused packets leave the item to be judged again; the complete one escalates it.
-    let resp = f.resolve(&item, "k-complete", human_packet(&web)).await;
+    let expected = human_packet(&web);
+    let resp = f.resolve(&item, "k-complete", expected.clone()).await;
     assert_eq!(resp.status.as_u16(), 200, "{}", resp.text());
     let id = resp.json()["notification_id"]
         .as_str()
@@ -208,7 +217,6 @@ async fn decision_loop_question_packet_requires_every_human_field() {
         })
         .expect("outbox");
     let sent: Value = serde_json::from_str(&raw).expect("json body");
-    let expected = human_packet(&web);
     for field in HUMAN_FIELDS {
         assert_eq!(sent[field], expected[field], "{field} reaches the outbox");
     }
@@ -225,7 +233,7 @@ async fn decision_loop_question_packet_rejects_malformed_fields() {
         ("objective_key", json!("task:01ABC"), "objective_key"),
         ("deadline_at", json!("tomorrow"), "deadline_at"),
         ("deadline_at", json!(past), "deadline_at"),
-        ("on_no_answer", json!("later"), "on_no_answer"),
+        ("on_no_answer", json!("later"), "unknown variant"),
     ];
     for (n, (field, value, named)) in cases.into_iter().enumerate() {
         let mut packet = human_packet(&web);

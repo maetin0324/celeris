@@ -104,6 +104,7 @@ CoS は案件の thread（`project`）と統括の thread（`general`）の両�
 
 - `human-table repro: 人限定の操作の表の試験 decision_loop_authz_human_only_table ほか 3 件（統括 thread の CoS の本番設定・昇格・account.limit_set と両 thread の standing rule の追加が通り、直す前の code で落ちる）`
 - `human-table fix: 対象の案件が決まらない分類のある操作を global の台帳で判定し、standing_rule.create を human_required に分類する`
+- `human-table fix（2）: script_generation_e2e の CoS の mode 切替の拒否の期待を門の production_requires_human に直す`
 
 ## 証拠（提出時の HEAD で実行）
 
@@ -118,7 +119,14 @@ CoS は案件の thread（`project`）と統括の thread（`general`）の両�
 
 ## 全体の検査
 
-（提出時に追記）
+- `bash scripts/dev/test-affected.sh`（fix の commit の後）→ exit 100、6688 run、6687 passed、1 failed
+  （`celeris::script_generation_e2e script_generation_e2e_switch_error_rollback_restart`。統括 thread の CoS の script の mode の
+  切替が、dispatch の 403 `script_mode_requires_human` より先に門の 422 `production_requires_human` で断られるようになった）。
+  web の typecheck・unit（108 files）と repo-health（verdict=pass）は通った。
+- 試験の期待を 422 `production_requires_human` に直し（断られることと rejected の記録は変えていない）、
+  `cargo nextest run -p celeris --test script_generation_e2e` → 1 passed。test-affected の全体は直した後に流し直していない（未確認。
+  壁時計の残りが足りない）。
+- workspace の `cargo clippy --workspace --all-targets` は流していない（`clippy -p task-api --all-targets` は exit 0）。
 
 ## 未解決事項
 

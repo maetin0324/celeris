@@ -404,3 +404,33 @@ pub fn adopt_task_into_project(env: &TestEnv, thread: &str, path: &str) {
         })
         .expect("task project");
 }
+
+/// ADR 2026-12-16-objective-decision-loop D5・付記 A12-4: fills the fields every `to = human`
+/// escalation must carry (and each option's `consequence`) where the fixture left them out, so the
+/// fixtures about other rules keep passing the packet check. A packet to the operator is unchanged.
+pub fn for_human(mut packet: Value) -> Value {
+    if packet["to"] != "human" {
+        return packet;
+    }
+    let defaults = json!({
+        "background": "依頼の task が人の判断を待って止まっている",
+        "on_answer": "task が選ばれた方法で再開する",
+        "objective_key": "goal:fixture",
+        "decide_now_reason": "人だけが決められ、決めないと task が進まない",
+        "deadline_at": "2099-01-01T00:00:00Z",
+        "on_no_answer": "hold",
+        "urgency": "daily",
+    });
+    for (field, value) in defaults.as_object().into_iter().flatten() {
+        if packet.get(field).is_none_or(Value::is_null) {
+            packet[field] = value.clone();
+        }
+    }
+    for option in packet["options"].as_array_mut().into_iter().flatten() {
+        if option.get("consequence").is_none_or(Value::is_null) {
+            let key = option["key"].as_str().unwrap_or_default().to_owned();
+            option["consequence"] = json!(format!("{key} の方法で task が進む"));
+        }
+    }
+    packet
+}

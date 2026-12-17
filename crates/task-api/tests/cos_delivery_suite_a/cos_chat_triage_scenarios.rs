@@ -498,7 +498,7 @@ async fn cos_chat_triage_b_escalates_human_matters_and_keeps_the_wait() {
                     revision,
                     "escalate",
                     why,
-                    json!({"escalation": {
+                    json!({"escalation": common::cos_ops::for_human(json!({
                         "to": "human", "summary": summary,
                         "reserved_options": options.as_array().map(|xs| xs.iter()
                             .map(|o| o["key"].clone()).collect::<Vec<_>>()).unwrap_or_default(),
@@ -506,7 +506,7 @@ async fn cos_chat_triage_b_escalates_human_matters_and_keeps_the_wait() {
                         "recommended": recommended,
                         "recommendation_reason": why,
                         "web_path": format!("/tasks/{task_id}"),
-                    }}),
+                    }))}),
                 ),
                 &headers,
             ),
@@ -523,7 +523,9 @@ async fn cos_chat_triage_b_escalates_human_matters_and_keeps_the_wait() {
             .expect("one outbox row per escalation");
         let sent: Value = serde_json::from_str(&raw).expect("outbox body");
         assert_eq!(sent["summary"], summary);
-        assert_eq!(sent["options"], options);
+        // The options as sent, with the consequence `for_human` gave each (A12-4).
+        let filled = common::cos_ops::for_human(json!({"to": "human", "options": options}));
+        assert_eq!(sent["options"], filled["options"]);
         assert_eq!(sent["recommended"], recommended);
         assert_eq!(sent["recommendation_reason"], why);
         assert_eq!(sent["web_path"], format!("/tasks/{task_id}"));
@@ -674,12 +676,12 @@ fn packet_to(env: &TestEnv, inbox_id: &str, task_id: task_core::TaskId, to: &str
             .map(|o| json!({"key": o.key, "label": o.label}))
             .collect()
     };
-    json!({"escalation": {
+    json!({"escalation": common::cos_ops::for_human(json!({
         "to": to, "summary": "決めてください",
         "options": options, "recommended": null,
         "recommendation_reason": "根拠を示せない",
         "web_path": format!("/tasks/{task_id}"),
-    }})
+    }))})
 }
 
 fn op_row(env: &TestEnv, op: &str) -> (String, Value) {

@@ -106,7 +106,7 @@ async fn items(State(state): State<ApiState>, RawQuery(raw): RawQuery) -> ApiRes
             .entry(x.kind.as_str().to_owned())
             .or_default() += 1;
     }
-    let schedule = state.inner.notify_digest_schedule.clone();
+    let schedule = state.inner.notify.digest_schedule.clone();
     let items = state
         .blocking(move |store| crate::inbox_route::with_routes(store, &schedule, feed.items))
         .await?;
@@ -132,7 +132,7 @@ async fn item(
         .into_iter()
         .find(|x| x.id == id)
         .ok_or_else(|| gone(&id))?;
-    let schedule = state.inner.notify_digest_schedule.clone();
+    let schedule = state.inner.notify.digest_schedule.clone();
     let found = state
         .blocking(move |store| crate::inbox_route::with_routes(store, &schedule, vec![found]))
         .await?

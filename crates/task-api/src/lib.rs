@@ -240,15 +240,8 @@ pub struct ApiSettings {
     /// ADR-0033 D6（GUI 監査対応 Phase 29）: `[memory] dir` の絶対パス。`None` なら `GET /org/{id}/memory`
     /// は 409 `memory_unavailable`。
     pub memory_dir: Option<PathBuf>,
-    /// ADR-0037 D2（Phase 39）: `[notify] discord_webhook_secret`。この id の秘密が `[secrets] dir` に
-    /// あれば「設定済み」。**値は API では読まない**（指紋だけ出す）。
-    pub notify_secret_id: String,
-    /// ADR-0037 D3: `[notify] web_base_url`（文面のリンクの根。無ければリンク無し）。
-    pub notify_web_base_url: Option<String>,
-    /// ADR 2026-12-16-objective-decision-loop 付記 A12-6: `[notify] digest_schedule`（5 欄の cron 式、UTC）。受信箱の各件の
-    /// `digest_at` を `task_core::notify::next_digest_at` で求める。形の検査（毎日発火）は celeris の config の読み込みが済ませ、
-    /// `ApiState::new` は式を読むだけ（読めなければ `ApiError::DigestSchedule`）。
-    pub notify_digest_schedule: String,
+    /// `[notify]` の API が読む欄（ADR-0037 D2・D3、ADR 2026-12-16-objective-decision-loop 付記 A12-6）。
+    pub notify: NotifySettings,
     /// ADR-0040 D6（Phase 48）: `[selfdeploy] releases_dir` を読む係（celeris が渡す。task-api は
     /// リリースのファイル規約を知らない）。`None` なら `GET /releases` は空、昇格は 409。
     pub releases: Option<SharedReleaseSource>,
@@ -330,6 +323,20 @@ impl Default for GithubSettings {
     }
 }
 
+/// `[notify]` の API が読む欄。celeris が config から写して渡す。
+#[derive(Debug, Clone)]
+pub struct NotifySettings {
+    /// ADR-0037 D2（Phase 39）: `[notify] discord_webhook_secret`。この id の秘密が `[secrets] dir` に
+    /// あれば「設定済み」。**値は API では読まない**（指紋だけ出す）。
+    pub secret_id: String,
+    /// ADR-0037 D3: `[notify] web_base_url`（文面のリンクの根。無ければリンク無し）。
+    pub web_base_url: Option<String>,
+    /// ADR 2026-12-16-objective-decision-loop 付記 A12-6: `[notify] digest_schedule`（5 欄の cron 式、UTC）。受信箱の各件の
+    /// `digest_at` を `task_core::notify::next_digest_at` で求める。形の検査（毎日発火）は celeris の config の読み込みが済ませ、
+    /// `ApiState::new` は式を読むだけ（読めなければ `ApiError::DigestSchedule`）。
+    pub digest_schedule: String,
+}
+
 impl std::fmt::Debug for ApiSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ApiSettings")
@@ -357,9 +364,7 @@ impl std::fmt::Debug for ApiSettings {
                 &self.secret_usage.keys().collect::<Vec<_>>(),
             )
             .field("memory_dir", &self.memory_dir)
-            .field("notify_secret_id", &self.notify_secret_id)
-            .field("notify_web_base_url", &self.notify_web_base_url)
-            .field("notify_digest_schedule", &self.notify_digest_schedule)
+            .field("notify", &self.notify)
             .field("releases", &self.releases.as_ref().map(|_| "<source>"))
             .field("release", &self.release)
             .field("mode", &self.mode)

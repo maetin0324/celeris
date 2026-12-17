@@ -6,11 +6,15 @@
 //! - controller が `enabled` の案件に root（`parent` なし）を `task.create` で起こす → 422
 //!   `project_controller_owns_launch`（続きの root は controller が起票する）。
 //!
-//! - controller が `off` でない案件（`dry_run`・`shadow`・`enabled`）の案件 CoS（kind `project` の thread の run）が、
-//!   本番の変更・外部公開・不可逆な操作・API の認可・結果を確かめられない外部の効果を行う（A3・A7 の [`authority_gate`]）→
-//!   人の発言の引用か、authority ledger の有効な許可が無ければ 422（`production_requires_human` など）。許可の予算は 1 回消費し、
-//!   監査（suggestion・observed outcome・actual actor・human decision）を `authority_audit` に残す。
-//!   状態行が無い・`off` の案件と統括 CoS は従来の gate のまま（I13）。
+//! - [`action_class_of`] が分類する操作（本番の変更・外部公開・不可逆な操作・API の認可・結果を確かめられない外部の効果、
+//!   root の起票（`parent` の無い `task.create`）と下書きの開始（`task.accept`）の `launch_root`）を CoS が行う（A3・A7 の
+//!   [`authority_gate`]）→ 人の発言の引用か、authority ledger の有効な許可が無ければ 422（`production_requires_human`・
+//!   `root_launch_requires_human` など）。許可の予算は 1 回消費し、監査（suggestion・observed outcome・actual actor・
+//!   human decision）を `authority_audit` に残す。分類の正本は [`action_class_of`] の 1 か所。
+//! - 門の対象の案件は [`target_project`] が操作の対象から決める（ADR 2026-12-16-objective-decision-loop D4 の I13 の改め）:
+//!   `task.create` は本文の `project_id`、task の操作は task の案件、案件の操作は path の id、どれも無ければ thread の案件。
+//!   thread の種類（統括・案件）と controller の mode（状態行なし・`off` を含む）は読まない。対象の案件が決まらない操作
+//!   （案件を持たない thread からの組織の操作など）は門の外。
 //!
 //! 断った要求は呼び出し側が `audit.reject` で `rejected` の監査を残す。secret の書き込み（`PUT /secrets/…`）は
 //! registry の EXCLUDED が、routing の段の変更は human_only が断る（試験 `project_cos_refuses_production`）。
@@ -36,10 +40,15 @@ pub(crate) const IRREVERSIBLE_REQUIRES_HUMAN: &str = "irreversible_requires_huma
 
 pub(crate) const API_AUTHORIZATION_REQUIRES_HUMAN: &str = "api_authorization_requires_human";
 pub(crate) const OPAQUE_EFFECT_REQUIRES_HUMAN: &str = "opaque_effect_requires_human";
+/// `launch_root`（CoS の root の起票・下書きの開始）の拒否。取り消せる操作なので不可逆の code を使わない。
+pub(crate) const ROOT_LAUNCH_REQUIRES_HUMAN: &str = "root_launch_requires_human";
 
-/// `/cos/operations` の操作の許可の分類。無い操作はこの門を通らない（既存の gate のまま）。
-pub(crate) fn action_class_of(action: &str) -> Option<ActionClass> {
+/// `/cos/operations` の操作の許可の分類（正本はこの 1 か所）。無い操作はこの門を通らない（既存の gate のまま）。
+/// `body` は要求の本文で、`task.create` が root（`parent` なし）かを決める（ADR 2026-12-16-objective-decision-loop D4）。
+pub(crate) fn action_class_of(action: &str, body: &Value) -> Option<ActionClass> {
     Some(match action {
+        "task.create" if !present(body, "parent") => ActionClass::LaunchRoot,
+        "task.accept" => ActionClass::LaunchRoot,
         "release.promote"
         | "daemon.reload"
         | "daemon.replay"
@@ -89,7 +98,11 @@ fn class_refusal(class: ActionClass) -> (&'static str, &'static str) {
             OPAQUE_EFFECT_REQUIRES_HUMAN,
             "Celeris cannot observe the outcome of this external effect",
         ),
-        ActionClass::Destructive | ActionClass::HumanRequired | ActionClass::LaunchRoot => (
+        ActionClass::LaunchRoot => (
+            ROOT_LAUNCH_REQUIRES_HUMAN,
+            "a CoS does not launch a root or start a draft without the person's authority",
+        ),
+        ActionClass::Destructive | ActionClass::HumanRequired => (
             IRREVERSIBLE_REQUIRES_HUMAN,
             "this operation cannot be undone",
         ),
@@ -102,15 +115,33 @@ fn class_refusal(class: ActionClass) -> (&'static str, &'static str) {
     }
 }
 
-/// controller が `off` でない案件の案件 thread の run なら案件 id（I13: 状態行が無い・`off` の案件と統括 CoS は従来の gate）。
-fn autonomous_project(store: &SqliteStore, thread_id: &str) -> Option<String> {
-    let thread = store.chat_thread_get(thread_id).ok()??;
-    if thread.kind != task_core::chat::ChatThreadKind::Project {
-        return None;
-    }
-    let project = thread.project_id?;
-    matches!(store.project_controller_state(&project), Ok(Some(state)) if state.mode != ControllerMode::Off)
-        .then_some(project)
+/// 門の対象の案件（ADR 2026-12-16-objective-decision-loop D4、ADR 2026-11-04-project-controller I13 の付記）:
+/// `task.create` は本文の `project_id`、task の操作（`/api/v1/tasks/{id}/…`）は task の案件、案件の操作
+/// （`/api/v1/projects/{id}/…`）は path の id、どれも無ければ thread の案件。controller の mode と thread の種類は読まない。
+/// 決まらなければ `None`（門の外）。
+fn target_project(
+    store: &SqliteStore,
+    thread_id: &str,
+    m: &Matched,
+    path: &str,
+    body: &Value,
+) -> Option<String> {
+    let id = m.id.as_deref();
+    let of_target = if m.action == "task.create" {
+        body.get("project_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    } else if path.starts_with("/api/v1/tasks/") {
+        id.and_then(|id| id.parse::<task_core::TaskId>().ok())
+            .and_then(|id| store.get(id).ok().flatten())
+            .and_then(|task| task.project_id)
+            .map(|project| project.to_string())
+    } else if path.starts_with("/api/v1/projects/") {
+        id.map(str::to_owned)
+    } else {
+        None
+    };
+    of_target.or_else(|| store.chat_thread_get(thread_id).ok()??.project_id)
 }
 
 /// 許可の門を通った操作（実行の後に結果を記録する）。
@@ -119,7 +150,7 @@ pub(crate) struct AuthorityPass {
     audit_id: String,
 }
 
-/// A7: 分類のある操作を autonomy の中で通してよいか。`instruction` は確かめ済みの人の発言の id。
+/// A7: 分類のある操作を対象の案件の中で通してよいか。`instruction` は確かめ済みの人の発言の id。
 /// 許可があれば予算を消費し、監査の行を `unknown` で書く（結果は [`settle`] が閉じる。閉じる前に落ちれば `unknown` のままで、
 /// 同じ分類の次の判定は `prior_outcome_unknown` で拒否する）。
 pub(crate) fn authority_gate(
@@ -127,15 +158,16 @@ pub(crate) fn authority_gate(
     audit: &OperationAudit,
     matched: Option<&Matched>,
     path: &str,
+    body: &Value,
     instruction: Option<&str>,
 ) -> Result<Option<AuthorityPass>, ApiProblem> {
     let Some(m) = matched else {
         return Ok(None);
     };
-    let Some(class) = action_class_of(m.action) else {
+    let Some(class) = action_class_of(m.action, body) else {
         return Ok(None);
     };
-    let Some(project) = autonomous_project(store, &audit.ctx.thread_id) else {
+    let Some(project) = target_project(store, &audit.ctx.thread_id, m, path, body) else {
         return Ok(None);
     };
     // task の操作は task の範囲、それ以外は案件の範囲（他の案件の task は範囲不明で拒否される）。

@@ -952,3 +952,50 @@ pub fn playwright_headless_shell() -> PathBuf {
     found.sort();
     found.pop().expect("chrome-headless-shell not installed")
 }
+
+/// 試験用の authority ledger の許可を案件 `project` に置く（ADR 2026-12-16-objective-decision-loop D4、
+/// ADR 2026-11-04-project-controller の I13 の付記）。CoS の操作の許可の門（`goal_guard::authority_gate`）は、対象の案件が
+/// 決まれば controller の mode と thread の種類によらず当たる。門そのものを見ない試験（操作の領域の契約・strategy の門・
+/// 冪等・discussion など）の CoS の fixture は、その案件に `classes` の許可を持たせて、門より後の検査を今までどおり見る。
+/// 門の試験（`decision_loop_authz_`・`project_cos_`・`authority_ledger_`）は使わない。
+pub fn grant_test_authority(store: &task_core::SqliteStore, project: &str, classes: &[&str]) {
+    use time::format_description::well_known::Rfc3339;
+    let now = time::OffsetDateTime::now_utc();
+    let at = now.format(&Rfc3339).expect("now");
+    let expires = (now + time::Duration::days(7))
+        .format(&Rfc3339)
+        .expect("expiry");
+    store
+        .write_tx::<_, task_core::store::StoreError, _>(|tx| {
+            for class in classes {
+                tx.execute(
+                    "INSERT INTO authority_grants (id, project_id, scope_kind, scope_ref, action_class, \
+                     source_kind, source_ref, granted_by, note, expires_at, budget, created_at) \
+                     VALUES (?1, ?2, 'project', ?2, ?3, 'human_operation', ?6, 'human:test', \
+                     'test fixture', ?4, 100000, ?5)",
+                    rusqlite::params![
+                        format!("test-grant-{project}-{class}"),
+                        project,
+                        class,
+                        expires,
+                        at,
+                        // store の根拠の規則: 人の `project.controller_put` の記録として読める形。
+                        format!("project.controller_put:{project}:test-fixture"),
+                    ],
+                )
+                .map_err(task_core::store::StoreError::from)?;
+            }
+            Ok(())
+        })
+        .expect("test grant");
+}
+
+/// [`grant_test_authority`] に渡す、門の全ての分類（`goal_guard::action_class_of` が付ける分類）。
+pub const GATED_CLASSES: [&str; 6] = [
+    "production",
+    "external_publish",
+    "destructive",
+    "api_authorization",
+    "opaque_external_effect",
+    "launch_root",
+];

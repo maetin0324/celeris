@@ -10,6 +10,12 @@ pub const OPS: &str = "/api/v1/cos/operations";
 /// A live CoS run of a new thread: `(thread_id, run_id, "Bearer …")`.
 pub fn cos_bearer(env: &TestEnv, key: &str) -> (String, String, String) {
     let thread = super::project_cos_thread(&env.store, &task_core::ProjectId::new().to_string());
+    // 門より後の検査を見る fixture（I13 の付記で、案件の thread の CoS の操作は門を通る）。
+    super::grant_test_authority(
+        &env.store,
+        thread.project_id.as_deref().expect("project"),
+        &super::GATED_CLASSES,
+    );
     let bearer = cos_run_bearer(env, &thread.id, key);
     (thread.id, format!("run-{key}"), bearer)
 }

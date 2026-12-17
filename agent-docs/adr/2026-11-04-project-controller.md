@@ -858,3 +858,25 @@ Outcome の状態・root との対応の履歴が無く、CoS は request を書
   grader の検証済みの判定（D2 の `goal_grader`）を根拠に、人に既存の API `POST /api/v1/projects/{id}/roadmap/outcomes/{oid}/status` での記録を求める（D6 の規則 `pc/reach-record`）。
 - 付記 A5 の「Outcome の状態は人と controller の mark_milestone の適用だけが記録する」は「人だけが記録する」に変わる。
 - 新しい表・列・phase の値・event の種類は足さない。
+
+## 付記（2026-12-17、task 01MA1MGQ1M6TGT5QAWZME23Z2D WU gate-class）: I13 の改め — 許可の門の対象の案件は操作の対象から決める
+
+[ADR 2026-12-16-objective-decision-loop](2026-12-16-objective-decision-loop.md) D4 で決めた。
+
+- I13 のうち「状態行が無い・`off` の案件と統括 CoS は従来の gate のまま」（付記 A3 の 663 行・692 行、付記 A7 の 7）は、
+  `/cos/operations` の許可の門（`task_api::cos::goal_guard::authority_gate`）については「対象の案件が決まる操作は controller の
+  mode と thread の種類によらず門を通る」に改める。対象の案件は `goal_guard::target_project` が決める: `task.create` は本文の
+  `project_id`、task の操作（`/api/v1/tasks/{id}/…`）は task の案件、案件の操作（`/api/v1/projects/{id}/…`）は path の id、
+  どれも無ければ thread の案件。controller の状態行・mode は読まない。対象の案件が決まらない操作（案件を持たない thread からの
+  組織の操作など）は今までどおり門の外。
+- 撤去: `goal_guard::autonomous_project`（controller の mode と案件 thread で門の内外を決めていた関数）。
+- 分類の正本 `goal_guard::action_class_of` に root の起票（`parent` の無い `task.create`）と下書きの開始（`task.accept`）を
+  `launch_root` で足した。拒否の code は `root_launch_requires_human`（取り消せる操作なので、従来 `launch_root` が落ちていた
+  `irreversible_requires_human` は意味が合わない）。人の発言の引用（`instructed_by`）か authority ledger の生きている
+  `launch_root` の許可で通り、許可の予算は 1 回消費し、監査は `authority_audit` に残る（付記 A7 と同じ経路）。
+- controller の起票（`ProjectAction::LaunchRoot`）と mode の昇格の `launch_root` の判定（`project_resume`・`project_decider_ts`）は
+  変えない。`project_controller_owns_launch`（`enabled` の案件の CoS の root の起票）も `goal_guard::check` のまま。
+- I13 の他の部分（状態行が無い・`off` の案件で controller の wake・判断・brief を書かない）は変えない。
+- 試験: `crates/task-api/tests/decision_loop_authz_target.rs`（接頭辞 `decision_loop_authz_`）、
+  `project_cos_refuses_production`（状態行の無い案件で同じ拒否を確かめる）、`project_cos_irreversible_gate_only_in_autonomy`
+  は `project_cos_irreversible_gate_regardless_of_mode`（`off` の案件でも断る）に改めた（付記 A3 の 693 行の試験名）。

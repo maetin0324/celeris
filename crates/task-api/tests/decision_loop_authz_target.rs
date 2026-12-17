@@ -373,3 +373,29 @@ async fn decision_loop_authz_recommended_answer_is_not_delegation() {
     assert_eq!(c.tasks_titled("CoS が起こす root"), 0, "no task created");
     assert!(c.grants().is_empty(), "still no grant");
 }
+
+/// 対象の案件が決まらない操作（案件を持たない統括 CoS の thread からの、案件の無い対象の操作）は今までどおり門の外。
+#[tokio::test]
+async fn decision_loop_authz_general_thread_without_target_stays_outside() {
+    let c = cos_in(true).await;
+    let resp = c
+        .op(
+            "g-outside",
+            "DELETE",
+            "/api/v1/repos/r-missing",
+            json!(null),
+            None,
+        )
+        .await;
+    assert_ne!(
+        resp.json()["code"].as_str(),
+        Some("irreversible_requires_human"),
+        "{}",
+        resp.text()
+    );
+    let audit = c.env.store.authority_audit(&c.project, 10).expect("audit");
+    assert!(
+        audit.is_empty(),
+        "no authority audit without a target project"
+    );
+}

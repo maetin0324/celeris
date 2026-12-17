@@ -145,6 +145,7 @@ fn post_message(store: &SqliteStore, thread: &str, key: &str) -> String {
 }
 
 fn open_thread(store: &SqliteStore, project: &task_core::Project) -> String {
+    grant_launch_root(store, &project.id.to_string());
     store
         .cos_thread_open(
             &ChatOpenThreadRequest {
@@ -155,6 +156,37 @@ fn open_thread(store: &SqliteStore, project: &task_core::Project) -> String {
         .expect("thread")
         .thread
         .id
+}
+
+/// 試験用の `launch_root` の許可（ADR 2026-12-16-objective-decision-loop D4）。CoS の root の起票は対象の案件の許可の門を
+/// 通るので、strategy の門（門より前）と起票の結果を見るこの試験の案件は許可を持つ。門の試験は
+/// `tests/decision_loop_authz_target.rs`。
+fn grant_launch_root(store: &SqliteStore, project: &str) {
+    use time::format_description::well_known::Rfc3339;
+    let now = OffsetDateTime::now_utc();
+    let at = now.format(&Rfc3339).unwrap_or_else(|e| panic!("{e}"));
+    let expires = (now + time::Duration::days(7))
+        .format(&Rfc3339)
+        .unwrap_or_else(|e| panic!("{e}"));
+    store
+        .write_tx::<_, task_core::store::StoreError, _>(|tx| {
+            tx.execute(
+                "INSERT INTO authority_grants (id, project_id, scope_kind, scope_ref, action_class, \
+                 source_kind, source_ref, granted_by, note, expires_at, budget, created_at) \
+                 VALUES (?1, ?2, 'project', ?2, 'launch_root', 'human_operation', ?5, \
+                 'human:test', 'test fixture', ?3, 100000, ?4)",
+                rusqlite::params![
+                    format!("test-grant-{project}"),
+                    project,
+                    expires,
+                    at,
+                    // store の根拠の規則: 人の `project.controller_put` の記録として読める形。
+                    format!("project.controller_put:{project}:test-fixture"),
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// 静的トークン（人の主体）と mcp のトークン。要求は CoS の run の bearer で送る。

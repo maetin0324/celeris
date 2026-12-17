@@ -310,6 +310,7 @@ impl Shadow {
             )
             .expect("thread")
             .thread;
+        grant_test_authority(&env.store, &project.id.to_string(), &["launch_root"]);
         let bearer = cos_run_bearer(&env, &thread.id, "shadow");
         let mut replay = new_task(task_core::TaskKind::Execute, task_core::Status::Done);
         replay.title = "子 0 の replay の E-mid（入力）".into();

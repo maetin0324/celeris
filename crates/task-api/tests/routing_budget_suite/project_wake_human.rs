@@ -66,6 +66,12 @@ impl Fixture {
             ..EnvOptions::default()
         });
         let thread = project_cos_thread(&env.store, "pilot:human-epoch");
+        // root の起票の route だけ門の前を見る（不可逆の拒否は下の試験が確かめるので destructive は置かない）。
+        grant_test_authority(
+            &env.store,
+            thread.project_id.as_deref().expect("project"),
+            &["launch_root"],
+        );
         let project: ProjectId = thread
             .project_id
             .as_deref()

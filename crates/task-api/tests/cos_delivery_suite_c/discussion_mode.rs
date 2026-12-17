@@ -83,6 +83,7 @@ fn claim(env: &TestEnv, thread: &str, run: &str) -> String {
 fn project_thread(env: &TestEnv, key: &str) -> (String, String) {
     let thread = project_cos_thread(&env.store, key);
     let project = thread.project_id.clone().expect("project");
+    grant_test_authority(&env.store, &project, &GATED_CLASSES);
     (thread.id, project)
 }
 

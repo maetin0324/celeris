@@ -121,6 +121,10 @@ async fn repository_required_cos_rejects_with_reason_and_audit_then_accepts_repo
     .json();
     let mut no_repo = body();
     no_repo["project_id"] = empty["id"].clone();
+    // 門（I13 の付記: 本文の project_id の案件）より後の repository_required の検査を見る。
+    for p in [empty["id"].as_str().expect("id"), project.as_str()] {
+        grant_test_authority(&env.store, p, &["launch_root"]);
+    }
     cases.push(no_repo);
     for (i, b) in cases.iter().enumerate() {
         let resp = cos_create(&app, &bearer, &format!("reject-{i}"), b.clone()).await;

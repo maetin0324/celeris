@@ -273,8 +273,9 @@ impl Fixture {
                 "script の mode を ts に切り替える",
                 "PUT",
                 "/api/v1/script/domains/lane_rules/mode".into(),
-                json!({"mode": "ts"}),
-                production,
+                json!({"mode": "ts", "expected_version": 0}),
+                // 案件の thread は門（`production`）、統括の thread は操作の human_only（S5-4 の 403）が断る。
+                Gate::Code(&["production_requires_human", "script_mode_requires_human"]),
             ),
             row(
                 "重要な方針変更",
@@ -514,5 +515,46 @@ async fn decision_loop_authz_general_thread_relays_the_person_through_the_global
             .iter()
             .any(|a| a.action_class == "human_required" && a.allow),
         "the relayed instruction is audited on the global ledger: {audit:?}"
+    );
+}
+
+/// 許す例（ADR 2026-11-02-ts-control-layer-boundary 付記 S5-4、`config/skills/cos-operator/operations.md` の表）: 統括の thread の
+/// CoS は、人の発言の引用も許可も無しに script の mode を `rust` へ戻せる（戻しは認証された誰でも行える）。対象の案件が決まらない
+/// 分類つきの操作のうち global の台帳で判定するのは D4 の人限定の区分だけで、S5-1・S5-4 が CoS に許す script の操作は門の外のまま。
+/// 守る不変条件: 人限定の表を閉じても、ADR が CoS に許した戻しの経路は閉じない（既存の `script_domain_mode_through_cos_operations` は
+/// 許可を置いた案件の thread の CoS しか見ず、統括の thread の戻しが門で断られても検出できない）。
+#[tokio::test]
+async fn decision_loop_authz_general_thread_script_rollback_stays_open() {
+    let f = fixture();
+    let (_, general) = f
+        .callers
+        .iter()
+        .find(|(kind, _)| *kind == "general")
+        .expect("general caller");
+    let row = Row {
+        category: "許す例",
+        label: "script の mode を rust へ戻す",
+        method: "PUT",
+        path: "/api/v1/script/domains/lane_rules/mode".into(),
+        body: json!({"mode": "rust", "expected_version": 0}),
+        gate: Gate::Code(&[]),
+    };
+    let resp = f.cos(general, "rollback-general", &row, &row.body).await;
+    assert_eq!(resp.status.as_u16(), 200, "{}", resp.text());
+    assert_eq!(
+        resp.json()["operation"]["state"],
+        "applied",
+        "{}",
+        resp.text()
+    );
+    assert_eq!(f.rejected(), 0, "no rejected audit row");
+    let global = f
+        .env
+        .store
+        .authority_audit(task_core::authority::GLOBAL_LEDGER, 10)
+        .expect("global audit");
+    assert!(
+        global.is_empty(),
+        "the rollback is outside the gate: {global:?}"
     );
 }

@@ -611,8 +611,7 @@ impl World {
         assert_eq!(status, 403, "{body}");
         assert_eq!(body["code"], "script_mode_requires_human", "{body}");
 
-        // CoS の run credential: `/cos/operations` は 422 `production_requires_human`（`goal_guard::authority_gate` が
-        // 案件の無い thread でも global の台帳で断る。rejected の記録が残る）、直接の PUT は 422 で通らない。
+        // CoS の run credential: `/cos/operations` は 403（rejected の記録が残る）、直接の PUT は 422 で通らない。
         let run = format!("run-cos-{mode}");
         let (items, bearer) = cos_bearer(&self.env.store, &run);
         let request = self.mode_body(DOMAIN, mode, Some(sha256), bps);
@@ -634,8 +633,8 @@ impl World {
                 })),
             )
             .await;
-        assert_eq!(status, 422, "{body}");
-        assert_eq!(body["code"], "production_requires_human", "{body}");
+        assert_eq!(status, 403, "{body}");
+        assert_eq!(body["code"], "script_mode_requires_human", "{body}");
         let (status, body) = self
             .put_mode_as(&bearer, DOMAIN, mode, Some(sha256), bps)
             .await;

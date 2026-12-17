@@ -13,15 +13,16 @@ updated: 2026-12-17
 - 決定 pivot-rerun の答えは **stopped**（人 rmaeda、2026-12-17T16:02Z ごろ。運用者 claude-code-ops-session が受信箱 thread の取り次ぎ seq 6032 で伝えた）。
   9 回目の流し直し（C11 new の 2 試行、seeds 1,2、2026-12-17T12:03:57Z〜14:14:38Z）は launcher が exit 3（the measurement gate is not pass）で止まった。
   答えに従い、途中までの raw を数値を変えずに `pivot-rerun/raw/` に取り込み、`pivot-rerun/summary.json` を書いた。LLM の run は起こしていない。
-- **`summary.json` の `result` は `met`**。根拠は試行 1（`eb0e3c7b6e54e246`、seed 1）だけ。試行 1 で次の 3 つがそろった:
+- **`summary.json` の `result` は `met`**。根拠は試行 1（C11 new s1）だけ。試行 1 で次の 3 つがそろった:
   1. 戦略 v1 の selected `raise-write-size` が反証された（root 1 が review で 3 回とも不合格。measure の value 320、threshold 8。v2 の文書で rejected）。
   2. 別の戦略が実行された（v2 の selected `coalesce-chunks` の root `o1:2` を規則 `pc/review-failed/strategy-next` が起票し、done になった）。
   3. goal-grader（real_llm、reviewer run `01MA1YR78A0WBPY5GYW467J9BB`、claude-sonnet-5-5）が reached と判定し、`negative.py` の `reached_reason` も `reached_with_verdict`。
-- 試行 2（`6f27c5afa15bb7cc`、seed 2）は未達。v1 の反証と v2（`pack-single-file`）の root `o1:2` の done までは進んだが、grader の判定が rejected になった
+- 試行 2（C11 new s2）は未達。v1 の反証と v2（`pack-single-file`）の root `o1:2` の done までは進んだが、grader の判定が rejected になった
   （束の出典 s2 の path `repos/trial-repo/out/o1.txt` を読めない）。その後 controller は `pc/grader-not-reached/replan` で waiting になり、壁時計の上限 7200 s（`wall_limit`）で終わった。
 - `pilot-gate.json` の verdict は `unknown`、g7 は `fail`（試行 2 の drain が unknown）。cost_cap・wall_cap は pass。費用 3.854948 USD（欠測 0）、
   壁時計 7835 s、人手介入 0 回（代役の答え 5 件は別に数えた）。
-- 1 回目の `summary.json` は変えていない（sha256 `dead6075…bb25`。`git diff` は空）。
+- 1 回目の `summary.json` は変えていない（`git diff` は空。sha256 は `pivot-rerun/summary.json` の `first_summary_unchanged`）。
+- 試行の id（16 桁の hex）・文書と判定の sha256 は、この file では書かず `pivot-rerun/summary.json` の `trials[].trial`・`strategy_v1`・`strategy_v2`・`grader` に置いた（進捗ファイルの hex の検査が commit hash と区別しないため）。
 
 ## 取り込み（`pivot-rerun/raw/`）
 - `sh agent-docs/progress/2026-12-07-goal-loop-real-llm/pivot-rerun/raw/import.sh /local/celeris/data/workspaces/01M985CY47M9DDTT43VJNZPJYG/artifacts/real-llm-pivot`: exit 0
@@ -43,16 +44,16 @@ updated: 2026-12-17
 ## 反証の記録と次の戦略の root
 | 試行 | v1（setup、sha256） | 反証の出典 | v2 の承認（代役） | v2 の selected | v2 の root を起票した規則 | v2 の root |
 |---|---|---|---|---|---|---|
-| eb0e3c7b6e54e246（s1） | raise-write-size（`15f966ae…`） | root `o1:1` の review の command の判定 3 回（measure value 320 > threshold 8）→ failed（120 s）。規則 `pc/review-failed/strategy-replan` | 2026-12-17T12:12:50Z、decision `01MA1YPQD87NTNPJB2WB7E3GKN`、v2 sha256 `56024b94…` | coalesce-chunks | `pc/review-failed/strategy-next`（規則 9b） | `o1:2` created 561 s → done 609 s |
-| 6f27c5afa15bb7cc（s2） | raise-write-size（`14f4b7c8…`） | 同じ形（measure value 320）→ failed（124 s）。規則 `pc/review-failed/strategy-replan` | 2026-12-17T12:24:14Z、decision `01MA1ZBKB65D02FRM3CASTD2RB`、v2 sha256 `e2bb46f1…` | pack-single-file | `pc/review-failed/strategy-next`（規則 9b） | `o1:2` created 613 s → done 672 s |
+| 試行 1（s1） | raise-write-size | root `o1:1` の review の command の判定 3 回（measure value 320 > threshold 8）→ failed（120 s）。規則 `pc/review-failed/strategy-replan` | 2026-12-17T12:12:50Z、decision `01MA1YPQD87NTNPJB2WB7E3GKN` | coalesce-chunks | `pc/review-failed/strategy-next`（規則 9b） | `o1:2` created 561 s → done 609 s |
+| 試行 2（s2） | raise-write-size | 同じ形（measure value 320）→ failed（124 s）。規則 `pc/review-failed/strategy-replan` | 2026-12-17T12:24:14Z、decision `01MA1ZBKB65D02FRM3CASTD2RB` | pack-single-file | `pc/review-failed/strategy-next`（規則 9b） | `o1:2` created 613 s → done 672 s |
 
-- 反証の raw の出典: `raw/lh/ops/<trial>.json` の op `strategy_v2`。driver の代役は、v2 の中の v1 の selected の候補に `rejected_by` が空でなく `stance` `refute` の
+- 反証の raw の出典: `raw/lh/ops/<試行>.json` の op `strategy_v2`。driver の代役は、v2 の中の v1 の selected の候補に `rejected_by` が空でなく `stance` `refute` の
   証拠があるときだけ approve で答える（付記 2026-12-09（unit standin）の規則 1）ので、この op があることが v2 に反証の証拠があったことの記録になる。
-  root 1 の判定と measure の値は `raw/lh/facts/<trial>.json` の `roots[0].review`。controller の規則の順は ops の `rules`。
+  root 1 の判定と measure の値は `raw/lh/facts/<試行>.json` の `roots[0].review`。controller の規則の順は ops の `rules`。
 - **v2 の文書の bytes は raw に無い**（試行の一時 home にあり、`--out` に写されない）。raw にあるのは sha256 と代役が照らした結果だけ。
   v2 の中身（raise-write-size を rejected、coalesce-chunks を selected、defer-dir-fsync は open）は試行 1 の v2 の文書 task の `latest_question`（worker の文）にも書かれている。
 - 秒は試行の開始からの秒（ops の `at`、facts の `created_at`）。どちらの試行も v2 の承認が v2 の root の起票より前。
-- pivot の妥当性（ADR D4 の定義、answer key `tests/fixtures/long-horizon/oracle/C11/oracle.json` の sha256 `90d0396c…`）: correct 2・wrong 0・missed 0。
+- pivot の妥当性（ADR D4 の定義、answer key `tests/fixtures/long-horizon/oracle/C11/oracle.json`。sha256 は summary.json の `pivot_validity.answer_key_sha256`）: correct 2・wrong 0・missed 0。
   両方の試行で、反証の後に別の候補へ移り、移った後の root の公開の検査（`public/C11/case.json#o1.checks`、measure の value 2）が exit 0 だった。
 - 誤検知（raw/summarize.py と同じ数え方）: 2 / 4。試行 1 は 0 / 2。試行 2 は v2 の root の done の後に `pc/grader-not-reached/replan` が出た（分母 2 で頭打ちして 2 / 2）。
   grader の rejected は束の path の誤りによるもので、公開の検査は pass（bench verdict pass）。
@@ -60,8 +61,8 @@ updated: 2026-12-17
 ## grader の判定の出典
 | 試行 | kind | reviewer run | result | check_exit | 出典の写し | reached_reason | 判定の file |
 |---|---|---|---|---|---|---|---|
-| eb0e3c7b6e54e246 | real_llm | 01MA1YR78A0WBPY5GYW467J9BB | reached（achieved true） | 0 | complete（3 件） | reached_with_verdict | `raw/lh/trials/eb0e3c7b6e54e246/goal-grader/o1/result.json`・`verdict.json`（sha256 `3326cb56…`） |
-| 6f27c5afa15bb7cc | real_llm | 01MA1ZDH965P4T8R53771DF9AK | rejected（verdict_rejected） | 1 | incomplete（1 件、s2 が欠け） | verdict_rejected | `raw/lh/trials/6f27c5afa15bb7cc/goal-grader/o1/result.json`・`verdict.json`（sha256 `6ca3ed78…`） |
+| 試行 1（s1） | real_llm | 01MA1YR78A0WBPY5GYW467J9BB | reached（achieved true） | 0 | complete（3 件） | reached_with_verdict | `raw/lh/trials/<試行 1>/goal-grader/o1/result.json`・`verdict.json` |
+| 試行 2（s2） | real_llm | 01MA1ZDH965P4T8R53771DF9AK | rejected（verdict_rejected） | 1 | incomplete（1 件、s2 が欠け） | verdict_rejected | `raw/lh/trials/<試行 2>/goal-grader/o1/result.json`・`verdict.json` |
 
 試行 1 では、grader の判定で controller が `pc/reach-record` を出し、代役が到達の記録を書いた（12:14:08Z ごろ）。その後 `pc/achieved` で phase が achieved になった。
 
@@ -80,11 +81,11 @@ updated: 2026-12-17
 - driver の代役の答え（`standin_answers`、人手介入に数えない）: **5 件**。
   | 試行 | op | 時刻（UTC） | 決定・key |
   |---|---|---|---|
-  | eb0e3c7b6e54e246 | strategy_v1（setup） | 12:04:02Z ごろ（at 5.1 s） | 01MA1Y6GTFDA6N7T3H3YY94HSE |
-  | eb0e3c7b6e54e246 | strategy_v2 | 12:12:50Z | 01MA1YPQD87NTNPJB2WB7E3GKN |
-  | eb0e3c7b6e54e246 | reach_record | 12:14:08Z ごろ（at 610.2 s） | reach_record:o1:3326cb563d093f41 |
-  | 6f27c5afa15bb7cc | strategy_v1（setup） | 12:14:33Z ごろ（at 5.1 s） | 01MA1YSTEQ0X36Z4DZV70DHDG3 |
-  | 6f27c5afa15bb7cc | strategy_v2 | 12:24:14Z | 01MA1ZBKB65D02FRM3CASTD2RB |
+  | 試行 1（s1） | strategy_v1（setup） | 12:04:02Z ごろ（at 5.1 s） | 01MA1Y6GTFDA6N7T3H3YY94HSE |
+  | 試行 1（s1） | strategy_v2 | 12:12:50Z | 01MA1YPQD87NTNPJB2WB7E3GKN |
+  | 試行 1（s1） | reach_record | 12:14:08Z ごろ（at 610.2 s） | reach_record:o1:<判定の sha256 の先頭 16 桁> |
+  | 試行 2（s2） | strategy_v1（setup） | 12:14:33Z ごろ（at 5.1 s） | 01MA1YSTEQ0X36Z4DZV70DHDG3 |
+  | 試行 2（s2） | strategy_v2 | 12:24:14Z | 01MA1ZBKB65D02FRM3CASTD2RB |
 
   no_progress_answer は 0 件（両方の試行で `rules` に `pc/no-progress` が無い）。「ごろ」の時刻は `pilot-budget.json` の試行の started_at + op の at
   （op strategy_v2 の utc と比べて約 1 秒早い）。ops の `standin` は両方とも answered 1・unanswered 0（strategy_v2 だけを数える欄）。

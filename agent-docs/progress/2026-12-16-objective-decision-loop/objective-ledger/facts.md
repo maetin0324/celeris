@@ -62,7 +62,7 @@ command: `cargo nextest run -p task-ops -p task-dispatch -E 'test(decision_loop_
 
 ## 範囲と行数
 - 変えた path: `crates/task-ops/src/root_done.rs`・`root_done/objectives.rs`（新規）・`root_done/objectives/tests.rs`（新規）・`root_done/tests.rs`、`crates/task-ops/src/objective_ledger.rs`・`objective_ledger/tests.rs`、`crates/task-ops/src/followup/tests.rs`、`crates/task-dispatch/src/root_done_probe.rs`、`crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs`、`crates/task-dispatch/src/dispatcher/tests/{cos_chat_root_done,followups}.rs`、この記録。
-- `crates/task-dispatch/src/dispatcher` の本体は `cos_chat/root_done.rs` だけで、行は base から 1 行減った（指示文は同じ行数、使っていない引数 `_facts` を消した）。`crates/task-core/src/store` は変えていない。
+- `crates/task-dispatch/src/dispatcher` の本体は `cos_chat/root_done.rs` だけで、行は base から 1 行減った（指示文で 1 行増え、使っていない引数 `_facts` を消して 2 行減った）。`crates/task-core/src/store` は変えていない。
 
 ## 未解決事項
 - 付記 D2 のとおり、close の後の同じ指紋は「判断済み」で、再完了の facts に新しい未達点があっても判断を求めない（未達点の行は facts に残る）。
@@ -71,6 +71,7 @@ command: `cargo nextest run -p task-ops -p task-dispatch -E 'test(decision_loop_
 - Outcome に結び付く root の鍵（`outcome:<id>`）は facts が自動では出さず、文で示すだけ（Roadmap の結び付きを読んでいない）。
 - `objective.decide` は skill の表にまだ無い（decide-op の未解決事項。skills-v15 が足す）。それまで CoS は指示文と API の文書から操作を知る。
 - `docs/architecture-map.md` に `root_done::objectives` を足していない（この WU の範囲の外）。
+- [ADR 2026-10-15-root-done-cos-summary](../../../adr/2026-10-15-root-done-cos-summary.md) の付記 2026-12-16 は「task や組織は変更しないこと」を「残す（差し替えは unit objective-ledger）」と書いたまま。差し替えは済んだが、この ADR は WU の範囲の外なので直していない。
 
 ## 提案
 なし

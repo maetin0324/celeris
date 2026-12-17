@@ -7,7 +7,8 @@
 
 use serde_json::json;
 use task_core::objective_decisions::{
-    ObjectiveDecisionKind as Kind, ObjectiveEntry, ReevaluateWhen, append_tx,
+    AdoptedRootBinding, ObjectiveDecision, ObjectiveDecisionKind as Kind, ObjectiveEntry,
+    ReevaluateWhen, append_tx, bind_adopted_root_tx,
 };
 use task_core::store::SqliteStore;
 use task_core::{Criterion, Event, ProjectId, Status, Task, TaskId};
@@ -76,8 +77,14 @@ fn transition(store: &SqliteStore, t: &Task, from: Status, to: Status, reason: &
         .unwrap();
 }
 
-fn decide(store: &SqliteStore, t: &Task, key: &str, kind: Kind, fps: &[String]) {
-    decide_with(store, t, key, kind, fps, None);
+fn decide(
+    store: &SqliteStore,
+    t: &Task,
+    key: &str,
+    kind: Kind,
+    fps: &[String],
+) -> ObjectiveDecision {
+    decide_with(store, t, key, kind, fps, None)
 }
 
 fn decide_with(
@@ -87,7 +94,7 @@ fn decide_with(
     kind: Kind,
     fps: &[String],
     when: Option<ReevaluateWhen>,
-) {
+) -> ObjectiveDecision {
     let entry = ObjectiveEntry {
         project_id: t.project_id.unwrap().to_string(),
         objective_key: key.into(),
@@ -102,7 +109,7 @@ fn decide_with(
     };
     store
         .write_tx(|tx| append_tx(tx, &entry, OffsetDateTime::now_utc()))
-        .unwrap();
+        .unwrap()
 }
 
 const NONE_LEFT: &str =
@@ -386,4 +393,74 @@ fn decision_loop_objective_facts_waiting_roots_and_same_failure_counts() {
         objectives: read_objectives(&store, &lone, &[], at(0)).unwrap().as_ref(),
     });
     assert!(facts_block(&facts, None).contains("目的ごとの判断: 記録先なし（案件の無い root）"));
+}
+
+/// この root の指紋には進捗の提案（番号ごと）と `followups.json` の件名も並び、答えた判断のあるものだけが「判断済み」になる。
+/// 提案が判断なしでも要判断にはしない（提案は材料で、未達ではない）。`adopt` の判断から作った root（付記 A1 の結び付き）と、
+/// それを retry した後継の目的の鍵は、その判断の鍵になる（達成の close が、採用した目的を閉じる）。
+#[test]
+fn decision_loop_objective_facts_names_proposals_followups_and_the_adopted_key() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let p = ProjectId::new();
+    let t = root(&store, p, Status::Done);
+    verdict(&store, &t, true);
+    let kept =
+        "follow-up kept as a proposal (no person asked to file follow-ups; ADR-0098): W を足す";
+    store
+        .append_event(
+            t.id,
+            &serde_json::from_value(json!({
+                "type": "worker_progress", "run_id": "w", "msg": kept
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    transition(&store, &t, Status::Reviewing, Status::Done, "review_pass");
+    let short = t.id.to_string()[..12].to_owned();
+    let proposals = NONE_LEFT.replace("## 提案\n\nなし", "## 提案\n\n1. X を足す\n2. Y を消す");
+    let first = format!("proposal:{short}:p1");
+    decide(
+        &store,
+        &t,
+        "goal:OLD",
+        Kind::Reject,
+        std::slice::from_ref(&first),
+    );
+    let b = block(&store, &t, Some(&proposals));
+    for line in [
+        format!("  - {first}（提案 1）: 判断済み: goal:OLD reject reject の理由"),
+        format!("  - proposal:{short}:p2（提案 2）: 判断なし"),
+        format!("  - followup:{short}:"),
+        "（followups.json 1）: 判断なし".to_owned(),
+        format!("- 達成（close を記録）: 全条件が合格で未解決事項なし。鍵 goal:{short}、"),
+    ] {
+        assert!(b.contains(&line), "{line}: {b}");
+    }
+    assert!(!b.contains("要判断"), "{b}");
+
+    let adopt = decide(&store, &t, "incident:nfs-stall", Kind::Adopt, &[]);
+    let adopted = root(&store, p, Status::Done);
+    let bound = store
+        .write_tx(|tx| bind_adopted_root_tx(tx, &adopt.id, &adopted, "h", at(0)))
+        .unwrap();
+    assert_eq!(bound, AdoptedRootBinding::Bound);
+    let successor = root(&store, p, Status::Done);
+    store
+        .append_event(
+            successor.id,
+            &serde_json::from_value(json!({ "type": "retried", "from": adopted.id })).unwrap(),
+        )
+        .unwrap();
+    for done in [&adopted, &successor] {
+        verdict(&store, done, true);
+        transition(&store, done, Status::Reviewing, Status::Done, "review_pass");
+        let b = block(&store, done, Some(NONE_LEFT));
+        assert!(
+            b.contains(&format!(
+                "- 達成（close を記録）: 全条件が合格で未解決事項なし。鍵 incident:nfs-stall、指紋 {}",
+                done_fp(done)
+            )),
+            "{b}"
+        );
+    }
 }

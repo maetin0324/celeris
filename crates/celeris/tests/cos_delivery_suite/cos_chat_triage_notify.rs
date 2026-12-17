@@ -1,6 +1,7 @@
 #[cfg(test)]
 use crate::fake_http;
 
+use celeris::notify::triage::SourceRecheck;
 use celeris::notify::{self, NotifyConfig, SendOutcome};
 use task_core::chat::triage::CosTriageSource;
 use task_core::{NotificationKind, SqliteStore};
@@ -23,19 +24,6 @@ fn outbox(store: &SqliteStore, kind: NotificationKind) -> task_core::Notificatio
         "recommended": "hold", "recommendation_reason": "公開先が未確認",
         "blocking": "案件 A の公開", "web_path": "/tasks/task-id"
     }).to_string(), None, at()).expect("insert").expect("new")
-}
-
-#[test]
-fn cos_chat_triage_only_escalation_and_fallback_are_sendable() {
-    let store = SqliteStore::open_in_memory().expect("db");
-    let legacy = store
-        .notification_upsert_pending(NotificationKind::Digest, "digest", "old", None, at())
-        .expect("insert")
-        .expect("new");
-    assert!(notify::select_routes_batch(std::slice::from_ref(&legacy)).is_none());
-    let escalation = outbox(&store, NotificationKind::CosEscalation);
-    let selected = notify::select_routes_batch(&[legacy, escalation.clone()]).expect("route");
-    assert_eq!(selected.ids, vec![escalation.id]);
 }
 
 #[test]
@@ -71,7 +59,7 @@ fn cos_chat_triage_long_packet_keeps_link_within_1900_characters() {
             "item-long",
             &serde_json::json!({
                 "summary": "あ".repeat(4000), "blocking": "い".repeat(4000),
-                "reason": "quota", "web_path": "/inbox", "options": [],
+                "unavailable_reason": "quota", "web_path": "/inbox", "options": [],
                 "secret": "PRIVATE_TOKEN_DO_NOT_SEND", "attachment_body": "PRIVATE_ATTACHMENT_DO_NOT_SEND"
             })
             .to_string(),
@@ -177,7 +165,8 @@ fn cos_chat_triage_resolved_source_is_withdrawn_before_post() {
         clusters: Default::default(),
     };
     assert!(
-        !notify::triage::withdraw_if_resolved(&store, &db, &view, None, &row, at())
+        !SourceRecheck::new(&store, &db, &view, None, at())
+            .withdraw_if_resolved(&row)
             .expect("check")
             .is_send()
     );
@@ -297,13 +286,15 @@ fn cos_chat_triage_notice_revision_is_checked_before_post() {
         clusters: Default::default(),
     };
     assert!(
-        notify::triage::withdraw_if_resolved(&store, &db, &view, None, &row, at())
+        SourceRecheck::new(&store, &db, &view, None, at())
+            .withdraw_if_resolved(&row)
             .expect("live")
             .is_send()
     );
     store.notice_mark_read(notice.id, at()).expect("read");
     assert!(
-        !notify::triage::withdraw_if_resolved(&store, &db, &view, None, &row, at())
+        !SourceRecheck::new(&store, &db, &view, None, at())
+            .withdraw_if_resolved(&row)
             .expect("withdraw")
             .is_send()
     );

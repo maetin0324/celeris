@@ -18,14 +18,22 @@ mod http_framing;
 use std::path::Path;
 use std::time::Duration;
 
-use celeris::notify::{self, SendResult};
+use celeris::notify::{self, SendBatch, SendResult};
 
-use task_core::SqliteStore;
 use task_core::notify::{MAX_NOTIFY_ATTEMPTS, NotificationKind};
+use task_core::{Notification, SqliteStore};
 use time::OffsetDateTime;
 
 fn at(secs: i64) -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(1_800_000_000 + secs).unwrap_or(OffsetDateTime::UNIX_EPOCH)
+}
+
+/// 1 行だけの 1 通（どの行を選びどう書くかは `decision_loop_question_digest` と `cos_chat_triage_notify` が見る）。
+fn one(row: &Notification) -> SendBatch {
+    SendBatch {
+        ids: vec![row.id],
+        content: row.body.clone(),
+    }
 }
 
 struct Env {
@@ -211,8 +219,7 @@ async fn a_pending_notification_is_posted_once_and_marked_sent() {
     let (url, server) = fake_webhook(1, 204).await;
     let client = notify::client().unwrap_or_else(|| panic!("client"));
 
-    let batch = notify::select_routes_batch(std::slice::from_ref(&row))
-        .unwrap_or_else(|| panic!("no batch"));
+    let batch = one(&row);
     let (tx, mut rx) = tokio::sync::mpsc::channel::<SendResult>(4);
     notify::spawn_send(client, url, &batch, tx);
     let result = rx.recv().await.unwrap_or_else(|| panic!("no result"));
@@ -271,7 +278,7 @@ async fn a_failing_webhook_is_retried_three_times_and_then_given_up() {
         if pending.is_empty() {
             break;
         }
-        let batch = notify::select_routes_batch(&pending).unwrap_or_else(|| panic!("no batch"));
+        let batch = one(&pending[0]);
         attempts += 1;
         let (tx, mut rx) = tokio::sync::mpsc::channel::<SendResult>(4);
         notify::spawn_send(client.clone(), url.clone(), &batch, tx);
@@ -352,8 +359,7 @@ async fn a_rate_limited_response_is_not_counted_as_an_attempt() {
     )
     .await;
     let client = notify::client().unwrap_or_else(|| panic!("client"));
-    let batch = notify::select_routes_batch(std::slice::from_ref(&row))
-        .unwrap_or_else(|| panic!("no batch"));
+    let batch = one(&row);
     let (tx, mut rx) = tokio::sync::mpsc::channel::<SendResult>(4);
     notify::spawn_send(client, url, &batch, tx);
     let result = rx.recv().await.unwrap_or_else(|| panic!("no result"));

@@ -63,37 +63,54 @@ fn notify_rejects_retired_link_config() {
     assert!(error.to_string().contains("web_base_url"));
 }
 
-/// ADR 2026-10-15-root-done-cos-summary D5: the root-done summary is sent as the text the dispatcher fixed
-/// (CoS summary + links); no source wait is re-checked, and only that kind plus the two CoS kinds are selected.
+fn row(kind: NotificationKind, body: &str, created_at: OffsetDateTime) -> Notification {
+    Notification {
+        id: NotificationId::new(),
+        kind,
+        key: "k".into(),
+        body: body.into(),
+        created_at,
+        sent_at: None,
+        attempts: 0,
+        ok: None,
+        error: None,
+        project_id: None,
+    }
+}
+
+/// 守る不変条件（A12-5）: 選ぶのは webhook に届いてよい 3 つの kind の行だけ。即時の行があれば最も古い 1 件、無ければ
+/// 集約の時刻を過ぎた日次の行の全部。旧い kind の行は集約の時刻の後も選ばない。
 #[test]
-fn root_done_summary_is_selected_and_rendered_as_is() {
-    let store = task_core::SqliteStore::open_in_memory().unwrap();
-    let at = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
-    let row = store
-        .notification_upsert_pending(
-            NotificationKind::RootDoneSummary,
-            "t:1",
-            "完了: x\nまとめ\nスレッド: http://web/?thread=a",
-            None,
-            at,
-        )
-        .unwrap()
-        .unwrap();
-    let batch = select_routes_batch(std::slice::from_ref(&row)).expect("selected");
-    assert_eq!(batch.ids, vec![row.id]);
-    let text = triage::render(&row, &NotifyConfig::default()).unwrap();
-    assert_eq!(text, row.body);
-    // The same (kind, key) is never created twice.
-    assert!(
-        store
-            .notification_upsert_pending(
-                NotificationKind::RootDoneSummary,
-                "t:1",
-                "again",
-                None,
-                at
-            )
-            .unwrap()
-            .is_none()
-    );
+fn decision_loop_question_select_send_by_kind_and_time() {
+    let created = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(); // 2027-01-15 08:00 UTC
+    let fire = OffsetDateTime::from_unix_timestamp(1_800_057_600).unwrap(); // 2027-01-16 00:00 UTC
+    let schedule = NotifyConfig::default().digest_cron().unwrap();
+    let all: Vec<_> = NotificationKind::ALL
+        .into_iter()
+        .map(|kind| row(kind, r#"{"urgency":"daily"}"#, created))
+        .collect();
+    let before = fire - time::Duration::seconds(1);
+    assert_eq!(select_send(before, &schedule, &all).unwrap(), None);
+    let Some(Selection::Digest(rows)) = select_send(fire, &schedule, &all).unwrap() else {
+        panic!("no digest");
+    };
+    let kinds: Vec<_> = rows.iter().map(|n| n.kind.as_str()).collect();
+    assert_eq!(kinds.len(), 3, "{kinds:?}");
+    for kind in ["cos_escalation", "cos_fallback", "root_done_summary"] {
+        assert!(kinds.contains(&kind), "{kinds:?}");
+    }
+
+    let immediate = r#"{"urgency":"immediate"}"#;
+    let mut rows = all;
+    rows.push(row(NotificationKind::BadNews, immediate, created));
+    rows.push(row(NotificationKind::CosFallback, immediate, created));
+    rows.push(row(NotificationKind::CosEscalation, immediate, created));
+    for now in [before, fire] {
+        assert_eq!(
+            select_send(now, &schedule, &rows).unwrap(),
+            Some(Selection::Immediate(&rows[rows.len() - 2])),
+            "the oldest immediate row first"
+        );
+    }
+    assert_eq!(select_send(fire, &schedule, &[]).unwrap(), None);
 }

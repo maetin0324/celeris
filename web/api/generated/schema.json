@@ -10698,6 +10698,13 @@
     "EscalationOption": {
       "additionalProperties": false,
       "properties": {
+        "consequence": {
+          "description": "ADR 2026-12-16-objective-decision-loop D5・付記 A12-4: what changes once this option is chosen\n(`detail` says what it means). Required for `to = human`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "detail": {
           "description": "What choosing it means, in full sentences (ADR 2026-10-28-cos-inbox-chat-summary D3). The\nchat shows it under the label; a label alone (「今回だけ認める」) does not say what is allowed.",
           "type": [
@@ -10723,7 +10730,28 @@
       "description": "D3 escalation packet. `recommended` is one of `options[].key` or null (then the reason says why).",
       "properties": {
         "background": {
-          "description": "ADR 2026-10-30-cos-review-open-waits D3: which request and task the item comes from and why\nthe decision is needed now, with task-internal words paraphrased.",
+          "description": "ADR 2026-10-30-cos-review-open-waits D3: which request and task the item comes from and why\nthe decision is needed now, with task-internal words paraphrased. Required for `to = human`\n(ADR 2026-12-16-objective-decision-loop D5・付記 A12-4, like every field down to `urgency`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deadline_at": {
+          "description": "D5: the deadline of the answer (RFC 3339, later than now).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decide_now_reason": {
+          "description": "D5: why the person decides this now (and, for `urgency = immediate`, why it cannot wait).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objective_key": {
+          "description": "A12-4: the objective the question serves (`outcome:` | `incident:` | `goal:` + id, D2). A\nquestion about an objective the ledger closed, rejected or holds before its reevaluation is 422.",
           "type": [
             "string",
             "null"
@@ -10735,6 +10763,17 @@
             "string",
             "null"
           ]
+        },
+        "on_no_answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnNoAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "D5: what happens without an answer by `deadline_at` (`recommended` needs `recommended`)."
         },
         "options": {
           "items": {
@@ -10764,6 +10803,17 @@
         "to": {
           "$ref": "#/$defs/Addressee",
           "description": "ADR 2026-11-12-cos-triage-scope D2: `human` or `operator`."
+        },
+        "urgency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Urgency"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A12-1・A12-3・A12-10: must equal `task_core::notify::required_urgency`: `immediate` exactly for a\nlisted failure or a deadline within 24 hours (else 422 `cos_escalation_urgency_required`), `daily`\n(waits for the digest) otherwise (else 422 `cos_escalation_urgency_not_allowed`)."
         },
         "web_path": {
           "type": "string"
@@ -17479,6 +17529,7 @@
           "$ref": "#/$defs/HumanInboxCounts"
         },
         "items": {
+          "description": "Each item with its CoS route, urgency and digest time (ADR 2026-12-16-objective-decision-loop A12-6).",
           "items": {
             "$ref": "#/$defs/InboxItem"
           },
@@ -17792,7 +17843,7 @@
       "type": "object"
     },
     "InboxItem": {
-      "description": "ADR-0133 D2: 受信箱項目の共通形。",
+      "description": "ADR-0133 D2 の受信箱項目の共通形（`task_ops::human_inbox::InboxItem`）に A12-6 の 3 欄を足したもの。\n`GET /api/v1/inbox/items` と `GET /api/v1/inbox/items/{id}` の 1 件（API の型名は `InboxItem`）。",
       "properties": {
         "age_secs": {
           "format": "uint64",
@@ -17816,6 +17867,13 @@
         },
         "detail": {
           "description": "判断材料の本文。長い本文は `DETAIL_CLIP_CHARS` 字で切り、末尾を「…」にする。切ったときは\n`links` に全文の在りか（「全文」）を足す（ADR 2026-10-28-cos-inbox-chat-summary D1）。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digest_at": {
+          "description": "RFC 3339: when the digest sends the unsent `daily` row (`next_digest_at` over `[notify]\ndigest_schedule`, UTC). Null when `immediate`, already sent, or without an outbox row.",
           "type": [
             "string",
             "null"
@@ -17858,6 +17916,13 @@
             "null"
           ]
         },
+        "route": {
+          "description": "The `cos_notification_routes.route` of the item's current revision: `escalation` (CoS sent it to\nthe person), `fallback` (sent to the person because CoS did not decide in time) or `operator`\n(only for the external operator; never sent). Null while CoS has not routed it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "task": {
           "anyOf": [
             {
@@ -17871,6 +17936,17 @@
         "title": {
           "description": "何を決めるか（1 行）。",
           "type": "string"
+        },
+        "urgency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Urgency"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the outbox row of the item is sent (`task_core::notify::urgency_of`): `daily` in the digest,\n`immediate` on the next tick. Null without an outbox row (unrouted or `operator`)."
         }
       },
       "required": [
@@ -22219,6 +22295,26 @@
         {
           "const": "ignore",
           "description": "ADR-0016 M5 までの挙動: 子の失敗を見ずに親を完了させる。",
+          "type": "string"
+        }
+      ]
+    },
+    "OnNoAnswer": {
+      "description": "D5: what happens when the person has not answered by `deadline_at`.",
+      "oneOf": [
+        {
+          "const": "hold",
+          "description": "The waiting work stays stopped.",
+          "type": "string"
+        },
+        {
+          "const": "recommended",
+          "description": "The `recommended` option is taken.",
+          "type": "string"
+        },
+        {
+          "const": "close",
+          "description": "The matter is closed without the work.",
           "type": "string"
         }
       ]
@@ -35755,6 +35851,21 @@
         "by_kind"
       ],
       "type": "object"
+    },
+    "Urgency": {
+      "description": "人への質問を届ける速さ（A12-1）。CoS の packet の `urgency` と outbox の本文 JSON の `urgency` で同じ綴り。",
+      "oneOf": [
+        {
+          "const": "daily",
+          "description": "日次の集約で届ける（`[notify] digest_schedule`）。",
+          "type": "string"
+        },
+        {
+          "const": "immediate",
+          "description": "次の tick で 1 件ずつ届ける（重大障害と期限切迫だけ。A12-3）。",
+          "type": "string"
+        }
+      ]
     },
     "Usage": {
       "description": "DESIGN §5.3 の `usage`。取れない項目は省略可。\n\nADR-0061（Phase 104）: harness routing 基盤で `cache_read_tokens` / `cache_creation_tokens` /\n`cost_usd` を追加した（追加のみ。既存の `input_tokens` / `output_tokens` の意味は変えない）。\n`Eq` は落とした（`cost_usd: Option<f64>` は `Eq` を持てない）。",

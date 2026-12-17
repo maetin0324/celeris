@@ -1,10 +1,9 @@
 //! ADR 2026-10-29-stagnation-triage-notify-wiring: 停滞 4 種の CoS の escalation を送信直前に照合する
-//! （`notify::triage::withdraw_if_resolved`、daemon の notifier tick と同じ関数）。停滞の snapshot を渡せば生きている
+//! （`notify::triage::SourceRecheck::withdraw_if_resolved`、daemon の notifier tick と同じ関数）。停滞の snapshot を渡せば生きている
 //! revision は送れて、照合を繰り返しても行は増えない。改訂・解消すれば撤回し、snapshot が無ければ撤回も送信も
 //! しない（保留）。時刻は固定値か壁時計からの差で、外部ネットワークに出ない。
 
-use celeris::notify::triage::Sendable;
-use celeris::notify::{self};
+use celeris::notify::triage::{Sendable, SourceRecheck};
 use task_core::chat::triage::CosTriageSource;
 use task_core::{Event, SqliteStore, TaskId};
 use task_ops::daemon::DaemonSnapshot;
@@ -125,7 +124,8 @@ impl Case {
     }
 
     fn check(&self, snap: Option<&DaemonSnapshot>, row: &task_core::Notification) -> Sendable {
-        notify::triage::withdraw_if_resolved(&self.store, &self.db, &self.view, snap, row, self.now)
+        SourceRecheck::new(&self.store, &self.db, &self.view, snap, self.now)
+            .withdraw_if_resolved(row)
             .expect("recheck")
     }
 

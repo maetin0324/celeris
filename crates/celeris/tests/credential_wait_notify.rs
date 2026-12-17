@@ -1,17 +1,18 @@
 //! ADR 2026-10-15-mlsys-min-decision-assisted D4 / 2026-10-15-credential-wait-skip-triage の通し試験（偽 webhook 経由）。
 //!
 //! 本番の組み立て経路（`build_dispatcher`）で作った dispatcher の `tick` だけで、credential 未登録の work unit が
-//! 待機へ移り、受信箱 item と escalation outbox の行が作られる。通知は daemon の notifier tick と同じ順
-//! （`select_routes_batch` → `withdraw_if_resolved` → `render` → webhook）で 127.0.0.1 の偽 webhook server へ送る
-//! （外部ネットワークに出ない）。その後 PUT /api/v1/secrets/{id} 相当（秘密の保存 + `secret_stored` event）→ mock 検証成功
-//! → 同じ work unit が一度だけ再キューされる。待ちは DB の状態の出来事で判定し、時間では待たない。
+//! 待機へ移り、受信箱 item と escalation outbox の行が作られる。通知は daemon の notifier の 1 tick
+//! （`support/notifier.rs`）で 127.0.0.1 の偽 webhook server へ送る（外部ネットワークに出ない）。鍵の登録のお願いは通常の
+//! 件なので日次の集約で届く（notifier の時計だけを集約の時刻の後に進める）。その後 PUT /api/v1/secrets/{id} 相当
+//! （秘密の保存 + `secret_stored` event）→ mock 検証成功 → 同じ work unit が一度だけ再キューされる。待ちは DB の状態の出来事で判定し、時間では待たない。
 
 #[cfg(test)]
 #[allow(clippy::duplicate_mod)] // 同じ支援 file を試験 crate ごとに読む
 #[path = "../../../tests/support/http_async.rs"]
 mod fake_http;
+#[path = "support/notifier.rs"]
+mod notifier;
 #[path = "support/webhook.rs"]
-#[allow(dead_code)] // この file は `Hook::seen` を読まない
 mod webhook;
 
 use std::collections::VecDeque;
@@ -19,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use webhook::{Hook, hook};
 
-use celeris::notify::{self, SendResult};
+use celeris::notify;
 use celeris::{ClusterMasters, Config, build_dispatcher};
 use task_core::{
     Budget, Check, Criterion, SqliteStore, Status, Task, TaskId, TaskKind, Tier, WorkerHint,
@@ -253,6 +254,11 @@ fn new_task(dir: &std::path::Path, title: &str) -> Task {
     }
 }
 
+/// 今までに作られた行の集約の時刻（毎日 0 時 UTC）を必ず過ぎた時刻。
+fn after_digest() -> OffsetDateTime {
+    OffsetDateTime::now_utc() + time::Duration::days(1)
+}
+
 impl Env {
     fn wait_state(&self, wu_id: &str) -> task_core::CredentialWaitState {
         self.store
@@ -312,7 +318,7 @@ impl Env {
     }
 
     /// daemon の notifier tick（1 通まで）。POST したかを返す（送信は偽 webhook まで実際に通す）。
-    async fn notifier_tick(&self) -> bool {
+    async fn notifier_tick(&self, now: OffsetDateTime) -> bool {
         // 見るのは credential 待ちの escalation だけ。再開後に偽 worker が失敗して出る別種の通知は数えない。
         let pending: Vec<_> = self
             .store
@@ -321,47 +327,19 @@ impl Env {
             .into_iter()
             .filter(|n| n.kind == task_core::NotificationKind::CosEscalation)
             .collect();
-        let Some(mut batch) = notify::select_routes_batch(&pending) else {
-            return false;
-        };
-        let row = pending
-            .iter()
-            .find(|n| batch.ids.contains(&n.id))
-            .expect("row")
-            .clone();
-        let now = OffsetDateTime::now_utc();
-        if !notify::triage::withdraw_if_resolved(
-            &self.store,
-            &self.config.db.path,
-            &self.view(),
-            None,
-            &row,
-            now,
-        )
-        .expect("recheck")
-        .is_send()
-        {
-            return false;
-        }
-        batch.content = notify::triage::render(&row, &self.config.notify).expect("render");
         let url = notify::webhook_url(
             Some(&self.secrets),
             &self.config.notify.discord_webhook_secret,
         )
         .expect("webhook url");
-        let client = notify::client().expect("client");
-        let outcome = notify::post_webhook(&client, &url, &batch.content).await;
-        notify::record(
-            self.store.as_ref(),
-            &pending,
-            &SendResult {
-                ids: batch.ids,
-                outcome,
-            },
-            now,
-        )
-        .expect("record");
-        true
+        let notifier = notifier::Notifier {
+            store: &self.store,
+            db: &self.config.db.path,
+            view: &self.view(),
+            config: &self.config.notify,
+            url: &url,
+        };
+        notifier.tick(&pending, now).await.is_some()
     }
 }
 
@@ -446,10 +424,15 @@ async fn wait_notify_register_verify_and_resume_once_through_the_fake_webhook() 
 
     // 通知: outbox の行は 1 件。偽 webhook への POST も 1 件で、再 tick・再 notifier でも増えない。
     assert_eq!(env.store.notification_pending().expect("pending").len(), 1);
-    assert!(env.notifier_tick().await, "one POST");
+    let created = env.store.notification_pending().expect("pending")[0].created_at;
+    assert!(
+        !env.notifier_tick(created).await,
+        "no POST before the digest"
+    );
+    assert!(env.notifier_tick(after_digest()).await, "one POST");
     for _ in 0..3 {
         tick(&mut d);
-        assert!(!env.notifier_tick().await, "no second POST");
+        assert!(!env.notifier_tick(after_digest()).await, "no second POST");
     }
     // 通知は最初の待機（分類 B）で 1 件出る。あとから同じ秘密を待った分類 A では増えない。
     let bodies = env.webhook_bodies();
@@ -489,7 +472,10 @@ async fn wait_notify_register_verify_and_resume_once_through_the_fake_webhook() 
     }
     assert_eq!(verifier.calls.load(Ordering::SeqCst), 1);
     assert!(env.inbox_items().is_empty(), "登録で受信箱 item は消える");
-    assert!(!env.notifier_tick().await, "再開後に通知は増えない");
+    assert!(
+        !env.notifier_tick(after_digest()).await,
+        "再開後に通知は増えない"
+    );
     assert_eq!(env.webhook_bodies().len(), 1);
 
     // 値は DB・event・通知本文のどこにも出ない。

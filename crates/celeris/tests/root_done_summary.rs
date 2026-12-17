@@ -2,8 +2,8 @@
 //! 書込みが 1 回、Discord への通知が 1 回だけ起きる。
 //!
 //! 本番の組み立て経路（`build_dispatcher`）で dispatcher を作り、CoS は偽の adapter（stub script）、
-//! Discord は 127.0.0.1 の偽 webhook server で受ける（外部ネットワークに出ない）。通知の送信は
-//! daemon の notifier tick と同じ順（`select_routes_batch` → `render` → `post_webhook` → `record`）。
+//! Discord は 127.0.0.1 の偽 webhook server で受ける（外部ネットワークに出ない）。通知の送信は daemon の notifier の
+//! 1 tick（`support/notifier.rs`）。要約は日次の集約で届くので、notifier の時計だけを集約の時刻の後に進める。
 //! 待ちは DB の状態（run の終了・通知の pending）を出来事として待つ。CPU 負荷は掛けない。
 //! 再起動は `build_dispatcher` をもう一度呼んで同じ DB を再走査する（tick 状態は作り直し）。
 //!
@@ -14,13 +14,15 @@
 #[allow(clippy::duplicate_mod)] // 同じ支援 file を試験 crate ごとに読む
 #[path = "../../../tests/support/http_async.rs"]
 mod fake_http;
+#[path = "support/notifier.rs"]
+mod notifier;
 #[path = "support/webhook.rs"]
 mod webhook;
 
 use std::path::Path;
 use std::time::Duration;
 
-use celeris::notify::{self, NotifyConfig, SendResult};
+use celeris::notify::{self, NotifyConfig};
 use celeris::{ClusterMasters, Config, build_dispatcher};
 
 use task_core::{
@@ -194,6 +196,11 @@ fn new_task(dir: &Path, parent: Option<&Task>) -> Task {
     task
 }
 
+/// 今までに作られた行の集約の時刻（毎日 0 時 UTC）を必ず過ぎた時刻。
+fn after_digest() -> OffsetDateTime {
+    OffsetDateTime::now_utc() + time::Duration::days(1)
+}
+
 impl Env {
     fn done_task(&self, parent: Option<&Task>) -> Task {
         let task = new_task(self.dir.path(), parent);
@@ -259,8 +266,8 @@ impl Env {
         usize::try_from(n).expect("count")
     }
 
-    /// daemon の notifier tick（1 通まで）。POST したかを返す。
-    async fn notifier_tick(&mut self) -> bool {
+    /// daemon の notifier tick（1 通まで）を `now` の時計で回す。POST したかを返す。
+    async fn notifier_tick(&self, now: OffsetDateTime) -> bool {
         // この試験が見るのは root_done_summary だけ。既存の受信箱 triage の通知（cos_fallback 等）は別経路で、
         // 再起動後の triage の待ち時間次第で現れるので数えない。
         let pending: Vec<_> = self
@@ -270,37 +277,40 @@ impl Env {
             .into_iter()
             .filter(|n| n.kind == task_core::NotificationKind::RootDoneSummary)
             .collect();
-        let Some(mut batch) = notify::select_routes_batch(&pending) else {
-            return false;
-        };
-        let row = pending
-            .iter()
-            .find(|n| batch.ids.contains(&n.id))
-            .expect("row")
-            .clone();
-        let cfg = NotifyConfig {
-            web_base_url: Some(WEB.into()),
-            ..Default::default()
-        };
-        batch.content = notify::triage::render(&row, &cfg).expect("render");
-        let client = notify::client().expect("client");
-        let outcome = notify::post_webhook(&client, &self.hook.url, &batch.content).await;
-        self.hook
-            .seen
-            .recv()
-            .await
-            .expect("the fake webhook saw the post");
-        notify::record(
-            &self.store,
-            &pending,
-            &SendResult {
-                ids: batch.ids,
-                outcome,
+        let notifier = notifier::Notifier {
+            store: &self.store,
+            db: &self.config.db.path,
+            view: &task_ops::view::ViewContext {
+                workspace_roots: task_core::local_machine::WorkspaceRoots::new(
+                    self.dir.path().to_path_buf(),
+                    None,
+                ),
+                retry_backoff_base: Duration::from_secs(1),
+                retry_backoff_max: Duration::from_secs(60),
+                max_requeues: 3,
+                clusters: Default::default(),
             },
-            OffsetDateTime::now_utc(),
-        )
-        .expect("record");
-        true
+            config: &NotifyConfig {
+                web_base_url: Some(WEB.into()),
+                ..Default::default()
+            },
+            url: &self.hook.url,
+        };
+        notifier.tick(&pending, now).await.is_some()
+    }
+
+    /// 集約の時刻の前の tick は送らず、後の tick で 1 通送る。
+    async fn digest_once(&self) {
+        let pending = self.store.notification_pending().expect("pending");
+        let summary = pending
+            .iter()
+            .find(|n| n.kind == task_core::NotificationKind::RootDoneSummary)
+            .expect("the summary row");
+        assert!(
+            !self.notifier_tick(summary.created_at).await,
+            "no POST before the digest"
+        );
+        assert!(self.notifier_tick(after_digest()).await, "one POST");
     }
 
     /// 通知の行が出るまで dispatcher を tick する（run の終了は DB の状態で待つ。時間では待たない）。
@@ -319,7 +329,7 @@ impl Env {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn root_done_runs_cos_once_and_notifies_once() {
-    let mut env = env(COS_OK).await;
+    let env = env(COS_OK).await;
     let mut d = dispatcher(&env);
     d.tick().expect("first tick"); // 導入: cursor は現在の末尾から
     let root = env.done_task(None);
@@ -327,9 +337,9 @@ async fn root_done_runs_cos_once_and_notifies_once() {
     for _ in 0..3 {
         d.tick().expect("tick");
     }
-    assert!(env.notifier_tick().await, "one POST");
+    env.digest_once().await;
     for _ in 0..3 {
-        assert!(!env.notifier_tick().await, "no second POST");
+        assert!(!env.notifier_tick(after_digest()).await, "no second POST");
         d.tick().expect("tick");
     }
     let thread = env.text("SELECT thread_id FROM root_done_summaries");
@@ -367,7 +377,7 @@ async fn root_done_runs_cos_once_and_notifies_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn child_done_emits_nothing() {
-    let mut env = env(COS_OK).await;
+    let env = env(COS_OK).await;
     let mut d = dispatcher(&env);
     d.tick().expect("first tick");
     let mut parent = new_task(env.dir.path(), None);
@@ -380,7 +390,7 @@ async fn child_done_emits_nothing() {
     }
     assert_eq!(env.summary_rows(), 0);
     assert_eq!(env.notifications(), 0);
-    assert!(!env.notifier_tick().await, "no POST");
+    assert!(!env.notifier_tick(after_digest()).await, "no POST");
     assert_eq!(env.cos_runs(), 0, "no CoS run");
     assert_eq!(
         env.count("SELECT COUNT(*) FROM chat_threads WHERE title LIKE '完了: %'"),
@@ -391,12 +401,12 @@ async fn child_done_emits_nothing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn restart_does_not_duplicate() {
-    let mut env = env(COS_OK).await;
+    let env = env(COS_OK).await;
     let mut d = dispatcher(&env);
     d.tick().expect("first tick");
     env.done_task(None);
     env.tick_until_notification(&mut d).await;
-    assert!(env.notifier_tick().await, "one POST");
+    env.digest_once().await;
     drop(d);
     // 再起動: tick 状態を作り直して同じ DB を再走査する。cursor を巻き戻した再走査（最悪の重複）も含める。
     for rewind in [false, true] {
@@ -412,7 +422,7 @@ async fn restart_does_not_duplicate() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(
-            !env.notifier_tick().await,
+            !env.notifier_tick(after_digest()).await,
             "no POST after restart (rewind={rewind})"
         );
     }
@@ -424,7 +434,7 @@ async fn restart_does_not_duplicate() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cos_failure_uses_fallback_notice() {
-    let mut env = env(COS_FAIL).await;
+    let env = env(COS_FAIL).await;
     let mut d = dispatcher(&env);
     d.tick().expect("first tick");
     let root = env.done_task(None);
@@ -432,8 +442,8 @@ async fn cos_failure_uses_fallback_notice() {
     for _ in 0..3 {
         d.tick().expect("tick");
     }
-    assert!(env.notifier_tick().await, "one POST");
-    assert!(!env.notifier_tick().await, "no second POST");
+    env.digest_once().await;
+    assert!(!env.notifier_tick(after_digest()).await, "no second POST");
     let bodies = env.webhook_bodies();
     assert_eq!(bodies.len(), 1, "Discord: {bodies:?}");
     assert!(bodies[0].contains("決定的な短文"), "{}", bodies[0]);

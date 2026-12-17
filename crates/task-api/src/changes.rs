@@ -378,7 +378,7 @@ impl ChangesEnv {
         Self {
             workspace_roots: state.inner.view.workspace_roots.clone(),
             github: state.inner.github.clone(),
-            web_base_url: state.inner.notify_web_base_url.clone(),
+            web_base_url: state.inner.notify.web_base_url.clone(),
         }
     }
 }

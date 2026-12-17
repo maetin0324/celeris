@@ -20,6 +20,8 @@ updated: 2026-12-17
 ## 変更
 - `objective-ledger facts repro: …（6 件が落ちる）` — 試験 6 件と、compile して落ちる最小の stub（`root_done::objectives` の型と、何も読まない `read_objectives`・何も判定しない `judge`・何も書かない `objective_lines`、`RootDoneInputs.objectives`・`RootDoneFacts.objectives`、`root_done_probe` の読みの配線）。指示文は旧いまま。
 - `objective-ledger facts fix: …` — `root_done::objectives` の本体、指示文、`fingerprint_of` の写しの撤去。
+- `objective-ledger facts record: …` — この記録。
+- `objective-ledger facts test: …` — 提案・followups の指紋と、adopt から作った root の鍵の試験 1 件を足した（下の「足した試験」）。
 
 facts の節「目的ごとの判断」（`facts_block` の提案の後）:
 - `この root の目的の鍵`: adopt の判断から作った root（付記 A1 の結び付き。retry の元・木の root を含む）はその判断の鍵、ほかは `goal:<root id の先頭 12 字>`。
@@ -35,7 +37,7 @@ facts の節「目的ごとの判断」（`facts_block` の提案の後）:
 
 | 受け入れ条件 | 実装 | 試験 |
 |---|---|---|
-| 0 facts の項目 | `root_done::objectives`（`read_objectives`・`judge`・`objective_lines`）、`RootDoneInputs.objectives`・`RootDoneFacts.objectives`、`root_done_probe` の読み | task-ops `decision_loop_objective_facts_zero_proposals_with_unmet_or_incident_asks_for_a_judgment`・`_achieved_asks_close_and_a_resend_after_close_is_decided`・`_hold_settles_a_resend_and_reevaluates_on_evidence_and_deadline`・`_waiting_roots_and_same_failure_counts` |
+| 0 facts の項目 | `root_done::objectives`（`read_objectives`・`judge`・`objective_lines`）、`RootDoneInputs.objectives`・`RootDoneFacts.objectives`、`root_done_probe` の読み | task-ops `decision_loop_objective_facts_zero_proposals_with_unmet_or_incident_asks_for_a_judgment`・`_achieved_asks_close_and_a_resend_after_close_is_decided`・`_hold_settles_a_resend_and_reevaluates_on_evidence_and_deadline`・`_waiting_roots_and_same_failure_counts`・`_names_proposals_followups_and_the_adopted_key` |
 | 1 失敗の回数 | `read_objectives` が `project_budget::same_failure_count` を呼ぶだけ。`fingerprint_of` の失敗の腕は `failure_event_signature` | `_waiting_roots_and_same_failure_counts`（全期間 2 回、判断の後 0 回） |
 | 2 指示文 | `COS_INSTRUCTION` | task-dispatch `decision_loop_objective_facts_instruction_allows_only_recorded_decisions`（旧い文が無い、新しい文がある） |
 | 3 再送で何も増えない | 判断済みの指紋は何も求めない | task-dispatch `decision_loop_objective_facts_resend_after_close_makes_no_task_or_question`（達成 → close の記録 → reopen → 再完了。tasks・cos_inbox_items・cos_notification_routes・root_done_summary 以外の通知・project_wakes・objective_decisions・作成と問いの events の数が同じ。まとめの通知だけが完了ごとに 1 行） |
@@ -54,11 +56,20 @@ command: `cargo nextest run -p task-ops -p task-dispatch -E 'test(decision_loop_
 | 失敗の回数の数え始め（最後の判断の時刻） | `_waiting_roots_and_same_failure_counts` |
 | 判断済みの完了に close を求めない条件 | `_achieved_asks_close_and_a_resend_after_close_is_decided` |
 
-## 証拠（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- `cargo nextest run -p task-ops -p task-dispatch -E 'test(decision_loop_objective_) | test(root_done)'` → exit 0（`54 tests run: 54 passed`）
-- `bash scripts/dev/check-health.sh --base $CELERIS_WU_BASE` → exit 0（`verdict=pass`、`size.responsibility-growth`・`deps.cycle` pass）
-- `bash scripts/dev/test-affected.sh` → この run の上限（timeout 1680 秒）で打ち切り（exit 124）。打ち切りの時点で `2589/7502 tests run: 2577 passed, 12 failed`。個々の FAIL の行はログに無く、12 件が打ち切りで止められた試験か本当の失敗かは未確認。次の run で走らせ直す。
-- `cargo clippy --workspace --all-targets -- -D warnings`・`cargo fmt --all -- --check` は fix の commit の後に未実行（fix の前の clippy の指摘 1 件は直した）。
+### 足した試験（test の commit）
+- `decision_loop_objective_facts_names_proposals_followups_and_the_adopted_key`（task-ops）: 進捗の提案（番号ごと）と followups.json の件名が指紋に並び、答えた判断のあるものだけが判断済みになる。提案が判断なしでも要判断にしない。adopt の判断から作った root と、その retry の後継の目的の鍵がその判断の鍵になる。
+- repro の commit の stub（`root_done/objectives.rs` を repro の commit の内容に戻した）で `cargo nextest run -p task-ops -E 'test(decision_loop_objective_facts_)' --no-fail-fast` → exit 100、`5 tests run: 0 passed, 5 failed`（新しい 1 件を含む。確かめた後に戻した）。
+- 鍵の引き方を「この root の id だけ」に替えると（付記 A6 の閉包を見ない）、この試験だけが落ちた（`5 tests run: 4 passed, 1 failed`。戻した）。
+
+## 証拠（提出時の HEAD（test の commit）で実行。基準は `$CELERIS_WU_BASE`）
+- `bash scripts/dev/test-affected.sh` → exit 0（`7503 tests run: 7503 passed (32 slow), 33 skipped`、web の unit 試験 `777 passed`、`repo-health: verdict=pass … fail_grade=0`、`repo_health_gate: all checks passed`）。所要は約 30 分（05:35〜06:05 UTC）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `cargo nextest run -p task-ops -p task-dispatch -E 'test(decision_loop_objective_facts_)'` → exit 0（`7 tests run: 7 passed`）
+- `cargo nextest run -p task-ops -p task-dispatch -E 'test(decision_loop_objective_) | test(root_done)'` → exit 0（`55 tests run: 55 passed`）
+- 範囲 check（計画の command と同じ）→ exit 0（範囲の外の path なし）
+- `git merge-tree --write-tree` で decide-op・review-due の branch との機械的な merge を試し、衝突なし。
+- 前回の run の test-affected は、私が付けた timeout 1680 秒で打ち切られた（exit 124）。そのときの「12 failed」は、ログの末尾のとおり全部 SIGTERM で止まった試験で、試験の失敗ではない。
 
 ## 範囲と行数
 - 変えた path: `crates/task-ops/src/root_done.rs`・`root_done/objectives.rs`（新規）・`root_done/objectives/tests.rs`（新規）・`root_done/tests.rs`、`crates/task-ops/src/objective_ledger.rs`・`objective_ledger/tests.rs`、`crates/task-ops/src/followup/tests.rs`、`crates/task-dispatch/src/root_done_probe.rs`、`crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs`、`crates/task-dispatch/src/dispatcher/tests/{cos_chat_root_done,followups}.rs`、この記録。

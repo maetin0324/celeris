@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 
 use task_core::{Delivery, DeliveryState, Event, Status, Task, TaskId};
 
+pub mod objectives;
+pub use objectives::{ObjectiveFacts, ObjectiveInputs, read_objectives};
+
 /// D2: root 完了まとめの対象か。done で、`parent_id` が無く、木の子でなく、support task でない。
 pub fn is_root_done(task: &Task) -> bool {
     task.status == Status::Done
@@ -94,6 +97,8 @@ pub struct RootDoneInputs<'a> {
     pub children: &'a [ChildFact],
     /// 統合 commit の tree から読んだ、この task の進捗ファイルの本文（無ければ `None`）。
     pub progress_markdown: Option<&'a str>,
+    /// 目的ごとの判断の材料（`read_objectives`。案件の無い root と、まとめの投稿を作らない読みは `None`）。
+    pub objectives: Option<&'a ObjectiveInputs>,
 }
 
 /// D4: 決定的に集めた「完了の事実」。
@@ -122,6 +127,8 @@ pub struct RootDoneFacts {
     pub followup_proposals: Vec<ProposalFact>,
     /// 参考: worker の最後の完了申告（`done: ` を外したもの）。単独の根拠にしない。
     pub worker_outcome: Option<String>,
+    /// 目的ごとの判断（ADR 2026-12-16-objective-decision-loop D2・D3。`objectives::judge`）。材料が無ければ `None`。
+    pub objectives: Option<ObjectiveFacts>,
 }
 
 /// D4: DB の行と進捗ファイルだけから事実を集める（純粋関数）。
@@ -225,7 +232,7 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
             .filter(|d| d.state == DeliveryState::Ready && d.release.is_some())
             .map(|d| d.head.clone());
     }
-    RootDoneFacts {
+    let mut facts = RootDoneFacts {
         task_id: task.id,
         title: task.title.clone(),
         objective: task.objective.clone(),
@@ -241,7 +248,10 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
         progress: inputs.progress_markdown.map(progress_sections),
         followup_proposals,
         worker_outcome,
-    }
+        objectives: None,
+    };
+    facts.objectives = inputs.objectives.map(|m| objectives::judge(m, &facts));
+    facts
 }
 
 /// check の種類の名前。`Check` の serde の tag（`type`）をそのまま使い、名前の表をここに持たない。
@@ -617,6 +627,7 @@ pub fn facts_block(facts: &RootDoneFacts, base_url: Option<&str>) -> String {
     out.push_str(&format!("本番への移行: {}\n", migration_line(facts)));
     unmet_lines(&mut out, facts);
     proposal_lines(&mut out, facts);
+    objectives::objective_lines(&mut out, facts.objectives.as_ref());
     if let Some(o) = &facts.worker_outcome {
         out.push_str(&format!(
             "\n（参考・worker の申告）{}\n",

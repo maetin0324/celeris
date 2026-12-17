@@ -443,6 +443,12 @@ pub(crate) const MIGRATIONS: &[(u32, &str)] = &[
         128,
         include_str!("../migrations/0128_drop_work_unit_last_checkpoint_run_id.sql"),
     ),
+    // ADR 2026-12-16-objective-decision-loop D2: `objective_decisions`（目的ごとの CoS の判断。追記専用）と、retry の
+    // 後継を引く `idx_events_retried_from`。
+    (
+        129,
+        include_str!("../migrations/0129_objective_decisions.sql"),
+    ),
 ];
 
 /// 他の celeris/* ブランチが使っていて、このブランチにはまだ無い版数（0038 work_unit_sessions、

@@ -3,6 +3,9 @@
 実行・計画・木・決定の要求のエンドポイントは §3.125 にある。
 
 - 状態: **Accepted**（人間の決定 H1 / H5〜H7。celeris 側の ADR-0013、GUI 側の ADR-GUI-0001）。改訂日 2026-09-14
+- 改訂: 2026-12-17（ADR 2026-12-16-objective-decision-loop D2・付記 A1）— **追加。v1 のまま**。エンドポイント 77r `POST /objectives/decide`
+  （CoS operation `objective.decide` だけ。直接の呼び出しは 403）を足した（§3.129b）。`POST /tasks`・`POST /tasks/{id}/retry` の `idempotency_key` は
+  接頭辞 `objective:` を 400 で断る（§3.4）。
 - 改訂: 2026-11-24（ADR 2026-11-23-project-observability-publish）— **追加。v1 のまま**。エンドポイント 246〜248（§3.135）を足した:
   246 `GET /projects/{id}/overview`（`ProjectOverview`。14 項目・印 4 語〈`confirmed`・`estimated`・`needs_decision`・`contradicted`〉・強い警告・
   drill-down の link 7 種 `ProjectOverviewLink`。読むだけ）、247 `POST /chat/threads/{t}/messages/{m}/review`（人の token だけが chat の案を
@@ -475,6 +478,7 @@ token_file = "api.token"
 | 77o | POST | `/projects/{id}/authority/proposals` | 人の発言を引いた許可の提案（**管理系**。CoS は `authority.grant_propose`。同じ `question_key` は 1 回だけ通知し、答えの後・既に許可がある時は 409） | 200 `ProposalResult` | store `authority_proposals`・notice |
 | 77p | POST | `/projects/{id}/authority/proposals/{p}/dismiss` | 提案を断る（**人の token だけ**。以後同じ問いは 409） | 200 `AuthorityProposal` | store `authority_proposals` |
 | 77q | POST | `/projects/{id}/authority/audit/{a}/outcome` | 結果が不明な使用を人が確かめて閉じる `{state: applied\|failed, note}`（**人の token だけ**。`failed` は予算を戻す） | 200 `{audit_id, state}` | store `authority_audit` |
+| 77r | POST | `/objectives/decide` | 目的ごとの CoS の判断（統合・採用・保留・棄却・終了）を 1 行追記する（CoS operation `objective.decide` だけ。§3.129b） | 200 `OperationView` | store `objective_decisions` |
 | 78 | POST | `/milestones/{id}/cancel` | **ADR-0079 R5a で撤去（410 `removed_by_adr_0079`。§3.125.8）**。旧: 途中目標を中止し、属する非終端タスクを連鎖で `cancelled` にする（**管理系**） | 410 `Problem`（旧 200 `MilestoneLifecycle`） | `task_ops::lifecycle` |
 | 79 | POST | `/milestones/{id}/pause` | **ADR-0079 R5a で撤去（410 `removed_by_adr_0079`。§3.125.8）**。旧: 途中目標を一時停止する（**管理系**） | 410 `Problem`（旧 200 `MilestoneLifecycle`） | `task_ops::lifecycle` |
 | 80 | POST | `/milestones/{id}/resume` | **ADR-0079 R5a で撤去（410 `removed_by_adr_0079`。§3.125.8）**。旧: 一時停止を解く（**管理系**） | 410 `Problem`（旧 200 `MilestoneLifecycle`） | `task_ops::lifecycle` |
@@ -759,6 +763,7 @@ DB 全体の status 別件数 `by_status`）。`attention[]` は `type` で区�
 
 `POST /tasks` と `POST /tasks/{id}/retry` の本文には任意の `idempotency_key` を指定できる。
 キーは 1〜200 文字（空白だけは不可）で、主体と両 endpoint をまたぐ共通の名前空間を持つ。
+接頭辞 `objective:` のキーは 400（`adopt` の判断と、その判断から作った root の結び付きの行が使う。ADR 2026-12-16-objective-decision-loop 付記 A1）。
 同じキー・method・対象 path・本文なら既存結果を 200 で返す。本文のキー順序は無視し、
 `idempotency_key` 自身は比較から除く。それ以外の本文が違えば 409 `idempotency_key_conflict`。
 キー無しは毎回作成する。retry の再送は同じ複製先 ID と依存の張替え結果を返す。
@@ -3653,6 +3658,7 @@ registry は `crates/task-api/src/cos/ops/{tasks,decisions,projects,admin,surfac
 | projects | `POST /projects/{id}/authority/grants/{g}/revoke` | `authority.grant_revoke`（誰でも取り消せる） |
 | projects | `POST /projects/{id}/authority/check` | `authority.check`（読み取りの判定。結果は `result`） |
 | projects | `POST /projects/{id}/authority/proposals` | `authority.grant_propose`（人の発言を引いた提案。許可そのものは人だけが作る） |
+| projects | `POST /objectives/decide` | `objective.decide`（目的ごとの判断の記録。追記だけ。§3.129b） |
 | projects | `POST /standing-rules` | `standing_rule.create`（人の決定で CoS にも許可） |
 | projects | `DELETE /standing-rules/{id}` | `standing_rule.delete` |
 | projects | `POST /projects/{id}/docs/init` | `docs.init`（外部効果: pending → applied） |
@@ -3753,6 +3759,29 @@ cron の `cos_review` job は統括 CoS の裏 thread（`ChatThreadKind` `review
   だけなので、review thread 宛ては CoS operation で 422 `validation`（直接の呼び出しは従来どおり 403 `chat_forward_cos_only`）。
   `…/stop`・`…/read` は受ける。
 - `GET /cron-jobs`・`GET /cron-jobs/{id}` の `review_thread_id` は `cos_review` の job で review thread の id（まだ無ければ `null`）。
+
+### 3.129b 目的ごとの判断の記録（ADR 2026-12-16-objective-decision-loop D2・付記 A1）
+
+CoS operation `objective.decide` の `request` は `POST /api/v1/objectives/decide`。1 回の操作が `objective_decisions` に 1 行を追記し、
+`cos_operations` の監査と同じ transaction で書く。書き換えと削除の操作は無く、判断を改めるときは同じ `objective_key` で新しい判断を足す
+（最後の行が今の判断）。
+
+| 欄 | 必須 | 意味 |
+|---|---|---|
+| `project_id` | 必須 | 目的の root の案件。監査の target（`project`） |
+| `objective_key` | 必須 | `outcome:<outcome id>`・`incident:<署名>`・`goal:<root task id の先頭 12 字>`（`^(outcome\|incident\|goal):[A-Za-z0-9-]{1,64}$`） |
+| `kind` | 必須 | `integrate`（既存の task に統合）・`adopt`（起票を認める）・`hold`（条件付き保留）・`reject`（棄却）・`close`（目的の達成で終了） |
+| `reason` | 必須 | 理由（空白だけは不可） |
+| `reevaluate_when` | `hold` だけ必須 | 再評価の条件。`{"kind":"fingerprint","value":"<指紋>"}`・`{"kind":"evidence","value":"<案件 id か、その案件の root の task id>"}`・`{"kind":"deadline","value":"<RFC3339>"}` |
+| `refs` | `integrate`・`close` は必須 | 根拠の参照（task id・提案の指紋・`root_done:<task id>`・証拠）。`integrate` は同じ案件の task の id を 1 つ以上持ち、ほかの案件の task の id を含められない |
+| `fingerprints` | 任意 | この判断が答えた同一事象の指紋 |
+
+- `operation.result` は記録した行（上の欄と `id`・`decided_by`・`thread_id`・`run_id`・`human_epoch`・`created_at`）。`decided_by` は credential の
+  主体（`cos:<thread>`）で、本文では渡せない。`human_epoch` は案件の controller の値の写しで、この操作は増やさない（状態の行が無ければ `null`）。
+- 案件 CoS は自分の案件だけ（ほかは 403 `objective_decision_forbidden`）。統括 CoS と定期の見直しの run は `project_id` で案件を指す。
+- 欄の誤り（必須欄の欠け・形・無い案件・ほかの案件の task）は 422 `validation`。断った要求は `rejected` の監査だけが残る。
+- controller の状態・mode は読まない。controller の判断の記録（77e）にも 1 日の予算にも入らない。
+- 直接の呼び出しは 403 `cos_credential_required`（CoS run は 422 `cos_audit_context_required`）。
 
 ### 3.130 CoS 受信箱の一次対応と代答の取消（ADR 2026-10-06-cos-inbox-triage / 2026-10-05-cos-chat-home D3・D6）
 

@@ -91,6 +91,8 @@ pub(crate) struct FactsProbe {
     pub(crate) delivery_get: StoreSpan,
     pub(crate) children: StoreSpan,
     pub(crate) repo_get: StoreSpan,
+    /// 目的ごとの判断の材料の読み（`root_done::read_objectives`。new の行だけ）。
+    pub(crate) objectives: StoreSpan,
     /// `progress_markdown` の時間（git の process を含む）と git の起動回数。
     pub(crate) progress_us: u64,
     pub(crate) progress_git_calls: u64,
@@ -106,6 +108,7 @@ impl FactsProbe {
             self.delivery_get.total_us(),
             self.children.total_us(),
             self.repo_get.total_us(),
+            self.objectives.total_us(),
             self.progress_us,
         ]
         .into_iter()
@@ -119,6 +122,7 @@ impl FactsProbe {
         self.delivery_get.add(&other.delivery_get);
         self.children.add(&other.children);
         self.repo_get.add(&other.repo_get);
+        self.objectives.add(&other.objectives);
         self.progress_us = self.progress_us.saturating_add(other.progress_us);
         self.progress_git_calls = self
             .progress_git_calls
@@ -258,6 +262,14 @@ impl RootDoneProbe {
             ("cos.root_done.facts.children.work_us", f.children.work_us),
             ("cos.root_done.facts.repo_get.wait_us", f.repo_get.wait_us),
             ("cos.root_done.facts.repo_get.work_us", f.repo_get.work_us),
+            (
+                "cos.root_done.facts.objectives.wait_us",
+                f.objectives.wait_us,
+            ),
+            (
+                "cos.root_done.facts.objectives.work_us",
+                f.objectives.work_us,
+            ),
             ("cos.root_done.facts.progress_us", f.progress_us),
             (
                 "cos.root_done.facts.progress_git_calls",
@@ -344,10 +356,11 @@ fn progress_markdown(
 /// （取り込み・release 準備）で `within_wait`（待ちの上限の前）なら、事実を作らずに `None` を返す。
 /// 待ちでなければ、読んだ delivery をそのまま使って事実を 1 回作る（進捗ファイルの読みの答えを待つ間も `None`。§23）。
 /// `wait_here` は [`OffTickAnswers::take_or_start`](crate::offtick_answers::OffTickAnswers::take_or_start) と同じ（§24）。
+/// CoS に置く投稿の事実なので、目的ごとの判断の材料（ADR 2026-12-16-objective-decision-loop D2・D3）も `now` で読む。
 pub(crate) fn facts_unless_delivery_waits(
     store: &SqliteStore,
     reads: &mut ProgressReads,
-    task_id: TaskId,
+    (task_id, now): (TaskId, time::OffsetDateTime),
     within_wait: bool,
     probe: &mut FactsProbe,
     wait_here: bool,
@@ -369,7 +382,8 @@ pub(crate) fn facts_unless_delivery_waits(
         probe.delivery_wait_rows += 1;
         return Ok(None);
     }
-    facts_with_delivery(store, reads, task_id, delivery, probe, wait_here)
+    let row = (task_id, Some(now));
+    facts_with_delivery(store, reads, row, delivery, probe, wait_here)
 }
 
 /// D4: DB の行と進捗ファイルだけから事実を集める。段の時間は `probe` に足す
@@ -385,16 +399,17 @@ pub(crate) fn collect_facts(
         .delivery_get
         .time(|| store.delivery_get(task_id))
         .map_err(|e| e.to_string())?;
-    facts_with_delivery(store, reads, task_id, delivery, probe, wait_here)
+    facts_with_delivery(store, reads, (task_id, None), delivery, probe, wait_here)
 }
 
 /// `collect_facts` の残り（delivery は呼び出し側が読んだもの）。進捗ファイルは delivery の repo と head を
 /// tick の外の worker が読み、答えが無ければ（worker を起こして）`None` を返す。`progress_us` はこの thread の時間、
-/// `progress_git_calls` は答えを作った worker が起こした git の数（§23）。
+/// `progress_git_calls` は答えを作った worker が起こした git の数（§23）。`objectives_at` があれば、進捗ファイルの答えの後に
+/// 目的ごとの判断の材料を 1 回読む（待ちの間は読まない）。
 fn facts_with_delivery(
     store: &SqliteStore,
     reads: &mut ProgressReads,
-    task_id: TaskId,
+    (task_id, objectives_at): (TaskId, Option<time::OffsetDateTime>),
     delivery: Option<Delivery>,
     probe: &mut FactsProbe,
     wait_here: bool,
@@ -448,12 +463,20 @@ fn facts_with_delivery(
         }
         None => None,
     };
+    let objectives = match objectives_at {
+        Some(now) => probe
+            .objectives
+            .time(|| root_done::read_objectives(store, &task, &events, now))
+            .map_err(|e| e.to_string())?,
+        None => None,
+    };
     Ok(Some(root_done::collect(RootDoneInputs {
         task: &task,
         events: &events,
         delivery: delivery.as_ref(),
         children: &children,
         progress_markdown: progress.as_deref(),
+        objectives: objectives.as_ref(),
     })))
 }
 

@@ -323,3 +323,89 @@ fn cos_triage_match_lines_are_deterministic_store_reads() {
     );
     assert_eq!(lines(items), first);
 }
+
+/// ADR 2026-12-16-objective-decision-loop 付記 A3: the items handed to a CoS run carry the decisions on
+/// record: a resend of a decided failure says so with the key, kind and reason, and a different failure
+/// in the scope of a hold asks for that objective to be decided again. The project is the failed task's:
+/// the items sit in the general CoS thread, which has no project.
+#[test]
+fn decision_loop_objective_ledger_prompt_lines_show_the_decisions_on_record() {
+    use task_core::objective_decisions::{
+        ObjectiveDecisionKind, ObjectiveEntry, ReevaluateWhen, append_tx,
+    };
+    use task_core::{Event, Status, Task};
+    use task_worker::protocol::CosChatInboxItem;
+    let store = SqliteStore::open_in_memory().expect("store");
+    let project_id = project(&store, "p");
+    let now = at("2026-12-16T12:00:00Z");
+    let failed = |reason: &str, ts: &str| -> CosChatInboxItem {
+        let spec = serde_json::from_value(serde_json::json!({
+            "title": "t", "objective": "o", "acceptance": [{"type": "command", "cmd": "true"}]
+        }))
+        .expect("spec");
+        let mut task: Task =
+            task_ops::add::build_task_with_roles(&store, spec, &[], &[], at(ts)).expect("task");
+        task.project_id = Some(project_id.parse().expect("project id"));
+        task.status = Status::Failed;
+        store.create_task(&task, vec![]).expect("create");
+        let event = Event::Transitioned {
+            from: Status::Running,
+            to: Status::Failed,
+            reason: reason.into(),
+        };
+        store
+            .write_tx::<_, task_core::StoreError, _>(|tx| {
+                SqliteStore::append_event_tx_at(tx, task.id, &event, at(ts))
+            })
+            .expect("event");
+        CosChatInboxItem {
+            item_id: format!("i-{}", task.id),
+            source_kind: "failed".into(),
+            source_key: format!("failed-{}-1", task.id),
+            summary: "失敗: t（work）".into(),
+            detail: reason.into(),
+            ..CosChatInboxItem::default()
+        }
+    };
+    let signature =
+        |reason: &str| task_ops::project_budget::failure_signature("root_failed", reason);
+    let items = vec![
+        failed("check failed: exit 101", "2026-12-16T11:00:00Z"),
+        failed("build failed", "2026-12-16T11:00:00Z"),
+    ];
+    let lines = || -> Vec<Option<String>> {
+        super::with_triage_match(&store, items.clone(), now)
+            .expect("match")
+            .into_iter()
+            .map(|i| i.triage_match)
+            .collect()
+    };
+    assert_eq!(lines(), [None, None], "no decision on record");
+    let hold = ObjectiveEntry {
+        project_id: project_id.clone(),
+        objective_key: "incident:nfs-stall".into(),
+        kind: ObjectiveDecisionKind::Hold,
+        reason: "NFS の復旧を待つ".into(),
+        reevaluate_when: Some(ReevaluateWhen::Evidence(project_id.clone())),
+        refs: vec![],
+        fingerprints: vec![signature("check failed: exit 101")],
+        decided_by: "cos:thread-1".into(),
+        thread_id: None,
+        run_id: None,
+    };
+    store
+        .write_tx(|tx| append_tx(tx, &hold, at("2026-12-16T10:00:00Z")))
+        .expect("hold");
+    let expected = [
+        Some(
+            "objective_decided の候補（判断済み: incident:nfs-stall hold NFS の復旧を待つ）"
+                .to_string(),
+        ),
+        Some(format!(
+            "objective_reevaluate の候補（再評価: incident:nfs-stall 新しい証拠 {}（範囲 {project_id}、2026-12-16T11:00:00Z））",
+            signature("build failed")
+        )),
+    ];
+    assert_eq!(lines(), expected);
+    assert_eq!(lines(), expected, "the match only reads");
+}

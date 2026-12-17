@@ -507,6 +507,7 @@ fn root_facts(store: &SqliteStore, root: &Task, progress: Option<&str>) -> Strin
         delivery: None,
         children: &[],
         progress_markdown: progress,
+        objectives: None,
     });
     crate::root_done::facts_block(&facts, None)
 }

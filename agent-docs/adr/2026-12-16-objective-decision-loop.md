@@ -285,3 +285,134 @@ question-digest・skills-v15 が行う。設計の review の advisory 5 件（2
   Discord の即時の知らせは無くなる（集約に入る）。
 - CoS の自己改善の起票は、config の上限を人が書くまで通らない（`instructed_by` の起票は通る）。
 - 本番の切替は、昇格 + config の 2 回の書き換え（上限・policy 15）+ reload + 外部の台本の更新。
+
+## 付記 objective-ledger（2026-12-16）
+
+task 01MA0AD5A8CJNY7HST91Y91X4N（unit objective-ledger、WU adr-addendum）。D2・D3 を実装する前に、結び付き・数える範囲・件の指紋・
+同じ失敗の数え方・再評価の経路を決める。D2・D3 の本文と違う所は、この付記が改める（A2・A8）。記録は
+`agent-docs/progress/2026-12-16-objective-decision-loop/objective-ledger/adr-addendum.md`。
+
+### A1 adopt と root の結び付き
+
+- `adopt` の判断から作る root は、起票と同じ transaction で `task_core::objective_decisions::bind_adopted_root_tx` が
+  `task_idempotency_keys`（migration 0094）に 1 行を書く。鍵は `objective:<project id>:<decision id>`、operation は `objective_adopt`、
+  `task_id` は作った root、`request_hash` は起票の本文の hash（`task_api::handlers::idempotency::claim` と同じ `request_hash`）。
+  前例は controller の起票（`SqliteStore::project_controller_create_root` が鍵 `pc:<project id>:<root key>`・operation
+  `project_controller.create_root` を同じ transaction で書く。`task_core::project_proposal::ROOT_KEY_PREFIX`）。新しい表・列は作らない。
+- 書き手はこの関数だけ。呼ぶのは authz-split の `task.create`（`basis` が `adopt` を指す CoS の起票）だけで、ほかの経路は鍵
+  `objective:` の行を書かない。
+- 同じ transaction の検査: `decision id` の行が `objective_decisions` にあり、`kind = adopt` で、`project_id` が起票する task の
+  `project_id` と同じこと。違えば書かずに失敗する（API は 422）。だから `adopt` でない判断・他の案件の判断には結べない。鍵は主キー
+  なので 1 つの `adopt` に root は 1 つ。同じ鍵の再送は既存の照合（`SqliteStore::idempotency_lookup_tx`）のとおり、同じ中身なら先の
+  root を返し、違う中身なら 409 `idempotency_key_conflict` で、2 つ目の root は作らない。
+- API の冪等キーの claim（`task_api::handlers::idempotency::claim`。`POST /tasks`・`POST /tasks/{id}/retry`）は、`objective:` で始まる
+  キーを 400 で断る。人・CoS・運用者が鍵を手で名乗って結び付きを作れないようにするため。
+- 数え始めは案件の最初の結び付き。結び付きの無い案件の累計（費用・試行数・同時実行枠）は 0 で、この付記より前に起票した root は
+  数えない。
+
+### A2 数える基準の正本: adopt 由来の集合
+
+- adopt 由来の集合は `task_core::objective_decisions::adopted_lineage(store, project_id)` の 1 関数が導く。ほかの場所で同じ集合を
+  組み立てない。
+- 始点は結び付いた root（`task_idempotency_keys` の operation `objective_adopt` の行で、鍵が `objective:<project id>:` で始まるもの
+  だけ。`pc:` の行と人の冪等キーの行は入れない）。
+- 次の 2 つを、増えなくなるまで（不動点まで）足す: (a) `Task.tree.root_id`（索引の列 `tasks.root_id`）が集合の task である task、
+  (b) `Event::Retried { from }` を持つ task のうち、`from` が集合の task であるもの（`Event::Retried` は後継の task に記録される）。
+  これで `task.retry` の後継の root（CoS が retry しても人が retry しても）と、その木が集合に入る。retry の store の経路
+  （`SqliteStore::retry_task_tx`・`retry_task_claimed_tx`）は変えず、retry のときに新しい行を書かない。
+- 数える量:
+  - 費用: 集合の task の runs。換算は `task_core::pricing::budget_cost`（D3 と同じ）。費用不明の run が 1 件でもあれば
+    `Exceeded(UsdUnknown)`（`budget-unknown-cost-stops`）。
+  - 試行数: 集合の root の数（結び付いた root と retry の後継の root。後継 1 つが 1 試行）。
+  - 同時実行枠: 集合の root のうち終端でないものの数。
+- D3 の改め: D3 の「試行数は `objective_decisions` の `adopt` の行数」は「集合の root の数」に、「同時実行枠は `basis` が `adopt` を
+  指す root の数」は「集合の root のうち終端でないものの数」に改める。理由: `adopt` の行を数えると、root を `task.retry` で替えたとき
+  後継が数えられず、上限が戻る（親 task の受け入れ条件 5「root を替えても上限が戻らない」に反する）。また root を作っていない
+  `adopt` は仕事をしていないので試行に数えない。
+
+### A3 件の指紋（triage の照合）
+
+- `task_ops::triage_match::MatchInput` に `source_key`（`cos_inbox_items.source_key`、または導出した受信箱の件の id）を足す。
+  `match_item` が `task_ops::objective_ledger::item_fingerprints(store, source_kind, source_key, project_id)` で件の指紋を組み立て、
+  その指紋に答えた判断（D2）を引く。純粋な `match_with` は引いた結果を引数で受け取り、store を読まない。
+- 指紋に答えた最後の判断が `close`・`reject`・再評価の来ていない `hold` なら、候補 `objective_decided` を足す（D2）。A5 の再評価が
+  来た `hold` なら候補 `objective_reevaluate` を足す。
+- `MatchInput` の作り手は今の 2 か所だけ: `task_dispatch::cos_context::with_triage_match`（daemon が CoS の prompt に付ける）と
+  `task_api::cos::inbox::reserved`（resolve の API）。どちらも `source_key` を渡す。3 か所目は作らない。
+- `item_fingerprints` が返す鍵は D2 の既存の鍵だけ（task の冪等キー、`project_budget::failure_signature`、`health_debt` の fingerprint、
+  `root_done:<task id>`、`proposal:<task id の先頭 12 字>:p<番号>`、A7 の `followup:`）。組み立ては D2 の
+  `task_ops::objective_ledger::fingerprint_of` を使い、別の書き方を作らない。
+
+### A4 同じ失敗の数え方
+
+- 同じ失敗の回数を数える関数は `task_ops::project_budget::same_failure_count(store, project_id, signature, since)` の 1 つ。返すのは
+  回数と、失敗した root の id。
+- 数える元は、案件の root（`task_core::is_root_task`）の `Event::Transitioned { to: Failed, reason }`。種類は `reason == "review_fail"`
+  なら `review_failed`、ほかは `root_failed`（`ProjectWakeKind::as_str` と同じ名）。署名は `failure_signature(種類, reason)`。
+  `since` より前の event は数えない。
+- 呼ぶのは次の 2 か所: (1) `task_dispatch::dispatcher::project_guard` の 2 段目（同じ失敗の繰り返し）。今 `project_wakes_all` を回して
+  数えている loop をこの関数に移し、`project_guard` は `same_failure_since` で決めた `since` を渡して止めるかどうかだけを決める。
+  (2) root の完了のまとめの facts の「同じ署名の失敗の回数」（D3）。
+- 数える元を wake から event に替える理由: wake は controller が `off`・状態行なしの案件に入らない（`project_wake_store_off_project_takes_no_wake`）
+  ので、自己改善の案件の失敗を数えられない。ADR 2026-11-04-project-controller A6 の 2 段目は、数える元だけを改める（署名の規則・
+  `since`・上限 `max_same_failure_repeats` は同じ）。差: 人の変更も再開も無い案件では、controller が `off` の間の失敗も数える。
+
+### A5 hold の再評価の経路
+
+- 再評価の来た `hold` は `task_ops::objective_ledger::due_reevaluations(store, project_id, now)` が返す。鍵ごとに最後の判断が `hold`
+  で、その `reevaluate_when` に当たる出来事が `hold` の行の `created_at` より後にあるもの: `fingerprint` は同じ指紋の新しい出来事、
+  `evidence` は A6 の範囲の新しい証拠（違う署名の失敗・新しい障害）、`deadline` は期限が `now` 以前。
+- 扱い済みかどうかは、当たりの後に同じ鍵の新しい判断があるかで決める（新しい `hold` でもよい。その後の当たりはまた数える）。
+  `cos_chat::review` の `last_reviewed`（前回の見直しの時刻）は使わない。
+- CoS に届く経路は 3 つだけ: (1) root の完了のまとめの facts の「再評価: <鍵> <当たり>」、(2) triage の候補 `objective_reevaluate`（A3）、
+  (3) 定期の見直し（`cos_review` の入力。`task_dispatch::dispatcher::cos_chat::review::review_text`）の節「再評価の来た保留」。
+  期限だけで当たり、ほかの出来事が無い件は (3) で届く。新しい wake の種類は足さない（D2）。
+
+### A6 evidence の範囲
+
+- `reevaluate_when = {"kind":"evidence","value":…}` の `value` は、root の task id か project id のどちらか。root の task id なら
+  その root の A2 と同じ閉包（木と retry の後継）の中の新しい証拠、project id なら案件の中の新しい証拠を見る。store は、`value` が
+  同じ案件の root の task id か、判断の `project_id` と同じ値であることを検査する。
+
+### A7 followup の指紋
+
+- 人の依頼の無い `followups.json` の件（D1 で root の提案に写すもの）の指紋は `followup:<root id の先頭 12 字>:<件名の sha256 の先頭 12 hex>`。
+  root はその run の task の root。組み立ては `task_ops::objective_ledger::fingerprint_of`（`proposal:` と同じ関数）。
+
+### A8 表の読み書きの module
+
+- `objective_decisions` の表の読み書き（`bind_adopted_root_tx`・`adopted_lineage` を含む）は、新しい module `task_core::objective_decisions`
+  に置く。D2 の owner `task_core::store::objective_decisions` はこれに改める。理由: `task_core::store` と `task_dispatch::dispatcher` は
+  repo health の module の行数の閾値を超えていて、本体の行を増やせない。
+- `SqliteStore` に新しい method を足さず、既存の公開の transaction の helper（`SqliteStore::write_tx` など）と読みの接続を使う。
+- migration（追加のみ。main の最後の番号の次）は `crates/task-core/migrations/` の高 risk の class `store` に入るので、設計 review を通す。
+
+### A9 authz-split への引き継ぎ
+
+- CoS の `task.retry` で集合の root を替える操作（集合の root を retry する）も、`task.create` と同じ述語の門（`goal_guard::check`
+  から `project_budget::self_improvement_within` を呼ぶ）を通す。`Exceeded` なら 422。人の token の retry は今までどおり通すが、
+  A2 のとおり後継は集合に入り、数えられる。
+- `task.create` で `basis` が `adopt` を指す起票は、A1 の `bind_adopted_root_tx` を起票と同じ transaction で呼ぶ。
+
+### A10 実装で決まった細部（WU close の照合、2026-12-17）
+
+WU store・budget・ledger-read・decide-op・facts・review-due の進捗と main の code を照合し、付記 A1〜A9 に無い細部と、署名が付記と
+違う所をここに書く（記録は `agent-docs/progress/2026-12-16-objective-decision-loop/objective-ledger.md`）。
+
+- migration は `crates/task-core/migrations/0129_objective_decisions.sql`（main の 0128 の次）。表 `objective_decisions`、UPDATE・DELETE を
+  無条件に拒む trigger、events の部分 index `idx_events_retried_from`（`Event::Retried` の `from` を引く）を足すだけで、既存の行は変えない。
+  DB の版は 129（`campaign` の `SUPPORTED_SCHEMA_VERSIONS` も 129）。版 128 の release は版 129 の DB を開けない。
+- 結び付きの鍵と operation は A1 のとおり: 鍵 `objective:<project id>:<decision id>`（`adopted_root_key`、接頭辞 `ADOPTED_ROOT_KEY_PREFIX`）、
+  operation `objective_adopt`（`ADOPT_OPERATION`）。
+- 数え上げ: `self_improvement_within` は `task_core::objective_decisions::adopted_totals`（`adopted_lineage` の集合から root の数・終端でない
+  root の数・run の usage を 1 回で読む口）を呼ぶ。`cos_operations` の `basis` は読まない（結び付きの行だけが始点）。
+- 署名の改め: `self_improvement_within(store, limits, project_id, now, rates)` は D3 に `rates`（`[budget_rates]` の単価。`usage` と同じ換算）を
+  足した。`now` は日で切らないので使わない。`item_fingerprints(store, source_kind, source_key)` は A3 の `project_id` を取らない（案件は
+  件の仕事の task から決める。統括 CoS の thread には案件が無い）。`due_reevaluations(decisions, occurrences, now)` は A5 の `store` を取らない
+  純粋関数で、材料は facts（`task_ops::root_done::objectives`）と定期の見直し（`task_ops::cos_review`）が読んで渡す。
+- 失敗の種類の対応（`reason == "review_fail"` なら `review_failed`）と署名は `project_budget::failure_event_signature` の 1 か所。
+  `same_failure_count` と `objective_ledger::fingerprint_of` の失敗の腕はこれを呼ぶ。
+- `objective.decide` の断る code: 欄の誤りは 422 `validation`、他の案件の案件 CoS は 403 `objective_decision_forbidden`。skill の表
+  （`config/skills/cos-operator/operations.md`）に行が入るまで、`cos/operations.rs` の `AWAITING_SKILL_VERSION` に載る（skills-v15 が行を
+  足して消す）。
+- 3 欄が未設定なら `CapUnset`（D3 のとおり）。D3 の案 (c)「費用の上限を置かない」は欄を省いては表せず、大きな値を書く。

@@ -44,13 +44,14 @@ const TEXT_MAX_CHARS: usize = 1900;
 /// 通知に載せる CoS のまとめの字数。
 const SUMMARY_MAX_CHARS: usize = 900;
 
-/// CoS への指示。事実だけを根拠にさせ、task を変更させない。ADR 2026-12-16-objective-decision-loop D1: 提案と未達点は
-/// 目的ごとの判断の材料で、人の TODO にも人への起票の問いにもしない（提案ゼロは正常）。
+/// CoS への指示。事実だけを根拠にさせる。ADR 2026-12-16-objective-decision-loop D1: 提案と未達点は目的ごとの判断の材料で、人の
+/// TODO にも人への起票の問いにもしない（提案ゼロは正常）。D2: 変更は `objective.decide` と、その記録を `basis` に持つ操作だけ。
 const COS_INSTRUCTION: &str = "root task が完了しました。下は DB と進捗ファイルから決定的に集めた事実です。\
 この事実だけを根拠に、(1) 何を目的にした仕事か (2) 何をやったか (3) 何が出たか（統合 commit・成果物・本番への移行の有無）\
 (4) 達成条件ごとの達成と未達・証拠・未達点 を、人が数十秒で読める分量（日本語で 10 行以内）でこのスレッドに書いてください。\
-提案と未達点は目的ごとの判断の材料として扱い、人の TODO にせず、起票の要否を人に問わないこと（提案が無いのは正常）。\
-事実に無いことは書かず、分からない点は「不明」と書く。task や組織は変更しないこと。";
+提案と未達点は目的ごとの判断の材料として扱い、人の TODO にせず、起票の要否を人に問わないこと（提案が無いのは正常）。事実に無いことは書かず、分からない点は「不明」と書く。\
+「目的ごとの判断」の要判断には adopt（調査か再計画）か hold、達成には close（未確認を達成と扱わない）、再評価には adopt か reject を、objective.decide で理由と再評価条件とともに記録し、答えた指紋（提案も）を fingerprints に全部入れ、開いている目的は既存の鍵を使う。\
+「判断済み」「対応中」の指紋には、起票も人への問いもしないこと。変更は objective.decide と、その記録を basis に持つ操作だけ。";
 
 /// controller が `enabled` の案件の root のとき、CoS への指示に足す文（ADR 2026-11-04-project-controller 付記 A3 の 9）。
 /// 次の root は controller が起票するので、CoS は起票せず、続け方の判断は brief に書く。
@@ -214,7 +215,7 @@ impl CosChatLaunch {
                 let Some(facts) = facts_unless_delivery_waits(
                     &self.store,
                     &mut self.triage.root_done_progress,
-                    row.task_id,
+                    (row.task_id, now),
                     age < DELIVERY_WAIT_SECS,
                     probe,
                     wait_here,
@@ -415,7 +416,7 @@ impl CosChatLaunch {
             .saturating_sub(head.chars().count())
             .min(SUMMARY_MAX_CHARS);
         let body = format!("{head}{}{tail}", truncate(flat, room));
-        self.root_done_finish(row, body, RootDoneState::Notified, facts, now)
+        self.root_done_finish(row, body, RootDoneState::Notified, now)
     }
 
     /// D6: CoS が使えない・失敗したときの決定的な短文。スレッドがあれば system message も残す。
@@ -452,7 +453,6 @@ impl CosChatLaunch {
             row,
             truncate(&body, TEXT_MAX_CHARS),
             RootDoneState::Fallback,
-            facts,
             now,
         )
     }
@@ -464,7 +464,6 @@ impl CosChatLaunch {
         row: &RootDoneSummary,
         body: String,
         to: RootDoneState,
-        _facts: &RootDoneFacts,
         now: OffsetDateTime,
     ) -> Result<(), String> {
         let project = self

@@ -236,6 +236,7 @@ fn collect_reads_integration_release_artifacts_and_verdicts() {
         delivery: Some(&d),
         children: std::slice::from_ref(&child),
         progress_markdown: Some(&progress),
+        objectives: None,
     });
     assert_eq!(facts.done_seq, Some(9));
     assert_eq!(
@@ -309,6 +310,7 @@ fn collect_falls_back_to_ready_delivery_head_and_reports_skips() {
         delivery: Some(&d),
         children: &[],
         progress_markdown: None,
+        objectives: None,
     });
     assert_eq!(
         facts.integration_commit.as_deref(),
@@ -323,6 +325,7 @@ fn collect_falls_back_to_ready_delivery_head_and_reports_skips() {
         delivery: Some(&pending),
         children: &[],
         progress_markdown: None,
+        objectives: None,
     });
     assert_eq!(facts.integration_commit, None);
     assert!(facts_block(&facts, None).contains("統合 commit: 取り込み途中（delivery reviewing）"));
@@ -341,6 +344,7 @@ fn collect_falls_back_to_ready_delivery_head_and_reports_skips() {
         delivery: None,
         children: &[],
         progress_markdown: None,
+        objectives: None,
     });
     assert_eq!(
         facts.delivery_skipped.as_deref(),
@@ -403,6 +407,7 @@ fn fallback_body_is_short_deterministic_and_needs_a_web_url() {
         delivery: None,
         children: &[],
         progress_markdown: Some(progress),
+        objectives: None,
     });
     assert_eq!(
         fallback_body(&facts, "  ", None),
@@ -494,6 +499,7 @@ fn decision_loop_root_done_facts_show_condition_text_and_evidence() {
         delivery: None,
         children: &[],
         progress_markdown: None,
+        objectives: None,
     });
     let block = facts_block(&facts, None);
     assert!(block.contains("達成条件（受け入れ条件ごと）:"), "{block}");
@@ -536,6 +542,7 @@ fn decision_loop_root_done_zero_proposals_is_normal() {
             delivery: None,
             children: &[],
             progress_markdown: Some(progress),
+            objectives: None,
         });
         let block = facts_block(&facts, Some("https://c.example"));
         assert!(block.contains("提案: なし"), "{block}");
@@ -591,6 +598,7 @@ fn decision_loop_root_done_unmet_points_and_proposal_lines() {
         delivery: None,
         children: &[],
         progress_markdown: Some(&progress),
+        objectives: None,
     });
     let block = facts_block(&facts, None);
     assert!(block.contains("- 0 不合格: fmt が通る"), "{block}");

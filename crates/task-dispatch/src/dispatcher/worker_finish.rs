@@ -106,7 +106,7 @@ type RollbackJob = (RepairJob, Option<task_core::Checkpoint>);
 
 /// ADR 2026-12-13-tick-git-nfs-stall §30: WU の完了の commit の答え（止めない形に積む `WorkUnitCommitted` と、止めたら取り消す基点）。
 /// 答えが無ければ commit の worker の仕事と送り直す結果を内側の `Err` で返す（試験の既定〈`git_wait_here`〉はその場で commit する。
-/// done の run は結果を持つ）。送り直しの確定が done にしなかった run に残った答えは、記録の後の worker が取り消す。
+/// done の run は結果を持つ）。送り直しの確定が done にしなかった run の commit（答えか控えの基点から）は、記録の後の worker が取り消す。
 type CommitStep = Result<(Vec<Event>, MadeCommits), (CommitJob, RunOutcome)>;
 
 fn commit_step(
@@ -120,7 +120,7 @@ fn commit_step(
         .filter(|x| x.updated.phase.is_some() && x.reason == "completed");
     let Some(wu) = decision.map(|x| &mut x.updated) else {
         let undo = answer.map(|a| a.before).unwrap_or_default();
-        undo_commits(d, task.id, run_id, undo);
+        undo_commits(d, task.id, run_id, undo, commit_record(d, task, run_id));
         return Ok(Ok((Vec::new(), Vec::new())));
     };
     let answer = match answer {
@@ -164,7 +164,7 @@ fn commit_later(
 }
 
 /// §30: run の終わりの記録の後の git（止めた commit の取り消し・write-set の読みと書き込み・commit の控えの削除）を worker に渡す。
-/// `(wu, completed, undo)` は write-set を採る WU の行（自動 commit の後）と、done になったか、取り消す commit の基点。
+/// `(wu, completed, undo)` は write-set を採る WU の行（自動 commit の後）と、done になったか（commit を採ったか）、取り消す commit の基点。
 fn after_record(
     d: &mut Dispatcher,
     task: &Task,
@@ -188,35 +188,47 @@ fn after_record(
         has_local_site,
         work_unit,
     };
-    let record = d
-        .task_dir(task)
-        .map(|dir| wu_finish_git::record_path(&dir, run_id));
+    let record = commit_record(d, task, run_id);
     let (write_sets, run_id) = (Some(write_sets), run_id.to_string());
     let job = AfterRecordJob {
         task_id: task.id,
         run_id,
         undo,
+        keep: completed,
         write_sets,
         record,
     };
     start_after_record(d, job);
 }
 
-/// §30: `undo` の基点から 1 つ進んだ commit を記録の後の worker で取り消す（何も進んでいなければ何もしない）。`label` は log の run id。
-pub(super) fn undo_commits(d: &mut Dispatcher, task_id: TaskId, label: &str, undo: MadeCommits) {
-    if undo.is_empty() {
+/// §30: run `run_id` の commit の前の HEAD の控え（`wu_finish_git::record_path`。task dir が無ければ `None`）。
+fn commit_record(d: &Dispatcher, task: &Task, run_id: &str) -> Option<std::path::PathBuf> {
+    d.task_dir(task)
+        .map(|dir| wu_finish_git::record_path(&dir, run_id))
+}
+
+/// §30: `undo` の基点（控え `record` があれば控えの基点）から 1 つ進んだ commit を記録の後の worker で取り消し、控えを消す（どちらも
+/// 無ければ何もしない）。`label` は log の run id。
+pub(super) fn undo_commits(
+    d: &mut Dispatcher,
+    task_id: TaskId,
+    label: &str,
+    undo: MadeCommits,
+    record: Option<std::path::PathBuf>,
+) {
+    let record = record.filter(|r| r.exists());
+    if undo.is_empty() && record.is_none() {
         return;
     }
     let run_id = label.to_string();
-    start_after_record(
-        d,
-        AfterRecordJob {
-            task_id,
-            run_id,
-            undo,
-            ..Default::default()
-        },
-    );
+    let job = AfterRecordJob {
+        task_id,
+        run_id,
+        undo,
+        record,
+        ..Default::default()
+    };
+    start_after_record(d, job);
 }
 
 fn start_after_record(d: &mut Dispatcher, job: AfterRecordJob) {
@@ -229,7 +241,7 @@ fn start_after_record(d: &mut Dispatcher, job: AfterRecordJob) {
 
 /// §27・§30: 巻き戻しまたは commit の答えの後に送り直された run の終わりを確定する（`Completion::Resume`）。待つ前の確定の段と同じ入力で
 /// `finish_worker_result_with` を呼ぶ。待つ間に lease が外れた・WU が遷移した run は古い結果として捨て（`on_worker_finished` と同じ）、
-/// 答えを外し、作った commit を取り消す。確定に失敗しても残りの完了の処理は続ける（`drain_completions`）。
+/// 答えを外し、作った commit を取り消して控えを消す。確定に失敗しても残りの完了の処理は続ける（`drain_completions`）。
 pub(super) fn finish_resumed(d: &mut Dispatcher, r: FinishedRun<WorkUnitCheckFailure>) {
     let (task_id, run_id) = (r.task_id, r.run_id.clone());
     if let Err(e) = finish_resumed_run(d, r) {
@@ -243,6 +255,7 @@ fn finish_resumed_run(
     r: FinishedRun<WorkUnitCheckFailure>,
 ) -> Result<(), DispatchError> {
     let task = d.store.get(r.task_id)?;
+    let record = task.as_ref().and_then(|t| commit_record(d, t, &r.run_id));
     let wu = match &task {
         Some(t) if d.run_holds_lease(t, &r.run_id)? => {
             task_core::WorkUnitRow::running(d.store.work_units_for(t.id)?, &r.run_id)
@@ -252,12 +265,8 @@ fn finish_resumed_run(
     let (Some(task), Some(wu)) = (task, wu) else {
         tracing::warn!(task_id = %r.task_id, run_id = %r.run_id, "stale worker result discarded after the off-tick rollback or commit");
         let made = d.coord.processes_mut().repair_finish().forget(&r.run_id);
-        undo_commits(
-            d,
-            r.task_id,
-            &r.run_id,
-            made.map(|a| a.before).unwrap_or_default(),
-        );
+        let undo = made.map(|a| a.before).unwrap_or_default();
+        undo_commits(d, r.task_id, &r.run_id, undo, record);
         let (account, adapter) = (r.account.0.as_deref(), r.account.1);
         d.release_quota_if_tracked(&r.run_id, account, adapter, &r.provider, r.task_id);
         return Ok(());

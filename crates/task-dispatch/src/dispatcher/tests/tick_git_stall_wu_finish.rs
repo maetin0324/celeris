@@ -5,9 +5,12 @@
 //!
 //! 守る不変条件: tick の thread はこれらの git の終わりを待たない。git が返った後の tick が今までと同じ記録（`WorkUnitCommitted`・
 //! `head_commit`・write-set の行）と遷移（WU の done・task の done）を書く。commit の後・記録の前の daemon の入れ替えでは成果を失わず
-//! 二重に commit せず、待つ間の取り消しでは作った commit を残さない（決定の止めは `tree_decisions/needed_before_hold_settle_race.rs`）。
-//! 既存の WU の試験（`work_units.rs`・`write_set_record.rs`）は速い local の git を使い、git を止めないので検出できない。
+//! 二重に commit せず、入れ替えの後に止めた run では前の daemon の commit を取り消す（控えの基点まで戻す）。待つ間の取り消しでは作った
+//! commit を残さない（待つ間の決定の止めは `tree_decisions/needed_before_hold_settle_race.rs`）。どの経路でも commit の前の HEAD の控えは
+//! run の終わりの扱いが決まった後に消える。既存の WU の試験（`work_units.rs`・`write_set_record.rs`）は速い local の git を使い、git を止めず、
+//! daemon を入れ替えないので検出できない。
 use super::tick_git_stall_cleanup::{GitGate, tick_waited_for_git};
+use super::tree_decisions::needed_before_hold_settle_race::commit_decision;
 use super::*;
 use crate::repair_finish::Stage;
 
@@ -121,6 +124,72 @@ fn daemon_commits(repo: &std::path::Path, task: &Task) -> (usize, String) {
     (n, git_out(repo, &["rev-parse", &branch]))
 }
 
+/// WU a の作業ツリー（`<task_dir>/wu/a/repos/<repo>`）。
+fn wu_tree_a(d: &Dispatcher, task: &Task) -> std::path::PathBuf {
+    let trees = d
+        .task_dir(task)
+        .expect("task dir")
+        .join("wu")
+        .join("a")
+        .join("repos");
+    let first = std::fs::read_dir(&trees)
+        .unwrap()
+        .next()
+        .expect("a's repo tree");
+    first.unwrap().path()
+}
+
+/// 止めた `add -A`（1 本目）を通し、a の commit の答えが置かれるまで待ってから（送り直した確定は処理しない）、`result.json` を置いて
+/// dispatcher を捨てる（commit の後・記録の前の daemon の入れ替え）。`(run id, 控え, a の作業ツリー, commit の前の HEAD)` を返す。
+async fn commit_then_replace(
+    mut d: Dispatcher,
+    gate: &GitGate,
+    store: &SqliteStore,
+    task: &Task,
+) -> (String, std::path::PathBuf, std::path::PathBuf, String) {
+    let run_id = unit_a(store, task).last_run_id.expect("a's run");
+    let task_dir = d.task_dir(task).expect("task dir");
+    let record = crate::wu_finish_git::record_path(&task_dir, &run_id);
+    let tree = wu_tree_a(&d, task);
+    let before = git_out(&tree, &["rev-parse", "HEAD"]);
+    gate.release(1);
+    let ready = |d: &mut Dispatcher| {
+        let finish = d.coord.processes_mut().repair_finish();
+        finish.ready(&run_id, Stage::Commit)
+    };
+    for _ in 0..ROUNDS {
+        if ready(&mut d) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(ready(&mut d), "the commit answer never arrived");
+    assert_eq!(daemon_commits(&tree, task).0, 1);
+    assert!(
+        record.is_file(),
+        "commit の前の HEAD の控えは入れ替えの後も残る"
+    );
+    let run_dir = task_dir.join("runs").join(&run_id);
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let done = r#"{"type":"done","summary":"ok","evidence":[]}"#;
+    std::fs::write(run_dir.join("result.json"), done).unwrap();
+    drop(d);
+    (run_id, record, tree, before)
+}
+
+/// 次の daemon（同じ store・作業場所の新しい dispatcher。git は tick の外で待つ）。
+fn next_daemon(
+    store: &Arc<SqliteStore>,
+    adapter: Arc<ParallelWuAdapter>,
+    root: &std::path::Path,
+    task: &Task,
+) -> Dispatcher {
+    let mut d = parallel_dispatcher(store.clone(), adapter, root, 2, 2, 2);
+    d.test_hooks.git_off_tick = true;
+    wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(task));
+    d
+}
+
 /// WU の作業ツリーの commit（`add -A`）と write-set の読み（`diff --name-only`）が返らない間も tick は返る。commit を待つ間は何も
 /// 書かず（WU は `running`、`WorkUnitCommitted` は無い）、run は手元にある（孤児の回収・lease の照合が拾わない、drain が待つ）。
 /// commit の答えの後の確定が今までと同じ `WorkUnitCommitted`・`head_commit` で WU を done にし、write-set の行は記録の後の worker の
@@ -202,51 +271,9 @@ async fn tick_git_stall_wu_finish_commit_survives_a_replacement_before_the_recor
     let gate = GitGate::install(&format!("{AUTHOR} add -A"));
     gate.arm();
     tick_until_blocked(&mut d, &gate, 1).await;
-    let run_id = unit_a(&store, &task).last_run_id.expect("a's run");
-    let task_dir = d.task_dir(&task).expect("task dir");
-    let record = crate::wu_finish_git::record_path(&task_dir, &run_id);
-    let wu_tree = task_dir.join("wu").join("a").join("repos");
-    let tree = std::fs::read_dir(&wu_tree)
-        .unwrap()
-        .next()
-        .expect("a's repo tree")
-        .unwrap()
-        .path();
-    let before = git_out(&tree, &["rev-parse", "HEAD"]);
-    gate.release(1);
-    for _ in 0..ROUNDS {
-        if d.coord
-            .processes_mut()
-            .repair_finish()
-            .ready(&run_id, Stage::Commit)
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    }
-    assert!(
-        d.coord
-            .processes_mut()
-            .repair_finish()
-            .ready(&run_id, Stage::Commit)
-    );
-    assert_eq!(daemon_commits(repo.path(), &task).0, 1);
-    assert!(
-        record.is_file(),
-        "commit の前の HEAD の控えは入れ替えの後も残る"
-    );
-    let run_dir = task_dir.join("runs").join(&run_id);
-    std::fs::create_dir_all(&run_dir).unwrap();
-    std::fs::write(
-        run_dir.join("result.json"),
-        r#"{"type":"done","summary":"ok","evidence":[]}"#,
-    )
-    .unwrap();
-    drop(d);
+    let (run_id, record, _tree, before) = commit_then_replace(d, &gate, &store, &task).await;
 
-    let mut d2 = parallel_dispatcher(store.clone(), adapter, root.path(), 2, 2, 2);
-    d2.test_hooks.git_off_tick = true;
-    wait_for_repo_facts(&d2.repo_facts, || d2.try_task_workspaces_for(&task));
+    let mut d2 = next_daemon(&store, adapter, root.path(), &task);
     let task_now = store.get(task.id).unwrap().unwrap();
     assert!(d2.finalise_from_result_json(&task_now, &run_id));
     let mut released = 1;
@@ -269,6 +296,72 @@ async fn tick_git_stall_wu_finish_commit_survives_a_replacement_before_the_recor
     assert!(!record.exists(), "記録の後に控えを消す");
 }
 
+/// commit の後・記録の前に daemon が入れ替わり、その間に a を指す決定 w が commit される（入れ替えの後に止める）。次の daemon の孤児の
+/// 回収（`result.json` からの確定）は commit をやり直すが、`commit_all` は新しい commit を作らず、控え（前の daemon の commit の前の HEAD）を
+/// 基点にする。確定は a を `blocked(decision)` にして `WorkUnitCommitted`・`head_commit` を書かず、記録の後の worker が前の daemon の commit を
+/// 取り消す（取り消すはずの commit を採らない）。変更は作業ツリーに未 commit で残り（成果を失わない）、控えは消える。答えると a は走り直して
+/// done になり、commit は 1 つ。控えを読まない形（次の daemon が今の HEAD〈前の daemon の commit〉を基点に控え直す）では、前の daemon の
+/// commit が WU のブランチに残って落ちる。既存の入れ替えの試験（上）は done になる経路だけで、控えの有無で結果が変わらない。
+#[tokio::test]
+async fn tick_git_stall_wu_finish_hold_after_a_replacement_undoes_the_earlier_commit() {
+    let (repo, root, store, task, adapter, mut d) =
+        wu_finish_fixture(Vec::new(), Duration::from_millis(20), false);
+    let head_commit_before = unit_a(&store, &task).head_commit;
+    let gate = GitGate::install(&format!("{AUTHOR} add -A"));
+    gate.arm();
+    tick_until_blocked(&mut d, &gate, 1).await;
+    let (run_id, record, tree, before) = commit_then_replace(d, &gate, &store, &task).await;
+    assert_ne!(git_out(&tree, &["rev-parse", "HEAD"]), before);
+    commit_decision(&store, task.id, "w", &["a"]);
+
+    let mut d2 = next_daemon(&store, adapter, root.path(), &task);
+    let task_now = store.get(task.id).unwrap().unwrap();
+    assert!(d2.finalise_from_result_json(&task_now, &run_id));
+    let mut released = 1;
+    let s = store.clone();
+    drive_releasing(&mut d2, &gate, &mut released, || {
+        let a = unit_a(&s, &task);
+        a.status == task_core::WorkUnitStatus::Blocked
+            && a.blocked_reason == Some(task_core::WorkUnitBlockedReason::Decision)
+    })
+    .await;
+    gate.disarm();
+    gate.release(gate.blocked() - released + 4);
+    d2.coord.processes_mut().wu_finish_git().settle();
+    assert_eq!(
+        git_out(&tree, &["rev-parse", "HEAD"]),
+        before,
+        "前の daemon の commit を取り消す"
+    );
+    assert_eq!(daemon_commits(repo.path(), &task).0, 0);
+    assert_eq!(
+        git_out(&tree, &["status", "--porcelain"]),
+        "?? a.txt",
+        "変更は作業ツリーに未 commit で残る"
+    );
+    assert!(committed_events(&store, &task).is_empty());
+    assert_eq!(unit_a(&store, &task).head_commit, head_commit_before);
+    assert!(!record.exists(), "止めた run の控えも消す");
+
+    let w = store
+        .decisions_list(Some(task.id))
+        .unwrap()
+        .into_iter()
+        .rfind(|r| r.key == "w")
+        .expect("decision w");
+    let now = OffsetDateTime::now_utc();
+    task_ops::decision::answer(store.as_ref(), &w.id, Some("manual"), None, "human", now).unwrap();
+    let done = run_until_state(&mut d2, || {
+        store.get(task.id).unwrap().unwrap().status == Status::Done
+    })
+    .await;
+    assert!(done, "{:?}", store.get(task.id).unwrap());
+    d2.coord.processes_mut().wu_finish_git().settle();
+    let (n, head) = daemon_commits(repo.path(), &task);
+    assert_eq!(n, 1, "答えの後の run の commit は 1 つ");
+    assert_eq!(committed_events(&store, &task), vec![head]);
+}
+
 /// commit を待つ間に task が取り消される。commit の答えの後の確定は古い結果として捨て、作った commit を記録の後の worker が取り消す
 /// （その `reset --mixed` が返らない間も tick は返る）。WU のブランチに daemon の commit は残らず（取り消すはずの commit を採らない）、
 /// 変更は作業ツリーに未 commit で残る（成果は失わない）。`WorkUnitCommitted` は書かない。
@@ -283,6 +376,7 @@ async fn tick_git_stall_wu_finish_cancel_during_the_commit_wait_keeps_no_commit(
     tick_until_blocked(&mut d, &gate, 1).await;
     let (n0, head0) = daemon_commits(repo.path(), &task);
     assert_eq!(n0, 0);
+    let run_id = unit_a(&store, &task).last_run_id.expect("a's run");
     store
         .apply_transition(task.id, Trigger::Cancel, None)
         .unwrap();
@@ -306,6 +400,8 @@ async fn tick_git_stall_wu_finish_cancel_during_the_commit_wait_keeps_no_commit(
     let (n, head) = daemon_commits(repo.path(), &task);
     assert_eq!(n, 0, "取り消した task の commit を残さない");
     assert_eq!(head, head0);
+    let record = crate::wu_finish_git::record_path(&d.task_dir(&task).expect("task dir"), &run_id);
+    assert!(!record.exists(), "古い結果として捨てた run の控えも消す");
     assert!(committed_events(&store, &task).is_empty());
     assert_ne!(
         unit_a(&store, &task).status,

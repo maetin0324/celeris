@@ -5,7 +5,9 @@
 //!   段 `Stage::Commit` として起き（run は手元にあり、`holds_run`・`in_flight` に数える）、答えを置いた後に同じ run の終わりを送り直す。
 //!   commit の前の HEAD は task dir の run ごとの控え（[`record_path`]）に置き、daemon が入れ替わった後の再確定は控えの HEAD を基点に
 //!   する（`commit_all` は既に commit 済みの変更に commit を作らないので二重にならず、止めたときに前の daemon の commit も取り消せる）。
-//! - 取り消し・write-set の読みと書き込み・控えの削除は run の終わりの書き込みの後の worker（[`AfterRecordJob`]）が行う。
+//!   控えは「この run の commit を作ったかもしれず、run の終わりの扱いがまだ決まっていない」印で、run の終わりを記録した・捨てた後に消す。
+//! - 取り消し・write-set の読みと書き込み・控えの削除は run の終わりの書き込み（または古い結果として捨てた）後の worker
+//!   （[`AfterRecordJob`]）が行う。commit を採らない run は控えがあれば控えの基点まで戻す（前の daemon の commit も採らない）。
 //!
 //! `dispatcher` を使わない（`dispatcher` → ここ の一方向）。
 
@@ -117,23 +119,35 @@ impl CommitAnswer {
     }
 }
 
-/// run の終わりの記録（または子の done の写し）の後に tick の外で行う git と書き込み。
+/// run の終わりの記録（または子の done の写し、古い結果として捨てた run）の後に tick の外で行う git と書き込み。
 #[derive(Debug, Default)]
 pub(crate) struct AfterRecordJob {
     pub(crate) task_id: TaskId,
     pub(crate) run_id: String,
     /// 取り消す commit の基点（`integration::uncommit_since`。止めた・使わなかった・古い結果として捨てた run、写しを止めた子）。
+    /// `keep` でなく控え（`record`）が読めれば、控えの基点を使う（daemon の入れ替えの前に作った commit も戻す）。
     pub(crate) undo: MadeCommits,
+    /// run の commit を採った（WU を done と記録した）。控えを消すだけで、何も取り消さない。
+    pub(crate) keep: bool,
     /// 取り消しの後に読んで書く write-set（ADR-0130 D2）。
     pub(crate) write_sets: Option<write_set::WriteSetJob>,
-    /// 消す控え（[`record_path`]）。
+    /// この run の commit の前の HEAD の控え（[`record_path`]）。取り消しの基点に使い、最後に消す。
     pub(crate) record: Option<PathBuf>,
 }
 
 impl AfterRecordJob {
+    /// 取り消す基点: 採った run は無し、採らない run は控え（あれば）か答えの基点。
+    fn undo_base(&self) -> MadeCommits {
+        match (self.keep, self.record.as_deref().and_then(read_record)) {
+            (true, _) => Vec::new(),
+            (false, Some(recorded)) => recorded,
+            (false, None) => self.undo.clone(),
+        }
+    }
+
     fn run(self, store: &SqliteStore) {
         let (task_id, run_id) = (self.task_id, self.run_id.as_str());
-        if let Err(e) = integration::uncommit_since(&self.undo) {
+        if let Err(e) = integration::uncommit_since(&self.undo_base()) {
             tracing::error!(%task_id, %run_id, error = %e, "could not undo the commit of a work unit whose run end was not recorded done");
         }
         if let Some(job) = self.write_sets {
@@ -246,5 +260,76 @@ impl AfterRecordRuns {
         for f in self.flights.drain(..) {
             let _ = f.worker.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@localhost"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    /// 作業ツリー `dir` に `name` を書いて `commit_all` し、その前の HEAD の控えを `record` に置く。`(前の HEAD, 今の HEAD)`。
+    fn commit_with_record(dir: &Path, name: &str, record: &Path) -> (String, String) {
+        let before = git(dir, &["rev-parse", "HEAD"]);
+        write_record(record, &vec![(dir.to_path_buf(), before.clone())]);
+        std::fs::write(dir.join(name), name).unwrap();
+        let (head, committed) = integration::commit_all(dir, "wu/a: t").unwrap();
+        assert!(committed);
+        (before, head)
+    }
+
+    /// ADR 2026-12-13-tick-git-nfs-stall §30 の控えの不変条件: commit を採らない run（`keep = false`）の記録の後の worker は、控えがあれば
+    /// 答えの基点（ここでは前の daemon の commit = 今の HEAD。控えを読まずに控え直した形の基点）でなく控えの基点まで戻し、変更は未 commit で
+    /// 残す。採った run（`keep = true`）は何も戻さない。どちらも控えを消す。dispatcher の試験は経路ごとに控えが消えることを見るが、答えの
+    /// 基点と控えが食い違う形と、採った run の控えの削除はここで直接確かめる。
+    #[test]
+    fn after_record_undoes_to_the_record_unless_kept_and_removes_it() {
+        let (repo, tasks) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let dir = repo.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        git(dir, &["commit", "-q", "--allow-empty", "-m", "initial"]);
+        let store = SqliteStore::open_in_memory().unwrap();
+        let record = record_path(tasks.path(), "run-1");
+        let (before, head) = commit_with_record(dir, "a.txt", &record);
+        AfterRecordJob {
+            run_id: "run-1".into(),
+            undo: vec![(dir.to_path_buf(), head)],
+            record: Some(record.clone()),
+            ..Default::default()
+        }
+        .run(&store);
+        assert_eq!(
+            git(dir, &["rev-parse", "HEAD"]),
+            before,
+            "控えの基点まで戻す"
+        );
+        assert_eq!(git(dir, &["status", "--porcelain"]), "?? a.txt");
+        assert!(!record.exists());
+
+        let record = record_path(tasks.path(), "run-2");
+        let (_, head) = commit_with_record(dir, "b.txt", &record);
+        AfterRecordJob {
+            run_id: "run-2".into(),
+            keep: true,
+            record: Some(record.clone()),
+            ..Default::default()
+        }
+        .run(&store);
+        assert_eq!(
+            git(dir, &["rev-parse", "HEAD"]),
+            head,
+            "採った commit は戻さない"
+        );
+        assert!(!record.exists());
     }
 }

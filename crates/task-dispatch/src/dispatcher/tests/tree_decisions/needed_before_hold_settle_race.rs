@@ -72,7 +72,12 @@ fn moves_after(
 /// （`hold::write_raised`。raiser は [`API_RAISER`]）。API の採用・replan（付記 3. の表の 16）は、決定の行と、それが指す
 /// `pending`・`ready`・`needs_continuation` の unit の止めを同じ transaction で書く。その効果を、計画の版と行の置き換え
 /// （`superseded`・持ち越し）を伴わずに作る。走っている unit（(1)(3)(5)(6)）には触れない。
-fn commit_decision(store: &Arc<SqliteStore>, node_id: TaskId, key: &str, targets: &[&str]) {
+pub(in crate::dispatcher::tests) fn commit_decision(
+    store: &Arc<SqliteStore>,
+    node_id: TaskId,
+    key: &str,
+    targets: &[&str],
+) {
     let node = store.get(node_id).unwrap().unwrap();
     let spec: task_core::decision::DecisionSpec =
         serde_json::from_value(decision_spec(key, targets)).unwrap();

@@ -917,7 +917,7 @@ impl Dispatcher {
                     |cur: &_| task_ops::tree::mirror_row(cur, (to, reason), commit.clone(), &now);
                 let held = write_child_mirror(&self.store, task_id, u, &mirror, &now)?;
                 if held != Some(false) {
-                    super::worker_finish::undo_commits(self, task_id, &u.key, before);
+                    super::worker_finish::undo_commits(self, task_id, &u.key, before, None);
                 }
                 tracing::info!(%task_id, work_unit = %u.key, %child_id, child_status = ?child.status, to = ?to, held = ?held, "task unit mirrors its child task (ADR-0079 D4 (5))");
                 changed = true;

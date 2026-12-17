@@ -77,7 +77,7 @@ impl Default for NotifyConfig {
 
 impl NotifyConfig {
     /// `digest_schedule` を読んだ cron 式。読めない式と、日・月・曜日のどれかを絞った式（発火の間隔が
-    /// 24 時間を超える）は誤り。集約の時刻を求める側はこの関数だけで式を読む。
+    /// 24 時間を超える）は誤り。`Config::validate` が読み込みエラーにし、集約の時刻を求める側もこの関数だけで式を読む。
     pub fn digest_cron(&self) -> Result<task_core::cron::CronSchedule, String> {
         let schedule: task_core::cron::CronSchedule = self
             .digest_schedule
@@ -90,13 +90,6 @@ impl NotifyConfig {
             ));
         }
         Ok(schedule)
-    }
-
-    /// config の読み込みの検査（`Config::validate`）。
-    pub fn validate(&self) -> Result<(), crate::config::ConfigError> {
-        self.digest_cron()
-            .map(|_| ())
-            .map_err(crate::config::ConfigError::Invalid)
     }
 
     /// 末尾の `/` を落とした GUI の根（空文字列は「無い」とみなす）。

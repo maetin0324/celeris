@@ -228,25 +228,7 @@ const LIVENESS_CHECK_INTERVAL_SECS: i64 = 30;
 const MAX_PLANNER_ATTEMPTS: usize = 2;
 
 use task_ops::tree_plan::{TreePlanOutcome, is_tree_plan_limit_error, relaxed_tree_plan_limits};
-
-/// ADR-0079 D7（Phase R3a）: worker が `result.json` の `decisions` で出した決定の要求を記録する材料
-/// （`Dispatcher::worker_decisions`）。
-#[derive(Default)]
-struct WorkerDecisions {
-    /// `DecisionRequested`（path 付き）と、止めた unit の `WorkUnitTransitioned{reason: decision}`、捨てた要素・
-    /// 束ねた旨の進行の 1 行。
-    events: Vec<Event>,
-    /// 決定が指した他の unit（`pending` / `ready`）の `blocked(decision)` の行。
-    held_rows: Vec<task_core::WorkUnitRow>,
-    /// `needed_before: self` の決定がある（leaf なら done にせず止める、atomic なら節点を止める）。
-    self_hold: bool,
-    /// 記録する決定の数（束ねた後。受け付けなかった要求のまとめを含む）。
-    count: usize,
-    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-11（pivot-fix4）D4・D7: 文書の検査だけで受け付けず書き手に返した
-    /// 承認の要求の理由（`WorkerDecisionBatch::returned`。決定の行にしない）。atomic の run は
-    /// `run_settlement::settle_task_run_decisions`（D8）、leaf の run は `run_settlement::return_to_writer` が読む。
-    returned: Vec<String>,
-}
+use tree_units::WorkerDecisions;
 
 /// tick の中の 1 段階がこれを超えたら `warn`（ADR-0015 D2。遅いのが DB かファイルかを切り分ける）。
 const SLOW_STEP: Duration = Duration::from_millis(500);

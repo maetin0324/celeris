@@ -24,11 +24,37 @@ updated: 2026-12-17
 基準は `git merge-base HEAD main`（`env -u CELERIS_WU_BASE` で test-affected を流す。WU の基準 `$CELERIS_WU_BASE` は段 impl の統合後の
 tree なので、そのままでは impl の変更が対象に入らない）。この WU が変えたのは文書だけ（この記録・ADR の付記 A11・`docs/architecture-map.md`）。
 
-（結果は検査の後に書く）
+| 検査 | 結果 |
+|---|---|
+| `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（12:55〜13:12 UTC） | exit 0。nextest `9369 tests run: 9369 passed (11 slow), 35 skipped`。doc test 全 pass。repo-health `verdict=pass exit=0 fail_grade=0 new=2 worsened=1`、`repo_health_gate: all checks passed`。web の tsc と unit `108 files / 777 tests passed`。`test-ts-verify: 20 passed, 0 failed` |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0（1 分 37 秒） |
+| `cargo fmt --all -- --check` | exit 0 |
+| `cargo nextest run -p task-api --no-fail-fast -E 'test(/decision_loop_authz_/)'` | exit 0。`15 tests run: 15 passed, 1076 skipped` |
+| `bash scripts/dev/check-doc-links.sh`・`bash scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check` | 3 本とも exit 0（`check-doc-links: ok`、`check-adr-numbers: ok (504 files)`、`progress-index --check: ok`） |
+
+test-affected の 1 回目（12:53）は exit 1 だった。この WU が `docs/architecture-map.md` に足した行の path を repo-health の
+`arch-map.wrong_path` が読めなかった（括弧の中の path は直前の path の dir からの相対で読まれ、`crates/task-api/src/cos/crates/task-api/src/cos/operations.rs`
+になった。backtick の `/cos/operations` も path として読まれた）。行を直す commit の後の 2 回目が上の表の結果。1 回目は repo-health で止まり、
+nextest は走っていない。repo-health の `new=2 worsened=1` は fail 級ではない（`fail_grade=0`。中身は調べていない）。
 
 ## 受け入れ条件ごとの証拠（task の受け入れ条件 0〜3）
 
-（検査の後に書く）
+- 0 `bash scripts/dev/test-affected.sh` が exit 0: 上の表の 1 行目（基準 `git merge-base HEAD main`、9369 件 pass）。
+- 1 clippy と fmt が exit 0: 上の表の 2・3 行目。
+- 2 `decision_loop_authz_` の回帰試験が通り、直す前の code で落ちた: 統合後の HEAD で 15 件 pass（上の表の 4 行目）。直す前の code で
+  落ちたことは下の「repro → fix」（各 WU の repro の commit で exit 100）。
+- 3 範囲内の起票は通り、人限定の操作は CoS の token で断られ人の token で通る。推奨クリックは委任にならない。累計の上限は root を替えても
+  戻らない。予算の判定は述語の 1 か所。grant の追加・拡張なし:
+  - 範囲内の起票が通る: `decision_loop_authz_adopt_within_and_grant_passes_and_binds`、`decision_loop_authz_launch_grant_passes_and_is_consumed`。
+  - 人限定・権限と予算の拡張・本番設定・昇格・外部公開・重要な方針変更が CoS で断られ、人の token は人限定の判定で断られない:
+    `decision_loop_authz_human_only_table`（表は [human-table](authz-split/human-table.md) の「表」）、`decision_loop_authz_body_and_thread_do_not_change_the_principal`、
+    `decision_loop_authz_human_token_passes_the_same_body`。
+  - 推奨クリックが委任にならない: `decision_loop_authz_recommended_answer_is_not_delegation`。
+  - 累計の上限を超えた起票は root を替えても断られる: `decision_loop_authz_adopt_attempts_exceeded_survives_root_swap`、`decision_loop_authz_adopt_cap_unset_is_refused`。
+  - 予算の判定の 1 か所: 下の「予算の判定は project_budget の述語の 1 か所」。grant: 下の「grant の追加・拡張が無いこと」。
+
+WU close 自身の受け入れ条件: (0) この記録に上の証拠・repro と fix の commit の件名・本番への移行・切り戻し・未解決事項・提案がある。
+(1) 検査は上の表。(2) `handlers/authority.rs`・`task-core/src/authority.rs` の差分 0 は下の「grant の追加・拡張が無いこと」。
 
 ## 試験の一覧（`decision_loop_authz_`、15 件）
 

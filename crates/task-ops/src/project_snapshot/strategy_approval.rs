@@ -23,9 +23,7 @@ use task_core::local_machine::WorkspaceRoots;
 use task_core::model::Task;
 use task_core::project_proposal::sha256_hex;
 use task_core::store::SqliteStore;
-use task_core::strategy::{
-    self, ApprovalSubject, ArtifactFacts, Rule, StrategyDocument, Violation,
-};
+use task_core::strategy::{self, ApprovalSubject, ArtifactFacts, Rule, Violation};
 use task_core::strategy_ref::strategy_artifact;
 
 use super::artifact_bytes;
@@ -264,7 +262,8 @@ fn document_violations(
         key_sha256s,
         latest_approved,
     );
-    if let Ok(doc) = serde_json::from_slice::<StrategyDocument>(bytes) {
+    // 付記 2026-12-16（pivot-fix8）D2: 鎖と参照は検査が意味の検査に使う文書（型の誤りの欄を例に置き換えた文書）から組む。
+    if let Some(doc) = strategy::document_as_checked(bytes) {
         reader.fill_context(&project, &doc, &mut ctx)?;
     }
     Ok(strategy::validate_document(bytes, &ctx))

@@ -227,6 +227,55 @@ fn strategy_rewrite_detail_cli_string_rejected_by_exits_1_with_path_type_and_exa
     );
 }
 
+/// `returned_reason_next_run_all_violations_*`（付記 2026-12-16（pivot-fix8）D2）: s2 と同じ形の文書（証拠 0 に型に無い欄
+/// `kind`、欠けた `observed_at`、記録する run と違う `actor.id`）は exit 1 で、3 件の違反を 1 行ずつ出す。dispatcher の
+/// 拒否の理由も同じ 3 行を含む（同じ関数を通る）。既存の試験は違反 1 件の文書しか見ないので、serde の最初の誤りで止まる
+/// 検査（s2 の 3 回の返し）を検出できない。
+#[test]
+fn returned_reason_next_run_all_violations_cli_prints_each_line_and_exits_1() {
+    let w = World::new();
+    let mut doc: Value = serde_json::from_slice(&w.doc(json!([]))).expect("doc");
+    let ev = doc["evidence"][0].as_object_mut().expect("evidence");
+    ev.insert("kind".into(), json!("measurement"));
+    ev.remove("observed_at");
+    doc["actor"]["id"] = json!("01M9RUN0000000000000000009");
+    let bytes = serde_json::to_vec_pretty(&doc).expect("bytes");
+    let path = w.write(&bytes);
+
+    let out = w.check(&path);
+    assert_eq!(out.code, EXIT_VIOLATIONS, "{out:?}");
+    assert_eq!(
+        out.stdout.len(),
+        4,
+        "three violation lines and the summary: {out:?}"
+    );
+    assert!(
+        out.stdout[0].starts_with("strategy_invalid evidence[0].kind: "),
+        "{out:?}"
+    );
+    assert!(
+        out.stdout[1].starts_with("strategy_invalid evidence[0].observed_at: "),
+        "{out:?}"
+    );
+    assert!(out.stdout[1].contains("期待: RFC 3339 の文字列"), "{out:?}");
+    assert!(
+        out.stdout[2].starts_with("strategy_invalid actor.id: "),
+        "{out:?}"
+    );
+    assert!(out.stdout[3].starts_with("3 件の違反"), "{out:?}");
+
+    let reason = w
+        .dispatcher_verdict(&bytes)
+        .expect_err("the dispatcher rejects the same document");
+    for line in &out.stdout[..3] {
+        assert!(
+            reason.contains(line.as_str()),
+            "the dispatcher's reason carries every CLI line: {reason}"
+        );
+    }
+    assert!(reason.contains("3 violation(s)"), "{reason}");
+}
+
 /// 正しい文書: exit 0。同じ file を記録した後の dispatcher の検査も通る。
 #[test]
 fn strategy_rewrite_detail_cli_valid_document_exits_0() {

@@ -150,9 +150,14 @@ CoS は案件の thread（`project`）と統括の thread（`general`）の両�
 
 ## 全体の検査
 
-attempt 2（提出時の HEAD で実行）:
+attempt 2（提出時の HEAD で実行。HEAD は fix（3）の後）:
 
-（提出時に追記）
+- 前回の不合格の範囲の check（同じ command、`CELERIS_WU_SCOPE_PATHS` の開始時 snapshot から）→ exit 0。変えた path は
+  `crates/task-api/src/cos/goal_guard.rs`・`crates/task-api/tests/{decision_loop_authz_table.rs,cos_delivery_suite/cos_ops_projects_cron.rs}`・
+  この記録だけ（`crates/celeris/tests/script_generation_e2e.rs`・`decision_loop_authz_target.rs` は base と同じ）。
+- `bash scripts/dev/test-affected.sh` → exit 0。nextest 6689 run、6689 passed、32 skipped。web の typecheck・unit（108 files、777 tests）
+  passed。repo-health verdict=pass（fail_grade 0）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
 
 attempt 1（参考。HEAD は attempt 1 の fix の後）:
 

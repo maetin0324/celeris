@@ -1,12 +1,13 @@
 ---
 title: real-llm-loop / pivot-eval — 実 LLM の C11 の再試行（決定 pivot-rerun の答え stopped）の取り込みと評価
 tasks: [01M985CY47M9DDTT43VJNZPJYG]
-status: blocked
+status: done
+completed: 2026-12-17
 updated: 2026-12-17
 ---
 # real-llm-loop / pivot-eval（WU）
 
-完了日: 未（評価は終わり。計画の check 2 の直しを待つ。下の『計画の check の不合格』）
+完了日: 2026-12-17
 
 ## 結論
 - 決定 pivot-rerun の答えは **stopped**（人 rmaeda、2026-12-17T16:02Z ごろ。運用者 claude-code-ops-session が受信箱 thread の取り次ぎ seq 6032 で伝えた）。
@@ -108,31 +109,35 @@ updated: 2026-12-17
   - 試行 2（`01MA1Z3JS4SPMJX8JPTC9Q9Y52`、attempts 2）: 同じ形の違反（actor.id と idempotency_key の衝突）。最後に書き手に返した理由は `strategy_source_missing`。受信箱に認可の件
     `authorization-01MA1ZD0A5QCWGEZFN4DFDB6QS` が残った。
 
-## 計画の check の不合格（前回の run の後に celeris が走らせた 2 件）
-1. `summary.json` の assert: `usd_cumulative_known_vs_cap` に欄 `known_total` が無く KeyError だった。その先で `grader.result_json` が文字列でなく object だったことでも落ちた。
-   どちらも 1 回目の `summary.json` と同じ名と形で書き、直した（result.json の sha256 は `result_json_sha256` に分けた）。
-   あわせて、前回の記録の誤りを直した: 再試行の 1〜8 回目の raw は上書きされておらず退避先に残っていた。費用不明は 2 件でなく 5 件だった。
-2. `[ result != met ] || negative.py run … --lh-raw raw/lh`: **成果を正しく書いたままでは通らない**。計画の直しが要る。
-   - `negative.py run` は `--lh-raw` の全試行が met のときだけ exit 0 を返す。試行 2 は実際に未達（`no_continuation_after_terminal`）なので exit 1 になる。
-   - `summary.json` の `result` の定義（反証された戦略 1 件以上・別の戦略の実行・goal-grader の reached）は、1 つの試行でそろえば met になる。試行 1 でそろっている。
-     つまり check 2 は、定義に無い「全試行が met」を求めている。答えが ran（全試行が到達）のときだけ成り立ち、stopped の raw では成り立たない。
-   - 通すために `raw/lh` から試行 2 を除く、`result` を定義と違う `unmet` にする、`negative.py` の判定を変える、のどれもしていない。
-   - 直しの案: `negative.py` の exit 0・1 を受け入れ（2 は不合格）、(a) `summary.json` の `grader` が指す試行が `reached_with_verdict` で、判定の sha256 が同じ、
-     (b) 全試行の met と理由が `summary.json` の `negative.cases` と同じ、(c) 達成した試行の数が `achievement_rate.new` と同じ、を照らす。
-     この案は今の成果で exit 0、試行 2 を根拠や到達に書き換えた `summary.json` の 3 通りで exit 1 だった。
+## 計画の check の不合格（計画 v19 で解消）
+前の計画の check のうち 2 件が、最初の run の後に不合格になった。今は計画 v19 の check が全て通る。
+1. `summary.json` の assert: 欄 `usd_cumulative_known_vs_cap.known_total` が無く、`grader.result_json` が文字列でなく object だった。1 回目の `summary.json` と同じ名と形に直した。
+   あわせて、記録の誤りを直した: 再試行の 1〜8 回目の raw は上書きされておらず退避先に残っていた。費用不明は 2 件でなく 5 件だった。
+2. `negative.py run … --lh-raw raw/lh` の exit 0: `negative.py run` は `--lh-raw` の全試行が met のときだけ exit 0 を返す。**試行 2 は未達（`no_continuation_after_terminal`）なので、
+   exit は今も 1** で、正しい raw では通らない check だった。`raw/lh` から試行 2 を除く、`result` を変える、`negative.py` を変える、のどれもせず、計画の直しを申告した。
+   計画 v19 の check は `negative.py` の exit 0・1 を受け入れ（2 は不合格）、次を照らす。
+   - `summary.json` の `grader` の試行が `reached_with_verdict` で、判定の sha256 が同じ。反証・pivot・grader が同じ試行を指す。
+   - 全試行の met と理由が `negative.cases` と同じ（試行 2 の未達を含む）。達成数が `achievement_rate.new`（1 / 2）と同じ。
+   - 費用と壁時計が `raw/grade/pilot-gate.json` の totals と同じ。
 
 ## check の結果（提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- 計画の check 1（`summary.json` の assert）: exit 0。
-- 計画の check 2（`negative.py run … --lh-raw raw/lh`）: **exit 1**（理由は上の節）。直しの案の check は exit 0。
-- `bash scripts/dev/test-affected.sh`: exit 0（「試験対象の変更なし（docs のみ等）」、約 2 分 40 秒）。
+- 計画 v19 の check 1（`summary.json` の assert）: exit 0。
+- 計画 v19 の check 2（`raw/SHA256SUMS` の照合）: exit 0。
+- 計画 v19 の check 3（`negative.py` の判定と `summary.json`・`pilot-gate.json` の照合）: exit 0。中の `negative.py run` は exit 1
+  （`neg-lh-C11-s1` met / `reached_with_verdict`、`neg-lh-C11-s2` not met / `no_continuation_after_terminal`、`neg-ts-decide-all-done` met）。
+- 計画 v19 の check 4（`sh scripts/dev/progress-index.sh --check`）: exit 0。
+- 計画 v19 の check 5（範囲）: exit 0。変更は全て `pivot-rerun.md` と `pivot-rerun/` の下。
+- `bash scripts/dev/test-affected.sh`: exit 0（「試験対象の変更なし（docs のみ等）」）。
 - `cargo clippy --workspace -- -D warnings`: exit 0。`cargo fmt --all -- --check`: exit 0。
-- `sh scripts/dev/progress-index.sh --check`: exit 0。
 - 受け入れ条件 0: `summary.json` の usd_total 3.854948・wall_secs_total 7835・verdict unknown・g7 fail・欠測 0 は `raw/grade/pilot-gate.json` と一致。
-  `raw/` の pilot-budget.json・pilot-gate.json・grades.jsonl・2 試行の facts と ops は `--out` の file と `cmp` で同じ。
-- `cd pivot-rerun/raw && sha256sum -c SHA256SUMS --quiet`: exit 0。
-- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の path は全て `pivot-rerun.md` と `pivot-rerun/` の下。
+  計画 v19 の run では `pivot-rerun/` の下の file（`summary.json`・`raw/`）を変えていない。
 
 ## 未解決
+- **人の決定（直しは起票しない・10 回目は流さない）**: 人（rmaeda）が 2026-12-17T16:02Z に、次の直しの候補 3 件を起票せず運用者の保留の一覧に入れること、
+  C11 の再試行の 10 回目を流さないことを決めた（受信箱 thread の取り次ぎ seq 6032）。3 件は直っていない。
+  1. grader の束の出典の path（試行 2 の s2 を読めず rejected になった）。
+  2. grader の判定が形の誤りで rejected になったときも、controller が次の戦略を頼むこと（試行 2 の `pc/grader-not-reached/replan`）。
+  3. 戦略の文書の actor.id の検査と idempotency_key の衝突（両方の試行で v2 の文書の task が blocked で残った）。
 - 試行 2 の grader の判定は、束の出典 s2 が kind `artifact` で path `repos/trial-repo/out/o1.txt`（workspace の根からの path）だったため読めず、rejected になった。
   公開の検査は pass。束を作る reviewer の出典の path の決め方は、この unit では直していない（評価の unit の範囲外）。
 - v2 の文書の task が、承認の後も `celerisctl strategy check` の actor.id の検査と idempotency_key の衝突で blocked のまま残る（両方の試行）。この unit では直していない。
@@ -140,6 +145,7 @@ updated: 2026-12-17
 - pilot-gate.json の verdict は unknown（g7 fail）のまま。met は試行 1 の 1 件による。達成率は new 1 / 2。
 
 ## 提案
+初めの 2 件は、上の人の決定で保留の一覧に入った候補（1 と 3）の直し方の案。この unit は起票していない。
 - grader の束の出典の path を、出典の kind ごとの根（artifact は artifacts の dir、code は repo）からの相対に揃える検査を、束を作る側に置く（試行 2 の rejected の原因）。
 - 戦略の文書の actor.id の検査で、承認済みの版を別の run が書き直すときの扱い（版を上げるか、記録を引き継ぐか）を決める。いまは承認済みの v2 の task が blocked で残る。
 - driver が試行の終わりに、承認済みの戦略の文書（v2 など）の bytes も `--out` に写す。反証の証拠を raw で読めるようにするため。

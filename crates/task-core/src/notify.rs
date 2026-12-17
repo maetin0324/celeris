@@ -307,30 +307,16 @@ pub fn fallback_urgency(
     }
 }
 
-/// 日次の集約を待つ行のうち最も古い `created_at`（A12-2）。送信済み（`sent_at` あり）と即時の行は数えない。
-/// どの kind を送るかは呼び出し側（送信の選択）が決め、その行だけを渡す。
-pub fn oldest_unsent_daily<'a>(
-    rows: impl IntoIterator<Item = &'a Notification>,
-) -> Option<OffsetDateTime> {
-    rows.into_iter()
-        .filter(|n| n.sent_at.is_none() && urgency_of(n) == Urgency::Daily)
-        .map(|n| n.created_at)
-        .min()
-}
-
-/// 次の日次の集約の時刻（A12-2。純関数）: 日次の未送信の行の最古の `created_at` の後の最初の発火（UTC）。
-/// 行が無ければ `None`。tick は `now >= 戻り値` のときに集約を送る。発火の後に来た行は次の発火を待ち、
-/// daemon が止まっていて発火を跨いだ行と送信に失敗して残った行は過去の時刻になり、最初の tick で送られる。
+/// `created_at` に作られた日次の行を送る集約の時刻（A12-2。純関数）: `created_at` の後の最初の発火（UTC）。
+/// 送信の選択は行ごとに `now >= 戻り値` の行だけを集約に入れる。発火の後に来た行は次の発火を待ち、daemon が止まっていて
+/// 発火を跨いだ行と送信に失敗して残った行は過去の時刻になり、最初の tick で送られる。
 pub fn next_digest_at(
     schedule: &crate::cron::CronSchedule,
-    oldest_unsent_daily: Option<OffsetDateTime>,
+    created_at: OffsetDateTime,
 ) -> Result<Option<OffsetDateTime>, crate::cron::CronError> {
-    let Some(after) = oldest_unsent_daily else {
-        return Ok(None);
-    };
     // host の zoneinfo に依らない UTC（`[notify] digest_schedule` は UTC 固定）。
     let utc = crate::cron::CronTz::posix("UTC0")?;
-    crate::cron::next_after(schedule, &utc, after)
+    crate::cron::next_after(schedule, &utc, created_at)
 }
 
 const SELECT_NOTIFICATION: &str = "SELECT id, kind, key, body, created_at, sent_at, attempts, ok, error, project_id FROM notifications";
@@ -796,68 +782,38 @@ mod decision_loop_question_tests {
         }
     }
 
-    /// 守る不変条件（A12-2）: 次の集約は未送信の日次の行の最古の `created_at` の後の最初の発火（UTC）。
+    /// 守る不変条件（A12-2）: 日次の行の集約の時刻は、その行の `created_at` の後の最初の発火（UTC）。
     /// 発火の後に来た行は次の発火を待ち、発火を跨いで残った行は過去の時刻になって最初の tick で送られる。
     #[test]
-    fn decision_loop_question_next_digest_at_from_oldest_unsent_daily() {
-        let daily = schedule("0 0 * * *");
-        assert_eq!(next_digest_at(&daily, None).expect("next"), None);
+    fn decision_loop_question_next_digest_at_is_first_fire_after_created_at() {
+        let next = |expr: &str, created: &str| {
+            next_digest_at(&schedule(expr), utc(created))
+                .expect("next")
+                .expect("fires")
+        };
+        let daily = "0 0 * * *";
         assert_eq!(
-            next_digest_at(&daily, Some(utc("2026-12-17T00:00:01Z"))).expect("next"),
-            Some(utc("2026-12-18T00:00:00Z"))
+            next(daily, "2026-12-17T00:00:01Z"),
+            utc("2026-12-18T00:00:00Z")
         );
         // 発火の時刻ちょうどに作られた行は次の発火（next_after は厳密に後）。
         assert_eq!(
-            next_digest_at(&daily, Some(utc("2026-12-17T00:00:00Z"))).expect("next"),
-            Some(utc("2026-12-18T00:00:00Z"))
+            next(daily, "2026-12-17T00:00:00Z"),
+            utc("2026-12-18T00:00:00Z")
         );
         // host の zoneinfo に依らず UTC で読む（+09:00 の 8 時は UTC の前日 23 時なので、次は UTC の 0 時）。
         assert_eq!(
-            next_digest_at(&daily, Some(utc("2026-12-17T08:00:00+09:00"))).expect("next"),
-            Some(utc("2026-12-17T00:00:00Z"))
+            next(daily, "2026-12-17T08:00:00+09:00"),
+            utc("2026-12-17T00:00:00Z")
         );
         assert_eq!(
-            next_digest_at(&schedule("0 */6 * * *"), Some(utc("2026-12-17T07:30:00Z")))
-                .expect("next"),
-            Some(utc("2026-12-17T12:00:00Z"))
+            next("0 */6 * * *", "2026-12-17T07:30:00Z"),
+            utc("2026-12-17T12:00:00Z")
         );
-
-        let mut sent = row(
-            NotificationKind::CosEscalation,
-            r#"{"urgency":"daily"}"#,
-            "2026-12-16T02:00:00Z",
-        );
-        sent.sent_at = Some(utc("2026-12-16T02:00:05Z"));
-        sent.ok = Some(true);
-        let rows = vec![
-            row(
-                NotificationKind::CosEscalation,
-                r#"{"urgency":"immediate"}"#,
-                "2026-12-16T01:00:00Z",
-            ),
-            sent,
-            row(
-                NotificationKind::RootDoneSummary,
-                "root done",
-                "2026-12-16T05:00:00Z",
-            ),
-            row(
-                NotificationKind::CosFallback,
-                r#"{"route":"fallback","urgency":"daily"}"#,
-                "2026-12-16T03:00:00Z",
-            ),
-        ];
-        // 即時の行と送信済みの行は数えない。
-        let oldest = oldest_unsent_daily(&rows);
-        assert_eq!(oldest, Some(utc("2026-12-16T03:00:00Z")));
-        assert_eq!(oldest_unsent_daily(&rows[..2]), None);
-        assert_eq!(oldest_unsent_daily(&[]), None);
-        // daemon が止まっていて発火を跨いだ: 次の集約は過去になり、再開後の最初の tick で送る。
-        let next = next_digest_at(&daily, oldest)
-            .expect("next")
-            .expect("fires");
-        assert_eq!(next, utc("2026-12-17T00:00:00Z"));
-        assert!(utc("2026-12-17T09:00:00Z") >= next);
-        assert!(utc("2026-12-16T23:59:59Z") < next);
+        // daemon が止まっていて発火を跨いだ: 集約の時刻は過去になり、再開後の最初の tick で送る。
+        let missed = next(daily, "2026-12-16T03:00:00Z");
+        assert_eq!(missed, utc("2026-12-17T00:00:00Z"));
+        assert!(utc("2026-12-17T09:00:00Z") >= missed);
+        assert!(utc("2026-12-16T23:59:59Z") < missed);
     }
 }

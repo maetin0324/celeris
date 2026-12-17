@@ -9,8 +9,9 @@
 #[allow(clippy::duplicate_mod)] // 同じ支援 file を試験 crate ごとに読む
 #[path = "../../../../../tests/support/http_async.rs"]
 mod fake_http;
+#[path = "../../../tests/support/notifier.rs"]
+mod notifier;
 #[path = "../../../tests/support/webhook.rs"]
-#[allow(dead_code)] // この file は `Hook::seen` を読まない
 mod webhook;
 
 use std::collections::VecDeque;
@@ -31,7 +32,7 @@ use time::OffsetDateTime;
 use tokio::io::AsyncWriteExt;
 
 use super::ClassifyTick;
-use crate::notify::{self, SendResult};
+use crate::notify;
 use crate::{ClusterMasters, Config, build_dispatcher};
 
 const WEB: &str = "http://celeris.test";
@@ -296,6 +297,11 @@ candidates = [{{ source = "fakesrc", model = "model-1" }}]
     }
 }
 
+/// 今までに作られた行の集約の時刻（毎日 0 時 UTC）を必ず過ぎた時刻。
+fn after_digest() -> OffsetDateTime {
+    OffsetDateTime::now_utc() + time::Duration::days(1)
+}
+
 impl Env {
     /// daemon の tick ループと同じ順: 分類段（`Dispatcher::tick` の直前）→ dispatch tick。
     async fn step(&mut self) {
@@ -364,7 +370,7 @@ impl Env {
     }
 
     /// daemon の notifier tick（1 通まで）。credential 待ちの escalation だけを送る。
-    async fn notifier_tick(&self) -> bool {
+    async fn notifier_tick(&self, now: OffsetDateTime) -> bool {
         let pending: Vec<_> = self
             .store
             .notification_pending()
@@ -372,47 +378,19 @@ impl Env {
             .into_iter()
             .filter(|n| n.kind == NotificationKind::CosEscalation)
             .collect();
-        let Some(mut batch) = notify::select_routes_batch(&pending) else {
-            return false;
-        };
-        let row = pending
-            .iter()
-            .find(|n| batch.ids.contains(&n.id))
-            .expect("row")
-            .clone();
-        let now = OffsetDateTime::now_utc();
-        if !notify::triage::withdraw_if_resolved(
-            &self.store,
-            &self.config.db.path,
-            &self.view(),
-            None,
-            &row,
-            now,
-        )
-        .expect("recheck")
-        .is_send()
-        {
-            return false;
-        }
-        batch.content = notify::triage::render(&row, &self.config.notify).expect("render");
         let url = notify::webhook_url(
             Some(&self.secrets),
             &self.config.notify.discord_webhook_secret,
         )
         .expect("webhook url");
-        let client = notify::client().expect("client");
-        let outcome = notify::post_webhook(&client, &url, &batch.content).await;
-        notify::record(
-            self.store.as_ref(),
-            &pending,
-            &SendResult {
-                ids: batch.ids,
-                outcome,
-            },
-            now,
-        )
-        .expect("record");
-        true
+        let notifier = notifier::Notifier {
+            store: &self.store,
+            db: &self.config.db.path,
+            view: &self.view(),
+            config: &self.config.notify,
+            url: &url,
+        };
+        notifier.tick(&pending, now).await.is_some()
     }
 }
 
@@ -467,10 +445,15 @@ async fn unregistered_key_waits_notifies_then_resumes_once_and_classifies() {
     assert_eq!(env.credential_inbox_items(), 1);
 
     // 通知: 1 件だけ（再 tick・再 notifier でも増えない）。
-    assert!(env.notifier_tick().await, "one POST");
+    let created = env.store.notification_pending().expect("pending")[0].created_at;
+    assert!(
+        !env.notifier_tick(created).await,
+        "no POST before the digest"
+    );
+    assert!(env.notifier_tick(after_digest()).await, "one POST");
     for _ in 0..3 {
         env.step().await;
-        assert!(!env.notifier_tick().await, "no second POST");
+        assert!(!env.notifier_tick(after_digest()).await, "no second POST");
     }
     let bodies = env.webhook_bodies();
     assert_eq!(bodies.len(), 1, "{bodies:?}");

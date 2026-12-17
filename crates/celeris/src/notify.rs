@@ -1,7 +1,9 @@
-//! Discord への送り出し。通常の送信は CoS escalation / unavailable fallback のみ
-//! （判定は CoS resolve / fallback が source revision ごとの outbox を作る）。
+//! Discord への送り出し。送るのは CoS の escalation・CoS 不在の fallback・root の完了の要約の outbox の行だけ
+//! （行は CoS の resolve と dispatcher が source revision ごとに作る）。重大障害と期限切迫（`urgency = immediate`）の行は
+//! 1 件ずつ、それ以外は日次の集約の時刻に 1 通にまとめて送る（ADR 2026-12-16-objective-decision-loop A12-5）。
+//! 行の選択は `select_send`、次の 1 通の組み立ては `outbound`、文面は `triage`（即時の 1 件）と `digest`（集約）。
 //!
-//! 送信（`spawn_send` / `post_webhook`）— CoS の pending のみ Discord の webhook へ POST する。
+//! 送信（`spawn_send` / `post_webhook`）— Discord の webhook へ POST する。
 //! tick をブロックしないよう `tokio::spawn` で送り、**結果は次の tick で** `notification_mark` する
 //! （送信結果は `mpsc` でループへ戻る。ADR-0022 D2 の `check` と同じ形）。
 //!
@@ -13,10 +15,15 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
-use task_core::notify::{MAX_NOTIFY_ATTEMPTS, NotificationId, NotificationKind};
+use task_core::cron::{CronError, CronSchedule};
+use task_core::notify::{
+    MAX_NOTIFY_ATTEMPTS, NotificationId, NotificationKind, Urgency, next_digest_at, urgency_of,
+};
 use task_core::{Notification, SqliteStore, StoreError};
 use time::OffsetDateTime;
 
+pub mod digest;
+pub mod outbound;
 pub mod triage;
 
 /// `[notify] interval_secs` の既定（ADR-0037 D3）。
@@ -79,8 +86,8 @@ impl NotifyConfig {
     /// `digest_schedule` を読んだ cron 式。読めない式と、5 欄の日・月・曜日のどれかが `*` でない式は誤り。3 欄が `*` なら
     /// 毎日同じ時刻の集合で発火し、連続する発火の間隔は 24 時間以下になる（別名 `@daily` と `1-31` の形も断り、欄の形だけで
     /// 決める）。`Config::validate` が読み込みエラーにし、集約の時刻を求める側もこの関数だけで式を読む。
-    pub fn digest_cron(&self) -> Result<task_core::cron::CronSchedule, String> {
-        let schedule: task_core::cron::CronSchedule = self
+    pub fn digest_cron(&self) -> Result<CronSchedule, String> {
+        let schedule: CronSchedule = self
             .digest_schedule
             .parse()
             .map_err(|e| format!("[notify] digest_schedule: {e}"))?;
@@ -103,8 +110,7 @@ impl NotifyConfig {
     }
 }
 
-/// 送信の結果（spawn した先から tick ループへ戻る）。`ids` は 1 件のことも、
-/// `bad_news` を束ねた複数件のこともある（ADR-0037 D4）。
+/// 送信の結果（spawn した先から tick ループへ戻る）。`ids` は即時の 1 件か、集約の 1 通に入った行の全部。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendResult {
     pub ids: Vec<NotificationId>,
@@ -135,6 +141,15 @@ fn excerpt(text: &str, max: usize) -> String {
     format!("{head}…")
 }
 
+/// 文字数で切る（切ったら末尾を `…` にし、`max` 字以内に収める）。改行は残す。
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max.saturating_sub(1)).collect();
+    head + "…"
+}
+
 /// Discord の 1 通に収める。
 fn clamp_content(text: &str) -> String {
     if text.chars().count() <= CONTENT_MAX_CHARS {
@@ -143,27 +158,47 @@ fn clamp_content(text: &str) -> String {
     text.chars().take(CONTENT_MAX_CHARS).collect()
 }
 
-// ---- 送り先の選択（CoS の outbox と root の完了の要約だけ）----
+// ---- 送る行の選択（CoS の outbox と root の完了の要約だけ）----
 
-/// Only the two CoS outbox kinds and the root-done summary may reach the webhook.
-pub fn select_routes_batch(pending: &[Notification]) -> Option<SendBatch> {
-    pending
-        .iter()
-        .find(|n| {
-            matches!(
-                n.kind,
-                NotificationKind::CosEscalation
-                    | NotificationKind::CosFallback
-                    | NotificationKind::RootDoneSummary
-            )
-        })
-        .map(|n| SendBatch {
-            ids: vec![n.id],
-            content: n.body.clone(),
-        })
+/// webhook に届いてよい kind か。ほかの kind の行は送らず畳む（`discard_pending`）。
+pub fn reaches_webhook(kind: NotificationKind) -> bool {
+    matches!(
+        kind,
+        NotificationKind::CosEscalation
+            | NotificationKind::CosFallback
+            | NotificationKind::RootDoneSummary
+    )
 }
 
-/// 1 通に束ねた送信の材料。
+/// 次に送る行。
+#[derive(Debug, PartialEq)]
+pub enum Selection<'a> {
+    /// `urgency = immediate` の最も古い 1 件。
+    Immediate(&'a Notification),
+    /// 集約の時刻を過ぎた日次の行（古い順）。
+    Digest(Vec<&'a Notification>),
+}
+
+/// `available`（`notification_pending` の順 = 古い順）から次に送る行を選ぶ（A12-5）。即時の行があればその 1 件、
+/// 無ければ集約の時刻（行ごとの `next_digest_at`）を過ぎた日次の行の全部。どちらも無ければ `None`。
+pub fn select_send<'a>(
+    now: OffsetDateTime,
+    schedule: &CronSchedule,
+    available: &'a [Notification],
+) -> Result<Option<Selection<'a>>, CronError> {
+    let mut due = Vec::new();
+    for row in available.iter().filter(|n| reaches_webhook(n.kind)) {
+        if urgency_of(row) == Urgency::Immediate {
+            return Ok(Some(Selection::Immediate(row)));
+        }
+        if next_digest_at(schedule, row.created_at)?.is_some_and(|at| at <= now) {
+            due.push(row);
+        }
+    }
+    Ok((!due.is_empty()).then_some(Selection::Digest(due)))
+}
+
+/// 1 通の送信の材料（`ids` はその 1 通で届く行の全部）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendBatch {
     pub ids: Vec<NotificationId>,
@@ -245,7 +280,7 @@ pub async fn post_webhook(client: &reqwest::Client, url: &str, content: &str) ->
     }
 }
 
-/// tick をブロックせずに 1 通送る（B1。`bad_news` の束ねなら複数 id）。結果は `tx` に流れ、
+/// tick をブロックせずに 1 通送る（B1）。結果は `tx` に流れ、
 /// **次の tick** で `notification_mark` される。
 pub fn spawn_send(
     client: reqwest::Client,

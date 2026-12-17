@@ -269,7 +269,7 @@ async fn decision_loop_question_digest_not_resent() {
             .is_empty()
     );
     for row in &rows {
-        assert_eq!(env.row(row), (0, Some(true), None));
+        assert_eq!(env.row(row), (1, Some(true), None), "sent once");
     }
 }
 

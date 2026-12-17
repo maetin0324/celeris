@@ -101,7 +101,7 @@ impl Fixture {
             kind,
             reason: "判断の理由".into(),
             reevaluate_when: when,
-            refs: vec!["agent-docs/progress/example.md".into()],
+            refs: vec!["evidence:question-test".into()],
             fingerprints: vec![],
             decided_by: "cos:thread-1".into(),
             thread_id: None,

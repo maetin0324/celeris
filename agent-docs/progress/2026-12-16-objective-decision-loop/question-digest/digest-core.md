@@ -15,8 +15,9 @@ updated: 2026-12-17
   `IMMEDIATE_DEADLINE_WINDOW`（24 時間）・`immediate_allowed`・`oldest_unsent_daily`・`next_digest_at` を置いた。時計はすべて引数。
   `next_digest_at` は `task_core::cron::next_after` を `CronTz::posix("UTC0")` で呼ぶ（host の zoneinfo に依らない）。
 - `task_core::cron::CronSchedule::fires_every_day`: 日・月・曜日の 3 欄の bit がどれも全ての値を含むときだけ真（A12-2 の欄の形の判定）。
-- `celeris::notify::NotifyConfig` に `digest_schedule`（既定 `"0 0 * * *"`、`DEFAULT_DIGEST_SCHEDULE`）・`digest_cron()`（式を読む唯一の関数）・
-  `validate()` を足し、`Config::validate` から呼ぶ。読めない式は `invalid config: [notify] digest_schedule: invalid cron expression …`、
+- `celeris::notify::NotifyConfig` に `digest_schedule`（既定 `"0 0 * * *"`、`DEFAULT_DIGEST_SCHEDULE`）と `digest_cron()`（式を読む唯一の関数。
+  誤りは文字列）を足し、`Config::validate` が `digest_cron()` の誤りを `ConfigError::Invalid` にする（A12-2 の `NotifyConfig::validate` は置かない。
+  `notify` から `config` を参照すると `config` ↔ `notify` の循環になり repo-health の `deps.cycle` が落ちたため）。読めない式は `invalid config: [notify] digest_schedule: invalid cron expression …`、
   日・月・曜日のどれかを絞った式は `invalid config: [notify] digest_schedule must fire at least once every day …` で読み込みエラー。
 - `task_dispatch::dispatcher::cos_chat::fallback::fallback_body` は `now` を受け、本文 JSON の `route` の隣に `urgency` を書く。
   値は `immediate_allowed(c.source_kind, source.due_at, now)`（`FallbackSource.due_at` は元の待ちの `InboxItem.due_at`、通知の束は `None`）。
@@ -47,7 +48,7 @@ updated: 2026-12-17
 | `task-core` `decision_loop_question_immediate_allowed_by_kind_or_deadline` | 即時を許すのは障害の 6 kind か期限 24 時間以内（過ぎた件を含む）だけ | 即時の条件が無かった |
 | `task-core` `decision_loop_question_next_digest_at_from_oldest_unsent_daily` | 次の集約 = 未送信の daily の最古の後の最初の発火（UTC）。即時・送信済みは数えない。発火を跨いだ行は過去の時刻になる | 集約の時刻の関数が無かった |
 | `task-core` `decision_loop_question_fires_every_day_by_field_shape` | 日・月・曜日のどれかを絞った式は毎日発火しない（`0 0 * * 1-5`・`0 0 1 * *`・`@weekly`・`0 0 1 * 1` など） | 欄の形の判定が無かった |
-| `celeris` `decision_loop_question_digest_schedule_rejects_gap_over_24h` | 既定 `0 0 * * *`、24 時間超と読めない式は `Config::load_text` の読み込みエラー | 既存の `[notify]` の試験は未知の欄の拒否だけを見る |
+| `celeris` `config::tests::decision_loop_question_digest_schedule_rejects_gap_over_24h` | 既定 `0 0 * * *`、24 時間超と読めない式は `Config::load_text` の読み込みエラー | 既存の `[notify]` の試験は未知の欄の拒否だけを見る |
 | `task-dispatch` `decision_loop_question_fallback_urgency_only_listed_kinds_immediate` | fallback の行は障害の kind（`InboxKind::as_str` の綴りであることも確かめる）と期限 24 時間以内だけ immediate、他は daily | fallback の試験は `urgency` を読まない |
 | `task-dispatch` `decision_loop_question_fallback_urgency_question_is_daily` | CoS 不在の通常の質問の fallback の行は `daily`（fixture の通しの経路） | 同上 |
 
@@ -55,7 +56,8 @@ updated: 2026-12-17
 
 - `digest-core repro: urgency の読み取り・即時の条件・集約の時刻・digest_schedule の 24 時間超の拒否・fallback の urgency を確かめる decision_loop_question_ の試験（直す前の code で落ちる）`
 - `digest-core fix: task_core::notify に Urgency・urgency_of・immediate_allowed・next_digest_at、CronSchedule::fires_every_day、[notify] digest_schedule と読み込みの検査、fallback の packet の urgency を足す`
-- `digest-core record: …`（この記録）
+- `digest-core record: repro と fix の試験の結果・検査・本番への移行・未解決事項を digest-core.md に書く`
+- `digest-core fix（循環）: notify から config への依存を消し、digest_schedule の読み込みエラーは Config::validate が digest_cron の誤りから作る。config の読み込みの試験を config/tests.rs に移す`
 
 ## repro（直す前の code = repro の commit で実行）
 
@@ -70,7 +72,8 @@ updated: 2026-12-17
   E0599 `digest_cron` が無い）
 
 fix の commit では repro の試験の期待 1 か所を直した: `next_digest_at` の `2026-12-17T08:00:00+09:00`（= UTC 12-16 23:00）の次の発火は
-UTC 12-17 0:00 で、repro の期待（12-18）が誤りだった。他の試験は repro のまま。
+UTC 12-17 0:00 で、repro の期待（12-18）が誤りだった。celeris の試験は fix（循環）の commit で `notify/tests.rs` から `config/tests.rs` に
+同じ内容のまま移した（`Config` を `notify` の下から参照しないため）。他の試験は repro のまま。
 
 ## fix（提出時の HEAD で実行）
 
@@ -79,8 +82,10 @@ UTC 12-17 0:00 で、repro の期待（12-18）が誤りだった。他の試験
   → exit 0、54 tests run: 54 passed（既存の fallback・notify・cron の試験を含む）
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
 - `cargo fmt --all -- --check` → exit 0
-- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は 10 path（`config/celeris.example.toml`、`crates/celeris/src/config/mod.rs`、`crates/celeris/src/notify.rs`、
-  `crates/celeris/src/notify/tests.rs`、`crates/task-core/src/cron.rs`、`crates/task-core/src/notify.rs`、
+- 1 回目の `bash scripts/dev/test-affected.sh` は repo-health の `deps.cycle` で exit 1（`crates/celeris/src/config` ↔ `crates/celeris/src/notify`。
+  `NotifyConfig::validate` が `crate::config::ConfigError` を返していた）。fix（循環）の commit で直した。
+- `sh "$CELERIS_WU_SCOPE_PATHS"` → 変更は 10 path（`config/celeris.example.toml`、`crates/celeris/src/config/mod.rs`、`crates/celeris/src/config/tests.rs`、
+  `crates/celeris/src/notify.rs`、`crates/task-core/src/cron.rs`、`crates/task-core/src/notify.rs`、
   `crates/task-dispatch/src/dispatcher/cos_chat/fallback.rs`、`crates/task-dispatch/src/dispatcher/tests/cos_chat_triage_fallback.rs`、
   `docs/ops/inbox-notifications.md`、この記録）
 - `bash scripts/dev/test-affected.sh`: 結果は result.json の summary に書く（run の壁時計の中で完走したかを含む）

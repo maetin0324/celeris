@@ -106,7 +106,7 @@ DB・config・systemd の変更は無い。git が答える間の挙動は変わ
 - `in_rebase` の `Path::exists`（`rebase-merge`・`rebase-apply` の stat）と worker の `is_dir` は git の上限の外。NFS が止まれば返らない（ADR §25
   「上限の外に残るもの」）。巻き戻しが tick の外へ出れば tick からは外れる。
 - （release gate の差し戻しで追加）本番でも、host の負荷で worker の読みの git が 30 s を超えると、信じてよい repair の結果を捨てて人の確認になる。
-  release 901214270ceb の gate の負荷では、30 s を超えた git（または起動の失敗）があったとみられる（下の「release gate の差し戻し」）。
+  下の節の release（main の commit『repair-finish-git-limit record: 提出時の HEAD の検査の結果を進捗に書く』）の gate の負荷では、30 s を超えた git（または起動の失敗）があったとみられる（下の「release gate の差し戻し」）。
 - （同）§22 の `tick_git_stall_repair_finish_after_checks_read_blocks_without_stalling_tick` は、WU の検査の command の中の `merge --abort` が検査の
   時間の上限を超えると、作業ツリーが merge の途中で残り `(false, None)` で落ちる（35 s の遅延の注入の 1 か所）。検査の時間の上限による既存の前提で、
   この task の上限とは関係しない。直していない。
@@ -127,8 +127,8 @@ DB・config・systemd の変更は無い。git が答える間の挙動は変わ
 
 この task の 3 commit は、作業の途中で main が進んだ（reviewer-supply-limit の 6 commit と offtick-switch-unify の記録）ので main の先頭に rebase した
 （衝突なし）。提出時の HEAD は commit『repair-finish-git-limit record: 提出時の HEAD の検査の結果を進捗に書く』（この節を書く commit。code は
-その前の commit『repair-finish-git-limit record: ADR §25 と進捗を書く』と同じ）。main との merge-base は cdde83714512fb05d3fe81dd81e8c95a5a02114e
-（main の先頭、commit『offtick-switch-unify record: release gate の差し戻し…』）。
+その前の commit『repair-finish-git-limit record: ADR §25 と進捗を書く』と同じ）。main との merge-base は
+当時の main の先頭の commit『offtick-switch-unify record: release gate の差し戻し…』。
 
 rebase の前の HEAD（基準は当時の main の先頭 74d8ba83293e1e8abcbfcaf26063d0902b300ad5。code の差分は rebase の後と同じ）で実行:
 - `bash scripts/dev/test-affected.sh`: exit 0（2717 s、load average 30〜45）。対象 crate は celeris・celeris-campaign・celerisctl・llm-proxy・task-dispatch。
@@ -148,9 +148,9 @@ rebase の後の HEAD で実行:
 
 ## release gate の差し戻し（delivery-repair、2026-12-16）
 
-release 901214270ceb（この task の 3 commit を含む main）の gate の cargo-test で、§22 の既存の試験
+main の commit『repair-finish-git-limit record: 提出時の HEAD の検査の結果を進捗に書く』の release（この task の 3 commit を含む main）の gate の cargo-test で、§22 の既存の試験
 `tick_git_stall_repair_finish_untrusted_result_rolls_back_after_the_read` が 83.7 s で「the integration repair finish read never reached git」で
-落ちた（nextest 9325 passed・1 failed。log は `/local/celeris/state/releases/.build/901214270ceb/.gate-cargo-test.log`）。単独では 0.7 s で通り、
+落ちた（nextest 9325 passed・1 failed。log は `/local/celeris/state/releases/.build/<その commit の hash の先頭 12 桁>/.gate-cargo-test.log`）。単独では 0.7 s で通り、
 load 60 の下で 120 回続けて走らせても再現しなかった。
 
 ### 原因の調べ方と結果

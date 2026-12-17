@@ -95,9 +95,15 @@ updated: 2026-12-17
 - `cos::strategy_gate::tests`（crate 内の試験）: `post` が root の起票に試験用の adopt を引き、API に同じ上限を置く。
 - `celeris::ops_r1_measure`: stub の起票に `basis`（試験用の adopt）を足し、daemon.toml に `[project_controller.budget]` の 3 欄を足す。
 
-## 検査（提出時の HEAD で実行）
+## 検査（提出時の HEAD で実行。record の commit の前のコードの HEAD と同じコード）
 
-（下の「検査の結果」に追記する）
+- `cargo nextest run -p task-api --no-fail-fast` → 1081 run、1081 passed（6 skipped）。
+- `cargo nextest run -p celeris --test ops_r1_measure` → 1 passed。
+- `bash scripts/dev/test-affected.sh` → exit 0。nextest 7536 run、7536 passed（33 skipped）。repo-health verdict=pass
+  （fail_grade=0、new=2・worsened=1 は fail の等級でない）。web の tsc -b も実行。
+- `cargo clippy -p task-api -p task-ops -p celeris --all-targets -- -D warnings` → exit 0（警告は vendor の deno_core の deprecated だけ）。
+  workspace 全体の clippy は未実行（main の取り込み前の branch では base の既存の指摘で落ちる。統合・close の unit で流す）。
+- `cargo fmt --all -- --check` → exit 0。
 
 ## 未解決事項
 

@@ -176,6 +176,5 @@ pub(crate) fn integrate_task_op(
         audit,
         "integration.integrate_task",
         Some(&link),
-        None,
     )
 }

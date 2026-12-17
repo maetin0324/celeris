@@ -525,7 +525,6 @@ pub(crate) fn create_task_op(
         audit,
         "task.create",
         None,
-        None,
     )
 }
 
@@ -534,11 +533,30 @@ pub(crate) fn create_task_op(
 pub(crate) type CreationLink<'a> =
     &'a dyn Fn(task_core::TaskId) -> (task_core::TaskId, task_core::Event);
 
-/// [`create_task_op`] with the CoS action name of the operation, an optional [`CreationLink`] and
-/// the `adopt` decision a CoS root launch cites (ADR 2026-12-16-objective-decision-loop A1: bound
-/// to the new root in the creation transaction by `bind_adopted_root_tx`).
+/// [`create_task_op`] with the CoS action name of the operation and an optional [`CreationLink`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn create_task_linked_op(
+    store: &task_core::store::SqliteStore,
+    roles: &[task_core::RoleSpec],
+    genres: &[task_core::GenreSpec],
+    body: NewTaskBody,
+    claim: Option<&task_core::store::IdempotencyClaim>,
+    by: &str,
+    human: HumanEpoch,
+    audit: Option<&OperationAudit>,
+    action: &str,
+    link: Option<CreationLink<'_>>,
+) -> Result<Applied<Task>, ApiProblem> {
+    create_task_adopted_op(
+        store, roles, genres, body, claim, by, human, audit, action, link, None,
+    )
+}
+
+/// [`create_task_linked_op`] with the `adopt` decision a CoS root launch cites (ADR
+/// 2026-12-16-objective-decision-loop A1: bound to the new root in the creation transaction by
+/// `bind_adopted_root_tx`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_task_adopted_op(
     store: &task_core::store::SqliteStore,
     roles: &[task_core::RoleSpec],
     genres: &[task_core::GenreSpec],

@@ -4,7 +4,8 @@
 //! - 判定は純粋関数で、判断の一覧（1 案件の分を書いた順に）・出来事・`now` を引数で受ける。LLM を呼ばず、何も書かない。
 //! - 保留が扱い済みかは、同じ鍵の新しい判断があるかだけで決める（前回の見直しの時刻などの外の時刻を持たない。付記 A5）。
 //! - 指紋を組み立てるのは [`fingerprint_of`] だけ。鍵は既存のもの（D2）で、ここで新しい識別子を作らない。
-//! - store を読むのは [`item_fingerprints`] と [`item_objectives`]（受信箱の件の照合。`triage_match` が呼ぶ）だけ。
+//! - store を読むのは [`item_fingerprints`]・[`item_objectives`]（受信箱の件の照合。`triage_match` が呼ぶ）と
+//!   [`review_due_lines`]（定期の見直しの節。`cos_chat::review` が呼ぶ）、両方が使う [`evidence_scopes`] だけ。
 
 use std::collections::{BTreeMap, BTreeSet};
 

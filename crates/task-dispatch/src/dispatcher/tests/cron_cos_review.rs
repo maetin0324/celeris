@@ -776,19 +776,23 @@ fn decision_loop_objective_review_input_lists_the_due_holds() {
 
     // 期限前で、証拠も無い。
     let text = text_at(&store, &job, &hour(3), &hour(4));
-    assert!(due_section(&text).contains("（0 件）\n- なし"), "{text}");
+    assert!(due_section(&text).contains("0 件）\n- なし"), "{text}");
 
     project_failure(&store, &a, "build failed", &hour(5));
     let text = text_at(&store, &job, &hour(4), &hour(6));
     let section = due_section(&text);
-    assert!(section.contains("（2 件）"), "{text}");
+    assert!(section.starts_with("2 件）"), "{text}");
     for part in [
-        &format!("案件A ({})", a.id),
-        "再評価: goal:A1 期限 2026-12-16T05:00:00Z の到来",
-        "再評価: incident:A2 新しい証拠 root_failed:",
-        "保留の理由: 原因の調査は済んだ。再発を待つ",
+        format!("案件A ({})", a.id),
+        "再評価: goal:A1 期限 2026-12-16T05:00:00Z の到来".into(),
+        format!(
+            "再評価: incident:A2 新しい証拠 {}（範囲 {}、2026-12-16T05:00:00Z）",
+            task_ops::project_budget::failure_signature("root_failed", "build failed"),
+            a.id
+        ),
+        "保留の理由: 原因の調査は済んだ。再発を待つ".into(),
     ] {
-        assert!(section.contains(part), "{part}: {text}");
+        assert!(section.contains(&part), "{part}: {text}");
     }
     // 同じ store・同じ時刻の入力は同じ文。
     assert_eq!(text, text_at(&store, &job, &hour(4), &hour(6)));
@@ -818,7 +822,7 @@ fn decision_loop_objective_review_repeats_until_a_newer_decision() {
         assert!(due_section(&text).contains("goal:A1"), "{text}");
         decide(&store, &a, "goal:A1", kind, deadline_of(kind), &hour(7));
         let text = text_at(&store, &job, &hour(7), &hour(8));
-        assert!(due_section(&text).contains("（0 件）"), "{kind:?}: {text}");
+        assert!(due_section(&text).starts_with("0 件）"), "{kind:?}: {text}");
     }
 }
 
@@ -862,8 +866,6 @@ async fn decision_loop_objective_review_survives_a_run_that_recorded_nothing() {
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert_eq!(runs[0].state, ChatRunState::Failed, "{runs:?}");
 
-    // 次の見直しからは run を起こさない（入力だけを見る）。
-    d.config.execution.max_cos_runs = 0;
     tick_at(&mut d, &clock, "2026-10-27T02:00:00Z");
     let second = inputs(&store);
     assert_eq!(second.len(), 2, "{second:?}");
@@ -873,17 +875,24 @@ async fn decision_loop_objective_review_survives_a_run_that_recorded_nothing() {
 
     let reject = ObjectiveDecisionKind::Reject;
     decide(&store, &a, "goal:A1", reject, None, "2026-10-27T02:10:00Z");
-    let waiting = store
-        .chat_message_by_client_id(&thread, &second[1].0)
+    // 2 回目の入力の run も記録せずに落ちる（入力はもう待ちにない）。
+    let run = d
+        .orchestration
+        .launch_mut()
         .unwrap()
-        .unwrap();
-    store
-        .chat_message_cancel(&thread, &waiting.id, at("2026-10-27T02:20:00Z"))
-        .unwrap();
+        .running
+        .remove(&thread);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        run.expect("second review run launched"),
+    )
+    .await
+    .expect("second review run deadline")
+    .unwrap();
     tick_at(&mut d, &clock, "2026-10-27T03:00:00Z");
     let third = inputs(&store);
     assert_eq!(third.len(), 3, "{third:?}");
-    assert!(due_section(&third[2].1).contains("（0 件）"), "{third:?}");
+    assert!(due_section(&third[2].1).starts_with("0 件）"), "{third:?}");
     assert_eq!(general_messages(&store), 0);
 }
 

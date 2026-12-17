@@ -264,8 +264,12 @@ pub fn budget_rates_from(
 /// max_invalid_decisions = 3
 /// max_usd_per_day = 100.0
 /// ttl_secs = 259200
+/// self_improvement_max_usd_total = <USD>
+/// self_improvement_max_attempts = <回>
+/// self_improvement_max_concurrent = <件>
 /// ```
-/// 0 は設定の誤り（上限なしにはしない。I12）。
+/// 0 は設定の誤り（上限なしにはしない。I12）。`self_improvement_*` の 3 欄（ADR 2026-12-16-objective-decision-loop D3）は
+/// 既定値を持たず、書かなければ未設定（`task_ops::project_budget::self_improvement_within` が `CapUnset` で止める）。
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectBudgetConfig {
@@ -284,6 +288,15 @@ pub struct ProjectBudgetConfig {
     pub max_usd_per_day: f64,
     #[serde(default = "b_ttl")]
     pub ttl_secs: u64,
+    /// 自己改善の累計費用の上限（USD 相当。有限で > 0。日で切らない）。
+    #[serde(default)]
+    pub self_improvement_max_usd_total: Option<f64>,
+    /// 自己改善の試行数の上限（`adopt` 由来の集合の root の数。`task.retry` の後継も 1 試行）。
+    #[serde(default)]
+    pub self_improvement_max_attempts: Option<u32>,
+    /// 自己改善の同時実行枠（集合の root のうち終端でないものの数）。
+    #[serde(default)]
+    pub self_improvement_max_concurrent: Option<u32>,
 }
 
 fn b() -> task_ops::project_budget::BudgetLimits {
@@ -329,6 +342,9 @@ impl Default for ProjectBudgetConfig {
             max_invalid_decisions: l.max_invalid_decisions,
             max_usd_per_day: l.max_usd_per_day_micros as f64 / MICROS_PER_USD,
             ttl_secs: l.ttl_secs,
+            self_improvement_max_usd_total: None,
+            self_improvement_max_attempts: None,
+            self_improvement_max_concurrent: None,
         }
     }
 }
@@ -343,9 +359,11 @@ impl ProjectBudgetConfig {
             max_invalid_decisions: self.max_invalid_decisions,
             max_usd_per_day_micros: usd_to_micros(self.max_usd_per_day),
             ttl_secs: self.ttl_secs,
-            self_improvement_max_usd_total_micros: None,
-            self_improvement_max_attempts: None,
-            self_improvement_max_concurrent: None,
+            self_improvement_max_usd_total_micros: self
+                .self_improvement_max_usd_total
+                .map(usd_to_micros),
+            self_improvement_max_attempts: self.self_improvement_max_attempts,
+            self_improvement_max_concurrent: self.self_improvement_max_concurrent,
         }
     }
 
@@ -419,17 +437,35 @@ impl ProjectControllerConfig {
             ),
             ("max_invalid_decisions", u64::from(b.max_invalid_decisions)),
             ("ttl_secs", b.ttl_secs),
+            // 未設定は 0 ではない（述語が止める）。
+            (
+                "self_improvement_max_attempts",
+                b.self_improvement_max_attempts.map_or(1, u64::from),
+            ),
+            (
+                "self_improvement_max_concurrent",
+                b.self_improvement_max_concurrent.map_or(1, u64::from),
+            ),
         ];
         if let Some((name, _)) = budget.iter().find(|(_, v)| *v == 0) {
             return Err(ConfigError::Invalid(format!(
                 "[project_controller.budget] {name} must be greater than 0"
             )));
         }
-        if !(b.max_usd_per_day.is_finite() && b.max_usd_per_day > 0.0) {
-            return Err(ConfigError::Invalid(format!(
-                "[project_controller.budget] max_usd_per_day must be a finite number greater than 0 (got {})",
-                b.max_usd_per_day
-            )));
+        for (name, usd) in [
+            ("max_usd_per_day", Some(b.max_usd_per_day)),
+            (
+                "self_improvement_max_usd_total",
+                b.self_improvement_max_usd_total,
+            ),
+        ] {
+            if let Some(usd) = usd
+                && !(usd.is_finite() && usd > 0.0)
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "[project_controller.budget] {name} must be a finite number greater than 0 (got {usd})"
+                )));
+            }
         }
         if let Some((name, _)) = positive.iter().find(|(_, v)| *v == 0) {
             return Err(ConfigError::Invalid(format!(

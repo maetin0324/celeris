@@ -749,6 +749,15 @@ release_unpromoted_secs = 3600
 task_unscheduled_secs = 1800
 scan_interval_secs = 60
 
+# 案件の controller の予算（docs/ops/project-controller.md）。自己改善の累計の上限 3 欄（ADR 2026-12-16-objective-decision-loop D3）は
+# 既定値が無く、値は人が決めて書く。3 欄のどれかが無ければ「未設定」で、CoS の自己改善の起票は予算の内にならない。
+# 累計は日で切らず、adopt の判断から作った root とその木、task.retry の後継（CoS の retry も人の retry も。後継 1 つが 1 試行）を
+# 数える。root を替えても戻らない。0・負・非有限の値は設定エラー。
+# [project_controller.budget]
+# self_improvement_max_usd_total = <USD>     # 累計の換算費用。費用不明の run が 1 件でもあれば止まる
+# self_improvement_max_attempts = <回>       # 集合の root の数（retry の後継を含む）
+# self_improvement_max_concurrent = <件>     # 集合の root のうち終端でないものの数
+
 # CoS チャット（agent-docs/adr/2026-10-05-cos-chat-home.md D4）。値は既定値。
 # 添付は `<db のディレクトリ>/chat/attachments/<id>/blob` に置く（DB と一緒に backup する）。
 # daemon は 1 時間ごとに、未送信の upload（orphan_ttl_hours 経過）、最後の参照が外れて

@@ -199,7 +199,8 @@ stub・台本・replay・holdout の結果はこの節に入れない（次の�
     `control-ts/src/domains/project_controller.ts` の sha256 だけ（記録の後に pivot-rule・pivot-fix の段がこの file を変えた）。
 
 ### Task の受け入れ条件 2（repo の検査）
-- 判定: 下の「証拠」の結果による。test-affected はこの unit の範囲（`$CELERIS_WU_BASE`）で流した。task 全体の範囲は段の統合（integrate-close）と最終 review が流す。
+- 判定: **満たす（この unit の範囲）**。test-affected exit 0・clippy exit 0・fmt exit 0・progress-index --check exit 0（下の「証拠」）。test-affected はこの unit の範囲
+  （`$CELERIS_WU_BASE`）で流した。task 全体の範囲は段の統合（integrate-close）と最終 review が流す。
 
 ### この WU の受け入れ条件
 - 0（受け入れ条件 0〜2 の各々に条件・command・出力の要点）: 上の 3 つの小節。
@@ -240,7 +241,13 @@ stub・台本・replay・holdout の結果はこの節に入れない（次の�
 - c0-c `pivot-rerun/summary.json`・`pivot-rerun/raw/grade/pilot-gate.json`・1 回目の `summary.json` を読む python の assert（result・反証・pivot・grader・費用・壁時計・人手・代役・gate・累計・達成率）→ exit 0
   （`ok refuted 2 remaining 21.7181548 21547.4`）。
 - c1-a〜c1-e: 上の条件 1 のとおり（SHA256SUMS exit 0、metrics.py check 2 件 exit 0、holdout.py verify exit 0、`negative.py` exit 1 で判定は記録と同じ）。
-- `sh scripts/dev/progress-index.sh --check`・範囲・`bash scripts/dev/test-affected.sh`・`cargo clippy --workspace -- -D warnings`・`cargo fmt --all -- --check` → 結果は下に追記する。
+- `sh scripts/dev/progress-index.sh --check` → exit 0（`progress-index --check: ok`）。
+- 範囲 `sh "$CELERIS_WU_SCOPE_PATHS"` → exit 0。変えた path は `agent-docs/progress/2026-12-07-goal-loop-real-llm.md` と `docs/architecture-map.md` の 2 件だけ。
+- `bash scripts/dev/test-affected.sh`（この unit の範囲、基準 `$CELERIS_WU_BASE`）→ exit 0、171 s。`試験対象の変更なし（docs のみ等）`。
+  python の試験 126 件 OK、repo_health_gate の 7 件 OK、repo-health は verdict=pass・fail_grade 0（new 1・worsened 3 は optional の dup.* の warning で、
+  path はこの unit が変えていない scripts・crates・別の進捗の file）。task 全体の範囲は段の統合（integrate-close）と最終 review が流す。
+- `cargo clippy --workspace -- -D warnings` → exit 0（53 s）。
+- `cargo fmt --all -- --check` → exit 0。
 
 ## 未解決
 - **直しの候補 3 件（[pivot-rerun.md](2026-12-07-goal-loop-real-llm/pivot-rerun.md) の『未解決』）**: 人（rmaeda）が 2026-12-17T16:02Z に、起票せず運用者の保留の一覧に入れると決め、

@@ -374,9 +374,11 @@ async fn decision_loop_authz_recommended_answer_is_not_delegation() {
     assert!(c.grants().is_empty(), "still no grant");
 }
 
-/// 対象の案件が決まらない操作（案件を持たない統括 CoS の thread からの、案件の無い対象の操作）は今までどおり門の外。
+/// 対象の案件が決まらない操作（案件を持たない統括 CoS の thread からの、案件の無い対象の操作）は global の台帳
+/// （`*`。定型の代答の分類しか持てない）で判定され、許可でなく人の発言の引用だけが通す（WU human-table の付記。
+/// 表の試験は `decision_loop_authz_table.rs`）。案件の台帳には何も書かない。
 #[tokio::test]
-async fn decision_loop_authz_general_thread_without_target_stays_outside() {
+async fn decision_loop_authz_general_thread_without_target_uses_global_ledger() {
     let c = cos_in(true).await;
     let resp = c
         .op(
@@ -387,15 +389,18 @@ async fn decision_loop_authz_general_thread_without_target_stays_outside() {
             None,
         )
         .await;
-    assert_ne!(
-        resp.json()["code"].as_str(),
-        Some("irreversible_requires_human"),
-        "{}",
-        resp.text()
-    );
+    assert_problem(&resp, 422, "irreversible_requires_human");
     let audit = c.env.store.authority_audit(&c.project, 10).expect("audit");
+    assert!(audit.is_empty(), "nothing on the project's ledger");
+    let global = c
+        .env
+        .store
+        .authority_audit(task_core::authority::GLOBAL_LEDGER, 10)
+        .expect("global audit");
     assert!(
-        audit.is_empty(),
-        "no authority audit without a target project"
+        global
+            .iter()
+            .any(|a| a.action_class == "destructive" && !a.allow),
+        "the refusal is audited on the global ledger: {global:?}"
     );
 }

@@ -14,7 +14,11 @@
 //! - 門の対象の案件は [`target_project`] が操作の対象から決める（ADR 2026-12-16-objective-decision-loop D4 の I13 の改め）:
 //!   `task.create` は本文の `project_id`、task の操作は task の案件、案件の操作は path の id、どれも無ければ thread の案件。
 //!   thread の種類（統括・案件）と controller の mode（状態行なし・`off` を含む）は読まない。対象の案件が決まらない操作
-//!   （案件を持たない thread からの組織の操作など）は門の外。
+//!   （案件を持たない thread からの path に案件の無い本番設定・昇格・権限の操作など）は global の台帳（[`GLOBAL_LEDGER`]）で
+//!   判定する。global の台帳は定型の代答の分類しか持てないので、人の発言の引用だけが通す（WU human-table の付記）。
+//!   案件の無い root の起票・accept（`launch_root`）は数えない（`check` の adopt の判断が断る）。
+//! - `standing_rule.create`（人の「今後ずっと」の決定の記録）は `human_required` に分類し、許可では通らない
+//!   （人の発言の引用だけ。422 `human_decision_required`）。
 //!
 //! 断った要求は呼び出し側が `audit.reject` で `rejected` の監査を残す。secret の書き込み（`PUT /secrets/…`）は
 //! registry の EXCLUDED が、routing の段の変更は human_only が断る（試験 `project_cos_refuses_production`）。
@@ -22,7 +26,7 @@
 use serde_json::Value;
 
 use task_core::authority::{
-    ActionClass, AuthorityVerdict, GrantScope, NewAuthorityAudit, ScopeKind,
+    ActionClass, AuthorityVerdict, GLOBAL_LEDGER, GrantScope, NewAuthorityAudit, ScopeKind,
 };
 use task_core::chat::CosOperation;
 use task_core::project_wake::ControllerMode;
@@ -42,6 +46,8 @@ pub(crate) const API_AUTHORIZATION_REQUIRES_HUMAN: &str = "api_authorization_req
 pub(crate) const OPAQUE_EFFECT_REQUIRES_HUMAN: &str = "opaque_effect_requires_human";
 /// `launch_root`（CoS の root の起票・下書きの開始）の拒否。取り消せる操作なので不可逆の code を使わない。
 pub(crate) const ROOT_LAUNCH_REQUIRES_HUMAN: &str = "root_launch_requires_human";
+/// `human_required`（standing rule の追加）の拒否。許可では通らず、人の発言の引用だけが通す。
+pub(crate) const HUMAN_DECISION_REQUIRED: &str = "human_decision_required";
 
 /// `/cos/operations` の操作の許可の分類（正本はこの 1 か所）。無い操作はこの門を通らない（既存の gate のまま）。
 /// `body` は要求の本文で、`task.create` が root（`parent` なし）かを決める（ADR 2026-12-16-objective-decision-loop D4）。
@@ -75,6 +81,7 @@ pub(crate) fn action_class_of(action: &str, body: &Value) -> Option<ActionClass>
         "notify.test" | "browser.request_open" | "browser.control" | "browser.agent_begin" => {
             ActionClass::OpaqueExternalEffect
         }
+        "standing_rule.create" => ActionClass::HumanRequired,
         _ => return None,
     })
 }
@@ -102,9 +109,13 @@ fn class_refusal(class: ActionClass) -> (&'static str, &'static str) {
             ROOT_LAUNCH_REQUIRES_HUMAN,
             "a CoS does not launch a root or start a draft without the person's authority",
         ),
-        ActionClass::Destructive | ActionClass::HumanRequired => (
+        ActionClass::Destructive => (
             IRREVERSIBLE_REQUIRES_HUMAN,
             "this operation cannot be undone",
+        ),
+        ActionClass::HumanRequired => (
+            HUMAN_DECISION_REQUIRED,
+            "this records the person's own standing decision; a grant does not cover it",
         ),
         // No operation is classified as a routine answer (`job_wait_extend` grants are checked by the
         // basis of the inbox answer, ADR 2026-11-11-cos-standing-context D4); keep the safe refusal.
@@ -118,7 +129,7 @@ fn class_refusal(class: ActionClass) -> (&'static str, &'static str) {
 /// 門の対象の案件（ADR 2026-12-16-objective-decision-loop D4、ADR 2026-11-04-project-controller I13 の付記）:
 /// `task.create` は本文の `project_id`、task の操作（`/api/v1/tasks/{id}/…`）は task の案件、案件の操作
 /// （`/api/v1/projects/{id}/…`）は path の id、どれも無ければ thread の案件。controller の mode と thread の種類は読まない。
-/// 決まらなければ `None`（門の外）。
+/// 決まらなければ `None`（[`authority_gate`] は global の台帳で判定する）。
 fn target_project(
     store: &SqliteStore,
     thread_id: &str,
@@ -167,8 +178,12 @@ pub(crate) fn authority_gate(
     let Some(class) = action_class_of(m.action, body) else {
         return Ok(None);
     };
-    let Some(project) = target_project(store, &audit.ctx.thread_id, m, path, body) else {
-        return Ok(None);
+    // 対象の案件が決まらなければ global の台帳（定型の代答の分類しか持てない）で判定する（WU human-table の付記）。
+    // 案件の無い root の起票・accept は `check` の adopt の判断（D4）が断るので、ここでは数えない。
+    let project = match target_project(store, &audit.ctx.thread_id, m, path, body) {
+        Some(project) => project,
+        None if matches!(class, ActionClass::LaunchRoot) => return Ok(None),
+        None => GLOBAL_LEDGER.to_owned(),
     };
     // task の操作は task の範囲、それ以外は案件の範囲（他の案件の task は範囲不明で拒否される）。
     let scope = match m.id.as_deref() {

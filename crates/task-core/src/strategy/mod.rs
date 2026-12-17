@@ -701,16 +701,46 @@ fn validate_with(
 /// 置き換えた欄の上の欄（根を除く）。例の値は同じ要素の他の欄の検査（例 `state` の例 `rejected` と `rejected_by` の件数）と
 /// 上の欄の件数の検査（例 open の候補の数）を変えるので、それらも例の値への違反として返さない。
 ///
-/// 出典の欠け（[`Rule::SourceMissing`]、`check_sources`）は違反の path の欄そのものの有無と参照が引けるかだけを読み、同じ
-/// 要素の他の欄の値を読まないので、置き換えた欄の下と上だけを隠す（要素には広げない）。例 証拠の要素で `observed_at` と
-/// `source`・`references` が一緒に欠けた文書は、1 回の検査で 3 件とも返る（付記 2026-12-16（pivot-fix8）D2）。
+/// 要素の下まで隠すのは、判定が同じ要素の他の欄を読む規則（[`reads_element`]）だけ。読まない規則は置き換えた欄の下と上だけを
+/// 隠すので、同じ要素の別の欄の違反は型の誤りと同じ 1 回の検査で返る（付記 2026-12-16（pivot-fix8）D2 の補記）。
 fn hidden_by(v: &Violation, replaced: &str) -> bool {
     let path = v.path.as_str();
-    let element = match v.rule {
-        Rule::SourceMissing => replaced,
-        _ => replaced.rfind(']').map_or(replaced, |i| &replaced[..=i]),
+    let element = if reads_element(v.rule) {
+        replaced.rfind(']').map_or(replaced, |i| &replaced[..=i])
+    } else {
+        replaced
     };
     under(path, element) || (!path.is_empty() && under(replaced, path))
+}
+
+/// 規則の検査に、並びの要素の違反を同じ要素の他の欄の値から決めるものがあるか（規則ごとの根拠の表は付記 2026-12-16
+/// （pivot-fix8）D2 の補記）。規則を足すときは検査の関数を読んで、どちらかに置く。
+fn reads_element(rule: Rule) -> bool {
+    match rule {
+        // 仮説の `evidence` は `id` を、候補の `rejected_by` は `state`・`hypotheses` を、`experiment` は `hypotheses`・`cost` を読む。
+        Rule::Shape
+        // 候補の `rejected_by` の件数は `state` が `rejected` のときだけ見る。
+        | Rule::Limit
+        // 仮説の `confidence` は `id` を指す証拠を読む。
+        | Rule::UnsupportedClaim
+        // 前の版の反証の証拠・却下した候補と要素の全部の欄を比べ、候補の `selected` は `state` を読む。
+        | Rule::RefuteRemoved
+        | Rule::RevisitRejected => true,
+        // 要素の中の違反は、出典の欄の有無か参照 1 件だけを読む。
+        Rule::SourceMissing | Rule::Stale | Rule::OtherProject => false,
+        // 違反の path が並びの要素の中に無い（根の欄・根の object の欄・file の全体・鎖）。
+        Rule::Secret
+        | Rule::ContentHash
+        | Rule::StateNotWritable
+        | Rule::Actor
+        | Rule::Consent
+        | Rule::Unapproved
+        | Rule::Outbound
+        | Rule::Supersedes
+        | Rule::Idempotency => false,
+        // 例に置き換えた文書の意味の検査（`CHECKS`）が返さない（型の読みと実行の入口の検査の規則）。
+        Rule::Required | Rule::ExperimentPhase | Rule::Uncritiqued | Rule::FailureUnread => false,
+    }
 }
 
 /// `path` が `base` の欄そのものか、その下の欄か。

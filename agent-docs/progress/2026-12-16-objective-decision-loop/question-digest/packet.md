@@ -121,7 +121,10 @@ WU の check 2 の `cargo nextest run -p task-api -p script-runtime -p celeris-m
 - 一時の写し（`Urgency`・`immediate_allowed`・`IMMEDIATE_SOURCE_KINDS`・`is_objective_key`）が `crates/task-api/src/cos/inbox/human_packet.rs` にある。
   inbox-route の WU が `task_core::notify` と `task_core::objective_decisions` の物に置き換えて消す（統合後に同じ型が 2 つある間は、
   outbox の本文の `urgency` の文字列 `daily`|`immediate` が両者で同じなので、送信側の読み `urgency_of` は影響を受けない）。
-- `web/api/generated` は未更新（上の理由）。inbox-route の WU が作り直す。
+- `web/api/generated` は未更新（上の理由）。`node web/scripts/gen-types.mjs --check` は今 exit 1（`types.ts`・`schema.json` が古い。base では一致していた）。
+  inbox-route の WU が作り直す予定だが、その範囲の check も `web/src/`（存在しない）だけを許し `web/api/generated/` を許さない。計画の直しが要る。
+- 一時の写しのうち `is_objective_key` を消すには `crates/task-core/src/objective_decisions.rs` の同名の関数を `pub` にする必要があるが、
+  inbox-route の範囲の check は `crates/task-core/src/notify` だけを許す。範囲に `crates/task-core/src/objective_decisions` を足す計画の直しが要る。
 - WU の check 2 の package 名 `script-runtime` は誤り（正しくは `celeris-script`）。
 
 ## 本番への移行

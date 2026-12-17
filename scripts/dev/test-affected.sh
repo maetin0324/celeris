@@ -417,6 +417,15 @@ if grep -q -E '^scripts/dev/(long-horizon-pilot-llm\.sh|long-horizon-pilot/)' "$
   ran=1
 fi
 
+# launcher の事前の確認（ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D4）: 本物の daemon の LLM 0 の worker の run が
+# daemon と同じ build の celerisctl で strategy check を流せないとき、試行を起こさずに終わる。launcher と同じ cargo build（4 つの
+# bin）と一時 daemon を使い、10 秒ほどで終わる（build が済んでいれば）。test-launcher-refusals.sh は build より前の拒否だけを見る。
+if grep -q -E '^scripts/dev/(long-horizon-pilot-llm\.sh|long-horizon-pilot/(worker_env_probe|test_worker_env_probe|pilot_daemon|stub_harness)\.py)$' "$changed"; then
+  echo "test-affected: python3 -I scripts/dev/long-horizon-pilot/test_worker_env_probe.py を走らせる（理由: launcher の事前の確認の変更）" >&2
+  python3 -I -W ignore::ResourceWarning scripts/dev/long-horizon-pilot/test_worker_env_probe.py
+  ran=1
+fi
+
 # 試験 runner の一時領域の寿命管理（ADR 2026-11-06-test-runner-tmp-lifecycle）の回帰試験。偽 cargo と小さな git fixture だけを使い、
 # 実 cargo・全体試験は走らせない。試験は fixture の中でこの script の写しを動かすので、CELERIS_RUNNER_TMP_TEST を立てて
 # 再入（この検査の中でこの検査をもう一度走らせること）を防ぐ。

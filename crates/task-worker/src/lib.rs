@@ -90,7 +90,7 @@ pub mod workspace_targets;
 pub use acp::{AcpAdapter, AcpConfig, AcpPermission};
 pub use adapter::{
     AdapterError, AdapterSetting, AdapterSettings, Configured, EnvNotAccepted, EventSink,
-    LlmEndpoint, RunLimits, RunOutcome, Terminal, WorkerAdapter, configure_env,
+    LlmEndpoint, RunLimits, RunOutcome, Terminal, WorkerAdapter, configure_env, path_with_first,
 };
 pub use browser_specialist::BrowserSpecialistAdapter;
 pub use claude_account::{

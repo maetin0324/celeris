@@ -17,6 +17,8 @@ pub mod changes;
 pub mod comment;
 pub mod conversation;
 pub mod cos_first_response;
+/// ADR 2026-10-27-cron-cos-review: 定期の見直しの入力の一覧の整形。
+pub mod cos_review;
 pub mod cos_skill_gate;
 pub mod cron_jobs;
 pub mod daemon;

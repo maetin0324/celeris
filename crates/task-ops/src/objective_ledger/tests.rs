@@ -778,3 +778,8 @@ fn decision_loop_objective_ledger_triage_needs_every_draft_and_proposal_decided(
         "{line}"
     );
 }
+
+// ---- 定期の見直しの節 ----
+
+#[path = "tests/review_due.rs"]
+mod review_due;

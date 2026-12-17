@@ -870,8 +870,7 @@ async fn create_operation(
             }
             // ADR 2026-11-21-strategy-evidence-contract D4 (relayed or not).
             req.check_strategy(store, &env, &audit, matched.as_ref())?;
-            // ADR 2026-11-04-project-controller A7: 本番・外部公開・不可逆・API の認可・外部の効果・root の起票は、
-            // 対象の案件が決まれば人の発言の引用か authority ledger の有効な許可を要する（I13 の付記）。
+            // ADR 2026-11-04-project-controller A7・I13 の付記: 対象の案件が決まる操作は人の発言か authority の許可を要する。
             let pass = match super::goal_guard::authority_gate(
                 store,
                 &audit,

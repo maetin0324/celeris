@@ -7,7 +7,9 @@
 //! origin and lease checks. Temporary DB, local git and in-process fakes only (no userns).
 mod common;
 
-use common::cos_ops::{OPS, cos_bearer, db, op_body, run_domain, run_external};
+use common::cos_ops::{
+    OPS, adopt_task_into_project, cos_bearer, db, op_body, run_domain, run_external,
+};
 use common::*;
 use ring::signature::KeyPair;
 use serde_json::{Value, json};
@@ -107,6 +109,7 @@ async fn expect_refused(
     let (thread, _, bearer) = cos_bearer(env, key);
     let headers = [("authorization", bearer.as_str())];
     let (method, path, body) = request;
+    adopt_task_into_project(env, &thread, path);
     let resp = send(
         app,
         post_json_with(OPS, &op_body(key, method, path, body), &headers),

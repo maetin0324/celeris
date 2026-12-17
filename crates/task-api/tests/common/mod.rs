@@ -969,7 +969,7 @@ pub fn grant_test_authority(store: &task_core::SqliteStore, project: &str, class
         .write_tx::<_, task_core::store::StoreError, _>(|tx| {
             for class in classes {
                 tx.execute(
-                    "INSERT INTO authority_grants (id, project_id, scope_kind, scope_ref, action_class, \
+                    "INSERT OR IGNORE INTO authority_grants (id, project_id, scope_kind, scope_ref, action_class, \
                      source_kind, source_ref, granted_by, note, expires_at, budget, created_at) \
                      VALUES (?1, ?2, 'project', ?2, ?3, 'human_operation', ?6, 'human:test', \
                      'test fixture', ?4, 100000, ?5)",

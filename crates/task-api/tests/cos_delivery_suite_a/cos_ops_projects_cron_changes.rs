@@ -203,7 +203,8 @@ async fn cos_ops_projects_cron_changes_pr_create_and_merge_call_gh_once() {
         &repo,
         &["remote", "add", "origin", &origin.to_string_lossy()],
     );
-    let (_, _, bearer) = cos_bearer(&env, "pr");
+    let (thread, _, bearer) = cos_bearer(&env, "pr");
+    common::cos_ops::adopt_task_into_project(&env, &thread, &format!("/api/v1/tasks/{task_id}/"));
 
     let op = send_op(
         &env,

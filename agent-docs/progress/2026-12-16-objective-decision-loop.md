@@ -35,8 +35,8 @@ updated: 2026-12-18
 
 | 条件 | 状態 | 証拠 |
 |---|---|---|
-| 0 test-affected が exit 0 | 段 align の統合の HEAD で exit 0 | 統合の検査（下の「試験の結果」）。この unit の HEAD の結果は下の「検査（この unit の提出時の HEAD）」 |
-| 1 clippy・fmt が exit 0 | 同上 | 同上 |
+| 0 test-affected が exit 0 | 段 align の統合の HEAD（task 全体の差分）とこの unit の HEAD で exit 0 | 統合の検査（下の「試験の結果」）。この unit の HEAD の結果は下の「検査（この unit の提出時の HEAD）」 |
+| 1 clippy・fmt が exit 0 | この unit の HEAD で exit 0 | 下の「検査（この unit の提出時の HEAD）」 |
 | 2 実経路の表（file と行・本番の版） | 済み | 下の「実経路と有効版」 |
 | 3 提案ゼロが正常・達成条件と証拠と未達点・提案が人の TODO にならない回帰試験 | 済み | `decision_loop_root_done_` 13 件（proposal-path） |
 | 4 目的ごとの判断の記録・提案ゼロでも調査・達成後の停止・再送で再起票も再質問もしない | 済み | `decision_loop_objective_` 58 件（objective-ledger） |
@@ -237,7 +237,18 @@ policy 版の切替を C と 1 回にまとめる案について: C 01M9XHZM6FSF
 目的ごとの判断と自己改善の上限の行〈`task-core::objective_decisions` / `task-ops::objective_ledger` / `task-ops::project_budget`〉を足した。
 authority の行〈`task-api::cos::goal_guard`〉には authz-split が ADR を足し済み）。
 
-RESULTS_PLACEHOLDER
+提出時の HEAD で実行した（code はこの unit の base〈段 align の統合〉と同じ。最後の commit はこの表を書くだけ）。test-affected の基準は `$CELERIS_WU_BASE`。
+
+| 検査 | 結果 |
+|---|---|
+| `bash scripts/dev/test-affected.sh` | exit 0（00:49〜00:52 UTC）。`試験対象の変更なし（docs のみ等）`、repo-health `verdict=pass exit=0 fail_grade=0 new=3 worsened=1`、`repo_health_gate: all checks passed` |
+| `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p celeris -p task-worker --no-fail-fast -E 'test(/decision_loop_/)'` | exit 0。`134 tests run: 134 passed, 7815 skipped`（子 task の回帰試験の全部を、段 align の統合の後の code でまとめて流した） |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0（1 分 40 秒） |
+| `cargo fmt --all -- --check` | exit 0 |
+| `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check` | 3 本とも exit 0（`check-doc-links: ok`、`check-adr-numbers: ok (508 files)`、`progress-index --check: ok`） |
+| `python3 -I scripts/dev/check-architecture-map.py` | exit 0（`OK: 1236 件のパスを確認した`） |
+| 範囲 check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path が計画の 3 つの path の内か） | exit 0。変えた path はこの file と `docs/architecture-map.md` |
+| `git diff --stat "$CELERIS_WU_BASE" -- crates config web` | 出力なし（code・config・web の差分なし） |
 
 ## 人向けの報告
 

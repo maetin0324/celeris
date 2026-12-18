@@ -5,17 +5,19 @@
 //! 生の書き込みを試み、結果を artifacts に書く。外部ネットワークに出ない。
 //!
 //! ADR-0098（Phase R7-10）: 同じ `celerisctl add --db <daemon の DB>` は、run の中では DB を開かずに run の
-//! `followups.json` への宣言になり、run の後に daemon が元の task の案件・primary のリポジトリで `draft` として作る
-//! （出自は `worker_run`）。R7-10 の env を外した `add` は従来どおり読み取り専用で失敗する（ADR-0095 の保証）。
+//! `followups.json` への宣言になる。run の後に daemon は、人が後続の起票を頼んだ run の宣言だけを元の task の
+//! 案件・primary のリポジトリで `draft` にする（出自は `worker_run`。ADR 2026-12-16-objective-decision-loop D1。
+//! 頼まれていない宣言は root の提案に残る）。この試験の task には人の依頼の comment を付ける。R7-10 の env を
+//! 外した `add` は従来どおり読み取り専用で失敗する（ADR-0095 の保証）。
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use task_core::{
-    Budget, Check, CreatedOrigin, Criterion, Event, Project, ProjectId, ProjectRepo, ProjectStatus,
-    RepoId, RepoKind, RepoRun, SCHEMA_VERSION, SqliteStore, Status, Task, TaskId, TaskKind, Tier,
-    Trigger, WorkerHint, WorkspaceSpec,
+    Budget, Check, CommentAuthorKind, CreatedOrigin, Criterion, Event, Project, ProjectId,
+    ProjectRepo, ProjectStatus, RepoId, RepoKind, RepoRun, SCHEMA_VERSION, SqliteStore, Status,
+    Task, TaskComment, TaskId, TaskKind, Tier, Trigger, WorkerHint, WorkspaceSpec,
 };
 use time::OffsetDateTime;
 
@@ -161,6 +163,21 @@ fn a_codex_worker_run_cannot_write_the_daemon_db_but_can_read_it_with_celerisctl
     std::fs::create_dir_all(&primary_dir).unwrap();
     let (project, primary) = project_with_primary(&store, &primary_dir);
     let task_id = ready_task(&store, &ws, Some(project));
+    // ADR 2026-12-16-objective-decision-loop D1: 人が後続の起票を頼んだ run の宣言だけが `draft` になる。
+    // daemon を起動する前に、人（`human:owner`）の依頼の comment を run の task に付ける。
+    store
+        .comment_add(
+            &TaskComment::new(
+                task_id,
+                CommentAuthorKind::Human,
+                Some("human:owner".into()),
+                "残りは後続を起票して".into(),
+                None,
+                OffsetDateTime::now_utc(),
+            ),
+            None,
+        )
+        .unwrap();
     let tasks_before = store.list(None).unwrap().len();
 
     // スタブの codex: 事故の run と同じく `celerisctl add --db <daemon の DB>` を打つ（ここでは
@@ -329,8 +346,9 @@ candidates = [{{ source = "codex", model = "codex" }}]
         "{log_text}"
     );
 
-    // worker は DB に直接書けていない（`direct` は無い・schema はそのまま・壊れていない）。宣言した後続だけを
-    // daemon が元の task の案件・primary で `draft` として作り、出自を `worker_run` で残している（ADR-0098）。
+    // worker は DB に直接書けていない（`direct` は無い・schema はそのまま・壊れていない）。daemon は人が頼んだ
+    // run の宣言だけを元の task の案件・primary で `draft` にし、出自を `worker_run` で残している（ADR-0098、
+    // ADR 2026-12-16-objective-decision-loop）。
     let tasks = store.list(None).unwrap();
     assert_eq!(
         tasks.len(),

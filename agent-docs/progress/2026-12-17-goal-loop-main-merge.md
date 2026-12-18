@@ -141,6 +141,30 @@ task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）�
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（警告は vendor の `deno_core` の `set_linger` の 1 件だけ）。
 - `cargo fmt --all -- --check` → exit 0。
 
+## merge 後の直し（WU list-fixture-fix）
+段 merge の統合の検査 `bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`）が `sh scripts/dev/tests/test-affected-list.sh` の
+case (h) で `FAIL: (h) selfdeploy run: ... sh: 0: cannot open scripts/dev/check-no-pattern-kill.sh: No such file` と落ちた。
+検査は提出時の HEAD で実行した。
+
+- 原因: 親側が `test-affected.sh` に足した lint の段（親の commit「goal-loop repair-runtime soak-procedure: soak を記録した PID だけで止め、
+  試験の後片付けの pattern kill を lint で禁じる」。`scripts/`・`crates/`・`web/` の `*.sh`・`*.py` が変わると cwd 相対で
+  `sh scripts/dev/check-no-pattern-kill.sh` を呼ぶ）と、main 側が足した case (h)（main の commit「selfdeploy-tests-auto fix: scripts/selfdeploy/tests
+  の全試験を cargo の試験で起こし、test-affected が scripts/selfdeploy の変更でその binary を選ぶ」。fixture の一時 repo で
+  `scripts/selfdeploy/promote.sh` を変えて `test-affected.sh` を最後まで走らせる）が、この merge で初めて出会った。fixture にその script が無い。
+- 直した file: `scripts/dev/tests/test-affected-list.sh`。fixture の準備（`scripts/dev/lib/check-slot.sh`・`test-tmp-lifecycle.sh` を写す行の後）で
+  本物の `scripts/dev/check-no-pattern-kill.sh` を fixture の `scripts/dev/` に写す 1 行（と注記）を足した。
+- 理由: fixture は `test-affected.sh` が実行で呼ぶ script を自分で用意する（`lib/` の helper は本物を写し、`check-health.sh`・`ts-verify.sh`
+  は最小版を置く）。lint は git と awk だけで動き、fixture の `scripts/` の `*.sh` に `pkill`・`killall` は無いので本物を写した。
+  `test-affected.sh` の呼び方（cwd 相対）は他の段（`check-health.sh`・`ts-verify.sh`・`test-ts-verify.sh` など）と同じなので変えていない。
+  両側の段（lint と case (h)）はどちらも残し、試験は消していない・弱めていない。
+- 直す前の再現: HEAD の `test-affected-list.sh` を同じ worktree で流し、上と同じ case (h) の FAIL を確かめた。
+- `sh scripts/dev/tests/test-affected-list.sh` → exit 0（`test-affected-list: ok`、4.4 s。case (h) を含む）。
+- `sh scripts/dev/check-no-pattern-kill.sh` → exit 0（`check-no-pattern-kill: ok`）。
+- `sh scripts/dev/test-check-no-pattern-kill.sh` → exit 0（`test-check-no-pattern-kill: OK`）。
+- `bash scripts/dev/test-ts-verify.sh`（`test-affected.sh` が `test-affected-list.sh` の次に呼ぶ段）→ exit 0（20 passed、0 failed、2 分 7 秒）。
+- 他の merge が原因の失敗: `test-affected.sh` の script の段は `test-affected-list.sh` より前で落ちておらず、後の `test-ts-verify.sh` も通った。
+  scripts/dev/ の中で他に直したものは無い。cargo の試験の段は WU crate-test-fix が流す。
+
 ## 未解決（後の WU に渡すもの）
 - Rust の build・clippy・fmt と生成物は WU merge-build で済んだ（上の節）。merge-resolve で挙げた `tree_units.rs` の型と
   `execution_coordination.rs` の import は build の誤りにならなかった。

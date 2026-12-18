@@ -1,12 +1,23 @@
 ---
 title: goal-loop 親 branch の main への取り込み（衝突 31 file の解消と migration 0129）
 tasks: [01MA32SNPG6BW6YZTMZJK27365]
-status: running
+status: done
 updated: 2026-12-18
 ---
 # goal-loop 親 branch の main への取り込み（衝突 31 file の解消と migration 0129）
 
-完了日: 未（WU merge-resolve・merge-build・migration-test まで。merge 後の試験の直しは WU list-fixture-fix・crate-test-fix、仕上げは record）
+完了日: 2026-12-18（merge・衝突の解消・migration の付け直し・merge 後の直し・検査・記録まで。main への取り込みは人の承認を待つ）
+
+## 結論
+- 親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` の ui-path の統合 commit を、main 起点のこの task の branch に `git merge --no-ff` で取り込んだ。
+  衝突した 31 file は両側の意図を残して解いた。片側を捨てた所は 17 file で、理由はどれも「他方の側が同じ仕組みを置き換えた」
+  「同じ値・同じ入出力の二重定義」「両側の同じ直しの別の書き方」のどれか（「片側を捨てた所と理由」の節）。
+- 親の migration 0128（`project_wakes` の kind に `evaluation_recorded`）を 0129 に付け直した。schema は 128 → 129。
+- merge では解けたが build・試験で落ちた所を、WU merge-build・migration-test・list-fixture-fix・crate-test-fix で直した（「merge 後の直し」の節）。
+- 検査: 提出時の HEAD で `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が exit 0。
+  全体の `bash scripts/dev/test-affected.sh` は段 merge の統合の検査で exit 0（`cargo nextest run --workspace` 9584 passed、37 skipped）。
+- 人がやること: run の成果物 `merge-review.md` と `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見て、main への取り込みを承認する。
+  承認の後の release・verify・promote は人と運用者が行う（「本番への移行」の節）。
 
 ## 何を取り込んだか
 - 取り込み先: この task の branch（main 起点）。親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` には push・rebase・commit していない。
@@ -17,6 +28,9 @@ updated: 2026-12-18
   各 file は base（共通祖先）・main 側・親側の 3 つを diff3 で比べて解いた。
 
 ## 衝突した 31 file の解消
+
+表は、merge commit の 2 つの親（main 側の先頭と取り込んだ親の commit）に `git merge-tree --write-tree --name-only` を当てた衝突の一覧
+（content 29、add/add 2）と WU record で照合し、31 行すべてが一致した（足りない行は無かった）。
 
 | # | file | main 側の意図 | 親側の意図 | 解消 | 片側を捨てた所と理由 |
 |---|---|---|---|---|---|
@@ -52,9 +66,25 @@ updated: 2026-12-18
 | 30 | `scripts/dev/long-horizon-pilot/test_pilot_route.py`（add/add） | 29 の試験 | 親の driver の形（`end=route_refused`、setup の task）に合わせた試験 | 親の版を採った | main の版を捨てた。main の driver の形（`wall_limit_hit`）の試験で、28 で親の driver を採ったため |
 | 31 | `scripts/dev/test-affected.sh` | pilot の試験の並びに `test_pilot_route.py` | 並びに `test_pilot_budget.py`・`test_pilot_drain.py`・`test_pilot_route.py` | 両側の和（= 親の並び）にした。他の部分は自動の merge で両側が残る | なし |
 
-自動の merge の結果をそのまま残したもの: `config/skills/cos-operator/` の 5 file（`SKILL.md` の version は 9 → 13、`SOURCE.md`・`operations.md`・
-`project-controller.md`・`strategy-review.md` に親の pivot-fix3〜8 の手順）。`crates/celeris/src/config/cos.rs` と `config/skills/cos-inbox-triage/`
-は main から変えていない（policy_version は 14 のまま）。
+自動の merge の結果をそのまま残したもの: `config/skills/cos-operator/` の 5 file。親側の変更（`SKILL.md` の version 9 → 13 と変更履歴 4 行、
+`SOURCE.md`・`operations.md`・`project-controller.md`・`strategy-review.md` の親の pivot-fix3〜8 の手順）と、main 側の変更（`operations.md` の
+操作の表の「準備の失敗を閉じる」の 1 行）の両方が残っている（WU record で `git diff main HEAD` と `git diff <取り込んだ親の commit> HEAD` を見て確かめた）。
+`crates/celeris/src/config/cos.rs` と `config/skills/cos-inbox-triage/` は main から変えていない（policy_version は 14 のまま）。
+
+## 片側を捨てた所と理由（表の再掲）
+片側を捨てたのは表の 17 file。捨てた理由は次の 3 種類で、どの場合も捨てた側が守っていた振る舞いは残した側が持つ。
+
+| 理由 | 表の番号と file | 捨てたもの |
+|---|---|---|
+| 他方の側が同じ仕組みを置き換えた（旧い側を残さない。ADR 2026-10-11-breaking-changes-by-default） | 17 `work_units.rs`・22 `claude_code/prompt.rs`・23 `claude_code/tests.rs`・26 `worker-protocol.md` | main の `previous_check_failures`（親が `PreviousRunContext.check_failures` と `previous_run::section` に置き換えた） |
+| 同上 | 19 `execution_coordination.rs`・25 `architecture-map.md` | main の `awaiting_children`（親が子待ちを events から導く形に置き換えた）と、親の `awaiting_human`（main が理由つきの `review_holds` に置き換えた） |
+| 同上 | 18 `worker_finish.rs` | 親に残っていた base の `repair_git` と `rollback_integration_repair`（main が時間の上限つきで `repair_finish.rs` に移し、repair の完了の git を tick の外で走らせる。`worker_finish.rs` からの呼び出しは無い） |
+| 同上 | 11 `dispatcher.rs` | main の `WorkerDecisions` の宣言の位置（親が `tree_units.rs` に移した。main の欄の変更は 16 で移動先に当てた）と、main の cfg(test) の import（関数が親で無くなった） |
+| 同上 | 27 `long-horizon-pilot-llm.sh`・28 `driver.py`・29 `pilot_route.py`・30 `test_pilot_route.py` | main の「route を出せない試行の停止」の版（親が同じ停止を上位の版に移した。exit 4・残りの試行を起こさない・log の写しは親の版にある） |
+| 同じ値・同じ入出力の二重定義（変更の規約 2・4） | 3 `injection_ipc.rs` | main の生の client 3 関数（親の `offer`・`read_reply` と入出力が同じ。main の 2 本の試験は親の関数で書き直して残した） |
+| 同上 | 4 `chat/run_store.rs` | 親の `const PURGED_PREFIX`（main の import と同じ値） |
+| 両側の同じ直しの別の書き方 | 9 `strategy/tests.rs`・10 `strategy/tests/review.rs` | 親の型の別名 `Mutation`（main の `Edit` と同じ型） |
+| 同上 | 14 `goal_loop_impl_e2e.rs` | 親の `parse_borrowed::<2>`（main の `<1>` と同じ意味） |
 
 ## migration の付け直し
 - `crates/task-core/migrations/0128_project_wake_evaluation_recorded.sql` を `git mv` で `0129_project_wake_evaluation_recorded.sql` にし、
@@ -85,7 +115,27 @@ updated: 2026-12-18
 - 同じ WU で直した期待値: `crates/task-core/src/delivery.rs` の `migration_0042_fills_gaps_in_main_schema_41_database` の適用済みの版の一覧の
   末尾に 129 を足した（merge-resolve は同じ試験の `SCHEMA_VERSION` の assert だけ 129 にしていた）。
 
-## merge 後の build の修正（WU merge-build）
+## merge 後の直し
+merge commit（WU merge-resolve）の後に、build・lint・試験で落ちた所を直した。31 file の表に無い file（merge で自動に解けた file と、
+merge で触れていない file）も含む。merge commit から提出時の HEAD までに変えた code・script は次の 14 file で、どれも build・試験・
+試験の fixture の直し。本番の code の file は `decision.rs`（lint の allow）と `claude_code/prompt.rs`（module の宣言の並び）の 2 つで、どちらも振る舞いを変えない。
+
+| file | 31 file の表 | 直した WU | 直し |
+|---|---|---|---|
+| `crates/task-core/src/decision.rs` | 5 | merge-build | clippy `too_many_arguments` の allow（引数 8 個） |
+| `crates/task-core/src/decision/tests.rs` | 6 | merge-build | 親の試験の呼び出しに `waiting` の空の集合を渡す |
+| `crates/task-core/src/delivery.rs` | 無し | migration-test | 適用済みの版の一覧の期待値に 129 を足す |
+| `crates/task-core/src/store/project_wake_migration_tests.rs` | 無し | migration-test | schema 128 → 129 の試験に書き直す（「migration の付け直し」の節） |
+| `crates/task-dispatch/src/dispatcher/tests/hooks.rs` | 無し | merge-build | main の hook 5 つに `#[cfg(test)]`、試験の path を `super::tests::…` に |
+| `crates/task-dispatch/src/dispatcher/tests/mod.rs` | 15 | merge-build | `use super::test_hooks::{…}` |
+| `crates/task-dispatch/src/dispatcher/tests/target_sync.rs`・`tests/tick_git_stall_repair_finish/limits.rs`・`…/rollback.rs` | 無し | merge-build | `crate::dispatcher::test_hooks::REPAIR_GIT_NEVER_CUT` |
+| `crates/task-dispatch/src/dispatcher/tests/tree_decisions/reask.rs` | 無し | merge-build | `work_unit_prompt_context` の `run_id` の引数を消す |
+| `crates/task-dispatch/src/dispatcher/tests/strategy_doc_type/v2_question.rs` | 無し | crate-test-fix | `#[tokio::test]` にする |
+| `crates/task-dispatch/src/dispatcher/tests/review_unlaunched_reviewer.rs` | 無し | crate-test-fix | `tick_after_repo_facts` で回す |
+| `crates/task-worker/src/claude_code/prompt.rs` | 22 | merge-build | `cargo fmt` の並び |
+| `scripts/dev/tests/test-affected-list.sh` | 無し | list-fixture-fix | fixture (h) に `check-no-pattern-kill.sh` を写す |
+
+### build の誤り（WU merge-build）
 merge-resolve の merge commit の上で `cargo clippy --workspace --all-targets -- -D warnings` が 3 つの compile 単位（task-core の lib と lib test、
 task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）で順に落ちた。直した file と、どちらの側の API に合わせたかを下に書く。
 直したのは build・lint だけで、試験の期待値は変えていない。
@@ -104,44 +154,7 @@ task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）�
 `node web/scripts/gen-types.mjs`（exit 0）の後、`docs/api` と `web/api/generated` に差分は無かった（merge-resolve の自動の merge の結果が
 生成した schema と一致していた）。task-core・task-worker の committed schema の試験 7 件も差分なしで通った。
 
-## 証拠（WU merge-resolve。提出時の HEAD で実行。基準は `$CELERIS_WU_BASE`）
-- 衝突の印: 31 file に `<<<<<<<`・`|||||||`・`>>>>>>>` の行が無い（grep の該当 0 件）。
-- `python3 scripts/dev/check-architecture-map.py` → exit 0。
-- long-horizon-pilot の python の試験（`test-affected.sh` の並びと同じ）: `test_driver_usage.py` 48・`test_pilot_gate.py` 44・
-  `test_pilot_budget.py` 27・`test_pilot_effect.py` 21・`test_pilot_daemon.py` 11・`test_pilot_drain.py` 15・`test_pilot_route.py` 16
-  件がすべて OK（exit 0）。parent-eval-blind の `test_driver.py` 21・`test_pilot_compare.py` 20・`test_pilot_score.py` 26・
-  `test_research.py` 16 件も OK。
-- cargo の build・clippy・fmt は WU merge-build で実行（下）。`test-affected.sh` は未実行（WU test-fix が行う）。
-
-## 証拠（WU merge-build。提出時の HEAD で実行）
-- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけで、
-  workspace の lint の外）。
-- `cargo clippy --workspace -- -D warnings` → exit 0。
-- `cargo fmt --all -- --check` → exit 0。
-- `UPDATE_SCHEMA=1 cargo nextest run -p task-api -E 'test(committed_schema_matches_generated)'` → 1 passed、`docs/api` の差分なし。
-- `node web/scripts/gen-types.mjs` → exit 0、`git status --porcelain -- web/api/generated docs/api` は空。
-- `cargo nextest run -p task-core -p task-worker -E 'test(/committed_schema/)'` → 7 passed。
-- web の型検査（`web/` で `pnpm install --offline --frozen-lockfile` の後 `tsc -b`）→ exit 0。
-- 2026-12-18 の再実行（WU merge-build の 2 回目の run）: 1 回目の run の後の計画の check
-  `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings` は、command が始まる前の
-  `exec failed: io error: No such file or directory (os error 2)` で落ちた（code の誤りではない。原因は下の「提案」）。同じ command を同じ
-  worktree で再実行して exit 0（clippy 34.56 s、出る警告は上と同じ `deno_core` の 1 件）。
-  `cargo nextest run -p task-api -E 'test(committed_schema_matches_generated)'` → 1 passed、`node web/scripts/gen-types.mjs` の後の
-  `git status --porcelain -- web/api/generated docs/api` は空。code・生成物の変更は無い。
-- 2026-12-18 の再実行（WU merge-build の 3 回目の run）: 2 回目の run の後は fmt・clippy の check が通り、
-  `cargo nextest run -p task-api --no-tests=fail -E 'test(committed_schema_matches_generated)'` が同じ
-  `exec failed: io error: No such file or directory (os error 2)` で落ちた。落ちた check だけ出力の log
-  （`<task の dir>/work-unit-checks/merge-build/<開始 ms>-<番号>.log`）が作られておらず、spawn の段で落ちている（command は動いていない）。
-  同じ command を同じ worktree で再実行して exit 0（1 passed、1081 skipped）。`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings`
-  も exit 0、`node web/scripts/gen-types.mjs` の後の `git status --porcelain -- web/api/generated docs/api` は空。code・生成物の変更は無い。
-
-## 証拠（WU migration-test。提出時の HEAD で実行）
-- `cargo nextest run -p task-core -E 'test(/schema_128_to_129/)'` → 1 passed（1.0 s）。
-- `cargo nextest run -p task-core` → 1585 passed、1 skipped（書き直しの前は `delivery.rs` の版の一覧の試験 1 件が落ちていた。上の節で直した）。
-- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（警告は vendor の `deno_core` の `set_linger` の 1 件だけ）。
-- `cargo fmt --all -- --check` → exit 0。
-
-## merge 後の直し（WU list-fixture-fix）
+### test-affected-list の fixture（WU list-fixture-fix）
 段 merge の統合の検査 `bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`）が `sh scripts/dev/tests/test-affected-list.sh` の
 case (h) で `FAIL: (h) selfdeploy run: ... sh: 0: cannot open scripts/dev/check-no-pattern-kill.sh: No such file` と落ちた。
 検査は提出時の HEAD で実行した。
@@ -165,7 +178,7 @@ case (h) で `FAIL: (h) selfdeploy run: ... sh: 0: cannot open scripts/dev/check
 - 他の merge が原因の失敗: `test-affected.sh` の script の段は `test-affected-list.sh` より前で落ちておらず、後の `test-ts-verify.sh` も通った。
   scripts/dev/ の中で他に直したものは無い。cargo の試験の段は WU crate-test-fix が流す。
 
-## merge 後の直し（WU crate-test-fix）
+### crate の試験（WU crate-test-fix）
 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`。workspace 共通 file の変更で全 crate・web・
 control-ts・ts-verify が対象）を list-fixture-fix の後の HEAD で流した。script の段・web・control-ts はすべて通り、最後の
 `cargo nextest run --workspace` が 9584 件中 9582 passed、2 failed、37 skipped（857.9 s）で落ちた（exit 100）。落ちた 2 件はどちらも
@@ -181,7 +194,70 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
 両側の意図: main 側の「tick で git を待たない」（probe を blocking pool で起こし、揃うまで回収を待つ）はそのまま残し、親側の試験の不変条件
 （文書未記録の worker の決定の要求は returned になる、lease を失った run は費用不明のまま `usd_unknown_runs` 1）もそのまま検査している。
 
-## 証拠（WU crate-test-fix。提出時の HEAD で実行）
+## 検査の結果
+
+### 提出時の HEAD（WU record。基準は `$CELERIS_WU_BASE`。record は文書だけを変えた）
+- `cargo fmt --all -- --check` → exit 0。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（103 s。出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけで、workspace の lint の外）。
+- `bash scripts/dev/test-affected.sh` → exit 0（170 s。repo health は `verdict=pass exit=0`。この WU の変更は文書だけで「試験対象の変更なし（docs のみ等）」）。
+- `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）。`sh scripts/dev/check-adr-numbers.sh` → exit 0（515 files）。
+  `sh scripts/dev/progress-index.sh --check` → exit 0。
+- 不変の確認: `test -f crates/task-core/migrations/0129_project_wake_evaluation_recorded.sql && test ! -e crates/task-core/migrations/0128_project_wake_evaluation_recorded.sql`
+  → exit 0。取り込んだ親の commit が HEAD の祖先（`git merge-base --is-ancestor <その commit> HEAD` → exit 0）。
+  `git diff --quiet main HEAD -- crates/celeris/src/config/cos.rs config/skills/cos-inbox-triage` → exit 0（`default_policy_version()` は `"14"`）。
+
+### 全体の test-affected（段 merge の統合の検査 integrate-merge。基準は `git merge-base HEAD main`）
+- 1 回目（migration-test の統合の後の HEAD）: `sh scripts/dev/tests/test-affected-list.sh` の case (h) で落ちた
+  （`FAIL: (h) selfdeploy run: … check-no-pattern-kill.sh`）。WU list-fixture-fix で直した（「merge 後の直し」の節）。
+- 2 回目（crate-test-fix の統合の後の HEAD。record の base と同じ tree）: exit 0（統合 integrate-merge は done）。log の要点:
+  - repo health: `verdict=pass exit=0`（required の検査はすべて pass。`doc.links`・`adr.numbers`・`progress.index` を含む）。
+  - web: `tsc -b` と vitest（Test Files 110 passed）。control-ts: `tsc --noEmit` と vitest（Test Files 6 passed）。
+  - script の試験（long-horizon-pilot・runner の一時領域など）が通り、`test-affected-list.sh` は ok、`test-ts-verify.sh` は 20 passed・0 failed。
+  - `cargo nextest run --workspace`（対象は 15 crate すべて）: 9584 tests run、9584 passed（13 slow）、37 skipped（767.9 s）。doc test は ok。
+    script bundle の SKIP は 0 件。
+- log は celeris の task の dir の `integration-checks/integrate-merge/` にある（health の出力 `repo-health: mode=full` で始まる file）。
+
+### WU ごとの証拠
+各 WU がその時点の HEAD で流した記録。提出時の HEAD の結果は上の 2 節。
+
+#### WU merge-resolve（基準は `$CELERIS_WU_BASE`）
+- 衝突の印: 31 file に `<<<<<<<`・`|||||||`・`>>>>>>>` の行が無い（grep の該当 0 件）。
+- `python3 scripts/dev/check-architecture-map.py` → exit 0。
+- long-horizon-pilot の python の試験（`test-affected.sh` の並びと同じ）: `test_driver_usage.py` 48・`test_pilot_gate.py` 44・
+  `test_pilot_budget.py` 27・`test_pilot_effect.py` 21・`test_pilot_daemon.py` 11・`test_pilot_drain.py` 15・`test_pilot_route.py` 16
+  件がすべて OK（exit 0）。parent-eval-blind の `test_driver.py` 21・`test_pilot_compare.py` 20・`test_pilot_score.py` 26・
+  `test_research.py` 16 件も OK。
+- cargo の build・clippy・fmt は WU merge-build で実行（下）。`test-affected.sh` はこの WU では流していない（list-fixture-fix・crate-test-fix と統合の検査が流した。上の「全体の test-affected」）。
+
+#### WU merge-build
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけで、
+  workspace の lint の外）。
+- `cargo clippy --workspace -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `UPDATE_SCHEMA=1 cargo nextest run -p task-api -E 'test(committed_schema_matches_generated)'` → 1 passed、`docs/api` の差分なし。
+- `node web/scripts/gen-types.mjs` → exit 0、`git status --porcelain -- web/api/generated docs/api` は空。
+- `cargo nextest run -p task-core -p task-worker -E 'test(/committed_schema/)'` → 7 passed。
+- web の型検査（`web/` で `pnpm install --offline --frozen-lockfile` の後 `tsc -b`）→ exit 0。
+- 2026-12-18 の再実行（WU merge-build の 2 回目の run）: 1 回目の run の後の計画の check
+  `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings` は、command が始まる前の
+  `exec failed: io error: No such file or directory (os error 2)` で落ちた（code の誤りではない。原因は下の「提案」）。同じ command を同じ
+  worktree で再実行して exit 0（clippy 34.56 s、出る警告は上と同じ `deno_core` の 1 件）。
+  `cargo nextest run -p task-api -E 'test(committed_schema_matches_generated)'` → 1 passed、`node web/scripts/gen-types.mjs` の後の
+  `git status --porcelain -- web/api/generated docs/api` は空。code・生成物の変更は無い。
+- 2026-12-18 の再実行（WU merge-build の 3 回目の run）: 2 回目の run の後は fmt・clippy の check が通り、
+  `cargo nextest run -p task-api --no-tests=fail -E 'test(committed_schema_matches_generated)'` が同じ
+  `exec failed: io error: No such file or directory (os error 2)` で落ちた。落ちた check だけ出力の log
+  （`<task の dir>/work-unit-checks/merge-build/<開始 ms>-<番号>.log`）が作られておらず、spawn の段で落ちている（command は動いていない）。
+  同じ command を同じ worktree で再実行して exit 0（1 passed、1081 skipped）。`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings`
+  も exit 0、`node web/scripts/gen-types.mjs` の後の `git status --porcelain -- web/api/generated docs/api` は空。code・生成物の変更は無い。
+
+#### WU migration-test
+- `cargo nextest run -p task-core -E 'test(/schema_128_to_129/)'` → 1 passed（1.0 s）。
+- `cargo nextest run -p task-core` → 1585 passed、1 skipped（書き直しの前は `delivery.rs` の版の一覧の試験 1 件が落ちていた。上の節で直した）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（警告は vendor の `deno_core` の `set_linger` の 1 件だけ）。
+- `cargo fmt --all -- --check` → exit 0。
+
+#### WU crate-test-fix
 - 1 回目 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（直す前の HEAD）→ exit 100。script・web・control-ts の段は通り、
   `cargo nextest run --workspace` で 9584 tests run: 9582 passed、2 failed（上の表の 2 件）、37 skipped。
 - 直した後: 落ちた 2 件だけを `cargo nextest run -p task-dispatch` の `-E 'test(=...v2_question_worker_without_recorded_document_is_returned) | test(=...review_unlaunched_reviewer_lease_loss_stays_unknown)'`
@@ -195,17 +271,32 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
   親 branch の ref は統合 commit「Merge branch 'celeris/01M985CY4Z8ZDXJVP7RJZXHNBE' (WU ui-path) into celeris/01M9297Q5X48W0KRTP7Q02MFMS」のまま。
 - 2 回目 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（直した後の HEAD）→ run の壁時計に収めるため `timeout 1230` で打ち切った（exit 124）。script・web・control-ts の段は通り、nextest は 6306/9584 件まで走って 6294 passed。「failed」と数えた 12 件はすべて打ち切りの SIGTERM（`long_horizon_shadow_c03`〜`c10` と `goal_loop_impl_e2e` の 4 件）で、FAIL の行は 0 件。最後まで流す全体の再実行は残り（統合の検査が行う）。
 
-## 未解決（後の WU に渡すもの）
-- Rust の build・clippy・fmt と生成物は WU merge-build で済んだ（上の節）。merge-resolve で挙げた `tree_units.rs` の型と
-  `execution_coordination.rs` の import は build の誤りにならなかった。
-- migration の試験と schema_version の期待値は WU migration-test で済んだ（上の節）。task-core の外の crate の試験は WU crate-test-fix で流した。
-- 試験の実行（`test-affected.sh`）と、merge で落ちた試験の直しは WU crate-test-fix で済んだ（上の節）。
+## 未解決
+- main への取り込みは人の承認を待つ（task の受け入れ条件 6）。人は run の成果物 `merge-review.md` と
+  `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見る。
+- 承認までに main が進んだら、取り込みの前に main との同期と検査の再実行が要る（celeris の review 前の同期が行う）。
+  とくに main が別の migration 0129 を足していたら、この branch の 0129 を次の番号に付け直す。
+- 親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` の ref は取り込んだ commit を指したままで、それより後の親の commit は 0 件
+  （WU record で `git log <取り込んだ commit>..celeris/01M9297Q5X48W0KRTP7Q02MFMS` を見た）。この取り込みが main に入った後に親 branch が
+  main を取り込むと、0128 → 0129 の付け直しと merge 後の直しが親にも入る。親で 0128 の名前や schema 128 を前提に code を足していれば、
+  そのときに直す（今は該当の commit が無い）。
+- WU merge-build の check の spawn の `No such file or directory` の原因は未確認（「提案」の節）。
 
 ## 本番への移行
-- schema が 128 から 129 に上がる（migration 0129 が `project_wakes` を作り直す。行・index・trigger は写す）。昇格の後に前の release に
-  戻すには `rollback.sh --restore-db` が要り、昇格の後の DB の変更は失われる。
-- `config/skills/cos-operator/` の手順が変わる（version 13。戦略の次の版の依頼・返された承認の要求などの手順）。CoS の run の手順が変わる。
-- `[cos.triage] policy_version` は 14 のまま変わらない（`cos.rs` と `cos-inbox-triage` を変えていない）。
+release・verify・promote は人と運用者が行う（worker は本番 host を変えない）。この branch が main に入った後の release で次が変わる。
+- schema が 128 から 129 に上がる。migration 0129（`crates/task-core/migrations/0129_project_wake_evaluation_recorded.sql`）が `project_wakes` を
+  作り直し、wake の kind に `evaluation_recorded` を足す。行・index `project_wakes_pending`（0112）・最大 id の trigger `project_wakes_keep_max`（0118）は
+  写して残す（試験 `schema_128_to_129_keeps_wake_rows_index_and_trigger`）。
+- 昇格の後に前の release（schema 128）に戻すには `scripts/selfdeploy/rollback.sh --restore-db` が要る。`--restore-db` は DB を `backups/` の直近の
+  昇格前のコピー（`*-pre-*.sqlite3`）に書き戻すので、昇格の後に DB に入った変更（task・events・決定など）は失われる。`--restore-db` を付けない
+  rollback は、前の release の `SCHEMA_VERSION`（128）が DB の版（129）より低いため拒まれる。
+- `config/skills/cos-operator/` の 5 file（`SKILL.md` の version 9 → 13、`SOURCE.md`・`operations.md`・`project-controller.md`・`strategy-review.md`）が
+  変わり、CoS の手順が変わる。案件の controller から戦略の次の版の依頼（review 不合格・grader 未達）を受けたときの節が増え、`strategy-approve-v<n>` を
+  出す前に `celerisctl strategy check` を流して exit 0 を確かめる手順（strategy check）と、文書の検査で返された承認の要求の書き直しの手順が入る。
+  案件の thread の `task.create` の 422（`project_cos_task_needs_project`・`project_cos_task_unroutable`）の直し方も入る。main 側の `operations.md` の
+  「準備の失敗を閉じる」の行も残る。
+- `[cos.triage] policy_version` は 14 のまま変わらない（`crates/celeris/src/config/cos.rs` の `default_policy_version` と
+  `config/skills/cos-inbox-triage/` は main から変えていない）。本番の config の書き換えは要らない。
 
 ## 提案
 - なし。WU merge-build の 1 回目の check の失敗（2026-12-18T00:05Z、spawn の `No such file or directory`）の原因は、この merge で

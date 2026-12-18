@@ -6,23 +6,30 @@
 use super::*;
 
 use crate::health_review::policy::REVIEW_POLICY_SCHEMA;
+use task_core::design_review::ReviewPolicyState;
 use task_core::required_checks::health::CHECKER_SCRIPT;
 
 const DIGEST: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 
-fn stub_printing(source: &str, class: &str) -> String {
-    let json = serde_json::json!({
+/// 方針の mode（`--print-review-policy`）の stdout。
+pub(super) fn policy_json(source: &str, class: &str) -> String {
+    serde_json::json!({
         "schema": REVIEW_POLICY_SCHEMA,
         "source": source,
         "owner_map": "docs/architecture-map.md",
         "high_risk": [{"class": class, "paths": ["^crates/task-store/"]}],
         "invariants": {"events-append-only": "CLAUDE.md"},
         "definition_sha256": DIGEST,
-    });
-    format!("import sys\nsys.stdout.write({:?})\n", json.to_string())
+    })
+    .to_string()
 }
 
-fn expected(class: &str) -> task_core::design_review::ReviewPolicy {
+fn stub_printing(source: &str, class: &str) -> String {
+    let json = policy_json(source, class);
+    format!("import sys\nsys.stdout.write({json:?})\n")
+}
+
+pub(super) fn expected(class: &str) -> task_core::design_review::ReviewPolicy {
     task_core::design_review::ReviewPolicy {
         owner_map: Some("docs/architecture-map.md".into()),
         high_risk: vec![task_core::design_review::PathClass {
@@ -144,8 +151,8 @@ async fn health_review_worker_profile_reaches_the_atomic_run() {
 }
 
 /// 付記 B5: 方針を読めない repo の run も止めずに走らせ、`review_policy` は `None`（repo 固有の節は出ない）。
-/// tick は target だけを決める（`review_policy_target`）: `source = absent` と非 0 exit の検査器は target が決まり、
-/// 読み込みで `Absent`・`Unavailable` になる。git の repo の無い作業場所は `Ok(None)`、remote は `Err`（D1: `Absent` に
+/// tick は base だけを決める（`repo_review_base`）: `source = absent` と非 0 exit の検査器は base が決まり、読み込みで
+/// `Absent`・`Unavailable` になる。git の repo の無い作業場所は `Absent`、remote は `Unavailable`（D1: `Absent` に
 /// しない）で、remote の run の文脈には方針が入らない。
 #[tokio::test]
 async fn health_review_worker_profile_unreadable_policy_stays_out_of_the_run() {
@@ -171,9 +178,12 @@ async fn health_review_worker_profile_unreadable_policy_stays_out_of_the_run() {
         let adapter = Arc::new(PlannerScriptAdapter::new(Vec::new(), HashMap::new()));
         let mut d = worktree_dispatcher(store.clone(), adapter.clone(), root.path(), None);
         wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(&task));
-        let target = d.review_policy_target(&task);
+        let target = d.run_workspace(&task, None, true).policy_target;
         assert!(
-            matches!(&target, Ok(t) if t.is_some() == has_target),
+            match &target {
+                Ok(_) => has_target,
+                Err(state) => !has_target && *state == ReviewPolicyState::Absent,
+            },
             "{dir:?}: {target:?}"
         );
         run_until_idle(&mut d, 200).await;
@@ -196,10 +206,44 @@ async fn health_review_worker_profile_unreadable_policy_stays_out_of_the_run() {
     let extras = d
         .run_extras_reading_lineage(&remote, None, None, "claude-code")
         .unwrap();
-    assert_eq!(
-        extras.workspace.policy_target,
-        Err("remote workspace".to_string())
+    let target = &extras.workspace.policy_target;
+    assert!(
+        matches!(target, Err(ReviewPolicyState::Unavailable(why)) if why == "remote workspace"),
+        "{target:?}"
     );
     let context = extras.workspace.into_context(remote.id).await;
     assert_eq!(context.and_then(|w| w.review_policy), None);
+}
+
+/// run の起動の base は作業場所の先頭の repo（worker の cwd）で決まる: 案件の repo の参照があれば review 前の同期と同じ target
+/// （解決は base の側。`default_branch` が未設定なら repo の既定 branch）、task を作った後に repo の行の名前が変わって参照に
+/// 当たらなければ worktree の base。`design_gate` の経路（repo の名前で引く）の試験は、名前の無い引き方を通らない。
+#[tokio::test]
+async fn health_review_worker_profile_base_follows_the_first_repo_of_the_workspace() {
+    let repo = checker_repo(&stub_printing("base", "base-class"));
+    let root = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (project, repos) = project_with_repos(&store, &[("code", repo.path(), RepoKind::Git)]);
+    let mut task = compound_git_task(repo.path());
+    task.project_id = Some(project);
+    task.repos = repos.iter().map(RepoRef::of).collect();
+    store.insert(&task).unwrap();
+    let adapter = Arc::new(PlannerScriptAdapter::new(Vec::new(), HashMap::new()));
+    let d = worktree_dispatcher(store.clone(), adapter, root.path(), None);
+    wait_for_repo_facts(&d.repo_facts, || d.try_task_workspaces_for(&task));
+    let target = || {
+        let base = d.run_workspace(&task, None, true).policy_target.unwrap();
+        base.resolve().unwrap()
+    };
+    let dir = repo.path().to_path_buf();
+    assert_eq!(target(), (dir.clone(), "refs/heads/main".to_string()));
+    let renamed = task_core::ProjectRepo {
+        name: "renamed".into(),
+        ..repos[0].clone()
+    };
+    assert!(store.repo_update(&renamed).unwrap());
+    assert_eq!(
+        target(),
+        (dir, git_out(repo.path(), &["rev-parse", "main"]))
+    );
 }

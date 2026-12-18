@@ -1190,7 +1190,7 @@ pub(crate) fn run_login(
                 .ok_or(ErrorCode::LaunchFailed)?;
             c.controller_command("Network.enable", json!({}), Some(&own))
                 .map_err(|_| ErrorCode::LaunchFailed)?;
-            c.begin_login_navigation(&own, std::time::Duration::from_secs(15))
+            c.begin_login_navigation(&own, crate::browser_cdp_sink::LOGIN_NAVIGATION_TIMEOUT)
                 .map_err(|_| ErrorCode::LaunchFailed)?;
             let nav = c
                 .controller_command("Page.navigate", json!({"url":args.login_url}), Some(&own))

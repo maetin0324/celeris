@@ -6,7 +6,8 @@
 //! `metadata.version` must equal `[cos.triage] policy_version`, and every file the Core names
 //! ([`CORE_SKILL_FILES`]) or a mounted `SKILL.md` links to (`](name.md)` next to it) must exist.
 //! The dispatcher's `task_dispatch::cos_skill_gate::SkillGate` holds the claim and records the
-//! operator notice. File reads only, no judgment.
+//! notice of a hold that lasts [`HOLD_NOTICE_AFTER_SECS`], numbered by [`hold_episode`] (付記 A2・A3).
+//! File reads only, no judgment.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -24,6 +25,62 @@ pub const CORE_SKILL_FILES: &[(&str, &str)] = &[
     (OPERATOR_SKILL, "deploy.md"),
 ];
 
+/// ADR 2026-11-11-cos-skill-sync 付記 A2: a hold is noticed once one daemon process has seen it
+/// for this long (longer than a promotion's hold, shorter than `fallback_after_secs`).
+pub const HOLD_NOTICE_AFTER_SECS: i64 = 300;
+/// 付記 A4: the notice group of a hold. The CoS fallback hands its items to the person at once.
+pub const HOLD_NOTICE_GROUP: &str = "bad_news:cos:skill_drift";
+/// 付記 A5: the notice group of a noticed hold that ended.
+pub const HOLD_RESOLVED_GROUP: &str = "auto_recovered:cos:skill_drift";
+/// 付記 A3: the source keys of the numbered holds, `cos:skill-hold:<n>[:resolved]`.
+pub const HOLD_SOURCE_PREFIX: &str = "cos:skill-hold:";
+const RESOLVED_SUFFIX: &str = ":resolved";
+
+/// The source key of the notice of hold `n` (付記 A3).
+pub fn hold_source_key(n: u64) -> String {
+    format!("{HOLD_SOURCE_PREFIX}{n}")
+}
+
+/// The source key of the notice that hold `n` ended (付記 A5).
+pub fn hold_resolved_source_key(n: u64) -> String {
+    format!("{HOLD_SOURCE_PREFIX}{n}{RESOLVED_SUFFIX}")
+}
+
+/// Where the numbered holds stand (付記 A3), read from the recorded source keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoldEpisode {
+    /// The latest noticed hold, while its end is not recorded.
+    pub open: Option<u64>,
+    /// The number of the next hold.
+    pub next: u64,
+}
+
+impl HoldEpisode {
+    /// The number a hold seen now belongs to: the open one, else a new one.
+    pub fn current(self) -> u64 {
+        self.open.unwrap_or(self.next)
+    }
+}
+
+/// [`HoldEpisode`] from the notice store's source keys under [`HOLD_SOURCE_PREFIX`] (others are ignored).
+pub fn hold_episode<'a>(keys: impl IntoIterator<Item = &'a str>) -> HoldEpisode {
+    let (mut held, mut resolved) = (BTreeSet::new(), BTreeSet::new());
+    for key in keys {
+        let Some(rest) = key.strip_prefix(HOLD_SOURCE_PREFIX) else {
+            continue;
+        };
+        match rest.strip_suffix(RESOLVED_SUFFIX) {
+            Some(n) => n.parse::<u64>().ok().map(|n| resolved.insert(n)),
+            None => rest.parse::<u64>().ok().map(|n| held.insert(n)),
+        };
+    }
+    let last = held.last().copied();
+    HoldEpisode {
+        open: last.filter(|n| !resolved.contains(n)),
+        next: last.map_or(1, |n| n.saturating_add(1)),
+    }
+}
+
 /// Why the KB's CoS skills do not fit this daemon's config.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillDrift {
@@ -36,7 +93,8 @@ pub struct SkillDrift {
 }
 
 impl SkillDrift {
-    /// One string per distinct drift: the notice is recorded once per key.
+    /// One string per distinct drift: the log line is written once per key (the notice is per hold,
+    /// 付記 A3).
     pub fn key(&self) -> String {
         format!(
             "{}:{}:{}:{}",
@@ -178,6 +236,28 @@ pub fn write_fixture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 付記 A3: the open hold keeps its number (a restart or a second daemon records the same key),
+    /// and a hold after a recorded end gets the next one.
+    #[test]
+    fn hold_episodes_are_numbered_from_the_recorded_keys() {
+        let none = hold_episode(["cos:skill-drift:old-pair", "other"]);
+        assert_eq!((none.open, none.current()), (None, 1));
+        let open = hold_episode([
+            "cos:skill-hold:1:resolved",
+            "cos:skill-hold:1",
+            "cos:skill-hold:2",
+        ]);
+        assert_eq!((open.open, open.current()), (Some(2), 2));
+        let ended = hold_episode([
+            "cos:skill-hold:2",
+            "cos:skill-hold:2:resolved",
+            "cos:skill-hold:1",
+        ]);
+        assert_eq!((ended.open, ended.current()), (None, 3));
+        assert_eq!(hold_source_key(3), "cos:skill-hold:3");
+        assert_eq!(hold_resolved_source_key(3), "cos:skill-hold:3:resolved");
+    }
 
     #[test]
     fn version_mismatch_and_missing_files_are_drift() {

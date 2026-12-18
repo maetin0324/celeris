@@ -111,7 +111,7 @@ fn launch_all(
                     decision_id: id.clone(),
                     max_attempts: max,
                 });
-                let Some(run_id) = d.start_side_review(root, review, kind)? else {
+                let Some(run_id) = d.start_side_review(root, move || review, kind)? else {
                     continue;
                 };
                 let n = attempts + 1;

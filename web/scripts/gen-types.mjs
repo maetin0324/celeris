@@ -45,9 +45,16 @@ for (const [name, contents] of outputs) {
   const target = path.join(output, name);
   if (process.argv.includes("--check")) {
     if (!existsSync(target) || readFileSync(target, "utf8") !== contents) {
-      console.error(`gen-types: stale ${target}`);
+      console.error(`gen-types: stale ${path.relative(root, target)}`);
       stale = true;
     }
   } else writeFileSync(target, contents);
 }
-if (stale) process.exitCode = 1;
+if (stale) {
+  // 落ちた理由と直し方を 1 度に出す（test-affected・e2e parity-x の log はこの行だけで直せるように。ADR 2026-10-23 付記 G3）。
+  console.error(
+    `gen-types: ${path.relative(root, schemaPath)} から作り直す: pnpm -C web gen:types（= node web/scripts/gen-types.mjs）。` +
+      "作り直した web/api/generated/ は元の schema の変更と同じ変更に含める（WU の範囲検査が許す生成物）",
+  );
+  process.exitCode = 1;
+}

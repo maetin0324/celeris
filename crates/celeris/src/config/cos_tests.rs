@@ -158,7 +158,7 @@ fn cos_chat_config_defaults_to_fixed_harness_and_route_candidates() {
 #[test]
 fn cos_triage_human_required_uses_the_routine_answer_vocabulary() {
     let cfg = load("").unwrap();
-    assert_eq!(cfg.cos.triage.policy_version, "13");
+    assert_eq!(cfg.cos.triage.policy_version, "15");
     assert_eq!(
         cfg.cos.triage.human_required,
         [
@@ -247,4 +247,105 @@ fn repo_cos_skills_pass_the_gate_under_the_default_triage_config() {
         task_ops::cos_skill_gate::check(&skills, &triage.policy_skill, &triage.policy_version),
         Ok(())
     );
+}
+
+/// ADR 2026-12-16-objective-decision-loop D6 (unit skills-v15): the CoS skills carry the objective
+/// decision rules at the version after C (triage 15, operator 14), the config default and the example
+/// follow, C's §3 text stays, and the skills no longer tell CoS to file an operator task or to ask the
+/// person whether to file a proposal. The gate test above only compares the version strings and
+/// cannot see the text; `cos_operator_skill_table_matches_allowed` (task-api) only sees the table.
+#[test]
+fn decision_loop_question_skills_v15_carry_the_objective_rules() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |rel: &str| std::fs::read_to_string(repo.join(rel)).expect(rel);
+    let version = |text: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix("  version: \""))
+            .and_then(|rest| rest.strip_suffix('"'))
+            .map(str::to_owned)
+            .expect("metadata.version")
+    };
+
+    let triage = read("config/skills/cos-inbox-triage/SKILL.md");
+    assert_eq!(version(&triage), "15");
+    assert_eq!(CosTriageConfig::default().policy_version, "15");
+    let example = read("config/celeris.example.toml");
+    assert!(example.contains("policy_version = \"15\""), "example toml");
+    let operator = read("config/skills/cos-operator/SKILL.md");
+    assert_eq!(version(&operator), "14");
+
+    // C (01M9XHZM6FSF, policy 14) の §3 の文は残る。
+    assert!(
+        triage.contains("reviewer が判定できなかった failed の件（v14"),
+        "C's text"
+    );
+    // v15 の規則: 提案ゼロが正常、5 種の判断と再評価条件、範囲内の起票は CoS が判断、人限定の列挙、
+    // 質問の必須欄・日次の集約・即時、二重転送の防止、推奨クリックを委任と推定しない。
+    for needle in [
+        "提案ゼロ",
+        "objective.decide",
+        "`integrate`",
+        "`adopt`",
+        "`hold`",
+        "`reject`",
+        "`close`",
+        "reevaluate_when",
+        "root_launch_needs_adopt",
+        "self_improvement_budget_exceeded",
+        "objective_decided",
+        "objective_reevaluate",
+        "decide_now_reason",
+        "on_no_answer",
+        "deadline_at",
+        "digest_schedule",
+        "cos_escalation_urgency_required",
+        "route = operator",
+        "委任と推定しない",
+    ] {
+        assert!(triage.contains(needle), "triage skill lacks {needle}");
+    }
+    // 人限定の操作の列挙（§0）は残る。
+    for needle in [
+        "credential の入力",
+        "本番 config の変更",
+        "有料の追加試行",
+        "研究上の判断",
+    ] {
+        assert!(triage.contains(needle), "triage skill lacks {needle}");
+    }
+    let objectives = read("config/skills/cos-operator/objectives.md");
+    for needle in [
+        "提案ゼロ",
+        "objective.decide",
+        "`basis`",
+        "root_launch_needs_adopt",
+    ] {
+        assert!(
+            objectives.contains(needle),
+            "cos-operator objectives.md lacks {needle}"
+        );
+    }
+    assert!(
+        operator.contains("objectives.md"),
+        "SKILL.md の表から objectives.md を引く"
+    );
+    // 「運用者向け task を起票」「起票するか」を人に問う扱いは消えている。
+    for rel in [
+        "config/skills/cos-inbox-triage/SKILL.md",
+        "config/skills/cos-operator/SKILL.md",
+        "config/skills/cos-operator/explaining.md",
+        "config/skills/cos-operator/production.md",
+        "config/skills/cos-operator/objectives.md",
+        "config/skills/cos-operator/consult.md",
+    ] {
+        let text = read(rel);
+        for gone in [
+            "運用者向け task を起票",
+            "運用者向けの task を起票",
+            "起票するかを人に",
+            "起票するか人に",
+        ] {
+            assert!(!text.contains(gone), "{rel} still says {gone}");
+        }
+    }
 }

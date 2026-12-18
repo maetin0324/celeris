@@ -554,6 +554,29 @@ fn reload_rereads_roles_genres_delegation_and_reports_notify_conversation() {
 // ---- ADR-0053 D3 追記 / Phase 66b（本番 2026-09-21 の観測）: `[[clusters.forwards]]` を持つ ----
 // ---- クラスタが設定されていても、tick がマルチスレッド tokio ランタイムの中から panic しないこと ----
 
+/// ADR 2026-12-13-tick-git-nfs-stall §31: `done` が真になるまで tick を回す（生存確認は tick の外の worker が走らせ、
+/// 答えは後の tick が拾う）。判定は `done` だけで、tick の間の短い sleep は worker の終わりへの譲り。dispatch した数の和を返す。
+async fn tick_until(dispatcher: &mut task_dispatch::Dispatcher, done: impl Fn() -> bool) -> usize {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut dispatched = 0;
+    loop {
+        let report = dispatcher.tick();
+        assert!(
+            report.is_ok(),
+            "the tick must complete without panicking: {report:?}"
+        );
+        dispatched += report.map(|r| r.dispatched).unwrap_or(0);
+        if done() {
+            return dispatched;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the condition did not hold"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
 /// 本番で観測した panic（`crates/celeris/src/lib.rs:621`、「Cannot start a runtime from within a
 /// runtime」）の再現・回帰テスト。`main`/`--mode verify` と同じ配線（`build_dispatcher`）で
 /// `auth = "totp"` かつ `[[clusters.forwards]]` を持つクラスタを 1 つ作り、master が死んでいる状態
@@ -601,7 +624,9 @@ target = "bnode150:18000"
         build_dispatcher(&config, masters).unwrap_or_else(|e| panic!("build_dispatcher: {e}"));
 
     // Phase 84b: 実機の ssh 状態に依存しないよう、master は常に死んでいる扱いにする。
-    dispatcher.set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| false));
+    dispatcher
+        .cluster()
+        .set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| false));
 
     let connector_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let connector_calls_hook = connector_calls.clone();
@@ -635,12 +660,12 @@ target = "bnode150:18000"
     dispatcher.set_accepting_new_work(true);
 
     // celeris の tick ループ（`tick_loop`）がしているのと同じこと: マルチスレッド tokio ランタイムの
-    // 中から、同期の `dispatcher.tick()` を直接呼ぶ。修正前はここで panic した。
-    let report = dispatcher.tick();
-    assert!(
-        report.is_ok(),
-        "the first tick must complete without panicking: {report:?}"
-    );
+    // 中から、同期の `dispatcher.tick()` を直接呼ぶ。修正前はここで panic した。ADR 2026-12-13-tick-git-nfs-stall
+    // §31: 生存確認は tick の外の worker が走らせ、答えは後の tick が拾うので、connector に届くまで tick を回す。
+    tick_until(&mut dispatcher, || {
+        connector_calls.load(std::sync::atomic::Ordering::SeqCst) >= 1
+    })
+    .await;
     assert!(
         connector_calls.load(std::sync::atomic::Ordering::SeqCst) >= 1,
         "the totp cluster with a forward must still reach the cluster connector (key auth \
@@ -749,7 +774,9 @@ auth = "publickey"
     // Phase 84b: 実機の ssh 状態に依存しないよう、master は常に死んでいる扱いにする
     // （`try_auto_connect_cluster` は `cluster_connected` を見ないが、`refresh_cluster_liveness`
     // が同じ tick で先に呼ばれるので、ここも決定的な偽物に揃えておく）。
-    dispatcher.set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| false));
+    dispatcher
+        .cluster()
+        .set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| false));
 
     let connector_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let connector_calls_hook = connector_calls.clone();
@@ -776,20 +803,24 @@ auth = "publickey"
     dispatcher.set_accepting_new_work(true);
 
     // celeris の tick ループがしているのと同じこと: マルチスレッド tokio ランタイムの中から、
-    // 同期の `dispatcher.tick()` を直接呼ぶ。退避していなければここで panic した。
+    // 同期の `dispatcher.tick()` を直接呼ぶ。退避していなければここで panic した。§31: 生存確認の答えが届く
+    // tick まで dispatch は待つ（cooldown にも自動接続にもならない）ので、connector に届くまで tick を回す。
+    let dispatched = tick_until(&mut dispatcher, || {
+        connector_calls.load(std::sync::atomic::Ordering::SeqCst) >= 1
+    })
+    .await;
     let report = dispatcher.tick();
     assert!(
         report.is_ok(),
-        "the first tick must complete without panicking: {report:?}"
+        "the tick must complete without panicking: {report:?}"
     );
     assert_eq!(
         connector_calls.load(std::sync::atomic::Ordering::SeqCst),
         1,
         "the publickey cluster must reach the cluster connector exactly once (ADR-0032 D3)"
     );
-    // 自動接続が失敗したので cooldown に落ち、この tick では dispatch されない（実
-    // ssh/rsync には一切触れていない）。
-    assert_eq!(report.unwrap().dispatched, 0);
+    // 自動接続が失敗したので cooldown に落ち、dispatch されない（実 ssh/rsync には一切触れていない）。
+    assert_eq!(dispatched + report.unwrap().dispatched, 0);
 }
 
 /// ADR-0053 D3 Phase 84b 追記: `a_totp_cluster_with_a_forward_does_not_panic_the_first_tick_phase_66b`
@@ -826,7 +857,9 @@ target = "bnode150:18000"
         build_dispatcher(&config, masters).unwrap_or_else(|e| panic!("build_dispatcher: {e}"));
 
     // master は常に生存している扱い（実機の ssh 状態には依存しない偽物）。
-    dispatcher.set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| true));
+    dispatcher
+        .cluster()
+        .set_cluster_liveness_probe(Arc::new(|_ssh_command: &[String], _host: &str| true));
 
     let connector_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let connector_calls_hook = connector_calls.clone();
@@ -853,11 +886,11 @@ target = "bnode150:18000"
         }));
     dispatcher.set_accepting_new_work(true);
 
-    let report = dispatcher.tick();
-    assert!(
-        report.is_ok(),
-        "the first tick must complete without panicking: {report:?}"
-    );
+    // §31: 生存確認の答えは後の tick が拾う。答えが届く前の tick も connector を起こさない。
+    tick_until(&mut dispatcher, || {
+        ensure_calls.load(std::sync::atomic::Ordering::SeqCst) >= 1
+    })
+    .await;
     assert_eq!(
         connector_calls.load(std::sync::atomic::Ordering::SeqCst),
         0,

@@ -59,6 +59,8 @@ pub enum CapacityScope {
 pub enum BackoffCause {
     Retry,
     Infra,
+    /// ADR 2026-12-16-reviewer-infra-backoff D4: reviewer run 自身の基盤の失敗で延期した review（task は `reviewing` のまま）。
+    ReviewerInfra,
 }
 
 /// M10: root 間の依存先が既定 branch に入っていない理由（ADR 2026-10-17-root-dependency-waits-for-integration D3）。

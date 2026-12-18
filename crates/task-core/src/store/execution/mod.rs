@@ -8,5 +8,5 @@ pub(in crate::store) mod judged;
 mod plans;
 mod repair;
 mod runs;
-mod tree;
+pub(in crate::store) mod tree;
 mod work_units;

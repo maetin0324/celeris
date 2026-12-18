@@ -3,7 +3,9 @@
 //! 入口は鍵（試行・task）ごとに [`OffTickAnswers::take_or_start`] を呼ぶ。答えがあれば取り出して使い（使った答えは捨てる）、
 //! worker が走っていれば見送り、無ければ worker を起こして見送る。仕事が変われば答えを捨ててやり直す（走っている worker は
 //! 捨てずに終わりを待つ。鍵ごとに worker は高々 1 本）。使われないまま `STALE_ANSWER` を過ぎた答えは捨てる。答えは DB に書かないので、daemon が入れ替わったら次の daemon が最初からやり直す。
-//! 使い手: 評価 run の起動の worktree（`crate::eval_prepare`）と root 完了の要約の進捗ファイルの読み（`crate::root_done_probe`）。
+//! 使い手: 評価 run の起動の worktree（`crate::eval_prepare`）、root 完了の要約の進捗ファイルの読み（`crate::root_done_probe`）、
+//! run の起動の前の読み（`crate::run_prepare`。§28）、木の子の基点と done の子の commit（`crate::tree_child_git`。§29）、
+//! クラスタの master の生存確認（`crate::cluster_runtime::LivenessCheck`。§31。git ではなく `ssh -O check`）。
 //! この module は `dispatcher` を使わない。試験の切替（起こした worker をその場で待つ `wait_here`）は欄に持たず、入口の引数で受ける
 //! （§24: 切替の正本は `TestHooks::git_off_tick` の 1 つ。dispatcher の `git_wait_here` が読んで渡す。本番は常に `false`）。
 
@@ -25,6 +27,7 @@ pub(crate) trait OffTickJob: Clone + PartialEq + Send + 'static {
 
 struct Flight<J: OffTickJob> {
     job: J,
+    seen_done: bool,
     started: Instant,
     handle: Option<JoinHandle<J::Answer>>,
     /// 回収した時刻と答え（`Err` は worker の起動の失敗か panic）。
@@ -118,6 +121,7 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
             key.clone(),
             Flight {
                 job,
+                seen_done: false,
                 started: Instant::now(),
                 handle,
                 answer,
@@ -146,9 +150,23 @@ impl<K: Eq + Hash + Clone + std::fmt::Debug, J: OffTickJob> OffTickAnswers<K, J>
             .spawn(work)
     }
 
+    /// 実行中か、未消費の完了をまだ報告していない。候補が別の gate で止まった後も pending を残し続けない。
+    pub(crate) fn pending(&mut self) -> bool {
+        self.flights.values_mut().fold(false, |pending, flight| {
+            let ready = !Self::in_flight(flight);
+            let unseen = ready && !std::mem::replace(&mut flight.seen_done, ready);
+            pending | !ready | unseen
+        })
+    }
+
     /// worker が走っている（答えがまだ無い）鍵の数。
     pub(crate) fn running(&self) -> usize {
         self.flights.values().filter(|f| Self::in_flight(f)).count()
+    }
+
+    /// 鍵 `key` の worker か、まだ取り出していない答えがあるか（§31: 次の `take_or_start` が新しい worker を起こさない）。
+    pub(crate) fn holds(&self, key: &K) -> bool {
+        self.flights.contains_key(key)
     }
 
     /// 鍵 `key` の worker が走っているか（その仕事の git がまだ終わっていない）。
@@ -248,6 +266,19 @@ mod tests {
             },
             tx,
         )
+    }
+
+    /// 読みの完了を一度報告し、別の admission gate で止まった候補で待機報告を残し続けない。
+    #[test]
+    fn pending_reports_running_and_unconsumed_completion_once() {
+        let mut table: OffTickAnswers<&str, Blocking> = OffTickAnswers::default();
+        let (job, release) = blocking("read");
+        assert!(table.take_or_start(&"key", job, false).is_none());
+        assert!(table.pending());
+        release.send(()).unwrap();
+        table.join_all();
+        assert!(table.pending());
+        assert!(!table.pending());
     }
 
     /// 見張り: 試験が `done` を送らないまま 5 s 過ぎたら（tick が a の worker を待って返らない）a の gate を開けて、

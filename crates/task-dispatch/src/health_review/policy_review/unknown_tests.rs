@@ -217,6 +217,7 @@ impl Case {
                 health_note: None,
             }],
             command_checks: vec![],
+            repair_diff_stat: None,
         }
     }
 

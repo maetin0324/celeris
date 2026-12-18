@@ -97,3 +97,64 @@ async fn tick_git_stall_wu_prepare_tick_returns_while_worktree_add_and_scope_blo
         "WU の run は用意した worktree で commit した"
     );
 }
+
+/// 範囲の基点の用意の worker が走っている間に仕事が変わっても（作業場所の基点の commit が進んだなど）、同じ WU の 2 本目の worker を
+/// 起こさない。走っている worker を表から外さず入口は見送り、その worker が終わった後の入口が今の仕事でやり直す。
+///
+/// 守る不変条件: 同じ WU と種類（worktree・範囲の基点）の用意の worker は高々 1 本（2 本は同じ一時 index の `index.lock` を取り合い、
+/// 続けば WU は `prepare_failed` で止まる。release gate の `tick_git_stall_repair_finish_*` で起きた）。既存の試験は worker が走って
+/// いる間に仕事を変えないので検出できない。
+#[test]
+fn tick_git_stall_wu_prepare_job_change_waits_for_the_running_worker() {
+    let repo = tempfile::tempdir().unwrap();
+    init_test_repo(repo.path());
+    // 範囲の基点の最初の git（作業ツリーの確かめ）を止める。
+    let gate = GitGate::install("rev-parse --is-inside-work-tree");
+    gate.arm();
+    let job = |dir: std::path::PathBuf| crate::wu_prepare::ScopeJob {
+        wu_id: "wu-1".into(),
+        workspaces: None,
+        dir,
+    };
+    let (first, changed) = (repo.path().to_path_buf(), repo.path().join("not-created"));
+    let mut runs = crate::wu_prepare::WuPrepareRuns::default();
+
+    assert!(runs.scope("wu-1", job(first.clone()), false).is_none());
+    for _ in 0..60_000 {
+        if gate.blocked() > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        gate.blocked(),
+        1,
+        "the first scope worker never reached git"
+    );
+    assert!(
+        runs.scope("wu-1", job(changed.clone()), false).is_none(),
+        "走っている worker がある間は、仕事が変わっても見送る"
+    );
+    assert_eq!(
+        runs.scope_job("wu-1"),
+        Some(&job(first)),
+        "走っている worker を表から外さない（2 本目を起こさない）"
+    );
+
+    gate.release(1);
+    runs.join("wu-1");
+    assert!(
+        git_ok(
+            repo.path(),
+            &["rev-parse", "--verify", "refs/celeris/wu-base/wu-1"]
+        ),
+        "1 本目は最後まで走って範囲の基点を作った"
+    );
+    // 終わった後の入口は今の仕事（git の作業ツリーでない dir: 範囲の基点なし）でやり直す。
+    let answer = runs.scope("wu-1", job(changed), true);
+    assert!(
+        matches!(&answer, Some(Ok(env)) if env.is_empty()),
+        "{answer:?}"
+    );
+    assert_eq!(gate.blocked(), 1);
+}

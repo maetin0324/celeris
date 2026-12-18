@@ -107,6 +107,18 @@ pub enum OpsError {
         by: String,
     },
 
+    /// ADR 2026-12-16-blocked-infra-unit-retry D1: その task にその WorkUnit が無い（API は 404）。
+    #[error("work unit not found: {work_unit_id} (task {task_id})")]
+    WorkUnitNotFound {
+        task_id: TaskId,
+        work_unit_id: String,
+    },
+
+    /// ADR 2026-12-16-blocked-infra-unit-retry D1・D3: unit を今はやり直せない（API は 409 `invalid_transition`）。`reason` は
+    /// 画面にそのまま出す、理由と先にすること。
+    #[error("unit {key} をやり直せません: {reason}")]
+    WorkUnitNotRetryable { key: String, reason: String },
+
     #[error(transparent)]
     Store(#[from] StoreError),
 }

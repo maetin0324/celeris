@@ -1865,4 +1865,5 @@ async fn eval_trial_tick_does_not_wait_for_a_held_pool_lock() {
 
 /// ADR 2026-12-13-tick-git-nfs-stall §23 の付記（attempt 3）: 用意の `git worktree add` が走っている間の終端・場所の変更
 /// （`src/dispatcher/tests/eval_trial_dispatch/prep_terminal.rs`）。
+mod prep_handoff;
 mod prep_terminal;

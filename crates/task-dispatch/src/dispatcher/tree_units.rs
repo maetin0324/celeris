@@ -834,7 +834,8 @@ impl Dispatcher {
     /// ADR-0079 D4 (4)・(5) / D5（Phase R1b）: 木の照合（tick ごと。決定的、LLM なし）。終わっていない
     /// kind task の unit を持つ Task ごとに:
     /// 1. 子の状態を unit に写す（子 done → unit done〈決定の待ちがあれば `blocked(decision)`。付記 2026-12-09 6.〉、
-    ///    子 failed / cancelled → unit failed。非終端は running のまま）。unit が done になったら、それを待っていた unit を ready にする。
+    ///    子 failed / cancelled → unit failed。非終端は running のまま。`blocked(infra)` の unit も、子が直接やり直されたら子を追う
+    ///    〈ADR 2026-12-16-blocked-infra-unit-retry D4〉）。unit が done になったら、それを待っていた unit を ready にする。
     /// 2. ready の kind task の unit（依存は `newly_ready` が満たした、段階は現在の段階）で、`needs_decisions`
     ///    がすべて回答済みで、`max_parallel_child_tasks` に空きがあるものから子 task を 1 トランザクションで作る。
     ///
@@ -872,8 +873,8 @@ impl Dispatcher {
                 let events = self.store.events_for(task_id)?;
                 self.human_gate_hold(&parent, &plan, &events)
             };
-            // 1. 子の状態の写し。
-            let mut units = self.store.work_units_for(task_id)?;
+            // 1. 子の状態の写し（`blocked(infra)` の unit は、子が直接 rereview・reopen されていれば `running` に戻して写す）。
+            let mut units = crate::tree_child_infra::following_units(&self.store, task_id)?;
             let mut changed = false;
             for u in units.iter().filter(|u| {
                 u.kind == task_core::WorkUnitKind::Task
@@ -906,21 +907,17 @@ impl Dispatcher {
                 // ADR-0079 D6・付記（2026-12-09）6.・付記（2026-12-10）3. の表の 13: 子の done なら子の worktree に残った変更を commit
                 // し（WU の完了時と同じ規則）、決定の待ちは `hold::write_child_mirror` が写しの書き込みの transaction の中で 1 回だけ
                 // 判定する（待ちがあれば done を写さずに `running` から止め、`head_commit`・`WorkUnitCommitted` を書かない）。done を写さ
-                // なかったら（止めた・読みの後に他の writer が unit を書き換えた）、作った commit を `integration::uncommit_since` で取り消す。
-                let done = to == task_core::WorkUnitStatus::Done;
-                let ws = done.then(|| self.task_workspaces_for(&child)).flatten();
-                let before = crate::integration::worktree_heads(ws.as_ref());
-                let base = task_core::tree::child_base_commit(&child).map(str::to_string);
-                let commit = done.then(|| self.commit_child_branch(&child)).flatten();
-                let commit = commit.map(|(branch, head)| (branch, head, base));
+                // なかったら（止めた・読みの後に他の writer が unit を書き換えた）、作った commit を `integration::uncommit_since` で取り消す
+                // （ADR 2026-12-13-tick-git-nfs-stall §30: 記録の後の worker が走らせる）。
+                let Some((before, commit)) = self.commit_child_branch(u, &child, to) else {
+                    continue;
+                };
                 let now = rfc3339(now);
                 let mirror =
                     |cur: &_| task_ops::tree::mirror_row(cur, (to, reason), commit.clone(), &now);
                 let held = write_child_mirror(&self.store, task_id, u, &mirror, &now)?;
-                if held != Some(false)
-                    && let Err(e) = crate::integration::uncommit_since(&before)
-                {
-                    tracing::error!(%task_id, work_unit = %u.key, %child_id, error = %e, "could not undo the commit of a child task whose unit was not mirrored done");
+                if held != Some(false) {
+                    super::worker_finish::undo_commits(self, task_id, &u.key, before, None);
                 }
                 tracing::info!(%task_id, work_unit = %u.key, %child_id, child_status = ?child.status, to = ?to, held = ?held, "task unit mirrors its child task (ADR-0079 D4 (5))");
                 changed = true;
@@ -993,8 +990,10 @@ impl Dispatcher {
                     // 答えの無い決定を待つ（この unit だけ。兄弟は止めない。ADR-0079 D7）。
                     continue;
                 };
-                // ADR-0079 D6（Phase R1c）: 子の worktree の基点（段階の基点か、同じ段階の依存先の HEAD）を
-                // 子の `tree.base_commit` に書く（`Created` の Task の JSON に入るので replay で同じ値になる）。
+                // ADR-0079 D6: 子の基点を `tree.base_commit` に書く（`Created` の Task の JSON に入り、replay で同じ値になる）。
+                let Some(base) = self.child_base_commit(&parent, u, &units) else {
+                    continue;
+                };
                 let built = task_ops::tree::build_child_task(
                     self.store.as_ref(),
                     &parent,
@@ -1006,7 +1005,7 @@ impl Dispatcher {
                     now,
                 )
                 .and_then(|(mut child, downgrades)| {
-                    let base = self.child_base_commit(&parent, u, &units)?;
+                    let base = base?;
                     // ADR-0079 D9（Phase R2b）: 同じ unit から作る何回目の子か（replan が失敗した子の unit を
                     // 同じ key で残したときは attempt + 1）。
                     let attempt = self

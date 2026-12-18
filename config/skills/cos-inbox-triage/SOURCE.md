@@ -52,3 +52,14 @@ license: このリポジトリと同じ（外部の license は無い）
 - 2026-11-12（ADR 2026-11-12-discord-person-or-operator）: 推奨が人に残す選択肢でなければ人に回さず、CoS が推奨を答えて人の部分を
   `answer.note` で後の問いにする規則（§0・§3）、escalation packet の `reserved_options`（§6）、送る直前の再確認と古い revision の
   閉じ方（§7）を足した。policy_version を 13 に上げた。config の `[cos.triage] policy_version` の既定も "13"。
+- 2026-12-16（ADR 2026-12-15-reviewer-not-judged-failure 付記 A5）: §3 の answer の箇条に、reviewer が判定できなかった failed の件の
+  答え方を足した（推奨が `rereview` の件は `task_scope` で `rereview` を答え、refs に同 ADR を入れる。`review_rework` の `reopen`・`retry` は
+  使わない。供給側の上限の件も cooldown を待たずに答える。推奨の無い未判定の件は `operator` へ escalate する。attempts が残る task と
+  木の子の扱いは ADR 2026-12-15-reviewer-not-judged-no-worker-rerun の D1・D4 に合わせた）。(e) の除外の注記からこの箇条を指した。
+  policy_version を 14 に上げた。config の `[cos.triage] policy_version` の既定も "14"。
+- 2026-12-17（ADR 2026-12-16-objective-decision-loop D6、unit skills-v15）: §13（目的ごとの判断と起票の採否）を足し、§0 に v15 の要点、§2 に
+  `objective_decided`・`objective_reevaluate` の照合の扱いと「運用者向けの task は起票しない」、§3 に判断済みの指紋の再送の答え方、§6 に
+  `to = human` の必須欄（`objective_key`・`decide_now_reason`・`options[].consequence`・`deadline_at`・`on_no_answer`・`urgency`）と urgency の
+  規則（Rust が決める）、§7 に日次の集約と即時を足した。§2 と §6 の「運用者向け task を起票」の文を `to = operator` の経路に替えた。
+  C（ADR 2026-12-15-reviewer-not-judged-failure 付記 A5、policy 14）の §3 の文は消していない。policy_version を 15 に上げた。
+  config の `[cos.triage] policy_version` の既定も "15"。本番 KB への取り込みは昇格の `promote.sh` が写す（昇格と config の書き換えは人）。

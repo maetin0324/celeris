@@ -238,7 +238,7 @@ pub(crate) fn review_repair_class(
     kind: TaskKind,
     mut failing: Vec<FailedCheck>,
 ) -> Option<(RepairClass, Vec<FailedCheck>)> {
-    if kind != TaskKind::Execute {
+    if !repairable_kind(kind) {
         return None;
     }
     if failing.iter().any(|f| f.check != Check::Reviewer) {
@@ -249,6 +249,11 @@ pub(crate) fn review_repair_class(
         RepairDecision::Repairable(class) => Some((class, failing)),
         RepairDecision::Substantive => None,
     }
+}
+
+/// 最終 review の不合格を修復の対象にする task の種類（[`review_repair_class`] と、修復の材料を読むかの判断が使う）。
+pub(crate) fn repairable_kind(kind: TaskKind) -> bool {
+    kind == TaskKind::Execute
 }
 
 /// repair の使用量と上限（`[execution] max_repairs`・`max_repairs_per_class`）。`same_class` は

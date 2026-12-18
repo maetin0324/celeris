@@ -163,7 +163,7 @@ fn cos_standing_empty_sources_still_render_every_section() {
     ] {
         assert!(section.contains(heading), "{heading}: {section}");
     }
-    assert!(section.contains("生きている grant は無い"));
+    assert!(section.contains("生きている grant は無い。目的・委任・予算の内の起票は `objective.decide` と `basis` で判断する"));
     assert!(section.contains("（まだ無い）"));
 }
 

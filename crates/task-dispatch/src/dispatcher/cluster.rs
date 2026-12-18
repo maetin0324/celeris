@@ -12,6 +12,7 @@ impl Dispatcher {
         &'a mut self,
         clock: &'a dyn Fn() -> Instant,
     ) -> (&'a mut ClusterRuntime, ClusterInputs<'a>) {
+        let wait_here = super::clock::git_wait_here(self);
         (
             &mut self.cluster,
             ClusterInputs {
@@ -21,6 +22,8 @@ impl Dispatcher {
                 verify_smoke: self.eligible.is_some(),
                 clock,
                 last_tick_gap_ms: self.coord.last_tick_gap_ms(),
+                start_checks: self.coord.accepting_new_work(),
+                wait_here,
             },
         )
     }
@@ -28,11 +31,6 @@ impl Dispatcher {
     /// cluster・tunnel の hook と状態の owner（daemon の結線はここから owner の method を呼ぶ）。
     pub fn cluster(&mut self) -> &mut ClusterRuntime {
         &mut self.cluster
-    }
-
-    /// ssh master の生存確認の probe を差し替える。
-    pub fn set_cluster_liveness_probe(&mut self, probe: ClusterLivenessProbe) {
-        self.cluster.set_cluster_liveness_probe(probe);
     }
 
     /// ADR-0018 D5: クラスタが使えないことを記録し、cooldown に入れる。

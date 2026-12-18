@@ -11,7 +11,7 @@
 # 偽の道具が読む env（release.sh に渡す）:
 #   CARGO_LOG（必須）: 偽の cargo が引数を 1 行ずつ追記する file
 #   FAKE_SCRATCH: 偽の celerisctl の `scratch lease` が返す target の根
-#   FAKE_NEXTEST_FAIL=1 → nextest の試験が 1 つ落ちる（exit 100）、FAKE_DOC_FAIL=1 → doc-test が落ちる（exit 101）、
+#   FAKE_NEXTEST_FAIL=1 → nextest の試験が 1 つ落ちる（exit 100。落ちる試験の名前は FAKE_NEXTEST_FAIL_NAME、既定 `x tests::b`）、FAKE_DOC_FAIL=1 → doc-test が落ちる（exit 101）、
 #   FAKE_NEXTEST_NOSUMMARY=1 → exit 0 だが集計の行を出さない、FAKE_NO_NEXTEST=1 → `cargo nextest` が無い
 
 _rgt_fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,7 +41,7 @@ case "$1" in
         printf '    Starting 7 tests across 2 binaries (2 tests skipped)\n'
         printf '        PASS [   0.004s] x tests::a\n'
         if [ "${FAKE_NEXTEST_FAIL:-0}" = 1 ]; then
-          printf '        FAIL [   0.004s] x tests::b\n'
+          printf '        FAIL [   0.004s] %s\n' "${FAKE_NEXTEST_FAIL_NAME:-x tests::b}"
           printf '     Summary [   0.020s] 7 tests run: 6 passed (1 slow, 1 leaky), 1 failed, 2 skipped\n'
           printf 'error: test run failed\n' >&2
           exit 100

@@ -30,7 +30,7 @@ pub const CHAT_EVENT_EXCHANGE_SHARE_REVOKED: &str = "exchange_share_revoked";
 /// D2: tool detail limit after redaction (bytes).
 pub const CHAT_TOOL_DETAIL_MAX_BYTES: usize = 4 * 1024;
 
-const PURGED_PREFIX: &str = "chat_events_purged:";
+use super::store::CHAT_EVENTS_PURGED_PREFIX as PURGED_PREFIX;
 
 /// `GET /chat/threads/{t}/runs/{r}/events` and SSE replay query.
 #[derive(Debug, Clone, Default)]
@@ -1026,48 +1026,6 @@ impl SqliteStore {
             };
             Ok(ChatEventListResponse { items, next_cursor })
         })
-    }
-
-    /// D2 retention: removes `text_delta`/`tool` events of runs that finished at or before
-    /// `now - retention` and raises each affected thread's watermark. Messages, runs and other
-    /// events stay. Returns the number of removed events.
-    pub fn chat_events_retention(
-        &self,
-        now: OffsetDateTime,
-        retention: time::Duration,
-    ) -> Result<usize, ChatError> {
-        let cutoff = chat_ts(now - retention);
-        let mut conn = writer(self)?;
-        let tx = immediate(&mut conn)?;
-        const TARGET: &str = "type IN ('text_delta','tool') AND run_id IN \
-             (SELECT run_id FROM chat_runs WHERE finished_at IS NOT NULL AND finished_at<=?1 \
-              AND state IN ('completed','stopped','failed','interrupted'))";
-        let marks: Vec<(String, i64)> = {
-            let mut stmt = tx.prepare(&format!(
-                "SELECT thread_id,MAX(id) FROM chat_events WHERE {TARGET} GROUP BY thread_id"
-            ))?;
-            stmt.query_map(params![cutoff], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<Result<_, _>>()?
-        };
-        let removed = tx.execute(
-            &format!("DELETE FROM chat_events WHERE {TARGET}"),
-            params![cutoff],
-        )?;
-        for (thread_id, max_id) in marks {
-            let name = format!("{PURGED_PREFIX}{thread_id}");
-            let prev: i64 = tx
-                .query_row(
-                    "SELECT value FROM feed_cursor WHERE name=?1",
-                    params![name],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0);
-            crate::feed::feed_cursor_put(&tx, &name, &prev.max(max_id).to_string())?;
-        }
-        tx.commit()?;
-        Ok(removed)
     }
 }
 

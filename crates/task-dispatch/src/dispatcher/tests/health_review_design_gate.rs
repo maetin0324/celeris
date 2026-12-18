@@ -13,7 +13,7 @@ pub(super) const STORE_PATH: &str = "crates/task-store/src/rows.rs";
 
 /// stub の方針の owner 地図（[`checker_repo`] が base に commit する）と、その表の `crates/task-store/` の行。
 const OWNER_MAP: &str = "OWNERS.md";
-const OWNER_ROW: &str = "| store | `crates/task-store/` | rows |";
+pub(super) const OWNER_ROW: &str = "| store | `crates/task-store/` | rows |";
 
 /// `source` の方針（高 risk の class `store` = `^crates/task-store/`、owner 地図 [`OWNER_MAP`]）を出す stub。
 pub(super) fn stub(source: &str) -> String {

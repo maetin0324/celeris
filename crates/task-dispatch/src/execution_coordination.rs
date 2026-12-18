@@ -25,7 +25,6 @@
 //! store・時計・試験の ablation は引数で受ける。この module は `dispatcher` module を使わない（D2 の 3）。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -155,14 +154,7 @@ pub(crate) enum WriteSetAdmission {
     Hold { blocker: RunKey },
 }
 
-/// run 1 本・repo 1 つ分の actual write-set の採取場所と開始 HEAD（ADR-0130 D2。プロセス内メモリのみ）。
-#[derive(Debug, Clone)]
-pub(crate) struct RunWriteBase {
-    pub(crate) repo_id: task_core::RepoId,
-    pub(crate) dir: PathBuf,
-    /// `None` は開始 HEAD を読めなかった（終了時に `unavailable`）。
-    pub(crate) start_sha: Option<String>,
-}
+pub(crate) use crate::run_prepare::RunWriteBase;
 
 /// review 前 sync の待ち行列の 1 件（ADR-0130 D5。プロセス内メモリのみ、再起動で作り直す）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,8 +256,9 @@ pub(crate) struct ExecutionCoordination<S, C> {
     liveness: LivenessWatch,
     /// ADR 2026-10-11-task-wait-reasons D4: この tick で `dispatch_one` が見送った ready タスクの理由（メモリにしか無い M1〜M6・M9。`dispatch_ready` の先頭で空にし、同じ task の 2 件目は上書きしない）。snapshot の `task_waits` に載る。
     dispatch_waits: HashMap<TaskId, TaskWait>,
-    /// 人間の承認待ちで延期中の reviewing タスク（`is_idle` 判定用。ADR-0010 D8）。
-    awaiting_human: HashSet<TaskId>,
+    /// 始めずに待たせている reviewing のタスクと理由: 人間の承認待ち（`is_idle` 判定用。ADR-0010 D8）と、reviewer の基盤の失敗の後の待ち
+    /// （ADR 2026-12-16-reviewer-infra-backoff D4。正本は events で、ここは巡回ごとに作り直す写し）。snapshot の `task_waits` に載る。
+    review_holds: HashMap<TaskId, TaskWait>,
     /// ADR-0016 D2 / M5: レビューは全 pass だが、委譲した子が終端になるのを待っている reviewing タスク。値はその run の id と、Plan kind なら検証済みの plan（子が終わってから `complete_plan` する）。
     awaiting_children: HashMap<TaskId, AwaitingChildren>,
     /// 手元の WU の check と段の統合の process（下位 owner [`ProcessTable`]。`checking`・`integrating`）。
@@ -306,7 +299,7 @@ impl<S, C> ExecutionCoordination<S, C> {
             pending_subjects: HashMap::new(),
             liveness: LivenessWatch::default(),
             dispatch_waits: HashMap::new(),
-            awaiting_human: HashSet::new(),
+            review_holds: HashMap::new(),
             awaiting_children: HashMap::new(),
             processes: ProcessTable::default(),
             tx,
@@ -516,14 +509,13 @@ impl<S, C> ExecutionCoordination<S, C> {
             })
     }
 
-    /// 1 回の申し出の結果: review を始めたら行列から外す。人の承認待ち（`awaiting_human`）でない見送りは
-    /// FIFO の救済に数える。
+    /// 1 回の申し出の結果: review を始めたら行列から外す。理由があって待たせている見送り（`review_holds`）は FIFO の救済に数えない。
     pub(crate) fn note_review_sync_offer(&mut self, task_id: TaskId, started: bool) {
         if started {
             self.review_sync_queue.remove(&task_id);
             return;
         }
-        if self.awaiting_human.contains(&task_id) {
+        if self.review_holds.contains_key(&task_id) {
             return;
         }
         if let Some(wait) = self.review_sync_queue.get_mut(&task_id) {
@@ -624,11 +616,14 @@ impl<S, C> ExecutionCoordination<S, C> {
     }
 
     /// tick の外の worker の答えを待っているか（`TickReport::offtick_pending`。§20 の WU の起動の用意・§21 の依存先の取り込みの
-    /// 読み・§22 の repair の完了処理の読み）。
+    /// 読み・§22 の repair の完了処理の読み・§29 の木の子の git）。
     pub(crate) fn offtick_pending(&mut self) -> bool {
         self.wu_prepare_runs.pending()
+            | self.processes.tree_child_git.pending()
             | self.dep_reads.pending()
             | self.processes.repair_finish.pending()
+            | self.processes.run_prepare.pending()
+            | self.processes.wu_finish_git.pending()
     }
 
     // ---- credential の待ち（ADR 2026-10-15 D4） ----
@@ -768,25 +763,29 @@ impl<S, C> ExecutionCoordination<S, C> {
         self.pending_subjects.remove(&task_id);
     }
 
-    pub(crate) fn set_awaiting_human(&mut self, task_id: TaskId, awaiting: bool) {
-        if awaiting {
-            self.awaiting_human.insert(task_id);
-        } else {
-            self.awaiting_human.remove(&task_id);
-        }
+    /// review を `wait` の理由で待たせると記録する。`None`（待たない）なら記録を消して `false`。
+    pub(crate) fn hold_review(&mut self, task_id: TaskId, wait: Option<TaskWait>) -> bool {
+        let held = wait.is_some();
+        match wait {
+            Some(wait) => self.review_holds.insert(task_id, wait),
+            None => self.review_holds.remove(&task_id),
+        };
+        held
     }
 
     pub(crate) fn is_awaiting_human(&self, task_id: TaskId) -> bool {
-        self.awaiting_human.contains(&task_id)
+        self.review_holds.get(&task_id) == Some(&TaskWait::ReviewAwaitingHuman)
     }
 
-    /// 承認待ちの記録を `keep` が真の task だけに保つ（まだ reviewing の task。ADR-0013 D4）。
-    pub(crate) fn retain_awaiting_human(&mut self, keep: impl Fn(TaskId) -> bool) {
-        self.awaiting_human.retain(|id| keep(*id));
+    /// review の巡回（`recover_reviews`）の始め: 承認待ちの記録を `keep` が真の task だけに保ち（まだ reviewing の task。ADR-0013 D4）、
+    /// 期限つきの待ちの写しは消す（この巡回の判定が入れ直す）。
+    pub(crate) fn begin_review_round(&mut self, keep: impl Fn(TaskId) -> bool) {
+        self.review_holds
+            .retain(|id, wait| keep(*id) && *wait == TaskWait::ReviewAwaitingHuman);
     }
 
-    pub(crate) fn awaiting_human(&self) -> impl Iterator<Item = TaskId> + '_ {
-        self.awaiting_human.iter().copied()
+    pub(crate) fn review_holds(&self) -> &HashMap<TaskId, TaskWait> {
+        &self.review_holds
     }
 
     pub(crate) fn await_children(&mut self, task_id: TaskId, waiting: AwaitingChildren) {
@@ -863,9 +862,29 @@ pub(crate) struct ProcessTable {
     /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理の読みの worker と答え（run ごと。プロセス内メモリ
     /// のみ、再起動で読み直す）。
     repair_finish: RepairFinishRuns,
+    run_prepare: crate::run_prepare::RunPreparations,
+    /// ADR 2026-12-13-tick-git-nfs-stall §29: 木の子の基点と done の子の commit の worker と答え（unit ごと。プロセス内メモリのみ、
+    /// 再起動で読み直す）。
+    tree_child_git: crate::tree_child_git::TreeChildGit,
+    /// §30: WU の run の終わりの記録の後の git（取り消し・write-set）の worker（プロセス内メモリのみ）。
+    wu_finish_git: crate::wu_finish_git::AfterRecordRuns,
 }
 
 impl ProcessTable {
+    /// §30: WU の run の終わりの記録の後の git の worker（`crate::wu_finish_git`）。
+    pub(crate) fn wu_finish_git(&mut self) -> &mut crate::wu_finish_git::AfterRecordRuns {
+        &mut self.wu_finish_git
+    }
+
+    /// §29: 木の子の git の worker（`crate::tree_child_git`）。
+    pub(crate) fn tree_child_git(&mut self) -> &mut crate::tree_child_git::TreeChildGit {
+        &mut self.tree_child_git
+    }
+
+    pub(crate) fn run_prepare(&mut self) -> &mut crate::run_prepare::RunPreparations {
+        &mut self.run_prepare
+    }
+
     /// ADR 2026-12-13-tick-git-nfs-stall §22: 統合の repair の WU の run の完了処理の読み（`crate::repair_finish`）。
     pub(crate) fn repair_finish(&mut self) -> &mut RepairFinishRuns {
         &mut self.repair_finish
@@ -946,7 +965,10 @@ impl ProcessTable {
     /// 間に draining の daemon が `in_flight == 0` で exit しない）。run の表に残した `RunEnd` の run は 2 重に数えるが、使い手は
     /// drain の 0 の判定・dagbench の静止・log だけなので待つ側に倒れる。
     pub(crate) fn in_flight(&self) -> usize {
-        self.checking.len() + self.integrating.len() + self.repair_finish.in_flight()
+        self.checking.len()
+            + self.integrating.len()
+            + self.repair_finish.in_flight()
+            + self.wu_finish_git.in_flight()
     }
 }
 
@@ -1075,6 +1097,37 @@ mod tests {
             task,
             work_unit: None,
         }
+    }
+
+    /// 不変条件（ADR 2026-12-16-reviewer-infra-backoff D3・D4）: 待ちの理由で始めなかった見送りは FIFO の救済に数えない。次の巡回は期限つきの
+    /// 待ちの写しを消して始まるので、待ちが明けた後の見送りは数える。人の承認待ちは巡回をまたいで残り、`is_awaiting_human` はそれだけを見る
+    /// （期限つきの待ちを idle とみなさない）。既存の試験（`stale_priority.rs`）は人の承認待ちの見送りだけを見るので検出できない。
+    #[test]
+    fn review_holds_are_not_skipped_reviews_and_only_the_human_gate_outlives_a_round() {
+        let (timed, human) = (TaskId::new(), TaskId::new());
+        let backoff = TaskWait::Backoff {
+            until: "2027-01-15T08:00:00Z".into(),
+            cause: task_core::BackoffCause::ReviewerInfra,
+        };
+        let mut c = ExecutionCoordination::<(), ()>::new(1);
+        for (id, wait) in [(timed, backoff), (human, TaskWait::ReviewAwaitingHuman)] {
+            let entry = ReviewSyncWait {
+                seq: 0,
+                skipped_ticks: 0,
+            };
+            c.review_sync_queue.insert(id, entry);
+            assert!(c.hold_review(id, Some(wait)));
+            c.note_review_sync_offer(id, false);
+            assert_eq!(c.review_sync_wait(id).skipped_ticks, 0);
+        }
+        assert!(c.is_awaiting_human(human) && !c.is_awaiting_human(timed));
+        c.begin_review_round(|_| true);
+        assert_eq!(c.review_holds().keys().collect::<Vec<_>>(), [&human]);
+        assert!(!c.hold_review(timed, None));
+        c.note_review_sync_offer(timed, false);
+        assert_eq!(c.review_sync_wait(timed).skipped_ticks, 1);
+        c.begin_review_round(|_| false);
+        assert!(c.review_holds().is_empty());
     }
 
     /// 不変条件（D1「run の集合と lease の照合」）: 予約が blocker になるのは、呼び元が渡した実行中の run の鍵に
@@ -1244,11 +1297,12 @@ mod tests {
     }
 
     /// 不変条件: ADR 2026-11-11 D2 の 1〜3・7（field が private、dispatcher の本体を受けない・`dispatcher` module を
-    /// 使わない、field は D1 の表の own-coord-a の 14 件と own-coord-b の 16 件に ADR 2026-12-13-tick-git-nfs-stall §18 の
-    /// `review_sync_runs` を足した 31 件で run の集合を持たない。`#[cfg(test)]` の field は
+    /// 使わない、field は D1 の表（`awaiting_human` は、理由を持つ `review_holds` に広げた。
+    /// ADR 2026-12-16-reviewer-infra-backoff D4）と ADR 2026-12-13-tick-git-nfs-stall §18〜§28 の読みの表だけで
+    /// run の集合を持たない。§28 の `run_prepare` は run 開始前の読みだけを持つ。`#[cfg(test)]` の field は
     /// `dispatcher/tests/structure_guard.rs` の `OWNER_STRUCTS` が数える）、`crate::review` を使わない（review は
     /// dispatcher に依存し、使うと deps.cycle の循環が広がる）。下位 owner（`ProcessTable`・`LivenessWatch`）は
-    /// `ExecutionCoordination` の field としてだけ置き、その field も private で、3 つの struct の field の和が 31 件になる。
+    /// `ExecutionCoordination` の field としてだけ置き、その field も private で、3 つの struct の field の和は下の一覧と完全に一致する。
     /// 既存の試験は振る舞いだけを見るので、field を `pub` に戻しても、method が dispatcher の本体を引数に受けても、
     /// run の表を field に足しても、下位 owner を `ExecutionCoordination` の外に置いても通る。
     #[test]
@@ -1278,7 +1332,6 @@ mod tests {
             [
                 "accepting_new_work",
                 "awaiting_children",
-                "awaiting_human",
                 "browser_ledger",
                 "browser_prereq_rescan",
                 "checking",
@@ -1293,23 +1346,27 @@ mod tests {
                 "max_concurrency",
                 "pending_subjects",
                 "repair_finish",
+                "review_holds",
                 "review_resync_halted",
                 "review_sync_queue",
                 "review_sync_runs",
                 "review_sync_seq",
+                "run_prepare",
                 "run_write_bases",
                 "rx",
                 "stall_watch",
                 "stalled_tasks",
                 "ticks",
+                "tree_child_git",
                 "tx",
                 "write_reservations",
                 "write_set_hold_seq",
                 "write_set_waits",
+                "wu_finish_git",
                 "wu_prepare_failures",
                 "wu_prepare_runs",
             ],
-            "ExecutionCoordination (with its sub-owners) owns the 13 remaining own-coord-a and 16 own-coord-b fields of ADR D1 (the credential wait lives only in the store)"
+            "ExecutionCoordination (with its sub-owners) owns only ADR D1 fields and the declared off-tick read tables (credential waits live in the store)"
         );
         let owner = ["Dis", "patcher"].concat();
         for bad in [

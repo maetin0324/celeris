@@ -71,6 +71,12 @@ fn default_reviewer_tier() -> Tier {
 pub struct ReviewConfig {
     #[serde(default = "default_max_reviewer_retries")]
     pub max_reviewer_retries: u32,
+    /// ADR 2026-12-16-reviewer-infra-backoff D1: その延期の後、次の review を始めるまでの待ち `min(base × 2^(n-1), max)` の base（1 以上）。
+    #[serde(default = "default_reviewer_backoff_base_secs")]
+    pub reviewer_backoff_base_secs: u64,
+    /// 同じ待ちの max（base 以上）。
+    #[serde(default = "default_reviewer_backoff_max_secs")]
+    pub reviewer_backoff_max_secs: u64,
     /// ADR 2026-10-27-review-resync-halt-visible-and-reviewer-reuse D4: 再同期の上限で止めた review を、取り込み先の
     /// 先頭 commit がこの秒数以上古ければ自動で再開する。
     #[serde(default = "default_resync_quiet_secs")]
@@ -85,6 +91,8 @@ impl Default for ReviewConfig {
     fn default() -> Self {
         Self {
             max_reviewer_retries: default_max_reviewer_retries(),
+            reviewer_backoff_base_secs: default_reviewer_backoff_base_secs(),
+            reviewer_backoff_max_secs: default_reviewer_backoff_max_secs(),
             resync_quiet_secs: default_resync_quiet_secs(),
             goal_grader_script: None,
         }
@@ -93,6 +101,14 @@ impl Default for ReviewConfig {
 
 fn default_max_reviewer_retries() -> u32 {
     3
+}
+
+fn default_reviewer_backoff_base_secs() -> u64 {
+    60
+}
+
+fn default_reviewer_backoff_max_secs() -> u64 {
+    600
 }
 
 fn default_resync_quiet_secs() -> u64 {
@@ -162,6 +178,10 @@ impl Config {
             retry_backoff_max: Duration::from_secs(self.retry_backoff_max_secs),
             max_requeues: self.max_requeues,
             max_reviewer_retries: self.review.max_reviewer_retries,
+            reviewer_backoff: task_dispatch::reviewer_backoff::ReviewerBackoff::from_secs(
+                self.review.reviewer_backoff_base_secs,
+                self.review.reviewer_backoff_max_secs,
+            ),
             max_infra_retries: self.dispatch.max_infra_retries,
             min_free_disk_pct: self.dispatch.min_free_disk_pct,
             reviewer_hint: WorkerHint {

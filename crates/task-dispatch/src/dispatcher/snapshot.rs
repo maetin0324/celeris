@@ -199,10 +199,8 @@ impl Dispatcher {
                 .entry(*parent)
                 .or_insert(task_core::TaskWait::DelegatedChildren { task_ids });
         }
-        for id in self.coord.awaiting_human() {
-            waits
-                .entry(id)
-                .or_insert(task_core::TaskWait::ReviewAwaitingHuman);
+        for (id, wait) in self.coord.review_holds() {
+            waits.entry(*id).or_insert_with(|| wait.clone());
         }
         waits
             .into_iter()

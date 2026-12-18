@@ -1468,5 +1468,9 @@ mod tests;
 mod sso_tests;
 
 #[cfg(test)]
+#[path = "browser_login_wait_tests.rs"]
+mod login_wait_tests;
+
+#[cfg(test)]
 #[path = "browser_post_login_tests.rs"]
 pub(crate) mod post_login_tests;

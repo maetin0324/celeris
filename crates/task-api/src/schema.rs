@@ -270,14 +270,9 @@ pub struct ApiV1Schema {
     pub execution_plan_create: task_core::ExecutionPlanSpec,
     /// ADR-0072 D19（Phase E5）: `GET /tasks/{id}/execution` と `GET /metrics/execution`。
     pub task_execution: crate::types::TaskExecutionView,
-    /// ADR-0074 D2.4（Phase F3 途中確認）: `POST /tasks/{id}/execution/phase-gate` の本文（応答は
-    /// `transition_result`）。
-    pub phase_gate: task_ops::phase_gate::PhaseGateRequest,
-    /// ADR-0079 D8（Phase R3b）: `POST /tasks/{id}/execution/plan-gate` の本文（応答は `transition_result`）。
-    pub plan_gate: task_ops::plan_gate::PlanGateRequest,
-    /// ADR-0079 D15（Phase R5b-prep）: `POST /tasks/{id}/tree/adopt` の本文と応答。
-    pub tree_adopt: task_ops::tree_adopt::AdoptRequest,
-    pub tree_adopt_result: task_ops::tree_adopt::AdoptionOutcome,
+    /// 計画と unit への人の操作。
+    #[serde(flatten)]
+    pub plan_operations: PlanOperationsSchema,
     pub execution_metrics: crate::types::ExecutionMetricsSummary,
     /// ADR-0075 D6（Phase G1）: `GET /metrics/scratch`（`celerisctl scratch status --json` と同じ `celeris.scratch-status/1`）。
     pub metrics_scratch: task_ops::daemon::ScratchStatus,
@@ -419,6 +414,22 @@ pub struct ApiV1Schema {
 pub struct DeliverySchema {
     pub delivery_list: crate::types::DeliveryList,
     pub close_prepare_failure: crate::handlers::delivery::ClosePrepareFailureBody,
+}
+
+/// 計画と unit への人の操作の公開型。root に flatten し、既存の JSON の欄名を保つ。
+#[derive(JsonSchema)]
+pub struct PlanOperationsSchema {
+    /// ADR-0074 D2.4（Phase F3 途中確認）: `POST /tasks/{id}/execution/phase-gate` の本文（応答は
+    /// `transition_result`）。
+    pub phase_gate: task_ops::phase_gate::PhaseGateRequest,
+    /// ADR-0079 D8（Phase R3b）: `POST /tasks/{id}/execution/plan-gate` の本文（応答は `transition_result`）。
+    pub plan_gate: task_ops::plan_gate::PlanGateRequest,
+    /// ADR-0079 D15（Phase R5b-prep）: `POST /tasks/{id}/tree/adopt` の本文と応答。
+    pub tree_adopt: task_ops::tree_adopt::AdoptRequest,
+    pub tree_adopt_result: task_ops::tree_adopt::AdoptionOutcome,
+    /// ADR 2026-12-16-blocked-infra-unit-retry D1: `POST /tasks/{id}/work-units/{wu_id}/retry` の本文と応答。
+    pub unit_retry: task_ops::unit_retry::UnitRetryBody,
+    pub unit_retry_result: task_ops::unit_retry::UnitRetryResult,
 }
 
 /// 生成したスキーマ（`serde_json::Value`）。

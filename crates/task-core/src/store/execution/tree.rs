@@ -1,6 +1,6 @@
 use rusqlite::{Connection, params};
 
-use crate::execution_plan::{ExecutionPlanRow, WorkUnitRow, WorkUnitStatus};
+use crate::execution_plan::{ExecutionPlanRow, WorkUnitKind, WorkUnitRow, WorkUnitStatus};
 use crate::model::{Event, Task, TaskId};
 
 use super::checkpoint_window::select_work_unit;
@@ -88,40 +88,8 @@ impl SqliteStore {
         replaces: Option<&str>,
     ) -> Result<bool, StoreError> {
         self.write_tx(|tx| {
-            let Some(parent) = Self::get_locked(tx, parent_id)? else {
-                return Ok(false);
-            };
-            if parent.status.is_terminal() || child.parent_id != Some(parent_id) {
-                return Ok(false);
-            }
-            let Some(current) = select_work_unit(tx, &unit.id, parent_id)? else {
-                return Ok(false);
-            };
-            let expected = match replaces {
-                None => current.status == WorkUnitStatus::Ready && current.child_task_id.is_none(),
-                Some(prev) => {
-                    current.status == WorkUnitStatus::Running
-                        && current.child_task_id.as_deref() == Some(prev)
-                }
-            };
-            if !expected || current.kind != crate::execution_plan::WorkUnitKind::Task {
-                return Ok(false);
-            }
-            Self::insert_tx(tx, child)?;
-            Self::append_event_tx(
-                tx,
-                child.id,
-                &Event::Created {
-                    task: Box::new(child.clone()),
-                    origin: Some(crate::model::CreatedOrigin::PlanUnit),
-                    created_by: Some(crate::DAEMON_ACTOR.to_string()),
-                },
-            )?;
-            Self::update_work_unit_tx(tx, &unit)?;
-            for ev in &parent_events {
-                Self::append_event_tx(tx, parent_id, ev)?;
-            }
-            Ok(true)
+            let by = crate::DAEMON_ACTOR;
+            tree_child_create_tx(tx, parent_id, child, &unit, &parent_events, replaces, by)
         })
     }
 
@@ -248,7 +216,7 @@ impl SqliteStore {
         };
         if current.status != expect_unit_status
             || current.child_task_id.is_some()
-            || current.kind != crate::execution_plan::WorkUnitKind::Task
+            || current.kind != WorkUnitKind::Task
         {
             return Ok(false);
         }
@@ -266,4 +234,41 @@ impl SqliteStore {
         Self::apply_tree_adoption_tx(tx, &adoption)?;
         Ok(true)
     }
+}
+
+/// [`SqliteStore::tree_child_create`] の本体（呼び出し側の IMMEDIATE transaction `tx` の中）。人の `blocked(infra)` の unit の
+/// やり直し（`task_ops::unit_retry`）は、unit を `running` に戻した後に同じ transaction で呼ぶ。`SqliteStore` の method にしない理由は
+/// `judged.rs` の module doc と同じ（method の数）。`created_by` は子の `Created.created_by`（作った主体。daemon の tick は
+/// [`crate::DAEMON_ACTOR`]）。
+pub fn tree_child_create_tx(
+    tx: &Connection,
+    parent_id: TaskId,
+    child: &Task,
+    unit: &WorkUnitRow,
+    parent_events: &[Event],
+    replaces: Option<&str>,
+    created_by: &str,
+) -> Result<bool, StoreError> {
+    let parent = SqliteStore::get_locked(tx, parent_id)?.filter(|p| !p.status.is_terminal());
+    let current =
+        select_work_unit(tx, &unit.id, parent_id)?.filter(|u| u.kind == WorkUnitKind::Task);
+    let expected = current.is_some_and(|u| match replaces {
+        None => u.status == WorkUnitStatus::Ready && u.child_task_id.is_none(),
+        prev => u.status == WorkUnitStatus::Running && u.child_task_id.as_deref() == prev,
+    });
+    if parent.is_none() || !expected || child.parent_id != Some(parent_id) {
+        return Ok(false);
+    }
+    SqliteStore::insert_tx(tx, child)?;
+    let created = Event::Created {
+        task: Box::new(child.clone()),
+        origin: Some(crate::model::CreatedOrigin::PlanUnit),
+        created_by: Some(created_by.to_string()),
+    };
+    SqliteStore::append_event_tx(tx, child.id, &created)?;
+    SqliteStore::update_work_unit_tx(tx, unit)?;
+    for ev in parent_events {
+        SqliteStore::append_event_tx(tx, parent_id, ev)?;
+    }
+    Ok(true)
 }

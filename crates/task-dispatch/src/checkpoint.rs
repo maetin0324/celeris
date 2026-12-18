@@ -28,6 +28,59 @@ pub fn gather_repo_facts(
     gather_repo_facts_from(cwd, branch, None)
 }
 
+/// ADR 2026-12-13-tick-git-nfs-stall §28 付記 review-repair: 最終 review の不合格の修復の objective に載せる diff_stat を
+/// 読む作業ツリーと branch。tick（`spawn_review`）が DB と path から決め（git なし）、review の非同期 task が
+/// [`RepairFactsSite::read`] で読む（判定の適用の tick は git を起こさない）。
+#[derive(Debug, Clone, Default)]
+pub struct RepairFactsSite {
+    cwd: Option<std::path::PathBuf>,
+    branch: String,
+}
+
+impl RepairFactsSite {
+    /// 以前の `try_review_repair` と同じ選び方（先頭の repo の作業ツリーと branch。無ければ空で、読みは `None`）。
+    pub fn of(workspaces: Option<&task_worker::TaskWorkspaces>) -> Self {
+        RepairFactsSite {
+            cwd: workspaces.and_then(|w| w.cwd()).map(Path::to_path_buf),
+            branch: (workspaces.and_then(|w| w.repos.first()))
+                .and_then(|r| r.branch())
+                .unwrap_or_default()
+                .to_string(),
+        }
+    }
+
+    /// 段の統合の検査の修復の材料（ADR 2026-12-13-tick-git-nfs-stall §28 付記 phase-health）。以前の
+    /// `schedule_integration_check_repair` と同じ選び方（先頭の git の repo の作業ツリーと branch。無ければ空で、読みは `None`）。
+    /// 統合の開始の tick が決め、統合の非同期 task が [`RepairFactsSite::read`] で読む。
+    pub fn of_first_git_repo(workspaces: &task_worker::TaskWorkspaces) -> Self {
+        let repo = workspaces.repos.iter().find(|r| r.is_git());
+        RepairFactsSite {
+            cwd: repo.map(|r| r.dir.clone()),
+            branch: repo
+                .and_then(|r| r.branch())
+                .unwrap_or_default()
+                .to_string(),
+        }
+    }
+
+    /// 判定の適用が修復を試みうる review（`needed`。修復できる種類の task で、不合格の判定があるか reviewer が判定
+    /// できなかった）だけ [`gather_repo_facts`] を読み、diff_stat を返す。git は `task_ops::changes` の上限つき起動で、
+    /// 読めない・打ち切りは `None`（以前と同じく objective に diff_stat を載せない）。読みは blocking の thread で行う。
+    pub async fn read(self, needed: bool) -> Option<String> {
+        if !needed {
+            return None;
+        }
+        tokio::task::spawn_blocking(move || {
+            gather_repo_facts(self.cwd.as_deref(), &self.branch)
+                .0
+                .map(|r| r.diff_stat)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+}
+
 /// ADR-0074 D1.6（Phase F2b）: `base` を明示する版（v2 の WU は WU の `base_commit` を base にする。
 /// `None` なら従来どおり既定のブランチとの merge-base）。
 pub fn gather_repo_facts_from(

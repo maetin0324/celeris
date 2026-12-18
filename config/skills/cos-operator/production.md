@@ -23,8 +23,10 @@
   `verify.json.ok` と `live_ok` を確かめた後だけ、`/cos/operations` で `POST /api/v1/releases/<sha12>/promote`
   （`release.promote`、監査付きの外部効果）を送る。
 - selfdeploy.md §5 rollback・§5b relocate-db・§7「禁止」は、人が人だけに限定した本番操作である。
-  `promote.sh`・`rollback.sh`・`install-units.sh` の直接実行、`systemctl`、本番 config の編集は **CoS もしない**。必要なら運用者向け task を起票し、コマンドと確認方法を「運用者の作業」に分ける。
-  人には web でできる判断・承認だけを依頼する（[explaining.md](explaining.md)）。人だけの実行認可は task 起票で解除されない。
+  `promote.sh`・`rollback.sh`・`install-units.sh` の直接実行、`systemctl`、本番 config の編集は **CoS もしない**。必要なら受信箱の件を
+  `escalation.to = "operator"` で外部の運用者の経路に残し（skill `cos-inbox-triage` §6）、返事ではコマンドと確認方法を「運用者の作業」に分ける。
+  運用者向けの task は起票しない。人には web でできる判断・承認だけを依頼する（[explaining.md](explaining.md)）。人だけの実行認可は
+  operator の経路でも解除されない。
 - その他の運用手順は [docs/ops/](../../../docs/ops/) の各文書（例: 受信箱・通知の設定は
   [inbox-notifications.md](../../../docs/ops/inbox-notifications.md)）に従う。手順書に「人が実行」とあるものも
   実行制約を守り、運用者の作業として分ける。

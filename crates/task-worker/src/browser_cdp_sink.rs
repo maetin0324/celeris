@@ -45,7 +45,13 @@ const MAX_FRAME: usize = 65536;
 /// Bound on one CDP message read from the browser pipe. Screenshots and large DOM/AX trees are
 /// single messages well above the sink bound (ADR 2026-10-09 credential username / post-login D2-6).
 const MAX_CDP_MESSAGE: usize = 64 << 20;
-const TIMEOUT: Duration = Duration::from_secs(5);
+/// Bound on one controller command's CDP reply (outside a trusted login's document wait).
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
+/// ADR-0109: a trusted login's password document must appear within this long of the navigation's
+/// start. While the login waits for that document, a controller reply may take until then
+/// (ADR 2026-12-16-trusted-login-navigation-reply-wait D1): Chrome answers `Page.navigate` only
+/// after the login server's response arrives. Shared by the daemon and launcher paths.
+pub const LOGIN_NAVIGATION_TIMEOUT: Duration = Duration::from_secs(15);
 /// 付記 2026-10-10i: how long an agent command (and its post-login checks) may wait for Chrome.
 /// While a page waits for a navigation's response (a slow PDF), Chrome answers commands on that
 /// page only after the response arrives; 5 s failed a download click on a slow server.
@@ -1200,12 +1206,13 @@ impl CdpController {
         // 付記 2026-10-10i: what Chrome announced while this reply was awaited (fixed tokens,
         // recorded only if the wait times out).
         let mut seen: Vec<&'static str> = Vec::new();
-        let deadline = std::time::Instant::now() + timeout;
+        // ADR 2026-12-16-trusted-login-navigation-reply-wait D1: while the trusted login waits for
+        // its document, its own deadline bounds every reply (not the shorter of it and 5 s).
         let deadline = self
             .login_navigation
             .as_ref()
             .filter(|nav| nav.waiting)
-            .map_or(deadline, |nav| deadline.min(nav.deadline));
+            .map_or_else(|| std::time::Instant::now() + timeout, |nav| nav.deadline);
         loop {
             if std::time::Instant::now() >= deadline {
                 self.record_reply_timeout(&seen);
@@ -1237,13 +1244,14 @@ impl CdpController {
                 events: nix::libc::POLLIN,
                 revents: 0,
             };
+            // The deadline alone bounds a quiet wait (a login page that answers late sends nothing).
             // SAFETY: pollfd points to one valid descriptor and structure.
             if unsafe {
                 nix::libc::poll(
                     &mut pollfd,
                     1,
-                    timeout
-                        .min(deadline.saturating_duration_since(std::time::Instant::now()))
+                    deadline
+                        .saturating_duration_since(std::time::Instant::now())
                         .as_millis() as i32,
                 )
             } <= 0

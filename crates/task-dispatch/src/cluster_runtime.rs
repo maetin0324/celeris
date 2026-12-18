@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 use task_core::cluster_job::{self, ClusterJobWait};
 use task_core::{Event, SqliteStore, StoreError, TaskId, WorkspaceMode};
 use task_worker::{SshSettings, SyncMode};
+
+use crate::offtick_answers::{OffTickAnswers, OffTickJob};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -515,6 +517,35 @@ pub(crate) struct ClusterInputs<'a> {
     /// 単調時計（試験は差し替える）。
     pub(crate) clock: &'a dyn Fn() -> Instant,
     pub(crate) last_tick_gap_ms: u64,
+    /// ADR 2026-12-13-tick-git-nfs-stall §31: 新しい生存確認を起こしてよいか（instance が新しい仕事を受ける間だけ真。
+    /// draining の instance は走っている確認の答えを拾うだけ）。
+    pub(crate) start_checks: bool,
+    /// §24: 起こした確認の worker の終わりをその場で待つか（本番は常に偽。試験の既定は真）。
+    pub(crate) wait_here: bool,
+}
+
+/// ADR 2026-12-13-tick-git-nfs-stall §31: 1 つのクラスタの master の生存確認（`ssh -O check`）。tick の外の worker
+/// （[`OffTickAnswers`]、鍵はクラスタ id）が走らせ、答え（生きているか）を次の tick が拾う。
+#[derive(Clone)]
+pub(crate) struct LivenessCheck {
+    ssh_command: Vec<String>,
+    host: String,
+    probe: ClusterLivenessProbe,
+}
+
+/// 同じ確認か（probe の差し替えは仕事を変えない: 走っている確認の答えをそのまま使う）。
+impl PartialEq for LivenessCheck {
+    fn eq(&self, other: &Self) -> bool {
+        self.ssh_command == other.ssh_command && self.host == other.host
+    }
+}
+
+impl OffTickJob for LivenessCheck {
+    const WHAT: &'static str = "cluster_liveness";
+    type Answer = bool;
+    fn run(&self) -> bool {
+        (self.probe)(&self.ssh_command, &self.host)
+    }
 }
 
 /// ADR-0090 D2: wait ごとの poll の受け口の状態。
@@ -536,8 +567,10 @@ pub struct ClusterRuntime {
     cluster_cooldown: HashMap<String, Instant>,
     /// ADR-0018 D2: 直近の `ssh -O check` の結果（クラスタ id → 多重接続があるか）。`refresh_cluster_liveness` が埋める。
     cluster_connected: HashMap<String, bool>,
-    /// ADR-0023 D1: 最後に `ssh -O check` を回した時刻（`CLUSTER_LIVENESS_INTERVAL` に 1 回だけ回す）。
+    /// ADR-0023 D1: 最後に `ssh -O check` を起こした時刻（`CLUSTER_LIVENESS_INTERVAL` に 1 回だけ起こす）。
     last_cluster_liveness: Option<Instant>,
+    /// ADR 2026-12-13-tick-git-nfs-stall §31: クラスタごとの生存確認の worker と答え（クラスタごとに高々 1 本。process の中だけ）。
+    liveness_checks: OffTickAnswers<String, LivenessCheck>,
     /// ADR-0053 Phase 84b: `refresh_cluster_liveness` が使う「master 生存」判定フック。既定は本物の
     /// `control_master_alive_blocking`（`ssh -O check`）。テストは `set_cluster_liveness_probe` で
     /// 偽物に差し替え、実機の ssh 状態に依存しないようにする。
@@ -625,6 +658,7 @@ impl ClusterRuntime {
             cluster_cooldown: HashMap::new(),
             cluster_connected: HashMap::new(),
             last_cluster_liveness: None,
+            liveness_checks: OffTickAnswers::default(),
             cluster_liveness_probe: Arc::new(|ssh_command: &[String], host: &str| {
                 task_worker::control_master_alive_blocking(ssh_command, host)
             }),
@@ -1067,9 +1101,14 @@ impl ClusterRuntime {
         Some(run_cluster_hooks_off_async(move || connector(&id, &host)))
     }
 
-    /// ADR-0018 D2: 設定の全クラスタについて、多重接続の有無を 1 tick に 1 回調べる（`ssh -O check` は unix ソケットを
-    /// 見るだけで即座に返る。ネットワークにも認証にも触れない）。結果は dispatch の判断とスナップショットの `connected` に使う。
-    /// 接続が戻っていれば cooldown を解く（人がログインし直したら、次の tick から再開できるように）。
+    /// ADR-0018 D2: 設定の全クラスタについて、多重接続の有無を調べる（`ssh -O check`）。結果は dispatch の判断と
+    /// スナップショットの `connected` に使う。接続が戻っていれば cooldown を解く（人がログインし直したら、次の tick から
+    /// 再開できるように）。
+    ///
+    /// ADR 2026-12-13-tick-git-nfs-stall §31: `ssh -O check` は tick の外の worker が走らせる（master が固まると返らない。
+    /// 本番 2026-12-17 の tick の段 `cluster` が 14〜20 秒）。tick は `CLUSTER_LIVENESS_INTERVAL` ごとに確認を起こし
+    /// （instance が新しい仕事を受ける間だけ）、終わった確認の答えを拾って今までと同じ記録と遷移にする。確認が走っている
+    /// クラスタには新しい確認を起こさず、前の答えのまま扱う。一度も答えの無いクラスタは `connected` が `None` のまま。
     pub(crate) fn refresh_cluster_liveness(&mut self, cx: &ClusterInputs<'_>) {
         // ADR-0041 D5 / Phase 66c: `--mode verify` は「migrations、API と `smoke` の煙試験だけ。他の
         // dispatch も裏方の仕事も無い」（`cx.verify_smoke` が `--mode verify` の煙試験だけを
@@ -1085,12 +1124,13 @@ impl ClusterRuntime {
         // ADR-0023 D1: tick ごとではなく 5 秒に 1 回。外れた判定で dispatch しても、ssh が 255 を返して
         // 供給側失敗（attempts を消費しない cooldown）になるだけなので、多少古くても困らない。
         let now = (cx.clock)();
-        if let Some(last) = self.last_cluster_liveness
-            && now.duration_since(last) < CLUSTER_LIVENESS_INTERVAL
-        {
-            return;
+        let due = cx.start_checks
+            && self
+                .last_cluster_liveness
+                .is_none_or(|last| now.duration_since(last) >= CLUSTER_LIVENESS_INTERVAL);
+        if due {
+            self.last_cluster_liveness = Some(now);
         }
-        self.last_cluster_liveness = Some(now);
         let ssh_command = SshSettings::new("", "", "/").ssh_command;
         let mut specs: Vec<(String, String, u64)> = cx
             .clusters
@@ -1099,7 +1139,24 @@ impl ClusterRuntime {
             .collect();
         specs.sort();
         for (id, host, liveness_probe_secs) in specs {
-            let mut alive = (self.cluster_liveness_probe)(&ssh_command, &host);
+            // §31: 走っている（か答えの残る）確認は毎 tick 拾いに行き、新しい確認は間隔ごとにだけ起こす。
+            if !due && !self.liveness_checks.holds(&id) {
+                continue;
+            }
+            let check = LivenessCheck {
+                ssh_command: ssh_command.clone(),
+                host: host.clone(),
+                probe: self.cluster_liveness_probe.clone(),
+            };
+            let mut alive = match self.liveness_checks.take_or_start(&id, check, cx.wait_here) {
+                Some(Ok(alive)) => alive,
+                // 起こした、または走っている: 前の答えのまま（次の tick で拾う）。
+                None => continue,
+                Some(Err(error)) => {
+                    tracing::warn!(cluster = %id, %host, %error, "cluster liveness check did not run; keeping the last state");
+                    continue;
+                }
+            };
             let mut change = ClusterConnChange::Checked;
             if !alive {
                 // `-O check` が落ちた: probe の途中経過は捨てる（次に繋がったら数え直す）。
@@ -1439,14 +1496,18 @@ impl ClusterRuntime {
         {
             return;
         }
-        self.last_cluster_tunnel_refresh = Some(now_instant);
-
+        // ADR 2026-12-13-tick-git-nfs-stall §31: 生存確認の答えがまだ無いクラスタ（起動の直後）は見送る（死んだと読んで
+        // 鍵認証の再接続や「ログインが要る」を起こさない）。答えのあるクラスタが無ければ間引きの時刻も進めない。
         let mut specs: Vec<ClusterSpec> = cx
             .clusters
             .values()
-            .filter(|c| !c.forwards.is_empty())
+            .filter(|c| !c.forwards.is_empty() && self.cluster_connected.contains_key(&c.id))
             .cloned()
             .collect();
+        if specs.is_empty() {
+            return;
+        }
+        self.last_cluster_tunnel_refresh = Some(now_instant);
         specs.sort_by(|a, b| a.id.cmp(&b.id));
 
         for spec in specs {
@@ -1792,8 +1853,8 @@ mod structure_guard_tests {
             }
         }
         assert_eq!(
-            fields, 25,
-            "ClusterRuntime owns the 25 cluster/tunnel fields"
+            fields, 26,
+            "ClusterRuntime owns the 26 cluster/tunnel fields"
         );
         let owner = ["Dis", "patcher"].concat();
         for bad in [

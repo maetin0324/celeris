@@ -31,7 +31,7 @@ impl GitGate {
         let fifo = dir.path().join("gate");
         nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
         let script = format!(
-            "#!/bin/sh\ncase \" $* \" in *\" {pattern} \"*) if [ -e '{armed}' ]; then : > '{marks}/blocked.'$$; read _line < '{fifo}'; fi ;; esac\nexec '{real}' \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *\" {pattern} \"*) if [ -e '{armed}' ]; then echo \"$*\" > '{marks}/blocked.'$$; read _line < '{fifo}'; fi ;; esac\nexec '{real}' \"$@\"\n",
             armed = dir.path().join("armed").display(),
             marks = dir.path().display(),
             fifo = fifo.display(),
@@ -63,6 +63,11 @@ impl GitGate {
         std::fs::write(self.dir.path().join("armed"), b"").unwrap();
     }
 
+    /// 以後の git を止めない（止まっている git はそのまま）。
+    pub(super) fn disarm(&self) {
+        std::fs::remove_file(self.dir.path().join("armed")).unwrap();
+    }
+
     /// `arm` の後に止まった（止まっている）git の数（出来事待ちに使う）。
     pub(super) fn blocked(&self) -> usize {
         std::fs::read_dir(self.dir.path())
@@ -72,6 +77,25 @@ impl GitGate {
                     .is_ok_and(|e| e.file_name().to_string_lossy().starts_with("blocked."))
             })
             .count()
+    }
+
+    /// `arm` の後に止まった（止まっている）git の引数（印の file に残した `$*`。どの git が止まったかを確かめる）。
+    pub(super) fn blocked_args(&self) -> Vec<String> {
+        std::fs::read_dir(self.dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("blocked."))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .map(|s| s.trim().to_string())
+            .collect()
+    }
+
+    /// `kill(1)` を何もしない物に差し替える。上限つきの起動（`task_ops::changes::run`）の SIGKILL が届かず、止まった git は NFS の
+    /// D state の git と同じく `KILL_GRACE` の後に切り離される（§16）。
+    pub(super) fn ignore_kill(&self) {
+        let kill = self.dir.path().join("kill");
+        std::fs::write(&kill, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&kill, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// 止まっている（これから止まる）git を `n` 本通す。
@@ -95,11 +119,20 @@ impl Drop for GitGate {
 /// `tick` を 1 回呼ぶ。`OBSERVE` を過ぎても返らなければ、tick が返るまで `OBSERVE` ごとに gate を 1 本開けて tick を返させ
 /// （同じ tick が止まる git を 2 本以上待っても試験が終わる）、`true`（tick が git を待った）を返す。
 pub(super) fn tick_waited_for_git(d: &mut Dispatcher, gate: &GitGate) -> bool {
+    tick_waited_longer_than(d, gate, OBSERVE)
+}
+
+/// [`tick_waited_for_git`] の観測の上限を `observe` にした形（上限つきの git を tick が待つ所は、その上限より長く観測する）。
+pub(super) fn tick_waited_longer_than(
+    d: &mut Dispatcher,
+    gate: &GitGate,
+    observe: Duration,
+) -> bool {
     let mut opener = gate.pipe.try_clone().unwrap();
     let (done, finished) = channel::<()>();
     let watchdog = std::thread::spawn(move || {
         let mut waited = false;
-        while let Err(RecvTimeoutError::Timeout) = finished.recv_timeout(OBSERVE) {
+        while let Err(RecvTimeoutError::Timeout) = finished.recv_timeout(observe) {
             let _ = writeln!(opener, "open");
             waited = true;
         }

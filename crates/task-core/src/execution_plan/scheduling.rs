@@ -433,6 +433,13 @@ impl WorkUnitRow {
         self.lease_run_id = None;
         self.lease_expires_at = None;
     }
+
+    /// `units` のうち run `run_id` を走らせている unit（`running` で `last_run_id` が `run_id`。run の終わりを確定する unit）。
+    pub fn running(units: Vec<Self>, run_id: &str) -> Option<Self> {
+        units.into_iter().find(|u| {
+            u.status == WorkUnitStatus::Running && u.last_run_id.as_deref() == Some(run_id)
+        })
+    }
 }
 
 /// ADR-0074 付記（2026-12-12）: `Event::RepairScheduled.unit`。daemon が計画の版の外で足した repair WU の行のうち、events の他の

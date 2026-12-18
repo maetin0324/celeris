@@ -1930,8 +1930,8 @@ mod needed_before_hold_race;
 mod needed_before_hold_tick_race;
 
 /// ADR-0079 付記（2026-12-10）1.・3. の表の 13・14: run の終わりと子の done の写しの止めの判定の読みと書き込みの間に別の thread
-/// が決定を commit する競合。
-mod needed_before_hold_settle_race;
+/// が決定を commit する競合。`commit_decision` は ADR 2026-12-13-tick-git-nfs-stall §30 の試験（`tick_git_stall_wu_finish.rs`）も使う。
+pub(super) mod needed_before_hold_settle_race;
 
 /// ADR-0079 付記（2026-12-10）1.: transaction の外で読んだ unit の行を書く writer（credential の再開・昇格・回答の再開・統合の
 /// 昇格と repair）の読みと書き込みの間に、API の replan がその unit の行を変える競合（古い行の書き戻し）。

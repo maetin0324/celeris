@@ -13,6 +13,20 @@ use task_ops::tree::{
 pub(super) mod plan_adoption;
 
 impl Dispatcher {
+    /// `run_id` が planner として起きた run か（`WorkerStarted` の role。計画の無い task の run の完了の振り分けに使う）。
+    pub(super) fn started_as_planner(
+        &self,
+        task_id: TaskId,
+        run_id: &str,
+    ) -> Result<bool, DispatchError> {
+        Ok(self.store.events_for(task_id)?.iter().any(|(_, e)| {
+            matches!(
+                e,
+                Event::WorkerStarted { run_id: r, role: Some(RunRole::Planner), .. } if r == run_id
+            )
+        }))
+    }
+
     /// ADR-0072 D14（Phase E3）: task-local な planner run の終わり方を判定する。`current_wu` が無い
     /// （計画がまだ無い）Task の `RunRole::Planner` run はすべてここを通る。
     ///

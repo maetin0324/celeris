@@ -280,7 +280,7 @@ async fn a_silent_failing_scope_check_gets_a_hint_in_its_detail() {
     assert!(results.iter().all(|(pass, _)| !pass), "{results:?}");
     let run = super::super::work_units::WorkUnitCheckRun {
         checks,
-        results,
+        results: Ok(results),
         cwd: ws_dir.path().to_path_buf(),
     };
     let done: Result<RunOutcome, AdapterError> = Ok(RunOutcome {

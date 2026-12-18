@@ -106,3 +106,9 @@ rollback が止まると本番を戻せない。この写しは捨てる DB の�
   （本物の promote.sh・rollback.sh を一時 DB で走らせる）。書き込みと打ち切りの時点は backup API の progress の callback で決める。
   `crates/celeris/tests/cos_delivery_suite/deployment_backup.rs` が起こすので、celeris を対象にする test-affected と
   release gate の nextest で走る。
+
+## 付記 2026-12-16（試験の経路）
+
+上の「`crates/celeris/tests/cos_delivery_suite/deployment_backup.rs` が起こす」は、
+[ADR 2026-12-16-selfdeploy-tests-run-from-cargo](2026-12-16-selfdeploy-tests-run-from-cargo.md) で `crates/celeris/tests/selfdeploy_scripts.rs`
+に替わった（`scripts/selfdeploy/tests/` の全 script を 1 本 1 試験で起こす）。test-affected は `scripts/selfdeploy/` の変更でもこの試験を選ぶ。

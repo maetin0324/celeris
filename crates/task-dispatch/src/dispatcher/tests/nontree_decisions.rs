@@ -609,7 +609,8 @@ async fn nontree_waits_for_job_and_answer(job_first: bool) {
     // key は `atomic`。
     let adapter = Arc::new(WaitDecisionAdapter::new(String::new(), "atomic", "self"));
     let mut d = tree_dispatcher(&store, adapter.clone());
-    d.set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
+    d.cluster()
+        .set_cluster_liveness_probe(Arc::new(|_: &[String], _: &str| true));
     d.config.clusters.insert(
         "sirius".into(),
         cluster(ClusterJobWaitLimits::new(30, 7200)),

@@ -5,7 +5,8 @@
 - 状態: **Accepted**（人間の決定 H1 / H5〜H7。celeris 側の ADR-0013、GUI 側の ADR-GUI-0001）。改訂日 2026-09-14
 - 改訂: 2026-12-17（ADR 2026-12-16-objective-decision-loop D5・付記 A12-6）— **追加。v1 のまま**。`GET /inbox/items`・`GET /inbox/items/{id}` の
   各件（API の型 `InboxItem`）に `route`（`escalation`|`fallback`|`operator`|null）・`urgency`（`daily`|`immediate`|null）・`digest_at`（RFC 3339|null）を
-  足した（§3.130 の「受信箱の件の経路」）。`ApiSettings.notify_digest_schedule`（`[notify] digest_schedule`）を celeris が渡す。
+  足した（§3.130 の「受信箱の件の経路」）。celeris は `[notify] digest_schedule` を `ApiSettings.notify`（`NotifySettings` の `digest_schedule`）で渡し、
+  `ApiState` は `notify: NotifyState` の `digest_schedule`（`CronSchedule`）に読む。
 - 改訂: 2026-12-17（ADR 2026-12-16-objective-decision-loop D2・付記 A1）— **追加。v1 のまま**。エンドポイント 77r `POST /objectives/decide`
   （CoS operation `objective.decide` だけ。直接の呼び出しは 403）を足した（§3.129b）。`POST /tasks`・`POST /tasks/{id}/retry` の `idempotency_key` は
   接頭辞 `objective:` を 400 で断る（§3.4）。

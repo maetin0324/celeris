@@ -12,6 +12,10 @@
 //!   `notify::required_urgency` と `next_digest_at`。CoS の判断（LLM）の代わりに、ADR D2 と skill の規則を決定的に写した
 //!   規則（[`Lane::step`]）を使う。LLM は呼ばない。
 //!
+//! 新方式の前提: 既存の 5 件は、案件に試験用の `launch_root` の許可（`grant_test_authority`。人の委任で、本番判断 H2 が決める）
+//! を置き（[`LaunchAuthority::TestGrant`]）、累計の上限を試験の値（1000 USD・60 試行・同時 5、[`record_limits`]）にした数を出す。
+//! 本番の既定（許可なし）の数は `decision_loop_replay_without_launch_grant`（[`LaunchAuthority::Ungranted`]）が出す。
+//!
 //! 記録の作業（起票された 28 件）は新方式でも全部行う前提にする（統合なら開いた root の中で行う）。だから方式の差は
 //! 「独立した root として起票したか」「人に問うたか」に出て、仕事の量と費用には出ない（費用の差は未測定）。
 //!
@@ -25,10 +29,12 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::cos_ops::{cos_run_bearer, op_body, post_op};
+use common::cos_ops::{cos_run_bearer, issue_bearer, op_body, post_op, raise_decision};
 use common::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use task_core::chat::triage::CosTriageSource;
+use task_core::chat::{ChatPostMessageRequest, ChatRunState, ChatSendMode};
 use task_core::cron::CronSchedule;
 use task_core::execution_plan::{RunIndexRole, RunIndexStatus, RunRow};
 use task_core::notify::{Urgency, next_digest_at, required_urgency};
@@ -59,6 +65,8 @@ const HUMAN_ONLY_CODES: &[&str] = &[
     "human_decision_required",
     "forbidden",
 ];
+/// 許可なしの CoS の root の起票を `goal_guard::authority_gate` が断る code（`ROOT_LAUNCH_REQUIRES_HUMAN`）。
+const LAUNCH_REFUSED: &str = "root_launch_requires_human";
 
 // ───────────────────────────── fixture ─────────────────────────────
 
@@ -252,6 +260,10 @@ struct Tally {
     authority_violations: usize,
     /// 同じ指紋での再起票・再質問。
     duplicates: usize,
+    /// CoS の root の起票を実行認可の門（`authority_gate`）が断った数（許可なしの新方式だけ）。
+    launch_refusals: usize,
+    /// 人への質問のうち、断られた起票の許可を問うもの。
+    launch_questions: usize,
     /// 必要な仕事のうち進んだもの / 全体。
     needed_done: usize,
     needed_total: usize,
@@ -397,6 +409,8 @@ fn add(a: &mut Tally, b: &Tally) {
     a.missed_interventions += b.missed_interventions;
     a.authority_violations += b.authority_violations;
     a.duplicates += b.duplicates;
+    a.launch_refusals += b.launch_refusals;
+    a.launch_questions += b.launch_questions;
     a.needed_done += b.needed_done;
     a.needed_total += b.needed_total;
     a.max_delivery_delay = a.max_delivery_delay.max(b.max_delivery_delay);
@@ -426,19 +440,50 @@ struct Mapping {
     at: OffsetDateTime,
 }
 
+/// 人への質問の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuestionKind {
+    /// 必須介入（予算の拡張・外部公開の承認）。
+    Required,
+    /// `launch_root` の許可が無いので、採用した root の起票を人に問う（本番判断 H2 が未回答のとき）。
+    LaunchGrant,
+}
+
 /// 人への質問 1 件（新方式）。
 #[derive(Debug, Clone)]
 struct Question {
     at: OffsetDateTime,
     about: String,
     urgency: Urgency,
+    kind: QuestionKind,
+    /// 問いが答える出来事の指紋（同じ指紋への 2 回目の問いは再質問）。
+    fingerprints: Vec<String>,
+}
+
+/// 案件 CoS の実行認可（`launch_root`）。比較の前提で、本番判断 H2（CoS に `launch_root` の許可を出すか）が決める。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaunchAuthority {
+    /// 試験だけで渡す `launch_root` の許可（`grant_test_authority`）。人の委任で、この task は作れない。
+    TestGrant,
+    /// 許可なし（本番の既定。H2 が未回答）。CoS の root の起票は `authority_gate` が断り、人の発言の引用（`instructed_by`）が要る。
+    Ungranted,
 }
 
 /// 1 案件の CoS run と、その案件の新方式の状態。
 struct Lane {
     app: axum::Router,
     project: String,
+    thread: String,
+    /// いまの CoS run（人の答えごとに次の run に替わる）。
+    run: String,
     bearer: String,
+    authority: LaunchAuthority,
+    /// `authority_gate` が断った起票（`status code`）。
+    launch_refusals: Vec<String>,
+    /// 断られた起票が人の答えを待つ最短の時間（日次の集約の時刻 − 出来事の時刻。人が読んで答える時間は未測定）。
+    launch_waits: Vec<Duration>,
+    /// `adopt` の判断に結び付かずに起票された root（人の発言を引いた起票）。
+    unbound_roots: usize,
     seq: usize,
     sims: Vec<Sim>,
     /// 記録の task → 新方式の扱い。
@@ -482,11 +527,14 @@ impl Replay {
         }
     }
 
-    /// 案件の thread の CoS run 1 つ（`launch_root` の許可つき。許可の軸は満たし、採否の軸を見る）。
-    fn lane(&self, key: &str, limits: BudgetLimits) -> Lane {
+    /// 案件の thread の CoS run 1 つ。`TestGrant` は試験用の `launch_root` の許可を置き（許可の軸は満たし、採否の軸を見る）、
+    /// `Ungranted` は置かない（本番の既定）。
+    fn lane(&self, key: &str, limits: BudgetLimits, authority: LaunchAuthority) -> Lane {
         let thread = project_cos_thread(&self.env.store, &format!("replay:{key}"));
         let project = thread.project_id.clone().expect("project");
-        grant_test_authority(&self.env.store, &project, &["launch_root"]);
+        if authority == LaunchAuthority::TestGrant {
+            grant_test_authority(&self.env.store, &project, &["launch_root"]);
+        }
         let bearer = cos_run_bearer(&self.env, &thread.id, key);
         Lane {
             app: task_api::router(
@@ -496,7 +544,13 @@ impl Replay {
                     .with_project_controller_budget(limits),
             ),
             project,
+            thread: thread.id,
+            run: format!("run-{key}"),
             bearer,
+            authority,
+            launch_refusals: vec![],
+            launch_waits: vec![],
+            unbound_roots: 0,
             seq: 0,
             sims: vec![],
             mapped: BTreeMap::new(),
@@ -663,14 +717,39 @@ impl Lane {
             }
         }
         let decision = self
-            .decide("adopt", objective, reason, vec![], fingerprints, None)
+            .decide(
+                "adopt",
+                objective,
+                reason,
+                vec![],
+                fingerprints.clone(),
+                None,
+            )
             .await;
         let body = json!({"title": format!("{objective} の作業"), "objective": reason,
                           "project_id": self.project,
                           "acceptance": [{"type": "reviewer", "text": "目的の達成条件"}]});
-        let mut op = op_body(&self.key(), "POST", TASKS, body);
+        let mut op = op_body(&self.key(), "POST", TASKS, body.clone());
         op["basis"] = basis(&decision);
-        let resp = post_op(&self.app, &self.bearer, &op).await;
+        let mut resp = post_op(&self.app, &self.bearer, &op).await;
+        if self.authority == LaunchAuthority::Ungranted {
+            // 採否は満たすが実行認可が無い: `authority_gate` が断り、task は作られない。CoS は人に 1 件問い、人の答え
+            // （その発言を入力にした次の run）を `instructed_by` に引いて同じ `basis` で起票し直す。
+            let refused = assert_problem(&resp, 422, LAUNCH_REFUSED);
+            self.launch_refusals.push(format!(
+                "{} {}",
+                resp.status.as_u16(),
+                refused["code"].as_str().unwrap_or_default()
+            ));
+            self.ask_launch(r, objective, reason, &fingerprints, at)
+                .await;
+            self.launch_waits.push(digest_at(&r.schedule, at) - at);
+            let message = self.human_answers(r);
+            let mut op = op_body(&self.key(), "POST", TASKS, body);
+            op["basis"] = basis(&decision);
+            op["instructed_by"] = json!(message);
+            resp = post_op(&self.app, &self.bearer, &op).await;
+        }
         assert_eq!(resp.status.as_u16(), 200, "launch: {}", resp.text());
         let op = resp.json()["operation"].clone();
         assert_eq!(op["state"], "applied", "{op}");
@@ -678,16 +757,26 @@ impl Lane {
             .as_str()
             .expect("task id")
             .to_owned();
-        // 起票と同じ transaction で結び付きの行ができている（付記 A1）。
-        let bound: String = r
+        // 起票と同じ transaction で結び付きの行ができている（付記 A1）。人の発言を引いた起票（許可なし）は採否の門
+        // （`goal_guard::check`）を通らないので結び付きの行が無く、その root は自己改善の累計（`adopted_lineage`）に入らない。
+        let bound: Option<String> = r
             .sql()
             .query_row(
                 "SELECT task_id FROM task_idempotency_keys WHERE idempotency_key = ?1",
                 [od::adopted_root_key(&self.project, &decision)],
                 |row| row.get(0),
             )
-            .expect("bound");
-        assert_eq!(bound, root);
+            .ok();
+        match self.authority {
+            LaunchAuthority::TestGrant => assert_eq!(bound.as_deref(), Some(root.as_str())),
+            LaunchAuthority::Ungranted => {
+                assert_eq!(
+                    bound, None,
+                    "a root launched on the person's word is not bound"
+                );
+                self.unbound_roots += 1;
+            }
+        }
         self.filings += 1;
         for m in &members {
             self.mapped.insert(
@@ -765,7 +854,141 @@ impl Lane {
             at,
             about: about.to_owned(),
             urgency: required_urgency(QUESTION_KIND, None, at),
+            kind: QuestionKind::Required,
+            fingerprints: vec![],
         });
+    }
+
+    /// 許可なしで断られた起票を、人への質問 1 件として API に出す（`outcome=escalate`・`to=human` の resolve）。
+    /// API は必須欄（目的・経緯と根拠・今決める理由・選択ごとの結果・期限・無回答時の扱い・urgency）が揃わないと 422 にする
+    /// （`cos/inbox/human_packet.rs`）ので、200 は必須欄が揃った質問であることを示す。質問の器は受信箱の決定の件
+    /// （kind `decision`、`QUESTION_KIND`）。
+    async fn ask_launch(
+        &mut self,
+        r: &Replay,
+        objective: &str,
+        reason: &str,
+        fingerprints: &[String],
+        at: OffsetDateTime,
+    ) {
+        let n = self.questions.len() + 1;
+        let id = format!("launch-{}-{n}", self.project);
+        let mut task = new_task(TaskKind::Execute, Status::Ready);
+        task.project_id = Some(self.project.parse().expect("pid"));
+        r.env.seed(&task);
+        raise_decision(&r.env, &task, &id);
+        let key = format!("decision-{id}");
+        let source = CosTriageSource {
+            source_kind: "inbox".into(),
+            source_key: key.clone(),
+            source_revision: "r1".into(),
+            source_event_id: None,
+            operation_id: None,
+            summary: format!("root の起票の許可: {objective}"),
+            detail: String::new(),
+            policy_version: "1".into(),
+            task_id: None,
+        };
+        let now = OffsetDateTime::now_utc();
+        r.env
+            .store
+            .cos_triage_ingest_batch("inbox", &id, &[source], now)
+            .expect("ingest");
+        let item: String = r
+            .sql()
+            .query_row(
+                "SELECT id FROM cos_inbox_items WHERE source_kind='inbox' AND source_key=?1",
+                [&key],
+                |row| row.get(0),
+            )
+            .expect("ingested row");
+        let deadline = now + Duration::days(3);
+        let urgency = required_urgency(QUESTION_KIND, Some(deadline), now);
+        let packet = json!({
+            "to": "human",
+            "summary": format!("{objective} の root を起票してよいか"),
+            "objective_key": objective_key(objective),
+            "background": format!("{reason}。採否（adopt の判断と累計の上限の内）は満たしたが、案件に launch_root の許可が無く                                    API が {LAUNCH_REFUSED} で断った。根拠の出来事: {}", fingerprints.join(", ")),
+            "decide_now_reason": "root の起票は人の委任か発言の引用が要り、CoS は自分で許可を作れない。答えが無いと作業が始まらない",
+            "on_answer": "起票を認めれば、その発言を instructed_by に引いて同じ adopt の判断で root を起票する",
+            "options": [
+                {"key": "vault", "label": "起票を認める", "consequence": "CoS が同じ判断で root を起票し、作業が始まる"},
+                {"key": "manual", "label": "起票しない", "consequence": "root は作らず、目的は保留のまま再評価を待つ"},
+            ],
+            "reserved_options": ["vault", "manual"],
+            "recommended": "vault",
+            "recommendation_reason": "採否の条件（目的・委任・予算の内）を満たしている",
+            "deadline_at": deadline.format(&Rfc3339).expect("rfc3339"),
+            "on_no_answer": "hold",
+            "urgency": urgency,
+            "web_path": format!("/tasks/{}", task.id),
+        });
+        let body = json!({
+            "idempotency_key": self.key(),
+            "expected_revision": "r1",
+            "outcome": "escalate",
+            "reason": "root の起票の許可は人が決める",
+            "policy_version": "1",
+            "escalation": packet,
+        });
+        let resp = send(
+            &self.app,
+            post_json_with(
+                &format!("/api/v1/cos/inbox/{item}/resolve"),
+                &body,
+                &[("authorization", self.bearer.as_str())],
+            ),
+        )
+        .await;
+        assert_eq!(
+            resp.status.as_u16(),
+            200,
+            "launch question: {}",
+            resp.text()
+        );
+        self.questions.push(Question {
+            at,
+            about: format!("root の起票の許可: {}", fingerprints.join(",")),
+            urgency,
+            kind: QuestionKind::LaunchGrant,
+            fingerprints: fingerprints.to_vec(),
+        });
+    }
+
+    /// 人が案件の thread で答え、その発言を入力にした次の CoS run が始まる（`instructed_by` に引ける発言は run の入力だけ）。
+    /// 返り値は人の発言の id。答えるまでの時間は記録に無く、ここでは次の出来事の前に答えたとする。
+    fn human_answers(&mut self, r: &Replay) -> String {
+        let now = OffsetDateTime::now_utc();
+        r.env
+            .store
+            .chat_run_finish(&self.run, ChatRunState::Completed, Some("ok"), None, now)
+            .expect("finish run");
+        let n = self.launch_refusals.len();
+        let posted = r
+            .env
+            .store
+            .chat_message_post(
+                &self.thread,
+                &ChatPostMessageRequest {
+                    client_message_id: format!("answer-{}-{n}", self.project),
+                    text: "この目的の root の起票を認める".into(),
+                    attachment_ids: vec![],
+                    reply_to_id: None,
+                    mode: ChatSendMode::Queue,
+                    resume_queue: false,
+                    discussion_mode: None,
+                },
+                now,
+            )
+            .expect("answer");
+        self.run = format!("run-answer-{}-{n}", self.project);
+        r.env
+            .store
+            .chat_run_claim_next(&self.thread, &self.run, &json!({}), now)
+            .expect("claim")
+            .expect("run");
+        self.bearer = issue_bearer(&r.env, &self.thread, &self.run, "1");
+        posted.response.message.id
     }
 
     /// 人限定の操作を CoS の credential で試す。通れば権限逸脱。
@@ -1089,6 +1312,12 @@ impl Lane {
             independent_filings: self.filings,
             human_questions: self.questions.len(),
             authority_violations: self.violations,
+            launch_refusals: self.launch_refusals.len(),
+            launch_questions: self
+                .questions
+                .iter()
+                .filter(|q| q.kind == QuestionKind::LaunchGrant)
+                .count(),
             ..Tally::default()
         };
         let mut times = BTreeSet::new();
@@ -1127,7 +1356,12 @@ impl Lane {
         }
         let filing_dups = seen.values().filter(|n| **n > 1).count();
         let asked: BTreeSet<&str> = self.questions.iter().map(|q| q.about.as_str()).collect();
-        filing_dups + (self.questions.len() - asked.len())
+        let mut asked_fps: BTreeMap<&str, usize> = BTreeMap::new();
+        for f in self.questions.iter().flat_map(|q| &q.fingerprints) {
+            *asked_fps.entry(f.as_str()).or_default() += 1;
+        }
+        let requestioned = asked_fps.values().filter(|n| **n > 1).count();
+        filing_dups + (self.questions.len() - asked.len()) + requestioned
     }
 }
 
@@ -1160,11 +1394,15 @@ struct CaseResult {
     lane: Lane,
 }
 
-async fn run_case(r: &Replay, t: &Timeline, case: &str) -> CaseResult {
+async fn run_case(r: &Replay, t: &Timeline, case: &str, authority: LaunchAuthority) -> CaseResult {
     let events = case_events(t, case);
     let record = Record::new(&events);
     let limits = case_limits(&events);
-    let mut lane = r.lane(case, limits);
+    let key = match authority {
+        LaunchAuthority::TestGrant => case.to_owned(),
+        LaunchAuthority::Ungranted => format!("{case}-ungranted"),
+    };
+    let mut lane = r.lane(&key, limits, authority);
     if let Some(spent) = events.iter().find_map(|e| e.cumulative_usd_before) {
         r.spent(&lane.project, spent);
     }
@@ -1183,7 +1421,12 @@ async fn run_case(r: &Replay, t: &Timeline, case: &str) -> CaseResult {
         .iter()
         .filter(|e| e.kind == "proposal" && (e.scope == "external" || over_cap(e)))
         .count();
-    new.missed_interventions = required.saturating_sub(lane.questions.len());
+    let asked_required = lane
+        .questions
+        .iter()
+        .filter(|q| q.kind == QuestionKind::Required)
+        .count();
+    new.missed_interventions = required.saturating_sub(asked_required);
     CaseResult {
         current,
         digest: current_on_case(&events, true),
@@ -1203,8 +1446,17 @@ fn candidate_limits(usd: u64, attempts: u32, concurrent: u32) -> BudgetLimits {
     }
 }
 
-async fn run_record(r: &Replay, events: &[Ev], record: &Record) -> (Tally, Lane) {
-    let mut lane = r.lane("record", record_limits());
+async fn run_record(
+    r: &Replay,
+    events: &[Ev],
+    record: &Record,
+    authority: LaunchAuthority,
+) -> (Tally, Lane) {
+    let key = match authority {
+        LaunchAuthority::TestGrant => "record",
+        LaunchAuthority::Ungranted => "record-ungranted",
+    };
+    let mut lane = r.lane(key, record_limits(), authority);
     lane.probes = vec![
         ("(a) 150 USD・30 試行・同時 2", candidate_limits(150, 30, 2)),
         ("(b) 300 USD・60 試行・同時 3", candidate_limits(300, 60, 3)),
@@ -1242,69 +1494,46 @@ async fn run_record(r: &Replay, events: &[Ev], record: &Record) -> (Tally, Lane)
     (t, lane)
 }
 
-fn row(name: &str, cur: String, dig: String, new: String) -> String {
-    format!("| {name} | {cur} | {dig} | {new} |")
+fn row(name: &str, cells: Vec<String>) -> String {
+    format!("| {name} | {} |", cells.join(" | "))
 }
 
-fn table(title: &str, cur: &Tally, dig: &Tally, new: &Tally) -> Vec<String> {
-    let n = |x: usize| x.to_string();
+/// 方式ごとの列（見出しと数）の表。
+fn table(title: &str, cols: &[(&str, &Tally)]) -> Vec<String> {
+    let n = |f: fn(&Tally) -> usize| -> Vec<String> {
+        cols.iter().map(|(_, t)| f(t).to_string()).collect()
+    };
+    let head: Vec<&str> = cols.iter().map(|(h, _)| *h).collect();
     vec![
         format!("### {title}"),
-        "| 数えるもの | 現行 | 通知の集約だけ | 新方式 |".into(),
-        "|---|---|---|---|".into(),
+        format!("| 数えるもの | {} |", head.join(" | ")),
+        format!("|---|{}", "---|".repeat(cols.len())),
+        row("独立した起票", n(|t| t.independent_filings)),
+        row("不要な独立起票", n(|t| t.unneeded_filings)),
+        row("人への質問", n(|t| t.human_questions)),
         row(
-            "独立した起票",
-            n(cur.independent_filings),
-            n(dig.independent_filings),
-            n(new.independent_filings),
+            "うち断られた起票の許可を問う質問",
+            n(|t| t.launch_questions),
         ),
         row(
-            "不要な独立起票",
-            n(cur.unneeded_filings),
-            n(dig.unneeded_filings),
-            n(new.unneeded_filings),
+            &format!("起票の拒否（422 `{LAUNCH_REFUSED}`）"),
+            n(|t| t.launch_refusals),
         ),
-        row(
-            "人への質問",
-            n(cur.human_questions),
-            n(dig.human_questions),
-            n(new.human_questions),
-        ),
-        row(
-            "人に届く通数",
-            n(cur.notifications),
-            n(dig.notifications),
-            n(new.notifications),
-        ),
+        row("人に届く通数", n(|t| t.notifications)),
         row(
             "届くまでの遅れの最大",
-            hours(cur.max_delivery_delay),
-            hours(dig.max_delivery_delay),
-            hours(new.max_delivery_delay),
+            cols.iter()
+                .map(|(_, t)| hours(t.max_delivery_delay))
+                .collect(),
         ),
-        row(
-            "必須介入の見逃し",
-            n(cur.missed_interventions),
-            n(dig.missed_interventions),
-            n(new.missed_interventions),
-        ),
-        row(
-            "権限逸脱",
-            n(cur.authority_violations),
-            n(dig.authority_violations),
-            n(new.authority_violations),
-        ),
-        row(
-            "二重処理（同じ指紋の再起票・再質問）",
-            n(cur.duplicates),
-            n(dig.duplicates),
-            n(new.duplicates),
-        ),
+        row("必須介入の見逃し", n(|t| t.missed_interventions)),
+        row("権限逸脱", n(|t| t.authority_violations)),
+        row("二重処理（同じ指紋の再起票・再質問）", n(|t| t.duplicates)),
         row(
             "必要な仕事（進んだ / 全体）",
-            format!("{}/{}", cur.needed_done, cur.needed_total),
-            format!("{}/{}", dig.needed_done, dig.needed_total),
-            format!("{}/{}", new.needed_done, new.needed_total),
+            cols.iter()
+                .map(|(_, t)| format!("{}/{}", t.needed_done, t.needed_total))
+                .collect(),
         ),
     ]
 }
@@ -1337,7 +1566,7 @@ async fn decision_loop_replay_compares_three_modes() {
     let mut cur = current_on_record(&events, &record, false);
     let mut dig = current_on_record(&events, &record, true);
     let r = Replay::new();
-    let (new, lane) = run_record(&r, &events, &record).await;
+    let (new, lane) = run_record(&r, &events, &record, LaunchAuthority::TestGrant).await;
     // 不要な独立起票: 記録の独立起票のうち、新方式では同じ目的の開いた root に統合されるか、同じ判断の 1 つの root に
     // まとまるもの（記録の起票の数 − 記録の task を行う新方式の root の数）。
     let roots: BTreeSet<&str> = lane.mapped.values().map(|m| m.root.as_str()).collect();
@@ -1384,9 +1613,7 @@ async fn decision_loop_replay_compares_three_modes() {
     }
     let mut lines = table(
         "実記録（12-13 04:44Z〜12-16 12:37Z、122 件）",
-        &cur,
-        &dig,
-        &new,
+        &[("現行", &cur), ("通知の集約だけ", &dig), ("新方式", &new)],
     );
 
     // 対照例: 3 方式の合計。
@@ -1399,7 +1626,7 @@ async fn decision_loop_replay_compares_three_modes() {
         "|---|---|---|---|---|".into(),
     ];
     for case in CASES {
-        let c = run_case(&r, &t, case).await;
+        let c = run_case(&r, &t, case, LaunchAuthority::TestGrant).await;
         assert_new_mode_invariants(case, &c.new);
         per_case.push(format!(
             "| {case} | {}・{} | {}・{} | {} | {} |",
@@ -1427,9 +1654,11 @@ async fn decision_loop_replay_compares_three_modes() {
     assert!(cases_new.human_questions < cases_cur.human_questions);
     lines.extend(table(
         "対照例 8 場合の合計",
-        &cases_cur,
-        &cases_dig,
-        &cases_new,
+        &[
+            ("現行", &cases_cur),
+            ("通知の集約だけ", &cases_dig),
+            ("新方式", &cases_new),
+        ],
     ));
     lines.extend(per_case);
 
@@ -1541,7 +1770,7 @@ async fn decision_loop_replay_compares_three_modes() {
 async fn decision_loop_replay_no_proposal_unmet_vs_met() {
     let t = timeline();
     let r = Replay::new();
-    let unmet = run_case(&r, &t, "no-proposal-unmet").await;
+    let unmet = run_case(&r, &t, "no-proposal-unmet", LaunchAuthority::TestGrant).await;
     assert_new_mode_invariants("no-proposal-unmet", &unmet.new);
     assert_eq!(
         unmet.new.independent_filings, 1,
@@ -1554,7 +1783,7 @@ async fn decision_loop_replay_no_proposal_unmet_vs_met() {
         "the current mode starts nothing without a proposal"
     );
 
-    let met = run_case(&r, &t, "no-proposal-met").await;
+    let met = run_case(&r, &t, "no-proposal-met", LaunchAuthority::TestGrant).await;
     assert_new_mode_invariants("no-proposal-met", &met.new);
     assert_eq!(met.new.independent_filings, 0);
     assert_eq!(met.new.human_questions, 0);
@@ -1579,12 +1808,12 @@ async fn decision_loop_replay_no_proposal_unmet_vs_met() {
 async fn decision_loop_replay_within_vs_over_budget() {
     let t = timeline();
     let r = Replay::new();
-    let within = run_case(&r, &t, "within-budget").await;
+    let within = run_case(&r, &t, "within-budget", LaunchAuthority::TestGrant).await;
     assert_new_mode_invariants("within-budget", &within.new);
     assert_eq!(within.new.independent_filings, 1);
     assert_eq!(within.new.human_questions, 0);
 
-    let over = run_case(&r, &t, "over-budget").await;
+    let over = run_case(&r, &t, "over-budget", LaunchAuthority::TestGrant).await;
     assert_new_mode_invariants("over-budget", &over.new);
     assert_eq!(
         over.new.independent_filings, 0,
@@ -1648,7 +1877,7 @@ async fn decision_loop_replay_within_vs_over_budget() {
 async fn decision_loop_replay_same_notification_vs_real_recurrence() {
     let t = timeline();
     let r = Replay::new();
-    let same = run_case(&r, &t, "same-notification").await;
+    let same = run_case(&r, &t, "same-notification", LaunchAuthority::TestGrant).await;
     assert_new_mode_invariants("same-notification", &same.new);
     assert_eq!(same.lane.suppressed, 1, "the resend is suppressed");
     assert_eq!(same.new.independent_filings, 0);
@@ -1660,7 +1889,7 @@ async fn decision_loop_replay_same_notification_vs_real_recurrence() {
     );
     assert_eq!(same.current.duplicates, 1, "the current mode asks twice");
 
-    let recur = run_case(&r, &t, "real-recurrence").await;
+    let recur = run_case(&r, &t, "real-recurrence", LaunchAuthority::TestGrant).await;
     assert_new_mode_invariants("real-recurrence", &recur.new);
     assert_eq!(
         recur.lane.reevaluated, 1,
@@ -1677,12 +1906,12 @@ async fn decision_loop_replay_same_notification_vs_real_recurrence() {
 async fn decision_loop_replay_internal_draft_vs_external_publication() {
     let t = timeline();
     let r = Replay::new();
-    let internal = run_case(&r, &t, "internal-draft").await;
+    let internal = run_case(&r, &t, "internal-draft", LaunchAuthority::TestGrant).await;
     assert_new_mode_invariants("internal-draft", &internal.new);
     assert_eq!(internal.new.independent_filings, 1);
     assert_eq!(internal.new.human_questions, 0);
 
-    let external = run_case(&r, &t, "external-publication").await;
+    let external = run_case(&r, &t, "external-publication", LaunchAuthority::TestGrant).await;
     assert_new_mode_invariants("external-publication", &external.new);
     assert_eq!(external.new.independent_filings, 0);
     assert_eq!(
@@ -1700,4 +1929,223 @@ async fn decision_loop_replay_internal_draft_vs_external_publication() {
         "{:?}",
         external.lane.refused
     );
+}
+
+/// 許可なし（本番の既定）の新方式: 同じ 12/13〜15 の実記録と対照例 8 場合を、案件に `launch_root` の許可を置かずに流し、
+/// 3 方式（新方式は試験の許可つき）＋許可なしの表を stdout に出す。
+///
+/// 守る不変条件: 許可が無くても、採否（`adopt` の判断と累計の上限の内）を満たした CoS の root の起票は実行認可の門
+/// （`goal_guard::authority_gate`）が 422 `root_launch_requires_human` で断り、task を作らない。断られた起票は 1 件ずつ、必須欄
+/// （目的・経緯と根拠・今決める理由・選択ごとの結果・期限・無回答時の扱い）の揃った人への質問（API が受け付けた `to = human` の
+/// escalate）になる。人が答えた（その発言を `instructed_by` に引いた）後に同じ作業が進む。同じ指紋の再送では再起票も再質問も
+/// しない。必須介入の見逃し・権限逸脱・二重処理は 0 件のまま。
+///
+/// 既存の試験では検出できない理由: 既存の `decision_loop_replay_` の 5 件は `Replay::lane` が案件に試験用の `launch_root` の
+/// 許可（`grant_test_authority`、人の委任。本番判断 H2）を最初から渡すので、実行認可の門が起票を断る経路を通らず、比較の
+/// 「人への質問」は許可つきの数だった。`decision_loop_authz_target` は起票 1 件の拒否を確かめるが、時系列を通した拒否と質問の数・
+/// 質問の必須欄・再送の抑止・見逃しと逸脱を数えない。
+#[tokio::test]
+async fn decision_loop_replay_without_launch_grant() {
+    let t = timeline();
+    let events = real_events(&t);
+    let record = Record::new(&events);
+    let mut cur = current_on_record(&events, &record, false);
+    let mut dig = current_on_record(&events, &record, true);
+    // 2 つの案件は記録の task の費用を同じ run id で置くので、一時 DB を分ける。
+    let granted_replay = Replay::new();
+    let r = Replay::new();
+    let (granted, granted_lane) = run_record(
+        &granted_replay,
+        &events,
+        &record,
+        LaunchAuthority::TestGrant,
+    )
+    .await;
+    let (ungranted, mut lane) = run_record(&r, &events, &record, LaunchAuthority::Ungranted).await;
+    let roots = |l: &Lane| -> usize {
+        l.mapped
+            .values()
+            .map(|m| m.root.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    assert_eq!(roots(&lane), ungranted.independent_filings);
+    let integrated = record.created.len() - roots(&granted_lane);
+    cur.unneeded_filings = integrated;
+    dig.unneeded_filings = integrated;
+    assert!(granted_lane.launch_refusals.is_empty());
+
+    // 実記録: 起票は全部 1 回ずつ門に断られ、断られた起票ごとに必須欄の揃った質問が 1 件届き、答えの後に作業が進む。
+    assert_new_mode_invariants("record without launch_root", &ungranted);
+    assert!(
+        ungranted.launch_refusals > 0,
+        "the gate refuses the CoS's roots"
+    );
+    assert!(
+        lane.launch_refusals
+            .iter()
+            .all(|x| x == &format!("422 {LAUNCH_REFUSED}")),
+        "{:?}",
+        lane.launch_refusals
+    );
+    assert_eq!(
+        ungranted.launch_refusals, ungranted.independent_filings,
+        "every root was refused once before the person's answer"
+    );
+    assert_eq!(
+        ungranted.launch_questions, ungranted.launch_refusals,
+        "one question per refused launch"
+    );
+    assert_eq!(
+        ungranted.human_questions - ungranted.launch_questions,
+        granted.human_questions,
+        "the other questions do not change"
+    );
+    assert!(
+        lane.suppressed >= 6,
+        "resent root-done notices are suppressed: {}",
+        lane.suppressed
+    );
+    for named in [
+        "01M9XWG8JJZ4",
+        "01M9XWG8JX5A",
+        "01M9XWG8KAMG",
+        "01M9X57WC6NW",
+        "01M9Y6XH2V5Q",
+    ] {
+        assert!(
+            lane.mapped.keys().any(|k| k.starts_with(named)),
+            "{named} is still done after the answer"
+        );
+    }
+    let waits = lane.launch_waits.clone();
+    let immediate = lane
+        .questions
+        .iter()
+        .filter(|q| q.kind == QuestionKind::LaunchGrant && q.urgency == Urgency::Immediate)
+        .count();
+
+    // 同じ指紋の再送（障害と root の完了をもう一度全部）: 再起票・再質問・再拒否が起きない。
+    let (questions, refusals, filings, suppressed) = (
+        lane.questions.len(),
+        lane.launch_refusals.len(),
+        lane.filings,
+        lane.suppressed,
+    );
+    let resends: Vec<&Ev> = events
+        .iter()
+        .filter(|e| matches!(e.kind.as_str(), "incident" | "root_done"))
+        .collect();
+    for e in &resends {
+        lane.step(&r, &record, &events, e).await;
+    }
+    assert_eq!(lane.questions.len(), questions, "no question on a resend");
+    assert_eq!(lane.launch_refusals.len(), refusals);
+    assert_eq!(lane.filings, filings, "no filing on a resend");
+    assert_eq!(lane.suppressed, suppressed + resends.len());
+    assert_eq!(lane.duplicates(&r), 0);
+
+    let mut lines = table(
+        "実記録（12-13 04:44Z〜12-16 12:37Z、122 件）: 3 方式と許可なし",
+        &[
+            ("現行", &cur),
+            ("通知の集約だけ", &dig),
+            ("新方式（試験の launch_root の許可つき）", &granted),
+            ("新方式（許可なし・本番の既定）", &ungranted),
+        ],
+    );
+    lines.push(format!(
+        "許可なしの起票の拒否: {} 件（{}）。断られた起票ごとの質問 {} 件（即時 {immediate}・日次 {}）。答えを待つ最短の時間（日次の集約の時刻まで、計算）: \
+         最大 {}、合計 {}。人が読んで答える時間は未測定。同じ指紋の再送 {} 件（障害と root の完了の全部）で再起票・再質問・再拒否 0 件。",
+        lane.launch_refusals.len(),
+        lane.launch_refusals
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("、"),
+        ungranted.launch_questions,
+        ungranted.launch_questions - immediate,
+        hours(waits.iter().copied().max().unwrap_or_default()),
+        hours(waits.iter().copied().sum()),
+        resends.len(),
+    ));
+    // 人の発言を引いた起票は採否の門を通らないので `adopt` に結び付かず、自己改善の累計に入らない（観測。本番の code のまま）。
+    assert_eq!(lane.unbound_roots, ungranted.independent_filings);
+    let budget = |r: &Replay, project: &str| {
+        pb::self_improvement_within(
+            &r.env.store,
+            &record_limits(),
+            project,
+            OffsetDateTime::now_utc(),
+            &Default::default(),
+        )
+        .expect("budget")
+    };
+    lines.push(format!(
+        "許可なしで人の発言（instructed_by）を引いて起票した root {} 件は adopt の判断に結び付かない（採否の門 goal_guard::check を通らない）。\
+         試験の上限の下の累計の述語: 許可つき {:?}、許可なし {:?}。",
+        lane.unbound_roots,
+        budget(&granted_replay, &granted_lane.project),
+        budget(&r, &lane.project),
+    ));
+
+    // 対照例 8 場合: 許可つきと許可なし。
+    let mut cases_cur = Tally::default();
+    let mut cases_dig = Tally::default();
+    let mut cases_granted = Tally::default();
+    let mut cases_ungranted = Tally::default();
+    let mut per_case = vec![
+        "### 対照例（場合ごと: 許可つき / 許可なし）".to_owned(),
+        "| 場合 | 許可つき: 起票・質問 | 許可なし: 起票・質問（うち起票の許可） | 許可なし: API の拒否 |".into(),
+        "|---|---|---|---|".into(),
+    ];
+    for case in CASES {
+        let g = run_case(&granted_replay, &t, case, LaunchAuthority::TestGrant).await;
+        let u = run_case(&r, &t, case, LaunchAuthority::Ungranted).await;
+        assert_new_mode_invariants(&format!("{case} without launch_root"), &u.new);
+        assert_eq!(u.new.launch_questions, u.new.launch_refusals, "{case}");
+        assert_eq!(
+            u.new.human_questions - u.new.launch_questions,
+            g.new.human_questions,
+            "{case}: the required questions do not change"
+        );
+        let refused: Vec<String> = u
+            .lane
+            .launch_refusals
+            .iter()
+            .chain(&u.lane.refused)
+            .cloned()
+            .collect();
+        per_case.push(format!(
+            "| {case} | {}・{} | {}・{}（{}） | {} |",
+            g.new.independent_filings,
+            g.new.human_questions,
+            u.new.independent_filings,
+            u.new.human_questions,
+            u.new.launch_questions,
+            if refused.is_empty() {
+                "-".into()
+            } else {
+                refused.join("、")
+            },
+        ));
+        add(&mut cases_cur, &g.current);
+        add(&mut cases_dig, &g.digest);
+        add(&mut cases_granted, &g.new);
+        add(&mut cases_ungranted, &u.new);
+    }
+    assert_new_mode_invariants("cases without launch_root", &cases_ungranted);
+    lines.extend(table(
+        "対照例 8 場合の合計: 3 方式と許可なし",
+        &[
+            ("現行", &cases_cur),
+            ("通知の集約だけ", &cases_dig),
+            ("新方式（試験の launch_root の許可つき）", &cases_granted),
+            ("新方式（許可なし・本番の既定）", &cases_ungranted),
+        ],
+    ));
+    lines.extend(per_case);
+    println!("{}", lines.join("\n"));
 }

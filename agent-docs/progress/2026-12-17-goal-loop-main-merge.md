@@ -109,6 +109,12 @@ task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）�
   worktree で再実行して exit 0（clippy 34.56 s、出る警告は上と同じ `deno_core` の 1 件）。
   `cargo nextest run -p task-api -E 'test(committed_schema_matches_generated)'` → 1 passed、`node web/scripts/gen-types.mjs` の後の
   `git status --porcelain -- web/api/generated docs/api` は空。code・生成物の変更は無い。
+- 2026-12-18 の再実行（WU merge-build の 3 回目の run）: 2 回目の run の後は fmt・clippy の check が通り、
+  `cargo nextest run -p task-api --no-tests=fail -E 'test(committed_schema_matches_generated)'` が同じ
+  `exec failed: io error: No such file or directory (os error 2)` で落ちた。落ちた check だけ出力の log
+  （`<task の dir>/work-unit-checks/merge-build/<開始 ms>-<番号>.log`）が作られておらず、spawn の段で落ちている（command は動いていない）。
+  同じ command を同じ worktree で再実行して exit 0（1 passed、1081 skipped）。`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings`
+  も exit 0、`node web/scripts/gen-types.mjs` の後の `git status --porcelain -- web/api/generated docs/api` は空。code・生成物の変更は無い。
 
 ## 未解決（後の WU に渡すもの）
 - Rust の build・clippy・fmt と生成物は WU merge-build で済んだ（上の節）。merge-resolve で挙げた `tree_units.rs` の型と
@@ -130,3 +136,9 @@ task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）�
   rename する（日次の job が進む間は約 3 s ごと）ので、列挙と bind の間に tmp が消えると bind が ENOENT になる。消えた子を飛ばす直し
   （`bind_keep`・`skip_vanished`、親の commit「goal-loop pilot-stub-align guard-race: DB guard の keep の bind で数えた後に消えた子を飛ばす」）は
   親 branch にだけあり、main と本番の release には無い。この merge で main に入る。
+- 3 回目の run で確かめた事実（2026-12-18T00:3xZ）: 本番の release は main と同じ版で、`db_guard.rs` に `skip_vanished` が無い。
+  `celeris.knowledge-curation.json` は約 2.7 s ごとに書き直されており、journal の「knowledge curation: daily job progressed」は
+  12-17 の 0 時台から 1 分ごとに続いている。同じ `exec failed: io error: No such file or directory (os error 2)` は 12-17 に他の
+  task（01MA0AD5A8CJ の 2 回、01MA1MGQ1M6T の 1 回）でも出ている。daemon の journal に db guard の準備の失敗の warn は無い
+  （子の `pre_exec` の失敗は log に出ない）。tmp が DB のディレクトリにある時間は負荷の低い時に 50 ms 間隔で 160 回見て 1 回で、
+  負荷の高い時の値と、この競合が原因であることは未確認。

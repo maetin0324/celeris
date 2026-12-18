@@ -7,6 +7,7 @@ updated: 2026-12-18
 # 自己改善の連鎖起票と細かな認可依頼を止め、CoS が目的ごとに作業の採否・継続・終了を判断する
 
 完了日: 2026-12-18（実装・回帰試験・比較・独立レビューまで完了。task の final review の差し戻し〈指摘 3 つ・advisory 2 つ〉への対応も同日に完了。
+2026-12-18 のリリース準備の差し戻し〈e2e 試験 1 件の fixture〉への対応も済んだが、直した後の release gate の全体は未確認。
 本番への切替は未実施で、下の「本番への移行」の人の作業と運用者の作業が残る）。
 
 設計は [ADR 2026-12-16-objective-decision-loop](../adr/2026-12-16-objective-decision-loop.md)（D1〜D8、付記 A1〜A12）。
@@ -81,7 +82,7 @@ updated: 2026-12-18
 | 1. 提案を書く規則 | 提案は無くてよい（無ければ `なし`）。CoS が目的ごとに判断する材料で人の TODO ではない。1 行目に `objective_key` を書く。見出しは `## 未解決事項` | `CLAUDE.md:17`・`:21`、`agent-docs/guides/progress-files.md:16`・`:18` | 旧（「提案」節に書く。guide の見出しは `## 未解決`） | 判断の材料のまま |
 | 2. 完了の事実の集約 | 受け入れ条件ごとに条件の文・check の種類・合否・証拠、未達点（不合格の条件・判定の記録なし・未解決事項）、提案の番号と 1 行目、目的ごとの判断の節（要判断・判断済み・再評価） | `crates/task-ops/src/root_done.rs:135`（`collect`）・`:477`（達成条件）・`:511-520`（未達点）・`:582`（`facts_block`）、`crates/task-ops/src/root_done/objectives.rs`（`read_objectives`） | 旧（「提案: あり」の真偽と番号・合否だけ） | 目的ごとの判断の材料 |
 | 3. CoS への指示 | 要判断には `adopt` か `hold`、達成には `close`、再評価には `adopt` か `reject` を `objective.decide` で記録させる。判断済みの指紋には起票も問いもしない。変更は `objective.decide` とそれを `basis` に持つ操作だけ | `crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs:48-54`（`COS_INSTRUCTION`） | 旧（「人が次にやること（…提案・follow-up）」を書かせる） | 人の TODO・問いにならない |
-| 4. CoS の常設の文脈と skill | grant が無いときの文は「目的・委任・予算の内の起票は `objective.decide` と `basis` で判断する。人限定の件だけ人に回す」。triage §13 に目的ごとの判断と起票の採否、cos-operator `objectives.md` に 5 種の判断・起票の 3 条件・人限定の操作の列挙・推奨クリックを委任と推定しない | `crates/task-worker/src/cos_chat/standing.rs:107-115`、`config/skills/cos-inbox-triage/SKILL.md:398`（§13）・`:125`・`:156`（`objective_decided`）・`:234`（§6 packet）・`:306`（§7 集約）、`config/skills/cos-operator/objectives.md`、`config/skills/cos-operator/operations.md:90` | policy 14・skill 14/9（旧） | 判断として記録される |
+| 4. CoS の常設の文脈と skill | grant が無いときの文は「目的・委任・予算の内の起票は `objective.decide` と `basis` で判断する。人限定の件だけ人に回す」。triage §13 に目的ごとの判断と起票の採否、cos-operator `objectives.md` に 5 種の判断・起票の 3 条件・人限定の操作の列挙・推奨クリックを委任と推定しない | `crates/task-worker/src/cos_chat/standing.rs:107-115`、`config/skills/cos-inbox-triage/SKILL.md:403`（§13）・`:130`・`:161`（`objective_decided`）・`:239`（§6 packet）・`:310`（§7 集約）、`config/skills/cos-operator/objectives.md`、`config/skills/cos-operator/operations.md:90` | policy 14・skill 14/9（旧） | 判断として記録される |
 | 5. 受信箱の一次対応（triage） | 照合に `objective_decided`（判断済みの指紋の再送）と `objective_reevaluate`（条件に当たった保留）が出る | `crates/task-ops/src/triage_match.rs:46-48` | 旧 | 再送は同じ理由で閉じる |
 | 6. 起票 API | 採否（`check` → `launch_adopted`: `adopt` の判断 + `self_improvement_within`）と実行認可（`authority_gate`: `launch_root` の許可か `instructed_by`）。対象の案件は `target_project`（controller の mode によらない。I13 の改め） | `crates/task-api/src/cos/goal_guard.rs:340`（`check`）・`:419`（`launch_adopted`）・`:202`（`authority_gate`）・`:148`（`target_project`）・`:69`（`action_class_of`）、`crates/task-ops/src/project_budget.rs:310`（`self_improvement_within`）、`crates/task-api/src/cos/ops/projects.rs:54`（`objective.decide` の route）、`crates/task-core/src/objective_decisions.rs:76`（`ReevaluateWhen`）・`:246`（`append_tx`） | 旧（`task.create` は `authority_gate` を素通り） | 採否の記録と予算の内でだけ root になる |
 | 7. 人への質問の作成 | `to = human` の packet に必須欄。urgency は Rust の `required_urgency` と一致しないと 422 | `crates/task-api/src/cos/inbox/human_packet.rs:58-62`・`:97`・`:120`、`crates/task-core/src/notify.rs:260`（`IMMEDIATE_SOURCE_KINDS`）・`:297`（`immediate_allowed`）・`:309`（`required_urgency`） | 旧（`background`・`on_answer` は任意） | 必要な質問だけが必須欄つきで届く |
@@ -225,6 +226,22 @@ task の final review（上の表の最後の行）が差し戻した指摘 3 �
 commit は「record: final review の差し戻し（指摘 3 つ・advisory 2 つ）への対応の節、本番判断 H2 の許可なしの数、人向けの報告の新しい場所と sha256、
 未解決事項の整理を進捗に書く」と「record: 提出時の HEAD の test-affected・decision_loop_ の 135 件・clippy・fmt・文書の検査・旧い説明の grep の結果を進捗に書く」。
 
+## リリース準備の差し戻しへの対応
+
+段 finish の統合の後の HEAD（件名「integrate wu/record (phase finish)」）で celeris がリリース準備（`scripts/selfdeploy/release.sh`）を流し、
+段 `cargo-test` で落ちた（2026-12-18 04:39〜04:58 UTC。部署内の差し戻し）。段 gate-fix の unit e2e-followup-fix が試験の fixture を直し、
+この unit（gate-record）がここに記録する。製品の code（`crates/`）は変えていない。commit は件名で書く。
+
+| 項目 | 内容 |
+|---|---|
+| 失敗した段 | release.sh の `cargo-test`（`scripts/dev/test-parallel.sh`。release gate の既定どおり `CELERIS_USERNS_TESTS=1` で、userns あり）。exit 100（1151 秒）。`CELERIS_TEST_SUMMARY` は nextest 9580 passed・1 failed・29 skipped、doc 3 passed。前の段（`cargo-fmt-check`・`control-ts-install`・`control-ts-bundle`・`script-bundle-verify`）は exit 0。release の版は作られていない（`gate failed at step 'cargo-test'; no release directory created`） |
+| 落ちた試験 | `e2e::worker_db_read_only` の `a_codex_worker_run_cannot_write_the_daemon_db_but_can_read_it_with_celerisctl`。`tests/e2e/tests/worker_db_read_only.rs:335`（直す前の行）の `assert_eq!(tasks.len(), tasks_before + 1, "only the declared follow-up: …")` が left 1・right 2。worker が `celerisctl add` で宣言した後続「worker tries to write the db」が task にならなかった |
+| 原因 | 段 impl の unit proposal-path で、run の `followups.json` の宣言を下書きの task にするのは、run の task（祖先を含む）に人が後続の起票を頼んだときだけになった（`task_ops::followup`、`crates/task-ops/src/followup.rs:325` の `person_asked_for_followups`。ADR 2026-12-16-objective-decision-loop D1）。この e2e の task には人の依頼が無いので、宣言は root の提案に残り、task は増えない。挙動は新しい規則どおりで、試験の fixture が旧い無条件の下書き化を前提にしたまま残っていた。この試験の本体は `CELERIS_USERNS_TESTS=1` のときだけ走り、それ以外は `SKIPPED (userns test, not passed)` を出して pass になる（`:150`、ADR-0126）。`test-affected.sh` と WU の検査はこの env を立てないので、子 task と task の final review ではこの試験が skip され、release gate で初めて走って落ちた |
+| 直し | 試験の file `tests/e2e/tests/worker_db_read_only.rs` だけを直した。daemon の起動前に、run の task に人（`human:owner`）の comment「残りは後続を起票して」を既存の `store.comment_add` で付ける。下書きの assert（`Status::Draft`・出自 `CreatedOrigin::WorkerRun`・案件・primary のリポジトリ）と ADR-0095 の読み取り専用の assert（直接の書き込みの exit 1・`attempt to write a readonly database`・生の DB と WAL への書き込み）は残した。module doc と assert の前の comment を新しい規則（人が頼んだ run の宣言だけを draft にする）の説明に直した。commit は「e2e-followup-fix: worker_db_read_only の task に人の後続の依頼の comment を足し、下書きの説明を新しい規則に直す」、統合は「integrate wu/e2e-followup-fix (phase gate-fix)」 |
+| 直しの確認 | unit e2e-followup-fix の run では `unshare -Ur true` が exit 0（userns が作れた）だったので、CELERIS_* の env を外し `CELERIS_USERNS_TESTS=1` で `cargo nextest run -p e2e --test worker_db_read_only` を流した: 直す前の file では release gate と同じ `:335` の left 1・right 2 で落ち、直した後は 1 passed。この unit の提出時の HEAD での実行は下の「検査」 |
+| ほかの試験（unit e2e-followup-fix の報告の grep） | `grep -rln "queued follow-up\|CreatedOrigin::WorkerRun\|followups" tests/ crates/*/tests` と `grep -rn CELERIS_USERNS_TESTS tests/ crates/*/tests crates/*/src` で当たったのは `tests/e2e/tests/worker_db_read_only.rs` と `crates/celerisctl/tests/followups.rs` の 2 つ。後者は run の中の `add` が `followups.json` に積むこと（queued follow-up #1/#2）だけを見て、daemon の下書きを期待しない（通常の試験で走る）。userns・release gate のときだけ走る試験（e2e の api_scenarios、campaign の bwrap 系、celeris の worker_db_guard_refuse、task-worker の db_guard_tests・userns_gate、credentiald の injection_peer_uid、task-api の common）に、後続の下書きを期待するものは無い。`crates/*/src` の後続の試験（task-dispatch の `dispatcher/tests/followups.rs` など）は userns の gate も ignore も無く、通常の test-affected で走る |
+| 未確認 | 直した後の HEAD での release gate の全体（`test-parallel.sh`、`CELERIS_USERNS_TESTS=1`、9,500 件余り）。worker の run の検査（`test-affected.sh`）は userns の試験を skip するので、userns の試験の全体は worker の検査では走らない。本物の確認は次の release gate（celeris が次のリリース準備で流す）で行う。worker の run で手で流した `worker_db_read_only` の 1 件はその代わりにならない |
+
 ## 本番への移行
 
 ### 本番判断（ここに 1 か所でまとめる）
@@ -283,26 +300,25 @@ policy 版の切替を C と 1 回にまとめる案について: C 01M9XHZM6FSF
 
 ## 検査（この unit の提出時の HEAD）
 
-この unit（段 finish の record）は code を変えていない。変えたのはこの file だけ（`git diff --stat "$CELERIS_WU_BASE" -- crates config web docs` は出力なし）。
-人向けの報告は run の成果物に写した（下の「人向けの報告」）。
+この unit（段 gate-record）は code を変えていない。変えたのはこの file だけ（`git diff --stat "$CELERIS_WU_BASE" -- crates config web docs tests` は出力なし）。
+test-affected の基準は `$CELERIS_WU_BASE`（段 gate-fix の統合「integrate wu/e2e-followup-fix (phase gate-fix)」の後。e2e の直しは基準に入っている）。
 
-提出時の HEAD で実行した。test-affected・`decision_loop_` の一括・clippy・fmt・文書の検査は、件名「record: final review の差し戻し（指摘 3 つ・advisory 2 つ）への対応の節、…」の
-commit の HEAD（2026-12-18 03:28〜03:37 UTC）で流した。この表を書く最後の commit はこの file だけを変えるので、test-affected・fmt・文書の検査・旧い説明の grep・範囲を
-その後に流し直した（code は両方の HEAD で同じ）。test-affected の基準は `$CELERIS_WU_BASE`（段 fix の統合の後）。
+提出時の HEAD で実行した。下の表の command は、件名「gate-record: リリース準備の差し戻し（e2e worker_db_read_only の fixture）の節、…」の commit の HEAD
+（2026-12-18 05:40〜05:50 UTC）で流した。この表を書く最後の commit はこの file だけを変えるので、fmt・文書の検査・範囲・test-affected をその後に流し直した
+（code は両方の HEAD で同じ）。
 
 | 検査 | 結果 |
 |---|---|
-| `bash scripts/dev/test-affected.sh` | exit 0（03:28〜03:31 UTC）。`--list` は空、`試験対象の変更なし（docs のみ等）`、repo-health `verdict=pass exit=0 fail_grade=0 new=3 worsened=1`、`repo_health_gate: all checks passed`（repo-health の gate の自己試験 7 件 OK） |
-| `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p celeris -p task-worker --no-fail-fast -E 'test(/decision_loop_/)'` | exit 0。`135 tests run: 135 passed, 7815 skipped`（子 task の回帰試験の全部と `decision_loop_replay_` 6 件〈`decision_loop_replay_without_launch_grant` を含む〉。`fn decision_loop_` の数 135 と一致） |
-| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0（1 分 40 秒） |
+| `bash scripts/dev/test-affected.sh` | exit 0（05:46〜05:49 UTC）。`試験対象の変更なし（docs のみ等）`、repo-health `verdict=pass exit=0 fail_grade=0 new=0 worsened=0`、`repo_health_gate: all checks passed` |
+| `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p celeris -p task-worker --no-fail-fast -E 'test(/decision_loop_/)'` | exit 0。`135 tests run: 135 passed, 7815 skipped`（`fn decision_loop_` の数 135 と一致） |
+| userns の e2e 1 件: `cargo build -p celeris -p celerisctl` の後、CELERIS_* の env を全部外し `CELERIS_USERNS_TESTS=1 cargo nextest run -p e2e --test worker_db_read_only --no-capture` | exit 0。`1 test run: 1 passed, 0 skipped`（`a_codex_worker_run_cannot_write_the_daemon_db_but_can_read_it_with_celerisctl` が PASS、出力に `SKIPPED (userns` は 0 件で、本体が走った）。この run では `unshare -Ur true` が exit 0。release gate の全体の代わりではない（上の「リリース準備の差し戻しへの対応」の未確認） |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0（1 分 37 秒） |
 | `cargo fmt --all -- --check` | exit 0 |
 | `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check` | 3 本とも exit 0（`check-doc-links: ok`、`check-adr-numbers: ok (508 files)`、`progress-index --check: ok`） |
 | `python3 -I scripts/dev/check-architecture-map.py` | exit 0（`OK: 1236 件のパスを確認した`） |
-| 旧い説明の grep（celerisctl）: `grep -rn "creates it as a draft in this run\|created in the run's project when the run ends" crates/celerisctl/` | 0 件（exit 1） |
-| 旧い説明の grep（skill・運用手順）: ``grep -rn "off\` でない\|off でない" config/skills docs/ops/project-controller.md`` | 0 件（exit 1） |
-| 旧い説明の grep（api.md）: `grep -rn 'notify_digest_schedule' docs/api config/skills` | 0 件（exit 1） |
-| C 01M9XHZM6FSF の §3 の文: `grep -c 'reviewer が判定できなかった failed の件（v14' config/skills/cos-inbox-triage/SKILL.md` | 1（残っている）。skill の版は triage 15・operator 14 |
-| ADR 2026-10-15 の付記が引く `COS_INSTRUCTION` の文: `grep -c` で `crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs` に当てる | 引いた末尾の文 1 件、「task や組織は変更しないこと」0 件 |
+| 段 4 の SKILL.md の行: `grep -n '§13\|objective_decided\|^## ' config/skills/cos-inbox-triage/SKILL.md` と `sed -n <行>p` | §13 の見出し 403 行、`objective_decided` 130・161 行、§6 の見出し 239 行、§7 の日次の集約の項 310 行。上の「段ごとの表」の段 4 をこの行に直した |
+| 旧い説明の grep（celerisctl・skill と運用手順・api.md。前の unit record と同じ 3 本） | 3 本とも 0 件（exit 1） |
+| C 01M9XHZM6FSF の §3 の文: `grep -c 'reviewer が判定できなかった failed の件（v14' config/skills/cos-inbox-triage/SKILL.md` | 1（残っている） |
 | 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` | 変えた path はこの file だけ |
 
 ## 人向けの報告
@@ -322,8 +338,14 @@ sha256 `9d757a0d6fd2bec438f7b66fae540bd23483fadd5df294ec23c91597c231c749`）か�
 
 - 旧い説明が残る（子 task の review の advisory と各 unit の記録に挙がったもの。task の final review の差し戻しの対象外）:
   `docs/ops/external-operator.md` §1（旧台本の廃止と台本の更新手順の食い違い）、`config/skills/cos-operator/consult.md:27` の語「受け入れ判定（`review_verdict`）」、
-  `agent-docs/GOAL_TEMPLATE.md:15`（変更提案は PROGRESS.md の「提案」節に書く）、`docs/ops/project-controller.md` §3 の skill の版の checklist、
-  `crates/task-api/tests/authority_ledger.rs:38` の試験の doc comment「controller は `shadow`（autonomy の中）」（試験の前提の説明で門の範囲の規則ではない。skill-ops-text）。
+  `agent-docs/GOAL_TEMPLATE.md:15`（変更提案は PROGRESS.md の「提案」節に書く）、`docs/ops/project-controller.md` §3 の skill の版の checklist。
+- task の前回の final review（段 finish の統合の後）の advisory 3 件は直さずに残す（どれも health の `removal_missing` の advisory で、assert と挙動は新しい門と矛盾しない。
+  この unit は進捗だけを変える）: 試験の comment 2 か所が D4 で撤去した I13 の範囲の説明のまま（`crates/task-api/tests/authority_ledger.rs:38`
+  「controller は `shadow`（autonomy の中）」、`crates/task-api/tests/routing_budget_suite/project_wake_human.rs:472`「controller が off でない案件の案件 CoS は」）。
+  `docs/ops/project-controller.md:124`（節「自己改善の累計の上限」）に未来形の内部の文「（`task.create`・`task.retry` の CoS の操作）からの呼び出しは unit authz-split が足す」が残る
+  （authz-split は統合済み）。
+- リリース準備で落ちた e2e `worker_db_read_only` の直しは、直した後の release gate の全体（`CELERIS_USERNS_TESTS=1` の `test-parallel.sh`）では未確認。
+  worker の検査は userns の試験を skip するので、次の release gate の結果を待つ（上の「リリース準備の差し戻しへの対応」）。
 - 人の発言を `instructed_by` に引いた CoS の root の起票は採否の門（`goal_guard::check`）を通らないので、その root は `adopt` の判断に結び付かず、
   自己改善の累計（費用・試行数・同時実行枠）に入らない。ADR D3・D4 が決めた挙動（「`instructed_by` の起票は通る」）で、H2 で許可を出さない場合は
   人の答えで起こした root が累計の上限の外になる。compare-premise が試験で記録しただけで、code は変えていない。

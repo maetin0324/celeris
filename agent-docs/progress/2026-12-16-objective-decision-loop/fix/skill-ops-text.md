@@ -52,7 +52,18 @@ C 01M9XHZM6FSF の §3 の文（「reviewer が判定できなかった failed �
 
 ## 検査の結果
 
-（record の commit で書く）
+基準は `$CELERIS_WU_BASE`。直しの commit（件名「skill-ops-text: CoS の skill・運用手順の旧い I13 の範囲…を goal_guard の門…に直し、
+API 改訂履歴と ADR 付記の notify_digest_schedule・COS_INSTRUCTION の説明を実装に合わせる」）の HEAD で実行し、この記録の commit（この file
+だけを変える）の後に test-affected・fmt・文書の検査・範囲を流し直した。
+
+- `bash scripts/dev/test-affected.sh` → exit 0。`--list` の対象は web だけ（理由: docs/api/ の変更）。repo-health `verdict=pass exit=0 fail_grade=0`、
+  `repo_health_gate: all checks passed`、web の pnpm install（offline）・tsc -b・vitest 109 file / 783 tests passed・gateway 110 tests pass。
+  config/skills と agent-docs の変更は crate の試験の対象にならないので、skill の試験は下の nextest で別に流した。
+- skill の gate と skill の試験（上の nextest）→ exit 0、7 tests run: 7 passed（直しの commit の HEAD で 2 回目）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/check-doc-links.sh` → `check-doc-links: ok`、`sh scripts/dev/check-adr-numbers.sh` → `ok (508 files)`、
+  `sh scripts/dev/progress-index.sh --check` → `progress-index --check: ok`。
+- 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` の変更 path は 7 つ（上の表の 6 file とこの記録）。compare-premise・ctl-followup-text の担当の file は無い。
 
 ## 未解決事項
 

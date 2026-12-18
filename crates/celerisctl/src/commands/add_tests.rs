@@ -290,3 +290,59 @@ fn run_with_missing_dependency_errors_and_inserts_nothing() {
     assert!(result.is_err());
     assert!(store.list(None).expect("list tasks").is_empty());
 }
+
+/// `text` の中で `draft` を含む文は、どれも「人が頼んだときだけ」の条件を書き、件名が root の proposal に残る場合も書く。
+fn assert_followups_are_conditional(text: &str) {
+    let draft_sentences: Vec<&str> = text
+        .split(['.', ';', '—'])
+        .filter(|sentence| sentence.contains("draft"))
+        .collect();
+    assert!(
+        !draft_sentences.is_empty(),
+        "draft になる場合を書く: {text}"
+    );
+    for sentence in draft_sentences {
+        assert!(
+            sentence.contains("only if a person asked"),
+            "draft になるのは人が後続を頼んだときだけ、と同じ文で書く: {sentence:?}"
+        );
+    }
+    assert!(
+        text.contains("otherwise its title stays a proposal on the root task"),
+        "頼まれていなければ件名が root の提案に残る、と書く: {text}"
+    );
+    assert!(
+        text.contains("when the run ends"),
+        "run の終わりに読むと書く: {text}"
+    );
+}
+
+/// 不変条件（ADR 2026-12-16-objective-decision-loop D1、ADR-0098 付記 2026-12-16）: run の中の `add` が出す 1 行は、
+/// 後続の宣言を条件つきで扱うと書く。人が後続を頼んだ run だけ draft の task になり、ほかは件名が root の proposal に
+/// 残る（`task_ops::followup::absorb_followups_file` の挙動）。既存の試験（tests/followups.rs）は出力の
+/// `queued follow-up #n` だけを見るので、後半が無条件の下書き化を書いていても通ってしまい、この食い違いを検出できない。
+#[test]
+fn queued_followup_message_says_draft_only_when_a_person_asked() {
+    let message =
+        queued_followup_message(3, "next step", Path::new("/run/artifacts/followups.json"));
+    assert!(
+        message.starts_with("queued follow-up #3 \"next step\" in /run/artifacts/followups.json"),
+        "{message}"
+    );
+    assert_followups_are_conditional(&message);
+    assert!(
+        message.contains("neither a task nor a human TODO"),
+        "{message}"
+    );
+}
+
+/// 不変条件（同上）: 読み取り専用の DB への書き込みで出す `READ_ONLY_HINT` も、run の中の `add` の後続の宣言を
+/// 条件つきで扱うと書く。既存の試験（tests/no_migrate.rs）は `celerisctl cannot write to it` の前半だけを見るので、
+/// 後半の後続の説明が旧い無条件の挙動を書いていても検出できない。
+#[test]
+fn read_only_hint_says_followups_are_drafts_only_when_a_person_asked() {
+    let hint = crate::error::READ_ONLY_HINT;
+    assert!(hint.contains("without `--db` inside the run"), "{hint}");
+    assert_followups_are_conditional(hint);
+    assert!(hint.contains("not a task or a human TODO"), "{hint}");
+}

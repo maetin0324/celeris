@@ -103,6 +103,12 @@ task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）�
 - `node web/scripts/gen-types.mjs` → exit 0、`git status --porcelain -- web/api/generated docs/api` は空。
 - `cargo nextest run -p task-core -p task-worker -E 'test(/committed_schema/)'` → 7 passed。
 - web の型検査（`web/` で `pnpm install --offline --frozen-lockfile` の後 `tsc -b`）→ exit 0。
+- 2026-12-18 の再実行（WU merge-build の 2 回目の run）: 1 回目の run の後の計画の check
+  `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings` は、command が始まる前の
+  `exec failed: io error: No such file or directory (os error 2)` で落ちた（code の誤りではない。原因は下の「提案」）。同じ command を同じ
+  worktree で再実行して exit 0（clippy 34.56 s、出る警告は上と同じ `deno_core` の 1 件）。
+  `cargo nextest run -p task-api -E 'test(committed_schema_matches_generated)'` → 1 passed、`node web/scripts/gen-types.mjs` の後の
+  `git status --porcelain -- web/api/generated docs/api` は空。code・生成物の変更は無い。
 
 ## 未解決（後の WU に渡すもの）
 - Rust の build・clippy・fmt と生成物は WU merge-build で済んだ（上の節）。merge-resolve で挙げた `tree_units.rs` の型と
@@ -117,4 +123,10 @@ task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）�
 - `[cos.triage] policy_version` は 14 のまま変わらない（`cos.rs` と `cos-inbox-triage` を変えていない）。
 
 ## 提案
-- なし
+- なし。WU merge-build の 1 回目の check の失敗（2026-12-18T00:05Z、spawn の `No such file or directory`）の原因は、この merge で
+  main に入る直しで消える見込み（推定。journal に db guard の誤りの行は無く、再現は未確認）。worker の DB の保護
+  （`crates/task-worker/src/db_guard.rs`、ADR-0095）は親で DB のディレクトリ（本番は `/local/celeris/data/db`）の子を列挙し、子の process が
+  1 つずつ bind し直す。`knowledge_curation::save_state` は同じディレクトリに `celeris.knowledge-curation.json.tmp`（約 19 MB）を書いて
+  rename する（日次の job が進む間は約 3 s ごと）ので、列挙と bind の間に tmp が消えると bind が ENOENT になる。消えた子を飛ばす直し
+  （`bind_keep`・`skip_vanished`、親の commit「goal-loop pilot-stub-align guard-race: DB guard の keep の bind で数えた後に消えた子を飛ばす」）は
+  親 branch にだけあり、main と本番の release には無い。この merge で main に入る。

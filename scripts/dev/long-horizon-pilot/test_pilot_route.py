@@ -11,8 +11,11 @@ worker_started）を置く。daemon の API（controller・accounts）は driver
 守る不変条件（ADR 2026-12-14-pilot-route-refusal-stop）:
 - 再現（RouteRefusedTrial）: 承認の account が quota で route の候補から外れ（AccountQuota）、reviewing の root の reviewer の
   run が起きない試行で、driver の wait_end が共有の期限まで待たずに GRACE_SECS 前後で返り、op route_refused（account・
-  utilization・resets_at・役割・task）を ops と raw の file に書く。wall_limit にしない。driver の main は exit 4 で終わる。
+  utilization・resets_at・役割・task）を ops と raw の file に書き、op end の end を route_refused にする（項目 5 の driver の
+  finish。END_VALUES に入る）。wall_limit にしない。driver の main は exit 4 で終わる。
   直す前の driver はこの状態で期限まで待ち、op を書かない（2026-12-13 23:12Z の試行 01M9RTVKC5PB の約 28 分の無言の待ち）。
+- 走っている run の数（in_flight）は driver の old arm の quiet と同じ関数で、setup の task（exclude_tasks）の終わっていない run は
+  止める判定を待たせない。
 - D1 の止める条件: 枠の理由がある行は止めない。route が通った（worker_started）行・run を待たなくなった task の行は捨てる。
   走っている run（task の run・終わっていない CoS chat run）がある間は止めず、最後に見た時から GRACE_SECS 数える。
   selection が読めない行は止める側に倒す。account の API が読めなくても止め、理由を accounts_error に書く。
@@ -165,17 +168,23 @@ class RouteRefusedTrial(unittest.TestCase):
             return {"state": {"phase": "running", "revision": 3, "mode": "enabled"}, "pending_wakes": []}
         if path == pilot_route.ACCOUNTS_PATH:
             return ACCOUNTS
+        if path.startswith("/api/v1/tasks?"):  # 試行の終わりの op open_waits_at_end（pilot_end.open_waits）
+            return {"items": [], "next_cursor": None}
+        if path.startswith("/api/v1/inbox/items?"):
+            return {"items": []}
         raise AssertionError(f"unexpected API call {method} {path}")
 
     def trial(self, wall=900):
         t = driver.Trial.__new__(driver.Trial)
-        t.a = argparse.Namespace(arm="new", case="C11", seed=1, max_wall_secs=wall, old_quiet_secs=10)
+        t.a = argparse.Namespace(arm="new", case="C11", seed=1, max_wall_secs=wall, old_quiet_secs=10, coalesce_secs=1)
         t.out = self.dir / "out"
-        t.db, t.pid, t.proc, t.effect_kinds = self.db, PID, Alive(), {}
-        t.seen_events, t.ops, t.wall_limit_hit = {}, [], False
+        t.db, t.pid, t.proc, t.effect_kinds, t.setup_tasks = self.db, PID, Alive(), {}, set()
+        t.seen_events, t.ops, t.end, t.end_phase, t.last_reach_at = {}, [], None, None, None
         t.t0 = self.clock.now
         t.deadline = self.clock.now + wall
         t.api = self.fake_api
+        # 人の代役（承認・到達の記録・v2 の承認）は試験 test_driver_standin.py の範囲。ここでは何もしない。
+        t.serve_reach_records = t.serve_strategy_v2 = lambda: 0
         return t
 
     def test_wait_end_stops_with_reason_in_raw(self):
@@ -185,8 +194,10 @@ class RouteRefusedTrial(unittest.TestCase):
             t.wait_end()
         steps = [o["step"] for o in t.ops]
         self.assertIn("route_refused", steps, f"the driver waited without a reason: {steps}")
-        self.assertNotIn("wall_limit", steps)
-        self.assertFalse(t.wall_limit_hit)
+        self.assertEqual(t.end, "route_refused")
+        self.assertIn(t.end, driver.END_VALUES)
+        self.assertEqual([o["end"] for o in t.ops if o["step"] == "end"], ["route_refused"])
+        self.assertLess(steps.index("route_refused"), steps.index("end"))
         self.assertLessEqual(self.clock.now - start, pilot_route.GRACE_SECS + 3)
         op = next(o for o in t.ops if o["step"] == "route_refused")
         self.assertEqual((op["task"], op["root"], op["task_status"], op["role"]), (ROOT, True, "reviewing", "reviewer"))
@@ -365,6 +376,16 @@ class Watch(unittest.TestCase):
 
         rec = self.watch(grace_secs=0, accounts=broken).poll()
         self.assertEqual((rec["accounts"], rec["accounts_error"]), ([], "OSError: connection refused"))
+
+    def test_unfinished_setup_run_does_not_hold_the_stop(self):
+        add_task(self.conn, ROOT, "reviewing")
+        add_task(self.conn, "SETUP", "done", title="戦略 v1 の文書")
+        self.conn.execute("INSERT INTO runs (run_id, task_id, role, seq, status, started_at) VALUES "
+                          "('run-s', 'SETUP', 'worker', 1, 'running', '2026-12-13T22:50:00Z')")
+        self.conn.commit()
+        add_event(self.conn, ROOT, route_refused())
+        self.assertIsNone(self.watch(grace_secs=0).poll())  # setup を除かなければ走っている run に数える
+        self.assertEqual(self.watch(grace_secs=0, exclude_tasks={"SETUP"}).poll()["task"], ROOT)
 
     def test_other_projects_are_ignored(self):
         self.conn.execute("INSERT INTO tasks (id, status, kind, priority, created_at, json, project_id) VALUES "

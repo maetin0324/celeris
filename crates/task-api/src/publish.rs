@@ -7,6 +7,8 @@
 //!   `publish_manifest_invalid`・409 `publish_manifest_stale`）。主体の拒否は `task_ops::decision` の共有の owner。
 //! - Celeris は署名を受けて外へ何も送らない（D3.5）。この module は store と workspace を読むだけ。
 
+use std::path::Path;
+
 use axum::http::StatusCode;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -21,13 +23,10 @@ use task_core::publish::{
 };
 use task_core::store::SqliteStore;
 use task_core::strategy::{RefStatus, Reference};
+use task_ops::project_snapshot::RefReader;
 
 use crate::files::{artifact_bytes, produced_artifacts};
 use crate::problem::{ApiProblem, store_problem};
-
-/// 参照（`url` を除く）を引く関数。呼び出し側（`crate::decisions`）が戦略の文書と同じ
-/// `cos::strategy_gate::Reader::lookup` を渡す（この module は循環の外に置き、`cos`・`state` を使わない）。
-pub(crate) type Lookup<'a> = dyn FnMut(&Project, &Reference) -> Result<RefStatus, ApiProblem> + 'a;
 
 /// 署名の状態（D3.3・D3.4。決定と file から導く）。
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -82,14 +81,15 @@ fn bare(sha: &str) -> &str {
     sha.strip_prefix("sha256:").unwrap_or(sha)
 }
 
-/// D3.2〜D3.4: manifest の検査と署名の状態。`version` が `None` なら最新の版。
+/// D3.2〜D3.4: manifest の検査と署名の状態。`version` が `None` なら最新の版。参照は戦略の文書と同じ
+/// [`RefReader::lookup`] で引く（`knowledge_root` が無ければ knowledge の参照は引けない）。
 pub(crate) fn manifest_status(
     store: &SqliteStore,
     roots: &WorkspaceRoots,
+    knowledge_root: Option<&Path>,
     task_id: TaskId,
     manifest_id: &str,
     version: Option<u32>,
-    lookup: &mut Lookup<'_>,
 ) -> Result<ManifestView, ApiProblem> {
     let not_found = |detail: String| {
         ApiProblem::new(StatusCode::NOT_FOUND, MANIFEST_NOT_FOUND, detail)
@@ -170,7 +170,11 @@ pub(crate) fn manifest_status(
                         )
                         .map_err(store_problem)?;
                     match project {
-                        Some(project) => resolve(lookup, &project, doc)?,
+                        Some(project) => resolve(
+                            &mut RefReader::new(store, roots, knowledge_root),
+                            &project,
+                            doc,
+                        )?,
                         None => Vec::new(),
                     }
                 }
@@ -242,9 +246,9 @@ fn to_values<T: Serialize>(items: &[T]) -> Vec<Value> {
         .collect()
 }
 
-/// 文書の参照（`url` を除く）を strategy と同じ解決の関数で引く。
+/// 文書の参照（`url` を除く）を strategy と同じ解決の関数（[`RefReader::lookup`]）で引く。
 fn resolve(
-    lookup: &mut Lookup<'_>,
+    reader: &mut RefReader<'_>,
     project: &Project,
     doc: &Manifest,
 ) -> Result<Vec<(Reference, RefStatus)>, ApiProblem> {
@@ -258,7 +262,7 @@ fn resolve(
         if matches!(r, Reference::Url { .. }) || out.iter().any(|(seen, _)| seen == r) {
             continue;
         }
-        let status = lookup(project, r)?;
+        let status = reader.lookup(project, r).map_err(store_problem)?;
         out.push((r.clone(), status));
     }
     Ok(out)
@@ -321,10 +325,10 @@ fn signoff_view(
 pub(crate) fn check_before_sign(
     store: &SqliteStore,
     roots: &WorkspaceRoots,
+    knowledge_root: Option<&Path>,
     decision_id: &str,
     option: Option<&str>,
     by: &str,
-    lookup: &mut Lookup<'_>,
 ) -> Result<(), ApiProblem> {
     if option != Some(publish::SIGN_OPTION) || !publish::is_signoff_actor(by) {
         return Ok(());
@@ -345,10 +349,10 @@ pub(crate) fn check_before_sign(
     let view = manifest_status(
         store,
         roots,
+        knowledge_root,
         row.task_id,
         &subject.manifest_id,
         Some(subject.version),
-        lookup,
     )?;
     if view.current_sha256.as_deref() != Some(subject.sha256.as_str()) {
         return Err(ApiProblem::new(

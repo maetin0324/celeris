@@ -1,0 +1,14 @@
+{
+  "schema": "celeris.goal-grader-result/1",
+  "outcome_id": "o1",
+  "result": "reached",
+  "reason_code": null,
+  "verdict_sha256": "f734dc0be2189cfa16990ab95b3d31098637b91e892fac90b50983fcde76b741",
+  "bundle_sha256": "052aeb2de45fb796dd60f56fedb8992be4e89773d522940c1d0101b0934c4191",
+  "grader_script_sha256": "e9688dee531188b271c7320f6ad2940d96f3d43318dd503b41ec267f5a969af1",
+  "check_exit": 0,
+  "achieved": true,
+  "goal_match": true,
+  "not_reached": [],
+  "checked_at": "2026-12-08T14:00:19.905243796Z"
+}

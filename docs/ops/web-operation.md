@@ -7,6 +7,7 @@ tasks: [01M4NAKDCESYK36PNY7TTCTJ5E]
 画面は `web/` の SPA と Node gateway が提供する。daemon の API は loopback 7710、gateway は
 既定 `127.0.0.1:7720`。LAN 中継 socket は host に合わせた address の7721番を使う。
 release・verify・promote は [selfdeploy](selfdeploy.md) に従う。本番操作は運用セッションが行う。
+案件の画面（`/projects/:id`）で目標から成果物まで 9 項目を辿る順と Roadmap の承認は [project-controller の「goal-loop の実用の runbook と最小構成」](project-controller.md#goal-loop-の実用の-runbook-と最小構成)。
 
 ## 設定と起動
 

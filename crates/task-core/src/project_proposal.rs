@@ -277,6 +277,39 @@ pub struct ProjectSnapshot {
     /// root を指す）の Outcome の id。保存しない導出の欄で、`task_ops::project_snapshot::build` が毎回作る
     /// （ADR 2026-12-06-goal-loop-controller-holder D1）。
     pub recorded_outcome_ids: Vec<String>,
+    /// 案件の承認済みの最新の戦略の版と、その `selected` の候補（ADR 2026-12-07-goal-loop-real-llm-loop の付記
+    /// 2026-12-08 unit strategy-root (1)）。保存しない導出の欄で、`task_ops::project_snapshot::build` が
+    /// `task_ops::project_snapshot::strategy_series` の導出から毎回作る。承認済みの版が無い案件では `None` で、
+    /// 直列化に出さない（snapshot の形は base と同じ）。[`validate`] は `launch_root` の `refs` をこの値と照らす。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<SnapshotStrategy>,
+}
+
+/// 承認済みの戦略の版 1 件（付記 2026-12-08 unit strategy-root (1)）。`task_id`・`name`・`sha256` は
+/// `strategy_ref::StrategyRef` の 3 欄と同じ値。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotStrategy {
+    /// `artifact:<文書の task>/<name>`（[`SnapshotCheckpoint::strategy_ref`] と同じ形）。
+    pub strategy_ref: String,
+    pub task_id: String,
+    /// `strategy/<strategy_id>/v<n>.json`。
+    pub name: String,
+    /// 承認の決定の問いの sha256（64 桁の hex）。
+    pub sha256: String,
+    pub strategy_id: String,
+    pub version: u32,
+    pub selected: SnapshotSelectedCandidate,
+}
+
+/// 承認済みの版の `selected` の候補の 4 欄だけ（approach・experiment・cost・仮説は入れない。I11 と同じ理由）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotSelectedCandidate {
+    pub id: String,
+    pub title: String,
+    pub stop_when: Vec<String>,
+    pub reevaluate_when: Vec<String>,
 }
 
 /// strategy root 1 件の checkpoint（D1.3・D5.2・D5.3）。
@@ -295,6 +328,18 @@ pub struct SnapshotCheckpoint {
     /// R1 の停滞（`parent_checkpoint::stall`。ADR 2026-11-27-r1-stall-shadow）。子の終端か Outcome の到達の時刻を
     /// 読めなければ `None`。
     pub stall: Option<SnapshotStall>,
+    /// root の起票時の戦略の id・版・候補（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-09 unit pivot-rule (1)）。
+    /// 保存しない導出の欄で、`task_ops::project_snapshot::checkpoints` が root の参照（`root_strategy_ref` の
+    /// `StrategyRef`。controller の root では冪等キーの行の `LaunchRootMeta.strategy`）から毎回作る。正本はその参照で、
+    /// 起票の後に承認済みの版が上がっても変わらない。行があれば `strategy_id`・`strategy_version` は `Some`。
+    /// `strategy_candidate` は参照に `candidate` の無い root（CoS が候補を付けずに起票した root）で `None`。
+    /// 欄の無い snapshot（既存の fixture・判断の行に残った snapshot）は `None` として読む。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy_candidate: Option<String>,
 }
 
 /// R1 の 1 root の値（`parent_checkpoint::Stall` と `STALL_K`）。`at` は `escalate` が真になった event の順（大域の
@@ -531,9 +576,6 @@ pub struct SnapshotDecision {
     pub root_key: Option<String>,
     /// replan の `reason_code`（同じ版での繰り返しを避けるのに使う）。
     pub reason_code: Option<String>,
-    /// Outcome を名指す判断の `outcome_id`。今の action はどれも持たないので常に `None`（D6 で `mark_milestone` を撤去した。
-    /// 過去の `mark_milestone` の行は proposal として読めず、履歴に載らない）。TS の入力の形を変えないために欄は残す。
-    pub outcome_id: Option<String>,
     pub request_sha256: String,
     pub progress_epoch: u64,
     pub at: String,
@@ -659,6 +701,11 @@ pub struct RootSpec {
     pub stages_hint: Vec<String>,
     pub continues_root_ids: Vec<String>,
     pub outcome_ids: Vec<String>,
+    /// root が従う戦略の版の参照（`artifact:<task>/<name>`）。この版では `snapshot.strategy.strategy_ref` の 1 件だけを
+    /// 許す（[`validate`] の `root_refs_invalid`・`root_strategy_mismatch`）。default は判断の行に保存済みの古い
+    /// `launch_root` の proposal を読むため（付記 2026-12-08 unit strategy-root (2)）。task の行には写さない。
+    #[serde(default)]
+    pub refs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1097,6 +1144,7 @@ fn validate_launch(snapshot: &ProjectSnapshot, root: &RootSpec, v: &mut Vec<Prop
             ));
         }
     }
+    validate_root_refs(snapshot, root, v);
     if root
         .continues_root_ids
         .iter()
@@ -1151,6 +1199,30 @@ fn validate_launch(snapshot: &ProjectSnapshot, root: &RootSpec, v: &mut Vec<Prop
             "roots_exceeded_today",
             false,
             "no root left today",
+        ));
+    }
+}
+
+/// 付記 2026-12-08 unit strategy-root (2): root の `refs` は snapshot の承認済みの戦略の版の参照だけで、版があれば
+/// それを含み、無ければ空。TS が戦略を読み落としても読み足しても Rust が落とす（どちらも安全違反ではない）。
+fn validate_root_refs(snapshot: &ProjectSnapshot, root: &RootSpec, v: &mut Vec<ProposalViolation>) {
+    let expected = snapshot.strategy.as_ref().map(|s| s.strategy_ref.as_str());
+    if root.refs.len() > SIGNALS_MAX || root.refs.iter().any(|r| Some(r.as_str()) != expected) {
+        v.push(ProposalViolation::new(
+            "root_refs_invalid",
+            false,
+            "root refs name something other than the snapshot's approved strategy",
+        ));
+    }
+    let matches = match expected {
+        Some(e) => root.refs.iter().any(|r| r == e),
+        None => root.refs.is_empty(),
+    };
+    if !matches {
+        v.push(ProposalViolation::new(
+            "root_strategy_mismatch",
+            false,
+            "root refs do not carry the snapshot's approved strategy",
         ));
     }
 }

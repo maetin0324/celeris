@@ -3,6 +3,7 @@
 use super::*;
 
 mod commit_refs;
+mod previous_run;
 mod stale_findings;
 
 /// ADR-0090 D5: planner の leaf の基準に足す 1 段落（数時間かかるクラスタ job の扱い）。
@@ -212,14 +213,14 @@ fn prompt_header(task: &Task, context: &RunContext, run_id: &str, artifacts: &st
             }
             // ADR 2026-12-09-worker-decision-reask D3: この leaf が答えを待っている未回答の決定（無ければ空）。
             out.push_str(&crate::preamble::pending_decisions_section(wu, artifacts));
-            // ADR-0079 付記 R7-5 D3: 直前の run が done を返したのに daemon の check が落ちたときだけ（無ければ空）。
-            out.push_str(&previous_check_failures_section(wu, artifacts));
+            out.push_str(&previous_run::section(context, artifacts));
             // ADR-0074 D1.2（Phase F2b）: WU ごとの worktree で走る run だけ（無ければ空）。
             out.push_str(&crate::preamble::work_unit_branch_section(wu));
         }
         None => {
             out.push_str(&format!("## Objective\n{}\n\n", task.objective));
             out.push_str(&lineage_section(context));
+            out.push_str(&previous_run::section(context, artifacts));
         }
     }
     // ADR-0079 D7（Phase R3a）・付記（2026-12-05）: 決定を受け付ける run（木の節点と、計画の無い Execute の非対話の
@@ -280,32 +281,6 @@ fn ancestors_section(context: &RunContext) -> String {
         }
         out.push('\n');
     }
-    out
-}
-
-/// ADR-0079 付記 R7-5 D3: 「前回の run の check の不合格」節。`previous_check_failures` が空なら空文字列
-/// （プロンプトは 1 バイトも変わらない）。
-fn previous_check_failures_section(
-    wu: &crate::protocol::WorkUnitPromptContext,
-    artifacts: &str,
-) -> String {
-    if wu.previous_check_failures.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from(
-        "## 前回の run の check の不合格\n\
-         この WorkUnit の前回の run は done を返したが、celeris が run の後に走らせた次の check が不合格だった\
-         （check は計画のもので、この run では変えられない）。作業をやり直す前に、まずこの不合格の原因を確かめよ。\
-         成果を直し、同じ場所（下の `cwd`）から同じ check を自分で走らせて期待どおりの exit になるのを確かめてから done を返すこと。\n",
-    );
-    for line in &wu.previous_check_failures {
-        out.push_str(&format!("- {line}\n"));
-    }
-    out.push_str(&format!(
-        "check そのものが誤っていて成果をどう直しても通らない（引数の形が違う、存在しない場所を見ている等）なら、done を返さず \
-         `{artifacts}/result.json` に `{{\"yield\": {{\"plan_issue\": \"<どの check がなぜ通らないか、どう直すべきか>\"}}}}` を書いて終えよ\
-         （計画の問題の申告として replan になる）。\n\n"
-    ));
     out
 }
 
@@ -1842,6 +1817,7 @@ fn build_review_prompt(task: &Task, context: &RunContext, run_id: &str, artifact
                 out.push('\n');
             }
             // ADR 2026-10-07-worker-no-subagents-no-llm-cli D6: worker が subagent・別の LLM を起動した記録。
+            // ADR 2026-12-06-worker-no-pattern-kill D2: 名前の pattern で process を止めた記録（`pattern_kill`）も同じ節に載る。
             if !review.policy_violations.is_empty() {
                 out.push_str("## Tool policy violations recorded by celeris (authoritative)\n\
                     celeris detected that the worker tried to launch a subagent, another LLM CLI, or an LLM API \
@@ -1850,7 +1826,10 @@ fn build_review_prompt(task: &Task, context: &RunContext, run_id: &str, artifact
                     If such a launch substituted for a step a criterion requires to be done by a human, by an \
                     independent review, or by a deterministic check (for example, the worker had its plan \
                     reviewed by its own subagent instead of a human), fail that criterion. Otherwise, state \
-                    the violation in the verdict reason of every criterion you judge.\n");
+                    the violation in the verdict reason of every criterion you judge. \
+                    A `pattern_kill` entry means the worker stopped processes by name (`killall`, or `pkill` \
+                    without `-P`), which can stop other tasks' processes on the shared host \
+                    (ADR 2026-12-06-worker-no-pattern-kill); state it in the verdict reason as well.\n");
                 for v in &review.policy_violations {
                     out.push_str(&format!(
                         "- {} via `{}` (matched `{}`): {}\n",
@@ -1898,9 +1877,13 @@ fn build_review_prompt(task: &Task, context: &RunContext, run_id: &str, artifact
             if review.diff_design.is_some() {
                 out.push_str(&crate::change_rules::review::design_section(Some(review)));
             }
-            // ADR 2026-11-22-strategy-review-critic D3.6: 戦略の文書を作った task の final review だけ Critic の節を足す
-            // （`strategy_critic` が `None` なら空文字列）。codex・acp もこの関数で prompt を組む。
+            // ADR 2026-11-22-strategy-review-critic D3.6・2026-12-07-goal-loop-real-llm-loop D1: 戦略の文書を作った task は Critic の節、
+            // goal_grader の付く root は独立 grader の節を足す（欄が `None` なら空文字列）。codex・acp もこの関数で prompt を組む。
             out.push_str(&crate::change_rules::review::critic_section(Some(review)));
+            out.push_str(&crate::change_rules::review::goal_grader_section(
+                Some(review),
+                artifacts,
+            ));
         }
         None => {
             out.push_str("## Review context\nno review context\n\n");

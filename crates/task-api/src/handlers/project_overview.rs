@@ -35,13 +35,10 @@ async fn get_overview(
                 crate::publish::manifest_status(
                     store,
                     roots,
+                    env.kb_root.as_deref().ok(),
                     task_id,
                     manifest_id,
                     Some(version),
-                    &mut |project, r| {
-                        crate::cos::strategy_gate::Reader::new(store, &env, project.id.to_string())
-                            .lookup(project, r)
-                    },
                 )
                 .ok()
                 .map(|v| ManifestFacts {

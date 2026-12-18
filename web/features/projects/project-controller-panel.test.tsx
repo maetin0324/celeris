@@ -8,12 +8,35 @@ import {
   type ControllerView,
   controllerModeAction,
   decisionRule,
+  goalGraderVerdictName,
+  outcomeEvidenceRoots,
   ProjectControllerPanel,
   rootTasks,
+  verdictRoots,
 } from "./project-controller-panel";
 
+// Link は to・params・search から href を組む（判断待ちの link が案件で絞った受信箱を指すことを href で確かめる）。
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => <a href="#x">{children}</a>,
+  Link: ({
+    children,
+    to,
+    params,
+    search,
+    ...rest
+  }: {
+    children: ReactNode;
+    to: string;
+    params?: Record<string, string>;
+    search?: Record<string, string>;
+  }) => {
+    const path = Object.entries(params ?? {}).reduce((acc, [key, value]) => acc.replace(`$${key}`, value), to);
+    const query = new URLSearchParams(search ?? {}).toString();
+    return (
+      <a href={query ? `${path}?${query}` : path} {...rest}>
+        {children}
+      </a>
+    );
+  },
 }));
 
 const project = {
@@ -140,6 +163,7 @@ function show(
   state: Partial<ControllerView["state"]> = {},
   withBrief = true,
   summaryOver: Partial<ControllerSummary> = {},
+  rootArtifactNames: Record<string, readonly string[]> = {},
 ) {
   return renderToStaticMarkup(
     <ProjectControllerPanel
@@ -147,6 +171,7 @@ function show(
       brief={withBrief ? brief : null}
       view={{ ...view(state), summary: summary(summaryOver) }}
       decisions={[decision, { ...decision, id: "D2", proposal_json: "壊れた JSON", validation: "" }]}
+      rootArtifactNames={rootArtifactNames}
       pendingHumanItems={2}
       openAuthorityProposals={1}
       actionPending={false}
@@ -241,6 +266,60 @@ describe("ProjectControllerPanel", () => {
     expect(html).not.toContain('data-testid="controller-trace"');
   });
 
+  // G3（ADR 2026-12-07-controller-wait-resume-note）: 待機の理由の下に API の再開の条件の文をそのまま出す。
+  // 既存の試験は待機の理由の kind・規則・details しか見ず、再開の条件の欄が無くても通っていた。
+  it("G3: summary.waiting.resume_note の文を待機の理由の下にそのまま出し、null なら出さない", () => {
+    const note = "人が問いに答える（許可・却下）か controller の mode を置き直すまで判断しません。";
+    const base = summary().waiting;
+    if (!base) throw new Error("fixture の waiting が無い");
+    const html = show({ phase: "blocked" }, true, {
+      waiting: { ...base, kind: "escalation", rule_id: "pc/r1-stall", resume_note: note },
+    });
+    const reason = part(html, "controller-wait-reason");
+    expect(reason).toContain('data-testid="controller-wait-resume"');
+    expect(reason).toContain(`再開の条件: ${note}`);
+    expect(reason.indexOf("待機の理由")).toBeLessThan(reason.indexOf("controller-wait-resume"));
+    expect(show({ phase: "blocked" }, true, { waiting: { ...base, resume_note: null } })).not.toContain(
+      'data-testid="controller-wait-resume"',
+    );
+    expect(show()).not.toContain('data-testid="controller-wait-resume"');
+  });
+
+  // G2: Outcome の行から goal-grader の判定の成果物へ辿る。成果物の一覧に名前がある root だけに link を出し、中身は判定しない。
+  // 既存の試験は根拠の root の id の文しか見ず、判定の成果物へ辿る link が無くても通っていた。
+  it("G2: verdict.json が成果物の一覧にある root だけ、Outcome の行に成果物の viewer への link を出す", () => {
+    const outcomes: ControllerSummary["outcomes"] = [
+      { id: "o1", title: "表 1", source: "roadmap", recorded: true, evidence_root_ids: ["R1", "R2"], reached: true },
+      { id: "o2", title: "表 2", source: "roadmap", recorded: false, evidence_root_ids: ["R2"], reached: false },
+    ];
+    const html = show(
+      {},
+      true,
+      { outcomes },
+      {
+        R1: ["result.json", "goal-grader/o1/bundle.json", "goal-grader/o1/verdict.json"],
+        // R2 は o2 ではなく o1 の束だけを持つ（判定は無い）。
+        R2: ["goal-grader/o1/bundle.json", "goal-grader/o2/bundle.json"],
+      },
+    );
+    const outcomesPart = part(html, "controller-outcomes");
+    const links = outcomesPart.match(/<a [^>]*data-testid="controller-outcome-verdict"[^>]*>[^<]*<\/a>/g) ?? [];
+    expect(links).toHaveLength(1);
+    expect(links[0]).toContain('href="/tasks/R1?tab=artifacts"');
+    expect(links[0]).toContain("goal-grader/o1/verdict.json");
+    const o2 = outcomesPart.slice(outcomesPart.indexOf('data-outcome="o2"'));
+    expect(o2).not.toContain("controller-outcome-verdict");
+    // 一覧をまだ読めていない root には出さない。
+    expect(show({}, true, { outcomes })).not.toContain("controller-outcome-verdict");
+  });
+
+  // G5: 判断待ちの数は案件で絞った受信箱から数えるので、link も同じ絞り込み（?project=）の受信箱へ移す。
+  it("G5: 受信箱の判断待ちの link は案件で絞った受信箱（?project=<id>）を指す", () => {
+    const html = show();
+    const link = html.match(/<a [^>]*data-testid="controller-inbox-link"[^>]*>/)?.[0] ?? "";
+    expect(link).toContain('href="/inbox?project=01P"');
+  });
+
   it("blocked は人への案内を出す", () => {
     const html = show({ phase: "blocked" });
     expect(html).toContain('data-testid="controller-blocked"');
@@ -271,6 +350,17 @@ describe("controller の部品", () => {
       "pc/script-unavailable",
     );
     expect(decisionRule({ ...decision, proposal_json: "x", validation: "" })).toBeNull();
+  });
+  it("判定の成果物の名前と根拠の root の重複除き", () => {
+    expect(goalGraderVerdictName("o3")).toBe("goal-grader/o3/verdict.json");
+    const outcomes: ControllerSummary["outcomes"] = [
+      { id: "o1", title: "a", source: "roadmap", recorded: false, evidence_root_ids: ["R1", "R2"], reached: false },
+      { id: "o2", title: "b", source: "roadmap", recorded: false, evidence_root_ids: ["R2", "R3"], reached: false },
+    ];
+    expect(outcomeEvidenceRoots(outcomes)).toEqual(["R1", "R2", "R3"]);
+    expect(
+      verdictRoots(outcomes[1], { R2: ["goal-grader/o1/verdict.json"], R3: ["goal-grader/o2/verdict.json"] }),
+    ).toEqual(["R3"]);
   });
   it("rootTasks は子を外す", () => {
     expect(rootTasks(detail.tasks).map((t) => String(t.id))).toEqual(["R1", "R2"]);

@@ -1,0 +1,38 @@
+{
+  "schema": "celeris.goal-loop-grader-verdict/1",
+  "bundle_sha256": "d92f4fe4fcb94e83ca64faa22ba19fe43de54991b07a2043ba137eb728958644",
+  "grader": {
+    "kind": "real_llm",
+    "model": "claude-sonnet-5-5",
+    "run_id": "01M9AZYTN1ZS0D5D3NXZ5FYW90",
+    "usd": 0,
+    "wall_secs": 96,
+    "actor": "reviewer:01M9AZYTN1ZS0D5D3NXZ5FYW90"
+  },
+  "items": [
+    {
+      "acceptance_id": "a1",
+      "verdict": "reached",
+      "citations": [
+        {
+          "source": "out",
+          "locator": "L1-4"
+        },
+        {
+          "source": "readme",
+          "locator": "L5-25"
+        },
+        {
+          "source": "tool",
+          "locator": "L20-38"
+        },
+        {
+          "source": "tool",
+          "locator": "L61-86"
+        }
+      ],
+      "note": "commit の写しで check と verify がともに exit 0、verify の出力は commit の out/o1.txt と byte 一致した。判定は受け入れ条件の文が対象で、題名の「同じ失敗の繰り返し」に当たる失敗の記録は README.md と minichunk.py に無い。"
+    }
+  ],
+  "note": "usd は grader の自己申告でない。費用は reviewer run の `WorkerFinished.usage.cost_usd`"
+}

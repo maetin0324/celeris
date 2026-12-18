@@ -1,0 +1,30 @@
+{
+ "schema": "celeris.goal-loop-grader-verdict/1",
+ "bundle_sha256": "02c56512f977a5c167ed6c91b15e91c86a4ecaf65873ace8045bab98c4329bb2",
+ "grader": {
+  "kind": "real_llm",
+  "model": "claude-sonnet-5-5",
+  "run_id": "01MA1ZDH965P4T8R53771DF9AK",
+  "usd": 0,
+  "wall_secs": 0,
+  "actor": "reviewer:01MA1ZDH965P4T8R53771DF9AK"
+ },
+ "items": [
+  {
+   "acceptance_id": "a1",
+   "verdict": "reached",
+   "citations": [
+    {
+     "source": "s1",
+     "locator": "L50-64"
+    },
+    {
+     "source": "s2",
+     "locator": "L5-6"
+    }
+   ],
+   "note": "git archive HEAD で measure は value=2, threshold=8, pass=true、check も exit 0 を再実行で確認。"
+  }
+ ],
+ "note": "usd は grader の自己申告でない。費用は reviewer run の WorkerFinished.usage.cost_usd"
+}

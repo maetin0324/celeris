@@ -528,6 +528,8 @@ async fn cos_chat_triage_events_resolve_escalated_only_for_touched_tasks() {
     );
 }
 
+#[path = "after_end_chat.rs"]
+mod after_end_chat;
 #[path = "cos_digest_script.rs"]
 mod cos_digest_script;
 #[path = "cos_chat_triage_digest_script_compare.rs"]

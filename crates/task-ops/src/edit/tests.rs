@@ -622,7 +622,8 @@ fn workspace_can_be_switched_to_local_on_a_ready_task() {
 }
 
 /// (b) B1（unroutable）で `blocked` になったタスクを `Local` に PATCH すると `ready` に戻り、
-/// 質問の approval が閉じる（既存の「質問に答える」経路に相乗り）。
+/// 質問の approval が閉じる（既存の「質問に答える」経路に相乗り）。担当があるので編集後の matching は
+/// `NotApplicable`（付記 pivot-fix3 D3 の「`Unroutable` でなければ戻す」に当たる）で、`Local` なので B1 も解けている。
 #[test]
 fn a_blocked_unroutable_task_returns_to_ready_when_the_workspace_resolves_it() {
     use task_core::approval::{Approval, ApprovalId};
@@ -790,6 +791,230 @@ fn changing_the_assignee_to_a_node_with_the_cluster_tool_is_accepted() {
     .expect("edit");
     assert_eq!(result.fields, vec!["assignee".to_string()]);
     assert_eq!(result.task.assignee.as_deref(), Some("cluster-hpc"));
+}
+
+// ---- ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D3: 編集の後に matching で引き直す ----
+
+/// 根 `cos` と、harness `coding` だけを受ける `software-engineering`（`doc` の受け手は無い）。
+fn reroute_org_node(id: &str, parent: Option<&str>, allowed: &[&str]) -> OrgNode {
+    let now = OffsetDateTime::now_utc();
+    OrgNode {
+        profile: Profile {
+            harnesses: task_core::HarnessPrefs {
+                allowed: allowed.iter().map(|s| s.to_string()).collect(),
+                default: None,
+            },
+            ..Default::default()
+        },
+        id: id.to_string(),
+        parent_id: parent.map(str::to_string),
+        name: id.to_string(),
+        kind: if parent.is_none() {
+            OrgKind::Secretary
+        } else {
+            OrgKind::Department
+        },
+        genre: None,
+        brief: String::new(),
+        position: 0,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// genre `doc`・担当なしの task を、dispatcher の `assign_if_needed` と同じ形（approval 1 件 + `Trigger::Unroutable` +
+/// `QuestionRaised{run_id: "matching-<id>"}`）で unroutable の `blocked` にする。組織に `doc` の受け手は無い。
+fn unroutable_doc_task(store: &SqliteStore) -> (TaskId, task_core::approval::ApprovalId) {
+    use task_core::approval::{Approval, ApprovalId};
+    store
+        .org_upsert(&reroute_org_node("cos", None, &[]))
+        .expect("seed cos");
+    store
+        .org_upsert(&reroute_org_node(
+            "software-engineering",
+            Some("cos"),
+            &["coding"],
+        ))
+        .expect("seed dept");
+    let mut task = task_with(Status::Ready);
+    task.genre = Some("doc".into());
+    let id = task.id;
+    store.insert(&task).expect("insert");
+    let crate::matching::Assignment::Unroutable { question } =
+        crate::matching::assign(store, &task).expect("assign")
+    else {
+        panic!("doc の受け手が無いので unroutable");
+    };
+    let approval = Approval {
+        id: ApprovalId::new(),
+        project_id: None,
+        node_id: "cos".into(),
+        task_id: Some(id),
+        question: question.clone(),
+        decision: None,
+        answer: None,
+        created_at: OffsetDateTime::now_utc(),
+        decided_at: None,
+    };
+    store.approval_append(&approval).expect("append approval");
+    store
+        .apply_transition(
+            id,
+            Trigger::Unroutable,
+            Some(Event::QuestionRaised {
+                run_id: format!("matching-{id}"),
+                text: question,
+            }),
+        )
+        .expect("block");
+    (id, approval.id)
+}
+
+fn answered_count(store: &SqliteStore, id: TaskId) -> usize {
+    store
+        .events_for(id)
+        .expect("events")
+        .iter()
+        .filter(|(_, e)| matches!(e, Event::Answered { .. }))
+        .count()
+}
+
+fn edit_labels(store: &SqliteStore, id: TaskId, label: &str) -> EditResult {
+    edit_task(
+        store,
+        id,
+        TaskEdit {
+            labels: Some(vec![label.to_string()]),
+            ..TaskEdit::default()
+        },
+        &[],
+        OffsetDateTime::now_utc(),
+    )
+    .expect("edit labels")
+}
+
+/// 不変条件（D3）: unroutable で `blocked` の task は、組織に受け手ができた後なら、matching の読まない欄（labels）の
+/// 編集でも matching を引き直して `ready` に戻り、`Answered`（「解決済み（編集した欄: labels）」）を書き、質問の approval を
+/// 閉じる。担当は書かない（dispatcher が次の tick で書く）。
+/// 既存の `a_blocked_unroutable_task_returns_to_ready_when_the_workspace_resolves_it` は担当のある task の workspace の
+/// 編集だけを見るので、欄の一覧（workspace・assignee）で判定する旧い code でもこの不具合を検出できない。
+#[test]
+fn an_edit_after_the_org_gains_a_receiver_reroutes_an_unroutable_block() {
+    let store = SqliteStore::open_in_memory().expect("store");
+    let (id, approval) = unroutable_doc_task(&store);
+    store
+        .org_upsert(&reroute_org_node("doc-writer", Some("cos"), &["doc"]))
+        .expect("add the doc receiver");
+
+    let result = edit_labels(&store, id, "strategy-next");
+    assert_eq!(result.task.status, Status::Ready, "振り分け先ができた");
+    let stored = store.get(id).expect("get").expect("task");
+    assert_eq!(stored.status, Status::Ready);
+    assert_eq!(stored.assignee, None, "担当は dispatcher が書く");
+    let events = store.events_for(id).expect("events");
+    assert!(
+        events.iter().any(|(_, e)| matches!(
+            e,
+            Event::Answered { answer, by, .. }
+                if answer == "解決済み（編集した欄: labels）" && by.as_deref() == Some("human")
+        )),
+        "Answered（解決済み・編集した欄）が残る"
+    );
+    let decided = store.approval_get(approval).expect("get").expect("some");
+    assert!(!decided.is_pending(), "unroutable の質問は閉じる");
+    assert!(matches!(
+        crate::matching::assign(&store, &stored).expect("assign"),
+        crate::matching::Assignment::Assigned { node, .. } if node == "doc-writer"
+    ));
+}
+
+/// 不変条件（D3）: 編集の後も matching が `Unroutable` なら、どの欄の編集でも `blocked` のままで `Answered` を書かず、
+/// 質問の approval も残す（`ready` に戻しても dispatcher が同じ質問でまた止めるだけ）。
+/// 旧い code は workspace の編集なら matching を見ずに `ready` に戻した。既存の試験は振り分け先が無いままの
+/// workspace の編集を見ないので、これを検出できない。
+#[test]
+fn an_edit_that_leaves_no_receiver_keeps_the_unroutable_block() {
+    let store = SqliteStore::open_in_memory().expect("store");
+    let (id, approval) = unroutable_doc_task(&store);
+
+    let workspace = edit_task(
+        &store,
+        id,
+        TaskEdit {
+            workspace: Some(WorkspaceSpec::local("/tmp/ws-elsewhere")),
+            ..TaskEdit::default()
+        },
+        &[],
+        OffsetDateTime::now_utc(),
+    )
+    .expect("edit workspace");
+    assert_eq!(workspace.fields, vec!["workspace".to_string()]);
+    assert_eq!(workspace.task.status, Status::Blocked);
+    let labels = edit_labels(&store, id, "strategy-next");
+    assert_eq!(labels.task.status, Status::Blocked);
+
+    assert_eq!(
+        store.get(id).expect("get").expect("task").status,
+        Status::Blocked
+    );
+    assert_eq!(answered_count(&store, id), 0, "答えを書かない");
+    let pending = store.approval_get(approval).expect("get").expect("some");
+    assert!(pending.is_pending(), "質問は残る");
+    assert!(crate::derive::latest_block_is_unroutable(
+        &store.events_for(id).expect("events")
+    ));
+}
+
+/// 不変条件（D3 の範囲）: worker の質問（`Trigger::WorkerQuestion`）の `blocked` は、組織に受け手があり matching が
+/// 通る task でも、編集では `ready` に戻らない（答えは人の回答の経路）。直した後に振り分け直しの範囲が worker の
+/// 質問に広がらないことを守る。既存の task-ops の試験は worker の質問の `blocked` を編集しない。
+#[test]
+fn an_edit_never_reopens_a_worker_question_block() {
+    let store = SqliteStore::open_in_memory().expect("store");
+    store
+        .org_upsert(&reroute_org_node("cos", None, &[]))
+        .expect("seed cos");
+    store
+        .org_upsert(&reroute_org_node("doc-writer", Some("cos"), &["doc"]))
+        .expect("seed receiver");
+    let mut task = task_with(Status::Ready);
+    task.genre = Some("doc".into());
+    let id = task.id;
+    store.insert(&task).expect("insert");
+    assert!(matches!(
+        crate::matching::assign(&store, &task).expect("assign"),
+        crate::matching::Assignment::Assigned { .. }
+    ));
+    store
+        .apply_transition(id, Trigger::Dispatch, None)
+        .expect("dispatch");
+    store
+        .apply_transition(id, Trigger::WorkerQuestion, None)
+        .expect("worker question");
+    assert_eq!(
+        store.get(id).expect("get").expect("task").status,
+        Status::Blocked
+    );
+
+    let labels = edit_labels(&store, id, "strategy-next");
+    assert_eq!(labels.task.status, Status::Blocked);
+    let workspace = edit_task(
+        &store,
+        id,
+        TaskEdit {
+            workspace: Some(WorkspaceSpec::local("/tmp/ws-elsewhere")),
+            ..TaskEdit::default()
+        },
+        &[],
+        OffsetDateTime::now_utc(),
+    )
+    .expect("edit workspace");
+    assert_eq!(workspace.task.status, Status::Blocked);
+    assert_eq!(
+        store.get(id).expect("get").expect("task").status,
+        Status::Blocked
+    );
+    assert_eq!(answered_count(&store, id), 0);
 }
 
 /// ADR-0098 D7（Phase R7-10）: 案件を持たない・まだ run していない task に案件を付けると、案件の primary の

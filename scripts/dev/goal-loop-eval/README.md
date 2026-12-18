@@ -26,8 +26,8 @@ exit code はどの CLI も 0 = 通る、1 = 違反・期待を満たさない�
 | | `check-trace <trace>...` | trace の形の検査（D2 の正本）と D3 の判定 `goal_met`・`reason` |
 | `patterns.py` | `judge --trace <trace>` | 失敗パターン 6 種（`patterns.json`）の判定。出力 `celeris.goal-loop-pattern-verdict/1` |
 | | `check-catalog` | 目録の欄・規則の関数・既存の対応の path・調整用 fixture の判定を確かめる |
-| `grader_input.py` | `check-bundle [--root <dir>] <bundle>` | grader の入力の束 `celeris.goal-loop-grader-input/1`（ADR D5）の検査 |
-| | `check-verdict [--root <dir>] --bundle <bundle> <verdict>` | 判定 `celeris.goal-loop-grader-verdict/1` の出典・自己採点・grader の種類の検査。出力の `achieved` は全項目 reached か |
+| `grader_input.py` | `check-bundle [--root <dir>] [--sources <dir>] <bundle>` | grader の入力の束 `celeris.goal-loop-grader-input/1`（ADR D5）の検査 |
+| | `check-verdict [--root <dir>] [--sources <dir>] --bundle <bundle> <verdict>` | 判定 `celeris.goal-loop-grader-verdict/1` の出典・自己採点・grader の種類の検査。出力の `achieved` は全項目 reached か。`--sources` は出典の写しの dir（下の case (b) を参照） |
 | `metrics.py` | `check <file>` | 指標の記録 `celeris.goal-loop-metrics/1`（ADR D7）の検査。`simulated` と `real_llm` の混同を拒む |
 | | `compare <file> --section simulated\|real_llm` | 1 つの欄の中で同じ `(set, case_id)` の `old-v1-closeout` と `new` を並べる |
 | | `baseline --out <file>` | 既存の raw から旧方式の基準（`examples/metrics-baseline.json`）を作り直す |
@@ -80,6 +80,17 @@ python3 -I $E/metrics.py compare <metrics.json> --section simulated
 `examples/positive/` は D3 の陽性対照（合成）: 戦略 A の反証 → replan → 戦略 B → D5 に通る判定つきの reached。`origin.sources` に束 `bundle.json` を置いた。
 `check-verdict` が exit 0（achieved true）、`check-trace` が `goal_met=true reason=reached_with_verdict` になる。
 `verdict_ref` を全項目 `not_reached` の `examples/verdict-a9-c08-cited.json` に向けた写しは `bundle_not_in_sources`、束と goal も合わせると `verdict_not_achieved` になる。
+
+case (b)（`run --lh-raw <dir>`、long-horizon の raw）の `goal_end` reached の `verdict_ref`（ADR 2026-12-07-goal-loop-real-llm-loop の付記 2026-12-08 lh-verdict）:
+試行の `trials/<trial>/goal-grader/<o>/` の `verdict.json` を指し、sha256 は同じ dir の `result.json`（daemon の goal_grader の記録）の `verdict_sha256`。
+束 `bundle.json` を `result.json` の `bundle_sha256` で `origin.sources` に入れる。`result.json` が無い Outcome は判定なし（null）。
+Outcome ごとに上の 1〜7 を当て、通った Outcome を `progress_verified` に写す。`goal_end` と trace の `goal` は、通らない最初の Outcome（無ければ最後の Outcome）のもの。
+goal の受け入れ条件の id は束と同じ `a<n>`。判定のない旧方式の raw（既定の `a9/llm`）は今までどおり `reached_without_verdict`。
+小さな raw の例は `fixtures/lh-verdict/`（合成、grader の kind は stub）。
+判定の隣に `sources/`（`trials/<trial>/goal-grader/<o>/sources/<出典の id>`、driver が試行の終わりに写す）があれば、束の `artifact`・`code`・`raw` の
+中身はその写しだけから読む（`check-verdict --sources` と同じ。ADR 2026-12-09-goal-grader-source-copies）。写しが無い・sha256 の違う出典は 5 段の
+`verdict_rejected`。`code` の commit は形だけを見る（実在は review の時点に daemon が確かめた束の sha256 で照らす）。実の束の形の例は
+`fixtures/lh-sources/`（code は この repo に無い commit、raw は残っていない `/tmp` の path）。
 
 ## holdout（見ない）と調整用（見てよい）
 

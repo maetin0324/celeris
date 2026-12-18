@@ -443,6 +443,12 @@ pub(crate) const MIGRATIONS: &[(u32, &str)] = &[
         128,
         include_str!("../migrations/0128_drop_work_unit_last_checkpoint_run_id.sql"),
     ),
+    // ADR 2026-12-10-evaluation-record-wake: wake の種類 `evaluation_recorded`（途中評価の最終の記録で controller を
+    // 起こす。表の作り直し、行は写す）。main の 128 と番号が重なったので 129 に付け直した（goal-loop の main への取り込み）。
+    (
+        129,
+        include_str!("../migrations/0129_project_wake_evaluation_recorded.sql"),
+    ),
 ];
 
 /// 他の celeris/* ブランチが使っていて、このブランチにはまだ無い版数（0038 work_unit_sessions、

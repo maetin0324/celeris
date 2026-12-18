@@ -1,0 +1,62 @@
+{
+ "schema": "celeris.long-horizon-pilot-trial/1",
+ "trial": "fx-c11-s1",
+ "harness": "fixture",
+ "arm": "new",
+ "case": "C11",
+ "seed": 1,
+ "end": "achieved",
+ "phase": "achieved",
+ "project": "01M9B4RBGT0000000000000000",
+ "rules": [
+  "pc/outcome-open",
+  "pc/reach-record",
+  "pc/achieved"
+ ],
+ "ops": [
+  {
+   "step": "project_created",
+   "at": 0.5
+  },
+  {
+   "step": "state",
+   "at": 0.5,
+   "phase": "active",
+   "roots": []
+  },
+  {
+   "step": "state",
+   "at": 30.8,
+   "phase": "active",
+   "roots": [
+    "running"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 75.0,
+   "phase": "active",
+   "roots": [
+    "done"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 77.0,
+   "phase": "achieved",
+   "roots": [
+    "done"
+   ]
+  },
+  {
+   "step": "end",
+   "at": 77.0,
+   "phase": "achieved"
+  },
+  {
+   "step": "wake_after_end",
+   "at": 80.0,
+   "new_roots": 0
+  }
+ ]
+}

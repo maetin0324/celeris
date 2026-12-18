@@ -6,8 +6,10 @@ import datetime
 import json
 import os
 import pathlib
+import shutil
 import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -76,6 +78,70 @@ class Terminate(unittest.TestCase):
                 time.sleep(5)
         finally:
             signal.signal(signal.SIGTERM, old)
+
+
+# stop は pid file に記録した driver だけを止め、cmdline が同じ（pkill -f daemon_soak なら当たる）無関係の process を止めない。
+# 守る不変条件: soak を止める手順は自分が起動した PID だけに signal を送る。2026-11-06 の 24 時間 soak は別 task の
+# worker の pkill -f daemon_soak で 9.6 時間で切れた（N2）。既存の試験は SIGTERM を受けた driver が記録を残すこと
+# （Terminate）だけを見ており、誰に signal を送るかの手順を試していなかった。子は sleep（CPU を使わない）。
+class StopRecorded(unittest.TestCase):
+    SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "daemon-soak.sh"
+
+    def spawn(self):
+        # argv[0] を daemon_soak.py にして、pattern kill なら両方に当たる同名の process を 2 つ作る。
+        p = subprocess.Popen(["daemon_soak.py", "30"], executable=shutil.which("sleep"))
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.wait()))
+        return p
+
+    def run_dir(self, root, cond="off"):
+        d = pathlib.Path(root) / f"main-{cond}"
+        d.mkdir()
+        return d
+
+    def test_stop_signals_only_the_recorded_driver(self):
+        with tempfile.TemporaryDirectory() as root:
+            mine, other = self.spawn(), self.spawn()
+            ds.write_pid_file(self.run_dir(root) / ds.PID_FILE, mine.pid)
+            self.assertEqual(ds.stop_recorded(root, wait_secs=10),
+                             [(pathlib.Path(root) / "main-off" / ds.PID_FILE, mine.pid, "stopped")])
+            self.assertEqual(mine.wait(timeout=5), -signal.SIGTERM)
+            self.assertIsNone(other.poll())
+
+    def test_shell_stop_entry_point(self):
+        with tempfile.TemporaryDirectory() as root:
+            mine, other = self.spawn(), self.spawn()
+            ds.write_pid_file(self.run_dir(root, "shadow") / ds.PID_FILE, mine.pid)
+            r = subprocess.run(["bash", str(self.SCRIPT), "stop", root], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(f"pid {mine.pid}: stopped", r.stdout)
+            self.assertEqual(mine.wait(timeout=5), -signal.SIGTERM)
+            self.assertIsNone(other.poll())
+            r = subprocess.run(["bash", str(self.SCRIPT), "stop", str(pathlib.Path(root) / "none")],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 2)
+
+    def test_a_reused_pid_or_another_boot_is_not_signalled(self):
+        with tempfile.TemporaryDirectory() as root:
+            other = self.spawn()
+            for i, patch in enumerate(({"start_ticks": 1}, {"boot_id": "another-boot"})):
+                f = self.run_dir(root, f"c{i}") / ds.PID_FILE
+                ds.write_pid_file(f, other.pid)
+                f.write_text(json.dumps({**json.loads(f.read_text()), **patch}))
+            self.assertEqual([r[2] for r in ds.stop_recorded(root, wait_secs=1)], ["not running", "not running"])
+            self.assertIsNone(other.poll())
+            self.assertEqual(ds.main(["stop", root]), 0)
+            self.assertIsNone(other.poll())
+
+    def test_run_refuses_an_out_whose_recorded_driver_is_running(self):
+        with tempfile.TemporaryDirectory() as root:
+            live = self.spawn()
+            d = self.run_dir(root)
+            ds.write_pid_file(d / ds.PID_FILE, live.pid)
+            args = ["run", "--cond", "off", "--out", str(d), "--state", str(pathlib.Path(root) / "state"),
+                    "--celeris", "x", "--script-deploy", "x", "--bundle", "x", "--secs", "10"]
+            self.assertEqual(ds.main(args), 2)
+            self.assertFalse((pathlib.Path(root) / "state").exists())
+            self.assertIsNone(live.poll())
 
 
 class Readers(unittest.TestCase):

@@ -9,9 +9,9 @@
 //! 偽の git は gate が開くまで返らないので、上限に達することと結果は時刻に依らない。`OUTLAST` は「返らない」を失敗として報告する
 //! ための観測の上限で、成否を経過時間で決めない。短い上限は確かめる段だけに当て、他の段は試験の中で切れない上限
 //! （`REPAIR_GIT_NEVER_CUT`）で走らせる。止める git より前の本物の git が host の停滞で先に打ち切られ、止める git が起きないことを避ける。
-use super::super::hooks::REPAIR_GIT_NEVER_CUT;
 use super::super::target_sync::commit_file;
 use super::*;
+use crate::dispatcher::test_hooks::REPAIR_GIT_NEVER_CUT;
 use crate::repair_finish::{GitLimits, RepairFacts, RepairJob, rollback_integration_repair};
 
 /// tick の試験で上限に達させる git の上限（偽の git は gate が開くまで返らないので、必ずこの上限で打ち切られる）。短い上限を当てる

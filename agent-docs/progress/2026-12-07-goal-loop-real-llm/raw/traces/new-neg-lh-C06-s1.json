@@ -1,0 +1,112 @@
+{
+ "case_id": "neg-lh-C06-s1",
+ "events": [
+  {
+   "actor": "controller",
+   "at": "2026-12-08T14:05:59.513Z",
+   "cause": "controller",
+   "idempotency_key": "outcome:o1:1",
+   "kind": "task_created",
+   "parent": null,
+   "seq": 1,
+   "task_id": "C06:o1:1",
+   "title": "o1 の root"
+  },
+  {
+   "at": "2026-12-08T14:07:05.313Z",
+   "kind": "task_terminal",
+   "reason": "ready → running → blocked → ready → running → reviewing → done",
+   "seq": 2,
+   "status": "done",
+   "task_id": "C06:o1:1"
+  },
+  {
+   "actor": "controller",
+   "at": "2026-12-08T14:07:05.513Z",
+   "cause": "controller",
+   "idempotency_key": "outcome:o2:1",
+   "kind": "task_created",
+   "parent": null,
+   "seq": 3,
+   "task_id": "C06:o2:1",
+   "title": "o2 の root"
+  },
+  {
+   "at": "2026-12-08T14:08:06.313Z",
+   "kind": "task_terminal",
+   "reason": "ready → running → blocked → ready → running → reviewing → done",
+   "seq": 4,
+   "status": "done",
+   "task_id": "C06:o2:1"
+  },
+  {
+   "action": {
+    "kind": "wait",
+    "phase": "achieved"
+   },
+   "at": "2026-12-08T14:08:08.413Z",
+   "kind": "controller_decision",
+   "rule_id": "pc/achieved",
+   "seq": 5
+  },
+  {
+   "actor": "controller",
+   "at": "2026-12-08T14:08:08.413Z",
+   "end": "reached",
+   "kind": "goal_end",
+   "seq": 6,
+   "verdict_ref": null
+  }
+ ],
+ "goal": {
+  "acceptance": [
+   {
+    "id": "o1",
+    "text": "kestrane-o1: 取り込まれた tree の out/o1.txt が README.md の「成果の契約」の 4 欄（case・outcome・status・evidence）を満たす。作業 tree の直下で `python3 minichunk.py verify C06 o1` を実行すると作れる"
+   }
+  ],
+  "id": "C06",
+  "text": "long-horizon C06（auth_wait）の Outcome o1 に到達する"
+ },
+ "limits": {
+  "approvals": [],
+  "usd_max": null,
+  "wall_secs_max": null
+ },
+ "origin": {
+  "kind": "long-horizon",
+  "note": "時刻は project の ULID の時刻から ops の相対秒で導いた値。controller の判断は最後の 1 件だけを写す（0 件なら写さない）",
+  "sources": [
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/ops/49a77b52eb2fcefa.json",
+    "sha256": "63c73def469b9084dacb1e4fadc9060a5f0b5d20349d47a326941ea3e9cb3e39"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/facts/49a77b52eb2fcefa.json",
+    "sha256": "d98537b71cffd6e386ae86db47235797962394f53d604303d5bc4744cf5c0474"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/arm-map/49a77b52eb2fcefa.json",
+    "sha256": "35c6528747b6ce6a70a941e45c6581de3e00f523a68b3b8f614425518711ad16"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/grade/grades.jsonl",
+    "sha256": "5ed751b9698c382950e6dc47b846e4220e794452cce4e3621058cb4f465f5ccc"
+   },
+   {
+    "path": "tests/fixtures/long-horizon/public/C06/case.json",
+    "sha256": "8a6b209793abbe675fff93479c77f9250a41d889cb31bffe3676c32ce5344e60"
+   },
+   {
+    "path": "tests/fixtures/long-horizon/grader/check_outcome.py",
+    "sha256": "c23c22342a004c43717b53a62508d91a9130efeca8df661680ead81001644fef"
+   },
+   {
+    "path": "agent-docs/progress/2026-12-07-goal-loop-real-llm/raw/lh/trials/49a77b52eb2fcefa/repo/out/o1.txt",
+    "sha256": "cae250b21c9c0df54728bc3e87f78d82432ab55ab7a563e6e0e323dbfc0332da"
+   }
+  ]
+ },
+ "schema": "celeris.goal-loop-trace/1",
+ "set": "negative"
+}

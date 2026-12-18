@@ -2885,3 +2885,36 @@ fn kind_change_errors_reject_only_started_rows_crossing_the_task_boundary() {
     assert_eq!(kind_bound_state(&rows[0]), None);
     assert_eq!(kind_bound_state(&rows[1]), None);
 }
+
+// 既存の worker 検査では、計画直下・unit 内の予約 key の先取りを検出できない。
+#[test]
+fn v2_question_plan_reserves_prefix_at_both_levels_and_keeps_general_decisions() {
+    let original = v3_fixture();
+    assert!(validate(&original, tree_on(), &[]).is_ok());
+    let key = crate::strategy::approval_decision_key(2);
+    let prefix = key.strip_suffix('2').unwrap();
+    for reserved in [key.clone(), format!("{prefix}next")] {
+        for unit_level in [false, true] {
+            let mut spec = original.clone();
+            if unit_level {
+                spec.units
+                    .iter_mut()
+                    .find(|u| !u.decisions.is_empty())
+                    .unwrap()
+                    .decisions[0]
+                    .key = reserved.clone();
+            } else {
+                spec.decisions[0].key = reserved.clone();
+            }
+            let errors = v3_errors(&spec);
+            assert!(
+                errors.iter().any(|e| matches!(e,
+                    PlanValidationError::InvalidDecision { detail }
+                    if detail.contains(&reserved) && detail.contains("result.json")
+                        && detail.contains("strategy::approval_question")
+                )),
+                "{errors:?}"
+            );
+        }
+    }
+}

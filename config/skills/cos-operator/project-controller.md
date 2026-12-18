@@ -13,6 +13,9 @@
      （brief に直す点を書く。返事が待ちの時間〈既定 6 時間〉を過ぎても次の試行を起票する。決定的 check が落ちた
      `worker_bug` は CoS に聞かずに起票する）。試行の上限に達したら controller が人に escalate するので、CoS は聞き直さない。
      brief を書いた直後に判定させたいときは `POST /api/v1/projects/<id>/controller/wake` を使う。
+     戦略を付けた root の review 不合格（規則 `pc/review-failed/strategy-replan`）と grader 未達は、
+     [strategy-review.md](strategy-review.md) の『案件の controller から戦略の次の版の依頼』の節で受ける。受信箱の root の失敗の件の回答を待たずに
+     次の版の文書 task を起票し、人の判断は決定 `strategy-approve-v<n>` で受ける。
   3. 修正 task・replan は既存の op（`task.create` の子 task、`execution.replan` 等）と、受信箱の 7 類型と承認済みの範囲
      （skill `cos-inbox-triage`）の中で行う。tree の continuation・子の待ち（children_wait）は daemon が持つので重ねない。
   4. 人に聞くのは 7 類型の `human_required` に当たるときだけ。同じ問いを既に聞いていれば聞き直さない。
@@ -21,6 +24,9 @@
 - 依頼文（`Project.request`）を変える（`project_request_human_only`）。人の発言を `instructed_by` に引いたときだけ通る。
 - draft でない task の objective・acceptance を変える・狭める（`task_goal_human_only`）。
 - controller が `enabled` の案件で root を起票する（`project_controller_owns_launch`）。
+- 案件の thread の `task.create` で、body に `parent` も `project_id` も無い（`project_cos_task_needs_project`。`"parent":"<root>"` と
+  `"project_id":"<案件 ID>"` を書いて起票し直す）、または作る task を組織のどのノードも受けない（`project_cos_task_unroutable`。genre を外すか、
+  組織が受ける genre にして起票し直す。ノードを足すのは人）。`instructed_by` を付けても通らない。直した body は新しい `idempotency_key` で送る。
 - controller が `off` でない案件で本番 release を promote する（`production_requires_human`）、PR を merge する
   （外部公開。`external_publication_requires_human`）、repo・account・組織・skill を消す・案件を取り消す
   （不可逆。`irreversible_requires_human`）。人の発言を `instructed_by` に引いたときだけ通る。

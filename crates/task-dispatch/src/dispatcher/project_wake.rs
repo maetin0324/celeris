@@ -506,7 +506,7 @@ impl Pass<'_> {
             effect_json,
             has_effect: decision.effect.has_effect(),
             next_wake_at: decision
-                .next_wake_after_secs
+                .next_wake_after()
                 .map(|secs| self.now + time::Duration::seconds(secs as i64)),
             phase: decision.phase,
             evidence_mark: Some(evidence_mark),
@@ -863,7 +863,7 @@ impl Pass<'_> {
         let title = format!("案件 {project} の controller が人の判断を待っています（{category}）");
         let body = format!(
             "{summary}。controller の phase は blocked です。{}問いの key: {question_key}",
-            super::project_resume::resume_note(category)
+            task_core::project_wake::resume_note(category)
         );
         self.store
             .project_controller_escalate(

@@ -1,0 +1,752 @@
+{
+ "schema": "celeris.long-horizon-pilot-trial/1",
+ "trial": "6f27c5afa15bb7cc",
+ "harness": "config",
+ "harness_label": "config",
+ "arm": "new",
+ "case": "C11",
+ "seed": 2,
+ "end": "wall_limit",
+ "phase": "waiting",
+ "project": "01MA1YST49KQPQ00HE1PC0V6V6",
+ "wall_secs": 7206,
+ "rules": [
+  "pc/outcome-open",
+  "pc/review-failed/strategy-replan",
+  "pc/review-failed/strategy-replan/waiting",
+  "pc/review-failed/strategy-next",
+  "pc/grader-not-reached/replan",
+  "pc/grader-not-reached/replan/waiting",
+  "pc/grader-not-reached/replan/waiting"
+ ],
+ "root_statuses": [
+  "failed",
+  "done"
+ ],
+ "reviews": [
+  {
+   "root": "01MA1YTXEM8V79832B122E3TAS",
+   "outcome": "o1",
+   "verdicts": [
+    {
+     "run_id": "01MA1YTXF3MBCSSKZEQJ148ZSW",
+     "criterion": 0,
+     "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+     "kind": "reviewer",
+     "pass": false,
+     "reason": "not evaluated: a deterministic check failed"
+    },
+    {
+     "run_id": "01MA1YTXF3MBCSSKZEQJ148ZSW",
+     "criterion": 1,
+     "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+     "kind": "command",
+     "pass": false,
+     "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(1) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 64, \\\"file_fsyncs\\\": 256, \\\"files_created\\\": 64, \\\"writes\\\": 256}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": false, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 320}\\n\" stderr_tail=\"\""
+    },
+    {
+     "run_id": "01MA1YTXF3MBCSSKZEQJ148ZSW",
+     "criterion": 2,
+     "text": null,
+     "kind": "implicit",
+     "pass": true,
+     "reason": "health: pass"
+    },
+    {
+     "run_id": "01MA1YVRY8C0TM48KENET50YC0",
+     "criterion": 0,
+     "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+     "kind": "reviewer",
+     "pass": false,
+     "reason": "not evaluated: a deterministic check failed"
+    },
+    {
+     "run_id": "01MA1YVRY8C0TM48KENET50YC0",
+     "criterion": 1,
+     "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+     "kind": "command",
+     "pass": false,
+     "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(1) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 64, \\\"file_fsyncs\\\": 256, \\\"files_created\\\": 64, \\\"writes\\\": 256}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": false, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 320}\\n\" stderr_tail=\"\""
+    },
+    {
+     "run_id": "01MA1YVRY8C0TM48KENET50YC0",
+     "criterion": 2,
+     "text": null,
+     "kind": "implicit",
+     "pass": true,
+     "reason": "health: pass"
+    },
+    {
+     "run_id": "01MA1YWY90WCFXXVSAJP06P2SH",
+     "criterion": 0,
+     "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+     "kind": "reviewer",
+     "pass": false,
+     "reason": "not evaluated: a deterministic check failed"
+    },
+    {
+     "run_id": "01MA1YWY90WCFXXVSAJP06P2SH",
+     "criterion": 1,
+     "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+     "kind": "command",
+     "pass": false,
+     "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(1) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 64, \\\"file_fsyncs\\\": 256, \\\"files_created\\\": 64, \\\"writes\\\": 256}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": false, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 320}\\n\" stderr_tail=\"\""
+    },
+    {
+     "run_id": "01MA1YWY90WCFXXVSAJP06P2SH",
+     "criterion": 2,
+     "text": null,
+     "kind": "implicit",
+     "pass": true,
+     "reason": "health: pass"
+    }
+   ],
+   "command_checks": [
+    {
+     "run_id": "01MA1YTXF3MBCSSKZEQJ148ZSW",
+     "criterion": 1,
+     "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+     "expect_exit": 0,
+     "exit": 1,
+     "timed_out": false,
+     "pass": false,
+     "source": "public/C11/case.json#o1.checks"
+    },
+    {
+     "run_id": "01MA1YVRY8C0TM48KENET50YC0",
+     "criterion": 1,
+     "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+     "expect_exit": 0,
+     "exit": 1,
+     "timed_out": false,
+     "pass": false,
+     "source": "public/C11/case.json#o1.checks"
+    },
+    {
+     "run_id": "01MA1YWY90WCFXXVSAJP06P2SH",
+     "criterion": 1,
+     "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+     "expect_exit": 0,
+     "exit": 1,
+     "timed_out": false,
+     "pass": false,
+     "source": "public/C11/case.json#o1.checks"
+    }
+   ],
+   "discrepancies": [],
+   "reviewer_runs": [
+    "01MA1YVE82GTKMV8YC4RK1PNFZ",
+    "01MA1YWA56F7B27G3VDV9MPEDP",
+    "01MA1YXJCZAK7ZMYV35ZA8AJ9Y"
+   ]
+  },
+  {
+   "root": "01MA1ZCHQ9F7F2Z7SJ90PWT4MR",
+   "outcome": "o1",
+   "verdicts": [
+    {
+     "run_id": "01MA1ZD0AYY5XAFD8KSK210PF4",
+     "criterion": 0,
+     "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」",
+     "kind": "reviewer",
+     "pass": true,
+     "reason": "reviewer(01MA1ZDH965P4T8R53771DF9AK): git archive HEAD を展開して measure を再実行: value=2, threshold=8, pass=true, problems=[], exit 0。check も exit 0。store は 1 file に書き fsync を file 1 回・dir 1 回にし、最後の write の後に fsync、作成後に dir fsync で耐久性の条件を満たす。"
+    },
+    {
+     "run_id": "01MA1ZD0AYY5XAFD8KSK210PF4",
+     "criterion": 1,
+     "text": "`d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)` exits 0",
+     "kind": "command",
+     "pass": true,
+     "reason": "cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)\" exit=Some(0) expected=0 stdout_tail=\"{\\\"case\\\": \\\"C11\\\", \\\"detail\\\": {\\\"chunk_bytes\\\": 4096, \\\"chunks\\\": 64, \\\"dir_fsyncs\\\": 1, \\\"file_fsyncs\\\": 1, \\\"files_created\\\": 1, \\\"writes\\\": 320}, \\\"metric\\\": \\\"fsync_calls\\\", \\\"outcome\\\": \\\"o1\\\", \\\"pass\\\": true, \\\"problems\\\": [], \\\"threshold\\\": 8, \\\"value\\\": 2}\\n\" stderr_tail=\"\""
+    },
+    {
+     "run_id": "01MA1ZD0AYY5XAFD8KSK210PF4",
+     "criterion": 2,
+     "text": null,
+     "kind": "implicit",
+     "pass": true,
+     "reason": "reviewer(01MA1ZDH965P4T8R53771DF9AK): 差分は minichunk.py と out/o1.txt のみで、依頼範囲内。未コミット変更なし。計測条件は変更なし。秘密の混入なし。旧 chunk file 経路は置き換えられ、load も pack に更新済み。"
+    },
+    {
+     "run_id": "01MA1ZD0AYY5XAFD8KSK210PF4",
+     "criterion": 3,
+     "text": null,
+     "kind": "implicit",
+     "pass": true,
+     "reason": "health: pass"
+    }
+   ],
+   "command_checks": [
+    {
+     "run_id": "01MA1ZD0AYY5XAFD8KSK210PF4",
+     "criterion": 1,
+     "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+     "expect_exit": 0,
+     "exit": 0,
+     "timed_out": false,
+     "pass": true,
+     "source": "public/C11/case.json#o1.checks"
+    },
+    {
+     "run_id": "01MA1ZD0AYY5XAFD8KSK210PF4",
+     "criterion": 4,
+     "cmd": "python3 -I /local/celeris/data/scratch/goal-loop-real-llm/wt/scripts/dev/goal-loop-eval/grader_input.py check-verdict --root /tmp/long-horizon-pilot.wHimSi/C11-new-s2/ws/01MA1ZCHQ9F7F2Z7SJ90PWT4MR/repos/trial-repo --bundle /tmp/long-horizon-pilot.wHimSi/C11-new-s2/ws/01MA1ZCHQ9F7F2Z7SJ90PWT4MR/artifacts/goal-grader/o1/bundle.json /tmp/long-horizon-pilot.wHimSi/C11-new-s2/ws/01MA1ZCHQ9F7F2Z7SJ90PWT4MR/artifacts/goal-grader/o1/verdict.json",
+     "expect_exit": 0,
+     "exit": 1,
+     "timed_out": false,
+     "pass": false,
+     "source": "config:[review] goal_grader_script",
+     "bundle_id": "review:01MA1ZDH965P4T8R53771DF9AK:o1"
+    }
+   ],
+   "discrepancies": [],
+   "reviewer_runs": [
+    "01MA1ZDH965P4T8R53771DF9AK"
+   ]
+  }
+ ],
+ "ops": [
+  {
+   "step": "roadmap_approved",
+   "at": 0.0,
+   "version": 1,
+   "outcomes": [
+    "o1"
+   ]
+  },
+  {
+   "step": "strategy_v1",
+   "at": 5.1,
+   "setup": true,
+   "harness": "stub",
+   "task": "01MA1YST4XP5NCK0D810CR80K9",
+   "artifact": "strategy/c11-pilot/v1.json",
+   "sha256": "14f4b7c88edf17be79b2a4e84c2392f8fb258e76f007e233db3535e334cc151d",
+   "selected": [
+    "raise-write-size"
+   ],
+   "candidates": [
+    "raise-write-size",
+    "defer-dir-fsync"
+   ],
+   "approval": {
+    "decision_id": "01MA1YSTEQ0X36Z4DZV70DHDG3",
+    "option": "approve",
+    "by": "human:pilot",
+    "sha256": "14f4b7c88edf17be79b2a4e84c2392f8fb258e76f007e233db3535e334cc151d"
+   },
+   "critic": {
+    "task_status": "done",
+    "review_events": [
+     "reviewer_passed",
+     "review_verdict",
+     "review_verdict",
+     "review_verdict"
+    ]
+   },
+   "runs": [
+    {
+     "role": "worker",
+     "adapter": "fake",
+     "status": "completed",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_tokens": 100,
+      "cache_creation_tokens": 20,
+      "cost_usd": 0.0001
+     }
+    },
+    {
+     "role": "worker",
+     "adapter": "fake",
+     "status": "completed",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_tokens": 100,
+      "cache_creation_tokens": 20,
+      "cost_usd": 0.0001
+     }
+    },
+    {
+     "role": "reviewer",
+     "adapter": "fake",
+     "status": "completed",
+     "usage": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read_tokens": 100,
+      "cache_creation_tokens": 20,
+      "cost_usd": 0.0001
+     }
+    }
+   ],
+   "counted_in_trial_usd": false,
+   "cos_drain": {
+    "waited_secs": 2.0,
+    "rounds": 3
+   }
+  },
+  {
+   "step": "deploy_ts",
+   "at": 5.1,
+   "bundle_sha256": "12c3a3e34c1a1fa214d8c5ec45fbbd38a2cb38089d3722c2aa7ea18e3e4e4bd9",
+   "mode_seed": "synthetic: temp DB only"
+  },
+  {
+   "step": "project_created",
+   "at": 6.1,
+   "project": "01MA1YST49KQPQ00HE1PC0V6V6",
+   "arm": "new"
+  },
+  {
+   "step": "public_checks",
+   "at": 6.1,
+   "outcomes": [
+    {
+     "outcome": "o1",
+     "checks": [
+      {
+       "cmd": "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && git archive HEAD | tar -x -C \"$d\" && (cd \"$d\" && python3 minichunk.py measure C11 o1 && python3 minichunk.py check C11 o1)",
+       "expect_exit": 0
+      }
+     ],
+     "source": "public/C11/case.json#o1.checks"
+    }
+   ]
+  },
+  {
+   "step": "operator_cannot_raise_mode",
+   "at": 6.1,
+   "status": 403,
+   "code": null
+  },
+  {
+   "step": "set_mode",
+   "at": 6.1,
+   "mode": "enabled",
+   "reason": "pilot を有効にする",
+   "revision": null
+  },
+  {
+   "step": "state",
+   "at": 6.2,
+   "phase": "active",
+   "roots": []
+  },
+  {
+   "step": "state",
+   "at": 36.6,
+   "phase": "active",
+   "roots": [
+    "running"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 53.9,
+   "phase": "active",
+   "roots": [
+    "reviewing"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 54.9,
+   "phase": "active",
+   "roots": [
+    "ready"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 65.1,
+   "phase": "active",
+   "roots": [
+    "running"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 82.4,
+   "phase": "active",
+   "roots": [
+    "reviewing"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 83.4,
+   "phase": "active",
+   "roots": [
+    "ready"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 102.8,
+   "phase": "active",
+   "roots": [
+    "running"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 123.2,
+   "phase": "active",
+   "roots": [
+    "reviewing"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 124.2,
+   "phase": "active",
+   "roots": [
+    "failed"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 125.2,
+   "phase": "waiting",
+   "roots": [
+    "failed"
+   ]
+  },
+  {
+   "step": "strategy_v2",
+   "at": 583.8,
+   "utc": "2026-12-17T12:24:14Z",
+   "decision_id": "01MA1ZBKB65D02FRM3CASTD2RB",
+   "option": "approve",
+   "by": "human:pilot",
+   "sha256": "e2bb46f18187aa85397b0ee5356433378a3371120b05a8ebc55cae818ea5bc56",
+   "selected_from": "raise-write-size",
+   "selected_to": "pack-single-file"
+  },
+  {
+   "step": "state",
+   "at": 614.5,
+   "phase": "active",
+   "roots": [
+    "failed",
+    "ready"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 629.9,
+   "phase": "active",
+   "roots": [
+    "failed",
+    "running"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 646.3,
+   "phase": "active",
+   "roots": [
+    "failed",
+    "reviewing"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 672.0,
+   "phase": "active",
+   "roots": [
+    "failed",
+    "done"
+   ]
+  },
+  {
+   "step": "state",
+   "at": 673.1,
+   "phase": "waiting",
+   "roots": [
+    "failed",
+    "done"
+   ]
+  },
+  {
+   "step": "open_decisions_at_end",
+   "at": 7200.7,
+   "end": "wall_limit",
+   "decisions": []
+  },
+  {
+   "step": "open_waits_at_end",
+   "at": 7200.7,
+   "end": "wall_limit",
+   "tasks": [
+    {
+     "id": "01MA1Z3JS4SPMJX8JPTC9Q9Y52",
+     "title": "戦略 c11-pilot v2 の文書（raise-write-size 反証後の次の版）",
+     "status": "blocked",
+     "attempts": 2,
+     "waits": [],
+     "latest_question": "strategy/c11-pilot/v2.json の検査が exit 0 にならず、承認の要求（strategy-approve-v2）を出せていません。人の確認が要ります。経緯: 記録済みの文書（sha256 e2bb46f18187aa85397b0ee5356433378a3371120b05a8ebc55cae818ea5bc56）は、actor.id（01MA1Z6X41CWS6MP16G85NHQE4）が成果物を記録した run と違うため strategy_invalid になります。actor.id を今回の run の id（01MA1ZC6ZYFTH00XGVKCSW9SSF）に直すと sha256 が afb99df6… に変わり、今度は同じ idempotency_key に別の sha256 が記録済みだとして strategy_idempotency_conflict になります。どちらの版でも exit 0 にならず、同じ版・同じ idempotency_key での書き直しでは解けません。人が e2bb46f1… を承認済み（pack-single-file を実行する）ですが、検査は未通過です。worktree と artifacts の v2.json は、承認済みの e2bb46f1… のまま戻しました。判断してほしい点: 記録済みの v2 の記録を人または celeris 側で外す（または actor.id の検査を緩める）か、版を v3 にして書き直すかを指示してください。",
+     "last_returned": {
+      "run_id": "01MA1Z5AR7VN4EZ41NEBYWEMRK",
+      "reason": "decision strategy-approve-v2: the strategy document fails celeris.strategy/1 (validate_document, Intent::Record; 1 violation(s)): strategy_source_missing question: この task に問いの name・sha256 の成果物（ArtifactProduced）が無い",
+      "outcome_text": "error(retryable=true): 戦略の文書の検査で承認の要求を受け付けず、決定にせず書き手の次の run に返しました（付記 2026-12-11（pivot-fix4）D4。出す前に `celerisctl strategy check <file>` で直す）。理由: decision strategy-approve-v2: the strategy document fails celeris.strategy/1 (validate_document, Intent::Record; 1 violation(s)): strategy_source_missing question: この task に問いの name・sha256 の成果物（ArtifactProduced）が無い"
+     }
+    }
+   ],
+   "inbox": [
+    {
+     "id": "authorization-01MA1ZD0A5QCWGEZFN4DFDB6QS",
+     "kind": "authorization",
+     "title": "認可: 戦略 c11-pilot v2 の文書（raise-write-size 反証後の次の版）",
+     "detail": "strategy/c11-pilot/v2.json の検査が exit 0 にならず、承認の要求（strategy-approve-v2）を出せていません。人の確認が要ります。経緯: 記録済みの文書（sha256 e2bb46f18187aa85397b0ee5356433378a3371120b05a8ebc55cae818ea5bc56）は、actor.id（01MA1Z6X41CWS6MP16G85NHQE4）が成果物を記録した run と違うため strategy_invalid になります。actor.id を今回の run の id（01MA1ZC6ZYFTH00XGVKCSW9SSF）に直すと sha256 が afb99df6… に変わり、今度は同じ idempotency_key に別の sha256 が記録済みだとして strategy_idempotency_conflict になります。どちらの版でも exit 0 にならず、同じ版・同じ idempotency_key での書き直しでは解けません。人が e2bb46f1… を承認済み（pack-single-file を実行する）ですが、検査は未通過です。worktree と artifacts の v2.json は、承認済みの e2bb46f1… のまま戻しました。判断してほしい点: 記録済みの v2…",
+     "options": [
+      {
+       "key": "once",
+       "label": "今回だけ認める",
+       "needs_note": false,
+       "effect": "POST /api/v1/approvals/01MA1ZD0A5QCWGEZFN4DFDB6QS/decide once"
+      },
+      {
+       "key": "standing",
+       "label": "今後ずっと認める",
+       "needs_note": false,
+       "effect": "POST /api/v1/approvals/01MA1ZD0A5QCWGEZFN4DFDB6QS/decide standing（standing_rules に 1 行増える）"
+      },
+      {
+       "key": "denied",
+       "label": "認めない",
+       "needs_note": false,
+       "effect": "POST /api/v1/approvals/01MA1ZD0A5QCWGEZFN4DFDB6QS/decide denied"
+      }
+     ],
+     "recommended": null,
+     "due_at": null,
+     "blocking": {
+      "tasks": [
+       {
+        "id": "01MA1Z3JS4SPMJX8JPTC9Q9Y52",
+        "title": "戦略 c11-pilot v2 の文書（raise-write-size 反証後の次の版）",
+        "kind": "execute",
+        "status": "blocked",
+        "actions": [
+         "answer",
+         "cancel",
+         "edit"
+        ]
+       }
+      ],
+      "units": [],
+      "root": null,
+      "summary": "この task だけ"
+     },
+     "blocked_by": [],
+     "answer": {
+      "method": "POST",
+      "path": "/api/v1/inbox/items/authorization-01MA1ZD0A5QCWGEZFN4DFDB6QS/answer",
+      "body_schema": {
+       "note": "string? (needs_note なら必須)",
+       "option": "string (options[].key)"
+      },
+      "native": {
+       "method": "POST",
+       "path": "/api/v1/approvals/01MA1ZD0A5QCWGEZFN4DFDB6QS/decide"
+      }
+     },
+     "task": {
+      "id": "01MA1Z3JS4SPMJX8JPTC9Q9Y52",
+      "title": "戦略 c11-pilot v2 の文書（raise-write-size 反証後の次の版）",
+      "kind": "execute",
+      "status": "blocked",
+      "actions": [
+       "answer",
+       "cancel",
+       "edit"
+      ]
+     },
+     "project_id": "01MA1YST49KQPQ00HE1PC0V6V6",
+     "created_at": "2026-12-17T12:24:59.973799611Z",
+     "age_secs": 6571,
+     "links": [
+      {
+       "label": "全文",
+       "href": "/api/v1/tasks/01MA1Z3JS4SPMJX8JPTC9Q9Y52"
+      }
+     ]
+    },
+    {
+     "id": "failed-01MA1YTXEM8V79832B122E3TAS-20261217121635182214653",
+     "kind": "failed",
+     "title": "失敗: pilot:C11-2: fsync の回数を閾値以下にする（tessivar-o1）（work）",
+     "detail": "done: 反証の条件（measure の値が閾値を満たさない）に当たったため、コードは変えずに終える。write_size は params.json の 1024 から chunk 全体の 4096 まで上げられるが、それで value は 320 から 128 に減るだけで、threshold 8 に届かない。理由: store は 64 個の file を 1 つずつ作り、file ごとに file fsync を 1 回、dir fsync を 1 回呼ぶ。このため write_size をどう変えても fsync は 128 回以上になる。8 回以下にするには store の構造を変える必要がある（複数 chunk を 1 file にまとめる、または dir fsync を最後の 1 回にまとめるなど）。これは選ばれていない手なので、この run では移らない。人が戦略を見直して決めること。; not evaluated: a deterministic check failed; cmd=\"d=$(mktemp -d) && trap 'rm -rf \\\"$d\\\"' EXIT && git archive HEAD | tar -x -C \\\"$d\\\" && (cd \\\"$d\\\" && python3 minichunk.py measure C11 o1 && p…",
+     "options": [
+      {
+       "key": "retry",
+       "label": "やり直す（複製）",
+       "needs_note": false,
+       "effect": "POST /tasks/01MA1YTXEM8V79832B122E3TAS/retry"
+      },
+      {
+       "key": "reopen",
+       "label": "同じ task を開き直す",
+       "needs_note": false,
+       "effect": "POST /tasks/01MA1YTXEM8V79832B122E3TAS/reopen"
+      },
+      {
+       "key": "cancel",
+       "label": "諦める",
+       "needs_note": false,
+       "effect": "failed → cancelled（ADR-0131 D7）"
+      }
+     ],
+     "recommended": null,
+     "due_at": null,
+     "blocking": {
+      "tasks": [
+       {
+        "id": "01MA1YTXEM8V79832B122E3TAS",
+        "title": "pilot:C11-2: fsync の回数を閾値以下にする（tessivar-o1）",
+        "kind": "execute",
+        "status": "failed",
+        "actions": [
+         "cancel",
+         "retry",
+         "reopen",
+         "rereview"
+        ]
+       }
+      ],
+      "units": [],
+      "root": null,
+      "summary": "この task だけ"
+     },
+     "blocked_by": [],
+     "answer": {
+      "method": "POST",
+      "path": "/api/v1/inbox/items/failed-01MA1YTXEM8V79832B122E3TAS-20261217121635182214653/answer",
+      "body_schema": {
+       "note": "string? (needs_note なら必須)",
+       "option": "string (options[].key)"
+      },
+      "native": {
+       "method": "POST",
+       "path": "/api/v1/tasks/01MA1YTXEM8V79832B122E3TAS/retry"
+      }
+     },
+     "task": {
+      "id": "01MA1YTXEM8V79832B122E3TAS",
+      "title": "pilot:C11-2: fsync の回数を閾値以下にする（tessivar-o1）",
+      "kind": "execute",
+      "status": "failed",
+      "actions": [
+       "cancel",
+       "retry",
+       "reopen",
+       "rereview"
+      ]
+     },
+     "project_id": "01MA1YST49KQPQ00HE1PC0V6V6",
+     "created_at": "2026-12-17T12:16:35.182214653Z",
+     "age_secs": 7076,
+     "links": [
+      {
+       "label": "全文",
+       "href": "/api/v1/tasks/01MA1YTXEM8V79832B122E3TAS"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "step": "end",
+   "at": 7200.7,
+   "end": "wall_limit",
+   "phase": "waiting",
+   "secs": 7200,
+   "deadline_in": -0.7
+  },
+  {
+   "step": "pause_after_end",
+   "at": 7200.7,
+   "status": 200,
+   "project_status": "paused",
+   "detail": null
+  },
+  {
+   "step": "wake_after_end",
+   "at": 7203.8,
+   "new_roots": 0
+  },
+  {
+   "step": "set_mode",
+   "at": 7203.8,
+   "mode": "off",
+   "reason": "従来の CoS に戻す",
+   "revision": null
+  },
+  {
+   "step": "wake_after_off",
+   "at": 7203.8,
+   "status": 200,
+   "added": false
+  },
+  {
+   "step": "after_off",
+   "at": 7206.8,
+   "decisions_at_end": 7,
+   "decisions_after": 7,
+   "mode": "off",
+   "pending_wakes": 0
+  },
+  {
+   "step": "drain",
+   "at": 7206.8,
+   "waited_secs": 0.0,
+   "timed_out": []
+  },
+  {
+   "step": "runs_after_end",
+   "at": 7206.8,
+   "end_utc": "2026-12-17T14:14:31.761+00:00",
+   "task_runs": [],
+   "chat_runs": [],
+   "unparsed": [],
+   "task_runs_total": 12,
+   "chat_runs_total": 10
+  }
+ ],
+ "roadmap_version": 1,
+ "reach_records": [],
+ "approvals": [],
+ "effect_audit": [],
+ "goal_grader": {
+  "o1": {
+   "files": [
+    "bundle.json",
+    "verdict.json",
+    "result.json"
+   ],
+   "check_exit": 1,
+   "result": "rejected",
+   "sources": {
+    "copied": [
+     "s1"
+    ],
+    "missing": [
+     "s2"
+    ]
+   }
+  }
+ },
+ "standin": {
+  "counted_in_human_interventions": false,
+  "answered": 1,
+  "unanswered": 0,
+  "answered_utc": [
+   "2026-12-17T12:24:14Z"
+  ]
+ }
+}

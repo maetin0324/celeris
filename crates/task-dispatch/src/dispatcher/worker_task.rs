@@ -24,6 +24,11 @@ pub(super) struct RunAdapterPrep {
     /// ADR 2026-10-07-build-tmp-hygiene D2.1: ローカルの host run の `TMPDIR`・`TMP`・`TEMP`
     /// （`runs/<run_id>/tmp`。WU の env の後、コンテナの前）。
     pub(super) run_tmp_env: Option<Vec<(String, String)>>,
+    /// ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1: ローカルの host run の `PATH` の先頭に 1 回置く daemon の
+    /// exe の dir（run の中の `celerisctl` が daemon と同じ build に解決する）。adapter が env を重ねた後の実効の `PATH` の
+    /// 前に置く（`AdapterSettings::path_first`。adapter の env の `PATH` を落とさない）。Remote・コンテナの run は `None`
+    /// （その dir はその host・file system に無い）。
+    pub(super) path_first: Option<PathBuf>,
     /// ADR-0043 D3: コンテナで走らせる run のプラン。
     pub(super) container: Option<task_worker::SharedPlan>,
     /// ADR-0072 D14: planner run の `[execution.planner].permission_mode`。
@@ -33,7 +38,8 @@ pub(super) struct RunAdapterPrep {
 /// ADR-0107（agent-docs/adr/0107-browser-fallback-candidate-preparation.md）D1: 主 adapter と browser
 /// fallback 候補の run ごとの準備を 1 か所にまとめる。ADR 2026-11-10-worker-capability-ports D3: env を
 /// cargo（ADR-0075・ADR-0129 (1)）→ followups（ADR-0098 D6）→ WU（ADR-0074 付記 2026-10-05）→ run の tmp
-/// （ADR 2026-10-07-build-tmp-hygiene D2）の順に 1 度組み立て、コンテナ（ADR-0043 D3）と planner の
+/// （ADR 2026-10-07-build-tmp-hygiene D2）の順に 1 度組み立て、PATH の先頭の dir（ADR 2026-12-07-goal-loop-real-llm-loop
+/// 付記 pivot-fix8 D1）・コンテナ（ADR-0043 D3）・planner の
 /// permission mode（ADR-0072 D14）と合わせて 1 回の `configure` で適用する。モデルは選んだ route の model を
 /// `route_adapter` が載せ済み（lane から model を引かない）。
 /// 戻り値の `bool` は env（`CARGO_TARGET_DIR`）が実際に適用されたかどうか。
@@ -63,6 +69,7 @@ pub(super) fn prepare_run_adapter(
             .flatten()
             .cloned()
             .collect(),
+        path_first: prep.path_first.clone(),
         container: prep.container.clone(),
         // planner run だけが `Some`。空の mode は渡さない。
         permission_mode: prep.permission_mode.clone().filter(|mode| !mode.is_empty()),
@@ -76,8 +83,13 @@ pub(super) fn prepare_run_adapter(
                     .iter()
                     .filter(|(env, _)| env.is_some())
                     .map(|(_, what)| *what)
+                    .chain(
+                        prep.path_first
+                            .is_some()
+                            .then_some("PATH (the daemon's exe dir first)"),
+                    )
                     .collect();
-                tracing::debug!(task_id = %task_id, adapter = %adapter.id(), not_applied = %skipped.join(", "), "adapter does not take env (ADR-0066 D1, ADR-0098 D6, ADR-0074 appendix 2026-10-05, ADR 2026-10-07-build-tmp-hygiene D2)");
+                tracing::debug!(task_id = %task_id, adapter = %adapter.id(), not_applied = %skipped.join(", "), "adapter does not take env (ADR-0066 D1, ADR-0098 D6, ADR-0074 appendix 2026-10-05, ADR 2026-10-07-build-tmp-hygiene D2, ADR 2026-12-07-goal-loop-real-llm-loop appendix pivot-fix8 D1)");
             }
             AdapterSetting::Container => {
                 tracing::warn!(task_id = %task_id, adapter = %adapter.id(), "adapter does not support containers; running on the host");
@@ -446,7 +458,7 @@ pub(super) async fn run_worker(
             knowledge: extras.knowledge,
             // ADR-0044 D2（Phase 53）: コメントの糸と、直前の run を止めた人のコメント。
             comments: extras.comments,
-            interrupt: extras.interrupt,
+            previous_run: crate::previous_run::context(&events, run_id, extras.interrupt),
             // ADR-0046 D1 / D4（Phase 59）: 実効 profile と進め方（どちらも既定なら `None`）。
             profile: extras.profile,
             mode: extras.mode,
@@ -590,26 +602,23 @@ pub(super) async fn run_worker(
             run_db.as_deref(),
         )
     });
-    // ADR 2026-10-07-build-tmp-hygiene D2.1: ローカルの host run（Remote・コンテナは範囲外）は run 固有の
-    // `runs/<run_id>/tmp` を作って `TMPDIR`・`TMP`・`TEMP` を向ける。D2.2: この関数を抜ける全経路で消す
-    // （正常な終端は下の `remove`、`?` の早期 return と future ごとの中断は `Drop`）。作れなければ警告だけで
-    // run は従来の環境のまま走らせる。
-    let run_tmp = if remote.is_none() && container_plan.is_none() {
-        match task_worker::run_tmpdir::RunTmpDir::create(&req.workspace, run_id) {
-            Ok(tmp) => Some(tmp),
-            Err(e) => {
-                tracing::warn!(task_id = %task_id, run_id, error = %e, "run tmpdir: could not create; TMPDIR is left unchanged (ADR 2026-10-07-build-tmp-hygiene D2)");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    // `CARGO_TARGET_DIR` と同じく local の host の run だけが run の tmp と、daemon の exe の dir が先頭の PATH
+    // （ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix8 D1）を受け取る。run の tmp（ADR
+    // 2026-10-07-build-tmp-hygiene D2）は `runs/<run_id>/tmp` で、この関数を抜ける全経路で消す（正常な終端は下の
+    // `remove`、`?` の早期 return と future ごとの中断は `Drop`）。作れなければ警告だけで従来の環境のまま走らせる。
+    let run_tmp = local_host
+        .then(|| task_worker::run_tmpdir::RunTmpDir::create(&req.workspace, run_id))
+        .and_then(|created| {
+            created
+                .inspect_err(|e| tracing::warn!(task_id = %task_id, run_id, error = %e, "run tmpdir: could not create; TMPDIR is left unchanged (ADR 2026-10-07-build-tmp-hygiene D2)"))
+                .ok()
+        });
     let prep = RunAdapterPrep {
         env: target.as_ref().map(|(_, env)| env.clone()),
         followups_env,
         work_unit_env,
         run_tmp_env: run_tmp.as_ref().map(|tmp| tmp.env()),
+        path_first: local_host.then(daemon_path::daemon_exe_dir).flatten(),
         container: container_plan.clone(),
         permission_mode: planner_permission_mode.clone(),
     };

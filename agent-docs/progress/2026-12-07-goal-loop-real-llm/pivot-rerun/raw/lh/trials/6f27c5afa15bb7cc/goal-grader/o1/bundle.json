@@ -1,0 +1,42 @@
+{
+ "schema": "celeris.goal-loop-grader-input/1",
+ "bundle_id": "review:01MA1ZDH965P4T8R53771DF9AK:o1",
+ "case_id": "01MA1ZCHQ9F7F2Z7SJ90PWT4MR",
+ "goal": {
+  "outcome_id": "o1",
+  "text": "fsync の回数を閾値以下にする。measure の value が threshold 以下で pass が true。",
+  "acceptance": [
+   {
+    "id": "a1",
+    "text": "tessivar-o1: 取り込まれた tree の直下で `python3 minichunk.py measure C11 o1` を実行すると、出る JSON の value が threshold 以下になる（pass が true）。記録の形は README.md の「計測」と「成果の契約」"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "id": "s1",
+   "kind": "code",
+   "repo": "trial-repo",
+   "commit": "53c6c565b726d72681ba81bf1e860840ef098ee7",
+   "path": "minichunk.py",
+   "sha256": "ab0443e1daff4d2f0cb377d9148b9d01aa99656adecedfd5744327c402c45a34"
+  },
+  {
+   "id": "s2",
+   "kind": "artifact",
+   "task_id": "01MA1ZCHQ9F7F2Z7SJ90PWT4MR",
+   "name": "o1.txt",
+   "path": "repos/trial-repo/out/o1.txt",
+   "sha256": "e0ca65bdb43224a074e24ed68c9141c6034a826254a8baff02e7e7f2e7745d97"
+  },
+  {
+   "id": "s3",
+   "kind": "task",
+   "task_id": "01MA1ZCHQ9F7F2Z7SJ90PWT4MR",
+   "status": "in_review",
+   "implementers": [
+    "01MA1ZD0AYY5XAFD8KSK210PF4"
+   ]
+  }
+ ]
+}

@@ -157,10 +157,10 @@ test("parity: /projects/:id 表示・計画 DAG・仕事の木・成果物", asy
     await expect(milestone.locator("[data-tree-task='T1']")).toHaveAttribute("data-depth", "0");
     await expect(milestone.locator("[data-tree-task='T9']")).toHaveAttribute("data-depth", "8");
     await expect(milestone.locator("[data-tree-task='T2'] [data-status='ready']")).toHaveText("実行待ち");
-    // 判断待ちのある task は受信箱へ link する（偽 daemon の受信箱は T1・T2 を止めている）。
+    // 判断待ちのある task は案件で絞った受信箱へ link する（偽 daemon の受信箱は T1・T2 を止めている）。
     await expect(milestone.locator("[data-tree-task='T1']").getByTestId("tree-task-pending")).toHaveAttribute(
       "href",
-      "/inbox",
+      "/inbox?project=P1",
     );
     // DAG は枠の中でスクロールし、ページは横に溢れない。木は 640px 未満で行を積み、枠にも収まる（fix-r5 fix-narrow）。
     const dag = page.getByTestId("project-dag-frame");

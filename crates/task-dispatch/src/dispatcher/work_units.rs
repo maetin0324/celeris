@@ -1438,7 +1438,7 @@ impl Dispatcher {
             started_at: rfc3339(OffsetDateTime::now_utc()),
             finished_at: None,
         })?;
-        extras.work_unit = Some(self.work_unit_prompt_context(task_id, &units, wu, run_id)?);
+        extras.work_unit = Some(self.work_unit_prompt_context(task_id, &units, wu)?);
         Ok(())
     }
 
@@ -1466,7 +1466,6 @@ impl Dispatcher {
         task_id: TaskId,
         units: &[task_core::WorkUnitRow],
         wu: &task_core::WorkUnitRow,
-        run_id: &str,
     ) -> Result<task_worker::protocol::WorkUnitPromptContext, DispatchError> {
         let task_objective = self
             .store
@@ -1529,8 +1528,6 @@ impl Dispatcher {
             &wu.plan_id,
             wu.phase.as_deref(),
         ));
-        // ADR-0079 付記 R7-5 D3: 直前の run が done を返したのに checks が落ちていれば、その記録を次の run に渡す。
-        let previous_check_failures = previous_check_failure_lines(&events, &wu.id, run_id);
         Ok(task_worker::protocol::WorkUnitPromptContext {
             key: wu.key.clone(),
             title: wu.spec.title.clone(),
@@ -1543,7 +1540,6 @@ impl Dispatcher {
             parallel_siblings,
             human_decisions,
             pending_decisions: lines.pending,
-            previous_check_failures,
         })
     }
 
@@ -1840,46 +1836,6 @@ impl Dispatcher {
             task, wu, &ceiling, task_lane,
         ))
     }
-}
-
-/// ADR-0079 付記 R7-5 D3: WU `wu_id` の直前の run（`current_run_id` を除く最後の run）の checks の不合格を、
-/// プロンプトの行（先頭が `cwd: <所>`、続いて不合格の検査ごとの判定文）にする。events を新しい方から見て、
-/// その WU の `WorkUnitChecksFailed` が、別の run の `running` への遷移より先に見つかったときだけ返す
-/// （直前の run が checks で落ちていない・continuation の続き・初回の run は空）。
-pub(super) fn previous_check_failure_lines(
-    events: &[(u64, Event)],
-    wu_id: &str,
-    current_run_id: &str,
-) -> Vec<String> {
-    for (_, ev) in events.iter().rev() {
-        match ev {
-            Event::WorkUnitChecksFailed {
-                work_unit_id,
-                run_id,
-                cwd,
-                failed,
-                ..
-            } if work_unit_id == wu_id && run_id != current_run_id => {
-                let mut lines = vec![format!("cwd: {cwd}")];
-                lines.extend(failed.iter().map(|f| {
-                    if f.detail.contains(&f.cmd) {
-                        f.detail.clone()
-                    } else {
-                        format!("cmd={:?} expected={}: {}", f.cmd, f.expect_exit, f.detail)
-                    }
-                }));
-                return lines;
-            }
-            Event::WorkUnitTransitioned {
-                work_unit_id,
-                to: task_core::WorkUnitStatus::Running,
-                run_id: Some(r),
-                ..
-            } if work_unit_id == wu_id && r != current_run_id => return Vec::new(),
-            _ => {}
-        }
-    }
-    Vec::new()
 }
 
 /// ADR-0079 付記 R7-5 D2: outcome に足す checks の不合格の要約の上限（文字数）。

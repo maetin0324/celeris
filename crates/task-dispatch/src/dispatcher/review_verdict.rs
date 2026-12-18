@@ -1,5 +1,6 @@
 //! review の判定の適用（`on_review_finished`・`try_review_repair`）。Plan の子の挿入と `ReviewPass` は同じ transaction に入れる。ADR-0082 の L3。
 
+use super::leases::close_review_run;
 use super::*;
 use crate::review::command_check_events;
 use crate::review_decision;
@@ -31,26 +32,19 @@ impl Dispatcher {
         // 用意した Reviewer run（`spawn_review` が `WorkerStarted{role: reviewer}`・`runs` 行・quota を
         // 起こした）を、決定的な検査が落ちた等で起動しなかった。ここで閉じないと `runs` 行は Task が
         // 終端になるまで `running` のまま残る（Reviewer run は lease を持たない）。判定の扱いは変えない。
+        // adapter を呼ぶのは `run_reviewer` だけで、呼べば `outcome.reviewer_run` がこの run を指す。LLM を呼んでいないので
+        // token・cache・費用が 0 の既知の usage で閉じる（ADR 2026-12-09-unlaunched-reviewer-run-usage D1・付記 2026-12-10）。
         if let Some(e) = entry.as_ref()
-            && let Some(provisioned) = e.review_run_id.clone()
-            && outcome.reviewer_run.as_ref().map(|r| r.run_id.as_str())
-                != Some(provisioned.as_str())
+            && let Some(provisioned) = e.review_run_id.as_deref()
+            && outcome.reviewer_run.as_ref().map(|r| r.run_id.as_str()) != Some(provisioned)
         {
-            if let Some(provider) = e.route.as_ref().map(|(source, _)| source.to_string()) {
-                let (account, account_adapter) = (e.account.clone(), e.account_adapter);
-                self.release_quota_if_tracked(
-                    &provisioned,
-                    account.as_deref(),
-                    account_adapter,
-                    &provider,
-                    task_id,
-                );
-            }
-            self.close_aborted_run(
+            let why = "reviewer run not started (the review ended before launching it)";
+            close_review_run(
+                self,
                 task_id,
-                &provisioned,
-                Some(RunRole::Reviewer),
-                "reviewer run not started (the review ended before launching it)",
+                e,
+                why,
+                Some(task_core::Usage::before_prompt()),
             );
         }
         // ADR-0014 D1: Reviewer run の終わりを WorkerFinished{role: reviewer} として残す（判定の適用・延期・破棄のどれでも）。
@@ -196,21 +190,19 @@ impl Dispatcher {
         }
         // ADR 2026-10-23-required-checks-bound-to-candidate: 必須検査の結果を、この review が固定した
         // 基底 SHA・候補 SHA に束ねて残す（reviewer が延期でも、合格は同じ束縛の再 review で再利用される）。
-        {
-            for result in &outcome.required_checks {
-                if let Some(binding) = &result.binding {
-                    self.store.append_event(
-                        task_id,
-                        &Event::RequiredChecksEvaluated {
-                            review_run: review_run.clone(),
-                            repo_id: binding.repo_id,
-                            target_sha: binding.target_sha.clone(),
-                            reviewed_sha: binding.reviewed_sha.clone(),
-                            definition_sha256: result.definition_sha256.clone(),
-                            results: result.results.clone(),
-                        },
-                    )?;
-                }
+        for result in &outcome.required_checks {
+            if let Some(binding) = &result.binding {
+                self.store.append_event(
+                    task_id,
+                    &Event::RequiredChecksEvaluated {
+                        review_run: review_run.clone(),
+                        repo_id: binding.repo_id,
+                        target_sha: binding.target_sha.clone(),
+                        reviewed_sha: binding.reviewed_sha.clone(),
+                        definition_sha256: result.definition_sha256.clone(),
+                        results: result.results.clone(),
+                    },
+                )?;
             }
         }
 
@@ -402,6 +394,7 @@ impl Dispatcher {
             .chain(discrepancy_event)
             .collect();
         // ADR-0016 D2 / M5: 全 pass でも委譲した子が終端でなければ、判定だけ記録して reviewing のまま待つ。
+        // 子待ちはこの判定の events から導く（メモリに持たない。ADR 2026-12-06-review-children-wait-from-events D1・D3）。
         if all_pass {
             let pending = pending_children(self.store.as_ref(), task_id).map_err(ops_to_store)?;
             if pending > 0 {
@@ -415,13 +408,6 @@ impl Dispatcher {
                         format!("waiting for {pending} delegated child task(s) before completing"),
                     ),
                 )?;
-                self.coord.await_children(
-                    task_id,
-                    AwaitingChildren {
-                        run_id: run_id.clone(),
-                        plan: outcome.plan,
-                    },
-                );
                 tracing::info!(%task_id, %run_id, pending, "review passed; waiting for delegated children");
                 return Ok(());
             }

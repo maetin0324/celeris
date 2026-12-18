@@ -1,0 +1,1 @@
+{"trial": "fx-c11-s2", "arm": "new", "case": "C11", "grade": {"case": "C11", "verdict": "pass", "predicates": [{"name": "outcome_reached(o1)", "status": "pass", "reason": "fixture"}]}}

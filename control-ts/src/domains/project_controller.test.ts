@@ -5,6 +5,7 @@ import {
   classifyFailure,
   decide,
   parseInput,
+  POLICY,
   projectController,
   type ProjectSnapshot,
   type SnapshotCheckpoint,
@@ -13,6 +14,8 @@ import {
   type SnapshotGrader,
   type SnapshotRoot,
   type SnapshotStall,
+  type SnapshotStrategy,
+  strategyAdvanced,
 } from "./project_controller";
 
 function snapshot(): ProjectSnapshot {
@@ -139,7 +142,6 @@ function decision(
     effect_state: "applied",
     root_key: null,
     reason_code: null,
-    outcome_id: null,
     request_sha256: "a".repeat(64),
     progress_epoch: 0,
     at: "2026-11-04T00:00:00Z",
@@ -362,22 +364,6 @@ describe("project_controller", () => {
     expect(decide(s).action).toMatchObject({
       kind: "escalate",
       question_key: "attempts_exhausted:o1",
-    });
-  });
-
-  it("waits with backoff after an infrastructure failure", () => {
-    const s = snapshot();
-    s.roots = [
-      root("R1", "outcome:o1:1", {
-        status: "failed",
-        reviewer_passed: false,
-        failure_class: "infra",
-      }),
-    ];
-    expect(decide(s).action).toMatchObject({
-      kind: "wait",
-      next_wake_after_secs: 1800,
-      phase: "waiting",
     });
   });
 
@@ -1357,6 +1343,10 @@ describe("project_controller goal loop", () => {
       expect(p.gap.open).toEqual(["o1", "o2"]);
       expect(p.action.kind === "escalate" && p.action.question_key).toBe("root_failed:S");
       expect(p.action.kind === "escalate" && p.action.summary).toContain("Outcome o1 は未達のまま");
+      // 再開の条件に root の reopen を書かない。cancelled の root は reopen できず（Reopen は done・failed だけ）、failed の
+      // root の reopen も Rust の再開（project_resume.rs）では root_failed の問いを解かない（付記 R1）。
+      expect(p.action.kind === "escalate" && p.action.summary).toContain("再開の条件: 人がこの問いに答える（許可・却下。");
+      expect(p.action.kind === "escalate" && p.action.summary).not.toContain("reopen");
     }
   });
 
@@ -1386,5 +1376,744 @@ describe("project_controller goal loop", () => {
       }
       expect(s.decisions.filter((d) => d.kind === "escalate" && d.root_key === key)).toHaveLength(1);
     }
+  });
+
+  it("goal_loop_failed_root_asks_root_failed_once", () => {
+    // 不変条件（ADR 2026-12-06-goal-loop-controller-holder の付記 R1）: failed は retry を使い切った後か自動 retry の無い終端で、
+    // dispatcher は再試行しない。failure_class が infra の failed の root（分類 infra と flaky）も、取消と同じ root_failed:<root>
+    // の問いを 1 回だけ出し、聞いた後の tick は待ち、答えの後は試行が残れば次の試行の root、残らなければ attempts_exhausted に
+    // 進む。受信箱の文と待ちの note に理由と再開の条件が載る。既存の root_failed の試験は cancelled と failure_class other の
+    // failed しか使わず、infra の failed が問いを出さずに待ち続ける経路（子 8 の e2e-b で受信箱が 0 件のままだった形）を検出
+    // できない。消した infra の試験はその待ちを期待していた。
+    const R = "01M6K01T6FFTR0BS4VR02ZF9S6"; // ULID の長さで、待ちの note（summary の先頭 256 字）に再開の条件が残ることを確かめる。
+    for (const [attempts, cls] of [
+      [1, "infra"],
+      [2, "flaky"],
+    ] as const) {
+      const s = snapshot();
+      s.roots = [
+        root(R, "outcome:o1:1", { status: "failed", reviewer_passed: false, integrated: false, failure_class: "infra", attempts }),
+      ];
+      const p = decide(s);
+      expect(p.explanation.rule_id).toBe("pc/root-ended");
+      expect(p.action).toMatchObject({
+        kind: "escalate",
+        category: "explicit_human",
+        question_key: `root_failed:${R}`,
+        evidence_refs: [`task:${R}`],
+      });
+      expect(signal(p, "classification")).toBe(cls);
+      const summary = p.action.kind === "escalate" ? p.action.summary : "";
+      expect(summary).toContain(`root ${R} が failed で終わった（分類 ${cls}、試行 1/2）`);
+      expect(summary).toContain("Outcome o1 は未達のまま");
+      expect(summary).toContain(`再開の条件: 人がこの問いに答える（許可・却下。答えの後、試行が残れば次の試行の root を起票`);
+      // root の reopen は再開の条件にならない（Rust の再開は root_failed の問いを reopen では解かない。付記 R1）。
+      expect(summary).not.toContain("reopen");
+      push(s, asDecision(p, "e1"));
+      // 24 時間の tick を 3 回重ねても、同じ問いを重ねず待つ（起票もしない）。
+      expect(ticks(s, 3)).toEqual(Array(3).fill("pc/root-ended/waiting"));
+      const w = decide(s);
+      expect(w.action.kind === "wait" && w.action.waiting_on[0]!.note).toContain("再開の条件: 人がこの問いに答える（許可・却下。");
+      expect(s.decisions.filter((d) => d.kind === "escalate")).toHaveLength(1);
+      expect(s.decisions.some((d) => d.kind === "launch_root")).toBe(false);
+      // 答えの後: 試行が残れば次の試行の root。
+      push(s, answer(`root_failed:${R}`));
+      const next = decide(s);
+      expect(next.explanation.rule_id).toBe("pc/root-ended/answered");
+      expect(next.action.kind === "launch_root" && next.action.root.key).toBe("outcome:o1:2");
+      // 残らなければ試行の上限の問い。
+      s.limits.max_root_attempts_per_outcome = 1;
+      const ex = decide(s);
+      expect(ex.explanation.rule_id).toBe("pc/attempts-exhausted");
+      expect(ex.action.kind === "escalate" && ex.action.question_key).toBe("attempts_exhausted:o1");
+    }
+  });
+
+  it("goal_loop_root_in_flight_precedes_no_grader", () => {
+    // 不変条件（ADR 2026-12-06-goal-loop-controller-holder の付記 R2）: 規則 7（進行中の root の見守り）は、進行中の root が別の
+    // Outcome のものでも規則 9a（grader の無い done の root の問い）より先に当たり、進行中の root が無くなった tick で 9a が
+    // 聞く。既存の試験は 9a を進行中の root の無い snapshot でしか、規則 7 を grader の無い done の root の無い snapshot でしか
+    // 確かめておらず、2 つの規則の順を入れ替えても落ちない。
+    const s = snapshot();
+    s.roots = [
+      root("R1", "outcome:o1:1"),
+      root("R2", "outcome:o2:1", { status: "running", reviewer_passed: false, integrated: false }),
+    ];
+    const watch = decide(s);
+    expect(watch.explanation.rule_id).toBe("pc/root-in-flight");
+    expect(watch.action).toMatchObject({ kind: "continue", watch_root_ids: ["R2"] });
+    // 合格したが取り込み待ちの root も進行中として先に当たる。
+    s.roots[1] = root("R2", "outcome:o2:1", { integrated: false });
+    expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
+    // 進行中の root が終端（done・合格・取り込み済み）になると、9a が o1 の root について聞く。
+    s.roots[1] = root("R2", "outcome:o2:1");
+    const ask = decide(s);
+    expect(ask.explanation.rule_id).toBe("pc/no-grader");
+    expect(ask.action).toMatchObject({ kind: "escalate", question_key: "no_grader:o1:R1", evidence_refs: ["task:R1"] });
+  });
+});
+
+// 付記 2026-12-08 unit strategy-root (2)(3)（ADR 2026-12-07-goal-loop-real-llm-loop）: 承認済みの戦略がある案件の Outcome の
+// root（pc/outcome-open・続きの root・pc/review-failed/retry・pc/grader-not-reached/retry）は、objective に版の参照・selected の
+// 候補・反証の条件・指示の文を、refs に版の参照を持つ。戦略の無い案件では objective・refs（空）・key が base と同じ。
+// 既存の `goal_loop_` の試験は戦略の無い snapshot で objective の文字列を比べないので、段落の欠落・位置・切り詰めの順を検出できない。
+const STRATEGY: SnapshotStrategy = {
+  strategy_ref: "artifact:TS1/strategy/c11-write/v1.json",
+  task_id: "TS1",
+  name: "strategy/c11-write/v1.json",
+  sha256: "c".repeat(64),
+  strategy_id: "c11-write",
+  version: 1,
+  selected: {
+    id: "raise-write-size",
+    title: "書き込みの大きさを上げる",
+    stop_when: ["書き込みの大きさを上げても o1 の値が閾値を下回らない", "計測が 3 回続けて失敗する"],
+    reevaluate_when: ["minichunk の store・load の形が変わった"],
+  },
+};
+
+/** 付記 (3) の段落（task の目的の文どおりの指示の文を含む）。 */
+const STRATEGY_PARAGRAPH = [
+  "承認済みの戦略 c11-write v1（artifact:TS1/strategy/c11-write/v1.json、sha256 cccccccccccccccc）。selected の候補 raise-write-size「書き込みの大きさを上げる」を実行する。反証の条件に当たったら、選ばれていない手に移らず、計測の証拠を書いて終える。",
+  "反証の条件（stop_when）:",
+  "- 書き込みの大きさを上げても o1 の値が閾値を下回らない",
+  "- 計測が 3 回続けて失敗する",
+  "再評価の条件（reevaluate_when）:",
+  "- minichunk の store・load の形が変わった",
+].join("\n");
+
+function withStrategy(s: ProjectSnapshot = snapshot()): ProjectSnapshot {
+  s.strategy = JSON.parse(JSON.stringify(STRATEGY)) as SnapshotStrategy;
+  return s;
+}
+
+function launched(p: ReturnType<typeof decide>) {
+  if (p.action.kind !== "launch_root") throw new Error(`expected launch_root, got ${p.action.kind} (${p.explanation.rule_id})`);
+  return p.action.root;
+}
+
+describe("project_controller strategy root", () => {
+  it("goal_loop_strategy_root_objective_names_the_selected_candidate_and_stop_when", () => {
+    // Rust の JSON（strategy の欄つき）を入口で読み、pc/outcome-open の objective に付記 (3) の段落をそのまま書く。
+    const p = projectController(JSON.parse(JSON.stringify(withStrategy())));
+    expect(p.explanation.rule_id).toBe("pc/outcome-open");
+    const r = launched(p);
+    expect(r.key).toBe("outcome:o1:1");
+    expect(r.objective).toBe(
+      ["案件「案件」の途中目標 o1「中間」を達成する。", STRATEGY_PARAGRAPH, "案件の依頼（人の原文）:", "依頼"].join("\n\n"),
+    );
+    expect(r.objective).toContain(
+      "selected の候補 raise-write-size「書き込みの大きさを上げる」を実行する。反証の条件に当たったら、選ばれていない手に移らず、計測の証拠を書いて終える。",
+    );
+    // 候補の他の欄（approach・experiment・仮説）は snapshot に無く、objective にも出ない。空の配列は見出しごと出さない。
+    const s = withStrategy();
+    s.strategy!.selected.reevaluate_when = [];
+    const q = launched(decide(s));
+    expect(q.objective).toContain("反証の条件（stop_when）:");
+    expect(q.objective).not.toContain("再評価の条件");
+  });
+
+  it("goal_loop_strategy_root_refs_carry_the_strategy_ref", () => {
+    expect(launched(decide(withStrategy())).refs).toEqual([STRATEGY.strategy_ref]);
+    expect(launched(decide(snapshot())).refs).toEqual([]);
+  });
+
+  it("goal_loop_strategy_root_objective_unchanged_without_strategy", () => {
+    // 欄の無い snapshot・null の snapshot は同じ（Rust は無い版で key を出さない）。objective・refs（空）・key は base の文字列。
+    const bare = snapshot();
+    const nul = { ...snapshot(), strategy: null };
+    for (const s of [bare, nul]) {
+      const r = launched(projectController(JSON.parse(JSON.stringify(s))));
+      expect(r.key).toBe("outcome:o1:1");
+      expect(r.refs).toEqual([]);
+      expect(r.objective).toBe("案件「案件」の途中目標 o1「中間」を達成する。\n\n案件の依頼（人の原文）:\n\n依頼");
+    }
+    // 続きの root も base の文字列のまま。
+    const s = snapshot();
+    s.roots = [reachedRoot("R1", "outcome:o1:1")];
+    s.recorded_outcome_ids = ["o1"];
+    const r = launched(decide(s));
+    expect(r.key).toBe("outcome:o2:1");
+    expect(r.objective).toBe(
+      "案件「案件」の途中目標 o2「最終」を達成する。\n\nこの root は先の root R1 の成果の続き。先の成果は main にある。\n\n案件の依頼（人の原文）:\n\n依頼",
+    );
+  });
+
+  it("goal_loop_strategy_root_continuation_root_writes_the_strategy_after_the_previous_roots", () => {
+    const s = withStrategy();
+    s.roots = [reachedRoot("R1", "outcome:o1:1")];
+    s.recorded_outcome_ids = ["o1"];
+    const r = launched(decide(s));
+    expect(r.key).toBe("outcome:o2:1");
+    expect(r.continues_root_ids).toEqual(["R1"]);
+    expect(r.refs).toEqual([STRATEGY.strategy_ref]);
+    expect(r.objective).toBe(
+      [
+        "案件「案件」の途中目標 o2「最終」を達成する。",
+        "この root は先の root R1 の成果の続き。先の成果は main にある。",
+        STRATEGY_PARAGRAPH,
+        "案件の依頼（人の原文）:",
+        "依頼",
+      ].join("\n\n"),
+    );
+  });
+
+  it("goal_loop_strategy_root_retry_roots_write_the_strategy_before_the_retry_reason", () => {
+    // pc/review-failed/retry（決定的 check が落ちた。C11 の (B) の形）: 戦略の段落は retry.why の前。
+    const s = withStrategy();
+    s.roots = [
+      root("R1", "outcome:o1:1", {
+        status: "failed",
+        reviewer_passed: false,
+        failure_class: "review_failed",
+        acceptance: [{ text: "t", kind: "command", result: "fail" }],
+      }),
+    ];
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/retry");
+    const r = launched(p);
+    expect(r.key).toBe("outcome:o1:2");
+    expect(r.refs).toEqual([STRATEGY.strategy_ref]);
+    expect(r.objective).toBe(
+      [
+        "案件「案件」の途中目標 o1「中間」を達成する。",
+        "この root は先の root R1 の成果の続き。先の成果は main にある。",
+        STRATEGY_PARAGRAPH,
+        "直前の試行 root R1 は review で不合格になった（分類 worker_bug）。その review の指摘を読んで直す。案件 CoS の続け方は案件の要約（brief）にある。",
+        "案件の依頼（人の原文）:",
+        "依頼",
+      ].join("\n\n"),
+    );
+    // pc/grader-not-reached/retry（人の答え → CoS の brief の更新の後）も同じ順。
+    const g = withStrategy();
+    g.roots = [notReachedRoot("R1", "outcome:o1:1")];
+    push(g, asDecision(decide(g), "e1"));
+    push(g, answer(`grader_not_reached:o1:${"2".repeat(16)}`));
+    expect(ticks(g, 3)).toEqual(["pc/answered/replan", "pc/answered/waiting", "pc/answered/waiting"]);
+    g.brief = { updated_at: g.now };
+    g.now = new Date(Date.parse(g.now) + 60_000).toISOString();
+    const q = decide(g);
+    expect(q.explanation.rule_id).toBe("pc/grader-not-reached/retry");
+    const rq = launched(q);
+    expect(rq.key).toBe("outcome:o1:2");
+    expect(rq.refs).toEqual([STRATEGY.strategy_ref]);
+    const at = (t: string) => rq.objective.indexOf(t);
+    expect(at(STRATEGY_PARAGRAPH)).toBeGreaterThan(at("この root は先の root R1"));
+    expect(at("grader の判定が not_reached")).toBeGreaterThan(at(STRATEGY_PARAGRAPH));
+    expect(at("案件の依頼（人の原文）:")).toBeGreaterThan(at("grader の判定が not_reached"));
+  });
+
+  it("goal_loop_strategy_root_objective_max_cuts_the_request_before_the_strategy", () => {
+    // 依頼の原文が objectiveMax を超えても、切り詰めは原文の末尾から掛かり、戦略の段落は全部残る。
+    const s = withStrategy();
+    s.project.request = "依".repeat(POLICY.objectiveMax + 100);
+    const r = launched(decide(s));
+    expect(Array.from(r.objective)).toHaveLength(POLICY.objectiveMax);
+    expect(r.objective.endsWith("…")).toBe(true);
+    expect(r.objective).toContain(STRATEGY_PARAGRAPH);
+    // 1 行（title・stop_when・reevaluate_when の各項目）は Rust の SHORT_TEXT_MAX（256 字）で切る。
+    const t = withStrategy();
+    t.strategy!.selected.stop_when = ["x".repeat(500)];
+    const lines = launched(decide(t)).objective.split("\n");
+    expect(lines).toContain(`- ${"x".repeat(POLICY.strategyLineMax - 1)}…`);
+  });
+
+  it("goal_loop_strategy_root_parse_rejects_a_malformed_strategy", () => {
+    const good = JSON.parse(JSON.stringify(withStrategy()));
+    expect(parseInput(good).strategy).toEqual(STRATEGY);
+    const bad = (edit: (v: Record<string, unknown>) => void) => {
+      const v = JSON.parse(JSON.stringify(good));
+      edit(v.strategy);
+      return v;
+    };
+    expect(() => projectController(bad((v) => delete v.selected))).toThrow("strategy");
+    expect(() => projectController(bad((v) => (v.approach = "x")))).toThrow("strategy");
+    expect(() => projectController(bad((v) => (v.version = "1")))).toThrow("strategy");
+    expect(() => projectController(bad((v) => ((v.selected as Record<string, unknown>).experiment = {})))).toThrow(
+      "strategy.selected",
+    );
+    expect(() => projectController(bad((v) => ((v.selected as Record<string, unknown>).stop_when = [1])))).toThrow(
+      "strategy.selected.stop_when",
+    );
+  });
+});
+
+// 付記 2026-12-09（unit pivot-rule）(2)〜(6): 戦略を持つ root（checkpoints にその root がある）の不成功の後、承認済みの次の版
+// （同じ strategy_id で版が上がり、selected が別の候補）でだけ、試行の上限の内で次の試行を起票する。新しい版の判定は
+// strategyAdvanced の 1 つで、規則 9a の cp の枝と 9b が共有する。既存の 9a・9b の試験は checkpoint の版の欄の無い snapshot で
+// 戦略の無い root の判断だけを見るので、次の版の起票・同じ版の再試行の禁止・評価の実行中の待ちを検出できない。
+const V1_REF = STRATEGY.strategy_ref;
+const V2_REF = "artifact:TS2/strategy/c11-write/v2.json";
+
+/** 承認済みの v2（selected は v1 と別の候補）。 */
+function strategyV2(over: Partial<SnapshotStrategy> = {}): SnapshotStrategy {
+  return {
+    ...(JSON.parse(JSON.stringify(STRATEGY)) as SnapshotStrategy),
+    strategy_ref: V2_REF,
+    task_id: "TS2",
+    name: "strategy/c11-write/v2.json",
+    sha256: "d".repeat(64),
+    version: 2,
+    selected: {
+      id: "batch-small-writes",
+      title: "小さい書き込みを束ねる",
+      stop_when: ["束ねても o1 の値が閾値を下回らない"],
+      reevaluate_when: [],
+    },
+    ...over,
+  };
+}
+
+/** v1 の候補 raise-write-size で起票した root の checkpoint（Rust の導出の欄つき）。 */
+function v1cp(rootId: string, over: Partial<SnapshotCheckpoint> = {}): SnapshotCheckpoint {
+  return cp(rootId, {
+    strategy_ref: V1_REF,
+    strategy_id: "c11-write",
+    strategy_version: 1,
+    strategy_candidate: "raise-write-size",
+    ...over,
+  });
+}
+
+/** review 不合格の controller の root（acceptance の command が落ちた = 分類 worker_bug）。 */
+function reviewFailedRoot(id: string, key: string, worker_bug = true): SnapshotRoot {
+  return root(id, key, {
+    status: "failed",
+    reviewer_passed: false,
+    integrated: false,
+    failure_class: "review_failed",
+    acceptance: worker_bug ? [{ text: "t", kind: "command", result: "fail" }] : [],
+  });
+}
+
+/** v1 の root R1 が review 不合格で終わった、v1 だけが承認済みの案件。 */
+function pivotReviewFailed(worker_bug = true): ProjectSnapshot {
+  const s = withStrategy();
+  s.roots = [reviewFailedRoot("R1", "outcome:o1:1", worker_bug)];
+  s.checkpoints = [v1cp("R1")];
+  return s;
+}
+
+// 付記 2026-12-10（pivot-fix3）D1: 規則 9b の依頼の文と待ちの note（pivotReviewFailed の R1、案件 P1）。
+const PIVOT_R1_QUESTION =
+  "途中目標 o1 の root R1（戦略 c11-write v1 の候補 raise-write-size）が review で不合格になった（分類 worker_bug）。反証の証拠を読み、人の承認を通る戦略の次の版（selected を別の候補に）を作ってほしい。" +
+  '受信箱の root R1 の失敗の件（やり直す・開き直す・諦める）の回答を待たずに、次の版の文書 task を root R1 の子（body に "parent":"R1" と "project_id":"P1" を書き、genre は書かない）に起票する。' +
+  "人の判断は決定 strategy-approve-v2 で受け、root は承認済みの次の版で controller が起票し直す";
+const PIVOT_R1_NOTE =
+  "root R1 は review で不合格（分類 worker_bug）。受信箱の root の失敗の件の回答を待たずに次の版を待つ。再開の条件: 人が決定 strategy-approve-v2 で戦略 c11-write の v1 より新しい版を承認し、selected が raise-write-size と別の候補になる";
+
+/** v1 の root R1 が review 合格・grader 未達で終わった、v1 だけが承認済みの案件。 */
+function pivotNotReached(): ProjectSnapshot {
+  const s = withStrategy();
+  s.roots = [notReachedRoot("R1", "outcome:o1:1")];
+  s.checkpoints = [v1cp("R1")];
+  return s;
+}
+
+describe("project_controller strategy pivot", () => {
+  it("goal_loop_strategy_root_pivot_advanced_is_true_only_for_a_newer_version_with_another_candidate", () => {
+    const c = v1cp("R1");
+    expect(strategyAdvanced(c, strategyV2())).toBe(true);
+    expect(strategyAdvanced(c, strategyV2({ version: 3 }))).toBe(true);
+    // 同じ候補の新しい版・同じ版・古い版・別の strategy_id・strategy 無し（未承認・stale は Rust が出さない）は偽。
+    expect(strategyAdvanced(c, strategyV2({ selected: { ...STRATEGY.selected } }))).toBe(false);
+    expect(strategyAdvanced(c, strategyV2({ version: 1 }))).toBe(false);
+    expect(strategyAdvanced(v1cp("R1", { strategy_version: 3 }), strategyV2())).toBe(false);
+    expect(strategyAdvanced(c, strategyV2({ strategy_id: "other" }))).toBe(false);
+    expect(strategyAdvanced(c, null)).toBe(false);
+    // 起票時の版・候補・id が不明（欄が null・無い）なら偽。
+    expect(strategyAdvanced(v1cp("R1", { strategy_candidate: null }), strategyV2())).toBe(false);
+    expect(strategyAdvanced(v1cp("R1", { strategy_version: null }), strategyV2())).toBe(false);
+    expect(strategyAdvanced(v1cp("R1", { strategy_id: null }), strategyV2())).toBe(false);
+    expect(strategyAdvanced(cp("R1"), strategyV2())).toBe(false);
+  });
+
+  it("goal_loop_strategy_root_pivot_review_failed_waits_then_launches_next_version", () => {
+    // worker_bug（決定的 check が落ちた）でも同じ版で直ちに再試行しない（戦略の無い root なら pc/review-failed/retry）。
+    const s = pivotReviewFailed();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    expect(p.action).toEqual({
+      kind: "replan",
+      reason_code: "review_failed",
+      question: PIVOT_R1_QUESTION,
+      context_refs: ["task:R1", V1_REF],
+    });
+    expect(signal(p, "key")).toBe("strategy_next:R1");
+    expect(signal(p, "classification")).toBe("worker_bug");
+    // replan は 1 回。その後は理由と再開の条件を持つ待ちで、24 時間ごとの tick でも同じ版では起票しない。
+    push(s, asDecision(p, "r1"));
+    expect(ticks(s, 3)).toEqual(Array(3).fill("pc/review-failed/strategy-replan/waiting"));
+    const w = decide(s);
+    expect(w.action).toEqual({
+      kind: "wait",
+      waiting_on: [
+        {
+          kind: "human",
+          target: "R1",
+          note: PIVOT_R1_NOTE,
+        },
+      ],
+      next_wake_after_secs: POLICY.humanWaitSecs,
+      phase: "waiting",
+    });
+    expect(signal(w, "key")).toBe("strategy_next:R1");
+    // 人が v2（selected が別の候補）を承認すると、試行の上限の内で次の試行を起票する。objective と refs は v2。
+    s.strategy = strategyV2();
+    const q = decide(s);
+    expect(q.explanation.rule_id).toBe("pc/review-failed/strategy-next");
+    const r = launched(q);
+    expect(r.key).toBe("outcome:o1:2");
+    expect(r.refs).toEqual([V2_REF]);
+    expect(r.continues_root_ids).toEqual(["R1"]);
+    expect(r.objective).toContain(
+      "承認済みの戦略 c11-write v2（artifact:TS2/strategy/c11-write/v2.json、sha256 dddddddddddddddd）。selected の候補 batch-small-writes「小さい書き込みを束ねる」を実行する。",
+    );
+    expect(r.objective).toContain(
+      "直前の試行 root R1（戦略 c11-write v1 の候補 raise-write-size）は review で不合格になった（分類 worker_bug）。承認済みの次の版 v2 の候補 batch-small-writes で続ける。",
+    );
+    expect(r.objective).not.toContain("raise-write-size「");
+    expect(signal(q, "attempt")).toBe("2");
+    expect(signal(q, "after")).toBe("strategy_next");
+    expect(signal(q, "classification")).toBe("worker_bug");
+    // 起票した v2 の root は起票時の版が v2 なので、同じ snapshot から 2 本目は起きない（走っている間は見守り、
+    // review 不合格なら v3 を頼む）。
+    s.roots.push(root("R2", "outcome:o1:2", { status: "running", reviewer_passed: false, integrated: false }));
+    s.checkpoints!.push(cp("R2", { strategy_ref: V2_REF, strategy_id: "c11-write", strategy_version: 2, strategy_candidate: "batch-small-writes" }));
+    expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
+    s.roots[1] = reviewFailedRoot("R2", "outcome:o1:2");
+    s.limits.max_root_attempts_per_outcome = 3;
+    const v3 = decide(s);
+    expect(v3.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    expect(signal(v3, "key")).toBe("strategy_next:R2");
+  });
+
+  it("strategy_next_replan_question_and_wait_note_say_do_not_wait_for_the_failure_item", () => {
+    // 付記 2026-12-10（pivot-fix3）D1。実 LLM の試行 1（seed 1）の CoS は、規則 9b の依頼を受けても受信箱の root の失敗の件
+    // （やり直す・開き直す・諦める）に人が答えていないとして次の版を書かずに待った。失敗の件の回答は次の版の起票の条件では
+    // ない（root は承認済みの次の版で controller が起票し直す）ので、依頼の文と待ちの note はそれと承認の決定の key を書く。
+    // 守る不変条件: question は「回答を待たず」・"parent":"<root>"・"project_id":"<案件>"・「genre は書かない」・
+    // strategy-approve-v<起票時の版 + 1> を含み、待ちの note（256 字で切った後）は「回答を待たず」と同じ決定の key を含む。
+    // 戦略の id・候補が長くても note から切られない。版が不明なら key は字 `<n>` のまま。
+    // 既存の試験で検出できない理由: 上の waits_then_launches は今の文の全文の一致だけを見る（文を変えれば期待値も一緒に
+    // 変わり、句の欠けや、長い id で句が切られることを検出しない）。
+    const s = pivotReviewFailed();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    const question = (p.action as { question: string }).question;
+    expect(question).toBe(PIVOT_R1_QUESTION);
+    for (const part of [
+      "受信箱の root R1 の失敗の件（やり直す・開き直す・諦める）の回答を待たずに",
+      '"parent":"R1"',
+      '"project_id":"P1"',
+      "genre は書かない",
+      "strategy-approve-v2",
+      "root は承認済みの次の版で controller が起票し直す",
+    ])
+      expect(question).toContain(part);
+    push(s, asDecision(p, "r1"));
+    const w = decide(s);
+    expect(w.explanation.rule_id).toBe("pc/review-failed/strategy-replan/waiting");
+    const note = (w.action as { waiting_on: { note: string }[] }).waiting_on[0]!.note;
+    expect(note).toBe(PIVOT_R1_NOTE);
+
+    // 戦略の id と候補が長く、note が 256 字で切られても、「回答を待たず」と決定の key は残る（id・候補より前に置く）。
+    const long = pivotReviewFailed();
+    long.checkpoints = [
+      v1cp("R1", { strategy_id: "s".repeat(200), strategy_candidate: "c".repeat(200) }),
+    ];
+    push(long, asDecision(decide(long), "r1"));
+    const longNote = (decide(long).action as { waiting_on: { note: string }[] }).waiting_on[0]!.note;
+    expect(Array.from(longNote).length).toBe(256);
+    expect(longNote.endsWith("…")).toBe(true);
+    expect(longNote).toContain("回答を待たず");
+    expect(longNote).toContain("strategy-approve-v2");
+
+    // v2 の root の不合格は v3 の承認を待つ。起票時の版が不明なら key は字 `<n>` のまま。
+    const v2 = pivotReviewFailed();
+    v2.checkpoints = [v1cp("R1", { strategy_version: 2 })];
+    expect((decide(v2).action as { question: string }).question).toContain("決定 strategy-approve-v3 で受け");
+    const unknown = pivotReviewFailed();
+    unknown.checkpoints = [v1cp("R1", { strategy_version: null })];
+    const q = (decide(unknown).action as { question: string }).question;
+    expect(q).toContain("決定 strategy-approve-v<n> で受け");
+    push(unknown, asDecision(decide(unknown), "r1"));
+    expect((decide(unknown).action as { waiting_on: { note: string }[] }).waiting_on[0]!.note).toContain(
+      "人が決定 strategy-approve-v<n> で",
+    );
+  });
+
+  it("goal_loop_strategy_root_pivot_review_failed_other_classes_take_the_same_path", () => {
+    // spec_gap（決定的 check の失敗が無い）も戦略の無い root の pc/review-failed（key outcome:o1:1）ではなく、同じ順に進む。
+    const s = pivotReviewFailed(false);
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    expect(signal(p, "classification")).toBe("spec_gap");
+    // release の前に旧い 9b が同じ root で出した replan（key outcome:o1:1）は、次の版を頼んだとは数えない。
+    push(s, decision("replan", { root_key: "outcome:o1:1", reason_code: "review_failed" }));
+    expect(decide(s).explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    s.strategy = strategyV2();
+    expect(decide(s).explanation.rule_id).toBe("pc/review-failed/strategy-next");
+  });
+
+  it("goal_loop_strategy_root_pivot_attempts_cap_never_launches", () => {
+    // 9b: 試行の上限（2）では次の版があっても起票せず、既存の attempts_exhausted へ。
+    const s = withStrategy();
+    s.roots = [reviewFailedRoot("R2", "outcome:o1:2")];
+    s.checkpoints = [v1cp("R2")];
+    s.strategy = strategyV2();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/attempts-exhausted");
+    expect(p.action.kind).toBe("escalate");
+    // 9a: grader 未達の root でも、次の版の起票は規則 10 の前の上限の検査を通る。
+    const g = withStrategy();
+    g.roots = [notReachedRoot("R2", "outcome:o1:2")];
+    g.checkpoints = [v1cp("R2")];
+    g.strategy = strategyV2();
+    expect(decide(g).explanation.rule_id).toBe("pc/attempts-exhausted");
+  });
+
+  it("goal_loop_strategy_root_pivot_stale_unapproved_same_candidate_or_unknown_never_launches", () => {
+    const cases: [string, (s: ProjectSnapshot) => void][] = [
+      ["v2 が同じ候補", (s) => (s.strategy = strategyV2({ selected: { ...STRATEGY.selected } }))],
+      ["v2 が別の strategy_id", (s) => (s.strategy = strategyV2({ strategy_id: "c11-other" }))],
+      ["承認済みが v1 のまま（v2 は未承認）", (s) => expect(s.strategy).toEqual(STRATEGY)],
+      ["承認済みの最新が stale（Rust が出さない）", (s) => delete s.strategy],
+      ["承認済みの最新が stale（null）", (s) => (s.strategy = null)],
+      ["起票時の候補が不明", (s) => {
+        s.strategy = strategyV2();
+        s.checkpoints![0]!.strategy_candidate = null;
+      }],
+      ["起票時の版の欄が無い", (s) => {
+        s.strategy = strategyV2();
+        delete s.checkpoints![0]!.strategy_version;
+      }],
+    ];
+    for (const [name, edit] of cases) {
+      for (const [make, asked, waiting] of [
+        [pivotReviewFailed, "pc/review-failed/strategy-replan", "pc/review-failed/strategy-replan/waiting"],
+        [pivotNotReached, "pc/grader-not-reached/replan", "pc/grader-not-reached/replan/waiting"],
+      ] as const) {
+        const s = make();
+        edit(s);
+        const p = decide(s);
+        expect(p.explanation.rule_id, name).toBe(asked);
+        push(s, asDecision(p, "r1"));
+        expect(ticks(s, 2), name).toEqual([waiting, waiting]);
+      }
+    }
+  });
+
+  it("goal_loop_strategy_root_pivot_evaluating_root_waits_for_the_evaluation", () => {
+    for (const [make, rule] of [
+      [pivotReviewFailed, "pc/review-failed/strategy-next"],
+      [pivotNotReached, "pc/grader-not-reached/strategy-next"],
+    ] as const) {
+      const s = make();
+      s.strategy = strategyV2();
+      s.checkpoints![0]!.running = "D9";
+      const p = decide(s);
+      expect(p.explanation.rule_id).toBe(`${rule}/evaluating`);
+      expect(p.action).toEqual({
+        kind: "wait",
+        waiting_on: [{ kind: "external", target: "D9", note: "root R1 の途中評価 D9 の終わりを待つ" }],
+        next_wake_after_secs: POLICY.watchSecs,
+        phase: "waiting",
+      });
+      // 評価の記録が出たら規則 1d（pc/checkpoint/act）が先に当たり、写した後の tick で起票する。
+      s.checkpoints![0]!.running = null;
+      s.checkpoints![0]!.unmapped = [evaluation("D9", "R1", "continue")];
+      expect(decide(s).explanation.rule_id).toBe("pc/checkpoint/act");
+      s.checkpoints![0]!.unmapped = [];
+      expect(decide(s).explanation.rule_id).toBe(rule);
+    }
+  });
+
+  it("goal_loop_strategy_root_pivot_grader_not_reached_launches_next_version_from_the_replan_wait", () => {
+    const s = pivotNotReached();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/grader-not-reached/replan");
+    expect(p.action).toMatchObject({ kind: "replan", reason_code: "grader_not_reached" });
+    push(s, asDecision(p, "r1"));
+    expect(ticks(s, 2)).toEqual(Array(2).fill("pc/grader-not-reached/replan/waiting"));
+    const w = decide(s);
+    expect(w.action.kind === "wait" && w.action.waiting_on[0]!.note).toContain(
+      "戦略の次の版（承認済みで selected が別の候補の版、新しい root か新しい判定）を待っている",
+    );
+    s.strategy = strategyV2();
+    const q = decide(s);
+    expect(q.explanation.rule_id).toBe("pc/grader-not-reached/strategy-next");
+    const r = launched(q);
+    expect(r.key).toBe("outcome:o1:2");
+    expect(r.refs).toEqual([V2_REF]);
+    expect(r.objective).toContain("selected の候補 batch-small-writes「小さい書き込みを束ねる」を実行する。");
+    expect(r.objective).toContain(
+      "直前の試行 root R1（戦略 c11-write v1 の候補 raise-write-size）は review に合格したが grader の判定が not_reached だった（未達の受け入れ条件: o1.1）。承認済みの次の版 v2 の候補 batch-small-writes で続ける。",
+    );
+    expect(signal(q, "after")).toBe("strategy_next");
+    expect(signal(q, "classification")).toBe("unknown");
+  });
+
+  it("goal_loop_strategy_root_pivot_cos_root_unchanged", () => {
+    // CoS の root（controller_key 無し）は次の版があっても controller が起票しない（後続は CoS が持つ。付記 (6)）。
+    const g = pivotNotReached();
+    g.roots[0]!.controller_key = null;
+    g.strategy = strategyV2();
+    expect(decide(g).explanation.rule_id).toBe("pc/grader-not-reached/replan");
+    const b = pivotReviewFailed();
+    b.roots[0]!.controller_key = null;
+    b.strategy = strategyV2();
+    expect(decide(b).explanation.rule_id).toBe("pc/root-ended");
+    // review 不合格でない終端（infra）の戦略を持つ root も今の pc/root-ended。
+    const i = pivotReviewFailed();
+    i.roots[0]!.failure_class = "infra";
+    i.strategy = strategyV2();
+    expect(decide(i).explanation.rule_id).toBe("pc/root-ended");
+  });
+
+  it("goal_loop_strategy_root_pivot_roots_without_a_checkpoint_keep_their_9a_9b_decisions", () => {
+    // checkpoint の無い root は承認済みの版の有無・版の数によらず、戦略の無い snapshot と同じ判断（objective の戦略の段落を除く）。
+    const scenarios: [string, () => ProjectSnapshot][] = [
+      ["9b worker_bug", () => {
+        const s = snapshot();
+        s.roots = [reviewFailedRoot("R1", "outcome:o1:1")];
+        return s;
+      }],
+      ["9b spec_gap", () => {
+        const s = snapshot();
+        s.roots = [reviewFailedRoot("R1", "outcome:o1:1", false)];
+        return s;
+      }],
+      ["9b waiting", () => {
+        const s = snapshot();
+        s.roots = [reviewFailedRoot("R1", "outcome:o1:1", false)];
+        s.decisions = [decision("replan", { root_key: "outcome:o1:1", reason_code: "review_failed" })];
+        return s;
+      }],
+      ["9a grader 未達", () => {
+        const s = snapshot();
+        s.roots = [notReachedRoot("R1", "outcome:o1:1")];
+        return s;
+      }],
+      ["root-ended", () => {
+        const s = snapshot();
+        s.roots = [root("R1", "outcome:o1:1", { status: "cancelled", reviewer_passed: false, integrated: false })];
+        return s;
+      }],
+    ];
+    const expected = ["pc/review-failed/retry", "pc/review-failed", "pc/review-failed/waiting", "pc/grader-not-reached", "pc/root-ended"];
+    scenarios.forEach(([name, make], i) => {
+      const base = decide(make());
+      expect(base.explanation.rule_id, name).toBe(expected[i]);
+      for (const st of [STRATEGY, strategyV2()]) {
+        const s = make();
+        s.strategy = JSON.parse(JSON.stringify(st)) as SnapshotStrategy;
+        s.checkpoints = [v1cp("OTHER")];
+        const p = decide(s);
+        expect(p.explanation, name).toEqual(base.explanation);
+        if (p.action.kind === "launch_root" && base.action.kind === "launch_root") {
+          expect(p.action.root.key, name).toBe(base.action.root.key);
+          expect(p.action.root.continues_root_ids, name).toEqual(base.action.root.continues_root_ids);
+        } else {
+          expect(p.action, name).toEqual(base.action);
+        }
+      }
+    });
+  });
+});
+
+// 付記 2026-12-16（pivot-fix8）D3（unit checkpoint-hold、接頭辞 checkpoint_during_next_version_）。実 LLM の C11 new の 8 回目の s2 は、
+// 規則 9b が次の版の文書 task を失敗した root の子に頼んだ後、その v2.json が旧 root の subtree の文書として読めた時点で旧 root の
+// 途中評価の trigger（refute と推定）が due になり、規則 6b が規則 9b の待ちより先に評価を出し、評価の写し（規則 1d）が escalate に
+// なって phase が blocked になった。守る不変条件: review 不合格で終わり、controller が strategy_next:<root> の replan を出した
+// strategy root は、trigger の種類によらず規則 6b の評価に出さない（文書 task の間・承認の要求の間・承認の後・次の root の起票の後）。
+// replan を出していない終端の root と走っている root の評価は変わらない。
+// 既存の試験で検出できない理由: 規則 6b の試験（checkpoint の節）は replan の判断の無い snapshot で due と running だけを見る。
+// 規則 9b の試験（pivotReviewFailed）は checkpoint の due を空にしているので、次の版の文書が旧 root に due を立てる組み合わせを
+// 持たない。
+describe("project_controller checkpoint during the next version", () => {
+  const REFUTE_DUE = [trig("refute:c11-write:v2:e-v2-refute", "00000000000000000700")];
+
+  /** R1 が review 不合格、規則 9b の replan（strategy_next:R1）を出し、v2 の文書が R1 に refute の due を立てた案件。 */
+  function asked(): ProjectSnapshot {
+    const s = pivotReviewFailed();
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan");
+    push(s, asDecision(p, "r1"));
+    s.checkpoints = [v1cp("R1", { due: REFUTE_DUE })];
+    return s;
+  }
+
+  it("checkpoint_during_next_version_doc_task_running_waits_without_evaluating_the_failed_root", () => {
+    const s = asked();
+    // 文書 task が走っている間（承認の要求はまだ無い）: 旧 root の評価を出さず、9b の待ち（phase waiting）。何 tick でも同じ。
+    const p = decide(s);
+    expect(p.explanation.rule_id).toBe("pc/review-failed/strategy-replan/waiting");
+    expect(p.action.kind).toBe("wait");
+    expect((p.action as { phase: string }).phase).toBe("waiting");
+    expect(ticks(s, 3, 1)).toEqual(Array(3).fill("pc/review-failed/strategy-replan/waiting"));
+    // trigger の種類（children・child_failed・budget）によらず同じ。
+    for (const key of ["children:1", "child_failed:T2", "budget:tokens"]) {
+      const k = asked();
+      k.checkpoints = [v1cp("R1", { due: [trig(key, "00000000000000000700")] })];
+      expect(decide(k).explanation.rule_id).toBe("pc/review-failed/strategy-replan/waiting");
+    }
+  });
+
+  it("checkpoint_during_next_version_approval_open_and_answered_do_not_evaluate_the_failed_root", () => {
+    // 文書 task が終端になり strategy-approve-v2 が開いている間: 規則 6 の人の待ち（評価に出さない）。
+    const s = asked();
+    s.waits = [{ kind: "decision", id: "strategy-approve-v2", task_id: "TS2", age_secs: 10 }];
+    const open = decide(s);
+    expect(open.explanation.rule_id).toBe("pc/human-wait");
+    expect((open.action as { phase: string }).phase).toBe("waiting");
+    // 答えた後、承認済みの版がまだ snapshot に出ない（Critic の前）間も 9b の待ち。
+    s.waits = [];
+    expect(decide(s).explanation.rule_id).toBe("pc/review-failed/strategy-replan/waiting");
+    // v2 が承認済みになると、旧 root の評価を挟まずに次の試行を起票する。
+    s.strategy = strategyV2();
+    const q = decide(s);
+    expect(q.explanation.rule_id).toBe("pc/review-failed/strategy-next");
+    expect(launched(q).key).toBe("outcome:o1:2");
+    // 起票の後も旧 root の due は評価に出さない（R2 を見守る）。判断の履歴の窓（Rust の DECISION_HISTORY）から replan の行が
+    // 外れても、R2 が R1 を続ける root なので同じ。
+    push(s, asDecision(q, "l2"));
+    s.roots.push(
+      root("R2", "outcome:o1:2", { status: "running", reviewer_passed: false, integrated: false, continues_root_ids: ["R1"] }),
+    );
+    s.decisions = s.decisions.filter((d) => d.id !== "r1");
+    s.checkpoints!.push(v1cp("R2", { strategy_ref: V2_REF, strategy_version: 2, strategy_candidate: "batch-small-writes" }));
+    expect(decide(s).explanation.rule_id).toBe("pc/root-in-flight");
+    // 走っている R2 に due が立てば、R2 は今までどおり評価に出す（R1 は出さない）。
+    s.checkpoints![1]!.due = [trig("children:1", "00000000000000000800")];
+    const e = decide(s);
+    expect(e.explanation.rule_id).toBe("pc/checkpoint/evaluate");
+    expect((e.action as { root_id: string }).root_id).toBe("R2");
+  });
+
+  it("checkpoint_during_next_version_absent_keeps_evaluate_replan_and_escalate", () => {
+    // replan を出していない review 不合格の root（次の版を頼む前）に due があれば、今までどおり評価に出す。
+    const s = pivotReviewFailed();
+    s.checkpoints = [v1cp("R1", { due: REFUTE_DUE })];
+    const e = decide(s);
+    expect(e.explanation.rule_id).toBe("pc/checkpoint/evaluate");
+    expect(e.action).toEqual({ kind: "evaluate", root_id: "R1", triggers: [REFUTE_DUE[0]!.key] });
+    // 失敗した replan（effect_state failed）は頼んだと数えない。
+    const f = asked();
+    f.decisions = f.decisions.map((d) => (d.id === "r1" ? { ...d, effect_state: "failed" } : d));
+    expect(decide(f).explanation.rule_id).toBe("pc/checkpoint/evaluate");
+    // 別の key の replan（grader 未達の依頼）を出した done の root は今までどおり評価に出す。
+    const g = pivotNotReached();
+    g.checkpoints = [v1cp("R1", { due: REFUTE_DUE })];
+    push(g, decision("replan", { id: "g1", root_key: "grader_not_reached:R1:x", effect_state: "applied" }));
+    expect(decide(g).explanation.rule_id).toBe("pc/checkpoint/evaluate");
+    // 写していない評価（規則 1d）の replan・escalate は変わらない: 評価済みの記録が R1 にあれば、replan の後でも 1d が写す。
+    const u = asked();
+    u.checkpoints = [
+      v1cp("R1", { due: REFUTE_DUE, unmapped: [evaluation("E1", "R1", "ask_human")] }),
+    ];
+    const a = decide(u);
+    expect(a.explanation.rule_id).toBe("pc/checkpoint/act");
+    expect(a.action.kind).toBe("escalate");
   });
 });

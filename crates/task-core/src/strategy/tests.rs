@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use super::*;
 
+mod hint;
 mod review;
+mod violations;
 
 const P: &str = "01M2WTS3DKNZBSZ2JMVB4CZMBW";
 const OTHER: &str = "01M0OTHERPROJECT0000000000";
@@ -139,15 +141,7 @@ fn check(bytes: &[u8], intent: Intent) -> Vec<Violation> {
 
 /// 1 つの規則を表から外して走らせる（ablation）。
 fn validate_without(bytes: &[u8], ctx: &CheckContext, skip: Rule) -> Vec<Violation> {
-    let mut out = Vec::new();
-    let Some((text, doc)) = parse_document(bytes, &mut out) else {
-        return out;
-    };
-    let input = Input::new(text, &doc, ctx);
-    for (_, f) in CHECKS.iter().filter(|(r, _)| *r != skip) {
-        f(&input, &mut out);
-    }
-    out
+    validate_with(bytes, ctx, |r| r != skip)
 }
 
 #[test]

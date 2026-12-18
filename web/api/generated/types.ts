@@ -6882,7 +6882,7 @@ export type Timers = {
   "now": string;
 };
 
-export type ToolPolicyKind = "subagent_tool" | "llm_cli" | "llm_api";
+export type ToolPolicyKind = "subagent_tool" | "llm_cli" | "llm_api" | "pattern_kill";
 
 export type TransitionResult = {
   "cascaded"?: Array<TaskRef>;

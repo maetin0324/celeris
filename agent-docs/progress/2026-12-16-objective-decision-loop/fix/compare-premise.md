@@ -101,7 +101,11 @@ updated: 2026-12-18
   `decision_loop_replay_without_launch_grant`）。既存の `decision_loop_replay_compares_three_modes` の表の数は前と同じ（28/28/9、16/16/0、44/3/3、
   二重処理 2/2/0、必要な仕事 33/33）。
 - `cargo clippy -p task-api --all-targets -- -D warnings` → exit 0。`cargo fmt --all -- --check` → exit 0。
-- `bash scripts/dev/test-affected.sh`（基準 `$CELERIS_WU_BASE`）→ 結果は下の「検査」。
+- `bash scripts/dev/test-affected.sh`（環境の `CELERIS_WU_BASE` のまま。対象は celeris・celeris-campaign・celerisctl・llm-proxy・task-api・
+  task-dispatch・task-worker と web）→ exit 0。nextest `6844 tests run: 6844 passed (11 slow), 32 skipped`、web `109 files・783 tests passed`、
+  repo-health `verdict=pass fail_grade=0 new=3 worsened=1`（repo-health の base は `git merge-base HEAD main`）。この行を足す commit の前の HEAD で実行
+  （この commit は本文書だけを変える）。
+- `sh scripts/dev/check-doc-links.sh` → exit 0。`sh scripts/dev/progress-index.sh --check` → exit 0。
 
 ## 実測と未測定（変えていない区別）
 

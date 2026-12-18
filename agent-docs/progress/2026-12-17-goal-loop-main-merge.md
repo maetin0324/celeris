@@ -193,7 +193,7 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
   祖先であること（`git merge-base --is-ancestor <その commit> HEAD`）→ exit 0。list-fixture-fix の後の HEAD から
   `crates/task-core/migrations`・`config/skills/cos-inbox-triage`・`crates/celeris/src/config/cos.rs` の差分なし（`git diff --quiet` exit 0）。
   親 branch の ref は統合 commit「Merge branch 'celeris/01M985CY4Z8ZDXJVP7RJZXHNBE' (WU ui-path) into celeris/01M9297Q5X48W0KRTP7Q02MFMS」のまま。
-- 2 回目 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（直した後の HEAD）→ 未完了（この run の壁時計の中で流し始めた。結果は次の行に書く）
+- 2 回目 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（直した後の HEAD）→ run の壁時計に収めるため `timeout 1230` で打ち切った（exit 124）。script・web・control-ts の段は通り、nextest は 6306/9584 件まで走って 6294 passed。「failed」と数えた 12 件はすべて打ち切りの SIGTERM（`long_horizon_shadow_c03`〜`c10` と `goal_loop_impl_e2e` の 4 件）で、FAIL の行は 0 件。最後まで流す全体の再実行は残り（統合の検査が行う）。
 
 ## 未解決（後の WU に渡すもの）
 - Rust の build・clippy・fmt と生成物は WU merge-build で済んだ（上の節）。merge-resolve で挙げた `tree_units.rs` の型と

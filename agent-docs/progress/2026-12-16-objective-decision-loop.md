@@ -6,7 +6,8 @@ updated: 2026-12-18
 ---
 # 自己改善の連鎖起票と細かな認可依頼を止め、CoS が目的ごとに作業の採否・継続・終了を判断する
 
-完了日: 2026-12-18（実装・回帰試験・比較・独立レビューまで完了。本番への切替は未実施で、下の「本番への移行」の人の作業と運用者の作業が残る）。
+完了日: 2026-12-18（実装・回帰試験・比較・独立レビューまで完了。task の final review の差し戻し〈指摘 3 つ・advisory 2 つ〉への対応も同日に完了。
+本番への切替は未実施で、下の「本番への移行」の人の作業と運用者の作業が残る）。
 
 設計は [ADR 2026-12-16-objective-decision-loop](../adr/2026-12-16-objective-decision-loop.md)（D1〜D8、付記 A1〜A12）。
 段ごとの記録は `2026-12-16-objective-decision-loop/` の下にある:
@@ -14,7 +15,9 @@ updated: 2026-12-18
 [adr](2026-12-16-objective-decision-loop/adr.md)・[proposal-path](2026-12-16-objective-decision-loop/proposal-path.md)・
 [objective-ledger](2026-12-16-objective-decision-loop/objective-ledger.md)・[authz-split](2026-12-16-objective-decision-loop/authz-split.md)・
 [question-digest](2026-12-16-objective-decision-loop/question-digest.md)・[compare](2026-12-16-objective-decision-loop/compare.md)・
-[skills-v15](2026-12-16-objective-decision-loop/skills-v15.md)。人向けの実例の報告は run の成果物 `report.md`（下の「人向けの報告」）。
+[skills-v15](2026-12-16-objective-decision-loop/skills-v15.md)、差し戻しへの対応は `fix/` の下の
+[compare-premise](2026-12-16-objective-decision-loop/fix/compare-premise.md)・[ctl-followup-text](2026-12-16-objective-decision-loop/fix/ctl-followup-text.md)・
+[skill-ops-text](2026-12-16-objective-decision-loop/fix/skill-ops-text.md)。人向けの実例の報告は run の成果物 `report.md`（下の「人向けの報告」）。
 
 ## 結論
 
@@ -48,7 +51,7 @@ updated: 2026-12-18
 | 6 採否と実行認可の分離を API で検査・人限定の操作・推奨クリックを委任と推定しない | 済み | `decision_loop_authz_` 15 件（authz-split） |
 | 7 質問の必須欄・日次と即時・二重転送の防止・外部側の手順 | 済み | `decision_loop_question_` 28 件（question-digest・skills-v15）、手順は下の「運用者の作業」 |
 | 8 12/13〜15 の時系列比較と対照例 | 済み | 下の「比較表」、`decision_loop_replay_` 6 件（compare 5 件と、許可なしの数を出す `decision_loop_replay_without_launch_grant`。fix/compare-premise） |
-| 9 回帰試験・独立レビュー・人向けの報告・移行と切り戻し・C との調整・禁止事項 | 済み（本番の切替は人の判断待ち） | 下の「独立レビューの結果」「本番への移行」「切り戻し」、成果物 `report.md` |
+| 9 回帰試験・独立レビュー・人向けの報告・移行と切り戻し・C との調整・禁止事項 | 済み（本番の切替は人の判断待ち） | 下の「独立レビューの結果」「final review の差し戻しへの対応」「本番への移行」「切り戻し」、成果物 `report.md` |
 
 ## 実経路と有効版（impl・align の後）
 
@@ -192,11 +195,28 @@ API の token がこの run に無い（`GET /api/v1/tasks/{id}` は 401）。�
 | 対象 | 判定 | 指摘（severity・kind・path）と扱い |
 |---|---|---|
 | 親 task の計画の設計 review（2 回目） | 合格 | advisory 5 件（人限定の判定 3 か所、wake と指紋の再利用、集約の状態と fallback、上限の正本と grant の回数、既存 ADR への付記）。ADR の「advisory への答え」で全部に答えた |
-| proposal-path final review | 条件 3 合格 | blocking `removal_missing` `crates/celerisctl/src/commands/add.rs`（run の中の `celerisctl add` の出力が「draft にする」と旧い挙動を書く。提出時の HEAD の `add.rs:238-241` にまだある。下の「未解決事項」）。advisory `consult.md` の「受け入れ判定（`review_verdict`）」の語（`config/skills/cos-operator/consult.md:27` に残る。意味は同じ） |
-| objective-ledger final review | 条件 3・4・5 合格、設計 合格（指摘なし） | advisory `removal_missing` ADR 2026-10-15-root-done-cos-summary の付記（「task や組織は変更しないこと」を残すと書いたまま。`:154`。COS_INSTRUCTION は直した） |
-| authz-split final review | 条件 3 合格、設計 合格（指摘なし） | advisory `removal_missing` `docs/ops/project-controller.md` の 25・56 行（旧 I13「controller が `off` でない案件」の説明） |
-| question-digest final review | 1 回目は不合格 2 点（期限切迫の即時を Rust が決めていない、運用者の台本の時間の規則が二重転送を起こす）。repair-1 の後に条件 3 合格、設計 合格 | 設計 advisory `dual_source_of_truth`（packet の `urgency` 欄と Rust の `required_urgency`。一致を強いるので食い違いは起きない。ADR 付記 A12-10 が理由を書く）。health advisory `docs/ops/external-operator.md` §1（旧台本の廃止と台本の更新手順の食い違い）、`docs/api/v1/api.md` 8 行の改訂履歴の `notify_digest_schedule`（実装は `ApiSettings.notify`） |
+| proposal-path final review | 条件 3 合格 | blocking `removal_missing` `crates/celerisctl/src/commands/add.rs`（run の中の `celerisctl add` の出力が「draft にする」と旧い挙動を書く。差し戻しへの対応 1 で直した）。advisory `consult.md` の「受け入れ判定（`review_verdict`）」の語（`config/skills/cos-operator/consult.md:27` に残る。意味は同じ） |
+| objective-ledger final review | 条件 3・4・5 合格、設計 合格（指摘なし） | advisory `removal_missing` ADR 2026-10-15-root-done-cos-summary の付記（「task や組織は変更しないこと」を残すと書いたまま。`:154`。COS_INSTRUCTION は直した。差し戻しへの対応 5 で実装の行を足した） |
+| authz-split final review | 条件 3 合格、設計 合格（指摘なし） | advisory `removal_missing` `docs/ops/project-controller.md` の 25・56 行（旧 I13「controller が `off` でない案件」の説明。差し戻しへの対応 2 で直した） |
+| question-digest final review | 1 回目は不合格 2 点（期限切迫の即時を Rust が決めていない、運用者の台本の時間の規則が二重転送を起こす）。repair-1 の後に条件 3 合格、設計 合格 | 設計 advisory `dual_source_of_truth`（packet の `urgency` 欄と Rust の `required_urgency`。一致を強いるので食い違いは起きない。ADR 付記 A12-10 が理由を書く）。health advisory `docs/ops/external-operator.md` §1（旧台本の廃止と台本の更新手順の食い違い）、`docs/api/v1/api.md` 8 行の改訂履歴の `notify_digest_schedule`（実装は `ApiSettings.notify`。差し戻しへの対応 4 で直した） |
 | skills-v15 final review | reviewer_local の指摘 2 点（`evidence.value` の例、退避通知と集約の分割の説明）を repair-2 で直した後に条件 3 合格、設計 合格、health 指摘なし | - |
+| この task の final review（段 close の統合の後） | 条件 0〜7・11〜14 合格、条件 8・9・10 不合格（部署内の差し戻し） | 条件 8: 比較の「人への質問 16 → 0」が試験だけの `launch_root` の許可を前提にしていると書いていない。条件 9・10: 旧い説明が残る（celerisctl の後続の下書き化、CoS の skill と運用手順の I13 の旧い文）。health advisory 2 件（`docs/api/v1/api.md` の欄名、ADR 2026-10-15 の付記）。全部を下の「final review の差し戻しへの対応」で直した |
+
+## final review の差し戻しへの対応
+
+task の final review（上の表の最後の行）が差し戻した指摘 3 つと advisory 2 つを、段 fix の 3 unit（compare-premise・ctl-followup-text・skill-ops-text）が
+直した。挙動を変える code は無い（試験と出力文・説明文・文書だけ）。各 unit の記録は `fix/` の下にある。commit は件名で書く。
+
+| # | 指摘 | 直し方 | commit の件名 | 試験・検査 |
+|---|---|---|---|---|
+| 1 | 指摘（条件 9・10、proposal-path の blocking `removal_missing`）: celerisctl の旧い説明。run の中の `celerisctl add` の出力・`queue` の doc comment と `error.rs` の `READ_ONLY_HINT` が、旧い無条件の下書き化（「creates it as a draft in this run's project … when the run ends」）を書いていた | 3 か所を新しい挙動に直した: run の終わりに daemon が宣言を読み、run の task に人が後続を頼んだときだけ draft の task になり、頼んでいなければ件名は root の提案として残り task にも人の TODO にもならない。出力の 1 行を関数 `queued_followup_message` に出した（`crates/celerisctl/src/commands/add.rs:214-220`・`:232-235`・`:242`・`:246-257`、`crates/celerisctl/src/error.rs:40-47`）。挙動の owner の `task_ops::followup` は変えていない | 「ctl-followup-text: run の中の add の出力・doc comment と READ_ONLY_HINT を、人が頼んだ run だけ draft・ほかは root の提案、の扱いに直す」、記録は「ctl-followup-text record: 実装前 brief・直した file:line・試験と検査の結果を進捗に書く」 | 足した試験 `queued_followup_message_says_draft_only_when_a_person_asked`・`read_only_hint_says_followups_are_drafts_only_when_a_person_asked`（`add_tests.rs`）と、`tests/followups.rs` の `add_inside_a_run_queues_a_followup_instead_of_opening_the_db` に足した assert 1 行。unit の HEAD で `cargo nextest run -p celerisctl` → 206 passed。旧い文面に一時的に戻すと 3 件が落ちた（3 failed、commit していない）。旧い句の grep は 0 件（下の「検査」） |
+| 2 | 指摘（条件 9・10、authz-split の advisory）: CoS の skill と運用手順の旧い I13 の文。「controller が `off` でない案件では」許可の門が掛かる、と書いていた（実装の門は mode と thread の種類によらない） | `config/skills/cos-inbox-triage/SKILL.md:91-98`（§2、v15 の本体）、`config/skills/cos-operator/project-controller.md:24-31`、`docs/ops/project-controller.md:23-27`・`:56-66` を `goal_guard`（`action_class_of`・`target_project`・`gated_without_project`・`authority_gate`）どおりに書き直した: 対象の操作に `launch_root`・`standing_rule.create` を足し、対象の案件の決め方（本文の `project_id` → task の案件 → path の id → thread の案件）、mode（`off`・状態行なしを含む）と thread の種類によらないこと、案件が決まらない人限定の区分は global の台帳で人の発言の引用だけが通すことを書いた。skill の版（triage 15・operator 14）と C 01M9XHZM6FSF の §3 の文は変えていない | 「skill-ops-text: CoS の skill・運用手順の旧い I13 の範囲（controller が off でない案件では）を goal_guard の門（mode と thread の種類によらない・対象の案件の決め方・global の台帳）に直し、API 改訂履歴と ADR 付記の notify_digest_schedule・COS_INSTRUCTION の説明を実装に合わせる」、記録は「skill-ops-text record: 提出時の HEAD の test-affected・skill の試験 7 件・clippy・fmt・文書の検査・範囲の結果を記録に書く」 | skill の gate と skill の試験（`repo_cos_skills_pass_the_gate_under_the_default_triage_config`・`decision_loop_question_skills_v15_carry_the_objective_rules`・`cos_operator_skill_table_matches_allowed`・`core_skill_files_follow_the_core_text`・`cos_skill_gate::`）→ 7 passed。旧い文の grep は 0 件、C の §3 の文の grep は 1 件（下の「検査」） |
+| 3 | 指摘（条件 8）: 比較の前提。「人への質問 16 → 0」が、試験だけで案件 CoS に渡した `launch_root` の許可（`grant_test_authority`、人の委任。H2）を前提にしていると書いていなかった | 比較表と compare.md に前提を書き、許可なし（本番の既定）の列を足した。試験 `crates/task-api/tests/decision_loop_replay.rs` の `Replay::lane` に `LaunchAuthority`（`TestGrant`・`Ungranted`）を足し、許可なしで流す試験を足した（本番の code は変えていない）。測った数: 実記録 122 件で、許可なしでは採用 9 件の起票が全部 422 `root_launch_requires_human` で断られ、人への質問は 9 件（全部日次）、人に届く通数は 4。独立した起票 9・二重処理 0・見逃し 0・逸脱 0 は許可つきと同じ。対照例 8 場合では起票の拒否 4・質問 6（うち起票の許可 4） | 「compare-premise: 比較の前提（試験だけの launch_root の許可）を明記し、許可なし（本番の既定）の新方式を decision_loop_replay_without_launch_grant で測る」、記録は「compare-premise record: 提出時の HEAD の test-affected・decision_loop_replay_ の 6 件・clippy・fmt・文書の検査の結果を fix/compare-premise.md に書く」 | 足した試験 `decision_loop_replay_without_launch_grant`。unit の HEAD で `cargo nextest run -p task-api --test decision_loop_replay --no-capture` → 6 passed（既存の 5 件の数は前と同じ）。この unit の HEAD では下の `decision_loop_` の一括に入る |
+| 4 | advisory（health `removal_missing`）: `docs/api/v1/api.md` の改訂履歴（8 行）が、無い欄 `ApiSettings.notify_digest_schedule` を書いていた | `docs/api/v1/api.md:8-9` を実装どおり「`ApiSettings.notify`（`NotifySettings` の `digest_schedule`）で渡し、`ApiState` は `notify: NotifyState` の `digest_schedule`（`CronSchedule`）に読む」に直した。ADR 2026-12-16-objective-decision-loop の A12-6 に「実装の欄」の行を足した（決定は変えていない） | 指摘 2 と同じ「skill-ops-text: …」の commit | `grep -rn 'notify_digest_schedule' docs/api config/skills` → 0 件（下の「検査」）。文書の検査 3 本は exit 0 |
+| 5 | advisory（objective-ledger の final review）: ADR 2026-10-15-root-done-cos-summary の付記が、`objective.decide` が入るまで「task や組織は変更しないこと」を残す、と書いたままだった | 付記の D3 の項（`agent-docs/adr/2026-10-15-root-done-cos-summary.md:156-161`）に実装の行を足した: unit objective-ledger の commit「objective-ledger facts fix: …」で差し替えたこと、今の `COS_INSTRUCTION` にその文は無いこと、代わりの末尾 2 文をそのまま引いた。元の決定の文は残した（ADR の本文は書き換えない） | 指摘 2 と同じ「skill-ops-text: …」の commit | 引いた 2 文を `grep -c` で `crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs` に当てて各 1 件（下の「検査」） |
+
+この unit（record）は code を変えていない。変えたのはこの file（この節、受け入れ条件・独立レビュー・本番判断 H2・検査・人向けの報告・
+未解決事項の各節）だけで、人向けの報告は run の成果物に写して H2 の説明に許可なしの数を足した（下の「人向けの報告」）。
 
 ## 本番への移行
 
@@ -208,7 +228,7 @@ API の token がこの run に無い（`GET /api/v1/tasks/{id}` は 401）。�
 | # | 人が決めること | 選択肢と、選んだら起きること | 決めないと |
 |---|---|---|---|
 | H1 | 自己改善の累計の上限 3 欄の値（`[project_controller.budget]` の `self_improvement_max_usd_total`・`self_improvement_max_attempts`・`self_improvement_max_concurrent`） | (a) 150 USD・30 試行・同時 2: 12/13〜15 の再現では採用 9 件のうち 5 件が上限の外（人に拡張を問う）。(b) 300 USD・60 試行・同時 3: 上限の外は 1 件（同時実行枠）。(c) 費用は大きな値にし、試行数と同時枠だけで縛る（欄は省けない）。(d) 未設定のまま: CoS 自身の root の起票は 422 `self_improvement_budget_exceeded`（`cap_unset`）で通らず、人の発言を引いた起票だけが通る | (d) と同じ |
-| H2 | CoS に `launch_root` の許可（authority grant）を出すか | 出す: 採否（`adopt` + 上限の内）を満たす CoS の root の起票が、人に聞かずに通る（許可の回数・期限の範囲で）。出さない: CoS の root の起票は毎回人の発言の引用が要り、そのつど必須欄つきの質問が 1 件届く。この task は許可を発行しない（委任の拡張にあたるので人が決める） | 出さないのと同じ |
+| H2 | CoS に `launch_root` の許可（authority grant）を出すか | 出す: 採否（`adopt` + 上限の内）を満たす CoS の root の起票が、人に聞かずに通る（許可の回数・期限の範囲で）。出さない: CoS の root の起票は毎回人の発言の引用が要り、そのつど必須欄つきの質問が 1 件届く。12/13〜15 の実記録 122 件の再現（試験 `decision_loop_replay_without_launch_grant`）では、出さないと採用 9 件の起票が全部 422 `root_launch_requires_human` で断られ、人への質問は 9 件（全部日次。許可つきでは 0 件）、人に届く通数は 4（許可つきでは 3）。対照例 8 場合では起票の拒否 4・質問 6（うち起票の許可 4。許可つきでは質問 2）。独立した起票 9・二重処理 0・見逃し 0・逸脱 0 は出しても出さなくても同じ。この task は許可を発行しない（委任の拡張にあたるので人が決める） | 出さないのと同じ |
 | H3 | 昇格の時期と順 | この task が main に入った後の release を昇格する。goal-loop 親の main への取り込み（task 01MA32SNPG6B）も migration を 0129 に付け直す計画なので、後に main に入る方が番号を 0130 に替える（下の「未解決事項」）。両方が main に入ってからの 1 回の昇格にすると、reload も 1 回で済む | 本番は旧い方式のまま |
 | H4 | 日次の集約の時刻 | 既定 `0 0 * * *`（00:00Z = 9 時 JST）のままにするか、`[notify] digest_schedule` に別の時刻を書く（日・月・曜日は `*` のまま。例 `0 22 * * *` = 7 時 JST） | 既定の時刻 |
 | H5 | 既存の authority grant の扱い | 変えない（追加も拡張もしない）。生きている grant があっても、CoS の root の起票は `adopt` と上限の検査を通る必要がある（D4） | - |
@@ -275,20 +295,33 @@ authority の行〈`task-api::cos::goal_guard`〉には authz-split が ADR を�
 
 ## 人向けの報告
 
-run の成果物 `report.md`（`/local/celeris/data/workspaces/01M9YC2H3QCA38P82CNKFFED7C/wu/report/artifacts/report.md`）に、人が今の方式で問われている
+今の版は run の成果物 `/local/celeris/data/workspaces/01M9YC2H3QCA38P82CNKFFED7C/wu/record/artifacts/report.md`
+（sha256 `79362edfbd67d446f719591bab3ec43f0b2a9d40a0ca7019e91f614b082b9e36`）。人が今の方式で問われている
 6 件（A 01M9XHZM5SNR の提案 6・7、B 01M9XHZM6526 の提案 2・3、01M9X8KD9G8T の提案、01M9XBY5KV3G の提案 1）を新方式ならどう扱うかを書いた。
 6 件とも、新方式では CoS が目的ごとに `hold`（条件付き保留）を記録し、判断の時点で人への質問は残らない。この task はこれらに答えず、起票もしていない。
 
+前の版（段 close の unit report の成果物 `/local/celeris/data/workspaces/01M9YC2H3QCA38P82CNKFFED7C/wu/report/artifacts/report.md`、
+sha256 `9d757a0d6fd2bec438f7b66fae540bd23483fadd5df294ec23c91597c231c749`）からの違いは、「保留が採用に変わったとき」の節の H2（`launch_root` の許可）の
+説明に 1 段落（4 行）を足しただけ: 許可なし（今の本番の既定）の再現で、実記録では採用 9 件の起票が全部 422 `root_launch_requires_human` で断られ
+質問が 9 件（全部日次。許可つきでは 0 件）、対照例 8 場合では起票の拒否 4・質問 6（うち起票の許可 4。許可つきでは 2）、試験 `decision_loop_replay_without_launch_grant`。
+ほかの文・数・6 件の判断は変えていない（`diff` で足した 5 行〈段落と空行〉だけを確かめた）。
+
 ## 未解決事項
 
-- 範囲の外に旧い説明が残る（review の指摘。この unit は code と他の文書を変えない）:
-  `crates/celerisctl/src/commands/add.rs:238-241` の run の中の出力（proposal-path の final review の blocking）、`docs/ops/project-controller.md` の 25・56 行、
-  `docs/ops/external-operator.md` §1、`docs/api/v1/api.md` 8 行、ADR 2026-10-15-root-done-cos-summary の付記 `:154`、`config/skills/cos-operator/consult.md:27`、
-  `agent-docs/GOAL_TEMPLATE.md:15`、`docs/ops/project-controller.md` §3 の skill の版の checklist。
+- 旧い説明が残る（子 task の review の advisory と各 unit の記録に挙がったもの。task の final review の差し戻しの対象外）:
+  `docs/ops/external-operator.md` §1（旧台本の廃止と台本の更新手順の食い違い）、`config/skills/cos-operator/consult.md:27` の語「受け入れ判定（`review_verdict`）」、
+  `agent-docs/GOAL_TEMPLATE.md:15`（変更提案は PROGRESS.md の「提案」節に書く）、`docs/ops/project-controller.md` §3 の skill の版の checklist、
+  `crates/task-api/tests/authority_ledger.rs:38` の試験の doc comment「controller は `shadow`（autonomy の中）」（試験の前提の説明で門の範囲の規則ではない。skill-ops-text）。
+- 人の発言を `instructed_by` に引いた CoS の root の起票は採否の門（`goal_guard::check`）を通らないので、その root は `adopt` の判断に結び付かず、
+  自己改善の累計（費用・試行数・同時実行枠）に入らない。ADR D3・D4 が決めた挙動（「`instructed_by` の起票は通る」）で、H2 で許可を出さない場合は
+  人の答えで起こした root が累計の上限の外になる。compare-premise が試験で記録しただけで、code は変えていない。
+- 許可なしの再現は、人が各質問に次の出来事の前に答えたとして数えた。答えが遅れる間に同じ目的の出来事が来た場合の質問の数と、答えない場合
+  （`on_no_answer = hold` で作業が止まる）の必要な仕事の数は測っていない（compare-premise）。
 - migration の番号: この task は `0129_objective_decisions.sql`。goal-loop 親の branch は `0128_project_wake_evaluation_recorded.sql`（main の 0128 と重なる）を持ち、
   その main への取り込み（task 01MA32SNPG6B）は 0129 に付け直す計画（未確認。その task の計画の記録による）。後に main に入る方が 0130 に替える。
 - `cos-operator` の版: 01M985CY47M9 の branch は 13、この task は 14。取り込みで `SKILL.md` の版の行と `SOURCE.md` の末尾が衝突する見込み（版は 14 を採り、SOURCE.md は両方の行を残す）。
 - 委譲（`delegate.json`）の子は自己改善の累計に入らない。案件を持たない root は採否の門の外。`task.accept` は結び付きを書かない（objective-ledger・authz-split）。
+  `parent` を付けた `task.create` も採否・累計の門を通らない（task の final review の条件 5 の注記。コードを読んだ推定で実行では確かめていない。ADR D4 の範囲どおり）。
 - close の後の同じ指紋は実の再発と再送を区別しない（再評価条件は `hold` にだけ効く）。
 - CoS の停止の知らせ（task 01M9Y7AAFFDE）は main に無いので即時の一覧に入っていない。即時の 1 件の Discord の文に今決める理由・期限は出ない（web の link 先で読む）。
 - 本物の CoS（LLM、skill v15）で同じ時系列を流す比較、人の判断時間、費用の差、目的達成への影響は未測定（実 LLM の試行は追加の費用になるので行っていない）。

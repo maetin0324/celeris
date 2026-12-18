@@ -368,7 +368,7 @@ fn last_checkpoint_run_column_is_dropped_by_migration_128() {
         .unwrap();
     }
     let store = SqliteStore::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 129);
+    assert_eq!(store.schema_version().unwrap(), 130);
     drop(store);
     let conn = Connection::open(&path).unwrap();
     let columns: Vec<String> = conn

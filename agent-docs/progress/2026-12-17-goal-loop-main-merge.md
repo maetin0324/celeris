@@ -2,11 +2,11 @@
 title: goal-loop 親 branch の main への取り込み（衝突 31 file の解消と migration 0129）
 tasks: [01MA32SNPG6BW6YZTMZJK27365]
 status: running
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 # goal-loop 親 branch の main への取り込み（衝突 31 file の解消と migration 0129）
 
-完了日: 未（WU merge-resolve・merge-build まで。試験の直しは WU migration-test・test-fix、仕上げは record）
+完了日: 未（WU merge-resolve・merge-build・migration-test まで。全体の試験の直しは WU test-fix、仕上げは record）
 
 ## 何を取り込んだか
 - 取り込み先: この task の branch（main 起点）。親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` には push・rebase・commit していない。
@@ -64,7 +64,26 @@ updated: 2026-12-17
 - `ops_r1_trace.rs` の注記に 128 と 129 の両方を書き、`SUPPORTED_SCHEMA_VERSIONS` に 129 を足した。
 - ADR `2026-12-10-evaluation-record-wake.md` の決定 5 を 0129 に直し、付け直した理由を書いた。
 - 試験の `SCHEMA_VERSION`・`schema_version()` の期待値 128 を 129 にした（task-core の 9 file）。
-  `store/project_wake_migration_tests.rs` は WU migration-test が schema 128 の DB に 0129 を当てる試験に書き直すので、この WU では変えていない。
+  `store/project_wake_migration_tests.rs` は WU migration-test が schema 128 の DB に 0129 を当てる試験に書き直した（下）。
+
+### migration の試験の書き直し（WU migration-test）
+- 親の試験 `migration_0128_keeps_wake_rows_and_accepts_evaluation_recorded`（schema 127 → 128）を、
+  `schema_128_to_129_keeps_wake_rows_index_and_trigger`（schema 128 → 129）に置き換えた（`crates/task-core/src/store/project_wake_migration_tests.rs`）。
+- 親の試験が使えなくなった理由: 親の試験は最新の DB を開いてから表を 0115 の形に戻し、`schema_migrations` の版 128 の記録を消して
+  「schema 127」を作っていた。付け直しの後は版 128 の記録が main の 0128（`work_units.last_checkpoint_run_id` の削除）のものなので、
+  その作り方では main の 0128 の記録が消え、開き直すと 0128 の `DROP COLUMN` がもう一度走って落ちる。本番の順序
+  （main の 0128 が当たった schema 128 の DB に 0129 だけが当たる）を通らない。
+- 新しい試験の作り方: 版 1..=128（`RESERVED_VERSIONS` を除く）の migration を `apply_migration_version` で実際に当てて本番と同じ schema 128 の
+  DB を作る（`chat/tests.rs`・`delivery.rs` の試験と同じ作り方。接続は store と同じ WAL・`synchronous=NORMAL`）。`project_wakes` に
+  消費済みの行（id 3）と未消費の行（id 7、最大）を置き、`SqliteStore::open` で 0129 だけを当てる。
+- 確かめること（不変条件 no-data-loss）: 2 行の全列が 0129 の前後で同じ。index `project_wakes_pending`（0112）と trigger
+  `project_wakes_keep_max`（0118）が前後で同じ定義で残り、最大 id の行の DELETE が拒まれる。未消費の行は pending のまま。
+  `evaluation_recorded` は 128 で拒まれ 129 で入り、その id は写した最大 id より大きい。`schema_version()` と `SCHEMA_VERSION` が 129。
+  `schema_migrations` は 128 までの記録に 129 が 1 つ足されるだけで、main の 0128 は当て直されない（列は無いまま）。
+- 試験が不具合を拾うことの確認: 0129 の SQL から trigger の作り直しの 3 行を一時的に外すと、この試験が index・trigger の比較で落ちた
+  （確認の後に `git checkout` で SQL を戻した。migration の SQL の中身は変えていない）。
+- 同じ WU で直した期待値: `crates/task-core/src/delivery.rs` の `migration_0042_fills_gaps_in_main_schema_41_database` の適用済みの版の一覧の
+  末尾に 129 を足した（merge-resolve は同じ試験の `SCHEMA_VERSION` の assert だけ 129 にしていた）。
 
 ## merge 後の build の修正（WU merge-build）
 merge-resolve の merge commit の上で `cargo clippy --workspace --all-targets -- -D warnings` が 3 つの compile 単位（task-core の lib と lib test、
@@ -116,10 +135,16 @@ task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）�
   同じ command を同じ worktree で再実行して exit 0（1 passed、1081 skipped）。`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings`
   も exit 0、`node web/scripts/gen-types.mjs` の後の `git status --porcelain -- web/api/generated docs/api` は空。code・生成物の変更は無い。
 
+## 証拠（WU migration-test。提出時の HEAD で実行）
+- `cargo nextest run -p task-core -E 'test(/schema_128_to_129/)'` → 1 passed（1.0 s）。
+- `cargo nextest run -p task-core` → 1585 passed、1 skipped（書き直しの前は `delivery.rs` の版の一覧の試験 1 件が落ちていた。上の節で直した）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（警告は vendor の `deno_core` の `set_linger` の 1 件だけ）。
+- `cargo fmt --all -- --check` → exit 0。
+
 ## 未解決（後の WU に渡すもの）
 - Rust の build・clippy・fmt と生成物は WU merge-build で済んだ（上の節）。merge-resolve で挙げた `tree_units.rs` の型と
   `execution_coordination.rs` の import は build の誤りにならなかった。
-- `store/project_wake_migration_tests.rs` の期待値（128）は WU migration-test が直す。
+- migration の試験と schema_version の期待値は WU migration-test で済んだ（上の節）。task-core の外の crate の試験は未実行。
 - 試験の実行（`test-affected.sh`）と、merge で落ちた試験の直しは WU test-fix。merge-build は試験を走らせていない（committed schema の 8 件を除く）。
 
 ## 本番への移行

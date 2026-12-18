@@ -65,6 +65,8 @@ echo x >docs/ops/selfdeploy.md
 # 実行（h）が source する helper（host の枠と一時 dir）。
 mkdir -p scripts/dev/lib
 cp "$here/scripts/dev/lib/check-slot.sh" "$here/scripts/dev/lib/test-tmp-lifecycle.sh" scripts/dev/lib/
+# 実行（h）で test-affected.sh が呼ぶ pattern kill の lint（scripts/ の *.sh の変更で cwd 相対に呼ぶ）。本物を写す。
+cp "$here/scripts/dev/check-no-pattern-kill.sh" scripts/dev/
 echo '{}' >control-ts/fixtures/x/cases.jsonl
 echo 'export const x = 1;' >control-ts/src/domains/x.ts
 echo 'export {};' >control-ts/src/host.d.ts

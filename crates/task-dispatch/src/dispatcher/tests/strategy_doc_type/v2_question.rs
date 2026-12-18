@@ -151,8 +151,9 @@ async fn v2_question_plan_key_must_not_shadow_valid_worker_request() {
 }
 
 /// (c) 文書未記録の worker 要求は returned になり、戦略承認も rejected の決定も開かない。
-#[test]
-fn v2_question_worker_without_recorded_document_is_returned() {
+/// `work_unit_checkpoint_site` は worktree の計画で repo facts の probe を blocking pool に起こすので、tokio の runtime の中で呼ぶ。
+#[tokio::test]
+async fn v2_question_worker_without_recorded_document_is_returned() {
     let setup = setup();
     let d = tree_dispatcher(
         &setup.store,

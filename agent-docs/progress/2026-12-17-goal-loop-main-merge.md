@@ -6,7 +6,7 @@ updated: 2026-12-18
 ---
 # goal-loop 親 branch の main への取り込み（衝突 31 file の解消と migration 0129）
 
-完了日: 未（WU merge-resolve・merge-build・migration-test まで。全体の試験の直しは WU test-fix、仕上げは record）
+完了日: 未（WU merge-resolve・merge-build・migration-test まで。merge 後の試験の直しは WU list-fixture-fix・crate-test-fix、仕上げは record）
 
 ## 何を取り込んだか
 - 取り込み先: この task の branch（main 起点）。親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` には push・rebase・commit していない。
@@ -141,11 +141,65 @@ task-dispatch の lib（feature `test-clock`）、task-dispatch の lib test）�
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（警告は vendor の `deno_core` の `set_linger` の 1 件だけ）。
 - `cargo fmt --all -- --check` → exit 0。
 
+## merge 後の直し（WU list-fixture-fix）
+段 merge の統合の検査 `bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`）が `sh scripts/dev/tests/test-affected-list.sh` の
+case (h) で `FAIL: (h) selfdeploy run: ... sh: 0: cannot open scripts/dev/check-no-pattern-kill.sh: No such file` と落ちた。
+検査は提出時の HEAD で実行した。
+
+- 原因: 親側が `test-affected.sh` に足した lint の段（親の commit「goal-loop repair-runtime soak-procedure: soak を記録した PID だけで止め、
+  試験の後片付けの pattern kill を lint で禁じる」。`scripts/`・`crates/`・`web/` の `*.sh`・`*.py` が変わると cwd 相対で
+  `sh scripts/dev/check-no-pattern-kill.sh` を呼ぶ）と、main 側が足した case (h)（main の commit「selfdeploy-tests-auto fix: scripts/selfdeploy/tests
+  の全試験を cargo の試験で起こし、test-affected が scripts/selfdeploy の変更でその binary を選ぶ」。fixture の一時 repo で
+  `scripts/selfdeploy/promote.sh` を変えて `test-affected.sh` を最後まで走らせる）が、この merge で初めて出会った。fixture にその script が無い。
+- 直した file: `scripts/dev/tests/test-affected-list.sh`。fixture の準備（`scripts/dev/lib/check-slot.sh`・`test-tmp-lifecycle.sh` を写す行の後）で
+  本物の `scripts/dev/check-no-pattern-kill.sh` を fixture の `scripts/dev/` に写す 1 行（と注記）を足した。
+- 理由: fixture は `test-affected.sh` が実行で呼ぶ script を自分で用意する（`lib/` の helper は本物を写し、`check-health.sh`・`ts-verify.sh`
+  は最小版を置く）。lint は git と awk だけで動き、fixture の `scripts/` の `*.sh` に `pkill`・`killall` は無いので本物を写した。
+  `test-affected.sh` の呼び方（cwd 相対）は他の段（`check-health.sh`・`ts-verify.sh`・`test-ts-verify.sh` など）と同じなので変えていない。
+  両側の段（lint と case (h)）はどちらも残し、試験は消していない・弱めていない。
+- 直す前の再現: HEAD の `test-affected-list.sh` を同じ worktree で流し、上と同じ case (h) の FAIL を確かめた。
+- `sh scripts/dev/tests/test-affected-list.sh` → exit 0（`test-affected-list: ok`、4.4 s。case (h) を含む）。
+- `sh scripts/dev/check-no-pattern-kill.sh` → exit 0（`check-no-pattern-kill: ok`）。
+- `sh scripts/dev/test-check-no-pattern-kill.sh` → exit 0（`test-check-no-pattern-kill: OK`）。
+- `bash scripts/dev/test-ts-verify.sh`（`test-affected.sh` が `test-affected-list.sh` の次に呼ぶ段）→ exit 0（20 passed、0 failed、2 分 7 秒）。
+- 他の merge が原因の失敗: `test-affected.sh` の script の段は `test-affected-list.sh` より前で落ちておらず、後の `test-ts-verify.sh` も通った。
+  scripts/dev/ の中で他に直したものは無い。cargo の試験の段は WU crate-test-fix が流す。
+
+## merge 後の直し（WU crate-test-fix）
+`env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（基準 `git merge-base HEAD main`。workspace 共通 file の変更で全 crate・web・
+control-ts・ts-verify が対象）を list-fixture-fix の後の HEAD で流した。script の段・web・control-ts はすべて通り、最後の
+`cargo nextest run --workspace` が 9584 件中 9582 passed、2 failed、37 skipped（857.9 s）で落ちた（exit 100）。落ちた 2 件はどちらも
+親側が足した task-dispatch の試験で、main 側の repo facts の probe（main の commit「tick-git-stall offtick: implement repo probes and
+record remaining fixture failures」と「phase 1: repair dispatcher fixtures and defer pending workspace recovery」）と初めて出会って落ちた。
+code は変えず、試験の呼び方を main 側の試験と同じ形にした。assert は消していない・弱めていない。
+
+| 試験 | 落ち方 | 原因 | 直し |
+|---|---|---|---|
+| `dispatcher::tests::strategy_doc_type::v2_question::v2_question_worker_without_recorded_document_is_returned`（親の commit「phase 1: pivot-fix6 repro-current: restore existing reproduction tests on lint-integrated base」） | `repo_facts.rs:94` で `there is no reactor running` の panic | main 側で `work_unit_checkpoint_site` → `task_workspaces_for` → `RepoFacts::base_for` が probe を `tokio::task::spawn_blocking` に起こすようになり、tokio の runtime が要る。親の試験は同期の `#[test]` だった | `#[tokio::test] async fn` にした（同じ file の他の 2 件、main 側の `tree_decisions/reask.rs` と同じ）。理由を doc comment に 1 行足した |
+| `dispatcher::tests::review_unlaunched_reviewer::review_unlaunched_reviewer_lease_loss_stays_unknown`（親の commit「pivot-fix6 lint-dispatch: fix existing task-dispatch test clippy」の file） | `reclaimer.tick().unwrap().reclaimed` が 0（期待 1） | main 側で workspace の回復と回収を repo facts の probe が揃った tick に回すようになり、probe を起こしただけの最初の tick では回収しない。main 側の同じ形の試験（`cex_lease_restart.rs`）は `tick_after_repo_facts` で回す | `tick_after_repo_facts(&mut reclaimer)` にした（期待値 `reclaimed == 1` はそのまま）。理由を注記に 1 行足した |
+
+両側の意図: main 側の「tick で git を待たない」（probe を blocking pool で起こし、揃うまで回収を待つ）はそのまま残し、親側の試験の不変条件
+（文書未記録の worker の決定の要求は returned になる、lease を失った run は費用不明のまま `usd_unknown_runs` 1）もそのまま検査している。
+
+## 証拠（WU crate-test-fix。提出時の HEAD で実行）
+- 1 回目 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（直す前の HEAD）→ exit 100。script・web・control-ts の段は通り、
+  `cargo nextest run --workspace` で 9584 tests run: 9582 passed、2 failed（上の表の 2 件）、37 skipped。
+- 直した後: 落ちた 2 件だけを `cargo nextest run -p task-dispatch` の `-E 'test(=...v2_question_worker_without_recorded_document_is_returned) | test(=...review_unlaunched_reviewer_lease_loss_stays_unknown)'`
+  で再実行 → 2 passed。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（2 分 59 秒）。
+- `cargo fmt --all -- --check` → exit 0。
+- 不変の検査: `default_policy_version()` は `"14"`。`test -f crates/task-core/migrations/0129_project_wake_evaluation_recorded.sql && test ! -e crates/task-core/migrations/0128_project_wake_evaluation_recorded.sql` → exit 0。
+  親の統合 commit「Merge branch 'celeris/01M985CY4Z8ZDXJVP7RJZXHNBE' (WU ui-path) into celeris/01M9297Q5X48W0KRTP7Q02MFMS」が HEAD の
+  祖先であること（`git merge-base --is-ancestor <その commit> HEAD`）→ exit 0。list-fixture-fix の後の HEAD から
+  `crates/task-core/migrations`・`config/skills/cos-inbox-triage`・`crates/celeris/src/config/cos.rs` の差分なし（`git diff --quiet` exit 0）。
+  親 branch の ref は統合 commit「Merge branch 'celeris/01M985CY4Z8ZDXJVP7RJZXHNBE' (WU ui-path) into celeris/01M9297Q5X48W0KRTP7Q02MFMS」のまま。
+- 2 回目 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（直した後の HEAD）→ run の壁時計に収めるため `timeout 1230` で打ち切った（exit 124）。script・web・control-ts の段は通り、nextest は 6306/9584 件まで走って 6294 passed。「failed」と数えた 12 件はすべて打ち切りの SIGTERM（`long_horizon_shadow_c03`〜`c10` と `goal_loop_impl_e2e` の 4 件）で、FAIL の行は 0 件。最後まで流す全体の再実行は残り（統合の検査が行う）。
+
 ## 未解決（後の WU に渡すもの）
 - Rust の build・clippy・fmt と生成物は WU merge-build で済んだ（上の節）。merge-resolve で挙げた `tree_units.rs` の型と
   `execution_coordination.rs` の import は build の誤りにならなかった。
-- migration の試験と schema_version の期待値は WU migration-test で済んだ（上の節）。task-core の外の crate の試験は未実行。
-- 試験の実行（`test-affected.sh`）と、merge で落ちた試験の直しは WU test-fix。merge-build は試験を走らせていない（committed schema の 8 件を除く）。
+- migration の試験と schema_version の期待値は WU migration-test で済んだ（上の節）。task-core の外の crate の試験は WU crate-test-fix で流した。
+- 試験の実行（`test-affected.sh`）と、merge で落ちた試験の直しは WU crate-test-fix で済んだ（上の節）。
 
 ## 本番への移行
 - schema が 128 から 129 に上がる（migration 0129 が `project_wakes` を作り直す。行・index・trigger は写す）。昇格の後に前の release に

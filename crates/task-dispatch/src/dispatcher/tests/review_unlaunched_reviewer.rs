@@ -344,7 +344,8 @@ async fn review_unlaunched_reviewer_lease_loss_stays_unknown() {
     // A の lease が切れ、手元に A を持たない別の dispatcher が回収する。持ち主は次の tick で A を止めて閉じ直す。
     assert!(store.renew_lease(id, &run_a, Duration::ZERO).unwrap());
     let mut reclaimer = dispatcher(store.clone(), slow_adapter(), 1);
-    assert_eq!(reclaimer.tick().unwrap().reclaimed, 1);
+    // 回収は repo facts が揃った tick で行う（workspace の回復を repo facts の probe の後に回す。cex_lease_restart.rs と同じ）。
+    assert_eq!(tick_after_repo_facts(&mut reclaimer).unwrap().reclaimed, 1);
     holder.abort_stale_runs().unwrap();
 
     let closed = finished_of(&store, id, &run_a);

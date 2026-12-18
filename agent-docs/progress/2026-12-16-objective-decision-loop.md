@@ -300,26 +300,25 @@ policy 版の切替を C と 1 回にまとめる案について: C 01M9XHZM6FSF
 
 ## 検査（この unit の提出時の HEAD）
 
-この unit（段 finish の record）は code を変えていない。変えたのはこの file だけ（`git diff --stat "$CELERIS_WU_BASE" -- crates config web docs` は出力なし）。
-人向けの報告は run の成果物に写した（下の「人向けの報告」）。
+この unit（段 gate-record）は code を変えていない。変えたのはこの file だけ（`git diff --stat "$CELERIS_WU_BASE" -- crates config web docs tests` は出力なし）。
+test-affected の基準は `$CELERIS_WU_BASE`（段 gate-fix の統合「integrate wu/e2e-followup-fix (phase gate-fix)」の後。e2e の直しは基準に入っている）。
 
-提出時の HEAD で実行した。test-affected・`decision_loop_` の一括・clippy・fmt・文書の検査は、件名「record: final review の差し戻し（指摘 3 つ・advisory 2 つ）への対応の節、…」の
-commit の HEAD（2026-12-18 03:28〜03:37 UTC）で流した。この表を書く最後の commit はこの file だけを変えるので、test-affected・fmt・文書の検査・旧い説明の grep・範囲を
-その後に流し直した（code は両方の HEAD で同じ）。test-affected の基準は `$CELERIS_WU_BASE`（段 fix の統合の後）。
+提出時の HEAD で実行した。下の表の command は、件名「gate-record: リリース準備の差し戻し（e2e worker_db_read_only の fixture）の節、…」の commit の HEAD
+（2026-12-18 05:40〜05:50 UTC）で流した。この表を書く最後の commit はこの file だけを変えるので、fmt・文書の検査・範囲・test-affected をその後に流し直した
+（code は両方の HEAD で同じ）。
 
 | 検査 | 結果 |
 |---|---|
-| `bash scripts/dev/test-affected.sh` | exit 0（03:28〜03:31 UTC）。`--list` は空、`試験対象の変更なし（docs のみ等）`、repo-health `verdict=pass exit=0 fail_grade=0 new=3 worsened=1`、`repo_health_gate: all checks passed`（repo-health の gate の自己試験 7 件 OK） |
-| `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p celeris -p task-worker --no-fail-fast -E 'test(/decision_loop_/)'` | exit 0。`135 tests run: 135 passed, 7815 skipped`（子 task の回帰試験の全部と `decision_loop_replay_` 6 件〈`decision_loop_replay_without_launch_grant` を含む〉。`fn decision_loop_` の数 135 と一致） |
-| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0（1 分 40 秒） |
+| `bash scripts/dev/test-affected.sh` | exit 0（05:46〜05:49 UTC）。`試験対象の変更なし（docs のみ等）`、repo-health `verdict=pass exit=0 fail_grade=0 new=0 worsened=0`、`repo_health_gate: all checks passed` |
+| `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p celeris -p task-worker --no-fail-fast -E 'test(/decision_loop_/)'` | exit 0。`135 tests run: 135 passed, 7815 skipped`（`fn decision_loop_` の数 135 と一致） |
+| userns の e2e 1 件: `cargo build -p celeris -p celerisctl` の後、CELERIS_* の env を全部外し `CELERIS_USERNS_TESTS=1 cargo nextest run -p e2e --test worker_db_read_only --no-capture` | exit 0。`1 test run: 1 passed, 0 skipped`（`a_codex_worker_run_cannot_write_the_daemon_db_but_can_read_it_with_celerisctl` が PASS、出力に `SKIPPED (userns` は 0 件で、本体が走った）。この run では `unshare -Ur true` が exit 0。release gate の全体の代わりではない（上の「リリース準備の差し戻しへの対応」の未確認） |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0（1 分 37 秒） |
 | `cargo fmt --all -- --check` | exit 0 |
 | `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check` | 3 本とも exit 0（`check-doc-links: ok`、`check-adr-numbers: ok (508 files)`、`progress-index --check: ok`） |
 | `python3 -I scripts/dev/check-architecture-map.py` | exit 0（`OK: 1236 件のパスを確認した`） |
-| 旧い説明の grep（celerisctl）: `grep -rn "creates it as a draft in this run\|created in the run's project when the run ends" crates/celerisctl/` | 0 件（exit 1） |
-| 旧い説明の grep（skill・運用手順）: ``grep -rn "off\` でない\|off でない" config/skills docs/ops/project-controller.md`` | 0 件（exit 1） |
-| 旧い説明の grep（api.md）: `grep -rn 'notify_digest_schedule' docs/api config/skills` | 0 件（exit 1） |
-| C 01M9XHZM6FSF の §3 の文: `grep -c 'reviewer が判定できなかった failed の件（v14' config/skills/cos-inbox-triage/SKILL.md` | 1（残っている）。skill の版は triage 15・operator 14 |
-| ADR 2026-10-15 の付記が引く `COS_INSTRUCTION` の文: `grep -c` で `crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs` に当てる | 引いた末尾の文 1 件、「task や組織は変更しないこと」0 件 |
+| 段 4 の SKILL.md の行: `grep -n '§13\|objective_decided\|^## ' config/skills/cos-inbox-triage/SKILL.md` と `sed -n <行>p` | §13 の見出し 403 行、`objective_decided` 130・161 行、§6 の見出し 239 行、§7 の日次の集約の項 310 行。上の「段ごとの表」の段 4 をこの行に直した |
+| 旧い説明の grep（celerisctl・skill と運用手順・api.md。前の unit record と同じ 3 本） | 3 本とも 0 件（exit 1） |
+| C 01M9XHZM6FSF の §3 の文: `grep -c 'reviewer が判定できなかった failed の件（v14' config/skills/cos-inbox-triage/SKILL.md` | 1（残っている） |
 | 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` | 変えた path はこの file だけ |
 
 ## 人向けの報告

@@ -567,6 +567,11 @@ D5 を 4 つの WU（packet・digest-core・digest-send・inbox-route）が同�
   `human_inbox()` の純関数の部分は変えない（経路は人の受信箱の判定に影響しない）。
 - `digest_at` の計算に要る `CronSchedule` は celeris が config から `ApiState` に 1 欄（`notify_digest_schedule`）渡す。試験の `ApiState` は既定の
   `0 0 * * *`。`docs/api/v1` の生成物と `web/` の型を再生成し、`bash scripts/dev/test-affected.sh` の web の型検査を通す。
+  - 実装の欄（2026-12-18 に確認。上の決定は変えない）: `notify_digest_schedule` という欄は無い。celeris（`crates/celeris/src/daemon/api.rs` の
+    `ApiSettings` の組み立て）は `[notify] digest_schedule` の文字列を `task_api::ApiSettings.notify`（`NotifySettings` の `digest_schedule: String`。
+    `crates/task-api/src/lib.rs`）で渡す。`ApiState::new` が式を読み、`ApiState.notify: NotifyState` の `digest_schedule: CronSchedule`
+    （`crates/task-api/src/state.rs`）に置く。読めなければ `ApiError::DigestSchedule`。`NotifySettings` の 1 欄にまとめた理由は A12-9 の
+    「A12-6 の置き場所」。
 - 運用者の台本（本番 host の `inbox_watch_6h.sh`・`inbox_diff.py`。Celeris の外）の変更手順は unit record が D8 の「運用者の作業」として書く:
   `route = "operator"` の件だけを拾い（A12-10）、`route` が null の件と `route = "escalation"` または
   `"fallback"` の件（人に届く件）は拾わない。これで同じ件が人と外部の運用者の両方に届かない。

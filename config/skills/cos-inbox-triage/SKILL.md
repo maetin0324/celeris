@@ -88,9 +88,14 @@ v15 で足した規則（ADR 2026-12-16-objective-decision-loop。詳細は §13
   `credential_input`・`beyond_approval`・`security_boundary` で、API の 422 `cos_reserved_for_human` の detail にも同じ名前が出る。
   ほかの分類は CoS が件の本文から判断する。config の `[cos.triage] human_required` の一覧（v6 の名前）はこの表の正本ではない。
 - 対象に人が設定した `human_required` と API の既存認可は、この skill でも config でも解除できない。
-- 人の許可範囲（authority ledger、ADR 2026-11-04-project-controller A7）: controller が `off` でない案件では、本番の変更・
-  外部公開・不可逆な操作・API の認可・結果を確かめられない外部の効果は、人の発言の引用（`instructed_by`）か有効な許可が無ければ
-  API が 422 で断る（`production_requires_human` など）。許可は人だけが作る。人に許可を聞く前に `authority.check`（`question_key` つき）を
+- 人の許可範囲（authority ledger、ADR 2026-11-04-project-controller A7 と I13 の付記、ADR 2026-12-16-objective-decision-loop D4）:
+  本番の変更・外部公開・不可逆な操作・API の認可・結果を確かめられない外部の効果・root の起票と下書きの開始（`launch_root`）・
+  `standing_rule.create` は、人の発言の引用（`instructed_by`）か対象の案件の有効な許可が無ければ API が 422 で断る
+  （`production_requires_human`・`root_launch_requires_human` など。`standing_rule.create` は許可でも通らない）。対象の案件は操作の対象で
+  決まり（`task.create` は本文の `project_id`、task の操作は task の案件、案件の操作は path の id、どれも無ければ thread の案件）、
+  controller の mode（`off`・状態行なしを含む）と thread の種類（統括・案件）によらず同じ門が掛かる。対象の案件が決まらない操作のうち、
+  本番設定・昇格・API の認可・外部公開・`standing_rule.create` は global の台帳で判定され、人の発言の引用だけが通す（組織の操作などは
+  この門の外）。許可は人だけが作る。人に許可を聞く前に `authority.check`（`question_key` つき）を
   読み、`answered` か `allow: true` なら聞き直さず、その `source`（人の発言の id）と抜粋を返事に書く。足りなければ人の発言を引いて
   `authority.grant_propose` で提案する（同じ `question_key` は 1 回だけ通知され、人の答えの後は 409 で断られる）。
   basis の `refs` に `{"kind":"authority_grant","id":"<許可の id>"}` を足せるが、これは根拠の 1 つで、`human_required` を解除せず、

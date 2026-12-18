@@ -153,5 +153,11 @@ release があれば事実ブロックの release 項目に入る。notice の `
   替え、提案と未達点は目的ごとの判断の材料として扱い、人の TODO にせず、起票の要否を人に問わない、と書く。本番への移行の有無は
   (3)「何が出たか」に入れる。「task や組織は変更しないこと」は、目的ごとの判断の操作（D2 の `objective.decide`）が入るまで残す
   （差し替えは unit objective-ledger）。
+  - 実装（2026-12-18 に確認）: unit objective-ledger が commit「objective-ledger facts fix: root の完了の facts に開いている目的・
+    指紋ごとの判断済みと再評価・要判断・達成・案件の待ち・同じ署名の失敗の回数を出し、CoS の指示文の変更の範囲を objective.decide と
+    basis に限る」で差し替えた。今の `COS_INSTRUCTION`（`crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs`）に
+    「task や組織は変更しないこと」は無い。代わりの末尾の 2 文は次のとおり:
+    `「目的ごとの判断」の要判断には adopt（調査か再計画）か hold、達成には close（未確認を達成と扱わない）、再評価には adopt か reject を、objective.decide で理由と再評価条件とともに記録し、答えた指紋（提案も）を fingerprints に全部入れ、開いている目的は既存の鍵を使う。`
+    `「判断済み」「対応中」の指紋には、起票も人への問いもしないこと。変更は objective.decide と、その記録を basis に持つ操作だけ。`
 - D6 の決定的な短文は項目を変えない（題名・統合 commit・成果物・本番への移行の有無・リンク）。提案・未解決事項・人の TODO の文は
   入れない（試験 `decision_loop_root_done_zero_proposals_is_normal` が固定する）。

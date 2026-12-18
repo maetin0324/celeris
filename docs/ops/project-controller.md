@@ -22,8 +22,9 @@ tasks: [01M6JW1EFPBCJX8J7D2ZACHS3D, 01M6JW1EFT0NX6HP89S55ECNXE, 01M6JW1EFW86JH3V
   `pc/achieved-unverified:<id>` の `wait` に置き換える（[ADR 2026-11-05-phase3-achievement-invariants](../../agent-docs/adr/2026-11-05-phase3-achievement-invariants.md)）。
 - 案件 CoS は `/cos/operations` で次を独断でできない（422）: 依頼文の変更（`project_request_human_only`）、
   draft でない task の objective・acceptance の変更（`task_goal_human_only`）、`enabled` の案件の root の起票
-  （`project_controller_owns_launch`）、controller が `off` でない案件での本番 release の promote（`production_requires_human`）。人の発言を
-  `instructed_by` に引いたときだけ通る。secret・人だけの操作は registry の EXCLUDED が断る。
+  （`project_controller_owns_launch`）。人の発言を `instructed_by` に引いたときだけ通る。本番 release の promote（`production_requires_human`）
+  などの許可の門（下の「許可の範囲」）の操作は、人の発言の引用か authority ledger の生きている許可で通る。secret・人だけの操作は
+  registry の EXCLUDED が断る。
 
 ## 人の手順
 | 場面 | 誰が | 何を | 確認 |
@@ -53,9 +54,16 @@ tasks: [01M6JW1EFPBCJX8J7D2ZACHS3D, 01M6JW1EFT0NX6HP89S55ECNXE, 01M6JW1EFW86JH3V
 | 本番の DB を新しい release で開く | 人 | promote で migration 0113 が表を 2 つ足す（既存の行は変えない）。戻し方は末尾の「schema migration の戻し方」 | schema version（下の節の確認） |
 
 ## 許可の範囲（authority ledger。A7）
-controller が `off` でない案件では、CoS と controller が人に聞かずに行える範囲を、人が作る許可（期限・回数・元の根拠つき）で決める
+CoS と controller が人に聞かずに行える範囲を、人が作る許可（期限・回数・元の根拠つき）で決める
 （[ADR 付記 A7](../../agent-docs/adr/2026-11-04-project-controller.md)）。許可が無い・切れた・根拠が読めない・前の操作の結果が分からない
-ときは、どれも行わない。
+ときは、どれも行わない。CoS の `/cos/operations` では、本番の変更・外部公開・不可逆な操作・API の認可・結果を確かめられない外部の効果・
+root の起票と下書きの開始（`launch_root`）が、人の発言の引用（`instructed_by`）か対象の案件の生きている許可を要る（`standing_rule.create` は
+人の発言の引用だけ）。root の起票と下書きの開始は、これとは別に採否（案件の `adopt` の判断と自己改善の累計の上限）も要る。
+この門は controller の mode（`off`・状態行なしを含む）と thread の種類（統括・案件）によらず掛かる。対象の案件は
+操作の対象で決まる（`task.create` は本文の `project_id`、task の操作は task の案件、案件の操作は path の id、どれも無ければ thread の案件。
+[ADR 2026-12-16-objective-decision-loop](../../agent-docs/adr/2026-12-16-objective-decision-loop.md) D4・付記 A11）。対象の案件が決まらない
+操作のうち、本番設定・昇格・API の認可・外部公開・`standing_rule.create` は global の台帳で判定し、人の発言の引用だけが通す（組織の操作などは
+門の外）。
 
 | 場面 | 誰が | 何を | 確認 |
 |---|---|---|---|

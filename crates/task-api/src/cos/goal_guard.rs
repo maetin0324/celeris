@@ -31,7 +31,7 @@
 //! - 案件の thread の CoS の `task.create`（`instructed_by` の有無によらない。ADR 2026-12-07-goal-loop-real-llm-loop 付記 pivot-fix3 D2）:
 //!   body に `parent` も `project_id` も無い → 422 `project_cos_task_needs_project`（[`project_cos_needs_project`]）、
 //!   組み立てた task が matching で振り分け不能 → 422 `project_cos_task_unroutable`（[`project_cos_unroutable`]）。
-//!   呼び出し側は `handlers::tasks::create_task_linked_op` の CoS の検査の並び。
+//!   入口は [`project_cos_create`]、呼び出し側は `handlers::tasks::create_task_adopted_op` の CoS の検査の並び。
 //!
 //! 断った要求は呼び出し側が `audit.reject` で `rejected` の監査を残す。secret の書き込み（`PUT /secrets/…`）は
 //! registry の EXCLUDED が、routing の段の変更は human_only が断る（試験 `project_cos_refuses_production`）。
@@ -190,6 +190,30 @@ fn target_project(
         None
     };
     of_target.or_else(|| store.chat_thread_get(thread_id).ok()??.project_id)
+}
+
+/// pivot-fix3 D2 の入口: 案件の thread の CoS の `task.create`（`instructed_by` の有無によらない）なら `true`。
+/// 人の起票（`audit` なし）・統括 CoS の thread・`task.create` でない起票（integrate など）は `false`。
+/// 案件の thread の CoS の起票で `parent` も `project_id` も無ければ D2(i) の 422（[`project_cos_needs_project`]）。
+/// 呼び出し側（`handlers::tasks::create_task_adopted_op`）は、repo だけの `repository_required` より先にこれを呼び、
+/// `true` なら組み立てた task に [`project_cos_unroutable`]（D2(ii)）を当てる。
+pub(crate) fn project_cos_create(
+    store: &SqliteStore,
+    audit: Option<&OperationAudit>,
+    action: &str,
+    task: &task_ops::add::NewTaskSpec,
+) -> Result<bool, ApiProblem> {
+    let Some(audit) = audit.filter(|_| action == "task.create") else {
+        return Ok(false);
+    };
+    let Some(project) = project_of_thread(store, &audit.ctx.thread_id)? else {
+        return Ok(false);
+    };
+    // D2(i): parent も project_id も無い task は案件にも案件の木にも入らない。
+    if task.parent.is_none() && task.project_id.is_none() {
+        return Err(project_cos_needs_project(&project));
+    }
+    Ok(true)
 }
 
 /// pivot-fix3 D2(i): 案件 `project` の thread の CoS が `parent` も `project_id` も無い task を起票しようとした。

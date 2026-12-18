@@ -80,7 +80,8 @@ async fn run_external(
     action: &str,
 ) -> Value {
     let app = env.router();
-    let (_, run, bearer) = cos_bearer(env, key);
+    let (thread, run, bearer) = cos_bearer(env, key);
+    common::cos_ops::adopt_task_into_project(env, &thread, path);
     let headers = [("authorization", bearer.as_str())];
     let direct = match method {
         "POST" => send(&app, post_json_with(path, &body, &headers)).await,

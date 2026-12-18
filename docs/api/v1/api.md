@@ -3,6 +3,13 @@
 実行・計画・木・決定の要求のエンドポイントは §3.125 にある。
 
 - 状態: **Accepted**（人間の決定 H1 / H5〜H7。celeris 側の ADR-0013、GUI 側の ADR-GUI-0001）。改訂日 2026-09-14
+- 改訂: 2026-12-17（ADR 2026-12-16-objective-decision-loop D5・付記 A12-6）— **追加。v1 のまま**。`GET /inbox/items`・`GET /inbox/items/{id}` の
+  各件（API の型 `InboxItem`）に `route`（`escalation`|`fallback`|`operator`|null）・`urgency`（`daily`|`immediate`|null）・`digest_at`（RFC 3339|null）を
+  足した（§3.130 の「受信箱の件の経路」）。celeris は `[notify] digest_schedule` を `ApiSettings.notify`（`NotifySettings` の `digest_schedule`）で渡し、
+  `ApiState` は `notify: NotifyState` の `digest_schedule`（`CronSchedule`）に読む。
+- 改訂: 2026-12-17（ADR 2026-12-16-objective-decision-loop D2・付記 A1）— **追加。v1 のまま**。エンドポイント 77r `POST /objectives/decide`
+  （CoS operation `objective.decide` だけ。直接の呼び出しは 403）を足した（§3.129b）。`POST /tasks`・`POST /tasks/{id}/retry` の `idempotency_key` は
+  接頭辞 `objective:` を 400 で断る（§3.4）。
 - 改訂: 2026-12-16（ADR 2026-12-16-reviewer-infra-backoff）— **追加。v1 のまま**。`TaskWait` の kind `backoff` の `cause` に `reviewer_infra` を
   足した（§3.20 の `task_waits[]`）。
 - 改訂: 2026-12-16（ADR 2026-12-16-blocked-infra-unit-retry）— **追加。v1 のまま**。エンドポイント 249
@@ -484,6 +491,7 @@ token_file = "api.token"
 | 77o | POST | `/projects/{id}/authority/proposals` | 人の発言を引いた許可の提案（**管理系**。CoS は `authority.grant_propose`。同じ `question_key` は 1 回だけ通知し、答えの後・既に許可がある時は 409） | 200 `ProposalResult` | store `authority_proposals`・notice |
 | 77p | POST | `/projects/{id}/authority/proposals/{p}/dismiss` | 提案を断る（**人の token だけ**。以後同じ問いは 409） | 200 `AuthorityProposal` | store `authority_proposals` |
 | 77q | POST | `/projects/{id}/authority/audit/{a}/outcome` | 結果が不明な使用を人が確かめて閉じる `{state: applied\|failed, note}`（**人の token だけ**。`failed` は予算を戻す） | 200 `{audit_id, state}` | store `authority_audit` |
+| 77r | POST | `/objectives/decide` | 目的ごとの CoS の判断（統合・採用・保留・棄却・終了）を 1 行追記する（CoS operation `objective.decide` だけ。§3.129b） | 200 `OperationView` | store `objective_decisions` |
 | 78 | POST | `/milestones/{id}/cancel` | **ADR-0079 R5a で撤去（410 `removed_by_adr_0079`。§3.125.8）**。旧: 途中目標を中止し、属する非終端タスクを連鎖で `cancelled` にする（**管理系**） | 410 `Problem`（旧 200 `MilestoneLifecycle`） | `task_ops::lifecycle` |
 | 79 | POST | `/milestones/{id}/pause` | **ADR-0079 R5a で撤去（410 `removed_by_adr_0079`。§3.125.8）**。旧: 途中目標を一時停止する（**管理系**） | 410 `Problem`（旧 200 `MilestoneLifecycle`） | `task_ops::lifecycle` |
 | 80 | POST | `/milestones/{id}/resume` | **ADR-0079 R5a で撤去（410 `removed_by_adr_0079`。§3.125.8）**。旧: 一時停止を解く（**管理系**） | 410 `Problem`（旧 200 `MilestoneLifecycle`） | `task_ops::lifecycle` |
@@ -769,6 +777,7 @@ DB 全体の status 別件数 `by_status`）。`attention[]` は `type` で区�
 
 `POST /tasks` と `POST /tasks/{id}/retry` の本文には任意の `idempotency_key` を指定できる。
 キーは 1〜200 文字（空白だけは不可）で、主体と両 endpoint をまたぐ共通の名前空間を持つ。
+接頭辞 `objective:` のキーは 400（`adopt` の判断と、その判断から作った root の結び付きの行が使う。ADR 2026-12-16-objective-decision-loop 付記 A1）。
 同じキー・method・対象 path・本文なら既存結果を 200 で返す。本文のキー順序は無視し、
 `idempotency_key` 自身は比較から除く。それ以外の本文が違えば 409 `idempotency_key_conflict`。
 キー無しは毎回作成する。retry の再送は同じ複製先 ID と依存の張替え結果を返す。
@@ -3700,6 +3709,7 @@ registry は `crates/task-api/src/cos/ops/{tasks,decisions,projects,admin,surfac
 | projects | `POST /projects/{id}/authority/grants/{g}/revoke` | `authority.grant_revoke`（誰でも取り消せる） |
 | projects | `POST /projects/{id}/authority/check` | `authority.check`（読み取りの判定。結果は `result`） |
 | projects | `POST /projects/{id}/authority/proposals` | `authority.grant_propose`（人の発言を引いた提案。許可そのものは人だけが作る） |
+| projects | `POST /objectives/decide` | `objective.decide`（目的ごとの判断の記録。追記だけ。§3.129b） |
 | projects | `POST /standing-rules` | `standing_rule.create`（人の決定で CoS にも許可） |
 | projects | `DELETE /standing-rules/{id}` | `standing_rule.delete` |
 | projects | `POST /projects/{id}/docs/init` | `docs.init`（外部効果: pending → applied） |
@@ -3801,6 +3811,29 @@ cron の `cos_review` job は統括 CoS の裏 thread（`ChatThreadKind` `review
   `…/stop`・`…/read` は受ける。
 - `GET /cron-jobs`・`GET /cron-jobs/{id}` の `review_thread_id` は `cos_review` の job で review thread の id（まだ無ければ `null`）。
 
+### 3.129b 目的ごとの判断の記録（ADR 2026-12-16-objective-decision-loop D2・付記 A1）
+
+CoS operation `objective.decide` の `request` は `POST /api/v1/objectives/decide`。1 回の操作が `objective_decisions` に 1 行を追記し、
+`cos_operations` の監査と同じ transaction で書く。書き換えと削除の操作は無く、判断を改めるときは同じ `objective_key` で新しい判断を足す
+（最後の行が今の判断）。
+
+| 欄 | 必須 | 意味 |
+|---|---|---|
+| `project_id` | 必須 | 目的の root の案件。監査の target（`project`） |
+| `objective_key` | 必須 | `outcome:<outcome id>`・`incident:<署名>`・`goal:<root task id の先頭 12 字>`（`^(outcome\|incident\|goal):[A-Za-z0-9-]{1,64}$`） |
+| `kind` | 必須 | `integrate`（既存の task に統合）・`adopt`（起票を認める）・`hold`（条件付き保留）・`reject`（棄却）・`close`（目的の達成で終了） |
+| `reason` | 必須 | 理由（空白だけは不可） |
+| `reevaluate_when` | `hold` だけ必須 | 再評価の条件。`{"kind":"fingerprint","value":"<指紋>"}`・`{"kind":"evidence","value":"<案件 id か、その案件の root の task id>"}`・`{"kind":"deadline","value":"<RFC3339>"}` |
+| `refs` | `integrate`・`close` は必須 | 根拠の参照（task id・提案の指紋・`root_done:<task id>`・証拠）。`integrate` は同じ案件の task の id を 1 つ以上持ち、ほかの案件の task の id を含められない |
+| `fingerprints` | 任意 | この判断が答えた同一事象の指紋 |
+
+- `operation.result` は記録した行（上の欄と `id`・`decided_by`・`thread_id`・`run_id`・`human_epoch`・`created_at`）。`decided_by` は credential の
+  主体（`cos:<thread>`）で、本文では渡せない。`human_epoch` は案件の controller の値の写しで、この操作は増やさない（状態の行が無ければ `null`）。
+- 案件 CoS は自分の案件だけ（ほかは 403 `objective_decision_forbidden`）。統括 CoS と定期の見直しの run は `project_id` で案件を指す。
+- 欄の誤り（必須欄の欠け・形・無い案件・ほかの案件の task）は 422 `validation`。断った要求は `rejected` の監査だけが残る。
+- controller の状態・mode は読まない。controller の判断の記録（77e）にも 1 日の予算にも入らない。
+- 直接の呼び出しは 403 `cos_credential_required`（CoS run は 422 `cos_audit_context_required`）。
+
 ### 3.130 CoS 受信箱の一次対応と代答の取消（ADR 2026-10-06-cos-inbox-triage / 2026-10-05-cos-chat-home D3・D6）
 
 `GET /cos/inbox` と `POST /cos/inbox/{i}/resolve` は CoS run credential（§3.129 の `celeris-cos-run.<credential>`）のみ。`POST /cos/operations/{o}/override` は**人だけが**（管理系。CoS credential は 403）。
@@ -3814,6 +3847,19 @@ cron の `cos_review` job は統括 CoS の裏 thread（`ChatThreadKind` `review
 `CosInboxItem` は `cos_inbox_items` の 1 行（`id`・`source_kind`・`source_key`・`source_revision`・`state` など。§6）。`resolve` は判断そのものは worker が行うが、構造・credential・現在の revision（`expected_revision` と不一致は 409 `cos_inbox_revision_conflict`）・`human_required`（403 `cos_human_required`）は API が決定的に検査する。worker の自由質問（`kind=question`）には `answer: {"note":"回答本文"}` として option を省略できる（空本文は拒否）。明示する option は提示された key に限り、`replan` は明示時のみ計画変更を要求する。他の kind の受信箱回答は option が必須。`answer` は `InboxAnswerBody` を既存の受信箱 answer と同じ domain request へ変えて `dispatch` する（`/cos/operations` と同じ操作層）。`observe` は判断を要さない待ち（notice）にだけ許され、判断を要する待ちへは 422 `cos_observe_needs_judgment`。`escalate` は escalation packet（`EscalationPacket`）を検証し永続 outbox を claim する（`web_path` は対象から導出、`recommended` は `options[].key` の 1 つか null）。`idempotency_key` は thread 内一意で、同じ key の異なる request は 409。`confidence` は任意の 0..=1（範囲外・非有限は 422 `validation`）で、`reason` に混ぜず、`cos_operations` の `payload`（本文そのもの）と observe / escalate の `result` に残る（skill cos-inbox-triage §4・§5。欠落は拒否せず、低確信の扱いは skill 側）。
 
 CoS の回答の根拠（ADR 2026-10-28-cos-routine-delegated-answers D2、ADR 2026-11-12-cos-triage-scope D3）: `outcome=answer` と、`POST /cos/operations` で開いている待ちに答える操作（`decision.answer`・`approval.decide`・`execution.phase_gate`・`execution.plan_gate`・`question.answer`・`inbox.answer`、受信箱に失敗の件が開いている task への `task.reopen`）のうち `instructed_by` の無いものは `basis`（`DelegatedBasis`）が必須。`basis` は `{"category":"task_scope|within_approved_frame|raise_once|review_rework|plan_conforms|job_wait_extend","refs":[{"kind","id"}],"frame"?,"failures"?,"plan"?}`。`task_scope` は人に残す件の列挙以外の判断で、`refs` に根拠（`task`〈task の id〉・`adr`・`doc`・`progress`・`decision`・`standing_rule`・`approval`・`message`・`authority_grant` のどれか）が 1 件以上要る（無ければ 422 `cos_basis_invalid`）。認可（authorization）への回答は `job_wait_extend` か `within_approved_frame` だけ。API は category ごとの条件（承認済みの枠の実在と `used + requested <= limit`、`raise-once` の一度だけと失敗の違い）を決定的に検査する。件の種類と本文から人に残す件（`credential_wait`・`cluster_login` は `credential_input`、`browser_wait` は `security_boundary`、承認の理由に `near_limit:` のある計画の承認は `beyond_approval`。`task_ops::triage_match`）と判定した待ちへの回答は 422 `cos_reserved_for_human`。欠けは 422 `cos_basis_missing`、形・対象の誤りは 422 `cos_basis_invalid`、枠超えは 422 `cos_basis_over_frame`、同じ失敗は 422 `cos_basis_repeated_failure`、同じ task の 2 回目の `raise-once` は 422 `cos_basis_raise_once_used`（どれも監査に rejected で残る）。`review_rework`（ADR 2026-10-29-cos-review-rework-reopen）は失敗の件への `reopen` だけに使え、`refs` に `{"kind":"review","id":"<差し戻した reviewer run の id>"}` が要る。task の最後の試行が reviewer の判定（`reviewer(<id>): …`）で落ちていなければ 422 `cos_basis_invalid`、human check を持つ task は 403 `cos_human_required`、同じ差し戻し文の繰り返しは 422 `cos_basis_repeated_failure`、同じ task で CoS がこの category で 2 回開き直した後は 422 `cos_basis_rework_limit`。失敗の件への `reopen` を他の category で答えると 422 `cos_basis_invalid`。`plan_conforms`（ADR 2026-10-30-cos-plan-conforms-approve）は計画の承認（plan gate）の推奨 `approve` だけに使え、`plan` に `{"plan_id":"<承認を待つ版の id>","guarded_stages":[{"stage","kind":"billing|node_hours|production|external_publish|destructive|secrets_permissions","guard":"review_human|standing_rule|decision|approval","id"}]}` が要る（`kind` は必須）。`replan`・`withdraw`、待っている版と違う `plan_id`、未回答の決定を持つ task（detail に `key（kind）`、例 `plan_invalid`）は 422 `cos_basis_invalid`、`guarded_stages` の段がそれより前の `review: human` の段・人の承認（standing rule・人が答えた decision・認めた approval）の内側に無ければ 422 `cos_basis_plan_unguarded`、同じ task が 24 時間に 3 版以上の計画を採用していれば 422 `cos_basis_plan_churn`。計画の承認の `approve` は `plan_conforms` か `within_approved_frame` でだけ答えられ、他の category は 422 `cos_basis_invalid`。どちらの category でも（ADR 2026-10-30-plan-conforms-human-guards）、acceptance に human check を持つ task は 403 `cos_human_required`、直近の `PlanApprovalRequested.reasons` に `review_human:`・`decisions:` 以外の理由（`near_limit:` など）がある、または前の版の承認以降（初版は task 作成以降）に objective・acceptance の編集がある計画は 422 `cos_basis_plan_needs_human`。`job_wait_extend`（ADR 2026-10-30-cos-job-wait-extend）はクラスタ job の待ち上限の認可にだけ使え、答えは `once` と note（`approval.decide` では `answer`）「延長」だけ、`refs` に `{"kind":"approval","id":"<認可の id>"}` が要る。待ち上限で出た認可でない・答えが延長でない（`standing`・`denied`・取り消し等）は 422 `cos_basis_invalid`、最後の poll で job が全て待ち（queued）でなければ 422 `cos_basis_job_not_queued`、同じ job の上限到達が 3 回を超えると 422 `cos_basis_extend_limit`。通った回答は監査の reason が「CoS の判断（<category>）: …」になり、payload に `basis`、操作の記録の `policy_version` に方針の版が残る。escalation packet の `to`（必須）は `human`（outbox の通知・Discord・統括 CoS の札）か `operator`（外部 operator 宛て。経路だけを記録し、通知と札を作らない。`GET /api/v1/cos/inbox` の item の `addressee` が `operator`）。人に残す件（照合の分類と、人が設定した `human_required`・human check・override の待ち）を `operator` 宛てにすると 422 `cos_reserved_for_human` で、経路は取られない。observe・escalate に `basis` を付けると 422 `validation`。明示の `human_required` の 403 が先に効く。
+
+人への質問の必須欄（ADR 2026-12-16-objective-decision-loop D5・付記 A12-4）: `to = human` の packet は `background`・`on_answer`・`objective_key`（`^(outcome|incident|goal):[A-Za-z0-9-]{1,64}$`）・`decide_now_reason`・`deadline_at`（RFC 3339、今より後）・`on_no_answer`（`hold`|`recommended`|`close`。`recommended` は `recommended` が null でないこと）・`urgency`（`daily`|`immediate`）と各 `options[].consequence`（選んだ後に何が変わるか）が必須で、欠け・空白・形の誤りは 422 `cos_escalation_invalid`（detail に欄の名前。`on_no_answer`・`urgency` の未知の値は 422 `validation`）。`urgency = immediate` は `deadline_at` が 24 時間以内か、件の種類が重大障害の一覧（`disk_full`・`unroutable`・`stalled`・`project_stalled`・`review_resync_halted`・`cluster_login`）のときだけで、それ以外は 422 `cos_escalation_urgency_not_allowed`。逆にその 2 つの件は `immediate` でなければならず、`daily` は 422 `cos_escalation_urgency_required`（urgency は `task_core::notify::required_urgency` が決め、packet の値はそれと同じでなければならない。fallback の行も同じ関数。付記 A12-10）。件の案件の objective-ledger で `objective_key` の今の判断が `close`・`reject`、または再評価の来ていない `hold` なら 422 `cos_escalation_objective_settled`（案件の無い件は照合しない）。これらの欄は outbox の本文 JSON にそのまま入る。`to = operator` は新しい欄を求めない（経路の行だけ）。
+
+受信箱の件の経路（ADR 2026-12-16-objective-decision-loop D5・付記 A12-6）: `GET /inbox/items` と `GET /inbox/items/{id}` の各件は
+`route`・`urgency`・`digest_at` を必ず持つ（値が無ければ null）。`route` はその件の今の版（`(kind, id, created_at)`。dispatcher の取り込みの鍵）の
+`cos_notification_routes.route` で、`escalation`（CoS が人に回した）・`fallback`（CoS が期限までに判断せず人に回った）・`operator`（外部の運用者だけ。
+outbox の行を作らず送らない）・null（CoS がまだ回していない）。`urgency` はその件の outbox の行の `task_core::notify::urgency_of`（`daily` は日次の集約、
+`immediate` は次の tick）で、行が無ければ null。`digest_at` は `daily` で未送信の行を送る集約の時刻（`task_core::notify::next_digest_at` を
+`[notify] digest_schedule`（UTC）に当てた値）で、`immediate`・送信済み・行なしは null。宛先は `EscalationPacket.to`（`Addressee`）が決めた経路の行を
+読むだけで、API は別の判定をしない。外部の運用者の台本は `route = "operator"` の件だけを拾い、`escalation`・`fallback` の件（人に届く件）と `route` が null の件は
+拾わない（同じ件を人と外部の運用者の両方に届けない。付記 A12-10）。null の件は daemon が CoS の判定か fallback で必ず経路を書く。fallback の時計は
+`created_at` ではなく到着・件の run の開始・thread の直前の run の終わりの遅い時刻から数えるので、`created_at` から時間で拾うと後で人にも届く。旧来の `GET /inbox`（§3.2、
+後継は `GET /inbox/items`）にはこの 3 欄を足さない。
 
 `override` は適用済み（`applied`）の CoS 操作を 1 回だけ修正する。`revoke` / `return` で、元の payload・event は残し現在状態を投影として書き換える。不可逆な操作（decision/approval 以外）は `state=needs_remediation` にし `remediation_task_id`（人が確認する修正 task）を返す。decision/approval は `superseded` にし、`new_wait_id` / `new_revision` で代わった人の待ちを返す（CoS は代答できない）。run が既に消費していた操作は対象 task の subtree を pause し `paused_task_ids` を返す。
 

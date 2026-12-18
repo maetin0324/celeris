@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::dispatcher::cos_chat::fallback::{
-    COS_FALLBACK_HEADLINE, COS_FALLBACK_NO_RECOMMENDATION, FallbackCandidate, unavailable_reason,
+    COS_FALLBACK_HEADLINE, COS_FALLBACK_NO_RECOMMENDATION, FallbackCandidate, FallbackSource,
+    fallback_body, unavailable_reason,
 };
 
 /// `[cos.triage] fallback_after_secs` of the fixture (the default `max_wall_secs + 300`).
@@ -751,3 +752,89 @@ mod authorization;
 
 #[path = "cos_chat_triage_fallback_timing.rs"]
 mod timing;
+
+// ---- ADR 2026-12-16-objective-decision-loop A12-1 / A12-3: the fallback row's urgency ----
+
+fn urgency_candidate(kind: &str) -> FallbackCandidate {
+    FallbackCandidate {
+        item_id: "item-1".into(),
+        source_kind: kind.into(),
+        source_key: "key-1".into(),
+        source_revision: "1".into(),
+        created_at: "2026-12-17T00:00:00Z".into(),
+        summary: "summary".into(),
+        detail: String::new(),
+        run_id: None,
+        run_state: None,
+        run_reason: None,
+        run_started_at: None,
+        thread_run_started_at: None,
+        thread_idle_since: None,
+        route: None,
+        notice_group: None,
+    }
+}
+
+fn urgency_written(kind: &str, due_at: Option<OffsetDateTime>, now: OffsetDateTime) -> String {
+    let source = FallbackSource {
+        title: "t".into(),
+        summary: "s".into(),
+        web_path: "/inbox".into(),
+        due_at,
+        ..FallbackSource::default()
+    };
+    let (_, body) = fallback_body(&urgency_candidate(kind), "CoS 無効", &source, now);
+    let body: serde_json::Value = serde_json::from_str(&body).expect("json body");
+    body["urgency"].as_str().expect("urgency").to_owned()
+}
+
+/// Invariant: the fallback row is `immediate` only for the A12-3 outage kinds or a wait due within
+/// 24 hours; every other fallback waits for the daily digest. The existing fallback tests never read
+/// an urgency, so a row without one (sent at once by the old notifier) passed them.
+#[test]
+fn decision_loop_question_fallback_urgency_only_listed_kinds_immediate() {
+    let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("now");
+    for kind in task_core::notify::IMMEDIATE_SOURCE_KINDS {
+        // The constant is spelled with `InboxKind::as_str`, the kind the fallback candidate carries.
+        assert!(
+            task_ops::human_inbox::InboxKind::ALL
+                .iter()
+                .any(|k| k.as_str() == *kind),
+            "{kind} is not an inbox kind"
+        );
+        assert_eq!(urgency_written(kind, None, now), "immediate", "{kind}");
+    }
+    for kind in [
+        "question",
+        "failed",
+        "decision",
+        "draft_accept",
+        "release_unpromoted",
+        crate::dispatcher::cos_chat::triage::COS_TRIAGE_NOTICE_KIND,
+    ] {
+        assert_eq!(urgency_written(kind, None, now), "daily", "{kind}");
+        assert_eq!(
+            urgency_written(kind, Some(now + time::Duration::hours(30)), now),
+            "daily",
+            "{kind}"
+        );
+        assert_eq!(
+            urgency_written(kind, Some(now + time::Duration::hours(2)), now),
+            "immediate",
+            "{kind}: due within 24 h"
+        );
+    }
+}
+
+/// Invariant: a CoS-unavailable fallback of an ordinary question reaches the outbox as `daily`.
+#[tokio::test]
+async fn decision_loop_question_fallback_urgency_question_is_daily() {
+    let mut f = fixture_script(true, FAIL);
+    f.tick();
+    f.question("deploy", vec![]);
+    f.tick();
+    assert!(f.join_inbox().await);
+    f.tick();
+    f.assert_one_fallback("CoS run が失敗");
+    assert_eq!(f.fallback_body()["urgency"], "daily");
+}

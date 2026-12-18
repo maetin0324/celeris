@@ -27,9 +27,14 @@
 - 案件の thread の `task.create` で、body に `parent` も `project_id` も無い（`project_cos_task_needs_project`。`"parent":"<root>"` と
   `"project_id":"<案件 ID>"` を書いて起票し直す）、または作る task を組織のどのノードも受けない（`project_cos_task_unroutable`。genre を外すか、
   組織が受ける genre にして起票し直す。ノードを足すのは人）。`instructed_by` を付けても通らない。直した body は新しい `idempotency_key` で送る。
-- controller が `off` でない案件で本番 release を promote する（`production_requires_human`）、PR を merge する
-  （外部公開。`external_publication_requires_human`）、repo・account・組織・skill を消す・案件を取り消す
-  （不可逆。`irreversible_requires_human`）。人の発言を `instructed_by` に引いたときだけ通る。
+- 本番 release を promote する（`production_requires_human`）、PR を merge する（外部公開。`external_publication_requires_human`）、
+  repo・account・組織・skill を消す・案件を取り消す（不可逆。`irreversible_requires_human`）、root を起票する・下書きを始める
+  （`root_launch_requires_human`）。人の発言を `instructed_by` に引いたときか、対象の案件の authority ledger に生きている許可が
+  あるときだけ通る。この門は controller の mode（`off`・状態行なしを含む）と thread の種類（統括・案件）によらず掛かり、対象の案件は
+  操作の対象で決まる（`task.create` は本文の `project_id`、task の操作は task の案件、案件の操作は path の id、どれも無ければ thread の案件。
+  ADR 2026-12-16-objective-decision-loop D4）。対象の案件が決まらない操作のうち、本番設定・昇格・API の認可・外部公開は global の台帳で
+  判定され、人の発言の引用だけが通す（組織の操作などは門の外）。root の起票の採否（`adopt` の判断と累計の上限）は [objectives.md](objectives.md)。
+- `standing_rule.create`（人の「今後ずっと」の決定の記録）は許可でも通らず、人の発言の引用だけが通す（`human_decision_required`）。
 - secret の書き込みは registry の EXCLUDED が、人だけの操作（routing の段など）は human_only が断る。
 
 ## 信頼しない入力

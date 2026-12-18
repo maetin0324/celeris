@@ -153,7 +153,13 @@ async fn unblocks_cos_task_create_writes_the_link_in_the_audited_transaction() {
     let env = admin_env();
     let app = env.router();
     let waiting = task_id(&create(&app, "waiting", &[]).await);
-    let thread = common::project_cos_thread(&env.store, "unblocks-cos").id;
+    let thread = common::project_cos_thread(&env.store, "unblocks-cos");
+    common::grant_test_authority(
+        &env.store,
+        thread.project_id.as_deref().expect("project"),
+        &["launch_root"],
+    );
+    let thread = thread.id;
     let now = OffsetDateTime::now_utc();
     env.store
         .chat_message_post(

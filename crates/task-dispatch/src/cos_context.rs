@@ -221,7 +221,6 @@ pub fn cos_run_context(
         conversation_addressee: None,
         work_genre: None,
         recent_work: Vec::new(),
-        milestone_review: None,
         subject_genre: None,
         workspace: None,
         comments: Vec::new(),
@@ -280,6 +279,7 @@ pub fn with_triage_match(
         };
         let input = task_ops::triage_match::MatchInput {
             source_kind: &item.source_kind,
+            source_key: &item.source_key,
             title: &item.summary,
             body: &item.detail,
             project_id: projects.get(&thread).and_then(|p| p.as_deref()),

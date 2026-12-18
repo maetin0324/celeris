@@ -246,6 +246,7 @@ impl Chain {
             )
             .expect("thread")
             .thread;
+        grant_test_authority(&env.store, &project.id.to_string(), &["launch_root"]);
         let bearer = cos_run_bearer(&env, &thread.id, "pivot-chain");
         // 人が承認した Roadmap（版 1、Outcome o1）。
         let base = format!("/api/v1/projects/{}/roadmap", project.id);

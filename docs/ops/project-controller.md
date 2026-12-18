@@ -22,8 +22,9 @@ tasks: [01M6JW1EFPBCJX8J7D2ZACHS3D, 01M6JW1EFT0NX6HP89S55ECNXE, 01M6JW1EFW86JH3V
   `pc/achieved-unverified:<id>` の `wait` に置き換える（[ADR 2026-11-05-phase3-achievement-invariants](../../agent-docs/adr/2026-11-05-phase3-achievement-invariants.md)）。
 - 案件 CoS は `/cos/operations` で次を独断でできない（422）: 依頼文の変更（`project_request_human_only`）、
   draft でない task の objective・acceptance の変更（`task_goal_human_only`）、`enabled` の案件の root の起票
-  （`project_controller_owns_launch`）、controller が `off` でない案件での本番 release の promote（`production_requires_human`）。人の発言を
-  `instructed_by` に引いたときだけ通る。secret・人だけの操作は registry の EXCLUDED が断る。
+  （`project_controller_owns_launch`）。人の発言を `instructed_by` に引いたときだけ通る。本番 release の promote（`production_requires_human`）
+  などの許可の門（下の「許可の範囲」）の操作は、人の発言の引用か authority ledger の生きている許可で通る。secret・人だけの操作は
+  registry の EXCLUDED が断る。
 - 案件 CoS の `task.create` は、`instructed_by` の有無と controller の mode によらず、次の 2 つを 422 で返して task を作らない
   （`rejected` の監査が残る。[ADR 2026-12-07-goal-loop-real-llm-loop](../../agent-docs/adr/2026-12-07-goal-loop-real-llm-loop.md) 付記 pivot-fix3 D2）。
   先に (i) を判定する。人の `POST /tasks` と統括 CoS の起票は変わらない。
@@ -61,9 +62,16 @@ tasks: [01M6JW1EFPBCJX8J7D2ZACHS3D, 01M6JW1EFT0NX6HP89S55ECNXE, 01M6JW1EFW86JH3V
 | 本番の DB を新しい release で開く | 人 | promote で migration 0113 が表を 2 つ足す（既存の行は変えない）。戻し方は末尾の「schema migration の戻し方」 | schema version（下の節の確認） |
 
 ## 許可の範囲（authority ledger。A7）
-controller が `off` でない案件では、CoS と controller が人に聞かずに行える範囲を、人が作る許可（期限・回数・元の根拠つき）で決める
+CoS と controller が人に聞かずに行える範囲を、人が作る許可（期限・回数・元の根拠つき）で決める
 （[ADR 付記 A7](../../agent-docs/adr/2026-11-04-project-controller.md)）。許可が無い・切れた・根拠が読めない・前の操作の結果が分からない
-ときは、どれも行わない。
+ときは、どれも行わない。CoS の `/cos/operations` では、本番の変更・外部公開・不可逆な操作・API の認可・結果を確かめられない外部の効果・
+root の起票と下書きの開始（`launch_root`）が、人の発言の引用（`instructed_by`）か対象の案件の生きている許可を要る（`standing_rule.create` は
+人の発言の引用だけ）。root の起票と下書きの開始は、これとは別に採否（案件の `adopt` の判断と自己改善の累計の上限）も要る。
+この門は controller の mode（`off`・状態行なしを含む）と thread の種類（統括・案件）によらず掛かる。対象の案件は
+操作の対象で決まる（`task.create` は本文の `project_id`、task の操作は task の案件、案件の操作は path の id、どれも無ければ thread の案件。
+[ADR 2026-12-16-objective-decision-loop](../../agent-docs/adr/2026-12-16-objective-decision-loop.md) D4・付記 A11）。対象の案件が決まらない
+操作のうち、本番設定・昇格・API の認可・外部公開・`standing_rule.create` は global の台帳で判定し、人の発言の引用だけが通す（組織の操作などは
+門の外）。
 
 | 場面 | 誰が | 何を | 確認 |
 |---|---|---|---|
@@ -87,7 +95,7 @@ wake の種類（`project_wakes.kind`）: `root_done`・`root_failed`・`review_
 
 | guard | 止まる条件（設定 `[project_controller.budget]`、既定） | 人の通知の key |
 |---|---|---|
-| 同じ失敗 | root が同じ理由で `max_same_failure_repeats`（3）回失敗した（最後の人の操作の後で数える） | `same_failure:<署名>` |
+| 同じ失敗 | root が同じ理由で `max_same_failure_repeats`（3）回失敗した（root の失敗の event を、最後の人の操作か同じ失敗からの再開の後で数える。controller が `off` の間の失敗も数える） | `same_failure:<署名>` |
 | TS の案の検証落ち | 判定の案が `max_invalid_decisions`（3）回続けて検証に落ちた | `invalid_proposals:<判断 id>` |
 | 1 日の予算（UTC） | CoS 入力 `max_cos_inputs_per_day`（10）、起票 `max_roots_per_day`（5）、換算費用 `max_usd_per_day`（100.0。USD 相当） | `budget:<種類>:<日>` |
 | TTL | phase `waiting` で外からの応答（cron 以外の wake）が `ttl_secs`（259200 秒＝3 日）来ない | `ttl:<最後の入力の時刻>` |
@@ -108,6 +116,28 @@ wake の種類（`project_wakes.kind`）: `root_done`・`root_failed`・`review_
   daemon は起動しない。
 - 測った値（`agent-docs/progress/2026-11-04-long-horizon/a6/resource.jsonl`）: 本物の TS の判定 1 回の p50 は約 1.5 ms、100 案件を 1 周する時間は約
   0.19 秒で、isolate は 1 個のまま増えない。複数日の実稼働の確認は A9 の pilot で行う。
+
+## 自己改善の累計の上限（ADR 2026-12-16-objective-decision-loop D3）
+
+CoS の自己改善の起票が「予算の内か」は `task_ops::project_budget::self_improvement_within` だけが決める。上の 1 日の予算とは別の量で、
+日で切らない。数える範囲は案件の adopt 由来の集合（`task_core::objective_decisions::adopted_lineage`）で、CoS の `adopt` の判断から作った root、
+その木の子、`task.retry` の後継（CoS の retry も人の retry も。後継の木も）を含む。結び付きの無い root（過去の起票・人の起票）は数えない。
+
+| 欄（`[project_controller.budget]`） | 数える量 | 止まる条件 |
+|---|---|---|
+| `self_improvement_max_usd_total`（USD 相当） | 集合の task の終わった run の換算費用の和（1 日の予算と同じ単価表と `[budget_rates]`） | 和が上限以上。費用不明の run が 1 件でもあれば `usd_unknown` で止まる |
+| `self_improvement_max_attempts`（回） | 集合の root の数（retry の後継 1 つが 1 試行） | 数が上限以上 |
+| `self_improvement_max_concurrent`（件） | 集合の root のうち終端でないもの（draft・ready の後継も含む） | 数が上限以上 |
+
+- 3 量がどれも上限未満のときだけ予算の内。上限ちょうどは内ではない（次の起票で上限を超えるため）。
+- 3 欄は既定値を持たない。どれか 1 つでも書いていなければ `cap_unset` で止まる（費用の上限を置かない選び方は無く、置かないなら
+  大きな値を書く）。0・負・非有限の値は設定エラーで daemon が起きない。値は人が決める（ADR D3 の案 (a)〜(c)。この文書では決めない）。
+- root を `task.retry` で替えても、日が変わっても、費用・試行数は減らない。枠は root が終端（done・failed・cancelled）になると空く。
+- 述語は判定だけで、予算の内でも task・wake・通知・提案・CoS run を作らない（空き枠を埋める仕事は作らない）。起票の門
+  （`task.create`・`task.retry` の CoS の操作）からの呼び出しは unit authz-split が足す。
+- 値を書く・変えるときは、本番 config の `[project_controller.budget]` を人が書き換え、daemon を再起動する。release を戻すときは
+  先に 3 欄を消す（戻した release は知らない欄を読み込みエラーにする）。
+- 今の量を見る画面と API は無い（controller の要約 `budget_limits`・`budget_today` は 1 日の予算だけを出す）。
 
 ## 親の途中評価の checkpoint（ADR 2026-11-22-parent-checkpoint-evaluator）
 
@@ -227,7 +257,7 @@ celerisctl strategy check <file> [--task <id>] [--run <id>] [--workspace-root <d
 
 | 表 | 消す行 | 必ず残す行 |
 |---|---|---|
-| `project_wakes` | 消費済みの `cron` の wake で `wake_keep_secs`（既定 7 日）より古いもの | 未消費の wake、`cron` 以外の wake（同じ失敗の数え・人の変更・TTL が読む） |
+| `project_wakes` | 消費済みの `cron` の wake で `wake_keep_secs`（既定 7 日）より古いもの | 未消費の wake、`cron` 以外の wake（同じ失敗の数え始め・人の変更・TTL が読む） |
 | `project_controller_decisions` | 効果 `none` で `decision_keep_secs`（既定 30 日）より古く、案件ごとの新しい `decision_keep_latest`（既定 256）件の外にあるもの | pending・applied・suppressed・failed の判断、案件の最後の判断（`last_decision_id`）、案件の最初の判断、`pc/resume/%`・`pc/authority-required` の判断 |
 | `script_compare_log` | TS が適用していない行（`applied_by` ≠ `ts`）で `compare_keep_secs`（既定 30 日）より古いもの | TS が適用した行（見回りの違反の根拠） |
 
@@ -269,8 +299,8 @@ archive_dir = "/local/celeris/state/retention-archive"
 ### 2. schema migration の戻し方
 - controller が足した migration は 0111（script の領域）・0112（controller の表）・0113（Roadmap）・0114（authority ledger）で、
   どれも表を足すだけで既存の行を変えない。P2-J は migration を足さない。その後 P4-B が 0115（wake `evidence_changed`）、P4-D が 0117（記録の保持）を足し、N5 は 0118（起票時の承認版と最大 ID を保護する trigger）を足し、SCHEMA_VERSION は 118（0116 は予約のまま未使用）。
-  その後 0128（wake `evaluation_recorded`。`project_wakes` を作り直して行を写し、index と 0118 の trigger を作り直す）を足し、
-  SCHEMA_VERSION は 128。
+  その後 0130（wake `evaluation_recorded`。`project_wakes` を作り直して行を写し、index と 0118 の trigger を作り直す）を足し、
+  SCHEMA_VERSION は 130。
 - 古い binary は新しい schema の DB を開けない（`StoreError::SchemaTooNew`。何も書かずに起動を止める）。down migration は無い。
 - [ ] promote のとき、`promote.sh` が昇格前の写しを `$CELERIS_BACKUPS_DIR` に作り、integrity_check が通ったことをログの
   `backup ok: copied in …, integrity_check ok in …` で確かめる（作れなければ昇格は始まらない）。

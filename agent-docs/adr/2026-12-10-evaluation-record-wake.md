@@ -39,9 +39,9 @@ WU standin-e2e-b の stub の試行（`test-strategy-pivot-stub.sh`）では、�
 3. `is_external_input` は偽にする。評価は controller 自身が `pc/checkpoint/evaluate` で起こしたもので、その結果は外からの入力ではない
    （cron・停滞・`brief:`・`authority-denied:` と同じ扱い。phase `waiting` の TTL を延ばさず、`ttl` の止まりを解かない）。
 4. mode の扱いは他の event 由来の wake と同じ（`accepts_wake` の `from_event = true`）。`shadow`・`enabled` だけで積み、`off`・`dry_run` では積まない。
-5. `project_wakes` の `kind` の CHECK に `evaluation_recorded` を足す migration 0129（`0129_project_wake_evaluation_recorded.sql`）を置く（当初 0128 で置いたが、main の 0128（`work_units.last_checkpoint_run_id` の削除）と番号が重なったので、main への取り込みで 0129 に付け直した）。
+5. `project_wakes` の `kind` の CHECK に `evaluation_recorded` を足す migration 0130（`0130_project_wake_evaluation_recorded.sql`）を置く（当初 0128 で置いたが、main の 0128（`work_units.last_checkpoint_run_id` の削除）と番号が重なったので、main への取り込みで 0129 に付け直し、さらに main の 0129（`objective_decisions`、ADR 2026-12-16-objective-decision-loop）と重なったので、main との同期で 0130 に付け直した）。
    SQLite は CHECK を変えられないので、migration 0115 と同じく表を作り直し、行をそのまま写す（未消費の wake・消費の記録を消さない）。
-   0112 の index `project_wakes_pending` と 0118 の trigger `project_wakes_keep_max`（表と一緒に消える）を作り直す。SCHEMA_VERSION は 128。
+   0112 の index `project_wakes_pending` と 0118 の trigger `project_wakes_keep_max`（表と一緒に消える）を作り直す。SCHEMA_VERSION は 130。
 6. achieved の案件の数え直し（`project_guard::evidence_wake`）には入れない。評価の記録は達成の根拠の失効ではない。
 7. 規則 1d の判断（rule `pc/checkpoint/act`）で timer の無いもの（replan・escalate）は、判断の記録の `next_wake_at` を
    0 秒後にし、次の tick で判定する。秒は `ProjectDecision::next_wake_after`（`crates/task-dispatch/src/project_controller.rs`）が
@@ -82,8 +82,8 @@ WU standin-e2e-b の stub の試行（`test-strategy-pivot-stub.sh`）では、�
   `pc/checkpoint/act` と `pc/review-failed/strategy-next` が判断され、試行 2 の root が起票される: 同 file の
   `goal_loop_eval_wake_review_failed_pivot_without_cron_launches_attempt_2`（評価の wake が act の判断に消費され、act の後の
   tick で起票される）。既存の `goal_loop_strategy_root_pivot_review_failed_*` は、`pc/no-progress` が手順 8 の内に出る形に直した。
-- migration 0128 は schema 127 の `project_wakes` の行を残し、`evaluation_recorded` の行を入れられる。`project_wakes_keep_max` が残る:
-  `crates/task-core/src/store/project_wake_migration_tests.rs` の `migration_0128_keeps_wake_rows_and_accepts_evaluation_recorded`。
+- migration 0130 は schema 129 の `project_wakes` の行を残し、`evaluation_recorded` の行を入れられる。`project_wakes_keep_max` が残る:
+  `crates/task-core/src/store/project_wake_migration_tests.rs`（schema 129 の DB に 0130 だけを当てる試験）。
 - `events` は書き換えない（追記専用）。wake は派生のまま（I2）。
 
 ## 本番への影響

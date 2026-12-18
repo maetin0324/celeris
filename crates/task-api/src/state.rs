@@ -115,10 +115,8 @@ pub(crate) struct Inner {
     pub(crate) secret_usage: HashMap<String, Vec<crate::types::SecretUse>>,
     /// ADR-0033 D6（GUI 監査対応 Phase 29）: `[memory] dir`。`None` なら `GET /org/{id}/memory` は 409。
     pub(crate) memory_dir: Option<std::path::PathBuf>,
-    /// ADR-0037 D2（Phase 39）: `[notify] discord_webhook_secret`。
-    pub(crate) notify_secret_id: String,
-    /// ADR-0037 D3: `[notify] web_base_url`。
-    pub(crate) notify_web_base_url: Option<String>,
+    /// `[notify]`（`crate::NotifySettings` の集約の時刻を読んだもの）。
+    pub(crate) notify: NotifyState,
     /// ADR-0040 D6（Phase 48）: `[selfdeploy] releases_dir` を読む係（celeris が渡す）。`None` なら
     /// `GET /releases` は空、`POST /releases/{sha12}/promote` は 409。
     pub(crate) releases: Option<crate::releases::SharedReleaseSource>,
@@ -164,6 +162,7 @@ impl ApiState {
         settings: ApiSettings,
         daemon: watch::Receiver<Option<DaemonSnapshot>>,
     ) -> Result<Self, ApiError> {
+        let notify = NotifyState::new(settings.notify.clone())?;
         let store = SqliteStore::open_with(
             &settings.db_path,
             StoreOptions {
@@ -201,8 +200,7 @@ impl ApiState {
             secrets_dir: settings.secrets_dir,
             secret_usage: settings.secret_usage,
             memory_dir: settings.memory_dir,
-            notify_secret_id: settings.notify_secret_id,
-            notify_web_base_url: settings.notify_web_base_url,
+            notify,
             releases: settings.releases,
             integration_releases_dir: settings.integration_releases_dir,
             release: settings.release,
@@ -481,4 +479,31 @@ fn detect_db_mount(db_path: &std::path::Path) -> Option<task_core::mountinfo::Mo
     let target = dir.canonicalize().ok()?;
     let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
     task_core::mountinfo::mount_info_for(&mountinfo, &target)
+}
+
+/// `[notify]` の API が読む欄（`crate::NotifySettings` の `digest_schedule` を読んだもの）。
+#[derive(Debug, Clone)]
+pub(crate) struct NotifyState {
+    /// ADR-0037 D2（Phase 39）: `[notify] discord_webhook_secret`。
+    pub(crate) secret_id: String,
+    /// ADR-0037 D3: `[notify] web_base_url`。
+    pub(crate) web_base_url: Option<String>,
+    /// ADR 2026-12-16-objective-decision-loop 付記 A12-6: `[notify] digest_schedule`（受信箱の `digest_at`）。
+    pub(crate) digest_schedule: task_core::cron::CronSchedule,
+}
+
+impl NotifyState {
+    fn new(settings: crate::NotifySettings) -> Result<Self, ApiError> {
+        let digest_schedule = settings
+            .digest_schedule
+            .parse::<task_core::cron::CronSchedule>()
+            .map_err(|e| {
+                ApiError::DigestSchedule(format!("{:?}: {e}", settings.digest_schedule))
+            })?;
+        Ok(Self {
+            secret_id: settings.secret_id,
+            web_base_url: settings.web_base_url,
+            digest_schedule,
+        })
+    }
 }

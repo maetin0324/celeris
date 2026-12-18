@@ -1,4 +1,4 @@
--- Migration 129 (schema_version=129): ADR 2026-12-10-evaluation-record-wake。wake の種類 `evaluation_recorded` を足す。
+-- Migration 130 (schema_version=130): ADR 2026-12-10-evaluation-record-wake。wake の種類 `evaluation_recorded` を足す。
 --
 -- 案件の root に親の途中評価の最終の記録（`parent-evaluation/<判断の id>.json`）が書かれたとき、controller を起こす。
 -- SQLite は CHECK を変えられないので、migration 0115 と同じく表を作り直す。行（未消費の wake・消費の記録）は

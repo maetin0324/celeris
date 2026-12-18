@@ -139,3 +139,27 @@ retry・review 差し戻しの再 run が同じ後続を再宣言しても 1 件
   `created` に `worker_run` が載ることを確かめられる。
 - 既存の案件の無い後続（01M3SPN8H05… など）は全て終端なので救済は不要。今後同じものができたら
   `PATCH /tasks/{id}` に `{"project_id": "<id>"}`（D7）。
+
+## 付記 2026-12-16: 人が頼んだ宣言だけを下書きにし、ほかは root の提案に残す
+
+[ADR 2026-12-16-objective-decision-loop](2026-12-16-objective-decision-loop.md) D1。worker への指示は「人が後続の起票を頼んだ場合」に
+限っていたが、daemon は頼まれたかを確かめずに全ての宣言を `draft` にしていた。`draft` は受信箱の「下書きの受け入れ」になるので、
+worker の提案が人への「起票するか」の問いに変わっていた。D1 の「1 件ずつ作る」と「終わり方に依らない理由」は、次のとおり改める。
+
+- **下書きにする条件**: run の task に、人が後続の起票を頼んだ記録があるとき（`task_ops::followup::person_asked_for_followups`）。
+  記録は次のどちらか。どちらも、文に「後続を起票」の指示（「後続の task を起票」「後続として起票」「file follow-up」など、決まった語の照合。
+  同じ文に「起票しない」「起票は不要」「起票するか」などがあれば数えない）があるものだけを数える。
+  1. その task の comment のうち、人が書いたもの（`author_kind = human`）か、CoS が人の発言を引用して書いたもの
+     （`cos_operations` の `comment.create` の行に `instructed_by` がある）。
+  2. その task か祖先の task の objective のうち、人が作った task（`created.created_by` が `human:`）か、CoS が人の発言を引用して
+     起票した task（`task.create` の行に `instructed_by` がある）のもの。計画から daemon が作った子の objective は planner の文なので数えない。
+  CoS だけの判断、外部 operator、MCP、worker、daemon の文は人の依頼ではない。run の外の `celerisctl add` で作った task は `created_by` が
+  `daemon` なので、objective ではなく comment で頼む。
+- **条件を満たすとき**: D1〜D5 は今までどおり（案件と repos の継承、`draft`、重複の抑止、出自）。「下書きの受け入れ」に出る。
+- **条件を満たさないとき**: task を作らない。宣言の件名を 1 件ずつ root の events に `WorkerProgress` で残し（event の種類・表・列は
+  足さない）、root の完了の事実（`task_ops::root_done`）の「提案」に `followups.json <番号>. <件名>` として出す。CoS が目的ごとに判断する
+  材料で、人の TODO ではない。run の task の進行には、作らなかった件数・root の id・本文の在りかを 1 行残す。宣言の本文は
+  `followups.<run_id>.applied.json` に残る。同じ件名の再宣言は、完了の事実では 1 回だけ出る。
+- 文の照合が依頼を読み落とした場合、宣言は消えずに提案として CoS に届く。task を作る側に倒す分岐は置かない。
+- 1 run の上限 20 件、lease の確認、対話 run と planner run を読まないことは変えない。
+- 無条件の下書き化は残していない（切替の設定も無い）。

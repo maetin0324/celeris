@@ -158,6 +158,50 @@ fn a_worker_can_declare_its_done_result_as_a_proposal() {
     assert_eq!(declared_kind(None), report::ReportKind::Result);
 }
 
+/// ADR 2026-12-16-objective-decision-loop D1（守りの試験。`report.kind = proposal` の扱いは変えていない）:
+/// worker が提案と名乗った結果の報告は、受信箱の待ちにも通知にも出ない。普通の結果の報告は同じ取り込みで通知になる。
+#[test]
+fn decision_loop_root_done_proposal_reports_reach_neither_inbox_nor_notices() {
+    let store = store_with_org();
+    let now = OffsetDateTime::now_utc();
+    let record = |result: &Result<RunOutcome, AdapterError>, declared: Option<&str>| {
+        // 通知になるのは秘書レベル（level 0）の報告だけなので、秘書の task にする。
+        let mut task = task(Some("secretary"), Some(ProjectId::new()));
+        task.status = Status::Done;
+        store.insert(&task).expect("insert");
+        let terminal = terminal_report(result).expect("terminal");
+        record_run_report(store.as_ref(), &task, "run-1", &terminal, declared, now)
+            .expect("record")
+            .expect("some")
+    };
+    let proposal = record(&done("次は A を起票するとよい"), Some("proposal"));
+    assert_eq!(proposal.kind, report::ReportKind::Proposal);
+    let result = record(&done("A を直した"), None);
+
+    task_ops::notify_feed::sync_notifications(store.as_ref(), OffsetDateTime::now_utc())
+        .expect("sync");
+    let key = |r: &Report| format!("report:{}", r.id);
+    let known = store
+        .notice_sources_known(&[key(&proposal), key(&result)])
+        .expect("known");
+    assert!(known.contains(&key(&result)), "取り込みは動いている");
+    assert!(!known.contains(&key(&proposal)), "提案は通知にならない");
+
+    let ctx = task_ops::view::ViewContext {
+        workspace_roots: task_core::local_machine::WorkspaceRoots::new(
+            std::path::PathBuf::from("/tmp/workspaces"),
+            None,
+        ),
+        retry_backoff_base: std::time::Duration::from_secs(10),
+        retry_backoff_max: std::time::Duration::from_secs(300),
+        max_requeues: 5,
+        clusters: Default::default(),
+    };
+    let inbox = task_ops::human_inbox::human_inbox(store.as_ref(), None, &ctx, now, &|_, _| vec![])
+        .expect("inbox");
+    assert!(inbox.items.is_empty(), "{:?}", inbox.items);
+}
+
 /// 監査 M-6（Phase 27）: 対話用タスク（人への返事）は報告を作らない。
 #[test]
 fn a_conversation_task_produces_no_report() {

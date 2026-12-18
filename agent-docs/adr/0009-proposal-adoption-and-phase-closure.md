@@ -66,3 +66,15 @@ P-12（`evidence[]` の各フィールドを任意に）は実装済みではな
 ## Phase 4 / Phase 6 の締め（実施結果）
 
 本 ADR 作成時点で実施した内容と結果は `docs/PROGRESS.md` の「Phase 4/6 受け入れの締め（2026-09-14）」節に記す。
+
+## 付記（2026-12-16、task 01M9ZQHKGB3RZC2ZCRK17XGM0V、[ADR 2026-12-16-objective-decision-loop](2026-12-16-objective-decision-loop.md) D1）
+
+この ADR は、進捗の「提案」節に積み上がった提案を人がまとめて採否する形を記録した。以後はその形を続けない。
+
+- 提案は無くてよい（無ければ `なし`）。進捗の `## 提案` は CoS が目的ごとに採否・継続・終了を判断する材料で、人の TODO ではない。
+  提案は人の採否待ちとして積まず、後続 root・人への「起票するか」の問いにもしない。採否（統合・採用・条件付き保留・棄却・終了）と
+  理由・再評価条件は案件 CoS が目的ごとの判断の記録に残す（ADR 2026-12-16-objective-decision-loop D2）。
+- 提案を書くときは 1 件ごとに 1 行目に対象の目的（`objective_key`。無ければ元の障害か受け入れ条件の番号）を書く。
+- 人が決めるのは、人限定の操作・権限と予算の拡張・本番の設定と昇格・外部公開・重要な方針変更だけで、その問いは
+  ADR 2026-12-16-objective-decision-loop D5 の必須欄を揃えて届く。D1 の P-34（LLM 込みの確認の担当）は変えない。
+- 規則の正本は `CLAUDE.md` の 2 か所と [`guides/progress-files.md`](../guides/progress-files.md)（[ADR-0128](0128-docs-layout.md) D3 の付記）。

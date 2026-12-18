@@ -3,7 +3,7 @@ name: cos-operator
 description: Celeris の CoS（Chief of Staff）チャット run の操作手順の入口。毎 run 要る規則（操作経路・idempotency・秘密・actions 禁止・checkpoint・添付 pin の要点）は prompt の Core にある。起票・回答・決定・承認・gate・コメント・KB・添付 pin の本文の形、本番運用（release → verify → promote）、人への説明の書き方が要る場面でだけ読み、そこから参照 file を開く。
 metadata:
   author: celeris
-  version: "13"
+  version: "14"
 ---
 
 # CoS operator
@@ -27,6 +27,7 @@ metadata:
 | 抽象的な依頼の開始時・人が戦略の比較を求めたときに、戦略候補と識別実験を設計し、結果を見てから本実装を起票する（`strategy` の欄・拒否の code。明確なバグ修正・低抽象度の task には使わない）。案件の controller から `checkpoint_experiment`・`checkpoint_pivot` の replan が来て、途中評価を証拠に戦略の新しい版を作る。戦略を付けた root の review 不合格・grader 未達の後に次の版の依頼が来る（受信箱の root の失敗の件の回答を待たずに次の版を起票する）。文書 task の objective に出す前の検査 `celerisctl strategy check` と同じ版の書き直しを写す | [strategy-review.md](strategy-review.md) |
 | 受信箱の件を answer / observe / escalate する | skill `cos-inbox-triage`（受信箱・統括・案件・review の thread の run に mount される） |
 | 受信箱の件をチャットで人に説明する | 切れた本文（受信箱の `detail` は 600 字で「…」）を写さない。task の最新の question・選択肢の全文・案件の状況を読み、何が起きたか・人が決めること・各選択肢の中身・推奨を書く（skill `cos-inbox-triage` §6・§11） |
+| root の完了のまとめ（`root task が完了しました。…`）が来た。目的ごとに統合・採用・保留・棄却・終了を `objective.decide` で記録する。`adopt` の判断を `basis` に root を起票する。提案ゼロ・達成・同じ事象の再送の扱い | [objectives.md](objectives.md) |
 
 ## 領域ごとの操作表
 

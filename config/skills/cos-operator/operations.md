@@ -87,6 +87,7 @@ curl -sS -X POST "$API/api/v1/cos/operations" -H "Authorization: Bearer $CELERIS
 | 許可の範囲を確かめる | `POST /api/v1/projects/<id>/authority/check` | authority.check | `{"action_class":"production","scope":{"kind":"project","ref":"<案件 id>"},"question_key":"…"}`。`allow`・`reason`・`source`（人の発言の id）・`source_excerpt`・`answered`（その問いへの人の答え）。人に許可を聞く前に必ず読み、答えがあれば聞き直さず根拠を示す |
 | 許可を提案する | `POST /api/v1/projects/<id>/authority/proposals` | authority.grant_propose | `{"question_key":"…","scope":{…},"action_class":"…","source":{"kind":"human_message","ref":"<人の発言の id>"},"expires_at":"…","budget":n,"note":"…"}`。根拠は人の発言だけ。同じ key は 1 回だけ通知、答えの後・既に許可がある時は 409。許可そのものは人だけが作る。全案件に効く定型の代答（分類 `job_wait_extend` など）は `{id}` を `global`、`scope` を `{"kind":"global","ref":"*"}` にする（global の台帳。`production` などは 422）。期限・task を限らない人の指示はこれで 1 度確かめる |
 | 許可を取り消す | `POST /api/v1/projects/<id>/authority/grants/<g>/revoke` | authority.grant_revoke | `{"reason":"…"}`（省略可）。`<id>` は行の台帳（global の行は `global`） |
+| 目的ごとの判断を記録する | `POST /api/v1/objectives/decide` | objective.decide | `{"project_id":"<案件 ID>","objective_key":"goal:<root の先頭 12 字>","kind":"adopt","reason":"…","reevaluate_when":{"kind":"deadline","value":"<RFC 3339>"},"refs":["<task id>"],"fingerprints":["proposal:<task の先頭 12 字>:p1"]}`。kind は `integrate`・`adopt`・`hold`（`reevaluate_when` 必須）・`reject`・`close`。案件 CoS は自分の案件だけ（他は 403 `objective_decision_forbidden`）、統括・review thread は `project_id` の案件。追記専用で訂正は新しい判断。`decided_by`・`run_id`・`human_epoch` は書けない（[objectives.md](objectives.md)） |
 | 永続の認可の追加 | `POST /api/v1/standing-rules` | standing_rule.create | `{"rule":"…","node_id":"…"}`（node_id 省略で全員向け）。人の決定で CoS にも許可 |
 | 永続の認可の削除 | `DELETE /api/v1/standing-rules/<id>` | standing_rule.delete | body なし。無ければ 404 |
 | 文書リポジトリの用意 | `POST /api/v1/projects/<id>/docs/init` | docs.init | body は `{}`。外部効果（git）扱い: pending → applied、再送は再実行しない |
@@ -217,6 +218,11 @@ CoS も上の表の `PATCH /api/v1/tasks/<id>`（task.update）で同じ修復�
 
 失敗・blocked の task を直す修正を起票するときは `"unblocks":["<待っている task の ID>"]` を付ける。
 修正を含む release が昇格すると、待っている failed の task は Celeris が 1 度だけ reopen する（手で reopen しない）。
+
+`instructed_by` の無い root（`parent` なし、`project_id` あり）の起票と `task.accept` は、要求の最上位に `basis` を付け、`refs` に
+`{"kind":"decision","id":"<その案件の adopt の判断の id>"}` をちょうど 1 つ入れる（ADR 2026-12-16-objective-decision-loop D4。
+[objectives.md](objectives.md)）。無ければ 422 `root_launch_needs_adopt`、案件の自己改善の累計の上限を超えると 422
+`self_improvement_budget_exceeded`、`launch_root` の許可も人の引用も無ければ 422 `root_launch_requires_human`。どれも task は作られない。
 
 `acceptance` の要素: `{"type":"reviewer","text":"…"}`・`{"type":"command","cmd":"…","expect_exit":0}`・
 `{"type":"artifact_exists","name":"…"}`・`{"type":"knowledge_page","path":"…"}`・`{"type":"human","text":"…"}`。

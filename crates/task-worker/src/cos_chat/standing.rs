@@ -22,7 +22,7 @@ pub const POLICY_MAX: usize = 800;
 pub const TOTAL_MAX: usize = ROLE_MAX + POLICY_MAX + GRANTS_MAX + USER_MAX + MEMORY_MAX + KB_MAX;
 
 /// D5: what a person keeps and how CoS answers the rest, readable without opening the skill.
-pub const TRIAGE_POLICY: &str = "### 受信箱の一次対応の方針 (policy 14 の要点。詳細は skill cos-inbox-triage)\n\
+pub const TRIAGE_POLICY: &str = "### 受信箱の一次対応の方針 (policy 15 の要点。詳細は skill cos-inbox-triage)\n\
 人に残す件（to=human。Discord に送る）: credential の入力（login・TOTP・OAuth）／承認（grant・予算・\
 node-h の枠）を超える予算と資源／task・案件の目的や受け入れ条件の変更／credential とセキュリティの境界（秘密・権限・\
 sandbox の緩和・恒久の認可）／本番 config の変更／有料の追加試行／研究上の判断（評価条件・凍結した評価）／health の指摘\
@@ -111,7 +111,10 @@ fn grants_section(standing: &CosStandingContext) -> Rendered {
          答えに grant の id と人の発言の出典を書く。\n",
     );
     if standing.grants.is_empty() {
-        text.push_str("- （生きている grant は無い。任された範囲の件も人に確かめる）\n");
+        text.push_str(
+            "- （生きている grant は無い。目的・委任・予算の内の起票は `objective.decide` と `basis` で判断する。\
+             人限定の件だけ人に回す）\n",
+        );
         return Rendered {
             text,
             items: 0,

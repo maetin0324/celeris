@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 
 use task_core::{Delivery, DeliveryState, Event, Status, Task, TaskId};
 
+pub mod objectives;
+pub use objectives::{ObjectiveFacts, ObjectiveInputs, read_objectives};
+
 /// D2: root 完了まとめの対象か。done で、`parent_id` が無く、木の子でなく、support task でない。
 pub fn is_root_done(task: &Task) -> bool {
     task.status == Status::Done
@@ -50,15 +53,39 @@ pub struct PhaseFact {
     pub head: String,
 }
 
-/// 進捗ファイルの節の有無（D4）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// 受け入れ条件 1 件の達成と証拠（ADR 2026-12-16-objective-decision-loop D1）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CriterionFact {
+    /// 条件の番号（`Task.acceptance` の添字、`review_verdict.criterion_idx`）。
+    pub idx: usize,
+    /// 条件の文（`Task.acceptance[idx].text`。task に無い番号の判定なら空）。
+    pub text: String,
+    /// check の種類（`Check` の serde の `type` の名前。`command`・`reviewer` など。task に無い番号の判定なら `None`）。
+    pub check: Option<String>,
+    /// 最後の判定（`review_verdict`）。判定の記録が無ければ `None`。
+    pub pass: Option<bool>,
+    /// command の check の結果（最後の `review_command_checked`。例「exit 0、期待 0」）。
+    pub command: Option<String>,
+    /// reviewer の verdict の 1 行目（最後の `review_verdict.reason`）。
+    pub verdict: Option<String>,
+}
+
+/// 進捗ファイルの提案 1 件（番号と 1 行目）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalFact {
+    pub number: usize,
+    pub first_line: String,
+}
+
+/// 進捗ファイルの節（D4、ADR 2026-12-16-objective-decision-loop D1）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProgressSections {
     /// 「## 本番への移行」節があり、本文が「なし」「不要」だけではない（人が本番で手を動かす必要がある）。
     pub migration_required: bool,
-    /// 「## 未解決事項」節に中身がある。
-    pub has_unresolved: bool,
-    /// 「## 提案」節に中身がある。
-    pub has_proposal: bool,
+    /// 「## 未解決事項」節の空でない行（「なし」だけなら空）。
+    pub unresolved: Vec<String>,
+    /// 「## 提案」節の項目（「なし」だけ・節が無いなら空。提案ゼロは正常）。
+    pub proposals: Vec<ProposalFact>,
 }
 
 /// `collect` の入力。読み出しは呼び出し側が行う。
@@ -70,6 +97,8 @@ pub struct RootDoneInputs<'a> {
     pub children: &'a [ChildFact],
     /// 統合 commit の tree から読んだ、この task の進捗ファイルの本文（無ければ `None`）。
     pub progress_markdown: Option<&'a str>,
+    /// 目的ごとの判断の材料（`read_objectives`。案件の無い root と、まとめの投稿を作らない読みは `None`）。
+    pub objectives: Option<&'a ObjectiveInputs>,
 }
 
 /// D4: 決定的に集めた「完了の事実」。
@@ -90,12 +119,16 @@ pub struct RootDoneFacts {
     pub delivery_skipped: Option<String>,
     /// 成果物の path（`artifact_produced`、出現順・重複なし）。
     pub artifacts: Vec<String>,
-    /// 受け入れ条件ごとの最後の判定（`review_verdict`、条件番号の昇順）。
-    pub acceptance: Vec<(usize, bool)>,
+    /// 受け入れ条件ごとの達成と証拠（`Task.acceptance` の全件と、task に無い番号の判定。番号の昇順）。
+    pub acceptance: Vec<CriterionFact>,
     /// 進捗ファイルの節（`None` は進捗ファイルが読めなかった）。
     pub progress: Option<ProgressSections>,
+    /// 人の依頼が無いので task にしなかった `followups.json` の宣言の件名（出現順・同じ件名は 1 回。ADR-0098 付記）。
+    pub followup_proposals: Vec<ProposalFact>,
     /// 参考: worker の最後の完了申告（`done: ` を外したもの）。単独の根拠にしない。
     pub worker_outcome: Option<String>,
+    /// 目的ごとの判断（ADR 2026-12-16-objective-decision-loop D2・D3。`objectives::judge`）。材料が無ければ `None`。
+    pub objectives: Option<ObjectiveFacts>,
 }
 
 /// D4: DB の行と進捗ファイルだけから事実を集める（純粋関数）。
@@ -105,9 +138,33 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
     let mut integration_commit = None;
     let mut delivery_skipped = None;
     let mut artifacts: Vec<String> = Vec::new();
-    let mut verdicts: BTreeMap<usize, bool> = BTreeMap::new();
+    let mut criteria: BTreeMap<usize, CriterionFact> = task
+        .acceptance
+        .iter()
+        .enumerate()
+        .map(|(idx, c)| {
+            let fact = CriterionFact {
+                idx,
+                text: c.text.clone(),
+                check: check_type_name(&c.check),
+                pass: None,
+                command: None,
+                verdict: None,
+            };
+            (idx, fact)
+        })
+        .collect();
     let mut worker_outcome = None;
+    let mut followup_proposals: Vec<ProposalFact> = Vec::new();
     for (_, event) in inputs.events {
+        if let Some(title) = crate::followup::proposed_title(event).map(str::trim)
+            && !followup_proposals.iter().any(|p| p.first_line == title)
+        {
+            followup_proposals.push(ProposalFact {
+                number: followup_proposals.len() + 1,
+                first_line: title.to_string(),
+            });
+        }
         match event {
             Event::PhaseIntegrated { phase, head, .. } => phases.push(PhaseFact {
                 phase: phase.clone(),
@@ -131,9 +188,31 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
             Event::ReviewVerdict {
                 criterion_idx,
                 pass,
+                reason,
                 ..
             } => {
-                verdicts.insert(*criterion_idx, *pass);
+                let c = criterion_at(&mut criteria, *criterion_idx);
+                c.pass = Some(*pass);
+                c.verdict = reason
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .map(str::to_string);
+            }
+            Event::ReviewCommandChecked {
+                criterion_idx,
+                expect_exit,
+                exit,
+                timed_out,
+                ..
+            } => {
+                let got = match (exit, timed_out) {
+                    (_, true) => "timeout".to_string(),
+                    (Some(code), false) => format!("exit {code}"),
+                    (None, false) => "exit 不明".to_string(),
+                };
+                criterion_at(&mut criteria, *criterion_idx).command =
+                    Some(format!("{got}、期待 {expect_exit}"));
             }
             Event::WorkerFinished {
                 outcome,
@@ -153,7 +232,7 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
             .filter(|d| d.state == DeliveryState::Ready && d.release.is_some())
             .map(|d| d.head.clone());
     }
-    RootDoneFacts {
+    let mut facts = RootDoneFacts {
         task_id: task.id,
         title: task.title.clone(),
         objective: task.objective.clone(),
@@ -165,10 +244,35 @@ pub fn collect(inputs: RootDoneInputs<'_>) -> RootDoneFacts {
         delivery_state: inputs.delivery.map(|d| d.state),
         delivery_skipped,
         artifacts,
-        acceptance: verdicts.into_iter().collect(),
+        acceptance: criteria.into_values().collect(),
         progress: inputs.progress_markdown.map(progress_sections),
+        followup_proposals,
         worker_outcome,
-    }
+        objectives: None,
+    };
+    facts.objectives = inputs.objectives.map(|m| objectives::judge(m, &facts));
+    facts
+}
+
+/// check の種類の名前。`Check` の serde の tag（`type`）をそのまま使い、名前の表をここに持たない。
+fn check_type_name(check: &task_core::Check) -> Option<String> {
+    serde_json::to_value(check)
+        .ok()?
+        .get("type")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// task に無い番号の判定も行にする（条件の文と check の種類は空）。
+fn criterion_at(criteria: &mut BTreeMap<usize, CriterionFact>, idx: usize) -> &mut CriterionFact {
+    criteria.entry(idx).or_insert_with(|| CriterionFact {
+        idx,
+        text: String::new(),
+        check: None,
+        pass: None,
+        command: None,
+        verdict: None,
+    })
 }
 
 /// 進捗ファイルの front matter の `tasks:` に `task_id` があるか（D4: 統合 commit の tree から進捗ファイルを引く）。
@@ -225,11 +329,59 @@ pub fn progress_sections(markdown: &str) -> ProgressSections {
             .unwrap_or_default()
     };
     let migration = body("本番への移行");
+    let unresolved = body("未解決事項");
     ProgressSections {
         migration_required: !migration.is_empty() && !is_none_note(&migration),
-        has_unresolved: !body("未解決事項").is_empty() && !is_none_note(&body("未解決事項")),
-        has_proposal: !body("提案").is_empty() && !is_none_note(&body("提案")),
+        unresolved: if is_none_note(&unresolved) {
+            Vec::new()
+        } else {
+            unresolved
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| l.trim_end().to_string())
+                .collect()
+        },
+        proposals: proposal_items(&body("提案")),
     }
+}
+
+/// 「## 提案」の本文の項目（番号と 1 行目）。項目は行頭の `N.`・`N)`・`-`・`*`（番号の無い項目は出現順の番号）。
+/// 項目の記号が無い本文は 1 件の提案とみなす。空・「なし」だけなら空（提案ゼロは正常）。
+fn proposal_items(body: &str) -> Vec<ProposalFact> {
+    if body.is_empty() || is_none_note(body) {
+        return Vec::new();
+    }
+    let mut items: Vec<ProposalFact> = Vec::new();
+    for line in body.lines() {
+        let numbered = line
+            .split_once(['.', ')'])
+            .filter(|(n, rest)| {
+                !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && rest.starts_with(' ')
+            })
+            .and_then(|(n, rest)| Some((n.parse::<usize>().ok()?, rest)));
+        let item = match numbered {
+            Some((n, rest)) => Some((n, rest)),
+            None => line
+                .strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))
+                .map(|rest| (items.len() + 1, rest)),
+        };
+        if let Some((number, rest)) = item {
+            items.push(ProposalFact {
+                number,
+                first_line: rest.trim().to_string(),
+            });
+        }
+    }
+    if items.is_empty()
+        && let Some(first) = body.lines().map(str::trim).find(|l| !l.is_empty())
+    {
+        items.push(ProposalFact {
+            number: 1,
+            first_line: first.to_string(),
+        });
+    }
+    items
 }
 
 /// 節の本文が「なし」「不要」だけか（箇条書きの記号・句点・括弧の補足は無視する）。
@@ -297,10 +449,132 @@ fn integration_line(facts: &RootDoneFacts) -> String {
 }
 
 fn migration_line(facts: &RootDoneFacts) -> &'static str {
-    match facts.progress {
+    match &facts.progress {
         Some(p) if p.migration_required => "あり（進捗ファイルの『本番への移行』を見る）",
         Some(_) => "なし",
         None => "不明（進捗ファイルなし）",
+    }
+}
+
+/// 進捗の未解決事項を facts に写す行数の上限（残りは進捗ファイルを見る）。
+const UNRESOLVED_LINES: usize = 12;
+
+fn verdict_label(pass: Option<bool>) -> &'static str {
+    match pass {
+        Some(true) => "合格",
+        Some(false) => "不合格",
+        None => "判定の記録なし",
+    }
+}
+
+/// ADR 2026-12-16-objective-decision-loop D1: 受け入れ条件ごとに番号・条件の文・合否・証拠
+/// （check の種類と command の結果、reviewer の verdict の 1 行目）。
+fn acceptance_lines(out: &mut String, facts: &RootDoneFacts) {
+    if facts.acceptance.is_empty() {
+        out.push_str("達成条件: 記録なし\n");
+        return;
+    }
+    out.push_str("達成条件（受け入れ条件ごと）:\n");
+    for c in facts.acceptance.iter().take(LIST_MAX) {
+        let text = if c.text.trim().is_empty() {
+            "（条件の文なし）".to_string()
+        } else {
+            excerpt(&c.text, OUTCOME_CHARS)
+        };
+        out.push_str(&format!("- {} {}: {text}\n", c.idx, verdict_label(c.pass)));
+        let kind = match (c.check.as_deref(), &c.command) {
+            (Some(kind), _) => kind,
+            (None, Some(_)) => "command",
+            (None, None) => "check 不明",
+        };
+        let mut evidence = match &c.command {
+            Some(result) => format!("{kind}（{result}）"),
+            None => kind.to_string(),
+        };
+        if let Some(v) = &c.verdict {
+            evidence.push_str(&format!("。判定: {}", excerpt(v, OUTCOME_CHARS)));
+        }
+        out.push_str(&format!("  証拠: {evidence}\n"));
+    }
+}
+
+fn joined_indices(facts: &RootDoneFacts, pass: Option<bool>) -> String {
+    facts
+        .acceptance
+        .iter()
+        .filter(|c| c.pass == pass)
+        .map(|c| c.idx.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// D1: 未達点（不合格の条件・判定の記録が無い条件・進捗の未解決事項の抜粋）。どれも無ければ「なし」。
+fn unmet_lines(out: &mut String, facts: &RootDoneFacts) {
+    let failed = joined_indices(facts, Some(false));
+    let unjudged = joined_indices(facts, None);
+    let unresolved = facts.progress.as_ref().map(|p| p.unresolved.as_slice());
+    if failed.is_empty() && unjudged.is_empty() && unresolved.is_some_and(<[String]>::is_empty) {
+        out.push_str("未達点: なし\n");
+        return;
+    }
+    out.push_str("未達点:\n");
+    if !failed.is_empty() {
+        out.push_str(&format!("- 不合格の条件: {failed}\n"));
+    }
+    if !unjudged.is_empty() {
+        out.push_str(&format!("- 判定の記録が無い条件: {unjudged}\n"));
+    }
+    match unresolved {
+        None => out.push_str("- 未解決事項: 不明（進捗ファイルなし）\n"),
+        Some([]) => {}
+        Some(lines) => {
+            out.push_str("- 未解決事項（進捗の抜粋）:\n");
+            for line in lines.iter().take(UNRESOLVED_LINES) {
+                let indent = line.len() - line.trim_start().len();
+                out.push_str(&format!(
+                    "  {}{}\n",
+                    &line[..indent],
+                    excerpt(line, OUTCOME_CHARS)
+                ));
+            }
+            if lines.len() > UNRESOLVED_LINES {
+                out.push_str(&format!(
+                    "  …（残り {} 行は進捗ファイルの『未解決事項』）\n",
+                    lines.len() - UNRESOLVED_LINES
+                ));
+            }
+        }
+    }
+}
+
+/// D1: 進捗の提案（番号と 1 行目）と、task にしなかった `followups.json` の件名。提案ゼロは「提案: なし」（正常）。
+/// CoS が目的ごとに判断する材料で、人の TODO ではない。
+fn proposal_lines(out: &mut String, facts: &RootDoneFacts) {
+    let progress = facts.progress.as_ref().map(|p| p.proposals.as_slice());
+    let followups = facts.followup_proposals.as_slice();
+    match progress {
+        None if followups.is_empty() => {
+            out.push_str("提案: 不明（進捗ファイルなし）\n");
+            return;
+        }
+        Some([]) if followups.is_empty() => {
+            out.push_str("提案: なし\n");
+            return;
+        }
+        None => out.push_str("提案（進捗の提案は不明。進捗ファイルなし）:\n"),
+        Some(_) => out.push_str("提案:\n"),
+    }
+    for (source, items) in [
+        ("", progress.unwrap_or_default()),
+        ("followups.json ", followups),
+    ] {
+        for item in items.iter().take(LIST_MAX) {
+            out.push_str(&format!(
+                "- {source}{}. {}\n",
+                item.number,
+                excerpt(&item.first_line, OUTCOME_CHARS)
+            ));
+        }
     }
 }
 
@@ -349,25 +623,11 @@ pub fn facts_block(facts: &RootDoneFacts, base_url: Option<&str>) -> String {
             out.push_str(&format!("- {a}\n"));
         }
     }
-    if facts.acceptance.is_empty() {
-        out.push_str("受け入れ判定: 記録なし\n");
-    } else {
-        let parts: Vec<String> = facts
-            .acceptance
-            .iter()
-            .map(|(i, pass)| format!("{i}:{}", if *pass { "合格" } else { "不合格" }))
-            .collect();
-        out.push_str(&format!("受け入れ判定: {}\n", parts.join(" ")));
-    }
+    acceptance_lines(&mut out, facts);
     out.push_str(&format!("本番への移行: {}\n", migration_line(facts)));
-    if let Some(p) = facts.progress {
-        if p.has_unresolved {
-            out.push_str("未解決事項: あり\n");
-        }
-        if p.has_proposal {
-            out.push_str("提案: あり\n");
-        }
-    }
+    unmet_lines(&mut out, facts);
+    proposal_lines(&mut out, facts);
+    objectives::objective_lines(&mut out, facts.objectives.as_ref());
     if let Some(o) = &facts.worker_outcome {
         out.push_str(&format!(
             "\n（参考・worker の申告）{}\n",

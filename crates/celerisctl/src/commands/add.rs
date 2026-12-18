@@ -212,7 +212,10 @@ pub(crate) fn cos_body(args: AddArgs) -> Result<serde_json::Value, CliError> {
 }
 
 /// ADR-0098 D6: worker の run の中で daemon の DB（`CELERIS_RUN_DB`）に向けた `add` は **DB を開かず**、spec を
-/// その run の `followups.json` に追記する。run の終わりに daemon が run の task の案件・リポジトリで `draft` として作る。
+/// その run の `followups.json` に追記する。run の終わりに daemon がこの宣言を読む。run の task に人が後続の起票を
+/// 頼んだ記録（人の comment、人の発言を取り次いだ CoS の comment、人が書いた task の objective）があるときだけ、
+/// run の task の案件・リポジトリで `draft` の task になる。頼まれていなければ件名を root の提案として残し、task にも
+/// 人の TODO にもしない（ADR 2026-12-16-objective-decision-loop D1。判定は `task_ops::followup` が持つ）。
 /// `--parent` / `--workspace` / `--cluster` は daemon が使わない欄なのでここで断る（D3-4）。`--role` / `--genre` は
 /// 名前のまま渡し、daemon の `[[roles]]` / `[[genres]]` で解決する（`--config` は読まない）。
 pub fn queue(args: AddArgs, followups_file: &Path) -> Result<ExitCode, CliError> {
@@ -226,8 +229,9 @@ pub fn queue(args: AddArgs, followups_file: &Path) -> Result<ExitCode, CliError>
     .collect();
     if !refused.is_empty() {
         return Err(CliError::msg(format!(
-            "{} cannot be used inside a worker run: the follow-up is an independent task in this run's \
-             project and its workspace follows the project's repositories (ADR-0098 D3). For a child task \
+            "{} cannot be used inside a worker run: a follow-up that becomes a task is an independent task \
+             in this run's project and its workspace follows the project's repositories (ADR-0098 D3). For a \
+             child task \
              write delegate.json instead",
             refused.join(", ")
         )));
@@ -235,12 +239,21 @@ pub fn queue(args: AddArgs, followups_file: &Path) -> Result<ExitCode, CliError>
     let spec = build_spec(args)?;
     let title = spec.title.clone();
     let n = task_ops::followup::append_to_file(followups_file, &spec)?;
-    outln!(
-        "queued follow-up #{n} {title:?} in {} — celeris creates it as a draft in this run's project \
-         (with its repositories) when the run ends (ADR-0098)",
-        followups_file.display()
-    );
+    outln!("{}", queued_followup_message(n, &title, followups_file));
     Ok(ExitCode::SUCCESS)
+}
+
+/// `queue` が run の中で出す 1 行。後続の宣言は run の終わりに daemon が読み、人が後続を頼んだ run だけ下書きの
+/// task になり、ほかは件名が root の提案として残る（`task_ops::followup::absorb_followups_file` と同じ条件を書く）。
+pub(crate) fn queued_followup_message(n: usize, title: &str, followups_file: &Path) -> String {
+    format!(
+        "queued follow-up #{n} {title:?} in {} — celeris reads it when the run ends. It becomes a draft task \
+         in this run's project (with its repositories) only if a person asked this run's task for follow-ups \
+         (a person's comment, a CoS comment relaying a person, or a task objective a person wrote); otherwise \
+         its title stays a proposal on the root task and becomes neither a task nor a human TODO \
+         (ADR-0098, ADR 2026-12-16-objective-decision-loop D1)",
+        followups_file.display()
+    )
 }
 
 fn build_spec(mut args: AddArgs) -> Result<NewTaskSpec, CliError> {

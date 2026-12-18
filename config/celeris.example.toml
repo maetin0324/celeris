@@ -441,6 +441,7 @@ compress_after_secs = 7200  # 件数に満たなくても、最古の報告が�
 discord_webhook_secret = "discord-webhook"        # [secrets] の中の id（既定値。書かなくてよい）
 interval_secs = 30                                # 判定と送信の間隔（秒）
 # web_base_url = "http://192.168.1.103:7720"      # 文面に付けるリンクの根（省略するとリンク無し）
+# digest_schedule = "0 0 * * *"                   # 通常の質問の日次の集約の時刻（5 欄の cron 式、UTC。日・月・曜日が * でない式は読み込みエラー）
 
 # 昇格のライブ引き継ぎ（ADR-0040 D4、Phase 47）。新しいリリースを同じ DB・同じポート（`SO_REUSEPORT`）に
 # 起こすと、新しい方が `standby` になって古い方に引き継ぎを求め、古い方は `draining` になって
@@ -749,6 +750,15 @@ release_unpromoted_secs = 3600
 task_unscheduled_secs = 1800
 scan_interval_secs = 60
 
+# 案件の controller の予算（docs/ops/project-controller.md）。自己改善の累計の上限 3 欄（ADR 2026-12-16-objective-decision-loop D3）は
+# 既定値が無く、値は人が決めて書く。3 欄のどれかが無ければ「未設定」で、CoS の自己改善の起票は予算の内にならない。
+# 累計は日で切らず、adopt の判断から作った root とその木、task.retry の後継（CoS の retry も人の retry も。後継 1 つが 1 試行）を
+# 数える。root を替えても戻らない。0・負・非有限の値は設定エラー。
+# [project_controller.budget]
+# self_improvement_max_usd_total = <USD>     # 累計の換算費用。費用不明の run が 1 件でもあれば止まる
+# self_improvement_max_attempts = <回>       # 集合の root の数（retry の後継を含む）
+# self_improvement_max_concurrent = <件>     # 集合の root のうち終端でないものの数
+
 # CoS チャット（agent-docs/adr/2026-10-05-cos-chat-home.md D4）。値は既定値。
 # 添付は `<db のディレクトリ>/chat/attachments/<id>/blob` に置く（DB と一緒に backup する）。
 # daemon は 1 時間ごとに、未送信の upload（orphan_ttl_hours 経過）、最後の参照が外れて
@@ -774,7 +784,7 @@ worker_reserve_five_hour = 0.90
 
 [cos.triage]
 policy_skill = "cos-inbox-triage"
-policy_version = "14"  # cos-inbox-triage の metadata.version と同じ（ADR 2026-10-28-cos-routine-delegated-answers 付記 A5）
+policy_version = "15"  # cos-inbox-triage の metadata.version と同じ（ADR 2026-10-28-cos-routine-delegated-answers 付記 A5）
 min_confidence = 0.85
 human_required = ["objective_change", "beyond_frame", "external_publish", "destructive", "secret_or_security", "standing_permission", "explicit_human"]
 # 人への直接通知（Discord の「CoS 不在のため直接通知」）は、どの種類の件も CoS の一次対応が終わるまで

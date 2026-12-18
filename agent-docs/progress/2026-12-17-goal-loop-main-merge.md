@@ -189,7 +189,8 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（2 分 59 秒）。
 - `cargo fmt --all -- --check` → exit 0。
 - 不変の検査: `default_policy_version()` は `"14"`。`test -f crates/task-core/migrations/0129_project_wake_evaluation_recorded.sql && test ! -e crates/task-core/migrations/0128_project_wake_evaluation_recorded.sql` → exit 0。
-  `git merge-base --is-ancestor 519beb92e18813763356b9d2fe013dad4ffba5fa HEAD` → exit 0。list-fixture-fix の後の HEAD から
+  親の統合 commit「Merge branch 'celeris/01M985CY4Z8ZDXJVP7RJZXHNBE' (WU ui-path) into celeris/01M9297Q5X48W0KRTP7Q02MFMS」が HEAD の
+  祖先であること（`git merge-base --is-ancestor <その commit> HEAD`）→ exit 0。list-fixture-fix の後の HEAD から
   `crates/task-core/migrations`・`config/skills/cos-inbox-triage`・`crates/celeris/src/config/cos.rs` の差分なし（`git diff --quiet` exit 0）。
   親 branch の ref は統合 commit「Merge branch 'celeris/01M985CY4Z8ZDXJVP7RJZXHNBE' (WU ui-path) into celeris/01M9297Q5X48W0KRTP7Q02MFMS」のまま。
 - 2 回目 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（直した後の HEAD）→ 未完了（この run の壁時計の中で流し始めた。結果は次の行に書く）

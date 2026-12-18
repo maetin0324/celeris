@@ -181,11 +181,16 @@ impl 段の code を呼び、CoS の LLM の判断の代わりに ADR D2 と ski
 | question-digest 01MA25NM00C1 | `decision_loop_question_` 27（repair-1 の 3 件を含む） | WU ごとの repro で exit 100 か build が exit 101。repair-1 の 3 件は直す前の実行をしていない（未実行） | 27 件 pass（repair-1 の時点で `committed_schema_matches_generated` と合わせ 34 件） |
 | skills-v15 01MA2ZX6564H | `decision_loop_question_skills_v15_carry_the_objective_rules` 1（ほかに既存 3 件を変えた） | 4 件が落ちた | 13 件 pass（版に依存する fixture の試験 16 件も pass） |
 | compare（WU） | `decision_loop_replay_` 5 | 比較の試験で、直す前の対象は無い | 5 件 pass |
+| compare-premise（段 fix の WU） | `decision_loop_replay_without_launch_grant` 1 | 比較の試験で、直す前の対象は無い（許可なしの数を測る試験） | 既存の 5 件と合わせ 6 件 pass |
 
-提出時の HEAD の `fn decision_loop_` は全部で 134 件。全体の試験は段 align の統合（件名 `integrate wu/skills-v15 (phase align)`、この unit の base）で
+提出時の HEAD の `fn decision_loop_` は全部で 135 件（段 fix の compare-premise が 1 件足した）。全体の試験は段 align の統合（件名 `integrate wu/skills-v15 (phase align)`）で
 celeris の統合の検査が流した: `test-affected.sh` は nextest `9527 tests run: 9527 passed (24 slow), 36 skipped`、repo-health `verdict=pass fail_grade=0 new=3 worsened=1`、
 `repo_health_gate: all checks passed`、web の unit `109 files passed`、test-ts-verify ok。`cargo clippy --workspace --all-targets` は完了（1 分 38 秒）、
-`progress-index --check: ok`（統合の検査の log。task の workspace の `integration-checks/integrate-align/`）。この unit の HEAD で流した結果は下の「検査」。
+`progress-index --check: ok`（統合の検査の log。task の workspace の `integration-checks/integrate-align/`）。
+段 fix の統合（件名 `integrate wu/skill-ops-text (phase fix)`、この unit の base）でも celeris の統合の検査が流した（log は `integration-checks/integrate-fix/`）:
+`test-affected.sh`（基準は main）は nextest `9530 tests run: 9530 passed (18 slow), 36 skipped`、repo-health `verdict=pass exit=0 fail_grade=0 new=3 worsened=1`、
+`repo_health_gate: all checks passed`、web の unit `109 passed`。unit ごとの check は `decision_loop_replay` 6 passed、celerisctl 206 passed、skill の試験 59 passed、
+clippy・文書の検査も完了。この unit の HEAD で流した結果は下の「検査」。
 
 ## 独立レビューの結果
 
@@ -215,8 +220,10 @@ task の final review（上の表の最後の行）が差し戻した指摘 3 �
 | 4 | advisory（health `removal_missing`）: `docs/api/v1/api.md` の改訂履歴（8 行）が、無い欄 `ApiSettings.notify_digest_schedule` を書いていた | `docs/api/v1/api.md:8-9` を実装どおり「`ApiSettings.notify`（`NotifySettings` の `digest_schedule`）で渡し、`ApiState` は `notify: NotifyState` の `digest_schedule`（`CronSchedule`）に読む」に直した。ADR 2026-12-16-objective-decision-loop の A12-6 に「実装の欄」の行を足した（決定は変えていない） | 指摘 2 と同じ「skill-ops-text: …」の commit | `grep -rn 'notify_digest_schedule' docs/api config/skills` → 0 件（下の「検査」）。文書の検査 3 本は exit 0 |
 | 5 | advisory（objective-ledger の final review）: ADR 2026-10-15-root-done-cos-summary の付記が、`objective.decide` が入るまで「task や組織は変更しないこと」を残す、と書いたままだった | 付記の D3 の項（`agent-docs/adr/2026-10-15-root-done-cos-summary.md:156-161`）に実装の行を足した: unit objective-ledger の commit「objective-ledger facts fix: …」で差し替えたこと、今の `COS_INSTRUCTION` にその文は無いこと、代わりの末尾 2 文をそのまま引いた。元の決定の文は残した（ADR の本文は書き換えない） | 指摘 2 と同じ「skill-ops-text: …」の commit | 引いた 2 文を `grep -c` で `crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs` に当てて各 1 件（下の「検査」） |
 
-この unit（record）は code を変えていない。変えたのはこの file（この節、受け入れ条件・独立レビュー・本番判断 H2・検査・人向けの報告・
+この unit（record）は code を変えていない。変えたのはこの file（この節、受け入れ条件・試験の結果・独立レビュー・本番判断 H2・検査・人向けの報告・
 未解決事項の各節）だけで、人向けの報告は run の成果物に写して H2 の説明に許可なしの数を足した（下の「人向けの報告」）。
+commit は「record: final review の差し戻し（指摘 3 つ・advisory 2 つ）への対応の節、本番判断 H2 の許可なしの数、人向けの報告の新しい場所と sha256、
+未解決事項の整理を進捗に書く」と「record: 提出時の HEAD の test-affected・decision_loop_ の 135 件・clippy・fmt・文書の検査・旧い説明の grep の結果を進捗に書く」。
 
 ## 本番への移行
 
@@ -276,22 +283,27 @@ policy 版の切替を C と 1 回にまとめる案について: C 01M9XHZM6FSF
 
 ## 検査（この unit の提出時の HEAD）
 
-この unit は code を変えていない。変えたのはこの file と `docs/architecture-map.md`（root_done・CoS triage の行に ADR を足し、
-目的ごとの判断と自己改善の上限の行〈`task-core::objective_decisions` / `task-ops::objective_ledger` / `task-ops::project_budget`〉を足した。
-authority の行〈`task-api::cos::goal_guard`〉には authz-split が ADR を足し済み）。
+この unit（段 finish の record）は code を変えていない。変えたのはこの file だけ（`git diff --stat "$CELERIS_WU_BASE" -- crates config web docs` は出力なし）。
+人向けの報告は run の成果物に写した（下の「人向けの報告」）。
 
-提出時の HEAD で実行した（code はこの unit の base〈段 align の統合〉と同じ。最後の commit はこの表を書くだけ）。test-affected の基準は `$CELERIS_WU_BASE`。
+提出時の HEAD で実行した。test-affected・`decision_loop_` の一括・clippy・fmt・文書の検査は、件名「record: final review の差し戻し（指摘 3 つ・advisory 2 つ）への対応の節、…」の
+commit の HEAD（2026-12-18 03:28〜03:37 UTC）で流した。この表を書く最後の commit はこの file だけを変えるので、test-affected・fmt・文書の検査・旧い説明の grep・範囲を
+その後に流し直した（code は両方の HEAD で同じ）。test-affected の基準は `$CELERIS_WU_BASE`（段 fix の統合の後）。
 
 | 検査 | 結果 |
 |---|---|
-| `bash scripts/dev/test-affected.sh` | exit 0（00:49〜00:52 UTC）。`試験対象の変更なし（docs のみ等）`、repo-health `verdict=pass exit=0 fail_grade=0 new=3 worsened=1`、`repo_health_gate: all checks passed` |
-| `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p celeris -p task-worker --no-fail-fast -E 'test(/decision_loop_/)'` | exit 0。`134 tests run: 134 passed, 7815 skipped`（子 task の回帰試験の全部を、段 align の統合の後の code でまとめて流した） |
+| `bash scripts/dev/test-affected.sh` | exit 0（03:28〜03:31 UTC）。`--list` は空、`試験対象の変更なし（docs のみ等）`、repo-health `verdict=pass exit=0 fail_grade=0 new=3 worsened=1`、`repo_health_gate: all checks passed`（repo-health の gate の自己試験 7 件 OK） |
+| `cargo nextest run -p task-core -p task-ops -p task-dispatch -p task-api -p celeris -p task-worker --no-fail-fast -E 'test(/decision_loop_/)'` | exit 0。`135 tests run: 135 passed, 7815 skipped`（子 task の回帰試験の全部と `decision_loop_replay_` 6 件〈`decision_loop_replay_without_launch_grant` を含む〉。`fn decision_loop_` の数 135 と一致） |
 | `cargo clippy --workspace --all-targets -- -D warnings` | exit 0（1 分 40 秒） |
 | `cargo fmt --all -- --check` | exit 0 |
 | `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check` | 3 本とも exit 0（`check-doc-links: ok`、`check-adr-numbers: ok (508 files)`、`progress-index --check: ok`） |
 | `python3 -I scripts/dev/check-architecture-map.py` | exit 0（`OK: 1236 件のパスを確認した`） |
-| 範囲 check（`sh "$CELERIS_WU_SCOPE_PATHS"` の path が計画の 3 つの path の内か） | exit 0。変えた path はこの file と `docs/architecture-map.md` |
-| `git diff --stat "$CELERIS_WU_BASE" -- crates config web` | 出力なし（code・config・web の差分なし） |
+| 旧い説明の grep（celerisctl）: `grep -rn "creates it as a draft in this run\|created in the run's project when the run ends" crates/celerisctl/` | 0 件（exit 1） |
+| 旧い説明の grep（skill・運用手順）: ``grep -rn "off\` でない\|off でない" config/skills docs/ops/project-controller.md`` | 0 件（exit 1） |
+| 旧い説明の grep（api.md）: `grep -rn 'notify_digest_schedule' docs/api config/skills` | 0 件（exit 1） |
+| C 01M9XHZM6FSF の §3 の文: `grep -c 'reviewer が判定できなかった failed の件（v14' config/skills/cos-inbox-triage/SKILL.md` | 1（残っている）。skill の版は triage 15・operator 14 |
+| ADR 2026-10-15 の付記が引く `COS_INSTRUCTION` の文: `grep -c` で `crates/task-dispatch/src/dispatcher/cos_chat/root_done.rs` に当てる | 引いた末尾の文 1 件、「task や組織は変更しないこと」0 件 |
+| 範囲: `sh "$CELERIS_WU_SCOPE_PATHS"` | 変えた path はこの file だけ |
 
 ## 人向けの報告
 

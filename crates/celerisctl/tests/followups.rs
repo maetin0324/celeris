@@ -67,6 +67,12 @@ fn add_inside_a_run_queues_a_followup_instead_of_opening_the_db() {
     let out = ctl(&ADD, &env);
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("queued follow-up #1"), "{}", text(&out));
+    // 宣言は人が後続を頼んだ run だけ draft になり、ほかは root の提案に残る（文面の詳しい検査は add_tests.rs）。
+    assert!(
+        text(&out).contains("stays a proposal on the root task"),
+        "{}",
+        text(&out)
+    );
     // 事故の形（`--db <本番>` を明示）も同じ。
     let mut explicit = vec!["--db", run_db.to_str().unwrap_or_default()];
     explicit.extend(ADD);

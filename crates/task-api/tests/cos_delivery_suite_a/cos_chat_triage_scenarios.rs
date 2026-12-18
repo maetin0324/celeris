@@ -59,6 +59,10 @@ fn cos_bearer(env: &TestEnv, key: &str) -> String {
 }
 
 fn raise_decision(env: &TestEnv, task: &task_core::Task, id: &str) {
+    raise_question(env, task, id, "which?");
+}
+
+fn raise_question(env: &TestEnv, task: &task_core::Task, id: &str, question: &str) {
     let opt = |key: &str| DecisionOption {
         key: key.into(),
         label: key.into(),
@@ -72,7 +76,7 @@ fn raise_decision(env: &TestEnv, task: &task_core::Task, id: &str) {
                     id: id.into(),
                     key: format!("h-{id}"),
                     kind: DecisionKind::Choice,
-                    question: "which?".into(),
+                    question: question.into(),
                     options: vec![opt("vault"), opt("manual")],
                     recommended: "vault".into(),
                     cost_of_reversal: CostOfReversal::Low,
@@ -494,7 +498,7 @@ async fn cos_chat_triage_b_escalates_human_matters_and_keeps_the_wait() {
                     revision,
                     "escalate",
                     why,
-                    json!({"escalation": {
+                    json!({"escalation": common::cos_ops::for_human(json!({
                         "to": "human", "summary": summary,
                         "reserved_options": options.as_array().map(|xs| xs.iter()
                             .map(|o| o["key"].clone()).collect::<Vec<_>>()).unwrap_or_default(),
@@ -502,7 +506,7 @@ async fn cos_chat_triage_b_escalates_human_matters_and_keeps_the_wait() {
                         "recommended": recommended,
                         "recommendation_reason": why,
                         "web_path": format!("/tasks/{task_id}"),
-                    }}),
+                    }))}),
                 ),
                 &headers,
             ),
@@ -519,7 +523,9 @@ async fn cos_chat_triage_b_escalates_human_matters_and_keeps_the_wait() {
             .expect("one outbox row per escalation");
         let sent: Value = serde_json::from_str(&raw).expect("outbox body");
         assert_eq!(sent["summary"], summary);
-        assert_eq!(sent["options"], options);
+        // The options as sent, with the consequence `for_human` gave each (A12-4).
+        let filled = common::cos_ops::for_human(json!({"to": "human", "options": options}));
+        assert_eq!(sent["options"], filled["options"]);
         assert_eq!(sent["recommended"], recommended);
         assert_eq!(sent["recommendation_reason"], why);
         assert_eq!(sent["web_path"], format!("/tasks/{task_id}"));
@@ -670,12 +676,12 @@ fn packet_to(env: &TestEnv, inbox_id: &str, task_id: task_core::TaskId, to: &str
             .map(|o| json!({"key": o.key, "label": o.label}))
             .collect()
     };
-    json!({"escalation": {
+    json!({"escalation": common::cos_ops::for_human(json!({
         "to": to, "summary": "決めてください",
         "options": options, "recommended": null,
         "recommendation_reason": "根拠を示せない",
         "web_path": format!("/tasks/{task_id}"),
-    }})
+    }))})
 }
 
 fn op_row(env: &TestEnv, op: &str) -> (String, Value) {
@@ -840,6 +846,7 @@ async fn cos_triage_scope_d_e_credential_and_beyond_budget_go_to_the_person() {
             &env.store,
             task_ops::triage_match::MatchInput {
                 source_kind: found.kind.as_str(),
+                source_key: &found.id,
                 title: &found.title,
                 body: found.detail.as_deref().unwrap_or(""),
                 project_id: None,
@@ -1245,6 +1252,7 @@ async fn cos_triage_scope_dependents_reopened_is_observed_without_the_person() {
         &env.store,
         task_ops::triage_match::MatchInput {
             source_kind: found.kind.as_str(),
+            source_key: &found.id,
             title: &found.title,
             body: found.detail.as_deref().unwrap_or(""),
             project_id: None,
@@ -1288,4 +1296,116 @@ async fn cos_triage_scope_dependents_reopened_is_observed_without_the_person() {
     .await;
     assert_problem(&refused, 422, "cos_observe_needs_judgment");
     assert_eq!(count(&env, "SELECT COUNT(*) FROM notifications"), 0);
+}
+
+/// ADR 2026-12-16-objective-decision-loop 付記 A3: the ids the derived inbox gives to failed, draft and
+/// decision items are the keys `task_ops::objective_ledger` reads the events behind an item from, so an
+/// item whose events CoS already rejected is offered as decided. The unit tests of the ledger build the
+/// ids by hand and would not see the inbox change them.
+#[tokio::test]
+async fn decision_loop_objective_ledger_matches_the_derived_inbox_items() {
+    use task_core::objective_decisions::{
+        ObjectiveDecisionKind, ObjectiveEntry, append_tx, list_for_project,
+    };
+    use task_ops::objective_ledger::{FingerprintSource, fingerprint_of};
+    let env = admin_env();
+    let project = task_core::ProjectId::new();
+    let in_project = |status: Status| {
+        let mut task = new_task(TaskKind::Execute, status);
+        task.project_id = Some(project);
+        task
+    };
+    let failed = in_project(Status::Failed);
+    let failure = Event::Transitioned {
+        from: Status::Running,
+        to: Status::Failed,
+        reason: "check failed: cargo test exit 101".into(),
+    };
+    env.seed_with(&failed, vec![failure.clone()]);
+    let draft = in_project(Status::Draft);
+    env.seed(&draft);
+    let claim = task_core::store::IdempotencyClaim {
+        key: "cos:file-1".into(),
+        operation: "task.create".into(),
+        request_hash: "h".into(),
+    };
+    env.store
+        .idempotency_bind_existing(&claim, &draft.id.to_string(), "2026-12-16T00:00:00Z")
+        .expect("key");
+    let asking = in_project(Status::Ready);
+    env.seed(&asking);
+    raise_question(&env, &asking, "d-proposal", "進捗の提案 1 を起票するか");
+
+    let lines = || -> Vec<(String, Option<String>)> {
+        let mut out: Vec<_> = derived(&env)
+            .iter()
+            .map(|found| {
+                let hint = task_ops::triage_match::match_item(
+                    &env.store,
+                    task_ops::triage_match::MatchInput {
+                        source_kind: found.kind.as_str(),
+                        source_key: &found.id,
+                        title: &found.title,
+                        body: found.detail.as_deref().unwrap_or(""),
+                        project_id: found.project_id.as_deref(),
+                        recommended: found.recommended.as_deref(),
+                    },
+                    OffsetDateTime::now_utc(),
+                )
+                .expect("match");
+                let decided = hint
+                    .candidates
+                    .into_iter()
+                    .find(|c| c.category == task_ops::triage_match::OBJECTIVE_DECIDED)
+                    .and_then(|c| c.decision);
+                (found.kind.as_str().to_owned(), decided)
+            })
+            .collect();
+        out.sort();
+        out
+    };
+    let kinds = ["decision", "draft_accept", "failed"];
+    assert_eq!(
+        lines(),
+        kinds.map(|k| (k.to_owned(), None)),
+        "nothing is decided yet"
+    );
+    let fingerprints = [
+        FingerprintSource::Failure(&failure),
+        FingerprintSource::IdempotencyKey("cos:file-1"),
+        FingerprintSource::Proposal {
+            root: asking.id,
+            number: 1,
+        },
+    ];
+    let entry = ObjectiveEntry {
+        project_id: project.to_string(),
+        objective_key: "goal:01MA0AD5A8CJ".into(),
+        kind: ObjectiveDecisionKind::Reject,
+        reason: "効果が小さい".into(),
+        reevaluate_when: None,
+        refs: vec![],
+        fingerprints: fingerprints
+            .into_iter()
+            .filter_map(fingerprint_of)
+            .collect(),
+        decided_by: "cos:thread-1".into(),
+        thread_id: None,
+        run_id: None,
+    };
+    env.store
+        .write_tx(|tx| append_tx(tx, &entry, OffsetDateTime::now_utc()))
+        .expect("decision");
+    let decided = "判断済み: goal:01MA0AD5A8CJ reject 効果が小さい".to_owned();
+    assert_eq!(
+        lines(),
+        kinds.map(|k| (k.to_owned(), Some(decided.clone())))
+    );
+    // Matching reads only.
+    assert_eq!(
+        list_for_project(&env.store, &project.to_string())
+            .expect("list")
+            .len(),
+        1
+    );
 }

@@ -106,8 +106,11 @@ fn state_rx(
         secrets_dir: None,
         secret_usage: std::collections::HashMap::new(),
         memory_dir: None,
-        notify_secret_id: task_core::DEFAULT_WEBHOOK_SECRET_ID.to_string(),
-        notify_web_base_url: None,
+        notify: crate::NotifySettings {
+            secret_id: task_core::DEFAULT_WEBHOOK_SECRET_ID.to_string(),
+            web_base_url: None,
+            digest_schedule: "0 0 * * *".into(),
+        },
         releases: None,
         integration_releases_dir: None,
         release: "dev".to_string(),

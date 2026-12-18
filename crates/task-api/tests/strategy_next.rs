@@ -160,6 +160,10 @@ async fn project_cos_next() -> Next {
     pilot_org(&app).await;
     let thread = project_cos_thread(&env.store, "pilot:strategy-next");
     let project = thread.project_id.clone().expect("project");
+    // 門より後の D2 の検査を見る fixture（`common::cos_ops::cos_bearer` と同じ）。案件の thread の CoS の root の起票は、D2(i) より先に
+    // authority の門（ADR 2026-12-16-objective-decision-loop D4、`goal_guard::authority_gate`）を通る。許可が無いと (a) の形は
+    // `root_launch_requires_human` で断られ、D2(i) に届かない。
+    grant_test_authority(&env.store, &project, &GATED_CLASSES);
     env.store
         .project_controller_set_mode(
             &project,

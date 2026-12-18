@@ -244,7 +244,7 @@ fn project_roadmap_migration_0113_starts_from_a_0112_db_and_keeps_rows() {
              ALTER TABLE project_repos DROP COLUMN auto_integrate; \
              ALTER TABLE projects ADD COLUMN auto_integrate INTEGER NOT NULL DEFAULT 0; \
              ALTER TABLE work_units ADD COLUMN last_checkpoint_run_id TEXT; \
-             DELETE FROM schema_migrations WHERE version IN (113, 114, 115, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129);",
+             DELETE FROM schema_migrations WHERE version IN (113, 114, 115, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130);",
         )
         .unwrap();
         let max: i64 = conn
@@ -256,7 +256,7 @@ fn project_roadmap_migration_0113_starts_from_a_0112_db_and_keeps_rows() {
     }
     let store = SqliteStore::open(&path).unwrap();
     assert_eq!(store.schema_version().unwrap(), crate::SCHEMA_VERSION);
-    assert_eq!(crate::SCHEMA_VERSION, 129);
+    assert_eq!(crate::SCHEMA_VERSION, 130);
     let p = store.project_get(kept.id).unwrap().unwrap();
     assert_eq!(p.request, "依頼");
     assert_eq!(

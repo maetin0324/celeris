@@ -10,6 +10,12 @@ pub const OPS: &str = "/api/v1/cos/operations";
 /// A live CoS run of a new thread: `(thread_id, run_id, "Bearer …")`.
 pub fn cos_bearer(env: &TestEnv, key: &str) -> (String, String, String) {
     let thread = super::project_cos_thread(&env.store, &task_core::ProjectId::new().to_string());
+    // 門より後の検査を見る fixture（I13 の付記で、案件の thread の CoS の操作は門を通る）。
+    super::grant_test_authority(
+        &env.store,
+        thread.project_id.as_deref().expect("project"),
+        &super::GATED_CLASSES,
+    );
     let bearer = cos_run_bearer(env, &thread.id, key);
     (thread.id, format!("run-{key}"), bearer)
 }
@@ -233,6 +239,7 @@ async fn run_domain_inner(
 ) -> Value {
     let app = env.router();
     let (thread, run, bearer) = cred;
+    adopt_task_into_project(env, &thread, path);
     let headers = [("authorization", bearer.as_str())];
 
     // Direct call first: the domain state stays untouched, so the operation below still applies.
@@ -364,7 +371,8 @@ pub async fn run_external(
     action: &str,
 ) -> Value {
     let app = env.router();
-    let (_, run, bearer) = cos_bearer(env, key);
+    let (thread, run, bearer) = cos_bearer(env, key);
+    adopt_task_into_project(env, &thread, path);
     let headers = [("authorization", bearer.as_str())];
     let direct = match method {
         "POST" => send(&app, post_json_with(path, &body, &headers)).await,
@@ -390,4 +398,68 @@ pub async fn run_external(
     assert_eq!(again.status.as_u16(), 200, "{key} resend: {}", again.text());
     assert_eq!(again.json()["operation"]["id"], op["id"], "{key} resend");
     op
+}
+
+/// 門の対象の案件は操作の対象から決まる（`goal_guard::target_project`）。task の操作は task を CoS の thread の案件の
+/// task にし、案件の操作（`/api/v1/projects/{id}/…`）はその案件に許可を置く（門より後の検査を今までどおり見る fixture）。
+pub fn adopt_task_into_project(env: &TestEnv, thread: &str, path: &str) {
+    if let Some(project) = path
+        .strip_prefix("/api/v1/projects/")
+        .and_then(|rest| rest.split('/').next())
+    {
+        super::grant_test_authority(&env.store, project, &super::GATED_CLASSES);
+        return;
+    }
+    let Some(task) = path
+        .strip_prefix("/api/v1/tasks/")
+        .and_then(|rest| rest.split('/').next())
+    else {
+        return;
+    };
+    let thread = env
+        .store
+        .chat_thread_get(thread)
+        .expect("thread")
+        .expect("row");
+    let project = thread.project_id.expect("project");
+    env.store
+        .write_tx::<_, task_core::store::StoreError, _>(|tx| {
+            tx.execute(
+                "UPDATE tasks SET project_id = ?1 WHERE id = ?2",
+                rusqlite::params![project, task],
+            )
+            .map_err(task_core::store::StoreError::from)?;
+            Ok(())
+        })
+        .expect("task project");
+}
+
+/// ADR 2026-12-16-objective-decision-loop D5・付記 A12-4: fills the fields every `to = human`
+/// escalation must carry (and each option's `consequence`) where the fixture left them out, so the
+/// fixtures about other rules keep passing the packet check. A packet to the operator is unchanged.
+pub fn for_human(mut packet: Value) -> Value {
+    if packet["to"] != "human" {
+        return packet;
+    }
+    let defaults = json!({
+        "background": "依頼の task が人の判断を待って止まっている",
+        "on_answer": "task が選ばれた方法で再開する",
+        "objective_key": "goal:fixture",
+        "decide_now_reason": "人だけが決められ、決めないと task が進まない",
+        "deadline_at": "2099-01-01T00:00:00Z",
+        "on_no_answer": "hold",
+        "urgency": "daily",
+    });
+    for (field, value) in defaults.as_object().into_iter().flatten() {
+        if packet.get(field).is_none_or(Value::is_null) {
+            packet[field] = value.clone();
+        }
+    }
+    for option in packet["options"].as_array_mut().into_iter().flatten() {
+        if option.get("consequence").is_none_or(Value::is_null) {
+            let key = option["key"].as_str().unwrap_or_default().to_owned();
+            option["consequence"] = json!(format!("{key} の方法で task が進む"));
+        }
+    }
+    packet
 }

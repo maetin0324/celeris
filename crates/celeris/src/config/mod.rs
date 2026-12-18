@@ -689,6 +689,8 @@ impl Config {
                 )));
             }
         }
+        // ADR 2026-12-16-objective-decision-loop A12-2: 読めない式と 24 時間を超える間隔の式は読み込みエラー。
+        self.notify.digest_cron().map_err(ConfigError::Invalid)?;
         self.selfdeploy.validate()?;
         self.selfdeploy.delivery.validate()?;
         self.browser.validate()?;

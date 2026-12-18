@@ -66,16 +66,27 @@ impl Fixture {
             ..EnvOptions::default()
         });
         let thread = project_cos_thread(&env.store, "pilot:human-epoch");
+        // root の起票の route だけ門の前を見る（不可逆の拒否は下の試験が確かめるので destructive は置かない）。
+        grant_test_authority(
+            &env.store,
+            thread.project_id.as_deref().expect("project"),
+            &["launch_root"],
+        );
         let project: ProjectId = thread
             .project_id
             .as_deref()
             .expect("project thread")
             .parse()
             .expect("id");
-        let app = task_api::router(
-            env.state
-                .clone()
-                .with_project_controller(true, vec![project.to_string()]),
+        // 採否の門（ADR 2026-12-16-objective-decision-loop D4）は主題でないので、試験用の adopt と上限を置く。
+        let app = crate::common::adopt_fixture::layer(
+            task_api::router(
+                env.state
+                    .clone()
+                    .with_project_controller(true, vec![project.to_string()])
+                    .with_project_controller_budget(crate::common::within_test_budget()),
+            ),
+            &env.db_path,
         );
         Self {
             env,

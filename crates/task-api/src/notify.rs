@@ -95,7 +95,7 @@ pub struct NotifyTestResult {
 /// 秘密ファイルの中身の指紋（登録されていれば `Some`）。値そのものはここから出さない。
 fn webhook_fingerprint(state: &ApiState) -> Option<String> {
     let dir = state.inner.secrets_dir.as_ref()?;
-    let id = state.inner.notify_secret_id.as_str();
+    let id = state.inner.notify.secret_id.as_str();
     if !crate::secrets::valid_secret_id(id) {
         return None;
     }
@@ -135,9 +135,9 @@ pub(crate) async fn view(State(state): State<ApiState>, RawQuery(raw): RawQuery)
         StatusCode::OK,
         &NotifyView {
             configured: fingerprint.is_some(),
-            secret_id: state.inner.notify_secret_id.clone(),
+            secret_id: state.inner.notify.secret_id.clone(),
             fingerprint,
-            web_base_url: state.inner.notify_web_base_url.clone(),
+            web_base_url: state.inner.notify.web_base_url.clone(),
             recent: recent.0,
             inbox_new_last_sent_at: recent.1,
             digest_last_sent_at: recent.2,
@@ -165,7 +165,7 @@ pub(crate) async fn test_effect(state: &ApiState) -> crate::problem::Effect<Noti
     if webhook_fingerprint(state).is_none() {
         return Ok(Err(ApiProblem::notify_unavailable(format!(
             "no Discord webhook is registered; add it as the secret `{}`",
-            state.inner.notify_secret_id
+            state.inner.notify.secret_id
         ))));
     }
     let Some(admin_tx) = state.inner.admin_tx.clone() else {

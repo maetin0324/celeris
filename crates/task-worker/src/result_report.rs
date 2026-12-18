@@ -41,31 +41,8 @@ pub fn report_kind_from_result_json(text: &str) -> Option<String> {
     }
 }
 
-/// 結果ファイルの `milestone_proposal`（ADR-0038 D1。Phase 41）。対話 run（途中目標のレビュー）が
-/// 「次の途中目標」を宣言するための、`report.kind` と同じ形の宣言的フィールド:
-///
-/// ```json
-/// {"summary": "…", "evidence": [], "milestone_proposal": {"title": "…", "description": "…"}}
-/// ```
-///
-/// ここも**ファイルを読んで文字列を取り出すだけ**で、`milestones` に行を作るのは celeris 側（決定的）。
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize, schemars::JsonSchema,
-)]
-pub struct MilestoneProposal {
-    pub title: String,
-    #[serde(default)]
-    pub description: String,
-}
-
-/// 結果ファイル（`<artifacts_dir>/result.json`）の `milestone_proposal`。
-pub fn read_result_milestone_proposal(artifacts_dir: &Path) -> Option<MilestoneProposal> {
-    let text = std::fs::read_to_string(artifacts_dir.join("result.json")).ok()?;
-    milestone_proposal_from_result_json(&text)
-}
-
 /// 結果ファイルの `actions`（ADR-0048 D3。Phase 60b）: CoS の対話 run が宣言する、taskd が決定的に
-/// 実行する操作。`milestone_proposal` と同じ流儀（ADR-0034 D7）で、ここは**読んで写すだけ**（検証・
+/// 実行する操作。`report.kind` と同じ流儀（ADR-0034 D7）で、ここは**読んで写すだけ**（検証・
 /// 実行は `task_ops::actions`）。形（`task_core::ConsoleAction`）は `task-ops` も読めるよう
 /// `task-core` に置いてある（`task-worker` はファイル I/O、`task-ops` はストアの読み書き）:
 ///
@@ -152,20 +129,6 @@ pub fn final_message_is_recoverable_result(text: &str) -> bool {
         .is_some_and(|s| !s.trim().is_empty());
     let has_actions = value.get("actions").is_some_and(|a| a.is_array());
     has_summary && has_actions
-}
-
-/// 結果ファイルの本文から `milestone_proposal` を取り出す（純粋関数）。`title` が空なら提案なし。
-pub fn milestone_proposal_from_result_json(text: &str) -> Option<MilestoneProposal> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let proposal: MilestoneProposal =
-        serde_json::from_value(value.get("milestone_proposal")?.clone()).ok()?;
-    if proposal.title.trim().is_empty() {
-        return None;
-    }
-    Some(MilestoneProposal {
-        title: proposal.title.trim().to_string(),
-        description: proposal.description.trim().to_string(),
-    })
 }
 
 /// `artifacts/result.json` の終端の欄（ADR-0006 D3、ADR-0072 D9、ADR 2026-11-10-adapter-result-contract D1）。
@@ -366,63 +329,6 @@ mod recoverable_result_tests {
         assert!(!final_message_is_recoverable_result("接続確認OK"));
     }
 }
-
-#[cfg(test)]
-mod milestone_proposal_tests {
-    use super::*;
-
-    /// ADR-0038 D1: 次の途中目標の提案は結果ファイルの宣言的フィールドから読む（LLM の文面は解釈しない）。
-    #[test]
-    fn the_declared_proposal_is_read_and_anything_else_is_none() {
-        let proposal = milestone_proposal_from_result_json(
-            r#"{"summary":"s","milestone_proposal":{"title":" 候補の絞り込み ","description":" 3 本に絞る "}}"#,
-        )
-        .expect("proposal");
-        assert_eq!(proposal.title, "候補の絞り込み");
-        assert_eq!(proposal.description, "3 本に絞る");
-        // description は任意。
-        assert_eq!(
-            milestone_proposal_from_result_json(r#"{"milestone_proposal":{"title":"次"}}"#)
-                .expect("proposal")
-                .description,
-            ""
-        );
-        // 無い・空の題名・形違い・JSON でない。
-        assert_eq!(
-            milestone_proposal_from_result_json(r#"{"summary":"s"}"#),
-            None
-        );
-        assert_eq!(
-            milestone_proposal_from_result_json(r#"{"milestone_proposal":{"title":"  "}}"#),
-            None
-        );
-        assert_eq!(
-            milestone_proposal_from_result_json(r#"{"milestone_proposal":"次"}"#),
-            None
-        );
-        assert_eq!(milestone_proposal_from_result_json("not json"), None);
-    }
-
-    #[test]
-    fn a_missing_result_file_has_no_proposal() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let artifacts = dir.path().join(".taskd/artifacts/01HTASK");
-        assert_eq!(read_result_milestone_proposal(&artifacts), None);
-        std::fs::create_dir_all(&artifacts).expect("mkdir");
-        std::fs::write(
-            artifacts.join("result.json"),
-            r#"{"summary":"s","milestone_proposal":{"title":"次の途中目標","description":"d"}}"#,
-        )
-        .expect("write");
-        assert_eq!(
-            read_result_milestone_proposal(&artifacts)
-                .expect("proposal")
-                .title,
-            "次の途中目標"
-        );
-    }
-}
-
 #[cfg(test)]
 mod actions_tests {
     use super::*;

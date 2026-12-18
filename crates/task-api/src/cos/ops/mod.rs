@@ -1,6 +1,7 @@
 //! Domain registries. Each domain unit edits only its own file; this list stays fixed.
 pub(crate) mod admin;
 pub(crate) mod decisions;
+mod objectives;
 pub(crate) mod projects;
 pub(crate) mod surface;
 pub(crate) mod tasks;
@@ -10,6 +11,11 @@ use crate::problem::ApiProblem;
 use serde_json::Value;
 use task_core::chat::CosOperation;
 use task_core::store::SqliteStore;
+
+/// Routes of the operations that exist only inside the audited envelope (a direct call is refused).
+pub(crate) fn routes() -> axum::Router<crate::state::ApiState> {
+    objectives::routes()
+}
 
 type Dispatcher = fn(
     &SqliteStore,

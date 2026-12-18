@@ -56,7 +56,11 @@ const MAX_SUMMARY_CHARS: usize = 600;
 /// ADR 2026-10-28-cos-inbox-chat-summary D3: bound of one option's text.
 const MAX_OPTION_DETAIL_CHARS: usize = 600;
 
+mod human_packet;
 mod reserved_options;
+
+pub use human_packet::OnNoAnswer;
+use task_core::notify::Urgency;
 
 pub(crate) fn routes() -> axum::Router<ApiState> {
     axum::Router::new()
@@ -86,6 +90,10 @@ pub struct EscalationOption {
     /// chat shows it under the label; a label alone (「今回だけ認める」) does not say what is allowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// ADR 2026-12-16-objective-decision-loop D5・付記 A12-4: what changes once this option is chosen
+    /// (`detail` says what it means). Required for `to = human`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consequence: Option<String>,
 }
 
 /// ADR 2026-11-12-cos-triage-scope D2: who an escalated item is for.
@@ -107,12 +115,31 @@ pub struct EscalationPacket {
     pub to: Addressee,
     pub summary: String,
     /// ADR 2026-10-30-cos-review-open-waits D3: which request and task the item comes from and why
-    /// the decision is needed now, with task-internal words paraphrased.
+    /// the decision is needed now, with task-internal words paraphrased. Required for `to = human`
+    /// (ADR 2026-12-16-objective-decision-loop D5・付記 A12-4, like every field down to `urgency`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     /// D3: what happens once the person answers (which task resumes, what it does next).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_answer: Option<String>,
+    /// A12-4: the objective the question serves (`outcome:` | `incident:` | `goal:` + id, D2). A
+    /// question about an objective the ledger closed, rejected or holds before its reevaluation is 422.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objective_key: Option<String>,
+    /// D5: why the person decides this now (and, for `urgency = immediate`, why it cannot wait).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decide_now_reason: Option<String>,
+    /// D5: the deadline of the answer (RFC 3339, later than now).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_at: Option<String>,
+    /// D5: what happens without an answer by `deadline_at` (`recommended` needs `recommended`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_no_answer: Option<OnNoAnswer>,
+    /// A12-1・A12-3・A12-10: must equal `task_core::notify::required_urgency`: `immediate` exactly for a
+    /// listed failure or a deadline within 24 hours (else 422 `cos_escalation_urgency_required`), `daily`
+    /// (waits for the digest) otherwise (else 422 `cos_escalation_urgency_not_allowed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<Urgency>,
     pub options: Vec<EscalationOption>,
     pub recommended: Option<String>,
     pub recommendation_reason: String,
@@ -444,6 +471,10 @@ fn validate_packet(
         return Err(invalid(format!(
             "escalation.web_path must be {expected} (derived from the target)"
         )));
+    }
+    // ADR 2026-12-16-objective-decision-loop D5・付記 A12-4 (the operator route takes the route only).
+    if packet.to == Addressee::Human {
+        human_packet::check(store, packet, item, source, OffsetDateTime::now_utc())?;
     }
     // ADR 2026-11-12-discord-person-or-operator D2.
     reserved_options::check(store, packet, item, source)
@@ -780,6 +811,12 @@ fn outbox_body(
         "summary": packet.summary,
         "background": packet.background,
         "on_answer": packet.on_answer,
+        // ADR 2026-12-16-objective-decision-loop 付記 A12-1・A12-4: the digest and the inbox read these.
+        "objective_key": packet.objective_key,
+        "decide_now_reason": packet.decide_now_reason,
+        "deadline_at": packet.deadline_at,
+        "on_no_answer": packet.on_no_answer,
+        "urgency": packet.urgency,
         "options": packet.options,
         "recommended": packet.recommended,
         "recommendation_reason": packet.recommendation_reason,
@@ -837,6 +874,7 @@ pub(crate) fn reserved(
         .unwrap_or("");
     let input = task_ops::triage_match::MatchInput {
         source_kind,
+        source_key: source.map_or("", |s| s.id.as_str()),
         title: source.map_or("", |s| s.title.as_str()),
         body,
         project_id: source.and_then(|s| s.project_id.as_deref()),

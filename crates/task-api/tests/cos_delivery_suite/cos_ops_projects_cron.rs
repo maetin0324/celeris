@@ -5,7 +5,9 @@
 //! resent request returns the recorded operation without firing the job again.
 use crate::common;
 
-use common::cos_ops::{OPS, audit_events, cos_bearer, db, op_body, run_domain};
+use common::cos_ops::{
+    OPS, audit_events, cos_bearer, db, op_body, run_domain, run_domain_answering,
+};
 use common::*;
 use serde_json::{Value, json};
 
@@ -213,6 +215,8 @@ async fn cos_ops_projects_cron_project_lifecycle_is_audited() {
     use task_core::{ProjectStatus, Status, TaskKind};
     let env = admin_env();
     let id = seed_project(&env, ProjectStatus::Active);
+    // 案件の操作の門（I13 の付記: path の id の案件）より後の監査の契約を見る。
+    grant_test_authority(&env.store, &id.to_string(), &["destructive"]);
     let mut open = new_task(TaskKind::Execute, Status::Ready);
     open.project_id = Some(id);
     env.seed(&open);
@@ -309,13 +313,37 @@ async fn cos_ops_projects_cron_project_lifecycle_is_audited() {
 #[tokio::test]
 async fn cos_ops_projects_cron_standing_rules_are_audited() {
     let env = admin_env();
-    let op = run_domain(
+    let rule = json!({"rule": "cluster への読み取りは許可", "node_id": "software-engineering"});
+    // standing rule は人の「今後ずっと」の決定の記録（`human_required`。ADR 2026-12-16-objective-decision-loop D4 の
+    // WU human-table の付記）: CoS の判断だけでは 422 と rejected の監査、人の発言の引用（`instructed_by`）で通る。
+    let (thread, _, bearer) = cos_bearer(&env, "rule-own");
+    let own = send(
+        &env.router(),
+        post_json_with(
+            OPS,
+            &op_body("own", "POST", "/api/v1/standing-rules", rule.clone()),
+            &[("authorization", bearer.as_str())],
+        ),
+    )
+    .await;
+    assert_problem(&own, 422, "human_decision_required");
+    let rejected: i64 = db(&env)
+        .query_row(
+            "SELECT COUNT(*) FROM cos_operations WHERE thread_id=?1 AND state='rejected'",
+            [&thread],
+            |row| row.get(0),
+        )
+        .expect("rejected");
+    assert_eq!(rejected, 1, "a rejected audit row");
+    assert!(env.store.standing_rule_list(None).expect("list").is_empty());
+    let op = run_domain_answering(
         &env,
         "rule-create",
         "POST",
         "/api/v1/standing-rules",
-        json!({"rule": "cluster への読み取りは許可", "node_id": "software-engineering"}),
+        rule,
         "standing_rule.create",
+        None,
     )
     .await;
     let rules = env.store.standing_rule_list(None).expect("list");

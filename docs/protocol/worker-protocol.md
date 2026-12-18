@@ -98,7 +98,6 @@ celeris ◀─stdout── {"type":"progress", ...}\n
 | `context.workspace` | object | –（省略可。ADR 2026-11-07-health-review-integration 付記 B1） | この run の作業場所の情報 `RunWorkspaceContext`: `{note?: string, review_policy?: ReviewPolicy}`。どちらも無い run（対話 run・作業場所を決めていない案件の run・reviewer の run）では省略。`note`（Phase 43, ADR-0039 D3）は**案件が作業場所を決めている run** にだけ載る説明（そのコードがどこにあるか。作業ツリーを切る run はリポジトリ一覧・検査コマンド・成果物の置き場も）で、前置きに `## 作業場所` として出る。`review_policy`（付記 B2〜B5・D2.4）は repo 固有の review 方針（task の先頭の repo の target（base）側の profile の `[review]` 節の写し）。worker の run（atomic task・WU・repair）と planner の run にだけ、dispatcher が base 側から読めたときだけ入り、汎用規約の直後に repo 固有の規約の節として出る。`ReviewPolicy`: `{owner_map?, high_risk?: [{class, paths: string[]}], invariants?: {名前: 根拠の file}, definition_sha256}`。`paths` は repo 相対 path に当てる正規表現。`[review]` の無い repo・読めない repo（remote workspace を含む）では省略 |
 | `context.conversation_addressee` | string | –（省略可。Phase 28, ADR-0033 D4 追記） | 対話用タスクの run だけ `"secretary"` / `"other"`。委譲・`Question` は使えない（`delegate` は子を作らず理由を `progress` で返し、`Question` はそのまま `done` の返事になる） |
 | `context.work_genre` | object | –（省略可。Phase 30, ADR-0033 D4 追記） | 対話 run で、担当ノードが自分の仕事の分野（`node.genre`）を持つときだけ。`GenreContext`（`context.available_genres[]` と同じ形）。対話そのものは常にこの分野ではなく対話用分野（`task.genre`）で走る。前置きに「仕事で使う道具」として 1 行渡すためだけの情報 |
-| `context.milestone_review` | object | –（省略可。Phase 41, ADR-0038 D1） | **途中目標レビューの対話 run**（対話の印 + `task.milestone_id`）にだけ。`{milestone: {id, title, description?, status}, tasks: [{title, status, outcome?, artifacts_excerpt?}]}`。`tasks` はその途中目標に属する仕事（裏方は除く。作られた順、最大 20 件）、`outcome` は `context.recent_work[].outcome` と同じ終端の要約、`artifacts_excerpt` は `answer.md` / `report.md` の先頭 4,000 字（決定的に切る）。集めるのはストアとファイルの読み取りだけ（LLM は使わない） |
 | `context.comments` | array | –（省略可。空なら省略。Phase 53, ADR-0044 D2） | そのタスクのコメントの**最新 20 件**（古い順）。`{author_kind: "human"｜"node"｜"system", author?, body, at}`。前置きの**先頭**に「コメント」節として出る |
 | `context.previous_run` | object | –（省略可。空なら省略。ADR 2026-12-07-goal-loop-real-llm-loop 付記 2026-12-16（pivot-fix8）D2） | 直前の run の終わりについてこの run が知ること。`{interrupt?, check_failures?, returned?}`。`interrupt`（ADR-0044 D2）は**直前の run を人のコメントで止めた**とき、そのコメントの本文で、前置きのいちばん先に「**人からの割り込み**: …」として出る。`check_failures`（文字列の配列。ADR-0079 付記 R7-5 D3）は、同じ WorkUnit の直前の run の `checks` の不合格（先頭が `cwd: <走らせた所>`、続いて不合格の検査ごとの判定文）。`returned` は、直前の run の承認の要求が戦略の文書の検査で書き手に返された理由（違反の全部）。`check_failures` と `returned` は「前回の run が返された理由」節に出る（WorkUnit の run と計画の無い run の両方）。どれも直前の run の分だけで、次の run の後には残らない |
 | `context.comments_enabled` | bool | –（省略可。既定 false。Phase 53, ADR-0044 D2） | この run は `comment` を書ける。true のときだけ前置きに「短い進捗や判断の記録はコメントに書け」が出る。**仕事の run は true、対話 run（Phase 28 の「返事だけをする」run）とレビュー run は false** |
@@ -138,10 +137,6 @@ Review プロンプトには含めない）。JSON Lines プロトコルを直�
 あなたの直近の仕事（対話 run にだけ） → 直近のやり取り → 役割の指示文 → 記憶の書き方 → 対話専用の指示）。
 `context.conversation_addressee` が `None`（対話でない run）ならこの末尾の節は出ず、`context.work_genre` /
 `context.recent_work` も渡らないので、前置きは Phase 23 までの出力と 1 バイトも変わらない。
-Phase 41（ADR-0038 D1）: `context.milestone_review` があるときだけ、「あなたの直近の仕事」の直後に
-**「途中目標『X』のここまで」**（各仕事の status / 終端の要約 / 成果物の抜粋）が入り、いちばん最後に
-**「途中目標の判定をお願いする返事です」**（(a)〜(d) と `milestone_proposal` の書き方）が足される
-（対話専用の指示は消えない）。
 Phase 53（ADR-0044 D2）: `context.comments` か `context.previous_run.interrupt` があるときだけ、**いちばん先頭**に
 「コメント」節が入る（`interrupt` があればその本文が節の先頭に「**人からの割り込み**: …」として置かれ、
 続けてコメントの糸が古い順に並ぶ）。`context.comments_enabled` が true なら、記憶の書き方の直後に
@@ -590,18 +585,6 @@ run 終了時にそのファイルへフォールバックし、正しい置き�
 - 追記は決定的なファイル操作だけで、何を覚えるかを決めるのはワーカー（**LLM に書かせるのはここだけ**）。
   プロンプトの前置きの末尾にその指示が入る。
 - 検索ハーネス（`local-deep-research`）はこの前置きを出さないので、記憶の追記も起きない（ADR-0033 D6）。
-
-**`milestone_proposal`（Phase 41, ADR-0038 D1）**: 途中目標レビューの対話 run（および `discuss` / `ng` で
-起きた対話 run）が、**次の途中目標**を宣言できる（任意。`report` と同じ宣言的フィールド）。
-
-```json
-{"summary": "...", "evidence": [], "milestone_proposal": {"title": "候補の比較実験", "description": "3 本を同じ条件で比べる"}}
-```
-
-- celeris は `done` のときだけこれを読み、その案件に `status = proposed` の途中目標を 1 件作る（`seq` は末尾）。
-  既にあった `proposed`（判定中の途中目標自身は除く）は `redesigned` にして**差し替える**（`proposed` は常に 1 件）。
-- `title` が空・`milestone_proposal` が無い・形が違う・案件に属さない run では**何もしない**（run は失敗させない）。
-- 達成にするのも、この提案を承認するのも**人**（`POST /milestones/{id}/decide` の `ok`）。celeris は行を作るだけ。
 
 **`report`（v4 で追加、ADR-0034 D7, Phase 27）**: `done` の結果が「提案」なのか「ただの結果」なのかを
 ワーカーが**自分で宣言**できる（任意。書かなければ従来どおり）。

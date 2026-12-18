@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use task_core::Task;
+use task_core::objective_decisions::ADOPTED_ROOT_KEY_PREFIX;
 use task_core::store::{IdempotencyClaim, IdempotencyLookup, SqliteStore};
 use time::OffsetDateTime;
 
@@ -13,7 +14,9 @@ use crate::problem::{ApiProblem, store_problem};
 /// キーの長さの上限（文字数）。
 const KEY_MAX_CHARS: usize = 200;
 
-/// 本文の `idempotency_key` から照合の要求を作る。キーが無ければ `None`。
+/// 本文の `idempotency_key` から照合の要求を作る。キーが無ければ `None`。接頭辞 `objective:` は断る: その鍵の行は `adopt` の判断と
+/// root の結び付きで、書くのは `task_core::objective_decisions::bind_adopted_root_tx` だけ
+/// （ADR 2026-12-16-objective-decision-loop 付記 A1）。
 pub(super) fn claim(
     operation: &str,
     method: &str,
@@ -32,6 +35,12 @@ pub(super) fn claim(
     if key.trim().is_empty() || key.chars().count() > KEY_MAX_CHARS {
         return Err(ApiProblem::bad_request(format!(
             "idempotency_key must be 1 to {KEY_MAX_CHARS} characters and not blank"
+        )));
+    }
+    if key.starts_with(ADOPTED_ROOT_KEY_PREFIX) {
+        return Err(ApiProblem::bad_request(format!(
+            "idempotency_key must not start with `{ADOPTED_ROOT_KEY_PREFIX}` (reserved for the \
+             binding of an adopted objective decision to its root)"
         )));
     }
     let mut rest = body.clone();

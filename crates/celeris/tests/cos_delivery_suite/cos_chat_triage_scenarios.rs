@@ -1,21 +1,21 @@
-//! ADR 2026-10-05 D6 の通し試験（送信側）: 通知の一本化と一次対応 B の Discord 送信。daemon の
-//! tick（`tick_loop`）と同じ順（`select_routes_batch` → `withdraw_if_resolved` → `triage::render` →
-//! `post_webhook` → `record`）を偽 webhook（127.0.0.1 の TCP）に向けて回す。外部ネットワークに出ず、
-//! 時刻は固定値を渡す。待ちは webhook の受信を出来事として待ち、sleep しない。
-use celeris::notify::{self, NotifyConfig, SendResult};
+//! ADR 2026-10-05 D6 の通し試験（送信側）: 通知の一本化と一次対応 B の Discord 送信（即時の 1 件の経路。日次の集約は
+//! `decision_loop_question_digest`）。daemon の notifier の 1 tick（`support/notifier.rs`）を偽 webhook（127.0.0.1 の
+//! TCP）に向けて回す。外部ネットワークに出ず、時刻は固定値を渡し、sleep しない。
+use celeris::notify::NotifyConfig;
 use task_core::chat::triage::CosTriageSource;
 use task_core::feed::{NoticeEvent, NoticeKind};
 use task_core::model::{Budget, Check, Criterion, WorkerHint, WorkspaceSpec};
 use task_core::{Event, NotificationKind, SqliteStore, Status, Task, TaskId, TaskKind, Tier};
 use time::OffsetDateTime;
 
+use crate::notifier::Notifier;
 use crate::webhook::{Hook, hook};
 
-fn at() -> OffsetDateTime {
+pub(crate) fn at() -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp(1_800_000_000).expect("clock")
 }
 
-fn config() -> NotifyConfig {
+pub(crate) fn config() -> NotifyConfig {
     NotifyConfig {
         web_base_url: Some("http://127.0.0.1:7720/".into()),
         ..Default::default()
@@ -38,7 +38,7 @@ const LEGACY: [NotificationKind; 12] = [
     NotificationKind::PlanApproval,
 ];
 
-fn view(dir: &std::path::Path) -> task_ops::view::ViewContext {
+pub(crate) fn view(dir: &std::path::Path) -> task_ops::view::ViewContext {
     task_ops::view::ViewContext {
         workspace_roots: task_core::local_machine::WorkspaceRoots::new(dir.into(), None),
         retry_backoff_base: std::time::Duration::from_secs(1),
@@ -48,49 +48,26 @@ fn view(dir: &std::path::Path) -> task_ops::view::ViewContext {
     }
 }
 
-/// One notifier tick, as `tick_loop` does it. Returns whether a webhook POST was made.
+/// One notifier tick. Returns whether a webhook POST was made.
 async fn tick(
     store: &SqliteStore,
     db: &std::path::Path,
     view: &task_ops::view::ViewContext,
-    hook: &mut Hook,
+    hook: &Hook,
+    now: OffsetDateTime,
 ) -> bool {
     let pending = store.notification_pending().expect("pending");
-    let Some(mut batch) = notify::select_routes_batch(&pending) else {
-        return false;
-    };
-    let row = pending
-        .iter()
-        .find(|n| batch.ids.contains(&n.id))
-        .expect("row")
-        .clone();
-    if !notify::triage::withdraw_if_resolved(store, db, view, None, &row, at())
-        .expect("recheck")
-        .is_send()
-    {
-        return false;
-    }
-    batch.content = notify::triage::render(&row, &config()).expect("render");
-    let client = notify::client().expect("client");
-    let outcome = notify::post_webhook(&client, &hook.url, &batch.content).await;
-    hook.seen
-        .recv()
-        .await
-        .expect("the fake webhook saw the post");
-    notify::record(
+    let notifier = Notifier {
         store,
-        &pending,
-        &SendResult {
-            ids: batch.ids,
-            outcome,
-        },
-        at(),
-    )
-    .expect("record");
-    true
+        db,
+        view,
+        config: &config(),
+        url: &hook.url,
+    };
+    notifier.tick(&pending, now).await.is_some()
 }
 
-fn question_task(store: &SqliteStore, title: &str) -> Task {
+pub(crate) fn question_task(store: &SqliteStore, title: &str) -> Task {
     let id = TaskId::new();
     let now = OffsetDateTime::now_utc();
     let task = Task {
@@ -154,8 +131,13 @@ fn question_task(store: &SqliteStore, title: &str) -> Task {
     task
 }
 
-/// Ingest the derived `question-<task>` wait and claim its escalation outbox row.
-fn escalate(store: &SqliteStore, db: &std::path::Path, task: &Task, summary: &str) -> String {
+/// Ingest the derived `question-<task>` wait; returns the CoS inbox item.
+pub(crate) fn ingest(
+    store: &SqliteStore,
+    db: &std::path::Path,
+    task: &Task,
+    summary: &str,
+) -> String {
     // The revision is the derived item's `created_at`, as the dispatcher's intake keys it.
     let dir = db.parent().expect("dir");
     let derived =
@@ -179,14 +161,19 @@ fn escalate(store: &SqliteStore, db: &std::path::Path, task: &Task, summary: &st
     store
         .cos_triage_ingest_batch("events", &task.id.to_string(), &[source], at())
         .expect("ingest");
-    let item: String = rusqlite::Connection::open(db)
+    rusqlite::Connection::open(db)
         .expect("db")
         .query_row(
             "SELECT id FROM cos_inbox_items WHERE source_key=?1",
             [format!("question-{}", task.id)],
             |r| r.get(0),
         )
-        .expect("item");
+        .expect("item")
+}
+
+/// Ingest the wait of `task` and claim its escalation outbox row (`immediate`: sent on the next tick).
+fn escalate(store: &SqliteStore, db: &std::path::Path, task: &Task, summary: &str) -> String {
+    let item = ingest(store, db, task, summary);
     let packet = serde_json::json!({
         "summary": summary,
         "options": [{"key": "reply", "label": "web で回答"}],
@@ -194,6 +181,7 @@ fn escalate(store: &SqliteStore, db: &std::path::Path, task: &Task, summary: &st
         "recommendation_reason": "外部への push は人の認可が要る",
         "blocking": task.title,
         "web_path": format!("/tasks/{}", task.id),
+        "urgency": "immediate",
     });
     store
         .cos_triage_outbox_claim(&item, "escalation", &packet.to_string(), at())
@@ -209,7 +197,7 @@ async fn cos_chat_triage_unified_only_cos_escalation_reaches_the_webhook() {
     let db = dir.path().join("celeris.db");
     let store = SqliteStore::open(&db).expect("db");
     let view = view(dir.path());
-    let mut hook = hook().await;
+    let hook = hook().await;
     for (i, kind) in LEGACY.iter().enumerate() {
         store
             .notification_upsert_pending(*kind, &format!("legacy-{i}"), "old body", None, at())
@@ -232,9 +220,10 @@ async fn cos_chat_triage_unified_only_cos_escalation_reaches_the_webhook() {
             })
             .expect("notice");
     }
-    for _ in 0..(LEGACY.len() + NoticeKind::ALL.len()) {
+    // Before and after the digest time: a legacy kind is sent neither at once nor in the digest.
+    for now in [at(), at() + time::Duration::days(1)] {
         assert!(
-            !tick(&store, &db, &view, &mut hook).await,
+            !tick(&store, &db, &view, &hook, now).await,
             "a legacy kind was sent"
         );
     }
@@ -242,8 +231,8 @@ async fn cos_chat_triage_unified_only_cos_escalation_reaches_the_webhook() {
 
     let task = question_task(&store, "外部への push");
     escalate(&store, &db, &task, "外部 repo への push の可否");
-    assert!(tick(&store, &db, &view, &mut hook).await);
-    assert!(!tick(&store, &db, &view, &mut hook).await, "sent once");
+    assert!(tick(&store, &db, &view, &hook, at()).await);
+    assert!(!tick(&store, &db, &view, &hook, at()).await, "sent once");
     let bodies = hook.bodies.lock().expect("bodies").clone();
     assert_eq!(bodies.len(), 1, "{bodies:?}");
     assert!(bodies[0].contains("CoS から判断のお願い"), "{}", bodies[0]);
@@ -263,10 +252,10 @@ async fn cos_chat_triage_b_webhook_packet_and_stop_after_human_answer() {
     let db = dir.path().join("celeris.db");
     let store = SqliteStore::open(&db).expect("db");
     let view = view(dir.path());
-    let mut hook = hook().await;
+    let hook = hook().await;
     let first = question_task(&store, "push の確認");
     escalate(&store, &db, &first, "外部 repo への push の可否");
-    assert!(tick(&store, &db, &view, &mut hook).await);
+    assert!(tick(&store, &db, &view, &hook, at()).await);
     let sent = hook.bodies.lock().expect("bodies")[0].clone();
     let payload: serde_json::Value = serde_json::from_str(&sent).expect("json");
     let content = payload["content"].as_str().expect("content");
@@ -288,7 +277,7 @@ async fn cos_chat_triage_b_webhook_packet_and_stop_after_human_answer() {
     escalate(&store, &db, &second, "設計の根本変更");
     task_ops::gate::answer(&store, second.id, "web で答えた".into(), "human:test", None)
         .expect("human answer");
-    assert!(!tick(&store, &db, &view, &mut hook).await);
+    assert!(!tick(&store, &db, &view, &hook, at()).await);
     assert!(store.notification_pending().expect("pending").is_empty());
     assert_eq!(hook.bodies.lock().expect("bodies").len(), 1);
 }

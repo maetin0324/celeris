@@ -271,6 +271,36 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
   親 branch の ref は統合 commit「Merge branch 'celeris/01M985CY4Z8ZDXJVP7RJZXHNBE' (WU ui-path) into celeris/01M9297Q5X48W0KRTP7Q02MFMS」のまま。
 - 2 回目 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（直した後の HEAD）→ run の壁時計に収めるため `timeout 1230` で打ち切った（exit 124）。script・web・control-ts の段は通り、nextest は 6306/9584 件まで走って 6294 passed。「failed」と数えた 12 件はすべて打ち切りの SIGTERM（`long_horizon_shadow_c03`〜`c10` と `goal_loop_impl_e2e` の 4 件）で、FAIL の行は 0 件。最後まで流す全体の再実行は残り（統合の検査が行う）。
 
+#### WU sync-test-fix（main との同期の後。基準は `git merge-base HEAD main` = main の統合 commit「integrate wu/gate-record (phase gate-record)」）
+main-sync（main の取り込み・11 file の解消・migration 0130）と sync-migration（0130 の試験を schema 129→130・128→130 に）の後の HEAD で、
+全体の `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh` を流した（workspace 共通 file の変更で全 15 crate・web・control-ts・ts-verify が対象）。
+
+| 回 | HEAD | 結果 |
+|---|---|---|
+| 1 | sync-migration の後 | exit 1。`test-runner-tmp-lifecycle.sh` の 199 件のうち `FAIL: HUP: rc: got '0' want '129'` の 1 件で止まり、crate の試験は流れていない。原因は起動の仕方で、code ではない: `setsid nohup` で起動したので SIGHUP が無視のまま継承され、bash は起動時に無視されていた signal を trap できない。2 回目からは INT・QUIT・TERM・HUP・PIPE を既定に戻してから `setsid` で起動した |
+| 2 | 同じ | exit 100。health（`verdict=pass exit=0`）・web（vitest 110 file passed）・control-ts（6 file passed）・script の試験（`runner-tmp-lifecycle: ok（199 checks）`、`test-affected-list: ok`、`test-ts-verify: 20 passed, 0 failed`）は通った。`cargo nextest run --workspace` は 9717 tests run: 9716 passed、1 failed、37 skipped（654.8 s）。落ちたのは下の 1 件 |
+| 3 | 下の直しの commit の後 | exit 0。health `verdict=pass exit=0`、web（vitest 110 file passed）・control-ts（6 file passed）・script の試験（`runner-tmp-lifecycle: ok（199 checks）`、`test-affected-list: ok`、`test-ts-verify: 20 passed, 0 failed`）が通り、`cargo nextest run --workspace` は 9717 tests run: 9717 passed（8 slow）、37 skipped（640.2 s）。doc test も ok |
+
+落ちた試験と直し:
+
+| 試験 | 落ち方 | 原因 | 直し |
+|---|---|---|---|
+| `task-api::strategy_next strategy_next_create_trial2_shape_is_refused_as_needs_project`（親側の pivot-fix3 D2(i) の試験） | 期待 `project_cos_task_needs_project`、実際 `root_launch_requires_human`（`authority ledger: no_grant (launch_root)`） | main 側の決定ループ（ADR 2026-12-16-objective-decision-loop D4・ADR 2026-11-04-project-controller I13 の付記）で、`/cos/operations` は `goal_guard::authority_gate` を handler より先に呼び、案件の thread の CoS の root の起票（`parent` なしの `task.create`）は人の発言の引用か authority の許可を要る。親の試験の fixture は許可を置いていないので、D2(i)（handler の中の `goal_guard::project_cos_create`）に届く前に門で断られた | `crates/task-api/tests/strategy_next.rs` の fixture `project_cos_next` に `grant_test_authority(&env.store, &project, &GATED_CLASSES)` を置いた。main 側の fixture `common::cos_ops::cos_bearer` の「門より後の検査を見る」と同じ形。code は変えていない |
+
+試験の変更の理由（規約 10）: assert は消していない・弱めていない（422 `project_cos_task_needs_project`、task が作られない、`rejected` の監査が 1 行増える、をそのまま見る）。
+fixture に許可を置いたのは、許可が無いと (a) の形は main の門の試験になり、親の D2(i)（「`instructed_by` の有無によらない」案件 CoS の起票の拒否）を検出できなくなるため。
+許可が無いときに root の起票が `root_launch_requires_human` で断られることは main 側の試験（`crates/task-api/tests/decision_loop_authz_target.rs`・`decision_loop_authz_table.rs`・`decision_loop_replay.rs`）が見ている。
+同じ file の他の 11 件は、`parent` がある起票（root の起票でないので門の対象外）か、統括 CoS の thread（対象の案件が無く門の外）で、許可の有無で結果は変わらない。
+両側の意図: main 側の門（許可の無い CoS の root の起票を断る）と、親側の D2(i)・D2(ii)（案件 CoS の起票の拒否）の両方を残した。
+
+直した file: `crates/task-api/tests/strategy_next.rs`（commit「sync-test-fix: strategy_next の案件 CoS の fixture に authority の許可を置き、D2(i) の試験が main の root の起票の門（root_launch_requires_human）の後の検査を見るようにする」）。
+API の schema（`docs/api/`）・protocol（`docs/protocol/`）・web の生成型は変えていない（test-affected の task-api の `committed_schema` の試験と web の `tsc -b` が通る）。
+
+その他の検査（提出時の HEAD で実行）:
+- `cargo nextest run -p task-api --test strategy_next` → 12 passed（直した後）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（104 s。出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけで、workspace の lint の外）。
+- `cargo fmt --all -- --check` → exit 0。
+
 ## 未解決
 - main への取り込みは人の承認を待つ（task の受け入れ条件 6）。人は run の成果物 `merge-review.md` と
   `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見る。

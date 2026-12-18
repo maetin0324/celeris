@@ -102,7 +102,7 @@ fn worker_run_id(store: &Arc<SqliteStore>, id: TaskId) -> String {
         .expect("worker started")
 }
 
-/// D1/D2/D3/D5/D6: 案件 P の task X の run が env の書き先に後続を宣言すると、run の後に daemon が P の task を
+/// D1/D2/D3/D5/D6: 人が後続の起票を頼んだ、案件 P の task X の run が env の書き先に後続を宣言すると、run の後に daemon が P の task を
 /// `draft` で作り、`Event::Created.origin` が `worker_run{X, run}` になる。env は run に渡っている。
 #[tokio::test]
 async fn a_run_declared_followup_is_created_in_the_origin_project_with_provenance() {
@@ -120,6 +120,15 @@ async fn a_run_declared_followup_is_created_in_the_origin_project_with_provenanc
     // 案件に属すが repos は持たない（worktree の準備を避ける）→ 後続は案件の primary を継ぐ（D3-2）。
     x.project_id = Some(project);
     store.insert(&x).unwrap();
+    let request = task_core::TaskComment::new(
+        x.id,
+        task_core::CommentAuthorKind::Human,
+        Some("human:owner".into()),
+        "残りは後続を起票して".into(),
+        None,
+        OffsetDateTime::now_utc(),
+    );
+    store.comment_add(&request, None).unwrap();
     let seen_env = Arc::new(SyncMutex::new(Vec::new()));
     let adapter = Arc::new(FollowupAdapter {
         env: Vec::new(),
@@ -172,6 +181,54 @@ async fn a_run_declared_followup_is_created_in_the_origin_project_with_provenanc
         progress_msgs(&store, x.id)
             .iter()
             .any(|m| m.starts_with("follow-up created: "))
+    );
+}
+
+/// ADR 2026-12-16-objective-decision-loop D1: 人が後続の起票を頼んでいない run の宣言は、daemon が run の後に取り込んでも
+/// task にならない。件名は root の events に残り、root の完了の facts（CoS への投稿の材料）の「提案」に出る。
+#[tokio::test]
+async fn decision_loop_root_done_run_followups_without_a_request_stay_proposals() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<SqliteStore> = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (project, _) = project_with_primary(&store, dir.path());
+    let mut x = new_task(
+        dir.path(),
+        Check::Command {
+            cmd: "true".into(),
+            expect_exit: 0,
+        },
+        0,
+    );
+    x.project_id = Some(project);
+    store.insert(&x).unwrap();
+    let adapter = Arc::new(FollowupAdapter {
+        env: Vec::new(),
+        seen_env: Arc::new(SyncMutex::new(Vec::new())),
+    });
+    let mut d = dispatcher(store.clone(), adapter, 1);
+    tick_after_repo_facts(&mut d).unwrap();
+    await_worker_completion(&mut d, x.id).await;
+
+    let titles: Vec<String> = store
+        .list(None)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, vec![x.title.clone()], "{titles:?}");
+    let events = store.events_for(x.id).unwrap();
+    let facts = task_ops::root_done::collect(task_ops::root_done::RootDoneInputs {
+        task: &x,
+        events: &events,
+        delivery: None,
+        children: &[],
+        progress_markdown: None,
+        objectives: None,
+    });
+    let block = task_ops::root_done::facts_block(&facts, None);
+    assert!(
+        block.contains("- followups.json 1. follow-up from the run\n"),
+        "{block}"
     );
 }
 

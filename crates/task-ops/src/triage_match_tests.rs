@@ -37,11 +37,22 @@ fn grant(id: &str, project: &str, kind: ScopeKind, expires_at: &str) -> Authorit
 fn input<'a>(kind: &'a str, title: &'a str, body: &'a str) -> MatchInput<'a> {
     MatchInput {
         source_kind: kind,
+        source_key: "",
         title,
         body,
         project_id: Some("01PROJ"),
         recommended: None,
     }
+}
+
+/// The rules below do not depend on the decisions on record: none here
+/// (`objective_ledger/tests.rs` pins those candidates).
+fn match_with(
+    input: MatchInput<'_>,
+    grants: &[AuthorityGrant],
+    now: OffsetDateTime,
+) -> TriageMatch {
+    super::match_with(input, grants, &ItemObjectives::default(), now)
 }
 
 fn at() -> OffsetDateTime {
@@ -76,7 +87,8 @@ fn triage_match_job_wait_limit_names_the_live_grant() {
         m.candidates,
         vec![Candidate {
             category: "job_wait_extend".into(),
-            grant_id: Some("g-live".into())
+            grant_id: Some("g-live".into()),
+            decision: None,
         }]
     );
     assert_eq!(

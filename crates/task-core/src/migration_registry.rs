@@ -443,11 +443,17 @@ pub(crate) const MIGRATIONS: &[(u32, &str)] = &[
         128,
         include_str!("../migrations/0128_drop_work_unit_last_checkpoint_run_id.sql"),
     ),
-    // ADR 2026-12-10-evaluation-record-wake: wake の種類 `evaluation_recorded`（途中評価の最終の記録で controller を
-    // 起こす。表の作り直し、行は写す）。main の 128 と番号が重なったので 129 に付け直した（goal-loop の main への取り込み）。
+    // ADR 2026-12-16-objective-decision-loop D2: `objective_decisions`（目的ごとの CoS の判断。追記専用）と、retry の
+    // 後継を引く `idx_events_retried_from`。
     (
         129,
-        include_str!("../migrations/0129_project_wake_evaluation_recorded.sql"),
+        include_str!("../migrations/0129_objective_decisions.sql"),
+    ),
+    // ADR 2026-12-10-evaluation-record-wake: wake の種類 `evaluation_recorded`（途中評価の最終の記録で controller を
+    // 起こす。表の作り直し、行は写す）。main の 128・129 と番号が重なったので 130 に付け直した（goal-loop の main への取り込み）。
+    (
+        130,
+        include_str!("../migrations/0130_project_wake_evaluation_recorded.sql"),
     ),
 ];
 

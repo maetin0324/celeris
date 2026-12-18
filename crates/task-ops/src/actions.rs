@@ -1,7 +1,7 @@
 //! ADR-0048 D3（Phase 60b）: CoS の結果ファイルが宣言した `actions` を**決定的に**実行する。
 //!
 //! ここは `task_worker::ConsoleAction`（宣言の形。読むだけ）を受け取り、検証して実行するだけで、
-//! LLM は使わない（DESIGN 原則 1。ADR-0034 D7 / ADR-0038 D1 の `milestone_proposal` と同じ流儀）。
+//! LLM は使わない（DESIGN 原則 1。ADR-0034 D7 の `report.kind` と同じ流儀）。
 //! 検証に落ちた action は実行せず、理由を残す。呼び出し側（`task-dispatch`）は run ごとに 1 回だけ
 //! これを呼ぶ（`SqliteStore::console_action_run_claim` で冪等性を取る。同じ `run_id` の 2 回目は `Ok(None)`）。
 

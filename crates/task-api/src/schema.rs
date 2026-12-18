@@ -54,7 +54,7 @@ pub struct ApiV1Schema {
     pub inbox: Inbox,
     /// ADR-0133 D5: human decisions and informational notices.
     pub inbox_items: crate::inbox_notifications::HumanInboxView,
-    pub inbox_item: task_ops::human_inbox::InboxItem,
+    pub inbox_item: crate::inbox_route::InboxItemView,
     pub inbox_answer: crate::inbox_notifications::InboxAnswerBody,
     pub inbox_answer_result: crate::inbox_notifications::InboxAnswerResult,
     pub integration_list: crate::integrations::IntegrationList,

@@ -84,7 +84,7 @@ fn packet(options: Value, recommended: Value, web_path: &str) -> Value {
         .as_array()
         .map(|xs| xs.iter().map(|o| o["key"].clone()).collect())
         .unwrap_or_default();
-    json!({
+    common::cos_ops::for_human(json!({
         "to": "human",
         "reserved_options": reserved,
         "summary": "公開前の確認",
@@ -92,7 +92,7 @@ fn packet(options: Value, recommended: Value, web_path: &str) -> Value {
         "recommended": recommended,
         "recommendation_reason": "公開先が未確認",
         "web_path": web_path,
-    })
+    }))
 }
 
 fn item_state(env: &TestEnv, item: &str) -> String {

@@ -45,8 +45,9 @@ pub(crate) fn deprecated(
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct HumanInboxView {
-    #[serde(flatten)]
-    pub feed: HumanInbox,
+    /// Each item with its CoS route, urgency and digest time (ADR 2026-12-16-objective-decision-loop A12-6).
+    pub items: Vec<crate::inbox_route::InboxItemView>,
+    pub counts: task_ops::human_inbox::HumanInboxCounts,
     /// ADR-0133 D4: attention items auto-closed by the ADR-0131 inbox-rules
     /// (`task_ops::inbox::attention_suppression`), counted per rule. Not narrowed by `project`/`kind`.
     pub suppressed: std::collections::BTreeMap<String, u32>,
@@ -105,9 +106,17 @@ async fn items(State(state): State<ApiState>, RawQuery(raw): RawQuery) -> ApiRes
             .entry(x.kind.as_str().to_owned())
             .or_default() += 1;
     }
+    let schedule = state.inner.notify.digest_schedule.clone();
+    let items = state
+        .blocking(move |store| crate::inbox_route::with_routes(store, &schedule, feed.items))
+        .await?;
     Ok(json_response(
         StatusCode::OK,
-        &HumanInboxView { feed, suppressed },
+        &HumanInboxView {
+            items,
+            counts: feed.counts,
+            suppressed,
+        },
     ))
 }
 
@@ -122,6 +131,12 @@ async fn item(
         .items
         .into_iter()
         .find(|x| x.id == id)
+        .ok_or_else(|| gone(&id))?;
+    let schedule = state.inner.notify.digest_schedule.clone();
+    let found = state
+        .blocking(move |store| crate::inbox_route::with_routes(store, &schedule, vec![found]))
+        .await?
+        .pop()
         .ok_or_else(|| gone(&id))?;
     Ok(json_response(StatusCode::OK, &found))
 }

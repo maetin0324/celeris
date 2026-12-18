@@ -12,10 +12,8 @@ use super::fake_http;
 
 pub struct Hook {
     pub url: String,
-    /// 受けた request の本文（受けた順）。
+    /// 受けた request の本文（受けた順）。応答を返す前に積むので、POST が返れば読める。
     pub bodies: Arc<Mutex<Vec<String>>>,
-    /// request を 1 件受けて応答するたびに 1 つ届く。
-    pub seen: tokio::sync::mpsc::UnboundedReceiver<()>,
 }
 
 /// loopback の空き port で受け始め、その URL を持つ [`Hook`] を返す。
@@ -25,12 +23,10 @@ pub async fn hook() -> Hook {
         .expect("bind");
     let url = format!("http://{}/hook", listener.local_addr().expect("addr"));
     let bodies = Arc::new(Mutex::new(Vec::new()));
-    let (tx, seen) = tokio::sync::mpsc::unbounded_channel();
     let kept = bodies.clone();
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let kept = kept.clone();
-            let tx = tx.clone();
             tokio::spawn(async move {
                 let Some(raw) =
                     fake_http::read(&mut stream, |r| fake_http::matches(r, "POST", "/hook")).await
@@ -42,9 +38,8 @@ pub async fn hook() -> Hook {
                 let _ = stream
                     .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
                     .await;
-                let _ = tx.send(());
             });
         }
     });
-    Hook { url, bodies, seen }
+    Hook { url, bodies }
 }

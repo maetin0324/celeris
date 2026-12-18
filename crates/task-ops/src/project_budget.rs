@@ -8,13 +8,17 @@
 //!   `task_core::pricing::budget_cost` で micro-USD に換算し、cache read・cache write はそれぞれの単価で数える）。単価が引けない
 //!   model と usage の無い終わった run は費用不明で、1 件でもあれば `BudgetKind::UsdUnknown` で止める（D2、fail-closed）。
 //!   `tokens` は表示用（input + output）で判定に使わない。
+//! - 自己改善の累計（ADR 2026-12-16-objective-decision-loop D3・付記 A2）: [`self_improvement_within`] が `adopt` 由来の集合の
+//!   費用・試行数・同時実行枠を日で切らずに数える。1 日の予算（[`usage`]・[`exceeded`]）とは別の量で、互いに読まない。
+//! - 同じ失敗の回数（付記 A4）: [`same_failure_count`] が root の失敗の event から数える（guard の 2 段目と facts が呼ぶ）。
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use task_core::StoreError;
+use task_core::objective_decisions::adopted_totals;
 use task_core::pricing::{BudgetRates, budget_cost};
-use task_core::project_wake::EffectState;
+use task_core::project_wake::{EffectState, ProjectWakeKind};
 use task_core::store::SqliteStore;
+use task_core::{Event, Status, StoreError, TaskId};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -38,6 +42,13 @@ pub struct BudgetLimits {
     pub max_usd_per_day_micros: u64,
     /// 外からの入力（cron 以外の wake）が無いまま `waiting` でいられる秒。過ぎたら人に 1 回聞いて止まる。
     pub ttl_secs: u64,
+    /// 自己改善の累計の上限（[`self_improvement_within`] だけが読む。日で切らない）。`None` は未設定で、3 つのどれかが
+    /// 未設定なら起票は予算の内にならない。累計費用（micro-USD）。
+    pub self_improvement_max_usd_total_micros: Option<u64>,
+    /// 試行数（`adopt` 由来の集合の root の数）。
+    pub self_improvement_max_attempts: Option<u32>,
+    /// 同時実行枠（集合の root のうち終端でないものの数）。
+    pub self_improvement_max_concurrent: Option<u32>,
 }
 
 impl Default for BudgetLimits {
@@ -51,6 +62,9 @@ impl Default for BudgetLimits {
             max_invalid_decisions: 3,
             max_usd_per_day_micros: 100_000_000,
             ttl_secs: 3 * 24 * 3600,
+            self_improvement_max_usd_total_micros: None,
+            self_improvement_max_attempts: None,
+            self_improvement_max_concurrent: None,
         }
     }
 }
@@ -266,6 +280,138 @@ pub fn failure_signature(kind: &str, reason: &str) -> String {
     hex[..16].to_owned()
 }
 
+/// 自己改善の累計の上限に当たった理由。1 日の予算の [`BudgetKind`] とは数える範囲が違う（日で切らない `adopt` 由来の集合）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfImprovementCap {
+    /// 上限の 3 欄のどれかが未設定。
+    CapUnset,
+    /// 費用不明の run がある。
+    UsdUnknown,
+    Usd,
+    Attempts,
+    Concurrent,
+}
+
+/// [`self_improvement_within`] の結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfImprovementBudget {
+    Within,
+    Exceeded(SelfImprovementCap),
+}
+
+/// ADR 2026-12-16-objective-decision-loop D3・付記 A2: 案件の自己改善（`adopt` 由来の集合）が累計の上限の内か。「予算の内か」の
+/// 述語はこれだけ。3 量はどれも [`task_core::objective_decisions::adopted_totals`] の集合から数える: 累計費用は集合の task の
+/// 終わった run を [`budget_cost`] で換算し（1 日の予算と同じ単価 `rates`）、試行数は集合の root の数（`task.retry` の後継 1 つが
+/// 1 試行）、同時実行枠は終端でない集合の root の数。3 量がどれも上限未満のときだけ [`SelfImprovementBudget::Within`]。
+/// 上限の欄が 1 つでも未設定なら `CapUnset`、費用不明の run が 1 件でもあれば `UsdUnknown`（どちらも数えた量より先）。
+/// 日で切らないので `now` は判定に使わない（root を替えても日が変わっても量は減らない）。判定だけで、何も書かない。
+pub fn self_improvement_within(
+    store: &SqliteStore,
+    limits: &BudgetLimits,
+    project_id: &str,
+    _now: OffsetDateTime,
+    rates: &BudgetRates,
+) -> Result<SelfImprovementBudget, StoreError> {
+    use SelfImprovementBudget::{Exceeded, Within};
+    let (Some(max_usd), Some(max_attempts), Some(max_concurrent)) = (
+        limits.self_improvement_max_usd_total_micros,
+        limits.self_improvement_max_attempts,
+        limits.self_improvement_max_concurrent,
+    ) else {
+        return Ok(Exceeded(SelfImprovementCap::CapUnset));
+    };
+    let totals = adopted_totals(store, project_id)?;
+    let cost = budget_cost(
+        totals
+            .runs
+            .iter()
+            .map(|r| (r.model.as_deref(), r.usage.as_ref())),
+        rates,
+    );
+    Ok(if cost.unknown_runs > 0 {
+        Exceeded(SelfImprovementCap::UsdUnknown)
+    } else if cost.usd_micros >= max_usd {
+        Exceeded(SelfImprovementCap::Usd)
+    } else if totals.roots >= max_attempts {
+        Exceeded(SelfImprovementCap::Attempts)
+    } else if totals.open_roots >= max_concurrent {
+        Exceeded(SelfImprovementCap::Concurrent)
+    } else {
+        Within
+    })
+}
+
+/// [`same_failure_count`] の結果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SameFailures {
+    /// 失敗の回数（同じ root の 2 回の失敗は 2 回）。
+    pub count: u32,
+    /// 失敗した root（1 つの root は 1 回だけ）。
+    pub failed_roots: Vec<TaskId>,
+}
+
+/// ADR 2026-12-16-objective-decision-loop 付記 A4: 案件の root の失敗のうち、署名が `signature` で、`since`（RFC 3339。
+/// `None` は全部）以後のものの回数。数える元は root の `Event::Transitioned { to: Failed }` で、wake ではない（controller が
+/// `off`・状態の行なしの間の失敗も数える）。種類と署名は [`failure_event_signature`]。読めない `since`・event の時刻は `Err`
+/// （0 回にも全部にもしない）。
+pub fn same_failure_count(
+    store: &SqliteStore,
+    project_id: &str,
+    signature: &str,
+    since: Option<&str>,
+) -> Result<SameFailures, StoreError> {
+    let since = since
+        .map(|s| OffsetDateTime::parse(s, &Rfc3339))
+        .transpose()?;
+    let mut out = SameFailures::default();
+    for root in store.list(None)?.into_iter().filter(|t| {
+        task_core::is_root_task(t) && t.project_id.is_some_and(|p| p.to_string() == project_id)
+    }) {
+        let mut count = 0;
+        for (id, event) in store.events_for_with_global_ids(root.id)? {
+            if failure_event_signature(&event).as_deref() != Some(signature) {
+                continue;
+            }
+            if let Some(since) = since {
+                let row = store.events_since(id.saturating_sub(1), 1)?;
+                let ts = row.first().filter(|r| r.id == id).ok_or_else(|| {
+                    StoreError::Invalid(format!("event {id} of task {} is gone", root.id))
+                })?;
+                if OffsetDateTime::parse(&ts.ts, &Rfc3339)? < since {
+                    continue;
+                }
+            }
+            count += 1;
+        }
+        if count > 0 {
+            out.count += count;
+            out.failed_roots.push(root.id);
+        }
+    }
+    Ok(out)
+}
+
+/// root の失敗の event の署名（[`failure_signature`]）。種類は wake と同じで、理由が `review_fail` なら `review_failed`、
+/// ほかは `root_failed`（`ProjectWakeKind::as_str`）。失敗への遷移でなければ `None`。
+pub fn failure_event_signature(event: &Event) -> Option<String> {
+    let Event::Transitioned {
+        to: Status::Failed,
+        reason,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    let kind = if reason == "review_fail" {
+        ProjectWakeKind::ReviewFailed
+    } else {
+        ProjectWakeKind::RootFailed
+    };
+    Some(failure_signature(kind.as_str(), reason))
+}
+
 /// `at` から `ttl_secs` 以上たったか（`at` が読めなければ `false`）。
 pub fn ttl_expired(at: &str, ttl_secs: u64, now: OffsetDateTime) -> bool {
     OffsetDateTime::parse(at, &Rfc3339)
@@ -276,3 +422,7 @@ pub fn ttl_expired(at: &str, ttl_secs: u64, now: OffsetDateTime) -> bool {
 #[cfg(test)]
 #[path = "project_budget_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "project_budget/decision_loop_tests.rs"]
+mod decision_loop_tests;

@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+pub mod adopt_fixture;
 pub mod browser;
 pub mod cos_ops;
 pub mod plan_conforms;
@@ -185,8 +186,15 @@ impl TestEnv {
         }
     }
 
+    /// 既定の API。採否の門（ADR 2026-12-16-objective-decision-loop D4）より後の検査を見る fixture のため、累計の上限に
+    /// [`within_test_budget`] を置き、[`adopt_fixture::cite_test_adopt`] の層を挟む。門そのものの試験
+    /// （`decision_loop_authz_adopt`）は `task_api::router` を直に使い、この層を通らない。
     pub fn router(&self) -> Router {
-        task_api::router(self.state.clone())
+        let state = self
+            .state
+            .clone()
+            .with_project_controller_budget(within_test_budget());
+        adopt_fixture::layer(task_api::router(state), &self.db_path)
     }
 
     pub fn view_context(&self) -> ViewContext {
@@ -357,8 +365,11 @@ pub fn settings(
         secrets_dir: options.secrets_dir,
         secret_usage: options.secret_usage,
         memory_dir: options.memory_dir,
-        notify_secret_id: options.notify_secret_id,
-        notify_web_base_url: options.notify_web_base_url,
+        notify: task_api::NotifySettings {
+            secret_id: options.notify_secret_id,
+            web_base_url: options.notify_web_base_url,
+            digest_schedule: "0 0 * * *".into(),
+        },
         releases: options.releases,
         integration_releases_dir: options.integration_releases_dir,
         release: options.release,
@@ -962,4 +973,61 @@ pub fn playwright_headless_shell() -> PathBuf {
         .collect();
     found.sort();
     found.pop().expect("chrome-headless-shell not installed")
+}
+
+/// 試験用の authority ledger の許可を案件 `project` に置く（ADR 2026-12-16-objective-decision-loop D4、
+/// ADR 2026-11-04-project-controller の I13 の付記）。CoS の操作の許可の門（`goal_guard::authority_gate`）は、対象の案件が
+/// 決まれば controller の mode と thread の種類によらず当たる。門そのものを見ない試験（操作の領域の契約・strategy の門・
+/// 冪等・discussion など）の CoS の fixture は、その案件に `classes` の許可を持たせて、門より後の検査を今までどおり見る。
+/// 門の試験（`decision_loop_authz_`・`project_cos_`・`authority_ledger_`）は使わない。
+pub fn grant_test_authority(store: &task_core::SqliteStore, project: &str, classes: &[&str]) {
+    use time::format_description::well_known::Rfc3339;
+    let now = time::OffsetDateTime::now_utc();
+    let at = now.format(&Rfc3339).expect("now");
+    let expires = (now + time::Duration::days(7))
+        .format(&Rfc3339)
+        .expect("expiry");
+    store
+        .write_tx::<_, task_core::store::StoreError, _>(|tx| {
+            for class in classes {
+                tx.execute(
+                    "INSERT OR IGNORE INTO authority_grants (id, project_id, scope_kind, scope_ref, action_class, \
+                     source_kind, source_ref, granted_by, note, expires_at, budget, created_at) \
+                     VALUES (?1, ?2, 'project', ?2, ?3, 'human_operation', ?6, 'human:test', \
+                     'test fixture', ?4, 100000, ?5)",
+                    rusqlite::params![
+                        format!("test-grant-{project}-{class}"),
+                        project,
+                        class,
+                        expires,
+                        at,
+                        // store の根拠の規則: 人の `project.controller_put` の記録として読める形。
+                        format!("project.controller_put:{project}:test-fixture"),
+                    ],
+                )
+                .map_err(task_core::store::StoreError::from)?;
+            }
+            Ok(())
+        })
+        .expect("test grant");
+}
+
+/// [`grant_test_authority`] に渡す、門の全ての分類（`goal_guard::action_class_of` が付ける分類）。
+pub const GATED_CLASSES: [&str; 6] = [
+    "production",
+    "external_publish",
+    "destructive",
+    "api_authorization",
+    "opaque_external_effect",
+    "launch_root",
+];
+
+/// 試験用の自己改善の累計の上限（D3 の 3 欄。既定の値はそのまま）。採否の門の「予算の内」を満たすだけの大きさ。
+pub fn within_test_budget() -> task_ops::project_budget::BudgetLimits {
+    task_ops::project_budget::BudgetLimits {
+        self_improvement_max_usd_total_micros: Some(1_000_000_000_000),
+        self_improvement_max_attempts: Some(10_000),
+        self_improvement_max_concurrent: Some(10_000),
+        ..task_ops::project_budget::BudgetLimits::default()
+    }
 }

@@ -110,6 +110,8 @@ pub mod mountinfo;
 /// ADR-0054 D1（Phase 67）: ノードごとの継続セッション（`node_sessions`）。
 pub mod node_session;
 pub mod notify;
+/// ADR 2026-12-16-objective-decision-loop D2: 目的ごとの CoS の判断の記録と、`adopt` 由来の集合。
+pub mod objective_decisions;
 pub mod org;
 /// ADR 2026-11-22-parent-checkpoint-evaluator D1・D4・D5.2: 親の途中評価の発火・評価の検査・行動の表（純関数、葉）。
 pub mod parent_checkpoint;

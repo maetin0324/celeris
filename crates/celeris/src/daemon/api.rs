@@ -345,8 +345,11 @@ pub fn api_settings(
         secrets_dir: config.secrets.as_ref().map(|s| s.dir.clone()),
         secret_usage: secret_usage(config),
         memory_dir: config.memory.as_ref().map(|m| m.dir.clone()),
-        notify_secret_id: config.notify.discord_webhook_secret.clone(),
-        notify_web_base_url: config.notify.base_url().map(str::to_string),
+        notify: task_api::NotifySettings {
+            secret_id: config.notify.discord_webhook_secret.clone(),
+            web_base_url: config.notify.base_url().map(str::to_string),
+            digest_schedule: config.notify.digest_schedule.clone(),
+        },
         // ADR-0040 D6（Phase 48）: `GET /releases` / `POST /releases/{sha12}/promote` が読む先。
         // task-api はファイルの規約を知らないので、読む係をここで渡す。
         releases: Some(Arc::new(crate::releases::FsReleases::new(

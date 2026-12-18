@@ -1,7 +1,8 @@
 //! ADR-0098（Phase R7-10）: worker の run が宣言した後続 task（`<artifacts_dir>/followups.json`）。
 //!
 //! - run の前: 古い宣言を消し（`delegate.json` / `plan.json` と同じ）、`celerisctl add` が書き先を知るための env を渡す。
-//! - run の後（終わり方に依らず）: run がまだ lease を持っていれば `task_ops::followup::absorb_followups_file`。
+//! - run の後（終わり方に依らず）: run がまだ lease を持っていれば `task_ops::followup::absorb_followups_file`。人が後続の
+//!   起票を頼んでいなければ task にはならず、件名が root の提案に残る（ADR 2026-12-16-objective-decision-loop D1）。
 //!
 //! 出自（task / run）はこの run を起こした daemon が持つ値で、ファイルや env の自己申告は使わない（ADR-0098 D2）。
 //! 業務の規則（案件・repos の継承、落とす欄、重複）は `task_ops::followup` にある。
@@ -77,7 +78,7 @@ pub(super) fn store_run_holds_lease(
 }
 
 /// ADR-0098 D1: run `run_id`（task `task_id`）が返った直後に、その run の成果物ディレクトリの宣言を取り込む。
-/// lease を失った run の宣言は作らない（ファイルは残し、次の run の開始時に消える）。失敗しても run は壊さない。
+/// lease を失った run の宣言は取り込まない（ファイルは残し、次の run の開始時に消える）。失敗しても run は壊さない。
 pub(super) fn absorb_run_followups(
     store: &SqliteStore,
     task_id: TaskId,
@@ -89,14 +90,11 @@ pub(super) fn absorb_run_followups(
     if !artifacts_dir.join(FOLLOWUPS_FILE_NAME).exists() {
         return None;
     }
-    let task = match store.get(task_id) {
-        Ok(Some(task)) => task,
-        Ok(None) => return None,
-        Err(e) => {
-            tracing::warn!(%task_id, %run_id, error = %e, "follow-ups: cannot read the task (ADR-0098)");
-            return None;
-        }
-    };
+    let task = store
+        .get(task_id)
+        .inspect_err(|e| tracing::warn!(%task_id, %run_id, error = %e, "follow-ups: cannot read the task (ADR-0098)"))
+        .ok()
+        .flatten()?;
     match store_run_holds_lease(store, &task, run_id) {
         Ok(true) => {}
         Ok(false) => {
@@ -108,21 +106,22 @@ pub(super) fn absorb_run_followups(
             return None;
         }
     }
+    // 人の依頼を読む祖先と、提案を残す root は、worker の前置きの祖先の節と同じ列。
+    let lineage = crate::prompt_ancestors::chain_to_root(store, &task)
+        .inspect_err(|e| tracing::warn!(%task_id, %run_id, error = %e, "follow-ups: cannot read the ancestors (ADR-0098)"))
+        .ok()?;
     match task_ops::followup::absorb_followups_file(
         store,
-        task_id,
+        &lineage,
         run_id,
         artifacts_dir,
         roles,
         genres,
         OffsetDateTime::now_utc(),
     ) {
-        Ok(outcome) => {
-            if let Some(o) = &outcome {
-                tracing::info!(%task_id, %run_id, created = o.created.len(), notes = o.notes.len(), "follow-ups absorbed (ADR-0098)");
-            }
-            outcome
-        }
+        Ok(outcome) => outcome.inspect(|o| {
+            tracing::info!(%task_id, %run_id, created = o.created.len(), proposed = o.proposed.len(), notes = o.notes.len(), "follow-ups absorbed (ADR-0098)");
+        }),
         Err(e) => {
             tracing::warn!(%task_id, %run_id, error = %e, "follow-ups: failed to absorb (ADR-0098)");
             None

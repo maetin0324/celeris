@@ -951,7 +951,7 @@ async fn run_codex(
                 // as that shape (a non-empty `summary` string and an `actions` array), recover it:
                 // write it to `result.json` as if the model had written it itself, and derive the
                 // terminal from that same text through the result contract (`interpret_result_text`)
-                // so `actions`/`memory`/`milestone_proposal` all pick it up via the existing,
+                // so `actions`/`memory`/`report.kind` all pick it up via the existing,
                 // disk-reading machinery instead of the raw JSON text being treated as inert prose.
                 // A CoS chat run must not use `result.actions`; its reply stays plain text.
                 if cos_chat.is_none()

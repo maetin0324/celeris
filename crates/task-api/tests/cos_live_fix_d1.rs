@@ -14,7 +14,13 @@ use time::{Duration, OffsetDateTime};
 const OPS: &str = "/api/v1/cos/operations";
 
 fn thread(env: &TestEnv, client_id: &str) -> String {
-    common::project_cos_thread(&env.store, client_id).id
+    let thread = common::project_cos_thread(&env.store, client_id);
+    common::grant_test_authority(
+        &env.store,
+        thread.project_id.as_deref().expect("project"),
+        &["launch_root"],
+    );
+    thread.id
 }
 
 /// Upload one attachment (admin) to `thread` and return its id.

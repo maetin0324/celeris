@@ -1,23 +1,31 @@
 ---
-title: goal-loop 親 branch の main への取り込み（衝突 31 file の解消と migration 0129）
+title: goal-loop 親 branch の main への取り込み（衝突 31 file の解消・main との同期の 11 file・migration 0130）
 tasks: [01MA32SNPG6BW6YZTMZJK27365]
 status: done
 updated: 2026-12-18
 ---
-# goal-loop 親 branch の main への取り込み（衝突 31 file の解消と migration 0129）
+# goal-loop 親 branch の main への取り込み（衝突 31 file の解消・main との同期の 11 file・migration 0130）
 
-完了日: 2026-12-18（merge・衝突の解消・migration の付け直し・merge 後の直し・検査・記録まで。main への取り込みは人の承認を待つ）
+完了日: 2026-12-18（merge・衝突の解消・main との同期・migration の付け直し・merge 後の直し・検査・記録まで。main への取り込みは人の承認を待つ）
 
 ## 結論
 - 親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` の ui-path の統合 commit を、main 起点のこの task の branch に `git merge --no-ff` で取り込んだ。
   衝突した 31 file は両側の意図を残して解いた。片側を捨てた所は 17 file で、理由はどれも「他方の側が同じ仕組みを置き換えた」
   「同じ値・同じ入出力の二重定義」「両側の同じ直しの別の書き方」のどれか（「片側を捨てた所と理由」の節）。
-- 親の migration 0128（`project_wakes` の kind に `evaluation_recorded`）を 0129 に付け直した。schema は 128 → 129。
-- merge では解けたが build・試験で落ちた所を、WU merge-build・migration-test・list-fixture-fix・crate-test-fix で直した（「merge 後の直し」の節）。
+- その後に main が進んだ（決定ループの task の統合。migration 0129_objective_decisions・policy_version "15"・cos-operator の skill の version 14）ので、
+  件名「integrate wu/gate-record (phase gate-record)」の main をこの branch に `git merge --no-ff` で取り込み、衝突した 11 file を両側の意図を残して解いた
+  （「main との同期」の節）。
+- 親の migration（`project_wakes` の kind に `evaluation_recorded`）は 0128 → 0129 → 0130 と 2 度付け直し、今は `0130_project_wake_evaluation_recorded.sql`。
+  版 129 は main の `0129_objective_decisions.sql`。`SCHEMA_VERSION` は 130。試験は schema 129→130 と 128→130（「migration の付け直し」の節）。
+- merge では解けたが build・試験で落ちた所を、WU merge-build・migration-test・list-fixture-fix・crate-test-fix・sync-migration・sync-test-fix で直した
+  （「merge 後の直し」の節と「WU ごとの証拠」）。
 - 検査: 提出時の HEAD で `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が exit 0。
-  全体の `bash scripts/dev/test-affected.sh` は段 merge の統合の検査で exit 0（`cargo nextest run --workspace` 9584 passed、37 skipped）。
-- 人がやること: run の成果物 `merge-review.md` と `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見て、main への取り込みを承認する。
-  承認の後の release・verify・promote は人と運用者が行う（「本番への移行」の節）。
+  全体の `bash scripts/dev/test-affected.sh` は WU sync-test-fix の 3 回目と段 sync の統合の検査で exit 0
+  （統合の検査で `cargo nextest run --workspace` 9717 passed、37 skipped）。
+- 本番への移行: schema は 0130 まで上がる（本番が 128 のままなら 128→130、release d995aeb45c1c が先に昇格していれば 129→130）。前の release に戻すには
+  `scripts/selfdeploy/rollback.sh --restore-db` が要り、昇格の後の DB の変更は失われる。policy_version は main の "15" のままで、config の書き換えは要らない。
+- 人がやること: run の成果物 `merge-review.md`（WU record-sync の版）と `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見て、main への取り込みを承認する。
+  前の承認は 0129・schema 128→129 と書いた版に出たので、この版で取り直す。承認の後の release・verify・promote は人と運用者が行う（「本番への移行」の節）。
 
 ## 何を取り込んだか
 - 取り込み先: この task の branch（main 起点）。親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` には push・rebase・commit していない。
@@ -26,11 +34,15 @@ updated: 2026-12-18
 - 方法: `git merge --no-ff <上の commit>`。main と親の共通祖先は 2026-12-07 の main の commit（`git merge-base main celeris/01M9297Q5X48W0KRTP7Q02MFMS`）。
 - 衝突: 31 file（content 29、add/add 2: `scripts/dev/long-horizon-pilot/pilot_route.py`・`test_pilot_route.py`）。
   各 file は base（共通祖先）・main 側・親側の 3 つを diff3 で比べて解いた。
+- main との同期: 件名「integrate wu/gate-record (phase gate-record)」の main を `git merge --no-ff` で取り込んだ（WU main-sync。衝突 11 file）。
+  提出時の `git merge-base HEAD main` はこの main の commit で、`git rev-list --count HEAD..main` は 0（この branch は main の先頭を含む）。
 
 ## 衝突した 31 file の解消
 
 表は、merge commit の 2 つの親（main 側の先頭と取り込んだ親の commit）に `git merge-tree --write-tree --name-only` を当てた衝突の一覧
 （content 29、add/add 2）と WU record で照合し、31 行すべてが一致した（足りない行は無かった）。
+表の migration の番号（2・7・8 の「129」）は、この最初の merge の時点の値。main との同期で親の migration は 0130 になり、
+2・7・8 の file は同期でもう一度変わった（「main との同期」の節の 5・8 と「migration の付け直し」の節）。
 
 | # | file | main 側の意図 | 親側の意図 | 解消 | 片側を捨てた所と理由 |
 |---|---|---|---|---|---|
@@ -69,7 +81,8 @@ updated: 2026-12-18
 自動の merge の結果をそのまま残したもの: `config/skills/cos-operator/` の 5 file。親側の変更（`SKILL.md` の version 9 → 13 と変更履歴 4 行、
 `SOURCE.md`・`operations.md`・`project-controller.md`・`strategy-review.md` の親の pivot-fix3〜8 の手順）と、main 側の変更（`operations.md` の
 操作の表の「準備の失敗を閉じる」の 1 行）の両方が残っている（WU record で `git diff main HEAD` と `git diff <取り込んだ親の commit> HEAD` を見て確かめた）。
-`crates/celeris/src/config/cos.rs` と `config/skills/cos-inbox-triage/` は main から変えていない（policy_version は 14 のまま）。
+この 5 file のうち `SKILL.md`・`SOURCE.md`・`project-controller.md` は、後の main との同期で衝突し、main の version 14 の変更と合わせた（「main との同期」の節の 2〜4）。
+`crates/celeris/src/config/cos.rs` と `config/skills/cos-inbox-triage/` はどの merge でも main から変えていない（policy_version は main の値のまま。同期の後の main は "15"）。
 
 ## 片側を捨てた所と理由（表の再掲）
 片側を捨てたのは表の 17 file。捨てた理由は次の 3 種類で、どの場合も捨てた側が守っていた振る舞いは残した側が持つ。
@@ -86,36 +99,85 @@ updated: 2026-12-18
 | 両側の同じ直しの別の書き方 | 9 `strategy/tests.rs`・10 `strategy/tests/review.rs` | 親の型の別名 `Mutation`（main の `Edit` と同じ型） |
 | 同上 | 14 `goal_loop_impl_e2e.rs` | 親の `parse_borrowed::<2>`（main の `<1>` と同じ意味） |
 
-## migration の付け直し
-- `crates/task-core/migrations/0128_project_wake_evaluation_recorded.sql` を `git mv` で `0129_project_wake_evaluation_recorded.sql` にし、
-  1 行目を `-- Migration 129 (schema_version=129): …` にした。中身（`project_wakes` の作り直し、行の写し、index 0112・trigger 0118 の作り直し）は変えていない。
-- `migration_registry.rs`: main の 128（`0128_drop_work_unit_last_checkpoint_run_id.sql`）を残し、親の行を 129 にした。
-- `store/migrations.rs` の `SCHEMA_VERSION` を 129 にした。
-- `ops_r1_trace.rs` の注記に 128 と 129 の両方を書き、`SUPPORTED_SCHEMA_VERSIONS` に 129 を足した。
-- ADR `2026-12-10-evaluation-record-wake.md` の決定 5 を 0129 に直し、付け直した理由を書いた。
-- 試験の `SCHEMA_VERSION`・`schema_version()` の期待値 128 を 129 にした（task-core の 9 file）。
-  `store/project_wake_migration_tests.rs` は WU migration-test が schema 128 の DB に 0129 を当てる試験に書き直した（下）。
+## main との同期（WU main-sync）
+最初の merge の後に main が 150 commit 進んだ（決定ループの task の統合）。main は migration `0129_objective_decisions.sql` を足し、
+`default_policy_version()` を "15" に、`config/skills/cos-operator/SKILL.md` を version "14" にした。この branch の 0129 と版 129 が重なったので、
+件名「integrate wu/gate-record (phase gate-record)」の main を `git merge --no-ff` で取り込み（commit「main-sync: main（決定ループの統合 integrate wu/gate-record まで）を
+取り込み、11 file の衝突を解き、親の migration を 0130 に付け直す」）、親の migration を 0130 に付け直した。
 
-### migration の試験の書き直し（WU migration-test）
-- 親の試験 `migration_0128_keeps_wake_rows_and_accepts_evaluation_recorded`（schema 127 → 128）を、
-  `schema_128_to_129_keeps_wake_rows_index_and_trigger`（schema 128 → 129）に置き換えた（`crates/task-core/src/store/project_wake_migration_tests.rs`）。
-- 親の試験が使えなくなった理由: 親の試験は最新の DB を開いてから表を 0115 の形に戻し、`schema_migrations` の版 128 の記録を消して
-  「schema 127」を作っていた。付け直しの後は版 128 の記録が main の 0128（`work_units.last_checkpoint_run_id` の削除）のものなので、
-  その作り方では main の 0128 の記録が消え、開き直すと 0128 の `DROP COLUMN` がもう一度走って落ちる。本番の順序
-  （main の 0128 が当たった schema 128 の DB に 0129 だけが当たる）を通らない。
-- 新しい試験の作り方: 版 1..=128（`RESERVED_VERSIONS` を除く）の migration を `apply_migration_version` で実際に当てて本番と同じ schema 128 の
-  DB を作る（`chat/tests.rs`・`delivery.rs` の試験と同じ作り方。接続は store と同じ WAL・`synchronous=NORMAL`）。`project_wakes` に
-  消費済みの行（id 3）と未消費の行（id 7、最大）を置き、`SqliteStore::open` で 0129 だけを当てる。
-- 確かめること（不変条件 no-data-loss）: 2 行の全列が 0129 の前後で同じ。index `project_wakes_pending`（0112）と trigger
-  `project_wakes_keep_max`（0118）が前後で同じ定義で残り、最大 id の行の DELETE が拒まれる。未消費の行は pending のまま。
-  `evaluation_recorded` は 128 で拒まれ 129 で入り、その id は写した最大 id より大きい。`schema_version()` と `SCHEMA_VERSION` が 129。
-  `schema_migrations` は 128 までの記録に 129 が 1 つ足されるだけで、main の 0128 は当て直されない（列は無いまま）。
-- 試験が不具合を拾うことの確認: 0129 の SQL から trigger の作り直しの 3 行を一時的に外すと、この試験が index・trigger の比較で落ちた
-  （確認の後に `git checkout` で SQL を戻した。migration の SQL の中身は変えていない）。
-- 同じ WU で直した期待値: `crates/task-core/src/delivery.rs` の `migration_0042_fills_gaps_in_main_schema_41_database` の適用済みの版の一覧の
-  末尾に 129 を足した（merge-resolve は同じ試験の `SCHEMA_VERSION` の assert だけ 129 にしていた）。
+衝突は 11 file（content 11）。表は merge commit の 2 つの親（同期の前のこの branch の先頭と取り込んだ main）に
+`git merge-tree --write-tree --name-only` を当てた一覧と WU record-sync で照合し、11 行すべてが一致した。採った側と理由は WU main-sync の result.json の summary から写した。
+
+| # | file | 採った側 | 理由 |
+|---|---|---|---|
+| 1 | `agent-docs/adr/2026-11-04-project-controller.md` | 両方 | 末尾に親の付記（2026-12-06、failed の root の基盤の失敗の待ちを撤去）と main の付記（2026-12-17、I13 の改め）を日付順に並べた。どちらも追記の節で、互いに矛盾しない |
+| 2 | `config/skills/cos-operator/SKILL.md` | version は main の "14"。表の行の変更は親 | main の `SOURCE.md` が「10〜13 は goal-loop の branch が使うので飛ばした」と書いて 14 を使った。親の 10〜13 の変更はその前の版として入るので、version は 14 にした。親の strategy-review の表の行の変更は自動の merge で残った |
+| 3 | `config/skills/cos-operator/SOURCE.md` | 両方 | 親の version 10〜13 の 4 行（2026-12-10〜12-12）の後に main の version 14 の行（2026-12-17）を日付順に置いた |
+| 4 | `config/skills/cos-operator/project-controller.md` | 両方 | 親が足した `task.create` の 422（`project_cos_task_needs_project`・`project_cos_task_unroutable`）の項目を残した。promote 等の許可の門の項目は main の書き直し（mode によらず掛かる、`root_launch_requires_human`、`standing_rule.create`）を採った。親はこの項目を変えていなかった |
+| 5 | `crates/campaign/src/ops_r1_trace.rs` | 両方 | doc の 129 は main の `objective_decisions` の説明にし、親の説明を 130（migration 0130、`project_wakes` の作り直し）として後に足した。`SUPPORTED_SCHEMA_VERSIONS` に 130 を足した（この export は `project_wakes` も `objective_decisions` も読まない） |
+| 6 | `crates/task-api/src/cos/goal_guard.rs` | 両方の意図 | 親の `project_of_thread`（pivot-fix3 の検査が使う）を残し、main の `target_project` を採った。main が撤去した `autonomous_project` は消した（ADR の付記 2026-12-17 の撤去。呼び出し元は残っていない） |
+| 7 | `crates/task-api/tests/common/cos_ops.rs` | 両方 | 親の `run_domain_inner` が受け取る cred をそのまま使い、main の `adopt_task_into_project(env, &thread, path)` をその直後に置いた |
+| 8 | `crates/task-core/src/migration_registry.rs` | 両方 | 129 = main の `0129_objective_decisions.sql`、130 = `0130_project_wake_evaluation_recorded.sql`。注記を「main の 128・129 と番号が重なったので 130 に付け直した」に直した |
+| 9 | `crates/task-worker/src/preamble/tests.rs` | 両方 | 同じ位置に足された試験 2 本（親の `strategy_rewrite_prompt_decision_section_…`・main の `decision_loop_root_done_preamble_never_asks_for_next_milestone`）を両方残した |
+| 10 | `docs/ops/project-controller.md` | 両方 | 案件 CoS の 422 の文は main の書き直し（promote は許可の門で通る）を採り、親の `task.create` の 422 の項目 (i)(ii) を後に残した |
+| 11 | `docs/protocol/worker-protocol.md` | 両方の意図 | main が消した Phase 41（milestone_review）の段落は消し、親が直した `context.previous_run.interrupt`（merge 後の `protocol.rs` の `PreviousRunContext.interrupt` と合う）を採った |
+
+片側を捨てた所は 6 だけ: 親は `autonomous_project` の本体を `project_of_thread` を呼ぶ形に書き直していたが、main がこの関数を撤去して
+`target_project` に置き換えた（ADR 2026-12-16-objective-decision-loop D4、ADR 2026-11-04-project-controller I13 の付記）ので、親の書き直しは関数ごと捨てた。
+親が切り出した `project_of_thread` は pivot-fix3 の検査が使うので残した。11 の Phase 41 の段落は base にあり親は変えていない（main の撤去を採っただけ）。
+
+衝突しなかったが同期で直した所（同じ commit）:
+- migration の付け直し（file 名・冒頭の注記・`SCHEMA_VERSION` 130。「migration の付け直し」の節）。
+- ADR `2026-12-10-evaluation-record-wake.md` の決定 5（migration の番号と付け直しの経緯、`SCHEMA_VERSION` 130、試験の記述）と、
+  `docs/ops/project-controller.md` の schema の節（0130、`SCHEMA_VERSION` 130）。
+
+同期の後の直し（「WU ごとの証拠」に詳細）:
+- WU main-sync の 2 回目の run: main が `create_task_linked_op` の本体を `create_task_adopted_op` に移し、親が同じ関数に pivot-fix3 D2 の検査を足していたので、
+  merge の後に関数が 202 行になり repo health の `size.responsibility-growth`（関数の上限 200 行）で落ちた。案件の thread の CoS の起票の判定と D2(i) の 422 を、
+  拒否の owner の `goal_guard` に新しい関数 `project_cos_create` として移した（commit「main-sync: create_task_adopted_op の案件 CoS の起票の検査（pivot-fix3 D2(i)）を
+  goal_guard::project_cos_create に移し、関数を health の上限 200 行に収める」）。検査の順（D2(i) が `repository_required` より先）と reject の監査は変えていない。
+- WU sync-migration: migration の試験を schema 129→130・128→130 にし、task-core の試験の「最新の版」の期待値を 130 にした。
+- WU sync-test-fix: 親側の試験 `strategy_next_create_trial2_shape_is_refused_as_needs_project` の fixture に authority の許可を置いた（main の門の後の検査を見る）。
+
+## migration の付け直し
+親の migration（`project_wakes` の kind の CHECK に `evaluation_recorded` を足す。表を作り直して行を写し、index 0112・trigger 0118 を作り直す）は、
+2 度付け直した。SQL の文はどちらでも変えていない（変えたのは file 名と 1 行目の注記だけ）。
+
+| 時点 | file | 理由 |
+|---|---|---|
+| 親 branch | `0128_project_wake_evaluation_recorded.sql` | 親で足した番号 |
+| 最初の merge（WU merge-resolve） | `0129_project_wake_evaluation_recorded.sql` | main の `0128_drop_work_unit_last_checkpoint_run_id.sql` と番号が重なった |
+| main との同期（WU main-sync） | `0130_project_wake_evaluation_recorded.sql`（今の名前） | main の `0129_objective_decisions.sql`（ADR 2026-12-16-objective-decision-loop）と番号が重なった |
+
+今の状態（提出時の HEAD）:
+- `crates/task-core/migrations/` の末尾は `0128_drop_work_unit_last_checkpoint_run_id.sql`（main）・`0129_objective_decisions.sql`（main、版 129）・
+  `0130_project_wake_evaluation_recorded.sql`（親、版 130）。`0128_project_wake_…`・`0129_project_wake_…` は無い。
+  0130 の 1 行目は `-- Migration 130 (schema_version=130): …`。
+- `migration_registry.rs`: 128・129 は main の行のまま、130 = `0130_project_wake_evaluation_recorded.sql`。
+- `store/migrations.rs` の `SCHEMA_VERSION` は 130。
+- `crates/campaign/src/ops_r1_trace.rs` の注記に 128・129（main）と 130（親）を書き、`SUPPORTED_SCHEMA_VERSIONS` に 130 を足した。
+- ADR `2026-12-10-evaluation-record-wake.md` の決定 5 を 0130 に直し、2 度付け直した経緯を書いた。`docs/ops/project-controller.md` の schema の節も 0130・`SCHEMA_VERSION` 130。
+- 試験の「最新の版」の期待値は 130（WU sync-migration が task-core の 10 file を直した: `cluster_job/tests.rs`、`cron/store_tests.rs`、`delivery.rs` の試験、
+  `credential_wait_tests.rs`、`checkpoint_window_tests.rs`、`roadmap_tests.rs`（削除する版数の一覧にも 130）、`route_records.rs`・`routing_evidence.rs` の試験、
+  `routing_log_tests.rs`、`store/tests.rs`）。main の 0129 そのものの試験（`objective_decisions/tests.rs`）と migration の SQL は変えていない。
+
+### migration の試験（今の試験は WU sync-migration）
+`crates/task-core/src/store/project_wake_migration_tests.rs` に次の 2 本がある。
+- `schema_129_to_130_keeps_wake_rows_index_trigger_and_objective_decisions`: 版 1..=129（main の 0129 を含む）を `apply_migration_version` で実際に当てた
+  schema 129 の DB に、`project_wakes` の行 2 件（消費済み id 3・未消費 id 7）と `objective_decisions` の行 2 件を置き、`SqliteStore::open` で 0130 だけを当てる。
+  確かめること（不変条件 no-data-loss）: wake の行、index `project_wakes_pending`（0112）、trigger `project_wakes_keep_max`（0118）、`objective_decisions` の行・index・
+  追記専用の trigger、`idx_events_retried_from` が残る。`schema_version()` は 130 になり、版数の記録には 130 だけが足される。
+- `schema_128_to_130_keeps_wake_rows_index_and_trigger`: 本番の current が schema 128 の場合の経路（1 回の起動で 0129 と 0130 が当たる）。
+- 試験の変更の理由（規約 10）: 前の試験（schema 128 → 129、WU migration-test）は、main の 0129 の後に親の migration が 0130 として当たる順序を通らないので、
+  付け直しの後の不具合を検出できない。2 本はその順序を本番と同じ形で通す。
+
+経緯（前の試験）: 親 branch の試験 `migration_0128_keeps_wake_rows_and_accepts_evaluation_recorded`（schema 127 → 128）は、最新の DB の版 128 の記録を消して
+「schema 127」を作っていたので、最初の merge の後は main の 0128 の記録を消してしまい本番の順序を通らなかった。WU migration-test が
+「版 1..=128 を実際に当てた DB に親の migration だけを当てる」形に書き直し（このときの名前は 128 → 129）、0129 の SQL から trigger の作り直しを一時的に外すと
+落ちることも確かめた（SQL は戻した）。main との同期の後、WU sync-migration がこの形のまま上の 2 本に置き換えた。
 
 ## merge 後の直し
+この節は最初の merge（WU merge-resolve）の後の直し。main との同期の後の直しは「main との同期」の節と「WU ごとの証拠」の WU main-sync・sync-migration・sync-test-fix にある。
 merge commit（WU merge-resolve）の後に、build・lint・試験で落ちた所を直した。31 file の表に無い file（merge で自動に解けた file と、
 merge で触れていない file）も含む。merge commit から提出時の HEAD までに変えた code・script は次の 14 file で、どれも build・試験・
 試験の fixture の直し。本番の code の file は `decision.rs`（lint の allow）と `claude_code/prompt.rs`（module の宣言の並び）の 2 つで、どちらも振る舞いを変えない。
@@ -124,8 +186,8 @@ merge で触れていない file）も含む。merge commit から提出時の H
 |---|---|---|---|
 | `crates/task-core/src/decision.rs` | 5 | merge-build | clippy `too_many_arguments` の allow（引数 8 個） |
 | `crates/task-core/src/decision/tests.rs` | 6 | merge-build | 親の試験の呼び出しに `waiting` の空の集合を渡す |
-| `crates/task-core/src/delivery.rs` | 無し | migration-test | 適用済みの版の一覧の期待値に 129 を足す |
-| `crates/task-core/src/store/project_wake_migration_tests.rs` | 無し | migration-test | schema 128 → 129 の試験に書き直す（「migration の付け直し」の節） |
+| `crates/task-core/src/delivery.rs` | 無し | migration-test | 適用済みの版の一覧の期待値に親の migration の版を足す（main との同期の後は WU sync-migration が 130 に直した） |
+| `crates/task-core/src/store/project_wake_migration_tests.rs` | 無し | migration-test | 実際に当てた DB に親の migration だけを当てる試験に書き直す（main との同期の後は WU sync-migration が schema 129→130・128→130 の 2 本に置き換えた。「migration の付け直し」の節） |
 | `crates/task-dispatch/src/dispatcher/tests/hooks.rs` | 無し | merge-build | main の hook 5 つに `#[cfg(test)]`、試験の path を `super::tests::…` に |
 | `crates/task-dispatch/src/dispatcher/tests/mod.rs` | 15 | merge-build | `use super::test_hooks::{…}` |
 | `crates/task-dispatch/src/dispatcher/tests/target_sync.rs`・`tests/tick_git_stall_repair_finish/limits.rs`・`…/rollback.rs` | 無し | merge-build | `crate::dispatcher::test_hooks::REPAIR_GIT_NEVER_CUT` |
@@ -196,17 +258,28 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
 
 ## 検査の結果
 
-### 提出時の HEAD（WU record。基準は `$CELERIS_WU_BASE`。record は文書だけを変えた）
+### 提出時の HEAD（WU record-sync。基準は `$CELERIS_WU_BASE`。record-sync は文書だけを変えた）
 - `cargo fmt --all -- --check` → exit 0。
-- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（103 s。出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけで、workspace の lint の外）。
-- `bash scripts/dev/test-affected.sh` → exit 0（170 s。repo health は `verdict=pass exit=0`。この WU の変更は文書だけで「試験対象の変更なし（docs のみ等）」）。
-- `sh scripts/dev/check-doc-links.sh` → exit 0（`check-doc-links: ok`）。`sh scripts/dev/check-adr-numbers.sh` → exit 0（515 files）。
-  `sh scripts/dev/progress-index.sh --check` → exit 0。
-- 不変の確認: `test -f crates/task-core/migrations/0129_project_wake_evaluation_recorded.sql && test ! -e crates/task-core/migrations/0128_project_wake_evaluation_recorded.sql`
-  → exit 0。取り込んだ親の commit が HEAD の祖先（`git merge-base --is-ancestor <その commit> HEAD` → exit 0）。
-  `git diff --quiet main HEAD -- crates/celeris/src/config/cos.rs config/skills/cos-inbox-triage` → exit 0（`default_policy_version()` は `"14"`）。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1 分 43 秒。出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけで、workspace の lint の外）。
+- `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check` → 結果は下の「WU record-sync」。
+- 全体の `bash scripts/dev/test-affected.sh` はこの WU では流していない。record-sync の変更は文書だけで、code は WU sync-test-fix の 3 回目と
+  段 sync の統合の検査（下）が流した HEAD と同じ。
+- 不変の確認: `test -f crates/task-core/migrations/0130_project_wake_evaluation_recorded.sql && test -f crates/task-core/migrations/0129_objective_decisions.sql
+  && test ! -e crates/task-core/migrations/0129_project_wake_evaluation_recorded.sql && test ! -e crates/task-core/migrations/0128_project_wake_evaluation_recorded.sql` → exit 0。
+  `SCHEMA_VERSION` は 130。取り込んだ親の commit と main の先頭（件名「integrate wu/gate-record (phase gate-record)」）が HEAD の祖先（`git merge-base --is-ancestor` → exit 0）。
+  `git diff --quiet main HEAD -- crates/celeris/src/config/cos.rs config/skills/cos-inbox-triage` → exit 0（`default_policy_version()` は main と同じ `"15"`）。
 
-### 全体の test-affected（段 merge の統合の検査 integrate-merge。基準は `git merge-base HEAD main`）
+### 全体の test-affected（段 sync の統合の検査 integrate-sync。基準は `git merge-base HEAD main`）
+- HEAD は件名「integrate wu/sync-test-fix (phase sync)」の commit（record-sync の base と同じ tree）。exit 0（統合 integrate-sync は done）。log の要点:
+  - repo health: `verdict=pass exit=0`（base は main の先頭、fail_grade=0）。
+  - web: vitest Test Files 110 passed（793 tests）。control-ts: Test Files 6 passed（187 tests）。
+  - script の試験: `runner-tmp-lifecycle: ok（199 checks）`、`test-affected-list: ok`、`test-ts-verify: 20 passed, 0 failed`。
+  - `cargo nextest run --workspace`: 9717 tests run、9717 passed（13 slow）、37 skipped（690.7 s）。doc test は ok。script bundle の SKIP は 0 件。
+- 同じ統合の検査で `cargo clippy --workspace --all-targets -- -D warnings`（1 分 37 秒）・task-core の nextest（1606 passed、1 skipped）・
+  task-core の試験を 1 件に絞った check（1 passed、1606 skipped）も通った。
+- log は celeris の task の dir の `integration-checks/integrate-sync/` にある（health の出力 `repo-health: mode=full` で始まる file）。
+
+### 全体の test-affected（段 merge の統合の検査 integrate-merge。main との同期の前。基準は `git merge-base HEAD main`）
 - 1 回目（migration-test の統合の後の HEAD）: `sh scripts/dev/tests/test-affected-list.sh` の case (h) で落ちた
   （`FAIL: (h) selfdeploy run: … check-no-pattern-kill.sh`）。WU list-fixture-fix で直した（「merge 後の直し」の節）。
 - 2 回目（crate-test-fix の統合の後の HEAD。record の base と同じ tree）: exit 0（統合 integrate-merge は done）。log の要点:
@@ -218,7 +291,7 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
 - log は celeris の task の dir の `integration-checks/integrate-merge/` にある（health の出力 `repo-health: mode=full` で始まる file）。
 
 ### WU ごとの証拠
-各 WU がその時点の HEAD で流した記録。提出時の HEAD の結果は上の 2 節。
+各 WU がその時点の HEAD で流した記録。提出時の HEAD の結果は上の「提出時の HEAD」と「段 sync の統合の検査」の節。
 
 #### WU merge-resolve（基準は `$CELERIS_WU_BASE`）
 - 衝突の印: 31 file に `<<<<<<<`・`|||||||`・`>>>>>>>` の行が無い（grep の該当 0 件）。
@@ -252,7 +325,7 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
   も exit 0、`node web/scripts/gen-types.mjs` の後の `git status --porcelain -- web/api/generated docs/api` は空。code・生成物の変更は無い。
 
 #### WU migration-test
-- `cargo nextest run -p task-core -E 'test(/schema_128_to_129/)'` → 1 passed（1.0 s）。
+- 当時の migration の試験（親の migration だけを当てる試験。main との同期の後に WU sync-migration が置き換え、今は無い）→ 1 passed（1.0 s）。
 - `cargo nextest run -p task-core` → 1585 passed、1 skipped（書き直しの前は `delivery.rs` の版の一覧の試験 1 件が落ちていた。上の節で直した）。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（警告は vendor の `deno_core` の `set_linger` の 1 件だけ）。
 - `cargo fmt --all -- --check` → exit 0。
@@ -264,12 +337,30 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
   で再実行 → 2 passed。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（2 分 59 秒）。
 - `cargo fmt --all -- --check` → exit 0。
-- 不変の検査: `default_policy_version()` は `"14"`。`test -f crates/task-core/migrations/0129_project_wake_evaluation_recorded.sql && test ! -e crates/task-core/migrations/0128_project_wake_evaluation_recorded.sql` → exit 0。
+- 不変の検査（当時の HEAD。main との同期の前）: `default_policy_version()` は当時の main と同じ値。親の migration は当時の名前（版 129 の file）にあり、0128 の名前の file は無い → exit 0。
   親の統合 commit「Merge branch 'celeris/01M985CY4Z8ZDXJVP7RJZXHNBE' (WU ui-path) into celeris/01M9297Q5X48W0KRTP7Q02MFMS」が HEAD の
   祖先であること（`git merge-base --is-ancestor <その commit> HEAD`）→ exit 0。list-fixture-fix の後の HEAD から
   `crates/task-core/migrations`・`config/skills/cos-inbox-triage`・`crates/celeris/src/config/cos.rs` の差分なし（`git diff --quiet` exit 0）。
   親 branch の ref は統合 commit「Merge branch 'celeris/01M985CY4Z8ZDXJVP7RJZXHNBE' (WU ui-path) into celeris/01M9297Q5X48W0KRTP7Q02MFMS」のまま。
 - 2 回目 `env -u CELERIS_WU_BASE bash scripts/dev/test-affected.sh`（直した後の HEAD）→ run の壁時計に収めるため `timeout 1230` で打ち切った（exit 124）。script・web・control-ts の段は通り、nextest は 6306/9584 件まで走って 6294 passed。「failed」と数えた 12 件はすべて打ち切りの SIGTERM（`long_horizon_shadow_c03`〜`c10` と `goal_loop_impl_e2e` の 4 件）で、FAIL の行は 0 件。最後まで流す全体の再実行は残り（統合の検査が行う）。
+
+#### WU main-sync（基準は `$CELERIS_WU_BASE`。結果は WU main-sync の result.json から写した）
+- 衝突の印: 11 file に `<<<<<<<`・`=======`・`>>>>>>>` の行が無い（grep の該当 0 件）。
+- `git merge-base --is-ancestor` で main の先頭（件名「integrate wu/gate-record (phase gate-record)」）と取り込んだ親の commit が HEAD の祖先 → exit 0。
+  merge commit の 2 つの親は、同期の前のこの branch の先頭と main の先頭。
+- 0130 と main の 0129 があり、`0129_project_wake_…`・`0128_project_wake_…` が無い → exit 0。`SCHEMA_VERSION` は 130。
+- `git diff --quiet <main の先頭> HEAD -- crates/celeris/src/config/cos.rs config/skills/cos-inbox-triage/` → exit 0。cos-operator の `SKILL.md` は version "14"、
+  `default_policy_version()` は "15"。
+- 2 回目の run（関数の行数の直しの後）: `python3 scripts/dev/repo-health/repo_health.py --base <同期の前のこの branch の先頭> --head worktree` → exit 0
+  （`verdict=pass`、fail_grade=0。1 回目の run の後は `size.responsibility-growth` の 1 件で fail）。`cargo nextest run -p task-api --test project_cos_guard` → 8 passed。
+  `cargo fmt --all -- --check` → exit 0、`cargo check --workspace --all-targets` → exit 0。
+
+#### WU sync-migration
+- `cargo nextest run -p task-core -E 'test(/schema_1[23][0-9]_to_130/)'` → 2 passed（schema 129→130 と 128→130 の 2 本）。
+- `cargo nextest run -p task-core` → 1606 passed、1 skipped。
+- `cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --all -- --check` → exit 0。
+- 全体の `bash scripts/dev/test-affected.sh` → exit 100（9673 件中 1 件: task-api の `strategy_next_create_trial2_shape_is_refused_as_needs_project`）。
+  sync-migration の変更は task-core の cfg(test) の中だけで、この失敗の原因ではない。WU sync-test-fix が直した（下）。
 
 #### WU sync-test-fix（main との同期の後。基準は `git merge-base HEAD main` = main の統合 commit「integrate wu/gate-record (phase gate-record)」）
 main-sync（main の取り込み・11 file の解消・migration 0130）と sync-migration（0130 の試験を schema 129→130・128→130 に）の後の HEAD で、
@@ -301,44 +392,48 @@ API の schema（`docs/api/`）・protocol（`docs/protocol/`）・web の生成
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（104 s。出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけで、workspace の lint の外）。
 - `cargo fmt --all -- --check` → exit 0。
 
-## 未解決
-- main への取り込みは人の承認を待つ（task の受け入れ条件 6）。人は run の成果物 `merge-review.md` と
-  `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見る。
-- 承認までに main が進んだら、取り込みの前に main との同期と検査の再実行が要る（celeris の review 前の同期が行う）。
-  とくに main が別の migration 0129 を足していたら、この branch の 0129 を次の番号に付け直す。
+## 未解決事項
+- main への取り込みは人の承認を待つ（task の受け入れ条件 6）。人は run の成果物 `merge-review.md`（WU record-sync の版）と
+  `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見る。前の承認（2026-12-18）は 0129・schema 128→129 と書いた前の版に対して出たので、
+  この版で取り直す。
+- 承認までに main がまた進んだら、取り込みの前に main との同期と検査の再実行が要る（celeris の review 前の同期が行う）。
+  とくに main が別の migration 0130 を足していたら、この branch の 0130 を次の番号に付け直す。版数の重なりは `store/migrations.rs` の
+  `SCHEMA_VERSION` が両側で同じ値になると衝突せずに merge されるので、`migration_registry.rs` と migration の file 名で確かめる。
 - 親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` の ref は取り込んだ commit を指したままで、それより後の親の commit は 0 件
-  （WU record で `git log <取り込んだ commit>..celeris/01M9297Q5X48W0KRTP7Q02MFMS` を見た）。この取り込みが main に入った後に親 branch が
-  main を取り込むと、0128 → 0129 の付け直しと merge 後の直しが親にも入る。親で 0128 の名前や schema 128 を前提に code を足していれば、
+  （WU record-sync で `git rev-list --count <取り込んだ commit>..celeris/01M9297Q5X48W0KRTP7Q02MFMS` → 0）。この取り込みが main に入った後に親 branch が
+  main を取り込むと、0128 → 0130 の付け直しと merge 後の直しが親にも入る。親で 0128 の名前や schema 128 を前提に code を足していれば、
   そのときに直す（今は該当の commit が無い）。
-- WU merge-build の check の spawn の `No such file or directory` の原因は未確認（「提案」の節）。
+- 本番の今の release と schema は、この WU では確かめていない（未確認。task の review の記録（2026-12-18）では本番の current は schema 128 で、
+  release d995aeb45c1c（schema 129）は verify 済みで昇格を待っていた）。
+- WU merge-build の check の spawn の `No such file or directory`（2026-12-18T00:05Z ほか）の原因は未確認。調べた事実:
+  worker の DB の保護（`crates/task-worker/src/db_guard.rs`、ADR-0095）は親で DB のディレクトリ（本番は `/local/celeris/data/db`）の子を列挙し、子の process が
+  1 つずつ bind し直す。`knowledge_curation::save_state` は同じディレクトリに `celeris.knowledge-curation.json.tmp`（約 19 MB）を書いて
+  rename する（日次の job が進む間は約 2.7〜3 s ごと）ので、列挙と bind の間に tmp が消えると bind が ENOENT になりうる。消えた子を飛ばす直し
+  （`bind_keep`・`skip_vanished`、親の commit「goal-loop pilot-stub-align guard-race: DB guard の keep の bind で数えた後に消えた子を飛ばす」）は
+  親 branch にだけあり、この取り込みで main に入る。同じ誤りは 12-17 に他の task（01MA0AD5A8CJ の 2 回、01MA1MGQ1M6T の 1 回）でも出ている。
+  daemon の journal に db guard の準備の失敗の warn は無い（子の `pre_exec` の失敗は log に出ない）。この競合が原因であることは未確認（推定）。
 
 ## 本番への移行
 release・verify・promote は人と運用者が行う（worker は本番 host を変えない）。この branch が main に入った後の release で次が変わる。
-- schema が 128 から 129 に上がる。migration 0129（`crates/task-core/migrations/0129_project_wake_evaluation_recorded.sql`）が `project_wakes` を
-  作り直し、wake の kind に `evaluation_recorded` を足す。行・index `project_wakes_pending`（0112）・最大 id の trigger `project_wakes_keep_max`（0118）は
-  写して残す（試験 `schema_128_to_129_keeps_wake_rows_index_and_trigger`）。
-- 昇格の後に前の release（schema 128）に戻すには `scripts/selfdeploy/rollback.sh --restore-db` が要る。`--restore-db` は DB を `backups/` の直近の
-  昇格前のコピー（`*-pre-*.sqlite3`）に書き戻すので、昇格の後に DB に入った変更（task・events・決定など）は失われる。`--restore-db` を付けない
-  rollback は、前の release の `SCHEMA_VERSION`（128）が DB の版（129）より低いため拒まれる。
-- `config/skills/cos-operator/` の 5 file（`SKILL.md` の version 9 → 13、`SOURCE.md`・`operations.md`・`project-controller.md`・`strategy-review.md`）が
-  変わり、CoS の手順が変わる。案件の controller から戦略の次の版の依頼（review 不合格・grader 未達）を受けたときの節が増え、`strategy-approve-v<n>` を
-  出す前に `celerisctl strategy check` を流して exit 0 を確かめる手順（strategy check）と、文書の検査で返された承認の要求の書き直しの手順が入る。
-  案件の thread の `task.create` の 422（`project_cos_task_needs_project`・`project_cos_task_unroutable`）の直し方も入る。main 側の `operations.md` の
-  「準備の失敗を閉じる」の行も残る。
-- `[cos.triage] policy_version` は 14 のまま変わらない（`crates/celeris/src/config/cos.rs` の `default_policy_version` と
-  `config/skills/cos-inbox-triage/` は main から変えていない）。本番の config の書き換えは要らない。
+- schema は 0130 まで上がる。migration 0130（`crates/task-core/migrations/0130_project_wake_evaluation_recorded.sql`）が `project_wakes` を作り直し、
+  wake の kind に `evaluation_recorded` を足す。行・index `project_wakes_pending`（0112）・最大 id の trigger `project_wakes_keep_max`（0118）は写して残す。
+  - 本番が schema 128 のまま（release d995aeb45c1c を昇格せずに）この branch を含む release を昇格すると、1 回の起動で main の 0129（`objective_decisions` の表）と
+    0130 が当たり、128→130 になる（試験 `schema_128_to_130_keeps_wake_rows_index_and_trigger`）。
+  - release d995aeb45c1c（schema 129）が先に昇格していれば、0130 だけが当たり 129→130 になる
+    （試験 `schema_129_to_130_keeps_wake_rows_index_trigger_and_objective_decisions`。`objective_decisions` の行・index・trigger も残る）。
+- 昇格の後に前の release に戻すには `scripts/selfdeploy/rollback.sh --restore-db` が要る。前の release の `SCHEMA_VERSION`（128 か 129）は DB の版（130）より低く、
+  `--restore-db` を付けない rollback は SchemaTooNew として拒まれる。`--restore-db` は DB を `backups/` の直近の昇格前のコピー（`*-pre-*.sqlite3`）に書き戻すので、
+  昇格の後に DB に入った変更（task・events・決定など）は失われる。
+- `config/skills/cos-operator/` の 5 file（`SKILL.md`・`SOURCE.md`・`operations.md`・`project-controller.md`・`strategy-review.md`）は、親の version 10〜13 の変更と
+  main の version 14 の変更を両方持つ（`SKILL.md` の version は "14"）。main から見て CoS の手順が次のように変わる:
+  - 戦略を付けた root の review 不合格・grader 未達の後に、案件の controller から戦略の次の版の依頼が来る。CoS は受信箱の root の失敗の件の回答を待たずに
+    次の版の文書 task を起票し、人の判断は決定 `strategy-approve-v<n>` で受ける（`strategy-review.md`・`project-controller.md`）。
+  - `strategy-approve-v<n>` を出す前に `celerisctl strategy check <path>` を流して exit 0 を確かめ、文書の検査で返された承認の要求は同じ版で書き直す（`strategy-review.md`）。
+  - 案件の thread の `task.create` の 422（`project_cos_task_needs_project`・`project_cos_task_unroutable`）の直し方（`operations.md`・`project-controller.md`・`strategy-review.md`）。
+  - main の version 14 の変更（`objectives.md` の目的ごとの判断、許可の門の書き直しなど）はそのまま残る。
+- `[cos.triage] policy_version` は main の "15" のままで、この branch は変えない（`crates/celeris/src/config/cos.rs` の `default_policy_version` と
+  `config/skills/cos-inbox-triage/` は main と差分 0）。本番の config の書き換えは要らない。
+- 前の版のこの節にあった「schema は 128 から 129」「policy_version は 14 のまま」は、main との同期の前の記述で、今は誤り。
 
 ## 提案
-- なし。WU merge-build の 1 回目の check の失敗（2026-12-18T00:05Z、spawn の `No such file or directory`）の原因は、この merge で
-  main に入る直しで消える見込み（推定。journal に db guard の誤りの行は無く、再現は未確認）。worker の DB の保護
-  （`crates/task-worker/src/db_guard.rs`、ADR-0095）は親で DB のディレクトリ（本番は `/local/celeris/data/db`）の子を列挙し、子の process が
-  1 つずつ bind し直す。`knowledge_curation::save_state` は同じディレクトリに `celeris.knowledge-curation.json.tmp`（約 19 MB）を書いて
-  rename する（日次の job が進む間は約 3 s ごと）ので、列挙と bind の間に tmp が消えると bind が ENOENT になる。消えた子を飛ばす直し
-  （`bind_keep`・`skip_vanished`、親の commit「goal-loop pilot-stub-align guard-race: DB guard の keep の bind で数えた後に消えた子を飛ばす」）は
-  親 branch にだけあり、main と本番の release には無い。この merge で main に入る。
-- 3 回目の run で確かめた事実（2026-12-18T00:3xZ）: 本番の release は main と同じ版で、`db_guard.rs` に `skip_vanished` が無い。
-  `celeris.knowledge-curation.json` は約 2.7 s ごとに書き直されており、journal の「knowledge curation: daily job progressed」は
-  12-17 の 0 時台から 1 分ごとに続いている。同じ `exec failed: io error: No such file or directory (os error 2)` は 12-17 に他の
-  task（01MA0AD5A8CJ の 2 回、01MA1MGQ1M6T の 1 回）でも出ている。daemon の journal に db guard の準備の失敗の warn は無い
-  （子の `pre_exec` の失敗は log に出ない）。tmp が DB のディレクトリにある時間は負荷の低い時に 50 ms 間隔で 160 回見て 1 回で、
-  負荷の高い時の値と、この競合が原因であることは未確認。
+なし

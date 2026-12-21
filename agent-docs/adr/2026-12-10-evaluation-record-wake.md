@@ -90,5 +90,6 @@ WU standin-e2e-b の stub の試行（`test-strategy-pivot-stub.sh`）では、�
 
 release の後、`shadow`・`enabled` の案件では途中評価の最終の記録ごとに wake が 1 件入り、次の tick で controller が判断する。
 `dry_run`・`shadow`・`enabled` の案件の `pc/checkpoint/act` の判断は `next_wake_at` が 0 秒後になり、次の tick でもう 1 回判断する。
-`off`・`dry_run` の案件は変わらない。promote で migration 0128 が `project_wakes` を作り直す（行は写す）。古い binary は
-schema 128 の DB を開けない（`SchemaTooNew`）。戻し方は `docs/ops/project-controller.md` の「schema migration の戻し方」。
+`off`・`dry_run` の案件は変わらない。promote で migration 0130 が `project_wakes` を作り直す（表と 0112 の index・0118 の trigger を
+作り直し、行は写す）。`SCHEMA_VERSION` が 130 未満の古い binary（schema 128・129 の release を含む）は schema 130 の DB を開けない
+（`SchemaTooNew`）。戻し方は `docs/ops/project-controller.md` の「schema migration の戻し方」。

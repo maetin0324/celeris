@@ -2,7 +2,7 @@
 title: goal-loop 親 branch の main への取り込み（衝突 31 file の解消・main との同期の 11 file・migration 0130）
 tasks: [01MA32SNPG6BW6YZTMZJK27365]
 status: done
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 # goal-loop 親 branch の main への取り込み（衝突 31 file の解消・main との同期の 11 file・migration 0130）
 
@@ -157,6 +157,7 @@ updated: 2026-12-18
 - `store/migrations.rs` の `SCHEMA_VERSION` は 130。
 - `crates/campaign/src/ops_r1_trace.rs` の注記に 128・129（main）と 130（親）を書き、`SUPPORTED_SCHEMA_VERSIONS` に 130 を足した。
 - ADR `2026-12-10-evaluation-record-wake.md` の決定 5 を 0130 に直し、2 度付け直した経緯を書いた。`docs/ops/project-controller.md` の schema の節も 0130・`SCHEMA_VERSION` 130。
+- 同じ ADR の「本番への影響」の節も 0130・schema 130 に直した（WU adr-wording、最終 review の指摘）: promote で migration 0130 が `project_wakes` を作り直し、`SCHEMA_VERSION` が 130 未満の古い binary（schema 128・129 の release を含む）は schema 130 の DB を開けない（`SchemaTooNew`）。親の進捗 `agent-docs/progress/2026-12-07-goal-loop-real-llm.md` と同 `/eval-wake.md` の 0128 の記述は 2026-12-10 時点の記録なので書き換えない。
 - 試験の「最新の版」の期待値は 130（WU sync-migration が task-core の 10 file を直した: `cluster_job/tests.rs`、`cron/store_tests.rs`、`delivery.rs` の試験、
   `credential_wait_tests.rs`、`checkpoint_window_tests.rs`、`roadmap_tests.rs`（削除する版数の一覧にも 130）、`route_records.rs`・`routing_evidence.rs` の試験、
   `routing_log_tests.rs`、`store/tests.rs`）。main の 0129 そのものの試験（`objective_decisions/tests.rs`）と migration の SQL は変えていない。

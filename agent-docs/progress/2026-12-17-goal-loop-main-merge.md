@@ -23,7 +23,7 @@ updated: 2026-12-21
   全体の `bash scripts/dev/test-affected.sh` は WU sync-test-fix の 3 回目と段 sync の統合の検査で exit 0
   （統合の検査で `cargo nextest run --workspace` 9717 passed、37 skipped）。
 - 本番への移行: 今の本番は release 9e2d0094f616・schema 128・config の `[cos.triage] policy_version` "14"。release d995aeb45c1c は単独では昇格しない。
-  この branch を含む release の昇格で migration 0129（`objective_decisions`）と 0130 が当たり、schema は 128→130 になる。昇格した直後に、運用者が本番の config に
+  この branch を含む release の昇格で 0129_objective_decisions と 0130_project_wake_evaluation_recorded が当たり、schema は 128→130 になる。昇格した直後に、運用者が本番の config に
   `policy_version = "15"` と `[project_controller.budget]` の 3 欄を書いて reload する。前の release に戻すには `scripts/selfdeploy/rollback.sh --restore-db` が要り、
   昇格の後の DB の変更は失われる。code の既定の policy_version は main の "15" で、この branch は変えない（「本番への移行」の節）。
 - 人がやること: 計画の承認の unit approve-main（子 task）で、run の成果物 `merge-review.md`（WU migration-steps の版）と

@@ -22,10 +22,13 @@ updated: 2026-12-21
 - 検査: 提出時の HEAD で `cargo fmt --all -- --check` と `cargo clippy --workspace --all-targets -- -D warnings` が exit 0。
   全体の `bash scripts/dev/test-affected.sh` は WU sync-test-fix の 3 回目と段 sync の統合の検査で exit 0
   （統合の検査で `cargo nextest run --workspace` 9717 passed、37 skipped）。
-- 本番への移行: schema は 0130 まで上がる（本番が 128 のままなら 128→130、release d995aeb45c1c が先に昇格していれば 129→130）。前の release に戻すには
-  `scripts/selfdeploy/rollback.sh --restore-db` が要り、昇格の後の DB の変更は失われる。policy_version は main の "15" のままで、config の書き換えは要らない。
-- 人がやること: run の成果物 `merge-review.md`（WU record-sync の版）と `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見て、main への取り込みを承認する。
-  前の承認は 0129・schema 128→129 と書いた版に出たので、この版で取り直す。承認の後の release・verify・promote は人と運用者が行う（「本番への移行」の節）。
+- 本番への移行: 今の本番は release 9e2d0094f616・schema 128・config の `[cos.triage] policy_version` "14"。release d995aeb45c1c は単独では昇格しない。
+  この branch を含む release の昇格で 0129_objective_decisions と 0130_project_wake_evaluation_recorded が当たり、schema は 128→130 になる。昇格した直後に、運用者が本番の config に
+  `policy_version = "15"` と `[project_controller.budget]` の 3 欄を書いて reload する。前の release に戻すには `scripts/selfdeploy/rollback.sh --restore-db` が要り、
+  昇格の後の DB の変更は失われる。code の既定の policy_version は main の "15" で、この branch は変えない（「本番への移行」の節）。
+- 人がやること: 計画の承認の unit approve-main（子 task）で、run の成果物 `merge-review.md`（WU migration-steps の版）と
+  `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見て、main への取り込みを承認する。前の 3 回の承認（承認 task 01MA3NH3Y3FG・01MA5J286RBE・01MAB1XDN0QD）は
+  古い本番への移行の手順を含む版に出たもので、この版の承認は approve-main で人が出す。承認の後の release・verify・promote と本番の config の書き換えは人と運用者が行う。
 
 ## 何を取り込んだか
 - 取り込み先: この task の branch（main 起点）。親 branch `celeris/01M9297Q5X48W0KRTP7Q02MFMS` には push・rebase・commit していない。
@@ -259,7 +262,14 @@ code は変えず、試験の呼び方を main 側の試験と同じ形にした
 
 ## 検査の結果
 
-### 提出時の HEAD（WU record-sync。基準は `$CELERIS_WU_BASE`。record-sync は文書だけを変えた）
+### 提出時の HEAD（WU migration-steps。基準は `$CELERIS_WU_BASE`。migration-steps は文書だけを変えた）
+- `cargo fmt --all -- --check` → exit 0。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1 分 46 秒。出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけ）。
+- `bash scripts/dev/test-affected.sh` → exit 0（「試験対象の変更なし（docs のみ等）」、repo health の gate は all checks passed）。`--list` は空。
+- `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`（516 files）・`sh scripts/dev/progress-index.sh --check` → exit 0。
+- 本番の値（read-only）: `curl -s http://127.0.0.1:7710/api/v1/health` → `release` "9e2d0094f616"・`schema_version` 128・`cos_policy_version` "14"（2026-12-21T19:01Z）。
+
+### WU record-sync の HEAD（基準は `$CELERIS_WU_BASE`。record-sync は文書だけを変えた）
 - `cargo fmt --all -- --check` → exit 0。
 - `cargo clippy --workspace --all-targets -- -D warnings` → exit 0（1 分 43 秒。出る警告は vendor の `deno_core` の `set_linger` の非推奨 1 件だけで、workspace の lint の外）。
 - `sh scripts/dev/check-doc-links.sh`・`sh scripts/dev/check-adr-numbers.sh`・`sh scripts/dev/progress-index.sh --check` → 結果は下の「WU record-sync」。
@@ -394,9 +404,9 @@ API の schema（`docs/api/`）・protocol（`docs/protocol/`）・web の生成
 - `cargo fmt --all -- --check` → exit 0。
 
 ## 未解決事項
-- main への取り込みは人の承認を待つ（task の受け入れ条件 6）。人は run の成果物 `merge-review.md`（WU record-sync の版）と
-  `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見る。前の承認（2026-12-18）は 0129・schema 128→129 と書いた前の版に対して出たので、
-  この版で取り直す。
+- main への取り込みは人の承認を待つ（task の受け入れ条件 6）。前の 3 回の承認（承認 task 01MA3NH3Y3FG・01MA5J286RBE・01MAB1XDN0QD）は古い本番への移行の手順を
+  含む版に出たもので、この版の承認は計画の承認の unit approve-main（子 task）で人が出す。人は run の成果物 `merge-review.md`（WU migration-steps の版）と
+  `git diff main...celeris/01MA32SNPG6BW6YZTMZJK27365` を見る。
 - 承認までに main がまた進んだら、取り込みの前に main との同期と検査の再実行が要る（celeris の review 前の同期が行う）。
   とくに main が別の migration 0130 を足していたら、この branch の 0130 を次の番号に付け直す。版数の重なりは `store/migrations.rs` の
   `SCHEMA_VERSION` が両側で同じ値になると衝突せずに merge されるので、`migration_registry.rs` と migration の file 名で確かめる。
@@ -404,8 +414,6 @@ API の schema（`docs/api/`）・protocol（`docs/protocol/`）・web の生成
   （WU record-sync で `git rev-list --count <取り込んだ commit>..celeris/01M9297Q5X48W0KRTP7Q02MFMS` → 0）。この取り込みが main に入った後に親 branch が
   main を取り込むと、0128 → 0130 の付け直しと merge 後の直しが親にも入る。親で 0128 の名前や schema 128 を前提に code を足していれば、
   そのときに直す（今は該当の commit が無い）。
-- 本番の今の release と schema は、この WU では確かめていない（未確認。task の review の記録（2026-12-18）では本番の current は schema 128 で、
-  release d995aeb45c1c（schema 129）は verify 済みで昇格を待っていた）。
 - WU merge-build の check の spawn の `No such file or directory`（2026-12-18T00:05Z ほか）の原因は未確認。調べた事実:
   worker の DB の保護（`crates/task-worker/src/db_guard.rs`、ADR-0095）は親で DB のディレクトリ（本番は `/local/celeris/data/db`）の子を列挙し、子の process が
   1 つずつ bind し直す。`knowledge_curation::save_state` は同じディレクトリに `celeris.knowledge-curation.json.tmp`（約 19 MB）を書いて
@@ -415,16 +423,29 @@ API の schema（`docs/api/`）・protocol（`docs/protocol/`）・web の生成
   daemon の journal に db guard の準備の失敗の warn は無い（子の `pre_exec` の失敗は log に出ない）。この競合が原因であることは未確認（推定）。
 
 ## 本番への移行
-release・verify・promote は人と運用者が行う（worker は本番 host を変えない）。この branch が main に入った後の release で次が変わる。
-- schema は 0130 まで上がる。migration 0130（`crates/task-core/migrations/0130_project_wake_evaluation_recorded.sql`）が `project_wakes` を作り直し、
-  wake の kind に `evaluation_recorded` を足す。行・index `project_wakes_pending`（0112）・最大 id の trigger `project_wakes_keep_max`（0118）は写して残す。
-  - 本番が schema 128 のまま（release d995aeb45c1c を昇格せずに）この branch を含む release を昇格すると、1 回の起動で main の 0129（`objective_decisions` の表）と
-    0130 が当たり、128→130 になる（試験 `schema_128_to_130_keeps_wake_rows_index_and_trigger`）。
-  - release d995aeb45c1c（schema 129）が先に昇格していれば、0130 だけが当たり 129→130 になる
-    （試験 `schema_129_to_130_keeps_wake_rows_index_trigger_and_objective_decisions`。`objective_decisions` の行・index・trigger も残る）。
-- 昇格の後に前の release に戻すには `scripts/selfdeploy/rollback.sh --restore-db` が要る。前の release の `SCHEMA_VERSION`（128 か 129）は DB の版（130）より低く、
+release・verify・promote と本番の config の書き換えは人と運用者が行う（worker は本番 host を変えない）。昇格・config・切り戻しの手順の正本は
+[2026-12-16-objective-decision-loop.md](2026-12-16-objective-decision-loop.md) の「人の作業」「切り戻し」で、この節はそれをこの branch を含む release に当てはめた。
+
+今の本番: release 9e2d0094f616・schema 128・config の `[cos.triage] policy_version` "14"（2026-12-21T18:54Z の `GET /api/v1/health`。
+WU migration-steps が 2026-12-21T19:01Z に同じ API を読み、同じ値だった）。release d995aeb45c1c（schema 129）は昇格していない。
+
+- schema は 0130 まで上がる。release d995aeb45c1c は単独では昇格しない。この branch が main に入った後の release を昇格すると、1 回の起動で main の
+  0129（`0129_objective_decisions.sql`、`objective_decisions` の表）とこの branch の 0130（`0130_project_wake_evaluation_recorded.sql`）が当たり、
+  schema は 128→130 になる（試験 `schema_128_to_130_keeps_wake_rows_index_and_trigger`）。0130 は `project_wakes` を作り直し、wake の kind に
+  `evaluation_recorded` を足す。行・index `project_wakes_pending`（0112）・最大 id の trigger `project_wakes_keep_max`（0118）は写して残す。
+- 昇格した直後に、運用者が本番の `~/.config/celeris/config.toml` を 1 回で書き換えて reload する:
+  - `[cos.triage] policy_version = "15"`
+  - `[project_controller.budget]` に `self_improvement_max_usd_total = 300`・`self_improvement_max_attempts = 60`・`self_improvement_max_concurrent = 3`
+  - `[notify] digest_schedule` は書かない（既定の `0 0 * * *` のまま）
+
+  昇格の前には書かない（今の release 9e2d0094f616 は `[project_controller.budget]` の 3 欄を読めない）。昇格から書き換えまでの間は、KB の
+  `skills/cos-inbox-triage/SKILL.md` の version 15（`promote.sh` が写す）と config の "14" が食い違い、daemon は CoS の run を claim しない
+  （ADR 2026-11-11-cos-skill-sync、`crates/task-ops/src/cos_skill_gate.rs`）。
+- 確かめること: `curl -s http://127.0.0.1:7710/api/v1/health` で `schema_version` が 130、`release` が昇格した版。reload の後に `cos_policy_version` が "15"。
+- 前の release（9e2d0094f616、`SCHEMA_VERSION` 128）に戻すには `scripts/selfdeploy/rollback.sh --restore-db` が要る。DB の版（130）が前の release の版より高いので、
   `--restore-db` を付けない rollback は SchemaTooNew として拒まれる。`--restore-db` は DB を `backups/` の直近の昇格前のコピー（`*-pre-*.sqlite3`）に書き戻すので、
-  昇格の後に DB に入った変更（task・events・決定など）は失われる。
+  昇格の後に DB に入った変更（task・events・決定など）は失われる。rollback の前に、運用者が config の `policy_version` を "14" に戻し、
+  `[project_controller.budget]` の 3 欄を消す（戻す先の release は知らない欄があると起動できない）。
 - `config/skills/cos-operator/` の 5 file（`SKILL.md`・`SOURCE.md`・`operations.md`・`project-controller.md`・`strategy-review.md`）は、親の version 10〜13 の変更と
   main の version 14 の変更を両方持つ（`SKILL.md` の version は "14"）。main から見て CoS の手順が次のように変わる:
   - 戦略を付けた root の review 不合格・grader 未達の後に、案件の controller から戦略の次の版の依頼が来る。CoS は受信箱の root の失敗の件の回答を待たずに
@@ -432,9 +453,8 @@ release・verify・promote は人と運用者が行う（worker は本番 host �
   - `strategy-approve-v<n>` を出す前に `celerisctl strategy check <path>` を流して exit 0 を確かめ、文書の検査で返された承認の要求は同じ版で書き直す（`strategy-review.md`）。
   - 案件の thread の `task.create` の 422（`project_cos_task_needs_project`・`project_cos_task_unroutable`）の直し方（`operations.md`・`project-controller.md`・`strategy-review.md`）。
   - main の version 14 の変更（`objectives.md` の目的ごとの判断、許可の門の書き直しなど）はそのまま残る。
-- `[cos.triage] policy_version` は main の "15" のままで、この branch は変えない（`crates/celeris/src/config/cos.rs` の `default_policy_version` と
-  `config/skills/cos-inbox-triage/` は main と差分 0）。本番の config の書き換えは要らない。
-- 前の版のこの節にあった「schema は 128 から 129」「policy_version は 14 のまま」は、main との同期の前の記述で、今は誤り。
+- code の `[cos.triage] policy_version` の既定（`crates/celeris/src/config/cos.rs` の `default_policy_version`）は main の "15" で、この branch は変えない
+  （`config/skills/cos-inbox-triage/` も main と差分 0）。本番の config の "14" → "15" は、上の手順で運用者が昇格の直後に書く。
 
 ## 提案
 なし

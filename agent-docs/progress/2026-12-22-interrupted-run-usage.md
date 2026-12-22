@@ -61,6 +61,10 @@ commit（件名。基準は `git merge-base HEAD main`）:
   store の `close_run_row_for_event_tx`（Phase F5-fix3 の行の閉じ方）と記録を `crates/task-core/src/execution_plan/run_close.rs` の
   `close_run_row_tx` に移した（`cluster_job::apply_event_tx` と同じく、event から行を作る処理を store の外に置く）。設計 brief の 2・5 の
   「store の 1 か所」は、この関数 1 か所に読み替える（ADR の付記 A2 に同じことを書いた）。`docs/architecture-map.md` の実行計画の行に足した。
+- `phase 3: 進捗に結論・変更・調べ（soak の run・infra・question）・本番への移行・提案を書く` — この進捗。
+- `phase 3: close_run_row_tx の誤りを rusqlite::Error にし、execution_plan から store への依存を足さない（deps.cycle）`
+  — 移した版は `use crate::store::StoreError` で、repo health の `deps.cycle` が「既存の循環の内部に新しい組 `execution_plan -> store`」で fail した。
+  `close_run_row_tx` は `rusqlite::Result` を返し（JSON の失敗は `rusqlite::Error::ToSqlConversionFailure`）、store が `StoreError` に写す。
 
 コード:
 - `crates/task-core/src/execution_plan/run_close.rs`（新）: `close_run_row_tx`。`WorkerFinished` で `running` の行を閉じ（status・metrics・
@@ -139,9 +143,11 @@ commit（件名。基準は `git merge-base HEAD main`）:
 - `cargo nextest run -p task-core -p task-dispatch -p task-ops -E 'test(/interrupted_usage_tests|interrupted_run_usage|decision_loop_budget_|orphan_takeover|replay|runs_index|run_index|close_open_runs|r6_1/)'`
   → 91 passed（移した後の build）。
 - 変更を外す確認（上の「試験」）→ 11 件中 4 件 fail、戻して 11 件 pass。
-- `bash scripts/dev/test-affected.sh` → 下の追記
-- `cargo clippy --workspace --all-targets -- -D warnings` → 下の追記
-- `cargo fmt --all -- --check` → 下の追記
+- `bash scripts/dev/test-affected.sh` → exit 0。repo health verdict=pass（fail_grade 0、new 0、worsened 0）、web の型検査と unit 793 passed、
+  test-ts-verify 20 passed、`cargo nextest` 9,684 passed・37 skipped（333 binaries）、doc test pass。
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0。
+- `cargo fmt --all -- --check` → exit 0。
+- `sh scripts/dev/progress-index.sh --check` → ok。`sh scripts/dev/check-doc-links.sh` → ok。
 
 ## 未解決事項
 - 実 daemon 全体（soak の driver・本物の claude-code の harness）でこの経路を通した確認はしていない。soak の stub は途中の usage を出さないので、

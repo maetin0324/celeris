@@ -66,6 +66,13 @@ updated: 2026-12-22
     `notice-view.ts` に `model_catalog`（「モデル一覧」）。component test `model-catalog-section.test.tsx`（9 件）。
   - e2e（release gate で走る）: fake daemon の `/llm/models` の fixture から API に無い `routing` 欄を消し、qwen の発見を
     失敗にした。`e2e/parity/sources-harnesses.spec.ts` に catalog の節の確認（消失・失敗の理由・ボタン 0）を足した。
+- `phase 4: 運用手順の配送後の確認から消えた /models 画面の手順を消し、/sources の節「モデル catalog」と通知の確かめ方に書き換える` —
+  attempt 1 の最終 review の指摘（criterion 5）。`docs/ops/opencode-go-and-model-catalog.md` §3 の手順 4 は、消えた `/models`
+  画面（表・発見のボタン・上書きの編集）を確かめる手順のままだった。手順 4 を `/accounts` だけにし、手順 5（`/sources` の
+  読むだけの節。発見は `celerisctl models discover`、上書きは API）と手順 6（`model_catalog` と `bad_news` の通知）を足した。
+  同じ文書の §3a（旧 `/models` 画面の割り当て手順は廃止と書いた節）と、`override:disabled`・`catalog:unavailable` の説明は
+  code（`crates/celeris/src/config/model_catalog.rs`）に今もあるので変えていない。docs/・agent-docs/guides の他の file に
+  `/models` 画面を指す記述は無い（`grep -rn '`/models`\|発見ボタン\|上書き編集' docs agent-docs/guides` で確認）。
 - 新しいモデルを routing の候補に入れる変更はしていない（`celeris::config::apply_model_catalog` は不変）。既にある events は読むだけ。
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）

@@ -64,7 +64,14 @@ candidates = [{ source = "opencode_go", model = "opencode-go/<model>" }]
 2. `celerisctl models list` で source（`claude-oauth` / `codex-oauth` / `opencode-go` / `openai-compatible:<id>`）ごとのモデルを見る。
 3. `GET /api/v1/llm/accounts` に source_id `opencode_go` の account があり、`five_hour` / `seven_day` / `one_month` の 3 窓が出る。
    idle の logged-in account は 300 秒おきに確認される。すぐ見たいときは `POST /api/v1/llm/sources/opencode_go/accounts/main/check`。
-4. web の `/accounts` に 3 本目のバー（1 か月）、`/models` に source ごとの表と発見ボタン・上書き編集があることを見る。
+4. web の `/accounts` に 3 本目のバー（1 か月）があることを見る。
+5. web の LLM source 画面（`/sources`）の節「モデル catalog」に、source ごとの最後の発見の結果（時刻・成功/失敗・失敗の理由）と、
+   モデル・available・first_seen・last_seen の表があることを見る。この節は読むだけで、発見のボタンと上書きの編集は無い
+   （ADR 2026-10-11-llm-source-harness-selection の 2026-12-22 付記）。発見は手順 1 の `celerisctl models discover`、上書きは
+   `PUT/DELETE /api/v1/llm/models/{source}/{model_id}/override` で行う。
+6. 発見で追加・消失・復活があると、アプリ内通知（種類 `model_catalog`）が source ごとに 1 件できる。ある source の発見が
+   最後の成功から 24 時間以上続けて失敗すると、悪い知らせ（`bad_news`）の通知が 1 件できる（同じ失敗の続きでは増えない。
+   一度も成功していない source は出ない。ADR-0133 の 2026-12-22 付記 M1・M2）。
 
 ## 3a. 旧モデル役割割り当て手順
 

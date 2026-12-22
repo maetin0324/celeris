@@ -18,14 +18,17 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::RunIndexStatus;
 use crate::model::{Event, Usage};
-use crate::store::StoreError;
 
 /// `event` が `WorkerFinished` なら runs の行を閉じ、追記する event を返す（上の 2 つの規則）。それ以外の event はそのまま返す。
+/// 誤りは `rusqlite::Error` で返す（store の型に依存しない。呼び出し側の store が `StoreError` に写す）。
 pub(crate) fn close_run_row_tx<'e>(
     conn: &Connection,
     event: &'e Event,
     ts: &str,
-) -> Result<Cow<'e, Event>, StoreError> {
+) -> rusqlite::Result<Cow<'e, Event>> {
+    let json = |v: Result<String, serde_json::Error>| {
+        v.map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+    };
     let Event::WorkerFinished {
         run_id,
         usage,
@@ -57,8 +60,14 @@ pub(crate) fn close_run_row_tx<'e>(
          WHERE run_id = ?5 AND status = 'running'",
         params![
             status.as_str(),
-            usage.as_ref().map(serde_json::to_string).transpose()?,
-            metrics.as_ref().map(serde_json::to_string).transpose()?,
+            usage
+                .as_ref()
+                .map(|u| json(serde_json::to_string(u)))
+                .transpose()?,
+            metrics
+                .as_ref()
+                .map(|m| json(serde_json::to_string(m)))
+                .transpose()?,
             ts,
             run_id,
         ],

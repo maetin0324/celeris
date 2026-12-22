@@ -1,12 +1,12 @@
 ---
 title: モデル一覧の変化（追加・消失・復活）を人に知らせ、web で catalog を読めるようにする
 tasks: [01MAFBM9QQHH0FG7F9JSXBBTXC]
-status: running
+status: done
 updated: 2026-12-22
 ---
 # モデル一覧の変化を人に知らせ、web で catalog を読めるようにする
 
-完了日: （未完了）
+完了日: 2026-12-22
 
 ## 設計 brief（実装の前に書いた）
 
@@ -47,16 +47,64 @@ updated: 2026-12-22
    - 新しいモデルを routing の候補に入れない → `celeris::config::apply_model_catalog` は変えない（候補を外すだけ）。
 
 ## 変更
-（実装の後に書く）
+- `phase 1: モデル catalog の変化と発見の連続失敗の通知、catalog を読む節の置き場所を設計 brief と ADR の付記に書く` —
+  上の設計 brief、ADR-0133 の 2026-12-22 付記（M1〜M4）、ADR 2026-10-11-llm-source-harness-selection の 2026-12-22 付記（置き場所）、
+  ADR 2026-10-06-opencode-go-and-model-catalog の 2026-12-22 付記。実装より先の commit。
+- `phase 2: model_catalog_changed をアプリ内通知 model_catalog にし、発見の 24 時間以上の失敗を bad_news で知らせ、LLM source 画面に catalog を読む節を戻す` —
+  - `crates/task-core/src/feed.rs`: `NoticeKind::ModelCatalog`（`model_catalog`、11 種目）。
+  - `crates/task-ops/src/notify_feed.rs`: `sync_events` が `Event::ModelCatalogChanged` を読み、1 行 = 1 件の通知
+    （source_key `event:<id>`、group_key `model_catalog:<source>`、本文に追加・消失・復活の model ID、種類ごとに最大 20 件）。
+    記録済みの確かめは `task_done` と同じ 1 回の読み取り。`sync_discovery_failures` が発見の記録と catalog から
+    24 時間以上の連続失敗を `bad_news`（source_key `model_discovery_failing:<source>:<最後の成功>`）にする。失敗している
+    source が無ければ catalog を読まない。
+  - 試験 3 件（`crates/task-ops/src/notify_feed/tests.rs`）: `notify_feed_model_catalog_change_one_notice_per_source_with_names`、
+    `notify_feed_model_catalog_names_are_capped_per_kind`、`notify_feed_discovery_failing_for_a_day_is_bad_news_once_per_streak`。
+  - 生成物: `docs/api/v1/api-v1.schema.json`（`UPDATE_SCHEMA=1 cargo test -p task-api schema --lib`）、`web/api/generated/`（`node scripts/gen-types.mjs`）。
+  - web: `web/features/ops/model-catalog-section.tsx`（`/sources` の節「モデル catalog」。source ごとに最後の発見の結果と
+    モデル・available・first_seen・last_seen の表。`GET /api/llm/models` を `modelKeys.list()` で読み、realtime の
+    `model_catalog_changed → llmModels` で取り直す。ボタン・入力は無い）、`sources-screen.tsx` から置く、
+    `notice-view.ts` に `model_catalog`（「モデル一覧」）。component test `model-catalog-section.test.tsx`（9 件）。
+  - e2e（release gate で走る）: fake daemon の `/llm/models` の fixture から API に無い `routing` 欄を消し、qwen の発見を
+    失敗にした。`e2e/parity/sources-harnesses.spec.ts` に catalog の節の確認（消失・失敗の理由・ボタン 0）を足した。
+- 新しいモデルを routing の候補に入れる変更はしていない（`celeris::config::apply_model_catalog` は不変）。既にある events は読むだけ。
 
 ## 証拠（提出時の HEAD で実行。基準は git merge-base HEAD main）
-（実装の後に書く）
+- `cargo nextest run -p task-ops -E 'test(/notify_feed/)'` → exit 0（9 passed。新しい 3 件と、書き込み接続の回数を固定する既存の
+  `notify_feed_sync_reads_only_new_sources_and_writes_nothing_when_idle` を含む）
+- `npx vitest run features/ops/model-catalog-section.test.tsx features/ops/sources-screen.test.tsx features/notifications`（web/）→ 3 files / 13 passed
+- `tsc -b`（web/）→ exit 0、`node scripts/gen-types.mjs --check && node scripts/check-boundaries.mjs` → exit 0
+- `cargo clippy --workspace --all-targets -- -D warnings` → exit 0
+- `cargo fmt --all -- --check` → exit 0
+- `bash scripts/dev/test-affected.sh` → exit 0（cargo nextest 9676 passed・37 skipped、web の check:static・tsc -b・vitest 111 files / 801 tests passed・
+  server の node --test pass、test-ts-verify 20 passed、repo_health_gate all checks passed）
 
 ## 本番への移行
-（実装の後に書く）
+- migration: なし（`feed_notices.kind` は文字列で、表の形は変わらない）。config: なし（閾値 24 時間は固定）。
+- 昇格の直後: 通知の走査位置（`feed_cursor` の `events`、2026-12-22 の読み取りで 1170276）は最後の `model_catalog_changed`
+  （1169998）より後なので、12-16〜12-21 の変化からは通知を作らない。発見の最後の記録が 24 時間以上の失敗の source には、
+  最初の tick で `bad_news` が 1 件できる（2026-12-22 16:14Z の読み取りでは `openai-compatible:qwen`。最後の成功は
+  12-21 00:18Z。`claude-oauth` は 12-22 11:14Z からの失敗で、その時点では 24 時間未満）。
+- 運用者が確かめる方法（どれも読み取り）:
+  1. web の `/sources` を開き、「モデル catalog」の節に source ごとの表と「最後の発見」（qwen は `失敗: request failed: connection failed`）が出る。
+  2. `sqlite3 'file:/local/celeris/data/db/celeris.sqlite3?mode=ro' "select kind, group_key, count, title from feed_notices where group_key like 'model_%' order by last_at desc limit 5"`
+     で `bad_news|model_discovery_failing:openai-compatible:qwen|1|…` が 1 行（qwen の失敗が続いている場合）。
+  3. 次に発見がモデルの変化を見つけた後（既定で 1 時間ごと）、同じ問い合わせで `model_catalog|model_catalog:<source>|…` の行ができ、
+     web の `/notifications` に種類「モデル一覧」で出る。CoS の受信箱（`cos_inbox_items` の `source_kind = 'notice'`）にも入る。
+- 戻すとき（この変更を含まない release へ rollback）: 旧い binary は `kind = 'model_catalog'` の行を読めず（`invalid notice kind`）、
+  通知の一覧と CoS の通知の取り込みが失敗する。rollback の前に、人が
+  `sqlite3 /local/celeris/data/db/celeris.sqlite3 "update feed_notices set kind = 'bad_news' where kind = 'model_catalog'"`
+  を実行する（行・`feed_sources` は消さない。`bad_news` の行は旧い binary も読める）。
 
 ## 未解決事項
-（実装の後に書く）
+- routing で使われているモデルの消失は、通知でも画面でも区別していない（ADR-0133 の 2026-12-22 付記 M3 の判断）。
+- 一度も発見に成功していない source の失敗は通知しない（画面の「最後の発見」にだけ出る。M2）。
+- 本番での表示と通知は未確認（昇格は人が行う。上の「確かめる方法」）。
+- 「なくなった仕組み」が 2026-10-13 に消えた `/models` 画面のことかは未確認（以前に通知していた記録は見つかっていない）。
 
 ## 提案
-（実装の後に書く）
+- （受け入れ条件 3・4）catalog の API（`GET /api/v1/llm/models`）が、`celeris::config::apply_model_catalog` と同じ関数で
+  「routing の候補か」を各モデルに返し、画面と M1 の通知の本文で「消えたモデルが routing の候補」を区別する。
+  規則を task-ops・web に写さず、config を持つ celeris 側で 1 回だけ判定する形にする。
+- （受け入れ条件 4）発見の周期の tick（`tick_loop.rs` の `model_discovery_ticker.tick(.., |_| {})`）は、反映の後に routing の候補を
+  catalog で絞り直さない（`apply_model_catalog` の呼び手は起動の `bootstrap.rs` と reload の `admin.rs` だけ。コードの読み取りで確認、本番の挙動は未確認）。消えたモデルは次の reload まで候補に残るので、反映の後に
+  `apply_model_catalog` を掛け直すかを決める。

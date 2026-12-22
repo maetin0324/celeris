@@ -98,7 +98,7 @@ input + output は実際の処理量を小さく数える。2026-11-05 の P0-F 
 orphan_takeover `run_supervisor::reclaim_verdict`・`leases.rs`、コメントの割り込み `task_ops::comment::plan_human_comment`、ほかに drain の打ち切り・
 `abort_stale_runs`・ADR-0079 R6-1 の `close_open_runs_tx`）は `WorkerFinished{usage: None}` を書く。harness が run の途中で報告した累積の usage
 （claude-code の `usage_progress`、protocol の `usage_progress` 行。ADR 2026-10-20-mlsys-main2-fixes D1-3）は runs 索引の `usage_json` にだけあり、
-`close_run_row_for_event_tx` の `COALESCE(?2, usage_json)` で行に残る。予算（`project_run_usage_between`・`adopted_totals`・`tree_counters`）は
+store の `close_run_row_for_event_tx`（この付記で `execution_plan::close_run_row_tx` に移した）の `COALESCE(?2, usage_json)` で行に残る。予算（`project_run_usage_between`・`adopted_totals`・`tree_counters`）は
 runs 索引を読むので、この値は今も既知の費用として数えている。一方で events には無く、replay（`task_ops::replay::rebuild_work_units_and_runs`）が
 events から作り直す行とも食い違う。D2 と ADR 2026-12-09-unlaunched-reviewer-run-usage D2（「起動した後に止めた run は従来どおり費用不明」）は
 この扱いを書いていない。
@@ -116,7 +116,10 @@ events から作り直す行とも食い違う。D2 と ADR 2026-12-09-unlaunche
 
 ### A2 記録は store の run の閉じ方 1 か所で行う
 - run を閉じる `WorkerFinished` が usage を持たず、runs 索引のその run の行が `running` で読める `usage_json` を持つなら、store は同じ transaction で
-  その値を event の `usage` に入れて追記する（`SqliteStore::append_event_tx_at`。`close_run_row_for_event_tx` と同じ行・同じ条件を読む）。
+  その値を event の `usage` に入れて追記する（行を閉じる処理と同じ行・同じ条件を読む）。置き場所は、`SqliteStore::append_event_tx_at` が
+  event の挿入の前に呼ぶ `task_core::execution_plan::close_run_row_tx`（`execution_plan/run_close.rs`）にした。これまで store の
+  `close_run_row_for_event_tx` が持っていた行の閉じ方も同じ関数に移した（store module の行は閾値を超えていて、repo health の
+  `size.responsibility-growth` は増加を不合格にする。`cluster_job::apply_event_tx` と同じく、event から行を作る処理を store の外に置く）。
   中断の全部の閉じ方（停止・orphan_takeover・コメント・drain・`abort_stale_runs`・R6-1）がこの 1 か所を通る。events と runs 索引が同じ値を持ち、
   replay の行も同じになる。途中の usage の書き込み（`run_index_progress_usage`）と同じ transaction の境界の中で読むので、読んだ後に届いた途中の値で食い違わない。
 - event が usage を持つ閉じ方（adapter の終端の usage、ADR 2026-12-09 の起動しなかった reviewer run の費用 0）は変えない。

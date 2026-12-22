@@ -728,12 +728,14 @@ pub fn parse_planner_output(
 
 mod design_brief;
 mod plan_limits;
+mod run_close;
 mod scheduling;
 mod task_deps;
 mod validation;
 
 pub use design_brief::{assess_plan_risk, plan_sha256, plan_write_paths, require_design_brief};
 pub use plan_limits::counted_plan_stages;
+pub(crate) use run_close::close_run_row_tx;
 pub use scheduling::*;
 pub use task_deps::*;
 pub use validation::*;

@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
 
-use crate::execution_plan::{RunIndexRole, RunIndexStatus};
+use crate::execution_plan::RunIndexRole;
 use crate::model::{Event, Status, TaskId};
 
 use super::query::{u64_to_i64, usize_to_i64};
@@ -380,14 +380,12 @@ impl SqliteStore {
             |row| row.get(0),
         )?;
         let ts = format_rfc3339(now)?;
-        let reported = Self::with_reported_usage_tx(conn, event)?;
-        let event = reported.as_ref().unwrap_or(event);
+        let event = &crate::execution_plan::close_run_row_tx(conn, event, &ts)?;
         let json = serde_json::to_string(event)?;
         conn.execute(
             "INSERT INTO events (task_id, seq, ts, json) VALUES (?1, ?2, ?3, ?4)",
             params![task_id.to_string(), next_seq, ts, json],
         )?;
-        Self::close_run_row_for_event_tx(conn, event, &ts)?;
         Self::apply_tree_event_tx(conn, task_id, event, &ts)?;
         crate::cluster_job::apply_event_tx(conn, task_id, event, &ts)?;
         Ok(next_seq as u64)
@@ -541,7 +539,7 @@ impl SqliteStore {
 
     /// ADR-0079 付記「R6-1」D4: `task_id` の `runs` 索引の `running` の行を、`WorkerFinished{end: Cancelled,
     /// outcome: "interrupted: …"}` を積んで閉じる（索引は events の派生なので、replay が同じ行を作れるよう行の
-    /// 書き換えではなく event で閉じる。`append_event_tx` が `close_run_row_for_event_tx` で行を更新する）。
+    /// 書き換えではなく event で閉じる。`append_event_tx` が `execution_plan::close_run_row_tx` で行を更新する）。
     /// 閉じた run の id を返す。終端への遷移（`apply_transition_tx`）と、終端の task の行の照合
     /// （[`SqliteStore::close_runs_of_terminal_tasks`](super::SqliteStore::close_runs_of_terminal_tasks)）が使う。
     pub(super) fn close_open_runs_tx(
@@ -585,89 +583,6 @@ impl SqliteStore {
             closed.push(run_id);
         }
         Ok(closed)
-    }
-
-    /// ADR 2026-11-06-budget-usd-caps 付記 2026-12-22 A2: run を閉じる `WorkerFinished` が usage を持たず、その run の `runs`
-    /// 行がまだ `running` で読める `usage_json`（harness が途中で報告した累積。`run_index_progress_usage`）を持つなら、その値を
-    /// usage に入れた event を返す（追記する event。既にある event は書き換えない）。中断で閉じる全経路（停止・orphan_takeover・
-    /// コメント・drain・`abort_stale_runs`・R6-1）が通る 1 か所で、行を閉じる [`Self::close_run_row_for_event_tx`] と同じ行・
-    /// 同じ transaction を読む。それ以外（usage のある event、行が無い・閉じている・`usage_json` が NULL か読めない）は `None`
-    /// で、渡された event をそのまま書く（daemon が何も知らない run は usage 無しのまま費用不明に数える。付記 A3）。
-    fn with_reported_usage_tx(
-        conn: &Connection,
-        event: &Event,
-    ) -> Result<Option<Event>, StoreError> {
-        let Event::WorkerFinished {
-            run_id,
-            outcome,
-            usage: None,
-            role,
-            metrics,
-            end,
-        } = event
-        else {
-            return Ok(None);
-        };
-        let reported: Option<String> = conn
-            .query_row(
-                "SELECT usage_json FROM runs WHERE run_id = ?1 AND status = 'running'",
-                params![run_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .flatten();
-        let Some(usage) =
-            reported.and_then(|s| serde_json::from_str::<crate::model::Usage>(&s).ok())
-        else {
-            return Ok(None);
-        };
-        Ok(Some(Event::WorkerFinished {
-            run_id: run_id.clone(),
-            outcome: outcome.clone(),
-            usage: Some(usage),
-            role: *role,
-            metrics: *metrics,
-            end: *end,
-        }))
-    }
-
-    /// Phase F5-fix3: `WorkerFinished` を書いたら、その run の `runs` 行がまだ `running` なら同じ
-    /// トランザクションで終端にする（status は `end` から、無ければ `harness_error`。`finished_at` は
-    /// event の ts）。`task_ops::replay::rebuild_work_units_and_runs` と同じ規則なので `replay --check` と
-    /// 食い違わない。既に `run_index_finish` で閉じた行（checkpoint 等を持つ）には触れない。
-    /// dogfood 4 回目、lease 失効の requeue（`reclaim_expired_leases`）は `WorkerFinished` だけを書き、
-    /// `runs` 行は `running` のまま残っていた。どの経路で run を終えても行が閉じるよう、ここで保証する。
-    pub(super) fn close_run_row_for_event_tx(
-        conn: &Connection,
-        event: &Event,
-        ts: &str,
-    ) -> Result<(), StoreError> {
-        let Event::WorkerFinished {
-            run_id,
-            usage,
-            metrics,
-            end,
-            ..
-        } = event
-        else {
-            return Ok(());
-        };
-        let status = end
-            .map(RunIndexStatus::from_run_end)
-            .unwrap_or(RunIndexStatus::HarnessError);
-        conn.execute(
-            "UPDATE runs SET status = ?1, usage_json = COALESCE(?2, usage_json), \
-             metrics_json = COALESCE(?3, metrics_json), finished_at = ?4 \
-             WHERE run_id = ?5 AND status = 'running'",
-            params![
-                status.as_str(),
-                usage.as_ref().map(serde_json::to_string).transpose()?,
-                metrics.as_ref().map(serde_json::to_string).transpose()?,
-                ts,
-                run_id,
-            ],
-        )?;
-        Ok(())
     }
 
     /// イベントを追記し、割り当てられた `seq`（0始まり、task_id 内で単調増加）を返す。

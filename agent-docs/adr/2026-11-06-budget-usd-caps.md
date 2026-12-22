@@ -91,3 +91,45 @@ input + output は実際の処理量を小さく数える。2026-11-05 の P0-F 
 - cache の多い run は cache read の単価（input の 1/10〜1/20）で数えられ、上限が実際の換算費用に比例する。同じ token 数でも model の単価で判定が変わる。
 - local model を使う案件は、人が `[budget_rates]` を書くまで費用不明で止まる。本番 config に `[project_controller]` を書いていない間は影響が無い。
 - 試験で固定すること（受け入れ条件 5）: cache read の多い run と少ない run で判定が単価どおりに変わる、単価の無い model と usage の無い run が費用不明として止まる、`[budget_rates]` を書くと数えられる、表の上書きが拒否される、旧欄が読み込みエラーになる。
+
+## 付記 2026-12-22（中断した run の usage。task 01MAFBM9QEZ98AWSMXGXNWA1MQ、soak の提案 (i)）
+
+背景（`git merge-base HEAD main` で読んだ実装）: run を中断で閉じる経路（daemon の停止 `Dispatcher::record_shutdown_interrupt`、次の daemon の
+orphan_takeover `run_supervisor::reclaim_verdict`・`leases.rs`、コメントの割り込み `task_ops::comment::plan_human_comment`、ほかに drain の打ち切り・
+`abort_stale_runs`・ADR-0079 R6-1 の `close_open_runs_tx`）は `WorkerFinished{usage: None}` を書く。harness が run の途中で報告した累積の usage
+（claude-code の `usage_progress`、protocol の `usage_progress` 行。ADR 2026-10-20-mlsys-main2-fixes D1-3）は runs 索引の `usage_json` にだけあり、
+`close_run_row_for_event_tx` の `COALESCE(?2, usage_json)` で行に残る。予算（`project_run_usage_between`・`adopted_totals`・`tree_counters`）は
+runs 索引を読むので、この値は今も既知の費用として数えている。一方で events には無く、replay（`task_ops::replay::rebuild_work_units_and_runs`）が
+events から作り直す行とも食い違う。D2 と ADR 2026-12-09-unlaunched-reviewer-run-usage D2（「起動した後に止めた run は従来どおり費用不明」）は
+この扱いを書いていない。
+
+### A1 中断までに報告された usage は、その run の費用として数える
+- 数え方: daemon が受け取った最後の累積値を、その run の usage（費用）とする。費用不明には数えない。1 日の予算（`usage_on_day`）・自己改善の累計
+  （`self_improvement_within`）・木の上限で同じ。
+- 根拠 1: この値は実際の費用の下限で、欠けるのは中断の時点で応答の途中だった model の呼び出し（claude-code は assistant の message ごとに累積を送る）の分だけ。
+  D2-6 が既に受け入れている「費用不明で止まる前に run 1 本ぶん不明が増える」より小さい。
+- 根拠 2: 不変条件 `budget-unknown-cost-stops` の対象（D2-3 の「usage の無い終わった run」）は変わらない。usage を記録した run は D2-3 の定義で費用不明ではなく、
+  今の判定も runs 索引の値でこう数えている。この付記はその数え方を明文にし、記録を events にも残す。費用不明でも止めない場合は足さない。
+- 採らない案: (a) 下限に余裕を足す（足す量の根拠となる model ごとの 1 回の呼び出しの最大の費用が無い。D2 の D 案と同じ理由）。
+  (b) 下限を USD に足したうえで費用不明にも数える（CoS chat の attempt 欠測と同じ扱い）。昇格や再起動のたびに走行中の run の案件が止まり、
+  claude-code の run では今より止まる範囲が広がる。
+
+### A2 記録は store の run の閉じ方 1 か所で行う
+- run を閉じる `WorkerFinished` が usage を持たず、runs 索引のその run の行が `running` で読める `usage_json` を持つなら、store は同じ transaction で
+  その値を event の `usage` に入れて追記する（`SqliteStore::append_event_tx_at`。`close_run_row_for_event_tx` と同じ行・同じ条件を読む）。
+  中断の全部の閉じ方（停止・orphan_takeover・コメント・drain・`abort_stale_runs`・R6-1）がこの 1 か所を通る。events と runs 索引が同じ値を持ち、
+  replay の行も同じになる。途中の usage の書き込み（`run_index_progress_usage`）と同じ transaction の境界の中で読むので、読んだ後に届いた途中の値で食い違わない。
+- event が usage を持つ閉じ方（adapter の終端の usage、ADR 2026-12-09 の起動しなかった reviewer run の費用 0）は変えない。
+
+### A3 daemon が何も知らない run は今までどおり止める
+- 行の `usage_json` が NULL か読めない run は、usage 無しで閉じ、費用不明に数えて止める（fail-closed のまま）。
+- soak の stub（`scripts/dev/long-horizon-pilot/stub_harness.py`）は終わりの行（done・question）でしか usage を出さないので、goal-loop の 24 時間 soak で
+  中断された 11 件は、この付記の後も費用不明に数える。
+
+### A4 過去の記録は書き換えない
+- この付記の前に閉じた run の events（`usage: null`）と runs 索引の行はそのまま。遡って直さない。
+
+### A5 提案 (ii) はしない
+- 人が上限を引き上げて mode を置き直したときに費用不明を解く経路（soak の提案 (ii)）は作らない。人の決定（2026-12-22）は (i) だけを起票した。
+  (ii) は人の操作で費用不明を解く新しい経路で、不変条件の意味（費用不明は止める）を変えるので、作るなら別に人の決定が要る。
+  A1・A2 の後に (ii) が扱う残りは、daemon が何も知らない run だけになる。

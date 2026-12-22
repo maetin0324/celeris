@@ -76,7 +76,8 @@ impl std::str::FromStr for NoticeId {
     }
 }
 
-/// 通知の種類（ADR-0133 D3.1 の 9 種。追加は ADR で）。`Disk` は ADR 2026-10-07-build-tmp-hygiene D4.3。
+/// 通知の種類（ADR-0133 D3.1 の 9 種。追加は ADR で）。`Disk` は ADR 2026-10-07-build-tmp-hygiene D4.3、
+/// `ModelCatalog` は ADR-0133 の 2026-12-22 付記 M1。
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -93,10 +94,12 @@ pub enum NoticeKind {
     RequeueLimitNear,
     // ディスク使用率の警告（group_key `disk:<path>`）と target sweep の上限超え（`disk:target_sweep`）。
     Disk,
+    // モデル catalog の変化（event `model_catalog_changed`、group_key `model_catalog:<source>`）。
+    ModelCatalog,
 }
 
 impl NoticeKind {
-    pub const ALL: [NoticeKind; 10] = [
+    pub const ALL: [NoticeKind; 11] = [
         NoticeKind::TaskDone,
         NoticeKind::Report,
         NoticeKind::BadNews,
@@ -107,6 +110,7 @@ impl NoticeKind {
         NoticeKind::AutoRecovered,
         NoticeKind::RequeueLimitNear,
         NoticeKind::Disk,
+        NoticeKind::ModelCatalog,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -121,6 +125,7 @@ impl NoticeKind {
             NoticeKind::AutoRecovered => "auto_recovered",
             NoticeKind::RequeueLimitNear => "requeue_limit_near",
             NoticeKind::Disk => "disk",
+            NoticeKind::ModelCatalog => "model_catalog",
         }
     }
 

@@ -1,5 +1,6 @@
 //! ADR-0133 D1/D3: 判断を要しない出来事だけをアプリ内通知へ同期する。
 //! 冪等性と束ねは `SqliteStore::notice_record` が一つの transaction で保証する。
+use task_core::model_catalog::DiscoveryRecord;
 use task_core::{
     Event, NoticeEvent, NoticeKind, NoticeLink, NoticeRecordOutcome, NoticeTarget, ReportKind,
     SqliteStore, Status, StoreError,
@@ -8,6 +9,14 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 const EVENT_BATCH: usize = 512;
+
+/// ADR-0133 の 2026-12-22 付記 M1: 通知の本文に書く model ID の種類ごとの上限（残りは「ほか n 件」）。
+pub const CATALOG_NAMES_MAX: usize = 20;
+/// 同 M2: source の最後の成功から最後の失敗までがこの秒数以上なら、発見の連続失敗を知らせる。
+pub const DISCOVERY_FAILING_SECS: i64 = 24 * 60 * 60;
+/// 同 M1・M2: 通知のリンク先（LLM source 画面の「モデル catalog」の節）。
+const CATALOG_SCREEN: &str = "/sources";
+const CATALOG_TARGET: &str = "model_catalog";
 
 #[expect(
     clippy::too_many_arguments,
@@ -43,6 +52,7 @@ fn event(
 }
 
 /// store の events・reports・対話・delivery 状態のうち前回より後の分だけを読んで通知を作る。
+/// モデル catalog の発見の記録（状態）からは、24 時間以上の連続失敗を知らせる（ADR-0133 の 2026-12-22 付記 M2）。
 /// `now` より後の出来事は次の走査に残す。戻り値は新規記録した出来事の件数。
 /// 受信箱へ分類された Event はここでは無視する。
 pub fn sync_notifications(store: &SqliteStore, now: OffsetDateTime) -> Result<u64, StoreError> {
@@ -95,6 +105,7 @@ pub fn sync_notifications_counted(
     stats.deliveries_scanned = deliveries.len() as u64;
     sync_messages(store, now, &deliveries, &mut stats, &mut out)?;
     sync_deliveries(store, now, &deliveries, &mut tasks, &mut out)?;
+    sync_discovery_failures(store, now, &mut out)?;
     stats.submitted = out.notices.len() as u64;
     if !out.notices.is_empty() || !out.cursors.is_empty() {
         let cursors: Vec<(&str, String)> = out
@@ -150,6 +161,7 @@ fn sync_events(
         .unwrap_or(0);
     let mut cursor = start;
     let mut done = Vec::new();
+    let mut catalog = Vec::new();
     'events: while (stats.events_scanned as usize) < EVENT_BUDGET {
         let rows = store.events_since(cursor, EVENT_BATCH)?;
         let len = rows.len();
@@ -162,23 +174,44 @@ fn sync_events(
                 break 'events;
             }
             stats.events_scanned += 1;
-            if matches!(
-                row.event,
-                Event::Transitioned {
-                    to: Status::Done,
-                    ..
-                }
-            ) {
-                done.push((row.id, row.task_id, at));
-            }
             cursor = row.id;
+            match row.event {
+                Event::Transitioned {
+                    to: Status::Done, ..
+                } => done.push((row.id, row.task_id, at)),
+                Event::ModelCatalogChanged {
+                    source,
+                    added,
+                    removed,
+                    restored,
+                } => catalog.push(CatalogChange {
+                    event_id: row.id,
+                    at,
+                    source,
+                    added,
+                    removed,
+                    restored,
+                }),
+                _ => {}
+            }
         }
         if len < EVENT_BATCH {
             break;
         }
     }
     let keys: Vec<String> = done.iter().map(|(id, ..)| format!("event:{id}")).collect();
-    let known = store.notice_sources_known(&keys)?;
+    let catalog_keys: Vec<String> = catalog
+        .iter()
+        .map(|change| format!("event:{}", change.event_id))
+        .collect();
+    // 記録済みかどうかは 1 回の読み取りで確かめる（ADR-0133 付記 D-b）。
+    let all_keys: Vec<String> = keys.iter().chain(&catalog_keys).cloned().collect();
+    let known = store.notice_sources_known(&all_keys)?;
+    for (change, key) in catalog.into_iter().zip(catalog_keys) {
+        if !known.contains(&key) {
+            out.notices.push(catalog_notice(key, change));
+        }
+    }
     for ((_, task_id, at), key) in done.into_iter().zip(keys) {
         if known.contains(&key) {
             continue;
@@ -442,6 +475,157 @@ fn sync_deliveries(
         out.notices.push(notice);
     }
     Ok(())
+}
+
+/// event `model_catalog_changed` の 1 行（1 回の発見の 1 source の変化）。
+struct CatalogChange {
+    event_id: u64,
+    at: OffsetDateTime,
+    source: String,
+    added: Vec<String>,
+    removed: Vec<String>,
+    restored: Vec<String>,
+}
+
+/// ADR-0133 の 2026-12-22 付記 M1: 変化 1 行を source ごとの束 `model_catalog:<source>` の 1 件にする。
+/// 題名に種類ごとの件数、本文に model ID を書く。判断は要らない（新しいモデルは routing の候補に入らない）。
+fn catalog_notice(source_key: String, change: CatalogChange) -> NoticeEvent {
+    let title = format!(
+        "モデル一覧が変わりました: {}（追加 {}・消失 {}・復活 {}）",
+        change.source,
+        change.added.len(),
+        change.removed.len(),
+        change.restored.len()
+    );
+    let summary = [
+        ("追加", &change.added),
+        ("消失", &change.removed),
+        ("復活", &change.restored),
+    ]
+    .into_iter()
+    .filter(|(_, ids)| !ids.is_empty())
+    .map(|(label, ids)| format!("{label}: {}", model_names(ids)))
+    .collect::<Vec<_>>()
+    .join("／");
+    NoticeEvent {
+        source_key,
+        kind: NoticeKind::ModelCatalog,
+        group_key: format!("{}:{}", NoticeKind::ModelCatalog.as_str(), change.source),
+        title,
+        summary,
+        project_id: None,
+        task_id: None,
+        target: Some(NoticeTarget {
+            kind: CATALOG_TARGET.into(),
+            id: change.source,
+        }),
+        links: vec![catalog_link()],
+        at: change.at,
+    }
+}
+
+/// model ID を `CATALOG_NAMES_MAX` 件まで並べ、残りは「ほか n 件」にする。
+fn model_names(ids: &[String]) -> String {
+    let shown = ids
+        .iter()
+        .take(CATALOG_NAMES_MAX)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match ids.len().checked_sub(CATALOG_NAMES_MAX) {
+        Some(rest) if rest > 0 => format!("{shown} ほか {rest} 件"),
+        _ => shown,
+    }
+}
+
+fn catalog_link() -> NoticeLink {
+    NoticeLink {
+        label: "モデル catalog".into(),
+        href: CATALOG_SCREEN.into(),
+    }
+}
+
+/// ADR-0133 の 2026-12-22 付記 M2: 発見の最後の記録が失敗で、最後の成功（catalog の `last_seen` の最大）から
+/// `DISCOVERY_FAILING_SECS` 以上たっていれば、`bad_news` を 1 件作る。`source_key` は最後の成功の時刻を含むので、
+/// 同じ失敗の続きは 1 件だけになる。一度も成功していない source（catalog に行が無い）は始まりが分からないので出さない。
+/// 失敗している source が無ければ catalog を読まない。
+fn sync_discovery_failures(
+    store: &SqliteStore,
+    now: OffsetDateTime,
+    out: &mut Pending,
+) -> Result<(), StoreError> {
+    let now_secs = now.unix_timestamp();
+    let failing: Vec<DiscoveryRecord> = store
+        .model_catalog_discovery_records()?
+        .into_iter()
+        .filter(|record| !record.ok && record.at <= now_secs)
+        .collect();
+    if failing.is_empty() {
+        return Ok(());
+    }
+    let entries = store.model_catalog_list()?;
+    let mut streaks = Vec::new();
+    for record in failing {
+        let Some(last_ok) = entries
+            .iter()
+            .filter(|entry| entry.source == record.source)
+            .map(|entry| entry.last_seen)
+            .max()
+        else {
+            continue;
+        };
+        if record.at.saturating_sub(last_ok) < DISCOVERY_FAILING_SECS {
+            continue;
+        }
+        let key = format!("model_discovery_failing:{}:{last_ok}", record.source);
+        streaks.push((key, record, last_ok));
+    }
+    let keys: Vec<String> = streaks.iter().map(|(key, ..)| key.clone()).collect();
+    let known = store.notice_sources_known(&keys)?;
+    for (key, record, last_ok) in streaks {
+        if known.contains(&key) {
+            continue;
+        }
+        let at = unix_time(record.at)?;
+        let reason: String = record
+            .error
+            .as_deref()
+            .unwrap_or("理由の記録なし")
+            .chars()
+            .take(300)
+            .collect();
+        let source = record.source.0;
+        out.notices.push(NoticeEvent {
+            source_key: key,
+            kind: NoticeKind::BadNews,
+            group_key: format!("model_discovery_failing:{source}"),
+            title: format!("{source} のモデルの発見が 24 時間以上失敗しています"),
+            summary: format!(
+                "最後の成功 {}、最後の失敗 {}: {reason}",
+                rfc3339(unix_time(last_ok)?)?,
+                rfc3339(at)?
+            ),
+            project_id: None,
+            task_id: None,
+            target: Some(NoticeTarget {
+                kind: CATALOG_TARGET.into(),
+                id: source,
+            }),
+            links: vec![catalog_link()],
+            at,
+        });
+    }
+    Ok(())
+}
+
+fn unix_time(secs: i64) -> Result<OffsetDateTime, StoreError> {
+    OffsetDateTime::from_unix_timestamp(secs)
+        .map_err(|e| StoreError::Invalid(format!("model catalog time: {e}")))
+}
+
+fn rfc3339(at: OffsetDateTime) -> Result<String, StoreError> {
+    at.format(&Rfc3339)
+        .map_err(|e| StoreError::Invalid(format!("model catalog time: {e}")))
 }
 
 fn delivery_key(delivery: &task_core::Delivery) -> String {

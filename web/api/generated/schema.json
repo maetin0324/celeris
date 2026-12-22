@@ -22007,7 +22007,7 @@
       "type": "string"
     },
     "NoticeKind": {
-      "description": "通知の種類（ADR-0133 D3.1 の 9 種。追加は ADR で）。`Disk` は ADR 2026-10-07-build-tmp-hygiene D4.3。",
+      "description": "通知の種類（ADR-0133 D3.1 の 9 種。追加は ADR で）。`Disk` は ADR 2026-10-07-build-tmp-hygiene D4.3、\n`ModelCatalog` は ADR-0133 の 2026-12-22 付記 M1。",
       "enum": [
         "task_done",
         "report",
@@ -22018,7 +22018,8 @@
         "cron_run",
         "auto_recovered",
         "requeue_limit_near",
-        "disk"
+        "disk",
+        "model_catalog"
       ],
       "type": "string"
     },

@@ -4395,7 +4395,7 @@ export type Notice = {
 
 export type NoticeId = string;
 
-export type NoticeKind = "task_done" | "report" | "bad_news" | "secretary_reply" | "delivery" | "release" | "cron_run" | "auto_recovered" | "requeue_limit_near" | "disk";
+export type NoticeKind = "task_done" | "report" | "bad_news" | "secretary_reply" | "delivery" | "release" | "cron_run" | "auto_recovered" | "requeue_limit_near" | "disk" | "model_catalog";
 
 export type NoticeLink = {
   "href": string;

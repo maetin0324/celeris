@@ -11,6 +11,7 @@ export const noticeKinds: readonly { key: NoticeKind; label: string; tone: Badge
   { key: "task_done", label: "task の完了", tone: "success" },
   { key: "delivery", label: "配送", tone: "neutral" },
   { key: "release", label: "リリース", tone: "neutral" },
+  { key: "model_catalog", label: "モデル一覧", tone: "info" },
   { key: "cron_run", label: "定期実行", tone: "neutral" },
   { key: "auto_recovered", label: "自動復旧", tone: "neutral" },
 ];

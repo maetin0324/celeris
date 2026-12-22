@@ -288,7 +288,8 @@ export const routingShadowFixture = {
   unbound_requests: [],
 };
 
-// ADR 2026-10-06-opencode-go-and-model-catalog D1/D2/D5: GET /llm/models。source ごとの model・発見の結果・人の上書き。
+// ADR 2026-10-06-opencode-go-and-model-catalog D1/D2/D5: GET /llm/models。source ごとの model・発見の結果・人の上書き
+// （web は LLM source 画面の「モデル catalog」の節で読むだけ。ADR 2026-10-11-llm-source-harness-selection の 2026-12-22 付記）。
 export const modelCatalogFixture = {
   items: [
     {
@@ -300,7 +301,6 @@ export const modelCatalogFixture = {
       last_seen: "2026-10-06T00:00:00Z",
       capabilities: { tools: true },
       override: null,
-      routing: { tiers: ["standard"], deployments: ["opencode-go/glm-5"] },
     },
     {
       source: "opencode-go",
@@ -311,7 +311,6 @@ export const modelCatalogFixture = {
       last_seen: "2026-10-06T00:00:00Z",
       capabilities: {},
       override: null,
-      routing: { tiers: [], deployments: [] },
     },
     {
       source: "opencode-go",
@@ -322,7 +321,6 @@ export const modelCatalogFixture = {
       last_seen: "2026-09-20T00:00:00Z",
       capabilities: {},
       override: null,
-      routing: { tiers: [], deployments: [] },
     },
     {
       source: "claude-oauth",
@@ -333,7 +331,6 @@ export const modelCatalogFixture = {
       last_seen: "2026-10-06T00:00:00Z",
       capabilities: {},
       override: null,
-      routing: { tiers: ["frontier"], deployments: ["claude-oauth/opus"] },
     },
     {
       source: "claude-oauth",
@@ -344,7 +341,6 @@ export const modelCatalogFixture = {
       last_seen: "2026-10-06T00:00:00Z",
       capabilities: {},
       override: null,
-      routing: { tiers: ["standard"], deployments: [] },
     },
     {
       source: "openai-compatible:qwen",
@@ -355,13 +351,18 @@ export const modelCatalogFixture = {
       last_seen: "2026-10-06T00:00:00Z",
       capabilities: {},
       override: { disabled: false, tier: "cheap", alias: null, note: null },
-      routing: { tiers: ["cheap"], deployments: ["qwen/qwen3-coder"] },
     },
   ],
   last_discovery: [
     { source: "opencode-go", at: "2026-10-06T00:00:00Z", ok: true, error: null, count: 3 },
     { source: "claude-oauth", at: "2026-10-06T00:00:00Z", ok: true, error: null, count: 2 },
-    { source: "openai-compatible:qwen", at: "2026-10-06T00:00:00Z", ok: true, error: null, count: 1 },
+    {
+      source: "openai-compatible:qwen",
+      at: "2026-10-06T00:00:00Z",
+      ok: false,
+      error: "request failed: connection failed",
+      count: 1,
+    },
   ],
 };
 

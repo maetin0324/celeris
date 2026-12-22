@@ -372,3 +372,191 @@ fn notify_feed_sync_reads_only_new_sources_and_writes_nothing_when_idle() {
         "{stats:?}"
     );
 }
+
+/// ADR-0133 の 2026-12-22 付記 M1: `model_catalog_changed` の 1 行から source ごとに 1 件の通知
+/// （`model_catalog:<source>`）を作り、本文に追加・消失・復活の model ID を書く。同じ event を 2 回同期しても
+/// 増えない。既存の試験は `Transitioned → done` と報告・発言・delivery しか通知にしないことを見ていて、
+/// catalog の変化が誰にも届かない（2026-12-22 の要望）ことを検出できなかった。
+#[test]
+fn notify_feed_model_catalog_change_one_notice_per_source_with_names() {
+    use task_core::model_catalog::{CatalogSource, DiscoveredModel};
+    let store = SqliteStore::open_in_memory().unwrap();
+    let models = |ids: &[&str]| -> Vec<DiscoveredModel> {
+        ids.iter().map(|id| DiscoveredModel::new(*id)).collect()
+    };
+    let claude = CatalogSource::new(CatalogSource::CLAUDE_OAUTH);
+    let qwen = CatalogSource::openai_compatible("qwen");
+    // 1 回目の発見: source ごとに 1 行の event（全モデルが追加）。
+    store
+        .model_catalog_apply(&claude, &models(&["claude-opus-5", "claude-sonnet-5"]), 100)
+        .unwrap();
+    store
+        .model_catalog_apply(&qwen, &models(&["qwen3"]), 100)
+        .unwrap();
+    // 2 回目: claude は 1 件追加・1 件消失。
+    store
+        .model_catalog_apply(&claude, &models(&["claude-opus-5", "claude-opus-6"]), 200)
+        .unwrap();
+    // 3 回目: 消えたモデルが戻る（復活）。
+    store
+        .model_catalog_apply(
+            &claude,
+            &models(&["claude-opus-5", "claude-opus-6", "claude-sonnet-5"]),
+            300,
+        )
+        .unwrap();
+    let now = OffsetDateTime::now_utc() + time::Duration::seconds(1);
+    assert_eq!(sync_notifications(&store, now).unwrap(), 4);
+    // 同じ event を 2 回同期しても、走査位置を戻して読み直しても増えない。
+    assert_eq!(sync_notifications(&store, now).unwrap(), 0);
+    store.feed_cursor_set("events", "0").unwrap();
+    assert_eq!(sync_notifications(&store, now).unwrap(), 0);
+
+    let catalog: Vec<_> = notices(&store)
+        .into_iter()
+        .filter(|n| n.kind == NoticeKind::ModelCatalog)
+        .collect();
+    assert_eq!(catalog.len(), 2, "{catalog:?}");
+    let qwen_notice = catalog
+        .iter()
+        .find(|n| n.group_key == "model_catalog:openai-compatible:qwen")
+        .expect("qwen notice");
+    assert_eq!(qwen_notice.count, 1);
+    assert_eq!(
+        qwen_notice.title,
+        "モデル一覧が変わりました: openai-compatible:qwen（追加 1・消失 0・復活 0）"
+    );
+    assert_eq!(qwen_notice.summary, "追加: qwen3");
+    assert_eq!(qwen_notice.task_id, None);
+    assert_eq!(
+        qwen_notice.target,
+        Some(NoticeTarget {
+            kind: "model_catalog".into(),
+            id: "openai-compatible:qwen".into(),
+        })
+    );
+    assert_eq!(qwen_notice.links[0].href, "/sources");
+    // claude の 3 回の変化は未読の 1 束に入り、題名・本文は最新の回（復活）になる。
+    let claude_notice = catalog
+        .iter()
+        .find(|n| n.group_key == "model_catalog:claude-oauth")
+        .expect("claude notice");
+    assert_eq!(claude_notice.count, 3);
+    assert_eq!(
+        claude_notice.title,
+        "モデル一覧が変わりました: claude-oauth（追加 0・消失 0・復活 1）"
+    );
+    assert_eq!(claude_notice.summary, "復活: claude-sonnet-5（ほか 2 件）");
+    // 既読にした後の変化は新しい束になり、追加と消失の名前が本文に並ぶ。
+    store.notice_mark_read(claude_notice.id, now).unwrap();
+    store
+        .model_catalog_apply(
+            &claude,
+            &models(&["claude-opus-6", "claude-sonnet-5", "claude-haiku-6"]),
+            400,
+        )
+        .unwrap();
+    let later = OffsetDateTime::now_utc() + time::Duration::seconds(1);
+    assert_eq!(sync_notifications(&store, later).unwrap(), 1);
+    let fresh = notices(&store)
+        .into_iter()
+        .find(|n| n.group_key == "model_catalog:claude-oauth" && n.read_at.is_none())
+        .expect("new bundle");
+    assert_eq!(fresh.count, 1);
+    assert_eq!(fresh.summary, "追加: claude-haiku-6／消失: claude-opus-5");
+}
+
+/// 同 M1: 本文の model ID は種類ごとに `CATALOG_NAMES_MAX` 件までで、残りは件数で書く（新しい source の
+/// 初回の発見が数十件を一度に足しても本文が際限なく伸びない）。
+#[test]
+fn notify_feed_model_catalog_names_are_capped_per_kind() {
+    let ids: Vec<String> = (0..CATALOG_NAMES_MAX + 3)
+        .map(|i| format!("m{i}"))
+        .collect();
+    let text = model_names(&ids);
+    assert!(text.starts_with("m0, m1, "), "{text}");
+    assert!(
+        text.ends_with(&format!("m{} ほか 3 件", CATALOG_NAMES_MAX - 1)),
+        "{text}"
+    );
+    assert_eq!(model_names(&ids[..2]), "m0, m1");
+}
+
+/// 同 M2: 発見の最後の記録が失敗で、最後の成功から 24 時間以上たっていれば `bad_news` を 1 件。同じ続きは
+/// 何度同期しても増えず、成功を挟んだ次の続きは別の 1 件。一度も成功していない source は出さない。
+/// 失敗は event を書かず最後の 1 行に上書きされるだけなので、既存の試験はこの経路を持たない。
+#[test]
+fn notify_feed_discovery_failing_for_a_day_is_bad_news_once_per_streak() {
+    use task_core::model_catalog::{CatalogSource, DiscoveredModel};
+    let store = SqliteStore::open_in_memory().unwrap();
+    let qwen = CatalogSource::openai_compatible("qwen");
+    let never = CatalogSource::openai_compatible("never");
+    let t0: i64 = 1_790_000_000;
+    store
+        .model_catalog_apply(&qwen, &[DiscoveredModel::new("qwen3")], t0)
+        .unwrap();
+    let now = OffsetDateTime::now_utc() + time::Duration::seconds(1);
+    // 初回の追加の通知を先に流しておく。
+    sync_notifications(&store, now).unwrap();
+    let failing = |store: &SqliteStore| -> Vec<task_core::Notice> {
+        notices(store)
+            .into_iter()
+            .filter(|n| n.group_key.starts_with("model_discovery_failing:"))
+            .collect()
+    };
+    // 23 時間の失敗はまだ出さない（一時の失敗）。一度も成功していない source も出さない。
+    store
+        .model_catalog_record_failure(&qwen, "request failed: connection failed", t0 + 23 * 3600)
+        .unwrap();
+    store
+        .model_catalog_record_failure(&never, "request failed: connection failed", t0 + 48 * 3600)
+        .unwrap();
+    assert_eq!(sync_notifications(&store, now).unwrap(), 0);
+    assert!(failing(&store).is_empty());
+    // 24 時間で 1 件。
+    store
+        .model_catalog_record_failure(&qwen, "request failed: connection failed", t0 + 24 * 3600)
+        .unwrap();
+    assert_eq!(sync_notifications(&store, now).unwrap(), 1);
+    let streak = failing(&store);
+    assert_eq!(streak.len(), 1);
+    assert_eq!(streak[0].kind, NoticeKind::BadNews);
+    assert_eq!(
+        streak[0].group_key,
+        "model_discovery_failing:openai-compatible:qwen"
+    );
+    assert_eq!(
+        streak[0].title,
+        "openai-compatible:qwen のモデルの発見が 24 時間以上失敗しています"
+    );
+    assert!(
+        streak[0].summary.contains("最後の成功 2026-09-21T")
+            && streak[0]
+                .summary
+                .ends_with(": request failed: connection failed"),
+        "{}",
+        streak[0].summary
+    );
+    // 同じ続きの失敗が重なっても増えない。
+    store
+        .model_catalog_record_failure(&qwen, "request failed: connection failed", t0 + 30 * 3600)
+        .unwrap();
+    assert_eq!(sync_notifications(&store, now).unwrap(), 0);
+    assert_eq!(failing(&store)[0].count, 1);
+    // 成功を挟むと続きは終わり、次の 24 時間の失敗は別の 1 件（未読の束に入る）。
+    store
+        .model_catalog_apply(&qwen, &[DiscoveredModel::new("qwen3")], t0 + 31 * 3600)
+        .unwrap();
+    store
+        .model_catalog_record_failure(&qwen, "request failed: timeout", t0 + 56 * 3600)
+        .unwrap();
+    assert_eq!(sync_notifications(&store, now).unwrap(), 1);
+    let streak = failing(&store);
+    assert_eq!(streak.len(), 1);
+    assert_eq!(streak[0].count, 2);
+    assert!(
+        streak[0].summary.contains("request failed: timeout"),
+        "{}",
+        streak[0].summary
+    );
+}

@@ -9,6 +9,7 @@ import { Badge } from "../../components/ui/badge";
 import { DataList } from "../../components/ui/data-list";
 import { Section } from "../../components/ui/panel";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
+import { ModelCatalogSection } from "./model-catalog-section";
 
 const sourceUrl = (id: string) => `/sources/${encodeURIComponent(id)}`;
 
@@ -30,44 +31,47 @@ export function SourcesScreen() {
       title="LLM source"
       route="/sources"
       breadcrumb={[{ label: "LLM source" }]}
-      description="接続先と稼働状況を確認します。変更は設定で行います。"
+      description="接続先と稼働状況、発見したモデルを確認します。変更は設定で行います。"
     >
-      <FetchFrame query={query} subject="LLM source">
-        {query.data && (
-          <Section title={`source 一覧（${query.data.sources.length}）`}>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>source</TableHead>
-                  <TableHead>種別</TableHead>
-                  <TableHead>到達性</TableHead>
-                  <TableHead>deployments</TableHead>
-                  <TableHead>accounts</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {query.data.sources.map((s) => (
-                  <TableRow key={s.id}>
-                    <TableCell>
-                      <Link className="underline" to={sourceUrl(s.id)}>
-                        {s.id}
-                      </Link>
-                    </TableCell>
-                    <TableCell>{s.kind}</TableCell>
-                    <TableCell>
-                      <Badge tone={s.reachable === true ? "success" : s.reachable === false ? "warning" : "neutral"}>
-                        {reachabilityLabel(s.reachable)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>{s.deployments?.length ?? 0}</TableCell>
-                    <TableCell>{s.accounts.length}</TableCell>
+      <div className="space-y-4">
+        <FetchFrame query={query} subject="LLM source">
+          {query.data && (
+            <Section title={`source 一覧（${query.data.sources.length}）`}>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>source</TableHead>
+                    <TableHead>種別</TableHead>
+                    <TableHead>到達性</TableHead>
+                    <TableHead>deployments</TableHead>
+                    <TableHead>accounts</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Section>
-        )}
-      </FetchFrame>
+                </TableHeader>
+                <TableBody>
+                  {query.data.sources.map((s) => (
+                    <TableRow key={s.id}>
+                      <TableCell>
+                        <Link className="underline" to={sourceUrl(s.id)}>
+                          {s.id}
+                        </Link>
+                      </TableCell>
+                      <TableCell>{s.kind}</TableCell>
+                      <TableCell>
+                        <Badge tone={s.reachable === true ? "success" : s.reachable === false ? "warning" : "neutral"}>
+                          {reachabilityLabel(s.reachable)}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>{s.deployments?.length ?? 0}</TableCell>
+                      <TableCell>{s.accounts.length}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Section>
+          )}
+        </FetchFrame>
+        <ModelCatalogSection />
+      </div>
     </ScreenFrame>
   );
 }

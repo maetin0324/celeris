@@ -3183,6 +3183,7 @@ mod work_units;
 mod worker_strategy_check;
 mod workspace_roots;
 
+mod interrupted_run_usage;
 /// Phase F5-fix6: 再起動直後の孤児 run の回収（`src/dispatcher/tests/orphan_takeover.rs`）。
 mod orphan_takeover;
 

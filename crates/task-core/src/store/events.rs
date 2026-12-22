@@ -380,6 +380,8 @@ impl SqliteStore {
             |row| row.get(0),
         )?;
         let ts = format_rfc3339(now)?;
+        let reported = Self::with_reported_usage_tx(conn, event)?;
+        let event = reported.as_ref().unwrap_or(event);
         let json = serde_json::to_string(event)?;
         conn.execute(
             "INSERT INTO events (task_id, seq, ts, json) VALUES (?1, ?2, ?3, ?4)",
@@ -583,6 +585,50 @@ impl SqliteStore {
             closed.push(run_id);
         }
         Ok(closed)
+    }
+
+    /// ADR 2026-11-06-budget-usd-caps 付記 2026-12-22 A2: run を閉じる `WorkerFinished` が usage を持たず、その run の `runs`
+    /// 行がまだ `running` で読める `usage_json`（harness が途中で報告した累積。`run_index_progress_usage`）を持つなら、その値を
+    /// usage に入れた event を返す（追記する event。既にある event は書き換えない）。中断で閉じる全経路（停止・orphan_takeover・
+    /// コメント・drain・`abort_stale_runs`・R6-1）が通る 1 か所で、行を閉じる [`Self::close_run_row_for_event_tx`] と同じ行・
+    /// 同じ transaction を読む。それ以外（usage のある event、行が無い・閉じている・`usage_json` が NULL か読めない）は `None`
+    /// で、渡された event をそのまま書く（daemon が何も知らない run は usage 無しのまま費用不明に数える。付記 A3）。
+    fn with_reported_usage_tx(
+        conn: &Connection,
+        event: &Event,
+    ) -> Result<Option<Event>, StoreError> {
+        let Event::WorkerFinished {
+            run_id,
+            outcome,
+            usage: None,
+            role,
+            metrics,
+            end,
+        } = event
+        else {
+            return Ok(None);
+        };
+        let reported: Option<String> = conn
+            .query_row(
+                "SELECT usage_json FROM runs WHERE run_id = ?1 AND status = 'running'",
+                params![run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(usage) =
+            reported.and_then(|s| serde_json::from_str::<crate::model::Usage>(&s).ok())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Event::WorkerFinished {
+            run_id: run_id.clone(),
+            outcome: outcome.clone(),
+            usage: Some(usage),
+            role: *role,
+            metrics: *metrics,
+            end: *end,
+        }))
     }
 
     /// Phase F5-fix3: `WorkerFinished` を書いたら、その run の `runs` 行がまだ `running` なら同じ

@@ -571,3 +571,145 @@ fn decision_loop_budget_same_failure_counts_from_since() {
     let sig = failure_signature("root_failed", REASON);
     assert!(same_failure_count(&db.store, &p.to_string(), &sig, Some("yesterday")).is_err());
 }
+
+// ADR 2026-11-06-budget-usd-caps 付記 2026-12-22 A1〜A3: コメントの割り込みで止めた run の usage。
+// 守る不変条件: 割り込みまでに harness が報告した usage（runs 索引の途中の値）は `WorkerFinished` と行に残り、1 日の予算と
+// 自己改善の累計に既知の費用として入る。daemon が何も知らない run は費用不明で止める。既存の試験は終わった行を直接置くだけで、
+// 割り込みの経路が usage をどう残すかを見ていない。
+
+const INTERRUPT_DAY: &str = "2026-12-22";
+
+/// `adopt` に結んだ root を、run `run` が lease を持って走っている状態で作る。`report` なら途中の usage（2 USD）を記録する。
+fn running_adopted(db: &Db, project: ProjectId, run: &str, report: bool) -> Task {
+    let root = db.adopted(project, Status::Running);
+    let lease = serde_json::json!({
+        "worker_run_id": run,
+        "expires_at": format!("{INTERRUPT_DAY}T04:00:00Z"),
+    });
+    db.conn()
+        .execute(
+            "UPDATE tasks SET json = json_set(json, '$.lease', json(?1)) WHERE id = ?2",
+            rusqlite::params![lease.to_string(), root.id.to_string()],
+        )
+        .unwrap();
+    db.store
+        .run_index_start(RunRow {
+            run_id: run.into(),
+            task_id: root.id.to_string(),
+            work_unit_id: None,
+            role: RunIndexRole::Worker,
+            seq: 1,
+            status: RunIndexStatus::Running,
+            adapter: Some("claude_code".into()),
+            model: Some(PRICED.into()),
+            account: None,
+            session_id: None,
+            checkpoint: None,
+            usage: None,
+            metrics: None,
+            started_at: format!("{INTERRUPT_DAY}T01:00:00Z"),
+            finished_at: None,
+        })
+        .unwrap();
+    if report {
+        // `TaskSink::usage_progress` と同じ書き込み（ADR 2026-10-20-mlsys-main2-fixes D1-3）。
+        let usage = Usage {
+            input_tokens: Some(1_000_000),
+            ..Usage::default()
+        };
+        assert!(db.store.run_index_progress_usage(run, &usage).unwrap());
+    }
+    root
+}
+
+/// 人のコメントで割り込み、`WorkerFinished.usage` と runs の行の usage を返す。
+fn interrupt_by_comment(db: &Db, root: &Task, run: &str) -> (Vec<Option<Usage>>, Option<Usage>) {
+    let now = at(&format!("{INTERRUPT_DAY}T02:00:00Z"));
+    let r = crate::comment::post_human_comment_as(
+        &db.store,
+        root.id,
+        Some("human:web".into()),
+        "止めて".into(),
+        now,
+    )
+    .unwrap();
+    assert_eq!(r.effect, crate::comment::CommentEffect::Interrupted);
+    let finished = db
+        .store
+        .events_for(root.id)
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| match e {
+            Event::WorkerFinished {
+                run_id,
+                outcome,
+                usage,
+                ..
+            } if run_id == run => {
+                assert_eq!(outcome, crate::comment::INTERRUPTED_OUTCOME);
+                Some(usage)
+            }
+            _ => None,
+        })
+        .collect();
+    let row = db.store.run_index_get(run).unwrap().unwrap();
+    (finished, row.usage)
+}
+
+fn today(db: &Db, project: ProjectId) -> BudgetUsage {
+    usage_on_day(
+        &db.store,
+        &project.to_string(),
+        INTERRUPT_DAY,
+        at(&format!("{INTERRUPT_DAY}T03:00:00Z")),
+        &BudgetRates::default(),
+    )
+    .unwrap()
+}
+
+/// コメントの割り込み: 報告された usage が event と行に残り、費用不明に数えない（付記 A1・A2）。
+#[test]
+fn decision_loop_budget_comment_interrupt_counts_the_reported_usage() {
+    let db = Db::new();
+    let project = ProjectId::new();
+    let root = running_adopted(&db, project, "r-comment", true);
+    let reported = Some(Usage {
+        input_tokens: Some(1_000_000),
+        ..Usage::default()
+    });
+
+    let (finished, row) = interrupt_by_comment(&db, &root, "r-comment");
+
+    assert_eq!(finished, vec![reported]);
+    assert_eq!(row, reported);
+    let u = today(&db, project);
+    assert_eq!((u.usd_unknown_runs, u.usd_micros), (0, USD_PER_RUN));
+    assert_eq!(
+        db.within(project, &caps(10, 10, 10), "2026-12-22T03:00:00Z"),
+        Within
+    );
+    // 下限の 2 USD は累計に入る（上限 2 USD なら Usd で止まる）。
+    assert_eq!(
+        db.within(project, &caps(2, 10, 10), "2026-12-22T03:00:00Z"),
+        Exceeded(Cap::Usd)
+    );
+}
+
+/// コメントの割り込みで daemon が usage を何も知らない run: 費用不明で止める（付記 A3、fail-closed）。
+#[test]
+fn decision_loop_budget_comment_interrupt_without_reported_usage_stops() {
+    let db = Db::new();
+    let project = ProjectId::new();
+    let root = running_adopted(&db, project, "r-comment", false);
+
+    let (finished, row) = interrupt_by_comment(&db, &root, "r-comment");
+
+    assert_eq!(finished, vec![None]);
+    assert_eq!(row, None);
+    let u = today(&db, project);
+    assert_eq!(u.usd_unknown_runs, 1);
+    assert_eq!(
+        db.within(project, &caps(10, 10, 10), "2026-12-22T03:00:00Z"),
+        Exceeded(Cap::UsdUnknown)
+    );
+}

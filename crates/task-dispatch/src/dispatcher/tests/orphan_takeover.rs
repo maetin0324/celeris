@@ -49,6 +49,17 @@ pub(super) fn running_orphan(
     result: Option<&str>,
     plan: bool,
 ) -> (TaskId, String) {
+    running_orphan_with(store, dir, result, plan, |_| {})
+}
+
+/// [`running_orphan`] と同じ DB を、保存の前に `edit` で task を変えて作る（案件に属する孤児など）。
+pub(super) fn running_orphan_with(
+    store: &Arc<SqliteStore>,
+    dir: &std::path::Path,
+    result: Option<&str>,
+    plan: bool,
+    edit: impl FnOnce(&mut Task),
+) -> (TaskId, String) {
     let mut task = new_task(
         dir,
         Check::Command {
@@ -63,6 +74,7 @@ pub(super) fn running_orphan(
         worker_run_id: run_id.clone(),
         expires_at: OffsetDateTime::now_utc() + Duration::from_secs(14 * 60),
     });
+    edit(&mut task);
     let task_id = task.id;
     store.insert(&task).unwrap();
     store

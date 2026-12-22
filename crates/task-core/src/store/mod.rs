@@ -135,6 +135,8 @@ mod org_directory;
 #[cfg(test)]
 mod repo_auto_integrate_tests;
 pub use org_directory::OrgDirectory;
+#[cfg(test)]
+mod interrupted_usage_tests;
 mod project_briefs;
 mod project_guard;
 #[cfg(test)]

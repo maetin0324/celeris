@@ -462,3 +462,20 @@ LDR は proxy 経由のまま維持する。Claude/Codex source へ fallback し
 ### 2026-10-22 付記（harness の試行順）
 
 2026-10-12 付記の「候補 harness を先頭から順に試す」は、`[route_selection] harness_balance_classes` で有効化したクラスに限り、残量スコアによる並べ替えに置き換わる（[2026-10-22-harness-balance-and-lane-first-routing](2026-10-22-harness-balance-and-lane-first-routing.md) D1。既定は無効で、無効なクラスは本付記までと同じ宣言順）。frontier lane の model 選択も同 ADR D3 が上書きする。
+
+### 2026-12-22 付記（モデル catalog を読む節、task 01MAFBM9QQHH0FG7F9JSXBBTXC）
+
+2026-10-13 の web の routing 画面の作り直しで `/models` 画面（catalog の表・発見・上書きの編集）が消え、web で catalog を
+読む所が無くなった。読む所を次の形で戻す。
+- **置き場所**: 「API と画面」の「source CRUD/catalog/health は `/api/v1/llm/sources`」に合わせ、catalog は source の持ち物として
+  LLM source 画面（`/sources`）の節「モデル catalog」に置く。独立した `/models` 画面は戻さない。routing 画面（段階・根拠表・
+  guardrail）の節にもしない（routing は harness×genre の選択の画面で、catalog は source が提供するモデルの一覧）。
+- **API**: 既存の `GET /api/v1/llm/models`（[ADR 2026-10-06-opencode-go-and-model-catalog](2026-10-06-opencode-go-and-model-catalog.md) D5）を
+  読む。読み取りの節のために `/llm/sources` へ API を移す変更はしない。「API と画面」節の「catalog は `/api/v1/llm/sources`」との
+  差は残る（API の移動は別の変更）。
+- **表示**: catalog の source（`claude-oauth`・`codex-oauth`・`opencode-go`・`openai-compatible:<id>`）ごとに、最後の発見の結果
+  （時刻・成功/失敗・件数・失敗の理由）と、モデル・available・first_seen・last_seen の表。web の realtime の対応表の
+  `model_catalog_changed → llmModels` で取り直す。
+- **戻さないもの**: 上書きの編集（`PUT/DELETE /api/v1/llm/models/{source}/{model_id}/override`）、役割の割り当て、発見のボタン。
+  上書きの API と CoS の `model_override.*` は残るが、画面からは編集しない。新しいモデルを routing の候補に自動で入れない。
+- 変化と発見の連続失敗の通知は [ADR-0133](0133-inbox-and-notifications.md) の 2026-12-22 付記（M1〜M4）。

@@ -539,3 +539,56 @@ smoke と同じ台本）を手元で再現し、修正後の debug build で煙�
   `get_notify_status_exposes_the_last_successful_sends`。旧名 `get_notify_status_exposes_route_settings_and_last_successful_sends`）。
 
 > 付記（2026-12-12）: 受信箱の kind に `delivery_prepare_failed`（[delivery-repair] を使い切った後の release 準備の失敗）を足す。D2・D4 のとおり配送の行（欄 `prepare_failure`）から導く派生の項目で、選択肢は `wait_release`・`close`（`POST /api/v1/tasks/{id}/delivery/prepare-failure/close` に写す）。通知 `delivery` は残し、D1.5 の重複には当たらない（別の出来事から作る）。[2026-12-12-delivery-prepare-failure-inbox](2026-12-12-delivery-prepare-failure-inbox.md)。
+
+## 付記: モデル catalog の変化と発見の連続失敗を通知にする（2026-12-22、task 01MAFBM9QQHH0FG7F9JSXBBTXC）
+
+**状況**: モデルの発見（`celeris::model_discovery`、既定 3600 秒ごと）は、追加・消失・復活を event
+`model_catalog_changed`（`model_catalog::catalog_event_task_id()` の nil ULID の疑似 task の列、
+[ADR 2026-10-06-opencode-go-and-model-catalog](2026-10-06-opencode-go-and-model-catalog.md) D4）に記録する。
+しかし通知・受信箱・CoS のどれもこの event を読まず、web の `/models` 画面も 2026-10-13 に消えたので、人にも
+CoS にも届く経路が無かった（人の要望 2026-12-22「モデル一覧が更新された時に自動で検知する仕組みがなくなっている」）。
+発見の失敗は `model_catalog_discovery` の最後の 1 行（`ok = 0`・`error`）に上書きされるだけで、2026-12-22 の本番では
+`openai-compatible:qwen` が 12-21 00:18Z から、`claude-oauth` が 12-22 11:14Z から失敗し続けていた（読み取りで確認）。
+
+**決定**:
+- **M1 変化の通知**: `NoticeKind` に `model_catalog`（11 種目）を足す。D3.3 の表に次の行を足す。
+
+  | NoticeKind | 元の出来事 | group_key |
+  |---|---|---|
+  | `model_catalog` | event `model_catalog_changed` の 1 行（1 回の発見の 1 source の変化。`model_catalog_apply` は 1 回の反映で 1 source につき高々 1 行を書く） | `model_catalog:<source>` |
+
+  `source_key` は他の events と同じ `event:<events.id>`（1 行は 1 つの種類にしかならないので `task_done` と重ならない）。
+  題名は `モデル一覧が変わりました: <source>（追加 a・消失 r・復活 s）`、本文（`summary`）は `追加: …／消失: …／復活: …` で、
+  種類ごとに最大 20 件の model ID を書き、残りは「ほか n 件」とする。対象は `{kind: "model_catalog", id: <source>}`、
+  リンクは LLM source 画面（`/sources`）の catalog の節。未読の束は source ごとに 1 つで、続けて変われば件数が増え、
+  題名・本文は最新の 1 回になる（前の回のモデル名は events と catalog の画面に残る）。新しいモデルは routing の候補に
+  自動で入らない（ADR 2026-10-06 D4 のまま）ので判断は要らず、受信箱には出さない。
+- **M2 発見の連続失敗の通知**: source の最後の発見の記録が失敗で、その source の最後の成功から最後の失敗までが
+  **24 時間以上**なら、`bad_news` の通知を 1 件作る。最後の成功の時刻は catalog の行の `last_seen` の最大で求める
+  （成功した反映は見えた全モデルの `last_seen` を発見の時刻にし、空の結果は失敗として扱う。ADR 2026-10-06 の付記）。
+  `source_key` は `model_discovery_failing:<source>:<最後の成功の UNIX 秒>`（同じ失敗の続きは 1 件、成功を挟んだ次の続きは
+  別の 1 件）、group_key は `model_discovery_failing:<source>`。本文に最後の成功・最後の失敗の時刻と失敗の理由を書く。
+  - 一度も成功していない source（catalog に行が無い）は続きの始まりが分からないので通知しない。画面の「最後の発見」に
+    失敗の理由が出る。
+  - 閾値は 24 時間で固定し、設定の欄を足さない。既定の周期なら 24 回続けての失敗で、OAuth の token の期限切れのように
+    使えば直る一時の失敗では出ない。状態は増やさない（migration なし）。発見の記録と catalog を毎回の同期で読むのは
+    読み取り接続だけで、新しい出来事が無ければ書き込み接続を取らない（2026-10-03 の付記 D-b のまま）。
+  - 強さを `bad_news` にする理由: 失敗が続く間は catalog が更新されず、M1 の通知も来ない。つまり検知そのものが
+    止まっている知らせで、直すのは人か運用者（再ログイン・tunnel の復旧・source の設定）である。
+- **M3 routing で使われているモデルの消失は、通知の文面・強さで区別しない**。理由:
+  1. 同期（`task_ops::notify_feed`）は routing の宣言（config、celeris）を持たない。候補との突き合わせ
+     （`celeris::config::apply_model_catalog` の source 名の正規化と `WireRule::catalog_model_id`）を task-ops か web に
+     写すと、同じ規則の二重実装になる。
+  2. 消えたモデルは daemon の起動と config の reload で `apply_model_catalog` が候補から外す（`catalog:unavailable`）。
+     候補が尽きた task は dispatch が閉じて失敗し、受信箱の `unroutable`・`failed` に出るので、判断が要る場合の経路は
+     既にある。区別が要るなら、API が `apply_model_catalog` と同じ関数で「routing の候補か」を返す変更を別に起こす。
+- **M4 受信箱（CoS）には回さない**。CoS の triage（ADR 2026-11-12-discord-person-or-operator D1）は `secretary_reply` 以外の
+  全ての通知を `cos_inbox_items` に入れるので、M1・M2 の通知はそのまま CoS に届く。人の受信箱の項目は「答えると消える判断」
+  （D2）で、M1・M2 には選ぶ選択肢が無い。
+- **D1.5 の重複**: 1 行の `model_catalog_changed` から作るのは M1 の通知 1 件だけ。M2 は event ではなく発見の記録（状態）から
+  作り、`source_key` の名前空間も違う。既にある events は読むだけで書き換えない。
+- 昇格の時点で通知の走査位置（`feed_cursor` の `events`）は既存の `model_catalog_changed` より後にあるので、過去の変化からは
+  通知を作らない（2026-12-22 の本番で位置 1170276 > 最後の `model_catalog_changed` 1169998 を読み取りで確認）。
+- 試験: `crates/task-ops/src/notify_feed/tests.rs` の `notify_feed_model_catalog_change_one_notice_per_source_with_names` と
+  `notify_feed_discovery_failing_for_a_day_is_bad_news_once_per_streak`。画面は
+  [ADR 2026-10-11-llm-source-harness-selection](2026-10-11-llm-source-harness-selection.md) の 2026-12-22 付記。

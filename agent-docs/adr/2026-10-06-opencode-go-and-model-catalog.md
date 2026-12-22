@@ -92,3 +92,11 @@ phase 1（commit 0bbdafa6）の実装で、本文から変えた点・決めた�
 - **run 中の 429 の窓の特定は未実装**（D2 の `GoUsageLimitError` / `limitName` / `retry-after`）。`crates/task-worker/src/provider.rs` に TODO を残した。いまは "usage limit" で Exhausted になり、次の定期確認で窓の値が入る。
 - **sticky session は acp の pool に適用しない**: opencode go の run は毎回 pool から account を選ぶ。
 - 発見 hook（`POST /api/v1/llm/models/discover`）は daemon 起動時の config の写しを使うので、`[model_catalog]` の変更は再起動後に効く。
+
+## 付記: D5 の画面のその後と変化の通知（2026-12-22、task 01MAFBM9QQHH0FG7F9JSXBBTXC）
+
+- D5 の web `/models` 画面は 2026-10-13（wu/web-routing）に消えた。2026-12-22 に読み取りだけの節として LLM source 画面
+  （`/sources`）に戻した（上書きの編集と発見のボタンは戻さない）。置き場所の判断は
+  [ADR 2026-10-11-llm-source-harness-selection](2026-10-11-llm-source-harness-selection.md) の 2026-12-22 付記。
+- D4 の `model_catalog_changed` はアプリ内通知 `model_catalog` に、発見の 24 時間以上の連続失敗は `bad_news` の通知になる
+  （[ADR-0133](0133-inbox-and-notifications.md) の 2026-12-22 付記）。新しいモデルを routing の候補に自動で入れない判断は変えない。
